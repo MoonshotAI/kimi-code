@@ -1,4 +1,4 @@
-import type { ConfirmOptions } from '@moonshot-ai/app-client/composables';
+import type { ConfirmOptions } from '../../src/renderer/client/composables';
 import { describe, expect, it, vi } from 'vitest';
 import { createTerminalCloseGuard } from '../../src/renderer/lib/terminalCloseGuard';
 import type { TerminalActivity } from '../../src/shared/terminal-activity';

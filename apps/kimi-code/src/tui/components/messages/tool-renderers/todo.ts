@@ -1,7 +1,13 @@
-import { truncateToWidth, type Component } from '@moonshot-ai/pi-tui';
+import { truncateToWidth } from '@moonshot-ai/pi-tui';
+import { Box, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 
+import { DECORATION } from '#/tui/components/dialogs/dialog-elements';
 import { OUTCOME_ROW_INDENT, TRUNCATION_ELLIPSIS } from '#/tui/constant/rendering';
+import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
+
+import { buildExpandHintRow } from './truncated';
+import { CloneableDomBox } from './types';
 
 export type TodoStatus = 'pending' | 'in_progress' | 'done';
 
@@ -99,25 +105,50 @@ export function selectVisibleTodos(todos: readonly TodoItem[]): VisibleTodos {
   };
 }
 
-const STATUS_LABELS: readonly { status: TodoStatus; label: string }[] = [
-  { status: 'done', label: 'done' },
-  { status: 'in_progress', label: 'in progress' },
-  { status: 'pending', label: 'pending' },
+const STATUS_LABELS: readonly { status: TodoStatus; label: LocalizedText }[] = [
+  { status: 'done', label: { en: 'done', zh: '项已完成' } },
+  { status: 'in_progress', label: { en: 'in progress', zh: '项进行中' } },
+  { status: 'pending', label: { en: 'pending', zh: '项待处理' } },
 ];
 
 export function formatHiddenCounts(counts: Record<TodoStatus, number>): string {
   return STATUS_LABELS.filter(({ status }) => counts[status] > 0)
-    .map(({ status, label }) => `${String(counts[status])} ${label}`)
+    .map(({ status, label }) => `${String(counts[status])} ${t(label)}`)
     .join(' · ');
 }
 
-export class TodoCardBody implements Component {
+export class TodoCardBody extends CloneableDomBox {
   constructor(
     private readonly todos: readonly TodoItem[],
     private readonly expanded: boolean,
-  ) {}
+  ) {
+    super();
+  }
 
-  invalidate(): void {}
+  protected override populateDomBox(box: Box): void {
+    const children: Box[] = [];
+    if (this.expanded) {
+      for (const todo of this.todos) children.push(buildTodoRowElement(todo));
+    } else {
+      const { rows, hidden, hiddenCounts } = selectVisibleTodos(this.todos);
+      for (const todo of rows) children.push(buildTodoRowElement(todo));
+      if (hidden > 0) {
+        const distribution = formatHiddenCounts(hiddenCounts);
+        const suffix = distribution.length > 0 ? ` (${distribution})` : '';
+        children.push(
+          buildExpandHintRow(
+            OUTCOME_ROW_INDENT.length,
+            t({
+              en: `${TRUNCATION_ELLIPSIS} +${String(hidden)} more${suffix} · ctrl+o to expand`,
+              zh: `${TRUNCATION_ELLIPSIS} 还有 ${String(hidden)} 项（${distribution}） · ctrl+o 展开`,
+            }),
+            true,
+          ),
+        );
+      }
+    }
+    box.replaceChildren(...children);
+  }
 
   render(width: number): string[] {
     const lines: string[] = [];
@@ -131,13 +162,46 @@ export class TodoCardBody implements Component {
         const suffix = distribution.length > 0 ? ` (${distribution})` : '';
         lines.push(
           currentTheme.dim(
-            `${OUTCOME_ROW_INDENT}${TRUNCATION_ELLIPSIS} +${String(hidden)} more${suffix} · ctrl+o to expand`,
+            t({
+              en: `${OUTCOME_ROW_INDENT}${TRUNCATION_ELLIPSIS} +${String(hidden)} more${suffix} · ctrl+o to expand`,
+              zh: `${OUTCOME_ROW_INDENT}${TRUNCATION_ELLIPSIS} 还有 ${String(hidden)} 项（${distribution}） · ctrl+o 展开`,
+            }),
           ),
         );
       }
     }
     return lines.map((line) => truncateToWidth(line, width, TRUNCATION_ELLIPSIS));
   }
+}
+
+function buildTodoRowElement(todo: TodoItem): Box {
+  const row = new Box();
+  Object.assign(row.style, { paddingLeft: OUTCOME_ROW_INDENT.length });
+  const block = new TextBlock();
+  Object.assign(block.style, { textWrap: 'nowrap', textOverflow: 'ellipsis' });
+  const marker = new Span();
+  Object.assign(marker.style, DECORATION);
+  const title = new Span(todo.title);
+  switch (todo.status) {
+    case 'in_progress':
+      marker.textContent = '● ';
+      Object.assign(marker.style, { bold: true, color: themeColor('primary') });
+      Object.assign(title.style, { bold: true, color: themeColor('text') });
+      break;
+    case 'done':
+      marker.textContent = '✓ ';
+      marker.style.color = themeColor('success');
+      Object.assign(title.style, { strikethrough: true, color: themeColor('textDim') });
+      break;
+    case 'pending':
+      marker.textContent = '○ ';
+      marker.style.color = themeColor('textDim');
+      title.style.color = themeColor('text');
+      break;
+  }
+  block.append(marker, title);
+  row.append(block);
+  return row;
 }
 
 function renderRow(todo: TodoItem): string {

@@ -26,6 +26,7 @@ defineKlientConformance('ipc', async () => {
     app,
     call: raw.call.bind(raw),
     stream: raw.stream.bind(raw),
+    listen: raw.listen.bind(raw),
     cleanup: async () => {
       await klient.close();
       await raw.close();

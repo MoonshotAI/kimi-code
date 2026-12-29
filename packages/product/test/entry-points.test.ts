@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const resolve = createRequire(import.meta.url).resolve;
 const sourceRoot = fileURLToPath(new URL('../src/', import.meta.url));
+const packagesRoot = fileURLToPath(new URL('../../', import.meta.url));
 const testRoot = import.meta.dirname;
 const tscBinPath = join(dirname(resolve('typescript/package.json')), 'bin/tsc');
 
@@ -75,7 +76,11 @@ describe('product entry points', () => {
   }
 
   it.each([
+    ['client-configs/common', 'client-configs/common/index.ts'],
     ['client-configs/node', 'client-configs/node/index.ts'],
+    ['provider-models', 'provider-models/common/index.ts'],
+    ['resource-configs', 'resource-configs/common/index.ts'],
+    ['resource-configs/node', 'resource-configs/node/index.ts'],
     ['session-rating', 'session-rating/common/index.ts'],
     ['session-rating/node', 'session-rating/node/index.ts'],
     ['skill-menu', 'skill-menu/common/index.ts'],
@@ -98,7 +103,10 @@ describe('product entry points', () => {
       };
     `);
     const configPath = writeConfig('tsconfig.contract.json', [
+      ...sourceFiles(join(sourceRoot, 'client-configs/common')),
       ...sourceFiles(join(sourceRoot, 'session-rating/common')),
+      ...sourceFiles(join(sourceRoot, 'provider-models/common')),
+      ...sourceFiles(join(sourceRoot, 'resource-configs/common')),
       ...sourceFiles(join(sourceRoot, 'skill-menu/common')),
       consumerPath,
     ], []);
@@ -106,10 +114,24 @@ describe('product entry points', () => {
 
     expect(diagnostics).toEqual([]);
     expect(productSources(files).filter((path) =>
+      !path.startsWith('client-configs/common/') &&
       !path.startsWith('session-rating/common/') &&
+      !path.startsWith('provider-models/common/') &&
+      !path.startsWith('resource-configs/common/') &&
       !path.startsWith('skill-menu/common/') &&
       !path.startsWith('shared/common/'),
     )).toEqual([]);
+    const siblingWorkspaceFiles = files
+      .map((file) => file.replaceAll('\\', '/'))
+      .filter((file) => {
+        if (file.includes('/@moonshot-ai/') && !file.includes('/@moonshot-ai/kimi-code-product/')) {
+          return true;
+        }
+        if (file.includes('/node_modules/')) return false;
+        const rel = relative(packagesRoot, file).replaceAll('\\', '/');
+        return !rel.startsWith('../') && !rel.startsWith('product/');
+      });
+    expect(siblingWorkspaceFiles).toEqual([]);
     expect(files.filter((file) => file.replaceAll('\\', '/').includes('/@types/node/'))).toEqual([]);
   });
 

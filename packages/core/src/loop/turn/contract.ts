@@ -4,14 +4,13 @@ import type { LlmOutcome } from '#/llm/response';
 import type { LoopEmitted } from '../contract/emitted';
 import type { HookPoint, HookToolResult, LoopHooks } from '../contract/hook';
 import type { QueuedItem, TurnTrigger } from '../contract/inbox';
-import type { Cause, StepOutcome, ToolCallOutcome, TurnOutcome } from '../contract/outcome';
+import type { Cause, LoopLlmSettlement, RawToolOutcome, StepOutcome, ToolCallOutcome, TurnOutcome } from '../contract/outcome';
 import type { LoopProfile } from '../contract/profile';
 import type { HookFailure, HookFailureReport } from '#/hook/loop/failure';
 import type { StepEndingRun } from '#/hook/loop/run';
 import type { FullLoopLlmRequester, LoopLlmRunObserver } from '../request';
 
-export type TurnMessage = Pick<QueuedItem, 'kind'> & {
-  readonly message: Message;
+export type TurnMessage = QueuedItem & {
   readonly blocked?: Cause;
   readonly failure?: HookFailure;
 };
@@ -36,7 +35,6 @@ export type TurnPhase =
 export interface TurnEnding {
   readonly turn: TurnState & { readonly outcome: TurnOutcome };
   readonly at: 'created' | TurnPhase;
-  readonly uncommitted: readonly TurnMessage[];
 }
 
 export interface TurnHookContext {
@@ -86,8 +84,13 @@ export interface TurnToolBatch extends TurnPoint {
   aborted?: { readonly reason: unknown };
 }
 
+export interface TurnToolCallResult {
+  readonly outcome: ToolCallOutcome | null;
+  readonly raw: RawToolOutcome | null;
+}
+
 export interface TurnToolBatchResult {
-  readonly outcomes: readonly (ToolCallOutcome | null)[];
+  readonly results: readonly TurnToolCallResult[];
   readonly failure?: unknown;
 }
 
@@ -110,7 +113,9 @@ export interface TurnRuntime {
     reports: readonly HookFailureReport[],
     notify: boolean,
   ): void;
-  committed(turnId: number): void;
+  peekInput(turnId: number): TurnMessage | undefined;
+  queueInput(turnId: number, items: readonly TurnMessage[], at: 'head' | 'tail'): void;
+  committed(turnId: number, item: TurnMessage): void;
   readonly hooks: Partial<TurnHooks>;
   readonly extensions: Partial<LoopHooks>;
   readonly signal: AbortSignal;
@@ -142,11 +147,16 @@ export interface Turn {
 
 export interface TurnStep {
   readonly id: string;
+  readonly number: number;
   readonly scope: { readonly signal: AbortSignal; abort(reason?: unknown): void };
   readonly batch: TurnToolBatch;
   steerRequested: boolean;
   toolCallStreaming: boolean;
   llm?: LlmOutcome;
+  settlement?: LoopLlmSettlement;
+  tools?: { toolCall: ToolCall; outcome: RawToolOutcome }[];
   ending?: Promise<StepEndingRun>;
   outcome?: StepOutcome;
+  stopTurn?: boolean;
+  stopTurnReason?: string;
 }

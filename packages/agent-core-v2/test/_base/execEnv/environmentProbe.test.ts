@@ -51,7 +51,7 @@ describe('probeHostEnvironment', () => {
     });
     expect(selected).toBe(installedBash);
     expect(probed).toEqual([portableBash, installedBash]);
-    await expect(probeHostEnvironment(host)).resolves.toMatchObject({ shellPath: portableBash });
+    await expect(probeHostEnvironment(host)).resolves.toMatchObject({ osKind: 'Windows', pathClass: 'win32', shellPath: portableBash });
   });
 
   it('can select Bash for a single Windows host without changing user shell discovery', async () => {

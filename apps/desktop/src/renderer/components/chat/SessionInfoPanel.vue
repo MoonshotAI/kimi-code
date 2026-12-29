@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, ref, watch } from 'vue';
+import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useContextInspector } from '@moonshot-ai/app-core/composables';
-import { sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
-import { sessionWorktreeDisplay, type CompactPhase } from '@moonshot-ai/app-components/support';
-import { useSessionInfo, type PanelTab } from '@moonshot-ai/app-client/composables';
-import type { PanelLauncherType } from '@moonshot-ai/app-client/panel';
+import { setSessionInfoPanelOpen } from '../../client/plugins';
+import { sessionsStore, workspacesStore } from '../../client/stores';
+import { SessionInfoPluginCards } from '../../features';
+import { sessionWorktreeDisplay, type CompactPhase } from '../../features/support';
+import { useSessionInfo, useWorkspaceViews, type PanelTab } from '../../client/composables';
+import type { PanelLauncherType } from '../../client/panel';
 import SessionInfoContext from './SessionInfoContext.vue';
 import SessionInfoFolder from './SessionInfoFolder.vue';
 import SessionInfoTabs from './SessionInfoTabs.vue';
@@ -17,6 +18,7 @@ const props = withDefaults(defineProps<{
   mode: SessionInfoMode;
   ctxUsed?: number;
   ctxMax?: number;
+  loopControl?: unknown;
   modelId?: string;
   running?: boolean;
   hasMessages?: boolean;
@@ -38,10 +40,10 @@ const emit = defineEmits<{
   open: [type: PanelLauncherType];
   showTabs: [];
   compact: [];
+  cancelCompact: [];
 }>();
 
 const { t } = useI18n();
-const { contextInspectorEnabled } = useContextInspector();
 const {
   rows: sessionInfoRows,
   contextState: sessionInfoContextState,
@@ -68,7 +70,12 @@ watch(() => rows.value.map(row => row.state.status), (statuses) => {
     folderLoadingTimer = undefined;
   }, 150);
 }, { immediate: true });
+onMounted(() => {
+  setSessionInfoPanelOpen(true);
+});
+
 onScopeDispose(() => {
+  setSessionInfoPanelOpen(false);
   if (folderLoadingTimer !== undefined) clearTimeout(folderLoadingTimer);
 });
 const folderSignature = computed(() =>
@@ -86,12 +93,13 @@ watch(
 
 const session = computed(() => sessionsStore().sessions.find(item => item.id === props.sessionId));
 const worktree = computed(() => sessionWorktreeDisplay(session.value));
+const { mergedWorkspaces } = useWorkspaceViews();
 const projectName = computed(() => {
   const current = session.value;
   if (current === undefined || worktree.value === null) return null;
   const workspaces = workspacesStore();
   const id = workspaces.workspaceIdForSession(current);
-  return workspaces.mergedWorkspaces.find((item) => item.id === id)?.name ?? null;
+  return mergedWorkspaces.value.find((item) => item.id === id)?.name ?? null;
 });
 const primaryStatus = computed(() => rows.value.find(row => row.primary)?.state.status);
 const primaryMissing = computed(() => worktree.value?.missing === true || primaryStatus.value === 'missing');
@@ -112,9 +120,9 @@ watch(
 );
 
 watch(
-  [() => props.sessionId, contextInspectorEnabled],
-  ([sessionId, enabled], _previous, onCleanup) => {
-    if (!sessionId || !enabled) return;
+  () => props.sessionId,
+  (sessionId, _previous, onCleanup) => {
+    if (!sessionId) return;
     void observeContext(sessionId);
     onCleanup(() => unobserveContext(sessionId));
   },
@@ -124,7 +132,7 @@ watch(
 watch(
   () => [props.ctxUsed, props.ctxMax, props.modelId, props.running, props.compactPhase] as const,
   ([used, max, model, running, phase], [prevUsed, prevMax, prevModel, prevRunning, prevPhase]) => {
-    if (!props.sessionId || !contextInspectorEnabled.value) return;
+    if (!props.sessionId) return;
     const contextChanged = used !== prevUsed || max !== prevMax || model !== prevModel;
     const settled = (prevRunning === true && !running) || (prevPhase === 'compacting' && phase !== 'compacting');
     if (contextChanged || settled) {
@@ -152,14 +160,17 @@ watch(
         />
       </div>
       <SessionInfoContext
-        v-if="sessionId && contextInspectorEnabled"
+        v-if="sessionId"
         :state="contextState"
         :ctx-used="ctxUsed"
         :ctx-max="ctxMax"
+        :loop-control="loopControl"
         :can-compact="Boolean(sessionId) && hasMessages"
         :compact-phase="compactPhase"
         @compact="emit('compact')"
+        @cancel-compact="emit('cancelCompact')"
       />
+      <SessionInfoPluginCards />
       <SessionInfoTabs
         :tabs="tabs"
         :available="available"
@@ -197,14 +208,16 @@ watch(
   box-shadow: var(--shadow-menu, var(--shadow-sm));
 }
 .si-folders { position: relative; min-height: 0; padding: var(--space-3) 0 var(--space-4); }
-.si-folders::after,
-.session-info :deep(.si-context:has(+ .sit .sit-section))::after {
-  content: "";
-  position: absolute;
-  right: var(--space-4);
-  bottom: 0;
-  left: var(--space-4);
-  height: var(--p-hairline);
-  background: var(--color-line);
-}
+  .si-folders::after,
+  .session-info :deep(.si-context:has(+ .sit .sit-section))::after,
+  .session-info :deep(.si-context:has(+ .sipc))::after,
+  .session-info :deep(.sipc:has(+ .sit .sit-section) > .sipc-section:last-child)::after {
+    content: "";
+    position: absolute;
+    right: var(--space-4);
+    bottom: 0;
+    left: var(--space-4);
+    height: var(--p-hairline);
+    background: var(--color-line);
+  }
 </style>

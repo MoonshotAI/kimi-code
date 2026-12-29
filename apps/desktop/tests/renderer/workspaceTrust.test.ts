@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { initClientApi, resetClientApi } from '../../../../packages/app-client/src/client/api';
-import { createFakeKimiWebApi } from '../../../../packages/app-client/src/testing/fakeKimiWebApi';
-import { resetKimiClientDeps, setKimiClientDeps } from '../../../../packages/app-client/src/client/deps';
-import { warningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
-import { useWorkspaceTrustActions } from '../../../../packages/app-client/src/composables/useWorkspaceTrustActions';
+import { initClientApi, resetClientApi } from '../../src/renderer/client/client/api';
+import { createFakeKimiWebApi } from '../../src/renderer/client/testing/fakeKimiWebApi';
+import { resetKimiClientDeps, setKimiClientDeps } from '../../src/renderer/client/client/deps';
+import { warningsStore, workspacesStore } from '../../src/renderer/client/stores';
+import { useWorkspaceTrustActions } from '../../src/renderer/client/composables/useWorkspaceTrustActions';
 
 const { ensureWorkspaceTrust, trustWorkspace: grantWorkspaceTrust } = useWorkspaceTrustActions((key) => key);
 

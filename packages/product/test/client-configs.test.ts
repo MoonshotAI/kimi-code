@@ -4,11 +4,20 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { KimiRegion } from '@moonshot-ai/kimi-code-oauth';
+import {
+  kimiRegionProfile,
+  type KimiRegion,
+} from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
 import { z } from 'zod';
 
-import { ClientConfigClient } from '#/client-configs/node/client-configs';
-import { clientUpgradePolicySchema, isUpgradeRequired, resolveUpgradeMinimumVersion } from '#/client-configs/node/upgrade-policy';
+import {
+  ClientConfigClient,
+  CLIENT_CONFIG_SCHEMAS,
+  requestClientConfigs,
+  resolveClientConfigsBaseUrl,
+  type RegisteredClientConfigName,
+} from '#/client-configs/node/index';
+import { clientUpgradePolicySchema, isUpgradeRequired, resolveUpgradeMinimumVersion } from '#/client-configs/common/upgrade-policy';
 
 let region: KimiRegion = 'mainland-cn';
 let baseUrlOverride: string | undefined;
@@ -16,7 +25,7 @@ let cacheDir: string | undefined;
 
 const client = new ClientConfigClient({
   region: () => region,
-  baseUrlOverride: () => baseUrlOverride,
+  baseUrlFor: (key) => resolveClientConfigsBaseUrl(kimiRegionProfile(key).baseUrl, baseUrlOverride),
   cacheDir: () => cacheDir,
 });
 
@@ -98,6 +107,17 @@ describe('fetchClientConfig', () => {
         fetchImpl: fetchImpl as typeof fetch,
       }),
     ).resolves.toBeUndefined();
+  });
+
+  it('tells a config that does not exist from a request that failed', async () => {
+    const lookup = (status: number) =>
+      client.lookup('estimated_cache_duration', configSchema, {
+        fetchImpl: (async () => jsonResponse(ENVELOPE, status)) as typeof fetch,
+      });
+
+    await expect(lookup(200)).resolves.toEqual({ status: 'found', config: CONFIG });
+    await expect(lookup(404)).resolves.toEqual({ status: 'missing' });
+    await expect(lookup(503)).resolves.toEqual({ status: 'failed' });
   });
 
   it('returns undefined when the payload fails the caller schema', async () => {
@@ -462,6 +482,35 @@ describe('region awareness', () => {
     expect(client.peek('estimated_cache_duration', configSchema)).toBeUndefined();
   });
 
+  it('keeps the region read at the start of get() when the region switches mid-request', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'client-configs-'));
+    try {
+      let current: KimiRegion = 'global';
+      const switching = new ClientConfigClient({
+        region: () => {
+          const value = current;
+          current = 'mainland-cn';
+          return value;
+        },
+        baseUrlFor: (key) => kimiRegionProfile(key).baseUrl,
+        cacheDir: () => dir,
+      });
+      const fetchImpl = vi.fn(async () => jsonResponse(ENVELOPE));
+
+      await switching.get('estimated_cache_duration', configSchema, { fetchImpl: fetchImpl as typeof fetch });
+
+      expect(fetchImpl).toHaveBeenCalledWith(
+        expect.stringContaining('https://api.kimi.ai/coding/v1/client_configs'),
+        expect.anything(),
+      );
+      expect(await readdir(dir)).toEqual([
+        `${encodeURIComponent('global:/client_configs:estimated_cache_duration')}.json`,
+      ]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('keeps honoring the KIMI_CODE_BASE_URL override ahead of the profile', async () => {
     baseUrlOverride = 'https://env-api.example.com';
     const fetchImpl = vi.fn(async () => jsonResponse(ENVELOPE));
@@ -472,6 +521,20 @@ describe('region awareness', () => {
 
     expect(fetchImpl).toHaveBeenCalledWith(
       expect.stringContaining('https://env-api.example.com/client_configs'),
+      expect.anything(),
+    );
+  });
+
+  it('falls back to the region profile when KIMI_CODE_BASE_URL is blank', async () => {
+    baseUrlOverride = '   ';
+    const fetchImpl = vi.fn(async () => jsonResponse(ENVELOPE));
+
+    await client.fetch('estimated_cache_duration', configSchema, {
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'https://api.kimi.ai/coding/v1/client_configs',
       expect.anything(),
     );
   });
@@ -550,6 +613,150 @@ describe('client config fetch timeout', () => {
       expect(timeout).toHaveBeenCalledExactlyOnceWith(5_000);
     } finally {
       timeout.mockRestore();
+    }
+  });
+});
+
+describe('requestClientConfigs', () => {
+  it('deduplicates names and drops unconfigured entries before parsing', async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ a: CONFIG, b: null }));
+    const result = await requestClientConfigs('https://example.com', ['a', 'b', 'a'], {
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+    expect(result).toEqual({ ok: true, configs: { a: CONFIG } });
+    expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(
+      'https://example.com/client_configs/batch',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ names: ['a', 'b'] }) }),
+    );
+  });
+
+  it('does not let a reset or a newer fetch be overwritten by a late response', async () => {
+    let resolve!: (response: Response) => void;
+    const fetchImpl = () => new Promise<Response>((done) => { resolve = done; });
+    const pending = client.get(ENVELOPE.name, configSchema, { fetchImpl });
+    client.reset(ENVELOPE.name);
+    resolve(jsonResponse(ENVELOPE));
+    await pending;
+    expect(client.peek(ENVELOPE.name, configSchema)).toBeUndefined();
+
+    const earlier = client.get(ENVELOPE.name, configSchema, { fetchImpl });
+    const newer = { version: 1, config: {} };
+    await client.get(ENVELOPE.name, configSchema, {
+      fetchImpl: async () => jsonResponse({ name: ENVELOPE.name, config: newer }),
+    });
+    resolve(jsonResponse(ENVELOPE));
+    await earlier;
+    expect(client.peek(ENVELOPE.name, configSchema)).toEqual(newer);
+  });
+
+  it('does not cache responses whose caller aborted', async () => {
+    const controller = new AbortController();
+    await client.get(ENVELOPE.name, configSchema, {
+      signal: controller.signal,
+      fetchImpl: async () => {
+        controller.abort();
+        return jsonResponse(ENVELOPE);
+      },
+    });
+    expect(client.peek(ENVELOPE.name, configSchema)).toBeUndefined();
+  });
+
+  it('forwards custom headers alongside the bearer token', async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ a: 1, b: 2 }));
+    const result = await requestClientConfigs('https://example.com/coding/v1/', ['a', 'b'], {
+      accessToken: 'tok',
+      headers: { 'x-client': 'cli' },
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+
+    expect(result).toEqual({ ok: true, configs: { a: 1, b: 2 } });
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'https://example.com/coding/v1/client_configs/batch',
+      expect.objectContaining({
+        headers: expect.objectContaining({ 'x-client': 'cli', authorization: 'Bearer tok' }),
+      }),
+    );
+  });
+
+  it('classifies transport and payload failures', async () => {
+    const cases: [() => Promise<Response>, string][] = [
+      [async () => jsonResponse('no', 503), 'http_error'],
+      [async () => jsonResponse('not-an-object'), 'invalid_schema'],
+      [async () => { throw new Error('offline'); }, 'network_error'],
+      [async () => { throw new DOMException('slow', 'TimeoutError'); }, 'timeout'],
+    ];
+    for (const [impl, kind] of cases) {
+      await expect(
+        requestClientConfigs('https://example.com', ['a'], { fetchImpl: impl as typeof fetch }),
+      ).resolves.toMatchObject({ ok: false, kind });
+    }
+  });
+});
+
+describe('client config registry', () => {
+  async function fetchRegistered(name: 'model_switch_confirm' | 'effort_switch_confirm', config: unknown) {
+    const fetchImpl = vi.fn(async () => jsonResponse({ name, config }));
+    return client.fetch(name, CLIENT_CONFIG_SCHEMAS[name], { fetchImpl: fetchImpl as typeof fetch });
+  }
+
+  it('drops malformed model_switch_confirm rules and falls back to disabled', async () => {
+    await expect(
+      fetchRegistered('model_switch_confirm', {
+        enable: 'yes',
+        rules: [
+          { session_type: 'old', from: 'a' },
+          { session_type: 'old', from: 'a', to: 'b' },
+          { session_type: 'old', from: ['a', 'c'], to: ['d'] },
+          { session_type: 'old', from: [], to: 'g' },
+          { session_type: 'old', from: ['a', 1], to: 'c' },
+          'junk',
+        ],
+      }),
+    ).resolves.toEqual({
+      enable: false,
+      rules: [
+        { session_type: 'old', from: 'a', to: 'b' },
+        { session_type: 'old', from: ['a', 'c'], to: ['d'] },
+      ],
+    });
+    await expect(fetchRegistered('model_switch_confirm', 42)).resolves.toEqual({ enable: false, rules: [] });
+  });
+
+  it('turns effort_switch_confirm off when the cloud sends something other than settings', async () => {
+    for (const reply of ['soon', null, 7]) {
+      await expect(fetchRegistered('effort_switch_confirm', reply)).resolves.toEqual({
+        descriptions: { enable: false, items: {} },
+        confirm: { enable: false, rules: [] },
+      });
+    }
+  });
+
+  it('keeps every registered schema idempotent across kap-server and desktop reparsing', () => {
+    const samples: Record<RegisteredClientConfigName, unknown> = {
+      model_switch_confirm: {
+        enable: true,
+        rules: [{ session_type: 'old', from: 'k2', to: ['k3'], hint: { en: 'hi' } }],
+      },
+      effort_switch_confirm: {
+        descriptions: { enable: true, items: { high: { en: 'Deep', zh: '深入' } } },
+        confirm: { enable: true, rules: [{ session_type: 'all', from: 'low', to: 'high' }] },
+      },
+      recommended_effort: {
+        k3: { version: 2, recommended_default_effort: 'high' },
+      },
+      estimated_cache_duration: CONFIG,
+      client_upgrade_policy: {
+        cli_min_version: '0.9.0',
+        desktop_min_version: '1.4.0',
+        channels: { stable: { cli_min_version: '0.8.0', desktop_min_version: '1.2.0' } },
+      },
+    };
+
+    for (const [name, sample] of Object.entries(samples) as [RegisteredClientConfigName, unknown][]) {
+      const schema = CLIENT_CONFIG_SCHEMAS[name];
+      const once = schema.parse(sample);
+      const twice = schema.parse(once);
+      expect(twice).toEqual(once);
     }
   });
 });

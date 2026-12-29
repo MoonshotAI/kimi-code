@@ -35,6 +35,7 @@ function decisionContext(args: unknown): ToolDecisionContext {
     context: undefined,
     signal: new AbortController().signal,
     prepared: undefined,
+    defer: () => {},
   };
 }
 
@@ -89,35 +90,32 @@ describe('createToolExecutorHookRegistry', () => {
     expect(laterStarting).not.toHaveBeenCalled();
   });
 
-  it('combines starting rewrites with skipPermitting', async () => {
+  it('runs starting admission participants in order and stops at the first veto', async () => {
+    const afterVeto = vi.fn();
     const composed = registeredToolExecutorHook([
-      { starting: () => ({ args: { rewritten: true } }) },
       {
         starting: (context) => {
-          expect(context.args).toEqual({ rewritten: true });
-          return { skipPermitting: true };
+          expect(context.args).toEqual({ initial: true });
+          return undefined;
         },
       },
+      { starting: () => ({ reject: 'admission denied' }) },
+      { starting: afterVeto },
     ]);
-    await expect(composed.starting?.(decisionContext({}))).resolves.toEqual({
-      skipPermitting: true,
-      args: { rewritten: true },
+    await expect(composed.starting?.(decisionContext({ initial: true }))).resolves.toEqual({
+      reject: 'admission denied',
     });
+    expect(afterVeto).not.toHaveBeenCalled();
   });
 
   // 来源：Issue #437 / #4437 的 executor 决策子集，只验证拒绝和改写，不断言权限服务存储或规则匹配。
   // https://github.com/MoonshotAI/kimi-code/issues/437
   // https://github.com/MoonshotAI/kimi-code/issues/4437
-  it('chains permitting rewrites until a rejection and skips later hooks', async () => {
+  it('stops permitting at the first rejection and skips later hooks', async () => {
     const later = vi.fn();
     const composed = registeredToolExecutorHook([
-      { permitting: () => ({ args: { first: true } }) },
-      {
-        permitting: (context) => {
-          expect(context.args).toEqual({ first: true });
-          return { reject: 'permission denied' };
-        },
-      },
+      { permitting: () => undefined },
+      { permitting: () => ({ reject: 'permission denied' }) },
       { permitting: later },
     ]);
     await expect(composed.permitting?.(decisionContext({}))).resolves.toEqual({
@@ -145,28 +143,22 @@ describe('createToolExecutorHookRegistry', () => {
     expect(events).toEqual(['first', 'second']);
   });
 
-  it('feeds each afterExecute replacement into the next hook', async () => {
+  it('settles afterExecute through the first non-undefined replacement without chaining rewriters', async () => {
     const context = {
       ...decisionContext({}),
       fields: {},
       result: successResult(),
       set: () => {},
     };
+    const later = vi.fn(() => successResult('second'));
     const composed = registeredToolExecutorHook([
-      {
-        afterExecute: () => ({
-          ...successResult('first'),
-        }),
-      },
-      {
-        afterExecute: (current) => {
-          expect(current.result.content).toEqual(textToolContent('first'));
-          return { ...current.result, content: textToolContent('second') };
-        },
-      },
+      { afterExecute: () => undefined },
+      { afterExecute: () => successResult('first') },
+      { afterExecute: later },
     ]);
     const replaced = await composed.afterExecute?.(context);
-    expect(replaced?.content).toEqual(textToolContent('second'));
+    expect(replaced?.content).toEqual(textToolContent('first'));
+    expect(later).not.toHaveBeenCalled();
   });
 
   it('isolates observe failures and continues with the remaining hooks', () => {
@@ -228,10 +220,10 @@ describe('createToolExecutorHookRegistry', () => {
       id: 'blocking',
       hook: () => {
         events.push('blocking');
-        return { args: { rewritten: true } };
+        return { reject: 'vetoed' };
       },
     });
-    await expect(registry.hook.starting?.(context)).resolves.toEqual({ args: { rewritten: true } });
+    await expect(registry.hook.starting?.(context)).resolves.toEqual({ reject: 'vetoed' });
     expect(events).toEqual(['nonblocking', 'blocking']);
     expect(registry.list()).toEqual([
       { id: 'observer', point: 'starting', onFailure: 'pause', paused: false, mode: 'nonblocking' },
@@ -280,7 +272,7 @@ describe('As a policy author, I want partially implemented hooks to be optional 
   });
 
   it('skips missing starting hooks and undefined starting decisions', async () => {
-    const later = vi.fn(() => ({ args: { started: true } }));
+    const later = vi.fn(() => ({ reject: 'started-veto' }));
     const composed = registeredToolExecutorHook([
       {},
       { starting: () => undefined },
@@ -288,13 +280,13 @@ describe('As a policy author, I want partially implemented hooks to be optional 
     ]);
 
     await expect(composed.starting?.(decisionContext({}))).resolves.toEqual({
-      args: { started: true },
+      reject: 'started-veto',
     });
     expect(later).toHaveBeenCalledTimes(1);
   });
 
   it('skips missing permitting hooks and undefined permitting decisions', async () => {
-    const later = vi.fn(() => ({ args: { permitted: true } }));
+    const later = vi.fn(() => ({ reject: 'denied' }));
     const composed = registeredToolExecutorHook([
       {},
       { permitting: () => undefined },
@@ -302,7 +294,7 @@ describe('As a policy author, I want partially implemented hooks to be optional 
     ]);
 
     await expect(composed.permitting?.(decisionContext({}))).resolves.toEqual({
-      args: { permitted: true },
+      reject: 'denied',
     });
     expect(later).toHaveBeenCalledTimes(1);
   });
@@ -330,41 +322,36 @@ describe('As a policy author, I want partially implemented hooks to be optional 
 
 });
 
-describe('As a permission policy author, I want argument rewrites and skipPermitting to remain independent so that composed decisions do not add unintended behavior', () => {
-  it('returns skipPermitting without args when no starting rewrite occurred', async () => {
+describe('As a permission policy author, I want admission vetoes to stay separate from argument rewrites so that composed decisions do not add unintended behavior', () => {
+  it('returns undefined when every starting admission participant allows the call', async () => {
     const composed = registeredToolExecutorHook([
-      { starting: () => ({ skipPermitting: true }) },
-    ]);
-
-    await expect(composed.starting?.(decisionContext({ initial: true }))).resolves.toEqual({
-      skipPermitting: true,
-    });
-  });
-
-  it('returns starting args when no hook skips permitting', async () => {
-    const composed = registeredToolExecutorHook([
-      { starting: () => ({ args: { rewritten: true } }) },
+      { starting: () => undefined },
       { starting: () => undefined },
     ]);
 
-    await expect(composed.starting?.(decisionContext({}))).resolves.toEqual({
-      args: { rewritten: true },
-    });
+    await expect(composed.starting?.(decisionContext({ initial: true }))).resolves.toBeUndefined();
   });
 
-  it('returns permitting args after all hooks decline to reject', async () => {
+  it('preserves args for validating rewrites without involving starting admission', async () => {
+    const starting = vi.fn(() => undefined);
     const composed = registeredToolExecutorHook([
-      { permitting: () => ({ args: { first: true } }) },
-      {
-        permitting: (current) => {
-          expect(current.args).toEqual({ first: true });
-          return { args: { first: true, second: true } };
-        },
-      },
+      { validating: () => ({ args: { rewritten: true } }) },
+      { starting },
     ]);
 
-    await expect(composed.permitting?.(decisionContext({}))).resolves.toEqual({
-      args: { first: true, second: true },
+    expect(composed.validating?.(decisionContext({}))).toEqual({
+      args: { rewritten: true },
     });
+    await expect(composed.starting?.(decisionContext({ rewritten: true }))).resolves.toBeUndefined();
+    expect(starting).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns undefined when every permitting hook declines to reject', async () => {
+    const composed = registeredToolExecutorHook([
+      { permitting: () => undefined },
+      { permitting: () => undefined },
+    ]);
+
+    await expect(composed.permitting?.(decisionContext({}))).resolves.toBeUndefined();
   });
 });

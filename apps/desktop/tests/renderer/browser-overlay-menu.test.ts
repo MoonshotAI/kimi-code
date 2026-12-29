@@ -1,5 +1,5 @@
 import type { BrowserOverlayClosed } from '../../src/shared/browser-overlay';
-import type { ModelSelectMenuAction } from '@moonshot-ai/app-core/model-select-menu';
+import type { ModelSelectMenuAction } from '../../src/renderer/core/modelSelectMenu';
 import { effectScope, isProxy, reactive } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,7 +12,7 @@ let actionListener:
   | undefined;
 let closedListener: ((payload: BrowserOverlayClosed) => void) | undefined;
 
-vi.mock('@moonshot-ai/app-ui', async () => {
+vi.mock('../../src/renderer/ui', async () => {
   const { ref } = await import('vue');
   return {
     openDialogCount: ref(0),
@@ -233,6 +233,33 @@ describe('browser overlay menu renderer adapter', () => {
     expect(menu.open.value).toBe(true);
     scope.stop();
   });
+
+  it('carries a retiring model upgrade into the native model menu payload', async () => {
+    const { registerBrowserOverlayMenu } = await import('../../src/renderer/lib/browserOverlayMenu');
+    const scope = effectScope();
+    const retiring = reactive({ id: 'p/old', provider: 'p', model: 'old', maxContextSize: 131072, upgrade: { model: 'p/new', retirementAt: '2026-12-31T16:00:00Z' } });
+    const replacement = reactive({ id: 'p/new', provider: 'p', model: 'new', displayName: 'New Model', maxContextSize: 262144 });
+    const state = reactive({
+      models: [retiring, replacement],
+      recentModels: [retiring],
+      providerModels: [retiring, replacement],
+      providers: [{ id: 'p', label: 'Provider P' }],
+      activeProvider: 'p',
+      activeProviderLabel: 'Provider P',
+      currentModelId: 'p/old',
+    });
+    const menu = scope.run(() =>
+      registerBrowserOverlayMenu({ id: 'composer.models', width: 240, maxHeight: 480, items: () => [], modelMenu: () => state, onSelect: vi.fn() }),
+    )!;
+
+    menu.showAt({ x: 800, y: 700, width: 120, height: 32 });
+    const sent = openMenu.mock.lastCall![0].modelMenu;
+    expect(sent.models[0].upgrade).toEqual({ model: 'p/new', retirementAt: '2026-12-31T16:00:00Z' });
+    expect(isProxy(sent.models[0].upgrade)).toBe(false);
+    expect(sent.recentModels[0].upgrade).toEqual({ model: 'p/new', retirementAt: '2026-12-31T16:00:00Z' });
+    expect(() => structuredClone(sent)).not.toThrow();
+    scope.stop();
+  });
 });
 
 
@@ -376,7 +403,7 @@ it('does not reopen a closing menu when an asynchronous action refreshes it', as
 });
 
 it('closes an open menu when an app dialog opens', async () => {
-  const { openDialogCount } = await import('@moonshot-ai/app-ui');
+  const { openDialogCount } = await import('../../src/renderer/ui');
   const { registerBrowserOverlayMenu } = await import('../../src/renderer/lib/browserOverlayMenu');
   const onClose = vi.fn();
   const scope = effectScope();
@@ -401,7 +428,7 @@ it('closes an open menu when an app dialog opens', async () => {
 });
 
 it('discards pending menu data when an app dialog opens', async () => {
-  const { openDialogCount } = await import('@moonshot-ai/app-ui');
+  const { openDialogCount } = await import('../../src/renderer/ui');
   const { registerBrowserOverlayMenu } = await import('../../src/renderer/lib/browserOverlayMenu');
   const scope = effectScope();
   const menu = scope.run(() => registerBrowserOverlayMenu({ id: 'dialog-dismiss-pending', items: () => [], onSelect() {} }))!;
@@ -429,5 +456,42 @@ it('registers a menu when native randomUUID is unavailable', async () => {
     menuId: '01010101-0101-4101-8101-010101010101',
   }));
   expect(menu.open.value).toBe(true);
+  scope.stop();
+});
+
+it('reopens immediately when toggled during a pending close and ignores the old close callback', async () => {
+  const { registerBrowserOverlayMenu } = await import('../../src/renderer/lib/browserOverlayMenu');
+  const onClose = vi.fn();
+  const scope = effectScope();
+  const menu = scope.run(() =>
+    registerBrowserOverlayMenu({
+      id: 'composer-reopen-during-close',
+      modelMenu: () => ({ models: [], recentModels: [], providerModels: [], providers: [], activeProvider: '', activeProviderLabel: '' }),
+      items: () => [],
+      onSelect: vi.fn(),
+      onClose,
+    }),
+  )!;
+  const trigger = { getBoundingClientRect: () => ({ x: 10, y: 100, width: 120, height: 32 }) } as HTMLElement;
+
+  menu.toggle(trigger);
+  const firstMenuId = openMenu.mock.lastCall![0].menuId as string;
+  expect(menu.open.value).toBe(true);
+
+  menu.close();
+  expect(menu.open.value).toBe(false);
+
+  menu.toggle(trigger);
+  const secondMenuId = openMenu.mock.lastCall![0].menuId as string;
+  expect(secondMenuId).not.toBe(firstMenuId);
+  expect(menu.open.value).toBe(true);
+
+  closedListener?.({ menuId: firstMenuId, reason: 'dismiss' });
+  expect(menu.open.value).toBe(true);
+  expect(onClose).not.toHaveBeenCalled();
+
+  closedListener?.({ menuId: secondMenuId, reason: 'escape' });
+  expect(menu.open.value).toBe(false);
+  expect(onClose).toHaveBeenCalledOnce();
   scope.stop();
 });

@@ -9,7 +9,6 @@ import type {
   ThinkingEffort,
   WorkspaceTarget,
 } from '@moonshot-ai/kimi-code-sdk';
-import { formatBusinessWorkspaceName } from '@moonshot-ai/kimi-code-oauth';
 
 import {
   confirmThenPerformModelSwitch,
@@ -20,10 +19,15 @@ import {
   DEFAULT_OAUTH_PROVIDER_NAME,
   OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE,
 } from '../constant/kimi-tui';
-import { refreshEffortSwitchConfig } from '#/utils/effort-switch-config';
-import { refreshModelSwitchConfirmConfig } from '#/utils/model-switch-confirm-config';
+import { t } from '#/tui/i18n';
+import {
+  refreshClientConfigs,
+  resetSwitchConfirmConfigs,
+  SWITCH_CONFIRM_CONFIG_NAMES,
+} from '#/utils/switch-confirm-configs';
 import { refreshKimiRegion } from '#/utils/region';
 import {
+  businessWorkspaceLabel,
   firstNonEmptyWorkspaceName,
   isBusinessMembershipRevokedResult,
   toManagedWorkspaceSummary,
@@ -54,12 +58,12 @@ function switchedWorkspaceDisplayName(
   profile: ManagedAccountProfile | undefined,
 ): string {
   if (target.kind === 'business') {
-    return formatBusinessWorkspaceName(profile?.workspaceName ?? chosen.name);
+    return businessWorkspaceLabel(profile?.workspaceName ?? chosen.name);
   }
   const nickname = profile?.nickname || chosen.name;
   return nickname.length > 0 && nickname !== 'Personal'
-    ? `${nickname} · Personal workspace`
-    : 'Personal workspace';
+    ? t({ en: `${nickname} · Personal workspace`, zh: `${nickname} · 个人空间` })
+    : t({ en: 'Personal workspace', zh: '个人空间' });
 }
 
 export interface AuthFlowHost {
@@ -114,7 +118,7 @@ export class AuthFlowController {
       managedWorkspace: null,
     });
     this.host.setAuthRequired(true);
-    this.host.appendStartupNotice(OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE);
+    this.host.appendStartupNotice(t(OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE));
     this.host.setStartupReady();
   }
 
@@ -195,6 +199,7 @@ export class AuthFlowController {
         await this.host.harness.auth.logout(DEFAULT_OAUTH_PROVIDER_NAME, { reason: 'revoked' });
       } catch {}
     }
+    resetSwitchConfirmConfigs();
     try {
       refreshKimiRegion();
     } catch {}
@@ -289,10 +294,7 @@ export class AuthFlowController {
       if (retainedModel !== undefined) {
         try {
           const accessToken = await this.host.harness.auth.getCachedAccessToken();
-          await Promise.all([
-            refreshModelSwitchConfirmConfig({ accessToken }),
-            refreshEffortSwitchConfig({ accessToken }),
-          ]);
+          await refreshClientConfigs(SWITCH_CONFIRM_CONFIG_NAMES, { accessToken });
         } catch {}
         this.host.setAppState({
           availableModels,
@@ -376,10 +378,7 @@ export class AuthFlowController {
     const selected = defaultModel !== undefined ? availableModels[defaultModel] : undefined;
     try {
       const accessToken = await host.harness.auth.getCachedAccessToken();
-      await Promise.all([
-        refreshModelSwitchConfirmConfig({ accessToken }),
-        refreshEffortSwitchConfig({ accessToken }),
-      ]);
+      await refreshClientConfigs(SWITCH_CONFIRM_CONFIG_NAMES, { accessToken });
     } catch {}
     if (options?.skipWorkspaceRefresh !== true) {
       void this.refreshManagedWorkspaceInBackground();

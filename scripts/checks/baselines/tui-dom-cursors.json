@@ -1,0 +1,20 @@
+{
+  "chalk-inverse": {
+    "apps/kimi-code/src/tui/components/dialogs/goal-queue-manager.ts": 1
+  },
+  "cursor-marker": {
+    "apps/kimi-code/src/tui/components/dialogs/goal-queue-manager.ts": 1
+  },
+  "fake-cursor-marker": {
+    "apps/kimi-code/src/tui/components/dialogs/feedback-input-dialog.ts": 2,
+    "apps/kimi-code/src/tui/components/editor/custom-editor.ts": 4
+  },
+  "raw-ansi-inverse": {
+    "apps/kimi-code/src/tui/components/dialogs/feedback-input-dialog.ts": 1,
+    "apps/kimi-code/src/tui/components/editor/custom-editor.ts": 1
+  },
+  "raw-pi-cursor-escape": {
+    "apps/kimi-code/src/tui/components/dialogs/api-key-input-dialog.ts": 1,
+    "apps/kimi-code/src/tui/components/dialogs/custom-registry-import.ts": 1
+  }
+}

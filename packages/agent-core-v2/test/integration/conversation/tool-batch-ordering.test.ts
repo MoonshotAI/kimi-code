@@ -6,10 +6,7 @@ import { call, reply, say } from '@moonshot-ai/testkit/model';
 import { verifyModelOnce } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base } from 'vitest';
 
-import { HostEnvironmentService } from '#/os/backends/node-local/hostEnvironmentService';
-import { IHostEnvironment } from '#/os/interface/hostEnvironment';
-
-import { appService, createTestAgent, permissionModeServices, type AgentTestContext } from '../../harness/agent';
+import { createTestAgent, permissionModeServices, realHostServices, type AgentTestContext } from '../../harness/agent';
 import { testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness/testkit';
 
 interface OrderingFixtures extends TestkitAgentFixtures {
@@ -20,10 +17,8 @@ const test = base.extend<OrderingFixtures>({
   ...testkitAgentFixtures(),
   agent: async ({ model }, use) => {
     const workDir = mkdtempSync(join(tmpdir(), 'tool-batch-ordering-'));
-    const host = new HostEnvironmentService();
-    await host.ready;
     const agent = Object.assign(
-      createTestAgent({ cwd: workDir, model }, permissionModeServices('yolo'), appService(IHostEnvironment, host)),
+      createTestAgent({ cwd: workDir, model }, permissionModeServices('yolo'), await realHostServices()),
       { workDir },
     );
     try {
@@ -116,4 +111,32 @@ test('preserves UTF-8 BOM and CRLF bytes when editing the LF text returned by Re
   expect(toolOutput(requests, 1, 'call_read')).toBe('1\talpha\n2\tbeta');
   expect(toolOutput(requests, 2, 'call_edit')).toContain('Replaced 1 occurrence in sample.txt');
   expect(readFileSync(file)).toEqual(Buffer.concat([bom, Buffer.from('one\r\ntwo\r\n')]));
+});
+
+test.for([
+  { outcome: 'edits an unchanged unique match', duplicate: false },
+  { outcome: 'preserves a new duplicate', duplicate: true },
+])('Edit after approval: $outcome', async ({ duplicate }, { agent, model }) => {
+  await agent.rpc.setPermission({ mode: 'manual' });
+  const file = join(agent.workDir, 'build.ini');
+  const initial = '[release]\nworkers=2\n';
+  const saved = initial + '[preview]\nworkers=2\n';
+  writeFileSync(file, initial);
+  model.script(
+    call('Read', { path: 'build.ini' }, { id: 'read_build' }),
+    call('Edit', { path: 'build.ini', old_string: 'workers=2', new_string: 'workers=4' }, { id: 'edit_build' }),
+    say('Understood.'),
+  );
+
+  await agent.rpc.prompt({ input: [{ type: 'text', text: 'Set release workers to four.' }] });
+  const approval = await agent.takeApprovalRequest();
+  expect(toolOutput(model.requests('main'), 1, 'read_build')).toContain('workers=2');
+  expect(readFileSync(file, 'utf8')).toBe(initial);
+  if (duplicate) writeFileSync(file, saved);
+  approval.respond({ decision: 'approved' });
+  expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+  const result = toolOutput(model.requests('main'), 2, 'edit_build');
+  expect(readFileSync(file, 'utf8')).toBe(duplicate ? saved : '[release]\nworkers=4\n');
+  expect(result).toContain(duplicate ? 'ERROR: Tool execution failed' : 'Replaced 1 occurrence');
 });

@@ -4,7 +4,7 @@ import { assign, fromCallback, sendTo, setup, type Snapshot } from 'xstate';
 import { createDecorator, IInstantiationService } from '#/_base/di/instantiation';
 import { IntervalTimer } from '#/_base/utils/timer';
 import type { CronJobOrigin, CronMissedOrigin, ContextMessage } from '#/agent/contextMemory/types';
-import { IAgentLoopService, type Turn } from '#/agent/loop/loop';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import {
   AgentActorService,
   type AgentActorContext,
@@ -432,7 +432,7 @@ export interface IAgentCronService {
   handleMissed(
     tasks: readonly CronTask[],
     renderMissedNotification: (tasks: readonly CronTask[]) => readonly ContentPart[],
-  ): Turn | undefined;
+  ): void;
   emitScheduled(task: CronTask, agentId?: string): void;
   emitDeleted(taskId: string, agentId?: string): void;
   tick(): Promise<void>;
@@ -559,14 +559,13 @@ export class AgentCronService extends AgentActorService<CronModelState> implemen
   handleMissed(
     tasks: readonly CronTask[],
     renderMissedNotification: (tasks: readonly CronTask[]) => readonly ContentPart[],
-  ): Turn | undefined {
-    if (tasks.length === 0) return undefined;
+  ): void {
+    if (tasks.length === 0) return;
     const origin: CronMissedOrigin = { kind: 'cron_missed', count: tasks.length };
     this.actor.get(IAgentLoopService).notify({
       message: { role: 'user', content: [...renderMissedNotification(tasks)], origin },
     });
     telemetryOf(this.actor).track2(CRON_MISSED, { count: tasks.length });
-    return undefined;
   }
 
   emitScheduled(task: CronTask, agentId?: string): void {

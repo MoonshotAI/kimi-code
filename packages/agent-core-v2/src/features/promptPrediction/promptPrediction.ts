@@ -5,6 +5,7 @@ import type { ResponseFormat } from '@moonshot-ai/core/llm/request';
 export const PROMPT_PREDICTION_FLAG_ID = 'prompt_prediction';
 export const PROMPT_PREDICTION_FLAG_ENV = 'KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION';
 export const PROMPT_PREDICTION_TIMEOUT_MS = 20_000;
+export const PROMPT_PREDICTION_MAX_TURN_AGE_MS = 15 * 60 * 1000;
 export const PROMPT_PREDICTION_MAX_OUTPUT_TOKENS = 512;
 export const PROMPT_PREDICTION_MAX_CHARS = 2_000;
 
@@ -101,7 +102,7 @@ export type PromptPredictionCancelReason = typeof PROMPT_PREDICTION_CANCEL_REASO
 
 export interface PromptPredictionInput {
   readonly predictionId: string;
-  readonly expectedTurnId: number;
+  readonly expectedTurnId?: number;
 }
 
 export interface ISessionPromptPredictionService {

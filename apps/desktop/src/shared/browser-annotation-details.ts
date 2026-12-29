@@ -1,6 +1,6 @@
 import { defineBrowserValidator } from './browser-validator';
 import { Type, type Static } from 'typebox';
-import { parseBrowserCapture, type BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
+import { parseBrowserCapture, type BrowserCapture } from '../renderer/core/browserReference';
 
 export const ANNOTATION_DETAIL_LABELS = ['annotation', 'classes', 'geometry', 'semantics', 'data', 'source', 'pageTitle', 'url', 'capturedAt', 'viewport', 'width', 'height', 'zoom', 'pixelRatio', 'size', 'position', 'copy', 'insert', 'more', 'less', 'items', 'item', 'base', 'interaction', 'responsive', 'theme', 'truncated', 'copied', 'copyFailed'] as const;
 export const BrowserAnnotationDetailLabelsSchema = Type.Record(Type.Enum(ANNOTATION_DETAIL_LABELS), Type.String({ maxLength: 256 }));

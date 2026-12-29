@@ -43,9 +43,24 @@ const nonPrintingCharRegex = /^(?:\p{Default_Ignorable_Code_Point}|\p{Control}|\
 const markCharRegex = /^\p{Mark}$/v;
 // Marks that terminals allocate cells for when attached to a base character.
 // This includes Unicode spacing marks and non-spacing exceptions in legacy wcwidth tables.
-const terminalSpacingMarkRegex =
-	/^(?:[\p{Spacing_Mark}--[\u1734\u302E\u302F]]|[\u065F\u0F7F\u102B\u102C\u1031\u1033-\u1035\u1038\u103A-\u103E])+$/v;
-const rgiEmojiRegex = /^\p{RGI_Emoji}$/v;
+// A lookahead instead of a `v` set difference, which takes about 10 ms to compile.
+export const terminalSpacingMarkRegex =
+	/^(?:(?![\u1734\u302E\u302F])\p{Spacing_Mark}|[\u065F\u0F7F\u102B\u102C\u1031\u1033-\u1035\u1038\u103A-\u103E])+$/u;
+
+const emojiPresentationRegex = /^(?![\u{1F1E6}-\u{1F1FF}])\p{Emoji_Presentation}$/u;
+let rgiEmojiRegex: RegExp | undefined;
+
+/**
+ * Same result as `/^\p{RGI_Emoji}$/v`. That regex takes about 10 ms to compile,
+ * so it is only created for the first segment with more than one code point.
+ */
+export function isRgiEmoji(segment: string): boolean {
+	const cp = segment.codePointAt(0);
+	if (cp === undefined) return false;
+	if (segment.length === (cp > 0xffff ? 2 : 1)) return emojiPresentationRegex.test(segment);
+	rgiEmojiRegex ??= /^\p{RGI_Emoji}$/v;
+	return rgiEmojiRegex.test(segment);
+}
 
 // Cache for non-ASCII strings
 const WIDTH_CACHE_SIZE = 4096;
@@ -236,7 +251,7 @@ function* segmentGraphemes(text: string): Generator<string> {
  * Intl.Segmenter costs about 15x more than the slicing it serves, which made one non-ASCII
  * character slow down every row of a fullscreen frame.
  */
-function graphemesOf(text: string): Iterable<string> {
+export function graphemesOf(text: string): Iterable<string> {
 	return isStandaloneGraphemeRun(text) ? text : segmentGraphemes(text);
 }
 
@@ -248,7 +263,7 @@ const singleUnitWidths = new Map<number, number>();
  * Based on code from the string-width library, but includes a possible-emoji
  * check to avoid running the RGI_Emoji regex unnecessarily.
  */
-function graphemeWidth(segment: string): number {
+export function graphemeWidth(segment: string): number {
 	if (segment.length !== 1) return clusterWidth(segment);
 	const code = segment.charCodeAt(0);
 	if (code >= 0x20 && code <= 0x7e) return 1;
@@ -273,7 +288,7 @@ function clusterWidth(segment: string): number {
 	}
 
 	// Emoji check with pre-filter
-	if (couldBeEmoji(segment) && rgiEmojiRegex.test(segment)) {
+	if (couldBeEmoji(segment) && isRgiEmoji(segment)) {
 		return 2;
 	}
 
@@ -548,7 +563,7 @@ export function asciiVisibleWidthWithinLimit(line: string, limit: number): numbe
  * expanded to the fixed width used by layout so terminal tab stops cannot wrap
  * a logical line, while tabs inside terminal string sequences stay untouched.
  */
-const THAI_LAO_AM_REGEX = /[\u0e33\u0eb3]/;
+export const THAI_LAO_AM_REGEX = /[\u0e33\u0eb3]/;
 const THAI_LAO_AM_GLOBAL_REGEX = /[\u0e33\u0eb3]/g;
 
 export function normalizeTerminalOutput(str: string): string {
@@ -610,7 +625,7 @@ function asciiVisibleWidth(str: string): number {
 }
 
 /** Length of the ANSI/OSC/APC escape sequence starting at `pos`, or 0 if there is none. */
-function ansiCodeLength(str: string, pos: number): number {
+export function ansiCodeLength(str: string, pos: number): number {
 	if (pos >= str.length || str.charCodeAt(pos) !== 0x1b) return 0;
 
 	const next = str[pos + 1];
@@ -649,7 +664,7 @@ interface ActiveHyperlink {
 	terminator: Osc8Terminator;
 }
 
-function parseOsc8Hyperlink(ansiCode: string): ActiveHyperlink | null | undefined {
+export function parseOsc8Hyperlink(ansiCode: string): ActiveHyperlink | null | undefined {
 	if (!ansiCode.startsWith("\x1b]8;")) {
 		return undefined;
 	}

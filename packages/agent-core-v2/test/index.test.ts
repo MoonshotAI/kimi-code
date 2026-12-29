@@ -27,7 +27,7 @@ import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
-import { historyEntryFromContext } from '#/agent/loop/history';
+import { createAssistantMessage } from '@moonshot-ai/core/llm/message';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { ToolsUpdateStore } from '#/features/todo/todoOps';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -79,6 +79,8 @@ const V2_ONLY_RECORD_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 const V2_RECORD_TYPES: ReadonlySet<string> = new Set([
+  'auto_review.ancestry_recorded',
+  'auto_review.decision',
   'tower_mode.enter',
   'tower_mode.exit',
   'task.started',
@@ -273,6 +275,7 @@ describe('conversation-time checkpoint registration', () => {
     'goalForkNotice',
     'turn',
     'fullCompaction.wireRanges',
+    'toolSelect',
   ]);
   const CONTEXT_OWNER_STATE = 'contextMemory';
   const CONTEXT_EVENTS: readonly Event2Class[] = [
@@ -621,12 +624,11 @@ describe('AgentRecords persistence metadata', () => {
     expect(restored.size).toBe(restored.estimated);
     expect(restored.size).toBeGreaterThan(0);
 
-    context.remind(historyEntryFromContext({
-      role: 'assistant',
-      content: [{ type: 'text', text: 'restored answer' }],
-      toolCalls: [],
-      usage: { inputOther: 40, output: 2, inputCacheRead: 0, inputCacheCreation: 0 },
-    }));
+    context.remind(createAssistantMessage(
+      [{ type: 'text', text: 'restored answer' }],
+      [],
+      { usage: { inputOther: 40, output: 2, inputCacheRead: 0, inputCacheCreation: 0 } },
+    ));
     context.flushReminders();
     expect(tokenCounting.get()).toEqual({
       size: 42,

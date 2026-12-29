@@ -37,7 +37,6 @@ import {
   isMissingConfiguredModelError,
   ISessionTokenCountingService,
   ISessionUsageService,
-  lastUserMessage,
   MAIN_AGENT_ID,
   subscribeLegacyTurnEvents,
   toDisposable,
@@ -89,6 +88,7 @@ interface ApprovalInteractionPayload {
   readonly toolName: string;
   readonly action: string;
   readonly display: ToolInputDisplay;
+  readonly approvalDetail?: ApprovalRequest['approvalDetail'];
 }
 
 /** The v2 question payload (`agent-core-v2/src/features/interaction/question.ts`). */
@@ -167,7 +167,6 @@ export class SessionEventWiring {
     this.agentSubscriptions.set(agentId, [
       subscribeLegacyTurnEvents(bus, {
         agentId,
-        fallbackMessage: () => (loop === undefined ? undefined : lastUserMessage(loop.rawHistory())),
         isTurnEnding: () => loop?.snapshot().turn?.ending === true,
         snapshot: () => loop?.snapshot(),
         onEvent: (event) => {
@@ -231,6 +230,7 @@ export class SessionEventWiring {
         toolName: payload.toolName,
         action: payload.action,
         display: payload.display,
+        approvalDetail: payload.approvalDetail,
         sessionId: this.session.id,
         agentId: payload.agentId ?? interactionAgentId(interaction) ?? MAIN_AGENT_ID,
       });

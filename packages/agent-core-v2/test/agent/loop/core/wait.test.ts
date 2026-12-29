@@ -4,7 +4,7 @@ import { createAssistantMessage, createUserMessage } from '@moonshot-ai/core/llm
 import { createPolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
 import type { LlmOutcome } from '@moonshot-ai/core/llm/response';
 import { emptyUsage } from '@moonshot-ai/core/llm/usage';
-import { abortedToolOutcome } from '@moonshot-ai/core/loop/tool/outcome';
+import { abortedToolOutcome, rawToolOutcome } from '@moonshot-ai/core/loop/tool/outcome';
 import {
   createTurn,
   type FullLoopLlmRequester,
@@ -272,9 +272,9 @@ describe('loop.wait', () => {
       policy: createPolicyRegistry(),
       executeBatch: () => {
         batchCount += 1;
-        return { outcomes: [] };
+        return { results: [] };
       },
-      abortBatch: () => ({ outcomes: [] }),
+      abortBatch: () => ({ results: [] }),
       hooks: {
         starting: async () => {
           startingCount += 1;
@@ -291,6 +291,8 @@ describe('loop.wait', () => {
       },
       transition: (run) => run(),
       report: () => undefined,
+      peekInput: () => undefined,
+      queueInput: () => undefined,
       committed: () => undefined,
       signal: new AbortController().signal,
     };
@@ -349,7 +351,11 @@ describe('loop.wait', () => {
       policy: createPolicyRegistry(),
       executeBatch: (batch) => {
         order.push('tools.abort');
-        return { outcomes: batch.calls.map((call) => abortedToolOutcome(call.toolCall, batch.aborted?.reason)) };
+        const results = batch.calls.map((call) => {
+          const outcome = abortedToolOutcome(call.toolCall, batch.aborted?.reason);
+          return { outcome, raw: rawToolOutcome(outcome) };
+        });
+        return { results };
       },
       abortBatch: () => undefined,
       hooks: {
@@ -380,6 +386,8 @@ describe('loop.wait', () => {
       },
       transition: (run) => run(),
       report: () => undefined,
+      peekInput: () => undefined,
+      queueInput: () => undefined,
       committed: () => undefined,
       signal: new AbortController().signal,
       abortGraceMs: 1_000,
@@ -436,7 +444,7 @@ describe('loop.wait', () => {
     const endingRuntime: TurnRuntime = {
       requester: () => echoRequester(),
       policy: createPolicyRegistry(),
-      executeBatch: () => ({ outcomes: [] }),
+      executeBatch: () => ({ results: [] }),
       abortBatch: () => undefined,
       hooks: {
         ending: async (event, ctx) => {
@@ -467,6 +475,8 @@ describe('loop.wait', () => {
       },
       transition: (run) => run(),
       report: () => undefined,
+      peekInput: () => undefined,
+      queueInput: () => undefined,
       committed: () => undefined,
       signal: new AbortController().signal,
     };
@@ -509,7 +519,7 @@ describe('loop.wait', () => {
     const baseRuntime: TurnRuntime = {
       requester: () => echoRequester(),
       policy: createPolicyRegistry(),
-      executeBatch: () => ({ outcomes: [] }),
+      executeBatch: () => ({ results: [] }),
       abortBatch: () => undefined,
       hooks: {},
       extensions: {},
@@ -517,6 +527,8 @@ describe('loop.wait', () => {
       emit: () => undefined,
       transition: (run) => run(),
       report: () => undefined,
+      peekInput: () => undefined,
+      queueInput: () => undefined,
       committed: () => undefined,
       signal: new AbortController().signal,
     };

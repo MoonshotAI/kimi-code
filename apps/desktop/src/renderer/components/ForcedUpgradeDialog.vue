@@ -1,56 +1,36 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, watch } from 'vue';
+import { computed, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Dialog } from '@moonshot-ai/app-ui';
-import { Markdown } from '@moonshot-ai/app-markdown';
-import { useUpdateStatus } from '@moonshot-ai/app-client/composables';
-import { configStore } from '@moonshot-ai/app-client/stores';
-import { createForcedUpgradeController, resolveForcedUpgradeChannel } from '../lib/forcedUpgrade';
-import { getKimiWebApi } from '../api';
+import { Button, Dialog } from '../ui';
+import { formatDuration } from '../core/lib';
+import { Markdown } from '../markdown';
+import { useForcedUpgrade } from '../composables/useForcedUpgrade';
 
 const emit = defineEmits<{ 'update:visible': [value: boolean] }>();
 const { t, locale } = useI18n();
-const update = useUpdateStatus();
-const config = configStore();
-const currentVersion = typeof __KIMI_CLIENT_VERSION__ === 'string' ? __KIMI_CLIENT_VERSION__ : '';
-const ready = computed(() => config.config !== null);
-const channel = computed(() => resolveForcedUpgradeChannel(
-  currentVersion,
-  config.config?.updateChannel,
-));
-const controller = createForcedUpgradeController({
-  currentVersion,
-  supported: !import.meta.env.DEV && currentVersion !== '' && !currentVersion.includes('-preview.') && update.canCheck,
-  ready,
-  status: update.status,
-  channel,
-  fetchPolicy: () => getKimiWebApi().getClientConfig('client_upgrade_policy', { background: false }),
-  check: update.check,
-  download: update.download,
-  install: update.install,
-});
-
 const {
+  currentVersion,
   phase,
   visible,
   minimumVersion,
   targetVersion,
   remainingSeconds,
   errorMessage,
-  start,
+  percent,
+  releaseNotes,
+  evaluate,
+  prompt,
   skip,
   upgrade,
   retry,
   restart,
-  dispose,
-} = controller;
+} = useForcedUpgrade();
 
 const title = computed(() => phase.value === 'prompt'
   ? t('sidebar.forcedUpgradeTitle')
   : t('sidebar.forcedUpgradeProgressTitle'));
-const percent = computed(() => update.status.value.percent ?? 0);
 const changelogText = computed(() => {
-  const notes = update.status.value.releaseNotes;
+  const notes = releaseNotes.value;
   if (notes === undefined) return '';
   const primary = locale.value.toLowerCase().startsWith('zh') ? notes.zh : notes.en;
   return (primary ?? notes.zh ?? notes.en ?? '').trim();
@@ -60,12 +40,11 @@ const errorText = computed(() => {
   return errorMessage.value || t('sidebar.forcedUpgradeFailed');
 });
 const skipText = computed(() => remainingSeconds.value > 0
-  ? t('sidebar.forcedUpgradeSkipIn', { seconds: remainingSeconds.value })
+  ? t('sidebar.forcedUpgradeSkipIn', { duration: formatDuration(remainingSeconds.value * 1000, locale.value, { secondsDisplay: 'always' }) })
   : t('sidebar.updateSkip'));
 
 watch(visible, (value) => emit('update:visible', value), { immediate: true });
-onMounted(() => { void start(); });
-onUnmounted(dispose);
+defineExpose({ evaluate, prompt });
 </script>
 
 <template>

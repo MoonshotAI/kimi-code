@@ -93,6 +93,17 @@ describe('readMediaChip', () => {
     expect(text).toMatch(/B|KB|MB/);
   });
 
+  it.each([
+    [900, '900 B'],
+    [1536, '1.5 KB'],
+    [3 * 1024 * 1024, '3.0 MB'],
+  ])('gives the size of a %i byte image in a readable unit', (bytes, size) => {
+    const b64 = Buffer.alloc(bytes).toString('base64');
+    expect(readMediaChip(call('ReadMediaFile'), result(imageOutput('/tmp/a.png', b64)))).toBe(
+      `image (image/png, ${size})`,
+    );
+  });
+
   it('returns empty string on error so the truncated body shows the error', () => {
     expect(readMediaChip(call('ReadMediaFile'), result('boom', true))).toBe('');
   });

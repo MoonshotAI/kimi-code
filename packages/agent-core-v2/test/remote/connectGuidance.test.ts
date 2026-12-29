@@ -88,4 +88,24 @@ describe('connectWithGuidance', () => {
     expect(message).toContain('was not found on command:sandbox.');
     expect(message).toContain('the absolute path your launcher command invokes');
   });
+
+  it.each([
+    ['an ssh host', { type: 'ssh', host: 'dev-box' }, '0.1.0', 'ssh:dev-box reports version 0.1.0, below the required minimum 2.0.0', 'the executor path (~/.kimi-code/bin/kimi)'],
+    ['a container', { type: 'docker', container: 'web', remoteBin: 'kimi' }, undefined, 'docker:web reports version unknown, below the required minimum 2.0.0', "install it as `kimi` on the target's PATH"],
+  ] as const)('tells the user which version runs on %s and how to upgrade it', async (_label, launcher, executorVersion, summary, location) => {
+    const failure = new HandshakeError('executor is too old', { kind: 'incompatible', executorVersion, minExecutorVersion: '2.0.0' });
+    const attempt = connectWithGuidance(async () => { throw failure; }, { launcher });
+
+    await expect(attempt).rejects.toMatchObject({
+      name: 'HandshakeError',
+      kind: 'incompatible',
+      executorVersion,
+      minExecutorVersion: '2.0.0',
+      cause: failure,
+    });
+    await expect(attempt).rejects.toThrow('executor is too old\n\n');
+    await expect(attempt).rejects.toThrow(summary);
+    await expect(attempt).rejects.toThrow('Upgrade the executor on the target: ');
+    await expect(attempt).rejects.toThrow(location);
+  });
 });

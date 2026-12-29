@@ -220,7 +220,6 @@ await test('backdoor: each pattern is reported with its line and what to do inst
     'Bearer ': 'const header = `Bearer ${token}`;',
     'kimi-code.bearer.': "const protocol = 'kimi-code.bearer.' + token;",
     'server.token': "const token = join(home, 'server.token');",
-    '--debug-endpoints': "const args = ['web', '--debug-endpoints'];",
     '--dangerous-bypass-auth': "const args = ['web', '--dangerous-bypass-auth'];",
     '--socket': "const args = ['web', '--socket', path];",
     '--allow-remote-shutdown': "const args = ['web', '--allow-remote-shutdown'];",
@@ -487,7 +486,7 @@ await test('formatReport groups findings by rule and says why the rule exists an
   assert.match(report, /Why: Drivers must not cover for the product\./);
   assert.match(report, /Why: This masks flakiness\./);
   assert.match(report, /Why: This weakens the shared UI assertions\./);
-  assert.match(report, /scripts\/checks\/e2e-boundary\.json with a reason and reviewed by CODEOWNERS/);
+  assert.match(report, /scripts\/checks\/e2e-boundary\.json with a reason and reviewed by a maintainer/);
   assert.deepEqual(formatReport([]), []);
 });
 

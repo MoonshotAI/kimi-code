@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { catalogProblems, readCatalog, sourceProblems } from './e2e-cache-catalog.mjs';
@@ -22,6 +23,54 @@ const breaks = {
   coverage: [{ kind: 'explicit', test: BREAKS_SPEC }],
 };
 const check = (entries, scenarios = [KEEPS_SPEC, BREAKS_SPEC]) => catalogProblems({ entries, scenarios, readText });
+
+await test('checks each catalogued break against the location declared in its tests', () => {
+  const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
+  const { entries } = readCatalog(read('tests/e2e/scenarios/cache/catalog.yaml'));
+  const declared = entries.filter((item) => item.promise === 'breaks');
+  assert.ok(declared.length > 0);
+  for (const entry of declared) {
+    const audit = (item) => catalogProblems({ entries: [item], scenarios: [], readText: read });
+    assert.deepEqual(audit(entry), [], entry.id);
+    const at = entry.break.at === 'history' ? 'header' : 'history';
+    const errors = audit({ ...entry, break: { ...entry.break, at } });
+    assert.ok(errors.some((message) => message.startsWith(`${entry.id}:`) && message.includes(at)), entry.id);
+  }
+});
+
+await test('pairs a real call with its own reason and location, ignoring comments and unused constants', () => {
+  const audit = (source) => catalogProblems({ entries: [breaks], scenarios: [], readText: () => source });
+  const reason = "const WHY = 'the user withdrew the last prompt';";
+  const call = "model.expectCacheBreak(WHY, { at: 'history', keepsBefore: question });";
+  assert.deepEqual(audit(reason + call), []);
+  assert.deepEqual(audit(reason + "scenario('undo', {}, async () => { " + call + " });"), []);
+  for (const body of [
+    '',
+    '// ' + call,
+    JSON.stringify(call),
+    "function unused() { " + call + " }",
+    "scenario('undo', {}, async () => { const WHY = 'different'; " + call + " });",
+    "test.skip('undo', () => { " + call + " });",
+    "model.expectCacheBreak(WHY);",
+    "model.expectCacheBreak(WHY, { at: 'history', ...overrides });",
+    "model.expectCacheBreak(WHY, { at: 'header' }); model.expectCacheBreak('other', { at: 'history' });",
+  ]) assert.ok(audit(reason + body).length > 0, body);
+  assert.deepEqual(catalogProblems({ entries: [keeps], scenarios: [], readText: () => '// ' + call }), []);
+});
+
+await test('requires a matching named lower-layer test, allowing extra coverage without a declaration', () => {
+  const engine = 'packages/core/test/refresh.test.ts';
+  const coverage = ['first', 'last'].map((name) => ({ kind: 'engine', test: engine, case: name }));
+  const audit = (source) => catalogProblems({ entries: [{ ...breaks, coverage }], scenarios: [], readText: () => source });
+  const declaration = "model().expectCacheBreak('the user withdrew the last prompt', { at: 'history' });";
+  const first = "it('first', () => {});";
+  const correct = "test(`last ${variant}`, async () => { " + declaration + " });";
+  assert.deepEqual(audit(first + correct), []);
+  assert.ok(audit(first + "it('last', () => {}); it('sibling', () => { " + declaration + " });").length > 0);
+  assert.ok(audit(first + correct.replace('test(', 'test.skip(')).length > 0);
+  assert.ok(audit(first + correct.replace("at: 'history'", "at: 'header'")).length > 0);
+  assert.ok(audit(first + "it('last', () => {}); it('not last', () => { " + declaration + " });").length > 0);
+});
 
 await test('accepts covered entries of every kind and entries that only record a gap', () => {
   assert.deepEqual(

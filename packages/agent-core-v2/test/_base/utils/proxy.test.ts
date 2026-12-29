@@ -4,7 +4,7 @@ import { createServer as createHttpsServer } from 'node:https';
 import { connect, createServer as createNetServer, type AddressInfo, type Socket } from 'node:net';
 
 import { getGlobalDispatcher, setGlobalDispatcher } from 'undici';
-import { afterEach, assert, describe, expect, it, vi } from 'vitest';
+import { afterEach, assert, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   createPacProxyDispatcher,
@@ -110,6 +110,18 @@ describe('proxy utilities', () => {
     });
   });
 
+  it('warns about a proxy address it cannot use and connects directly', () => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    onTestFinished(() => stderr.mockRestore());
+
+    expect(createProxyDispatcher({ HTTPS_PROXY: 'http://proxy host:3128' })).toBeUndefined();
+    expect(stderr.mock.calls.map(([text]) => String(text))).toEqual([
+      expect.stringMatching(/^kimi: ignoring invalid proxy configuration \(.+\); connecting directly\n$/),
+    ]);
+    expect(createProxyDispatcher({ ALL_PROXY: 'socks5://proxy host:1080' })).toBeUndefined();
+    expect(isProxyConfigured({ ALL_PROXY: 'socks5://proxy host:1080' })).toBe(false);
+  });
+
   it('installs the global dispatcher only when a proxy dispatcher exists', () => {
     const dispatcher = { id: 'dispatcher' } as never;
     const setGlobalDispatcher = vi.fn();
@@ -143,6 +155,17 @@ describe('proxy utilities', () => {
       no_proxy: 'corp,localhost,127.0.0.1,::1,[::1]',
       HTTP_PROXY: 'http://p:3128',
       http_proxy: 'http://p:3128',
+    });
+
+    const noProxy = 'localhost,127.0.0.1,::1,[::1]';
+    const base = { NODE_USE_ENV_PROXY: '1', NO_PROXY: noProxy, no_proxy: noProxy };
+    expect(proxyEnvForChild({ https_proxy: 'http://p:3129' })).toEqual({ ...base, HTTPS_PROXY: 'http://p:3129', https_proxy: 'http://p:3129' });
+    expect(proxyEnvForChild({ ALL_PROXY: 'http://p:3130', HTTP_PROXY: 'http://p:3128' })).toEqual({
+      ...base,
+      HTTP_PROXY: 'http://p:3128',
+      http_proxy: 'http://p:3128',
+      HTTPS_PROXY: 'http://p:3130',
+      https_proxy: 'http://p:3130',
     });
 
     const childEnv: Record<string, string> = {
@@ -413,6 +436,62 @@ describe('createPacProxyDispatcher', () => {
 
     await expect(fetchText(`http://127.0.0.1:${target.port}/loopback`, dispatcher)).resolves.toBe('pac-ok');
     expect(target.paths).toEqual(['/loopback']);
+  });
+
+  async function startSignedInSocksProxy(forwardTo: (port: number) => number | undefined): Promise<{ port: number; requests: string[] }> {
+    const requests: string[] = [];
+    const text = (bytes: Buffer, at: number) => bytes.subarray(at + 1, at + 1 + bytes[at]!).toString();
+    const server = createNetServer((socket) => {
+      socket.on('error', () => {});
+      socket.once('data', () => {
+        socket.write(Buffer.from([0x05, 0x02]));
+        socket.once('data', (login: Buffer) => {
+          const user = text(login, 1);
+          const password = text(login, 2 + user.length);
+          socket.write(Buffer.from([0x01, 0x00]));
+          socket.once('data', (request: Buffer) => {
+            const host = text(request, 4);
+            const port = request.readUInt16BE(5 + host.length);
+            requests.push(`${user}:${password} ${host}:${String(port)}`);
+            const target = forwardTo(port);
+            socket.write(Buffer.from([0x05, target === undefined ? 0x05 : 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0]));
+            if (target === undefined) return;
+            const upstream = connect(target, '127.0.0.1');
+            upstream.on('error', () => socket.destroy());
+            socket.on('close', () => upstream.destroy());
+            socket.pipe(upstream).pipe(socket);
+          });
+        });
+      });
+    });
+    return { port: await listen(server as unknown as Server), requests };
+  }
+
+  it('reaches every host through the SOCKS proxy of the environment except those in NO_PROXY', async () => {
+    const target = await startTarget();
+    const tlsTarget = await startTlsTarget(createEphemeralCertificate('api.example.test'));
+    const socks = await startSignedInSocksProxy((port) => ({ 80: target.port, 443: tlsTarget.port })[port]);
+    const dispatcher = createProxyDispatcher({ ALL_PROXY: `socks5://me:s%2Fcret@127.0.0.1:${String(socks.port)}` });
+    assert.isDefined(dispatcher);
+    closers.push(() => dispatcher.destroy());
+
+    const direct = trackUsage(dispatcher);
+    await expect(fetchText(`http://127.0.0.1:${String(target.port)}/local`, dispatcher)).resolves.toBe('pac-ok');
+    direct.stop();
+    expect([direct.used(), socks.requests]).toEqual([false, []]);
+
+    const proxied = trackUsage(dispatcher);
+    await expect(fetchText('http://api.example.test/v1', dispatcher)).resolves.toBe('pac-ok');
+    proxied.stop();
+    expect([proxied.used(), socks.requests]).toEqual([true, ['me:s/cret api.example.test:80']]);
+    expect(target.paths).toEqual(['/local', '/v1']);
+
+    await expect(fetch('https://api.example.test/secure', { dispatcher: dispatcher as never })).rejects.toMatchObject({ cause: { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' } });
+    expect(socks.requests.at(-1)).toBe('me:s/cret api.example.test:443');
+    expect([tlsTarget.connections(), tlsTarget.paths]).toEqual([1, []]);
+
+    await expect(fetch('http://api.example.test:8080/', { dispatcher: dispatcher as never })).rejects.toMatchObject({ cause: { message: expect.stringContaining('ConnectionRefused') } });
+    expect(socks.requests.at(-1)).toBe('me:s/cret api.example.test:8080');
   });
 
   it('falls back from an unreachable HTTP proxy to a SOCKS5 proxy', async () => {

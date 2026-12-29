@@ -1,20 +1,21 @@
 import { flushBrowserRecords } from '../browser/browser-data';
 import { app, nativeTheme, powerMonitor } from 'electron';
 
-import { log, logStartup } from '../diagnostics/log';
+import { log, logStartup, onStartupStep } from '../diagnostics/log';
 import { installAppDiagnostics } from '../diagnostics/collector';
 import { exportDiagnostics, openLogsFolder } from '../diagnostics/diagnostics-export';
 import { markQuitStarted, startLaunchTracking } from './launch-state';
 import { acquireSingleInstanceLock } from './single-instance';
 import { installUncaughtErrorNotice } from './uncaught-error-notice';
 import { IPC } from '../ipc/ipc-channels';
-import { registerRendererProtocol } from './protocol';
+import { serveFirstPageFromDisk } from './protocol';
 import { connect, rendererDistRoot, closeServerHandle, killServerChildProcessesSync, recoverServerHosts, shutdownServerTelemetry } from '../server/connect';
 import { prepareSessionContinue } from '../server/session-continue';
 import { screenLocale, type ScreenAction } from './screens';
 import { getColorScheme } from './ui-state';
 import { stopShellEnvProbe } from '../system/shell-env';
-import { createWindow, reportIfStillRunning, selectSessionInRenderer, sendLaunchAction, setScreenActionHandler, showMainWindow, showStartupScreen } from '../window/main-window';
+import { createWindow, reloadMainWindow, reportIfStillRunning, selectSessionInRenderer, sendLaunchAction, sendMenuActionWhenReady, setScreenActionHandler, showMainWindow, showStartupScreen } from '../window/main-window';
+import { closeAllPluginDebugWindows } from '../window/plugin-debug-window';
 import { cancelQuitting, getMainWindow, isQuitConfirmSkipped, markQuitting, sendToRenderer, type MainWindow } from '../window/window-registry';
 import { createTray, destroyTray } from '../shell/tray';
 import { initDockIcon } from '../shell/dock-icon';
@@ -27,10 +28,13 @@ import { killAllTerminals, waitForTerminalExits } from '../terminal/manager';
 import { scheduleBrowserReceiptPruning } from '../browser/browser-receipts';
 import { initScreenshot, shutdownScreenshot } from '../screenshot/controller';
 import { initAutoUpdater } from '../release/updater';
+import { stopExtraPrPreviewProcesses } from '../release/pr-preview-extra-window';
 import { isCanaryVersion, isPreviewVersion, windowsAppId } from '../release/release-channel';
 import { parseLaunchArgs } from '../shell/jump-list';
 import { handleDeepLink, extractDeepLink, registerDeepLinkScheme } from './deep-link';
+import type { PluginInstallRequest } from '../../renderer/core/lib/pluginInstallSource';
 import { trackDesktopEvent } from '../diagnostics/track';
+import { reportStartupTiming } from '../diagnostics/startup-milestones';
 import { finalizeWindowLifecycle } from '../window/window-lifecycle';
 import { confirmUpdateRestart, shouldBlockQuit } from './quit-confirm';
 import { relaunchDesktop } from './relaunch';
@@ -85,6 +89,14 @@ function openDeepLinkPrPreview(pr: number): void {
   sendLaunchAction({ action: 'pr-preview', pr });
 }
 
+function openDeepLinkPlugin(url: string): void {
+  sendLaunchAction({ action: 'plugin-deep-link', url });
+}
+
+function openDeepLinkPluginInstall(request: PluginInstallRequest): void {
+  sendLaunchAction({ action: 'plugin-install', ...request });
+}
+
 function routeDeepLink(url: string): void {
   handleDeepLink(
     url,
@@ -93,6 +105,8 @@ function routeDeepLink(url: string): void {
     openDeepLinkWorkspace,
     openDeepLinkSession,
     openDeepLinkPrPreview,
+    openDeepLinkPlugin,
+    openDeepLinkPluginInstall,
   );
 }
 
@@ -117,6 +131,9 @@ export function runScreenAction(action: ScreenAction, win: MainWindow): void {
       void connect(win).finally(() => {
         retryingConnection = false;
       });
+      return;
+    case 'reload-renderer':
+      reloadMainWindow();
       return;
     case 'export-diagnostics':
       void exportDiagnostics(screenLocale());
@@ -211,12 +228,14 @@ export function main(): void {
     log.info('[kimi-desktop] quitting');
     markQuitStarted();
     for (const cleanup of [
+      closeAllPluginDebugWindows,
       destroyBrowserView,
       flushBrowserRecords,
       finalizeWindowLifecycle,
       shutdownScreenshot,
       stopShellEnvProbe,
       killAllTerminals,
+      stopExtraPrPreviewProcesses,
       destroyTray,
       unregisterGlobalShortcuts,
       restorePreventSleepBeforeQuit,
@@ -260,6 +279,10 @@ export function main(): void {
     }
   });
 
+  app.on('quit', () => {
+    killServerChildProcessesSync();
+  });
+
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') {
       app.quit();
@@ -276,10 +299,7 @@ export function main(): void {
     trackDesktopEvent('app_launched', {
       launch_intent: launch.newChat || launch.workspace !== undefined ? 'jump_list' : 'normal',
     });
-    trackDesktopEvent('startup_timing', {
-      phase: 'main_ready',
-      duration_ms: Math.round(process.uptime() * 1000),
-    });
+    reportStartupTiming('main_ready', Math.round(process.uptime() * 1000));
     app.on('child-process-gone', (_event, details) => {
       if (details.type !== 'GPU' || details.reason === 'clean-exit') return;
       const appUptimeMs = Math.round(process.uptime() * 1000);
@@ -289,7 +309,7 @@ export function main(): void {
     });
     initDockIcon();
     void applyPreventSleepOnLaunch();
-    registerRendererProtocol(rendererDistRoot);
+    serveFirstPageFromDisk(rendererDistRoot, onStartupStep);
     initScreenshot();
     scheduleBrowserReceiptPruning();
     buildMenu();
@@ -297,10 +317,15 @@ export function main(): void {
     if (e2eWindowMode() !== 'quiet') {
       createTray({
         showMainWindow,
+        newChat: () => {
+          showMainWindow();
+          sendMenuActionWhenReady('new-chat');
+        },
         openSession: (sessionId) => {
           showMainWindow();
           selectSessionInRenderer(sessionId);
         },
+        reloadWindow: reloadMainWindow,
         exportDiagnostics: (locale) => {
           void exportDiagnostics(locale);
         },
@@ -308,6 +333,10 @@ export function main(): void {
           void openLogsFolder();
         },
         quit: () => app.quit(),
+        forceQuit: () => {
+          markQuitting();
+          app.quit();
+        },
       });
     }
     if (!isPreviewVersion(app.getVersion())) {

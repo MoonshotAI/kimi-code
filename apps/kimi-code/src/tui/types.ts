@@ -12,24 +12,17 @@ import type {
   ToolInputDisplay,
   WorkLocation,
 } from '@moonshot-ai/kimi-code-sdk';
+import type { ClientBanner } from '@moonshot-ai/kimi-code-product/resource-configs/node';
 
 export type { WorkLocation };
 
 import type { FollowUpBehavior, MarkdownConfig, NotificationsConfig, StatusLineConfig, TranscriptConfig, TuiMode, UpgradePreferences, WheelScrollLines } from './config';
+import type { Locale } from './i18n';
 import type { PendingApproval, PendingQuestion } from './reverse-rpc/types';
 import type { ColorToken, ThemeName } from './theme';
 import type { MediaAttachment, VideoAttachment } from './utils/image-attachment-store';
 
-export type BannerDisplay = 'always' | 'once' | 'cooldown';
-
-export interface BannerState {
-  key: string;
-  tag: string | null;
-  mainText: string | null;
-  subText: string | null;
-  display: BannerDisplay;
-  ttlHours?: number;
-}
+export type BannerState = ClientBanner;
 
 export interface EnvironmentSlotState {
   readonly environmentId: string;
@@ -57,11 +50,9 @@ export interface AppState {
   permissionMode: PermissionMode;
   planMode: boolean;
   agentProfile?: string;
-  agentFiles?: readonly string[];
   inputMode: 'prompt' | 'bash';
   swarmMode: boolean;
   towerMode: boolean;
-  loopLifecycleEvents?: boolean;
   thinkingEffort: ThinkingEffort;
   configDefaultPlanMode?: boolean;
   lazySessionThinking?: ThinkingEffort;
@@ -75,6 +66,7 @@ export interface AppState {
   streamingStartTime: number;
   stepRetry: StepRetryState | null;
   theme: ThemeName;
+  language?: Locale;
   tuiMode?: TuiMode;
   version: string;
   editorCommand: string | null;
@@ -195,6 +187,7 @@ export interface CronTranscriptData {
 
 export type GoalTranscriptData =
   | { readonly kind: 'created' }
+  | { readonly kind: 'completion' }
   | { readonly kind: 'lifecycle'; readonly change: GoalChange };
 
 export type TranscriptEntryKind =
@@ -245,6 +238,8 @@ export interface TranscriptEntry {
   hookResult?: boolean;
   pluginCommandData?: PluginCommandTranscriptData;
   steerPending?: true;
+  shellCommand?: true;
+  sentWithPrevious?: true;
 }
 
 export type LivePaneMode =
@@ -298,14 +293,6 @@ export interface QueuedBashCommand extends QueuedEntryBase {
   readonly agentId?: string;
 }
 
-export interface QueuedCompactCommand extends QueuedEntryBase {
-  readonly mode: 'compact';
-  readonly agentId?: string;
-  readonly compactInstruction?: string;
-  readonly compactRetries?: number;
-  readonly queuedAfterAutoSerial?: number;
-}
-
 export interface QueuedModelSwitch extends QueuedEntryBase {
   readonly mode: 'model-switch';
   readonly alias: string;
@@ -317,15 +304,19 @@ export interface QueuedModelSwitch extends QueuedEntryBase {
 export type QueuedMessage =
   | QueuedPromptMessage
   | QueuedBashCommand
-  | QueuedCompactCommand
   | QueuedModelSwitch;
+
+export interface ScheduledCompaction {
+  readonly promptId: string;
+  readonly instruction?: string;
+}
 
 export function isPromptQueuedMessage(message: QueuedMessage): message is QueuedPromptMessage {
   return message.mode === undefined || message.mode === 'prompt';
 }
 
 export function isQueuedCompactionBarrier(message: QueuedMessage): boolean {
-  return message.mode === 'compact' || message.mode === 'model-switch';
+  return message.mode === 'model-switch';
 }
 
 export type SteerOutcome = 'steered' | 'failed' | 'restored';
@@ -354,7 +345,6 @@ export interface TUIStartupOptions {
   readonly model?: string;
   readonly additionalDirs?: readonly string[];
   readonly agentProfile?: string;
-  readonly agentFiles?: readonly string[];
   readonly environment?: string;
   readonly environmentCwd?: string;
   readonly worktree?: { readonly name: string; readonly base?: string };
@@ -368,6 +358,7 @@ export interface KimiTUIOptions {
   startup: TUIStartupOptions;
   resolvedTuiMode?: TuiMode;
   animationFrameRate?: number;
+  tuiDom?: boolean;
 }
 
 export interface PendingExit {

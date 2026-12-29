@@ -110,6 +110,10 @@ function requestedPermissions(permission: string, media: readonly string[] = [])
   return mapped === undefined ? [] : [mapped];
 }
 
+function isFileUrl(value: string): boolean {
+  try { return new URL(value).protocol === 'file:'; } catch { return false; }
+}
+
 function noteDeniedPermission(browserId: string | undefined, permission: string, externalURL: string | undefined, origin: string): void {
   if (permission === 'media' || permission === 'display-capture') {
     pushAgentBrowserNotice(browserId, 'The page asked to capture the screen or a window. Screen sharing is not supported in the built-in browser, so the request was denied.', { kind: 'screen-capture', origin });
@@ -133,6 +137,7 @@ export function configureBrowserSitePermissions(browserSession: Session, host: (
     const mediaTypes = 'mediaTypes' in details ? details.mediaTypes : undefined;
     const requested = requestedPermissions(permission, mediaTypes ?? []);
     if (requested.length === 0 && !contents.isDestroyed() && (permission !== 'media' || mediaTypes?.length === 0)) noteDeniedPermission(browserIdFor(contents), permission, 'externalURL' in details ? details.externalURL : undefined, origin ?? '');
+    if (permission === 'clipboard-sanitized-write' && details.isMainFrame && !contents.isDestroyed() && isFileUrl(details.requestingUrl) && isFileUrl(contents.getURL())) { callback(true); return; }
     if (origin === null || requested.length === 0 || contents.isDestroyed()) { callback(false); return; }
     const policy = siteRecord(origin).permissions;
     if (requested.some((key) => policy[key] === 'block')) { callback(false); return; }

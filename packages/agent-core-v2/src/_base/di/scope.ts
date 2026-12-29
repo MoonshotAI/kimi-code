@@ -1,17 +1,17 @@
 import { BugIndicatingError } from '../errors/errors';
+import { Ledger, type LedgerEntry } from '../lifecycle/ledger';
 import { SyncDescriptor } from './descriptors';
 import {
-  ScopeActivation,
-  type ProvideAllEntry,
-  type ServiceIdentifier,
-  type ServicesAccessor,
-  type IInstantiationService,
+    ScopeActivation,
+    type IInstantiationService,
+    type ProvideAllEntry,
+    type ServiceIdentifier,
+    type ServicesAccessor,
 } from './instantiation';
 import { InstantiationService } from './instantiationService';
 import { DisposableStore, type IDisposable } from './lifecycle';
-import { Ledger, type LedgerEntry } from '../lifecycle/ledger';
-import { ServiceCollection } from './serviceCollection';
 import { watchScopeUnits } from './scopeUnits';
+import { ServiceCollection } from './serviceCollection';
 
 export { ScopeActivation };
 
@@ -43,64 +43,47 @@ export interface ScopedEntry {
   readonly activation: ScopeActivation;
 }
 
-const _scopedRegistry: ScopedEntry[] = [];
-
-function findScopedEntryIndex(scope: ScopeKind, id: ServiceIdentifier<unknown>): number {
-  return _scopedRegistry.findIndex((entry) => entry.scope === scope && entry.id === id);
-}
-
-export function registerScopedService<T>(
-  scope: ScopeKind,
+export type ScopedServiceAdder = <T>(
   id: ServiceIdentifier<T>,
-  ctor: new (...args: any[]) => T,
-  activation: ScopeActivation = ScopeActivation.OnScopeCreated,
-  domain: string = 'unknown',
-): void {
-  const existing = findScopedEntryIndex(scope, id as ServiceIdentifier<unknown>);
-  if (existing !== -1) {
-    throw new BugIndicatingError(
-      `duplicate scoped service registration for '${String(id)}' in scope '${scope}' (registered domain '${_scopedRegistry[existing]?.domain}', attempted domain '${domain}'); use overrideScopedService for intentional replacement`,
-    );
+  ctorOrDescriptor: (new (...args: any[]) => T) | SyncDescriptor<T>,
+  activation?: ScopeActivation,
+  domain?: string,
+) => void;
+
+export type ScopedServices = (add: ScopedServiceAdder) => void;
+
+export function collectScopedServices(
+  scope: ScopeKind,
+  services?: ScopedServices,
+): readonly ScopedEntry[] {
+  if (services === undefined) {
+    return [];
   }
-  const descriptor = new SyncDescriptor<T>(ctor);
-  _scopedRegistry.push({
-    scope,
-    id: id as ServiceIdentifier<unknown>,
-    descriptor: descriptor as SyncDescriptor<unknown>,
-    domain,
-    activation,
+  const entries: ScopedEntry[] = [];
+  const indexes = new Map<ServiceIdentifier<unknown>, number>();
+  services((id, ctorOrDescriptor, activation = ScopeActivation.OnScopeCreated, domain = 'unknown') => {
+    const key = id as ServiceIdentifier<unknown>;
+    const existing = indexes.get(key);
+    if (existing !== undefined) {
+      throw new BugIndicatingError(
+        `duplicate scoped service registration for '${String(id)}' in scope '${scope}' (registered domain '${entries[existing]?.domain}', attempted domain '${domain}')`,
+      );
+    }
+    indexes.set(key, entries.length);
+    const descriptor = (
+      ctorOrDescriptor instanceof SyncDescriptor
+        ? ctorOrDescriptor
+        : new SyncDescriptor(ctorOrDescriptor)
+    ) as SyncDescriptor<unknown>;
+    entries.push({
+      scope,
+      id: key,
+      descriptor,
+      domain,
+      activation,
+    });
   });
-}
-
-export function overrideScopedService<T>(
-  scope: ScopeKind,
-  id: ServiceIdentifier<T>,
-  ctor: new (...args: any[]) => T,
-  activation: ScopeActivation = ScopeActivation.OnScopeCreated,
-  domain: string = 'unknown',
-): void {
-  const index = findScopedEntryIndex(scope, id as ServiceIdentifier<unknown>);
-  if (index === -1) {
-    throw new BugIndicatingError(
-      `overrideScopedService found no registration for '${String(id)}' in scope '${scope}' (domain '${domain}'); use registerScopedService for the initial registration`,
-    );
-  }
-  const descriptor = new SyncDescriptor<T>(ctor);
-  _scopedRegistry[index] = {
-    scope,
-    id: id as ServiceIdentifier<unknown>,
-    descriptor: descriptor as SyncDescriptor<unknown>,
-    domain,
-    activation,
-  };
-}
-
-export function getScopedServiceDescriptors(scope: ScopeKind): ReadonlyArray<ScopedEntry> {
-  return _scopedRegistry.filter((entry) => entry.scope === scope);
-}
-
-export function _clearScopedRegistryForTests(): void {
-  _scopedRegistry.length = 0;
+  return entries;
 }
 
 export type ScopeSeed = ReadonlyArray<
@@ -110,6 +93,8 @@ export type ScopeSeed = ReadonlyArray<
 export interface ScopeOptions {
   readonly id?: string;
   readonly seeds?: ScopeSeed;
+  readonly services?: ScopedServices;
+  readonly servicesByScope?: Readonly<Partial<Record<ScopeKind, ScopedServices>>>;
   readonly configureContainer?: (container: InstantiationService) => void;
 }
 
@@ -135,13 +120,15 @@ function buildCollection(seeds?: ScopeSeed): ServiceCollection {
 }
 
 function provideScopeServices(
-  instantiation: IInstantiationService,
+  instantiation: InstantiationService,
   kind: ScopeKind,
   collection: ServiceCollection,
+  services?: ScopedServices,
 ): void {
   const entries: ProvideAllEntry[] = [];
-  for (const entry of _scopedRegistry) {
-    if (entry.scope !== kind || collection.get(entry.id) !== undefined) {
+  const effective = services ?? instantiation.scopedServicesFor(kind);
+  for (const entry of collectScopedServices(kind, effective)) {
+    if (collection.get(entry.id) !== undefined) {
       continue;
     }
     entries.push({
@@ -164,12 +151,15 @@ export function createScopedChildHandle(
   const collection = buildCollection(options.seeds);
   const child = parent.createChild(collection);
   (child as InstantiationService).debugLabel = id;
+  if (options.servicesByScope !== undefined) {
+    (child as InstantiationService).setScopedServices(options.servicesByScope);
+  }
   const engine = (child as InstantiationService).cascade;
   engine.suspendActivation();
   try {
     watchScopeUnits(child as InstantiationService, kind);
+    provideScopeServices(child as InstantiationService, kind, collection, options.services);
     options.configureContainer?.(child as InstantiationService);
-    provideScopeServices(child, kind, collection);
   } catch (error) {
     child.dispose();
     throw error;
@@ -220,11 +210,14 @@ export class Scope implements IDisposable {
     const collection = buildCollection(options.seeds);
     const instantiation = new InstantiationService(collection, true);
     instantiation.debugLabel = options.id ?? 'app';
+    if (options.servicesByScope !== undefined) {
+      instantiation.setScopedServices(options.servicesByScope);
+    }
     instantiation.cascade.suspendActivation();
     try {
       watchScopeUnits(instantiation, kind);
+      provideScopeServices(instantiation, kind, collection, options.services);
       options.configureContainer?.(instantiation);
-      provideScopeServices(instantiation, kind, collection);
     } catch (error) {
       instantiation.dispose();
       throw error;
@@ -257,12 +250,15 @@ export class Scope implements IDisposable {
     const collection = buildCollection(options.seeds);
     const childInstantiation = this.instantiation.createChild(collection);
     (childInstantiation as InstantiationService).debugLabel = id;
+    if (options.servicesByScope !== undefined) {
+      (childInstantiation as InstantiationService).setScopedServices(options.servicesByScope);
+    }
     const engine = (childInstantiation as InstantiationService).cascade;
     engine.suspendActivation();
     try {
       watchScopeUnits(childInstantiation as InstantiationService, kind);
+      provideScopeServices(childInstantiation as InstantiationService, kind, collection, options.services);
       options.configureContainer?.(childInstantiation as InstantiationService);
-      provideScopeServices(childInstantiation, kind, collection);
     } catch (error) {
       childInstantiation.dispose();
       throw error;

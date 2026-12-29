@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Link, Tooltip } from '@moonshot-ai/app-ui';
+import { Link, Tooltip } from '../../ui';
 import type { FeedbackForm } from '../../composables/useDesktopFeedback';
 
 const props = defineProps<{ iconOnly?: boolean; urls?: FeedbackForm['learn_more_url'] }>();

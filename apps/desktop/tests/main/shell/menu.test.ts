@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Menu } from 'electron';
 import type { MenuItemConstructorOptions } from 'electron';
+import type { ServerRegion } from '../../../src/main/server/region';
 import { IPC } from '../../../src/main/ipc/ipc-channels';
 
 import {
@@ -18,6 +19,8 @@ import {
 } from '../../../src/renderer/lib/keymap';
 
 const mocks = vi.hoisted(() => ({
+  origin: 'http://127.0.0.1:12345',
+  region: 'global' as ServerRegion,
   trackDesktopEvent: vi.fn(),
   showMainWindow: vi.fn(),
   createWindow: vi.fn(),
@@ -46,7 +49,11 @@ vi.mock('electron', () => ({
     setApplicationMenu: vi.fn(),
     sendActionToFirstResponder: mocks.sendActionToFirstResponder,
   },
-  net: { fetch: vi.fn() },
+  net: {
+    fetch: vi.fn(async (url: string) => url === `${mocks.origin}/api/v1/oauth/region`
+      ? Response.json({ code: 0, data: { region: mocks.region } })
+      : new Response(null, { status: 404 })),
+  },
   shell: { openExternal: mocks.openExternal },
 }));
 vi.mock('../../../src/main/diagnostics/track', () => ({ trackDesktopEvent: mocks.trackDesktopEvent, trySendDesktopEvent: vi.fn() }));
@@ -660,6 +667,7 @@ describe('Retry Connection', () => {
 
 describe('menu telemetry', () => {
   beforeEach(() => {
+    mocks.region = 'global';
     vi.clearAllMocks();
   });
 
@@ -689,15 +697,36 @@ describe('menu telemetry', () => {
 
   it('tracks the Help menu Documentation / Console links', async () => {
     const { setServerRegionSource } = await import('../../../src/main/server/region');
-    setServerRegionSource('http://127.0.0.1:12345');
+    setServerRegionSource(mocks.origin);
     const template = menuTemplate(true, 'en');
     const helpItems = submenuItems(template[template.length - 1] as MenuItemConstructorOptions);
     clickItem(helpItems.find((item) => item.id === 'help-docs'));
     expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('menu_action', { action: 'help-docs' });
     clickItem(helpItems.find((item) => item.id === 'help-console'));
     expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('menu_action', { action: 'help-console' });
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(mocks.openExternal).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(mocks.openExternal).toHaveBeenCalledTimes(2));
+    expect(mocks.openExternal).toHaveBeenCalledWith('https://www.kimi.ai/code/docs/');
+    expect(mocks.openExternal).toHaveBeenCalledWith('https://www.kimi.ai/code/console?from=kimi_code_desktop');
+  });
+
+  it.each([
+    ['help-docs', '/code/docs/'],
+    ['help-console', '/code/console?from=kimi_code_desktop'],
+  ])('opens %s in the current region after a region change', async (id, path) => {
+    const { setServerRegionSource } = await import('../../../src/main/server/region');
+    setServerRegionSource(mocks.origin);
+    const item = walkItems(menuTemplate(true, 'en')).find((entry) => entry.id === id);
+    clickItem(item);
+    await vi.waitFor(() => {
+      expect(mocks.openExternal).toHaveBeenCalledExactlyOnceWith(`https://www.kimi.ai${path}`);
+    });
+
+    mocks.region = 'mainland-cn';
+    clickItem(item);
+    await vi.waitFor(() => {
+      expect(mocks.openExternal).toHaveBeenCalledTimes(2);
+      expect(mocks.openExternal).toHaveBeenLastCalledWith(`https://www.kimi.com${path}`);
+    });
   });
 
   it('does not track renderer-forwarded items (renderer-side action_invoked covers them)', () => {

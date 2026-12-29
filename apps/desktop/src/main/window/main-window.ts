@@ -5,7 +5,7 @@ import { app, BaseWindow, dialog, nativeImage, nativeTheme, screen, shell, webCo
 import type { AppDetailsOptions, BaseWindowConstructorOptions, WebPreferences } from 'electron';
 
 import { DESKTOP_DISPLAY_NAME } from '../../shared/identity';
-import { connect } from '../server/connect';
+import { connect, isRendererSettled, onRendererSettled, showWhenServerStalls } from '../server/connect';
 import { e2eWindowMode } from '../app/e2e-mode';
 import { deepLinkSchemeAvailable } from '../app/deep-link';
 import { installEditableContextMenu } from '../shell/context-menu';
@@ -17,7 +17,7 @@ import { serverRequestTarget } from '../server/region';
 import { installEmbeddedServerAuthInjection, registerAppWebContents } from '../server/server-auth';
 import { IPC, type LaunchActionPayload } from '../ipc/ipc-channels';
 import { quoteWindowsCommandLineArg } from '../shell/jump-list';
-import { log, logStartup, onStartupStep, redactUrlForLog } from '../diagnostics/log';
+import { diagnosticRoots, log, logStartup, onStartupStep, redactUrlForLog } from '../diagnostics/log';
 import { markCleanExit } from '../app/launch-state';
 import { attachWindowDiagnostics } from './window-diagnostics';
 import { RENDERER_GONE_GRACE_MS, STARTUP_STALL_MS, attachWhiteScreenWatchdog } from './white-screen-watchdog';
@@ -25,6 +25,7 @@ import { dockIconPath } from '../shell/dock-icon';
 import {
   SCREEN_BACKGROUND,
   dataUrl,
+  rendererCrashHtml,
   screenActionFromUrl,
   screenBackgroundColor,
   startupHtml,
@@ -34,6 +35,7 @@ import {
   type StartupStage,
 } from '../app/screens';
 import { trackDesktopEvent } from '../diagnostics/track';
+import { reportStartupTiming } from '../diagnostics/startup-milestones';
 import { setTerminalMenuFocus, getTerminalMenuFocus } from '../shell/terminal-menu-focus';
 import {
   getMainWindow,
@@ -50,12 +52,15 @@ import { bumpTerminalGeneration, killAllTerminals, killStaleTerminals } from '..
 import { isVibrancyEnabled, isLinuxNativeTitleBar } from '../app/ui-state';
 import { recordWindowLifecycle } from './window-lifecycle';
 import { attachBrowserAnnotationWindow } from '../browser/browser-annotations';
-import { attachBrowserWindow, isBrowserOccluded } from '../browser/browser-view';
+import { attachBrowserWindow, isBrowserOcclusionCapturingFocus } from '../browser/browser-view';
 import { attachBrowserAutomationWindow } from '../browser/browser-automation';
 import { attachBrowserOverlayWindow } from '../browser/browser-overlay';
+import { attachBrowserToastWindow } from '../browser/browser-toast';
 import { isPreviewVersion, windowsAppId } from '../release/release-channel';
+import { WindowViewStack, windowViewStack } from './window-view-stack';
 
 export * from './window-registry';
+export { WindowViewStack, windowViewStack };
 
 const HOST_VIEW_RESIZE_EVENTS = ['resize', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen', 'restore'] as const;
 
@@ -68,12 +73,15 @@ function fitHostView(win: MainWindow): void {
 export function createMainWindow(options: BaseWindowConstructorOptions, webPreferences: WebPreferences): MainWindow {
   const hostView = new WebContentsView({ webPreferences });
   hostView.setBackgroundColor('#00000000');
-  const win = Object.defineProperties(new BaseWindow(options), {
+  const baseWindow = new BaseWindow(options);
+  const viewStack = windowViewStack(baseWindow);
+  const win = Object.defineProperties(baseWindow, {
     hostView: { value: hostView },
+    viewStack: { value: viewStack },
     webContents: { get: () => hostView.webContents },
     loadURL: { value: (url: string) => hostView.webContents.loadURL(url) },
   }) as MainWindow;
-  win.contentView.addChildView(hostView);
+  viewStack.setHostView(hostView);
   const fit = (): void => fitHostView(win);
   fit();
   win.contentView.on('bounds-changed', fit);
@@ -89,7 +97,7 @@ export function focusMainRendererOnWindowFocus(win: MainWindow, occluded: () => 
     const contents = win.webContents;
     if (contents.isDestroyed()) return;
     const focused = electronWebContents.getFocusedWebContents();
-    const ownsFocus = focused !== null && focused !== contents && win.contentView.children.some(child => (child as WebContentsView).webContents === focused && child.getVisible());
+    const ownsFocus = focused !== null && focused !== contents && windowViewStack(win).ownsVisibleChildFocus(focused);
     if (occluded() || !ownsFocus) contents.focus();
   };
   win.on('focus', focusRenderer);
@@ -101,10 +109,7 @@ const startupPhaseSent = new Set<'window_shown' | 'renderer_loaded' | 'renderer_
 function reportStartupPhase(phase: 'window_shown' | 'renderer_loaded' | 'renderer_ready'): void {
   if (startupPhaseSent.has(phase)) return;
   startupPhaseSent.add(phase);
-  trackDesktopEvent('startup_timing', {
-    phase,
-    duration_ms: Math.round(process.uptime() * 1000),
-  });
+  reportStartupTiming(phase, Math.round(process.uptime() * 1000));
 }
 
 function showQuietWindow(win: MainWindow): void {
@@ -161,11 +166,68 @@ export function installWindowsSessionEndWatch(
 }
 
 let rendererReady = false;
+let rendererUnresponsive = false;
+let manualRendererReload = false;
 let rendererActionsReady = false;
 let pendingTraySessionSelect: string | null = null;
+let lastAppRendererUrl: string | null = null;
+let resetWindowRecoveryAttempts: (() => void) | null = null;
+const rendererUnresponsiveListeners = new Set<() => void>();
+
+export const CRASH_RECOVERY_QUERY_PARAM = 'kimi_crash_recovery';
+
+export function withCrashRecoveryQuery(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    parsed.searchParams.set(CRASH_RECOVERY_QUERY_PARAM, '1');
+    return parsed.toString();
+  } catch {
+    return rawUrl;
+  }
+}
 
 export function isRendererReady(): boolean {
   return rendererReady;
+}
+
+export function isRendererUnresponsive(): boolean {
+  return rendererUnresponsive;
+}
+
+export function onRendererUnresponsive(listener: () => void): () => void {
+  rendererUnresponsiveListeners.add(listener);
+  return () => {
+    rendererUnresponsiveListeners.delete(listener);
+  };
+}
+
+export function reloadMainWindow(): void {
+  showMainWindow();
+  const current = getMainWindow();
+  if (current === null || current.isDestroyed() || current.webContents.isDestroyed()) return;
+  resetWindowRecoveryAttempts?.();
+  const currentUrl = current.webContents.getURL();
+  if (!isAppRendererUrl(currentUrl)) {
+    if (lastAppRendererUrl !== null) {
+      void current.loadURL(withCrashRecoveryQuery(lastAppRendererUrl)).catch((error: unknown) => {
+        log.error('[proc] manual renderer reload failed', error);
+      });
+      return;
+    }
+    showStartupScreen(current);
+    void connect(current);
+    return;
+  }
+  try {
+    if (rendererUnresponsive && !current.webContents.isCrashed()) {
+      manualRendererReload = true;
+      current.webContents.forcefullyCrashRenderer();
+    }
+    current.webContents.reload();
+  } catch (error) {
+    manualRendererReload = false;
+    log.error('[proc] manual renderer reload failed', error);
+  }
 }
 
 export function isAppRendererUrl(url: string): boolean {
@@ -202,7 +264,7 @@ export function markRendererUiMounted(url: string): void {
 
 function flushRendererActions(): void {
   const current = getMainWindow();
-  if (!rendererReady || !rendererActionsReady || current === null || current.isDestroyed()) return;
+  if (!isRendererSettled() || !rendererReady || !rendererActionsReady || current === null || current.isDestroyed()) return;
   const contents = current.webContents;
   if (contents.isDestroyed() || contents.isCrashed() || contents.isLoadingMainFrame()) return;
   if (pendingTraySessionSelect !== null) {
@@ -449,11 +511,11 @@ function startupIcon(): string | null {
 
 let stopStartupScreen: (() => void) | null = null;
 
-export function showStartupScreen(win: MainWindow): void {
+export function showStartupScreen(win: MainWindow, initial: { stage?: StartupStage; slowAfterMs?: number } = {}): void {
   stopStartupScreen?.();
   if (win.isDestroyed()) return;
-  let stage: StartupStage = 'preparing';
-  const url = dataUrl(startupHtml({ icon: startupIcon(), stage, slowAfterMs: STARTUP_STALL_MS }));
+  let stage: StartupStage = initial.stage ?? 'preparing';
+  const url = dataUrl(startupHtml({ icon: startupIcon(), stage, slowAfterMs: initial.slowAfterMs ?? STARTUP_STALL_MS }));
   const applyStage = (): void => {
     if (win.isDestroyed() || win.webContents.getURL() !== url) return;
     void win.webContents
@@ -509,13 +571,14 @@ export function createWindow(): void {
   setMainWindow(win);
   logStartup('window-created');
   if (quiet) showQuietWindow(win);
-  focusMainRendererOnWindowFocus(win, isBrowserOccluded);
+  focusMainRendererOnWindowFocus(win, isBrowserOcclusionCapturingFocus);
 
 
 
   attachBrowserWindow(win);
   attachBrowserAnnotationWindow(win);
   attachBrowserAutomationWindow(win);
+  attachBrowserToastWindow(win);
   attachBrowserOverlayWindow(win);
   if (process.platform === 'win32') {
     const details = windowsAppDetails(
@@ -542,7 +605,10 @@ export function createWindow(): void {
   nativeTheme.on('updated', syncBackground);
   win.once('closed', () => nativeTheme.removeListener('updated', syncBackground));
   rendererReady = false;
+  rendererUnresponsive = false;
+  manualRendererReload = false;
   rendererActionsReady = false;
+  lastAppRendererUrl = null;
   installEmbeddedServerAuthInjection(win.webContents.session);
   registerAppWebContents(win.webContents);
   attachWindowDiagnostics(win.webContents);
@@ -627,7 +693,11 @@ export function createWindow(): void {
     recordWindowLifecycle('closed');
     if (getMainWindow() === win) {
       setMainWindow(null);
+      rendererUnresponsive = false;
+      manualRendererReload = false;
       rendererActionsReady = false;
+      lastAppRendererUrl = null;
+      resetWindowRecoveryAttempts = null;
     }
     notifyMainWindowGone();
   });
@@ -640,14 +710,26 @@ export function createWindow(): void {
   }
   win.webContents.on('did-start-navigation', (details) => {
     if (!details.isMainFrame || details.isSameDocument) return;
+    if (isAppRendererUrl(details.url)) lastAppRendererUrl = details.url;
     clearStartupHistoryAfterLoad = win.webContents.getURL().startsWith('data:') && isAppRendererUrl(details.url);
     rendererReady = false;
+    rendererUnresponsive = false;
+    manualRendererReload = false;
     notifyMainWindowGone();
     abortedNavTerminalFocus = getTerminalMenuFocus();
     bumpTerminalGeneration();
     setTerminalMenuFocus(false);
   });
-  win.webContents.on('did-navigate', () => {
+  win.webContents.on('unresponsive', () => {
+    if (win.isDestroyed() || !isAppRendererUrl(win.webContents.getURL()) || rendererUnresponsive) return;
+    rendererUnresponsive = true;
+    for (const listener of rendererUnresponsiveListeners) listener();
+  });
+  win.webContents.on('responsive', () => {
+    rendererUnresponsive = false;
+  });
+  win.webContents.on('did-navigate', (_event, url) => {
+    if (typeof url === 'string' && isAppRendererUrl(url)) lastAppRendererUrl = url;
     rendererActionsReady = false;
   });
   win.webContents.on('did-stop-loading', flushRendererActions);
@@ -680,16 +762,32 @@ export function createWindow(): void {
   const maxRendererRecoveryAttempts = 2;
   let rendererRecoveryAttempts = 0;
   let rendererRecoveryResetTimer: ReturnType<typeof setTimeout> | null = null;
+  resetWindowRecoveryAttempts = () => {
+    if (rendererRecoveryResetTimer !== null) clearTimeout(rendererRecoveryResetTimer);
+    rendererRecoveryResetTimer = null;
+    rendererRecoveryAttempts = 0;
+  };
   win.webContents.on('render-process-gone', (_event, details) => {
     if (rendererRecoveryResetTimer !== null) clearTimeout(rendererRecoveryResetTimer);
     rendererRecoveryResetTimer = null;
+    if (!win.webContents.isDestroyed()) {
+      const currentUrl = win.webContents.getURL();
+      if (isAppRendererUrl(currentUrl)) lastAppRendererUrl = currentUrl;
+    }
+    const replacedForManualReload = manualRendererReload && details.reason === 'killed';
+    manualRendererReload = false;
     rendererReady = false;
+    rendererUnresponsive = false;
     rendererActionsReady = false;
     notifyMainWindowGone();
     bumpTerminalGeneration();
     killAllTerminals();
     setTerminalMenuFocus(false);
     if (details.reason === 'clean-exit') return;
+    if (replacedForManualReload) {
+      log.info('[proc] replaced unresponsive renderer for manual reload');
+      return;
+    }
     const crash = {
       reason: details.reason === 'memory-eviction' ? 'oom' : details.reason,
       exit_code: details.exitCode,
@@ -697,12 +795,28 @@ export function createWindow(): void {
     reportIfStillRunning(() => trackDesktopEvent('renderer_crashed', crash));
     if (rendererRecoveryAttempts >= maxRendererRecoveryAttempts) {
       log.error('[proc] renderer recovery attempts exhausted');
+      reportIfStillRunning(() => {
+        if (win.isDestroyed() || win.webContents.isDestroyed()) return;
+        stopStartupScreen?.();
+        void win
+          .loadURL(dataUrl(rendererCrashHtml(diagnosticRoots())))
+          .catch((error: unknown) => {
+            log.error('[proc] renderer crash screen load failed', error);
+          });
+      });
       return;
     }
     rendererRecoveryAttempts += 1;
+    const recoveryUrl = lastAppRendererUrl !== null ? withCrashRecoveryQuery(lastAppRendererUrl) : null;
     reportIfStillRunning(() => {
       if (win.isDestroyed() || win.webContents.isDestroyed()) return;
       log.warn(`[proc] reloading renderer after crash attempt=${rendererRecoveryAttempts}/${maxRendererRecoveryAttempts}`);
+      if (recoveryUrl !== null) {
+        void win.loadURL(recoveryUrl).catch((error: unknown) => {
+          log.error('[proc] renderer recovery reload failed', error);
+        });
+        return;
+      }
       try {
         win.webContents.reload();
       } catch (error) {
@@ -713,7 +827,9 @@ export function createWindow(): void {
   win.webContents.on('did-finish-load', () => {
     const shouldClearStartupHistory = clearStartupHistoryAfterLoad;
     clearStartupHistoryAfterLoad = false;
-    if (isAppRendererUrl(win.webContents.getURL())) {
+    const loadedUrl = win.webContents.getURL();
+    if (isAppRendererUrl(loadedUrl)) {
+      lastAppRendererUrl = loadedUrl;
       if (shouldClearStartupHistory) win.webContents.navigationHistory.clear();
       reportStartupPhase('renderer_loaded');
       if (rendererRecoveryAttempts > 0) {
@@ -744,3 +860,6 @@ export function createWindow(): void {
   showStartupScreen(win);
   void connect(win);
 }
+
+onRendererSettled(flushRendererActions);
+showWhenServerStalls(STARTUP_STALL_MS, (win) => showStartupScreen(win, { stage: 'server', slowAfterMs: 0 }));

@@ -4,9 +4,11 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { MAX_ANIMATION_FRAME_RATE, type WheelScrollLines } from '@moonshot-ai/pi-tui';
+import { withoutByteOrderMark } from '@moonshot-ai/agent-core-v2/_base/text/encoding';
 import { parse as parseToml } from 'smol-toml';
 import { z } from 'zod';
 
+import { DEFAULT_LOCALE, LOCALES } from '#/tui/i18n';
 import type { MermaidRenderMode } from '#/tui/utils/markdown-options';
 import { getDataDir } from '#/utils/paths';
 import { resolveCommandPath } from '#/utils/process/resolve-command';
@@ -115,6 +117,8 @@ export function resolveAnimationFrameRate(
 }
 
 export const TuiThemeSchema = z.string();
+
+export const LanguageSchema = z.enum(LOCALES);
 
 export const NotificationConditionSchema = z.enum(['unfocused', 'always']);
 
@@ -230,6 +234,7 @@ export function resolveWheelScrollLines(value: WheelScrollLines | undefined): Wh
 
 export const TuiConfigFileSchema = z.object({
   theme: TuiThemeSchema.optional(),
+  language: z.unknown().optional(),
   tui_mode: z.string().optional(),
   copy_on_select: z.boolean().optional(),
   wheel_scroll_lines: z.unknown().optional(),
@@ -271,6 +276,7 @@ export const TuiConfigFileSchema = z.object({
 
 export const TuiConfigSchema = z.object({
   theme: TuiThemeSchema,
+  language: LanguageSchema.optional(),
   tuiMode: TuiModeSchema.optional(),
   copyOnSelect: z.boolean().optional(),
   wheelScrollLines: WheelScrollLinesSchema.optional(),
@@ -352,8 +358,18 @@ export async function loadTuiConfig(
   }
 }
 
+export async function readTuiConfigFile(
+  filePath: string = getTuiConfigPath(),
+): Promise<TuiConfig | undefined> {
+  try {
+    return normalizeTuiConfig(parseTuiConfigShape(await readFile(filePath, 'utf-8')), () => undefined);
+  } catch {
+    return undefined;
+  }
+}
+
 function parseTuiConfigShape(tomlText: string): TuiConfigFileShape {
-  const raw = tomlText.trim().length === 0 ? {} : (parseToml(tomlText) as Record<string, unknown>);
+  const raw = tomlText.trim().length === 0 ? {} : (parseToml(withoutByteOrderMark(tomlText)) as Record<string, unknown>);
   return TuiConfigFileSchema.parse(raw);
 }
 
@@ -372,7 +388,7 @@ export async function saveTuiConfig(
   if (legacyValue === undefined && existsSync(filePath)) {
     const source = await readFile(filePath, 'utf-8');
     try {
-      const value = parseToml(source)['disable_feedback_survey'];
+      const value = parseToml(withoutByteOrderMark(source))['disable_feedback_survey'];
       if (typeof value === 'boolean') legacyValue = value;
     } catch {
       legacyValue = undefined;
@@ -430,25 +446,14 @@ export function normalizeTuiConfig(
       warn(`[tui.toml] ignoring unknown markdown.mermaid value: ${mermaidValue}`);
     }
   }
-  const transcriptValue = <T>(key: string, schema: z.ZodType<T>, value: unknown, fallback: T): T => {
+  const knownValue = <T>(key: string, schema: z.ZodType<T>, value: unknown, fallback: T): T => {
     if (value === undefined) return fallback;
     const parsed = schema.safeParse(value);
     if (parsed.success) return parsed.data;
     const shown = typeof value === 'string' ? value : JSON.stringify(value);
-    warn(`[tui.toml] ignoring unknown transcript.${key} value: ${shown}`);
+    warn(`[tui.toml] ignoring unknown ${key} value: ${shown}`);
     return fallback;
   };
-  const followUpValue = config.follow_up_behavior;
-  let followUpBehavior: FollowUpBehavior | undefined;
-  if (followUpValue !== undefined) {
-    const parsed = FollowUpBehaviorSchema.safeParse(followUpValue);
-    if (parsed.success) {
-      followUpBehavior = parsed.data;
-    } else {
-      const shown = typeof followUpValue === 'string' ? followUpValue : JSON.stringify(followUpValue);
-      warn(`[tui.toml] ignoring unknown follow_up_behavior value: ${shown}`);
-    }
-  }
   const wheelScrollLinesValue = config.wheel_scroll_lines;
   let wheelScrollLines: WheelScrollLines | undefined;
   if (wheelScrollLinesValue !== undefined) {
@@ -472,6 +477,7 @@ export function normalizeTuiConfig(
   }
   return TuiConfigSchema.parse({
     theme: config.theme ?? DEFAULT_TUI_CONFIG.theme,
+    language: knownValue('language', LanguageSchema.optional(), config.language, undefined),
     tuiMode,
     copyOnSelect:
       config.copy_on_select ?? DEFAULT_TUI_CONFIG.copyOnSelect,
@@ -481,7 +487,12 @@ export function normalizeTuiConfig(
     cacheExpiryHint: config.cache_expiry_hint ?? DEFAULT_TUI_CONFIG.cacheExpiryHint,
     disableFeedbackSurvey: config.disable_feedback_survey,
     autoSessionTitle: config.auto_session_title ?? DEFAULT_TUI_CONFIG.autoSessionTitle,
-    followUpBehavior,
+    followUpBehavior: knownValue(
+      'follow_up_behavior',
+      FollowUpBehaviorSchema.optional(),
+      config.follow_up_behavior,
+      undefined,
+    ),
     editorCommand: command === undefined || command.length === 0 ? null : command,
     notifications: {
       enabled: config.notifications?.enabled ?? DEFAULT_NOTIFICATIONS_CONFIG.enabled,
@@ -502,14 +513,14 @@ export function normalizeTuiConfig(
       mermaid: mermaidMode,
     },
     transcript: {
-      toolCallDensity: transcriptValue(
-        'tool_call_density',
+      toolCallDensity: knownValue(
+        'transcript.tool_call_density',
         ToolCallDensitySchema,
         config.transcript?.tool_call_density,
         DEFAULT_TRANSCRIPT_CONFIG.toolCallDensity,
       ),
-      thinking: transcriptValue(
-        'thinking',
+      thinking: knownValue(
+        'transcript.thinking',
         ThinkingDisplaySchema,
         config.transcript?.thinking,
         DEFAULT_TRANSCRIPT_CONFIG.thinking,
@@ -528,6 +539,7 @@ export function renderTuiConfig(config: TuiConfig): string {
   if (statusCommand) {
     statusLines.push(`command = "${escapeTomlBasicString(statusCommand)}"`);
   }
+  const languageLine = `language = "${config.language ?? DEFAULT_LOCALE}" # "en" | "zh"`;
   const followUpLine = `follow_up_behavior = "${resolveFollowUpBehavior(config.followUpBehavior)}" # "queue" | "steer"`;
   const tuiModeLine =
     config.tuiMode === undefined
@@ -573,6 +585,7 @@ export function renderTuiConfig(config: TuiConfig): string {
 # Agent/runtime settings stay in ~/.kimi-code/config.toml.
 
 theme = "${escapeTomlBasicString(config.theme)}" # "auto" | "dark" | "light" | custom theme name
+${config.language === undefined ? `# ${languageLine}` : languageLine}
 ${tuiModeLine}
 copy_on_select = ${String(config.copyOnSelect !== false)} # fullscreen only: false copies only when you press Ctrl-C
 ${wheelScrollLinesLine}

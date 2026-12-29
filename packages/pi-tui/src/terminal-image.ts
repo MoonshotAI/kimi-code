@@ -278,6 +278,26 @@ export function stripImageSequences(line: string): string {
 	return line.replace(/\x1b_G[^\x1b]*\x1b\\/g, "").replace(/(?:\x1b\[\d+A)?\x1b\]1337;File=[^\x07]*\x07/g, "");
 }
 
+export interface ImageCommand {
+	readonly column: number;
+	readonly sequence: string;
+}
+
+// A Kitty image sent in chunks is one command.
+const IMAGE_COMMAND = /(?:\x1b_G[^\x1b]*\x1b\\)+|(?:\x1b\[\d+A)?\x1b\]1337;File=[^\x07]*\x07/g;
+
+export function splitImageLine(line: string): { readonly text: string; readonly commands: ImageCommand[] } {
+	let text = "";
+	let end = 0;
+	const commands: ImageCommand[] = [];
+	for (const match of line.matchAll(IMAGE_COMMAND)) {
+		text += line.slice(end, match.index);
+		commands.push({ column: visibleWidth(text), sequence: match[0] });
+		end = match.index + match[0].length;
+	}
+	return { text: text + line.slice(end), commands };
+}
+
 /**
  * Generate a random image ID for Kitty graphics protocol.
  * Uses random IDs to avoid collisions between different module instances
@@ -296,6 +316,8 @@ export function encodeKitty(
 		imageId?: number;
 		/** Whether Kitty should apply its default cursor movement after placement. Default: true. */
 		moveCursor?: boolean;
+		/** The part of the image to show, in its pixels. Default: all of it. */
+		source?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
 	} = {},
 ): string {
 	const CHUNK_SIZE = 4096;
@@ -306,6 +328,8 @@ export function encodeKitty(
 	if (options.columns) params.push(`c=${options.columns}`);
 	if (options.rows) params.push(`r=${options.rows}`);
 	if (options.imageId) params.push(`i=${options.imageId}`);
+	const { source } = options;
+	if (source) params.push(`x=${source.x}`, `y=${source.y}`, `w=${source.width}`, `h=${source.height}`);
 
 	if (base64Data.length <= CHUNK_SIZE) {
 		return `\x1b_G${params.join(",")};${base64Data}\x1b\\`;
@@ -725,6 +749,35 @@ export function getWebpDimensions(base64Data: string): ImageDimensions | null {
 	}
 }
 
+/**
+ * Converts base64 image data to base64 PNG data, or returns null if it cannot.
+ * Called synchronously during rendering.
+ */
+export type ImageTranscoder = (base64Data: string, mimeType: string) => string | null;
+
+let imageTranscoder: ImageTranscoder | undefined;
+// Backstop for callers that recreate images. Keyed by source data, least recently used first.
+const pngCache = new Map<string, string | null>();
+
+/**
+ * Register the converter used for non-PNG images on Kitty-protocol terminals, which only accept PNG.
+ * Without one, such images render as text fallbacks.
+ */
+export function setImageTranscoder(transcoder: ImageTranscoder | undefined): void {
+	imageTranscoder = transcoder;
+	pngCache.clear();
+}
+
+export function transcodeToPng(base64Data: string, mimeType: string): string | null {
+	if (!imageTranscoder) return null;
+	const cached = pngCache.get(base64Data);
+	const png = cached === undefined ? imageTranscoder(base64Data, mimeType) : cached;
+	pngCache.delete(base64Data);
+	pngCache.set(base64Data, png);
+	if (pngCache.size > 32) pngCache.delete(pngCache.keys().next().value!);
+	return png;
+}
+
 export function getImageDimensions(base64Data: string, mimeType: string): ImageDimensions | null {
 	if (mimeType === "image/png") {
 		return getPngDimensions(base64Data);
@@ -793,8 +846,8 @@ export function renderImage(
 	return null;
 }
 
-/** Longest URL that {@link hyperlink} wraps in an OSC 8 sequence. Real links are far shorter. */
-const MAX_HYPERLINK_URL_LENGTH = 8192;
+/** Longest URL that is made an OSC 8 link. Real links are far shorter. */
+export const MAX_HYPERLINK_URL_LENGTH = 8192;
 
 /**
  * Wrap text in an OSC 8 hyperlink sequence.

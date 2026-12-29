@@ -1,7 +1,7 @@
 import {
   KIMI_CODE_PROVIDER_NAME,
   kimiCodeBaseUrl,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import { IOAuthService } from '#/features/auth/auth';
 import { SERVICES_SECTION, type ServicesConfig } from '#/features/web/config/configSection';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';

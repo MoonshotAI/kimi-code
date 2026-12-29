@@ -1,5 +1,7 @@
 Request the user's approval of the plan you wrote to the plan file in plan mode. The tool reads the plan from that file and takes no plan content. The user reviews it before plan mode ends, in every permission mode, and can approve it, ask for revisions, or reject it; if they do not approve, revise the plan and call ExitPlanMode again.
 
+Plan mode is a read-only planning state that only the user can turn on (for example with Shift-Tab or `/plan` in the terminal); you cannot enter it yourself, so if asked, tell the user how. When they ask you to plan first, wait for their go-ahead before changing code.
+
 Write the plan for a reviewer: they should be able to judge it quickly, and an implementer should be able to carry it out without making further decisions. Keep it concise, usually in these sections:
 - Context — why the change is needed and the outcome it should produce.
 - Approach — the approach you recommend. When the user must choose between genuinely different approaches, describe each briefly and pass them as `options`.

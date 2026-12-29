@@ -1,7 +1,8 @@
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
-import { type AgentTool } from '#/tool/toolContract';
+import { type NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
+import type { SkillPrepared } from './skillTool';
 
 export interface SkillToolInput {
   skill: string;
@@ -27,5 +28,5 @@ export const SkillToolInputSchema: z.ZodType<SkillToolInput> = z.object({
     ),
 });
 
-export interface ISkillTool extends AgentTool<SkillToolInput> { readonly _serviceBrand: undefined }
+export interface ISkillTool extends NativeAgentTool<SkillToolInput, SkillPrepared> { readonly _serviceBrand: undefined }
 export const ISkillTool = createDecorator<ISkillTool>('skillTool');

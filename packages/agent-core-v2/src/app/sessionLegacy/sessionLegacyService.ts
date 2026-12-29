@@ -1,11 +1,7 @@
 import type { GoalSnapshot } from '#/features/goal/types';
-
-import { LifecycleScope } from '#/app/scopes';
 import {
   type IAgentScopeHandle,
-  type ISessionScopeHandle,
-  ScopeActivation,
-  registerScopedService,
+  type ISessionScopeHandle
 } from '#/_base/di/scope';
 import {
   IInstantiationService,
@@ -52,11 +48,3 @@ export class SessionLegacyService implements ISessionLegacyService {
     return agent.accessor.get(IAgentGoalService).getGoal().goal;
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  ISessionLegacyService,
-  SessionLegacyService,
-  ScopeActivation.OnScopeCreated,
-  'sessionLegacy',
-);

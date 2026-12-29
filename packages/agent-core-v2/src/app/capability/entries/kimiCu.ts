@@ -1,13 +1,13 @@
 import { constants } from 'node:fs';
-import { access, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { kimiCdnContentUrl } from '@moonshot-ai/kimi-code-oauth';
+import { kimiCdnContentUrl } from '#/features/serviceRegion/profile';
 
 import { Error2 } from '#/errors';
+import { installResolvedMarketplacePlugin } from '#/features/plugin/app/pluginService';
 
-import { installResolvedMarketplacePlugin } from '../../plugin/pluginService';
 import { CapabilityErrors } from '../errors';
 import { downloadToFile, isCommandTimeout, runCommand } from '../host';
 import type {
@@ -16,6 +16,7 @@ import type {
   CapabilityInstallReporter,
   CapabilityInstallOptions,
   CapabilityStep,
+  CapabilityUnsupportedReason,
 } from '../types';
 import type { CapabilityEntryContext } from './context';
 import { findWindowsCuProcesses, manageWindowsCuProcesses } from './windowsCuProcesses';
@@ -23,6 +24,8 @@ import { findWindowsCuProcesses, manageWindowsCuProcesses } from './windowsCuPro
 const MAC_PLUGIN_ID = 'kimi-cu';
 const WINDOWS_PLUGIN_ID = 'kimi-cu-win';
 const APP_BUNDLE = 'KimiCU.app';
+const MACH_O_64_MAGIC = 0xfeedfacf;
+const MACH_O_CPU_ARM64 = 0x0100000c;
 const LAUNCHD_LABEL = 'ai.kimi.cu.service';
 const COMMAND_TIMEOUT_MS = 30_000;
 const PERMISSIONS_TIMEOUT_MS = 15_000;
@@ -133,6 +136,21 @@ export async function readAppBundleVersion(infoPlistPath: string): Promise<strin
     return match?.[1];
   } catch {
     return undefined;
+  }
+}
+
+async function isArm64OnlyBinary(file: string): Promise<boolean> {
+  const handle = await open(file, 'r');
+  try {
+    const header = Buffer.alloc(8);
+    const { bytesRead } = await handle.read(header, 0, header.length, 0);
+    return (
+      bytesRead === header.length &&
+      header.readUInt32LE(0) === MACH_O_64_MAGIC &&
+      header.readUInt32LE(4) === MACH_O_CPU_ARM64
+    );
+  } finally {
+    await handle.close();
   }
 }
 
@@ -267,6 +285,19 @@ export function elevatedDittoScript(from: string, to: string): string {
   return `/usr/bin/ditto ${shQuote(from)} ${shQuote(to)}`;
 }
 
+export const KIMI_CU_MIN_MACOS_VERSION = '14.0';
+const KIMI_CU_MIN_DARWIN_MAJOR = 23;
+
+function macKimiCuUnsupportedReason(ctx: CapabilityEntryContext): CapabilityUnsupportedReason | undefined {
+  if (ctx.platform !== 'darwin') return { code: 'macos' };
+  if (ctx.osRelease === undefined) return undefined;
+  const darwinMajor = Number.parseInt(ctx.osRelease.split('.')[0] ?? '', 10);
+  if (Number.isFinite(darwinMajor) && darwinMajor < KIMI_CU_MIN_DARWIN_MAJOR) {
+    return { code: 'macos-version', minVersion: KIMI_CU_MIN_MACOS_VERSION };
+  }
+  return undefined;
+}
+
 function createMacKimiCuEntry(ctx: CapabilityEntryContext): CapabilityEntry {
   const applicationsDir = ctx.applicationsDir ?? '/Applications';
   const appPath = path.join(applicationsDir, APP_BUNDLE);
@@ -274,7 +305,8 @@ function createMacKimiCuEntry(ctx: CapabilityEntryContext): CapabilityEntry {
   const infoPlist = path.join(appPath, 'Contents', 'Info.plist');
   const probeTimeoutMs = ctx.detectProbeTimeoutMs ?? DETECT_PROBE_TIMEOUT_MS;
   const commandTimeoutMs = ctx.commandTimeoutMs ?? COMMAND_TIMEOUT_MS;
-  const supported = ctx.platform === 'darwin';
+  const unsupportedReason = macKimiCuUnsupportedReason(ctx);
+  const supported = unsupportedReason === undefined;
   const userMcpConfigPath = path.join(ctx.kimiHomeDir, 'mcp.json');
 
   async function exists(p: string): Promise<boolean> {
@@ -305,6 +337,21 @@ function createMacKimiCuEntry(ctx: CapabilityEntryContext): CapabilityEntry {
       timeout: probeTimeoutMs,
     });
     return parsePermissionStatus(result.stdout);
+  }
+
+  async function isIntelMac(): Promise<boolean> {
+    if (ctx.arch !== 'x64') return false;
+    const appleSilicon = await runCommand(
+      ctx.hostProcess,
+      '/usr/sbin/sysctl',
+      ['-n', 'hw.optional.arm64'],
+      { timeout: probeTimeoutMs },
+    ).catch(() => undefined);
+    return appleSilicon?.stdout.trim() !== '1';
+  }
+
+  async function builtForAnotherChip(): Promise<boolean> {
+    return (await isArm64OnlyBinary(appBin).catch(() => false)) && (await isIntelMac());
   }
 
   async function legacyMcpFile(): Promise<LegacyMcpFile | undefined> {
@@ -356,11 +403,14 @@ function createMacKimiCuEntry(ctx: CapabilityEntryContext): CapabilityEntry {
 
     const version = await readAppBundleVersion(infoPlist);
     const appExists = await exists(appBin);
-    const appUsable = appExists && (await executable(appBin)) && (await exists(infoPlist));
+    const appComplete = appExists && (await executable(appBin)) && (await exists(infoPlist));
+    const wrongChip = appComplete && (await builtForAnotherChip());
     steps.push({
       id: 'app',
-      state: appUsable ? 'ok' : 'missing',
-      detail: appExists && !appUsable ? 'not executable' : version,
+      state: appComplete && !wrongChip ? 'ok' : 'missing',
+      detail: wrongChip
+        ? 'built for Apple silicon, not for this Intel Mac'
+        : appExists && !appComplete ? 'not executable' : version,
     });
 
     try {
@@ -460,7 +510,11 @@ function createMacKimiCuEntry(ctx: CapabilityEntryContext): CapabilityEntry {
 
   async function install(report: CapabilityInstallReporter): Promise<string | undefined> {
     if (!supported) {
-      throw new Error(`kimi-cu is only supported on macOS (current: ${ctx.platform})`);
+      throw new Error(
+        unsupportedReason?.code === 'macos-version'
+          ? `kimi-cu requires macOS ${unsupportedReason.minVersion} or later (current Darwin: ${ctx.osRelease ?? 'unknown'})`
+          : `kimi-cu is only supported on macOS (current: ${ctx.platform})`,
+      );
     }
 
     const before = await detect();
@@ -483,8 +537,9 @@ function createMacKimiCuEntry(ctx: CapabilityEntryContext): CapabilityEntry {
       try {
         report('download', 0);
         const zipPath = path.join(workDir, 'KimiCU.app.zip');
+        const appZip = (await isIntelMac()) ? 'KimiCU-x86_64.app.zip' : 'KimiCU.app.zip';
         await downloadToFile(
-          kimiCdnContentUrl('kimi-computer-use/latest/KimiCU.app.zip'),
+          kimiCdnContentUrl(`kimi-computer-use/latest/${appZip}`),
           zipPath,
           (percent) => {
             report('download', percent);
@@ -574,6 +629,7 @@ function createMacKimiCuEntry(ctx: CapabilityEntryContext): CapabilityEntry {
     description:
       'macOS GUI automation in the background — read app UIs and click, type, scroll, and drag without taking over your mouse or foregrounding apps.',
     supported,
+    ...(unsupportedReason === undefined ? {} : { unsupportedReason }),
     detect,
     install,
     requestPermissions,
@@ -772,6 +828,7 @@ function createWindowsKimiCuEntry(ctx: CapabilityEntryContext): CapabilityEntry 
     description:
       'Windows GUI automation — read app UIs and click, type, scroll, and drag in desktop apps.',
     supported,
+    ...(supported ? {} : { unsupportedReason: { code: 'windows-x64' as const } }),
     detect,
     install: async (report, options: CapabilityInstallOptions = {}) => {
       if (!supported) return install(report);

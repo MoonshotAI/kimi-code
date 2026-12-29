@@ -1,21 +1,17 @@
 import type { Readable } from 'node:stream';
 
-import { z } from 'zod';
-
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { registerErrorDomain, type ErrorDomain } from '#/_base/errors/codes';
 import { Error2 } from '#/_base/errors/errors';
-import { isoDateTimeSchema } from '#/_base/utils/isoDateTime';
 
-export const fileMetaSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  media_type: z.string().min(1),
-  size: z.number().int().nonnegative(),
-  created_at: isoDateTimeSchema,
-  expires_at: isoDateTimeSchema.optional(),
-});
-export type FileMeta = z.infer<typeof fileMetaSchema>;
+export interface FileMeta {
+  id: string;
+  name: string;
+  media_type: string;
+  size: number;
+  created_at: string;
+  expires_at?: string;
+}
 
 export interface SaveOptions {
   readonly name?: string;

@@ -1,13 +1,18 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, effectScope, h, nextTick, provide, shallowRef, watch, type App, type EffectScope } from 'vue';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { DaemonApiError } from '@moonshot-ai/app-core/api';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { DaemonApiError } from '../../src/renderer/core/api';
 
 import GlobalFeedbackDialog from '../../src/renderer/components/feedback/GlobalFeedbackDialog.vue';
 import appSource from '../../src/renderer/App.vue?raw';
 import { DesktopFeedbackKey, FEEDBACK_DESCRIPTION_LIMIT, useDesktopFeedback, type GlobalFeedbackTarget } from '../../src/renderer/composables/useDesktopFeedback';
 import { rendererTrackEventSchema } from '../../src/shared/track-events';
+
+const globalFeedbackSource = readFileSync(resolve(__dirname, '../../src/renderer/composables/useGlobalFeedback.ts'), 'utf8');
+const appMenuSource = readFileSync(resolve(__dirname, '../../src/renderer/composables/useAppMenu.ts'), 'utf8');
 
 const { api, getClientConfig, track } = vi.hoisted(() => ({
   api: {
@@ -22,8 +27,8 @@ const { api, getClientConfig, track } = vi.hoisted(() => ({
 }));
 vi.mock('../../src/renderer/api', () => ({ getKimiWebApi: () => api }));
 vi.mock('../../src/renderer/lib/track', () => ({ track }));
-vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
+vi.mock('../../src/renderer/client/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/client/client')>();
   return {
     ...actual,
     getDeviceApi: (hostId?: string) => ({
@@ -39,6 +44,7 @@ const originalBridge = (window as { kimiDesktop?: unknown }).kimiDesktop;
 
 beforeEach(() => {
   vi.resetAllMocks();
+  localStorage.clear();
   api.createFeedback.mockImplementation(async () => ({ feedback_id: 7 }));
   api.uploadFeedbackSession.mockResolvedValue({ upload_id: 1 });
   getClientConfig.mockResolvedValue(null);
@@ -318,7 +324,7 @@ describe('global feedback form', () => {
     await nextTick();
     expect(buttonByText('Bug').getAttribute('aria-pressed')).toBe('true');
     expect(buttonByText('Feature request').getAttribute('aria-pressed')).toBe('false');
-    expect(checkbox('Submit diagnostic logs')?.checked).toBe(false);
+    expect(checkbox('Submit diagnostics (logs and crash reports)')?.checked).toBe(false);
     expect(checkbox('Submit this conversation')).toBeUndefined();
     const guide = [...feedbackDialog().querySelectorAll('a')].find(link => link.textContent === 'Learn more');
     expect(guide?.getAttribute('href')).toBe('https://www.kimi.com/code/docs/en/kimi-code/feedback.html');
@@ -462,10 +468,138 @@ describe('global_feedback_dialog telemetry', () => {
     expect(appSource).toContain(`@open-feedback="openGlobalFeedback('user_menu')"`);
     expect(appSource).not.toContain(`openGlobalFeedback('sidebar')`);
     expect(appSource).toContain(`openGlobalFeedback('command')`);
-    expect(appSource).toContain(`track('action_invoked', { action: 'open-feedback', source: 'menu' });`);
-    expect(appSource).toContain(`openGlobalFeedback('menu');`);
-    expect(appSource).toContain(`track('global_feedback_dialog', { action: 'blocked', source, host_kind: 'none' });`);
-    expect(appSource).toContain(`desktopFeedback.closePopover(undefined, 'opened_dialog');`);
-    expect(appSource).toContain(`anyOverlayOpen.value ? 'opened_dialog' : mainView.value !== 'chat' ? 'left_chat' : 'switched_session'`);
+    expect(appMenuSource).toContain(`track('action_invoked', { action: 'open-feedback', source: 'menu' });`);
+    expect(appMenuSource).toContain(`openGlobalFeedback('menu');`);
+    expect(globalFeedbackSource).toContain(`track('global_feedback_dialog', { action: 'blocked', source, host_kind: 'none' });`);
+    expect(globalFeedbackSource).toContain(`desktopFeedback.closePopover(undefined, 'opened_dialog');`);
+    expect(globalFeedbackSource).toContain(`anyOverlayOpen.value ? 'opened_dialog' : mainView.value !== 'chat' ? 'left_chat' : 'switched_session'`);
+  });
+
+  it('validates optional email contact, trims and forwards it, preserves draft, and never logs it in telemetry', async () => {
+    const { target } = mountDialog();
+    target.value = { source: 'user_menu', sessionId: 'local' };
+    await nextTick();
+
+    const contactField = feedbackDialog().querySelector<HTMLInputElement>('input[type="email"]');
+    expect(contactField).not.toBeNull();
+    expect(contactField!.value).toBe('');
+
+    await typeDescription('Need follow-up');
+    contactField!.value = 'not-an-email';
+    contactField!.dispatchEvent(new Event('input', { bubbles: true }));
+    contactField!.dispatchEvent(new Event('blur', { bubbles: true }));
+    await nextTick();
+    expect(feedbackDialog().textContent).toContain('Please enter a valid email address');
+    expect(feedbackDialog().querySelector('.global-feedback-contact-field.has-error')).not.toBeNull();
+    expect(feedbackDialog().querySelector('.global-feedback-field-error')?.getAttribute('role')).toBe('alert');
+
+    buttonByText('Submit').click();
+    await nextTick();
+    expect(api.createFeedback).not.toHaveBeenCalled();
+
+    contactField!.value = '  alice+code@example.com  ';
+    contactField!.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+    expect(feedbackDialog().textContent).not.toContain('Please enter a valid email address');
+    expect(feedbackDialog().querySelector('.global-feedback-contact-field.has-error')).toBeNull();
+
+    buttonByText('Cancel').click();
+    await nextTick();
+    expect(target.value).toBeNull();
+    expect(JSON.stringify(track.mock.calls)).not.toContain('alice+code@example.com');
+
+    target.value = { source: 'user_menu', sessionId: 'local' };
+    await nextTick();
+    const reopenedContact = feedbackDialog().querySelector<HTMLInputElement>('input[type="email"]')!;
+    expect(reopenedContact.value).toBe('alice+code@example.com');
+
+    buttonByText('Submit').click();
+    await vi.waitFor(() => expect(api.createFeedback).toHaveBeenCalledOnce());
+    expect(api.createFeedback).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'global',
+      content: 'Need follow-up',
+      contact: 'alice+code@example.com',
+    }));
+    await vi.waitFor(() => expect(target.value).toBeNull());
+    expect(JSON.stringify(track.mock.calls)).not.toContain('alice+code@example.com');
+
+    target.value = { source: 'user_menu', sessionId: 'local' };
+    await nextTick();
+    await nextTick();
+    const prefetchedContact = feedbackDialog().querySelector<HTMLInputElement>('input[type="email"]')!;
+    expect(prefetchedContact.value).toBe('alice+code@example.com');
+    expect(dialogEvents('opened').at(-1)).toMatchObject({ restored_draft: false });
+
+    const clearButton = feedbackDialog().querySelector<HTMLButtonElement>('button[aria-label="Clear email"]')!;
+    expect(clearButton).not.toBeNull();
+    clearButton.click();
+    await nextTick();
+    expect(prefetchedContact.value).toBe('');
+    expect(document.activeElement).toBe(prefetchedContact);
+    expect(feedbackDialog().querySelector('button[aria-label="Clear email"]')).toBeNull();
+
+    await typeDescription('Follow-up without email');
+    buttonByText('Submit').click();
+    await vi.waitFor(() => expect(api.createFeedback).toHaveBeenCalledTimes(2));
+    expect(api.createFeedback.mock.calls[1]?.[0]).not.toHaveProperty('contact');
+    await vi.waitFor(() => expect(target.value).toBeNull());
+
+    target.value = { source: 'user_menu', sessionId: 'local' };
+    await nextTick();
+    expect(feedbackDialog().querySelector<HTMLInputElement>('input[type="email"]')!.value).toBe('');
+  });
+
+  it('places the compact email input between media and upload options/note, keeps aria-label without a visible label, and isolates remembered email across accounts', async () => {
+    const { target, accountId } = mountDialog();
+    target.value = { source: 'user_menu', sessionId: 'local' };
+    await nextTick();
+
+    const mediaSection = feedbackDialog().querySelector('.global-feedback-media')!;
+    const contactSection = feedbackDialog().querySelector('.global-feedback-contact')!;
+    const optionsRow = feedbackDialog().querySelector('.global-feedback-options')!;
+    const dataUseNote = feedbackDialog().querySelector('.global-feedback-note')!;
+    const footer = feedbackDialog().querySelector('.global-feedback-footer')!;
+    expect(mediaSection).not.toBeNull();
+    expect(optionsRow).not.toBeNull();
+    expect(contactSection.querySelector('label')).toBeNull();
+    expect(mediaSection.compareDocumentPosition(contactSection) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(contactSection.compareDocumentPosition(optionsRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(optionsRow.compareDocumentPosition(dataUseNote) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(dataUseNote.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const contactField = contactSection.querySelector<HTMLInputElement>('input[type="email"]')!;
+    expect(contactField.getAttribute('aria-label')).toBe('Contact');
+    expect(contactField.getAttribute('placeholder')).toBe('(Optional) Email address for follow-up');
+    expect(contactField.getAttribute('autocomplete')).toBe('email');
+
+    await typeDescription('Account 1 issue');
+    contactField.value = 'first@example.com';
+    contactField.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+    buttonByText('Submit').click();
+    await vi.waitFor(() => expect(target.value).toBeNull());
+
+    accountId.value = 'user-2';
+    await nextTick();
+    target.value = { source: 'user_menu', sessionId: 'local' };
+    await nextTick();
+    expect(feedbackDialog().querySelector<HTMLInputElement>('input[type="email"]')!.value).toBe('');
+  });
+
+  it('omits contact when left empty or whitespace only', async () => {
+    const { target } = mountDialog();
+    target.value = { source: 'command' };
+    await nextTick();
+
+    await typeDescription('No contact needed');
+    const contactField = feedbackDialog().querySelector<HTMLInputElement>('input[type="email"]')!;
+    contactField.value = '   ';
+    contactField.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+
+    buttonByText('Submit').click();
+    await vi.waitFor(() => expect(api.createFeedback).toHaveBeenCalledOnce());
+    const payload = api.createFeedback.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(payload).not.toHaveProperty('contact');
   });
 });

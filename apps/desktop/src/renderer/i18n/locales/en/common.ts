@@ -1,0 +1,17 @@
+export default {
+  confirm: 'Confirm',
+  cancel: 'Cancel',
+  close: 'Close',
+  clearSearch: 'Clear search',
+  search: 'Search',
+  noMatches: 'No matches',
+  showPassword: 'Show password',
+  hidePassword: 'Hide password',
+  dismiss: 'Dismiss',
+  loading: 'Loading',
+  copy: 'Copy',
+  decrease: 'Decrease',
+  increase: 'Increase',
+  errorBoundaryTitle: 'Something went wrong',
+  errorBoundaryRetry: 'Try again',
+} as const;

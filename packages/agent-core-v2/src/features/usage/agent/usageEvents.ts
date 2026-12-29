@@ -1,5 +1,5 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
-import type { TurnEndReason } from '#/agent/loop/turnEvents';
+import type { TurnEndedPayload } from '#/agent/loop/turnOps';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import { AgentEvent2 } from '#/app/event/event2';
 import type { TowerExitReason } from '#/features/tower/tower';
@@ -12,6 +12,7 @@ export interface AgentStatusUpdatedPayload {
   swarmMode?: boolean;
   towerMode?: boolean;
   towerExitReason?: TowerExitReason;
+  pluginDevMode?: boolean;
   planMode?: boolean;
   model?: string;
   thinkingEffort?: string;
@@ -74,7 +75,7 @@ export type AgentPhase =
   | {
       readonly kind: 'ended';
       readonly turnId: number;
-      readonly reason: TurnEndReason;
+      readonly reason: TurnEndedPayload['reason'];
       readonly durationMs?: number;
       readonly at: number;
     };
@@ -90,6 +91,7 @@ export interface AgentStatusUpdatedEvent {
   readonly swarmMode?: boolean;
   readonly towerMode?: boolean;
   readonly towerExitReason?: TowerExitReason;
+  readonly pluginDevMode?: boolean;
   readonly permission?: PermissionMode;
   readonly usage?: UsageStatus;
   readonly phase?: AgentPhase;

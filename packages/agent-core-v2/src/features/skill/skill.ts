@@ -27,9 +27,8 @@ export interface PromptWithSkillsInput {
 }
 
 export interface PromptWithSkillsResult {
-  readonly turn_id?: number;
   readonly prompt_id: string;
   readonly created_at: string;
-  readonly state: 'running' | 'queued' | 'blocked';
-  readonly steered?: boolean;
+  readonly state: 'running' | 'queued';
+  readonly steered: boolean;
 }

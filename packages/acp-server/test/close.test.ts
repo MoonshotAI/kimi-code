@@ -10,13 +10,15 @@ import {
   IAgentEnvironmentBindingService,
   IAgentEnvironmentService,
   IAgentLifecycleService,
+  IAgentTaskOutputService,
   IAgentToolRegistryService,
   IEnvironmentService,
   ISessionManager,
 } from '@moonshot-ai/agent-core-v2';
-import { removeDirectory, writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
-import { call, createFakeModel, fakeModelConfig, say, type FakeModel } from '@moonshot-ai/testkit/model';
-import { afterEach, describe, expect, it } from 'vitest';
+import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
+import { mergeKimiConfig, removeDirectory, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
+import { call, createFakeModel, fakeModelConfig, held, say, type FakeModel } from '@moonshot-ai/testkit/model';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { fakeEnvironment } from '../../agent-core-v2/test/environment/stubs';
 
@@ -112,15 +114,18 @@ describe('acp-server session/close', () => {
     const agent = session.accessor.get(IAgentLifecycleService).handleOf(main.agentId)!;
     const tool = agent.accessor.get(IAgentToolRegistryService).resolve('Bash');
     expect(tool, 'Tool "Bash" not found').toBeDefined();
-    const execution = await tool!.resolveExecution({ command: 'printf local_shell_ok' });
-    if (execution.isError === true) throw new Error(JSON.stringify(execution.output));
-    const result = await execution.execute({
-      turnId: 1,
-      toolCallId: 'local-after-acp-preview',
-      signal: new AbortController().signal,
+    if (tool === undefined) throw new Error('Tool "Bash" not found');
+    const executor = new ToolExecutor([tool], {
+      outputStore: agent.accessor.get(IAgentTaskOutputService),
     });
-    expect(result.isError).not.toBe(true);
-    expect(JSON.stringify(result.output)).toContain('local_shell_ok');
+    const result = await executor.execute({
+      type: 'function',
+      id: 'local-after-acp-preview',
+      name: 'Bash',
+      arguments: JSON.stringify({ command: 'printf local_shell_ok' }),
+    }, { origin: 'loop', turnId: 1 }).wait();
+    expect(result.outcome.type).toBe('success');
+    expect(JSON.stringify(result.content)).toContain('local_shell_ok');
   }, 30_000);
 
   it('repairs a persisted ACP binding and reactivates tools when loading', async () => {
@@ -216,14 +221,14 @@ describe('acp-server session/resume after session/close', () => {
     }
   });
 
-  async function boot(): Promise<{ client: TestClient; model: FakeModel; project: string }> {
+  async function boot(config: KimiConfig = {}): Promise<{ client: TestClient; model: FakeModel; project: string }> {
     homeDir = await mkdtemp(join(tmpdir(), 'acp-resume-'));
     const project = join(homeDir, 'project');
     await mkdir(project);
     await writeFile(join(project, 'notes.txt'), 'the launch is on Tuesday\n');
     model = createFakeModel();
     await model.listen();
-    await writeKimiConfig(homeDir, fakeModelConfig(model, { type: 'openai' }));
+    await writeKimiConfig(homeDir, mergeKimiConfig(fakeModelConfig(model, { type: 'openai' }), config));
     client = await createTestClient({ homeDir });
     await client.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
     return { client, model, project };
@@ -289,5 +294,31 @@ describe('acp-server session/resume after session/close', () => {
     expect(m.requests()).toHaveLength(2);
     expect(m.requests()[1]?.rawBody).toContain('First answer.');
     expect(m.requests()[1]?.rawBody).not.toContain('Still there?');
+  }, 30_000);
+
+  it('stops the answer and keeps what was said, while a SessionEnd hook is still running', async () => {
+    const { client: c, model: m, project } = await boot({
+      hooks: [{ event: 'SessionEnd', command: 'node wait-for-release.mjs', timeout: 20 }],
+    });
+    await writeFile(join(project, 'wait-for-release.mjs'), `
+      import { existsSync, writeFileSync } from 'node:fs';
+      writeFileSync('hook-started', '');
+      const wait = setInterval(() => { if (existsSync('release')) clearInterval(wait); }, 20);
+    `);
+    m.script(held('rest', say(['It parses ', 'and prints.']), 1));
+    const { sessionId } = (await c.send('session/new', { cwd: project, mcpServers: [] })) as { sessionId: string };
+    const answered = c.send('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'What does it do?' }] }) as Promise<{ stopReason: string }>;
+    await vi.waitFor(() => { expect(JSON.stringify(c.sessionUpdates())).toContain('It parses '); });
+
+    const closed = c.send('session/close', { sessionId });
+    await vi.waitFor(async () => { expect(await readdir(project)).toContain('hook-started'); }, 10_000);
+
+    await vi.waitFor(() => { expect(m.requests()[0]?.state).toBe('aborted'); });
+    await writeFile(join(project, 'release'), '');
+    await closed;
+    expect((await answered).stopReason).toBe('cancelled');
+    const before = c.sessionUpdates().length;
+    await c.send('session/load', { sessionId, cwd: project, mcpServers: [] });
+    expect(JSON.stringify(c.sessionUpdates().slice(before))).toContain('It parses ');
   }, 30_000);
 });

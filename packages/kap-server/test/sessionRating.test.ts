@@ -103,7 +103,7 @@ class RatingClient {
     };
     bus.publish(new CoreLoopEvent({
       agentId: MAIN_AGENT_ID,
-      event: { type: 'turn.started', turnId, trigger: 'normal', message },
+      event: { type: 'turn.started', promptIds: [], turnId, trigger: 'normal', message },
     }));
     bus.publish(new CoreLoopEvent({
       agentId: MAIN_AGENT_ID,
@@ -116,7 +116,7 @@ class RatingClient {
     await dispatcher.dispatch(ended);
     bus.publish(new CoreLoopEvent({
       agentId: MAIN_AGENT_ID,
-      event: { type: 'turn.ended', turnId, outcome: { type: 'done' }, requestId: 'trace-1' },
+      event: { type: 'turn.ended', promptIds: [], turnId, outcome: { type: 'done' }, requestId: 'trace-1' },
       committed: ended,
     }));
   }
@@ -171,7 +171,6 @@ describe('session rating preview', () => {
       host: '127.0.0.1',
       port: 0,
       homeDir: home,
-      debugEndpoints: true,
       env: serverEnv({ KIMI_CODE_SESSION_RATING_PREVIEW: '1' }),
       logger: pino(
         { level: 'info' },
@@ -242,40 +241,6 @@ describe('session rating preview', () => {
     } finally {
       await client.request('/api/v1/config', { disable_feedback_survey: false });
     }
-  });
-});
-
-describe('session rating preview outside development', () => {
-  let server: RunningServer;
-  let home: string;
-  let client: RatingClient;
-
-  beforeAll(async () => {
-    home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-rating-'));
-    server = await startServer({
-      hostIdentity: TEST_HOST_IDENTITY,
-      host: '127.0.0.1',
-      port: 0,
-      homeDir: home,
-      env: serverEnv({
-        KIMI_CODE_SESSION_RATING_PREVIEW: '1',
-        KIMI_CODE_BASE_URL: 'http://127.0.0.1:9',
-      }),
-      logger: pino({ level: 'silent' }),
-    });
-    client = new RatingClient(server);
-  });
-
-  afterAll(async () => {
-    await server.close();
-    await removeDirectory(home);
-  });
-
-  it('ignores the preview switch when debug endpoints are off', async () => {
-    const id = await client.createSession(home);
-    await client.finishUserTurn(id);
-
-    await expect(client.evaluate(id)).resolves.toMatchObject({ data: { appearance: null } });
   });
 });
 

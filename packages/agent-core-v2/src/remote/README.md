@@ -193,5 +193,3 @@ handshake completes: any byte or unknown notification disconnects.
   path classes, executors below `MIN_EXECUTOR_VERSION`, and Windows executors
   without `windowsProcessLifecycle`. Remote Windows path resolution rejects
   unresolved MSYS paths instead of invoking cygpath on the controller.
-- `test/remote/e2e/` holds the real-machine (ssh/docker) acceptance driver and
-  step-by-step docs; the vitest suite covers the local loopback.

@@ -1,0 +1,153 @@
+name: Interaction performance
+
+on:
+  workflow_call:
+    inputs:
+      day:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      profile:
+        type: choice
+        options: [daily, web, desktop, sessions, macos, windows, all]
+        default: daily
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Performance plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - id: plan
+        env:
+          PROFILE: ${{ inputs.profile || 'scheduled' }}
+          DAY: ${{ inputs.day || '0' }}
+        run: node scripts/interaction-perf.mjs plan "$PROFILE" "$DAY"
+
+  measure:
+    name: Performance (${{ matrix.name }})
+    needs: plan
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      KIMI_SKIP_DESKTOP_PTY_REBUILD: ${{ !matrix.desktop && '1' || '' }}
+      PROFILE: ${{ matrix.name }}
+      REFERENCE_COMMIT: ${{ matrix.reference }}
+      PERF_SURFACE: ${{ matrix.desktop && 'desktop' || 'web' }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - if: inputs.day != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: e2e-cli
+          path: apps/kimi-code
+      - if: inputs.day != '' && matrix.desktop
+        uses: actions/download-artifact@v8
+        with:
+          name: e2e-desktop
+          path: apps/desktop
+      - name: Build the selected revision for a standalone replay
+        if: inputs.day == ''
+        env:
+          # Bundling the Web assets can run out of Node's default heap on macOS,
+          # as in _native-build.yml.
+          NODE_OPTIONS: ${{ runner.os == 'macOS' && '--max-old-space-size=4096' || '' }}
+        run: |
+          pnpm --filter @moonshot-ai/kimi-code run build
+          if [[ "$PROFILE" == desktop ]]; then pnpm --filter kimi-code-app run build; fi
+      - name: Prepare the timing reference
+        id: timing
+        uses: ./.github/actions/interaction-reference
+        with:
+          commit: ${{ matrix.reference }}
+          directory: .tmp/ref
+          desktop: ${{ matrix.desktop }}
+      - name: Prepare the request cost reference
+        id: cost
+        if: matrix.costReference
+        uses: ./.github/actions/interaction-reference
+        with:
+          commit: ${{ matrix.costReference }}
+          directory: .tmp/cost
+      - if: matrix.browser
+        run: |
+          node -p "'PLAYWRIGHT_BROWSERS_PATH='+require('node:path').join(process.env.RUNNER_TEMP,'browsers')" >> "$GITHUB_ENV"
+      - if: matrix.browser
+        run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium --only-shell
+      - if: matrix.desktop
+        run: |
+          bash scripts/test-infra/install-desktop-deps.sh
+          pnpm --filter kimi-code-app exec node -e "require('electron')"
+      - name: Alternate the reference and candidate on this runner
+        id: samples
+        env:
+          FILES: ${{ matrix.files }}
+          PERF_MODE: compare
+          PERF_REFERENCE_ENTRY: ${{ steps.timing.outputs.entry }}
+          PERF_COST_REFERENCE_ENTRY: ${{ steps.cost.outputs.entry }}
+          PERF_PROFILE: ${{ matrix.name }}
+          PERF_SAMPLES_DIR: ${{ runner.temp }}/interaction
+          PERF_METRICS_DIR: ${{ runner.temp }}/nightly-metrics
+          NIGHTLY_RESULTS_FILE: ${{ runner.temp }}/e2e-results/interaction.json
+          NIGHTLY_RESULTS_SUITE: perf
+        run: |
+          git rev-parse HEAD
+          read -ra suites <<< "$FILES"
+          prefix=()
+          if [[ "$PROFILE" == desktop ]]; then
+            prefix=(xvfb-run --auto-servernum --server-args="-screen 0 1600x1200x24")
+          fi
+          "${prefix[@]}" pnpm exec vitest run --config apps/desktop/tests/perf/interaction/vitest.config.ts \
+            --reporter=default --reporter=./scripts/vitest-nightly-results.mjs "${suites[@]}"
+      - name: Check the selected suites and scorecard metrics
+        run: node scripts/interaction-perf.mjs verify "$PROFILE"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.samples.outcome != 'skipped' }}
+        with:
+          name: e2e-results-interaction-${{ matrix.name }}
+          path: ${{ runner.temp }}/e2e-results
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.samples.outcome != 'skipped' }}
+        with:
+          name: nightly-metrics-interaction-${{ matrix.name }}
+          path: ${{ runner.temp }}/nightly-metrics
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.samples.outcome != 'skipped' }}
+        with:
+          name: interaction-samples-${{ matrix.name }}
+          path: ${{ runner.temp }}/interaction
+          if-no-files-found: error
+          retention-days: 7

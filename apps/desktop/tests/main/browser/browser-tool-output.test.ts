@@ -42,7 +42,11 @@ const results: BrowserRunResult[] = [
 ];
 
 describe('formatBrowserToolResult', () => {
-  it.each(results.map(result => [result.operation, result] as const))('encodes %s as TOON without undefined fields', (_operation, result) => {
+  const outputCases = results.map(result => {
+    const variant = result.elements ? `${result.elements.elements.length} elements` : result.ok ? 'success' : 'error';
+    return { result, variant };
+  });
+  it.each(outputCases)('encodes $result.operation ($variant) as TOON without undefined fields', ({ result }) => {
     const text = formatBrowserToolResult(result);
     expect(text.trimStart().startsWith('{')).toBe(false);
     const { elements: snapshot, ...rest } = result;
@@ -77,5 +81,69 @@ describe('formatBrowserToolResult', () => {
     const { elements: snapshot, ...rest } = elements;
     const json = JSON.stringify({ ...rest, elements: { ...snapshot, elements: elementRows(snapshot!) } });
     expect(formatBrowserToolResult(elements).length).toBeLessThanOrEqual(json.length);
+  });
+
+  it('adds partialScanNotice to text snapshots with scanTruncated and no nextCursor', () => {
+    const text = {
+      snapshotId: 't1', source: 'dom' as const, scope: 'document' as const, capturedAt: 1,
+      blocks: [{ id: 'b1', kind: 'paragraph', text: 'hello', part: 1, continued: false }],
+      scanTruncated: true, truncated: true, nextCursor: null, maxChars: 12000,
+    };
+    const decoded = decode(formatBrowserToolResult({ ok: true, operation: 'page.text.snapshot', text })) as Record<string, unknown>;
+    expect(typeof decoded['partialScanNotice']).toBe('string');
+    expect(decoded['partialScanNotice']).toBeTruthy();
+    expect(String(decoded['partialScanNotice'])).toMatch(/nextCursor|partial|limit/);
+    expect(decoded['text']).toEqual(text);
+  });
+
+  it('adds partialScanNotice to element snapshots with scanTruncated and no nextCursor', () => {
+    const snapshot = {
+      snapshotId: 's1', scope: 'document' as const, total: 1, maxChars: 8000, scanTruncated: true, truncated: true, nextCursor: null,
+      elements: [{ ref: 'e1', role: 'button', name: 'Save', inViewport: true, bounds: { x: 0, y: 0, width: 40, height: 20 } }],
+    };
+    const decoded = decode(formatBrowserToolResult({ ok: true, operation: 'page.elements.snapshot', elements: snapshot })) as Record<string, unknown>;
+    expect(typeof decoded['partialScanNotice']).toBe('string');
+    expect(decoded['partialScanNotice']).toBeTruthy();
+    expect(String(decoded['partialScanNotice'])).toMatch(/Narrow the results with filter/);
+  });
+
+  it('guides empty truncated element lists without suggesting to narrow an already-empty filter', () => {
+    const snapshot = {
+      snapshotId: 's-empty', scope: 'document' as const, total: 0, maxChars: 8000, scanTruncated: true, truncated: true, nextCursor: null,
+      elements: [],
+    };
+    const decoded = decode(formatBrowserToolResult({ ok: true, operation: 'page.elements.snapshot', elements: snapshot })) as Record<string, unknown>;
+    expect(typeof decoded['partialScanNotice']).toBe('string');
+    expect(String(decoded['partialScanNotice'])).toContain('not because the page has no matching elements');
+    expect(String(decoded['partialScanNotice'])).toContain('page.text.snapshot');
+    expect(String(decoded['partialScanNotice'])).not.toContain('Narrow the results with filter');
+  });
+
+  it('omits partialScanNotice when nextCursor has more cached pages or scanning was not truncated', () => {
+    const textBase = {
+      snapshotId: 't2', source: 'dom' as const, scope: 'document' as const, capturedAt: 1,
+      blocks: [{ id: 'b1', kind: 'paragraph', text: 'hello', part: 1, continued: false }], maxChars: 12000,
+    };
+    const elementsBase = {
+      snapshotId: 's2', scope: 'document' as const, total: 0, maxChars: 8000, elements: [],
+    };
+    for (const { scanTruncated, nextCursor } of [
+      { scanTruncated: true, nextCursor: '00000000-0000-0000-0000-000000000000:10' },
+      { scanTruncated: false, nextCursor: null },
+    ]) {
+      const textResult = decode(formatBrowserToolResult({
+        ok: true, operation: 'page.text.snapshot',
+        text: { ...textBase, scanTruncated, truncated: nextCursor !== null || scanTruncated, nextCursor },
+      })) as Record<string, unknown>;
+      expect(textResult['partialScanNotice']).toBeUndefined();
+      expect('partialScanNotice' in textResult).toBe(false);
+
+      const elementsResult = decode(formatBrowserToolResult({
+        ok: true, operation: 'page.elements.snapshot',
+        elements: { ...elementsBase, scanTruncated, nextCursor },
+      })) as Record<string, unknown>;
+      expect(elementsResult['partialScanNotice']).toBeUndefined();
+      expect('partialScanNotice' in elementsResult).toBe(false);
+    }
   });
 });

@@ -3,7 +3,7 @@ import { canOpenDirectoryInNative, openDirectoryInNative, openInNativeApp, openT
 
 const platform = vi.hoisted(() => ({ current: 'unknown' }));
 
-vi.mock('@moonshot-ai/app-core/lib', () => ({
+vi.mock('../../src/renderer/core/lib', () => ({
   get isMacosDesktop() { return platform.current === 'darwin'; },
   get isWindowsDesktop() { return platform.current === 'win32'; },
   get isLinuxDesktop() { return platform.current === 'linux'; },

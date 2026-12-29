@@ -58,6 +58,28 @@ function goalOutput(overrides: Record<string, unknown> = {}): string {
 }
 
 describe('tool-result registry', () => {
+  it('renders TaskOutput results as raw text without parsing incremental markers', () => {
+    const renderer = pickResultRenderer('TaskOutput');
+    const output = [
+      'output_status: completed',
+      'task_id: bash-1',
+      '',
+      '[old_output] (context before byte 10; already seen, do not treat as new)',
+      'old-line',
+      '',
+      '[new_output] (bytes 10..20, new since last check)',
+      'new-line',
+    ].join('\n');
+    expect(isGenericToolResult('TaskOutput')).toBe(true);
+    const expanded = strip(
+      joinRender(renderer(call('TaskOutput', { task_id: 'bash-1' }), result(output), expandedCtx), 200),
+    );
+    expect(expanded).toContain('output_status: completed');
+    expect(expanded).toContain('[old_output] (context before byte 10; already seen, do not treat as new)');
+    expect(expanded).toContain('[new_output] (bytes 10..20, new since last check)');
+    expect(expanded).toContain('old-line');
+    expect(expanded).toContain('new-line');
+  });
   it('falls back to truncated renderer for unknown tools: first line marked, full when expanded', () => {
     const renderer = pickResultRenderer('SomethingUnknown');
     const collapsed = strip(

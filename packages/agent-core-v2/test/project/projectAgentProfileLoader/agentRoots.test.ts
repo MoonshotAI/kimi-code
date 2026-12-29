@@ -128,6 +128,17 @@ describe('agentRoots', () => {
       expect(paths).toContain(slashPathOf(await realpath(join(root, 'relative'))));
     });
 
+    it('finds a directory written with a Windows home path', async () => {
+      const windowsFs = {
+        realpath: async (path: string) => path,
+        stat: async () => ({ isFile: false, isDirectory: true, size: 0 }),
+      } as unknown as typeof hostFs;
+
+      const roots = await configuredAgentRoots(windowsFs, ['~\\team\\agents'], root, 'C:/Users/me', 'extra');
+
+      expect(roots.map((r) => r.path)).toEqual(['C:/Users/me/team/agents']);
+    });
+
     it('propagates filesystem-unavailable failures while probing a root', async () => {
       const unavailableFs = new Proxy(hostFs, {
         get(target, property, receiver) {

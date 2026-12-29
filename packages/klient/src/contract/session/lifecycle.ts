@@ -10,11 +10,13 @@ export const createSessionOptionsSchema = z.object({
   workDir: z.string(),
   additionalDirs: z.array(z.string()).optional(),
   environmentId: z.string().optional(),
+  mainAgentBinding: z.object({ profile: z.string() }).optional(),
   mcpServers: z.record(z.string(), mcpServerConfigSchema).optional(),
 });
 
 export const resumeSessionOptionsSchema = z.object({
   additionalDirs: z.array(z.string()).optional(),
+  additionalDirsMode: z.enum(['add', 'replace']).optional(),
   mcpServers: z.record(z.string(), mcpServerConfigSchema).optional(),
 });
 
@@ -24,9 +26,10 @@ export const forkSessionOptionsSchema = z.object({
   title: z.string().optional(),
   metadata: z.record(z.string(), z.unknown()).optional(),
   turnIndex: z.number().optional(),
+  additionalDirs: z.array(z.string()).optional(),
 });
 
-export const createChildSessionOptionsSchema = forkSessionOptionsSchema.omit({ turnIndex: true });
+export const createChildSessionOptionsSchema = forkSessionOptionsSchema.omit({ turnIndex: true, additionalDirs: true });
 
 export const handleWireSchema = z.looseObject({
   id: z.string(),

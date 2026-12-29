@@ -2,7 +2,8 @@ import { Error2, ErrorCodes } from '@moonshot-ai/agent-core-v2';
 import { ErrorCode } from '../src/protocol/error-codes';
 import { describe, expect, it } from 'vitest';
 
-import { mapDebugError, mapError } from '../src/transport/errors';
+import { sessionOccupiedError, type SessionLockHolder } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
+import { mapError } from '../src/transport/errors';
 import { installErrorHandler } from '../src/error-handler';
 
 describe('ErrorCode', () => {
@@ -12,7 +13,7 @@ describe('ErrorCode', () => {
   });
 });
 
-describe('/api/v1/debug transport mapError', () => {
+describe('transport mapError', () => {
   it.each([
     [ErrorCodes.OS_FS_NOT_FOUND, ErrorCode.FS_PATH_NOT_FOUND],
     [ErrorCodes.OS_FS_NOT_DIRECTORY, ErrorCode.FS_PATH_NOT_FOUND],
@@ -41,6 +42,22 @@ describe('/api/v1/debug transport mapError', () => {
       'req-1',
     );
     expect(env.details).toEqual(details);
+    const fullHolder: SessionLockHolder = {
+      version: 1,
+      token: 'secret-lock-token',
+      liveness: 'liveness-pipe-secret',
+      pid: 4321,
+      hostname: 'host-a',
+      startedAt: 1_700_000_000_000,
+      clientIdentity: 'kimi_code_cli',
+      clientDisplayName: 'Kimi Code CLI',
+    };
+    const occupied = mapError(sessionOccupiedError('s1', fullHolder), 'req-2');
+    expect(occupied.code).toBe(ErrorCode.SESSION_OCCUPIED);
+    const publicHolder = (occupied.details as { holder?: Record<string, unknown> }).holder;
+    expect(publicHolder).toMatchObject({ pid: 4321, clientIdentity: 'kimi_code_cli', clientDisplayName: 'Kimi Code CLI' });
+    expect(publicHolder).not.toHaveProperty('token');
+    expect(publicHolder).not.toHaveProperty('liveness');
     const versionDetails = { minReaderVersion: '9.9', readerVersion: '1.5' };
     const incompatible = mapError(
       new Error2(ErrorCodes.WIRE_VERSION_TOO_LOW, 'upgrade', { details: versionDetails }),
@@ -64,11 +81,10 @@ describe('/api/v1/debug transport mapError', () => {
     expect(unresolved.details).toEqual({ model_id: 'm1' });
   });
 
-  it('never sends the server stack trace, except to debug callers', () => {
+  it('never sends the server stack trace', () => {
     const error = new Error2(ErrorCodes.OS_FS_UNKNOWN, 'boom');
     expect(mapError(error, 'req-1')).not.toHaveProperty('stack', expect.anything());
     expect(mapError(new Error('plain'), 'req-1')).not.toHaveProperty('stack', expect.anything());
-    expect(mapDebugError(error, 'req-1').stack).toBe(error.stack);
   });
 
   it('falls back to INTERNAL_ERROR for coded errors without a wire equivalent', () => {

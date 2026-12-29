@@ -5,6 +5,12 @@ export interface BriefDisplayBlock {
   text: string;
 }
 
+export interface ReviewDisplayBlock {
+  type: 'review';
+  title?: string;
+  detail: string;
+}
+
 export interface DiffDisplayBlock {
   type: 'diff';
   path: string;
@@ -77,6 +83,7 @@ export interface BackgroundTaskDisplayBlock {
 
 export type DisplayBlock =
   | BriefDisplayBlock
+  | ReviewDisplayBlock
   | DiffDisplayBlock
   | ShellDisplayBlock
   | FileOpDisplayBlock
@@ -104,6 +111,7 @@ export interface ApprovalPanelData {
   display: DisplayBlock[];
   choices: ApprovalPanelChoice[];
   environment?: string;
+  subagent?: string;
 }
 
 export interface QuestionPanelItem {

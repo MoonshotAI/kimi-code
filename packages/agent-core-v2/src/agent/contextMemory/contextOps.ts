@@ -1,4 +1,6 @@
+import type { Message } from '@moonshot-ai/core/llm/message';
 import { ErrorCodes, Error2 } from '#/errors';
+import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 
 import {
   buildContextCompactionShape,
@@ -6,7 +8,7 @@ import {
   type ContextCompactionShapeInput,
 } from './compactionHandoff';
 import type { ContextApplyCompactionPayload } from './contextEvents';
-import { resetFold } from './loopEventFold';
+import { foldBeforeCompaction, resetFold } from './loopEventFold';
 import type { ContextMessage } from './types';
 
 interface UnknownRecord {
@@ -18,9 +20,11 @@ type ContextCompactionRecord = ContextApplyCompactionPayload | UnknownRecord;
 export function applyContextCompactionRecord(
   state: readonly ContextMessage[],
   record: ContextCompactionRecord,
-): ContextMessage[] {
-  const result = buildContextCompactionShape(state, readContextCompactionShapeInput(record));
-  return resetFold([...result.messages]) as ContextMessage[];
+): readonly ContextMessage[] {
+  const input = readContextCompactionShapeInput(record);
+  const history = historyFromContextPreservingToolNotes(foldBeforeCompaction(state));
+  const result = buildContextCompactionShape(history, input);
+  return resetFold(result.messages.map((message) => contextFromHistoryEntry(message)));
 }
 
 export function readContextCompactionShapeInput(
@@ -68,9 +72,9 @@ export function readContextCompactedCount(record: ContextCompactionRecord): numb
 export function readContextCompactionSummary(record: ContextCompactionRecord): ContextMessage {
   const fields = record as UnknownRecord;
   const contextSummary = fields['contextSummary'];
-  if (typeof contextSummary === 'string') return createCompactionSummaryMessage(contextSummary);
+  if (typeof contextSummary === 'string') return contextFromHistoryEntry(createCompactionSummaryMessage(contextSummary));
   const summary = fields['summary'];
-  if (typeof summary === 'string') return createCompactionSummaryMessage(summary);
+  if (typeof summary === 'string') return contextFromHistoryEntry(createCompactionSummaryMessage(summary));
   if (isContextMessage(summary)) return summary;
   throw new Error2(
     ErrorCodes.STORAGE_DECODE_FAILED,
@@ -106,9 +110,9 @@ function readContextCompactionRawSummary(record: UnknownRecord): string {
   );
 }
 
-function readLegacySummaryMessage(record: UnknownRecord): ContextMessage | undefined {
+function readLegacySummaryMessage(record: UnknownRecord): Message | undefined {
   const summary = record['summary'];
-  return isContextMessage(summary) ? summary : undefined;
+  return isContextMessage(summary) ? historyFromContextPreservingToolNotes([summary])[0] : undefined;
 }
 
 function readOptionalNumber(record: UnknownRecord, key: string): number | undefined {

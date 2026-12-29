@@ -11,7 +11,7 @@ import type { ConfigSectionChangedEvent, IConfigService } from '#/app/config/con
 import type { HookExecutionError } from '#/features/externalHooks/app/externalHooksRunner';
 import { HOOKS_SECTION } from '#/features/externalHooks/configSection';
 import type { HookDef } from '#/features/externalHooks/internal/types';
-import type { PluginReloadEvent } from '#/app/plugin/types';
+import type { PluginReloadEvent } from '#/features/plugin/app/types';
 import {
   EMPTY_MANAGED_POLICY,
   type IManagedPolicyService,
@@ -132,6 +132,7 @@ describe('ExternalHooksRunnerService', () => {
   });
 
   it('adds sessionId, cwd, and hookEventName from runner context', async () => {
+    const runnerCwd = realpathSync(tmpdir());
     const runner = makeHookRunner(
       [
         {
@@ -147,11 +148,11 @@ describe('ExternalHooksRunnerService', () => {
           timeout: 5,
         },
       ],
-      { cwd: '/tmp' },
+      { cwd: runnerCwd },
     );
 
     const results = await runner.trigger('SessionStart', { sessionId: 'ses_123' });
-    expect(results[0]?.stdout?.trim()).toBe('SessionStart ses_123 /tmp');
+    expect(results[0]?.stdout?.trim()).toBe(`SessionStart ses_123 ${runnerCwd}`);
   });
 
   it('runs hooks with per-hook cwd and env overrides', async () => {

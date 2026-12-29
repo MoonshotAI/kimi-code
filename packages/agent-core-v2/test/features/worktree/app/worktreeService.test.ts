@@ -464,7 +464,7 @@ describe('WorktreeService', () => {
       expect(dotdot.cwdFallback).toBe(false);
     });
 
-    it.skipIf(isWindows)('copies ignored files listed in .worktreeinclude and nothing else', async () => {
+    it('copies ignored files listed in .worktreeinclude and nothing else', async () => {
       commitFile(repo, '.gitignore', '.env\nconfig/*.local\nlinked.env\n');
       commitFile(repo, 'tracked.txt', 'committed\n');
       writeFileSync(join(repo, '.worktreeinclude'), '# local secrets\n.env\nconfig/*.local\nlinked.env\ntracked.txt\nloose.txt\n');
@@ -481,7 +481,7 @@ describe('WorktreeService', () => {
       const wt = created.worktree.path;
       expect(created.copiedFiles.toSorted()).toEqual(['.env', 'config/app.local']);
       expect(readFileSync(join(wt, '.env'), 'utf8')).toBe('SECRET=1\n');
-      expect(statSync(join(wt, '.env')).mode & 0o777).toBe(0o640);
+      expect(statSync(join(wt, '.env')).mode & 0o777).toBe(isWindows ? 0o666 : 0o640);
       expect(readFileSync(join(wt, 'config', 'app.local'), 'utf8')).toBe('local\n');
       expect(existsSync(join(wt, 'linked.env'))).toBe(false);
       expect(existsSync(join(wt, 'loose.txt'))).toBe(false);
@@ -529,7 +529,7 @@ describe('WorktreeService', () => {
       expect(branches(repo)).toEqual(['desk-branch', 'main']);
     });
 
-    it.skipIf(isWindows)('runs post-checkout hooks with HEAD attached to the requested branch', async () => {
+    it('runs post-checkout hooks with HEAD attached to the requested branch', async () => {
       const hook = join(repo, '.git', 'hooks', 'post-checkout');
       writeFileSync(hook, '#!/bin/sh\ngit symbolic-ref -q HEAD > "$PWD/.hook-head"\n');
       chmodSync(hook, 0o755);
@@ -548,7 +548,7 @@ describe('WorktreeService', () => {
       expect(created.sourceDirty).toBe(true);
     });
 
-    it.skipIf(isWindows)('cleans up the directory, registration and new branch when git fails', async () => {
+    it('cleans up the directory, registration and new branch when git fails', async () => {
       const hook = join(repo, '.git', 'hooks', 'post-checkout');
       writeFileSync(hook, '#!/bin/sh\necho hook refused >&2\nexit 3\n');
       chmodSync(hook, 0o755);
@@ -629,7 +629,7 @@ describe('WorktreeService', () => {
       expect(JSON.stringify(telemetryRecords)).not.toContain('missing-secret-ref');
     });
 
-    it.skipIf(isWindows)('classifies ENOSPC stderr as disk_full without recording stderr text', async () => {
+    it('classifies ENOSPC stderr as disk_full without recording stderr text', async () => {
       const hook = join(repo, '.git', 'hooks', 'post-checkout');
       writeFileSync(hook, '#!/bin/sh\necho "fatal: No space left on device in /secret/disk-path" >&2\nexit 3\n');
       chmodSync(hook, 0o755);
@@ -673,7 +673,7 @@ describe('WorktreeService', () => {
       expect(telemetryRecords[0]!.properties).not.toHaveProperty('failed_step');
     });
 
-    it.skipIf(isWindows)('keeps an existing branch when git refuses to recreate it', async () => {
+    it('keeps an existing branch when git refuses to recreate it', async () => {
       git(repo, 'branch', 'taken');
 
       const error = await failure(create({ name: 'reuse', branch: 'taken' }));
@@ -683,7 +683,7 @@ describe('WorktreeService', () => {
       expect(existsSync(join(kimiDir(), 'reuse'))).toBe(false);
     });
 
-    it.skipIf(isWindows)('kills a running git on cancel and leaves nothing behind', async () => {
+    it('kills a running git on cancel and leaves nothing behind', async () => {
       const hook = join(repo, '.git', 'hooks', 'post-checkout');
       writeFileSync(hook, '#!/bin/sh\nsleep 30\n');
       chmodSync(hook, 0o755);
@@ -709,7 +709,7 @@ describe('WorktreeService', () => {
       expect(branches(repo)).toEqual(['main']);
     });
 
-    it.skipIf(isWindows)('leaves no registration behind when git cannot remove the half-written worktree', async () => {
+    it('leaves no registration behind when git cannot remove the half-written worktree', async () => {
       const hook = join(repo, '.git', 'hooks', 'post-checkout');
       writeFileSync(hook, '#!/bin/sh\nrm -f .git\nexit 1\n');
       chmodSync(hook, 0o755);
@@ -718,11 +718,11 @@ describe('WorktreeService', () => {
 
       expect(error.code).toBe('worktree.git_failed');
       expect(existsSync(join(kimiDir(), 'broken'))).toBe(false);
-      expect(registeredPaths(repo)).toEqual([realRepo]);
+      expect(registeredPaths(repo)).toEqual([slashPathOf(realRepo)]);
       expect(branches(repo)).toEqual(['main']);
     });
 
-    it.skipIf(isWindows)('leaves no registration behind when git leaves the half-written worktree locked', async () => {
+    it('leaves no registration behind when git leaves the half-written worktree locked', async () => {
       const hook = join(repo, '.git', 'hooks', 'post-checkout');
       writeFileSync(
         hook,
@@ -734,7 +734,7 @@ describe('WorktreeService', () => {
 
       expect(error.code).toBe('worktree.git_failed');
       expect(existsSync(join(kimiDir(), 'broken'))).toBe(false);
-      expect(registeredPaths(repo)).toEqual([realRepo]);
+      expect(registeredPaths(repo)).toEqual([slashPathOf(realRepo)]);
       expect(branches(repo)).toEqual(['main']);
     });
 
@@ -838,12 +838,12 @@ describe('WorktreeService', () => {
       expect(listing.worktrees.map((worktree) => worktree.name)).toEqual(['inside']);
     });
 
-    it.skipIf(isWindows)('resolves symlinked paths to the realpath git records', async () => {
+    it('resolves symlinked paths to the realpath git records', async () => {
       const link = join(root, 'repo-link');
-      symlinkSync(repo, link);
+      symlinkSync(repo, link, isWindows ? 'junction' : undefined);
       const created = await service.create({ cwd: link, name: 'via-link' });
 
-      expect(created.worktree.path).toBe(join(kimiDir(), 'via-link'));
+      expect(created.worktree.path).toBe(slashPathOf(join(kimiDir(), 'via-link')));
       expect(await service.list(link)).toEqual(await service.list(repo));
     });
 
@@ -1006,7 +1006,7 @@ describe('WorktreeService', () => {
       expect(registeredPaths(repo)).toEqual([slashPathOf(realRepo)]);
     });
 
-    it.skipIf(isWindows)('ignores copied ignored files when counting uncommitted work', async () => {
+    it('ignores copied ignored files when counting uncommitted work', async () => {
       commitFile(repo, '.gitignore', '.env\n');
       writeFileSync(join(repo, '.worktreeinclude'), '.env\n');
       writeFileSync(join(repo, '.env'), 'SECRET=1\n');
@@ -1355,7 +1355,7 @@ describe('WorktreeService', () => {
       expect(registeredPaths(repo)).toEqual([slashPathOf(realRepo)]);
     });
 
-    it.skipIf(isWindows)('ignores a managed worktree path replaced by a symlink to a sibling worktree', async () => {
+    it('ignores a managed worktree path replaced by a symlink to a sibling worktree', async () => {
       const first = await create({ name: 'first-wt', branch: 'branch-a' });
       const second = await create({ name: 'second-wt', branch: 'branch-b' });
       rmSync(first.worktree.path, { recursive: true, force: true });

@@ -10,7 +10,7 @@ selfTest('newSession', {
         await product.send('Ask the earlier question.');
         await product.waitIdle();
         await product.newSession();
-        await expect(product.expectTranscript('Ask the earlier question.')).rejects.toThrow('Ask the earlier question.');
+        await product.expectTranscript('Ask the earlier question.', 0);
         await product.send('Ask the fresh question.');
         await product.waitIdle();
         await product.expectReply('The fresh answer.');

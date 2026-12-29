@@ -6,6 +6,7 @@ import { setExperimentalFeatures } from '#/tui/commands/experimental-flags';
 import { ToolCallComponent } from '#/tui/components/messages/tool-call';
 import { TruncatedHeaderLine } from '#/tui/components/messages/truncated-header-line';
 import { NOTIFY_USER_MARK, STATUS_BULLET } from '#/tui/constant/symbols';
+import { setLocale } from '#/tui/i18n';
 import { darkColors } from '#/tui/theme/colors';
 import { setRenderCacheEnabled } from '#/tui/utils/render-cache';
 
@@ -32,6 +33,7 @@ describe('ToolCallComponent', () => {
   afterEach(() => {
     vi.useRealTimers();
     setExperimentalFeatures([]);
+    setLocale('en');
   });
 
   it('uses the shared non-emoji tool status bullet', () => {
@@ -55,7 +57,7 @@ describe('ToolCallComponent', () => {
   });
 
   describe('detach hint for long-running foreground Bash/Agent', () => {
-    it('shows the Ctrl+B hint after 10s for a running Bash call', () => {
+    it('shows the Ctrl+B hint 10s after the foreground Bash task starts', () => {
       vi.useFakeTimers();
       const component = new ToolCallComponent(
         { id: 'call_bash_long', name: 'Bash', args: { command: 'sleep 30' } },
@@ -63,11 +65,18 @@ describe('ToolCallComponent', () => {
         stubTui(30),
       );
 
+      vi.advanceTimersByTime(15_000);
       expect(strip(component.render(100).join('\n'))).not.toContain(
         'Press Ctrl+B to run in background',
       );
 
-      vi.advanceTimersByTime(10_000);
+      component.markForegroundTaskRunning();
+      vi.advanceTimersByTime(9_999);
+      expect(strip(component.render(100).join('\n'))).not.toContain(
+        'Press Ctrl+B to run in background',
+      );
+
+      vi.advanceTimersByTime(1);
       expect(strip(component.render(100).join('\n'))).toContain(
         'Press Ctrl+B to run in background',
       );
@@ -83,6 +92,11 @@ describe('ToolCallComponent', () => {
         stubTui(30),
       );
 
+      expect(strip(component.render(100).join('\n'))).not.toContain(
+        'Press Ctrl+B to run in background',
+      );
+
+      component.markForegroundTaskRunning();
       expect(strip(component.render(100).join('\n'))).toContain(
         'Press Ctrl+B to run in background',
       );
@@ -98,6 +112,28 @@ describe('ToolCallComponent', () => {
         stubTui(30),
       );
 
+      component.markForegroundTaskRunning();
+      vi.advanceTimersByTime(15_000);
+      expect(strip(component.render(100).join('\n'))).not.toContain(
+        'Press Ctrl+B to run in background',
+      );
+
+      component.dispose();
+    });
+
+    it('does not show the hint for background Bash calls', () => {
+      vi.useFakeTimers();
+      const component = new ToolCallComponent(
+        {
+          id: 'call_bash_background',
+          name: 'Bash',
+          args: { command: 'sleep 30', run_in_background: true },
+        },
+        undefined,
+        stubTui(30),
+      );
+
+      component.markForegroundTaskRunning();
       vi.advanceTimersByTime(15_000);
       expect(strip(component.render(100).join('\n'))).not.toContain(
         'Press Ctrl+B to run in background',
@@ -114,6 +150,7 @@ describe('ToolCallComponent', () => {
         stubTui(30),
       );
 
+      component.markForegroundTaskRunning();
       vi.advanceTimersByTime(5_000);
       component.setResult({ tool_call_id: 'call_bash_short', output: 'hi', is_error: false }, { known: false });
       vi.advanceTimersByTime(10_000);
@@ -122,6 +159,123 @@ describe('ToolCallComponent', () => {
         'Press Ctrl+B to run in background',
       );
 
+      component.dispose();
+    });
+
+    it('hides the hint when the foreground task stops being detachable', () => {
+      vi.useFakeTimers();
+      const component = new ToolCallComponent(
+        { id: 'call_bash_cleared', name: 'Bash', args: { command: 'sleep 30' } },
+        undefined,
+        stubTui(30),
+      );
+
+      component.markForegroundTaskRunning();
+      vi.advanceTimersByTime(10_000);
+      expect(strip(component.render(100).join('\n'))).toContain(
+        'Press Ctrl+B to run in background',
+      );
+
+      component.clearForegroundTaskRunning();
+      expect(strip(component.render(100).join('\n'))).not.toContain(
+        'Press Ctrl+B to run in background',
+      );
+      expect(component.foregroundTaskStartedAtMs).toBeUndefined();
+
+      component.dispose();
+    });
+
+    it('cancels the pending hint when cleared before 10s', () => {
+      vi.useFakeTimers();
+      const component = new ToolCallComponent(
+        { id: 'call_bash_cleared_early', name: 'Bash', args: { command: 'sleep 30' } },
+        undefined,
+        stubTui(30),
+      );
+
+      component.markForegroundTaskRunning();
+      vi.advanceTimersByTime(5_000);
+      component.clearForegroundTaskRunning();
+      vi.advanceTimersByTime(10_000);
+
+      expect(strip(component.render(100).join('\n'))).not.toContain(
+        'Press Ctrl+B to run in background',
+      );
+
+      component.dispose();
+    });
+
+    it('shows the hint immediately when the foreground task started in the past', () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(20_000);
+      const component = new ToolCallComponent(
+        { id: 'call_bash_late_component', name: 'Bash', args: { command: 'sleep 30' } },
+        undefined,
+        stubTui(30),
+      );
+
+      component.markForegroundTaskRunning(5_000);
+      expect(strip(component.render(100).join('\n'))).toContain(
+        'Press Ctrl+B to run in background',
+      );
+
+      component.dispose();
+    });
+
+    it('keeps the original 10s timer when marked repeatedly', () => {
+      vi.useFakeTimers();
+      const component = new ToolCallComponent(
+        { id: 'call_bash_repeated', name: 'Bash', args: { command: 'sleep 30' } },
+        undefined,
+        stubTui(30),
+      );
+
+      component.markForegroundTaskRunning();
+      vi.advanceTimersByTime(5_000);
+      component.markForegroundTaskRunning();
+      vi.advanceTimersByTime(4_999);
+      expect(strip(component.render(100).join('\n'))).not.toContain(
+        'Press Ctrl+B to run in background',
+      );
+      vi.advanceTimersByTime(1);
+      expect(strip(component.render(100).join('\n'))).toContain(
+        'Press Ctrl+B to run in background',
+      );
+
+      component.dispose();
+    });
+
+    it('clears foreground state on dispose and backgrounding', () => {
+      vi.useFakeTimers();
+      const component = new ToolCallComponent(
+        { id: 'call_agent_disposed', name: 'Agent', args: { description: 'explore' } },
+        undefined,
+        stubTui(30),
+      );
+
+      component.markForegroundTaskRunning();
+      expect(component.getSubagentSnapshot().foregroundTaskRunning).toBe(true);
+      component.markBackgrounded();
+      expect(component.foregroundTaskStartedAtMs).toBeUndefined();
+      expect(component.getSubagentSnapshot().foregroundTaskRunning).toBe(false);
+      expect(strip(component.render(100).join('\n'))).not.toContain(
+        'Press Ctrl+B to run in background',
+      );
+
+      component.markForegroundTaskRunning();
+      component.dispose();
+      expect(component.foregroundTaskStartedAtMs).toBeUndefined();
+    });
+
+    it('does not mark a foreground task running without a TUI', () => {
+      const component = new ToolCallComponent(
+        { id: 'call_bash_no_ui', name: 'Bash', args: { command: 'sleep 30' } },
+        undefined,
+      );
+
+      component.markForegroundTaskRunning();
+      expect(component.foregroundTaskStartedAtMs).toBeUndefined();
+      expect(component.getSubagentSnapshot().foregroundTaskRunning).toBe(false);
       component.dispose();
     });
   });
@@ -404,7 +558,7 @@ describe('ToolCallComponent', () => {
 
       const collapsed = component.render(100).map(strip).filter((line) => line.trim().length > 0);
       expect(collapsed).toHaveLength(1);
-      expect(collapsed[0]).toBe(`${NOTIFY_USER_MARK} Login module is clean.`);
+      expect(collapsed[0]).toBe(`${NOTIFY_USER_MARK.en} Login module is clean.`);
       expect(collapsed[0]).not.toContain('Sent you an update');
       expect(collapsed[0]).not.toContain('session expiry');
       expect(collapsed[0]).not.toContain('Update shown');
@@ -412,7 +566,7 @@ describe('ToolCallComponent', () => {
 
       component.setExpanded(true);
       const expanded = strip(component.render(100).join('\n'));
-      expect(expanded).toContain(`${NOTIFY_USER_MARK} Login module is clean.`);
+      expect(expanded).toContain(`${NOTIFY_USER_MARK.en} Login module is clean.`);
       expect(expanded).toContain('  The bug must be in session expiry.');
       expect(expanded).not.toContain('Update shown');
       expect(component.hasHiddenContent()).toBe(true);
@@ -426,7 +580,9 @@ describe('ToolCallComponent', () => {
       );
 
       const output = component.render(100).join('\n');
-      const expectedMark = chalk.bgHex(darkColors.primary)(chalk.hex('#FFFFFF')(NOTIFY_USER_MARK));
+      const expectedMark = chalk.bgHex(darkColors.primary)(
+        chalk.hex('#FFFFFF')(NOTIFY_USER_MARK.en),
+      );
       expect(output).toContain(expectedMark);
     });
 
@@ -444,7 +600,7 @@ describe('ToolCallComponent', () => {
 
       const collapsedRaw = component.render(100).join('\n');
       expect(collapsedRaw).toContain(chalk.hex(darkColors.primary)(STATUS_BULLET));
-      expect(collapsedRaw).not.toContain(NOTIFY_USER_MARK);
+      expect(collapsedRaw).not.toContain(NOTIFY_USER_MARK.en);
 
       const collapsed = component.render(60).map(strip).filter((line) => line.trim().length > 0);
       expect(collapsed).toHaveLength(1);
@@ -455,7 +611,7 @@ describe('ToolCallComponent', () => {
       component.setExpanded(true);
       const expandedRaw = component.render(60).join('\n');
       expect(expandedRaw).toContain(chalk.hex(darkColors.primary)(STATUS_BULLET));
-      expect(expandedRaw).not.toContain(NOTIFY_USER_MARK);
+      expect(expandedRaw).not.toContain(NOTIFY_USER_MARK.en);
 
       const rows = component.render(60).map(strip).filter((line) => line.trim().length > 0);
       expect(rows[0]).toBe(`${STATUS_BULLET}${'x'.repeat(58)}`);
@@ -477,7 +633,7 @@ describe('ToolCallComponent', () => {
 
       const collapsed = component.render(100).map(strip).filter((line) => line.trim().length > 0);
       expect(collapsed).toHaveLength(1);
-      expect(collapsed[0]).toBe(`${NOTIFY_USER_MARK} Root cause found`);
+      expect(collapsed[0]).toBe(`${NOTIFY_USER_MARK.en} Root cause found`);
       expect(collapsed[0]).not.toContain('Sent you an update');
       expect(collapsed[0]).not.toContain('Login module is clean.');
 
@@ -502,7 +658,7 @@ describe('ToolCallComponent', () => {
       );
 
       const rows = component.render(100).map(strip).filter((line) => line.trim().length > 0);
-      expect(rows).toEqual([`${NOTIFY_USER_MARK} Root cause found`]);
+      expect(rows).toEqual([`${NOTIFY_USER_MARK.en} Root cause found`]);
     });
 
     it('wraps an expanded title using each row\'s own available width', () => {
@@ -525,7 +681,7 @@ describe('ToolCallComponent', () => {
       const rows = component.render(60).map(strip).filter((line) => line.trim().length > 0);
       const titleRows = rows.filter((line) => line.includes('x'));
       expect(titleRows).toHaveLength(3);
-      expect(titleRows[0]!.replace(`${NOTIFY_USER_MARK} `, '')).toHaveLength(51);
+      expect(titleRows[0]!.replace(`${NOTIFY_USER_MARK.en} `, '')).toHaveLength(51);
       expect(titleRows[1]).toBe(`  ${'x'.repeat(58)}`);
       expect(titleRows[2]).toBe(`  ${'x'.repeat(5)}`);
       expect(rows.at(-1)).toBe('  Body');
@@ -659,7 +815,7 @@ describe('ToolCallComponent', () => {
       const rendered = strip(component.render(100).join('\n'));
       expect(rendered).toContain('Could not send you an update');
       expect(rendered).toContain('Delivery failed.');
-      expect(rendered).not.toContain(`${NOTIFY_USER_MARK} `);
+      expect(rendered).not.toContain(`${NOTIFY_USER_MARK.en} `);
     });
 
     it('streams the collapsed title and the expanded message before delivery', () => {
@@ -673,7 +829,7 @@ describe('ToolCallComponent', () => {
         undefined,
       );
       let rows = component.render(100).map(strip).filter((line) => line.trim().length > 0);
-      expect(rows).toEqual([`${NOTIFY_USER_MARK} Root c`]);
+      expect(rows).toEqual([`${NOTIFY_USER_MARK.en} Root c`]);
       expect(component.hasHiddenContent()).toBe(false);
 
       component.updateToolCall({
@@ -683,7 +839,7 @@ describe('ToolCallComponent', () => {
         streamingArguments: '{"title":"Root cause","message":"Login module is cl',
       });
       rows = component.render(100).map(strip).filter((line) => line.trim().length > 0);
-      expect(rows).toEqual([`${NOTIFY_USER_MARK} Root cause`]);
+      expect(rows).toEqual([`${NOTIFY_USER_MARK.en} Root cause`]);
       expect(component.hasHiddenContent()).toBe(true);
 
       component.setExpanded(true);
@@ -692,7 +848,7 @@ describe('ToolCallComponent', () => {
         .map(strip)
         .filter((line) => line.trim().length > 0)
         .map((line) => line.trimEnd());
-      expect(rows).toEqual([`${NOTIFY_USER_MARK} Root cause`, '  Login module is cl']);
+      expect(rows).toEqual([`${NOTIFY_USER_MARK.en} Root cause`, '  Login module is cl']);
       expect(rows.join('\n')).not.toContain('sending');
       component.setExpanded(false);
 
@@ -709,7 +865,7 @@ describe('ToolCallComponent', () => {
         is_error: false,
       }, { known: false });
       rows = component.render(100).map(strip).filter((line) => line.trim().length > 0);
-      expect(rows).toEqual([`${NOTIFY_USER_MARK} Root cause`]);
+      expect(rows).toEqual([`${NOTIFY_USER_MARK.en} Root cause`]);
       expect(component.hasHiddenContent()).toBe(true);
     });
 
@@ -727,7 +883,7 @@ describe('ToolCallComponent', () => {
       for (const width of [20, 40, 60]) {
         const rows = component.render(width).map(strip).filter((line) => line.trim().length > 0);
         expect(rows).toHaveLength(1);
-        expect(rows[0]).toContain(NOTIFY_USER_MARK);
+        expect(rows[0]).toContain(NOTIFY_USER_MARK.en);
         expect(visibleWidth(rows[0]!)).toBeLessThanOrEqual(width);
       }
     });
@@ -740,7 +896,7 @@ describe('ToolCallComponent', () => {
       );
       const output = strip(component.render(100).join('\n'));
       expect(output).toContain('Used NotifyUser');
-      expect(output).not.toContain(`${NOTIFY_USER_MARK} `);
+      expect(output).not.toContain(`${NOTIFY_USER_MARK.en} `);
       expect(output).not.toContain('Sent you an update');
       expect(output).toContain('Update shown to the user.');
     });
@@ -755,7 +911,7 @@ describe('ToolCallComponent', () => {
         .map(strip)
         .filter((line) => line.trim().length > 0)
         .map((line) => line.trimEnd());
-      expect(rows).toEqual([NOTIFY_USER_MARK.trimEnd()]);
+      expect(rows).toEqual([NOTIFY_USER_MARK.en.trimEnd()]);
       expect(component.hasHiddenContent()).toBe(false);
     });
 
@@ -770,7 +926,7 @@ describe('ToolCallComponent', () => {
         component.setExpanded(expanded);
         const rendered = strip(component.render(150).join('\n'));
         expect(rendered).not.toContain('Sent you an update');
-        expect(rendered).not.toContain(`${NOTIFY_USER_MARK} `);
+        expect(rendered).not.toContain(`${NOTIFY_USER_MARK.en} `);
         expect(rendered).toContain(output);
         if (enabled) expect(rendered).toContain('Update not displayed');
       }
@@ -783,7 +939,7 @@ describe('ToolCallComponent', () => {
       );
       const rendered = strip(component.render(150).join('\n'));
       expect(rendered).not.toContain('Sent you an update');
-      expect(rendered).not.toContain(`${NOTIFY_USER_MARK} `);
+      expect(rendered).not.toContain(`${NOTIFY_USER_MARK.en} `);
       expect(rendered).toContain('An unrecognized result.');
     });
 
@@ -802,7 +958,7 @@ describe('ToolCallComponent', () => {
       expect(out).toContain('Update cut off');
       expect(out).not.toContain('Sending you an update');
       expect(out).toContain('call never executed');
-      expect(out).not.toContain(`${NOTIFY_USER_MARK} `);
+      expect(out).not.toContain(`${NOTIFY_USER_MARK.en} `);
       expect(component.hasHiddenContent()).toBe(false);
     });
   });
@@ -836,7 +992,7 @@ describe('ToolCallComponent', () => {
       const rows = component.render(50).map(strip).filter((line) => line.trim().length > 0);
       expect(rows).toHaveLength(1);
       expect(visibleWidth(rows[0]!)).toBeLessThanOrEqual(50);
-      expect(rows[0]).toContain(NOTIFY_USER_MARK);
+      expect(rows[0]).toContain(NOTIFY_USER_MARK.en);
       expect(rows[0]).toContain('…');
       expect(component.hasHiddenContent()).toBe(true);
     });
@@ -1199,6 +1355,26 @@ describe('ToolCallComponent', () => {
     expect(out).toContain('Auto Plan');
     expect(out).toContain('1. Do the thing.');
     expect(out).not.toContain('Note: this plan was auto-approved');
+  });
+
+  it.each([
+    { name: 'the user asked for changes', output: 'User requested revisions. Plan mode remains active.' },
+    { name: 'the user closed the question', output: 'Plan approval dismissed. Plan mode remains active.' },
+  ])('does not call a plan approved when $name', ({ output }) => {
+    const component = new ToolCallComponent(
+      {
+        id: 'call_exit_undecided',
+        name: 'ExitPlanMode',
+        args: { plan: '# Rework Plan\n\n- step 1' },
+      },
+      { tool_call_id: 'call_exit_undecided', output, is_error: false },
+    );
+
+    const out = strip(component.render(100).join('\n'));
+    expect(out).toContain('Current plan');
+    expect(out).toContain('Rework Plan');
+    expect(out).toContain(output);
+    expect(out).not.toMatch(/· (Auto-)?[Aa]pproved/);
   });
 
   it('renders Rejected in the plan box title and keeps revise feedback visible', () => {
@@ -2324,6 +2500,13 @@ describe('ToolCallComponent', () => {
         errorText: 'subagent exceeded max_steps',
       });
       expect(component.getSubagentSnapshot().errorText).toBe('subagent exceeded max_steps');
+    });
+
+    it('gives the friendly generic of a background failure in the language in use', () => {
+      const component = makeBackgroundAgentComponent();
+      component.setBackgroundTaskTerminalStatus('failed');
+      setLocale('zh');
+      expect(component.getSubagentSnapshot().errorText).toBe('后台智能体失败');
     });
 
     it('setBackgroundTaskTerminalStatus errorText is written even on first call', () => {

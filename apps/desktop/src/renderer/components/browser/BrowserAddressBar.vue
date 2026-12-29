@@ -3,8 +3,8 @@ import { v4 as randomUUID } from 'uuid';
 import { onMounted, onUnmounted, ref } from 'vue';
 import { nextBrowserMenuIndex } from '../../lib/browserMenuNavigation';
 import { useI18n } from 'vue-i18n';
-import { Icon, Input } from '@moonshot-ai/app-ui';
-import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
+import { Icon, Input } from '../../ui';
+import { isMacosDesktop } from '../../core/lib';
 import type { BrowserHistoryEntry } from '../../../shared/browser-data';
 import { getNativeBrowserBridge } from '../../lib/nativeBrowser';
 import { registerBrowserOverlayMenu, type BrowserOverlayMenuRegistration } from '../../lib/browserOverlayMenu';
@@ -269,7 +269,7 @@ defineExpose({ focus: focusProgrammatic, select: () => input.value?.select() });
 <template>
   <div ref="root" class="browser-address" :class="{ 'is-focused': focused }" @mousedown="onMouseDown">
     <slot name="site"><Icon name="globe" size="sm" /></slot>
-    <Input ref="input" :model-value="modelValue" embedded size="sm" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" :aria-expanded="menu.open.value" :aria-label="t('browser.addressAria')" :placeholder="t('browser.addressPlaceholder')" autocomplete="off" autocapitalize="off" spellcheck="false" @update:model-value="update" @focus="onFocus" @blur="onBlur" @keydown="onKeydown" />
+    <Input ref="input" :model-value="modelValue" variant="borderless" size="sm" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" :aria-expanded="menu.open.value" :aria-label="t('browser.addressAria')" :placeholder="t('browser.addressPlaceholder')" autocomplete="off" autocapitalize="off" spellcheck="false" @update:model-value="update" @focus="onFocus" @blur="onBlur" @keydown="onKeydown" />
   </div>
 </template>
 

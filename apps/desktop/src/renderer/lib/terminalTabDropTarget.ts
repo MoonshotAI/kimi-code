@@ -1,5 +1,5 @@
 import { onUnmounted, ref, type Ref } from 'vue';
-import { panelTabDropIndex, panelTabInsertLeft } from '@moonshot-ai/app-client/lib';
+import { panelTabDropIndex, panelTabInsertLeft } from '../client/lib';
 
 export interface TerminalTabDropTarget {
   hover: (x: number, y: number) => number | null;

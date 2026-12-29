@@ -1,8 +1,16 @@
-import { estimateUsedContextTokens } from '#/llm/context-usage';
-import type { ToolDescription } from '#/llm/message';
+import { estimateRequestInputTokens } from '#/llm/context-usage';
+import type { SettledAssistantMessage, ToolDescription } from '#/llm/message';
 import { isAbortError, toLlmErrorMessage } from '#/llm/protocol/errors';
 import type { LlmRequest } from '#/llm/request';
-import type { LlmOutcome, LlmRunEvent, LlmRunRequested, LlmRunStarted } from '#/llm/response';
+import type {
+  FinishInfo,
+  LlmErrorMessage,
+  LlmOutcome,
+  LlmRunEvent,
+  LlmRunRequested,
+  LlmRunStarted,
+} from '#/llm/response';
+import { onAbort } from '#/utils/abort';
 import { sha256Hex } from '#/utils/hash';
 import { log } from '#/utils/log';
 
@@ -27,11 +35,20 @@ import { runAttempt } from './settle';
 
 export type LlmPolicyList<T> = readonly T[] | (() => readonly T[]);
 
+export interface LlmValidateContext {
+  readonly message: SettledAssistantMessage;
+  readonly finish: FinishInfo | undefined;
+  readonly request: LlmRequest;
+}
+
+export type LlmResponseValidator = (ctx: LlmValidateContext) => LlmErrorMessage | undefined;
+
 export interface LlmPolicy {
   readonly resolvers?: LlmPolicyList<LlmResolver>;
   readonly recoveries?: LlmPolicyList<LlmRecovery>;
   readonly retryables?: LlmPolicyList<LlmRetryable>;
   readonly retry?: LlmRetryOptions;
+  readonly validate?: LlmResponseValidator;
 }
 
 export interface LlmRunControl {
@@ -60,12 +77,34 @@ export function mergeLlmPolicies(base: LlmPolicy | undefined, extra: LlmPolicy |
     : extra.retry === undefined
       ? base.retry
       : { ...base.retry, ...extra.retry };
+  const validate = mergeValidators(base.validate, extra.validate);
   return {
     resolvers: mergePolicyLists(base.resolvers, extra.resolvers),
     recoveries: mergePolicyLists(base.recoveries, extra.recoveries),
     retryables: mergePolicyLists(base.retryables, extra.retryables),
     ...(retry === undefined ? {} : { retry }),
+    ...(validate === undefined ? {} : { validate }),
   };
+}
+
+function mergeValidators(
+  base: LlmResponseValidator | undefined,
+  extra: LlmResponseValidator | undefined,
+): LlmResponseValidator | undefined {
+  if (base === undefined) return extra;
+  if (extra === undefined) return base;
+  return (ctx) => base(ctx) ?? extra(ctx);
+}
+
+function rejectionOf(
+  request: LlmRequest,
+  result: LlmOutcome,
+  validate: LlmResponseValidator | undefined,
+): Extract<LlmOutcome, { type: 'failed' }> | undefined {
+  if (result.type !== 'done' || validate === undefined) return undefined;
+  const error = validate({ message: result.message, finish: result.finish, request });
+  if (error === undefined) return undefined;
+  return { ...result, type: 'failed', error };
 }
 
 export interface LlmRequesterExecution {
@@ -86,16 +125,21 @@ function delay(ms: number, signal: AbortSignal): Promise<boolean> {
   if (ms <= 0) return Promise.resolve(true);
   return new Promise((resolve) => {
     const timer = setTimeout(finish, ms);
-    const onAbort = () => {
+    const abortListener = onAbort(signal, finish);
+    function finish(): void {
       clearTimeout(timer);
-      finish();
-    };
-    function finish() {
-      signal.removeEventListener('abort', onAbort);
+      abortListener[Symbol.dispose]();
       resolve(!signal.aborted);
     }
-    signal.addEventListener('abort', onAbort, { once: true });
   });
+}
+
+function failedAttemptOf(result: Extract<LlmOutcome, { type: 'failed' }>) {
+  return {
+    error: result.error,
+    usage: result.usage,
+    requestId: result.requestId,
+  };
 }
 
 function abortedOf(
@@ -149,33 +193,15 @@ export function llmStartedEvent(request: LlmRequest): LlmRunStarted {
   };
 }
 
-function requestedKindOf(kind: string | undefined): LlmRunRequested['kind'] {
-  if (kind === 'loop' || kind === 'compaction' || kind === 'prediction') return kind;
-  return undefined;
-}
-
 export function llmRequestedEvent(request: LlmRequest, attempt: number): LlmRunRequested {
-  const { maxOutputTokens, ...summary } = llmStartedEvent(request);
+  const summary = llmStartedEvent(request);
   const encoder = new TextEncoder();
-  const attributes = request.attributes;
-  const kind = requestedKindOf(attributes?.kind);
-  const turnStep = attributes?.turnId === undefined
-    ? undefined
-    : attributes.step === undefined
-      ? undefined
-      : `${String(attributes.turnId)}.${String(attributes.step)}`;
-  const droppedCount = attributes?.logFields?.['droppedCount'];
   return {
     ...summary,
     type: 'llm.requested',
-    ...(kind === undefined ? {} : { kind }),
-    ...(attributes?.modelAlias === undefined ? {} : { modelAlias: attributes.modelAlias }),
-    ...(turnStep === undefined ? {} : { turnStep }),
-    ...(typeof droppedCount === 'number' ? { droppedCount } : {}),
-    maxTokens: typeof maxOutputTokens === 'number' ? maxOutputTokens : undefined,
     systemPromptHash: summary.systemPromptHash ?? sha256Hex(encoder.encode('')),
     toolsHash: summary.toolsHash ?? sha256Hex(encoder.encode('[]')),
-    attempt: String(attempt),
+    attempt,
   };
 }
 
@@ -236,7 +262,8 @@ export async function runLlmRequest(
  * State:
  * buildAttempt(N) -> apply recovery/resolvers -> settle
  *   done/aborted       -> return outcome
- *   failed + recovery  -> record recovery -> emit retry -> buildAttempt(1)
+ *   done + rejected    -> failed with the validator's error; only recoveries may retry it
+ *   failed + recovery  -> record recovery -> emit retry -> wait delayMs -> buildAttempt(1)
  *   failed + retryable -> emit retry -> wait -> buildAttempt(N + 1)
  *   failed + terminal  -> return failed
  *   abort at any point -> return aborted
@@ -279,10 +306,7 @@ async function runAttempts(
         ...resolvedRequest,
         content: {
           ...resolvedRequest.content,
-          usedTokens: estimateUsedContextTokens(
-            resolvedRequest.content.messages,
-            resolvedRequest.profile,
-          ),
+          usedTokens: estimateRequestInputTokens(resolvedRequest),
         },
       };
     }
@@ -301,7 +325,9 @@ async function runAttempts(
       },
       'llm attempt',
     );
-    const result = await runAttempt(resolvedRequest, { signal, onEvent });
+    const settled = await runAttempt(resolvedRequest, { signal, onEvent });
+    const rejection = rejectionOf(resolvedRequest, settled, policy.validate);
+    const result = rejection ?? settled;
     if (result.type === 'done' || result.type === 'aborted') {
       return result;
     }
@@ -325,21 +351,17 @@ async function runAttempts(
         reason: 'recovery',
         strategy: proposal.strategy,
         action: proposal.action,
-        error: result.error,
-        message: result.message,
-        usage: result.usage,
-        headers: result.headers,
-        finish: result.finish,
-        messageId: result.messageId,
-        requestId: result.requestId,
-        timing: result.timing,
+        ...failedAttemptOf(result),
       };
       log.info({ ...retry }, 'llm event');
       onEvent?.(retry);
+      if (proposal.delayMs !== undefined && !(await delay(proposal.delayMs, signal))) {
+        return abortedOf(result, signal.reason);
+      }
       continue;
     }
 
-    if (shouldRetry(policy.retry, attempt, result.error, listOf(policy.retryables))) {
+    if (rejection === undefined && shouldRetry(policy.retry, attempt, result.error, listOf(policy.retryables))) {
       const delayMs = readRetryAfterMs(result.error) ?? retryBackoffDelay(attempt - 1);
       const retry: LlmRunEvent = {
         type: 'llm.retry',
@@ -348,14 +370,7 @@ async function runAttempts(
         nextAttempt: attempt + 1,
         maxAttempts,
         delayMs,
-        error: result.error,
-        message: result.message,
-        usage: result.usage,
-        headers: result.headers,
-        finish: result.finish,
-        messageId: result.messageId,
-        requestId: result.requestId,
-        timing: result.timing,
+        ...failedAttemptOf(result),
       };
       log.info({ ...retry }, 'llm event');
       onEvent?.(retry);

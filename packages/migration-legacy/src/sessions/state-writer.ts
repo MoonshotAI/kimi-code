@@ -21,7 +21,7 @@ export interface StateWriteInput {
   readonly subagentIds?: readonly string[];
 }
 
-export async function writeSessionState(sessionDir: string, input: StateWriteInput): Promise<void> {
+export async function writeSessionState(sessionDir: string, input: StateWriteInput, finalDir = sessionDir): Promise<void> {
   await mkdir(sessionDir, { recursive: true, mode: 0o700 });
 
   const customTitle = input.oldState.custom_title ?? null;
@@ -64,7 +64,7 @@ export async function writeSessionState(sessionDir: string, input: StateWriteInp
         : input.oldState.additional_dirs,
     agents: {
       main: {
-        homedir: join(sessionDir, 'agents', 'main'),
+        homedir: join(finalDir, 'agents', 'main'),
         type: 'main',
         parentAgentId: null,
       },
@@ -72,7 +72,7 @@ export async function writeSessionState(sessionDir: string, input: StateWriteInp
         (input.subagentIds ?? []).map((agentId) => [
           agentId,
           {
-            homedir: join(sessionDir, 'agents', agentId),
+            homedir: join(finalDir, 'agents', agentId),
             type: 'sub',
             parentAgentId: 'main',
             labels: { parentAgentId: 'main' },

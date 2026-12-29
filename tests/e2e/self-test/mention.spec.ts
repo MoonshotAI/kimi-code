@@ -57,7 +57,9 @@ selfTest('mention', {
         await product.send('Are you ready?');
         await product.waitIdle();
         await product.expectReply('Ready.');
-        await expect(product.mention('src/gamma.ts', 'Review it.')).rejects.toThrow('gamma.ts');
+        await expect(product.mention('src/gamma.ts', 'Review it.')).rejects.toThrow(
+          /^mention\(\) (?:found no file "src\/gamma\.ts" in the workspace|typed @gamma\.ts, but the @ menu does not offer "src\/gamma\.ts" once\.)/,
+        );
         expect(model.requests('main')).toHaveLength(1);
       },
     },

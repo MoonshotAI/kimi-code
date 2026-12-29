@@ -39,6 +39,7 @@ selfTest('rejectPlanAndExit', {
         model.script(edit({ path: 'b.txt', old_string: 'old', new_string: 'new' }), say('Edited b.txt.'));
         await product.send('Change old to new in b.txt.');
         await expect(product.rejectPlanAndExit()).rejects.toThrow('found no plan review: an approval is pending');
+        await product.expectApproval({ name: 'Edit', target: 'b.txt' });
         await product.approve();
         await product.waitIdle();
         await product.expectReply('Edited b.txt.');

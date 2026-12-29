@@ -1,5 +1,6 @@
 import { fuzzyFilter, Key, matchesKey } from '@moonshot-ai/pi-tui';
 
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 
 import { pageView, type PageView } from './paging';
@@ -10,12 +11,12 @@ const BRACKET_PASTE_START = '\u001B[200~';
 const BRACKET_PASTE_END = '\u001B[201~';
 const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
-function removeLastGrapheme(text: string): string {
+export function removeLastGrapheme(text: string): string {
   const segments = Array.from(GRAPHEME_SEGMENTER.segment(text), (entry) => entry.segment);
   return segments.slice(0, -1).join('');
 }
 
-function isPrintableText(text: string): boolean {
+export function isPrintableText(text: string): boolean {
   if (text.length === 0) return false;
   for (const ch of text) {
     const code = ch.codePointAt(0)!;
@@ -24,7 +25,7 @@ function isPrintableText(text: string): boolean {
   return true;
 }
 
-function cleanPastedText(text: string): string {
+export function cleanPastedText(text: string): string {
   const normalized = text.replace(/\r\n|\r|\n/g, '').replace(/\t/g, ' ');
   let out = '';
   for (const ch of normalized) {
@@ -187,16 +188,23 @@ export class SearchableList<T> {
   }
 }
 
+export function moreBelowLabel(count: number): string {
+  return t({ en: `▼ ${String(count)} more`, zh: `▼ 还有 ${String(count)} 项` });
+}
+
 export function renderSearchableListStatus(
   view: SearchableListView<unknown>,
   searchable = true,
 ): string[] {
   const lines: string[] = [];
   if (searchable && view.query.length > 0) {
-    lines.push(currentTheme.fg('primary', ' Search: ') + currentTheme.fg('text', view.query));
+    lines.push(
+      currentTheme.fg('primary', t({ en: ' Search: ', zh: ' 搜索：' })) +
+        currentTheme.fg('text', view.query),
+    );
   }
   if (view.items.length === 0) {
-    lines.push(currentTheme.fg('textMuted', '   No matches'));
+    lines.push(currentTheme.fg('textMuted', t({ en: '   No matches', zh: '   没有匹配项' })));
   }
   return lines;
 }

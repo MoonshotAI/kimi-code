@@ -8,8 +8,8 @@ import {
   PLUGIN_SYSTEM_PROMPT_MAX_BYTES,
   PluginManifestFileSchema,
   type PluginManifestFile,
-} from '#/app/plugin/manifest';
-import { normalizePluginId } from '#/app/plugin/types';
+} from '#/features/plugin/app/manifest';
+import { normalizePluginId } from '#/features/plugin/app/types';
 import { Error2 } from '#/errors';
 
 import { ManagedPolicyErrors } from './errors';
@@ -65,9 +65,10 @@ function collectTreePaths(root: string): string[] {
   return [root, ...names.toSorted().flatMap((name) => collectTreePaths(join(root, name)))];
 }
 
-function toArray(value: string | readonly string[] | undefined): readonly string[] {
+function toPathArray(value: string | readonly unknown[] | undefined): readonly string[] {
   if (value === undefined) return [];
-  return typeof value === 'string' ? [value] : value;
+  if (typeof value === 'string') return [value];
+  return value.filter((item): item is string => typeof item === 'string');
 }
 
 function resolveContainedPath(input: {
@@ -112,7 +113,7 @@ function validateManifestPaths(
   manifest: PluginManifestFile,
 ): void {
   for (const field of ['skills', 'agents'] as const) {
-    for (const entry of toArray(manifest[field])) {
+    for (const entry of toPathArray(manifest[field])) {
       resolveContainedPath({
         pluginRoot,
         pluginRootReal,
@@ -123,7 +124,7 @@ function validateManifestPaths(
       });
     }
   }
-  for (const entry of toArray(manifest.commands)) {
+  for (const entry of toPathArray(manifest.commands)) {
     resolveContainedPath({
       pluginRoot,
       pluginRootReal,
@@ -131,6 +132,16 @@ function validateManifestPaths(
       field: 'commands',
       value: entry,
       expect: 'any',
+    });
+  }
+  if (manifest.main !== undefined) {
+    resolveContainedPath({
+      pluginRoot,
+      pluginRootReal,
+      manifestPath,
+      field: 'main',
+      value: manifest.main,
+      expect: 'file',
     });
   }
   if (manifest.interface?.locales !== undefined) {
@@ -141,6 +152,27 @@ function validateManifestPaths(
       field: 'interface.locales',
       value: manifest.interface.locales,
       expect: 'directory',
+    });
+  }
+  if (manifest.backend !== undefined) {
+    const rawBackendEntry =
+      typeof manifest.backend === 'string' ? manifest.backend : manifest.backend.entry;
+    if (rawBackendEntry.split(/[\\/]+/).includes('..')) {
+      throw invalidPlugin(
+        manifestPath,
+        `"backend" path resolves outside the plugin (${rawBackendEntry})`,
+      );
+    }
+    const normalizedBackendEntry = rawBackendEntry.startsWith('./')
+      ? rawBackendEntry
+      : `./${rawBackendEntry}`;
+    resolveContainedPath({
+      pluginRoot,
+      pluginRootReal,
+      manifestPath,
+      field: 'backend',
+      value: normalizedBackendEntry,
+      expect: 'file',
     });
   }
   for (const [name, config] of Object.entries(manifest.mcpServers ?? {})) {
@@ -246,7 +278,7 @@ function loadPluginDescriptor(
   validateManifestPaths(pluginRoot, pluginRootReal, manifestPath, manifest);
   const systemPrompt = readManagedSystemPrompt(pluginRoot, pluginRootReal, manifestPath, manifest);
   return {
-    id: normalizePluginId(manifest.name),
+    id: normalizePluginId((manifest.id ?? manifest.name ?? '').trim()),
     root: pluginRootReal,
     manifestPath,
     systemPrompt,

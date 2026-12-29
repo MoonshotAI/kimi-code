@@ -21,11 +21,11 @@ function stubStorage(): void {
 }
 
 async function importModules(): Promise<{
-  auth: typeof import('@moonshot-ai/app-core/lib');
+  auth: typeof import('../../src/renderer/core/lib');
   embedded: typeof import('../../src/renderer/lib/embeddedServerAuth');
 }> {
   vi.resetModules();
-  const auth = await import('@moonshot-ai/app-core/lib');
+  const auth = await import('../../src/renderer/core/lib');
   const embedded = await import('../../src/renderer/lib/embeddedServerAuth');
   return { auth, embedded };
 }

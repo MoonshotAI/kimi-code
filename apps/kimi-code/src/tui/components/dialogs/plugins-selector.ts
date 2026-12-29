@@ -1,12 +1,19 @@
 import {
-  Container,
-  Input,
   Key,
   matchesKey,
   truncateToWidth,
   visibleWidth,
-  type Focusable,
+  type Input,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
+import {
+  Box,
+  Input as DomInput,
+  Span,
+  TextBlock,
+  themeColor,
+} from '@moonshot-ai/pi-tui/dom';
 import {
   marketplaceEntryVisibleOnHost,
   type CapabilityStatus,
@@ -17,19 +24,58 @@ import {
 import chalk from 'chalk';
 
 import { SELECT_POINTER } from '#/tui/constant/symbols';
-import { currentTheme } from '#/tui/theme';
+import { t, type LocalizedText } from '#/tui/i18n';
+import { currentTheme, type ColorToken } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import {
   capabilityIdForMarketplaceEntry,
   dedupeCapabilityMarketplaceEntries,
   installedPluginForMarketplaceEntry,
 } from '#/tui/utils/capability-marketplace';
-import { formatPluginSourceLabel, pluginTrustLabel } from '#/tui/utils/plugin-source-label';
+import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
+import {
+  formatPluginSourceLabel,
+  PLUGIN_TRUST_NAMES,
+  pluginTrustLabel,
+} from '#/tui/utils/plugin-source-label';
 import { printableChar } from '#/tui/utils/printable-key';
 import { renderTabStrip } from '#/tui/utils/tab-strip';
+import { wrapWords } from '#/tui/utils/text-width';
 import { computeUpdateStatus, pluginMarketplaceCliDescription, type PluginMarketplaceEntry } from '#/utils/plugin-marketplace';
 
 import { ChoicePickerComponent } from './choice-picker';
+import {
+  blankRow,
+  choiceLine,
+  ElementDialog,
+  indented,
+  keepScrollbarOffText,
+  listView,
+  multiLine,
+  ONE_ROW,
+  PointerPressTracker,
+  revealRow,
+  RULED_FRAME_STYLE,
+  showChoice,
+  showText,
+  singleLine,
+  span,
+  textRows,
+  wrappedText,
+} from './dialog-elements';
+import { HintRow, hintRows, inlineHint, KeyHints } from './key-hints';
+import {
+  bindHoverBackground,
+  bindPanelKeys,
+  DomTabStrip,
+  focusOnPress,
+  FormDialogContainer,
+  laidOutWidth,
+  promptedRow,
+  scrollingFrame,
+  syncControlFocus,
+} from './form-elements';
+import { legacyInput, TextField } from './text-field';
 
 const MCP_SERVER_PREFIX = 'mcp:';
 
@@ -38,12 +84,30 @@ const REMOVE_CONFIRM_REMOVE = 'remove';
 const INSTALL_TRUST_EXIT = 'exit';
 const INSTALL_TRUST_TRUST = 'trust';
 const ELLIPSIS = '…';
+const NO_MCP_SERVERS: LocalizedText = {
+  en: 'No MCP servers declared.',
+  zh: '这个插件没有 MCP 服务器。',
+};
+const PARTNERS_NOTE: LocalizedText = {
+  en: 'Third-party plugins from our partners.',
+  zh: '来自合作伙伴的第三方插件。',
+};
+const INSTALL_NOTE: LocalizedText = {
+  en: 'Install from a GitHub URL (or zip URL / local path):',
+  zh: '从 GitHub URL（或 zip URL / 本地路径）安装：',
+};
+
+interface StatusText {
+  readonly text: string;
+  readonly tone: ColorToken;
+}
 
 interface PluginsOverviewItem {
   readonly value: string;
   readonly kind: 'plugin' | 'action';
   readonly label: string;
-  readonly status?: string;
+  readonly status?: StatusText;
+  readonly key?: string;
   readonly description: string;
 }
 
@@ -62,12 +126,23 @@ export interface PluginMcpSelectorOptions {
   readonly onCancel: () => void;
 }
 
-export class PluginMcpSelectorComponent extends Container implements Focusable {
-  focused = false;
+interface McpItemRow {
+  readonly element: Box;
+  readonly pointer: Span;
+  readonly label: Span;
+}
 
+interface McpSelectorElements {
+  readonly root: Box;
+  readonly rows: readonly McpItemRow[];
+}
+
+export class PluginMcpSelectorComponent extends ElementDialog<McpSelectorElements> {
   private readonly opts: PluginMcpSelectorOptions;
   private readonly items: readonly PluginsOverviewItem[];
   private selectedIndex = 0;
+  private readonly shownAt = Date.now();
+  private readonly press = new PointerPressTracker();
 
   constructor(opts: PluginMcpSelectorOptions) {
     super();
@@ -79,7 +154,12 @@ export class PluginMcpSelectorComponent extends Container implements Focusable {
     this.selectedIndex = Math.max(0, selectedIndex);
   }
 
-  handleInput(data: string): void {
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (this.elements?.root.isConnected !== true) return undefined;
+    return this.focused ? undefined : focusOnUnfocusedMouse(event);
+  }
+
+  protected applyInput(data: string): void {
     if (matchesKey(data, Key.escape)) {
       this.opts.onCancel();
       return;
@@ -93,44 +173,43 @@ export class PluginMcpSelectorComponent extends Container implements Focusable {
       return;
     }
     if (matchesKey(data, Key.enter) || matchesKey(data, Key.space) || printableChar(data) === ' ') {
-      const chosen = this.items[this.selectedIndex];
-      if (chosen === undefined) return;
-      if (chosen.value === 'back') {
-        this.opts.onSelect({ kind: 'back', pluginId: this.opts.info.id });
-        return;
-      }
-      const serverName = mcpItemServerName(chosen);
-      if (serverName === undefined) return;
-      const server = this.opts.info.mcpServers.find((item) => item.name === serverName);
-      if (server === undefined || this.opts.info.managed === true) return;
-      this.opts.onSelect({
-        kind: 'toggle',
-        pluginId: this.opts.info.id,
-        server: server.name,
-        enabled: !server.enabled,
-      });
+      this.activateSelected();
     }
   }
 
-  override render(width: number): string[] {
-    const { info } = this.opts;
+  private activateSelected(): void {
+    const chosen = this.items[this.selectedIndex];
+    if (chosen === undefined) return;
+    if (chosen.value === 'back') {
+      this.opts.onSelect({ kind: 'back', pluginId: this.opts.info.id });
+      return;
+    }
+    const serverName = mcpItemServerName(chosen);
+    if (serverName === undefined) return;
+    const server = this.opts.info.mcpServers.find((item) => item.name === serverName);
+    if (server === undefined || this.opts.info.managed === true) return;
+    this.opts.onSelect({
+      kind: 'toggle',
+      pluginId: this.opts.info.id,
+      server: server.name,
+      enabled: !server.enabled,
+    });
+  }
+
+  render(width: number): string[] {
     const colors = currentTheme.palette;
     const serverItems = this.items.filter((item) => item.kind === 'plugin');
     const actionItems = this.items.filter((item) => item.kind === 'action');
-    const hint =
-      info.managed === true
-        ? ' ↑↓ navigate · Managed by organization (read-only) · Esc cancel'
-        : ' ↑↓ navigate · Enter/Space enable/disable · Esc cancel';
     const lines: string[] = [
       chalk.hex(colors.primary)('─'.repeat(width)),
-      chalk.hex(colors.primary).bold(` MCP servers · ${info.displayName}`),
-      mutedHintLine(hint, colors),
+      chalk.hex(colors.primary).bold(` ${this.title()}`),
+      mutedHintLine(` ${this.hint()}`, colors),
       '',
-      sectionLabel(`MCP servers (${info.enabledMcpServerCount}/${info.mcpServerCount} enabled)`, colors),
+      sectionLabel(this.serversLabel(), colors),
     ];
 
     if (serverItems.length === 0) {
-      lines.push(chalk.hex(colors.textMuted)('  No MCP servers declared.'));
+      lines.push(chalk.hex(colors.textMuted)(`  ${t(NO_MCP_SERVERS)}`));
     } else {
       for (let i = 0; i < serverItems.length; i++) {
         lines.push(...this.renderItem(serverItems[i]!, i, width));
@@ -138,7 +217,7 @@ export class PluginMcpSelectorComponent extends Container implements Focusable {
     }
 
     lines.push('');
-    lines.push(sectionLabel('Actions', colors));
+    lines.push(sectionLabel(t({ en: 'Actions', zh: '操作' }), colors));
     for (let i = 0; i < actionItems.length; i++) {
       lines.push(...this.renderItem(actionItems[i]!, serverItems.length + i, width));
     }
@@ -151,24 +230,127 @@ export class PluginMcpSelectorComponent extends Container implements Focusable {
   private renderItem(item: PluginsOverviewItem, index: number, width: number): string[] {
     const colors = currentTheme.palette;
     const selected = index === this.selectedIndex;
-    const pointer = selected ? SELECT_POINTER : ' ';
-    const labelStyle = selected ? chalk.hex(colors.primary).bold : chalk.hex(colors.text);
-    const prefix = chalk.hex(selected ? colors.primary : colors.textDim)(`  ${pointer} `);
-    let line = prefix + labelStyle(item.label);
+    let line = formatPointerLabel(item.label, selected, colors);
     if (item.status !== undefined) {
-      line += '  ' + statusStyle(item, colors)(item.status);
+      line += '  ' + chalk.hex(colors[item.status.tone])(item.status.text);
     }
-    const serverName = mcpItemServerName(item);
-    if (serverName !== undefined && this.opts.serverHint?.server === serverName) {
-      line += '  ' + chalk.hex(colors.warning)(this.opts.serverHint.text);
+    const hint = this.serverHint(item);
+    if (hint !== undefined) {
+      line += '  ' + chalk.hex(colors.warning)(hint);
     }
     const descriptionWidth = Math.max(1, width - 4);
+    const description = item.key === undefined ? item.description : `${item.key} · ${item.description}`;
     const lines = [line];
-    for (const descLine of wrapOverviewDescription(item.description, descriptionWidth)) {
+    for (const descLine of wrapWords(description, descriptionWidth)) {
       lines.push(mutedHintLine(`    ${descLine}`, colors));
     }
     return lines;
   }
+
+  private title(): string {
+    return t({
+      en: `MCP servers · ${this.opts.info.displayName}`,
+      zh: `${this.opts.info.displayName} 的 MCP 服务器`,
+    });
+  }
+
+  private hint(): string {
+    return this.opts.info.managed === true
+      ? t({
+          en: '↑↓ navigate · Managed by organization (read-only) · Esc cancel',
+          zh: '↑↓ 移动 · 由组织管理（只读） · Esc 取消',
+        })
+      : t({
+          en: '↑↓ navigate · Enter/Space enable/disable · Esc cancel',
+          zh: '↑↓ 移动 · Enter/Space 启用/停用 · Esc 取消',
+        });
+  }
+
+  private serversLabel(): string {
+    const { info } = this.opts;
+    return t({
+      en: `MCP servers (${info.enabledMcpServerCount}/${info.mcpServerCount} enabled)`,
+      zh: `MCP 服务器（已启用 ${info.enabledMcpServerCount}/${info.mcpServerCount}）`,
+    });
+  }
+
+  private serverHint(item: PluginsOverviewItem): string | undefined {
+    const serverName = mcpItemServerName(item);
+    const hint = this.opts.serverHint;
+    return serverName !== undefined && hint?.server === serverName ? hint.text : undefined;
+  }
+
+  protected createElements(): McpSelectorElements {
+    const rows = this.items.map((item) => this.itemRow(item));
+    const servers = rows.filter((_, index) => this.items[index]!.kind === 'plugin');
+    const actions = rows.filter((_, index) => this.items[index]!.kind === 'action');
+    const root = scrollingFrame(RULED_FRAME_STYLE);
+    this.press.watch(root);
+    rows.forEach((row, index) => {
+      this.press.bind(row.element, {
+        active: () => this.focused,
+        shownAt: this.shownAt,
+        select: () => {
+          if (this.selectedIndex !== index) {
+            this.selectedIndex = index;
+            this.updateElements();
+          }
+        },
+        activate: () => {
+          this.activateSelected();
+          this.updateElements();
+        },
+      });
+    });
+    const list = listView();
+    list.append(
+      sectionElement(this.serversLabel()),
+      ...(servers.length === 0
+        ? [indented(2, singleLine(t(NO_MCP_SERVERS), { color: themeColor('textMuted') }))]
+        : servers.map((row) => row.element)),
+      blankRow(),
+      sectionElement(t({ en: 'Actions', zh: '操作' })),
+      ...actions.map((row) => row.element),
+    );
+    root.append(
+      indented(1, singleLine(this.title(), { color: themeColor('primary'), bold: true })),
+      new KeyHints('textMuted', { paddingLeft: 1 }, this.hint()).element,
+      blankRow(),
+      list,
+      blankRow(),
+    );
+    return { root, rows };
+  }
+
+  private itemRow(item: PluginsOverviewItem): McpItemRow {
+    const { line: head, pointer, label } = choiceLine(item.label);
+    if (item.status !== undefined) {
+      head.append(span(`  ${item.status.text}`, { color: themeColor(item.status.tone) }));
+    }
+    const hint = this.serverHint(item);
+    if (hint !== undefined) head.append(span(`  ${hint}`, { color: themeColor('warning') }));
+    const element = new Box();
+    element.append(head, ...descriptionRows(item));
+    return { element, pointer, label };
+  }
+
+  protected syncElements(elements: McpSelectorElements): void {
+    elements.rows.forEach(({ pointer, label }, index) => {
+      showChoice(pointer, label, index === this.selectedIndex);
+    });
+    revealRow(elements.rows[this.selectedIndex]?.element);
+  }
+}
+
+function sectionElement(label: string): Box {
+  return indented(1, singleLine(label, { color: themeColor('textDim'), bold: true }));
+}
+
+function descriptionRows({ key, description }: PluginsOverviewItem): Box[] {
+  if (key === undefined) return wrappedText(4, description, 'textMuted');
+  const block = multiLine('', { color: themeColor('textMuted') });
+  block.append(inlineHint(`${key} · `), description.trim().split(/\s+/).join(' '));
+  return [indented(4, block)];
 }
 
 export type PluginRemoveConfirmResult =
@@ -184,20 +366,28 @@ export interface PluginRemoveConfirmOptions {
 export class PluginRemoveConfirmComponent extends ChoicePickerComponent {
   constructor(opts: PluginRemoveConfirmOptions) {
     super({
-      title: `Remove ${opts.displayName} (${opts.id})?`,
-      hint: '↑↓ navigate · Enter/Space select · ←/Esc cancel',
-      formatHint: mutedHintLine,
+      title: t({
+        en: `Remove ${opts.displayName} (${opts.id})?`,
+        zh: `移除 ${opts.displayName}（${opts.id}）？`,
+      }),
+      hint: t({
+        en: '↑↓ navigate · Enter/Space select · ←/Esc cancel',
+        zh: '↑↓ 移动 · Enter/Space 确认 · ←/Esc 取消',
+      }),
       options: [
         {
           value: REMOVE_CONFIRM_CANCEL,
-          label: 'Cancel',
-          description: 'Keep this plugin installed.',
+          label: t({ en: 'Cancel', zh: '取消' }),
+          description: t({ en: 'Keep this plugin installed.', zh: '保留这个插件。' }),
         },
         {
           value: REMOVE_CONFIRM_REMOVE,
-          label: 'Remove plugin',
+          label: t({ en: 'Remove plugin', zh: '移除插件' }),
           tone: 'danger',
-          description: 'Remove only the install record; plugin files are left in place.',
+          description: t({
+            en: 'Remove only the install record; plugin files are left in place.',
+            zh: '只移除安装记录，插件文件会保留。',
+          }),
         },
       ],
       onSelect: (value) => {
@@ -216,31 +406,64 @@ export type PluginInstallTrustConfirmResult =
 
 export interface PluginInstallTrustConfirmOptions {
   readonly label: string;
+  readonly official?: boolean;
+  readonly consumesMembershipCredits?: boolean;
   readonly onDone: (result: PluginInstallTrustConfirmResult) => void;
 }
 
+const THIRD_PARTY_PLUGIN_TRUST_NOTICE: LocalizedText = {
+  en:
+    '⚠️ This is a third-party plugin that Kimi has not reviewed. It can bundle MCP servers, ' +
+    'skills, or files that run code and access your workspace. Install it only if you ' +
+    'trust the source.',
+  zh: '⚠️ 这是第三方插件，未经 Kimi 审核。它可能带有 MCP 服务器、技能或其他文件，能运行代码并访问你的工作区。只在信任来源时安装。',
+};
+
+const MEMBERSHIP_CREDITS_INSTALL_NOTICE: LocalizedText = {
+  en: 'This plugin consumes membership credits based on usage.',
+  zh: '这个插件会按用量消耗会员额度。',
+};
+
 export class PluginInstallTrustConfirmComponent extends ChoicePickerComponent {
   constructor(opts: PluginInstallTrustConfirmOptions) {
+    const official = opts.official === true;
+    const consumesCredits = opts.consumesMembershipCredits === true;
+    const notice = !consumesCredits
+      ? t(THIRD_PARTY_PLUGIN_TRUST_NOTICE)
+      : official
+        ? t(MEMBERSHIP_CREDITS_INSTALL_NOTICE)
+        : {
+            lines: [
+              { text: t(THIRD_PARTY_PLUGIN_TRUST_NOTICE), tone: 'warning' as const },
+              { text: t(MEMBERSHIP_CREDITS_INSTALL_NOTICE), tone: 'warning' as const },
+            ],
+          };
     super({
-      title: `Install third-party plugin ${opts.label}?`,
-      hint: '↑↓ navigate · Enter/Space select · ←/Esc cancel',
-      formatHint: mutedHintLine,
-      notice:
-        '⚠️ This is a third-party plugin that Kimi has not reviewed. It can bundle MCP servers, ' +
-        'skills, or files that run code and access your workspace. Install it only if you ' +
-        'trust the source.',
+      title: official
+        ? t({ en: `Install plugin ${opts.label}?`, zh: `安装插件 ${opts.label}？` })
+        : t({
+            en: `Install third-party plugin ${opts.label}?`,
+            zh: `安装第三方插件 ${opts.label}？`,
+          }),
+      hint: t({
+        en: '↑↓ navigate · Enter/Space select · ←/Esc cancel',
+        zh: '↑↓ 移动 · Enter/Space 确认 · ←/Esc 取消',
+      }),
+      notice,
       noticeTone: 'warning',
       options: [
         {
           value: INSTALL_TRUST_EXIT,
-          label: 'Exit',
-          description: 'Cancel the installation.',
+          label: t({ en: 'Exit', zh: '取消' }),
+          description: t({ en: 'Cancel the installation.', zh: '取消安装。' }),
         },
         {
           value: INSTALL_TRUST_TRUST,
-          label: 'Trust and install',
-          tone: 'danger',
-          description: 'Install this third-party plugin anyway.',
+          label: t({ en: 'Trust and install', zh: '信任并安装' }),
+          tone: official ? undefined : 'danger',
+          description: official
+            ? t({ en: 'Install this plugin.', zh: '安装这个插件。' })
+            : t({ en: 'Install this third-party plugin anyway.', zh: '仍然安装这个第三方插件。' }),
         },
       ],
       onSelect: (value) => {
@@ -256,16 +479,34 @@ export class PluginInstallTrustConfirmComponent extends ChoicePickerComponent {
 export class PluginStopProcessesConfirmComponent extends ChoicePickerComponent {
   constructor(opts: { readonly label: string; readonly onDone: (confirmed: boolean) => void }) {
     super({
-      title: `Stop running processes for ${opts.label}?`,
-      hint: '↑↓ navigate · Enter select · Esc cancel',
-      formatHint: mutedHintLine,
-      notice:
-        'Continuing will stop the running plugin processes and interrupt any computer operations in progress.',
+      title: t({
+        en: `Stop running processes for ${opts.label}?`,
+        zh: `停止 ${opts.label} 正在运行的进程？`,
+      }),
+      hint: t({
+        en: '↑↓ navigate · Enter select · Esc cancel',
+        zh: '↑↓ 移动 · Enter 确认 · Esc 取消',
+      }),
+      notice: t({
+        en: 'Continuing will stop the running plugin processes and interrupt any computer operations in progress.',
+        zh: '继续后会停止这个插件正在运行的进程，并中断正在进行的电脑操作。',
+      }),
       noticeTone: 'warning',
       spaceSelect: false,
       options: [
-        { value: 'cancel', label: 'Cancel', description: 'Leave running processes untouched.' },
-        { value: 'confirm', label: 'Stop processes and continue', tone: 'danger' },
+        {
+          value: 'cancel',
+          label: t({ en: 'Cancel', zh: '取消' }),
+          description: t({
+            en: 'Leave running processes untouched.',
+            zh: '不影响正在运行的进程。',
+          }),
+        },
+        {
+          value: 'confirm',
+          label: t({ en: 'Stop processes and continue', zh: '停止进程并继续' }),
+          tone: 'danger',
+        },
       ],
       onSelect: (value) => {
         opts.onDone(value === 'confirm');
@@ -278,30 +519,36 @@ export class PluginStopProcessesConfirmComponent extends ChoicePickerComponent {
 }
 
 function overviewPluginDescription(plugin: PluginSummary): string {
-  const state = plugin.state === 'ok' ? '' : ` · state ${plugin.state}`;
-  const skills = `${plugin.skillCount} skill${plugin.skillCount === 1 ? '' : 's'}`;
+  const state =
+    plugin.state === 'ok' ? '' : t({ en: ` · state ${plugin.state}`, zh: ' · 加载出错' });
+  const skills = t({
+    en: `${plugin.skillCount} skill${plugin.skillCount === 1 ? '' : 's'}`,
+    zh: `${plugin.skillCount} 个技能`,
+  });
   const mcp =
     plugin.mcpServerCount > 0
       ? ` · MCP ${plugin.enabledMcpServerCount}/${plugin.mcpServerCount}`
       : '';
-  const diagnostics = plugin.hasErrors ? ' · diagnostics available' : '';
+  const diagnostics = plugin.hasErrors
+    ? t({ en: ' · diagnostics available', zh: ' · 有诊断信息' })
+    : '';
   const source = ` · ${formatPluginSourceLabel(plugin)}`;
-  const trust = ` · ${pluginTrustLabel(plugin)}`;
+  const trust = ` · ${t(PLUGIN_TRUST_NAMES[pluginTrustLabel(plugin)])}`;
   return `id ${plugin.id} · ${skills}${mcp}${source}${trust}${state}${diagnostics}`;
 }
 
-function pluginStatus(plugin: PluginSummary): string | undefined {
-  if (plugin.state !== 'ok') return plugin.state;
-  if (plugin.managed === true) return 'managed';
-  return plugin.enabled ? 'enabled' : 'disabled';
+function pluginStatus(plugin: PluginSummary): StatusText {
+  if (plugin.state !== 'ok') {
+    return { text: t({ en: plugin.state, zh: '加载出错' }), tone: 'warning' };
+  }
+  if (plugin.managed === true) return { text: t(PLUGIN_TRUST_NAMES.managed), tone: 'primary' };
+  return enabledStatus(plugin.enabled);
 }
 
-function marketplaceStatusStyle(status: string, colors: ColorPalette): (text: string) => string {
-  if (status.startsWith('update')) return chalk.hex(colors.warning);
-  if (status.startsWith('installed') || status === 'cloud only') {
-    return chalk.hex(colors.textDim);
-  }
-  return chalk.hex(colors.primary);
+function enabledStatus(enabled: boolean): StatusText {
+  return enabled
+    ? { text: t({ en: 'enabled', zh: '已启用' }), tone: 'success' }
+    : { text: t({ en: 'disabled', zh: '已停用' }), tone: 'textDim' };
 }
 
 function renderUrlInputBox(
@@ -353,22 +600,77 @@ type MarketState =
   | { readonly status: 'error'; readonly message: string }
   | { readonly status: 'loaded'; readonly entries: readonly PluginMarketplaceEntry[]; readonly source: string };
 
-const PLUGINS_PANEL_TABS: readonly { id: PluginsPanelTabId; label: string }[] = [
-  { id: 'installed', label: 'Installed' },
-  { id: 'official', label: 'Official' },
-  { id: 'third-party', label: 'Curated' },
-  { id: 'custom', label: 'Custom' },
+const PLUGINS_PANEL_TABS: readonly { id: PluginsPanelTabId; label: LocalizedText }[] = [
+  { id: 'installed', label: { en: 'Installed', zh: '已安装' } },
+  { id: 'official', label: { en: 'Official', zh: '官方' } },
+  { id: 'third-party', label: { en: 'Curated', zh: '精选' } },
+  { id: 'custom', label: { en: 'Custom', zh: '自定义' } },
 ];
 const PLUGINS_PANEL_VISIBLE_CONTENT_LINES = 16;
 const PLUGINS_PANEL_MAX_PANEL_LINES = 28;
+const PLUGINS_PANEL_CHROME_LINES = 6;
+const PLUGINS_PANEL_URL_LINES = 4;
+const PLUGINS_PANEL_SUMMARY_LINES = 2;
+const PLUGINS_PANEL_MIN_BODY_LINES = 5;
 const PLUGINS_PANEL_EXTERNAL_LINES = 2;
+const PLUGINS_PANEL_FOOTER_AND_TRANSCRIPT_ROWS = 3;
 const PLUGINS_PANEL_DEFAULT_TERMINAL_ROWS = 30;
 
-export class PluginsPanelComponent extends Container implements Focusable {
-  focused = false;
+interface PluginsListView {
+  readonly listView: Box;
+  readonly partnerBox: Box;
+  readonly noticeBox: Box;
+  readonly rowsBox: Box;
+  readonly summary: HintRow;
+  readonly sourceBox: Box;
+  readonly sourceText: TextBlock;
+}
 
+interface PluginsPanelDom extends PluginsListView {
+  readonly root: Box;
+  readonly installingBox: Box;
+  readonly installingText: TextBlock;
+  readonly mainBox: Box;
+  readonly hint: KeyHints;
+  readonly tabs: DomTabStrip;
+  readonly customView: Box;
+  readonly spacer: Box;
+  listKey: string;
+  rowBindings: {
+    readonly pointer: Span;
+    readonly label: Span;
+    readonly syncHover: () => void;
+    readonly index: number;
+  }[];
+  laidOut:
+    | { readonly width: number; readonly textWidth: number; readonly terminalRows: number }
+    | undefined;
+}
+
+function buildListView(): PluginsListView {
+  const partnerBox = new Box();
+  partnerBox.append(
+    indented(1, multiLine(t(PARTNERS_NOTE), { color: themeColor('textMuted') })),
+    blankRow(),
+  );
+  const noticeBox = new Box();
+  const rowsBox = new Box();
+  const summary = new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 });
+  const sourceText = singleLine('', { color: themeColor('textMuted') });
+  const sourceBox = indented(1, sourceText);
+  const listView = new Box();
+  listView.append(partnerBox, noticeBox, rowsBox, blankRow(), summary.element, sourceBox);
+  return { listView, partnerBox, noticeBox, rowsBox, summary, sourceBox, sourceText };
+}
+
+export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> {
   private readonly opts: PluginsPanelOptions;
-  private readonly customInput = new Input();
+  private readonly source = new TextField({
+    element: () => new DomInput(),
+    legacy: () => legacyInput(() => this.installSource()),
+  });
+  private readonly shownAt = Date.now();
+  private readonly press = new PointerPressTracker();
   private activeTabIndex: number;
   private selectedIndex = 0;
   private listStart = 0;
@@ -390,10 +692,25 @@ export class PluginsPanelComponent extends Container implements Focusable {
         this.listStart = idx;
       }
     }
-    this.customInput.onSubmit = (value) => {
-      const source = value.trim();
-      if (source.length > 0) this.opts.onSelect({ kind: 'install-source', source });
-    };
+  }
+
+  consumeLayoutChange(): boolean {
+    const dom = this.dom;
+    if (dom?.root.isConnected !== true) return false;
+    const width = dom.root.getBoundingClientRect().width;
+    const textWidth = dom.mainBox.getBoundingClientRect().width;
+    const terminalRows = this.opts.terminalRows?.() ?? PLUGINS_PANEL_DEFAULT_TERMINAL_ROWS;
+    if (
+      dom.laidOut !== undefined &&
+      dom.laidOut.width === width &&
+      dom.laidOut.textWidth === textWidth &&
+      dom.laidOut.terminalRows === terminalRows
+    ) {
+      return keepScrollbarOffText(dom.root);
+    }
+    dom.laidOut = { width, textWidth, terminalRows };
+    this.syncDom(false);
+    return true;
   }
 
   marketplaceStatus(): MarketState['status'] {
@@ -406,20 +723,24 @@ export class PluginsPanelComponent extends Container implements Focusable {
 
   setMarketplaceLoading(): void {
     this.market = { status: 'loading' };
+    this.showNewRows();
   }
 
   setInstalled(plugins: readonly PluginSummary[]): void {
     this.opts.installed = plugins;
     this.selectedIndex = Math.min(this.selectedIndex, Math.max(0, plugins.length - 1));
     this.listStart = Math.min(this.listStart, Math.max(0, plugins.length - 1));
+    this.showNewRows();
   }
 
   setMarketplace(entries: readonly PluginMarketplaceEntry[], source: string): void {
     this.market = { status: 'loaded', entries, source };
+    this.showNewRows();
   }
 
   setMarketplaceCatalogVersions(entries: readonly PluginMarketplaceEntry[]): void {
     this.catalogVersions = new Map(entries.map((entry) => [entry.id, entry.version]));
+    this.syncDom(false);
   }
 
   expectedMarketplaceVersion(entry: PluginMarketplaceEntry): string | undefined {
@@ -429,6 +750,12 @@ export class PluginsPanelComponent extends Container implements Focusable {
 
   setMarketplaceError(message: string): void {
     this.market = { status: 'error', message };
+    this.showNewRows();
+  }
+
+  private showNewRows(): void {
+    if (this.dom !== undefined) this.dom.listKey = '';
+    this.syncDom(false);
   }
 
   setInstalling(label: string): void {
@@ -505,38 +832,54 @@ export class PluginsPanelComponent extends Container implements Focusable {
     }
   }
 
+  private selectTabIndex(nextIndex: number, moveFocus: boolean): void {
+    const count = PLUGINS_PANEL_TABS.length;
+    const wrapped = ((nextIndex % count) + count) % count;
+    if (wrapped === this.activeTabIndex) return;
+    this.activeTabIndex = wrapped;
+    this.selectedIndex = 0;
+    this.listStart = 0;
+    this.requestMarketplaceIfNeeded();
+    this.syncDom(moveFocus);
+  }
+
   handleInput(data: string): void {
-    if (matchesKey(data, Key.escape)) {
-      this.opts.onCancel();
-      return;
-    }
-    if (matchesKey(data, Key.tab)) {
-      this.activeTabIndex = (this.activeTabIndex + 1) % PLUGINS_PANEL_TABS.length;
-      this.selectedIndex = 0;
-      this.listStart = 0;
-      this.requestMarketplaceIfNeeded();
-      return;
-    }
-    if (matchesKey(data, Key.shift('tab'))) {
-      this.activeTabIndex =
-        (this.activeTabIndex - 1 + PLUGINS_PANEL_TABS.length) % PLUGINS_PANEL_TABS.length;
-      this.selectedIndex = 0;
-      this.listStart = 0;
-      this.requestMarketplaceIfNeeded();
-      return;
-    }
+    if (this.handlePanelKey(data)) return;
     switch (this.activeTab.id) {
       case 'installed':
         this.handleInstalledInput(data);
+        this.syncDom(false);
         return;
       case 'official':
       case 'third-party':
         this.handleMarketplaceInput(data);
+        this.syncDom(false);
         return;
       case 'custom':
-        this.customInput.handleInput(data);
+        this.source.legacy().handleInput(data);
         return;
     }
+  }
+
+  private handlePanelKey(data: string): boolean {
+    if (matchesKey(data, Key.escape)) {
+      this.opts.onCancel();
+      return true;
+    }
+    if (matchesKey(data, Key.tab)) {
+      this.selectTabIndex(this.activeTabIndex + 1, true);
+      return true;
+    }
+    if (matchesKey(data, Key.shift('tab'))) {
+      this.selectTabIndex(this.activeTabIndex - 1, true);
+      return true;
+    }
+    return false;
+  }
+
+  private installSource(): void {
+    const source = this.source.value.trim();
+    if (source.length > 0) this.opts.onSelect({ kind: 'install-source', source });
   }
 
   private handleInstalledInput(data: string): void {
@@ -648,7 +991,396 @@ export class PluginsPanelComponent extends Container implements Focusable {
 
   override invalidate(): void {
     super.invalidate();
-    this.customInput.invalidate();
+    this.syncDom(false);
+  }
+
+  protected override createDom(): PluginsPanelDom {
+    const root = scrollingFrame(RULED_FRAME_STYLE);
+    this.press.watch(root);
+
+    const installingText = multiLine('', { color: themeColor('textMuted') });
+    const installingBox = new Box();
+    installingBox.append(
+      indented(
+        1,
+        singleLine(t({ en: 'Plugins', zh: '插件' }), { color: themeColor('primary'), bold: true }),
+      ),
+      blankRow(),
+      indented(2, installingText),
+      blankRow(),
+    );
+
+    const hint = new KeyHints('textMuted', { paddingLeft: 1 });
+    const tabs = new DomTabStrip({
+      tone: 'textMuted',
+      shownAt: this.shownAt,
+      active: () => this.isFocused && this.installing === undefined,
+      onSelect: (index) => this.selectTabIndex(index, true),
+      onWheelStep: (delta) => this.selectTabIndex(this.activeTabIndex + delta, true),
+    });
+    const list = buildListView();
+    const customView = this.buildCustomView();
+    const spacer = new Box();
+    spacer.style.flexShrink = 1;
+    const mainBox = new Box();
+    mainBox.append(
+      indented(
+        1,
+        singleLine(t({ en: 'Plugins', zh: '插件' }), { color: themeColor('primary'), bold: true }),
+      ),
+      hint.element,
+      blankRow(),
+      tabs.box,
+      blankRow(),
+      list.listView,
+      customView,
+    );
+
+    root.append(installingBox, mainBox, spacer);
+    bindPanelKeys(root, (data) => {
+      if (this.handlePanelKey(data)) return true;
+      if (!matchesKey(data, Key.enter)) return false;
+      this.installSource();
+      return true;
+    });
+
+    return {
+      root,
+      installingBox,
+      installingText,
+      mainBox,
+      hint,
+      tabs,
+      ...list,
+      customView,
+      spacer,
+      listKey: '',
+      rowBindings: [],
+      laidOut: undefined,
+    };
+  }
+
+  private buildCustomView(): Box {
+    const source = this.source.element();
+    const urlCard = new Box();
+    Object.assign(urlCard.style, {
+      borderStyle: 'rounded',
+      borderColor: themeColor('primary'),
+      paddingLeft: 2,
+    });
+    urlCard.append(promptedRow(source));
+    focusOnPress(urlCard, source);
+    const urlWrap = new Box();
+    Object.assign(urlWrap.style, { paddingLeft: 1, paddingRight: 1 });
+    urlWrap.append(urlCard);
+
+    const customView = new Box();
+    customView.append(
+      indented(
+        1,
+        multiLine(t(INSTALL_NOTE), {
+          color: themeColor('textMuted'),
+        }),
+      ),
+      blankRow(),
+      urlWrap,
+    );
+    return customView;
+  }
+
+  protected override syncDom(moveFocus: boolean): void {
+    const dom = this.dom;
+    if (dom === undefined) return;
+
+    dom.installingBox.hidden = this.installing === undefined;
+    dom.mainBox.style.height = this.installing === undefined ? undefined : 0;
+    dom.spacer.hidden = this.installing !== undefined;
+    showText(
+      dom.installingText,
+      t({ en: `Installing ${this.installing ?? ''}…`, zh: `正在安装 ${this.installing ?? ''}…` }),
+    );
+
+    const tab = this.activeTab.id;
+    const rawHint =
+      tab === 'installed'
+        ? this.installedHint()
+        : tab === 'custom'
+          ? t({
+              en: ' Tab switch · Enter install · Esc cancel',
+              zh: ' Tab 切换标签页 · Enter 安装 · Esc 取消',
+            })
+          : this.marketplaceHint();
+    dom.hint.text = rawHint.trimStart();
+
+    const width = laidOutWidth(dom.root);
+    const textWidth = laidOutWidth(dom.mainBox);
+    const terminalRows = this.opts.terminalRows?.() ?? PLUGINS_PANEL_DEFAULT_TERMINAL_ROWS;
+    const panelRows = terminalRows - PLUGINS_PANEL_FOOTER_AND_TRANSCRIPT_ROWS;
+    const freeRows = panelRows - PLUGINS_PANEL_CHROME_LINES - PLUGINS_PANEL_MIN_BODY_LINES;
+    const shownHintRows = (at: number): number =>
+      Math.max(1, Math.min(freeRows, hintRows(dom.hint.text, at - 1)));
+    dom.hint.element.style.height = shownHintRows(textWidth);
+    const chromeRows = PLUGINS_PANEL_CHROME_LINES + shownHintRows(width);
+    dom.tabs.sync(
+      PLUGINS_PANEL_TABS.map((entry) => ({ text: ` ${t(entry.label)} ` })),
+      this.activeTabIndex,
+      textWidth,
+    );
+
+    const isCustom = tab === 'custom';
+    dom.listView.hidden = isCustom;
+    dom.customView.hidden = !isCustom;
+
+    const usedBodyRows = isCustom
+      ? PLUGINS_PANEL_URL_LINES + textRows(t(INSTALL_NOTE), width - 1)
+      : this.syncListDom(dom, tab, width, chromeRows);
+
+    const targetLines = Math.min(PLUGINS_PANEL_MAX_PANEL_LINES, panelRows);
+    dom.spacer.style.height = Math.max(0, targetLines - chromeRows - usedBodyRows);
+
+    syncControlFocus(
+      [{ element: this.source.element(), active: isCustom }],
+      moveFocus && this.isFocused,
+    );
+  }
+
+  private syncListDom(
+    dom: PluginsPanelDom,
+    tab: Exclude<PluginsPanelTabId, 'custom'>,
+    width: number,
+    chromeRows: number,
+  ): number {
+    const showPartners = tab === 'third-party' && this.catalogIsDefault;
+    dom.partnerBox.hidden = !showPartners;
+    if (tab === 'installed') return this.syncInstalledDom(dom, width, chromeRows);
+    const partnerRows = showPartners ? 1 + textRows(t(PARTNERS_NOTE), width - 1) : 0;
+    return partnerRows + this.syncMarketplaceDom(dom, tab, width, chromeRows + partnerRows);
+  }
+
+  private syncInstalledDom(dom: PluginsPanelDom, width: number, chromeRows: number): number {
+    const { installed } = this.opts;
+    const descWidth = Math.max(1, width - 4);
+    const rowCounts = installed.map(
+      (plugin) => 1 + wrapWords(overviewPluginDescription(plugin), descWidth).length,
+    );
+    const view = this.visibleListRange(
+      rowCounts,
+      chromeRows + PLUGINS_PANEL_SUMMARY_LINES + PLUGINS_PANEL_FOOTER_AND_TRANSCRIPT_ROWS,
+    );
+
+    dom.noticeBox.replaceChildren();
+    dom.sourceBox.hidden = true;
+    dom.summary.text = this.installedSummary(view);
+
+    const slice = installed.slice(view.start, view.end);
+    this.rebuildRowsIfChanged(
+      dom,
+      `installed:${String(view.start)}-${String(view.end)}`,
+      t({ en: 'No plugins installed.', zh: '还没有安装插件。' }),
+      () =>
+        slice.map((plugin, offset) => this.buildInstalledRowDom(dom, plugin, view.start + offset)),
+    );
+    return PLUGINS_PANEL_SUMMARY_LINES + shownRows(rowCounts, view);
+  }
+
+  private syncMarketplaceDom(
+    dom: PluginsPanelDom,
+    tab: 'official' | 'third-party',
+    width: number,
+    chromeRows: number,
+  ): number {
+    const { market } = this;
+    const entries = tab === 'official' ? this.officialEntries : this.thirdPartyEntries;
+    const notices = this.marketplaceNotices();
+    dom.noticeBox.replaceChildren(
+      ...notices.map(({ text, tone }) => indented(2, multiLine(text, { color: themeColor(tone) }))),
+    );
+    const noticeRows = notices.reduce((rows, { text }) => rows + textRows(text, width - 2), 0);
+    dom.sourceBox.hidden = market.status !== 'loaded';
+
+    if (market.status !== 'loaded' && entries.length === 0) {
+      dom.listKey = `market-empty:${market.status}`;
+      dom.rowBindings = [];
+      dom.rowsBox.replaceChildren();
+      dom.summary.text = '';
+      return noticeRows + 1;
+    }
+
+    const rowCounts = entries.map((entry) => 1 + this.marketplaceRowDescription(entry, width).length);
+    const sourceRows = market.status === 'loaded' ? 1 : 0;
+    const view = this.visibleListRange(
+      rowCounts,
+      chromeRows +
+        noticeRows +
+        PLUGINS_PANEL_SUMMARY_LINES +
+        sourceRows +
+        PLUGINS_PANEL_FOOTER_AND_TRANSCRIPT_ROWS,
+    );
+
+    dom.summary.text = this.marketplaceSummary(entries);
+    if (market.status === 'loaded') showText(dom.sourceText, marketplaceSourceText(market.source));
+
+    const slice = entries.slice(view.start, view.end);
+    const textWidth = laidOutWidth(dom.mainBox);
+    this.rebuildRowsIfChanged(
+      dom,
+      `${tab}:${String(textWidth)}:${String(view.start)}-${String(view.end)}`,
+      t({ en: 'No plugins found.', zh: '没有找到插件。' }),
+      () =>
+        slice.map((entry, offset) =>
+          this.buildMarketplaceRowDom(
+            dom,
+            entry,
+            view.start + offset,
+            this.marketplaceRowDescription(entry, textWidth),
+          ),
+        ),
+    );
+    return noticeRows + PLUGINS_PANEL_SUMMARY_LINES + sourceRows + shownRows(rowCounts, view);
+  }
+
+  private marketplaceNotices(): readonly { readonly text: string; readonly tone: ColorToken }[] {
+    if (this.market.status === 'loaded') return [];
+    if (this.market.status !== 'error')
+      return [
+        { text: t({ en: 'Loading marketplace…', zh: '正在加载插件市场…' }), tone: 'textMuted' },
+      ];
+    return [
+      {
+        text: t({
+          en: `Marketplace unavailable: ${this.market.message}`,
+          zh: `无法加载插件市场：${this.market.message}`,
+        }),
+        tone: 'warning',
+      },
+      {
+        text: t({
+          en: 'Use the Custom tab to install from a URL.',
+          zh: '可以在「自定义」标签页中从 URL 安装。',
+        }),
+        tone: 'textMuted',
+      },
+    ];
+  }
+
+  private rebuildRowsIfChanged(
+    dom: PluginsPanelDom,
+    key: string,
+    emptyText: string,
+    build: () => Box[],
+  ): void {
+    if (dom.listKey !== key) {
+      dom.listKey = key;
+      dom.rowBindings = [];
+      const rows = build();
+      dom.rowsBox.replaceChildren(
+        ...(rows.length > 0
+          ? rows
+          : [indented(2, singleLine(emptyText, { color: themeColor('textMuted') }))]),
+      );
+    }
+    this.paintDomSelection(dom);
+  }
+
+  private bindPluginRowDom(
+    dom: PluginsPanelDom,
+    element: Box,
+    pointer: Span,
+    label: Span,
+    index: number,
+    onActivate: () => void,
+  ): Box {
+    const syncHover = bindHoverBackground(element, () => this.isFocused);
+    this.press.bind(element, {
+      active: () => this.isFocused,
+      shownAt: this.shownAt,
+      select: () => {
+        if (this.selectedIndex !== index) {
+          this.selectedIndex = index;
+          this.syncDom(false);
+        }
+      },
+      activate: () => {
+        this.selectedIndex = index;
+        onActivate();
+      },
+    });
+    dom.rowBindings.push({ pointer, label, syncHover, index });
+    return element;
+  }
+
+  private buildInstalledRowDom(dom: PluginsPanelDom, plugin: PluginSummary, index: number): Box {
+    const { line: head, pointer, label } = choiceLine(plugin.displayName);
+    const status = pluginStatus(plugin);
+    head.append(span(`  ${status.text}`, { color: themeColor(status.tone) }));
+    const update = this.installedUpdateStatus(plugin);
+    if (update !== undefined) {
+      head.append(span(`  ${updateText(update)}`, { color: themeColor('warning') }));
+    }
+    if (this.opts.pluginHint?.id === plugin.id) {
+      head.append(span(`  ${this.opts.pluginHint.text}`, { color: themeColor('warning') }));
+    }
+    const element = new Box();
+    element.append(head, ...wrappedText(4, overviewPluginDescription(plugin), 'textMuted'));
+    return this.bindPluginRowDom(dom, element, pointer, label, index, () => {
+      const chosen = this.opts.installed[index];
+      if (chosen === undefined) return;
+      const chosenUpdate = this.installedUpdateStatus(chosen);
+      if (chosenUpdate !== undefined) {
+        this.opts.onSelect({ kind: 'install', entry: chosenUpdate.entry });
+      } else {
+        this.opts.onSelect({ kind: 'details', id: chosen.id });
+      }
+    });
+  }
+
+  private marketplaceRowStatus(entry: PluginMarketplaceEntry): StatusText {
+    const capability = this.capabilityForEntry(entry);
+    return marketplaceEntryIsCloudOnly(entry)
+      ? { text: t({ en: 'cloud only', zh: '仅限云端' }), tone: 'textDim' }
+      : capability?.install.running === true
+        ? { text: t({ en: 'installing…', zh: '正在安装…' }), tone: 'primary' }
+        : marketplaceEntryStatus(entry, this.installedPluginForEntry(entry));
+  }
+
+  private marketplaceRowDescription(entry: PluginMarketplaceEntry, width: number): string[] {
+    const descWidth = Math.max(1, width - 4);
+    const description =
+      this.activeTab.id === 'official'
+        ? officialMarketplaceEntryDescription(entry)
+        : marketplaceEntryDescription(entry);
+    const lines = wrapWords(description, descWidth);
+    const visible = lines.slice(0, 3);
+    if (lines.length > 3) visible[2] = truncateToWidth(`${visible[2]}…`, descWidth, ELLIPSIS);
+    return visible;
+  }
+
+  private buildMarketplaceRowDom(
+    dom: PluginsPanelDom,
+    entry: PluginMarketplaceEntry,
+    index: number,
+    descLines: readonly string[],
+  ): Box {
+    const { line: head, pointer, label } = choiceLine(entry.displayName);
+    const status = this.marketplaceRowStatus(entry);
+    head.append(span(`  ${status.text}`, { color: themeColor(status.tone) }));
+    const element = new Box();
+    element.append(
+      head,
+      ...descLines.map((line) => indented(4, singleLine(line, { color: themeColor('textMuted') }))),
+    );
+    return this.bindPluginRowDom(dom, element, pointer, label, index, () => {
+      if (!marketplaceEntryIsCloudOnly(entry)) {
+        this.opts.onSelect({ kind: 'install', entry });
+      }
+    });
+  }
+
+  private paintDomSelection(dom: PluginsPanelDom): void {
+    for (const binding of dom.rowBindings) {
+      showChoice(binding.pointer, binding.label, binding.index === this.selectedIndex);
+      binding.syncHover();
+    }
   }
 
   override render(width: number): string[] {
@@ -661,15 +1393,18 @@ export class PluginsPanelComponent extends Container implements Focusable {
       tab === 'installed'
         ? this.installedHint()
         : tab === 'custom'
-          ? ' Tab switch · Enter install · Esc cancel'
+          ? t({
+              en: ' Tab switch · Enter install · Esc cancel',
+              zh: ' Tab 切换标签页 · Enter 安装 · Esc 取消',
+            })
           : this.marketplaceHint();
     const lines: string[] = [
       chalk.hex(colors.primary)('─'.repeat(width)),
-      chalk.hex(colors.primary).bold(' Plugins'),
+      chalk.hex(colors.primary).bold(t({ en: ' Plugins', zh: ' 插件' })),
       mutedHintLine(hint, colors),
       '',
       renderTabStrip({
-        labels: PLUGINS_PANEL_TABS.map((t) => t.label),
+        labels: PLUGINS_PANEL_TABS.map((entry) => t(entry.label)),
         activeIndex: this.activeTabIndex,
         width,
         colors,
@@ -699,34 +1434,68 @@ export class PluginsPanelComponent extends Container implements Focusable {
     const reservedLines = lines.length + 3 + PLUGINS_PANEL_EXTERNAL_LINES;
     const view = this.visibleListRange(rows.map((row) => row.length), reservedLines);
     if (installed.length === 0) {
-      lines.push(chalk.hex(colors.textMuted)('  No plugins installed.'));
+      lines.push(
+        chalk.hex(colors.textMuted)(t({ en: '  No plugins installed.', zh: '  还没有安装插件。' })),
+      );
     } else {
       for (let i = view.start; i < view.end; i++) {
         lines.push(...rows[i]!);
       }
     }
     lines.push('');
-    const summary = view.start > 0 || view.end < installed.length
-      ? ` ${this.selectedIndex + 1} / ${installed.length} installed`
-      : ` ${installed.length} installed`;
-    lines.push(mutedHintLine(summary, colors));
+    lines.push(mutedHintLine(` ${this.installedSummary(view)}`, colors));
+  }
+
+  private installedSummary(view: { readonly start: number; readonly end: number }): string {
+    const position = this.selectedIndex + 1;
+    const total = this.opts.installed.length;
+    return view.start > 0 || view.end < total
+      ? t({ en: `${position} / ${total} installed`, zh: `${position} / ${total} 个已安装插件` })
+      : t({ en: `${total} installed`, zh: `${total} 个已安装插件` });
+  }
+
+  private marketplaceSummary(entries: readonly PluginMarketplaceEntry[]): string {
+    const position = this.selectedIndex + 1;
+    const total = entries.length;
+    const installed = entries.filter((entry) => this.isMarketplaceEntryInstalled(entry)).length;
+    return total > 0
+      ? t({
+          en: `${position} / ${total} · ${installed} installed`,
+          zh: `${position} / ${total} · 已安装 ${installed} 个`,
+        })
+      : t({ en: `${installed} installed`, zh: `已安装 ${installed} 个` });
   }
 
   private marketplaceHint(): string {
     const entries = this.activeTab.id === 'official' ? this.officialEntries : this.thirdPartyEntries;
     const entry = entries[this.selectedIndex];
-    const install = entry !== undefined && marketplaceEntryIsCloudOnly(entry) ? '' : ' · Enter install';
-    return ` Tab switch · ↑↓ navigate${install} · Esc cancel`;
+    return entry !== undefined && marketplaceEntryIsCloudOnly(entry)
+      ? t({
+          en: ' Tab switch · ↑↓ navigate · Esc cancel',
+          zh: ' Tab 切换标签页 · ↑↓ 移动 · Esc 取消',
+        })
+      : t({
+          en: ' Tab switch · ↑↓ navigate · Enter install · Esc cancel',
+          zh: ' Tab 切换标签页 · ↑↓ 移动 · Enter 安装 · Esc 取消',
+        });
   }
 
   private installedHint(): string {
     const plugin = this.opts.installed[this.selectedIndex];
     if (plugin?.managed === true) {
-      return ' Tab switch · ↑↓ navigate · Enter details · M MCP · I details · R reload · Esc cancel';
+      return t({
+        en: ' Tab switch · ↑↓ navigate · Enter details · M MCP · I details · R reload · Esc cancel',
+        zh: ' Tab 切换标签页 · ↑↓ 移动 · Enter 详情 · M MCP · I 详情 · R 重新加载 · Esc 取消',
+      });
     }
     const hasUpdate = plugin !== undefined && this.installedUpdateStatus(plugin) !== undefined;
-    const enter = hasUpdate ? 'Enter update' : 'Enter details';
-    return ` Tab switch · ↑↓ navigate · Space toggle · D remove · M MCP · ${enter} · I details · R reload · Esc cancel`;
+    const enter = hasUpdate
+      ? t({ en: 'Enter update', zh: 'Enter 更新' })
+      : t({ en: 'Enter details', zh: 'Enter 详情' });
+    return t({
+      en: ` Tab switch · ↑↓ navigate · Space toggle · D remove · M MCP · ${enter} · I details · R reload · Esc cancel`,
+      zh: ` Tab 切换标签页 · ↑↓ 移动 · Space 启用/停用 · D 移除 · M MCP · ${enter} · I 详情 · R 重新加载 · Esc 取消`,
+    });
   }
 
   private installedUpdateStatus(
@@ -745,26 +1514,19 @@ export class PluginsPanelComponent extends Container implements Focusable {
 
   private renderInstalledRow(plugin: PluginSummary, index: number, width: number): string[] {
     const colors = currentTheme.palette;
-    const selected = index === this.selectedIndex;
-    const pointer = selected ? SELECT_POINTER : ' ';
-    const labelStyle = selected ? chalk.hex(colors.primary).bold : chalk.hex(colors.text);
-    const prefix = chalk.hex(selected ? colors.primary : colors.textDim)(`  ${pointer} `);
     const status = pluginStatus(plugin);
     const update = this.installedUpdateStatus(plugin);
-    let line = prefix + labelStyle(plugin.displayName);
-    if (status !== undefined) {
-      line += '  ' + statusStyle({ kind: 'plugin', value: '', label: '', description: '', status }, colors)(status);
-    }
+    let line = formatPointerLabel(plugin.displayName, index === this.selectedIndex, colors);
+    line += '  ' + chalk.hex(colors[status.tone])(status.text);
     if (update !== undefined) {
-      const badge = `update ${update.local} → ${update.latest}`;
-      line += '  ' + marketplaceStatusStyle(badge, colors)(badge);
+      line += '  ' + chalk.hex(colors.warning)(updateText(update));
     }
     if (this.opts.pluginHint?.id === plugin.id) {
       line += '  ' + chalk.hex(colors.warning)(this.opts.pluginHint.text);
     }
     const descWidth = Math.max(1, width - 4);
     const out = [line];
-    for (const descLine of wrapOverviewDescription(overviewPluginDescription(plugin), descWidth)) {
+    for (const descLine of wrapWords(overviewPluginDescription(plugin), descWidth)) {
       out.push(mutedHintLine(`    ${descLine}`, colors));
     }
     return out;
@@ -777,11 +1539,28 @@ export class PluginsPanelComponent extends Container implements Focusable {
   ): void {
     const colors = currentTheme.palette;
     if (this.market.status === 'loading' || this.market.status === 'idle') {
-      lines.push(chalk.hex(colors.textMuted)('  Loading marketplace…'));
+      lines.push(
+        chalk.hex(colors.textMuted)(t({ en: '  Loading marketplace…', zh: '  正在加载插件市场…' })),
+      );
       if (entries.length === 0) return;
     } else if (this.market.status === 'error') {
-      lines.push(chalk.hex(colors.warning)(`  Marketplace unavailable: ${this.market.message}`));
-      lines.push(mutedHintLine('  Use the Custom tab to install from a URL.', colors));
+      lines.push(
+        chalk.hex(colors.warning)(
+          t({
+            en: `  Marketplace unavailable: ${this.market.message}`,
+            zh: `  无法加载插件市场：${this.market.message}`,
+          }),
+        ),
+      );
+      lines.push(
+        mutedHintLine(
+          t({
+            en: '  Use the Custom tab to install from a URL.',
+            zh: '  可以在「自定义」标签页中从 URL 安装。',
+          }),
+          colors,
+        ),
+      );
       if (entries.length === 0) return;
     }
     const rows = entries.map((entry, index) => this.renderMarketplaceRow(entry, index, width));
@@ -789,20 +1568,18 @@ export class PluginsPanelComponent extends Container implements Focusable {
       (this.market.status === 'loaded' ? 1 : 0) + PLUGINS_PANEL_EXTERNAL_LINES;
     const view = this.visibleListRange(rows.map((row) => row.length), reservedLines);
     if (entries.length === 0) {
-      lines.push(chalk.hex(colors.textMuted)('  No plugins found.'));
+      lines.push(
+        chalk.hex(colors.textMuted)(t({ en: '  No plugins found.', zh: '  没有找到插件。' })),
+      );
     } else {
       for (let i = view.start; i < view.end; i++) {
         lines.push(...rows[i]!);
       }
     }
-    const installedCount = entries.filter((entry) =>
-      this.isMarketplaceEntryInstalled(entry),
-    ).length;
     lines.push('');
-    const position = entries.length > 0 ? `${this.selectedIndex + 1} / ${entries.length} · ` : '';
-    lines.push(mutedHintLine(` ${position}${installedCount} installed`, colors));
+    lines.push(mutedHintLine(` ${this.marketplaceSummary(entries)}`, colors));
     if (this.market.status === 'loaded') {
-      lines.push(mutedHintLine(` Source: ${this.market.source}`, colors));
+      lines.push(mutedHintLine(` ${marketplaceSourceText(this.market.source)}`, colors));
     }
   }
 
@@ -813,7 +1590,7 @@ export class PluginsPanelComponent extends Container implements Focusable {
   private renderThirdParty(lines: string[], width: number): void {
     if (this.catalogIsDefault) {
       const colors = currentTheme.palette;
-      lines.push(mutedHintLine(' Third-party plugins from our partners.', colors));
+      lines.push(mutedHintLine(` ${t(PARTNERS_NOTE)}`, colors));
       lines.push('');
     }
     this.renderMarketplaceTab(lines, width, this.thirdPartyEntries);
@@ -821,49 +1598,33 @@ export class PluginsPanelComponent extends Container implements Focusable {
 
   private renderMarketplaceRow(entry: PluginMarketplaceEntry, index: number, width: number): string[] {
     const colors = currentTheme.palette;
-    const selected = index === this.selectedIndex;
-    const pointer = selected ? SELECT_POINTER : ' ';
-    const labelStyle = selected ? chalk.hex(colors.primary).bold : chalk.hex(colors.text);
-    const prefix = chalk.hex(selected ? colors.primary : colors.textDim)(`  ${pointer} `);
-    const capability = this.capabilityForEntry(entry);
-    const status = marketplaceEntryIsCloudOnly(entry)
-      ? 'cloud only'
-      : capability?.install.running === true
-        ? 'installing…'
-        : marketplaceEntryStatus(entry, this.installedPluginForEntry(entry));
-    const line =
-      prefix + labelStyle(entry.displayName) + '  ' + marketplaceStatusStyle(status, colors)(status);
-    const descWidth = Math.max(1, width - 4);
-    const out = [line];
-    const isOfficial = this.activeTab.id === 'official';
-    const description = isOfficial
-      ? officialMarketplaceEntryDescription(entry)
-      : marketplaceEntryDescription(entry);
-    const descriptionLines = wrapOverviewDescription(description, descWidth);
-    const visibleDescriptionLines = descriptionLines.slice(0, 3);
-    if (descriptionLines.length > 3) {
-      visibleDescriptionLines[2] = truncateToWidth(`${visibleDescriptionLines[2]}…`, descWidth, ELLIPSIS);
-    }
-    for (const descLine of visibleDescriptionLines) {
-      out.push(mutedHintLine(`    ${descLine}`, colors));
-    }
-    return out;
+    const status = this.marketplaceRowStatus(entry);
+    return [
+      formatPointerLabel(entry.displayName, index === this.selectedIndex, colors) +
+        '  ' +
+        chalk.hex(colors[status.tone])(status.text),
+      ...this.marketplaceRowDescription(entry, width).map((line) =>
+        mutedHintLine(`    ${line}`, colors),
+      ),
+    ];
   }
 
   private renderCustom(lines: string[], width: number): void {
     const colors = currentTheme.palette;
-    lines.push(mutedHintLine(' Install from a GitHub URL (or zip URL / local path):', colors));
+    lines.push(mutedHintLine(` ${t(INSTALL_NOTE)}`, colors));
     lines.push('');
-    lines.push(...renderUrlInputBox(this.customInput, this.focused, width, colors));
+    lines.push(...renderUrlInputBox(this.source.legacy(), this.focused, width, colors));
   }
 
   private renderInstalling(width: number): string[] {
     const colors = currentTheme.palette;
     const lines = [
       chalk.hex(colors.primary)('─'.repeat(width)),
-      chalk.hex(colors.primary).bold(' Plugins'),
+      chalk.hex(colors.primary).bold(t({ en: ' Plugins', zh: ' 插件' })),
       '',
-      chalk.hex(colors.textMuted)(`  Installing ${this.installing}…`),
+      chalk.hex(colors.textMuted)(
+        t({ en: `  Installing ${this.installing}…`, zh: `  正在安装 ${this.installing}…` }),
+      ),
       '',
       chalk.hex(colors.primary)('─'.repeat(width)),
     ];
@@ -876,31 +1637,36 @@ function buildMcpItems(info: PluginInfo): PluginsOverviewItem[] {
     value: `${MCP_SERVER_PREFIX}${server.name}`,
     kind: 'plugin',
     label: server.name,
-    status: server.enabled ? 'enabled' : 'disabled',
+    status: enabledStatus(server.enabled),
+    key:
+      info.managed === true
+        ? undefined
+        : server.enabled
+          ? t({ en: 'Enter/Space disable', zh: 'Enter/Space 停用' })
+          : t({ en: 'Enter/Space enable', zh: 'Enter/Space 启用' }),
     description: mcpServerDescription(server, info.managed === true),
   }));
   items.push({
     value: 'back',
     kind: 'action',
-    label: 'Back to installed plugins',
-    description: 'Return to the local plugin manager.',
+    label: t({ en: 'Back to installed plugins', zh: '返回已安装的插件' }),
+    description: t({ en: 'Return to the local plugin manager.', zh: '回到插件管理面板。' }),
   });
   return items;
 }
 
 function mcpServerDescription(server: PluginMcpServerInfo, managed: boolean): string {
-  const action = managed
-    ? 'Managed by organization'
-    : server.enabled
-      ? 'Enter/Space disable'
-      : 'Enter/Space enable';
+  const managedBy = managed ? t({ en: 'Managed by organization · ', zh: '由组织管理 · ' }) : '';
   if (server.transport === 'http' || server.transport === 'sse') {
-    return `${action} · ${server.transport.toUpperCase()} · ${server.url ?? server.runtimeName}`;
+    return `${managedBy}${server.transport.toUpperCase()} · ${server.url ?? server.runtimeName}`;
   }
   const args = server.args !== undefined && server.args.length > 0 ? ` ${server.args.join(' ')}` : '';
   const command = `${server.command ?? ''}${args}`.trim();
-  const cwd = server.cwd === undefined ? '' : ` · cwd ${server.cwd}`;
-  return `${action} · stdio · ${command || server.runtimeName}${cwd}`;
+  const cwd =
+    server.cwd === undefined
+      ? ''
+      : t({ en: ` · cwd ${server.cwd}`, zh: ` · 工作目录 ${server.cwd}` });
+  return `${managedBy}stdio · ${command || server.runtimeName}${cwd}`;
 }
 
 function mcpItemServerName(item: PluginsOverviewItem): string | undefined {
@@ -917,9 +1683,9 @@ function officialMarketplaceEntryDescription(entry: PluginMarketplaceEntry): str
 }
 
 function marketplaceTierLabel(tier: PluginMarketplaceEntry['tier']): string {
-  if (tier === 'official') return 'Official plugin';
-  if (tier === 'curated') return 'Curated plugin';
-  return 'Plugin';
+  if (tier === 'official') return t({ en: 'Official plugin', zh: '官方插件' });
+  if (tier === 'curated') return t({ en: 'Curated plugin', zh: '精选插件' });
+  return t({ en: 'Plugin', zh: '插件' });
 }
 
 function marketplaceEntryIsVisible(entry: PluginMarketplaceEntry): boolean {
@@ -931,41 +1697,64 @@ function marketplaceEntryIsCloudOnly(entry: PluginMarketplaceEntry): boolean {
   return platforms?.every((platform) => platform === 'cloud') === true;
 }
 
-function installStatus(entry: PluginMarketplaceEntry): string {
-  return entry.version === undefined ? 'install' : `install v${entry.version}`;
+function installText(entry: PluginMarketplaceEntry): string {
+  return entry.version === undefined
+    ? t({ en: 'install', zh: '可安装' })
+    : t({ en: `install v${entry.version}`, zh: `可安装 v${entry.version}` });
+}
+
+function installedText(version: string | undefined): string {
+  return version === undefined
+    ? t({ en: 'installed', zh: '已安装' })
+    : t({ en: `installed · v${version}`, zh: `已安装 · v${version}` });
+}
+
+function updateText({
+  local,
+  latest,
+}: {
+  readonly local: string;
+  readonly latest: string;
+}): string {
+  return t({ en: `update ${local} → ${latest}`, zh: `可更新 ${local} → ${latest}` });
+}
+
+function marketplaceSourceText(source: string): string {
+  return t({ en: `Source: ${source}`, zh: `来源：${source}` });
 }
 
 function marketplaceEntryStatus(
   entry: PluginMarketplaceEntry,
   installed: PluginSummary | undefined,
-): string {
+): StatusText {
   const status = computeUpdateStatus(entry.version, installed?.version, installed !== undefined);
   switch (status.kind) {
     case 'update':
-      return `update ${status.local} → ${status.latest}`;
+      return { text: updateText(status), tone: 'warning' };
     case 'up-to-date':
-      return status.version === undefined ? 'installed' : `installed · v${status.version}`;
+      return { text: installedText(status.version), tone: 'textDim' };
     case 'not-installed':
-      return installStatus(entry);
+      return { text: installText(entry), tone: 'primary' };
   }
+}
+
+function shownRows(
+  rowCounts: readonly number[],
+  view: { readonly start: number; readonly end: number },
+): number {
+  if (rowCounts.length === 0) return 1;
+  return rowCounts.slice(view.start, view.end).reduce((total, rows) => total + rows, 0);
+}
+
+function formatPointerLabel(label: string, selected: boolean, colors: ColorPalette): string {
+  const pointer = selected ? SELECT_POINTER : ' ';
+  const labelStyle = selected ? chalk.hex(colors.primary).bold : chalk.hex(colors.text);
+  const prefix = chalk.hex(selected ? colors.primary : colors.textDim)(`  ${pointer} `);
+  return prefix + labelStyle(label);
 }
 
 function sectionLabel(label: string, colors: ColorPalette): string {
   return chalk.hex(colors.textDim).bold(` ${label}`);
-}
-
-function statusStyle(
-  item: PluginsOverviewItem,
-  colors: ColorPalette,
-): (text: string) => string {
-  if (item.kind === 'action') return chalk.hex(colors.textDim);
-  if (item.status === 'enabled' || item.status === 'installed') return chalk.hex(colors.success);
-  if (item.status === 'managed' || item.status?.startsWith('install')) {
-    return chalk.hex(colors.primary);
-  }
-  if (item.status === 'disabled') return chalk.hex(colors.textDim);
-  if (item.status !== undefined && /^\d/.test(item.status)) return chalk.hex(colors.textDim);
-  return chalk.hex(colors.warning);
 }
 
 function mutedHintLine(text: string, colors?: ColorPalette): string {
@@ -973,27 +1762,4 @@ function mutedHintLine(text: string, colors?: ColorPalette): string {
     return chalk.hex(colors.textMuted)(text);
   }
   return currentTheme.fg('textMuted', text);
-}
-
-function wrapOverviewDescription(text: string, width: number): string[] {
-  const maxWidth = Math.max(1, width);
-  const words = text
-    .trim()
-    .split(/\s+/)
-    .filter((word) => word.length > 0);
-  const lines: string[] = [];
-  let current = '';
-
-  for (const word of words) {
-    const candidate = current.length === 0 ? word : `${current} ${word}`;
-    if (visibleWidth(candidate) <= maxWidth) {
-      current = candidate;
-      continue;
-    }
-    if (current.length > 0) lines.push(current);
-    current = visibleWidth(word) <= maxWidth ? word : truncateToWidth(word, maxWidth, ELLIPSIS);
-  }
-
-  if (current.length > 0) lines.push(current);
-  return lines;
 }

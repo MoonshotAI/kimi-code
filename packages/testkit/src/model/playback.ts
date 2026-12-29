@@ -21,6 +21,7 @@ export interface Playback {
   readonly request: RecordedRequest;
   readonly holds: HoldRegistry;
   readonly context: EncodeContext;
+  readonly onStreamUnit?: (request: RecordedRequest, unit: number) => void;
   readonly defaultIntervalMs: number;
   readonly sink: PlaybackSink;
   readonly split: Splitter | undefined;
@@ -95,6 +96,7 @@ async function streamReply(step: ReplyStep, playback: Playback): Promise<void> {
       ensureHead();
       await writeData(data, playback);
     }
+    if (byUnit[unit]?.length && !sink.gone) playback.onStreamUnit?.(request, unit);
     if (unit < units - 1) await pace(step, playback);
     if (sink.gone) return;
   }
@@ -113,6 +115,11 @@ async function streamReply(step: ReplyStep, playback: Playback): Promise<void> {
       sink.write(playback.codec.encodeStreamError(step.ending.error));
       sink.end();
       request.transition('failed');
+      return;
+    case 'cut-short':
+      ensureHead();
+      sink.end();
+      request.transition('cut');
       return;
     case 'disconnect':
       ensureHead();
@@ -157,6 +164,7 @@ async function jsonReply(step: ReplyStep, playback: Playback): Promise<void> {
     case 'stream-error':
       respondError(step.ending.error, playback);
       return;
+    case 'cut-short':
     case 'disconnect':
       request.transition('cut');
       sink.resetConnection();

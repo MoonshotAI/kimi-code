@@ -7,6 +7,7 @@ import type {
   BackgroundTaskTerminatedEvent,
   CompactionCancelledEvent,
   CompactionCompletedEvent,
+  CompactionScheduleChangedEvent,
   CompactionStartedEvent,
   CronFiredEvent,
   ErrorEvent,
@@ -46,6 +47,7 @@ import {
 } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import {
+  ERROR_STATUS_PREFIX,
   OAUTH_LOGIN_REQUIRED_CODE,
   OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE,
   PROMPT_HOOK_BLOCKED_TURN_STOPPED_NOTICE,
@@ -61,6 +63,7 @@ import {
   serializeToolResultOutput,
   stringValue,
 } from '../utils/event-payload';
+import { hasDetachableForegroundTaskFields } from '../utils/foreground-task';
 import {
   readGoalQueue,
   removeGoalQueueItem,
@@ -76,12 +79,14 @@ import {
   type McpServerStatusSnapshot,
   selectMcpStartupStatusRows,
 } from '../utils/mcp-server-status';
+import { t } from '#/tui/i18n';
 import { openUrl } from '#/utils/open-url';
 import { currentTheme } from '#/tui/theme';
 import type { ColorToken } from '#/tui/theme';
 import { errorReportHintLine } from '../constant/feedback';
 import { formatStepDebugTiming } from '#/utils/usage/debug-timing';
 import { isTurnPromptEvent, isTurnSteerEvent, isUserSteerOrigin } from '../utils/steer-delivery';
+import { toolStatusText } from '../utils/tool-status-text';
 import { nextTranscriptId } from '../utils/transcript-id';
 import { isToolCallId } from '../utils/turn-timeline';
 import type { BtwPanelController } from './btw-panel';
@@ -129,6 +134,8 @@ export interface SessionEventHost {
   refreshPluginCommands(session?: Session): Promise<void>;
   refreshEnvironmentSlot(): Promise<void>;
   updateActivityPane(): void;
+  updateQueueDisplay?(): void;
+  drainQueueIfIdle?(): void;
   track(event: string, props?: Record<string, unknown>): void;
   recordSessionActivity(): void;
   noteCompactionFinished(): void;
@@ -149,6 +156,7 @@ export interface SessionEventHost {
   acknowledgePromptQueued?(promptId: string): void;
   acknowledgePromptSubmitted?(promptId: string): void;
   settlePromptBeforeTurn?(promptId: string): boolean;
+  withdrawBlockedPrompt?(promptId: string): void;
   notePromptTurnStarted?(promptId?: string): void;
   acknowledgeSteerDelivery?(input: unknown, promptIds?: readonly string[]): void;
   acknowledgeSteerTurnPrompt?(promptId: string | undefined, input: unknown, origin: unknown): void;
@@ -286,7 +294,12 @@ export class SessionEventHandler {
     } catch (error) {
       if (host.session !== session || host.aborted) return;
       const message = error instanceof Error ? error.message : String(error);
-      host.showError(`Failed to sync MCP server status: ${message}`);
+      host.showError(
+        t({
+          en: `Failed to sync MCP server status: ${message}`,
+          zh: `同步 MCP 服务器状态失败：${message}`,
+        }),
+      );
       return;
     }
     if (host.session !== session || host.state.appState.sessionId !== session.id) return;
@@ -309,8 +322,12 @@ export class SessionEventHandler {
       this.renderedMcpServerStatusKeys.set(server.name, mcpServerStatusKey(server));
       hidden.push(server);
     }
-    const summary = formatMcpStartupStatusSummary(servers);
-    host.setAppState({ mcpServersSummary: summary || null });
+    this.refreshMcpServersSummary();
+  }
+
+  refreshMcpServersSummary(): void {
+    const summary = formatMcpStartupStatusSummary([...this.mcpServers.values()]);
+    this.host.setAppState({ mcpServersSummary: summary || null });
   }
 
   handleEvent(event: Event, sendQueued: (item: QueuedMessage) => void): void {
@@ -345,7 +362,7 @@ export class SessionEventHandler {
         this.handleTurnBegin(event);
         break;
       case 'turn.ended': this.handleTurnEnd(event, sendQueued); break;
-      case 'prompt.completed': this.handlePromptCompleted(event, sendQueued); break;
+      case 'prompt.completed': this.handlePromptCompleted(event); break;
       case 'turn.step.started': this.handleStepBegin(event); break;
       case 'turn.step.interrupted': this.handleStepInterrupted(event); break;
       case 'turn.step.completed': this.handleStepCompleted(event); break;
@@ -370,6 +387,7 @@ export class SessionEventHandler {
       case 'compaction.started': this.handleCompactionBegin(event); break;
       case 'compaction.completed': this.handleCompactionEnd(event, sendQueued); break;
       case 'compaction.blocked': break;
+      case 'compaction.schedule_changed': this.handleCompactionScheduleChanged(event, sendQueued); break;
       case 'compaction.cancelled': this.handleCompactionCancel(event, sendQueued); break;
       case 'subagent.spawned':
         this.host.surveyController.notifySubagentSpawned(event);
@@ -455,20 +473,32 @@ export class SessionEventHandler {
   ): void {
     if (this.host.settlePromptBeforeTurn?.(event.promptId) !== true) return;
     this.host.releaseSteerDelivery?.(event.promptId);
-    this.host.showStatus(TURN_INTERRUPTED_BY_USER_NOTICE, 'error');
+    this.host.showStatus(t(TURN_INTERRUPTED_BY_USER_NOTICE), 'error');
     this.host.streamingUI.settlePromptWithoutTurn(sendQueued);
   }
 
-  private handlePromptCompleted(
-    event: Extract<Event, { type: 'prompt.completed' }>,
-    sendQueued: (item: QueuedMessage) => void,
-  ): void {
+  private handlePromptCompleted(event: Extract<Event, { type: 'prompt.completed' }>): void {
     if (event.reason === 'blocked' || event.reason === 'failed') {
       this.host.releaseSteerDelivery?.(event.promptId);
     }
-    if (event.reason !== 'blocked') return;
-    this.host.programStatus?.failRequest('Turn blocked by a prompt hook');
-    this.host.streamingUI.finalizeTurn(sendQueued);
+  }
+
+  private settleUnrecordedPrompts(event: TurnEndedEvent): void {
+    const promptIds = event.promptIds;
+    for (const promptId of promptIds ?? []) this.host.withdrawBlockedPrompt?.(promptId);
+    if (event.reason === 'failed' && promptIds !== undefined && promptIds.length > 0) {
+      const message =
+        event.error?.message ?? t({ en: 'Prompt hook failed', zh: '提示词 Hook 运行失败' });
+      this.host.programStatus?.failRequest(message);
+      this.host.showStatus(`${t(ERROR_STATUS_PREFIX)}${message}`, 'error');
+      return;
+    }
+    if (event.reason !== 'blocked' || promptIds?.length === 0) return;
+    this.host.programStatus?.failRequest(
+      event.error?.message ??
+        t({ en: 'Turn blocked by a prompt hook', zh: '本轮被提示词 Hook 拦截' }),
+    );
+    this.host.showStatus(t(PROMPT_HOOK_BLOCKED_TURN_STOPPED_NOTICE), 'error');
   }
 
   private handleTurnEnd(event: TurnEndedEvent, sendQueued: (item: QueuedMessage) => void): void {
@@ -481,13 +511,11 @@ export class SessionEventHandler {
     }
     this.subAgentEventHandler.dropForegroundOnlyActivityRecords();
     if (event.reason === 'failed' && event.error?.code === 'provider.filtered') {
-      this.host.showStatus(PROVIDER_FILTERED_TURN_STOPPED_NOTICE, 'error');
+      this.host.showStatus(t(PROVIDER_FILTERED_TURN_STOPPED_NOTICE), 'error');
     }
-    if (event.reason === 'blocked') {
-      this.host.showStatus(PROMPT_HOOK_BLOCKED_TURN_STOPPED_NOTICE, 'error');
-    }
+    this.settleUnrecordedPrompts(event);
     this.host.streamingUI.resetToolUi();
-    this.host.streamingUI.finalizeTurn(sendQueued);
+    this.host.streamingUI.finalizeTurn();
     this.host.handlePromptPredictionTurnEnded?.(event);
     this.host.recordSessionActivity();
     this.renderPendingModelBlockedFallback();
@@ -541,13 +569,19 @@ export class SessionEventHandler {
 
     if (event.providerFinishReason === 'filtered') {
       this.host.showNotice(
-        'Provider safety policy blocked the response.',
-        `The model output was filtered (${event.rawFinishReason ?? 'content_filter'}).`,
+        t({
+          en: 'Provider safety policy blocked the response.',
+          zh: '供应商的安全策略拦截了回复。',
+        }),
+        t({
+          en: `The model output was filtered (${event.rawFinishReason ?? 'content_filter'}).`,
+          zh: `模型输出被过滤（${event.rawFinishReason ?? 'content_filter'}）。`,
+        }),
       );
       return;
     }
 
-    if (event.finishReason !== 'max_tokens') return;
+    if (event.finishReason !== 'truncated') return;
 
     const truncatedCount = this.host.streamingUI.markStepTruncated(
       String(event.turnId),
@@ -556,10 +590,19 @@ export class SessionEventHandler {
 
     const title =
       truncatedCount > 0
-        ? 'Model hit max_tokens — tool call was truncated before it could run.'
-        : 'Model hit max_tokens — no tool call was emitted.';
+        ? t({
+            en: 'Model hit max_tokens — tool call was truncated before it could run.',
+            zh: '模型输出达到 max_tokens 上限，工具调用被截断，没有执行。',
+          })
+        : t({
+            en: 'Model hit max_tokens — no tool call was emitted.',
+            zh: '模型输出达到 max_tokens 上限，没有发出工具调用。',
+          });
     const detail = this.isAnthropicSessionActive()
-      ? 'If this limit is wrong for your model, set `max_output_size` on the model alias in your kimi-code config.'
+      ? t({
+          en: 'If this limit is wrong for your model, set `max_output_size` on the model alias in your kimi-code config.',
+          zh: '如果这个上限不适合你的模型，在 kimi-code 配置中给该模型别名设置 `max_output_size`。',
+        })
       : undefined;
     this.host.showNotice(title, detail);
   }
@@ -643,7 +686,7 @@ export class SessionEventHandler {
     if (reason === 'aborted' || reason === undefined || reason === '') {
       this.markActiveAgentSwarmsCancelled();
       if (event.message === undefined || event.message === '') {
-        this.host.showStatus(TURN_INTERRUPTED_BY_USER_NOTICE, 'error');
+        this.host.showStatus(t(TURN_INTERRUPTED_BY_USER_NOTICE), 'error');
       } else {
         this.host.showError(event.message);
       }
@@ -651,8 +694,11 @@ export class SessionEventHandler {
     }
     this.host.showError(
       reason === 'max_steps'
-        ? 'reached per-turn step limit (max_steps)'
-        : `step interrupted (${reason})`,
+        ? t({
+            en: 'reached per-turn step limit (max_steps)',
+            zh: '已达到单轮步数上限（max_steps）',
+          })
+        : t({ en: `step interrupted (${reason})`, zh: `步骤已中断（${reason}）` }),
     );
   }
 
@@ -771,19 +817,38 @@ export class SessionEventHandler {
   }
 
   private handleToolUpdated(event: ToolUpdatedEvent): void {
-    if (event.fields['wait'] !== undefined && this.host.streamingUI.markWaitForRunning(event.toolCallId)) {
+    if (event.fields['wait'] !== undefined && this.host.streamingUI.markTaskOutputWaitRunning(event.toolCallId)) {
       this.host.steerQueuedMessagesIntoRunningTurn();
     }
+    this.syncForegroundTaskState(event);
     const tc = this.host.streamingUI.getToolComponent(event.toolCallId);
     if (tc === undefined) return;
     if (event.output !== undefined) {
       if (event.output.text.length > 0) tc.appendLiveOutput(event.output.text);
       return;
     }
-    const status = event.fields['status'];
-    if (typeof status !== 'string' || status.length === 0 || this.toolStatuses.get(event.toolCallId) === status) return;
+    const status = toolStatusText(event.fields);
+    if (status === undefined || this.toolStatuses.get(event.toolCallId) === status) return;
     this.toolStatuses.set(event.toolCallId, status);
     tc.appendProgress(status, { replace: event.fields['statusReplace'] === true });
+  }
+
+  private syncForegroundTaskState(event: ToolUpdatedEvent): void {
+    if (
+      hasDetachableForegroundTaskFields(event.fields) &&
+      event.status === 'running' &&
+      !event.detached
+    ) {
+      if (this.host.streamingUI.markForegroundTaskRunning(event.toolCallId)) {
+        this.host.updateActivityPane();
+      }
+      return;
+    }
+    if (event.detached || event.status !== 'running') {
+      if (this.host.streamingUI.clearForegroundTaskRunning(event.toolCallId)) {
+        this.host.updateActivityPane();
+      }
+    }
   }
 
   private handleToolResult(event: ToolResultEvent): void {
@@ -808,7 +873,7 @@ export class SessionEventHandler {
       resultData,
       event.isError === true,
     );
-    this.host.patchLivePane({ mode: 'waiting' });
+    if (this.host.state.appState.streamingPhase !== 'idle') this.host.patchLivePane({ mode: 'waiting' });
   }
 
   private handleStatusUpdate(event: AgentStatusUpdatedEvent): void {
@@ -850,7 +915,9 @@ export class SessionEventHandler {
     }
     if (shouldRenderTowerGoalExit) {
       this.host.state.transcriptContainer.addChild(
-        new StatusMessageComponent('Tower mode ended — a goal was activated'),
+        new StatusMessageComponent(
+          t({ en: 'Tower mode ended — a goal was activated', zh: '目标已开始，Tower 模式已结束' }),
+        ),
       );
       this.host.state.ui.requestRender();
     }
@@ -886,6 +953,7 @@ export class SessionEventHandler {
         kind: 'assistant',
         renderMode: 'markdown',
         content: buildGoalCompletionMessage(event.snapshot),
+        goalData: { kind: 'completion' },
       });
       state.ui.requestRender();
       return;
@@ -986,7 +1054,12 @@ export class SessionEventHandler {
     try {
       queue = await readGoalQueue(session);
     } catch (error) {
-      host.showError(`Failed to read upcoming goals: ${formatErrorMessage(error)}`);
+      host.showError(
+        t({
+          en: `Failed to read upcoming goals: ${formatErrorMessage(error)}`,
+          zh: `读取后续目标失败：${formatErrorMessage(error)}`,
+        }),
+      );
       return false;
     }
     if (host.session !== session || host.aborted) return true;
@@ -1010,7 +1083,10 @@ export class SessionEventHandler {
             await removeGoalQueueItem(session, { goalId: next.id });
           } catch (error) {
             host.showError(
-              `Queued goal started, but could not be removed from the queue: ${formatErrorMessage(error)}`,
+              t({
+                en: `Queued goal started, but could not be removed from the queue: ${formatErrorMessage(error)}`,
+                zh: `后续目标已开始，但无法从队列中移除：${formatErrorMessage(error)}`,
+              }),
             );
             await this.cancelStartedQueuedGoal(session);
             return false;
@@ -1036,7 +1112,12 @@ export class SessionEventHandler {
     try {
       await restoreGoalQueueItem(session, goal);
     } catch (error) {
-      this.host.showError(`Queued goal could not be restored: ${formatErrorMessage(error)}`);
+      this.host.showError(
+        t({
+          en: `Queued goal could not be restored: ${formatErrorMessage(error)}`,
+          zh: `无法把后续目标放回队列：${formatErrorMessage(error)}`,
+        }),
+      );
     }
     await this.cancelStartedQueuedGoal(session);
   }
@@ -1045,7 +1126,12 @@ export class SessionEventHandler {
     try {
       await session.cancelGoal();
     } catch (error) {
-      this.host.showError(`Queued goal could not be cancelled: ${formatErrorMessage(error)}`);
+      this.host.showError(
+        t({
+          en: `Queued goal could not be cancelled: ${formatErrorMessage(error)}`,
+          zh: `无法取消后续目标：${formatErrorMessage(error)}`,
+        }),
+      );
     }
   }
 
@@ -1064,8 +1150,11 @@ export class SessionEventHandler {
     if (!hasQueuedGoal || host.session !== session || host.aborted) return;
 
     host.showNotice(
-      'Goal blocked.',
-      'The next queued goal will start only after this goal is complete.',
+      t({ en: 'Goal blocked.', zh: '目标已阻塞。' }),
+      t({
+        en: 'The next queued goal will start only after this goal is complete.',
+        zh: '这个目标完成后，才会开始下一个后续目标。',
+      }),
     );
   }
 
@@ -1101,7 +1190,7 @@ export class SessionEventHandler {
     }
     if (event.code === OAUTH_LOGIN_REQUIRED_CODE) {
       this.host.programStatus?.setAuthRequired(true);
-      this.host.showError(OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE);
+      this.host.showError(t(OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE));
       return;
     }
     this.host.showError(formatErrorPayload(event));
@@ -1112,7 +1201,10 @@ export class SessionEventHandler {
   }
 
   private handleSessionWarning(event: WarningEvent): void {
-    this.host.showStatus(`Warning: ${event.message}`, 'warning');
+    this.host.showStatus(
+      t({ en: `Warning: ${event.message}`, zh: `警告：${event.message}` }),
+      'warning',
+    );
   }
 
   private renderMcpServerStatus(server: McpServerStatusSnapshot): void {
@@ -1120,37 +1212,60 @@ export class SessionEventHandler {
     if (this.renderedMcpServerStatusKeys.get(server.name) === key) return;
     this.renderedMcpServerStatusKeys.set(server.name, key);
     this.mcpServers.set(server.name, server);
-    const summary = formatMcpStartupStatusSummary([...this.mcpServers.values()]);
-    this.host.setAppState({ mcpServersSummary: summary || null });
+    this.refreshMcpServersSummary();
 
     switch (server.status) {
       case 'connected': {
-        const toolStr = `${server.toolCount} tool${server.toolCount === 1 ? '' : 's'}`;
-        const message = `MCP server "${server.name}" connected · ${toolStr} (${server.transport})`;
+        const toolStr = t({
+          en: `${server.toolCount} tool${server.toolCount === 1 ? '' : 's'}`,
+          zh: `${server.toolCount} 个工具`,
+        });
+        const message = t({
+          en: `MCP server "${server.name}" connected · ${toolStr} (${server.transport})`,
+          zh: `MCP 服务器「${server.name}」已连接 · ${toolStr}（${server.transport}）`,
+        });
         this.finalizeMcpServerStatusRow(server.name, message, 'success');
         return;
       }
       case 'failed': {
-        const message = `MCP server "${server.name}" failed${server.error !== undefined ? `: ${server.error}` : ''}`;
+        const message =
+          server.error === undefined
+            ? t({
+                en: `MCP server "${server.name}" failed`,
+                zh: `MCP 服务器「${server.name}」连接失败`,
+              })
+            : t({
+                en: `MCP server "${server.name}" failed: ${server.error}`,
+                zh: `MCP 服务器「${server.name}」连接失败：${server.error}`,
+              });
         this.finalizeMcpServerStatusRow(server.name, message, 'error');
         return;
       }
       case 'needs-auth': {
-        const message = `MCP server "${server.name}" needs OAuth — run /mcp-config login ${server.name}`;
+        const message = t({
+          en: `MCP server "${server.name}" needs OAuth — run /mcp-config login ${server.name}`,
+          zh: `MCP 服务器「${server.name}」需要 OAuth 授权，运行 /mcp-config login ${server.name}`,
+        });
         this.finalizeMcpServerStatusRow(server.name, message, 'warning');
         return;
       }
       case 'disabled':
         this.finalizeMcpServerStatusRow(
           server.name,
-          `MCP server "${server.name}" disabled`,
+          t({
+            en: `MCP server "${server.name}" disabled`,
+            zh: `MCP 服务器「${server.name}」已停用`,
+          }),
           'textMuted',
         );
         return;
       case 'removed':
         this.finalizeMcpServerStatusRow(
           server.name,
-          `MCP server "${server.name}" removed`,
+          t({
+            en: `MCP server "${server.name}" removed`,
+            zh: `MCP 服务器「${server.name}」已移除`,
+          }),
           'textMuted',
         );
         return;
@@ -1162,7 +1277,10 @@ export class SessionEventHandler {
 
   private showMcpServerStatusSpinner(name: string): void {
     const { state } = this.host;
-    const label = `MCP server "${name}" connecting…`;
+    const label = t({
+      en: `MCP server "${name}" connecting…`,
+      zh: `正在连接 MCP 服务器「${name}」…`,
+    });
     const existing = this.mcpServerStatusSpinners.get(name);
     if (existing !== undefined) {
       existing.setLabel(label);
@@ -1204,7 +1322,10 @@ export class SessionEventHandler {
       kind: 'skill_activation',
       turnId: undefined,
       renderMode: 'plain',
-      content: `Activated skill: ${event.skillName}`,
+      content: t({
+        en: `Activated skill: ${event.skillName}`,
+        zh: `已激活技能：${event.skillName}`,
+      }),
       skillActivationId: event.activationId,
       skillName: event.skillName,
       skillArgs: event.skillArgs,
@@ -1229,6 +1350,25 @@ export class SessionEventHandler {
         trigger: event.trigger,
       },
     });
+  }
+
+  private handleCompactionScheduleChanged(
+    event: CompactionScheduleChangedEvent,
+    sendQueued: (item: QueuedMessage) => void,
+  ): void {
+    const hadScheduled = this.host.state.scheduledCompaction !== undefined;
+    this.host.state.scheduledCompaction = event.promptId === undefined
+      ? undefined
+      : {
+          promptId: event.promptId,
+          ...(event.instruction === undefined ? {} : { instruction: event.instruction }),
+        };
+    this.host.updateQueueDisplay?.();
+    this.host.state.ui.requestRender();
+    if (!hadScheduled || event.promptId !== undefined) return;
+    if (this.host.state.appState.isCompacting || this.host.streamingUI.hasActiveTurn()) return;
+    this.host.streamingUI.resumeContinuation(sendQueued);
+    this.host.drainQueueIfIdle?.();
   }
 
   private handleCompactionBegin(event: CompactionStartedEvent): void {
@@ -1267,31 +1407,10 @@ export class SessionEventHandler {
 
   private finishCompaction(sendQueued: (item: QueuedMessage) => void): void {
     const hasActiveTurn = this.host.streamingUI.hasActiveTurn();
-    if (!hasActiveTurn && this.host.state.appState.loopLifecycleEvents === true) {
-      this.host.setAppState({ isCompacting: false });
-      this.host.streamingUI.resumeContinuation(sendQueued);
-      this.host.handlePromptPredictionIdle?.();
-      return;
-    }
-    if (!hasActiveTurn && !this.host.state.queuedMessageDispatchPending) {
-      const next = this.host.shiftQueuedMessage();
-      if (next !== undefined) {
-        this.host.state.queuedMessageDispatchPending = true;
-      }
-      this.host.setAppState({
-        isCompacting: false,
-        streamingPhase: 'idle',
-      });
-      this.host.resetLivePane();
-      if (next !== undefined) {
-        setTimeout(() => {
-          this.host.state.queuedMessageDispatchPending = false;
-          sendQueued(next);
-        }, 0);
-      }
-    } else {
-      this.host.setAppState({ isCompacting: false });
-    }
+    this.host.setAppState({ isCompacting: false });
+    if (hasActiveTurn) return;
+    this.host.streamingUI.resumeContinuation(sendQueued);
+    this.host.handlePromptPredictionIdle?.();
   }
 
   private handleBackgroundTaskEvent(

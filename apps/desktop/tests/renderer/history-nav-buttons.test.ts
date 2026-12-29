@@ -7,7 +7,7 @@ vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
 vi.mock('../../src/renderer/composables/useShortcuts', () => ({
   shortcutTooltip: (text: string, id: string) => ({ text, keys: [id] }),
 }));
-vi.mock('@moonshot-ai/app-ui', async () => {
+vi.mock('../../src/renderer/ui', async () => {
   const { defineComponent, h: render } = await import('vue');
   return {
     Icon: defineComponent({ props: ['name'], setup: () => () => null }),

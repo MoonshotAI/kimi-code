@@ -1,36 +1,16 @@
 # 文档 Agent 指南
 
-本文件补充根目录的 `AGENTS.md`，只管 `docs/` 下的文档站。
+编写、翻译和评审页面时，按 [文档写作指南](../contributing/skills/gen-docs/references/writing-guide.md) 核对格式、页面结构和示例，交付前过一遍其中的检查清单。
 
-本仓库用 VitePress 构建文档站。`docs/en/` 和 `docs/zh/` 下大多数面向用户的页面都已写完；新增或更新的内容要让两个语言版本保持同步。
-
-编写、翻译和评审页面时，按 [文档写作指南](../.agents/skills/gen-docs/references/writing-guide.md) 核对格式、页面结构和示例，交付前过一遍其中的检查清单。
-
-## 结构
-
-- 两个语言版本分别放在 `docs/en/` 和 `docs/zh/` 下，路径和文件名互为镜像。
-- 主要栏目（导航栏 + 侧边栏）如下：
-  - Guides 包含 getting-started、migration、use-cases、interaction、sessions、worktrees、tower、web、remote-control、remote-environment。
-  - Customization: mcp, skills, plugins, agents, hooks, ides, other-agents, themes
-  - Configuration: config-files, providers, overrides, env-vars, data-locations
-  - Reference: kimi-command, tools, slash-commands, keyboard
-  - Release notes: changelog
 - 导航栏和侧边栏定义在 `docs/.vitepress/config.ts` 里。新增或重命名的页面，必须在这里为两个语言版本都配置好。
 - 外部 agent 接入 Kimi Code 的中英文用户指南放在 `docs/{en,zh}/customization/other-agents.md`。`skills/use-kimi-code/SKILL.md` 是跨版本的公开技能，构建时复制到 `/skills/use-kimi-code.md`。`packages/kap-server/docs/kap.md` 是与运行版本匹配的 KAP 协议指南，由服务通过 `GET /api/v1/kap.md` 提供。公开技能里不要写具体端点的载荷，让 agent 从运行中的服务读取 API 用法（`GET /api/v1/kap.md`）和字段定义（`GET /openapi.json`）。
 
 ## 唯一依据
 
 - **变更记录页面**：英文版（`docs/en/release-notes/changelog.md`）是唯一依据，中文变更记录应从它翻译。目前变更记录是每次发布后手动运行一个技能生成的，这个技能从 CLI 包的 `CHANGELOG.md` 同步内容。
-- **其他所有页面**：`docs/en/` 和 `docs/zh/` 下的页面两两互为镜像，路径、标题和章节结构都相同。在哪个语言版本上工作就改哪个，并在同一个改动里更新另一个语言版本。
+- **其他所有页面**：`docs/en/` 和 `docs/zh/` 下的页面应表达相同含义。可以从任一语言起稿，在同一个改动里更新另一种语言。
 
-发布前让两个语言版本保持同步。可以借助机器翻译；但要检查你改过的语言版本和它的镜像，确认内容准确、术语正确、没有失效链接。
-
-## 编写流程
-
-- 每个页面都要沿用相邻页面已经确立的章节顺序。变更记录是例外，因为它是根据发布历史生成的。
-- 其他页面：改任意一个语言版本，然后在同一个改动里更新它的镜像。
-
-重写页面之前，一定要：（1）弄清原页面为什么是现在这种结构，（2）找出读者真正需要知道什么，（3）勾勒出章节结构，然后（4）填充内容。跳过第 1–3 步，就会在调整格式的过程中丢掉内容。
+发布前核对两种语言的事实、术语和链接。
 
 ## 读者
 
@@ -52,7 +32,6 @@ Kimi Code 文档面向两类有重叠的读者。写作时要同时照顾这两�
 
 ## 命名约定
 
-- 文件名用 kebab-case，并在两个语言版本间互为镜像（`docs/en/` 和 `docs/zh/` 下用同一个 slug）。
 - 栏目名称保持统一，与侧边栏标题一致。
 - flag、命令、子命令、命令参数、文件路径、代码标识符、类型名、字段名、字段值和键盘快捷键，都用反引号标记。
 
@@ -132,17 +111,3 @@ Kimi Code 文档面向两类有重叠的读者。写作时要同时照顾这两�
 - 按顺序操作用有序列表，步骤里不嵌套列表。独立条目用无序列表，多维对照用表格，解释原因用段落。
 - 中文与英文、数字、行内代码和链接之间留空格，中文用全角标点。围栏代码块标语言，自然语言提示词除外。callout 用简短类别标题，详细说明写进正文。
 - 概念首次出现时链接到具体页面或章节。重写时核对原有内容的去向，在 PR 里说明有意删减的内容。
-
-## 构建与预览
-
-- 文档由 VitePress 从 `docs/` 构建。
-- 常用命令（在 `docs/` 目录下运行）：
-  - `npm install`
-  - `npm run dev`
-  - `npm run build`
-  - `npm run preview`
-- 构建产物在 `docs/.vitepress/dist`。
-
-## 变更记录同步
-
-变更记录的生成流程见 `sync-changelog` 技能。

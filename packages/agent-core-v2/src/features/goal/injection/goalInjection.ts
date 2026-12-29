@@ -14,7 +14,7 @@ import GOAL_PAUSED_REMINDER from './goal-paused-reminder.md?raw';
 
 export interface GoalInjectionOptions {
   readonly getGoal: () => GoalSnapshot | null;
-  readonly isWaitForEnabled?: () => boolean;
+  readonly isTaskOutputEnabled?: () => boolean;
 }
 
 interface GoalReminderDisclosure {
@@ -24,11 +24,11 @@ interface GoalReminderDisclosure {
   readonly completionCriterion?: string;
   readonly active: boolean;
   readonly budgetBand: 'within' | 'nearing';
-  readonly waitForEnabled: boolean;
+  readonly taskOutputEnabled: boolean;
 }
 
-export const GOAL_WAIT_FOR_GUIDANCE =
-  'If you are waiting for background sub-agents or bash tasks to finish, call WaitFor to wait for them inside this turn instead of ending the turn; ending the turn just gets you re-invoked again and again. You can also use the waiting time to do useful parallel work. Either way, make sure every goal turn is productive.';
+export const GOAL_TASK_OUTPUT_GUIDANCE =
+  'If you are waiting for background sub-agents or bash tasks to finish, call TaskOutput with a positive timeout to wait for them inside this turn instead of ending the turn; ending the turn just gets you re-invoked again and again. You can also use the waiting time to do useful parallel work. Either way, make sure every goal turn is productive.';
 
 export class GoalInjection extends Service {
   constructor(
@@ -48,18 +48,18 @@ export class GoalInjection extends Service {
     if (!injection.isNewTurn) return undefined;
     const goal = this.options.getGoal();
     if (goal === null) return undefined;
-    const waitForEnabled = this.options.isWaitForEnabled?.() === true;
-    const disclosure = goalDisclosure(goal, waitForEnabled);
+    const taskOutputEnabled = this.options.isTaskOutputEnabled?.() === true;
+    const disclosure = goalDisclosure(goal, taskOutputEnabled);
     const full =
       goal.status !== 'active' || needsFullGoalReminder(injection, disclosure, this.context.history());
     return {
-      content: buildGoalReminder(goal, waitForEnabled, full),
+      content: buildGoalReminder(goal, taskOutputEnabled, full),
       disclosure,
     };
   }
 }
 
-function goalDisclosure(goal: GoalSnapshot, waitForEnabled: boolean): GoalReminderDisclosure {
+function goalDisclosure(goal: GoalSnapshot, taskOutputEnabled: boolean): GoalReminderDisclosure {
   return {
     status: goal.status,
     goalId: goal.goalId,
@@ -67,7 +67,7 @@ function goalDisclosure(goal: GoalSnapshot, waitForEnabled: boolean): GoalRemind
     completionCriterion: goal.completionCriterion,
     active: goal.status === 'active',
     budgetBand: isNearingBudget(goal) ? 'nearing' : 'within',
-    waitForEnabled,
+    taskOutputEnabled,
   };
 }
 
@@ -86,7 +86,7 @@ function needsFullGoalReminder(
     previous.objective !== goal.objective ||
     previous.completionCriterion !== goal.completionCriterion ||
     previous.budgetBand !== goal.budgetBand ||
-    previous.waitForEnabled !== goal.waitForEnabled
+    previous.taskOutputEnabled !== goal.taskOutputEnabled
   ) {
     return true;
   }
@@ -98,7 +98,7 @@ const BUDGET_GUIDANCE_NEARING =
 const BUDGET_GUIDANCE_WITHIN =
   'Budget guidance: you are within budget. Make steady, focused progress toward the objective.';
 
-function buildGoalReminder(goal: GoalSnapshot, waitForEnabled: boolean, full: boolean): string {
+function buildGoalReminder(goal: GoalSnapshot, taskOutputEnabled: boolean, full: boolean): string {
   if (goal.status === 'blocked') {
     return renderPrompt(GOAL_BLOCKED_REMINDER, {
       reason_suffix: reasonSuffix(goal),
@@ -121,7 +121,7 @@ function buildGoalReminder(goal: GoalSnapshot, waitForEnabled: boolean, full: bo
     progress: `${goal.turnsUsed} continuation turns, ${goal.tokensUsed} tokens, ${formatElapsed(goal.wallClockMs)} elapsed`,
     budgets_block: budgets.length > 0 ? `Budgets: ${budgets}.\n` : '',
     budget_guidance: isNearingBudget(goal) ? BUDGET_GUIDANCE_NEARING : BUDGET_GUIDANCE_WITHIN,
-    wait_for_guidance: waitForEnabled ? ` ${GOAL_WAIT_FOR_GUIDANCE}` : '',
+    task_output_guidance: taskOutputEnabled ? ` ${GOAL_TASK_OUTPUT_GUIDANCE}` : '',
   });
 }
 

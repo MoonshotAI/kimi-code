@@ -15,6 +15,6 @@ Desktop 底部的终端面板：用户在里面跑的命令在会话的工作区
 ## 不在这里
 
 - 多个终端标签的切换、重启已退出的 shell、关闭询问的判断（哪些程序算在跑）、选中文字后的气泡菜单：`apps/desktop/tests/renderer/` 下的 `useNativeTerminal.test.ts`、`terminal-close-guard.test.ts`、`useTerminalSelectionQuote.test.ts`。
-- 引用标签的截断：`packages/app-composer/test/features/quote/link.test.ts`。
+- 引用标签的截断：`apps/desktop/tests/renderer/editor/features/quote/link.test.ts`。
 - 主进程起 shell（默认 shell、工作目录）：`apps/desktop/tests/main/terminal/manager.test.ts`。
 - 草稿里开的终端在第一条消息发出后跟着进入新会话、还是同一个 shell，以及每个会话的终端各放一组、切换会话时整组换掉：`apps/desktop/tests/renderer/useNativeTerminal.test.ts` 的 `migrates draft terminals into the first created session`、`keeps separate buckets per session and swaps them on switchSession`。旧的 `terminal-quote.spec.ts` 在界面上查过 shell 的进程号不变；新 E2E 读不到进程号，这一步终端屏幕还会被清空（已登记），所以这里只从会话里开的终端查起。

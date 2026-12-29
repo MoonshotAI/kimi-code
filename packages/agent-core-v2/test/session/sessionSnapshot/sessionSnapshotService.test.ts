@@ -1,3 +1,5 @@
+import { IProjectService } from '#/app/project/project';
+import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -22,6 +24,9 @@ import { SessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapsho
 import { ISessionStateService } from '#/session/state/sessionState';
 import { SessionStateService } from '#/session/state/sessionStateService';
 
+import { ISessionAdmission } from '#/app/sessionAdmission/sessionAdmission';
+import { SessionAdmissionService } from '#/app/sessionAdmission/sessionAdmissionService';
+import { registerAppendLogStore } from '../../persistence/appendLog';
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { stubSessionIndexMirror } from '../../app/sessionIndex/stubs';
 import { stubLog } from '../../_base/log/stubs';
@@ -39,6 +44,7 @@ describe('SessionSnapshotService', () => {
     ix.stub(IBootstrapService, stubBootstrap());
     ix.stub(ISessionIndexMirror, stubSessionIndexMirror());
     ix.stub(ISessionLockService, new InMemorySessionLockService());
+    ix.stub(ISessionAdmission, new SessionAdmissionService());
     ix.stub(ISessionContext, makeSessionContext({
       sessionId: 's1',
       workspaceId: 'wd_test',
@@ -57,6 +63,9 @@ describe('SessionSnapshotService', () => {
     ix.set(ISessionStateService, new SyncDescriptor(SessionStateService));
     ix.set(IFileSystemStorageService, new SyncDescriptor(InMemoryStorageService));
     ix.set(IAtomicDocumentStore, new SyncDescriptor(JsonAtomicDocumentStore));
+    ix.set(ITelemetryService, noopTelemetryService);
+    ix.stub(IProjectService, { get: async () => undefined, addVisibleClients: async () => undefined });
+    registerAppendLogStore(ix);
     ix.set(ISessionMetadata, new SyncDescriptor(SessionMetadata));
     ix.set(ISessionSnapshotService, new SyncDescriptor(SessionSnapshotService));
   });
@@ -80,11 +89,16 @@ describe('SessionSnapshotService', () => {
     reloaded.stub(ILogService, stubLog());
     reloaded.stub(ISessionIndexMirror, stubSessionIndexMirror());
     reloaded.stub(ISessionLockService, ix.get(ISessionLockService));
+    reloaded.stub(ISessionAdmission, new SessionAdmissionService());
     reloaded.stub(ISessionContext, ix.get(ISessionContext));
     reloaded.stub(ISessionProjectInfo, ix.get(ISessionProjectInfo));
     reloaded.set(ISessionStateService, new SyncDescriptor(SessionStateService));
     reloaded.set(IFileSystemStorageService, ix.get(IFileSystemStorageService));
     reloaded.set(IAtomicDocumentStore, new SyncDescriptor(JsonAtomicDocumentStore));
+    reloaded.set(IBootstrapService, ix.get(IBootstrapService));
+    reloaded.set(ITelemetryService, ix.get(ITelemetryService));
+    reloaded.set(IProjectService, ix.get(IProjectService));
+    registerAppendLogStore(reloaded);
     reloaded.set(ISessionMetadata, new SyncDescriptor(SessionMetadata));
     reloaded.set(ISessionSnapshotService, new SyncDescriptor(SessionSnapshotService));
 

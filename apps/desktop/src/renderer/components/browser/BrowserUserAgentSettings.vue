@@ -1,20 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from 'vue';
 import { useI18n } from 'vue-i18n';
-import {
-  Button,
-  Dialog,
-  Field,
-  Icon,
-  IconButton,
-  Input,
-  Menu,
-  MenuItem,
-  SegmentedControl,
-  Textarea,
-  menuNavigationIndex,
-} from '@moonshot-ai/app-ui';
-import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
+import { Button, Dialog, FormField, Icon, IconButton, Input, LogBlock, Menu, MenuItem, menuNavigationIndex, SegmentedControl, Textarea } from '../../ui';
+import { InlineNotice, SettingsRow, SettingsSection } from '../../features/settings/ui';
 import type { BrowserDataSnapshot, BrowserPreferencesPatch } from '../../../shared/browser-data';
 import {
   BROWSER_USER_AGENT_MAX,
@@ -37,7 +25,6 @@ const mode = ref<'default' | 'custom'>(props.snapshot.preferences.customUserAgen
 const draft = ref(props.snapshot.preferences.customUserAgent ?? props.snapshot.defaultUserAgent);
 const saving = ref(false);
 const failed = ref(false);
-const copied = ref(false);
 const presetDialogOpen = ref(false);
 const presetName = ref('');
 const presetNameTouched = ref(false);
@@ -48,9 +35,6 @@ const presetMenuOpen = ref(false);
 const presetTriggerRef = ref<ComponentPublicInstance | null>(null);
 const presetMenuRef = ref<HTMLElement | null>(null);
 const presetMenuStyle = ref<Record<string, string>>({});
-let copiedTimer: ReturnType<typeof setTimeout> | undefined;
-
-onBeforeUnmount(() => clearTimeout(copiedTimer));
 
 watch(() => props.snapshot.preferences.customUserAgent, (value) => {
   if (value !== null) {
@@ -163,13 +147,6 @@ function applyPreset(value: string): void {
 
 function save(): void {
   if (valid.value && dirty.value) void update(draft.value);
-}
-
-async function copyDefault(): Promise<void> {
-  if (!(await copyTextToClipboard(props.snapshot.defaultUserAgent))) return;
-  copied.value = true;
-  clearTimeout(copiedTimer);
-  copiedTimer = setTimeout(() => { copied.value = false; }, 1500);
 }
 
 function openPresetDialog(): void {
@@ -320,61 +297,53 @@ onBeforeUnmount(() => closePresetMenu());
 </script>
 
 <template>
-  <div class="settings-group bua-group">
-    <div class="row">
-      <span class="rlabel">
-        {{ t('browser.settings.userAgent') }}
-        <small>{{ t('browser.settings.userAgentHint') }}</small>
-      </span>
-      <SegmentedControl
-        size="xs"
-        :model-value="mode"
-        :options="modeOptions"
-        :disabled="saving"
-        :aria-label="t('browser.settings.userAgent')"
-        @update:model-value="setMode"
-      />
-    </div>
-    <div class="row bua-editor">
-      <template v-if="mode === 'default'">
-        <div class="bua-readonly-block">
-          <p
-            class="bua-readonly"
-            role="textbox"
-            aria-readonly="true"
-            :aria-label="t('browser.settings.userAgentDefaultValue')"
-          >{{ snapshot.defaultUserAgent }}</p>
-          <IconButton
-            size="sm"
-            class="bua-copy"
-            :label="copied ? t('browser.settings.userAgentCopied') : t('browser.settings.userAgentCopy')"
-            :tooltip="copied ? t('browser.settings.userAgentCopied') : t('browser.settings.userAgentCopy')"
-            @click="copyDefault"
-          >
-            <Icon :name="copied ? 'check' : 'copy'" size="sm" />
-          </IconButton>
-        </div>
-      </template>
-      <template v-else>
-        <Textarea
-          v-model="draft"
-          class="bua-value"
+  <SettingsSection class="bua-group" :title="t('browser.settings.userAgent')">
+    <SettingsRow
+      lines="two"
+      :label="t('browser.settings.userAgent')"
+      :description="t('browser.settings.userAgentHint')"
+    >
+      <template #trail>
+        <SegmentedControl
           size="sm"
-          :rows="2"
-          autosize
-          :error="!valid"
+          :model-value="mode"
+          :options="modeOptions"
           :disabled="saving"
-          :placeholder="t('browser.settings.userAgentPlaceholder')"
-          :aria-label="t('browser.settings.userAgentCustomValue')"
+          :aria-label="t('browser.settings.userAgent')"
+          @update:model-value="setMode"
         />
-        <p v-if="!valid" class="bua-error" role="alert">{{ errorText }}</p>
-        <p v-else-if="failed" class="bua-error" role="alert">{{ t('browser.settings.userAgentSaveFailed') }}</p>
-        <p v-if="presetDeleteFailed" class="bua-error" role="alert">{{ t('browser.settings.userAgentPresetDeleteFailed') }}</p>
+      </template>
+    </SettingsRow>
+    <div class="bua-editor">
+      <LogBlock
+        v-if="mode === 'default'"
+        :text="snapshot.defaultUserAgent"
+        :copy-label="t('browser.settings.userAgentCopy')"
+        :copied-label="t('browser.settings.userAgentCopied')"
+        :aria-label="t('browser.settings.userAgentDefaultValue')"
+      />
+      <template v-else>
+        <div class="bua-field">
+          <Textarea
+            v-model="draft"
+            class="bua-value"
+            variant="filled"
+            size="md"
+            :rows="2"
+            :resize="false"
+            :error="!valid"
+            :disabled="saving"
+            :placeholder="t('browser.settings.userAgentPlaceholder')"
+            :aria-label="t('browser.settings.userAgentCustomValue')"
+          />
+          <p v-if="!valid" class="bua-error" role="alert">{{ errorText }}</p>
+          <InlineNotice v-else-if="failed" tone="danger" class="bua-error" role="alert">{{ t('browser.settings.userAgentSaveFailed') }}</InlineNotice>
+          <InlineNotice v-if="presetDeleteFailed" tone="danger" class="bua-error" role="alert">{{ t('browser.settings.userAgentPresetDeleteFailed') }}</InlineNotice>
+        </div>
         <div class="bua-actions">
           <span class="bua-preset-actions">
             <Button
               ref="presetTriggerRef"
-              size="sm"
               variant="secondary"
               class="bua-load-preset"
               aria-haspopup="menu"
@@ -386,8 +355,11 @@ onBeforeUnmount(() => closePresetMenu());
             >
               {{ t('browser.settings.userAgentLoadPreset') }}
             </Button>
-            <Button size="sm" variant="secondary" class="bua-save-preset" :disabled="saving || !valid" @click="openPresetDialog">
+            <Button variant="secondary" class="bua-save-preset" :disabled="saving || !valid" @click="openPresetDialog">
               {{ t('browser.settings.userAgentSavePreset') }}
+            </Button>
+            <Button variant="secondary" :disabled="saving" @click="resetToDefault">
+              {{ t('browser.settings.userAgentReset') }}
             </Button>
           </span>
           <Teleport to="body">
@@ -404,6 +376,7 @@ onBeforeUnmount(() => closePresetMenu());
                   <span class="bua-preset-label">{{ option.label }}</span>
                 </MenuItem>
                 <template v-if="savedOptions.length > 0">
+                  <div class="bua-preset-sep" role="separator" />
                   <div class="bua-preset-group" role="presentation">{{ t('browser.settings.userAgentPresetSaved') }}</div>
                   <MenuItem v-for="option in savedOptions" :key="option.value" @click="choosePreset(option.value)">
                     <span class="bua-preset-label">{{ option.label }}</span>
@@ -411,7 +384,7 @@ onBeforeUnmount(() => closePresetMenu());
                       <Button
                         v-if="pendingDelete === option.value"
                         size="xs"
-                        variant="danger"
+                        variant="secondary" danger
                         class="bua-confirm-delete"
                         :aria-label="t('browser.settings.userAgentConfirmDeletePreset', { name: option.label })"
                         :disabled="saving"
@@ -435,10 +408,7 @@ onBeforeUnmount(() => closePresetMenu());
               </Menu>
             </div>
           </Teleport>
-          <Button size="sm" variant="secondary" :disabled="saving" @click="resetToDefault">
-            {{ t('browser.settings.userAgentReset') }}
-          </Button>
-          <Button size="sm" class="bua-apply" :disabled="saving || !valid || !dirty" @click="save">
+          <Button class="bua-apply" :disabled="saving || !valid || !dirty" @click="save">
             {{ t('browser.settings.userAgentApply') }}
           </Button>
         </div>
@@ -451,7 +421,7 @@ onBeforeUnmount(() => closePresetMenu());
       :title="t('browser.settings.userAgentSavePresetTitle')"
     >
       <form class="bua-preset-form" @submit.prevent="savePreset">
-        <Field :label="t('browser.settings.userAgentPresetName')" :error="presetNameErrorText">
+        <FormField :label="t('browser.settings.userAgentPresetName')" :error="presetNameErrorText">
           <Input
             v-model="presetName"
             class="bua-preset-name"
@@ -460,44 +430,44 @@ onBeforeUnmount(() => closePresetMenu());
             :placeholder="t('browser.settings.userAgentPresetNamePlaceholder')"
             :aria-label="t('browser.settings.userAgentPresetName')"
           />
-        </Field>
+        </FormField>
         <p class="bua-preset-preview">{{ draft }}</p>
       </form>
       <template #foot>
-        <Button size="sm" variant="secondary" @click="presetDialogOpen = false">{{ t('common.cancel') }}</Button>
-        <Button size="sm" class="bua-preset-submit" :disabled="saving || presetNameError !== null" @click="savePreset">
+        <Button variant="secondary" @click="presetDialogOpen = false">{{ t('common.cancel') }}</Button>
+        <Button class="bua-preset-submit" :disabled="saving || presetNameError !== null" @click="savePreset">
           {{ t('browser.settings.userAgentPresetSave') }}
         </Button>
       </template>
     </Dialog>
-  </div>
+  </SettingsSection>
 </template>
 
-<style scoped src="@moonshot-ai/app-components/settings-common.css"></style>
-
 <style scoped>
-.bua-group {
-  margin-top: var(--space-4);
-}
-.bua-group > .row {
-  min-height: var(--browser-settings-row-min-height);
-}
-.bua-group > .row:first-child > .rlabel {
-  flex: 1;
-  min-width: 0;
-}
 .bua-editor {
+  display: flex;
   flex-direction: column;
   align-items: stretch;
+  gap: var(--space-3);
+  padding: var(--space-3) 0 var(--space-4);
 }
-.bua-value {
+.bua-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.bua-editor .bua-value {
+  height: 72px;
+  min-height: 72px;
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  font-size: var(--text-base);
+  line-height: 22px;
   word-break: break-all;
 }
-.bua-readonly,
 .bua-preset-preview {
   margin: 0;
+  max-height: calc(9em + 2 * var(--space-2));
+  overflow-y: auto;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   background: var(--color-fill-2);
@@ -508,22 +478,11 @@ onBeforeUnmount(() => closePresetMenu());
   word-break: break-all;
   user-select: text;
 }
-.bua-readonly-block {
-  position: relative;
-}
-.bua-readonly {
-  padding-inline-end: calc(var(--icon-button-sm) + var(--space-3));
-  cursor: default;
-}
-.bua-copy {
-  position: absolute;
-  top: var(--space-1);
-  right: var(--space-1);
-}
 .bua-error {
   margin: 0;
   font-family: var(--font-ui);
   font-size: var(--text-xs);
+  line-height: 18px;
   color: var(--color-danger);
 }
 .bua-actions {
@@ -546,9 +505,14 @@ onBeforeUnmount(() => closePresetMenu());
   flex-direction: column;
 }
 .bua-preset-menu :deep(.ui-menu) {
-  max-width: min(360px, calc(100vw - 2 * var(--space-2)));
+  width: min(280px, calc(100vw - 2 * var(--space-2)));
   max-height: inherit;
   overflow-y: auto;
+}
+.bua-preset-sep {
+  height: var(--p-hairline);
+  margin: var(--space-1) 0;
+  background: var(--color-line);
 }
 .bua-preset-group {
   padding: var(--space-2) var(--space-2) var(--space-1);
@@ -568,6 +532,6 @@ onBeforeUnmount(() => closePresetMenu());
 .bua-preset-form {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-1);
 }
 </style>

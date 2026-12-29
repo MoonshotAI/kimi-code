@@ -2,7 +2,9 @@ import { rm } from 'node:fs/promises';
 import { PassThrough, Readable } from 'node:stream';
 
 import * as fc from 'fast-check';
-import type { ContentPart, ToolDescription } from '@moonshot-ai/core/llm/message';
+import { estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
+import type { ContentPart, Message, ToolDescription } from '@moonshot-ai/core/llm/message';
+import { contentsOf } from '@moonshot-ai/core/llm/requester';
 import { ONE_PIXEL_PNG_BASE64, startFakeMcpHttpServer, type FakeMcpHttpServer, type FakeMcpTool } from '@moonshot-ai/testkit/fixtures';
 import {
   createFakeModel,
@@ -15,6 +17,7 @@ import {
   type Hold,
   type BuiltInLaneName,
   type CacheBreakPart,
+  type PromptBoundary,
   type Lane,
   type ModelRequest,
   type RequestFacts,
@@ -28,27 +31,41 @@ import { appService, createCommandRunner, execEnvServices, mcpServices, MOCK_PRO
 import { RESUMED_AGENT_COMPACTED } from '../../../harness/resume-twin';
 import { shapeTool, toolResultCombinations, WRITE_NOTE } from '../../../harness/toolResultShapes';
 import type { RecordedEventEntry } from '../../../snapshot/events';
-import type { ContextMessage } from '#/agent/contextMemory/types';
-import { renderCompactionInstruction } from '#/agent/fullCompaction/compactionInstruction';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
-import { compactionSummaryPrefix, shrinkCompactionHistoryAfterOverflow } from '#/agent/fullCompaction/fullCompactionService';
+import { renderCompactionInstruction } from '#/features/compaction/compactionInstruction';
+import {
+  findLatestCommittedAssistantIndex,
+  projectCompactionBoundaryMessages,
+} from '#/features/compaction/compactionBoundary';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
+import {
+  type CompactionCut,
+  fullCompactionObservedMaxContextTokensByModelKey,
+  planCompactionCut,
+  shrinkCompactionHistoryAfterOverflow,
+} from '#/features/compaction/fullCompactionService';
+import { RuntimeCompactionStrategy } from '#/features/compaction/strategy';
+import { protocolKeepsUnsignedThinking } from '#/features/providerCatalog/catalog/protocol/protocol-base';
+import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
+import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import type { HookResult } from '#/features/externalHooks/internal/types';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
+import { shouldKeepUnsignedThinking } from '#/features/tokenCounting/agent/tokenCounting';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { IHostClock } from '#/os/interface/hostClock';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import type { QuestionRequest, QuestionResult } from '#/features/interaction/question';
-import type { ExecutableToolResult } from '#/tool/toolContract';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import { normalizeLegacyTurnSteerRecords } from '#/wire/human';
 import type { WireRecord } from '#/wire/record';
 import { flattenChain } from '#/wire/tree/fork';
 
 import { breakpointFindings } from './anthropicBreakpoints';
+import { capturedTools, type CompactedTools } from './compactedTools';
 import { LIFECYCLE_HOOKS, TurnLedger, type LifecycleHook } from './lifecycle';
 import {
   KNOWN_BUGS,
@@ -78,8 +95,8 @@ const BACKGROUND_OUTPUT = 'counted 4 shapes\n';
 const KILLED_EXIT_CODE = 143;
 export const MCP_SERVER = 'docs';
 export const MCP_SEARCH = 'search';
-export const MAIN_MODEL = MOCK_PROVIDER.model;
-export const OTHER_MODEL = `${MOCK_PROVIDER.model}-b`;
+const SIGNATURE_CHECKED_MODELS = { main: 'gemini-3.6-flash', other: 'gemini-3.8-flash' };
+const MOCK_MODELS = { main: MOCK_PROVIDER.model, other: `${MOCK_PROVIDER.model}-b` };
 
 const HOOKED_EVENTS: ReadonlySet<string> = new Set(['PreToolUse', 'PostToolUse', 'UserPromptSubmit']);
 const HOOK_FAILURE: HookResult = { action: 'allow', exitCode: 1, stderr: 'check-shapes.sh: line 3: jq: command not found' };
@@ -102,11 +119,11 @@ const MCP_RECONNECT_DELAYS = { reconnectInitialDelayMs: 10, reconnectMaxDelayMs:
 const LARGE_OUTPUT = Array.from({ length: 120 }, (_, index) => `line ${String(index + 1)}: the listing goes on, so the context fills up quickly.`).join('\n');
 
 export const BASIC_SHAPES = toolResultCombinations();
-export const LARGE_SHAPES: Readonly<Record<string, ExecutableToolResult>> = {
+export const LARGE_SHAPES: Readonly<Record<string, AgentToolResultData>> = {
   large: { output: LARGE_OUTPUT },
   'large+note': { output: LARGE_OUTPUT, note: WRITE_NOTE },
 };
-export const SHAPES: Readonly<Record<string, ExecutableToolResult>> = { ...BASIC_SHAPES, ...LARGE_SHAPES };
+export const SHAPES: Readonly<Record<string, AgentToolResultData>> = { ...BASIC_SHAPES, ...LARGE_SHAPES };
 
 interface PendingBreak {
   readonly reason: string;
@@ -131,6 +148,10 @@ export interface SequenceConfig {
   readonly smallWindow: boolean;
   readonly toolLoading: boolean;
   readonly hooks: boolean;
+}
+
+export function sequenceModels({ provider, images }: Pick<SequenceConfig, 'provider' | 'images'>): { readonly main: string; readonly other: string } {
+  return provider === 'google-genai' && !images ? SIGNATURE_CHECKED_MODELS : MOCK_MODELS;
 }
 
 export interface ConversationOptions {
@@ -423,7 +444,14 @@ function problemsOf(error: unknown): readonly string[] {
   return [error instanceof Error ? error.message : String(error)];
 }
 
-export async function checkSeed<S extends object>(seed: number, setup: SequenceSetup<S>, parameters: fc.Parameters<[Sequence<S>]>): Promise<SeedCheck<S>> {
+export async function checkSeed<S extends object>(
+  seed: number,
+  setup: SequenceSetup<S>,
+  parameters: fc.Parameters<[Sequence<S>]>,
+  onHistory?: (records: readonly WireRecord[], reminders: ReadonlyMap<number, string>) => void,
+): Promise<SeedCheck<S>> {
+  let history: readonly WireRecord[] | undefined;
+  let reminders = new Map<number, string>();
   let failure: FailedSequence<S> | undefined;
   let accepting = true;
   const running = new Map<Conversation, SequenceConfig>();
@@ -443,6 +471,12 @@ export async function checkSeed<S extends object>(seed: number, setup: SequenceS
       try {
         await fc.asyncModelRun(() => ({ model: setup.state(config), real: conversation }), commands);
         fc.pre(conversation.model.requests().length > 0);
+        // finish() sends comparison prompts. Take the prefix before them, and only
+        // release it after the original sequence (including its checks) succeeds.
+        if (onHistory) {
+          history = await conversation.agent.persistedWireRecords();
+          reminders = new Map(conversation.reportedLeftovers);
+        }
         await conversation.finish();
       } catch (error) {
         if (accepting && !fc.PreconditionFailure.isFailure(error)) {
@@ -473,6 +507,7 @@ export async function checkSeed<S extends object>(seed: number, setup: SequenceS
   } catch {
     notes.push(`${String(running.size)} sequence(s) that a time limit cut off were still running ${String(SEQUENCE_DRAIN_TIMEOUT_MS)} ms later`);
   }
+  if (!details.failed && history) onHistory?.(history, reminders);
   return failure === undefined ? { details, notes } : { details, failure, notes };
 }
 
@@ -541,14 +576,26 @@ function firstLine(error: unknown): string {
   return (error instanceof Error ? error.message : String(error)).split('\n')[0] ?? '';
 }
 
+function isToolImageMessage(sent: ModelRequest['view']['messages'][number] | undefined, results: readonly Message[]): boolean {
+  if (sent?.role !== 'user' || sent.text !== 'Attached media from tool result:') return false;
+  const images = results.flatMap(message => message.role === 'tool'
+    ? message.content.flatMap(part => part.type === 'image_url' ? [part.imageUrl.url] : [])
+    : []);
+  const attached = sent.parts.slice(1);
+  return images.length > 0 && sent.parts[0]?.type === 'text' && attached.length === images.length &&
+    attached.every((part, index) => part.type === 'image' && part.url === images[index]);
+}
+
 export class Conversation {
   readonly log: string[] = [];
   readonly steps: string[] = [];
   readonly executed: unknown[] = [];
+  readonly compactedTools = new Map<number, CompactedTools>();
   private readonly answers: ApprovalAnswer[] = [];
+  private readonly endedTurns = new Set<number>();
   private readonly lanes = new Map<number, Lane>();
   private readonly keptReminders = new Set<string>();
-  private readonly reportedLeftovers = new Set<number>();
+  readonly reportedLeftovers = new Map<number, string>();
   private cursor = 0;
   private requestsChecked = 0;
   private breakpointsChecked = 0;
@@ -604,8 +651,9 @@ export class Conversation {
       dynamically_loaded_tools: config.toolLoading,
       ...(config.smallWindow ? { maxContextSize: SMALL_WINDOW } : {}),
     };
-    const provider = { ...MOCK_PROVIDER, type: config.provider };
-    agent.configureRuntimeModel({ ...provider, model: OTHER_MODEL }, modelCapabilities, true);
+    const models = sequenceModels(config);
+    const provider = { ...MOCK_PROVIDER, type: config.provider, model: models.main };
+    agent.configureRuntimeModel({ ...provider, model: models.other }, modelCapabilities, true);
     agent.configure({ provider, modelCapabilities });
     const loop = agent.get(IAgentLoopService);
     loop.update({ systemPrompt: loop.data().systemPrompt, environmentDisclosure: { cwd: agent.get(ISessionContext).cwd } });
@@ -634,10 +682,21 @@ export class Conversation {
     return this.model.requests(`turn ${String(turn)}`).filter((request) => request.index >= since);
   }
 
+  private requestTurn(facts: RequestFacts): number | undefined {
+    const marked = turnOfRequest(facts);
+    if (!isTurnRequest(facts) || !this.compactedTools.size) return marked;
+    const last = this.model.requests().at(-1);
+    const capture = last && this.compactedTools.get(last.index);
+    if (!capture) return marked;
+    const turn = Number(/^turn (\d+)$/.exec(capture.lane)?.[1]);
+    if ((this.lanes.get(turn)?.pending ?? 0) === 0 || (marked !== undefined && marked >= turn)) return marked;
+    return turn;
+  }
+
   laneOf(turn: number): Lane {
     let lane = this.lanes.get(turn);
     if (lane === undefined) {
-      lane = this.model.route(`turn ${String(turn)}`, (facts) => turnOfRequest(facts) === turn);
+      lane = this.model.route(`turn ${String(turn)}`, (facts) => this.requestTurn(facts) === turn);
       lane.unscripted({ reply: say(`Turn ${String(turn)} needs nothing more.`) });
       this.lanes.set(turn, lane);
     }
@@ -766,15 +825,22 @@ export class Conversation {
   }
 
   canRejectCompaction(): boolean {
-    return this.summaryPrefix().length > 1;
+    return this.planCut().summaryPrefix.length > 1;
   }
 
   async compact(rejected = false): Promise<boolean> {
-    const prefix = this.summaryPrefix();
-    const dropsOldest = rejected && prefix.length > 1 && shrinkCompactionHistoryAfterOverflow(prefix, 1).length > 0;
+    const keepThinking = shouldKeepUnsignedThinking(this.loop());
+    const estimate = (message: Message): number =>
+      estimateMessageTokens(message, { keepThinking });
+    const cut = this.planCut();
+    const prefix = cut.summaryPrefix;
+    const dropsOldest =
+      rejected &&
+      prefix.length > 1 &&
+      shrinkCompactionHistoryAfterOverflow(prefix, 1, estimate).length > 0;
     const cannotComplete = prefix.length === 0 || (rejected && !dropsOldest);
     if (rejected && prefix.length > 0) this.model.lane('compaction').script(httpError(400, { message: CONTEXT_TOO_LONG }));
-    if (!cannotComplete) this.declarePendingBreaks({ prefix, dropsOldest });
+    if (!cannotComplete) this.declarePendingBreaks({ prefix, preserveLatestStep: cut.preserveLatestStep, dropsOldest });
     const finished = this.agent.onceAny(['compaction.completed', 'compaction.cancelled', 'compaction.blocked', 'error']);
     this.ledger.act();
     const historyLength = this.loop().history().length;
@@ -987,7 +1053,7 @@ export class Conversation {
     await Promise.all([...this.planFiles].map((file) => rm(file, { force: true })));
   }
 
-  private declarePendingBreaks(compaction?: { readonly prefix: readonly ContextMessage[]; readonly dropsOldest: boolean }): void {
+  private declarePendingBreaks(compaction?: { readonly prefix: readonly Message[]; readonly preserveLatestStep: boolean; readonly dropsOldest: boolean }): void {
     const dropsOldest = compaction?.dropsOldest ?? false;
     const model = this.loop().getModel();
     const baseline = this.lastMainRequest(model);
@@ -1011,7 +1077,7 @@ export class Conversation {
     const firstDue = due.find(({ pending }) => pending.part === 'header') ?? due.toSorted((left, right) => left.position - right.position)[0];
     const earliest = firstDue?.pending;
     const cutoff = compaction !== undefined && !dropsOldest && baseline !== undefined
-      ? this.compactionCutoff(baseline, compaction.prefix)
+      ? this.compactionCutoff(baseline, compaction.prefix, compaction.preserveLatestStep)
       : undefined;
     if (thinkingBreak !== undefined) {
       this.model.expectCacheBreak(`the thinking level is part of the request parameters, and ${model} last got ${thinkingBreak}`, { at: 'header' });
@@ -1040,51 +1106,126 @@ export class Conversation {
     return sent;
   }
 
-  private summaryPrefix(): readonly ContextMessage[] {
-    return compactionSummaryPrefix(this.loop().history());
+  private planCut(): CompactionCut {
+    const loop = this.loop();
+    const toolSelect = this.agent.get(IAgentToolSelectService);
+    const tokenCounting = this.agent.get(ISessionTokenCountingService);
+    const strategy = new RuntimeCompactionStrategy(() => {
+      const resolved = loop.resolveModelContext();
+      const model = resolved.model;
+      const configured = model.maxInputSize ?? model.maxContextSize ?? 0;
+      const modelAlias = loop.data().modelAlias;
+      const observed =
+        modelAlias === undefined
+          ? undefined
+          : this.agent.get(IAgentStateService).get(fullCompactionObservedMaxContextTokensByModelKey).get(modelAlias);
+      const effectiveMax =
+        observed === undefined ? configured : configured <= 0 ? observed : Math.min(configured, observed);
+      return { ...resolved, model: { ...model, maxContextSize: effectiveMax, maxInputSize: effectiveMax } };
+    });
+    const history = projectCompactionBoundaryMessages([...loop.previewRequestContent().messages]);
+    const requester = loop.loop.baseRequester;
+    const contents = requester === undefined ? undefined : contentsOf(requester);
+    const requiresSignedToolThinking =
+      contents?.protocol?.name === 'anthropic' &&
+      !protocolKeepsUnsignedThinking('anthropic', contents.model?.spec?.name ?? '');
+    const dangling = loop.loop.state.danglingToolCallIds;
+    const stepIndex = findLatestCommittedAssistantIndex(loop.rawHistory());
+    const step = dangling.size === 0 ? undefined : loop.rawHistory()[stepIndex];
+    const hasDanglingToolCalls =
+      dangling.size > 0 &&
+      step?.role === 'assistant' &&
+      step.toolCalls.some((call) => dangling.has(call.id));
+    const requestOverhead = tokenCounting.requestSize({
+      systemPrompt: loop.getSystemPrompt(),
+      tools: toolSelect.defaultTools().filter((tool) => tool.deferred !== true),
+      messages: [],
+    });
+    const preview = loop.previewRequestContent();
+    const previewOverhead = tokenCounting.requestSize({
+      systemPrompt: preview.systemPrompt,
+      tools: preview.tools.filter((tool) => tool.deferred !== true),
+      messages: [],
+    });
+    return planCompactionCut(history, {
+      postCompactionBudget: strategy.postCompactionMessageBudget(Math.max(requestOverhead, previewOverhead)),
+      keepThinking: shouldKeepUnsignedThinking(loop),
+      requiresSignedToolThinking,
+      hasUnloadedDynamicToolCall:
+        toolSelect.enabled() && toolSelect.hasUnloadedDynamicToolCall(history, findLatestCommittedAssistantIndex(history)),
+      hasDanglingToolCalls,
+    } satisfies Required<NonNullable<Parameters<typeof planCompactionCut>[1]>>);
   }
 
   private observeAutomaticCompaction(): void {
-    this.agent.get(IAgentFullCompactionService).hooks.onWillCompact.register('sequence-cache-cutoff', async (task, next) => {
-      if (task.trigger === 'auto') {
-        const baseline = this.lastMainRequest(this.loop().getModel());
-        const kept = baseline === undefined ? undefined : this.compactionCutoff(baseline, this.summaryPrefix())?.kept;
-        if (baseline !== undefined && kept !== undefined) {
-          const first = this.model.requests().length;
-          void task.promise.then(() => {
-            const entry = this.model.promptCache().find((request) => request.request >= first && request.role === 'compaction' && !request.rejected);
-            if (entry?.baseline === baseline.index && entry.break?.part === 'history' && entry.explanation === undefined &&
-              this.model.promptDifference(baseline.index, entry.request, { keepsBefore: kept }) === undefined) {
-              this.model.allowCacheBreak(entry.request, COMPACTION_TAIL_BREAK);
-            }
-          }, () => undefined);
+    this.agent.get(IAgentFullCompactionService).onWillCompact((task) => {
+      if (task.trigger !== 'auto') return;
+      const baseline = this.lastMainRequest(this.loop().getModel());
+      if (baseline === undefined) return;
+      const cut = this.planCut();
+      const kept = this.compactionCutoff(baseline, cut.summaryPrefix, cut.preserveLatestStep)?.kept;
+      const capture = capturedTools(this.loop().previewRequestContent().messages, baseline.lane, cut);
+      const first = this.model.requests().length;
+      void task.promise.then(() => {
+        const entry = this.model.promptCache().find((request) => request.request >= first && request.role === 'compaction' && !request.rejected);
+        if (entry && capture) this.compactedTools.set(entry.request, capture);
+        if (kept !== undefined && entry?.baseline === baseline.index && entry.break?.part === 'history' && entry.explanation === undefined &&
+          this.model.promptDifference(baseline.index, entry.request, { keepsBefore: kept }) === undefined) {
+          this.model.allowCacheBreak(entry.request, COMPACTION_TAIL_BREAK);
         }
-      }
-      await next();
+      }, () => undefined);
     });
   }
 
-  private compactionCutoff(baseline: ModelRequest, prefix: readonly ContextMessage[]): { readonly position: number; readonly kept?: string } | undefined {
+  private compactionCutoff(baseline: ModelRequest, prefix: readonly Message[], preserveLatestStep = false): { readonly position: number; readonly kept?: PromptBoundary } | undefined {
     const last = prefix.at(-1);
     if (last === undefined) return undefined;
     const messages = baseline.view.messages;
-    let index: number;
-    if (last.role === 'assistant') {
-      const text = last.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
-      const callIds = new Set(last.toolCalls.map((call) => call.id));
-      index = messages.findLastIndex((message) =>
-        message.role === 'assistant' &&
-        ((callIds.size > 0 && message.calls.some((call) => callIds.has(call.id))) ||
-          (callIds.size === 0 && text.length > 0 && message.text === text)),
-      );
-    } else if (last.role === 'tool') {
-      index = messages.findLastIndex((message) => message.role === 'tool' && message.callId === last.toolCallId);
-    } else {
+    const assistants = messages.filter((message) => message.role === 'assistant');
+    const replies = prefix.filter((message) => message.role === 'assistant');
+    const anchor = replies.at(-1);
+    const sent = anchor === undefined ? undefined : assistants[replies.length - 1];
+    if (anchor === undefined || sent === undefined) return undefined;
+    const ids = new Set(anchor.toolCalls.map((call) => call.rawId ?? call.id));
+    if (anchor.toolCalls.length === 0) {
+      const text = anchor.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+      if (text === '' || sent.text !== text || sent.calls.length !== 0) return undefined;
+    } else if (sent.calls.length !== ids.size || !sent.calls.every((call) => ids.has(call.id))) {
       return undefined;
     }
-    const position = index + 1;
+    let position: number;
+    if (preserveLatestStep) {
+      const nextAssistant = assistants[replies.length];
+      if (nextAssistant === undefined) return undefined;
+      position = messages.indexOf(nextAssistant);
+    } else {
+      position = messages.indexOf(sent) + 1;
+      const anchorPos = prefix.lastIndexOf(anchor);
+      if (anchor.toolCalls.length > 0 && prefix[anchorPos + 1]?.role === 'tool') {
+        while (ids.size > 0) {
+          const result = messages[position++];
+          if (result?.role !== 'tool' || result.callId === undefined || !ids.delete(result.callId)) return undefined;
+        }
+        if (baseline.protocol === 'openai' && isToolImageMessage(messages[position], prefix.slice(anchorPos + 1))) {
+          position += 1;
+        }
+      }
+      const trailingUsers = prefix.slice(anchorPos + 1).filter((message) => message.role !== 'tool');
+      for (const user of trailingUsers) {
+        const text = user.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+        if (text === '') continue;
+        while (position < messages.length && messages[position]?.role === 'user' && !messages[position]!.text.includes(text)) {
+          position += 1;
+        }
+        if (messages[position]?.role !== 'user' || !messages[position]!.text.includes(text)) return undefined;
+        position += 1;
+      }
+    }
     const omitted = messages[position];
-    if (index < 0 || omitted === undefined) return undefined;
+    if (omitted === undefined) return undefined;
+    if (omitted.role === 'tool' && omitted.callId && anchor.toolCalls.some(call => (call.rawId ?? call.id) === omitted.callId)) {
+      return { position, kept: { toolResultFor: omitted.callId } };
+    }
     for (const part of omitted.parts) {
       if (part.type === 'text' && part.text !== '' && !messages.some((message, offset) => offset !== position && message.text.includes(part.text))) {
         return { position, kept: part.text };
@@ -1149,6 +1290,7 @@ export class Conversation {
     if (entry === undefined) return false;
     this.cursor += 1;
     if (entry.type === '[wire]') this.trackSettledTools(entry.event);
+    if (entry.type === '[wire]' && entry.event === 'turn.ended') this.endedTurns.add((entry.args as { readonly turnId: number }).turnId);
     if (entry.type === '[rpc]' && entry.event === 'requestApproval') this.answerApproval(entry);
     if (entry.type === '[rpc]' && entry.event === 'requestQuestion') this.agent.snapshots.respond(entry, questionAnswer(entry.args as QuestionRequest));
     return true;
@@ -1162,6 +1304,11 @@ export class Conversation {
   }
 
   private answerApproval(entry: RecordedEventEntry): void {
+    const { turnId } = entry.args as { readonly turnId: number };
+    if (this.endedTurns.has(turnId)) {
+      this.log.push(`  turn ${String(turnId)} asked for an approval after it ended; no answer of a later prompt is spent on it`);
+      return;
+    }
     const answer = this.answers.shift() ?? 'approve';
     if (answer === 'stop') {
       this.stopAnswers += 1;
@@ -1214,7 +1361,7 @@ export class Conversation {
     const reminders = remindersIn(text);
     if (withoutReminders(text) !== '' || reminders.length === 0 || !reminders.every((reminder) => this.keptReminders.has(reminder))) return false;
     if (!this.reportedLeftovers.has(Number(at))) {
-      this.reportedLeftovers.add(Number(at));
+      this.reportedLeftovers.set(Number(at), text);
       this.log.push(`  request #${String(request.index)}: messages[${at}] repeats a reminder that undo left behind; not reported because of ${UNDO_KEEPS_TURN_REMINDERS.issue} ${UNDO_KEEPS_TURN_REMINDERS.title}`);
     }
     return true;

@@ -1,10 +1,16 @@
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createConnection, createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
+import { promisify } from 'node:util';
 
+import { programStandIn } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { isSshAskpassEnvironment, runSshAskpass, SSH_ASKPASS_PORT_ENV, SSH_ASKPASS_TOKEN_ENV } from '#/remote/askpass';
 import { ConnectionClosedError } from '#/remote/protocol/errors';
 import { RemoteSession } from '#/remote/client/remoteSession';
 import { createSshAskpass, type SshAskpass } from '#/remote/client/sshAskpass';
@@ -115,35 +121,30 @@ describe('RemoteSession over a subprocess loopback', () => {
     await expect(session.process.spawn(process.execPath)).rejects.toThrow(ConnectionClosedError);
   });
 
-  it.skipIf(process.platform === 'win32')('uses the real askpass helper for a password retry', { timeout: 60_000 }, async () => {
+  it('uses the real askpass helper for a password retry', { timeout: 60_000 }, async () => {
     const binDir = await mkdtemp(join(tmpdir(), 'remote-ssh-password-'));
     const password = 'päss "word"';
     const argsPath = join(binDir, 'args');
-    const fakeSsh = join(binDir, 'ssh');
-    await writeFile(fakeSsh, `#!/bin/sh
-printf '%s\\n' "$@" > "$TEST_ARGS_FILE"
-if [ -z "\${SSH_ASKPASS:-}" ]; then
-  printf 'Permission denied (publickey,password)\\n' >&2
-  exit 255
-fi
-provided="$("$SSH_ASKPASS" 'Password:')"
-if [ "$provided" != "$EXPECTED_SSH_PASSWORD" ]; then
-  printf 'Permission denied (publickey,password)\\n' >&2
-  exit 255
-fi
-for command in "$@"; do :; done
-if [ "$command" = 'uname -s' ]; then
-  printf 'Linux\\n'
-  exit 0
-fi
-exec "$TEST_NODE" "$TEST_TSX" "$TEST_SERVER"
+    await programStandIn(binDir, 'ssh', `import { spawnSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+const args = process.argv.slice(2);
+writeFileSync(process.env.TEST_ARGS_FILE, args.join('\\n'));
+const askpass = process.env.SSH_ASKPASS;
+const answer = askpass ? spawnSync(askpass, ["me@dev-box's password: "], { encoding: 'utf8' }) : undefined;
+if (answer?.status !== 0 || answer.stdout.replace(/\\r?\\n$/, '') !== process.env.EXPECTED_SSH_PASSWORD) {
+  process.stderr.write('Permission denied (publickey,password)\\n' + (answer?.stderr ?? ''));
+  process.exit(255);
+}
+if (args.at(-1) === 'uname -s') {
+  process.stdout.write('Linux\\n');
+} else {
+  process.exit(spawnSync(process.execPath, [process.env.TEST_TSX, process.env.TEST_SERVER], { stdio: 'inherit' }).status ?? 1);
+}
 `);
-    await chmod(fakeSsh, 0o700);
-    vi.stubEnv('PATH', `${binDir}:${process.env['PATH'] ?? ''}`);
+    vi.stubEnv('PATH', `${binDir}${delimiter}${process.env['PATH'] ?? ''}`);
     vi.stubEnv('SSH_ASKPASS', '');
     vi.stubEnv('TEST_ARGS_FILE', argsPath);
     vi.stubEnv('EXPECTED_SSH_PASSWORD', password);
-    vi.stubEnv('TEST_NODE', process.execPath);
     vi.stubEnv('TEST_TSX', tsxCli());
     vi.stubEnv('TEST_SERVER', join(here, 'fixtures', 'exec-server-child.ts'));
     vi.stubEnv('EXEC_SERVER_VERSION', TEST_VERSION);
@@ -177,6 +178,131 @@ exec "$TEST_NODE" "$TEST_TSX" "$TEST_SERVER"
 });
 
 
+describe('RemoteSession launchers that never become an executor', () => {
+  it('names the missing program when docker is not installed', async () => {
+    vi.stubEnv('PATH', join(tmpdir(), 'no-such-bin'));
+    await expect(RemoteSession.connect({ environmentId: 'example', launcher: { type: 'docker', container: 'web' } }))
+      .rejects.toMatchObject({
+        name: 'HandshakeError',
+        kind: 'executor-exit',
+        message: 'executor process exited before the handshake completed (code null, signal null): spawn docker ENOENT',
+      });
+  });
+
+  it.each([
+    ['repeats what the launcher printed', `process.stderr.write('waiting for approval\\n');`, 'initialize timed out after 700ms; executor stderr: waiting for approval'],
+    ['says only that time ran out when it printed nothing', '', 'initialize timed out after 700ms'],
+  ])('%s when the executor stays silent', async (_label, script, message) => {
+    await expect(RemoteSession.connect({
+      environmentId: 'example',
+      launcher: { type: 'command', program: process.execPath, args: ['-e', `${script} process.stdin.on('end', () => process.exit(0)).resume();`, 'exec-server'] },
+      initializeTimeoutMs: 700,
+    })).rejects.toMatchObject({ name: 'HandshakeError', kind: 'timeout', message });
+  });
+});
+
+describe('SSH askpass program', () => {
+  let printed: string;
+
+  beforeEach(() => {
+    printed = '';
+    vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string, done?: () => void) => {
+      printed += chunk;
+      done?.();
+      return true;
+    }) as typeof process.stdout.write);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function answeringServer(answer: string): Promise<{ readonly port: number; readonly requests: string[]; close(): Promise<void> }> {
+    const requests: string[] = [];
+    const server = createServer((socket) => {
+      socket.on('error', () => {});
+      socket.once('data', (chunk) => {
+        requests.push(chunk.toString('utf8'));
+        socket.end(answer);
+      });
+    });
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+    return {
+      port: (server.address() as AddressInfo).port,
+      requests,
+      close: () => new Promise((resolve) => { server.close(() => { resolve(); }); }),
+    };
+  }
+
+  async function ask(port: number, request: string): Promise<string> {
+    const socket = createConnection({ host: '127.0.0.1', port });
+    let answer = '';
+    socket.on('data', (chunk) => { answer += chunk.toString('utf8'); });
+    socket.on('error', () => {});
+    socket.write(request);
+    await once(socket, 'close');
+    return answer;
+  }
+
+  it('prints the password ssh asked for and nothing to anyone without the token', async () => {
+    const askpass = await createSshAskpass({ password: 'päss "word"', command: ['/bin/kimi', 'ssh-askpass'] });
+    const wrapper = askpass.env['SSH_ASKPASS']!;
+    try {
+      expect(isSshAskpassEnvironment(askpass.env)).toBe(true);
+      expect(askpass.env['SSH_ASKPASS_REQUIRE']).toBe('force');
+      await expect(runSshAskpass(askpass.env)).resolves.toBe(0);
+      expect(printed).toBe('päss "word"\n');
+
+      printed = '';
+      await expect(runSshAskpass({ ...askpass.env, [SSH_ASKPASS_TOKEN_ENV]: 'guess' })).resolves.toBe(1);
+      const port = Number(askpass.env[SSH_ASKPASS_PORT_ENV]);
+      const answers = await Promise.all([
+        ask(port, `${JSON.stringify({ token: 'guess' })}\n`),
+        ask(port, `${JSON.stringify({})}\n`),
+        ask(port, 'password please\n'),
+        ask(port, 'x'.repeat(5_000)),
+      ]);
+      expect(answers).toEqual(['', '', '', '']);
+      expect(printed).toBe('');
+    } finally {
+      await askpass.close();
+    }
+    await expect(runSshAskpass(askpass.env)).resolves.toBe(1);
+    expect(printed).toBe('');
+    await expect(readFile(wrapper)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it.each([
+    ['text that is not JSON', 'sesame\n'],
+    ['a password that is not text', '{"value":42}\n'],
+    ['nothing at all', ''],
+    ['an endless answer', `{"value":"${'x'.repeat(70 * 1024)}"}\n`],
+  ])('fails without printing when the listener answers with %s', async (_label, answer) => {
+    const server = await answeringServer(answer);
+    try {
+      await expect(runSshAskpass({ [SSH_ASKPASS_PORT_ENV]: String(server.port), [SSH_ASKPASS_TOKEN_ENV]: 'token' })).resolves.toBe(1);
+      expect(server.requests).toEqual(['{"token":"token"}\n']);
+      expect(printed).toBe('');
+    } finally {
+      await server.close();
+    }
+  });
+
+  it.each([
+    [{}, false],
+    [{ [SSH_ASKPASS_PORT_ENV]: '1234' }, false],
+    [{ [SSH_ASKPASS_TOKEN_ENV]: 'token' }, false],
+    [{ [SSH_ASKPASS_PORT_ENV]: 'http', [SSH_ASKPASS_TOKEN_ENV]: 'token' }, true],
+    [{ [SSH_ASKPASS_PORT_ENV]: '0', [SSH_ASKPASS_TOKEN_ENV]: 'token' }, true],
+    [{ [SSH_ASKPASS_PORT_ENV]: '65536', [SSH_ASKPASS_TOKEN_ENV]: 'token' }, true],
+    [{ [SSH_ASKPASS_PORT_ENV]: '1234', [SSH_ASKPASS_TOKEN_ENV]: '' }, true],
+  ])('gives up without printing for the environment %j', async (env, startsAsAskpass) => {
+    expect(isSshAskpassEnvironment(env)).toBe(startsAsAskpass);
+    await expect(runSshAskpass(env)).resolves.toBe(1);
+    expect(printed).toBe('');
+  });
+});
+
 describe('SSH askpass helper', () => {
   async function createAskpassOnWindows(command: readonly [string, ...string[]]): Promise<SshAskpass> {
     const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
@@ -196,18 +322,33 @@ describe('SSH askpass helper', () => {
       await askpass.close();
     }
   });
+
+  it('answers a password prompt on Windows but leaves the other Node programs ssh starts, such as a ProxyCommand, alone', { timeout: 60_000 }, async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'askpass programs-'));
+    const program = join(directory, 'proxy.cjs');
+    await writeFile(program, `process.stdout.write('proxy ' + process.argv.slice(2).join(' '));`);
+    const askpass = await createAskpassOnWindows([process.execPath, tsxCli(), join(here, 'fixtures', 'ssh-askpass-child.ts')]);
+    const run = promisify(execFile);
+    const options = { env: { ...process.env, ...askpass.env }, encoding: 'utf8' as const, windowsHide: true };
+    try {
+      expect((await run(askpass.env['SSH_ASKPASS']!, ["me@dev-box's password: "], options)).stdout).toBe('example-password\n');
+      expect((await run(process.execPath, [program], options)).stdout).toBe('proxy ');
+      expect((await run(process.execPath, [program, 'dev-box', '22'], options)).stdout).toBe('proxy dev-box 22');
+    } finally {
+      await askpass.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
 });
 
-describe.skipIf(process.platform === 'win32')('SSH platform detection before executor launch', () => {
+describe('SSH platform detection before executor launch', () => {
   let binDir: string;
   let callsPath: string;
 
   beforeEach(async () => {
     binDir = await mkdtemp(join(tmpdir(), 'kimi-ssh-probe-'));
     callsPath = join(binDir, 'calls');
-    const fakeSsh = join(binDir, 'ssh');
-    await writeFile(fakeSsh, `#!${process.execPath}
-import { appendFileSync } from 'node:fs';
+    await programStandIn(binDir, 'ssh', `import { appendFileSync } from 'node:fs';
 const command = process.argv.at(-1);
 appendFileSync(process.env.TEST_SSH_CALLS, JSON.stringify(command) + '\\n');
 const mode = process.env.TEST_SSH_MODE;
@@ -228,8 +369,7 @@ if (mode === 'timeout') {
   process.exit(23);
 }
 `);
-    await chmod(fakeSsh, 0o700);
-    vi.stubEnv('PATH', `${binDir}:${process.env['PATH'] ?? ''}`);
+    vi.stubEnv('PATH', `${binDir}${delimiter}${process.env['PATH'] ?? ''}`);
     vi.stubEnv('TEST_SSH_CALLS', callsPath);
   });
 

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 
 import { classifyContractChanges, describeContractChanges, type ContractChange } from '#/contract/changes';
-import { canonical, summarizeContract } from '#/contract/summary';
+import { canonical, inlineSchemaRefs, summarizeContract } from '#/contract/summary';
 import { TestkitError } from '#/errors';
 import { expectGolden, expectTextGolden, REFRESH_ENV, stableJson } from '#/fixtures/golden';
 
@@ -38,11 +38,12 @@ export async function expectContractGolden(paths: ContractGoldenPaths, live: { r
   const changes = classifyContractChanges(summarizeContract(committed.openapi, committed.asyncapi), summarizeContract(live.openapi, live.asyncapi));
   const documentsChanged = stableJson(committed.openapi) !== stableJson(live.openapi) || stableJson(committed.asyncapi) !== stableJson(live.asyncapi);
   if (changes.length > 0 || documentsChanged) {
-    const onlyWording = canonical(committed.openapi) === canonical(live.openapi) && canonical(committed.asyncapi) === canonical(live.asyncapi);
+    const onlyWording = canonical(inlineSchemaRefs(asRecord(committed.openapi))) === canonical(inlineSchemaRefs(asRecord(live.openapi)))
+      && canonical(inlineSchemaRefs(asRecord(committed.asyncapi))) === canonical(inlineSchemaRefs(asRecord(live.asyncapi)));
     const detail = changes.length > 0
       ? describeContractChanges(changes)
       : [onlyWording
-        ? 'Only descriptions, examples or formatting changed; no field changed.'
+        ? 'Only descriptions, examples, formatting or shared schema references changed; no field changed.'
         : 'The documents differ in schema details this summary does not model; read the JSON diff of openapi.json and asyncapi.json before refreshing.'];
     throw new TestkitError([`The published KAP contract differs from the committed one.`, ...detail, `To accept the change intentionally: ${options.refreshCommand}`].join('\n'));
   }
@@ -56,4 +57,8 @@ async function readJson(path: string, options: ContractGoldenOptions): Promise<u
   } catch (error) {
     throw new TestkitError(`Cannot read the committed contract ${path}; create it with: ${options.refreshCommand}`, { cause: error });
   }
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }

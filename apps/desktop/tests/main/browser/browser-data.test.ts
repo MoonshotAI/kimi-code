@@ -2,7 +2,7 @@ import { chmodSync, statSync, utimesSync, existsSync, mkdirSync, mkdtempSync, re
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { browserEn } from '@moonshot-ai/app-i18n/browser';
+import { browserEn } from '../../../src/renderer/i18n/browser';
 import { getBrowserRecords } from '../../../src/main/app/ui-state';
 
 const mocks = vi.hoisted(() => ({
@@ -843,7 +843,7 @@ describe('download files', () => {
       expect(shell.openPath).not.toHaveBeenCalled();
     });
 
-    it.skipIf(process.platform === 'win32')('does not open through a symlink retargeted while the dialog was open', async () => {
+    it('does not open through a symlink retargeted while the dialog was open', async () => {
       const first = join(directory, 'first.pdf');
       const second = join(directory, 'second.pdf');
       writeFileSync(first, 'data');
@@ -893,7 +893,7 @@ describe('download files', () => {
     expect(shell.openPath).not.toHaveBeenCalled();
   });
 
-  it.skipIf(process.platform === 'win32')('never opens a program behind a harmless-looking symlink name', async () => {
+  it('never opens a program behind a harmless-looking symlink name', async () => {
     const target = join(directory, 'setup.pkg');
     writeFileSync(target, 'data');
     const link = join(directory, 'doc.pdf');

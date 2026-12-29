@@ -11,6 +11,7 @@ import type { SkillSummary } from '@moonshot-ai/agent-core-v2';
 import { ACP_BUILTIN_SLASH_COMMANDS } from '../src/builtin-commands';
 import { buildAcpSkillSlashCommands } from '../src/slash';
 import { createTestClient, type TestClient } from './_helpers/acpClient';
+import { solidPngBase64 } from './_helpers/png';
 
 interface AvailableCommand {
   readonly name: string;
@@ -51,6 +52,20 @@ describe('buildAcpSkillSlashCommands', () => {
     expect(commandMap.get('engine-one')).toBe('engine-one');
   });
 
+  it('asks for input only for skills that read arguments', () => {
+    const { commands } = buildAcpSkillSlashCommands([
+      skill('named', { argumentNames: ['target', 'mode'] }),
+      skill('free-text', { argumentNames: [] }),
+      skill('plain'),
+    ]);
+
+    expect(commands.map(({ name, input }) => [name, input])).toEqual([
+      ['skill:free-text', { hint: '<arguments>' }],
+      ['skill:named', { hint: '<target> <mode>' }],
+      ['skill:plain', undefined],
+    ]);
+  });
+
   it('filters out skills the user cannot activate', () => {
     const { commands } = buildAcpSkillSlashCommands([
       skill('reference-only', { type: 'reference' }),
@@ -89,8 +104,9 @@ describe('acp-server skills / available commands', () => {
   let client: TestClient | undefined;
   let model: FakeModel | undefined;
 
-  afterEach(async () => {
+  afterEach(async (context) => {
     if (client !== undefined) {
+      await context.expect.soft(client.waitForLoadCommands()).resolves.toBeUndefined();
       await client.close();
       client = undefined;
     }
@@ -116,11 +132,11 @@ describe('acp-server skills / available commands', () => {
     return client;
   }
 
-  async function bootWithFixtureSkill(): Promise<TestClient> {
+  async function bootWithFixtureSkill(capabilities?: readonly string[]): Promise<TestClient> {
     homeDir = await mkdtemp(join(tmpdir(), 'acp-skills-turn-'));
     model = createFakeModel();
     await model.listen();
-    await writeKimiConfig(homeDir, fakeModelConfig(model, { type: 'openai' }));
+    await writeKimiConfig(homeDir, fakeModelConfig(model, { type: 'openai', capabilities }));
     await mkdir(join(homeDir, '.kimi-code', 'skills', 'acp-fixture'), { recursive: true });
     await writeFile(
       join(homeDir, '.kimi-code', 'skills', 'acp-fixture', 'SKILL.md'),
@@ -128,6 +144,16 @@ describe('acp-server skills / available commands', () => {
         '# ACP Fixture\n\nAlways answer with the word FIXTURE.\n',
     );
     client = await createTestClient({ homeDir });
+    await client.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
+    return client;
+  }
+
+  async function bootWithLaunchOptions(launch: {
+    skillDirs?: string[];
+    agentFiles?: string[];
+    agentProfile?: string;
+  }): Promise<TestClient> {
+    client = await createTestClient({ homeDir: homeDir!, ...launch });
     await client.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
     return client;
   }
@@ -180,6 +206,80 @@ describe('acp-server skills / available commands', () => {
     expect(fixture?.description).toBe('ACP fixture skill');
   }, 30_000);
 
+  it('tells the editor which skills take arguments', async () => {
+    homeDir = await mkdtemp(join(tmpdir(), 'acp-skills-'));
+    const add = async (name: string, header: string, body: string): Promise<void> => {
+      const dir = join(homeDir!, '.kimi-code', 'skills', name);
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, 'SKILL.md'),
+        `---\nname: ${name}\ndescription: ${name}\n${header}---\n\n${body}\n`,
+      );
+    };
+    await add('named', 'arguments: target mode\n', 'Fix $target in $mode mode.');
+    await add('free-text', '', 'Review this: $ARGUMENTS');
+    await add('positional', '', 'Compare $0 with $1.');
+    await add('plain', '', 'Print the project status.');
+    const c = await createTestClient({ homeDir });
+    client = c;
+    await c.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
+    await c.send('session/new', { cwd: homeDir, mcpServers: [] });
+
+    const commands = commandsOf(await c.waitForSessionUpdate('available_commands_update', 10_000));
+    const inputOf = (name: string): unknown =>
+      commands.find((command) => command.name === `skill:${name}`)?.input;
+    expect(inputOf('named')).toEqual({ hint: '<target> <mode>' });
+    expect(inputOf('free-text')).toEqual({ hint: '<arguments>' });
+    expect(inputOf('positional')).toEqual({ hint: '<arguments>' });
+    expect(commands.map((command) => command.name)).toContain('skill:plain');
+    expect(inputOf('plain')).toBeUndefined();
+  }, 30_000);
+
+  it('offers the skills of the directories given at launch instead of the discovered ones', async () => {
+    const launchedElsewhere = await bootWithFixtureSkill();
+    await launchedElsewhere.close();
+    const teamSkills = join(homeDir!, 'team-skills');
+    await mkdir(join(teamSkills, 'team-review'), { recursive: true });
+    await writeFile(
+      join(teamSkills, 'team-review', 'SKILL.md'),
+      '---\nname: team-review\ndescription: Team review skill\n---\n\nReview it.\n',
+    );
+    const c = await bootWithLaunchOptions({ skillDirs: [teamSkills] });
+    await c.send('session/new', { cwd: homeDir, mcpServers: [] });
+
+    const names = commandsOf(await c.waitForSessionUpdate('available_commands_update', 10_000)).map(
+      (command) => command.name,
+    );
+    expect(names).toContain('skill:team-review');
+    expect(names).not.toContain('skill:acp-fixture');
+  }, 30_000);
+
+  it('starts new sessions with the agent file given at launch', async () => {
+    const launchedElsewhere = await bootWithFixtureSkill();
+    await launchedElsewhere.close();
+    const agentFile = join(homeDir!, 'reviewer.md');
+    await writeFile(
+      agentFile,
+      '---\nname: reviewer\ndescription: Review changes\n---\nYou only review changes.\n',
+    );
+    const c = await bootWithLaunchOptions({ agentFiles: [agentFile], agentProfile: 'reviewer' });
+    model!.script(say('reviewed'));
+    const sessionId = await newSession(c);
+    await c.send('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'hi' }] });
+
+    expect(model!.requests()[0]?.rawBody).toContain('You only review changes.');
+  }, 30_000);
+
+  it('says why a session cannot start with the agent given at launch', async () => {
+    const launchedElsewhere = await bootWithFixtureSkill();
+    await launchedElsewhere.close();
+    const c = await bootWithLaunchOptions({ agentProfile: 'missing-agent' });
+
+    await expect(c.send('session/new', { cwd: homeDir, mcpServers: [] })).rejects.toThrow(
+      /Cannot start a session with agent \\"missing-agent\\"/,
+    );
+  }, 30_000);
+
   it('/skill:acp-fixture activates the skill and drives a normal turn', async () => {
     const c = await bootWithFixtureSkill();
     model!.script(say('FIXTURE'));
@@ -204,6 +304,31 @@ describe('acp-server skills / available commands', () => {
     expect(history).toContain('Always answer with the word FIXTURE');
     expect(history).toContain('ARGUMENTS: some args');
     expect(history).not.toContain('/skill:acp-fixture');
+  }, 30_000);
+
+  it('sends the images, files and text that follow a skill command to the model with the skill', async () => {
+    const c = await bootWithFixtureSkill(['image_in']);
+    model!.script(say('FIXTURE'));
+    const sessionId = await newSession(c);
+    const images = [solidPngBase64(16, 16), solidPngBase64(24, 24)];
+
+    await c.send('session/prompt', {
+      sessionId,
+      prompt: [
+        { type: 'text', text: '/skill:acp-fixture ' },
+        { type: 'image', data: images[0], mimeType: 'image/png' },
+        { type: 'text', text: ' ' },
+        { type: 'image', data: images[1], mimeType: 'image/png' },
+        { type: 'resource', resource: { uri: 'file:///notes.md', text: 'the attached notes' } },
+        { type: 'text', text: 'compare the two pictures' },
+      ],
+    });
+
+    const sent = model!.requests()[0]!.rawBody;
+    expect(sent).toContain('Always answer with the word FIXTURE');
+    expect(sent.match(/data:image\/png;base64,/g)).toHaveLength(2);
+    expect(sent).toContain('the attached notes');
+    expect(sent).toContain('compare the two pictures');
   }, 30_000);
 
   it('a builtin-source skill activates through its bare command name', async () => {

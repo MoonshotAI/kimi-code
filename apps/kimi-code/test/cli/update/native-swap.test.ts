@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, renameSync, writeFileSync } from 'node:fs';
 import { mkdtemp, mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -22,21 +22,39 @@ function stagedExeFileName(version: string): string {
 
 const fsMocks = vi.hoisted(() => ({
   renameBlocker: null as null | ((src: string, dst: string) => boolean),
+  renameErrorCode: undefined as string | undefined,
   linkError: null as string | null,
+  copyBlocked: false,
+  missingStat: null as null | ((file: string) => void),
 }));
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   return {
     ...actual,
+    stat: async (file: Parameters<typeof actual.stat>[0]) => {
+      try {
+        return await actual.stat(file);
+      } catch (error) {
+        fsMocks.missingStat?.(String(file));
+        throw error;
+      }
+    },
     rename: async (
       src: Parameters<typeof actual.rename>[0],
       dst: Parameters<typeof actual.rename>[1],
     ) => {
       if (fsMocks.renameBlocker?.(String(src), String(dst)) === true) {
-        throw new Error('injected rename failure');
+        throw Object.assign(new Error('injected rename failure'), { code: fsMocks.renameErrorCode });
       }
       return actual.rename(src, dst);
+    },
+    copyFile: async (
+      src: Parameters<typeof actual.copyFile>[0],
+      dst: Parameters<typeof actual.copyFile>[1],
+    ) => {
+      if (fsMocks.copyBlocked) throw new Error('injected copy failure');
+      return actual.copyFile(src, dst);
     },
     link: async (
       src: Parameters<typeof actual.link>[0],
@@ -177,20 +195,26 @@ function makeDeps(
 describe('maybeRelaunchWithStagedNativeUpdate', () => {
   let workDir: string;
   let exePath: string;
+  let swapBackup: string;
   let homeDir: string;
 
   beforeEach(async () => {
     workDir = await mkdtemp(join(tmpdir(), 'kimi-swap-test-'));
     homeDir = join(workDir, 'home');
     exePath = join(workDir, 'bin', 'kimi');
+    swapBackup = join(getNativeStagingDir(exePath), 'swap-kimi.bak');
     await mkdir(join(workDir, 'bin'), { recursive: true });
     await writeFile(exePath, 'old-binary');
     vi.stubEnv('KIMI_CODE_HOME', homeDir);
     fsMocks.renameBlocker = null;
+    fsMocks.renameErrorCode = undefined;
     fsMocks.linkError = null;
+    fsMocks.copyBlocked = false;
+    fsMocks.missingStat = null;
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await rm(workDir, { recursive: true, force: true });
   });
 
@@ -341,7 +365,7 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
 
     const newExe = await readFile(exePath);
     expect(newExe.equals(Buffer.alloc(STAGED_EXE_SIZE, 1))).toBe(true);
-    await expect(stat(`${exePath}.bak`)).rejects.toThrow();
+    await expect(stat(swapBackup)).rejects.toThrow();
     await expect(stat(getNativeStagedStateFile(exePath))).rejects.toThrow();
     await expect(stat(getNativeStagingDir(exePath))).rejects.toThrow();
   });
@@ -378,6 +402,206 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
     const relaunched = await maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }));
     expect(relaunched).toBe(false);
     expect(await readFile(exePath, 'utf-8')).toBe('old-binary');
+  });
+
+  it.each<{ problem: string; start: () => unknown }>([
+    {
+      problem: 'cannot be started',
+      start: () => {
+        throw new Error('spawn EACCES');
+      },
+    },
+    { problem: 'is not a program', start: () => fakeChild({ error: new Error('spawn ENOEXEC') }).child },
+  ])('keeps the working program when the downloaded one $problem', async ({ start }) => {
+    await seedStagedUpdate(exePath, STAGED_VERSION);
+    const spawnImpl = vi.fn(start) as unknown as NativeSwapDeps['spawnImpl'];
+
+    await expect(maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }))).resolves.toBe(false);
+
+    expect(spawnImpl).toHaveBeenCalledOnce();
+    expect(await readFile(exePath, 'utf-8')).toBe('old-binary');
+    expect(existsSync(getNativeStagedStateFile(exePath))).toBe(false);
+    expect((await readUpdateInstallState()).lastFailure).toMatchObject({ version: STAGED_VERSION, attempts: 1 });
+  });
+
+  it('stops waiting for a downloaded program that hangs and keeps the working one', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await seedStagedUpdate(exePath, STAGED_VERSION);
+      const child = { once: vi.fn(), stdout: { on: vi.fn() }, kill: vi.fn() };
+      const spawnImpl = vi.fn(() => child);
+      const relaunched = maybeRelaunchWithStagedNativeUpdate(
+        makeDeps(exePath, { spawnImpl: spawnImpl as unknown as NativeSwapDeps['spawnImpl'] }),
+      );
+      await vi.waitFor(() => {
+        expect(spawnImpl).toHaveBeenCalledOnce();
+      });
+      await vi.advanceTimersByTimeAsync(30_000);
+
+      await expect(relaunched).resolves.toBe(false);
+      expect(child.kill).toHaveBeenCalledOnce();
+      expect(await readFile(exePath, 'utf-8')).toBe('old-binary');
+      expect((await readUpdateInstallState()).lastFailure).toMatchObject({ version: STAGED_VERSION, attempts: 1 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('puts the old program back when the new one cannot be moved into place', async () => {
+    await seedStagedUpdate(exePath, STAGED_VERSION);
+    fsMocks.renameBlocker = (src, dst) => dst === exePath && src.endsWith(stagedExeFileName(STAGED_VERSION));
+    const { calls, spawnImpl } = createSpawnMock({});
+
+    await expect(maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }))).resolves.toBe(false);
+
+    expect(calls.map((call) => call.args)).toEqual([['--version']]);
+    expect(await readFile(exePath, 'utf-8')).toBe('old-binary');
+    expect(existsSync(swapBackup)).toBe(false);
+    expect(existsSync(getNativeStagedStateFile(exePath))).toBe(false);
+    expect((await readUpdateInstallState()).lastFailure).toMatchObject({ version: STAGED_VERSION, attempts: 1 });
+  });
+
+  describe('when another program holds the files on Windows', () => {
+    beforeEach(() => {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+      fsMocks.renameErrorCode = 'EBUSY';
+    });
+
+    function lockStagedExe(failures: number): { attempts: number } {
+      const seen = { attempts: 0 };
+      fsMocks.renameBlocker = (src) => {
+        if (!src.endsWith(stagedExeFileName(STAGED_VERSION))) return false;
+        seen.attempts += 1;
+        return seen.attempts <= failures;
+      };
+      return seen;
+    }
+
+    it.each(['EBUSY', 'EPERM', 'EACCES'])('installs the update once %s clears', async (code) => {
+      fsMocks.renameErrorCode = code;
+      await seedStagedUpdate(exePath, STAGED_VERSION);
+      lockStagedExe(2);
+      const { calls, spawnImpl } = createSpawnMock({});
+
+      await expect(maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }))).resolves.toBe(true);
+
+      expect(calls.map((call) => call.args)).toEqual([['--version'], ['--flag', 'value']]);
+      expect(await readFile(exePath)).toEqual(Buffer.alloc(STAGED_EXE_SIZE, 1));
+      expect(existsSync(swapBackup)).toBe(false);
+      expect((await readUpdateInstallState()).lastFailure ?? null).toBeNull();
+    });
+
+    it('never moves the working program while the downloaded one is locked', async () => {
+      await seedStagedUpdate(exePath, STAGED_VERSION);
+      const moved: string[] = [];
+      fsMocks.renameBlocker = (src) => {
+        if (src === exePath) moved.push(src);
+        return src.endsWith(stagedExeFileName(STAGED_VERSION));
+      };
+      const { spawnImpl } = createSpawnMock({});
+
+      await expect(maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }))).resolves.toBe(false);
+
+      expect(moved).toEqual([]);
+      expect(await readFile(exePath, 'utf-8')).toBe('old-binary');
+      expect((await readUpdateInstallState()).lastFailure).toMatchObject({ version: STAGED_VERSION, attempts: 1 });
+    });
+
+    it('tries once more when the downloaded program is locked again at the last moment', async () => {
+      await seedStagedUpdate(exePath, STAGED_VERSION);
+      let moves = 0;
+      fsMocks.renameBlocker = (src, dst) => {
+        if (dst !== exePath || src === swapBackup) return false;
+        moves += 1;
+        return moves === 1;
+      };
+      const { spawnImpl } = createSpawnMock({});
+
+      await expect(maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }))).resolves.toBe(true);
+
+      expect(await readFile(exePath)).toEqual(Buffer.alloc(STAGED_EXE_SIZE, 1));
+    });
+
+    it('puts the working program back once its backup is released', async () => {
+      await seedStagedUpdate(exePath, STAGED_VERSION);
+      let rollbacks = 0;
+      fsMocks.copyBlocked = true;
+      fsMocks.renameBlocker = (src, dst) => {
+        if (dst !== exePath) return false;
+        if (src !== swapBackup) return true;
+        rollbacks += 1;
+        return rollbacks === 1;
+      };
+      const { spawnImpl } = createSpawnMock({});
+
+      await expect(maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }))).resolves.toBe(false);
+
+      expect(await readFile(exePath, 'utf-8')).toBe('old-binary');
+    });
+
+    it('copies the working program back when its backup stays locked, and counts the failure', async () => {
+      await seedStagedUpdate(exePath, STAGED_VERSION);
+      let moves = 0;
+      fsMocks.renameBlocker = (src, dst) => {
+        if (src === swapBackup) return true;
+        if (dst !== exePath || !src.endsWith(stagedExeFileName(STAGED_VERSION))) return false;
+        moves += 1;
+        return moves === 1;
+      };
+      const { spawnImpl } = createSpawnMock({});
+
+      await expect(maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }))).resolves.toBe(false);
+
+      expect(await readFile(exePath, 'utf-8')).toBe('old-binary');
+      expect((await readUpdateInstallState()).lastFailure).toMatchObject({ version: STAGED_VERSION, attempts: 1 });
+      expect((await readdir(getNativeStagingDir(exePath))).filter((name) => /\.\d+\.bak$/.test(name))).toEqual([]);
+    });
+
+    it('never deletes the working program when putting it back reports an error', async () => {
+      await seedStagedUpdate(exePath, STAGED_VERSION);
+      fsMocks.renameBlocker = (src, dst) => {
+        if (dst !== exePath) return false;
+        if (src === swapBackup) renameSync(src, dst);
+        return true;
+      };
+      const { spawnImpl } = createSpawnMock({});
+
+      await expect(maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }))).resolves.toBe(false);
+
+      expect(await readFile(exePath, 'utf-8')).toBe('old-binary');
+    });
+
+    it.each([
+      { platform: 'win32', code: 'ENOENT' },
+      { platform: 'linux', code: 'EBUSY' },
+    ] as const)('does not wait for $code on $platform', async ({ platform, code }) => {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
+      fsMocks.renameErrorCode = code;
+      await seedStagedUpdate(exePath, STAGED_VERSION);
+      const seen = lockStagedExe(1);
+      const { spawnImpl } = createSpawnMock({});
+
+      await expect(maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }))).resolves.toBe(false);
+
+      expect(seen.attempts).toBe(1);
+      expect(await readFile(exePath, 'utf-8')).toBe('old-binary');
+    });
+  });
+
+  it('continues with the new program in place when starting it again throws', async () => {
+    await seedStagedUpdate(exePath, STAGED_VERSION);
+    const exitImpl = vi.fn();
+    const spawnImpl = ((_cmd: string, args: readonly string[]) => {
+      if (args[0] !== '--version') throw new Error('spawn EAGAIN');
+      return fakeChild({ stdout: `${STAGED_VERSION}\n` }).child;
+    }) as unknown as NativeSwapDeps['spawnImpl'];
+
+    await expect(
+      maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl, exitImpl })),
+    ).resolves.toBe(false);
+
+    expect(exitImpl).not.toHaveBeenCalled();
+    expect((await readFile(exePath)).equals(Buffer.alloc(STAGED_EXE_SIZE, 1))).toBe(true);
   });
 
   it('continues startup with the old in-memory code when the re-exec spawn fails', async () => {
@@ -515,7 +739,7 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
 
   it('falls back to a pid-named backup when the plain .bak cannot be removed', async () => {
     await seedStagedUpdate(exePath, STAGED_VERSION);
-    await mkdir(`${exePath}.bak`);
+    await mkdir(swapBackup);
     const { calls, spawnImpl } = createSpawnMock({});
     const relaunched = await maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }));
 
@@ -523,26 +747,48 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
     expect(calls).toHaveLength(2);
     const newExe = await readFile(exePath);
     expect(newExe.equals(Buffer.alloc(STAGED_EXE_SIZE, 1))).toBe(true);
-    const names = await readdir(join(workDir, 'bin'));
-    expect(names.toSorted()).toEqual(['kimi', 'kimi.bak']);
-    expect((await stat(`${exePath}.bak`)).isDirectory()).toBe(true);
+    expect(await readdir(getNativeStagingDir(exePath))).toEqual(['swap-kimi.bak']);
+    expect((await stat(swapBackup)).isDirectory()).toBe(true);
+  });
+
+  it.each(['startup', 'update', 'rollback'])('preserves installer and user backups during %s', async (action) => {
+    await writeFile(`${exePath}.bak`, 'installer rollback copy');
+    await writeFile(`${exePath}.20261226.bak`, 'manual backup');
+    if (action !== 'startup') await seedStagedUpdate(exePath, STAGED_VERSION);
+    if (action === 'rollback') {
+      fsMocks.renameBlocker = (src, dst) => dst === exePath && src.endsWith(stagedExeFileName(STAGED_VERSION));
+    }
+    const { spawnImpl } = createSpawnMock({});
+
+    const relaunched = await maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }));
+
+    expect(relaunched).toBe(action === 'update');
+    expect(await readFile(exePath)).toEqual(action === 'update' ? Buffer.alloc(STAGED_EXE_SIZE, 1) : Buffer.from('old-binary'));
+    expect(await readFile(`${exePath}.bak`, 'utf-8')).toBe('installer rollback copy');
+    expect(await readFile(`${exePath}.20261226.bak`, 'utf-8')).toBe('manual backup');
   });
 
   it('sweeps stale backups from earlier swaps on startup', async () => {
-    await writeFile(`${exePath}.bak`, 'stale-backup');
-    await writeFile(`${exePath}.12345.bak`, 'stale-backup');
+    await mkdir(getNativeStagingDir(exePath));
+    await writeFile(swapBackup, 'stale-backup');
+    await writeFile(join(getNativeStagingDir(exePath), 'swap-kimi.12345.bak'), 'stale-backup');
     const { calls, spawnImpl } = createSpawnMock({});
     const relaunched = await maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }));
 
     expect(relaunched).toBe(false);
     expect(calls).toHaveLength(0);
     expect(await readFile(exePath, 'utf-8')).toBe('old-binary');
-    await expect(stat(`${exePath}.bak`)).rejects.toThrow();
-    await expect(stat(`${exePath}.12345.bak`)).rejects.toThrow();
+    await expect(stat(swapBackup)).rejects.toThrow();
+    await expect(stat(join(getNativeStagingDir(exePath), 'swap-kimi.12345.bak'))).rejects.toThrow();
   });
 
   it('leaves foreign .bak files alone during backup cleanup', async () => {
-    await writeFile(`${exePath}.bak`, 'stale-backup');
+    await mkdir(getNativeStagingDir(exePath));
+    const other = join(getNativeStagingDir(exePath), 'swap-kimi.notes.bak');
+    await writeFile(other, 'keep');
+    const empty = join(getNativeStagingDir(exePath), 'swap-kimi..bak');
+    await writeFile(empty, 'keep');
+    await writeFile(swapBackup, 'stale-backup');
     await writeFile(`${exePath}.config.bak`, 'user-backup');
     await writeFile(`${exePath}.notes.bak`, 'user-backup');
     const { calls, spawnImpl } = createSpawnMock({});
@@ -550,9 +796,52 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
 
     expect(relaunched).toBe(false);
     expect(calls).toHaveLength(0);
-    await expect(stat(`${exePath}.bak`)).rejects.toThrow();
+    await expect(stat(swapBackup)).rejects.toThrow();
+    expect(await readFile(other, 'utf-8')).toBe('keep');
+    expect(await readFile(empty, 'utf-8')).toBe('keep');
     expect(await readFile(`${exePath}.config.bak`, 'utf-8')).toBe('user-backup');
     expect(await readFile(`${exePath}.notes.bak`, 'utf-8')).toBe('user-backup');
+  });
+
+  it('leaves a rollback copy alone when a swap starts after the initial lock check', async () => {
+    const stagingDir = getNativeStagingDir(exePath);
+    await mkdir(stagingDir);
+    await writeFile(swapBackup, 'stale-backup');
+    const mutex = join(stagingDir, 'swap.lock');
+    fsMocks.missingStat = (file) => {
+      if (file !== mutex) return;
+      writeFileSync(mutex, 'other-instance');
+      renameSync(exePath, swapBackup);
+    };
+    const { spawnImpl } = createSpawnMock({});
+
+    await expect(maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }))).resolves.toBe(false);
+
+    expect(await readFile(mutex, 'utf-8')).toBe('other-instance');
+    expect(await readFile(swapBackup, 'utf-8')).toBe('old-binary');
+  });
+
+  it('keeps the only recovery copy when a swap left no executable', async () => {
+    await mkdir(getNativeStagingDir(exePath));
+    await rename(exePath, swapBackup);
+    const { spawnImpl } = createSpawnMock({});
+
+    await expect(maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }))).resolves.toBe(false);
+
+    expect(await readFile(swapBackup, 'utf-8')).toBe('old-binary');
+  });
+
+  it('rechecks the running file after the smoke check before reusing a rollback path', async () => {
+    await seedStagedUpdate(exePath, STAGED_VERSION);
+    const spawnImpl = (() => {
+      renameSync(exePath, swapBackup);
+      return fakeChild({ stdout: `${STAGED_VERSION}\n` }).child;
+    }) as unknown as NativeSwapDeps['spawnImpl'];
+
+    await expect(maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }))).resolves.toBe(false);
+
+    expect(await readFile(swapBackup, 'utf-8')).toBe('old-binary');
+    expect(await readStagedNativeUpdate(exePath)).toMatchObject({ version: STAGED_VERSION });
   });
 
   it('leaves every artifact alone while another instance holds a fresh swap claim', async () => {
@@ -560,14 +849,14 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
     await mkdir(stagingDir, { recursive: true });
     const claimPath = join(stagingDir, 'staged.json.swap-4242');
     await writeFile(claimPath, '{}\n', 'utf-8');
-    await writeFile(`${exePath}.bak`, 'in-use-backup');
+    await writeFile(swapBackup, 'in-use-backup');
     const { calls, spawnImpl } = createSpawnMock({});
     const relaunched = await maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }));
 
     expect(relaunched).toBe(false);
     expect(calls).toHaveLength(0);
     await expect(stat(claimPath)).resolves.toBeDefined();
-    await expect(stat(`${exePath}.bak`)).resolves.toBeDefined();
+    await expect(stat(swapBackup)).resolves.toBeDefined();
   });
 
   it('does not claim a newly staged update while another instance is mid-swap', async () => {
@@ -620,13 +909,14 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
   it('keeps recovery artifacts when both the swap-in rename and the rollback fail', async () => {
     await seedStagedUpdate(exePath, STAGED_VERSION);
     fsMocks.renameBlocker = (_src, dst) => dst === exePath;
+    fsMocks.copyBlocked = true;
     const { calls, spawnImpl } = createSpawnMock({});
     const relaunched = await maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }));
 
     expect(relaunched).toBe(false);
     expect(calls).toHaveLength(1);
     await expect(stat(exePath)).rejects.toThrow();
-    expect(await readFile(`${exePath}.bak`, 'utf-8')).toBe('old-binary');
+    expect(await readFile(swapBackup, 'utf-8')).toBe('old-binary');
     const stagingDir = getNativeStagingDir(exePath);
     await expect(
       stat(join(stagingDir, stagedExeFileName(STAGED_VERSION))),

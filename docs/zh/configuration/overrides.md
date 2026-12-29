@@ -70,13 +70,16 @@ Kimi Code CLI 有三个地方可以影响运行参数：配置文件、命令行
 | `--auto` | 以 auto 权限模式启动：Agent 不会向用户提问，只有 Plan 模式下的计划会等你审阅 |
 | `--plan` | 以 Plan 模式启动 |
 | `-m, --model <model>` | 指定本次使用的模型别名 |
-| `-p, --prompt <prompt>` | 非交互模式：执行单条提示词后退出 |
+| `-p, --prompt [prompt]` | 非交互模式：执行单条提示词（行内文本、`--stdin` 或 `--file`）后退出 |
+| `--stdin` | 从标准输入读取提示词直到 EOF（须配合 `-p`） |
+| `--file <file-path>` | 从 UTF-8 文本文件读取提示词（须配合 `-p`） |
 | `--output-format <format>` | `-p` 模式的输出格式：`text` 或 `stream-json` |
 | `--skills-dir <dir>` | 替换自动发现的 Skills 目录（可重复，仅本次生效） |
 
 互斥规则（违反时启动报错）：
 
 - `--output-format` 只能配合 `-p` 使用
+- `--stdin` 和 `--file` 必须配合 `-p` 使用，且不能与行内提示词或彼此同时使用
 - `--prompt` 不能同时用 `--yolo` 或 `--plan`
 - `--continue` 和 `--session` 不能同时用
 - 非 prompt 模式下，`--yolo` 和 `--plan` 不能配合 `--continue` 或 `--session`

@@ -1,7 +1,8 @@
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
-import { type AgentTool } from '#/tool/toolContract';
+import { type NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
+import type { EditPrepared } from './editTool';
 
 export const EditInputSchema = z.object({
   path: z
@@ -28,7 +29,7 @@ export const EditInputSchema = z.object({
 
 export type EditInput = z.infer<typeof EditInputSchema>;
 
-export interface IEditTool extends AgentTool<EditInput> {
+export interface IEditTool extends NativeAgentTool<EditInput, EditPrepared> {
   readonly _serviceBrand: undefined;
 }
 export const IEditTool = createDecorator<IEditTool>('editTool');

@@ -557,7 +557,7 @@ describe('loop event envelope', () => {
         active = undefined;
         continue;
       }
-      if (!('turnId' in event) || !('step' in event)) continue;
+      if (!('turnId' in event) || !('step' in event) || event.step === undefined) continue;
       if (event.type.startsWith('llm.')) {
         llmEnvelopes.push({
           turnId: event.turnId,
@@ -770,18 +770,23 @@ describe('loop request history pairing', () => {
     expect(nextMessages[1]).toMatchObject({
       role: 'assistant',
       content: [{ type: 'text', text: 'partial stream' }],
-      attributes: { source: 'salvaged', partial: true },
+      attributes: { source: 'llm' },
       toolCalls: [],
     });
     expect(loop.state.messages[1]).toBe(durablePartial);
     expect(loop.state.messages[1]).toMatchObject({
       role: 'assistant',
+      attributes: { source: 'llm' },
       toolCalls: [workCall('call_failed_stream_dangling')],
     });
+    expect(durablePartial.attributes?.partial).toBeUndefined();
     const appended = emitted.filter((event) => event.type === 'message.appended');
     expect(appended[1]).toMatchObject({
-      source: 'partial',
-      message: { toolCalls: [workCall('call_failed_stream_dangling')] },
+      source: 'llm',
+      message: {
+        attributes: { source: 'llm' },
+        toolCalls: [workCall('call_failed_stream_dangling')],
+      },
     });
     await loop.close();
   });
@@ -854,7 +859,7 @@ describe('loop request history pairing', () => {
     expect(pairedRequestMessages(durableNow.slice(0, 4), loop.state.danglingToolCallIds)).toEqual(nextMessages);
     const appended = emitted
       .filter((event) => event.type === 'message.appended')
-      .map((event) => `${event.source}:${event.message.role}`);
+      .map((event) => `${event.source}:${event.message?.role}`);
     expect(appended).toEqual(['normal:user', 'llm:assistant', 'tool:tool', 'normal:user', 'llm:assistant']);
     await loop.close();
   });
@@ -984,17 +989,21 @@ describe('loop terminal outcome convergence', () => {
     expect(convergeTurnOutcome(actorAborted, { filtered: true, terminal: terminalFailed })).toBe(actorAborted);
   });
 
-  it('converges step.starting and step.stopping turnOutcome at the turn boundary while preserving step.ended', async () => {
+  it('converges step.starting and step.stopping blocking failures at the turn boundary while preserving step.ended', async () => {
     const startingError = new Error('before step failed');
+    const startingHooks = createLoopHookRegistry();
+    startingHooks.addLoopHook({
+      point: 'step.starting',
+      id: 'step',
+      onFailure: 'block',
+      hook: () => {
+        throw startingError;
+      },
+    });
     const startingLoop = createLoop({
       requester: fullRequester(() => done('unreached')),
       executor,
-      hook: {
-        'step.starting': () => ({
-          blocked: { by: 'step', reason: 'step_hook_failed', message: startingError.message },
-          turnOutcome: { type: 'failed', error: startingError },
-        }),
-      },
+      hook: startingHooks.hook,
     });
     const startingEvents: LoopEmitted[] = [];
     startingLoop.subscribe((event) => startingEvents.push(event));
@@ -1003,26 +1012,29 @@ describe('loop terminal outcome convergence', () => {
       error: startingError,
     });
     expect(startingEvents.find((event) => event.type === 'step.ended')).toMatchObject({
-      outcome: { type: 'blocked', at: 'step.starting', cause: { by: 'step', reason: 'step_hook_failed' } },
+      outcome: { type: 'blocked', at: 'step.starting', cause: { by: 'step', reason: 'hook_failed' } },
     });
     expect(startingEvents.find((event) => event.type === 'turn.ended')).toMatchObject({
       outcome: { type: 'failed', error: startingError },
     });
     await startingLoop.close();
 
-    const abortReason = new Error('after step aborted');
+    const abortReason = Object.assign(new Error('after step aborted'), { name: 'AbortError' });
+    const stoppingHooks = createLoopHookRegistry();
+    stoppingHooks.addLoopHook({
+      point: 'step.stopping',
+      id: 'afterStep',
+      onFailure: 'block',
+      hook: () => {
+        throw abortReason;
+      },
+    });
     const stoppingLoop = createLoop({
       requester: fullRequester(() => done('partial', {
         finish: { finishReason: 'filtered', rawFinishReason: 'content_filter' },
       })),
       executor,
-      hook: {
-        'step.stopping': () => ({
-          type: 'done',
-          cause: { by: 'afterStep', reason: 'step_hook_failed' },
-          turnOutcome: { type: 'aborted', reason: abortReason },
-        }),
-      },
+      hook: stoppingHooks.hook,
     });
     const stoppingEvents: LoopEmitted[] = [];
     stoppingLoop.subscribe((event) => stoppingEvents.push(event));
@@ -1168,12 +1180,16 @@ describe('loop starting-window retraction', () => {
       expect(await entered.promise).toBe(0);
 
       loop.remind(createUserMessage('late reminder'));
-      expect(loop.cancel('p_first', { includeStarting: true })).toEqual({
+      expect(loop.cancel('p_first')).toEqual({
         type: 'prompt.canceled',
         promptId: 'p_first',
-        canceled: true,
-        startingTurnId: 0,
+        canceled: false,
       });
+      loop.abort();
+      expect(events.filter((event) => event.type === 'prompt.canceled')).toEqual([
+        { type: 'prompt.canceled', promptId: 'p_first', canceled: false },
+        { type: 'prompt.canceled', promptId: 'p_first', canceled: true, startingTurnId: 0 },
+      ]);
       release.resolve();
       await loop.waitForIdle();
 
@@ -1184,7 +1200,7 @@ describe('loop starting-window retraction', () => {
       expect(events.filter((event) => event.type === 'turn.ended')).toMatchObject([
         { turnId: 0, outcome: { type: 'done' } },
       ]);
-      expect(events.some((event) => event.type === 'message.appended' && extractText(event.message) === 'retracted prompt')).toBe(false);
+      expect(events.some((event) => event.type === 'message.appended' && event.message !== undefined && extractText(event.message) === 'retracted prompt')).toBe(false);
       expect(loop.state.nextTurnId).toBe(1);
 
       const projection = loopProjection();
@@ -1269,10 +1285,10 @@ describe('loop starting-window retraction', () => {
       bgDone.resolve();
       await asyncEnded.promise;
 
-      expect(loop.cancel('p_retract', { includeStarting: true })).toMatchObject({
-        canceled: true,
-        startingTurnId: 1,
-      });
+      loop.abort();
+      expect(events.filter((event) => event.type === 'prompt.canceled')).toMatchObject([
+        { promptId: 'p_retract', canceled: true, startingTurnId: 1 },
+      ]);
       startingRelease.resolve();
       await loop.waitForIdle();
 
@@ -1318,15 +1334,14 @@ describe('loop starting-window retraction', () => {
       if (event.type === 'turn.started') announced.resolve();
     });
     try {
-      loop.submit(createUserMessage('cancel active', { promptId: 'p_active' }));
+      loop.submit(createUserMessage('cancel active', { promptId: 'p_active', origin: { kind: 'user' } }));
       await announced.promise;
       await appendEntered.promise;
 
-      expect(loop.cancel('p_active', { includeStarting: true })).toEqual({
-        type: 'prompt.canceled',
-        promptId: 'p_active',
-        canceled: true,
-      });
+      loop.abort();
+      expect(events.filter((event) => event.type === 'prompt.canceled')).toEqual([
+        { type: 'prompt.canceled', promptId: 'p_active', canceled: true },
+      ]);
       appendGate.resolve();
       await loop.waitForIdle();
 

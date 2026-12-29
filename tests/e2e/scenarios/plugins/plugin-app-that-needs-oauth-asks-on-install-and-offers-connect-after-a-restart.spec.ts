@@ -19,7 +19,7 @@ scenario(
     model.script(call(PING_TOOL, {}), say('The tracker answered.'));
 
     await product.signIn();
-    await product.installPlugin('Tracker Kit');
+    await product.installPlugin('Tracker Kit', { asksToAuthorize: 'tracker' });
     await product.closeAuthorizationPage('tracker');
     await product.restart();
     await product.connectPluginApp('Tracker Kit', 'tracker');

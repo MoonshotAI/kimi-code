@@ -32,7 +32,7 @@ import {
   testkitAgentFixtures,
   type TestAgentContext,
 } from '../../harness';
-import { executeLegacyTool } from '../../agent/toolExecutor/execute';
+import { executeAgentTool } from '../../agent/toolExecutor/execute';
 import { stubLog } from '../../_base/log/stubs';
 import { stubBootstrap } from '../bootstrap/stubs';
 import { hostTrustChecker, stubManagedPolicyService } from './stubs';
@@ -56,7 +56,7 @@ async function callTool(ctx: TestAgentContext, name: string, args: Record<string
     name,
     arguments: JSON.stringify(args),
   };
-  const [result] = await executeLegacyTool(ctx.get(IAgentToolExecutorService), [call], {
+  const [result] = await executeAgentTool(ctx.get(IAgentToolExecutorService), [call], {
     signal: new AbortController().signal,
     turnId: 1,
   });

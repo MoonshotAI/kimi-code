@@ -16,7 +16,7 @@ import {
   type ScopeSeed,
   TelemetryService,
 } from '@moonshot-ai/agent-core-v2';
-import { readKimiDeviceId } from '@moonshot-ai/kimi-code-oauth';
+import { readKimiDeviceId } from '@moonshot-ai/kimi-code-account';
 import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 

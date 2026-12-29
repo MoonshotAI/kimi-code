@@ -1,3 +1,5 @@
+export const RESPONSES_REASONING_TEXT_KEY = 'reasoning_text';
+
 export type ResponsesInputContentItem =
   | { type: 'input_text'; text: string }
   | { type: 'input_image'; detail?: string; image_url: string }
@@ -11,6 +13,7 @@ export type ResponsesInputItem =
   | { type: 'function_call_output'; call_id: string; output: string | ResponsesInputContentItem[] }
   | {
       type: 'reasoning';
+      content?: { type: 'reasoning_text'; text: string }[];
       summary: { type: 'summary_text'; text: string }[];
       encrypted_content?: string;
     };
@@ -20,5 +23,5 @@ export type OpenAIResponsesRawChunk = Record<string, unknown>;
 export type OpenAIResponsesRawUsage = {
   input_tokens?: number;
   output_tokens?: number;
-  input_tokens_details?: { cached_tokens?: number } | null;
+  input_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number } | null;
 };

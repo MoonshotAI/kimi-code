@@ -14,7 +14,7 @@
     "../agent-core-v2/src/**/*.ts",
     "../core/src/**/*.ts",
     "../klient/src/**/*.ts",
-    "../oauth/src/**/*.ts",
+    "../account/src/**/*.ts",
     "../protocol/src/**/*.ts"
   ],
   "exclude": ["dist", ".tmp-api-extractor", "examples", "test", "../*/dist", "../*/test", "../agent-core-v2/src/human/test"]

@@ -1,4 +1,4 @@
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { OldKimiJsonSchema } from '../kimi-cli-schema.js';
@@ -7,7 +7,12 @@ import { sourceKimiJson, sourceSessionsDir } from '../paths.js';
 import type { SessionsSummary } from '../types.js';
 import { classifyLegacySession } from './classify.js';
 import { migrateOneSession } from './migrate-one.js';
-import { listBucketSessions, readMergedSessionState, type LegacySessionRef } from './source.js';
+import {
+  listBucketSessions,
+  listSessionBuckets,
+  readMergedSessionState,
+  type LegacySessionRef,
+} from './source.js';
 import { oldMd5BucketName } from './workdir-bucket.js';
 
 export interface SessionsStepInput {
@@ -35,7 +40,9 @@ export async function migrateSessionsStep(
   const workdirs = await loadWorkdirs(input.sourceHome);
   const md5ToWorkdir = new Map<string, WorkdirMeta>();
   for (const wd of workdirs) {
-    md5ToWorkdir.set(oldMd5BucketName(wd.path), { path: wd.path, kaos: wd.kaos });
+    const bucket = oldMd5BucketName(wd.path);
+    if (md5ToWorkdir.get(bucket)?.kaos === 'local') continue;
+    md5ToWorkdir.set(bucket, { path: wd.path, kaos: wd.kaos });
   }
 
   let bucketsScanned = 0;
@@ -50,7 +57,7 @@ export async function migrateSessionsStep(
   const sessionsDir = sourceSessionsDir(input.sourceHome);
   let bucketDirs: string[];
   try {
-    bucketDirs = await readdir(sessionsDir);
+    bucketDirs = await listSessionBuckets(sessionsDir);
   } catch (error) {
     if (isMissingError(error)) return emptySummary();
     return {

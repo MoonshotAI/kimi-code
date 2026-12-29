@@ -27,10 +27,16 @@ interface Finding {
   count: number;
 }
 
+interface ComponentSet {
+  readonly id: string;
+  readonly schemas: Readonly<Record<string, unknown>>;
+}
+
 const API_PREFIX = '/api/';
 const OPENAPI_PATH = '/openapi.json';
 const ASYNCAPI_PATH = '/asyncapi.json';
-const COMPONENTS_ID = 'kap-openapi-components.json';
+const OPENAPI_COMPONENTS_ID = 'kap-openapi-components.json';
+const ASYNCAPI_COMPONENTS_ID = 'kap-asyncapi-components.json';
 const COMPONENT_REF = '#/components/schemas/';
 const HTTP_METHODS = new Set(['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace']);
 const MAX_FINDINGS = 40;
@@ -80,13 +86,15 @@ class KapContract {
   private readonly validators = new Map<Schema, ValidateFunction>();
   private readonly routes: readonly Route[];
   private readonly frameSchemas: ReadonlyMap<string, readonly Schema[]>;
-  private readonly components: Readonly<Record<string, unknown>>;
+  private readonly restComponents: ComponentSet;
+  private readonly frameComponents: ComponentSet;
 
   constructor(openapi: Schema, asyncapi: Schema) {
     addFormats(this.ajv);
     toDraft7(openapi);
-    this.components = asRecord(asRecord(openapi['components'])['schemas']);
-    this.ajv.addSchema({ $id: COMPONENTS_ID, components: { schemas: this.components } });
+    this.restComponents = { id: OPENAPI_COMPONENTS_ID, schemas: asRecord(asRecord(openapi['components'])['schemas']) };
+    this.frameComponents = { id: ASYNCAPI_COMPONENTS_ID, schemas: asRecord(asRecord(asyncapi['components'])['schemas']) };
+    for (const { id, schemas } of [this.restComponents, this.frameComponents]) this.ajv.addSchema({ $id: id, components: { schemas } });
     this.routes = routesOf(openapi);
     this.frameSchemas = frameSchemasOf(asyncapi);
   }
@@ -111,38 +119,39 @@ class KapContract {
     } catch {
       return [{ problem: `${where}: the body is labelled JSON but does not parse`, example: exchange.body }];
     }
-    return this.problems(where, schema, body);
+    return this.problems(where, schema, body, this.restComponents);
   }
 
   frameProblems(frame: KapFrame): readonly Problem[] {
     const schemas = this.frameSchemas.get(frame.type);
     if (schemas === undefined) return [{ problem: `WebSocket frame type ${JSON.stringify(frame.type)} is not a server message in ${ASYNCAPI_PATH}`, example: frame }];
-    const attempts = schemas.map((schema) => this.problems(`WebSocket ${frame.type} frame`, schema, frame));
+    const attempts = schemas.map((schema) => this.problems(`WebSocket ${frame.type} frame`, schema, frame, this.frameComponents));
     if (attempts.some((problems) => problems.length === 0)) return [];
     return attempts.reduce((fewest, problems) => (problems.length < fewest.length ? problems : fewest));
   }
 
-  private problems(where: string, schema: Schema, value: unknown): readonly Problem[] {
+  private problems(where: string, schema: Schema, value: unknown, components: ComponentSet): readonly Problem[] {
     let validate = this.validators.get(schema);
     if (validate === undefined) {
-      validate = this.ajv.compile(asRecord(this.inline(schema, new Set())));
+      validate = this.ajv.compile(asRecord(inlineComponents(schema, components, new Set())));
       this.validators.set(schema, validate);
     }
     if (validate(value)) return [];
     return narrowUnions(validate.errors ?? []).map((error) => ({ problem: `${where}: ${describeError(error)}`, example: valueAt(value, error.instancePath) ?? null }));
   }
 
-  private inline(node: unknown, expanding: ReadonlySet<string>): unknown {
-    if (Array.isArray(node)) return node.map((child) => this.inline(child, expanding));
-    if (node === null || typeof node !== 'object') return node;
-    const reference = (node as Schema)['$ref'];
-    if (typeof reference === 'string' && reference.startsWith(COMPONENT_REF)) {
-      const name = reference.slice(COMPONENT_REF.length);
-      if (expanding.has(name) || this.components[name] === undefined) return { ...node, $ref: `${COMPONENTS_ID}${reference}` };
-      return this.inline(this.components[name], new Set([...expanding, name]));
-    }
-    return Object.fromEntries(Object.entries(node).map(([key, child]) => [key, this.inline(child, expanding)]));
+}
+
+function inlineComponents(node: unknown, components: ComponentSet, expanding: ReadonlySet<string>): unknown {
+  if (Array.isArray(node)) return node.map((child) => inlineComponents(child, components, expanding));
+  if (node === null || typeof node !== 'object') return node;
+  const reference = (node as Schema)['$ref'];
+  if (typeof reference === 'string' && reference.startsWith(COMPONENT_REF)) {
+    const name = reference.slice(COMPONENT_REF.length);
+    if (expanding.has(name) || components.schemas[name] === undefined) return { ...node, $ref: `${components.id}${reference}` };
+    return inlineComponents(components.schemas[name], components, new Set([...expanding, name]));
   }
+  return Object.fromEntries(Object.entries(node).map(([key, child]) => [key, inlineComponents(child, components, expanding)]));
 }
 
 function routesOf(openapi: Schema): Route[] {

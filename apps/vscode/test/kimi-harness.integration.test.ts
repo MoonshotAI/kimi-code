@@ -1157,7 +1157,7 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
     expect(rig.provider.requests()).toHaveLength(0);
   });
 
-  it("clears a non-persisted slash-added directory after VS Code closes and resumes the session", async () => {
+  it("loads a slash-added directory again when VS Code reopens that session, and in no other session", async () => {
     const rig = await createRuntimeRig();
     const additionalDir = join(rig.workDir, "directory with spaces");
     await mkdir(additionalDir);
@@ -1167,10 +1167,12 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
     expect(runtime.session.summary?.additionalDirs).toContain(slashPathOf(additionalDir));
     const sessionId = runtime.id;
     await rig.runtime.detachView("view-1");
+    const other = await openRuntimeSession(rig);
+    expect(other.session.summary?.additionalDirs).toEqual([]);
+    await rig.runtime.detachView("view-1");
     const resumed = await openRuntimeSession(rig, sessionId);
 
-    expect(resumed.session.summary?.additionalDirs).toBeDefined();
-    expect(resumed.session.summary?.additionalDirs).not.toContain(slashPathOf(additionalDir));
+    expect(resumed.session.summary?.additionalDirs).toEqual([slashPathOf(additionalDir)]);
   });
 
   it("rejects an invalid plan subcommand without leaving the runtime busy", async () => {
@@ -1201,6 +1203,32 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
     blocked.release();
     await expect(first).resolves.toEqual({ status: "finished" });
     expect(runtime.isBusy).toBe(false);
+  });
+
+  it("stays busy while a message inserted into the running answer is worked on", async () => {
+    const rig = await createRuntimeRig();
+    rig.replies.script(
+      held("first-answer", say(["Looking ", "around"]), 1),
+      held("inserted-answer", say("Done")),
+    );
+    const ctx = streamChatContext(rig);
+    const first = chatHandlers[Methods.StreamChat]?.({ content: "Look around", model: MODEL_ALIAS, effort: "off" }, ctx);
+    await rig.provider.hold("first-answer").reached();
+
+    await chatHandlers[Methods.SteerChat]?.({ content: "Fix the build first" }, ctx);
+    await rig.provider.hold("inserted-answer").reached();
+    await first;
+
+    const progress = () =>
+      streamEvents(rig.broadcasts)
+        .map((event) => (event as { type: string }).type)
+        .filter((type) => ["TurnBegin", "TurnContinue", "StepInterrupted", "stream_complete"].includes(type));
+    expect(ctx.getSession()?.isBusy).toBe(true);
+    expect(progress()).toEqual(["TurnBegin", "stream_complete", "TurnContinue"]);
+
+    rig.provider.hold("inserted-answer").release();
+    await ctx.getSession()?.whenIdle();
+    expect(progress().at(-1)).toBe("stream_complete");
   });
 
   it("stops a running init command without surfacing its late result", async () => {

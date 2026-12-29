@@ -21,7 +21,8 @@ import {
 } from '@moonshot-ai/core/llm/builtin/provider/index';
 import { bedrockAnthropicRequester } from '@moonshot-ai/core/llm/builtin/provider/bedrock/anthropic';
 import { bedrockModelCapability } from '@moonshot-ai/core/llm/builtin/provider/bedrock/routing';
-import { kimiRequesters } from '@moonshot-ai/core/llm/builtin/provider/kimi/index';
+import { KIMI_IMAGE_POLICY, kimiRequesters } from '@moonshot-ai/core/llm/builtin/provider/kimi/index';
+import type { ProviderImagePolicy } from '@moonshot-ai/core/llm/protocol/kit/media';
 import type { ModelCapability } from '@moonshot-ai/core/llm/request';
 import type { LlmRequester } from '@moonshot-ai/core/llm/requester';
 
@@ -40,7 +41,11 @@ export interface ProviderDefinition<N extends Protocol = Protocol> {
   readonly hostHeaders?: 'full' | 'user-agent';
   readonly requestMetadata?: boolean;
   readonly modelSource?: ModelSource;
+  readonly imagePolicy?: ProviderImagePolicy;
+  readonly maxVideoDurationSeconds?: number;
 }
+
+const KIMI_MAX_VIDEO_DURATION_SECONDS = 500;
 
 export const coreProviderRequesters = {
   openAI: openAIRequester,
@@ -176,6 +181,8 @@ registerProviderDefinition({
   hostHeaders: 'full',
   requestMetadata: true,
   modelSource: 'oauth-catalog',
+  imagePolicy: KIMI_IMAGE_POLICY,
+  maxVideoDurationSeconds: KIMI_MAX_VIDEO_DURATION_SECONDS,
 });
 
 registerProviderDefinition({
@@ -187,6 +194,8 @@ registerProviderDefinition({
   hostHeaders: 'full',
   requestMetadata: true,
   modelSource: 'oauth-catalog',
+  imagePolicy: KIMI_IMAGE_POLICY,
+  maxVideoDurationSeconds: KIMI_MAX_VIDEO_DURATION_SECONDS,
 });
 
 registerProviderDefinition({
@@ -198,4 +207,6 @@ registerProviderDefinition({
   hostHeaders: 'full',
   requestMetadata: true,
   modelSource: 'oauth-catalog',
+  imagePolicy: KIMI_IMAGE_POLICY,
+  maxVideoDurationSeconds: KIMI_MAX_VIDEO_DURATION_SECONDS,
 });

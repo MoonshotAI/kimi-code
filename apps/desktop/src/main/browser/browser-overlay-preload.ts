@@ -1,27 +1,11 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
-import { isBrowserOverlayConfig, isBrowserOverlayShown, asBrowserOverlayRendered, asBrowserOverlayVisibilityRequest, asBrowserOverlayFormAction, asBrowserOverlayActivateRequest, asBrowserOverlayDismissRequest } from '../../shared/browser-overlay';
+import { isBrowserOverlayConfig, isBrowserOverlayShown, isBrowserOverlayDismissRequest, asBrowserOverlayRendered, asBrowserOverlayVisibilityRequest, asBrowserOverlayFormAction, asBrowserOverlayActivateRequest, asBrowserOverlayDismissRequest, asBrowserOverlayHostConfirmResult } from '../../shared/browser-overlay';
 import type {
-  BrowserOverlayActivateRequest,
-  BrowserOverlayDismissRequest,
-  BrowserOverlayConfig,
-  BrowserOverlayFormAction,
-  BrowserOverlayRendered,
-  BrowserOverlayShown,
+  BrowserOverlayHostConfirmResult,
+  BrowserOverlayRendererBridge,
   BrowserOverlayVisibilityRequest,
 } from '../../shared/browser-overlay';
-
-interface BrowserOverlayRendererBridge {
-  ready: () => void;
-  rendered: (payload: BrowserOverlayRendered) => void;
-  hidden: (payload: BrowserOverlayVisibilityRequest) => void;
-  activate: (payload: BrowserOverlayActivateRequest) => void;
-  submitForm: (payload: BrowserOverlayFormAction) => void;
-  dismiss: (payload: BrowserOverlayDismissRequest) => void;
-  onConfig: (cb: (config: BrowserOverlayConfig) => void) => () => void;
-  onShown: (cb: (payload: BrowserOverlayShown) => void) => () => void;
-  onHide: (cb: (payload: BrowserOverlayVisibilityRequest) => void) => () => void;
-}
 
 function onValidated<T>(
   channel: string,
@@ -57,6 +41,11 @@ const bridge: BrowserOverlayRendererBridge = {
     const request = asBrowserOverlayDismissRequest(payload);
     if (request !== null) ipcRenderer.send('kimi:browser-overlay-dismiss', request);
   },
+  focus: () => ipcRenderer.send('kimi:browser-overlay-focus'),
+  requestHostConfirm: (payload) => {
+    const request = asBrowserOverlayVisibilityRequest(payload);
+    if (request !== null) ipcRenderer.send('kimi:browser-overlay-host-confirm-request', request);
+  },
   onConfig: (cb) => {
     const listener = (_event: unknown, payload: unknown): void => {
       if (isBrowserOverlayConfig(payload)) cb(payload);
@@ -66,6 +55,8 @@ const bridge: BrowserOverlayRendererBridge = {
   },
   onShown: (cb) => onValidated('kimi:browser-overlay-shown', isBrowserOverlayShown, cb),
   onHide: (cb) => onValidated('kimi:browser-overlay-hide', (value): value is BrowserOverlayVisibilityRequest => asBrowserOverlayVisibilityRequest(value) !== null, cb),
+  onDismissRequest: (cb) => onValidated('kimi:browser-overlay-dismiss-request', isBrowserOverlayDismissRequest, cb),
+  onHostConfirmResult: (cb) => onValidated('kimi:browser-overlay-host-confirm-result', (value): value is BrowserOverlayHostConfirmResult => asBrowserOverlayHostConfirmResult(value) !== null, cb),
 };
 
 contextBridge.exposeInMainWorld('kimiBrowserOverlay', bridge);

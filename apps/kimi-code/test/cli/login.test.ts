@@ -1,7 +1,10 @@
 import { Command } from 'commander';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { KIMI_REGION_PROFILES, OAuthAccessDeniedError } from '@moonshot-ai/kimi-code-oauth';
+import { OAuthAccessDeniedError } from '@moonshot-ai/kimi-code-account';
+import { KIMI_REGION_PROFILES } from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
+
+import { restoreProcessListenersAfterTest } from '../helpers/process';
 
 const mockLogin = vi.fn();
 const mockGetAccountProfile = vi.fn();
@@ -60,6 +63,7 @@ describe('kimi login', () => {
   let stderrSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
+    restoreProcessListenersAfterTest('SIGINT');
     mockLogin.mockReset();
     mockGetAccountProfile.mockReset();
     mockGetAccountProfile.mockResolvedValue({

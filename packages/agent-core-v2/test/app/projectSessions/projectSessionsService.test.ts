@@ -1,28 +1,28 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { LifecycleScope } from '#/app/scopes';
 import {
-  ScopeActivation,
-  _clearScopedRegistryForTests,
-  registerScopedService,
+    ScopeActivation
 } from '#/_base/di/scope';
-import { createScopedTestHost, stubPair } from '#/_base/di/test';
-import {
-  ISessionIndex,
-  type SessionCountQuery,
-  type SessionIndexStatus,
-  type SessionListQuery,
-  type SessionSummary,
-} from '#/app/sessionIndex/sessionIndex';
+import { createScopedTestHost, stubPair, type ScopedTestServices } from '#/_base/di/test';
 import type { ImplicitDecision } from '#/app/project/implicitProject';
 import { IProjectService } from '#/app/project/project';
 import { IProjectAliases } from '#/app/projectAliases/projectAliases';
 import {
-  IProjectSessions,
-  RECENT_SESSIONS_LIMIT,
+    IProjectSessions,
+    RECENT_SESSIONS_LIMIT,
 } from '#/app/projectSessions/projectSessions';
 import { ProjectSessionsService } from '#/app/projectSessions/projectSessionsService';
+import {
+    ISessionIndex,
+    type SessionCountQuery,
+    type SessionIndexStatus,
+    type SessionListQuery,
+    type SessionSummary,
+} from '#/app/sessionIndex/sessionIndex';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { HostFsError } from '#/os/interface/hostFsErrors';
+import { afterEach, describe, expect, it } from 'vitest';
+const scopedTestServices: ScopedTestServices = {
+  app: (add) => add(IProjectSessions, ProjectSessionsService, ScopeActivation.OnDemand, 'workspaceSessions'),
+};
 
 class FakeSessionIndex implements ISessionIndex {
   readonly _serviceBrand: undefined;
@@ -103,18 +103,6 @@ class FakeHostFileSystem {
 
 describe('WorkspaceSessionsService', () => {
   let currentHost: ReturnType<typeof createScopedTestHost> | undefined;
-
-  beforeEach(() => {
-    _clearScopedRegistryForTests();
-    registerScopedService(
-      LifecycleScope.App,
-      IProjectSessions,
-      ProjectSessionsService,
-      ScopeActivation.OnDemand,
-      'workspaceSessions',
-    );
-  });
-
   afterEach(() => {
     currentHost?.dispose();
     currentHost = undefined;
@@ -136,7 +124,7 @@ describe('WorkspaceSessionsService', () => {
       stubPair(IProjectAliases, aliases),
       stubPair(IProjectService, workspaces as unknown as IProjectService),
       stubPair(IHostFileSystem, hostFs as unknown as IHostFileSystem),
-    ]);
+    ], scopedTestServices);
     currentHost = host;
     return { sessions: host.app.accessor.get(IProjectSessions), index, aliases, workspaces, hostFs };
   }

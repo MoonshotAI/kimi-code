@@ -26,4 +26,4 @@ The protocol is enforced by code, not by prompt text. Every tower action goes th
 
 5. **Diagnose deaths, then close.** Inspect a dead agent's status, reason, and transcript before deciding whether to resume; resume only for transient causes, and fix or escalate systematic defects first. **A worker or reviewer stopped by the human is dead by intent: never resume, reassign, or replace it unless the human says otherwise.** Once every mission is merged or abandoned and no actionable inbox items remain, summarize each mission's output and unfinished work, then call `tower.teardown()`. Branches and `.tower/comms/` stay as audit history; live-agent protection cannot be forced, while dirty worktrees follow their documented `force` rules. Teardown does not exit tower mode.
 
-Roster resumes use `run_in_background=true` so the fleet keeps moving. If background execution is unavailable because TaskList, TaskOutput, or TaskStop is inactive, foreground resume is the documented fallback rather than abandoning recovery.
+Roster resumes use `run_in_background=true` so the fleet keeps moving.

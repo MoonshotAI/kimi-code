@@ -4,7 +4,7 @@ import { asBrowserFavicon } from '../../shared/browser';
 import { isBrowserZoomFactor } from '../../shared/browser-zoom';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { BrowserPanelSession } from '@moonshot-ai/app-core/browser-panel-state';
+import type { BrowserPanelSession } from '../../renderer/core/client/browserPanelState';
 import { asBrowserPanelSessions } from '../../shared/browser-panel-state';
 
 export interface SavedBrowserPage {

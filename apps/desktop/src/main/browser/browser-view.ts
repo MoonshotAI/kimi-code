@@ -12,9 +12,10 @@ import { BROWSER_PARTITION, browserAutoplayPolicy, browserSoundMuted, configureB
 import type { BrowserAutoplayPolicy } from '../../shared/browser-autoplay';
 import { browserAddressKind, browserSearchUrl } from '../../shared/browser-search';
 import { installFileReadFallbackGuard } from './browser-file-read-guard';
-import { app, BaseWindow, BrowserWindow, clipboard, shell, dialog, nativeTheme, session, webContents, WebContentsView } from 'electron';
+import { app, BrowserWindow, clipboard, shell, dialog, nativeTheme, session, webContents, WebContentsView } from 'electron';
 import type { MainWindow } from '../window/main-window';
-import type { DownloadItem, NavigationEntry, Rectangle, Session, View, WebContents } from 'electron';
+import { windowViewStack } from '../window/window-view-stack';
+import type { DownloadItem, NavigationEntry, Rectangle, Session, WebContents } from 'electron';
 import { existsSync } from 'node:fs';
 import { copyFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
@@ -36,11 +37,19 @@ import {
   type BrowserDeviceProfile,
   type BrowserDeviceState,
 } from '../../shared/browser-device';
-import { browserEn, browserZh } from '@moonshot-ai/app-i18n/browser';
+import { browserEn, browserZh } from '../../renderer/i18n/browser';
 import { effectiveContextMenuLocale, installBrowserContextMenu } from '../shell/context-menu';
 import { BROWSER_ANNOTATION_WORLD, browserAnnotationContextTargetScript, browserAnnotationContextTrackingScript } from './browser-annotation-script';
 import { BROWSER_LINK_CLICK_QUERY_TIMEOUT_MS, browserLinkClickedScript, browserLinkClickTrackingScript } from './browser-link-click-script';
-import { isBrowserOverlayView, observeBrowserOverlayOutsidePointer, requestBrowserAnnotationOverlayRefresh } from './browser-overlay-state';
+import { observeBrowserOverlayOutsidePointer, requestBrowserAnnotationOverlayRefresh } from './browser-overlay-state';
+import {
+  destroyBrowserPageResidency,
+  detachBrowserPageView,
+  holdBrowserPageRendering,
+  isBrowserPageDisplayed,
+  resetBrowserPageResidency,
+  syncBrowserPageResidency,
+} from './browser-page-residency';
 import { IPC } from '../ipc/ipc-channels';
 import { isRestorableBrowserUrl, type BrowserPagePersistence } from './browser-session-store';
 import { browserDebuggerGeneration, browserFocusEmulationEnabled, setBrowserFocusEmulation, isBrowserInputActive, ensureBrowserDebugger, releaseBrowserDebugger, setBrowserMouseTouchEmulation } from './browser-debugger';
@@ -73,7 +82,6 @@ interface BrowserEntry {
   soundOverride: boolean | undefined;
   bounds: BrowserBounds;
   hasVisibleBounds: boolean;
-  displayed: boolean | null;
   requestedVisible: boolean;
   pageRenderable: boolean;
   state: BrowserState;
@@ -135,7 +143,6 @@ export interface BrowserEntrySnapshot {
 }
 
 let hostWindow: MainWindow | null = null;
-let backgroundWindow: BaseWindow | null = null;
 const browserWindows = new Set<BrowserWindow>();
 const browserWindowOwners = new WeakMap<BrowserWindow, BrowserId>();
 const browserEntries = new Map<BrowserId, BrowserEntry>();
@@ -181,7 +188,6 @@ function createEntry(browserId: BrowserId): BrowserEntry {
     soundOverride: saved?.muted,
     bounds: { x: 0, y: 0, width: 1280, height: 720 },
     hasVisibleBounds: false,
-    displayed: null,
     requestedVisible: false,
     pageRenderable: false,
     state: { ...EMPTY_BROWSER_STATE, ...(saved === undefined ? {} : { ...browserStateUrl(saved.url), title: saved.title, zoomFactor: saved.zoomFactor, favicon: saved.favicon }), muted: saved?.muted ?? browserSoundMuted(saved?.url ?? '') },
@@ -233,8 +239,7 @@ function liveView(entry: BrowserEntry): WebContentsView | null {
   entry.view = null;
   entry.userAgentSync?.dispose();
   entry.userAgentSync = null;
-  liveHost()?.contentView.removeChildView(view);
-  if (backgroundWindow !== null && !backgroundWindow.isDestroyed()) backgroundWindow.contentView.removeChildView(view);
+  detachBrowserPageView(liveHost(), view);
   return null;
 }
 
@@ -468,180 +473,85 @@ function browserViewDeviceBounds(entry: BrowserEntry): BrowserBounds {
   };
 }
 
-function parkView(view: WebContentsView): void {
-  if (backgroundWindow === null || backgroundWindow.isDestroyed()) backgroundWindow = new BaseWindow({ show: false, focusable: false, skipTaskbar: true, frame: false, width: 1280, height: 720 });
-  backgroundWindow.contentView.addChildView(view);
-  view.setVisible(true);
-}
-
-const frameHolds = new WeakMap<WebContents, number>();
-
-function holdFrames(contents: WebContents): () => void {
-  const holds = frameHolds.get(contents) ?? 0;
-  frameHolds.set(contents, holds + 1);
-  if (holds === 0) contents.beginFrameSubscription(false, () => {});
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    const remaining = (frameHolds.get(contents) ?? 1) - 1;
-    if (remaining > 0) {
-      frameHolds.set(contents, remaining);
-      return;
-    }
-    frameHolds.delete(contents);
-    if (!contents.isDestroyed()) contents.endFrameSubscription();
-  };
-}
-
-function attachToHost(host: MainWindow, view: WebContentsView): void {
-  backgroundWindow?.contentView.removeChildView(view);
-  const children = host.contentView.children;
-  const hostIndex = children.indexOf(host.hostView);
-  const lowest = children.findIndex(child => child !== host.hostView);
-  let index = lowest < 0 ? children.length : lowest;
-  if (hostIndex >= 0) index = occludedBrowsers.size > 0 ? Math.min(index, hostIndex) : Math.max(index, hostIndex + 1);
-  host.contentView.addChildView(view, index);
-}
-
 const occludedBrowsers = new Set<BrowserId>();
+const focusCapturingOccludedBrowsers = new Set<BrowserId>();
 let occlusionFocusTarget: WebContents | null = null;
 
 export function isBrowserOccluded(): boolean {
   return occludedBrowsers.size > 0;
 }
 
-export function browserHostLayerOrder(host: MainWindow, occluded: boolean): View[] {
-  const others = host.contentView.children.filter(child => child !== host.hostView);
-  if (!occluded) return [host.hostView, ...others];
-  const top = others.findIndex(child => isBrowserOverlayView(child));
-  const split = top < 0 ? others.length : top;
-  return [...others.slice(0, split), host.hostView, ...others.slice(split)];
+export function isBrowserOcclusionCapturingFocus(): boolean {
+  return focusCapturingOccludedBrowsers.size > 0;
 }
 
-function placeHostView(host: MainWindow): void {
-  const occluded = occludedBrowsers.size > 0;
-  const index = browserHostLayerOrder(host, occluded).indexOf(host.hostView);
-  if (host.contentView.children.indexOf(host.hostView) !== index) host.contentView.addChildView(host.hostView, index);
-}
-
-function showsWebContents(host: MainWindow, contents: WebContents): boolean {
-  return host.contentView.children.some(child => child !== host.hostView && (child as WebContentsView).webContents === contents && child.getVisible());
-}
-
-function applyBrowserOcclusion(wasOccluded: boolean): void {
+function applyBrowserOcclusion(wasOccluded: boolean, wasCapturingFocus: boolean): void {
   const host = liveHost();
+  if (host === null) return;
   const occluded = occludedBrowsers.size > 0;
-  if (host === null || wasOccluded === occluded) return;
-  placeHostView(host);
+  const capturingFocus = focusCapturingOccludedBrowsers.size > 0;
+  const stack = windowViewStack(host);
+  if (wasOccluded !== occluded) {
+    stack.setOccluded(occluded);
+  }
+  if (wasCapturingFocus === capturingFocus) return;
   const hostContents = host.webContents;
   if (hostContents.isDestroyed()) return;
-  if (occluded) {
+  if (capturingFocus) {
     const focused = webContents.getFocusedWebContents();
-    occlusionFocusTarget = focused !== null && !focused.isDestroyed() && showsWebContents(host, focused) ? focused : null;
+    occlusionFocusTarget = focused !== null && !focused.isDestroyed() && stack.ownsVisibleChildFocus(focused) ? focused : null;
     if (occlusionFocusTarget !== null && host.isFocused()) hostContents.focus();
     return;
   }
   const target = occlusionFocusTarget;
   occlusionFocusTarget = null;
-  if (target === null || target.isDestroyed() || !showsWebContents(host, target) || !host.isFocused()) return;
+  if (target === null || target.isDestroyed() || !stack.ownsVisibleChildFocus(target) || !host.isFocused()) return;
   const focused = webContents.getFocusedWebContents();
   if (focused === null || focused === hostContents) target.focus();
 }
 
-export function setBrowserOccluded(browserId: BrowserId, occluded: boolean): void {
+export function setBrowserOccluded(browserId: BrowserId, occluded: boolean, preserveFocus = false): void {
   const wasOccluded = occludedBrowsers.size > 0;
-  if (occluded) occludedBrowsers.add(browserId);
-  else occludedBrowsers.delete(browserId);
-  applyBrowserOcclusion(wasOccluded);
+  const wasCapturingFocus = focusCapturingOccludedBrowsers.size > 0;
+  if (occluded) {
+    occludedBrowsers.add(browserId);
+    if (preserveFocus) focusCapturingOccludedBrowsers.delete(browserId);
+    else focusCapturingOccludedBrowsers.add(browserId);
+  } else {
+    occludedBrowsers.delete(browserId);
+    focusCapturingOccludedBrowsers.delete(browserId);
+  }
+  applyBrowserOcclusion(wasOccluded, wasCapturingFocus);
 }
 
 function clearBrowserOcclusion(): void {
   const wasOccluded = occludedBrowsers.size > 0;
+  const wasCapturingFocus = focusCapturingOccludedBrowsers.size > 0;
   occludedBrowsers.clear();
-  applyBrowserOcclusion(wasOccluded);
+  focusCapturingOccludedBrowsers.clear();
+  applyBrowserOcclusion(wasOccluded, wasCapturingFocus);
   occlusionFocusTarget = null;
 }
-
-const captures = new WeakMap<BrowserEntry, { active: number; lent: boolean }>();
 
 export function keepBrowserPageRendering(contents: WebContents): () => void {
   const entry = [...browserEntries.values()].find(candidate => candidate.view?.webContents === contents);
   const view = entry === undefined ? null : liveView(entry);
-  const host = liveHost();
-  if (entry === undefined || view === null || host === null || entry.displayed === null) return () => {};
-  const capture = captures.get(entry) ?? { active: 0, lent: false };
-  captures.set(entry, capture);
-  capture.active += 1;
-  const moveOut = () => {
-    if (liveView(entry) !== view || !host.contentView.children.includes(view)) return;
-    host.contentView.removeChildView(view);
-    parkView(view);
-    if (entry.displayed === true) capture.lent = true;
-    applyViewGeometry(entry);
-  };
-  const moveBack = () => {
-    if (!capture.lent) return;
-    capture.lent = false;
-    if (host.isDestroyed() || liveView(entry) !== view || entry.displayed !== true || host.contentView.children.includes(view)) return;
-    attachToHost(host, view);
-    view.setVisible(true);
-    applyViewGeometry(entry);
-  };
-  const releaseFrames = entry.displayed === false && host.isVisible() && host.contentView.children.includes(view) ? holdFrames(contents) : () => {};
-  if (!host.isVisible()) moveOut();
-  host.on('minimize', moveOut);
-  host.on('hide', moveOut);
-  host.on('restore', moveBack);
-  host.on('show', moveBack);
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    host.removeListener('minimize', moveOut);
-    host.removeListener('hide', moveOut);
-    host.removeListener('restore', moveBack);
-    host.removeListener('show', moveBack);
-    releaseFrames();
-    capture.active -= 1;
-    if (capture.active > 0) return;
-    captures.delete(entry);
-    moveBack();
-  };
+  return holdBrowserPageRendering(
+    liveHost(),
+    view,
+    () => entry !== undefined && liveView(entry) === view,
+    refreshBrowserControlSurface,
+  );
 }
 
 function applyViewGeometry(entry: BrowserEntry, refreshDeviceMetrics = false): void {
   const view = liveView(entry);
   if (view === null) return;
-  if (backgroundWindow?.isDestroyed()) backgroundWindow = null;
   const deviceChanged = syncDeviceGeometry(entry);
-  const visible = entry.requestedVisible && entry.hasVisibleBounds && entry.pageRenderable && liveHost() !== null;
-  const bounds = browserViewDeviceBounds(entry);
   const host = liveHost();
-  if (host !== null && entry.displayed !== visible) {
-    entry.displayed = visible;
-    if (visible) {
-      view.setBounds(bounds as Rectangle);
-      if (!host.contentView.children.includes(view)) attachToHost(host, view);
-      view.setVisible(true);
-    } else if (host.contentView.children.includes(view)) {
-      const wasFocused = view.webContents.isFocused();
-      view.setVisible(false);
-      if (wasFocused && host.isFocused()) host.webContents.focus();
-    } else {
-      parkView(view);
-    }
-  }
-  const parking = backgroundWindow !== null && backgroundWindow.contentView.children.includes(view) ? backgroundWindow : null;
-  if (entry.displayed === false || parking !== null) {
-    if (parking !== null) {
-      const [width = 1280, height = 720] = parking.getContentSize();
-      if (bounds.width > width || bounds.height > height) parking.setContentSize(Math.max(width, bounds.width), Math.max(height, bounds.height));
-    }
-    view.setBounds({ ...bounds, x: 0, y: 0 } as Rectangle);
-  } else if (entry.displayed === true) {
-    view.setBounds(bounds as Rectangle);
-  }
+  const visible = entry.requestedVisible && entry.hasVisibleBounds && entry.pageRenderable && host !== null;
+  const bounds = browserViewDeviceBounds(entry);
+  syncBrowserPageResidency(host, view, visible, bounds as Rectangle);
   refreshBrowserControlSurface();
   if (deviceChanged) publishState(entry);
   if ((deviceChanged || refreshDeviceMetrics) && entry.state.device !== undefined) {
@@ -851,7 +761,7 @@ function userSeesDownload(initiator: WebContents | null | undefined): boolean {
   if (popup !== undefined) return popup.isVisible();
   const entry = [...browserEntries.values()].find(candidate => candidate.view?.webContents === initiator);
   const host = liveHost();
-  return entry?.displayed === true && host !== null && host.isVisible();
+  return entry !== undefined && isBrowserPageDisplayed(entry.view) && host !== null && host.isVisible();
 }
 
 function blockAgentDownload(browserId: BrowserId, item: DownloadItem, downloadId: string | undefined, bytes: number, limit: number, streaming: boolean): void {
@@ -1322,14 +1232,14 @@ function ensureBrowserView(entry: BrowserEntry): WebContentsView {
     },
   });
   view.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#121212' : '#ffffff');
-  attachBrowserControlPage(entry.browserId, view.webContents, () => ({ visible: entry.displayed === true && entry.pageRenderable, bounds: browserViewDeviceBounds(entry), feedbackScale: entry.state.device ? 1 : view.webContents.getZoomFactor(), focusScale: entry.state.device ? entry.state.device.displayScale * hostWindowZoomFactor() : view.webContents.getZoomFactor() }));
+  attachBrowserControlPage(entry.browserId, view.webContents, () => ({ visible: isBrowserPageDisplayed(view) && entry.pageRenderable, bounds: browserViewDeviceBounds(entry), feedbackScale: entry.state.device ? 1 : view.webContents.getZoomFactor(), focusScale: entry.state.device ? entry.state.device.displayScale * hostWindowZoomFactor() : view.webContents.getZoomFactor() }));
   view.webContents.setUserAgent(baseBrowserUserAgent());
   const defaultZoomFactor = entry.state.zoomFactor ?? getBrowserData().preferences.defaultZoomFactor;
   view.webContents.setZoomFactor(defaultZoomFactor);
   syncBrowserTabSound(entry, view.webContents, entry.restoreUrl);
   entry.state = { ...entry.state, zoomFactor: defaultZoomFactor };
   entry.view = view;
-  entry.displayed = null;
+  resetBrowserPageResidency(view);
   entry.userAgentSync = createBrowserUserAgentSync(view.webContents, {
     label: 'browser',
     canOverride: () => entry.state.device === undefined && liveView(entry) === view,
@@ -1345,17 +1255,17 @@ function ensureBrowserView(entry: BrowserEntry): WebContentsView {
   });
   entry.userAgentSync.sync();
 
-  installBrowserContextMenu(view.webContents, () => entry.displayed === true && !isBrowserInputActive(view.webContents), async () => {
+  installBrowserContextMenu(view.webContents, () => isBrowserPageDisplayed(view) && !isBrowserInputActive(view.webContents), async () => {
     const generation = entry.generation;
     const targetId = `bct_${randomUUID()}`;
     const ready = await view.webContents.executeJavaScriptInIsolatedWorld(BROWSER_ANNOTATION_WORLD, [{ code: browserAnnotationContextTargetScript(targetId) }]);
     if (!ready || entry.generation !== generation) return null;
     return () => {
-      if (liveView(entry) !== view || entry.generation !== generation || entry.displayed !== true) return;
+      if (liveView(entry) !== view || entry.generation !== generation || !isBrowserPageDisplayed(view)) return;
       liveHost()?.webContents.send(IPC.browserAnnotationRequested, { browserId: entry.browserId, targetId });
     };
   }, (url, target) => openBrowserLink(entry, url, target));
-  observeBrowserOverlayOutsidePointer(view.webContents, () => entry.displayed === true && !isBrowserInputActive(view.webContents));
+  observeBrowserOverlayOutsidePointer(view.webContents, () => isBrowserPageDisplayed(view) && !isBrowserInputActive(view.webContents));
 
   installBrowserWindowOpenHandler(entry, view.webContents, url => handleNavigationTarget(entry, url));
   let closingHistory: BrowserHistorySnapshot | null = null;
@@ -1560,8 +1470,7 @@ function disposeView(entry: BrowserEntry, preserveRequestedVisible = false): voi
   entry.userAgentSync = null;
   if (view !== null) {
     view.setVisible(false);
-    liveHost()?.contentView.removeChildView(view);
-    if (backgroundWindow !== null && !backgroundWindow.isDestroyed()) backgroundWindow.contentView.removeChildView(view);
+    detachBrowserPageView(liveHost(), view);
     appClosedViews.add(view);
     const contents = view.webContents as WebContents | undefined;
     if (contents !== undefined && !contents.isDestroyed()) contents.close();
@@ -1604,13 +1513,15 @@ function configurePageDialogs(): void {
 export function attachBrowserWindow(win: MainWindow): void {
   if (hostWindow !== win) {
     occludedBrowsers.clear();
+    focusCapturingOccludedBrowsers.clear();
     occlusionFocusTarget = null;
   }
   hostWindow = win;
+  windowViewStack(win).setOccluded(occludedBrowsers.size > 0);
   configurePageDialogs();
   attachBrowserControlWindow(win);
   for (const entry of browserEntries.values()) {
-    entry.displayed = null;
+    resetBrowserPageResidency(entry.view);
     applyViewGeometry(entry);
   }
   win.webContents.on('zoom-changed', () => {
@@ -1632,6 +1543,7 @@ export function attachBrowserWindow(win: MainWindow): void {
   win.once('closed', () => {
     if (hostWindow !== win) return;
     occludedBrowsers.clear();
+    focusCapturingOccludedBrowsers.clear();
     occlusionFocusTarget = null;
     destroyBrowserView();
     hostWindow = null;
@@ -2789,8 +2701,7 @@ export function destroyBrowserView(): void {
   browserEntries.clear();
   agentAttributedTabs.clear();
   userDownloadTabs.clear();
-  if (backgroundWindow !== null && !backgroundWindow.isDestroyed()) backgroundWindow.destroy();
-  backgroundWindow = null;
+  destroyBrowserPageResidency();
 }
 
 export async function updateBrowserFocusEmulation(browserId: BrowserId, enabled: boolean): Promise<BrowserState> {

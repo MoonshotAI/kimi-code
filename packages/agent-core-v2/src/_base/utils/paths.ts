@@ -12,6 +12,12 @@ export function isWindowsAbsolutePath(value: string): boolean {
   return /^[A-Za-z]:[\\/]/.test(value) || /^[\\/]{2}[^\\/]+[\\/][^\\/]+/.test(value);
 }
 
+export function homeRelativePath(value: string, homeDir: string): string | undefined {
+  if (value === '~') return '';
+  const isHome = value.startsWith('~/') || (value.startsWith('~\\') && isWindowsAbsolutePath(homeDir));
+  return isHome ? value.slice(2) : undefined;
+}
+
 export function resolvePath(base: string, value: string): string {
   if (isWindowsAbsolutePath(base)) {
     return nodePath.win32.resolve(base, value).replaceAll('\\', '/');

@@ -13,8 +13,8 @@
  * Measures warm steady frames, one-line scrolling, streaming updates to the
  * final assistant message, and width changes that invalidate Markdown caches.
  *
- * Run from the repository root:
- *   node --experimental-strip-types packages/tui/test/alt-screen-large-transcript-bench.ts
+ * Run from the repository root, on TuiAltScreen or on TuiDomScreen:
+ *   node --experimental-strip-types packages/pi-tui/test/alt-screen-large-transcript-bench.ts [alt|dom]
  */
 
 import { performance } from "node:perf_hooks";
@@ -25,6 +25,7 @@ import { VStack } from "../src/components/v-stack.ts";
 import type { Terminal } from "../src/terminal.ts";
 import { Container } from "../src/tui.ts";
 import { TuiAltScreen } from "../src/tui-alt-screen.ts";
+import { TuiDomScreen } from "../src/tui-dom-screen.ts";
 
 const COLUMNS = 80;
 const ROWS = 50;
@@ -134,7 +135,9 @@ const root = new VStack([
 	{ component: dock, basis: "auto", minSize: 1 },
 ]);
 const terminal = new NullTerminal();
-const tui = new TuiAltScreen(terminal, false, "/tmp/pi-tui-bench");
+const host = process.argv[2] ?? "alt";
+if (host !== "alt" && host !== "dom") throw new Error(`Unknown host ${host}: pass alt or dom`);
+const tui = host === "dom" ? new TuiDomScreen(terminal) : new TuiAltScreen(terminal, false, "/tmp/pi-tui-bench");
 tui.setLayoutRoot(root);
 tui.start();
 tui.renderNow();
