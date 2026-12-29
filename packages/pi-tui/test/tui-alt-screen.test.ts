@@ -19,6 +19,7 @@ import { VStack } from "../src/components/v-stack.ts";
 import { getKeybindings, KeybindingsManager, setKeybindings, TUI_KEYBINDINGS } from "../src/keybindings.ts";
 import type { ScreenLabels } from "../src/screen-labels.ts";
 import {
+	encodeITerm2,
 	encodeKitty,
 	hyperlink,
 	registerKittyImageMetadata,
@@ -1868,6 +1869,29 @@ describe("TuiAltScreen", () => {
 			assert.ok(
 				terminal.events.slice(eventCount).some((event) => event.type === "write" && event.data.includes("\x1b[2J")),
 			);
+			tui.stop();
+		} finally {
+			resetCapabilitiesCache();
+		}
+	});
+
+	it("shows only the text of a line that places a multi-row iTerm2 image", async () => {
+		setCapabilities({ images: "iterm2", trueColor: true, hyperlinks: true });
+		try {
+			const terminal = new VirtualTerminal(40, 6);
+			const tui = new TuiAltScreen(terminal);
+			const image = `\x1b[2A${encodeITerm2("AAAAmBBBBCCCCDDDDEEEEFFFF", { width: 10, height: 3 })}`;
+			let label = "first label";
+			tui.addChild({ render: () => ["", "", label + image, "after"], invalidate: () => {} });
+			tui.start();
+			await terminal.waitForRender();
+			const rows = () => terminal.getViewport().map((row) => row.trimEnd());
+			assert.deepStrictEqual(rows(), ["", "", "first label", "after", "", ""]);
+
+			label = "label";
+			tui.requestRender();
+			await terminal.waitForRender();
+			assert.deepStrictEqual(rows(), ["", "", "label", "after", "", ""]);
 			tui.stop();
 		} finally {
 			resetCapabilitiesCache();

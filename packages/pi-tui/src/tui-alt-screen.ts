@@ -46,6 +46,7 @@ import {
 	type ImageProtocol,
 	isImageLine,
 	setCapabilities,
+	stripImageSequences,
 	type TerminalCapabilities,
 } from "./terminal-image.ts";
 import {
@@ -2307,8 +2308,7 @@ export class TuiAltScreen extends AltScreenTuiBase {
 	}
 }
 
-/** The text of a line with an image, without its styles; none when the line moves the cursor to place the image. */
+/** The text of a line with an image, without its styles. */
 function textOfImageLine(line: string): string {
-	const text = stripTerminalSequences(line);
-	return text.includes("\x1b") ? "" : text;
+	return stripTerminalSequences(stripImageSequences(line));
 }
