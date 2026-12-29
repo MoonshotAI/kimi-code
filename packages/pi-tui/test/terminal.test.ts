@@ -1,5 +1,7 @@
 import assert from "node:assert";
+import { once } from "node:events";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
+import { MessageChannel } from "node:worker_threads";
 import { setKittyProtocolActive } from "../src/keys.ts";
 import {
 	normalizeAppleTerminalInput,
@@ -775,10 +777,11 @@ describe("ProcessTerminal drainInput", () => {
 			});
 
 			harness.emitStdin("\x1b[?62;22c");
-			// A tick callback runs once the microtasks queued before it are done.
-			await new Promise<void>((resolve) => {
-				process.nextTick(resolve);
-			});
+			// A message arrives in a later turn of the event loop, once all ticks and microtasks of this one are done.
+			const { port1, port2 } = new MessageChannel();
+			port2.postMessage("turn over");
+			await once(port1, "message");
+			port1.close();
 			assert.equal(resolved, false);
 
 			mock.timers.tick(0);
