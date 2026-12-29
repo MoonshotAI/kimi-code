@@ -16012,6 +16012,38 @@ max_context_size = 262144
     expect(refreshProviderModels).not.toHaveBeenCalled();
   });
 
+  it('tells a removed workspace member apart from an expired login when /model refreshes', async () => {
+    const { driver } = await makeDriver(makeSession(), {
+      getConfig: vi.fn(async () => ({
+        models: {
+          k2: { provider: 'managed:kimi-code', model: 'kimi-k2', maxContextSize: 100 },
+        },
+      })),
+    });
+    const tui = driver as unknown as KimiTUI;
+    const revoked = vi
+      .spyOn(tui.authFlow, 'handleBusinessMembershipRevoked')
+      .mockResolvedValue(undefined);
+    vi.spyOn(tui.authFlow, 'noteManagedLoginRejected').mockResolvedValue(true);
+    vi.spyOn(tui.authFlow, 'refreshOAuthProviderModels').mockResolvedValue({
+      changed: [],
+      unchanged: [],
+      failed: [{ provider: 'managed:kimi-code', reason: BUSINESS_MEMBERSHIP_REVOKED_MESSAGE }],
+    });
+
+    driver.handleUserInput('/model');
+
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain(
+        'Run /login to sign in to another workspace',
+      );
+    });
+    expect(revoked).toHaveBeenCalledOnce();
+    const transcript = stripSgr(renderTranscript(driver));
+    expect(transcript).not.toContain('OAuth login expired');
+    expect(transcript).not.toContain('Skipped refreshing');
+  });
+
   it('opens /model picker after 2s when OAuth refresh is still pending', async () => {
     const { driver } = await makeDriver(makeSession(), {
       getConfig: vi.fn(async () => ({

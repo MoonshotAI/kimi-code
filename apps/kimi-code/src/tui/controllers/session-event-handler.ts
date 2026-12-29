@@ -56,6 +56,7 @@ import {
 } from '../constant/kimi-tui';
 import { buildGoalCompletionMessage } from '../utils/goal-completion';
 import { revokeCliBusinessMembership } from '../utils/business-membership';
+import { isRejectedManagedLoginError } from '../utils/login-rejected';
 import {
   argsRecord,
   formatErrorPayload,
@@ -1188,7 +1189,10 @@ export class SessionEventHandler {
       this.host.showError(message);
       return;
     }
-    if (event.code === OAUTH_LOGIN_REQUIRED_CODE) {
+    if (
+      event.code === OAUTH_LOGIN_REQUIRED_CODE ||
+      isRejectedManagedLoginError(event, this.host.state.appState)
+    ) {
       this.host.programStatus?.setAuthRequired(true);
       this.host.showError(t(OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE));
       return;
