@@ -39,6 +39,7 @@ import { Popover } from "./dom/popover.ts";
 import { deliverResizeObservations } from "./dom/resize-observer.ts";
 import { ElementSelectionModel, PageSelection } from "./dom/selection.ts";
 import { handleKeySymbol, handlePasteSymbol, TextControl } from "./dom/text-control.ts";
+import { FrameCache } from "./frame-cache.ts";
 import { decodePastedControlKeys, describeKeyEvent, isKeyRelease, matchesKey } from "./keys.ts";
 import {
 	getScrollbarPaint,
@@ -143,32 +144,6 @@ interface ScrollbarGlyph {
 /** A scroll bar a frame drew, in the rows of the document, with the view it scrolls. */
 interface DrawnScrollbar extends ScrollbarPaint {
 	readonly view: ScrollView;
-}
-
-class FrameCache<T> {
-	private readonly create: (key: string) => T;
-	private current = new Map<string, T>();
-	private last = new Map<string, T>();
-	private beforeLast = new Map<string, T>();
-
-	constructor(create: (key: string) => T) {
-		this.create = create;
-	}
-
-	get(key: string): T {
-		let value = this.current.get(key);
-		if (value === undefined) {
-			value = this.last.get(key) ?? this.beforeLast.get(key) ?? this.create(key);
-			this.current.set(key, value);
-		}
-		return value;
-	}
-
-	endFrame(): void {
-		this.beforeLast = this.last;
-		this.last = this.current;
-		this.current = new Map();
-	}
 }
 
 /**
@@ -854,7 +829,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		paintHighlights(this.document, buffer);
 		for (const paint of scrollbars) this.paintScrollbar(buffer, paint, frame.content);
 
-		buffer.moveRowsUp(contentOffset);
+		buffer.scrollRows(0, height - 1, contentOffset);
 		const selectedLayer = selected && this.selectionModel.layerOf(selected);
 		if (selected && !selectedLayer) this.selectionModel.highlight(selected, buffer, contentOffset);
 		const layers: FrameLayer[] = [{ images: contentImages, boxes: [] }];
@@ -885,19 +860,16 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			fullRedraw,
 			this.imagesNeedRedraw(images, buffer),
 		);
-		this.terminal.write(
-			this.presenter.present(buffer, {
-				fullRedraw,
-				rewriteRows: imageFrame.rewriteRows,
-				before: imageFrame.before,
-				images: imageFrame.rewriteRows
-					? images.map(({ row, column }, index) => ({ row, column, sequence: imageFrame.lines[index]! }))
-					: [],
-				imagesLast: imageFrame.drawImagesLast,
-				cursor,
-				showHardwareCursor: this.getShowHardwareCursor(),
-			}),
-		);
+		const output = this.presenter.present(buffer, {
+			fullRedraw,
+			rewriteRows: imageFrame.rewriteRows,
+			before: imageFrame.before,
+			images: images.map(({ row, column }, index) => ({ row, column, sequence: imageFrame.lines[index]! })),
+			imagesLast: imageFrame.drawImagesLast,
+			cursor,
+			showHardwareCursor: this.getShowHardwareCursor(),
+		});
+		if (output !== "") this.terminal.write(output);
 		this.presentedWidth = width;
 		this.presentedHeight = height;
 		this.images = images;

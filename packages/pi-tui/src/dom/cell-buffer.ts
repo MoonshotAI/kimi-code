@@ -335,6 +335,16 @@ export const CellAttr = {
 export const CONTINUATION = "";
 export const SPACE = " ";
 
+/** `cells.copyWithin(to, from, fromEnd)`, which takes many times as long on an array that is not a typed one. */
+function moveCells<T>(cells: T[], to: number, from: number, fromEnd: number): T[] {
+	if (to < from) {
+		for (let index = from; index < fromEnd; index++) cells[index + to - from] = cells[index]!;
+	} else {
+		for (let index = fromEnd - 1; index >= from; index--) cells[index + to - from] = cells[index]!;
+	}
+	return cells;
+}
+
 export class CellBuffer {
 	readonly width: number;
 	readonly height: number;
@@ -455,18 +465,25 @@ export class CellBuffer {
 		this.paintersRecorded = false;
 	}
 
-	/** Moves every cell up by `rows` rows, and blanks the rows it leaves at the bottom. */
-	moveRowsUp(rows: number): void {
-		if (rows <= 0) return;
-		const offset = Math.min(rows, this.height) * this.width;
-		const fillFrom = this.chars.length - offset;
-		this.chars.copyWithin(0, offset).fill(SPACE, fillFrom);
-		this.links.copyWithin(0, offset).fill("", fillFrom);
-		this.hrefs.copyWithin(0, offset).fill("", fillFrom);
-		if (this.paintersRecorded) this.painters.copyWithin(0, offset).fill(undefined, fillFrom);
-		this.fg.copyWithin(0, offset).fill(0, fillFrom);
-		this.bg.copyWithin(0, offset).fill(0, fillFrom);
-		this.attrs.copyWithin(0, offset).fill(0, fillFrom);
+	/**
+	 * Moves the cells of rows `top` to `bottom` up by `rows` rows, or down by `-rows`, and blanks the rows that leaves,
+	 * as a terminal scrolls a region of its screen.
+	 */
+	scrollRows(top: number, bottom: number, rows: number): void {
+		const start = top * this.width;
+		const end = (bottom + 1) * this.width;
+		const offset = Math.min(Math.abs(rows), bottom + 1 - top) * this.width;
+		if (offset === 0) return;
+		const [to, from, blankFrom] = rows > 0 ? [start, start + offset, end - offset] : [start + offset, start, start];
+		const fromEnd = from + end - start - offset;
+		const blankTo = blankFrom + offset;
+		moveCells(this.chars, to, from, fromEnd).fill(SPACE, blankFrom, blankTo);
+		moveCells(this.links, to, from, fromEnd).fill("", blankFrom, blankTo);
+		moveCells(this.hrefs, to, from, fromEnd).fill("", blankFrom, blankTo);
+		if (this.paintersRecorded) moveCells(this.painters, to, from, fromEnd).fill(undefined, blankFrom, blankTo);
+		this.fg.copyWithin(to, from, fromEnd).fill(0, blankFrom, blankTo);
+		this.bg.copyWithin(to, from, fromEnd).fill(0, blankFrom, blankTo);
+		this.attrs.copyWithin(to, from, fromEnd).fill(0, blankFrom, blankTo);
 	}
 
 	private recordPainter(painter: Element | undefined, start: number, end: number): void {

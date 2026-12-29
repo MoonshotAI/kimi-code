@@ -243,7 +243,7 @@ function imageCommands(output: string): string[] {
 		} else if (sequence === "\x1b[2J") {
 			commands.push("clear screen");
 		} else {
-			const erasedAfter = output.slice(match.index + sequence.length).split("\x1b[2K").length - 1;
+			const erasedAfter = output.slice(match.index + sequence.length).split("\x1b[K").length - 1;
 			commands.push(`row ${row}, ${erasedAfter} rows erased after: ${sequence}`);
 		}
 	}
