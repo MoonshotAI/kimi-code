@@ -125,7 +125,7 @@ describe('Kimi client session work reconnect baseline', () => {
       session(liveWork.id, false, false),
       {
         ...session(liveTurn.id, false, false),
-        lastTurnReason: 'completed' as const,
+        lastTurnReason: 'failed' as const,
       },
       (() => {
         const value = session(interaction.id, false, false);
