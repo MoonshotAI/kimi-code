@@ -16,6 +16,8 @@ import type { ToolAccesses, ToolResultSpill } from '#/tool/toolContract';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 import type { AgentToolResultData } from './toolResult';
 
+export const MCP_READ_ONLY_APPROVAL = Symbol('mcp-read-only');
+
 export interface AgentToolPrepared {
   interruptionResult?: (abort: ToolAbort) => AgentToolResultData | undefined;
   readonly accesses?: ToolAccesses | undefined;
@@ -24,6 +26,7 @@ export interface AgentToolPrepared {
   readonly description?: string | undefined;
   readonly approvalRule?: string | undefined;
   readonly readOnlyHint?: true | undefined;
+  readonly isTrustedMcpReadOnly?: (args: unknown) => boolean;
   readonly matchesRule?: ((ruleArgs: string, decision?: PermissionRuleDecision) => boolean) | undefined;
   readonly pathUnresolved?: boolean | undefined;
 }
@@ -44,6 +47,7 @@ export interface AgentToolExecutionMetadata {
   readonly display?: ToolInputDisplay | undefined;
   readonly description?: string | undefined;
   readonly approvalRule: string;
+  readonly isTrustedMcpReadOnly?: (args: unknown) => boolean;
   readonly matchesRule?: ((ruleArgs: string, decision?: PermissionRuleDecision) => boolean) | undefined;
   readonly pathUnresolved?: boolean | undefined;
 }

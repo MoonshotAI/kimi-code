@@ -3,7 +3,6 @@ import { computed, h, nextTick, onUnmounted, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import { formatTokens } from '../../core/lib';
-import { useContextInspector } from '../../core/composables';
 import {
   useActiveSession,
   useCompactionStatus,
@@ -15,7 +14,7 @@ import {
   useSessionActivity,
 } from '../../client/composables';
 import { configStore } from '../../client/stores';
-import { ContextRing, Icon, Menu, Tooltip } from '../../ui';
+import { ContextRing, Icon, Menu } from '../../ui';
 import BottomSheet from '../dialogs/BottomSheet.vue';
 import { resolveContextUsageParts } from './ContextComposition.vue';
 import ContextSummaryBody, { resolveCompactPhase } from './ContextSummaryBody.vue';
@@ -39,7 +38,6 @@ const { status } = useConversationStatus();
 const { config } = storeToRefs(configStore());
 const { compaction, pendingCompaction } = useCompactionStatus();
 const { cancelScheduledCompaction } = usePromptPipeline();
-const { contextInspectorEnabled } = useContextInspector();
 
 const running = computed(() => activity.value !== 'idle');
 const compacting = computed(() =>
@@ -94,7 +92,6 @@ const ctxUsed = computed(() =>
 const ctxMax = computed(() =>
   props.thread !== undefined ? (props.thread.ctxMax ?? ctxSnapshot.value?.tokens.max) : status.value?.ctxMax,
 );
-const showsBreakdown = computed(() => props.thread !== undefined || contextInspectorEnabled.value);
 
 function clearCtxHoverCloseTimer(): void {
   if (ctxHoverCloseTimer !== null) {
@@ -207,7 +204,7 @@ const ctxTooltip = computed(() => {
   const maxRaw = ctxMax.value ?? 0;
   const used = formatTokens(usedRaw);
   const max = formatTokens(maxRaw);
-  const base = showsBreakdown.value && maxRaw > 0
+  const base = maxRaw > 0
     ? t('inspector.ringTooltipWithMax', { used, remaining: formatTokens(Math.max(0, maxRaw - usedRaw)), max, pct: pct.value })
     : t('status.ctxTooltip', { used, max, pct: pct.value });
   if (compactPhase.value === 'queued') return `${t('inspector.compactQueued')} · ${base}`;
@@ -247,7 +244,6 @@ defineExpose({ open: ctxCardOpen, close: closeCtxCard });
 <template>
   <template v-if="!hidden">
     <button
-      v-if="showsBreakdown"
       ref="ctxBtnRef"
       type="button"
       class="ctx-group ctx-trigger"
@@ -263,16 +259,6 @@ defineExpose({ open: ctxCardOpen, close: closeCtxCard });
       <ContextRing :pct="pct" :indeterminate="compacting" />
       <Icon v-if="compactPhase === 'queued'" class="ctx-queued-icon" name="clock" size="sm" />
     </button>
-    <Tooltip v-else :text="ctxTooltip">
-      <span
-        class="ctx-group"
-        role="img"
-        tabindex="0"
-        :aria-label="ctxTooltip"
-      >
-        <ContextRing :pct="pct" :indeterminate="compacting" />
-      </span>
-    </Tooltip>
   </template>
 
   <Transition name="ui-menu-pop">

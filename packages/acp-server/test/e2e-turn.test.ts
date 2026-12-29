@@ -107,10 +107,10 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     homeDir = await mkdtemp(join(tmpdir(), 'acp-e2e-turn-'));
     model = createFakeModel();
     await model.listen();
-    await writeKimiConfig(homeDir, {
+    await writeKimiConfig(homeDir,{ ...{
       ...fakeModelConfig(model, { type: protocol, capabilities: imageInput ? ['image_in'] : undefined }),
       ...defaults,
-    });
+    }, promptPrediction: { enabled: false } });
     client = await createTestClient({ homeDir });
     await client.send('initialize', { protocolVersion: 1, clientCapabilities });
     if (clientCapabilities['terminal'] === true) installTerminalClient(client);
@@ -1462,7 +1462,7 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
     homeDir = await mkdtemp(join(tmpdir(), 'acp-builtin-'));
     model = createFakeModel();
     await model.listen();
-    await writeKimiConfig(homeDir, fakeModelConfig(model, { type: 'openai' }));
+    await writeKimiConfig(homeDir,{ ...fakeModelConfig(model, { type: 'openai' }), promptPrediction: { enabled: false } });
     client = await createTestClient({ homeDir });
     await client.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
     return client;
@@ -1716,7 +1716,7 @@ describe('acp-server terminal reverse-RPC (clientCapabilities.terminal)', () => 
     homeDir = await mkdtemp(join(tmpdir(), 'acp-terminal-'));
     model = createFakeModel();
     await model.listen();
-    await writeKimiConfig(homeDir, { ...fakeModelConfig(model, { type: 'openai' }), ...defaults });
+    await writeKimiConfig(homeDir,{ ...{ ...fakeModelConfig(model, { type: 'openai' }), ...defaults }, promptPrediction: { enabled: false } });
     client = await createTestClient({ homeDir });
     await client.send('initialize', { protocolVersion: 1, clientCapabilities });
     return client;

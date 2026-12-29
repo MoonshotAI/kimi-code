@@ -622,7 +622,7 @@ describe('window lifecycle telemetry', () => {
     expect(phases()).toEqual(['window_shown', 'renderer_loaded', 'renderer_ready']);
 
     expect(mocks.trackDesktopEvent.mock.calls.filter((call) => call[0] === 'startup_timing').map((call) => call[1])).toEqual(
-      ['window_shown', 'renderer_loaded', 'renderer_ready'].map((phase) => ({ phase, duration_ms: expect.any(Number), engine_process: 'inline' })),
+      ['window_shown', 'renderer_loaded', 'renderer_ready'].map((phase) => ({ phase, duration_ms: expect.any(Number), engine_process: 'utility' })),
     );
   });
 

@@ -452,7 +452,7 @@ describe('extractTurnSearchSegments', () => {
             name: 'Glob',
             arg: JSON.stringify({ pattern: '**/*.vue', path: 'src/features' }),
             status: 'ok',
-            output: ['src/features/A.vue', 'src/features/B.vue'],
+            output: ['Files covered by a Read or Glob deny rule are never included in the results.', 'src/features/A.vue', 'src/features/B.vue'],
           },
         },
       ],
@@ -796,6 +796,26 @@ describe('extractTurnSearchSegments', () => {
     expect(turnSearchCacheKey(agentModelTurn, 0, makeContext(agentOpts))).not.toBe(
       turnSearchCacheKey(agentModelTurn, 0, makeContext(baseOpts)),
     );
+
+    const streamingAgentTurn: ChatTurn = {
+      id: 'a-agent-streaming',
+      role: 'assistant',
+      no: 15,
+      text: '',
+      blocks: [
+        {
+          kind: 'tool',
+          tool: {
+            id: 'ag-stream',
+            name: 'Agent',
+            arg: '{"description":"Audit renderer layering","subagent_type":"explore","run_in_background":true,"prompt":"You are a read-only',
+            status: 'running',
+          },
+        },
+      ],
+    };
+    expect(countInTurn(streamingAgentTurn, 'Audit renderer layering', baseOpts)).toBe(1);
+    expect(countInTurn(streamingAgentTurn, msg('tools.agent.backgroundAgent'), baseOpts)).toBe(1);
 
     const restBrowserTool = {
       id: 'br-rest-1',

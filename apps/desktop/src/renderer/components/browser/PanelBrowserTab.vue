@@ -562,7 +562,7 @@ onUnmounted(() => {
       @open-thread="pageControls?.openThread?.(browserId)"
     />
 
-    <Banner v-if="localError !== null" class="pb-operation-error" variant="danger" role="alert">
+    <Banner v-if="localError !== null" class="pb-operation-error" tone="danger" role="alert">
       {{ localError }}
     </Banner>
 
@@ -573,6 +573,7 @@ onUnmounted(() => {
         class="pb-find-input"
         size="sm"
         type="search"
+        clearable
         autocomplete="off"
         :placeholder="t('browser.find.placeholder')"
         :aria-label="t('browser.find.placeholder')"

@@ -257,6 +257,21 @@ describe('keys pressed before the interface has loaded', () => {
     expect(submitted).toEqual(['/help']);
   });
 
+  it('keeps the draft after a command interrupts replay of a rapid paste', () => {
+    const stdio = useFakeStdio();
+    const early = showEarly();
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setImmediate', 'clearImmediate'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    stdio.type('/help\rtext\r');
+    const { editor, submitted } = realEditor(early);
+    early.replay(editor, { canSubmit: () => submitted.length === 0, disablePasteBurst: false });
+    vi.advanceTimersByTime(QUIET_MS * 2);
+    expect(submitted).toEqual(['/help']);
+    expect(editor.getText()).toBe('text');
+  });
+
   it('are kept as text without sending when a dialog has replaced the input box', async () => {
     const stdio = useFakeStdio();
     const early = showEarly();

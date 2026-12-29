@@ -6,6 +6,7 @@ import { Icon } from '../../../ui';
 import { Markdown } from '../../../markdown';
 import type { AppProjectThread, AppProjectThreadStatus } from '../../../core/api';
 import type { ToolCall } from '../../../core/client/types';
+import { modelsStore, projectsStore, sessionsStore } from '../../../client/stores';
 import ThreadMark from '../../projects/ThreadMark.vue';
 import { clockTime, threadStatusLabel, waitReasonText } from '../../projects/threadPresentation';
 import ActivityLine, { type ActivityKind } from '../ActivityLine.vue';
@@ -14,6 +15,7 @@ import { useHistoryState } from '../historyState';
 import { useProjectChatContext } from '../projectChatContext';
 import { THREAD_BRIEF_REF } from '../projectMessageView';
 import { projectToolKind, projectToolResult, toolThread } from '../projectTools';
+import { threadConfigureSummary } from '../threadConfigureSummary';
 import { parseArgRecord, str } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
 
@@ -123,8 +125,15 @@ const body = computed(() => {
   return answerText.value;
 });
 
-const quiet = computed(() => {
-  if (kind.value === 'threadconfigure') return { icon: 'sliders', text: titled(t, 'projects.activity.configured', { name: first.value.title }) };
+const quiet = computed<{ icon: string; text: string; hint?: string }>(() => {
+  if (kind.value === 'threadconfigure') {
+    const projectId = sessionsStore().sessions.find((session) => session.id === sessionsStore().activeSessionId)?.projectId;
+    const roles = (projectId === undefined ? undefined : projectsStore().detailById[projectId]?.roles) ?? [];
+    return {
+      icon: 'sliders',
+      ...threadConfigureSummary({ tool: props.tool, title: first.value.title, models: modelsStore().models, roles, t }),
+    };
+  }
   if (kind.value === 'listmodels') return { icon: 'model', text: t('projects.activity.listedModels') };
   return { icon: 'tower-check-threads', text: t('projects.activity.listed') };
 });
@@ -202,7 +211,7 @@ function openThread(id: string): void {
 <template>
   <ToolDisclosure v-if="failed" status="error" :open="open" :expandable="failure.reason !== ''" @toggle="toggle">
     <template #leading><Icon :name="failure.icon" size="sm" /></template>
-    <span class="tl-dim">{{ failure.text }}</span>
+    <span class="tl-dim" :data-hint="kind === 'threadconfigure' ? quiet.hint : undefined">{{ failure.text }}</span>
     <template #body><p class="ptt-reason">{{ failure.reason }}</p></template>
   </ToolDisclosure>
   <ActivityLine
@@ -271,7 +280,8 @@ function openThread(id: string): void {
   <ActivityLine v-else-if="line" :kind="line.kind" :title="line.title" :name="first.title" :branch="kind === 'threadmove' ? moveFolder : undefined" :target="target" :icon="lineIcon" :status="lineStatus" @open="openThread" />
   <ToolDisclosure v-else :status="tool.status" :open="false" :expandable="false">
     <template #leading><Icon :name="quiet.icon" size="sm" /></template>
-    <span class="tl-name">{{ quiet.text }}</span>
+    <span v-if="kind === 'threadconfigure'" class="tl-dim" :data-hint="quiet.hint">{{ quiet.text }}</span>
+    <span v-else class="tl-name">{{ quiet.text }}</span>
   </ToolDisclosure>
 </template>
 

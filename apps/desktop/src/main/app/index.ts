@@ -54,7 +54,7 @@ if (process.platform === 'win32' && process.argv.includes('--restore-lid-sleep-o
       version: app.getVersion(),
       packaged: app.isPackaged,
       log,
-    })?.flushSoonAfter(onStartupStep);
+    })?.pruneAfterStartup(onStartupStep);
     logRuntimeEnvironmentBootIssue(log);
     logLaunchBanner();
     logPrPreviewBootOutcome(log);

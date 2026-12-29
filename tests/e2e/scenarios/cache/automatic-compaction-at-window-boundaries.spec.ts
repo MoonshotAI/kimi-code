@@ -3,7 +3,8 @@ import { read, say, withUsage } from '@moonshot-ai/testkit/model';
 import { expect, expectCompactionChain, expectSummary, scenario } from '../../support/scenario';
 
 const windows = [
-  { size: 131_072, ratio: 0.7, threshold: 81_072 },
+  { size: 131_072, ratio: 0.7, reserve: 50_000, threshold: 81_072 },
+  { size: 131_072, ratio: 0.7, threshold: 91_751 },
   { size: 131_072, ratio: 0.85, reserve: 131_072, threshold: 111_412 },
   { size: 131_072, ratio: 0.5, reserve: 131_073, threshold: 65_536 },
   { size: 262_144, ratio: 0.5, threshold: 131_072 },

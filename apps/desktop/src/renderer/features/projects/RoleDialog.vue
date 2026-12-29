@@ -9,7 +9,7 @@ import type {
   AppProjectToolServer,
   PutProjectRoleInput,
 } from '../../core/api';
-import { Button, Dialog, Field, Icon, IconButton, Input, Textarea } from '../../ui';
+import { Button, Dialog, FormField, Icon, IconButton, Input, Textarea } from '../../ui';
 import { useBackStep, useIsMobile } from '../../client/composables';
 import ConflictChoice from './ConflictChoice.vue';
 import IconColorButton from './IconColorButton.vue';
@@ -214,7 +214,7 @@ useBackStep(() => props.open, leave);
     panel-class="role-dialog"
     :padded="false"
     hide-close
-    :initial-focus="isMobile ? undefined : '.role-name-input'"
+    :initial-focus="isMobile ? undefined : '.role-name-input input'"
     @close="leave"
   >
     <div class="frame">
@@ -250,14 +250,14 @@ useBackStep(() => props.open, leave);
           <template v-if="part === 'general'">
             <div class="role-name">
               <IconColorButton v-model:icon="draft.icon" v-model:color="draft.color" />
-              <Field class="role-grow" :label="t('projectDetails.roleDialog.name')">
+              <FormField class="role-grow" :label="t('projectDetails.roleDialog.name')">
                 <Input
                   v-model="draft.name"
                   class="role-name-input"
                   :aria-label="t('projectDetails.roleDialog.name')"
                   :placeholder="t('projectDetails.roleDialog.name')"
                 />
-              </Field>
+              </FormField>
             </div>
             <template v-for="name in (['icon', 'color', 'name'] as const)" :key="name">
               <ConflictChoice
@@ -268,7 +268,7 @@ useBackStep(() => props.open, leave);
                 @mine="resolve(name, 'mine')"
               />
             </template>
-            <Field :label="t('projectDetails.roleDialog.whenToUse')">
+            <FormField :label="t('projectDetails.roleDialog.whenToUse')">
               <Textarea
                 v-model="draft.whenToUse"
                 class="role-when"
@@ -284,8 +284,8 @@ useBackStep(() => props.open, leave);
                 @theirs="resolve('whenToUse', 'theirs')"
                 @mine="resolve('whenToUse', 'mine')"
               />
-            </Field>
-            <Field class="role-instructions" :label="t('projectDetails.roleDialog.instructions')">
+            </FormField>
+            <FormField class="role-instructions" :label="t('projectDetails.roleDialog.instructions')">
               <Textarea
                 v-model="draft.prompt"
                 class="role-text"
@@ -300,7 +300,7 @@ useBackStep(() => props.open, leave);
                 @theirs="resolve('prompt', 'theirs')"
                 @mine="resolve('prompt', 'mine')"
               />
-            </Field>
+            </FormField>
           </template>
           <ConflictChoice
             v-if="part === 'models' && theirs.models !== undefined"

@@ -9,7 +9,7 @@ import {
   reportRef,
   THREAD_BRIEF_REF,
 } from './projectMessageView';
-import { projectToolKind, sentMessage, toolMessageId } from './projectTools';
+import { projectToolKind, sentMessage, sentRecipients, toolMessageId } from './projectTools';
 
 const REPORTS_TO_MERGE = 3;
 
@@ -29,7 +29,8 @@ function isForward(tool: ToolCall): boolean {
 }
 
 function reportsToCoordinator(tool: ToolCall): boolean {
-  return tool.status !== 'error' && projectToolKind(tool) === 'sendmessage' && isCoordinatorAgent(sentMessage(tool).to[0]);
+  const to = sentRecipients(tool);
+  return tool.status !== 'error' && projectToolKind(tool) === 'sendmessage' && to !== undefined && isCoordinatorAgent(to[0]);
 }
 
 export function useProjectTranscript(options: {

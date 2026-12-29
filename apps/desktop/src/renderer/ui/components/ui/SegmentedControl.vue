@@ -8,6 +8,10 @@ defineProps<{
   disabled?: boolean;
 }>();
 
+defineSlots<{
+  icon?: (props: { option: { value: string; label: string; icon?: string; swatch?: string } }) => unknown;
+}>();
+
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
 </script>
 
@@ -25,8 +29,10 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
       :disabled="disabled || opt.disabled"
       @click="emit('update:modelValue', opt.value)"
     >
-      <Icon v-if="opt.icon" class="ui-seg__icon" :name="opt.icon" size="sm" />
-      <span v-if="opt.swatch" class="ui-seg__swatch" :style="{ backgroundColor: opt.swatch }" />
+      <slot name="icon" :option="opt">
+        <Icon v-if="opt.icon" class="ui-seg__icon" :name="opt.icon" size="sm" />
+        <span v-if="opt.swatch" class="ui-seg__swatch" :style="{ backgroundColor: opt.swatch }" />
+      </slot>
       {{ opt.label }}
     </button>
   </div>
@@ -41,8 +47,8 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
   box-sizing: border-box;
   gap: 2px;
   padding: 2px;
-  background: var(--color-surface-sunken);
-  border: var(--p-hairline) solid var(--color-line);
+  background: var(--color-selected);
+  border: none;
   border-radius: var(--radius-md);
 }
 .ui-seg__item {
@@ -50,15 +56,16 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
   z-index: 1;
   display: inline-flex;
   flex: 1 0 auto;
+  box-sizing: border-box;
   align-items: center;
   justify-content: center;
   gap: var(--space-1);
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--color-text-muted);
+  color: var(--color-text);
   font-family: var(--font-ui);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-regular);
   cursor: pointer;
   line-height: 1;
   white-space: nowrap;
@@ -75,16 +82,20 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
 }
 .ui-seg__icon { flex: none; }
 .ui-seg--md .ui-seg__item { padding: 5px var(--space-3); font-size: var(--text-sm); }
-.ui-seg--sm .ui-seg__item { height: 24px; padding: 0 var(--space-2); font-size: var(--text-sm); }
+.ui-seg--sm .ui-seg__item {
+  height: 24px;
+  padding: 3px 10px;
+  font-size: var(--text-sm);
+  line-height: 18px;
+}
 .ui-seg--xs .ui-seg__item { height: 20px; padding: 0 var(--space-2); font-size: var(--text-xs); }
-.ui-seg__item:hover:not(.is-on):not(:disabled) { color: var(--color-text); }
 .ui-seg--disabled { opacity: 0.5; }
 .ui-seg__item:disabled { cursor: not-allowed; }
 .ui-seg:not(.ui-seg--disabled) .ui-seg__item:disabled { opacity: 0.5; }
 .ui-seg__item.is-on {
   color: var(--color-text);
-  background: var(--color-surface-raised);
-  box-shadow: var(--shadow-sm);
+  background: var(--color-seg-thumb);
+  box-shadow: none;
 }
 .ui-seg__item:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
 </style>

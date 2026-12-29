@@ -1,9 +1,31 @@
-import { call, finishWith, say } from '@moonshot-ai/testkit/model';
+import { call, finishWith, held, say } from '@moonshot-ai/testkit/model';
 import { expect, test as base } from 'vitest';
 
 import { scenarioFixtures, type ScenarioFixtures } from './support/scenario';
 
 const test = base.extend<ScenarioFixtures>(scenarioFixtures());
+
+test('reports background activity until an immediately accepted manual compaction finishes', async ({ kap, model }) => {
+  const { id } = await kap.createSession();
+  model.script(say('Noted.'));
+  await kap.prompt(id, 'Plan a trip to Norwich.');
+  await kap.waitIdle(id);
+
+  const summary = 'Travel plan: arrive at Norwich.';
+  model.lane('compaction').script(held('summary', say(summary)));
+  const hold = model.hold('summary');
+  try {
+    expect((await kap.compact(id)).accepted_as).toBe('compact');
+    await hold.reached();
+    expect((await kap.session(id)).activity).toBe('background');
+  } finally {
+    hold.release();
+  }
+
+  expect((await kap.waitIdle(id)).activity).toBe('idle');
+  const turn = (await kap.turns(id)).at(-1)!;
+  expect(turn.items).toContainEqual(expect.objectContaining({ kind: 'compaction', outcome: 'completed', summary }));
+});
 
 test.for(['tool call', 'truncated summary'] as const)(
   'keeps the previous summary and later correction across a failed compaction (%s), restart and retry',

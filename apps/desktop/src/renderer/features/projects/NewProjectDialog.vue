@@ -5,7 +5,7 @@ import type { AppProjectCloneFailure, AppProjectDetail } from '../../core/api';
 import { basename, copyTextToClipboard, nativePath, workspaceRootKey } from '../../core/lib';
 import { useIsMobile } from '../../client/composables';
 import { projectsStore, workspacesStore } from '../../client/stores';
-import { Button, Dialog, Field, Icon, IconButton, Input, isImeKeyEvent, ProgressBar, SegmentedControl, Spinner } from '../../ui';
+import { Button, Dialog, FormField, Icon, IconButton, Input, isImeKeyEvent, ProgressBar, SegmentedControl, Spinner } from '../../ui';
 import MiddleName from './MiddleName.vue';
 import ProjectFolderMenu from './ProjectFolderMenu.vue';
 import { useLocalProjectFolders } from './useProjectFolders';
@@ -317,7 +317,7 @@ async function copyCommand(command: string): Promise<void> {
   <Dialog
     :open="open"
     :title="t('projectDetails.newProject.title')"
-    :initial-focus="isMobile ? '.np-folder' : '.np-name'"
+    :initial-focus="isMobile ? '.np-folder' : '.np-name input'"
     :close-on-esc="!busy"
     :close-on-overlay="!busy"
     @close="onClose"
@@ -332,7 +332,7 @@ async function copyCommand(command: string): Promise<void> {
         :disabled="busy || cloned !== ''"
         :aria-label="t('projectDetails.newProject.source')"
       />
-      <Field v-if="source === 'folder'" :label="t('projectDetails.newProject.folder')">
+      <FormField v-if="source === 'folder'" :label="t('projectDetails.newProject.folder')">
         <button
           v-if="canChoose"
           type="button"
@@ -358,9 +358,9 @@ async function copyCommand(command: string): Promise<void> {
           :placeholder="t('projectDetails.newProject.folderPlaceholder')"
           @keydown.enter="onEnter"
         />
-      </Field>
+      </FormField>
       <template v-else>
-        <Field :label="t('projectDetails.newProject.repository')">
+        <FormField :label="t('projectDetails.newProject.repository')">
           <Input
             v-model="address"
             class="np-address"
@@ -436,8 +436,8 @@ async function copyCommand(command: string): Promise<void> {
               <span v-else-if="clone.branch.value" class="np-branch-text">{{ t('projectDetails.newProject.branch', { branch: clone.branch.value }) }}</span>
             </div>
           </div>
-        </Field>
-        <Field :label="t('projectDetails.newProject.saveIn')">
+        </FormField>
+        <FormField :label="t('projectDetails.newProject.saveIn')">
           <button
             v-if="onPickWorkspaceFolder"
             type="button"
@@ -486,9 +486,9 @@ async function copyCommand(command: string): Promise<void> {
               </template>
             </template>
           </div>
-        </Field>
+        </FormField>
       </template>
-      <Field :label="t('projectDetails.newProject.name')">
+      <FormField :label="t('projectDetails.newProject.name')">
         <Input
           v-model="name"
           class="np-name"
@@ -497,7 +497,7 @@ async function copyCommand(command: string): Promise<void> {
           :placeholder="t('projectDetails.newProject.name')"
           @keydown.enter="onEnter"
         />
-      </Field>
+      </FormField>
       <div v-if="progress" class="np-progress">
         <div class="np-progress-head">
           <span class="np-grow">{{ progressText }}</span>

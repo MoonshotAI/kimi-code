@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { h, provide, ref } from 'vue';
 
 import { MobilePredictionHostKey, noopProductTracker, setProductTracker } from '../../../src/renderer/client/contracts';
-import { createFakeKimiWebApi } from '../../../src/renderer/client/testing';
 import type { ConversationTurn } from '../../../src/renderer/core/conversation';
 import Composer from '../../../src/renderer/features/composer/Composer.vue';
 import { settle, useLiveUi } from '../support/liveUi';
@@ -18,7 +17,6 @@ const ui = useLiveUi({
   locale: 'zh',
   sessions: SESSION_IDS.map((id) => ({ id })),
   server: {
-    getMeta: async () => ({ ...(await createFakeKimiWebApi().getMeta()), experimentalFlags: { prompt_prediction: true } }),
     predictNextPrompt: async () => suggested,
     cancelPromptPrediction: async () => true,
   },

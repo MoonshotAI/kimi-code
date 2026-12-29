@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, Menu, MenuItem } from '../../ui';
+import { Icon, Menu, MenuItem, SearchField as BaseSearchField } from '../../ui';
 import type { IconName } from '../../ui/icons/icons';
 import type { SearchSuggestion } from '../../client/composables';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
@@ -31,7 +31,6 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const rootRef = ref<HTMLElement | null>(null);
-const inputRef = ref<HTMLInputElement | null>(null);
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
 const activeIndex = ref(-1);
 const focused = ref(false);
@@ -58,8 +57,7 @@ async function openMenu(): Promise<void> {
   menuStyle.value = { ...menuStyle.value, width: `${Math.round(rect.width)}px` };
 }
 
-function onInput(event: Event): void {
-  const value = (event.target as HTMLInputElement).value;
+function onUpdate(value: string): void {
   focused.value = true;
   emit('update:modelValue', value);
   if (value === '') emit('clear');
@@ -75,13 +73,6 @@ function onFocus(): void {
 function onBlur(): void {
   focused.value = false;
   close();
-}
-
-function clear(): void {
-  emit('update:modelValue', '');
-  emit('clear');
-  close();
-  inputRef.value?.focus();
 }
 
 function onKeydown(event: KeyboardEvent): void {
@@ -131,32 +122,17 @@ watch(showMenu, async (visible) => {
 </script>
 
 <template>
-  <div ref="rootRef" class="ext-search">
-    <Icon name="search" size="md" class="ext-search__icon" />
-    <input
-      ref="inputRef"
-      class="ext-search__input"
-      type="text"
-      :value="modelValue"
+  <div ref="rootRef" class="ext-search-root">
+    <BaseSearchField
+      class="ext-search"
+      :model-value="modelValue"
       :placeholder="placeholder"
-      :aria-label="placeholder"
-      autocomplete="off"
-      spellcheck="false"
-      @input="onInput"
+      @update:model-value="onUpdate"
       @focus="onFocus"
       @blur="onBlur"
       @keydown="onKeydown"
-    >
-    <button
-      v-if="modelValue"
-      type="button"
-      class="ext-search__clear"
-      :aria-label="t('plugins.clearSearch')"
-      @mousedown.prevent
-      @click="clear"
-    >
-      <span class="ext-search__clear-badge"><Icon name="close" size="sm" /></span>
-    </button>
+      @clear="close"
+    />
 
     <Transition name="ui-menu-pop">
       <Menu
@@ -223,88 +199,11 @@ watch(showMenu, async (visible) => {
 </template>
 
 <style scoped>
-.ext-search {
+.ext-search-root {
   position: relative;
   display: flex;
   flex: 1;
-  align-items: center;
-  gap: 6px;
   min-width: 0;
-  height: 32px;
-  padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  background: var(--color-fill-1);
-  box-sizing: border-box;
-}
-
-.ext-search:focus-within {
-  border-color: var(--color-accent);
-}
-
-.ext-search__icon {
-  flex: none;
-  color: var(--color-text-faint);
-}
-
-.ext-search__input {
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  padding: 0;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: var(--color-text);
-  font-family: var(--font-ui);
-  font-size: var(--text-base);
-  line-height: 20px;
-}
-
-.ext-search__input::placeholder {
-  color: var(--color-text-faint);
-}
-
-.ext-search:has(.ext-search__clear) {
-  padding-right: 3px;
-}
-
-.ext-search__clear {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-md);
-  background: transparent;
-  cursor: pointer;
-}
-
-.ext-search__clear:hover {
-  background: var(--color-hover);
-}
-
-.ext-search__clear-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--color-text-quaternary);
-  color: var(--color-bg);
-}
-
-.ext-search__clear:hover .ext-search__clear-badge {
-  background: var(--color-text-faint);
-}
-
-.ext-search__clear-badge :deep(svg) {
-  width: 10px;
-  height: 10px;
 }
 
 .ext-search__menu {

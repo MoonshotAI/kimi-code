@@ -4,6 +4,7 @@ import { initClientApi, resetClientApi } from '../../../src/renderer/client/clie
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
 import type { ToastEvent } from '../../../src/renderer/client/client/toast';
+import './clientModulesLoaded';
 
 const clientApiMock: Record<string, unknown> = {};
 

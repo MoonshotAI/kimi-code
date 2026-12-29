@@ -316,15 +316,54 @@ describe('sub-session templates', () => {
     await settle(8);
   }
 
-  it('lists the templates on their own page, and asks the coordinator for a new one or a change', async () => {
+  async function openRowMenu(target: HTMLElement): Promise<HTMLElement> {
+    target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 120 }));
+    await vi.waitFor(() => expect(document.querySelector('.role-row-menu')).not.toBeNull());
+    return field('.role-row-menu');
+  }
+
+  async function pickFromRow(name: string, item: string): Promise<void> {
+    within(await openRowMenu(row(name))).getByText(item).click();
+    await vi.waitFor(() => expect(document.querySelector('.role-row-menu')).toBeNull());
+    await settle(8);
+  }
+
+  it('lists the templates on their own page without a row menu button, and asks the coordinator for a new one or a change', async () => {
     const asked = vi.fn();
     start();
     await open({ tab: 'subSessions', onRolePrompt: asked });
     expect(textOf(field('[data-tab="subSessions"]'))).toBe('Sub-sessions');
     expect(textOf(row('Review'))).toContain('kimi-k2.5');
+    expect(row('Review').querySelector('.dt-acts')).toBeNull();
+    expect(within(row('Review')).queryByRole('button', { name: 'More' })).toBeNull();
     await pick(screen.getByRole('button', { name: 'Add a template' }), 'Have the coordinator create it');
-    await pick(within(row('Review')).getByRole('button', { name: 'More' }), 'Change with a prompt');
+    await pickFromRow('Review', 'Change with a prompt');
     expect(asked.mock.calls).toEqual([[{ mode: 'describe' }], [{ roleId: 'reviewer', mode: 'change' }]]);
+  });
+
+  it('opens a template from its model area too, and opens its actions menu from the keyboard', async () => {
+    start();
+    await open({ tab: 'subSessions' });
+    row('Review').querySelector<HTMLElement>('.dt-meta')!.click();
+    await settle(8);
+    expect(roleDialog()!.querySelector<HTMLInputElement>('.role-name-input')!.value).toBe('Review');
+    press(roleDialog()!.querySelector('.role-name-input')!, 'Escape');
+    await settle(8);
+    expect(roleDialog()).toBeNull();
+
+    const main = row('Review').querySelector<HTMLElement>('.dt-main')!;
+    main.focus();
+    main.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true }));
+    await settle();
+    const menu = field('.role-row-menu');
+    expect(textOf(menu)).toContain('Change with a prompt');
+    press(menu, 'Escape');
+    await vi.waitFor(() => expect(document.querySelector('.role-row-menu')).toBeNull());
+    expect(document.activeElement).toBe(main);
+
+    row('Review').querySelector<HTMLElement>('.dt-name')!.click();
+    await settle(8);
+    expect(roleDialog()!.querySelector<HTMLInputElement>('.role-name-input')!.value).toBe('Review');
   });
 
   it('adds a template with the form', async () => {
@@ -332,7 +371,7 @@ describe('sub-session templates', () => {
     await open({ tab: 'subSessions' });
     await pick(screen.getByRole('button', { name: 'Add a template' }), 'Create it yourself');
     expect(textOf(roleDialog()!)).toContain('New template');
-    type(roleDialog()!.querySelector<HTMLInputElement>('.role-name-input')!, 'Designer');
+    type(roleDialog()!.querySelector<HTMLInputElement>('.role-name-input input')!, 'Designer');
     await settle();
     within(roleDialog()!).getByRole('button', { name: 'Save' }).click();
     await settle(12);
@@ -344,12 +383,12 @@ describe('sub-session templates', () => {
     start();
     await open({ tab: 'subSessions' });
     const { current, settle: answer } = useConfirmDialog();
-    await pick(within(row('Writing')).getByRole('button', { name: 'More' }), 'Delete');
+    await pickFromRow('Writing', 'Delete');
     expect(current.value?.title).toBe('Delete the template “Writing”?');
     answer(false);
     await settle(8);
     expect(row('Writing')).toBeTruthy();
-    await pick(within(row('Writing')).getByRole('button', { name: 'More' }), 'Delete');
+    await pickFromRow('Writing', 'Delete');
     answer(true);
     await settle(12);
     expect(document.querySelector('.templates .dt-row[data-hint^="Writing"]')).toBeNull();
@@ -359,8 +398,8 @@ describe('sub-session templates', () => {
     const close = vi.fn();
     start();
     await open({ tab: 'subSessions', roleId: 'reviewer', onClose: close });
-    expect(roleDialog()!.querySelector<HTMLInputElement>('.role-name-input')!.value).toBe('Review');
-    press(roleDialog()!.querySelector('.role-name-input')!, 'Escape');
+    expect(roleDialog()!.querySelector<HTMLInputElement>('.role-name-input input')!.value).toBe('Review');
+    press(roleDialog()!.querySelector('.role-name-input input')!, 'Escape');
     await settle(8);
     expect(roleDialog()).toBeNull();
     expect(close).not.toHaveBeenCalled();
@@ -371,6 +410,53 @@ describe('sub-session templates', () => {
     start();
     await open({ tab: 'subSessions' });
     expect(document.querySelector('.templates [data-empty="roles"]')).not.toBeNull();
+  });
+
+  it('sends a template request with current template context from the bottom bar and ignores empty input', async () => {
+    const submit = vi.fn(async () => ({ promptId: 'p', userMessageId: 'm' }));
+    (fake.api as Record<string, unknown>).submitPrompt = submit;
+    start();
+    await open({ tab: 'subSessions' });
+
+    const input = field<HTMLInputElement>('.page-foot .ask-box input');
+    expect(document.querySelector('.body .ask-box')).toBeNull();
+    const sendButton = screen.getByRole('button', { name: msg('projectSettings.memory.send') }) as HTMLButtonElement;
+    expect(sendButton.disabled).toBe(true);
+    sendButton.click();
+    type(input, '   ');
+    await settle();
+    press(input, 'Enter');
+    await settle(8);
+    expect(submit).not.toHaveBeenCalled();
+
+    type(input, '把评审模板的模型换成 flash');
+    await settle();
+    press(input, 'Enter');
+    await settle(8);
+    expect(submit).toHaveBeenCalledTimes(1);
+    const [session, prompt] = submit.mock.calls[0] as unknown as [string, { agentId: string; delivery: string; content: { text: string }[] }];
+    expect([session, prompt.agentId, prompt.delivery]).toEqual([atlas().sessionId, 'main', 'queue']);
+    expect(prompt.content[0]!.text).toContain('把评审模板的模型换成 flash');
+    expect(prompt.content[0]!.text).toContain('Review');
+    expect(prompt.content[0]!.text).toContain('reviewer');
+    expect(input.value).toBe('');
+  });
+
+  it('sends from an empty template list and says so in the prompt context', async () => {
+    atlas().detail.roles = [];
+    const submit = vi.fn(async () => ({ promptId: 'p', userMessageId: 'm' }));
+    (fake.api as Record<string, unknown>).submitPrompt = submit;
+    start();
+    await open({ tab: 'subSessions' });
+    const input = field<HTMLInputElement>('.page-foot .ask-box input');
+    type(input, '加一个写代码的模板');
+    await settle();
+    screen.getByRole('button', { name: msg('projectSettings.memory.send') }).click();
+    await settle(8);
+    expect(submit).toHaveBeenCalledTimes(1);
+    const [, prompt] = submit.mock.calls[0] as unknown as [string, { content: { text: string }[] }];
+    expect(prompt.content[0]!.text).toContain(msg('projectSettings.subSessions.noRolesContext'));
+    expect(prompt.content[0]!.text).toContain('加一个写代码的模板');
   });
 });
 

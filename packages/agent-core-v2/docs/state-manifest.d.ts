@@ -27,7 +27,7 @@
 // references become '(circular)', and class instances collapse to a '(ClassName)'
 // marker — the wire shape of an entry is the JSON projection of the type here.
 //
-// Index (App: 0 keys · Workspace: 7 keys · Session: 9 keys · Agent: 63 keys)
+// Index (App: 0 keys · Workspace: 7 keys · Session: 9 keys · Agent: 62 keys)
 //   App
 //   Workspace
 //     workspaceDirs.fileDirs               src/project/projectDirs/projectDirsService.ts
@@ -62,7 +62,6 @@
 //     fileHistory                                       src/features/fileHistory/fileHistoryOps.ts
 //     fullCompaction                                    src/features/compaction/compactionOps.ts
 //     fullCompaction.activeTurnId                       src/features/compaction/fullCompactionService.ts
-//     fullCompaction.compactionCountInTurn              src/features/compaction/fullCompactionService.ts
 //     fullCompaction.consecutiveOverflowCompactions     src/features/compaction/fullCompactionService.ts
 //     fullCompaction.lastCompactedTokenCount            src/features/compaction/fullCompactionService.ts
 //     fullCompaction.observedMaxContextTokensByModel    src/features/compaction/fullCompactionService.ts
@@ -1294,7 +1293,6 @@ export interface AgentStateSnapshot {
   }[];
   // src/features/compaction/fullCompactionService.ts
   'fullCompaction.activeTurnId': number | undefined;
-  'fullCompaction.compactionCountInTurn': number;
   'fullCompaction.consecutiveOverflowCompactions': number;
   'fullCompaction.lastCompactedTokenCount': number | null;
   'fullCompaction.observedMaxContextTokensByModel': Map<string, number>;

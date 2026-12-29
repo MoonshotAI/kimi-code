@@ -8,7 +8,7 @@ import {
   type ManagedModelCapability,
   type ModelRow,
 } from '../../core/lib';
-import { Banner, Button, Dialog, Field, Icon, IconButton, Input, isImeKeyEvent, Switch } from '../../ui';
+import { Button, Dialog, FormField, Icon, IconButton, Input, isImeKeyEvent, Switch } from '../../ui';
 
 type ModelAdvancedPatch = Pick<
   ModelRow,
@@ -43,7 +43,9 @@ const maxContextSize = ref('');
 const maxOutputSize = ref('');
 const efforts = ref<EffortDraft[]>([]);
 const enabled = ref<Set<string>>(new Set());
-const error = ref('');
+const modelError = ref('');
+const contextError = ref('');
+const outputError = ref('');
 const effortInputs = new Map<number, InstanceType<typeof Input>>();
 let effortSeq = 0;
 
@@ -62,7 +64,9 @@ watch(
     maxOutputSize.value = row.maxOutputSize === undefined ? '' : String(row.maxOutputSize);
     efforts.value = row.supportEfforts.map(effortDraft);
     enabled.value = new Set(row.capabilities);
-    error.value = '';
+    modelError.value = '';
+    contextError.value = '';
+    outputError.value = '';
   },
   { immediate: true },
 );
@@ -136,22 +140,25 @@ function setCapability(cap: ManagedModelCapability, on: boolean): void {
 function confirm(): void {
   const row = props.row;
   if (row === null) return;
+  modelError.value = '';
+  contextError.value = '';
+  outputError.value = '';
   if (model.value.trim() === '') {
-    error.value = t('providers.error.modelRequired');
+    modelError.value = t('providers.error.modelRequired');
     return;
   }
   const size = maxContextSize.value.trim();
   if (size === '') {
-    error.value = t('providers.error.contextSizeRequired');
+    contextError.value = t('providers.error.contextSizeRequired');
     return;
   }
   if (!/^\d+$/.test(size) || Number(size) < 1) {
-    error.value = t('providers.error.contextSizeInvalid');
+    contextError.value = t('providers.error.contextSizeInvalid');
     return;
   }
   const output = maxOutputSize.value.trim();
   if (output !== '' && (!/^\d+$/.test(output) || Number(output) < 1)) {
-    error.value = t('providers.error.maxOutputSizeInvalid');
+    outputError.value = t('providers.error.maxOutputSizeInvalid');
     return;
   }
   emit('confirm', {
@@ -172,40 +179,42 @@ function confirm(): void {
     panel-class="pmad-panel"
     @close="emit('close')"
   >
-    <div class="pmad">
-      <Banner v-if="error" variant="danger" role="alert">{{ error }}</Banner>
-      <Field :label="t('providers.colModelId')">
+    <div class="pmad provider-form">
+      <FormField :label="t('providers.colModelId')" :error="modelError || undefined">
         <Input
           v-model="model"
           size="sm"
           :placeholder="t('providers.modelIdPlaceholder')"
+          :error="modelError !== ''"
           autocomplete="off"
           spellcheck="false"
         />
-      </Field>
+      </FormField>
       <div class="pmad-grid2">
-        <Field :label="t('providers.colContext')">
+        <FormField :label="t('providers.colContext')" :error="contextError || undefined">
           <Input
             v-model="maxContextSize"
             size="sm"
             inputmode="numeric"
             :placeholder="t('providers.modelContextPlaceholder')"
+            :error="contextError !== ''"
             autocomplete="off"
             spellcheck="false"
           />
-        </Field>
-        <Field :label="t('providers.advanced.maxOutputSize')">
+        </FormField>
+        <FormField :label="t('providers.advanced.maxOutputSize')" :error="outputError || undefined">
           <Input
             v-model="maxOutputSize"
             size="sm"
             inputmode="numeric"
             :placeholder="t('providers.optional')"
+            :error="outputError !== ''"
             autocomplete="off"
             spellcheck="false"
           />
-        </Field>
+        </FormField>
       </div>
-      <Field :label="t('providers.advanced.supportEfforts')">
+      <FormField group :reserve-message="false" :label="t('providers.advanced.supportEfforts')">
         <div class="pmad-efforts">
           <div v-for="(item, index) in efforts" :key="item.id" class="pmad-effort">
             <Input
@@ -231,16 +240,16 @@ function confirm(): void {
             </button>
           </div>
           <IconButton
-            size="md"
+            size="sm"
             :label="t('providers.advanced.addEffort')"
             :tooltip="t('providers.advanced.addEffort')"
             @click="addEffort"
           >
-            <Icon name="plus" size="sm" />
+            <Icon name="plus" size="md" />
           </IconButton>
         </div>
-      </Field>
-      <Field :label="t('providers.advanced.capabilities')">
+      </FormField>
+      <FormField group :reserve-message="false" :label="t('providers.advanced.capabilities')">
         <div class="pmad-caps">
           <div v-for="cap in MANAGED_MODEL_CAPABILITIES" :key="cap" class="pmad-cap">
             <span>{{ t(CAPABILITY_LABEL_KEYS[cap]) }}</span>
@@ -251,7 +260,7 @@ function confirm(): void {
             />
           </div>
         </div>
-      </Field>
+      </FormField>
     </div>
 
     <template #foot>
@@ -261,12 +270,18 @@ function confirm(): void {
   </Dialog>
 </template>
 
+<style scoped src="./provider-form.css"></style>
+
 <style scoped>
 .pmad {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
+  gap: 0;
   padding-top: 4px;
+}
+.pmad :deep(.ui-form-field) {
+  padding-bottom: var(--space-2);
+}
+.pmad :deep(.ui-form-field:last-child) {
+  padding-bottom: 0;
 }
 .pmad-grid2 {
   display: grid;
@@ -315,24 +330,17 @@ function confirm(): void {
 .pmad-caps {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
 }
 .pmad-cap {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
-  min-height: 40px;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--color-fill-2);
+  gap: var(--space-6);
+  min-height: 42px;
+  padding: var(--space-3) 0;
+  border-top: var(--p-hairline) solid var(--color-separator);
   color: var(--color-text);
-  font-size: var(--text-sm);
-}
-</style>
-
-<style>
-.ui-dialog.pmad-panel {
-  width: min(460px, 100%);
+  font-size: var(--text-base);
+  line-height: var(--leading-settings-body);
 }
 </style>

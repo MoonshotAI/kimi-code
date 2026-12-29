@@ -146,6 +146,7 @@ export default {
   message: {
     from: 'From',
     to: 'To',
+    preparing: 'Preparing message',
     coordinator: 'Coordinator',
     threads: '{n} sub-session | {n} sub-sessions',
     forwardedTo: 'Forwarded to {name}',
@@ -252,10 +253,12 @@ export default {
       tools: 'Tools',
     },
     roleModel: {
-      added: 'Added {name}',
+      added: 'Added {name}{detail}',
       removed: 'Removed {name}',
       order: 'Model order: {name}',
-      range: '{name}: {detail}',
+      range: '{name}{detail}',
+      thinkingChange: '{detail}',
+      withDetail: ' ({detail})',
       sameAsProject: 'Same as the project',
     },
     roleTool: {
@@ -290,7 +293,48 @@ export default {
     browserTookOver: 'You took over the browser',
     browserUsed: 'Used the browser',
     openPage: 'Open the page in a tab',
-    configured: 'Changed the settings of {name}',
+    configure: {
+      separator: ', ',
+      line: '{actions} · {name}',
+      more: '{action}, plus {n} more',
+      failed: 'Failed: {actions}',
+      status: {
+        ok: 'Set to {status}',
+        running: 'Setting to {status}',
+      },
+      model: {
+        ok: 'Switched model to {model}',
+        running: 'Switching model to {model}',
+      },
+      thinking: {
+        ok: 'Set effort to {level}',
+        running: 'Setting effort to {level}',
+        off: {
+          ok: 'Turn off thinking',
+          running: 'Turning off thinking',
+        },
+      },
+      role: {
+        ok: 'Changed template to {role}',
+        running: 'Changing template to {role}',
+      },
+      rolePrompt: {
+        ok: 'Updated role note',
+        running: 'Updating role note',
+      },
+      tools: {
+        ok: 'Updated tool permissions',
+        running: 'Updating tool permissions',
+      },
+      title: {
+        ok: 'Renamed thread',
+        running: 'Renaming thread',
+      },
+      fallback: {
+        ok: 'Updated settings',
+        running: 'Updating settings',
+      },
+    },
     listed: 'Checked the sub-sessions',
     listedModels: 'Checked the models',
   },

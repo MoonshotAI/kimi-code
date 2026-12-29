@@ -2,7 +2,9 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ToolCall } from '../../../core/client/types';
+import type { AppProjectRoleModel } from '../../../core/api';
 import { modelsStore } from '../../../client/stores';
+import { levelText } from '../../projects/settings/format';
 import { modelChangeLines, readRoleAccess, readRoleModels, toolChangeLines, type RoleChangeLine } from '../../projects/roleChanges';
 import ActivityLine from '../ActivityLine.vue';
 import { useHistoryState } from '../historyState';
@@ -22,8 +24,6 @@ const FIELDS: Record<string, string> = {
   name: 'name',
   when_to_use: 'whenToUse',
   whenToUse: 'whenToUse',
-  model: 'model',
-  thinking: 'thinking',
   prompt: 'prompt',
   instructions: 'prompt',
   icon: 'icon',
@@ -62,20 +62,53 @@ const recorded = computed(() => {
   return raw.filter((item: unknown): item is Record<string, unknown> => item !== null && typeof item === 'object');
 });
 const changeOf = (field: string) => recorded.value.find((change) => change.field === field);
-const lists = computed<{ field: 'models' | 'tools'; lines: RoleChangeLine[] }[]>(() => {
-  const [models, tools] = [changeOf('models'), changeOf('tools')];
+
+function shortEntry(model: string | undefined, level: string | undefined): AppProjectRoleModel[] {
+  if (model === undefined) return [];
+  return [{ model, ...(level === undefined ? {} : { from: level, to: level }) }];
+}
+
+const modelLines = computed(() => {
+  const listed = changeOf('models');
+  if (listed !== undefined) {
+    return modelChangeLines(t, readRoleModels(str(listed.before)), readRoleModels(str(listed.after)), modelsStore().models);
+  }
+  const model = changeOf('model');
+  const thinking = changeOf('thinking');
+  if (model === undefined) return [];
+  return modelChangeLines(
+    t,
+    shortEntry(str(model.before), str(thinking?.before)),
+    shortEntry(str(model.after), str(thinking?.after)),
+    modelsStore().models,
+  );
+});
+
+const thinkingLines = computed<RoleChangeLine[]>(() => {
+  if (changeOf('models') !== undefined || changeOf('model') !== undefined) return [];
+  const thinking = changeOf('thinking');
+  if (thinking === undefined) return [];
+  const before = str(thinking.before);
+  const after = str(thinking.after);
+  if (before === undefined && after === undefined) return [];
+  const detail = before === undefined ? levelText(t, after!) : `${levelText(t, before)} → ${after === undefined ? '—' : levelText(t, after)}`;
+  return [{ key: 'projects.activity.roleModel.thinkingChange', detail }];
+});
+
+const lists = computed<{ field: 'models' | 'tools' | 'thinking'; lines: RoleChangeLine[] }[]>(() => {
+  const tools = changeOf('tools');
   const all = [
-    { field: 'models' as const, lines: models === undefined ? [] : modelChangeLines(t, readRoleModels(str(models.before)), readRoleModels(str(models.after)), modelsStore().models) },
+    { field: 'models' as const, lines: modelLines.value },
+    { field: 'thinking' as const, lines: thinkingLines.value },
     { field: 'tools' as const, lines: tools === undefined ? [] : toolChangeLines(t, readRoleAccess(str(tools.before)), readRoleAccess(str(tools.after))) },
   ];
   return all.filter(({ lines }) => lines.length > 0);
 });
 
 const changes = computed<FieldChange[]>(() => {
-  const listed = changeOf('models') !== undefined;
   return recorded.value.flatMap((change) => {
     const field = FIELDS[str(change.field) ?? ''];
-    if (field === undefined || (listed && (field === 'model' || field === 'thinking'))) return [];
+    if (field === undefined) return [];
     const before = str(change.before) ?? '';
     return [{ field, before, ...splitAdded(before, str(change.after) ?? '') }];
   });
@@ -113,7 +146,7 @@ function edit(): void {
           <span>{{ t(`projects.activity.fields.${list.field}`) }}</span>
           <div>
             <i18n-t v-for="line in list.lines" :key="`${line.key}:${line.name}`" tag="p" :keypath="line.key" scope="global">
-              <template #name><b>{{ line.name }}</b></template>
+              <template #name><b v-if="line.name !== undefined">{{ line.name }}</b></template>
               <template #detail>{{ line.detail }}</template>
             </i18n-t>
           </div>

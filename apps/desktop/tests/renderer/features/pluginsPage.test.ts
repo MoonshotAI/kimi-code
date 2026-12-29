@@ -429,15 +429,15 @@ async function openAddPluginDialog(label = 'Add plugin'): Promise<void> {
 describe('ExtensionsView', () => {
   it('opens on the marketplace tab by default and switches to installed or marketplace on focus requests', async () => {
     await mountPanel('en');
-    expect(host.querySelector('.ext-page-tab.is-active')?.textContent?.trim()).toBe('Marketplace');
+    expect(host.querySelector('.ui-page-tabs__tab.is-on')?.textContent?.trim()).toBe('Marketplace');
 
     requestPluginsInstalledListFocus();
     await settle();
-    expect(host.querySelector('.ext-page-tab.is-active')?.textContent?.trim()).toBe('Installed');
+    expect(host.querySelector('.ui-page-tabs__tab.is-on')?.textContent?.trim()).toBe('Installed');
 
     requestMarketplaceFocus();
     await settle();
-    expect(host.querySelector('.ext-page-tab.is-active')?.textContent?.trim()).toBe('Marketplace');
+    expect(host.querySelector('.ui-page-tabs__tab.is-on')?.textContent?.trim()).toBe('Marketplace');
   });
 
   it('returns to the marketplace home with details closed when extensions is opened from the entry', async () => {
@@ -446,11 +446,11 @@ describe('ExtensionsView', () => {
 
     clickButton('Installed');
     await settle();
-    expect(host.querySelector('.ext-page-tab.is-active')?.textContent?.trim()).toBe('Installed');
+    expect(host.querySelector('.ui-page-tabs__tab.is-on')?.textContent?.trim()).toBe('Installed');
 
     useExtensionsNavigation().openExtensions();
     await settle();
-    expect(host.querySelector('.ext-page-tab.is-active')?.textContent?.trim()).toBe('Marketplace');
+    expect(host.querySelector('.ui-page-tabs__tab.is-on')?.textContent?.trim()).toBe('Marketplace');
 
     host.querySelector<HTMLButtonElement>('[data-plugin-row="cloudbase"]')!.click();
     await settle();
@@ -459,7 +459,7 @@ describe('ExtensionsView', () => {
     useExtensionsNavigation().openExtensions();
     await settle();
     expect(host.querySelector('.plugin-details')).toBeNull();
-    expect(host.querySelector('.ext-page-tab.is-active')?.textContent?.trim()).toBe('Marketplace');
+    expect(host.querySelector('.ui-page-tabs__tab.is-on')?.textContent?.trim()).toBe('Marketplace');
   });
 
   it('opens a plugin detail once the marketplace finishes loading', async () => {
@@ -535,7 +535,7 @@ describe('ExtensionsView', () => {
     );
     await mountPanel();
     expect(
-      [...host.querySelectorAll<HTMLButtonElement>('.ext-page-tab')].map((tab) => tab.textContent?.trim()),
+      [...host.querySelectorAll<HTMLButtonElement>('.ui-page-tabs__tab')].map((tab) => tab.textContent?.trim()),
     ).toEqual(['Marketplace', 'Installed']);
     expect(host.querySelector('.ext-subbar')).toBeNull();
     app?.unmount();
@@ -581,7 +581,7 @@ describe('ExtensionsView', () => {
     await mountPanel();
 
     const topTabLabels = () =>
-      [...host.querySelectorAll<HTMLButtonElement>('.ext-page-tab')].map((tab) => tab.textContent?.trim());
+      [...host.querySelectorAll<HTMLButtonElement>('.ui-page-tabs__tab')].map((tab) => tab.textContent?.trim());
     expect(topTabLabels()).toEqual(['Marketplace', 'Team Catalog', 'Staging Catalog', 'Installed']);
     expect(host.querySelector('.ext-subbar')).toBeNull();
     const publicSectionTitles = [...host.querySelectorAll<HTMLElement>('.pp-section')]
@@ -627,7 +627,7 @@ describe('ExtensionsView', () => {
     expect(host.querySelectorAll('.ext-item')).toHaveLength(0);
     expect(host.querySelector('.ext-search-empty__title')?.textContent).toBe('No matching plugins');
 
-    host.querySelector<HTMLButtonElement>('.ext-search__clear')!.click();
+    host.querySelector<HTMLButtonElement>('.ext-search .ui-search-clear')!.click();
     await settle();
     const sprintRowButton = host.querySelector<HTMLButtonElement>('[data-plugin-row="sprint-board"]')!;
     sprintRowButton.click();
@@ -639,7 +639,7 @@ describe('ExtensionsView', () => {
     );
     host.querySelector<HTMLButtonElement>('.plugin-details__header [aria-label="Back"]')!.click();
     await settle();
-    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Team Catalog');
+    expect(host.querySelector('.ui-page-tabs__tab[aria-selected="true"]')?.textContent?.trim()).toBe('Team Catalog');
     expect((document.activeElement as HTMLElement)?.dataset.pluginRow).toBe('sprint-board');
 
     clickButton('Staging Catalog');
@@ -654,7 +654,7 @@ describe('ExtensionsView', () => {
     customGroupData.splice(1, 1);
     await settle();
     expect(topTabLabels()).toEqual(['Marketplace', 'Team Catalog', 'Installed']);
-    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Marketplace');
+    expect(host.querySelector('.ui-page-tabs__tab[aria-selected="true"]')?.textContent?.trim()).toBe('Marketplace');
   });
 
   it('renders a ready custom marketplace tab immediately while the public catalog is still loading or unavailable', async () => {
@@ -773,7 +773,7 @@ describe('ExtensionsView', () => {
     await settle();
     expect(fakes.copyText).toHaveBeenLastCalledWith('https://plugins.example.com/?install=demo-board');
     expect(fakes.toast).toHaveBeenLastCalledWith(
-      expect.objectContaining({ variant: 'success', title: 'Share link copied' }),
+      expect.objectContaining({ tone: 'success', title: 'Share link copied' }),
       undefined,
     );
 
@@ -798,13 +798,28 @@ describe('ExtensionsView', () => {
     await settle();
     expect(fakes.copyText).toHaveBeenLastCalledWith(remoteShareLink);
     expect(fakes.toast).toHaveBeenLastCalledWith(
-      expect.objectContaining({ variant: 'danger', title: 'Failed to copy the share link' }),
+      expect.objectContaining({ tone: 'danger', title: 'Failed to copy the share link' }),
       undefined,
     );
 
     const localItem = await openMenu('local-kit');
     expect(localItem.querySelector('.plugin-actions__menu')).not.toBeNull();
     expect(localItem.querySelector('[data-testid="plugin-menu-copy-share-link"]')).toBeNull();
+  });
+
+  it('renders the Extensions title above the sticky header on the list view', async () => {
+    rowData.push(
+      row('vercel', {
+        catalogEntry: entry('vercel', 'Vercel'),
+        displayName: 'Vercel',
+      }),
+    );
+    await mountPanel();
+
+    const title = host.querySelector('.ext-body > .ext-container--title > .ext-page-title');
+    expect(title?.textContent?.trim()).toBe('Extensions');
+    const fixed = host.querySelector('.ext-fixed')!;
+    expect(title!.compareDocumentPosition(fixed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('shows marketplace suggestions first and filters rows on Enter', async () => {
@@ -944,7 +959,7 @@ describe('ExtensionsView', () => {
       }),
     );
     await mountPanel();
-    const pageTabs = [...host.querySelectorAll<HTMLButtonElement>('.ext-page-tab')];
+    const pageTabs = [...host.querySelectorAll<HTMLButtonElement>('.ui-page-tabs__tab')];
     expect(pageTabs.map((tab) => tab.textContent?.trim())).toEqual(['Marketplace', 'Installed']);
     const input = host.querySelector<HTMLInputElement>('.ext-search input')!;
 
@@ -1289,7 +1304,7 @@ describe('ExtensionsView', () => {
 
     host.querySelector<HTMLButtonElement>('.plugin-details__header [aria-label="Back"]')!.click();
     await settle();
-    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Installed');
+    expect(host.querySelector('.ui-page-tabs__tab[aria-selected="true"]')?.textContent?.trim()).toBe('Installed');
   });
 
   it('keeps installed details selected when catalog rows change ids', async () => {
@@ -1402,7 +1417,7 @@ describe('ExtensionsView', () => {
     await settle();
 
     expect(host.querySelector('.plugin-details')).toBeNull();
-    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Marketplace');
+    expect(host.querySelector('.ui-page-tabs__tab[aria-selected="true"]')?.textContent?.trim()).toBe('Marketplace');
   });
 
   it('shows marketplace error states for refresh failure, unavailable catalog, and initial load failure', async () => {
@@ -1422,7 +1437,7 @@ describe('ExtensionsView', () => {
     expect(plugins.refresh).toHaveBeenCalledWith(true);
     expect(lastToast()).toMatchObject({
       layout: 'bar',
-      variant: 'danger',
+      tone: 'danger',
       title: '刷新失败',
       actions: [expect.objectContaining({ label: '重试' })],
     });
@@ -1464,15 +1479,15 @@ describe('ExtensionsView', () => {
     plugins.state.catalogError = rejected;
     plugins.state.catalogErrorKind = 'other';
     await settle();
-    expect(host.querySelector('.ext-load-error__raw-text')?.textContent).toBe(rejected);
+    expect(host.querySelector('.ext-load-error__raw .ui-log-block__content')?.textContent).toBe(rejected);
     expect([...host.querySelectorAll<HTMLButtonElement>('.ext-load-error__actions button')].map((button) => button.textContent?.trim()))
       .toEqual(['重试']);
 
     fakes.copyText.mockClear();
-    host.querySelector<HTMLButtonElement>('.ext-load-error__copy')!.click();
+    host.querySelector<HTMLButtonElement>('.ext-load-error__raw .ui-log-block__copy')!.click();
     await settle();
     expect(fakes.copyText).toHaveBeenCalledWith(rejected);
-    expect(lastToast()).toMatchObject({ variant: 'success', title: '已复制错误信息' });
+    expect(lastToast()).toMatchObject({ tone: 'success', title: '已复制错误信息' });
   });
 
   it('keeps focus on the header refresh button with busy semantics while a refresh is in flight', async () => {
@@ -1579,7 +1594,7 @@ describe('ExtensionsView', () => {
     expect(details.querySelector('.plugin-details__version')).toBeNull();
     expect(details.querySelector('.plugin-details__current-version')?.textContent?.trim()).toBe('v2.0.0');
     expect(fakes.toast).toHaveBeenCalledWith(
-      expect.objectContaining({ variant: 'success', title: 'Updated CloudBase to v2.0.0', duration: 3_000 }),
+      expect.objectContaining({ tone: 'success', title: 'Updated CloudBase to v2.0.0', duration: 3_000 }),
       undefined,
     );
 
@@ -1737,8 +1752,77 @@ describe('ExtensionsView', () => {
 
     expect(plugins.installSource).toHaveBeenCalledWith('https://example.test/custom.zip');
     expect(customDialog()).toBeNull();
-    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent).toContain('Installed');
+    expect(host.querySelector('.ui-page-tabs__tab[aria-selected="true"]')?.textContent).toContain('Installed');
     expect(host.querySelector('[data-origin="custom"]')?.textContent).toContain('Custom plugin');
+  });
+
+  it('lands on the Installed plugins tab after a custom install even if MCP was selected earlier', async () => {
+    await mountPanel();
+    clickButton('Installed');
+    await settle();
+    clickButton('MCP');
+    await settle();
+    clickButton('Marketplace');
+    await settle();
+
+    await openAddPluginDialog();
+    await settle();
+    const input = customDialog()!.querySelector<HTMLInputElement>('input')!;
+    await setInput(input, 'https://example.test/custom.zip');
+    customDialog()!.querySelector<HTMLFormElement>('.pp-custom-form')!.dispatchEvent(
+      new Event('submit', { bubbles: true, cancelable: true }),
+    );
+    await settle();
+
+    expect(host.querySelector('.ui-page-tabs__tab[aria-selected="true"]')?.textContent).toContain('Installed');
+    expect(host.querySelector('.ext-kind-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Plugins');
+  });
+
+  it('clears a previous installed plugins search filter after a custom install', async () => {
+    rowData.push(row('supa-plugin', {
+      catalogEntry: entry('supa-plugin', 'Supa Plugin'),
+      installedPlugin: installed('supa-plugin', 'marketplace', { displayName: 'Supa Plugin' }),
+      displayName: 'Supa Plugin',
+    }));
+    await mountPanel();
+    clickButton('Installed');
+    await settle();
+    const search = host.querySelector<HTMLInputElement>('.ext-search input')!;
+    await setInput(search, 'supa');
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await settle();
+    expect(search.value).toBe('supa');
+
+    clickButton('Marketplace');
+    await settle();
+    await openAddPluginDialog();
+    await settle();
+    const input = customDialog()!.querySelector<HTMLInputElement>('input')!;
+    await setInput(input, 'https://example.test/custom.zip');
+    customDialog()!.querySelector<HTMLFormElement>('.pp-custom-form')!.dispatchEvent(
+      new Event('submit', { bubbles: true, cancelable: true }),
+    );
+    await settle();
+
+    expect(host.querySelector('.ext-kind-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Plugins');
+    expect(host.querySelector<HTMLInputElement>('.ext-search input')?.value).toBe('');
+    expect(host.querySelector('[data-origin="custom"]')?.textContent).toContain('Custom plugin');
+  });
+
+  it('lands on the Installed plugins sub-tab when navigation requests the installed tab', async () => {
+    await mountPanel();
+    clickButton('Installed');
+    await settle();
+    clickButton('MCP');
+    await settle();
+    clickButton('Marketplace');
+    await settle();
+
+    useExtensionsNavigation().openExtensions({ tab: 'installed' });
+    await settle();
+
+    expect(host.querySelector('.ui-page-tabs__tab[aria-selected="true"]')?.textContent).toContain('Installed');
+    expect(host.querySelector('.ext-kind-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Plugins');
   });
 
   it('asks to overwrite when a custom install matches an installed plugin and keeps the input on cancel', async () => {
@@ -1775,12 +1859,18 @@ describe('ExtensionsView', () => {
     expect(confirm()?.textContent).toContain('v2.0.0 | ZIP URL');
     expect(confirm()?.textContent).toContain('v1.0.0 | From marketplace');
 
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_overwrite_dialog', { target_type: 'plugin', action: 'view' });
+
     [...confirm()!.querySelectorAll<HTMLButtonElement>('button')]
       .find((item) => item.textContent?.trim() === 'Cancel')!
       .click();
     await settle();
     expect(confirm()).toBeUndefined();
     expect(customDialog()?.querySelector('input')?.value).toBe('https://example.test/team-kit.zip');
+    const cancelEvents = fakes.track.mock.calls.filter(
+      ([event, payload]) => event === 'extension_manage_overwrite_dialog' && (payload as { action: string }).action === 'cancel',
+    );
+    expect(cancelEvents).toHaveLength(1);
 
     submit();
     await settle();
@@ -3104,7 +3194,7 @@ describe('ExtensionsView', () => {
 
     expect(fakes.toast).toHaveBeenCalledWith(
       expect.objectContaining({
-        variant: 'danger',
+        tone: 'danger',
         title: '授权失败，请检查 MCP 配置中的认证信息',
         actions: [expect.objectContaining({ label: '复制错误详情' })],
       }),
@@ -3114,7 +3204,7 @@ describe('ExtensionsView', () => {
     failureToast?.actions?.[0]?.onClick({ dismiss: vi.fn() });
     await settle();
     expect(fakes.copyText).toHaveBeenCalledWith('Incompatible auth server: does not support dynamic client registration');
-    expect(fakes.toast).toHaveBeenLastCalledWith(expect.objectContaining({ variant: 'success', title: '已复制' }), undefined);
+    expect(fakes.toast).toHaveBeenLastCalledWith(expect.objectContaining({ tone: 'success', title: '已复制' }), undefined);
     expect(host.querySelector('.ext-item__title .ext-status-badge--warning')?.textContent?.trim()).toBe('待授权');
     expect(host.querySelector('.ext-item__actions button')?.textContent?.trim()).toBe('授权');
   });
@@ -3538,7 +3628,7 @@ describe('ExtensionsView', () => {
     expect(fakes.toast).toHaveBeenCalledTimes(1);
     expect(fakes.toast).toHaveBeenCalledWith({
       mode: 'replace',
-      variant: 'danger',
+      tone: 'danger',
       title: 'Couldn\'t open permission settings',
       message: 'Make sure KimiCU is installed, then try again',
       duration: 5_000,
@@ -3583,7 +3673,7 @@ describe('ExtensionsView', () => {
     expect(host.querySelector('.plugin-status')).toBeNull();
     expect(fakes.toast).toHaveBeenCalledWith({
       mode: 'replace',
-      variant: 'danger',
+      tone: 'danger',
       title: '无法打开权限设置',
       message: '请确认已安装 KimiCU 后重试',
       duration: 5_000,
@@ -3809,13 +3899,13 @@ describe('ExtensionsView', () => {
 
     clickButton('去市场看看');
     await settle();
-    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('市场');
+    expect(host.querySelector('.ui-page-tabs__tab[aria-selected="true"]')?.textContent?.trim()).toBe('市场');
     expect(fakes.track).toHaveBeenCalledWith('extension_manage_tab_switched', { level: 'primary', target_tab: 'market' });
   });
 
   it('lands on the installed tab when opened with a requested tab and keeps the current tab otherwise', async () => {
     await mountPanel('zh');
-    const selectedTab = () => host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim();
+    const selectedTab = () => host.querySelector('.ui-page-tabs__tab[aria-selected="true"]')?.textContent?.trim();
     expect(selectedTab()).toBe('市场');
 
     const { openExtensions } = useExtensionsNavigation();
@@ -3823,7 +3913,7 @@ describe('ExtensionsView', () => {
     await settle();
     expect(selectedTab()).toBe('已安装');
 
-    host.querySelector<HTMLButtonElement>('.ext-page-tab')!.click();
+    host.querySelector<HTMLButtonElement>('.ui-page-tabs__tab')!.click();
     await settle();
     expect(selectedTab()).toBe('市场');
 
@@ -4000,7 +4090,7 @@ describe('ExtensionsView', () => {
     expect(plugins.installRow).toHaveBeenCalledWith(expect.objectContaining({ id: 'demo' }), expect.anything());
     expect(authorization.authorizePlugin).not.toHaveBeenCalled();
     expect(fakes.toast).toHaveBeenCalledWith(
-      expect.objectContaining({ variant: 'success', title: '已重新安装 Demo' }),
+      expect.objectContaining({ tone: 'success', title: '已重新安装 Demo' }),
       undefined,
     );
     expect(item.querySelector('.plugin-broken-badge')).toBeNull();
@@ -4060,7 +4150,7 @@ describe('ExtensionsView', () => {
     await settle();
     expect(plugins.installRow).toHaveBeenCalledWith(expect.objectContaining({ id: 'kimi-cu' }), expect.anything());
     expect(fakes.toast).toHaveBeenCalledWith(
-      expect.objectContaining({ variant: 'success', title: '已修复 Kimi Computer Use' }),
+      expect.objectContaining({ tone: 'success', title: '已修复 Kimi Computer Use' }),
       undefined,
     );
   });
@@ -4194,7 +4284,13 @@ describe('ExtensionsView', () => {
     const customRow = host.querySelector<HTMLElement>('[data-origin="custom"]')!;
     customRow.querySelector<HTMLButtonElement>('[role="switch"]')!.click();
     await settle();
-    expect(fakes.track).not.toHaveBeenCalledWith('extension_manage_item_action', expect.objectContaining({ action: 'disable' }));
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_item_action', {
+      object_type: 'plugin',
+      target_id: 'custom-plugin',
+      origin: 'custom',
+      action: 'disable',
+      outcome: 'ok',
+    });
 
     customRow.querySelector<HTMLButtonElement>('[aria-label="More actions"]')!.click();
     await settle();
@@ -4328,8 +4424,8 @@ describe('ExtensionsView', () => {
     plugins.state.errorKind = 'other';
     await settle();
 
-    expect(host.querySelector('.ext-load-error__raw-text')?.textContent).toBe(raw);
-    host.querySelector<HTMLButtonElement>('.ext-load-error__copy')!.click();
+    expect(host.querySelector('.ext-load-error__raw .ui-log-block__content')?.textContent).toBe(raw);
+    host.querySelector<HTMLButtonElement>('.ext-load-error__raw .ui-log-block__copy')!.click();
     await settle();
     expect(fakes.copyText).toHaveBeenCalledWith(raw);
     expect(lastToast().title).toBe('已复制错误信息');
@@ -4338,7 +4434,7 @@ describe('ExtensionsView', () => {
     plugins.state.error = rejected;
     await settle();
 
-    expect(host.querySelector('.ext-load-error__raw-text')?.textContent).toBe(rejected);
+    expect(host.querySelector('.ext-load-error__raw .ui-log-block__content')?.textContent).toBe(rejected);
   });
 
   it.each([
@@ -4393,7 +4489,7 @@ describe('ExtensionsView', () => {
     requestPluginsInstalledListFocus();
     await settle();
     expect(host.querySelector('.plugin-details')).toBeNull();
-    expect(host.querySelector('.ext-page-tab.is-active')?.textContent?.trim()).toBe('Installed');
+    expect(host.querySelector('.ui-page-tabs__tab.is-on')?.textContent?.trim()).toBe('Installed');
     expect(host.textContent).toContain('Usage Board');
   });
 

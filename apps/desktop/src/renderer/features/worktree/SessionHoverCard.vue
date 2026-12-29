@@ -123,7 +123,7 @@ const directories = computed<HoverDirectory[]>(() => {
       <div v-if="directory.branch" class="shc-line shc-branch-line">
         <Icon name="worktree-branch" size="sm" />
         <span class="shc-branch">{{ directory.branch }}</span>
-        <Badge v-if="directory.notPushed" class="shc-not-pushed" size="sm" variant="outline">{{ t('worktreeSession.notPushed') }}</Badge>
+        <Badge v-if="directory.notPushed" class="shc-not-pushed" size="sm" variant="outlined">{{ t('worktreeSession.notPushed') }}</Badge>
       </div>
       <button
         v-if="directory.pullRequest"

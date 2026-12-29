@@ -51,7 +51,7 @@ function records(cli: TestProcess): Record<string, unknown>[] {
 test('kimi -p chains saved exchanges with -S and -c and rejects a concurrent writer without calling the model', { timeout: TIMEOUTS.server * 4 }, async ({ model, testHome }) => {
   model.script(say('First answer'), held('answer', say('Second answer')), say('Third answer'));
   await model.listen();
-  await writeKimiConfig(testHome.dataDir, fakeModelConfig(model));
+  await writeKimiConfig(testHome.dataDir, { ...fakeModelConfig(model), promptPrediction: { enabled: false } });
 
   const first = startPrint(testHome, ['-p', 'Remember the first exchange.']);
   expect((await exitOf(first)).code, first.stderrTail()).toBe(0);
@@ -111,7 +111,7 @@ test.for([
   const objective = 'Evaluate the requested objective.';
   model.script(batch(say('Evaluating objective'), updateGoal(status, { id: 'goal-outcome' })), say('Goal outcome explanation'));
   await model.listen();
-  await writeKimiConfig(testHome.dataDir, fakeModelConfig(model));
+  await writeKimiConfig(testHome.dataDir, { ...fakeModelConfig(model), promptPrediction: { enabled: false } });
 
   const cli = startPrint(testHome, ['-p', `/goal ${objective}`]);
   const exit = await exitOf(cli);
@@ -143,7 +143,7 @@ test('a session continued with kimi -p still asks before running commands when i
     say('Reopened.'),
   );
   await model.listen();
-  await writeKimiConfig(testHome.dataDir, { ...fakeModelConfig(model), defaultPermissionMode: 'yolo' });
+  await writeKimiConfig(testHome.dataDir, { ...{ ...fakeModelConfig(model), defaultPermissionMode: 'yolo' }, promptPrediction: { enabled: false } });
   const startServer = () => KapProcess.start({ home: testHome, env: { KIMI_CODE_PERSISTENCE_MINIDB_READMODEL: undefined } });
 
   const before = await startServer();

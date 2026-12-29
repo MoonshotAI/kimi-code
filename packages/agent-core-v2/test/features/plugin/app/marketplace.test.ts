@@ -9,6 +9,7 @@ import {
 
 import {
   isMarketplaceNetworkError,
+  isMissingMarketplaceTokenError,
   marketplaceEntryInstallableOnHost,
   marketplaceEntryVisibleOnHost,
   MarketplaceHttpError,
@@ -165,6 +166,31 @@ describe('isMarketplaceNetworkError', () => {
       ),
     ).toBe(false);
     expect(isMarketplaceNetworkError(new Error('Plugin marketplace is not valid JSON'))).toBe(false);
+  });
+});
+
+describe('isMissingMarketplaceTokenError', () => {
+  it('treats a signed-out or rejected login as having no token, whatever the wording', () => {
+    expect(
+      isMissingMarketplaceTokenError(
+        new OAuthUnauthorizedError('No token for "kimi-code". Run /login to authenticate.', {
+          reason: 'missing',
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isMissingMarketplaceTokenError(
+        new OAuthUnauthorizedError('Stored token for "kimi-code" was rejected; re-login required.', {
+          reason: 'revoked',
+        }),
+      ),
+    ).toBe(true);
+    expect(isMissingMarketplaceTokenError(new OAuthUnauthorizedError('any wording'))).toBe(true);
+  });
+
+  it('does not treat a failed refresh or an unrelated error as having no token', () => {
+    expect(isMissingMarketplaceTokenError(new RetryableRefreshError('Token refresh failed (HTTP 502).'))).toBe(false);
+    expect(isMissingMarketplaceTokenError(new Error('No token for "kimi-code". Run /login to authenticate.'))).toBe(false);
   });
 });
 
