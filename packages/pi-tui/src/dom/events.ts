@@ -273,7 +273,10 @@ export interface ElementEventMap<TSelf = Element> {
 	focusout: TuiFocusEvent<TSelf>;
 	/** Sent by a text control for each edit the user makes, and not when code sets its text. Bubbles. */
 	input: TuiEvent<TSelf>;
-	/** Sent by a text control once the user is done with an edit: on Enter in an Input, or as it loses the focus. Bubbles. */
+	/**
+	 * Sent by a text control once the user is done with an edit: on Enter in an Input, or right before blur. As in a
+	 * browser, only an edit of the user's asks for it, and none is sent once the text is what it was before that. Bubbles.
+	 */
 	change: TuiEvent<TSelf>;
 	/**
 	 * Sent to a ScrollView before a frame that shows it scrolled is painted, and to a TextArea after a frame in which it

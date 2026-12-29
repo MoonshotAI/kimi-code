@@ -847,6 +847,8 @@ export interface LayoutHooks {
 	beforeLayout?(rect: Rect): void;
 	/** Called when the element got the focus. */
 	tookFocus?(): void;
+	/** Called when the element lost the focus, before it is sent blur. */
+	lostFocus?(): void;
 	/** On a text control: scrolls its text to the caret. */
 	scrollToCaret?(): void;
 	/**
@@ -1102,10 +1104,7 @@ export function giveFocus(element: Element): boolean {
 	extras.scrollRequests?.delete(null);
 	extras.host?.onDomFocusChange?.(element);
 	extras.host?.requestRender();
-	if (previous !== null && rootOf(previous) === root) {
-		dispatchEvent(previous, new TuiFocusEvent("blur", element));
-		dispatchEvent(previous, new TuiFocusEvent("focusout", element));
-	}
+	if (previous !== null && rootOf(previous) === root) tellFocusLeft(previous, element);
 	if (extras.activeElement === element) {
 		dispatchEvent(element, new TuiFocusEvent("focus", previous));
 		dispatchEvent(element, new TuiFocusEvent("focusin", previous));
@@ -1122,10 +1121,13 @@ export function clearActiveElement(root: Element, fireEvents = false): void {
 	setActiveElement(extras, null);
 	extras.host?.onDomFocusChange?.(null);
 	extras.host?.requestRender();
-	if (fireEvents) {
-		dispatchEvent(previous, new TuiFocusEvent("blur", null));
-		dispatchEvent(previous, new TuiFocusEvent("focusout", null));
-	}
+	if (fireEvents) tellFocusLeft(previous, null);
+}
+
+function tellFocusLeft(element: Element, next: Element | null): void {
+	element[hooksSymbol]?.lostFocus?.();
+	dispatchEvent(element, new TuiFocusEvent("blur", next));
+	dispatchEvent(element, new TuiFocusEvent("focusout", next));
 }
 
 /**

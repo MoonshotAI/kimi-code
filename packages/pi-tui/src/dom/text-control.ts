@@ -782,13 +782,18 @@ export abstract class TextControl extends Element {
 		measureHeight: (width) => this.measureHeight(width),
 		beforeLayout: (rect) => this.beforeLayout(rect),
 		paint: (context) => this.paint(context),
-		tookFocus: () => this.takeSelectionIfShown(),
+		tookFocus: () => {
+			this.valueBeforeEdit = undefined;
+			this.takeSelectionIfShown();
+		},
+		lostFocus: () => this.reportChange(),
 		scrollToCaret: () => this.scrollTextToCaret(),
 		caretCell: () => this.caretCell(),
 	};
 
 	protected rawValue = "";
-	private committedValue = "";
+	/** The text before the user's first edit since the field got the focus or sent change, or undefined without one. */
+	private valueBeforeEdit: string | undefined;
 	private currentPlaceholder = "";
 	private currentGhostText = "";
 	protected anchorOffset = 0;
@@ -823,12 +828,6 @@ export abstract class TextControl extends Element {
 	constructor() {
 		super();
 		this[layoutSymbol].focusable = true;
-		this.addEventListener("focus", () => {
-			this.committedValue = this.rawValue;
-		});
-		this.addEventListener("blur", () => {
-			this.commitValueChange();
-		});
 	}
 
 	protected abstract isSingleLine(): boolean;
@@ -845,7 +844,6 @@ export abstract class TextControl extends Element {
 	set value(next: string) {
 		const normalized = this.normalizeText(next);
 		this.rawValue = normalized;
-		this.committedValue = normalized;
 		this.undoStack.length = 0;
 		this.redoStack.length = 0;
 		this.markList = EMPTY_MARKS;
@@ -1114,9 +1112,9 @@ export abstract class TextControl extends Element {
 		const snapshot = from.pop();
 		if (!snapshot) return false;
 		to.push(this.captureSnapshot());
-		const valueChanged = snapshot.value !== this.rawValue;
+		const previous = this.rawValue;
 		this.restoreSnapshot(snapshot);
-		if (valueChanged) dispatchEvent(this, new TuiEvent("input", { bubbles: true }));
+		if (this.rawValue !== previous) this.reportEdit(previous);
 		this.notifySelectionChange();
 		return true;
 	}
@@ -1137,7 +1135,7 @@ export abstract class TextControl extends Element {
 		this.lastEditKind = null;
 		const previous = this.rawValue;
 		this.replaceText(this.selectionStart, this.selectionEnd, clean);
-		if (this.rawValue !== previous) dispatchEvent(this, new TuiEvent("input", { bubbles: true }));
+		if (this.rawValue !== previous) this.reportEdit(previous);
 		this.notifySelectionChange();
 		return true;
 	}
@@ -1160,12 +1158,20 @@ export abstract class TextControl extends Element {
 	private handleCommitKey(event: TuiKeyboardEvent): boolean {
 		if (!this.isSingleLine() || event.defaultPrevented) return false;
 		if (!matchesKey(event.sequence, "enter")) return false;
-		return this.commitValueChange();
+		return this.reportChange();
 	}
 
-	private commitValueChange(): boolean {
-		if (this.rawValue === this.committedValue) return false;
-		this.committedValue = this.rawValue;
+	/** Sends input for an edit of the user's that changed the text from `previous`. */
+	private reportEdit(previous: string): void {
+		this.valueBeforeEdit ??= previous;
+		dispatchEvent(this, new TuiEvent("input", { bubbles: true }));
+	}
+
+	/** Sends change if the user edited the text since the last one and it is another text now, and returns whether so. */
+	private reportChange(): boolean {
+		const before = this.valueBeforeEdit;
+		this.valueBeforeEdit = undefined;
+		if (before === undefined || before === this.rawValue) return false;
 		dispatchEvent(this, new TuiEvent("change", { bubbles: true }));
 		return true;
 	}
@@ -1745,8 +1751,9 @@ export abstract class TextControl extends Element {
 
 	/** Makes an edit of the user's and tells the listeners. What undo and the next edit go by has to be set before. */
 	private commitEdit(start: number, end: number, replacement: string, marks = EMPTY_MARKS): void {
+		const previous = this.rawValue;
 		this.replaceText(start, end, replacement, marks);
-		dispatchEvent(this, new TuiEvent("input", { bubbles: true }));
+		this.reportEdit(previous);
 		this.notifySelectionChange();
 	}
 

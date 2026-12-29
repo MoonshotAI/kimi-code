@@ -5,7 +5,7 @@ import { CellAttr, CellBuffer, cellColor } from "../src/dom/cell-buffer.ts";
 import { withAlpha } from "../src/dom/color.ts";
 import { type CursorPosition, paintDocument, setTerminalColors, TuiDocument } from "../src/dom/document.ts";
 import { Box, collapseSelectionSymbol, dispatchEvent, ScrollView } from "../src/dom/element.ts";
-import { TuiKeyboardEvent, TuiPasteEvent } from "../src/dom/events.ts";
+import { TuiFocusEvent, TuiKeyboardEvent, TuiPasteEvent } from "../src/dom/events.ts";
 import { layoutDocument } from "../src/dom/layout.ts";
 import { DocumentPointer, type PointerInput } from "../src/dom/pointer.ts";
 import { TextBlock } from "../src/dom/text.ts";
@@ -1907,7 +1907,7 @@ describe("TextControl geometry invariants, selectionchange, and change", () => {
 		assert.strictEqual(bubbled, events.length + 1);
 	});
 
-	it("dispatches bubbling change on blur (and Enter in Input) only when user-edited value differs from committedValue", () => {
+	it("dispatches bubbling change on blur (and Enter in Input) only when the user edited the value to another one", () => {
 		const env = createTestEnv(30, 6);
 		const form = new Box();
 		const input = new Input();
@@ -1960,15 +1960,124 @@ describe("TextControl geometry invariants, selectionchange, and change", () => {
 		env.sendKey(input, "x");
 		input.value = "programmatic";
 		input.blur();
-		assert.strictEqual(changes.length, 2);
+		assert.deepStrictEqual(changes.splice(0).at(-1), { target: "input", value: "programmatic", bubbles: true });
 
 		area.focus();
 		env.sendKey(area, "a");
 		env.sendKey(area, "\r");
 		env.sendKey(area, "b");
 		assert.strictEqual(area.value, "a\nb");
-		assert.strictEqual(changes.length, 2);
+		assert.deepStrictEqual(changes, []);
 		area.blur();
-		assert.deepStrictEqual(changes.at(-1), { target: "area", value: "a\nb", bubbles: true });
+		assert.deepStrictEqual(changes, [{ target: "area", value: "a\nb", bubbles: true }]);
+	});
+
+	it("sends change right before blur, whoever stops the blur event, and none for a blur event that code sends", () => {
+		const env = createTestEnv(30, 6);
+		const input = new Input();
+		const other = new Input();
+		env.document.root.append(input, other);
+		env.render();
+		const seen: string[] = [];
+		for (const type of ["input", "change", "blur", "focusout"] as const) {
+			input.addEventListener(type, () => seen.push(type));
+		}
+
+		input.focus();
+		env.sendKey(input, "a");
+		other.focus();
+		assert.deepStrictEqual(seen.splice(0), ["input", "change", "blur", "focusout"]);
+
+		input.focus();
+		env.document.root.addEventListener("blur", (event) => event.stopPropagation(), { capture: true, once: true });
+		env.sendKey(input, "b");
+		input.blur();
+		assert.deepStrictEqual(seen.splice(0), ["input", "change", "focusout"]);
+
+		input.focus();
+		env.sendKey(input, "c");
+		input.dispatchEvent(new TuiFocusEvent("blur"));
+		input.dispatchEvent(new TuiFocusEvent("focus"));
+		assert.deepStrictEqual(seen.splice(0), ["input", "blur"]);
+		input.hidden = true;
+		assert.deepStrictEqual(seen.splice(0), ["change", "blur", "focusout"]);
+	});
+
+	it("sends change for what the user edited and not for what code set, as Chrome does", () => {
+		type Step = (control: TextControl, env: TestEnv) => void;
+		const press = (...keys: string[]): Step => (control, env) => {
+			for (const key of keys) env.sendKey(control, key);
+		};
+		const assign = (value: string): Step => (control) => {
+			control.value = value;
+		};
+		const insert: Step = (control) => control.setRangeText("Z", 0, 0, "end");
+		const paste: Step = (control, env) => void env.sendPaste(control, "pasted");
+		const undo: Step = (control) => void control.undo();
+		const cases: readonly (readonly [steps: readonly Step[], changes: number])[] = [
+			[[insert], 0],
+			[[assign("x")], 0],
+			[[press("a"), insert], 1],
+			[[insert, press("a")], 1],
+			[[insert, press("a", "\x7f")], 0],
+			[[press("a"), assign("x")], 1],
+			[[press("a"), assign("")], 0],
+			[[press("a"), undo], 0],
+			[[paste], 1],
+		];
+		for (const make of [() => new Input(), () => new TextArea()]) {
+			for (const [index, [steps, expected]] of cases.entries()) {
+				const env = createTestEnv(30, 6);
+				const control = make();
+				env.document.root.append(control);
+				env.render();
+				let changes = 0;
+				control.addEventListener("change", () => changes++);
+				control.focus();
+				for (const step of steps) step(control, env);
+				control.blur();
+				assert.strictEqual(changes, expected, `case ${index}`);
+				control.focus();
+				control.blur();
+				assert.strictEqual(changes, expected, `case ${index}, once the focus comes back`);
+			}
+		}
+	});
+
+	it("sends no change for an edit from before the field left the document, once it is back and has the focus", () => {
+		const env = createTestEnv(30, 6);
+		const input = new Input();
+		env.document.root.append(input);
+		env.render();
+		let changes = 0;
+		input.addEventListener("change", () => changes++);
+		input.focus();
+		env.sendKey(input, "a");
+		input.remove();
+		input.value = "new";
+		env.document.root.append(input);
+		input.focus();
+		input.blur();
+		assert.strictEqual(changes, 0);
+		input.focus();
+		env.sendKey(input, "b");
+		input.blur();
+		assert.strictEqual(changes, 1);
+	});
+
+	it("sends change for the user's edit when an input listener sets the value to another text", () => {
+		const env = createTestEnv(30, 6);
+		const input = new Input();
+		env.document.root.append(input);
+		env.render();
+		const changed: string[] = [];
+		input.addEventListener("input", () => {
+			input.value = input.value.toUpperCase();
+		});
+		input.addEventListener("change", () => changed.push(input.value));
+		input.focus();
+		env.sendKey(input, "a");
+		input.blur();
+		assert.deepStrictEqual(changed, ["A"]);
 	});
 });
