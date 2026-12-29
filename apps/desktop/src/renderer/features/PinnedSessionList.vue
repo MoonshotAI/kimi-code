@@ -6,7 +6,7 @@ import type { PinnedEntry, Session } from '../core/client/types';
 import type {
   DropPosition,
   PinnedInsertTarget,
-  PinnedSessionDisplayMode,
+  SessionDisplayMode,
   SessionListRowMeasure,
 } from '../core/lib';
 import {
@@ -66,7 +66,7 @@ const emit = defineEmits<{
 }>();
 
 const collapsed = ref(loadPinnedCollapsed());
-const displayMode = ref<PinnedSessionDisplayMode>(loadPinnedSessionDisplayMode());
+const displayMode = ref<SessionDisplayMode>(loadPinnedSessionDisplayMode());
 onBeforeUnmount(
   followUiPreferences(
     [UI_PREFERENCE_KEYS.sidebarPinnedCollapsed, UI_PREFERENCE_KEYS.sidebarPinnedSessionDisplayMode],
@@ -114,7 +114,7 @@ function onPinnedContextMenu(event: MouseEvent): void {
   void openMenuAt(event.clientX, event.clientY);
 }
 
-function chooseDisplayMode(mode: PinnedSessionDisplayMode): void {
+function chooseDisplayMode(mode: SessionDisplayMode): void {
   if (displayMode.value !== mode) {
     displayMode.value = mode;
     savePinnedSessionDisplayMode(mode);
@@ -707,7 +707,7 @@ const {
             @click="chooseDisplayMode('compact')"
           >
             <Icon name="list" size="sm" />
-            {{ t('sidebar.pinnedDisplayCompact') }}
+            {{ t('sidebar.displayCompact') }}
             <span class="pinned-menu-check anchored-menu-check">
               <Icon v-if="displayMode === 'compact'" name="check" size="sm" />
             </span>
@@ -718,7 +718,7 @@ const {
             @click="chooseDisplayMode('workspace')"
           >
             <Icon name="folder-closed" size="sm" />
-            {{ t('sidebar.pinnedDisplayWorkspace') }}
+            {{ t('sidebar.displayWorkspace') }}
             <span class="pinned-menu-check anchored-menu-check">
               <Icon v-if="displayMode === 'workspace'" name="check" size="sm" />
             </span>

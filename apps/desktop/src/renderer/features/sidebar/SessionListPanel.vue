@@ -8,11 +8,13 @@ import {
   copyTextToClipboard,
   followUiPreferences,
   loadCollapsedWorkspaces,
+  loadFlatSessionDisplayMode,
   loadSessionsSectionCollapsed,
   loadSidebarViewMode,
   pinnedSessionKey,
   pinnedWorkspaceKey,
   saveCollapsedWorkspaces,
+  saveFlatSessionDisplayMode,
   savePinnedCollapsed,
   saveSessionsSectionCollapsed,
   saveSidebarViewMode,
@@ -21,6 +23,7 @@ import {
   visibleOpenGroups,
   type DropPosition,
   type PinnedInsertTarget,
+  type SessionDisplayMode,
   type SidebarViewMode,
   type WorkspaceSortMode,
 } from '../../core/lib';
@@ -312,17 +315,20 @@ function onDropPinnedSession(id: string): void {
 }
 
 const listMode = ref<SidebarViewMode>(loadSidebarViewMode());
+const flatDisplayMode = ref<SessionDisplayMode>(loadFlatSessionDisplayMode());
 onBeforeUnmount(
   followUiPreferences(
     [
       UI_PREFERENCE_KEYS.sidebarSessionsSectionCollapsed,
       UI_PREFERENCE_KEYS.sidebarCollapsedWorkspaces,
       UI_PREFERENCE_KEYS.sidebarViewMode,
+      UI_PREFERENCE_KEYS.sidebarFlatSessionDisplayMode,
     ],
     () => {
       sessionsCollapsed.value = loadSessionsSectionCollapsed();
       collapsedIds.value = new Set(loadCollapsedWorkspaces());
       listMode.value = loadSidebarViewMode();
+      flatDisplayMode.value = loadFlatSessionDisplayMode();
     },
   ),
 );
@@ -494,6 +500,14 @@ function toggleViewMenu(e: MouseEvent): void {
 
 function chooseListMode(mode: SidebarViewMode): void {
   setListMode(mode);
+  closeViewMenu();
+}
+
+function chooseFlatDisplayMode(mode: SessionDisplayMode): void {
+  if (flatDisplayMode.value !== mode) {
+    flatDisplayMode.value = mode;
+    saveFlatSessionDisplayMode(mode);
+  }
   closeViewMenu();
 }
 
@@ -880,6 +894,7 @@ defineExpose({
             :class="{ 'se-locate-flash': flashSessionId === s.id }"
             :session="s"
             :active="s.id === activeId"
+            :compact-flat="flatDisplayMode === 'compact'"
             state-tag="open"
             :draggable="renamingFlatId !== s.id"
             @dragstart="startSessionRowDrag"
@@ -962,6 +977,7 @@ defineExpose({
             :key="s.id"
             :session="s"
             :active="s.id === activeId"
+            :compact-flat="flatDisplayMode === 'compact'"
             state-tag="done"
             v-bind="doneSessionListeners"
           />
@@ -1094,6 +1110,31 @@ defineExpose({
             <Icon v-if="listMode === 'grouped'" name="check" size="sm" />
           </span>
         </MenuItem>
+        <template v-if="listMode === 'flat'">
+          <div class="view-menu-label anchored-menu-label">{{ t('sidebar.displayGroup') }}</div>
+          <MenuItem
+            role="menuitemradio"
+            :aria-checked="flatDisplayMode === 'compact'"
+            @click="chooseFlatDisplayMode('compact')"
+          >
+            <Icon name="list" size="sm" />
+            {{ t('sidebar.displayCompact') }}
+            <span class="view-menu-check anchored-menu-check">
+              <Icon v-if="flatDisplayMode === 'compact'" name="check" size="sm" />
+            </span>
+          </MenuItem>
+          <MenuItem
+            role="menuitemradio"
+            :aria-checked="flatDisplayMode === 'workspace'"
+            @click="chooseFlatDisplayMode('workspace')"
+          >
+            <Icon name="folder-closed" size="sm" />
+            {{ t('sidebar.displayWorkspace') }}
+            <span class="view-menu-check anchored-menu-check">
+              <Icon v-if="flatDisplayMode === 'workspace'" name="check" size="sm" />
+            </span>
+          </MenuItem>
+        </template>
         <template v-if="listMode === 'grouped'">
           <div class="view-menu-label anchored-menu-label">{{ t('sidebar.sortGroup') }}</div>
           <MenuItem @click="chooseSortMode('manual')">

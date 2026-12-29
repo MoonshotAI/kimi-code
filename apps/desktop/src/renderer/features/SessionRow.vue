@@ -28,11 +28,13 @@ const props = withDefaults(
     stateTag?: 'open' | 'done';
     compactPinned?: boolean;
     showPinnedWorkspace?: boolean;
+    compactFlat?: boolean;
   }>(),
   {
     stateTag: undefined,
     compactPinned: false,
     showPinnedWorkspace: false,
+    compactFlat: false,
   },
 );
 
@@ -52,27 +54,30 @@ const emit = defineEmits<{
 }>();
 
 const isFlat = computed(() => !props.compactPinned && props.session.cwdLabel !== undefined);
-const resolvedPinnedWorkspaceLabel = computed(() => {
-  if (!props.compactPinned) return null;
+const resolvedWorkspaceLabel = computed(() => {
   const label = props.session.workspaceName ?? props.session.cwdLabel;
   return label && label !== '-' ? label : null;
 });
 const showPinnedSubRow = computed(
-  () => props.showPinnedWorkspace && resolvedPinnedWorkspaceLabel.value !== null,
+  () => props.showPinnedWorkspace && resolvedWorkspaceLabel.value !== null,
 );
+const showSubRow = computed(() => (isFlat.value && !props.compactFlat) || showPinnedSubRow.value);
 const compactWorkspaceTooltip = computed(() => {
-  if (!props.compactPinned || props.showPinnedWorkspace || renaming.value) return null;
-  return resolvedPinnedWorkspaceLabel.value;
+  if (renaming.value || showSubRow.value || (!props.compactPinned && !isFlat.value)) return null;
+  return resolvedWorkspaceLabel.value;
 });
 const subLabel = computed(() =>
   props.compactPinned
-    ? resolvedPinnedWorkspaceLabel.value
+    ? resolvedWorkspaceLabel.value
     : (props.session.workspaceName ?? props.session.cwdLabel),
 );
-const showSubRow = computed(() => isFlat.value || showPinnedSubRow.value);
 const showSubIcon = computed(() => !props.compactPinned || props.session.hostId !== undefined);
 const showCompactPr = computed(
-  () => props.compactPinned && !showSubRow.value && !renaming.value && Boolean(props.session.pullRequest),
+  () =>
+    (props.compactPinned || isFlat.value) &&
+    !showSubRow.value &&
+    !renaming.value &&
+    Boolean(props.session.pullRequest),
 );
 const displayStatus = computed(() => (renaming.value ? 'idle' : props.session.status));
 const showQuestionBadge = computed(() => displayStatus.value === 'awaiting-question');

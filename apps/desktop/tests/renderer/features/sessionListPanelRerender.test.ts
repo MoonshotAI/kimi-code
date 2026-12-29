@@ -463,6 +463,57 @@ describe('SessionListPanel re-render scope', () => {
     expect(flatRows[0]?.textContent).not.toContain('session 0-0');
   });
 
+  it('switches the flat list between showing the project and compact single-line rows', async () => {
+    app?.unmount();
+    fakes.lists.sidebarFlatSessions = ref([
+      {
+        ...session(1, 0),
+        workspaceName: 'Workspace 1',
+        cwdLabel: 'repo-1',
+        pullRequest: { number: 42, state: 'open', url: 'https://example.com/pull/42' },
+      },
+    ]);
+    app = installTestPlugins(createApp(SessionListPanel, { statusTab: 'open' }));
+    app.mount(host);
+    await nextTick();
+
+    const openViewMenu = async () => {
+      host.querySelector<HTMLButtonElement>('.side-section-view')!.click();
+      await vi.waitFor(() => expect(host.querySelector('.view-menu')).not.toBeNull());
+    };
+    const flatRow = () => host.querySelector('.sessions .se')!;
+
+    await openViewMenu();
+    [...host.querySelectorAll<HTMLButtonElement>('.view-menu [role="menuitem"]')]
+      .find((item) => item.textContent?.includes('Flat list'))!
+      .click();
+    await nextTick();
+    expect(flatRow().querySelector('.sub-text')?.textContent).toBe('Workspace 1');
+
+    await openViewMenu();
+    const compactItem = [...host.querySelectorAll<HTMLButtonElement>('.view-menu [role="menuitemradio"]')].find(
+      (item) => item.textContent?.includes('Compact'),
+    )!;
+    expect(compactItem.getAttribute('aria-checked')).toBe('false');
+    compactItem.click();
+    await nextTick();
+
+    expect(localStorage.getItem('kimi-web.flat-session-display-mode')).toBe('compact');
+    expect(flatRow().querySelector('.sub')).toBeNull();
+    expect(flatRow().querySelector('.compact-pr')?.textContent).toContain('#42');
+
+    await openViewMenu();
+    [...host.querySelectorAll<HTMLButtonElement>('.view-menu [role="menuitemradio"]')]
+      .find((item) => item.textContent?.includes('Show project'))!
+      .click();
+    await nextTick();
+
+    expect(localStorage.getItem('kimi-web.flat-session-display-mode')).toBe('workspace');
+    expect(flatRow().querySelector('.sub-text')?.textContent).toBe('Workspace 1');
+    expect(flatRow().querySelector('.sub .pr')?.textContent).toContain('#42');
+    expect(flatRow().querySelector('.compact-pr')).toBeNull();
+  });
+
   it('re-renders only the groups that lose or gain the active session', async () => {
     await nextTick();
     const before = renders.count();

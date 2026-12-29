@@ -44,6 +44,7 @@ export const STORAGE_KEYS = {
   pinnedCollapsed: 'kimi-web.pinned-collapsed',
   sessionsSectionCollapsed: 'kimi-web.sessions-section-collapsed',
   pinnedSessionDisplayMode: 'kimi-web.pinned-session-display-mode',
+  flatSessionDisplayMode: 'kimi-web.flat-session-display-mode',
   workspaceNameOverrides: 'kimi-web.workspace-name-overrides',
   workspaceNameOverridesById: 'kimi-web.workspace-name-overrides-by-id',
   notifyEnabled: 'kimi-web.notify-enabled',
@@ -192,7 +193,13 @@ const PREF = {
     UI_PREFERENCE_KEYS.sidebarPinnedSessionDisplayMode,
     STORAGE_KEYS.pinnedSessionDisplayMode,
     'string',
-    decodeOneOf<PinnedSessionDisplayMode>('compact', 'workspace'),
+    decodeOneOf<SessionDisplayMode>('compact', 'workspace'),
+  ),
+  flatSessionDisplayMode: binding(
+    UI_PREFERENCE_KEYS.sidebarFlatSessionDisplayMode,
+    STORAGE_KEYS.flatSessionDisplayMode,
+    'string',
+    decodeOneOf<SessionDisplayMode>('compact', 'workspace'),
   ),
   sidebarViewMode: binding(
     UI_PREFERENCE_KEYS.sidebarViewMode,
@@ -350,14 +357,22 @@ export function saveSessionsSectionCollapsed(collapsed: boolean): void {
   writePreference(PREF.sessionsSectionCollapsed, collapsed);
 }
 
-export type PinnedSessionDisplayMode = 'compact' | 'workspace';
+export type SessionDisplayMode = 'compact' | 'workspace';
 
-export function loadPinnedSessionDisplayMode(): PinnedSessionDisplayMode {
+export function loadPinnedSessionDisplayMode(): SessionDisplayMode {
   return readPreference(PREF.pinnedSessionDisplayMode) ?? 'compact';
 }
 
-export function savePinnedSessionDisplayMode(mode: PinnedSessionDisplayMode): void {
+export function savePinnedSessionDisplayMode(mode: SessionDisplayMode): void {
   writePreference(PREF.pinnedSessionDisplayMode, mode);
+}
+
+export function loadFlatSessionDisplayMode(): SessionDisplayMode {
+  return readPreference(PREF.flatSessionDisplayMode) ?? 'workspace';
+}
+
+export function saveFlatSessionDisplayMode(mode: SessionDisplayMode): void {
+  writePreference(PREF.flatSessionDisplayMode, mode);
 }
 
 export type SidebarViewMode = 'flat' | 'grouped';
