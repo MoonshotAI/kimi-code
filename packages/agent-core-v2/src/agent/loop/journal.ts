@@ -23,7 +23,7 @@ import type { AssistantMessage, Message, ToolDescription, UserMessage } from '@m
 import { toPublicUsage } from '@moonshot-ai/core/llm/usage';
 import type { LlmTiming } from '@moonshot-ai/core/llm/response';
 
-import { contextFromHistoryEntry } from '#/wire/v1x/messageCodec';
+import { contextFromHistoryEntry } from '#/wire/v1x/index';
 import type { TurnResult } from './loop';
 import type {
   LoopEmitted,

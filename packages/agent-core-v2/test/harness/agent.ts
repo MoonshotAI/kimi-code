@@ -274,7 +274,7 @@ import {
 } from './resume-twin';
 import { projectMessages } from '@moonshot-ai/core/llm/protocol/rules/structure';
 import { shouldRenderWallTime } from '#/agent/contextMemory/toolResultRender';
-import { contextFromHistoryEntry, projectionInputFromContext } from '#/wire/v1x/messageCodec';
+import { contextFromHistoryEntry, projectionInputFromContext } from '#/wire/v1x/index';
 import {
     DEFAULT_TEST_SYSTEM_PROMPT,
     type EventSnapshot,

@@ -140,7 +140,7 @@ export interface RecordedTurnEnd {
 export function lastRecordedTurnEnd(records: readonly WireRecord[]): RecordedTurnEnd | undefined {
   let nextTurnId = 0;
   let lastEnded: RecordedTurnEnd | undefined;
-  let anchorTurnIds: readonly number[] = [];
+  const anchorTurnIds: number[] = [];
   for (const record of records) {
     switch (record.type) {
       case 'context.append_loop_event': {
@@ -156,20 +156,20 @@ export function lastRecordedTurnEnd(records: readonly WireRecord[]): RecordedTur
         const rawTurnId = record['turnId'];
         const assigned = typeof rawTurnId === 'number' ? rawTurnId : nextTurnId;
         nextTurnId = Math.max(nextTurnId, assigned + 1);
-        if (isUndoAnchorTurnPrompt(record as unknown as TurnPromptAnchorInput)) anchorTurnIds = [...anchorTurnIds, assigned];
+        if (isUndoAnchorTurnPrompt(record as unknown as TurnPromptAnchorInput)) anchorTurnIds.push(assigned);
         break;
       }
       case 'context.undo': {
         const rawCount = record['count'];
         if (typeof rawCount !== 'number' || !Number.isInteger(rawCount) || rawCount <= 0) break;
         const firstRemoved = anchorTurnIds[anchorTurnIds.length - rawCount];
-        anchorTurnIds = anchorTurnIds.slice(0, Math.max(0, anchorTurnIds.length - rawCount));
+        anchorTurnIds.length = Math.max(0, anchorTurnIds.length - rawCount);
         if (lastEnded !== undefined && (firstRemoved === undefined || lastEnded.turnId >= firstRemoved)) lastEnded = undefined;
         break;
       }
       case 'context.apply_compaction':
       case 'context.clear':
-        anchorTurnIds = [];
+        anchorTurnIds.length = 0;
         break;
       case 'turn.ended': {
         if (record['promptIds'] !== undefined) break;

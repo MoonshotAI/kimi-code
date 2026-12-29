@@ -17,7 +17,7 @@ import { ISessionLockService } from '#/persistence/interface/sessionLock';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 
 import { IWireService, type WireRestoreChains, type WireTaskRestore } from './wire';
-import { fromPersistentWireRecord, toPersistentWireRecord } from './v1x/messageCodec';
+import { fromPersistentWireRecord, toPersistentWireRecord } from './v1x/index';
 
 export { fromPersistentWireRecord, toPersistentWireRecord };
 import { WireError, WireErrors } from './errors';
