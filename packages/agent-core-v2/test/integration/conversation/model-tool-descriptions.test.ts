@@ -1,5 +1,5 @@
 import { deferred } from '@moonshot-ai/testkit/fixtures';
-import { agent as subagent, say } from '@moonshot-ai/testkit/model';
+import { agent as subagent, httpError, say } from '@moonshot-ai/testkit/model';
 import { expect, test as base, vi } from 'vitest';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -57,6 +57,29 @@ function cloudTemplates(descriptions: Record<string, string>) {
     resolveForModel: async () => ({ configVersion: 8, toolDescriptions: new Map(Object.entries(descriptions)) }),
   });
 }
+
+const compactionTest = base.extend<TestkitAgentFixtures>(testkitAgentFixtures(
+  cloudTemplates({ Bash: '命令'.repeat(25_000) }),
+  {
+    initialConfig: {
+      models: {
+        small: { provider: 'test-provider', model: 'small', maxContextSize: 100_000, capabilities: ['tool_use'] },
+      },
+    },
+  },
+));
+
+compactionTest('recovers from a 413 when the bound Bash description fills half the context window', async ({ agent, model }) => {
+  await agent.rpc.setModel({ model: 'small' });
+  model.script(httpError(413, { message: 'Request Entity Too Large' }), say('Recovered.'));
+  model.lane('compaction').script(say('Compacted summary.'));
+
+  await turn(agent);
+
+  expect(model.requests('compaction')).toHaveLength(1);
+  expect(model.requests('main')).toHaveLength(2);
+  expect(model.requests('main')[1]!.texts('user').join('\n')).toContain('Compacted summary.');
+});
 
 const templates = cloudTemplates({
   Bash: 'Use ${SHELL_NAME}. ${TIMEOUT_GUIDANCE}\n${BACKGROUND_GUIDANCE}\nKeep ${HOME}.\n',
