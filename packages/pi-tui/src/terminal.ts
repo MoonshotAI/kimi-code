@@ -20,10 +20,8 @@ const DESIRED_KITTY_KEYBOARD_PROTOCOL_FLAGS = 7;
 const KEYBOARD_PROTOCOL_RESPONSE_FRAGMENT_TIMEOUT_MS = 150;
 const KITTY_KEYBOARD_PROTOCOL_QUERY = `\x1b[>${DESIRED_KITTY_KEYBOARD_PROTOCOL_FLAGS}u\x1b[?u`;
 const DEVICE_ATTRIBUTES_QUERY = "\x1b[c";
-const EXIT_BARRIER_QUERY = "\x1b[>c";
+const DEVICE_ATTRIBUTES_REPLY = /\x1b\[\?[\d;]*c/;
 export const DISABLE_MOUSE_AND_FOCUS_SEQUENCE = "\x1b[?1006l\x1b[?1004l\x1b[?1003l\x1b[?1002l\x1b[?1000l";
-const SECONDARY_DA_RESPONSE_GLOBAL_REGEX = /\x1b\[>[\d;]*c/g;
-const SECONDARY_DA_RESPONSE_EXACT_REGEX = /^\x1b\[>[\d;]*c$/;
 
 function formatProgramStatusOutput(status: ProgramStatus): string {
 	const formatted = formatProgramStatus(status);
@@ -107,10 +105,11 @@ export interface Terminal {
 	restoreOnExit?(before: string, after: string): void;
 
 	/**
-	 * Drain stdin before exiting to prevent Kitty key release events from
-	 * leaking to the parent shell over slow SSH connections.
-	 * @param maxMs - Maximum time to drain (default: 1000ms)
-	 * @param idleMs - Exit early if no input arrives within this time (default: 50ms)
+	 * Drain stdin before exiting to prevent Kitty key release events and mouse
+	 * reports from leaking to the parent shell over slow SSH connections.
+	 * On a TTY, ends once the terminal answers a query sent after input reporting was turned off.
+	 * @param maxMs - Maximum time to drain (default: 250ms, or 1000ms over SSH)
+	 * @param idleMs - Without a TTY, exit early if no input arrives within this time (default: 50ms)
 	 */
 	drainInput(maxMs?: number, idleMs?: number): Promise<void>;
 
@@ -180,8 +179,6 @@ export class ProcessTerminal implements Terminal {
 	private keyboardProtocolPushed = false;
 	/** DA1 replies owed to keyboard protocol queries. Later DA1 replies answer other queries and are forwarded. */
 	private pendingKeyboardProtocolDeviceAttributes = 0;
-	private pendingExitDeviceAttributes = 0;
-	private activeExitDrains = 0;
 	private keyboardProtocolNegotiationBuffer = "";
 	private keyboardProtocolBufferFlushTimer?: ReturnType<typeof setTimeout>;
 	private stdinBuffer?: StdinBuffer;
@@ -262,15 +259,6 @@ export class ProcessTerminal implements Terminal {
 
 		// Forward individual sequences to the input handler
 		this.stdinBuffer.on("data", (sequence) => {
-			if (
-				(this.pendingExitDeviceAttributes > 0 || this.activeExitDrains > 0) &&
-				SECONDARY_DA_RESPONSE_EXACT_REGEX.test(sequence)
-			) {
-				if (this.activeExitDrains === 0) {
-					this.pendingExitDeviceAttributes = Math.max(0, this.pendingExitDeviceAttributes - 1);
-				}
-				return;
-			}
 			if (isProgramStatusReply(sequence)) {
 				if (this.programStatusQueryPending) {
 					this.programStatusQueryPending = false;
@@ -494,8 +482,9 @@ export class ProcessTerminal implements Terminal {
 		const previousHandler = this.inputHandler;
 		this.inputHandler = undefined;
 
-		const useDaBarrier = Boolean(process.stdin.isTTY && process.stdout.isTTY);
-		let barrierBuffer = "";
+		// A terminal answers in order, so what it sent before its reply to this query has arrived by then.
+		const waitsForReply = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+		let received = "";
 		let settled = false;
 		let maxTimer: ReturnType<typeof setTimeout> | undefined;
 		let idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -518,25 +507,11 @@ export class ProcessTerminal implements Terminal {
 
 		const onData = (chunk: string | Uint8Array): void => {
 			if (settled) return;
-			if (useDaBarrier) {
-				barrierBuffer += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
-				let count = 0;
-				let lastEnd = 0;
-				for (const match of barrierBuffer.matchAll(SECONDARY_DA_RESPONSE_GLOBAL_REGEX)) {
-					count += 1;
-					lastEnd = (match.index ?? 0) + match[0].length;
-				}
-				if (count > 0) {
-					barrierBuffer = barrierBuffer.slice(lastEnd);
-					this.pendingExitDeviceAttributes = Math.max(0, this.pendingExitDeviceAttributes - count);
-					if (this.pendingExitDeviceAttributes === 0) {
-						finish();
-						return;
-					}
-				}
-				if (barrierBuffer.length > 64) {
-					barrierBuffer = barrierBuffer.slice(-32);
-				}
+			if (waitsForReply) {
+				received += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+				if (DEVICE_ATTRIBUTES_REPLY.test(received)) finish();
+				// Only what follows the last ESC can still become the reply.
+				else received = received.slice(received.lastIndexOf("\x1b"));
 				return;
 			}
 			if (idleTimer !== undefined) {
@@ -544,25 +519,20 @@ export class ProcessTerminal implements Terminal {
 			}
 		};
 
-		if (useDaBarrier) this.activeExitDrains += 1;
 		process.stdin.on("data", onData);
 
 		try {
-			if (useDaBarrier) {
-				this.pendingExitDeviceAttributes += 1;
-				process.stdout.write(EXIT_BARRIER_QUERY);
-			}
+			if (waitsForReply) process.stdout.write(DEVICE_ATTRIBUTES_QUERY);
 			if (!settled) {
 				await new Promise<void>((resolve) => {
 					resolveDrain = resolve;
 					maxTimer = setTimeout(finish, maxMs);
-					if (!useDaBarrier) resetIdleTimer();
+					if (!waitsForReply) resetIdleTimer();
 				});
 			}
 		} finally {
 			finish();
 			process.stdin.removeListener("data", onData);
-			if (useDaBarrier) this.activeExitDrains = Math.max(0, this.activeExitDrains - 1);
 			this.inputHandler = previousHandler;
 		}
 	}
