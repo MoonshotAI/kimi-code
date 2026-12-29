@@ -1,6 +1,6 @@
 # 人群与 surface 清单
 
-`review-pr` 第三遍用的仓库专属清单：谁在依赖现有行为，diff 里碰到什么就必须列行为变化。它会过时，每次回归复盘后补一行，见 `SKILL.md` 的"复盘回填"。
+`review-pr` 第二遍用的仓库专属清单：谁在依赖现有行为，diff 里碰到什么就必须列行为变化。它会过时，用之前先核对代码。
 
 ## 一、人群：谁在依赖现有行为
 
@@ -16,6 +16,7 @@
 | ACP 客户端用户 | Zed 等，`kimi acp`。stdio MCP 是 ACP 的默认传输，客户端会无条件发（#3167）；能力矩阵是公开承诺（#3081） | `packages/acp-server/`、`docs/en/reference/kimi-acp.md` |
 | SDK 调用方 | `@moonshot-ai/kimi-code-sdk` 的导出面；其中 `KimiForCodingProvider` 使用 node-sdk 本地 provider 契约，错误类来自 agent-core-v2 | `packages/node-sdk/src/index.ts`、`packages/node-sdk/package.json` 的 `exports`、`packages/node-sdk/src/model-provider.ts` |
 | 远程控制用户 | `kimi web --remote-control`，凭据槽位与 relay 按登录区域选择（#3969） | `packages/remote-control/` |
+| `kimi export` 的消费者 | 导出格式 | |
 
 ### provider 方言
 
@@ -45,7 +46,7 @@
 |---|---|---|
 | 子模块或 worktree 内启动的用户 | `core.worktree` 已设置；路径含符号链接时（macOS `/tmp`、链接的 home、Windows 映射盘）realpath 与字面路径不一致。#3964 的 git 探针在这里整体失败，已随 #4013 回滚 | `packages/agent-core-v2/src/app/git/gitService.ts` |
 | git-lfs、git-crypt 用户 | `.git/config` 里的 filter 驱动带 `required = true`；任何"清空 filter 命令"的加固都会让 `git status` 对已修改的被过滤文件直接 fatal，除非同时清 `required`。#3964 踩过，已随 #4013 回滚 | 同上 |
-| 大仓库用户 | 依赖 `core.fsmonitor`；footer 的后台 git 有超时预算，超时后静默当作 clean | `apps/kimi-code/src/utils/git/` |
+| 大仓库用户 | 依赖 `core.fsmonitor`；git 超时后底部状态栏保留上一次的结果，不报错 | `apps/kimi-code/src/utils/git/` |
 | 要求签名提交或 husky hooks 的仓库 | 任何自动提交路径（Tower 等）关闭 hooks 或签名都会改变提交结果 | `packages/agent-core-v2/src/features/tower/` |
 
 ### 配置状态
@@ -53,12 +54,12 @@
 | 人群 | 说明 | 契约位置 |
 |---|---|---|
 | 默认配置用户 | 任何默认值翻转对他们都是行为变更 | `packages/agent-core-v2/docs/config-manifest.toml` |
-| experimental flag 用户 | `[experimental]` 与 `KIMI_CODE_EXPERIMENTAL_*`；flag 的 `default` 翻成 true 等于面向全体发布 | `packages/agent-core-v2/src/app/flag/flagRegistry.ts`、各域的 `flag.ts` |
-| legacy flag 用户 | `KIMI_CODE_LEGACY_FLAG`（#3820：TUI 与 print 模式静默忽略） | |
+| experimental flag 用户 | `[experimental]` 与 `KIMI_CODE_EXPERIMENTAL_*`；某一端的 `stages` 改成 `ga` 等于面向全体发布，改成 `canary` 会对预发布版默认开启 | `packages/agent-core-v2/src/app/flag/flagRegistry.ts`、各域的 `flag.ts` |
 | 自定义 agent 用户 | `--agent` 的 `disallowedTools` 等策略（#3417） | |
-| 配了 hooks 的用户 | 事件名与载荷是外部脚本的契约；配了 hook 时审批面板不渲染并被静默批准（#3888）、v2 不触发 PreToolUse（#3431） | `packages/agent-core-v2/src/features/externalHooks/internal/types.ts`、`docs/en/customization/hooks.md` |
-| skills、plugins、MCP 用户 | 含 stdio MCP、用户级 skill 根目录、`[watch]` 热加载（#3931 关掉默认，#4015 翻回；关掉时连带 AGENTS.md 变更提醒失效，`/reload` 只覆盖 config 与 skills） | `docs/en/customization/` |
+| 配了 hooks 的用户 | 事件名与载荷是外部脚本的契约；审批面板没显示就被批准（#3888）、`PreToolUse` 没触发（#3431）都发生过，改动时核对这两处 | `packages/agent-core-v2/src/features/externalHooks/internal/types.ts`、`docs/en/customization/hooks.md` |
+| skills、plugins、MCP 用户 | 含 stdio MCP、用户级 skill 根目录、`[watch]` 热加载。关掉 `[watch]` 后，`config.toml`、AGENTS.md 和 skills 的改动要运行 `/reload` 才生效 | `docs/en/customization/` |
 | 环境变量用户 | 同一个变量在 TUI、print 模式、kap-server 三个入口要行为一致（#3498：三个入口两种行为） | `docs/en/configuration/env-vars.md` |
+| 关闭遥测的用户 | `KIMI_DISABLE_TELEMETRY` 在所有入口生效 | |
 | 主题、键位、TUI 模式自定义用户 | `tui.toml` | `docs/en/customization/themes.md`、`docs/en/reference/keyboard.md` |
 
 ### 数据年代
@@ -71,26 +72,15 @@
 | 后台任务与 cron 持久化 | 非正常退出后的恢复（#3924） | |
 | 目录布局 | 任何读写 `~/.kimi-code/` 的代码 | `docs/en/configuration/data-locations.md` |
 
-### 外部自动化
-
-| 人群 | 契约 |
-|---|---|
-| 解析 `stream-json` 的脚本 | 事件形态与顺序 |
-| hook 脚本 | 事件名、载荷字段、返回值语义 |
-| `kimi export` 的消费者 | 导出格式 |
-| 关闭遥测的用户 | `KIMI_DISABLE_TELEMETRY` 在所有入口生效 |
-
 ### 模型行为人群
 
 prompt 文本改动影响全体用户，且没有测试能证明"无影响"。已知依赖具体句子的人群：
 
 - 依赖"不碰工作目录外文件"的（#3879 删除了这条规则）。
 - 依赖"cwd 即项目根"的（#3929 删除了这条断言）。
-- plan 模式提醒节奏（#3489）。
+- 计划模式提醒节奏（#3489）。
 
 基于外部基准分析做的 prompt 改动，本质是把一个人群的收益换成另一个人群的损失，必须写明两边各是谁。
-
-新增实验功能按端从 experimental 开始。升入 beta 前要有明确要求和可用性验证；重做核心交互时重新评估阶段。依赖另一实验能力的入口应受底层开关约束，开放范围不得超过底层能力。
 
 ## 二、触发线索：diff 里碰到就必须列行为变化
 
@@ -98,7 +88,7 @@ prompt 文本改动影响全体用户，且没有测试能证明"无影响"。�
 |---|---|---|
 | `packages/agent-core-v2/src/app/agentProfileCatalog/system.md`，以及 `packages/agent-core-v2/src/**/*.md`（工具描述、提醒、overlay、内置 skill） | 模型行为 | 每删或改一句单独成行：这句改动前约束了什么行为，谁依赖，现在由什么来约束 |
 | `packages/agent-core-v2/docs/config-manifest.toml`（由 `src/app/config/configSectionContributions.ts` 生成，`test/app/config/configManifest.test.ts` 守护同步） | 配置键、默认值、校验 | 默认翻转与校验收紧必列；改了 manifest 没改 `docs/en/configuration/config-files.md` 视为文档过时 |
-| `packages/agent-core-v2/src/**/flag.ts`、`packages/agent-core-v2/src/app/flag/flagRegistry.ts` | experimental flag | `default` 翻转等于面向全体发布，按行为变更处理 |
+| `packages/agent-core-v2/src/**/flag.ts`、`packages/agent-core-v2/src/app/flag/flagRegistry.ts` | experimental flag | `stages` 改成 `ga` 等于面向全体发布，按行为变更处理 |
 | `packages/agent-core-v2/src/human/utils/watch.ts`（热加载开关）以及任何模块级默认常量、`?? true` / `?? false` 兜底被配置键覆盖的地方 | 默认值来源 | 默认翻转必列；退路的 config 路径要有 guard 测试，不能只靠 env；退路是否依赖 ConfigService 先于消费方构造 |
 | `packages/agent-core-v2/docs/wire-manifest.d.ts`、`packages/agent-core-v2/docs/state-manifest.d.ts` | 磁盘会话格式 | 旧会话能否读、回滚到上一版能否读、有无迁移 |
 | `packages/kap-server/schema/contract.txt`、`packages/kap-server/src/{routes,protocol,transport/ws}/` | desktop、web、VS Code 与通过 KAP 接入的外部 Agent / 机器人 | 核对本仓桌面端与 Web 端调用方。如果改动属于核心会话与对话流接口（`/sessions`、`:wait`、`:cancel`、`/turns`、`/prompts`、`/steer`、`/interactions` 及核心 WS 对话帧），核对已有参数默认语义是否稳定、`meta.capabilities` 与 `packages/kap-server/docs/kap.md` 是否同步（宿主设置/供应商/OAuth/MCP 等第一方管理接口可随产品自由演进，不作外部兼容阻塞） |

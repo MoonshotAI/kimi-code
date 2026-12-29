@@ -32,7 +32,7 @@
 - 3 次和 npm 上最新的正式版（2.9.1）比，看不同机器的噪声；1 次同一个构建自己和自己比。
 - 3 次各植入一种回归：
   - 启动多等 300 ms（`apps/kimi-code/src/main.ts`）；
-  - 请求构建随历史条数的平方变慢（在 `packages/agent-core-v2/src/agent/loop/projection.ts` 里忙等，400 轮时约 100 ms）；
+  - 请求构建随历史条数的平方变慢（在构建请求消息的代码里忙等，400 轮时约 100 ms）；
   - 重开随会话长度的平方变慢（`packages/agent-core-v2/src/wire/wireService.ts` 读每条记录时按序号多等一点，400 轮会话的重开多约 0.9 秒）。
 - 第一轮还没有重开的回注，只有 6 个作业。
 
