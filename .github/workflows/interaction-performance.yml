@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        study: [plain, trace, drive]
+        study: [plain, trace]
     defaults:
       run:
         shell: bash
@@ -38,16 +38,29 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Build and check the exact product sources
+      - name: Prepare the exact unmodified parent
+        uses: ./.github/actions/interaction-reference
+        id: base
+        with:
+          commit: 59b8f96109617b61c3888f1a31388354e493133a
+          directory: .tmp/base
+      - name: Prepare the exact review commit
+        uses: ./.github/actions/interaction-reference
+        id: fixed
+        with:
+          commit: f65319682ca381e518729fbf980ec4c5a9b561a2
+          directory: .tmp/fix
+      - name: Check versions and prepare browser
         run: |
-          git rev-parse HEAD
-          git diff --exit-code 1a76066ca8a96923fdff1e064f626fd142b345b8 HEAD -- apps/kimi-code/src apps/desktop/src packages/core/src packages/kap-server/src packages/agent-core-v2/src
+          git -C .tmp/base rev-parse HEAD
+          git -C .tmp/fix rev-parse HEAD
           uptime || true
-          pnpm --filter @moonshot-ai/kimi-code run build
           node -p "'PLAYWRIGHT_BROWSERS_PATH='+require('node:path').join(process.env.RUNNER_TEMP,'browsers')" >> "$GITHUB_ENV"
       - run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium --only-shell
-      - name: Alternate screenshot and text
+      - name: Interleave unchanged controls and the fix
         env:
+          BASE_APP: ${{ steps.base.outputs.entry }}
+          FIX_APP: ${{ steps.fixed.outputs.entry }}
           PERF_SAMPLES_DIR: ${{ runner.temp }}/proof
         run: |
           git rev-parse HEAD

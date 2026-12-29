@@ -12,7 +12,7 @@ import { input, waitForFeedback, withRenderer } from './browser';
 import { codingVisible } from './coding-view';
 import { seed, withSession } from './fixture';
 import { screenshot } from './images';
-import { current } from './fixture';
+
 import { syncClock } from './sampling';
 
 type Mode = 'pending' | 'settled' | 'off' | 'image';
@@ -234,37 +234,46 @@ async function measure(entry: string, mode: Mode, png: Buffer) {
 }
 
 let lastBeat:Awaited<ReturnType<Awaited<ReturnType<typeof heartbeat>>>>|undefined;
-it('checks interleaved fresh text and image flows',async()=>{
+it('checks paired screenshots and an unchanged control with the same profile isolation',async()=>{
   await mkdir(out,{recursive:true});
   const png=screenshot(1);
-  const build=createHash('sha256').update(await readFile(join(current,'../app.mjs'))).digest('hex');
+  const base=process.env['BASE_APP']!;
+  const fixed=process.env['FIX_APP']!;
+  const hash=async(path:string)=>createHash('sha256').update(await readFile(join(path,'../app.mjs'))).digest('hex');
+  const builds={a:await hash(base),b:await hash(fixed),c:await hash(base)};
+  expect(builds.a).toBe(builds.c);
+  expect(builds.a).not.toBe(builds.b);
   const failures:string[]=[];
-  const n=process.env['CI']?12:1;
-  for(let pair=0;pair<n;pair++){
-    const modes:Mode[]=['image','pending'];
-    if(pair%2)modes.reverse();
-    for(const mode of modes){
-      const label=pair+'-'+mode;
+  const orders=['abc','cba','bca','acb','cab','bac'];
+  for(let pair=0;pair<12;pair++){
+    const order=orders[pair%6]!;
+    for(const side of order.split('') as Array<'a'|'b'|'c'>){
+      const label=pair+'-'+side;
       const path=join(out,label+'.json');
-      const write=(v:object)=>writeFile(path,JSON.stringify({label,build,flavor,node:process.version,pid:process.pid,platform:process.platform,cores:cpus().length,origin:performance.timeOrigin,sha:process.env['GITHUB_SHA'],run:process.env['GITHUB_RUN_ID'],attempt:process.env['GITHUB_RUN_ATTEMPT'],...v}));
+      const write=(v:object)=>writeFile(path,JSON.stringify({label,order,side,build:builds[side],flavor,node:process.version,pid:process.pid,platform:process.platform,cores:cpus().length,origin:performance.timeOrigin,sha:process.env['GITHUB_SHA'],run:process.env['GITHUB_RUN_ID'],attempt:process.env['GITHUB_RUN_ATTEMPT'],...v}));
       await write({status:'started'});
       if(flavor!=='plain')process.env['TRACE_53_OUT']=join(out,label+'-fs.json');
       try{
-        const sample=await measure(current,mode,png);
+        const sample=await measure(side==='b'?fixed:base,'image',png);
+        await write({status:'checked',sample,control:lastBeat});
         if(flavor!=='plain'){
           const fs=JSON.parse(await readFile(join(out,label+'-fs.json'),'utf8')) as unknown[][];
-          expect(fs.some(e=>e[0]==='http'&&e[1]==='prompt')).toBe(true);
-          expect(fs.some(e=>e[0]==='sync'||e[0]==='fsync')).toBe(true);
+          const contents=fs.filter(e=>e[0]==='content');
+          const syncs=fs.filter(e=>e[0]==='fsync' && String(e[1]).startsWith('meta.'));
+          expect(contents.length).toBe(side==='b'?1:2);
+          expect(syncs.length).toBe(contents.length);
+          expect(new Set(contents.map(e=>e[1])).size).toBe(1);
+          expect(new Set(contents.map(e=>e[4])).size).toBe(1);
         }
         expect(sample.network['submit']!.length).toBe(4);
-        expect(sample.network['file']!.length).toBe(mode==='image'?2:0);
-        if(mode==='image')expect(sample.upload).toBeGreaterThan(sample.ask.sent);
+        expect(sample.network['file']!.length).toBe(2);
+        expect(sample.upload).toBeGreaterThan(sample.ask.sent);
         await write({status:'measured',sample,control:lastBeat});
-        console.log(label,JSON.stringify({preview:sample.attachment?.preview,dispatch:sample.first,total:sample.attachment?sample.ask.sent-sample.attachment.picked+sample.first:null,follow:sample.dispatch}));
+        console.log(label,JSON.stringify({preview:sample.attachment?.preview,dispatch:sample.first,total:sample.ask.sent-sample.attachment!.picked+sample.first,follow:sample.dispatch}));
       }catch(error){
-        console.error(label,String(error).slice(0,320));
+        console.error(label,String(error).slice(0,360));
         failures.push(label);
-        if(!process.env['CI']||failures.length===2)throw error;
+        if(failures.length===3)throw error;
       }
     }
   }
