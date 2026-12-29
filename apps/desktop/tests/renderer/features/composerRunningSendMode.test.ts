@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { deferred } from '@moonshot-ai/testkit/fixtures';
-import { expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { h, ref } from 'vue';
 
 import { useAppDialogs, useRunningSendMode } from '../../../src/renderer/client/composables';
@@ -37,6 +37,11 @@ const ui = useLiveUi({
       return { items: [], truncated: false };
     },
   },
+});
+
+afterEach(() => {
+  const { runningSendTipVisible, dismissRunningSendTip } = useRunningSendMode();
+  if (runningSendTipVisible.value) dismissRunningSendTip();
 });
 
 type Delivery =
