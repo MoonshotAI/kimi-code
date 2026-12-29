@@ -68,11 +68,17 @@ class MultiFieldFormComponent implements DomComponent, Focusable {
 
 class WrapperGutter extends Container implements DomComponent {
 	private readonly box = new Box();
+	private shown: readonly Component[] = [];
 
 	[DOM_ELEMENT](): Box {
-		this.box.replaceChildren(
-			...this.children.map((child) => (DOM_ELEMENT in child ? (child as DomComponent)[DOM_ELEMENT]() : new AnsiComponentElement(child))),
-		);
+		const { children } = this;
+		// A child that is put back loses the focus, so only a change to the children replaces them.
+		if (children.length !== this.shown.length || children.some((child, index) => child !== this.shown[index])) {
+			this.shown = [...children];
+			this.box.replaceChildren(
+				...children.map((child) => (DOM_ELEMENT in child ? (child as DomComponent)[DOM_ELEMENT]() : new AnsiComponentElement(child))),
+			);
+		}
 		return this.box;
 	}
 }

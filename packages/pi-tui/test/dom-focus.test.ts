@@ -256,6 +256,32 @@ describe("DOM focus and events", () => {
 		assert.deepStrictEqual(active, [null]);
 	});
 
+	it("takes the focus from an element that replaceChildren() puts back, or takes out of an old child", () => {
+		for (const [name, pick] of Object.entries({
+			"an old child": (old: Box) => [old],
+			"an old child and another": (old: Box) => [old, new Box()],
+			"what was in an old child": (_old: Box, field: Box) => [field],
+			"what was in an old child and another": (_old: Box, field: Box) => [field, new Box()],
+		})) {
+			const { document } = createHarness();
+			const [box, old, field] = [new Box(), new Box(), focusableBox()];
+			old.append(field);
+			box.append(old);
+			document.root.append(box);
+			for (const each of [box, old]) each.style["&:focus-within"] = { borderStyle: "solid" };
+			const shows = () => [box, old].map((each) => each[layoutSymbol].style.borderStyle === "solid");
+			const blurred: string[] = [];
+			field.addEventListener("blur", () => blurred.push(name));
+			field.focus();
+			assert.deepStrictEqual(shows(), [true, true], name);
+
+			box.replaceChildren(...pick(old, field));
+			assert.deepStrictEqual([document.activeElement, shows(), blurred], [null, [false, false], []], name);
+			field.focus();
+			assert.deepStrictEqual([document.activeElement, shows()], [field, [true, old.isConnected]], name);
+		}
+	});
+
 	it("prevents focusing detached, hidden, closed-top-layer, or modal-inert elements", () => {
 		const { document } = createHarness();
 		const detached = focusableBox();
@@ -429,14 +455,16 @@ describe("DOM focus and events", () => {
 			const gone = holders[random(holders.length)]!;
 			steps.push(`gone: ${names.get(gone) ?? "a part of the page"}`);
 			const before = document.activeElement;
-			const shown = topLayerOf(document.root).filter((layer) => !gone.contains(layer));
+			const parent = gone.parentElement as Box;
+			const rest = random(2) ? undefined : parent.children.filter((child) => child !== gone);
+			// replaceChildren() takes out the children it puts back too.
+			const leaves = (element: Element | null) =>
+				rest ? element !== parent && parent.contains(element) : gone.contains(element);
+			const shown = topLayerOf(document.root).filter((layer) => !leaves(layer));
 			const [heardBefore, legacyBefore] = [heard.length, getLegacyFocus()];
-			const expected = gone.contains(before) ? null : before;
-			if (random(2)) gone.remove();
-			else {
-				const parent = gone.parentElement as Box;
-				parent.replaceChildren(...parent.children.filter((child) => child !== gone));
-			}
+			const expected = leaves(before) ? null : before;
+			if (rest) parent.replaceChildren(...rest);
+			else gone.remove();
 			const where = `${steps.join(", ")} (seed ${seed})`;
 			assert.strictEqual(document.activeElement, expected, where);
 			assert.strictEqual(getLegacyFocus(), legacyBefore, where);

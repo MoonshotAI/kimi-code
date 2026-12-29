@@ -144,6 +144,40 @@ describe("connectedCallback and disconnectedCallback", () => {
 		assert.strictEqual(take(log), "-c -a -d +e");
 	});
 
+	it("follow replaceChildren() in the order of Chrome 159", () => {
+		type Name = "o1" | "g" | "o2" | "c1" | "c2";
+		const cases: readonly (readonly [elements: readonly Name[], expected: string, children: string])[] = [
+			[["c1"], "-o1 -g -o2 -c1 +c1", "c1"],
+			[["c1", "c2"], "-c1 +c1 -c2 +c2 -o1 -g -o2", "c1 c2"],
+			[["o1"], "-o1 +o1 -g +g -o2", "o1"],
+			[["o2", "o1"], "-o2 +o2 -o1 +o1 -g +g", "o2 o1"],
+			[["o2", "c1"], "-o2 +o2 -c1 +c1 -o1 -g", "o2 c1"],
+			[["c1", "c1"], "-c1 +c1 -o1 -g -o2", "c1"],
+			[["g"], "-o1 -g +g -o2", "g"],
+		];
+		for (const [names, expected, children] of cases) {
+			const log: string[] = [];
+			const document = createDocument();
+			const g = new Probe("g", log);
+			const elements = {
+				o1: new Probe("o1", log, g),
+				g,
+				o2: new Probe("o2", log),
+				c1: new Probe("c1", log),
+				c2: new Probe("c2", log),
+			};
+			const box = new Box();
+			const other = new Box();
+			box.append(elements.o1, elements.o2);
+			other.append(elements.c1, elements.c2);
+			document.root.append(box, other);
+			take(log);
+			box.replaceChildren(...names.map((name) => elements[name]));
+			const now = box.children.map((child) => (child as Probe).name).join(" ");
+			assert.deepStrictEqual([take(log), now], [expected, children], names.join());
+		}
+	});
+
 	it("call a Span in a block of text", () => {
 		const log: string[] = [];
 		const document = createDocument();

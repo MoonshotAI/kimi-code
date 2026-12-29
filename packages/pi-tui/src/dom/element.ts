@@ -2128,6 +2128,8 @@ export class Box extends Element {
 	replaceChildren(...elements: BlockChild[]): void {
 		for (const element of elements) assertCanContain(this, element);
 		changingTree(() => {
+			// As in a browser, several elements leave their places before the old children do, and a single one after them.
+			if (elements.length > 1) for (const element of elements) detach(element)?.requestRender();
 			const children = this[layoutSymbol].children;
 			const root = rootOf(this);
 			removingChildren(root, this, () => true);
@@ -2139,9 +2141,9 @@ export class Box extends Element {
 				leftDocument(child);
 			}
 			if (children.length > 0) ensureChildArray(this).length = 0;
+			leaveTopLayerIfRemoved(root);
 			this.append(...elements);
 			childrenChanged(this, 0)?.requestRender();
-			leaveTopLayerIfRemoved(root);
 		});
 	}
 }
