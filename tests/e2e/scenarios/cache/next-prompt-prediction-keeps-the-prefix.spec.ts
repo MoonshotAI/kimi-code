@@ -14,11 +14,11 @@ scenario(
   async ({ product, model }) => {
     const predictions = predictionLane(model);
     predictions.script(suggest(SUGGESTED), held('second prediction', suggest(SUGGESTED)), suggest(SUGGESTED));
-    model.script(read('notes.md'), say('The release is on Friday.'), say('Three days are left.'), say('Start with the changelog.'));
+    model.script(read('notes.md'), say('It ships on Friday.'), say('Three days are left.'), say('Start with the changelog.'));
 
     await product.send('When is the release?');
     await product.waitIdle();
-    await product.expectReply('The release is on Friday.');
+    await product.expectReply('It ships on Friday.');
     await expect.poll(() => predictions.requests()[0]?.state, { message: '第一轮结束后，预测请求已经答完' }).toBe('finished');
 
     await product.send('How many days are left?');
@@ -34,6 +34,6 @@ scenario(
     expectPredictionsKeepThePrefix(model, ['main', 'main', 'prediction', 'main', 'prediction', 'main', 'prediction']);
     const last = model.requests('main').at(-1)!;
     expect(last.texts('user').join('\n'), '用户没有采纳的建议不进主对话').not.toContain(SUGGESTED);
-    expect(last.texts('assistant').filter((text) => text !== ''), '预测的回答不进主对话').toEqual(['The release is on Friday.', 'Three days are left.']);
+    expect(last.texts('assistant').filter((text) => text !== ''), '预测的回答不进主对话').toEqual(['It ships on Friday.', 'Three days are left.']);
   },
 );

@@ -12,11 +12,11 @@ scenario(
   },
   async ({ product, model }) => {
     predictionLane(model);
-    model.script(read('notes.md'), say('The release is on Friday.'), say('Start with the changelog.'));
+    model.script(read('notes.md'), say('It ships on Friday.'), say('Start with the changelog.'));
 
     await product.typeCommand("kimi -p 'When is the release?'");
     await product.expectExitCode(0);
-    await product.expectOnTerminal('• The release is on Friday.');
+    await product.expectOnTerminal('• It ships on Friday.');
 
     await product.typeCommand("kimi -c -p 'What should I start with?'", { continues: true });
     await product.expectExitCode(0);

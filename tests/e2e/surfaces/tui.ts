@@ -5151,8 +5151,8 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     const viewport = this.terminal.getViewport();
     const box = composerBox({ viewport });
     if (box?.rows.length !== 1 || (box.rows[0] ?? '') === '' || this.caretCell(box)?.x !== box.left) return viewport;
-    const { fgMode, dim } = this.terminal.getCell(box.left + 1, box.top);
-    if (fgMode === 0 && !dim) return viewport;
+    const { fgMode, bold } = this.terminal.getCell(box.left + 1, box.top);
+    if (fgMode === 0 || bold) return viewport;
     return viewport.with(box.top, sliceColumns(viewport[box.top] ?? '', 0, box.left));
   }
 
