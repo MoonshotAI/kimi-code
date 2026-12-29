@@ -848,7 +848,9 @@ export function moveTextWhileLayingOut(from: TextBlock, to: TextBlock): void {
 	reconcileTextWhileLayingOut(to, [...from[contentSymbol].nodes]);
 }
 
-function setTextContent(container: TextBlock | Span, text: string): void {
+/** Null and undefined, which a type cast or an index out of bounds lets through, are no text, as in a browser. */
+function setTextContent(container: TextBlock | Span, value: string | null | undefined): void {
+	const text = value ?? "";
 	const list = container[contentSymbol].nodes;
 	if (text === "" ? list.length === 0 : list.length === 1 && list[0] === text) return;
 	replaceChildren(container, text === "" ? [] : [text]);

@@ -999,6 +999,25 @@ describe("TextBlock and Span mutations, lifecycle, and geometry", () => {
 		assert.throws(() => inner.replaceWith(outer));
 	});
 
+	it("empties a text block or span whose textContent is set to null or undefined, as Chrome does", () => {
+		for (const nothing of [null, undefined] as unknown as string[]) {
+			const { document, render } = createDocument(20, 1);
+			const block = new TextBlock("block ");
+			const span = new Span("span");
+			block.append(span, "!");
+			document.root.append(block);
+			assert.deepStrictEqual(render(), ["block span!"]);
+			span.textContent = nothing;
+			assert.strictEqual(span.textContent, "");
+			assert.deepStrictEqual(render(), ["block !"]);
+			block.textContent = nothing;
+			assert.strictEqual(block.textContent, "");
+			assert.deepStrictEqual(render(), [""]);
+			block.textContent = "again";
+			assert.deepStrictEqual(render(), ["again"]);
+		}
+	});
+
 	it("fires connectedCallback and disconnectedCallback when Spans enter or leave a connected TextBlock", () => {
 		const events: string[] = [];
 		class TrackedSpan extends Span {
