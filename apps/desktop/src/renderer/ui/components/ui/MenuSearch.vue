@@ -21,8 +21,8 @@ const emit = defineEmits<{
 
 const input = ref<HTMLInputElement>();
 
-function focus(): void {
-  input.value?.focus();
+function focus(options?: FocusOptions): void {
+  input.value?.focus(options);
 }
 
 defineExpose({ focus });
