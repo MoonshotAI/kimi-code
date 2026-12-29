@@ -88,6 +88,8 @@ export class SessionTokenCountingService extends Disposable implements ISessionT
   }
 
   statusSize(agent: AgentContext): number {
+    const native = this.agentLifecycle.handleOf(agent.agentId)?.accessor.get(IAgentLoopService)?.nativeContext;
+    if (native) return native.usage?.usedTokens ?? 0;
     if (this.strategy === 'measured') return this.latestMeasured(agent);
     const { history, loop } = this.contextOf(agent);
     if (history.length === 0) return 0;

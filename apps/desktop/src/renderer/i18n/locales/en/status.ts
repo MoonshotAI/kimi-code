@@ -3,6 +3,7 @@ export default {
   connectionConnecting: 'Connecting…',
   connectionDisconnected: 'Disconnected',
   ctxTooltip: 'Used {used} / {max} tokens ({pct}%)',
+  ctxUnknown: 'Context usage unavailable',
   modelLabel: 'Model',
   permissionManual: 'Always Ask',
   permissionAuto: 'Never Ask',

@@ -47,36 +47,6 @@ export interface DefaultProviderChangedEvent {
   readonly id: string | undefined;
 }
 
-export interface AcpProviderTransportConfig {
-  readonly kind: 'acp';
-  readonly command: string;
-  readonly args?: readonly string[];
-  readonly cwd?: string;
-  readonly env?: Readonly<Record<string, string>>;
-  readonly scrubEnv?: readonly string[];
-}
-
-export interface BackendProviderTransportConfig {
-  readonly kind: 'backend';
-  readonly pluginId: string;
-  readonly method: string;
-  readonly params?: Readonly<Record<string, unknown>>;
-}
-
-export interface HttpProviderTransportConfig {
-  readonly kind: 'http';
-  readonly protocol: 'openai' | 'openai_responses' | 'anthropic' | 'google-genai';
-  readonly baseUrl: string;
-  readonly apiKey?: string;
-  readonly headers?: Readonly<Record<string, string>>;
-  readonly allowedOrigins?: readonly string[];
-}
-
-export type RuntimeProviderTransportConfig =
-  | AcpProviderTransportConfig
-  | BackendProviderTransportConfig
-  | HttpProviderTransportConfig;
-
 export interface RuntimeProviderModelConfig {
   readonly id: string;
   readonly name?: string;
@@ -92,7 +62,6 @@ export interface RuntimeProviderRegistration {
   readonly id: string;
   readonly name: string;
   readonly ownerPluginId: string;
-  readonly transport: RuntimeProviderTransportConfig;
   readonly models: readonly RuntimeProviderModelConfig[];
 }
 

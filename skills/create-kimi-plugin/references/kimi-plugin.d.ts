@@ -430,41 +430,145 @@ export interface KimiPluginInsertReferenceInput {
 }
 
 export type KimiPluginProviderEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export type KimiPluginProviderCapability = 'thinking' | 'always_thinking' | 'image_in' | 'video_in';
+export type PluginAgentPromptBlock =
+  | { readonly type: 'text'; readonly text: string }
+  | { readonly type: 'image'; readonly mimeType: string; readonly data: string };
 
-export interface KimiPluginProviderRegistrationInput {
+export interface PluginAgentModelSpec {
+  readonly id: string;
+  readonly name?: string;
+  readonly wireModel?: string;
+  readonly maxContextSize?: number;
+  readonly capabilities?: readonly KimiPluginProviderCapability[];
+  readonly supportEfforts?: readonly KimiPluginProviderEffort[];
+  readonly defaultEffort?: KimiPluginProviderEffort;
+  readonly effortWireModels?: Partial<Record<KimiPluginProviderEffort, string>>;
+}
+
+export type PluginAgentSessionEvent =
+  | { readonly type: 'reasoning' | 'thought_delta'; readonly text: string }
+  | { readonly type: 'text' | 'text_delta'; readonly text: string }
+  | {
+      readonly type: 'tool';
+      readonly id: string;
+      readonly name?: string;
+      readonly title?: string;
+      readonly kind?: string;
+      readonly input?: unknown;
+      readonly locations?: ReadonlyArray<{ readonly path: string; readonly line?: number }>;
+      readonly diff?: { readonly path: string; readonly oldText?: string; readonly newText: string };
+      readonly outputText?: string;
+      readonly status?: 'pending' | 'in_progress' | 'completed' | 'failed';
+      readonly isError?: boolean;
+    }
+  | {
+      readonly type: 'retry';
+      readonly attempt: number;
+      readonly maxAttempts: number;
+      readonly nextAttempt?: number;
+      readonly delayMs: number;
+      readonly error: { readonly name?: string; readonly message: string; readonly statusCode?: number };
+    }
+  | { readonly type: 'todos'; readonly items: ReadonlyArray<{ readonly title: string; readonly status: 'pending' | 'in_progress' | 'done' }> }
+  | { readonly type: 'notification'; readonly title: string; readonly body: string; readonly severity?: 'info' | 'warning' | 'error' }
+  | { readonly type: 'context_usage'; readonly usedTokens: number; readonly maxTokens: number }
+  | { readonly type: 'compaction'; readonly status: 'in_progress' | 'completed' | 'failed' | 'cancelled' }
+  | { readonly type: 'usage'; readonly inputTokens?: number; readonly outputTokens?: number; readonly cachedReadTokens?: number; readonly cachedWriteTokens?: number };
+
+export interface PluginAgentSessionBridge {
+  readonly sessionId: string;
+  readonly agentId: string;
+  readonly persistence?: string;
+  emit(event: PluginAgentSessionEvent): void;
+  requestApproval(req: {
+    readonly toolCallId?: string;
+    readonly toolName?: string;
+    readonly action?: string;
+    readonly description: string;
+    readonly command?: string;
+    readonly path?: string;
+    readonly cwd?: string;
+  }): Promise<{ readonly approved: boolean; readonly scope?: 'once' | 'session'; readonly reason?: string }>;
+  requestQuestion(req: {
+    readonly questions: ReadonlyArray<{
+      readonly question: string;
+      readonly header?: string;
+      readonly multiSelect?: boolean;
+      readonly options: ReadonlyArray<{ readonly label: string; readonly description?: string }>;
+    }>;
+  }): Promise<{ readonly answers: Record<string, string>; readonly dismissed?: boolean }>;
+}
+
+export interface PluginAgentSessionController {
+  send(turn: {
+    readonly turnId: number;
+    readonly modelId: string;
+    readonly wireModel: string;
+    readonly effort: string;
+    readonly cwd: string;
+    readonly workspaceRoot: string;
+    readonly permissionMode: string;
+    readonly resetSession: boolean;
+    readonly priorContext: string;
+    readonly persistence?: string;
+    readonly prompt: readonly PluginAgentPromptBlock[];
+    readonly signal: AbortSignal;
+  }): Promise<{ readonly persistence?: string; readonly text?: string; readonly stopReason?: string; readonly sessionMissing?: boolean }>;
+  steer?(input: { readonly prompt: readonly PluginAgentPromptBlock[] }): Promise<{ readonly handled?: boolean } | void>;
+  compact?(instruction?: string): Promise<{ readonly persistence?: string; readonly unsupported?: boolean } | void>;
+  cancel?(): Promise<void> | void;
+  close?(): Promise<void> | void;
+}
+
+export interface RegisterPluginAgentSpec {
   readonly id: string;
   readonly name: string;
-  readonly transport:
-    | {
-        readonly kind: 'http';
-        readonly protocol: 'openai' | 'openai_responses' | 'anthropic' | 'google-genai';
-        readonly baseUrl: string;
-        readonly apiKey?: string;
-        readonly headers?: Record<string, string>;
-      }
-    | {
-        readonly kind: 'acp';
-        readonly command: string;
-        readonly args?: readonly string[];
-        readonly cwd?: string;
-        readonly env?: Record<string, string>;
-        readonly scrubEnv?: readonly string[];
-      }
-    | {
-        readonly kind: 'backend';
-        readonly method: string;
-        readonly params?: Record<string, unknown>;
-      };
-  readonly models: ReadonlyArray<{
-    readonly id: string;
-    readonly name?: string;
-    readonly wireModel?: string;
-    readonly maxContextSize?: number;
-    readonly capabilities?: ReadonlyArray<'thinking' | 'always_thinking' | 'image_in' | 'video_in'>;
-    readonly supportEfforts?: readonly KimiPluginProviderEffort[];
-    readonly defaultEffort?: KimiPluginProviderEffort;
-    readonly effortWireModels?: Partial<Record<KimiPluginProviderEffort, string>>;
-  }>;
+  readonly models: readonly PluginAgentModelSpec[];
+  openSession(session: PluginAgentSessionBridge): PluginAgentSessionController | Promise<PluginAgentSessionController>;
+}
+
+export interface AcpLaunchContext {
+  readonly sessionId: string;
+  readonly agentId: string;
+  readonly cwd: string;
+  readonly workspaceRoot: string;
+  readonly modelId: string;
+  readonly wireModel: string;
+  readonly effort: string;
+  readonly permissionMode: string;
+  readonly persistence?: string;
+}
+
+export interface AcpLaunchSpec {
+  readonly command: string;
+  readonly args?: readonly string[];
+  readonly cwd?: string;
+  readonly env?: Record<string, string>;
+}
+
+export interface RegisterPluginAcpAgentSpec {
+  readonly id: string;
+  readonly name: string;
+  readonly models: readonly PluginAgentModelSpec[];
+  readonly command?: string;
+  readonly args?: readonly string[];
+  readonly env?: Record<string, string>;
+  readonly resolveLaunch?: (ctx: AcpLaunchContext) => AcpLaunchSpec | Promise<AcpLaunchSpec>;
+  readonly resolveAuthFallbackLaunch?: (ctx: AcpLaunchContext) => AcpLaunchSpec | undefined | Promise<AcpLaunchSpec | undefined>;
+  readonly onOutputLine?: (info: { readonly stream: 'stderr' | 'stdout'; readonly line: string; readonly emit: (ev: PluginAgentSessionEvent) => void }) => void;
+  readonly onTurnEnd?: (info: { readonly stopReason?: string; readonly lastText: string }) => { readonly failed: true; readonly message: string } | void;
+}
+
+export interface PluginNodeHost {
+  getSettings(): Promise<Record<string, unknown>>;
+  onSettingsChange(listener: (nextSettings: Record<string, unknown>) => void): { dispose(): void };
+  setDiagnostics(items: ReadonlyArray<{ readonly severity: 'info' | 'warn' | 'error'; readonly message: string }>): Promise<void>;
+  readonly agents: {
+    register(spec: RegisterPluginAgentSpec): Promise<{ dispose(): void }>;
+    registerAcp(spec: RegisterPluginAcpAgentSpec): Promise<{ dispose(): void }>;
+    unregister(id: string): Promise<void>;
+  };
 }
 
 export interface KimiPluginInstalledRecord {
@@ -807,10 +911,6 @@ export interface KimiPluginContext {
     registerMention(definition: KimiPluginMentionRegistration): KimiPluginDisposable;
     registerMentionSource(definition: KimiPluginMentionRegistration): KimiPluginDisposable;
     insertReference(input: KimiPluginInsertReferenceInput): Promise<void>;
-  };
-  readonly providers: {
-    register(input: KimiPluginProviderRegistrationInput): Promise<{ dispose(): Promise<void> }>;
-    unregister(providerId: string): Promise<void>;
   };
   readonly plugins: {
     list(): Promise<KimiPluginInstalledRecord[]>;

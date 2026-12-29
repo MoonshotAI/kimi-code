@@ -2138,41 +2138,6 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         };
       },
     },
-    providers: Object.freeze({
-      async register(input) {
-        if (!input || typeof input !== 'object' || Array.isArray(input)) {
-          throw new TypeError('ctx.providers.register requires a provider configuration object');
-        }
-        const rawId = typeof input.id === 'string' ? input.id.trim() : '';
-        if (!rawId) {
-          throw new TypeError('ctx.providers.register requires a non-empty provider id');
-        }
-        const res = await rpc('providers.register', { provider: input });
-        const providerId =
-          res && typeof res === 'object' && typeof res.providerId === 'string' && res.providerId
-            ? res.providerId
-            : rawId;
-        return {
-          async dispose() {
-            if (bridgeDisposing) {
-              return;
-            }
-            await rpc('providers.unregister', { providerId });
-          },
-        };
-      },
-      async unregister(providerId) {
-        const cleanId = typeof providerId === 'string' ? providerId.trim() : '';
-        if (!cleanId) {
-          throw new TypeError('ctx.providers.unregister requires a non-empty providerId');
-        }
-        if (bridgeDisposing) {
-          return undefined;
-        }
-        await rpc('providers.unregister', { providerId: cleanId });
-        return undefined;
-      },
-    }),
     composer: {
       registerMention: registerMentionImpl,
       registerMentionSource: registerMentionImpl,

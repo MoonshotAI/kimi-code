@@ -581,11 +581,19 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return this.acpTurnRunnerRef?.current;
   }
 
+  get nativeContext(): IAgentLoopService['nativeContext'] {
+    const alias = this.getModel();
+    if (!alias || !this.providerCatalog.isRuntimeModel(alias)) return undefined;
+    const model = this.providerCatalog.get(alias);
+    return model.nativeContext ? this.acpTurnRunner?.nativeContext?.(model, this.getEffectiveThinkingLevel()) : undefined;
+  }
+
   private bindRequester(config: RequestConfigSnapshot): InitializedLlmRequester {
     const resolved = config.resolved;
     const model = this.providerCatalog.get(resolved.modelAlias);
     if (
-      (model.acpTransport !== undefined || model.backendTransport !== undefined) &&
+      model.providerType === 'agent' &&
+      model.ownerPluginId !== undefined &&
       this.acpTurnRunner !== undefined
     ) {
       return this.acpTurnRunner.createRequester(model, config) as InitializedLlmRequester;
@@ -1079,14 +1087,14 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.telemetry.track2('input_steer', { parts: input.content.length });
     if (!this.released) await this.ready();
     const steerable = this.loop.state.status === 'running';
-    const { id, acceptedAs } = steerable ? this.sendNow(input) : this.submit(input);
+    const submitted = steerable ? await this.steerNow(input) : this.submit(input);
     this.recordPromptVisibility();
-    const initial = this.promptSnapshot(id)!;
+    const initial = this.promptSnapshot(submitted.id)!;
     return {
-      prompt_id: id,
+      prompt_id: submitted.id,
       created_at: initial.createdAt,
-      state: acceptedAs === 'queue' ? 'queued' : 'running',
-      steered: steerable,
+      state: submitted.acceptedAs === 'queue' ? 'queued' : 'running',
+      steered: steerable && submitted.steered !== false,
     };
   }
 
@@ -1150,6 +1158,17 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const remaining = pendingIds();
     if (loop.state.turn?.id !== activeTurnId || ![...ids].every((id) => remaining.has(id))) {
       throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, 'one or more prompts are no longer pending');
+    }
+    const externalRunner = this.acpTurnRunner;
+    if (externalRunner?.hasActiveTurn?.() === true) {
+      if (!externalRunner.canSteerActiveTurn?.()) return;
+      const entries = promptIds
+        .map((id) => queued.get(id))
+        .filter((entry): entry is UserMessage => entry !== undefined);
+      await externalRunner.steerActiveTurn!(entries, () => {
+        this.checkThenSteer(promptIds, commit);
+      });
+      return;
     }
     this.checkThenSteer(promptIds, commit);
   }
@@ -1434,6 +1453,37 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     };
   }
 
+  async steerNow(input: LoopNotifyMessage): Promise<LoopSubmitResult> {
+    const running = this.loop.state.status === 'running';
+    if (!running) return this.sendNow(input);
+    const externalRunner = this.acpTurnRunner;
+    if (externalRunner?.hasActiveTurn?.() === true) {
+      const { id, entry: admitted } = this.admit(input, true);
+      await this.materializeDaemonRefs(admitted);
+      if (!externalRunner.canSteerActiveTurn?.()) {
+        this.loop.submit(admitted);
+        return { id, acceptedAs: 'queue', steered: false };
+      }
+      let acceptedAs: LoopSubmitResult['acceptedAs'] = 'queue';
+      const handled = await externalRunner.steerActiveTurn!([admitted], () => {
+        if (this.steerCheck?.applies(admitted) === true) {
+          this.loop.submit(admitted);
+          this.checkThenSteer([id], (ids) => this.loop.sendNowQueued(ids));
+          acceptedAs = 'queue';
+          return;
+        }
+        this.loop.sendNow(admitted);
+        acceptedAs = 'steer';
+      });
+      if (!handled) {
+        this.loop.submit(admitted);
+        return { id, acceptedAs: 'queue', steered: false };
+      }
+      return { id, acceptedAs, steered: true };
+    }
+    return this.sendNow(input);
+  }
+
   sendNow(input: LoopNotifyMessage): LoopSubmitResult;
   sendNow(promptIds: readonly string[]): Promise<void>;
   sendNow(input: LoopNotifyMessage | readonly string[]): LoopSubmitResult | Promise<void> {
@@ -1441,10 +1491,18 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const entry = input as LoopNotifyMessage;
     const running = this.loop.state.status === 'running';
     const { id, entry: admitted } = this.admit(entry, running);
+    const externalRunner = running ? this.acpTurnRunner : undefined;
+    if (externalRunner?.hasActiveTurn?.() === true) {
+      if (!externalRunner.canSteerActiveTurn?.()) {
+        this.loop.submit(admitted);
+        return { id, acceptedAs: 'queue' };
+      }
+      void externalRunner.steerActiveTurn?.([admitted]).catch(() => undefined);
+    }
     if (this.steerCheck?.applies(admitted) === true) {
       this.loop.submit(admitted);
       if (running) this.checkThenSteer([id], (ids) => this.loop.sendNowQueued(ids));
-      return { id, acceptedAs: running ? 'queue' : 'turn' };
+      return { id, acceptedAs: 'queue' };
     }
     this.loop.sendNow(admitted);
     return { id, acceptedAs: running ? 'steer' : 'turn' };

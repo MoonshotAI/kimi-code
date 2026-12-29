@@ -9,7 +9,7 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEventService } from '#/app/event/event';
 import { IFlagService } from '#/app/flag/flag';
 import { Error2, ErrorCodes } from '#/errors';
-import type { RuntimeProviderRegistration, RuntimeProviderTransportConfig } from '#/features/providerCatalog/catalog/provider/provider';
+import type { RuntimeProviderRegistration } from '#/features/providerCatalog/catalog/provider/provider';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { ModelCatalogChanged } from '#/features/providerCatalog/config/discovery';
 
@@ -17,11 +17,8 @@ import { UI_PLUGINS_FLAG_ID } from './flag';
 import { IPluginService } from './plugin';
 import { normalizePluginId, type PluginInfo } from './types';
 import {
-  isCredentialFreeHttpUrl,
-  isPluginNetworkFetchUrlAllowed,
-  normalizeUiPermissions,
-  type RegisterPluginProviderInput,
-  RegisterPluginProviderInputSchema,
+  type RegisterPluginAgentInput,
+  RegisterPluginAgentInputSchema,
 } from './uiContract';
 import { IPluginUiGovernanceService } from './uiGovernance';
 
@@ -39,7 +36,7 @@ export interface PluginRuntimeProvidersRemovedEvent {
 export interface IPluginRuntimeProviderService {
   readonly _serviceBrand: undefined;
   readonly onDidRemoveProviders: Event<PluginRuntimeProvidersRemovedEvent>;
-  registerProvider(pluginId: string, input: RegisterPluginProviderInput): Promise<RegisterPluginProviderResult>;
+  registerProvider(pluginId: string, input: RegisterPluginAgentInput): Promise<RegisterPluginProviderResult>;
   unregisterProvider(pluginId: string, providerId: string): Promise<boolean>;
   unregisterPluginProviders(pluginId: string): readonly string[];
   reconcile(): Promise<void>;
@@ -87,14 +84,30 @@ export class PluginRuntimeProviderService extends Service implements IPluginRunt
   }
 
   private async isPluginTrustedForLocalProcess(pluginId: string, info: PluginInfo): Promise<boolean> {
-    const effectiveTrust = info.trustLevel ?? info.manifest?.trustLevel ?? 'sandbox';
+    if (info.managed === true) return true;
+    const effectiveTrust = info.trustLevel ?? info.manifest?.trustLevel ?? 'local-process';
+    const governanceUi =
+      info.manifest?.ui ??
+      (info.manifest?.backend !== undefined || info.backend !== undefined
+        ? { trustLevel: 'local-process' as const }
+        : undefined);
     return (
       effectiveTrust === 'local-process' &&
-      (await this.governance.isLocalProcessTrusted(pluginId, info.manifest?.ui, 'local-process'))
+      (await this.governance.isLocalProcessTrusted(pluginId, governanceUi, 'local-process'))
     );
   }
 
-  async registerProvider(rawPluginId: string, rawInput: RegisterPluginProviderInput): Promise<RegisterPluginProviderResult> {
+  private async hasProvidersRegisterScope(pluginId: string, info: PluginInfo): Promise<boolean> {
+    if (info.managed === true) {
+      const declared = (info.manifest?.ui?.permissions?.scopes ?? []).includes('providers:register');
+      if (!declared) return false;
+      const snap = await this.governance.getSnapshot(pluginId, info.manifest?.ui, info.trustLevel);
+      return !snap.disabledCapabilities.includes('providers:register');
+    }
+    return this.governance.hasActiveScope(pluginId, info.manifest?.ui, 'providers:register');
+  }
+
+  async registerProvider(rawPluginId: string, rawInput: RegisterPluginAgentInput): Promise<RegisterPluginProviderResult> {
     if (!this.flags.enabled(UI_PLUGINS_FLAG_ID)) {
       throw new Error2(ErrorCodes.VALIDATION_FAILED, 'UI plugins experimental flag "ui_plugins" is disabled');
     }
@@ -104,14 +117,34 @@ export class PluginRuntimeProviderService extends Service implements IPluginRunt
       throw new Error2(ErrorCodes.VALIDATION_FAILED, `Plugin "${pluginId}" is not enabled`, { details: { pluginId } });
     }
 
-    if (!(await this.governance.hasActiveScope(pluginId, pluginInfo.manifest?.ui, 'providers:register'))) {
+    if (pluginInfo.manifest?.backend === undefined && pluginInfo.backend === undefined) {
+      const msg = `host.agents.register requires top-level "backend" declared in kimi.plugin.json`;
+      await this.governance.appendDiagnostic(pluginId, { kind: 'permission-denied', message: msg }).catch(() => undefined);
+      throw new Error2(
+        ErrorCodes.VALIDATION_FAILED,
+        `Plugin "${pluginId}" does not declare a top-level "backend" required by host.agents.register`,
+        { details: { pluginId } },
+      );
+    }
+
+    if (!(await this.isPluginTrustedForLocalProcess(pluginId, pluginInfo))) {
+      const msg = `host.agents.register requires user approval for local child-process execution`;
+      await this.governance.appendDiagnostic(pluginId, { kind: 'permission-unapproved', message: msg }).catch(() => undefined);
+      throw new Error2(
+        ErrorCodes.VALIDATION_FAILED,
+        `Plugin "${pluginId}" is not trusted for local child-process execution`,
+        { details: { pluginId } },
+      );
+    }
+
+    if (!(await this.hasProvidersRegisterScope(pluginId, pluginInfo))) {
       const isDeclared = (pluginInfo.manifest?.ui?.permissions?.scopes ?? []).includes('providers:register');
       await this.governance
         .appendDiagnostic(pluginId, {
           kind: isDeclared ? 'permission-unapproved' : 'permission-undeclared',
           message: isDeclared
-            ? 'providers.register: Scope "providers:register" is declared in kimi.plugin.json but not yet approved by the user in plugin settings'
-            : 'providers.register: Scope "providers:register" is missing from kimi.plugin.json permissions.scopes',
+            ? 'host.agents.register: Scope "providers:register" is declared in kimi.plugin.json but not yet approved by the user in plugin settings'
+            : 'host.agents.register: Scope "providers:register" is missing from kimi.plugin.json permissions.scopes',
         })
         .catch(() => undefined);
       throw new Error2(
@@ -121,112 +154,21 @@ export class PluginRuntimeProviderService extends Service implements IPluginRunt
       );
     }
 
-    const parsed = RegisterPluginProviderInputSchema.safeParse(rawInput);
+    const parsed = RegisterPluginAgentInputSchema.safeParse(rawInput);
     if (!parsed.success) {
-      const detail = parsed.error.issues[0]?.message ?? 'Invalid provider registration input';
+      const detail = parsed.error.issues[0]?.message ?? 'Invalid agent registration input';
       await this.governance
-        .appendDiagnostic(pluginId, { kind: 'runtime-error', message: `providers.register validation failed: ${detail}` })
+        .appendDiagnostic(pluginId, { kind: 'runtime-error', message: `host.agents.register validation failed: ${detail}` })
         .catch(() => undefined);
       throw new Error2(ErrorCodes.VALIDATION_FAILED, detail, { details: { pluginId } });
     }
 
     const input = parsed.data;
-    let transport: RuntimeProviderTransportConfig;
-
-    if (input.transport.kind === 'http') {
-      if (!isCredentialFreeHttpUrl(input.transport.baseUrl)) {
-        const msg = `Invalid HTTP provider baseUrl "${input.transport.baseUrl}"`;
-        await this.governance.appendDiagnostic(pluginId, { kind: 'runtime-error', message: msg }).catch(() => undefined);
-        throw new Error2(ErrorCodes.VALIDATION_FAILED, msg, { details: { pluginId, providerId: input.id } });
-      }
-      const effectivePermissions = await this.governance.getEffectivePermissions(pluginId, pluginInfo.manifest?.ui);
-      if (!isPluginNetworkFetchUrlAllowed(input.transport.baseUrl, effectivePermissions)) {
-        await this.governance
-          .appendDiagnostic(pluginId, {
-            kind: 'network-blocked',
-            message: `providers.register: HTTP provider baseUrl "${input.transport.baseUrl}" is not allowed by approved permissions.network`,
-          })
-          .catch(() => undefined);
-        throw new Error2(
-          ErrorCodes.VALIDATION_FAILED,
-          `HTTP provider baseUrl "${input.transport.baseUrl}" is not in approved permissions.network for plugin "${pluginId}"`,
-          { details: { pluginId, providerId: input.id, baseUrl: input.transport.baseUrl } },
-        );
-      }
-      const allowedOrigins = normalizeUiPermissions(effectivePermissions).network ?? [];
-      transport = {
-        kind: 'http',
-        protocol: input.transport.protocol,
-        baseUrl: input.transport.baseUrl,
-        ...(input.transport.apiKey !== undefined ? { apiKey: input.transport.apiKey } : {}),
-        ...(input.transport.headers !== undefined ? { headers: { ...input.transport.headers } } : {}),
-        allowedOrigins: [...allowedOrigins],
-      };
-    } else if (input.transport.kind === 'backend') {
-      if (pluginInfo.manifest?.backend === undefined && pluginInfo.backend === undefined) {
-        const msg = `providers.register: Backend provider "${input.id}" requires top-level "backend" declared in kimi.plugin.json`;
-        await this.governance.appendDiagnostic(pluginId, { kind: 'permission-denied', message: msg }).catch(() => undefined);
-        throw new Error2(
-          ErrorCodes.VALIDATION_FAILED,
-          `Plugin "${pluginId}" does not declare a top-level "backend" required by backend provider "${input.id}"`,
-          { details: { pluginId, providerId: input.id } },
-        );
-      }
-      if (!(await this.isPluginTrustedForLocalProcess(pluginId, pluginInfo))) {
-        const msg = `providers.register: Backend provider "${input.id}" requires user approval for local child-process execution`;
-        await this.governance.appendDiagnostic(pluginId, { kind: 'permission-unapproved', message: msg }).catch(() => undefined);
-        throw new Error2(
-          ErrorCodes.VALIDATION_FAILED,
-          `Plugin "${pluginId}" is not trusted for local child-process execution required by backend provider "${input.id}"`,
-          { details: { pluginId, providerId: input.id } },
-        );
-      }
-      transport = {
-        kind: 'backend',
-        pluginId,
-        method: input.transport.method,
-        ...(input.transport.params !== undefined ? { params: { ...input.transport.params } } : {}),
-      };
-    } else {
-      const effectiveTrust = pluginInfo.trustLevel ?? pluginInfo.manifest?.trustLevel ?? 'sandbox';
-      if (!(await this.isPluginTrustedForLocalProcess(pluginId, pluginInfo))) {
-        await this.governance
-          .appendDiagnostic(pluginId, {
-            kind: effectiveTrust === 'local-process' ? 'permission-unapproved' : 'permission-denied',
-            message:
-              effectiveTrust === 'local-process'
-                ? `providers.register: ACP provider "${input.id}" requires user approval for local child-process execution`
-                : `providers.register: ACP provider "${input.id}" requires trustLevel "local-process" (declare "backend", stdio "mcpServers", "hooks", or top-level "trustLevel": "local-process" in kimi.plugin.json)`,
-          })
-          .catch(() => undefined);
-        throw new Error2(
-          ErrorCodes.VALIDATION_FAILED,
-          `Plugin "${pluginId}" is not trusted for local child-process execution required by ACP provider "${input.id}"`,
-          { details: { pluginId, providerId: input.id, trustLevel: effectiveTrust } },
-        );
-      }
-      const resolvedCwd =
-        input.transport.cwd !== undefined
-          ? path.isAbsolute(input.transport.cwd)
-            ? path.resolve(input.transport.cwd)
-            : path.resolve(pluginInfo.root, input.transport.cwd)
-          : undefined;
-      transport = {
-        kind: 'acp',
-        command: input.transport.command,
-        ...(input.transport.args !== undefined ? { args: [...input.transport.args] } : {}),
-        ...(resolvedCwd !== undefined ? { cwd: resolvedCwd } : {}),
-        ...(input.transport.env !== undefined ? { env: { ...input.transport.env } } : {}),
-        ...(input.transport.scrubEnv !== undefined ? { scrubEnv: [...input.transport.scrubEnv] } : {}),
-      };
-    }
-
     const previous = this.providerCatalog.getRuntimeProvider(input.id);
     const registration: RuntimeProviderRegistration = {
       id: input.id,
       name: input.name,
       ownerPluginId: pluginId,
-      transport,
       models: input.models.map((m) => ({
         id: m.id,
         ...(m.name !== undefined ? { name: m.name } : {}),
@@ -241,7 +183,7 @@ export class PluginRuntimeProviderService extends Service implements IPluginRunt
 
     const modelIds = this.providerCatalog.registerRuntimeProvider(registration);
     this.persistKnownDynamicProvider(input.id);
-    if (previous !== undefined && previous.ownerPluginId === pluginId && previous.transport.kind !== 'http') {
+    if (previous !== undefined && previous.ownerPluginId === pluginId) {
       this.onDidRemoveProvidersEmitter.fire({ pluginId, providerIds: [input.id] });
     }
     this.publishCatalogChanged([
@@ -299,21 +241,14 @@ export class PluginRuntimeProviderService extends Service implements IPluginRunt
       let keep = false;
       try {
         const info = await this.plugins.getPluginInfo({ id: reg.ownerPluginId, refreshLocalModifications: false });
-        if (info.enabled && info.state === 'ok' && (await this.governance.hasActiveScope(reg.ownerPluginId, info.manifest?.ui, 'providers:register'))) {
-          if (reg.transport.kind === 'http') {
-            const eff = await this.governance.getEffectivePermissions(reg.ownerPluginId, info.manifest?.ui);
-            keep = isPluginNetworkFetchUrlAllowed(reg.transport.baseUrl, eff);
-            if (keep) {
-              this.providerCatalog.registerRuntimeProvider({
-                ...reg,
-                transport: { ...reg.transport, allowedOrigins: [...(normalizeUiPermissions(eff).network ?? [])] },
-              });
-            }
-          } else if (reg.transport.kind === 'backend') {
-            keep = (info.manifest?.backend !== undefined || info.backend !== undefined) && (await this.isPluginTrustedForLocalProcess(reg.ownerPluginId, info));
-          } else {
-            keep = await this.isPluginTrustedForLocalProcess(reg.ownerPluginId, info);
-          }
+        if (
+          info.enabled &&
+          info.state === 'ok' &&
+          (info.manifest?.backend !== undefined || info.backend !== undefined) &&
+          (await this.hasProvidersRegisterScope(reg.ownerPluginId, info)) &&
+          (await this.isPluginTrustedForLocalProcess(reg.ownerPluginId, info))
+        ) {
+          keep = true;
         }
       } catch {
         keep = false;

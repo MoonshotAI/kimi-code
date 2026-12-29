@@ -33,6 +33,8 @@ export function readLegacyStatus(agent: IAgentScopeHandle): LegacyStatusSnapshot
   const usage = usageService.status(context);
   const contextTokens = tokenCounting.statusSize(context);
   const model = profile.getModel();
+  const native = profile.nativeContext;
+  if (native) return { usage, contextTokens, maxContextTokens: native.usage?.maxTokens, model };
   let modelSpec;
   try {
     modelSpec = model === '' ? undefined : profile.resolveModelContext().model;

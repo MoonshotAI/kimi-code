@@ -29,6 +29,7 @@ const props = withDefaults(defineProps<{
   snapshot: SessionContextSummary | null;
   ctxUsed?: number;
   ctxMax?: number;
+  nativeContext?: boolean;
   loopControl?: unknown;
   loading?: boolean;
   error?: string;
@@ -60,7 +61,11 @@ const compactLabel = computed(() => {
 
 <template>
   <div class="ctx-summary">
-    <div class="ctx-summary-body">
+    <div v-if="nativeContext" class="ctx-summary-body">
+      <span v-if="ctxMax && ctxUsed !== undefined">{{ ctxUsed }} / {{ ctxMax }} tokens</span>
+      <span v-else class="ctx-empty-text">{{ t('status.ctxUnknown') }}</span>
+    </div>
+    <div v-else class="ctx-summary-body">
       <ContextComposition
         :snapshot="snapshot"
         :ctx-used="ctxUsed"

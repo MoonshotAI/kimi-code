@@ -31,6 +31,7 @@ export interface AcpInitializeResult {
   readonly protocolVersion?: number;
   readonly agentCapabilities?: {
     readonly loadSession?: boolean;
+    readonly sessionCapabilities?: { readonly resume?: unknown };
     readonly promptCapabilities?: { readonly image?: boolean; readonly audio?: boolean; readonly embeddedContext?: boolean };
   };
   readonly agentInfo?: { readonly name?: string; readonly version?: string };
@@ -185,6 +186,7 @@ const MAX_STDERR_TAIL_CHARS = 4096;
 export interface AcpClientCallbacks {
   readonly onSessionUpdate: (payload: AcpSessionUpdatePayload) => void;
   readonly onRequestPermission: (params: AcpRequestPermissionParams) => Promise<AcpRequestPermissionResult>;
+  readonly onOutputLine?: (info: { readonly stream: 'stderr' | 'stdout'; readonly line: string }) => void;
   readonly authorizeWorkspaceWrite?: (targetPath: string) => Promise<boolean>;
   readonly authorizeTerminalCommand?: (commandLine: string, cwd: string) => Promise<boolean>;
   readonly getWorkspaceRoots: () => { readonly workDir: string; readonly additionalDirs: readonly string[] };
@@ -230,7 +232,7 @@ export class AcpStdioConnection {
   }
 
   get isAlive(): boolean {
-    return !this.closed && !this.exited && this.child.exitCode === null;
+    return !this.closed && !this.exited && this.child.exitCode === null && this.child.signalCode === null;
   }
 
   terminalOutputSnapshot(terminalId: string): string | undefined {
@@ -274,7 +276,7 @@ export class AcpStdioConnection {
     this.rejectAllPending('ACP connection closed');
     this.closeAllTerminals();
     this.closePromise = new Promise<void>((resolve) => {
-      if (this.exited || this.child.exitCode !== null) {
+      if (this.exited || this.child.exitCode !== null || this.child.signalCode !== null) {
         resolve();
         return;
       }
@@ -316,8 +318,22 @@ export class AcpStdioConnection {
     this.child.stdin?.on('error', () => {});
     if (this.child.stderr) {
       const errDecoder = new StringDecoder('utf8');
+      let errBuf = '';
+      const emitErr = (l: string): void => {
+        const t = l.trim();
+        if (t) tryIgnore(() => this.callbacks.onOutputLine?.({ stream: 'stderr', line: t }));
+      };
       this.child.stderr.on('data', (c: Buffer | string) => {
-        this.stderrTail = (this.stderrTail + (typeof c === 'string' ? c : errDecoder.write(c))).slice(-MAX_STDERR_TAIL_CHARS);
+        const text = typeof c === 'string' ? c : errDecoder.write(c);
+        this.stderrTail = (this.stderrTail + text).slice(-MAX_STDERR_TAIL_CHARS);
+        const parts = (errBuf + text).split(/\r?\n|\r/);
+        errBuf = parts.pop() ?? '';
+        for (const p of parts) emitErr(p);
+      });
+      this.child.stderr.on('end', () => {
+        const rest = errBuf + errDecoder.end();
+        errBuf = '';
+        if (rest) emitErr(rest);
       });
     }
     if (this.child.stdout) {
@@ -325,7 +341,13 @@ export class AcpStdioConnection {
       let buffer = '';
       const onLine = (line: string): void => {
         const trimmed = line.trim();
-        if (trimmed) tryIgnore(() => this.handleIncomingFrame(JSON.parse(trimmed)));
+        if (!trimmed) return;
+        let parsed: unknown;
+        try { parsed = JSON.parse(trimmed); } catch {
+          tryIgnore(() => this.callbacks.onOutputLine?.({ stream: 'stdout', line: trimmed }));
+          return;
+        }
+        tryIgnore(() => this.handleIncomingFrame(parsed));
       };
       this.child.stdout.on('data', (c: Buffer | string) => {
         buffer = drainNewlineFrames(buffer + (typeof c === 'string' ? c : decoder.write(c)), onLine);
@@ -455,7 +477,7 @@ export class AcpStdioConnection {
         if (start === undefined && limit === undefined) return { content: rawText };
         const from = (start ?? 1) - 1;
         const lines = rawText.split('\n');
-        return { content: (limit === undefined ? lines.slice(from) : lines.slice(from, from + limit)).join('\n') };
+        return { content: (limit === undefined ? lines.slice(from) : lines.slice(from + 0, from + limit)).join('\n') };
       }
 
       case 'fs/write_text_file': {

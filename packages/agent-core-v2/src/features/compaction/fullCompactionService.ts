@@ -18,7 +18,6 @@ import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 import {
   llmErrorName,
   llmErrorRequestId,
-  type FinishInfo,
   type LlmErrorMessage,
   type LlmOutcome,
 } from '@moonshot-ai/core/llm/response';
@@ -64,6 +63,7 @@ import type { KimiErrorPayload } from "#/_base/errors/serialize";
 import { AgentErrorEvent } from '#/features/mcp/agent/mcpEvents';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
+import { parseCompactionSummary } from './compactionSummary';
 import { renderCompactionInstruction } from './compactionInstruction';
 import {
   assistantUsageOf,
@@ -283,7 +283,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     event: StepStoppingEvent,
     signal: AbortSignal,
   ): Promise<StepStoppingVerdict | undefined> {
-    if (event.draft.type !== 'failed') return undefined;
+    if (event.draft.type !== 'failed' || this.loopService.nativeContext) return undefined;
     if (signal.aborted || isAbortError(event.draft.error)) return undefined;
     if (!isInsufficientOutputBudget(event.draft.error) && !this.shouldRecoverFromContextOverflow(event.draft.error)) {
       return undefined;
@@ -411,6 +411,8 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
 
   private async runScheduled(scheduled: ScheduledManualCompaction): Promise<void> {
     try {
+      const native = this.loopService.nativeContext;
+      const autoAtSchedule = native?.lastAutoCompaction;
       const loop = this.loopService.loop;
       while (this._pendingManual === scheduled) {
         await loop.waitForIdle();
@@ -436,7 +438,8 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         }
       }
       if (this._pendingManual !== scheduled) return;
-      if (scheduled.coveredByAuto && scheduled.instruction === undefined) return;
+      const autoNow = native?.lastAutoCompaction;
+      if (scheduled.instruction === undefined && (scheduled.coveredByAuto || (autoNow !== undefined && autoNow !== autoAtSchedule))) return;
       if (this.loopService.rawHistory().length === 0) return;
       const task = this.start(
         { source: 'manual', instruction: scheduled.instruction },
@@ -638,7 +641,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     gate: IDisposable | undefined,
     promptId?: string,
   ): FullCompactionTask | undefined {
-    if (this._compacting) return undefined;
+    if (this._compacting || (input.source === 'auto' && this.loopService.nativeContext)) return undefined;
     const data: CompactionBeginData = { source: input.source, instruction: input.instruction };
     if (data.source === 'manual') {
       this.runGate.begin();
@@ -869,7 +872,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
   }
 
   private checkAutoCompaction(): void {
-    if (this._compacting) return;
+    if (this._compacting || this.loopService.nativeContext) return;
     const usedTokens = latestAssistantUsageTotal(this.loopService.rawHistory());
     if (usedTokens === undefined) return;
     if (this.lastCompactedTokenCount !== null && usedTokens <= this.lastCompactedTokenCount) return;
@@ -996,6 +999,15 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
 
       await Promise.all([...this.willCompactListeners].map(async (listener) => listener(active)));
 
+      const native = this.loopService.nativeContext;
+      if (native) {
+        if (data.source !== 'manual') throw new DOMException('External context is managed by the provider.', 'AbortError');
+        const before = native.usage?.usedTokens;
+        if (await native.compact(originalHistory, signal, data.instruction)) {
+          signal.throwIfAborted();
+          return { summary: '', compactedCount: 0, tokensBefore: before ?? 0, tokensAfter: native.usage?.usedTokens ?? 0 };
+        }
+      }
       const resolvedModel = this.loopService.resolveModelContext();
       thinkingEffort = resolvedModel.thinkingLevel;
       const maxContextTokens = resolvedModel.model.maxContextSize ?? 0;
@@ -1492,67 +1504,6 @@ function findRequestId(error: unknown): string | undefined {
   return findAPIStatusError(error)?.requestId ?? undefined;
 }
 
-type ParsedCompactionSummary =
-  | { readonly ok: true; readonly summary: string; readonly rawText: string }
-  | { readonly ok: false; readonly reason: 'empty' | 'tool_calls' | 'malformed_summary' };
-
-function parseCompactionSummary(
-  message: AssistantMessage,
-  finish: FinishInfo | undefined,
-): ParsedCompactionSummary {
-  if (message.toolCalls.length > 0 || finish?.finishReason === 'tool_calls') {
-    return { ok: false, reason: 'tool_calls' };
-  }
-  const rawText = message.content
-    .flatMap((part) => (part.type === 'text' ? [part.text] : []))
-    .join('')
-    .trim();
-  if (rawText.length === 0) {
-    return { ok: false, reason: 'empty' };
-  }
-  const leadingOpen = /^<summary>\s*/i.exec(rawText);
-  if (leadingOpen !== null) {
-    const lastClose = findLastClosingSummaryTag(rawText, leadingOpen[0].length);
-    const summary = rawText
-      .slice(leadingOpen[0].length, lastClose < 0 ? rawText.length : lastClose)
-      .trim();
-    if (summary.length === 0) return { ok: false, reason: 'malformed_summary' };
-    return { ok: true, summary, rawText };
-  }
-  const trailingClose = /<\/summary>$/i.exec(rawText);
-  if (trailingClose !== null) {
-    const lineOpen = /(?:^|\r?\n)[ \t]*<summary>\s*/i.exec(rawText);
-    if (lineOpen !== null && lineOpen.index + lineOpen[0].length <= trailingClose.index) {
-      const summary = rawText
-        .slice(lineOpen.index + lineOpen[0].length, trailingClose.index)
-        .trim();
-      if (summary.length === 0) return { ok: false, reason: 'malformed_summary' };
-      return { ok: true, summary, rawText };
-    }
-  }
-  const standaloneOpen = /\r?\n<summary>[ \t]*(?:\r?\n|$)/i.exec(rawText);
-  if (
-    standaloneOpen !== null &&
-    !isInsideMarkdownFence(rawText, standaloneOpen.index) &&
-    findLastClosingSummaryTag(rawText, standaloneOpen.index + standaloneOpen[0].length) < 0
-  ) {
-    const summary = rawText.slice(standaloneOpen.index + standaloneOpen[0].length).trim();
-    if (summary.length === 0) return { ok: false, reason: 'malformed_summary' };
-    return { ok: true, summary, rawText };
-  }
-  return { ok: true, summary: rawText, rawText };
-}
-
-function findLastClosingSummaryTag(text: string, fromIndex: number): number {
-  const index = text.toLowerCase().lastIndexOf('</summary>');
-  return index >= fromIndex ? index : -1;
-}
-
-function isInsideMarkdownFence(text: string, position: number): boolean {
-  const fences = text.slice(0, position).match(/^ {0,3}(?:```|~~~)/gm);
-  return fences !== null && fences.length % 2 === 1;
-}
-
 function buildCompactionCorrectionMessages(
   message: AssistantMessage,
   reason: 'tool_calls' | 'malformed_summary',
@@ -1579,8 +1530,11 @@ function collectSummary(
     thinkingEffort !== 'off' ||
     outcome.message.content.some((part) => part.type === 'think');
   const parsed = parseCompactionSummary(outcome.message, outcome.finish);
-  const summary = parsed.ok ? parsed.summary : '';
-  const wrapperOverheadChars = parsed.ok ? parsed.rawText.length - parsed.summary.length : 0;
+  if (!parsed.ok || parsed.summary.trim() === '') {
+    throw new CompactionInvalidSummaryError('Compaction response did not contain a valid non-empty summary.');
+  }
+  const summary = parsed.summary;
+  const wrapperOverheadChars = parsed.rawText.length - parsed.summary.length;
   const summaryOutputTokens =
     !hasThinking &&
     usageSourceOf(outcome.usage) === 'remote' &&

@@ -1116,15 +1116,6 @@ export function isPluginNetworkFetchUrlAllowed(
 
 export const PLUGIN_PROVIDER_ID_REGEX = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
-export const PLUGIN_PROVIDER_PROTOCOLS = [
-  'openai',
-  'openai_responses',
-  'anthropic',
-  'google-genai',
-] as const;
-
-export type PluginProviderProtocol = (typeof PLUGIN_PROVIDER_PROTOCOLS)[number];
-
 export const PLUGIN_PROVIDER_CAPABILITIES = [
   'thinking',
   'always_thinking',
@@ -1145,40 +1136,203 @@ export const PLUGIN_PROVIDER_EFFORTS = [
 
 export type PluginProviderEffort = (typeof PLUGIN_PROVIDER_EFFORTS)[number];
 
-export interface RegisterPluginProviderInput {
+export interface PluginAgentModelSpec {
+  id: string;
+  name?: string;
+  wireModel?: string;
+  maxContextSize?: number;
+  capabilities?: PluginProviderCapability[];
+  supportEfforts?: PluginProviderEffort[];
+  defaultEffort?: PluginProviderEffort;
+  effortWireModels?: Partial<Record<PluginProviderEffort, string>>;
+}
+
+export interface RegisterPluginAgentInput {
   id: string;
   name: string;
-  transport:
-    | {
-        kind: 'acp';
-        command: string;
-        args?: string[];
-        cwd?: string;
-        env?: Record<string, string>;
-        scrubEnv?: string[];
-      }
-    | {
-        kind: 'backend';
-        method: string;
-        params?: Record<string, unknown>;
-      }
-    | {
-        kind: 'http';
-        protocol: 'openai' | 'openai_responses' | 'anthropic' | 'google-genai';
-        baseUrl: string;
-        apiKey?: string;
-        headers?: Record<string, string>;
-      };
-  models: Array<{
-    id: string;
-    name?: string;
-    wireModel?: string;
-    maxContextSize?: number;
-    capabilities?: Array<'thinking' | 'always_thinking' | 'image_in' | 'video_in'>;
-    supportEfforts?: Array<'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'>;
-    defaultEffort?: 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
-    effortWireModels?: Partial<Record<'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max', string>>;
+  models: PluginAgentModelSpec[];
+}
+
+export type RegisterPluginProviderInput = RegisterPluginAgentInput;
+
+export type PluginAgentPromptBlock =
+  | { type: 'text'; text: string }
+  | { type: 'image'; mimeType: string; data: string };
+
+export type PluginAgentSessionEvent =
+  | { type: 'reasoning' | 'thought_delta'; text: string }
+  | { type: 'text' | 'text_delta'; text: string }
+  | {
+      type: 'tool';
+      id: string;
+      name?: string;
+      title?: string;
+      kind?: string;
+      input?: unknown;
+      locations?: Array<{ path: string; line?: number }>;
+      diff?: { path: string; oldText?: string; newText: string };
+      outputText?: string;
+      status?: 'pending' | 'in_progress' | 'completed' | 'failed';
+      isError?: boolean;
+    }
+  | {
+      type: 'retry';
+      attempt: number;
+      maxAttempts: number;
+      nextAttempt?: number;
+      delayMs: number;
+      error: { name?: string; message: string; statusCode?: number };
+    }
+  | { type: 'todos'; items: Array<{ title: string; status: 'pending' | 'in_progress' | 'done' }> }
+  | { type: 'notification'; title: string; body: string; severity?: 'info' | 'warning' | 'error' }
+  | { type: 'context_usage'; usedTokens: number; maxTokens: number }
+  | { type: 'compaction'; status: 'in_progress' | 'completed' | 'failed' | 'cancelled' }
+  | { type: 'usage'; inputTokens?: number; outputTokens?: number; cachedReadTokens?: number; cachedWriteTokens?: number };
+
+export interface PluginAgentApprovalRequest {
+  toolCallId?: string;
+  toolName?: string;
+  action?: string;
+  description: string;
+  command?: string;
+  path?: string;
+  cwd?: string;
+}
+
+export interface PluginAgentApprovalResponse {
+  approved: boolean;
+  scope?: 'once' | 'session';
+  reason?: string;
+}
+
+export interface PluginAgentQuestionRequest {
+  questions: Array<{
+    question: string;
+    header?: string;
+    multiSelect?: boolean;
+    options: Array<{ label: string; description?: string }>;
   }>;
+}
+
+export interface PluginAgentQuestionResponse {
+  answers: Record<string, string>;
+  dismissed?: boolean;
+}
+
+export interface PluginAgentSessionBridge {
+  readonly sessionId: string;
+  readonly agentId: string;
+  readonly persistence?: string;
+  readonly externalSessionId?: string;
+  emit(event: PluginAgentSessionEvent): void;
+  requestApproval(req: PluginAgentApprovalRequest): Promise<PluginAgentApprovalResponse>;
+  requestQuestion(req: PluginAgentQuestionRequest): Promise<PluginAgentQuestionResponse>;
+}
+
+export interface PluginAgentTurnInput {
+  turnId: number;
+  modelId: string;
+  wireModel: string;
+  effort: string;
+  cwd: string;
+  workspaceRoot: string;
+  permissionMode: string;
+  resetSession: boolean;
+  priorContext: string;
+  persistence?: string;
+  prompt: PluginAgentPromptBlock[];
+  signal: AbortSignal;
+}
+
+export interface PluginAgentTurnResult {
+  persistence?: string;
+  externalSessionId?: string;
+  text?: string;
+  stopReason?: string;
+  sessionMissing?: boolean;
+}
+
+export interface PluginAgentSteerInput {
+  prompt: PluginAgentPromptBlock[];
+}
+
+export interface PluginAgentSteerResult {
+  handled?: boolean;
+}
+
+export interface PluginAgentCompactResult {
+  persistence?: string;
+  externalSessionId?: string;
+  unsupported?: boolean;
+}
+
+export interface PluginAgentSessionController {
+  send(turn: PluginAgentTurnInput): PluginAgentTurnResult | Promise<PluginAgentTurnResult>;
+  steer?(input: PluginAgentSteerInput): PluginAgentSteerResult | void | Promise<PluginAgentSteerResult | void>;
+  compact?(instruction?: string): PluginAgentCompactResult | void | Promise<PluginAgentCompactResult | void>;
+  cancel?(): void | Promise<void>;
+  close?(): void | Promise<void>;
+}
+
+export interface RegisterPluginAgentSpec {
+  id: string;
+  name: string;
+  models: PluginAgentModelSpec[];
+  openSession(
+    session: PluginAgentSessionBridge,
+  ): PluginAgentSessionController | Promise<PluginAgentSessionController>;
+}
+
+export interface AcpLaunchContext {
+  sessionId: string;
+  agentId: string;
+  cwd: string;
+  workspaceRoot: string;
+  modelId: string;
+  wireModel: string;
+  effort: string;
+  permissionMode: string;
+  persistence?: string;
+}
+
+export interface AcpLaunchSpec {
+  command: string;
+  args?: string[];
+  cwd?: string;
+  env?: Record<string, string>;
+}
+
+export interface RegisterPluginAcpAgentSpec {
+  id: string;
+  name: string;
+  models: PluginAgentModelSpec[];
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  resolveLaunch?: (ctx: AcpLaunchContext) => AcpLaunchSpec | Promise<AcpLaunchSpec>;
+  resolveAuthFallbackLaunch?: (
+    ctx: AcpLaunchContext,
+  ) => AcpLaunchSpec | undefined | Promise<AcpLaunchSpec | undefined>;
+  onOutputLine?: (info: {
+    stream: 'stderr' | 'stdout';
+    line: string;
+    emit: (ev: PluginAgentSessionEvent) => void;
+  }) => void;
+  onTurnEnd?: (info: {
+    stopReason?: string;
+    lastText: string;
+  }) => { failed: true; message: string } | void;
+}
+
+export interface PluginNodeHost {
+  getSettings(): Promise<Record<string, unknown>>;
+  onSettingsChange(listener: (nextSettings: Record<string, unknown>) => void): { dispose(): void };
+  setDiagnostics(items: Array<{ severity: 'info' | 'warn' | 'error'; message: string }>): Promise<void>;
+  agents: {
+    register(spec: RegisterPluginAgentSpec): Promise<{ dispose(): void }>;
+    registerAcp(spec: RegisterPluginAcpAgentSpec): Promise<{ dispose(): void }>;
+    unregister(id: string): Promise<void>;
+  };
 }
 
 const PluginProviderModelIdSchema = z
@@ -1195,37 +1349,6 @@ const PluginProviderModelIdSchema = z
 
 const PluginProviderEffortSchema = z.enum(PLUGIN_PROVIDER_EFFORTS);
 const PluginProviderCapabilitySchema = z.enum(PLUGIN_PROVIDER_CAPABILITIES);
-const PluginProviderProtocolSchema = z.enum(PLUGIN_PROVIDER_PROTOCOLS);
-
-export const PluginProviderAcpTransportSchema = z.object({
-  kind: z.literal('acp'),
-  command: z.string().trim().min(1),
-  args: z.array(z.string()).optional(),
-  cwd: z.string().trim().min(1).optional(),
-  env: z.record(z.string().min(1), z.string()).optional(),
-  scrubEnv: z.array(z.string().trim().min(1)).optional(),
-});
-
-export const PluginProviderBackendTransportSchema = z.object({
-  kind: z.literal('backend'),
-  method: z
-    .string()
-    .trim()
-    .min(1)
-    .max(128)
-    .refine((val) => val !== 'then' && !val.startsWith('_') && !/\s/.test(val), {
-      error: 'Backend method must be a valid public export name (not "then" or starting with "_")',
-    }),
-  params: z.record(z.string(), z.unknown()).optional(),
-});
-
-export const PluginProviderHttpTransportSchema = z.object({
-  kind: z.literal('http'),
-  protocol: PluginProviderProtocolSchema,
-  baseUrl: z.string().trim().min(1),
-  apiKey: z.string().optional(),
-  headers: z.record(z.string().min(1), z.string()).optional(),
-});
 
 export const PluginProviderModelInputSchema = z.object({
   id: PluginProviderModelIdSchema,
@@ -1240,7 +1363,7 @@ export const PluginProviderModelInputSchema = z.object({
     .optional(),
 });
 
-export const RegisterPluginProviderInputSchema = z
+export const RegisterPluginAgentInputSchema = z
   .object({
     id: z
       .string()
@@ -1249,11 +1372,6 @@ export const RegisterPluginProviderInputSchema = z
         error: 'Provider id must match /^[a-z0-9][a-z0-9._-]{0,63}$/',
       }),
     name: z.string().trim().min(1).max(128),
-    transport: z.discriminatedUnion('kind', [
-      PluginProviderAcpTransportSchema,
-      PluginProviderBackendTransportSchema,
-      PluginProviderHttpTransportSchema,
-    ]),
     models: z.array(PluginProviderModelInputSchema).min(1).max(256),
   })
   .superRefine((val, ctx) => {
@@ -1269,3 +1387,5 @@ export const RegisterPluginProviderInputSchema = z
       seen.add(model.id);
     });
   });
+
+export const RegisterPluginProviderInputSchema = RegisterPluginAgentInputSchema;

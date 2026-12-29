@@ -107,6 +107,7 @@ function ContextSummaryContent() {
     snapshot: ctxSnapshot.value,
     ctxUsed: status.value?.ctxUsed,
     ctxMax: status.value?.ctxMax,
+    nativeContext: status.value?.nativeContext,
     loopControl: config.value?.loopControl,
     loading: ctxLoading.value,
     error: ctxError.value,
@@ -171,7 +172,7 @@ const pct = computed(() => {
 });
 
 const ctxCardUsage = computed(() =>
-  resolveContextUsageParts(
+  status.value?.nativeContext ? null : resolveContextUsageParts(
     ctxSnapshot.value,
     status.value?.ctxUsed,
     status.value?.ctxMax,
@@ -189,7 +190,8 @@ const ctxTooltip = computed(() => {
   const maxRaw = status.value?.ctxMax ?? 0;
   const used = formatTokens(usedRaw);
   const max = formatTokens(maxRaw);
-  const base = maxRaw > 0
+  const base = status.value?.nativeContext && maxRaw <= 0 ? t('status.ctxUnknown')
+    : maxRaw > 0
     ? t('inspector.ringTooltipWithMax', { used, remaining: formatTokens(Math.max(0, maxRaw - usedRaw)), max, pct: pct.value })
     : t('status.ctxTooltip', { used, max, pct: pct.value });
   if (compactPhase.value === 'queued') return `${t('inspector.compactQueued')} · ${base}`;

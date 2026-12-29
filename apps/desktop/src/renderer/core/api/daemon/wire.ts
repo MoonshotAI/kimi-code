@@ -99,9 +99,7 @@ import type {
   pluginWorkspaceListFilesResponseSchema,
   pluginWorkspaceReadTextResponseSchema,
   pluginWorktreeCheckMergedResponseSchema,
-  registerPluginProviderResponseSchema,
   resolvedPluginSettingsResponseSchema,
-  unregisterPluginProviderResponseSchema,
   promptSkillActivationSchema,
   promptSteerResultSchema,
   promptSubmissionSchema,
@@ -485,10 +483,6 @@ export type WirePluginDiagnosticReportResponse = z.infer<typeof pluginDiagnostic
 export type WirePluginMcpToolCallResponse = z.infer<typeof pluginMcpToolCallResponseSchema>;
 
 export type WirePluginBackendCallResponse = z.infer<typeof pluginBackendCallResponseSchema>;
-
-export type WireRegisterPluginProviderResponse = z.infer<typeof registerPluginProviderResponseSchema>;
-
-export type WireUnregisterPluginProviderResponse = z.infer<typeof unregisterPluginProviderResponseSchema>;
 
 export type WirePluginNetFetchResponse = z.infer<typeof pluginNetFetchResponseSchema>;
 
