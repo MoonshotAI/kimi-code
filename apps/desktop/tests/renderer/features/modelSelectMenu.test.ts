@@ -612,3 +612,62 @@ describe('ModelSelectMenu custom options', () => {
     ]);
   });
 });
+
+
+describe('ModelSelectMenu folded models', () => {
+  const foldedOld: AppModel = { id: 'kimi/k3-old', provider: 'managed:kimi-code', model: 'k3-old', displayName: 'K3 Old', maxContextSize: 131072, capabilities: ['tool_use'], fold: true };
+  const foldedLite: AppModel = { id: 'kimi/k3-lite', provider: 'managed:kimi-code', model: 'k3-lite', displayName: 'K3 Lite', maxContextSize: 131072, capabilities: ['tool_use'], fold: true };
+
+  function foldedState(): ModelSelectMenuPayload {
+    const plain = { ...kimiModels[1]!, displayName: 'K3 Flash' };
+    return initialState({
+      models: [...kimiModels, foldedOld, foldedLite],
+      recentModels: [kimiModels[0]!, foldedOld],
+      providerModels: [kimiModels[0]!, plain, foldedOld, foldedLite],
+      currentModelId: 'kimi/k2.5',
+    });
+  }
+
+  it('shows More models in the provider scroll area, opens the folded flyout, and selects from it', async () => {
+    mountMenu(foldedState());
+    const providerNames = [...host.querySelectorAll('.mqm-provider-scroll .mqm-name')].map((el) => el.textContent);
+    const recentNames = [...host.querySelectorAll('.mqm-recent-scroll .mqm-name')].map((el) => el.textContent);
+    expect(providerNames).toEqual(['Kimi K2.5', 'K3 Flash']);
+    expect(recentNames).toEqual(['Kimi K2.5']);
+
+    host.querySelector<HTMLElement>('[data-row-key="action:fold"]')!.click();
+    await nextTick();
+    const flyoutNames = [...host.querySelectorAll('.mqm-flyout .mqm-solo-name')].map((el) => el.textContent);
+    expect(flyoutNames).toEqual(['K3 Old', 'K3 Lite']);
+
+    host.querySelectorAll<HTMLElement>('.mqm-flyout .mqm-row')[1]!.click();
+    expect(actions).toEqual([{ type: 'select-model', modelId: 'kimi/k3-lite' }]);
+  });
+
+  it('navigates the More models flyout with ArrowDown and selects with Enter', async () => {
+    mountMenu(foldedState());
+    host.querySelector<HTMLElement>('[data-row-key="action:fold"]')!.click();
+    await nextTick();
+    const root = host.querySelector<HTMLElement>('.mqm')!;
+    root.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
+    await nextTick();
+    expect(host.querySelector('.mqm-flyout .mqm-row.is-active .mqm-solo-name')?.textContent).toBe('K3 Lite');
+
+    root.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    await nextTick();
+    expect(actions).toEqual([{ type: 'select-model', modelId: 'kimi/k3-lite' }]);
+  });
+
+  it('returns folded models from search and selects them from search results', async () => {
+    mountMenu(foldedState());
+    const input = host.querySelector<HTMLInputElement>('.mqm-search__input')!;
+    input.value = 'K3 Old';
+    input.dispatchEvent(new Event('input'));
+    await nextTick();
+
+    const resultRow = host.querySelector<HTMLElement>('[data-row-key="search:kimi/k3-old"]');
+    expect(resultRow?.querySelector('.mqm-name')?.textContent).toBe('K3 Old');
+    resultRow!.click();
+    expect(actions).toEqual([{ type: 'select-model', modelId: 'kimi/k3-old', fromSearch: true }]);
+  });
+});

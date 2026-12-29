@@ -1,4 +1,5 @@
 import { normalizeToolName } from './normalizeToolName';
+import { parsePartialArg } from './toolText';
 
 export interface NotifyUserUpdate {
   title: string;
@@ -14,16 +15,8 @@ function stripLeadingMarkdown(line: string): string {
 }
 
 export function parseNotifyUserArgs(arg: string): NotifyUserUpdate {
-  let record: Record<string, unknown>;
-  try {
-    const parsed: unknown = JSON.parse(arg);
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { title: '', message: '' };
-    }
-    record = parsed as Record<string, unknown>;
-  } catch {
-    return { title: '', message: '' };
-  }
+  const record = parsePartialArg(arg);
+  if (record === null) return { title: '', message: '' };
   const message = typeof record['message'] === 'string' ? record['message'].trim() : '';
   const title = typeof record['title'] === 'string' ? record['title'].trim() : '';
   if (title.length > 0) return { title, message };

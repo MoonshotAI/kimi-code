@@ -896,6 +896,7 @@ describe('wire projection (pure)', () => {
         capabilities: ['thinking'],
         support_efforts: undefined,
         default_effort: undefined,
+        fold: false,
         upgrade: undefined,
       });
     } finally {
@@ -919,6 +920,7 @@ describe('wire projection (pure)', () => {
       capabilities: ['thinking'],
       support_efforts: undefined,
       default_effort: undefined,
+      fold: false,
     });
   });
 
@@ -1009,9 +1011,10 @@ describe('ProviderCatalogService enumeration', () => {
           display_name: 'Kimi K2',
           max_context_size: 131072,
           capabilities: ['thinking'],
+          fold: false,
         },
-        { provider: 'kimi', model: 'turbo', display_name: 'Kimi Turbo', max_context_size: 32768 },
-        { provider: 'openai', model: 'gpt4o', display_name: 'gpt-4o', max_context_size: 128000 },
+        { provider: 'kimi', model: 'turbo', display_name: 'Kimi Turbo', max_context_size: 32768, fold: false },
+        { provider: 'openai', model: 'gpt4o', display_name: 'gpt-4o', max_context_size: 128000, fold: false },
       ]);
     } finally {
       host.dispose();
@@ -1033,6 +1036,22 @@ describe('ProviderCatalogService enumeration', () => {
         support_efforts: ['low', 'high', 'max'],
         default_effort: 'max',
       });
+    } finally {
+      host.dispose();
+    }
+  });
+
+  it('projects fold metadata from the model config', async () => {
+    const sections = structuredClone(catalogSections);
+    (sections['models'] as Record<string, ModelRecord>)['turbo'] = {
+      ...(catalogSections['models'] as Record<string, ModelRecord>)['turbo']!,
+      fold: true,
+    };
+    const { host, catalog } = createHost(sections);
+    try {
+      const items = await catalog.listModels();
+      expect(items.find((item) => item.model === 'turbo')?.fold).toBe(true);
+      expect(items.filter((item) => item.fold)).toHaveLength(1);
     } finally {
       host.dispose();
     }
@@ -1248,7 +1267,7 @@ describe('ProviderCatalogService enumeration', () => {
     });
     try {
       await expect(catalog.listModels()).resolves.toEqual([
-        { provider: '', model: 'bad', display_name: 'Bad', max_context_size: 1000 },
+        { provider: '', model: 'bad', display_name: 'Bad', max_context_size: 1000, fold: false },
       ]);
     } finally {
       host.dispose();
@@ -1347,6 +1366,7 @@ describe('ProviderCatalogService setDefaultModel', () => {
           model: 'turbo',
           display_name: 'Kimi Turbo',
           max_context_size: 32768,
+          fold: false,
         },
       });
       expect(models.getDefaultModelId()).toBe('turbo');

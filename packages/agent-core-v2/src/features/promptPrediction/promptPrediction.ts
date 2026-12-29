@@ -102,7 +102,7 @@ export type PromptPredictionCancelReason = typeof PROMPT_PREDICTION_CANCEL_REASO
 
 export interface PromptPredictionInput {
   readonly predictionId: string;
-  readonly expectedTurnId: number;
+  readonly expectedTurnId?: number;
 }
 
 export interface ISessionPromptPredictionService {

@@ -797,6 +797,26 @@ describe('extractTurnSearchSegments', () => {
       turnSearchCacheKey(agentModelTurn, 0, makeContext(baseOpts)),
     );
 
+    const streamingAgentTurn: ChatTurn = {
+      id: 'a-agent-streaming',
+      role: 'assistant',
+      no: 15,
+      text: '',
+      blocks: [
+        {
+          kind: 'tool',
+          tool: {
+            id: 'ag-stream',
+            name: 'Agent',
+            arg: '{"description":"Audit renderer layering","subagent_type":"explore","run_in_background":true,"prompt":"You are a read-only',
+            status: 'running',
+          },
+        },
+      ],
+    };
+    expect(countInTurn(streamingAgentTurn, 'Audit renderer layering', baseOpts)).toBe(1);
+    expect(countInTurn(streamingAgentTurn, msg('tools.agent.backgroundAgent'), baseOpts)).toBe(1);
+
     const restBrowserTool = {
       id: 'br-rest-1',
       name: BROWSER_TOOL_NAME,
