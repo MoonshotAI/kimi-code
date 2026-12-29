@@ -5147,9 +5147,18 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     return outcome.value;
   }
 
+  private viewportWithoutSuggestion(): readonly string[] {
+    const viewport = this.terminal.getViewport();
+    const box = composerBox({ viewport });
+    if (box?.rows.length !== 1 || (box.rows[0] ?? '') === '' || this.caretCell(box)?.x !== box.left) return viewport;
+    const { fgMode, dim } = this.terminal.getCell(box.left + 1, box.top);
+    if (fgMode === 0 && !dim) return viewport;
+    return viewport.with(box.top, sliceColumns(viewport[box.top] ?? '', 0, box.left));
+  }
+
   private async readViewport(): Promise<readonly string[]> {
     await this.terminal.flush();
-    const viewport = this.terminal.getViewport();
+    const viewport = this.viewportWithoutSuggestion();
     return this.fullscreen ? viewport.map((row) => withoutScrollbar(row, TERMINAL_SIZES[this.size].columns)) : viewport;
   }
 
@@ -5174,7 +5183,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   private async readScreen(): Promise<Screen> {
     await this.terminal.flush();
     const rows = this.terminal.getScrollBuffer();
-    const viewport = this.terminal.getViewport();
+    const viewport = this.viewportWithoutSuggestion();
     if (!this.fullscreen) return screenOf(rows, viewport);
     const { columns } = TERMINAL_SIZES[this.size];
     return screenOf(rows.map((row) => withoutScrollbar(row, columns)), viewport.map((row) => withoutScrollbar(row, columns)));

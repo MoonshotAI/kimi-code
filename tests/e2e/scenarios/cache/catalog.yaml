@@ -477,6 +477,15 @@ entries:
         case: keeps the prompt cache prefix when the model service rejects the message structure and the strict retry resends a well-formed history
     gap: The test covers a history the strict repair leaves as it is. The repair changes a history only when it holds repeated tool call ids, two assistant messages in a row or a first message that is not the user's; the product rewrites repeated ids when they arrive and no known path writes the other two, so only a session written by an older version should reach it. No test builds such a history.
 
+  - id: D11
+    operation: The product predicts the next prompt after a finished turn, and the user goes on with a message of their own, before or after the suggestion arrives
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/next-prompt-prediction-keeps-the-prefix.spec.ts
+      - kind: implicit
+        test: tests/e2e/scenarios/print/predicts-no-next-prompt.spec.ts
+
   - id: E1
     operation: Write or change AGENTS.md in the middle of a session
     promise: keeps
