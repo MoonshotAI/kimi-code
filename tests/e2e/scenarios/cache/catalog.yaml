@@ -708,6 +708,12 @@ sources:
     affects: nothing
     reason: Replays persisted wire records into client-side SDK resume events; engine history and outgoing model requests are untouched.
 
+  - kind: rebuild
+    name: decode1xRecords
+    file: packages/acp-server/src/start.ts
+    affects: nothing
+    reason: Replays persisted wire records into ACP session/load notifications for the editor transcript; engine history and outgoing model requests are untouched.
+
   - kind: record
     name: auto_review.ancestry_recorded
     affects: nothing

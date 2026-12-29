@@ -187,7 +187,7 @@ test.for(editors)('says with $shows that only the messages from before a compact
   await session.prompt('What does it do?');
   await session.prompt('/compact');
   await session.prompt('Is it fast?');
-  const broken = vi.spyOn(agentOf(client, session.id).accessor.get(IWireService), 'readJournal').mockImplementation(() => { throw new Error('EIO: i/o error, read'); });
+  const broken = vi.spyOn(agentOf(client, session.id).accessor.get(IWireService), 'readJournalChain').mockImplementation(() => { throw new Error('EIO: i/o error, read'); });
 
   const partial = await shownByLoading(client, session, testHome.workspace);
   broken.mockRestore();

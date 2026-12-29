@@ -40,14 +40,14 @@ defineKlientConformance('memory', async () => {
 });
 
 describe('memory dispatcher specifics', () => {
-  it('projects turn.resumed origin/promptId and start-blocked promptIds from core turn facts', async () => {
+  it('passes canonical loop frames and core turn facts through without v1 turn projection', async () => {
     const { homeDir, app } = await makeEngine();
     const dispatcher = createMemoryDispatcher(app);
     const created = await dispatcher.call({}, 'sessionManager', 'create', [{ workDir: process.cwd() }]) as { id: string };
     const sessionId = created.id;
     await resumeSessionById(app.accessor, sessionId);
     const events: Array<Record<string, unknown>> = [];
-    const subscribeSpy = vi.spyOn(EventBusService.prototype, 'subscribe');
+    const subscribeAgentSpy = vi.spyOn(EventBusService.prototype, 'subscribeAgent');
     const sub = dispatcher.listen({ sessionId, agentId: 'main' }, { kind: 'stream', name: 'events' }, (event) => {
       events.push(event as Record<string, unknown>);
     });
@@ -55,7 +55,7 @@ describe('memory dispatcher specifics', () => {
       await vi.waitFor(() => {
         const live = getLiveSessionById(app.accessor, sessionId);
         expect(live?.accessor.get(IAgentLifecycleService).handleOf('main')).toBeDefined();
-        expect(subscribeSpy.mock.calls.some(([typeOrHandler]) => typeOrHandler === AgentLoopEvent.type)).toBe(true);
+        expect(subscribeAgentSpy.mock.calls.some(([agent, typeOrHandler]) => agent.agentId === 'main' && typeof typeOrHandler === 'function')).toBe(true);
       });
       const main = getLiveSessionById(app.accessor, sessionId)!.accessor.get(IAgentLifecycleService).handleOf('main')!;
       const bus = main.accessor.get(IEventBus);
@@ -89,12 +89,22 @@ describe('memory dispatcher specifics', () => {
         outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked', message: 'no' } },
       });
       await vi.waitFor(() => {
-        const started = events.find((event) => event['type'] === 'turn.started' && event['turnId'] === 3);
-        expect(started).toMatchObject({ promptId: 'p-resume', prompt: 'resume me', origin: { kind: 'system_trigger', name: 'stop_hook' } });
-        const blocked = events.find((event) => event['type'] === 'turn.ended' && event['turnId'] === 4);
-        expect(blocked).toMatchObject({ reason: 'blocked', promptIds: ['p-block'] });
+        expect(events.some((event) => event['type'] === 'turn.started' || event['type'] === 'turn.ended')).toBe(false);
+        const loopEvents = events.filter((event) => event['type'] === 'agent.loop.event');
+        expect(loopEvents).toHaveLength(4);
+        expect(loopEvents[0]).toMatchObject({
+          agentId: 'main',
+          event: { type: 'turn.resumed', turnId: 3 },
+          turn: { id: 3, headPromptId: 'p-resume', origin: { kind: 'system_trigger', name: 'stop_hook' } },
+        });
+        expect(loopEvents[3]).toMatchObject({
+          agentId: 'main',
+          event: { type: 'turn.ended', turnId: 4, outcome: { type: 'blocked' } },
+          turn: { id: 4, startBlocked: true, promptIds: ['p-block'] },
+        });
       });
     } finally {
+      subscribeAgentSpy.mockRestore();
       sub.dispose();
       app.dispose();
       await removeDirectory(homeDir);
@@ -160,7 +170,10 @@ describe('memory dispatcher specifics', () => {
 
     const cloned = wireClone(value);
 
-    expect(cloned).toStrictEqual(JSON.parse(JSON.stringify(value)));
+    expect(cloned).toStrictEqual({
+      ...JSON.parse(JSON.stringify(value)),
+      error: { name: 'Error', code: 'x', message: 'no' },
+    });
     expect(Object.is(cloned.numbers[1], 0)).toBe(true);
     expect(wireClone(undefined)).toBeUndefined();
     expect(() => wireClone({ id: 1n })).toThrow(TypeError);

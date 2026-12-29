@@ -666,6 +666,18 @@ export * from '#/_base/utils/timer';
 import '#/agent/loop/configSection';
 export { progressToolFields } from '#/agent/toolExecutor/toolFields';
 export * from '#/agent/loop/agentLoopEvent';
+export {
+  turnPromptAttachments,
+  turnPromptText,
+  type TurnPromptAttachment,
+  type TurnPromptAttachmentFile,
+} from '#/agent/loop/turnPromptSummary';
+export {
+  isTurnStartingBlocked,
+  turnOutcomeReason,
+  turnStartingBlockedError,
+  type TurnEndReason,
+} from '#/agent/loop/outcome';
 export * from '#/session/requestAttribution/requestAttribution';
 export * from '#/session/requestAttribution/requestAttributionService';
 export * from '#/agent/loop/legacyTurnEventProjector';
