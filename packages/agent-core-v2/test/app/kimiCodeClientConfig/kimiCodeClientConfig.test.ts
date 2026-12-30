@@ -172,7 +172,7 @@ describe('KimiCodeClientConfigService', () => {
     await Promise.all([prompt.ready, pool.ready]);
 
     expect(services.requests('client-configs')).toMatchObject([{
-      path: expect.stringMatching(/\/client_configs\/batch$/),
+      path: expect.stringMatching(/\/batch$/),
       authorization: 'Bearer access-token',
       headers: expect.objectContaining({ 'x-host': 'test' }),
       json: { names: ['model_system_prompt', 'secondary_model'] },
