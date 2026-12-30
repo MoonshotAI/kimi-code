@@ -55,6 +55,7 @@ export default {
     executor_outdated: 'Kimi Code CLI is outdated',
     remote_busy: 'An older version of Kimi Code CLI is still running tasks',
     remote_start_failed: "Kimi Code CLI couldn't start",
+    remote_ipc_auth_failed: 'Kimi Code daemon authentication failed',
   },
   connectFailureOutdatedVersion: 'Kimi Code CLI {version} is outdated',
   connectFailureHint: {
@@ -69,6 +70,7 @@ export default {
     executor_outdated: 'Update Kimi Code CLI on {name}, then reconnect',
     remote_busy: 'Reconnect after the tasks finish so {name} can switch to the new version',
     remote_start_failed: 'Check the logs below, resolve the issue, then reconnect',
+    remote_ipc_auth_failed: 'Check server/ipc.key in the Kimi Code data directory on {name}, then reconnect',
   },
   hostNotice: {
     disabled: 'Host "{name}" is not connected',

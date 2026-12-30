@@ -873,6 +873,35 @@ if (attempt === 1 || attempt === 3) {
     ),
   20_000);
 
+  it('retries a daemon timeout but waits for manual reconnect after IPC authentication fails', () =>
+    withFakeSsh((dir) => `
+import { appendFileSync, readFileSync } from 'node:fs';
+const attempts = ${JSON.stringify(join(dir, 'attempts'))};
+appendFileSync(attempts, 'x');
+const error = ['start_timeout', 'ipc_auth_failed'][readFileSync(attempts).length - 1];
+console.log('__KIMI_ENSURE_DAEMON__' + JSON.stringify({
+  protocol: ${String(HOST_PROTOCOL_VERSION)}, api_level: ${String(HOST_API_LEVEL)}, windows_ipc: true, error,
+}));
+if (!error) process.stdin.resume();
+`, async (ssh) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const bridge = new SshKapBridge({ host: 'win', remoteBin: 'C:/kimi.exe' }, { sshProgram: ssh });
+      try {
+        await expect(bridge.connect()).rejects.toMatchObject({ failure: 'remote_start_failed' });
+        await vi.advanceTimersByTimeAsync(1_000);
+        await vi.waitFor(() => expect(bridge.failure).toBe('remote_ipc_auth_failed'), { timeout: 5_000, interval: 10 });
+        await vi.advanceTimersByTimeAsync(60_000);
+        bridge.recover();
+        expect(fakeSshChildren.get(ssh)).toHaveLength(2);
+        await bridge.connect();
+        expect(bridge.status).toBe('ready');
+      } finally {
+        bridge.dispose();
+        vi.useRealTimers();
+      }
+    }),
+  );
+
   it('does not retry a first connection that failed authentication', () =>
     withFakeSsh(
       (dir) => `

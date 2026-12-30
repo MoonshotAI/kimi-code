@@ -298,6 +298,21 @@ describe('HostsPanel', () => {
     expect(host.querySelector('.settings-subpage-title')?.textContent).toContain('devbox');
   });
 
+  it('points to the remote daemon key when IPC authentication fails', async () => {
+    mountPanel({
+      hosts: [sshHost('devbox', {
+        status: 'disconnected',
+        connectError: 'Windows IPC authentication failed',
+        connectFailure: 'remote_ipc_auth_failed',
+      })],
+    });
+    await flush();
+    await expandFailure();
+    expect(host.querySelector('.re-row-details-text')?.textContent).toContain('daemon authentication failed');
+    expect(host.querySelector('.etr-hint')?.textContent).toContain('server/ipc.key');
+    expect(host.querySelector('.re-row-reconnect')).not.toBeNull();
+  });
+
   it('copies the update command inline from the expanded card without reconnecting', async () => {
     const writeText = vi.fn(async () => undefined);
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });

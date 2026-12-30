@@ -1385,6 +1385,7 @@ export type AppHostConnectFailure =
   | 'executor_outdated'
   | 'remote_busy'
   | 'remote_start_failed'
+  | 'remote_ipc_auth_failed'
   | 'unknown';
 
 export interface AppHost extends AppHostDefinition {

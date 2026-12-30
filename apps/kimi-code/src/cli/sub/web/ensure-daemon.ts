@@ -16,6 +16,7 @@ import { getDataDir } from '#/utils/paths';
 
 import { detectNativeInstall } from '../../update/source';
 import { getVersion } from '../../version';
+import { EnsureDaemonError } from './shared';
 import { loadWindowsIpcKey, spawnWindowsDaemon } from './windows-daemon';
 
 const ENSURE_DAEMON_MARKER = '__KIMI_ENSURE_DAEMON__';
@@ -31,21 +32,6 @@ const START_TIMEOUT_MS = 30_000;
 const START_FAST_POLL_INTERVAL_MS = 20;
 const START_FAST_POLL_ATTEMPTS = 20;
 const SOCKET_TIMEOUT_MS = 2_000;
-
-type EnsureDaemonErrorCode =
-  | 'lock_timeout'
-  | 'start_timeout'
-  | 'version_mismatch_busy';
-
-class EnsureDaemonError extends Error {
-  constructor(
-    readonly code: EnsureDaemonErrorCode,
-    message: string,
-  ) {
-    super(message);
-    this.name = 'EnsureDaemonError';
-  }
-}
 
 export interface DaemonConnection {
   readonly stream: Duplex;
@@ -317,12 +303,14 @@ const TRANSIENT_SOCKET_CODES = new Set([
 export async function connectDaemonSocket(socketPath: string, ipcKey?: Buffer): Promise<DaemonConnection | undefined> {
   const socket = await new Promise<Duplex | undefined>((resolve, reject) => {
     const client = ipcKey === undefined ? createConnection(socketPath) : connectIpcTls(socketPath, ipcKey);
-    const failed = (): EnsureDaemonError => new EnsureDaemonError('start_timeout', 'Windows IPC authentication failed');
     let connected = false;
     const timer = setTimeout(() => {
       client.destroy();
-      if (ipcKey !== undefined && connected) reject(failed());
-      else resolve(undefined);
+      if (ipcKey !== undefined && connected) {
+        reject(new EnsureDaemonError('start_timeout', 'Windows IPC handshake timed out'));
+      } else {
+        resolve(undefined);
+      }
     }, SOCKET_TIMEOUT_MS);
     client.once('connect', () => { connected = true; });
     client.once(ipcKey === undefined ? 'connect' : 'secureConnect', () => {
@@ -336,8 +324,13 @@ export async function connectDaemonSocket(socketPath: string, ipcKey?: Buffer): 
     client.once('error', (error: NodeJS.ErrnoException) => {
       clearTimeout(timer);
       client.destroy();
-      if (ipcKey !== undefined && !TRANSIENT_SOCKET_CODES.has(error.code ?? '')) reject(failed());
-      else resolve(undefined);
+      if (ipcKey === undefined || TRANSIENT_SOCKET_CODES.has(error.code ?? '')) {
+        resolve(undefined);
+      } else if (error.code?.endsWith('_BAD_RECORD_MAC') || error.code?.endsWith('_UNKNOWN_PSK_IDENTITY')) {
+        reject(new EnsureDaemonError('ipc_auth_failed', 'Windows IPC authentication failed'));
+      } else {
+        reject(new EnsureDaemonError('start_timeout', error.message));
+      }
     });
   });
   if (socket === undefined) return undefined;

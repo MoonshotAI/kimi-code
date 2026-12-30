@@ -38,6 +38,7 @@ export type HostConnectFailure =
   | 'executor_outdated'
   | 'remote_busy'
   | 'remote_start_failed'
+  | 'remote_ipc_auth_failed'
   | 'unknown';
 
 interface Discovery {
@@ -103,11 +104,13 @@ const FAILURE_RECOVERY: Readonly<Record<HostConnectFailure, 'backoff' | 'wake' |
   executor_not_found: 'manual',
   executor_not_found_windows: 'manual',
   executor_outdated: 'manual',
+  remote_ipc_auth_failed: 'manual',
 };
 const ENSURE_DAEMON_FAILURES: Readonly<Record<string, HostConnectFailure>> = {
   version_mismatch_busy: 'remote_busy',
   lock_timeout: 'remote_start_failed',
   start_timeout: 'remote_start_failed',
+  ipc_auth_failed: 'remote_ipc_auth_failed',
 };
 
 const powerShellHosts = new Set<string>();

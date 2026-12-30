@@ -1437,13 +1437,30 @@ describe('`kimi server ensure-daemon`', () => {
     const target = join(homeDir, 'outside.key');
     writeFileSync(target, Buffer.alloc(32, 7));
     symlinkSync(target, join(linkedHome, 'server', 'ipc.key'));
-    await expect(loadWindowsIpcKey(linkedHome)).rejects.toThrow('Invalid Windows IPC key file');
+    await expect(loadWindowsIpcKey(linkedHome)).rejects.toMatchObject({
+      code: 'ipc_auth_failed',
+      message: expect.stringContaining('Invalid Windows IPC key file'),
+    });
 
     const linkedDirHome = mkdtempSync(join(homeDir, 'linked-dir-'));
     const outsideDir = mkdtempSync(join(homeDir, 'outside-server-'));
     writeFileSync(join(outsideDir, 'ipc.key'), Buffer.alloc(32, 8));
     symlinkSync(outsideDir, join(linkedDirHome, 'server'), process.platform === 'win32' ? 'junction' : 'dir');
-    await expect(loadWindowsIpcKey(linkedDirHome)).rejects.toThrow('Invalid Windows IPC key directory');
+    await expect(loadWindowsIpcKey(linkedDirHome)).rejects.toMatchObject({
+      code: 'ipc_auth_failed',
+      message: expect.stringContaining('Invalid Windows IPC key directory'),
+    });
+  });
+
+  it('reports an invalid Windows IPC key without replacing it', async () => {
+    const keyPath = join(homeDir, 'server', 'ipc.key');
+    mkdirSync(join(homeDir, 'server'));
+    writeFileSync(keyPath, 'truncated');
+    await expect(loadWindowsIpcKey(homeDir)).rejects.toMatchObject({
+      code: 'ipc_auth_failed',
+      message: expect.stringContaining(keyPath),
+    });
+    expect(readFileSync(keyPath, 'utf8')).toBe('truncated');
   });
 
   it('persists the Windows IPC key when exFAT reports EISDIR for hard links', async () => {
@@ -1503,9 +1520,10 @@ describe('`kimi server ensure-daemon`', () => {
       expect(conn?.version).toBe('2.0.0');
       conn?.close();
 
-      await expect(connectDaemonSocket(socketPath, Buffer.alloc(32, 9))).rejects.toThrow(
-        'Windows IPC authentication failed',
-      );
+      await expect(connectDaemonSocket(socketPath, Buffer.alloc(32, 9))).rejects.toMatchObject({
+        code: 'ipc_auth_failed',
+        message: 'Windows IPC authentication failed',
+      });
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
@@ -1526,6 +1544,32 @@ describe('`kimi server ensure-daemon`', () => {
       await expect(connectDaemonSocket(closingPath, key)).resolves.toBeUndefined();
     } finally {
       await new Promise<void>((resolve) => closingServer.close(() => resolve()));
+    }
+  });
+
+  it('reports a stalled IPC handshake as a retryable timeout', async () => {
+    const { createServer } = await import('node:net');
+    const socketPath = process.platform === 'win32' ? daemonSocketPath(homeDir) : join(homeDir, 'stalled.sock');
+    const server = createServer();
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(socketPath, resolve);
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const received = new Promise<void>((resolve) => {
+        server.once('connection', (socket) => socket.once('data', () => resolve()));
+      });
+      const attempt = connectDaemonSocket(socketPath, Buffer.alloc(32));
+      await received;
+      vi.advanceTimersByTime(2_000);
+      await expect(attempt).rejects.toMatchObject({
+        code: 'start_timeout',
+        message: expect.stringContaining('timed out'),
+      });
+    } finally {
+      vi.useRealTimers();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
 });

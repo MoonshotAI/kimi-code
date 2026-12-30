@@ -54,6 +54,7 @@ export default {
     executor_outdated: 'Kimi Code CLI 版本过低',
     remote_busy: '旧版 Kimi Code CLI 仍在运行任务',
     remote_start_failed: 'Kimi Code CLI 启动失败',
+    remote_ipc_auth_failed: 'Kimi Code 守护进程身份验证失败',
   },
   connectFailureOutdatedVersion: 'Kimi Code CLI {version} 版本过低',
   connectFailureHint: {
@@ -68,6 +69,7 @@ export default {
     executor_outdated: '在 {name} 上更新 Kimi Code CLI，然后重新连接',
     remote_busy: '等待任务结束后重新连接，{name} 即可切换到新版本',
     remote_start_failed: '查看下方日志，解决问题后重新连接',
+    remote_ipc_auth_failed: '检查 {name} 上 Kimi Code 数据目录中的 server/ipc.key，然后重新连接',
   },
   hostNotice: {
     disabled: '主机「{name}」未连接',

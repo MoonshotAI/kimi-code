@@ -5,6 +5,8 @@ import { copyFile, link, lstat, mkdir, readFile, rm, writeFile } from 'node:fs/p
 import { join, win32 } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
+import { EnsureDaemonError } from './shared';
+
 const IPC_KEY_BYTES = 32;
 const DAEMON_CMD_ENV = 'KIMI_CODE_WINDOWS_DAEMON_CMD';
 
@@ -56,12 +58,12 @@ async function readValidKey(keyPath: string): Promise<Buffer | undefined> {
     });
     if (keyStat === undefined) return undefined;
     if (keyStat.isSymbolicLink() || !keyStat.isFile()) {
-      throw new Error(`Invalid Windows IPC key file: ${keyPath}`);
+      throw new EnsureDaemonError('ipc_auth_failed', `Invalid Windows IPC key file: ${keyPath}`);
     }
     try {
       const key = await readFile(keyPath);
       if (key.length !== IPC_KEY_BYTES) {
-        throw new Error(`Invalid Windows IPC key length in ${keyPath}`);
+        throw new EnsureDaemonError('ipc_auth_failed', `Invalid Windows IPC key length in ${keyPath}`);
       }
       return key;
     } catch (error) {
@@ -83,7 +85,7 @@ export async function loadWindowsIpcKey(homeDir: string): Promise<Buffer> {
   await mkdir(serverDir, { recursive: true, mode: 0o700 });
   const dirInfo = await lstat(serverDir);
   if (dirInfo.isSymbolicLink() || !dirInfo.isDirectory()) {
-    throw new Error(`Invalid Windows IPC key directory: ${serverDir}`);
+    throw new EnsureDaemonError('ipc_auth_failed', `Invalid Windows IPC key directory: ${serverDir}`);
   }
 
   const keyPath = join(serverDir, 'ipc.key');
