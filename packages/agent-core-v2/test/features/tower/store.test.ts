@@ -4904,7 +4904,7 @@ describe('teardown parallelism and cancellation', () => {
 
   it('removes worktrees with bounded parallelism while keeping report order stable', async () => {
     const missions: TowerMission[] = [];
-    for (let index = 0; index < 8; index++) {
+    for (let index = 0; index < 16; index++) {
       missions.push(
         await setupMission({
           title: `parallel clean ${String(index)}`,
@@ -4915,26 +4915,40 @@ describe('teardown parallelism and cancellation', () => {
       );
     }
     const originalRemove = towerGit.worktreeRemove;
+    const targetConcurrency = 8;
     let active = 0;
-    let maxActive = 0;
+    let arrived = 0;
+    let releaseAll!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseAll = resolve;
+    });
+    let notifyGateReached!: () => void;
+    const gateReached = new Promise<void>((resolve) => {
+      notifyGateReached = resolve;
+    });
     const removeSpy = vi.spyOn(towerGit, 'worktreeRemove').mockImplementation(async (cwd, target, options) => {
       active += 1;
-      maxActive = Math.max(maxActive, active);
+      arrived += 1;
+      if (arrived === targetConcurrency) notifyGateReached();
+      await gate;
       try {
-        await delay(20 + (active % 3) * 20);
         return await originalRemove(cwd, target, options);
       } finally {
         active -= 1;
       }
     });
     try {
-      const report = await store.teardown();
-      expect(maxActive).toBeGreaterThan(1);
-      expect(maxActive).toBeLessThanOrEqual(8);
+      const reportPromise = store.teardown();
+      await gateReached;
+      expect(active).toBe(targetConcurrency);
+      expect(arrived).toBe(targetConcurrency);
+      releaseAll();
+      const report = await reportPromise;
       expect(report).toEqual(
         missions.map((mission) => `removed ${join('.tower/worktrees', mission.worktree)}`),
       );
     } finally {
+      releaseAll();
       removeSpy.mockRestore();
     }
   });

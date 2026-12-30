@@ -3396,10 +3396,21 @@ export class TowerStore {
       async (slot): Promise<SlotOutcome> => {
         options.signal?.throwIfAborted();
         const absPath = this.abs(join(WORKTREES_DIR, slot));
-        const entryStat = await lstat(absPath).catch(() => undefined);
-        if (entryStat === undefined) {
-          return { kind: 'already', slot };
+        const inspected = await lstat(absPath)
+          .then((stat) => ({ kind: 'stat' as const, stat }))
+          .catch((error: unknown) => ({ kind: 'error' as const, error }));
+        if (inspected.kind === 'error') {
+          if ((inspected.error as NodeJS.ErrnoException).code === 'ENOENT') {
+            return { kind: 'already', slot };
+          }
+          return {
+            kind: 'failed',
+            slot,
+            reason:
+              inspected.error instanceof Error ? inspected.error.message : String(inspected.error),
+          };
         }
+        const entryStat = inspected.stat;
         if (!entryStat.isDirectory()) {
           return {
             kind: 'kept',

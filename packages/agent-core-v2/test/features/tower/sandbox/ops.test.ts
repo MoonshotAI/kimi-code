@@ -42,7 +42,11 @@ import { TowerInitOp, TowerPlanOp, TowerTeardownOp } from '#/features/tower/sand
 import { readTowerMissions, readTowerStatus, readTowerStatusSummary } from '#/features/tower/sandbox/ops/statusReader';
 import { readTowerWorkerTranscript } from '#/features/tower/sandbox/ops/transcript';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
-import { callerName, TOWER_MODE_USER_ENABLED_ONLY } from '#/features/tower/sandbox/ops/support';
+import {
+  callerName,
+  closedWaveTeardownLines,
+  TOWER_MODE_USER_ENABLED_ONLY,
+} from '#/features/tower/sandbox/ops/support';
 
 import { runNativeTool } from '../../../tools/fixtures/execute-tool';
 import { stubAgentContext } from '../../../agent/agentContext/stubs';
@@ -2524,6 +2528,35 @@ describe('TowerMergeOp', () => {
     await expect(stat(wt)).rejects.toThrow();
     await expect(stat(orphanCleanAbs)).rejects.toThrow();
     expect((await stat(orphanDirtyAbs)).isDirectory()).toBe(true);
+  });
+
+  it('overflow hint points to the activity log for all reasons and scopes dry_run to mission worktrees', async () => {
+    await initViaTool();
+    const store = new TowerStore(repo);
+    const [mission] = await store.plan([{ title: 'Closed wave', scope: ['src/closed/**'] }]);
+    await store.updateMission('tower', mission!.id, { status: 'abandoned' });
+    const spy = vi.spyOn(store, 'teardownClosedWave').mockResolvedValue({
+      removed: [],
+      alreadyRemoved: [],
+      kept: Array.from({ length: 12 }, (_, index) => ({
+        worktree: `wt-orphan-${String(index)}`,
+        reason: 'kept for test',
+      })),
+      failed: [],
+    });
+    try {
+      const lines = await closedWaveTeardownLines(
+        store,
+        { handlers: () => [] } as unknown as IAgentToolExecutorService,
+      );
+      const overflow = lines.at(-1) ?? '';
+      expect(overflow).toContain('…and 2 more');
+      expect(overflow).toContain('.tower/comms/log/activity.log');
+      expect(overflow).toContain('tower.teardown({ dry_run: true }) lists mission worktrees only');
+      expect(overflow).not.toContain('lists remaining worktrees');
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

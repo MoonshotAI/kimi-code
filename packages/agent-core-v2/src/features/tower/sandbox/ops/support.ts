@@ -90,7 +90,7 @@ export async function closedWaveTeardownLines(
       .map((line) => `- ${line}`);
     if (details.length > WAVE_TEARDOWN_DETAIL_LIMIT) {
       shown.push(
-        `- …and ${String(details.length - WAVE_TEARDOWN_DETAIL_LIMIT)} more (tower.teardown({ dry_run: true }) lists remaining worktrees)`,
+        `- …and ${String(details.length - WAVE_TEARDOWN_DETAIL_LIMIT)} more (all reasons in .tower/comms/log/activity.log; tower.teardown({ dry_run: true }) lists mission worktrees only)`,
       );
     }
     return [header, ...shown];
