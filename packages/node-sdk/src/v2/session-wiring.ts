@@ -24,6 +24,7 @@
  *   pending, so a late answer after a turn cancellation is safe.
  */
 import type { Event, ToolInputDisplay } from '../v1-dto';
+import { subscribeLegacyTurnEvents } from '#/v2/legacyTurnProjector';
 import {
   agentContextOf,
   AgentLoopEvent,
@@ -37,7 +38,6 @@ import {
   ISessionTokenCountingService,
   ISessionUsageService,
   MAIN_AGENT_ID,
-  subscribeLegacyTurnEvents,
   toDisposable,
   type Event2,
   type IAgentScopeHandle,
@@ -167,7 +167,6 @@ export class SessionEventWiring {
     this.agentSubscriptions.set(agentId, [
       subscribeLegacyTurnEvents(bus, {
         agentId,
-        isTurnEnding: () => loop?.snapshot().turn?.ending === true,
         snapshot: () => loop?.snapshot(),
         turnSummary: (turnId) => attribution?.turnSummary(agentId, turnId),
         onEvent: (event) => {

@@ -75,10 +75,27 @@ import type {
   ContextUndo,
 } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
 import type { TurnCancel, TurnEnded, TurnPrompt, TurnSteer, ToolsSettled } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
-import type {
-  TurnStepInterruptedPayload,
-  TurnStepRetryingPayload,
-} from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
+interface TurnStepInterruptedPayload {
+  readonly agentId: string;
+  readonly turnId: number;
+  readonly step: number;
+  readonly stepId?: string;
+  readonly reason: string;
+  readonly message?: string;
+}
+interface TurnStepRetryingPayload {
+  readonly agentId: string;
+  readonly turnId: number;
+  readonly step: number;
+  readonly stepId?: string;
+  readonly failedAttempt: number;
+  readonly nextAttempt: number;
+  readonly maxAttempts: number;
+  readonly delayMs: number;
+  readonly errorName: string;
+  readonly errorMessage: string;
+  readonly statusCode?: number;
+}
 import type { UsageRecord } from '@moonshot-ai/agent-core-v2/features/usage/agent/usageOps';
 import type {
   ConfigUpdate,

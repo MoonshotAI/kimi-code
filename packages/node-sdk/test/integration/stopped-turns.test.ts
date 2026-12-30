@@ -2,11 +2,12 @@ import { deferred, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import { bash, batch, call, createGoal, held, httpError, reply, say, think, thinkSigned, withUsage, type ReplyStep, type Step } from '@moonshot-ai/testkit/model';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { abortError } from '#/_base/utils/abort';
-import type { PromptOrigin } from '#/agent/contextMemory/types';
-import { IAgentLoopService, IEventBus, IEventDispatcher, interactions, ISessionRequestAttributionService, ITelemetryService, subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/index';
-import { TurnEnded } from '#/agent/loop/turnOps';
-import { AgentErrorEvent } from '#/features/mcp/agent/mcpEvents';
+import { abortError } from '@moonshot-ai/agent-core-v2/_base/utils/abort';
+import type { PromptOrigin } from '@moonshot-ai/agent-core-v2/agent/contextMemory/types';
+import { IAgentLoopService, IEventBus, IEventDispatcher, interactions, ISessionRequestAttributionService, ITelemetryService } from '@moonshot-ai/agent-core-v2';
+import { subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/v2/legacyTurnProjector';
+import { TurnEnded } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import { AgentErrorEvent } from '@moonshot-ai/agent-core-v2/features/mcp/agent/mcpEvents';
 
 import {
   createCommandRunner,
@@ -17,7 +18,7 @@ import {
   useTestkitModel,
   type TestAgentContext,
   type TestAgentInput,
-} from '../../harness';
+} from '../../../agent-core-v2/test/harness';
 
 const POLL = { timeout: TIMEOUTS.wait, interval: 5 };
 
@@ -32,14 +33,12 @@ afterEach(async () => {
   await session.dispose();
 });
 
-/** Opens a session with a client that shows its turns. */
 async function open(...inputs: TestAgentInput[]): Promise<void> {
   session = await openTestAgent(permissionModeServices('auto'), ...inputs, { model: model() });
   await session.restorePersisted();
   shown = [];
   subscribeLegacyTurnEvents(session.get(IEventBus), {
     agentId: 'main',
-    isTurnEnding: () => loop().snapshot().turn?.ending === true,
     snapshot: () => loop().snapshot(),
     turnSummary: (turnId) => session.get(ISessionRequestAttributionService).turnSummary('main', turnId),
     onEvent: (event) => shown.push({ ...event }),
@@ -67,7 +66,6 @@ interface Stop {
   readonly stop?: () => unknown;
 }
 
-/** Sends a message, waits until the client shows the start of the answer (or `shows`), and ends the turn. The last part of the answer never arrives. */
 async function askAndStop(text: string, answer: readonly ReplyStep[], { at = 'assistant.delta', shows = at, arrived = answer.length - 1, stop = () => session.rpc.cancel({}) }: Stop = {}): Promise<void> {
   const before = events(at).length;
   const { ended } = await send(text, held(text, reply(...answer), arrived));
@@ -79,7 +77,6 @@ async function askAndStop(text: string, answer: readonly ReplyStep[], { at = 'as
 const STOPPED = `user: <system-reminder>
 The previous turn was interrupted by the user before completion; any partial output shown above is incomplete. The user's next message continues the conversation.
 </system-reminder>`;
-/** The conversation in the last request to the model. */
 const received = (): string[] => model().requests('main').at(-1)!.view.messages.map(({ role, text }) => `${role}: ${text}`);
 const stops = async () => (await session.persistedWireRecords()).filter(({ type }) => type === 'turn.cancel');
 
@@ -252,9 +249,7 @@ it('stopping twice while a command does not exit ends the turn once, with one re
 interface Waiting {
   readonly steps: readonly Step[];
   readonly summaries?: readonly Step[];
-  /** Resolves once the turn waits, with what would have ended the waiting, unless it is the clock. */
   readonly reached: () => Promise<() => unknown>;
-  /** What the model is asked after the stop, beside the last message of the user. */
   readonly asked: readonly unknown[];
 }
 
@@ -297,7 +292,6 @@ it.each<[string, Waiting]>([
   await send('Next', say('Done.'));
   const before = commands.length;
   await session.rpc.cancel({});
-  // The timers set so far never fire: the turn has to end without them.
   vi.useRealTimers();
   await expect.poll(() => events('turn.started', 'turn.ended').map(({ type, turnId, reason }) => [type, turnId, reason]), POLL).toEqual([
     ['turn.started', 0, undefined], ['turn.ended', 0, 'cancelled'],
@@ -307,7 +301,6 @@ it.each<[string, Waiting]>([
   expect(received()).toEqual([...asked, 'user: Next']);
   expect(interactions.findAll({ resolved: false, tags: { agentId: 'main' } })).toEqual([]);
 
-  // What the turn waited for comes too late.
   const requests = model().requests().length;
   await goOn();
   await loop().settled();
@@ -409,7 +402,6 @@ it('a late answer to a stopped turn does not reach the next one, and a withdrawn
   expect(events('assistant.delta').map(({ delta }) => delta)).toEqual(['In time.']);
   expect(events('turn.step.completed')).toMatchObject([{ turnId: 1, step: 1, llmFirstTokenLatencyMs: expect.any(Number) }]);
 
-  // This one is taken back while a hook of the user still looks at it.
   answersOfHook = [() => { checking.resolve(); return checked.promise; }];
   await session.rpc.prompt({ input: [{ type: 'text', text: 'Too soon' }], promptId: 'Too soon' });
   await checking.promise;

@@ -114,6 +114,10 @@ export const ENGINE_HARNESS_IMPORTERS = new Map([
     'packages/product/test/survey-turns.test.ts',
     'the survey counts turns, compactions and restores through engine services that only the harness agent exposes; its model replies come from a testkit model',
   ],
+  ...['model-retries', 'stopped-turns', 'turn-reports', 'turns'].map((name) => [
+    `packages/node-sdk/test/integration/${name}.test.ts`,
+    'migrated verbatim from agent-core-v2/test/integration/conversation to guard the SDK-owned v1 turn projector against real engine loop, hook, tool, and subagent lifecycles',
+  ]),
 ]);
 
 export const KIMI_CLIENT_PROTOCOL_TESTS = new Map([

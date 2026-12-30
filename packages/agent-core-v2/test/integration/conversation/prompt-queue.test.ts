@@ -15,7 +15,8 @@ import {
   PromptAborted,
   PromptSteered,
   type PromptOrigin,
-  subscribeLegacyTurnEvents,
+  onLoopEvent,
+  turnOutcomeReason,
 } from '#/index';
 
 import {
@@ -50,7 +51,7 @@ async function open(...inputs: TestAgentInput[]): Promise<void> {
   session = await openTestAgent(permissionModeServices('yolo'), ...inputs, { model: model() });
   await session.restorePersisted();
   ended = [];
-  subscribeLegacyTurnEvents(session.get(IEventBus), { agentId: 'main', onEvent: (event) => { if (event.type === 'turn.ended') ended.push(event.reason); } });
+  onLoopEvent(session.get(IEventBus), 'turn.ended', (event) => { ended.push(turnOutcomeReason(event.outcome)); });
 }
 
 async function reopen(): Promise<void> {
@@ -242,13 +243,14 @@ it('a message sent into the running turn cuts the answer short, but not a tool c
   const answering = deferred();
   const calling = deferred();
   const interrupted: unknown[] = [];
-  subscribeLegacyTurnEvents(session.get(IEventBus), {
-    agentId: 'main',
-    onEvent: (event) => {
-      if (event.type === 'assistant.delta') answering.resolve();
-      if (event.type === 'tool.call.delta') calling.resolve();
-      if (event.type === 'turn.step.interrupted') interrupted.push(event.reason);
-    },
+  onLoopEvent(session.get(IEventBus), 'llm.delta.part', ({ part }) => {
+    if (part.type === 'text') answering.resolve();
+    if (part.type === 'function' || part.type === 'tool_call_part') calling.resolve();
+  });
+  onLoopEvent(session.get(IEventBus), 'step.ended', ({ outcome }) => {
+    if (outcome.type === 'aborted') interrupted.push('aborted');
+    else if (outcome.type === 'failed') interrupted.push('error');
+    else if (outcome.type === 'done' && outcome.cause?.reason === 'steered') interrupted.push('steered');
   });
   model().script(held('answer', reply(say('So far'), say(' and the rest')), 1), held('call', bash('git status'), 1), say('Done.'));
   submit('active');
