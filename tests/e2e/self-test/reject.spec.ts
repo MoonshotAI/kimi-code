@@ -8,6 +8,7 @@ const ASK = askUserQuestion({ questions: [{ question: QUESTION, header: 'Databas
 selfTest('reject', {
   positive: {
     'rejects a pending edit so the tool does not run': {
+      outsideGit: 'An edit asks here on every system.',
       workspace: { 'b.txt': 'old\n' },
       run: async ({ product, model }) => {
         model.script(edit({ path: 'b.txt', old_string: 'old', new_string: 'new' }), say('I left b.txt alone.'));

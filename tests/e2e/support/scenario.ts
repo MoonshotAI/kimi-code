@@ -55,7 +55,7 @@ import {
   type DiskWatch,
 } from '@moonshot-ai/testkit/fixtures';
 import { FAKE_PROVIDER_DEFAULTS, fakeModelConfig, historyFeatures, startFakeModel, type BuiltInLaneName, type FakeModel, type FakeProviderOptions, type RequestFacts } from '@moonshot-ai/testkit/model';
-import { startKimiServices, type KimiServices, type KimiServicesOptions } from '@moonshot-ai/testkit/services';
+import { OFFICIAL_CONFIGS, startKimiServices, type KimiServices, type KimiServicesOptions, type ManagedModel } from '@moonshot-ai/testkit/services';
 import { expect, test as base, type TestInfo } from '@playwright/test';
 
 import { startAcp } from '../surfaces/acp';
@@ -136,6 +136,8 @@ export { busyTerminal, desktopTakenOver, HELD_CLOSE, holdNextClose, ON_DESKTOP, 
 export { expect };
 export { expectCompactionChain, expectSummary, expectTrailingStub } from './compaction-cache';
 export { expectPredictionsKeepThePrefix } from './prompt-prediction';
+export { approveRepositoryEdit } from './repository-edits';
+export { ACCOUNT_FLASH, ACCOUNT_PRO } from './account-models';
 export { deviceHeaderNames, KIMI, PROTOCOLS, RESPONSES, type ProtocolCase } from './protocols';
 export type { SecondTerminal };
 
@@ -193,12 +195,15 @@ export interface ScenarioOptions {
   readonly kimiCliSession?: KimiCliSession;
   readonly outsideFiles?: Readonly<Record<string, string>>;
   readonly git?: ScenarioGit;
+  /** Why this scenario works in a plain folder; every other workspace is a git repository, as most users' folders are. */
+  readonly outsideGit?: string;
   readonly clock?: string;
   readonly provider?: ScenarioProvider;
   readonly config?: KimiConfig;
   readonly configFile?: KimiConfigFileFormat;
   readonly mcp?: Readonly<Record<string, ScenarioMcpServer>>;
   readonly kimiAccount?: true | 'only';
+  readonly accountModels?: readonly ManagedModel[];
   readonly accountWeb?: Required<Pick<KimiServicesOptions, 'searchResults' | 'webPages'>>;
   readonly workspaceTrust?: SurfaceLaunch['workspaceTrust'];
   readonly args?: readonly string[];
@@ -383,7 +388,7 @@ function assertOutsideGitWorkTree(workspace: string): void {
     if (existsSync(join(directory, '.git'))) {
       throw new Error(
         `The scenario workspace ${workspace} is inside the git work tree at ${directory}. ` +
-          'On POSIX the product approves Edit and Write automatically inside a git work tree, so approval scenarios would hang. ' +
+          'The scenario decides whether its workspace is a repository, because on POSIX the product approves Edit and Write there without asking. ' +
           'Point TMPDIR at a directory outside every repository.',
       );
     }
@@ -476,7 +481,7 @@ function assertToolExpectation(expectation: ToolExpectation): void {
   }
 }
 
-function lineCheck(verb: 'scrollBack' | 'scrollDown' | 'expectWindowTitle' | 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerSeveral' | 'answerEach' | 'answerOther' | 'compact' | 'compactDuringTurn' | 'forkAfter' | 'logOutOfProvider' | 'switchModel' | 'switchModelDuringTurn' | 'switchModelForSession' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'btwDuringTurn' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput' | 'runShell' | 'expectShellOutput' | 'expectPageDialog' | 'answerPageDialog' | 'closeBrowserTab' | 'setSitePermission' | 'copyFromLinkedPage' | 'expectSubagents' | 'expectSubagentConversation' | 'openTask' | 'expectTaskPanel'): (text: string) => void {
+function lineCheck(verb: 'scrollBack' | 'scrollDown' | 'expectWindowTitle' | 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerSeveral' | 'answerEach' | 'answerOther' | 'compact' | 'compactDuringTurn' | 'forkAfter' | 'logOutOfProvider' | 'switchModel' | 'switchModelDuringTurn' | 'switchModelForSession' | 'setThinkingEffort' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'btwDuringTurn' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput' | 'runShell' | 'expectShellOutput' | 'expectPageDialog' | 'answerPageDialog' | 'closeBrowserTab' | 'setSitePermission' | 'copyFromLinkedPage' | 'expectSubagents' | 'expectSubagentConversation' | 'openTask' | 'expectTaskPanel'): (text: string) => void {
   return (text) => {
     if (!/^[ -~]+$/.test(text) || text !== text.trim()) {
       throw new Error(`${verb}() takes one line of printable ASCII without surrounding spaces, got ${JSON.stringify(text)}`);
@@ -882,10 +887,16 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
     promptCheck('searchSession')(title);
   },
   useSkill: assertSkillUse,
-  switchModel: lineCheck('switchModel'),
+  switchModel: (name, options) => {
+    lineCheck('switchModel')(name);
+    if (options !== undefined) lineCheck('switchModel')(options.asks.says);
+  },
   switchModelDuringTurn: lineCheck('switchModelDuringTurn'),
   setSubagentModel: lineCheck('setSubagentModel'),
-  setThinkingEffort: assertEffort,
+  setThinkingEffort: (effort, options) => {
+    assertEffort(effort);
+    if (options !== undefined) lineCheck('setThinkingEffort')(options.asks.says);
+  },
   installPlugin: lineCheck('installPlugin'),
   setPluginEnabled: (name) => lineCheck('setPluginEnabled')(name),
   uninstallPlugin: lineCheck('uninstallPlugin'),
@@ -1073,11 +1084,12 @@ class ScenarioSession {
     const released = options.releasedSession === undefined ? undefined : await installReleasedSession(home, options.releasedSession);
     const newer = options.newerReleaseSession === undefined ? undefined : await installNewerReleaseSession(home, options.newerReleaseSession);
     if (options.kimiCliSession !== undefined) await installKimiCliSession(home, options.kimiCliSession);
-    if (options.git !== undefined) await createGitRepository(home.workspace, { branches: options.git.branches });
-    this.gitWorkspace = options.git !== undefined;
+    if (options.git !== undefined && options.outsideGit !== undefined) throw new Error('A scenario outside a git repository has no use for the git option.');
+    this.gitWorkspace = options.outsideGit === undefined;
+    if (this.gitWorkspace) await createGitRepository(home.workspace, { branches: options.git?.branches });
     const model = await startFakeModel({ requirePromptCacheKey: true, checkFileReferences: true, spacedArguments: true, serviceStreams: true, roleOf: compactionRoleOf, reportCachedTokens: options.reportCachedTokens === true });
     this.model = model;
-    const kimi = options.kimiAccount === undefined ? undefined : await startKimiServices({ accessToken: SIGNED_IN_TOKEN, model, ...options.accountWeb });
+    const kimi = options.kimiAccount === undefined ? undefined : await startKimiServices({ accessToken: SIGNED_IN_TOKEN, model, configs: OFFICIAL_CONFIGS, managedModels: options.accountModels, ...options.accountWeb });
     this.kimi = kimi;
     this.kimiOnly = options.kimiAccount === 'only';
     const defaults = mergeKimiConfig(options.promptPrediction === undefined ? { promptPrediction: { enabled: false } } : {}, mergeKimiConfig(this.kimiOnly ? {} : fakeModelConfig(model, options.provider), kimi === undefined ? {} : NO_AUTO_TITLES));
@@ -1953,7 +1965,7 @@ class ScenarioSession {
         ),
       git: (args) =>
         base.step(GIT_TITLE(args), async () => {
-          if (!this.gitWorkspace) throw new Error('workspace.git() runs git in the workspace like the user in a terminal; make the workspace a repository with the git option.');
+          if (!this.gitWorkspace) throw new Error('workspace.git() runs git in the workspace like the user in a terminal; drop the outsideGit option.');
           const before = await this.workTreeSnapshot(root);
           const output = await runGit(root, args);
           const after = await this.workTreeSnapshot(root);
@@ -1962,7 +1974,7 @@ class ScenarioSession {
         }, stepOptions({ action: 'workspace.git', args: [...args] }, callerLocation())),
       worktrees: () =>
         base.step(DISK_TITLES.worktrees(), async () => {
-          if (!this.gitWorkspace) throw new Error('workspace.worktrees() runs git in the workspace like the user in a terminal; make the workspace a repository with the git option.');
+          if (!this.gitWorkspace) throw new Error('workspace.worktrees() runs git in the workspace like the user in a terminal; drop the outsideGit option.');
           const listed = await runGit(root, ['worktree', 'list', '--porcelain', '-z']);
           return listed.split('\0\0').filter((record) => record !== '').slice(1).map((record): WorktreeCheckout => {
             const fields = record.split('\0');
@@ -2070,7 +2082,7 @@ class ScenarioSession {
         folderLinks: options.folderLinks ?? {},
         homeFiles: Object.keys(options.homeFiles ?? {}),
         outsideFiles: Object.keys(options.outsideFiles ?? {}),
-        git: options.git === undefined ? null : { branches: Object.keys(options.git.branches ?? {}) },
+        git: options.outsideGit === undefined ? { branches: Object.keys(options.git?.branches ?? {}) } : null,
         clock: options.clock ?? null,
         provider: plainValue(options.provider ?? null),
         config: plainValue(options.config ?? null),

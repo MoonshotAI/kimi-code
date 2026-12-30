@@ -1,13 +1,32 @@
 import { held, say } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest } from '../support/scenario';
+import { ACCOUNT_FLASH, ACCOUNT_PRO, expect, selfTest, selfTestCase } from '../support/scenario';
 
 const FIRST = 'testkit-model';
 const SECOND = 'Second Model';
 const TWO_MODELS = { config: { models: { second: { provider: 'testkit', model: 'testkit-second-model', maxContextSize: 262_144, displayName: SECOND } } } };
+const ACCOUNT = { kimiAccount: 'only', accountModels: [ACCOUNT_FLASH, ACCOUNT_PRO], except: { acp: 'An editor sets the model of a session itself, and kimi acp has no request that asks the user about it.' } } as const;
+const WARNING = 'Switching to a K3.1 series model in this session may affect output quality.';
 
 selfTest('switchModel', {
   positive: {
+    'answers the question the product asks first: keeps the model on cancel, then compacts and switches': selfTestCase(ACCOUNT, async ({ product, model }) => {
+      model.script(say('Answered by Flash.'), say('Still Flash.'), say('Answered by Pro.'));
+      model.lane('compaction').script(say('The user asks who answers.'));
+      await product.signIn();
+      await product.send('Who answers first?');
+      await product.waitIdle();
+      await product.switchModel(ACCOUNT_PRO.display_name, { asks: { says: WARNING, choose: 'cancel' } });
+      await product.send('Who answers after the cancel?');
+      await product.waitIdle();
+      await product.expectReply('Still Flash.');
+      await product.switchModel(ACCOUNT_PRO.display_name, { asks: { says: WARNING, choose: 'compact' } });
+      await product.send('Who answers now?');
+      await product.waitIdle();
+      await product.expectReply('Answered by Pro.');
+      expect(model.requests('main').map((request) => request.view.model)).toEqual([ACCOUNT_FLASH.id, ACCOUNT_FLASH.id, ACCOUNT_PRO.id]);
+      expect(model.requests('compaction')).toHaveLength(1);
+    }),
     'switches to another model in the middle of a session, so the next request goes to it': {
       ...TWO_MODELS,
       run: async ({ product, model }) => {
@@ -73,6 +92,15 @@ selfTest('switchModel', {
     },
   },
   negative: {
+    'fails when the question does not say what the case expects, and cancels it': selfTestCase(ACCOUNT, async ({ product, model }) => {
+      model.script(say('Answered by Flash.'));
+      await product.signIn();
+      await product.send('Who answers first?');
+      await product.waitIdle();
+      await product.expectReply('Answered by Flash.');
+      await expect(product.switchModel(ACCOUNT_PRO.display_name, { asks: { says: 'costs twice as much', choose: 'continue' } })).rejects.toThrow('to say "costs twice as much"');
+      expect(model.requests('main').map((request) => request.view.model)).toEqual([ACCOUNT_FLASH.id]);
+    }),
     'fails when the session already uses that model': {
       ...TWO_MODELS,
       run: async ({ product, model }) => {
