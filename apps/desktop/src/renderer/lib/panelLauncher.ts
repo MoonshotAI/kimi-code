@@ -44,8 +44,10 @@ export interface PanelLauncherItem {
   disabled: boolean;
 }
 
+export type PanelLauncherCanOpen = Record<'diff' | 'browser' | 'term' | 'files' | 'btw', boolean>;
+
 export function panelLauncherItems(
-  canOpen: Record<Exclude<PanelLauncherType, 'inspector'>, boolean>,
+  canOpen: PanelLauncherCanOpen,
   t: Translator,
 ): PanelLauncherItem[] {
   const desktop = hasDesktopBridge();

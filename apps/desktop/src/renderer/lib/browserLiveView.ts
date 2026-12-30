@@ -8,17 +8,24 @@ function controlledTab(panel: LivePanel, sessionId: string) {
   return panel.sessionBrowserTabs(sessionId).find((tab) => (tab.payload as BrowserTabPayload | undefined)?.controlled?.status === 'running');
 }
 
+function mainControlledTab(panel: LivePanel, sessionId: string) {
+  return panel.sessionBrowserTabs(sessionId).find((tab) => {
+    const payload = tab.payload as BrowserTabPayload | undefined;
+    return payload?.controlled?.status === 'running' && (payload.agentId === undefined || payload.agentId === 'main');
+  });
+}
+
 export function createBrowserLiveView(panel: LivePanel, activeSessionId: () => string | null): BrowserLiveView {
   return {
     state(sessionId) {
       if (sessionId !== activeSessionId()) return null;
-      const tab = controlledTab(panel, sessionId);
+      const tab = mainControlledTab(panel, sessionId);
       if (tab === undefined) return null;
       return { visible: panel.panelVisible.value && panel.activeTab.value?.id === tab.id, tabId: tab.id };
     },
     show(sessionId) {
       if (sessionId !== activeSessionId()) return;
-      const tab = controlledTab(panel, sessionId);
+      const tab = mainControlledTab(panel, sessionId);
       if (tab !== undefined) panel.activateTab(tab.id);
     },
   };

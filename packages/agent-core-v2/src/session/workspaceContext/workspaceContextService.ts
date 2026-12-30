@@ -19,6 +19,46 @@ export const workspaceContextAdditionalDirsKey = defineState<string[]>(
   'workspaceContext.additionalDirs',
   () => [],
 );
+export const workspaceContextExtraDirsKey = defineState<Readonly<Record<string, readonly string[]>>>(
+  'workspaceContext.extraDirs',
+  () => ({}),
+);
+export const workspaceContextExtraEnvKey = defineState<Readonly<Record<string, Readonly<Record<string, string>>>>>(
+  'workspaceContext.extraEnv',
+  () => ({}),
+);
+
+export function mergeWorkspaceDirs(
+  base: readonly string[],
+  extraBySource: Readonly<Record<string, readonly string[]>>,
+): readonly string[] {
+  const extraLists = Object.values(extraBySource);
+  if (extraLists.length === 0) return base;
+  const seen = new Set(base);
+  const merged = [...base];
+  for (const list of extraLists) {
+    for (const dir of list) {
+      if (dir.length === 0 || seen.has(dir)) continue;
+      seen.add(dir);
+      merged.push(dir);
+    }
+  }
+  return merged;
+}
+
+export function mergeWorkspaceEnv(
+  extraBySource: Readonly<Record<string, Readonly<Record<string, string>>>>,
+): Readonly<Record<string, string>> {
+  const entries = Object.values(extraBySource);
+  if (entries.length === 0) return {};
+  const merged: Record<string, string> = {};
+  for (const env of entries) {
+    for (const [key, value] of Object.entries(env)) {
+      merged[key] = value;
+    }
+  }
+  return merged;
+}
 
 export class SessionWorkspaceContextService extends Service implements ISessionWorkspaceContext {
   declare readonly _serviceBrand: undefined;
@@ -32,6 +72,8 @@ export class SessionWorkspaceContextService extends Service implements ISessionW
     super();
     this.states.contributeState(workspaceContextWorkDirKey);
     this.states.contributeState(workspaceContextAdditionalDirsKey);
+    this.states.contributeState(workspaceContextExtraDirsKey);
+    this.states.contributeState(workspaceContextExtraEnvKey);
     this.syncRoots();
     this._register(this.projectInfo.onDidChange(() => this.syncRoots()));
   }
@@ -50,8 +92,11 @@ export class SessionWorkspaceContextService extends Service implements ISessionW
     return this.states.get(workspaceContextWorkDirKey);
   }
 
-  private get _additionalDirs(): string[] {
-    return this.states.get(workspaceContextAdditionalDirsKey);
+  private get _additionalDirs(): readonly string[] {
+    return mergeWorkspaceDirs(
+      this.states.get(workspaceContextAdditionalDirsKey),
+      this.states.get(workspaceContextExtraDirsKey),
+    );
   }
 
   get workDir(): string {
@@ -62,8 +107,30 @@ export class SessionWorkspaceContextService extends Service implements ISessionW
     return this._additionalDirs;
   }
 
+  get envOverrides(): Readonly<Record<string, string>> {
+    return mergeWorkspaceEnv(this.states.get(workspaceContextExtraEnvKey));
+  }
+
   setWorkDir(workDir: string): void {
     this.states.set(workspaceContextWorkDirKey, workDir);
+  }
+
+  setExtraDirs(source: string, dirs: readonly string[], env?: Readonly<Record<string, string>>): void {
+    const nextDirs = { ...this.states.get(workspaceContextExtraDirsKey) };
+    if (dirs.length === 0) {
+      delete nextDirs[source];
+    } else {
+      nextDirs[source] = [...dirs];
+    }
+    this.states.set(workspaceContextExtraDirsKey, nextDirs);
+
+    const nextEnv = { ...this.states.get(workspaceContextExtraEnvKey) };
+    if (env === undefined || Object.keys(env).length === 0) {
+      delete nextEnv[source];
+    } else {
+      nextEnv[source] = { ...env };
+    }
+    this.states.set(workspaceContextExtraEnvKey, nextEnv);
   }
 
   resolve(rel: string): string {

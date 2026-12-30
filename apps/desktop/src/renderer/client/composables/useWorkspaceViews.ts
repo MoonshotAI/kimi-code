@@ -70,6 +70,26 @@ function createWorkspaceViews() {
     return workspaceViewRows(sortByWorkspaceOrder(views, store.workspaceOrder));
   });
 
+  const towerOnlyWorkspaceIds = computed<ReadonlySet<string>>(() => {
+    const tower = new Set<string>();
+    const ordinary = new Set<string>();
+    for (const s of filterListedSessions(sessionsStore().sessions, useHostProfile().visibilityKind.value)) {
+      if (!s.parentSessionId) (s.projectId ? tower : ordinary).add(store.workspaceIdForSession(s));
+    }
+    if (tower.size === 0) return tower;
+    return new Set(
+      mergedWorkspaces.value
+        .filter((w) => w.kind === 'implicit' && tower.has(w.id) && !ordinary.has(w.id))
+        .map((w) => w.id),
+    );
+  });
+
+  const towerChatWorkspaceIds = computed<ReadonlySet<string>>(() => new Set(
+    filterListedSessions(sessionsStore().sessions, useHostProfile().visibilityKind.value)
+      .filter((s) => !s.parentSessionId && s.projectId)
+      .map((s) => store.workspaceIdForSession(s)),
+  ));
+
   const workspaceById = computed<ReadonlyMap<string, WorkspaceView>>(
     () => new Map(workspacesView.value.map((w) => [w.id, w])),
   );
@@ -134,6 +154,8 @@ function createWorkspaceViews() {
     workspaceRecencyKeys,
     workspacesView,
     workspaceById,
+    towerOnlyWorkspaceIds,
+    towerChatWorkspaceIds,
     visibleWorkspaceIds,
     activeWorkspaceId,
     firstAvailableWorkspaceId,

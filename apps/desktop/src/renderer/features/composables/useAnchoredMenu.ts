@@ -16,25 +16,28 @@ interface PlaceOptions {
 export function useAnchoredMenu(
   menuRef: Ref<AnchoredMenuEl | null | undefined>,
   additionalMenuRef?: Ref<AnchoredMenuEl | null | undefined>,
-  options?: { followSize?: boolean },
+  options: { followSize?: boolean; keepOpenOnResize?: boolean } = {},
 ) {
   const open = ref(false);
   const menuStyle = ref<Record<string, string>>({});
   let trigger: HTMLElement | null = null;
   let sizeObserver: ResizeObserver | null = null;
   let returnFocus: HTMLElement | undefined;
+  let anchoredRight = false;
 
   function removeListeners(): void {
     document.removeEventListener('mousedown', onDocMouseDown);
+    document.removeEventListener('keydown', onOutsideKeyDown, true);
     document.removeEventListener('keydown', onDocKeyDown);
-    window.removeEventListener('resize', close);
+    window.removeEventListener('resize', onResize);
     window.removeEventListener('blur', close);
   }
 
   function addListeners(): void {
     document.addEventListener('mousedown', onDocMouseDown);
+    document.addEventListener('keydown', onOutsideKeyDown, true);
     document.addEventListener('keydown', onDocKeyDown);
-    window.addEventListener('resize', close);
+    window.addEventListener('resize', onResize);
     window.addEventListener('blur', close);
   }
 
@@ -51,6 +54,18 @@ export function useAnchoredMenu(
     removeListeners();
   }
 
+  function onResize(): void {
+    if (!options.keepOpenOnResize || trigger === null || !trigger.isConnected) {
+      close();
+      return;
+    }
+    const r = trigger.getBoundingClientRect();
+    void place(r.left, r.bottom + GAP, {
+      flipAboveGap: r.height + GAP * 2,
+      alignRightTo: anchoredRight ? r.right : undefined,
+    });
+  }
+
   function onDocMouseDown(e: MouseEvent): void {
     const target = e.target as Node;
     if (menuRef.value?.el?.contains(target) === true) return;
@@ -60,7 +75,16 @@ export function useAnchoredMenu(
   }
 
   function onDocKeyDown(e: KeyboardEvent): void {
-    if (e.key === 'Escape') close();
+    if (e.key !== 'Escape' || e.isComposing) return;
+    e.preventDefault();
+    close();
+  }
+
+  function onOutsideKeyDown(e: KeyboardEvent): void {
+    const target = e.target as Node;
+    if (menuRef.value?.el?.contains(target) === true) return;
+    if (additionalMenuRef?.value?.el?.contains(target) === true) return;
+    onDocKeyDown(e);
   }
 
   async function place(x: number, y: number, opts?: PlaceOptions): Promise<void> {
@@ -70,7 +94,7 @@ export function useAnchoredMenu(
     }
     await nextTick();
     position(x, y, opts);
-    if (options?.followSize !== true || typeof ResizeObserver === 'undefined') return;
+    if (options.followSize !== true || typeof ResizeObserver === 'undefined') return;
     stopFollowingSize();
     const menu = menuRef.value?.el;
     if (!open.value || !menu) return;
@@ -86,7 +110,7 @@ export function useAnchoredMenu(
     let flipped = false;
     if (top + menuH > window.innerHeight - VIEWPORT_MARGIN) {
       const above = y - menuH - (opts?.flipAboveGap ?? 0);
-      top = Math.max(VIEWPORT_MARGIN, options?.followSize === true && above < VIEWPORT_MARGIN ? window.innerHeight - VIEWPORT_MARGIN - menuH : above);
+      top = Math.max(VIEWPORT_MARGIN, options.followSize === true && above < VIEWPORT_MARGIN ? window.innerHeight - VIEWPORT_MARGIN - menuH : above);
       flipped = true;
     }
     let left = opts?.alignRightTo !== undefined ? opts.alignRightTo - menuW : x;
@@ -107,12 +131,14 @@ export function useAnchoredMenu(
 
   async function show(e: MouseEvent): Promise<void> {
     trigger = e.currentTarget as HTMLElement;
+    anchoredRight = false;
     const r = trigger.getBoundingClientRect();
     await place(r.left, r.bottom + GAP, { flipAboveGap: r.height + GAP * 2 });
   }
 
   async function showAnchored(e: MouseEvent, align: 'left' | 'right'): Promise<void> {
     trigger = e.currentTarget as HTMLElement;
+    anchoredRight = align === 'right';
     const r = trigger.getBoundingClientRect();
     await place(r.left, r.bottom + GAP, {
       flipAboveGap: r.height + GAP * 2,

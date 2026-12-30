@@ -50,8 +50,7 @@ async function viewMenu(): Promise<HTMLElement> {
 }
 
 function ticked(menu: HTMLElement): string[] {
-  return within(menu)
-    .getAllByRole('menuitem')
+  return [...menu.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')]
     .filter((item) => item.querySelector('[data-icon="check"]') !== null)
     .map((item) => (item.textContent ?? '').trim());
 }
@@ -325,7 +324,7 @@ describe('choosing how the list is arranged', () => {
     await openSidebar(scene);
     expect(order(names)).toEqual(names);
     const again = await viewMenu();
-    expect(ticked(again)).toEqual(['Flat list']);
+    expect(ticked(again)).toEqual(['Flat list', 'Recent activity']);
     expect(entries(again)).not.toContain('Manual');
     await choose(again, 'Group by project');
     expect(order(names)).toEqual(['Newest', 'Oldest', 'Middle']);
@@ -340,8 +339,8 @@ describe('choosing how the list is arranged', () => {
     const names = ['web', 'api', 'docs'];
     await openSidebar({ ...scene, projectOrder: names.map((name) => `ws-${name}`) });
     await dragOnto(projectHeader('docs'), projectHeader('web'), 'before');
-    expect(order(names)).toEqual(names);
-    expect(localStorage.getItem('kimi-web.workspace-order')).toBe(JSON.stringify(['ws-web', 'ws-api', 'ws-docs']));
+    expect(order(names)).toEqual(['docs', 'web', 'api']);
+    expect(localStorage.getItem('kimi-web.workspace-order')).toBe(JSON.stringify(['ws-docs', 'ws-web', 'ws-api']));
 
     await choose(await viewMenu(), 'Manual');
     await menuGone();

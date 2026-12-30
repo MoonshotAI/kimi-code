@@ -8,6 +8,12 @@ const PLUGIN_PAGE_PATH_PREFIX = '/plugins/';
 
 export const SESSION_LINK_PREFIX = 'kimi-code://sessions/';
 
+export const THREAD_LINK_PREFIX = 'kimi-code://threads/';
+
+export function threadLink(threadId: string): string {
+  return `${THREAD_LINK_PREFIX}${encodeURIComponent(threadId)}`;
+}
+
 export interface PluginPageLocation {
   pluginId: string;
   pageId: string;
@@ -17,6 +23,7 @@ export interface PluginPageLocation {
 const MAIN_VIEW_PATHS = {
   sessionAdmin: '/admin/sessions',
   extensions: '/extensions',
+  projects: '/projects',
 } as const;
 
 export type StandaloneMainView = keyof typeof MAIN_VIEW_PATHS;

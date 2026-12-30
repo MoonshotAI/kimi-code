@@ -1,5 +1,5 @@
 
-import type { AppTask, SessionPlan } from '../api/types';
+import type { AppProjectMessageReport, AppTask, SessionPlan } from '../api/types';
 import type { ConversationContinuation, ConversationRequestDebug, ModelContextSource, ModelContextTool } from '../conversation/types';
 import type { SessionDisplayStatus } from '../lib/sessionDisplayStatus';
 import type { SessionEnvironmentKind } from '../lib/sessionWorktree';
@@ -39,6 +39,7 @@ export interface Session {
   updatedAt?: string;
   lastPrompt?: string;
   workspaceId?: string;
+  projectId?: string;
   workspaceName?: string;
   hostId?: string;
   pinned?: boolean;
@@ -185,7 +186,20 @@ export interface TurnCompactionError {
   requestId?: string;
 }
 
-export type TurnRole = 'user' | 'assistant' | 'compaction' | 'cron' | 'goal';
+export type TurnRole = 'user' | 'assistant' | 'compaction' | 'cron' | 'goal' | 'project_message';
+
+export interface ProjectMessageTurnData {
+  messageId?: string;
+  fromAgentId: string;
+  fromLabel?: string;
+  summary?: string;
+  delivery?: 'turn' | 'steer';
+  forwarded?: boolean;
+  note?: string;
+  pending?: boolean;
+  report?: AppProjectMessageReport;
+  recipients?: string[];
+}
 
 export interface FilePreviewRequest {
   path: string;
@@ -285,6 +299,7 @@ export interface ChatTurn {
   skillActivations?: { name: string; path?: string; args?: string }[];
   pluginCommand?: { pluginId: string; commandName: string; args?: string };
   cron?: CronTurnData;
+  projectMessage?: ProjectMessageTurnData;
   goalContinuation?: boolean;
   contextBefore?: readonly ContextCue[];
   contextAfter?: readonly ContextCue[];
@@ -347,17 +362,19 @@ export interface QueuedPromptView {
 export interface UIQuestion {
   questionId: string;
   sessionId: string;
+  agentId?: string;
   toolCallId?: string;
   questions: {
     id: string;
     question: string;
     header?: string;
     body?: string;
-    options: { id: string; label: string; description?: string }[];
+    options: { id: string; label: string; description?: string; recommended?: boolean }[];
     multiSelect?: boolean;
     allowOther?: boolean;
     otherLabel?: string;
     otherDescription?: string;
+    folderTrust?: { path: string; shown: string; thread: string };
   }[];
 }
 

@@ -1844,6 +1844,8 @@ function pushAssistantBlock(
     case 'context':
       pushContextCue(builder, block.cue, ctx, state);
       break;
+    case 'project':
+      break;
   }
 }
 

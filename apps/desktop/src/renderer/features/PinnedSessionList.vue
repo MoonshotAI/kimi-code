@@ -22,6 +22,7 @@ import {
   pinnedRowsResizeCeiling,
   pinnedSectionResizable,
   pinnedSessionKey,
+  projectRowsKeep,
   safeGetString,
   savePinnedCollapsed,
   savePinnedSessionDisplayMode,
@@ -44,6 +45,7 @@ const props = defineProps<{
   entries?: PinnedEntry[];
   pinnedWorkspaceIds?: readonly string[];
   workspaceRowCount?: number;
+  projectRowCount?: number;
   activeId: string;
   stateTag?: 'open' | 'done';
   flashSessionId?: string | null;
@@ -191,7 +193,14 @@ function sessionsListEl(): HTMLElement | null {
   return (pinnedRootEl.value?.parentElement?.nextElementSibling as HTMLElement | null) ?? null;
 }
 
+function projectListEl(): HTMLElement | null {
+  if (!props.projectRowCount) return null;
+  return pinnedRootEl.value?.parentElement?.querySelector<HTMLElement>('.project-list') ?? null;
+}
+
 const splitBudget = ref<number | undefined>(undefined);
+const projectsContentHeight = ref(0);
+const sessionsFloor = ref(0);
 
 function measureSplitBudget(): void {
   if (collapsed.value || foldAnimating) return;
@@ -201,7 +210,18 @@ function measureSplitBudget(): void {
     splitBudget.value = undefined;
     return;
   }
-  splitBudget.value = rows.getBoundingClientRect().height + sessions.getBoundingClientRect().height;
+  const shown = rows.getBoundingClientRect().height + sessions.getBoundingClientRect().height;
+  const projects = projectListEl();
+  projectsContentHeight.value = projects?.scrollHeight ?? 0;
+  if (!projects) {
+    sessionsFloor.value = 0;
+    splitBudget.value = shown;
+    return;
+  }
+  const head = pinnedRootEl.value!.parentElement!;
+  const overflow = (head.lastElementChild ?? head).getBoundingClientRect().bottom - head.getBoundingClientRect().bottom;
+  sessionsFloor.value = Number.parseFloat(globalThis.getComputedStyle(sessions).minHeight) || 0;
+  splitBudget.value = shown + projects.getBoundingClientRect().height - Math.max(0, overflow);
 }
 
 const sessionRowHeight = ref<number | null>(null);
@@ -254,8 +274,11 @@ onMounted(() => {
     measureSessionList();
     const sessions = sessionsListEl();
     if (typeof ResizeObserver === 'function' && sessions) {
-      budgetObserver = new ResizeObserver(measureSplitBudget);
+      budgetObserver = new ResizeObserver((entries) => {
+        if (props.projectRowCount || entries.some((entry) => entry.target === sessions)) measureSplitBudget();
+      });
       budgetObserver.observe(sessions);
+      if (pinnedRowsEl.value) budgetObserver.observe(pinnedRowsEl.value);
     }
     if (typeof MutationObserver === 'function' && sessions) {
       sessionsMutationObserver = new MutationObserver(scheduleMeasureSessionList);
@@ -278,6 +301,8 @@ onBeforeUnmount(() => {
   sessionsListEl()?.removeEventListener('transitionend', onSessionsTransitionEnd);
 });
 
+watch(() => props.projectRowCount, () => void nextTick(measureSplitBudget));
+
 const liveRowsHeight = ref<number | null>(null);
 
 function applyRowsHeightLive(height: number): void {
@@ -295,9 +320,15 @@ let gestureActive = false;
 const userAdjusted = ref(safeGetString(STORAGE_KEYS.sidebarPinnedHeight) !== null);
 
 const rowsMinHeight = computed(() => pinnedRowsMinHeight(firstRowHeights.value));
-const sessionsKeep = computed(() =>
-  sessionsListMinHeight(sessionsRowSpan.value, sessionsPaddingY.value, sessionRowHeight.value),
-);
+const resizing = ref(false);
+const sessionsKeep = computed(() => {
+  const keep = Math.max(
+    sessionsFloor.value,
+    sessionsListMinHeight(sessionsRowSpan.value, sessionsPaddingY.value, sessionRowHeight.value),
+  );
+  if (projectsContentHeight.value === 0 || splitBudget.value === undefined) return keep;
+  return keep + projectRowsKeep(projectsContentHeight.value, splitBudget.value - keep, userAdjusted.value || resizing.value);
+});
 const layoutCap = computed(() =>
   pinnedRowsMaxHeight(viewportHeight.value, splitBudget.value, rowsMinHeight.value, sessionsKeep.value),
 );
@@ -336,6 +367,7 @@ function onResizeHandlePointerDown(event: PointerEvent): void {
   if (el) {
     measureSessionList();
     gestureActive = true;
+    resizing.value = true;
     gestureCommittedHeight = rowsHeight.value;
     gestureStartAdjusted = userAdjusted.value;
     gestureStartHeight = clampRowsHeight(el.getBoundingClientRect().height);
@@ -347,6 +379,7 @@ function onResizeHandlePointerDown(event: PointerEvent): void {
 watch(resizeDragging, (dragging) => {
   if (dragging) return;
   gestureActive = false;
+  resizing.value = false;
   const live = liveRowsHeight.value;
   if (gestureCommittedHeight !== null && isNoopGesture(gestureStartHeight, live)) {
     rowsHeight.value = clampRowsHeight(gestureCommittedHeight);
@@ -374,6 +407,7 @@ function onResizeKeydown(event: KeyboardEvent): void {
   if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
   event.preventDefault();
   measureSessionList();
+  resizing.value = true;
   const el = pinnedRowsEl.value;
   const ceiling = pinnedRowsResizeCeiling(
     layoutCap.value,
@@ -382,6 +416,7 @@ function onResizeKeydown(event: KeyboardEvent): void {
   );
   const base = el ? clampRowsHeight(el.getBoundingClientRect().height) : rowsHeight.value;
   const step = (event.key === 'ArrowDown' ? 1 : -1) * (event.shiftKey ? 48 : 16);
+  resizing.value = false;
   const target = pinnedRowsKeyboardTarget(base, step, ceiling, rowsMinHeight.value);
   if (target === base) return;
   userAdjusted.value = true;

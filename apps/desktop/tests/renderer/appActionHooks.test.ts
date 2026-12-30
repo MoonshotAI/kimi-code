@@ -76,7 +76,7 @@ function mountActions() {
   const overlayOpen = () => state.overlay;
   const settingsOpen = () => state.settings;
   const { navigateHistory } = mountHook(() => {
-    const { runAction, closeActivePanelTab } = useAppActions({ ...view, terminal: terminal as never, panel: () => panel as never, sidebar: () => sidebar, panelTabs: () => null, overlayOpen });
+    const { runAction, closeActivePanelTab } = useAppActions({ ...view, terminal: terminal as never, panel: () => panel as never, sidebar: () => sidebar, panelTabs: () => null, overlayOpen, closeProjectView: () => false });
     useAppMenu({ runAction, closeActivePanelTab, overlayOpen, settingsOpen, browserShortcut, selectConversationRegion: vi.fn(), openGlobalFeedback });
     return useAppShortcuts({ runAction, overlayOpen, settingsOpen, searchOpen: () => state.search, terminalAvailable: () => terminal.available });
   });

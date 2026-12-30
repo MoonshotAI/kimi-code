@@ -854,7 +854,19 @@ function scanAndSelectMountedGroup(
   return group.ranges[clampedLocal]!;
 }
 
-async function revealMatch(direction: 1 | -1 = 1): Promise<void> {
+// A folded message with the match in it unfolds first: it cancels `beforematch`. That changes the chat,
+// so the match is looked up again once it has rendered, without a second unfold.
+function unfoldsFirst(range: Range, token: number, direction: 1 | -1, unfolded: boolean): boolean {
+  const unfolds = !unfolded && range.startContainer.parentElement?.dispatchEvent(new Event('beforematch', { bubbles: true, cancelable: true })) === false;
+  if (unfolds) {
+    void nextTick(() => {
+      if (!disposed && token === navSeq) void revealMatch(direction, true);
+    });
+  }
+  return unfolds;
+}
+
+async function revealMatch(direction: 1 | -1 = 1, unfolded = false): Promise<void> {
   const wasNavigating = navigatingTurn;
   const token = ++navSeq;
   cancelDeferredMountedRefresh();
@@ -870,6 +882,7 @@ async function revealMatch(direction: 1 | -1 = 1): Promise<void> {
   if (loc.group.ranges !== null) {
     const range = loc.group.ranges[loc.localIndex];
     if (isLiveRange(range)) {
+      if (unfoldsFirst(range, token, direction, unfolded)) return;
       navigatingTurn = false;
       if (wasNavigating) props.releaseTurn?.();
       syncHighlights();
@@ -890,6 +903,7 @@ async function revealMatch(direction: 1 | -1 = 1): Promise<void> {
       if (wasNavigating) props.releaseTurn?.();
       const range = scanAndSelectMountedGroup(loc.groupIndex, loc.localIndex, mountedEl, activeQuery, direction);
       if (range !== null) {
+        if (unfoldsFirst(range, token, direction, unfolded)) return;
         syncHighlights();
         props.reveal(range);
         updateRings();
@@ -946,6 +960,11 @@ async function revealMatch(direction: 1 | -1 = 1): Promise<void> {
     return;
   }
 
+  // The turn stays held until the match is shown in the unfolded message.
+  if (unfoldsFirst(range, token, direction, unfolded)) {
+    navigatingTurn = true;
+    return;
+  }
   syncHighlights();
   props.reveal(range, { smooth: false });
   props.releaseTurn?.();

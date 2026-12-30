@@ -69,3 +69,8 @@ export function readScrollIntent(event: Event, scroller: HTMLElement): ScrollInt
       return null;
   }
 }
+
+export function isUserScroll(event: Event, scroller: HTMLElement): boolean {
+  const kind = readScrollIntent(event, scroller)?.kind;
+  return kind === 'scroll' || kind === 'drag-start';
+}

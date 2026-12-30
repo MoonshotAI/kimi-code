@@ -12,6 +12,7 @@ const props = defineProps<{
   selected: boolean;
   outputOpen: boolean;
   pending?: boolean;
+  risk?: { text: string; waiting: boolean };
 }>();
 
 const emit = defineEmits<{
@@ -49,7 +50,11 @@ function onSelect(): void {
 </script>
 
 <template>
-  <div class="manage-row" :class="{ 'is-deleting': row.status === 'deleting' }" :data-path="row.path">
+  <div
+    class="manage-row"
+    :class="{ 'is-project': risk !== undefined, 'is-deleting': row.status === 'deleting' }"
+    :data-path="row.path"
+  >
     <div class="manage-row__top">
       <Tooltip v-if="batchMode" :text="blockedHint">
         <span class="manage-row__check">
@@ -76,6 +81,11 @@ function onSelect(): void {
           <span v-if="note" class="manage-row__note">{{ note }}</span>
         </div>
       </div>
+      <span
+        v-if="risk !== undefined"
+        class="manage-row__risk"
+        :class="{ 'is-waiting': risk.waiting }"
+      >{{ risk.text }}</span>
       <div class="manage-row__trail" :class="{ 'has-size': size !== '' && row.status !== 'deleting' }">
         <span v-if="size !== '' && row.status !== 'deleting'" class="manage-row__size">{{ size }}</span>
         <div class="manage-row__actions">
@@ -139,6 +149,11 @@ function onSelect(): void {
   gap: var(--space-3);
   min-width: 0;
 }
+.manage-row.is-project { min-height: 52px; margin: 0; padding: 7px var(--space-3) 7px var(--space-4); }
+.is-project .manage-row__name { font-weight: var(--weight-option-label); line-height: 20px; }
+.is-project .manage-row__meta { margin-top: 0; font-size: 11.5px; line-height: 17px; color: var(--color-text-muted); }
+.manage-row__risk { flex: none; font-size: var(--text-xs); line-height: 18px; color: var(--color-text-muted); }
+.manage-row__risk.is-waiting { font-weight: var(--weight-medium); color: var(--color-warning); }
 .manage-row__check {
   display: inline-flex;
   flex: none;

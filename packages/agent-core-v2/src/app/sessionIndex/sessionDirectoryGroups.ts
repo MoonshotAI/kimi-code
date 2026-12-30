@@ -1,5 +1,5 @@
 import { normalizeDir } from '#/_base/utils/workdir-slug';
-import { isVisibleToClient } from '#/app/clientKind/clientKind';
+import { isProjectChat, isVisibleToClient } from '#/app/clientKind/clientKind';
 import type {
   GroupCursor,
   GroupPageRow,
@@ -13,6 +13,7 @@ import {
   type SessionDirectoryQuery,
   type SessionSummary,
 } from './sessionIndex';
+import { PROJECT_CHAT_FILTER } from './sessionIndexModel';
 
 const WIN_GROUP_KEY = /^[A-Za-z]:\//;
 
@@ -34,6 +35,7 @@ export function directoryQueryFilter(
     visibility: { $notVisibleTo: query.target },
     lastPrompt: { $exists: true, $ne: '' },
     [`custom.${PARENT_SESSION_ID_KEY}`]: { $exists: false },
+    $nor: [PROJECT_CHAT_FILTER],
   };
   if (!query.includeArchived) filter['archived'] = false;
   const sessionId = query.sessionId?.trim();
@@ -61,7 +63,7 @@ export function matchesDirectorySummary(
 ): boolean {
   if (!query.includeArchived && summary.archived) return false;
   if (summary.clientKind === undefined || !query.clientKinds.includes(summary.clientKind)) return false;
-  if (isVisibleToClient(summary.visibility, query.target)) return false;
+  if (isProjectChat(summary) || isVisibleToClient(summary.visibility, query.target)) return false;
   if ((summary.lastPrompt ?? '').length === 0) return false;
   if (summary.custom?.[PARENT_SESSION_ID_KEY] !== undefined) return false;
   const sessionId = query.sessionId?.trim();

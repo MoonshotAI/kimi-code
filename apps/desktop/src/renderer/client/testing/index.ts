@@ -1,5 +1,7 @@
 export * from './fakeKimiWebApi';
+export * from './fakeProjects';
 export * from './operationFailures';
+export * from './projectFixtures';
 export * from './workspaceNavigation';
 export * from './workspaceRig';
 export * from './workspaceViews';

@@ -12,6 +12,7 @@ import { createScopedTestHost, stubPair, type ScopedTestServices } from '#/_base
 import { ILogService } from '#/_base/log/log';
 import { encodeWorkDirKey } from '#/_base/utils/workdir-slug';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { isVisibleToClient } from '#/app/clientKind/clientKind';
 import { IConfigService } from '#/app/config/config';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { IProjectService, type Project } from '#/app/project/project';
@@ -389,6 +390,47 @@ describe('FileSessionIndex (legacy)', () => {
     expect(rest.nextCursor).toBeUndefined();
     expect(await store.count({ projectIds: [projectId], visibility: 'desktop' })).toBe(2);
     expect(await store.count({ projectIds: [projectId], visibility: 'cli' })).toBe(3);
+  });
+
+  it('leaves Tower Project chats out of legacy pagination and count on request', async () => {
+    await seedSession('chat', { createdAt: 3, updatedAt: 30, clientKind: 'desktop', visibility: ['acp'], kimiProjectId: 'atlas' });
+    await seedSession('marked', { createdAt: 2, updatedAt: 20, clientKind: 'desktop', visibility: ['acp'] });
+    await seedSession('gui', { createdAt: 1, updatedAt: 10, clientKind: 'desktop', visibility: ['desktop', 'cli'] });
+    const store = build();
+
+    const all = await store.listRecent({ projectIds: [projectId], visibility: 'desktop' });
+    expect(all.items.map((s) => s.id)).toEqual(['chat', 'marked', 'gui']);
+    const page = await store.listRecent({ projectIds: [projectId], visibility: 'desktop', excludeProjectChats: true, limit: 1 });
+    expect(page.items.map((s) => s.id)).toEqual(['gui']);
+    expect(page.nextCursor).toBeUndefined();
+    expect((await store.listRecent({ projectIds: [projectId], excludeProjectChats: true })).items.map((s) => s.id)).toEqual(['gui']);
+  });
+
+  it('hides Tower Project chats from every non-desktop visibility in legacy list, sessionId lookup and count', async () => {
+    await seedSession('chat', { createdAt: 3, updatedAt: 30, clientKind: 'desktop', visibility: ['acp'], kimiProjectId: 'atlas' });
+    await seedSession('marked', { createdAt: 2, updatedAt: 20, clientKind: 'desktop', visibility: ['acp'] });
+    await seedSession('gui', { createdAt: 1, updatedAt: 10, clientKind: 'desktop', visibility: ['desktop', 'cli'] });
+    await seedSession('acp-ordinary', { createdAt: 0, updatedAt: 5, clientKind: 'acp', visibility: ['acp'] });
+    const store = build();
+
+    for (const visibility of ['cli', 'vscode', 'acp'] as const) {
+      const expected = visibility === 'cli' ? ['gui'] : visibility === 'acp' ? ['acp-ordinary'] : [];
+      const page = await store.listRecent({ projectIds: [projectId], visibility });
+      expect(page.items.map((s) => s.id)).toEqual(expected);
+      expect(await store.count({ projectIds: [projectId], visibility })).toBe(expected.length);
+      for (const id of ['chat', 'marked']) {
+        const single = await store.listRecent({ sessionId: id, visibility });
+        expect(single.items).toEqual([]);
+      }
+    }
+    const desktopIds = (await store.listRecent({ projectIds: [projectId], visibility: 'desktop' })).items.map((s) => s.id);
+    expect(desktopIds).toEqual(['chat', 'marked', 'gui']);
+    expect((await store.get('chat'))?.visibility).toEqual(['acp']);
+    expect((await store.get('marked'))?.visibility).toEqual(['acp']);
+    for (const id of ['chat', 'marked']) {
+      const stored = (await store.get(id))!;
+      expect(isVisibleToClient(stored.visibility, 'desktop')).toBe(false);
+    }
   });
 
   it('listByDirectory filters legacy candidates to un-widened top-level CLI sessions with a prompt', async () => {
@@ -1204,6 +1246,56 @@ describe('FileSessionIndex (read model)', () => {
 
     await mirror.drain();
     expect(await store.count({ projectIds: [projectId], visibility: 'desktop' })).toBe(3);
+  });
+
+  it('leaves Tower Project chats out of read model pagination, count and the mirror queue on request', async () => {
+    await seedSession('chat', { createdAt: 4, updatedAt: 40, clientKind: 'desktop', visibility: ['acp'], kimiProjectId: 'atlas' });
+    await seedSession('marked', { createdAt: 3, updatedAt: 30, clientKind: 'desktop', visibility: ['acp'] });
+    await seedSession('gui', { createdAt: 2, updatedAt: 20, clientKind: 'desktop', visibility: ['desktop', 'cli'] });
+    await seedSession('legacy', { createdAt: 1, updatedAt: 10 });
+
+    const store = build();
+    await store.prepare();
+
+    const excluded = { projectIds: [projectId], visibility: 'desktop', excludeProjectChats: true } as const;
+    expect(await walkPages(store, { projectIds: [projectId], visibility: 'desktop' }, 1)).toEqual(['chat', 'marked', 'gui', 'legacy']);
+    expect(await walkPages(store, excluded, 1)).toEqual(['gui', 'legacy']);
+    expect(await walkPages(store, { projectIds: [projectId], excludeProjectChats: true }, 1)).toEqual(['gui', 'legacy']);
+    expect(await store.count({ projectIds: [projectId], visibility: 'desktop' })).toBe(4);
+
+    mirror.record(summary('queued', { createdAt: 5, updatedAt: 50, clientKind: 'desktop', visibility: ['acp'], kimiProjectId: 'atlas' }));
+    expect(await walkPages(store, excluded, 2)).toEqual(['gui', 'legacy']);
+    expect(await walkPages(store, { projectIds: [projectId], visibility: 'desktop' }, 2)).toEqual(['queued', 'chat', 'marked', 'gui', 'legacy']);
+  });
+
+  it('hides Tower Project chats from every non-desktop visibility in read model list, sessionId lookup and count', async () => {
+    await seedSession('chat', { createdAt: 4, updatedAt: 40, clientKind: 'desktop', visibility: ['acp'], kimiProjectId: 'atlas' });
+    await seedSession('marked', { createdAt: 3, updatedAt: 30, clientKind: 'desktop', visibility: ['acp'] });
+    await seedSession('gui', { createdAt: 2, updatedAt: 20, clientKind: 'desktop', visibility: ['desktop', 'cli'] });
+    await seedSession('cli-only', { createdAt: 1, updatedAt: 10, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('acp-ordinary', { createdAt: 0, updatedAt: 5, clientKind: 'acp', visibility: ['acp'] });
+
+    const store = build();
+    await store.prepare();
+
+    for (const visibility of ['cli', 'vscode', 'acp'] as const) {
+      const expected = visibility === 'cli' ? ['gui', 'cli-only'] : visibility === 'acp' ? ['acp-ordinary'] : [];
+      const page = await store.listRecent({ projectIds: [projectId], visibility });
+      expect(page.items.map((s) => s.id)).toEqual(expected);
+      expect(await store.count({ projectIds: [projectId], visibility })).toBe(expected.length);
+      for (const id of ['chat', 'marked']) {
+        expect((await store.listRecent({ sessionId: id, visibility })).items).toEqual([]);
+      }
+    }
+    expect((await store.listRecent({ projectIds: [projectId], visibility: 'desktop' })).items.map((s) => s.id)).toEqual([
+      'chat', 'marked', 'gui',
+    ]);
+    expect((await store.get('chat'))?.visibility).toEqual(['acp']);
+    expect((await store.get('marked'))?.visibility).toEqual(['acp']);
+    for (const id of ['chat', 'marked']) {
+      const stored = (await store.get(id))!;
+      expect(isVisibleToClient(stored.visibility, 'desktop')).toBe(false);
+    }
   });
 
   it('listByDirectory pushes candidate filters, including the prompt requirement, to SQLite and drops pending mirror widening immediately', async () => {

@@ -1,8 +1,9 @@
 import { onMounted, onUnmounted, provide, ref, watch, type Ref } from 'vue';
-import { PinScrollKey, TranscriptScrollKey, type TranscriptScrollHost } from '../../core/contracts';
+import { PinScrollKey, RevealScrollKey, TranscriptScrollKey, type TranscriptScrollHost } from '../../core/contracts';
 import {
   createDomScrollAdapter,
   createScrollController,
+  isUserScroll,
   LayoutModel,
   type ScrollAdapter,
   type ScrollOptions,
@@ -101,6 +102,7 @@ export function useTranscriptScroll(options: TranscriptScrollOptions): Transcrip
   let inLayout = false;
   let scrollingTimer: ReturnType<typeof setTimeout> | null = null;
   let publishFrame = 0;
+  let userScrolls = 0;
   const published = { following: true, showJump: false, activeRowKey: null as string | null, dockHeight: 0, scrollbarWidth: 0 };
 
   function publish(): void {
@@ -176,6 +178,7 @@ export function useTranscriptScroll(options: TranscriptScrollOptions): Transcrip
     runtime.setAdapter(adapter);
     const next = createScrollController(adapter, {
       followThreshold: TRANSCRIPT_FOLLOW_THRESHOLD_PX,
+      dockOverlap: () => published.dockHeight,
       ...options.controller,
       onChange,
       onWrite(top, reason) {
@@ -192,7 +195,16 @@ export function useTranscriptScroll(options: TranscriptScrollOptions): Transcrip
   provide(TranscriptScrollKey, host);
   provide(PinScrollKey, (el: HTMLElement, ms?: number) => controller.value?.hold(el, ms));
 
+  provide(RevealScrollKey, {
+    reveal(el) {
+      const path = adapter?.pathOf(el);
+      if (path) void controller.value?.navigate(path, { keepVisible: true });
+    },
+    userScrolls: () => userScrolls,
+  });
+
   function onInput(event: Event): void {
+    if (scroller.value && isUserScroll(event, scroller.value)) userScrolls++;
     controller.value?.onInput(event);
   }
 

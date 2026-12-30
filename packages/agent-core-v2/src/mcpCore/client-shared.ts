@@ -7,7 +7,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { $ZodError } from 'zod/v4/core';
 
-import type { MCPClient, MCPToolDefinition, MCPToolResult } from './types';
+import type { MCPClient, MCPListedTool, MCPToolResult } from './types';
 
 export const KIMI_MCP_CLIENT_NAME = 'kimi-code';
 export const KIMI_MCP_CLIENT_VERSION = getCoreVersion();
@@ -114,12 +114,13 @@ interface SdkListedTool {
   readonly annotations?: { readonly readOnlyHint?: boolean };
 }
 
-function toMcpToolDefinition(tool: SdkListedTool): MCPToolDefinition {
+function toMcpListedTool(tool: SdkListedTool): MCPListedTool {
   const readOnlyHint = tool.annotations?.readOnlyHint;
   return {
     name: tool.name,
     description: tool.description ?? '',
     inputSchema: tool.inputSchema,
+    ...(tool.annotations?.readOnlyHint === true ? { readOnlyHint: true as const } : {}),
     ...(typeof readOnlyHint === 'boolean' ? { annotations: { readOnlyHint } } : {}),
   };
 }
@@ -128,9 +129,9 @@ export async function listMcpTools(
   client: Pick<Client, 'listTools'>,
   timeoutMs: number | undefined,
   signal?: AbortSignal,
-): Promise<MCPToolDefinition[]> {
+): Promise<MCPListedTool[]> {
   const startedAt = Date.now();
-  const tools: MCPToolDefinition[] = [];
+  const tools: MCPListedTool[] = [];
   const followed = new Set<string>();
   let cursor: string | undefined;
   let remainingMs = timeoutMs;
@@ -141,7 +142,7 @@ export async function listMcpTools(
     );
     const listedEarlier = new Set(tools.map((tool) => tool.name));
     tools.push(
-      ...page.tools.filter((tool) => !listedEarlier.has(tool.name)).map(toMcpToolDefinition),
+      ...page.tools.filter((tool) => !listedEarlier.has(tool.name)).map(toMcpListedTool),
     );
     cursor = page.nextCursor;
     if (cursor === undefined || cursor === '' || followed.has(cursor)) return tools;

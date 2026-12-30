@@ -17,6 +17,17 @@ export const BrowserControllerSchema = Type.Object({
 export type BrowserSubagentRun = Static<typeof BrowserSubagentRunSchema>;
 export type BrowserController = Static<typeof BrowserControllerSchema>;
 
+export interface BrowserPageOwner {
+  readonly sessionId: string;
+  readonly agentId: string;
+}
+
+export const BROWSER_MAIN_AGENT_ID = 'main';
+
+export function controllerKey(owner: BrowserPageOwner): string {
+  return `session:${owner.sessionId}:agent:${owner.agentId}`;
+}
+
 export function sameBrowserSubagentRun(a: BrowserSubagentRun, b: BrowserSubagentRun): boolean {
   return a.agentId === b.agentId && a.generation === b.generation && a.turnId === b.turnId;
 }

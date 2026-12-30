@@ -29,8 +29,28 @@ export interface FsPullRequestLookupStatus {
   pull_request_error?: string;
 }
 
+export interface PullRequestLookupOptions {
+  /** The branch as it is called on GitHub; the one that is checked out when absent. */
+  readonly branch?: string;
+  /** An answer older than this is asked for again. */
+  readonly maxAgeMs?: number;
+}
+
 export interface FsPullRequestLookup {
   readonly pullRequest: FsPullRequest | null;
+  readonly status: FsPullRequestStatus;
+  readonly error?: string;
+}
+
+export interface PullRequestDetails {
+  readonly number: number;
+  readonly url: string;
+  readonly title?: string;
+  readonly state: 'open' | 'merged' | 'closed' | 'draft';
+}
+
+export interface PullRequestDetailsLookup {
+  readonly pullRequest: PullRequestDetails | null;
   readonly status: FsPullRequestStatus;
   readonly error?: string;
 }
@@ -223,7 +243,11 @@ export interface IGitService {
   status(cwd: string, options?: GitStatusOptions): Promise<FsGitStatusResponse>;
   currentBranch(cwd: string): Promise<string | null>;
   pullRequest(cwd: string): Promise<FsPullRequest | null>;
-  pullRequestLookup(cwd: string): Promise<FsPullRequestLookup>;
+  pullRequestLookup(cwd: string, options?: PullRequestLookupOptions): Promise<FsPullRequestLookup>;
+  /** Looks up a PR by URL/number selector, or the current branch when selector is omitted, with title and draft state. */
+  pullRequestDetails?(cwd: string, selector?: string): Promise<PullRequestDetailsLookup>;
+  /** Looks up a GitLab MR by its full URL via glab without changing process-wide environment variables. */
+  mergeRequestDetails?(cwd: string, url: string): Promise<PullRequestDetailsLookup>;
   diff(cwd: string, relPath: string, absPath: string): Promise<FsDiffResponse>;
   revisionChanges?(cwd: string, req: GitRevisionChangesOptions): Promise<FsGitRevisionResponse>;
   scopedDiff?(cwd: string, options: GitScopedDiffOptions): Promise<FsDiffResponse>;

@@ -54,7 +54,7 @@ function createSessionMentionSearch() {
   async function searchSessionMentions(query: string, options: { signal: AbortSignal }): Promise<SessionMentionCandidate[]> {
     if (!sessionMentionsAvailable.value) return [];
     const page = await getClientApi().listSessions(
-      { query, pageSize: SESSION_MENTION_SEARCH_PAGE_SIZE, hasPrompt: true, localOnly: true },
+      { query, pageSize: SESSION_MENTION_SEARCH_PAGE_SIZE, hasPrompt: true, localOnly: true, excludeProjectChats: true },
       options,
     );
     return mentionCandidatesFrom(page.items);

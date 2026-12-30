@@ -23,6 +23,7 @@ const interactionEventBaseSchema = z.object({
   type: z.literal('interaction'),
   session_id: z.string().min(1),
   agent_id: z.string().min(1),
+  thread_id: z.string().min(1).optional(),
   event_created_at: isoDateTimeSchema,
   interaction_id: z.string().min(1),
   status: z.enum(['pending', 'ended']),
@@ -104,6 +105,7 @@ const pendingInteractionBaseSchema = z.object({
   interaction_id: z.string().min(1),
   session_id: z.string().min(1),
   agent_id: z.string().min(1),
+  thread_id: z.string().min(1).optional(),
   created_at: isoDateTimeSchema,
   tool_call_id: z.string().min(1).optional(),
 });

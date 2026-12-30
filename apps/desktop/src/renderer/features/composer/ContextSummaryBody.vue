@@ -35,12 +35,14 @@ const props = withDefaults(defineProps<{
   canCompact?: boolean;
   compactPhase?: CompactPhase;
   showDivider?: boolean;
+  showActions?: boolean;
 }>(), {
   loading: false,
   error: '',
   canCompact: false,
   compactPhase: 'idle',
   showDivider: false,
+  showActions: true,
 });
 
 const emit = defineEmits<{
@@ -84,9 +86,9 @@ const compactLabel = computed(() => {
       <span v-else-if="!hasContent" class="ctx-empty-text">{{ t('inspector.noContext') }}</span>
     </div>
 
-    <div v-if="showDivider" class="ctx-summary-divider" />
+    <div v-if="showDivider && showActions" class="ctx-summary-divider" />
 
-    <div class="ctx-summary-actions">
+    <div v-if="showActions" class="ctx-summary-actions">
       <Button
         variant="secondary"
         size="xs"

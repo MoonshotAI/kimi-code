@@ -1,9 +1,11 @@
 import { getCurrentInstance, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, onUnmounted, provide, ref, watch, type Ref } from 'vue';
-import { TranscriptScrollKey, type TranscriptScrollHost } from '../../core/contracts';
+import { TranscriptScrollKey, type RevealScroll, type TranscriptScrollHost } from '../../core/contracts';
 import {
   createDomScrollAdapter,
   createScrollController,
+  isUserScroll,
   LayoutModel,
+  type ScrollAdapter,
   type ScrollOptions,
   type ScrollSnapshot,
   type ScrollState,
@@ -22,7 +24,7 @@ export interface PanelScrollOptions {
   controller?: Partial<ScrollOptions>;
 }
 
-export interface PanelScroll {
+export interface PanelScroll extends RevealScroll {
   host: TranscriptScrollHost;
   scroller: Ref<HTMLElement | null>;
   dock: Ref<HTMLElement | null>;
@@ -44,6 +46,8 @@ export function usePanelScroll(options: PanelScrollOptions): PanelScroll {
   const { controller, host } = runtime;
   const snapshots = options.snapshots ?? new Map<string, ScrollSnapshot>();
   const published = { following: true, showJump: false };
+  let adapter: ScrollAdapter | null = null;
+  let userScrolls = 0;
   let bound: HTMLElement | null = null;
   let content: Element | null = null;
   let mutations: MutationObserver | null = null;
@@ -88,6 +92,7 @@ export function usePanelScroll(options: PanelScrollOptions): PanelScroll {
   }
 
   function onInput(event: Event): void {
+    if (bound && isUserScroll(event, bound)) userScrolls++;
     controller.value?.onInput(event);
   }
 
@@ -101,6 +106,7 @@ export function usePanelScroll(options: PanelScrollOptions): PanelScroll {
   function unbind(): void {
     controller.value?.dispose();
     controller.value = null;
+    adapter = null;
     runtime.setAdapter(null);
     mutations?.disconnect();
     mutations = null;
@@ -118,7 +124,7 @@ export function usePanelScroll(options: PanelScrollOptions): PanelScroll {
     bound = el;
     el.style.overflowAnchor = 'none';
     for (const type of INPUT_EVENTS) el.addEventListener(type, onInput, { passive: true });
-    const adapter = createDomScrollAdapter({ scroller: el, model, list: runtime.listRoot, applyLayout });
+    adapter = createDomScrollAdapter({ scroller: el, model, list: runtime.listRoot, applyLayout });
     runtime.setAdapter(adapter);
     const next = createScrollController(adapter, { ...options.controller, onChange });
     controller.value = next;
@@ -194,5 +200,10 @@ export function usePanelScroll(options: PanelScrollOptions): PanelScroll {
     controller.value?.hold(el, ms);
   }
 
-  return { host, scroller, dock, following, showJump, onScroll, onInput, follow, hold };
+  function reveal(el: HTMLElement): void {
+    const path = adapter?.pathOf(el);
+    if (path) void controller.value?.navigate(path, { keepVisible: true });
+  }
+
+  return { host, scroller, dock, following, showJump, onScroll, onInput, follow, hold, reveal, userScrolls: () => userScrolls };
 }

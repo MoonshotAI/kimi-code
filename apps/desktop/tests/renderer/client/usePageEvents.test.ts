@@ -7,7 +7,10 @@ import { STORAGE_KEYS } from '../../../src/renderer/core/lib';
 import { usePageEvents } from '../../../src/renderer/client/composables/usePageEvents';
 import { setEventConn } from '../../../src/renderer/client/stores/connection';
 import { sessionViewsStore } from '../../../src/renderer/client/stores/sessionViews';
+import { projectsStore } from '../../../src/renderer/client/stores/projects';
+import { sessionShellStore } from '../../../src/renderer/client/stores/sessionShell';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
+import { nextTick } from 'vue';
 
 function staleConnection(): KimiEventConnection & { reconnect: ReturnType<typeof vi.fn> } {
   return { health: () => ({ stale: true }), reconnect: vi.fn() } as unknown as KimiEventConnection & {
@@ -61,5 +64,35 @@ describe('usePageEvents', () => {
 
     expect(sessionViewsStore().unreadBySession.other).toBe(true);
     expect(sessionViewsStore().unreadBySession.active).toBeUndefined();
+  });
+
+  it('keeps a covered Tower Project main chat unread until the chat itself shows, and leaves other sessions alone', async () => {
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    projectsStore().projects = [{ id: 'atlas', name: 'Atlas Reader', coordinatorSessionId: 'main' }] as never;
+    sessionShellStore().mainChatOnScreen = false;
+    sessionsStore().setActiveSessionId('main');
+    sessionViewsStore().markUnread('main');
+    sessionViewsStore().markManualUnread('plain');
+    const stop = usePageEvents().listenToPageEvents();
+    try {
+      window.dispatchEvent(new Event('focus'));
+      expect(sessionViewsStore().unreadBySession.main).toBe(true);
+      sessionShellStore().mainChatOnScreen = true;
+      await nextTick();
+      expect(sessionViewsStore().unreadBySession.main).toBeUndefined();
+
+      sessionsStore().setActiveSessionId('plain');
+      sessionShellStore().mainChatOnScreen = false;
+      await nextTick();
+      sessionShellStore().mainChatOnScreen = true;
+      await nextTick();
+      expect(sessionViewsStore().unreadBySession.plain).toBe(true);
+    } finally {
+      stop();
+      sessionViewsStore().clearUnread('plain');
+      sessionShellStore().mainChatOnScreen = true;
+      projectsStore().projects = [];
+    }
   });
 });

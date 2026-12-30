@@ -17,6 +17,11 @@ import {
   type BashSyntaxNode,
 } from '#/app/bashParser/bashParser';
 import { IFlagService } from '#/app/flag/flag';
+import { userWroteInTurn } from '#/features/project/forwardedWords';
+import { IProjectWorktreeService } from '#/features/project/projectWorktrees';
+import { isProjectThreadAgent } from '#/features/project/projectTypes';
+import { ISessionProjectService } from '#/features/project/projectSession';
+import { ISessionThreadsService } from '#/features/project/sessionThreads';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { Error2, ErrorCodes } from '#/errors';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
@@ -24,6 +29,7 @@ import { subagentParentAgentId } from '#/session/agentLifecycle/subagentMetadata
 import { ISessionWorkdir } from '#/session/workdir/workdir';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
+import { IWireService } from '#/wire/wire';
 import type { Message } from '@moonshot-ai/core/llm/message';
 import { inputTotal } from '@moonshot-ai/core/llm/usage';
 
@@ -34,15 +40,25 @@ import {
   autoReviewCallDecisionsKey,
   type AutoReviewAncestry,
 } from './autoReviewEvents';
-import { createAutoReviewReviewer } from './autoReviewGate';
+import { createAutoReviewReviewer, isProjectMerge } from './autoReviewGate';
 import { AUTO_REVIEW_FLAG_ID } from './flag';
 import {
   buildReviewMessages,
   extractAuthorization,
+  renderReviewRequest,
   type ReviewCallDecisions,
   type ReviewGitStatus,
   type ReviewText,
 } from './context';
+import {
+  branchEntries,
+  briefMessageIds,
+  conversationOf,
+  coordinatorHistory,
+  projectInstructionsEntries,
+  projectThreadHistory,
+  type Conversation,
+} from './projectChat';
 import {
   IAutoReviewService,
   ISessionAutoReviewService,
@@ -78,6 +94,13 @@ const GIT_STATUS_SUBCOMMANDS: ReadonlySet<string> = new Set([
 const FILE_REMOVING_COMMANDS: ReadonlySet<string> = new Set(['rm', 'rmdir']);
 const EMPTY_ANCESTRY: AutoReviewAncestry = { authorization: [], callDecisions: {} };
 
+interface WorkToMerge {
+  readonly id: string;
+  readonly title: string;
+  /** The branch it goes into. */
+  readonly into: string;
+}
+
 export class AutoReviewService extends Service implements IAutoReviewService {
   declare readonly _serviceBrand: undefined;
   private warnedUnavailable = false;
@@ -92,12 +115,15 @@ export class AutoReviewService extends Service implements IAutoReviewService {
     @IAgentLoopService private readonly loop: IAgentLoopService,
     @ISessionAutoReviewService private readonly sessionReview: ISessionAutoReviewService,
     @ISessionWorkspaceContext private readonly workspace: ISessionWorkspaceContext,
-    @IAgentLifecycleService agentLifecycle: IAgentLifecycleService,
+    @IAgentLifecycleService private readonly agentLifecycle: IAgentLifecycleService,
     @ref(ISessionWorkdir) private readonly workdir: LiveRef<ISessionWorkdir>,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @ILogService private readonly log: ILogService,
     @IBashParserService private readonly bashParser: IBashParserService,
+    @ref(ISessionThreadsService) private readonly threads?: LiveRef<ISessionThreadsService>,
+    @ref(ISessionProjectService) private readonly project?: LiveRef<ISessionProjectService>,
+    @ref(IProjectWorktreeService) private readonly worktrees?: LiveRef<IProjectWorktreeService>,
   ) {
     super();
     this._register(this.states.contributeState(autoReviewCallDecisionsKey));
@@ -117,7 +143,9 @@ export class AutoReviewService extends Service implements IAutoReviewService {
     }));
     this._register(
       permissionGate.registerReviewer(
-        createAutoReviewReviewer(flags, modeService, policyService, this),
+        createAutoReviewReviewer(flags, modeService, policyService, this, isProjectThreadAgent(this.scopeContext.meta), (context) =>
+          this.userWroteInTurn(context),
+        ),
       ),
     );
   }
@@ -127,7 +155,10 @@ export class AutoReviewService extends Service implements IAutoReviewService {
   }
 
   humanAuthorization(): readonly ReviewText[] {
-    const own = extractAuthorization(this.loop.history()).filter((entry) => entry.role === 'human-instruction');
+    const briefIds = this.briefIds();
+    const history = this.loop.history();
+    const written = briefIds.size === 0 ? history : history.filter(({ id }) => id === undefined || !briefIds.has(id));
+    const own = extractAuthorization(written).filter((entry) => entry.role === 'human-instruction');
     return [...this.inheritedAuthorization(), ...own];
   }
 
@@ -155,6 +186,8 @@ export class AutoReviewService extends Service implements IAutoReviewService {
         binding,
         signal: context.signal,
         messages,
+        ...(isProjectThreadAgent(this.scopeContext.meta) ? { projectChat: true as const } : {}),
+        ...(isProjectMerge(context) ? { projectMerge: true as const } : {}),
       });
       context.signal.throwIfAborted();
     } catch (error) {
@@ -241,6 +274,28 @@ export class AutoReviewService extends Service implements IAutoReviewService {
     const cwd = this.workspace.workDir;
     const projectInstructions = await abortable(this.sessionReview.projectInstructions(), signal);
     const gitStatus = await abortable(this.readGitStatus(cwd, context), signal);
+    if (isProjectThreadAgent(this.scopeContext.meta)) {
+      const standing = await abortable(this.projectEntries(), signal);
+      return renderReviewRequest(
+        [...standing, ...this.projectThreadHistory()],
+        projectInstructions.agentsMd,
+        projectInstructions.agentsMdPaths,
+        cwd,
+        context,
+        gitStatus,
+      );
+    }
+    if (isProjectMerge(context)) {
+      const [standing, work] = await abortable(Promise.all([this.instructionsEntries(), this.workToMerge(context)]), signal);
+      return renderReviewRequest(
+        [...standing, ...this.coordinatorHistory(context, work)],
+        projectInstructions.agentsMd,
+        projectInstructions.agentsMdPaths,
+        cwd,
+        { ...context, args: { ...(context.args as object), work: work.map(({ title, into }) => ({ title, into })) } },
+        gitStatus,
+      );
+    }
     return buildReviewMessages(
       history,
       this.inheritedAuthorization(),
@@ -251,6 +306,71 @@ export class AutoReviewService extends Service implements IAutoReviewService {
       this.bashParser,
       this.callDecisions(),
       gitStatus,
+    );
+  }
+
+  /** Read for each review, so a change of the Instructions counts at once. */
+  private async projectEntries(): Promise<readonly unknown[]> {
+    const [instructions, threads] = await Promise.all([
+      this.instructionsEntries(),
+      this.threads?.current?.list().catch(() => []),
+    ]);
+    return [...instructions, ...branchEntries(threads ?? [], this.scopeContext.agentId)];
+  }
+
+  private async instructionsEntries(): Promise<readonly unknown[]> {
+    return projectInstructionsEntries(await this.project?.current?.instructionsForReview?.().catch(() => undefined));
+  }
+
+  private userWroteInTurn({ turnId, toolCall }: PermissionPolicyContext): boolean {
+    return userWroteInTurn(this.loop, turnId, toolCall.id);
+  }
+
+  private async workToMerge({ args }: PermissionPolicyContext): Promise<readonly WorkToMerge[]> {
+    const ids = (args as { readonly thread_ids?: readonly string[] }).thread_ids ?? [];
+    const projectId = this.project?.current?.projectId;
+    const records = projectId === undefined ? [] : await this.worktrees?.current?.list(projectId).catch(() => []);
+    return ids.map((id) => ({
+      id,
+      title: this.threads?.current?.getSync(id)?.title ?? id,
+      into: records?.find((record) => (record.threadId ?? record.lastThreadId) === id)?.targetBranch ?? 'unknown',
+    }));
+  }
+
+  /** When the user has just written, that message is the newest word; otherwise a restriction may stand in a sub-session. */
+  private coordinatorHistory(context: PermissionPolicyContext, work: readonly WorkToMerge[]): readonly unknown[] {
+    const own = this.conversationOf(MAIN_AGENT_ID) ?? { messages: this.loop.history(), waiting: [], times: new Map() };
+    const subSessions = this.userWroteInTurn(context)
+      ? []
+      : work.map(({ id, title }) => ({ title, conversation: this.conversationOf(id), briefIds: this.briefIdsOf(id) }));
+    return coordinatorHistory(own, subSessions, this.bashParser, this.callDecisions());
+  }
+
+  private conversationOf(agentId: string): Conversation | undefined {
+    const agent = this.agentLifecycle.handleOf(agentId)?.accessor;
+    return agent === undefined ? undefined : conversationOf(agent.get(IAgentLoopService), agent.get(IWireService));
+  }
+
+  /** The coordinator's brief where it is stored as a message of the user; empty for agents that are no thread. */
+  private briefIds(): ReadonlySet<string> {
+    const { agentId, meta } = this.scopeContext;
+    return isProjectThreadAgent(meta) ? this.briefIdsOf(agentId) : new Set();
+  }
+
+  private briefIdsOf(agentId: string): ReadonlySet<string> {
+    const brief = this.threads?.current?.getSync(agentId)?.brief;
+    const wire = this.agentLifecycle.handleOf(agentId)?.accessor.get(IWireService);
+    return brief === undefined || wire === undefined ? new Set() : briefMessageIds(wire, brief);
+  }
+
+  /** The user's words in the project chat are read for each review: the snapshot of the start gets out of date. */
+  private projectThreadHistory(): readonly unknown[] {
+    const threadId = this.scopeContext.agentId;
+    return projectThreadHistory(
+      { ...(this.conversationOf(threadId) ?? { messages: this.loop.history(), times: new Map() }), threadId, briefIds: this.briefIds() },
+      this.conversationOf(MAIN_AGENT_ID),
+      this.bashParser,
+      this.callDecisions(),
     );
   }
 

@@ -78,24 +78,31 @@ export function clearTurnFileHistorySession(sessionId: string): void {
   }
 }
 
+function turnKey(sessionId: string, turnId: number, agentId: string | undefined): string {
+  return agentId === undefined ? `${sessionId}:${turnId}` : `${sessionId}:${agentId}:${turnId}`;
+}
+
 export function turnFileChangesFetcher(
   getSessionId: () => string | undefined,
   getReadOptions?: () => ReadRequestOptions | undefined,
+  getAgentId?: () => string | undefined,
 ): FetchTurnFileChanges {
   const fetchChanges = (turnId: number): Promise<TurnFileChangesResult> => {
     const sessionId = getSessionId();
     const options = getReadOptions?.();
     if (!sessionId) return Promise.resolve(undefined);
     if (options?.signal?.aborted) return Promise.resolve('cancelled');
-    const key = `${sessionId}:${turnId}`;
+    const agentId = getAgentId?.();
+    const key = turnKey(sessionId, turnId, agentId);
     return memoPromise(
       cache,
       key,
       () => {
         const api = getClientApi();
-        return options === undefined
+        const request = agentId === undefined ? options : { ...options, agentId };
+        return request === undefined
           ? api.getTurnFileChanges(sessionId, turnId)
-          : api.getTurnFileChanges(sessionId, turnId, options);
+          : api.getTurnFileChanges(sessionId, turnId, request);
       },
       (pending, value) => {
         if (value === 'unrecorded') {
@@ -128,7 +135,7 @@ export function turnFileChangesFetcher(
   };
   const peek = (turnId: number): TurnFileChangesResult => {
     const sessionId = getSessionId();
-    return sessionId ? settled.get(`${sessionId}:${turnId}`) : undefined;
+    return sessionId ? settled.get(turnKey(sessionId, turnId, getAgentId?.())) : undefined;
   };
   return Object.assign(fetchChanges, { getSignal: () => getReadOptions?.()?.signal, peek });
 }
@@ -140,17 +147,18 @@ export function turnFileContentFetcher(
   path: string,
   phase: 'start' | 'end',
   sessionId?: string,
+  agentId?: string,
 ) => Promise<TurnFileHistoryContent | undefined> {
-  return (turnId, path, phase, sourceSessionId) => {
+  return (turnId, path, phase, sourceSessionId, agentId) => {
     const sessionId = sourceSessionId ?? getSessionId();
     if (!sessionId) return Promise.resolve(undefined);
-    const key = `${sessionId}:${turnId}:${phase}:${path}`;
+    const key = `${turnKey(sessionId, turnId, agentId)}:${phase}:${path}`;
     return memoPromise(
       contentCache,
       key,
       () =>
         getClientApi()
-          .getTurnFileContent(sessionId, turnId, path, phase)
+          .getTurnFileContent(sessionId, turnId, path, phase, ...(agentId === undefined ? [] : [agentId]))
           .then((content) => content ?? undefined),
       (pending, content) => {
         if (contentCache.get(key) !== pending) return;

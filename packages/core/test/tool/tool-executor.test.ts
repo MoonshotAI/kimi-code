@@ -142,6 +142,33 @@ describe('ToolExecutor', () => {
     ]);
   });
 
+  it('asks again after the wait before execution, and a refusal then keeps the tool from running', async () => {
+    let allowed = true;
+    let release = (): void => {};
+    const execute = vi.fn(() => ({ content: textToolContent('done') }));
+    const cleanUp = vi.fn();
+    const executor = new ToolExecutor([defineTool('waiting', { execute })], {
+      hook: {
+        permitting: () => (allowed ? undefined : { reject: 'too early' }),
+        beforeExecute: async (context) => {
+          context.defer(cleanUp);
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        },
+        confirming: () => (allowed ? undefined : { reject: 'no longer allowed' }),
+      },
+    });
+    const handler = executor.execute(toolCall('waiting-1', 'waiting'), undefined);
+    await vi.waitFor(() => expect(handler.snapshot().phase).toBe('before-execute'));
+    allowed = false;
+    release();
+    const result = await handler.wait();
+    expect(result.outcome).toMatchObject({ type: 'failed', error: { type: 'rejected', reason: 'no longer allowed' } });
+    expect(execute).not.toHaveBeenCalled();
+    expect(cleanUp).toHaveBeenCalledTimes(1);
+  });
+
   it('prepares rewritten validating args before starting admission and permitting', async () => {
     const preparedArgs: unknown[] = [];
     const starting = vi.fn(() => undefined);

@@ -30,6 +30,7 @@ import {
 export class AgentPermissionGate extends Service implements IAgentPermissionGate {
   declare readonly _serviceBrand: undefined;
   private readonly authorizationRules = new Set<ToolAuthorizationRule>();
+  private readonly repeatedRules = new Set<ToolAuthorizationRule>();
   private reviewer: PermissionGateReviewer | undefined;
 
   constructor(
@@ -42,6 +43,7 @@ export class AgentPermissionGate extends Service implements IAgentPermissionGate
   ) {
     super();
     this._register(toolExecutor.registerPermitting((context) => this.permit(context)));
+    this._register(toolExecutor.registerConfirming((context) => this.confirm(context)));
   }
 
   data(): PermissionData {
@@ -51,10 +53,15 @@ export class AgentPermissionGate extends Service implements IAgentPermissionGate
     };
   }
 
-  registerAuthorization(rule: ToolAuthorizationRule): IDisposable {
+  registerAuthorization(
+    rule: ToolAuthorizationRule,
+    options?: { readonly repeatBeforeExecution?: boolean },
+  ): IDisposable {
     this.authorizationRules.add(rule);
+    if (options?.repeatBeforeExecution === true) this.repeatedRules.add(rule);
     return toDisposable(() => {
       this.authorizationRules.delete(rule);
+      this.repeatedRules.delete(rule);
     });
   }
 
@@ -63,6 +70,13 @@ export class AgentPermissionGate extends Service implements IAgentPermissionGate
     return toDisposable(() => {
       if (this.reviewer === reviewer) this.reviewer = undefined;
     });
+  }
+
+  private async confirm(decisionContext: AgentToolDecisionContext): Promise<ToolCallRejection | void> {
+    for (const rule of this.repeatedRules) {
+      const decision = await rule(decisionContext);
+      if (decision?.kind === 'deny') return rejectToolCall(decisionContext, decision.result);
+    }
   }
 
   private async permit(decisionContext: AgentToolDecisionContext): Promise<ToolCallRejection | void> {

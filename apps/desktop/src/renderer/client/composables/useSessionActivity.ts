@@ -7,6 +7,7 @@ import { closeSessionBusyWindow, openSessionBusyWindow } from '../lib/perfTracki
 import { approvalsStore } from '../stores/approvals';
 import { promptStore } from '../stores/prompt';
 import { sessionsStore } from '../stores/sessions';
+import { isProjectChatRequest } from './projectRequests';
 import { useMainConversation } from './useMainConversation';
 import { useOptimisticPrompts } from './useOptimisticPrompts';
 
@@ -65,11 +66,15 @@ function createSessionActivity() {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return 'idle';
 
+    const inProject = sessionsStore().sessions.find((session) => session.id === sid)?.projectId !== undefined;
+    const fromChat = (request: { agentId?: string }): boolean =>
+      !inProject || isProjectChatRequest(request.agentId);
+
     const approvals = approvalsStore().approvalsBySession[sid] ?? [];
-    if (approvals.length > 0) return 'awaiting-approval';
+    if (approvals.some(fromChat)) return 'awaiting-approval';
 
     const questionList = approvalsStore().questionsBySession[sid] ?? [];
-    if (questionList.length > 0) return 'awaiting-question';
+    if (questionList.some(fromChat)) return 'awaiting-question';
 
     if (working.value) return 'running';
 

@@ -1,0 +1,1334 @@
+{
+ "main": [
+  {
+   "turn_id": "t_27e0f837709e",
+   "ordinal": 0,
+   "kind": "agent",
+   "status": "ended",
+   "started_at": "2026-12-24T03:26:30.788Z",
+   "steps": [],
+   "items": [
+    {
+     "type": "assistant_message",
+     "item_id": "t_27e0f837709e#0",
+     "status": "ended",
+     "outcome": "completed",
+     "created_at": "2026-12-24T03:26:30.788Z",
+     "text": "Welcome to **Release train**. I'm the coordinator of this project, and I work in `workspace`.\n\nTell me what you want done. I'll split the work into threads that run in parallel. They open at the side, and you can write to one from here by typing @ and its name. Files and instructions you add are shared with every thread.\n\nWhat should we work on first?"
+    }
+   ],
+   "outcome": "completed",
+   "ended_at": "2026-12-24T03:26:30.788Z",
+   "duration_ms": 0
+  },
+  {
+   "turn_id": "t_bef95624f778",
+   "ordinal": 1,
+   "kind": "agent",
+   "status": "ended",
+   "turn_number": 0,
+   "started_at": "2026-12-24T03:26:31.774Z",
+   "steps": [
+    {
+     "index": 1,
+     "outcome": "completed",
+     "started_at": "2026-12-24T03:26:32.006Z",
+     "ended_at": "2026-12-24T03:26:32.145Z",
+     "finish_reason": "end_turn"
+    }
+   ],
+   "items": [
+    {
+     "type": "user_message",
+     "item_id": "msg_807f7df8-0a6",
+     "status": "ended",
+     "outcome": "completed",
+     "created_at": "2026-12-24T03:26:31.774Z",
+     "prompt_ids": [],
+     "placement": "opener",
+     "origin": {
+      "kind": "project_message",
+      "message_id": "msg_807f7df8-0a6",
+      "from_agent_id": "thread-fix-auth-login-1d47",
+      "from_label": "Fix [auth] login",
+      "summary": "Changed [login.ts](src/login.ts) and items[0] so that login works.",
+      "delivery": "turn",
+      "report": {
+       "status": "idle",
+       "outcome": "completed"
+      }
+     },
+     "text": "[Message from Fix [auth] login — Changed [login.ts](src/login.ts) and items[0] so that login works.]\n\nThread \"Fix [auth] login\" (thread-fix-auth-login-1d47) finished its turn (status: idle).\n\nChanged [login.ts](src/login.ts) and items[0] so that login works.",
+     "attachments": [],
+     "skills": []
+    },
+    {
+     "type": "assistant_message",
+     "item_id": "536551b1-305f-4f55-bb8d-4ee6cf76bada:0",
+     "step_index": 1,
+     "status": "ended",
+     "outcome": "completed",
+     "created_at": "2026-12-24T03:26:32.136Z",
+     "text": "Noted."
+    }
+   ],
+   "outcome": "completed",
+   "ended_at": "2026-12-24T03:26:32.146Z",
+   "duration_ms": 369,
+   "continuation": "none"
+  },
+  {
+   "turn_id": "t_e47333011f13",
+   "ordinal": 2,
+   "kind": "agent",
+   "status": "ended",
+   "turn_number": 1,
+   "started_at": "2026-12-24T03:26:32.438Z",
+   "steps": [
+    {
+     "index": 1,
+     "outcome": "completed",
+     "started_at": "2026-12-24T03:26:32.593Z",
+     "ended_at": "2026-12-24T03:26:32.618Z",
+     "finish_reason": "end_turn"
+    }
+   ],
+   "items": [
+    {
+     "type": "user_message",
+     "item_id": "msg_6815c2a1-d8e",
+     "status": "ended",
+     "outcome": "completed",
+     "created_at": "2026-12-24T03:26:32.438Z",
+     "prompt_ids": [],
+     "placement": "opener",
+     "origin": {
+      "kind": "project_message",
+      "message_id": "msg_6815c2a1-d8e",
+      "from_agent_id": "thread-fix-auth-login-1d47",
+      "from_label": "Fix [auth] login",
+      "summary": "It could not finish: the model is gone",
+      "delivery": "turn",
+      "report": {
+       "status": "failed",
+       "outcome": "failed",
+       "reason": "the model is gone"
+      }
+     },
+     "text": "[Message from Fix [auth] login — It could not finish: the model is gone]\n\nThread \"Fix [auth] login\" (thread-fix-auth-login-1d47) finished its turn (status: failed).\nIt could not finish: the model is gone",
+     "attachments": [],
+     "skills": []
+    },
+    {
+     "type": "assistant_message",
+     "item_id": "6fb54fee-7a1a-4756-ae16-b4551f5cd40a:0",
+     "step_index": 1,
+     "status": "ended",
+     "outcome": "completed",
+     "created_at": "2026-12-24T03:26:32.616Z",
+     "text": "Noted."
+    }
+   ],
+   "outcome": "completed",
+   "ended_at": "2026-12-24T03:26:32.618Z",
+   "duration_ms": 175,
+   "continuation": "none"
+  },
+  {
+   "turn_id": "t_2cecff8a0a17",
+   "ordinal": 3,
+   "kind": "agent",
+   "status": "ended",
+   "turn_number": 2,
+   "started_at": "2026-12-24T03:26:33.165Z",
+   "steps": [
+    {
+     "index": 1,
+     "outcome": "completed",
+     "started_at": "2026-12-24T03:26:33.369Z",
+     "ended_at": "2026-12-24T03:26:33.395Z",
+     "finish_reason": "end_turn"
+    }
+   ],
+   "items": [
+    {
+     "type": "user_message",
+     "item_id": "msg_db984f7c-1c5",
+     "status": "ended",
+     "outcome": "completed",
+     "created_at": "2026-12-24T03:26:33.165Z",
+     "prompt_ids": [],
+     "placement": "opener",
+     "origin": {
+      "kind": "project_message",
+      "message_id": "msg_db984f7c-1c5",
+      "from_agent_id": "thread-fix-auth-login-1d47",
+      "from_label": "Fix [auth] login",
+      "summary": "Second completed turn.",
+      "delivery": "turn",
+      "report": {
+       "status": "idle",
+       "outcome": "completed"
+      }
+     },
+     "text": "[Message from Fix [auth] login — Second completed turn.]\n\nThread \"Fix [auth] login\" (thread-fix-auth-login-1d47) finished its turn (status: idle).\n\nSecond completed turn.",
+     "attachments": [],
+     "skills": []
+    },
+    {
+     "type": "assistant_message",
+     "item_id": "64a4aa22-403d-4344-80da-33ebd8721d45:0",
+     "step_index": 1,
+     "status": "ended",
+     "outcome": "completed",
+     "created_at": "2026-12-24T03:26:33.393Z",
+     "text": "Noted."
+    }
+   ],
+   "outcome": "completed",
+   "ended_at": "2026-12-24T03:26:33.395Z",
+   "duration_ms": 196,
+   "continuation": "none"
+  },
+  {
+   "turn_id": "t_f6db71cc8955",
+   "ordinal": 4,
+   "kind": "agent",
+   "status": "ended",
+   "turn_number": 3,
+   "started_at": "2026-12-24T03:26:33.824Z",
+   "steps": [
+    {
+     "index": 1,
+     "outcome": "completed",
+     "started_at": "2026-12-24T03:26:34.012Z",
+     "ended_at": "2026-12-24T03:26:34.087Z",
+     "finish_reason": "end_turn"
+    }
+   ],
+   "items": [
+    {
+     "type": "user_message",
+     "item_id": "msg_15df26be-6ec",
+     "status": "ended",
+     "outcome": "completed",
+     "created_at": "2026-12-24T03:26:33.824Z",
+     "prompt_ids": [],
+     "placement": "opener",
+     "origin": {
+      "kind": "project_message",
+      "message_id": "msg_15df26be-6ec",
+      "from_agent_id": "thread-fix-auth-login-1d47",
+      "from_label": "Fix [auth] login",
+      "summary": "It was stopped by the user at step 2 of 2: Plan changed.",
+      "delivery": "turn",
+      "report": {
+       "status": "stopped",
+       "outcome": "stopped",
+       "reason": "Plan changed.",
+       "step_index": 2,
+       "step_count": 2
+      }
+     },
+     "text": "[Message from Fix [auth] login — It was stopped by the user at step 2 of 2: Plan changed.]\n\nThread \"Fix [auth] login\" (thread-fix-auth-login-1d47) finished its turn (status: stopped).\nIt was stopped by the user at step 2 of 2: Plan changed.",
+     "attachments": [],
+     "skills": []
+    },
+    {
+     "type": "assistant_message",
+     "item_id": "720113cb-ad51-4145-ab13-34c704ba0585:0",
+     "step_index": 1,
+     "status": "ended",
+     "outcome": "completed",
+     "created_at": "2026-12-24T03:26:34.086Z",
+     "text": "Noted."
+    }
+   ],
+   "outcome": "completed",
+   "ended_at": "2026-12-24T03:26:34.088Z",
+   "duration_ms": 263,
+   "continuation": "none"
+  },
+  {
+   "turn_id": "t_d759f922b34c",
+   "ordinal": 5,
+   "kind": "agent",
+   "status": "ended",
+   "turn_number": 4,
+   "started_at": "2026-12-24T03:26:34.473Z",
+   "steps": [
+    {
+     "index": 1,
+     "outcome": "completed",
+     "started_at": "2026-12-24T03:26:34.532Z",
+     "ended_at": "2026-12-24T03:26:34.789Z",
+     "finish_reason": "tool_use"
+    },
+    {
+     "index": 2,
+     "outcome": "completed",
+     "started_at": "2026-12-24T03:26:34.797Z",
+     "ended_at": "2026-12-24T03:26:34.957Z",
+     "finish_reason": "tool_use"
+    },
+    {
+     "index": 3,
+     "outcome": "completed",
+     "started_at": "2026-12-24T03:26:34.962Z",
+     "ended_at": "2026-12-24T03:26:35.155Z",
+     "finish_reason": "tool_use"
+    },
+    {
+     "index": 4,
+     "outcome": "completed",
+     "started_at": "2026-12-24T03:26:35.171Z",
+     "ended_at": "2026-12-24T03:26:35.271Z",
+     "finish_reason": "end_turn"
+    }
+   ],
+   "items": [
+    {
+     "type": "user_message",
+     "item_id": "prompt_d7020f50-207f-4632-a6f7-127781e45565",
+     "status": "ended",
+     "outcome": "completed",
+     "created_at": "2026-12-24T03:26:34.473Z",
+     "prompt_ids": [
+      "prompt_d7020f50-207f-4632-a6f7-127781e45565"
+     ],
+     "placement": "opener",
+     "origin": {
+      "kind": "user"
+     },
+     "text": "Do things.",
+     "attachments": [],
+     "skills": []
+    },
+    {
+     "type": "tool_call",
+     "item_id": "call_10_0",
+     "step_index": 1,
+     "status": "ended",
+     "created_at": "2026-12-24T03:26:34.664Z",
+     "name": "RoleWrite",
+     "input": {
+      "role": "reviewer",
+      "when_to_use": "Use it for [big] reviews"
+     },
+     "started_at": "2026-12-24T03:26:34.664Z",
+     "outcome": "completed",
+     "output": "{\"role_id\":\"reviewer\",\"name\":\"Reviewer\",\"created\":false,\"changes\":[{\"field\":\"when_to_use\",\"before\":\"When a change is finished, or a branch needs a second look.\",\"after\":\"Use it for [big] reviews\"}]}",
+     "ended_at": "2026-12-24T03:26:34.787Z"
+    },
+    {
+     "type": "tool_call",
+     "item_id": "call_11_0",
+     "step_index": 2,
+     "status": "ended",
+     "created_at": "2026-12-24T03:26:34.878Z",
+     "name": "RoleWrite",
+     "input": {
+      "name": "Tester",
+      "instructions": "Test."
+     },
+     "started_at": "2026-12-24T03:26:34.878Z",
+     "outcome": "completed",
+     "output": "{\"role_id\":\"tester\",\"name\":\"Tester\",\"created\":true,\"changes\":[{\"field\":\"name\",\"after\":\"Tester\"},{\"field\":\"prompt\",\"after\":\"Test.\"},{\"field\":\"icon\",\"after\":\"terminal\"},{\"field\":\"color\",\"after\":\"indigo\"}]}",
+     "ended_at": "2026-12-24T03:26:34.955Z"
+    },
+    {
+     "type": "tool_call",
+     "item_id": "call_12_0",
+     "step_index": 3,
+     "status": "ended",
+     "created_at": "2026-12-24T03:26:35.124Z",
+     "name": "SendMessage",
+     "input": {
+      "to": [
+       "thread-north-819e",
+       "thread-south-aef3"
+      ],
+      "summary": "Close [early]",
+      "content": "Close at noon. See [North](kimi-code://threads/thread-north-819e)."
+     },
+     "started_at": "2026-12-24T03:26:35.124Z",
+     "outcome": "completed",
+     "output": "{\"ok\":true,\"message_id\":\"msg_2617e2be-fbf\",\"to\":[\"thread-north-819e\",\"thread-south-aef3\"],\"target_label\":\"North, South\",\"summary\":\"Close [early]\",\"delivery\":\"turn\",\"accepted_as\":\"turn\",\"deliveries\":[{\"thread_id\":\"thread-north-819e\",\"accepted_as\":\"turn\"},{\"thread_id\":\"thread-south-aef3\",\"accepted_as\":\"turn\"}],\"note\":\"Thread will process this asynchronously and report back automatically. Do not poll ThreadList.\"}",
+     "ended_at": "2026-12-24T03:26:35.153Z"
+    },
+    {
+     "type": "assistant_message",
+     "item_id": "426d11b2-e8a7-40ad-9f62-c27b38a01057:0",
+     "step_index": 4,
+     "status": "ended",
+     "outcome": "completed",
+     "created_at": "2026-12-24T03:26:35.264Z",
+     "text": "Told both."
+    }
+   ],
+   "outcome": "completed",
+   "ended_at": "2026-12-24T03:26:35.271Z",
+   "duration_ms": 796,
+   "continuation": "none"
+  },
+  {
+   "turn_id": "t_237798852491",
+   "ordinal": 6,
+   "kind": "agent",
+   "status": "ended",
+   "turn_number": 5,
+   "started_at": "2026-12-24T03:26:35.543Z",
+   "steps": [
+    {
+     "index": 1,
+     "outcome": "completed",
+     "started_at": "2026-12-24T03:26:35.644Z",
+     "ended_at": "2026-12-24T03:26:35.659Z",
+     "finish_reason": "end_turn"
+    }
+   ],
+   "items": [
+    {
+     "type": "user_message",
+     "item_id": "msg_43ed2ba2-e8c",
+     "status": "ended",
+     "outcome": "completed",
+     "created_at": "2026-12-24T03:26:35.543Z",
+     "prompt_ids": [],
+     "placement": "opener",
+     "origin": {
+      "kind": "project_message",
+      "message_id": "msg_43ed2ba2-e8c",
+      "from_agent_id": "thread-north-819e",
+      "from_label": "North",
+      "summary": "Closing.",
+      "delivery": "turn",
+      "report": {
+       "status": "idle",
+       "outcome": "completed"
+      }
+     },
+     "text": "[Message from North — Closing.]\n\nThread \"North\" (thread-north-819e) finished its turn (status: idle).\n\nClosing.",
+     "attachments": [],
+     "skills": []
+    },
+    {
+     "type": "assistant_message",
+     "item_id": "9dcdfeb2-fb55-4e26-81e9-4be549543857:0",
+     "step_index": 1,
+     "status": "ended",
+     "outcome": "completed",
+     "created_at": "2026-12-24T03:26:35.658Z",
+     "text": "Noted."
+    }
+   ],
+   "outcome": "completed",
+   "ended_at": "2026-12-24T03:26:35.659Z",
+   "duration_ms": 113,
+   "continuation": "turn"
+  },
+  {
+   "turn_id": "t_f37b06e5a1e8",
+   "ordinal": 7,
+   "kind": "agent",
+   "status": "ended",
+   "turn_number": 6,
+   "started_at": "2026-12-24T03:26:35.661Z",
+   "steps": [
+    {
+     "index": 1,
+     "outcome": "completed",
+     "started_at": "2026-12-24T03:26:35.754Z",
+     "ended_at": "2026-12-24T03:26:35.775Z",
+     "finish_reason": "end_turn"
+    }
+   ],
+   "items": [
+    {
+     "type": "user_message",
+     "item_id": "msg_d65e84c6-946",
+     "status": "ended",
+     "outcome": "completed",
+     "created_at": "2026-12-24T03:26:35.661Z",
+     "prompt_ids": [],
+     "placement": "opener",
+     "origin": {
+      "kind": "project_message",
+      "message_id": "msg_d65e84c6-946",
+      "from_agent_id": "thread-south-aef3",
+      "from_label": "South",
+      "summary": "Closing.",
+      "delivery": "turn",
+      "report": {
+       "status": "idle",
+       "outcome": "completed"
+      }
+     },
+     "text": "[Message from South — Closing.]\n\nThread \"South\" (thread-south-aef3) finished its turn (status: idle).\n\nClosing.",
+     "attachments": [],
+     "skills": []
+    },
+    {
+     "type": "assistant_message",
+     "item_id": "d9004285-087e-40a4-8a01-34db25dccb8b:0",
+     "step_index": 1,
+     "status": "ended",
+     "outcome": "completed",
+     "created_at": "2026-12-24T03:26:35.772Z",
+     "text": "Noted."
+    }
+   ],
+   "outcome": "completed",
+   "ended_at": "2026-12-24T03:26:35.775Z",
+   "duration_ms": 113,
+   "continuation": "none"
+  },
+  {
+   "turn_id": "t_3005658739ed",
+   "ordinal": 8,
+   "kind": "agent",
+   "status": "ended",
+   "turn_number": 7,
+   "started_at": "2026-12-24T03:26:35.878Z",
+   "steps": [
+    {
+     "index": 1,
+     "outcome": "completed",
+     "started_at": "2026-12-24T03:26:36.045Z",
+     "ended_at": "2026-12-24T03:26:36.290Z",
+     "finish_reason": "tool_use"
+    }
+   ],
+   "items": [
+    {
+     "type": "user_message",
+     "item_id": "prompt_256b9f0e-1a78-477d-b95c-84f83fc2e156",
+     "status": "ended",
+     "outcome": "completed",
+     "created_at": "2026-12-24T03:26:35.878Z",
+     "prompt_ids": [
+      "prompt_256b9f0e-1a78-477d-b95c-84f83fc2e156"
+     ],
+     "placement": "opener",
+     "origin": {
+      "kind": "user"
+     },
+     "text": "[North](kimi-code://threads/thread-north-819e) Look here please",
+     "attachments": [],
+     "skills": []
+    },
+    {
+     "type": "tool_call",
+     "item_id": "call_18_0",
+     "step_index": 1,
+     "status": "ended",
+     "created_at": "2026-12-24T03:26:36.259Z",
+     "name": "ForwardMessage",
+     "input": {
+      "to": "thread-north-819e",
+      "note": "see lines [10-20] of a.ts"
+     },
+     "started_at": "2026-12-24T03:26:36.259Z",
+     "outcome": "completed",
+     "output": "{\"ok\":true,\"forwarded\":true,\"message_id\":\"msg_518f2a3e-896\",\"to\":\"thread-north-819e\",\"target_label\":\"North\",\"summary\":\"@North Look here please\",\"note\":\"see lines [10-20] of a.ts\",\"forwarded_text\":\"@North Look here please\",\"delivery\":\"turn\",\"accepted_as\":\"turn\"}",
+     "ended_at": "2026-12-24T03:26:36.288Z"
+    }
+   ],
+   "outcome": "completed",
+   "ended_at": "2026-12-24T03:26:36.295Z",
+   "duration_ms": 415,
+   "continuation": "none"
+  },
+  {
+   "turn_id": "t_652f5b4a5a43",
+   "ordinal": 9,
+   "kind": "agent",
+   "status": "ended",
+   "turn_number": 8,
+   "started_at": "2026-12-24T03:26:36.392Z",
+   "steps": [
+    {
+     "index": 1,
+     "outcome": "completed",
+     "started_at": "2026-12-24T03:26:36.506Z",
+     "ended_at": "2026-12-24T03:26:36.521Z",
+     "finish_reason": "end_turn"
+    }
+   ],
+   "items": [
+    {
+     "type": "user_message",
+     "item_id": "msg_4136b91a-8b6",
+     "status": "ended",
+     "outcome": "completed",
+     "created_at": "2026-12-24T03:26:36.392Z",
+     "prompt_ids": [],
+     "placement": "opener",
+     "origin": {
+      "kind": "project_message",
+      "message_id": "msg_4136b91a-8b6",
+      "from_agent_id": "thread-north-819e",
+      "from_label": "North",
+      "summary": "Closing.",
+      "delivery": "turn",
+      "report": {
+       "status": "idle",
+       "outcome": "completed"
+      }
+     },
+     "text": "[Message from North — Closing.]\n\nThread \"North\" (thread-north-819e) finished its turn (status: idle).\n\nClosing.",
+     "attachments": [],
+     "skills": []
+    },
+    {
+     "type": "assistant_message",
+     "item_id": "c354d8ab-8b2f-4032-9a5c-2cc8385bc0d4:0",
+     "step_index": 1,
+     "status": "ended",
+     "outcome": "completed",
+     "created_at": "2026-12-24T03:26:36.519Z",
+     "text": "Noted."
+    }
+   ],
+   "outcome": "completed",
+   "ended_at": "2026-12-24T03:26:36.521Z",
+   "duration_ms": 128,
+   "continuation": "none"
+  },
+  {
+   "turn_id": "t_dfccb896198c",
+   "ordinal": 10,
+   "kind": "agent",
+   "status": "ended",
+   "turn_number": 9,
+   "started_at": "2026-12-24T03:26:36.857Z",
+   "steps": [
+    {
+     "index": 1,
+     "outcome": "completed",
+     "started_at": "2026-12-24T03:26:36.921Z",
+     "ended_at": "2026-12-24T03:26:36.940Z",
+     "finish_reason": "tool_use"
+    },
+    {
+     "index": 2,
+     "outcome": "completed",
+     "started_at": "2026-12-24T03:26:36.966Z",
+     "ended_at": "2026-12-24T03:26:37.035Z",
+     "finish_reason": "tool_use"
+    },
+    {
+     "index": 3,
+     "outcome": "completed",
+     "started_at": "2026-12-24T03:26:37.040Z",
+     "ended_at": "2026-12-24T03:26:37.055Z",
+     "finish_reason": "end_turn"
+    }
+   ],
+   "items": [
+    {
+     "type": "user_message",
+     "item_id": "prompt_79862870-14e2-4db8-b7b6-a8276db7218c",
+     "status": "ended",
+     "outcome": "completed",
+     "created_at": "2026-12-24T03:26:36.857Z",
+     "prompt_ids": [
+      "prompt_79862870-14e2-4db8-b7b6-a8276db7218c"
+     ],
+     "placement": "opener",
+     "origin": {
+      "kind": "user"
+     },
+     "text": "Answer it.",
+     "attachments": [],
+     "skills": []
+    },
+    {
+     "type": "tool_call",
+     "item_id": "call_22_0",
+     "step_index": 1,
+     "status": "ended",
+     "created_at": "2026-12-24T03:26:36.936Z",
+     "name": "ResolveThreadInteraction",
+     "input": {
+      "interaction_id": "question_56c575c7-8b03-4dbf-b5ca-dc683fe6740b",
+      "answers": {
+       "Which branch?": "main"
+      }
+     },
+     "started_at": "2026-12-24T03:26:36.936Z",
+     "outcome": "completed",
+     "output": "{\"resolved\":true,\"already_resolved\":false,\"interaction_id\":\"question_56c575c7-8b03-4dbf-b5ca-dc683fe6740b\",\"thread_id\":\"thread-asker-e9e8\",\"thread_title\":\"Asker\",\"kind\":\"question\",\"message\":\"Answered question for thread \\\"thread-asker-e9e8\\\".\"}",
+     "ended_at": "2026-12-24T03:26:36.940Z"
+    },
+    {
+     "type": "tool_call",
+     "item_id": "call_23_0",
+     "step_index": 2,
+     "status": "ended",
+     "created_at": "2026-12-24T03:26:37.034Z",
+     "name": "ResolveThreadInteraction",
+     "input": {
+      "interaction_id": "question_56c575c7-8b03-4dbf-b5ca-dc683fe6740b",
+      "answers": {
+       "Which branch?": "next"
+      }
+     },
+     "started_at": "2026-12-24T03:26:37.034Z",
+     "outcome": "completed",
+     "output": "{\"resolved\":false,\"already_resolved\":true,\"interaction_id\":\"question_56c575c7-8b03-4dbf-b5ca-dc683fe6740b\",\"thread_id\":null,\"thread_title\":null,\"kind\":null,\"message\":\"Interaction was already resolved (likely by the user). No further action needed.\"}",
+     "ended_at": "2026-12-24T03:26:37.035Z"
+    },
+    {
+     "type": "assistant_message",
+     "item_id": "f154d4a2-d3ac-4b04-a218-bfcfbca2a435:0",
+     "step_index": 3,
+     "status": "ended",
+     "outcome": "completed",
+     "created_at": "2026-12-24T03:26:37.053Z",
+     "text": "Answered."
+    }
+   ],
+   "outcome": "completed",
+   "ended_at": "2026-12-24T03:26:37.055Z",
+   "duration_ms": 197,
+   "continuation": "turn"
+  },
+  {
+   "turn_id": "t_e6ffc639bd47",
+   "ordinal": 11,
+   "kind": "agent",
+   "status": "ended",
+   "turn_number": 10,
+   "started_at": "2026-12-24T03:26:37.059Z",
+   "steps": [
+    {
+     "index": 1,
+     "outcome": "completed",
+     "started_at": "2026-12-24T03:26:37.244Z",
+     "ended_at": "2026-12-24T03:26:37.272Z",
+     "finish_reason": "end_turn"
+    }
+   ],
+   "items": [
+    {
+     "type": "user_message",
+     "item_id": "msg_fa876c18-61b",
+     "status": "ended",
+     "outcome": "completed",
+     "created_at": "2026-12-24T03:26:37.059Z",
+     "prompt_ids": [],
+     "placement": "opener",
+     "origin": {
+      "kind": "project_message",
+      "message_id": "msg_fa876c18-61b",
+      "from_agent_id": "thread-asker-e9e8",
+      "from_label": "Asker",
+      "summary": "Used it.",
+      "delivery": "turn",
+      "report": {
+       "status": "idle",
+       "outcome": "completed"
+      }
+     },
+     "text": "[Message from Asker — Used it.]\n\nThread \"Asker\" (thread-asker-e9e8) finished its turn (status: idle).\n\nUsed it.",
+     "attachments": [],
+     "skills": []
+    },
+    {
+     "type": "assistant_message",
+     "item_id": "30a47f93-bec5-48dc-8296-932641fe7416:0",
+     "step_index": 1,
+     "status": "ended",
+     "outcome": "completed",
+     "created_at": "2026-12-24T03:26:37.270Z",
+     "text": "Noted."
+    }
+   ],
+   "outcome": "completed",
+   "ended_at": "2026-12-24T03:26:37.272Z",
+   "duration_ms": 212,
+   "continuation": "none"
+  },
+  {
+   "turn_id": "t_9234f10821d2",
+   "ordinal": 12,
+   "kind": "agent",
+   "status": "ended",
+   "turn_number": 11,
+   "started_at": "2026-12-24T03:26:37.367Z",
+   "steps": [
+    {
+     "index": 1,
+     "outcome": "completed",
+     "started_at": "2026-12-24T03:26:37.545Z",
+     "ended_at": "2026-12-24T03:26:37.565Z",
+     "finish_reason": "end_turn"
+    }
+   ],
+   "items": [
+    {
+     "type": "user_message",
+     "item_id": "msg_0568d7cc-cef",
+     "status": "ended",
+     "outcome": "completed",
+     "created_at": "2026-12-24T03:26:37.367Z",
+     "prompt_ids": [],
+     "placement": "opener",
+     "origin": {
+      "kind": "project_message",
+      "message_id": "msg_0568d7cc-cef",
+      "from_agent_id": "thread-guide-fc3c",
+      "from_label": "Guide",
+      "summary": "It could not finish: You exceeded your current quota.",
+      "delivery": "turn",
+      "report": {
+       "status": "queued",
+       "outcome": "failed",
+       "reason": "You exceeded your current quota."
+      }
+     },
+     "text": "[Message from Guide — It could not finish: You exceeded your current quota.]\n\nThread \"Guide\" (thread-guide-fc3c) finished its turn (status: queued).\nIt could not finish: You exceeded your current quota.\nIt reached a usage limit and waits. The user can start it again once the limit resets.",
+     "attachments": [],
+     "skills": []
+    },
+    {
+     "type": "assistant_message",
+     "item_id": "e8114ec5-2846-4ad5-aff0-dc0c4a21a5be:0",
+     "step_index": 1,
+     "status": "ended",
+     "outcome": "completed",
+     "created_at": "2026-12-24T03:26:37.564Z",
+     "text": "Noted."
+    }
+   ],
+   "outcome": "completed",
+   "ended_at": "2026-12-24T03:26:37.566Z",
+   "duration_ms": 198,
+   "continuation": "none"
+  }
+ ],
+ "threads": {
+  "t": {
+   "id": "thread-fix-auth-login-1d47",
+   "turns": [
+    {
+     "turn_id": "t_259b66f526d8",
+     "ordinal": 0,
+     "kind": "agent",
+     "status": "ended",
+     "turn_number": 0,
+     "started_at": "2026-12-24T03:26:30.983Z",
+     "steps": [
+      {
+       "index": 1,
+       "outcome": "completed",
+       "started_at": "2026-12-24T03:26:31.149Z",
+       "ended_at": "2026-12-24T03:26:31.506Z",
+       "finish_reason": "tool_use"
+      },
+      {
+       "index": 2,
+       "outcome": "completed",
+       "started_at": "2026-12-24T03:26:31.704Z",
+       "ended_at": "2026-12-24T03:26:31.756Z",
+       "finish_reason": "end_turn"
+      }
+     ],
+     "items": [
+      {
+       "type": "user_message",
+       "item_id": "msg_1d7ceb6e-297",
+       "status": "ended",
+       "outcome": "completed",
+       "created_at": "2026-12-24T03:26:30.983Z",
+       "prompt_ids": [],
+       "placement": "opener",
+       "origin": {
+        "kind": "project_message",
+        "message_id": "msg_1d7ceb6e-297",
+        "from_agent_id": "main",
+        "from_label": "Coordinator",
+        "summary": "Fix [auth] login",
+        "delivery": "turn"
+       },
+       "text": "[Message from Coordinator — Fix [auth] login]\n\n# Fix [auth] login\n\nFix the login.",
+       "attachments": [],
+       "skills": []
+      },
+      {
+       "type": "tool_call",
+       "item_id": "call_0_0",
+       "step_index": 1,
+       "status": "ended",
+       "created_at": "2026-12-24T03:26:31.473Z",
+       "name": "WrapUp",
+       "input": {
+        "recap": "Changed [login.ts](src/login.ts) and items[0] so that login works."
+       },
+       "started_at": "2026-12-24T03:26:31.473Z",
+       "outcome": "completed",
+       "output": "{\"ok\":true,\"recap\":\"Changed [login.ts](src/login.ts) and items[0] so that login works.\"}",
+       "ended_at": "2026-12-24T03:26:31.504Z"
+      },
+      {
+       "type": "assistant_message",
+       "item_id": "673730e2-b30c-40e5-89ec-98e61d79a207:0",
+       "step_index": 2,
+       "status": "ended",
+       "outcome": "completed",
+       "created_at": "2026-12-24T03:26:31.752Z",
+       "text": "All done with login."
+      }
+     ],
+     "outcome": "completed",
+     "ended_at": "2026-12-24T03:26:31.757Z",
+     "duration_ms": 771,
+     "continuation": "none"
+    },
+    {
+     "turn_id": "t_36c5847cc935",
+     "ordinal": 1,
+     "kind": "agent",
+     "status": "ended",
+     "turn_number": 1,
+     "started_at": "2026-12-24T03:26:32.249Z",
+     "steps": [
+      {
+       "index": 1,
+       "outcome": "failed",
+       "started_at": "2026-12-24T03:26:32.290Z",
+       "ended_at": "2026-12-24T03:26:32.434Z",
+       "finish_reason": "error"
+      }
+     ],
+     "items": [
+      {
+       "type": "user_message",
+       "item_id": "prompt_258b0976-36b9-4f39-81a3-68e119071dda",
+       "status": "ended",
+       "outcome": "completed",
+       "created_at": "2026-12-24T03:26:32.249Z",
+       "prompt_ids": [
+        "prompt_258b0976-36b9-4f39-81a3-68e119071dda"
+       ],
+       "placement": "opener",
+       "origin": {
+        "kind": "user"
+       },
+       "text": "again",
+       "attachments": [],
+       "skills": []
+      }
+     ],
+     "outcome": "failed",
+     "end_reason": "error",
+     "error": {
+      "code": "provider.api_error",
+      "message": "the model is gone",
+      "name": "APIStatusError",
+      "status_code": 400,
+      "retryable": false
+     },
+     "ended_at": "2026-12-24T03:26:32.435Z",
+     "duration_ms": 185,
+     "continuation": "none"
+    },
+    {
+     "turn_id": "t_82927c026d6e",
+     "ordinal": 2,
+     "kind": "agent",
+     "status": "ended",
+     "turn_number": 2,
+     "started_at": "2026-12-24T03:26:32.918Z",
+     "steps": [
+      {
+       "index": 1,
+       "outcome": "completed",
+       "started_at": "2026-12-24T03:26:33.035Z",
+       "ended_at": "2026-12-24T03:26:33.138Z",
+       "finish_reason": "end_turn"
+      }
+     ],
+     "items": [
+      {
+       "type": "user_message",
+       "item_id": "prompt_f8bfaba9-943b-46ae-bc1c-9c217c67b02f",
+       "status": "ended",
+       "outcome": "completed",
+       "created_at": "2026-12-24T03:26:32.918Z",
+       "prompt_ids": [
+        "prompt_f8bfaba9-943b-46ae-bc1c-9c217c67b02f"
+       ],
+       "placement": "opener",
+       "origin": {
+        "kind": "user"
+       },
+       "text": "third",
+       "attachments": [],
+       "skills": []
+      },
+      {
+       "type": "assistant_message",
+       "item_id": "bedf5f3f-92f3-49f3-be4e-529fdfdbe679:0",
+       "step_index": 1,
+       "status": "ended",
+       "outcome": "completed",
+       "created_at": "2026-12-24T03:26:33.085Z",
+       "text": "Second completed turn."
+      }
+     ],
+     "outcome": "completed",
+     "ended_at": "2026-12-24T03:26:33.150Z",
+     "duration_ms": 231,
+     "continuation": "none"
+    },
+    {
+     "turn_id": "t_f039854876d5",
+     "ordinal": 3,
+     "kind": "agent",
+     "status": "ended",
+     "turn_number": 3,
+     "started_at": "2026-12-24T03:26:33.434Z",
+     "steps": [
+      {
+       "index": 1,
+       "outcome": "completed",
+       "started_at": "2026-12-24T03:26:33.544Z",
+       "ended_at": "2026-12-24T03:26:33.645Z",
+       "finish_reason": "tool_use"
+      },
+      {
+       "index": 2,
+       "outcome": "interrupted",
+       "started_at": "2026-12-24T03:26:33.649Z",
+       "ended_at": "2026-12-24T03:26:33.733Z",
+       "finish_reason": "interrupted"
+      }
+     ],
+     "items": [
+      {
+       "type": "user_message",
+       "item_id": "prompt_4f738f71-a8cf-4d17-90bb-d302297207a1",
+       "status": "ended",
+       "outcome": "completed",
+       "created_at": "2026-12-24T03:26:33.434Z",
+       "prompt_ids": [
+        "prompt_4f738f71-a8cf-4d17-90bb-d302297207a1"
+       ],
+       "placement": "opener",
+       "origin": {
+        "kind": "user"
+       },
+       "text": "fourth",
+       "attachments": [],
+       "skills": []
+      },
+      {
+       "type": "tool_call",
+       "item_id": "call_7_0",
+       "step_index": 1,
+       "status": "ended",
+       "created_at": "2026-12-24T03:26:33.630Z",
+       "name": "TurnProgress",
+       "input": {
+        "items": [
+         {
+          "content": "Read",
+          "status": "completed"
+         },
+         {
+          "content": "Compare",
+          "status": "in_progress"
+         }
+        ]
+       },
+       "started_at": "2026-12-24T03:26:33.630Z",
+       "outcome": "completed",
+       "output": "{\"ok\":true,\"items\":[{\"content\":\"Read\",\"status\":\"completed\"},{\"content\":\"Compare\",\"status\":\"in_progress\"}],\"completed_count\":1,\"total_count\":2}",
+       "ended_at": "2026-12-24T03:26:33.644Z"
+      }
+     ],
+     "outcome": "interrupted",
+     "end_reason": "user_cancelled",
+     "ended_at": "2026-12-24T03:26:33.733Z",
+     "duration_ms": 299,
+     "continuation": "none"
+    }
+   ]
+  },
+  "a": {
+   "id": "thread-north-819e",
+   "turns": [
+    {
+     "turn_id": "t_8863e0dc853b",
+     "ordinal": 0,
+     "kind": "agent",
+     "status": "ended",
+     "turn_number": 0,
+     "started_at": "2026-12-24T03:26:35.129Z",
+     "steps": [
+      {
+       "index": 1,
+       "outcome": "completed",
+       "started_at": "2026-12-24T03:26:35.378Z",
+       "ended_at": "2026-12-24T03:26:35.540Z",
+       "finish_reason": "end_turn"
+      }
+     ],
+     "items": [
+      {
+       "type": "user_message",
+       "item_id": "msg_2617e2be-fbf",
+       "status": "ended",
+       "outcome": "completed",
+       "created_at": "2026-12-24T03:26:35.129Z",
+       "prompt_ids": [],
+       "placement": "opener",
+       "origin": {
+        "kind": "project_message",
+        "message_id": "msg_2617e2be-fbf",
+        "from_agent_id": "main",
+        "from_label": "Coordinator",
+        "summary": "Close [early]",
+        "delivery": "turn",
+        "recipients": [
+         "thread-north-819e",
+         "thread-south-aef3"
+        ]
+       },
+       "text": "[Message from Coordinator — Close [early]]\n\nClose at noon. See [North](kimi-code://threads/thread-north-819e).",
+       "attachments": [],
+       "skills": []
+      },
+      {
+       "type": "assistant_message",
+       "item_id": "052ced21-50c8-4d4d-8670-ad6e85d45c87:0",
+       "step_index": 1,
+       "status": "ended",
+       "outcome": "completed",
+       "created_at": "2026-12-24T03:26:35.497Z",
+       "text": "Closing."
+      }
+     ],
+     "outcome": "completed",
+     "ended_at": "2026-12-24T03:26:35.541Z",
+     "duration_ms": 411,
+     "continuation": "none"
+    },
+    {
+     "turn_id": "t_66a3824d3d5a",
+     "ordinal": 1,
+     "kind": "agent",
+     "status": "ended",
+     "turn_number": 1,
+     "started_at": "2026-12-24T03:26:36.276Z",
+     "steps": [
+      {
+       "index": 1,
+       "outcome": "completed",
+       "started_at": "2026-12-24T03:26:36.326Z",
+       "ended_at": "2026-12-24T03:26:36.389Z",
+       "finish_reason": "end_turn"
+      }
+     ],
+     "items": [
+      {
+       "type": "user_message",
+       "item_id": "msg_518f2a3e-896",
+       "status": "ended",
+       "outcome": "completed",
+       "created_at": "2026-12-24T03:26:36.276Z",
+       "prompt_ids": [],
+       "placement": "opener",
+       "origin": {
+        "kind": "project_message",
+        "message_id": "msg_518f2a3e-896",
+        "from_agent_id": "main",
+        "from_label": "Coordinator",
+        "summary": "@North Look here please",
+        "delivery": "turn",
+        "forwarded": true,
+        "note": "see lines [10-20] of a.ts"
+       },
+       "text": "[Forwarded from User via Coordinator — Note from Coordinator: see lines [10-20] of a.ts]\n\n@North Look here please",
+       "attachments": [],
+       "skills": []
+      },
+      {
+       "type": "assistant_message",
+       "item_id": "28846791-ce29-490d-8faa-34d05c342ffa:0",
+       "step_index": 1,
+       "status": "ended",
+       "outcome": "completed",
+       "created_at": "2026-12-24T03:26:36.388Z",
+       "text": "Closing."
+      }
+     ],
+     "outcome": "completed",
+     "ended_at": "2026-12-24T03:26:36.389Z",
+     "duration_ms": 111,
+     "continuation": "none"
+    }
+   ]
+  },
+  "g": {
+   "id": "thread-guide-fc3c",
+   "turns": [
+    {
+     "turn_id": "t_dc0bb24df676",
+     "ordinal": 0,
+     "kind": "agent",
+     "status": "ended",
+     "turn_number": 0,
+     "started_at": "2026-12-24T03:26:37.326Z",
+     "steps": [
+      {
+       "index": 1,
+       "outcome": "failed",
+       "started_at": "2026-12-24T03:26:37.357Z",
+       "ended_at": "2026-12-24T03:26:37.365Z",
+       "finish_reason": "error"
+      }
+     ],
+     "items": [
+      {
+       "type": "user_message",
+       "item_id": "msg_0ae88f56-632",
+       "status": "ended",
+       "outcome": "completed",
+       "created_at": "2026-12-24T03:26:37.326Z",
+       "prompt_ids": [],
+       "placement": "opener",
+       "origin": {
+        "kind": "project_message",
+        "message_id": "msg_0ae88f56-632",
+        "from_agent_id": "main",
+        "from_label": "Coordinator",
+        "summary": "Guide",
+        "delivery": "turn"
+       },
+       "text": "[Message from Coordinator — Guide]\n\n# Guide\n\nTranslate.",
+       "attachments": [],
+       "skills": []
+      }
+     ],
+     "outcome": "failed",
+     "end_reason": "error",
+     "error": {
+      "code": "provider.api_error",
+      "message": "You exceeded your current quota.",
+      "name": "APIProviderQuotaExhaustedError",
+      "status_code": 429,
+      "retryable": false
+     },
+     "ended_at": "2026-12-24T03:26:37.365Z",
+     "duration_ms": 38,
+     "continuation": "none"
+    }
+   ]
+  }
+ },
+ "list": [
+  {
+   "id": "thread-guide-fc3c",
+   "title": "Guide",
+   "brief": "Translate.",
+   "status": "queued",
+   "wait_reason": {
+    "kind": "usage_limit",
+    "resume_at": "2026-12-25T04:26:37.365Z"
+   },
+   "last_turn": {
+    "outcome": "failed",
+    "reason": "You exceeded your current quota.",
+    "at": "2026-12-24T03:26:37.365Z"
+   },
+   "model": "testkit",
+   "thinking": "off",
+   "workspace": {
+    "kind": "main",
+    "path": "/work"
+   },
+   "created_at": "2026-12-24T03:26:37.143Z",
+   "updated_at": "2026-12-24T03:26:37.366Z"
+  },
+  {
+   "id": "thread-asker-e9e8",
+   "title": "Asker",
+   "brief": "Ask first.",
+   "status": "idle",
+   "last_turn": {
+    "outcome": "completed",
+    "at": "2026-12-24T03:26:37.030Z"
+   },
+   "model": "testkit",
+   "thinking": "off",
+   "workspace": {
+    "kind": "main",
+    "path": "/work"
+   },
+   "created_at": "2026-12-24T03:26:36.603Z",
+   "updated_at": "2026-12-24T03:26:37.030Z"
+  },
+  {
+   "id": "thread-north-819e",
+   "title": "North",
+   "brief": "x",
+   "status": "idle",
+   "last_turn": {
+    "outcome": "completed",
+    "at": "2026-12-24T03:26:36.389Z"
+   },
+   "model": "testkit",
+   "thinking": "off",
+   "workspace": {
+    "kind": "main",
+    "path": "/work"
+   },
+   "created_at": "2026-12-24T03:26:34.147Z",
+   "updated_at": "2026-12-24T03:26:36.389Z"
+  },
+  {
+   "id": "thread-south-aef3",
+   "title": "South",
+   "brief": "x",
+   "status": "idle",
+   "last_turn": {
+    "outcome": "completed",
+    "at": "2026-12-24T03:26:35.559Z"
+   },
+   "model": "testkit",
+   "thinking": "off",
+   "workspace": {
+    "kind": "main",
+    "path": "/work"
+   },
+   "created_at": "2026-12-24T03:26:34.213Z",
+   "updated_at": "2026-12-24T03:26:35.559Z"
+  },
+  {
+   "id": "thread-fix-auth-login-1d47",
+   "title": "Fix [auth] login",
+   "brief": "Fix the login.",
+   "status": "stopped",
+   "last_summary": "Changed [login.ts](src/login.ts) and items[0] so that login works.",
+   "last_turn": {
+    "outcome": "stopped",
+    "reason": "Plan changed.",
+    "by": "user",
+    "step_index": 2,
+    "step_count": 2,
+    "at": "2026-12-24T03:26:33.707Z"
+   },
+   "model": "testkit",
+   "thinking": "off",
+   "workspace": {
+    "kind": "main",
+    "path": "/work"
+   },
+   "created_at": "2026-12-24T03:26:30.859Z",
+   "updated_at": "2026-12-24T03:26:33.734Z"
+  }
+ ]
+}

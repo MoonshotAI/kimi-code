@@ -5,8 +5,11 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { WebSocketServer, type RawData } from 'ws';
 
 import {
+  isProjectChat,
   isVisibleToClient,
+  parseClientKind,
   parseVisibility,
+  PROJECT_CHAT_CLIENTS,
   visibilityClientKind,
   type ClientKind,
   type VisibilityClientKind,
@@ -213,8 +216,16 @@ function shouldForwardHostEvent(
   subscribedSessions: ReadonlySet<string>,
 ): boolean {
   if (frame['type'] === 'session') {
-    const session = frame['session'] as { id?: unknown; visibility?: unknown } | undefined;
-    if (isVisibleToClient(parseVisibility(session?.visibility), view)) return true;
+    const session = frame['session'] as
+      | { id?: unknown; project_id?: unknown; client_kind?: unknown; visibility?: unknown }
+      | undefined;
+    const stored = parseVisibility(session?.visibility);
+    const visibility =
+      (typeof session?.project_id === 'string' && session.project_id.length > 0) ||
+      isProjectChat({ clientKind: parseClientKind(session?.client_kind), visibility: stored })
+        ? PROJECT_CHAT_CLIENTS
+        : stored;
+    if (isVisibleToClient(visibility, view)) return true;
     return (
       frame['change'] === 'deleted' &&
       typeof session?.id === 'string' &&

@@ -1,4 +1,6 @@
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { isProjectThreadAgent } from '#/features/project/projectTypes';
 import type {
   PermissionPolicy,
   PermissionPolicyContext,
@@ -11,6 +13,7 @@ export class AutoModeAskUserQuestionDenyPermissionPolicyService implements Permi
 
   constructor(
     @IAgentPermissionModeService private readonly modeService: IAgentPermissionModeService,
+    @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
   ) {}
 
   evaluate(
@@ -19,6 +22,7 @@ export class AutoModeAskUserQuestionDenyPermissionPolicyService implements Permi
   ): PermissionPolicyResult | undefined {
     if ((state?.mode ?? this.modeService.mode) !== 'auto') return undefined;
     if (context.toolCall.name !== 'AskUserQuestion') return undefined;
+    if (isProjectThreadAgent(this.scopeContext.meta)) return undefined;
     return {
       kind: 'deny',
       message:

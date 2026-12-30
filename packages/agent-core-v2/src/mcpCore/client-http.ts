@@ -17,7 +17,7 @@ import {
 } from './client-shared';
 import { buildMcpRemoteHeaders, classifyRemoteStartupError } from './client-remote';
 import { createMcpOAuthFetch } from './oauth/provider';
-import type { MCPClient, MCPToolDefinition, MCPToolResult } from './types';
+import type { MCPClient, MCPListedTool, MCPToolResult } from './types';
 
 export interface HttpMcpClientOptions {
   readonly clientName?: string;
@@ -99,7 +99,7 @@ export class HttpMcpClient extends McpToolListChangeSource implements MCPClient 
     }
   }
 
-  listTools(): Promise<MCPToolDefinition[]> {
+  listTools(): Promise<MCPListedTool[]> {
     return listMcpTools(this.client, this.startupTimeoutMs);
   }
 

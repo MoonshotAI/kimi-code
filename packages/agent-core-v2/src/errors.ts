@@ -32,6 +32,7 @@ import { UsageErrors } from '#/features/usage/agent/errors';
 import { WebErrors } from '#/features/web/app/errors';
 import { WireErrors } from '#/wire/errors';
 import { ProjectErrors } from '#/app/project/errors';
+import { KimiProjectErrors } from '#/features/project/errors';
 import { WorktreeErrors } from '#/features/worktree/app/errors';
 
 export * from '#/_base/errors/codes';
@@ -69,6 +70,7 @@ export { UsageErrors } from '#/features/usage/agent/errors';
 export { WebErrors } from '#/features/web/app/errors';
 export { WireErrors } from '#/wire/errors';
 export { ProjectErrors } from '#/app/project/errors';
+export { KimiProjectErrors } from '#/features/project/errors';
 export { WorktreeErrors } from '#/features/worktree/app/errors';
 export { EventErrors } from '#/app/event/errors';
 export { StateErrors } from '#/state/errors';
@@ -105,6 +107,7 @@ export const ErrorCodes = {
   ...WebErrors.codes,
   ...WireErrors.codes,
   ...ProjectErrors.codes,
+  ...KimiProjectErrors.codes,
   ...WorktreeErrors.codes,
   ...EventErrors.codes,
   ...StateErrors.codes,
@@ -207,6 +210,14 @@ export type KimiErrorCode =
   | 'session.busy'
   | 'shell.git_bash_not_found'
   | 'workspace.not_found'
+  | 'project.not_found'
+  | 'project.state_invalid'
+  | 'project.role_not_found'
+  | 'project.worktree_not_found'
+  | 'project.worktree_owned'
+  | 'project.merge_blocked'
+  | 'project.script_changed'
+  | 'project.thread_not_found'
   | 'worktree.not_git_repo'
   | 'worktree.no_commits'
   | 'worktree.base_not_found'

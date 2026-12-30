@@ -88,4 +88,25 @@ describe('narrow conversation layout', () => {
       toolbar.remove();
     }
   });
+
+  it('truncates forwarded receipt titles inside the title button rather than the label wrapper', () => {
+    const turn = document.createElement('div');
+    turn.className = 'u-turn';
+    turn.innerHTML = '<div class="u-forward"><span class="u-forward-to">已转发给 <button type="button" class="u-forward-name">推送 feat/tower-projects 并等待构建</button></span><span class="u-forward-queue">已排队</span></div>';
+    document.body.append(turn);
+    try {
+      const label = getComputedStyle(turn.querySelector('.u-forward-to')!);
+      const name = getComputedStyle(turn.querySelector('.u-forward-name')!);
+      expect(label.display).toBe('flex');
+      expect(label.minWidth).toBe('0');
+      expect(label.textOverflow).not.toBe('ellipsis');
+      expect(name.minWidth).toBe('0');
+      expect(name.overflow).toBe('hidden');
+      expect(name.textOverflow).toBe('ellipsis');
+      expect(name.whiteSpace).toBe('nowrap');
+      expect(name.textAlign).toBe('left');
+    } finally {
+      turn.remove();
+    }
+  });
 });

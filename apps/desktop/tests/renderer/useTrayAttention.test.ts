@@ -31,15 +31,17 @@ function row(
     pending?: SessionPendingCounts;
     updatedAt?: string;
     archived?: boolean;
+    projectId?: string;
   } = {},
 ) {
-  const { pending, updatedAt, archived, ...statusInput } = over;
+  const { pending, updatedAt, archived, projectId, ...statusInput } = over;
   return {
     id,
     title,
     ...sessionStatusEntry({ busy: false, unread: false, ...statusInput }, pending),
     ...(updatedAt === undefined ? {} : { updatedAt }),
     ...(archived === undefined ? {} : { archived }),
+    ...(projectId === undefined ? {} : { projectId }),
   };
 }
 
@@ -159,6 +161,20 @@ describe('buildTrayAttention', () => {
       workspaceName: `项目-s${i}`,
       updatedAt: new Date(Date.UTC(2026, 11, 1 + i)).toISOString(),
     })));
+  });
+  it('keeps Tower Project chats out of the recents but still counts and lists them when they wait on the user', () => {
+    const at = (day: number) => new Date(Date.UTC(2026, 11, day)).toISOString();
+    const result = buildTrayAttention(
+      [
+        row('tower-idle', 'Atlas extra chat', { projectId: 'atlas-reader', updatedAt: at(9) }),
+        { ...row('tower-asks', 'Atlas question', { projectId: 'atlas-reader', updatedAt: at(8) }), status: 'awaiting-question' as const, questions: 1 },
+        row('plain', 'Reading list cleanup', { updatedAt: at(7) }),
+      ],
+      ALL_VISIBLE('tower-idle', 'tower-asks', 'plain'),
+    );
+    expect(result.recentItems.map((item) => item.sessionId)).toEqual(['plain']);
+    expect(result.items.map((item) => item.sessionId)).toEqual(['tower-asks']);
+    expect(result.questions).toBe(1);
   });
 });
 

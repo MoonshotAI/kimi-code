@@ -36,13 +36,13 @@ import {
   foldSettle,
   type LoopRecordedEvent,
 } from '#/agent/contextMemory/loopEventFold';
-import type { AssistantMessage, Message, ToolDescription, UserMessage } from '@moonshot-ai/core/llm/message';
+import type { AssistantMessage, ContentPart, Message, ToolDescription, UserMessage } from '@moonshot-ai/core/llm/message';
 import { toPublicUsage } from '@moonshot-ai/core/llm/usage';
 import type { LlmTiming } from '@moonshot-ai/core/llm/response';
 
 import { CoreLoopEvent } from './coreLoopEvent';
 import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from './history';
-import type { TurnResult } from './loop';
+import type { RestoredPrompt, TurnResult } from './loop';
 import { ToolsSettled, TurnCancel, TurnEnded, turnInterruptReason, TurnPrompt, type TurnReplyModel } from './turnOps';
 import type {
   LoopEmitted,
@@ -55,6 +55,8 @@ export interface LoopJournalSnapshot {
   readonly input: LoopInput;
   readonly profile?: ProfileBindingSnapshot;
   readonly profileBound: boolean;
+  /** Every prompt in the records that was not undone, as it was accepted, also those a compaction took out of the messages. */
+  readonly prompts: ReadonlyMap<string, RestoredPrompt>;
 }
 
 export interface LoopJournalCommitOptions {
@@ -160,8 +162,14 @@ export function restoreLoopJournal(records: readonly WireRecord[]): LoopJournalS
   let profileBound = false;
   let settledTools: readonly ToolDescription[] | undefined;
   let requestingStep: LoopRecordedEvent | undefined;
+  const prompts = new Map<string, RestoredPrompt>();
   for (const record of contextRecords) {
     switch (record.type) {
+      case 'turn.prompt':
+        if (typeof record['promptId'] === 'string') {
+          prompts.set(record['promptId'], { content: record['input'] as readonly ContentPart[], origin: record['origin'] as PromptOrigin });
+        }
+        break;
       case 'profile.bind':
         profile = reduceLoopProfileBind(profile, record as never);
         profileBound = true;
@@ -182,6 +190,7 @@ export function restoreLoopJournal(records: readonly WireRecord[]): LoopJournalS
       }
       case 'context.append_message':
         context = foldAppendMessage(context, record['message'] as ContextMessage, true);
+        addPrompt(prompts, record['message'] as ContextMessage);
         break;
       case 'context.append_loop_event': {
         const event = record['event'] as LoopRecordedEvent;
@@ -208,6 +217,7 @@ export function restoreLoopJournal(records: readonly WireRecord[]): LoopJournalS
   return {
     profile,
     profileBound,
+    prompts,
     input: {
       profile: systemPrompt === undefined && tools === undefined
         ? undefined
@@ -222,6 +232,10 @@ export function restoreLoopJournal(records: readonly WireRecord[]): LoopJournalS
       nextTurnId: clock.nextTurnId,
     },
   };
+}
+
+function addPrompt(prompts: Map<string, RestoredPrompt>, { role, id, content, origin }: ContextMessage): void {
+  if (role === 'user' && id !== undefined && origin?.kind !== 'injection') prompts.set(id, { content, origin });
 }
 
 function stepKey(turnId: number, step: number): string {
@@ -268,6 +282,7 @@ export class LoopJournal implements IDisposable {
   private turn: PendingTurn | undefined;
   private requestingStep: { readonly turnId: number; readonly step: number } | undefined;
   private settledToolsJson: string | undefined;
+  private restoredPrompts: ReadonlyMap<string, RestoredPrompt> = new Map();
 
   constructor(
     private readonly wire: IWireService,
@@ -538,7 +553,12 @@ export class LoopJournal implements IDisposable {
     const snapshot = restoreLoopJournal(this.wire.readLoopChain().map(({ record }) => record));
     const tools = snapshot.input.profile?.tools;
     this.settledToolsJson = tools === undefined ? undefined : JSON.stringify(tools);
+    this.restoredPrompts = snapshot.prompts;
     return snapshot;
+  }
+
+  restoredPrompt(promptId: string): RestoredPrompt | undefined {
+    return this.restoredPrompts.get(promptId);
   }
 
   settled(): Promise<void> {
@@ -554,6 +574,7 @@ export class LoopJournal implements IDisposable {
       if (input && this.turn !== undefined) this.turn.prompted = true;
       return;
     }
+    const wasPrompted = this.turn?.prompted === true;
     this.writeTurnPrompt(input ? event.message as UserMessage : undefined);
     if (event.source === 'llm') {
       const assistant = event.message as AssistantMessage;
@@ -607,7 +628,7 @@ export class LoopJournal implements IDisposable {
       this.appendContextMessage(entry);
       return;
     }
-    this.appendContextMessage(event.message);
+    this.appendContextMessage(event.message, input && wasPrompted);
     if (event.source !== 'notify') return;
     const notifyIndex = this.notify.findIndex((entry) => entryKey(entry) === entryKey(event.message));
     if (notifyIndex >= 0) this.notify.splice(notifyIndex, 1);
@@ -624,8 +645,17 @@ export class LoopJournal implements IDisposable {
     });
   }
 
-  private appendContextMessage(entry: Message): void {
-    this.writeContextMessage(contextFromHistoryEntry(entry));
+  private appendContextMessage(entry: Message, markInTurn = false): void {
+    const context = contextFromHistoryEntry(entry);
+    if (markInTurn && context.role === 'user') {
+      const nextOrigin: PromptOrigin =
+        context.origin === undefined
+          ? { kind: 'user', inTurn: true }
+          : ({ ...context.origin, inTurn: true } as PromptOrigin);
+      this.writeContextMessage({ ...context, origin: nextOrigin });
+      return;
+    }
+    this.writeContextMessage(context);
   }
 
   private writeContextMessage(message: ContextMessage): void {

@@ -13,6 +13,8 @@ import {
   IProjectService,
   closeSessionById,
   getLiveSessionById,
+  isVisibleToClient,
+  listedVisibility,
   resumeSessionById,
   sessionDirOf,
   type Event2,
@@ -195,6 +197,7 @@ const workspaceStub: IProjectService = {
     throw new Error('not used in these tests');
   },
   readProjectConfigDirs: async () => [],
+  markProjectChatFolders: async () => {},
   delete: async () => {},
 };
 
@@ -335,6 +338,98 @@ describe('server /api/v1/sessions list', () => {
       body: JSON.stringify({ ids: ['s1'] }),
     });
     expect(batch.status).toBe(404);
+  });
+
+  it('lists Tower Project chats by desktop visibility view and never by cli, vscode or acp views', async () => {
+    const projectSummaries: SessionSummary[] = [
+      {
+        id: 'proj-chat',
+        projectId: WS_A,
+        cwd: '/repo/a',
+        title: 'Project chat',
+        lastPrompt: 'tower',
+        createdAt: 10_000,
+        updatedAt: 12_000,
+        archived: false,
+        clientKind: 'desktop',
+        visibility: ['acp'],
+        kimiProjectId: 'atlas-00000001',
+      },
+      {
+        id: 'marked-only',
+        projectId: WS_A,
+        cwd: '/repo/a',
+        title: 'Marked only',
+        lastPrompt: 'tower mark',
+        createdAt: 8_000,
+        updatedAt: 11_000,
+        archived: false,
+        clientKind: 'desktop',
+        visibility: ['acp'],
+      },
+      {
+        id: 'ordinary-gui',
+        projectId: WS_A,
+        cwd: '/repo/a',
+        title: 'Ordinary',
+        lastPrompt: 'hello',
+        createdAt: 1_000,
+        updatedAt: 9_000,
+        archived: false,
+        clientKind: 'desktop',
+        visibility: ['desktop', 'cli'],
+      },
+    ];
+    const baseIndex = stubSessionIndex(projectSummaries);
+    const viewIndex: ISessionIndex = {
+      ...baseIndex,
+      listRecent: async (query) => {
+        const page = await baseIndex.listRecent(query);
+        return {
+          ...page,
+          items: page.items.filter((summary) => isVisibleToClient(listedVisibility(summary), query.visibility)),
+        };
+      },
+    };
+    const srv = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: home,
+      logLevel: 'silent',
+      seeds: [
+        [ISessionIndex, viewIndex],
+        [IProjectService, workspaceStub],
+        [IGitService, gitStub],
+      ],
+    });
+    const srvBase = `http://127.0.0.1:${srv.port}`;
+    const idsFor = async (clientKind: string) => {
+      const res = await authedFetch(srv, srvBase, '/api/v1/sessions', {
+        headers: { 'x-kimi-caller-client-kind': clientKind },
+      });
+      const body = (await res.json()) as EnvelopeWire;
+      expect(res.status).toBe(200);
+      expect(body.code).toBe(0);
+      const items = (body.data as PageWire).items as Session[];
+      return items;
+    };
+    try {
+      for (const kind of ['desktop', 'desktop/rc']) {
+        const items = await idsFor(kind);
+        expect(items.map((item) => item.id)).toEqual(['proj-chat', 'marked-only', 'ordinary-gui']);
+        expect(items.map((item) => item.visibility)).toEqual([['desktop'], ['desktop'], ['desktop', 'cli']]);
+      }
+      for (const kind of ['cli', 'cli/web', 'cli/rc']) {
+        expect((await idsFor(kind)).map((item) => item.id)).toEqual(['ordinary-gui']);
+      }
+      for (const kind of ['vscode', 'acp']) {
+        expect(await idsFor(kind)).toEqual([]);
+      }
+      expect(projectSummaries.map((s) => isVisibleToClient(s.visibility, 'desktop'))).toEqual([false, false, true]);
+    } finally {
+      await srv.close();
+    }
   });
 
   it('lists sessions with the unified Session shape, default sort, archived excluded', async () => {

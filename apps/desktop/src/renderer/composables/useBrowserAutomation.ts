@@ -1,4 +1,5 @@
 import { nextTick, onMounted, onUnmounted, watch } from 'vue';
+import { useThreadExecution } from '../components/browser/agentExecution';
 import { createBrowserId } from '../../shared/browser';
 import type { BrowserUiCommandRequest, BrowserUiState } from '../../shared/browser-automation';
 import { useActiveSession, useMainConversation, useSessionViews, type usePanelTabs } from '../client/composables';
@@ -35,9 +36,12 @@ export function useBrowserAutomation({ panel, isTakenOver, whenLayoutSettled, sy
   const { activeSessionId } = useActiveSession();
   const { sessions } = useSessionViews();
   const { retainSessionExecution, sessionExecutionState, awaitSessionExecutionState } = useMainConversation();
+  const threadExecution = useThreadExecution();
+  const syncExecutionState = (sessionId: string, agentId?: string) =>
+    agentId === undefined ? sessionExecutionState(sessionId) : threadExecution.state(sessionId, agentId);
 
   function automationState(sessionId: string, mainTurnNumber?: number): BrowserUiState {
-    panel.syncBrowserControls(sessionExecutionState);
+    panel.syncBrowserControls(syncExecutionState);
     const tabs = panel.sessionBrowserTabs(sessionId);
     const execution = sessionExecutionState(sessionId, mainTurnNumber);
     const controlled = tabs.find(tab => {
@@ -93,7 +97,7 @@ export function useBrowserAutomation({ panel, isTakenOver, whenLayoutSettled, sy
         ),
       }, controller !== undefined);
       if (!requests.isLive(request.requestId)) return;
-      panel.syncBrowserControls(sessionExecutionState);
+      panel.syncBrowserControls(syncExecutionState);
       const controlTurn = () => controller === undefined
         ? browserControlTurn(mainTurnNumber, sessionExecutionState(sessionId, mainTurnNumber), isTakenOver(sessionId))
         : String(controller.run.turnId);

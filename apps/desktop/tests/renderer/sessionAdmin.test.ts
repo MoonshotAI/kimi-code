@@ -87,6 +87,7 @@ describe('session admin query mapping', () => {
       updatedAfter: undefined,
       updatedBefore: undefined,
       sort: 'updated_at_desc',
+      excludeProjectChats: true,
       page: 1,
       pageSize: 20,
     });
@@ -167,6 +168,7 @@ describe('session admin data layer (fetch orchestration)', () => {
       updatedAfter: undefined,
       updatedBefore: undefined,
       sort: 'updated_at_desc',
+      excludeProjectChats: true,
       page: 1,
       pageSize: 20,
     });
@@ -226,6 +228,7 @@ describe('session admin data layer (fetch orchestration)', () => {
       updatedAfter: new Date(dayStartMs('2026-08-01')).toISOString(),
       updatedBefore: undefined,
       sort: 'updated_at_desc',
+      excludeProjectChats: true,
       page: 1,
       pageSize: 20,
     });
@@ -344,6 +347,7 @@ describe('session admin data layer (fetch orchestration)', () => {
       updatedAfter: new Date(dayStartMs('2026-08-01')).toISOString(),
       updatedBefore: new Date(dayEndMs('2026-08-15')).toISOString(),
       sort: 'updated_at_desc',
+      excludeProjectChats: true,
       page: 1,
       pageSize: 20,
     });
@@ -646,6 +650,7 @@ describe('session admin select-all-matching', () => {
       updatedAfter: undefined,
       updatedBefore: new Date(dayEndMs('2026-08-15')).toISOString(),
       sort: 'updated_at_desc',
+      excludeProjectChats: true,
     });
   });
 

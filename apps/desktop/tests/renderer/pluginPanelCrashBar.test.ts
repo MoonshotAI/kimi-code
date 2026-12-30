@@ -204,6 +204,8 @@ describe('PanelTabs plugin crash bar dismiss', () => {
       defineComponent({
         render: () =>
           h(PanelTabs, {
+            activeProjectId: undefined,
+            project: undefined,
             panel,
             filePreview: {
               previewLoadStartedSeq: ref(0),
@@ -322,6 +324,8 @@ describe('PanelTabs plugin crash bar dismiss', () => {
       defineComponent({
         render: () =>
           h(PanelTabs, {
+            activeProjectId: undefined,
+            project: undefined,
             panel,
             filePreview: {
               previewLoadStartedSeq: ref(0),

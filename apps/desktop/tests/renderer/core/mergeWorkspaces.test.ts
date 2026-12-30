@@ -180,6 +180,16 @@ describe('mergeWorkspaces — empty implicit workspaces', () => {
     expect(result[0]?.sessionCount).toBe(1);
   });
 
+  it('keeps a folder with only Tower Project chats but does not count them', () => {
+    const result = mergeWorkspaces(
+      input({
+        workspaces: [ws('/tower', { sessionCount: 1 })],
+        sessions: [{ id: 's1', cwd: '/tower', projectId: 'p1' }],
+      }),
+    );
+    expect(result.map((w) => w.sessionCount)).toEqual([0]);
+  });
+
   it('hides an implicit workspace again after its local session list is cleared', () => {
     const workspace = ws('/with-session', { sessionCount: 1 });
     const result = mergeWorkspaces(

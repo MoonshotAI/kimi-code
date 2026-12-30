@@ -7,6 +7,8 @@ import { useInteractionNotifications } from '../../../src/renderer/client/compos
 import { approvalsStore } from '../../../src/renderer/client/stores/approvals';
 import { goalStore } from '../../../src/renderer/client/stores/goal';
 import { notificationsStore } from '../../../src/renderer/client/stores/notifications';
+import { projectsStore } from '../../../src/renderer/client/stores/projects';
+import { sessionShellStore } from '../../../src/renderer/client/stores/sessionShell';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import { sessionViewsStore } from '../../../src/renderer/client/stores/sessionViews';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
@@ -40,6 +42,29 @@ afterEach(() => {
 });
 
 describe('useInteractionNotifications', () => {
+  it('marks a Tower Project main session unread when its chat is covered, without changing its notification', () => {
+    const notify = vi.spyOn(notificationsStore(), 'maybeNotifyCompletion').mockImplementation(() => undefined);
+    const { onMainTurnEnd } = useInteractionNotifications();
+    setWatching(true, true);
+    sessionsStore().setActiveSessionId(SID);
+    projectsStore().projects = [{ id: 'atlas', name: 'Atlas Reader', coordinatorSessionId: SID }] as never;
+    try {
+      onMainTurnEnd(SID, 'idle', { firstTurn: false });
+      expect(sessionViewsStore().unreadBySession[SID]).toBeUndefined();
+      sessionShellStore().mainChatOnScreen = false;
+      onMainTurnEnd(SID, 'idle', { firstTurn: false });
+      expect(sessionViewsStore().unreadBySession[SID]).toBe(true);
+      expect(notify).not.toHaveBeenCalled();
+      sessionViewsStore().clearUnread(SID);
+      projectsStore().projects = [];
+      onMainTurnEnd(SID, 'idle', { firstTurn: false });
+      expect(sessionViewsStore().unreadBySession[SID]).toBeUndefined();
+    } finally {
+      sessionShellStore().mainChatOnScreen = true;
+      projectsStore().projects = [];
+    }
+  });
+
   it('notifies each approval or question once until it ends or the session is forgotten', () => {
     const { markInteractionNotified, clearInteractionNotified, forgetInteractionNotifications } = useInteractionNotifications();
 

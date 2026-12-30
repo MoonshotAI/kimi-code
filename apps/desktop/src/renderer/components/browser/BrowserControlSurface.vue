@@ -130,6 +130,7 @@ function restartBlockedAnimation(): void {
 
 function warnBlocked(event?: Event): void {
   if (event?.target instanceof Element && event.target.closest('.control-toolbar')) return;
+  if (surface.value?.toolbar === false) bridge?.refuse?.(surface.value.browserId, surface.value.revision);
   restartBlockedAnimation();
   blocked.value = true;
   clearTimeout(blockedTimer);
@@ -235,8 +236,8 @@ onUnmounted(() => { window.removeEventListener('resize', resize); window.removeE
       <span class="control-arrow" v-html="cursorSvg" />
       <span class="control-pointer-label" :style="{ left: `${Math.max(4, Math.min(pointer.x + 16, viewport.width - 128)) - pointer.x}px`, top: pointer.y > viewport.height - 56 ? '-28px' : undefined }">{{ pointerLabel }}</span>
     </div>
-    <div ref="toolbar" class="control-toolbar" :class="{ blocked }" role="toolbar" :aria-label="statusTitle">
-      <div class="control-status"><span class="control-title">{{ statusTitle }}</span><span class="control-elapsed">{{ elapsed }}</span></div>
+    <div v-if="surface.toolbar !== false || records.length > 0" ref="toolbar" class="control-toolbar" :class="{ blocked }" role="toolbar" :aria-label="statusTitle">
+      <div v-if="surface.toolbar !== false" class="control-status"><span class="control-title">{{ statusTitle }}</span><span class="control-elapsed">{{ elapsed }}</span></div>
       <section v-if="popoverOpen && dialogLabels && records.length > 0" class="control-popover" role="dialog" :aria-label="dialogLabels.title">
         <header class="control-popover-head"><span>{{ dialogLabels.title }}</span><span class="control-popover-count">{{ records.length }}</span></header>
         <ul class="control-records">
@@ -262,7 +263,7 @@ onUnmounted(() => { window.removeEventListener('resize', resize); window.removeE
           <IconButton size="sm" :label="dialogLabels.button" :tooltip="dialogLabels.button" :aria-expanded="popoverOpen" @click="togglePopover"><Icon name="bell" size="md" /></IconButton>
           <span v-if="unseenCount > 0" class="control-records-badge" aria-hidden="true">{{ unseenCount > 99 ? '99+' : unseenCount }}</span>
         </span>
-        <Tooltip :text="surface.labels.takeoverHint" placement="top">
+        <Tooltip v-if="surface.toolbar !== false" :text="surface.labels.takeoverHint" placement="top">
           <Button class="control-takeover" variant="secondary" @click="takeOver"><span class="control-takeover-label"><Icon name="hand" size="lg" />{{ surface.labels.takeover }}</span></Button>
         </Tooltip>
       </div>

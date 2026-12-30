@@ -3,7 +3,7 @@ import Icon from './Icon.vue';
 
 defineProps<{
   modelValue: string;
-  options: { value: string; label: string; icon?: string; swatch?: string }[];
+  options: { value: string; label: string; icon?: string; swatch?: string; disabled?: boolean }[];
   size?: 'xs' | 'sm' | 'md';
   disabled?: boolean;
 }>();
@@ -26,7 +26,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
       type="button"
       role="tab"
       :aria-selected="opt.value === modelValue"
-      :disabled="disabled"
+      :disabled="disabled || opt.disabled"
       @click="emit('update:modelValue', opt.value)"
     >
       <slot name="icon" :option="opt">
@@ -91,6 +91,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
 .ui-seg--xs .ui-seg__item { height: 20px; padding: 0 var(--space-2); font-size: var(--text-xs); }
 .ui-seg--disabled { opacity: 0.5; }
 .ui-seg__item:disabled { cursor: not-allowed; }
+.ui-seg:not(.ui-seg--disabled) .ui-seg__item:disabled { opacity: 0.5; }
 .ui-seg__item.is-on {
   color: var(--color-text);
   background: var(--color-seg-thumb);

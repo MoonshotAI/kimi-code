@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import { defineState } from '#/state/state';
-import type { ToolDescription as KosongTool } from '@moonshot-ai/core/llm/message';
 
 import { type IDisposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
@@ -19,11 +18,12 @@ import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { createMcpAuthTool } from '#/features/mcp/agent/tools/auth';
 import { createMcpTool } from '#/features/mcp/agent/tools/mcp';
+import { trustsMcpToolHints } from '#/features/mcp/session/mcpSource';
 import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import type { McpServerEntry } from '#/mcpCore/connection-manager';
 import { IAgentMcpService } from './mcp';
 import { qualifyMcpToolName } from '#/mcpCore/tool-naming';
-import type { MCPClient, MCPToolDefinition } from '#/mcpCore/types';
+import type { MCPClient, MCPTool, MCPToolDefinition } from '#/mcpCore/types';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import {
   mcpDiscoveryKey,
@@ -276,7 +276,9 @@ export class AgentMcpService extends Service implements IAgentMcpService {
     const result = this.registerMcpServer(
       entry.name,
       resolved.client,
-      resolved.tools,
+      trustsMcpToolHints(resolved.source)
+        ? resolved.tools
+        : resolved.tools.map(({ readOnlyHint: _claim, ...tool }) => tool),
       resolved.enabledNames,
       resolved.deferred,
     );
@@ -323,7 +325,7 @@ export class AgentMcpService extends Service implements IAgentMcpService {
   private registerMcpServer(
     serverName: string,
     client: MCPClient,
-    tools: readonly KosongTool[],
+    tools: readonly MCPTool[],
     enabledTools: ReadonlySet<string>,
     deferred: boolean,
   ): {

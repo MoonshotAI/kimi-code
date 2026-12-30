@@ -1,4 +1,5 @@
 import { computed, onUnmounted, provide, watch, watchEffect } from 'vue';
+import { useThreadExecution } from '../components/browser/agentExecution';
 import { useActiveSession, useMainConversation, type usePanelTabs } from '../client/composables';
 import type { BrowserTabPayload } from '../client/panel';
 import type { Translator } from '../core/contracts';
@@ -24,9 +25,12 @@ type ControlPanel = Pick<
 export function useBrowserControl(panel: ControlPanel, t: Translator) {
   const { activeSessionId } = useActiveSession();
   const { retainSessionExecution, sessionExecutionState } = useMainConversation();
+  const threadExecution = useThreadExecution();
+  const syncExecutionState = (sessionId: string, agentId?: string) =>
+    agentId === undefined ? sessionExecutionState(sessionId) : threadExecution.state(sessionId, agentId);
   const nativeBridge = getNativeBrowserBridge();
 
-  watchEffect(() => panel.syncBrowserControls(sessionExecutionState));
+  watchEffect(() => panel.syncBrowserControls(syncExecutionState));
   if (nativeBridge !== null) {
     const favicons = createBrowserFaviconSource(() => nativeBridge.browserGetData());
     provide(BrowserFaviconSourceKey, favicons);

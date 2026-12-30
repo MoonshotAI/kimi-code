@@ -2,7 +2,9 @@ import type { TurnFileHistoryChange } from '../core/api';
 import type { ChatTurn, ContextCue, TaskNotification, ToolCall, TurnBlock, TurnFileChange } from '../core/client/types';
 import type { ConversationRequestDebug } from '../core/conversation';
 import { isNotifyUserTool, normalizeToolName } from '../core/lib';
-import { serializeMention, stripAttachmentLinks } from '../editor/model';
+import { isProjectLineTool, projectToolKind, sentMessage, wrapUpQuestion, type ProjectLineScope } from './chat/projectTools';
+import { parseAskOutput } from './chat/tool-calls/askUserToolParse';
+import { mayContainThreadLink, parseMentionLinks, serializeMention, stripAttachmentLinks } from '../editor/model';
 import { skillActivationHasPill, skillActivationsBubbleText } from '../editor/features/mention';
 
 export function userTurnDisplayText(turn: ChatTurn): string {
@@ -171,6 +173,7 @@ export type AssistantRenderBlock =
   | ({ kind: 'text'; text: string; final?: boolean; sourceIndex: number } & RequestDebugs)
   | ({ kind: 'tool'; tool: ToolStackItem['tool']; sourceIndex: number } & RequestDebugs)
   | { kind: 'activity-run'; items: ActivityItem[] }
+  | { kind: 'project'; tools: ToolCall[]; sourceIndex: number; question?: 'alone' | 'after-recap' }
   | { kind: 'notification'; items: TaskNotification[]; sourceIndex: number }
   | { kind: 'context'; cue: ContextCue; sourceIndex: number };
 
@@ -193,7 +196,23 @@ export function latestNotifyToolCallId(turns: readonly ChatTurn[]): string | und
   return undefined;
 }
 
-export function assistantRenderBlocks(turn: ChatTurn, options?: { notifyUserEnabled?: boolean }): AssistantRenderBlock[] {
+export interface AssistantRenderOptions {
+  notifyUserEnabled?: boolean;
+  project?: ProjectLineScope;
+  keepOrderAfterLines?: boolean;
+}
+
+function isAnswerRecord(tool: ToolCall, project: ProjectLineScope | undefined): boolean {
+  if (project === undefined || tool.status !== 'ok' || normalizeToolName(tool.name) !== 'askuserquestion') return false;
+  const output = parseAskOutput(tool.output);
+  return output.recognized && Object.keys(output.answers).length > 0;
+}
+
+function standsOut(block: AssistantRenderBlock, project: ProjectLineScope | undefined): boolean {
+  return block.kind === 'project' || (block.kind === 'tool' && isAnswerRecord(block.tool, project));
+}
+
+export function assistantRenderBlocks(turn: ChatTurn, options?: AssistantRenderOptions): AssistantRenderBlock[] {
   const blocks = turnBlocks(turn);
   const rendered: AssistantRenderBlock[] = [];
   let run: ActivityItem[] = [];
@@ -213,7 +232,32 @@ export function assistantRenderBlocks(turn: ChatTurn, options?: { notifyUserEnab
     pending = null;
   };
 
+  const hasText = blocks.some((block) => block.kind === 'text' && block.text.trim().length > 0);
+  const steps: ToolCall[] = [];
+  let question: ToolCall | undefined;
+
   blocks.forEach((block, sourceIndex) => {
+    if (block.kind === 'tool' && options?.project !== undefined && projectToolKind(block.tool) === 'turnprogress') {
+      if (options.keepOrderAfterLines !== true) steps.push(block.tool);
+      return;
+    }
+    if (block.kind === 'tool' && isProjectLineTool(block.tool, options?.project)) {
+      const kind = projectToolKind(block.tool);
+      if (kind === 'wrapup') {
+        question = wrapUpQuestion(block.tool) === undefined ? undefined : block.tool;
+        if (hasText || question !== undefined) return;
+      }
+      if (kind === 'forwardmessage' && sentMessage(block.tool).note === undefined) return;
+      flushRun();
+      flushNotifications();
+      const previous = rendered.at(-1);
+      if (kind === 'threadcreate' && previous?.kind === 'project' && projectToolKind(previous.tools[0]!) === kind) {
+        previous.tools.push(block.tool);
+      } else {
+        rendered.push({ kind: 'project', tools: [block.tool], sourceIndex });
+      }
+      return;
+    }
     if (block.kind === 'notification') {
       flushRun();
       if (pending) pending.items.push(block.notification);
@@ -236,7 +280,8 @@ export function assistantRenderBlocks(turn: ChatTurn, options?: { notifyUserEnab
       block.kind === 'tool' &&
       !block.tool.mcpAuth &&
       !rendersProgressRow(block, options?.notifyUserEnabled) &&
-      normalizeToolName(block.tool.name) !== 'task'
+      normalizeToolName(block.tool.name) !== 'task' &&
+      !isAnswerRecord(block.tool, options?.project)
     ) {
       run.push({ kind: 'tool', tool: block.tool, sourceIndex, debug: block.debug });
       return;
@@ -261,6 +306,10 @@ export function assistantRenderBlocks(turn: ChatTurn, options?: { notifyUserEnab
 
   flushRun();
   flushNotifications();
+  if (steps.length > 0) rendered.push({ kind: 'project', tools: steps, sourceIndex: Number.MAX_SAFE_INTEGER });
+  if (question !== undefined && turn.daemonTurnState !== 'running') {
+    rendered.push({ kind: 'project', tools: [question], sourceIndex: Number.MAX_SAFE_INTEGER, question: hasText ? 'alone' : 'after-recap' });
+  }
   return rendered;
 }
 
@@ -269,20 +318,38 @@ export interface AssistantFold {
   visible: AssistantRenderBlock[];
 }
 
-const splitFoldCaches = { on: new WeakMap<ChatTurn, AssistantFold>(), off: new WeakMap<ChatTurn, AssistantFold>() };
+const splitFoldCaches = new Map<string, WeakMap<ChatTurn, AssistantFold>>();
 
-export function splitAssistantFold(turn: ChatTurn, options?: { notifyUserEnabled?: boolean }): AssistantFold {
+function splitFoldCache(key: string): WeakMap<ChatTurn, AssistantFold> {
+  let cache = splitFoldCaches.get(key);
+  if (cache === undefined) splitFoldCaches.set(key, (cache = new WeakMap()));
+  return cache;
+}
+
+export function splitAssistantFold(turn: ChatTurn, options?: AssistantRenderOptions): AssistantFold {
   const enabled = options?.notifyUserEnabled !== false;
-  const cache = enabled ? splitFoldCaches.on : splitFoldCaches.off;
+  const cache = splitFoldCache(`${enabled ? 'on' : 'off'}:${options?.project === undefined ? '' : `project:${options.project.outputsDir ?? ''}`}:${options?.keepOrderAfterLines === true ? 'ordered' : ''}`);
   const cached = cache.get(turn);
   if (cached !== undefined) return cached;
-  const split = computeAssistantFold(turn, enabled);
+  const split = computeAssistantFold(turn, { ...options, notifyUserEnabled: enabled });
   cache.set(turn, split);
   return split;
 }
 
-function computeAssistantFold(turn: ChatTurn, notifyUserEnabled: boolean): AssistantFold {
-  const rendered = assistantRenderBlocks(turn, { notifyUserEnabled });
+function computeAssistantFold(turn: ChatTurn, options: AssistantRenderOptions): AssistantFold {
+  const fold = foldBeforeFinalText(turn, options);
+  const lines = fold.folded.filter((block) => standsOut(block, options.project));
+  if (lines.length === 0) return fold;
+  if (options.keepOrderAfterLines === true) {
+    const first = fold.folded.indexOf(lines[0]!);
+    const folds = (block: AssistantRenderBlock, index: number): boolean => index < first || block.kind === 'thinking';
+    return { folded: fold.folded.filter(folds), visible: [...fold.folded.filter((block, index) => !folds(block, index)), ...fold.visible] };
+  }
+  return { folded: fold.folded.filter((block) => !standsOut(block, options.project)), visible: [...lines, ...fold.visible] };
+}
+
+function foldBeforeFinalText(turn: ChatTurn, options: AssistantRenderOptions): AssistantFold {
+  const rendered = assistantRenderBlocks(turn, options);
   let splitAt = rendered.findIndex(
     (block) => block.kind === 'text' && block.final === true && block.text.trim().length > 0,
   );
@@ -389,6 +456,18 @@ export function turnToMarkdown(turn: ChatTurn): string {
   return parts.join('\n\n');
 }
 
+function threadLinksAsNames(text: string): string {
+  if (!mayContainThreadLink(text)) return text;
+  let out = '';
+  let cursor = 0;
+  for (const match of parseMentionLinks(text)) {
+    if (match.attrs.kind !== 'thread') continue;
+    out += text.slice(cursor, match.start) + match.attrs.name;
+    cursor = match.end;
+  }
+  return out + text.slice(cursor);
+}
+
 export function turnTocTitle(turn: ChatTurn, t: (key: string) => string): string {
   if (turn.role === 'compaction') {
     return t(turn.compaction?.error === undefined ? 'conversation.compactedPlain' : 'conversation.compactionFailed');
@@ -398,7 +477,7 @@ export function turnTocTitle(turn: ChatTurn, t: (key: string) => string): string
     if (turn.skillActivations && turn.skillActivations.length > 0)
       return turn.skillActivations.map((act) => `/${act.name}`).join(' ');
     if (turn.pluginCommand) return `/${turn.pluginCommand.pluginId}:${turn.pluginCommand.commandName}`;
-    const text = stripAttachmentLinks(turn.text).trim().replaceAll(/\s+/g, ' ');
+    const text = threadLinksAsNames(stripAttachmentLinks(turn.text)).trim().replaceAll(/\s+/g, ' ');
     return text.length > 0 ? text : 'user';
   }
   const text = (turn.text || turn.thinking || '').trim().replaceAll(/\s+/g, ' ');

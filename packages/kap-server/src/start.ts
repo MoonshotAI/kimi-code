@@ -18,6 +18,8 @@ import {
   IProjectService,
   IAgentLifecycleService,
   IAgentEnvironmentBindingService,
+  IProjectChatMarksService,
+  IProjectLimitResumeService,
   ISessionContext,
   MAIN_AGENT_ID,
   NOTIFY_USER_UI_CAPABILITY,
@@ -761,6 +763,13 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     logger.warn(
       { err: error instanceof Error ? error.message : String(error) },
       'provider-model catalog auto-refresh failed to start',
+    );
+  });
+  core.accessor.get(IProjectChatMarksService).start();
+  void core.accessor.get(IProjectLimitResumeService).start().catch((error: unknown) => {
+    logger.warn(
+      { err: error instanceof Error ? error.message : String(error) },
+      'threads that wait for a usage limit will only go on when their project is opened',
     );
   });
   sessionIdleReaper.start();

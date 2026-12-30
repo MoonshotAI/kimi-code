@@ -24,16 +24,21 @@ export interface BridgeBrowserRunRequest extends Omit<HostBrowserRunRequest, 'si
   readonly subagent?: HostBrowserSubagentState;
 }
 
+export type BridgeHeldBrowserRunRequest = BridgeBrowserRunRequest & { readonly agentId: string };
+
 export interface MainHostApi extends RpcSide {
   readonly requests: {
     browserRun(request: BridgeBrowserRunRequest): Promise<HostBrowserRunResult>;
     browserRefuseBeforeApproval(request: BridgeBrowserRunRequest): Promise<HostBrowserRunResult | undefined>;
-    browserDialogReminder(sessionId: string): Promise<string | undefined>;
+    browserDialogReminder(sessionId: string, agentId: string | undefined): Promise<string | undefined>;
+    browserHoldBeforeRun(request: BridgeHeldBrowserRunRequest): Promise<HostBrowserRunResult | undefined>;
+    browserHoldAfterRun(request: BridgeHeldBrowserRunRequest, result: HostBrowserRunResult): Promise<HostBrowserRunResult>;
     resolveProxy(url: string): Promise<string>;
   };
   readonly notifications: {
     browserKeepSession(sessionId: string): void;
-    browserObserveMainTurn(sessionId: string, turnId: number): void;
+    browserObserveMainTurn(sessionId: string, turnId: number, agentId: string | undefined): void;
+    browserFinishAgentTurn(sessionId: string, agentId: string): void;
     browserAttachSubagent(sessionId: string, agentId: string, generation: number, state: HostBrowserSubagentState): void;
     browserSubagentState(sessionId: string, agentId: string, generation: number, state: HostBrowserSubagentState): void;
     browserDescribeSubagent(sessionId: string, agentId: string, generation: number, description: string | undefined): void;
@@ -132,8 +137,17 @@ export function createRemoteHostBrowser(main: RpcEndpoint<MainHostApi>, controlE
       kept.add(sessionId);
       main.notify('browserKeepSession', sessionId);
     },
-    observeMainTurn: (sessionId, turnId) => {
-      main.notify('browserObserveMainTurn', sessionId, turnId);
+    observeMainTurn: (sessionId, turnId, agentId) => {
+      main.notify('browserObserveMainTurn', sessionId, turnId, agentId);
+    },
+    finishAgentTurn: (sessionId, agentId) => {
+      main.notify('browserFinishAgentTurn', sessionId, agentId);
+    },
+    runHeld: async (request, run) => {
+      const wire = { ...toWire(request), agentId: request.agentId };
+      const skipped = await main.request('browserHoldBeforeRun', [wire], request.signal);
+      if (skipped !== undefined) return skipped;
+      return main.request('browserHoldAfterRun', [wire, await run()], request.signal);
     },
     run: (request) => main.request('browserRun', [toWire(request)], request.signal),
     refuseBeforeApproval: (request) => main.request('browserRefuseBeforeApproval', [toWire(request)], request.signal),
@@ -162,7 +176,7 @@ export function createRemoteHostBrowser(main: RpcEndpoint<MainHostApi>, controlE
       kept.delete(sessionId);
       main.notify('browserCloseSession', sessionId);
     },
-    dialogReminder: (sessionId) => main.request('browserDialogReminder', [sessionId]),
+    dialogReminder: (sessionId, agentId) => main.request('browserDialogReminder', [sessionId, agentId]),
     dispose: () => {
       for (const key of agents.keys()) forgetAgent(key);
       availability.dispose();

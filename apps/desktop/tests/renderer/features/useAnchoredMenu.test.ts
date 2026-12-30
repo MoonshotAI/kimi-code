@@ -193,7 +193,7 @@ describe('useAnchoredMenu open/close lifecycle', () => {
     const menu = stubElement({});
     const { open, show } = setup(menu);
     await show(mouseEvent(null, { currentTarget: stubElement({}) }));
-    fire(docListeners, 'keydown', { key: 'Escape' });
+    fire(docListeners, 'keydown', { key: 'Escape', preventDefault: () => {} });
     expect(open.value).toBe(false);
 
     await show(mouseEvent(null, { currentTarget: stubElement({}) }));

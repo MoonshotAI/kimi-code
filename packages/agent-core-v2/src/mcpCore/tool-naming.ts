@@ -16,14 +16,25 @@ export function qualifyMcpToolName(serverName: string, toolName: string): string
   return `${head}_${hash}`;
 }
 
-const mcpToolServers = new WeakMap<object, string>();
+/** The names as the server gave them; a qualified name does not always lead back to them. */
+export interface McpToolOrigin {
+  readonly server: string;
+  /** Absent for a tool that the app adds for the server, such as the one for signing in. */
+  readonly tool?: string;
+}
 
-export function rememberMcpToolServer(tool: object, serverName: string): void {
-  mcpToolServers.set(tool, serverName);
+const mcpToolOrigins = new WeakMap<object, McpToolOrigin>();
+
+export function rememberMcpToolServer(tool: object, serverName: string, toolName?: string): void {
+  mcpToolOrigins.set(tool, { server: serverName, ...(toolName === undefined ? {} : { tool: toolName }) });
+}
+
+export function mcpToolOriginOf(tool: unknown): McpToolOrigin | undefined {
+  return typeof tool === 'object' && tool !== null ? mcpToolOrigins.get(tool) : undefined;
 }
 
 export function mcpToolServerOf(tool: unknown): string | undefined {
-  return typeof tool === 'object' && tool !== null ? mcpToolServers.get(tool) : undefined;
+  return mcpToolOriginOf(tool)?.server;
 }
 
 function stableHash8(input: string): string {

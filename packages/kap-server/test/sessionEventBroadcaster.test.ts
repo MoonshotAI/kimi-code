@@ -33,6 +33,7 @@ import {
   ISessionActivityView,
   ISessionContext,
   ISessionMetadata,
+  ISessionThreadsService,
   ISessionLifecycleService,
   ISessionIndex,
   ISessionManager,
@@ -267,7 +268,24 @@ interface FakeLiveSessionMeta {
   readonly fields: Record<string, unknown>;
 }
 
+function makeEventSource<T>() {
+  const listeners = new Set<(event: T) => void>();
+  return {
+    event: (handler: (event: T) => void) => {
+      listeners.add(handler);
+      return { dispose: () => { listeners.delete(handler); } };
+    },
+    fire: (payload: T) => {
+      for (const handler of [...listeners]) handler(payload);
+    },
+    count: () => listeners.size,
+  };
+}
+
 class FakeLifecycle {
+  readonly threadIds = new Map<string, string>();
+  readonly threadsUpdated = makeEventSource<{ sessionId: string; threadId?: string }>();
+  readonly pullRequestsUpdated = makeEventSource<{ sessionId: string; threadId?: string }>();
   readonly handles: FakeAgentHandle[] = [];
   readonly workView: FakeSessionActivityView;
   visibility?: readonly ClientKind[];
@@ -520,6 +538,11 @@ function makeCore(
       get: (t: unknown) => {
         if (t === IAgentLifecycleService) return lifecycle;
         if (t === ISessionActivityView) return lifecycle.workView;
+        if (t === ISessionThreadsService) return {
+          threadIdOf: (agentId: string) => lifecycle.threadIds.get(agentId),
+          onDidChangeThreads: lifecycle.threadsUpdated.event,
+          onDidChangePullRequests: lifecycle.pullRequestsUpdated.event,
+        };
         if (t === ISessionMetadata) {
           return {
             read: async () => ({ agents: metaAgents, ...lifecycle.meta?.fields }),
@@ -1101,6 +1124,19 @@ describe('SessionEventBroadcaster', () => {
   });
 
   describe('global fan-out to unsubscribed connections', () => {
+    it('turns thread pull request status changes into session.threads.updated without changing the event type', async () => {
+      const lc = openSession('s1');
+      const view = collectingTarget();
+      bc.addGlobalTarget(view.target);
+      expect(lc.pullRequestsUpdated.count()).toBe(1);
+
+      lc.pullRequestsUpdated.fire({ sessionId: 's1' });
+      await vi.waitFor(() => expect(view.envelopes.some((frame) => frame.type === 'session.threads.updated')).toBe(true));
+      const frame = view.envelopes.find((item) => item.type === 'session.threads.updated')!;
+      expect(frame).toMatchObject({ type: 'session.threads.updated', session_id: 's1' });
+    });
+
+
     it('delivers event.session.created to a global-only target that never subscribed', async () => {
       sessions.set('s1', new FakeLifecycle());
 
@@ -1188,6 +1224,182 @@ describe('SessionEventBroadcaster', () => {
         await desktopBc.close();
       }
     });
+
+    it('delivers the events of a project chat and its folder, which are stored as hidden', async () => {
+      const chat = new FakeLifecycle('s-chat');
+      chat.meta = {
+        workspaceId: 'wd_aaa_000000000000',
+        cwd: '/repo/a',
+        fields: {
+          id: 's-chat',
+          createdAt: 1,
+          updatedAt: 2,
+          archived: false,
+          clientKind: 'desktop',
+          visibility: ['acp'],
+          kimiProjectId: 'atlas-00000000',
+        },
+      };
+      sessions.set('s-chat', chat);
+      const desktopBc = new SessionEventBroadcaster({
+        core: makeCore(sessions, eventBus, {}, managerEvents, 'desktop'),
+        conversations: conversationService(conversations),
+      });
+      const globalView = collectingTarget();
+      desktopBc.addGlobalTarget(globalView.target);
+      try {
+        eventBus.emit({
+          type: 'session.meta.updated',
+          payload: { agentId: 'main', sessionId: 's-chat', patch: { title: 'renamed' } },
+        });
+        eventBus.emit({
+          type: 'event.workspace.updated',
+          payload: {
+            workspace: {
+              id: 'wd_aaa_000000000000',
+              root: '/repo/a',
+              name: 'a',
+              kind: 'implicit' as const,
+              additionalDirs: [],
+              createdAt: 1,
+              lastOpenedAt: 1,
+              clientKind: 'desktop' as const,
+              visibility: ['acp'] as const,
+            },
+          },
+        });
+        await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(2));
+        expect(globalView.envelopes).toMatchObject([
+          { type: 'session', session: { project_id: 'atlas-00000000', visibility: ['desktop'] } },
+          { type: 'workspace', workspace: { visibility: ['desktop'] } },
+        ]);
+      } finally {
+        await desktopBc.close();
+      }
+    });
+
+    it('normalizes a stored acp visibility carried by an already-wire session event candidate', async () => {
+      const chat = new FakeLifecycle('s-stored-mask');
+      chat.visibility = ['acp'];
+      sessions.set('s-stored-mask', chat);
+      const desktopBc = new SessionEventBroadcaster({
+        core: makeCore(sessions, eventBus, {}, managerEvents, 'desktop'),
+        conversations: conversationService(conversations),
+      });
+      const globalView = collectingTarget();
+      desktopBc.addGlobalTarget(globalView.target);
+      try {
+        eventBus.emit({
+          type: 'event.session.created',
+          payload: {
+            agentId: 'main',
+            sessionId: 's-stored-mask',
+            session: {
+              ...sessionInfo('s-stored-mask'),
+              project_id: 'atlas-00000002',
+              client_kind: 'desktop',
+              visibility: ['acp'],
+            },
+          },
+        });
+        await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
+        expect(globalView.envelopes[0]).toMatchObject({
+          type: 'session',
+          change: 'created',
+          session: { id: 's-stored-mask', project_id: 'atlas-00000002', visibility: ['desktop'] },
+        });
+      } finally {
+        await desktopBc.close();
+      }
+    });
+
+    it('delivers project chat events with listed desktop visibility to a desktop-visibility host', async () => {
+      const desktopBc = new SessionEventBroadcaster({
+        core: makeCore(sessions, eventBus, {}, managerEvents, 'desktop'),
+        conversations: conversationService(conversations),
+      });
+      const view = collectingTarget();
+      desktopBc.addGlobalTarget(view.target);
+      const emitProject = (id: string, session: Record<string, unknown>) => {
+        eventBus.emit({
+          type: 'event.session.created',
+          payload: { agentId: 'main', sessionId: id, session },
+        });
+      };
+      try {
+        emitProject('s-proj-wire', {
+          ...sessionInfo('s-proj-wire'),
+          project_id: 'atlas-10000000',
+          client_kind: 'desktop',
+          visibility: ['acp'],
+        });
+        emitProject('s-mask-only-wire', {
+          ...sessionInfo('s-mask-only-wire'),
+          client_kind: 'desktop',
+          visibility: ['acp'],
+        });
+        emitProject('s-ordinary', {
+          ...sessionInfo('s-ordinary'),
+          client_kind: 'cli',
+          visibility: ['desktop', 'cli'],
+        });
+        const sessionFrames = () =>
+          view.envelopes.filter((frame): frame is Extract<BroadcastFrame, { type: 'session' }> => frame.type === 'session');
+        await vi.waitFor(() => expect(sessionFrames()).toHaveLength(3));
+        expect(sessionFrames().map((frame) => [frame.session.id, frame.session.visibility])).toEqual([
+          ['s-proj-wire', ['desktop']],
+          ['s-mask-only-wire', ['desktop']],
+          ['s-ordinary', ['desktop', 'cli']],
+        ]);
+      } finally {
+        await desktopBc.close();
+      }
+    });
+
+    it.each(['cli', 'vscode', 'acp'] as const)(
+      'hides project chat events by listed visibility from a %s-visibility host',
+      async (clientKind) => {
+        const bc = new SessionEventBroadcaster({
+          core: makeCore(sessions, eventBus, {}, managerEvents, clientKind),
+          conversations: conversationService(conversations),
+        });
+        const view = collectingTarget();
+        bc.addGlobalTarget(view.target);
+        try {
+          eventBus.emit({
+            type: 'event.session.created',
+            payload: {
+              agentId: 'main',
+              sessionId: 's-proj-hidden',
+              session: {
+                ...sessionInfo('s-proj-hidden'),
+                project_id: 'atlas-10000001',
+                client_kind: 'desktop',
+                visibility: ['acp'],
+              },
+            },
+          });
+          eventBus.emit({
+            type: 'event.session.created',
+            payload: {
+              agentId: 'main',
+              sessionId: 's-ordinary-visible',
+              session: {
+                ...sessionInfo('s-ordinary-visible'),
+                client_kind: clientKind,
+                visibility: [clientKind === 'cli' ? 'cli' : clientKind, 'desktop'],
+              },
+            },
+          });
+          const sessionFrames = () =>
+            view.envelopes.filter((frame): frame is Extract<BroadcastFrame, { type: 'session' }> => frame.type === 'session');
+          await vi.waitFor(() => expect(sessionFrames()).toHaveLength(1));
+          expect(sessionFrames().map((frame) => frame.session.id)).toEqual(['s-ordinary-visible']);
+        } finally {
+          await bc.close();
+        }
+      },
+    );
 
     it('delivers the deletion of a visible subscribed session to every global target', async () => {
       const visible = new FakeLifecycle('s-visible');
@@ -1981,6 +2193,7 @@ describe('SessionEventBroadcaster', () => {
     const lc = new FakeLifecycle();
     lc.addAgent('main');
     lc.addAgent('agent-0');
+    lc.threadIds.set('agent-0', 'thread-1');
     sessions.set('s1', lc);
     const { target, interactionMessages } = collectingTarget();
     await bc.subscribe('s1', target, ['main']);
@@ -1994,8 +2207,8 @@ describe('SessionEventBroadcaster', () => {
     interactions.respond('a-sub', { decision: 'rejected' });
 
     expect(interactionMessages).toMatchObject([
-      { agent_id: 'agent-0', interaction_id: 'a-sub', status: 'pending' },
-      { agent_id: 'agent-0', interaction_id: 'a-sub', status: 'ended', outcome: 'rejected' },
+      { agent_id: 'agent-0', thread_id: 'thread-1', interaction_id: 'a-sub', status: 'pending' },
+      { agent_id: 'agent-0', thread_id: 'thread-1', interaction_id: 'a-sub', status: 'ended', outcome: 'rejected' },
     ]);
   });
 

@@ -73,6 +73,9 @@ function chains<TContext, TPrepared>(): HookChains<ToolExecutorHookMap<TContext,
     permitting(items, [context], control) {
       return firstRejection(items, context, control);
     },
+    confirming(items, [context], control) {
+      return firstRejection(items, context, control);
+    },
     async beforeExecute(items, [context], control) {
       for (const item of items) await control.invoke(item, [context]);
     },

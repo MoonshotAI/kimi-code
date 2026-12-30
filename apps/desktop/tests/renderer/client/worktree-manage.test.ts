@@ -223,6 +223,7 @@ describe('removal progress and receipts', () => {
 describe('formatWorktreeSize', () => {
   it.each([
     [0, '0 MB'],
+    [0.3 * MB, '1 MB'],
     [60 * MB, '60 MB'],
     [640.4 * MB, '640 MB'],
     [GB, '1.0 GB'],

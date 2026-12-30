@@ -226,6 +226,7 @@ export class AskUserQuestionTool implements IAskUserQuestionTool {
             options: q.options.map((o) => ({
               label: o.label,
               description: o.description,
+              ...(o.recommended === true ? { recommended: true } : {}),
             })),
             multiSelect: q.multi_select,
           })),

@@ -6,10 +6,10 @@ import { defineState } from '#/state/state';
 import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { buildSessionSummary, parseAdditionalDirs } from '#/app/sessionIndex/sessionIndexSource';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { initialVisibility, parseClientKind, parseVisibility, type VisibilityClientKind } from '#/app/clientKind/clientKind';
+import { initialVisibility, parseClientKind, parseVisibility, storedVisibility, type VisibilityClientKind } from '#/app/clientKind/clientKind';
 import { IProjectService } from '#/app/project/project';
 import { ISessionAdmission } from '#/app/sessionAdmission/sessionAdmission';
-import { sessionIndexLine } from '#/app/project/projectAlias';
+import { logSessionVisibility } from '#/app/project/sessionVisibility';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
@@ -41,7 +41,8 @@ export async function drainSessionMetadataWrites(): Promise<void> {
   await Promise.all(pendingWrites);
 }
 
-function trackPendingWrite(write: Promise<unknown>): Promise<void> {
+/** Makes a write of a session file part of what `drainSessionMetadataWrites` waits for at shutdown. */
+export function trackPendingWrite(write: Promise<unknown>): Promise<void> {
   const tracked = write.then(
     () => undefined,
     () => undefined,
@@ -180,7 +181,13 @@ export class SessionMetadata extends Service implements ISessionMetadata {
   ): Promise<boolean> {
     const updatedAt =
       patch.updatedAt ?? (opts?.touchUpdatedAt === false ? this.data.updatedAt : Date.now());
-    await this.saveMetadata(normalizeSessionDirs({ ...this.data, ...patch, updatedAt }));
+    const next = { ...this.data, ...patch, updatedAt };
+    const leavesProject = this.data.kimiProjectId !== undefined && next.kimiProjectId === undefined;
+    await this.saveMetadata(normalizeSessionDirs({ ...next, visibility: storedVisibility(next, this.data) }));
+    if (leavesProject) {
+      await this.projects.addVisibleClients(this.ctx.workspaceId, this.data.visibility);
+      await this.logVisibility();
+    }
     if (this.disposed) return false;
     this.mirrorToReadModel();
     this._onDidChangeMetadata.fire({
@@ -241,6 +248,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
   async addVisibleClients(clientKinds: readonly VisibilityClientKind[]): Promise<readonly VisibilityClientKind[] | undefined> {
     if (clientKinds.length === 0) return undefined;
     return this.enqueueUpdate(async () => {
+      if (this.data.kimiProjectId !== undefined) return undefined;
       await this.projects.addVisibleClients(this.ctx.workspaceId, clientKinds);
       const current = this.data.visibility;
       if (current === undefined) return undefined;
@@ -249,25 +257,19 @@ export class SessionMetadata extends Service implements ISessionMetadata {
       await this.saveMetadata({ ...this.data, visibility: merged });
       if (this.disposed) return undefined;
       this.mirrorToReadModel();
-      const workDir = this.data.cwd ?? this.ctx.cwd;
-      const projectRoot = (await this.projects.get(this.ctx.workspaceId))?.root ?? workDir;
-      this.appendLogStore.append(
-        '',
-        'session_index.jsonl',
-        sessionIndexLine(
-          {
-            sessionId: this.ctx.sessionId,
-            sessionDir: this.ctx.sessionDir,
-            workDir,
-            clientKind: this.data.clientKind,
-            visibility: merged,
-          },
-          projectRoot,
-        ),
-      );
-      await this.appendLogStore.flush();
+      await this.logVisibility();
       this._onDidChangeMetadata.fire({ changed: ['visibility'] });
       return merged;
+    });
+  }
+
+  private logVisibility(): Promise<void> {
+    return logSessionVisibility(this.projects, this.appendLogStore, this.ctx.workspaceId, {
+      sessionId: this.ctx.sessionId,
+      sessionDir: this.ctx.sessionDir,
+      workDir: this.data.cwd ?? this.ctx.cwd,
+      clientKind: this.data.clientKind,
+      visibility: this.data.visibility,
     });
   }
 
@@ -370,6 +372,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
           lastTurnReason: this.data.lastTurnReason,
           clientKind: this.data.clientKind,
           visibility: this.data.visibility,
+          kimiProjectId: this.data.kimiProjectId,
         }),
       );
     } catch (error) {
@@ -482,6 +485,7 @@ export function normalizeSessionMeta(raw: SessionMeta, sessionId: string): Sessi
     additionalDirs: parseAdditionalDirs(clean.additionalDirs),
     clientKind: parseClientKind(clean.clientKind),
     visibility: parseVisibility(clean.visibility),
+    kimiProjectId: typeof clean.kimiProjectId === 'string' && clean.kimiProjectId.length > 0 ? clean.kimiProjectId : undefined,
   });
 }
 

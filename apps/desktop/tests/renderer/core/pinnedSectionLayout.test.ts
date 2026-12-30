@@ -10,6 +10,8 @@ import {
   pinnedRowsMinHeight,
   pinnedRowsResizeCeiling,
   pinnedSectionResizable,
+  PROJECT_ROWS_KEEP,
+  projectRowsKeep,
   SESSIONS_LIST_MIN_HEIGHT,
   measureSessionsListRows,
   sessionsListMinHeight,
@@ -25,6 +27,18 @@ describe('pinnedSectionResizable', () => {
   it('shows the handle once the content exceeds the threshold', () => {
     expect(pinnedSectionResizable(PINNED_HANDLE_ROW_THRESHOLD + 1)).toBe(true);
     expect(pinnedSectionResizable(20)).toBe(true);
+  });
+});
+
+describe('projectRowsKeep', () => {
+  it('gives the Tower Projects half of the shared height, or less when they need less', () => {
+    expect(projectRowsKeep(264, 400, false)).toBe(200);
+    expect(projectRowsKeep(64, 400, false)).toBe(64);
+    expect(projectRowsKeep(264, 100, false)).toBe(PROJECT_ROWS_KEEP);
+  });
+
+  it('keeps three rows once the user has set the height of the pinned rows', () => {
+    expect(projectRowsKeep(264, 400, true)).toBe(PROJECT_ROWS_KEEP);
   });
 });
 

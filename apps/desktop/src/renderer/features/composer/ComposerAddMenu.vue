@@ -1,5 +1,8 @@
 <script lang="ts">
-export type { AddMenuItemId } from './ComposerAddMenuRow.vue';
+import type { AddMenuItemId } from './ComposerAddMenuRow.vue';
+
+export type { AddMenuItemId };
+export type ComposerMode = Extract<AddMenuItemId, 'goal' | 'plan' | 'swarm' | 'tower'>;
 </script>
 
 <script setup lang="ts">
@@ -9,7 +12,7 @@ import { useIsMobile } from '../../client/composables';
 import { configStore } from '../../client/stores';
 import { trackMenuSurface } from '../../ui';
 import BottomSheet from '../dialogs/BottomSheet.vue';
-import ComposerAddMenuRow, { type AddMenuItem, type AddMenuItemId } from './ComposerAddMenuRow.vue';
+import ComposerAddMenuRow, { type AddMenuItem } from './ComposerAddMenuRow.vue';
 
 const props = defineProps<{
   open: boolean;
@@ -19,6 +22,7 @@ const props = defineProps<{
   shortcutKeys?: string[];
   shortcutUnavailable?: boolean;
   shortcutFailureReason?: 'channel-disabled' | 'conflicted' | 'invalid';
+  modes?: readonly ComposerMode[];
 }>();
 const emit = defineEmits<{
   pick: [id: AddMenuItemId];
@@ -50,10 +54,11 @@ const addItems = computed(() => {
     items.push({ id: 'slash', icon: 'terminal', nameKey: 'composer.addSlash', descKey: 'composer.addSlashDesc' });
     items.push({ id: 'mention', icon: 'at', nameKey: 'composer.addMention', descKey: 'composer.addMentionDesc' });
   }
-  items.push({ id: 'goal', icon: 'target', nameKey: 'status.goalLabel', descKey: 'composer.addGoalDesc' });
-  items.push({ id: 'plan', icon: 'file-edit', nameKey: 'status.planLabel', descKey: 'composer.addPlanDesc' });
-  items.push({ id: 'swarm', icon: 'sparkles', nameKey: 'status.swarmLabel', descKey: 'composer.addSwarmDesc' });
-  if (experimentalFlags.value['tower'] === true) {
+  const offers = (mode: ComposerMode): boolean => props.modes === undefined || props.modes.includes(mode);
+  if (offers('goal')) items.push({ id: 'goal', icon: 'target', nameKey: 'status.goalLabel', descKey: 'composer.addGoalDesc' });
+  if (offers('plan')) items.push({ id: 'plan', icon: 'file-edit', nameKey: 'status.planLabel', descKey: 'composer.addPlanDesc' });
+  if (offers('swarm')) items.push({ id: 'swarm', icon: 'sparkles', nameKey: 'status.swarmLabel', descKey: 'composer.addSwarmDesc' });
+  if (offers('tower') && experimentalFlags.value['tower'] === true) {
     items.push({ id: 'tower', icon: 'tower', nameKey: 'status.towerLabel', descKey: 'composer.addTowerDesc' });
   }
   if (experimentalFlags.value['ui_plugins'] === true) {

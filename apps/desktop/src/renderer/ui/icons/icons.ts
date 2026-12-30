@@ -10,6 +10,7 @@ import RawVolumeMuteLine from '~icons/ri/volume-mute-line?raw';
 import RawVolumeUpLine from '~icons/ri/volume-up-line?raw';
 
 import type { Component } from 'vue';
+import { PROJECT_ICONS, type ProjectIconName } from './projectIcons';
 import { SIZE_PX, type IconSize } from '../iconResolver';
 
 
@@ -601,7 +602,7 @@ import RawFtVite from '~icons/material-icon-theme/vite?raw';
 import RawFtVitest from '~icons/material-icon-theme/vitest?raw';
 import RawFtWebpack from '~icons/material-icon-theme/webpack?raw';
 
-export type IconName =
+export type BuiltinIconName =
   | 'volume-off'
   | 'volume'
   | 'plus'
@@ -904,6 +905,8 @@ export type IconName =
   | 'external-link-filled'
   | 'external-arrow';
 
+export type IconName = BuiltinIconName | ProjectIconName;
+
 export { SIZE_PX, type IconSize } from '../iconResolver';
 
 export interface IconEntry {
@@ -915,7 +918,7 @@ function entry(component: Component, svg: string): IconEntry {
   return { component, svg };
 }
 
-export const ICONS: Record<IconName, IconEntry> = {
+export const ICONS: Record<BuiltinIconName, IconEntry> = {
   'volume-off': entry(RiVolumeMuteLine, RawVolumeMuteLine),
   volume: entry(RiVolumeUpLine, RawVolumeUpLine),
   plus: entry(KimiAdd, RawKimiAdd),
@@ -1261,8 +1264,10 @@ export function resolveBuiltinIconName(raw: string | undefined): IconName | null
   return null;
 }
 
+const ALL_ICONS: Record<IconName, IconEntry> = { ...ICONS, ...PROJECT_ICONS };
+
 export function getIcon(name: IconName): IconEntry {
-  return ICONS[name];
+  return ALL_ICONS[name];
 }
 
 function applySize(svg: string, px: number): string {
@@ -1272,7 +1277,7 @@ function applySize(svg: string, px: number): string {
 }
 
 export function iconSvg(name: IconName, size: IconSize = 'md'): string {
-  const entry = ICONS[name];
+  const entry = ALL_ICONS[name];
   if (!entry) return '';
   return applySize(entry.svg, SIZE_PX[size]);
 }

@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "threads": [
+    { "id": "thread-a", "title": "Import queue", "brief": "Move the import to a queue", "role": "code-reviewer", "status": "working", "model": "kimi-k2.5", "createdAt": 1700000000000, "updatedAt": 1700000000000 },
+    { "id": "thread-b", "title": "Docs", "brief": "Update the docs", "status": "done", "createdAt": 1700000000000, "updatedAt": 1700000000000 },
+    { "id": "thread-c", "title": "Question", "brief": "Ask", "status": "waiting_on_you", "createdAt": 1700000000000, "updatedAt": 1700000000000 }
+  ]
+}

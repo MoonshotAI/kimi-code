@@ -234,6 +234,7 @@ export default {
         "SNAPSHOT_EXPIRED": "快照已过期，需要重新读取页面。",
         "OUTPUT_LIMIT": "结果超过了输出上限。",
         "BROWSER_USER_TAKEOVER": "你已接管浏览器，本轮不再自动操作。",
+        "BROWSER_HANDED_BACK": "页面已交还，此步骤不会自动重复执行。",
         "INVALID_REQUEST": "请求参数不符合浏览器协议。",
         "BROWSER_UNAVAILABLE": "内置浏览器当前不可用。",
         "TAB_NOT_FOUND": "找不到这个标签页，它可能已被关闭。",

@@ -4,6 +4,7 @@ import {
   Error2,
   ISessionContext,
   ISessionMetadata,
+  listedVisibility,
   PARENT_SESSION_ID_KEY,
   resumeSessionById,
   type Scope,
@@ -76,5 +77,8 @@ export async function updateSessionProfile(
     archived: meta.archived,
     archivedAt: meta.archivedAt,
     custom: meta.custom,
+    clientKind: meta.clientKind,
+    visibility: listedVisibility(meta),
+    kimiProjectId: meta.kimiProjectId,
   };
 }

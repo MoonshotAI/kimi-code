@@ -63,6 +63,7 @@ export function routeLocation(): Pick<Location, 'pathname'> {
 interface StandaloneMainViewRoute {
   open: (view: StandaloneMainView) => void;
   close: () => void;
+  leaveToDraft: () => void;
 }
 
 const standaloneMainViewRoute = shallowRef<StandaloneMainViewRoute | null>(null);
@@ -295,11 +296,10 @@ export function createSessionRoute(deps: SessionRouteDeps) {
 
   function openMainView(view: StandaloneMainView): void {
     if (view === 'sessionAdmin' && !canOpenSessionAdmin()) return;
-    const path = mainViewPath(view);
-    if (path === undefined) return;
     activePluginPageKey.value = null;
     sessionShellStore().mainView = view;
-    writeUrl(path, 'push');
+    const path = mainViewPath(view);
+    if (path !== undefined) writeUrl(path, 'push');
   }
 
   bindPluginPageRouteController({
@@ -344,7 +344,7 @@ export function createSessionRoute(deps: SessionRouteDeps) {
     return binding;
   }
 
-  standaloneMainViewRoute.value = { open: openMainView, close: closeMainView };
+  standaloneMainViewRoute.value = { open: openMainView, close: closeMainView, leaveToDraft };
 
   return {
     writeSessionUrl,

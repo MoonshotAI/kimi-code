@@ -31,6 +31,7 @@ export interface SessionMeta {
   readonly environmentCwd?: string;
   readonly additionalDirs?: readonly string[];
   readonly forkedFrom?: string;
+  readonly kimiProjectId?: string;
   readonly agents?: Readonly<Record<string, AgentMeta>>;
   readonly custom?: Record<string, unknown>;
   readonly snapshot?: SessionSnapshot;

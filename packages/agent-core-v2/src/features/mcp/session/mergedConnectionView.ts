@@ -133,7 +133,8 @@ export class MergedMcpConnectionView implements McpConnectionView, IDisposable {
     if (owner === undefined) return undefined;
     const connection = owner.view.resolved(name);
     if (connection === undefined) return undefined;
-    const { trustedReadOnlyNames, ...resolved } = connection;
+    const { trustedReadOnlyNames, ...rest } = connection;
+    const resolved = { ...rest, source: owner.id };
     const deferred = this.deferredOf(name);
     if (effective === undefined) return resolved;
     const enabledNames = new Set(

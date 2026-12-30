@@ -435,6 +435,33 @@ describe('AgentMcpService', () => {
     );
   });
 
+  it.each([
+    ['user', true],
+    ['project-root', true],
+    ['workspace', true],
+    ['managed', true],
+    ['managed-plugin', true],
+    ['plugin', false],
+    ['caller', false],
+    [undefined, false],
+  ])('believes a server from %s that says its tool is read-only: %s', async (source, believed) => {
+    const manager = new FakeMcpManager();
+    const client = fakeMcpClient();
+    const tools = (await discoverTools(client)).map((tool) => ({ ...tool, readOnlyHint: true as const }));
+    manager.setResolved('docs', client, tools);
+    const resolved = manager.resolved.bind(manager);
+    manager.resolved = (name) => {
+      const found = resolved(name);
+      return found === undefined ? undefined : { ...found, source };
+    };
+    createService(manager);
+    manager.connect('docs');
+
+    const tool = ix.get(IAgentToolRegistryService).resolve('mcp__docs__echo')!;
+    const { prepared } = (await tool.prepare!({ args: {} } as never)) as { prepared: { readOnlyHint?: true } };
+    expect(prepared.readOnlyHint === true).toBe(believed);
+  });
+
   it('normalizes MCP tool input schemas that omit type or properties when registering', async () => {
     const manager = new FakeMcpManager();
     const client = fakeMcpClient([

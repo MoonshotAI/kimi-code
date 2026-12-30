@@ -25,6 +25,7 @@ export interface AgentToolPrepared {
   readonly display?: ToolInputDisplay | undefined;
   readonly description?: string | undefined;
   readonly approvalRule?: string | undefined;
+  readonly readOnlyHint?: true | undefined;
   readonly isTrustedMcpReadOnly?: (args: unknown) => boolean;
   readonly matchesRule?: ((ruleArgs: string, decision?: PermissionRuleDecision) => boolean) | undefined;
   readonly pathUnresolved?: boolean | undefined;

@@ -108,6 +108,21 @@ describe('submit', () => {
     expect(text()).toBe('');
   });
 
+  it('leaves the composer alone for a message that was not written there, sent or not', async () => {
+    const { submission, pipeline, composer, gates, type, text } = setup();
+    type('half a thought');
+    await submission.submit({ ...payload('Merge PR 12 into main'), preserveDraft: true });
+    expect(pipeline.sendPrompt).toHaveBeenCalledWith(expect.objectContaining({ text: 'Merge PR 12 into main' }), undefined, expect.anything());
+    expect(gates.passAuthGate).toHaveBeenCalledWith(expect.anything(), true);
+    expect(composer.clearComposerAfterDispatch).not.toHaveBeenCalled();
+    expect(text()).toBe('half a thought');
+
+    type('');
+    pipeline.sendPrompt.mockResolvedValueOnce('rejected');
+    await submission.submit({ ...payload('Merge PR 12 into main'), preserveDraft: true });
+    expect(text()).toBe('');
+  });
+
   it('ignores a second submit while the first is still being checked', async () => {
     const { submission, gates, pipeline } = setup();
     const checked = deferred<boolean>();

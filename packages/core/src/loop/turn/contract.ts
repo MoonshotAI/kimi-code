@@ -142,6 +142,7 @@ export interface Turn {
   readonly done: Promise<TurnOutcome>;
   start(): void;
   interrupt(cause?: Cause): void;
+  useRequester(requester: FullLoopLlmRequester | undefined): void;
   abort(reason?: unknown, options?: { readonly force?: boolean }): void;
 }
 

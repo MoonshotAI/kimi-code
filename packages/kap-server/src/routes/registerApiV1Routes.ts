@@ -28,6 +28,9 @@ import { registerModelCatalogRoutes } from './modelCatalog';
 import { registerOAuthRoutes } from './oauth';
 import { registerPluginAssetRoutes } from './pluginAssets';
 import { registerPluginsRoutes } from './plugins';
+import { registerProjectCloneRoutes } from './projectClones';
+import { registerProjectWorktreeRoutes } from './projectWorktrees';
+import { registerProjectsRoutes } from './projects';
 import type { PluginMcpDirectCaller } from '../services/plugins/pluginMcpCaller';
 import { registerPromptsRoutes } from './prompts';
 import { registerRemoteControlRoutes, type RemoteControlRouteOptions } from './remoteControl';
@@ -252,6 +255,15 @@ export async function registerApiV1Routes(
         core,
       );
       registerFilesRoutes(apiV1 as unknown as Parameters<typeof registerFilesRoutes>[0], core);
+      registerProjectsRoutes(
+        apiV1 as unknown as Parameters<typeof registerProjectsRoutes>[0],
+        core,
+      );
+      registerProjectWorktreeRoutes(
+        apiV1 as unknown as Parameters<typeof registerProjectWorktreeRoutes>[0],
+        core,
+      );
+      registerProjectCloneRoutes(apiV1 as unknown as Parameters<typeof registerProjectCloneRoutes>[0], core);
       registerFeedbackRoutes(apiV1 as unknown as Parameters<typeof registerFeedbackRoutes>[0], core, {
         hostIdentity: opts.hostIdentity,
         conversations: opts.conversations,

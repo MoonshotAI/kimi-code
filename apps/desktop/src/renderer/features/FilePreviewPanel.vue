@@ -16,6 +16,7 @@ export interface FilePreviewPanelPreview {
   downloadUrl?: string | null;
   mediaUrl?: string | null;
   displayPath?: string;
+  displayTitle?: string;
   closable?: boolean;
   externalActions?: boolean;
   assumed?: boolean;

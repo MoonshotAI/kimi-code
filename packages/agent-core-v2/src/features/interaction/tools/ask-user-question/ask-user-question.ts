@@ -7,8 +7,12 @@ const QuestionOptionSchema = z.object({
   label: z
     .string()
     .min(1)
-    .describe("Concise display text (1-5 words). If recommended, append '(Recommended)'."),
+    .describe("Concise display text (1-5 words)."),
   description: z.string().default('').describe('Brief explanation of trade-offs or implications.'),
+  recommended: z
+    .boolean()
+    .optional()
+    .describe('Set true to mark this option as your recommended choice.'),
 });
 
 const QuestionItemSchema = z.object({
@@ -35,7 +39,7 @@ export interface AskUserQuestionInput {
   questions: Array<{
     question: string;
     header: string;
-    options: Array<{ label: string; description: string }>;
+    options: Array<{ label: string; description: string; recommended?: boolean }>;
     multi_select: boolean;
   }>;
 }

@@ -6,7 +6,7 @@ import type { ProjectInstance, ProjectInstanceSnapshot } from './projectInstance
 
 export type ProjectInstanceRef =
   | { readonly workspaceId: string; readonly reviveFrom?: string }
-  | { readonly cwd: string };
+  | { readonly cwd: string; readonly projectChat?: boolean };
 
 export interface ProjectInstanceChange {
   readonly workspaceId: string;

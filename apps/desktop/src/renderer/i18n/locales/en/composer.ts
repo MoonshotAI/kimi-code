@@ -98,4 +98,5 @@ export default {
   linkEditInvalidUrl: 'Enter a valid http(s) URL',
   linkEditSave: 'Save',
   linkRemove: 'Remove link',
+  messageProject: 'Message {name}',
 } as const;

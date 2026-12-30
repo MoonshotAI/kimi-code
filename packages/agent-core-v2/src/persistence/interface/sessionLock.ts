@@ -89,6 +89,7 @@ export abstract class SessionLockHolds extends Disposable implements ISessionLoc
   declare readonly _serviceBrand: undefined;
 
   private readonly heldSessions = new Map<string, HeldState>();
+  private closed = false;
   private readonly holdEmitter = this._register(new Emitter<SessionLockHeldEvent>());
   readonly onDidHold: Event<SessionLockHeldEvent> = this.holdEmitter.event;
 
@@ -154,6 +155,7 @@ export abstract class SessionLockHolds extends Disposable implements ISessionLoc
   }
 
   override dispose(): void {
+    this.closed = true;
     this.releaseAll();
     super.dispose();
   }
@@ -180,6 +182,12 @@ export abstract class SessionLockHolds extends Disposable implements ISessionLoc
     let state = this.currentState(sessionId);
     if (state === undefined) {
       state = { token: this.publish(sessionId, required), held: false, leases: 0 };
+      if (this.closed) {
+        // The last records of a turn are flushed after shutdown. They may be written if nobody else has the
+        // session, but a lock taken now would never be released and would keep the next owner out.
+        this.unpublish(sessionId, state.token);
+        return state;
+      }
       this.heldSessions.set(sessionId, state);
       this.holdEmitter.fire({ sessionId });
     }

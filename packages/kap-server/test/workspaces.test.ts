@@ -17,7 +17,9 @@ import {
   type ISessionScopeHandle,
   IProjectInstanceManager,
   IProjectService,
+  ISessionIndex,
   ISessionManager,
+  ISessionMetadata,
   IAgentTaskOutputService,
   resumeSessionById,
 } from '@moonshot-ai/agent-core-v2';
@@ -217,6 +219,121 @@ describe('server-v2 /api/v1/workspaces', () => {
     } finally {
       await rm(cliDir, { recursive: true, force: true });
       await rm(webDir, { recursive: true, force: true });
+    }
+  });
+
+  it('lists a Tower Project chat and its folder only for the desktop', async () => {
+    const dirs: string[] = [];
+    const dirFor = async (name: string) => {
+      const dir = await realpath(await mkdtemp(join(tmpdir(), `kimi-ws-${name}-`)));
+      dirs.push(dir);
+      return dir;
+    };
+    try {
+      const sessions = server!.core.accessor.get(ISessionManager);
+      const chat = await sessions.create({ workDir: await dirFor('tower'), kimiProjectId: 'atlas-00000000', clientKind: 'desktop' });
+      const chatFolder = chat.accessor.get(ISessionContext).workspaceId;
+      const kinds = ['desktop', 'desktop/rc', 'cli', 'cli/web', 'vscode', 'acp'] as const;
+      const ordinary = new Map<string, { id: string; folder: string }>();
+      for (const kind of kinds) {
+        const created = await sessions.create({ workDir: await dirFor(kind.replace('/', '-')), clientKind: kind });
+        ordinary.set(kind, { id: created.id, folder: created.accessor.get(ISessionContext).workspaceId });
+      }
+      await settleSessionIndexReadModel(server!);
+
+      for (const kind of kinds) {
+        const headers = authHeaders(server as RunningServer, { 'x-kimi-caller-client-kind': kind });
+        const listedSessions = (await (await fetch(`${base}/api/v1/sessions?page_size=100`, { headers } as never)).json()) as Envelope<{ items: { id: string }[] }>;
+        const listedFolders = (await (await fetch(`${base}/api/v1/workspaces`, { headers } as never)).json()) as Envelope<ListWire>;
+        const sessionIds = listedSessions.data.items.map((item) => item.id);
+        const folderIds = listedFolders.data.items.map((item) => item.id);
+        const desktop = kind === 'desktop' || kind === 'desktop/rc';
+        expect({ kind, chat: sessionIds.includes(chat.id), folder: folderIds.includes(chatFolder) }).toEqual({
+          kind,
+          chat: desktop,
+          folder: desktop,
+        });
+        expect(sessionIds).toContain(ordinary.get(kind)!.id);
+        expect(folderIds).toContain(ordinary.get(kind)!.folder);
+      }
+    } finally {
+      for (const dir of dirs) await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('leaves Tower Project chats out of the session list, its total and the ids projection on request', async () => {
+    const dirs: string[] = [];
+    const dirFor = async (name: string) => {
+      const dir = await realpath(await mkdtemp(join(tmpdir(), `kimi-ws-${name}-`)));
+      dirs.push(dir);
+      return dir;
+    };
+    try {
+      const sessions = server!.core.accessor.get(ISessionManager);
+      const chat = await sessions.create({ workDir: await dirFor('tower-x'), kimiProjectId: 'atlas-00000001', clientKind: 'desktop' });
+      const ordinary = await sessions.create({ workDir: await dirFor('plain-x'), clientKind: 'desktop' });
+      await settleSessionIndexReadModel(server!);
+
+      const headers = authHeaders(server as RunningServer, { 'x-kimi-caller-client-kind': 'desktop' });
+      const list = async (query: string) =>
+        ((await (await fetch(`${base}/api/v1/sessions?${query}`, { headers } as never)).json()) as Envelope<{ items: { id: string }[]; total: number }>).data;
+      const all = await list('page_size=100&archived=all');
+      expect(all.items.map((item) => item.id)).toEqual(expect.arrayContaining([chat.id, ordinary.id]));
+      const ids = await list('fields=id,archived&archived=all&exclude_project_chats=true');
+      expect(ids.items.map((item) => item.id)).toContain(ordinary.id);
+      expect(ids.items.map((item) => item.id)).not.toContain(chat.id);
+      expect(ids.total).toBe(ids.items.length);
+      expect(ids.total).toBeLessThan(all.total);
+      for (const query of ['page_size=100&archived=all', 'page_size=1&page=1&archived=all']) {
+        const page = await list(`${query}&exclude_project_chats=true`);
+        expect(page.items.map((item) => item.id)).not.toContain(chat.id);
+        expect(page.total).toBe(ids.total);
+      }
+    } finally {
+      for (const dir of dirs) await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('exposes listed visibility for Tower Project chats without changing stored visibility', async () => {
+    const dirs: string[] = [];
+    const dirFor = async (name: string) => {
+      const dir = await realpath(await mkdtemp(join(tmpdir(), `kimi-ws-${name}-`)));
+      dirs.push(dir);
+      return dir;
+    };
+    try {
+      const sessions = server!.core.accessor.get(ISessionManager);
+      const chat = await sessions.create({ workDir: await dirFor('tower-vis'), kimiProjectId: 'atlas-00000002', clientKind: 'desktop' });
+      const ordinary = await sessions.create({ workDir: await dirFor('plain-vis'), clientKind: 'desktop' });
+      await settleSessionIndexReadModel(server!);
+
+      type WireSession = { id: string; visibility?: string[] };
+      const headers = authHeaders(server as RunningServer, { 'x-kimi-caller-client-kind': 'desktop' });
+      const detailOf = async (id: string) =>
+        ((await (await fetch(`${base}/api/v1/sessions/${id}`, { headers } as never)).json()) as Envelope<WireSession>).data;
+
+      expect((await detailOf(chat.id)).visibility).toEqual(['desktop']);
+      const profile = (await (
+        await fetch(`${base}/api/v1/sessions/${chat.id}/profile`, {
+          method: 'POST',
+          headers: authHeaders(server as RunningServer, { 'content-type': 'application/json', 'x-kimi-caller-client-kind': 'desktop' }),
+          body: JSON.stringify({ title: 'renamed tower chat' }),
+        } as never)
+      ).json()) as Envelope<{ session: WireSession }>;
+      expect(profile.code).toBe(0);
+      expect(profile.data.session.visibility).toEqual(['desktop']);
+
+      const listed = (await (await fetch(`${base}/api/v1/sessions?page_size=100&archived=all`, { headers } as never)).json()) as Envelope<{ items: WireSession[] }>;
+      expect(listed.data.items.find((item) => item.id === chat.id)?.visibility).toEqual(['desktop']);
+
+      expect((await chat.accessor.get(ISessionMetadata).read()).visibility).toEqual(['acp']);
+      expect((await server!.core.accessor.get(ISessionIndex).get(chat.id))?.visibility).toEqual(['acp']);
+
+      const ordinaryStored = (await ordinary.accessor.get(ISessionMetadata).read()).visibility;
+      expect((await detailOf(ordinary.id)).visibility).toEqual(ordinaryStored);
+      expect((await detailOf(ordinary.id)).visibility).toEqual(['desktop', 'cli']);
+    } finally {
+      for (const dir of dirs) await rm(dir, { recursive: true, force: true });
     }
   });
 

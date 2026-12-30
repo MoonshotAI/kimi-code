@@ -1,3 +1,5 @@
+import { isFixedPanelTab } from '../panel/panelRegistry';
+
 export interface PanelTabSlot {
   id: string;
   start: number;
@@ -23,8 +25,9 @@ export function panelTabInsertLeft(slots: readonly PanelTabSlot[], index: number
 
 export function reorderedPanelTabs<T extends { id: string }>(tabs: readonly T[], id: string, index: number): T[] | null {
   const from = tabs.findIndex(tab => tab.id === id);
-  if (from < 0 || !Number.isFinite(index)) return null;
-  const to = Math.max(0, Math.min(tabs.length - 1, Math.trunc(index)));
+  if (from < 0 || !Number.isFinite(index) || isFixedPanelTab(id)) return null;
+  const fixedCount = tabs.filter(tab => isFixedPanelTab(tab.id)).length;
+  const to = Math.max(fixedCount, Math.min(tabs.length - 1, Math.trunc(index)));
   if (from === to) return null;
   const next = [...tabs];
   const [tab] = next.splice(from, 1);

@@ -7,6 +7,8 @@ import {
   FilePreviewPanel,
   FilesPanel,
   InspectorPane,
+  ProjectDetailsPane,
+  ProjectThreadsPane,
   SideChatPanel,
   TurnDiffPanel,
 } from '../../features';
@@ -20,4 +22,6 @@ export const panelComponents: Partial<Record<PanelTabType, Component>> = {
   agent: AgentPanel,
   btw: SideChatPanel,
   inspector: InspectorPane,
+  'project-threads': ProjectThreadsPane as Component,
+  'project-details': ProjectDetailsPane as Component,
 };

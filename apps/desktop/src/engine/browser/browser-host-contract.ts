@@ -42,6 +42,7 @@ export interface HostBrowserSubagent {
 export interface HostBrowserRunRequest {
   readonly sessionId: string;
   readonly args: unknown;
+  readonly agentId?: string;
   readonly mainTurnNumber?: number;
   readonly run?: HostBrowserRun;
   readonly signal: AbortSignal;
@@ -51,6 +52,7 @@ export interface HostBrowserRunRequest {
 export interface HostBrowserRunResult {
   readonly content: MCPContentBlock[];
   readonly isError: boolean;
+  readonly takenOver?: boolean;
 }
 
 export interface IHostBrowser {
@@ -60,7 +62,9 @@ export interface IHostBrowser {
   readonly onDidChangeAvailability: Event<void>;
   allows(sessionId: string): boolean;
   keepSession(sessionId: string): void;
-  observeMainTurn(sessionId: string, turnId: number): void;
+  observeMainTurn(sessionId: string, turnId: number, agentId?: string): void;
+  finishAgentTurn(sessionId: string, agentId: string): void;
+  runHeld(request: HostBrowserRunRequest & { readonly agentId: string }, run: () => Promise<HostBrowserRunResult>): Promise<HostBrowserRunResult>;
   run(request: HostBrowserRunRequest): Promise<HostBrowserRunResult>;
   refuseBeforeApproval(request: HostBrowserRunRequest): Promise<HostBrowserRunResult | undefined>;
   attachSubagent(sessionId: string, agent: HostBrowserSubagent): void;
@@ -68,7 +72,7 @@ export interface IHostBrowser {
   finishSubagentTurn(sessionId: string, run: HostBrowserRun): void;
   closeSubagent(sessionId: string, agentId: string, generation: number): void;
   closeSession(sessionId: string): void;
-  dialogReminder(sessionId: string): Promise<string | undefined>;
+  dialogReminder(sessionId: string, agentId?: string): Promise<string | undefined>;
 }
 
 export const IHostBrowser: ServiceIdentifier<IHostBrowser> = createDecorator<IHostBrowser>('hostBrowser');

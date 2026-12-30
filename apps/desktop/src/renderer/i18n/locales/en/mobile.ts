@@ -17,6 +17,7 @@ export default {
   viewFlat: 'Flat',
   viewGrouped: 'By project',
   tabSessions: 'Chats',
+  tabTower: 'Tower',
   tabProjects: 'Projects',
   tabDevices: 'Devices',
   searchSessions: 'Search chats',

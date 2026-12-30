@@ -185,6 +185,8 @@ function mountExpandedPlanReview(withApproval = true) {
       });
       return () => h('div', [
         h(PanelTabs, {
+          activeProjectId: undefined,
+          project: undefined,
           panel,
           filePreview: createFilePreviewStub(),
           onOpenMedia: vi.fn(),

@@ -58,3 +58,16 @@ export { useWorktreesStore, worktreesStore, type WorktreeRemovalItem, type Workt
 export { usePinnedOrderStore, pinnedOrderStore } from './pinnedOrder';
 export { useUiPreferencesStore, uiPreferencesStore } from './uiPreferences';
 export { useCliSessionImportStore, cliSessionImportStore } from './cliSessionImport';
+export { useProjectsStore, projectsStore, type SidebarProject } from './projects';
+export { useProjectWorktreesStore, projectWorktreesStore, type ProjectWorktreesBusy } from './projectWorktrees';
+export {
+  useSidebarOrderStore,
+  sidebarOrderStore,
+  sortProjects,
+  PROJECT_ORDERS,
+  type ProjectOrder,
+  type ProjectPageOrder,
+  type SidebarOrderList,
+  type SortableProject,
+  type WorkspaceExtraOrder,
+} from './sidebarOrder';

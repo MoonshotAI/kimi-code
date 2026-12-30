@@ -3,6 +3,7 @@ export default {
   nextQuestion: 'Next question',
   otherLabel: 'Other',
   otherPlaceholder: 'Share your thoughts…',
+  recommended: 'Recommended',
   submit: 'Submit',
   dismiss: 'Dismiss',
   minimize: 'Minimize',

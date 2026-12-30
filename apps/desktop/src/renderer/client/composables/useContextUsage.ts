@@ -5,6 +5,7 @@ import { getClientApi, sessionObservationOptions } from '../client';
 export interface ContextUsageDeps {
   open: Readonly<Ref<boolean>>;
   sessionId: Readonly<Ref<string | null | undefined>>;
+  agentId?: () => string | undefined;
   used: () => number | undefined;
   running: Readonly<Ref<boolean>>;
   compacting: Readonly<Ref<boolean>>;
@@ -13,7 +14,7 @@ export interface ContextUsageDeps {
   onRefreshed: () => void;
 }
 
-export function useContextUsage({ open, sessionId, used, running, compacting, turns, onSessionChange, onRefreshed }: ContextUsageDeps) {
+export function useContextUsage({ open, sessionId, agentId: targetAgentId, used, running, compacting, turns, onSessionChange, onRefreshed }: ContextUsageDeps) {
   const snapshot = shallowRef<SessionContextSummary | null>(null);
   const loading = ref(false);
   const error = ref('');
@@ -21,18 +22,19 @@ export function useContextUsage({ open, sessionId, used, running, compacting, tu
 
   async function refresh(options?: ReadRequestOptions): Promise<void> {
     const sid = sessionId.value;
+    const agentId = targetAgentId?.();
     if (!open.value || !sid) {
       loading.value = false;
       return;
     }
-    if (snapshot.value && snapshot.value.session_id !== sid) {
+    if (snapshot.value && (snapshot.value.session_id !== sid || (agentId !== undefined && snapshot.value.agent_id !== agentId))) {
       snapshot.value = null;
     }
     const token = ++fetchToken;
     loading.value = true;
     error.value = '';
     try {
-      const next = await getClientApi().getSessionContextSummary(sid, undefined, options);
+      const next = await getClientApi().getSessionContextSummary(sid, agentId, options);
       if (token !== fetchToken || !open.value || sessionId.value !== sid) return;
       snapshot.value = next;
     } catch (err) {

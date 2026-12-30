@@ -78,6 +78,7 @@ interface NormalizedQuery {
   readonly updatedBefore?: number;
   readonly archived: SessionsArchivedFilter;
   readonly hasPrompt?: boolean;
+  readonly excludeProjectChats: boolean;
   readonly text?: string;
   readonly view: SessionsView;
   readonly groupPageSize: number;
@@ -130,6 +131,7 @@ function queryFingerprint(query: NormalizedQuery): string {
     query.archived,
     query.hasPrompt ?? null,
     query.view,
+    ...(query.excludeProjectChats ? [{ excludeProjectChats: true }] : []),
     query.groupPageSize,
     query.sort,
     query.includeGit,
@@ -326,6 +328,7 @@ async function listSessionsHere(
         updatedBefore: raw.updated_before === undefined ? undefined : Date.parse(raw.updated_before),
         archived: raw.archived ?? (raw.archived_only === true ? 'true' : raw.include_archive === true ? 'all' : 'false'),
         hasPrompt: raw.exclude_empty === true ? true : raw.has_prompt,
+        excludeProjectChats: raw.exclude_project_chats === true,
         text: text === '' ? undefined : text,
         view: raw.view ?? 'flat',
         groupPageSize: raw.group_page_size ?? DEFAULT_GROUP_PAGE_SIZE,
@@ -367,6 +370,7 @@ async function listSessionsHere(
             : workspaceIds.filter((id) => visibleWorkspaceIds.has(id)),
         includeArchived: query.archived !== 'false',
         visibility: clientKind,
+        ...(query.excludeProjectChats ? { excludeProjectChats: true } : {}),
       });
 
       const factsById = new Map<string, SessionFacts>();
@@ -387,11 +391,12 @@ async function listSessionsHere(
       const filtered = page.items.filter((summary) => {
         if (cwdOf(summary) === undefined) return false;
         if (query.archived === 'true' && !summary.archived) return false;
-        if (
-          query.hasPrompt !== undefined &&
-          ((summary.lastPrompt ?? '').length > 0) !== query.hasPrompt
-        ) {
-          return false;
+        if (query.hasPrompt !== undefined) {
+          const effectiveHasPrompt =
+            (summary.lastPrompt ?? '').length > 0 || summary.kimiProjectId !== undefined;
+          if (effectiveHasPrompt !== query.hasPrompt) {
+            return false;
+          }
         }
         if (query.text !== undefined && !matchesText(summary, query.text)) return false;
         if (query.updatedAfter !== undefined && summary.updatedAt < query.updatedAfter) {

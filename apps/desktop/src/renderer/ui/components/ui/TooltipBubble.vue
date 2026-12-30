@@ -252,6 +252,8 @@ watch(open, (isOpen) => {
   unsubscribeViewport = null;
 });
 
+defineExpose({ show, open });
+
 onMounted(() => {
   ensurePointerTracking();
   attach();

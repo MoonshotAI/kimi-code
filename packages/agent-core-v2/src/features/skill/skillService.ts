@@ -13,6 +13,7 @@ import { TurnCancel } from '#/agent/loop/turnOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IEventService } from '#/app/event/event';
 import { IPluginService } from '#/features/plugin/app/plugin';
+import { PROJECT_THREAD_LABEL_KEY, PROJECT_THREAD_LABEL_VALUE } from '#/features/project/projectTypes';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { SkillInvokedEvent } from '#/app/telemetry/events';
 import { ErrorCodes, Error2 } from '#/errors';
@@ -90,6 +91,8 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
     }
     this._register(this.dispatcher.onDidDispatch(TurnCancel, (event) => {
       if (event.target !== 'active' || event.reason !== 'user_cancelled') return;
+      // What waits for a thread of a project stays waiting when its turn is stopped.
+      if (this.scopeContext.meta?.labels?.[PROJECT_THREAD_LABEL_KEY] === PROJECT_THREAD_LABEL_VALUE) return;
       for (const entry of this.loop.snapshot().queue) {
         if (entry.attributes?.origin?.kind !== 'skill_activation') continue;
         const promptId = entry.attributes.promptId;
@@ -135,7 +138,7 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
     await this.recordActivation(origin);
     await this.loop.ready();
     options.signal?.throwIfAborted();
-    const running = this.loop.snapshot().state === 'running';
+    const running = input.delivery !== 'queue' && this.loop.snapshot().state === 'running';
     const submission = {
       role: 'user' as const,
       content,

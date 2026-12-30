@@ -76,6 +76,13 @@ function resolveSessionsKeep(sessionsKeep?: number | null): number {
   return Math.round(sessionsKeep);
 }
 
+export const PROJECT_ROWS_KEEP = 96;
+
+export function projectRowsKeep(contentHeight: number, sharedHeight: number, userAdjusted: boolean): number {
+  const share = userAdjusted ? PROJECT_ROWS_KEEP : Math.max(PROJECT_ROWS_KEEP, Math.floor(sharedHeight / 2));
+  return Math.max(0, Math.min(Math.round(contentHeight), share));
+}
+
 export function pinnedRowsMaxHeight(
   viewportHeight: number,
   splitBudget?: number,

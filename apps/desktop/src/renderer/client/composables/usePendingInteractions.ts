@@ -5,11 +5,13 @@ import type { ApprovalBlock, UIQuestion } from '../../core/client/types';
 import { approvalsStore } from '../stores/approvals';
 import { sessionsStore } from '../stores/sessions';
 import { tasksStore } from '../stores/tasks';
+import { projectThreadTitleOf } from '../stores/projects';
 
 function toUiQuestion(q: AppQuestionRequest): UIQuestion {
   return {
     questionId: q.questionId,
     sessionId: q.sessionId,
+    agentId: q.agentId,
     toolCallId: q.toolCallId,
     questions: q.questions.map((qi) => ({
       id: qi.id,
@@ -20,11 +22,13 @@ function toUiQuestion(q: AppQuestionRequest): UIQuestion {
         id: o.id,
         label: o.label,
         description: o.description,
+        ...(o.recommended ? { recommended: true } : {}),
       })),
       multiSelect: qi.multiSelect,
       allowOther: qi.allowOther,
       otherLabel: qi.otherLabel,
       otherDescription: qi.otherDescription,
+      ...(qi.folderTrust === undefined ? {} : { folderTrust: { ...qi.folderTrust } }),
     })),
   };
 }
@@ -45,7 +49,7 @@ function createPendingInteractions() {
     return (approvalsStore().approvalsBySession[sid] ?? []).map((a) => ({
       approvalId: a.approvalId,
       block: buildApprovalBlock(a),
-      agentName: a.agentId !== undefined && a.agentId !== 'main' ? subagentDisplayName(tasks, a.agentId) : undefined,
+      agentName: a.agentId !== undefined && a.agentId !== 'main' ? (projectThreadTitleOf(sid, a.agentId) ?? subagentDisplayName(tasks, a.agentId)) : undefined,
       toolCallId: a.toolCallId,
     }));
   });

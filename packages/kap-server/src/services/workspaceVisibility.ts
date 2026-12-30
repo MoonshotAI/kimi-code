@@ -2,6 +2,7 @@ import {
   IProjectAliases,
   IProjectService,
   isVisibleToClient,
+  listedVisibility,
   type Scope,
   type VisibilityClientKind,
 } from '@moonshot-ai/agent-core-v2';
@@ -18,7 +19,7 @@ export async function loadWorkspaceVisibility(
   const registeredWorkspaceIds = new Set(workspaces.map((workspace) => workspace.id));
   const visibleWorkspaceIds = new Set(
     workspaces
-      .filter((workspace) => isVisibleToClient(workspace.visibility, clientKind))
+      .filter((workspace) => isVisibleToClient(listedVisibility(workspace), clientKind))
       .map((workspace) => workspace.id),
   );
   const aliases = core.accessor.get(IProjectAliases);

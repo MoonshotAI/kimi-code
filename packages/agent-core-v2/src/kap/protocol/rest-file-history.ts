@@ -1,14 +1,17 @@
 import { z } from 'zod';
 
 const turnNumberParam = z.coerce.number().int().nonnegative();
+const agentIdParam = z.string().min(1).regex(/^[^/\\]+$/).optional();
 
 export const fileHistoryChangesQuerySchema = z.object({
   turn_number: turnNumberParam,
+  agent_id: agentIdParam,
 });
 export type FileHistoryChangesQuery = z.infer<typeof fileHistoryChangesQuerySchema>;
 
 export const fileHistoryContentQuerySchema = z.object({
   turn_number: turnNumberParam,
+  agent_id: agentIdParam,
   path: z.string().min(1),
   phase: z.enum(['start', 'end']).optional(),
 });

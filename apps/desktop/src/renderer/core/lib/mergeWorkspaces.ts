@@ -4,7 +4,7 @@ import { workspaceRootKey } from './rootKey';
 
 export interface MergeWorkspacesInput {
   workspaces: AppWorkspace[];
-  sessions: readonly Pick<AppSession, 'id' | 'cwd' | 'workspaceId' | 'hostId'>[];
+  sessions: readonly Pick<AppSession, 'id' | 'cwd' | 'workspaceId' | 'hostId' | 'projectId'>[];
   hiddenWorkspaceIds: string[];
   sessionsHasMoreByWorkspace: Record<string, boolean>;
 }
@@ -49,9 +49,11 @@ export function mergeWorkspaces(input: MergeWorkspacesInput): AppWorkspace[] {
   }
 
   const counts = new Map<string, number>();
+  const towerCounts = new Map<string, number>();
   for (const s of sessions) {
     const wid = bucketIdFor(s);
     counts.set(wid, (counts.get(wid) ?? 0) + 1);
+    if (s.projectId) towerCounts.set(wid, (towerCounts.get(wid) ?? 0) + 1);
   }
 
   const realIds = new Set<string>();
@@ -70,7 +72,7 @@ export function mergeWorkspaces(input: MergeWorkspacesInput): AppWorkspace[] {
         ? localCount
         : Math.max(w.sessionCount, localCount);
     if (w.kind === 'implicit' && count === 0) continue;
-    result.push({ ...w, sessionCount: count });
+    result.push({ ...w, sessionCount: count - (towerCounts.get(w.id) ?? 0) });
   }
   return result;
 }

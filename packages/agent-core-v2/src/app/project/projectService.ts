@@ -14,7 +14,13 @@ import { IEventService } from '#/app/event/event';
 import { isDegradedLocation, locateCheckout, type CheckoutLocation } from '#/app/git/workTree';
 import { IProjectLocalConfigService } from '#/app/projectLocalConfig/projectLocalConfig';
 import { listSessionIds, readSessionSummary } from '#/app/sessionIndex/sessionIndexSource';
-import { initialVisibility, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
+import {
+  hasProjectChatMark,
+  initialVisibility,
+  PROJECT_CHAT_VISIBILITY,
+  type ClientKind,
+  type VisibilityClientKind,
+} from '#/app/clientKind/clientKind';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ErrorCodes, Error2, unwrapErrorCause } from '#/errors';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
@@ -86,7 +92,7 @@ export class ProjectService implements IProjectService {
     });
   }
 
-  resolveImplicit(dir: string, clientKind?: ClientKind): Promise<Project> {
+  resolveImplicit(dir: string, clientKind?: ClientKind, projectChat = false): Promise<Project> {
     return this.runExclusive(async () => {
       if (await isNonDirectory(this.hostFs, dir)) {
         throw new Error2(ErrorCodes.FS_PATH_NOT_FOUND, `workspace root ${dir} is not a directory`);
@@ -110,7 +116,9 @@ export class ProjectService implements IProjectService {
                 decision.root,
                 now,
                 effectiveClientKind,
-                initialVisibility(effectiveClientKind),
+                projectChat && effectiveClientKind !== 'acp'
+                  ? PROJECT_CHAT_VISIBILITY
+                  : initialVisibility(effectiveClientKind),
               );
         byId.set(ws.id, ws);
         deletedIds.delete(ws.id);
@@ -373,6 +381,19 @@ export class ProjectService implements IProjectService {
         this.event.publish(new ProjectUpdated({ payload: { workspace: updated } }));
       }
       return updated;
+    });
+  }
+
+  markProjectChatFolders(ids: readonly string[]): Promise<void> {
+    return this.runExclusive(async () => {
+      await this.ensureMerged();
+      const marks = (ws: Project): boolean =>
+        ids.includes(ws.id) && ws.kind === 'implicit' && ws.clientKind !== 'acp' && !hasProjectChatMark(ws);
+      if (!(await this.loadCatalog()).workspaces.some(marks)) return;
+      await this.store.update((catalog) => ({
+        ...catalog,
+        workspaces: catalog.workspaces.map((ws) => (marks(ws) ? { ...ws, visibility: PROJECT_CHAT_VISIBILITY } : ws)),
+      }));
     });
   }
 

@@ -2,6 +2,7 @@ import {
   CANARY_PLUGIN_LINK_PREFIX,
   PLUGIN_LINK_PREFIX,
   SESSION_LINK_PREFIX,
+  THREAD_LINK_PREFIX,
   parsePluginDeepLink,
 } from '../../core/lib';
 import { decodeURIComponentOrRaw, encodeWireComponent, escapeLinkDest, escapeLinkText } from './linkCodec';
@@ -10,7 +11,7 @@ import { splitGraphemes, truncateGraphemes } from './graphemes';
 export { unescapeLinkText, unescapeRenderedLinkText, unescapeLinkDest } from './linkCodec';
 
 export type AttachmentKind = 'file' | 'folder' | 'image' | 'video';
-export type MentionKind = 'file' | 'folder' | 'skill' | 'session' | 'plugin';
+export type MentionKind = 'file' | 'folder' | 'skill' | 'session' | 'plugin' | 'thread';
 
 export interface MentionAttrs {
   kind: MentionKind;
@@ -25,6 +26,18 @@ const LEGACY_SESSION_LINK_BASE = 'kimi-code://session/';
 
 export function mayContainSessionLink(text: string): boolean {
   return text.includes(SESSION_LINK_PREFIX) || text.includes(LEGACY_SESSION_LINK_BASE);
+}
+
+export function mayContainThreadLink(text: string): boolean {
+  return text.includes(THREAD_LINK_PREFIX);
+}
+
+export function decodeThreadMention(dest: string): string | null {
+  if (!dest.startsWith(THREAD_LINK_PREFIX)) return null;
+  const tail = dest.slice(THREAD_LINK_PREFIX.length);
+  if (tail === '' || /[/?#]/.test(tail)) return null;
+  const threadId = decodeURIComponentOrRaw(tail);
+  return threadId === '' || threadId.includes('/') ? null : threadId;
 }
 
 function legacySessionId(segments: readonly string[]): string | null {
@@ -61,6 +74,7 @@ export function classifyMentionHref(href: string): MentionKind | null {
   if (!href) return null;
   if (href.startsWith(SKILL_LINK_BASE) && href.length > SKILL_LINK_BASE.length) return 'skill';
   if (decodeSessionMention(href) !== null) return 'session';
+  if (decodeThreadMention(href) !== null) return 'thread';
   if (decodePluginMention(href) !== null) return 'plugin';
   if (href.startsWith('#')) return null;
   if (href.startsWith('?')) return null;
@@ -118,6 +132,9 @@ export function serializeMention(attrs: MentionAttrs): string {
   }
   if (attrs.kind === 'session') {
     return `[${text}](${SESSION_LINK_PREFIX}${encodeWireComponent(attrs.path)})`;
+  }
+  if (attrs.kind === 'thread') {
+    return `[${text}](${THREAD_LINK_PREFIX}${encodeWireComponent(attrs.path)})`;
   }
   if (attrs.kind === 'plugin') {
     const dest =

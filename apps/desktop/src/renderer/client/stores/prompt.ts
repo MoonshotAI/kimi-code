@@ -2,21 +2,11 @@ import { computed, reactive, ref } from 'vue';
 import { defineStore } from 'pinia';
 import type { AppMessage, AppQueuedInput, PendingCompaction } from '../../core/api';
 import type { PromptEnvelope, QueuedPrompt } from '../client/types';
+import { movedQueue } from '../lib/queueOrder';
 import { steeredQueueMessage } from '../client/optimisticUserMessage';
 import { clientPinia } from './pinia';
 
-export function movedQueue(
-  entries: readonly AppQueuedInput[],
-  promptId: string,
-  beforePromptId: string | undefined,
-): readonly AppQueuedInput[] | undefined {
-  const moved = entries.find((entry) => entry.promptId === promptId);
-  if (moved === undefined || promptId === beforePromptId) return undefined;
-  const rest = entries.filter((entry) => entry.promptId !== promptId);
-  const index = beforePromptId === undefined ? rest.length : rest.findIndex((entry) => entry.promptId === beforePromptId);
-  if (index < 0) return undefined;
-  return [...rest.slice(0, index), moved, ...rest.slice(index)];
-}
+export { movedQueue };
 
 function isPlacedSteer(message: AppMessage): boolean {
   return message.metadata?.['kimiWeb.steerPlaced'] === true && message.metadata['kimiWeb.steered'] === true;

@@ -32,10 +32,10 @@ function textBlob(text: string, type = 'text/plain'): Blob {
 }
 
 describe('useFilePreview not-found errors', () => {
-  it('reports the attempted workspace path when a relative path is missing', async () => {
+  it('reports the attempted workspace path when a file of the workspace is missing', async () => {
     const client = makeClient({ readFileContent: vi.fn().mockRejectedValue(notFoundError()) });
     const preview = useFilePreview({ client, t });
-    await preview.openFilePreview({ path: 'package.json' });
+    await preview.openFilePreview({ path: '/ws/a/package.json' });
     expect(client.readFileContent).toHaveBeenCalledWith('package.json');
     expect(preview.previewError.value).toBe('filePreview.errors.notFoundInWorkspace /ws/a/package.json');
   });
@@ -67,9 +67,50 @@ describe('useFilePreview not-found errors', () => {
       }),
     });
     const preview = useFilePreview({ client, t });
-    await preview.openFilePreview({ path: 'package.json', assumed: true });
+    await preview.openFilePreview({ path: '/ws/a/package.json', assumed: true });
+    expect(client.readFileContent).toHaveBeenCalledWith('package.json');
     expect(preview.previewTarget.value?.assumed).toBe(true);
     expect(preview.previewError.value).toBeNull();
+  });
+});
+
+describe('useFilePreview full paths outside the session folder', () => {
+  it('reads, names and reveals a file of a worktree by its full path, not in the session folder', async () => {
+    const client = makeClient({
+      readHostFileContent: vi.fn().mockResolvedValue({
+        path: '/ws/worktrees/thread-1/src/a.ts',
+        content: 'export {};',
+        encoding: 'utf-8',
+        mime: 'text/plain',
+        isBinary: false,
+        size: 10,
+      }),
+    });
+    const preview = useFilePreview({ client, t });
+    await preview.openFilePreview({ path: '/ws/worktrees/thread-1/src/a.ts', assumed: true });
+    expect(client.readHostFileContent).toHaveBeenCalledWith('/ws/worktrees/thread-1/src/a.ts');
+    expect(client.readFileContent).not.toHaveBeenCalled();
+    expect(preview.previewAbsolutePath.value).toBe('/ws/worktrees/thread-1/src/a.ts');
+    preview.revealPreviewFile();
+    expect(client.revealWorkspaceFile).toHaveBeenCalledWith('/ws/worktrees/thread-1/src/a.ts');
+  });
+
+  it('says not found for a file of a removed worktree and opens nothing else', async () => {
+    const client = makeClient({ readHostFileContent: vi.fn().mockRejectedValue(notFoundError()) });
+    const preview = useFilePreview({ client, t });
+    await preview.openFilePreview({ path: '/ws/worktrees/gone/src/a.ts' });
+    expect(client.readHostFileContent).toHaveBeenCalledTimes(1);
+    expect(client.readFileContent).not.toHaveBeenCalled();
+    expect(preview.previewError.value).toBe('filePreview.errors.notFound');
+  });
+
+  it('does not join a relative path that leaves its folder with the session folder', async () => {
+    const client = makeClient({});
+    const preview = useFilePreview({ client, t });
+    await preview.openFilePreview({ path: '../b/package.json' });
+    expect(client.readFileContent).not.toHaveBeenCalled();
+    expect(client.readHostFileContent).not.toHaveBeenCalled();
+    expect(preview.previewError.value).toBe('filePreview.errors.outsideWorkspace');
   });
 });
 

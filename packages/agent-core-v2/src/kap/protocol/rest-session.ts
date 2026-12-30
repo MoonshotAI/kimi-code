@@ -117,6 +117,8 @@ export const listSessionsQuerySchema = z
     include_archive: booleanQueryParam,
     exclude_empty: booleanQueryParam,
     archived_only: booleanQueryParam,
+    /** Leave out Tower Project chats, for lists that would show them as ordinary sessions. */
+    exclude_project_chats: booleanQueryParam,
     hosts: z.literal('include').optional(),
   })
   .superRefine((value, ctx) => {
@@ -453,6 +455,7 @@ export type CancelPromptPredictionResponse = z.infer<typeof cancelPromptPredicti
 
 export const compactSessionBodySchema = z.object({
   instruction: z.string().optional(),
+  agent_id: z.string().min(1).optional().describe('A project thread to compact; the main agent when absent.'),
   prompt_id: z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/).optional(),
 });
 

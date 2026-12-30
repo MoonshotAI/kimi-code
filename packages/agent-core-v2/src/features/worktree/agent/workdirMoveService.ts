@@ -27,6 +27,7 @@ import type {
 } from '#/features/reminder/types';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
+import { isProjectThreadAgent } from '#/features/project/projectTypes';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 
 import {
@@ -62,7 +63,7 @@ export class AgentWorkdirMoveService extends Disposable implements IAgentWorkdir
   ) {
     super();
     this.states.contributeState(workdirMoveStateKey);
-    if (this.scopeContext.agentId === MAIN_AGENT_ID) {
+    if (this.movesWithItsFolder()) {
       this._register(
         this.reminder.register<WorkdirMovedDisclosure>(
           WORKDIR_MOVED_REMINDER_VARIANT,
@@ -70,6 +71,11 @@ export class AgentWorkdirMoveService extends Disposable implements IAgentWorkdir
         ),
       );
     }
+  }
+
+  /** The main agent of a session, and a thread of a Tower Project, which its coordinator can move on its own. */
+  private movesWithItsFolder(): boolean {
+    return this.scopeContext.agentId === MAIN_AGENT_ID || isProjectThreadAgent(this.scopeContext.meta);
   }
 
   private get state(): WorkdirMoveState {
@@ -81,7 +87,7 @@ export class AgentWorkdirMoveService extends Disposable implements IAgentWorkdir
   }
 
   async prepareRelocation(input: PrepareWorkdirRelocationInput): Promise<PreparedWorkdirRelocation> {
-    if (this.scopeContext.agentId !== MAIN_AGENT_ID) return {};
+    if (!this.movesWithItsFolder()) return {};
     const profileData = this.loop.data();
     if (profileData.profileName === undefined && profileData.systemPrompt === '') {
       return {};
@@ -148,7 +154,7 @@ export class AgentWorkdirMoveService extends Disposable implements IAgentWorkdir
   }
 
   async restoreAgentsMdSnapshot(workDir: string): Promise<void> {
-    if (this.scopeContext.agentId !== MAIN_AGENT_ID) return;
+    if (!this.movesWithItsFolder()) return;
     const loaded = await loadAgentsMdForRoots(
       { fs: this.localFs, homeDir: this.localEnvironment.homeDir },
       this.bootstrap.homeDir,

@@ -10,16 +10,19 @@ export interface OpenChangesPanelOptions {
   turnNumbers?: readonly number[];
   commitSha?: string | null;
   baseRef?: string | null;
+  agentId?: string;
+  root?: string;
 }
 
 export interface PanelApi {
   openFile: (req: FilePreviewRequest) => void;
-  openAgent: (id: string) => void;
+  openAgent: (id: string, cwd?: string) => void;
   openPluginPanel?: (payload: PluginTabPayload) => void;
   openTurnDiff: (payload: {
     turnId: string;
     daemonTurnId?: number;
     sessionId?: string;
+    agentId?: string;
     cwd?: string;
     change: TurnFileChange;
   }) => void;

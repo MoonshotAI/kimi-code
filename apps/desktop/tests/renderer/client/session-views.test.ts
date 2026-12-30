@@ -10,7 +10,7 @@ beforeEach(() => {
   });
 });
 
-import type { AppApprovalRequest, AppQuestionRequest, AppSession } from '../../../src/renderer/core/api';
+import type { AppApprovalRequest, AppProjectSummary, AppQuestionRequest, AppSession } from '../../../src/renderer/core/api';
 import { STORAGE_KEYS } from '../../../src/renderer/core/lib';
 import { setServerHostProfile } from '../../../src/renderer/core/composables';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
@@ -22,15 +22,20 @@ import { sessionRuntimeStore } from '../../../src/renderer/client/stores/session
 import { formatTime, sessionViewsStore } from '../../../src/renderer/client/stores/sessionViews';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import { workspacesStore } from '../../../src/renderer/client/stores/workspaces';
+import { projectsStore } from '../../../src/renderer/client/stores/projects';
 import { usePinnedOrdering } from '../../../src/renderer/client/composables/usePinnedOrdering';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { sessionWorktree } from '../../../src/renderer/client/testing/worktreeFixtures';
 import { useSessionViews } from '../../../src/renderer/client/composables/useSessionViews';
 import { useWorkspaceViews } from '../../../src/renderer/client/composables/useWorkspaceViews';
+import { useTowerOnlyFolders } from '../../../src/renderer/client/composables/useTowerOnlyFolders';
+import { sessionListStore } from '../../../src/renderer/client/stores/sessionList';
 
 const {
   sessionsForView,
   flatSessionsAll,
+  projectSessions,
+  allWorkspaceGroups,
   workspaceGroups,
   unpinnedWorkspaceGroups,
   pinnedWorkspaceGroups,
@@ -40,6 +45,7 @@ const {
   pendingBySession,
   activeSessionTitle,
   activeSessionPinned,
+  activeSessionPinnable,
   isMainTurnActive,
   recentSessionsForWorkspace,
 } = useSessionViews();
@@ -71,6 +77,7 @@ function sessionRow(
     pendingInteraction?: AppSession['pendingInteraction'];
     lastTurnReason?: AppSession['lastTurnReason'];
     lastPrompt?: string;
+    projectId?: string;
   } = {},
 ): AppSession {
   return {
@@ -90,6 +97,7 @@ function sessionRow(
     ...(opts.parentSessionId !== undefined ? { parentSessionId: opts.parentSessionId } : {}),
     ...(opts.lastTurnReason !== undefined ? { lastTurnReason: opts.lastTurnReason } : {}),
     ...(opts.lastPrompt !== undefined ? { lastPrompt: opts.lastPrompt } : {}),
+    ...(opts.projectId !== undefined ? { projectId: opts.projectId } : {}),
   };
 }
 
@@ -132,6 +140,7 @@ function resetStores(): void {
   hostsStore().byId = {};
   hostsStore().loaded = false;
   setServerHostProfile(null);
+  projectsStore().resetProjects();
 }
 
 beforeEach(() => {
@@ -382,6 +391,106 @@ describe('workspaceGroups / mobileWorkspaceGroups', () => {
   });
 });
 
+describe('Tower Projects in the session list', () => {
+  const ids = (groups: readonly { workspace: { id: string } }[]): string[] => groups.map((group) => group.workspace.id);
+
+  function seedTowerFolders(): void {
+    const folder = { additionalDirs: [], sessionCount: 1 };
+    workspacesStore().workspaces = [
+      { ...folder, id: 'wd_tower', root: '/repo/tower', name: 'tower', kind: 'implicit' },
+      { ...folder, id: 'wd_both', root: '/repo/both', name: 'both', kind: 'implicit' },
+      { ...folder, id: 'wm_added', root: '/repo/added', name: 'added', kind: 'managed' },
+    ];
+    sessionsStore().setSessions([
+      sessionRow('chat-tower', { workspaceId: 'wd_tower', cwd: '/repo/tower', projectId: 'p1' }),
+      sessionRow('chat-both', { workspaceId: 'wd_both', cwd: '/repo/both', projectId: 'p2' }),
+      sessionRow('own', { workspaceId: 'wd_both', cwd: '/repo/both' }),
+      sessionRow('chat-added', { workspaceId: 'wm_added', cwd: '/repo/added', projectId: 'p3' }),
+    ]);
+  }
+
+  it('leaves out a folder known only through a Tower Project until it has a session of its own', () => {
+    seedTowerFolders();
+    expect(ids(workspaceGroups.value)).toEqual(['wd_both', 'wm_added']);
+    expect(ids(unpinnedWorkspaceGroups.value)).toEqual(['wd_both', 'wm_added']);
+    expect(ids(mobileWorkspaceGroups.value)).toEqual(['wd_both', 'wm_added']);
+    expect(ids(allWorkspaceGroups.value)).toEqual(['wd_tower', 'wd_both', 'wm_added']);
+    expect(projectSessions.value.map((s) => s.id).toSorted()).toEqual(['chat-added', 'chat-both', 'chat-tower']);
+
+    sessionsStore().appendSession(sessionRow('first', { workspaceId: 'wd_tower', cwd: '/repo/tower' }));
+    expect(ids(workspaceGroups.value)).toEqual(['wd_tower', 'wd_both', 'wm_added']);
+  });
+
+  it('keeps such a folder in Pinned until it is unpinned', () => {
+    seedTowerFolders();
+    usePinnedOrdering().pinWorkspace('wd_tower');
+    expect(ids(pinnedWorkspaceGroups.value)).toEqual(['wd_tower']);
+    expect(ids(workspaceGroups.value)).toEqual(['wd_both', 'wm_added']);
+    usePinnedOrdering().unpinWorkspace('wd_tower');
+    expect(ids(unpinnedWorkspaceGroups.value)).toEqual(['wd_both', 'wm_added']);
+  });
+
+  it('asks for the next page of a hidden folder once per page', async () => {
+    seedTowerFolders();
+    workspacesStore().sessionsHasMoreByWorkspace = { wd_tower: true, wd_both: true };
+    const load = vi.spyOn(sessionListStore(), 'loadMoreSessions').mockResolvedValue();
+    const stop = useTowerOnlyFolders().observeTowerOnlyFolders();
+    expect(load.mock.calls).toEqual([['wd_tower']]);
+    workspacesStore().sessionsCursorByWorkspace = { wd_tower: 'chat-tower' };
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    workspacesStore().sessionsHasMoreByWorkspace = { wd_tower: false };
+    await Promise.resolve();
+    expect(load).toHaveBeenCalledTimes(2);
+    stop();
+    load.mockRestore();
+  });
+
+  it('shows more for a folder with Tower chats only while ordinary sessions follow, and leaves other folders alone', async () => {
+    seedTowerFolders();
+    const ordinaryLeft = new Map([['chat-both', false], ['own', true]]);
+    const listSessions = vi.fn(async ({ beforeId }: { beforeId?: string }) => ({
+      items: ordinaryLeft.get(beforeId ?? '') === true ? [sessionRow('older', { workspaceId: 'wd_both' })] : [],
+      hasMore: false,
+    }));
+    initClientApi(createFakeKimiWebApi({ listSessions } as never));
+    workspacesStore().workspaces = [...workspacesStore().workspaces, { additionalDirs: [], sessionCount: 1, id: 'wm_plain', root: '/repo/plain', name: 'plain', kind: 'managed' }];
+    sessionsStore().appendSession(sessionRow('plain-1', { workspaceId: 'wm_plain', cwd: '/repo/plain' }));
+    workspacesStore().sessionsHasMoreByWorkspace = { wd_both: true, wm_plain: true };
+    workspacesStore().sessionsCursorByWorkspace = { wd_both: 'chat-both', wm_plain: 'plain-1' };
+    const hasMore = (id: string) => workspaceGroups.value.find((group) => group.workspace.id === id)?.hasMore;
+    const stop = useTowerOnlyFolders().observeFolderShowMore();
+
+    expect(hasMore('wm_plain')).toBe(true);
+    await vi.waitFor(() => expect(listSessions).toHaveBeenCalledTimes(1));
+    expect(listSessions.mock.calls[0]![0]).toMatchObject({ workspaceId: 'wd_both', beforeId: 'chat-both', excludeProjectChats: true });
+    expect(hasMore('wd_both')).toBe(false);
+
+    workspacesStore().sessionsCursorByWorkspace = { wd_both: 'own', wm_plain: 'plain-1' };
+    await vi.waitFor(() => expect(hasMore('wd_both')).toBe(true));
+    expect(listSessions.mock.calls.map(([query]) => query.workspaceId)).toEqual(['wd_both', 'wd_both']);
+    stop();
+    resetClientApi();
+  });
+
+  it('never shows the main chat of a project as pinned, and names the project on its other chats', () => {
+    seedTowerFolders();
+    sessionsStore().appendSession(sessionRow('other', { workspaceId: 'wd_tower', cwd: '/repo/tower', projectId: 'p1' }));
+    projectsStore().setProjectList([{ id: 'p1', name: 'Reading groups', coordinatorSessionId: 'chat-tower' } as AppProjectSummary]);
+    usePinnedOrdering().pinSession('chat-tower');
+    usePinnedOrdering().pinSession('other');
+
+    expect(pinnedEntries.value.map((entry) => entry.key)).toEqual(['session:other']);
+    expect(pinnedSessions.value[0]?.workspaceName).toBe('Reading groups');
+    expect(projectSessions.value.map((s) => s.id)).toContain('chat-tower');
+    expect(sessionsStore().pinnedSessionIds).toEqual(['chat-tower', 'other']);
+
+    sessionsStore().setActiveSessionId('chat-tower');
+    expect(activeSessionPinnable.value).toBe(false);
+    sessionsStore().setActiveSessionId('other');
+    expect(activeSessionPinnable.value).toBe(true);
+  });
+});
+
 describe('pinnedSessions', () => {
   it('lists pinned sessions in pin order, appends new pins at the tail and drops archived, children and hidden workspaces', () => {
     seedWorkspaces();
@@ -533,8 +642,10 @@ describe('recentSessionsForWorkspace', () => {
       sessionRow('s1', { updatedAt: T2 }),
       sessionRow('s2', { updatedAt: T3 }),
       sessionRow('s3', { workspaceId: 'ws-b', cwd: '/repo/b', updatedAt: T3 }),
+      sessionRow('tower-open', { projectId: 'atlas-reader', updatedAt: T3 }),
     ]);
     const done = [
+      sessionRow('tower-done', { projectId: 'atlas-reader', updatedAt: T2, archived: true }),
       sessionRow('d1', { updatedAt: T1, archived: true }),
       sessionRow('d2', { workspaceId: 'ws-b', cwd: '/repo/b', updatedAt: T1, archived: true }),
     ];

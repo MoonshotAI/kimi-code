@@ -376,6 +376,8 @@ function mountShell(options: {
         }),
         options.withPanelTabs
           ? h(PanelTabs, {
+              activeProjectId: undefined,
+              project: undefined,
               panel,
               layoutMoving: motion.layoutMoving.value,
               filePreview: filePreview as never,

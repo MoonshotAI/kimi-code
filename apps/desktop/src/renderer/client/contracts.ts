@@ -81,6 +81,7 @@ export const FetchTurnFileContentKey: InjectionKey<
     path: string,
     phase: 'start' | 'end',
     sessionId?: string,
+    agentId?: string,
   ) => Promise<TurnFileHistoryContent | undefined>
 > = Symbol('fetchTurnFileContent');
 
@@ -161,6 +162,15 @@ export const RevealInFolderKey: InjectionKey<RevealInFolder | undefined> = Symbo
 
 export const InsertPathMentionKey: InjectionKey<((path: string, kind: 'file' | 'folder') => void) | undefined> =
   Symbol('insertPathMention');
+
+export interface ProjectFileMentionTarget {
+  readonly kind: 'file' | 'folder';
+  readonly path?: string;
+  readonly file?: File;
+}
+
+export const MentionProjectFileKey: InjectionKey<((target: ProjectFileMentionTarget) => Promise<boolean> | boolean) | undefined> =
+  Symbol('mentionProjectFile');
 
 export const OpenWithDefaultAppKey: InjectionKey<RevealInFolder | undefined> = Symbol('openWithDefaultApp');
 

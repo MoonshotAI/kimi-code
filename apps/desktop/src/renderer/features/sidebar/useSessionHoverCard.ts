@@ -12,11 +12,12 @@ function pointerCanHover(): boolean {
   return !window.matchMedia('(hover: none)').matches;
 }
 
-export function useSessionHoverCard() {
+export function useSessionHoverCard(options: { side?: 'left' | 'right' } = {}) {
+  const side = options.side ?? 'right';
   const open = ref(false);
   const cardStyle = ref<Record<string, string>>({});
   const cardEl = shallowRef<HTMLElement | null>(null);
-  let anchor: { right: number; top: number } | null = null;
+  let anchor: { left: number; right: number; top: number } | null = null;
   let openTimer: ReturnType<typeof setTimeout> | undefined;
   let closeTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -30,10 +31,14 @@ export function useSessionHoverCard() {
     const maxWidth = Math.min(CARD_WIDTH, window.innerWidth - 2 * VIEWPORT_MARGIN);
     const width = cardEl.value?.offsetWidth || maxWidth;
     const height = cardEl.value?.offsetHeight ?? 0;
-    const left = Math.max(
+    const rightLeft = Math.max(
       VIEWPORT_MARGIN,
       Math.min(anchor.right + ANCHOR_GAP, window.innerWidth - width - VIEWPORT_MARGIN),
     );
+    const leftPreferred = anchor.left - width - ANCHOR_GAP;
+    const left = side === 'left' && leftPreferred >= VIEWPORT_MARGIN
+      ? Math.min(leftPreferred, window.innerWidth - width - VIEWPORT_MARGIN)
+      : rightLeft;
     const top = Math.max(
       VIEWPORT_MARGIN,
       Math.min(anchor.top - 4, window.innerHeight - height - VIEWPORT_MARGIN),
@@ -79,7 +84,7 @@ export function useSessionHoverCard() {
       openTimer = undefined;
       if (!target.isConnected) return;
       const rect = target.getBoundingClientRect();
-      anchor = { right: rect.right, top: rect.top };
+      anchor = { left: rect.left, right: rect.right, top: rect.top };
       open.value = true;
       place();
       window.addEventListener('resize', close);

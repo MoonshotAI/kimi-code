@@ -1,0 +1,19 @@
+{
+  "id": "old-project-1a2b3c4d",
+  "name": "Old project",
+  "description": "Written before projects had a version",
+  "workspaceId": "ws_old",
+  "workspacePath": "/tmp/old-project",
+  "coordinatorSessionId": "sess-old",
+  "defaultThreadModel": "kimi-k2.5",
+  "defaultThreadThinking": "high",
+  "maxConcurrentThreads": 4,
+  "authorizedPaths": ["/tmp/extra"],
+  "files": [
+    { "id": "ctx_1", "kind": "link", "name": "Docs", "path": "https://example.com/docs", "createdAt": 1700000000000, "updatedAt": 1700000000000 },
+    { "id": "ctx_2", "kind": "text", "name": "Note", "path": "", "content": "Keep latency below 150 ms.", "note": "from the kickoff", "createdAt": 1700000000000, "updatedAt": 1700000000000 },
+    { "id": "ctx_3", "kind": "workspace", "name": "README.md", "path": "README.md", "mimeType": "text/markdown; charset=utf-8", "createdAt": 1700000000000, "updatedAt": 1700000000000 }
+  ],
+  "createdAt": 1700000000000,
+  "updatedAt": 1700000000000
+}

@@ -1,5 +1,5 @@
 
-import { parseSlash, matchSlashItem, buildSlashItems, modeCommandFor, SKILL_COMMAND_PREFIX, stripSkillPrefix, skillIdentity, skillRefMatches, defaultSkillPath, type SlashCommand, type SlashModeCommand } from '../../core/lib';
+import { parseSlash, matchSlashItem, buildSlashItems, modeCommandFor, SLASH_COMMANDS, SKILL_COMMAND_PREFIX, stripSkillPrefix, skillIdentity, skillRefMatches, defaultSkillPath, type SlashCommand, type SlashModeCommand } from '../../core/lib';
 import { removeAttachmentLinks, stripAttachmentLinks, type SkillMentionRef } from '../../editor/model';
 import { skillArgsAfterLeadingPill } from '../../editor/features/mention';
 import { rewriteInlineLinksForSubmit } from './quoteSelection';
@@ -18,6 +18,7 @@ export interface SubmitKindInput {
   goalMode: boolean;
   towerEnabled: boolean;
   extraBuiltins?: readonly SlashCommand[];
+  builtins?: readonly SlashCommand[];
 }
 
 export interface SubmitDecisionInput extends SubmitKindInput {
@@ -71,6 +72,11 @@ export function isSessionBoundSubmit(decision: SubmitDecision): boolean {
     (decision.kind === 'builtin-command' && decision.leave);
 }
 
+function withheldBuiltin(builtins: readonly SlashCommand[] | undefined, cmd: string | undefined): boolean {
+  if (builtins === undefined || cmd === undefined) return false;
+  return SLASH_COMMANDS.some((item) => item.name === cmd) && !builtins.some((item) => item.name === cmd);
+}
+
 export function decideSubmitKind(input: SubmitKindInput): SubmitKind {
   const { text: trimmed, blocked, assembly, skillMentions, skills, skillsLoaded, working, running, queueLength, goalMode } = input;
 
@@ -79,13 +85,14 @@ export function decideSubmitKind(input: SubmitKindInput): SubmitKind {
   const bareText = removeAttachmentLinks(trimmed);
   const bareModeCommand = bareText.trim();
 
+  if (withheldBuiltin(input.builtins, parseSlash(bareModeCommand)?.cmd)) return { kind: 'noop' };
   const bareMode = modeCommandFor(bareModeCommand);
   if (bareMode !== undefined) return { kind: 'mode', mode: bareMode, bareModeCommand };
   if (trimmed) {
     const extraToken = bareModeCommand.match(/^\/\S+/)?.[0];
     const extra = input.extraBuiltins?.find((item) => item.name === extraToken);
     const cmdToken = extra?.name ?? parseSlash(bareText)?.cmd;
-    const matched = extra ?? (cmdToken ? matchSlashItem(buildSlashItems(skills, { towerEnabled: input.towerEnabled }), cmdToken) : undefined);
+    const matched = extra ?? (cmdToken ? matchSlashItem(buildSlashItems(skills, { towerEnabled: input.towerEnabled, builtins: input.builtins }), cmdToken) : undefined);
     const staleSkillPill =
       skillMentions.length === 1 && skillsLoaded && !skills.some((skill) => {
         const mention = skillMentions[0]!;

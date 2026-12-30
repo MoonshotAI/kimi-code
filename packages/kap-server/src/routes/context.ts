@@ -114,6 +114,8 @@ function userMessageIdentity(message: Message): MessageIdentity {
       return { role: 'user', name: undefined };
     case 'plugin_command':
       return { role: 'user', name: `/${presented.command}` };
+    case 'project_message':
+      return { role: 'user', name: presented.from_label };
     case 'skill':
       return { role: 'skill', name: presented.name };
     case 'cron':

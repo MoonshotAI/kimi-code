@@ -26,6 +26,7 @@ export interface SessionSummary {
   readonly lastTurnReason?: 'completed' | 'cancelled' | 'failed';
   readonly clientKind?: ClientKind;
   readonly visibility?: readonly VisibilityClientKind[];
+  readonly kimiProjectId?: string;
 }
 
 export interface SessionListQuery {
@@ -37,6 +38,8 @@ export interface SessionListQuery {
   readonly before?: string;
   readonly after?: string;
   readonly visibility?: VisibilityClientKind;
+  /** Leave out Tower Project chats, for lists that show them as ordinary sessions. */
+  readonly excludeProjectChats?: boolean;
 }
 
 export interface SessionCountQuery {

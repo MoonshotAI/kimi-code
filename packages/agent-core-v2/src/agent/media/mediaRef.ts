@@ -133,6 +133,9 @@ export function sessionMediaFilePath(sessionDir: string, fileId: string, ext: st
   return join(sessionDir, SESSION_MEDIA_DIR, `${fileId}${ext}`);
 }
 
+/** The text part that stands for a file the user attached: name, media type, size and path. */
+export const ATTACHED_FILE_NOTICE = /^Attached file "(.+)" \((.+), (\d+) bytes\): (.+) — open it with the Read tool$/s;
+
 const MEDIA_PATH_TAG_RE = /<(image|video|audio|file)\b[^>]*?\bpath="([^"]*)"[^>]*>(?:<\/\1>)?/g;
 
 export interface MediaPathTag {

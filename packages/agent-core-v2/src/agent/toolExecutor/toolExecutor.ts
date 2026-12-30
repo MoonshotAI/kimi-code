@@ -61,7 +61,7 @@ export type NativeAgentTool<Input = unknown, TPrepared = AgentToolPrepared> = Ag
 export interface AgentToolHook
   extends Omit<
     ToolExecutorHook<AgentToolContext, AgentToolPreparation>,
-    'validating' | 'permitting' | 'afterExecute'
+    'validating' | 'permitting' | 'confirming' | 'afterExecute'
   > {
   validating?(
     context: Readonly<ToolPrepareContext<unknown, AgentToolContext>>,
@@ -81,6 +81,7 @@ export interface IAgentToolExecutorService {
   registerHook(hook: AgentToolHook): IDisposable;
   registerArgumentRewriter(hook: AgentToolArgsRewriteHook): IDisposable;
   registerPermitting(hook: AgentToolPermitHook): IDisposable;
+  registerConfirming(hook: AgentToolPermitHook): IDisposable;
   registerResultSettler(hook: AgentToolResultSettleHook): IDisposable;
   registerRetiredTool(tool: AnyNativeExecutableTool): IDisposable;
   handlers(): readonly AgentToolExecutionHandler[];

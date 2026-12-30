@@ -286,6 +286,25 @@ describe('diff panel adapter workspace roots', () => {
     expect(panel.openDiffDetail).toHaveBeenCalledExactlyOnceWith('/a');
     expect(panel.openFilePreview).toHaveBeenCalledExactlyOnceWith({ path: '/b/src/a.ts' });
   });
+
+  it('scopes the Changes panel of a thread to its own worktree', () => {
+    const panel = { openDiffDetail: vi.fn(), openFilePreview: vi.fn() };
+    const ctx = {
+      panel,
+      client: { ...storeBackedClient(), turns: ref([{ id: 'a1', role: 'assistant', daemonTurnId: 4 }]) },
+      filePreview: {}, previewStale: ref(false), diffStale: ref(false),
+      project: () => ({ projectId: 'p1', changes: { agentId: 't1', path: '/worktrees/fix' } }),
+    } as unknown as PanelAdapterCtx;
+
+    const props = panelTabProps({ id: 'd', type: 'diff', title: '', payload: { agentId: 't1' } }, ctx) as Record<string, any>;
+    expect(props['agentId']).toBe('t1');
+    expect(props['cwd']).toBe('/worktrees/fix');
+    expect(props['root']).toBe('/worktrees/fix');
+    expect(props['roots']).toEqual(['/worktrees/fix']);
+    expect(props['turnNumber']).toBeNull();
+    props['onOpenFile']('src/a.ts');
+    expect(panel.openFilePreview).toHaveBeenCalledExactlyOnceWith({ path: '/worktrees/fix/src/a.ts' });
+  });
 });
 
 describe('choosing a file in the tree next to an open file', () => {

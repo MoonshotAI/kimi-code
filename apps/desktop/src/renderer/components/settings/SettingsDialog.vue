@@ -82,6 +82,7 @@ const emit = defineEmits<{
   openBrowserUrl: [url: string];
   createProject: [hostId: string];
   openExtensions: [];
+  manageProject: [projectId: string];
   close: [];
 }>();
 
@@ -412,7 +413,7 @@ defineExpose({ confirmDiscard });
         </section>
 
         <section v-if="activeTab === 'worktrees'" class="panel">
-          <WorktreesPanel @open-session="openWorktreeSession" />
+          <WorktreesPanel @open-session="openWorktreeSession" @manage-project="emit('manageProject', $event)" />
         </section>
 
         <!-- Hotkeys (desktop-only). v-if (not v-show): the panel

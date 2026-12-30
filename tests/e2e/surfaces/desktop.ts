@@ -17,6 +17,7 @@ import { productEnv } from './environment';
 import type { NoticeWindow } from './notices';
 import { offlineStubs } from './offline';
 import { OFFLINE_NAMES, PageDriver, reasonOf } from './page-driver';
+import { OUTSIDE_THREADS } from './renderer';
 import { desktopRelease, RELEASE_ENV } from './release-build';
 import { approveAuthorizationPage, authorizationPageTitle, browserLogOf, loadSignInPage, openedIn } from './system-browser';
 
@@ -205,7 +206,7 @@ class DesktopDriver extends PageDriver {
       await workspaceButton.or(this.window().projectWithActiveSession(name)).first().waitFor({ state: 'visible', timeout: TIMEOUTS.server });
     }
     await page.getByRole('status', { name: 'Connecting…' }).first().waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
-    await page.getByRole('combobox', { name: 'Message input' }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    await page.getByRole('combobox', { name: 'Message input' }).and(page.locator(OUTSIDE_THREADS)).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
     if (this.reopening) await this.awaitResumed(this.lastPrompt);
   }
 

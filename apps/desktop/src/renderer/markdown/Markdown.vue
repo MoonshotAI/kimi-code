@@ -12,7 +12,7 @@ import { useKimiI18n } from '../i18n';
 import { MarkdownRender, enableKatex, enableMermaid, languageMap } from 'markstream-vue';
 import { ensureMarkdownWorkers } from './lib/markdownWorkers';
 import { useIsDark } from '../core/composables';
-import { HistoryStateKey, OpenFileLinkKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, PinScrollKey, ResolveImageKey } from '../core/contracts';
+import { FilePathLabelKey, HistoryStateKey, OpenFileLinkKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, PinScrollKey, ResolveImageKey } from '../core/contracts';
 import { fileUrlPath, hasDesktopBridge, isAbsoluteLocalPath, isHomePathInput, retainImageObjectUrl } from '../core/lib';
 import { classifyMentionHref, decodeSessionMention, decodeSkillMention, mentionActionLine, mentionActionPath, mentionActionSuffix, unescapeLinkDest, unescapeRenderedLinkText } from '../editor/model';
 import { mentionHrefToPath, mentionIconSvg, truncateMentionName } from '../editor/features/mention';
@@ -82,6 +82,7 @@ const resolveImageFn = computed(() => {
 const openSidebarBrowserUrl = inject(OpenSidebarBrowserUrlKey, undefined);
 const resolveOpenLocalHtmlFile = inject(OpenLocalHtmlFileKey, undefined);
 const openFileLink = inject(OpenFileLinkKey, undefined);
+const filePathLabel = inject(FilePathLabelKey, undefined);
 const resolveOpenSessionLink = inject(OpenSessionLinkKey, undefined);
 const resolveOpenPluginLink = inject(OpenPluginLinkKey, undefined);
 const pinScroll = inject(PinScrollKey, undefined);
@@ -90,6 +91,7 @@ const props = withDefaults(
   defineProps<{
     text: string;
     openFile?: (target: FilePreviewRequest) => void;
+    /** Gives the full path of a relative path in the text, from the point of view of the text's writer. */
     resolveFilePath?: (path: string) => FilePathResolution | null;
     resolveImage?: (src: string) => Promise<string>;
     resolveMentionPath?: (path: string) => string;
@@ -606,14 +608,15 @@ function resolveCandidate(rawPath: string): FilePathResolution | null {
 
 function resolvedOpenTarget(rawPath: string, line?: number): FilePreviewRequest {
   const resolved = resolveCandidate(rawPath);
-  const target: FilePreviewRequest = { path: resolved !== null && !resolved.assumed ? resolved.path : rawPath };
+  const target: FilePreviewRequest = { path: resolved?.path ?? rawPath };
   if (line !== undefined) target.line = line;
   if (resolved?.assumed === true) target.assumed = true;
   return target;
 }
 
 function fileLinkTitle(rawPath: string, line?: number): string {
-  const base = resolveCandidate(rawPath)?.path ?? rawPath;
+  const resolved = resolveCandidate(rawPath);
+  const base = resolved === null ? rawPath : resolved.assumed ? resolved.path : (filePathLabel?.value(resolved.path) ?? resolved.path);
   return line !== undefined ? `${base}:${line}` : base;
 }
 
@@ -625,7 +628,7 @@ function refreshFileLinkResolutions(): void {
     const line = link.dataset.line === undefined ? undefined : Number(link.dataset.line);
     const resolved = resolveCandidate(raw);
     link.title = fileLinkTitle(raw, line);
-    link.dataset.filePath = resolved !== null && !resolved.assumed ? resolved.path : raw;
+    link.dataset.filePath = resolved?.path ?? raw;
   }
   for (const link of root.querySelectorAll<HTMLAnchorElement>('a.mention-pill[data-raw-action-path]')) {
     const resolved = resolveCandidate(link.dataset.rawActionPath!);
@@ -695,7 +698,7 @@ function processFileLinks(): void {
       label.textContent = match.text;
       link.append(icon, label);
       link.title = fileLinkTitle(match.path, match.line);
-      link.dataset.filePath = resolved !== null && !resolved.assumed ? resolved.path : match.path;
+      link.dataset.filePath = resolved?.path ?? match.path;
       link.dataset.rawPath = match.path;
       if (match.line !== undefined) link.dataset.line = String(match.line);
       const activate = (event: Event) => {
@@ -1067,7 +1070,7 @@ watch(() => props.text, scheduleFileLinkProcessing);
 watch(() => props.streaming, scheduleFileLinkProcessing);
 watch(resolvedImages, scheduleFileLinkProcessing);
 watch(previewSources, scheduleFileLinkProcessing);
-watch(() => props.resolveFilePath, refreshFileLinkResolutions);
+watch([() => props.resolveFilePath, () => filePathLabel?.value], refreshFileLinkResolutions);
 watch(
   () => [
     t('conversation.wrapCode'),

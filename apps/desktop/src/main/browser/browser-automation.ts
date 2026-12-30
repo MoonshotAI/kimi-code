@@ -111,6 +111,7 @@ export class BrowserAutomationError extends Error {
 
 interface RequestContext {
   sessionId?: string;
+  agentId?: string;
   run?: DesktopBrowserSubagentRun;
   mainTurnNumber?: number;
   revision?: number;
@@ -218,7 +219,7 @@ function requestBrowserUi(command: BrowserUiCommand, signal?: AbortSignal, refre
         if (context?.sessionId) {
           if (!refreshing) {
             const allowRelease = context.run !== undefined && (command.action === 'release_tab' || command.action === 'close_tab');
-            try { browserControlOwnership.assertAllowed(context.sessionId, context.revision, context.run?.run, allowRelease); }
+            try { browserControlOwnership.assertAllowed(context.sessionId, context.revision, context.run?.run, allowRelease, context.agentId); }
             catch (error) { reject(error); return; }
           }
         }
@@ -236,6 +237,7 @@ function requestBrowserUi(command: BrowserUiCommand, signal?: AbortSignal, refre
       requestId,
       command,
       sessionId: context?.sessionId,
+      ...(context?.agentId === undefined ? {} : { agentId: context.agentId }),
       ...(context?.mainTurnNumber === undefined ? {} : { mainTurnNumber: context.mainTurnNumber }),
       ...(controller === undefined ? {} : { controller: {
         run: controller.run,
@@ -441,9 +443,10 @@ export function runBrowserAutomation(
   sessionId?: string,
   caller?: DesktopBrowserSubagentRun | { mainTurnNumber: number },
   imageMaxEdgePx?: number,
+  agentId?: string,
 ): Promise<BrowserRunResult> {
   const identity = caller && 'mainTurnNumber' in caller ? { mainTurnNumber: caller.mainTurnNumber } : { run: caller };
-  return requestSession.run({ sessionId, ...identity, imageMaxEdgePx }, () => executeBrowserAutomation(request, signal));
+  return requestSession.run({ sessionId, ...identity, imageMaxEdgePx, ...(agentId === undefined ? {} : { agentId }) }, () => executeBrowserAutomation(request, signal));
 }
 
 export async function browserTakeoverRefusal(
@@ -535,11 +538,11 @@ export interface BrowserDialogReminder {
   more: boolean;
 }
 
-export async function collectBrowserDialogReminder(sessionId: string): Promise<BrowserDialogReminder | undefined> {
+export async function collectBrowserDialogReminder(sessionId: string, agentId?: string): Promise<BrowserDialogReminder | undefined> {
   if (!hasBrowserDialogReminder()) return undefined;
   let ui: BrowserUiState;
   try {
-    ui = await requestSession.run({ sessionId }, () => requestBrowserUi({ action: 'get_state' }, undefined, true));
+    ui = await requestSession.run({ sessionId, ...(agentId === undefined ? {} : { agentId }) }, () => requestBrowserUi({ action: 'get_state' }, undefined, true));
   } catch {
     return undefined;
   }
@@ -684,8 +687,8 @@ async function dispatchBrowserAutomation(
       const ui = await requestBrowserUi({ action: 'get_state' }, signal, true);
       context.workspaceRoot = ui.workspaceRoot;
       context.permissionMode = ui.permissionMode;
-      context.revision = browserControlOwnership.revision(context.sessionId, context.run?.run);
-      browserControlOwnership.assertAllowed(context.sessionId, context.revision, context.run?.run);
+      context.revision = browserControlOwnership.revision(context.sessionId, context.run?.run, context.agentId);
+      browserControlOwnership.assertAllowed(context.sessionId, context.revision, context.run?.run, false, context.agentId);
     }
     switch (operation) {
       case 'browser.get_history':

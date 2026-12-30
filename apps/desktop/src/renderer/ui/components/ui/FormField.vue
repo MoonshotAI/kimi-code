@@ -39,7 +39,7 @@ if (!props.group) {
       {{ label }}<span v-if="required" class="ui-form-field__req" aria-hidden="true">*</span>
     </span>
     <label v-else-if="label" class="ui-form-field__label" :for="controlId">
-      {{ label }}<span v-if="required" class="ui-form-field__req" aria-hidden="true">*</span>
+      {{ label }}<span v-if="required" class="ui-form-field__req" aria-hidden="true">*</span><slot name="label-suffix" />
     </label>
     <slot />
     <span

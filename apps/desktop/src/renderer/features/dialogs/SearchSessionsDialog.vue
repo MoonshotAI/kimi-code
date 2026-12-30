@@ -3,6 +3,8 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { Session, WorkspaceView } from '../../core/client/types';
 import { escapeHtml, escapeRegExp, highlightHtml, pathSearchKey, snippet } from '../../core/lib';
+import type { SidebarProject } from '../../client/stores';
+import { projectIconName, roleColorVar } from '../projects/roleIcons';
 import { Dialog, Icon, IconButton, Input, isImeKeyEvent, Kbd } from '../../ui';
 
 const { t } = useI18n();
@@ -11,6 +13,7 @@ const props = defineProps<{
   sessions: Session[];
   workspaces: WorkspaceView[];
   activeId: string;
+  projects?: readonly SidebarProject[];
 }>();
 
 const emit = defineEmits<{
@@ -27,6 +30,9 @@ const listRef = ref<HTMLElement | null>(null);
 
 interface Hit {
   session: Session;
+  title: string;
+  place: string;
+  project?: SidebarProject;
   inTitle: boolean;
   inWorkspace: boolean;
   /** Only the conversation text matched, so the title yields width to the snippet. */
@@ -63,6 +69,8 @@ const filterLabels = computed<Record<Filter, string>>(() => ({
   workspace: t('sidebar.searchFilterWorkspaces'),
   session: t('sidebar.searchFilterSessions'),
 }));
+
+const projectById = computed(() => new Map(props.projects?.map((project) => [project.id, project])));
 
 type StatusDot = 'pending' | 'running' | 'failed' | 'unread';
 
@@ -111,9 +119,11 @@ const items = computed<Item[]>(() => {
   }
   const sessions: Item[] = [];
   for (const s of kind === 'workspace' ? [] : props.sessions) {
-    const title = s.title ?? '';
+    const project = s.projectId === undefined ? undefined : projectById.value.get(s.projectId);
+    const isMainChat = project?.coordinatorSessionId === s.id;
+    const title = (isMainChat ? project?.name : s.title) ?? '';
     const last = s.lastPrompt ?? '';
-    const ws = s.workspaceName ?? '';
+    const ws = (isMainChat ? s.workspaceName : project?.name ?? s.workspaceName) ?? '';
     const inTitle = q.length > 0 && title.toLowerCase().includes(q);
     const inLast = q.length > 0 && last.toLowerCase().includes(q);
     const inWorkspace = q.length > 0 && ws.toLowerCase().includes(q);
@@ -124,6 +134,9 @@ const items = computed<Item[]>(() => {
       key: `s:${s.id}`,
       hit: {
         session: s,
+        title,
+        place: ws || (s.workspaceId ?? ''),
+        project,
         inTitle,
         inWorkspace,
         contentOnly,
@@ -378,7 +391,10 @@ onMounted(() => {
               @mousemove="selectedIndex = i"
             >
               <span class="sd-icon sd-session-icon">
-                <Icon name="message" />
+                <Icon
+                  :name="item.hit.project ? projectIconName(item.hit.project.icon) : 'message'"
+                  :style="item.hit.project?.color ? { color: roleColorVar(item.hit.project.color) } : undefined"
+                />
                 <span
                   v-if="statusDot(item.hit.session)"
                   class="sd-dot"
@@ -391,13 +407,13 @@ onMounted(() => {
               <span
                 class="sd-title"
                 :class="{ 'sd-title--narrow': item.hit.contentOnly }"
-                v-html="highlightHtml(item.hit.session.title, item.hit.inTitle ? query : '')"
+                v-html="highlightHtml(item.hit.title, item.hit.inTitle ? query : '')"
               ></span>
               <span class="sd-sub">
                 <span
                   class="sd-meta-ws"
                   :class="{ 'sd-meta-ws--capped': item.hit.snippetText }"
-                  v-html="highlightHtml(item.hit.session.workspaceName ?? item.hit.session.workspaceId ?? '', item.hit.inWorkspace ? query : '')"
+                  v-html="highlightHtml(item.hit.place, item.hit.inWorkspace ? query : '')"
                 ></span>
                 <template v-if="item.hit.snippetText">
                   <span class="sd-meta-sep" aria-hidden="true">｜</span>

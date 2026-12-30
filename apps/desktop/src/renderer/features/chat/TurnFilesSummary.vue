@@ -7,6 +7,8 @@ import { panelApiKey } from '../../client/panel';
 import type { TurnFileChange } from '../../core/client/types';
 import { basename } from '../../core/lib';
 import { pathRelativeTo } from '../../core/lib';
+import ActivityLine from './ActivityLine.vue';
+import { ProjectChatContextKey } from './projectChatContext';
 
 const props = withDefaults(
   defineProps<{
@@ -24,6 +26,8 @@ const props = withDefaults(
 const panelApi = inject(panelApiKey, undefined);
 
 const { t } = useI18n();
+const projectChat = inject(ProjectChatContextKey, undefined);
+const asLine = computed(() => projectChat?.scope.value !== undefined && projectChat.side.value === 'chat');
 const interactive = computed(() => props.interactive !== false);
 
 const PREVIEW_COUNT = 3;
@@ -121,10 +125,35 @@ function openChange(change: TurnFileChange): void {
     change,
   });
 }
+
+const lineName = computed(() => {
+  const n = props.changes.length;
+  return n === 1 ? baseOf(props.changes[0]!.path) : t('projects.activity.files', { n }, n);
+});
+const lineItems = computed(() =>
+  props.changes.length > 1 ? props.changes.map(({ path }) => ({ id: path, title: baseOf(path) })) : undefined);
+
+function openPath(path: string): void {
+  const change = props.changes.find((item) => item.path === path);
+  if (change !== undefined) openChange(change);
+}
 </script>
 
 <template>
-  <div class="turn-files" :aria-busy="loading || undefined">
+  <ActivityLine
+    v-if="asLine && !loading"
+    class="files-line"
+    kind="file"
+    icon="file-edit"
+    title="projects.activity.changed"
+    :name="lineName"
+    :target="lineItems === undefined && interactive ? changes[0]?.path : undefined"
+    :items="lineItems"
+    :open="expanded"
+    @toggle="expanded = !expanded"
+    @open="openPath"
+  />
+  <div v-else-if="!asLine" class="turn-files" :aria-busy="loading || undefined">
     <Card>
       <template #head>
         <span class="tf-ic" aria-hidden="true"><Icon name="pencil" size="sm" /></span>
@@ -185,6 +214,7 @@ function openChange(change: TurnFileChange): void {
 </template>
 
 <style scoped>
+.files-line { margin-top: var(--chat-block-gap); }
 .turn-files {
   margin-top: var(--chat-block-gap);
 }
