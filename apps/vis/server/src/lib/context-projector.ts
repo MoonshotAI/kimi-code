@@ -47,8 +47,9 @@ const ZERO: TokenUsage = { inputOther: 0, output: 0, inputCacheRead: 0, inputCac
 export function projectContext(
   entries: ReadonlyArray<WireEntry>,
   mode: 'model' | 'full' = 'model',
+  decodedFrames?: readonly CanonicalReplayFrame[],
 ): ContextProjection {
-  const frames = decodeDiagnosticFrames(entries, mode === 'model');
+  const frames = decodedFrames ?? decodeDiagnosticFrames(entries, mode === 'model');
   let frameCursor = 0;
   let messages: ProjectedMessage[] = [];
   let modelMessages: ProjectedMessage[] = [];
@@ -461,10 +462,11 @@ function decodeDiagnosticFrames(
   try {
     return decode1xRecords(records, { pruneHistory }).frames;
   } catch {
-    const kept: unknown[] = [];
-    for (const record of records) {
+    const header = (records[0] as { type?: unknown } | undefined)?.type === 'metadata' ? [records[0]] : [];
+    const kept = [...header];
+    for (const record of records.slice(header.length)) {
       try {
-        decode1xRecords([...kept, record] as never[], { pruneHistory });
+        decode1xRecords([...header, record] as never[], { pruneHistory });
         kept.push(record);
       } catch {}
     }

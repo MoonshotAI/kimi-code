@@ -2,9 +2,8 @@ import { Disposable, DisposableStore } from '#/_base/di/lifecycle';
 import { isUserCancellation } from '#/_base/utils/abort';
 import { IEventBus } from '#/app/event/eventBus';
 import { onLoopEvent, onLoopTurnStarted } from '#/agent/loop/agentLoopEvent';
-import { turnKey } from '#/agent/loop/turnOps';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { ContextUndone } from '#/agent/undo/undoService';
-import { IAgentStateService } from '#/agent/state/agentState';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import {
   IAgentLifecycleService,
@@ -61,10 +60,10 @@ export class SessionOutcomeMirror extends Disposable implements ISessionOutcomeM
     const subscription = new DisposableStore();
     this.mainSubscription = subscription;
     const dispatcher = handle?.accessor.get(IEventDispatcher) as IEventDispatcher | undefined;
-    const agentStates = handle?.accessor.get(IAgentStateService) as IAgentStateService | undefined;
-    if (dispatcher !== undefined && agentStates !== undefined) {
+    const loop = handle?.accessor.get(IAgentLoopService) as IAgentLoopService | undefined;
+    if (dispatcher !== undefined) {
       subscription.add(
-        dispatcher.afterRestore('session-outcome-mirror', () => this.reconcileAfterRestore(agentStates)),
+        dispatcher.afterRestore('session-outcome-mirror', () => this.reconcileAfterRestore(loop)),
       );
     }
     subscription.add(onLoopTurnStarted(bus, () => {
@@ -101,12 +100,12 @@ export class SessionOutcomeMirror extends Disposable implements ISessionOutcomeM
         this.write(undefined);
       }),
     );
-    this.seedFromWire(agentStates);
+    this.seedFromWire(loop);
   }
 
-  private seedFromWire(agentStates: IAgentStateService | undefined): void {
-    if (agentStates === undefined || !agentStates.has(turnKey)) return;
-    const lastEnded = agentStates.get(turnKey).lastEnded;
+  private seedFromWire(loop: IAgentLoopService | undefined): void {
+    if (loop === undefined) return;
+    const lastEnded = readLastEnded(loop);
     if (lastEnded === undefined) return;
     void this.metadataReady.then(() => {
       if (this.turnStartedHere || this.lastPersisted !== undefined) return;
@@ -114,19 +113,14 @@ export class SessionOutcomeMirror extends Disposable implements ISessionOutcomeM
     });
   }
 
-  private adoptLastEnded(lastEnded: { turnId: number; reason: string }): void {
-    if (lastEnded.reason === 'completed' || lastEnded.reason === 'cancelled') {
-      this.write(lastEnded.reason, { touchUpdatedAt: false, turnId: lastEnded.turnId });
-      return;
-    }
-    this.write('failed', { touchUpdatedAt: false, turnId: lastEnded.turnId });
+  private adoptLastEnded(lastEnded: { readonly turnId: number; readonly reason: SessionTurnOutcome }): void {
+    this.write(lastEnded.reason, { touchUpdatedAt: false, turnId: lastEnded.turnId });
   }
 
-  private async reconcileAfterRestore(agentStates: IAgentStateService): Promise<void> {
+  private async reconcileAfterRestore(loop: IAgentLoopService | undefined): Promise<void> {
     await this.metadataReady;
-    if (this.turnStartedHere) return;
-    if (!agentStates.has(turnKey)) return;
-    const lastEnded = agentStates.get(turnKey).lastEnded;
+    if (this.turnStartedHere || loop === undefined) return;
+    const lastEnded = readLastEnded(loop);
     if (this.lastPersisted === undefined) {
       if (lastEnded !== undefined) this.adoptLastEnded(lastEnded);
       return;
@@ -161,4 +155,16 @@ export class SessionOutcomeMirror extends Disposable implements ISessionOutcomeM
         }
       });
   }
+}
+
+function readLastEnded(loop: IAgentLoopService): { readonly turnId: number; readonly reason: SessionTurnOutcome } | undefined {
+  const lastEnded = loop.lastRecordedTurnOutcome();
+  if (lastEnded === undefined) return undefined;
+  const reason: SessionTurnOutcome =
+    lastEnded.reason === 'completed'
+      ? 'completed'
+      : lastEnded.reason === 'cancelled'
+        ? 'cancelled'
+        : 'failed';
+  return { turnId: lastEnded.turnId, reason };
 }

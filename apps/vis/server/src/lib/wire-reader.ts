@@ -18,7 +18,10 @@ export interface WireReadResult {
 
 const HEADERLESS_PROTOCOL_VERSION = '1.4';
 
-export async function readAgentWire(path: string): Promise<WireReadResult> {
+export async function readAgentWire(
+  path: string,
+  options: { readonly pruneHistory?: boolean } = {},
+): Promise<WireReadResult> {
   const agentId = basename(dirname(path));
   let metadata: WireReadResult['metadata'] | null = null;
   let sawFirstRecord = false;
@@ -27,6 +30,7 @@ export async function readAgentWire(path: string): Promise<WireReadResult> {
   const warnings: string[] = [];
 
   const decoded = await decode1xFile(path, {
+    pruneHistory: options.pruneHistory,
     bestEffortUnknownVersion: (version, error) => {
       warnings.push(
         `unrecognised protocol_version "${version}" — parsing as best-effort (${error.message})`,

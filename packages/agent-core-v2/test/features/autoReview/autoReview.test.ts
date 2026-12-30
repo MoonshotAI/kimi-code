@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { LiveRef, ServiceIdentifier } from '#/_base/di/instantiation';
 import { DisposableStore, toDisposable } from '#/_base/di/lifecycle';
-import { ContextClear } from '#/agent/contextMemory/contextEvents';
+import { ContextClear } from '#/agent/contextMemory/contextFoldEvents';
 import { userPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import type { IAgentLoopService } from '#/agent/loop/loop';

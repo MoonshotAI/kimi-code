@@ -11,7 +11,7 @@ import { IEventBus } from '#/app/event/eventBus';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { turnKey, type TurnEndedEvent } from '#/agent/loop/turnOps';
+import type { TurnEndReason } from '#/agent/loop/outcome';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { ContextUndone } from '#/agent/undo/undoService';
 import { TaskStarted, TaskTerminatedNotice } from '#/features/task/agent/taskOps';
@@ -22,7 +22,6 @@ import {
   CompactionScheduleChanged,
   CompactionStarted,
 } from '#/features/compaction/compactionOps';
-import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import {
   INTERACTION_TAG_SESSION_ID,
@@ -342,8 +341,10 @@ function readCompacting(handle: IAgentScopeHandle): boolean {
 
 function recordedTurnReason(handle: IAgentScopeHandle): SessionTurnOutcome | undefined {
   if (handle.id !== MAIN_AGENT_ID) return undefined;
-  const states = tryGet(handle, IAgentStateService);
-  return states?.has(turnKey) === true ? mapTurnReason(states.get(turnKey).lastEnded?.reason) : undefined;
+  const loop = tryGet(handle, IAgentLoopService);
+  if (loop === undefined) return undefined;
+  const lastEnded = loop.lastRecordedTurnOutcome();
+  return lastEnded === undefined ? undefined : mapTurnReason(lastEnded.reason);
 }
 
 function seedFold(handle: IAgentScopeHandle): AgentWorkFold {
@@ -378,11 +379,6 @@ function sessionOutcomeOf(outcome: TurnOutcome): SessionTurnOutcome {
   }
 }
 
-function mapTurnReason(reason: TurnEndedEvent['reason'] | undefined): SessionTurnOutcome | undefined {
-  if (reason === undefined) return undefined;
-  return reason === 'completed' ? 'completed' : reason === 'cancelled' ? 'cancelled' : 'failed';
-}
-
 function resolvePendingInteraction(pending: readonly Interaction[]): SessionPendingInteraction {
   if (pending.some((interaction) => interaction.kind === 'approval')) return 'approval';
   if (pending.some((interaction) => interaction.kind === 'question')) return 'question';
@@ -396,4 +392,16 @@ function activityEquals(a: SessionActivityState, b: SessionActivityState): boole
     a.pendingInteraction === b.pendingInteraction &&
     a.lastTurnReason === b.lastTurnReason
   );
+}
+
+function mapTurnReason(reason: TurnEndReason): SessionTurnOutcome {
+  switch (reason) {
+    case 'completed':
+      return 'completed';
+    case 'cancelled':
+      return 'cancelled';
+    case 'failed':
+    case 'blocked':
+      return 'failed';
+  }
 }

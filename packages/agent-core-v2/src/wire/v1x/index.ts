@@ -1,3 +1,4 @@
+export { readContextCompactionShapeInput } from './compactionRecord1x';
 export {
   TURN_ATTRIBUTION_SETTLED_TYPE,
   type TurnAttributionSettledFrame,
@@ -22,3 +23,13 @@ export {
   type TurnUndoCut,
 } from './undo1x';
 export { extractLegacyPlanRevisionKey } from './legacyPlanRevision';
+export {
+  contextFromHistoryEntry,
+  contextMessageFromLegacy,
+  fromPersistentWireRecord,
+  historyFromContextPreservingToolNotes,
+  type LegacyContextMessage,
+  projectionInputFromContext,
+  toLegacyContextMessage,
+  toPersistentWireRecord,
+} from './messageCodec';

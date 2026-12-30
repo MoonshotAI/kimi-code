@@ -24,7 +24,6 @@ import {
   type TurnOutcome,
 } from '@moonshot-ai/core/loop/index';
 
-import { readContextCompactionShapeInput } from '#/agent/contextMemory/contextOps';
 import { buildContextCompactionShape, type ContextCompactionShape } from '#/agent/contextMemory/compactionHandoff';
 import {
   createLoopEventFold,
@@ -33,7 +32,8 @@ import {
   type LoopRecordedEvent,
 } from '#/agent/contextMemory/loopEventFold';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import type { TurnCancel, TurnEnded, TurnPrompt, ToolsSettled } from '#/agent/loop/turnOps';
+import { readContextCompactionShapeInput } from './compactionRecord1x';
+import type { ToolsSettledRecord, TurnCancelRecord, TurnEndedRecord, TurnPromptRecord } from './loopRecords';
 
 import {
   EMPTY_LOOP_PROFILE,
@@ -139,7 +139,7 @@ export interface Decode1xOptions {
   readonly pruneHistory?: boolean;
 }
 
-export interface Decode1xFileOptions {
+export interface Decode1xFileOptions extends Decode1xOptions {
   readonly turnLimit?: number;
   readonly onRecord?: (record: WireRecord, line: number, byteOffset: number, preparedRecord: WireRecord) => void;
   readonly onCorruptLine?: (line: number, truncatedTail: boolean) => void;
@@ -203,7 +203,7 @@ function observeTurnRecord(clock: WireTurnClock, record: WireRecord): number | u
       return undefined;
     }
     case 'turn.cancel': {
-      const cancel = record as WireRecord & Partial<TurnCancel>;
+      const cancel = record as WireRecord & Partial<TurnCancelRecord>;
       if (cancel.target === undefined || cancel.turnId === undefined) return undefined;
       clock.cancelQueued(cancel.turnId);
       return undefined;
@@ -299,7 +299,7 @@ function plainErrorData(value: unknown, depth = 0): unknown {
   );
 }
 
-function turnOutcomeOf(record: TurnEnded): TurnOutcome {
+function turnOutcomeOf(record: TurnEndedRecord): TurnOutcome {
   switch (record.reason ?? 'completed') {
     case 'completed':
       return { type: 'done', cause: { by: 'loop', reason: record.stopReason ?? 'completed' } };
@@ -390,7 +390,7 @@ function plainDomainFrame(record: WireRecord): DomainRecordFrame {
   return { ...payload };
 }
 
-function isToolsSettledRecord(record: WireRecord): record is WireRecord & ToolsSettled {
+function isToolsSettledRecord(record: WireRecord): record is WireRecord & ToolsSettledRecord {
   if (record.type !== 'tools.settled' || typeof record['agentId'] !== 'string' || !Array.isArray(record['tools'])) return false;
   return (record['tools'] as unknown[]).every((tool) =>
     isObject(tool) && typeof tool['name'] === 'string' && typeof tool['description'] === 'string' && isObject(tool['parameters']),
@@ -707,7 +707,7 @@ function decode1xEntries(
         break;
       }
       case 'turn.prompt': {
-        const prompt = record as WireRecord & Partial<TurnPrompt>;
+        const prompt = record as WireRecord & Partial<TurnPromptRecord>;
         const trigger = prompt.trigger ?? 'normal';
         const turnId = assignedTurnId ?? prompt.turnId ?? clock.nextTurnId;
         const promptIds = trigger !== 'continue' && prompt.promptId !== undefined ? [prompt.promptId] : [];
@@ -720,14 +720,14 @@ function decode1xEntries(
         break;
       }
       case 'turn.cancel': {
-        const cancel = record as WireRecord & Partial<TurnCancel>;
+        const cancel = record as WireRecord & Partial<TurnCancelRecord>;
         if (cancel.turnId !== undefined && openTurn?.turnId === cancel.turnId && cancel.target === 'active') {
           ensureTurn(cancel.turnId, openTurn.trigger, openTurn.promptIds, time);
         }
         break;
       }
       case 'turn.ended': {
-        const ended = record as WireRecord & TurnEnded;
+        const ended = record as WireRecord & TurnEndedRecord;
         if (!Number.isInteger(ended.turnId)) break;
         closeStep(time, ended.reason === 'cancelled');
         flushStepBuffer();
@@ -1133,7 +1133,7 @@ export async function decode1xFile(path: string, options: Decode1xFileOptions = 
 
   const decoded: Decoded1x = degraded
     ? { frames: [], nextTurnId: 0, toolStore: {}, turnErrors: {}, degraded: true }
-    : decode1xEntries(entries, lineNo);
+    : decode1xEntries(entries, lineNo, { pruneHistory: options.pruneHistory });
   const warnings = skippedLines.length > 0
     ? [`Skipped ${skippedLines.length} corrupt record(s) while replaying session history (lines ${skippedLines.join(', ')}).`]
     : undefined;

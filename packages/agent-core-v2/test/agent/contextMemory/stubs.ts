@@ -1,6 +1,6 @@
 import type { ServiceRegistration } from '#/_base/di/test';
 import { buildContextCompactionShape, defaultCompactionRetention, type ContextCompactionShape, type ContextCompactionShapeInput } from '#/agent/contextMemory/compactionHandoff';
-import { ContextApplyCompaction } from '#/agent/contextMemory/contextEvents';
+import { ContextApplyCompaction } from '#/agent/contextMemory/contextFoldEvents';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { CompactionCompleted } from '#/features/compaction/compactionOps';
 import { IAgentLoopService } from '#/agent/loop/loop';

@@ -2,7 +2,7 @@ import { bash, batch, held, say, updateGoal, withUsage } from '@moonshot-ai/test
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { contextFromHistoryEntry } from '#/wire/v1x/messageCodec';
+import { contextFromHistoryEntry } from '#/wire/v1x/index';
 import type { TestAgentContext } from '../../harness';
 import { openTestAgent, permissionModeServices, useTestkitModel } from '../../harness';
 

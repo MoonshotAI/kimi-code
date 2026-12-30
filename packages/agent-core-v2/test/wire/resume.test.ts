@@ -28,7 +28,6 @@ import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
 import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import { stubNativeTool } from '../tools/fixtures/execute-tool';
-import { turnKey } from '#/agent/loop/turnOps';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import {
   createAgentTaskPersistence,
@@ -60,7 +59,7 @@ const MOCK_PROVIDER = {
 } as const;
 
 function turnCurrentId(ctx: ReturnType<typeof testAgent>): number {
-  return ctx.agentState.get(turnKey).nextTurnId - 1;
+  return ctx.get(IAgentLoopService).loop.state.nextTurnId - 1;
 }
 
 describe('Agent resume', () => {
@@ -1226,14 +1225,9 @@ describe('Agent resume', () => {
 
       expect(ctx.context.messages()).toHaveLength(1);
       await expect(ctx.get(IAgentPlanService).status()).resolves.toBeNull();
-      const malformed = unexpected.filter((error) =>
+      expect(unexpected.filter((error) =>
         String((error as Error).message).includes('Malformed wire record'),
-      );
-      expect(malformed).toHaveLength(1);
-      expect(malformed[0]).toMatchObject({
-        code: 'wire.unknown_record',
-        details: { type: 'context.undo', index: 1 },
-      });
+      )).toEqual([]);
     } finally {
       try {
         await ctx.dispose();

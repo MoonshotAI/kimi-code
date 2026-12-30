@@ -20,6 +20,7 @@ import type {
   ApplyProfileOptions,
 } from '#/agent/profile/profile';
 import { LoopErrors } from './errors';
+import type { RecordedTurnEnd } from './outcome';
 import type { ToolCompletionFactory } from '@moonshot-ai/core/loop/tool/outcome';
 import type { LoopHooks } from '@moonshot-ai/core/loop/contract/hook';
 import type { ContextCheckpoint } from '@moonshot-ai/core/loop/contract/emitted';
@@ -230,6 +231,8 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   readonly loop: Loop;
 
+  readonly onWillCancelActiveTurn: Event<{ readonly turnId: number; readonly reason: 'user_cancelled' | 'aborted' }>;
+
   resolveMaxOutputTokens(maxOutputSize?: number): LlmRequestModel['maxOutputTokens'];
 
   ready(): Promise<void>;
@@ -239,6 +242,8 @@ export interface IAgentLoopService extends EffectiveProfileReader {
   readonly hasPersistedState: boolean;
 
   restoredFrames(): readonly CanonicalReplayFrame[];
+
+  lastRecordedTurnOutcome(): RecordedTurnEnd | undefined;
 
   restoredJournalRecords(): readonly unknown[];
 

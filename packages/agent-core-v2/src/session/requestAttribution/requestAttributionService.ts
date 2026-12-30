@@ -1,5 +1,5 @@
 import { Service } from '#/_base/di/service';
-import type { RequestModel, TurnModelStep } from '#/agent/loop/turnOps';
+import type { RequestModel, TurnModelStep } from './attributionFacts';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { TURN_ATTRIBUTION_SETTLED_TYPE, type CanonicalEvent } from '#/wire/v1x/index';
 

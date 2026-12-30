@@ -5,8 +5,7 @@ import { BugIndicatingError } from '#/_base/errors/errors';
 import { ILogService } from '#/_base/log/log';
 import { IAgentConversationUndoParticipantRegistry } from '#/agent/contextMemory/conversationUndoParticipants';
 import { formatUndoUnavailableMessage } from '#/agent/contextMemory/contextOps';
-import { isValidUndoCount } from '#/agent/undo/undoAnchor';
-import { cutTurnUndo, projectSentPrompts, type TurnUndoCutResult } from '#/agent/undo/turnUndo';
+import { cutTurnUndo, isValidUndoCount, projectTurnUndo, type TurnUndoCutResult } from '#/wire/v1x/undo1x';
 import { activeChain, parseTree } from '#/wire/tree/tree';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -18,6 +17,8 @@ import { ErrorCodes, Error2 } from '#/errors';
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { IEventDispatcher } from '#/state/eventDispatcher';
+import type { WireRecord } from '#/wire/record';
+import type { WireLine } from '#/wire/tree/tree';
 import { ForkLineError, IWireService } from '#/wire/wire';
 
 import { IAgentConversationUndoService, type SentPrompt, type UndoAvailability } from './undo';
@@ -68,8 +69,7 @@ export class AgentConversationUndoService
   }
 
   sentPrompts(): readonly SentPrompt[] {
-    const { chain, pairedLegacyUndoLines } = this.activeUndoChain();
-    return projectSentPrompts(chain, pairedLegacyUndoLines);
+    return projectSentPrompts(this.activeUndoChain());
   }
 
   async undo(turns: number): Promise<number> {
@@ -157,15 +157,11 @@ export class AgentConversationUndoService
   private activeUndoChain() {
     const entries = this.wire.readHumanJournal();
     const tree = parseTree(entries, entries.at(-1)?.line ?? 0);
-    return {
-      chain: activeChain(entries, tree),
-      pairedLegacyUndoLines: tree.pairedLegacyUndoLines,
-    };
+    return activeChain(entries, tree);
   }
 
   private undoResult(turns: number): TurnUndoCutResult {
-    const { chain, pairedLegacyUndoLines } = this.activeUndoChain();
-    return cutTurnUndo(chain, pairedLegacyUndoLines, turns);
+    return cutTurnUndo(this.activeUndoChain(), turns);
   }
 
   private busyError(reason: 'loop' | 'compaction'): Error2 {
@@ -226,4 +222,39 @@ export class AgentConversationUndoService
       throw error;
     }
   }
+}
+
+function projectSentPrompts(records: readonly WireLine[]): readonly SentPrompt[] {
+  const ended = (record: WireRecord): boolean => record.type === 'turn.ended';
+  const sent = projectTurnUndo(records).anchors.map(({ index, promptId }) => {
+    const end = records.slice(index).find(({ record }) => ended(record))?.record;
+    const failed = end?.['reason'] === 'failed';
+    const message = asRecord(end?.['error'])?.['message'];
+    const prompt: SentPrompt = {
+      promptId,
+      outcome: end === undefined ? 'open' : failed ? 'failed' : 'ended',
+      error: failed && typeof message === 'string' ? message : undefined,
+    };
+    return { index, prompt };
+  });
+  const started = new Set<unknown>();
+  let boundary = 0;
+  records.forEach(({ record }, index) => {
+    if (record.type === 'context.clear' || record.type === 'context.apply_compaction') boundary = index;
+    if (record.type === 'turn.prompt') started.add(record['promptId']);
+  });
+  records.forEach(({ record }, index) => {
+    if (index < boundary || !ended(record) || record['reason'] !== 'blocked') return;
+    const promptIds = Array.isArray(record['promptIds']) ? record['promptIds'] as readonly unknown[] : [];
+    const promptId = promptIds.find((id): id is string => typeof id === 'string');
+    if (promptId === undefined || started.has(promptId)) return;
+    sent.push({ index, prompt: { promptId, outcome: 'blocked' } });
+  });
+  return sent.toSorted((a, b) => a.index - b.index).map(({ prompt }) => prompt);
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
 }

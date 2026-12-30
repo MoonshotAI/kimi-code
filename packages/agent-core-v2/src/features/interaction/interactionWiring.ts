@@ -1,5 +1,6 @@
 import type { IDisposable } from '#/_base/di/lifecycle';
-import { TurnEnded } from '#/agent/loop/turnOps';
+import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
+import type { IEventBus } from '#/app/event/eventBus';
 import {
   INTERACTION_TAG_AGENT_ID,
   INTERACTION_TAG_SESSION_ID,
@@ -22,6 +23,7 @@ function interactionAgentKey(agentId: string, sessionId: string): string {
 export function attachInteractionAgent(
   agentId: string,
   sessionId: string,
+  bus: IEventBus,
   dispatcher: IEventDispatcher,
 ): void {
   const key = interactionAgentKey(agentId, sessionId);
@@ -31,8 +33,9 @@ export function attachInteractionAgent(
   });
   turnEndSubscriptions.set(key, {
     sessionId,
-    subscription: dispatcher.onDidDispatch(TurnEnded, (ended) => {
-      cancelInteractionsForTurn(agentId, sessionId, ended.turnId);
+    subscription: onLoopEvent(bus, 'turn.ended', (event, envelope) => {
+      if (envelope.agentId !== agentId) return;
+      cancelInteractionsForTurn(agentId, sessionId, event.turnId);
     }),
   });
 }

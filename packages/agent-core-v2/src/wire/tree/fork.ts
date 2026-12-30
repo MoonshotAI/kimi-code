@@ -1,5 +1,5 @@
+import { isContextMessage } from '../v1x/compactionRecord1x';
 import { cutTurnUndo } from '../v1x/undo1x';
-import type { ContextMessage } from '#/agent/contextMemory/types';
 import { markWireTurnClockOnly } from '#/wire/turnInput';
 import type { WireRecord } from '#/wire/record';
 
@@ -17,18 +17,11 @@ export class ForkLineError extends Error {
   }
 }
 
-function isContextMessage(value: unknown): value is ContextMessage {
-  if (value === null || typeof value !== 'object') return false;
-  const message = value as { role?: unknown; content?: unknown };
-  return typeof message.role === 'string' && Array.isArray(message.content);
-}
-
 export function computeForkLine(
   chain: readonly WireLine[],
-  pairedLegacyUndoLines: ReadonlySet<number>,
   turns: number,
 ): number {
-  const result = cutTurnUndo(chain, pairedLegacyUndoLines, turns);
+  const result = cutTurnUndo(chain, turns);
   if (result.cut !== undefined) return result.cut.line;
   if (result.stoppedAtCompaction) {
     throw new ForkLineError('compaction_boundary', result.anchors.length);

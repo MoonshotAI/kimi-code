@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 import { llmErrorRequestId } from '@moonshot-ai/core/llm/response';
 import { unwrapErrorCause } from '#/_base/errors/errors';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
@@ -82,3 +84,17 @@ export function apiRequestId(error: unknown): string | undefined {
   if (raw instanceof APIStatusError) return normalizeRequestId(raw.requestId);
   return isLlmErrorMessage(error) ? normalizeRequestId(llmErrorRequestId(error)) : undefined;
 }
+
+export const turnModelSchema = z.object({ provider: z.string(), model: z.string() });
+export type TurnReplyModel = z.infer<typeof turnModelSchema>;
+
+export const turnModelStepSchema = z.object({
+  step: z.int(),
+  role: z.enum(['step', 'subagent']),
+  model: z.string(),
+  provider: z.string(),
+  isKfc: z.boolean(),
+  requestId: z.string().optional(),
+});
+export type TurnModelStep = z.infer<typeof turnModelStepSchema>;
+export type RequestModel = Pick<TurnModelStep, 'model' | 'provider' | 'isKfc'> & { readonly providerName?: string; readonly thinkingEffort?: string };

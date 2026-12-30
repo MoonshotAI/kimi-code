@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest';
 import type { WireRecord } from '#/wire/record';
 import { type Decoded1x, decodeLoopState1x, decode1xFile, decode1xRecords, TURN_ATTRIBUTION_SETTLED_TYPE } from '@moonshot-ai/agent-core-v2/wire/v1x';
 import { restore1x } from './restore';
-import { fromPersistentWireRecord } from '#/wire/v1x/messageCodec';
+import { fromPersistentWireRecord } from '#/wire/v1x/index';
 
 const fixturesDir = fileURLToPath(new URL('./fixtures', import.meta.url));
 

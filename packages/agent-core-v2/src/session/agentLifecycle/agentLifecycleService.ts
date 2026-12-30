@@ -13,7 +13,7 @@ import {
   type IAgentScopeHandle
 } from '#/_base/di/scope';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { ISessionEventBus } from '#/app/event/eventBus';
+import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { IKosongConfigService } from '#/features/providerCatalog/config/kosongConfig';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionWorkdir } from '#/session/workdir/workdir';
@@ -352,7 +352,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       if (binding.current.environmentId.startsWith('acp:') && this.environments.current(binding.current.environmentId) === undefined) {
         binding.bind(this.workdir.environmentId, binding.current.cwd ?? this.workdir.cwd);
       }
-      attachInteractionAgent(agentId, this.ctx.sessionId, handle.accessor.get(IEventDispatcher));
+      attachInteractionAgent(agentId, this.ctx.sessionId, handle.accessor.get(IEventBus), handle.accessor.get(IEventDispatcher));
       stage = 'bootstrap';
       const shouldStartImmediately =
         loop.hasPersistedState || opts.initialProfile !== undefined || opts.initialTools !== undefined;
@@ -512,7 +512,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       this.rosterAdopt(scopeHandle);
       this.onDidCreateEmitter.fire(agent);
       this.onDidCreateScopeEmitter.fire({ context: agent, handle: scopeHandle });
-      attachInteractionAgent(agent.agentId, this.ctx.sessionId, handle.accessor.get(IEventDispatcher));
+      attachInteractionAgent(agent.agentId, this.ctx.sessionId, handle.accessor.get(IEventBus), handle.accessor.get(IEventDispatcher));
     } catch (error) {
       const managed = this.roster.get(agent.agentId);
       if (managed !== undefined && managed.context === agent) {

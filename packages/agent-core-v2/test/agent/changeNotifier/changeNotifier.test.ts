@@ -15,7 +15,7 @@ import {
   type ChangeNotifierSnapshotState,
 } from '#/agent/changeNotifier/changeNotifierOps';
 import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
-import { ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/contextEvents';
+import { ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/contextFoldEvents';
 import type { FoldContext } from '#/state/state';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentLoopService } from '#/agent/loop/loop';

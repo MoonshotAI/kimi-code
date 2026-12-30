@@ -9,7 +9,7 @@ import {
   isCompactionSummaryMessage,
   isRealUserInput,
 } from '#/agent/contextMemory/compactionHandoff';
-import { ContextApplyCompaction } from '#/agent/contextMemory/contextEvents';
+import { ContextApplyCompaction } from '#/agent/contextMemory/contextFoldEvents';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { shouldKeepUnsignedThinking } from '#/features/tokenCounting/agent/tokenCounting';

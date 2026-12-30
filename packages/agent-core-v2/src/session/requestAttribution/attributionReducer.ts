@@ -1,7 +1,6 @@
 import type { AssistantMessage, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { LoopEmitted, TurnTrigger as CoreTurnTrigger } from '@moonshot-ai/core/loop/index';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
-import type { TurnModelStep, TurnReplyModel } from '#/agent/loop/turnOps';
 import { TURN_ATTRIBUTION_SETTLED_TYPE } from '#/wire/v1x/index';
 
 import {
@@ -11,6 +10,8 @@ import {
   turnTriggerOf,
   userInputIdOf,
   type StepReason,
+  type TurnModelStep,
+  type TurnReplyModel,
   type TurnTrigger,
 } from './attributionFacts';
 

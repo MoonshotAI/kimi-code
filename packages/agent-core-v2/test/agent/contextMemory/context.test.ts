@@ -32,7 +32,7 @@ import {
   readContextCompactionShapeInput,
 } from '#/agent/contextMemory/contextOps';
 import { type ContextMessage } from '#/agent/contextMemory/types';
-import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '#/wire/v1x/messageCodec';
+import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '#/wire/v1x/index';
 import {
   closeTrailingOpenToolExchange,
   INHERITED_IN_FLIGHT_TOOL_OUTPUT,

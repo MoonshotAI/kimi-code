@@ -17,7 +17,7 @@ import { ISessionLockService } from '#/persistence/interface/sessionLock';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 
 import { IWireService, type WireRestoreChains, type WireTaskRestore } from './wire';
-import { fromPersistentWireRecord, toPersistentWireRecord } from './v1x/messageCodec';
+import { fromPersistentWireRecord, toPersistentWireRecord } from './v1x/index';
 
 export { fromPersistentWireRecord, toPersistentWireRecord };
 import { WireError, WireErrors } from './errors';
@@ -462,11 +462,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     }
     const entries = this.runtimeLines();
     const tree = this.updateTreeSnapshot(entries, this.lines);
-    const forkLine = computeForkLine(
-      activeChain(entries, tree),
-      tree.pairedLegacyUndoLines,
-      input.turns,
-    );
+    const forkLine = computeForkLine(activeChain(entries, tree), input.turns);
     const base = { branch: branchForLine(tree, forkLine), line: forkLine };
     const branch = `b${tree.edges.length + 1}`;
     const edgeLine = this.lines + 1;

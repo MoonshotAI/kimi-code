@@ -17,7 +17,7 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { titleFromPromptMetadataText } from '#/agent/prompt/promptMetadataText';
 import { isUntitled } from '#/session/sessionMetadata/promptMetadata';
 import type { StepStoppingEvent } from '@moonshot-ai/core/loop/index';
-import { TurnEnded, type TurnEndedPayload } from '#/agent/loop/turnOps';
+import { isRecordedTurnEndedEnvelope, turnEndedFactsOf, type TurnEndedFacts } from '#/agent/loop/outcome';
 import type { FinishReason } from '@moonshot-ai/core/llm/response';
 import { emptyUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { PromptAborted, PromptCompleted, PromptQueued } from '#/agent/prompt/promptEvents';
@@ -413,10 +413,12 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       this.notifyTurnStarted(turnStartFromFacts(turn));
     }));
     this._register(
-      this.dispatcher.onDidDispatch(TurnEnded, (ended) => {
-        this.notifyTurnEnded(ended.turnId, {
-          reason: ended.reason,
-          ...(ended.error === undefined ? {} : { error: ended.error }),
+      onLoopEvent(this.eventBus, 'turn.ended', (event, envelope) => {
+        if (envelope.agentId !== this.scopeContext.agentId || !isRecordedTurnEndedEnvelope(event, envelope.turn)) return;
+        const facts = turnEndedFactsOf(event);
+        this.notifyTurnEnded(facts.turnId, {
+          reason: facts.reason,
+          ...(facts.error === undefined ? {} : { error: facts.error }),
         });
       }),
     );
@@ -671,7 +673,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     return appendChunksToToolOutput(baseOutput ?? ctx.result.output, appended.value);
   }
 
-  private notifyTurnEnded(turnId: number, result: Pick<TurnEndedPayload, 'reason' | 'error'>): void {
+  private notifyTurnEnded(turnId: number, result: Pick<TurnEndedFacts, 'reason' | 'error'>): void {
     const stopHookContinuation = this.stopHookContinuationTurnIds.delete(turnId);
     const facts = this.stepFactsByTurn.get(turnId);
     this.stepFactsByTurn.delete(turnId);

@@ -61,10 +61,7 @@ export interface TurnUndoCutResult extends TurnUndoProjection {
   readonly cut?: TurnUndoCut;
 }
 
-export function projectTurnUndo(
-  records: readonly WireLine[],
-  _pairedLegacyUndoLines: ReadonlySet<number> = new Set(),
-): TurnUndoProjection {
+export function projectTurnUndo(records: readonly WireLine[]): TurnUndoProjection {
   let anchors: TurnUndoAnchor[] = [];
   let stoppedAtCompaction = false;
   const clock = new WireTurnClock();
@@ -129,10 +126,9 @@ export function projectTurnUndo(
 
 export function cutTurnUndo(
   records: readonly WireLine[],
-  pairedLegacyUndoLines: ReadonlySet<number>,
   count: number,
 ): TurnUndoCutResult {
-  const projection = projectTurnUndo(records, pairedLegacyUndoLines);
+  const projection = projectTurnUndo(records);
   if (!isValidUndoCount(count)) return projection;
   const anchor = projection.anchors[projection.anchors.length - count];
   if (anchor === undefined) return projection;
@@ -150,7 +146,7 @@ export function cutTurnUndo1x(
   entries: readonly WireLine[],
   count: number,
 ): TurnUndoCut | undefined {
-  return cutTurnUndo(entries, new Set(), count).cut;
+  return cutTurnUndo(entries, count).cut;
 }
 
 export function wireLinesOf(records: readonly WireRecord[]): WireLine[] {

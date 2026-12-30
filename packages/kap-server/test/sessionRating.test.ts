@@ -21,9 +21,9 @@ import {
   type CompactionResult,
   type TelemetryAppenderRecord,
 } from '@moonshot-ai/agent-core-v2';
-import { ContextAppendMessage } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
+import { ContextAppendMessage } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextFoldEvents';
 import { AgentLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
-import { TurnEnded, TurnPrompt } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import { IWireService } from '@moonshot-ai/agent-core-v2/wire/wire';
 import {
   ToolCallStarted,
   ToolResultEvent,
@@ -90,12 +90,12 @@ class RatingClient {
     const bus = agent.accessor.get(IEventBus);
     const dispatcher = agent.accessor.get(IEventDispatcher);
     const origin = { kind: 'user' } as const;
-    const promptRecord = new TurnPrompt({ agentId: MAIN_AGENT_ID, input: [], origin, turnId });
+    const promptRecord = { type: 'turn.prompt', agentId: MAIN_AGENT_ID, input: [], origin, turnId, time: Date.now() };
     const appendRecord = new ContextAppendMessage({
       agentId: MAIN_AGENT_ID,
       message: { role: 'user', content: [{ type: 'text', text: 'Please rate.' }], origin },
     });
-    await dispatcher.dispatch(promptRecord);
+    agent.accessor.get(IWireService).appendRecord(promptRecord);
     await dispatcher.dispatch(appendRecord);
     const message = {
       role: 'user' as const,
@@ -123,10 +123,9 @@ class RatingClient {
       step: 1,
       outcome: { type: 'done', requestId: 'trace-1', usage: { inputOther: 1, output: 1, inputCacheCreation: 0 } },
     });
-    const ended = new TurnEnded({
-      agentId: MAIN_AGENT_ID, turnId, reason: 'completed', requestId: 'trace-1',
+    agent.accessor.get(IWireService).appendRecord({
+      type: 'turn.ended', agentId: MAIN_AGENT_ID, turnId, reason: 'completed', requestId: 'trace-1', time: Date.now(),
     });
-    await dispatcher.dispatch(ended);
     bus.publish(new AgentLoopEvent({
       agentId: MAIN_AGENT_ID,
       event: { type: 'turn.ended', turnId, outcome: { type: 'done' } },

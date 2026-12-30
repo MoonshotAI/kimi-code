@@ -1,4 +1,5 @@
 import { toDisposable } from '#/_base/di/lifecycle';
+import { Event } from '#/_base/event';
 import type {
   IAgentLoopService,
   LoopNotify,
@@ -303,7 +304,9 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
   };
   const stub: StubLoop = {
     _serviceBrand: undefined, launches, cancels, startTurn, batchStartingHooks,
+    onWillCancelActiveTurn: Event.None as IAgentLoopService['onWillCancelActiveTurn'],
     restoredFrames: () => [],
+    lastRecordedTurnOutcome: () => undefined,
     restoredJournalRecords: () => [],
     restoredTurnError: () => undefined,
     requester: {} as IAgentLoopService['requester'],
