@@ -1414,8 +1414,8 @@ function getUnsentDraft(): { text: string; snapshot?: ComposerDocumentSnapshot }
     snapshot: editor?.getSnapshot() ?? loadRestorableDraftSnapshot(scopeId.value) ?? undefined,
   };
 }
-function rememberInHistory(text: string, snapshot?: ComposerDocumentSnapshot): void {
-  history.push(text, snapshot);
+function rememberInHistory(text: string, snapshot?: ComposerDocumentSnapshot): boolean {
+  return history.push(text, snapshot);
 }
 
 function fillDraft(value: string, mode: 'replace' | 'append' = 'replace'): void {

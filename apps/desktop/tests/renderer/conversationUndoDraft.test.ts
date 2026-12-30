@@ -3,7 +3,11 @@ import { ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useInputHistory } from '../../src/renderer/client/composables/useInputHistory';
 import { createComposerSnapshot, textToDoc, type ComposerDocumentSnapshot } from '../../src/renderer/editor/model';
-import { loadComposerTargetForEdit, type EditableComposerTarget } from '../../src/renderer/components/chat/loadComposerForEdit';
+import {
+  backupUnsentDraftToHistory,
+  loadComposerTargetForEdit,
+  type EditableComposerTarget,
+} from '../../src/renderer/components/chat/loadComposerForEdit';
 
 const UNSENT_LONG_DRAFT = '未发送的长篇方案草稿：先梳理边界条件，再补齐回归单测与截图对照。';
 const PREVIOUS_TURN_TEXT = '帮我排查为什么点击撤销后会丢草稿';
@@ -35,8 +39,8 @@ function createEditableComposer(sessionId = 'session-undo-draft') {
       if (isEmpty()) return null;
       return { text: text.value, snapshot: currentSnapshot.value };
     },
-    rememberInHistory(entry: string, snapshot?: ComposerDocumentSnapshot): void {
-      history.push(entry, snapshot);
+    rememberInHistory(entry: string, snapshot?: ComposerDocumentSnapshot): boolean {
+      return history.push(entry, snapshot);
     },
     loadAttachmentsForEdit(atts): void {
       loadedAttachments.value = atts.length;
@@ -108,5 +112,46 @@ describe('loadComposerTargetForEdit unsent draft protection', () => {
     composer.pressArrowUp();
     expect(composer.text.value).toBe(UNSENT_LONG_DRAFT);
     expect(composer.currentSnapshot.value?.doc).toEqual(draftSnapshot.doc);
+  });
+
+  it('retains a 200,000-character draft with snapshot within the 1 MiB history budget and recalls it via ArrowUp', () => {
+    const composer = createEditableComposer('session-200k');
+    const fitDraft = 'a'.repeat(200_000);
+    const fitSnapshot = createComposerSnapshot(textToDoc(fitDraft), [], []);
+    composer.target.loadForEdit(fitDraft, fitSnapshot);
+
+    const undoneSnapshot = createComposerSnapshot(textToDoc(PREVIOUS_TURN_TEXT), [], []);
+    expect(loadComposerTargetForEdit(composer.target, PREVIOUS_TURN_TEXT, undefined, undefined, undoneSnapshot)).toBe(
+      true,
+    );
+    expect(composer.text.value).toBe(PREVIOUS_TURN_TEXT);
+    expect(composer.history.hasHistory()).toBe(true);
+
+    composer.clearDraft();
+    composer.pressArrowUp();
+    expect(composer.text.value).toBe(fitDraft);
+    expect(composer.currentSnapshot.value?.doc).toEqual(fitSnapshot.doc);
+  });
+
+  it('refuses to overwrite a 300,000-character draft with snapshot when boundedHistory discards it over the 1 MiB budget', () => {
+    const composer = createEditableComposer('session-300k');
+    expect(composer.history.push('earlier prompt')).toBe(true);
+
+    const oversizedDraft = 'b'.repeat(300_000);
+    const oversizedSnapshot = createComposerSnapshot(textToDoc(oversizedDraft), [], []);
+    composer.target.loadForEdit(oversizedDraft, oversizedSnapshot);
+
+    expect(backupUnsentDraftToHistory(composer.target)).toBe(false);
+
+    const undoneSnapshot = createComposerSnapshot(textToDoc(PREVIOUS_TURN_TEXT), [], []);
+    expect(loadComposerTargetForEdit(composer.target, PREVIOUS_TURN_TEXT, undefined, undefined, undoneSnapshot)).toBe(
+      false,
+    );
+    expect(composer.text.value).toBe(oversizedDraft);
+    expect(composer.currentSnapshot.value?.doc).toEqual(oversizedSnapshot.doc);
+
+    composer.clearDraft();
+    composer.pressArrowUp();
+    expect(composer.text.value).toBe('earlier prompt');
   });
 });

@@ -27,3 +27,4 @@ export * from './dockPills';
 export * from './appViewportVars';
 export * from './worktreeManage';
 export * from './permissionManualDescKey';
+export * from './questionDraftState';

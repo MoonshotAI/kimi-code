@@ -6,11 +6,10 @@ import type { QuestionAnswer, QuestionResponse } from '../../core/api';
 import { Markdown } from '../../markdown';
 import { Button, Icon, IconButton, isImeKeyEvent, openDialogCount } from '../../ui';
 import {
-  clearQuestionDraft,
   getQuestionDraft,
   questionDraftFingerprint,
   saveQuestionDraft,
-} from './questionDraftState';
+} from '../../client/lib';
 
 const props = defineProps<{
   question: UIQuestion;
@@ -297,13 +296,11 @@ function submit(): void {
     answers: answers.value,
     method: 'click',
   };
-  clearQuestionDraft(props.question.questionId);
   emit('answer', props.question.questionId, response);
 }
 
 function dismiss(): void {
   if (busy.value) return;
-  clearQuestionDraft(props.question.questionId);
   emit('dismiss', props.question.questionId);
 }
 

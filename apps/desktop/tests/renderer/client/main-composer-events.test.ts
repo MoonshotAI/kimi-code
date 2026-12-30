@@ -121,4 +121,34 @@ describe('taking a sent message back to edit it', () => {
     await editMessage(edit);
     expect(order).toEqual(['undo']);
   });
+
+  it('cancels before undoing on the server when an oversized unsent draft cannot be backed up to history', async () => {
+    const order: string[] = [];
+    const composer = {
+      backupComposerDraftForEdit: vi.fn(() => {
+        order.push('backup');
+        return false;
+      }),
+      loadComposerForEdit: vi.fn(() => {
+        order.push('load');
+        return true;
+      }),
+      isComposerEmpty: () => false,
+      clearComposerAfterDispatch: vi.fn(),
+      notifyUndone: vi.fn(() => {
+        order.push('notify');
+      }),
+    };
+    const undo = vi.fn(async () => {
+      order.push('undo');
+      return { text: edit.text };
+    });
+    const { editMessage } = createMessageEdit({ host: () => ({ composer: () => composer }), undo });
+
+    await editMessage(edit);
+    expect(order).toEqual(['backup']);
+    expect(undo).not.toHaveBeenCalled();
+    expect(composer.loadComposerForEdit).not.toHaveBeenCalled();
+    expect(composer.notifyUndone).not.toHaveBeenCalled();
+  });
 });

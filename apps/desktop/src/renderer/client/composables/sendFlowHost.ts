@@ -5,6 +5,7 @@ import type { PromptEnvelopeContent } from '../client/types';
 import type { PendingWorkspaceSubmit } from './useAppDialogs';
 
 export interface SendFlowComposer {
+  backupComposerDraftForEdit?: () => boolean;
   loadComposerForEdit: (
     text: string,
     attachments?: TurnAttachment[],

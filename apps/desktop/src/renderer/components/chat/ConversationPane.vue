@@ -46,7 +46,7 @@ import { OpenShortcutSettingsKey } from '../../lib/shortcutSettings';
 import { sortBashTasks } from '../../lib/bashTaskOrder';
 import { reviveQuoteBlockLinks } from '../../editor/model';
 import type { AttachmentEntry } from '../../editor/features/attachment';
-import { loadComposerTargetForEdit } from './loadComposerForEdit';
+import { backupUnsentDraftToHistory, loadComposerTargetForEdit } from './loadComposerForEdit';
 import { FetchTurnFileChangesKey, ModelDisplayKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey, SubagentEffortKey } from '../../client/contracts';
 import { sessionObservationOptions, toast, turnFileChangesFetcher } from '../../client/client';
 import { track } from '../../lib/track';
@@ -347,6 +347,14 @@ watch(draftEntryNonce, () => {
   void nextTick(() => mascotRef.value?.playEntrance());
 });
 const dockedComposerRef = ref<ComposerHandle | null>(null);
+function backupComposerDraftForEdit(): boolean {
+  const ok = backupUnsentDraftToHistory(dockedComposerRef.value ?? emptyComposerRef.value);
+  if (!ok) {
+    toast({ layout: 'bar', mode: 'replace', tone: 'warning', title: t('conversation.undoDraftTooLarge'), duration: 4000 });
+  }
+  return ok;
+}
+
 function loadComposerForEdit(
   value: string,
   attachments?: TurnAttachment[],
@@ -654,7 +662,7 @@ type ComposerHandle = {
   loadForEdit: (value: string, snapshot?: ComposerDocumentSnapshot) => boolean | void;
   fillDraft?: (value: string, mode?: 'replace' | 'append') => boolean | void;
   getUnsentDraft?: () => { text: string; snapshot?: ComposerDocumentSnapshot } | null;
-  rememberInHistory?: (text: string, snapshot?: ComposerDocumentSnapshot) => void;
+  rememberInHistory?: (text: string, snapshot?: ComposerDocumentSnapshot) => boolean | void;
   insertQuote?: (quote: string, comment?: string, source?: string) => boolean | void;
   insertPathMention?: (path: string, kind: 'file' | 'folder') => boolean | void;
   insertScreenshotAnnotation?: (file: File, comment: string) => boolean | void;
@@ -755,7 +763,7 @@ async function handleEditQueued(promptId: string): Promise<void> {
   const item = props.queued?.find((entry) => entry.id === promptId);
   const originSid = currentSessionId.value ?? undefined;
   const wasEmpty = isComposerEmpty();
-  if (item === undefined || item.editable === false || !(await unqueue(item.id))) return;
+  if (item === undefined || item.editable === false || (!wasEmpty && !backupComposerDraftForEdit()) || !(await unqueue(item.id))) return;
   const text = item.editText ?? item.text;
   const snapshot = parseComposerSnapshot(item.snapshot) ?? undefined;
   if ((currentSessionId.value ?? undefined) === originSid) {
@@ -955,7 +963,7 @@ const showEmptyToggles = computed(
   () => !props.mobile && turns.value.length === 0 && !sessionLoading.value,
 );
 
-defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
+defineExpose({ backupComposerDraftForEdit, loadComposerForEdit, fillComposerDraft, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
 </script>
 
 <template>
