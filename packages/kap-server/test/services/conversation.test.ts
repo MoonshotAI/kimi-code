@@ -213,6 +213,26 @@ function shape(turn: ConversationTurn | undefined): string[] {
 const iso = (ms: number): string => new Date(ms).toISOString();
 
 describe('conversation fold', () => {
+  it('keeps a parallel tool that failed before turn.cancel as failed when a sibling aborts after cancel', () => {
+    const state = fold([
+      { type: 'turn.prompt', agentId: 'main', turnId: 0, promptId: 'p0', trigger: 'normal', input: [{ type: 'text', text: 'run' }], time: 1 },
+      { type: 'context.append_message', agentId: 'main', message: { role: 'user', id: 'p0', origin: { kind: 'user' }, content: [{ type: 'text', text: 'run' }], toolCalls: [] }, time: 2 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.begin', uuid: 's1', turnId: '0', step: 1 }, time: 3 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.call', stepUuid: 's1', turnId: '0', step: 1, toolCallId: 'call_a', callIndex: 0, name: 'Task', args: {} }, time: 4 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.call', stepUuid: 's1', turnId: '0', step: 1, toolCallId: 'call_b', callIndex: 1, name: 'Bash', args: {} }, time: 5 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.result', toolCallId: 'call_b', result: { output: 'exit code 2', isError: true } }, time: 6 },
+      { type: 'turn.cancel', agentId: 'main', turnId: 0, target: 'active', reason: 'user_cancelled', time: 7 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.result', toolCallId: 'call_a', result: { output: 'The subagent was stopped before it finished by user.', isError: true } }, time: 8 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.end', stepUuid: 's1', uuid: 's1', turnId: '0', step: 1, finishReason: 'interrupted' }, time: 9 },
+      { type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'cancelled', time: 10 },
+    ]);
+    const tools = state.turns[0]!.items.filter((item) => item.type === 'tool_call');
+    expect(tools.map((item) => [item.item_id, item.status, item.outcome])).toEqual([
+      ['call_a', 'ended', 'interrupted'],
+      ['call_b', 'ended', 'failed'],
+    ]);
+  });
+
   it('folds a turn into ordered items keyed by step and block and sums the ended steps', () => {
     const state = fold([
       turnPrompt(0, 'p1'),
