@@ -444,6 +444,7 @@ export function pictureProblems(events: readonly PictureEvent[], peerArchives?: 
     if ('withdrawn' in event) {
       if (event.withdrawn === 'undo') undone += 1;
       else stopped += 1;
+      if (strays?.from === '/') strays = undefined;
       continue;
     }
     const sample = event;
