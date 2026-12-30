@@ -36,6 +36,7 @@ import {
   modelKey,
   type LlmCredentialProvider,
   type LlmEndpoint,
+  type LlmReachability,
   type LlmModelSpec,
   type LlmRequest,
   type ModelCapability,
@@ -249,6 +250,7 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
   private dirty = true;
   private readonly cache = new Map<string, Model>();
   private readonly detectedReasoningKeys = new Map<string, string>();
+  private readonly answeredOrigins = new Set<string>();
   private readonly presets: ProviderRequesterPresets = coreProviderRequesters;
   private readonly runtimeProviders = new Map<string, RuntimeProviderRegistration>();
   private readonly knownDynamicProviders = new Set<string>();
@@ -1137,6 +1139,7 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
       ...base.endpoint,
       ...model.endpoint,
       fetch: endpointFetch,
+      reachability: this.reachabilityOf(model.endpoint.baseUrl),
     };
     const initialized = createCoreRequester(execution).with(route.requester).with({
       protocol: {
@@ -1174,6 +1177,16 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
       return applyRuntimeEffortModelToRequester(finalized, model, route.providerId, execution);
     }
     return finalized;
+  }
+
+  private reachabilityOf(baseUrl: string | undefined): LlmReachability {
+    const origin = baseUrl === undefined ? undefined : (URL.parse(baseUrl)?.origin ?? baseUrl);
+    return {
+      confirmed: () => origin === undefined || isKimiApiOrigin(baseUrl) || this.answeredOrigins.has(origin),
+      confirm: () => {
+        if (origin !== undefined) this.answeredOrigins.add(origin);
+      },
+    };
   }
 }
 
