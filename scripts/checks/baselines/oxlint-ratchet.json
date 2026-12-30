@@ -12,7 +12,6 @@
     "apps/desktop/src/main/browser/browser-overlay.ts": 1,
     "apps/desktop/src/main/browser/browser-view.ts": 6,
     "apps/desktop/src/main/shell/menu.ts": 1,
-    "apps/desktop/src/renderer/client/composables/usePanelTabs.ts": 1,
     "apps/desktop/src/renderer/components/chat/ChatDock.vue": 3,
     "apps/desktop/src/renderer/components/chat/ConversationPane.vue": 2,
     "apps/desktop/src/renderer/components/panel/PanelTabs.vue": 1,
@@ -576,7 +575,7 @@
     "apps/desktop/src/main/browser/browser-view.ts": 1,
     "apps/desktop/src/renderer/api/config.ts": 1,
     "apps/desktop/src/renderer/client/lib/trace.ts": 1,
-    "apps/desktop/src/renderer/components/panel/panelComponents.ts": 8,
+    "apps/desktop/src/renderer/components/panel/panelComponents.ts": 7,
     "apps/desktop/src/renderer/core/api/daemon/mappers.ts": 6,
     "apps/desktop/src/renderer/core/api/daemon/ws.ts": 2,
     "apps/desktop/src/renderer/core/client/toolCalls.ts": 1,
@@ -934,7 +933,7 @@
   },
   "unicorn/no-useless-spread": {
     "apps/desktop/src/main/browser/browser-view.ts": 2,
-    "apps/desktop/src/renderer/client/client/turnFileHistory.ts": 2,
+    "apps/desktop/src/renderer/client/client/turnFileHistory.ts": 1,
     "apps/desktop/src/renderer/client/stores/files.ts": 1,
     "apps/desktop/src/renderer/lib/browserAnnotationHost.ts": 1
   },

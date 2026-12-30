@@ -12,7 +12,6 @@ import filePreviewSource from '../../src/renderer/features/FilePreview.vue?raw';
 import sideChatPanelSource from '../../src/renderer/features/chat/SideChatPanel.vue?raw';
 import agentDetailPanelSource from '../../src/renderer/features/chat/AgentDetailPanel.vue?raw';
 import compactionPanelSource from '../../src/renderer/features/chat/CompactionPanel.vue?raw';
-import turnDiffPanelSource from '../../src/renderer/features/chat/TurnDiffPanel.vue?raw';
 import changesPanelSource from '../../src/renderer/features/changes/ChangesPanel.vue?raw';
 import chatPaneSource from '../../src/renderer/features/chat/ChatPane.vue?raw';
 import turnFailedCardSource from '../../src/renderer/features/chat/TurnFailedCard.vue?raw';
@@ -367,7 +366,6 @@ describe('select-all scope contracts', () => {
     expect(agentDetailPanelSource).toMatch(/class="agent-transcript"[^>]*data-panel-content/);
     expect(compactionPanelSource).toMatch(/class="cp-scroll"[^>]*data-panel-content/);
     expect(compactionPanelSource).toMatch(/class="cp-empty"[^>]*data-panel-content/);
-    expect(turnDiffPanelSource).toMatch(/class="td-body"[^>]*data-panel-content/);
     expect(changesPanelSource).toMatch(/class="cp-body"[^>]*data-panel-content/);
   });
 
