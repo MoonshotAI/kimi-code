@@ -113,7 +113,7 @@ Once logged in, describe a task in natural language. A good starting point is to
 Take a look at this project's directory structure and briefly describe what each directory is for.
 ```
 
-Kimi Code CLI automatically calls file-reading, search, and other tools to browse the relevant content before responding. Read-only operations are executed automatically by default without requiring confirmation. For operations that modify files or run shell commands, it asks for your confirmation before proceeding.
+Kimi Code CLI automatically calls file-reading, search, and other tools to browse the relevant content before responding. By default, read-only operations and file edits inside a Git repository run automatically. It asks for your confirmation before running other shell commands or editing files elsewhere. On Windows, it asks before editing any file. See [the three permission modes](./interaction.md#the-three-permission-modes).
 
 You can also describe a more concrete task directly:
 
