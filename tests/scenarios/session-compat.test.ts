@@ -17,7 +17,6 @@ import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } fr
 import { expect, test as base } from 'vitest';
 
 import { contextOf, untilTurnEndedInWire } from './support/released-corpus';
-import { withoutThinkingTime } from './support/turns';
 
 const test = base.extend<HomeFixtures & ModelFixtures>({ ...homeFixtures(), ...modelFixtures({ checkPromptCache: false }) });
 const corpus210 = await releasedCorpus('2.10.2');
@@ -488,7 +487,7 @@ test('undo and compaction on a restored 2.10.2 session keep the conversation con
     await server.close();
     expect(server.pid).toBe(closedId);
     const reopened = await startTrackedServer(testHome, servers);
-    expect(withoutThinkingTime(await reopened.turns(id))).toEqual(withoutThinkingTime(finalTurns));
+    expect(await reopened.turns(id)).toEqual(finalTurns);
     await verifyKapSchemas(reopened);
   } finally {
     await closeAll(servers);

@@ -56,6 +56,7 @@ interface Departure {
 
 interface Seen {
   element: number;
+  slot: string;
   height: number;
   gone: Departure | undefined;
 }
@@ -196,7 +197,7 @@ function flickered(state: Conversation, sample: PageSample, finished: boolean): 
   return found;
 }
 
-const keyOf = ({ slot, text }: SampledText): string => `${slot}\n${text}`;
+const keyOf = ({ slot, text }: SampledText): string => `${slot.startsWith('activity:') ? 'activity' : slot}\n${text}`;
 const textOf = (key: string): string => key.slice(key.indexOf('\n') + 1);
 
 function compactLabelChanged(key: string, element: number, now: ReadonlyMap<string, number>): boolean {
@@ -223,10 +224,11 @@ function watch(watched: Watched, texts: readonly SampledText[], at: number, heig
     seen.dimmed = undefined;
     seen.best = Math.max(seen.best, opacity);
   }
+  const slots = new Map(texts.map((item) => [keyOf(item), item.slot]));
   for (const [key, element] of now) {
     const seen = watched.texts.get(key);
     if (seen?.gone?.counts === true && (!seen.gone.answered || answer.now || seen.element === element) && seen.gone.keys.every((other) => now.has(other))) back.add(seen.gone);
-    watched.texts.set(key, { element, height, gone: undefined });
+    watched.texts.set(key, { element, slot: slots.get(key)!, height, gone: undefined });
   }
   const leaving = [...watched.texts].filter(([key, seen]) => seen.gone === undefined && !now.has(key));
   const changed = texts.some(({ slot }) => slot === CHANGES);
@@ -242,7 +244,7 @@ function watch(watched: Watched, texts: readonly SampledText[], at: number, heig
     if (changed && key.startsWith(`${CHANGES}\n`)) return false;
     if (filled && key.startsWith(`${CHANGES_STATE}\n`)) return false;
     if (readings.has(key)) return false;
-    if (key.startsWith('activity:') && texts.some(({ slot }) => key.startsWith(`${slot}\n`))) return false;
+    if (!finished && seen.slot.startsWith('activity:') && texts.some(({ slot }) => slot === seen.slot)) return false;
     if (rolesUpdated && key.startsWith('context-role:') && !texts.some(({ slot }) => key.startsWith(`${slot}\n`))) return false;
     return true;
   }).map(([key]) => key);
@@ -518,7 +520,7 @@ export function pictureProblems(events: readonly PictureEvent[], peerArchives?: 
       for (const entry of sample.areas.find(({ name }) => name === 'sidebar')?.texts ?? []) {
         if (entry.slot === '' || entry.text === UNTITLED) continue;
         titles.sessions.set(entry.slot, entry);
-        if (listing?.texts.has(keyOf(entry)) === false) listing.texts.set(keyOf(entry), { element: entry.element, height: 0, gone: undefined });
+        if (listing?.texts.has(keyOf(entry)) === false) listing.texts.set(keyOf(entry), { element: entry.element, slot: entry.slot, height: 0, gone: undefined });
       }
     }
     const before = state.last;

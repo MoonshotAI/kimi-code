@@ -5972,9 +5972,7 @@ kapTest('streams live conversation deltas from core loop events across backoff a
   expect(liveDebug.turns[0]?.items.at(-1)?.debug?.protocol).toBeTruthy();
 
   await kap.restart();
-  // How long a thought took differs across a restart for now: tests/scenarios/support/turns.ts says why, and when to compare it again.
-  const withoutThinkingTime = (turns: typeof restTurns) => turns.map((turn) => ({ ...turn, items: turn.items.map((item) => (item.type === 'reasoning' ? { ...item, duration_ms: undefined } : item)) }));
-  expect(withoutThinkingTime(await kap.turns(id))).toEqual(withoutThinkingTime(restTurns));
+  expect(await kap.turns(id)).toEqual(restTurns);
   const replayDebug = await kap.rest.get<ConversationTurnsPage>(debugPath);
   expect(debugRoutes(replayDebug)).toEqual(debugRoutes(liveDebug));
 });

@@ -24,7 +24,6 @@ import { modelFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base } from 'vitest';
 
 import { untilTurnEndedOnDisk } from './support/released-corpus';
-import { withoutThinkingTime } from './support/turns';
 
 const test = base.extend<ModelFixtures>(modelFixtures());
 const corpora = await releasedCorpora();
@@ -62,7 +61,7 @@ async function continueAndRecover(corpus: ReleasedCorpus, home: TestHome, model:
   try {
     expect(second.pid).not.toBe(first.pid);
     const channel = await subscribe(second, id);
-    expect(withoutThinkingTime(channel.turns(id)), `history written by ${writer} after a restart`).toEqual(withoutThinkingTime(history));
+    expect(channel.turns(id), `history written by ${writer} after a restart`).toEqual(history);
     model.script(say('The previous greeting is still here.'));
     await second.prompt(id, 'Continue the greeting.');
     await second.waitIdle(id);

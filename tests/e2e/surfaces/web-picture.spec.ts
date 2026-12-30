@@ -44,6 +44,7 @@ const leaves = (acts: number, wait: number): PageSample => asks(acts, wait, { ar
 const without = (name: string): readonly SampledArea[] => page.filter((item) => item.name !== name);
 const toolCard = [asked[0]!, row(2, 'assistant', 80, 80, { texts: written('Running a command', 'Thinking', 'Run') })];
 const doing = (text: string, height: number, activity = 7): readonly SampledRow[] => [asked[0]!, row(2, 'assistant', 80, height, { texts: [{ element: activity + 1, slot: `activity:${activity}`, text, opacity: 1 }] })];
+const commandCard = (activity: number): readonly SampledRow[] => doing('Running a command', 80, activity).map((item, at) => (at === 0 ? item : { ...item, texts: [...item.texts, { element: activity + 2, slot: '', text: 'Run pnpm test', opacity: 1 }] }));
 const startingCard = [asked[0]!, row(2, 'assistant', 80, 30, { texts: [] })];
 const half = [asked[0]!, row(2, 'assistant', 80, 200, { texts: written('First half.', 'Second half.') })];
 const scrolledUp = (by: number, more: Partial<PageSample> = {}): PageSample => frame({ rows: lower(asked, by), scrollTop: 1500 - by, scrollRange: 1500, ...more });
@@ -346,6 +347,11 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
     frame({ rows: doing('Running a command', 80), working: 'Working…' }),
     frame({ rows: doing('Thinking', 40, 17), working: 'Working…' }),
     frame({ rows: doing('Running a command', 80), working: 'Working…' }),
+  ]],
+  'a command card that leaves for one frame and is drawn anew': ['flash', [
+    frame({ rows: commandCard(7), working: 'Working…' }),
+    frame({ rows: startingCard, working: 'Working…' }),
+    frame({ rows: commandCard(17), working: 'Working…' }),
   ]],
   'a conversation that is empty for one frame': ['blank', [frame({ rows: asked }), frame({ size: 2 }), frame({ rows: asked })]],
   'messages that are there but show nothing': ['blank', [frame({ rows: asked }), frame({ rows: asked.map((item) => ({ ...item, content: false })) })]],

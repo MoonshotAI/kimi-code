@@ -9,7 +9,6 @@ import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } fr
 import { expect, test as base } from 'vitest';
 
 import { scenarioFixtures, type ScenarioFixtures } from './support/scenario';
-import { withoutThinkingTime } from './support/turns';
 
 const test = base.extend<ScenarioFixtures>(scenarioFixtures());
 const processTest = base.extend<HomeFixtures & ModelFixtures>({ ...homeFixtures(), ...modelFixtures() });
@@ -253,7 +252,7 @@ processTest('lets two processes read an occupied session and take turns writing 
     ]);
     expect(model.requests('main')).toHaveLength(4);
     await p2.restart();
-    expect(withoutThinkingTime(await p2.turns(session.id))).toEqual(withoutThinkingTime(turns));
+    expect(await p2.turns(session.id)).toEqual(turns);
   } finally {
     model.hold('p1-second-reply').release();
     await Promise.all(servers.map(server => server.close()));

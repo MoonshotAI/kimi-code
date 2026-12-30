@@ -3,7 +3,6 @@ import { say, withUsage } from '@moonshot-ai/testkit/model';
 import { expect, test as base } from 'vitest';
 
 import { scenarioFixtures, type ScenarioFixtures } from './support/scenario';
-import { withoutThinkingTime } from './support/turns';
 
 const test = base.extend<ScenarioFixtures>(scenarioFixtures({ config: { promptPrediction: { enabled: false } } }));
 
@@ -47,7 +46,7 @@ test('continuous Turn1 -> Turn2 -> Undo -> Fork+prompt -> compact -> restart -> 
   const beforeRestart = await kap.turns(forked.id);
 
   await kap.restart();
-  expect(withoutThinkingTime(await kap.turns(forked.id))).toEqual(withoutThinkingTime(beforeRestart));
+  expect(await kap.turns(forked.id)).toEqual(beforeRestart);
 
   const agentTurns = (await kap.turns(forked.id)).filter((t) => t['kind'] === 'agent');
   await expect(kap.undo(forked.id, agentTurns[0]!.turn_id)).rejects.toMatchObject({ code: 40911 });

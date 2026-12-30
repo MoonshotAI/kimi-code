@@ -25,7 +25,6 @@ import { expect, onTestFinished, test as base } from 'vitest';
 
 import { expectContinuedContext } from './support/released-checks';
 import { contextOf, expectedOf, untilTurnEndedOnDisk, type ContextMessage } from './support/released-corpus';
-import { withoutThinkingTime } from './support/turns';
 
 const test = base.extend<HomeFixtures & ModelFixtures>({ ...homeFixtures(), ...modelFixtures() });
 const released = await releasedCorpora();
@@ -122,8 +121,8 @@ test.for(corpora)('shows the turns $version showed, continues the session throug
     expect(recovered.pid).not.toBe(server.pid);
     const socket = await recovered.connect();
     await socket.subscribe(sessionId);
-    expect(withoutThinkingTime(socket.turns(sessionId)), `turns continuing ${writer} after a crash`).toEqual(withoutThinkingTime(turns));
-    expect(withoutThinkingTime(await recovered.turns(sessionId))).toEqual(withoutThinkingTime(turns));
+    expect(socket.turns(sessionId), `turns continuing ${writer} after a crash`).toEqual(turns);
+    expect(await recovered.turns(sessionId)).toEqual(turns);
   } finally {
     await recovered.close();
   }

@@ -5,11 +5,10 @@ import { join } from 'node:path';
 
 import { bashPathOf, deferred, slashPathOf, solidPng, startFakeMcpHttpServer, TIMEOUTS, writeMcpConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import type { KapFrame, KapItem, KapSession, KapSocket, KapTurn, KapTurnsPage } from '@moonshot-ai/testkit/kap';
-import { agent, askUserQuestion, bash, batch, call, FAKE_PROVIDER_DEFAULTS, fakeModelConfig, held, httpError, PLAIN_MODEL, reply, say, streamError, think, todoList, withoutReminders, withUsage } from '@moonshot-ai/testkit/model';
+import { agent, askUserQuestion, bash, batch, call, FAKE_PROVIDER_DEFAULTS, fakeModelConfig, held, httpError, paced, PLAIN_MODEL, reply, say, streamError, think, todoList, withoutReminders, withUsage } from '@moonshot-ai/testkit/model';
 import { test as base, describe, expect } from 'vitest';
 
 import { scenarioFixtures, type ScenarioFixtures } from './support/scenario';
-import { withoutThinkingTime } from './support/turns';
 
 const test = base.extend<ScenarioFixtures>(scenarioFixtures());
 const visionTest = base.extend<ScenarioFixtures>(
@@ -48,6 +47,19 @@ describe('conversation over KAP', () => {
       ['assistant_message', 'Hello'],
     ]);
     expect(model.request(0)).toMatchObject({ lane: 'main', firstUserText: 'hi', metadata: { agentRole: 'main', stepReason: 'turn_start' } });
+  });
+
+  test('times the thinking without the answer that follows, also after a restart', async ({ kap, model }) => {
+    model.script(paced(50, think(['Look ', 'around ', 'first.'], say(['The ', 'answer ', 'takes ', 'longer ', 'than ', 'that.']))));
+    const session = await kap.createSession();
+    await kap.prompt(session.id, 'hi');
+    await kap.waitIdle(session.id);
+
+    const live = await kap.turns(session.id);
+    expect(live[0]?.items.map(item => item.type)).toEqual(['user_message', 'reasoning', 'assistant_message']);
+    expect(live[0]?.items[1]?.['duration_ms']).toEqual(expect.any(Number));
+    await kap.restart();
+    expect(await kap.turns(session.id)).toEqual(live);
   });
 
   test('reports the provider, protocol, and model behind each step in its last item', async ({ kap, model }) => {
@@ -890,8 +902,8 @@ describe('conversation over KAP', () => {
     const forkedBeforeRestart = await kap.turns(forked.id);
     await kap.restart();
 
-    expect(withoutThinkingTime(await kap.turns(session.id))).toEqual(withoutThinkingTime(beforeRestart));
-    expect(withoutThinkingTime(await kap.turns(forked.id))).toEqual(withoutThinkingTime(forkedBeforeRestart));
+    expect(await kap.turns(session.id)).toEqual(beforeRestart);
+    expect(await kap.turns(forked.id)).toEqual(forkedBeforeRestart);
   });
 
   test('shows how much context the conversation left after undo, compaction, a fork and a server restart takes', async ({ kap, model }) => {

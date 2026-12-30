@@ -7,7 +7,6 @@ import { bash, held, say } from '@moonshot-ai/testkit/model';
 import { test as base, describe, expect } from 'vitest';
 
 import { scenarioFixtures } from './support/scenario';
-import { withoutThinkingTime } from './support/turns';
 
 const GATE_HOOK_SOURCE = [
   "const fs=require('fs');",
@@ -197,9 +196,9 @@ describe('lineA core live loop -> event -> journal oracle', () => {
     await kap.restart();
     const semanticTurns = (turns: readonly unknown[]) => JSON.parse(JSON.stringify(turns, (key, value) =>
       key === 'timing' || (key === 'usage' && typeof value === 'object' && value !== null && 'input_other' in value) ? undefined : value));
-    // A running server goes on showing the thought of a stopped reply; a restarted one only shows the text, as the model gets it.
-    const kept = (turns: Awaited<ReturnType<typeof kap.turns>>) => withoutThinkingTime(turns).map((turn) => (turn['outcome'] === 'interrupted'
-      ? { ...turn, items: turn.items.filter((item) => item.type !== 'reasoning').map(({ type, text, status }) => ({ type, text, status })) }
+    // A running server goes on showing the thought of a stopped reply; a restarted one only shows the text, as the model gets it, so the text gets another id and time.
+    const kept = (turns: Awaited<ReturnType<typeof kap.turns>>) => turns.map((turn) => (turn['outcome'] === 'interrupted'
+      ? { ...turn, items: turn.items.filter((item) => item.type !== 'reasoning').map((item) => (item.type === 'assistant_message' ? { ...item, item_id: undefined, created_at: undefined } : item)) }
       : turn));
     expect(semanticTurns(kept(await kap.turns(session.id)))).toEqual(semanticTurns(kept(beforeRestart)));
 
