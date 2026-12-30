@@ -157,7 +157,8 @@ export class SubagentTool implements ISubagentTool {
     const profileNameForDisplay = resumeAgentId !== undefined
       ? (await this.resumeProfileName(resumeAgentId)) ?? RESUMED_LABEL
       : requestedProfileName ?? DEFAULT_PROFILE_NAME;
-    const prefix = args.run_in_background === true ? 'Launching background' : 'Launching';
+    const isBackground = args.run_in_background !== false;
+    const prefix = isBackground ? 'Launching background' : 'Launching';
     return {
       type: 'execute',
       prepared: {
@@ -167,7 +168,7 @@ export class SubagentTool implements ISubagentTool {
           kind: 'agent_call',
           agent_name: profileNameForDisplay,
           prompt: args.prompt,
-          background: args.run_in_background,
+          background: isBackground,
         },
         approvalRule: this.name,
         matchesRule: (ruleArgs, decision) => matchesGlobRuleSubject(ruleArgs, profileNameForDisplay, decision),
@@ -330,7 +331,7 @@ export class SubagentTool implements ISubagentTool {
     const toolCallId = call.id;
     try {
       signal.throwIfAborted();
-      const runInBackground = args.run_in_background === true;
+      const runInBackground = args.run_in_background !== false;
       const parsed = this.parseSubagentInput(args);
       if (typeof parsed === 'string') return timedToolReturn(ctx, failedToolReturn(parsed));
       const { requestedProfileName, resumeAgentId } = parsed;

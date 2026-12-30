@@ -28,7 +28,7 @@ subagent 由 main agent 自动调度：根据任务复杂度、上下文消耗�
 
 每次派发都会在终端以审批请求的形式呈现，方便你审视任务描述，除非你已用 allow 规则放行或处于 YOLO 模式。你也可以在对话中直接指示 main agent 使用特定 subagent，例如“先用 explore 把相关文件梳理一遍再动手”。
 
-subagent 支持在后台运行：完成后结果自动回到 main agent，无需手动轮询。也可以唤回已有的 subagent 实例继续推进同一任务。
+`Agent` 调用默认让 subagent 在后台运行：完成后结果自动回到 main agent，无需手动轮询；传 `run_in_background=false` 可改为前台运行并同步等待结果。也可以唤回已有的 subagent 实例继续推进同一任务。
 
 ## 上下文隔离与资源开销
 

@@ -28,7 +28,7 @@ Sub-agents are scheduled automatically by the main Agent, based on task complexi
 
 Each dispatch is presented in the terminal as an approval request (unless it matches an allow rule or Ask When Needed mode is active), giving you a chance to review the task description. You can also instruct the main Agent directly in conversation to use a specific sub-agent, for example: "Use explore to map out the relevant files before making any changes."
 
-Sub-agents support running in the background: results are automatically returned to the main Agent upon completion, with no manual polling needed. You can also call back an existing sub-agent instance to continue the same task.
+By default, `Agent` calls run sub-agents in the background: results are automatically returned to the main Agent upon completion, with no manual polling needed. Pass `run_in_background=false` to run a sub-agent in the foreground and wait for its result inline. You can also call back an existing sub-agent instance to continue the same task.
 
 ## Context Isolation and Resource Cost
 
