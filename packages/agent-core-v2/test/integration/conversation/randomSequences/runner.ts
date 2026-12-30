@@ -1310,17 +1310,16 @@ export class Conversation {
     const entry = this.agent.snapshots.entries[this.cursor];
     if (entry === undefined) return false;
     this.cursor += 1;
-    if (entry.type === '[wire]') this.trackSettledTools(entry);
+    if (entry.type === '[wire]') this.trackSettledTools(entry.event, (entry.args as { readonly origin?: { readonly kind: string } }).origin?.kind);
     if (entry.type === '[wire]' && entry.event === 'turn.ended') this.endedTurns.add((entry.args as { readonly turnId: number }).turnId);
     if (entry.type === '[rpc]' && entry.event === 'requestApproval') this.answerApproval(entry);
     if (entry.type === '[rpc]' && entry.event === 'requestQuestion') this.agent.snapshots.respond(entry, questionAnswer(entry.args as QuestionRequest));
     return true;
   }
 
-  private trackSettledTools({ event: record, args }: RecordedEventEntry): void {
-    // Undo passes over the turn that a task notice starts and takes the prompt before it.
-    const fromTask = (args as { readonly origin?: { readonly kind: string } }).origin?.kind === 'task';
-    if ((record === 'turn.prompt' || record === 'turn.steer') && !fromTask) this.turnsSettlingTools.push(false);
+  private trackSettledTools(record: string, origin?: string): void {
+    // An undo takes the turn that a finished background task started together with the prompt before it.
+    if ((record === 'turn.prompt' || record === 'turn.steer') && origin !== 'task') this.turnsSettlingTools.push(false);
     if (record !== 'tools.settled') return;
     this.settledToolsUndone = false;
     if (this.turnsSettlingTools.length > 0) this.turnsSettlingTools[this.turnsSettlingTools.length - 1] = true;
