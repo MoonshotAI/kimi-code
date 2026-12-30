@@ -49,7 +49,6 @@ import {
   type Event2,
   type IOAuthService as IOAuthServiceType,
   IAgentLoopService,
-  IAgentPromptService,
   IAgentFullCompactionService,
   IAgentGoalService,
   IAgentConversationUndoService,
@@ -5337,7 +5336,7 @@ describe('POST /api/v1/sessions/{id}:wait and live turns buffer flush', () => {
       const live = getLiveSessionById(server!.core.accessor, sid)!;
       const main = live.accessor.get(IAgentLifecycleService).handleOf('main')!;
       await vi.waitFor(() => {
-        expect(main.accessor.get(IAgentPromptService).isAnnounced(0)).toBe(true);
+        expect(main.accessor.get(IAgentLoopService).loop.state.turn).toMatchObject({ id: 0, starting: false });
       });
       const subscribeSpy = vi.spyOn(main.accessor.get(IEventBus), 'subscribe');
       const waitPromise = fetch(`${base}/api/v1/sessions/${sid}:wait`, {
@@ -5362,6 +5361,68 @@ describe('POST /api/v1/sessions/{id}:wait and live turns buffer flush', () => {
       expect(body.data.session.last_turn_outcome).toBe('completed');
     } finally {
       model.hold('mid-wait-gate').release();
+    }
+  });
+
+  it('resolves :wait cleanly when a prompt in turn.starting is cancelled (P0-3)', async () => {
+    const createRes = await fetch(`${base}/api/v1/sessions`, {
+      method: 'POST',
+      headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ cwd: home }),
+    } as never);
+    const sid = ((await createRes.json()) as Envelope<SessionWire>).data.id;
+    const ensureRes = await fetch(`${base}/api/v1/sessions/${sid}:wait`, {
+      method: 'POST',
+      headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ timeout_ms: 1000 }),
+    } as never);
+    expect(ensureRes.status).toBe(200);
+    const live = getLiveSessionById(server!.core.accessor, sid)!;
+    const main = live.accessor.get(IAgentLifecycleService).handleOf('main')!;
+    const loop = main.accessor.get(IAgentLoopService);
+    let resolveEntered!: () => void;
+    const entered = new Promise<void>((resolve) => { resolveEntered = resolve; });
+    let releaseHook: (() => void) | undefined;
+    const hook = loop.addLoopHook({
+      id: 'hold-starting-for-wait',
+      point: 'turn.starting',
+      hook: async () => {
+        resolveEntered();
+        await new Promise<void>((done) => { releaseHook = done; });
+      },
+    });
+    try {
+      const promptPromise = fetch(`${base}/api/v1/sessions/${sid}/prompts`, {
+        method: 'POST',
+        headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+        body: JSON.stringify({
+          prompt_id: 'p-wait-starting',
+          content: [{ type: 'text', text: 'cancel while starting' }],
+          model: 'fake',
+        }),
+      } as never);
+      await entered;
+      const subscribeSpy = vi.spyOn(main.accessor.get(IEventBus), 'subscribe');
+      const waitPromise = fetch(`${base}/api/v1/sessions/${sid}:wait`, {
+        method: 'POST',
+        headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ timeout_ms: 3000 }),
+      } as never);
+      await vi.waitFor(() => {
+        expect(subscribeSpy.mock.calls.length).toBeGreaterThan(0);
+      });
+      subscribeSpy.mockRestore();
+      loop.cancel({ promptId: 'p-wait-starting' });
+      releaseHook?.();
+      await promptPromise;
+      const waitRes = await waitPromise;
+      const body = (await waitRes.json()) as Envelope<{ timed_out: boolean; session: SessionWire }>;
+      expect(body.code).toBe(0);
+      expect(body.data.timed_out).toBe(false);
+      expect(body.data.session.activity).toBe('idle');
+    } finally {
+      releaseHook?.();
+      hook.dispose();
     }
   });
 

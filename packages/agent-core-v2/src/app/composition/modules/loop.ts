@@ -3,7 +3,6 @@ import { AcpTurnRunnerService, IAcpTurnRunnerService } from '#/agent/acp/acpTurn
 import { AgentConversationUndoParticipantRegistry, IAgentConversationUndoParticipantRegistry } from '#/agent/contextMemory/conversationUndoParticipants';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { AgentLoopService } from '#/agent/loop/loopService';
-import { IAgentPromptService, PromptService } from '#/agent/prompt/promptService';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import { AgentConversationUndoService } from '#/agent/undo/undoService';
 import type { CompositionModule } from '#/app/composition/module';
@@ -18,7 +17,6 @@ export function loopModule(): CompositionModule {
       add(IAgentConversationUndoParticipantRegistry, AgentConversationUndoParticipantRegistry, ScopeActivation.OnScopeCreated, 'conversationUndoParticipants');
       add(IAcpTurnRunnerService, AcpTurnRunnerService, ScopeActivation.OnScopeCreated, 'acpTurnRunner');
       add(IAgentLoopService, AgentLoopService, ScopeActivation.OnScopeCreated, 'loop');
-      add(IAgentPromptService, PromptService, ScopeActivation.OnScopeCreated, 'prompt');
       add(IAgentConversationUndoService, AgentConversationUndoService, ScopeActivation.OnScopeCreated, 'undo');
     },
   };

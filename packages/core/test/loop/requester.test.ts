@@ -1188,27 +1188,29 @@ describe('loop starting-window retraction', () => {
       loop.abort();
       expect(events.filter((event) => event.type === 'prompt.canceled')).toEqual([
         { type: 'prompt.canceled', promptId: 'p_first', canceled: false },
-        { type: 'prompt.canceled', promptId: 'p_first', canceled: true, startingTurnId: 0 },
+        { type: 'prompt.canceled', promptId: 'p_first', canceled: true },
       ]);
       release.resolve();
       await loop.waitForIdle();
 
       expect(seen).toEqual([['surviving prompt', 'early reminder', 'late reminder']]);
       expect(events.filter((event) => event.type === 'turn.started')).toMatchObject([
-        { turnId: 0, trigger: 'normal', promptIds: ['p_second'] },
+        { turnId: 0, trigger: 'normal', promptIds: ['p_first'] },
+        { turnId: 1, trigger: 'normal', promptIds: ['p_second'] },
       ]);
       expect(events.filter((event) => event.type === 'turn.ended')).toMatchObject([
-        { turnId: 0, outcome: { type: 'done' } },
+        { turnId: 0, outcome: { type: 'aborted' } },
+        { turnId: 1, outcome: { type: 'done' } },
       ]);
       expect(events.some((event) => event.type === 'message.appended' && event.message !== undefined && extractText(event.message) === 'retracted prompt')).toBe(false);
-      expect(loop.state.nextTurnId).toBe(1);
+      expect(loop.state.nextTurnId).toBe(2);
 
       const projection = loopProjection();
       const folded = events.reduce((state, event, seq) => {
         const record = toLoopRecord(event);
         return record === undefined ? state : projection.reduce(state, { seq, time: 0, event: record as LoopRecord });
       }, projection.initial());
-      expect(folded.nextTurnId).toBe(1);
+      expect(folded.nextTurnId).toBe(2);
       expect(folded.messages).toEqual(loop.state.messages);
 
       const restored = createLoop({
@@ -1222,7 +1224,7 @@ describe('loop starting-window retraction', () => {
       });
       restored.submit(createUserMessage('after cold restore', { promptId: 'p_third' }));
       await restored.waitForIdle();
-      expect(restoredStarts).toEqual([1]);
+      expect(restoredStarts).toEqual([2]);
       await restored.close();
     } finally {
       release.resolve();
@@ -1287,23 +1289,25 @@ describe('loop starting-window retraction', () => {
 
       loop.abort();
       expect(events.filter((event) => event.type === 'prompt.canceled')).toMatchObject([
-        { promptId: 'p_retract', canceled: true, startingTurnId: 1 },
+        { promptId: 'p_retract', canceled: true },
       ]);
       startingRelease.resolve();
       await loop.waitForIdle();
 
       expect(events.filter((event) => event.type === 'turn.started')).toMatchObject([
         { turnId: 0, trigger: 'normal' },
-        { turnId: 1, trigger: 'notify' },
+        { turnId: 1, trigger: 'normal' },
+        { turnId: 2, trigger: 'notify' },
       ]);
       expect(events.filter((event) => event.type === 'turn.ended')).toMatchObject([
         { turnId: 0, outcome: { type: 'done' } },
-        { turnId: 1, outcome: { type: 'done' } },
+        { turnId: 1, outcome: { type: 'aborted' } },
+        { turnId: 2, outcome: { type: 'done' } },
       ]);
       expect(seen).toHaveLength(3);
       expect(seen[2]?.some((text) => text.includes('bg finished'))).toBe(true);
       expect(seen[2]?.some((text) => text.includes('retract me'))).toBe(false);
-      expect(loop.state.nextTurnId).toBe(2);
+      expect(loop.state.nextTurnId).toBe(3);
     } finally {
       bgDone.resolve();
       startingRelease.resolve();

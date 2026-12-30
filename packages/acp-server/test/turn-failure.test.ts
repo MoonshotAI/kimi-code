@@ -1449,4 +1449,57 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
     h4.steerResolvers[0]!({ steered: true, state: 'running', prompt_id: h4.steerPromptIds[0]!, created_at: '' });
     await expect(s4).resolves.toEqual({ outcome: 'injected' });
   });
+
+  test('settles prompt as cancelled when prompt.canceled arrives after turn.started bound driver.turnId', async () => {
+    const busListeners: Array<(envelope: { event: unknown; turn?: unknown }) => void> = [];
+    const unsubscribed = { dispose: () => {} };
+    const launchResolvers: Array<(launched: unknown) => void> = [];
+    let sentPromptId: string | undefined;
+    const agent = {
+      events: { on: () => unsubscribed },
+      prompt: (input: { promptId?: string }) => {
+        sentPromptId = input.promptId;
+        return new Promise<unknown>((resolve) => {
+          launchResolvers.push(resolve);
+        });
+      },
+      cancel: async () => {},
+      getModel: async () => 'k2',
+      getThinking: async () => 'off',
+    };
+    const handle = {
+      agent: () => agent,
+      events: { on: () => unsubscribed },
+      interactions: { list: async () => [] },
+      skills: { list: async () => [] },
+    };
+    const session = new AcpSession(
+      { sessionUpdate: async () => {} } as unknown as SessionArgs[0],
+      { session: () => handle, events: { on: () => unsubscribed }, global: { kosong: { listModels: async () => [{ model: 'k2' }] } } } as unknown as SessionArgs[1],
+      'session-cancel-starting',
+      { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
+      false,
+      undefined,
+      () => ({
+        subscribe: (event: unknown, listener: (envelope: { event: unknown; turn?: unknown }) => void) => {
+          if (event === AgentLoopEvent) busListeners.push(listener);
+          return unsubscribed;
+        },
+      }) as unknown as ReturnType<SessionArgs[6]>,
+    );
+    await session.init();
+
+    const answer = session.prompt([{ type: 'text', text: 'Cancel during starting' }]);
+    await vi.waitFor(() => expect(launchResolvers).toHaveLength(1));
+    launchResolvers[0]!({ submitted: true });
+    expect(sentPromptId).toBeDefined();
+
+    for (const listener of busListeners) {
+      listener({ event: { type: 'turn.started', turnId: 7, trigger: 'normal', promptIds: [sentPromptId!] } });
+    }
+    for (const listener of busListeners) {
+      listener({ event: { type: 'prompt.canceled', promptId: sentPromptId!, canceled: true } });
+    }
+    await expect(answer).resolves.toEqual({ stopReason: 'cancelled' });
+  });
 });

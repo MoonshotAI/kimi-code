@@ -5,7 +5,6 @@ import { afterEach, expect, it, vi } from 'vitest';
 import {
   IAgentLifecycleService,
   IAgentLoopService,
-  IAgentPromptService,
   IAgentMcpService,
   IEventBus,
   SubagentSpawned,
@@ -647,8 +646,7 @@ it('passes trusted subagent runs through dynamic and direct tools without weaken
     const revoked = vi.fn();
     harness.access.runs.onDidRevoke(revoked);
     const emitWorker = (event: AgentLoopEventPayload['event']) => {
-      worker.agent.accessor.get(IAgentPromptService).observe(event);
-      worker.agent.accessor.get(IEventBus).publish(new AgentLoopEvent({ agentId: 'worker', event }), workerContext);
+      worker.agent.accessor.get(IEventBus).publish(new AgentLoopEvent({ agentId: 'worker', event, ...('turnId' in event ? { turn: syntheticTurn(event.turnId) } : {}) }), workerContext);
     };
     emitWorker({ type: 'turn.started', turnId: 7, promptIds: [], trigger: 'normal' });
     emitWorker({ type: 'step.started', turnId: 7, step: 1, stepId: 'step-7' });
@@ -732,16 +730,14 @@ it('hands back main browser control when the main agent starts a new turn, not w
     expect(browserControlOwnership.isBlocked(session.id)).toBe(true);
 
     const emitWorker = (event: AgentLoopEventPayload['event']) => {
-      worker.accessor.get(IAgentPromptService).observe(event);
-      worker.accessor.get(IEventBus).publish(new AgentLoopEvent({ agentId: 'worker', event }), workerContext);
+      worker.accessor.get(IEventBus).publish(new AgentLoopEvent({ agentId: 'worker', event, ...('turnId' in event ? { turn: syntheticTurn(event.turnId) } : {}) }), workerContext);
     };
     emitWorker({ type: 'turn.started', turnId: 2, promptIds: [], trigger: 'normal' });
     emitWorker({ type: 'step.started', turnId: 2, step: 1, stepId: 'worker-step-2' });
     expect(browserControlOwnership.isBlocked(session.id)).toBe(true);
 
     const emitMain = (event: AgentLoopEventPayload['event']) => {
-      main.accessor.get(IAgentPromptService).observe(event);
-      main.accessor.get(IEventBus).publish(new AgentLoopEvent({ agentId: 'main', event }), mainContext);
+      main.accessor.get(IEventBus).publish(new AgentLoopEvent({ agentId: 'main', event, ...('turnId' in event ? { turn: syntheticTurn(event.turnId) } : {}) }), mainContext);
     };
     emitMain({ type: 'turn.started', turnId: 2, promptIds: [], trigger: 'normal' });
     emitMain({ type: 'step.started', turnId: 2, step: 1, stepId: 'main-step-2' });
@@ -870,10 +866,8 @@ it('binds main browser calls to the live engine turn, including turn zero, and r
     main.accessor.get(IAgentPermissionModeService).setMode('yolo');
     const events = main.accessor.get(IEventBus);
     const context = session.accessor.get(IAgentLifecycleService).get('main')!;
-    const prompts = main.accessor.get(IAgentPromptService);
     const emit = (event: AgentLoopEventPayload['event']) => {
-      prompts.observe(event);
-      events.publish(new AgentLoopEvent({ agentId: 'main', event }), context);
+      events.publish(new AgentLoopEvent({ agentId: 'main', event, ...('turnId' in event ? { turn: syntheticTurn(event.turnId) } : {}) }), context);
     };
     const start = (turnId: number) => {
       emit({ type: 'turn.started', turnId, promptIds: [], trigger: 'normal' });
@@ -901,3 +895,10 @@ it('binds main browser calls to the live engine turn, including turn zero, and r
     await harness.dispose();
   }
 }, 30000);
+
+function syntheticTurn(id: number): NonNullable<AgentLoopEventPayload['turn']> {
+  return {
+    id, kind: 'prompt', trigger: 'normal', step: 1, bypassMaxSteps: false, promptOnly: false,
+    pending: [], starting: false, startBlocked: false, gatePassed: true, promptIds: [],
+  };
+}

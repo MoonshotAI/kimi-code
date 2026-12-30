@@ -673,7 +673,8 @@ export function waitForLegacyPromptStatus(
       resolve(status);
     };
 
-    const onCoreEvent = (event: LoopEmitted): void => {
+    const onCoreEvent = (envelope: AgentLoopEvent): void => {
+      const { event } = envelope;
       if (event.type === 'turn.started' || event.type === 'turn.resumed') {
         if (turnCarriesPrompt(event, promptId)) boundTurnId = event.turnId;
         return;
@@ -687,7 +688,12 @@ export function waitForLegacyPromptStatus(
         return;
       }
       if (event.type === 'turn.ended') {
-        if (event.turnId === boundTurnId) finish(legacyEndStatus(event.outcome));
+        if (event.turnId !== boundTurnId) return;
+        if (event.outcome.type === 'aborted' && envelope.turn?.gatePassed !== true) {
+          finish('queued');
+          return;
+        }
+        finish(legacyEndStatus(event.outcome));
         return;
       }
       if (event.type === 'prompt.canceled' && event.canceled && event.promptId === promptId) finish('queued');
@@ -695,7 +701,7 @@ export function waitForLegacyPromptStatus(
 
     const subscription = events.subscribe((event) => {
       if (event instanceof AgentLoopEvent) {
-        onCoreEvent(event.event);
+        onCoreEvent(event);
         return;
       }
       if (event.type === 'prompt.completed' && promptEventId(event) === promptId) {
@@ -709,7 +715,9 @@ export function waitForLegacyPromptStatus(
       }
       if (event.type === 'prompt.steered' && steeredPromptIds(event).includes(promptId)) finish('running');
     });
-    boundTurnId = loop.promptSnapshot(promptId)?.turnId;
+    boundTurnId =
+      loop.promptSnapshot(promptId)?.turnId ??
+      (loop.loop?.state.turn?.promptIds.includes(promptId) === true ? loop.loop.state.turn.id : undefined);
     const status = snapshotPromptStatus(loop, promptId);
     if (status !== undefined) finish(status);
   });
@@ -994,13 +1002,8 @@ export function watchPromptSettlements(events: IEventBus): {
 } {
   const settledIds = new Set<string>();
   const turnOf = new Map<string, number>();
-  const endedTurnIds = new Set<number>();
   let armed: { id: string; discard: () => void | Promise<void> } | undefined;
-  const isSettled = (promptId: string): boolean => {
-    if (settledIds.has(promptId)) return true;
-    const turnId = turnOf.get(promptId);
-    return turnId !== undefined && endedTurnIds.has(turnId);
-  };
+  const isSettled = (promptId: string): boolean => settledIds.has(promptId);
   const release = (): void => {
     if (armed === undefined || !isSettled(armed.id)) return;
     const { discard } = armed;
@@ -1008,7 +1011,8 @@ export function watchPromptSettlements(events: IEventBus): {
     subscription.dispose();
     void discard();
   };
-  const onCoreEvent = (event: LoopEmitted): void => {
+  const onCoreEvent = (envelope: AgentLoopEvent): void => {
+    const { event } = envelope;
     if (event.type === 'turn.started' || event.type === 'turn.resumed') {
       for (const id of event.promptIds) turnOf.set(id, event.turnId);
       return;
@@ -1018,9 +1022,14 @@ export function watchPromptSettlements(events: IEventBus): {
       return;
     }
     if (event.type === 'turn.ended') {
-      endedTurnIds.add(event.turnId);
+      const owned = envelope.turn?.promptIds;
       for (const [id, turnId] of turnOf) {
-        if (turnId === event.turnId) settledIds.add(id);
+        if (turnId !== event.turnId) continue;
+        if (owned !== undefined && !owned.includes(id)) {
+          turnOf.delete(id);
+          continue;
+        }
+        settledIds.add(id);
       }
       release();
       return;
@@ -1031,7 +1040,7 @@ export function watchPromptSettlements(events: IEventBus): {
   };
   const subscription = events.subscribe((event) => {
     if (event instanceof AgentLoopEvent) {
-      onCoreEvent(event.event);
+      onCoreEvent(event);
       return;
     }
     if (event.type !== 'prompt.completed' && event.type !== 'prompt.aborted') return;

@@ -4,7 +4,7 @@ import type { ThinkingEffort } from '@moonshot-ai/core/llm/request';
 import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { apiRequestId } from '#/agent/loop/requestObservation';
 import { TurnEnded } from '#/agent/loop/turnOps';
-import { IAgentPromptService } from '#/agent/prompt/promptService';
+import type { LoopTurn } from '@moonshot-ai/core/loop/index';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IEventBus } from '#/app/event/eventBus';
 import { IPluginService } from '#/features/plugin/app/plugin';
@@ -34,14 +34,13 @@ export class TurnTelemetrySubscriber extends Disposable {
     @IPluginService private readonly plugins: IPluginService,
     @IEventBus bus: IEventBus,
     @IEventDispatcher dispatcher: IEventDispatcher,
-    @IAgentPromptService private readonly prompts: IAgentPromptService,
     @ISessionRequestAttributionService private readonly attribution: ISessionRequestAttributionService,
     @IAgentScopeContext scopeContext: IAgentScopeContext,
   ) {
     super();
     this.agentId = scopeContext.agentId;
     this._register(bus.subscribe(AgentLoopEvent, (envelope) => {
-      if (envelope.agentId === this.agentId) this.onLoopEvent(envelope.event);
+      if (envelope.agentId === this.agentId) this.onLoopEvent(envelope.event, envelope.turn);
     }));
     this._register(dispatcher.onDidDispatch(TurnEnded, (ended) => this.onTurnEnded(ended)));
   }
@@ -59,10 +58,10 @@ export class TurnTelemetrySubscriber extends Disposable {
     return this.active;
   }
 
-  private ensureStarted(turnId: number): void {
+  private ensureStarted(turnId: number, turn: LoopTurn | undefined): void {
     const current = this.active;
     if (current === undefined || current.turnId !== turnId || current.started) return;
-    if (this.prompts.turnView(turnId)?.gatePassed !== true) return;
+    if (turn?.id !== turnId || !turn.gatePassed) return;
     current.started = true;
     const started: TurnStartedEvent = {
       turn_id: current.turnId,
@@ -74,19 +73,18 @@ export class TurnTelemetrySubscriber extends Disposable {
     this.telemetry.track2('turn_started', started);
   }
 
-  private onLoopEvent(event: AgentLoopEvent['event']): void {
+  private onLoopEvent(event: AgentLoopEvent['event'], turn: LoopTurn | undefined): void {
     if (event.type === 'turn.started') {
-      if (event.startBlocked === true) return;
       this.activate(event.turnId);
-      this.ensureStarted(event.turnId);
+      this.ensureStarted(event.turnId, turn);
       return;
     } else if (event.type === 'turn.resumed') {
       this.activate(event.turnId);
-      this.ensureStarted(event.turnId);
+      this.ensureStarted(event.turnId, turn);
       return;
     } else if (event.type === 'step.started') {
       if (this.active === undefined) this.activate(event.turnId);
-      this.ensureStarted(event.turnId);
+      this.ensureStarted(event.turnId, turn);
       return;
     } else if (event.type === 'llm.requested') {
       this.telemetry.setContext({ request_id: undefined });
@@ -100,18 +98,18 @@ export class TurnTelemetrySubscriber extends Disposable {
       this.telemetry.setContext({ request_id: outcome.requestId ?? errorRequestId ?? this.attribution.of(this.agentId).activeRequestId });
       return;
     } else if (event.type === 'message.appended') {
-      if (event.source === 'normal' || event.source === 'notify') this.ensureStarted(event.turnId);
+      if (event.source === 'normal' || event.source === 'notify') this.ensureStarted(event.turnId, turn);
       return;
     } else if (event.type === 'turn.ended') {
       const current = this.active;
       if (current === undefined || current.turnId !== event.turnId) return;
-      if (this.prompts.turnView(event.turnId)?.gatePassed !== true) {
+      if (turn?.id !== event.turnId || !turn.gatePassed) {
         this.active = undefined;
         this.telemetry.setContext({ turn_id: undefined, request_id: undefined, thinking_effort: undefined });
         return;
       }
-      current.steps = this.prompts.turnView(event.turnId)?.promptOnly === true ? 0 : (this.getActiveSteps() ?? current.steps);
-      this.ensureStarted(event.turnId);
+      current.steps = turn.promptOnly ? 0 : (this.getActiveSteps() ?? current.steps);
+      this.ensureStarted(event.turnId, turn);
       return;
     }
     return;

@@ -75,15 +75,14 @@ export type LoopEmitted =
   /** A message was queued in the remind inbox (`Loop.remind`). */
   | { type: 'prompt.reminded'; message: RemindMessage }
   /** Messages moved from the normal inbox to the notify inbox (`Loop.steer`, `Loop.sendNowQueued`); `messages` lists the moved ones, absent when nothing moved. */
-  | { type: 'prompt.steered'; promptIds: string[]; messages?: readonly UserMessage[] }
-  /** A queued message was removed from the inboxes (`Loop.cancel`); `canceled` is false when nothing matched. */
-  | { type: 'prompt.canceled'; promptId: string; canceled: boolean; startingTurnId?: number }
+  | { type: 'prompt.steered'; promptIds: string[]; messages?: readonly UserMessage[]; activeTurnId?: number }
+  /** A queued or starting message was removed (`Loop.cancel`, `Loop.cancelStarting`, `Loop.abort`); `canceled` is false when nothing matched. */
+  | { type: 'prompt.canceled'; promptId: string; canceled: boolean }
   | {
       type: 'turn.started';
       turnId: number;
       trigger: TurnTrigger;
       promptOnly?: true;
-      startBlocked?: true;
       promptIds: readonly string[];
     }
   | {

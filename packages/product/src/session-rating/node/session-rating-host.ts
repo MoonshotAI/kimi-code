@@ -20,11 +20,10 @@ import {
   ITelemetryService,
   MAIN_AGENT_ID,
   CompactionCompleted,
-  IAgentPromptService,
   ISessionRequestAttributionService,
   onLoopEvent,
-  onTurnStarted,
-  turnStartFromView,
+  onLoopTurnStarted,
+  turnStartFromFacts,
   SubagentSpawned,
   type AgentMeta,
   type IAgentScopeHandle,
@@ -243,18 +242,18 @@ export class SessionRatingHost implements IDisposable {
         this.options.log?.('session rating history unavailable', { error: String(error) });
       });
       const bus = agent.accessor.get(IEventBus);
-      const prompts = agent.accessor.get(IAgentPromptService);
       const attribution = agent.accessor.get(ISessionRequestAttributionService);
       const subscriptions = [
         counter,
-        onTurnStarted(bus, prompts, (view) => {
+        onLoopTurnStarted(bus, (view) => {
           if (view.trigger === 'continue') return;
-          const started = turnStartFromView(view);
+          const started = turnStartFromFacts(view);
           if (isSurveyTurnOrigin(started.origin) === true) userTurnsObserved += 1;
           mount.observe({ kind: 'turn-started', origin: started.origin });
         }),
         onLoopEvent(bus, 'turn.ended', (event, envelope) => {
           if (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') return;
+          if (envelope.turn !== undefined && (envelope.turn.startBlocked || !envelope.turn.gatePassed)) return;
           const requestId = event.outcome.type === 'aborted' ? undefined : attribution.turnSummary(envelope.agentId, event.turnId)?.requestId;
           mount.observe({ kind: 'turn-ended', requestId });
         }),

@@ -95,6 +95,7 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
       if (envelope.agentId !== this.agentCtx.agentId) return;
       if (this.activeTurnId === event.turnId) this.activeTurnId = undefined;
       if (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') return;
+      if (envelope.turn !== undefined && (envelope.turn.startBlocked || !envelope.turn.gatePassed)) return;
       void this.enqueue(() => this.endCheckpoint(event.turnId));
     }));
     this.effect(() => () => this.queue, 'fileHistory:drain');

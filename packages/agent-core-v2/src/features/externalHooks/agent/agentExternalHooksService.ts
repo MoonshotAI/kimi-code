@@ -12,8 +12,7 @@ import {
   type FullCompactionTask,
 } from '#/features/compaction/fullCompaction';
 import type { CompactionResult } from '#/features/compaction/types';
-import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
-import { IAgentPromptService, onTurnStarted, turnStartFromView, type TurnStart } from '#/agent/prompt/promptService';
+import { onLoopEvent, onLoopTurnStarted, turnStartFromFacts, type TurnStart } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { titleFromPromptMetadataText } from '#/agent/prompt/promptMetadataText';
 import { isUntitled } from '#/session/sessionMetadata/promptMetadata';
@@ -123,7 +122,6 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
   constructor(
     @IExternalHooksRunnerService private readonly runner: IExternalHooksRunnerService,
     @IAgentLoopService private readonly loop: IAgentLoopService,
-    @IAgentPromptService private readonly prompts: IAgentPromptService,
     @IEventBus private readonly eventBus: IEventBus,
     @IInstantiationService private readonly instantiation: IInstantiationService,
     @ISessionContext private readonly sessionContext: ISessionContext,
@@ -411,8 +409,8 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
   }
 
   private registerTurnHooks(): void {
-    this._register(onTurnStarted(this.eventBus, this.prompts, (view) => {
-      this.notifyTurnStarted(turnStartFromView(view));
+    this._register(onLoopTurnStarted(this.eventBus, (turn) => {
+      this.notifyTurnStarted(turnStartFromFacts(turn));
     }));
     this._register(
       this.dispatcher.onDidDispatch(TurnEnded, (ended) => {

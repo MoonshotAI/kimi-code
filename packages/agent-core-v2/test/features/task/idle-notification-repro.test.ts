@@ -11,7 +11,7 @@ import { IAgentTaskService, type AgentTaskInfo } from '#/features/task/agent/tas
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { runAgentTurn } from '#/features/subagent/session/runAgentTurn';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentPromptService, onTurnStarted, turnStartFromView, type TurnStart } from '#/agent/prompt/promptService';
+import { onLoopTurnStarted, turnStartFromFacts, type TurnStart } from '#/agent/loop/agentLoopEvent';
 import {
   subscribeLegacyTurnEvents,
   type ProjectedTurnEvent,
@@ -115,16 +115,14 @@ describe('task notification → main agent (real Agent instance)', () => {
 
       const turnStarted: TurnStart[] = [];
       const turnPrompts: Array<Extract<ProjectedTurnEvent, { type: 'turn.prompt' }>> = [];
-      const subscription = onTurnStarted(
+      const subscription = onLoopTurnStarted(
         ctx.get(IEventBus),
-        ctx.get(IAgentPromptService),
         (view) => {
-          turnStarted.push(turnStartFromView(view));
+          turnStarted.push(turnStartFromFacts(view));
         },
       );
       const promptSubscription = subscribeLegacyTurnEvents(ctx.get(IEventBus), {
         agentId: 'main',
-        turnView: (id) => ctx.get(IAgentPromptService).turnView(id),
         onEvent: (event) => {
           if (event.type === 'turn.prompt') turnPrompts.push(event);
         },
@@ -387,11 +385,10 @@ describe('task notification → main agent (real Agent instance)', () => {
 
     it('RESUME: previous-session terminal and lost tasks record prompt-only turns without model requests', async () => {
       const launches: TurnStart[] = [];
-      const launchSubscription = onTurnStarted(
+      const launchSubscription = onLoopTurnStarted(
         ctx.get(IEventBus),
-        ctx.get(IAgentPromptService),
         (view) => {
-          launches.push(turnStartFromView(view));
+          launches.push(turnStartFromFacts(view));
         },
       );
 

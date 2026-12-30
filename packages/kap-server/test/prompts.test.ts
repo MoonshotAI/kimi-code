@@ -26,7 +26,6 @@ import {
   closeSessionById,
   getLiveSessionById,
   resumeSessionById,
-  IAgentPromptService,
 } from '@moonshot-ai/agent-core-v2';
 import {
   environmentBindingKey,
@@ -685,7 +684,6 @@ describe('server-v2 /api/v1 prompts', () => {
     const bus = main.accessor.get(IEventBus);
     const subscription = subscribeLegacyTurnEvents(bus, {
       agentId: 'main',
-      turnView: (turnId) => main.accessor.get(IAgentPromptService).turnView(turnId),
       onEvent: (event) => { if (event.type === 'turn.ended') ended.push(event); },
     });
     const promptSub = bus.subscribe((event) => {
@@ -722,7 +720,6 @@ describe('server-v2 /api/v1 prompts', () => {
     const bus = main.accessor.get(IEventBus);
     const subscription = subscribeLegacyTurnEvents(bus, {
       agentId: 'main',
-      turnView: (turnId) => main.accessor.get(IAgentPromptService).turnView(turnId),
       onEvent: (event) => { if (event.type === 'turn.ended') ended.push(event); },
     });
     const promptSub = bus.subscribe((event) => {
@@ -1455,7 +1452,7 @@ describe('server-v2 /api/v1 prompts', () => {
 
     const blockedDiscard = vi.fn();
     const blockedTracker = watchPromptSettlements(events as never);
-    handlers[1]!(core({ type: 'turn.started', turnId: 2, trigger: 'normal', promptIds: ['msg_blocked'], startBlocked: true }));
+    handlers[1]!(core({ type: 'turn.started', turnId: 2, trigger: 'normal', promptIds: ['msg_blocked'] }));
     handlers[1]!(core({
       type: 'turn.ended',
       turnId: 2,
@@ -1531,6 +1528,43 @@ describe('server-v2 /api/v1 prompts', () => {
       },
     }));
     await expect(statusPromise).resolves.toBe('blocked');
+  });
+
+  it('resolves waitForLegacyPromptStatus as queued when a turn aborts before passing the gate', async () => {
+    const handlers: Array<(event: unknown) => void> = [];
+    const events = {
+      subscribe: (handler: (event: unknown) => void) => {
+        handlers.push(handler);
+        return { dispose: vi.fn() };
+      },
+    };
+    const loop = {
+      promptSnapshot: (id: string) => (id === 'p_abort' ? { state: 'pending', turnId: 3 } : undefined),
+    };
+    const statusPromise = waitForLegacyPromptStatus(loop as never, events as never, 'p_abort', 'turn');
+    handlers[0]!(new AgentLoopEvent({
+      agentId: 'main',
+      event: {
+        type: 'turn.ended',
+        turnId: 3,
+        outcome: { type: 'aborted', reason: 'user_cancelled' },
+        continuation: 'none',
+      },
+      turn: {
+        id: 3,
+        kind: 'prompt',
+        trigger: 'normal',
+        step: 0,
+        bypassMaxSteps: false,
+        promptOnly: false,
+        pending: [],
+        starting: false,
+        startBlocked: false,
+        gatePassed: false,
+        promptIds: ['p_abort'],
+      },
+    }));
+    await expect(statusPromise).resolves.toBe('queued');
   });
 
   it('resolves waitForLegacyPromptStatus from prompt.completed without seeing turn.started', async () => {

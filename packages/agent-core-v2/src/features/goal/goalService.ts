@@ -24,9 +24,9 @@ import type {
   StepStartingEvent,
   StepStoppingEvent,
   StepStoppingVerdict,
+  LoopTurn,
 } from '@moonshot-ai/core/loop/index';
-import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
-import { IAgentPromptService, turnStartFromView } from '#/agent/prompt/promptService';
+import { AgentLoopEvent, turnStartFromFacts } from '#/agent/loop/agentLoopEvent';
 import { TurnEnded, type TurnEndedPayload } from '#/agent/loop/turnOps';
 import { PromptAborted } from '#/agent/prompt/promptEvents';
 import type { ToolCallRejection } from '@moonshot-ai/core/tool/types';
@@ -823,13 +823,19 @@ function launchContinuationTurn(context: GoalOperationContext, goalId: string, s
     origin: GOAL_CONTINUATION_ORIGIN,
   };
   const loop = context.runtime.get(IAgentLoopService);
-  const { id } = loop.submit({
-    role: 'user',
-    content: message.content,
-    attributes: { origin: message.origin },
-  });
-  const pending: PendingContinuation = { promptId: id, goalId };
+  const promptId = randomUUID();
+  const pending: PendingContinuation = { promptId, goalId };
   context.effects.pendingContinuation = pending;
+  try {
+    loop.submit({
+      role: 'user',
+      content: message.content,
+      attributes: { promptId, origin: message.origin },
+    });
+  } catch (error) {
+    if (context.effects.pendingContinuation === pending) context.effects.pendingContinuation = undefined;
+    throw error;
+  }
 }
 
 function canLaunchContinuation(context: GoalOperationContext): boolean {
@@ -1340,13 +1346,11 @@ const goalEffects = fromCallback(({
     disposables.push(input.runtime.get(ISessionUsageService).onDidRecord(handlers.usageRecorded));
     const loop = input.runtime.get(IAgentLoopService);
     const bus = input.runtime.get(IEventBus);
-    const prompts = input.runtime.get(IAgentPromptService);
     const context = goalOperationContext(input.runtime);
-    const launchTurn = (turnId: number, inputsCommitted = false): void => {
-      const view = prompts.turnView(turnId);
+    const launchTurn = (view: LoopTurn | undefined, inputsCommitted = false): void => {
       if (view === undefined || view.startBlocked || (!view.gatePassed && !inputsCommitted)) return;
-      const started = turnStartFromView(view);
-      handlers.turnStarted(turnId, started.origin, started.promptId);
+      const started = turnStartFromFacts(view);
+      handlers.turnStarted(view.id, started.origin, started.promptId);
     };
     disposables.push(
       input.runtime.get(IEventDispatcher).onDidDispatch(TurnEnded, (ended) => {
@@ -1360,15 +1364,15 @@ const goalEffects = fromCallback(({
       const event = envelope.event;
       if (event.type === 'turn.started') {
         handlers.turnAnnounced(event.turnId, event.promptIds);
-        if (event.startBlocked !== true) launchTurn(event.turnId);
+        launchTurn(envelope.turn);
         return;
       }
       if (event.type === 'turn.resumed') {
-        launchTurn(event.turnId);
+        launchTurn(envelope.turn);
         return;
       }
       if (event.type === 'message.appended' && (event.source === 'normal' || event.source === 'notify')) {
-        launchTurn(event.turnId);
+        launchTurn(envelope.turn);
         return;
       }
       if (event.type === 'prompt.canceled') {
@@ -1376,9 +1380,9 @@ const goalEffects = fromCallback(({
         return;
       }
       if (event.type !== 'turn.ended') return;
-      if (prompts.turnView(event.turnId)?.gatePassed !== true) clearTurnTracking(context, event.turnId);
+      if (envelope.turn?.gatePassed !== true) clearTurnTracking(context, event.turnId);
       if (event.outcome.type !== 'blocked' && event.outcome.type !== 'failed') return;
-      for (const id of prompts.turnView(event.turnId)?.promptIds ?? []) handlers.pendingCanceled(id);
+      for (const id of envelope.turn?.promptIds ?? []) handlers.pendingCanceled(id);
     }));
     disposables.push(bus.subscribe(PromptAborted, (event) => {
       handlers.pendingCanceled(event.promptId);
@@ -1387,7 +1391,7 @@ const goalEffects = fromCallback(({
       id: 'goal-count-turn',
       point: 'step.starting',
       hook: (event) => {
-        launchTurn(event.turnId, true);
+        launchTurn(loop.loop.state.turn, true);
         handlers.beforeStep(event);
       },
     }));
