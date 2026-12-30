@@ -6,7 +6,8 @@ import {
   type AgentToolPrepared,
 } from '#/agent/toolExecutor/toolPrepared';
 import { toInputJsonSchema } from '#/tool/input-schema';
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import { createSystemMessage } from '@moonshot-ai/core/llm/message';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { DYNAMIC_TOOL_SCHEMA_VARIANT } from '#/features/toolSelect/dynamicTools';
 import { IAgentToolSelectService, SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
 
@@ -66,13 +67,13 @@ export class SelectToolsTool implements ISelectToolsTool {
     } = this.toolSelect.load(args.names);
 
     for (const tool of schemas) {
-      const message: ContextMessage = {
-        role: 'system',
-        content: [],
-        tools: [tool],
-        origin: { kind: 'injection', variant: DYNAMIC_TOOL_SCHEMA_VARIANT },
-      };
-      ctx.context.remind?.(message);
+      ctx.context.remind?.(
+        createSystemMessage(
+          [],
+          { origin: { kind: 'injection', variant: DYNAMIC_TOOL_SCHEMA_VARIANT } as PromptOrigin },
+          [tool],
+        ),
+      );
     }
 
     const lines: string[] = [];

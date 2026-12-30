@@ -43,7 +43,7 @@ async function subscribe(server: KapProcess, sessionId: string): Promise<KapSock
 async function continueAndRecover(corpus: ReleasedCorpus, home: TestHome, model: FakeModel): Promise<void> {
   const { writer, sessionId: id } = corpus.manifest;
   await installCorpus(corpus, home);
-  await writeKimiConfig(home.dataDir, fakeModelConfig(model, { type: 'openai' }));
+  await writeKimiConfig(home.dataDir, { ...fakeModelConfig(model, { type: 'openai' }), promptPrediction: { enabled: false } });
   const first = await startServer(home);
   let history: readonly KapTurn[];
   try {
@@ -112,7 +112,7 @@ interface RepositoryLayout {
 }
 
 async function writeConfig(home: TestHome, model: FakeModel): Promise<void> {
-  await writeKimiConfig(home.dataDir, { ...fakeModelConfig(model, { type: 'openai' }), defaultPermissionMode: 'yolo' });
+  await writeKimiConfig(home.dataDir, { ...{ ...fakeModelConfig(model, { type: 'openai' }), defaultPermissionMode: 'yolo' }, promptPrediction: { enabled: false } });
 }
 
 async function editProjects(home: TestHome, edit: (projects: ProjectsFile) => void): Promise<void> {

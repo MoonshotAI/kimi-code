@@ -4,13 +4,11 @@
 
 优先在四个面运行同一场景。只在协议、终端或产品确实缺少能力时排除某个面，并说明理由。界面故障要从用户能看到或操作的位置验证。
 
-新增驱动动作时，在 [动作表](support/verbs.ts) 声明适用面，用 [驱动自测](self-test/) 覆盖成功和应拒绝的操作。等待界面给出动作生效的证据；驱动需要的新能力先核对是否能通过公开的用户操作表达。改场景断言时说明产品契约为什么变了。
+新增驱动动作时，在 [动作表](support/verbs.ts) 声明适用面，用 [驱动自测](self-test/) 覆盖成功和应拒绝的操作。等待界面给出动作生效的证据；驱动需要的新能力先核对是否能通过公开的用户操作表达。
 
 Web 用 CLI 携带的界面，验证渲染改动前运行 `pnpm sync:web`。Desktop 需要先运行 `pnpm --filter kimi-code-app run build`。排查失败时先看该步保留的终端画面、窗口或编辑器事件，再定位驱动和产品。
 
-验证升级后的会话时，用 `releasedSession` 选定发布版语料，从产品会话列表重开。Desktop 启动可能已恢复会话，就绪时可用目标项目组中的激活会话确认工作区，随后仍等待连接完成和消息输入框。[旧会话场景](scenarios/sessions/README.md)
-
-核对夜跑旅程覆盖时，以同一提交的用例目录确定适用用例；缺报或跳过的用例不能计为通过，目录缺失的风险档暂缓判断覆盖率。[覆盖判定用例](../../scripts/e2e-feature-coverage.test.mjs)
+验证升级后的会话时，用 `releasedSession` 选定发布版语料，从产品会话列表重开。见[旧会话场景](scenarios/sessions/README.md)。
 
 场景来源和断言的维护责任见 [README](README.md)。从仓库根目录用 `pnpm --filter @moonshot-ai/e2e exec playwright test --project=tui` 运行 TUI 场景。验证其他面时选择对应的 Playwright project。
 

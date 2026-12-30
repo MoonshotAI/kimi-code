@@ -55,6 +55,7 @@ export interface OAuthQuotaResetCardsListOptions extends OAuthQuotaResetCardsOpt
 export interface AuthStatus {
   readonly loggedIn: boolean;
   readonly provider?: string;
+  readonly revoked?: boolean;
 }
 
 export interface OAuthLoginOptions {
@@ -116,6 +117,10 @@ export interface IOAuthToolkit {
     providerName?: string,
     oauthRef?: KimiOAuthTokenRef,
   ): Promise<string | undefined>;
+  getTokenStateKind(
+    providerName?: string,
+    oauthRef?: KimiOAuthTokenRef,
+  ): Promise<'valid' | 'revoked' | 'missing'>;
   getCachedIdentity(
     providerName?: string,
     oauthRef?: KimiOAuthTokenRef,

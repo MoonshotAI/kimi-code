@@ -1,5 +1,7 @@
 import type { McpServerInfo, McpServerStatusEvent } from '@moonshot-ai/kimi-code-sdk';
 
+import { t } from '#/tui/i18n';
+
 export type McpServerStatusSnapshot = McpServerInfo | McpServerStatusEvent['server'];
 
 export const MCP_STARTUP_STATUS_ROW_LIMIT = 4;
@@ -63,13 +65,17 @@ export function formatMcpStartupStatusSummary(
   }
 
   const parts: string[] = [];
-  if (failed > 0) parts.push(`${failed} failed`);
-  if (needsAuth > 0) parts.push(`${needsAuth} need auth`);
-  if (connecting > 0) parts.push(`${connecting} connecting`);
-  if (connected > 0) parts.push(`${connected} connected`);
-  if (disabled > 0) parts.push(`${disabled} disabled`);
-  if (removed > 0) parts.push(`${removed} removed`);
-  return parts.join(', ');
+  if (failed > 0) parts.push(t({ en: `${failed} failed`, zh: `失败 ${failed} 个` }));
+  if (needsAuth > 0) {
+    parts.push(t({ en: `${needsAuth} need auth`, zh: `需要授权 ${needsAuth} 个` }));
+  }
+  if (connecting > 0) {
+    parts.push(t({ en: `${connecting} connecting`, zh: `连接中 ${connecting} 个` }));
+  }
+  if (connected > 0) parts.push(t({ en: `${connected} connected`, zh: `已连接 ${connected} 个` }));
+  if (disabled > 0) parts.push(t({ en: `${disabled} disabled`, zh: `已停用 ${disabled} 个` }));
+  if (removed > 0) parts.push(t({ en: `${removed} removed`, zh: `已移除 ${removed} 个` }));
+  return parts.join(t({ en: ', ', zh: '，' }));
 }
 
 export function mcpServerStatusKey(server: McpServerStatusSnapshot): string {

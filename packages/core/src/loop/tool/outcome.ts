@@ -8,20 +8,90 @@ import {
 } from '#/llm/message';
 import { abortedToolOutput } from '#/utils/abort';
 import { errorText } from '#/llm/protocol/errors';
-import type { ToolDetachAck, ToolResult } from '#/tool/types';
-import type { AsyncToolOutcome, Cause, ToolCallOutcome } from '../contract/outcome';
+import type { ToolDetachAck, ToolExecutionSnapshot, ToolResult } from '#/tool/types';
+import type { AsyncToolOutcome, Cause, RawToolOutcome, ToolCallOutcome } from '../contract/outcome';
+
+export type ToolOutputContent = string | ContentPart[];
+
+export interface ToolResultFields {
+  readonly note?: string;
+  readonly isError?: boolean;
+}
+
+export function hasSettledToolResult(result: ToolResult): boolean {
+  if (result.outcome.type === 'success') return true;
+  return result.outcome.type === 'failed' &&
+    result.outcome.error.phase === 'execute' &&
+    result.outcome.error.type !== 'unknown';
+}
+
+export function settledToolNote(
+  snapshot: ToolExecutionSnapshot<ToolResultFields> | undefined,
+): string | undefined {
+  if (snapshot === undefined) return undefined;
+  const note = snapshot.fields['note'];
+  return typeof note === 'string' ? note : undefined;
+}
+
+export function settledToolIsError(
+  snapshot: ToolExecutionSnapshot<ToolResultFields> | undefined,
+): boolean | undefined {
+  if (snapshot === undefined) return undefined;
+  const isError = snapshot.fields['isError'];
+  return typeof isError === 'boolean' ? isError : undefined;
+}
+
+export function toolOutputContent(parts: readonly ContentPart[]): ToolOutputContent {
+  return parts.every((part) => part.type === 'text')
+    ? parts.map((part) => part.type === 'text' ? part.text : '').join('')
+    : [...parts];
+}
+
+export function rawToolOutcome(
+  outcome: ToolCallOutcome,
+  snapshot?: ToolExecutionSnapshot<ToolResultFields>,
+  options: { readonly detachAck?: boolean } = {},
+): RawToolOutcome {
+  const settled = snapshot?.result;
+  const toolMessage = outcome.message;
+  const synthetic = options.detachAck !== true &&
+    settled !== undefined &&
+    snapshot?.timing.execute === null &&
+    hasSettledToolResult(settled);
+  const fields = {
+    output: toolOutputContent(settled === undefined ? toolMessage.content : settled.content),
+    isError: outcome.type !== 'succeeded'
+      ? true
+      : settled === undefined ? undefined : settledToolIsError(snapshot),
+    note: settled?.note ?? toolMessage.attributes?.note,
+    durationMs: toolMessage.attributes?.durationMs,
+    stopTurn: outcome.stopTurn,
+    stopTurnReason: outcome.stopTurnReason,
+    synthetic,
+  };
+  switch (outcome.type) {
+    case 'succeeded': return { type: 'succeeded', ...fields };
+    case 'failed': return { type: 'failed', error: outcome.error, ...fields };
+    case 'aborted': return { type: 'aborted', reason: outcome.reason, ...fields };
+    case 'blocked': return { type: 'blocked', cause: outcome.cause, ...fields };
+  }
+}
 
 export function toolOutcomeMessage(
   toolCall: ToolCall,
   result: ToolResult | ToolDetachAck,
-  detached?: true,
+  options: { readonly detached?: true; readonly isError?: boolean } = {},
 ): ToolMessage {
   const failed = 'outcome' in result && result.outcome.type !== 'success';
-  return createToolMessage(toolCall.id, result.content, {
+  const note = 'note' in result ? result.note : undefined;
+  const stopTurn = 'stopTurn' in result && result.stopTurn === true ? true : undefined;
+  return createToolMessage(toolCall.id, [...result.content], {
     source: 'tool',
-    isError: failed ? true : undefined,
-    detached,
+    isError: failed || options.isError === true ? true : undefined,
+    stopTurn,
+    detached: options.detached,
     durationMs: 'durationMs' in result ? result.durationMs : undefined,
+    note,
   });
 }
 

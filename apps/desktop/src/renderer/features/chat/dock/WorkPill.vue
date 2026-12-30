@@ -13,7 +13,7 @@ const emit = defineEmits<{ click: [event: MouseEvent] }>();
 <template>
   <Pill :active="active" :aria-pressed="active" :aria-label="label" @click="emit('click', $event)">
     <Icon :name="icon" size="md" />
-    <span><slot /></span>
+    <span class="wp-label"><slot /></span>
     <slot name="meta" />
   </Pill>
 </template>

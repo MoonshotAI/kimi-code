@@ -162,8 +162,15 @@ export function holdBrowserPageRendering(
   const stack = windowViewStack(host);
   state.activeCaptures += 1;
 
+  let releaseFrames: (() => void) | null = null;
+  const holdOffscreenFrames = (): void => {
+    releaseFrames ??= holdFrames(view.webContents);
+  };
+
   const moveOut = (): void => {
-    if (!isLiveView() || !stack.hasPage(view)) return;
+    if (!isLiveView()) return;
+    holdOffscreenFrames();
+    if (!stack.hasPage(view)) return;
     stack.detachPage(view);
     parkInBackgroundWindow(view);
     state.placement = state.displayed ? 'parked-lent' : 'parked';
@@ -185,10 +192,7 @@ export function holdBrowserPageRendering(
     onResidencyChanged();
   };
 
-  const releaseFrames = !state.displayed && host.isVisible() && stack.hasPage(view)
-    ? holdFrames(view.webContents)
-    : () => {};
-
+  if (!state.displayed) holdOffscreenFrames();
   if (!host.isVisible()) moveOut();
   host.on('minimize', moveOut);
   host.on('hide', moveOut);
@@ -203,7 +207,7 @@ export function holdBrowserPageRendering(
     host.removeListener('hide', moveOut);
     host.removeListener('restore', moveBack);
     host.removeListener('show', moveBack);
-    releaseFrames();
+    releaseFrames?.();
     state.activeCaptures -= 1;
     if (state.activeCaptures > 0) return;
     moveBack();

@@ -9,13 +9,14 @@ import {
   setUpdateAutoDownload,
 } from '../../release/updater';
 import { getCanaryInfo } from '../../release/canary';
-import { isCanaryChannelEnabled } from '../../release/release-channel';
+import { isPrPreviewChannelEnabled } from '../../release/release-channel';
 import {
   cancelPrPreviewDownload,
   checkPrPreviewUpdate,
   dismissPrPreviewRollbackNotice,
   exitPrPreview,
   getPrPreviewState,
+  openPrPreviewWindow,
   startPrPreview,
   startPrPreviewUpdateMonitor,
   stopPrPreviewUpdateMonitor,
@@ -131,7 +132,7 @@ export function registerReleaseIpc(): void {
 
   ipcMain.handle(IPC.canaryGetInfo, () => getCanaryInfo());
   const prPreviewAllowed = (event: { sender: WebContents }): boolean =>
-    isCanaryChannelEnabled(app.getVersion(), app.isPackaged) && isMainRendererSender(event.sender);
+    isPrPreviewChannelEnabled(app.getVersion(), app.isPackaged) && isMainRendererSender(event.sender);
   ipcMain.handle(IPC.prPreviewGetState, (event) => {
     if (!isMainRendererSender(event.sender)) {
       return {
@@ -171,6 +172,19 @@ export function registerReleaseIpc(): void {
       onProgress: (progress) => sendToRenderer(IPC.prPreviewProgress, progress),
       onStateChanged: (state) => sendToRenderer(IPC.prPreviewState, state),
       shouldBlockRelaunch: () => shouldBlockRelaunch(getMainWindow()),
+    });
+  });
+  ipcMain.handle(IPC.prPreviewOpenWindow, (event, input: unknown) => {
+    if (!prPreviewAllowed(event)) return { status: 'unavailable' as const };
+    if (typeof input !== 'string') {
+      return {
+        status: 'error' as const,
+        code: 'invalid-pr' as const,
+        message: 'Invalid pull request input',
+      };
+    }
+    return openPrPreviewWindow(input, {
+      onProgress: (progress) => sendToRenderer(IPC.prPreviewProgress, progress),
     });
   });
   ipcMain.handle(IPC.prPreviewCancel, (event) => {

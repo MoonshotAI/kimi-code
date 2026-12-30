@@ -2,9 +2,9 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, Tooltip } from '../../ui';
-import { cronScheduleText } from '../../core/lib';
 import MessageTime from './MessageTime.vue';
 import type { CronTurnData } from '../../core/client/types';
+import { formatCronHeadLabel } from './cronNoticeFormat';
 
 const props = defineProps<{
   text: string;
@@ -18,39 +18,9 @@ const { t } = useI18n();
 const cron = computed(() => props.cron);
 const missed = computed(() => cron.value?.missedCount !== undefined);
 
-const title = computed(() =>
-  missed.value ? t('conversation.cron.missed') : t('conversation.cron.fired'),
-);
-
-const schedule = computed(() => {
-  const c = cron.value;
-  if (!c?.cron || c.recurring === false) return '';
-  return cronScheduleText(t, c.cron);
-});
-
 const statusKind = computed<'ok' | 'error'>(() => (missed.value ? 'error' : 'ok'));
 
-const statusDetail = computed(() => {
-  const c = cron.value;
-  if (!c) return '';
-  const parts: string[] = [];
-  if (c.recurring === false) parts.push(t('conversation.cron.oneShot'));
-  if (typeof c.coalescedCount === 'number' && c.coalescedCount > 1) {
-    parts.push(t('conversation.cron.coalesced', { n: c.coalescedCount }));
-  }
-  if (c.missedCount !== undefined) {
-    parts.push(t('conversation.cron.missedCount', { n: c.missedCount }));
-  }
-  if (c.stale === true) parts.push(t('conversation.cron.finalDelivery'));
-  return parts.join(' · ');
-});
-
-const headLabel = computed(() => {
-  const parts = [title.value];
-  if (schedule.value) parts.push(schedule.value);
-  if (statusDetail.value) parts.push(statusDetail.value);
-  return parts.join(' · ');
-});
+const headLabel = computed(() => formatCronHeadLabel(t, cron.value));
 
 const headTooltip = computed(() => {
   const id = cron.value?.jobId;

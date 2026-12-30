@@ -538,6 +538,7 @@ export interface BrowserRunResult {
   handledDialogs?: BrowserDialogRecord[];
   dialog?: { dialogId: string; kind: BrowserPageDialogKind; outcome: 'accepted' | 'dismissed' };
   notices?: string[];
+  partialScanNotice?: string;
   error?: {
     code: BrowserErrorCode;
     message: string;

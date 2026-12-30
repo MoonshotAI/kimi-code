@@ -26,7 +26,10 @@ test(`the current build continues, through KAP, the session ${writer.spec} wrote
     await previous.close();
   }
 
+  // The home of the release does not turn it off, so after the upgrade the current build predicts the next prompt, as it does for users.
+  const predictions = model.route('prediction', ({ body }) => JSON.stringify(body).includes('"next_prompt_prediction"'));
   model.script(say(RICH_CONTINUE_ANSWER));
+  predictions.script(say(JSON.stringify({ show: 'no', message: '' })));
   const server = await KapProcess.start({ home: testHome, env: UPGRADE_ENV });
   let turns: readonly KapTurn[];
   try {
@@ -40,6 +43,7 @@ test(`the current build continues, through KAP, the session ${writer.spec} wrote
       { type: 'assistant_message', text: RICH_CONTINUE_ANSWER },
     ] }]);
     await untilUpgradeTurnEndedOnDisk(testHome, session, writer.spec, turns.at(-1)?.['turn_number']);
+    await predictions.waitForRequest(0);
   } finally {
     await server.crash();
   }

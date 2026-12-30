@@ -208,7 +208,7 @@ Log in to Kimi Code OAuth via the RFC 8628 device-code flow, without entering th
 kimi login
 ```
 
-This subcommand has no flags. Press `Ctrl-C` at any time during polling to cancel; the exit code is `1` on cancellation or failure, and `0` on success.
+This subcommand has no flags. Press `Ctrl+C` at any time during polling to cancel; the exit code is `1` on cancellation or failure, and `0` on success.
 
 ### `kimi acp`
 
@@ -220,7 +220,7 @@ kimi acp
 
 ### `kimi web`
 
-Run the local Kimi server in the foreground of the current terminal — a single process that exposes the REST + WebSocket API and serves the web UI from the same origin — and open the web UI in the default browser once it is ready. The command stays attached to the terminal and shuts down on `SIGINT`, `SIGTERM` or `SIGHUP`, for example when you press `Ctrl-C` or close the terminal. A successful shutdown exits with code `0`. On a cleanup failure, the command reports the error on `stderr` even with server logging off and exits with code `1`. A second signal during shutdown exits at once with code `128` plus the signal number, for example `130` for a second `Ctrl-C`; background processes the server started are stopped either way.
+Run the local Kimi server in the foreground of the current terminal — a single process that exposes the REST + WebSocket API and serves the web UI from the same origin — and open the web UI in the default browser once it is ready. The command stays attached to the terminal and shuts down on `SIGINT`, `SIGTERM` or `SIGHUP`, for example when you press `Ctrl+C` or close the terminal. A successful shutdown exits with code `0`. On a cleanup failure, the command reports the error on `stderr` even with server logging off and exits with code `1`. A second signal during shutdown exits at once with code `128` plus the signal number, for example `130` for a second `Ctrl+C`; background processes the server started are stopped either way.
 
 When the server is running, `GET /api/v1/kap.md` returns the version-matched KAP runtime guide, `GET /openapi.json` returns the REST OpenAPI document, and `GET /asyncapi.json` returns the local WebSocket AsyncAPI document. For interacting with or handing off sessions from other agents, see [Working with Other Agents](../customization/other-agents.md).
 
@@ -343,13 +343,11 @@ kimi export 01HZ...XYZ -o ./bug-report.zip --no-include-global-log
 
 ### `kimi migrate`
 
-Migrate local data from a legacy kimi-cli installation to kimi-code, including session history and configuration files. Runs entirely interactively, guiding you through the full process.
+Migrate local data from a legacy kimi-cli installation to Kimi Code, including session history and configuration files. By default, the CLI asks what to import. Before importing sessions again, [check how to protect newer messages](../guides/migration.md#how-to-migrate).
 
 ```sh
 kimi migrate
 ```
-
-For full migration instructions, see [Migrating from kimi-cli](../guides/migration.md).
 
 ### `kimi import-sessions`
 
@@ -377,7 +375,7 @@ For global npm, pnpm, yarn, and bun installations, `kimi upgrade` shows update o
 
 ### `kimi vis`
 
-Launch the session visualizer in your browser to inspect a session as it unfolds. The command starts an in-process server pointed at your local sessions, prints the URL, opens your browser, and keeps running until you press `Ctrl-C`.
+Launch the session visualizer in your browser to inspect a session as it unfolds. The command starts an in-process server pointed at your local sessions, prints the URL, opens your browser, and keeps running until you press `Ctrl+C`.
 
 ```sh
 kimi vis [sessionId] [options]

@@ -9,7 +9,7 @@ import { seed, type Session } from './fixture';
 export const imageCount = 7;
 export const lastLine = 'Final review complete.';
 
-function screenshot(index: number): Buffer {
+export function screenshot(index: number): Buffer {
   const image = new PNG({ width: 1936, height: 1048 });
   image.data.fill(210 + index);
   let state = 101 + index;

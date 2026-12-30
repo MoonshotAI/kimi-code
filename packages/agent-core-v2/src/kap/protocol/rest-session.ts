@@ -409,7 +409,7 @@ export type StartBtwSessionResponse = z.infer<typeof startBtwSessionResponseSche
 
 export const predictPromptRequestSchema = z.object({
   prediction_id: z.string().min(1),
-  expected_turn_id: z.number().int().nonnegative(),
+  expected_turn_id: z.number().int().nonnegative().optional(),
 });
 export type PredictPromptRequest = z.infer<typeof predictPromptRequestSchema>;
 

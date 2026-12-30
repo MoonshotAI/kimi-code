@@ -1,3 +1,4 @@
+import { t } from '#/tui/i18n';
 import type {
   BackgroundAgentMetadata,
   BackgroundAgentStatusData,
@@ -20,15 +21,15 @@ export function formatBackgroundAgentTranscript(
   extras: { resultSummary?: string; error?: string } | undefined = undefined,
 ): BackgroundAgentStatusData {
   const normalizedAgentName = normalizeBackgroundField(meta.agentName);
-  const subject = normalizedAgentName !== undefined ? `${normalizedAgentName} agent` : 'agent';
+  const named = normalizedAgentName !== undefined ? `${normalizedAgentName} ` : '';
   const headline =
     phase === 'started'
-      ? `${subject} started in background`
+      ? t({ en: `${named}agent started in background`, zh: `${named}智能体已在后台启动` })
       : phase === 'completed'
-        ? `${subject} completed in background`
+        ? t({ en: `${named}agent completed in background`, zh: `${named}智能体已在后台完成` })
         : phase === 'killed'
-          ? `${subject} stopped`
-          : `${subject} failed in background`;
+          ? t({ en: `${named}agent stopped`, zh: `${named}智能体已停止` })
+          : t({ en: `${named}agent failed in background`, zh: `${named}智能体在后台运行失败` });
   const tail = phase === 'failed' ? normalizeBackgroundField(extras?.error) : undefined;
   const detailParts = [
     normalizeBackgroundField(meta.model),

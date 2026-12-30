@@ -32,6 +32,7 @@ function layerProject(
       ),
       setupFiles: [`tests/renderer/${layer}/setup.ts`],
       globalSetup,
+      server: { deps: { inline: layer === 'features' ? [/markstream-vue/] : [] } },
     },
   };
 }

@@ -193,6 +193,26 @@ it('when the reply ends before the script has answered, the message waits for th
   expect((await submitted(3)).slice(1).toSorted()).toEqual([['My password is moon.', true], ['Thanks.', true]]);
 });
 
+it.each([
+  { verdict: 'allowed', hooks: () => [hook('UserPromptSubmit')], states: ['checking', undefined], texts: [['Start.'], ['Check this.']] },
+  { verdict: 'refused', hooks: () => [hook('UserPromptSubmit', `if (/Check/.test(said)) process.exitCode = 2;`)], states: ['checking', 'refused'], texts: [['Start.']] },
+])('people are told while a script checks a steered message, and when it is $verdict', async ({ hooks, states, texts }) => {
+  await open(hooks());
+  model().script(held('reply', say('Working on it.'), 1), ...(texts.length > 1 ? [say('Sure.')] : []));
+  await session.rpc.prompt(input('Start.'));
+  await model().hold('reply').reached();
+  waiting.set(1, deferred());
+  const { prompt_id } = await session.rpc.steer(input('Check this.'));
+  const seen = [loop().queuedSteerState(prompt_id)];
+  loop().onDidChangeQueuedSteers(() => { seen.push(loop().queuedSteerState(prompt_id)); });
+  waiting.get(1)!.resolve();
+  await vi.waitFor(() => { expect(seen).toEqual(states); }, WAIT);
+  model().hold('reply').release();
+  await loop().settled();
+
+  expect(asked()).toEqual(texts);
+});
+
 it('a message taken back while the script is still checking it is never sent', async () => {
   await open([noPasswords()]);
   model().script(held('reply', say('Done.')));

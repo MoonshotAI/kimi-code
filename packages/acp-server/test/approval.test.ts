@@ -206,6 +206,15 @@ describe('buildPermissionToolCallUpdate', () => {
     expect(update.content?.[0]).toEqual({ type: 'content', content: { type: 'text', text: JSON.stringify(args, undefined, 2) } });
   });
 
+  it('gives the arguments that will be used when a hook changed what the model asked for', () => {
+    const asked = { command: 'echo before', cwd: '/before', timeout: 5 };
+    const ofCommand = buildPermissionToolCallUpdate(makeRequest({ kind: 'command', command: 'echo after', cwd: '/after' }, 1), undefined, asked);
+    const ofMcpCall = buildPermissionToolCallUpdate(makeRequest({ kind: 'generic', summary: 'Approve mcp__docs__save', detail: { title: 'After' } }, 1), undefined, { title: 'Before' });
+
+    expect(ofCommand.rawInput).toEqual({ command: 'echo after', cwd: '/after', timeout: 5 });
+    expect(ofMcpCall.rawInput).toEqual({ title: 'After' });
+  });
+
   it('keeps the call of a sub agent apart from a call of the main agent with the same ids', () => {
     const ofMain = buildPermissionToolCallUpdate({ ...makeRequest(commandDisplay, 1), agentId: 'main' });
     const ofSubagent = buildPermissionToolCallUpdate({ ...makeRequest(commandDisplay, 1), agentId: 'agent-0' }, 'Audit');

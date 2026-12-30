@@ -9,6 +9,7 @@ import {
   normalizePluginOriginPattern,
   parsePluginDeepLink,
   parseWebPluginCallbackLocation,
+  resolveWebPluginCallbackReplaceUrl,
 } from '../../../src/renderer/core/lib/pluginLinks';
 
 describe('pluginLinks helpers', () => {
@@ -45,7 +46,7 @@ describe('pluginLinks helpers', () => {
     expect(parsePluginDeepLink('kimi-code://plugins/acme-board/task\0bad')).toBeNull();
   });
 
-  it('parses /plugin-callback/<pluginId> web fallback URLs', () => {
+  it('parses /plugin-callback/<pluginId> and RC /devices/<deviceId>/plugin-callback/<pluginId> URLs', () => {
     const parsed = parseWebPluginCallbackLocation({
       pathname: '/plugin-callback/acme-board/oauth/callback',
       search: '?code=auth_code&state=s1',
@@ -57,6 +58,20 @@ describe('pluginLinks helpers', () => {
       query: { code: 'auth_code', state: 's1' },
       rawUrl: 'kimi-code://plugins/acme-board/oauth/callback?code=auth_code&state=s1',
     });
+    expect(resolveWebPluginCallbackReplaceUrl({ pathname: '/plugin-callback/acme-board', search: '?code=1' })).toBe('/');
+
+    const rcLoc = { pathname: '/devices/dev_abc/plugin-callback/team.sample/oauth', search: '?code=1&state=s' };
+    expect(parseWebPluginCallbackLocation(rcLoc)).toEqual({
+      pluginId: 'team.sample',
+      path: '/oauth',
+      itemId: 'oauth',
+      query: { code: '1', state: 's' },
+      rawUrl: 'kimi-code://plugins/team.sample/oauth?code=1&state=s',
+    });
+    expect(resolveWebPluginCallbackReplaceUrl(rcLoc)).toBe('/devices/dev_abc/');
+    expect(
+      resolveWebPluginCallbackReplaceUrl({ ...rcLoc, search: '?rc=1&from=web&code=1&state=s' }),
+    ).toBe('/devices/dev_abc/?rc=1&from=web');
   });
 
   it('validates network origin allowlists including wildcard subdomains and websocket schemes', () => {

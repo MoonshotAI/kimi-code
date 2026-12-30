@@ -1,6 +1,8 @@
 import type { Session } from '@moonshot-ai/kimi-code-sdk';
 import type { Component } from '@moonshot-ai/pi-tui';
 
+import { t } from '#/tui/i18n';
+
 import { AgentGroupComponent } from '../components/messages/agent-group';
 import { AssistantMessageComponent } from '../components/messages/assistant-message';
 import { CompactionComponent } from '../components/dialogs/compaction';
@@ -19,7 +21,7 @@ import {
   markTranscriptComponentTurnId,
 } from '../utils/transcript-component-metadata';
 import { nextTranscriptId } from '../utils/transcript-id';
-import { TurnTimeline } from '../utils/turn-timeline';
+import { isToolCallId, TurnTimeline } from '../utils/turn-timeline';
 import type {
   AppState,
   Elapsed,
@@ -361,6 +363,13 @@ export class StreamingUIController {
     if (target === undefined) return false;
     target.setBackgroundTaskTerminalStatus(args.status, { errorText: args.errorText });
     return true;
+  }
+
+  markCommandBackgrounded(toolCallId: string): void {
+    const tc = this._pendingToolComponents.get(toolCallId);
+    if (tc?.toolCallView.name !== 'Bash') return;
+    if (isToolCallId(toolCallId)) this.timeline.callResult(toolCallId);
+    tc.markCommandBackgrounded();
   }
 
   markSubagentBackgrounded(agentId: string | undefined): boolean {
@@ -723,11 +732,14 @@ export class StreamingUIController {
       `turn-complete:${completedTurnKey}`,
       continuation === 'background'
         ? {
-            title: 'Kimi Code background tasks still running',
+            title: t({
+              en: 'Kimi Code background tasks still running',
+              zh: 'Kimi Code 后台任务仍在运行',
+            }),
             body: state.appState.sessionTitle ?? undefined,
           }
         : {
-            title: 'Kimi Code task complete',
+            title: t({ en: 'Kimi Code task complete', zh: 'Kimi Code 任务已完成' }),
             body: state.appState.sessionTitle ?? undefined,
           },
     );

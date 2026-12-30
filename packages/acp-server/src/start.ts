@@ -1,16 +1,25 @@
 import { Readable, Writable } from 'node:stream';
+import { setImmediate, setTimeout as sleep } from 'node:timers/promises';
 
 import { ndJsonStream, type AgentConnection, type Stream } from '@agentclientprotocol/sdk';
 import {
   bootstrap,
+  closeSessionById,
+  ErrorCodes,
+  foldWireRecords,
+  fromPersistentWireRecord,
   getLiveSessionById,
   IAgentEnvironmentOverlay,
+  IAgentConversationUndoService,
   IAgentLifecycleService,
+  IAgentLoopService,
   IAgentPermissionModeService,
   IAgentStateService,
   IAgentTodoService,
   IHostFileSystem,
   ISessionManager,
+  ISessionRunGate,
+  isError2,
   IAppendLogStore,
   IConfigService,
   IEventBus,
@@ -29,7 +38,9 @@ import {
   type ModelCatalogConfig,
   type Scope,
   type ScopeSeed,
+  type WireRecord,
   ISessionMediaStore,
+  IWireService,
 } from '@moonshot-ai/agent-core-v2';
 import type { Klient } from '@moonshot-ai/klient';
 import { createKlient } from '@moonshot-ai/klient/memory';
@@ -37,13 +48,14 @@ import { createKlient } from '@moonshot-ai/klient/memory';
 import { acpClientFromContext } from './acp-client';
 import { AcpConnection, AcpHostFileSystem, IAcpConnection } from './acp-fs';
 import { AcpEnvironmentOverlay } from './acp-terminal';
+import { engineChoices } from './engine-choices';
 import { log } from './log';
 import { DEFAULT_MODE_ID } from './modes';
 import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
 
 const ACP_CLIENT_KIND = 'acp' satisfies ClientKind;
 
-export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'resolveTodos' | 'resolveMainAgentBus' | 'resolveMediaStore'> {
+export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'resolvePolicyWarnings' | 'resolveTodos' | 'resolveMainAgentBus' | 'resolveMediaStore' | 'resolveTranscript' | 'closeOutdatedSession' | 'engineChoices' | 'sentPrompts' | 'undoTurns'> {
   readonly homeDir?: string;
   readonly configPath?: string;
   readonly input?: NodeJS.ReadableStream;
@@ -53,6 +65,8 @@ export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSess
   readonly skillDirs?: readonly string[];
   readonly agentFiles?: readonly string[];
 }
+
+const SESSION_CLOSE_TIMEOUT_MS = 3000;
 
 export interface RunningAcpServer {
   readonly core: Scope;
@@ -116,7 +130,7 @@ export async function runAcpServerWithStream(
   });
   void serverReady.catch(() => {});
   const app = createAcpAgentApp(() => serverReady);
-  const conn = app.connect(stream);
+  const conn = app.connect(inArrivalOrder(stream));
   const client = acpClientFromContext(conn.client);
   acpConnection.bind(client);
   const server = new AcpServer(client, klient, acpConnection, {
@@ -126,6 +140,18 @@ export async function runAcpServerWithStream(
     terminalAuthLegacyCommand: opts.terminalAuthLegacyCommand,
     slashCommands: opts.slashCommands,
     agentProfile: opts.agentProfile,
+    engineChoices: engineChoices(core),
+    sentPrompts: (sessionId) =>
+      getLiveSessionById(core.accessor, sessionId)
+        ?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentConversationUndoService).sentPrompts() ?? [],
+    undoTurns: async (sessionId, turns) => {
+      const main = getLiveSessionById(core.accessor, sessionId)?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
+      if (main === undefined) throw new Error('The session is not open.');
+      const todos = main.accessor.get(IAgentTodoService);
+      const before = JSON.stringify(todos.get());
+      await main.accessor.get(IAgentConversationUndoService).undo(turns);
+      return JSON.stringify(todos.get()) === before ? undefined : todos.get();
+    },
     resolveSessionMode: (sessionId) => {
       const session = getLiveSessionById(core.accessor, sessionId);
       const main = session?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
@@ -135,9 +161,29 @@ export async function runAcpServerWithStream(
       const permission = main.accessor.get(IAgentPermissionModeService).mode;
       return permission === 'manual' ? DEFAULT_MODE_ID : permission;
     },
+    resolvePolicyWarnings: (sessionId) =>
+      getLiveSessionById(core.accessor, sessionId)
+        ?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentLoopService).getManagedFallbackWarnings() ?? [],
     resolveTodos: (sessionId) =>
       getLiveSessionById(core.accessor, sessionId)
         ?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentTodoService).get() ?? [],
+    resolveTranscript: async (sessionId) => {
+      const wire = getLiveSessionById(core.accessor, sessionId)
+        ?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IWireService);
+      if (wire === undefined) return undefined;
+      const records: WireRecord[] = [];
+      for await (const record of wire.readJournal()) records.push(record);
+      const { replay } = foldWireRecords(records, fromPersistentWireRecord);
+      return replay.flatMap((record) => (record.type === 'message' ? [record.message] : []));
+    },
+    closeOutdatedSession: async (sessionId) => {
+      try {
+        getLiveSessionById(core.accessor, sessionId)?.accessor.get(ISessionRunGate).begin();
+      } catch (error) {
+        if (!isError2(error) || error.code !== ErrorCodes.SESSION_STALE) throw error;
+        await closeSessionById(core.accessor, sessionId);
+      }
+    },
     resolveMediaStore: (sessionId) =>
       getLiveSessionById(core.accessor, sessionId)?.accessor.get(ISessionMediaStore),
     resolveMainAgentBus: (sessionId) => {
@@ -152,6 +198,7 @@ export async function runAcpServerWithStream(
   const close = async (): Promise<void> => {
     if (closePromise !== undefined) return closePromise;
     closePromise = (async () => {
+      await Promise.race([server.closeAllSessions(), sleep(SESSION_CLOSE_TIMEOUT_MS, undefined, { ref: false })]);
       sessionOverrides?.dispose();
       await klient.close();
       const appendLogStore = core.accessor.get(IAppendLogStore);
@@ -182,6 +229,17 @@ async function refreshModelCatalog(core: Scope, klient: Klient): Promise<void> {
       error: error instanceof Error ? error.message : String(error),
     });
   }
+}
+
+function inArrivalOrder({ readable, writable }: Stream): Stream {
+  type Message = typeof readable extends ReadableStream<infer T> ? T : never;
+  const oneAtATime = new TransformStream<Message, Message>({
+    transform: async (message, controller) => {
+      controller.enqueue(message);
+      await setImmediate();
+    },
+  });
+  return { readable: readable.pipeThrough(oneAtATime), writable };
 }
 
 export async function runAcpServer(opts: RunAcpServerOptions = {}): Promise<void> {

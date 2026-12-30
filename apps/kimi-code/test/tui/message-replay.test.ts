@@ -13,7 +13,8 @@ import type {
   Session,
   ToolCall,
 } from '@moonshot-ai/kimi-code-sdk';
-import { describe, expect, it, vi } from 'vitest';
+import { DOM_ELEMENT, themeColor, type Element } from '@moonshot-ai/pi-tui/dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { baseAgentState } from '../helpers/resume-agent';
 
 import { KimiTUI, type KimiTUIStartupInput, type TUIState } from '#/tui/kimi-tui';
@@ -21,7 +22,10 @@ import type { SessionEventHandler } from '#/tui/controllers/session-event-handle
 import type { StreamingUIController } from '#/tui/controllers/streaming-ui';
 import { AgentGroupComponent } from '#/tui/components/messages/agent-group';
 import { AssistantMessageComponent } from '#/tui/components/messages/assistant-message';
+import { GoalCompletionMessageComponent } from '#/tui/components/messages/goal-panel';
 import { StepSummaryComponent } from '#/tui/components/messages/step-summary';
+import { UserMessageComponent } from '#/tui/components/messages/user-message';
+import { setLocale } from '#/tui/i18n';
 import {
   TRANSCRIPT_KEEP_RECENT_ASSISTANT_COMPLETED,
   TRANSCRIPT_KEEP_RECENT_STEPS,
@@ -33,6 +37,10 @@ import type { TaskNotificationOrigin } from '#/tui/utils/message-replay';
 import { isToolCallId, monotonicNow, phaseAt, type ToolCallId } from '#/tui/utils/turn-timeline';
 
 vi.mock('#/utils/open-url', () => ({ openUrl: vi.fn() }));
+
+afterEach(() => {
+  setLocale('en');
+});
 
 type GoalReplayRecord = Extract<AgentReplayRecord, { type: 'goal_updated' }>;
 
@@ -542,6 +550,19 @@ describe('KimiTUI resume message replay', () => {
     });
   });
 
+  it('draws a replayed goal completion as a completion card in Chinese', async () => {
+    setLocale('zh');
+    const driver = await replayIntoDriver([
+      goalReplay(goalSnapshot({ status: 'complete' }), { kind: 'completion', status: 'complete' }),
+    ]);
+
+    expect(
+      driver.state.transcriptContainer.children.filter(
+        (child) => child instanceof GoalCompletionMessageComponent,
+      ),
+    ).toHaveLength(1);
+  });
+
   it('does not replay model-facing goal completion prompts as transcript messages', async () => {
     const driver = await replayIntoDriver([
       message(
@@ -1045,6 +1066,65 @@ describe('KimiTUI resume message replay', () => {
     expect(status?.backgroundAgentStatus?.detail).toContain('Background timestamp logger');
     expect(status?.backgroundAgentStatus?.headline).not.toContain('agent');
   });
+
+  it.each([
+    ['lost', '后台智能体已丢失'],
+    ['killed', '智能体已停止'],
+    ['timed_out', '智能体已超时'],
+  ] as const)('says in Chinese how a replayed agent ended: %s', async (status, headline) => {
+    setLocale('zh');
+    const driver = await replayIntoDriver(
+      [
+        message('user', [{ type: 'text', text: 'Background agent ended.' }], {
+          origin: {
+            kind: 'background_task',
+            taskId: 'agent-bg1',
+            status,
+            notificationId: `task:agent-bg1:${status}`,
+          },
+        }),
+      ],
+      { background: [backgroundTask('agent-bg1', 'Review long-running work', status)] },
+    );
+
+    const transcript = stripAnsi(driver.state.transcriptContainer.render(120).join('\n'));
+    expect(transcript).toContain(headline);
+  });
+
+  it('shows the history after a permission record without a mode', async () => {
+    const driver = await replayIntoDriver([
+      { time: REPLAY_TIME, type: 'permission_updated' } as AgentReplayRecord,
+      message('user', [{ type: 'text', text: 'What comes next?' }]),
+    ]);
+
+    const transcript = stripAnsi(driver.state.transcriptContainer.render(120).join('\n'));
+    expect(transcript).toContain('What comes next?');
+    expect(transcript).not.toContain('undefined');
+  });
+
+  it.each([undefined, 'paused'])(
+    'takes the state of the task when its notification has no known one: %s',
+    async (status) => {
+      const driver = await replayIntoDriver(
+        [
+          message('user', [{ type: 'text', text: 'Background process ended.' }], {
+            origin: {
+              kind: 'task',
+              taskId: 'bash-done0000',
+              status,
+              notificationId: 'task:bash-done0000',
+            } as unknown as TaskNotificationOrigin,
+          }),
+          message('user', [{ type: 'text', text: 'What comes next?' }]),
+        ],
+        { background: [backgroundTask('bash-done0000', 'Build the app', 'completed')] },
+      );
+
+      const transcript = stripAnsi(driver.state.transcriptContainer.render(120).join('\n'));
+      expect(transcript).toContain('bash task completed in background');
+      expect(transcript).toContain('What comes next?');
+    },
+  );
 
   it('renders replayed v2 task notifications (task origin) as bash tasks', async () => {
     const driver = await replayIntoDriver(
@@ -1960,6 +2040,19 @@ describe('KimiTUI resume message replay', () => {
     expect(shown(driver).split('/demo:release')).toHaveLength(2);
     expect(shown(driver)).not.toContain('Expanded release instructions');
     expect(shown(driver)).not.toContain('Redacted reasoning');
+  });
+
+  it('brings back a shell command in the shell color, held as a theme color', async () => {
+    const colors = (element: Element): unknown[] => [element.style.color, ...element.children.flatMap(colors)];
+    const driver = await replayIntoDriver([
+      message('user', [{ type: 'text', text: '<bash-input>\nls\n</bash-input>' }], {
+        origin: { kind: 'shell_command', phase: 'input' },
+      }),
+    ]);
+
+    expect(shown(driver)).toContain('$ ls');
+    const echo = driver.state.transcriptContainer.children.find((child) => child instanceof UserMessageComponent);
+    expect(colors(echo![DOM_ELEMENT]())).toContainEqual(themeColor('shellMode'));
   });
 
   it('keeps reminders and instructions meant only for the model out of the restored conversation', async () => {

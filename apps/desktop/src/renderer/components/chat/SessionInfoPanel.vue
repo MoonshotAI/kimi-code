@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useContextInspector } from '../../core/composables';
 import { setSessionInfoPanelOpen } from '../../client/plugins';
 import { sessionsStore, workspacesStore } from '../../client/stores';
 import { SessionInfoPluginCards } from '../../features';
@@ -45,7 +44,6 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-const { contextInspectorEnabled } = useContextInspector();
 const {
   rows: sessionInfoRows,
   contextState: sessionInfoContextState,
@@ -122,9 +120,9 @@ watch(
 );
 
 watch(
-  [() => props.sessionId, contextInspectorEnabled],
-  ([sessionId, enabled], _previous, onCleanup) => {
-    if (!sessionId || !enabled) return;
+  () => props.sessionId,
+  (sessionId, _previous, onCleanup) => {
+    if (!sessionId) return;
     void observeContext(sessionId);
     onCleanup(() => unobserveContext(sessionId));
   },
@@ -134,7 +132,7 @@ watch(
 watch(
   () => [props.ctxUsed, props.ctxMax, props.modelId, props.running, props.compactPhase] as const,
   ([used, max, model, running, phase], [prevUsed, prevMax, prevModel, prevRunning, prevPhase]) => {
-    if (!props.sessionId || !contextInspectorEnabled.value) return;
+    if (!props.sessionId) return;
     const contextChanged = used !== prevUsed || max !== prevMax || model !== prevModel;
     const settled = (prevRunning === true && !running) || (prevPhase === 'compacting' && phase !== 'compacting');
     if (contextChanged || settled) {
@@ -146,7 +144,7 @@ watch(
 
 <template>
   <aside class="session-info" :class="`is-${mode}`" role="complementary" :aria-label="t('header.sessionInfo')">
-    <div class="si-body">
+    <div v-if="sessionId" class="si-body">
       <div v-if="showFolders" class="si-folders">
         <SessionInfoFolder
           v-for="row in rows"
@@ -162,12 +160,11 @@ watch(
         />
       </div>
       <SessionInfoContext
-        v-if="sessionId && contextInspectorEnabled"
         :state="contextState"
         :ctx-used="ctxUsed"
         :ctx-max="ctxMax"
         :loop-control="loopControl"
-        :can-compact="Boolean(sessionId) && hasMessages"
+        :can-compact="hasMessages"
         :compact-phase="compactPhase"
         @compact="emit('compact')"
         @cancel-compact="emit('cancelCompact')"

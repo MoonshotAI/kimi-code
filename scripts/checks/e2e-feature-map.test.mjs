@@ -321,7 +321,7 @@ await test('checks verb: sources against the E2E verbs and the surfaces each ver
   const map = validMap();
   map.features[0].feature.sources = ['tui-command:model', 'cli:--model', 'verb:switchModel', 'verb:pinSession', 'verb:flyAway'];
   assert.deepEqual(problemsOf(map), [
-    'T01: source verb:pinSession names a verb that runs on desktop, web, but surfaces lists tui, cli; name a verb that runs on one of them (cli features run on tui in E2E)',
+    'T01: source verb:pinSession names a verb that runs on desktop, web, but surfaces lists tui, cli; name a verb that runs on one of them (cli features run on tui and print in E2E)',
     `T01: source verb:flyAway is not a verb in ${VERBS_FILE}; verb sources name the E2E verbs that exercise the feature`,
   ]);
   map.features[0].feature.sources = ['tui-command:model', 'cli:--model', 'verb:switchModel', 'verb:pinSession'];

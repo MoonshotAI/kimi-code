@@ -33,7 +33,7 @@ it('keeps the setup preset to process isolation, because every test file in the 
       else externals.add(specifier);
     }
   }
-  expect([...modules].toSorted()).toEqual(['errors', 'fixtures/env', 'fixtures/home', 'fixtures/network', 'vitest/preset']);
+  expect([...modules].toSorted()).toEqual(['errors', 'fixtures/env', 'fixtures/home', 'fixtures/network', 'model/verification', 'vitest/preset']);
   expect([...externals].filter((name) => !name.startsWith('node:'))).toEqual(['vitest']);
 });
 

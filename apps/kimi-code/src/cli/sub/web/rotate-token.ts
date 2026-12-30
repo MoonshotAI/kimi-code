@@ -1,4 +1,3 @@
-import { getLiveServerInstance, rotateServerToken } from '@moonshot-ai/kap-server';
 import chalk from 'chalk';
 import type { Command } from 'commander';
 
@@ -15,6 +14,7 @@ export function registerRotateTokenCommand(server: Command): void {
     )
     .action(async () => {
       try {
+        const { getLiveServerInstance, rotateServerToken } = await import('@moonshot-ai/kap-server');
         const token = await rotateServerToken(getDataDir());
         process.stdout.write(
           'The previous token is now invalid. A running server picks up the new token automatically.\n',

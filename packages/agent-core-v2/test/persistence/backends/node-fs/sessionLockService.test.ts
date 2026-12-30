@@ -1,6 +1,6 @@
 import fs, { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import os, { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, normalize } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -265,6 +265,49 @@ describe('SessionLockService', () => {
     expect(degraded.held(SID)).toBe(true);
     expect(() => degraded.release(SID)).not.toThrow();
     degraded.dispose();
+  });
+
+  describe('while its lock file cannot be read', () => {
+    function blockReads(): () => void {
+      const read = readFileSync;
+      let refused = 0;
+      const spy = vi.spyOn(fs, 'readFileSync').mockImplementation(((path: string, encoding: 'utf8') => {
+        if (normalize(path) === lockPath(homeDir, SID)) {
+          refused++;
+          throw Object.assign(new Error('too many open files'), { code: 'EMFILE' });
+        }
+        return read(path, encoding);
+      }) as typeof readFileSync);
+      return () => {
+        spy.mockRestore();
+        expect(refused).toBeGreaterThan(0);
+      };
+    }
+
+    it('keeps a session it holds', () => {
+      serviceA.hold(SID);
+      const { token } = readLockFile(homeDir, SID);
+
+      const unblock = blockReads();
+      expect(serviceA.held(SID)).toBe(true);
+      expect(serviceA.tryHold(SID)).toBe(true);
+      unblock();
+
+      expect(readLockFile(homeDir, SID).token).toBe(token);
+      expect(serviceB.tryHold(SID)).toBe(false);
+    });
+
+    it('can hold a session again that it released meanwhile', () => {
+      serviceA.hold(SID);
+      const unblock = blockReads();
+      serviceA.release(SID);
+      unblock();
+
+      expect(serviceA.tryHold(SID)).toBe(true);
+      expect(serviceB.tryHold(SID)).toBe(false);
+      serviceA.release(SID);
+      expect(existsSync(lockPath(homeDir, SID))).toBe(false);
+    });
   });
 
   it('releases held locks when the process exit hook fires', () => {

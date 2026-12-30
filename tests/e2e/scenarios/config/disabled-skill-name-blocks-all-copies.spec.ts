@@ -22,9 +22,10 @@ scenario(
     await product.expectReply('The slip is ready without a route.');
     const requests = model.requests('main');
     expect(requests, '宿主只需加载相似名称的技能并回复').toHaveLength(2);
-    expect(requests[0]?.view.system, '混合大小写的禁用规则隐藏所有同名技能').not.toContain('Dispatch from the');
+    const listed = requests[0]?.remindersSinceReply.join('\n');
+    expect(listed, '混合大小写的禁用规则隐藏所有同名技能').not.toContain('Dispatch from the');
     expect(requests[1]?.userTextsSinceReply.join('\n'), '两个禁用来源的正文都没有交给模型').not.toMatch(/river crossing|mountain pass/);
-    expect(requests[0]?.view.system, '相似名称仍在技能清单中').toContain('Format a loading slip.');
+    expect(listed, '相似名称仍在技能清单中').toContain('Format a loading slip.');
     expect(requests[1]?.userTextsSinceReply.join('\n'), '相似名称可独立加载自己的正文').toContain('Add the yellow label.');
     await workspace.expectFile(note, noteText);
     await workspace.expectFile(local, project);

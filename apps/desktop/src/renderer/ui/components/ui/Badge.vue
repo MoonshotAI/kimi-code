@@ -1,16 +1,18 @@
 <script setup lang="ts">
 withDefaults(defineProps<{
-  variant?: 'neutral' | 'soft' | 'outline' | 'info' | 'success' | 'warning' | 'danger' | 'solid';
+  variant?: 'soft' | 'solid' | 'outlined';
+  tone?: 'neutral' | 'info' | 'success' | 'warning' | 'danger';
   size?: 'sm' | 'md' | 'lg';
   dot?: boolean;
 }>(), {
-  variant: 'neutral',
+  variant: 'soft',
+  tone: 'neutral',
   size: 'md',
 });
 </script>
 
 <template>
-  <span class="ui-badge" :class="[`ui-badge--${variant}`, `ui-badge--${size}`]">
+  <span class="ui-badge" :class="[`ui-badge--${variant}`, `ui-badge--${tone}`, `ui-badge--${size}`]">
     <span v-if="dot" class="ui-badge__dot" aria-hidden="true" />
     <slot />
   </span>
@@ -42,8 +44,11 @@ withDefaults(defineProps<{
 .ui-badge__dot { width: 6px; height: 6px; border-radius: var(--radius-full); background: currentColor; flex: none; }
 
 .ui-badge--neutral { background: var(--color-surface-sunken); color: var(--color-text-muted); border-color: var(--color-line); }
-.ui-badge--soft { background: var(--color-selected); color: var(--color-text); }
-.ui-badge--outline {
+.ui-badge--info { background: var(--color-accent-soft); color: var(--color-link); border-color: var(--color-accent-bd); }
+.ui-badge--success { background: var(--color-success-soft); color: var(--color-success); border-color: var(--color-success-bd); }
+.ui-badge--warning { background: var(--color-warning-soft); color: var(--color-warning); border-color: var(--color-warning-bd); }
+.ui-badge--danger { background: var(--color-danger-soft); color: var(--color-danger); border-color: var(--color-danger-bd); }
+.ui-badge--outlined {
   height: auto;
   padding: 2px 8px;
   background: transparent;
@@ -54,9 +59,5 @@ withDefaults(defineProps<{
   font-weight: inherit;
   line-height: inherit;
 }
-.ui-badge--info { background: var(--color-accent-soft); color: var(--color-link); border-color: var(--color-accent-bd); }
-.ui-badge--success { background: var(--color-success-soft); color: var(--color-success); border-color: var(--color-success-bd); }
-.ui-badge--warning { background: var(--color-warning-soft); color: var(--color-warning); border-color: var(--color-warning-bd); }
-.ui-badge--danger { background: var(--color-danger-soft); color: var(--color-danger); border-color: var(--color-danger-bd); }
-.ui-badge--solid { background: var(--color-text); color: var(--color-bg); }
+.ui-badge--solid { background: var(--color-text); color: var(--color-bg); border-color: transparent; }
 </style>
