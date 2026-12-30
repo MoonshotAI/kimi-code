@@ -4077,7 +4077,7 @@ async function handleRpcRequest(
           throw Object.assign(new Error(msg), { code: 'TAB_LIMIT_EXCEEDED' });
         }
 
-        let resolvedMuted: boolean | undefined;
+        let resolvedMuted = true;
         let clearUserMuteOverride = false;
         if (!activate) {
           resolvedMuted = true;
@@ -4122,13 +4122,38 @@ async function handleRpcRequest(
                   method,
                 );
               } else {
-                const approved = await delegates.confirmPluginBrowserAudio({
+                assertNotAborted(rpcSignal);
+                const confirmPromise = delegates.confirmPluginBrowserAudio({
                   pluginId,
                   pluginDisplayName: instance.displayName,
                   origin: parsed.origin,
                   url,
                   remuteOverride: tabWasMutedByUser,
                 });
+                const approved =
+                  rpcSignal !== undefined
+                    ? await new Promise<boolean>((resolve, reject) => {
+                        if (rpcSignal.aborted) {
+                          reject(createHostAbortError());
+                          return;
+                        }
+                        const onAbort = () => {
+                          reject(createHostAbortError());
+                        };
+                        rpcSignal.addEventListener('abort', onAbort, { once: true });
+                        confirmPromise.then(
+                          (val) => {
+                            rpcSignal.removeEventListener('abort', onAbort);
+                            resolve(val);
+                          },
+                          (err: unknown) => {
+                            rpcSignal.removeEventListener('abort', onAbort);
+                            reject(err instanceof Error ? err : new Error(String(err)));
+                          },
+                        );
+                      })
+                    : await confirmPromise;
+                assertNotAborted(rpcSignal);
                 if (approved) {
                   setPluginBrowserAudioConsent(pluginId, 'granted');
                   resolvedMuted = false;
@@ -4151,6 +4176,7 @@ async function handleRpcRequest(
           }
         }
 
+        assertNotAborted(rpcSignal);
         if (delegates.openBrowser) {
           const outcome = await delegates.openBrowser({
             url,
@@ -4158,9 +4184,10 @@ async function handleRpcRequest(
             ...(tabKey !== undefined ? { tabKey, pluginTabKey } : {}),
             ...(title !== undefined ? { title } : {}),
             activate,
-            ...(resolvedMuted !== undefined ? { muted: resolvedMuted } : {}),
+            muted: resolvedMuted,
             ...(clearUserMuteOverride ? { clearUserMuteOverride: true } : {}),
           });
+          assertNotAborted(rpcSignal);
           if (outcome?.fallbackExternal !== true) {
             return null;
           }

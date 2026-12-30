@@ -3296,6 +3296,26 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
     const simulatedUserMutedKeys = new Set<string>();
     let simulatedPluginTabCount = 0;
     let nextAudioConfirmDecision = false;
+    let waitNextConfirmPrompt: {
+      entered: Promise<void>;
+      resolveDecision: (decision: boolean) => void;
+    } | null = null;
+    const armDeferredConfirmPrompt = () => {
+      let markEntered!: () => void;
+      let resolveDecision!: (decision: boolean) => void;
+      const entered = new Promise<void>((r) => {
+        markEntered = r;
+      });
+      const decisionPromise = new Promise<boolean>((r) => {
+        resolveDecision = r;
+      });
+      waitNextConfirmPrompt = {
+        entered,
+        resolveDecision,
+      };
+      return { markEntered, decisionPromise };
+    };
+    let pendingDeferredConfirm: ReturnType<typeof armDeferredConfirmPrompt> | null = null;
     let simulateWebFallback = false;
 
     configureUiPluginHostDelegates({
@@ -3306,6 +3326,12 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
       }),
       confirmPluginBrowserAudio: async (input) => {
         audioConfirmPrompts.push({ ...input });
+        if (pendingDeferredConfirm !== null) {
+          const current = pendingDeferredConfirm;
+          pendingDeferredConfirm = null;
+          current.markEntered();
+          return current.decisionPromise;
+        }
         return nextAudioConfirmDecision;
       },
       mutePluginBrowserTabs: (pid) => {
@@ -3507,7 +3533,17 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
         });
 
         await studioCtx.ui.openBrowser('http://127.0.0.1:49750/tab-2', { tabKey: 'tab-2' });
+        expect(openBrowserCalls[6]).toMatchObject({
+          url: 'http://127.0.0.1:49750/tab-2',
+          tabKey: 'tab-2',
+          muted: true,
+        });
         await studioCtx.ui.openBrowser('http://127.0.0.1:49750/tab-3', { tabKey: 'tab-3' });
+        expect(openBrowserCalls[7]).toMatchObject({
+          url: 'http://127.0.0.1:49750/tab-3',
+          tabKey: 'tab-3',
+          muted: true,
+        });
         expect(simulatedPluginTabCount).toBe(3);
 
         await expect(
@@ -3515,11 +3551,64 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
         ).rejects.toThrow(/already has 3 open built-in browser tabs/);
 
         await studioCtx.ui.openBrowser('http://127.0.0.1:49750/tab-2-reused', { tabKey: 'tab-2' });
+        expect(openBrowserCalls[8]).toMatchObject({
+          url: 'http://127.0.0.1:49750/tab-2-reused',
+          tabKey: 'tab-2',
+          muted: true,
+        });
         expect(simulatedPluginTabCount).toBe(3);
 
         await expect(
           studioCtx.ui.openBrowser('http://127.0.0.1:49750/rate-exceeded', { tabKey: 'tab-2' }),
         ).rejects.toThrow(/rate limit/);
+
+        vi.advanceTimersByTime(45_000);
+        setPluginBrowserAudioConsent('studio-plugin', undefined);
+
+        pendingDeferredConfirm = armDeferredConfirmPrompt();
+        const longWaitControl = waitNextConfirmPrompt!;
+        const longModalPending = studioCtx.ui.openBrowser('http://127.0.0.1:49750/long-wait', {
+          tabKey: 'tab-2',
+          muted: false,
+        });
+        await longWaitControl.entered;
+        vi.advanceTimersByTime(45_000);
+        longWaitControl.resolveDecision(true);
+        await longModalPending;
+        expect(getPluginBrowserAudioConsent('studio-plugin')).toBe('granted');
+        expect(openBrowserCalls[9]).toMatchObject({
+          url: 'http://127.0.0.1:49750/long-wait',
+          tabKey: 'tab-2',
+          muted: false,
+        });
+
+        await studioCtx.ui.openBrowser('http://127.0.0.1:49750/default-still-muted', {
+          tabKey: 'tab-2',
+        });
+        expect(openBrowserCalls[10]).toMatchObject({
+          url: 'http://127.0.0.1:49750/default-still-muted',
+          tabKey: 'tab-2',
+          muted: true,
+        });
+
+        setPluginBrowserAudioConsent('studio-plugin', undefined);
+        const callCountBeforeAbort = openBrowserCalls.length;
+        pendingDeferredConfirm = armDeferredConfirmPrompt();
+        const abortControl = waitNextConfirmPrompt!;
+        const timedOutPending = studioCtx.ui.openBrowser('http://127.0.0.1:49750/timed-out', {
+          tabKey: 'tab-2',
+          muted: false,
+          timeoutMs: 40,
+        });
+        const timedOutAssertion = expect(timedOutPending).rejects.toThrow(/timed out/i);
+        await abortControl.entered;
+        vi.advanceTimersByTime(100);
+        await timedOutAssertion;
+        await studioCtx.permissions.contains({ network: ['http://127.0.0.1:49750'] });
+        abortControl.resolveDecision(true);
+        await studioCtx.permissions.contains({ network: ['http://127.0.0.1:49750'] });
+        expect(getPluginBrowserAudioConsent('studio-plugin')).toBeUndefined();
+        expect(openBrowserCalls).toHaveLength(callCountBeforeAbort);
 
         vi.advanceTimersByTime(11_000);
         simulateWebFallback = true;
