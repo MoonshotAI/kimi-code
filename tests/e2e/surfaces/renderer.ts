@@ -3379,7 +3379,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
     const name = basename(path);
     if ((await this.railedAttachment(name).count()) > 0) {
-      throw new Error(`addAttachment() found ${JSON.stringify(name)} in the message input already; add each image once.\n${await this.describe()}`);
+      throw new Error(`addAttachment() found ${JSON.stringify(name)} in the message input already; add each file once.\n${await this.describe()}`);
     }
     const shown = await this.pickAttachment('addAttachment()', path);
     if (shown === 'inline') throw new Error(`addAttachment() picked ${JSON.stringify(path)}, but the product put it into the message text instead of the ${MEDIA_RAIL}.\n${await this.describe()}`);

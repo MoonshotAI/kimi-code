@@ -121,6 +121,13 @@ function keptRows(before: readonly SampledRow[], after: readonly SampledRow[]): 
   });
 }
 
+/** How far a page of earlier messages, loaded above the ones on screen, moved the position of every message. */
+function loadedAbove(before: PageSample | undefined, after: PageSample): number {
+  if (before === undefined) return 0;
+  const [by = 0, ...others] = new Set(keptRows(before.rows, after.rows).map(({ row, old }) => row.position - old.position));
+  return others.length === 0 && by > 1 && after.size >= before.size + by ? by : 0;
+}
+
 function pushedDown({ row, old }: { readonly row: SampledRow; readonly old: SampledRow }, before: readonly SampledRow[], after: readonly SampledRow[]): boolean {
   if (row.position <= old.position) return false;
   const above = before.find(({ position }) => position === old.position - 1);
@@ -574,6 +581,11 @@ export function pictureProblems(events: readonly PictureEvent[], peerArchives?: 
       state = begin(sample);
     }
     const current: Conversation = state;
+    const above = loadedAbove(current.last, sample);
+    if (above > 0) {
+      current.members = new Map([...current.members].map(([position, { row, finished }]) => [position + above, { row: { ...row, position: position + above }, finished }]));
+      for (const name of areas.keys()) if (name.startsWith('row ')) areas.delete(name);
+    }
     const first = sample.rows[0]?.position ?? 0;
     const end = sample.rows.at(-1)?.position ?? 0;
     const missing = [...current.members.values()].filter(({ row }) => {

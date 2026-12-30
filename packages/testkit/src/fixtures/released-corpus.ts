@@ -153,11 +153,30 @@ export interface NewerReleaseSession {
 }
 
 export async function installNewerReleaseSession(home: TestHome, title: string): Promise<NewerReleaseSession> {
+  const written = Date.now() - 60_000;
+  const metadata = { type: 'metadata', protocol_version: '99.0', created_at: written, min_protocol_version: '99.0' };
+  const { id } = await installSession(home, { title, lastPrompt: title, written, records: [metadata] });
+  return { id, title };
+}
+
+export interface InstalledSession {
+  readonly id: string;
+  readonly dir: string;
+}
+
+export interface SessionToInstall {
+  readonly title: string;
+  readonly lastPrompt: string;
+  readonly written: number;
+  readonly records: readonly object[];
+}
+
+/** Puts one session into an empty home, in the files the product keeps a session in. */
+export async function installSession(home: TestHome, { title, lastPrompt, written, records }: SessionToInstall): Promise<InstalledSession> {
   const id = `session_${randomUUID()}`;
   const project = workDirKeyOf(home.workspace);
   const dir = join(home.dataDir, 'sessions', project, id);
   const agentDir = join(dir, 'agents', 'main');
-  const written = Date.now() - 60_000;
   await mkdir(agentDir, { recursive: true });
   const state = {
     id,
@@ -171,10 +190,9 @@ export async function installNewerReleaseSession(home: TestHome, title: string):
     isCustomTitle: false,
     createdAt: written,
     updatedAt: written,
-    lastPrompt: title,
+    lastPrompt,
     lastTurnReason: 'completed',
   };
-  const metadata = { type: 'metadata', protocol_version: '99.0', created_at: written, min_protocol_version: '99.0' };
   const opened = new Date(written).toISOString();
   const projects = {
     schema_version: 2,
@@ -187,9 +205,9 @@ export async function installNewerReleaseSession(home: TestHome, title: string):
     writeFile(join(home.dataDir, 'projects.json'), JSON.stringify(projects)),
     writeFile(join(home.dataDir, 'session_index.jsonl'), `${JSON.stringify(indexed)}\n`),
     writeFile(join(dir, 'state.json'), `${JSON.stringify(state)}\n`),
-    writeFile(join(agentDir, 'wire.jsonl'), `${JSON.stringify(metadata)}\n`),
+    writeFile(join(agentDir, 'wire.jsonl'), records.map((record) => `${JSON.stringify(record)}\n`).join('')),
   ]);
-  return { id, title };
+  return { id, dir };
 }
 
 function relocated(corpus: ReleasedCorpus, text: string, home: TestHome): string {

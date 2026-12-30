@@ -283,7 +283,7 @@ const SCROLLBAR = /[│┃█]$/;
 const TWO_CELL_BMP_CHARACTERS = /[\u1100-\u115f\u2329\u232a\u2e80-\u303e\u3040-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe19\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]/g;
 const JUMP_TO_BOTTOM = '↓ Jump to bottom';
 const WELCOME = 'Welcome to Kimi Code!';
-const MAX_SCROLLED_PAGES = 40;
+const MAX_SCROLLED_PAGES = 200;
 const GROUPED_TOOLS: Readonly<Record<GroupedTool, GroupedKind>> = {
   Bash: { title: '$', row: 'Bash', past: 'ran', present: 'running', noun: 'command', distinct: false },
   Read: { title: 'Read', row: 'Read', past: 'read', present: 'reading', noun: 'file', distinct: true },
@@ -347,6 +347,8 @@ const FORK_FAILED = ['Failed to fork session:', 'No active session'];
 const SESSION_PICKER_TITLE = /^(Sessions|Project sessions|All sessions)(?: {2}\(type to search\))?$/;
 const PROJECT_SESSIONS = 'Project sessions';
 const SESSION_TABS_HINT = 'Tab switch';
+/** The terminal UI shows this many turns of a conversation it resumes. */
+const TURNS_SHOWN_AFTER_RESUME = 10;
 const SESSION_TAB_COUNT = 3;
 const SESSION_PICKER_CANCEL = 'Esc cancel';
 const SESSION_SEARCH = 'Search: ';
@@ -1153,6 +1155,11 @@ function latestUserMessage(screen: Screen): string | undefined {
 
 function userMessages(screen: Screen, text: string): number {
   return blocksOf(screen).filter((block) => block.mark === USER_MARK && squash(block.text).startsWith(squash(text))).length;
+}
+
+/** From its first prompt on, or, for a longer conversation, as many turns as the terminal UI shows of one it resumes. */
+function showsResumedConversation(screen: Screen, firstPrompt: string): boolean {
+  return userMessages(screen, firstPrompt) > 0 || blocksOf(screen).filter((block) => block.mark === USER_MARK).length === TURNS_SHOWN_AFTER_RESUME;
 }
 
 function showsUserMessage(screen: Screen, text: string): boolean {
@@ -2576,14 +2583,14 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     const outcome = await this.wait(`the terminal UI to resume session ${target.id} and show ${JSON.stringify(firstPrompt)} in its conversation`, (screen) => {
       if (resumeFailures(screen) > failed) return 'failed' as const;
       if (screen.input !== 'editor' || !resumedSession(screen, target.id)) return undefined;
-      if (title === target.id || userMessages(screen, firstPrompt) > 0) return 'resumed' as const;
+      if (title === target.id || showsResumedConversation(screen, firstPrompt)) return 'resumed' as const;
       return this.fullscreen ? ('scrolled' as const) : undefined;
     });
     if (outcome === 'failed') throw this.failure(`${verb} picked ${JSON.stringify(title)}, but the terminal UI could not resume it.`, await this.read());
     if (outcome === 'scrolled') {
       const resumed = await this.read();
       const whole = await this.readAcrossPages(resumed, showsConversationStart);
-      if (userMessages(whole, firstPrompt) === 0) {
+      if (!showsResumedConversation(whole, firstPrompt)) {
         throw this.failure(`${verb} resumed session ${target.id}, but its conversation does not show ${JSON.stringify(firstPrompt)}. It shows:\n${conversationEntries(whole)}`, resumed);
       }
     }

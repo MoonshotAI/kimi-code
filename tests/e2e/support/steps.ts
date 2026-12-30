@@ -93,7 +93,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   pasteWindowsImage: (text) => `在 Windows 终端用 Alt+V 粘贴图片并发送${quote(text)}`,
   pasteImage: (path, text) => `用户从剪贴板粘贴图片${quote(path)}，发送${quote(text)}`,
   attach: (path, text) => `用户在输入框里用「Add → Files」附上${quote(path)}，接着写${quote(text)}发送`,
-  addAttachment: (path) => `用户在输入框里用「Add → Files」附上图片${quote(path)}，先不发送`,
+  addAttachment: (path) => `用户在输入框里用「Add → Files」附上${quote(path)}，先不发送`,
   removeAttachment: (path) => `用户把输入框上方的附件${quote(path)}删掉`,
   mention: (path, text) => `用户在输入框里用 @ 提到${quote(path)}，接着写${quote(text)}发送`,
   mentionBy: (typed, path, text) => `用户在输入框里只敲${quote(`@${typed}`)}，从菜单选中${quote(path)}，接着写${quote(text)}发送`,

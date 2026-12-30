@@ -53,6 +53,8 @@ const arriving = (short: number): readonly PageSample[] => [frame({ rows: lower(
 const wheeledUp = (): readonly PageSample[] => [scrolledUp(0), scrolledUp(40, { wheeled: -40, inputs: 1, acted: 1, areas: [area('conversation', [], 1)] })];
 const steers = [row(2, 'assistant', 100, 100), row(3, 'user', 200, 80, { key: 'first', text: 'first' }), row(4, 'user', 280, 80, { key: 'second', text: 'second' })];
 const steersPushed = [row(3, 'assistant', 0, 400, { key: 'answer' }), row(4, 'user', 400, 80, { key: 'first', text: 'first' }), row(5, 'user', 480, 80, { key: 'second', text: 'second' })];
+const olderPage = [row(1, 'user', -300, 80, { key: 'older' }), row(2, 'assistant', -220, 170, { key: 'old answer' }), row(3, 'compaction', -50, 50, { key: 'compaction' })];
+const paged = (rows: readonly SampledRow[]): readonly SampledRow[] => [...olderPage, ...rows.map((item) => ({ ...item, position: item.position + olderPage.length }))];
 const lastLine = [asked[0]!, row(2, 'assistant', 80, 200, { texts: written('Read it.', 'Last line.') })];
 const lastLineLate = [asked[0]!, row(2, 'assistant', 80, 200, { texts: written('Read it.') })];
 const LONG_TRANSCRIPT: readonly SampledRow[] = [
@@ -223,6 +225,7 @@ const steady: Record<string, readonly PictureEvent[]> = {
   'a wheel turn up and a smaller one back that move the page at once': [scrolledUp(0), scrolledUp(0, { wheeled: -200, inputs: 1 }), scrolledUp(0, { wheeled: -140, inputs: 2 }), scrolledUp(140, { wheeled: -140, inputs: 2 })],
   'wheel turns back and forth that each move the page a frame late': [scrolledUp(0), ...[-200, -140, -300, -180, -260].flatMap((wheeled, at, all) => [scrolledUp(-(all[at - 1] ?? 0), { wheeled, inputs: at + 1 }), scrolledUp(-wheeled, { wheeled, inputs: at + 1 })])],
   'returning to the latest message smoothly after reading earlier ones': smoothReturnToLatest(),
+  'a page of earlier messages that loads above the ones on screen': [frame({ rows: followed, scrollRange: 360 }), frame({ rows: paged(asked), size: 6, scrollTop: 300, scrollRange: 660 })],
   'history that moves up for a new message': [frame({ rows: asked }), frame({ rows: [row(1, 'user', -60, 80), row(2, 'assistant', 20, 200), row(3, 'user', 220, 80)], scrollTop: 60, scrollRange: 60 })],
   'steps that fold when the turn ends': [frame({ rows: asked, working: 'Working…', scrollTop: 90, scrollRange: 90 }), frame({ rows: [row(1, 'user', 50, 80), row(2, 'assistant', 130, 150)], scrollTop: 40, scrollRange: 40 })],
   'history that follows the bar above the input when the goal is done': [frame({ rows: asked, room: 208, areas: dockAt(592), working: 'Working…' }), frame({ rows: lower(asked, 29), room: 179, areas: dockAt(621), working: 'Working…' })],
@@ -356,6 +359,7 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
   'a conversation that is empty for one frame': ['blank', [frame({ rows: asked }), frame({ size: 2 }), frame({ rows: asked })]],
   'messages that are there but show nothing': ['blank', [frame({ rows: asked }), frame({ rows: asked.map((item) => ({ ...item, content: false })) })]],
   'a message that leaves after one frame': ['message-gone', [frame({ rows: asked }), frame({ rows: followed }), frame({ rows: asked }), frame({ rows: followed })]],
+  'a message that leaves after a page of earlier ones was loaded': ['message-gone', [frame({ rows: followed }), frame({ rows: paged(followed), scrollTop: 300, scrollRange: 300 }), frame({ rows: paged(asked), scrollTop: 300, scrollRange: 300 })]],
   'a second message lost after the user took one back': ['message-gone', [frame({ rows: followed }), { withdrawn: 'undo' }, frame({ rows: asked }), frame({ rows: followed }), frame({ rows: asked })]],
   'work that starts before the message is shown': ['message-nowhere', [frame({ rows: asked, composer: 'next' }), frame({ rows: asked, working: 'Requesting…', sends: 1 }), frame({ rows: followed, sends: 1, working: 'Requesting…' })]],
   'history that scrolls to the end smoothly while the product does not follow the latest message': ['jump', [longAt(3782), longAt(1226, { wheeled: -2556, inputs: 1 }), ...later([longAt(1226, { wheeled: -2556, inputs: 1 }), longAt(1500, { wheeled: -2556, inputs: 1 }), longAt(2700, { wheeled: -2556, inputs: 1 }), longAt(3782, { wheeled: -2556, inputs: 1 })], 100)]],
