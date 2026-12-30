@@ -466,7 +466,7 @@ it('stopping the turn while a subagent is being tried again or its start hook is
   expect(told('subagent.failed')).toEqual([]);
 });
 
-it('cancelling the goal that started a swarm ends its subagents, including one that waits for another try', async () => {
+it('cancelling the goal that started a swarm ends every running subagent and one that waits for another try', async () => {
   await open();
   heldParts(1, 2);
   part(3, held('reject 3', slowDown));
@@ -480,7 +480,6 @@ it('cancelling the goal that started a swarm ends its subagents, including one t
     await pass(0, 2);
     await pass(700, 1);
     await reject('reject 3');
-    await finish(2);
     await session.rpc.cancelGoal({});
     await ended;
     await pass(MINUTE);
@@ -490,8 +489,23 @@ it('cancelling the goal that started a swarm ends its subagents, including one t
 
   expect(await ask(say('Stopped.'))).toBe('<system>ERROR: Tool execution failed.</system>\nGoal cancelled');
   expect(timeline()).toEqual([[0, 1], [0, 2], [700, 3]]);
-  expect([toldAbout('cancelled'), toldAbout('failed'), unhandled]).toEqual([[1, 3], [], []]);
+  expect([toldAbout('cancelled'), toldAbout('failed'), unhandled]).toEqual([[1, 2, 3], [], []]);
   expect(tasksEnded().map(([name]) => name)).toEqual([1, 2, 3]);
+});
+
+it('pausing the goal in a later turn ends every running subagent of its swarm', async () => {
+  await open();
+  heldParts(1, 2, 3);
+  await session.rpc.createGoal({ objective: 'Check the parts.' });
+  await start(say('The parts are listed.'), check(1, 3));
+  await pass(0, 2);
+  await pass(700, 1);
+  await session.rpc.pauseGoal({});
+  await pass(MINUTE);
+
+  expect(requests().map(({ state }) => state)).toEqual(['aborted', 'aborted', 'aborted']);
+  expect([toldAbout('cancelled'), toldAbout('failed')]).toEqual([[1, 2, 3], []]);
+  expect((await session.rpc.getGoal({})).goal).toMatchObject({ status: 'paused' });
 });
 
 it('after the session is reopened, a swarm continues its own subagents with their model and history under the current permissions', async () => {
