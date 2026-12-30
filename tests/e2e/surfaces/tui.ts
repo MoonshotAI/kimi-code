@@ -263,6 +263,8 @@ const GROUP_ITEM = /^(?:\$|Read|Edit|Write|View|Fetch|Find|Search|Wait for|Load 
 const GROUP_SUMMARY =
   /^(?:Thinking|Thought(?: for \S+|,|$)|(?:Read|Reading|Searched|Searching|Fetched|Fetching|Ran|Running|Loaded|Loading|Edited|Editing|Checked|Checking|Used|Using) (?:\d+ \S+|commands|files|patterns|pages|skills|tasks|tools|web searches)|(?:Updated|Updating) todos|(?:Called|Calling) \S)/;
 const GROUP_BRANCH = /^[├└] /;
+const FOLDED_THINKING = /^Thought(?: for \S+)?$/;
+const SWARM_CARD = /^─ Agent Swarm ─/;
 const GROUP_BRANCH_WIDTH = 2;
 const GROUP_GUIDE = /^│ ?/;
 const GROUP_TAIL = '└ ';
@@ -293,7 +295,7 @@ const PERMISSION_PICKER_ITEM = /^(❯ )?(.+?)( ← current)?$/;
 const PERMISSION_SET = 'Permission mode: ';
 const PERMISSION_NOTICES = ['Permission mode', 'Failed to set permission mode'] as const;
 const REJECTION_NOTICE = 'was not run because the user rejected the approval request';
-const TASK_WAIT = /^(?:● )?(?:Using (?:TaskOutput|WaitFor)|Checking \d+ tasks?|Waiting for (?:any )?background task)/;
+const TASK_WAIT = /^(?:● )?(?:Using (?:TaskOutput|WaitFor)|(?:Thought\b.*, c|C)hecking \d+ tasks?|Waiting for (?:any )?background task)/;
 const UNFINISHED_TOOL = /^(?:Running a command|Using [A-Za-z]|Waiting for (?:any )?background task)/;
 const TRANSCRIPT_NOTES = [APPROVED, APPROVED_FOR_SESSION, REJECTED, TURN_STOPPED, TURN_FAILED, PERMISSION_SET] as const;
 const EARLIER_LINES_HIDDEN = '… ';
@@ -995,6 +997,11 @@ function blocksOf(screen: Screen): Block[] {
     } else if (mark !== undefined) {
       const head = line.slice(mark.length).trim();
       open = { mark, head, text: head };
+      blocks.push(open);
+    } else if (FOLDED_THINKING.test(line)) {
+      open = undefined;
+    } else if (SWARM_CARD.test(line)) {
+      open = { mark: DONE_MARK, head: line, text: line };
       blocks.push(open);
     } else if (line !== '' && open !== undefined) {
       open.text = `${open.text}\n${line}`;
@@ -1828,7 +1835,7 @@ function showsGroupedRead(screen: Screen, expectation: TargetedToolExpectation):
 }
 
 function isReply(block: Block, isGroup: IsGroup): boolean {
-  return block.mark === DONE_MARK && !TOOL_CARD.test(block.head) && !isGroup(block);
+  return block.mark === DONE_MARK && !TOOL_CARD.test(block.head) && !SWARM_CARD.test(block.head) && !isGroup(block);
 }
 
 export function answeredMessage(screen: Screen, text: string): boolean {
@@ -1846,7 +1853,7 @@ export function replyCount(screen: Screen, text: string, isGroup: IsGroup = noGr
 }
 
 function conversationBlocks(screen: Screen, isGroup: IsGroup = noGroups): Block[] {
-  return blocksOf(screen).filter((block) => block.mark === USER_MARK || isReply(block, isGroup));
+  return blocksOf(screen).filter((block) => block.mark === USER_MARK || SWARM_CARD.test(block.head) || isReply(block, isGroup));
 }
 
 export function transcriptCount(screen: Screen, text: string, isGroup: IsGroup = noGroups): number {

@@ -12,7 +12,7 @@ scenario(
     workspace: { 'poster.png': solidPng(16, 12, [200, 30, 30, 255]) },
     config: ({ other }) => ({ models: { second: { ...other, displayName: 'Second Model' } } }),
   },
-  async ({ product, model }) => {
+  async ({ product, model, models }) => {
     const predictions = predictionLane(model);
     predictions.unscripted({ reply: suggest('print the poster') });
     model.lane('compaction').script(say(SUMMARY));
@@ -43,7 +43,7 @@ scenario(
     const pictures = [withPicture, reopened, switched].map((request) => request!.view.messages.flatMap((message) => message.parts).filter((part) => part.type === 'image').length);
     expect(pictures, '前提：读过的图片一直在历史里，重开和换模型后也在').toEqual([1, 1, 1]);
     expect(compacted!.body, '前提：主请求带着思考设置').toMatchObject({ thinking: { type: 'enabled', effort: 'high' } });
-    expect(switched!.view.model, '前提：第三轮由另一个模型回答').toBe('k3.2-flash');
+    expect(switched!.view.model, '前提：第三轮由另一个模型回答').toBe(models.other.model);
     expectSummary(compacted!, SUMMARY);
     expectPredictionsKeepThePrefix(model, ['main', 'main', 'prediction', 'main', 'prediction', 'main', 'prediction', 'compaction', 'main', 'prediction']);
   },

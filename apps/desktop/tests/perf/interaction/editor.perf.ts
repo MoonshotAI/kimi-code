@@ -43,7 +43,7 @@ it('reports editor progress and cancels two active reviews before the next reque
       const { sessionId } = await response(child, 2);
       if (!sessionId) throw new Error('No ACP session');
       const jobs = ['Inspect balances', 'Inspect dates'];
-      model.script(batch(...jobs.map(prompt => agent({ prompt, description: prompt }))), say('Both reviews cancelled.'));
+      model.script(batch(...jobs.map(prompt => agent({ prompt, description: prompt }))), say(['Both reviews cancelled.']));
       const gates = jobs.map(prompt => {
         model.scriptFor(prompt, held(prompt, say('Private subtask result.')));
         return model.hold(prompt);

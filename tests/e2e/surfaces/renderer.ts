@@ -599,6 +599,10 @@ function effortLabel(effort: string): string {
   return `${effort.charAt(0).toUpperCase()}${effort.slice(1)}`;
 }
 
+function turnOfItem(id: string): string {
+  return id.slice(0, id.lastIndexOf(':'));
+}
+
 function squashed(text: string | null): string {
   return (text ?? '').replaceAll(/\s+/g, ' ').trim();
 }
@@ -3523,6 +3527,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const wanted = `${finished} / ${members.length}; ${members.map((status) => SWARM_MEMBER_LABELS[status]).join(', ')}`;
     const card = this.page.locator(`${SWARM_CARD}${SHOWN}`).filter({ has: this.page.locator(SWARM_TITLE, { hasText: exactly(description) }) }).last();
     const read = async (): Promise<string> => {
+      if ((await card.count()) === 0 && (await this.idle())) await this.unfoldGroups();
       if ((await card.count()) === 0) return 'no Swarm card';
       const [count] = await card.locator(SWARM_COUNT).allInnerTexts();
       const states = (await card.locator(SWARM_MEMBER_STATE).allInnerTexts()).map((state) => state.trim());
@@ -3894,7 +3899,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if ((await row.count()) !== 1) throw new Error('expectSessionTarget() needs a unique visible reply in the open conversation.');
     if (replyId === undefined) return;
     const actual = await row.getAttribute('data-turn-id', { timeout: TIMEOUTS.wait });
-    if (!actual || actual !== replyId) throw new Error(`expectSessionTarget() expected reply ${replyId}, but the selected answer belongs to ${String(actual)}.`);
+    // The row carries the id of the first item of the turn, which is the thinking when the model thought before it replied.
+    if (!actual || turnOfItem(actual) !== turnOfItem(replyId)) throw new Error(`expectSessionTarget() expected reply ${replyId}, but the selected answer belongs to ${String(actual)}.`);
   }
 
   async expectSessionBadge(title: string, badge: SessionBadge): Promise<void> {
