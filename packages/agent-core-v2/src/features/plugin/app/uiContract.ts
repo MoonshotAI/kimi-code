@@ -591,6 +591,26 @@ export const PluginContributedSessionCardSchema = z.object({
 });
 export type PluginContributedSessionCard = z.infer<typeof PluginContributedSessionCardSchema>;
 
+export const PluginSelectionActionTitleInputSchema = z.union([
+  z.string().trim().min(1),
+  z.record(z.string().trim().min(1), z.string().trim().min(1)).refine((m) => Object.keys(m).length > 0, {
+    error: 'selectionAction title object must contain at least one locale entry',
+  }),
+]);
+export const PluginSelectionActionInputSchema = z.object({
+  id: contributionIdSchema,
+  title: PluginSelectionActionTitleInputSchema,
+  icon: z.string().trim().min(1).optional(),
+});
+export type PluginSelectionActionInput = z.infer<typeof PluginSelectionActionInputSchema>;
+
+export const PluginContributedSelectionActionSchema = z.object({
+  id: contributionIdSchema,
+  title: z.string().trim().min(1),
+  icon: z.string().trim().min(1).optional(),
+});
+export type PluginContributedSelectionAction = z.infer<typeof PluginContributedSelectionActionSchema>;
+
 export function isValidPluginMarketplaceUrl(raw: string): boolean {
   if (typeof raw !== 'string' || raw.length === 0 || raw.length > 2048) return false;
   if (/[\s\x00-\x1f\x7f\\]/.test(raw)) return false;
@@ -640,6 +660,7 @@ export interface PluginUiManifest {
   readonly pages?: readonly PluginContributedPage[];
   readonly panels?: readonly PluginContributedPanel[];
   readonly sessionCards?: readonly PluginContributedSessionCard[];
+  readonly selectionActions?: readonly PluginContributedSelectionAction[];
   readonly marketplaces?: readonly PluginContributedMarketplace[];
   readonly permissions?: PluginUiPermissions;
   readonly settings?: readonly PluginUiSetting[];

@@ -1868,6 +1868,7 @@ function openPr(url: string): void {
       :px="previewSelectionBubble?.px"
       :py="previewSelectionBubble?.py"
       :quote="previewSelectionBubble?.quote ?? ''"
+      :quote-path="activeQuotePath"
       :focus-on-open="previewSelectionKeyboard"
       :focus-return-el="previewPanelRootEl"
       :boundary-el="previewPanelRootEl"
