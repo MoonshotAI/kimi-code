@@ -220,8 +220,8 @@ describe('to-do list card', () => {
     expect(textOf(head())).toContain(`${msg('tools.label.todo')} Cover the edge cases 1 / 3`);
 
     await expand();
-    expect(textOf(head())).toBe(`${msg('tools.disclosure.collapse')} ${msg('tools.label.todo')} · 1 / 3`);
-    screen.getByText('· 1 / 3');
+    expect(textOf(head())).toBe(`${msg('tools.disclosure.collapse')} ${msg('tools.label.todo')} 1 / 3`);
+    screen.getByText('1 / 3');
     expect(steps('Update the docs')).toEqual([
       'circle-check-filled Write the parser',
       'spinner Cover the edge cases',

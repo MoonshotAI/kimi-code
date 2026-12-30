@@ -87,6 +87,35 @@ describe('single tool ActivityRun', () => {
   });
 });
 
+describe('ActivityRun header while its tool runs', () => {
+  it('sweeps the header text while the group is collapsed and hands the sweep to the row once opened', async () => {
+    const items: ActivityItem[] = [
+      { kind: 'tool', sourceIndex: 0, tool: { id: 'run-bash', name: 'Bash', arg: JSON.stringify({ command: 'pnpm test' }), status: 'running', output: [] } as never },
+    ];
+    const root = mountRun(items, new Map<string, unknown>());
+    await nextTick();
+    const summary = root.querySelector('.ar-sum')!;
+    expect(root.querySelector('.activity-run')?.classList.contains('open')).toBe(false);
+    expect(summary.classList.contains('tool-shimmer-text')).toBe(true);
+
+    root.querySelector<HTMLElement>('.ar-head')!.click();
+    await nextTick();
+    await vi.waitFor(() => {
+      expect(root.querySelector('.ar-body .tool-line.is-running')).not.toBeNull();
+    });
+    expect(summary.classList.contains('tool-shimmer-text')).toBe(false);
+  });
+
+  it('leaves a finished group header still', async () => {
+    const items: ActivityItem[] = [
+      { kind: 'tool', sourceIndex: 0, tool: { id: 'done-bash', name: 'Bash', arg: JSON.stringify({ command: 'pnpm test' }), status: 'ok', output: ['ok'] } as never },
+    ];
+    const root = mountRun(items, new Map<string, unknown>());
+    await nextTick();
+    expect(root.querySelector('.ar-sum')?.classList.contains('tool-shimmer-text')).toBe(false);
+  });
+});
+
 describe('ActivityRun flat mode height cap exemption', () => {
   const groupItems: ActivityItem[] = [
     { kind: 'tool', sourceIndex: 0, tool: { id: 't1', name: 'Read', arg: JSON.stringify({ path: '/repo/a.ts' }), status: 'ok', output: ['a'] } as never },
@@ -102,9 +131,6 @@ describe('ActivityRun flat mode height cap exemption', () => {
     const inner = root.querySelector('.ar-body-inner')!;
     expect(inner.classList.contains('is-capped')).toBe(false);
     expect(inner.classList.contains('scroll-fade-region')).toBe(false);
-    expect(inner.getAttribute('role')).toBeNull();
-    expect(inner.getAttribute('data-fade')).toBeNull();
-    expect(inner.style.getPropertyValue('--ar-extra')).toBe('');
   });
 
   it('still caps height when activityRunFolding is on and the group is expanded', async () => {
@@ -174,5 +200,62 @@ describe('ActivityRun streaming follow', () => {
     await nextTick();
     await nextTick();
     expect(inner.scrollTop).toBe(40);
+  });
+});
+
+describe('ActivityRun header with many kinds of calls', () => {
+  it('shows the most important kinds and keeps the full summary in the tooltip', async () => {
+    const call = (id: string, name: string, sourceIndex: number): ActivityItem => ({
+      kind: 'tool',
+      sourceIndex,
+      tool: { id, name, arg: '{}', status: 'ok', output: [] } as never,
+    });
+    const items = [call('h-read', 'Read', 0), call('h-ls', 'LS', 1), call('h-bash', 'Bash', 2), call('h-grep', 'Grep', 3), call('h-edit', 'Edit', 4)];
+    const root = mountRun(items, new Map<string, unknown>());
+    await nextTick();
+    expect(root.querySelector('.ar-sum')?.textContent).toBe('编辑了 1 个文件，运行了 1 条命令，调用了 3 个工具');
+
+    vi.useFakeTimers();
+    try {
+      document.dispatchEvent(new MouseEvent('pointermove', { clientX: 10, clientY: 10, bubbles: true }));
+      root.querySelector('.ar-head')!.dispatchEvent(new MouseEvent('pointermove', { clientX: 24, clientY: 18, bubbles: true }));
+      vi.advanceTimersByTime(200);
+    } finally {
+      vi.useRealTimers();
+    }
+    await nextTick();
+    expect(document.querySelector('.ui-tip__bubble')?.textContent).toBe('编辑了 1 个文件，运行了 1 条命令，读取了 1 个文件，搜索了 1 次，列出了 1 个目录');
+  });
+});
+
+describe('ActivityRun with a background notification', () => {
+  it('lists the notification as a row of the run and counts it in the header', async () => {
+    const items: ActivityItem[] = [
+      {
+        kind: 'tool',
+        sourceIndex: 0,
+        tool: { id: 'ntf-bash', name: 'Bash', arg: JSON.stringify({ command: 'sleep 60' }), status: 'ok', output: ['done'] } as never,
+      },
+      {
+        kind: 'notification',
+        sourceIndex: 1,
+        items: [{ id: 'n1', type: 'task.completed', sourceKind: 'background_task', sourceId: 'bash-1', title: 'sleep 60', severity: 'info', body: 'Wall time: 60 seconds', raw: '{}' }],
+      },
+      { kind: 'thinking', sourceIndex: 2, thinking: 'It finished.', durationMs: 5 },
+    ];
+    const root = mountRun(items, new Map<string, unknown>());
+    await nextTick();
+    expect(root.querySelector('.ar-sum')?.textContent).toBe('运行了 1 条命令，收到 1 条后台通知');
+    expect(root.querySelector('.ntn')).toBeNull();
+
+    root.querySelector<HTMLElement>('.ar-head')!.click();
+    await nextTick();
+    await vi.waitFor(() => {
+      expect(root.querySelector('.ar-body.open .ntn')).not.toBeNull();
+    });
+    const rows = Array.from(root.querySelectorAll('.ar-body-inner .tool-line, .ar-body-inner .think'));
+    expect(rows).toHaveLength(3);
+    expect(rows[1]?.closest('.ntn')).not.toBeNull();
+    expect(rows[0]?.classList.contains('open')).toBe(false);
   });
 });

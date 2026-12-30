@@ -1,3 +1,22 @@
+@property --scroll-fade-top {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@property --scroll-fade-bottom {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes scroll-fade-top {
+  from { --scroll-fade-top: 0px; }
+  to { --scroll-fade-top: var(--space-6); }
+}
+@keyframes scroll-fade-bottom {
+  from { --scroll-fade-bottom: var(--space-6); }
+  to { --scroll-fade-bottom: 0px; }
+}
+
 .scroll-fade-region {
   overscroll-behavior-y: auto;
   overscroll-behavior-x: contain;
@@ -8,15 +27,16 @@
   outline-offset: -2px;
   border-radius: var(--radius-sm);
 }
-.scroll-fade-region[data-fade='top'] {
-  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--space-6));
-  mask-image: linear-gradient(to bottom, transparent, #000 var(--space-6));
-}
-.scroll-fade-region[data-fade='bottom'] {
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--space-6)), transparent);
-  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--space-6)), transparent);
-}
-.scroll-fade-region[data-fade='both'] {
-  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--space-6), #000 calc(100% - var(--space-6)), transparent);
-  mask-image: linear-gradient(to bottom, transparent, #000 var(--space-6), #000 calc(100% - var(--space-6)), transparent);
+@supports (animation-timeline: scroll()) {
+  .scroll-fade-region {
+    mask-image:
+      linear-gradient(#000, #000),
+      linear-gradient(to bottom, transparent, #000 var(--scroll-fade-top), #000 calc(100% - var(--scroll-fade-bottom)), transparent);
+    mask-size: var(--space-2) 100%, 100% 100%;
+    mask-position: right top, left top;
+    mask-repeat: no-repeat;
+    animation: scroll-fade-top linear both, scroll-fade-bottom linear both;
+    animation-timeline: scroll(self), scroll(self);
+    animation-range: 0px var(--space-6), calc(100% - var(--space-6)) 100%;
+  }
 }

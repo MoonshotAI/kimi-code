@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, provide, ref, watch } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, provide, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, Tooltip } from '../../ui';
 import { HistoryStateKey, PinScrollKey } from '../../core/contracts';
@@ -7,14 +7,15 @@ import BlockList from './BlockList.vue';
 import { useHistoryState } from './historyState';
 import { useActivityRunFolding, useDebugContextOverlay } from '../../client/composables';
 import ThinkingBlock from './ThinkingBlock.vue';
+import NotificationCard from './NotificationCard.vue';
 import ToolCall from './ToolCall.vue';
 import ContextCueRow from './ContextCueRow.vue';
 import RequestDebugRow from './RequestDebugRow.vue';
 import { useAnimatedFoldBody } from './useAnimatedFoldBody';
-import { useScrollFade } from './useScrollFade';
-import { useMaxHeightFold } from './useMaxHeightFold';
+import { useFollowScroll } from './useFollowScroll';
+import { keepInViewDelta } from './keepInView';
 import { useTextTruncation } from './useTextTruncation';
-import { animateInnerScroll, computeInnerRevealBottomGap, computeInnerRevealScrollTop } from './activityInnerReveal';
+import './innerScrollbar.css';
 import './scrollFade.css';
 import './foldChevron.css';
 import BrowserReceiptStrip from './tool-calls/browser/BrowserReceiptStrip.vue';
@@ -22,10 +23,11 @@ import BrowserLiveEntry from './tool-calls/browser/BrowserLiveEntry.vue';
 import BrowserRetryRun from './tool-calls/browser/BrowserRetryRun.vue';
 import { BrowserToolContextKey } from './tool-calls/browserToolContext';
 import { provideToolRowHoverIntentGroup } from './tool-calls/useToolRowHoverIntent';
-import { GroupChildToggleKey, SoleItemOpenKey } from './tool-calls/toolStatusContext';
+import { SoleItemOpenKey } from './tool-calls/toolStatusContext';
+import './tool-calls/toolPanel.css';
 import { browserToolFailed } from './tool-calls/browserToolPresentation';
 import { foldBrowserRetries, type ActivityRunItem } from './tool-calls/browserRetries';
-import { toolNoteCue, toolStackKey, type ActivityItem } from '../chatTurnRendering';
+import { toolNoteCue, toolStackKey, type ActivityItem, type ActivityWorkItem } from '../chatTurnRendering';
 import type { OpenMediaRequest } from '../../core/client/types';
 import { summarizeActivity, summarizeLive, type SummaryClause, type SummaryTone } from '../lib/activitySummary';
 import type { ToolCall as ToolCallData } from '../../core/client/types';
@@ -52,7 +54,7 @@ provideToolRowHoverIntentGroup();
 
 const lastItem = computed(() => props.items.at(-1));
 
-const currentItem = computed<ActivityItem | null>(() => {
+const currentItem = computed<ActivityWorkItem | null>(() => {
   const last = lastItem.value;
   if (props.streaming && last?.kind === 'thinking') return last;
   for (let i = props.items.length - 1; i >= 0; i--) {
@@ -98,189 +100,32 @@ const limitBodyHeightMode = computed(() => activityRunFolding.value && !props.fo
 const limitBodyHeight = computed(() => bodyOpen.value && limitBodyHeightMode.value);
 
 const bodyInnerEl = ref<HTMLElement | null>(null);
-let cancelInnerReveal: (() => void) | null = null;
+const { followToEnd, resetToStart } = useFollowScroll(bodyInnerEl);
 
-function openBodyRenderedHeight(row: HTMLElement): number {
-  const bodyEl = row.querySelector<HTMLElement>(':scope > .tl-body, :scope > .think-body');
-  return bodyEl ? bodyEl.getBoundingClientRect().height : 0;
-}
+let stopKeepingRowInView: (() => void) | null = null;
+onBeforeUnmount(() => stopKeepingRowInView?.());
 
-function openBodyNaturalHeight(row: HTMLElement): number {
-  const toolBody = row.querySelector<HTMLElement>(':scope > .tl-body');
-  if (toolBody) {
-    const inner = toolBody.firstElementChild as HTMLElement | null;
-    return (inner ? inner.scrollHeight : 0) || toolBody.getBoundingClientRect().height;
-  }
-  const thinkBody = row.querySelector<HTMLElement>(':scope > .think-body');
-  if (thinkBody) {
-    const inner = thinkBody.firstElementChild as HTMLElement | null;
-    return (inner ? inner.offsetHeight || inner.scrollHeight : 0) || thinkBody.getBoundingClientRect().height;
-  }
-  return 0;
-}
-
-function sumExtra(heights: Iterable<number>): number {
-  let extra = 0;
-  for (const h of heights) {
-    if (h > 0) extra += Math.min(h, 260) + 6;
-  }
-  return Math.min(Math.round(extra), 320);
-}
-
-function updateExtraHeight(el: HTMLElement): void {
-  const heights: number[] = [];
-  el.querySelectorAll<HTMLElement>('.tool-line.open, .think.open').forEach((row) => {
-    heights.push(openBodyRenderedHeight(row));
-  });
-  const value = `${sumExtra(heights)}px`;
-  if (el.style.getPropertyValue('--ar-extra') !== value) el.style.setProperty('--ar-extra', value);
-}
-
-const { fade, scrollable, followToEnd, resetToStart, measure } = useScrollFade(bodyInnerEl, limitBodyHeight, updateExtraHeight);
-const foldStyle = useMaxHeightFold(effectiveOpen, bodyInnerEl);
-
-function findBottomDockInfo(container: HTMLElement): { dockTop: number; veilPx: number } | null {
-  let host = container.parentElement;
-  while (host) {
-    const dock = host.querySelector<HTMLElement>('.chat-dock');
-    if (dock) {
-      const rect = dock.getBoundingClientRect();
-      if (rect.height > 0) {
-        const pseudoTop = parseFloat(getComputedStyle(dock, '::before').top);
-        const veilPx = Number.isFinite(pseudoTop) && pseudoTop < 0 ? -pseudoTop : 48;
-        return { dockTop: rect.top, veilPx };
-      }
-    }
-    host = host.parentElement;
-  }
-  return null;
-}
-
-function prefersReducedMotion(): boolean {
-  return typeof window !== 'undefined'
-    && typeof window.matchMedia === 'function'
-    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
-
-function handleGroupChildToggle(childHeadEl: HTMLElement, opening: boolean): boolean {
-  if (!opening) {
-    cancelInnerReveal?.();
-    return false;
-  }
-  if (!effectiveOpen.value || !limitBodyHeightMode.value) return false;
+function onBodyClick(event: MouseEvent): void {
+  stopKeepingRowInView?.();
   const container = bodyInnerEl.value;
-  if (!container || !container.contains(childHeadEl)) return false;
-  const row = childHeadEl.closest<HTMLElement>('.tool-line, .think');
-  if (!row) return false;
+  if (!container || !limitBodyHeightMode.value || !(event.target instanceof Element)) return;
+  const row = event.target.closest('.tl-head, .think-head')?.parentElement;
+  if (!row || !container.contains(row) || typeof ResizeObserver === 'undefined') return;
   void nextTick(() => {
-    if (!container.isConnected || !effectiveOpen.value || !limitBodyHeightMode.value || !row.classList.contains('open')) return;
-    cancelInnerReveal?.();
-    const currentViewHeight = container.clientHeight;
-    if (currentViewHeight <= 0) return;
-    const currentScrollTop = container.scrollTop;
-    const rowHead = row.querySelector<HTMLElement>(':scope > .tl-head, :scope > .think-head') ?? childHeadEl;
-    const headHeight = rowHead.offsetHeight || rowHead.getBoundingClientRect().height;
-    const naturalBodyHeight = openBodyNaturalHeight(row);
-    const naturalHeights: number[] = [];
-    container.querySelectorAll<HTMLElement>('.tool-line.open, .think.open').forEach((openRow) => {
-      naturalHeights.push(openBodyNaturalHeight(openRow));
+    if (!row.classList.contains('open')) return;
+    if (headEl.value) pinScroll(headEl.value, 500);
+    const observer = new ResizeObserver(() => {
+      container.scrollTop += keepInViewDelta(container.getBoundingClientRect(), row.getBoundingClientRect(), 24);
     });
-    const rootFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-    const viewportHeight = document.documentElement.clientHeight || window.innerHeight;
-    const baseCap = Math.min(18 * rootFontSize, viewportHeight * 0.5);
-    const finalExtra = sumExtra(naturalHeights);
-    const naturalBodyGain = Math.max(0, naturalBodyHeight - openBodyRenderedHeight(row));
-    const finalViewHeight = Math.max(
-      currentViewHeight,
-      Math.min(baseCap + finalExtra, container.scrollHeight + naturalBodyGain),
-    );
-    const containerRect = container.getBoundingClientRect();
-    const headContentTop = rowHead.getBoundingClientRect().top - containerRect.top + currentScrollTop;
-    const dockInfo = findBottomDockInfo(container);
-    const dockVeilTopOffset = dockInfo ? dockInfo.dockTop - dockInfo.veilPx - containerRect.top : null;
-    const groupFadeHeight = parseFloat(getComputedStyle(container).getPropertyValue('--space-6')) || 24;
-    const bottomGap = computeInnerRevealBottomGap({
-      viewHeight: finalViewHeight,
-      groupFadeHeight,
-      dockVeilTopOffset,
-    });
-    const targetScrollTop = computeInnerRevealScrollTop({
-      headContentTop,
-      rowHeight: headHeight + naturalBodyHeight,
-      viewHeight: finalViewHeight,
-      currentScrollTop,
-      bottomGap,
-    });
-    updateExtraHeight(container);
-    const groupHead = headEl.value;
-    if (groupHead) pinScroll(groupHead, 500);
-    cancelInnerReveal = animateInnerScroll(container, targetScrollTop, {
-      durationMs: 160,
-      reducedMotion: prefersReducedMotion(),
-      beforeFrame: () => updateExtraHeight(container),
-      onDone: () => {
-        cancelInnerReveal = null;
-        updateExtraHeight(container);
-        measure();
-      },
-    });
-  });
-  return true;
-}
-
-provide(GroupChildToggleKey, handleGroupChildToggle);
-
-watch(effectiveOpen, (next) => {
-  if (!next) cancelInnerReveal?.();
-});
-
-watch(
-  bodyInnerEl,
-  (el, _prev, onCleanup) => {
-    if (!el || typeof MutationObserver === 'undefined') return;
-    let openContentObserver: ResizeObserver | null = null;
-    const syncOpenContentObserver = (): void => {
-      if (typeof ResizeObserver === 'undefined') return;
-      openContentObserver ??= new ResizeObserver(() => measure());
-      openContentObserver.disconnect();
-      el.querySelectorAll<HTMLElement>('.tool-line.open > .tl-body, .think.open > .think-body')
-        .forEach((node) => openContentObserver?.observe(node));
+    observer.observe(row);
+    const timer = setTimeout(() => stopKeepingRowInView?.(), 500);
+    stopKeepingRowInView = () => {
+      observer.disconnect();
+      clearTimeout(timer);
+      stopKeepingRowInView = null;
     };
-    const mutationObserver = new MutationObserver((records) => {
-      let relevant = false;
-      for (const record of records) {
-        if (record.type === 'childList') {
-          relevant = true;
-          break;
-        }
-        if (record.target instanceof HTMLElement && record.target.matches('.tool-line, .think')) {
-          const hadOpen = (record.oldValue ?? '').split(/\s+/).includes('open');
-          if (hadOpen !== record.target.classList.contains('open')) {
-            relevant = true;
-            break;
-          }
-        }
-      }
-      if (!relevant) return;
-      syncOpenContentObserver();
-      measure();
-    });
-    mutationObserver.observe(el, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: ['class'],
-      attributeOldValue: true,
-    });
-    syncOpenContentObserver();
-    onCleanup(() => {
-      mutationObserver.disconnect();
-      openContentObserver?.disconnect();
-      cancelInnerReveal?.();
-    });
-  },
-  { immediate: true, flush: 'post' },
-);
+  });
+}
 
 watch(effectiveOpen, (next) => {
   if (next) nextTick(() => (runStatus.value === 'running' ? followToEnd(true) : resetToStart()));
@@ -336,10 +181,10 @@ const displayClauses = computed<SummaryClause[]>(() => {
   if (pureThinking.value) {
     return [{ fragments: [{ text: t(runStatus.value === 'running' ? 'thinking.streaming' : 'thinking.panelTitle'), tone: 'normal' }] }];
   }
-  if (runStatus.value !== 'running') return settled.value.clauses;
+  if (runStatus.value !== 'running') return settled.value.headline;
   const clauses: SummaryClause[] = [];
   if (live.value.current) clauses.push(live.value.current);
-  clauses.push(...live.value.done);
+  clauses.push(...live.value.shown);
   return clauses;
 });
 
@@ -347,18 +192,20 @@ const plainTitle = computed(() => {
   if (pureThinking.value) return t(runStatus.value === 'running' ? 'thinking.streaming' : 'thinking.panelTitle');
   const summary = runStatus.value === 'running' ? live.value.plain : settled.value.plain;
   const detail = runStatus.value === 'running' ? live.value.detail : settled.value.detail;
-  return [summary, detail].filter(Boolean).join(' · ');
+  return [summary, detail].filter(Boolean).join('\n');
 });
 
 const summaryTextEl = ref<HTMLElement | null>(null);
 const { isTruncated, refreshTruncation } = useTextTruncation(summaryTextEl);
 const summaryDetail = computed(() => (runStatus.value === 'running' ? live.value.detail : settled.value.detail));
+const summaryCapped = computed(() => !pureThinking.value && (runStatus.value === 'running' ? live.value.capped : settled.value.capped));
 const tooltipText = computed(() =>
-  (summaryDetail.value?.trim() || isTruncated.value) ? plainTitle.value : null,
+  (summaryDetail.value?.trim() || isTruncated.value || summaryCapped.value) ? plainTitle.value : null,
 );
 
 const showHead = computed(() => props.forceOpen || activityRunFolding.value);
 const showLive = computed(() => runStatus.value === 'running' && !props.forceOpen);
+const headSweeps = computed(() => showLive.value && !effectiveOpen.value);
 
 function fragClass(tone: SummaryTone): string | undefined {
   if (tone === 'faint') return 'ar-faint';
@@ -367,7 +214,7 @@ function fragClass(tone: SummaryTone): string | undefined {
 
 function itemKey(item: ActivityRunItem): string {
   if (item.kind === 'browser-retry') return `retry-${toolStackKey(item)}`;
-  return item.kind === 'tool' ? toolStackKey(item) : `thinking-${item.sourceIndex}`;
+  return item.kind === 'tool' ? toolStackKey(item) : `${item.kind}-${item.sourceIndex}`;
 }
 
 function isThinkingStreaming(item: ActivityRunItem): boolean {
@@ -395,9 +242,9 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
           @click="toggle"
         >
           <span class="ar-sr-only" role="status">{{ runStatus }}</span>
-          <span ref="summaryTextEl" class="ar-sum">
+          <span ref="summaryTextEl" class="ar-sum" :class="{ 'tool-shimmer-text': headSweeps }">
             <template v-for="(clause, ci) in displayClauses" :key="ci">
-              <span v-if="ci > 0" class="ar-sep"> · </span><span
+              <span v-if="ci > 0" class="ar-sep">{{ t('tools.group.separator') }}</span><span
                 v-for="(frag, fi) in clause.fragments"
                 :key="fi"
                 :class="fragClass(frag.tone)"
@@ -410,48 +257,48 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
       </Tooltip>
       <BrowserLiveEntry v-if="showLive" :items="items" />
     </div>
-    <div v-if="!historyState || bodyMounted" class="ar-body" :class="{ open: bodyOpen }" :style="[bodyStyle, foldStyle]" :inert="!effectiveOpen">
-      <div
-        ref="bodyInnerEl"
-        class="ar-body-inner"
-        :class="{ 'scroll-fade-region': limitBodyHeightMode, 'is-capped': limitBodyHeightMode, 'no-head': !showHead && !showLive }"
-        :data-fade="fade || undefined"
-        :tabindex="scrollable ? 0 : undefined"
-        :role="scrollable ? 'region' : undefined"
-        :aria-label="scrollable ? plainTitle : undefined"
-      >
-        <BrowserReceiptStrip :items="items" @open-media="emit('openMedia', $event)" />
-        <BlockList :items="folded.items" :item-key="itemKey" :enabled="!!historyState" :scope="openKey" :gap="(_, index) => index ? 4 : 0"><template #default="{ item }">
-          <ThinkingBlock
-            v-if="item.kind === 'thinking'"
-            nested
-            :text="item.thinking"
-            :mobile="mobile"
-            :streaming="isThinkingStreaming(item)"
-            :started-at="item.startedAt"
-            :duration-ms="item.durationMs"
-            :instant-reveal="forceOpen"
-          />
-          <BrowserRetryRun
-            v-else-if="item.kind === 'browser-retry'"
-            :item="item"
-            :mobile="mobile"
-            @open-media="emit('openMedia', $event)"
-            @detach="emit('detach', $event)"
-          />
-          <template v-else>
-            <ToolCall
-              :tool="item.tool"
+    <div v-if="!historyState || bodyMounted" class="ar-body" :class="{ open: bodyOpen }" :style="bodyStyle" :inert="!effectiveOpen">
+      <div class="ar-body-clip">
+        <div
+          ref="bodyInnerEl"
+          class="ar-body-inner"
+          :class="{ 'scroll-fade-region': limitBodyHeightMode, 'is-capped': limitBodyHeightMode, 'no-head': !showHead && !showLive }"
+          @click="onBodyClick"
+        >
+          <BrowserReceiptStrip :items="items" @open-media="emit('openMedia', $event)" />
+          <BlockList :items="folded.items" :item-key="itemKey" :enabled="!!historyState" :scope="openKey" :gap="(_, index) => index ? 4 : 0"><template #default="{ item }">
+            <ThinkingBlock
+              v-if="item.kind === 'thinking'"
+              nested
+              :text="item.thinking"
               :mobile="mobile"
-              :resolve-file-path="props.resolveFilePath"
-              :resolve-image="props.resolveImage"
+              :streaming="isThinkingStreaming(item)"
+              :started-at="item.startedAt"
+              :duration-ms="item.durationMs"
+              :instant-reveal="forceOpen"
+            />
+            <NotificationCard v-else-if="item.kind === 'notification'" :items="item.items" />
+            <BrowserRetryRun
+              v-else-if="item.kind === 'browser-retry'"
+              :item="item"
+              :mobile="mobile"
               @open-media="emit('openMedia', $event)"
               @detach="emit('detach', $event)"
             />
-            <ContextCueRow v-if="showDebugContext && item.tool.note" :cue="toolNoteCue(item.tool)!" />
-          </template>
-          <template v-if="debugModeEnabled && item.kind !== 'browser-retry'"><RequestDebugRow v-for="(debug, di) in item.debug ?? []" :key="di" :debug="debug" /></template>
-        </template></BlockList>
+            <template v-else>
+              <ToolCall
+                :tool="item.tool"
+                :mobile="mobile"
+                :resolve-file-path="props.resolveFilePath"
+                :resolve-image="props.resolveImage"
+                @open-media="emit('openMedia', $event)"
+                @detach="emit('detach', $event)"
+              />
+              <ContextCueRow v-if="showDebugContext && item.tool.note" :cue="toolNoteCue(item.tool)!" />
+            </template>
+            <template v-if="debugModeEnabled && item.kind !== 'browser-retry'"><RequestDebugRow v-for="(debug, di) in item.debug ?? []" :key="di" :debug="debug" /></template>
+          </template></BlockList>
+        </div>
       </div>
     </div>
   </div>
@@ -510,6 +357,14 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
   white-space: nowrap;
   font-weight: var(--weight-regular);
 }
+.ar-sum.tool-shimmer-text > span {
+  color: transparent;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ar-sum.tool-shimmer-text > span {
+    color: inherit;
+  }
+}
 .ar-faint {
   color: var(--color-text-faint);
 }
@@ -517,10 +372,18 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
   color: var(--color-text-faint);
 }
 .ar-body {
-  max-height: 0;
-  overflow: hidden;
-  margin-right: calc(-1 * var(--space-1-5));
-  transition: max-height var(--duration-base) var(--ease-out);
+  display: grid;
+  grid-template-rows: minmax(0, 0fr);
+  margin-right: calc(-1 * var(--space-2));
+  transition: grid-template-rows var(--duration-base) var(--ease-out);
+}
+.ar-body.open {
+  grid-template-rows: minmax(0, 1fr);
+}
+.ar-body-clip {
+  min-width: 0;
+  min-height: 0;
+  overflow: clip;
 }
 .ar-body-inner {
   opacity: 0;
@@ -540,12 +403,17 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
   flex-direction: column;
   gap: var(--space-1);
   padding-top: 6px;
-  padding-right: var(--space-1-5);
+  padding-right: var(--space-2);
 }
 .ar-body-inner.is-capped {
   max-height: calc(min(18rem, 50dvh) + var(--ar-extra, 0px));
+  padding-right: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  transition: opacity var(--duration-base) var(--ease-out), max-height var(--duration-base) var(--ease-out);
+}
+.ar-body-inner.is-capped:has(:deep(:is(.tool-line, .think).open)) {
+  --ar-extra: 266px;
 }
 .ar-body-inner.no-head {
   padding-top: 0;

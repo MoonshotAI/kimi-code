@@ -457,6 +457,11 @@ export function toolSummary(t: Translator, name: string, arg: string, full = fal
 
 const ACTIVITY_FILE_KINDS = new Set(['read', 'write', 'edit', 'multi_edit']);
 
+export function toolFilePath(arg: string): string | undefined {
+  const d = parseToolArg(arg) ?? parsePartialArg(arg);
+  return d ? filePath(d) : undefined;
+}
+
 export function activityToolSummary(t: Translator, name: string, arg: string, full = false): string {
   const parsed = parseToolArg(arg);
   const d = parsed ?? parsePartialArg(arg);

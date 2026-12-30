@@ -34,7 +34,6 @@ const outputLines = computed(() => props.lines ?? []);
   overflow: auto;
   overscroll-behavior-y: auto;
   overscroll-behavior-x: contain;
-  scrollbar-gutter: auto;
 }
 .op-empty {
   color: var(--color-text-quaternary);

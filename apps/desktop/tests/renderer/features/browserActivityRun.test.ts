@@ -122,10 +122,10 @@ describe('browser activity runs', () => {
     const root = mount(() => h(ActivityRun, { items }), [turnOf(list)]);
     await settle();
     const summary = root.querySelector('.ar-sum')!;
-    expect(summary.textContent).toBe('浏览了 3 个页面，读了 2 个 · 点击 2 次 · 截图 1 次 · 重试 1 次');
+    expect(summary.textContent).toBe('浏览了 3 个页面（读了 2 个），点击 2 次，截图 1 次');
     expect(summary.hasAttribute('title')).toBe(false);
     await hover(root.querySelector('.ar-head')!);
-    expect(document.querySelector('.ui-tip__bubble')?.textContent).toContain('共 10 次浏览器操作：新建标签页 1、查看页面元素 2、点击页面元素 3（1 失败）');
+    expect(document.querySelector('.ui-tip__bubble')?.textContent).toContain('共 10 次浏览器操作：新建标签页 ×1、查看页面元素 ×2、点击页面元素 ×3（1 次失败）');
     expect(root.querySelector('.ar-sr-only')?.textContent).toBe('done');
     const rows = [...root.querySelectorAll('.ar-body-inner > .tool-line, .ar-body-inner > .think')];
     expect(rows).toHaveLength(8);
@@ -177,7 +177,7 @@ describe('browser activity runs', () => {
     const opened = call('tab.navigate', { tabId: 'tab-1', url: SEARCH }, ok({ tab: tab(SEARCH, 'jeju - 搜索') }));
     const root = mount(() => h(ActivityRun, { items: itemsOf([opened, failed]) }), [turnOf([opened, failed])]);
     await settle();
-    expect(root.querySelector('.ar-sum')?.textContent).toBe('浏览了 1 个页面 · 另有 1 次失败');
+    expect(root.querySelector('.ar-sum')?.textContent).toBe('浏览了 1 个页面，另有 1 次失败');
     expect(root.querySelector('.ar-sr-only')?.textContent).toBe('error');
     expect(root.querySelector('.browser-retry')).toBeNull();
     expect(root.querySelectorAll('.tool-line.err')).toHaveLength(1);
@@ -188,7 +188,7 @@ describe('browser activity runs', () => {
     const refused = call('page.element.click', { tabId: 'tab-1', snapshotId: 'el-1', ref: 'e1' }, { ok: false, error: { code: 'ELEMENT_NOT_FOUND', message: 'gone' } });
     const root = mount(() => h(ActivityRun, { items: itemsOf([opened, refused]) }), [turnOf([opened, refused])]);
     await settle();
-    expect(root.querySelector('.ar-sum')?.textContent).toBe('浏览了 1 个页面 · 点击 1 次（1 失败）');
+    expect(root.querySelector('.ar-sum')?.textContent).toBe('浏览了 1 个页面，点击 1 次（1 次失败）');
     expect(root.querySelector('.ar-sr-only')?.textContent).toBe('error');
   });
 
@@ -209,7 +209,7 @@ describe('browser activity runs', () => {
       target.provide(BrowserReceiptReaderKey, reader);
     });
     await settle();
-    expect(root.querySelector('.ar-sum')?.textContent).toBe('正在读取页面文字「城山日出峰这样走」 · 已浏览 3 个页面');
+    expect(root.querySelector('.ar-sum')?.textContent).toBe('正在读取页面文字「城山日出峰这样走」，已浏览 3 个页面');
     const entry = root.querySelector<HTMLElement>('.ar-top .ble')!;
     expect(entry).not.toBeNull();
     expect(entry.textContent).toContain('查看');

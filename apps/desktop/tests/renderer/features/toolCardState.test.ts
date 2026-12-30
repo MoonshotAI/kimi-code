@@ -322,6 +322,29 @@ describe('refactored tool cards render and interact', () => {
     expect(host.textContent).toContain('Run tests');
   });
 
+  it('BackgroundTaskTool with an empty task list opens a card that says there are no tasks', async () => {
+    mountTool(BackgroundTaskTool, tool('bg0', 'TaskList', '{"active_only":true}', 'ok', {
+      output: ['active_background_tasks: 0'],
+      defaultExpanded: true,
+    }), 'zh');
+    await settle();
+    const row = host.querySelector('.tool-line')!;
+    expect(row.classList.contains('expandable')).toBe(true);
+    expect(row.classList.contains('open')).toBe(true);
+    expect(host.querySelector('.tp .tp-body')?.textContent?.trim()).toBe('没有后台任务');
+    expect(host.querySelector('.bt-list')).toBeNull();
+  });
+
+  it('BackgroundTaskTool still opens the raw text of a failed task call', async () => {
+    mountTool(BackgroundTaskTool, tool('bg-err', 'TaskOutput', '{"task_id":"bash-1"}', 'error', {
+      output: ['Task not found: bash-1'],
+      defaultExpanded: true,
+    }), 'zh');
+    await settle();
+    expect(host.querySelector('.tool-line')!.classList.contains('expandable')).toBe(true);
+    expect(host.querySelector('.tp .op')?.textContent).toContain('Task not found: bash-1');
+  });
+
   it('BackgroundTaskTool renders TaskOutput raw result text with section markers intact', async () => {
     const raw = [
       'task_id: bash-1234abcd',

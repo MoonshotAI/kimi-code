@@ -1208,3 +1208,58 @@ describe('extractTurnSearchSegments', () => {
     expect(countInTurn(waitTurn, msg('tools.waitfor.moreRunning', { count: 1 }), { ...baseOpts, rowState: () => waitOpen })).toBe(1);
   });
 });
+
+describe('turn search text for a notification inside an activity run', () => {
+  const turn: ChatTurn = {
+    id: 'a-run-notif',
+    role: 'assistant',
+    no: 1,
+    text: '',
+    blocks: [
+      { kind: 'tool', tool: { id: 'run-bash', name: 'Bash', arg: JSON.stringify({ command: 'sleep 60' }), status: 'ok', output: ['done'] } },
+      {
+        kind: 'notification',
+        notification: {
+          id: 'tn-run',
+          type: 'task',
+          sourceKind: 'task',
+          sourceId: 'task-run',
+          title: 'RUN_NOTIF_SUBJECT',
+          severity: 'info',
+          body: 'Wall time: 1.25 seconds',
+          raw: '',
+          outputFile: { path: '/tmp/run-notif.log', bytes: 1536 },
+        },
+      },
+      { kind: 'text', text: 'Done' },
+    ],
+  };
+  const summary = msg('tools.group.notifications', { count: 1 });
+  const runState = (entries: [string, unknown][], open: boolean): Map<string, unknown> => {
+    const openKey = 'activity:run-bash';
+    const run = new Map<string, unknown>([
+      [openKey, open],
+      [`blocks:${openKey}`, new Map<string, Map<string, unknown>>([['notification-1', new Map<string, unknown>(entries)]])],
+    ]);
+    return new Map<string, unknown>([['blocks:visible-blocks', new Map<string, Map<string, unknown>>([['activity-run-0', run]])]]);
+  };
+
+  it('finds only the header count while the run is folded', () => {
+    const opts: Partial<TurnSearchContext> = { turnFolding: false, activityRunFolding: true, rowState: () => runState([], false) };
+    expect(countInTurn(turn, summary, opts)).toBe(1);
+    expect(countInTurn(turn, 'RUN_NOTIF_SUBJECT', opts)).toBe(0);
+  });
+
+  it('finds the notification row once the run is open and its details once the row is open', () => {
+    const open: Partial<TurnSearchContext> = { turnFolding: false, activityRunFolding: true, rowState: () => runState([], true) };
+    expect(countInTurn(turn, 'RUN_NOTIF_SUBJECT', open)).toBe(1);
+    expect(countInTurn(turn, '/tmp/run-notif.log (1.5 KB)', open)).toBe(0);
+    const rowOpen: Partial<TurnSearchContext> = {
+      turnFolding: false,
+      activityRunFolding: true,
+      rowState: () => runState([['notification:open', new Set(['tn-run#0'])]], true),
+    };
+    expect(countInTurn(turn, '/tmp/run-notif.log (1.5 KB)', rowOpen)).toBe(1);
+  });
+});
+

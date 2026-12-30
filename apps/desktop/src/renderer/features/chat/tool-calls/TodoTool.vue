@@ -43,10 +43,7 @@ function glyphStatus(item: TodoItem): StatusGlyphStatus {
     <template #leading><Icon name="check-list" size="sm" /></template>
     <span class="tl-name">{{ t('tools.label.todo') }}</span>
     <span v-if="current && !open" class="tl-dim">{{ current.title }}</span>
-    <span v-if="total > 0 && !open" class="tl-faint">{{ doneCount }} / {{ total }}</span>
-    <template v-if="total > 0 && open" #status>
-      <span class="tl-status-dim">· {{ doneCount }} / {{ total }}</span>
-    </template>
+    <span v-if="total > 0" class="tl-faint">{{ doneCount }} / {{ total }}</span>
     <template #body>
       <ToolPanel v-if="total > 0" scroll>
         <div class="todo-list">

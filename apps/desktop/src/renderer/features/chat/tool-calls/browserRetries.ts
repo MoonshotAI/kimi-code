@@ -1,5 +1,5 @@
 import type { ToolCall } from '../../../core/client/types';
-import type { ActivityItem } from '../../chatTurnRendering';
+import { isActivityWorkItem, type ActivityItem, type ActivityWorkItem } from '../../chatTurnRendering';
 import { browserPageKey } from './browserPages';
 import { browserToolData, isBrowserTool, type BrowserToolContext } from './browserToolPresentation';
 import { str } from './toolArgs';
@@ -7,7 +7,7 @@ import { str } from './toolArgs';
 export interface BrowserRetryItem {
   kind: 'browser-retry';
   tool: ToolCall;
-  attempts: ActivityItem[];
+  attempts: ActivityWorkItem[];
   retries: number;
   sourceIndex: number;
 }
@@ -132,6 +132,7 @@ export function foldBrowserRetries(
     let end = -1;
     for (let next = index + 1; next < items.length; next++) {
       const candidate = items[next]!;
+      if (candidate.kind === 'notification') break;
       if (candidate.kind === 'thinking') continue;
       const tool = candidate.tool;
       const retryCode = recoverableCode(tool);
@@ -153,7 +154,7 @@ export function foldBrowserRetries(
       continue;
     }
     for (const tool of attempts) recovered.add(tool);
-    folded.push({ kind: 'browser-retry', tool: last.tool, attempts: items.slice(index, end + 1), retries: attempts.length, sourceIndex: last.sourceIndex });
+    folded.push({ kind: 'browser-retry', tool: last.tool, attempts: items.slice(index, end + 1).filter(isActivityWorkItem), retries: attempts.length, sourceIndex: last.sourceIndex });
     index = end + 1;
   }
   return { items: folded, recovered };

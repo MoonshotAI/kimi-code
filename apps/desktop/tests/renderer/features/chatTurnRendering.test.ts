@@ -388,4 +388,16 @@ describe('activityRunTailIndex', () => {
     expect(activityRunTailIndex(tool, 'a1', [{ toolCallId: 'call-1' }])).toBeNull();
     expect(activityRunTailIndex(tool, 'a1', [], [{ toolCallId: 'call-1' }])).toBeNull();
   });
+
+  it('keeps the activity tail live on a notification so its run does not fold before the model continues', () => {
+    const notified = assistant([
+      { kind: 'tool', tool: { id: 'call-1', name: 'Bash', arg: '{}', status: 'ok' } },
+      {
+        kind: 'notification',
+        notification: { id: 'n1', type: 'task.completed', sourceKind: 'background_task', sourceId: 'n1', title: 'task', severity: 'info', body: 'done', raw: '{}' },
+      },
+    ]);
+    expect(activityRunTailIndex(notified, 'a1')).toBe(1);
+    expect(activityRunTailIndex(notified, 'other-turn')).toBeNull();
+  });
 });

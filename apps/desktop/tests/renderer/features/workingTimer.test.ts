@@ -83,6 +83,7 @@ describe('ChatPane unified working timer', () => {
     ];
     const { host } = render(ChatPane, () => ({ turns, working: true }), { locale: 'en' });
     await settle();
+    expect(host.querySelector('.working-indicator')?.textContent).not.toContain('0s');
 
     await vi.advanceTimersByTimeAsync(12_000);
     await settle();

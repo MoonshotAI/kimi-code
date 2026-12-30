@@ -56,81 +56,92 @@ describe('chat stream inner scroll chaining', () => {
   });
 });
 
-describe('chat stream unified hover thin scrollbars', () => {
-  const sharedCss = sourceOf('features/chat/chatInnerScrollbars.css');
+describe('chat stream inner scrollbars and panel hover actions', () => {
+  const scrollbarCss = sourceOf('features/chat/innerScrollbar.css');
+  const panelCss = sourceOf('features/chat/tool-calls/toolPanel.css');
+  const scrollers = ':is(.scroll-fade-region, .tp-body.scroll, .tp .op, .tp .hl-code, .cp-list, .bsrc-list)';
 
-  it('hides native scrollbars on inner chat scroll regions so overlay thumbs never double', () => {
-    expect(declValue(ruleBody(sharedCss, '.chat-scroll :is(.scroll-fade-region, .tp-body.scroll, .op, .bash-cmd, .hl-code, .cp-list, .bsrc-list)'), 'scrollbar-width')).toBe('none');
-    expect(declValue(ruleBody(sourceOf('features/chat/scrollFade.css'), '.scroll-fade-region'), 'scrollbar-width')).toBeUndefined();
-    expect(declValue(ruleBody(stylesOf('features/chat/tool-calls/BashTool.vue'), '.bash-cmd'), 'scrollbar-width')).toBeUndefined();
+  it('draws inner scrollbars with the native scrollbar and no script', () => {
+    const bar = ruleBody(scrollbarCss, `${scrollers}::-webkit-scrollbar`);
+    expect(declValue(bar, 'width')).toBe('var(--space-2)');
+    expect(declValue(bar, 'height')).toBe('var(--space-2)');
+    const thumb = ruleBody(scrollbarCss, `${scrollers}::-webkit-scrollbar-thumb`);
+    expect(declValue(thumb, 'border')).toBe('var(--space-05) solid transparent');
+    expect(scrollbarCss).toContain('background-color: var(--color-chat-scrollbar-hover);');
+    expect(sourceOf('components/chat/ConversationPane.vue')).not.toContain('installChatInnerScrollbars');
   });
 
-  it('installs and disposes the overlay scrollbar manager in ConversationPane', () => {
-    const pane = sourceOf('components/chat/ConversationPane.vue');
-    expect(pane).toContain("import { installChatInnerScrollbars } from '../../features/chat/chatInnerScrollbars';");
-    expect(pane).toContain('watch(panesRef, (el) => {');
-    expect(pane).toContain('installChatInnerScrollbars(el)');
-    expect(pane).toContain('disposeInnerScrollbars?.();');
+  it('colors the thumb from a property set on the scroller itself so hover repaints it', () => {
+    expect(declValue(ruleBody(scrollbarCss, scrollers), '--inner-scrollbar-thumb')).toBe('transparent');
+    expect(declValue(ruleBody(scrollbarCss, `${scrollers}::-webkit-scrollbar-thumb`), 'background-color')).toBe('var(--inner-scrollbar-thumb)');
+    expect(scrollbarCss).not.toMatch(/:is\(:hover, :focus-visible\)[^,{]*::-webkit-scrollbar-thumb/);
+    expect(scrollbarCss).toContain('--inner-scrollbar-thumb: var(--color-chat-scrollbar);');
   });
 
-  it('styles custom overlay thumbs with outer chat width, border inset and color tokens', () => {
-    const thumbBody = ruleBody(sharedCss, '.chat-inner-sb-thumb');
-    expect(declValue(thumbBody, 'width')).toBe('var(--space-2)');
-    expect(declValue(thumbBody, 'border')).toBe('var(--space-05) solid transparent');
-    expect(declValue(thumbBody, 'background-clip')).toBe('padding-box');
-    expect(declValue(thumbBody, 'background-color')).toBe('var(--color-chat-scrollbar)');
-    const trackVisible = ruleBody(sharedCss, '.chat-inner-sb-track.is-visible');
-    expect(declValue(trackVisible, 'opacity')).toBe('1');
-    expect(declValue(trackVisible, 'pointer-events')).toBe('auto');
+  it('shows a group scrollbar only while the pointer is not over a card or thinking block inside it', () => {
+    expect(scrollbarCss).toContain('.scroll-fade-region:is(:hover, :focus-visible):not(:has(:is(.tp, .bash-boxes, .scroll-fade-region):hover)) {');
   });
 
-  it('aligns chat markdown overlay scrollbars and ScrollArea thumbs to outer chat colors', () => {
-    expect(sharedCss).toContain('background-color: var(--color-chat-scrollbar);');
-    expect(sharedCss).toContain('opacity: 0;\n  pointer-events: none;');
-    expect(sharedCss).toContain('div.ui-scroll-area .ui-scroll-area__bar .ui-scroll-area__thumb');
+  it('puts the panel scrollbar on the card edge and keeps a strip free for the hover buttons', () => {
+    const edge = ruleBody(panelCss, '.tp-body.scroll,\n.tp-body:not(.scroll) > :is(.op, .cp-list)');
+    expect(declValue(edge, 'margin-right')).toBe('calc(-1 * var(--tool-panel-padding-x))');
+    expect(declValue(ruleBody(panelCss, '.tp-body.scroll'), 'padding-right')).toBe('calc(var(--tp-edge-reserve) - var(--space-2))');
+    expect(declValue(ruleBody(panelCss, '.tp:has(> .tp-hover-actions)'), '--tp-edge-reserve')).toBe('calc(var(--tp-actions-edge) + var(--tp-actions-width) + var(--space-2))');
   });
 
-  it('hides non-table horizontal markdown bars inside chat and avoids horizontal overlay bars from manager', () => {
-    expect(declValue(ruleBody(sharedCss, '.chat-scroll :is(.code-block-container, .diff-wrap, .md-code-scroll-host) > .md-code-scrollbar--horizontal'), 'display')).toBe('none !important');
+  it('scrolls a panel section both ways in one scroller so the horizontal scrollbar stays in view', () => {
+    expect(declValue(ruleBody(stylesOf('features/chat/tool-calls/ToolPanel.vue'), '.tp-body.scroll'), 'overflow')).toBe('auto');
+    expect(panelCss).not.toContain('overflow-x');
+    const bash = stylesOf('features/chat/tool-calls/BashTool.vue');
+    expect(bash).not.toContain('overflow-x');
+    expect(declValue(ruleBody(bash, '.bash-boxes.bash-out-nowrap :deep(.op)'), 'width')).toBe('max-content');
+    expect(declValue(ruleBody(bash, '.bash-cmd:has(:deep(.hl-code:not(.wrap)))'), 'flex')).toBe('none');
+    expect(declValue(ruleBody(bash, '.bash-cmd:has(:deep(.hl-code:not(.wrap)))'), 'padding-right')).toBe('var(--space-2)');
+    expect(declValue(ruleBody(bash, '.bash-boxes.bash-out-nowrap :deep(.op)'), 'box-sizing')).toBe('border-box');
   });
 
-  it('renders hover actions outside scrolling bodies and styles pure icon buttons without wrapper backdrop', () => {
-    const tp = sourceOf('features/chat/tool-calls/ToolPanel.vue');
-    expect(tp).toContain('<slot name="hover-actions">');
-    for (const rel of ['ReadTool.vue', 'EditTool.vue', 'BashTool.vue']) {
-      const src = sourceOf(`features/chat/tool-calls/${rel}`);
-      expect(src).not.toContain('createCodeScrollbars');
-      expect(src).not.toContain('bash-sec-actions');
-    }
-    expect(sourceOf('features/chat/tool-calls/ReadTool.vue')).not.toMatch(/<ToolPanel[^>]*>\s*<ToolPanelHoverActions/);
-    expect(sourceOf('features/chat/tool-calls/EditTool.vue')).not.toMatch(/<ToolPanel[^>]*>\s*<ToolPanelHoverActions/);
+  it('fades sideways-scrolled panel content at both edges and keeps the hover button strip clear', () => {
+    expect(panelCss).toContain('from { --tp-fade-right: var(--tp-fade-length); }');
+    expect(panelCss).toContain('to { --tp-fade-left: var(--space-6); }');
+    const fade = panelCss.slice(panelCss.indexOf('@supports (animation-timeline: scroll())'));
+    expect(fade).toContain('linear-gradient(to right, transparent, #000 var(--tp-fade-left), #000 calc(100% - var(--tp-fade-strip) - var(--tp-fade-right)), transparent calc(100% - var(--tp-fade-strip)))');
+    const base = ruleBody(fade.replace('@supports (animation-timeline: scroll()) {', ''), '.tp-body.scroll');
+    expect(declValue(base, '--tp-fade-strip')).toBe('max(0px, calc(var(--tp-edge-reserve) - 2 * var(--space-2)))');
+    expect(declValue(base, '--tp-fade-length')).toBe('var(--space-6)');
+    const code = ruleBody(fade, '.tp-body.scroll:has(> .hl-code:not(.framed))');
+    expect(declValue(code, '--tp-fade-strip')).toBe('0px');
+    expect(declValue(code, '--tp-fade-length')).toBe('max(var(--space-6), calc(var(--tp-edge-reserve) - var(--space-2)))');
+    expect(fade).toContain('animation-timeline: scroll(self inline), scroll(self inline), scroll(self block);');
+    expect(fade).toContain('linear-gradient(var(--tp-gutter-mask), var(--tp-gutter-mask))');
+  });
 
-    expect(sourceOf('features/chat/tool-calls/ToolPanelHoverActions.vue')).toContain('right: var(--tp-actions-inset, calc(var(--space-2) - var(--p-hairline)));');
-    expect(sourceOf('features/chat/tool-calls/ToolPanelHoverActions.vue')).toContain('top: var(--tp-actions-top, calc(var(--space-2) - var(--p-hairline)));');
-    expect(sourceOf('features/chat/tool-calls/BashTool.vue')).toContain('--tp-actions-inset: calc(var(--space-2) - var(--tool-panel-padding-x) - var(--p-hairline));');
-    expect(sourceOf('features/chat/chatInnerScrollbars.ts')).not.toContain('marginRight =');
+  it('lets code and diff rows fill the card and keeps only their text clear of the hover buttons', () => {
+    expect(declValue(ruleBody(panelCss, '.tp-body.scroll:has(> .hl-code:not(.framed))'), 'padding-right')).toBe('calc(var(--tool-panel-padding-x) - var(--space-2))');
+    expect(declValue(ruleBody(panelCss, '.tp:has(> .tp-hover-actions) > .tp-body.scroll > .hl-code:not(.framed) .hl-text'), 'padding-right')).toBe('calc(var(--tp-edge-reserve) - var(--tool-panel-padding-x))');
+  });
 
-    const tpGlobalCss = sourceOf('features/chat/tool-calls/toolPanel.css');
-    expect(tpGlobalCss).toContain('.tp:hover > .tp-hover-actions');
-    expect(tpGlobalCss).toContain('.tp.is-inner-sb-hover > .tp-hover-actions');
-    expect(tpGlobalCss).toContain('.tp:has(> .tp-hover-actions :focus-visible) > .tp-hover-actions');
-    expect(tpGlobalCss).not.toContain('.tp:focus-within > .tp-hover-actions');
-    expect(tpGlobalCss).not.toContain('.tool-line:hover .tp-hover-actions');
-    expect(tpGlobalCss).not.toContain('clip-path');
+  it('centers the hover buttons on the first text line of each panel', () => {
+    const buttons = stylesOf('features/chat/tool-calls/ToolPanelHoverActions.vue');
+    expect(declValue(ruleBody(buttons, '.tp-hover-actions'), 'top')).toBe('calc(var(--tp-content-top) + (var(--tool-panel-line-height) - var(--tp-actions-size)) / 2)');
+    expect(panelCss).toContain('--tp-content-top: var(--tool-panel-padding-y);');
+    const bash = stylesOf('features/chat/tool-calls/BashTool.vue');
+    expect(declValue(ruleBody(bash, '.bash-boxes > .tp,\n.bash-boxes > .tp.flush.compact'), '--tp-content-top')).toBe('0px');
+    expect(declValue(ruleBody(bash, '.bash-boxes > .tp.flush.compact.has-divider'), '--tp-content-top')).toBe('var(--space-2)');
+    expect(declValue(ruleBody(stylesOf('features/chat/tool-calls/EditTool.vue'), '.ed-panel--code-first'), '--tp-content-top')).toBe('calc(var(--tool-panel-padding-y) + var(--space-1))');
+  });
 
-    const btnCss = stylesOf('features/chat/tool-calls/ToolPanelHoverActions.vue');
-    const wrapRule = ruleBody(btnCss, '.tp-hover-actions');
-    expect(declValue(wrapRule, 'background')).toBeUndefined();
-    expect(declValue(wrapRule, 'background-color')).toBeUndefined();
-    expect(declValue(wrapRule, 'padding-left')).toBeUndefined();
-    expect(ruleBody(btnCss, '.tp-hover-actions :deep(.ui-icon-button.ui-icon-button)')).toContain('background-color: var(--color-bg);');
-    expect(ruleBody(btnCss, '.tp-hover-actions :deep(.ui-icon-button.ui-icon-button.is-pressed)')).toContain('background-color: var(--color-bg);');
-    expect(btnCss).toMatch(/ui-icon-button:hover:not\(:disabled\)[\s\S]*?\{[^}]*background-color:\s*var\(--color-surface\)/);
-    expect(btnCss).not.toContain('var(--color-fill-2)');
+  it('reveals the hover buttons of the hovered or keyboard-focused card only, and always on touch', () => {
+    expect(panelCss).toContain('.tp:hover > .tp-hover-actions');
+    expect(panelCss).toContain('.tp:has(> .tp-hover-actions :focus-visible) > .tp-hover-actions');
+    expect(panelCss).not.toContain('.tool-line:hover .tp-hover-actions');
+    const buttons = stylesOf('features/chat/tool-calls/ToolPanelHoverActions.vue');
+    expect(buttons).toMatch(/@media \(hover: none\), \(pointer: coarse\) \{\s*\.tp-hover-actions \{\s*opacity: 1;/);
     expect(sourceOf('features/chat/tool-calls/ToolPanelHoverActions.vue').match(/tooltip-placement="bottom"/g)).toHaveLength(2);
-    expect(tpGlobalCss).toMatch(/\.tp:has\(> \.tp-hover-actions\)\s*>\s*\.tp-body\.scroll\s*\{[^}]*margin-right:/);
-    expect(tpGlobalCss).toMatch(/\.bash-boxes\s*>\s*\.bash-sec:has\(> \.tp-hover-actions\)\s*>\s*\.tp-body\s*>\s*\.bash-cmd[\s\S]*?\{[^}]*margin-right:/);
-    expect(tpGlobalCss).not.toContain('mask-image');
-    expect(sourceOf('features/chat/chatInnerScrollbars.ts')).toContain("el.closest<HTMLElement>('.bash-boxes') ?? el.closest<HTMLElement>('.tp')");
+  });
+
+  it('keeps the markdown code and table scrollbars on the chat colors', () => {
+    const markdownCss = sourceOf('features/chat/chatInnerScrollbars.css');
+    expect(declValue(ruleBody(markdownCss, '.chat-scroll :is(.code-block-container, .diff-wrap, .md-code-scroll-host) > .md-code-scrollbar--horizontal'), 'display')).toBe('none !important');
+    expect(markdownCss).toContain('div.ui-scroll-area .ui-scroll-area__bar .ui-scroll-area__thumb');
   });
 });

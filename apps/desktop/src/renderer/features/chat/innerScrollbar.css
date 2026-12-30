@@ -1,0 +1,34 @@
+:is(.scroll-fade-region, .tp-body.scroll, .tp-body:not(.scroll) > :is(.op, .cp-list)) {
+  scrollbar-gutter: stable;
+}
+:is(.scroll-fade-region, .tp-body.scroll, .tp .op, .tp .hl-code, .cp-list, .bsrc-list) {
+  --inner-scrollbar-thumb: transparent;
+}
+:is(.tp-body.scroll, .tp .op, .cp-list, .bsrc-list):is(:hover, :focus-visible),
+.scroll-fade-region:is(:hover, :focus-visible):not(:has(:is(.tp, .bash-boxes, .scroll-fade-region):hover)) {
+  --inner-scrollbar-thumb: var(--color-chat-scrollbar);
+}
+:is(.scroll-fade-region, .tp-body.scroll, .tp .op, .tp .hl-code, .cp-list, .bsrc-list)::-webkit-scrollbar {
+  width: var(--space-2);
+  height: var(--space-2);
+}
+:is(.scroll-fade-region, .tp-body.scroll, .tp .op, .tp .hl-code, .cp-list, .bsrc-list)::-webkit-scrollbar-corner {
+  background: transparent;
+}
+:is(.scroll-fade-region, .tp-body.scroll, .tp .op, .tp .hl-code, .cp-list, .bsrc-list)::-webkit-scrollbar-thumb {
+  min-width: var(--space-6);
+  min-height: var(--space-6);
+  border: var(--space-05) solid transparent;
+  border-radius: var(--radius-full);
+  background-color: var(--inner-scrollbar-thumb);
+  background-clip: padding-box;
+}
+:is(.scroll-fade-region, .tp-body.scroll, .tp .op, .tp .hl-code, .cp-list, .bsrc-list)::-webkit-scrollbar-thumb:is(:hover, :active) {
+  background-color: var(--color-chat-scrollbar-hover);
+}
+@supports not selector(::-webkit-scrollbar) {
+  :is(.scroll-fade-region, .tp-body.scroll, .tp .op, .tp .hl-code, .cp-list, .bsrc-list) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--inner-scrollbar-thumb) transparent;
+  }
+}

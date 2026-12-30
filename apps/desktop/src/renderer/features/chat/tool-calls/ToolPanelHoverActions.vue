@@ -60,8 +60,8 @@ onBeforeUnmount(() => clearTimeout(resetTimer));
 <style scoped>
 .tp-hover-actions {
   position: absolute;
-  top: var(--tp-actions-top, calc(var(--space-2) - var(--p-hairline)));
-  right: var(--tp-actions-inset, calc(var(--space-2) - var(--p-hairline)));
+  top: calc(var(--tp-content-top) + (var(--tool-panel-line-height) - var(--tp-actions-size)) / 2);
+  right: var(--tp-actions-right, var(--tp-actions-edge));
   z-index: 3;
   display: inline-flex;
   align-items: center;
@@ -71,8 +71,8 @@ onBeforeUnmount(() => clearTimeout(resetTimer));
   transition: opacity var(--duration-fast) var(--ease-out);
 }
 .tp-hover-actions :deep(.ui-icon-button.ui-icon-button) {
-  width: 22px;
-  height: 22px;
+  width: var(--tp-actions-size);
+  height: var(--tp-actions-size);
   padding: 0;
   border: none;
   border-radius: var(--radius-xs);

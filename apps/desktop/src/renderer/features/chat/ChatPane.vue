@@ -592,8 +592,9 @@ const workingStartMs = computed(() => {
 const workingElapsedLabel = computed(() => {
   const start = workingStartMs.value;
   if (!showWorking.value || start === undefined) return null;
-  const span = formatDuration(Math.max(0, workingNowMs.value - start), locale.value, { secondsDisplay: 'always' });
-  return span || null;
+  const elapsedMs = workingNowMs.value - start;
+  if (elapsedMs < 1000) return null;
+  return formatDuration(elapsedMs, locale.value, { secondsDisplay: 'always' }) || null;
 });
 
 const workingDetailLabel = computed(

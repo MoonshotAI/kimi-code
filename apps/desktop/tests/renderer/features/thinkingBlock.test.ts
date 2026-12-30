@@ -9,24 +9,37 @@ describe('ThinkingBlock titles and leading icon', () => {
     cleanup();
   });
 
-  it('uses 思考过程 and the shared leading icon slot for settled top-level thinking', () => {
+  it('shows 思考过程 for settled top-level thinking with a trailing chevron and no leading icon', () => {
     const { host } = render(ThinkingBlock, () => ({ text: 'thinking body', streaming: false }), { locale: 'zh' });
     expect(host.querySelector('.think-title')?.textContent).toBe('思考过程');
-    expect(host.querySelector('.think-slot .think-ic')).toBeTruthy();
-    expect(host.querySelector('.think-slot .think-car--lead')).toBeTruthy();
+    expect(host.querySelector('.think')?.classList.contains('no-icon')).toBe(true);
+    expect(host.querySelector('.think-ic')).toBeNull();
+    expect(host.querySelector('.think-slot')).toBeNull();
+    expect(host.querySelector('.think-title + .think-car--trail')).toBeTruthy();
   });
 
-  it('labels streaming thinking as 思考中… inside the shared icon slot layout', () => {
+  it('labels streaming top-level thinking 思考中… without a leading icon', () => {
     const { host } = render(ThinkingBlock, () => ({ text: 'streaming', streaming: true }), { locale: 'zh' });
     expect(host.querySelector('.think-title')?.textContent).toBe('思考中…');
-    expect(host.querySelector('.think-slot .think-ic')).toBeTruthy();
+    expect(host.querySelector('.think-ic')).toBeNull();
+    expect(host.querySelector('.think-slot')).toBeNull();
+    expect(host.querySelector('.think')?.classList.contains('no-icon')).toBe(true);
   });
 
-  it('uses the same 思考过程 title and icon slot for thinking nested in a tool group', () => {
+  it('sweeps the row text only while thinking streams', () => {
+    const streaming = render(ThinkingBlock, () => ({ text: 'streaming', streaming: true }), { locale: 'zh' });
+    const settled = render(ThinkingBlock, () => ({ text: 'done', streaming: false }), { locale: 'zh' });
+    expect(streaming.host.querySelector('.think-title')?.classList.contains('tool-shimmer-text')).toBe(true);
+    expect(settled.host.querySelector('.think-title')?.classList.contains('tool-shimmer-text')).toBe(false);
+  });
+
+  it('keeps the leading icon slot and no trailing chevron for thinking nested in a tool group', () => {
     const { host } = render(ThinkingBlock, () => ({ text: '**some summary** first sentence', streaming: false, nested: true }), { locale: 'zh' });
     expect(host.querySelector('.think-title')?.textContent).toBe('思考过程');
     expect(host.querySelector('.think-slot .think-ic')).toBeTruthy();
     expect(host.querySelector('.think-slot .think-car--lead')).toBeTruthy();
+    expect(host.querySelector('.think-car--trail')).toBeNull();
+    expect(host.querySelector('.think')?.classList.contains('no-icon')).toBe(false);
   });
 
   it('uses English Thinking title for both top-level and nested thinking in English', () => {

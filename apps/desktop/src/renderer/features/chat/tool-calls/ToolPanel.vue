@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import '../innerScrollbar.css';
 import './toolPanel.css';
 import ToolPanelHoverActions from './ToolPanelHoverActions.vue';
 
@@ -106,7 +107,7 @@ withDefaults(
   min-height: 0;
 }
 .tp-body.scroll {
-  max-height: calc(13 * 1lh);
+  max-height: var(--tp-scroll-max, calc(13 * 1lh));
   overflow: auto;
   overscroll-behavior-y: auto;
   overscroll-behavior-x: contain;

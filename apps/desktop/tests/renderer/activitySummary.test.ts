@@ -31,7 +31,7 @@ beforeAll(() => {
 describe('summarizeActivity', () => {
   it('counts browser operations as their own kind', () => {
     const s = summarizeActivity(t, [tool('mcp__desktop_browser__run'), tool('read'), tool('mcp__desktop_browser__run', { status: 'error' })]);
-    expect(render(s.clauses)).toBe('执行了 2 次浏览器操作（1 失败） · 读取了 1 个文件');
+    expect(render(s.clauses)).toBe('执行了 2 次浏览器操作（1 次失败） · 读取了 1 个文件');
   });
 
   it('joins everything into a flat plain string for the tooltip', () => {
@@ -40,7 +40,7 @@ describe('summarizeActivity', () => {
       [tool('read'), tool('read'), tool('bash', { status: 'error' }), thinking],
       { durationMs: 1500, locale: 'zh' },
     );
-    expect(s.plain).toBe('读取了 2 个文件 · 运行了 1 条命令（1 失败） · 1 秒');
+    expect(s.plain).toBe('运行了 1 条命令（1 次失败），读取了 2 个文件，1 秒');
   });
 });
 
@@ -49,7 +49,7 @@ describe('summarizeLive', () => {
     const current = tool('mcp__desktop_browser__run', { arg: '{"protocol":"kimi.browser/1.0.0","operation":"tab.reload"}', status: 'running' });
     const s = summarizeLive(t, [tool('mcp__desktop_browser__run'), current], current);
     expect(render([s.current!])).toBe('正在刷新页面');
-    expect(render(s.done)).toBe('已执行了 1 次浏览器操作(faint)');
+    expect(render(s.done)).toBe('执行了 1 次浏览器操作(faint)');
     const unknown = tool('mcp__desktop_browser__run', { status: 'running' });
     expect(render([summarizeLive(t, [unknown], unknown).current!])).toBe('正在操作浏览器');
   });

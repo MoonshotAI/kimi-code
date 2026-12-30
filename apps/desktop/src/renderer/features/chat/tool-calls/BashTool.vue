@@ -90,7 +90,7 @@ watch(
     </template>
     <template #body>
       <div class="bash-boxes" :class="{ 'bash-out-nowrap': !outputWrap }">
-        <ToolPanel v-if="command" flush compact class="bash-sec bash-sec--cmd">
+        <ToolPanel v-if="command" flush compact scroll class="bash-sec bash-sec--cmd">
           <template #hover-actions>
             <ToolPanelHoverActions
               wrap
@@ -106,6 +106,7 @@ watch(
         <ToolPanel
           flush
           compact
+          scroll
           class="bash-sec bash-sec--out"
           :class="{ 'has-divider': command.length > 0 }"
         >
@@ -143,8 +144,9 @@ watch(
 }
 .bash-boxes > .tp,
 .bash-boxes > .tp.flush.compact {
-  --tp-actions-inset: calc(var(--space-2) - var(--tool-panel-padding-x) - var(--p-hairline));
-  --tp-actions-top: calc(var(--space-2) - var(--tool-panel-padding-y) - var(--p-hairline));
+  --tp-actions-count: 2;
+  --tp-actions-right: calc(var(--tp-actions-edge) - var(--tool-panel-padding-x));
+  --tp-content-top: 0px;
   position: relative;
   padding: 0;
   gap: 0;
@@ -154,16 +156,21 @@ watch(
   overflow: visible;
 }
 .bash-boxes > .tp.flush.compact.has-divider {
-  --tp-actions-top: calc(var(--space-2) - var(--p-hairline));
+  --tp-content-top: var(--space-2);
   margin-top: calc(-1 * var(--space-1));
   padding-top: var(--space-2);
   border-top: var(--p-hairline) solid var(--color-line);
+}
+.bash-boxes > .bash-sec--cmd {
+  --tp-scroll-max: calc(6 * var(--tool-panel-line-height));
+}
+.bash-boxes > .bash-sec--out {
+  --tp-scroll-max: calc(12 * var(--tool-panel-line-height));
 }
 .bash-boxes > .tp :deep(.tp-body:has(> .bash-cmd)) {
   display: flex;
   align-items: flex-start;
   gap: var(--space-2);
-  padding-right: 0;
 }
 .bash-boxes > .tp :deep(.tp-body:has(> .bash-cmd)::before) {
   content: '$';
@@ -178,12 +185,10 @@ watch(
   min-width: 0;
   font-size: var(--tool-panel-font-size);
   line-height: var(--tool-panel-line-height);
-  max-height: calc(6 * var(--tool-panel-line-height));
-  overflow: auto;
-  overscroll-behavior: auto;
 }
-.bash-boxes :deep(.md-code-scrollbar--horizontal) {
-  display: none !important;
+.bash-cmd:has(:deep(.hl-code:not(.wrap))) {
+  flex: none;
+  padding-right: var(--space-2);
 }
 .bash-cmd :deep(.hl-body) {
   padding: 0 !important;
@@ -203,7 +208,6 @@ watch(
 .bash-boxes :deep(.op) {
   margin-top: 0;
   padding: 0;
-  overscroll-behavior: auto;
   border-radius: 0;
 }
 .bash-cwd {
@@ -222,7 +226,10 @@ watch(
   color: var(--color-text-faint);
 }
 .bash-boxes.bash-out-nowrap :deep(.op) {
-  padding-right: 0;
+  box-sizing: border-box;
+  padding-right: var(--space-2);
+  width: max-content;
+  min-width: 100%;
   white-space: pre;
   word-break: normal;
 }

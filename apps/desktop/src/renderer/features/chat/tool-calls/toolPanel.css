@@ -77,7 +77,6 @@
 .tp-body.scroll .op {
   max-height: none;
   overflow: visible;
-  scrollbar-gutter: auto;
 }
 
 .tp .hl-gutter {
@@ -95,27 +94,84 @@
   padding: 0 !important;
 }
 
+.tp {
+  --tp-actions-edge: calc(var(--space-2) - var(--p-hairline));
+  --tp-actions-size: 22px;
+  --tp-actions-count: 1;
+  --tp-content-top: var(--tool-panel-padding-y);
+  --tp-actions-width: calc(var(--tp-actions-count) * var(--tp-actions-size) + (var(--tp-actions-count) - 1) * var(--space-1));
+  --tp-edge-reserve: var(--tool-panel-padding-x);
+}
+.tp:has(> .tp-hover-actions) {
+  --tp-edge-reserve: calc(var(--tp-actions-edge) + var(--tp-actions-width) + var(--space-2));
+}
+
+.tp-body.scroll,
+.tp-body:not(.scroll) > :is(.op, .cp-list) {
+  margin-right: calc(-1 * var(--tool-panel-padding-x));
+  padding-right: calc(var(--tool-panel-padding-x) - var(--space-2));
+}
+.tp-body.scroll {
+  padding-right: calc(var(--tp-edge-reserve) - var(--space-2));
+}
+.tp-body.scroll:has(> .hl-code:not(.framed)) {
+  padding-right: calc(var(--tool-panel-padding-x) - var(--space-2));
+}
+.tp:has(> .tp-hover-actions) > .tp-body.scroll > .hl-code:not(.framed) .hl-text {
+  padding-right: calc(var(--tp-edge-reserve) - var(--tool-panel-padding-x));
+}
+
+@property --tp-fade-left {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@property --tp-fade-right {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@property --tp-gutter-mask {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: transparent;
+}
+@keyframes tp-gutter-mask {
+  from, to { --tp-gutter-mask: #000; }
+}
+@keyframes tp-fade-left {
+  from { --tp-fade-left: 0px; }
+  to { --tp-fade-left: var(--space-6); }
+}
+@keyframes tp-fade-right {
+  from { --tp-fade-right: var(--tp-fade-length); }
+  to { --tp-fade-right: 0px; }
+}
+@supports (animation-timeline: scroll()) {
+  .tp-body.scroll {
+    --tp-fade-strip: max(0px, calc(var(--tp-edge-reserve) - 2 * var(--space-2)));
+    --tp-fade-length: var(--space-6);
+    mask-image:
+      linear-gradient(var(--tp-gutter-mask), var(--tp-gutter-mask)),
+      linear-gradient(#000, #000),
+      linear-gradient(to right, transparent, #000 var(--tp-fade-left), #000 calc(100% - var(--tp-fade-strip) - var(--tp-fade-right)), transparent calc(100% - var(--tp-fade-strip)));
+    mask-size: var(--space-2) 100%, 100% var(--space-2), calc(100% - var(--space-2)) 100%;
+    mask-position: right top, left bottom, left top;
+    mask-repeat: no-repeat;
+    animation: tp-fade-left linear both, tp-fade-right linear both, tp-gutter-mask linear both;
+    animation-timeline: scroll(self inline), scroll(self inline), scroll(self block);
+    animation-range: 0px var(--space-6), calc(100% - var(--space-6)) 100%, normal;
+  }
+  .tp-body.scroll:has(> .hl-code:not(.framed)) {
+    --tp-fade-strip: 0px;
+    --tp-fade-length: max(var(--space-6), calc(var(--tp-edge-reserve) - var(--space-2)));
+  }
+}
+
 .tp:hover > .tp-hover-actions,
-.tp.is-inner-sb-hover > .tp-hover-actions,
 .tp:has(> .tp-hover-actions :focus-visible) > .tp-hover-actions {
   opacity: 1;
   pointer-events: auto;
-}
-
-.tp:has(> .tp-hover-actions) > .tp-body.scroll {
-  margin-right: calc(var(--space-2) + var(--space-2) + 22px - var(--tool-panel-padding-x) - var(--p-hairline));
-}
-
-.bash-boxes > .bash-sec:has(> .tp-hover-actions) > .tp-body > .bash-cmd,
-.bash-boxes > .bash-sec:has(> .tp-hover-actions) > .tp-body > .op {
-  margin-right: calc(var(--tp-actions-inset, 0px) + 48px + var(--space-2));
-}
-
-@media (hover: none), (pointer: coarse) {
-  .tp-hover-actions {
-    opacity: 1;
-    pointer-events: auto;
-  }
 }
 
 @keyframes tool-text-sweep {

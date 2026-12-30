@@ -42,7 +42,7 @@ describe('single vertical scroll surface per tool panel body', () => {
     expect(toolPanelCss).toMatch(/\.tp-body\.scroll\s+\.op\s*\{[^}]*max-height:\s*none;[^}]*overflow:\s*visible;/);
   });
 
-  it('keeps Bash output outside .tp-body.scroll so its inner OutputPanel stays the single scroller', async () => {
+  it('scrolls each Bash section in its panel body, with the output only scrolling sideways', async () => {
     const root = mount(BashTool, {
       id: 'b1',
       name: 'Bash',
@@ -53,8 +53,8 @@ describe('single vertical scroll surface per tool panel body', () => {
     await nextTick();
     root.querySelector<HTMLElement>('.tl-head')!.click();
     await nextTick();
-    expect(root.querySelector('.bash-sec--out .tp-body')?.classList.contains('scroll')).toBe(false);
-    expect(root.querySelector('.bash-sec--out .op')).not.toBeNull();
+    expect(root.querySelector('.bash-sec--cmd > .tp-body.scroll > .bash-cmd')).not.toBeNull();
+    expect(root.querySelector('.bash-sec--out > .tp-body.scroll > .op')).not.toBeNull();
   });
 
   it('renders GenericTool composite content inside the scrolling panel body', async () => {

@@ -62,8 +62,7 @@ function openMatch(match: GrepMatch): void {
 
 <style scoped>
 .tp:has(.match-list) {
-  padding-left: var(--space-2);
-  padding-right: var(--space-2);
+  --tool-panel-padding-x: var(--space-2);
 }
 .match-list {
   display: flex;

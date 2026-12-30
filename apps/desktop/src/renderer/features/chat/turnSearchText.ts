@@ -1765,7 +1765,7 @@ function pushBrowserRetryRun(
 
 function activityRunItemKey(item: ActivityRunItem): string {
   if (item.kind === 'browser-retry') return `retry-${toolStackKey(item)}`;
-  return item.kind === 'tool' ? toolStackKey(item) : `thinking-${item.sourceIndex}`;
+  return item.kind === 'tool' ? toolStackKey(item) : `${item.kind}-${item.sourceIndex}`;
 }
 
 function pushActivityRun(
@@ -1797,8 +1797,8 @@ function pushActivityRun(
         locale,
         browser: { contextOf, recovered: folded.recovered },
       });
-      summary.clauses.forEach((clause, ci) => {
-        if (ci > 0) builder.push(' · ');
+      summary.headline.forEach((clause, ci) => {
+        if (ci > 0) builder.push(t('tools.group.separator'));
         for (const frag of clause.fragments) builder.push(frag.text);
       });
     }
@@ -1811,6 +1811,8 @@ function pushActivityRun(
       const itemState = itemStates?.get(activityRunItemKey(item));
       if (item.kind === 'thinking') {
         pushThinking(builder, item, ctx, itemState);
+      } else if (item.kind === 'notification') {
+        pushNotification(builder, item.items, ctx, itemState);
       } else if (item.kind === 'browser-retry') {
         pushBrowserRetryRun(builder, item, ctx, itemState);
       } else {

@@ -6,10 +6,11 @@ import { Icon } from '../../ui';
 import { track } from '../../client/contracts';
 import { PinScrollKey } from '../../core/contracts';
 import { useToolRowHoverIntent } from './tool-calls/useToolRowHoverIntent';
-import { useScrollFade } from './useScrollFade';
-import { useMaxHeightFold } from './useMaxHeightFold';
-import { GroupChildToggleKey, SoleItemOpenKey } from './tool-calls/toolStatusContext';
+import { useFollowScroll } from './useFollowScroll';
+import { SoleItemOpenKey } from './tool-calls/toolStatusContext';
+import './innerScrollbar.css';
 import './scrollFade.css';
+import './tool-calls/toolPanel.css';
 
 const props = withDefaults(
   defineProps<{
@@ -44,19 +45,17 @@ watch(
 );
 
 const pinScroll = inject(PinScrollKey, () => {});
-const groupChildToggle = inject(GroupChildToggleKey, undefined);
 const headEl = ref<HTMLElement | null>(null);
 const bodyInnerEl = ref<HTMLElement | null>(null);
 
 const { hoverIntent, hoverSkip, onPointerEnter, onPointerLeave } = useToolRowHoverIntent(
   headEl,
-  () => !open.value,
+  () => props.nested && !props.streaming && !open.value,
 );
 
-const { fade, scrollable, followToEnd, measure } = useScrollFade(bodyInnerEl, open);
-const foldStyle = useMaxHeightFold(open, bodyInnerEl);
+const { followToEnd } = useFollowScroll(bodyInnerEl);
 watch(() => props.text, () => {
-  if (open.value) nextTick(() => (props.streaming ? followToEnd() : measure()));
+  if (open.value && props.streaming) nextTick(() => followToEnd());
 });
 
 const instant = ref(false);
@@ -73,7 +72,6 @@ function onHeadClick(): void {
   track('ui_element_toggled', { element: 'thinking_block', expanded: open.value, sample_rate: 1 });
   if (props.streaming) return;
   const el = headEl.value;
-  if (el && groupChildToggle?.(el, opening)) return;
   if (el) nextTick(() => pinScroll(el));
 }
 </script>
@@ -81,7 +79,7 @@ function onHeadClick(): void {
 <template>
   <div
     class="think"
-    :class="{ mob: mobile, open, streaming }"
+    :class="{ mob: mobile, open, streaming, 'no-icon': !nested }"
     :data-hover-intent="hoverIntent ? '' : undefined"
     :data-hover-skip="hoverSkip ? '' : undefined"
   >
@@ -94,22 +92,18 @@ function onHeadClick(): void {
       @pointerenter="onPointerEnter"
       @pointerleave="onPointerLeave"
     >
-      <span class="think-slot" aria-hidden="true">
+      <span v-if="nested" class="think-slot" aria-hidden="true">
         <span class="think-ic"><Icon name="thinking" size="sm" /></span>
         <Icon class="think-car think-car--lead" name="chevron-right" size="sm" />
       </span>
-      <span class="think-title">{{ streaming ? t('thinking.streaming') : t('thinking.panelTitle') }}</span>
+      <span class="think-title" :class="{ 'tool-shimmer-text': streaming }">{{ streaming ? t('thinking.streaming') : t('thinking.panelTitle') }}</span>
+      <Icon v-if="!nested" class="think-car think-car--trail" name="chevron-right" size="sm" aria-hidden="true" />
     </button>
-    <div class="think-body" :class="{ open, instant }" :inert="!open" :style="foldStyle">
-      <div
-        ref="bodyInnerEl"
-        class="think-body-inner scroll-fade-region"
-        :data-fade="fade || undefined"
-        :tabindex="scrollable ? 0 : undefined"
-        :role="scrollable ? 'region' : undefined"
-        :aria-label="scrollable ? t('thinking.panelTitle') : undefined"
-      >
-        <pre class="think-text">{{ text }}</pre>
+    <div class="think-body" :class="{ open, instant }" :inert="!open">
+      <div class="think-body-clip">
+        <div ref="bodyInnerEl" class="think-body-inner scroll-fade-region">
+          <pre class="think-text">{{ text }}</pre>
+        </div>
       </div>
     </div>
   </div>
@@ -233,16 +227,10 @@ function onHeadClick(): void {
   font-weight: var(--weight-regular);
 }
 
-.think.streaming .think-title {
-  animation: ui-breathe 1.6s var(--ease-in-out) infinite;
-}
 @media (prefers-reduced-motion: reduce) {
   .think,
   .think-body {
     transition: none;
-  }
-  .think.streaming .think-title {
-    animation: none;
   }
 }
 
@@ -256,14 +244,36 @@ function onHeadClick(): void {
 .think.open .think-car {
   transform: rotate(90deg);
 }
+.think-car--trail {
+  opacity: 0;
+  transition: transform var(--duration-base) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
+}
+.think-head:hover .think-car--trail,
+.think-head:focus-visible .think-car--trail,
+.think.open .think-car--trail {
+  opacity: 1;
+}
+@media (hover: none), (pointer: coarse) {
+  .think-car--trail {
+    opacity: 1;
+  }
+}
 
 .think-body {
-  max-height: 0;
-  overflow: hidden;
-  transition: max-height var(--duration-base) var(--ease-out);
+  display: grid;
+  grid-template-rows: minmax(0, 0fr);
+  transition: grid-template-rows var(--duration-base) var(--ease-out);
+}
+.think-body.open {
+  grid-template-rows: minmax(0, 1fr);
 }
 .think-body.instant {
   transition: none;
+}
+.think-body-clip {
+  min-width: 0;
+  min-height: 0;
+  overflow: clip;
 }
 .think-body-inner {
   position: relative;
@@ -293,6 +303,9 @@ function onHeadClick(): void {
   pointer-events: none;
 }
 
+.think.no-icon .think-text::before {
+  display: none;
+}
 .mob .think-text {
   color: var(--color-text-muted);
 }

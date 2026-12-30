@@ -191,7 +191,7 @@ describe('GenericTool computer use row', () => {
     app.provide(IconResolverKey, name => ({ render: () => h('svg', { 'data-icon': name }) }));
     app.mount(host);
     await nextTick();
-    expect(host.querySelector('.ar-sum')?.textContent).toBe('3 tool calls');
+    expect(host.querySelector('.ar-sum')?.textContent).toBe('Took 3 actions');
     expect([...host.querySelectorAll('.tl-name')].map((n) => n.textContent)).toEqual(realCalls.map((c) => c.label));
     expect([...host.querySelectorAll('.tl-dim')].map((n) => n.textContent)).toEqual(['com.anysphere.sand']);
     expect(host.textContent).not.toMatch(/[{}"]/);

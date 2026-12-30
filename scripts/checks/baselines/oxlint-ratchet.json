@@ -965,7 +965,7 @@
     "apps/desktop/tests/renderer/browser-address-bar.test.ts": 15,
     "apps/desktop/tests/renderer/browser-overlay-capability.test.ts": 2,
     "apps/desktop/tests/renderer/browser-tab-visibility.test.ts": 2,
-    "apps/desktop/tests/renderer/chat-turn-rendering.test.ts": 11,
+    "apps/desktop/tests/renderer/chat-turn-rendering.test.ts": 8,
     "apps/desktop/tests/renderer/client/app-dialogs.test.ts": 1,
     "apps/desktop/tests/renderer/client/conversation-events.test.ts": 1,
     "apps/desktop/tests/renderer/client/modelThinking.test.ts": 1,

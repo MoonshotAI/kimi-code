@@ -71,7 +71,7 @@ function openFile(): void {
       <span v-if="!hasStats && isWrite && status === 'ok'" class="tl-chip">{{ t('tools.chip.created') }}</span>
     </template>
     <template #body>
-      <ToolPanel flush scroll :copy-text="copyText">
+      <ToolPanel flush scroll :copy-text="copyText" :class="{ 'ed-panel--code-first': rowNamesFile && everOpened && (showDiff || showContent) }">
         <template v-if="!rowNamesFile" #head>
           <span class="ed-path">
             <span v-if="dirName" class="ed-dir"><span class="ed-dir-text">{{ dirName }}</span><span class="ed-dir-sep">/</span></span>
@@ -96,6 +96,9 @@ function openFile(): void {
 </template>
 
 <style scoped>
+.ed-panel--code-first {
+  --tp-content-top: calc(var(--tool-panel-padding-y) + var(--space-1));
+}
 .ed-path {
   min-width: 0;
   overflow: hidden;

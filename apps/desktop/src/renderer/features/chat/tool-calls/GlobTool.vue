@@ -57,8 +57,7 @@ function openPath(path: string): void {
 
 <style scoped>
 .tp:has(.file-list) {
-  padding-left: var(--space-2);
-  padding-right: var(--space-2);
+  --tool-panel-padding-x: var(--space-2);
 }
 .file-list {
   display: flex;
