@@ -345,6 +345,25 @@ function updateDeviceMode(request: BrowserDeviceModeRequest): Promise<void> {
 }
 
 const canOpenInDefaultBrowser = computed(() => /^https?:\/\//i.test(state.value.url));
+const isMuted = computed(() => state.value.muted === true);
+const muteToggleLabel = computed(() =>
+  t(isMuted.value ? 'browser.tabMenu.unmute' : 'browser.tabMenu.mute'),
+);
+
+async function toggleMute(): Promise<void> {
+  if (bridge === null || state.value.url === '') return;
+  localError.value = null;
+  try {
+    adoptState(
+      await bridge.browserTabCommand({
+        browserId: props.browserId,
+        action: isMuted.value ? 'unmute' : 'mute',
+      }),
+    );
+  } catch (error) {
+    localError.value = error instanceof Error ? error.message : String(error);
+  }
+}
 
 async function openInDefaultBrowser(): Promise<void> {
   if (bridge === null || !canOpenInDefaultBrowser.value) return;
@@ -526,6 +545,16 @@ onUnmounted(() => {
         {{ t('panel.collapse') }}
       </Button>
       <BrowserDownloadButton :browser-id="browserId" :active="active && !occluded" @open-all="emit('openSettings', 'downloads')" />
+      <IconButton
+        size="sm"
+        :label="muteToggleLabel"
+        :tooltip="muteToggleLabel"
+        :disabled="state.url === ''"
+        data-testid="browser-mute-toggle"
+        @click="toggleMute"
+      >
+        <Icon :name="isMuted ? 'volume-off' : 'volume'" />
+      </IconButton>
       <IconButton size="sm" :label="t('browser.openInDefaultBrowser')" :tooltip="t('browser.openInDefaultBrowser')" :disabled="!canOpenInDefaultBrowser" @click="openInDefaultBrowser">
         <Icon name="external-link" />
       </IconButton>

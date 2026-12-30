@@ -1249,7 +1249,12 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
       const current = nativeByBrowserId.get(browserIdOf(tab));
       if (current === undefined || used.has(browserIdOf(tab))) continue;
       used.add(browserIdOf(tab));
-      tabs.push(current);
+      const savedPluginTabKey = (tab.payload as BrowserTabPayload | undefined)?.pluginTabKey;
+      const merged =
+        savedPluginTabKey && !(current.payload as BrowserTabPayload).pluginTabKey
+          ? { ...current, payload: { ...(current.payload as BrowserTabPayload), pluginTabKey: savedPluginTabKey } }
+          : current;
+      tabs.push(merged);
     }
     for (const tab of native) if (!used.has(browserIdOf(tab))) tabs.push(tab);
     const activeTab = active?.type === 'browser' ? nativeByBrowserId.get(browserIdOf(active)) : active;

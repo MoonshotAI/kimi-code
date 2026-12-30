@@ -52,6 +52,7 @@ import {
   isPluginVersionAhead,
   isSafePluginDataImageUri,
   isSafePluginSvgDataImageUri,
+  isOriginAllowedByPluginNetwork,
   isUrlAllowedByPluginNetwork,
   normalizePluginOriginPattern,
   parsePluginDeepLink,
@@ -411,6 +412,23 @@ interface PluginInstallConfirmationTarget {
   extraSummaryItems?: UiPluginRuntimePermissionSummaryItem[];
 }
 
+export interface PluginOpenBrowserOptions {
+  tabKey?: string;
+  title?: string;
+  activate?: boolean;
+  muted?: boolean;
+}
+
+export interface UiPluginOpenBrowserInput {
+  url: string;
+  pluginId: string;
+  tabKey?: string;
+  pluginTabKey?: string;
+  title?: string;
+  activate: boolean;
+  muted?: boolean;
+}
+
 export interface UiPluginHostDelegates {
   fillDraft?: (input: { text: string; mode: 'replace' | 'append' }) => void | Promise<void>;
   addComposerAttachments?: (input: {
@@ -423,6 +441,9 @@ export interface UiPluginHostDelegates {
   openPluginPanel?: (entry: UiPluginPanelEntry) => void;
   closePluginPanels?: (pluginId: string, panelId?: string) => void;
   openPluginDetails?: (pluginId: string) => void | Promise<void>;
+  openBrowser?: (
+    input: UiPluginOpenBrowserInput,
+  ) => Promise<{ fallbackExternal?: boolean } | void> | { fallbackExternal?: boolean } | void;
   openExternal?: (url: string) => Promise<void>;
   pickFile?: (input: { accept?: string }) => Promise<UiPluginPickedFilePayload | null>;
   saveFile?: (input: {
@@ -1057,6 +1078,8 @@ function collectProtectedHostUrls(): URL[] {
   return out;
 }
 
+const PROTECTED_HOST_LOOPBACK_PORTS: ReadonlySet<string> = new Set(['10086']);
+
 function targetsProtectedHostOrLoopbackAlias(parsed: URL): boolean {
   const hostOrigin = currentHostOrigin();
   if (hostOrigin !== null && parsed.origin.toLowerCase() === hostOrigin) {
@@ -1064,6 +1087,9 @@ function targetsProtectedHostOrLoopbackAlias(parsed: URL): boolean {
   }
   const candidateIsLoopback = isLoopbackHostname(parsed.hostname);
   const candidatePort = effectiveHttpPort(parsed);
+  if (candidateIsLoopback && PROTECTED_HOST_LOOPBACK_PORTS.has(candidatePort)) {
+    return true;
+  }
   for (const protectedUrl of collectProtectedHostUrls()) {
     if (parsed.origin.toLowerCase() === protectedUrl.origin.toLowerCase()) {
       return true;
@@ -1075,6 +1101,35 @@ function targetsProtectedHostOrLoopbackAlias(parsed: URL): boolean {
   return false;
 }
 
+function throwNetworkDenied(pluginId: string, message: string, method: string): never {
+  recordPluginDiagnostic(pluginId, 'network-denied', message, method);
+  const err = new Error(message);
+  (err as Error & { code?: string }).code = 'NETWORK_ORIGIN_DENIED';
+  throw err;
+}
+
+function assertPluginRuntimeUrlAllowed(
+  instance: PluginSandboxInstance,
+  url: string,
+  parsed: URL,
+  method: string,
+  protectedLabel: string,
+): void {
+  if (targetsProtectedHostOrLoopbackAlias(parsed)) {
+    throwNetworkDenied(
+      instance.pluginId,
+      `URL "${url}" ${protectedLabel} "${instance.pluginId}"`,
+      method,
+    );
+  }
+  if (!isUrlAllowedByPluginNetwork(url, instance.effectivePermissions.network)) {
+    throwNetworkDenied(
+      instance.pluginId,
+      `URL "${url}" is not permitted by plugin "${instance.pluginId}" network permissions`,
+      method,
+    );
+  }
+}
 const FORBIDDEN_RELATIVE_URL_CHARS = /[\u0000-\u001F\u007F\\?#]/;
 const FORBIDDEN_ASSET_TOP_DIRS = new Set(['mcp', 'server', 'hooks']);
 
@@ -2377,7 +2432,12 @@ function permissionsContainAll(
     if (!held.sandbox?.includes(sb)) return false;
   }
   for (const net of query.network ?? []) {
-    if (!held.network?.includes(net)) return false;
+    if (held.network?.includes(net)) continue;
+    let blockedHost = false;
+    try {
+      blockedHost = targetsProtectedHostOrLoopbackAlias(new URL(net));
+    } catch {}
+    if (blockedHost || !isOriginAllowedByPluginNetwork(net, held.network)) return false;
   }
   return true;
 }
@@ -3543,13 +3603,13 @@ async function handleRpcRequest(
       if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
         throw new Error('net.fetch only permits http(s) URLs');
       }
-      if (!isUrlAllowedByPluginNetwork(url, instance.effectivePermissions.network)) {
-        const message = `URL "${url}" is not permitted by plugin "${pluginId}" network permissions`;
-        recordPluginDiagnostic(pluginId, 'network-denied', message, method);
-        const err = new Error(message);
-        (err as Error & { code?: string }).code = 'NETWORK_ORIGIN_DENIED';
-        throw err;
-      }
+      assertPluginRuntimeUrlAllowed(
+        instance,
+        url,
+        parsed,
+        method,
+        'targets a protected host loopback port and is blocked for plugin',
+      );
       const reqMethod =
         typeof params['method'] === 'string' && params['method'].trim().length > 0
           ? params['method'].trim()
@@ -3862,6 +3922,56 @@ async function handleRpcRequest(
       const id = typeof params['id'] === 'string' && params['id'].trim() ? params['id'].trim() : undefined;
       if (id !== undefined) { removeKeepAlivePluginPanel(`${pluginId}:${id}`); delegates.closePluginPanels?.(pluginId, id); }
       else { for (const pid of instance.panels.keys()) removeKeepAlivePluginPanel(`${pluginId}:${pid}`); delegates.closePluginPanels?.(pluginId); }
+      return null;
+    }
+    case 'ui.openBrowser': {
+      const url = typeof params['url'] === 'string' ? params['url'].trim() : '';
+      if (!url || /[\u0000-\u001F\u007F\\]/.test(url)) {
+        throw new Error('ui.openBrowser requires a valid http(s) URL');
+      }
+      let parsed: URL;
+      try {
+        parsed = new URL(url);
+      } catch {
+        throw new Error('ui.openBrowser requires a valid http(s) URL');
+      }
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        throw new Error('ui.openBrowser only permits http(s) URLs');
+      }
+      if (parsed.username !== '' || parsed.password !== '') {
+        throw new Error('ui.openBrowser does not permit embedded URL credentials');
+      }
+      assertPluginRuntimeUrlAllowed(
+        instance,
+        url,
+        parsed,
+        method,
+        'targets a protected host origin and cannot be opened by plugin',
+      );
+      const tabKey =
+        typeof params['tabKey'] === 'string' && params['tabKey'].trim().length > 0
+          ? params['tabKey'].trim().slice(0, 128)
+          : undefined;
+      const title =
+        typeof params['title'] === 'string' && params['title'].trim().length > 0
+          ? params['title'].trim().slice(0, 512)
+          : undefined;
+      const activate = params['activate'] !== false;
+      const muted = typeof params['muted'] === 'boolean' ? params['muted'] : undefined;
+      if (delegates.openBrowser) {
+        const outcome = await delegates.openBrowser({
+          url,
+          pluginId,
+          ...(tabKey !== undefined ? { tabKey, pluginTabKey: `${pluginId}:${tabKey}` } : {}),
+          ...(title !== undefined ? { title } : {}),
+          activate,
+          ...(muted !== undefined ? { muted } : {}),
+        });
+        if (outcome?.fallbackExternal !== true) {
+          return null;
+        }
+      }
+      await openExternalHttpUrl(url);
       return null;
     }
     case 'ui.setViewTitle': {

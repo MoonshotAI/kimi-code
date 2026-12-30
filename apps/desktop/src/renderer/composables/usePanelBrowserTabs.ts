@@ -14,6 +14,13 @@ export interface BrowserPanelHandle {
   reload: () => Promise<unknown>;
 }
 
+export interface OpenBrowserUrlOptions {
+  pluginTabKey?: string;
+  customTitle?: string;
+  activate?: boolean;
+  muted?: boolean;
+}
+
 export function usePanelBrowserTabs(options: {
   panel: ReturnType<typeof usePanelTabs>;
   t: Translator;
@@ -58,12 +65,60 @@ export function usePanelBrowserTabs(options: {
   });
   onUnmounted(() => renameDialog.dispose());
 
-  async function openBrowserUrl(url: string): Promise<void> {
-    const tab = panel.openTab('browser', {
-      browserId: createBrowserId(),
-    } satisfies BrowserTabPayload);
+  async function openBrowserUrl(url: string, openOptions?: OpenBrowserUrlOptions): Promise<void> {
+    const pluginTabKey = openOptions?.pluginTabKey?.trim() || undefined;
+    const hasCustomTitle = openOptions?.customTitle !== undefined;
+    const customTitle = openOptions?.customTitle?.trim().slice(0, 512) || undefined;
+    const shouldActivate = openOptions?.activate !== false;
+    let tab = pluginTabKey
+      ? panel.panelTabs.value.find(
+          (candidate) =>
+            candidate.type === 'browser' &&
+            (candidate.payload as BrowserTabPayload | undefined)?.pluginTabKey === pluginTabKey,
+        )
+      : undefined;
+
+    if (tab && tab.payload !== undefined) {
+      const prevPayload = tab.payload as BrowserTabPayload;
+      if (hasCustomTitle && prevPayload.customTitle !== customTitle) {
+        const nextPayload: BrowserTabPayload = { ...prevPayload, customTitle };
+        if (typeof panel.updateTabPayload === 'function') {
+          panel.updateTabPayload(tab.id, nextPayload);
+        } else {
+          panel.renameBrowserTab(tab.id, customTitle ?? '');
+        }
+      }
+      if (shouldActivate) {
+        panel.activateTab(tab.id);
+      }
+    } else {
+      const payload: BrowserTabPayload = {
+        browserId: createBrowserId(),
+        ...(customTitle !== undefined ? { customTitle } : {}),
+        ...(pluginTabKey !== undefined ? { pluginTabKey } : {}),
+      };
+      tab = shouldActivate
+        ? panel.openTab('browser', payload)
+        : panel.addTabInBackground('browser', payload);
+    }
+
+    const browserId = (tab.payload as BrowserTabPayload).browserId;
     await nextTick();
-    await browserPanel(tab.id)?.navigateTo(url);
+    if (typeof openOptions?.muted === 'boolean') {
+      const state = await getNativeBrowserBridge()?.browserTabCommand({
+        browserId,
+        action: openOptions.muted ? 'mute' : 'unmute',
+      });
+      if (state && panel.panelTabs.value.some((candidate) => candidate.id === tab!.id)) {
+        browserStates.value[tab.id] = state;
+      }
+    }
+    const handle = browserPanel(tab.id);
+    if (handle) {
+      await handle.navigateTo(url);
+    } else {
+      await getNativeBrowserBridge()?.browserNavigate(browserId, url);
+    }
   }
 
   async function openBrowserTab(): Promise<void> {

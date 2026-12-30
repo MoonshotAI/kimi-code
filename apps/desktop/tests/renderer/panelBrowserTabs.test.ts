@@ -31,7 +31,12 @@ vi.mock('../../src/renderer/lib/browserOverlayDialog', () => ({
 
 import { usePanelBrowserTabs } from '../../src/renderer/composables/usePanelBrowserTabs';
 
-type Tab = { id: string; type: string; title: string; payload?: { browserId: string; customTitle?: string } };
+type Tab = {
+  id: string;
+  type: string;
+  title: string;
+  payload?: { browserId: string; customTitle?: string; pluginTabKey?: string };
+};
 type Options = Parameters<typeof usePanelBrowserTabs>[0];
 
 let app: App | undefined;
@@ -50,12 +55,19 @@ function open(titles: string[]) {
       return tab;
     }),
     addTabInBackground: vi.fn((type: string, payload: Tab['payload']) => {
-      const tab: Tab = { id: `t${panelTabs.value.length}`, type, title: 'New', payload };
+      const tab: Tab = { id: `t${panelTabs.value.length}`, type, title: payload?.customTitle || 'New', payload };
       panelTabs.value = [...panelTabs.value, tab];
       return tab;
     }),
+    updateTabPayload: vi.fn((id: string, payload: Tab['payload']) => {
+      panelTabs.value = panelTabs.value.map((tab) =>
+        tab.id === id ? { ...tab, payload, title: payload?.customTitle || tab.title } : tab,
+      );
+    }),
     moveTabAfter: vi.fn(),
-    activateTab: vi.fn(),
+    activateTab: vi.fn((id: string) => {
+      activeTabId.value = id;
+    }),
     renameBrowserTab: vi.fn(),
     closeTab: vi.fn((id: string) => { panelTabs.value = panelTabs.value.filter((tab) => tab.id !== id); }),
   };
@@ -191,4 +203,65 @@ it('leaves a shortcut alone where there is no browser to act on', async () => {
   canOpen.value = false;
   expect(await tabs.browserShortcut('new-tab')).toBe(false);
   expect(panel.openTab).toHaveBeenCalledOnce();
+});
+
+it('reuses a keyed plugin browser tab, updates customTitle, supports background open, and applies single-tab unmute override', async () => {
+  const bridge = browserHost();
+  bridge.browserTabCommand.mockImplementation(async (req: unknown) => ({
+    url: 'http://127.0.0.1:49750/s/tok',
+    title: 'Studio',
+    loading: false,
+    canGoBack: false,
+    canGoForward: false,
+    muted: (req as { action: string }).action === 'mute',
+  }));
+  const { tabs, panel, page } = open([]);
+
+  await tabs.openBrowserUrl('http://127.0.0.1:49750/s/tok1', {
+    pluginTabKey: 'studio-plugin:studio',
+    customTitle: 'Animation Studio',
+    activate: true,
+    muted: false,
+  });
+  expect(panel.panelTabs.value).toHaveLength(1);
+  const firstTab = panel.panelTabs.value[0]!;
+  expect(firstTab.payload).toMatchObject({
+    customTitle: 'Animation Studio',
+    pluginTabKey: 'studio-plugin:studio',
+  });
+  expect(bridge.browserTabCommand).toHaveBeenCalledExactlyOnceWith({
+    browserId: firstTab.payload!.browserId,
+    action: 'unmute',
+  });
+  expect(tabs.browserStates.value[firstTab.id]?.muted).toBe(false);
+  expect(page.navigateTo).toHaveBeenLastCalledWith('http://127.0.0.1:49750/s/tok1');
+
+  await tabs.openBrowserUrl('http://127.0.0.1:51200/s/tok2', {
+    pluginTabKey: 'studio-plugin:studio',
+    customTitle: 'Animation Studio · Demo',
+    activate: true,
+    muted: true,
+  });
+  expect(panel.panelTabs.value).toHaveLength(1);
+  expect(panel.panelTabs.value[0]!.id).toBe(firstTab.id);
+  expect(panel.panelTabs.value[0]!.payload).toMatchObject({
+    browserId: firstTab.payload!.browserId,
+    customTitle: 'Animation Studio · Demo',
+    pluginTabKey: 'studio-plugin:studio',
+  });
+  expect(panel.activateTab).toHaveBeenCalledWith(firstTab.id);
+  expect(bridge.browserTabCommand).toHaveBeenLastCalledWith({
+    browserId: firstTab.payload!.browserId,
+    action: 'mute',
+  });
+  expect(tabs.browserStates.value[firstTab.id]?.muted).toBe(true);
+  expect(page.navigateTo).toHaveBeenLastCalledWith('http://127.0.0.1:51200/s/tok2');
+
+  await tabs.openBrowserUrl('http://127.0.0.1:51200/preview', {
+    pluginTabKey: 'other-plugin:studio',
+    activate: false,
+  });
+  expect(panel.panelTabs.value).toHaveLength(2);
+  expect(panel.addTabInBackground).toHaveBeenCalledTimes(2);
+  expect(panel.openTab).toHaveBeenCalledTimes(1);
 });

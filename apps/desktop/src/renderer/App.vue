@@ -1072,6 +1072,28 @@ onMounted(() => {
       openPluginDetails: (pluginId) => {
         openPluginSettings(pluginId);
       },
+      openBrowser: async (input) => {
+        if (!canUseNativeBrowser() || isMobile.value) {
+          return { fallbackExternal: true };
+        }
+        if (input.activate !== false) {
+          if (sessionShellStore().mainView !== 'chat') {
+            sessionShellStore().mainView = 'chat';
+          }
+          closeDockWorkPanel();
+        }
+        await nextTick();
+        if (!panelTabsRef.value) {
+          return { fallbackExternal: true };
+        }
+        await panelTabsRef.value.openBrowserUrl(input.url, {
+          pluginTabKey: input.pluginTabKey,
+          customTitle: input.title,
+          activate: input.activate,
+          muted: input.muted,
+        });
+        return { fallbackExternal: false };
+      },
     },
   });
   onUnmounted(() => {

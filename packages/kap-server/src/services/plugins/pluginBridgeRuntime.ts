@@ -316,7 +316,7 @@ const WORKTREE_RPC_TIMEOUT_MS = 135000;
 const READY_RETRY_INTERVAL_MS = 150;
 const MAX_READY_RETRIES = 60;
 const NO_DEFAULT_TIMEOUT_RPC_METHODS = new Set(['ui.pickFile', 'ui.saveFile', 'session.runPrompt', 'session.ask', 'session.sendPrompt', 'session.generateTitle', 'session.compact', 'mcp.callTool', 'net.fetch', 'backend.call', 'plugins.install', 'plugins.exportPackage']);
-const WORKSPACE_IO_RPC_METHODS = new Set(['workspace.getGitStatus', 'workspace.listFiles', 'workspace.readText']);
+const WORKSPACE_IO_RPC_METHODS = new Set(['workspace.getGitStatus', 'workspace.listFiles', 'workspace.readText', 'ui.openBrowser']);
 const WORKTREE_RPC_METHODS = new Set(['workspace.createSession', 'workspace.removeWorktree', 'workspace.deleteSession', 'workspace.forkSession', 'session.fork']);
 const resolveDefaultRpcTimeoutMs = (m) => (typeof m !== 'string' ? DEFAULT_RPC_TIMEOUT_MS : NO_DEFAULT_TIMEOUT_RPC_METHODS.has(m) ? 0 : WORKTREE_RPC_METHODS.has(m) ? WORKTREE_RPC_TIMEOUT_MS : WORKSPACE_IO_RPC_METHODS.has(m) ? WORKSPACE_IO_RPC_TIMEOUT_MS : DEFAULT_RPC_TIMEOUT_MS);
 const splitRpcTimeout = (o) => {
@@ -1700,6 +1700,21 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
           const handle = sessionCardHandles.get(id);
           return handle ? handle.setActions(typeof cardIdOrActions === 'string' ? maybeActions : cardIdOrActions) : Promise.resolve();
         },
+      },
+      openBrowser(url, opts) {
+        if (typeof url !== 'string' || !url.trim()) {
+          return Promise.reject(new TypeError('ctx.ui.openBrowser requires a non-empty http(s) URL string'));
+        }
+        if (opts !== undefined && (opts === null || typeof opts !== 'object' || Array.isArray(opts))) {
+          return Promise.reject(new TypeError('ctx.ui.openBrowser options must be an object'));
+        }
+        const [rest, rOpts] = splitRpcTimeout(opts);
+        const payload = { url: url.trim() };
+        if (typeof rest.tabKey === 'string' && rest.tabKey.trim()) payload.tabKey = rest.tabKey.trim().slice(0, 128);
+        if (typeof rest.title === 'string' && rest.title.trim()) payload.title = rest.title.trim().slice(0, 512);
+        if (typeof rest.activate === 'boolean') payload.activate = rest.activate;
+        if (typeof rest.muted === 'boolean') payload.muted = rest.muted;
+        return rpc('ui.openBrowser', payload, rOpts).then(() => undefined);
       },
       registerSessionCard(def) {
         const cardId = String(def?.id ?? '');

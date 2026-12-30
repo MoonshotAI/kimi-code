@@ -3267,4 +3267,153 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
       fakeCardWindow.transferredPort?.close?.();
     }
   });
+
+  it('supports ctx.ui.openBrowser over MessageChannel with loopback wildcard permissions, host port SSRF blocking, tabKey/title/muted forwarding, and Web fallback', async () => {
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const fakeApi = createFakeKimiWebApi();
+    fakeApi.getPluginAssetUrl = (pluginId, relPath) =>
+      `http://127.0.0.1:54123/api/v1/plugins/${pluginId}/assets/${relPath}`;
+    fakeApi.pluginNetFetch = pluginNetFetchSpy;
+    fakeApi.reportPluginDiagnostic = reportPluginDiagnosticSpy;
+    initClientApi(fakeApi);
+
+    (globalThis as { window?: unknown }).window = {
+      location: {
+        href: 'http://127.0.0.1:4173/workspace',
+        origin: 'http://127.0.0.1:4173',
+      },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    };
+
+    const openBrowserCalls: Array<Record<string, unknown>> = [];
+    const openExternalCalls: string[] = [];
+    let simulateWebFallback = false;
+
+    configureUiPluginHostDelegates({
+      openBrowser: async (input) => {
+        openBrowserCalls.push({ ...input });
+        return simulateWebFallback ? { fallbackExternal: true } : { fallbackExternal: false };
+      },
+      openExternal: async (url) => {
+        openExternalCalls.push(url);
+      },
+    });
+
+    const { createKimiBridge } = await loadPluginBridgeModule();
+    const channel = new MessageChannel();
+    const studioCtx = createKimiBridge(
+      adaptNodePortForBrowserBridge(channel.port2),
+      {
+        pluginId: 'studio-plugin',
+        version: '0.1.0',
+      },
+    );
+    attachUiPluginPort(
+      {
+        pluginId: 'studio-plugin',
+        displayName: 'Studio Plugin',
+        version: '0.1.0',
+        manifest: { main: './dist/index.js', entryPath: 'dist/index.js' },
+        declaredPermissions: {
+          network: ['http://127.0.0.1:*', 'http://localhost:*', 'https://docs.example.com'],
+        },
+        effectivePermissions: {
+          network: ['http://127.0.0.1:*', 'http://localhost:*', 'https://docs.example.com'],
+        },
+      },
+      adaptNodePortForBrowserBridge(channel.port1),
+    );
+
+    try {
+      await expect(studioCtx.ui.openBrowser('')).rejects.toThrow(/non-empty http\(s\) URL/);
+      await expect(studioCtx.ui.openBrowser('http://127.0.0.1:49750', [])).rejects.toThrow(
+        /options must be an object/,
+      );
+      await expect(studioCtx.ui.openBrowser('javascript:alert(1)')).rejects.toThrow(
+        /only permits http\(s\) URLs/,
+      );
+      await expect(studioCtx.ui.openBrowser('file:///etc/passwd')).rejects.toThrow(
+        /only permits http\(s\) URLs/,
+      );
+      await expect(studioCtx.ui.openBrowser('data:text/html,<h1>hi</h1>')).rejects.toThrow(
+        /only permits http\(s\) URLs/,
+      );
+      await expect(
+        studioCtx.ui.openBrowser('http://user:secret@127.0.0.1:49750/studio'),
+      ).rejects.toThrow(/credentials/);
+
+      await expect(studioCtx.ui.openBrowser('https://unlisted.example.org/app')).rejects.toThrow(
+        /not permitted/,
+      );
+
+      for (const protectedUrl of [
+        'http://127.0.0.1:54123/api/v1/sessions',
+        'http://localhost:54123/api/v1/meta',
+        'http://127.0.0.1:4173/workspace',
+        'http://127.0.0.1:10086/status',
+      ]) {
+        await expect(studioCtx.ui.openBrowser(protectedUrl)).rejects.toThrow(
+          /protected host origin/,
+        );
+        await expect(studioCtx.net.fetch(protectedUrl)).rejects.toThrow(
+          /protected host loopback port/,
+        );
+      }
+
+      expect(
+        await studioCtx.permissions.contains({
+          network: ['http://127.0.0.1:49750', 'http://localhost:49750'],
+        }),
+      ).toBe(true);
+      expect(
+        await studioCtx.permissions.contains({
+          network: ['http://127.0.0.1:54123'],
+        }),
+      ).toBe(false);
+
+      await studioCtx.ui.openBrowser('http://127.0.0.1:49750/s/tok1', {
+        tabKey: 'studio',
+        title: 'Studio Workbench',
+        muted: false,
+      });
+      expect(openBrowserCalls).toEqual([
+        {
+          url: 'http://127.0.0.1:49750/s/tok1',
+          pluginId: 'studio-plugin',
+          tabKey: 'studio',
+          pluginTabKey: 'studio-plugin:studio',
+          title: 'Studio Workbench',
+          activate: true,
+          muted: false,
+        },
+      ]);
+      expect(openExternalCalls).toEqual([]);
+
+      await studioCtx.ui.openBrowser('http://localhost:49750/s/tok1/preview/1', {
+        tabKey: 'studio',
+        activate: false,
+        muted: true,
+      });
+      expect(openBrowserCalls[1]).toEqual({
+        url: 'http://localhost:49750/s/tok1/preview/1',
+        pluginId: 'studio-plugin',
+        tabKey: 'studio',
+        pluginTabKey: 'studio-plugin:studio',
+        activate: false,
+        muted: true,
+      });
+
+      simulateWebFallback = true;
+      await studioCtx.ui.openBrowser('https://docs.example.com/guide', {
+        tabKey: 'docs',
+        muted: false,
+      });
+      expect(openExternalCalls).toEqual(['https://docs.example.com/guide']);
+    } finally {
+      channel.port1.close();
+      channel.port2.close();
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  });
 });
