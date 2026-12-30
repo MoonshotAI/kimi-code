@@ -360,9 +360,12 @@ useBackStep(() => props.open, leave);
 .body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--space-4); overflow: hidden auto; scrollbar-width: none; padding: var(--space-1) 32px var(--space-4); }
 .body > :deep(.section) { padding: 0 0 6px; }
 .body > :deep(.ui-field > .ui-field__label) { line-height: var(--leading-tight); }
-.role-name { display: flex; align-items: flex-end; gap: 10px; }
-.role-name :deep(.ui-field__label) { line-height: var(--leading-tight); }
-.role-grow { flex: 1; min-width: 0; }
+.role-name { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 10px; row-gap: var(--space-1-5); }
+.role-name :deep(.role-grow) { display: contents; }
+.role-name :deep(.role-grow > .ui-form-field__label) { grid-column: 2; grid-row: 1; }
+.role-name :deep(.role-name-input) { grid-column: 2; grid-row: 2; }
+.role-name :deep(.role-grow > .ui-form-field__message) { grid-column: 2; grid-row: 3; }
+.role-name :deep(.icb) { grid-column: 1; grid-row: 2; align-self: center; }
 .role-instructions { flex: 1 0 auto; }
 .ui-textarea.role-when,
 .ui-textarea.role-text { display: block; padding: var(--space-2) var(--space-3); line-height: 21px; }

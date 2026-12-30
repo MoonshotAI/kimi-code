@@ -161,14 +161,18 @@ describe('thread view', () => {
   it('renames in place, and Escape leaves the name alone', async () => {
     const update = vi.spyOn(projectActions(), 'updateThread').mockResolvedValue(threadOf('tests'));
     const { host } = view(threadOf('tests'));
-    const rename = async (value: string, key: string): Promise<void> => {
+    const openRename = async (): Promise<HTMLElement> => {
       byLabel(host, 'More').click();
       await nextTick();
       [...document.querySelectorAll<HTMLElement>('.thread-menu [role=menuitem]')].find((item) => words(item) === 'Rename')!.click();
       await nextTick();
       await nextTick();
-      const input = host.querySelector<HTMLInputElement>('.thread-title-input')!;
-      input.value = value;
+      return host.querySelector<HTMLElement>('.thread-title-input')!;
+    };
+    const rename = async (value: string, key: string): Promise<void> => {
+      const input = await openRename();
+      input.textContent = value;
+      input.dispatchEvent(new InputEvent('input', { bubbles: true }));
       input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
       await nextTick();
     };
@@ -176,6 +180,27 @@ describe('thread view', () => {
     expect(update).not.toHaveBeenCalled();
     await rename('Checkout on CI', 'Enter');
     expect(update).toHaveBeenCalledWith(sessionId, 'tests', { title: 'Checkout on CI' });
+
+    const field = await openRename();
+    expect(field.getAttribute('contenteditable')).toBe('plaintext-only');
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }));
+    await nextTick();
+    expect(host.querySelector('.thread-title-input')).not.toBeNull();
+
+    const range = document.createRange();
+    range.selectNodeContents(field);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const pasteEvent = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(pasteEvent, 'clipboardData', { value: { getData: () => '中文 名称\n第二行' } });
+    field.dispatchEvent(pasteEvent);
+    await nextTick();
+    expect(field.textContent).toBe('中文 名称第二行');
+
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await nextTick();
+    expect(update).toHaveBeenCalledWith(sessionId, 'tests', { title: '中文 名称第二行' });
   });
 
   it('sends your words as the answer while the thread is asking', async () => {
