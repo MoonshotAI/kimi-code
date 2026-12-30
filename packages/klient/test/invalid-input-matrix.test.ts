@@ -59,6 +59,7 @@ const openModels: FakeModel[] = [];
 
 beforeAll(async () => {
   homeDir = await mkdtemp(join(tmpdir(), 'klient-matrix-home-'));
+  await writeFile(join(homeDir, 'config.toml'), '[prompt_prediction]\nenabled = false\n', 'utf8');
   workRoot = await mkdtemp(join(tmpdir(), 'klient-matrix-work-'));
   ({ app } = bootstrap({ homeDir, clientIdentity: TEST_CLIENT_IDENTITY }, [
     ...logSeed(resolveLoggingConfig({ homeDir, env: process.env })),

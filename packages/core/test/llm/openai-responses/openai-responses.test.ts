@@ -10,6 +10,7 @@ import {
   runGenerate,
   runTransportFixtures,
   sseResponse,
+  TEST_MODEL,
   testModule,
 } from '../harness';
 import { openAIResponsesDecodeFixtures } from './fixtures/decode';
@@ -18,6 +19,28 @@ import { openAIResponsesTransportFixtures } from './fixtures/transport';
 
 describe('OpenAI Responses encode fixtures', () => {
   runEncodeFixtures(openAIResponsesProtocol, openAIResponsesEncodeFixtures, (request) => acceptanceProblems('openai-responses', request.params));
+
+  const spec = { ...TEST_MODEL.spec, maxContextSize: 1024 };
+
+  it.each([-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])(
+    'rejects a Responses request with %i tokens left before transport',
+    (room) => {
+      const module = testModule<never>({ model: { spec, maxOutputTokens: 128 }, usedTokens: 1024 - room });
+      expect(() => openAIResponsesProtocol.encode(module)).toThrow(/at least 16/);
+    },
+  );
+
+  it('rejects an explicitly invalid limit even when the window has room', () => {
+    const module = testModule<never>({ model: { spec, maxOutputTokens: 15 }, usedTokens: 100 });
+    expect(() => openAIResponsesProtocol.encode(module)).toThrow(/output token limit must be at least 16/);
+  });
+
+  it('allows exactly 16 remaining tokens and preserves an omitted output limit', () => {
+    const exact = testModule<never>({ model: { spec, maxOutputTokens: 128 }, usedTokens: 1008 });
+    expect(openAIResponsesProtocol.encode(exact).params.max_output_tokens).toBe(16);
+    const omitted = testModule<never>({ model: { spec, maxOutputTokens: 'none' }, usedTokens: 1024 });
+    expect(openAIResponsesProtocol.encode(omitted).params.max_output_tokens).toBeUndefined();
+  });
 
   it('omits unsigned historic thinking blocks while preserving encrypted reasoning items', () => {
     const assistantTurn = (think: { think: string; encrypted?: string }, text: string) => ({

@@ -1,4 +1,4 @@
-import { mkdir, rmdir, writeFile } from 'node:fs/promises';
+import { access, mkdir, rmdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { createGitRepository, slashPathOf, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
@@ -6,10 +6,12 @@ import {
   agent,
   bash,
   batch,
+  call,
   disconnect,
   finishWith,
   held,
   httpError,
+  paced,
   say,
   think,
   updateGoal,
@@ -110,6 +112,17 @@ test('kimi -p stream-json drops the part of a reply that a lost connection cut o
   ]);
 });
 
+test('kimi -p says on stderr that it tries again and why, and keeps the reply on stdout as it was', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {
+  model.script(httpError(503, { message: 'The example service is not ready yet.' }), say('Answer'));
+  await preparePrintRun(testHome, model);
+
+  const run = startPrint('hello');
+  await run.done;
+
+  expect(run.stdout.text()).toBe('• Answer\n\n');
+  expect(run.stderr.text()).toMatch(/^kimi version \S+\nRetrying \(2\/\d+\) · \S+ · in \ds · 503 · [^\n]*The example service is not ready yet\.\nTo resume this session: [^\n]+\n$/);
+});
+
 test.for([
   {
     outputFormat: 'text',
@@ -132,6 +145,19 @@ test.for([
   const shown = outputFormat === 'text' ? run.stdout.text() : printRecords(run.stdout.text()).filter((row) => row['role'] === 'assistant');
   expect(shown).toEqual(expected);
   expect(model.requests('main')[0]?.texts('user').join('\n')).toContain('use tabs');
+});
+
+test('kimi -p starts the retried reply on a line of its own after the part that a lost connection cut off', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {
+  model.script(held('cut', disconnect(say('half a rep')), 1), say('whole reply'));
+  await preparePrintRun(testHome, model);
+
+  const run = startPrint('hello');
+  await model.hold('cut').reached();
+  await vi.waitFor(() => expect(run.stdout.text()).toContain('half a rep'), { timeout: TIMEOUTS.wait });
+  model.hold('cut').release();
+  await run.done;
+
+  expect(run.stdout.text()).toBe('• half a rep\n\n• whole reply\n\n');
 });
 
 test('kimi -p shows the reason of a hook that blocks the prompt, asks the model nothing and fails without a resume hint', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {
@@ -331,4 +357,61 @@ test.for([
   await expect(run.done).rejects.toThrow(error);
   expect(run.stdout.text()).toBe('');
   expect(model.requests()).toEqual([]);
+});
+
+test('kimi -p stream-json records every call of a reply once, also those that wait for an earlier one', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {
+  const write = (id: string, path: string) => call('Write', { path, content: id }, { id });
+  const asked = (id: string, path: string) => ({ type: 'function', id, function: { name: 'Write', arguments: JSON.stringify({ path, content: id }) } });
+  model.script(
+    batch(say('Writing three files.'), write('one', 'a.txt'), write('two', 'a.txt'), write('three', 'a.txt')),
+    say('Done'),
+  );
+  await preparePrintRun(testHome, model);
+
+  const run = startPrint('hello', { outputFormat: 'stream-json' });
+  await run.done;
+
+  const result = (id: string) => expect.objectContaining({ role: 'tool', tool_call_id: id });
+  expect(printRecords(run.stdout.text()).slice(1, -1)).toEqual([
+    { role: 'assistant', content: 'Writing three files.', tool_calls: [asked('one', 'a.txt'), asked('two', 'a.txt'), asked('three', 'a.txt')] },
+    result('one'),
+    result('two'),
+    result('three'),
+    { role: 'assistant', content: 'Done' },
+  ]);
+});
+
+test.for([
+  {
+    writes: 'its answer',
+    reply: say(['The build ', 'is running ', 'and the tests ', 'are next.']),
+    record: { role: 'assistant', content: 'The build is running and the tests are next.' },
+    last: 'The build is done.',
+  },
+  {
+    writes: 'the next call',
+    reply: bash('echo the tests are next', { id: 'tests', argumentChunks: 4 }),
+    record: { role: 'assistant', tool_calls: [{ type: 'function', id: 'tests', function: { name: 'Bash', arguments: '{"command":"echo the tests are next"}' } }] },
+    last: 'The build and the tests are done.',
+  },
+])('kimi -p stream-json keeps a reply in one record when a background command ends while the model writes $writes', { timeout: TIMEOUTS.server }, async ({ reply, record, last }, { model, testHome }) => {
+  model.script(
+    bash({ command: 'while [ ! -f release.go ]; do sleep 0.1; done; echo built | tee built.txt', description: 'Build', run_in_background: true, timeout: 30 }, { id: 'build' }),
+    held('writing', paced(300, reply), 2),
+    say(last),
+  );
+  await preparePrintRun(testHome, model);
+
+  const run = startPrint('hello', { outputFormat: 'stream-json' });
+  await model.hold('writing').reached();
+  await writeFile(join(testHome.workspace, 'release.go'), '');
+  await vi.waitFor(() => access(join(testHome.workspace, 'built.txt')), { timeout: TIMEOUTS.wait });
+  model.hold('writing').release();
+  await run.done;
+
+  const records = printRecords(run.stdout.text());
+  const at = records.findIndex((row) => row['role'] === 'tool' && row['tool_call_id'] === 'build');
+  expect(records[at]).toMatchObject({ content: 'built\n' });
+  expect(records[at - 1]).toEqual(record);
+  expect(records.filter((row) => row['role'] === 'assistant')).toHaveLength(3);
 });

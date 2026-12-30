@@ -1349,6 +1349,36 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
 
 
 describe('ModelPickerDialog folded models', () => {
+  it.each(['dialog', 'list'])('changes effort on the current folded model without switching models (%s)', async (view) => {
+    const onSelect = vi.fn();
+    const options = {
+      models: {
+        main: makeEffortModel('K3 Flash', 'managed:kimi-code', ['low', 'high'], 'low'),
+        old: { ...makeEffortModel('K3 Legacy', 'managed:kimi-code', ['low', 'high'], 'low'), fold: true },
+        lite: { ...makeEffortModel('K3 Lite', 'managed:kimi-code', ['low', 'high'], 'low'), fold: true },
+      },
+      providers: { 'managed:kimi-code': { displayName: 'Kimi Code' } },
+      currentValue: 'lite',
+      currentThinkingEffort: 'low' as const,
+      onSelect,
+      onCancel: vi.fn(),
+    };
+    if (view === 'dialog') {
+      const { dom, state, vt } = await startDomHost();
+      new ModelPickerDialog(dom, state, options).open();
+      await settle(vt, (s) => s.some((r) => r.includes('Select a model')));
+      vt.sendInput(RIGHT);
+      await vt.waitForRender();
+      vt.sendInput('\r');
+      await settle(vt, () => onSelect.mock.calls.length > 0);
+    } else {
+      const picker = new TabbedModelSelectorComponent(options);
+      picker.handleInput(RIGHT);
+      picker.handleInput('\r');
+    }
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith({ alias: 'lite', thinking: 'high' });
+  });
+
   it('opens More models from the list, expands folded models and selects one', async () => {
     const { state, dom, vt } = await startDomHost({ width: 120, height: 36 });
     const models: Record<string, ModelAlias> = {

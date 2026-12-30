@@ -251,7 +251,10 @@ describe('LocalFetchURLProvider html extraction', () => {
 
   it('separates table cells so columns do not concatenate', async () => {
     const html =
-      '<table><tr><th>名称</th><th>超时</th><th>次数</th></tr><tr><td>甲</td><td>30</td><td>5</td></tr></table>';
+      '<table><tr><th>名称</th><th>超时</th><th>次数</th></tr>' +
+      '<tr><td>甲</td><td>30</td><td>5</td></tr>' +
+      '<tr><td>乙</td><td></td><td>2</td></tr>' +
+      '<tr><td>linux|macos</td><td>60</td><td>3</td></tr></table>';
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(htmlPage(html));
     const provider = new LocalFetchURLProvider({ fetchImpl });
 
@@ -261,7 +264,10 @@ describe('LocalFetchURLProvider html extraction', () => {
     expect(result.content).toContain('30');
     expect(result.content).toContain('5');
     expect(result.content).toContain('|');
-    expect(result.content).toContain('| 30 | 5 |');
+    expect(result.content).toContain('| 名称 | 超时 | 次数 |');
+    expect(result.content).toContain('| 甲 | 30 | 5 |');
+    expect(result.content).toMatch(/\| 乙 \| *\| 2 \|/);
+    expect(result.content).toContain('| linux\\|macos | 60 | 3 |');
     expect(result.content).not.toContain('305');
   });
 

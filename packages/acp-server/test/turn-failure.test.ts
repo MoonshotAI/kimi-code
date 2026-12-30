@@ -37,7 +37,7 @@ async function inAcpSession(
   clientCapabilities: ClientCapabilities = {},
 ): Promise<void> {
   await fixtures.model.listen();
-  await writeKimiConfig(fixtures.testHome.dataDir, mergeKimiConfig(fakeModelConfig(fixtures.model), config));
+  await writeKimiConfig(fixtures.testHome.dataDir,{ ...mergeKimiConfig(fakeModelConfig(fixtures.model), config), promptPrediction: { enabled: false } });
   const client = await createTestClient({ homeDir: fixtures.testHome.dataDir });
   try {
     await client.send('initialize', { protocolVersion: 1, clientCapabilities });

@@ -217,6 +217,23 @@ export class AuthFlowController {
     }
   }
 
+  async noteManagedLoginRejected(): Promise<boolean> {
+    let status: Awaited<ReturnType<KimiHarness['auth']['status']>>;
+    try {
+      status = await this.host.harness.auth.status(DEFAULT_OAUTH_PROVIDER_NAME);
+    } catch {
+      return false;
+    }
+    const rejected = status.providers.some(
+      (provider) =>
+        provider.providerName === DEFAULT_OAUTH_PROVIDER_NAME && provider.revoked === true,
+    );
+    if (rejected && this.activeModelUsesManagedOAuth()) {
+      this.host.setAuthRequired(true);
+    }
+    return rejected;
+  }
+
   private activeModelUsesManagedOAuth(): boolean {
     const appState = this.host.state?.appState;
     if (appState === undefined) return true;

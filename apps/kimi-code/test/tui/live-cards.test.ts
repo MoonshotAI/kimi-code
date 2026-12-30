@@ -344,6 +344,28 @@ describe('commands the user can move to the background', () => {
     expect(live.screen()).not.toContain(hint);
   });
 
+  it.each([
+    ['regular', ' ● Ran a command · $ sleep 30'],
+    ['fullscreen', '   $ sleep 30'],
+  ] as const)('leave a finished call behind in the %s layout, also when the command outlives the turn', async (layout, shown) => {
+    const live = await startLiveTui({}, { toolCallDensity: 'compact', thinking: 'grouped' }, layout);
+    live.emit({ type: 'turn.started', turnId: 1, origin: { kind: 'user' } }, step(1), call('b1', 'Bash', { command: 'sleep 30' }), progress('b1'));
+    await settle();
+    expect(live.screen()).toContain('Running');
+
+    live.emit(progress('b1', { detached: true }));
+    await settle(1_000);
+    expect(live.screen()).not.toContain('Running');
+
+    live.emit({ type: 'turn.ended', turnId: 1, reason: 'completed', continuation: 'none' });
+    await settle(1_000);
+    expect(live.screen()).toBe(shown);
+
+    live.emit(result('b1', 'done'));
+    await settle(1_000);
+    expect(live.screen()).toBe(shown);
+  });
+
   it('do not offer it any more once the turn was stopped', async () => {
     const live = await startTwoCommands();
     await settle(11_000);

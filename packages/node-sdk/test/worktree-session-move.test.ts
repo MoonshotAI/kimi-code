@@ -51,7 +51,7 @@ function waitForEvent(
 }
 
 async function configureFakeProvider(harness: KimiHarness): Promise<void> {
-  await harness.setConfig({
+  await harness.setConfig({ ...{
     providers: {
       local: {
         type: 'kimi',
@@ -67,7 +67,7 @@ async function configureFakeProvider(harness: KimiHarness): Promise<void> {
       },
     },
     defaultModel: 'fake-model',
-  });
+  }, promptPrediction: { enabled: false } });
 }
 
 describe('worktree session move & KV prefix cache', () => {

@@ -197,7 +197,7 @@ test('lets a second client delete an active session without the aborted turn rec
 
 processTest('lets two processes read an occupied session and take turns writing without duplicating history', { timeout: 120_000 }, async ({ testHome, model }) => {
   await model.listen();
-  await writeKimiConfig(testHome.dataDir, { ...fakeModelConfig(model, { type: 'openai' }), defaultPermissionMode: 'yolo' });
+  await writeKimiConfig(testHome.dataDir, { ...{ ...fakeModelConfig(model, { type: 'openai' }), defaultPermissionMode: 'yolo' }, promptPrediction: { enabled: false } });
   model.script(say('P1 first answer.'), held('p1-second-reply', say('P1 second answer.')), say('P2 answer.'), say('P1 reloaded answer.'));
   const servers: KapProcess[] = [];
   try {

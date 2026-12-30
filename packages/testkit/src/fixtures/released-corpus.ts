@@ -8,6 +8,12 @@ export const RELEASED_PACKAGE = '@moonshot-ai/kimi-code';
 export const RELEASED_PROMPT = 'Remember this greeting.';
 export const RELEASED_ANSWER = 'Hello from the released writer.';
 export const RELEASED_WORKSPACE = 'old-workspace';
+export const UNDONE_PROMPT = 'Take this question back.';
+export const UNDONE_ANSWER = 'This answer was taken back.';
+export const AFTER_UNDO_PROMPT = 'Ask something else instead.';
+export const AFTER_UNDO_ANSWER = 'Here is half of the other answer.';
+export const STEER_PROMPT = 'Make it shorter.';
+export const STEERED_ANSWER = 'Here is the shorter answer.';
 export const RICH_FIRST_PROMPT = 'Read a.log.';
 export const RICH_FINAL_ANSWER = 'The goal is complete.';
 export const RICH_CONTINUE_PROMPT = 'Continue the released session.';
@@ -33,7 +39,7 @@ const EXPECTED_DIR = 'expected/';
 const PROJECT_LISTS = new Set(['projects.json', 'workspaces.json']);
 const WORK_DIR_KEY = /^sessions\/(wd_[^/]+)\//;
 
-export type CorpusRecipe = 'greeting' | 'rich' | 'interactive' | 'tools' | 'interactive-tools';
+export type CorpusRecipe = 'greeting' | 'rich' | 'interactive' | 'tools' | 'interactive-tools' | 'undo-and-steer';
 
 export interface CorpusManifest {
   readonly writer: string;

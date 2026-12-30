@@ -108,6 +108,11 @@ function toggleAutoSessionTitle(): void {
   emit('updateConfig', { autoSessionTitle: !enabled } as Partial<AppConfig>);
 }
 
+function togglePromptPrediction(): void {
+  const enabled = props.config?.promptPrediction?.enabled !== false;
+  emit('updateConfig', { promptPrediction: { enabled: !enabled } });
+}
+
 const globalAgentsMdSettingRef = ref<InstanceType<typeof GlobalAgentsMdSetting> | null>(null);
 const globalAgentsMdOpen = ref(false);
 
@@ -183,6 +188,19 @@ defineExpose({ confirmDiscard, reset, scrollToRunningSendMode });
               :model-value="inlineSlashTrigger"
               :label="t('settings.inlineSlashTrigger')"
               @update:model-value="setInlineSlashTrigger"
+            />
+          </template>
+        </SettingsRow>
+        <SettingsRow
+          lines="two"
+          :label="t('settings.promptPrediction')"
+          :description="t('settings.promptPredictionHint')"
+        >
+          <template #trail>
+            <Switch
+              :model-value="config?.promptPrediction?.enabled !== false"
+              :label="t('settings.promptPrediction')"
+              @update:model-value="togglePromptPrediction"
             />
           </template>
         </SettingsRow>

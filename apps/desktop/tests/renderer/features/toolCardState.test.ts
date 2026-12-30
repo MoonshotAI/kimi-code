@@ -233,6 +233,21 @@ describe('refactored tool cards render and interact', () => {
     expect(openFile).toHaveBeenCalledExactlyOnceWith({ path: '/repo/src/b.ts' });
   });
 
+  it('leaves the deny rule notice out of the search cards', async () => {
+    mountTool(GlobTool, tool('gl2', 'Glob', '{"pattern":"**/*.ts"}', 'ok', {
+      output: ['Files covered by a Read or Glob deny rule are never included in the results.', 'src/a.ts', 'src/b.ts'],
+    }));
+    await settle();
+    expect(host.textContent).toContain('2 files');
+    expect([...host.querySelectorAll('.file-row')].map((row) => row.textContent?.trim())).toEqual(['src/a.ts', 'src/b.ts']);
+    mountTool(GrepTool, tool('gr2', 'Grep', '{"pattern":"TODO"}', 'ok', {
+      output: ['src/a.ts', 'src/b.ts', 'Files covered by a Read deny rule are never included in the results.'],
+    }));
+    await settle();
+    expect(host.textContent).toContain('2 results');
+    expect(host.querySelectorAll('.match-row')).toHaveLength(2);
+  });
+
   it('GrepTool lists matches and opens the clicked path with line number', async () => {
     mountTool(GrepTool, tool('gr1', 'Grep', '{"pattern":"TODO"}', 'ok', {
       output: ['/repo/src/a.ts:12:// TODO fix', 'plain line'],

@@ -941,6 +941,7 @@ export class SessionReplayRenderer {
     const status = formatBackgroundAgentTranscript(
       origin.status === 'completed' ? 'completed' : 'failed',
       meta,
+      origin.status === 'failed' ? { error: task?.stopReason } : undefined,
     );
     const unfinished = UNFINISHED_AGENT_HEADLINES[origin.status];
     const headline = unfinished === undefined ? status.headline : t(unfinished);

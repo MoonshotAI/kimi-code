@@ -155,6 +155,7 @@ import {
     type ForkSessionOptions,
     type MoveSessionOptions,
     changesOpenSession,
+    type CloseSessionOptions,
     createSessionId,
     requestsDirs,
   type ResumeSessionOptions,
@@ -1207,10 +1208,14 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     return ready;
   }
 
-  async close(sessionId: string, reason: Exclude<SessionCloseReason, 'archive'> = 'exit'): Promise<void> {
+  async close(
+    sessionId: string,
+    reason: Exclude<SessionCloseReason, 'archive'> = 'exit',
+    options?: CloseSessionOptions,
+  ): Promise<void> {
     const handle = this.sessions.get(sessionId);
     if (handle === undefined) return;
-    await this.teardownLiveSession(sessionId, handle, reason, false);
+    await this.teardownLiveSession(sessionId, handle, reason, false, options);
     const ended: SessionEndedEvent = { reason };
     this.telemetry.withContext({ session_id: sessionId }).track2('session_ended', ended);
   }

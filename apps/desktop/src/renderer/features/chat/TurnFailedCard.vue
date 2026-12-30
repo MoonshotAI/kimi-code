@@ -12,11 +12,12 @@ export interface TurnFailedError {
   endReason?: string;
 }
 
-const props = withDefaults(defineProps<{ error: TurnFailedError | null; readOnly?: boolean }>(), {
-  readOnly: false,
-});
+const props = withDefaults(
+  defineProps<{ error: TurnFailedError | null; readOnly?: boolean; relogin?: boolean }>(),
+  { readOnly: false, relogin: false },
+);
 
-const emit = defineEmits<{ resume: [] }>();
+const emit = defineEmits<{ resume: []; relogin: [] }>();
 
 const { t } = useI18n();
 
@@ -38,6 +39,7 @@ const meta = computed(() => {
 });
 
 const displayMessage = computed(() => {
+  if (props.relogin) return t('login.rejectedMessage');
   const message = props.error?.message;
   return message === undefined ? '' : formatProviderErrorMessage(message);
 });
@@ -51,7 +53,10 @@ const displayMessage = computed(() => {
       <span v-if="displayMessage" class="tf-sub">{{ displayMessage }}</span>
       <span v-if="meta" class="tf-meta" :title="meta">{{ meta }}</span>
     </div>
-    <Button v-if="!readOnly && error?.endReason !== 'blocked'" variant="outlined" @click="emit('resume')">
+    <Button v-if="!readOnly && relogin" variant="outlined" @click="emit('relogin')">
+      {{ t('login.relogin') }}
+    </Button>
+    <Button v-else-if="!readOnly && error?.endReason !== 'blocked'" variant="outlined" @click="emit('resume')">
       {{ t('conversation.turnFailedResume') }}
     </Button>
   </div>

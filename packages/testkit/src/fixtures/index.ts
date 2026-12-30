@@ -114,6 +114,8 @@ export { FileOwnerError, windowsFileOwners } from '#/fixtures/windows-file-owner
 export { powerShellBrowserStandIn } from '#/fixtures/powershell-browser-stand-in';
 export { programStandIn } from '#/fixtures/program-stand-in';
 export {
+  AFTER_UNDO_ANSWER,
+  AFTER_UNDO_PROMPT,
   corpusDirectory,
   corpusProblems,
   installCorpus,
@@ -144,6 +146,10 @@ export {
   TOOL_INTERACTIVE_MID_PROMPT,
   TOOL_INTERACTIVE_PLAN_ANSWER,
   TOOL_INTERACTIVE_PLAN_PROMPT,
+  STEER_PROMPT,
+  STEERED_ANSWER,
+  UNDONE_ANSWER,
+  UNDONE_PROMPT,
   sha256,
   templateOf,
   type CapturedPaths,

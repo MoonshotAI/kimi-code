@@ -23,6 +23,7 @@ import {
   type Lane,
 } from "@moonshot-ai/testkit/model";
 import { Events } from "../shared/bridge";
+import type { ToolCall, ToolResult } from "../shared/legacy-sdk";
 import type { UIStreamEvent } from "../shared/types";
 import { hydrateReplayAttachments, replaySessionToWebviewEvents } from "../src/runtime/replay-adapter";
 import { SessionRuntime } from "../src/runtime/session-runtime";
@@ -54,7 +55,7 @@ async function createReplayRig(): Promise<ReplayRig> {
     homeDir,
     identity: { productName: "kimi-code-vscode", version: "test", platform: "kimi_code_vscode" },
   });
-  await harness.setConfig({
+  await harness.setConfig({ ...{
     providers: {
       local: {
         type: "kimi",
@@ -71,7 +72,7 @@ async function createReplayRig(): Promise<ReplayRig> {
       },
     },
     defaultModel: MODEL_ALIAS,
-  });
+  }, promptPrediction: { enabled: false } });
   cleanups.push(async () => {
     try {
       await harness.close();
@@ -231,13 +232,20 @@ describe("VS Code replay from a public Node SDK resume state", () => {
   it("restores persisted file and todo displays", async () => {
     const rig = await createReplayRig();
     const filePath = join(rig.workDir, "sample.txt");
+    const draftPath = join(rig.workDir, "draft.txt");
     await writeFile(filePath, "before\n", "utf8");
+    await writeFile(draftPath, "unchanged\n", "utf8");
     rig.replies.script(
       reply(
         call(
           "Edit",
           { path: "sample.txt", old_string: "before", new_string: "after" },
           { id: "edit-call-1" },
+        ),
+        call(
+          "Edit",
+          { path: "draft.txt", old_string: "missing", new_string: "replacement" },
+          { id: "edit-call-2" },
         ),
         call("Write", { path: "created.txt", content: "created content\n" }, { id: "write-call-1" }),
         call(
@@ -264,6 +272,22 @@ describe("VS Code replay from a public Node SDK resume state", () => {
     const state = resumed.getResumeState();
     if (state === undefined) throw new Error("Expected public resume state");
     const events = replaySessionToWebviewEvents(state, resumed.id);
+
+    await expect(readFile(filePath, "utf8")).resolves.toBe("after\n");
+    await expect(readFile(draftPath, "utf8")).resolves.toBe("unchanged\n");
+    const calls = events.flatMap((event) => event.type === "ToolCall" ? [event.payload as ToolCall] : []);
+    const results = events.flatMap((event) => event.type === "ToolResult" ? [event.payload as ToolResult] : []);
+    for (const { id, path, isError } of [
+      { id: "edit-call-1", path: "sample.txt", isError: false },
+      { id: "edit-call-2", path: "draft.txt", isError: true },
+    ]) {
+      const edits = calls.filter((call) => call.id === id);
+      expect(edits, id).toHaveLength(1);
+      expect(JSON.parse(edits[0]!.function.arguments ?? "{}"), id).toMatchObject({ path });
+      expect(results.filter((result) => result.tool_call_id === id), id).toMatchObject([
+        { return_value: { is_error: isError } },
+      ]);
+    }
 
     expect(events).toContainEqual(
       expect.objectContaining({

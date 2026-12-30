@@ -118,6 +118,7 @@ import {
   parseReadLineRange,
   parseSwarmInput,
   parseTodoItems,
+  searchResultLines,
   str,
   SWARM_ROW_STATUS_KEYS,
   swarmRowStatus,
@@ -1351,7 +1352,7 @@ function pushToolCall(
     const isGlob = kind === 'glob';
     const { pattern, dir } = parseGlobToolArgs(parseArgRecord(tool.arg));
     const argText = argFallbackText(tool.arg);
-    const files = (tool.output ?? []).filter((l) => l.trim().length > 0);
+    const files = searchResultLines(tool.output);
     builder.pushBlock(t(isGlob ? 'tools.label.glob' : 'tools.label.ls'));
     if (isGlob && pattern) builder.pushBlock(pattern);
     else if (!isGlob && dir) builder.pushBlock(dir);

@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Checkbox, Icon, IconButton, Spinner, Tooltip } from '../../ui';
-import { formatWorktreeSize, worktreeFailureText, type WorktreeManageRow } from '../../client/lib';
+import { worktreeFailureText, worktreeSizeText, type WorktreeManageRow } from '../../client/lib';
 import { ExpandToggle, StatusLabel } from '../settings/ui';
 import WorktreeOutput from './WorktreeOutput.vue';
 
@@ -24,7 +24,7 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const tr = (key: string, params?: Record<string, unknown>): string => (params === undefined ? t(key) : t(key, params));
 
-const size = computed(() => formatWorktreeSize(props.row.sizeBytes));
+const size = computed(() => worktreeSizeText(props.row, tr));
 
 const note = computed(() => {
   const row = props.row;

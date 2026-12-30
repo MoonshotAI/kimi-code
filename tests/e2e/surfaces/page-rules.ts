@@ -424,7 +424,7 @@ export function pictureProblems(events: readonly PictureEvent[], peerArchives?: 
   let stopped = 0;
   let state: Conversation | undefined;
   let previous: PageSample | undefined;
-  let elsewhere: { readonly path: string; readonly keys: ReadonlySet<string> } | undefined;
+  let elsewhere: { readonly path: string; readonly acts: string; readonly keys: ReadonlySet<string> } | undefined;
   let strays: { readonly from: string; readonly keys: ReadonlySet<string>; readonly texts: readonly string[] } | undefined;
   let sidebarActs = -1;
   let sidebarActedAt = 0;
@@ -444,6 +444,7 @@ export function pictureProblems(events: readonly PictureEvent[], peerArchives?: 
     if ('withdrawn' in event) {
       if (event.withdrawn === 'undo') undone += 1;
       else stopped += 1;
+      if (strays?.from === '/') strays = undefined;
       continue;
     }
     const sample = event;
@@ -461,7 +462,7 @@ export function pictureProblems(events: readonly PictureEvent[], peerArchives?: 
     };
     if (state === undefined || state.document !== sample.document || state.path !== sample.path) {
       strays = undefined;
-      if (state !== undefined && state.document === sample.document && state.last !== undefined && state.last.rows.length > 0) elsewhere = { path: state.path, keys: new Set(state.last.rows.map(({ key }) => key)) };
+      if (state !== undefined && state.document === sample.document && state.last !== undefined && state.last.rows.length > 0) elsewhere = { path: state.path, acts: allActs(state.last), keys: new Set(state.last.rows.map(({ key }) => key)) };
       live = undefined;
       late = new Map();
       hiddenBehind = undefined;
@@ -544,7 +545,9 @@ export function pictureProblems(events: readonly PictureEvent[], peerArchives?: 
       hiddenBehind = undefined;
     }
     const userTexts = new Set(sample.rows.filter(({ kind, content }) => kind === 'user' && content).map(({ text }) => text));
-    if (strays !== undefined && shown && !sample.rows.some(({ key }) => strays!.keys.has(key))) {
+    const opener = sample.rows.find(({ position, content }) => position === 1 && content);
+    if (strays?.from === '/' && opener !== undefined && !strays.keys.has(opener.key) && strays.texts.includes(opener.text)) strays = undefined;
+    if (strays !== undefined && shown && (strays.from !== '/' || opener !== undefined) && !sample.rows.some(({ key }) => strays!.keys.has(key))) {
       report('wrong-conversation', `${sample.path} first showed messages of ${strays.from}: ${listed(strays.texts)}`);
       strays = undefined;
       state = begin(sample);
@@ -590,6 +593,10 @@ export function pictureProblems(events: readonly PictureEvent[], peerArchives?: 
     if (shown || !idle(sample) || !sample.path.startsWith('/sessions/')) current.empty = undefined;
     else current.empty ??= { at: sample.at, sends: sample.sends };
     current.shown ||= shown;
+    if (!shown && elsewhere?.path === '/' && elsewhere.acts === allActs(sample)) {
+      report('message-gone', `the first message of the new conversation left the screen when ${sample.path} opened`);
+      elsewhere = undefined;
+    }
     if (shown && elsewhere !== undefined && elsewhere.path !== sample.path) {
       const shared = sample.rows.filter(({ key, content }) => content && elsewhere!.keys.has(key));
       strays = shared.length > 0 ? { from: elsewhere.path, keys: new Set(shared.map(({ key }) => key)), texts: shared.map(({ text }) => text) } : undefined;

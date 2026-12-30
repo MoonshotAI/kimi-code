@@ -468,7 +468,7 @@ describe('extractTurnSearchSegments', () => {
             name: 'Glob',
             arg: JSON.stringify({ pattern: '**/*.vue', path: 'src/features' }),
             status: 'ok',
-            output: ['src/features/A.vue', 'src/features/B.vue'],
+            output: ['Files covered by a Read or Glob deny rule are never included in the results.', 'src/features/A.vue', 'src/features/B.vue'],
           },
         },
       ],

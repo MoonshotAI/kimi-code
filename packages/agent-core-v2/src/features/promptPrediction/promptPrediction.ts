@@ -1,9 +1,6 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
-import { type FlagDefinitionInput, registerFlagDefinition } from '#/app/flag/flagRegistry';
 import type { ResponseFormat } from '@moonshot-ai/core/llm/request';
 
-export const PROMPT_PREDICTION_FLAG_ID = 'prompt_prediction';
-export const PROMPT_PREDICTION_FLAG_ENV = 'KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION';
 export const PROMPT_PREDICTION_TIMEOUT_MS = 20_000;
 export const PROMPT_PREDICTION_MAX_TURN_AGE_MS = 15 * 60 * 1000;
 export const PROMPT_PREDICTION_MAX_OUTPUT_TOKENS = 512;
@@ -58,21 +55,6 @@ Use "show":"no" if a suggestion could be unsafe or inappropriate, including sens
 Format: 2-12 words, match the user's style and language.
 
 Return JSON matching the provided schema. When suggesting, use {"show":"yes","message":"your suggestion"}. Otherwise use {"show":"no","message":""}. Do not call any tools.`;
-
-export const promptPredictionFlag: FlagDefinitionInput = {
-  id: PROMPT_PREDICTION_FLAG_ID,
-  title: 'Prompt prediction',
-  description: 'Predict the next prompt after a completed main-agent turn while the session is idle.',
-  env: PROMPT_PREDICTION_FLAG_ENV,
-  stages: {
-    tui: 'beta',
-    desktop: 'beta',
-    web: 'beta',
-  },
-  effectTiming: 'immediate',
-};
-
-registerFlagDefinition(promptPredictionFlag);
 
 export const PROMPT_PREDICTION_CANCEL_REASONS = [
   'input',

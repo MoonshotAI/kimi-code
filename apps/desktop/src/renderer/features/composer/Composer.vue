@@ -182,7 +182,7 @@ const builtinPluginDevCommands = computed<readonly SlashCommand[]>(() =>
 );
 
 const promptPredictionIdle = computed(() =>
-  experimentalFlags.value['prompt_prediction'] === true &&
+  configStore().config?.promptPrediction?.enabled !== false &&
   promptPredictionHasTurn.value === true &&
   props.placeholderText === undefined &&
   !starting.value &&

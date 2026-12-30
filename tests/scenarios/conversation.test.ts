@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { bashPathOf, deferred, slashPathOf, solidPng, startFakeMcpHttpServer, TIMEOUTS, writeMcpConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import type { KapFrame, KapItem, KapSession, KapSocket, KapTurn, KapTurnsPage } from '@moonshot-ai/testkit/kap';
-import { agent, bash, batch, call, fakeModelConfig, held, httpError, reply, say, streamError, think, todoList, withoutReminders, withUsage } from '@moonshot-ai/testkit/model';
+import { agent, askUserQuestion, bash, batch, call, fakeModelConfig, held, httpError, reply, say, streamError, think, todoList, withoutReminders, withUsage } from '@moonshot-ai/testkit/model';
 import { test as base, describe, expect } from 'vitest';
 
 import { scenarioFixtures, type ScenarioFixtures } from './support/scenario';
@@ -456,6 +456,26 @@ describe('conversation over KAP', () => {
     expect(await stoppedCommand()).toMatchObject(interrupted);
     await kap.restart();
     expect(await stoppedCommand()).toMatchObject(interrupted);
+  });
+
+  test.for([
+    ['an approval', () => bash('echo later > later.txt')],
+    ['an answer to its question', () => askUserQuestion({ questions: [{ question: 'Which colour?', header: 'Colour', options: [{ label: 'Blue' }, { label: 'Green' }] }] })],
+    ['its subagent', () => agent({ prompt: 'look around', description: 'look' })],
+  ] as const)('shows a tool that was stopped while it waited for %s as stopped, not failed, also after a restart', async ([waitedFor, waitingTool], { kap, model }) => {
+    model.script(waitingTool());
+    model.lane('subagent').unscripted({ reply: held('subagent', say('never said')) });
+    const session = await kap.createSession();
+    const stoppedTool = async () => (await kap.turns(session.id))[0]?.items.find((item) => item.item_id === model.callId(0, 0));
+
+    await kap.prompt(session.id, 'start', { permissionMode: 'manual' });
+    await (waitedFor === 'its subagent' ? model.hold('subagent').reached() : kap.waitForInteraction(session.id));
+    await expect(kap.cancel(session.id)).resolves.toEqual({ cancelled: true });
+    await kap.waitIdle(session.id);
+
+    expect(await stoppedTool()).toMatchObject({ status: 'ended', outcome: 'interrupted' });
+    await kap.restart();
+    expect(await stoppedTool()).toMatchObject({ status: 'ended', outcome: 'interrupted' });
   });
 
   test('keeps a background command running on cancel until the client also asks to stop background work, then tells the model it was stopped', async ({ kap, model }) => {
@@ -960,6 +980,23 @@ describe('conversation over KAP', () => {
     expect((await kap.session(session.id)).last_turn_outcome).toBeUndefined();
   });
 
+  test('reports the kind and the HTTP status of a failed model request to a connected client, over REST and after a restart', async ({ kap, model }) => {
+    model.script(httpError(401, { message: 'The API key was rejected.' }));
+    const session = await kap.createSession();
+    const client = await kap.connect();
+    await client.subscribe(session.id);
+
+    await kap.prompt(session.id, 'hello');
+    await kap.waitIdle(session.id);
+    await client.waitFor((frame) => frame.type === 'turn.ended' && frame['session_id'] === session.id);
+
+    const failed = [{ outcome: 'failed', error: { code: 'provider.auth_error', status_code: 401, message: 'The API key was rejected.' } }];
+    expect(client.turns(session.id)).toMatchObject(failed);
+    expect(await kap.turns(session.id)).toMatchObject(failed);
+    await kap.restart();
+    expect(await kap.turns(session.id)).toMatchObject(failed);
+  });
+
   test('continues an interrupted or failed turn and refuses when nothing is left to continue or a turn is running', async ({ kap, model }) => {
     model.script(
       held('interrupted-answer', say(['half-1 ', 'half-2']), 1),
@@ -1260,7 +1297,7 @@ describe('conversation over KAP', () => {
   });
 
   test('starts a side agent in the permission mode the main agent is using rather than the configured default', async ({ kap, model }) => {
-    await kap.writeConfig({ ...fakeModelConfig(model), defaultPermissionMode: 'manual' });
+    await kap.writeConfig( { ...{ ...fakeModelConfig(model), defaultPermissionMode: 'manual' }, promptPrediction: { enabled: false } });
     await kap.restart();
     const session = await kap.createSession();
     await kap.rest.post(`/api/v1/sessions/${session.id}/profile`, { agent_config: { permission_mode: 'yolo' } });
@@ -1286,11 +1323,11 @@ describe('conversation over KAP', () => {
     onTestFinished(() => preview.close());
     await writeMcpConfig(join(kap.home.dataDir, 'mcp.json'), { preview: { transport: 'http', url: preview.url, deferred: false } });
     const text = fakeModelConfig(model, { modelName: 'text-model', capabilities: ['tool_use'] });
-    await kap.writeConfig({
+    await kap.writeConfig( { ...{
       ...text,
       defaultPermissionMode: 'yolo',
       models: { ...text.models, vision: { provider: 'testkit', model: 'vision-model', maxContextSize: 262_144, capabilities: ['tool_use', 'image_in'] } },
-    });
+    }, promptPrediction: { enabled: false } });
     await kap.restart();
 
     const { id } = await kap.createSession();

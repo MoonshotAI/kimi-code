@@ -115,9 +115,14 @@ export function parseGrepToolArgs(args: Record<string, unknown> | null): { patte
   };
 }
 
+const DENY_RULE_NOTICE = /^Files covered by a .+ deny rule are never included in the results\.$/;
+
+export function searchResultLines(output: readonly string[] | undefined): string[] {
+  return (output ?? []).filter((line) => line.trim().length > 0 && !DENY_RULE_NOTICE.test(line));
+}
+
 export function parseGrepMatches(output: readonly string[] | undefined): GrepMatch[] {
-  return (output ?? [])
-    .filter((raw) => raw.trim().length > 0)
+  return searchResultLines(output)
     .map((raw) => {
       const m = /^(.+?):(\d+)[:-](.*)$/.exec(raw);
       if (m) return { path: m[1], line: Number(m[2]), text: (m[3] ?? '').trim() };
