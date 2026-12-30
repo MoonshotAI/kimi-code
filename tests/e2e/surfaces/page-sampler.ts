@@ -188,13 +188,17 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
     const box = row.getBoundingClientRect();
     const top = Math.max(box.top, view.top);
     const bottom = Math.min(box.bottom, view.bottom);
+    let behindPopup = false;
     for (let y = top + 1; y < bottom; y += LINE) {
       for (const column of COLUMNS) {
         const hit = document.elementFromPoint(box.left + box.width * column, y);
-        if (hit !== null && row.contains(hit) && isContent(hit)) return true;
+        if (hit === null) continue;
+        if (row.contains(hit)) {
+          if (isContent(hit)) return true;
+        } else if (areaOf(hit) === 'popup') behindPopup = true;
       }
     }
-    return false;
+    return behindPopup;
   };
 
   const areaOf = (node: EventTarget | null): string => {
