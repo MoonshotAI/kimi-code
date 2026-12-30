@@ -1,7 +1,8 @@
 import { Disposable, DisposableStore } from '#/_base/di/lifecycle';
 import { isUserCancellation } from '#/_base/utils/abort';
 import { IEventBus } from '#/app/event/eventBus';
-import { onLoopEvent, onLoopTurnStarted } from '#/agent/loop/agentLoopEvent';
+import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
+import { isTurnStartingBlocked } from '#/agent/loop/outcome';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { ContextUndone } from '#/agent/undo/undoService';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -66,14 +67,20 @@ export class SessionOutcomeMirror extends Disposable implements ISessionOutcomeM
         dispatcher.afterRestore('session-outcome-mirror', () => this.reconcileAfterRestore(loop)),
       );
     }
-    subscription.add(onLoopTurnStarted(bus, () => {
+    const onTurnStarted = (): void => {
       this.turnStartedHere = true;
       this.write(undefined);
-    }));
+    };
     subscription.add(
-      onLoopEvent(bus, 'turn.ended', (event, envelope) => {
-        const view = envelope.turn;
-        if (view === undefined || view.startBlocked || !view.gatePassed) return;
+      onLoopEvent(bus, 'turn.started', (event) => {
+        if (event.startBlocked === true) return;
+        onTurnStarted();
+      }),
+    );
+    subscription.add(onLoopEvent(bus, 'turn.resumed', () => onTurnStarted()));
+    subscription.add(
+      onLoopEvent(bus, 'turn.ended', (event) => {
+        if (isTurnStartingBlocked(event.outcome)) return;
         const { outcome } = event;
         if (outcome.type === 'done') {
           this.write('completed', { turnId: event.turnId });

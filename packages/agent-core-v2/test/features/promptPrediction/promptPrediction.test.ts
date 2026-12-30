@@ -186,7 +186,6 @@ function createHarness(options: HarnessOptions = {}) {
       readonly continuation?: TurnContinuation;
       readonly reason?: 'completed' | 'cancelled' | 'failed' | 'blocked';
       readonly outcome?: TurnOutcome;
-      readonly turn?: AgentLoopEvent['turn'];
       readonly endedAt?: number;
     } = {},
   ): void {
@@ -209,7 +208,6 @@ function createHarness(options: HarnessOptions = {}) {
         outcome,
         continuation: overrides.continuation ?? 'none',
       },
-      ...(overrides.turn === undefined ? {} : { turn: overrides.turn }),
     }, endedAt), agent);
   }
 
@@ -330,39 +328,7 @@ describe('SessionPromptPredictionService', () => {
       await expect(continued.service.predict({ predictionId: 'd' })).resolves.toBeNull();
       expect(continued.generatedRequests()).toHaveLength(0);
 
-      continued.endTurn(5, {
-        turn: {
-          id: 5,
-          kind: 'prompt',
-          trigger: 'normal',
-          step: 0,
-          bypassMaxSteps: false,
-          promptOnly: false,
-          pending: [],
-          starting: false,
-          startBlocked: false,
-          gatePassed: false,
-          promptIds: ['p-5'],
-        },
-      });
-      await expect(continued.service.predict({ predictionId: 'd-pregate' })).resolves.toBeNull();
-      expect(continued.generatedRequests()).toHaveLength(0);
-
-      continued.endTurn(6, {
-        turn: {
-          id: 6,
-          kind: 'prompt',
-          trigger: 'normal',
-          step: 0,
-          bypassMaxSteps: false,
-          promptOnly: false,
-          pending: [],
-          starting: false,
-          startBlocked: true,
-          gatePassed: false,
-          promptIds: ['p-6'],
-        },
-      });
+      continued.endTurn(5, { reason: 'blocked' });
       await expect(continued.service.predict({ predictionId: 'd-startblocked' })).resolves.toBeNull();
       expect(continued.generatedRequests()).toHaveLength(0);
 

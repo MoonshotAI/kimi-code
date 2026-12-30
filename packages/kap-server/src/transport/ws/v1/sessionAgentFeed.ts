@@ -197,6 +197,13 @@ class AgentWatch implements IDisposable {
         }),
       });
     }
+    if (loop !== undefined && typeof loop.onDidChangeState === 'function') {
+      this.subscriptions.push({
+        dispose: loop.onDidChangeState(() => {
+          this.schedule();
+        }),
+      });
+    }
     if (announce) this.schedule();
     else this.prime();
   }

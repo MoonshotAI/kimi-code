@@ -37,6 +37,15 @@ describe('AgentTodoService telemetry', () => {
     }));
     bus.publish(new AgentLoopEvent({
       agentId: 'main',
+      event: {
+        type: 'message.appended',
+        turnId: 1,
+        source: 'notify',
+        message: { role: 'user', content: [{ type: 'text', text: 'note' }] },
+      },
+    }));
+    bus.publish(new AgentLoopEvent({
+      agentId: 'main',
       event: { type: 'turn.ended', turnId: 1, outcome },
     }));
 

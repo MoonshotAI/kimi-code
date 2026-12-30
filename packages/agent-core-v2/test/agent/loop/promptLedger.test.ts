@@ -245,16 +245,15 @@ describe('AgentLoopService prompt ledger', () => {
     }
   });
 
-  ledgerTest('never attaches a mismatched LoopTurn when AgentLoopEvent turnId differs (P1-5)', async ({ agent: ctx, model }) => {
+  ledgerTest('carries terminal promptIds on turn.ended without attaching LoopTurn to AgentLoopEvent', async ({ agent: ctx, model }) => {
     ctx.configure({});
     const loop = ctx.get(IAgentLoopService);
     const bus = ctx.get(IEventBus);
     await loop.ready();
-    const mismatches: Array<{ eventType: string; eventTurnId: number; turnId: number }> = [];
+    const endedPromptIds: Array<{ turnId: number; promptIds: readonly string[] | undefined }> = [];
     const sub = bus.subscribe(AgentLoopEvent, (envelope) => {
-      const event = envelope.event;
-      if ('turnId' in event && envelope.turn !== undefined && envelope.turn.id !== event.turnId) {
-        mismatches.push({ eventType: event.type, eventTurnId: event.turnId, turnId: envelope.turn.id });
+      if (envelope.event.type === 'turn.ended') {
+        endedPromptIds.push({ turnId: envelope.event.turnId, promptIds: envelope.event.promptIds });
       }
     });
     try {
@@ -265,7 +264,10 @@ describe('AgentLoopService prompt ledger', () => {
       loop.remind({ role: 'user', content: [{ type: 'text', text: 'parked reminder' }], attributes: { promptId: 'r_m3' } });
       loop.flushReminders();
       await loop.settled();
-      expect(mismatches).toEqual([]);
+      expect(endedPromptIds).toEqual([
+        { turnId: 0, promptIds: ['p_m1'] },
+        { turnId: 1, promptIds: ['p_m2'] },
+      ]);
     } finally {
       sub.dispose();
     }

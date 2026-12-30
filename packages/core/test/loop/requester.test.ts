@@ -1195,22 +1195,20 @@ describe('loop starting-window retraction', () => {
 
       expect(seen).toEqual([['surviving prompt', 'early reminder', 'late reminder']]);
       expect(events.filter((event) => event.type === 'turn.started')).toMatchObject([
-        { turnId: 0, trigger: 'normal', promptIds: ['p_first'] },
-        { turnId: 1, trigger: 'normal', promptIds: ['p_second'] },
+        { turnId: 0, trigger: 'normal', promptIds: ['p_second'] },
       ]);
       expect(events.filter((event) => event.type === 'turn.ended')).toMatchObject([
-        { turnId: 0, outcome: { type: 'aborted' } },
-        { turnId: 1, outcome: { type: 'done' } },
+        { turnId: 0, outcome: { type: 'done' }, promptIds: ['p_second'] },
       ]);
       expect(events.some((event) => event.type === 'message.appended' && event.message !== undefined && extractText(event.message) === 'retracted prompt')).toBe(false);
-      expect(loop.state.nextTurnId).toBe(2);
+      expect(loop.state.nextTurnId).toBe(1);
 
       const projection = loopProjection();
       const folded = events.reduce((state, event, seq) => {
         const record = toLoopRecord(event);
         return record === undefined ? state : projection.reduce(state, { seq, time: 0, event: record as LoopRecord });
       }, projection.initial());
-      expect(folded.nextTurnId).toBe(2);
+      expect(folded.nextTurnId).toBe(1);
       expect(folded.messages).toEqual(loop.state.messages);
 
       const restored = createLoop({
@@ -1224,7 +1222,7 @@ describe('loop starting-window retraction', () => {
       });
       restored.submit(createUserMessage('after cold restore', { promptId: 'p_third' }));
       await restored.waitForIdle();
-      expect(restoredStarts).toEqual([2]);
+      expect(restoredStarts).toEqual([1]);
       await restored.close();
     } finally {
       release.resolve();
@@ -1296,18 +1294,16 @@ describe('loop starting-window retraction', () => {
 
       expect(events.filter((event) => event.type === 'turn.started')).toMatchObject([
         { turnId: 0, trigger: 'normal' },
-        { turnId: 1, trigger: 'normal' },
-        { turnId: 2, trigger: 'notify' },
+        { turnId: 1, trigger: 'notify' },
       ]);
       expect(events.filter((event) => event.type === 'turn.ended')).toMatchObject([
         { turnId: 0, outcome: { type: 'done' } },
-        { turnId: 1, outcome: { type: 'aborted' } },
-        { turnId: 2, outcome: { type: 'done' } },
+        { turnId: 1, outcome: { type: 'done' } },
       ]);
       expect(seen).toHaveLength(3);
       expect(seen[2]?.some((text) => text.includes('bg finished'))).toBe(true);
       expect(seen[2]?.some((text) => text.includes('retract me'))).toBe(false);
-      expect(loop.state.nextTurnId).toBe(3);
+      expect(loop.state.nextTurnId).toBe(2);
     } finally {
       bgDone.resolve();
       startingRelease.resolve();

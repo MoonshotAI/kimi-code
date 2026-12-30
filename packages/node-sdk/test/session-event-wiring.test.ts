@@ -426,35 +426,12 @@ describe('SessionEventWiring status snapshot fold', () => {
     });
     const { sink, events } = collectingSink();
     const wiring = new SessionEventWiring(makeSession([sub]), sink);
-    const turns = new Map<number, NonNullable<AgentLoopEvent['turn']>>();
     const emitCore = (event: Record<string, unknown>, time = 100): void => {
-      if (event['type'] === 'turn.started') {
-        const promptIds = event['promptIds'] as string[];
-        turns.set(event['turnId'] as number, {
-          id: event['turnId'] as number, kind: 'prompt', trigger: event['trigger'] as 'normal',
-          step: 0, bypassMaxSteps: false, promptOnly: false, pending: [], starting: false,
-          startBlocked: false, gatePassed: false, promptIds, headPromptId: promptIds[0],
-        });
-      } else if (event['type'] === 'turn.ended') {
-        const turn = turns.get(event['turnId'] as number);
-        const outcome = event['outcome'] as { type?: string; at?: string } | undefined;
-        if (turn !== undefined && outcome?.type === 'blocked' && outcome.at === 'turn.starting') {
-          turns.set(turn.id, { ...turn, startBlocked: true, gatePassed: false });
-        }
-      } else if (event['type'] === 'message.appended' && event['source'] === 'normal') {
-        const turn = turns.get(event['turnId'] as number);
-        const message = event['message'] as NonNullable<AgentLoopEvent['turn']>['message'];
-        if (turn !== undefined && message !== undefined) {
-          turns.set(turn.id, { ...turn, message, origin: message.attributes?.origin, headPromptId: message.attributes?.promptId ?? turn.headPromptId });
-        }
-      }
-      const turn = typeof event['turnId'] === 'number' ? turns.get(event['turnId']) : undefined;
       sub.bus.emit({
         type: 'agent.loop.event',
         agentId: 'agent-1',
         time,
         event,
-        ...(turn === undefined ? {} : { turn }),
       });
     };
     try {
@@ -462,12 +439,14 @@ describe('SessionEventWiring status snapshot fold', () => {
         type: 'turn.started',
         turnId: 5,
         trigger: 'normal',
+        startBlocked: true,
         promptIds: ['blocked-prompt'],
       });
       emitCore({
         type: 'turn.ended',
         turnId: 5,
         outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked', message: 'Policy gate' } },
+        promptIds: ['blocked-prompt'],
         durationMs: 0,
         continuation: 'none',
       });

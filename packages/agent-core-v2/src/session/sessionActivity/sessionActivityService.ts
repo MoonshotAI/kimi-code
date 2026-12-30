@@ -67,6 +67,7 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
 
   private readonly agentSubscriptions = new Map<string, IDisposable>();
   private readonly activeStepTurns = new Map<string, number>();
+  private readonly promptOnlyTurnIds = new Map<string, Set<number>>();
   private activeAt = Date.now();
 
   constructor(
@@ -93,6 +94,7 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
         this.agentSubscriptions.get(agent.agentId)?.dispose();
         this.agentSubscriptions.delete(agent.agentId);
         this.activeStepTurns.delete(agent.agentId);
+        this.promptOnlyTurnIds.delete(agent.agentId);
         if (this.folds.delete(agent.agentId)) this.recompute('agent_lifecycle');
       }),
     );
@@ -141,6 +143,11 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
         dispose: coreLoop.onDidChangeQueue(() => this.syncLoopWork(handle.id)),
       });
     }
+    if (coreLoop !== undefined && typeof coreLoop.onDidChangeState === 'function') {
+      subscriptions.add({
+        dispose: coreLoop.onDidChangeState(() => this.syncLoopWork(handle.id)),
+      });
+    }
     const compaction = tryGet(handle, IAgentFullCompactionService);
     if (compaction !== undefined && typeof compaction.onDidChangePendingManual === 'function') {
       subscriptions.add(
@@ -159,11 +166,22 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
           return;
         }
         if (event.type === 'turn.started') {
+          if (event.promptOnly === true) {
+            let promptOnly = this.promptOnlyTurnIds.get(handle.id);
+            if (promptOnly === undefined) {
+              promptOnly = new Set();
+              this.promptOnlyTurnIds.set(handle.id, promptOnly);
+            }
+            promptOnly.add(event.turnId);
+          }
           this.syncLoopWork(handle.id);
           return;
         }
         if (event.type === 'message.appended') {
-          if ((event.source === 'normal' || event.source === 'notify') && envelope.turn?.promptOnly === true) {
+          if (
+            (event.source === 'normal' || event.source === 'notify') &&
+            this.promptOnlyTurnIds.get(handle.id)?.has(event.turnId) === true
+          ) {
             this.markTurnStarted(handle.id, event.turnId);
           }
           return;
@@ -177,10 +195,9 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
           return;
         }
         if (event.type !== 'turn.ended') return;
-        const hadActiveStep =
-          this.activeStepTurns.get(handle.id) === event.turnId ||
-          (envelope.turn !== undefined && envelope.turn.promptOnly && envelope.turn.gatePassed);
-        if (this.activeStepTurns.get(handle.id) === event.turnId) this.activeStepTurns.delete(handle.id);
+        this.promptOnlyTurnIds.get(handle.id)?.delete(event.turnId);
+        const hadActiveStep = this.activeStepTurns.get(handle.id) === event.turnId;
+        if (hadActiveStep) this.activeStepTurns.delete(handle.id);
         const stillRunning = tryGet(handle, IAgentLoopService)?.loop?.state.status === 'running';
         this.patchFold(handle.id, (fold) => ({
           ...fold,

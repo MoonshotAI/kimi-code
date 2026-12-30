@@ -649,6 +649,7 @@ async function runNativeTurn(
   const promptId = randomUUID();
   let turnId: number | undefined;
   let sawOutputStep = false;
+  const committedTurnIds = new Set<number>();
   let finishTurnOutcome!: (outcome: LoopRunResult) => void;
   let failTurnOutcome!: (error: Error) => void;
   const turnOutcome = new Promise<LoopRunResult>((resolve, reject) => {
@@ -659,32 +660,38 @@ async function runNativeTurn(
     if (envelope.agentId !== agent.id) return;
     const { event } = envelope;
     dispatchCanonicalLoopPrintEvent(writer, event);
-    if (event.type === 'turn.ended' && shouldRecordPrintTurnEnding(envelope)) {
-      turnEndings.push(toPrintTurnEnding(event));
-    }
     if (event.type === 'turn.started') {
       if (event.promptIds.includes(promptId)) turnId = event.turnId;
       return;
     }
+    if (event.type === 'turn.resumed') {
+      committedTurnIds.add(event.turnId);
+      return;
+    }
     if (event.type === 'message.appended' && (event.source === 'normal' || event.source === 'notify')) {
+      committedTurnIds.add(event.turnId);
       if (event.promptId === promptId && turnId === undefined) turnId = event.turnId;
       return;
     }
-    if (event.type === 'step.started' && turnId !== undefined && event.turnId === turnId) {
-      sawOutputStep = true;
+    if (event.type === 'step.started') {
+      committedTurnIds.add(event.turnId);
+      if (turnId !== undefined && event.turnId === turnId) sawOutputStep = true;
       return;
     }
     if (event.type === 'turn.ended') {
+      const committed = committedTurnIds.delete(event.turnId);
+      if (shouldRecordPrintTurnEnding(event, committed)) {
+        turnEndings.push(toPrintTurnEnding(event));
+      }
       const mine = turnId !== undefined
         ? event.turnId === turnId
-        : (envelope.turn?.promptIds.includes(promptId) ?? false);
+        : (event.promptIds?.includes(promptId) ?? false);
       if (!mine) return;
       if (
         event.turnId === turnId &&
-        envelope.turn !== undefined &&
-        !envelope.turn.gatePassed &&
-        !envelope.turn.startBlocked &&
-        !envelope.turn.promptIds.includes(promptId) &&
+        !committed &&
+        !(event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') &&
+        event.promptIds?.includes(promptId) !== true &&
         loop.promptSnapshot(promptId)?.state === 'pending'
       ) {
         turnId = undefined;
@@ -1009,10 +1016,11 @@ export interface PrintTurnEnding {
 }
 
 export function shouldRecordPrintTurnEnding(
-  envelope: Pick<AgentLoopEvent, 'event' | 'turn'>,
-): envelope is Pick<AgentLoopEvent, 'turn'> & { readonly event: Extract<LoopEmitted, { type: 'turn.ended' }> } {
-  if (envelope.event.type !== 'turn.ended') return false;
-  return envelope.turn === undefined || envelope.turn.startBlocked || envelope.turn.gatePassed;
+  event: LoopEmitted,
+  committed: boolean,
+): event is Extract<LoopEmitted, { type: 'turn.ended' }> {
+  if (event.type !== 'turn.ended') return false;
+  return committed || (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting');
 }
 
 export interface PrintTurnEndings {

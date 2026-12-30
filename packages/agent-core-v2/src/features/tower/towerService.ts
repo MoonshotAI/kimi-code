@@ -8,9 +8,9 @@ import { userCancellationReason } from '#/_base/utils/abort';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IAgentTodoService } from '#/features/todo/todoService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
-import { onLoopEvent, onLoopTurnStarted, turnStartFromFacts } from '#/agent/loop/agentLoopEvent';
+import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService, type LoopNotifyHandle } from '#/agent/loop/loop';
-import { isRecordedTurnEndedEnvelope, turnEndedFactsOf, type TurnEndedFacts } from '#/agent/loop/outcome';
+import { turnEndedFactsOf, type TurnEndedFacts } from '#/agent/loop/outcome';
 import { IWireService } from '#/wire/wire';
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { WarningIssued } from '#/agent/profile/profileOps';
@@ -241,43 +241,42 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
         }),
       );
     }
-    this._register(
-      onLoopTurnStarted(eventBus, (view, envelope) => {
-        if (this.agentCtx.agentId !== 'main') return;
-        if (!this.isActive) return;
-        if (envelope.agentId !== this.agentCtx.agentId) return;
-        const started = turnStartFromFacts(view);
-        if (started.origin.kind !== 'injection' || started.origin.variant !== TOWER_INBOX_WAKE_VARIANT) {
-          return;
+    const onTurnStarted = (turnId: number, origin: PromptOrigin | undefined, agentId: string): void => {
+      if (this.agentCtx.agentId !== 'main' || agentId !== this.agentCtx.agentId) return;
+      if (!this.isActive) return;
+      if (origin?.kind !== 'injection' || origin.variant !== TOWER_INBOX_WAKE_VARIANT) {
+        return;
+      }
+      this.wakeTurnId = turnId;
+      this.wakeTurnBatch = this.inboxWakeLastNotified;
+      this.consecutiveAutoWakes += 1;
+    };
+    this._register(onLoopEvent(eventBus, 'turn.started', (event, envelope) => {
+      if (event.startBlocked === true) return;
+      onTurnStarted(event.turnId, event.origin as PromptOrigin | undefined, envelope.agentId);
+    }));
+    this._register(onLoopEvent(eventBus, 'turn.resumed', (event, envelope) => {
+      onTurnStarted(event.turnId, event.origin as PromptOrigin | undefined, envelope.agentId);
+    }));
+    this._register(onLoopEvent(eventBus, 'turn.ended', (event, envelope) => {
+      if (this.agentCtx.agentId !== 'main' || envelope.agentId !== this.agentCtx.agentId) return;
+      const ended = turnEndedFactsOf(event);
+      if (ended.turnId === this.wakeTurnId) {
+        this.wakeTurnId = undefined;
+        if (!this.wakeAbortedForUserPrompt) {
+          this.wakeTurnBatch = undefined;
+          this.settleWakeTurnOutcome(ended);
         }
-        this.wakeTurnId = view.id;
-        this.wakeTurnBatch = this.inboxWakeLastNotified;
-        this.consecutiveAutoWakes += 1;
-      }),
-    );
-    this._register(
-      onLoopEvent(eventBus, 'turn.ended', (event, envelope) => {
-        if (this.agentCtx.agentId !== 'main') return;
-        if (envelope.agentId !== this.agentCtx.agentId) return;
-        if (!isRecordedTurnEndedEnvelope(event, envelope.turn)) return;
-        const ended = turnEndedFactsOf(event);
-        if (ended.turnId === this.wakeTurnId) {
-          this.wakeTurnId = undefined;
-          if (!this.wakeAbortedForUserPrompt) {
-            this.wakeTurnBatch = undefined;
-            this.settleWakeTurnOutcome(ended);
-          }
-          return;
-        }
-        if (!this.wakeAbortedForUserPrompt) return;
-        if (this.loop === undefined || this.loop.snapshot().queue.length > 0) return;
-        this.wakeAbortedForUserPrompt = false;
-        const batch = this.wakeTurnBatch;
-        this.wakeTurnBatch = undefined;
-        if (batch !== undefined) this.requeueInboxWake(batch);
-        this.scheduleInboxWake();
-      }),
-    );
+        return;
+      }
+      if (!this.wakeAbortedForUserPrompt) return;
+      if (this.loop === undefined || this.loop.snapshot().queue.length > 0) return;
+      this.wakeAbortedForUserPrompt = false;
+      const batch = this.wakeTurnBatch;
+      this.wakeTurnBatch = undefined;
+      if (batch !== undefined) this.requeueInboxWake(batch);
+      this.scheduleInboxWake();
+    }));
     this._register(
       eventBus.subscribe(PromptSubmitted, (event) => {
         if (this.agentCtx.agentId !== 'main') return;

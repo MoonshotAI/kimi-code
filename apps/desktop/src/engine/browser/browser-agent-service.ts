@@ -2,8 +2,8 @@ import { IInstantiationService } from '@moonshot-ai/agent-core-v2/_base/di/insta
 import type { IDisposable } from '@moonshot-ai/agent-core-v2/_base/di/lifecycle';
 import { Service } from '@moonshot-ai/agent-core-v2/_base/di/service';
 import { Emitter } from '@moonshot-ai/agent-core-v2/_base/event';
+import { onLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
-import { onLoopEvent, onLoopTurnStarted } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
 import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
 import { IImageLimitsService } from '@moonshot-ai/agent-core-v2/agent/media/imageLimits';
 import { mcpResultToToolResultData, mcpResultToToolReturn } from '@moonshot-ai/agent-core-v2/features/mcp/agent/output';
@@ -134,10 +134,13 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
         this.mainTurns.start(turnId);
         host.observeMainTurn(sessionId, turnId);
       };
-      this._register(onLoopTurnStarted(eventBus, view => onMainStarted(view.id)));
-      this._register(onLoopEvent(eventBus, 'turn.ended', (event, envelope) => {
-        const view = envelope.turn;
-        if (view === undefined || view.startBlocked || !view.gatePassed) return;
+      this._register(onLoopEvent(eventBus, 'turn.started', (event) => {
+        if (event.startBlocked === true) return;
+        onMainStarted(event.turnId);
+      }));
+      this._register(onLoopEvent(eventBus, 'turn.resumed', (event) => onMainStarted(event.turnId)));
+      this._register(onLoopEvent(eventBus, 'turn.ended', (event) => {
+        if (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') return;
         this.mainTurns.finish(event.turnId);
       }));
       this._register({ dispose: () => this.mainTurns.finish() });
@@ -159,10 +162,13 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
           }
         },
       });
-      this._register(onLoopTurnStarted(eventBus, () => stateChanged.fire()));
-      this._register(onLoopEvent(eventBus, 'turn.ended', (event, envelope) => {
-        const view = envelope.turn;
-        if (view === undefined || view.startBlocked || !view.gatePassed) return;
+      this._register(onLoopEvent(eventBus, 'turn.started', (event) => {
+        if (event.startBlocked === true) return;
+        stateChanged.fire();
+      }));
+      this._register(onLoopEvent(eventBus, 'turn.resumed', () => stateChanged.fire()));
+      this._register(onLoopEvent(eventBus, 'turn.ended', (event) => {
+        if (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') return;
         stateChanged.fire();
         host.finishSubagentTurn(sessionId, { agentId, generation, turnId: event.turnId });
       }));

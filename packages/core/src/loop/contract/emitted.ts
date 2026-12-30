@@ -1,4 +1,4 @@
-import type { Message, ToolCall, ToolDescription, UserMessage,
+import type { Message, PromptOrigin, ToolCall, ToolDescription, UserMessage,
 } from '#/llm/message';
 import type { LlmRunEvent } from '#/llm/response';
 import type { ToolExecutionStatus } from '#/tool/types';
@@ -83,6 +83,8 @@ export type LoopEmitted =
       turnId: number;
       trigger: TurnTrigger;
       promptOnly?: true;
+      startBlocked?: true;
+      origin?: PromptOrigin;
       promptIds: readonly string[];
     }
   | {
@@ -90,6 +92,7 @@ export type LoopEmitted =
       turnId: number;
       step: number;
       trigger: TurnTrigger;
+      origin?: PromptOrigin;
       promptIds: readonly string[];
     }
   | {
@@ -115,6 +118,7 @@ export type LoopEmitted =
       type: 'turn.ended';
       turnId: number;
       outcome: TurnOutcome;
+      promptIds?: readonly string[];
       durationMs?: number;
       continuation?: TurnContinuation;
     }

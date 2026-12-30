@@ -1554,20 +1554,8 @@ describe('server-v2 /api/v1 prompts', () => {
         type: 'turn.ended',
         turnId: 3,
         outcome: { type: 'aborted', reason: 'user_cancelled' },
-        continuation: 'none',
-      },
-      turn: {
-        id: 3,
-        kind: 'prompt',
-        trigger: 'normal',
-        step: 0,
-        bypassMaxSteps: false,
-        promptOnly: false,
-        pending: [],
-        starting: false,
-        startBlocked: false,
-        gatePassed: false,
         promptIds: ['p_abort'],
+        continuation: 'none',
       },
     }));
     await expect(statusPromise).resolves.toBe('queued');

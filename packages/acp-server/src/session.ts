@@ -15,7 +15,7 @@ import type {
 import { RequestError } from '@agentclientprotocol/sdk';
 import { HookResult, McpServerStatusChanged, promptDisplayTextFromContentParts, toKimiErrorPayload, type IEventBus, type ISessionMediaStore, type PermissionMode, type SentPrompt, type TodoItem } from '@moonshot-ai/agent-core-v2';
 import type { LoopEmitted, TurnOutcome } from '@moonshot-ai/core/loop/index';
-import { retryErrorFields, turnOutcomeReason, turnStartingBlockedError, type LoopTurn, type TurnEndReason } from '@moonshot-ai/kimi-code-sdk/v2-host';
+import { retryErrorFields, turnOutcomeReason, turnStartingBlockedError, type TurnEndReason } from '@moonshot-ai/kimi-code-sdk/v2-host';
 import {
   RPCError,
   type AgentEventPayloads,
@@ -280,6 +280,7 @@ export class AcpSession {
   private driver: TurnDriver | undefined;
   private readonly agentStartedTurnIds = new Set<number>();
   private readonly notifyTurnCandidates = new Set<number>();
+  private readonly committedTurnIds = new Set<number>();
   private readonly finishedCalls = new Map<string, SessionNotification>();
   private readonly compactionPrompts = new Set<CompactionPrompt>();
   private compacting = false;
@@ -403,8 +404,8 @@ export class AcpSession {
         this.noteMcpServer(server);
         this.reportWarnings();
       }),
-      events.on('agent.loop.event', ({ event, turn }) => {
-        this.onCanonicalLoopEvent(event, turn);
+      events.on('agent.loop.event', ({ event }) => {
+        this.onCanonicalLoopEvent(event);
       }),
     );
     this.subscriptions.push(
@@ -1179,7 +1180,7 @@ export class AcpSession {
     return driver;
   }
 
-  private onCanonicalLoopEvent(event: LoopEmitted, turn?: LoopTurn): void {
+  private onCanonicalLoopEvent(event: LoopEmitted): void {
     const ownedByDriver = (turnId: number): boolean =>
       this.driverFor(turnId) !== undefined || this.driver?.pendingSteeredTurnIds.has(turnId) === true;
     switch (event.type) {
@@ -1210,6 +1211,7 @@ export class AcpSession {
         return;
       }
       case 'step.started':
+        this.committedTurnIds.add(event.turnId);
         this.finishedCalls.clear();
         return;
       case 'step.ended':
@@ -1228,20 +1230,24 @@ export class AcpSession {
         if (event.trigger === 'notify') {
           this.notifyTurnCandidates.add(event.turnId);
         }
-        if (!ownedByDriver(event.turnId) && isAgentStartedOrigin(turn?.origin)) {
+        if (!ownedByDriver(event.turnId) && isAgentStartedOrigin(event.origin)) {
           this.agentStartedTurnIds.add(event.turnId);
         }
         this.bindCoreTurnPromptIds(event.turnId, promptIds);
         return;
       }
       case 'turn.resumed':
+        this.committedTurnIds.add(event.turnId);
         if (this.continueHandedOffTurn(event.turnId)) return;
-        this.bindCoreTurnPromptIds(event.turnId, turn?.promptIds ?? coreEventPromptIds(event));
-        if (!ownedByDriver(event.turnId) && isAgentStartedOrigin(turn?.origin)) {
+        this.bindCoreTurnPromptIds(event.turnId, coreEventPromptIds(event));
+        if (!ownedByDriver(event.turnId) && isAgentStartedOrigin(event.origin)) {
           this.agentStartedTurnIds.add(event.turnId);
         }
         return;
       case 'message.appended': {
+        if (event.source === 'normal' || event.source === 'notify') {
+          this.committedTurnIds.add(event.turnId);
+        }
         if (
           (event.source === 'normal' || event.source === 'notify') &&
           event.message.role === 'user' &&
@@ -1261,16 +1267,16 @@ export class AcpSession {
       }
       case 'turn.ended': {
         this.notifyTurnCandidates.delete(event.turnId);
+        const committed = this.committedTurnIds.delete(event.turnId);
         const driver = this.driver;
         if (
           driver !== undefined &&
           !driver.settled &&
           driver.turnId === event.turnId &&
-          turn !== undefined &&
-          !turn.gatePassed &&
-          !turn.startBlocked
+          !committed &&
+          !(event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting')
         ) {
-          if (turn.promptIds.includes(driver.promptId)) {
+          if (event.promptIds?.includes(driver.promptId) === true) {
             this.finishDriverTurn(driver, { stopReason: 'cancelled' }, undefined);
           } else {
             driver.turnId = undefined;

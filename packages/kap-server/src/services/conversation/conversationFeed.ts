@@ -433,7 +433,7 @@ export class ConversationFeed implements IDisposable {
 
   private onLoopEnvelope(envelope: AgentLoopEvent): void {
     if (this.beforeReplay !== undefined) return;
-    const { event, turn } = envelope;
+    const { event } = envelope;
     const now = envelope.time;
     const rawType: string = event.type;
     if (rawType === 'llm.part_sealed') {
@@ -449,10 +449,7 @@ export class ConversationFeed implements IDisposable {
     switch (event.type) {
       case 'turn.started':
       case 'turn.resumed':
-        this.applyCanonical({
-          ...event,
-          promptIds: event.promptIds.length > 0 ? event.promptIds : (turn?.promptIds ?? []),
-        });
+        this.applyCanonical(event);
         return;
       case 'step.started':
         this.liveStepIds.set(`${event.turnId}:${event.step}`, event.stepId);
@@ -523,7 +520,7 @@ export class ConversationFeed implements IDisposable {
         }
         this.applyCanonical({
           ...event,
-          promptIds: turn?.promptIds ?? [],
+          promptIds: event.promptIds ?? [],
         } as CanonicalEvent, now);
         return;
       }

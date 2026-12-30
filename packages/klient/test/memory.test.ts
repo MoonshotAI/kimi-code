@@ -59,34 +59,24 @@ describe('memory dispatcher specifics', () => {
       });
       const main = getLiveSessionById(app.accessor, sessionId)!.accessor.get(IAgentLifecycleService).handleOf('main')!;
       const bus = main.accessor.get(IEventBus);
-      const resumed = {
-        role: 'user' as const,
-        content: [{ type: 'text' as const, text: 'resume me' }],
-        attributes: { promptId: 'p-resume', origin: { kind: 'system_trigger' as const, name: 'stop_hook' } },
-      };
-      const turns: Record<number, NonNullable<AgentLoopEvent['turn']>> = {
-        3: {
-          id: 3, kind: 'resume', trigger: 'normal', step: 2, bypassMaxSteps: false, promptOnly: false,
-          pending: [], starting: false, startBlocked: false, gatePassed: true,
-          promptIds: ['p-resume'], headPromptId: 'p-resume', origin: resumed.attributes.origin, message: resumed,
-        },
-        4: {
-          id: 4, kind: 'prompt', trigger: 'normal', step: 0, bypassMaxSteps: false, promptOnly: false,
-          pending: [], starting: false, startBlocked: true, gatePassed: false,
-          promptIds: ['p-block'], headPromptId: 'p-block',
-        },
-      };
       const emit = (event: ConstructorParameters<typeof AgentLoopEvent>[0]['event']) => {
-        const turn = 'turnId' in event ? turns[event.turnId] : undefined;
-        bus.publish(new AgentLoopEvent({ agentId: 'main', event, ...(turn === undefined ? {} : { turn }) }));
+        bus.publish(new AgentLoopEvent({ agentId: 'main', event }));
       };
-      emit({ type: 'turn.resumed', turnId: 3, step: 2, trigger: 'normal', promptIds: ['p-resume'] });
-      emit({ type: 'turn.ended', turnId: 3, outcome: { type: 'done' } });
-      emit({ type: 'turn.started', turnId: 4, trigger: 'normal', promptIds: ['p-block'] });
+      emit({
+        type: 'turn.resumed',
+        turnId: 3,
+        step: 2,
+        trigger: 'normal',
+        origin: { kind: 'system_trigger', name: 'stop_hook' } as unknown as Extract<AgentLoopEvent['event'], { type: 'turn.resumed' }>['origin'],
+        promptIds: [],
+      });
+      emit({ type: 'turn.ended', turnId: 3, outcome: { type: 'done' }, promptIds: ['p-resume'] });
+      emit({ type: 'turn.started', turnId: 4, trigger: 'normal', startBlocked: true, promptIds: ['p-block'] });
       emit({
         type: 'turn.ended',
         turnId: 4,
         outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked', message: 'no' } },
+        promptIds: ['p-block'],
       });
       await vi.waitFor(() => {
         expect(events.some((event) => event['type'] === 'turn.started' || event['type'] === 'turn.ended')).toBe(false);
@@ -94,13 +84,11 @@ describe('memory dispatcher specifics', () => {
         expect(loopEvents).toHaveLength(4);
         expect(loopEvents[0]).toMatchObject({
           agentId: 'main',
-          event: { type: 'turn.resumed', turnId: 3 },
-          turn: { id: 3, headPromptId: 'p-resume', origin: { kind: 'system_trigger', name: 'stop_hook' } },
+          event: { type: 'turn.resumed', turnId: 3, origin: { kind: 'system_trigger', name: 'stop_hook' } },
         });
         expect(loopEvents[3]).toMatchObject({
           agentId: 'main',
-          event: { type: 'turn.ended', turnId: 4, outcome: { type: 'blocked' } },
-          turn: { id: 4, startBlocked: true, promptIds: ['p-block'] },
+          event: { type: 'turn.ended', turnId: 4, outcome: { type: 'blocked' }, promptIds: ['p-block'] },
         });
       });
     } finally {

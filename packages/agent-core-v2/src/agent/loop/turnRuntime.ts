@@ -34,6 +34,7 @@ export interface ActiveTurnRuntime {
   readonly controller: AbortController;
   steerController: AbortController;
   readonly startedAt: number;
+  committed: boolean;
   steps: number;
   gatedSteps: number;
   readonly stepIds: Map<number, string>;
@@ -52,7 +53,6 @@ export type TurnRuntimeTransition =
 
 export interface TurnRuntimeOptions {
   readonly agentId: string;
-  readonly isGatePassed: (turnId: number) => boolean;
   readonly onActivate?: (turnId: number) => void;
   readonly recordStreamPart: (turnId: number, step: number, block: number, time?: number) => void;
   readonly warn: (message: string, details: Record<string, unknown>) => void;
@@ -173,17 +173,18 @@ export class AgentTurnRuntime {
   private reduce(event: LoopEmitted, time?: number): TurnRuntimeTransition {
     if (event.type === 'turn.started') {
       if (event.promptOnly === true) this.promptOnlyTurnIds.add(event.turnId);
-      if (this.active !== undefined) return undefined;
-      this.activate(event.turnId);
+      if (event.startBlocked === true || this.active !== undefined) return undefined;
+      this.activate(event.turnId, false);
       return undefined;
     } else if (event.type === 'turn.resumed') {
       if (this.active !== undefined) return undefined;
-      this.activate(event.turnId);
+      this.activate(event.turnId, true);
       return undefined;
     } else if (event.type === 'step.started') {
-      if (this.active === undefined) this.activate(event.turnId);
+      if (this.active === undefined) this.activate(event.turnId, true);
       const turn = this.active;
       if (turn === undefined || turn.id !== event.turnId) return undefined;
+      turn.committed = true;
       const step = createStepState(event.step, turn.controller.signal, event.stepId);
       turn.current = step;
       turn.stepIds.set(step.number, step.uuid);
@@ -243,6 +244,10 @@ export class AgentTurnRuntime {
       turn.current = undefined;
       return undefined;
     } else if (event.type === 'message.appended') {
+      if (event.source === 'normal' || event.source === 'notify') {
+        if (this.active?.id === event.turnId) this.active.committed = true;
+        return undefined;
+      }
       if (event.source !== 'llm') return undefined;
       const turn = this.active;
       const step = turn?.current;
@@ -296,7 +301,7 @@ export class AgentTurnRuntime {
           this.clearActive();
           return { kind: 'blocked', outcome };
         }
-        if (!this.options.isGatePassed(event.turnId)) {
+        if (!turn.committed) {
           this.clearActive();
           return { kind: 'dropped', turnId: event.turnId };
         }
@@ -338,7 +343,7 @@ export class AgentTurnRuntime {
     return result;
   }
 
-  private activate(turnId: number): void {
+  private activate(turnId: number, committed: boolean): void {
     if (this.active !== undefined) return;
     const controller = new AbortController();
     EventEmitter.setMaxListeners(MAX_STEP_SIGNAL_LISTENERS, controller.signal);
@@ -347,6 +352,7 @@ export class AgentTurnRuntime {
       controller,
       steerController: new AbortController(),
       startedAt: Date.now(),
+      committed,
       steps: 0,
       gatedSteps: 0,
       stepIds: new Map(),

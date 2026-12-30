@@ -14,7 +14,7 @@ import {
   type AgentActorRestoreEvent,
 } from '#/agent/actorService/agentActorService';
 import { ContextAppendMessage } from '#/agent/contextMemory/contextFoldEvents';
-import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
+import { USER_PROMPT_ORIGIN, type ContextMessage, type PromptOrigin } from '#/agent/contextMemory/types';
 import { GoalInjection, GOAL_TASK_OUTPUT_GUIDANCE } from '#/features/goal/injection/goalInjection';
 import { LOOP_CONTROL_SECTION } from '#/agent/loop/configSection';
 import type { LoopControl } from '#/agent/loop/loopControlConfig';
@@ -24,10 +24,9 @@ import type {
   StepStartingEvent,
   StepStoppingEvent,
   StepStoppingVerdict,
-  LoopTurn,
 } from '@moonshot-ai/core/loop/index';
-import { AgentLoopEvent, turnStartFromFacts } from '#/agent/loop/agentLoopEvent';
-import { isRecordedTurnEndedEnvelope, turnEndedFactsOf, type TurnEndedFacts } from '#/agent/loop/outcome';
+import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
+import { isTurnStartingBlocked, turnEndedFactsOf, type TurnEndedFacts } from '#/agent/loop/outcome';
 import { PromptAborted } from '#/agent/prompt/promptEvents';
 import type { ToolCallRejection } from '@moonshot-ai/core/tool/types';
 import {
@@ -1347,24 +1346,41 @@ const goalEffects = fromCallback(({
     const loop = input.runtime.get(IAgentLoopService);
     const bus = input.runtime.get(IEventBus);
     const context = goalOperationContext(input.runtime);
-    const launchTurn = (view: LoopTurn | undefined, inputsCommitted = false): void => {
-      if (view === undefined || view.startBlocked || (!view.gatePassed && !inputsCommitted)) return;
-      const started = turnStartFromFacts(view);
-      handlers.turnStarted(view.id, started.origin, started.promptId);
+    let pendingTurn: { readonly turnId: number; readonly origin: PromptOrigin; readonly promptId?: string; readonly startBlocked: boolean } | undefined;
+    const startedTurnIds = new Set<number>();
+    const launchTurn = (turnId: number, origin: PromptOrigin, promptId?: string): void => {
+      if (startedTurnIds.has(turnId)) return;
+      startedTurnIds.add(turnId);
+      handlers.turnStarted(turnId, origin, promptId);
     };
     disposables.push(bus.subscribe(AgentLoopEvent, (envelope) => {
       const event = envelope.event;
       if (event.type === 'turn.started') {
+        pendingTurn = {
+          turnId: event.turnId,
+          origin: (event.origin as PromptOrigin | undefined) ?? USER_PROMPT_ORIGIN,
+          promptId: event.promptIds[0],
+          startBlocked: event.startBlocked === true,
+        };
+        startedTurnIds.delete(event.turnId);
         handlers.turnAnnounced(event.turnId, event.promptIds);
-        launchTurn(envelope.turn);
         return;
       }
       if (event.type === 'turn.resumed') {
-        launchTurn(envelope.turn);
+        pendingTurn = undefined;
+        const live = loop.loop.state.turn;
+        const origin = (event.origin as PromptOrigin | undefined) ?? (live?.origin as PromptOrigin | undefined) ?? USER_PROMPT_ORIGIN;
+        const promptId = event.trigger === 'continue' ? undefined : live?.headPromptId;
+        launchTurn(event.turnId, origin, promptId);
         return;
       }
       if (event.type === 'message.appended' && (event.source === 'normal' || event.source === 'notify')) {
-        launchTurn(envelope.turn);
+        if (pendingTurn?.turnId === event.turnId && pendingTurn.startBlocked) return;
+        const origin =
+          (event.message.role === 'user' ? (event.message.attributes?.origin as PromptOrigin | undefined) : undefined) ??
+          (pendingTurn?.turnId === event.turnId ? pendingTurn.origin : USER_PROMPT_ORIGIN);
+        const promptId = event.promptId ?? (pendingTurn?.turnId === event.turnId ? pendingTurn.promptId : undefined);
+        launchTurn(event.turnId, origin, promptId);
         return;
       }
       if (event.type === 'prompt.canceled') {
@@ -1372,7 +1388,9 @@ const goalEffects = fromCallback(({
         return;
       }
       if (event.type !== 'turn.ended') return;
-      if (!isRecordedTurnEndedEnvelope(event, envelope.turn)) {
+      const started = startedTurnIds.delete(event.turnId);
+      if (pendingTurn?.turnId === event.turnId) pendingTurn = undefined;
+      if (!started && !isTurnStartingBlocked(event.outcome)) {
         clearTurnTracking(context, event.turnId);
         return;
       }
@@ -1381,9 +1399,9 @@ const goalEffects = fromCallback(({
         reason: facts.reason,
         ...(facts.error === undefined ? {} : { error: facts.error }),
       });
-      if (envelope.turn?.gatePassed !== true) clearTurnTracking(context, event.turnId);
+      if (!started) clearTurnTracking(context, event.turnId);
       if (event.outcome.type !== 'blocked' && event.outcome.type !== 'failed') return;
-      for (const id of envelope.turn?.promptIds ?? []) handlers.pendingCanceled(id);
+      for (const id of event.promptIds ?? []) handlers.pendingCanceled(id);
     }));
     disposables.push(bus.subscribe(PromptAborted, (event) => {
       handlers.pendingCanceled(event.promptId);
@@ -1392,7 +1410,14 @@ const goalEffects = fromCallback(({
       id: 'goal-count-turn',
       point: 'step.starting',
       hook: (event) => {
-        launchTurn(loop.loop.state.turn, true);
+        if (pendingTurn?.turnId === event.turnId) {
+          if (!pendingTurn.startBlocked) launchTurn(event.turnId, pendingTurn.origin, pendingTurn.promptId);
+        } else {
+          const live = loop.loop.state.turn;
+          const origin = (live?.id === event.turnId ? (live.origin as PromptOrigin | undefined) : undefined) ?? USER_PROMPT_ORIGIN;
+          const promptId = live?.id === event.turnId ? live.headPromptId : undefined;
+          launchTurn(event.turnId, origin, promptId);
+        }
         handlers.beforeStep(event);
       },
     }));

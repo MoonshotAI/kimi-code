@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import type { LoopEmitted, LoopTurn } from '@moonshot-ai/core/loop/index';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 
 import { allowMissing } from '../helpers.js';
 import type { EventRegistration } from '../types.js';
@@ -19,7 +19,6 @@ export const agentLoopEventSchema = z.object({
   agentId: z.string(),
   time: z.number(),
   event: z.looseObject({ type: z.string() }),
-  turn: z.looseObject({ id: z.number() }).optional(),
 });
 
 export const toolCallStartedEventSchema = z.object({
@@ -142,7 +141,6 @@ export interface AgentEventPayloads {
     readonly agentId: string;
     readonly time: number;
     readonly event: LoopEmitted;
-    readonly turn?: LoopTurn;
   };
   'tool.call.started': z.infer<typeof toolCallStartedEventSchema>;
   'tool.updated': z.infer<typeof toolUpdatedEventSchema>;

@@ -12,7 +12,8 @@ import {
   type AgentActorContext,
   type AgentActorRestoreEvent,
 } from '#/agent/actorService/agentActorService';
-import { onLoopEvent, onLoopTurnStarted } from '#/agent/loop/agentLoopEvent';
+import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
+import { isTurnStartingBlocked } from '#/agent/loop/outcome';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -48,10 +49,15 @@ const todoTelemetry = fromCallback(({
   const bus = runtime.get(IEventBus);
   let updatedInTurn = false;
   const change = runtime.onDidChange(() => { updatedInTurn = true; });
-  const startedSub = onLoopTurnStarted(bus, () => { updatedInTurn = false; });
-  const endedSub = onLoopEvent(bus, 'turn.ended', (event, envelope) => {
-    if (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') return;
-    if (envelope.turn !== undefined && (envelope.turn.startBlocked || !envelope.turn.gatePassed)) return;
+  const startedSub = onLoopEvent(bus, 'turn.started', (event) => {
+    if (event.startBlocked === true) return;
+    updatedInTurn = false;
+  });
+  const resumedSub = onLoopEvent(bus, 'turn.resumed', () => {
+    updatedInTurn = false;
+  });
+  const endedSub = onLoopEvent(bus, 'turn.ended', (event) => {
+    if (isTurnStartingBlocked(event.outcome)) return;
     const progress = todoProgress(runtime.getState());
     if (progress.total === 0 && !updatedInTurn) return;
     telemetry.track2('todo_turn_ended', {
@@ -64,6 +70,7 @@ const todoTelemetry = fromCallback(({
   });
   return () => {
     startedSub.dispose();
+    resumedSub.dispose();
     endedSub.dispose();
     change.dispose();
   };

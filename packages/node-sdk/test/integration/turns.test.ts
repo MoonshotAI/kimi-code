@@ -569,7 +569,7 @@ it('a message can be taken back until it has been answered', async () => {
   expect(loop().cancel({ promptId: 'sent' })).toBe(true);
   command!.finished.resolve(0);
   await loop().settled();
-  expect(events('turn.ended')).toMatchObject([{ turnId: 1, reason: 'completed' }]);
+  expect(events('turn.ended')).toMatchObject([{ turnId: 0, reason: 'completed' }]);
   expect(conversation()).toEqual(['user: first', 'assistant: ', expect.stringContaining('the command ran')]);
   send('refused');
   await loop().settled();

@@ -1,10 +1,10 @@
-import { createMaxStepsExceededError, type LoopTurn } from '@moonshot-ai/core/loop/index';
+import { createMaxStepsExceededError } from '@moonshot-ai/core/loop/index';
 import { describe, expect, it } from 'vitest';
 
 import { Error2 } from '#/_base/errors/errors';
 import { abortError, userCancellationReason } from '#/_base/utils/abort';
 import { createMaxStepsExceededError as createLoopMaxStepsError, type TurnResult } from '#/agent/loop/loop';
-import { isRecordedTurnEndedEnvelope, turnEndedFactsOf, turnInterruptReason, type TurnInterruptReason } from '#/agent/loop/outcome';
+import { turnEndedFactsOf, turnInterruptReason, type TurnInterruptReason } from '#/agent/loop/outcome';
 import { ErrorCodes } from '#/errors';
 
 describe('turnEndedFactsOf', () => {
@@ -79,35 +79,5 @@ describe('turnInterruptReason', () => {
     ['non-Error2 coded object', { type: 'failed', steps: 2, error: { code: ErrorCodes.PROVIDER_FILTERED, message: 'filtered' } }, 'error'],
   ])('maps %s to %s', (_label, result, expected) => {
     expect(turnInterruptReason(result)).toBe(expected);
-  });
-});
-
-describe('isRecordedTurnEndedEnvelope', () => {
-  const turnView = (overrides: Partial<LoopTurn> = {}): LoopTurn => ({
-    id: 2,
-    kind: 'prompt',
-    trigger: 'normal',
-    step: 1,
-    bypassMaxSteps: false,
-    promptOnly: false,
-    pending: [],
-    starting: false,
-    startBlocked: false,
-    gatePassed: true,
-    promptIds: [],
-    ...overrides,
-  });
-
-  it('accepts gate-passed and turn.starting-blocked turns and drops unstarted turns', () => {
-    expect(isRecordedTurnEndedEnvelope({ type: 'turn.ended', turnId: 2, outcome: { type: 'done' } }, turnView())).toBe(true);
-    expect(isRecordedTurnEndedEnvelope(
-      { type: 'turn.ended', turnId: 2, outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked' } } },
-      turnView({ starting: true, startBlocked: true, gatePassed: false }),
-    )).toBe(true);
-    expect(isRecordedTurnEndedEnvelope(
-      { type: 'turn.ended', turnId: 2, outcome: { type: 'aborted', reason: userCancellationReason() } },
-      turnView({ starting: true, gatePassed: false }),
-    )).toBe(false);
-    expect(isRecordedTurnEndedEnvelope({ type: 'turn.ended', turnId: 2, outcome: { type: 'done' } }, undefined)).toBe(false);
   });
 });

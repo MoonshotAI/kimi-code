@@ -673,10 +673,14 @@ export function waitForLegacyPromptStatus(
       resolve(status);
     };
 
+    let resumed = false;
     const onCoreEvent = (envelope: AgentLoopEvent): void => {
       const { event } = envelope;
       if (event.type === 'turn.started' || event.type === 'turn.resumed') {
-        if (turnCarriesPrompt(event, promptId)) boundTurnId = event.turnId;
+        if (turnCarriesPrompt(event, promptId)) {
+          boundTurnId = event.turnId;
+          resumed = event.type === 'turn.resumed';
+        }
         return;
       }
       if (event.type === 'message.appended') {
@@ -689,7 +693,7 @@ export function waitForLegacyPromptStatus(
       }
       if (event.type === 'turn.ended') {
         if (event.turnId !== boundTurnId) return;
-        if (event.outcome.type === 'aborted' && envelope.turn?.gatePassed !== true) {
+        if (event.outcome.type === 'aborted' && !resumed) {
           finish('queued');
           return;
         }
@@ -1022,7 +1026,7 @@ export function watchPromptSettlements(events: IEventBus): {
       return;
     }
     if (event.type === 'turn.ended') {
-      const owned = envelope.turn?.promptIds;
+      const owned = event.promptIds;
       for (const [id, turnId] of turnOf) {
         if (turnId !== event.turnId) continue;
         if (owned !== undefined && !owned.includes(id)) {

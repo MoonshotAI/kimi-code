@@ -126,8 +126,9 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
       turnId: 0,
       outcome: { type: 'done' },
       continuation: 'none',
+      promptIds: ['p1'],
     });
-    for (const field of ['requestId', 'stopReason', 'promptId', 'promptIds', 'origin']) expect(ended).not.toHaveProperty(field);
+    for (const field of ['requestId', 'stopReason', 'promptId', 'origin']) expect(ended).not.toHaveProperty(field);
     expect(events.filter((event) => event.type === 'llm.ended').at(-1)).toMatchObject({ outcome: { requestId: 'req-2' } });
     expect(ended.durationMs).toBeGreaterThanOrEqual(0);
     expect(events.some((event) => event.type === 'message.appended' && event.source === 'normal' && event.step !== undefined)).toBe(false);
@@ -194,7 +195,7 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
       'late reminder',
     ]]);
     expect(events.find((event) => event.type === 'turn.started')).toMatchObject({ promptIds: ['p_multi'] });
-    expect(events.find((event) => event.type === 'turn.ended')).not.toHaveProperty('promptIds');
+    expect(events.find((event) => event.type === 'turn.ended')).toMatchObject({ promptIds: ['p_multi'] });
     await loop.close();
   });
 
@@ -232,8 +233,8 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
     expect(ended).toMatchObject({
       outcome: { type: 'done', cause: { by: 'loop', reason: 'prompt_only' } },
       durationMs: 0,
+      promptIds: ['np1'],
     });
-    expect(ended).not.toHaveProperty('promptIds');
     await loop.close();
   });
 
@@ -296,8 +297,7 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
     ]);
 
     const blockedStart = events.find((event): event is Extract<LoopEmitted, { type: 'turn.started' }> => event.type === 'turn.started' && event.turnId === 0)!;
-    expect(blockedStart).toMatchObject({ promptIds: ['p_block'] });
-    expect(blockedStart).not.toHaveProperty('startBlocked');
+    expect(blockedStart).toMatchObject({ promptIds: ['p_block'], startBlocked: true });
     expect(blockedStart).not.toHaveProperty('message');
     expect(events.some((event) => event.type === 'message.appended' && event.source === 'normal')).toBe(false);
     expect(appending).not.toContain('please BLOCK me');
@@ -306,8 +306,9 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
     expect(blockedEnd).toMatchObject({
       outcome: { type: 'blocked', at: 'turn.starting', cause },
       continuation: 'turn',
+      promptIds: ['p_block'],
     });
-    for (const field of ['promptId', 'promptIds', 'origin']) expect(blockedEnd).not.toHaveProperty(field);
+    for (const field of ['promptId', 'origin']) expect(blockedEnd).not.toHaveProperty(field);
     const records = events.flatMap((event) => toLoopRecord(event) ?? []);
     expect(JSON.stringify(records)).not.toContain('please BLOCK me');
     expect(seen).toEqual([[expect.stringContaining('starting hook warn'), 'blocked reminder']]);
@@ -367,15 +368,17 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
     await loop.close();
   });
 
-  it('emits turn.started and turn.ended(aborted) without message.appended when aborted during turn.starting', async () => {
+  it('emits neither turn.started nor turn.ended when aborted during turn.starting', async () => {
     const entered = deferred();
     const release = deferred();
+    let holdFirst = true;
     const loop = createLoop({
       requester: fullRequester(() => done('after restart')),
       executor: new ToolExecutor([]),
       hook: {
-        'turn.starting': async (event) => {
-          if (event.turnId !== 0) return;
+        'turn.starting': async () => {
+          if (!holdFirst) return;
+          holdFirst = false;
           entered.resolve();
           await release.promise;
         },
@@ -390,19 +393,19 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
     release.resolve();
     await loop.waitForIdle();
 
-    expect(labels(events)).toEqual(['turn.started:normal', 'turn.ended:aborted']);
+    expect(labels(events)).toEqual([]);
     expect(loop.state.inbox.normal.map((message) => message.attributes?.promptId)).toEqual(['p_abort']);
     expect(loop.state.held).toBe(true);
-    expect(loop.state.nextTurnId).toBe(1);
+    expect(loop.state.nextTurnId).toBe(0);
 
     events.length = 0;
     loop.start();
     await loop.waitForIdle();
-    expect(events.find((event) => event.type === 'turn.started')).toMatchObject({ turnId: 1, promptIds: ['p_abort'] });
+    expect(events.find((event) => event.type === 'turn.started')).toMatchObject({ turnId: 0, promptIds: ['p_abort'] });
     await loop.close();
   });
 
-  it('closes a cancelled starting turn with prompt.canceled and turn.ended(aborted) and carries reminders into the next turn', async () => {
+  it('closes a cancelled starting turn with prompt.canceled without fake turn events and carries reminders into the next turn', async () => {
     const entered = deferred();
     const release = deferred();
     const seen: string[][] = [];
@@ -439,10 +442,8 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
     await loop.waitForIdle();
 
     expect(labels(events)).toEqual([
-      'turn.started:normal',
       'prompt.canceled:p_first:none',
       'prompt.canceled:p_first:none',
-      'turn.ended:aborted',
       'turn.started:normal',
       'message.appended:normal:turn',
       'message.appended:remind:turn',
@@ -452,7 +453,7 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
       'step.ended:1:done',
       'turn.ended:done',
     ]);
-    expect(events.filter((event) => event.type === 'turn.started').at(-1)).toMatchObject({ turnId: 1, promptIds: ['p_second'] });
+    expect(events.filter((event) => event.type === 'turn.started').at(-1)).toMatchObject({ turnId: 0, promptIds: ['p_second'] });
     expect(seen).toEqual([['survivor', 'early reminder', 'late reminder']]);
     await loop.close();
   });
@@ -901,7 +902,7 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
     expect(events.at(-1)?.type).toBe('turn.ended');
   });
 
-  it('never carries blocked on turn.started even when turn.starting blocks', async () => {
+  it('marks startBlocked on turn.started only when turn.starting blocks', async () => {
     const cause = { by: 'guard', reason: 'blocked', message: 'not allowed' };
     let shouldBlock = true;
     const loop = createLoop({
@@ -920,10 +921,11 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
 
     const starts = events.filter((event): event is Extract<LoopEmitted, { type: 'turn.started' }> => event.type === 'turn.started');
     expect(starts).toHaveLength(2);
-    expect(starts[0]).not.toHaveProperty('startBlocked');
+    expect(starts[0]).toMatchObject({ startBlocked: true, promptIds: ['p_blocked'] });
     expect(starts[1]).not.toHaveProperty('startBlocked');
     expect(events.find((event) => event.type === 'turn.ended')).toMatchObject({
       outcome: { type: 'blocked', at: 'turn.starting', cause },
+      promptIds: ['p_blocked'],
     });
     await loop.close();
   });
@@ -1486,10 +1488,10 @@ describe('starting-window targeted cancel and non-user notify preservation', () 
       release.resolve();
       await loop.waitForIdle();
 
-      expect(labels(events)).toEqual(['turn.started:notify', 'prompt.canceled:n_task:none', 'turn.ended:aborted']);
+      expect(labels(events)).toEqual(['prompt.canceled:n_task:none']);
       expect(loop.state.inbox.notify).toEqual([]);
       expect(loop.state.inbox.normal).toEqual([]);
-      expect(loop.state.nextTurnId).toBe(1);
+      expect(loop.state.nextTurnId).toBe(0);
       expect(requests).toBe(0);
     } finally {
       release.resolve();
@@ -1527,7 +1529,7 @@ describe('starting-window targeted cancel and non-user notify preservation', () 
       release.resolve();
       await loop.waitForIdle();
 
-      expect(labels(events)).toEqual(['turn.started:notify', 'turn.ended:aborted']);
+      expect(labels(events)).toEqual([]);
       expect(loop.state.inbox.notify.map((message) => message.attributes?.promptId)).toEqual(['n_task']);
       expect(loop.state.held).toBe(true);
       expect(seen).toEqual([]);
@@ -1572,7 +1574,7 @@ describe('starting-window targeted cancel and non-user notify preservation', () 
       release.resolve();
       await loop.waitForIdle();
 
-      expect(labels(events)).toEqual(['turn.started:normal', 'prompt.canceled:s_slash:none', 'turn.ended:aborted']);
+      expect(labels(events)).toEqual(['prompt.canceled:s_slash:none']);
       expect(loop.state.inbox.normal).toEqual([]);
       expect(loop.state.inbox.notify).toEqual([]);
       expect(seen).toEqual([]);

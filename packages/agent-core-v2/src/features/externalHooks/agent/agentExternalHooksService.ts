@@ -12,12 +12,14 @@ import {
   type FullCompactionTask,
 } from '#/features/compaction/fullCompaction';
 import type { CompactionResult } from '#/features/compaction/types';
-import { onLoopEvent, onLoopTurnStarted, turnStartFromFacts, type TurnStart } from '#/agent/loop/agentLoopEvent';
+import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
+import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
+import { turnPromptText } from '#/agent/loop/turnPromptSummary';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { titleFromPromptMetadataText } from '#/agent/prompt/promptMetadataText';
 import { isUntitled } from '#/session/sessionMetadata/promptMetadata';
 import type { StepStoppingEvent } from '@moonshot-ai/core/loop/index';
-import { isRecordedTurnEndedEnvelope, turnEndedFactsOf, type TurnEndedFacts } from '#/agent/loop/outcome';
+import { isTurnStartingBlocked, turnEndedFactsOf, type TurnEndedFacts } from '#/agent/loop/outcome';
 import type { FinishReason } from '@moonshot-ai/core/llm/response';
 import { emptyUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { PromptAborted, PromptCompleted, PromptQueued } from '#/agent/prompt/promptEvents';
@@ -254,15 +256,12 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       this.instantiation.invokeFunction((accessor) => accessor.get(IAgentToolExecutorService)),
     );
 
-    this.registerPromptHooks(
-      this.instantiation.invokeFunction((accessor) => accessor.get(IAgentLoopService)),
-    );
+    const loop = this.instantiation.invokeFunction((accessor) => accessor.get(IAgentLoopService));
+    this.registerPromptHooks(loop);
 
-    this.registerTurnHooks();
+    this.registerTurnHooks(loop);
 
-    this.registerLoopHooks(
-      this.instantiation.invokeFunction((accessor) => accessor.get(IAgentLoopService)),
-    );
+    this.registerLoopHooks(loop);
 
     this.registerFullCompactionHooks(
       this.instantiation.invokeFunction((accessor) => accessor.get(IAgentFullCompactionService)),
@@ -408,23 +407,70 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     this.steeredPrompts.delete(promptId);
   }
 
-  private registerTurnHooks(): void {
-    this._register(onLoopTurnStarted(this.eventBus, (turn) => {
-      this.notifyTurnStarted(turnStartFromFacts(turn));
+  private registerTurnHooks(loop: IAgentLoopService): void {
+    let pending: { readonly turnId: number; readonly origin: PromptOrigin; readonly startBlocked: boolean } | undefined;
+    let startedTurnId: number | undefined;
+    const promptTextOf = (message: UserMessage | undefined, origin: PromptOrigin): string | undefined =>
+      message === undefined
+        ? undefined
+        : turnPromptText(message.content.filter((part) => !isUserPromptSubmitHookPart(part)), origin);
+    const matches = (agentId: string): boolean => agentId === this.scopeContext.agentId;
+
+    this._register(onLoopEvent(this.eventBus, 'turn.started', (event, envelope) => {
+      if (!matches(envelope.agentId)) return;
+      pending = {
+        turnId: event.turnId,
+        origin: (event.origin as PromptOrigin | undefined) ?? USER_PROMPT_ORIGIN,
+        startBlocked: event.startBlocked === true,
+      };
+      if (startedTurnId === event.turnId) startedTurnId = undefined;
     }));
-    this._register(
-      onLoopEvent(this.eventBus, 'turn.ended', (event, envelope) => {
-        if (envelope.agentId !== this.scopeContext.agentId || !isRecordedTurnEndedEnvelope(event, envelope.turn)) return;
-        const facts = turnEndedFactsOf(event);
-        this.notifyTurnEnded(facts.turnId, {
-          reason: facts.reason,
-          ...(facts.error === undefined ? {} : { error: facts.error }),
-        });
-      }),
-    );
+    this._register(onLoopEvent(this.eventBus, 'turn.resumed', (event, envelope) => {
+      if (!matches(envelope.agentId)) return;
+      pending = undefined;
+      const message = event.trigger === 'continue' ? undefined : loop.loop.state.turn?.message;
+      const origin =
+        (event.origin as PromptOrigin | undefined) ??
+        (message?.attributes?.origin as PromptOrigin | undefined) ??
+        USER_PROMPT_ORIGIN;
+      startedTurnId = event.turnId;
+      this.notifyTurnStarted({ turnId: event.turnId, origin, prompt: promptTextOf(message, origin) });
+    }));
+    this._register(onLoopEvent(this.eventBus, 'message.appended', (event, envelope) => {
+      if (!matches(envelope.agentId)) return;
+      if (event.source !== 'normal' && event.source !== 'notify') return;
+      if (startedTurnId === event.turnId) return;
+      if (pending?.turnId === event.turnId && pending.startBlocked) return;
+      const message = event.message.role === 'user' ? event.message : undefined;
+      const origin =
+        (message?.attributes?.origin as PromptOrigin | undefined) ??
+        (pending?.turnId === event.turnId ? pending.origin : USER_PROMPT_ORIGIN);
+      startedTurnId = event.turnId;
+      this.notifyTurnStarted({ turnId: event.turnId, origin, prompt: promptTextOf(message, origin) });
+    }));
+    this._register(onLoopEvent(this.eventBus, 'step.started', (event, envelope) => {
+      if (!matches(envelope.agentId)) return;
+      if (startedTurnId === event.turnId) return;
+      if (pending?.turnId === event.turnId && pending.startBlocked) return;
+      const origin = pending?.turnId === event.turnId ? pending.origin : USER_PROMPT_ORIGIN;
+      startedTurnId = event.turnId;
+      this.notifyTurnStarted({ turnId: event.turnId, origin });
+    }));
+    this._register(onLoopEvent(this.eventBus, 'turn.ended', (event, envelope) => {
+      if (!matches(envelope.agentId)) return;
+      const started = startedTurnId === event.turnId;
+      if (started) startedTurnId = undefined;
+      if (pending?.turnId === event.turnId) pending = undefined;
+      if (!started && !isTurnStartingBlocked(event.outcome)) return;
+      const facts = turnEndedFactsOf(event);
+      this.notifyTurnEnded(facts.turnId, {
+        reason: facts.reason,
+        ...(facts.error === undefined ? {} : { error: facts.error }),
+      });
+    }));
   }
 
-  private notifyTurnStarted({ turnId, origin, prompt }: TurnStart): void {
+  private notifyTurnStarted({ turnId, origin, prompt }: { readonly turnId: number; readonly origin: PromptOrigin; readonly prompt?: string }): void {
     this.deferredStop = undefined;
     if (origin.kind === 'system_trigger' && origin.name === 'stop_hook') {
       this.stopHookContinuationTurnIds.add(turnId);

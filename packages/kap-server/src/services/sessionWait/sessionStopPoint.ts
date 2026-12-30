@@ -14,7 +14,7 @@ import {
   type LoopSnapshot,
   type PromptState,
 } from '@moonshot-ai/agent-core-v2';
-import type { LoopEmitted, LoopTurn } from '@moonshot-ai/core/loop/index';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 
 import type { PendingInteraction } from '../../protocol/interaction';
 import { MAIN_AGENT_ID } from '../../transport/mainAgent';
@@ -76,10 +76,18 @@ export function watchSessionStopPoint(
         check();
       }),
       bus.subscribe(AgentLoopEvent, (envelope) => {
-        work.project(envelope.event, envelope.turn);
+        work.project(envelope.event);
         check();
       }),
     );
+    if (typeof loop.loop?.onDidChangeState === 'function') {
+      subscriptions.push({
+        dispose: loop.loop.onDidChangeState(() => {
+          work.syncLoopState();
+          check();
+        }),
+      });
+    }
   }
   if (main === undefined) subscriptions.push(promptIntake.onDidChange((changedSessionId) => {
     if (changedSessionId === sessionId) check();
@@ -99,6 +107,7 @@ class MainAgentWork {
 
   private readonly received = new Set<string>();
   private readonly turnPromptIds = new Map<number, Set<string>>();
+  private readonly startBlockedNotifyTurns = new Set<number>();
   private activeTurnId: number | undefined;
   private turnActive = false;
 
@@ -149,10 +158,26 @@ class MainAgentWork {
     for (const promptId of promptIds) this.attach(this.activeTurnId, promptId);
   }
 
-  project(event: LoopEmitted, turn?: LoopTurn): void {
+  syncLoopState(): void {
+    const state = this.loop?.loop?.state;
+    if (state === undefined) return;
+    const running = state.status === 'running';
+    if (!running) {
+      this.turnActive = false;
+      this.activeTurnId = undefined;
+      return;
+    }
+    this.turnActive = true;
+    if (state.turn !== undefined) this.activeTurnId = state.turn.id;
+  }
+
+  project(event: LoopEmitted): void {
     if (event.type === 'turn.started' || event.type === 'turn.resumed') {
       this.turnActive = true;
       this.activeTurnId = event.turnId;
+      if (event.type === 'turn.started' && event.startBlocked === true && event.trigger === 'notify') {
+        this.startBlockedNotifyTurns.add(event.turnId);
+      }
       for (const promptId of event.promptIds) this.attach(event.turnId, promptId);
       return;
     }
@@ -161,7 +186,6 @@ class MainAgentWork {
       return;
     }
     if (event.type === 'turn.ended') {
-      const view = turn?.id === event.turnId ? turn : undefined;
       const stillLive = new Set<string>();
       const state = this.loop?.loop?.state;
       if (state !== undefined) {
@@ -179,8 +203,8 @@ class MainAgentWork {
           if (id !== undefined) stillLive.add(id);
         }
       }
-      const preserveNotify = view?.startBlocked === true && view.trigger === 'notify';
-      for (const promptId of view?.promptIds ?? []) {
+      const preserveNotify = this.startBlockedNotifyTurns.delete(event.turnId);
+      for (const promptId of event.promptIds ?? []) {
         if (!preserveNotify && !stillLive.has(promptId)) this.received.delete(promptId);
       }
       for (const promptId of this.turnPromptIds.get(event.turnId) ?? []) {

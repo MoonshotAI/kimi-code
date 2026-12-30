@@ -168,6 +168,7 @@ export class SessionEventWiring {
       subscribeLegacyTurnEvents(bus, {
         agentId,
         snapshot: () => loop?.snapshot(),
+        resumedMessage: () => loop?.loop?.state.turn?.message,
         turnSummary: (turnId) => attribution?.turnSummary(agentId, turnId),
         onEvent: (event) => {
           const translated = translateDomainEvent(event, sessionId, agentId);

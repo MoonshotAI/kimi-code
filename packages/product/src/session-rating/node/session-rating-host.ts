@@ -20,14 +20,15 @@ import {
   MAIN_AGENT_ID,
   CompactionCompleted,
   ISessionRequestAttributionService,
+  isTurnStartingBlocked,
   onLoopEvent,
-  onLoopTurnStarted,
-  turnStartFromFacts,
   SubagentSpawned,
+  USER_PROMPT_ORIGIN,
   type AgentMeta,
   type IAgentScopeHandle,
   type IDisposable,
   type ISessionScopeHandle,
+  type PromptOrigin,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
 import {
@@ -241,14 +242,22 @@ export class SessionRatingHost implements IDisposable {
       const bus = agent.accessor.get(IEventBus);
       const attribution = agent.accessor.get(ISessionRequestAttributionService);
       const subscriptions = [
-        onLoopTurnStarted(bus, (view) => {
-          if (view.trigger === 'continue') return;
-          const started = turnStartFromFacts(view);
-          mount.observe({ kind: 'turn-started', origin: started.origin });
+        onLoopEvent(bus, 'turn.started', (event) => {
+          if (event.startBlocked === true || event.trigger === 'continue') return;
+          mount.observe({
+            kind: 'turn-started',
+            origin: (event.origin as PromptOrigin | undefined) ?? USER_PROMPT_ORIGIN,
+          });
+        }),
+        onLoopEvent(bus, 'turn.resumed', (event) => {
+          if (event.trigger === 'continue') return;
+          mount.observe({
+            kind: 'turn-started',
+            origin: (event.origin as PromptOrigin | undefined) ?? USER_PROMPT_ORIGIN,
+          });
         }),
         onLoopEvent(bus, 'turn.ended', (event, envelope) => {
-          if (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') return;
-          if (envelope.turn !== undefined && (envelope.turn.startBlocked || !envelope.turn.gatePassed)) return;
+          if (isTurnStartingBlocked(event.outcome)) return;
           const requestId = event.outcome.type === 'aborted' ? undefined : attribution.turnSummary(envelope.agentId, event.turnId)?.requestId;
           mount.observe({ kind: 'turn-ended', requestId });
         }),

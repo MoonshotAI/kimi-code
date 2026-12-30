@@ -392,10 +392,8 @@ describe('loop holds and quiesceAndClose', () => {
       { type: 'prompt.canceled', promptId: 'p_queued', canceled: true },
       { type: 'prompt.canceled', promptId: 'n_queued', canceled: true },
     ]);
-    expect(events.filter((event) => event.type === 'turn.ended')).toMatchObject([
-      { turnId: 0, outcome: { type: 'aborted' } },
-    ]);
-    expect(loop.state.nextTurnId).toBe(1);
+    expect(events.filter((event) => event.type === 'turn.started' || event.type === 'turn.ended')).toEqual([]);
+    expect(loop.state.nextTurnId).toBe(0);
     expect(loop.state.messages.map((message) => extractText(message))).toEqual([
       '<system-reminder>close-note</system-reminder>',
     ]);

@@ -638,32 +638,15 @@ describe('formatTrustGatedMcpWarning', () => {
 });
 
 describe('shouldRecordPrintTurnEnding', () => {
-  const baseTurn = {
-    id: 2,
-    kind: 'prompt' as const,
-    trigger: 'normal' as const,
-    step: 0,
-    bypassMaxSteps: false,
-    promptOnly: false,
-    pending: [],
-    starting: false,
-    promptIds: ['p2'],
-  };
-
-  it('ignores un-gated pre-gate turn.ended events while recording startBlocked and gatePassed endings', () => {
-    const endedEvent = { type: 'turn.ended' as const, turnId: 2, outcome: { type: 'aborted' as const, reason: 'user_cancelled' } };
-    expect(shouldRecordPrintTurnEnding({
-      event: endedEvent,
-      turn: { ...baseTurn, startBlocked: false, gatePassed: false },
-    })).toBe(false);
-    expect(shouldRecordPrintTurnEnding({
-      event: endedEvent,
-      turn: { ...baseTurn, startBlocked: true, gatePassed: false },
-    })).toBe(true);
-    expect(shouldRecordPrintTurnEnding({
-      event: endedEvent,
-      turn: { ...baseTurn, startBlocked: false, gatePassed: true },
-    })).toBe(true);
-    expect(shouldRecordPrintTurnEnding({ event: endedEvent })).toBe(true);
+  it('ignores uncommitted pre-append turn.ended events while recording startBlocked and committed endings', () => {
+    const abortedEvent = { type: 'turn.ended' as const, turnId: 2, outcome: { type: 'aborted' as const, reason: 'user_cancelled' } };
+    const blockedEvent = {
+      type: 'turn.ended' as const,
+      turnId: 2,
+      outcome: { type: 'blocked' as const, at: 'turn.starting' as const, cause: { by: 'hook', reason: 'blocked' } },
+    };
+    expect(shouldRecordPrintTurnEnding(abortedEvent, false)).toBe(false);
+    expect(shouldRecordPrintTurnEnding(blockedEvent, false)).toBe(true);
+    expect(shouldRecordPrintTurnEnding(abortedEvent, true)).toBe(true);
   });
 });

@@ -34,25 +34,24 @@ function emitAgentEvent(
   name: string,
   payload: unknown,
 ): void {
-  const loop = (event: Record<string, unknown>, turn?: LoopTurn): void => {
+  const loop = (event: Record<string, unknown>): void => {
     listeners.get('agent.loop.event')?.({
       type: 'agent.loop.event',
       agentId: 'main',
       time: Date.now(),
       event,
-      ...(turn === undefined ? {} : { turn }),
     });
   };
   if (name === 'turn.started') {
     const { turnId, origin, promptId } = payload as { turnId: number; origin?: { kind: string }; promptId?: string };
     const promptIds = promptId === undefined ? [] : [promptId];
-    const turn: LoopTurn = {
-      id: turnId, kind: 'prompt', trigger: 'normal', step: 0, bypassMaxSteps: false, promptOnly: false,
-      pending: [], starting: false, startBlocked: false, gatePassed: true, promptIds,
-      ...(promptId === undefined ? {} : { headPromptId: promptId }),
-      ...(origin === undefined ? {} : { origin: origin as LoopTurn['origin'] }),
-    };
-    loop({ type: 'turn.started', turnId, trigger: 'normal', promptIds }, turn);
+    loop({
+      type: 'turn.started',
+      turnId,
+      trigger: 'normal',
+      promptIds,
+      ...(origin === undefined ? {} : { origin }),
+    });
     if (origin !== undefined && origin.kind !== 'user') {
       loop({
         type: 'message.appended',
@@ -60,6 +59,8 @@ function emitAgentEvent(
         source: 'normal',
         message: { role: 'user', content: [{ type: 'text', text: 'agent turn' }], attributes: { origin } },
       });
+    } else {
+      loop({ type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` });
     }
     return;
   }
@@ -77,11 +78,7 @@ function emitAgentEvent(
         : reason === 'blocked'
           ? { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked', message: error?.message } }
           : { type: 'failed', error: Object.assign(new Error(error?.message ?? 'failed'), { code: error?.code ?? 'internal' }) };
-    const turn: LoopTurn = {
-      id: turnId, kind: 'prompt', trigger: 'normal', step: 1, bypassMaxSteps: false, promptOnly: false,
-      pending: [], starting: false, startBlocked: reason === 'blocked', gatePassed: reason !== 'blocked', promptIds: [],
-    };
-    loop({ type: 'turn.ended', turnId, outcome, promptIds: [], ...(continuation === undefined ? {} : { continuation }) }, turn);
+    loop({ type: 'turn.ended', turnId, outcome, promptIds: [], ...(continuation === undefined ? {} : { continuation }) });
     return;
   }
   if (name === 'prompt.canceled') {
@@ -1600,13 +1597,18 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
     await vi.waitFor(() => expect(launchResolvers).toHaveLength(1));
     launchResolvers[0]!({ submitted: true });
     const promptId = sentPromptId!;
-    const turn: LoopTurn = {
-      id: 8, kind: 'prompt', trigger: 'normal', step: 0, bypassMaxSteps: false, promptOnly: false,
-      pending: [], starting: true, startBlocked: false, gatePassed: false, promptIds: [promptId], headPromptId: promptId,
-      origin: { kind: 'user' },
-    };
-    agentListeners.get('agent.loop.event')?.({ type: 'agent.loop.event', agentId: 'main', time: Date.now(), event: { type: 'turn.started', turnId: 8, trigger: 'normal', promptIds: [promptId] }, turn });
-    agentListeners.get('agent.loop.event')?.({ type: 'agent.loop.event', agentId: 'main', time: Date.now(), event: { type: 'turn.ended', turnId: 8, outcome: { type: 'aborted', reason: 'user' } }, turn });
+    agentListeners.get('agent.loop.event')?.({
+      type: 'agent.loop.event',
+      agentId: 'main',
+      time: Date.now(),
+      event: { type: 'turn.started', turnId: 8, trigger: 'normal', origin: { kind: 'user' }, promptIds: [promptId] },
+    });
+    agentListeners.get('agent.loop.event')?.({
+      type: 'agent.loop.event',
+      agentId: 'main',
+      time: Date.now(),
+      event: { type: 'turn.ended', turnId: 8, outcome: { type: 'aborted', reason: 'user' }, promptIds: [promptId] },
+    });
     await expect(answer).resolves.toEqual({ stopReason: 'cancelled' });
   });
 });

@@ -10,8 +10,6 @@ import type { LiveTool } from './live';
 export interface LoopTurn extends Pick<TurnState, 'id' | 'kind' | 'trigger' | 'step' | 'bypassMaxSteps' | 'promptOnly'> {
   readonly pending: readonly QueuedItem[];
   readonly starting: boolean;
-  readonly startBlocked: boolean;
-  readonly gatePassed: boolean;
   readonly promptIds: readonly string[];
   readonly headPromptId?: string;
   readonly origin?: PromptOrigin;
@@ -33,7 +31,6 @@ export interface LoopState {
   readonly messages: readonly Message[];
   readonly nextTurnId: number;
   readonly turn?: LoopTurn;
-  readonly lastTurn?: LoopTurn;
   readonly calls: readonly LoopToolCall[];
   readonly completionPending: boolean;
   readonly danglingToolCallIds: ReadonlySet<string>;

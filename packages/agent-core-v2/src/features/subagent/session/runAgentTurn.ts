@@ -63,6 +63,7 @@ export async function runAgentTurn(
   const output = collectRunOutput(bus);
   const id = randomUUID();
   let boundTurnId: number | undefined;
+  let sawInput = false;
   let sawOutputStep = false;
   let endedWithoutOutput = false;
   let readyNotified = false;
@@ -83,7 +84,10 @@ export async function runAgentTurn(
       return;
     }
     if (event.type === 'message.appended' && (event.source === 'normal' || event.source === 'notify')) {
-      if (event.promptId === id) bindTurn(event.turnId);
+      if (event.promptId === id) {
+        bindTurn(event.turnId);
+        sawInput = true;
+      }
       return;
     }
     if (event.type === 'step.started' && boundTurnId !== undefined && event.turnId === boundTurnId) {
@@ -93,10 +97,9 @@ export async function runAgentTurn(
     }
     if (event.type === 'turn.ended' && boundTurnId !== undefined && event.turnId === boundTurnId && !sawOutputStep) {
       if (
-        envelope.turn !== undefined &&
-        !envelope.turn.gatePassed &&
-        !envelope.turn.startBlocked &&
-        !envelope.turn.promptIds.includes(id)
+        !sawInput &&
+        event.outcome.type === 'aborted' &&
+        event.promptIds?.includes(id) !== true
       ) {
         boundTurnId = undefined;
         return;
