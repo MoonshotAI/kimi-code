@@ -1,6 +1,6 @@
 import { exitPlanMode, say, write, writePlan } from '@moonshot-ai/testkit/model';
 
-import { expect, scenario } from '../../support/scenario';
+import { approveRepositoryEdit, expect, scenario } from '../../support/scenario';
 
 const PLAN = '# Cleanup plan\n\n- Delete the history folder\n';
 const PLAN_ON = 'Plan mode is active';
@@ -22,8 +22,7 @@ scenario(
     expect(model.requests('main'), '拒绝并退出计划后不再请求模型续跑').toHaveLength(2);
 
     await product.send('Just add greeting.txt instead.');
-    await product.expectApproval({ name: 'Write', target: 'greeting.txt' });
-    await product.approve();
+    await approveRepositoryEdit(product, { name: 'Write', target: 'greeting.txt' });
     await product.waitIdle();
     await product.expectReply('Added greeting.txt instead.');
     await workspace.expectFile('greeting.txt', 'hello\n');

@@ -1,6 +1,6 @@
 import { edit, read, say } from '@moonshot-ai/testkit/model';
 
-import { expect, scenario } from '../../support/scenario';
+import { approveRepositoryEdit, expect, scenario } from '../../support/scenario';
 
 scenario(
   'puts an undone prompt back in the input, keeps its file change, and leaves the undone turn out of the next request',
@@ -23,7 +23,7 @@ scenario(
     await product.waitIdle();
     await product.expectReply('It says draft.');
     await product.send(second);
-    await product.approve();
+    await approveRepositoryEdit(product, { name: 'Edit', target: 'notes.txt' });
     await product.waitIdle();
     await product.expectReply('Changed it to final.');
 

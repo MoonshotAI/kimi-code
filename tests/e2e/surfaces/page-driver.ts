@@ -6,7 +6,7 @@ import type { BrowserContext, Page } from '@playwright/test';
 
 import type { FirstSendObserver } from '../support/first-send';
 import type { DriverEvidence } from '../support/record-data';
-import type { ApprovalExpectation, ApproveOptions, ChangesBaseAnswer, ChangesCommentLines, ChangesCommentPlace, ChangesFreshness, ChangesScope, ChangesWidth, ClickBeforeTyping, Control, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalControl, GoalState, InstallPluginOptions, KimiAccount, PermissionMode, PictureColor, PlanModeState, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SessionListView, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TakeOverAnswer, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges, UiExtensionsState, WorktreeRecovery } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, ChangesBaseAnswer, ChangesCommentLines, ChangesCommentPlace, ChangesFreshness, ChangesScope, ChangesWidth, ClickBeforeTyping, Control, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalControl, GoalState, InstallPluginOptions, KimiAccount, PermissionMode, PictureColor, PlanModeState, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SessionListView, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, SwitchOptions, TakeOverAnswer, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges, UiExtensionsState, WorktreeRecovery } from '../support/verbs';
 import { REPLAY_TYPES, TRACE, type Recording } from '../support/replay';
 import type { NoticeWindow } from './notices';
 import type { PageObserver } from './page-observer';
@@ -247,8 +247,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().setPermissionMode(mode);
   }
 
-  switchModel(name: string): Promise<void> {
-    return this.window().switchModel(name);
+  switchModel(name: string, options?: SwitchOptions): Promise<void> {
+    return this.window().switchModel(name, options);
   }
 
   switchModelDuringTurn(name: string): Promise<void> {
@@ -263,8 +263,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().setSubagentModel(name);
   }
 
-  setThinkingEffort(effort: string): Promise<void> {
-    return this.window().setThinkingEffort(effort);
+  setThinkingEffort(effort: string, options?: SwitchOptions<'continue' | 'cancel'>): Promise<void> {
+    return this.window().setThinkingEffort(effort, options);
   }
 
   installPlugin(name: string, options?: InstallPluginOptions): Promise<void> {

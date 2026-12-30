@@ -1,6 +1,6 @@
 import { agent, askUserQuestion, bash, batch, edit, glob, grep, read, say, todoList, write, type PromptCacheEntry } from '@moonshot-ai/testkit/model';
 
-import { expect, scenario } from '../../support/scenario';
+import { approveRepositoryEdit, expect, scenario } from '../../support/scenario';
 
 const DATABASE = { question: 'Which database should we use?', header: 'Database', options: [{ label: 'Postgres' }, { label: 'SQLite' }], multi_select: false };
 const DEPLOY = { question: 'Should we deploy today?', header: 'Deploy', options: [{ label: 'Yes' }, { label: 'No' }], multi_select: false };
@@ -34,8 +34,8 @@ scenario(
     model.lane('subagent').script(say('Hello from the helper.'));
     await product.send('Run the batch.');
     await product.approve();
-    await product.approve();
-    await product.approve();
+    await approveRepositoryEdit(product, { name: 'Write', target: 'out.txt' });
+    await approveRepositoryEdit(product, { name: 'Edit', target: 'notes.txt' });
     await product.reject();
     await product.answer('SQLite');
     await product.dismissQuestion();
@@ -68,8 +68,8 @@ scenario(
   async ({ product, model, workspace }) => {
     model.script(write({ path: 'out.txt', content: 'written\n' }), edit({ path: 'notes.txt', old_string: 'alpha', new_string: 'beta' }), say('Wrote and edited.'));
     await product.send('Write out.txt and edit notes.txt.');
-    await product.approve();
-    await product.approve();
+    await approveRepositoryEdit(product, { name: 'Write', target: 'out.txt' });
+    await approveRepositoryEdit(product, { name: 'Edit', target: 'notes.txt' });
     await product.waitIdle();
     await product.expectReply('Wrote and edited.');
     await workspace.expectFile('out.txt', 'written\n');

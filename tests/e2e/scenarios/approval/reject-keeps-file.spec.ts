@@ -4,7 +4,10 @@ import { expect, scenario } from '../../support/scenario';
 
 scenario(
   'leaves the file unchanged when the user rejects the edit, and still shows it as rejected after a restart',
-  { workspace: { 'b.txt': 'old\n' } },
+  {
+    outsideGit: 'An edit can be rejected only when it asks.',
+    workspace: { 'b.txt': 'old\n' },
+  },
   async ({ product, model, workspace }) => {
     const prompt = 'Change old to new in b.txt.';
     model.script(edit({ path: 'b.txt', old_string: 'old', new_string: 'new' }), say('Okay, I left b.txt unchanged.'), say('You rejected the edit.'));

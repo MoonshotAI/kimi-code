@@ -1,6 +1,6 @@
 import { edit, read, say } from '@moonshot-ai/testkit/model';
 
-import { expect, scenario } from '../../support/scenario';
+import { approveRepositoryEdit, expect, scenario } from '../../support/scenario';
 
 const path = 'release.txt';
 const original = '\uFEFFstage: draft\r\nday: Monday\r\nowner: docs\r\n';
@@ -22,9 +22,7 @@ scenario(
     );
 
     await product.send(prompt);
-    await product.expectApproval({ name: 'Edit', target: path });
-    await workspace.expectFile(path, original);
-    await product.approve();
+    await approveRepositoryEdit(product, { name: 'Edit', target: path });
     await product.waitIdle();
     await product.expectTool({ name: 'Edit', target: path, status: 'done' });
     await product.expectReply(reply);

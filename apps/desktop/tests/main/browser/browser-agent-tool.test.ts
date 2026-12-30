@@ -18,6 +18,7 @@ import {
   ISessionManager,
   ISessionMcpHandle,
   emptyUsage,
+  type AgentLoopEventPayload,
   type PromptOrigin,
 } from '@moonshot-ai/agent-core-v2';
 import { startServer } from '@moonshot-ai/kap-server';
@@ -25,7 +26,7 @@ import type { AgentCoreTool } from '@moonshot-ai/agent-core-v2/agent/toolExecuto
 import { failedToolReturn } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolPrepared';
 import { removeDirectory, startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
 import { ISessionEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
-import { CoreLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
+import { AgentLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
 import { createDesktopBrowserHost } from '../../../src/main/browser/browser-host';
 import { HOST_BROWSER_REMINDER_VARIANT } from '../../../src/engine/browser/browser-agent-service';
 import { HostBrowserFeature } from '../../../src/engine/browser/browser-feature';
@@ -147,8 +148,11 @@ async function runReminderStep(agent: Agent): Promise<void> {
 }
 
 function reminders(agent: Agent): string[] {
-  return agent.accessor.get(IAgentLoopService).history()
-    .filter((message) => message.origin?.kind === 'injection' && message.origin.variant === HOST_BROWSER_REMINDER_VARIANT)
+  return agent.accessor.get(IAgentLoopService).messages()
+    .filter((message) => {
+      const origin = message.attributes?.origin as PromptOrigin | undefined;
+      return origin?.kind === 'injection' && origin.variant === HOST_BROWSER_REMINDER_VARIANT;
+    })
     .map((message) => JSON.stringify(message.content));
 }
 
@@ -278,7 +282,7 @@ it('reminds agents about the built-in browser and follows the agent control swit
       const disclosure = selection.enabled();
       const tools = selection.requestTools(base, disclosure);
       const deferred = base.filter((entry) => entry.deferred === true);
-      const messages = selection.shapeHistory(loop.history(), disclosure, tools, deferred);
+      const messages = selection.shapeHistory(loop.messages(), disclosure, tools, deferred);
       const announcements = messages
         .map((message) => JSON.stringify(message.content))
         .filter((text) => text.includes('<tools_added>') || text.includes('<tools_removed>'))
@@ -641,14 +645,12 @@ it('passes trusted subagent runs through dynamic and direct tools without weaken
 
     const revoked = vi.fn();
     harness.access.runs.onDidRevoke(revoked);
-    worker.agent.accessor.get(IEventBus).publish(
-      new CoreLoopEvent({ agentId: 'worker', event: { type: 'step.started', turnId: 7, step: 1, stepId: 'step-7' } }),
-      workerContext,
-    );
-    worker.agent.accessor.get(IEventBus).publish(
-      new CoreLoopEvent({ agentId: 'worker', event: { type: 'turn.ended', turnId: 7, promptIds: [], outcome: { type: 'done' } } }),
-      workerContext,
-    );
+    const emitWorker = (event: AgentLoopEventPayload['event']) => {
+      worker.agent.accessor.get(IEventBus).publish(new AgentLoopEvent({ agentId: 'worker', event, ...('turnId' in event ? { turn: syntheticTurn(event.turnId) } : {}) }), workerContext);
+    };
+    emitWorker({ type: 'turn.started', turnId: 7, promptIds: [], trigger: 'normal' });
+    emitWorker({ type: 'step.started', turnId: 7, step: 1, stepId: 'step-7' });
+    emitWorker({ type: 'turn.ended', turnId: 7, outcome: { type: 'done' } });
     expect(revoked).toHaveBeenCalledWith(session.id, { agentId: 'worker', generation: workerContext.generation, turnId: 7 });
     worker.activity.running = false;
     expect((await call(worker.agent, 7, 'browser.get_downloads')).isError).toBe(true);
@@ -727,16 +729,18 @@ it('hands back main browser control when the main agent starts a new turn, not w
     browserControlOwnership.takeOver('browser-1');
     expect(browserControlOwnership.isBlocked(session.id)).toBe(true);
 
-    worker.accessor.get(IEventBus).publish(
-      new CoreLoopEvent({ agentId: 'worker', event: { type: 'step.started', turnId: 2, step: 1, stepId: 'worker-step-2' } }),
-      workerContext,
-    );
+    const emitWorker = (event: AgentLoopEventPayload['event']) => {
+      worker.accessor.get(IEventBus).publish(new AgentLoopEvent({ agentId: 'worker', event, ...('turnId' in event ? { turn: syntheticTurn(event.turnId) } : {}) }), workerContext);
+    };
+    emitWorker({ type: 'turn.started', turnId: 2, promptIds: [], trigger: 'normal' });
+    emitWorker({ type: 'step.started', turnId: 2, step: 1, stepId: 'worker-step-2' });
     expect(browserControlOwnership.isBlocked(session.id)).toBe(true);
 
-    main.accessor.get(IEventBus).publish(
-      new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId: 2, step: 1, stepId: 'main-step-2' } }),
-      mainContext,
-    );
+    const emitMain = (event: AgentLoopEventPayload['event']) => {
+      main.accessor.get(IEventBus).publish(new AgentLoopEvent({ agentId: 'main', event, ...('turnId' in event ? { turn: syntheticTurn(event.turnId) } : {}) }), mainContext);
+    };
+    emitMain({ type: 'turn.started', turnId: 2, promptIds: [], trigger: 'normal' });
+    emitMain({ type: 'step.started', turnId: 2, step: 1, stepId: 'main-step-2' });
     expect(browserControlOwnership.isBlocked(session.id)).toBe(false);
   } finally {
     browserControlOwnership.reset();
@@ -862,12 +866,14 @@ it('binds main browser calls to the live engine turn, including turn zero, and r
     main.accessor.get(IAgentPermissionModeService).setMode('yolo');
     const events = main.accessor.get(IEventBus);
     const context = session.accessor.get(IAgentLifecycleService).get('main')!;
-    const start = (turnId: number) => events.publish(
-      new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` } }), context,
-    );
-    const end = (turnId: number) => events.publish(
-      new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId, promptIds: [], outcome: { type: 'done' } } }), context,
-    );
+    const emit = (event: AgentLoopEventPayload['event']) => {
+      events.publish(new AgentLoopEvent({ agentId: 'main', event, ...('turnId' in event ? { turn: syntheticTurn(event.turnId) } : {}) }), context);
+    };
+    const start = (turnId: number) => {
+      emit({ type: 'turn.started', turnId, promptIds: [], trigger: 'normal' });
+      emit({ type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` });
+    };
+    const end = (turnId: number) => emit({ type: 'turn.ended', turnId, outcome: { type: 'done' } });
     const latest = () => vi.mocked(runBrowserAutomation).mock.calls.at(-1)!;
     start(0);
     await call(main, 0);
@@ -889,3 +895,10 @@ it('binds main browser calls to the live engine turn, including turn zero, and r
     await harness.dispose();
   }
 }, 30000);
+
+function syntheticTurn(id: number): NonNullable<AgentLoopEventPayload['turn']> {
+  return {
+    id, kind: 'prompt', trigger: 'normal', step: 1, bypassMaxSteps: false, promptOnly: false,
+    pending: [], starting: false, startBlocked: false, gatePassed: true, promptIds: [],
+  };
+}

@@ -1,4 +1,4 @@
-import { changedLinesOf, PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type ChangesScope, type ClickBeforeTyping, type ComposerKey, type FileChange, type GitFileStatus, type GoalAction, type GoalState, type SessionBadge, type SessionMode, type SwarmMemberStatus, type WaitOutcome, type TaskStatus, type TodoStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
+import { changedLinesOf, PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type ChangesScope, type ClickBeforeTyping, type ComposerKey, type FileChange, type GitFileStatus, type GoalAction, type GoalState, type SessionBadge, type SessionMode, type SwarmMemberStatus, type SwitchChoice, type SwitchOptions, type WaitOutcome, type TaskStatus, type TodoStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
 
 const LONGEST_QUOTE = 60;
 
@@ -46,6 +46,12 @@ function fileChangeWords(path: string, change: FileChange): string {
   const { added, removed } = changedLinesOf(change);
   const counts = [added.length > 0 ? `+${added.length}` : '', removed.length > 0 ? `−${removed.length}` : ''].filter((count) => count !== '');
   return `${quote(path)}（${counts.join(' ')}）`;
+}
+
+const SWITCH_CHOICES: Record<SwitchChoice, string> = { compact: '压缩后继续', continue: '直接继续', cancel: '取消' };
+
+function answered(options: SwitchOptions | undefined): string {
+  return options === undefined ? '' : `，在确认框里选${quote(SWITCH_CHOICES[options.asks.choose])}`;
 }
 
 export function quote(text: string): string {
@@ -291,11 +297,11 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   init: () => '用户用 /init 生成 AGENTS.md',
   useSkill: (name, args) => (args === undefined ? `用户使用技能${quote(name)}` : `用户使用技能${quote(name)}，参数${quote(args)}`),
   switchModelForSession: (name) => `用户只在本会话里把模型换成${quote(name)}`,
-  switchModel: (name) => `用户把模型换成${quote(name)}`,
+  switchModel: (name, options) => `用户把模型换成${quote(name)}${answered(options)}`,
   switchModelDuringTurn: (name) => `用户在回合进行中把模型换成${quote(name)}`,
   editGlobalInstructions: (_, draft, action) => `用户在全局 AGENTS.md 中${action === 'save' ? '保存' : '放弃'}修改${quote(draft)}`,
   setSubagentModel: (name) => `用户在设置里把子 agent 的模型换成${quote(name)}`,
-  setThinkingEffort: (effort) => `用户把思考强度调成${quote(effort)}`,
+  setThinkingEffort: (effort, options) => `用户把思考强度调成${quote(effort)}${answered(options)}`,
   installPlugin: (name, options) => `用户从插件市场安装插件${quote(name)}，被问到是否信任第三方来源时选信任${options?.grants === undefined ? '' : `，核对它要的 ${options.grants.length} 项权限后同意`}${options?.asksToAuthorize === undefined ? '' : `，浏览器随后打开${quote(options.asksToAuthorize)}的授权页`}`,
   setPluginEnabled: (name, enabled) => (enabled ? `用户在已安装的插件里重新打开${quote(name)}` : `用户在已安装的插件里关掉${quote(name)}`),
   uninstallPlugin: (name) => `用户卸载插件${quote(name)}，并在确认框里确认`,
