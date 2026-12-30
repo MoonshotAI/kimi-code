@@ -121,8 +121,9 @@ async function exercise(point: RecoveryPoint, pressure: boolean, path: RecoveryT
     persistence: new InMemoryWireRecordPersistence(point.records),
   });
   const capabilities = { maxContextSize: pressure ? 12000 : 1000000 };
-  initial.configureRuntimeModel({ ...MOCK_PROVIDER, model: sequenceModels({ provider: 'kimi', images: false }).other }, capabilities, true);
-  initial.configure({ modelCapabilities: capabilities, preserveProfile: true });
+  const names = sequenceModels({ provider: 'kimi', images: false });
+  initial.configureRuntimeModel({ ...MOCK_PROVIDER, model: names.other }, capabilities, true);
+  initial.configure({ provider: { ...MOCK_PROVIDER, model: names.main }, modelCapabilities: capabilities, preserveProfile: true });
   const source: Branch = { agent: initial, model, expected: [] };
   branches.push(source);
   let current = source;

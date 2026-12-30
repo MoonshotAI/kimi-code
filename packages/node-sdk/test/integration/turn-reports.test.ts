@@ -171,7 +171,7 @@ it('every turn is reported with its settings, how it ended and the request it en
   }
   await ask('No call after all', traced('trace-8', finishWith('tool_calls', say('Let me look.'))));
 
-  const settings = { agent_id: 'main', model: 'mock-model', provider_type: 'kimi', protocol: 'openai', thinking_effort: 'off' };
+  const settings = { agent_id: 'main', model: 'mock-model', provider_type: 'kimi', protocol: 'openai', thinking_effort: 'high' };
   const mode = (turn: number) => (turn < 6 ? 'agent' : 'plan');
   const endings = [
     { reason: 'completed', request_id: 'trace-1' },
@@ -201,9 +201,9 @@ it('every turn is reported with its settings, how it ended and the request it en
     .toEqual(endings.map((ending, turnId) => ({ turnId, reason: ending.reason, interruptReason: ending.interrupt_reason, code: ending.error_type, requestId: ending.request_id })));
   const saved = (await session.persistedWireRecords()).filter(({ type }) => type === 'turn.ended');
   expect(saved.map((record) => pick(record, outcome))).toEqual(told.map((event) => pick(event, outcome)));
-  const step = { role: 'step', model: 'mock-model', provider: 'openai', isKfc: false };
+  const step = { role: 'step', model: 'k3.1-pro', provider: 'openai', isKfc: false };
   expect(told[0]!['durationMs']).toBeGreaterThanOrEqual(30);
-  expect(told[0]).toMatchObject({ modelSteps: [{ ...step, step: 1, requestId: 'trace-1' }], replyModel: { provider: 'openai', model: 'mock-model' } });
+  expect(told[0]).toMatchObject({ modelSteps: [{ ...step, step: 1, requestId: 'trace-1' }], replyModel: { provider: 'openai', model: 'k3.1-pro' } });
   expect(told[5]).toMatchObject({ modelSteps: [{ ...step, step: 1, requestId: 'trace-4' }, { ...step, step: 2, requestId: 'trace-5' }] });
   expect(told[6]).toMatchObject({ error: { message: 'The disk did not answer.' } });
   expect(told[8]!['modelSteps']).toEqual([{ ...step, step: 1 }]);
@@ -284,9 +284,9 @@ it('a turn is reported with the model, mode and thinking it started with, and wh
   for (const event of ['turn_started', 'turn_ended']) expect(tracked(event, 'provider_type', 'protocol')).toEqual([provider, provider]);
   expect(tracked('turn_interrupted', 'provider_type', 'protocol')).toEqual([provider]);
   const fields = ['turn_id', 'request_id', 'thinking_effort'];
-  expect(tracked('turn_started', 'mode', ...fields)).toEqual([{ turn_id: 0, mode: 'agent', thinking_effort: 'on' }, { turn_id: 1, mode: 'plan', thinking_effort: 'off' }]);
-  expect(tracked('turn_ended', 'mode', ...fields)).toEqual([{ turn_id: 0, mode: 'agent', request_id: 'trace-1', thinking_effort: 'on' }, { turn_id: 1, mode: 'plan', thinking_effort: 'off' }]);
-  expect(tracked('thinking_toggle', 'effort', ...fields)).toEqual([{ effort: 'on' }, { effort: 'off', turn_id: 0, thinking_effort: 'on' }, { effort: 'on' }, { effort: 'off' }]);
+  expect(tracked('turn_started', 'mode', ...fields)).toEqual([{ turn_id: 0, mode: 'agent', thinking_effort: 'high' }, { turn_id: 1, mode: 'plan', thinking_effort: 'off' }]);
+  expect(tracked('turn_ended', 'mode', ...fields)).toEqual([{ turn_id: 0, mode: 'agent', request_id: 'trace-1', thinking_effort: 'high' }, { turn_id: 1, mode: 'plan', thinking_effort: 'off' }]);
+  expect(tracked('thinking_toggle', 'effort', ...fields)).toEqual([{ effort: 'high' }, { effort: 'off', turn_id: 0, thinking_effort: 'high' }, { effort: 'high' }, { effort: 'off' }]);
   expect(client.events('turn.ended').map(({ requestId }) => requestId)).toEqual(['trace-1', undefined]);
 });
 
@@ -454,7 +454,7 @@ it('a request that fails is shown as another try of the same step, also to clien
   model().script(
     httpError(429, { message: 'Slow down.' }),
     streamError(reply(think('Hm.'), say('A first try')), { status: 429, message: 'Slow down again.' }),
-    withUsage({ input: 120, output: 34, cacheRead: 56 }, reply(say('The answer.'), bash('build'), bash('test'))),
+    withUsage({ input: 120, output: 34, cacheRead: 56 }, reply(think('Build it.'), say('The answer.'), bash('build'), bash('test'))),
     held('last', reply(think('So.'), say('All'), say(' done.')), 1),
   );
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -471,13 +471,15 @@ it('a request that fails is shown as another try of the same step, also to clien
   await command.started;
   const whileWorking = new Client();
   command.finish();
-  await untilShown(client, 'thinking.delta', 2);
+  await model().hold('last').reached();
+  await expect.poll(() => client.events('thinking.delta').map(({ delta }) => delta)).toContain('So.');
   const whileAnswering = new Client();
   model().hold('last').release();
   await loop().settled();
 
   const said = (delta: string, block: number) => ({ type: 'assistant.delta', turnId: 0, delta, block });
-  const thought = (delta: string) => ({ type: 'thinking.delta', turnId: 0, delta, block: 0 });
+  // k3.1-pro ends its thinking with an empty piece.
+  const thought = (text: string) => [text, ''].map((delta) => ({ type: 'thinking.delta', turnId: 0, delta, block: 0 }));
   const stepId = client.events('turn.step.started')[0]!['stepId'];
   const nextStepId = client.events('turn.step.started').at(-1)!['stepId'];
   const start = { type: 'turn.step.started', turnId: 0, step: 1, stepId };
@@ -485,10 +487,12 @@ it('a request that fails is shown as another try of the same step, also to clien
   const retry = { type: 'turn.step.retrying', turnId: 0, step: 1, stepId, maxAttempts: 10, delayMs: expect.any(Number) };
   const numbers = Object.fromEntries(['FirstTokenLatency', 'StreamDuration', 'RequestBuild', 'ServerFirstToken', 'ServerDecode', 'ClientConsume', 'ClientBlocked'].map((name) => [`llm${name}Ms`, expect.any(Number)]));
   const answer = [
-    said('The answer.', 0),
+    ...thought('Build it.'),
+    said('The answer.', 1),
     ...['build', 'test'].flatMap((command, call) => [
       { type: 'tool.call.delta', turnId: 0, toolCallId: `call_2_${call}`, name: 'Bash', argumentsPart: '' },
-      { type: 'tool.call.delta', turnId: 0, toolCallId: `call_2_${call}`, argumentsPart: `{"command":"${command}"}` },
+      { type: 'tool.call.delta', turnId: 0, toolCallId: `call_2_${call}`, argumentsPart: `{"command":"${command}` },
+      { type: 'tool.call.delta', turnId: 0, toolCallId: `call_2_${call}`, argumentsPart: '"}' },
     ]),
   ];
   const worked = {
@@ -510,7 +514,7 @@ it('a request that fails is shown as another try of the same step, also to clien
     reset,
     { ...retry, failedAttempt: 1, nextAttempt: 2, statusCode: 429, errorName: 'rate_limit', errorMessage: 'Slow down.' },
     start,
-    thought('Hm.'),
+    ...thought('Hm.'),
     said('A first try', 1),
     reset,
     { ...retry, failedAttempt: 2, nextAttempt: 3, errorName: 'rate_limit', errorMessage: 'Slow down again.' },
@@ -518,11 +522,11 @@ it('a request that fails is shown as another try of the same step, also to clien
     ...answer,
     worked,
     nextStart,
-    thought('So.'),
+    ...thought('So.'),
     ...rest,
   ]);
-  expect(whileWaiting.shown).toMatchObject([start, ...answer, worked, nextStart, thought('So.'), ...rest]);
-  expect(whileWorking.shown).toMatchObject([worked, nextStart, thought('So.'), ...rest]);
+  expect(whileWaiting.shown).toMatchObject([start, ...answer, worked, nextStart, ...thought('So.'), ...rest]);
+  expect(whileWorking.shown).toMatchObject([worked, nextStart, ...thought('So.'), ...rest]);
   expect(whileAnswering.shown).toMatchObject(rest);
   for (const { delayMs } of client.events('turn.step.retrying')) expect(delayMs).toBeGreaterThan(0);
   const steps = (await session.persistedWireRecords()).flatMap(({ event }) => ((event as Facts | undefined)?.['type'] === 'step.end' ? [event as Facts] : []));
