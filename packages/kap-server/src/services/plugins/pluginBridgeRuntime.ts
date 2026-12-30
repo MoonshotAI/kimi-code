@@ -709,6 +709,7 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
   const marketplacePages = new Map();
   const panels = new Map();
   const sessionCards = new Map();
+  const selectionActions = new Map();
   const sessionCardHandles = new Map();
   const sessionCardActions = new Map();
   const sessionCardToggles = new Map();
@@ -1199,6 +1200,12 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         }
         return null;
       }
+      case 'selectionAction.run': {
+        const fn = selectionActions.get(targetId);
+        if (typeof fn !== 'function') throw new Error('Selection action not registered: ' + targetId);
+        await fn(args?.payload ?? {});
+        return null;
+      }
       case 'ui.mount': {
         return await mountRegisteredView(resolveCallbackViewKind(args), targetId, undefined, args);
       }
@@ -1558,6 +1565,20 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
       },
     },
     ui: {
+      toast(message, options) {
+        const text = typeof message === 'string' ? message.trim() : '';
+        if (!text) throw new TypeError('ctx.ui.toast requires a non-empty message string');
+        const v = options && typeof options === 'object' ? options.variant : undefined;
+        const variant = v === 'info' || v === 'success' || v === 'error' ? v : undefined;
+        return rpc('ui.toast', { message: text, ...(variant ? { variant } : {}) }).then(() => undefined);
+      },
+      registerSelectionAction(def) {
+        const id = typeof def?.id === 'string' ? def.id.trim() : '', run = def?.run;
+        if (!id || typeof run !== 'function') throw new TypeError('ctx.ui.registerSelectionAction requires { id, run }');
+        if (viewMode !== 'primary') return toHybridDisposable(() => {});
+        selectionActions.set(id, run);
+        return toHybridDisposable(() => { if (selectionActions.get(id) === run) selectionActions.delete(id); });
+      },
       async pickFile(opts = {}) {
         const res = await rpc('ui.pickFile', {
           ...(opts?.accept !== undefined ? { accept: opts.accept } : {}),

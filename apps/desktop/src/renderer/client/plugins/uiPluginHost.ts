@@ -12,6 +12,7 @@ import {
 import { serializeMention, serializeQuote } from '../../editor/model';
 import { liveComposerEditorFor } from '../../editor/runtime';
 import { resolveBuiltinIconName, type IconName } from '../../ui/icons/icons';
+import type { ToastTone } from '../../ui';
 import type {
   AppApprovalRequest,
   AppPluginCapabilities,
@@ -72,6 +73,8 @@ import {
 } from './pluginPageRouteBridge';
 import { getClientApi } from '../client/api';
 import { newPromptId } from '../client/promptId';
+import { toast as showHostToast } from '../client/toast';
+import type { PluginSelectionActionPayload } from '../lib/selectionMarkdown';
 import { requestPluginDetailsFocus } from '../composables/plugins/pluginDetailsFocus';
 import {
   beginForegroundPluginInstallFlow,
@@ -280,6 +283,10 @@ export interface UiPluginSessionCardEntry {
   contentHeight?: number;
   data: PluginSessionCardData | null;
 }
+
+export type { PluginSelectionActionPayload };
+
+export interface UiPluginSelectionActionEntry { key: string; pluginId: string; id: string; title: string; icon?: string; iconName: IconName; iconUrl?: string }
 
 export interface UiPluginCommandEntry {
   key: string;
@@ -1347,6 +1354,7 @@ function fingerprintFor(summary: AppPluginSummary): string {
       c.order ?? 0,
       c.collapsed ?? null,
     ]),
+    (ui?.selectionActions ?? []).map((a) => [a.id, a.icon ?? '']),
     (ui?.marketplaces ?? []).map((m) => [m.id, m.title, m.url, m.page ?? '']),
   ]);
 }
@@ -1402,7 +1410,7 @@ function extractTitleOverride(section: unknown, id: string): string | undefined 
   const nested = val && typeof val === 'object' && !Array.isArray(val) ? (val as Record<string, unknown>)['title'] : undefined;
   return typeof nested === 'string' && nested.trim() ? nested.trim() : undefined;
 }
-function resolveEffectiveContributionTitle(instance: PluginSandboxInstance, kind: 'pages' | 'panels' | 'sessionCards' | 'marketplaces', id: string, titleSpec: PluginTitleSpec | undefined, fallback?: string): string {
+function resolveEffectiveContributionTitle(instance: PluginSandboxInstance, kind: 'pages' | 'panels' | 'sessionCards' | 'selectionActions' | 'marketplaces', id: string, titleSpec: PluginTitleSpec | undefined, fallback?: string): string {
   if (typeof titleSpec === 'string') return titleSpec;
   if (titleSpec !== undefined) {
     const entries = Object.entries(titleSpec).map(([k, v]) => [normLocale(k), v] as const);
@@ -2812,6 +2820,36 @@ function makeSessionCardEntry(
   };
 }
 
+const PLUGIN_TOAST_MAX_CHARS = 200, PLUGIN_TOAST_RATE_WINDOW_MS = 2_000, PLUGIN_TOAST_RATE_MAX = 4;
+const pluginToastTimestamps = new Map<string, number[]>();
+const truncateToastText = (s: string): string => {
+  const chars = Array.from(s);
+  return chars.length > PLUGIN_TOAST_MAX_CHARS ? `${chars.slice(0, PLUGIN_TOAST_MAX_CHARS - 1).join('')}…` : s;
+};
+
+function emitPluginToast(instance: PluginSandboxInstance, input: { title: string; message?: string; tone: ToastTone; bypassRateLimit?: boolean }): void {
+  if (!input.bypassRateLimit) {
+    const now = Date.now(), recent = (pluginToastTimestamps.get(instance.pluginId) ?? []).filter((ts) => now - ts < PLUGIN_TOAST_RATE_WINDOW_MS);
+    if (recent.length >= PLUGIN_TOAST_RATE_MAX) { pluginToastTimestamps.set(instance.pluginId, recent); return; }
+    pluginToastTimestamps.set(instance.pluginId, [...recent, now]);
+  }
+  const shelfIcon = usePlugins().rows.value.find((r) => r.installedPlugin?.id === instance.pluginId || r.id === instance.pluginId)?.iconUrl;
+  const resolved = resolvePluginContributionIcon({
+    pluginId: instance.pluginId, rawIcon: instance.pluginIcon ?? instance.manifest.icon ?? shelfIcon,
+    assetToken: instance.assetToken, bootNonce: instance.bootNonce, effectivePermissions: instance.effectivePermissions,
+  });
+  let sourceIconUrl = resolved.iconUrl;
+  if (sourceIconUrl === undefined && typeof shelfIcon === 'string' && shelfIcon.startsWith('https://')) {
+    try { const u = new URL(shelfIcon); if (u.protocol === 'https:' && !targetsProtectedHostOrLoopbackAlias(u)) sourceIconUrl = shelfIcon; } catch {}
+  }
+  const safeMsg = input.message?.trim() ? truncateToastText(input.message.trim()) : undefined;
+  showHostToast({
+    layout: safeMsg !== undefined ? 'card' : 'bar', mode: 'stack', tone: input.tone,
+    title: truncateToastText(input.title.trim()), ...(safeMsg !== undefined ? { message: safeMsg } : {}),
+    ...(sourceIconUrl !== undefined ? { sourceIconUrl } : {}), sourceIconName: resolved.iconName, sourceTitle: instance.displayName || instance.pluginId,
+  });
+}
+
 function seedStaticContributions(instance: PluginSandboxInstance): void {
   const manifest = instance.manifest;
 
@@ -3498,6 +3536,13 @@ async function handleRpcRequest(
         return delegates.pickFile(accept !== undefined ? { accept } : {});
       }
       return pickSingleBrowserFile(accept);
+    }
+    case 'ui.toast': {
+      const text = typeof params['message'] === 'string' ? params['message'].trim() : '';
+      if (!text) throw new Error('ui.toast requires a non-empty message');
+      const tone: ToastTone = params['variant'] === 'error' ? 'danger' : params['variant'] === 'success' ? 'success' : 'info';
+      emitPluginToast(instance, { title: text, tone });
+      return null;
     }
     case 'ui.saveFile': {
       const fileName = typeof params['fileName'] === 'string' ? params['fileName'].trim() : '';
@@ -5193,6 +5238,7 @@ export function teardownUiPlugin(
 ): void {
   const instance = instances[pluginId];
   installedFingerprints.delete(pluginId);
+  pluginToastTimestamps.delete(pluginId);
   if (!instance) return;
   delete instances[pluginId];
 
@@ -5925,6 +5971,9 @@ function applySummaryPresentation(
     }
     changed = true;
   }
+  if ((instance.manifest.selectionActions ?? []).some((a, i) => a.title !== nextUi.selectionActions?.[i]?.title)) {
+    changed = true;
+  }
   instance.manifest = nextUi;
   if (summary.interfaceLocales !== undefined) {
     instance.interfaceLocales = summary.interfaceLocales;
@@ -6417,6 +6466,34 @@ export async function triggerPluginSessionCardToggle(
   await invokePortCallback(instance.primaryPort, 'sessionCard.toggle', targetId, { checked }).catch(
     () => {},
   );
+}
+
+export async function triggerPluginSelectionAction(pluginId: string, actionId: string, payload: PluginSelectionActionPayload): Promise<boolean> {
+  let instance = instances[pluginId];
+  if (!instance) return false;
+  if (instance.needsPermissionApproval && !instance.directPortAttached && !(await requestPluginPermissionApproval(pluginId))) return false;
+  const booted = await ensurePluginSandboxBooted(pluginId);
+  instance = instances[pluginId];
+  if (!instance) return false;
+  const fallbackTitle = instance.manifest.selectionActions?.find((a) => a.id === actionId)?.title ?? actionId;
+  const actionTitle = resolveEffectiveContributionTitle(instance, 'selectionActions', actionId, undefined, fallbackTitle);
+  if (!booted || !instance.primaryPort) {
+    emitPluginToast(instance, { title: actionTitle, message: pluginCrashErrors[pluginId] || `Failed to activate plugin "${instance.displayName}"`, tone: 'danger', bypassRateLimit: true });
+    return false;
+  }
+  const ctxIds = resolveCurrentPluginWorkspaceAndSession();
+  const sid = payload.sessionId?.trim() || ctxIds.sessionId, wsId = payload.workspaceId?.trim() || ctxIds.workspaceId, src = payload.source?.trim();
+  const wirePayload: PluginSelectionActionPayload = {
+    actionId, text: payload.text, markdown: payload.markdown, surface: payload.surface || 'chat',
+    ...(src ? { source: src } : {}), ...(sid ? { sessionId: sid } : {}), ...(wsId ? { workspaceId: wsId } : {}),
+  };
+  try {
+    await invokePortCallback(instance.primaryPort, 'selectionAction.run', actionId, { payload: wirePayload });
+    return true;
+  } catch (error) {
+    emitPluginToast(instance, { title: actionTitle, message: error instanceof Error ? error.message : String(error), tone: 'danger', bypassRateLimit: true });
+    return false;
+  }
 }
 
 function parseCommandToken(rawCmd: string): {
@@ -7198,6 +7275,7 @@ export function __resetUiPluginHostForTests(): void {
   }
   inFlightBackendCalls.clear();
   inFlightSaveFilePlugins.clear();
+  pluginToastTimestamps.clear();
   pendingApprovalBaselineCaptured = false;
   globalWatchedSessionRefs.clear();
   globalWatchedSessionVersion.value = 0;
@@ -7299,6 +7377,22 @@ const registeredPanels: ComputedRef<UiPluginPanelEntry[]> = computed(() => {
   for (const instance of orderedInstances()) {
     if (instance.disabledCapabilities.has('panels')) continue;
     list.push(...instance.panels.values());
+  }
+  return list;
+});
+
+const registeredSelectionActions: ComputedRef<UiPluginSelectionActionEntry[]> = computed(() => {
+  if (registryVersion.value < 0) return [];
+  const list: UiPluginSelectionActionEntry[] = [];
+  for (const instance of orderedInstances()) {
+    for (const action of instance.manifest.selectionActions ?? []) {
+      const icon = resolvePluginContributionIcon({
+        pluginId: instance.pluginId, rawIcon: action.icon, fallbackPluginIcon: instance.pluginIcon ?? instance.manifest.icon,
+        assetToken: instance.assetToken, bootNonce: instance.bootNonce, effectivePermissions: instance.effectivePermissions,
+      });
+      const title = resolveEffectiveContributionTitle(instance, 'selectionActions', action.id, undefined, action.title);
+      list.push({ key: `${instance.pluginId}:${action.id}`, pluginId: instance.pluginId, id: action.id, title, icon: icon.icon, iconName: icon.iconName, ...(icon.iconUrl !== undefined ? { iconUrl: icon.iconUrl } : {}) });
+    }
   }
   return list;
 });
@@ -7434,6 +7528,7 @@ export function useUiPlugins(): {
   marketplacePages: ComputedRef<UiPluginMarketplacePageEntry[]>;
   panels: ComputedRef<UiPluginPanelEntry[]>;
   sessionCards: ComputedRef<UiPluginSessionCardEntry[]>;
+  selectionActions: ComputedRef<UiPluginSelectionActionEntry[]>;
   canMovePageOrder: typeof canMovePluginPageOrder;
   movePageOrder: typeof movePluginPageOrder;
   slashCommands: ComputedRef<SlashCommand[]>;
@@ -7459,6 +7554,7 @@ export function useUiPlugins(): {
   isPluginPanelKeptAlive: typeof isPluginPanelKeptAlive;
   triggerSessionCardAction: typeof triggerPluginSessionCardAction;
   triggerSessionCardToggle: typeof triggerPluginSessionCardToggle;
+  triggerSelectionAction: typeof triggerPluginSelectionAction;
   ensurePageFrame: typeof ensurePluginPageFrame;
   teardownPageFrame: typeof teardownPluginPageFrame;
   registerPageIframeWindow: typeof registerPageIframeWindow;
@@ -7483,6 +7579,7 @@ export function useUiPlugins(): {
     marketplacePages: registeredMarketplacePages,
     panels: registeredPanels,
     sessionCards: registeredSessionCards,
+    selectionActions: registeredSelectionActions,
     canMovePageOrder: canMovePluginPageOrder,
     movePageOrder: movePluginPageOrder,
     slashCommands: pluginSlashCommands,
@@ -7508,6 +7605,7 @@ export function useUiPlugins(): {
     isPluginPanelKeptAlive,
     triggerSessionCardAction: triggerPluginSessionCardAction,
     triggerSessionCardToggle: triggerPluginSessionCardToggle,
+    triggerSelectionAction: triggerPluginSelectionAction,
     ensurePageFrame: ensurePluginPageFrame,
     teardownPageFrame: teardownPluginPageFrame,
     registerPageIframeWindow,

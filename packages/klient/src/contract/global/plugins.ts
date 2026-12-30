@@ -100,6 +100,12 @@ const pluginSessionCardSchema = pluginSlotBaseSchema.extend({
   collapsed: z.boolean().optional(),
 });
 
+const pluginSelectionActionSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  icon: z.string().optional(),
+});
+
 const pluginMarketplaceContributionSchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -117,6 +123,7 @@ const pluginUiManifestSchema = z.object({
   pages: z.array(pluginPageSchema).optional(),
   panels: z.array(pluginPanelSchema).optional(),
   sessionCards: z.array(pluginSessionCardSchema).optional(),
+  selectionActions: z.array(pluginSelectionActionSchema).optional(),
   marketplaces: z.array(pluginMarketplaceContributionSchema).optional(),
   permissions: pluginUiPermissionsSchema.optional(),
   settings: z.array(pluginUiSettingSchema).optional(),
@@ -214,6 +221,7 @@ export const pluginManifestSchema = z.object({
   pages: z.array(pluginPageSchema).optional(),
   panels: z.array(pluginPanelSchema).optional(),
   sessionCards: z.array(pluginSessionCardSchema).optional(),
+  selectionActions: z.array(pluginSelectionActionSchema).optional(),
   settings: z.array(pluginUiSettingSchema).optional(),
   permissions: pluginUiPermissionsSchema.optional(),
   trustLevel: pluginTrustLevelSchema.optional(),

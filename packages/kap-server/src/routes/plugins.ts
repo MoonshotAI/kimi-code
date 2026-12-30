@@ -295,6 +295,11 @@ function toUiManifestWire(ui: PluginUiManifest | undefined): PluginUiManifestWir
       order: c.order,
       collapsed: c.collapsed,
     })),
+    selection_actions: ui.selectionActions?.map((a) => ({
+      id: a.id,
+      title: a.title,
+      icon: a.icon,
+    })),
     marketplaces: ui.marketplaces?.map((m) => ({
       id: m.id,
       title: m.title,

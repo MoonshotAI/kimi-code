@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useKimiI18n } from '../../../i18n';
 import { copyTextToClipboard } from '../../../core/lib';
 import { registerToastSurface } from '../../composables/tooltipStack';
+import { resolveBuiltinIconName, type IconName } from '../../icons/icons';
 import IconButton from './IconButton.vue';
 import Icon from './Icon.vue';
 import Spinner from './Spinner.vue';
@@ -21,7 +22,13 @@ const { t } = useKimiI18n();
 
 const detailsOpen = ref(false);
 const copied = ref(false);
+const sourceImgFailed = ref(false);
 let copiedTimer: ReturnType<typeof setTimeout> | null = null;
+
+watch(() => props.sourceIconUrl, () => { sourceImgFailed.value = false; });
+const fallbackSourceIcon = computed<IconName | undefined>(() =>
+  props.sourceIconName ? (resolveBuiltinIconName(props.sourceIconName) ?? 'plugin') : props.sourceIconUrl && sourceImgFailed.value ? 'plugin' : undefined,
+);
 
 const timer = useToastTimer({
   duration: () => props.duration ?? (props.layout === 'bar' ? 8000 : props.tone === 'danger' ? 12000 : 6000),
@@ -109,6 +116,10 @@ onUnmounted(() => {
         >{{ action.label }}</button>
       </slot>
     </span>
+    <span v-if="(sourceIconUrl && !sourceImgFailed) || fallbackSourceIcon" class="ui-toast__source" :title="sourceTitle || undefined">
+      <img v-if="sourceIconUrl && !sourceImgFailed" class="ui-toast__source-img" :src="sourceIconUrl" alt="" draggable="false" @error="sourceImgFailed = true" />
+      <Icon v-else-if="fallbackSourceIcon" :name="fallbackSourceIcon" size="sm" />
+    </span>
     <IconButton
       class="ui-toast__close"
       size="sm"
@@ -164,6 +175,10 @@ onUnmounted(() => {
         </div>
       </dl>
     </div>
+    <span v-if="(sourceIconUrl && !sourceImgFailed) || fallbackSourceIcon" class="ui-toast__source" :title="sourceTitle || undefined">
+      <img v-if="sourceIconUrl && !sourceImgFailed" class="ui-toast__source-img" :src="sourceIconUrl" alt="" draggable="false" @error="sourceImgFailed = true" />
+      <Icon v-else-if="fallbackSourceIcon" :name="fallbackSourceIcon" size="sm" />
+    </span>
     <IconButton
       class="ui-toast__close"
       size="sm"
@@ -222,6 +237,11 @@ onUnmounted(() => {
 }
 .ui-toast--danger .ui-toast__msg { color: var(--color-danger); }
 .ui-toast__close { flex: none; margin: -3px -4px 0 0; }
+.ui-toast__source { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; color: var(--color-text-muted); }
+.ui-toast__source :deep(svg) { width: 16px; height: 16px; }
+.ui-toast > .ui-toast__source { height: 20px; margin-right: -4px; }
+.ui-toast-bar > .ui-toast__source { margin-left: var(--space-1); margin-right: -2px; }
+.ui-toast__source-img { width: 16px; height: 16px; object-fit: contain; border-radius: var(--radius-xs); display: block; }
 .ui-toast__actions {
   display: flex;
   flex-wrap: wrap;
