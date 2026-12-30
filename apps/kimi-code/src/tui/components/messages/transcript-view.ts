@@ -92,6 +92,10 @@ export class TranscriptView extends VStack {
     return this.stableViewportRows || this.scrollView.viewportHeight;
   }
 
+  scrollToEnd(): void {
+    this.scrollView.scrollToEnd();
+  }
+
   withAnchoredScroll(toggle: () => void): void {
     if (this.scrollView.isFollowingEnd) {
       toggle();
