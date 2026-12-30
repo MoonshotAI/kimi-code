@@ -1025,7 +1025,7 @@ describe('OAuthService', () => {
     toolkit.tokenProvider.mockReturnValue({
       getAccessToken: vi.fn().mockRejectedValueOnce(rejected).mockResolvedValue('renewed-elsewhere'),
     });
-    toolkit.getTokenStateKind.mockResolvedValue('revoked');
+    toolkit.getTokenStateKind.mockResolvedValueOnce('revoked').mockResolvedValue('valid');
     const provider = createService().resolveTokenProvider(OAUTH_PROVIDER);
 
     await expect(provider?.getAccessToken()).rejects.toBe(rejected);
