@@ -34,6 +34,7 @@ import { IEventBus } from '#/app/event/eventBus';
 import { ErrorCodes } from '#/errors';
 import { APIRequestTooLargeError, APIStatusError } from '#/features/providerCatalog/catalog/errors';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
+import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
@@ -87,6 +88,27 @@ describe('AgentConversationUndoService', () => {
     await ctx.restorePersisted();
     return ctx;
   }
+
+  it('clears request attribution for undone turns when the loop resets', async () => {
+    await setup();
+    const agentId = 'main';
+    const attribution = ctx.get(ISessionRequestAttributionService);
+    const loop = ctx.get(IAgentLoopService);
+    model().script(say('first answer'));
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first' }] });
+    await loop.settled();
+    model().script(say('second answer'));
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'second' }] });
+    await loop.settled();
+    expect(attribution.turnSummary(agentId, 0)).toBeDefined();
+    expect(attribution.turnSummary(agentId, 1)).toBeDefined();
+
+    await ctx.get(IAgentConversationUndoService).undo(1);
+
+    expect(attribution.turnSummary(agentId, 0)).toBeDefined();
+    expect(attribution.turnSummary(agentId, 1)).toBeUndefined();
+    expect(attribution.modelStep(agentId, 1, 1)).toBeUndefined();
+  });
 
   it('runs transcript reconciliation after restored messages are persisted', async () => {
     await setup();

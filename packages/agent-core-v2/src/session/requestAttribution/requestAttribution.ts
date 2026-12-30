@@ -24,7 +24,12 @@ export interface ISessionRequestAttributionService {
   of(agentId: string): AgentRequestAttribution;
   requestMetadata(agentId: string): AgentAttributionMeta;
   observe(agentId: string, event: LoopEmitted, options?: { readonly silent?: boolean; readonly parentAgentId?: string }): void;
-  restoreAgent(agentId: string, events: readonly CanonicalEvent[], parentAgentId: string): void;
+  restoreAgent(
+    agentId: string,
+    events: readonly CanonicalEvent[],
+    parentAgentId: string,
+    activeTurnIds?: ReadonlySet<number>,
+  ): void;
   noteModel(agentId: string, turnId: number, step: number, model: RequestModel): void;
   modelStep(agentId: string, turnId: number, step: number): (TurnModelStep & { providerName?: string; thinkingEffort?: string }) | undefined;
   turnSummary(agentId: string, turnId: number): TurnAttributionSummary | undefined;

@@ -76,8 +76,32 @@ export interface CompactionLifecycleFrame {
   readonly agentId: string;
   readonly trigger?: 'manual' | 'auto';
   readonly instruction?: string;
-  readonly result?: Omit<ContextCompactionShape, 'messages' | 'contextSummary'>;
+  readonly result?: Omit<ContextCompactionShape, 'messages'>;
   readonly wireLines?: { readonly start: number; readonly end: number };
+  readonly error?: unknown;
+}
+
+export interface LlmPartSealedFrame {
+  readonly type: 'llm.part_sealed';
+  readonly turnId: number;
+  readonly step: number;
+  readonly stepId: string;
+  readonly block: number;
+  readonly part: ContentPart;
+  readonly startedAt?: number;
+  readonly durationMs?: number;
+}
+
+export interface StepObservedFrame {
+  readonly type: 'step.observed';
+  readonly turnId: number;
+  readonly step: number;
+  readonly stepId: string;
+  readonly provider?: string;
+  readonly protocol?: string;
+  readonly model?: string;
+  readonly thinkingEffort?: string;
+  readonly timing?: LlmTiming;
 }
 
 export interface DomainRecordFrame {
@@ -85,7 +109,13 @@ export interface DomainRecordFrame {
   readonly [key: string]: unknown;
 }
 
-export type CanonicalEvent = LoopEmitted | TurnAttributionSettledFrame | CompactionLifecycleFrame | DomainRecordFrame;
+export type CanonicalEvent =
+  | LoopEmitted
+  | TurnAttributionSettledFrame
+  | CompactionLifecycleFrame
+  | LlmPartSealedFrame
+  | StepObservedFrame
+  | DomainRecordFrame;
 
 export interface CanonicalReplayFrame {
   readonly seq: number;
@@ -97,6 +127,7 @@ export interface Decoded1x {
   readonly frames: readonly CanonicalReplayFrame[];
   readonly nextTurnId: number;
   readonly toolStore: Readonly<Record<string, unknown>>;
+  readonly turnErrors: Readonly<Record<number, unknown>>;
   readonly skippedLines?: readonly number[];
   readonly warnings?: readonly string[];
 }
@@ -130,6 +161,7 @@ interface OpenStepState {
   readonly step: number;
   readonly uuid: string;
   hadContent: boolean;
+  nextBlock: number;
 }
 
 interface EffectiveChain {
@@ -216,6 +248,49 @@ function stepTimingOf(event: StepEndRecord): LlmTiming | undefined {
   return Object.fromEntries(Object.entries(timing).filter(([, value]) => value !== undefined)) as unknown as LlmTiming;
 }
 
+function isDiscardedOpenStepFrame(event: CanonicalEvent): boolean {
+  if (event.type === 'tool.started' || event.type === 'tool.ended' || event.type === 'llm.part_sealed') return true;
+  if (event.type !== 'message.appended' || !('source' in event)) return false;
+  return event.source === 'llm' || event.source === 'tool';
+}
+
+function stringifyErrorValue(value: unknown): string {
+  if (typeof value === 'symbol' || typeof value === 'function' || typeof value === 'bigint') return value.toString();
+  try {
+    const serialized: unknown = JSON.stringify(value);
+    return typeof serialized === 'string' ? serialized : 'undefined';
+  } catch {
+    return '[unserializable]';
+  }
+}
+
+function plainErrorData(value: unknown, depth = 0): unknown {
+  if (value === undefined || value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return value;
+  }
+  if (depth >= 6) return stringifyErrorValue(value);
+  if (Array.isArray(value)) return value.map((item) => plainErrorData(item, depth + 1));
+  if (value instanceof Error) {
+    const source = value as Error & Record<string, unknown>;
+    const output: Record<string, unknown> = { name: value.name, message: value.message };
+    for (const key of ['code', 'kind', 'statusCode', 'retryable']) {
+      const field = source[key];
+      if (typeof field === 'string' || typeof field === 'number' || typeof field === 'boolean') output[key] = field;
+    }
+    if (isObject(source['details'])) output['details'] = plainErrorData(source['details'], depth + 1);
+    if (source['cause'] !== undefined && source['cause'] !== null) output['cause'] = plainErrorData(source['cause'], depth + 1);
+    return output;
+  }
+  if (!isObject(value)) return stringifyErrorValue(value);
+  const proto: unknown = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return stringifyErrorValue(value);
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([, field]) => field !== undefined && typeof field !== 'function' && typeof field !== 'symbol')
+      .map(([key, field]) => [key, plainErrorData(field, depth + 1)]),
+  );
+}
+
 function turnOutcomeOf(record: TurnEnded): TurnOutcome {
   switch (record.reason ?? 'completed') {
     case 'completed':
@@ -223,15 +298,19 @@ function turnOutcomeOf(record: TurnEnded): TurnOutcome {
     case 'cancelled':
       return { type: 'aborted', reason: 'user_cancelled' };
     case 'failed':
-      return { type: 'failed', error: record.error ?? new Error('Turn failed') };
+      return { type: 'failed', error: record.error === undefined ? { name: 'Error', message: 'Turn failed' } : plainErrorData(record.error) };
     case 'blocked':
       return {
         type: 'blocked',
         at: 'turn.starting',
-        cause: { by: 'hook', reason: 'blocked', message: record.error?.message },
+        cause: {
+          by: 'hook',
+          reason: 'blocked',
+          ...(record.error?.message === undefined ? {} : { message: record.error.message }),
+        },
       };
     default:
-      return { type: 'failed', error: record.error ?? new Error('Turn failed') };
+      return { type: 'failed', error: record.error === undefined ? { name: 'Error', message: 'Turn failed' } : plainErrorData(record.error) };
   }
 }
 
@@ -240,7 +319,7 @@ function stepOutcomeOf(event: StepEndRecord | undefined, hasToolCalls: boolean, 
   if (event === undefined) {
     return hasToolCalls ? { type: 'continue', cause: CRASHED } : { type: 'done', cause: CRASHED };
   }
-  if (event.finishReason === 'error') return { type: 'failed', error: new Error('Step failed') };
+  if (event.finishReason === 'error') return { type: 'failed', error: { name: 'Error', message: 'Step failed' } };
   if (event.finishReason === 'interrupted') return { type: 'aborted', reason: 'interrupted' };
   if (hasToolCalls || event.finishReason === 'tool_use' || event.finishReason === 'tool_calls') {
     return { type: 'continue', cause: { by: 'loop', reason: 'tool_calls' } };
@@ -294,7 +373,7 @@ function rawToolOutcomeOf(message: ContextMessage): RawToolOutcome {
     ...(message.note === undefined ? {} : { note: message.note }),
     ...(message.durationMs === undefined ? {} : { durationMs: message.durationMs }),
   };
-  if (message.isError === true) return { type: 'failed', error: new Error('Tool failed'), ...fields, isError: true };
+  if (message.isError === true) return { type: 'failed', error: { name: 'Error', message: 'Tool failed' }, ...fields, isError: true };
   return { type: 'succeeded', ...fields };
 }
 
@@ -328,6 +407,7 @@ function decode1xEntries(
   const { records, clockNextTurnId } = resolveEffectiveChain(entries, lastLine, options.pruneHistory ?? true);
   const frames: CanonicalReplayFrame[] = [];
   const toolStore: Record<string, unknown> = {};
+  const turnErrors: Record<number, unknown> = {};
   let seq = 0;
   let stepFrameBuffer: CanonicalReplayFrame[] = [];
   let currentEventTime = 0;
@@ -588,7 +668,7 @@ function decode1xEntries(
   const openStepFromBegin = (event: StepBeginRecord): void => {
     const turnId = stepTurnId(event.turnId, openTurn?.turnId ?? 0);
     const step = event.step ?? (openTurn?.step ?? 0) + 1;
-    openStep = { turnId, step, uuid: event.uuid, hadContent: false };
+    openStep = { turnId, step, uuid: event.uuid, hadContent: false, nextBlock: 0 };
     currentStepEnd = undefined;
   };
 
@@ -658,6 +738,9 @@ function decode1xEntries(
             ...(ended.modelSteps === undefined ? {} : { modelSteps: ended.modelSteps }),
           }, time);
         }
+        if (ended.reason !== 'completed' && ended.reason !== 'cancelled' && ended.error !== undefined && ended.error !== null) {
+          turnErrors[ended.turnId] = plainErrorData(ended.error);
+        }
         const endedPromptIds = turn.promptIds.length > 0 ? turn.promptIds : promptIds;
         emit({
           type: 'turn.ended',
@@ -694,10 +777,57 @@ function decode1xEntries(
           } else if ((event.type === 'content.part' || event.type === 'tool.call') && openStep === undefined && openTurn === undefined && event.turnId !== undefined) {
             ensureTurn(stepTurnId(event.turnId, 0), 'normal', [], time);
           }
+          if (event.type === 'content.part') {
+            const part = event.part as ContentPart | null | undefined;
+            if (
+              part !== null &&
+              typeof part === 'object' &&
+              (part.type === 'text' || part.type === 'think' || part.type === 'image_url' || part.type === 'audio_url' || part.type === 'video_url')
+            ) {
+              const block = typeof event.block === 'number' ? event.block : (openStep?.nextBlock ?? 0);
+              if (openStep !== undefined) openStep.nextBlock = Math.max(openStep.nextBlock, block + 1);
+              const turnId = stepTurnId(event.turnId, openStep?.turnId ?? openTurn?.turnId ?? 0);
+              const step = event.step ?? openStep?.step ?? 0;
+              const stepId = event.stepUuid ?? openStep?.uuid ?? '';
+              bufferOrEmit({
+                type: 'llm.part_sealed',
+                turnId,
+                step,
+                stepId,
+                block,
+                part,
+                ...(typeof event.startedAt === 'number' ? { startedAt: event.startedAt } : {}),
+                ...(typeof event.durationMs === 'number' ? { durationMs: event.durationMs } : {}),
+              }, time);
+            }
+          }
         }
         fold.loopEvent(event, time);
         if (event.type !== 'step.end') break;
+        const observedStep = openStep;
         closeStep(time, event.finishReason === 'interrupted');
+        if (observedStep !== undefined) {
+          const timing = stepTimingOf(event);
+          if (
+            event.provider !== undefined ||
+            event.protocol !== undefined ||
+            event.model !== undefined ||
+            event.thinkingEffort !== undefined ||
+            timing !== undefined
+          ) {
+            emit({
+              type: 'step.observed',
+              turnId: observedStep.turnId,
+              step: observedStep.step,
+              stepId: observedStep.uuid,
+              ...(event.provider === undefined ? {} : { provider: event.provider }),
+              ...(event.protocol === undefined ? {} : { protocol: event.protocol }),
+              ...(event.model === undefined ? {} : { model: event.model }),
+              ...(event.thinkingEffort === undefined ? {} : { thinkingEffort: event.thinkingEffort }),
+              ...(timing === undefined ? {} : { timing }),
+            }, time);
+          }
+        }
         break;
       }
       case 'context.append_message':
@@ -717,7 +847,9 @@ function decode1xEntries(
             }, time);
             openTurn.stepOpen = false;
           }
+          const surviving = stepFrameBuffer.filter((frame) => !isDiscardedOpenStepFrame(frame.event));
           stepFrameBuffer = [];
+          for (const frame of surviving) emit(frame.event, frame.time);
           openStep = undefined;
           currentStepEnd = undefined;
         }
@@ -730,7 +862,10 @@ function decode1xEntries(
         openDraft = undefined;
         openDraftIndex = -1;
         pendingToolNames.clear();
-        const { messages: _messages, contextSummary: _contextSummary, ...result } = shape;
+        const { messages: _messages, contextSummary: _contextSummary, ...rest } = shape;
+        const result = typeof record['contextSummary'] === 'string'
+          ? { ...rest, contextSummary: record['contextSummary'] }
+          : rest;
         const rawWireLines = record['wireLines'];
         const wireLines = isObject(rawWireLines) && typeof rawWireLines['start'] === 'number' && typeof rawWireLines['end'] === 'number'
           ? { start: rawWireLines['start'], end: rawWireLines['end'] }
@@ -803,12 +938,15 @@ function decode1xEntries(
         }, time);
         break;
       }
-      case 'full_compaction.cancel':
+      case 'full_compaction.cancel': {
+        const error = record['error'];
         emit({
           type: 'compaction.cancelled',
           agentId: typeof record['agentId'] === 'string' ? record['agentId'] : 'main',
+          ...(error === undefined || error === null ? {} : { error: plainErrorData(error) }),
         }, time);
         break;
+      }
       case 'tools.update_store':
         if (typeof record['key'] === 'string') toolStore[record['key']] = record['value'];
         bufferOrEmit(plainDomainFrame(record), time);
@@ -859,7 +997,7 @@ function decode1xEntries(
   }
   flushStepBuffer();
 
-  return { frames, nextTurnId: Math.max(clockNextTurnId, clock.nextTurnId, maxEmittedNextTurnId), toolStore };
+  return { frames, nextTurnId: Math.max(clockNextTurnId, clock.nextTurnId, maxEmittedNextTurnId), toolStore, turnErrors };
 }
 
 export interface DecodedLoopState1x {
@@ -1004,5 +1142,5 @@ export async function decode1xFile(path: string, options: Decode1xFileOptions = 
     const event = frame.event as { turnId?: number };
     return typeof event.turnId === 'number' ? Math.max(max, event.turnId + 1) : max;
   }, 0);
-  return { frames: sliced, nextTurnId: windowNextTurnId, toolStore: decoded.toolStore, ...extras };
+  return { frames: sliced, nextTurnId: windowNextTurnId, toolStore: decoded.toolStore, turnErrors: decoded.turnErrors, ...extras };
 }

@@ -11,7 +11,7 @@ import { replay } from '@moonshot-ai/core/store/projection';
 import { describe, expect, it } from 'vitest';
 
 import type { WireRecord } from '#/wire/record';
-import { type Decoded1x, decode1xFile, decode1xRecords, TURN_ATTRIBUTION_SETTLED_TYPE } from '@moonshot-ai/agent-core-v2/wire/v1x';
+import { type Decoded1x, decodeLoopState1x, decode1xFile, decode1xRecords, TURN_ATTRIBUTION_SETTLED_TYPE } from '@moonshot-ai/agent-core-v2/wire/v1x';
 import { restore1x } from './restore';
 import { fromPersistentWireRecord } from '#/wire/v1x/messageCodec';
 
@@ -171,6 +171,7 @@ describe('decode1x boundary invariants', () => {
       'tool.ended',
       'message.appended:tool',
       'step.ended',
+      'step.observed',
       TURN_ATTRIBUTION_SETTLED_TYPE,
       'turn.ended',
     ]);
@@ -557,5 +558,184 @@ describe('decode1x boundary invariants', () => {
     expect(endedFrames).toHaveLength(2);
     expect(endedFrames[0]).toMatchObject({ type: 'turn.ended', turnId: 0, promptIds: [] });
     expect(endedFrames[1]).not.toHaveProperty('promptIds');
+  });
+});
+
+describe('decode1x P4-d canonical frame fidelity', () => {
+  it('emits block-level llm.part_sealed and step.observed frames with pure JSON fallback errors', () => {
+    const records: WireRecord[] = [
+      { type: 'turn.prompt', agentId: 'main', turnId: 0, promptId: 'p0', trigger: 'normal', input: [{ type: 'text', text: 'hi' }], time: 1 },
+      { type: 'context.append_message', agentId: 'main', message: { role: 'user', id: 'p0', origin: { kind: 'user' }, content: [{ type: 'text', text: 'hi' }], toolCalls: [] }, time: 2 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.begin', uuid: 'step-uuid-1', turnId: '0', step: 1 }, time: 3 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'content.part', stepUuid: 'step-uuid-1', turnId: '0', step: 1, block: 0, startedAt: 100, durationMs: 40, part: { type: 'think', think: 'planning' } }, time: 4 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'content.part', stepUuid: 'step-uuid-1', turnId: '0', step: 1, part: { type: 'text', text: 'answer' } }, time: 5 },
+      {
+        type: 'context.append_loop_event',
+        agentId: 'main',
+        event: {
+          type: 'step.end',
+          stepUuid: 'step-uuid-1',
+          uuid: 'step-uuid-1',
+          turnId: '0',
+          step: 1,
+          finishReason: 'error',
+          provider: 'anthropic',
+          protocol: 'messages',
+          model: 'claude-test',
+          thinkingEffort: 'high',
+          llmFirstTokenLatencyMs: 12,
+          llmStreamDurationMs: 88,
+        },
+        time: 6,
+      },
+      { type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'failed', time: 7 },
+    ];
+    const decoded = assertPlainFrames(records);
+    const sealed = decoded.frames.filter((frame) => frame.event.type === 'llm.part_sealed').map((frame) => frame.event);
+    expect(sealed).toEqual([
+      { type: 'llm.part_sealed', turnId: 0, step: 1, stepId: 'step-uuid-1', block: 0, part: { type: 'think', think: 'planning' }, startedAt: 100, durationMs: 40 },
+      { type: 'llm.part_sealed', turnId: 0, step: 1, stepId: 'step-uuid-1', block: 1, part: { type: 'text', text: 'answer' } },
+    ]);
+    const observed = decoded.frames.find((frame) => frame.event.type === 'step.observed')?.event;
+    expect(observed).toEqual({
+      type: 'step.observed',
+      turnId: 0,
+      step: 1,
+      stepId: 'step-uuid-1',
+      provider: 'anthropic',
+      protocol: 'messages',
+      model: 'claude-test',
+      thinkingEffort: 'high',
+      timing: { firstTokenLatencyMs: 12, streamDurationMs: 88 },
+    });
+    const outcomeErrors = decoded.frames.flatMap((frame) => {
+      if (!('outcome' in frame.event)) return [];
+      const outcome = frame.event.outcome as { error?: unknown } | undefined;
+      return outcome !== undefined && typeof outcome === 'object' && 'error' in outcome && outcome.error !== undefined
+        ? [outcome.error]
+        : [];
+    });
+    expect(outcomeErrors.length).toBeGreaterThan(0);
+    for (const error of outcomeErrors) {
+      expect(Object.getPrototypeOf(error)).toBe(Object.prototype);
+    }
+  });
+
+  it('preserves persisted blocked error payloads and full_compaction.cancel error cause chains as plain data', () => {
+    const persistedError = {
+      code: 'hook.blocked',
+      name: 'Error2',
+      message: 'denied by hook',
+      retryable: false,
+      details: { hookId: 'guard' },
+    };
+    const records: WireRecord[] = [
+      { type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'blocked', promptIds: ['p0'], error: persistedError, time: 1 },
+      {
+        type: 'full_compaction.cancel',
+        agentId: 'main',
+        error: { code: 'compact.failed', message: 'upstream unavailable', cause: { statusCode: 503, requestId: 'req_1' } },
+        time: 2,
+      },
+    ];
+    const decoded = assertPlainFrames(records);
+    const ended = decoded.frames.find((frame) => frame.event.type === 'turn.ended')?.event as Extract<LoopEmitted, { type: 'turn.ended' }>;
+    expect(ended.outcome).toEqual({
+      type: 'blocked',
+      at: 'turn.starting',
+      cause: { by: 'hook', reason: 'blocked', message: 'denied by hook' },
+    });
+    expect('error' in ended.outcome).toBe(false);
+    expect(decoded.turnErrors[0]).toEqual(persistedError);
+    expect(Object.getPrototypeOf(decoded.turnErrors[0])).toBe(Object.prototype);
+    const cancelled = decoded.frames.find((frame) => frame.event.type === 'compaction.cancelled')?.event;
+    expect(cancelled).toEqual({
+      type: 'compaction.cancelled',
+      agentId: 'main',
+      error: { code: 'compact.failed', message: 'upstream unavailable', cause: { statusCode: 503, requestId: 'req_1' } },
+    });
+  });
+
+  it('keeps contextSummary on compaction.completed and flushes buffered domain frames before context.settled', () => {
+    const records: WireRecord[] = [
+      { type: 'turn.prompt', agentId: 'main', turnId: 0, promptId: 'p0', trigger: 'normal', input: [{ type: 'text', text: 'q' }], time: 1 },
+      { type: 'context.append_message', agentId: 'main', message: { role: 'user', id: 'p0', origin: { kind: 'user' }, content: [{ type: 'text', text: 'q' }], toolCalls: [] }, time: 2 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.begin', uuid: 's0', turnId: '0', step: 1 }, time: 3 },
+      { type: 'interaction.request', agentId: 'main', id: 'ix1', toolCallId: 'tc1', kind: 'approval', request: { toolName: 'Bash' }, time: 4 },
+      { type: 'subagent.spawned', agentId: 'main', subagentId: 'sub1', parentToolCallId: 'tc1', time: 5 },
+      { type: 'task.started', agentId: 'main', info: { taskId: 'task1', parentToolCallId: 'tc1' }, time: 6 },
+      {
+        type: 'context.apply_compaction',
+        agentId: 'main',
+        contextSummary: 'legacy context summary',
+        compactedCount: 1,
+        tokensBefore: 100,
+        tokensAfter: 40,
+        time: 7,
+      },
+    ];
+    const decoded = assertPlainFrames(records);
+    const types = decoded.frames.map((frame) => frame.event.type);
+    const settledIndex = types.indexOf('context.settled');
+    expect(settledIndex).toBeGreaterThan(0);
+    for (const type of ['interaction.request', 'subagent.spawned', 'task.started']) {
+      const index = types.indexOf(type);
+      expect(index, `${type} must not be dropped at apply_compaction`).toBeGreaterThanOrEqual(0);
+      expect(index).toBeLessThan(settledIndex);
+    }
+    const completed = decoded.frames.find((frame) => frame.event.type === 'compaction.completed')?.event as { result?: { contextSummary?: string } };
+    expect(completed.result?.contextSummary).toBe('legacy context summary');
+  });
+
+  it('tolerates unclosed streamed function content.parts without aborting the decode', () => {
+    const raw: WireRecord[] = [
+      { type: 'turn.prompt', agentId: 'main', turnId: 0, promptId: 'p0', trigger: 'normal', input: [{ type: 'text', text: 'run' }], time: 1 },
+      { type: 'context.append_message', agentId: 'main', message: { role: 'user', id: 'p0', origin: { kind: 'user' }, content: [{ type: 'text', text: 'run' }], toolCalls: [] }, time: 2 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.begin', uuid: 's0', turnId: '0', step: 1 }, time: 3 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'content.part', stepUuid: 's0', turnId: '0', step: 1, part: { type: 'function', _streamIndex: 0 } }, time: 4 },
+      { type: 'turn.cancel', agentId: 'main', turnId: 0, target: 'active', reason: 'user_cancelled', time: 5 },
+    ];
+    const hydrated = raw.map((record) => fromPersistentWireRecord(record));
+    for (const input of [raw, hydrated]) {
+      expect(() => decode1xRecords(input)).not.toThrow();
+      const state = decodeLoopState1x(decode1xRecords(input));
+      expect(state.input.messages.map((message) => message.role)).toEqual(['user']);
+    }
+  });
+});
+
+describe('decode1x P4-d frame ordering invariants', () => {
+  it('flushes llm.part_sealed atomically after the sealed step assistant and before tool frames', () => {
+    const records: WireRecord[] = [
+      { type: 'turn.prompt', agentId: 'main', turnId: 0, promptId: 'p0', trigger: 'normal', input: [{ type: 'text', text: 'run' }], time: 1 },
+      { type: 'context.append_message', agentId: 'main', message: { role: 'user', id: 'p0', origin: { kind: 'user' }, content: [{ type: 'text', text: 'run' }], toolCalls: [] }, time: 2 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.begin', uuid: 's1', turnId: '0', step: 1 }, time: 3 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'content.part', stepUuid: 's1', turnId: '0', step: 1, block: 0, part: { type: 'think', think: 'check file' } }, time: 4 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.call', stepUuid: 's1', turnId: '0', step: 1, toolCallId: 'tc1', callIndex: 0, name: 'Read', args: {} }, time: 5 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.result', toolCallId: 'tc1', result: { output: 'ok', isError: false } }, time: 6 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.end', stepUuid: 's1', uuid: 's1', turnId: '0', step: 1, finishReason: 'tool_calls' }, time: 7 },
+      { type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'completed', time: 8 },
+    ];
+    const decoded = assertPlainFrames(records);
+    const order = decoded.frames.map((frame) => {
+      const event = frame.event;
+      if (event.type === 'message.appended') return `message.appended:${(event as Extract<LoopEmitted, { type: 'message.appended' }>).message?.role}`;
+      if (event.type === 'llm.part_sealed') return `llm.part_sealed:${(event as { block: number }).block}`;
+      return event.type;
+    });
+    expect(order).toEqual([
+      'turn.started',
+      'message.appended:user',
+      'step.started',
+      'llm.ended',
+      'message.appended:assistant',
+      'llm.part_sealed:0',
+      'tool.started',
+      'tool.ended',
+      'message.appended:tool',
+      'step.ended',
+      'turn.ended',
+      'prompt.completed',
+    ]);
   });
 });
