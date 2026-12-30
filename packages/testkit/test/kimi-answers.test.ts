@@ -20,8 +20,11 @@ interface Delta {
   readonly tool_calls?: readonly { readonly index: number; readonly id?: string; readonly function: { readonly name?: string; readonly arguments: string } }[];
 }
 
-/** Answers of the real service to the product, one for each kind of answer; recorded on 2026-12-30, without ids and times. */
-const RECORDINGS = JSON.parse(await readFile(new URL('./recordings/kimi-2026-12-30.json', import.meta.url), 'utf8')) as readonly Recording[];
+/**
+ * Answers of the real service to the product, one for each kind of answer; recorded on 2026-12-30, without ids and times.
+ * `KIMI_RECORDING` names a newer recording to compare with.
+ */
+const RECORDINGS = JSON.parse(await readFile(process.env['KIMI_RECORDING'] ?? new URL('./recordings/kimi-2026-12-30.json', import.meta.url), 'utf8')) as readonly Recording[];
 
 const TOOLS = ['Read', 'Bash'].map((name) => ({ type: 'function', function: { name, parameters: { type: 'object' } } }));
 
