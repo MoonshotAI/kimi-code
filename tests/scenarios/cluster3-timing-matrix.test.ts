@@ -37,6 +37,13 @@ async function readWireRecords(wire: string): Promise<Record<string, unknown>[]>
   return text.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
 }
 
+async function keepWireUpToThePrompt(wire: string): Promise<void> {
+  const lines = (await readFile(wire, 'utf8')).split('\n');
+  const prompt = lines.findIndex((line) => line.includes('"type":"context.append_message"'));
+  expect(prompt, 'the prompt is on disk before the first model request').toBeGreaterThan(0);
+  await writeFile(wire, `${lines.slice(0, prompt + 1).join('\n')}\n`);
+}
+
 function loopEventType(record: Record<string, unknown>): string | undefined {
   if (record['type'] === 'context.append_loop_event') return (record['event'] as { type: string }).type;
   return typeof record['type'] === 'string' ? record['type'] : undefined;
@@ -232,7 +239,8 @@ test('SIGKILL before wire flush rolls back the unflushed draft and cold restart 
     await model.hold('s1').reached();
     await kap.crash();
     model.hold('s1').release();
-    model.expectCacheBreak('SIGKILL before wire flush rolls back the unflushed user prompt', { at: 'history' });
+    await keepWireUpToThePrompt(await mainWire(home, id));
+    model.expectCacheBreak('SIGKILL before wire flush drops the reminders sent after the prompt', { at: 'history' });
 
     model.script(say('after crash reply'));
     kap = await KapProcess.start({ home, command: cliCommand });
