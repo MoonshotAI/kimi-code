@@ -125,7 +125,7 @@ describe('server-v2 worktree inventory', () => {
     await eventually(async () => {
       const sized = await listWorktrees();
       expect(sized.items.every((item) => item.size_status === 'ready')).toBe(true);
-      expect(sized.items.find((item) => item.path === path)?.size_bytes).toBeGreaterThan(0);
+      expect(sized.items.find((item) => item.path === slashPathOf(path))?.size_bytes).toBeGreaterThan(0);
       expect(sized.total_size_bytes).toBe(
         sized.items.reduce((total, item) => total + (item.size_bytes ?? 0), 0),
       );
@@ -165,19 +165,19 @@ describe('server-v2 worktree inventory', () => {
     });
     const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
     const mine = async () =>
-      (await listWorktrees()).items.filter((item) => item.repo_root === root).map((item) => item.path);
+      (await listWorktrees()).items.filter((item) => item.repo_root === slashPathOf(root)).map((item) => item.path);
 
-    expect(await mine()).toEqual([first]);
+    expect(await mine()).toEqual([slashPathOf(first)]);
     expect(repoCalls()).toBe(1);
 
-    expect(await mine()).toEqual([first]);
+    expect(await mine()).toEqual([slashPathOf(first)]);
     offset = 10_000;
-    expect(await mine()).toEqual([first]);
+    expect(await mine()).toEqual([slashPathOf(first)]);
     expect(repoCalls()).toBe(1);
 
     offset = 15_000;
     gitOutput(root, 'worktree', 'add', '-q', '-b', 'two', second);
-    expect(await mine()).toEqual([first, second].toSorted());
+    expect(await mine()).toEqual([first, second].map(slashPathOf).toSorted());
     expect(repoCalls()).toBe(2);
   });
 
@@ -201,7 +201,7 @@ describe('server-v2 worktree inventory', () => {
       service.inventory.list(false, filter, true),
     ]);
 
-    expect(first.items.map((item) => item.path)).toEqual([linked]);
+    expect(first.items.map((item) => item.path)).toEqual([slashPathOf(linked)]);
     expect(second.items).toEqual(first.items);
     expect(worktreeList.mock.calls.filter(([cwd]) => cwd === root)).toHaveLength(1);
     expect(sessionList.mock.calls.filter(([query]) => query.includeArchived === true)).toHaveLength(1);
@@ -247,9 +247,9 @@ describe('server-v2 worktree inventory', () => {
     gitOutput(root, 'worktree', 'add', '-q', '-b', 'app-other', other);
     expect((await post<Session>('/sessions', { workspace_id: workspaceId, cwd: other, title: 'Other' })).code).toBe(0);
 
-    const mine = (await listWorktrees()).items.filter((item) => item.repo_root === root);
-    expect(mine.find((item) => item.path === app)?.sessions).toEqual([]);
-    expect(mine.find((item) => item.path === other)?.sessions.map((ref) => ref.title)).toEqual(['Other']);
+    const mine = (await listWorktrees()).items.filter((item) => item.repo_root === slashPathOf(root));
+    expect(mine.find((item) => item.path === slashPathOf(app))?.sessions).toEqual([]);
+    expect(mine.find((item) => item.path === slashPathOf(other))?.sessions.map((ref) => ref.title)).toEqual(['Other']);
   });
 
   it('lists worktrees of an independent bare repository from its registered linked checkout', async () => {
@@ -262,16 +262,16 @@ describe('server-v2 worktree inventory', () => {
     gitOutput(bare, 'worktree', 'add', '-q', '-b', 'sibling', sibling, 'HEAD');
     expect((await post<{ id: string }>('/workspaces', { root: linked })).code).toBe(0);
 
-    const mine = (await listWorktrees()).items.filter((item) => item.repo_root === bare);
+    const mine = (await listWorktrees()).items.filter((item) => item.repo_root === slashPathOf(bare));
     expect(mine.map((item) => [item.path, item.origin, item.branch])).toEqual(
       [
-        [linked, 'external', undefined],
-        [sibling, 'external', 'sibling'],
+        [slashPathOf(linked), 'external', undefined],
+        [slashPathOf(sibling), 'external', 'sibling'],
       ].toSorted(([a], [b]) => String(a).localeCompare(String(b))),
     );
   });
 
-  it('caps concurrent size measurements and refreshes without blocking on du', async () => {
+  it.skipIf(process.platform === 'win32')('caps concurrent size measurements and refreshes without blocking on du', async () => {
     const { root } = await project('size-cap');
     const count = WORKTREE_SIZE_CONCURRENCY + 3;
     const expectedPaths = new Set<string>();
@@ -340,7 +340,7 @@ describe('server-v2 worktree inventory', () => {
     expect(duCwds.filter((cwd) => expectedPaths.has(cwd))).toHaveLength(count);
   });
 
-  it('keeps failed size measurements settled until an explicit refresh', async () => {
+  it.skipIf(process.platform === 'win32')('keeps failed size measurements settled until an explicit refresh', async () => {
     const { root } = await project('size-failed');
     const path = join(fixture.scratch, 'size-failed-one');
     gitOutput(root, 'worktree', 'add', '-q', '-b', 'failed-one', path);
@@ -441,7 +441,7 @@ describe('server-v2 worktree inventory', () => {
     });
   });
 
-  it('keeps aborted size jobs visible to shutdown until their child processes settle', async () => {
+  it.skipIf(process.platform === 'win32')('keeps aborted size jobs visible to shutdown until their child processes settle', async () => {
     const { root } = await project('size-abort-close');
     const path = join(fixture.scratch, 'size-abort-close-wt');
     gitOutput(root, 'worktree', 'add', '-q', '-b', 'size-abort-close', path);
@@ -493,7 +493,7 @@ describe('server-v2 worktree inventory', () => {
     expect(closed).toBe(true);
   });
 
-  it('omits size_status for legacy clients and waits for refresh=sizes to settle', async () => {
+  it.skipIf(process.platform === 'win32')('omits size_status for legacy clients and waits for refresh=sizes to settle', async () => {
     const { root } = await project('size-legacy');
     const count = WORKTREE_SIZE_CONCURRENCY + 2;
     const expectedPaths = new Set<string>();
