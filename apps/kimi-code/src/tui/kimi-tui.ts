@@ -6176,6 +6176,7 @@ export class KimiTUI {
     const dialog = new QuestionDialogComponent(
       { data: payload },
       (response) => {
+        if (response.answers.length > 0) this.returnToLatest();
         this.questionController.respond(response);
       },
       6,

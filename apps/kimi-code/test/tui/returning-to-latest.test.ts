@@ -1,5 +1,6 @@
 import { stripVTControlCharacters } from 'node:util';
 
+import type { ApprovalHandler, ApprovalResponse, QuestionHandler, QuestionResult } from '@moonshot-ai/kimi-code-sdk';
 import { Text, type Terminal } from '@moonshot-ai/pi-tui';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -11,6 +12,7 @@ import { startLiveTui } from '../helpers/live-tui';
 const WHEEL_UP = '\u001B[<64;10;5M';
 const ENTER = '\r';
 const CTRL_S = '\u0013';
+const ESC = '\u001B';
 
 function firstLine(rows: string): string {
   return /earlier line \d+/.exec(rows)?.[0] ?? '';
@@ -18,11 +20,19 @@ function firstLine(rows: string): string {
 
 async function scrolledUp(tuiDom: boolean) {
   const steer = vi.fn(async () => ({ state: 'running', steered: true }));
+  let approvals: ApprovalHandler | undefined;
+  let questions: QuestionHandler | undefined;
   const live = await startLiveTui(
     {
       steer,
       startBtw: async () => 'agent-btw',
       runShellCommand: async () => ({ stdout: 'shell output', stderr: '' }),
+      setApprovalHandler: (handler: ApprovalHandler | undefined) => {
+        approvals = handler;
+      },
+      setQuestionHandler: (handler: QuestionHandler | undefined) => {
+        questions = handler;
+      },
     },
     undefined,
     'fullscreen',
@@ -58,6 +68,16 @@ async function scrolledUp(tuiDom: boolean) {
     press,
     lookBack,
     steer,
+    ask: async (): Promise<QuestionResult> => questions!({
+      toolCallId: 'call-1',
+      questions: [{ question: 'Where should it go?', options: [{ label: 'Staging' }, { label: 'Production' }] }],
+    }),
+    approve: async (): Promise<ApprovalResponse> => approvals!({
+      toolCallId: 'call-1',
+      toolName: 'mcp__docs__run',
+      action: 'Run the docs tool',
+      display: { kind: 'generic', summary: 'Run the docs tool' },
+    }),
     submit: async (text: string, key = ENTER): Promise<void> => {
       state.editor.setText(text);
       await press(key);
@@ -153,6 +173,37 @@ describe.each([
     expectLatest(screen, 'one more thing');
   });
 
+  it('shows what follows the answer to a question', async () => {
+    const screen = await scrolledUp(tuiDom);
+    const answered = screen.ask();
+    await screen.press();
+    expect(screen.rows()).toContain('Where should it go?');
+
+    await screen.press('1', ENTER);
+
+    await expect(answered).resolves.toMatchObject({ answers: { 'Where should it go?': 'Staging' } });
+    await screen.press();
+    expectLatest(screen, 'earlier line 60');
+  });
+
+  it('stays there when a question is dismissed and when a tool is approved', async () => {
+    const screen = await scrolledUp(tuiDom);
+
+    const dismissed = screen.ask();
+    await screen.press();
+    await screen.press(ESC);
+    await dismissed;
+    await screen.press();
+    expectSamePlace(screen, screen.topRow);
+
+    const approved = screen.approve();
+    await screen.press();
+    await screen.press('1');
+    await expect(approved).resolves.toMatchObject({ decision: 'approved' });
+    await screen.press();
+    expectSamePlace(screen, screen.topRow);
+  });
+
   it.each([
     ['nothing was typed', ''],
     ['/find searches the conversation', '/find earlier'],
@@ -172,6 +223,9 @@ describe.each([
       expect(screen.rows()).toContain('what is this?');
     });
     await screen.press();
+    expectSamePlace(screen, screen.topRow);
+
+    await screen.submit('and that?');
     expectSamePlace(screen, screen.topRow);
   });
 });
