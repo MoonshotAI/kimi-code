@@ -16,7 +16,8 @@ import {
   sessionMetaSchema,
   sessionMetadataChangedEventSchema,
 } from '../src/contract/session/metadata.js';
-import { toolCallStartedEventSchema, toolResultEventSchema } from '../src/contract/agent/events.js';
+import { LOOP_EMITTED_TYPES } from '@moonshot-ai/core/loop/index';
+import { agentEvents, toolCallStartedEventSchema, toolResultEventSchema } from '../src/contract/agent/events.js';
 import { promptPayloadSchema } from '../src/contract/agent/schemas.js';
 
 type McpTimeoutField = 'startupTimeoutMs' | 'toolTimeoutMs';
@@ -136,6 +137,21 @@ describe('session metadata contract validation', () => {
     expect(parsed.data?.snapshot).toEqual({ organizationInstructions: null });
     expect(sessionMetaPatchSchema.parse({ snapshot: { organizationInstructions: 'RULE' } })).toEqual({});
     expect(sessionMetadataChangedEventSchema.safeParse({ changed: ['snapshot'] }).success).toBe(true);
+  });
+});
+
+describe('agent flat loop event contract', () => {
+  it('registers every Core LoopEmitted type as a flat stream event without envelope events', () => {
+    for (const type of LOOP_EMITTED_TYPES) {
+      const registration = agentEvents[type];
+      expect(registration).toMatchObject({ kind: 'stream', name: 'events', type });
+      const parsed = registration.schema.safeParse({ type, agentId: 'main', time: 42, turnId: 1 });
+      expect(parsed.success).toBe(true);
+      expect(parsed.data).toEqual({ type, agentId: 'main', time: 42, turnId: 1 });
+      expect(registration.schema.safeParse({ type, time: 42 }).success).toBe(false);
+      expect(registration.schema.safeParse({ type, agentId: 'main' }).success).toBe(false);
+    }
+    expect(Object.keys(agentEvents).some((name) => name.startsWith('agent.loop'))).toBe(false);
   });
 });
 

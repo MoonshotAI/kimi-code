@@ -11,7 +11,6 @@ import { IAgentTaskService, type AgentTaskInfo } from '#/features/task/agent/tas
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { runAgentTurn } from '#/features/subagent/session/runAgentTurn';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import { turnPromptText } from '#/agent/loop/turnPromptSummary';
@@ -114,7 +113,7 @@ function trackCommittedTurnStarts(bus: IEventBus, onStart: (start: TrackedTurnSt
     });
   };
   const subs = [
-    onLoopEvent(bus, 'turn.started', (event) => {
+    bus.subscribe('turn.started', (event) => {
       if (event.startBlocked === true) return;
       pending.set(event.turnId, {
         origin: (event.origin as PromptOrigin | undefined) ?? { kind: 'user' },
@@ -122,14 +121,14 @@ function trackCommittedTurnStarts(bus: IEventBus, onStart: (start: TrackedTurnSt
         promptOnly: event.promptOnly === true,
       });
     }),
-    onLoopEvent(bus, 'step.started', (event) => emitOnce(event.turnId, { kind: 'user' })),
-    onLoopEvent(bus, 'turn.resumed', (event) => emitOnce(event.turnId, (event.origin as PromptOrigin | undefined) ?? { kind: 'user' })),
-    onLoopEvent(bus, 'message.appended', (event) => {
+    bus.subscribe('step.started', (event) => emitOnce(event.turnId, { kind: 'user' })),
+    bus.subscribe('turn.resumed', (event) => emitOnce(event.turnId, (event.origin as PromptOrigin | undefined) ?? { kind: 'user' })),
+    bus.subscribe('message.appended', (event) => {
       if (event.blocked === true || (event.source !== 'normal' && event.source !== 'notify')) return;
       if (event.message.role === 'user') messages.set(event.turnId, event.message);
       if (pending.get(event.turnId)?.promptOnly === true) emitOnce(event.turnId);
     }),
-    onLoopEvent(bus, 'turn.ended', (event) => {
+    bus.subscribe('turn.ended', (event) => {
       pending.delete(event.turnId);
       messages.delete(event.turnId);
       seen.delete(event.turnId);
@@ -171,7 +170,7 @@ describe('task notification → main agent (real Agent instance)', () => {
       const subscription = trackCommittedTurnStarts(ctx.get(IEventBus), (start) => {
         turnStarted.push(start);
       });
-      const promptSubscription = onLoopEvent(ctx.get(IEventBus), 'message.appended', (event) => {
+      const promptSubscription = ctx.get(IEventBus).subscribe('message.appended', (event) => {
         const origin = event.message.attributes?.origin as { kind?: string } | undefined;
         if ((event.source === 'normal' || event.source === 'notify') && event.message.role === 'user' && origin?.kind === 'task') {
           turnPrompts.push({ turnId: event.turnId, origin, input: event.message.content });

@@ -6,7 +6,7 @@ import { LOOP_CONTROL_SECTION } from '#/agent/loop/configSection';
 import { IConfigService } from '#/app/config/config';
 import { retryErrorFields } from '#/_base/utils/retry';
 import { toKimiErrorPayload } from '#/errors';
-import { IEventBus, interactions, onLoopEvent, turnOutcomeReason } from '#/index';
+import { IEventBus, interactions, turnOutcomeReason } from '#/index';
 
 import { MOCK_PROVIDER, permissionModeServices, testkitAgentFixtures, type TestAgentContext, type TestkitAgentFixtures } from '../../harness';
 
@@ -51,7 +51,7 @@ interface ObservedTurnEvent {
 function turnsOf(agent: TestAgentContext): (type: ObservedTurnEvent['type']) => ObservedTurnEvent[] {
   const events: ObservedTurnEvent[] = [];
   const bus = agent.get(IEventBus);
-  onLoopEvent(bus, 'turn.ended', (event) => {
+  bus.subscribe('turn.ended', (event) => {
     events.push({
       type: 'turn.ended',
       reason: turnOutcomeReason(event.outcome),
@@ -60,7 +60,7 @@ function turnsOf(agent: TestAgentContext): (type: ObservedTurnEvent['type']) => 
         : {}),
     });
   });
-  onLoopEvent(bus, 'llm.retry', (event) => {
+  bus.subscribe('llm.retry', (event) => {
     if (event.reason === 'recovery') return;
     events.push({
       type: 'turn.step.retrying',

@@ -1,11 +1,16 @@
 /**
  * v2 → v1 event translation for the SDK event channel (pure mapping layer).
  *
- * The v2 engine's per-agent `IEventBus` publishes `DomainEvent`s. This module
- * projects their payloads into the v1 protocol shape and restores the
- * `sessionId` / `agentId` stamping: the bus is per-agent, so the engine-side
- * consumer knows both (kap-server's broadcaster stamps them the same way).
- * It also reconciles the two streams' type
+ * The v2 engine's per-agent `IEventBus` publishes flat Core `LoopEmitted` frames
+ * (`{ ...event, agentId, time }`) alongside `Event2` domain facts. Raw Core Loop
+ * frames (every type in `LOOP_EMITTED_TYPES`, matched by `isLoopEmittedType` via
+ * `isLoopEvent`) are dropped at the `session-wiring.ts` bus boundary and
+ * projected into v1 turn/prompt events by `subscribeLegacyTurnEvents` and
+ * `subscribeLegacyPromptEvents`. This module translates those projected events
+ * and the remaining non-Loop domain facts into the v1 protocol shape and
+ * restores the `sessionId` / `agentId` stamping: the bus is per-agent, so the
+ * engine-side consumer knows both (kap-server's broadcaster stamps them the same
+ * way). It also reconciles the two streams' type
  * sets: v2-only types are dropped (the v1 `Event` union is closed), the task
  * lifecycle pair is renamed back to the legacy spelling, and the one
  * v1-visible fact the v2 engine publishes on the process-global
@@ -14,6 +19,7 @@
  */
 import type { Event } from '../v1-dto';
 import type { Event2 } from '@moonshot-ai/agent-core-v2';
+import type { AnyBusEvent } from '#/v2-host';
 import type { ProjectedPromptEvent } from '#/v2/legacyPromptProjector';
 import type { ProjectedTurnEvent } from '#/v2/legacyTurnProjector';
 import { projectPromptContentParts } from '@moonshot-ai/agent-core-v2';
@@ -24,12 +30,12 @@ import { fromCoreToolOutput } from '@moonshot-ai/agent-core-v2/human/message';
  * - v2-internal facts with no v1 protocol counterpart: `context.spliced`,
  *   `task.notified`, `plan.revision`, and the `permission.approval.*` pair
  *   (v1 surfaces approvals through the `requestApproval` callback, never as
- *   events). Raw `core.loop.event` envelopes are projected into v1 turn/step/delta
- *   events by `subscribeLegacyTurnEvents` at the wiring boundary and never cross
- *   as-is.
- * - `prompt.steered`: published on the v2 agent bus, but in v1 it is synthesized
- *   by the daemon services layer onto the global `IEventService` — the
- *   in-process SDK client never sees it. The other `prompt.*` events stay visible: `prompt.queued`
+ *   events). Raw Core `LoopEmitted` frames are filtered at the wiring boundary
+ *   by `isLoopEvent` and never reach this mapper as-is.
+ * - `prompt.steered`: the projected prompt-lifecycle fact is dropped because in
+ *   v1 it is synthesized by the daemon services layer onto the global
+ *   `IEventService` — the in-process SDK client never sees it. The other projected
+ *   `prompt.*` events stay visible: `prompt.queued`
  *   lets hosts reconcile local queues; `prompt.submitted` tells a host the
  *   engine has accepted a prompt, so a cancel requested while the prompt was
  *   still on its way can be sent again; `prompt.aborted` settles a prompt
@@ -39,7 +45,6 @@ import { fromCoreToolOutput } from '@moonshot-ai/agent-core-v2/human/message';
  */
 const DROPPED_DOMAIN_EVENT_TYPES: ReadonlySet<string> = new Set([
   'context.spliced',
-  'agent.loop.event',
   'task.notified',
   'plan.revision',
   'permission.approval.requested',
@@ -66,7 +71,7 @@ const RENAMED_DOMAIN_EVENT_TYPES: Readonly<Record<string, string>> = {
  * been projected back to their public legacy shape.
  */
 export function translateDomainEvent(
-  event: Event2<any> | ProjectedTurnEvent | ProjectedPromptEvent,
+  event: AnyBusEvent | ProjectedTurnEvent | ProjectedPromptEvent,
   sessionId: string,
   agentId: string,
 ): Event | undefined {

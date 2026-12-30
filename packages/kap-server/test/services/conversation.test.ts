@@ -1,5 +1,4 @@
 import {
-  AgentLoopEvent,
   IAgentBlobService,
   IAgentLoopService,
   IEventBus,
@@ -1051,8 +1050,8 @@ describe('conversation fold', () => {
 
     const h = feedHarness([]);
     await h.feed.ready;
-    h.bus.publish(new AgentLoopEvent({ agentId: 'main', event: resumed! }, 100), h.agentContext);
-    h.bus.publish(new AgentLoopEvent({ agentId: 'main', event: stepStarted! }, 101), h.agentContext);
+    h.bus.publish({ ...resumed!, agentId: 'main', time: 100 }, h.agentContext);
+    h.bus.publish({ ...stepStarted!, agentId: 'main', time: 101 }, h.agentContext);
     const page = await h.feed.page(undefined, 20);
     expect(page.turns[0]).toMatchObject({ turn_number: 0, status: 'running' });
     h.dispatcher.dispose();
@@ -1323,7 +1322,7 @@ function feedHarness(records: readonly WireRecord[], blobs: IAgentBlobService = 
   let currentTime: number | undefined;
   const publish = (event: unknown): void => { bus.publish(event as never, scope.agentContext); };
   const emitCore = (event: Record<string, unknown>): void => {
-    publish(new AgentLoopEvent({ agentId: 'main', event: event as unknown as LoopEmitted }, currentTime));
+    publish({ ...event, agentId: 'main', time: currentTime ?? Date.now() });
   };
   const readFrames = (): readonly CanonicalReplayFrame[] => {
     if (failReplay) {
@@ -1395,8 +1394,6 @@ function feedHarness(records: readonly WireRecord[], blobs: IAgentBlobService = 
           const step = typeof e['step'] === 'number' ? e['step'] : 1;
           if (e['type'] === 'step.begin') {
             emitCore({ type: 'step.started', turnId, step, stepId: e['uuid'] });
-          } else if (e['type'] === 'content.part') {
-            emitCore({ type: 'llm.part_sealed', turnId, step, stepId: e['stepUuid'], block: e['block'] ?? 0, part: e['part'], startedAt: e['startedAt'], durationMs: e['durationMs'] });
           } else if (e['type'] === 'tool.call') {
             emitCore({ type: 'tool.started', turnId, step, toolCall: { id: e['toolCallId'], name: e['name'], arguments: JSON.stringify(e['args'] ?? {}) }, args: e['args'], display: e['display'] });
           } else if (e['type'] === 'tool.result') {
@@ -1427,35 +1424,50 @@ function feedHarness(records: readonly WireRecord[], blobs: IAgentBlobService = 
                 ...(failed ? { error: { kind: 'unknown', message: 'Step failed', retryable: false } } : {}),
               },
             });
-            emitCore({ type: 'step.ended', turnId, step, outcome: { type: failed ? 'failed' : interrupted ? 'aborted' : finish === 'tool_use' ? 'continue' : 'done' } });
-            if (e['provider'] !== undefined || e['protocol'] !== undefined || e['model'] !== undefined || e['thinkingEffort'] !== undefined || timing !== undefined) {
-              emitCore({ type: 'step.observed', turnId, step, stepId: e['uuid'], provider: e['provider'], protocol: e['protocol'], model: e['model'], thinkingEffort: e['thinkingEffort'], timing });
+            if (e['provider'] !== undefined || e['protocol'] !== undefined || e['model'] !== undefined || e['thinkingEffort'] !== undefined) {
+              emitCore({
+                type: 'llm.requested',
+                provider: (e['protocol'] ?? e['provider'] ?? 'openai') as string,
+                model: (e['model'] ?? 'unknown') as string,
+                ...(e['thinkingEffort'] === undefined ? {} : { thinkingEffort: e['thinkingEffort'] as never }),
+                systemPromptHash: '',
+                messageCount: 0,
+                attempt: 1,
+                turnId,
+                step,
+              });
             }
+            if (timing !== undefined) {
+              emitCore({ type: 'llm.delta.timing', turnId, step, ...timing });
+            }
+            emitCore({ type: 'step.ended', turnId, step, outcome: { type: failed ? 'failed' : interrupted ? 'aborted' : finish === 'tool_use' ? 'continue' : 'done' } });
           }
           return;
         }
         case 'turn.ended': {
           const turnId = Number(event['turnId'] ?? activeTurnId);
           if (event['requestId'] !== undefined || event['replyModel'] !== undefined || event['modelSteps'] !== undefined) {
-            emitCore({ type: 'session.turn_attribution_settled', agentId: 'main', turnId, requestId: event['requestId'], replyModel: event['replyModel'], modelSteps: event['modelSteps'] });
+            liveTurnSummary = {
+              requestId: event['requestId'] as string | undefined,
+              replyModel: event['replyModel'],
+              modelSteps: event['modelSteps'] as readonly unknown[] | undefined,
+            };
           }
           const reason = typeof event['reason'] === 'string' ? event['reason'] : 'completed';
           const outcome = reason === 'cancelled' ? { type: 'aborted', reason: 'user_cancelled' }
             : reason === 'failed' ? { type: 'failed', error: event['error'] }
             : reason === 'blocked' ? { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked' }, error: event['error'] }
             : { type: 'done' };
-          const envelope = new AgentLoopEvent({
+          publish({
             agentId: 'main',
-            event: {
-              type: 'turn.ended',
-              turnId,
-              outcome: outcome as never,
-              promptIds: Array.isArray(event['promptIds']) ? event['promptIds'] : [],
-              durationMs: event['durationMs'] as number | undefined,
-              continuation: event['continuation'] as never,
-            },
-          }, currentTime);
-          publish(envelope);
+            time: currentTime ?? Date.now(),
+            type: 'turn.ended',
+            turnId,
+            outcome: outcome as never,
+            promptIds: Array.isArray(event['promptIds']) ? event['promptIds'] : [],
+            durationMs: event['durationMs'] as number | undefined,
+            continuation: event['continuation'] as never,
+          });
           return;
         }
         case 'tool.updated': {
@@ -1558,7 +1570,7 @@ const userPrompt = (id: string, text: string): ContextAppendMessage =>
 const loopEvent = (event: LoopRecordedEvent) => wireEvent({ type: 'context.append_loop_event', agentId: 'main', event });
 
 const emitCore = (h: FeedHarness, event: LoopEmitted, time?: number): void => {
-  h.bus.publish(new AgentLoopEvent({ agentId: 'main', event }, time), h.agentContext);
+  h.bus.publish({ ...event, agentId: 'main', time: time ?? Date.now() }, h.agentContext);
 };
 
 const streamPart = (
@@ -1691,11 +1703,11 @@ describe('conversation feed', () => {
 
     await h.dispatcher.dispatch({ type: 'turn.prompt', agentId: 'main', turnId: 0, promptId: 'p1', trigger: 'normal', time: 1000 });
     await h.dispatcher.dispatch({ type: 'context.append_message', agentId: 'main', message: { role: 'user', id: 'p1', content: [{ type: 'text', text: 'hello' }], origin: { kind: 'user' } }, time: 1001 });
-    h.bus.publish(new AgentLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 0, outcome: { type: 'failed', error: authError } } }, 1002), h.agentContext);
+    h.bus.publish({ agentId: 'main', time: 1002, type: 'turn.ended', turnId: 0, outcome: { type: 'failed', error: authError } }, h.agentContext);
 
     await h.dispatcher.dispatch({ type: 'turn.prompt', agentId: 'main', turnId: 1, promptId: 'p2', trigger: 'normal', time: 1003 });
     await h.dispatcher.dispatch({ type: 'context.append_message', agentId: 'main', message: { role: 'user', id: 'p2', content: [{ type: 'text', text: 'retry' }], origin: { kind: 'user' } }, time: 1004 });
-    h.bus.publish(new AgentLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 1, outcome: { type: 'failed', error: gatewayError } } }, 1005), h.agentContext);
+    h.bus.publish({ agentId: 'main', time: 1005, type: 'turn.ended', turnId: 1, outcome: { type: 'failed', error: gatewayError } }, h.agentContext);
 
     const liveErrors = h.feed.turns().map((turn) => turn.error);
     expect(liveErrors[0]).toMatchObject({
@@ -2036,11 +2048,21 @@ describe('conversation feed', () => {
 
     await h.dispatcher.dispatch(loopEvent({ type: 'content.part', turnId: '0', step: 1, stepUuid: 's1', block: 0, part: { type: 'think', think: 'plan' }, startedAt: 1_000, durationMs: 1_500 }));
     await h.dispatcher.dispatch(loopEvent({ type: 'content.part', turnId: '0', step: 1, stepUuid: 's1', block: 1, part: { type: 'text', text: 'answer' } }));
+    await h.dispatcher.dispatch(loopEvent({ type: 'step.end', uuid: 's1', turnId: '0', step: 1, finishReason: 'end_turn' }));
+    await h.dispatcher.dispatch(endedRecord({ turnId: 0, reason: 'completed' }));
     await flushed();
 
     const ended = h.events.flatMap((event) => (event.type === 'item.ended' && 'item' in event ? [event.item] : []));
     expect(ended.map((item) => item.item_id)).toEqual(['s1:0', 's1:1']);
-    expect(ended[0]).toMatchObject({ type: 'reasoning', duration_ms: 1_500 });
+    expect(ended[0]).toMatchObject({ type: 'reasoning', duration_ms: expect.any(Number) });
+    const liveDuration = ended[0] !== undefined && 'duration_ms' in ended[0] ? ended[0].duration_ms : undefined;
+    expect(typeof liveDuration === 'number' && liveDuration >= 0).toBe(true);
+
+    await h.dispatcher.restore();
+    const replayedItems = h.feed.turns()[0]?.items ?? [];
+    expect(replayedItems.map((item) => item.item_id)).toEqual(['p1', 's1:0', 's1:1']);
+    expect(replayedItems[1]).toMatchObject({ item_id: 's1:0', type: 'reasoning', duration_ms: 1_500 });
+    expect(replayedItems[2]).toMatchObject({ item_id: 's1:1', text: 'answer' });
     h.dispatcher.dispose();
   });
 
@@ -2722,7 +2744,7 @@ describe('conversation feed', () => {
       for (const step of steps) {
         const now = time++;
         step.live((event, stamp) => {
-          h.bus.publish(new AgentLoopEvent({ agentId: 'main', event }, stamp), h.agentContext);
+          h.bus.publish({ ...event, agentId: 'main', time: stamp }, h.agentContext);
         }, now);
         const record = step.record(now);
         if (record !== undefined) records.push(record);

@@ -12,7 +12,7 @@ import {
   type AgentActorContext,
   type AgentActorRestoreEvent,
 } from '#/agent/actorService/agentActorService';
-import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
+
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -54,13 +54,13 @@ const todoTelemetry = fromCallback(({
     updatedInTurn = false;
   };
   const change = runtime.onDidChange(() => { updatedInTurn = true; });
-  const stepSub = onLoopEvent(bus, 'step.started', (event) => markCommitted(event.turnId));
-  const resumedSub = onLoopEvent(bus, 'turn.resumed', (event) => markCommitted(event.turnId));
-  const appendedSub = onLoopEvent(bus, 'message.appended', (event) => {
+  const stepSub = bus.subscribe('step.started', (event) => markCommitted(event.turnId));
+  const resumedSub = bus.subscribe('turn.resumed', (event) => markCommitted(event.turnId));
+  const appendedSub = bus.subscribe('message.appended', (event) => {
     if (event.blocked === true || (event.source !== 'normal' && event.source !== 'notify')) return;
     markCommitted(event.turnId);
   });
-  const endedSub = onLoopEvent(bus, 'turn.ended', (event) => {
+  const endedSub = bus.subscribe('turn.ended', (event) => {
     if (!committedTurnIds.delete(event.turnId)) return;
     const progress = todoProgress(runtime.getState());
     if (progress.total === 0 && !updatedInTurn) return;

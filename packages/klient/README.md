@@ -19,9 +19,7 @@ const sessions = await klient.global.sessions.list({ limit: 20 });
 const session = await klient.global.sessions.create({ workDir: process.cwd() });
 const agent = klient.session(session.id).agent('main');
 agent.events.on('assistant.delta', (e) => process.stdout.write(e.delta));
-agent.events.on('agent.loop.event', ({ event }) => {
-  if (event.type === 'turn.ended') console.log('\ndone');
-});
+agent.events.on('turn.ended', () => console.log('\ndone'));
 await agent.prompt({ input: [{ type: 'text', text: 'Say OK.' }] });
 
 await klient.close();
@@ -59,7 +57,7 @@ ipc │ memory
   (`config.changed`, `kosong.models.changed`, `session.archived`, …),
   `session(id).events.on('metadata.changed' | 'interactions.changed' |
   'interactions.resolved')`, and `agent(id).events.on('turn.started' |
-  'assistant.delta' | 'tool.call.started' | 'agent.loop.event' | …)`.
+  'assistant.delta' | 'tool.call.started' | 'turn.ended' | …)`.
   Underlying subscriptions are shared and ref-counted; payloads are
   validated; bad payloads drop to `events.onError`.
 

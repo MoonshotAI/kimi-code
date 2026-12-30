@@ -26,11 +26,11 @@
 import type { UserMessage } from '@moonshot-ai/core/llm/message';
 
 import type { Event, ToolInputDisplay } from '../v1-dto';
+import { isLoopEvent, type AnyBusEvent } from '#/v2-host';
 import { subscribeLegacyPromptEvents } from '#/v2/legacyPromptProjector';
 import { subscribeLegacyTurnEvents } from '#/v2/legacyTurnProjector';
 import {
   agentContextOf,
-  AgentLoopEvent,
   INTERACTION_TAG_AGENT_ID,
   INTERACTION_TAG_SESSION_ID,
   IAgentLifecycleService,
@@ -195,9 +195,7 @@ export class SessionEventWiring {
         },
       }),
       bus.subscribe((event) => {
-        if (event instanceof AgentLoopEvent || event.type === AgentLoopEvent.type) return;
-        if (event.type === 'prompt.submitted' || event.type === 'prompt.queued'
-          || event.type === 'prompt.completed' || event.type === 'prompt.aborted') return;
+        if (isLoopEvent(event)) return;
         const enriched =
           event.type === 'agent.status.updated' ? withStatusSnapshot(agent, event) : event;
         const translated = translateDomainEvent(enriched, sessionId, agentId);
@@ -314,7 +312,7 @@ function interactionAgentId(interaction: Interaction): string | undefined {
  * two client-facing packages so the core engine stays free of v1
  * wire-compatibility concerns.
  */
-function withStatusSnapshot(agent: IAgentScopeHandle, event: Event2<any>): Event2<any> {
+function withStatusSnapshot(agent: IAgentScopeHandle, event: AnyBusEvent): AnyBusEvent {
   const profile = agent.accessor.get(IAgentLoopService) as IAgentLoopService | undefined;
   const usageService = agent.accessor.get(ISessionUsageService) as ISessionUsageService | undefined;
   const tokenCounting = agent.accessor.get(ISessionTokenCountingService) as

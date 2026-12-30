@@ -1,7 +1,7 @@
 import { Disposable, DisposableStore } from '#/_base/di/lifecycle';
 import { isUserCancellation } from '#/_base/utils/abort';
 import { IEventBus } from '#/app/event/eventBus';
-import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
+
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { ContextUndone } from '#/agent/undo/undoService';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -73,14 +73,14 @@ export class SessionOutcomeMirror extends Disposable implements ISessionOutcomeM
       this.turnStartedHere = true;
       this.write(undefined);
     };
-    subscription.add(onLoopEvent(bus, 'step.started', (event) => markCommitted(event.turnId)));
-    subscription.add(onLoopEvent(bus, 'turn.resumed', (event) => markCommitted(event.turnId)));
-    subscription.add(onLoopEvent(bus, 'message.appended', (event) => {
+    subscription.add(bus.subscribe('step.started', (event) => markCommitted(event.turnId)));
+    subscription.add(bus.subscribe('turn.resumed', (event) => markCommitted(event.turnId)));
+    subscription.add(bus.subscribe('message.appended', (event) => {
       if (event.blocked === true || (event.source !== 'normal' && event.source !== 'notify')) return;
       markCommitted(event.turnId);
     }));
     subscription.add(
-      onLoopEvent(bus, 'turn.ended', (event) => {
+      bus.subscribe('turn.ended', (event) => {
         if (!committedTurnIds.delete(event.turnId)) return;
         const { outcome } = event;
         if (outcome.type === 'done') {

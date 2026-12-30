@@ -3,7 +3,7 @@ import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { Error2, ErrorCodes } from '#/errors';
 import { linkAbortSignal, userCancellationReason } from '#/_base/utils/abort';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
-import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
+
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { Event2 } from '#/app/event/event2';
@@ -380,7 +380,7 @@ function createFirstTokenSignal(
       stop();
       resolve();
     };
-    const subscription = onLoopEvent(bus, 'llm.delta.part', notify);
+    const subscription = bus.subscribe('llm.delta.part', notify);
     signal.addEventListener('abort', notify, { once: true });
     void settled.then(stop, stop);
     if (signal.aborted) notify();

@@ -25,7 +25,7 @@ import type {
   StepStoppingEvent,
   StepStoppingVerdict,
 } from '@moonshot-ai/core/loop/index';
-import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
+import { isLoopEvent } from '#/agent/loop/loopBusEvent';
 import { isTurnStartingBlocked, turnEndedFactsOf, type TurnEndedFacts } from '#/agent/loop/outcome';
 import type { ToolCallRejection } from '@moonshot-ai/core/tool/types';
 import {
@@ -1352,8 +1352,8 @@ const goalEffects = fromCallback(({
       startedTurnIds.add(turnId);
       handlers.turnStarted(turnId, origin, promptId);
     };
-    disposables.push(bus.subscribe(AgentLoopEvent, (envelope) => {
-      const event = envelope.event;
+    disposables.push(bus.subscribe((event) => {
+      if (!isLoopEvent(event)) return;
       if (event.type === 'turn.started') {
         pendingTurn = {
           turnId: event.turnId,

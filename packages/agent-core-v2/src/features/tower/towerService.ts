@@ -9,7 +9,7 @@ import type { UserMessage } from '@moonshot-ai/core/llm/message';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IAgentTodoService } from '#/features/todo/todoService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
-import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
+
 import { IAgentLoopService, type LoopNotifyHandle } from '#/agent/loop/loop';
 import { turnEndedFactsOf, type TurnEndedFacts } from '#/agent/loop/outcome';
 import { IWireService } from '#/wire/wire';
@@ -259,8 +259,8 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       this.wakeTurnBatch = this.inboxWakeLastNotified;
       this.consecutiveAutoWakes += 1;
     };
-    this._register(onLoopEvent(eventBus, 'turn.started', (event, envelope) => {
-      if (envelope.agentId !== this.agentCtx.agentId || event.startBlocked === true) return;
+    this._register(eventBus.subscribe('turn.started', (event) => {
+      if (event.agentId !== this.agentCtx.agentId || event.startBlocked === true) return;
       if (event.promptOnly === true) promptOnlyTurnIds.add(event.turnId);
       const origin = event.origin as PromptOrigin | undefined;
       if (origin?.kind === 'injection' && origin.variant === TOWER_INBOX_WAKE_VARIANT) {
@@ -268,31 +268,31 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       }
       bindWakeTurn(event.turnId, origin);
     }));
-    this._register(onLoopEvent(eventBus, 'step.started', (event, envelope) => {
-      commitTurn(event.turnId, envelope.agentId);
+    this._register(eventBus.subscribe('step.started', (event) => {
+      commitTurn(event.turnId, event.agentId);
     }));
-    this._register(onLoopEvent(eventBus, 'turn.resumed', (event, envelope) => {
-      if (envelope.agentId === this.agentCtx.agentId) {
+    this._register(eventBus.subscribe('turn.resumed', (event) => {
+      if (event.agentId === this.agentCtx.agentId) {
         const origin = event.origin as PromptOrigin | undefined;
         if (origin?.kind === 'injection' && origin.variant === TOWER_INBOX_WAKE_VARIANT) {
           pendingWakeTurnIds.add(event.turnId);
           bindWakeTurn(event.turnId, origin);
         }
       }
-      commitTurn(event.turnId, envelope.agentId);
+      commitTurn(event.turnId, event.agentId);
     }));
-    this._register(onLoopEvent(eventBus, 'message.appended', (event, envelope) => {
+    this._register(eventBus.subscribe('message.appended', (event) => {
       if (event.blocked === true || (event.source !== 'normal' && event.source !== 'notify')) return;
-      if (envelope.agentId === this.agentCtx.agentId && pendingWakeTurnIds.has(event.turnId)) {
+      if (event.agentId === this.agentCtx.agentId && pendingWakeTurnIds.has(event.turnId)) {
         const origin = event.message.role === 'user' ? (event.message.attributes?.origin as PromptOrigin | undefined) : undefined;
         bindWakeTurn(event.turnId, origin);
       }
-      if (promptOnlyTurnIds.has(event.turnId)) commitTurn(event.turnId, envelope.agentId);
+      if (promptOnlyTurnIds.has(event.turnId)) commitTurn(event.turnId, event.agentId);
     }));
     this._register(
-      onLoopEvent(eventBus, 'turn.ended', (event, envelope) => {
+      eventBus.subscribe('turn.ended', (event) => {
         if (this.agentCtx.agentId !== 'main') return;
-        if (envelope.agentId !== this.agentCtx.agentId) return;
+        if (event.agentId !== this.agentCtx.agentId) return;
         promptOnlyTurnIds.delete(event.turnId);
         pendingWakeTurnIds.delete(event.turnId);
         if (!committedTurnIds.delete(event.turnId)) {
@@ -340,11 +340,11 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
         }
       });
     };
-    this._register(onLoopEvent(eventBus, 'prompt.submitted', (event, envelope) => {
-      onPromptAdmitted(event.message, envelope.agentId);
+    this._register(eventBus.subscribe('prompt.submitted', (event) => {
+      onPromptAdmitted(event.message, event.agentId);
     }));
-    this._register(onLoopEvent(eventBus, 'prompt.notified', (event, envelope) => {
-      onPromptAdmitted(event.message, envelope.agentId);
+    this._register(eventBus.subscribe('prompt.notified', (event) => {
+      onPromptAdmitted(event.message, event.agentId);
     }));
     this._register(
       toDisposable(() => {

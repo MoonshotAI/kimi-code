@@ -1,8 +1,7 @@
 import { setFiberEventResolver } from '#/_base/di/fiber';
 import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 
-import type { Event2 } from './event2';
-import { IEventBus } from './eventBus';
+import { type AnyBusEvent, IEventBus } from './eventBus';
 
 setFiberEventResolver((host, event, handler) => {
   const busRef = host.liveRef(IEventBus);
@@ -11,7 +10,7 @@ setFiberEventResolver((host, event, handler) => {
     if (subscription !== undefined) return;
     const bus = busRef.current;
     if (bus === undefined) return;
-    subscription = bus.subscribe(event, handler as (e: Event2<any>) => void);
+    subscription = bus.subscribe(event, handler as (e: AnyBusEvent) => void);
   };
   attach();
   const onChange = busRef.onDidChange(attach);

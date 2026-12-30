@@ -22,8 +22,8 @@ import {
   type TelemetryAppenderRecord,
 } from '@moonshot-ai/agent-core-v2';
 import { ContextAppendMessage } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextFoldEvents';
-import { AgentLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
 import { IWireService } from '@moonshot-ai/agent-core-v2/wire/wire';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import {
   ToolCallStarted,
   ToolResultEvent,
@@ -104,8 +104,8 @@ class RatingClient {
     };
     const promptId = `p-rate-${String(turnId)}`;
     const withId = { ...message, attributes: { ...message.attributes, promptId } };
-    const emit = (event: AgentLoopEvent['event'], time?: number) => {
-      bus.publish(new AgentLoopEvent({ agentId: MAIN_AGENT_ID, event }, time));
+    const emit = (event: LoopEmitted, time?: number) => {
+      bus.publish({ ...event, agentId: MAIN_AGENT_ID, time: time ?? Date.now() });
     };
     emit({ type: 'prompt.submitted', message: withId }, promptRecord.time);
     emit({ type: 'turn.started', promptIds: [promptId], turnId, trigger: 'normal', origin }, appendRecord.time);
@@ -121,10 +121,13 @@ class RatingClient {
     agent.accessor.get(IWireService).appendRecord({
       type: 'turn.ended', agentId: MAIN_AGENT_ID, turnId, reason: 'completed', requestId: 'trace-1', time: Date.now(),
     });
-    bus.publish(new AgentLoopEvent({
+    bus.publish({
       agentId: MAIN_AGENT_ID,
-      event: { type: 'turn.ended', turnId, outcome: { type: 'done' } },
-    }));
+      time: Date.now(),
+      type: 'turn.ended',
+      turnId,
+      outcome: { type: 'done' },
+    });
   }
 
   async latestTurnId(sessionId: string): Promise<string> {

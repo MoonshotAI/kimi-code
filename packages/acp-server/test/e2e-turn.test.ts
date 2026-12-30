@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { RequestError, type NewSessionResponse, type RequestPermissionRequest } from '@agentclientprotocol/sdk';
-import { AgentLoopEvent, getLiveSessionById, IAgentLifecycleService, IAgentLoopService, IEventBus, type Interaction } from '@moonshot-ai/agent-core-v2';
+import { getLiveSessionById, IAgentLifecycleService, IAgentLoopService, IEventBus, type AgentLoopBusEvent, type Interaction } from '@moonshot-ai/agent-core-v2';
 import { ToolUpdated } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import {
   agent,
   askUserQuestion,
@@ -257,12 +258,19 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     const steerAdmitted = new Promise<void>((resolve) => {
       steerSubmitted = resolve;
     });
-    const submitted = bus.subscribe(AgentLoopEvent, ({ event }) => {
-      if (event.type !== 'prompt.submitted' && event.type !== 'prompt.notified') return;
+    const onPromptAdmitted = (event: { readonly message: { readonly content: readonly { readonly type: string; readonly text?: string }[] } }): void => {
       if (event.message.content.some((part) => part.type === 'text' && part.text === 'do something else after tool')) {
         steerSubmitted();
       }
-    });
+    };
+    const submittedNormal = bus.subscribe('prompt.submitted', onPromptAdmitted);
+    const submittedNotify = bus.subscribe('prompt.notified', onPromptAdmitted);
+    const submitted = {
+      dispose: () => {
+        submittedNormal.dispose();
+        submittedNotify.dispose();
+      },
+    };
     let steerSettled = false;
     const steerPromise = c
       .send('_session/steering', {
@@ -1057,8 +1065,8 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
 
     const session = getLiveSessionById(c.server.core.accessor, created.sessionId)!;
     const bus = session.accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IEventBus);
-    const emit = (event: AgentLoopEvent['event']): void => {
-      bus.publish(new AgentLoopEvent({ agentId: 'main', event }));
+    const emit = (event: LoopEmitted): void => {
+      bus.publish({ ...event, agentId: 'main', time: Date.now() } as AgentLoopBusEvent);
     };
 
     emit({ type: 'llm.delta.part', turnId: 0, step: 1, block: 0, part: { type: 'text', text: 'Hello ' } });

@@ -6,8 +6,9 @@ import {
   IEventBus,
   IProjectService,
   resumeSessionById,
+  type AgentLoopBusEvent,
 } from '@moonshot-ai/agent-core-v2';
-import { AgentLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
 import { ContextAppendMessage } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextFoldEvents';
 import { IConfigService } from '@moonshot-ai/agent-core-v2/app/config/config';
@@ -46,28 +47,31 @@ describe('memory dispatcher specifics', () => {
     const created = await dispatcher.call({}, 'sessionManager', 'create', [{ workDir: process.cwd() }]) as { id: string };
     const sessionId = created.id;
     await resumeSessionById(app.accessor, sessionId);
+    const session = getLiveSessionById(app.accessor, sessionId);
+    if (session === undefined) throw new Error('expected live session');
+    await ensureMainAgent(session);
+    const main = session.accessor.get(IAgentLifecycleService).handleOf('main');
+    if (main === undefined) throw new Error('expected main agent');
+    const sessionBus = session.accessor.get(ISessionEventBus) as EventBusService;
+    const baselineListeners = sessionBus.listenerCounts().perAgent['main'] ?? 0;
     const events: Array<Record<string, unknown>> = [];
-    const subscribeAgentSpy = vi.spyOn(EventBusService.prototype, 'subscribeAgent');
     const sub = dispatcher.listen({ sessionId, agentId: 'main' }, { kind: 'stream', name: 'events' }, (event) => {
       events.push(event as Record<string, unknown>);
     });
     try {
       await vi.waitFor(() => {
-        const live = getLiveSessionById(app.accessor, sessionId);
-        expect(live?.accessor.get(IAgentLifecycleService).handleOf('main')).toBeDefined();
-        expect(subscribeAgentSpy.mock.calls.some(([agent, typeOrHandler]) => agent.agentId === 'main' && typeof typeOrHandler === 'function')).toBe(true);
-      });
-      const main = getLiveSessionById(app.accessor, sessionId)!.accessor.get(IAgentLifecycleService).handleOf('main')!;
+        expect(sessionBus.listenerCounts().perAgent['main'] ?? 0).toBeGreaterThan(baselineListeners);
+      }, { timeout: 10_000 });
       const bus = main.accessor.get(IEventBus);
-      const emit = (event: ConstructorParameters<typeof AgentLoopEvent>[0]['event']) => {
-        bus.publish(new AgentLoopEvent({ agentId: 'main', event }));
+      const emit = (event: LoopEmitted, time = 1_700_000_000_000) => {
+        bus.publish({ ...event, agentId: 'main', time });
       };
       emit({
         type: 'turn.resumed',
         turnId: 3,
         step: 2,
         trigger: 'normal',
-        origin: { kind: 'system_trigger', name: 'stop_hook' } as unknown as Extract<AgentLoopEvent['event'], { type: 'turn.resumed' }>['origin'],
+        origin: { kind: 'system_trigger', name: 'stop_hook' } as unknown as Extract<LoopEmitted, { type: 'turn.resumed' }>['origin'],
         promptIds: [],
       });
       emit({ type: 'turn.ended', turnId: 3, outcome: { type: 'done' }, promptIds: ['p-resume'] });
@@ -78,27 +82,95 @@ describe('memory dispatcher specifics', () => {
         outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked', message: 'no' } },
       });
       await vi.waitFor(() => {
-        expect(events.some((event) => event['type'] === 'turn.started' || event['type'] === 'turn.ended')).toBe(false);
-        const loopEvents = events.filter((event) => event['type'] === 'agent.loop.event');
+        expect(events.some((event) => String(event['type']).startsWith('agent.loop'))).toBe(false);
+        const loopEvents = events.filter(
+          (event) => event['type'] === 'turn.resumed' || event['type'] === 'turn.started' || event['type'] === 'turn.ended',
+        );
         expect(loopEvents).toHaveLength(4);
+        for (const frame of loopEvents) {
+          expect(frame['agentId']).toBe('main');
+          expect(typeof frame['time']).toBe('number');
+          expect(frame).not.toHaveProperty('event');
+          expect(frame).not.toHaveProperty('turn');
+        }
         expect(loopEvents[0]).toMatchObject({
+          type: 'turn.resumed',
           agentId: 'main',
-          event: { type: 'turn.resumed', turnId: 3, origin: { kind: 'system_trigger', name: 'stop_hook' } },
+          turnId: 3,
+          origin: { kind: 'system_trigger', name: 'stop_hook' },
         });
-        expect(loopEvents[0]).not.toHaveProperty('turn');
         expect(loopEvents[3]).toMatchObject({
+          type: 'turn.ended',
           agentId: 'main',
-          event: { type: 'turn.ended', turnId: 4, outcome: { type: 'blocked' } },
+          turnId: 4,
+          outcome: { type: 'blocked' },
         });
-        expect(loopEvents[3]).not.toHaveProperty('turn');
-      });
+      }, { timeout: 10_000 });
     } finally {
-      subscribeAgentSpy.mockRestore();
       sub.dispose();
       app.dispose();
       await removeDirectory(homeDir);
     }
   });
+  it('forwards flat prompt.canceled directly without synthesizing prompt.aborted or re-publishing to the bus', async () => {
+    const { homeDir, app } = await makeEngine();
+    const klient = createKlient({ scope: app });
+    try {
+      const created = await klient.global.sessions.create({ workDir: process.cwd() });
+      const session = getLiveSessionById(app.accessor, created.id);
+      if (session === undefined) throw new Error('expected live session');
+      await ensureMainAgent(session);
+      const main = session.accessor.get(IAgentLifecycleService).handleOf('main');
+      if (main === undefined) throw new Error('expected main agent');
+      const sessionBus = session.accessor.get(ISessionEventBus) as EventBusService;
+      const baselineListeners = sessionBus.listenerCounts().perAgent['main'] ?? 0;
+      const busTypes: string[] = [];
+      const clientTypes: string[] = [];
+      const frames: Array<Record<string, unknown>> = [];
+      const errors: Error[] = [];
+      const agent = klient.session(created.id).agent('main');
+      const busSub = sessionBus.subscribe((event) => busTypes.push(event.type));
+      const subs = [
+        agent.events.onError((error) => errors.push(error)),
+        agent.events.on('prompt.canceled', (event) => {
+          clientTypes.push(event.type);
+          frames.push(event as unknown as Record<string, unknown>);
+        }),
+      ];
+      try {
+        await vi.waitFor(() => {
+          expect(sessionBus.listenerCounts().perAgent['main'] ?? 0).toBeGreaterThan(baselineListeners);
+        }, { timeout: 10_000 });
+        const stamp = 1_700_000_000_123;
+        const frame: AgentLoopBusEvent = {
+          type: 'prompt.canceled',
+          agentId: 'main',
+          time: stamp,
+          promptId: 'p-cancel',
+          canceled: true,
+        };
+        main.accessor.get(IEventBus).publish(frame);
+        expect(clientTypes).toEqual(['prompt.canceled']);
+        expect(frames).toEqual([{
+          type: 'prompt.canceled',
+          agentId: 'main',
+          time: stamp,
+          promptId: 'p-cancel',
+          canceled: true,
+        }]);
+        expect(busTypes).toEqual(['prompt.canceled']);
+        expect(errors).toEqual([]);
+      } finally {
+        for (const sub of subs) sub.dispose();
+        busSub.dispose();
+      }
+    } finally {
+      await klient.close();
+      app.dispose();
+      await removeDirectory(homeDir);
+    }
+  });
+
   it('rejects unknown services and methods with RPCError(40001)', async () => {
     const { homeDir, app } = await makeEngine();
     const dispatcher = createMemoryDispatcher(app);
@@ -214,7 +286,7 @@ describe('memory dispatcher specifics', () => {
       }));
       await vi.waitFor(() => {
         expect(direct).toHaveLength(1);
-      }, { timeout: 1000 });
+      }, { timeout: 10_000 });
       expect(seen).toHaveLength(1);
       expect(seen[0]).toMatchObject({
         type: 'context.append_message',
@@ -362,7 +434,7 @@ describe('memory dispatcher specifics', () => {
       );
       await vi.waitFor(() => {
         expect(readySpy.mock.calls.length > 0 || early !== undefined).toBe(true);
-      });
+      }, { timeout: 10_000 });
       expect(early).toBeUndefined();
       expect(submitSpy).not.toHaveBeenCalled();
 

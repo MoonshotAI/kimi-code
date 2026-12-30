@@ -13,7 +13,7 @@ import type {
   ToolCallLocation,
 } from '@agentclientprotocol/sdk';
 import { RequestError } from '@agentclientprotocol/sdk';
-import { HookResult, McpServerStatusChanged, promptDisplayTextFromContentParts, toKimiErrorPayload, type IEventBus, type ISessionMediaStore, type PermissionMode, type SentPrompt, type TodoItem } from '@moonshot-ai/agent-core-v2';
+import { HookResult, LOOP_EMITTED_TYPES, McpServerStatusChanged, promptDisplayTextFromContentParts, toKimiErrorPayload, type IEventBus, type ISessionMediaStore, type PermissionMode, type SentPrompt, type TodoItem } from '@moonshot-ai/agent-core-v2';
 import type { LoopEmitted, TurnOutcome } from '@moonshot-ai/core/loop/index';
 import { isTurnStartingBlocked, retryErrorFields, turnOutcomeReason, turnStartingBlockedError, type TurnEndReason } from '@moonshot-ai/kimi-code-sdk/v2-host';
 import {
@@ -405,10 +405,14 @@ export class AcpSession {
         this.noteMcpServer(server);
         this.reportWarnings();
       }),
-      events.on('agent.loop.event', ({ event }) => {
-        this.onCanonicalLoopEvent(event);
-      }),
     );
+    for (const type of LOOP_EMITTED_TYPES) {
+      this.subscriptions.push(
+        events.on(type, (event) => {
+          this.onCanonicalLoopEvent(event);
+        }),
+      );
+    }
     this.subscriptions.push(
       this.session.events.on('metadata.changed', (event) => {
         this.onMetadataChanged(event);
@@ -1553,8 +1557,8 @@ export class AcpSession {
       events.on('tool.result', (event) => {
         if (event.turnId === turnId && event.toolCallId === toolCallId) finish(event.isError === true ? 'failed' : 'completed');
       }),
-      events.on('agent.loop.event', ({ event }) => {
-        if (event.type === 'turn.ended' && event.turnId === turnId) finish('failed');
+      events.on('turn.ended', (event) => {
+        if (event.turnId === turnId) finish('failed');
       }),
     ];
     this.subscriptions.push(...following);

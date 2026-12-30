@@ -6,7 +6,7 @@ import { batch, call, createFakeModel, say } from '@moonshot-ai/testkit/model';
 import { describe, expect, it, test as base } from 'vitest';
 
 import { IEventBus } from '#/app/event/eventBus';
-import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
+import { isLoopEvent } from '#/agent/loop/loopBusEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import type { WireRecord } from '#/wire/record';
 import { decode1xRecords, decodeLoopState1x } from '#/wire/v1x/index';
@@ -25,8 +25,10 @@ const isTurnRecord = (record: WireRecord): boolean =>
 
 function liveEventsOf(ctx: TestkitAgentFixtures['agent']) {
   const events: LoopEmitted[] = [];
-  const subscription = ctx.get(IEventBus).subscribe(AgentLoopEvent, (envelope) => {
-    events.push(envelope.event);
+  const subscription = ctx.get(IEventBus).subscribe((event) => {
+    if (!isLoopEvent(event)) return;
+    const { agentId: _agentId, time: _time, ...loopEvent } = event;
+    events.push(loopEvent as LoopEmitted);
   });
   return { events, dispose: () => subscription.dispose() };
 }

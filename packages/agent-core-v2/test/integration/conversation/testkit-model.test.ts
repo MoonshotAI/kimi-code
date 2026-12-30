@@ -266,9 +266,9 @@ test('does not trigger auto compaction from full-history re-estimation after a t
   model.script(held('interrupt-turn', withUsage(null, say(['Working on it'])), 1));
   const firstPart = new Promise<void>((resolve) => {
     const onEvent = (entry: { type: string; event: string; args: unknown }): void => {
-      if (entry.type !== '[rpc]' || entry.event !== 'agent.loop.event') return;
-      const loopEvent = (entry.args as { event?: { type?: string; part?: { type?: string; text?: string } } }).event;
-      if (loopEvent?.type !== 'llm.delta.part' || loopEvent.part?.type !== 'text') return;
+      if (entry.type !== '[rpc]' || entry.event !== 'llm.delta.part') return;
+      const loopEvent = entry.args as { part?: { type?: string; text?: string } };
+      if (loopEvent.part?.type !== 'text') return;
       if (!loopEvent.part.text?.includes('Working on it')) return;
       agent.emitter.off('event', onEvent);
       resolve();

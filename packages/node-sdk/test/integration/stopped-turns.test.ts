@@ -6,7 +6,6 @@ import { abortError } from '@moonshot-ai/agent-core-v2/_base/utils/abort';
 import type { PromptOrigin } from '@moonshot-ai/agent-core-v2/agent/contextMemory/types';
 import { IAgentLoopService, IEventBus, interactions, ISessionRequestAttributionService, ITelemetryService } from '@moonshot-ai/agent-core-v2';
 import { subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/v2/legacyTurnProjector';
-import { onLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
 import { turnEndedFactsOf } from '@moonshot-ai/agent-core-v2/agent/loop/outcome';
 import { AgentErrorEvent } from '@moonshot-ai/agent-core-v2/features/mcp/agent/mcpEvents';
 
@@ -561,7 +560,7 @@ it('reports AgentErrorEvent for a mid-turn step.starting block but not for a tur
   const agentErrors: unknown[] = [];
   const endedReasons: string[] = [];
   const errorSub = session.get(IEventBus).subscribe(AgentErrorEvent, (event) => agentErrors.push(event));
-  const endedSub = onLoopEvent(session.get(IEventBus), 'turn.ended', (event) => endedReasons.push(turnEndedFactsOf(event).reason));
+  const endedSub = session.get(IEventBus).subscribe('turn.ended', (event) => endedReasons.push(turnEndedFactsOf(event).reason));
   const stepGate = loop().addLoopHook({
     id: 'test-block-step-2',
     point: 'step.starting',
@@ -616,7 +615,7 @@ it('aborts a turn held in message.appending without writing ghost 1.x turn recor
   });
   try {
     const endedDispatches: unknown[] = [];
-    const sub = onLoopEvent(session.get(IEventBus), 'turn.ended', (event) => endedDispatches.push(event));
+    const sub = session.get(IEventBus).subscribe('turn.ended', (event) => endedDispatches.push(event));
     const track2 = vi.spyOn(session.get(ITelemetryService), 'track2');
 
     await session.rpc.prompt({ input: [{ type: 'text', text: 'held-before-append' }], promptId: 'p-esc' });

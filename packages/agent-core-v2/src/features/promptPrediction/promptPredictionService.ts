@@ -6,7 +6,6 @@ import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { abortable, abortError, createDeadlineAbortSignal, type DeadlineAbortSignal } from '#/_base/utils/abort';
 import { ContextUndone } from '#/agent/undo/undoService';
-import { onLoopEvent, type AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService, type LoopSnapshot } from '#/agent/loop/loop';
 import { errorFromLlmMessage } from '#/features/providerCatalog/catalog/errors';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -146,35 +145,35 @@ export const sessionPromptPredictionService = Object.assign(
       const markCommitted = (turnId: number): void => {
         committedTurnIds.add(turnId);
       };
-      subscriptions.add(onLoopEvent(bus, 'turn.starting', (_event, envelope) => {
-        if (envelope.agentId !== MAIN_AGENT_ID) return;
+      subscriptions.add(bus.subscribe('turn.starting', (event) => {
+        if (event.agentId !== MAIN_AGENT_ID) return;
         invalidate('activity_turn_started');
       }));
-      subscriptions.add(onLoopEvent(bus, 'turn.started', (event, envelope) => {
-        if (envelope.agentId !== MAIN_AGENT_ID) return;
+      subscriptions.add(bus.subscribe('turn.started', (event) => {
+        if (event.agentId !== MAIN_AGENT_ID) return;
         invalidate('activity_turn_started');
       }));
-      subscriptions.add(onLoopEvent(bus, 'step.started', (event, envelope) => {
-        if (envelope.agentId === MAIN_AGENT_ID) markCommitted(event.turnId);
+      subscriptions.add(bus.subscribe('step.started', (event) => {
+        if (event.agentId === MAIN_AGENT_ID) markCommitted(event.turnId);
       }));
-      subscriptions.add(onLoopEvent(bus, 'turn.resumed', (event, envelope) => {
-        if (envelope.agentId !== MAIN_AGENT_ID) return;
+      subscriptions.add(bus.subscribe('turn.resumed', (event) => {
+        if (event.agentId !== MAIN_AGENT_ID) return;
         markCommitted(event.turnId);
         invalidate('activity_turn_started');
       }));
-      subscriptions.add(onLoopEvent(bus, 'message.appended', (event, envelope) => {
-        if (envelope.agentId !== MAIN_AGENT_ID) return;
+      subscriptions.add(bus.subscribe('message.appended', (event) => {
+        if (event.agentId !== MAIN_AGENT_ID) return;
         if (event.blocked === true || (event.source !== 'normal' && event.source !== 'notify')) return;
         markCommitted(event.turnId);
       }));
-      subscriptions.add(onLoopEvent(bus, 'turn.ended', (event, envelope) => {
-        if (envelope.agentId !== MAIN_AGENT_ID) return;
+      subscriptions.add(bus.subscribe('turn.ended', (event) => {
+        if (event.agentId !== MAIN_AGENT_ID) return;
         if (!committedTurnIds.delete(event.turnId)) return;
-        onTurnEnded(event, envelope);
+        onTurnEnded(event);
       }));
       subscriptions.add(bus.subscribe(ContextUndone, () => invalidate('session')));
-      subscriptions.add(onLoopEvent(bus, 'context.settled', (event, envelope) => {
-        if (envelope.agentId !== MAIN_AGENT_ID) return;
+      subscriptions.add(bus.subscribe('context.settled', (event) => {
+        if (event.agentId !== MAIN_AGENT_ID) return;
         if (event.reason === 'clear' || event.reason === 'context.clear') invalidate('session');
       }));
       mainBus = subscriptions;
@@ -342,7 +341,7 @@ export const sessionPromptPredictionService = Object.assign(
       }
     }
 
-    function onTurnEnded(event: Extract<LoopEmitted, { type: 'turn.ended' }>, envelope: AgentLoopEvent): void {
+    function onTurnEnded(event: Extract<LoopEmitted, { type: 'turn.ended' }> & { readonly time: number }): void {
       if (!isEnabled()) return;
       if (bootstrap.args.nonInteractive === true) return;
       if (event.outcome.type !== 'done') return;
@@ -355,7 +354,7 @@ export const sessionPromptPredictionService = Object.assign(
       const created: PredictionSlot = {
         turnId: event.turnId,
         predictionId: randomUUID(),
-        endedAt: envelope.time,
+        endedAt: event.time,
         startedAt: Date.now(),
         handle: scope.handle,
         controller,

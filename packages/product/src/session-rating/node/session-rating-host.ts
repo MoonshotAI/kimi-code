@@ -2,7 +2,6 @@ import { join } from 'node:path';
 
 import {
   agentContextOf,
-  AgentLoopEvent,
   grandTotal,
   IAgentFullCompactionService,
   IAgentLifecycleService,
@@ -18,12 +17,14 @@ import {
   ISessionTokenCountingService,
   ISessionUsageService,
   ITelemetryService,
+  isLoopEvent,
   isTurnStartingBlocked,
   MAIN_AGENT_ID,
   CompactionCompleted,
   ISessionRequestAttributionService,
   SubagentSpawned,
   USER_PROMPT_ORIGIN,
+  type AgentLoopBusEvent,
   type AgentMeta,
   type IAgentScopeHandle,
   type IDisposable,
@@ -117,7 +118,7 @@ interface MountedSession {
 }
 
 interface RatingTurnStart {
-  readonly trigger: Extract<AgentLoopEvent['event'], { type: 'turn.starting' }>['trigger'];
+  readonly trigger: Extract<AgentLoopBusEvent, { type: 'turn.starting' }>['trigger'];
   readonly origin?: PromptOrigin;
 }
 
@@ -262,8 +263,8 @@ export class SessionRatingHost implements IDisposable {
         mount.observe({ kind: 'turn-started', origin: start?.origin ?? USER_PROMPT_ORIGIN });
       };
       const subscriptions = [
-        bus.subscribe(AgentLoopEvent, (envelope) => {
-          const { event } = envelope;
+        bus.subscribe((event) => {
+          if (!isLoopEvent(event)) return;
           if (event.type === 'turn.starting' || event.type === 'turn.started' || event.type === 'turn.resumed') {
             turnStarts.set(event.turnId, {
               trigger: event.trigger,
@@ -290,7 +291,7 @@ export class SessionRatingHost implements IDisposable {
           const committed = committedTurnIds.delete(event.turnId);
           turnStarts.delete(event.turnId);
           if (!committed || isTurnStartingBlocked(event.outcome)) return;
-          const requestId = event.outcome.type === 'aborted' ? undefined : attribution.turnSummary(envelope.agentId, event.turnId)?.requestId;
+          const requestId = event.outcome.type === 'aborted' ? undefined : attribution.turnSummary(event.agentId, event.turnId)?.requestId;
           mount.observe({ kind: 'turn-ended', requestId });
         }),
         bus.subscribe(ToolCallStarted, (event) => {

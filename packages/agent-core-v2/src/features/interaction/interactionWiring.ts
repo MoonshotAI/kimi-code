@@ -1,5 +1,5 @@
 import type { IDisposable } from '#/_base/di/lifecycle';
-import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
+
 import type { IEventBus } from '#/app/event/eventBus';
 import {
   INTERACTION_TAG_AGENT_ID,
@@ -33,8 +33,8 @@ export function attachInteractionAgent(
   });
   turnEndSubscriptions.set(key, {
     sessionId,
-    subscription: onLoopEvent(bus, 'turn.ended', (event, envelope) => {
-      if (envelope.agentId !== agentId) return;
+    subscription: bus.subscribe('turn.ended', (event) => {
+      if (event.agentId !== agentId) return;
       cancelInteractionsForTurn(agentId, sessionId, event.turnId);
     }),
   });

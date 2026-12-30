@@ -7,7 +7,6 @@ import { normalize } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  AgentLoopEvent,
   IAgentCronService,
   IAgentFileHistoryService,
   IAgentGoalService,
@@ -50,6 +49,8 @@ import {
   makeAgentScopeContext,
   makeSessionContext,
   resolveKimiHome,
+  type AgentLoopBusEvent,
+  type AnyBusEvent,
   type BootstrapInput,
   type Event2,
 } from '@moonshot-ai/agent-core-v2';
@@ -68,6 +69,10 @@ import { resumeElsewhereHint } from '#/utils/session-directory';
 import { runV2Print } from '../../src/cli/v2/run-v2-print';
 import { resetKimiRegionCache } from '../../src/utils/region';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
+
+type LoopEventInput = {
+  [E in AgentLoopBusEvent as E['type']]: Omit<E, 'agentId' | 'time'>;
+}[AgentLoopBusEvent['type']];
 
 const mocks = vi.hoisted(() => ({
   bootstrap: vi.fn(),
@@ -176,7 +181,7 @@ function opts(overrides: Record<string, unknown> = {}) {
 }
 
 function makeFakeHarness(toolUpdates = false) {
-  const eventListeners = new Set<(event: Event2<any>) => void>();
+  const eventListeners = new Set<(event: AnyBusEvent) => void>();
   const profileState: { profileName: string | undefined } = { profileName: undefined };
   const planState = { active: false };
 
@@ -206,8 +211,8 @@ function makeFakeHarness(toolUpdates = false) {
       IEventBus,
       {
         subscribe: vi.fn((
-          typeOrHandler: string | { readonly type: string } | ((event: Event2<any>) => void),
-          maybeHandler?: (event: Event2<any>) => void,
+          typeOrHandler: string | { readonly type: string } | ((event: AnyBusEvent) => void),
+          maybeHandler?: (event: AnyBusEvent) => void,
         ) => {
           const type = typeof typeOrHandler === 'function' && !('type' in typeOrHandler)
             ? undefined
@@ -216,8 +221,8 @@ function makeFakeHarness(toolUpdates = false) {
               : typeOrHandler.type;
           const handler = (typeof typeOrHandler === 'function' && !('type' in typeOrHandler)
             ? typeOrHandler
-            : maybeHandler) as (event: Event2<any>) => void;
-          const wrapped = (event: Event2<any>): void => {
+            : maybeHandler) as (event: AnyBusEvent) => void;
+          const wrapped = (event: AnyBusEvent): void => {
             if (type === undefined || event.type === type) handler(event);
           };
           eventListeners.add(wrapped);
@@ -240,20 +245,32 @@ function makeFakeHarness(toolUpdates = false) {
         submit: vi.fn((input?: { attributes?: { promptId?: string } }) => {
           const promptId = input?.attributes?.promptId ?? 'p1';
           queueMicrotask(() => {
+            const time = Date.now();
+            const loopEvents: readonly LoopEventInput[] = [
+              {
+                type: 'turn.started',
+                turnId: 1,
+                trigger: 'normal',
+                promptIds: [promptId],
+              },
+              { type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' },
+              {
+                type: 'llm.delta.part',
+                turnId: 1,
+                step: 1,
+                block: 0,
+                part: { type: 'text', text: 'hello world' },
+              },
+              {
+                type: 'turn.ended',
+                turnId: 1,
+                outcome: { type: 'done' },
+                continuation: 'none',
+              },
+            ];
             for (const listener of [...eventListeners]) {
-              listener(new AgentLoopEvent({
-                agentId: 'main',
-                event: {
-                  type: 'turn.started',
-                  turnId: 1,
-                  trigger: 'normal',
-                  promptIds: [promptId],
-                },
-              }));
-              listener(new AgentLoopEvent({
-                agentId: 'main',
-                event: { type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' },
-              }));
+              listener({ ...loopEvents[0]!, agentId: 'main', time } as AgentLoopBusEvent);
+              listener({ ...loopEvents[1]!, agentId: 'main', time } as AgentLoopBusEvent);
               if (toolUpdates) {
                 const base = {
                   type: 'tool.updated',
@@ -267,25 +284,8 @@ function makeFakeHarness(toolUpdates = false) {
                 listener({ ...base, fields: { status: 'working' } } as unknown as Event2<any>);
                 listener({ ...base, fields: {}, output: { offset: 0, text: 'chunk' } } as unknown as Event2<any>);
               }
-              listener(new AgentLoopEvent({
-                agentId: 'main',
-                event: {
-                  type: 'llm.delta.part',
-                  turnId: 1,
-                  step: 1,
-                  block: 0,
-                  part: { type: 'text', text: 'hello world' },
-                },
-              }));
-              listener(new AgentLoopEvent({
-                agentId: 'main',
-                event: {
-                  type: 'turn.ended',
-                  turnId: 1,
-                  outcome: { type: 'done' },
-                  continuation: 'none',
-                },
-              }));
+              listener({ ...loopEvents[2]!, agentId: 'main', time } as AgentLoopBusEvent);
+              listener({ ...loopEvents[3]!, agentId: 'main', time } as AgentLoopBusEvent);
             }
           });
           return { id: promptId, acceptedAs: 'turn' as const };
@@ -439,9 +439,9 @@ function makeFakeHarness(toolUpdates = false) {
     ],
   ]);
   const app = fakeScope('app', appServices);
-  const emitCoreEvent = (event: ConstructorParameters<typeof AgentLoopEvent>[0]['event']): void => {
-    const envelope = new AgentLoopEvent({ agentId: 'main', event });
-    for (const listener of [...eventListeners]) listener(envelope);
+  const emitCoreEvent = (event: LoopEventInput): void => {
+    const flat = { ...event, agentId: 'main', time: Date.now() } as AgentLoopBusEvent;
+    for (const listener of [...eventListeners]) listener(flat);
   };
   return {
     app,

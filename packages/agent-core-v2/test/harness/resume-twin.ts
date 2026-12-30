@@ -258,10 +258,7 @@ export function turnEndOf(events: readonly unknown[]): string {
 
 function isTurnEnded(entry: unknown): boolean {
   const record = recordOf(entry);
-  if (record?.['type'] === '[wire]') return record['event'] === 'turn.ended';
-  if (record?.['type'] !== '[rpc]' || record['event'] !== 'agent.loop.event') return false;
-  const args = recordOf(record['args']);
-  return recordOf(args?.['event'])?.['type'] === 'turn.ended';
+  return (record?.['type'] === '[wire]' || record?.['type'] === '[rpc]') && record['event'] === 'turn.ended';
 }
 
 function keptPhrase(segments: number): string {

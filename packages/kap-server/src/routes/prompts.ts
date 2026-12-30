@@ -12,7 +12,8 @@ import {
   IAgentToolPolicyService,
   IAgentSkillService,
   IAgentSwarmService,
-  AgentLoopEvent,
+  isLoopEvent,
+  type AgentLoopBusEvent,
   IEventBus,
   IEventService,
   IFileService,
@@ -664,8 +665,7 @@ export function waitForLegacyPromptStatus(
       resolve(status);
     };
 
-    const onCoreEvent = (envelope: AgentLoopEvent): void => {
-      const { event } = envelope;
+    const onCoreEvent = (event: AgentLoopBusEvent): void => {
       if (event.type === 'turn.starting' || event.type === 'turn.started' || event.type === 'turn.resumed') {
         if (turnCarriesPrompt(event, promptId)) boundTurnId = event.turnId;
         return;
@@ -700,7 +700,7 @@ export function waitForLegacyPromptStatus(
     };
 
     const subscription = events.subscribe((event) => {
-      if (event instanceof AgentLoopEvent) onCoreEvent(event);
+      if (isLoopEvent(event)) onCoreEvent(event);
     });
     boundTurnId =
       loop.promptSnapshot(promptId)?.turnId ??
@@ -998,8 +998,7 @@ export function watchPromptSettlements(events: IEventBus): {
     subscription.dispose();
     void discard();
   };
-  const onCoreEvent = (envelope: AgentLoopEvent): void => {
-    const { event } = envelope;
+  const onCoreEvent = (event: AgentLoopBusEvent): void => {
     if (event.type === 'turn.starting' || event.type === 'turn.started' || event.type === 'turn.resumed') {
       for (const id of event.promptIds) turnOf.set(id, event.turnId);
       return;
@@ -1032,7 +1031,7 @@ export function watchPromptSettlements(events: IEventBus): {
     release();
   };
   const subscription = events.subscribe((event) => {
-    if (event instanceof AgentLoopEvent) onCoreEvent(event);
+    if (isLoopEvent(event)) onCoreEvent(event);
   });
   return {
     settle(promptId: string, discard: () => void | Promise<void>): void {

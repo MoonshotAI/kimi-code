@@ -3,7 +3,6 @@ import type { IDisposable } from '@moonshot-ai/agent-core-v2/_base/di/lifecycle'
 import { Service } from '@moonshot-ai/agent-core-v2/_base/di/service';
 import { Emitter } from '@moonshot-ai/agent-core-v2/_base/event';
 import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
-import { AgentLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
 import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
 import { IImageLimitsService } from '@moonshot-ai/agent-core-v2/agent/media/imageLimits';
 import { mcpResultToToolResultData, mcpResultToToolReturn } from '@moonshot-ai/agent-core-v2/features/mcp/agent/output';
@@ -137,13 +136,14 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
         this.mainTurns.start(turnId);
         host.observeMainTurn(sessionId, turnId);
       };
-      this._register(eventBus.subscribe(AgentLoopEvent, (envelope) => {
-        const { event } = envelope;
-        if (event.type === 'turn.resumed' || (event.type === 'step.started' && event.startBlocked !== true)) {
-          onMainStarted(event.turnId);
-          return;
-        }
-        if (event.type !== 'turn.ended' || !startedMainTurnIds.delete(event.turnId)) return;
+      this._register(eventBus.subscribe('turn.resumed', (event) => {
+        onMainStarted(event.turnId);
+      }));
+      this._register(eventBus.subscribe('step.started', (event) => {
+        if (event.startBlocked !== true) onMainStarted(event.turnId);
+      }));
+      this._register(eventBus.subscribe('turn.ended', (event) => {
+        if (!startedMainTurnIds.delete(event.turnId)) return;
         this.mainTurns.finish(event.turnId);
       }));
       this._register({ dispose: () => this.mainTurns.finish() });
@@ -166,16 +166,19 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
         },
       });
       const startedSubagentTurnIds = new Set<number>();
-      this._register(eventBus.subscribe(AgentLoopEvent, (envelope) => {
-        const { event } = envelope;
-        if (event.type === 'turn.resumed' || (event.type === 'step.started' && event.startBlocked !== true)) {
-          if (!startedSubagentTurnIds.has(event.turnId)) {
-            startedSubagentTurnIds.add(event.turnId);
-            stateChanged.fire();
-          }
-          return;
-        }
-        if (event.type !== 'turn.ended' || !startedSubagentTurnIds.delete(event.turnId)) return;
+      const onSubagentStarted = (turnId: number): void => {
+        if (startedSubagentTurnIds.has(turnId)) return;
+        startedSubagentTurnIds.add(turnId);
+        stateChanged.fire();
+      };
+      this._register(eventBus.subscribe('turn.resumed', (event) => {
+        onSubagentStarted(event.turnId);
+      }));
+      this._register(eventBus.subscribe('step.started', (event) => {
+        if (event.startBlocked !== true) onSubagentStarted(event.turnId);
+      }));
+      this._register(eventBus.subscribe('turn.ended', (event) => {
+        if (!startedSubagentTurnIds.delete(event.turnId)) return;
         stateChanged.fire();
         host.finishSubagentTurn(sessionId, { agentId, generation, turnId: event.turnId });
       }));

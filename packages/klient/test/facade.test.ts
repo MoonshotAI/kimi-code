@@ -905,15 +905,11 @@ describe('event hub', () => {
       errors.push(error);
     });
 
-    agent.events.on('agent.loop.event', (envelope) => {
-      if (envelope.event.type === 'llm.delta.part' && envelope.event.part.type === 'tool_call_part') {
-        seen.delta.push(envelope);
-      } else if (envelope.event.type === 'turn.ended') {
-        seen.turnEnded.push(envelope);
-      } else if (envelope.event.type === 'llm.retry') {
-        seen.retrying.push(envelope);
-      }
+    agent.events.on('llm.delta.part', (event) => {
+      if (event.part.type === 'tool_call_part') seen.delta.push(event);
     });
+    agent.events.on('turn.ended', (event) => seen.turnEnded.push(event));
+    agent.events.on('llm.retry', (event) => seen.retrying.push(event));
     agent.events.on('tool.updated', (event) => seen.progress.push(event));
     agent.events.on('compaction.started', (event) => seen.started.push(event));
     agent.events.on('compaction.blocked', (event) => seen.blocked.push(event));
@@ -924,8 +920,7 @@ describe('event hub', () => {
     expect(channel.subscriptions[0]?.scope).toEqual({ sessionId: 's1', agentId: 'main' });
     expect(channel.subscriptions[0]?.source).toEqual({ kind: 'stream', name: 'events' });
 
-    const deltaPart = { type: 'llm.delta.part', turnId: 1, step: 1, block: 0, part: { type: 'tool_call_part', toolCallId: 'tc1', index: 0, argumentsPart: '{"command":' } };
-    const delta = { type: 'agent.loop.event', agentId: 'main', time: 10, event: deltaPart };
+    const delta = { type: 'llm.delta.part', agentId: 'main', time: 10, turnId: 1, step: 1, block: 0, part: { type: 'tool_call_part', toolCallId: 'tc1', index: 0, argumentsPart: '{"command":' } };
     const progress = {
       type: 'tool.updated',
       turnId: 1,
@@ -944,32 +939,26 @@ describe('event hub', () => {
       result: { summary: 's', compactedCount: 3, tokensBefore: 100, tokensAfter: 40 },
     };
     const retrying = {
-      type: 'agent.loop.event',
+      type: 'llm.retry',
       agentId: 'main',
       time: 11,
-      event: {
-        type: 'llm.retry',
-        turnId: 1,
-        step: 1,
-        failedAttempt: 1,
-        nextAttempt: 2,
-        maxAttempts: 10,
-        delayMs: 500,
-        reason: 'error',
-        error: { name: 'rate_limit', message: 'Try again.', statusCode: 429 },
-      },
+      turnId: 1,
+      step: 1,
+      failedAttempt: 1,
+      nextAttempt: 2,
+      maxAttempts: 10,
+      delayMs: 500,
+      reason: 'error',
+      error: { name: 'rate_limit', message: 'Try again.', statusCode: 429 },
     };
-    const ended = (turnId: number, time: number, continuation?: string) => ({
-      type: 'agent.loop.event',
+    const ended = (turnId: number, time: number, continuation?: 'turn' | 'background' | 'none') => ({
+      type: 'turn.ended',
       agentId: 'main',
       time,
-      event: {
-        type: 'turn.ended',
-        turnId,
-        outcome: { type: 'done' },
-        promptIds: [],
-        ...(continuation === undefined ? {} : { continuation }),
-      },
+      turnId,
+      outcome: { type: 'done' },
+      promptIds: [],
+      ...(continuation === undefined ? {} : { continuation }),
     });
     channel.emit(0, delta);
     channel.emit(0, progress);
@@ -982,6 +971,8 @@ describe('event hub', () => {
     channel.emit(0, ended(2, 3, 'none'));
     channel.emit(0, retrying);
     channel.emit(0, { type: 'tool.updated', turnId: 1, toolCallId: 'tc1', taskId: 'task-1', status: 'running', detached: false }); // missing fields
+    channel.emit(0, { type: 'turn.ended', turnId: 9, outcome: { type: 'done' } }); // missing agentId and time
+    channel.emit(0, { type: ['agent', 'loop', 'event'].join('.'), agentId: 'main', time: 12, event: { type: 'turn.ended', turnId: 9 } });
     channel.emit(0, { type: 'unregistered.type', turnId: 1 });
     await tick();
 
@@ -993,8 +984,8 @@ describe('event hub', () => {
     expect(seen.completed).toEqual([completed]);
     expect(seen.retrying).toEqual([retrying]);
     expect(seen.turnEnded).toEqual([ended(1, 1), ended(1, 2, 'background'), ended(2, 3, 'none')]);
-    expect(errors).toHaveLength(1);
-    expect(errors[0]).toBeInstanceOf(KlientValidationError);
+    expect(errors).toHaveLength(2);
+    expect(errors.every((error) => error instanceof KlientValidationError)).toBe(true);
   });
 });
 

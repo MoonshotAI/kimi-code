@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
-import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
+import { LOOP_EMITTED_TYPES, type LoopEmitted } from '@moonshot-ai/core/loop/index';
+import type { AgentLoopBusEvent } from '@moonshot-ai/agent-core-v2';
 
 import { allowMissing } from '../helpers.js';
 import type { EventRegistration } from '../types.js';
@@ -14,13 +15,18 @@ interface StreamEventRegistration {
 
 type AgentEventRegistration = EventRegistration | StreamEventRegistration;
 
-export const agentLoopEventSchema = z.object({
-  type: z.literal('agent.loop.event'),
-  agentId: z.string(),
-  time: z.number(),
-  event: z.looseObject({ type: z.string() }),
-  turn: z.looseObject({ id: z.number() }).optional(),
-});
+function loopEventRegistration<T extends LoopEmitted['type']>(type: T) {
+  return {
+    kind: 'stream',
+    name: 'events',
+    type,
+    schema: z.object({ type: z.literal(type), agentId: z.string(), time: z.number() }).loose(),
+  } as const;
+}
+
+export const loopStreamEvents = Object.fromEntries(
+  LOOP_EMITTED_TYPES.map((type) => [type, loopEventRegistration(type)]),
+) as { readonly [T in LoopEmitted['type']]: ReturnType<typeof loopEventRegistration<T>> };
 
 export const toolCallStartedEventSchema = z.object({
   type: z.literal('tool.call.started'),
@@ -121,13 +127,11 @@ export const agentStatusUpdatedEventSchema = z.looseObject({
   phase: z.string().optional(),
 });
 
-export interface AgentEventPayloads {
-  'agent.loop.event': {
-    readonly type: 'agent.loop.event';
-    readonly agentId: string;
-    readonly time: number;
-    readonly event: LoopEmitted;
-  };
+type LoopFramePayloads = {
+  [E in AgentLoopBusEvent as E['type']]: E;
+};
+
+export interface AgentEventPayloads extends LoopFramePayloads {
   'tool.call.started': z.infer<typeof toolCallStartedEventSchema>;
   'tool.updated': z.infer<typeof toolUpdatedEventSchema>;
   'tool.result': z.infer<typeof toolResultEventSchema>;
@@ -145,12 +149,7 @@ export interface AgentEventPayloads {
 export type AgentEventName = keyof AgentEventPayloads;
 
 export const agentEvents = {
-  'agent.loop.event': {
-    kind: 'stream',
-    name: 'events',
-    type: 'agent.loop.event',
-    schema: agentLoopEventSchema,
-  },
+  ...loopStreamEvents,
   'tool.call.started': { kind: 'stream', name: 'events', type: 'tool.call.started', schema: toolCallStartedEventSchema },
   'tool.updated': { kind: 'stream', name: 'events', type: 'tool.updated', schema: toolUpdatedEventSchema },
   'tool.result': { kind: 'stream', name: 'events', type: 'tool.result', schema: toolResultEventSchema },

@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { TestInstantiationService } from '#/_base/di/test';
 
-import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { LoopJournal } from '#/agent/loop/journal';
 import { restore1x } from '../../wire/v1x/restore';
 import { dehydrateLoopJournalRecord } from '#/wire/dehydrate';
@@ -839,7 +838,7 @@ describe('loop journal terminal records', () => {
     expect(stepEnds.map((event) => event.thinkingEffort)).toEqual(['high', 'off', undefined, undefined]);
   });
 
-  it('commits turn.ended directly to wire without publishing AgentLoopEvent before flush', async () => {
+  it('commits turn.ended directly to wire without publishing a flat loop bus event before flush', async () => {
     const persisted: WireRecord[] = [];
     const sessionBus = new EventBusService();
     const ix = new TestInstantiationService();
@@ -882,7 +881,7 @@ describe('loop journal terminal records', () => {
         flushes += 1;
       });
       let loopPublications = 0;
-      bus.subscribe(AgentLoopEvent, () => { loopPublications += 1; });
+      bus.subscribe('turn.ended', () => { loopPublications += 1; });
       const event: Extract<LoopEmitted, { type: 'turn.ended' }> = {
         type: 'turn.ended',
         turnId: 0,

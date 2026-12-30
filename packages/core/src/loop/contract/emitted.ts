@@ -137,3 +137,52 @@ export type LoopEmitted =
   | { type: 'tools.settled'; tools: ToolDescription[] };
 
 export type LoopAck<T extends LoopEmitted['type']> = Extract<LoopEmitted, { type: T }>;
+
+export const LOOP_EMITTED_TYPES = [
+  'prompt.submitted',
+  'prompt.notified',
+  'prompt.reminded',
+  'prompt.steered',
+  'prompt.canceled',
+  'turn.starting',
+  'turn.started',
+  'turn.resumed',
+  'message.appended',
+  'step.starting',
+  'step.started',
+  'llm.ended',
+  'llm.started',
+  'llm.requested',
+  'llm.notice',
+  'llm.delta.response_header',
+  'llm.delta.request_id',
+  'llm.delta.timing',
+  'llm.delta.part',
+  'llm.delta.usage',
+  'llm.delta.finish',
+  'llm.delta.tool_call_end',
+  'llm.delta.message_id',
+  'llm.retry',
+  'tool.started',
+  'tool.delta',
+  'tool.ended',
+  'tool.async_ended',
+  'hook.failed',
+  'step.ended',
+  'turn.ended',
+  'context.settled',
+  'context.rejected',
+  'system_prompt.settled',
+  'tools.settled',
+] as const satisfies readonly LoopEmitted['type'][];
+
+type AssertExhaustive<T extends never> = T;
+type _AssertExhaustiveLoopEmittedTypes = AssertExhaustive<
+  Exclude<LoopEmitted['type'], (typeof LOOP_EMITTED_TYPES)[number]>
+>;
+
+const LOOP_EMITTED_TYPE_SET: ReadonlySet<string> = new Set(LOOP_EMITTED_TYPES);
+
+export function isLoopEmittedType(type: string): type is LoopEmitted['type'] {
+  return LOOP_EMITTED_TYPE_SET.has(type);
+}

@@ -12,8 +12,7 @@ import { TestInstantiationService } from '#/_base/di/test';
 import { Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { abortError } from '#/_base/utils/abort';
-import type { Event2 } from '#/app/event/event2';
-import { IEventBus } from '#/app/event/eventBus';
+import { IEventBus, type AnyBusEvent } from '#/app/event/eventBus';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { McpToolOutcomeUnknownError } from '#/mcpCore/client-shared';
 import type { McpConnectionManager, McpServerEntry } from '#/mcpCore/connection-manager';
@@ -246,7 +245,7 @@ class FakeMcpManager {
 describe('AgentMcpService', () => {
   let disposables: DisposableStore;
   let ix: TestInstantiationService;
-  let events: Event2[];
+  let events: AnyBusEvent[];
   let telemetryEvents: TelemetryRecord[];
   let warnings: { readonly message: string; readonly payload: unknown }[];
   let wire: IWireService;

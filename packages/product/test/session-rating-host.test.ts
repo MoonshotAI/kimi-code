@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 
 import {
-  AgentLoopEvent,
   bootstrap,
   drainQueryStoreDisposals,
   drainSessionIndexMirror,
@@ -17,6 +16,7 @@ import {
   logSeed,
   resolveLoggingConfig,
   MAIN_AGENT_ID,
+  type AgentLoopBusEvent,
   type IAgentScopeHandle,
   type ISessionScopeHandle,
   type PromptOrigin,
@@ -27,6 +27,10 @@ import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SessionRatingHost } from '#/session-rating/node/index';
+
+type LoopEventInput = {
+  [E in AgentLoopBusEvent as E['type']]: Omit<E, 'agentId' | 'time'>;
+}[AgentLoopBusEvent['type']];
 
 let home: string;
 let core: Scope;
@@ -274,8 +278,8 @@ describe('session rating host history', () => {
     await agent.accessor.get(IAgentLoopService).ready();
     const bus = agent.accessor.get(IEventBus);
     const origin: PromptOrigin = { kind: 'user' };
-    const emit = (event: AgentLoopEvent['event']): void => {
-      bus.publish(new AgentLoopEvent({ agentId: MAIN_AGENT_ID, event }));
+    const emit = (event: LoopEventInput): void => {
+      bus.publish({ ...event, agentId: MAIN_AGENT_ID, time: now } as AgentLoopBusEvent);
     };
 
     emit({ type: 'turn.resumed', turnId: 1, step: 1, trigger: 'normal', origin, promptIds: ['p1'] });
