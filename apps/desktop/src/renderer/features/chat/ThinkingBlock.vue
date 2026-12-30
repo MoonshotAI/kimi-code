@@ -273,6 +273,10 @@ function onHeadClick(): void {
   overflow-x: hidden;
   padding-left: calc(var(--think-gutter) + var(--think-gap));
 }
+.think-body:not(.open) .think-body-inner {
+  animation: none;
+  mask-image: none;
+}
 
 .think-text {
   position: relative;
