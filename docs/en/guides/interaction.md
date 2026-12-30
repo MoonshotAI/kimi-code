@@ -79,7 +79,7 @@ Approvals are not triggered for regular tool calls in Ask When Needed mode, for 
 **Always Ask mode**, formerly Manual, is the default: read-only operations and file edits inside a Git repository run automatically, while running other commands, calling MCP tools, or editing files elsewhere asks for your confirmation one by one.
 
 ::: warning File edits inside a Git repository are approved automatically
-When the working directory is inside a Git repository, the agent changes files in the working directory (and in directories added with `/add-dir`) through `Write` and `Edit` without asking. Review the changes with `git status` and `git diff`. It still asks when:
+When the working directory is inside a Git repository, the agent changes files in the working directory (and in directories added with `/add-dir`) through `Write` and `Edit` without asking. Use `git status` and `git diff` to review changes in the working directory, except in files that Git ignores. It still asks when:
 
 - you are on Windows, for any file
 - the working directory is not inside a Git repository

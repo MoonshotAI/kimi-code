@@ -79,7 +79,7 @@ Agent 要执行命令、修改文件或进行其他有副作用的操作时，TU
 **Always Ask 模式**原称 Manual，是默认模式：只读操作和在 Git 仓库里修改文件自动放行，执行其他命令、调用 MCP 工具、修改其他位置的文件则会逐一向你确认。
 
 ::: warning Git 仓库里的文件修改会自动放行
-工作目录位于 Git 仓库里时，Agent 用 `Write` 和 `Edit` 修改工作目录（以及用 `/add-dir` 添加的目录）里的文件不会询问，改动可以用 `git status` 和 `git diff` 查看。以下情况仍会询问：
+工作目录位于 Git 仓库里时，Agent 用 `Write` 和 `Edit` 修改工作目录（以及用 `/add-dir` 添加的目录）里的文件不会询问。工作目录里没被 Git 忽略的改动，可以用 `git status` 和 `git diff` 查看。以下情况仍会询问：
 
 - 在 Windows 上修改任何文件
 - 工作目录不在 Git 仓库里
