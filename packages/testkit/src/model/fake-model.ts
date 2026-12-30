@@ -257,7 +257,9 @@ export class FakeModelImpl implements FakeModel {
   }
 
   callId(requestIndex: number, callIndex: number): string {
-    return `call_${requestIndex}_${callIndex}`;
+    const id = `call_${requestIndex}_${callIndex}`;
+    // A session another fake model wrote can already hold this id, which no service gives out twice.
+    return this.records[requestIndex]?.rawBody.includes(`"${id}"`) === true ? `${id}_new` : id;
   }
 
   uploads(): readonly FileUpload[] {

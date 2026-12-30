@@ -27,7 +27,7 @@ export function thinkingFirst(step: ReplyStep, request: number): ReplyStep {
   if (step.parts.length === 0 || step.parts.some((part) => part.type === 'think')) return step;
   const thinking: ReplyPart = {
     type: 'think',
-    text: `The user is waiting for step ${request + 1}. Let me look at what I already know, check what is still missing, and then take the shortest way there.`,
+    text: `The user is waiting for step ${request + 1}. Let me look at what I know so far, see what is still missing, and then take the shortest way there.`,
     unscripted: true,
   };
   return { ...step, parts: [thinking, ...step.parts] };
