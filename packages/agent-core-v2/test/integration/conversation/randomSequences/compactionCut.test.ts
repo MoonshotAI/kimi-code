@@ -1,9 +1,9 @@
 import { ONE_PIXEL_PNG_BASE64 } from '@moonshot-ai/testkit/fixtures';
-import type { ModelRequest } from '@moonshot-ai/testkit/model';
+import { call, say, thinkSigned, type ModelRequest } from '@moonshot-ai/testkit/model';
 import { expect, it } from 'vitest';
 
-import { CompactCommand, initialState, PromptCommand, UndoCommand } from './grammar';
-import { Conversation, MCP_SEARCH, mcpToolName, type SequenceConfig } from './runner';
+import { CompactCommand, initialState, PromptCommand, ToolResultCommand, UndoCommand } from './grammar';
+import { Conversation, MCP_SEARCH, mcpToolName, SHAPE_TOOL, turnText, type SequenceConfig } from './runner';
 
 function toolSteps(request: ModelRequest): string[][] {
   return request.view.messages
@@ -67,4 +67,33 @@ it.for([
   const cache = conversation.model.promptCache().find(entry => entry.request === summaries[0]!.index);
   expect(cache?.baseline).toBe(baseline.index);
   expect(cache?.break?.part).toBe(undo ? 'history' : undefined);
+});
+
+it('excuses the compaction break when a preserved openai_responses step holds two reasoning items', async ({ onTestFinished }) => {
+  const settings: SequenceConfig = {
+    provider: 'openai_responses', images: false, thinking: false, smallWindow: false, toolLoading: false, hooks: true,
+  };
+  const conversation = await Conversation.start(settings);
+  onTestFinished(() => conversation.dispose());
+  const state = initialState(settings);
+  const text = turnText(1, 'Check the shapes.');
+  await conversation.prompt({
+    turn: 1,
+    text,
+    steps: [
+      call(SHAPE_TOOL, { shape: 'text+noNote' }, { id: 'call_t1_1' }),
+      thinkSigned('First thought.', 'sig-1', thinkSigned('Second thought.', 'sig-2', say('Turn 1 is done.'))),
+    ],
+    answers: [],
+  });
+  state.turnPrompts.push(text);
+  state.nextTurn = 2;
+  await conversation.settle();
+  await new ToolResultCommand('read after write', 0).run(state, conversation);
+  await new UndoCommand().run(state, conversation);
+  await new CompactCommand(false).run(state, conversation);
+  await conversation.finish();
+
+  expect(conversation.model.promptCache().filter(entry => entry.break !== undefined && entry.explanation === undefined))
+    .toEqual([]);
 });

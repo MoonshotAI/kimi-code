@@ -1227,8 +1227,12 @@ export class Conversation {
     }
     if (baseline.protocol === 'openai-responses' && omitted.reasoning !== undefined) {
       const reasoning = omitted.reasoning;
+      const needle = JSON.stringify(reasoning).slice(1, -1);
+      const input = (baseline.body as { readonly input?: unknown }).input;
+      const inOneItem = Array.isArray(input) && input.some((item) => JSON.stringify(item).includes(needle));
       const unique =
         reasoning !== '' &&
+        inOneItem &&
         !messages.some(
           (message, offset) =>
             offset !== position && (message.reasoning?.includes(reasoning) === true || message.text.includes(reasoning)),
