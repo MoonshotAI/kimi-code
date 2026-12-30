@@ -164,6 +164,7 @@ export interface ModelRequest {
   readonly metadata?: ClientMetadata;
   readonly step: ScriptedStep | null;
   readonly state: RequestState;
+  readonly usage: Required<UsageSpec> | null;
   readonly tools: readonly string[];
   readonly firstUserText: string;
   readonly userTextsSinceReply: readonly string[];

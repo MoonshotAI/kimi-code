@@ -851,6 +851,42 @@ describe('TaskOutputTool', () => {
     expect(output).toContain('TAIL-MARKER');
   });
 
+  it.each([
+    { info: agentTaskInfo({ status: 'timed_out' }), partial: true },
+    { info: agentTaskInfo({ status: 'failed' }), partial: true },
+    { info: agentTaskInfo({ status: 'lost' }), partial: true },
+    { info: agentTaskInfo({ status: 'running', endedAt: null }), partial: false },
+    { info: agentTaskInfo({ status: 'completed' }), partial: false },
+    { info: processTask({ status: 'killed' }), partial: false },
+  ])('shows a partial output notice for a clipped $info.kind with status $info.status: $partial', async ({ info, partial }) => {
+    const tasks = new FakeTaskService();
+    const id = tasks.add(info, outputSnapshot('last line', { outputSizeBytes: 80_000, truncated: true }));
+    const result = await executeTool(taskOutputTool(tasks), context('clipped', { task_id: id }));
+    const output = outputString(result);
+    expect(output).toContain('bytes omitted');
+    expect(output.includes('[partial output]')).toBe(partial);
+    expect(output).toContain('last line');
+  });
+
+  it('keeps the warning when a subagent stops during a read and on the next context-only read', async () => {
+    const tasks = new FakeTaskService();
+    const text = '[partial output] Incomplete\n' + 'Checking files\n'.repeat(2400) + 'draft conclusion';
+    const taskId = tasks.add(agentTaskInfo({ status: 'running', endedAt: null }), outputSnapshot(text));
+    const read = tasks.readIncrementalOutput.bind(tasks);
+    vi.spyOn(tasks, 'readIncrementalOutput').mockImplementationOnce(async (id) => {
+      tasks.settle(id, 'killed');
+      return read(id);
+    });
+    const tool = taskOutputTool(tasks);
+    const first = outputString(await executeTool(tool, context('during_stop', { task_id: taskId })));
+    const next = outputString(await executeTool(tool, context('after_stop', { task_id: taskId })));
+    for (const output of [first, next]) {
+      expect(output).toContain('draft conclusion');
+      expect(output).toContain('[partial output]');
+    }
+    expect(next).toContain('[new_output] (no new output since last check)');
+  });
+
   it('reports empty incremental output without output_path for a silent task and falls back cleanly on read failure', async () => {
     const tasks = new FakeTaskService();
     const silent = tasks.add(processTask({ taskId: 'bash-silent01', status: 'completed', endedAt: 1_700_000_001_000, exitCode: 0 }));
@@ -1219,6 +1255,12 @@ describe('TaskOutputTool (harness)', () => {
       ctx.get(IEventBus).subscribe(ToolUpdated, (event) => {
         if (event.fields['wait'] !== undefined) waiting.resolve();
       });
+      const expectedWaitLines = ['output_status: interrupted'];
+      if (target === 'specific') {
+        const progress = 'Build warning: missing release notes';
+        controlled.write(progress + '\n');
+        expectedWaitLines.push(progress);
+      }
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Wait for the background work.' }] });
       await waiting;
       await ctx.rpc.steer({ input: [{ type: 'text', text: 'Handle this new request first.' }] });
@@ -1227,12 +1269,14 @@ describe('TaskOutputTool (harness)', () => {
         expect(model().requests()).toHaveLength(baselineRequests + 2);
       }, { timeout: 1_000 });
       const messages = model().requests()[baselineRequests + 1]!.view.messages;
-      expect(messages.filter((message) =>
+      const results = messages.filter((message) =>
         message.role === 'tool' && (message.callId === 'list-before-wait' || message.callId === 'wait-for-task')
-      )).toMatchObject([
+      );
+      expect(results).toMatchObject([
         { callId: 'list-before-wait', parts: [{ type: 'text', text: expect.stringContaining(taskId) }] },
-        { callId: 'wait-for-task', parts: [{ type: 'text', text: expect.stringContaining('output_status: interrupted') }] },
+        { callId: 'wait-for-task', parts: [{ type: 'text' }] },
       ]);
+      expect(results[1]!.text.split('\n')).toEqual(expect.arrayContaining(expectedWaitLines));
       expect(messages.at(-1)).toMatchObject({
         role: 'user',
         parts: [{ type: 'text', text: 'Handle this new request first.' }],

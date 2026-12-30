@@ -16,11 +16,25 @@ export interface UrlFetcher {
   ): Promise<UrlFetchResult>;
 }
 
+export interface PreservedErrorBody {
+  readonly text: string;
+  readonly truncated: boolean;
+}
+
 export class HttpFetchError extends Error2 {
   override readonly name = 'HttpFetchError';
   readonly status: number;
-  constructor(status: number, message: string) {
-    super(WebErrors.codes.WEB_FETCH_FAILED, message, { details: { status } });
+  readonly rawErrorBody?: PreservedErrorBody;
+  constructor(
+    status: number,
+    message: string,
+    options?: {
+      cause?: unknown;
+      rawErrorBody?: { readonly text: string; readonly truncated: boolean };
+    },
+  ) {
+    super(WebErrors.codes.WEB_FETCH_FAILED, message, { details: { status }, cause: options?.cause });
     this.status = status;
+    this.rawErrorBody = options?.rawErrorBody;
   }
 }

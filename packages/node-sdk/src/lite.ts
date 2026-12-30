@@ -142,6 +142,7 @@ export {
   buildMediaPathTag,
   isDaemonFileUrl,
   matchSingleMediaPathTag,
+  mediaExtensionForMime,
   parseDaemonFileUrl,
 } from '@moonshot-ai/agent-core-v2/agent/media/mediaRef';
 export type {

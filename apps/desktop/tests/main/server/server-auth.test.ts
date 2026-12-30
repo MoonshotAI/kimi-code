@@ -5,6 +5,7 @@ import {
   installEmbeddedServerAuthInjection,
   registerAppWebContents,
   setEmbeddedServerOrigin,
+  setEmbeddedServerStarting,
 } from '../../../src/main/server/server-auth';
 
 const EMBEDDED_ORIGIN = 'http://127.0.0.1:54321';
@@ -172,6 +173,19 @@ describe('installEmbeddedServerAuthInjection', () => {
       frame: null,
     });
     expect(nullFrameRes.headers['Authorization']).toBeUndefined();
+  });
+
+  it('listens to no request while the embedded server starts, then injects for its first request', () => {
+    setEmbeddedServerStarting(true);
+    const { session, install } = fakeSession();
+    install();
+    const contents = fakeWebContents(7);
+    registerAppWebContents(contents as never);
+    expect(session.listener).toBeUndefined();
+
+    setEmbeddedServerStarting(false);
+    const res = requestHeader(session, { url: `${EMBEDDED_ORIGIN}/api/v1/sessions`, webContents: contents });
+    expect(res.headers['Authorization']).toBe(`Bearer ${desktopServerSecret()}`);
   });
 
   it('installs the listener only once per session', () => {

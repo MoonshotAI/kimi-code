@@ -223,7 +223,6 @@ async function buildTrayIcons() {
     const png = await fitOnCanvas(aw, awW, awH, canvas, box);
     const suffix = canvas === 22 ? '' : '@2x';
     save(path.join(BUILD, `trayTemplate${suffix}.png`), png);
-    save(path.join(BUILD, `tray${suffix}.png`), png);
   }
 
   const sizes = [16, 24, 32, 48];
@@ -231,10 +230,10 @@ async function buildTrayIcons() {
     await rasterizeTile(path.join(KIT, 'White Background.svg'), '#ffffff', 512),
     512,
   );
-  const frames = await Promise.all(
-    sizes.map((s) => sharp(full).resize(s, s, { kernel: 'lanczos3' }).png().toBuffer()),
-  );
-  save(path.join(BUILD, 'tray.ico'), icoBuffer(frames, sizes));
+  const resize = (s) => sharp(full).resize(s, s, { kernel: 'lanczos3' }).png().toBuffer();
+  save(path.join(BUILD, 'tray.png'), await resize(22));
+  save(path.join(BUILD, 'tray@2x.png'), await resize(44));
+  save(path.join(BUILD, 'tray.ico'), icoBuffer(await Promise.all(sizes.map(resize)), sizes));
 }
 
 const fmt = (x) => {

@@ -73,6 +73,7 @@ export interface PrPreviewState {
   active: PrPreviewActiveInfo | null;
   lastRollback: PrPreviewRollbackNotice | null;
   update?: PrPreviewUpdateInfo | null;
+  extraWindow?: boolean;
 }
 
 export type PrPreviewProgressPhase = 'resolving' | 'downloading' | 'extracting' | 'verifying' | 'ready';
@@ -95,11 +96,18 @@ export type PrPreviewStartFailureCode =
   | 'cancelled'
   | 'unavailable';
 
-export type PrPreviewStartResult =
-  | { status: 'relaunching'; info: PrPreviewActiveInfo }
+export type PrPreviewFailureResult =
   | { status: 'cancelled' }
   | { status: 'unavailable' }
   | { status: 'error'; code: PrPreviewStartFailureCode; message: string; detail?: string };
+
+export type PrPreviewStartResult =
+  | { status: 'relaunching'; info: PrPreviewActiveInfo }
+  | PrPreviewFailureResult;
+
+export type PrPreviewOpenWindowResult =
+  | { status: 'opened'; info: PrPreviewActiveInfo }
+  | PrPreviewFailureResult;
 
 export type PrPreviewExitResult = {
   status: 'relaunching' | 'noop' | 'cancelled' | 'unavailable' | 'error';
@@ -110,6 +118,7 @@ export interface PrPreviewBridge {
   getPrPreviewState: () => Promise<PrPreviewState>;
   checkPrPreviewUpdate?: () => Promise<PrPreviewState>;
   startPrPreview: (input: string) => Promise<PrPreviewStartResult>;
+  openPrPreviewWindow: (input: string) => Promise<PrPreviewOpenWindowResult>;
   cancelPrPreviewDownload: () => Promise<void>;
   exitPrPreview: () => Promise<PrPreviewExitResult>;
   dismissPrPreviewRollback: () => Promise<void>;
@@ -252,6 +261,7 @@ export function asPrPreviewState(v: unknown): PrPreviewState | null {
     active,
     lastRollback,
     update: normalizeActivePrPreviewUpdate(active, parsedUpdate),
+    ...(v['extraWindow'] === true ? { extraWindow: true } : {}),
   };
 }
 
@@ -265,17 +275,31 @@ export function asPrPreviewProgress(v: unknown): PrPreviewProgress | null {
   };
 }
 
-export function asPrPreviewStartResult(v: unknown): PrPreviewStartResult | null {
+function asPrPreviewFailureResult(v: unknown): PrPreviewFailureResult | null {
   if (!isRecord(v)) return null;
   if (v['status'] === 'cancelled' || v['status'] === 'unavailable') return { status: v['status'] };
-  if (v['status'] === 'relaunching') {
-    const info = asPrPreviewActiveInfo(v['info']);
-    return info === null ? null : { status: 'relaunching', info };
-  }
   if (v['status'] === 'error' && isStr(v['code']) && START_FAILURE_CODES.has(v['code']) && isStr(v['message'])) {
     return { status: 'error', code: v['code'] as PrPreviewStartFailureCode, message: v['message'], ...(isStr(v['detail']) ? { detail: v['detail'] } : {}) };
   }
   return null;
+}
+
+export function asPrPreviewStartResult(v: unknown): PrPreviewStartResult | null {
+  if (!isRecord(v)) return null;
+  if (v['status'] === 'relaunching') {
+    const info = asPrPreviewActiveInfo(v['info']);
+    return info === null ? null : { status: 'relaunching', info };
+  }
+  return asPrPreviewFailureResult(v);
+}
+
+export function asPrPreviewOpenWindowResult(v: unknown): PrPreviewOpenWindowResult | null {
+  if (!isRecord(v)) return null;
+  if (v['status'] === 'opened') {
+    const info = asPrPreviewActiveInfo(v['info']);
+    return info === null ? null : { status: 'opened', info };
+  }
+  return asPrPreviewFailureResult(v);
 }
 
 export function asPrPreviewExitResult(v: unknown): PrPreviewExitResult | null {

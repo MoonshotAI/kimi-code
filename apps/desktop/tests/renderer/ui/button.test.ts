@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { createApp, defineComponent, h, nextTick, type App } from 'vue';
+import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Button, IconResolverKey, Link } from '../../../src/renderer/ui';
+import { Button, IconResolverKey, Link, RefreshIconButton } from '../../../src/renderer/ui';
 
 let app: App | undefined;
 let host: HTMLDivElement | undefined;
@@ -70,17 +70,17 @@ describe('Link', () => {
 });
 
 describe('Button', () => {
-  it('exposes outline variant and danger modifier', async () => {
+  it('exposes outlined variant and danger modifier', async () => {
     const el = mount({
       setup: () => () => [
-        h(Button, { variant: 'outline' }, () => '获取模型列表'),
+        h(Button, { variant: 'outlined' }, () => '获取模型列表'),
         h(Button, { variant: 'primary', danger: true }, () => '永久删除'),
         h(Button, { variant: 'secondary', danger: true }, () => '删除供应商'),
       ],
     });
     await nextTick();
-    const [outline, primaryDanger, secondaryDanger] = [...el.querySelectorAll('button.ui-button')];
-    expect(outline?.classList.contains('ui-button--outline')).toBe(true);
+    const [outlined, primaryDanger, secondaryDanger] = [...el.querySelectorAll('button.ui-button')];
+    expect(outlined?.classList.contains('ui-button--outlined')).toBe(true);
     expect(primaryDanger?.classList.contains('ui-button--primary')).toBe(true);
     expect(primaryDanger?.classList.contains('ui-button--danger')).toBe(true);
     expect(secondaryDanger?.classList.contains('ui-button--secondary')).toBe(true);
@@ -103,5 +103,56 @@ describe('Button', () => {
     expect(button.querySelector('.ui-button__spinner')).not.toBeNull();
     button.click();
     expect(onClick).not.toHaveBeenCalled();
+  });
+});
+
+describe('RefreshIconButton', () => {
+  it('suppresses duplicate clicks while loading and restores activation once idle', async () => {
+    const loading = ref(false);
+    const onClick = vi.fn(() => {
+      loading.value = true;
+    });
+    const el = mount({
+      setup: () => () => h(RefreshIconButton, { label: '刷新', loading: loading.value, onClick }),
+    });
+    await nextTick();
+    const button = el.querySelector('button.ui-icon-button') as HTMLButtonElement;
+    button.focus();
+    button.click();
+    await nextTick();
+
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(button);
+    expect(button.getAttribute('aria-busy')).toBe('true');
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+
+    button.click();
+    expect(onClick).toHaveBeenCalledTimes(1);
+
+    loading.value = false;
+    await nextTick();
+    button.click();
+    expect(onClick).toHaveBeenCalledTimes(2);
+  });
+
+  it('swaps the refresh glyph for the shared spinner while loading', async () => {
+    const loading = ref(false);
+    const el = mount({
+      setup: () => () => h(RefreshIconButton, { label: '刷新', size: 'sm', loading: loading.value }),
+    });
+    await nextTick();
+    expect(el.querySelector('svg')).not.toBeNull();
+    expect(el.querySelector('.ui-spinner')).toBeNull();
+
+    loading.value = true;
+    await nextTick();
+    const spinner = el.querySelector('.ui-spinner');
+    expect(spinner?.classList.contains('ui-spinner--xs')).toBe(true);
+    expect(el.querySelector('svg')).toBeNull();
+
+    loading.value = false;
+    await nextTick();
+    expect(el.querySelector('svg')).not.toBeNull();
+    expect(el.querySelector('.ui-spinner')).toBeNull();
   });
 });

@@ -183,11 +183,11 @@ function mountPane(render: () => VNode): HTMLDivElement {
   return target;
 }
 
-function mountStream(): HTMLDivElement {
+function mountStream(stream: ConversationTurn[] = STREAM): HTMLDivElement {
   return mountPane(() =>
     h(ChatPane, {
       sessionId: 's_debug',
-      turns: conversationToTurns(STREAM, { sessionId: 's_debug' }),
+      turns: conversationToTurns(stream, { sessionId: 's_debug' }),
       windowHistory: false,
     }),
   );
@@ -264,6 +264,28 @@ describe('ChatPane in debug mode', () => {
     expect(pane.querySelector('.request-debug')?.getAttribute('title')).toMatch(
       /^provider my-gateway\nprotocol openai\nmodel kimi-k3\nrequest_id req_example_1\n/,
     );
+  });
+
+  it('shows thinking effort before protocol and omits it cleanly when absent', async () => {
+    const stream: ConversationTurn[] = STREAM.map((turn) => ({
+      ...turn,
+      items: turn.items.map((item) => {
+        if (item.type === 'tool_call' && item.debug !== undefined) {
+          return { ...item, debug: { ...item.debug, model: 'example-model', thinking_effort: 'high' } };
+        }
+        if (item.item_id === 'a0') {
+          return { ...item, debug: { finish_reason: 'end_turn', provider: 'my-gateway', protocol: 'openai', model: 'example-model', request_id: 'req_no_effort' } };
+        }
+        return item;
+      }),
+    }));
+    const pane = mountStream(stream);
+
+    await vi.waitFor(() => expect(pane.querySelectorAll('.request-debug-line')).toHaveLength(4));
+    const lines = [...pane.querySelectorAll('.request-debug-line')].map((line) => line.textContent);
+    expect(lines[1]).toBe('my-gateway/example-model · high · openai · req_example_1');
+    expect(lines[3]).toBe('my-gateway/example-model · openai · req_no_effort');
+    expect(pane.querySelector('.request-debug')?.getAttribute('title')).toContain('thinking_effort high');
   });
 
   it('does not read the context inspector endpoints, which belong to the Beta context usage feature', async () => {

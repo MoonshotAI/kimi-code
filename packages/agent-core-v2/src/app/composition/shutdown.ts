@@ -1,5 +1,6 @@
 import type { Scope } from '#/_base/di/scope';
 import { drainLogCloses } from '#/_base/log/logService';
+import { drainCommandStops } from '#/agent/tools/os/bash/commandStops';
 import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { drainSessionIndexMirror } from '#/app/sessionIndex/sessionIndexMirrorService';
 import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
@@ -52,4 +53,5 @@ export async function shutdownApp(app: Scope, options: ShutdownAppOptions = {}):
   await drainSessionMetadataWrites();
   sessionLocks.releaseAll();
   await drainLogCloses();
+  await drainCommandStops();
 }

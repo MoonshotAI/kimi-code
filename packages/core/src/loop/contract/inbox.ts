@@ -15,4 +15,4 @@ export interface Inbox {
 
 export type TurnTrigger = 'normal' | 'notify' | 'continue';
 
-export type MessageSource = QueuedItem['kind'] | 'llm' | 'tool' | 'partial';
+export type MessageSource = QueuedItem['kind'] | 'llm' | 'tool';

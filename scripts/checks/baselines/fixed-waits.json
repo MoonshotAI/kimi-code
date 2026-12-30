@@ -62,7 +62,6 @@
     "packages/agent-core-v2/test/_base/di/cascade.test.ts": 1,
     "packages/agent-core-v2/test/_base/di/child.test.ts": 2,
     "packages/agent-core-v2/test/_base/di/planSample.test.ts": 1,
-    "packages/agent-core-v2/test/agent/changeNotifier/changeNotifier.test.ts": 1,
     "packages/agent-core-v2/test/agent/command/agentCommand.test.ts": 2,
     "packages/agent-core-v2/test/agent/environmentBinding/environmentBindingService.test.ts": 1,
     "packages/agent-core-v2/test/agent/loop/core/record.test.ts": 1,

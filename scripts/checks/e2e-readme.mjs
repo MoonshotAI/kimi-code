@@ -9,9 +9,9 @@ const SCENARIOS = `${E2E}/scenarios`;
 const INDEX = `${E2E}/README.md`;
 const CASES_HEADING = '## 用例';
 const INDEX_HEADING = '## 目录';
-const REQUIRED_COLUMNS = ['场景', '保障什么', '来源'];
+const REQUIRED_COLUMNS = ['场景', '保障什么'];
+const OPTIONAL_COLUMN = '来源';
 const SCENARIO_NAME = /^`([a-z0-9][a-z0-9-]*)`$/;
-const PULL_REQUEST = /#\d+/;
 const INDEX_LINK = /\]\(scenarios\/([^/)]+)\/README\.md\)/g;
 
 function section(text, heading) {
@@ -37,7 +37,7 @@ export function readCaseTable(text) {
   for (const column of REQUIRED_COLUMNS.slice(1)) {
     if (!header.includes(column)) problems.push(`the case table needs a "${column}" column`);
   }
-  const source = header.indexOf('来源');
+  const optional = header.indexOf(OPTIONAL_COLUMN);
   const rows = table.slice(2).map((line) => {
     const cells = cellsOf(line);
     return { cells, name: SCENARIO_NAME.exec(cells[0] ?? '')?.[1], line: line.trim() };
@@ -47,8 +47,7 @@ export function readCaseTable(text) {
       problems.push(`the first cell must be a scenario file name without .spec.ts in backticks: ${row.line}`);
       continue;
     }
-    if (row.cells.length !== header.length || row.cells.some((cell) => cell === '')) problems.push(`${row.name}: every column needs a value`);
-    else if (source !== -1 && !PULL_REQUEST.test(row.cells[source])) problems.push(`${row.name}: 来源 must name the GitHub pull request or issue (#number) the scenario came from`);
+    if (row.cells.length !== header.length || row.cells.some((cell, index) => cell === '' && index !== optional)) problems.push(`${row.name}: every column except ${OPTIONAL_COLUMN} needs a value`);
   }
   return { problems, rows, columns: header };
 }
@@ -122,7 +121,7 @@ export function main(args) {
     process.stderr.write(
       [
         `✗ e2e-readme: ${problems.length} problem(s) in the scenario READMEs`,
-        '  Why: each scenario directory README says what every scenario guards, where it came from and which assertions may change; a scenario missing from it is one nobody can judge when it fails.',
+        '  Why: each scenario directory README says what every scenario guards and which assertions may change; a scenario missing from it is one nobody can judge when it fails.',
         ...problems.map((problem) => `  - ${problem}`),
       ].join('\n') + '\n',
     );

@@ -47,6 +47,7 @@ function world(watched = WATCHED.CI, { details = async () => [], commits = async
           queried.push(workflow);
           return workflow === 'ci.yml' ? runs.toReversed().slice(0, most).map(listed) : [];
         },
+        mainHead: async () => runs.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1).sha,
         jobs: async (id, attempt) => runs.find(run => run.id === id).attempts[attempt - 1],
         commitsBetween: async (base, head) => {
           compared.push([base, head]);
@@ -334,6 +335,28 @@ await test('keeps CI red history continuous across a superseded cancellation wit
   assert.match(textOf(posted[0]), /lint：连续 2 次合入都没通过（失败）/);
 });
 
+await test('keeps the first CI failure of a push whose rerun a newer push cancelled, and announces the second red push', async () => {
+  const { visit, posted, reruns, titles } = world();
+  const first = push(1, { [LINT]: 'failure' });
+  await visit([{ ...first, conclusion: 'failure' }]);
+  assert.deepEqual([reruns, titles()], [[1], []]);
+  await visit([
+    { ...repeated(first, { [LINT]: 'cancelled' }), conclusion: 'cancelled' },
+    { ...push(2, { [LINT]: 'failure' }), conclusion: 'failure' },
+  ]);
+  assert.deepEqual([reruns, titles()], [[1], ['主线 CI 没通过 · lint']]);
+  assert.match(textOf(posted[0]), /lint：连续 2 次合入都没通过（失败）/);
+});
+
+await test('does not announce CI when a newer push cancelled the rerun of the only red push and is green itself', async () => {
+  const { visit, reruns, titles } = world();
+  await visit([
+    { ...repeated(push(1, { [LINT]: 'failure' }), { [LINT]: 'cancelled' }), conclusion: 'cancelled' },
+    { ...push(2, { [LINT]: 'success' }), conclusion: 'success' },
+  ]);
+  assert.deepEqual([reruns, titles()], [[], []]);
+});
+
 await test('still judges the latest CI push cancellation and non-cancelled failures as red', async () => {
   const cancelled = world();
   await cancelled.visit([
@@ -366,4 +389,22 @@ await test('ignores a superseded CI cancellation trigger run even when the recen
     },
   });
   assert.deepEqual([context.reruns, outcome.suspects, outcome.broken], [[], [], []]);
+});
+
+await test('leaves the verdict to a newer push that the CI run list does not show yet', async () => {
+  const { visit, reruns, titles } = world();
+  const newest = push(4, {});
+  const unlisted = { report: { trigger: { id: '3', attempt: 1 } }, github: { mainHead: async () => newest.sha } };
+  const green = { ...push(1, { [LINT]: 'success' }), conclusion: 'success' };
+  const red = { ...push(2, { [LINT]: 'failure' }), conclusion: 'failure' };
+  const cancelled = { ...push(3, { [LINT]: 'cancelled' }), conclusion: 'cancelled' };
+  const failed = { ...push(3, { [LINT]: 'failure' }), conclusion: 'failure' };
+
+  await visit([green, cancelled], unlisted);
+  await visit([green, red, cancelled], unlisted);
+  await visit([green, failed], unlisted);
+  assert.deepEqual([reruns, titles()], [[], []]);
+
+  await visit([green, red, failed], unlisted);
+  assert.deepEqual([reruns, titles()], [[], ['主线 CI 没通过 · lint']]);
 });

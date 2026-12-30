@@ -30,6 +30,13 @@ describe('parseNotifyUserArgs', () => {
     });
   });
 
+  it('reads the title once it closes while the message is still streaming', () => {
+    expect(parseNotifyUserArgs('{"title":"Root cause found","message":"Two refreshes re')).toEqual({
+      title: 'Root cause found',
+      message: '',
+    });
+  });
+
   it('returns an empty update for arguments that are still streaming or malformed', () => {
     expect(parseNotifyUserArgs('{"title": "Root ca')).toEqual({ title: '', message: '' });
     expect(parseNotifyUserArgs('[]')).toEqual({ title: '', message: '' });

@@ -4,7 +4,7 @@ import type { ServiceContract } from '../types.js';
 
 export const promptPredictionInputSchema = z.object({
   predictionId: z.string().min(1),
-  expectedTurnId: z.number().int().nonnegative(),
+  expectedTurnId: z.number().int().nonnegative().optional(),
 });
 
 export const promptPredictionCancelInputSchema = z.string().min(1);

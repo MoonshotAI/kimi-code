@@ -1,8 +1,10 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import type { SessionNotification } from '@agentclientprotocol/sdk';
+import { useFileWatching } from '@moonshot-ai/testkit/vitest/preset';
 import { getLiveSessionById, ISessionSkillCatalog } from '@moonshot-ai/agent-core-v2';
-import { bash, batch, disconnect, held, httpError, paced, say, think, todoList } from '@moonshot-ai/testkit/model';
+import { bash, batch, call, disconnect, held, httpError, paced, say, think, todoList, type ReplyStep } from '@moonshot-ai/testkit/model';
 import {
   homeFixtures,
   modelFixtures,
@@ -13,6 +15,8 @@ import {
 import { expect, test as base, vi } from 'vitest';
 
 import { editorFixtures, type Editor, type EditorFixtures, type EditorSession } from './_helpers/editor';
+
+useFileWatching();
 
 useNetworkGuard();
 
@@ -179,6 +183,39 @@ test('answers again in a new message when the connection drops halfway', { timeo
   expect(texts.slice(2)).toEqual(['Second try.', 'It returns a tree.']);
 });
 
+test.for([
+  ['another id', 'call_retried', [['0:call_dropped', 'failed'], ['0:call_cut', 'failed'], ['0:call_retried', 'completed']]],
+  ['the same id', 'call_dropped', [['0:call_dropped', 'completed'], ['0:call_cut', 'failed']]],
+] as const)('leaves no open card for a call that was cut off when the model repeats it with %s', { timeout: 30_000 }, async ([, id, cards], { openEditor, model, testHome }) => {
+  const { openSession } = await openEditor({ config: { defaultPermissionMode: 'yolo' } });
+  const session = await openSession();
+  model.script(
+    disconnect(paced(5, batch(
+      call('Write', { path: 'notes.txt', content: 'first try' }, { id: 'call_dropped' }),
+      call('Write', { path: 'other.txt', content: 'This call is cut off before it is complete.' }, { id: 'call_cut' }),
+    ))),
+    call('Write', { path: 'notes.txt', content: 'written' }, { id }),
+    say('Done.'),
+  );
+
+  expect(await session.prompt('Take a note.')).toEqual({ stopReason: 'end_turn' });
+
+  const statuses = new Map<string, string | undefined>();
+  const ended: string[] = [];
+  const written: string[] = [];
+  for (const update of session.updates()) {
+    if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') continue;
+    statuses.set(update.toolCallId, update.status ?? undefined);
+    if (update.status === 'completed' || update.status === 'failed') ended.push(update.toolCallId);
+    written.push(JSON.stringify(update.content ?? ''));
+  }
+  expect([...statuses]).toEqual(cards);
+  expect(ended.toSorted()).toEqual([...statuses.keys()].toSorted());
+  expect(written.filter((text) => text.includes('first try'))).not.toEqual([]);
+  expect(written.filter((text) => text.split('notes.txt').length > 2)).toEqual([]);
+  expect(await readFile(join(testHome.workspace, 'notes.txt'), 'utf8')).toBe('written');
+});
+
 test('answers a running prompt as cancelled when the editor closes the session', { timeout: 30_000 }, async ({ openEditor, model }) => {
   const editor = await openEditor();
   const session = await editor.openSession();
@@ -289,3 +326,111 @@ test('offers a skill that was added while the session is open', { timeout: 30_00
 
   await vi.waitFor(() => { expect(commands()).toContain('skill:release-notes'); });
 });
+
+test('releases a terminal only after the last update that shows it', { timeout: 30_000 }, async ({ openEditor, model }) => {
+  const editor = await openEditor(TERMINALS);
+  let created = 0;
+  serveTerminals(editor, async () => `terminal-${String(++created)}`, (terminalId) => (terminalId === 'terminal-2' ? 3 : 0));
+  const session = await editor.openSession();
+  model.script(bash('make'), bash('make test'), say('One target fails.'));
+
+  await session.prompt('Build it.');
+
+  await vi.waitFor(() => {
+    expect(terminalMessages(editor)).toEqual([
+      'show terminal-1', 'show terminal-1 completed', 'release terminal-1',
+      'show terminal-2', 'show terminal-2 failed', 'release terminal-2',
+    ]);
+  });
+});
+
+test('releases the terminal of a command the user cancels', { timeout: 30_000 }, async ({ openEditor, model }) => {
+  const editor = await openEditor(TERMINALS);
+  serveTerminals(editor, async () => 'terminal-1');
+  const killed = signal();
+  editor.client.onRequest('terminal/wait_for_exit', async () => {
+    await killed.done;
+    return { exitCode: null, signal: 'SIGTERM' };
+  });
+  editor.client.onRequest('terminal/kill', () => {
+    killed.fire();
+    return {};
+  });
+  const session = await editor.openSession();
+  model.script(bash('make watch'));
+
+  const answer = session.prompt('Watch it.');
+  await vi.waitFor(() => { expect(cards(session)).toMatchObject([{ terminals: ['terminal-1'] }]); });
+  session.cancel();
+
+  expect(await answer).toMatchObject({ stopReason: 'cancelled' });
+  await vi.waitFor(() => { expect(terminalMessages(editor).at(-1)).toBe('release terminal-1'); });
+});
+
+async function startTerminalTurn({ openEditor, model, testHome }: HomeFixtures & ModelFixtures & EditorFixtures, ...rest: readonly ReplyStep[]) {
+  const editor = await openEditor(TERMINALS);
+  const exits = new Map<string, () => void>();
+  const exited = new Map(['terminal-1', 'terminal-2'].map((id) => [id, new Promise<void>((resolve) => { exits.set(id, resolve); })]));
+  const terminalOf = (params: unknown) => (params as { terminalId: string }).terminalId;
+  const printed = { text: '' };
+  editor.client.onRequest('terminal/create', (params) => ({ terminalId: JSON.stringify(params).includes('echo prepare') ? 'terminal-1' : 'terminal-2' }));
+  editor.client.onRequest('terminal/output', () => ({ output: printed.text, truncated: false, exitStatus: null }));
+  editor.client.onRequest('terminal/wait_for_exit', async (params) => {
+    await exited.get(terminalOf(params));
+    return { exitCode: 0, signal: null };
+  });
+  editor.client.onRequest('terminal/kill', (params) => {
+    exits.get(terminalOf(params))?.();
+    return {};
+  });
+  editor.client.onRequest('terminal/release', () => ({}));
+  const session = await editor.openSession();
+  model.script(
+    bash({ command: 'echo prepare', run_in_background: true, description: 'Prepare' }),
+    say('Started.'),
+    bash('echo running'),
+    ...rest,
+  );
+  await session.prompt('Prepare.');
+  exits.get('terminal-1')?.();
+  await vi.waitFor(() => { expect(terminalMessages(editor)).toContain('show terminal-2'); });
+  const before = session.updates().length;
+  await editor.client.send('session/resume', { sessionId: session.id, cwd: testHome.workspace, mcpServers: [] });
+  const shown = () => session.updates().slice(before).flatMap((update) => update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update' ? [[update.sessionUpdate, update.status, update.content?.map((part) => part.type)]] : []);
+  return { editor, session, exits, printed, shown };
+}
+
+test('keeps the terminal in the card of a running command until it ends when the editor resumes the session', { timeout: 30_000 }, async ({ openEditor, model, testHome }) => {
+  const { editor, session, exits, printed, shown } = await startTerminalTurn({ openEditor, model, testHome }, say('All done.'));
+  const polled = () => editor.client.received.filter(({ method, params }) => method === 'terminal/output' && (params as { terminalId: string }).terminalId === 'terminal-2').length;
+  const polls = polled();
+  printed.text = 'running\n';
+  await vi.waitFor(() => { expect(polled()).toBeGreaterThan(polls + 1); });
+  expect(shown()).toEqual([]);
+  exits.get('terminal-2')?.();
+  await vi.waitFor(() => { expect(session.shownTexts().at(-1)).toBe('All done.'); });
+
+  expect(shown()).toEqual([['tool_call', 'completed', ['content']]]);
+  await vi.waitFor(() => { expect(terminalMessages(editor)).toContain('release terminal-2'); });
+});
+
+test('leaves the old terminal out of the card when the user stops the command twice after the editor resumed the session', { timeout: 30_000 }, async ({ openEditor, model, testHome }) => {
+  const { session, shown } = await startTerminalTurn({ openEditor, model, testHome });
+
+  session.cancel();
+  session.cancel();
+
+  await vi.waitFor(() => { expect(shown()).toContainEqual(expect.arrayContaining(['failed'])); });
+  expect(shown().flat(2)).not.toContain('terminal');
+});
+
+function terminalMessages(editor: Editor): string[] {
+  return editor.client.received.flatMap((message) => {
+    if (message.method === 'terminal/release') return [`release ${(message.params as { terminalId: string }).terminalId}`];
+    if (message.method !== 'session/update') return [];
+    const { update } = message.params as SessionNotification;
+    if (update.sessionUpdate !== 'tool_call_update') return [];
+    return (update.content ?? []).flatMap((part) =>
+      part.type === 'terminal' ? [`show ${part.terminalId}${update.status === undefined || update.status === null ? '' : ` ${update.status}`}`] : []);
+  });
+}

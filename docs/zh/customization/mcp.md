@@ -60,6 +60,7 @@
 | `deferred` | `boolean` | 全部 | 设为 `false` 让工具直接进入顶层列表；缺省取全局 `default_deferred`，默认按需加载，见 [按需加载工具](#按需加载工具) |
 | `startupTimeoutMs` | `number` | 全部 | 连接超时，范围 `1` 到 `2147483647` 毫秒，默认 `30000` |
 | `toolTimeoutMs` | `number` | 全部 | 单次工具调用超时，范围 `1` 到 `2147483647` 毫秒 |
+| `trustReadOnlyHint` | `boolean` | 全部 | [工具审批复核](../configuration/config-files.md#auto-review)时信任该 server 的只读声明，默认 `false` |
 | `enabledTools` | `string[]` | 全部 | 工具白名单 |
 | `disabledTools` | `string[]` | 全部 | 工具黑名单 |
 
@@ -69,17 +70,23 @@ Plugins 也可以在 manifest 中声明 MCP servers，默认启用，详见 [Plu
 项目级 `.kimi-code/mcp.json` 中的 stdio 条目会在会话启动时执行命令，只在你信任的仓库里启用。
 :::
 
+### 信任工具的只读声明
+
+如果你信任某个 server 对工具的分类，可以在 `~/.kimi-code/mcp.json` 的对应条目中设置 `"trustReadOnlyHint": true`。只有当 server 也为工具声明了 `annotations.readOnlyHint: true`，且调用未命中显式权限规则时，Kimi Code 才会跳过模型复核。此设置不改变“Always Ask”模式的行为。
+
+只有用户级或组织受管的完整 server 配置可以启用此设置。项目或插件即使使用同一个 server 名称，也不能自行获得信任。启用前请核对工具的所有参数，例如截图工具收到文件名后可能会写入本地文件。
+
 ### 认证与 OAuth 授权
 
 静态凭证用 `headers` 或 `bearerTokenEnvVar` 传入；需要 OAuth 时，运行 `/mcp-config login <server-name>` 完成浏览器授权。
 
-Agent 调用 MCP 授权工具并获准执行后，仍需在服务商网页确认授权：桌面端会打开系统浏览器，网页端点击聊天卡片上的「打开授权页」。浏览器未打开或被误关时，再次点击该按钮即可继续，无需重发消息。
+Agent 调用 MCP 授权工具并获准执行后，仍需在服务商网页确认授权：桌面端会打开系统浏览器，网页端点击聊天卡片上的“打开授权页”。浏览器未打开或被误关时，再次点击该按钮即可继续，无需重发消息。
 
 ## 工作区信任
 
 项目级 `mcp.json` 可以执行本地命令，因此只在受信任的工作区启用：
 
-- **交互式会话**：发现未信任项目的 MCP server 时，终端会列出传输方式和启动目标。核对命令、参数或远程 URL 后选择 `Trust and continue` 启用；选择 `Exit` 则退出且不启用。
+- **交互式会话**：发现未信任工作区的 MCP server 时，终端会列出传输方式和启动目标。核对命令、参数或远程 URL 后选择 `Trust and continue` 启用；选择 `Exit` 则退出且不启用。
 - **无头运行**：CI 中的 `kimi -p` 等场景无法弹窗确认，未信任工作区的项目级 server 默认禁用。可将 [`KIMI_CODE_TRUST_WORKSPACE`](../configuration/env-vars.md#运行时开关) 设为 `1` 信任当前进程，或在 `config.toml` 中设置 [`[workspace] require_trust = false`](../configuration/config-files.md#workspace-trust) 全局关闭检查；后者仅在所有工作区均可信时使用。
 
 ## 连接、超时与重连
@@ -188,7 +195,7 @@ server 字段始终优先于全局默认，OAuth 完成前暴露的认证工具�
 
 MCP 工具按 `mcp__<server>__<tool>` 命名，例如 `mcp__github__create_issue`。权限规则按工具名匹配，支持 `*` 和 `**` 通配，例如 `mcp__github__*` 命中该 server 下所有工具；工具参数不参与匹配。
 
-未命中权限规则的调用会弹出审批请求；选择 "Approve for this session" 后，本次会话内的后续同类调用自动放行。也可以在 `config.toml` 的 `[[permission.rules]]` 中预置永久规则：
+未命中权限规则的调用会弹出审批请求；选择“Approve for this session”后，本次会话内的后续同类调用自动放行。也可以在 `config.toml` 的 `[[permission.rules]]` 中预置永久规则：
 
 ```toml
 [[permission.rules]]

@@ -54,6 +54,9 @@ function ownedChildren(container: Element): Element[] {
 }
 
 function findByAttribute(root: Element, selector: string, attribute: string, value: string): HTMLElement | null {
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+    return root.querySelector<HTMLElement>(`[${attribute}="${CSS.escape(value)}"]`);
+  }
   for (const el of root.querySelectorAll<HTMLElement>(selector)) {
     if (el.getAttribute(attribute) === value) return el;
   }
@@ -68,41 +71,57 @@ export function createDomAnchors(root: HTMLElement): DomAnchors {
 
   function pick(viewTop: number, options: PickOptions = {}): AnchorCandidate | null {
     let row: HTMLElement | null = null;
+    let rowRect: DOMRect | null = null;
     let below: HTMLElement | null = null;
+    let belowRect: DOMRect | null = null;
     for (const candidate of root.querySelectorAll<HTMLElement>(ROW_SELECTOR)) {
       const rect = candidate.getBoundingClientRect();
       if (intersects(rect, viewTop)) {
         row = candidate;
+        rowRect = rect;
         break;
       }
       if (rect.height > 0 && rect.top > viewTop) {
         below = candidate;
+        belowRect = rect;
         break;
       }
     }
     const target = row ?? below;
-    if (!target) return null;
+    const targetRect = rowRect ?? belowRect;
+    if (!target || !targetRect) return null;
     const rowKey = target.getAttribute(ROW_KEY_ATTRIBUTE)!;
-    const rowOffset = target.getBoundingClientRect().top - viewTop;
+    const rowOffset = targetRect.top - viewTop;
     if (!row || options.rowOnly) return { path: { row: rowKey }, el: target, offset: rowOffset, rowOffset };
     let block: HTMLElement | null = null;
+    let blockRect: DOMRect | null = null;
     for (const candidate of row.querySelectorAll<HTMLElement>(BLOCK_SELECTOR)) {
-      if (rowOf(candidate) === row && intersects(candidate.getBoundingClientRect(), viewTop)) block = candidate;
+      if (rowOf(candidate) !== row) continue;
+      const rect = candidate.getBoundingClientRect();
+      if (intersects(rect, viewTop)) {
+        block = candidate;
+        blockRect = rect;
+      }
     }
     const container = block ?? row;
     const path: AnchorPath = { row: rowKey };
     if (block) path.block = block.getAttribute(BLOCK_KEY_ATTRIBUTE)!;
     let el: HTMLElement = container;
+    let elRect: DOMRect = blockRect ?? targetRect;
     const children = ownedChildren(container);
     for (let i = 0; i < children.length; i++) {
       const child = children[i]!;
-      if (child instanceof HTMLElement && intersects(child.getBoundingClientRect(), viewTop)) {
-        path.child = i;
-        el = child;
-        break;
+      if (child instanceof HTMLElement) {
+        const rect = child.getBoundingClientRect();
+        if (intersects(rect, viewTop)) {
+          path.child = i;
+          el = child;
+          elRect = rect;
+          break;
+        }
       }
     }
-    return { path, el, offset: el.getBoundingClientRect().top - viewTop, rowOffset };
+    return { path, el, offset: elRect.top - viewTop, rowOffset };
   }
 
   function resolve(path: AnchorPath): HTMLElement | null {

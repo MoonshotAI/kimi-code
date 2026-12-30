@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { useComposerSubmit, useSubmitDecision } from '../../../src/renderer/client/composables';
 import type { PromptAttachment } from '../../../src/renderer/client/client';
 
-function setup(draft: string) {
+function setup(draft: string, skills: { name: string; description: string; path?: string }[] = [], pills: { name: string; path: string }[] = []) {
+  const editor = () => (pills.length === 0 ? null : { getSkillMentions: () => pills, getSnapshot: () => undefined }) as never;
   const text = ref(draft);
   const gate = ref({ uploading: false, errored: false, missing: false });
   const attachments = ref<PromptAttachment[]>([]);
@@ -16,6 +17,7 @@ function setup(draft: string) {
     disabled: false,
     deferReset: false,
     allowed: true,
+    goal: false,
   };
   const calls: string[] = [];
   const note = (name: string) => () => { calls.push(name); };
@@ -28,11 +30,11 @@ function setup(draft: string) {
   const findPluginSlashCommand = (value: string) => (value === '/plug' ? {} : undefined);
   const decision = useSubmitDecision({
     text,
-    editor: () => null,
+    editor,
     isSideChat: () => state.sideChat,
     submitDisabled: () => state.disabled,
     sessionBlocked: () => state.blocked,
-    context: () => ({ skills: [], skillsLoaded: true, working: state.running, running: state.running, queueLength: 0, goalMode: false, towerEnabled: true }),
+    context: () => ({ skills, skillsLoaded: true, working: state.running, running: state.running, queueLength: 0, goalMode: state.goal, towerEnabled: true }),
     findPluginSlashCommand,
     pillGate: computed(() => gate.value) as never,
     submitAssembly: () => ({ promptAttachments: attachments.value, fileAttIds: [], mediaAttIds: [] }),
@@ -40,7 +42,7 @@ function setup(draft: string) {
   });
   const actions = useComposerSubmit({
     text,
-    editor: () => null,
+    editor,
     isSideChat: () => state.sideChat,
     running: () => state.running,
     sending: () => state.sending,
@@ -58,6 +60,8 @@ function setup(draft: string) {
     runPluginSlashCommand,
     pushWarning,
     invalidCommandMessage: (value) => `bad ${value}`,
+    unknownSkillMessage: (value) => `no skill ${value}`,
+    needsIdleMessage: (value) => `not now ${value}`,
     dispatch: { submit, steer, command },
     activeEntries: computed(() => []),
     clearDraftAttachments: note('clear attachments'),
@@ -76,6 +80,102 @@ describe('sending from the composer', () => {
     expect(rig.calls).toEqual(['history:Fix the build', 'clear draft', 'clear attachments', 'submit']);
     expect(rig.submit).toHaveBeenCalledWith(expect.objectContaining({ text: 'Fix the build', restoreText: 'Fix the build' }));
     expect(rig.text.value).toBe('');
+  });
+
+  it('sends a skill picked during a turn as the message with the skill and its arguments attached', () => {
+    const skills = [{ name: 'quote', description: 'Quote a price.' }];
+    const text = '[quote](kimi-code://skill/quote) "budget $5" USD';
+    const attached = { text, restoreText: text, editText: text, skills: [{ name: 'quote', args: '"budget $5" USD' }] };
+
+    const steered = setup(text, skills, [{ name: 'quote', path: '' }]);
+    steered.state.running = true;
+    steered.submitComposer();
+    expect(steered.steer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(attached));
+    expect(steered.command).not.toHaveBeenCalled();
+
+    const queued = setup(text, skills, [{ name: 'quote', path: '' }]);
+    queued.state.running = true;
+    queued.sendWhileRunning('queue');
+    expect(queued.submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ...attached, forceQueue: true }));
+  });
+
+  it('queues or steers a typed skill command with its skill and arguments attached', () => {
+    const skills = [{ name: 'quote', description: 'Quote a price.' }];
+    const text = '/skill:quote "budget $5" USD';
+    const attached = { text, restoreText: text, editText: text, skills: [{ name: 'quote', args: '"budget $5" USD' }] };
+
+    const queued = setup(text, skills);
+    queued.state.running = true;
+    queued.sendWhileRunning('queue');
+    expect(queued.submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ...attached, forceQueue: true }));
+    expect(queued.text.value).toBe('');
+
+    const steered = setup(text, skills);
+    steered.state.running = true;
+    steered.sendWhileRunning('steer');
+    expect(steered.steer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(attached));
+
+    const bare = setup('/skill:quote', skills);
+    bare.state.running = true;
+    bare.sendWhileRunning('queue');
+    expect(bare.submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: '/skill:quote', skills: [{ name: 'quote' }] }));
+
+    const entered = setup(text, skills);
+    entered.state.running = true;
+    entered.submitComposer();
+    expect(entered.steer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(attached));
+    expect(entered.command).not.toHaveBeenCalled();
+
+    const idle = setup(text, skills);
+    idle.submitComposer();
+    expect(idle.command).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cmd: text, skillName: 'quote' }));
+  });
+
+  it.each(['enter', 'queue', 'steer'] as const)('runs a typed skill command once, not as a goal, when goal mode is armed during a turn (%s)', (key) => {
+    const text = '/skill:quote "budget $5" USD';
+    const rig = setup(text, [{ name: 'quote', description: 'Quote a price.' }]);
+    rig.state.running = true;
+    rig.state.goal = true;
+    if (key === 'enter') rig.submitComposer();
+    else rig.sendWhileRunning(key);
+    expect(rig.command).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cmd: text, skillName: 'quote' }));
+    expect(rig.submit).not.toHaveBeenCalled();
+    expect(rig.steer).not.toHaveBeenCalled();
+  });
+
+  it('still sends a plain message as the goal when goal mode is armed during a turn', () => {
+    const rig = setup('Ship the release');
+    rig.state.running = true;
+    rig.state.goal = true;
+    rig.submitComposer();
+    expect(rig.steer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: 'Ship the release' }));
+    expect(rig.command).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['/new', 'not now /new'],
+    ['/plan', 'not now /plan'],
+    ['/skill:nope one two', 'no skill /skill:nope'],
+    ['/new now', 'bad /new'],
+  ])('says why %s cannot be queued and leaves it in the input', (typed, title) => {
+    const rig = setup(typed, [{ name: 'quote', description: 'Quote a price.' }]);
+    rig.state.running = true;
+    rig.sendWhileRunning('queue');
+    expect(rig.pushWarning).toHaveBeenCalledExactlyOnceWith({ severity: 'warning', title });
+    expect(rig.text.value).toBe(typed);
+    expect(rig.calls).toEqual([]);
+  });
+
+  it('says the skill was picked as a pill, so the pill is not sent as its first argument', () => {
+    const skills = [{ name: 'quote', description: 'Quote a price.' }];
+    const picked = setup('[quote](kimi-code://skill/quote) "budget $5" USD', skills, [{ name: 'quote', path: '' }]);
+    picked.submitComposer();
+    expect(picked.command).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ skillName: 'quote', skillPicked: true }));
+
+    const typed = setup('/skill:quote "budget $5" USD', skills);
+    typed.submitComposer();
+    expect(typed.command).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ skillName: 'quote' }));
+    expect(typed.command.mock.calls[0]).toEqual([expect.not.objectContaining({ skillPicked: true })]);
   });
 
   it('keeps the input until the owner confirms, when the reset is deferred', () => {

@@ -48,6 +48,7 @@ const noopLog: IAppendLogStore = {
   acquire: () => toDisposable(() => {}),
   drainRetirements: () => Promise.resolve(),
   externallyModified: () => false,
+  unflushedCount: () => 0,
   bindWriteGuard: () => ({ dispose: () => undefined }),
 };
 
@@ -262,6 +263,7 @@ export function recordingWireLog(
     acquire: () => toDisposable(() => {}),
     drainRetirements: () => Promise.resolve(),
     externallyModified: () => false,
+    unflushedCount: () => 0,
     bindWriteGuard: () => ({ dispose: () => undefined }),
   };
 }

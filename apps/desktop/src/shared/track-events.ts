@@ -91,10 +91,8 @@ const settingsChangedPropertiesSchema = z.discriminatedUnion('key', [
   z.object({ key: z.literal('dock-icon'), value: z.enum(['light', 'dark']), ...settingsSourcePanel }),
   z.object({ key: z.literal('sidebar-multi-tab'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('session-mentions'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
-  z.object({ key: z.literal('context-inspector'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('beta-features'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('notify-user'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
-  z.object({ key: z.literal('prompt-prediction'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('tower'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('auto-review'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('ui-plugins'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
@@ -400,7 +398,8 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
     properties: z.object({
       project_count: clampedCountSchema,
       worktree_count: clampedCountSchema,
-      total_size_bucket: z.enum(['<100mb', '100mb-1gb', '1-5gb', '5gb+']),
+      total_size_bucket: z.enum(['<100mb', '100mb-1gb', '1-5gb', '5gb+', 'unknown']),
+      total_size_partial: optionalBooleanSchema,
       disk_reminder_shown: z.boolean(),
     }),
   }),
@@ -720,8 +719,25 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
       object_type: z.enum(['plugin', 'skill', 'mcp']),
       target_id: shortStringSchema,
       origin: z.enum(['custom', 'marketplace', 'plugin', 'builtin']),
-      action: z.literal('remove'),
+      action: z.enum(['remove', 'enable', 'disable']),
       outcome: z.enum(['ok', 'error']),
+    }),
+  }),
+  z.object({
+    event: z.literal('extension_manage_mcp_test_finished'),
+    properties: z.object({
+      mode: z.enum(['create', 'edit']),
+      source_type: extensionSourceTypeSchema,
+      outcome: z.enum(['ok', 'error']),
+      server_count: clampedCountSchema,
+      duration_ms: clampedPerfMsSchema,
+    }),
+  }),
+  z.object({
+    event: z.literal('extension_manage_overwrite_dialog'),
+    properties: z.object({
+      target_type: z.enum(['plugin', 'mcp', 'project_conflict']),
+      action: z.enum(['view', 'confirm', 'cancel']),
     }),
   }),
   z.object({

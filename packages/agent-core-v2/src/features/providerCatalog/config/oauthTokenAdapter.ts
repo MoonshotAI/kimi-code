@@ -1,4 +1,4 @@
-import { BusinessMembershipRevokedError } from '@moonshot-ai/kimi-code-account';
+import { BusinessMembershipRevokedError, OAuthUnauthorizedError } from '@moonshot-ai/kimi-code-account';
 
 import { Error2 } from '#/_base/errors/errors';
 import type { ErrorCode } from '#/errors';
@@ -41,6 +41,15 @@ export class ModelOAuthTokenAdapter implements IModelOAuthTokens {
         throw Object.assign(
           new Error2('provider.auth_error' as ErrorCode, error.message, {
             details: { statusCode: 401, providerErrorCode: error.reasonCode },
+          }),
+          { statusCode: 401, retryable: false },
+        );
+      }
+      if (error instanceof OAuthUnauthorizedError) {
+        throw Object.assign(
+          new Error2('provider.auth_error' as ErrorCode, error.message, {
+            details: { statusCode: 401 },
+            cause: error,
           }),
           { statusCode: 401, retryable: false },
         );

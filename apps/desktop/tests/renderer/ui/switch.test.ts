@@ -53,19 +53,19 @@ describe('Switch', () => {
   });
 
   it('renders a decorative switch as hidden from assistive technology without a button', async () => {
-    const { host: el } = await mountSwitch({ modelValue: true, size: 'lg', decorative: true });
+    const { host: el } = await mountSwitch({ modelValue: true, size: 'md', decorative: true });
     expect(el.querySelector('button')).toBeNull();
     const visual = el.querySelector<HTMLElement>('.ui-switch')!;
     expect(visual.getAttribute('aria-hidden')).toBe('true');
-    expect(visual.classList.contains('ui-switch--lg')).toBe(true);
+    expect(visual.classList.contains('ui-switch--md')).toBe(true);
     expect(visual.classList.contains('is-on')).toBe(true);
   });
 
   it('uses 32×18 and 44×24 borderless tracks with 2px thumb insets', () => {
     expect(style).toMatch(/\.ui-switch\s*\{[^}]*width:\s*32px;[^}]*height:\s*18px;[^}]*border:\s*none;/);
-    expect(style).toMatch(/\.ui-switch--lg\s*\{[^}]*width:\s*44px;[^}]*height:\s*24px;/);
+    expect(style).toMatch(/\.ui-switch--md\s*\{[^}]*width:\s*44px;[^}]*height:\s*24px;/);
     expect(style).toMatch(/--ui-switch-thumb:\s*14px;[^}]*--ui-switch-inset:\s*2px;/);
-    expect(style).toMatch(/\.ui-switch--lg\s*\{[^}]*--ui-switch-thumb:\s*20px;/);
+    expect(style).toMatch(/\.ui-switch--md\s*\{[^}]*--ui-switch-thumb:\s*20px;/);
   });
 
   it('uses KMBlue for the on track and F3 fill for the off track without borders', () => {
@@ -74,11 +74,34 @@ describe('Switch', () => {
     expect(style).not.toContain('var(--color-line-strong)');
   });
 
-  it('shrinks the thumb on hover anchored to its edge, and drops transitions under reduced motion', () => {
-    expect(style).toMatch(/button\.ui-switch:not\(:disabled\):hover \.ui-switch__thumb\s*\{[^}]*width:\s*var\(--ui-switch-hover-thumb\);[^}]*height:\s*var\(--ui-switch-hover-thumb\);/);
-    expect(style).toMatch(/button\.ui-switch\.is-on:not\(:disabled\):hover \.ui-switch__thumb\s*\{\s*left:\s*calc\(100% - var\(--ui-switch-hover-thumb\) - var\(--ui-switch-inset\)\);\s*\}/);
+  it('shrinks the thumb only on direct pointer hover anchored to its edge, and drops transitions under reduced motion', () => {
+    expect(style).toMatch(/button\.ui-switch\.is-hover:not\(:disabled\) \.ui-switch__thumb\s*\{[^}]*width:\s*var\(--ui-switch-hover-thumb\);[^}]*height:\s*var\(--ui-switch-hover-thumb\);/);
+    expect(style).toMatch(/button\.ui-switch\.is-on\.is-hover:not\(:disabled\) \.ui-switch__thumb\s*\{\s*left:\s*calc\(100% - var\(--ui-switch-hover-thumb\) - var\(--ui-switch-inset\)\);\s*\}/);
+    expect(style).not.toMatch(/\.ui-switch[^{]*:hover/);
     expect(style).not.toContain('1.125');
     expect(style).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.ui-switch,\s*\.ui-switch__thumb\s*\{\s*transition:\s*none;\s*\}\s*\}/);
+  });
+
+  it('tracks direct pointer hover on the switch itself and ignores touch pointers', async () => {
+    const { host: el } = await mountSwitch({ modelValue: false });
+    const button = el.querySelector<HTMLButtonElement>('button[role="switch"]')!;
+    const pointer = (type: string, pointerType: string): Event => {
+      const event = new Event(type, { bubbles: false });
+      Object.defineProperty(event, 'pointerType', { value: pointerType });
+      return event;
+    };
+
+    button.dispatchEvent(pointer('pointerenter', 'touch'));
+    await nextTick();
+    expect(button.classList.contains('is-hover')).toBe(false);
+
+    button.dispatchEvent(pointer('pointerenter', 'mouse'));
+    await nextTick();
+    expect(button.classList.contains('is-hover')).toBe(true);
+
+    button.dispatchEvent(pointer('pointerleave', 'mouse'));
+    await nextTick();
+    expect(button.classList.contains('is-hover')).toBe(false);
   });
 
   it('dims off-disabled switches to 40% and uses a 40% KMBlue track with the DS disabled thumb for on-disabled switches', () => {

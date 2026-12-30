@@ -135,6 +135,37 @@ describe('server-v2 /api/v1/config', () => {
     expect(cfg.auto_session_title).toBeUndefined();
   });
 
+  it('defaults prompt_prediction.enabled to true and persists enabled=false under [prompt_prediction]', async () => {
+    await boot('');
+    expect((await getConfig()).prompt_prediction).toEqual({ enabled: true });
+
+    const disabled = await patchConfig({ prompt_prediction: { enabled: false } });
+    expect(disabled.prompt_prediction).toEqual({ enabled: false });
+    expect(await readFile(join(home as string, 'config.toml'), 'utf8')).toContain('[prompt_prediction]');
+    expect(await readFile(join(home as string, 'config.toml'), 'utf8')).toContain('enabled = false');
+    expect((await getConfig()).prompt_prediction).toEqual({ enabled: false });
+
+    await boot('[prompt_prediction]\nenabled = false\n');
+    expect((await getConfig()).prompt_prediction).toEqual({ enabled: false });
+
+    const enabled = await patchConfig({ prompt_prediction: { enabled: true } });
+    expect(enabled.prompt_prediction).toEqual({ enabled: true });
+    expect((await getConfig()).prompt_prediction).toEqual({ enabled: true });
+  });
+
+  it('rejects non-boolean prompt_prediction.enabled with an error and keeps default', async () => {
+    await boot('');
+    const res = await authedFetch(server as RunningServer, base, '/api/v1/config', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ prompt_prediction: { enabled: 'yes-please' } }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { code: number };
+    expect(body.code).not.toBe(0);
+    expect((await getConfig()).prompt_prediction).toEqual({ enabled: true });
+  });
+
   it('POST { disable_feedback_survey: true } persists and GET echoes it', async () => {
     await boot();
     const cfg = await patchConfig({ disable_feedback_survey: true });

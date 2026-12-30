@@ -1,3 +1,4 @@
+import { visibleWidth } from '@moonshot-ai/pi-tui';
 import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -8,6 +9,7 @@ import {
   type SessionsScope,
 } from '#/tui/components/dialogs/session-picker';
 import { BRAILLE_SPINNER_INTERVAL_MS } from '#/tui/constant/rendering';
+import { setLocale } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import { darkColors, lightColors } from '#/tui/theme/colors';
 import { invalidateThemedContent } from '#/tui/tui-state';
@@ -15,6 +17,7 @@ import { invalidateThemedContent } from '#/tui/tui-state';
 import {
   blurToEditor,
   click,
+  drag,
   elementTexts,
   expectSameBothWays,
   key,
@@ -108,7 +111,7 @@ function find(screen: Screen, text: string): { x: number; y: number } {
   const rows = screen.vt.getViewport();
   const y = rows.findIndex((row) => row.includes(text));
   if (y < 0) throw new Error(`no "${text}" on the screen:\n${rows.join('\n')}`);
-  return { x: rows[y]!.indexOf(text), y };
+  return { x: visibleWidth(rows[y]!.slice(0, rows[y]!.indexOf(text))), y };
 }
 
 function send(screen: Screen, code: number, final: 'M' | 'm', { x, y }: { x: number; y: number }): void {
@@ -144,6 +147,7 @@ afterEach(() => {
   vi.useRealTimers();
   chalk.level = chalkLevel;
   currentTheme.setPalette(darkColors);
+  setLocale('en');
 });
 
 describe('SessionPickerComponent head and foot on the new host', () => {
@@ -261,6 +265,22 @@ describe('SessionPickerComponent head and foot on the new host', () => {
     }
   });
 
+  it('draws the Chinese tabs whole, as the lines did, and switches to the one that is clicked', async () => {
+    setLocale('zh');
+    const picked = await expectPickerSameAsLines({}, [
+      (screen) => {
+        expect(screen.vt.getViewport().join('\n')).toContain(' 当前工作目录   当前工作区   全部 ');
+      },
+      pastClickGuard,
+      (screen) => {
+        const { x, y } = find(screen, ' 全部 ');
+        send(screen, 0, 'M', { x: x + 1, y });
+        send(screen, 0, 'm', { x: x + 1, y });
+      },
+    ]);
+    expect(picked).toEqual(['all ses_0']);
+  });
+
   it('switches to the next tab from the > marker of a narrow strip', async () => {
     const onSelectScope = vi.fn<(scope: SessionsScope, selected: string) => void>();
     const picker = new SessionPickerComponent(options({ onSelectScope }));
@@ -310,25 +330,17 @@ describe('SessionPickerComponent head and foot on the new host', () => {
     }
   });
 
-  it('copies the head and the foot without the tabs or the rules', async () => {
+  it('copies the title of the head without the search hint, the tabs, the rules or the keys, and selects nothing of the count at the foot', async () => {
     const picker = new SessionPickerComponent(options({ hasMore: true }));
     const screen = await showOnDomHost(picker, { width: 100, height: 40 });
     try {
-      const title = find(screen, 'Sessions');
       const hint = find(screen, 'Esc cancel');
-      send(screen, 0, 'M', title);
-      send(screen, 32, 'M', { x: hint.x + 'Esc cancel'.length, y: hint.y });
-      send(screen, 0, 'm', { x: hint.x + 'Esc cancel'.length, y: hint.y });
-      for (let frame = 0; frame < 20 && copies.length === 0; frame++) await screen.vt.waitForRender();
+      expect(await drag(screen, copies, find(screen, 'Sessions'), { x: hint.x + 'Esc cancel'.length, y: hint.y })).toEqual({
+        copied: 'Sessions',
+        highlighted: ['Sessions'],
+      });
       const count = find(screen, '3 loaded');
-      send(screen, 0, 'M', { x: 0, y: count.y });
-      send(screen, 32, 'M', { x: 99, y: count.y + 1 });
-      send(screen, 0, 'm', { x: 99, y: count.y + 1 });
-      for (let frame = 0; frame < 20 && copies.length < 2; frame++) await screen.vt.waitForRender();
-      expect(copies).toEqual([
-        'Sessions  (type to search)\n↑↓ navigate · Tab switch · Ctrl+A all · Enter select · Esc cancel',
-        '3 loaded · scroll for more',
-      ]);
+      expect(await drag(screen, copies, count, { x: 99, y: count.y + 1 })).toEqual({ copied: undefined, highlighted: [] });
     } finally {
       screen.state.ui.stop();
     }

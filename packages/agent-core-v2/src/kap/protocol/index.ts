@@ -31,6 +31,7 @@ export * from './rest-oauth';
 export * from './rest-plugin';
 export * from './rest-prompt';
 export * from './rest-remote-control';
+export * from './rest-client-configs';
 export * from './rest-resource-configs';
 export * from './rest-session';
 export * from './rest-session-rating';

@@ -160,13 +160,6 @@ export class AgentPromptProjection {
     return this.active?.prompt;
   }
 
-  unappendedUserPrompt(turnId: number): string | undefined {
-    const prompt = this.active?.prompt ?? this.pendingTurns.get(turnId)?.prompt;
-    const record = prompt === undefined ? undefined : this.records.get(prompt.id);
-    if (record === undefined || record.appended === true || record.entry?.attributes?.origin?.kind !== 'user') return undefined;
-    return record.id;
-  }
-
   hasPendingTurns(): boolean {
     return this.pendingTurns.size > 0;
   }

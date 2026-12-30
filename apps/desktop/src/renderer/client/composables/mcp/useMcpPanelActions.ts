@@ -2,15 +2,17 @@ import { ref, type Ref } from 'vue';
 import { useKimiI18n } from '../../../i18n';
 import type { AppMcpEntry } from '../../../core/api';
 import { mcpEntryKey, type useMcpEntries } from './useMcpEntries';
+import type { McpAuthErrorKind } from './mcpAuthPresentation';
 import { notifyMcpAuthOutcome } from './useMcpAuthFlow';
-import { trackExtensionManageItemAction, trackExtensionManageOAuthFinished } from '../plugins/pluginsTelemetry';
+import { reportExtensionToggleResult, trackExtensionManageItemAction, trackExtensionManageOAuthFinished } from '../plugins/pluginsTelemetry';
 import { showRetryToast, showSuccessToast } from '../plugins/retryToast';
 
 export function useMcpPanelActions(options: {
   mcp: ReturnType<typeof useMcpEntries>;
   mcpProjectId: Ref<string | null>;
+  currentProjectId: Ref<string | null>;
 }) {
-  const { mcp, mcpProjectId } = options;
+  const { mcp, mcpProjectId, currentProjectId } = options;
   const { t } = useKimiI18n();
 
   const dialogOpen = ref(false);
@@ -32,6 +34,13 @@ export function useMcpPanelActions(options: {
 
   async function onToggle(entry: AppMcpEntry, enabled: boolean): Promise<void> {
     const ok = await mcp.setEnabled(entry, enabled);
+    reportExtensionToggleResult({
+      objectType: 'mcp',
+      targetId: entry.name,
+      origin: entry.source === 'plugin' ? 'plugin' : 'custom',
+      enabled,
+      ok,
+    });
     if (ok) return;
     showRetryToast(
       t(enabled ? 'plugins.enableFailed' : 'plugins.disableFailed'),
@@ -54,7 +63,12 @@ export function useMcpPanelActions(options: {
     showRetryToast(t('plugins.deleteFailedBusy'), t('plugins.retry'), () => onDelete(entry));
   }
 
-  function onAuthorized(entry: AppMcpEntry, result: 'success' | 'cancelled' | 'failed', error?: string): void {
+  function onAuthorized(
+    entry: AppMcpEntry,
+    result: 'success' | 'cancelled' | 'failed',
+    error?: string,
+    errorKind?: McpAuthErrorKind,
+  ): void {
     const prefix = entry.plugin === undefined ? undefined : `plugin-${entry.plugin.id}:`;
     const name = prefix !== undefined && entry.name.startsWith(prefix) ? entry.name.slice(prefix.length) : entry.name;
     const outcome = result === 'success' ? 'ok' : result === 'cancelled' ? 'cancelled' : 'error';
@@ -65,13 +79,13 @@ export function useMcpPanelActions(options: {
       origin: entry.source === 'plugin' ? 'marketplace' : 'custom',
       outcome,
     });
-    notifyMcpAuthOutcome(t, outcome, name, error);
+    notifyMcpAuthOutcome(t, outcome, name, error, errorKind);
   }
 
   async function onSaved(mode: 'create' | 'update'): Promise<void> {
     dialogOpen.value = false;
     if (mode === 'create' && mcpProjectId.value !== null) mcpProjectId.value = null;
-    await mcp.refresh(mcpProjectId.value);
+    await mcp.refresh(mcpProjectId.value, currentProjectId.value);
     showSuccessToast(t('plugins.mcp.saved'));
   }
 

@@ -52,7 +52,7 @@ async function attemptsOf(github, run, runs) {
   for (let attempt = 1; attempt <= run.finishedAttempts; attempt += 1) {
     const jobs = await github.jobs(run.id, attempt);
     const ran = jobs.filter(job => !earlier.some(({ name, started_at: startedAt }) => name === job.name && startedAt === job.started_at));
-    attempts.push({ run, attempt, jobs: ran, surfaces: superseded ? new Map() : surfacesOf(ran) });
+    attempts.push({ run, attempt, jobs: ran, surfaces: superseded && attempt === run.finishedAttempts ? new Map() : surfacesOf(ran) });
     earlier = jobs;
   }
   return attempts;
@@ -186,6 +186,8 @@ async function runsOf(github, watched, trigger) {
     const run = await github.run(trigger.id);
     recent.push({ id: run.id, attempt: run.run_attempt, sha: run.head_sha, url: run.html_url, event: run.event, createdAt: run.created_at, completed: run.status === 'completed', conclusion: run.conclusion });
   }
+  const head = await github.mainHead();
+  if (!recent.some(({ sha }) => sha === head)) recent.push({ attempt: 1, sha: head, createdAt: new Date().toISOString(), completed: false });
   return recent.map(run => {
     const finished = run.completed ? run.attempt : run.attempt - 1;
     return { ...run, finishedAttempts: String(run.id) === trigger?.id ? Math.max(finished, trigger.attempt) : finished };

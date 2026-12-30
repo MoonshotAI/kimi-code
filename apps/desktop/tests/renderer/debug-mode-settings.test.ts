@@ -102,4 +102,30 @@ describe('debug mode settings', () => {
 
     expect(reloaded().debugContextVisible.value).toBe(false);
   }, 60_000);
+
+  it('keeps the full debug mode description next to the lock notice when locked by ?debug=1', async () => {
+    const originalHref = window.location.href;
+    window.history.replaceState(null, '', '/?debug=1');
+    vi.resetModules();
+    try {
+      await mountSettings();
+      const { default: i18n } = await import('../../src/renderer/locale');
+      const fullHint = i18n.global.t('settings.debugModeHint');
+      const lockNotice = i18n.global.t('settings.debugModeLockedByUrl');
+      const debugSwitch = document.querySelector<HTMLButtonElement>(
+        `[role="switch"][aria-label="${i18n.global.t('settings.debugMode')}"]`,
+      )!;
+      const row = debugSwitch.closest('.settings-row')!;
+      const hints = [...row.querySelectorAll('.about-row-hint')].map((el) => el.textContent?.trim());
+
+      expect(debugSwitch.disabled).toBe(true);
+      expect(hints).toEqual([fullHint, lockNotice]);
+
+      (row as HTMLElement).click();
+      await flush();
+      expect(debugSwitch.getAttribute('aria-checked')).toBe('true');
+    } finally {
+      window.history.replaceState(null, '', originalHref);
+    }
+  }, 60_000);
 });

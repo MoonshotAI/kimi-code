@@ -5,6 +5,7 @@ import { useConfirmDialog } from '../../../src/renderer/client/composables/useCo
 import type { SendDrafts } from '../../../src/renderer/client/composables/useSendDrafts';
 import { createSendGates } from '../../../src/renderer/client/composables/useSendGates';
 import type { ChatGateVerdict } from '../../../src/renderer/client/client';
+import { authStore } from '../../../src/renderer/client/stores/auth';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import { workspacesStore } from '../../../src/renderer/client/stores/workspaces';
 
@@ -48,6 +49,7 @@ beforeEach(() => {
 
 afterEach(() => {
   if (useConfirmDialog().current.value) useConfirmDialog().settle(false);
+  authStore().resetAuth();
   sessionsStore().setActiveSessionId(undefined);
   workspacesStore().activeWorkspaceId = null;
 });
@@ -137,6 +139,59 @@ describe('createSendGates', () => {
     await answer(true);
 
     await vi.waitFor(() => expect(host.openModelPicker).toHaveBeenCalledExactlyOnceWith('s9'));
+    scope.stop();
+  });
+
+  it('asks to sign in again when the gate stops a send after the login was rejected', async () => {
+    const { gates, chatGate, host } = setup();
+    authStore().managedProviderStatus = 'revoked';
+    chatGate.ensureChatReady.mockResolvedValue('login');
+
+    const passed = gates.passChatGate();
+    await vi.waitFor(() =>
+      expect(useConfirmDialog().current.value).toMatchObject({
+        title: 'login.rejectedTitle',
+        message: 'login.rejectedMessage',
+        confirmLabel: 'login.relogin',
+      }),
+    );
+    useConfirmDialog().settle(true);
+
+    await expect(passed).resolves.toBe(false);
+    expect(host.openLogin).toHaveBeenCalledOnce();
+  });
+
+  it('prompts once to sign in again when the login is found rejected', async () => {
+    const { gates, host } = setup();
+    const scope = effectScope();
+    scope.run(() => gates.watchLoginRejected());
+
+    authStore().loginRejectedNotice = true;
+    await vi.waitFor(() =>
+      expect(useConfirmDialog().current.value).toMatchObject({
+        title: 'login.rejectedTitle',
+        confirmLabel: 'login.relogin',
+      }),
+    );
+    expect(authStore().loginRejectedNotice).toBe(false);
+    useConfirmDialog().settle(true);
+
+    await vi.waitFor(() => expect(host.openLogin).toHaveBeenCalledOnce());
+    await nextTick();
+    expect(useConfirmDialog().current.value).toBeNull();
+    scope.stop();
+  });
+
+  it('does not open login when the sign-in-again prompt is dismissed', async () => {
+    const { gates, host } = setup();
+    const scope = effectScope();
+    scope.run(() => gates.watchLoginRejected());
+
+    authStore().loginRejectedNotice = true;
+    await answer(false);
+    await nextTick();
+
+    expect(host.openLogin).not.toHaveBeenCalled();
     scope.stop();
   });
 

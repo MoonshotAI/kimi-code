@@ -1,34 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { appendContext } from '../../agent/contextMemory/stubs';
+import { appendContext, coreMessageFromContext } from '../../agent/contextMemory/stubs';
 
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { historyEntryFromContext } from '#/agent/loop/history';
+import { contextFromHistoryEntry } from '#/agent/loop/history';
 import { isCompactionSummaryMessage } from '#/agent/contextMemory/compactionHandoff';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFeatureManager } from '#/app/feature/featureManager';
+import { createUserMessage, type Message, type UserMessage } from '@moonshot-ai/core/llm/message';
 import { createTestAgent, openTestAgent, type TestAgentContext } from '../../harness';
 import {
   runWillBeginStepHooks,
   type StubLoop,
 } from '../../agent/loop/stubs';
 
-function userMessage(text: string): ContextMessage {
-  return {
-    role: 'user',
-    content: [{ type: 'text', text }],
-    origin: { kind: 'user' },
-  };
+function userMessage(text: string): UserMessage {
+  return createUserMessage(text, { origin: { kind: 'user' } });
 }
 
-function compactionSummary(text: string): ContextMessage {
-  return {
-    role: 'user',
-    content: [{ type: 'text', text }],
-    origin: { kind: 'compaction_summary' },
-  };
+function compactionSummary(text: string): UserMessage {
+  return createUserMessage(text, { origin: { kind: 'compaction_summary' } });
 }
 
 function lastText(context: IAgentLoopService): string | undefined {
@@ -44,7 +37,7 @@ describe('AgentReminderService', () => {
   let loop: StubLoop;
 
   beforeEach(async () => {
-    ctx = createTestAgent();
+    ctx = createTestAgent({ enableSpContextReminders: true }, );
     await ctx.open();
     context = ctx.get(IAgentLoopService);
     loop = ctx.get(IAgentLoopService) as StubLoop;
@@ -66,15 +59,16 @@ describe('AgentReminderService', () => {
     inserted: readonly ContextMessage[],
   ): void {
     const loop = ctx.get(IAgentLoopService);
-    const backing = [...loop.history()];
-    backing.splice(start, deleteCount, ...inserted);
-    loop.replaceHistory(backing.map(historyEntryFromContext), inserted.some(isCompactionSummaryMessage) ? 'compaction' : 'fork');
+    const backing: Message[] = loop.history().map(coreMessageFromContext);
+    const spliced = inserted.map((message) => contextFromHistoryEntry(message));
+    backing.splice(start, deleteCount, ...spliced.map(coreMessageFromContext));
+    loop.replaceHistory(backing, spliced.some(isCompactionSummaryMessage) ? 'compaction' : 'fork');
     ctx.get(IEventBus).publish(
       new ContextSpliced({
         agentId: 'main',
         start,
         deleteCount,
-        messages: [...inserted],
+        messages: spliced,
       }),
       ctx.agentContext,
     );
@@ -454,7 +448,7 @@ describe('AgentReminderService', () => {
   });
 
   it('installs effects only after restore and only once', async () => {
-    const local = await openTestAgent();
+    const local = await openTestAgent({ enableSpContextReminders: true }, );
     const localLoop = local.get(IAgentLoopService) as StubLoop;
     const localReminder = local.get(IAgentReminderService);
     let calls = 0;

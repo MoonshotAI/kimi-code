@@ -570,3 +570,98 @@ export function browserToolView(
     resultUnreadable: tool.status !== 'running' && hasOutput && data.result === undefined,
   };
 }
+
+function padTwo(part: number): string {
+  return String(part).padStart(2, '0');
+}
+
+function formatBrowserTimestamp(ms: number): string {
+  const date = new Date(ms);
+  if (Number.isNaN(date.getTime())) return String(ms);
+  return `${date.getFullYear()}-${padTwo(date.getMonth() + 1)}-${padTwo(date.getDate())} ${padTwo(date.getHours())}:${padTwo(date.getMinutes())}:${padTwo(date.getSeconds())}`;
+}
+
+function formatBrowserBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const scaled = bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `${scaled} · ${bytes} B`;
+}
+
+export function formatBrowserPlainValue(
+  value: BrowserValue | null,
+  t: (key: string) => string,
+): string {
+  if (value === null) return t('tools.browser.detail.empty');
+  switch (value.type) {
+    case 'number':
+      return String(value.value);
+    case 'bool':
+      return t(value.value ? 'tools.browser.detail.yes' : 'tools.browser.detail.no');
+    case 'duration':
+      return `${value.ms} ms`;
+    case 'time':
+      return formatBrowserTimestamp(value.ms);
+    case 'bytes':
+      return formatBrowserBytes(value.value);
+    case 'point':
+      return `(${value.x}, ${value.y})`;
+    case 'size':
+      return `${value.width} × ${value.height}`;
+    case 'region':
+      return `(${value.x}, ${value.y}) · ${value.width} × ${value.height}`;
+    case 'text':
+    case 'code':
+    case 'url':
+    case 'keys':
+    case 'element':
+      return '';
+  }
+}
+
+export const BROWSER_URL_LONG = 32;
+export const BROWSER_URL_HEAD = 16;
+
+export interface BrowserUrlParamPart {
+  readonly key: string;
+  readonly value: string | undefined;
+  readonly long: boolean;
+}
+
+export interface BrowserUrlParts {
+  readonly scheme: string;
+  readonly host: string;
+  readonly path: string;
+  readonly params: readonly BrowserUrlParamPart[];
+  readonly hash: string;
+}
+
+function decodeBrowserUrlPiece(value: string, whole: boolean): string {
+  try {
+    return whole ? decodeURI(value) : decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+export function parseBrowserUrlParts(rawUrl: string): BrowserUrlParts | undefined {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined;
+  const query = parsed.search.slice(1);
+  return {
+    scheme: `${parsed.protocol}//`,
+    host: parsed.username || parsed.password ? `${parsed.username}${parsed.password ? `:${parsed.password}` : ''}@${parsed.host}` : parsed.host,
+    path: decodeBrowserUrlPiece(parsed.pathname, true),
+    params: query === '' ? [] : query.split('&').map((pair) => {
+      const at = pair.indexOf('=');
+      const key = decodeBrowserUrlPiece(at === -1 ? pair : pair.slice(0, at), false);
+      const value = at === -1 ? undefined : decodeBrowserUrlPiece(pair.slice(at + 1), false);
+      return { key, value, long: value !== undefined && value.length > BROWSER_URL_LONG };
+    }),
+    hash: decodeBrowserUrlPiece(parsed.hash, true),
+  };
+}

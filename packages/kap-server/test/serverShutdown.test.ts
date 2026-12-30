@@ -1,8 +1,11 @@
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
 import { IFileSystemStorageService } from '@moonshot-ai/agent-core-v2';
 import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
 import { AGENT_WIRE_RECORD_KEY } from '@moonshot-ai/agent-core-v2/wire/record';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
-import { held, say } from '@moonshot-ai/testkit/model';
+import { agent, bash, held, say } from '@moonshot-ai/testkit/model';
 import { kapFixtures, type KapFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, onTestFinished, test as base, vi } from 'vitest';
 
@@ -13,6 +16,7 @@ import { PRODUCT_DEFAULT_READ_MODEL } from './helpers/readModel';
 const test = base.extend<KapFixtures<RunningServer>>(kapFixtures({
   startServer,
   env: PRODUCT_DEFAULT_READ_MODEL,
+  config: { extra: { task: { kill_grace_period_ms: 20_000 } } },
   serverOptions: { skipInstanceRegistry: false },
 }));
 
@@ -114,4 +118,38 @@ test('a turn whose end cannot be saved leaves no unhandled rejection behind, and
 
   await kap.server.close();
   expect(unhandled).toEqual([]);
+});
+
+test.skipIf(process.platform === 'win32')('closing the server lets a background command finish its cleanup within the grace period', async ({ kap, model }) => {
+  const inWorkspace = (name: string) => readFile(join(kap.home.workspace, name), 'utf8');
+  const command = `trap 'trap "" TERM; sleep 3; echo done > cleanup; exit 0' TERM; echo up > started; while true; do sleep 0.1; done`;
+  model.script(bash({ command, run_in_background: true, description: 'Serve requests' }), say('Started.'));
+  const session = await kap.createSession();
+  await kap.prompt(session.id, 'Start the server.', { permissionMode: 'yolo' });
+  await vi.waitFor(async () => {
+    expect(await inWorkspace('started')).toBe('up\n');
+    expect((await kap.session(session.id)).last_turn_outcome).toBe('completed');
+  });
+
+  await kap.server.close();
+
+  expect(await inWorkspace('cleanup')).toBe('done\n');
+});
+
+test('after a restart the model reads that a background subagent stopped because the session closed', async ({ kap, model }) => {
+  model.script(agent({ prompt: 'Look around.', description: 'explorer', run_in_background: true }), say('Started.'));
+  model.lane('subagent').script(held('thinking', say('Found it.')));
+  const session = await kap.createSession();
+  await kap.prompt(session.id, 'Explore the project.', { permissionMode: 'yolo' });
+  await model.hold('thinking').reached();
+  await vi.waitFor(async () => {
+    expect((await kap.session(session.id)).last_turn_outcome).toBe('completed');
+  });
+
+  await kap.restart();
+  model.script(say('It was stopped.'));
+  await kap.prompt(session.id, 'What did it find?');
+  expect((await kap.waitIdle(session.id)).last_turn_outcome).toBe('completed');
+  const seen = model.requests('main').at(-1)!.view.messages.map((message) => message.text).join('\n');
+  expect(seen).toContain('explorer was stopped. Reason: Session closed');
 });

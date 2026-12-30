@@ -1184,6 +1184,13 @@
             "description": {
               "type": "string"
             },
+            "disclosure": {
+              "enum": [
+                "inline",
+                "deferred"
+              ],
+              "type": "string"
+            },
             "has_present": {
               "type": "boolean"
             },
@@ -1214,6 +1221,12 @@
             },
             "session_id": {
               "minLength": 1,
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "title_template": {
               "type": "string"
             },
             "type": {
@@ -1377,6 +1390,13 @@
                   },
                   "skills": {
                     "$ref": "#/components/schemas/SessionEventSessionSessionWorktreeHeldPromptSkills"
+                  },
+                  "steer": {
+                    "enum": [
+                      "checking",
+                      "refused"
+                    ],
+                    "type": "string"
                   },
                   "user_message_id": {
                     "minLength": 1,
@@ -2004,6 +2024,14 @@
                     "permission": {},
                     "plan_mode": {
                       "type": "boolean"
+                    },
+                    "prompt_prediction": {
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
                     },
                     "providers": {
                       "additionalProperties": {
@@ -3235,6 +3263,9 @@
             "type": "string"
           },
           "request_id": {
+            "type": "string"
+          },
+          "thinking_effort": {
             "type": "string"
           },
           "timing": {

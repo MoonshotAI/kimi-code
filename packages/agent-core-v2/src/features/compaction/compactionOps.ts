@@ -1,6 +1,7 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { z } from 'zod';
 
+import { allowMissing } from '#/_base/utils/allowMissing';
 import { AgentEvent2, type AgentDomainTrait } from '#/app/event/event2';
 import { defineState } from '#/state/state';
 import {
@@ -22,7 +23,7 @@ export interface CompactionState {
 const fullCompactionBeginSchema = z.object({
   agentId: z.string(),
   instruction: z.string().optional(),
-  source: z.custom<CompactionSource>(),
+  source: allowMissing(z.custom<CompactionSource>()),
 });
 
 export class FullCompactionBegin extends AgentEvent2<

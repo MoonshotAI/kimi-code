@@ -86,6 +86,7 @@ test('scripts hear when a session starts, comes back and ends, and the first mes
   await model.listen();
   await writeKimiConfig(dataDir, {
     ...fakeModelConfig(model),
+    promptPrediction: { enabled: false },
     hooks: [
       hook('SessionStart', `
         note();
@@ -151,7 +152,7 @@ test('after the project moves to another folder, scripts run there', async ({ mo
   await writeFile(join(other, 'plan.md'), 'Ship it.');
   await model.listen();
   const events = ['UserPromptSubmit', 'TurnStarted', 'PreToolUse', 'PostToolUse', 'SubagentStart', 'SubagentStop', 'Stop', 'PreCompact', 'PostCompact', 'SessionEnd'];
-  await writeKimiConfig(dataDir, { ...fakeModelConfig(model), hooks: events.map((event) => hook(event)) });
+  await writeKimiConfig(dataDir, { ...fakeModelConfig(model), promptPrediction: { enabled: false }, hooks: events.map((event) => hook(event)) });
   const sessions = start(testHome);
   const projects = app!.accessor.get(IProjectService);
   const project = await projects.create({ root: workspace, additionalDirs: [other] });
@@ -178,7 +179,7 @@ test('a heartbeat script hears from an open session every minute for as long as 
   await mkdir(notesDir);
   await model.listen();
   const beat = hook('SessionHeartbeat');
-  await writeKimiConfig(testHome.dataDir, { ...fakeModelConfig(model), hooks: [hook('Interrupt')] });
+  await writeKimiConfig(testHome.dataDir, { ...fakeModelConfig(model), promptPrediction: { enabled: false }, hooks: [hook('Interrupt')] });
   model.script(say('Hello.'), say('Hello again.'), say('Goodbye.'));
   const sessions = start(testHome);
   const use = (...hooks: readonly object[]) => app!.accessor.get(IConfigService).replace('hooks', hooks);

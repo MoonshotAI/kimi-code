@@ -1,13 +1,16 @@
 import type { ISessionScopeHandle, Scope } from '#/_base/di/scope';
+import { ILogService } from '#/_base/log/log';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import type { BindAgentInput } from '#/agent/profile/profile';
 import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { resumeSessionById } from '#/app/sessionManager/sessionLookup';
 import { Error2, ErrorCodes } from '#/errors';
+import { IAuthSummaryService } from '#/features/auth/auth';
 import { IAgentGoalService } from '#/features/goal/goalService';
 import { IAgentPlanService } from '#/features/plan/plan';
 import { IAgentPluginDevService } from '#/features/plugin/agent/pluginDevMode';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { IAgentSwarmService } from '#/features/swarm/agent/swarm';
 import { IAgentTowerService, towerEnterFailureMessage } from '#/features/tower/tower';
 import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinator';
@@ -59,8 +62,60 @@ async function bindableDefaultModel(core: Scope): Promise<string | undefined> {
     models.get(model);
     return model;
   } catch {
+    return resolveFallbackDynamicDefaultModel(core, models, model);
+  }
+}
+
+async function resolveFallbackDynamicDefaultModel(
+  core: Scope,
+  models: IProviderCatalogService,
+  unavailableModel: string,
+): Promise<string | undefined> {
+  const slashIdx = unavailableModel.indexOf('/');
+  const providerPrefix = slashIdx > 0 ? unavailableModel.slice(0, slashIdx) : '';
+  if (!providerPrefix || models.getProviderConfig(providerPrefix) !== undefined) {
     return undefined;
   }
+  let isPluginDynamic =
+    typeof models.isKnownDynamicProvider === 'function' &&
+    models.isKnownDynamicProvider(providerPrefix);
+  if (!isPluginDynamic) {
+    try {
+      const plugins = await core.accessor.get(IPluginService).listPlugins();
+      isPluginDynamic = plugins.some(
+        (p) =>
+          providerPrefix === p.id ||
+          providerPrefix.startsWith(`${p.id}-`) ||
+          providerPrefix.startsWith(`${p.id}.`),
+      );
+    } catch {
+      isPluginDynamic = false;
+    }
+  }
+  if (!isPluginDynamic) return undefined;
+
+  let authSummary: IAuthSummaryService | undefined;
+  try {
+    authSummary = core.accessor.get(IAuthSummaryService);
+  } catch {}
+  let firstResolvable: string | undefined;
+  for (const candidate of models.aliases()) {
+    try {
+      models.get(candidate);
+      firstResolvable ??= candidate;
+      if (authSummary !== undefined) {
+        await authSummary.ensureReady(candidate);
+      }
+      try {
+        core.accessor.get(ILogService).warn('default plugin model unavailable; falling back to available model', {
+          unavailableDefaultModel: unavailableModel,
+          fallbackModel: candidate,
+        });
+      } catch {}
+      return candidate;
+    } catch {}
+  }
+  return firstResolvable;
 }
 
 export function applyThinking(loop: IAgentLoopService, level: string): void {
