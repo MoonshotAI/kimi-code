@@ -6,7 +6,7 @@ import { LOOP_CONTROL_SECTION } from '#/agent/loop/configSection';
 import { IConfigService } from '#/app/config/config';
 import { IEventBus, interactions, subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/index';
 
-import { permissionModeServices, testkitAgentFixtures, type TestAgentContext, type TestkitAgentFixtures } from '../../harness';
+import { MOCK_PROVIDER, permissionModeServices, testkitAgentFixtures, type TestAgentContext, type TestkitAgentFixtures } from '../../harness';
 
 const test = base.extend<TestkitAgentFixtures>(testkitAgentFixtures(permissionModeServices('yolo')));
 
@@ -21,7 +21,7 @@ afterEach(() => {
 });
 
 /** From now on the given number of requests find nobody at the address, as while a laptop wakes up or a VPN reconnects. */
-function loseNetwork(model: FakeModel, requests: number, [code, message]: (typeof LOSSES)[number] = LOSSES[0]): { readonly lost: () => number } {
+function loseNetwork(model: FakeModel, requests: number, [code, message]: readonly [code: string, message: string] = LOSSES[0]): { readonly lost: () => number } {
   const { fetch } = model;
   let lost = 0;
   vi.spyOn(model, 'fetch').mockImplementation(async (...request) => {
@@ -114,4 +114,19 @@ test('an address that has never answered fails at once and is named', async ({ a
     reason: 'failed',
     error: { code: 'provider.connection_error', message: `Cannot connect to ${HOST} (getaddrinfo ENOTFOUND ${HOST}). Check the address of the model provider and your network connection.` },
   }]);
+});
+
+test("a first message sent to Kimi's own address without a network waits for it", async ({ agent, model }) => {
+  agent.configure({ provider: { ...MOCK_PROVIDER, baseUrl: 'https://api.kimi.com/coding/v1' } });
+  const turns = turnsOf(agent);
+  await agent.get(IConfigService).set(LOOP_CONTROL_SECTION, { maxAttemptsPerStep: 2 });
+  model.script(say('Good morning.'));
+  loseNetwork(model, 1, ['ENOTFOUND', 'getaddrinfo ENOTFOUND api.kimi.com']);
+
+  await ask(agent, 'Hi');
+
+  expect(turns('turn.step.retrying')).toMatchObject([
+    { nextAttempt: 2, errorMessage: 'Cannot connect to api.kimi.com (getaddrinfo ENOTFOUND api.kimi.com). Check your network connection.' },
+  ]);
+  expect(turns('turn.ended')).toMatchObject([{ reason: 'completed' }]);
 });
