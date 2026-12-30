@@ -82,6 +82,7 @@ export default {
   lab: {
     betaGroup: 'Beta',
     betaGroupHint: 'Upcoming features that may be unstable',
+    betaEmpty: 'No Beta features yet',
     experimentalGroup: 'Experimental',
     experimentalGroupHint: 'Agent explorations — still evolving and may be unstable',
     enableAll: 'All',
