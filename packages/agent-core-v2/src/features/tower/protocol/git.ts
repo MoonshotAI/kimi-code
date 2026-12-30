@@ -197,11 +197,12 @@ export async function worktreeAddNewBranch(
 export async function worktreeRemove(
   cwd: string,
   path: string,
-  options: GitOptions = {},
+  options: GitOptions & { readonly force?: boolean } = {},
 ): Promise<void> {
-  await git(cwd, ['worktree', 'remove', '--force', path], {
+  const { force = true, ...gitOptions } = options;
+  await git(cwd, ['worktree', 'remove', ...(force ? ['--force'] : []), path], {
     timeoutMs: GIT_SLOW_TIMEOUT_MS,
-    ...options,
+    ...gitOptions,
   });
 }
 

@@ -4806,6 +4806,95 @@ describe('teardownClosedWave', () => {
     expect(second.failed).toEqual([]);
     expect((await store.recentLog(50)).join('\n')).not.toContain('worktree.remove.failed');
   });
+
+  it('skips symlink slots instead of removing their target worktrees', async () => {
+    const open = await setupMission({
+      title: 'symlink target',
+      scope: 'src/st/**',
+      file: 'src/st/a.ts',
+      content: 'a\n',
+      status: 'active',
+    });
+    const aliasAbs = store.abs(join('.tower/worktrees', 'wt-alias'));
+    await symlink(
+      worktreeOf(open),
+      aliasAbs,
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+
+    const summary = await store.teardownClosedWave({ liveAgentIds: new Set() });
+
+    expect(summary.removed).toEqual([]);
+    expect(summary.kept.map((item) => item.worktree)).not.toContain('wt-alias');
+    expect((await stat(worktreeOf(open))).isDirectory()).toBe(true);
+    expect(existsSync(aliasAbs)).toBe(true);
+  });
+
+  it('reports unregistered leftover directories as kept rather than already removed', async () => {
+    await mkdir(store.abs(join('.tower/worktrees', 'wt-leftover')), { recursive: true });
+
+    const summary = await store.teardownClosedWave();
+
+    expect(summary.removed).toEqual([]);
+    expect(summary.alreadyRemoved).toEqual([]);
+    expect(summary.kept).toEqual([
+      expect.objectContaining({
+        worktree: 'wt-leftover',
+        reason: expect.stringContaining('not a registered git worktree'),
+      }),
+    ]);
+    expect((await stat(store.abs(join('.tower/worktrees', 'wt-leftover')))).isDirectory()).toBe(true);
+  });
+
+  it('removes without --force so git refuses files written after the status check', async () => {
+    const closed = await setupMission({
+      title: 'late write',
+      scope: 'src/lw/**',
+      file: 'src/lw/a.ts',
+      content: 'base\n',
+      status: 'abandoned',
+    });
+    const absWt = worktreeOf(closed);
+    const originalRemove = towerGit.worktreeRemove;
+    const removeSpy = vi
+      .spyOn(towerGit, 'worktreeRemove')
+      .mockImplementation((cwd, target, options) => {
+        expect(options?.force).toBe(false);
+        return writeFile(join(absWt, 'late-output.tmp'), 'written during teardown\n').then(() =>
+          originalRemove(cwd, target, options),
+        );
+      });
+    try {
+      const summary = await store.teardownClosedWave();
+
+      expect(summary.removed).toEqual([]);
+      expect(summary.failed).toHaveLength(1);
+      expect(summary.failed[0]?.worktree).toBe(closed.worktree);
+      expect((await stat(absWt)).isDirectory()).toBe(true);
+      expect(await readFile(join(absWt, 'late-output.tmp'), 'utf8')).toBe('written during teardown\n');
+    } finally {
+      removeSpy.mockRestore();
+    }
+  });
+
+  it('surfaces worktree directory read errors other than ENOENT', async () => {
+    const closed = await setupMission({
+      title: 'scan error',
+      scope: 'src/se/**',
+      file: 'src/se/a.ts',
+      content: 'a\n',
+      status: 'abandoned',
+    });
+    const worktreesAbs = store.abs(join('.tower/worktrees'));
+    await rm(worktreesAbs, { recursive: true, force: true });
+    await writeFile(worktreesAbs, 'not a directory\n');
+
+    await expect(store.teardownClosedWave()).rejects.toThrow();
+
+    await rm(worktreesAbs, { force: true });
+    const missingDirSummary = await store.teardownClosedWave();
+    expect(missingDirSummary.alreadyRemoved).toContain(closed.worktree);
+  });
 });
 
 describe('addWorktree branch ownership', () => {

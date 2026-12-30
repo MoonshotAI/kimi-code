@@ -4,6 +4,7 @@ import {
   appendFile,
   type FileHandle,
   link,
+  lstat,
   mkdir,
   open,
   readFile,
@@ -3281,12 +3282,14 @@ export class TowerStore {
       .map((mission) => mission.worktree)
       .filter((slot) => closedSlots.has(slot));
 
-    const entries = await readdir(this.abs(WORKTREES_DIR), { withFileTypes: true }).catch(() => []);
+    const entries = await readdir(this.abs(WORKTREES_DIR), { withFileTypes: true }).catch(
+      (error: unknown) => {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+        throw error;
+      },
+    );
     const orphanSlots = entries
-      .filter(
-        (entry) =>
-          (entry.isDirectory() || entry.isSymbolicLink()) && !missionSlots.has(entry.name),
-      )
+      .filter((entry) => entry.isDirectory() && !missionSlots.has(entry.name))
       .map((entry) => entry.name)
       .toSorted();
     const slots = [...new Set([...closedMissionOrder, ...orphanSlots])];
@@ -3307,8 +3310,25 @@ export class TowerStore {
       TOWER_GIT_CONCURRENCY,
       async (slot): Promise<SlotOutcome> => {
         const absPath = this.abs(join(WORKTREES_DIR, slot));
-        if (!(await isRegisteredWorktree(this.repoRoot, absPath))) {
+        const entryStat = await lstat(absPath).catch(() => undefined);
+        if (entryStat === undefined) {
           return { kind: 'already', slot };
+        }
+        if (!entryStat.isDirectory()) {
+          return {
+            kind: 'kept',
+            slot,
+            reason: 'not a direct worktree directory (symlink or non-directory left in place)',
+            logReason: 'non-directory-slot',
+          };
+        }
+        if (!(await isRegisteredWorktree(this.repoRoot, absPath))) {
+          return {
+            kind: 'kept',
+            slot,
+            reason: 'directory on disk is not a registered git worktree (left for manual cleanup)',
+            logReason: 'unregistered-directory',
+          };
         }
         const liveAgent = state.roster.agents.find(
           (agent) => agent.worktree === slot && liveAgentIds.has(agent.agentId),
@@ -3340,7 +3360,7 @@ export class TowerStore {
                   logReason: 'uncommitted-changes',
                 };
           }
-          await worktreeRemove(this.repoRoot, absPath);
+          await worktreeRemove(this.repoRoot, absPath, { force: false });
           return { kind: 'removed', slot };
         } catch (error) {
           if (!existsSync(absPath)) return { kind: 'already', slot };
