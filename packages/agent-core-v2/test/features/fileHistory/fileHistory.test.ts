@@ -1,9 +1,28 @@
-import { Immer } from 'immer';
-import { describe, expect, it } from 'vitest';
+import { posix } from 'node:path';
 
+import { Immer } from 'immer';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import type { ToolCall } from '@moonshot-ai/core/llm/message';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
+
+import { SyncDescriptor } from '#/_base/di/descriptors';
+import { popConstructionFrame, pushConstructionFrame } from '#/_base/di/fiber';
+import { DisposableStore, toDisposable } from '#/_base/di/lifecycle';
+import { TestInstantiationService } from '#/_base/di/test';
 import { encodeWorkDirKey } from '#/_base/utils/workdir-slug';
-import type { FileBackupEntry, FileHistoryState } from '#/features/fileHistory/fileHistory';
-import { countLineDiff } from '#/features/fileHistory/fileHistoryService';
+import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { IAgentStateService } from '#/agent/state/agentState';
+import type {
+  AgentToolAfterContext,
+  AgentToolResultSettleHook,
+  IAgentToolExecutorService,
+} from '#/agent/toolExecutor/toolExecutor';
+import type { Environment } from '#/environment/environment';
+import { IAgentFileHistoryService, type FileBackupEntry, type FileHistoryState } from '#/features/fileHistory/fileHistory';
+import { AgentFileHistoryService, countLineDiff } from '#/features/fileHistory/fileHistoryService';
 import {
   dropFileHistorySession,
   FILE_HISTORY_SESSION_WINDOW,
@@ -18,8 +37,26 @@ import {
 } from '#/features/fileHistory/fileHistoryOps';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
+import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
+import { BlobStoreService } from '#/persistence/backends/node-fs/blobStoreService';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
+import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
+import { IBlobStore } from '#/persistence/interface/blobStore';
+import { IFileSystemStorageService } from '#/persistence/interface/storage';
+import type { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
+import type { ISessionContext } from '#/session/sessionContext/sessionContext';
+import type { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import type { ISessionWorkdir } from '#/session/workdir/workdir';
+import type { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import type { FoldContext } from '#/state/state';
+import { IEventDispatcher } from '#/state/eventDispatcher';
+import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
+import { IEventBus, type ISessionEventBus } from '#/app/event/eventBus';
+import { EventBusService } from '#/app/event/eventBusService';
+
+import { createFakeHostFs } from '../../tools/fixtures/fake-exec';
+import { stubToolExecutorEvents, type ToolExecutorEventStubs } from '../../agent/toolExecutor/stubs';
+import { registerTestAgentWire, registerTestEventDispatcher, testWireScope } from '../../wire/stubs';
 
 describe('file history session lists', () => {
   const ownListOf = (docs: JsonAtomicDocumentStore, dir: string) =>
@@ -474,5 +511,420 @@ describe('fileHistoryKey folds at scale', () => {
     const continued = foldEvents(events.slice(split), snapshot, structuredClone(reference));
     const fresh = foldEvents(events, freshState(), { checkpoints: [], tracked: [] });
     expect(continued).toEqual(fresh);
+  });
+});
+
+describe('AgentFileHistoryService late captures', () => {
+  // A background subagent can outlive the main turn that spawned it; its edits
+  // must still land on that ended turn instead of being dropped. The service is
+  // instantiated directly over stub collaborators, the tool-executor stub drives
+  // the beforeExecute/afterExecute hook points, and CoreLoopEvent publications
+  // drive the turn lifecycle.
+  let disposables: DisposableStore;
+  let ix: TestInstantiationService;
+  let executorEvents: ToolExecutorEventStubs;
+  let eventBus: IEventBus;
+  let blobs: IBlobStore;
+  let scopeCtx: IAgentScopeContext;
+  let files: Map<string, Uint8Array>;
+
+  const SCOPE = 'wire';
+  const KEY = 'file-history-late';
+  const WORK_DIR = '/ws';
+
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+
+  beforeEach(() => {
+    disposables = new DisposableStore();
+    ix = disposables.add(new TestInstantiationService());
+    ix.stub(IFileSystemStorageService, new InMemoryStorageService());
+    ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    ix.set(IEventBus, new SyncDescriptor(EventBusService));
+    registerTestAgentWire(ix, testWireScope(SCOPE, KEY), {
+      log: ix.get(IAppendLogStore),
+      eventBus: ix.get(IEventBus),
+    });
+    scopeCtx = makeAgentScopeContext({ agentId: 'main', agentScope: testWireScope(SCOPE, KEY) });
+    ix.stub(IAgentScopeContext, scopeCtx);
+    registerTestEventDispatcher(ix);
+    eventBus = ix.get(IEventBus);
+    const sessionBus = eventBus as Partial<ISessionEventBus>;
+    if (typeof sessionBus.activateAgent === 'function') {
+      sessionBus.activateAgent(scopeCtx.agentContext);
+    }
+    executorEvents = stubToolExecutorEvents();
+    blobs = new BlobStoreService(new InMemoryStorageService());
+    files = new Map();
+  });
+
+  afterEach(() => {
+    disposables.dispose();
+  });
+
+  function hostFs(): IHostFileSystem {
+    return createFakeHostFs({
+      stat: async (path: string) => {
+        const content = files.get(path);
+        if (content === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+        return { isFile: true, isDirectory: false, size: content.byteLength };
+      },
+      readBytes: async (path: string) => {
+        const content = files.get(path);
+        if (content === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+        return content;
+      },
+    });
+  }
+
+  function stubEnvironment(): IAgentEnvironmentService {
+    const environment = () => ({ fs: hostFs(), path: posix }) as unknown as Environment;
+    return {
+      _serviceBrand: undefined,
+      onDidChange: () => toDisposable(() => {}),
+      inspect: () => environment(),
+      isAvailable: () => true,
+      acquire: () => ({
+        environment: environment(),
+        track: <T extends { dispose(): void | Promise<void> }>(resource: T): T => resource,
+        dispose: () => {},
+      }),
+      acquireWhenReady: async () => ({
+        environment: environment(),
+        track: <T extends { dispose(): void | Promise<void> }>(resource: T): T => resource,
+        dispose: () => {},
+      }),
+      workspaceRoots: () => ({}) as unknown as ReturnType<IAgentEnvironmentService['workspaceRoots']>,
+    } as unknown as IAgentEnvironmentService;
+  }
+
+  function createService(
+    agentId = 'main',
+    options?: {
+      executor?: IAgentToolExecutorService;
+      lifecycle?: IAgentLifecycleService;
+      state?: IAgentStateService;
+    },
+  ): AgentFileHistoryService {
+    const ctx =
+      agentId === scopeCtx.agentId
+        ? scopeCtx
+        : makeAgentScopeContext({ agentId, agentScope: testWireScope(SCOPE, KEY) });
+    const workspace = {
+      workDir: WORK_DIR,
+      additionalDirs: [],
+    } as unknown as ISessionWorkspaceContext;
+    pushConstructionFrame({
+      ctor: AgentFileHistoryService,
+      config: undefined,
+      token: undefined,
+      host: undefined as never,
+    });
+    try {
+      return disposables.add(
+        new AgentFileHistoryService(
+          ctx,
+          options?.state ?? ix.get(IAgentStateService),
+          options?.executor ?? executorEvents.executor,
+          eventBus,
+          ix.get(IEventDispatcher),
+          stubEnvironment(),
+          blobs,
+          workspace,
+          {
+            _serviceBrand: undefined,
+            sessionId: 'test-session',
+            workspaceId: 'wd_test',
+            sessionDir: '/history-home/sessions/wd_test/test-session',
+            metaScope: 'sessions/wd_test/test-session/session-meta',
+            cwd: WORK_DIR,
+            scope: (subKey?: string): string =>
+              subKey === undefined || subKey === ''
+                ? 'sessions/wd_test/test-session'
+                : `sessions/wd_test/test-session/${subKey}`,
+          } as ISessionContext,
+          { cwd: WORK_DIR, environmentId: undefined } as unknown as ISessionWorkdir,
+          new JsonAtomicDocumentStore(ix.get(IFileSystemStorageService)),
+          {
+            readdir: async () => [],
+            remove: async () => {},
+          } as unknown as IHostFileSystem,
+          options?.lifecycle ?? ({ handleOf: () => undefined } as unknown as IAgentLifecycleService),
+          { primaryByWorkspace: {} } as unknown as ISessionProjectInfo,
+        ),
+      );
+    } finally {
+      popConstructionFrame();
+    }
+  }
+
+  function setFile(path: string, content: string): void {
+    files.set(path, encoder.encode(content));
+  }
+
+  async function fireMainEdit(path: string, turnId: number): Promise<void> {
+    const toolCall: ToolCall = { type: 'function', id: `call-${String(turnId)}`, name: 'Edit', arguments: null };
+    const execution = {
+      approvalRule: 'Edit',
+      display: { kind: 'file_io', operation: 'edit', path } as ToolInputDisplay,
+    };
+    await executorEvents.fireWillExecute(
+      { turnId, toolCall, execution, args: {} },
+      new AbortController().signal,
+    );
+  }
+
+  function startTurn(turnId: number): void {
+    emit({ type: 'step.started', turnId, step: 1, stepId: `step-${String(turnId)}` });
+  }
+
+  function endTurn(turnId: number): void {
+    emit({ type: 'turn.ended', promptIds: [], turnId, outcome: { type: 'done' } });
+  }
+
+  function emit(event: LoopEmitted): void {
+    eventBus.publish(new CoreLoopEvent({ agentId: 'main', event }), scopeCtx.agentContext);
+  }
+
+  async function blobText(key: string): Promise<string | undefined> {
+    const bytes = await blobs.get(scopeCtx.scope(), key);
+    return bytes === undefined ? undefined : decoder.decode(bytes);
+  }
+
+  interface SubagentEvents extends ToolExecutorEventStubs {
+    fireAfterExecute(path: string, turnId?: number): Promise<void>;
+  }
+
+  function createLinkedSubagent(main: AgentFileHistoryService): SubagentEvents {
+    const base = stubToolExecutorEvents();
+    let afterExecute: AgentToolResultSettleHook | undefined;
+    const executor: IAgentToolExecutorService = {
+      ...base.executor,
+      registerResultSettler: (hook: AgentToolResultSettleHook) => {
+        afterExecute = hook;
+        return toDisposable(() => {
+          if (afterExecute === hook) afterExecute = undefined;
+        });
+      },
+    };
+    const subState = {
+      contributeState: () => {},
+      get: () => ({ checkpoints: [], tracked: [] }),
+      has: () => false,
+      replayableKeys: () => [],
+      onDidContributeReplayable: () => ({ dispose() {} }),
+      onDidWithdrawReplayable: () => ({ dispose() {} }),
+    } as unknown as IAgentStateService;
+    createService('agent-1', {
+      executor,
+      state: subState,
+      lifecycle: {
+        handleOf: (id: string) =>
+          id === 'main'
+            ? {
+                accessor: {
+                  get: (token: unknown) =>
+                    token === IAgentFileHistoryService ? main : undefined,
+                },
+              }
+            : undefined,
+      } as unknown as IAgentLifecycleService,
+    });
+    return {
+      ...base,
+      executor,
+      fireAfterExecute: async (path: string, turnId = 0) => {
+        if (afterExecute === undefined) return;
+        const toolCall: ToolCall = {
+          type: 'function',
+          id: 'call-sub-0',
+          name: 'Write',
+          arguments: null,
+        };
+        await afterExecute({
+          call: toolCall,
+          taskId: 'stub-task',
+          args: {},
+          context: { origin: 'loop', turnId },
+          signal: new AbortController().signal,
+          prepared: {
+            approvalRule: 'Write',
+            display: { kind: 'file_io', operation: 'write', path } as ToolInputDisplay,
+          },
+          defer: () => {},
+          fields: {},
+          result: { toolCallId: toolCall.id, content: [], outcome: { type: 'success' } },
+          set: () => {},
+        } as unknown as AgentToolAfterContext);
+      },
+    };
+  }
+
+  async function fireSubagentWrite(
+    events: SubagentEvents,
+    path: string,
+    afterCapture?: () => void,
+  ): Promise<void> {
+    const toolCall: ToolCall = {
+      type: 'function',
+      id: 'call-sub-0',
+      name: 'Write',
+      arguments: null,
+    };
+    const execution = {
+      approvalRule: 'Write',
+      display: { kind: 'file_io', operation: 'write', path } as ToolInputDisplay,
+    };
+    const signal = new AbortController().signal;
+    await events.fireWillExecute({ turnId: 0, toolCall, execution, args: {} }, signal);
+    afterCapture?.();
+    await events.fireAfterExecute(path);
+  }
+
+  it('stays inactive on subagents without a main to forward to', async () => {
+    const service = createService('agent-1');
+    setFile('/ws/own.txt', 'subagent writes\n');
+
+    startTurn(1);
+    await fireMainEdit('/ws/own.txt', 1);
+    await service.settled();
+
+    expect(service.history().checkpoints).toEqual([]);
+    expect(service.history().tracked).toEqual([]);
+  });
+
+  it('keeps a captureForActiveTurn after the main turn has ended', async () => {
+    const service = createService();
+    setFile('/ws/late.txt', 'from-background-subagent\n');
+
+    startTurn(1);
+    endTurn(1);
+    await service.settled();
+    expect(service.history().checkpoints).toEqual([]);
+
+    await service.captureForActiveTurn('/ws/late.txt');
+    await service.settled();
+
+    const start = service
+      .history()
+      .checkpoints.find((c) => c.turnId === 1 && c.phase === 'start');
+    expect(start?.entries['late.txt']?.version).toBe(1);
+    expect(await blobText(start!.entries['late.txt']!.key!)).toBe('from-background-subagent\n');
+    expect(await service.turnRecorded(1)).toBe(true);
+  });
+
+  it('finalizes an ended turn after a late capture so changes() includes the write', async () => {
+    const service = createService();
+
+    startTurn(1);
+    endTurn(1);
+    await service.settled();
+    expect(await service.turnRecorded(1)).toBe(false);
+    expect(await service.changes(1)).toEqual([]);
+
+    await service.captureForActiveTurn('/ws/late.txt');
+    setFile('/ws/late.txt', 'from-background-subagent\n');
+    await service.captureForActiveTurn('/ws/late.txt');
+    await service.settled();
+
+    expect(await service.turnRecorded(1)).toBe(true);
+    expect(await service.changes(1)).toEqual([
+      { path: 'late.txt', status: 'added', additions: 1, deletions: 0 },
+    ]);
+  });
+
+  it('merges a late capture into an ended turn that already has an end checkpoint', async () => {
+    const service = createService();
+    setFile('/ws/a.txt', 'one\n');
+
+    startTurn(1);
+    await fireMainEdit('/ws/a.txt', 1);
+    await service.settled();
+    setFile('/ws/a.txt', 'two\n');
+    endTurn(1);
+    await service.settled();
+    expect(await service.changes(1)).toEqual([
+      { path: 'a.txt', status: 'modified', additions: 1, deletions: 1 },
+    ]);
+
+    await service.captureForActiveTurn('/ws/late.txt');
+    setFile('/ws/late.txt', 'after-end\n');
+    await service.captureForActiveTurn('/ws/late.txt');
+    await service.settled();
+
+    expect(await service.changes(1)).toEqual([
+      { path: 'a.txt', status: 'modified', additions: 1, deletions: 1 },
+      { path: 'late.txt', status: 'added', additions: 1, deletions: 0 },
+    ]);
+    expect(await service.turnRecorded(1)).toBe(true);
+  });
+
+  it('forwards a subagent edit onto the last ended main turn', async () => {
+    const main = createService();
+    startTurn(3);
+    const subEvents = createLinkedSubagent(main);
+    endTurn(3);
+    await main.settled();
+
+    await fireSubagentWrite(subEvents, '/ws/from-sub.txt', () => {
+      setFile('/ws/from-sub.txt', 'written-after-parent-ended\n');
+    });
+    await main.settled();
+
+    const start = main
+      .history()
+      .checkpoints.find((c) => c.turnId === 3 && c.phase === 'start');
+    expect(start?.entries['from-sub.txt']).toEqual({ key: null, version: 1 });
+    expect(await main.turnRecorded(3)).toBe(true);
+    expect(await main.changes(3)).toEqual([
+      { path: 'from-sub.txt', status: 'added', additions: 1, deletions: 0 },
+    ]);
+  });
+
+  it('keeps a subagent capture on its parent turn after a later main turn starts', async () => {
+    const main = createService();
+    startTurn(1);
+    const subEvents = createLinkedSubagent(main);
+    endTurn(1);
+    startTurn(2);
+    await main.settled();
+
+    await fireSubagentWrite(subEvents, '/ws/from-turn-1.txt', () => {
+      setFile('/ws/from-turn-1.txt', 'still-belongs-to-turn-1\n');
+    });
+    await main.settled();
+
+    expect(await main.changes(1)).toEqual([
+      { path: 'from-turn-1.txt', status: 'added', additions: 1, deletions: 0 },
+    ]);
+    expect(await main.changes(2)).toEqual([]);
+    expect(await main.turnRecorded(1)).toBe(true);
+    expect(
+      main.history().checkpoints.find((c) => c.turnId === 2)?.entries['from-turn-1.txt'],
+    ).toBeUndefined();
+  });
+
+  it('pins a captureForActiveTurn to the main turn that is active when it arrives', async () => {
+    const service = createService();
+    setFile('/ws/spawned.txt', 'during-turn-1\n');
+    startTurn(1);
+    await service.captureForActiveTurn('/ws/spawned.txt');
+    endTurn(1);
+    await service.settled();
+
+    startTurn(2);
+    setFile('/ws/late.txt', 'during-turn-2\n');
+    await service.captureForActiveTurn('/ws/late.txt');
+    await service.settled();
+
+    expect(
+      service.history().checkpoints.find((c) => c.turnId === 1)?.entries['spawned.txt'],
+    ).toBeDefined();
+    expect(
+      service.history().checkpoints.find((c) => c.turnId === 2)?.entries['late.txt'],
+    ).toBeDefined();
+    expect(
+      service.history().checkpoints.find((c) => c.turnId === 1)?.entries['late.txt'],
+    ).toBeUndefined();
   });
 });

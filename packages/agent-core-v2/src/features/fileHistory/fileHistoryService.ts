@@ -5,7 +5,7 @@ import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { IAgentToolExecutorService, type AgentToolDecisionContext } from '#/agent/toolExecutor/toolExecutor';
+import { IAgentToolExecutorService, type AgentToolAfterContext, type AgentToolDecisionContext } from '#/agent/toolExecutor/toolExecutor';
 import { toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
 import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
@@ -55,6 +55,9 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
 
   private queue: Promise<void> = Promise.resolve();
   private activeTurnId: number | undefined;
+  private lastEndedTurnId: number | undefined;
+  private parentTurnId: number | undefined;
+  private pendingLateCaptures: { path: string; turnId: number }[] = [];
   private orphanSweepDone = false;
 
   constructor(
@@ -76,9 +79,13 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
     super();
     this.agentState.contributeState(fileHistoryKey);
     if (this.agentCtx.agentId !== MAIN_AGENT_ID) {
+      this.parentTurnId = this.lookupParentTurnId();
       this._register(toolExecutor.registerHook({
         beforeExecute: (context) => this.captureSubagentBeforeExecute(context),
       }));
+      this._register(
+        toolExecutor.registerResultSettler((context) => this.onSubagentAfterExecute(context)),
+      );
       return;
     }
 
@@ -94,6 +101,7 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
         onEnded: (event, envelope) => {
           if (envelope.agentId !== this.agentCtx.agentId) return;
           if (this.activeTurnId === event.turnId) this.activeTurnId = undefined;
+          this.lastEndedTurnId = event.turnId;
           void this.enqueue(() => this.endCheckpoint(event.turnId));
         },
       }),
@@ -265,18 +273,50 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
     return this.enqueue(() => this.capture(path, context.context.turnId));
   }
 
+  private lookupParentTurnId(): number | undefined {
+    const main = this.agentLifecycle.handleOf(MAIN_AGENT_ID);
+    if (main === undefined) return undefined;
+    return main.accessor.get(IAgentFileHistoryService).captureTurnId();
+  }
+
   private captureSubagentBeforeExecute(context: AgentToolDecisionContext): Promise<void> | undefined {
     const path = editTargetPath(toolExecutionMetadata(context.prepared, context.call.name)?.display);
     if (path === undefined) return undefined;
     const main = this.agentLifecycle.handleOf(MAIN_AGENT_ID);
     if (main === undefined) return undefined;
-    return main.accessor.get(IAgentFileHistoryService).captureForActiveTurn(path);
+    const history = main.accessor.get(IAgentFileHistoryService);
+    const turnId = this.parentTurnId ?? history.captureTurnId();
+    if (turnId === undefined) return undefined;
+    this.pendingLateCaptures.push({ path, turnId });
+    return history.captureForActiveTurn(path, turnId);
   }
 
-  captureForActiveTurn(path: string): Promise<void> {
-    const turnId = this.activeTurnId;
-    if (turnId === undefined) return Promise.resolve();
-    return this.enqueue(() => this.capture(path, turnId));
+  private async onSubagentAfterExecute(
+    _context: Readonly<AgentToolAfterContext>,
+  ): Promise<void> {
+    const pending = this.pendingLateCaptures.shift();
+    if (pending !== undefined) {
+      const main = this.agentLifecycle.handleOf(MAIN_AGENT_ID);
+      if (main !== undefined) {
+        await main.accessor
+          .get(IAgentFileHistoryService)
+          .captureForActiveTurn(pending.path, pending.turnId);
+      }
+    }
+  }
+
+  captureTurnId(): number | undefined {
+    return this.activeTurnId ?? this.lastEndedTurnId;
+  }
+
+  captureForActiveTurn(path: string, turnId?: number): Promise<void> {
+    const resolved = turnId ?? this.activeTurnId ?? this.lastEndedTurnId;
+    if (resolved === undefined) return Promise.resolve();
+    const needsFinalize = this.activeTurnId !== resolved;
+    return this.enqueue(async () => {
+      await this.capture(path, resolved);
+      if (needsFinalize) await this.endCheckpoint(resolved, [this.pathKey(path)]);
+    });
   }
 
   private enqueue(op: () => Promise<void>): Promise<void> {
@@ -337,11 +377,12 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
     );
   }
 
-  private async endCheckpoint(turnId: number): Promise<void> {
+  private async endCheckpoint(turnId: number, onlyPaths?: readonly string[]): Promise<void> {
     const state = this.history();
-    if (state.checkpoints.some((c) => c.turnId === turnId && checkpointPhaseOf(c) === 'end')) {
-      return;
-    }
+    const existingEnd = state.checkpoints.find(
+      (c) => c.turnId === turnId && checkpointPhaseOf(c) === 'end',
+    );
+    if (existingEnd !== undefined && onlyPaths === undefined) return;
     const start = state.checkpoints.find(
       (c) => c.turnId === turnId && checkpointPhaseOf(c) === 'start',
     );
@@ -364,13 +405,23 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
       string,
       FileBackupEntry
     >;
-    for (const [pathKey, before] of Object.entries(start.entries)) {
+    if (existingEnd !== undefined) {
+      for (const [path, entry] of Object.entries(existingEnd.entries)) {
+        entries[path] = entry;
+      }
+    }
+    const pathKeys = onlyPaths ?? Object.keys(start.entries);
+    for (const pathKey of pathKeys) {
+      const before = Object.hasOwn(start.entries, pathKey) ? start.entries[pathKey] : undefined;
+      if (before === undefined) continue;
       const nextVersion = maxVersion(state.checkpoints, pathKey) + 1;
       const current = await this.readCurrent(pathKey);
       if (current === 'unreadable') continue;
       if (current === 'missing') {
         if (before.key !== null || before.oversize === true) {
           entries[pathKey] = { key: null, version: nextVersion };
+        } else {
+          delete entries[pathKey];
         }
         continue;
       }
@@ -387,11 +438,16 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
             size: current.oversizeBytes,
             mtimeMs: current.mtimeMs,
           };
+        } else {
+          delete entries[pathKey];
         }
         continue;
       }
       const contentHash = sha256(current);
-      if (before.contentHash === contentHash) continue;
+      if (before.contentHash === contentHash) {
+        delete entries[pathKey];
+        continue;
+      }
       entries[pathKey] = await this.backup(pathKey, nextVersion, current, contentHash);
     }
 
