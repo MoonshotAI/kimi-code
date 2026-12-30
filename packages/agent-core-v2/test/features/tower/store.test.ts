@@ -4897,6 +4897,75 @@ describe('teardownClosedWave', () => {
   });
 });
 
+describe('teardown parallelism and cancellation', () => {
+  beforeEach(async () => {
+    await store.init();
+  });
+
+  it('removes worktrees with bounded parallelism while keeping report order stable', async () => {
+    const missions: TowerMission[] = [];
+    for (let index = 0; index < 8; index++) {
+      missions.push(
+        await setupMission({
+          title: `parallel clean ${String(index)}`,
+          scope: `src/p${String(index)}/**`,
+          file: `src/p${String(index)}/a.ts`,
+          content: `${String(index)}\n`,
+        }),
+      );
+    }
+    const originalRemove = towerGit.worktreeRemove;
+    let active = 0;
+    let maxActive = 0;
+    const removeSpy = vi.spyOn(towerGit, 'worktreeRemove').mockImplementation(async (cwd, target, options) => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      try {
+        await delay(20 + (active % 3) * 20);
+        return await originalRemove(cwd, target, options);
+      } finally {
+        active -= 1;
+      }
+    });
+    try {
+      const report = await store.teardown();
+      expect(maxActive).toBeGreaterThan(1);
+      expect(maxActive).toBeLessThanOrEqual(8);
+      expect(report).toEqual(
+        missions.map((mission) => `removed ${join('.tower/worktrees', mission.worktree)}`),
+      );
+    } finally {
+      removeSpy.mockRestore();
+    }
+  });
+
+  it('propagates abort instead of recording failed removals and forwards signal to git removal', async () => {
+    await Promise.all(
+      Array.from({ length: 4 }, (_, index) =>
+        setupMission({
+          title: `abort clean ${String(index)}`,
+          scope: `src/ab${String(index)}/**`,
+          file: `src/ab${String(index)}/a.ts`,
+          content: `${String(index)}\n`,
+        }),
+      ),
+    );
+    const controller = new AbortController();
+    const removeSpy = vi.spyOn(towerGit, 'worktreeRemove').mockImplementation((_cwd, _target, options) => {
+      options?.signal?.throwIfAborted();
+      controller.abort(new Error('teardown cancelled'));
+      options?.signal?.throwIfAborted();
+      return Promise.resolve();
+    });
+    try {
+      await expect(store.teardown({ signal: controller.signal })).rejects.toThrow('teardown cancelled');
+    } finally {
+      removeSpy.mockRestore();
+    }
+    expect((await store.recentLog(50)).join('\n')).not.toContain('worktree.remove.failed');
+  });
+});
+
 describe('addWorktree branch ownership', () => {
   beforeEach(async () => {
     await store.init();

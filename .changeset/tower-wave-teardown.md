@@ -4,4 +4,4 @@
 "kimi-code-app": patch
 ---
 
-Tower wave-close worktree auto-cleanup (`tower.merge` / abandon closing all missions, clean closed and `.tower/worktrees/` orphan worktrees, non-force removal, dirty/symlink guards) and manual `tower.teardown()` partial cleanup.
+Tower worktree cleanup: wave-close auto-cleanup (`tower.merge` / abandon closing all missions, clean closed and `.tower/worktrees/` orphan worktrees, non-force removal, dirty/symlink guards), bounded parallel `tower.teardown()` with abort support, and `tower.teardown()` partial cleanup.

@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 
@@ -206,22 +207,42 @@ export async function worktreeRemove(
   });
 }
 
-export async function isRegisteredWorktree(repoRoot: string, path: string): Promise<boolean> {
-  const gitDir = await tryGit(path, ['rev-parse', '--git-dir']);
-  if (gitDir === null) return false;
-  const commonDir = await tryGit(repoRoot, ['rev-parse', '--git-common-dir']);
-  if (commonDir === null) return false;
-  const adminRoot = join(
+export async function worktreeAdminRoot(
+  repoRoot: string,
+  options: GitOptions = {},
+): Promise<string | null> {
+  const commonDir = await tryGit(repoRoot, ['rev-parse', '--git-common-dir'], options);
+  if (commonDir === null) return null;
+  return join(
     await realpath(resolve(await realpath(repoRoot), commonDir.trim())),
     'worktrees',
   );
+}
+
+export async function isRegisteredWorktree(
+  repoRoot: string,
+  path: string,
+  options: GitOptions & { readonly adminRoot?: string | null } = {},
+): Promise<boolean> {
+  if (!existsSync(path)) return false;
+  const { adminRoot: presetAdminRoot, ...gitOptions } = options;
+  const gitDir = await tryGit(path, ['rev-parse', '--git-dir'], gitOptions);
+  if (gitDir === null || gitOptions.signal?.aborted === true) return false;
+  const adminRoot =
+    presetAdminRoot !== undefined
+      ? presetAdminRoot
+      : await worktreeAdminRoot(repoRoot, gitOptions);
+  if (adminRoot === null) return false;
   const resolved = resolve(await realpath(path), gitDir.trim());
   const inside = relative(adminRoot, resolved);
   return inside.length > 0 && !inside.startsWith('..') && !isAbsolute(inside);
 }
 
-export async function isWorktreeDirty(path: string): Promise<boolean> {
-  return (await git(path, ['status', '--porcelain'])).trim().length > 0;
+export async function isWorktreeDirty(
+  path: string,
+  options: GitOptions = {},
+): Promise<boolean> {
+  return (await git(path, ['status', '--porcelain'], options)).trim().length > 0;
 }
 
 async function hasMergeHead(cwd: string): Promise<boolean> {

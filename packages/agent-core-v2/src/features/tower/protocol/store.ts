@@ -47,6 +47,7 @@ import {
   tryGit,
   worktreeAdd,
   worktreeAddNewBranch,
+  worktreeAdminRoot,
   worktreeRemove,
   type GitOptions,
 } from './git';
@@ -249,6 +250,7 @@ export interface TowerTeardownOptions {
   readonly exclude?: readonly string[];
   readonly dryRun?: boolean;
   readonly liveAgentIds?: ReadonlySet<string>;
+  readonly signal?: AbortSignal;
 }
 
 export interface TowerClosedWaveTeardownSummary {
@@ -3179,6 +3181,8 @@ export class TowerStore {
   }
 
   async teardown(options: TowerTeardownOptions = {}): Promise<readonly string[]> {
+    const { signal } = options;
+    signal?.throwIfAborted();
     const state = await this.load();
     const dryRun = options.dryRun === true;
     const force = options.force === true;
@@ -3192,72 +3196,144 @@ export class TowerStore {
         : trimmed;
       excluded.set(short, raw);
     }
+
+    const liveAgentByWorktree = new Map<string, TowerRosterEntry>();
+    for (const agent of state.roster.agents) {
+      if (agent.worktree !== undefined && liveAgentIds.has(agent.agentId)) {
+        if (!liveAgentByWorktree.has(agent.worktree)) {
+          liveAgentByWorktree.set(agent.worktree, agent);
+        }
+      }
+    }
+    const adminRoot =
+      state.missions.length > 0
+        ? await worktreeAdminRoot(this.repoRoot, { signal })
+        : null;
+    signal?.throwIfAborted();
+
+    const planned = state.missions.map((mission) => ({
+      mission,
+      rel: join(WORKTREES_DIR, mission.worktree),
+      absPath: this.abs(join(WORKTREES_DIR, mission.worktree)),
+      wasExcluded: excluded.delete(mission.worktree),
+    }));
+
+    type TeardownOutcome =
+      | { readonly kind: 'already'; readonly mission: TowerMission; readonly rel: string }
+      | {
+          readonly kind: 'kept';
+          readonly mission: TowerMission;
+          readonly rel: string;
+          readonly reason: string;
+          readonly log: Record<string, string | number | undefined>;
+        }
+      | { readonly kind: 'would-remove'; readonly rel: string }
+      | { readonly kind: 'removed'; readonly mission: TowerMission; readonly rel: string }
+      | {
+          readonly kind: 'failed';
+          readonly mission: TowerMission;
+          readonly rel: string;
+          readonly reason: string;
+        };
+
+    const outcomes = await mapWithConcurrency(
+      planned,
+      TOWER_FILE_IO_CONCURRENCY,
+      async (item): Promise<TeardownOutcome> => {
+        signal?.throwIfAborted();
+        const { mission, rel, absPath, wasExcluded } = item;
+        if (
+          !(await isRegisteredWorktree(this.repoRoot, absPath, { signal, adminRoot }))
+        ) {
+          signal?.throwIfAborted();
+          return { kind: 'already', mission, rel };
+        }
+        if (wasExcluded) {
+          return {
+            kind: 'kept',
+            mission,
+            rel,
+            reason: 'excluded',
+            log: { reason: 'excluded' },
+          };
+        }
+        const liveAgent = liveAgentByWorktree.get(mission.worktree);
+        if (liveAgent !== undefined) {
+          return {
+            kind: 'kept',
+            mission,
+            rel,
+            reason: `live agent: ${liveAgent.name}`,
+            log: { reason: 'live-agent', agent: liveAgent.name },
+          };
+        }
+        if (!force && (await isWorktreeDirty(absPath, { signal }))) {
+          return {
+            kind: 'kept',
+            mission,
+            rel,
+            reason: 'uncommitted changes — rerun with force to remove',
+            log: { reason: 'uncommitted-changes' },
+          };
+        }
+        if (dryRun) return { kind: 'would-remove', rel };
+        try {
+          signal?.throwIfAborted();
+          await worktreeRemove(this.repoRoot, absPath, { signal });
+          return { kind: 'removed', mission, rel };
+        } catch (error) {
+          if (signal?.aborted === true) throw error;
+          return {
+            kind: 'failed',
+            mission,
+            rel,
+            reason: error instanceof Error ? error.message : String(error),
+          };
+        }
+      },
+    );
+
     const report: string[] = [];
-    const kept = async (
-      mission: TowerMission,
-      rel: string,
-      reason: string,
-      log: Record<string, string | number | undefined>,
-    ): Promise<void> => {
-      report.push(`${dryRun ? 'would keep' : 'kept'} ${rel} (${reason})`);
-      if (!dryRun) {
-        await this.appendLog(TOWER_NAME, 'worktree.keep', {
-          worktree: mission.worktree,
-          ...log,
-        });
-      }
-    };
-    for (const mission of state.missions) {
-      const rel = join(WORKTREES_DIR, mission.worktree);
-      const absPath = this.abs(rel);
-      const wasExcluded = excluded.delete(mission.worktree);
-      if (!(await isRegisteredWorktree(this.repoRoot, absPath))) {
-        report.push(`already removed ${rel}`);
-        if (!dryRun) {
-          await this.appendLog(TOWER_NAME, 'worktree.remove.skipped', {
-            worktree: mission.worktree,
-            reason: 'already-removed',
-          });
-        }
-        continue;
-      }
-      if (wasExcluded) {
-        await kept(mission, rel, 'excluded', { reason: 'excluded' });
-        continue;
-      }
-      const liveAgent = state.roster.agents.find(
-        (agent) => agent.worktree === mission.worktree && liveAgentIds.has(agent.agentId),
-      );
-      if (liveAgent !== undefined) {
-        await kept(mission, rel, `live agent: ${liveAgent.name}`, {
-          reason: 'live-agent',
-          agent: liveAgent.name,
-        });
-        continue;
-      }
-      if (!force) {
-        if (await isWorktreeDirty(absPath)) {
-          await kept(mission, rel, 'uncommitted changes — rerun with force to remove', {
-            reason: 'uncommitted-changes',
-          });
-          continue;
-        }
-      }
-      if (dryRun) {
-        report.push(`would remove ${rel}`);
-        continue;
-      }
-      try {
-        await worktreeRemove(this.repoRoot, absPath);
-        report.push(`removed ${rel}`);
-        await this.appendLog(TOWER_NAME, 'worktree.remove', { worktree: mission.worktree });
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        report.push(`failed to remove ${rel}: ${reason}`);
-        await this.appendLog(TOWER_NAME, 'worktree.remove.failed', {
-          worktree: mission.worktree,
-          reason,
-        });
+    for (const outcome of outcomes) {
+      switch (outcome.kind) {
+        case 'already':
+          report.push(`already removed ${outcome.rel}`);
+          if (!dryRun) {
+            await this.appendLog(TOWER_NAME, 'worktree.remove.skipped', {
+              worktree: outcome.mission.worktree,
+              reason: 'already-removed',
+            });
+          }
+          break;
+        case 'kept':
+          report.push(`${dryRun ? 'would keep' : 'kept'} ${outcome.rel} (${outcome.reason})`);
+          if (!dryRun) {
+            await this.appendLog(TOWER_NAME, 'worktree.keep', {
+              worktree: outcome.mission.worktree,
+              ...outcome.log,
+            });
+          }
+          break;
+        case 'would-remove':
+          report.push(`would remove ${outcome.rel}`);
+          break;
+        case 'removed':
+          report.push(`removed ${outcome.rel}`);
+          if (!dryRun) {
+            await this.appendLog(TOWER_NAME, 'worktree.remove', {
+              worktree: outcome.mission.worktree,
+            });
+          }
+          break;
+        case 'failed':
+          report.push(`failed to remove ${outcome.rel}: ${outcome.reason}`);
+          if (!dryRun) {
+            await this.appendLog(TOWER_NAME, 'worktree.remove.failed', {
+              worktree: outcome.mission.worktree,
+              reason: outcome.reason,
+            });
+          }
+          break;
       }
     }
     for (const original of excluded.values()) {
@@ -3270,8 +3346,12 @@ export class TowerStore {
   }
 
   async teardownClosedWave(
-    options: { readonly liveAgentIds?: ReadonlySet<string> } = {},
+    options: {
+      readonly liveAgentIds?: ReadonlySet<string>;
+      readonly signal?: AbortSignal;
+    } = {},
   ): Promise<TowerClosedWaveTeardownSummary> {
+    options.signal?.throwIfAborted();
     const state = await this.load();
     const liveAgentIds = options.liveAgentIds ?? new Set<string>();
     const missionSlots = new Set(state.missions.map((mission) => mission.worktree));
@@ -3293,6 +3373,11 @@ export class TowerStore {
       .map((entry) => entry.name)
       .toSorted();
     const slots = [...new Set([...closedMissionOrder, ...orphanSlots])];
+    const adminRoot =
+      slots.length > 0
+        ? await worktreeAdminRoot(this.repoRoot, { signal: options.signal })
+        : null;
+    options.signal?.throwIfAborted();
 
     type SlotOutcome =
       | { readonly kind: 'already'; readonly slot: string }
@@ -3309,6 +3394,7 @@ export class TowerStore {
       slots,
       TOWER_GIT_CONCURRENCY,
       async (slot): Promise<SlotOutcome> => {
+        options.signal?.throwIfAborted();
         const absPath = this.abs(join(WORKTREES_DIR, slot));
         const entryStat = await lstat(absPath).catch(() => undefined);
         if (entryStat === undefined) {
@@ -3322,7 +3408,13 @@ export class TowerStore {
             logReason: 'non-directory-slot',
           };
         }
-        if (!(await isRegisteredWorktree(this.repoRoot, absPath))) {
+        if (
+          !(await isRegisteredWorktree(this.repoRoot, absPath, {
+            signal: options.signal,
+            adminRoot,
+          }))
+        ) {
+          options.signal?.throwIfAborted();
           return {
             kind: 'kept',
             slot,
@@ -3342,7 +3434,10 @@ export class TowerStore {
           };
         }
         try {
-          const status = await git(absPath, ['status', '--porcelain']);
+          const status = await git(absPath, ['status', '--porcelain'], {
+            signal: options.signal,
+          });
+          options.signal?.throwIfAborted();
           const statusLines = status.split('\n').filter((line) => line.trim().length > 0);
           if (statusLines.length > 0) {
             const untrackedOnly = statusLines.every((line) => line.startsWith('??'));
@@ -3360,9 +3455,13 @@ export class TowerStore {
                   logReason: 'uncommitted-changes',
                 };
           }
-          await worktreeRemove(this.repoRoot, absPath, { force: false });
+          await worktreeRemove(this.repoRoot, absPath, {
+            force: false,
+            signal: options.signal,
+          });
           return { kind: 'removed', slot };
         } catch (error) {
+          if (options.signal?.aborted === true) throw error;
           if (!existsSync(absPath)) return { kind: 'already', slot };
           return {
             kind: 'failed',
