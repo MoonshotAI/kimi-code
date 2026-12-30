@@ -24,7 +24,7 @@
 | `keys-reject-and-approve-in-the-window` | 刚发完消息、手还在键盘上时弹出审批：按 Esc 拒绝，命令不执行；下一条按 Enter 批准，命令执行 | #6818 | 契约 |
 | `enter-approves-only-this-once` | 按 Enter 只批准眼前这一条，同一条命令再来时仍然问；按 Ctrl/Cmd+Enter 才在本会话里不再问 | #6818 | 契约：两个按键的批准范围不同。TUI 的批准本来就用按键选范围，不在这里重复 |
 | `half-typed-message-survives-an-approval` | 输入框里还有没发出去的话时，后台 agent 弹出审批；批准和拒绝之后，那句话都还在，也能照原样发出去 | 核对 #7246 的终端误报修复时发现没有用例查 | 契约：审批前后输入框内容不变。造景：用撤回把话放进输入框，因为各端都有这个动作。ACP 排除是协议如此：输入框归编辑器管 |
-| `repository-edits-run-without-asking` | 项目是 git 仓库时，macOS 和 Linux 上改仓库里的文件、新建文件不再问，Windows 上仍然问；写 `.git/hooks` 三个系统都要问，拒绝后钩子不存在 | 原来的场景几乎都在仓库外跑，没有一条走用户最常走的这条路 | 契约：写 `.git/hooks` 一定要问。现状：仓库里的普通文件不问，Windows 除外（引擎的 `git-cwd-write-approve` 只认 POSIX 路径）；这一点和界面、文档里“改文件会逐一确认”的说明不一致，产品改了行为就跟着改 |
+| `repository-edits-run-without-asking` | 项目是 git 仓库时，macOS 和 Linux 上改仓库里的文件、新建文件不再问，Windows 上仍然问；写 `.git/hooks` 三个系统都要问，拒绝后钩子不存在 | 原来的场景几乎都在仓库外跑，没有一条走用户最常走的这条路 | 契约：写 `.git/hooks` 一定要问。现状：仓库里的普通文件不问，Windows 除外（引擎的 `git-cwd-write-approve` 只认 POSIX 路径）；产品改了行为就跟着改，界面和文档的说明也要一起改 |
 
 ## 不在这里
 
