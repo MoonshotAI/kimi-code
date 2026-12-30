@@ -16,7 +16,17 @@ import {
 import { successfulExecutor } from './core/executor';
 import { usableOutputOf } from '@moonshot-ai/core/llm/policy/settle';
 import { contextFromHistoryEntry } from '#/agent/loop/history';
+import { AgentLoopRequestObserver, type ResolvedRequestContext } from '#/agent/loop/requestObservation';
+import { SessionRequestAttributionService } from '#/session/requestAttribution/requestAttributionService';
+import { AgentStateService } from '#/agent/state/agentStateService';
+import { ContextAppendLoopEvent } from '#/agent/contextMemory/contextEvents';
+import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { ILogService } from '#/_base/log/log';
+import { ITelemetryService } from '#/app/telemetry/telemetry';
+import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
+import { IEventDispatcher } from '#/state/eventDispatcher';
 import { createAssistantMessage, createUserMessage, type ToolCall, type UserMessage } from '@moonshot-ai/core/llm/message';
+import type { ThinkingEffort } from '@moonshot-ai/core/llm/request';
 import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { TurnCancel } from '#/agent/loop/turnOps';
@@ -218,7 +228,7 @@ describe('loop journal restore', () => {
       systemPromptHash: 'h',
       toolsHash: 't',
       messageCount: 1,
-      attempt: '1',
+      attempt: 1,
     });
     journal.append({
       type: 'llm.retry',
@@ -248,7 +258,7 @@ describe('loop journal restore', () => {
       systemPromptHash: 'h',
       toolsHash: 't',
       messageCount: 1,
-      attempt: '2',
+      attempt: 2,
     });
     journal.append({ type: 'message.appended', turnId: 0, step: 1, source: 'llm', message: assistant('recovered') });
     journal.append({ type: 'step.ended', turnId: 0, step: 1, outcome: { type: 'done' } });
@@ -430,6 +440,24 @@ describe('loop journal restore', () => {
       journal.append({ type: 'turn.started', promptIds: [], turnId: 0, trigger: 'normal' });
       journal.append({ type: 'message.appended', turnId: 0, step: 0, source: 'normal', message: entry });
       journal.append({ type: 'step.started', turnId: 0, step: 1, stepId: 'step-1' });
+      journal.append({
+        type: 'llm.ended',
+        turnId: 0,
+        step: 1,
+        outcome: {
+          type: 'done',
+          usage: answer.attributes!.usage!,
+          timing: {
+            firstTokenLatencyMs: 100,
+            streamDurationMs: 200,
+            requestBuildMs: 30,
+            serverFirstTokenMs: 70,
+            serverDecodeMs: 150,
+            clientConsumeMs: 50,
+            clientBlockedMs: 20,
+          },
+        },
+      });
       journal.append({ type: 'message.appended', turnId: 0, step: 1, source: 'llm', message: answer });
       journal.append({
         type: 'tool.started',
@@ -442,15 +470,6 @@ describe('loop journal restore', () => {
         turnId: 0,
         step: 1,
         outcome: { type: 'done' },
-        timing: {
-          firstTokenLatencyMs: 100,
-          streamDurationMs: 200,
-          requestBuildMs: 30,
-          serverFirstTokenMs: 70,
-          serverDecodeMs: 150,
-          clientConsumeMs: 50,
-          clientBlockedMs: 20,
-        },
       });
       await journal.settled();
 
@@ -726,7 +745,7 @@ describe('loop journal terminal records', () => {
         error: {
           code: 'loop.max_steps_exceeded',
           name: 'LoopError',
-          message: 'Turn exceeded maxSteps=2. If max_steps_per_turn is too small, raise it in config.toml (loop_control.max_steps_per_turn), or run "/update-config" to update it, then "/reload".',
+          message: 'Turn exceeded maxSteps=2. Raise loop_control.max_steps_per_turn in config.toml (takes effect without /reload for subsequent turns) or run "/update-config" to update it.',
           details: { maxSteps: 2 },
           retryable: false,
         },
@@ -734,6 +753,55 @@ describe('loop journal terminal records', () => {
       { turnId: 2, reason: 'blocked', error: { code: 'prompt.blocked' }, promptIds: [] },
     ]);
     expect(records.filter((record) => record.type === 'turn.prompt').map((record) => record['turnId'])).not.toContain(2);
+  });
+
+  it('writes resolved thinking effort into step.end and keeps it through wire serialization and event schema parsing', () => {
+    const records: WireRecord[] = [];
+    const attribution = new SessionRequestAttributionService();
+    const observer = new AgentLoopRequestObserver(
+      {} as ILogService,
+      {} as ITelemetryService,
+      {} as IEventDispatcher,
+      {} as ISessionUsageService,
+      { agentId: 'main' } as IAgentScopeContext,
+      new AgentStateService(),
+      attribution,
+    );
+    const context = (thinkingEffort: ThinkingEffort, step: number): ResolvedRequestContext => ({
+      model: {
+        id: 'example-model',
+        protocol: 'openai',
+        spec: { provider: 'openai', name: 'example-model' },
+        endpoint: { baseUrl: 'https://api.example.com/v1' },
+      },
+      modelAlias: 'example',
+      thinkingEffort,
+      systemPrompt: '',
+      messages: [],
+      contextRevision: 0,
+      promptCacheProbe: undefined,
+      source: { type: 'turn', turnId: 0, step },
+      logFields: {},
+      runtime: { historyRevision: () => 0 },
+    });
+
+    const journal = new LoopJournal(memoryWire(records), 'main', undefined, { events: new EventBusService(), attribution });
+    observer.noteModel(context('high', 1));
+    observer.noteModel(context('off', 2));
+    attribution.noteModel('main', 0, 4, { model: 'example-model', provider: 'openai', isKfc: false });
+
+    journal.append({ type: 'turn.started', promptIds: ['p0'], turnId: 0, trigger: 'normal', message: prompt('p0') });
+    for (const step of [1, 2, 3, 4]) {
+      journal.append({ type: 'step.started', turnId: 0, step, stepId: `step-${String(step)}` });
+      journal.append({ type: 'message.appended', turnId: 0, step, source: 'llm', message: assistant(`answer ${String(step)}`) });
+      journal.append({ type: 'step.ended', turnId: 0, step, outcome: { type: 'done' } });
+    }
+
+    const stepEnds = records
+      .filter((record) => record.type === 'context.append_loop_event')
+      .map((record) => ContextAppendLoopEvent.schema.parse(JSON.parse(JSON.stringify(record))).event)
+      .filter((event): event is Extract<LoopRecordedEvent, { type: 'step.end' }> => event.type === 'step.end');
+    expect(stepEnds.map((event) => event.thinkingEffort)).toEqual(['high', 'off', undefined, undefined]);
   });
 
   it('commits TurnEnded through the dispatcher and publishes CoreLoopEvent after wire enqueue before drain and flush', async () => {

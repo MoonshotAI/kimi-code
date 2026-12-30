@@ -55,6 +55,7 @@ export interface RefreshProviderModelsOptions {
 export interface RetiredModel {
   readonly from: string;
   readonly to: string;
+  readonly fromDisplayName: string;
 }
 
 export interface IProviderDiscoveryService {

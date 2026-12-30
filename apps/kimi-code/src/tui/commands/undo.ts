@@ -2,6 +2,8 @@ import type { Component } from '@moonshot-ai/pi-tui';
 import type { ContextMessage } from '@moonshot-ai/kimi-code-sdk';
 import { isKimiError } from '@moonshot-ai/kimi-code-sdk/lite';
 
+import { t } from '#/tui/i18n';
+
 import { WelcomeComponent } from '../components/chrome/welcome';
 import { CompactionComponent } from '../components/dialogs/compaction';
 import {
@@ -42,7 +44,12 @@ export async function handleUndoCommand(
   args: string = '',
 ): Promise<void> {
   if (host.state.appState.streamingPhase !== 'idle') {
-    host.showError('Cannot undo while streaming — press Esc or Ctrl-C first.');
+    host.showError(
+      t({
+        en: 'Cannot undo while streaming — press Esc or Ctrl-C first.',
+        zh: '正在生成回复，无法撤销。先按 Esc 或 Ctrl-C 中断。',
+      }),
+    );
     return;
   }
 
@@ -54,13 +61,18 @@ export async function handleUndoCommand(
 
   const count = parseUndoCount(trimmed);
   if (count === undefined) {
-    host.showError('Usage: /undo [count], where count is a positive integer.');
+    host.showError(
+      t({
+        en: 'Usage: /undo [count], where count is a positive integer.',
+        zh: '用法：/undo [数量]，数量为正整数。',
+      }),
+    );
     return;
   }
 
   const session = host.session;
   if (session === undefined) {
-    host.showError(NO_ACTIVE_SESSION_MESSAGE);
+    host.showError(t(NO_ACTIVE_SESSION_MESSAGE));
     return;
   }
 
@@ -76,14 +88,14 @@ export async function handleUndoCommand(
 async function undoByCount(host: SlashCommandHost, count: number): Promise<boolean> {
   const session = host.session;
   if (session === undefined) {
-    host.showError(NO_ACTIVE_SESSION_MESSAGE);
+    host.showError(t(NO_ACTIVE_SESSION_MESSAGE));
     return false;
   }
 
   const entries = host.state.transcriptEntries;
   const lastUserIndex = findUndoAnchorEntryIndex(entries, count);
   if (lastUserIndex === undefined) {
-    showUndoLimitStatus(host, 'Nothing to undo.');
+    showUndoLimitStatus(host, t({ en: 'Nothing to undo.', zh: '没有可撤销的内容。' }));
     return false;
   }
 
@@ -100,11 +112,17 @@ async function undoByCount(host: SlashCommandHost, count: number): Promise<boole
       return false;
     }
     if (isSessionStaleError(error)) {
-      host.showStatus('Loaded updates from another client. Review and run /undo again.', 'warning');
+      host.showStatus(
+        t({
+          en: 'Loaded updates from another client. Review and run /undo again.',
+          zh: '已加载其他客户端的更新。确认后重新运行 /undo。',
+        }),
+        'warning',
+      );
       return false;
     }
     const message = formatErrorMessage(error);
-    host.showError(`Failed to undo: ${message}`);
+    host.showError(t({ en: `Failed to undo: ${message}`, zh: `撤销失败：${message}` }));
     return false;
   }
 
@@ -157,7 +175,7 @@ async function undoByCount(host: SlashCommandHost, count: number): Promise<boole
 
 async function showUndoSelector(host: SlashCommandHost): Promise<void> {
   if (host.session === undefined) {
-    host.showError(NO_ACTIVE_SESSION_MESSAGE);
+    host.showError(t(NO_ACTIVE_SESSION_MESSAGE));
     return;
   }
 
@@ -286,13 +304,32 @@ function createUndoChoices(
 ): readonly UndoChoice[] {
   if (maxCount <= 0) return [];
   const anchors = activeUndoAnchorEntries(entries, children).anchors.slice(-maxCount);
-  return anchors.map((entry, index) => ({
-    id: entry.id,
-    count: anchors.length - index,
-    input: formatUndoChoiceInput(entry),
-    inlineSkillActivations: entry.inlineSkillActivations,
-    label: formatUndoChoiceLabel(entry),
-  }));
+  return anchors.map((anchor, index) => {
+    const entry = withEntriesSentTogether(entries, anchor);
+    return {
+      id: entry.id,
+      count: anchors.length - index,
+      input: formatUndoChoiceInput(entry),
+      inlineSkillActivations: entry.inlineSkillActivations,
+      label: formatUndoChoiceLabel(entry),
+    };
+  });
+}
+
+function withEntriesSentTogether(
+  entries: readonly TranscriptEntry[],
+  anchor: TranscriptEntry,
+): TranscriptEntry {
+  const together = [anchor];
+  for (let i = entries.indexOf(anchor) + 1; i > 0 && entries[i]?.sentWithPrevious === true; i++) {
+    together.push(entries[i]!);
+  }
+  if (together.length === 1) return anchor;
+  return {
+    ...anchor,
+    content: together.map((entry) => entry.content).join('\n\n'),
+    imageAttachmentIds: together.flatMap((entry) => entry.imageAttachmentIds ?? []),
+  };
 }
 
 function activeUndoAnchorEntries(
@@ -306,9 +343,9 @@ function activeUndoAnchorEntries(
     return {
       anchors: children
         .slice(lastCompactionChildIndex + 1)
+        .filter(isUndoAnchorComponent)
         .map((child) => getTranscriptComponentEntry(child))
-        .filter((entry): entry is TranscriptEntry => entry !== undefined)
-        .filter(isUndoAnchorEntry),
+        .filter((entry): entry is TranscriptEntry => entry !== undefined),
       stoppedAtCompaction: true,
     };
   }
@@ -328,31 +365,32 @@ function formatUndoChoiceLabel(
   entry: TranscriptEntry,
 ): string {
   if (entry.kind === 'skill_activation') {
-    const name = singleLine(
-      entry.skillName ?? entry.content.replace(/^Activated skill:\s*/, ''),
-    );
+    const name = singleLine(entry.skillName ?? '');
     const args = singleLine(entry.skillArgs ?? '');
-    if (name.length === 0) return 'Skill: unknown';
+    if (name.length === 0) return t({ en: 'Skill: unknown', zh: '技能：未知' });
     return args.length > 0 ? `/${name} ${args}` : `/${name}`;
   }
   if (entry.kind === 'plugin_command' && entry.pluginCommandData !== undefined) {
-    return formatPluginCommandSlash(entry.pluginCommandData) ?? 'User message';
+    return (
+      formatPluginCommandSlash(entry.pluginCommandData) ?? t({ en: 'User message', zh: '用户消息' })
+    );
   }
 
   const content = singleLine(entry.content);
   const imageCount = entry.imageAttachmentIds?.length ?? 0;
   if (content.length > 0) return content;
   if (imageCount > 0) {
-    return `User message (${String(imageCount)} ${imageCount === 1 ? 'image' : 'images'})`;
+    return t({
+      en: `User message (${String(imageCount)} ${imageCount === 1 ? 'image' : 'images'})`,
+      zh: `用户消息（${String(imageCount)} 张图片）`,
+    });
   }
-  return 'User message';
+  return t({ en: 'User message', zh: '用户消息' });
 }
 
 function formatUndoChoiceInput(entry: TranscriptEntry): string {
   if (entry.kind === 'skill_activation') {
-    const name = singleLine(
-      entry.skillName ?? entry.content.replace(/^Activated skill:\s*/, ''),
-    );
+    const name = singleLine(entry.skillName ?? '');
     const args = singleLine(entry.skillArgs ?? '');
     if (name.length === 0) return '';
     return args.length > 0 ? `/${name} ${args}` : `/${name}`;
@@ -378,17 +416,26 @@ function formatUndoLimitMessage(
   requestedCount: number,
   availability: UndoAvailability,
 ): string {
-  const reason = availability.stoppedAtCompaction ? ' after the last compaction' : '';
+  const { maxCount, stoppedAtCompaction } = availability;
+  const reason = stoppedAtCompaction ? ' after the last compaction' : '';
   const requested = formatPromptCount(requestedCount);
-  const max = formatPromptCount(availability.maxCount);
-  return `Cannot undo ${requested}; only ${max} can be undone in the active context${reason}.`;
+  const max = formatPromptCount(maxCount);
+  return t({
+    en: `Cannot undo ${requested}; only ${max} can be undone in the active context${reason}.`,
+    zh: stoppedAtCompaction
+      ? `无法撤销 ${requestedCount} 条提示词，上次压缩之后最多可撤销 ${maxCount} 条。`
+      : `无法撤销 ${requestedCount} 条提示词，当前上下文中最多可撤销 ${maxCount} 条。`,
+  });
 }
 
 function formatNothingToUndoMessage(availability: UndoAvailability): string {
   if (availability.stoppedAtCompaction) {
-    return 'Nothing to undo after the last compaction.';
+    return t({
+      en: 'Nothing to undo after the last compaction.',
+      zh: '上次压缩之后没有可撤销的内容。',
+    });
   }
-  return 'Nothing to undo.';
+  return t({ en: 'Nothing to undo.', zh: '没有可撤销的内容。' });
 }
 
 function formatPromptCount(count: number): string {
@@ -426,7 +473,7 @@ function undoLimitFromError(
 
 function isUndoAnchorEntry(entry: TranscriptEntry): boolean {
   return (
-    entry.kind === 'user' ||
+    (entry.kind === 'user' && entry.shellCommand !== true && entry.sentWithPrevious !== true) ||
     (entry.kind === 'skill_activation' &&
       entry.skillTrigger === 'user-slash' &&
       entry.bundledWithPrompt !== true) ||
@@ -461,7 +508,7 @@ function isUndoContextEntry(entry: TranscriptEntry): boolean {
       return true;
     case 'status':
     case 'goal':
-      return entry.turnId !== undefined;
+      return entry.turnId !== undefined || entry.shellCommand === true;
     case 'welcome':
       return false;
   }
@@ -496,6 +543,7 @@ function removeUndoContextComponents(
       isUndoContextComponent(child)
     ) {
       host.state.transcriptContainer.removeChild(child);
+      if (child instanceof AgentSwarmProgressComponent) child.dispose();
     }
   }
 }
@@ -503,7 +551,7 @@ function removeUndoContextComponents(
 function isUndoAnchorComponent(child: Component): boolean {
   const entry = getTranscriptComponentEntry(child);
   return (
-    child instanceof UserMessageComponent ||
+    (child instanceof UserMessageComponent && (entry === undefined || isUndoAnchorEntry(entry))) ||
     (child instanceof SkillActivationComponent &&
       child.trigger === 'user-slash' &&
       entry?.bundledWithPrompt !== true) ||

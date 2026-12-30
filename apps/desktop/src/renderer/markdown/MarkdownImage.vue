@@ -1,13 +1,13 @@
 <script lang="ts">
 import type { InjectionKey } from 'vue';
 
-export const MarkdownImageUrlsKey: InjectionKey<(src: string) => { url: string; path?: string } | undefined> = Symbol('markdown-image-urls');
+export const MarkdownImageUrlsKey: InjectionKey<(src: string) => { url: string; path?: string; convert?: boolean; onError?: () => void } | undefined> = Symbol('markdown-image-urls');
 </script>
 
 <script setup lang="ts">
 import { computed, inject, nextTick, onMounted, ref, watch, type ComponentPublicInstance } from 'vue';
 import { ImageNode, type ImageNodeProps } from 'markstream-vue';
-import { retainImageObjectUrl } from '../core/lib';
+import { acquireLocalImage } from './lib/localImageUrls';
 import { OpenMarkdownImageKey } from '../core/contracts';
 import { MarkdownImageSizesKey } from './lib/imageSizes';
 
@@ -22,12 +22,12 @@ const loadedSrc = ref<string | null>(null);
 
 const src = computed(() => props.node?.src ?? '');
 const direct = computed(() => imageUrls?.(src.value));
-const directSrc = computed(() => direct.value?.url);
+const directSrc = ref<string>();
 const displaySrc = computed(() => directSrc.value ?? src.value);
-watch(directSrc, (url, _, onCleanup) => {
-  if (!url) return;
-  const release = retainImageObjectUrl(url);
-  if (release) onCleanup(release);
+watch([() => direct.value?.url, () => direct.value?.convert] as const, ([url, convert], _, onCleanup) => {
+  const display = url ? acquireLocalImage(url, { convert }) : undefined;
+  directSrc.value = display?.url;
+  if (display?.release) onCleanup(display.release);
 }, { immediate: true });
 const info = computed(() => (sizes && src.value ? sizes.lookup(src.value) : undefined));
 const sizeStyle = computed(() => {
@@ -60,6 +60,10 @@ function imageAlt(): string | undefined {
 
 function onLoad() {
   remember(imageElement());
+}
+
+function onError() {
+  if (directSrc.value?.startsWith('blob:')) direct.value?.onError?.();
 }
 
 function onClick([event, src]: [event: Event, src: string]) {
@@ -99,6 +103,7 @@ function onKeydown(event: KeyboardEvent) {
       decoding="async"
       :tabindex="openImage ? 0 : undefined"
       @load="onLoad"
+      @error="onError"
       @click="onClick([$event, directSrc])"
       @keydown="onKeydown"
     />

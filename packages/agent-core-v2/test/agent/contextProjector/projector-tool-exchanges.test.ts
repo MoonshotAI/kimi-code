@@ -4,6 +4,7 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { ILogService, type ILogger } from '#/_base/log/log';
 import { shouldRenderWallTime } from '#/agent/contextMemory/toolResultRender';
 import type { ContextMessage } from '#/agent/contextMemory/types';
+import { projectionInputFromContext } from '#/agent/loop/history';
 import { AgentLoopRequestObserver } from '#/agent/loop/requestObservation';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -132,7 +133,7 @@ describe('projector tool-exchange normalization', () => {
     fn: typeof projectMessages | typeof projectMessagesStrict,
   ): readonly Message[] {
     const notices: LlmNoticeInput[] = [];
-    const projected = fn(history, {
+    const projected = fn(projectionInputFromContext(history), {
       renderWallTime: shouldRenderWallTime,
       report: (notice) => notices.push(notice),
     });

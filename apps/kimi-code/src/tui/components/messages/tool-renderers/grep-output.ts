@@ -25,7 +25,7 @@ export interface GlobStats {
 }
 
 const NOTICE =
-  /^(?:No matches found|No non-sensitive matches found|Found \d+ total (?:non-sensitive )?occurrences? across |Found \d+ matches$|Filtered \d+ sensitive file|Results truncated to \d+ lines|\[Output truncated at \d+ bytes|Grep timed out after |Glob timed out after |Glob completed with warnings|\[stdout truncated at |\[Truncated at |Only the first |\d+ matching files? (?:is|are) excluded by ignore files|Some paths could not be read|\(\+\d+ more\)$|rg: )/;
+  /^(?:No matches found|No non-sensitive matches found|Found \d+ total (?:non-sensitive )?occurrences? across |Found \d+ matches$|Filtered \d+ sensitive file|Results truncated to \d+ lines|\[Output truncated at \d+ bytes|Grep timed out after |Glob timed out after |Glob completed with warnings|\[stdout truncated at |\[Truncated at |Only the first |\d+ matching files? (?:is|are) excluded by ignore files|Files covered by a .+ deny rule are never included|Some paths could not be read|\(\+\d+ more\)$|rg: )/;
 
 const COUNT_SUMMARY = /^Found (\d+) total (?:non-sensitive )?occurrences? across (\d+) files?\.$/m;
 const PAGINATION_TOTAL = /^Results truncated to \d+ lines \(total: (\d+)/m;

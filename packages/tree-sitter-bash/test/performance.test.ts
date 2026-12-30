@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
+import { descendantsOfType } from '#/node';
 import { parse } from '#/parse';
+
+import { budgetInputs } from './helpers/budget-inputs';
+import { expectRealBudget, parseWithElapsedTime } from './helpers/parse-budget';
 
 function realisticScript(): string {
   const block = `deploy() {
@@ -74,18 +78,23 @@ describe('performance smoke', () => {
     console.log(`typical command: ${(perParse * 1000).toFixed(0)}µs per parse`);
   });
 
-  it('a 500KB heredoc body parses within the default budget (few nodes)', () => {
-    const source = `cat <<EOF\n${'line of text\n'.repeat(40_000)}EOF`;
+  it('a 500KB heredoc body parses within the default budget (few nodes)', async () => {
+    const { source } = budgetInputs.manyLines();
     expect(source.length).toBeGreaterThan(500_000);
-    const start = performance.now();
-    const full = parse(source, { timeoutMs: Number.POSITIVE_INFINITY });
-    const fullElapsed = performance.now() - start;
-    expect(full.ok).toBe(true);
-    expect(fullElapsed).toBeLessThan(250);
-    let result = parse(source);
-    for (let attempt = 0; !result.ok && attempt < 4; attempt += 1) {
-      result = parse(source);
-    }
+    await expectRealBudget('manyLines', source);
+  });
+
+  it('preserves all 40,000 heredoc lines before the deadline without exhausting the node budget', () => {
+    const result = parseWithElapsedTime(budgetInputs.manyLines().source, 49);
     expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.hasError).toBe(false);
+    const content = descendantsOfType(result.rootNode, 'heredoc_content');
+    expect(content).toHaveLength(1);
+    expect(content[0]!.text).toBe('line of text\n'.repeat(40_000));
+  });
+
+  it('aborts the 40,000-line heredoc at the 50ms deadline', () => {
+    expect(parseWithElapsedTime(budgetInputs.manyLines().source, 50)).toEqual({ ok: false, reason: 'aborted' });
   });
 });

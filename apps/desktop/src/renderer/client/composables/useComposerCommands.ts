@@ -1,4 +1,5 @@
 import { TOWER_STATUS_PROMPT, TOWER_TEARDOWN_PROMPT, skillCommandArgs, stripSkillPrefix } from '../../core/lib';
+import { skillArgsAfterLeadingPill } from '../../editor/features/mention';
 import type { AttachmentEntry } from '../../editor/features/attachment';
 import type { ComposerDocumentSnapshot } from '../../editor/model';
 import { t } from '../client/deps';
@@ -24,6 +25,7 @@ export interface CommandPayload {
   restoreText?: string;
   skillName?: string;
   skillPath?: string;
+  skillPicked?: boolean;
   restoreEntries?: AttachmentEntry[];
   snapshot?: ComposerDocumentSnapshot;
   editText?: string;
@@ -193,11 +195,13 @@ export function createComposerCommands(deps: ComposerCommandsDeps) {
   }
 
   async function runSkill(payload: CommandPayload, draft: SendDraft): Promise<void> {
-    const { cmd, attachments, restoreText, snapshot, skillName, skillPath } = payload;
+    const { cmd, attachments, restoreText, snapshot, skillName, skillPath, skillPicked } = payload;
     const space = cmd.indexOf(' ');
     const name = skillName ?? stripSkillPrefix((space === -1 ? cmd : cmd.slice(0, space)).slice(1));
     const args = skillName
-      ? skillCommandArgs(cmd, skillName, restoreText)
+      ? skillPicked === true
+        ? skillArgsAfterLeadingPill(skillCommandArgs(cmd, skillName, restoreText), { name: skillName, path: skillPath })
+        : skillCommandArgs(cmd, skillName, restoreText)
       : space === -1
         ? undefined
         : cmd.slice(space + 1).trim() || undefined;

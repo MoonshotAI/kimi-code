@@ -27,7 +27,8 @@ scenario(
 
     const requests = model.requests('main');
     expect(requests, '前提：信任文件夹后及重启前后共三次主通道请求').toHaveLength(3);
-    expect(requests.every((request) => request.view.system.includes(instructions.trim())), '信任后每轮及重启后，系统提示词都包含项目指令').toBe(true);
+    expect(requests.every((request) => request.texts('user').some((text) => text.includes(instructions.trim()))), '信任后每轮及重启后，请求都带着项目指令').toBe(true);
+    expect(requests.map((request) => request.remindersSinceReply.filter((text) => text.includes(instructions.trim())).length), '项目指令只随首轮交给模型一次，没有改动时重启后不重复').toEqual([1, 0, 0]);
     const main = model.promptCache().filter((entry) => entry.role === 'main');
     expect(main.slice(1).map((entry) => entry.baseline), '信任后的连续对话及重启后逐次接续缓存前缀').toEqual(main.slice(0, -1).map((entry) => entry.request));
     expect(main.every((entry) => entry.break === undefined), '信任后的连续对话及重启都没有打断提示词缓存').toBe(true);

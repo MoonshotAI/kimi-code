@@ -23,6 +23,7 @@ import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/cl
 import { heldPromptFixture, sessionWorktree } from '../../../src/renderer/client/testing/worktreeFixtures';
 import { agentState } from './agentFrames';
 import { networkError } from './daemonErrors';
+import './clientModulesLoaded';
 
 const clientApiMock: Record<string, unknown> = {};
 
@@ -60,10 +61,18 @@ function endedTurn(ordinal: number, extra: Partial<ConversationTurn> = {}): Conv
 }
 
 async function compileClientModules(): Promise<void> {
-  await Promise.all([import('../../../src/renderer/client/client/startKimiClient'), import('../../../src/renderer/client/stores/warnings')]);
+  await Promise.all([
+    import('../../../src/renderer/client/client/startKimiClient'),
+    import('../../../src/renderer/client/stores/warnings'),
+    import('../../../src/renderer/client/stores'),
+    import('../../../src/renderer/client/composables'),
+  ]);
 }
 
 await compileClientModules();
+
+let activeBootGeneration = 0;
+let cancelActiveBoot: (() => void) | undefined;
 
 beforeEach(() => {
   initClientApi(createFakeKimiWebApi(clientApiMock as never));
@@ -71,6 +80,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  activeBootGeneration += 1;
+  cancelActiveBoot?.();
+  cancelActiveBoot = undefined;
   vi.useRealTimers();
   resetClientApi();
   resetKimiClientDeps();
@@ -113,7 +125,12 @@ async function boot(
 ) {
   vi.stubGlobal('WebSocket', class {});
   vi.resetModules();
+  const generation = ++activeBootGeneration;
+  const assertCurrent = () => {
+    if (generation !== activeBootGeneration) throw new Error('test boot was superseded before it finished');
+  };
   const { initClientApi: initFreshClientApi } = await import('../../../src/renderer/client/client/api');
+  assertCurrent();
   initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
   const sessions = (opts.sessionIds ?? ['s1']).map(session);
   let handlers: KimiEventHandlers | undefined;
@@ -152,10 +169,10 @@ async function boot(
       capabilities: {},
       openInApps: [],
       dangerousBypassAuth: false,
-      experimentalFlags: opts.promptPrediction === true ? { prompt_prediction: true } : {},
+      experimentalFlags: {},
       backend: 'v2' as const,
     })),
-    getConfig: vi.fn(async () => ({ providers: {}, defaultModel: 'model-1' })),
+    getConfig: vi.fn(async () => ({ providers: {}, defaultModel: 'model-1', promptPrediction: { enabled: opts.promptPrediction === true } })),
     listModels: vi.fn(async () => []),
     listProviders: vi.fn(async () => []),
     listWorkspaces: vi.fn(async () => [{ id: 'workspace-1', root: '/workspace', name: 'Workspace', sessionCount: sessions.length }]),
@@ -194,14 +211,24 @@ async function boot(
   for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
   Object.assign(clientApiMock, api);
 
-  const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
+  const [{ startKimiClient }, { warningsStore }, stores, hooks] = await Promise.all([
+    import('../../../src/renderer/client/client/startKimiClient'),
+    import('../../../src/renderer/client/stores/warnings'),
+    import('../../../src/renderer/client/stores'),
+    import('../../../src/renderer/client/composables'),
+  ]);
+  assertCurrent();
   startKimiClient();
-  const { warningsStore } = await import('../../../src/renderer/client/stores/warnings');
-  const stores = await import('../../../src/renderer/client/stores');
-  const hooks = await import('../../../src/renderer/client/composables');
-  await hooks.useWorkspaceBoot().load();
+  const workspaceBoot = hooks.useWorkspaceBoot();
+  cancelActiveBoot = () => workspaceBoot.cancel();
+  await workspaceBoot.load();
+  assertCurrent();
   await hooks.useSessionSelection().selectSession('s1');
-  if (opts.deferPages !== true) await vi.waitFor(() => expect(stores.sessionShellStore().sessionLoading).toBe(false));
+  assertCurrent();
+  if (opts.deferPages !== true) {
+    await vi.waitFor(() => expect(stores.sessionShellStore().sessionLoading).toBe(false));
+    assertCurrent();
+  }
 
   const frame = (sid: string, next: ConversationFrame) => handlers!.onConversation?.(sid, 'main', next);
   const agentStatus = (sid: string, status: AppAgentState['status'] | 'compacting', extra: Partial<AppAgentState> = {}) =>
@@ -1033,6 +1060,95 @@ describe('conversation events in the client', () => {
     expect(h.hooks.useSessionActivity().working.value).toBe(false);
   });
 
+  describe('a steered message whose prompt script runs', () => {
+    const steer = (state?: 'checking' | 'refused') => ({ ...queuedInput('q1', 'steer'), ...(state === undefined ? {} : { steer: state }) });
+    const lined = (h: Awaited<ReturnType<typeof boot>>) => h.hooks.useQueuedPrompts().queued.value.map(({ id }) => id);
+    const checking = async () => {
+      const h = await boot();
+      h.connected(true);
+      h.startTurn('s1', 0, 'first', 'first');
+      h.queue('s1', [steer('checking')]);
+      expect(userTexts(h)).toEqual(['first', 'steer']);
+      return h;
+    };
+    const page = (h: Awaited<ReturnType<typeof boot>>, outcome?: ConversationOutcome) =>
+      h.frame('s1', { type: 'turns', turns: [h.header(0, outcome, 't0', { items: [opener('first', 'first')] })], has_more: false });
+
+    it('stays on screen of a page that did not send it, once, from the moment it is let in until the transcript has it', async () => {
+      const h = await checking();
+      h.queue('s1', []);
+      h.agentStatus('s1', 'running');
+      expect(userTexts(h)).toEqual(['first', 'steer']);
+
+      h.frame('s1', { type: 'item.ended', turn_id: 't0', item: { ...opener('q1', 'steer'), placement: 'steer' } });
+      expect(userTexts(h)).toEqual(['first', 'steer']);
+      h.endTurn('s1', 0);
+      expect(userTexts(h)).toEqual(['first', 'steer']);
+    });
+
+    it('stays on screen of a page that did not send it when the turn ends before the message starts the next one', async () => {
+      const h = await checking();
+      h.queue('s1', []);
+      h.endTurn('s1', 0, 'cancelled');
+      expect(userTexts(h)).toEqual(['first', 'steer']);
+
+      h.startTurn('s1', 1, 'q1', 'steer');
+      expect(userTexts(h)).toEqual(['first', 'steer']);
+    });
+
+    it('leaves a page that did not send it when somebody takes it back', async () => {
+      const h = await checking();
+      h.queue('s1', [], ['q1']);
+      expect(userTexts(h)).toEqual(['first']);
+    });
+
+    const steps = {
+      state: (h: Awaited<ReturnType<typeof boot>>) => h.agentStatus('s1', 'idle'),
+      queue: (h: Awaited<ReturnType<typeof boot>>) => h.queue('s1', []),
+      page: (h: Awaited<ReturnType<typeof boot>>) => page(h, 'cancelled'),
+    };
+    it.each([
+      ['state', 'queue', 'page'],
+      ['state', 'page', 'queue'],
+      ['page', 'state', 'queue'],
+    ] as const)('leaves the screen after a reconnect when the server no longer knows it (%s, %s, %s)', async (...order) => {
+      const h = await checking();
+      reconnect(h);
+      for (const step of order) steps[step](h);
+
+      expect(userTexts(h)).toEqual(['first']);
+      expect(lined(h)).toEqual([]);
+    });
+
+    it('stays on screen after a reconnect while the turn that takes it still runs', async () => {
+      const h = await checking();
+      reconnect(h);
+      h.agentStatus('s1', 'running');
+      h.queue('s1', []);
+      page(h);
+      expect(userTexts(h)).toEqual(['first', 'steer']);
+
+      h.endTurn('s1', 0);
+      h.startTurn('s1', 1, 'q1', 'steer');
+      expect(userTexts(h)).toEqual(['first', 'steer']);
+    });
+
+    it('is shown once after a reconnect while the script still runs, and in the queue when the server only has it waiting', async () => {
+      const h = await checking();
+      reconnect(h);
+      h.agentStatus('s1', 'running');
+      h.queue('s1', [steer('checking')]);
+      page(h);
+      expect(userTexts(h)).toEqual(['first', 'steer']);
+      expect(lined(h)).toEqual([]);
+
+      reconnect(h);
+      h.queue('s1', [steer()]);
+      expect(userTexts(h)).toEqual(['first']);
+      expect(lined(h)).toEqual(['q1']);
+    });
+  });
+
   it('drops a queued message the agent took up without a pause and went idle without recording', async () => {
     const h = await boot();
     h.startTurn('s1', 0, 'first', 'first');
@@ -1129,7 +1245,6 @@ describe('conversation events in the client', () => {
     expect(h.hooks.usePromptPrediction().promptPredictionHasTurn.value).toBe(true);
     expect(predict).toHaveBeenCalledWith('s1', {
       predictionId: expect.any(String),
-      expectedTurnId: 0,
     });
     h.hooks.useSessionModes().setPlanMode(true);
     expect(h.hooks.usePromptPrediction().promptPrediction.value).toBeNull();
@@ -1204,7 +1319,6 @@ describe('conversation events in the client', () => {
     await vi.waitFor(() => expect(predict).toHaveBeenCalledTimes(4));
     expect(predict).toHaveBeenLastCalledWith('s1', {
       predictionId: expect.any(String),
-      expectedTurnId: 5,
     });
     h.frame('s1', { type: 'turn.started', turn: h.header(5, undefined, 't_fresh_snapshot') });
     h.frame('s1', { type: 'turn.ended', turn: h.header(5, 'completed', 't_fresh_snapshot', { ended_at: freshSnapshotEndedAt }) });
@@ -1276,13 +1390,11 @@ describe('conversation events in the client', () => {
     await vi.waitFor(() => expect(directPredict).toHaveBeenCalledTimes(3));
     expect(directPredict).toHaveBeenNthCalledWith(3, 's2', {
       predictionId: expect.any(String),
-      expectedTurnId: 0,
     });
     directController.handleTurnEnded('s2', 'replacement', 0, true);
     await vi.waitFor(() => expect(directPredict).toHaveBeenCalledTimes(4));
     expect(directPredict).toHaveBeenNthCalledWith(4, 's2', {
       predictionId: expect.any(String),
-      expectedTurnId: 0,
     });
     directPredict.mockResolvedValueOnce(null);
     directController.handleTurnEnded('s2', 'empty', 1, true);
@@ -1693,6 +1805,52 @@ describe('model availability notices', () => {
     expect(h.stores.sessionRuntimeStore().unavailableModelBySession['s1']).toBe('old-model');
   });
 
+  it('only prompts for the active session and prompts for another session when it becomes active', async () => {
+    const h = await boot({ sessionIds: ['s1', 's2'] });
+    const { useConfirmDialog } = await import('../../../src/renderer/client/composables/useConfirmDialog');
+    const { registerModelPickerOpener } = await import('../../../src/renderer/client/contracts');
+    const open = vi.fn(async () => {});
+    registerModelPickerOpener(open);
+    const { current, runAction } = useConfirmDialog();
+
+    await h.hooks.useSessionSelection().selectSession('s2');
+    await vi.waitFor(() => expect(h.stores.sessionShellStore().sessionLoading).toBe(false));
+    await h.hooks.useSessionSelection().selectSession('s1');
+    await vi.waitFor(() => expect(h.stores.sessionShellStore().sessionLoading).toBe(false));
+
+    h.frame('s2', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model-s2' });
+
+    expect(current.value).toBeNull();
+    expect(h.stores.sessionRuntimeStore().unavailableModelBySession).toEqual({ s2: 'old-model-s2' });
+
+    await h.hooks.useSessionSelection().selectSession('s2');
+
+    await vi.waitFor(() => expect(current.value).toMatchObject({ title: 'warnings.modelUnavailable.title' }));
+    await runAction();
+    expect(open).toHaveBeenCalledWith('s2');
+  });
+
+  it('does not repeat the prompt for the same unavailable model until it recovers', async () => {
+    const h = await boot();
+    const { useConfirmDialog } = await import('../../../src/renderer/client/composables/useConfirmDialog');
+    const { current, settle } = useConfirmDialog();
+
+    h.frame('s1', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model' });
+    const firstSeq = current.value?.seq;
+    expect(firstSeq).toBeDefined();
+
+    h.frame('s1', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model' });
+    expect(current.value?.seq).toBe(firstSeq);
+
+    settle(false);
+    h.frame('s1', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model' });
+    expect(current.value).toBeNull();
+
+    h.agentStatus('s1', 'idle', { model: 'stub' });
+    h.frame('s1', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model' });
+    expect(current.value?.title).toBe('warnings.modelUnavailable.title');
+  });
+
   it('clears unavailable state after a successful write or a valid agent state', async () => {
     const h = await boot();
     h.frame('s1', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model' });
@@ -1792,12 +1950,9 @@ describe('session continuation', () => {
     await vi.waitFor(() => expect(h.hooks.useSessionActivity().working.value).toBe(false));
   });
 
-  it('refreshes server experimental metadata and context inspector override on configChanged', async () => {
+  it('refreshes server experimental metadata on configChanged', async () => {
     const h = await boot();
     const { configStore } = await import('../../../src/renderer/client/stores/config');
-    const { useContextInspector } = await import('../../../src/renderer/core');
-    useContextInspector().setContextInspectorEnabled(false);
-    expect(useContextInspector().contextInspectorEnabled.value).toBe(false);
 
     vi.mocked(h.api.getMeta!).mockResolvedValueOnce({
       serverVersion: '0.0.0',
@@ -1837,7 +1992,6 @@ describe('session continuation', () => {
     });
 
     await vi.waitFor(() => expect(configStore().experimentalBeta?.enabled).toBe(true));
-    expect(useContextInspector().contextInspectorEnabled.value).toBe(true);
     expect(configStore().experimentalFlags['notify_user']).toBe(true);
   });
 

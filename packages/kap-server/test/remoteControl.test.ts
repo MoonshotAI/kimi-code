@@ -798,7 +798,7 @@ describe('server-v2 /api/v1/remote-control', () => {
       `${cloud.origin}/coding-relay/`,
     );
 
-    for (const alias of ['', '   ', 'x'.repeat(51)]) {
+    for (const alias of ['', '   ', 'x'.repeat(51), '😀'.repeat(26)]) {
       const res = await authedFetch(
         server as RunningServer,
         base,

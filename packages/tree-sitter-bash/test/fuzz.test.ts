@@ -5,7 +5,9 @@ import { describe, expect, it } from 'vitest';
 
 import { parse } from '#/parse';
 import type { ParseOptions, ParseResult } from '#/parse';
+import { substitution } from './helpers/budget-inputs';
 import { assertTreeIntegrity, parseFixtureFile } from './helpers/differential';
+import { expectRealBudget, parseWithElapsedTime } from './helpers/parse-budget';
 
 const PKG_ROOT = path.resolve(import.meta.dirname, '..');
 const SCALE = Math.max(1, Number(process.env['TS_BASH_FUZZ_SCALE'] ?? 1) || 1);
@@ -101,7 +103,6 @@ describe('fuzz: byte mutations of fixtures', () => {
 });
 
 describe('fuzz: nesting bombs degrade locally per the documented depth caps', () => {
-  const substitution = (depth: number): string => `echo ${'$('.repeat(depth)}x${')'.repeat(depth)}`;
   const subshell = (depth: number): string => `${'('.repeat(depth)}x${')'.repeat(depth)}`;
   const expansion = (depth: number): string => `echo ${'${a:-'.repeat(depth)}z${'}'.repeat(depth)}`;
   const ifs = (depth: number): string => `${'if x; then '.repeat(depth)}y${'; fi'.repeat(depth)}`;
@@ -114,10 +115,21 @@ describe('fuzz: nesting bombs degrade locally per the documented depth caps', ()
     }
   });
 
-  it('beyond the caps the parse still succeeds and flags hasError (MAX_SUBSTITUTION_DEPTH = 150)', () => {
-    const result = checkContract(substitution(200));
+  it('beyond the caps the parse still succeeds and flags hasError (MAX_SUBSTITUTION_DEPTH = 150)', async () => {
+    await expectRealBudget('nested', substitution(200));
+  });
+
+  it('keeps a valid tree with an error for 200 nested substitutions before the deadline', () => {
+    const source = substitution(200);
+    const result = parseWithElapsedTime(source, 49);
     expect(result.ok).toBe(true);
-    if (result.ok) expect(result.hasError).toBe(true);
+    if (!result.ok) return;
+    assertTreeIntegrity(result.rootNode, source);
+    expect(result.hasError).toBe(true);
+  });
+
+  it('aborts 200 nested substitutions at the 50ms deadline', () => {
+    expect(parseWithElapsedTime(substitution(200), 50)).toEqual({ ok: false, reason: 'aborted' });
   });
 
   it('beyond the caps the parse still succeeds and flags hasError (MAX_PARSE_DEPTH = 500)', () => {

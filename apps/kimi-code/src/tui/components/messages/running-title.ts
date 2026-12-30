@@ -1,4 +1,5 @@
-import { visibleWidth } from '@moonshot-ai/pi-tui';
+import { parseColor, visibleWidth } from '@moonshot-ai/pi-tui';
+import { colorMix, type StyleColor, themeColor } from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 
 import {
@@ -61,6 +62,25 @@ export class TitleSweep {
     return (text, offset) => this.paint(text, offset, band);
   }
 
+  glyphColors(glyphs: readonly string[]): StyleColor[] {
+    const band = this.band();
+    const dim = themeColor('textDim');
+    const rest = currentTheme.isLight()
+      ? parseColor(lightRest(currentTheme.terminalBackground(), currentTheme.color('text')))
+      : dim;
+    const base = this.level === 0 ? dim : colorMix(dim, rest, this.level);
+    let column = 0;
+    const colors = glyphs.map((glyph) => {
+      const width = visibleWidth(glyph);
+      const center = column + width / 2;
+      column += width;
+      if (this.level === 0 || band === undefined) return base;
+      return colorMix(base, themeColor('text'), bandWeight(center, band) * this.level);
+    });
+    this.paintedColumns = column;
+    return colors;
+  }
+
   private paint(text: string, offset: number, band: SweepBand | undefined): string {
     this.paintedColumns = Math.max(this.paintedColumns, offset + visibleWidth(text));
     if (this.level === 0) return currentTheme.fg('textDim', text);
@@ -73,10 +93,9 @@ export class TitleSweep {
     let painted = '';
     for (const { segment } of graphemeSegmenter.segment(text)) {
       const width = visibleWidth(segment);
-      const distance = Math.abs(column + width / 2 - band.center);
+      const center = column + width / 2;
       column += width;
-      const bandWeight = 0.5 * (1 + Math.cos(Math.PI * Math.min(distance / band.halfWidth, 1)));
-      painted += chalk.hex(mixColors(base, peak, bandWeight * this.level))(segment);
+      painted += chalk.hex(mixColors(base, peak, bandWeight(center, band) * this.level))(segment);
     }
     return painted;
   }
@@ -90,6 +109,11 @@ export class TitleSweep {
     const center = progress * (columns + 2 * halfWidth) - halfWidth;
     return center + halfWidth <= 0 || center - halfWidth >= columns ? undefined : { center, halfWidth };
   }
+}
+
+function bandWeight(center: number, band: SweepBand): number {
+  const distance = Math.abs(center - band.center);
+  return 0.5 * (1 + Math.cos(Math.PI * Math.min(distance / band.halfWidth, 1)));
 }
 
 function lightRest(background: string, text: string): string {
@@ -106,7 +130,12 @@ export function shownSeconds(startedAtMs: number, now: number): number | undefin
   return elapsed >= TRANSCRIPT_GROUP_TAIL_ELAPSED_MS ? Math.floor(elapsed / 1000) : undefined;
 }
 
-export function elapsedSuffix(startedAtMs: number, now: number): string {
+export function elapsedLabel(startedAtMs: number, now: number): string {
   const seconds = shownSeconds(startedAtMs, now);
-  return seconds === undefined ? '' : currentTheme.dim(` · ${String(seconds)}s`);
+  return seconds === undefined ? '' : ` · ${String(seconds)}s`;
+}
+
+export function elapsedSuffix(startedAtMs: number, now: number): string {
+  const label = elapsedLabel(startedAtMs, now);
+  return label === '' ? '' : currentTheme.dim(label);
 }

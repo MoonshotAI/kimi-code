@@ -286,7 +286,8 @@ function promptPrefix(body: unknown): PromptPrefix {
       ...items.slice(systemCount).map((item, offset) => {
         const entry = asRecord(item);
         const resultId = entry['type'] === 'function_call_output' ? optionalString(entry['call_id']) : undefined;
-        return promptSegment('messages', labelOf(item, systemCount + offset), item, isModelOutput(item), resultId);
+        const segment = promptSegment('messages', labelOf(item, systemCount + offset), item, isModelOutput(item), resultId);
+        return entry['type'] === 'reasoning' ? { ...segment, reasoning: true } : segment;
       }),
     ],
   };
@@ -347,7 +348,12 @@ function parseRequest(body: unknown): RequestView {
       case 'reasoning': {
         const target = assistant();
         const summary = asArray(item['summary']).map((entry) => stringOf(asRecord(entry)['text'])).join('');
-        target.reasoning = (target.reasoning ?? '') + summary;
+        const text = summary !== '' ? summary : asArray(item['content'])
+          .map(asRecord)
+          .filter((part) => part['type'] === 'reasoning_text')
+          .map((part) => optionalString(part['text']) ?? '')
+          .join('');
+        target.reasoning = (target.reasoning ?? '') + text;
         break;
       }
       default:

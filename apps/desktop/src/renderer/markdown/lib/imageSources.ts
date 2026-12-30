@@ -2,7 +2,6 @@ export interface ImageSource {
   start: number;
   end: number;
   src: string;
-  html?: boolean;
 }
 
 function characterPositions(text: string, character: string): number[] {
@@ -132,7 +131,7 @@ export function imageSources(text: string): ImageSource[] {
       const end = text.indexOf('"', start);
       if (end === -1) break;
       if (end === start) continue;
-      htmlSources.push({ start, end, src: text.slice(start, end), html: true });
+      htmlSources.push({ start, end, src: text.slice(start, end) });
       tagEnd = Math.max(tagEnd, end);
       break;
     }

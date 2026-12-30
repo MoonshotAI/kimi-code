@@ -3,10 +3,10 @@ import { getCurrentInstance, nextTick, provide, ref, type InjectionKey, type Ref
 export interface SettingsSubpageHost {
   fit: () => void;
   release: () => void;
-  header: () => HTMLElement | null;
 }
 
 export const SettingsSubpageHostKey: InjectionKey<SettingsSubpageHost> = Symbol('SettingsSubpageHost');
+export const SettingsSubpageDepthKey: InjectionKey<Ref<number>> = Symbol('SettingsSubpageDepth');
 
 export interface SettingsSubpage<T> {
   page: Ref<T | null>;
@@ -70,7 +70,6 @@ export function useSettingsSubpage<T>(scroller?: () => HTMLElement | null | unde
     provide(SettingsSubpageHostKey, {
       fit: () => void fit(),
       release,
-      header: () => scroller?.()?.closest('.settings-region')?.querySelector<HTMLElement>('.settings-region-header') ?? null,
     });
   }
   let origin: HTMLElement | null = null;

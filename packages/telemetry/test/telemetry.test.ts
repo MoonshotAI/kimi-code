@@ -926,7 +926,7 @@ describe('EventSink identity', () => {
     client.track('logged_out');
     client.setIdentity({ userId: 'u_B' });
     client.track('as_b');
-    await expect(sink.flush(controller.signal)).rejects.toThrow();
+    await expect(sink.flush({ signal: controller.signal })).rejects.toThrow();
     client.flushSync();
     expect(failedFiles(homeDir)).toHaveLength(2);
 
@@ -1214,7 +1214,7 @@ describe('AsyncTransport', () => {
       retryBackoffsMs: [10_000],
     });
     const controller = new AbortController();
-    const send = transport.send([sampleEvent('aborted')], controller.signal);
+    const send = transport.send([sampleEvent('aborted')], { signal: controller.signal });
 
     controller.abort();
     await expect(send).rejects.toThrow();
@@ -1240,12 +1240,35 @@ describe('AsyncTransport', () => {
     });
 
     await expect(
-      transport.send([sampleEvent('aborted_backoff')], controller.signal),
+      transport.send([sampleEvent('aborted_backoff')], { signal: controller.signal }),
     ).rejects.toThrow();
 
     const telemetryDir = join(homeDir, 'telemetry');
     const file = readFileSync(join(telemetryDir, readdirOne(telemetryDir)), 'utf-8');
     expect(file).toContain('"event":"aborted_backoff"');
+  });
+
+  it.each([{ timeoutMs: 3000 }, {}])('saves events for the next start instead of waiting to retry on shutdown %j', async (options) => {
+    const homeDir = await tempHome();
+    const fetchImpl = vi.fn(async () => {
+      throw new TypeError('fetch failed');
+    });
+    const sleep = vi.fn(async () => {});
+    const client = new TelemetryClient();
+    client.attachSink(makeSink(new AsyncTransport({
+      homeDir,
+      deviceId: 'dev',
+      endpoint: 'https://mock.test/events',
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      sleep,
+    })));
+    client.track('exit');
+
+    await client.shutdown(options);
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+    expect(failedFiles(homeDir)).toHaveLength(1);
   });
 
   it('writes one JSONL line per event and keeps raw event names on disk fallback', async () => {
@@ -1404,6 +1427,41 @@ describe('telemetry bootstrap', () => {
     await shutdownTelemetry();
 
     expect(() => statSync(spool)).toThrow();
+  });
+
+  it('replays disk events only once the caller is ready', async () => {
+    const homeDir = await tempHome();
+    const telemetryDir = join(homeDir, 'telemetry');
+    mkdirSync(telemetryDir, { recursive: true });
+    const spool = join(telemetryDir, 'failed_later.jsonl');
+    writeFileSync(spool, `${JSON.stringify(sampleEvent('from_disk'))}\n`);
+    const fetchImpl = vi.fn(async () => new Response('', { status: 200 }));
+    vi.stubGlobal('fetch', fetchImpl);
+    let becomeReady = (): void => {};
+    const ready = new Promise<void>((resolve) => {
+      becomeReady = resolve;
+    });
+
+    initializeTelemetry({
+      homeDir,
+      deviceId: 'dev',
+      appName: 'kimi-code-cli',
+      version: '1.2.3',
+      endpoint: 'https://mock.test/events',
+      resendSavedEventsAfter: ready,
+    });
+    track('sent_first');
+    await flushTelemetry();
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(statSync(spool).isFile()).toBe(true);
+
+    becomeReady();
+    await vi.waitFor(() => {
+      expect(() => statSync(spool)).toThrow();
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    await shutdownTelemetry();
   });
 
   it('queues singleton track calls before initialization, then flushes after bootstrap', async () => {

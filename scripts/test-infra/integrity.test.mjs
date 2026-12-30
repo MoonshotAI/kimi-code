@@ -99,10 +99,10 @@ await test('counts user scenarios, driver checks and self-tests separately, igno
   assert.match(expectedCases(catalog).problems.join(), /缺少正例或反例/);
 });
 
-await test('expects only the scenarios of the bare editor project on Windows, and its self-tests elsewhere', () => {
-  const entry = (kind, title) => ({ file: `${kind}.spec.ts`, title, kind, platforms: {}, projects: [{ project: 'acp-bare', runs: true }] });
+await test('expects only the scenarios of a project whose job leaves the self-tests out, and its self-tests elsewhere', () => {
+  const entry = (kind, title) => ({ file: `${kind}.spec.ts`, title, kind, platforms: {}, projects: [{ project: 'tui-dom', runs: true }] });
   const catalog = {
-    reports: ['win32', 'linux'].map(platform => ({ platform, projects: ['acp-bare'] })),
+    reports: [{ platform: 'win32', projects: ['tui-dom'], scenariosOnly: true }, { platform: 'linux', projects: ['tui-dom'] }],
     cases: [entry('scenario', 'reads a file'), entry('self-test', 'send positive: case'), entry('self-test', 'send negative: case')],
   };
   const { expected, problems } = expectedCases(catalog);

@@ -165,9 +165,27 @@ describe('presetProviderId', () => {
     expect(presetProviderId(cn, { name: 'Alibaba Coding Plan (China)' })).toBe('alibaba-coding-plan-cn');
   });
 
-  it('keeps display-name-derived ids for other presets', () => {
-    const preset = PROVIDER_PRESETS.find((p) => p.key === 'deepseek')!;
-    expect(presetProviderId(preset, { name: 'DeepSeek' })).toBe('DeepSeek');
+  it('gives every preset a kebab-case provider id', () => {
+    const ids = Object.fromEntries(
+      PROVIDER_PRESETS.map((p) => [p.key, presetProviderId(p, { name: 'Some Display Name' })]),
+    );
+    expect(ids).toEqual({
+      'kimi-for-coding': 'kimi-for-coding',
+      'kimi-global': 'kimi-for-coding-global',
+      'zai-intl': 'zai-coding-plan',
+      'zai-cn': 'zhipuai-coding-plan',
+      deepseek: 'deepseek',
+      'minimax-intl': 'minimax-coding-plan',
+      'minimax-cn': 'minimax-cn-coding-plan',
+      'alibaba-intl': 'alibaba-coding-plan',
+      'alibaba-cn': 'alibaba-coding-plan-cn',
+    });
+  });
+
+  it('falls back to catalogId and then the display name', () => {
+    const base = PROVIDER_PRESETS.find((p) => p.key === 'deepseek')!;
+    expect(presetProviderId({ ...base, providerId: undefined }, { name: 'DeepSeek' })).toBe('deepseek');
+    expect(presetProviderId({ ...base, providerId: undefined, catalogId: '' }, { name: 'DeepSeek' })).toBe('DeepSeek');
   });
 });
 

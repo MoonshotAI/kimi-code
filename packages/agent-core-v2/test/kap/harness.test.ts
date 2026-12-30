@@ -27,7 +27,7 @@ const test = base.extend<HomeFixtures & ModelFixtures & HarnessFixtures>({
   ...modelFixtures(),
   options: async ({ testHome, model }, use) => {
     await model.listen();
-    await writeKimiConfig(testHome.dataDir, fakeModelConfig(model));
+    await writeKimiConfig(testHome.dataDir, { ...fakeModelConfig(model), promptPrediction: { enabled: false } });
     await use({
       homeDir: testHome.dataDir,
       osHomeDir: testHome.home,

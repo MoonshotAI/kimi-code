@@ -17,12 +17,16 @@ function session(overrides: Partial<Session> = {}): Session {
     id: 's1',
     title: 'Fix login redirect',
     time: '1h',
+    status: 'idle',
     busy: false,
+    unread: false,
+    approvals: 0,
+    questions: 0,
     pendingInteraction: 'none',
     updatedAt: '2026-01-01T00:00:00.000Z',
     cwd: '/Users/me/project',
     ...overrides,
-  } as Session;
+  };
 }
 
 function mountRow(row: Session, openInApp?: (url: string) => void, compactPinned = false): void {
@@ -89,8 +93,8 @@ describe('SessionRow environment indicator', () => {
   });
 
   it.each<[string, Partial<Session>, string]>([
-    ['the session is running', { environment: 'worktree', busy: true }, 'worktreeSession.rowWorktree'],
-    ['the worktree is being created', { environment: 'settingUp' }, 'worktreeSession.rowSettingUp'],
+    ['the session is running', { environment: 'worktree', busy: true, status: 'running' }, 'worktreeSession.rowWorktree'],
+    ['the worktree is being created', { environment: 'settingUp', busy: true, status: 'running' }, 'worktreeSession.rowSettingUp'],
   ])('shows the worktree icon and then a spinner instead of the time while %s', (_label, overrides, key) => {
     mountRow(session(overrides));
 

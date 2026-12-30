@@ -29,6 +29,7 @@ import { MAIN_AGENT_ID } from '@moonshot-ai/agent-core-v2/session/agentLifecycle
 import { ISessionContext } from '@moonshot-ai/agent-core-v2/session/sessionContext/sessionContext';
 
 import { BrowserMainTurns } from './browser-main-turn';
+import { isReadOnlyBrowserRequest } from './browser-tool-definition';
 import {
   ISessionHostBrowserService,
   type HostBrowserRunRequest,
@@ -228,7 +229,7 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
       parameters,
       prepare: () => ({
         type: 'execute',
-        prepared: { approvalRule: name },
+        prepared: { approvalRule: name, isTrustedMcpReadOnly: isReadOnlyBrowserRequest },
       }),
       execute: async (ctx) => {
         const { args, signal } = ctx;

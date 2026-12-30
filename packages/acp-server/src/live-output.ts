@@ -1,3 +1,5 @@
+import { codePointBoundaryStart } from '@moonshot-ai/core/utils/code-points';
+
 import { ThrottledUpdates } from './throttled-updates';
 
 export const LIVE_OUTPUT_MAX_CHARS = 50_000;
@@ -22,8 +24,9 @@ export class LiveToolOutput {
     this.calls.set(toolCallId, call);
     call.nextOffset += Buffer.byteLength(text);
     const combined = call.text + text;
-    call.truncated ||= combined.length > LIVE_OUTPUT_MAX_CHARS;
-    call.text = combined.length > LIVE_OUTPUT_MAX_CHARS ? combined.slice(-LIVE_OUTPUT_MAX_CHARS) : combined;
+    const cut = Math.max(0, combined.length - LIVE_OUTPUT_MAX_CHARS);
+    call.truncated ||= cut > 0;
+    call.text = combined.slice(codePointBoundaryStart(combined, cut));
     this.updates.show(toolCallId, () => {
       this.show(toolCallId, call.truncated ? `${TRUNCATED_MARKER}${call.text}` : call.text);
     });

@@ -59,6 +59,7 @@ const openModels: FakeModel[] = [];
 
 beforeAll(async () => {
   homeDir = await mkdtemp(join(tmpdir(), 'klient-matrix-home-'));
+  await writeFile(join(homeDir, 'config.toml'), '[prompt_prediction]\nenabled = false\n', 'utf8');
   workRoot = await mkdtemp(join(tmpdir(), 'klient-matrix-work-'));
   ({ app } = bootstrap({ homeDir, clientIdentity: TEST_CLIENT_IDENTITY }, [
     ...logSeed(resolveLoggingConfig({ homeDir, env: process.env })),
@@ -205,6 +206,13 @@ const AMBIENT_REMINDER_MARKERS = [
   'The current date is restated in a reminder whenever it changes',
   'Rely on this reminder over any earlier date statement',
   'Available agent types (pass via subagent_type',
+  'The applicable `AGENTS.md` instructions are',
+  'The `AGENTS.md` instructions above are current and supersede any earlier',
+  'Skills are reusable, composable capabilities',
+  'These skill listing supersedes any earlier',
+  'You are running on **',
+  'These organization instructions are current and supersede',
+  'These plugin instructions are current and supersede',
 ];
 
 function isAmbientReminderMessage(message: Record<string, unknown>): boolean {

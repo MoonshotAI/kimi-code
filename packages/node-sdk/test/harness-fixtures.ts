@@ -46,7 +46,7 @@ export function harnessFixtures(): HarnessFixtureDefinitions {
     },
     harness: async ({ openHarness }, use) => {
       const harness = openHarness();
-      await harness.setConfig(MODEL_CONFIG);
+      await harness.setConfig({ ...MODEL_CONFIG, promptPrediction: { enabled: false } });
       await use(harness);
     },
   };

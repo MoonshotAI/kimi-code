@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -41,7 +41,7 @@ test('closing the server mid-turn ends an MCP server that outlives its input, th
   await model.listen();
   const home = await createTestHome('process-cleanup');
   try {
-    await writeKimiConfig(home.dataDir, mergeKimiConfig(fakeModelConfig(model), { defaultPermissionMode: 'yolo' }));
+    await writeKimiConfig(home.dataDir, { ...mergeKimiConfig(fakeModelConfig(model), { defaultPermissionMode: 'yolo' }), promptPrediction: { enabled: false } });
     await writeMcpConfig(join(home.dataDir, 'mcp.json'), { probe: fakeMcpServer('probe', { tools: [{ name: 'ping' }], outliveStdin: true }) });
     const server = await KapProcess.start({ home });
     try {
@@ -78,8 +78,14 @@ const isRunning = (pid: number): boolean => {
   }
 };
 
+async function endCommand(home: TestHome, pid: number): Promise<void> {
+  if (pid <= 1 || !isRunning(pid)) return;
+  await writeFile(join(home.workspace, 'stop'), '');
+  await expect.poll(() => isRunning(pid), { timeout: TIMEOUTS.server, message: 'the command ends once its stop file exists' }).toBe(false);
+}
+
 const WRITE_SYSTEM_PID = '(cat /proc/$$/winpid 2>/dev/null || echo $$) > server.pid';
-const LEFTOVER_SERVER = `sh -c '${WRITE_SYSTEM_PID}; while true; do echo served >> requests.log; sleep 0.2; done' > server.log 2>&1 &`;
+const LEFTOVER_SERVER = `sh -c '${WRITE_SYSTEM_PID}; until [ -e stop ]; do echo served >> requests.log; sleep 0.2; done' > server.log 2>&1 &`;
 const WAIT_FOR_NEXT_REQUEST = 'n=$(wc -l < requests.log); until [ "$(wc -l < requests.log)" -gt "$n" ]; do sleep 0.1; done; echo still up';
 
 const systemTracksLeftoversByProcessGroup = process.platform !== 'win32';
@@ -94,10 +100,10 @@ test.for(([
   const pidFile = join(home.workspace, 'server.pid');
   let pid = 0;
   try {
-    await writeKimiConfig(home.dataDir, mergeKimiConfig(fakeModelConfig(model), {
+    await writeKimiConfig(home.dataDir, { ...mergeKimiConfig(fakeModelConfig(model), {
       defaultPermissionMode: 'yolo',
       extra: { task: { keep_alive_on_exit: keepAlive } },
-    }));
+    }), promptPrediction: { enabled: false } });
     const server = await KapProcess.start({ home });
     try {
       const { id } = await server.createSession();
@@ -120,14 +126,42 @@ test.for(([
     }
     expect(isRunning(pid)).toBe(keepAlive);
   } finally {
-    if (pid > 1 && isRunning(pid)) process.kill(pid, 'SIGKILL');
+    await endCommand(home, pid);
     await home.remove();
   }
 });
 
-const TICKING_COMMAND = `${WRITE_SYSTEM_PID}; i=0; while true; do i=$((i+1)); echo "request $i" || exit 1; echo $i > ticks; sleep 0.2; done`;
+test.runIf(systemTracksLeftoversByProcessGroup)('a server started with & stays up when its session is reloaded, and ends with the session after that', { timeout: 3 * TIMEOUTS.server }, async ({ model }) => {
+  await model.listen();
+  const home = await createTestHome('reloaded-leftover-process');
+  let pid = 0;
+  try {
+    await writeKimiConfig(home.dataDir, { ...mergeKimiConfig(fakeModelConfig(model), { defaultPermissionMode: 'yolo' }), promptPrediction: { enabled: false } });
+    const server = await KapProcess.start({ home });
+    try {
+      const { id } = await server.createSession();
+      model.script(bash(LEFTOVER_SERVER), say('Started.'));
+      await server.prompt(id, 'Start the server.');
+      await server.waitIdle(id);
+      const pidFile = join(home.workspace, 'server.pid');
+      await expect.poll(async () => Number(await readFile(pidFile, 'utf8').catch(() => '0')), { timeout: TIMEOUTS.server }).toBeGreaterThan(1);
+      pid = Number(await readFile(pidFile, 'utf8'));
 
-const killCommand = (pid: number): boolean => process.kill(process.platform === 'win32' ? pid : -pid, 'SIGKILL');
+      await server.rest.post(`/api/v1/sessions/${id}:reload`, {});
+      expect(isRunning(pid), 'the server is still running after the reload').toBe(true);
+
+      await server.rest.post(`/api/v1/sessions/${id}:delete`, {});
+      await expect.poll(() => isRunning(pid), { timeout: TIMEOUTS.server }).toBe(false);
+    } finally {
+      await server.close();
+    }
+  } finally {
+    await endCommand(home, pid);
+    await home.remove();
+  }
+});
+
+const TICKING_COMMAND = `${WRITE_SYSTEM_PID}; i=0; until [ -e stop ]; do i=$((i+1)); echo "request $i" || exit 1; echo $i > ticks; sleep 0.2; done`;
 
 async function withTickingCommand(
   model: ModelFixtures['model'],
@@ -141,10 +175,10 @@ async function withTickingCommand(
   const ticks = (): Promise<number> => numberIn('ticks');
   let pid = 0;
   try {
-    await writeKimiConfig(home.dataDir, mergeKimiConfig(fakeModelConfig(model), {
+    await writeKimiConfig(home.dataDir, { ...mergeKimiConfig(fakeModelConfig(model), {
       defaultPermissionMode: 'yolo',
       extra: { task: { keep_alive_on_exit: keepAlive } },
-    }));
+    }), promptPrediction: { enabled: false } });
     const server = await KapProcess.start({ home });
     try {
       const { id } = await server.createSession();
@@ -157,7 +191,7 @@ async function withTickingCommand(
       await server.close({ keepsRunning: keepAlive ? [pid] : [] });
     }
   } finally {
-    if (pid > 1 && isRunning(pid)) killCommand(pid);
+    await endCommand(home, pid);
     await home.remove();
   }
 }
@@ -220,12 +254,12 @@ test.for([true, false])('a background command after kimi -p exits without waitin
   const pidFile = join(home.workspace, 'server.pid');
   let pid = 0;
   try {
-    await writeKimiConfig(home.dataDir, mergeKimiConfig(fakeModelConfig(model), {
+    await writeKimiConfig(home.dataDir, { ...mergeKimiConfig(fakeModelConfig(model), {
       defaultPermissionMode: 'yolo',
       extra: { task: { keep_alive_on_exit: keepAlive, print_background_mode: 'exit' } },
-    }));
+    }), promptPrediction: { enabled: false } });
     model.script(
-      bash({ command: `${WRITE_SYSTEM_PID}; while true; do sleep 0.2; done`, run_in_background: true, description: 'Serve requests' }),
+      bash({ command: `${WRITE_SYSTEM_PID}; until [ -e stop ]; do sleep 0.2; done`, run_in_background: true, description: 'Serve requests' }),
       bash('until [ -s server.pid ]; do sleep 0.1; done'),
       say('Started.'),
     );
@@ -246,7 +280,7 @@ test.for([true, false])('a background command after kimi -p exits without waitin
     pid = Number(await readFile(pidFile, 'utf8'));
     expect(isRunning(pid)).toBe(keepAlive);
   } finally {
-    if (pid > 1 && isRunning(pid)) killCommand(pid);
+    await endCommand(home, pid);
     await home.remove();
   }
 });

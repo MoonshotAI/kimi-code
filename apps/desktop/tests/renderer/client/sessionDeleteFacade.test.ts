@@ -9,6 +9,7 @@ import {
   setSessionLifecycleHandlers,
   type SessionLifecycleHandlers,
 } from '../../../src/renderer/client/client/sessionLifecycle';
+import './clientModulesLoaded';
 
 const clientApiMock: Record<string, unknown> = {};
 

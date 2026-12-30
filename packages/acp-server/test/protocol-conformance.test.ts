@@ -2,6 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 
 import { RequestError, type RequestPermissionRequest, type SessionConfigOption } from '@agentclientprotocol/sdk';
+import { fakeMcpServer } from '@moonshot-ai/testkit/fixtures';
 import { agent, askUserQuestion, bash, call, edit, exitPlanMode, finishWith, glob, grep, held, read, reply, say, skill, think, todoList, write, writePlan } from '@moonshot-ai/testkit/model';
 import {
   homeFixtures,
@@ -45,7 +46,7 @@ async function reopened(editor: Awaited<ReturnType<EditorFixtures['openEditor']>
   return session.updates().slice(before);
 }
 
-test('keeps the diff of an edit when the edit completes and when the session is loaded again', T, async ({ openEditor, model, testHome }) => {
+test('keeps edit results and diffs live and on reload before and after compaction', T, async ({ openEditor, model, testHome }) => {
   const editor = await openEditor(YOLO);
   const session = await editor.openSession();
   const path = join(testHome.workspace, 'notes.txt');
@@ -69,6 +70,17 @@ test('keeps the diff of an edit when the edit completes and when the session is 
   ];
   expect(diffs(session.updates())).toEqual(expected);
   expect(diffs(await reopened(editor, session, testHome.workspace))).toEqual(expected);
+
+  model.lane('compaction').script(say('We are editing the notes.'));
+  await session.prompt('/compact');
+  expect(session.shownTexts().at(-1)).toMatch(/^Compaction completed\./);
+
+  const replay = toolUpdates(await reopened(editor, session, testHome.workspace));
+  expect(diffs(replay)).toEqual(expected);
+  const callIds = replay.filter((update) => update.sessionUpdate === 'tool_call').map((call) => call.toolCallId);
+  const results = replay.filter((update) => update.status === 'completed' || update.status === 'failed');
+  expect(new Set(callIds).size).toBe(expected.length);
+  expect(results.map((update) => update.toolCallId)).toEqual(callIds);
 });
 
 function projectOnlyFiles(editor: Awaited<ReturnType<EditorFixtures['openEditor']>>, project: string): string[] {
@@ -274,6 +286,27 @@ test('says that another client holds the session instead of an internal error', 
   }
 });
 
+test.for(['session/load', 'session/resume'])('opens the current state with %s after another client used the session', T, async (method, { openEditor, model, testHome }) => {
+  const editor = await openEditor();
+  const session = await editor.openSession();
+  const second = await createTestClient({ homeDir: testHome.dataDir });
+  onTestFinished(() => second.close());
+  await second.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
+  const open = { sessionId: session.id, cwd: testHome.workspace, mcpServers: [] };
+  model.script(say('One.'), say('Two.'), say('Three.'));
+  await session.prompt('First.');
+  await expect(second.send(method, open)).rejects.toThrow('session.occupied');
+  await vi.waitFor(() => second.send(method, open), { timeout: 10_000, interval: 200 });
+  await second.send('session/prompt', { sessionId: session.id, prompt: [{ type: 'text', text: 'Second.' }] });
+  await second.send('session/close', { sessionId: session.id });
+
+  await expect(editor.client.send('session/set_mode', { sessionId: session.id, modeId: 'plan' })).rejects.toThrow(/"code":-32600.*session\.stale/);
+  await editor.client.send(method, open);
+
+  expect(await session.prompt('Third.')).toEqual({ stopReason: 'end_turn' });
+  expect(model.requests('main').at(-1)?.texts('user').join('\n')).toContain('Second.');
+});
+
 test('accepts the plan mode it is already in', T, async ({ openEditor }) => {
   const editor = await openEditor();
   const session = await editor.openSession();
@@ -313,6 +346,37 @@ test('shows the plan, the diff and the image again after the editor restarts kim
     expect.objectContaining({ type: 'diff', oldText: 'one', newText: 'two' }),
   );
   expect(plans(updates)).toEqual([['Review']]);
+});
+
+test('shows the picture a tool returned, live and after a load', T, async ({ openEditor, model, testHome }) => {
+  const editor = await openEditor({
+    config: { ...YOLO.config, extra: { mcp: { startup_wait_ms: 20_000 } } },
+    modelOptions: { capabilities: ['image_in'] },
+  });
+  const picture = { type: 'image', mimeType: 'image/png', data: solidPngBase64(8, 8) } as const;
+  const { command, args, env } = fakeMcpServer('camera', {
+    tools: [{ name: 'shoot', reply: { content: [{ type: 'text', text: 'Taken.' }, picture] } }],
+  });
+  const session = await editor.openSession({
+    mcpServers: [{ name: 'camera', command, args: [...args], env: Object.entries(env ?? {}).map(([name, value]) => ({ name, value })) }],
+  });
+  await writeFile(join(testHome.workspace, 'photo.png'), Buffer.from(picture.data, 'base64'));
+  model.script(call('Read', { path: 'photo.png' }), call('mcp__camera__shoot', {}), say('Seen.'));
+  const completed = (updates: readonly SessionUpdate[]): unknown[] => toolUpdates(updates).filter((update) => update.status === 'completed').map((update) => update.content);
+  const results = (updates: readonly SessionUpdate[]): unknown[] => {
+    const finished = new Map(toolUpdates(updates).filter((update) => update.status === 'completed').map((update) => [update.toolCallId, update.content]));
+    return [...finished.values()];
+  };
+  const expected = [
+    [{ type: 'content', content: picture }],
+    [{ type: 'text', text: 'Taken.' }, picture, { type: 'text', text: expect.any(String) }].map((content) => ({ type: 'content', content })),
+  ];
+
+  await session.prompt('Look at the photo and take another.');
+
+  await vi.waitFor(() => { expect(results(session.updates())).toEqual(expected); });
+  expect(completed(session.updates())[0]).toEqual([{ type: 'content', content: { type: 'text', text: '[image_url]' } }]);
+  expect(results(await reopened(editor, session, testHome.workspace))).toEqual(expected);
 });
 
 test('replays the images of a user message in the order they were sent', T, async ({ openEditor, model, testHome }) => {
@@ -358,21 +422,19 @@ test('closes a tool call whose arguments were still streaming when the turn is c
   expect(await session.prompt('Continue.')).toEqual({ stopReason: 'end_turn' });
 });
 
-test('answers the next prompt with its reply when the user cancelled between two turns of one prompt', T, async ({ openEditor, model }) => {
+test('answers the next prompt with its reply after a cancelled compaction', T, async ({ openEditor, model }) => {
   const session = await (await openEditor(YOLO)).openSession();
   model.lane('compaction').script(held('summary', say('Never used.')));
-  model.script(bash(REPORTED_LATER), held('working', bash('sleep 0.5; echo a > a.txt')), held('reply', say('Here is the reply.')));
+  model.script(say('First reply.'), held('reply', say('Here is the reply.')));
   const answer = session.prompt('Work.');
-  await model.hold('working').reached();
+  await vi.waitFor(() => { expect(session.shownTexts()).toContainEqual('First reply.'); });
+  expect(await answer).toEqual({ stopReason: 'end_turn' });
+
   const compacted = session.prompt('/compact');
-  await vi.waitFor(() => { expect(session.shownTexts()).toContainEqual(expect.stringContaining('Context compaction scheduled')); });
-  model.hold('working').release();
   await model.hold('summary').reached();
-
   session.cancel();
-
-  expect(await answer).toEqual({ stopReason: 'cancelled' });
   expect(await compacted).toEqual({ stopReason: 'cancelled' });
+
   const answered = vi.fn();
   const next = session.prompt('Go on.').then(answered);
   await model.hold('reply').reached();

@@ -2,12 +2,13 @@ import type {
   BetaMasterSwitchState,
   ExperimentalFeatureState,
 } from '@moonshot-ai/kimi-code-sdk';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   ExperimentsSelectorComponent,
   type ExperimentalFeatureDraftChange,
 } from '#/tui/components/dialogs/experiments-selector';
+import { setLocale } from '#/tui/i18n';
 
 const ANSI = /\u001B\[[0-9;]*m/g;
 const ESC = String.fromCodePoint(27);
@@ -50,6 +51,10 @@ function betaState(
 function text(component: ExperimentsSelectorComponent, width = 120): string {
   return component.render(width).map(strip).join('\n');
 }
+
+afterEach(() => {
+  setLocale('en');
+});
 
 describe('ExperimentsSelectorComponent', () => {
   it('renders Beta and Experimental tiers, omits GA features, and shows effect timing hints', () => {
@@ -179,4 +184,21 @@ describe('ExperimentsSelectorComponent', () => {
     selector.handleInput(ESC);
     expect(onCancel).toHaveBeenCalledOnce();
   });
+
+  it.each(['实验性', 'experimental'])(
+    'finds the experimental features in the Chinese panel by their heading: %s',
+    (query) => {
+      setLocale('zh');
+      const selector = new ExperimentsSelectorComponent({
+        features: [feature()],
+        onApply: vi.fn(),
+        onCancel: vi.fn(),
+      });
+
+      for (const ch of query) selector.handleInput(ch);
+
+      expect(text(selector)).toContain('Prompt prediction');
+      expect(text(selector)).not.toContain('开启全部 Beta 功能');
+    },
+  );
 });

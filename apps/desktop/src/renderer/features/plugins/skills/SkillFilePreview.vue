@@ -88,6 +88,7 @@ defineExpose({ bodyEl });
           :path="selectedFile"
           :framed="false"
           wrap
+          virtualize
         />
       </div>
     </template>

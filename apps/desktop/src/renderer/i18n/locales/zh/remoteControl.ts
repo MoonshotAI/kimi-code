@@ -1,6 +1,5 @@
 export default {
   title: '远程控制',
-  enable: '开启远程控制',
   enableHint: '开启后，可使用其他设备访问链接来控制本机智能体',
   restoreState: '重启后恢复远程控制状态',
   restoreStateHint: '开启后，重启应用将恢复远程控制之前的开关状态',
@@ -12,7 +11,6 @@ export default {
   conflictHint: '可以直接使用现有链接；也可以下线该进程，改由桌面端开启',
   takeover: '停止原进程，在桌面端启动',
   continueUsing: '保持原有进程',
-  turnOff: '关闭远程控制',
   qrAlt: '远程访问链接二维码',
   qrCaption: '用手机扫码打开',
   copyLink: '复制链接',
