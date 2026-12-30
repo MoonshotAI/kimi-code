@@ -38,10 +38,12 @@ function shownBy(session: Session): string[] {
         })];
       }
       case 'approval_result': {
-        const { toolName, result } = record.record;
+        const { action, result, toolName } = record.record;
+        // The answer to a plan has its own look, every other answer names what was asked.
+        const asked = toolName === 'ExitPlanMode' ? toolName : action;
         const scope = result.scope === undefined ? '' : ` for the ${result.scope}`;
         const feedback = result.feedback === undefined ? '' : ` because: ${result.feedback}`;
-        return [`${toolName} ${result.decision}${scope}${feedback}`];
+        return [`${asked} ${result.decision}${scope}${feedback}`];
       }
       case 'permission_updated':
         return [`permission ${record.mode}`];
@@ -49,7 +51,7 @@ function shownBy(session: Session): string[] {
         return [`plan mode ${record.enabled ? 'on' : 'off'}`];
       case 'goal_updated': {
         const { change, snapshot } = record;
-        if (change.kind === 'completion') return [`goal complete after ${change.stats?.turnsUsed} turns: ${snapshot.objective}`];
+        if (change.kind === 'completion') return [`goal complete after ${snapshot.turnsUsed} turns: ${snapshot.objective}`];
         return [`goal ${change.kind}: ${snapshot.objective}`];
       }
       case 'compaction': {
@@ -80,13 +82,13 @@ test('shows which tools the user allowed or refused, next to the calls they were
     'permission manual',
     'user: make a file',
     'Bash runs echo hi > a.txt',
-    'Bash approved for the session',
+    'Running: echo hi > a.txt approved for the session',
     'Bash done',
     'assistant: Made it.',
     'turn completed',
     'user: make another',
     'Write starts',
-    'Write rejected because: Not now.',
+    'Writing b.txt rejected because: Not now.',
     'Write failed',
     'assistant: Left it.',
     'turn completed',
