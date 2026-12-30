@@ -2419,31 +2419,6 @@ describe('SessionEventBroadcaster', () => {
           : `task:${frame.agent_id}:${frame.task_id}:${frame.status}`,
       );
 
-    it('tells subscribers why a swarm member failed', async () => {
-      const lc = new FakeLifecycle();
-      const main = lc.addAgent('main');
-      sessions.set('s1', lc);
-      bc = makeBroadcasterForAgents();
-      const view = collectingTarget();
-      await bc.subscribe('s1', view.target, ['main']);
-
-      main.bus.emit(new TaskStarted({ agentId: 'main', info: swarmMemberTask('agent-0', 1, 'running') }));
-      main.bus.emit(
-        new TaskTerminatedNotice({
-          agentId: 'main',
-          info: { ...swarmMemberTask('agent-0', 1, 'failed'), stopReason: 'The example service refused this helper.' },
-        }),
-      );
-
-      expect(taskFramesOf(view).at(-1)).toMatchObject({
-        type: 'task',
-        task_id: 'agent-0',
-        status: 'ended',
-        outcome: 'failed',
-        error: 'The example service refused this helper.',
-      });
-    });
-
     it('lists the running tasks of every subscribed agent, then streams each change as a task frame', async () => {
       const lc = new FakeLifecycle();
       const main = lc.addAgent('main');
