@@ -1359,6 +1359,13 @@ a.mention-folder {
   line-height: var(--leading-normal);
 }
 
+html[data-theme-switching],
+html[data-theme-switching] *,
+html[data-theme-switching] *::before,
+html[data-theme-switching] *::after {
+  transition: none !important;
+}
+
 .ui-frosted-menu {
   background: var(--color-menu-bg-frost);
   -webkit-backdrop-filter: var(--p-menu-backdrop);

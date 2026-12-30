@@ -13,7 +13,7 @@ import { useSessionViews, useWorkspaceViews, useSessionActions, useSessionToasts
 import { sessionListStore } from '../../client/stores';
 import { sessionAccessStore } from '../../client/stores/sessionAccess';
 import { hostsStore } from '../../client/stores/hosts';
-import { Icon, IconButton, isImeKeyEvent, Kbd, Menu, MenuItem, placeAnchoredMenu, Tooltip } from '../../ui';
+import { CopyCheckIcon, Icon, IconButton, isImeKeyEvent, Kbd, Menu, MenuItem, placeAnchoredMenu, Tooltip } from '../../ui';
 import { resolvedBindingKeys } from '../../composables/useShortcuts';
 import ViewToggles from './ViewToggles.vue';
 
@@ -395,20 +395,20 @@ const isDev = import.meta.env.DEV;
           <MenuItem separator />
         </template>
         <MenuItem @click="onCopyAll">
-          <Icon :name="copiedAction === 'all' ? 'check' : 'copy'" size="sm" />
+          <CopyCheckIcon :copied="copiedAction === 'all'" />
           {{ copiedAction === 'all' ? t('header.copied') : t('header.copyAll') }}
         </MenuItem>
         <MenuItem @click="onCopyFinalSummary">
-          <Icon :name="copiedAction === 'summary' ? 'check' : 'file-text'" size="sm" />
+          <CopyCheckIcon :copied="copiedAction === 'summary'" icon="file-text" />
           {{ copiedAction === 'summary' ? t('header.copied') : t('header.copyFinalSummary') }}
         </MenuItem>
         <template v-if="sessionId">
           <MenuItem @click="copySessionId">
-            <Icon :name="copiedAction === 'id' ? 'check' : 'copy'" size="sm" />
+            <CopyCheckIcon :copied="copiedAction === 'id'" />
             {{ copiedAction === 'id' ? t('header.copied') : t('header.copySessionId') }}
           </MenuItem>
           <MenuItem v-if="sessionLinkCopyable" @click="copySessionLink">
-            <Icon :name="copiedAction === 'link' ? 'check' : 'link'" size="sm" />
+            <CopyCheckIcon :copied="copiedAction === 'link'" icon="link" />
             {{ copiedAction === 'link' ? t('header.copied') : t('header.copySessionLink') }}
           </MenuItem>
           <MenuItem @click="exportSession">

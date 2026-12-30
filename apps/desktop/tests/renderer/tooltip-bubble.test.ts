@@ -150,6 +150,89 @@ describe('TooltipBubble shortcut keys', () => {
   });
 });
 
+describe('TooltipBubble consecutive hovers', () => {
+  it('skips the show delay right after another tooltip closed', async () => {
+    await show();
+    expect(bubble().hasAttribute('data-instant')).toBe(false);
+    expect(bubble().dataset.side).toBe('bottom');
+    await hide();
+    expect(document.body.querySelector('.ui-tip__bubble')).toBeNull();
+
+    pointerMove();
+    pointerMove();
+    await vi.advanceTimersByTimeAsync(1);
+    await nextTick();
+    expect(bubble().hasAttribute('data-instant')).toBe(true);
+  });
+
+  it('waits for the full delay again once the skip window has passed', async () => {
+    await show();
+    await hide();
+    await vi.advanceTimersByTimeAsync(400);
+
+    pointerMove();
+    pointerMove();
+    await vi.advanceTimersByTimeAsync(100);
+    await nextTick();
+    expect(document.body.querySelector('.ui-tip__bubble')).toBeNull();
+    await vi.advanceTimersByTimeAsync(100);
+    await nextTick();
+    expect(bubble().hasAttribute('data-instant')).toBe(false);
+  });
+});
+
+describe('TooltipBubble fade out', () => {
+  function stubAnimate(): { finish: () => void; calls: number } {
+    const state = { finish: () => {}, calls: 0 };
+    const original = Element.prototype.animate;
+    Element.prototype.animate = function () {
+      state.calls += 1;
+      const animation = new EventTarget();
+      state.finish = () => animation.dispatchEvent(new Event('finish'));
+      return animation as unknown as Animation;
+    };
+    restoreAnimate = () => {
+      Element.prototype.animate = original;
+    };
+    return state;
+  }
+
+  let restoreAnimate: (() => void) | undefined;
+
+  afterEach(() => {
+    restoreAnimate?.();
+    restoreAnimate = undefined;
+  });
+
+  it('keeps the bubble until the fade finishes', async () => {
+    const fade = stubAnimate();
+    await show();
+    await hide();
+    expect(fade.calls).toBe(1);
+    expect(document.body.querySelector('.ui-tip__bubble')).not.toBeNull();
+
+    fade.finish();
+    await nextTick();
+    expect(document.body.querySelector('.ui-tip__bubble')).toBeNull();
+  });
+
+  it('removes the bubble at once when its text becomes empty', async () => {
+    app?.unmount();
+    const text = ref<string | null>(TEXT);
+    const Root = defineComponent({ setup: () => () => h(TooltipBubble, { target, text: text.value }) });
+    app = createApp(Root);
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(appHost);
+    const fade = stubAnimate();
+    await show();
+
+    text.value = null;
+    await nextTick();
+    expect(fade.calls).toBe(0);
+    expect(document.body.querySelector('.ui-tip__bubble')).toBeNull();
+  });
+});
+
 describe('TooltipBubble text updates', () => {
   it('hides the open bubble when the text becomes empty', async () => {
     app?.unmount();

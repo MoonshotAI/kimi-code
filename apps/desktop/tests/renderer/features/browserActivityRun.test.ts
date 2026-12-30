@@ -280,11 +280,7 @@ describe('browser sources', () => {
     expect(titles).toEqual(['城山日出峰这样走', '东线保姆级攻略 - 笔记', 'jeju - 搜索']);
     const tags = [...root.querySelectorAll('.bsrc-tag')];
     expect(tags.map((node) => node.textContent?.trim())).toEqual(['已读', '已读', '打开 2 次']);
-    expect(tags.map((node) => [...node.classList].filter((name) => name.startsWith('ui-badge')))).toEqual([
-      ['ui-badge', 'ui-badge--soft', 'ui-badge--success', 'ui-badge--sm'],
-      ['ui-badge', 'ui-badge--soft', 'ui-badge--success', 'ui-badge--sm'],
-      ['ui-badge', 'ui-badge--soft', 'ui-badge--neutral', 'ui-badge--sm'],
-    ]);
+    expect(tags.map((node) => node.classList.contains('is-read'))).toEqual([true, true, false]);
     expect(root.querySelector<HTMLElement>('.bsrc-list')?.style.getPropertyValue('--bsrc-action-count')).toBe('3');
     expect(root.querySelector('.bsrc-address')?.textContent).toBe('notes.example/explore/a');
     root.querySelector<HTMLButtonElement>('.bsrc-main')!.click();

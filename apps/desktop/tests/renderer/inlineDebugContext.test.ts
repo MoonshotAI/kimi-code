@@ -361,6 +361,7 @@ describe('ChatPane in debug mode', () => {
     expect(pane.querySelector('.context-cues--before [data-cue-kind="reminder"]')?.textContent).toContain('session_start');
     expect(pane.querySelector('.context-cues--after [data-cue-kind="skill"]')?.textContent).toContain('Review instructions in full.');
     expect(pane.querySelector('.a-msg [data-cue-kind="tool_schema"]')?.textContent).toContain('Lookup');
+    expect(pane.querySelector('.a-msg [data-cue-kind="tool_schema"] .tl-name')?.textContent).toBe('加载了 1 个工具');
 
     (prelude.querySelector('.tl-head') as HTMLElement).click();
     await vi.waitFor(() => expect(prelude.textContent).toContain('# Tool use'));

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, IconButton, Spinner } from '../../ui';
+import { CopyCheckIcon, IconButton, Spinner } from '../../ui';
 import { usePanelScroll } from '../../client/composables';
 import { copyTextToClipboard } from '../../core/lib';
 import type { AgentMember } from '../../core/client/types';
@@ -107,8 +107,7 @@ function copyOutput(): void {
           :tooltip="copiedFor === 'cmd' ? t('tasks.copied') : t('tasks.copyCommand')"
           @click="copyCommand"
         >
-          <Icon v-if="copiedFor !== 'cmd'" name="copy" size="sm" />
-          <Icon v-else name="check" size="sm" />
+          <CopyCheckIcon :copied="copiedFor === 'cmd'" />
         </IconButton>
       </div>
     </div>
@@ -140,8 +139,7 @@ function copyOutput(): void {
           :tooltip="copiedFor === 'out' ? t('tasks.copied') : t('tasks.copyOutput')"
           @click="copyOutput"
         >
-          <Icon v-if="copiedFor !== 'out'" name="copy" size="sm" />
-          <Icon v-else name="check" size="sm" />
+          <CopyCheckIcon :copied="copiedFor === 'out'" />
         </IconButton>
       </div>
       <JumpToBottomPill :show="showJump" @click="jumpToBottom" />

@@ -53,7 +53,7 @@ import TurnFailedCard from './TurnFailedCard.vue';
 import { retryDelayLabel, retryRawReason, retryTooltipText, type ChatTurnRetry } from './retryPresentation';
 import SelectionActionBubble from './SelectionActionBubble.vue';
 import TableSelectionContextMenu from './TableSelectionContextMenu.vue';
-import { Icon, IconButton, Spinner, Button, Tooltip } from '../../ui';
+import { CopyCheckIcon, Icon, IconButton, Spinner, Button, Tooltip } from '../../ui';
 import { invalidateImageBlobsForSession, useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTaskActions, useTurnFolding, useWorkspaceFiles, useActiveSkills, usePromptPipeline, useActiveSession } from '../../client/composables';
 import { panelApiKey } from '../../client/panel';
 import { copyTextToClipboard, formatMessageTime, formatTokens, normalizeToolName, sessionWorktreeHoldsPrompts, formatDuration } from '../../core/lib';
@@ -1855,8 +1855,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
               :label="t('filePreview.copy')"
               @click.stop="copyUserMessage(turn)"
             >
-              <Icon v-if="copiedTurn !== turn.id" name="copy" size="sm" />
-              <Icon v-else name="check" size="sm" />
+              <CopyCheckIcon :copied="copiedTurn === turn.id" />
             </IconButton>
             </Tooltip>
             <div v-if="canEditTurn(turn)" class="u-edit-wrap" :class="{ undoing: undoingTurnId === turn.id }">
@@ -2007,8 +2006,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
               :aria-label="t('filePreview.copy')"
               @click="copyAssistantRun(ti)"
             >
-              <Icon v-if="copiedTurn !== turn.id" name="copy" size="sm" />
-              <Icon v-else name="check" size="sm" />
+              <CopyCheckIcon :copied="copiedTurn === turn.id" />
             </button>
             </Tooltip>
             <Tooltip v-if="forkEntryAvailable(turn)" :text="t('conversation.forkFromHere')">

@@ -81,7 +81,7 @@ function onOpenAgent(): void {
     expandable
     @toggle="expanded = !expanded"
   >
-    <template #leading><Icon name="sparkles" size="sm" /></template>
+    <template #leading><Icon name="robot" size="sm" /></template>
     <span class="tl-name">{{ headline }}</span>
     <span class="tl-faint">{{ doneCount }} / 1</span>
     <template #trailing>

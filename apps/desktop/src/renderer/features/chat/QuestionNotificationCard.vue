@@ -47,5 +47,6 @@ function answerText(value: string | true): string {
   >
     <template #leading><Icon name="help-circle" size="sm" /></template>
     <span class="tl-name">{{ t(`conversation.notification.question.${state}`) }}</span>
+    <template v-if="state === 'cancelled'" #status />
   </ToolDisclosure>
 </template>

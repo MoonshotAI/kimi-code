@@ -50,7 +50,7 @@ import {
 import { destroyTableSelections, ensureTableSelection, pruneTableSelections, tableSelectionText, type TableSelectionLabels } from './lib/tableSelection';
 import { streamingLinkAction } from './lib/streamingLinkGuard';
 import { localFilePreviewPath, localHtmlFileUrl } from './lib/localHtmlLinks';
-import { Icon, IconButton, SegmentedControl, Tooltip } from '../ui';
+import { CopyCheckIcon, Icon, IconButton, SegmentedControl, Tooltip } from '../ui';
 import 'markstream-vue/index.px.css';
 import './codeScrollbars.css';
 import 'katex/dist/katex.min.css';
@@ -1300,7 +1300,7 @@ watch([() => numberedDiffs.size, segments], async () => {
           </IconButton>
           <Tooltip :text="t('filePreview.copyCode')">
             <button class="diff-copy" :aria-label="t('filePreview.copyCode')" @click="copyDiff(seg.code, i)">
-              <Icon :name="copiedDiff === i ? 'check' : 'copy'" size="sm" />
+              <CopyCheckIcon :copied="copiedDiff === i" />
             </button>
           </Tooltip>
         </div>
@@ -1513,6 +1513,7 @@ watch([() => numberedDiffs.size, segments], async () => {
   min-height: var(--markdown-task-size);
 }
 .md :deep(li:has(> .paragraph-node > .checkbox-node, > .markdown-renderer > .node-slot > .node-content > .paragraph-node > .checkbox-node) + li) { margin-top: var(--markdown-task-item-gap); }
+.md :deep(li + li:has(> .paragraph-node > .checkbox-node, > .markdown-renderer > .node-slot > .node-content > .paragraph-node > .checkbox-node)) { margin-top: var(--markdown-task-item-gap); }
 .md :deep(.paragraph-node:has(> .checkbox-node)) { position: relative; }
 .md :deep(.checkbox-node) {
   position: absolute;

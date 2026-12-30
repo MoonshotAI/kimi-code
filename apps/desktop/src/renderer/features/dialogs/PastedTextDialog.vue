@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Dialog, Icon, Textarea } from '../../ui';
+import { Button, CopyCheckIcon, Dialog, Icon, Textarea } from '../../ui';
 import { useConfirmDialog } from '../../client/composables';
 import { copyTextToClipboard } from '../../core/lib';
 import { pastedTextCharCount, pastedTextLineCount } from '../../editor/model';
@@ -84,7 +84,7 @@ async function onCopy(): Promise<void> {
     </div>
     <template #foot>
       <Button variant="secondary" @click="onCopy">
-        <Icon :name="copied ? 'check' : 'copy'" size="sm" />
+        <CopyCheckIcon :copied="copied" />
         {{ copied ? t('composer.pastedTextCopied') : t('common.copy') }}
       </Button>
       <Button variant="primary" @click="onPrimary">

@@ -2,7 +2,7 @@
 import { onBeforeUnmount, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { copyTextToClipboard } from '../../../core/lib';
-import { Icon, IconButton } from '../../../ui';
+import { CopyCheckIcon, Icon, IconButton } from '../../../ui';
 
 const props = withDefaults(
   defineProps<{
@@ -52,7 +52,7 @@ onBeforeUnmount(() => clearTimeout(resetTimer));
       tooltip-placement="bottom"
       @click.stop="copy"
     >
-      <Icon :name="copied ? 'check' : 'copy'" size="sm" />
+      <CopyCheckIcon :copied="copied" />
     </IconButton>
   </div>
 </template>

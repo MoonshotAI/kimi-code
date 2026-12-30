@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, markRaw, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, provide, ref, shallowRef, watch, type ShallowRef } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, EmptyState, focusMenuContainerItem, Icon, isImeKeyEvent, Menu, MenuItem, Spinner } from '../../ui';
+import { Button, CopyCheckIcon, EmptyState, focusMenuContainerItem, Icon, isImeKeyEvent, Menu, MenuItem, Spinner } from '../../ui';
 import type { DiffLineRange } from '../../core/client';
 import { isEditableTarget, isFindKeyEvent, isSelectAllKeyEvent, isWindowsPath, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '../../core/lib';
 import { toast } from '../../client/client';
@@ -1447,7 +1447,7 @@ onBeforeUnmount(() => {
         @keydown="onFileMenuKeydown"
       >
         <MenuItem class="cp-copy-path" @click="copyPath(fileMenuTarget.path)">
-          <Icon :name="pathCopy === 'copied' ? 'check' : 'copy'" size="sm" />
+          <CopyCheckIcon :copied="pathCopy === 'copied'" />
           {{ copyPathLabel }}
         </MenuItem>
         <template v-if="editorCatalog.length > 0">

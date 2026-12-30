@@ -6,7 +6,7 @@ import { useDebugContextOverlay, useUpdateStatus, type UpdateCheckResult } from 
 import { debugModeLockSource, downloadTraceLog, isDebugModeEnabled, setDebugModeEnabled } from '../../../client/lib/trace';
 import { useTerminalScreenReader } from '../../../composables/useTerminalScreenReader';
 import { copyTextToClipboard, hasDesktopBridge } from '../../../core/lib';
-import { Button, Icon, IconButton, Switch } from '../../../ui';
+import { Button, CopyCheckIcon, Icon, IconButton, Switch } from '../../../ui';
 import { SettingsRow, SettingsSection } from '../ui';
 
 const props = defineProps<{
@@ -124,8 +124,7 @@ const checkResultText = computed(() => {
             :tooltip="copiedServerVersion ? t('settings.copied') : t('settings.copyServerVersion')"
             @click="copyServerVersion"
           >
-            <Icon v-if="!copiedServerVersion" name="copy" size="md" />
-            <Icon v-else class="about-check" name="check" size="md" />
+            <CopyCheckIcon class="about-check" :copied="copiedServerVersion" size="md" />
           </IconButton>
         </template>
       </SettingsRow>
@@ -143,8 +142,7 @@ const checkResultText = computed(() => {
             :tooltip="copiedServerAddress ? t('settings.copied') : t('settings.copyServerAddress')"
             @click="copyServerAddress"
           >
-            <Icon v-if="!copiedServerAddress" name="copy" size="md" />
-            <Icon v-else class="about-check" name="check" size="md" />
+            <CopyCheckIcon class="about-check" :copied="copiedServerAddress" size="md" />
           </IconButton>
         </template>
       </SettingsRow>
@@ -302,6 +300,6 @@ const checkResultText = computed(() => {
   outline: none;
   box-shadow: var(--p-focus-ring);
 }
-.about-check { color: var(--color-success); }
+.about-check :deep(.ui-copy-check__check) { color: var(--color-success); }
 .about-ext-icon { width: 18px; height: 18px; }
 </style>

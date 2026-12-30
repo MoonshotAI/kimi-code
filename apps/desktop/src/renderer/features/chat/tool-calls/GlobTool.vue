@@ -28,7 +28,7 @@ function openPath(path: string): void {
 
 <template>
   <ToolDisclosure :status="status" :open="open" :expandable="canExpand" @toggle="open = !open">
-    <template #leading><Icon :name="isGlob ? 'tree-view' : 'list'" size="sm" /></template>
+    <template #leading><Icon :name="isGlob ? 'folder' : 'list'" size="sm" /></template>
     <span class="tl-name">{{ t(isGlob ? 'tools.label.glob' : 'tools.label.ls') }}</span>
     <span v-if="isGlob && pattern" class="tl-mono">{{ pattern }}</span>
     <span v-else-if="!isGlob && dir" class="tl-mono">{{ dir }}</span>

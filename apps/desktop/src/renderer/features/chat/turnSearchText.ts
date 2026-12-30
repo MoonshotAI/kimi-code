@@ -73,6 +73,7 @@ import {
 } from '../chatTurnRendering';
 import { summarizeActivity } from '../lib/activitySummary';
 import { computerUseArgFields, toolLabel, toolSummary } from '../lib/toolMeta';
+import { contextCueLabel, contextCuePreview } from './contextCuePresentation';
 import { formatCronHeadLabel } from './cronNoticeFormat';
 import { promptSystemPreview, promptToolsPreview, splitPromptSections } from './sessionContextPreludeFormat';
 import {
@@ -704,12 +705,12 @@ function pushContextCue(
   state: Map<string, unknown> | undefined,
 ): void {
   const { t } = ctx;
-  const label = t(`inspector.debug.cue.${cue.kind}`);
+  const label = contextCueLabel(cue, t);
   const body =
     cue.tools === undefined
       ? cue.text
       : [cue.text, JSON.stringify(cue.tools, null, 2)].filter(Boolean).join('\n\n');
-  const preview = cue.text.replaceAll(/<[^>]+>/g, ' ').replaceAll(/\s+/g, ' ').trim();
+  const preview = contextCuePreview(cue);
   const size = t('inspector.debug.chars', { n: formatTokens(body.length) });
   builder.pushBlock(label);
   if (cue.name) builder.pushBlock(cue.name);
