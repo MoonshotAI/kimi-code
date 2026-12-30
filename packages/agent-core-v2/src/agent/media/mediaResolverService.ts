@@ -134,8 +134,12 @@ function inlineOnlyUploadKey(coords: UploadCoords): string {
   return `${coords.scope}\0${coords.cacheKey}`;
 }
 
-function inlineOnlyUploadBlobKey(cacheKey: string): string {
-  return blobKey(`inline-only\0${cacheKey}`);
+/**
+ * Older versions stored `inline-only` for every .mov, because they uploaded it under a name the service refuses. Videos
+ * have a key of their own since then, so that those get another try.
+ */
+function inlineOnlyUploadBlobKey({ scope, cacheKey }: UploadCoords): string {
+  return blobKey(`${scope === VIDEO_CACHE_SCOPE ? 'inline-only-video' : 'inline-only'}\0${cacheKey}`);
 }
 
 interface MediaBudgetEntry {
@@ -462,7 +466,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
   private async isUploadInlineOnly(coords: UploadCoords): Promise<boolean> {
     const key = inlineOnlyUploadKey(coords);
     if (this.inlineOnlyUploads.has(key)) return true;
-    const inlineOnly = await this.blobs.has(coords.scope, inlineOnlyUploadBlobKey(coords.cacheKey)).catch(() => false);
+    const inlineOnly = await this.blobs.has(coords.scope, inlineOnlyUploadBlobKey(coords)).catch(() => false);
     if (inlineOnly) this.inlineOnlyUploads.add(key);
     return inlineOnly;
   }
@@ -470,7 +474,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
   private async markUploadInlineOnly(coords: UploadCoords): Promise<void> {
     this.inlineOnlyUploads.add(inlineOnlyUploadKey(coords));
     this.resolved.delete(coords.cacheKey);
-    await this.blobs.put(coords.scope, inlineOnlyUploadBlobKey(coords.cacheKey), new Uint8Array([1]))
+    await this.blobs.put(coords.scope, inlineOnlyUploadBlobKey(coords), new Uint8Array([1]))
       .catch(() => undefined);
   }
 

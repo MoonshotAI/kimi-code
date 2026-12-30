@@ -634,6 +634,7 @@ describe('AgentMediaResolverService video strategy', () => {
       'the service cannot read the file': new MediaUploadFailedError('Kimi file upload failed: parsing failed'),
       'the file is empty': Object.assign(new Error('Empty files cannot be uploaded.'), { status: 400 }),
       'the file is too large': Object.assign(new Error('Request Entity Too Large'), { status: 413 }),
+      'the account holds too many files': Object.assign(new Error('400 Too many uploaded files'), { status: 400 }),
       'the service is out of order': Object.assign(new Error('Internal error'), { status: 500 }),
       'too many requests were sent': Object.assign(new Error('Rate limited'), { status: 429 }),
       'the connection is lost': new Error('socket closed'),
@@ -681,7 +682,7 @@ describe('AgentMediaResolverService video strategy', () => {
       },
     );
 
-    it.each(['the service is out of order', 'too many requests were sent', 'the connection is lost'] as const)(
+    it.each(['the account holds too many files', 'the service is out of order', 'too many requests were sent', 'the connection is lost'] as const)(
       'warns once in each turn and sends the video again with the next request when %s',
       async (reason) => {
         const events: Event2[] = [];
@@ -704,6 +705,22 @@ describe('AgentMediaResolverService video strategy', () => {
         expect(events).toHaveLength(2);
       },
     );
+
+    it('uploads a video that an older version had marked as impossible to upload, since that version sent a .mov under its own name', async () => {
+      const blobs = blobStore();
+      const cacheKey = [FILE_ID, 'kimi', 'openai', '', 'no-key'].join('\0');
+      await blobs.put('video-upload-cache', createHash('sha256').update(`inline-only\0${cacheKey}`).digest('hex'), new Uint8Array([1]));
+      const upload = vi.fn(async () => msPart('prov-1'));
+
+      const out = await resolveMedia(
+        resolver(files, sessionDir, undefined, [], LOCAL_ENVIRONMENT_ID, blobs),
+        [message],
+        requester({ uploadVideo: upload }),
+      );
+
+      expect(out[0]!.content).toContainEqual(msPart('prov-1'));
+      expect(upload).toHaveBeenCalledTimes(1);
+    });
 
     it('sends the bytes in the request when the service cannot read the upload and the protocol takes them, but not a file that is too large', async () => {
       const events: Event2[] = [];
