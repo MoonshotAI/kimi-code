@@ -52,7 +52,7 @@ selfTest('expectTurnChanges', {
         ).rejects.toMatchObject(observedMismatch('wanted no file change card, but the conversation shows a card titled "2 files changed"'));
         await expect(
           product.expectTurnChanges({ ...CHANGED, 'README.md': { added: ['New intro line.', 'Third intro line.'], removed: ['Old intro line.'] } }, { against: CHANGED }),
-        ).rejects.toMatchObject(observedMismatch('opened the Turn Diff of "README.md", which shows:'));
+        ).rejects.toMatchObject(observedMismatch('opened the turn changes of "README.md", which shows:'));
         await product.expectTurnChanges(CHANGED);
         await workspace.expectFile('README.md', NEW_README);
         await workspace.expectFile('src/greet.ts', GREET);

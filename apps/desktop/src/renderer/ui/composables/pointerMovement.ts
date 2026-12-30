@@ -1,1 +1,1 @@
-export { ensurePointerTracking, isSyntheticPointerMove } from '../../core/lib';
+export { ensurePointerTracking, isPointerAtRest, isSyntheticPointerMove } from '../../core/lib';
