@@ -99,7 +99,8 @@ describe('loop turn.ended.durationMs', () => {
       const ended = turnEnded(events);
       expect(ended.outcome).toMatchObject({ type: 'blocked', cause });
       expect(ended.durationMs).toBeGreaterThanOrEqual(25);
-      for (const field of ['requestId', 'stopReason', 'promptId', 'promptIds', 'origin']) expect(ended).not.toHaveProperty(field);
+      for (const field of ['requestId', 'stopReason', 'promptId', 'origin']) expect(ended).not.toHaveProperty(field);
+      expect(ended.promptIds).toEqual([]);
     } finally {
       await loop.close();
     }

@@ -221,6 +221,7 @@ export function reduceConversationFrame(
       return;
     }
     case 'message.appended': {
+      if (event.blocked === true || (event.message.role === 'user' && event.message.attributes?.blocked === true)) return;
       if (event.message.role === 'assistant' && event.source === 'llm') {
         const turn = turnForNumber(state, event.turnId, time);
         const activeStep = state.steps[turn.turn_id]?.at(-1);
@@ -449,10 +450,12 @@ export function reduceConversationFrame(
     case 'prompt.notified':
     case 'prompt.reminded':
     case 'prompt.submitted':
+    case 'step.starting':
     case 'system_prompt.settled':
     case 'tool.async_ended':
     case 'tool.delta':
     case 'tools.settled':
+    case 'turn.starting':
       return;
   }
 }

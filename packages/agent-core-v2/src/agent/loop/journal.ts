@@ -396,6 +396,7 @@ export class LoopJournal implements IDisposable {
   }
 
   private appendMessage(event: Extract<LoopEmitted, { type: 'message.appended' }>): void {
+    if (event.blocked === true) return;
     const input = event.source === 'normal' || event.source === 'notify';
     if (input && this.turn !== undefined && event.message.role === 'user') {
       this.turn.entry ??= event.message;

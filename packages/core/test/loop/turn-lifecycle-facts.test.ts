@@ -198,6 +198,7 @@ describe('core turn lifecycle facts', () => {
     expect(events.filter((event) => event.type === 'message.appended')).toEqual([]);
     expect(events.map((event) => event.type)).toEqual([
       'prompt.submitted',
+      'turn.starting',
       'turn.started',
       'turn.ended',
     ]);

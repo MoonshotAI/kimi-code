@@ -1242,6 +1242,7 @@ export class AcpSession {
         }
         return;
       case 'message.appended': {
+        if (event.blocked === true) return;
         if (
           (event.source === 'normal' || event.source === 'notify') &&
           event.message.role === 'user' &&
@@ -1320,12 +1321,14 @@ export class AcpSession {
       case 'prompt.reminded':
       case 'prompt.steered':
       case 'prompt.submitted':
+      case 'step.starting':
       case 'system_prompt.settled':
       case 'tool.async_ended':
       case 'tool.delta':
       case 'tool.ended':
       case 'tool.started':
       case 'tools.settled':
+      case 'turn.starting':
         return;
     }
   }

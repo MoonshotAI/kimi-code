@@ -680,6 +680,7 @@ export function waitForLegacyPromptStatus(
         return;
       }
       if (event.type === 'message.appended') {
+        if (event.blocked === true) return;
         if (event.message !== undefined && event.promptId === promptId) finish('running');
         return;
       }

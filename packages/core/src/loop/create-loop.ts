@@ -192,6 +192,12 @@ export interface Loop {
    */
   onDidChangeQueue(listener: () => void): () => void;
   /**
+   * Subscribes to changes of the loop's runtime state (status transitions
+   * between idle/running/resetting, hold/gate/held changes, and inbox
+   * mutations). Listeners run after actor delivery.
+   */
+  onDidChangeState(listener: () => void): () => void;
+  /**
    * Removes the queued message(s) carrying `promptId` from both the normal
    * and the notify inbox and emits `prompt.canceled` (`canceled` reports
    * whether anything matched). Does not affect a turn that has already
@@ -205,9 +211,9 @@ export interface Loop {
   /**
    * Withdraws the pending input carrying `promptId` from an active turn still in
    * `turn.starting`, emits `prompt.canceled`, and aborts the turn so it emits
-   * `turn.ended` (aborted) without `message.appended`, restoring any remaining
-   * non-withdrawn pending inputs to the inboxes. Turns past `turn.starting` and
-   * resume turns are left untouched.
+   * `turn.started` and `turn.ended` (aborted) without `message.appended`,
+   * restoring any remaining non-withdrawn pending inputs to the inboxes. Turns
+   * past `turn.starting` and resume turns are left untouched.
    *
    * Returns `{ type: 'prompt.canceled', promptId, canceled: false }` without
    * emitting an event when no starting turn holds `promptId`, and `undefined`

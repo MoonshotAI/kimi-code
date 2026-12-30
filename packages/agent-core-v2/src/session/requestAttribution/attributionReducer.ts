@@ -218,6 +218,7 @@ export function reduceAttribution(
     }
     return;
   } else if (event.type === 'message.appended') {
+    if (event.blocked === true) return;
     if (event.source === 'normal' || event.source === 'notify') {
       const msg = event.message as UserMessage | undefined;
       if (msg === undefined) return;

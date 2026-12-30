@@ -7,9 +7,11 @@ import { type TurnOutcome } from './contract/outcome';
 import { trailingCalls } from './state';
 
 const recordTypes = [
+  'turn.starting',
   'turn.started',
   'turn.resumed',
   'turn.ended',
+  'step.starting',
   'step.started',
   'step.ended',
   'message.appended',
@@ -95,6 +97,7 @@ function withTask(notify: readonly UserMessage[], toolCallId: string, message: U
 type AppendedRecord = Extract<LoopRecord, { type: 'message.appended' }>;
 
 function appended(state: LoopRecordState, event: AppendedRecord): LoopRecordState {
+  if (event.blocked === true) return state;
   const current = state.unfinished;
   const unfinished = current?.turnId === event.turnId ? { ...current, appended: true as const } : current;
   const consumed = event.source !== 'tool' && event.message.role === 'user' ? taskOf(event.message) : undefined;
@@ -120,6 +123,7 @@ export function loopProjection(): Projection<LoopRecordState, LoopRecord> {
         case 'tool.async_ended':
           return { ...state, notify: withTask(state.notify, event.toolCallId, event.message) };
         case 'hook.failed':
+        case 'turn.starting':
           return { ...state, nextTurnId: Math.max(state.nextTurnId, event.turnId + 1) };
         case 'turn.started':
           return {

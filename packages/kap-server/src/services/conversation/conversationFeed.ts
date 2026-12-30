@@ -543,9 +543,11 @@ export class ConversationFeed implements IDisposable {
       case 'prompt.reminded':
       case 'prompt.steered':
       case 'prompt.submitted':
+      case 'step.starting':
       case 'system_prompt.settled':
       case 'tool.async_ended':
       case 'tools.settled':
+      case 'turn.starting':
         return;
     }
   }

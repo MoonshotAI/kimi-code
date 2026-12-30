@@ -360,7 +360,18 @@ class ActorTurn implements Turn {
       source: message.kind,
       ...(promptId === undefined ? {} : { promptId }),
     };
-    if (message.blocked !== undefined) return;
+    if (message.blocked !== undefined) {
+      this.runtime.emit({
+        ...appended,
+        blocked: true,
+        message: {
+          ...message.message,
+          content: [],
+          attributes: { ...message.message.attributes, blocked: true },
+        } as Message,
+      });
+      return;
+    }
     this.runtime.emit({ ...appended, message: message.message });
   }
 
@@ -438,6 +449,9 @@ class ActorTurn implements Turn {
     };
     this.setPhase(proc, 'stepStarting', number);
     this.currentStep = step;
+    this.runtime.transition(() => {
+      this.emit({ type: 'step.starting', turnId: this.id, step: step.number, stepId: step.id });
+    });
     if (!this.accepts(step) || this.finishSteeredStep(proc, step)) return;
 
     const stepAppended: Message[] = [];
@@ -662,7 +676,14 @@ class ActorTurn implements Turn {
   private ensureStepStarted(step: TurnStep): void {
     if (step.started === true) return;
     step.started = true;
-    this.emit({ type: 'step.started', turnId: this.id, step: step.number, stepId: step.id });
+    const startBlocked = step.outcome?.type === 'blocked' && step.outcome.at === 'step.starting';
+    this.emit({
+      type: 'step.started',
+      turnId: this.id,
+      step: step.number,
+      stepId: step.id,
+      ...(startBlocked ? { startBlocked: true as const } : {}),
+    });
   }
 
   private finishSteeredStep(proc: TurnProcess, step: TurnStep): boolean {

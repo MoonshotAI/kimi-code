@@ -1,4 +1,4 @@
-import type { Message, ToolCall, ToolDescription, UserMessage,
+import type { Message, PromptOrigin, ToolCall, ToolDescription, UserMessage,
 } from '#/llm/message';
 import type { LlmRunEvent } from '#/llm/response';
 import type { ToolExecutionStatus } from '#/tool/types';
@@ -79,10 +79,19 @@ export type LoopEmitted =
   /** A queued or starting message was removed (`Loop.cancel`, `Loop.cancelStarting`, `Loop.abort`); `canceled` is false when nothing matched. */
   | { type: 'prompt.canceled'; promptId: string; canceled: boolean }
   | {
+      type: 'turn.starting';
+      turnId: number;
+      trigger: TurnTrigger;
+      origin?: PromptOrigin;
+      promptIds: readonly string[];
+    }
+  | {
       type: 'turn.started';
       turnId: number;
       trigger: TurnTrigger;
       promptOnly?: true;
+      startBlocked?: true;
+      origin?: PromptOrigin;
       promptIds: readonly string[];
     }
   | {
@@ -90,6 +99,7 @@ export type LoopEmitted =
       turnId: number;
       step: number;
       trigger: TurnTrigger;
+      origin?: PromptOrigin;
       promptIds: readonly string[];
     }
   | {
@@ -98,9 +108,11 @@ export type LoopEmitted =
       step?: number;
       source: MessageSource;
       promptId?: string;
+      blocked?: true;
       message: Message;
     }
-  | { type: 'step.started'; turnId: number; step: number; stepId: string }
+  | { type: 'step.starting'; turnId: number; step: number; stepId: string }
+  | { type: 'step.started'; turnId: number; step: number; stepId: string; startBlocked?: true }
   | { type: 'llm.ended'; turnId: number; step: number; outcome: LoopLlmSettlement }
   | ScopedLlmRunEvent
   | ToolEvent
@@ -115,6 +127,7 @@ export type LoopEmitted =
       type: 'turn.ended';
       turnId: number;
       outcome: TurnOutcome;
+      promptIds?: readonly string[];
       durationMs?: number;
       continuation?: TurnContinuation;
     }

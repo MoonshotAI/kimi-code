@@ -39,6 +39,7 @@ export class AgentNotificationProjection {
   project(event: LoopEmitted): void {
     switch (event.type) {
       case 'message.appended': {
+        if (event.blocked === true) return;
         if (event.source !== 'notify' && event.source !== 'remind') return;
         if (event.promptId === undefined) return;
         const state = this.states.get(event.promptId);

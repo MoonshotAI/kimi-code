@@ -576,4 +576,49 @@ describe('subscribeLegacyTurnEvents', () => {
       projector.dispose();
     }
   });
+
+  it('ignores synthetic blocked message.appended events so turn.ended emits the legacy blocked frames', () => {
+    const projector = setupProjector();
+    const blockedTurn: LoopTurn = {
+      id: 15,
+      kind: 'prompt',
+      trigger: 'normal',
+      step: 0,
+      bypassMaxSteps: false,
+      promptOnly: false,
+      pending: [],
+      starting: false,
+      startBlocked: true,
+      gatePassed: false,
+      promptIds: ['p-blocked-15'],
+      headPromptId: 'p-blocked-15',
+      origin: { kind: 'user' },
+      message: createUserMessage([{ type: 'text', text: 'secret' }], { promptId: 'p-blocked-15', origin: { kind: 'user' } }),
+    };
+    try {
+      projector.emit({ type: 'turn.started', turnId: 15, trigger: 'normal', startBlocked: true, promptIds: ['p-blocked-15'] }, 100, blockedTurn);
+      projector.emit({
+        type: 'message.appended',
+        turnId: 15,
+        source: 'normal',
+        promptId: 'p-blocked-15',
+        blocked: true,
+        message: createUserMessage([], { promptId: 'p-blocked-15', origin: { kind: 'user' }, blocked: true }),
+      }, 105, blockedTurn);
+      expect(projector.events).toEqual([]);
+
+      projector.emit({
+        type: 'turn.ended',
+        turnId: 15,
+        outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked', message: 'denied' } },
+      }, 110, blockedTurn);
+
+      expect(projector.events.map((event) => event.type)).toEqual(['turn.started', 'turn.ended']);
+      expect(projector.events[0]).toMatchObject({ type: 'turn.started', turnId: 15, promptId: 'p-blocked-15', origin: { kind: 'user' } });
+      expect(projector.events[0]).not.toHaveProperty('prompt');
+      expect(projector.events[1]).toMatchObject({ type: 'turn.ended', turnId: 15, reason: 'blocked' });
+    } finally {
+      projector.dispose();
+    }
+  });
 });

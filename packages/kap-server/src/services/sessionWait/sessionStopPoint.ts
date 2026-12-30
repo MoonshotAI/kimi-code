@@ -157,6 +157,7 @@ class MainAgentWork {
       return;
     }
     if (event.type === 'message.appended') {
+      if (event.blocked === true) return;
       if (event.promptId !== undefined) this.attach(event.turnId, event.promptId);
       return;
     }
