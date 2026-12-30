@@ -1724,7 +1724,7 @@ describe('KimiTUI message flow', () => {
       .fn(async (_input: unknown) => {})
       .mockRejectedValueOnce(occupied)
       .mockRejectedValueOnce(occupied);
-    const takeOverLock = vi.fn(async () => ({ status: 'accepted' as const, sessionId: 's-test' }));
+    const takeOverLock = vi.fn(async (_opts?: { mode?: string }) => ({ status: 'accepted' as const, sessionId: 's-test' }));
     const session = makeSession({ prompt, takeOverLock });
     const { driver } = await makeDriver(session);
     type Picker = { handleInput(data: string): void; render(width: number): readonly string[] };

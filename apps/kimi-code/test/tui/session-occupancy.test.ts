@@ -61,7 +61,7 @@ describe('TUI session occupancy takeover flow', () => {
   });
 
   it('takes over in one step without showing a background task confirmation picker', async () => {
-    const takeOverLock = vi.fn(async (): Promise<SessionTakeoverResult> => ({
+    const takeOverLock = vi.fn(async (_opts?: { mode?: string }): Promise<SessionTakeoverResult> => ({
       status: 'accepted',
       sessionId: 's1',
     }));
