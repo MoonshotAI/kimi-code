@@ -26,7 +26,8 @@ export async function withPackagedApp<T>(executable: string, { home }: Workload,
     args: [`--user-data-dir=${join(home.root, profile)}`, '--lang=en-US', `--workspace=${home.workspace}`,
       '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost', ...(process.platform === 'linux' ? ['--no-sandbox', '--disable-gpu'] : [])],
     cwd: home.workspace,
-    env: kimiCliEnv(home, { KIMI_DESKTOP_NO_SHELL_ENV: '1', ELECTRON_RUN_AS_NODE: undefined, LANG: 'en_US.UTF-8' }),
+    // Users have the session index, the tests turn it off by default.
+    env: kimiCliEnv(home, { KIMI_CODE_PERSISTENCE_MINIDB_READMODEL: undefined, KIMI_DESKTOP_NO_SHELL_ENV: '1', ELECTRON_RUN_AS_NODE: undefined, LANG: 'en_US.UTF-8' }),
     timeout: LAUNCH_MS,
   });
   try {
@@ -50,15 +51,15 @@ export async function embeddedServer({ page }: PackagedApp, workspace: string) {
   const origin = await page.evaluate(() => sessionStorage.getItem('kimi-desktop-server-origin'));
   if (!origin) throw new Error('The window does not name its server');
   const health = `${origin}/api/v1/healthz`;
-  // Since 1.9.0 the server is a process of its own, and the window can be ready a moment before it.
-  await until('the server of the window', () => page.evaluate(url => fetch(url).then(response => response.ok, () => false), health), { timeoutMs: TIMEOUTS.server });
-  const [request] = await Promise.all([
-    page.waitForRequest(item => item.url() === health),
-    page.evaluate(url => fetch(url).then(response => response.text()), health),
-  ]);
-  const { authorization = '' } = await request.allHeaders();
-  const token = authorization.replace(/^Bearer /, '');
-  if (!token) throw new Error('The request of the window carries no secret');
+  // Since 1.9.0 the server is a process of its own. The window can be ready before it answers, and it answers before the app adds the secret.
+  const token = await until('a request of the window with the secret', async () => {
+    const [request] = await Promise.all([
+      page.waitForRequest(item => item.url() === health),
+      page.evaluate(url => fetch(url).then(response => response.text()), health),
+    ]);
+    const { authorization = '' } = await request.allHeaders();
+    return authorization.replace(/^Bearer /, '') || undefined;
+  }, { timeoutMs: TIMEOUTS.server });
   return new KapClient({ origin: () => origin, token: () => token }, { workspace });
 }
 
