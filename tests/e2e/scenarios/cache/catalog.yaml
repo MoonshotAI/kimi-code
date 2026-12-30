@@ -486,6 +486,13 @@ entries:
       - kind: implicit
         test: tests/e2e/scenarios/print/predicts-no-next-prompt.spec.ts
 
+  - id: D12
+    operation: The product predicts the next prompt after the first turn that follows reopening the session, switching the model or compacting the context
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/next-prompt-prediction-reuses-the-last-request.spec.ts
+
   - id: E1
     operation: Write or change AGENTS.md in the middle of a session
     promise: keeps
