@@ -9,14 +9,16 @@ async function start() {
   delete page.dataset['colorScheme'];
   delete page.dataset['fontScale'];
   page.removeAttribute('style');
-  const [appearance, fonts, language] = await Promise.all([
+  const [appearance, fonts, sidebar, language] = await Promise.all([
     import('../../src/renderer/core/composables/useAppearance'),
     import('../../src/renderer/core/composables/useFontPrefs'),
+    import('../../src/renderer/client/composables/useSidebarLayout'),
     import('../../src/renderer/locale'),
   ]);
   return {
     ...appearance.useAppearance(),
     ...fonts.useFontPrefs(),
+    ...sidebar.useSidebarLayout(),
     setLocale: language.setLocale,
     settingsTitle: () => language.i18n.global.t('settings.title'),
   };
@@ -32,7 +34,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-describe('what the user picked in Settings', () => {
+describe('what the user picked', () => {
   it('is still the theme, size and font of the app after a restart', async () => {
     const app = await start();
     app.setColorScheme('dark');
@@ -45,6 +47,14 @@ describe('what the user picked in Settings', () => {
     expect(page.dataset['colorScheme']).toBe('dark');
     expect(page.dataset['fontScale']).toBe('large');
     expect(page.style.getPropertyValue('--user-font-ui')).toBe('"Fira Sans"');
+  });
+
+  it('keeps the sidebar collapsed after a restart, and open once it was opened again', async () => {
+    (await start()).toggleSidebarCollapse();
+    const collapsed = await start();
+    expect(collapsed.sidebarCollapsed.value).toBe(true);
+    collapsed.toggleSidebarCollapse();
+    expect((await start()).sidebarCollapsed.value).toBe(false);
   });
 
   it('is still the language after a restart, even when the system speaks another one', async () => {
