@@ -657,7 +657,7 @@ describe('DaemonKimiWebApi.exportSession', () => {
     vi.mocked(fetch).mockResolvedValue(
       new Response(
         JSON.stringify({ code: 41301, msg: 'export too large', request_id: 'req_server' }),
-        { status: 200, headers: { 'content-type': 'application/json' } },
+        { status: 413, headers: { 'content-type': 'application/json' } },
       ),
     );
 
@@ -968,6 +968,7 @@ describe('DaemonKimiWebApi MCP entries', () => {
     const request = vi.fn()
       .mockResolvedValueOnce(envelope({ name: 'pg', scope: 'project', config_path: '/repo/.mcp.json', entry: config }))
       .mockResolvedValueOnce(envelope({ servers: [{ name: 'pg', transport: 'stdio', entry: config }], errors: [{ server: 'pg', code: 'unsupported-type', field: 'type', message: 'no sse' }] }))
+      .mockResolvedValueOnce(envelope({ status: 'connected', message: 'Connected to MCP server "pg" with 3 tools', tool_count: 3 }))
       .mockResolvedValueOnce(envelope({ servers: [wireEntry] }))
       .mockResolvedValueOnce(envelope({ ...wireEntry, enabled: false }))
       .mockResolvedValueOnce(envelope({ servers: [wireEntry] }));
@@ -978,6 +979,7 @@ describe('DaemonKimiWebApi MCP entries', () => {
 
     const content = await api.readMcpEntry(target, 'pg');
     const parsed = await api.parseMcpEntries('{"mcpServers":{}}');
+    const tested = await api.testMcpEntry('pg', config, target);
     const saved = await api.saveMcpEntries(target, 'update', [{ name: 'pg', entry: config }]);
     const toggled = await api.setMcpEntryEnabled(target, 'pg', false);
     await api.saveMcpEntries({ scope: 'global' }, 'create', [{ name: 'pg', entry: config }], { overwrite: true });
@@ -986,15 +988,17 @@ describe('DaemonKimiWebApi MCP entries', () => {
     expect(calls).toEqual([
       { url: 'http://daemon.test/api/v1/mcp/entries:read', body: { target: { scope: 'project', project_id: 'p-1' }, name: 'pg' } },
       { url: 'http://daemon.test/api/v1/mcp/entries:parse', body: { text: '{"mcpServers":{}}' } },
+      { url: 'http://daemon.test/api/v1/mcp/entries:test', body: { name: 'pg', entry: config, project_id: 'p-1' } },
       { url: 'http://daemon.test/api/v1/mcp/entries:save', body: { target: { scope: 'project', project_id: 'p-1' }, mode: 'update', servers: [{ name: 'pg', entry: config }] } },
       { url: 'http://daemon.test/api/v1/mcp/entries:set-enabled', body: { target: { scope: 'project', project_id: 'p-1' }, name: 'pg', enabled: false } },
       { url: 'http://daemon.test/api/v1/mcp/entries:save', body: { target: { scope: 'global' }, mode: 'create', servers: [{ name: 'pg', entry: config }], overwrite: true } },
     ]);
     expect(content).toEqual({ name: 'pg', scope: 'project', configPath: '/repo/.mcp.json', entry: config });
     expect(parsed.errors[0]?.code).toBe('unsupported-type');
+    expect(tested).toEqual({ status: 'connected', message: 'Connected to MCP server "pg" with 3 tools', toolCount: 3 });
     expect(saved[0]?.configPath).toBe('/repo/.mcp.json');
     expect(toggled.enabled).toBe(false);
-    expect(tracedRequests.slice(firstTrace, firstTrace + 3).map((item) => item.body)).toEqual([undefined, undefined, undefined]);
+    expect(tracedRequests.slice(firstTrace, firstTrace + 4).map((item) => item.body)).toEqual([undefined, undefined, undefined, undefined]);
   });
 });
 
@@ -1129,6 +1133,46 @@ describe('DaemonKimiWebApi request timeout budgets', () => {
   ])('gives the server time to report that a site did not answer a plugin within $asked ms', async ({ asked, waits }) => {
     vi.mocked(fetch).mockImplementation(timeoutRejection);
     await expect(createApi().pluginNetFetch('board', { url: 'https://example.com/', timeoutMs: asked })).rejects.toMatchObject({ timeoutMs: waits, phase: 'fetch' });
+  });
+
+  it('lets an MCP connection test finish inside its configured startup window and still cancels on demand', async () => {
+    vi.useFakeTimers();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException('signal timed out', 'TimeoutError')), ms);
+      return controller.signal;
+    });
+    const slow = deferredResponse();
+    vi.mocked(fetch)
+      .mockImplementationOnce(async (_url, init) => {
+        const response = await slow.promise;
+        init?.signal?.throwIfAborted();
+        return response.clone();
+      })
+      .mockImplementationOnce((_url, init) => new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('This operation was aborted', 'AbortError')), { once: true });
+      }));
+    try {
+      const api = createApi();
+      const caller = new AbortController();
+      const config = { command: 'npx', startupTimeoutMs: 60_000 };
+      const testing = api.testMcpEntry('slow', config);
+      const aborting = api.testMcpEntry('slow', config, { scope: 'global' }, { signal: caller.signal })
+        .catch((error: unknown) => error);
+
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(vi.mocked(fetch).mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
+      slow.resolve(envelope({ status: 'connected', message: 'Connected', tool_count: 1 }));
+      await expect(testing).resolves.toEqual({ status: 'connected', message: 'Connected', toolCount: 1 });
+
+      caller.abort();
+      expect(vi.mocked(fetch).mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+      expect(await aborting).toMatchObject({ name: 'AbortError' });
+    } finally {
+      slow.resolve(envelope({}));
+      timeout.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it('ordinary session actions keep the default 30s budget', async () => {
@@ -1812,8 +1856,8 @@ const MIXED_READS: Array<{
   { name: 'sessions', call: (api, options) => api.listSessions({ include: 'git', pageSize: 2 }, options), data: EMPTY_SESSIONS_PAGE, url: 'http://daemon.test/api/v1/sessions?page_size=2&include=git' },
   { name: 'session groups', call: (api, options) => api.listSessionGroups({ groupPageSize: 2 }, options), data: EMPTY_SESSIONS_PAGE, url: 'http://daemon.test/api/v1/sessions?view=by_workspace&group_page_size=2' },
   { name: 'workspace branches', call: (api, options) => api.getWorkspaceGitBranches('ws/1', options), data: { is_repo: true, dirty: false, remotes: [], branches: [] }, url: 'http://daemon.test/api/v1/workspaces/ws%2F1/git/branches' },
-  { name: 'worktrees', call: (api, options) => api.listWorktrees(undefined, options), data: { items: [] }, url: 'http://daemon.test/api/v1/worktrees' },
-  { name: 'worktree sizes', call: (api, options) => api.listWorktrees({ refreshSizes: true }, options), data: { items: [] }, url: 'http://daemon.test/api/v1/worktrees?refresh=sizes' },
+  { name: 'worktrees', call: (api, options) => api.listWorktrees(undefined, options), data: { items: [] }, url: 'http://daemon.test/api/v1/worktrees?size_status=1' },
+  { name: 'worktree sizes', call: (api, options) => api.listWorktrees({ refreshSizes: true }, options), data: { items: [] }, url: 'http://daemon.test/api/v1/worktrees?refresh=sizes&size_status=1' },
 ];
 
 const CLOUD_READS: Array<{
@@ -1823,6 +1867,7 @@ const CLOUD_READS: Array<{
   path: string;
 }> = [
   { name: 'client config', call: (api, options) => api.getClientConfig('model_switch_confirm', options), data: { name: 'model_switch_confirm', config: null }, path: '/client-configs/model_switch_confirm' },
+  { name: 'client config batch POST', call: (api, options) => api.getClientConfigs(['model_switch_confirm', 'effort_switch_confirm'], options), data: { configs: { model_switch_confirm: null, effort_switch_confirm: null } }, path: '/client-configs/batch' },
   { name: 'resource config item', call: (api, options) => api.getResourceConfigItem('desktop_announcement', '1.7.1', options), data: { name: 'desktop_announcement', item: null }, path: '/resource-configs/desktop_announcement?client_version=1.7.1' },
 ];
 

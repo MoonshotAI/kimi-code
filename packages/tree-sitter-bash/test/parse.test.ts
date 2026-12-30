@@ -1,9 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { Aborted, ParseBudget } from '#/budget';
 import type { SyntaxNode } from '#/node';
 import { descendantsOfType } from '#/node';
 import { parse } from '#/parse';
+
+import { budgetInputs } from './helpers/budget-inputs';
+import { expectRealBudget, parseWithElapsedTime } from './helpers/parse-budget';
 
 function sexp(node: SyntaxNode): string {
   if (node.children.length === 0) {
@@ -48,6 +51,20 @@ describe('ParseBudget', () => {
     expect(() => {
       budget.tick();
     }).toThrow(Aborted);
+  });
+
+  it('checks the default 50ms deadline during a scan even when no nodes are created', () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1000);
+    try {
+      const budget = new ParseBudget();
+      clock.mockReturnValue(1049);
+      budget.progress();
+      clock.mockReturnValue(1050);
+      expect(() => budget.progress()).toThrow(Aborted);
+      expect(budget.nodesUsed).toBe(0);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('applies documented defaults', () => {
@@ -436,9 +453,15 @@ describe('adversarial input', () => {
     }
   });
 
-  it('parses a 500KB double-quoted string under the default budget', () => {
+  it('parses a 500KB double-quoted string under the default budget', async () => {
+    const { source, content } = budgetInputs.quoted();
+    expect(content).toHaveLength(500 * 1024);
+    await expectRealBudget('quoted', source);
+  });
+
+  it('preserves the entire 500KB quoted string one millisecond before the default deadline', () => {
     const body = 'a'.repeat(500 * 1024);
-    const result = parse(`echo "${body}"`);
+    const result = parseWithElapsedTime(`echo "${body}"`, 49);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.hasError).toBe(false);
@@ -447,15 +470,29 @@ describe('adversarial input', () => {
     expect(content[0]!.text).toBe(body);
   });
 
-  it('parses a 500KB heredoc body under the default budget', () => {
+  it('aborts the same 500KB quoted string at the default 50ms deadline', () => {
+    const body = 'a'.repeat(500 * 1024);
+    expect(parseWithElapsedTime(`echo "${body}"`, 50)).toEqual({ ok: false, reason: 'aborted' });
+  });
+
+  it('parses a 500KB heredoc body under the default budget', async () => {
+    const { source } = budgetInputs.singleLine();
+    await expectRealBudget('singleLine', source);
+  });
+
+  it('preserves the complete 500KB heredoc and its trailing newline before the deadline', () => {
     const body = 'b'.repeat(500 * 1024);
-    const result = parse(`cat <<EOF\n${body}\nEOF`);
+    const result = parseWithElapsedTime(budgetInputs.singleLine().source, 49);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.hasError).toBe(false);
     const content = descendantsOfType(result.rootNode, 'heredoc_content');
     expect(content).toHaveLength(1);
     expect(content[0]!.text).toBe(`${body}\n`);
+  });
+
+  it('aborts the single-line heredoc at the 50ms deadline', () => {
+    expect(parseWithElapsedTime(budgetInputs.singleLine().source, 50)).toEqual({ ok: false, reason: 'aborted' });
   });
 
   it('handles 1000-level nested ${} expansions within the depth cap', () => {

@@ -1,5 +1,6 @@
 import type { TUI } from '@moonshot-ai/pi-tui';
 
+import { t } from '#/tui/i18n';
 import { clipboardHasImage } from '#/utils/clipboard/clipboard-has-image';
 
 import { FOCUS_DEBOUNCE_MS, HINT_DISPLAY_MS } from '../constant/clipboard-image-hint';
@@ -143,7 +144,10 @@ export class ClipboardImageHintController {
 
     if (!this.armed) return;
 
-    const hintText = `Image in clipboard · ${getPasteImageShortcut()} to paste`;
+    const hintText = t({
+      en: `Image in clipboard · ${getPasteImageShortcut()} to paste`,
+      zh: `剪贴板中有图片 · ${getPasteImageShortcut()} 粘贴`,
+    });
     this.clearClearHintTimer();
     this.lastHintText = hintText;
     this.armed = false;

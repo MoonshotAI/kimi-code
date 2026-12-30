@@ -39,7 +39,10 @@ export function editorFixtures() {
       const clients: TestClient[] = [];
       await model.listen();
       await use(async ({ modelOptions, config = {}, capabilities = {} } = {}) => {
-        await writeKimiConfig(testHome.dataDir, mergeKimiConfig(fakeModelConfig(model, modelOptions), config));
+        await writeKimiConfig(
+          testHome.dataDir,
+          mergeKimiConfig({ promptPrediction: { enabled: false } }, mergeKimiConfig(fakeModelConfig(model, modelOptions), config)),
+        );
         const client = await createTestClient({ homeDir: testHome.dataDir });
         clients.push(client);
         await client.send('initialize', { protocolVersion: 1, clientCapabilities: capabilities });

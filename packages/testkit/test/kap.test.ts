@@ -10,11 +10,12 @@ import { WebSocketServer, type WebSocket as ServerSocket } from 'ws';
 import { KapRestartCheckError, KapSchemaError, WaitTimeoutError } from '#/errors';
 import { createTestHome, type TestHome } from '#/fixtures/home';
 import { FIXED_TIME } from '#/fixtures/normalize';
+import { trackProcesses, type ProcessEntry } from '#/fixtures/process-tree';
 import { KapClient } from '#/kap/client';
 import { isConversationFrame, turnsFromFrames, type KapFrame, type KapTurn } from '#/kap/frames';
 import { startKap, type KapHarness, type KapRunningServer } from '#/kap/harness';
 import { verifyKapInvariants } from '#/kap/invariants';
-import { KapProcess } from '#/kap/process';
+import { KapProcess, processesToStop } from '#/kap/process';
 import { dropFrames, duplicateFrames, insertUnknownFrame, KapRecorder, mutateKapRecording, readKapRecording, replayKapRecording, UNKNOWN_FRAME_TYPE, type KapRecording } from '#/kap/recording';
 import { KapEnvelopeError, KapRest, type KapExchange } from '#/kap/rest';
 import { verifyKapRestart } from '#/kap/restart-check';
@@ -1155,6 +1156,102 @@ describe('KapProcess', () => {
       cause: expect.objectContaining({ message: expect.stringContaining('does not describe a loopback server') }),
     });
   }, 20_000);
+});
+
+describe('processesToStop', () => {
+  const entry = (
+    pid: number,
+    parent: number,
+    command: string,
+    options: { readonly group?: number; readonly started?: string; readonly executable?: string } = {},
+  ): ProcessEntry => ({
+    pid,
+    parent,
+    started: options.started ?? String(pid),
+    command,
+    ...(options.group === undefined ? {} : { group: options.group }),
+    ...(options.executable === undefined ? {} : { executable: options.executable }),
+  });
+
+  it('keeps the full process tree when no positive integer kept process id is supplied', () => {
+    const tree = [
+      entry(100, 1, 'node.exe kimi web'),
+      entry(150, 100, '\\??\\C:\\Windows\\system32\\conhost.exe 0x4', { executable: 'C:\\Windows\\system32\\conhost.exe' }),
+      entry(200, 100, 'bash.exe -c "sleep 600"'),
+      entry(201, 200, '\\??\\C:\\Windows\\system32\\conhost.exe 0x4', { executable: 'C:\\Windows\\system32\\conhost.exe' }),
+    ];
+    expect(processesToStop(tree, 100, [], 'win32')).toEqual(tree);
+    expect(processesToStop(tree, 100, [0, -1, Number.NaN, 1.5, Number.POSITIVE_INFINITY], 'win32')).toEqual(tree);
+  });
+
+  it('exempts a kept Windows command, its descendants, and launcher-owned conhost while still reporting unrelated siblings and spoofed commands', () => {
+    const server = entry(100, 1, 'node.exe kimi web', { started: '1000' });
+    const sharedConhost = entry(110, 100, 'conhost.exe', { started: '1001' });
+    const wrapper = entry(3884, 100, '"C:\\Program Files\\Git\\bin\\bash.exe" -c "..."', { started: '1010' });
+    const wrapperConhost = entry(1556, 3884, '\\??\\C:\\Windows\\system32\\conhost.exe 0x4', {
+      started: '1011',
+      executable: 'C:\\Windows\\system32\\conhost.exe',
+    });
+    const keptBash = entry(6876, 3884, '"C:\\Program Files\\Git\\usr\\bin\\bash.exe" -c "..."', { started: '1012' });
+    const keptConhost = entry(7820, 6876, '\\??\\C:\\Windows\\system32\\conhost.exe 0x4', {
+      started: '1013',
+      executable: 'C:\\Windows\\system32\\conhost.exe',
+    });
+    const keptSleep = entry(7821, 6876, 'sleep.exe 0.2', { started: '1014' });
+    const keptGrandchild = entry(7822, 7821, 'helper.exe', { started: '1015' });
+    const reusedPidChild = entry(7900, 6876, 'earlier.exe', { started: '500' });
+    const leakedMcp = entry(9000, 100, 'node.exe mcp-server.mjs', { started: '1020' });
+    const leakedConhost = entry(9001, 9000, '\\??\\C:\\Windows\\system32\\conhost.exe 0x4', {
+      started: '1021',
+      executable: 'C:\\Windows\\system32\\conhost.exe',
+    });
+    const spoofedArg = entry(9100, 100, 'bash.exe -c "ls C:\\Windows\\system32\\conhost.exe"', {
+      started: '1022',
+      executable: 'C:\\Program Files\\Git\\usr\\bin\\bash.exe',
+    });
+    const spoofedHelper = entry(9101, 100, 'conhost.exe.helper', { started: '1023' });
+    const spoofedPath = entry(9102, 100, 'C:\\Temp\\conhost.exe 0x4', {
+      started: '1024',
+      executable: 'C:\\Temp\\conhost.exe',
+    });
+    const tree = [
+      server, sharedConhost, wrapper, wrapperConhost, keptBash, keptConhost, keptSleep, keptGrandchild,
+      reusedPidChild, leakedMcp, leakedConhost, spoofedArg, spoofedHelper, spoofedPath,
+    ];
+
+    expect(processesToStop(tree, 100, [6876], 'win32')).toEqual([
+      server, wrapper, reusedPidChild, leakedMcp, leakedConhost, spoofedArg, spoofedHelper, spoofedPath,
+    ]);
+  });
+
+  it('keeps an exempted Windows command and its launcher conhost excluded while trackProcesses polls a shutting-down wrapper', () => {
+    const server = entry(100, 1, 'node.exe kimi web', { started: '1000' });
+    const wrapper = entry(3884, 100, '"C:\\Program Files\\Git\\bin\\bash.exe" -c "..."', { started: '1010' });
+    const wrapperConhost = entry(1556, 3884, '\\??\\C:\\Windows\\system32\\conhost.exe 0x4', {
+      started: '1011',
+      executable: 'C:\\Windows\\system32\\conhost.exe',
+    });
+    const keptBash = entry(6876, 3884, '"C:\\Program Files\\Git\\usr\\bin\\bash.exe" -c "..."', { started: '1012' });
+    const exclude = (table: readonly ProcessEntry[]): readonly ProcessEntry[] => processesToStop(table, 100, [6876], 'win32');
+    const started = exclude([server, wrapper, wrapperConhost, keptBash]);
+    const follow = trackProcesses(started, exclude);
+
+    expect(follow([wrapper, wrapperConhost, keptBash])).toEqual([wrapper]);
+    expect(follow([wrapperConhost, keptBash])).toEqual([]);
+  });
+
+  it('exempts kept POSIX process groups and descendants with realistic lstart strings and wrapped PIDs', () => {
+    const lstart = 'Sun Dec 27 07:35:00 2026';
+    const server = entry(100, 1, 'node kimi web', { group: 100, started: lstart });
+    const sibling = entry(120, 100, 'node mcp.mjs', { group: 100, started: lstart });
+    const unrelatedConhost = entry(130, 100, '\\??\\C:\\Windows\\system32\\conhost.exe 0x4', { group: 100, started: lstart });
+    const keptLeader = entry(200, 100, 'bash -c "sleep 600"', { group: 200, started: lstart });
+    const keptGroupMember = entry(201, 1, 'sleep 600', { group: 200, started: lstart });
+    const keptWrappedChild = entry(150, 200, 'worker', { group: 150, started: lstart });
+    const tree = [server, sibling, unrelatedConhost, keptLeader, keptGroupMember, keptWrappedChild];
+
+    expect(processesToStop(tree, 100, [200], 'linux')).toEqual([server, sibling, unrelatedConhost]);
+  });
 });
 
 describe('KAP recordings', () => {

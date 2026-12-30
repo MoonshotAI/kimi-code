@@ -1,6 +1,7 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { z } from 'zod';
 
+import { allowMissing } from '#/_base/utils/allowMissing';
 import { AgentEvent2, registerEvent2Class } from '#/app/event/event2';
 import type { InteractionKind } from '#/human/interaction/interaction';
 
@@ -9,7 +10,7 @@ const interactionRequestSchema = z.object({
   id: z.string(),
   kind: z.enum(['approval', 'question', 'user_tool']),
   toolCallId: z.string().optional(),
-  request: z.unknown(),
+  request: allowMissing(z.unknown()),
 });
 
 export class InteractionRequestEvent extends AgentEvent2<
@@ -30,7 +31,7 @@ export interface InteractionRequestEvent {
 const interactionResolvedSchema = z.object({
   agentId: z.string(),
   id: z.string(),
-  response: z.unknown(),
+  response: allowMissing(z.unknown()),
 });
 
 export class InteractionResolvedEvent extends AgentEvent2<

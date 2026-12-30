@@ -95,14 +95,15 @@ export function usePluginRowStates(
       outcome,
     });
     pendingAuthRow.value = null;
-    notifyMcpAuthOutcome(t, outcome, row.displayName, current.find((item) => item.error !== undefined)?.error);
+    const failed = current.find((item) => item.error !== undefined);
+    notifyMcpAuthOutcome(t, outcome, row.displayName, failed?.error, failed?.errorKind);
   }
 
   const pendingAuthSnapshot = computed(() => {
     const row = pendingAuthRow.value;
     if (row === null) return '';
     return authStatesFor(row)
-      .map((item) => `${item.status ?? ''}:${item.phase}:${item.error ?? ''}:${item.cancelled === true}`)
+      .map((item) => `${item.status ?? ''}:${item.phase}:${item.error ?? ''}:${item.errorKind ?? ''}:${item.cancelled === true}`)
       .join('|');
   });
 

@@ -216,11 +216,11 @@ it('every turn is reported with its settings, how it ended and the request it en
   const errors = session.allEvents.filter(({ event }) => event === 'error').map(({ args }) => (args as Facts)['code']);
   expect(errors).toEqual(endings.flatMap(({ error_type }) => error_type ?? []));
   expect(client.events('turn.step.completed').map((event) => pick(event, ['turnId', 'finishReason', 'providerFinishReason', 'rawFinishReason']))).toEqual([
-    { turnId: 0, finishReason: 'end_turn', providerFinishReason: 'completed', rawFinishReason: 'stop' },
-    { turnId: 1, finishReason: 'max_tokens', providerFinishReason: 'truncated', rawFinishReason: 'length' },
+    { turnId: 0, finishReason: 'completed', providerFinishReason: 'completed', rawFinishReason: 'stop' },
+    { turnId: 1, finishReason: 'truncated', providerFinishReason: 'truncated', rawFinishReason: 'length' },
     { turnId: 2, finishReason: 'filtered', providerFinishReason: 'filtered', rawFinishReason: 'content_filter' },
-    ...[3, 5, 5].map((turnId) => ({ turnId, finishReason: 'tool_use', providerFinishReason: 'tool_calls', rawFinishReason: 'tool_calls' })),
-    { turnId: 9, finishReason: 'other', providerFinishReason: 'tool_calls', rawFinishReason: 'tool_calls' },
+    ...[3, 5, 5].map((turnId) => ({ turnId, finishReason: 'tool_calls', providerFinishReason: 'tool_calls', rawFinishReason: 'tool_calls' })),
+    { turnId: 9, finishReason: 'tool_calls', providerFinishReason: 'tool_calls', rawFinishReason: 'tool_calls' },
   ]);
   expect(client.events('turn.step.interrupted').map((event) => pick(event, ['turnId', 'step', 'reason', 'message']))).toEqual([
     { turnId: 3, step: 2, reason: 'error', message: 'Bad request.' },
@@ -479,14 +479,14 @@ it('a request that fails is shown as another try of the same step, also to clien
     ]),
   ];
   const worked = {
-    ...{ type: 'turn.step.completed', turnId: 0, step: 1, stepId, finishReason: 'tool_use', providerFinishReason: 'tool_calls', rawFinishReason: 'tool_calls' },
+    ...{ type: 'turn.step.completed', turnId: 0, step: 1, stepId, finishReason: 'tool_calls', providerFinishReason: 'tool_calls', rawFinishReason: 'tool_calls' },
     ...{ usage: { inputOther: 120, output: 34, inputCacheRead: 56, inputCacheCreation: 0 }, ...numbers },
   };
   const nextStart = { type: 'turn.step.started', turnId: 0, step: 2, stepId: nextStepId };
   const rest = [
     said('All', 1),
     said(' done.', 1),
-    { type: 'turn.step.completed', turnId: 0, step: 2, stepId: nextStepId, finishReason: 'end_turn', providerFinishReason: 'completed', rawFinishReason: 'stop', ...numbers },
+    { type: 'turn.step.completed', turnId: 0, step: 2, stepId: nextStepId, finishReason: 'completed', providerFinishReason: 'completed', rawFinishReason: 'stop', ...numbers },
     { type: 'turn.ended', turnId: 0, reason: 'completed' },
   ];
   expect(nextStepId).not.toBe(stepId);

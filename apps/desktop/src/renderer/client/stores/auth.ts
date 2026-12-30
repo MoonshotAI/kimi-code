@@ -70,7 +70,10 @@ export const useAuthStore = defineStore('kimi.auth', () => {
   const authChecked = ref(false);
   const connectIssue = ref<ConnectIssue | null>(null);
 
+  const loginRejectedNotice = ref(false);
+
   const signedIn = computed(() => managedProviderStatus.value === 'authenticated');
+  const loginRejected = computed(() => managedProviderStatus.value === 'revoked');
   const isFree = computed(() => managedMembership.value === 'free');
   const hasBusinessWorkspace = computed(
     () =>
@@ -99,6 +102,22 @@ export const useAuthStore = defineStore('kimi.auth', () => {
   let switchWorkspaceFlight: Promise<SwitchManagedWorkspaceOutcome> | null = null;
   let revokingFlight: Promise<void> | null = null;
   let revocationLogoutPending = false;
+  let loginRejectedSeen = false;
+
+  function noteManagedStatus(status: string | null): void {
+    if (status === 'authenticated') {
+      loginRejectedSeen = false;
+      loginRejectedNotice.value = false;
+      return;
+    }
+    if (status !== 'revoked' || loginRejectedSeen) return;
+    loginRejectedSeen = true;
+    if (!businessMembershipRevokedOpen.value) loginRejectedNotice.value = true;
+  }
+
+  function dismissLoginRejectedNotice(): void {
+    loginRejectedNotice.value = false;
+  }
 
   function recordRecentWorkspaceKey(key: string | undefined): void {
     if (!key) return;
@@ -436,6 +455,8 @@ export const useAuthStore = defineStore('kimi.auth', () => {
   function handleBusinessMembershipRevoked(): Promise<void> {
     if (revokingFlight !== null) return revokingFlight;
     businessMembershipRevokedOpen.value = true;
+    loginRejectedSeen = true;
+    loginRejectedNotice.value = false;
     revocationLogoutPending = true;
     resetAuth({ keepRevokedModal: true });
     return startRevocationCleanup();
@@ -464,6 +485,7 @@ export const useAuthStore = defineStore('kimi.auth', () => {
       const result = await getClientApi().getAuth();
       if (flightEpoch !== epoch) return 'retry';
       managedProviderStatus.value = result.managedProvider?.status ?? null;
+      noteManagedStatus(managedProviderStatus.value);
       authChecked.value = true;
       modelsStore().setModelsReady(result.modelsReady);
       if (managedProviderStatus.value === 'authenticated') {
@@ -539,9 +561,11 @@ export const useAuthStore = defineStore('kimi.auth', () => {
     userInfoState.value = 'idle';
     managedMembership.value = null;
     clearWorkspaceState();
+    loginRejectedNotice.value = false;
     if (!options?.keepRevokedModal) {
       businessMembershipRevokedOpen.value = false;
       revocationLogoutPending = false;
+      loginRejectedSeen = false;
     }
     authChecked.value = false;
   }
@@ -568,9 +592,11 @@ export const useAuthStore = defineStore('kimi.auth', () => {
     switchingWorkspaceKey,
     recentWorkspaceKeys,
     businessMembershipRevokedOpen,
+    loginRejectedNotice,
     authChecked,
     connectIssue,
     signedIn,
+    loginRejected,
     isFree,
     hasBusinessWorkspace,
     currentManagedWorkspace,
@@ -583,6 +609,7 @@ export const useAuthStore = defineStore('kimi.auth', () => {
     waitForWorkspaceSwitch,
     handleBusinessMembershipRevoked,
     acknowledgeBusinessMembershipRevoked,
+    dismissLoginRejectedNotice,
     markAuthDirty,
     resetAuth,
     logout,

@@ -626,6 +626,28 @@ describe('hold', () => {
 });
 
 describe('navigate', () => {
+  it('keeps animation progress fixed during layout work between frames', async () => {
+    const s = new LayoutSim({ rows: blockRows(12), controller: { animationMs: 240 } });
+    current = s;
+    const done = s.controller.navigate({ row: 'r2' }, { smooth: true });
+    s.frame(40);
+    const top = s.scrollTop;
+    s.clock += 60;
+    s.controller.sync();
+    expect(s.scrollTop).toBe(top);
+    const target = s.rowEl('r2');
+    const offset = s.visualTop(target);
+    s.setBlockHeight('r1', 'head', 130);
+    s.flushResize();
+    expect(s.visualTop(target)).toBeCloseTo(offset);
+    const adjusted = s.scrollTop;
+    s.frame();
+    expect(s.scrollTop).toBeLessThan(adjusted);
+    s.frame(300);
+    await done;
+    expect(s.visualTop(target)).toBe(0);
+  });
+
   it('aligns the target to the start', async () => {
     const s = setup();
     await s.controller.navigate({ row: 'r4' });
@@ -1191,5 +1213,32 @@ describe('randomized invariants', () => {
     }
     expect(followChecks).toBeGreaterThan(150);
     expect(anchoredChecks).toBeGreaterThan(150);
+  });
+
+  it('reuses scroller layout metrics within a single onScroll tick while updating anchor and indicators', () => {
+    const s = setup();
+    scrollUserTo(s, ROW * 4 + 50);
+    expect(s.controller.state.following).toBe(false);
+
+    let rectReads = 0;
+    const origRect = s.scroller.getBoundingClientRect.bind(s.scroller);
+    Object.defineProperty(s.scroller, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => {
+        rectReads++;
+        return origRect();
+      },
+    });
+
+    scrollUserTo(s, ROW * 2 + 80);
+    expect(s.controller.state.following).toBe(false);
+    expect(s.controller.state.showJump).toBe(true);
+    expect(s.controller.state.activeRowKey).toBe('r3');
+    expect(anchored(s).anchor.row).toBe('r2');
+    expect(rectReads).toBe(1);
+
+    scrollUserTo(s, s.maxTop);
+    expect(s.controller.state.following).toBe(true);
+    expect(s.controller.state.showJump).toBe(false);
   });
 });

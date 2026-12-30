@@ -64,7 +64,7 @@ export const _oauthRefresh: AssertWire<typeof refreshOAuthProviderModelsResponse
 
 export const _approvalResponse: AssertWire<typeof approvalResponseSchema, Camelize<KapApprovalResponse>> = true;
 export const _capabilityInstall: AssertWire<typeof capabilityInstallProgressSchema, Camelize<KapCapabilityInstallProgress>> = true;
-export const _skillSummary: AssertWire<typeof skillSummarySchema, Camelize<KapSkillDescriptor> & { isSubSkill?: boolean }> = true;
+export const _skillSummary: AssertWire<typeof skillSummarySchema, Camelize<KapSkillDescriptor> & { isSubSkill?: boolean; argumentNames?: string[] }> = true;
 
 export const _capabilityStatusKapToKlient: [Omit<Camelize<KapCapabilityStatus>, 'id'>] extends [Omit<z.infer<typeof capabilityStatusSchema>, 'id'>] ? true : never = true;
 export const _capabilityIdKlientToKap: [z.infer<typeof capabilityStatusSchema>['id']] extends [KapCapabilityStatus['id']] ? true : never = true;

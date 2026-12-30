@@ -32,7 +32,7 @@ function createSharedPromptPrediction() {
 
   function canUsePromptPrediction(sessionId: string): boolean {
     return (
-      configStore().experimentalFlags?.['prompt_prediction'] === true &&
+      configStore().config?.promptPrediction?.enabled !== false &&
       sessionId === sessionsStore().activeSessionId &&
       sessionShellStore().mainView === 'chat' &&
       !sessionShellStore().sessionLoading &&

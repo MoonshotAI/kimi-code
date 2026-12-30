@@ -6,7 +6,7 @@ import { useI18n } from 'vue-i18n';
 import { Icon, IconButton, Tooltip } from '../../../ui';
 import type { ToolCall } from '../../../core/client/types';
 import { ResolveDetachableTaskKey } from '../../../client/contracts';
-import { argFallbackText, parseArgRecord, str } from './toolArgs';
+import { parseBashToolArgs } from './toolArgs';
 import { createCodeScrollbars } from '../../../markdown/lib/codeScrollbars';
 import '../../../markdown/codeScrollbars.css';
 import ToolDisclosure from './ToolDisclosure.vue';
@@ -22,16 +22,9 @@ const { t } = useI18n();
 
 const status = computed<'running' | 'ok' | 'error'>(() => props.tool.status as 'running' | 'ok' | 'error');
 
-const command = computed(() => {
-  const d = parseArgRecord(props.tool.arg);
-  const cmd = str(d?.command) ?? str(d?.cmd) ?? str(d?.script);
-  return (cmd ?? argFallbackText(props.tool.arg)).trim();
-});
-
-const cwd = computed(() => {
-  const d = parseArgRecord(props.tool.arg);
-  return str(d?.cwd) ?? str(d?.workdir) ?? str(d?.directory) ?? '';
-});
+const parsedArgs = computed(() => parseBashToolArgs(props.tool.arg));
+const command = computed(() => parsedArgs.value.command);
+const cwd = computed(() => parsedArgs.value.cwd);
 
 const panelTitle = computed(() => props.tool.name?.trim() || 'Bash');
 

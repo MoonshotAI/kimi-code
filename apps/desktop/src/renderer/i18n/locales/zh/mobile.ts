@@ -1,6 +1,4 @@
 export default {
-  openSwitcher: '切换会话 / 项目',
-  openSettings: '会话设置',
   settingsTitle: '设置',
   groupSession: '当前会话',
   groupApp: '应用偏好',
@@ -51,7 +49,6 @@ export default {
   addProjectSubtitle: '选择当前设备上的文件夹作为项目',
   projectTotalCount: '{n} 个项目',
   runningLabel: '运行中',
-  approvalLabel: '待审批',
   planLabel: '套餐',
   notifyLabel: '通知',
   usageLabel: '用量',

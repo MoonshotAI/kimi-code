@@ -77,9 +77,10 @@ import {
 import { mismatch, observe, ObservedMismatch, sameRows } from './observation';
 import { CastRecorder, recordMode, REPLAY_TYPES, SECOND_TERMINAL_CAST, type Recording } from '../support/replay';
 import { productEnv } from './environment';
+import { describeUsage, usageMismatch, type ShownUsage } from '../support/context-usage';
 import { hasTaskAbove, lastEntryStopsTheTurn, mayRead, pinnedProvesSent, promptBlockedSince, rowsSince, squash, taskDetails, TURN_STOPPED, WORKTREE_FORM_HINT, WORKTREE_FORM_TITLE, worktreeForm, worktreeLayer, worktreePanel, type WorktreeRow } from './tui-evidence';
 import { offlineStubs } from './offline';
-import { windowsLauncher } from './windows-console';
+import { typedCommand, windowsLauncher } from './windows-console';
 import type { WindowsStartup } from './tui-startup';
 import { MissingPlugin } from './plugin-list';
 import { sessionMismatch } from './session-list';
@@ -92,6 +93,7 @@ const TERMINAL_SIZES: Readonly<Record<WindowSize, { readonly columns: number; re
   normal: { columns: 120, rows: 40 },
   narrow: { columns: 60, rows: 40 },
   tall: { columns: 120, rows: 60 },
+  small: { columns: 80, rows: 24 },
 };
 const COLUMNS = TERMINAL_SIZES.normal.columns;
 const ROWS = TERMINAL_SIZES.normal.rows;
@@ -101,7 +103,7 @@ const RECENT_INPUTS = 12;
 const RAW_OUTPUT_TAIL = 8 * 1024;
 const MISSING_EXIT_MARKER = 'The launcher exited without reporting the CLI exit code.';
 
-const FULL_REDRAW = '\x1b[2J\x1b[H\x1b[3J';
+const FULL_REDRAW = process.platform === 'win32' ? '\x1b[2J\x1b[3J' : '\x1b[2J\x1b[H\x1b[3J';
 const FRAME_END = '\x1b[?2026l';
 const KITTY_KEYBOARD = /\x1b\[([<=>?])(\d*)(?:;(\d*))?u/g;
 const MODIFY_OTHER_KEYS = /\x1b\[>4(?:;(\d*))?m/g;
@@ -130,6 +132,7 @@ const KITTY_KEYS: Readonly<Record<string, { readonly code: number; readonly modi
   '\x02': { code: 98, modifiers: 5 },
   '\x18': { code: 120, modifiers: 5 },
   '\x0e': { code: 110, modifiers: 5 },
+  '\x1bv': { code: 118, modifiers: 3 },
 };
 const MOUSE_PRESS = 0;
 const MOUSE_DRAG = 32;
@@ -137,6 +140,7 @@ const BEGIN_FRAME = '\x1b[?2026h';
 const END_FRAME = '\x1b[?2026l';
 const CLEAR_SCREEN = '\x1b[2J';
 const INPUT_BARRIER = 'x';
+const DIALOG_CHOICE = /^(?:▶ \d+\. |→ \[\d+\] )/;
 const TERMINAL_ESCAPE = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\)|(?![[\]PX^_])[@-Z\\-_])/g;
 const INCOMPLETE_ESCAPE = /\x1b(?:\[[0-9;?]*[ -/]*|[\]PX^_][^\x07\x1b]*\x1b?)?$/;
 const RESTORED_MODES = ['icanon', 'echo'] as const;
@@ -170,6 +174,7 @@ const KEYS = {
   deleteWorktree: '\x18',
   confirmDelete: 'y',
   pasteImage: '\x16',
+  pasteWindowsImage: '\x1bv',
   sessionOnly: '\x1bs',
   nextTab: '\t',
   togglePlugin: ' ',
@@ -311,6 +316,7 @@ const ASKED_ANSWER = '→';
 const DISMISSED_NOTE = 'User dismissed the question without answering.';
 const NEW_SESSION_COMMAND = '/new';
 const COMPACT_COMMAND = '/compact';
+const COMPACTION_SCHEDULED = 'Scheduled /compact after current turn';
 const TASKS_COMMAND = '/tasks';
 const TASK_BROWSER = 'TASK BROWSER';
 const TASK_PREVIEW = '─ Preview Output ─';
@@ -324,6 +330,7 @@ const NOT_MOVED = ['No foreground task running.', 'Task already finished.', 'Com
 const COMPACTION_DONE = 'Compaction complete';
 const COMPACTION_CANCELLED = 'Compaction cancelled';
 const COMPACTION_RUNNING = 'Compacting…';
+const COMPACT_WHILE_COMPACTING = 'Cannot /compact while compacting';
 const NEW_SESSION_NOTICE = 'Started a new session (';
 const SESSIONS_COMMAND = '/sessions';
 const FORK_COMMAND = '/fork';
@@ -381,6 +388,7 @@ const MODAL_IDLE = '   ';
 const MODAL_CURRENT = '  ● current';
 const MODAL_PROVIDER_COLUMN = /^(.+) {2,}(\S(?: ?\S)*)$/;
 const MODEL_SWITCHED = 'Switched to ';
+const FROM_THE_NEXT_TURN = '. Takes effect from the next turn.';
 const EFFORT_COMMAND = '/effort';
 const EFFORT_PICKER = 'Select thinking effort';
 const EFFORT_ACTIVE = /\[ [^\]]+ \]/;
@@ -732,6 +740,8 @@ interface ComposerBox {
   readonly scrolled: boolean;
 }
 
+const READS_THE_DRAWN_CURSOR = process.platform === 'win32';
+
 function composerBox(screen: Pick<Screen, 'viewport'>): ComposerBox | undefined {
   const lines = screen.viewport.map((row) => row.trim());
   const top = lines.findLastIndex((line, index) => EDITOR_TOP.test(line) && lines[index + 1]?.startsWith(EDITOR_PROMPT) === true);
@@ -877,6 +887,18 @@ function rowsShowing(screen: Screen, text: string, whole: boolean): number {
 function goalState(screen: Screen): GoalState {
   const badge = screen.viewport.map((row) => GOAL_BADGE.exec(row)?.[1]).find((state) => state !== undefined);
   return badge === 'active' || badge === 'paused' || badge === 'blocked' ? badge : 'none';
+}
+
+const DEFAULT_WINDOW = FAKE_PROVIDER_DEFAULTS.maxContextSize;
+const TUI_RETRYING = /Retrying \((\d+)\/\d+\)/;
+const TUI_RETRYING_ALL = /Retrying \((\d+)\/\d+\)/g;
+const RETRY_TAIL = 32;
+const VT_CONTROL = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
+const CONTEXT_USAGE = /context: (\d+)% \((\S+)\/(\S+)\)/;
+
+function contextUsage(screen: Screen): ShownUsage | undefined {
+  const match = screen.viewport.map((row) => CONTEXT_USAGE.exec(row)).findLast((found) => found !== null);
+  return match ? { used: match[2]!, max: match[3]!, percent: Number(match[1]) } : undefined;
 }
 
 function footerModes(screen: Screen, models: readonly string[]): readonly SessionMode[] | undefined {
@@ -1158,6 +1180,10 @@ function planSuggestions(screen: Screen, feedback: string): number {
 
 function showsQuestion(screen: Screen): boolean {
   return screen.input === 'question';
+}
+
+function dialogChoice(screen: Screen): string | undefined {
+  return screen.panel.map((row) => row.trim()).find((row) => DIALOG_CHOICE.test(row));
 }
 
 function questionDialog(screen: Screen): QuestionDialog | undefined {
@@ -1531,6 +1557,10 @@ function queuedMessages(screen: Screen): string[] {
   return screen.status.filter((line) => line.startsWith(QUEUED_ITEM)).map((line) => line.slice(QUEUED_ITEM.length));
 }
 
+function scheduledCompaction(screen: Screen): string | undefined {
+  return screen.status.find((line) => line === COMPACTION_SCHEDULED || line.startsWith(`${COMPACTION_SCHEDULED}: `));
+}
+
 function queuedCutShort(screen: Screen, text: string): boolean {
   return queuedMessages(screen).some((line) => line.endsWith(CUT_SHORT) && text.startsWith(line.slice(0, -CUT_SHORT.length)));
 }
@@ -1858,7 +1888,10 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   private clearTail = '';
   private redrawTail = '';
   private frames = 0;
+  private barrierLeft = false;
   private frameTail = '';
+  private retryTail = '';
+  private retryNotices: string[] = [];
   private received = 0;
   private readonly kitty: boolean;
   private readonly fullscreen: boolean;
@@ -1939,6 +1972,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
         this.countFullRedraws(text);
         this.countFrames(text);
         this.followNotifications(text);
+        this.followRetries(text);
         if (this.kitty) this.followKeyboard(text);
         this.show(text);
       });
@@ -2105,6 +2139,32 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       return this.appeared(before, screen, (shown) => compactionNotices(shown, COMPACTION_DONE)) && this.turnOver(screen) ? ('done' as const) : undefined;
     });
     if (outcome === 'cancelled') throw this.failure('compact() saw the compaction cancelled.', await this.read());
+  }
+
+  async compactDuringTurn(instruction?: string): Promise<void> {
+    const verb = 'compactDuringTurn()';
+    const screen = await this.read();
+    this.assertTurnRunning(verb, screen);
+    this.assertEmptyInput(verb, screen);
+    const earlier = scheduledCompaction(screen);
+    if (earlier !== undefined) throw this.failure(`${verb} found a compaction scheduled already: ${JSON.stringify(earlier)}.`, screen);
+    if (screen.status.some((line) => ACTIVITY.test(line) && line.includes(COMPACTION_RUNNING))) {
+      throw this.failure(`${verb} cannot schedule a compaction while a compaction is running.`, screen);
+    }
+    const alreadyRunningBefore = screen.viewport.filter((line) => line.includes(COMPACT_WHILE_COMPACTING)).length;
+    await this.command(instruction === undefined ? COMPACT_COMMAND : `${COMPACT_COMMAND} ${instruction}`);
+    const wanted = instruction === undefined ? COMPACTION_SCHEDULED : `${COMPACTION_SCHEDULED}: ${instruction}`;
+    const settled = await this.settle(`${JSON.stringify(wanted)} above the input box`, (current) => {
+      const scheduled = scheduledCompaction(current);
+      if (scheduled !== undefined) return { kind: 'scheduled' as const, found: scheduled };
+      if (current.viewport.filter((line) => line.includes(COMPACT_WHILE_COMPACTING)).length > alreadyRunningBefore) {
+        return { kind: 'compacting' as const };
+      }
+      return undefined;
+    });
+    if ('over' in settled) throw this.failure(`${verb} did not see the compaction scheduled before the turn ended.`, settled.over);
+    if (settled.found.kind === 'compacting') throw this.failure(`${verb} cannot schedule a compaction while a compaction is running.`, await this.read());
+    if (settled.found.found !== wanted) throw this.failure(`${verb} wanted ${JSON.stringify(wanted)} above the input box, but it shows ${JSON.stringify(settled.found.found)}.`, await this.read());
   }
 
   async fork(): Promise<void> {
@@ -2557,13 +2617,13 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (outcome === 'failed') throw this.failure('init() saw the CLI fail to run /init.', await this.read());
   }
 
-  async useSkill(name: string): Promise<void> {
+  async useSkill(name: string, args?: string): Promise<void> {
     const screen = await this.read();
     if (!this.turnOver(screen)) {
       throw this.failure('useSkill() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
     }
     this.assertEmptyInput('useSkill()', screen);
-    const command = `${SKILL_COMMAND}${name}`;
+    const command = args === undefined ? `${SKILL_COMMAND}${name}` : `${SKILL_COMMAND}${name} ${args}`;
     await this.type(command);
     await this.enter(command, screen);
   }
@@ -2658,8 +2718,6 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (drawn === undefined) throw this.failure('resize() needs the input box or a panel on screen to tell when the CLI has redrawn.', screen);
     const clears = (): number => (this.fullscreen ? this.screenClears : this.fullRedraws);
     const before = clears();
-    const received = this.received;
-    const redrawn = (): boolean => (process.platform === 'win32' ? this.received > received : clears() > before);
     this.terminal.resize(to.columns, to.rows);
     this.pty.resize(to.columns, to.rows);
     this.cast?.resize(to.columns, to.rows);
@@ -2667,7 +2725,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     const wanted = drawn - from.columns + to.columns;
     let previous: string | undefined;
     await this.wait(`the CLI to redraw its input box or panel ${wanted} columns wide after the resize and stay put`, (current) => {
-      if (!redrawn() || drawnWidth(current) !== wanted) {
+      if (clears() <= before || drawnWidth(current) !== wanted) {
         previous = undefined;
         return undefined;
       }
@@ -2679,11 +2737,10 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
 
   async exit(): Promise<void> {
     await this.idleToLeave('exit()');
-    const { key, name, again } = this.kitty ? { key: KEYS.quit, name: 'Ctrl+D', again: QUIT_AGAIN } : { key: KEYS.interrupt, name: 'Ctrl+C', again: INTERRUPT_AGAIN };
-    this.write(key);
-    await this.wait(`the terminal UI to ask for ${name} again`, (current) => (current.text.includes(again) ? true : undefined));
-    this.write(key);
-    await this.waitForExit(`${name} was pressed twice`);
+    this.write(KEYS.interrupt);
+    await this.wait('the terminal UI to ask for Ctrl+C again', (current) => (current.text.includes(INTERRUPT_AGAIN) ? true : undefined));
+    this.write(KEYS.interrupt);
+    await this.waitForExit('Ctrl+C was pressed twice');
   }
 
   async runShell(command: string): Promise<void> {
@@ -2765,6 +2822,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       throw this.failure('send() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
     }
     this.assertEmptyInput('send()', screen);
+    this.retryNotices = [];
     await this.type(text);
     await this.enter(text, screen);
     this.steered = [];
@@ -2964,7 +3022,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     this.assertEmptyInput('pasteWindowsImage()', screen);
     this.write(paste(`${text} `));
     await this.wait('the question before Alt+V', current => composerText(current) === text ? true : undefined);
-    this.write('\x1bv');
+    this.write(KEYS.pasteWindowsImage);
     const held = await this.wait('a pasted Windows image in the input', current => {
       const now = composerText(current) ?? '';
       return now.startsWith(`${text} `) && IMAGE_PLACEHOLDER.test(now.slice(text.length + 1)) ? now : undefined;
@@ -2980,23 +3038,27 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       throw this.failure('pasteImage() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
     }
     this.assertEmptyInput('pasteImage()', screen);
-    if (this.clipboard === undefined) throw this.failure(`pasteImage() has no stand-in clipboard on ${process.platform}.`, screen);
+    await this.enter(await this.pasteBesideText('pasteImage()', path, text, screen), screen);
+    this.steered = [];
+  }
+
+  private async pasteBesideText(verb: string, path: string, text: string, screen: Screen): Promise<string> {
+    const clipboard = this.clipboard;
+    if (clipboard === undefined && process.platform !== 'win32') throw this.failure(`${verb} has no stand-in clipboard on ${process.platform}.`, screen);
     const file = join(this.workspace, ...path.split('/'));
-    if (!existsSync(file)) throw this.failure(`pasteImage() found no ${JSON.stringify(path)} to copy: the workspace has no such file.`, screen);
-    await writeFile(this.clipboard, process.platform === 'darwin' ? file : pathToFileURL(file).href);
+    if (!existsSync(file)) throw this.failure(`${verb} found no ${JSON.stringify(path)} to copy: the workspace has no such file.`, screen);
+    if (clipboard !== undefined) await writeFile(clipboard, process.platform === 'darwin' ? file : pathToFileURL(file).href);
     try {
       this.write(paste(`${text} `));
       await this.wait(`the input box to hold ${JSON.stringify(text)}`, (current) => (composerText(current) === text ? true : undefined));
-      this.write(KEYS.pasteImage);
-      const held = await this.wait('the input box to show the pasted image', (current) => {
+      this.write(clipboard === undefined ? KEYS.pasteWindowsImage : KEYS.pasteImage);
+      return await this.wait('the input box to show the pasted image', (current) => {
         const now = composerText(current) ?? '';
         return now.startsWith(`${text} `) && IMAGE_PLACEHOLDER.test(now.slice(text.length + 1)) ? now : undefined;
       });
-      await this.enter(held, screen);
     } finally {
-      await writeFile(this.clipboard, '');
+      if (clipboard !== undefined) await writeFile(clipboard, '');
     }
-    this.steered = [];
   }
 
   async submit(text: string): Promise<void> {
@@ -3107,12 +3169,11 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       );
     } catch (cause) {
       if (!(cause instanceof WaitTimeoutError)) throw cause;
-      const { x, y } = this.terminal.getCursorPosition();
       const found =
         last === undefined
           ? 'the screen shows no input box'
           : last.caret === undefined
-            ? `the cursor is outside the rows the input box shows, at column ${x + 1} of row ${y + 1}`
+            ? this.cursorOutsideBox(last)
             : `the cursor stands between ${JSON.stringify(last.caret.before)} and ${JSON.stringify(last.caret.after)}`;
       throw new Error(this.failure(`${expected}, but ${found}.`, await this.read()).message, { cause });
     }
@@ -3122,17 +3183,51 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     const screen = await this.read();
     const box = composerBox(screen);
     if (box === undefined) return undefined;
-    const { x, y } = this.terminal.getCursorPosition();
+    const at = this.caretCell(box);
+    if (at === undefined) return { ...box, caret: undefined };
+    const { x, y } = at;
     const row = y - box.top;
     if (row < 0 || row >= box.rows.length || x < box.left || x > box.right) return { ...box, caret: undefined };
     const line = screen.viewport[y] ?? '';
     return { ...box, caret: { row, before: sliceColumns(line, box.left, x), after: sliceColumns(line, x, box.right).trimEnd() } };
   }
 
+  private caretCell(box: ComposerBox): { readonly x: number; readonly y: number } | undefined {
+    const drawn = this.drawnCursor(box);
+    if (READS_THE_DRAWN_CURSOR) return drawn;
+    const cursor = this.terminal.getCursorPosition();
+    return this.drawnElsewhere(box) ? undefined : cursor;
+  }
+
+  private drawnElsewhere(box: ComposerBox): boolean {
+    const drawn = this.drawnCursor(box);
+    const { x, y } = this.terminal.getCursorPosition();
+    const inside = y >= box.top && y < box.top + box.rows.length && x >= box.left && x <= box.right;
+    return inside && drawn?.cells === 1 && (drawn.x !== x || drawn.y !== y);
+  }
+
+  private drawnCursor(box: ComposerBox): { readonly x: number; readonly y: number; readonly cells: number } | undefined {
+    const drawn: { x: number; y: number }[] = [];
+    for (let y = box.top; y < box.top + box.rows.length; y += 1) {
+      for (let x = box.left; x <= box.right; x += 1) {
+        if (this.terminal.getCell(x, y).inverse) drawn.push({ x, y });
+      }
+    }
+    const [first] = drawn;
+    return first !== undefined && drawn.every((cell, index) => cell.y === first.y && cell.x === first.x + index) ? { ...first, cells: drawn.length } : undefined;
+  }
+
+  private cursorOutsideBox(box: ComposerBox): string {
+    if (READS_THE_DRAWN_CURSOR) return 'the rows the input box shows do not draw one cursor';
+    const { x, y } = this.terminal.getCursorPosition();
+    if (this.drawnElsewhere(box)) return `the terminal cursor stands at column ${x + 1} of row ${y + 1}, but the input box draws its cursor in another cell`;
+    return `the cursor is outside the rows the input box shows, at column ${x + 1} of row ${y + 1}`;
+  }
+
   private async highlighted(y: number, from: number, to: number): Promise<string | undefined> {
     const composer = await this.composerNow();
     if (composer === undefined) return undefined;
-    const { x: cursor } = this.terminal.getCursorPosition();
+    const cursor = READS_THE_DRAWN_CURSOR ? undefined : this.terminal.getCursorPosition().x;
     const background = (x: number): string => {
       const { inverse, bgMode, bg } = this.terminal.getCell(x, y);
       return `${inverse} ${bgMode} ${bg}`;
@@ -3483,6 +3578,12 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (evidence) evidence.observed = 'queued';
   }
 
+  async queueSkill(name: string, args?: string, _entry?: 'picked' | 'typed', file?: string): Promise<void> {
+    if (file !== undefined) throw new Error(`queueSkill() cannot add ${JSON.stringify(file)} in the terminal UI, which has no Add menu; leave the file out here.`);
+    this.assertTurnRunning('queueSkill()', await this.read());
+    await this.queue(args === undefined ? `${SKILL_COMMAND}${name}` : `${SKILL_COMMAND}${name} ${args}`);
+  }
+
   async steer(text: string): Promise<void> {
     const screen = await this.read();
     this.assertTurnRunning('steer()', screen);
@@ -3494,13 +3595,36 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       );
     }
     await this.type(text);
+    await this.steerTyped('steer()', text, screen);
+  }
+
+  async steerImage(path: string, text: string): Promise<void> {
+    const screen = await this.read();
+    this.assertTurnRunning('steerImage()', screen);
+    this.assertEmptyInput('steerImage()', screen);
+    if (queuedMessages(screen).length > 0) throw this.failure('steerImage() needs an empty queue: Ctrl+S steers the queued messages along with this one.', screen);
+    await this.steerTyped('steerImage()', await this.pasteBesideText('steerImage()', path, text, screen), screen);
+  }
+
+  async queueImage(path: string, text: string): Promise<void> {
+    const screen = await this.read();
+    this.assertTurnRunning('queueImage()', screen);
+    this.assertEmptyInput('queueImage()', screen);
+    const held = await this.pasteBesideText('queueImage()', path, text, screen);
+    this.write(KEYS.enter);
+    const settled = await this.settle(`the message ${JSON.stringify(held)} to wait in the queue`, (current) => (queuedMessages(current).includes(held) ? true : undefined));
+    if ('over' in settled) throw this.failure(`queueImage() did not see ${JSON.stringify(held)} in the queue before the turn ended.`, settled.over);
+    this.queued.push({ text: held, since: screen });
+  }
+
+  private async steerTyped(verb: string, text: string, screen: Screen): Promise<void> {
     this.write(KEYS.steer);
     this.steered.push(text);
     const settled = await this.settle(`the message ${JSON.stringify(text)} to reach the running turn`, (current) =>
       this.sentMessage(screen, current, text) && !queuedMessages(current).includes(text) ? true : undefined,
     );
     if ('over' in settled) {
-      throw this.failure(`steer() did not see ${JSON.stringify(text)} reach the turn before it ended.`, settled.over);
+      throw this.failure(`${verb} did not see ${JSON.stringify(text)} reach the turn before it ended.`, settled.over);
     }
   }
 
@@ -3628,6 +3752,45 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     );
     if ('over' in settled) throw this.failure(`steerQueued() did not see ${JSON.stringify(text)} reach the turn before it ended.`, settled.over);
     this.queued = this.queued.filter((message) => message.text !== text);
+  }
+
+  async expectRetrying(attempt: number): Promise<void> {
+    const shown = (): boolean => this.retryNotices.some((notice) => TUI_RETRYING.exec(notice)?.[1] === String(attempt));
+    const outcome = await this.wait(`the CLI to say it is making attempt ${attempt}`, (screen) => {
+      for (const row of screen.viewport) {
+        const match = TUI_RETRYING.exec(row);
+        if (match && !this.retryNotices.includes(match[0])) this.retryNotices.push(match[0]);
+      }
+      if (shown()) return 'shown' as const;
+      return this.turnOver(screen) ? ('over' as const) : undefined;
+    });
+    if (outcome === 'over' && !shown()) throw this.failure(`expectRetrying() wanted the CLI to say it is making attempt ${attempt}, but the turn ended after it showed ${this.retryNotices.length === 0 ? 'no retry' : JSON.stringify(this.retryNotices)}.`, await this.read());
+  }
+
+  async expectContextUsage(tokens: number, window: number = DEFAULT_WINDOW): Promise<void> {
+    let shown: ShownUsage | undefined;
+    let problem = 'it shows no context usage';
+    let screen: Screen | undefined;
+    try {
+      await until(`the status line to show ${tokens} tokens of context`, async () => {
+        screen = await this.read();
+        shown = contextUsage(screen);
+        problem = shown === undefined ? 'it shows no context usage' : usageMismatch(shown, tokens, window) ?? '';
+        return problem === '' ? true : undefined;
+      }, { timeoutMs: TIMEOUTS.wait });
+    } catch {
+      throw this.failure(`expectContextUsage() wanted the status line to show the ${tokens} tokens the model reported, but ${problem} (${describeUsage(shown)}).`, screen ?? (await this.read()));
+    }
+  }
+
+  async expectQueued(text: string): Promise<void> {
+    let queued: string[] = [];
+    const settled = await this.settle(`the queue to hold only ${JSON.stringify(text)}`, (current) => {
+      queued = queuedMessages(current);
+      return queued.length === 1 && queued[0] === text ? current : undefined;
+    });
+    if ('over' in settled) throw this.failure(`expectQueued() expected only ${JSON.stringify(text)} to wait in the queue, but it holds ${JSON.stringify(queued)}.`, settled.over);
+    if (userMessages(settled.found, text) > 0) throw this.failure(`expectQueued() found ${JSON.stringify(text)} waiting in the queue, but the conversation shows it too.`, settled.found);
   }
 
   approve(options?: ApproveOptions): Promise<void> {
@@ -3883,15 +4046,22 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   async switchModel(name: string): Promise<void> {
-    await this.pickModel('switchModel()', name, KEYS.enter, '.');
+    await this.pickModel('switchModel()', name, KEYS.enter, '.', await this.idleScreen('switchModel()'));
   }
 
   async switchModelForSession(name: string): Promise<void> {
-    await this.pickModel('switchModelForSession()', name, KEYS.sessionOnly, ' for this session only.');
+    await this.pickModel('switchModelForSession()', name, KEYS.sessionOnly, ' for this session only.', await this.idleScreen('switchModelForSession()'));
   }
 
-  private async pickModel(verb: string, name: string, confirm: string, ending: string): Promise<void> {
-    const screen = await this.idleScreen(verb);
+  async switchModelDuringTurn(name: string): Promise<void> {
+    const verb = 'switchModelDuringTurn()';
+    const screen = await this.read();
+    this.assertTurnRunning(verb, screen);
+    this.assertEmptyInput(verb, screen);
+    await this.pickModel(verb, name, KEYS.enter, FROM_THE_NEXT_TURN, screen);
+  }
+
+  private async pickModel(verb: string, name: string, confirm: string, ending: string, screen: Screen): Promise<void> {
     await this.command(MODEL_COMMAND);
     let picker = await this.wait('the model picker to open', (current) => modelPicker(current));
     if (picker.current === name || !picker.names.includes(name)) {
@@ -4236,7 +4406,8 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     });
     if (login === 'already') throw this.failure(`signIn() found someone signed in already: the CLI answered ${JSON.stringify(ALREADY_LOGGED_IN)} instead of starting a sign-in`, await this.read());
     if (this.browser !== undefined) {
-      await this.wait(`the CLI to open ${login.verificationUrl} in the browser`, () => (this.browser?.opened().includes(login.verificationUrl) === true ? true : undefined));
+      const { problem } = await this.wait(`the CLI to open ${login.verificationUrl} in the browser`, () => this.browser?.outcomeOf(login.verificationUrl));
+      if (problem !== undefined) throw this.failure(`signIn() saw the CLI start a sign-in, but the stand-in browser did not open ${login.verificationUrl}. ${problem}`, await this.read());
     }
     if (ending === 'cancelled') {
       await this.wait(`the CLI to show ${JSON.stringify(LOGIN_CANCEL_HINT)}`, (screen) => (screen.viewport.some((row) => row.includes(LOGIN_CANCEL_HINT)) ? true : undefined));
@@ -4327,7 +4498,17 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (!this.turnOver(screen)) {
       throw this.failure('btw() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
     }
-    this.assertEmptyInput('btw()', screen);
+    await this.askSideQuestion('btw()', question, reply, screen);
+  }
+
+  async btwDuringTurn(question: string, reply: string): Promise<void> {
+    const screen = await this.read();
+    this.assertTurnRunning('btwDuringTurn()', screen);
+    await this.askSideQuestion('btwDuringTurn()', question, reply, screen);
+  }
+
+  private async askSideQuestion(verb: string, question: string, reply: string, screen: Screen): Promise<void> {
+    this.assertEmptyInput(verb, screen);
     await this.command(`${BTW_COMMAND} ${question}`);
     let outcome: SideOutcome;
     try {
@@ -4343,11 +4524,11 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       if (sidePanel(await this.read()) !== undefined) await this.closeSidePanel();
       throw error;
     }
-    if (!outcome.opened) throw this.failure('btw() typed /btw, but the terminal UI could not start the side question.', await this.read());
+    if (!outcome.opened) throw this.failure(`${verb} typed /btw, but the terminal UI could not start the side question.`, await this.read());
     await this.closeSidePanel();
     if (!outcome.answered) {
       throw this.failure(
-        `btw() asked ${JSON.stringify(question)}, but the side answer ended without ${JSON.stringify(reply)}. The side panel showed:\n${outcome.shown}`,
+        `${verb} asked ${JSON.stringify(question)}, but the side answer ended without ${JSON.stringify(reply)}. The side panel showed:\n${outcome.shown}`,
         await this.read(),
       );
     }
@@ -4714,12 +4895,26 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     const before = rowsOf(shown);
     this.write(key);
     this.write(INPUT_BARRIER);
-    await this.wait(`${label}: the input box to show the typed ${JSON.stringify(INPUT_BARRIER)} after the key`, (screen) =>
-      composerText(screen) === INPUT_BARRIER ? true : undefined,
+    const asked = (screen: Screen): boolean => showsApproval(screen) || showsQuestion(screen);
+    const typed = await this.wait(`${label}: the input box to show the typed ${JSON.stringify(INPUT_BARRIER)} after the key`, (screen) =>
+      asked(screen) ? 'asked' : composerText(screen) === INPUT_BARRIER ? 'typed' : undefined,
     );
-    this.write(KEYS.backspace);
-    const after = await this.wait(`${label}: the input box to empty again`, (screen) => (composerText(screen) === '' ? screen : undefined));
-    return rowsOf(after) === before ? undefined : after;
+    if (typed === 'typed') this.write(KEYS.backspace);
+    const emptied = typed === 'asked' ? undefined : await this.wait(`${label}: the input box to empty again`, (screen) => (asked(screen) || composerText(screen) === '' ? screen : undefined));
+    const answered = emptied !== undefined && !asked(emptied) ? emptied : await this.passDialog(label);
+    return rowsOf(answered) === before ? undefined : answered;
+  }
+
+  private async passDialog(label: string): Promise<Screen> {
+    this.barrierLeft = true;
+    const first = await this.wait(`${label}: the dialog that opened meanwhile to point at a choice`, dialogChoice);
+    this.write(KEYS.down);
+    await this.wait(`${label}: the dialog that opened meanwhile to point at another choice after the key`, (screen) => {
+      const choice = dialogChoice(screen);
+      return choice !== undefined && choice !== first ? true : undefined;
+    });
+    this.write(KEYS.up);
+    return this.wait(`${label}: the dialog that opened meanwhile to point at ${JSON.stringify(first)} again`, (screen) => (dialogChoice(screen) === first ? screen : undefined));
   }
 
   private async readAcrossPages(bottom: Screen, reached: (page: Screen) => boolean): Promise<Screen> {
@@ -4862,7 +5057,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
 
   private turnOver(screen: Screen): boolean {
     this.trackQueued(screen);
-    if (screen.input !== 'editor' || showsActivity(screen) || queuedMessages(screen).length > 0) return false;
+    if (screen.input !== 'editor' || showsActivity(screen) || queuedMessages(screen).length > 0 || scheduledCompaction(screen) !== undefined) return false;
     if (this.queued.length > 0) return false;
     if (this.turn === undefined) return true;
     const { since } = this.turn;
@@ -4952,16 +5147,43 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     return outcome.value;
   }
 
+  private viewportWithoutSuggestion(): readonly string[] {
+    const viewport = this.terminal.getViewport();
+    const box = composerBox({ viewport });
+    if (box?.rows.length !== 1 || (box.rows[0] ?? '') === '') return viewport;
+    const { fgMode, bold } = this.terminal.getCell(box.left + 1, box.top);
+    if (fgMode === 0 || bold) return viewport;
+    return viewport.with(box.top, sliceColumns(viewport[box.top] ?? '', 0, box.left));
+  }
+
   private async readViewport(): Promise<readonly string[]> {
     await this.terminal.flush();
-    const viewport = this.terminal.getViewport();
+    const viewport = this.viewportWithoutSuggestion();
     return this.fullscreen ? viewport.map((row) => withoutScrollbar(row, TERMINAL_SIZES[this.size].columns)) : viewport;
   }
 
   private async read(): Promise<Screen> {
+    const screen = await this.readScreen();
+    if (!this.barrierLeft || screen.input !== 'editor') return screen;
+    this.barrierLeft = false;
+    if (composerText(screen) !== INPUT_BARRIER) return screen;
+    this.write(KEYS.backspace);
+    const after = await until(
+      `the input box to drop the ${JSON.stringify(INPUT_BARRIER)} the driver typed before a dialog opened`,
+      async () => {
+        const current = await this.readScreen();
+        return current.input !== 'editor' || composerText(current) === '' ? current : undefined;
+      },
+      { timeoutMs: TIMEOUTS.server },
+    );
+    this.barrierLeft = after.input !== 'editor';
+    return after;
+  }
+
+  private async readScreen(): Promise<Screen> {
     await this.terminal.flush();
     const rows = this.terminal.getScrollBuffer();
-    const viewport = this.terminal.getViewport();
+    const viewport = this.viewportWithoutSuggestion();
     if (!this.fullscreen) return screenOf(rows, viewport);
     const { columns } = TERMINAL_SIZES[this.size];
     return screenOf(rows.map((row) => withoutScrollbar(row, columns)), viewport.map((row) => withoutScrollbar(row, columns)));
@@ -5047,6 +5269,12 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (key === undefined || (this.keyboardFlags & KITTY_DISAMBIGUATE) === 0) return input;
     const press = key.modifiers === 1 ? `\x1b[${key.code}u` : `\x1b[${key.code};${key.modifiers}u`;
     return (this.keyboardFlags & KITTY_EVENT_TYPES) === 0 ? press : `${press}\x1b[${key.code};${key.modifiers}:3u`;
+  }
+
+  private followRetries(text: string): void {
+    const scanned = this.retryTail + text.replace(VT_CONTROL, '');
+    for (const match of scanned.matchAll(TUI_RETRYING_ALL)) if (this.retryNotices.at(-1) !== match[0]) this.retryNotices.push(match[0]);
+    this.retryTail = scanned.slice(-RETRY_TAIL);
   }
 
   private countFrames(text: string): void {
@@ -5152,6 +5380,10 @@ async function standInClipboard(root: string): Promise<StandInClipboard | undefi
   await mkdir(bin, { recursive: true });
   await writeFile(file, '');
   await writeFile(join(bin, reader.command), reader.script(file), { mode: 0o755 });
+  const { spawn } = await loadNodePty();
+  await new Promise<void>((resolve) => {
+    spawn(join(bin, reader.command), ['NSPasteboard'], { cwd: root }).onExit(() => resolve());
+  });
   return { file, env: (path) => ({ ...reader.env, PATH: [bin, path].join(delimiter) }) };
 }
 
@@ -5196,7 +5428,8 @@ export async function startTui({ home, reopen, variant, workspaceTrust, kimiAcco
   if (process.platform === 'win32') {
     if (windowsConsole || windowsClipboard) {
       exitMarker = `WIN_EXIT_${randomUUID()}=`;
-      const probe = await windowsLauncher(home, args, exitMarker, { image: windowsClipboard, readsConsole: windowsConsole === true });
+      const typed = windowsConsole ? typedCommand(process.env['E2E_TYPED_COMMAND'], preloads.filter((part) => part !== '--import'), options.env['NODE_OPTIONS']) : undefined;
+      const probe = await windowsLauncher(home, typed === undefined ? args : cliArgs, exitMarker, { image: windowsClipboard, readsConsole: windowsConsole === true, typed });
       startup = probe.startup;
       pty = spawn('pwsh.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-File', probe.file], options);
     } else {

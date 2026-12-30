@@ -8,6 +8,9 @@ import {
   openPluginPage,
   useUiPlugins,
 } from '../../../src/renderer/client/plugins';
+import { setConversationHooks, useConversations } from '../../../src/renderer/client/composables/useConversations';
+import { useMainConversation } from '../../../src/renderer/client/composables/useMainConversation';
+import { useSessionViews } from '../../../src/renderer/client/composables/useSessionViews';
 import { agentStatesStore } from '../../../src/renderer/client/stores/agentStates';
 import { approvalsStore } from '../../../src/renderer/client/stores/approvals';
 import { filesStore } from '../../../src/renderer/client/stores/files';
@@ -17,6 +20,7 @@ import { sessionShellStore } from '../../../src/renderer/client/stores/sessionSh
 import { sessionInfoStore } from '../../../src/renderer/client/stores/sessionInfo';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import { workspacesStore } from '../../../src/renderer/client/stores/workspaces';
+import { agentState } from './agentFrames';
 import {
   closePluginBench,
   connectPlugin,
@@ -85,6 +89,16 @@ describe('a plugin reads sessions', () => {
       cwd: '/work/alpha',
       activity: 'turn',
       pendingInteraction: 'approval',
+      pendingInteractions: [],
+      modes: {
+        planMode: false,
+        permissionMode: 'manual',
+        thinking: 'off',
+        swarmMode: false,
+        towerMode: false,
+      },
+      worktree: null,
+      todos: [],
       model: { id: 'model-b', displayName: 'Model B', maxContextSize: 256000, capabilities: ['image_in'] },
       goal,
       tokens: { used: 5200, max: 200_000 },
@@ -131,6 +145,16 @@ describe('a plugin reads sessions', () => {
       cwd: '/work/alpha',
       activity: 'background',
       pendingInteraction: 'none',
+      pendingInteractions: [],
+      modes: {
+        planMode: false,
+        permissionMode: 'manual',
+        thinking: 'off',
+        swarmMode: false,
+        towerMode: false,
+      },
+      worktree: null,
+      todos: [],
       model: { id: 'model-a', displayName: 'model-a', maxContextSize: 64000, capabilities: [] },
       goal: null,
       tokens: { used: 1200, max: 64000 },
@@ -219,6 +243,35 @@ describe('a plugin follows sessions', () => {
     await ctx.permissions.contains({});
     expect(events).toHaveLength(heard);
     expect(unseen).toEqual([]);
+  });
+
+  it('returns the sidebar to idle when background compaction finishes after a plugin stops watching', async ({ onTestFinished }) => {
+    const subscribed = new Set<string>();
+    connection.subscribeConversation.mockImplementation((sid: string) => subscribed.add(sid));
+    connection.unsubscribeConversation.mockImplementation((sid: string) => subscribed.delete(sid));
+    setConversationHooks({ connection: () => connection });
+    const stop = useMainConversation().observeActiveMainConversation();
+    onTestFinished(() => {
+      stop();
+      const { mainConversations } = useConversations();
+      mainConversations.forget('here');
+      mainConversations.forget('other');
+      setConversationHooks(null);
+    });
+    const ctx = await plugin('session:read');
+    const watch = ctx.session.onEvent('here', () => {});
+    await ctx.permissions.contains({});
+    const { sessionStatusFor } = useSessionViews();
+    const deliver = (compacting: boolean) => {
+      if (subscribed.has('here')) agentStatesStore().setState('here', 'main', agentState('idle', { compacting }));
+    };
+    deliver(true);
+    sessionsStore().activeSessionId = 'other';
+    watch.dispose();
+    await ctx.permissions.contains({});
+    expect(sessionStatusFor('here').status).toBe('running');
+    deliver(false);
+    expect(sessionStatusFor('here').status).toBe('idle');
   });
 
   it('hears about a question in a watched session that is not in the sidebar', async () => {

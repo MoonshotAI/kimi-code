@@ -6,10 +6,13 @@ import { ScrollView } from "../src/components/scroll-view.ts";
 import { Text } from "../src/components/text.ts";
 import type { StackEntry, StackEntryOptions } from "../src/components/stack.ts";
 import { VStack } from "../src/components/v-stack.ts";
+import { DOM_ELEMENT } from "../src/dom/ansi-component-element.ts";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
 import { TuiDocument } from "../src/dom/document.ts";
-import { CellCanvas, type PaintContext } from "../src/dom/element.ts";
+import { CellCanvas, type Element, Box as ElementBox, type PaintContext } from "../src/dom/element.ts";
 import { LegacyComponentBridge } from "../src/dom/legacy-bridge.ts";
+import { TextBlock } from "../src/dom/text.ts";
+import { Input } from "../src/dom/text-control.ts";
 import {
 	type LayoutBox,
 	type LayoutFrame,
@@ -756,6 +759,112 @@ describe("TuiDomScreen component bridge", () => {
 		const [movedElement] = firstElement!.children;
 		assert.strictEqual(movedElement!.parent, firstElement);
 		assert.ok(movedElement!.isConnected);
+		tui.stop();
+	});
+
+	it("keeps the element of the root, once in the document, when the next root holds that root", async () => {
+		const old = new Text("old", 0, 0);
+		const tui = new TestTui(10, 3);
+		await tui.start();
+		tui.host.setLayoutRoot(old);
+		assert.deepStrictEqual(await tui.draw(), ["old", "", ""]);
+		const [element] = tui.document.root.children;
+		tui.host.setLayoutRoot(
+			new VStack([
+				{ component: new Text("new", 0, 0), basis: 1 },
+				{ component: old, basis: 1 },
+			]),
+		);
+		assert.deepStrictEqual(await tui.draw(), ["new", "old", ""]);
+		const [tree, ...others] = tui.document.root.children;
+		assert.deepStrictEqual(others, []);
+		assert.strictEqual(tree!.children[1], element);
+		assert.ok(element!.isConnected);
+		tui.host.setLayoutRoot(old);
+		assert.deepStrictEqual(await tui.draw(), ["old", "", ""]);
+		assert.deepStrictEqual(tui.document.root.children, [element]);
+		tui.stop();
+	});
+
+	it("keeps the element of a stack entry in the document, hidden, while its visible predicate leaves it out", async () => {
+		let shown = true;
+		const item = new ElementBox();
+		item.append(new TextBlock("item"));
+		const hovers: string[] = [];
+		item.addEventListener("pointerenter", () => hovers.push("enter"));
+		item.addEventListener("pointerleave", () => hovers.push("leave"));
+		const tui = new TestTui(10, 3);
+		await tui.start();
+		tui.host.setLayoutRoot(
+			new VStack([
+				{
+					component: { [DOM_ELEMENT]: () => item, render: () => ["item"], invalidate: () => {} },
+					basis: 1,
+					visible: () => shown,
+				},
+				{ component: new Text("below", 0, 0), basis: 1 },
+			]),
+		);
+		assert.deepStrictEqual(await tui.draw(), ["item", "below", ""]);
+		tui.terminal.sendInput("\x1b[<35;1;1M");
+		await tui.draw();
+		shown = false;
+		assert.deepStrictEqual(await tui.draw(), ["below", "", ""]);
+		assert.ok(item.isConnected);
+		tui.terminal.sendInput("\x1b[<35;1;3M");
+		shown = true;
+		assert.deepStrictEqual(await tui.draw(), ["item", "below", ""]);
+		assert.deepStrictEqual(hovers, ["enter", "leave"]);
+		tui.stop();
+	});
+
+	it("takes the focus from a field in a stack entry that its visible predicate leaves out, and keeps it away once the entry shows, as a browser does", async () => {
+		let shown = true;
+		const field = new Input();
+		const item = new ElementBox();
+		item.append(field);
+		const tui = new TestTui(10, 3);
+		const nameOf = (element: Element | null): string =>
+			element === null ? "none" : element === field ? "field" : element === tui.document.root ? "root" : "other";
+		const seen: string[] = [];
+		for (const type of ["blur", "focusout"] as const) {
+			field.addEventListener(type, (event) => {
+				seen.push(`${type}, relatedTarget ${nameOf(event.relatedTarget)}, focus ${nameOf(tui.document.activeElement)}`);
+			});
+		}
+		tui.document.root.addEventListener("keydown", (event) => seen.push(`keydown ${event.key} at ${nameOf(event.target)}`));
+		await tui.start();
+		tui.host.setLayoutRoot(
+			new VStack([
+				{
+					component: { [DOM_ELEMENT]: () => item, render: () => [], invalidate: () => {} },
+					basis: 1,
+					visible: () => shown,
+				},
+				{ component: new Text("below", 0, 0), basis: 1 },
+			]),
+		);
+		await tui.draw();
+		field.focus();
+		shown = false;
+		await tui.draw();
+		tui.terminal.sendInput("a");
+		shown = true;
+		await tui.draw();
+		tui.terminal.sendInput("b");
+		assert.deepStrictEqual(
+			[seen, nameOf(tui.document.activeElement), field.value],
+			[
+				[
+					"blur, relatedTarget none, focus none",
+					"focusout, relatedTarget none, focus none",
+					"keydown a at root",
+					"keydown b at root",
+				],
+				"none",
+				"",
+			],
+		);
 		tui.stop();
 	});
 

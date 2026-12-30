@@ -775,20 +775,45 @@ describe('OAuthManager with a session that can no longer be renewed', () => {
   }
 
   it.each([
-    { label: 'nobody is signed in', stored: undefined, message: 'No token for "kimi-code". Run /login to authenticate.' },
+    {
+      label: 'nobody is signed in',
+      stored: undefined,
+      message: 'No token for "kimi-code". Run /login to authenticate.',
+      reason: 'missing',
+    },
     {
       label: 'the session has no renewal token',
       stored: makeToken({ refreshToken: '' }),
       message: 'Token for "kimi-code" has no refresh_token; re-login required.',
+      reason: 'no_refresh_token',
     },
-  ])('asks to sign in before a workspace switch when $label', async ({ stored, message }) => {
+  ])('asks to sign in before a workspace switch when $label', async ({ stored, message, reason }) => {
     const { manager, storage, switchWorkspaceImpl } = managerWith(stored);
 
     await expect(manager.switchWorkspace({ kind: 'personal' })).rejects.toThrow(
-      expect.objectContaining({ name: 'OAuthUnauthorizedError', message }),
+      expect.objectContaining({ name: 'OAuthUnauthorizedError', message, reason }),
     );
     expect(switchWorkspaceImpl).not.toHaveBeenCalled();
     expect(storage.store.get('kimi-code')).toEqual(stored);
+  });
+
+  it.each([
+    { label: 'nobody is signed in', stored: undefined, reason: 'missing' },
+    {
+      label: 'the stored token was rejected earlier',
+      stored: makeToken({ accessToken: '', refreshToken: '', expiresAt: 0 }),
+      reason: 'revoked',
+    },
+    {
+      label: 'an expired session has no renewal token',
+      stored: makeToken({ refreshToken: '', expiresAt: currentNow - 1 }),
+      reason: 'no_refresh_token',
+    },
+  ])('says why a fresh token is unavailable when $label', async ({ stored, reason }) => {
+    const { manager, refreshTokenImpl } = managerWith(stored);
+
+    await expect(manager.ensureFresh()).rejects.toMatchObject({ name: 'OAuthUnauthorizedError', reason });
+    expect(refreshTokenImpl).not.toHaveBeenCalled();
   });
 
   it('asks to sign in again when an expired session has no renewal token', async () => {

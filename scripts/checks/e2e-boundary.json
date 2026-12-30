@@ -1,6 +1,12 @@
 {
   "exceptions": [
     {
+      "file": "tests/e2e/support/first-send.ts",
+      "rule": "backdoor",
+      "pattern": "/api/v1",
+      "reason": "FirstSendObserver times requests the Web or Desktop renderer has already issued after the driver presses Enter. It only classifies the method and path in passive Playwright events. It never calls the API, changes traffic or supplies an action, assertion or wait condition. Only relative timings and status codes are reported."
+    },
+    {
       "file": "tests/e2e/surfaces/page-observer.ts",
       "rule": "backdoor",
       "pattern": ".exposeBinding(",
@@ -17,6 +23,18 @@
       "rule": "backdoor",
       "pattern": ".evaluate(",
       "reason": "DesktopNotices asks Electron which of the Desktop windows that show notices are on screen, and where. The page inside cannot tell: it reports itself visible while its window is hidden, and several of these windows share one address. The code only reads getVisible() and getBounds(); it never shows, moves or changes a window and calls nothing of the product. It makes the driver stricter: a notice whose window never appears does not count as shown. The text is still read from the page by role, and Close is still a real click."
+    },
+    {
+      "file": "tests/e2e/surfaces/desktop-keyboard-focus.spec.ts",
+      "rule": "backdoor",
+      "pattern": ".evaluate(",
+      "reason": "The check asks Electron which page holds the keyboard, gives it to the window and page a user has just clicked, and sends keys to whichever page holds it. Playwright's own click and typing go straight to one page, so they still work when the system keyboard belongs to a hidden page and a user's keys are lost. One case also listens for the focus event of pages that open later, because a page that takes the keyboard for half a second gives it back before the next key. It calls only Electron's own focus() and sendInputEvent() and nothing of the product, and the text is still read from the message input by role."
+    },
+    {
+      "file": "tests/e2e/surfaces/desktop-keyboard-focus.spec.ts",
+      "rule": "no-flake-masking",
+      "pattern": ".skip(",
+      "reason": "By default Desktop runs on macOS with windows that never become active, so no page there holds the keyboard and there is nothing to check. The skip depends only on the platform and the window mode, never on what the product did. macOS runs it with E2E_HEADED=1; Linux and Windows always run it."
     },
     {
       "file": "tests/e2e/surfaces/reach.ts",
@@ -64,19 +82,19 @@
       "file": "tests/e2e/surfaces/session-load-lag.ts",
       "rule": "backdoor",
       "pattern": ".routeWebSocket(",
-      "reason": "slowDownSocket() relays the browser's WebSocket to the local server unchanged and in order except for holding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late, and for keeping the serverMessageGapMs a scenario gives between two messages to the page, the way a slow connection delivers them one by one. It never fakes, edits or answers protocol frames: the real product and server still produce and consume every message, and only scenarios limited to Web can set the options."
+      "reason": "slowDownSocket() relays the browser's WebSocket to the local server unchanged and in order except for holding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late, for keeping the serverMessageGapMs a scenario gives between two messages to the page, the way a slow connection delivers them one by one, and for holding the messages to the page back between holdServerMessages() and releaseServerMessages() in a scenario that sets serverMessagesCanBeHeld, the way a slow connection delivers what the server said after the user has already clicked on. It never fakes, edits or answers protocol frames: the real product and server still produce and consume every message, and only scenarios limited to Web can set the options."
     },
     {
       "file": "tests/e2e/surfaces/session-load-lag.ts",
       "rule": "backdoor",
       "pattern": "WebSocket",
-      "reason": "slowDownSocket() relays the browser's WebSocket to the local server unchanged and in order except for holding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late, and for keeping the serverMessageGapMs a scenario gives between two messages to the page, the way a slow connection delivers them one by one. It never fakes, edits or answers protocol frames: the real product and server still produce and consume every message, and only scenarios limited to Web can set the options."
+      "reason": "slowDownSocket() relays the browser's WebSocket to the local server unchanged and in order except for holding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late, for keeping the serverMessageGapMs a scenario gives between two messages to the page, the way a slow connection delivers them one by one, and for holding the messages to the page back between holdServerMessages() and releaseServerMessages() in a scenario that sets serverMessagesCanBeHeld, the way a slow connection delivers what the server said after the user has already clicked on. It never fakes, edits or answers protocol frames: the real product and server still produce and consume every message, and only scenarios limited to Web can set the options."
     },
     {
       "file": "tests/e2e/surfaces/session-load-lag.ts",
       "rule": "no-flake-masking",
       "pattern": "setTimeout(",
-      "reason": "slowDownSocket() postpones forwarding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late, and spaces the messages to the page by its serverMessageGapMs, the way a slow connection does. No test or driver waits on these timers: the delays only make a driver read that leans on timing instead of waiting for the loaded conversation fail, or a picture that depends on two messages arriving together, so it uncovers flakiness instead of hiding it. Only scenarios limited to Web can set the option."
+      "reason": "slowDownSocket() postpones forwarding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late, and spaces the messages to the page by its serverMessageGapMs, the way a slow connection does. No test or driver waits on these timers: the delays only make a driver read that leans on timing instead of waiting for the loaded conversation fail, a picture that depends on two messages arriving together, or a list that believes a message from before the user's last click, so it uncovers flakiness instead of hiding it. Only scenarios limited to Web can set the option."
     }
   ],
   "testSwitches": [
@@ -133,7 +151,7 @@
       "files": [
         "tests/e2e/surfaces/desktop.ts"
       ],
-      "reason": "Chooses which of the two process layouts Desktop ships hosts the engine: inline keeps it in the Electron main process, as stable builds do, and utility runs it in its own Electron utility process, as the other channels do. Unpackaged builds default to utility. The driver sets it only when E2E_DESKTOP_ENGINE_PROCESS is set, which the nightly repeat job does for one Desktop row to cover the stable layout. The renderer, the HTTP and WebSocket API the renderer talks to and every user operation are the same in both layouts; only the process the engine code runs in changes."
+      "reason": "Chooses which of the two process layouts Desktop ships hosts the engine: utility runs it in its own Electron utility process, which every build does by default, and inline keeps it in the Electron main process, which a user can still choose with this variable. The driver sets it only when E2E_DESKTOP_ENGINE_PROCESS is set, which the nightly repeat job does for one Desktop row to cover the inline layout. The renderer, the HTTP and WebSocket API the renderer talks to and every user operation are the same in both layouts; only the process the engine code runs in changes."
     },
     {
       "name": "KIMI_DESKTOP_NO_SHELL_ENV",

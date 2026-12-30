@@ -215,6 +215,61 @@ describe('Google requests', () => {
     expect(acceptanceProblems('google', { contents })).toEqual([expect.stringMatching(problem)]);
   });
 
+  it('refuses trailing text after a function response where Gemini rejects the shape, and accepts it split or before', async () => {
+    const toolResult = { functionResponse: { id: 'c1', name: 'Bash', response: { output: 'ok' } } };
+    const call = { role: 'model', parts: [{ functionCall: { id: 'c1', name: 'Bash', args: {} }, thoughtSignature: 'sig' }] };
+    const opening = { role: 'user', parts: [{ text: 'Run Bash.' }] };
+    const send = async (
+      userParts: unknown[][],
+    ): Promise<{ status: number; message: unknown; problems: readonly string[] }> => {
+      const model = fakeModel();
+      model.script(say('ok'));
+      const contents = [opening, call, ...userParts.map((parts) => ({ role: 'user', parts }))];
+      const res = await post(model, '/v1beta/models/gemini-4-neon:generateContent', {
+        tools: [{ functionDeclarations: [{ name: 'Bash', parametersJsonSchema: OBJECT }] }],
+        contents,
+      });
+      const body = (await res.json()) as { error?: { message?: unknown } };
+      return { status: res.status, message: body.error?.message, problems: model.problems() };
+    };
+    expect(await send([[toolResult, { text: 'reminder' }]])).toEqual({
+      status: 400,
+      message: 'Requests ending with a model turn are not supported.',
+      problems: [expect.stringContaining('ends with text after its function responses, which Gemini rejects')],
+    });
+    expect(await send([[toolResult], [{ text: 'reminder' }]])).toEqual({ status: 200, message: undefined, problems: [] });
+    expect(await send([[{ text: 'reminder' }, toolResult]])).toEqual({ status: 200, message: undefined, problems: [] });
+  });
+
+  it('keeps pairing and name rejections visible alongside trailing text and checks the observed model only', async () => {
+    const toolResult = { functionResponse: { id: 'c1', name: 'Bash', response: { output: 'ok' } } };
+    const call = { role: 'model', parts: [{ functionCall: { id: 'c1', name: 'Bash', args: {} }, thoughtSignature: 'sig' }] };
+    const opening = { role: 'user', parts: [{ text: 'Run Bash.' }] };
+    const send = async (name: string, middle: unknown[], tail: unknown[]): Promise<{ status: number; problems: readonly string[] }> => {
+      const model = fakeModel();
+      model.script(say('ok'));
+      const contents = [opening, call, ...middle, { role: 'user', parts: tail }];
+      const { status } = await post(model, `/v1beta/models/${name}:generateContent`, {
+        tools: [{ functionDeclarations: [{ name: 'Bash', parametersJsonSchema: OBJECT }] }],
+        contents,
+      });
+      return { status, problems: model.problems() };
+    };
+    expect(await send('gemini-4-neon', [], [{ ...toolResult, functionResponse: { ...toolResult.functionResponse, name: 'Read' } }, { text: 'reminder' }])).toEqual({
+      status: 400,
+      problems: expect.arrayContaining([expect.stringContaining('under the name "Read"'), expect.stringContaining('ends with text after its function responses')]),
+    });
+    expect(await send('gemini-4-neon', [{ role: 'user', parts: [{ text: 'steer' }] }], [toolResult, { text: 'reminder' }])).toEqual({
+      status: 400,
+      problems: expect.arrayContaining([expect.stringContaining('answers function calls without following the turn that makes them'), expect.stringContaining('ends with text after its function responses')]),
+    });
+    expect(await send('gemini-3.7-flash', [], [toolResult, { text: 'reminder' }])).toEqual({ status: 200, problems: [] });
+    expect(acceptanceProblems('google', { contents: [opening, call, { parts: [toolResult, { text: 'reminder' }] }] }, { model: 'gemini-4-neon' })).toEqual([
+      expect.stringContaining('ends with text after its function responses, which Gemini rejects'),
+    ]);
+    expect(acceptanceProblems('google', { contents: [opening, call, { role: 'user', parts: [toolResult] }, { role: 'user', parts: [{ text: 'reminder' }] }] }, { model: 'gemini-4-neon' })).toEqual([]);
+  });
+
   it('accepts dots and colons in function names and a null parameters field next to parametersJsonSchema', () => {
     expect(acceptanceProblems('google', { tools: [{ functionDeclarations: [{ name: 'mcp:docs.search', parameters: null, parametersJsonSchema: OBJECT }] }], contents: [] })).toEqual([]);
   });
@@ -529,6 +584,68 @@ describe('requests checked by meaning', () => {
     const placeholder = { role: 'model', parts: [{ ...calling.parts[0], thoughtSignature: 'skip_thought_signature_validator' }] };
     const response = { functionResponse: { id: 'f1', name: 'Bash', response: { output: 'ok' } } };
     const image = (mimeType: string) => ({ inlineData: { mimeType, data: 'AAAA' } });
+    const signedChatCall = call('Bash', {}, { id: 'f1', extensions: { extra_content: { google: { thought_signature: 'c2ln' } } } });
+
+    it.each([
+      { extra_content: { google: { thought_signature: 'c2ln' } } },
+      { provider_specific_fields: { thought_signature: 'c2ln' } },
+    ])('requires the signature returned through OpenAI chat in %j when the same call resumes on Gemini', async (extensions) => {
+      const model = fakeModel();
+      const name = 'gemini-3-pro-preview';
+      model.script(call('Bash', {}, { id: 'f1', extensions }), say('done'));
+      const first = await post(model, '/v1/chat/completions', { model: name, tools: [chatTool('Bash', OBJECT)], messages: [{ role: 'user', content: 'look' }] });
+      expect(await first.json()).toMatchObject({ choices: [{ message: { tool_calls: [{ id: 'f1', ...extensions }] } }] });
+
+      const resume = (thoughtSignature?: string) => post(model, `/v1beta/models/${name}:generateContent`, {
+        tools,
+        contents: [ask, { role: 'model', parts: [{ ...calling.parts[0], thoughtSignature }] }, { role: 'user', parts: [response] }],
+      });
+      expect((await resume()).status).toBe(400);
+      expect((await resume('b3RoZXI=')).status).toBe(400);
+      expect((await resume('c2ln')).status).toBe(200);
+      expect(model.problems()).toEqual([expect.stringContaining('without a thoughtSignature'), expect.stringContaining('with another thoughtSignature')]);
+    });
+
+    it('ignores OpenAI extensions that the native Gemini reply never sent', async () => {
+      const model = fakeModel();
+      const path = '/v1beta/models/gemini-3-pro-preview:generateContent';
+      model.script(signedChatCall, say('done'));
+      await post(model, path, { tools, contents: [ask] });
+      expect((await post(model, path, { tools, contents: [ask, calling, { role: 'user', parts: [response] }] })).status).toBe(200);
+      model.verify();
+    });
+
+    async function reuseChatCallId(later: ReturnType<typeof call>) {
+      const model = fakeModel();
+      const name = 'gemini-3-pro-preview';
+      const path = `/v1beta/models/${name}:generateContent`;
+      model.script(signedChatCall, say('done'), later, say('done again'));
+      await post(model, '/v1/chat/completions', { model: name, tools: [chatTool('Bash', OBJECT)], messages: [{ role: 'user', content: 'look' }] });
+      const result = { role: 'user', parts: [response] };
+      const history = [ask, { role: 'model', parts: [{ ...calling.parts[0], thoughtSignature: 'c2ln' }] }, result];
+      expect((await post(model, path, { tools, contents: history })).status).toBe(200);
+      const next = [...history, { role: 'model', parts: [{ text: 'done' }] }, { role: 'user', parts: [{ text: 'again' }] }];
+      const native = await post(model, path, { tools, contents: next });
+      const { candidates } = await native.json() as { candidates: [{ content: typeof calling }] };
+      const replay = (content: typeof calling) => post(model, path, { tools, contents: [...next, content, result] });
+      return { model, returned: candidates[0].content, replay };
+    }
+
+    it('accepts an unsigned native reply that reuses a signed chat call ID', async () => {
+      const { model, returned, replay } = await reuseChatCallId(signedChatCall);
+      expect(returned).toEqual(calling);
+      expect((await replay(returned)).status).toBe(200);
+      model.verify();
+    });
+
+    it('still requires a signature when both replies with a reused call ID were signed', async () => {
+      const later = call('Bash', {}, { id: 'f1', extras: { thought_signature_b64: 'bmV4dA==' } });
+      const { model, returned, replay } = await reuseChatCallId(later);
+      expect(returned.parts[0]).toMatchObject({ thoughtSignature: 'bmV4dA==' });
+      expect((await replay(calling)).status).toBe(400);
+      expect((await replay(returned)).status).toBe(200);
+      expect(model.problems()).toEqual([expect.stringContaining('without a thoughtSignature')]);
+    });
 
     it.each([
       ['a function call without a signature on Gemini 2.5', 'gemini-2.5-pro', [ask, calling, { role: 'user', parts: [response] }], 200, 0],

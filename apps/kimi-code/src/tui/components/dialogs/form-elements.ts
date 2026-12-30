@@ -38,7 +38,7 @@ import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import { layoutStyledTabStrip } from '#/tui/utils/tab-strip';
 import { isSettlingClick } from '#/tui/utils/terminal-focus';
 
-import { blankRow, multiLine, showText, singleLine, span } from './dialog-elements';
+import { blankRow, DECORATION, multiLine, showText, singleLine, span } from './dialog-elements';
 import { KeyHints } from './key-hints';
 import { ElementButtons } from './element-button';
 import type { LegacyTextInput, TextField } from './text-field';
@@ -268,7 +268,7 @@ export function promptedRow(control: DomInput | TextArea): Box {
     placeholderColor: themeColor('textDim'),
   });
   const row = new Box();
-  row.append(singleLine('> ', { position: 'absolute', top: 0, left: 0, userSelect: 'none' }), control);
+  row.append(singleLine('> ', { position: 'absolute', top: 0, left: 0, ...DECORATION }), control);
   return row;
 }
 
@@ -301,7 +301,7 @@ export function createFormCardShell(
   });
   const title = singleLine(titleText, { color: themeColor('textStrong'), bold: true });
   const subtitleBox = new Box();
-  const footer = new KeyHints('textDim', { flexShrink: 0, userSelect: 'none' });
+  const footer = new KeyHints('textDim', { flexShrink: 0 });
   card.append(
     title,
     blankRow(),

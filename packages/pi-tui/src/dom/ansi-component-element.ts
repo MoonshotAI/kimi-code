@@ -3,6 +3,7 @@ import type { Component } from "../tui.ts";
 import { visibleWidth } from "../utils.ts";
 import {
 	type Box,
+	type BoxStyle,
 	type CanvasHooks,
 	Element,
 	ensureExtras,
@@ -43,7 +44,7 @@ const NO_LINES: readonly string[] = [];
  * element tree of a DomComponent, with image lines placed as they are for other components.
  */
 export class AnsiComponentElement extends Element {
-	declare readonly style: FlexItemStyle;
+	declare readonly style: FlexItemStyle & Pick<BoxStyle, "cursor">;
 	readonly component: Component;
 	/** @internal */
 	readonly [renderedSymbol]: RenderedLines = { lines: NO_LINES, lineOffset: 0 };

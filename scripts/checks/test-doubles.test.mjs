@@ -103,6 +103,10 @@ await test('a hand-written Remote Control relay counts everywhere except the tun
       file: 'apps/desktop/tests/main/remote-control.test.ts',
       text: "const relay = await startRemoteControlRelay();\nexpect(relay.requests().map((r) => r.pathname)).toEqual(['/auth/exchange']);\nexpect(r.cookie).toBe('rc_session=session-1');",
     },
+    {
+      file: 'packages/kap-server/test/uiPlugins.test.ts',
+      text: "fetch('/api/v1/plugins/sample/net:fetch', { body: JSON.stringify({ url: 'https://api.example.com', body_base64: 'AQID' }) });",
+    },
   ]);
   assert.deepEqual(counts['remote-control-relay-stub'], { 'packages/kap-server/test/remoteControl.test.ts': 4 });
   for (const reason of REMOTE_CONTROL_CLIENT_PROTOCOL_TESTS.values()) assert.ok(reason.length > 0);

@@ -79,7 +79,8 @@ interface ProjectionCache {
 export class TranscriptContainer implements DomComponent, TranscriptGroupInteraction {
   private readonly sourceChildren: Component[] = [];
   private readonly gutter: GutterContainer;
-  private readonly inspector = new TranscriptItemInspector();
+  private readonly gutterDisplays = new Set<Component>();
+  private inspector = new TranscriptItemInspector();
   private groups = new Map<Component, TranscriptGroupComponent>();
   private rows = new Map<Component, TranscriptRowComponent>();
   private expandedGroups = new WeakMap<Component, boolean>();
@@ -190,12 +191,17 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
     this.sourceChildren.splice(0);
     this.projectionCache = undefined;
     this.sourceVersion += 1;
+    this.gutterDisplays.clear();
     this.gutter.clear();
   }
 
   invalidate(): void {
+    this.inspector = new TranscriptItemInspector();
+    this.projectionCache = undefined;
     this.gutter.invalidate();
-    for (const child of this.sourceChildren) child.invalidate();
+    for (const child of this.sourceChildren) {
+      if (!this.gutterDisplays.has(child)) child.invalidate();
+    }
   }
 
   render(width: number): string[] {
@@ -225,9 +231,7 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
   }
 
   private syncGroups(): void {
-    for (const group of this.groups.values()) {
-      group.setLayoutWidth(this.layoutWidth);
-    }
+    for (const group of this.groups.values()) group.followViewport();
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
@@ -366,9 +370,7 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
         const { item } = projection;
         const row = this.rows.get(item.source) ?? new TranscriptRowComponent(item, this.timeline, this);
         row.setItem(item, this.timeline);
-        row.setLayoutWidth(this.layoutWidth);
         nextRows.set(item.source, row);
-        widthAware.push(row);
         viewChildren.push(row);
         viewSourceIndices.push(item.sourceIndex);
         continue;
@@ -403,7 +405,6 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
         timeline: this.timeline,
       };
       const group = this.groups.get(projection.anchor) ?? new TranscriptGroupComponent(model, this);
-      group.setLayoutWidth(this.layoutWidth);
       group.setModel(model);
       nextGroups.set(projection.anchor, group);
       viewChildren.push(group);
@@ -418,7 +419,18 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
     }
     this.rows = nextRows;
     this.gutter.clear();
-    for (const child of viewChildren) this.gutter.addChild(child);
+    this.gutterDisplays.clear();
+    for (const child of viewChildren) {
+      this.gutter.addChild(child);
+      this.gutterDisplays.add(child);
+    }
+    for (const projection of projections) {
+      if (projection.kind === 'group') {
+        for (const member of projection.members) this.gutterDisplays.add(member.display);
+      } else if (projection.kind === 'row') {
+        this.gutterDisplays.add(projection.item.display);
+      }
+    }
     this.projectionCache = {
       sourceVersion: this.sourceVersion,
       options: this.options,

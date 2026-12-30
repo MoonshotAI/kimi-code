@@ -80,7 +80,7 @@ async function resultOnDisk(home: TestHome, id: string, callId: string): Promise
 
 processTest('a persisted tool result survives a crash before the reply without running the command again', { timeout: 90_000 }, async ({ testHome, model }) => {
   await model.listen();
-  await writeKimiConfig(testHome.dataDir, { ...fakeModelConfig(model, { type: 'openai' }), defaultPermissionMode: 'manual' });
+  await writeKimiConfig(testHome.dataDir, { ...{ ...fakeModelConfig(model, { type: 'openai' }), defaultPermissionMode: 'manual' }, promptPrediction: { enabled: false } });
   const file = join(testHome.workspace, 'ledger.txt');
   const command = "printf 'posted\\n' >> ledger.txt; cat ledger.txt";
   model.script(bash(command), held('after-append', say('Unfinished answer.')), say('The entry was posted.'));

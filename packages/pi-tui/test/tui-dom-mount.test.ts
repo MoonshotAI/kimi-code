@@ -20,6 +20,7 @@ import {
 import { Popover } from "../src/dom/popover.ts";
 import { TextBlock } from "../src/dom/text.ts";
 import { Input } from "../src/dom/text-control.ts";
+import type { ScreenLabels } from "../src/screen-labels.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 import type { Component, TuiMouseEvent, TuiMouseEventResult } from "../src/tui.ts";
 import { visibleWidth } from "../src/utils.ts";
@@ -687,6 +688,23 @@ describe("TuiDomScreen search", () => {
 		tui.stop();
 	});
 
+	it("leaves a match unmarked where an element painted later covers it, when the search opens after frames without one", async () => {
+		const mounted = new Mounted();
+		const cover = new TextBlock("[x]");
+		Object.assign(cover.style, { position: "absolute", top: 0, left: 8 });
+		mounted.box.append(new TextBlock("alpha needle beta"), cover);
+		const tui = new TestTui(40, 8);
+		await tui.start();
+		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "hidden" }));
+		await tui.draw();
+		assert.strictEqual((await tui.draw())[0], "alpha ne[x]e beta");
+		tui.host.openSearch("needle");
+		await tui.flush();
+
+		assert.deepStrictEqual(searchMarks(tui, 0), { current: [6, 7, 11], other: [] });
+		tui.stop();
+	});
+
 	it("leaves a zero-width character of a TextBlock out of the text it searches, as the screen shows none", async () => {
 		const mounted = new Mounted();
 		mounted.box.append(new TextBlock("a\u200Bb c"), new TextBlock("x\uFEFFy"));
@@ -707,6 +725,36 @@ describe("TuiDomScreen search", () => {
 		assert.deepStrictEqual(await find("ab", 0), ["1/1", [0, 1]]);
 		assert.deepStrictEqual(await find("xy", 1), ["1/1", [0, 1]]);
 		assert.deepStrictEqual(await find("x y", 1), ["No matches", []]);
+		tui.stop();
+	});
+
+	it("finds no match under the ellipsis of a lineClamp or in the rows it hides, as the screen shows neither", async () => {
+		const cut = new TextBlock("abcdefgh\nnext");
+		Object.assign(cut.style, { width: 6, lineClamp: 1 });
+		const clamped = new TextBlock("one\nneedle");
+		Object.assign(clamped.style, { lineClamp: 1, flexGrow: 1 });
+		const tall = new Box();
+		Object.assign(tall.style, { width: 1, height: 3 });
+		const row = new Box();
+		row.style.flexDirection = "row";
+		row.append(clamped, tall);
+		const mounted = new Mounted();
+		mounted.box.append(cut, row);
+		const tui = new TestTui(40, 8);
+		await tui.start();
+		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "hidden" }));
+		await tui.draw();
+		assert.deepStrictEqual(tui.screen().slice(0, 4), ["abcde…", "one…", "", ""]);
+		const find = async (query: string) => {
+			tui.host.openSearch(query);
+			await tui.flush();
+			return tui.screen().join("\n").match(/\d+\/\d+|No matches/)?.[0];
+		};
+
+		assert.deepStrictEqual(
+			[await find("abcde"), await find("def"), await find("one"), await find("needle")],
+			["1/1", "No matches", "1/1", "No matches"],
+		);
 		tui.stop();
 	});
 
@@ -965,6 +1013,66 @@ describe("TuiDomScreen search", () => {
 		tui.stop();
 	});
 
+	it("shows the search labels the app gives, and lays out and clicks them by the columns they take", async () => {
+		let labels: Partial<ScreenLabels> = {
+			searchPlaceholder: "在对话中查找",
+			searchNoMatches: "没有匹配",
+			searchPrevious: "上一个",
+			searchNext: "下一个",
+		};
+		const mounted = new Mounted();
+		// Rows 1 to 3 show the search box.
+		mounted.box.style.paddingTop = 4;
+		mounted.box.append(new TextBlock("needle one"), new TextBlock("needle two"));
+		const tui = new TestTui(80, 8, { labels: () => labels });
+		await tui.start();
+		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "hidden" }));
+		await tui.draw();
+		const box = () => tui.screen().slice(1, 4).map((line) => line.trim());
+		const clickLastColumnOf = async (text: string) => {
+			const line = tui.screen()[3] ?? "";
+			assert.ok(line.includes(text), line);
+			await click(tui, visibleWidth(line.slice(0, line.indexOf(text) + text.length)) - 1, 3);
+		};
+
+		tui.host.openSearch();
+		await tui.flush();
+		assert.deepStrictEqual(box(), [
+			`┌${"─".repeat(30)}┐`,
+			`│ 在对话中查找${" ".repeat(17)}│`,
+			`└${"─".repeat(8)} ↑ 上一个 · ↓ 下一个 ─┘`,
+		]);
+		tui.terminal.sendInput("zz");
+		await tui.flush();
+		assert.strictEqual(box()[1], `│ zz${" ".repeat(17)} 没有匹配 │`);
+
+		tui.host.openSearch("needle");
+		await tui.flush();
+		assert.match(box()[1] ?? "", / 1\/2 │$/);
+		await clickLastColumnOf("下一个");
+		assert.match(box()[1] ?? "", / 2\/2 │$/);
+		await clickLastColumnOf(" ·");
+		assert.match(box()[1] ?? "", / 2\/2 │$/);
+		await clickLastColumnOf("上一个");
+		assert.match(box()[1] ?? "", / 1\/2 │$/);
+
+		await tui.resize(26, 8);
+		assert.strictEqual(box()[2], "└ ↑ 上一个 · ↓ 下一个 ─┘");
+		await tui.resize(25, 8);
+		assert.strictEqual(box()[2], `└${"─".repeat(15)} ↑ ↓ ─┘`);
+		await clickLastColumnOf("↓");
+		assert.match(box()[1] ?? "", / 2\/2 │$/);
+
+		await tui.resize(80, 8);
+		tui.terminal.sendInput("\x1b");
+		labels = { searchPlaceholder: "Rechercher", searchNext: "Suivant" };
+		tui.host.openSearch();
+		await tui.flush();
+		assert.match(box()[1] ?? "", /^│ Rechercher +│$/);
+		assert.match(box()[2] ?? "", /^└─+ ↑ Previous · ↓ Suivant ─┘$/);
+		tui.stop();
+	});
+
 	it("keeps the search in the overlay stack, and shows no other overlay over it", async () => {
 		const mounted = new Mounted();
 		mounted.box.append(new TextBlock("alpha needle"));
@@ -1038,5 +1146,119 @@ describe("TuiDomScreen search", () => {
 		await click(tui, nextCol, 3);
 		assert.match(box()[1] ?? "", / 2\/2 │$/);
 		tui.stop();
+	});
+
+	it("opens search via openSearch and Ctrl+F before the first frame, after setLayoutRoot, and after requestRender(true)", async () => {
+		const mounted = new Mounted();
+		mounted.box.append(new TextBlock("needle one"), new TextBlock("needle two"));
+		const tui = new TestTui(80, 12);
+		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "hidden" }));
+
+		tui.host.openSearch("needle");
+		assert.strictEqual(tui.host.hasOverlay(), false);
+
+		tui.host.start();
+		try {
+			const writesBeforeRelease = tui.writes.length;
+			tui.terminal.sendInput("\x1b[102;5:3u");
+			assert.strictEqual(tui.writes.length, writesBeforeRelease);
+			assert.strictEqual(tui.host.hasOverlay(), false);
+
+			tui.host.openSearch("needle");
+			assert.strictEqual(tui.host.hasOverlay(), true);
+			await tui.flush();
+			assert.match(tui.screen().join("\n"), /needle.*1\/2/);
+
+			tui.terminal.sendInput("\x1b[102;5:3u");
+			assert.strictEqual(tui.host.hasOverlay(), true);
+
+			tui.terminal.sendInput("\x1b");
+			await tui.flush();
+			assert.strictEqual(tui.host.hasOverlay(), false);
+
+			tui.host.requestRender(true);
+			tui.terminal.sendInput("\x06");
+			assert.strictEqual(tui.host.hasOverlay(), true);
+			await tui.flush();
+			assert.ok(tui.document.activeElement instanceof Input);
+
+			tui.terminal.sendInput("\x1b");
+			await tui.flush();
+			assert.strictEqual(tui.host.hasOverlay(), false);
+
+			const takeoverInputs: string[] = [];
+			const takeover: Component = {
+				render: () => ["takeover"],
+				invalidate: () => {},
+				handleInput: (data) => {
+					takeoverInputs.push(data);
+				},
+			};
+			tui.host.setLayoutRoot(takeover);
+			tui.host.setFocus(takeover);
+			tui.host.openSearch("needle");
+			assert.strictEqual(tui.host.hasOverlay(), false);
+			tui.terminal.sendInput("\x06");
+			assert.strictEqual(tui.host.hasOverlay(), false);
+			assert.deepStrictEqual(takeoverInputs, ["\x06"]);
+
+			const replacement = new Mounted();
+			replacement.box.append(new TextBlock("gamma match"));
+			tui.host.setLayoutRoot(new ScrollView(replacement, { primary: true, scrollbar: "hidden" }));
+			tui.host.openSearch("gamma");
+			assert.strictEqual(tui.host.hasOverlay(), true);
+			await tui.flush();
+			assert.match(tui.screen().join("\n"), /gamma.*1\/1/);
+		} finally {
+			tui.stop();
+		}
+
+		tui.host.openSearch("needle");
+		assert.strictEqual(tui.host.hasOverlay(), false);
+	});
+
+	it("keeps search inert when a modal dialog is open or opens during search layout", async () => {
+		const mounted = new Mounted();
+		mounted.box.append(new TextBlock("needle one"), new TextBlock("needle two"));
+		const dialog = new Dialog();
+		Object.assign(dialog.style, { width: 40, height: 6 });
+		dialog.append(new TextBlock("modal"));
+		mounted.box.append(dialog);
+
+		const tui = new TestTui(80, 12);
+		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "hidden" }));
+		let openModalInEffect = false;
+		tui.host.addLayoutEffect(() => {
+			if (!openModalInEffect) return;
+			openModalInEffect = false;
+			dialog.showModal();
+		});
+		tui.host.start();
+		try {
+			openModalInEffect = true;
+			tui.host.openSearch("needle");
+			assert.strictEqual(tui.host.hasOverlay(), false);
+			assert.strictEqual(tui.document.activeElement, dialog);
+
+			tui.host.requestRender(true);
+			tui.host.openSearch("needle");
+			tui.terminal.sendInput("\x06");
+			assert.strictEqual(tui.host.hasOverlay(), false);
+			assert.strictEqual(tui.document.activeElement, dialog);
+
+			dialog.close();
+			await tui.flush();
+			tui.host.openSearch("needle");
+			await tui.flush();
+			assert.strictEqual(tui.host.hasOverlay(), true);
+			assert.ok(tui.document.activeElement instanceof Input);
+
+			openModalInEffect = true;
+			tui.host.requestRender(true);
+			tui.host.openSearch("two");
+			assert.strictEqual(tui.document.activeElement, dialog);
+		} finally {
+			tui.stop();
+		}
 	});
 });

@@ -1,5 +1,6 @@
 import assert from "node:assert";
 import { after, before, describe, it } from "node:test";
+import { Box as LegacyBox } from "../src/components/box.ts";
 import { ScrollView } from "../src/components/scroll-view.ts";
 import { Text } from "../src/components/text.ts";
 import { VStack } from "../src/components/v-stack.ts";
@@ -383,6 +384,28 @@ describe("TuiDomScreen inline DomComponent focus ownership, autoFocus, and right
 		}
 	});
 
+	it("gives what is typed to the field of a component that the last frame hid, once a frame shows the component", async () => {
+		const tui = new TestTui(32, 8);
+		const panel = new InlineEditorComponent();
+		const rowless = new LegacyBox();
+		rowless.addChild(new VStack([{ component: panel, basis: 1, shrink: 0 }]));
+		tui.host.setLayoutRoot(
+			new VStack([
+				{ component: rowless, basis: 0, grow: 0, shrink: 0, maxSize: 0 },
+				{ component: new Text("viewer", 0, 0), basis: 1 },
+			]),
+		);
+		await tui.start();
+		await tui.draw();
+
+		tui.host.setLayoutRoot(new VStack([{ component: panel, basis: 1, shrink: 0 }]));
+		tui.host.setFocus(panel);
+		await tui.draw();
+		tui.terminal.sendInput("ab");
+		assert.deepStrictEqual([panel.textArea.value, panel.legacyInputs], ["ab", []]);
+		tui.stop();
+	});
+
 	it("gives the keys after the one that opened a component to its field when they arrive together", async () => {
 		const tui = new TestTui(32, 8);
 		const first = new InlineEditorComponent();
@@ -548,5 +571,17 @@ describe("TuiDomScreen keys while no element has the focus", () => {
 			tops: [4, 4, 4, 4],
 			inputs: ["\x1b[1;6A", "\x1b[1;6A", "\x1b[1;6B"],
 		});
+	});
+
+	it("types into a field that is not on screen, after the listeners of the field", () => {
+		const tui = new TuiDomScreen(new VirtualTerminal(20, 3));
+		const field = new TextArea();
+		field.addEventListener("keydown", (event) => {
+			if (event.sequence === "x") event.preventDefault();
+		});
+		tui.typeInto(field, "axbc");
+		tui.typeInto(field, "\x7f");
+		tui.typeInto(field, "\x1b[200~x\r\ny\x1b[201~");
+		assert.strictEqual(field.value, "abx\ny");
 	});
 });

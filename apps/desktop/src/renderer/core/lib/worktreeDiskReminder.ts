@@ -20,9 +20,10 @@ export function nextWorktreeDiskRemindedLevel(
   totalSizeBytes: number | null | undefined,
   lastRemindedLevel: number,
   reminded: boolean,
+  partial = false,
 ): number {
   const level = worktreeDiskReminderLevel(totalSizeBytes);
   if (level === null) return lastRemindedLevel;
-  if (level === 0) return 0;
+  if (level === 0) return partial ? lastRemindedLevel : 0;
   return reminded ? Math.max(level, lastRemindedLevel) : lastRemindedLevel;
 }

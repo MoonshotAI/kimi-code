@@ -27,6 +27,7 @@ const profile: ManagedUserInfo = {
 
 const AUTHENTICATED = { modelsReady: true, providersCount: 1, managedProvider: { status: 'authenticated' } };
 const ANONYMOUS = { modelsReady: true, providersCount: 1, managedProvider: null };
+const REJECTED = { modelsReady: true, providersCount: 1, managedProvider: { status: 'revoked' } };
 
 function flushUserInfo(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
@@ -219,6 +220,78 @@ describe('kimi.auth — checkAuth snapshot', () => {
     stale.reject(new Error('404'));
     await flushUserInfo();
     expect(authStore().managedUserInfo).toEqual(profile);
+  });
+});
+
+describe('kimi.auth — rejected login', () => {
+  it('raises the notice once when the server reports the login as revoked', async () => {
+    mockApi(vi.fn().mockResolvedValue(REJECTED));
+    const auth = authStore();
+
+    await auth.checkAuth();
+    expect(auth.signedIn).toBe(false);
+    expect(auth.loginRejected).toBe(true);
+    expect(auth.loginRejectedNotice).toBe(true);
+
+    auth.dismissLoginRejectedNotice();
+    await auth.checkAuth();
+    expect(auth.loginRejected).toBe(true);
+    expect(auth.loginRejectedNotice).toBe(false);
+  });
+
+  it('raises the notice again when a later login is rejected too', async () => {
+    const getAuth = vi
+      .fn()
+      .mockResolvedValueOnce(REJECTED)
+      .mockResolvedValueOnce(AUTHENTICATED)
+      .mockResolvedValueOnce(REJECTED);
+    mockApi(getAuth);
+    const auth = authStore();
+
+    await auth.checkAuth();
+    auth.dismissLoginRejectedNotice();
+    await auth.checkAuth();
+    expect(auth.loginRejected).toBe(false);
+    await auth.checkAuth();
+
+    expect(auth.loginRejectedNotice).toBe(true);
+  });
+
+  it('drops a pending notice once the user is signed in again', async () => {
+    const getAuth = vi.fn().mockResolvedValueOnce(REJECTED).mockResolvedValueOnce(AUTHENTICATED);
+    mockApi(getAuth);
+    const auth = authStore();
+
+    await auth.checkAuth();
+    await auth.checkAuth();
+
+    expect(auth.loginRejectedNotice).toBe(false);
+  });
+
+  it('stays quiet for a plain signed-out account', async () => {
+    mockApi(
+      vi.fn().mockResolvedValue({
+        modelsReady: false,
+        providersCount: 1,
+        managedProvider: { status: 'unauthenticated' },
+      }),
+    );
+    const auth = authStore();
+
+    await auth.checkAuth();
+
+    expect(auth.loginRejected).toBe(false);
+    expect(auth.loginRejectedNotice).toBe(false);
+  });
+
+  it('leaves the removed-from-workspace dialog as the only prompt', async () => {
+    mockApi(vi.fn().mockResolvedValue(REJECTED));
+    const auth = authStore();
+
+    await auth.handleBusinessMembershipRevoked();
+
+    expect(auth.businessMembershipRevokedOpen).toBe(true);
+    expect(auth.loginRejectedNotice).toBe(false);
   });
 });
 

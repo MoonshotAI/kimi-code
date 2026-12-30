@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { access, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -24,6 +24,8 @@ import { findWindowsCuProcesses, manageWindowsCuProcesses } from './windowsCuPro
 const MAC_PLUGIN_ID = 'kimi-cu';
 const WINDOWS_PLUGIN_ID = 'kimi-cu-win';
 const APP_BUNDLE = 'KimiCU.app';
+const MACH_O_64_MAGIC = 0xfeedfacf;
+const MACH_O_CPU_ARM64 = 0x0100000c;
 const LAUNCHD_LABEL = 'ai.kimi.cu.service';
 const COMMAND_TIMEOUT_MS = 30_000;
 const PERMISSIONS_TIMEOUT_MS = 15_000;
@@ -134,6 +136,21 @@ export async function readAppBundleVersion(infoPlistPath: string): Promise<strin
     return match?.[1];
   } catch {
     return undefined;
+  }
+}
+
+async function isArm64OnlyBinary(file: string): Promise<boolean> {
+  const handle = await open(file, 'r');
+  try {
+    const header = Buffer.alloc(8);
+    const { bytesRead } = await handle.read(header, 0, header.length, 0);
+    return (
+      bytesRead === header.length &&
+      header.readUInt32LE(0) === MACH_O_64_MAGIC &&
+      header.readUInt32LE(4) === MACH_O_CPU_ARM64
+    );
+  } finally {
+    await handle.close();
   }
 }
 
@@ -322,6 +339,21 @@ function createMacKimiCuEntry(ctx: CapabilityEntryContext): CapabilityEntry {
     return parsePermissionStatus(result.stdout);
   }
 
+  async function isIntelMac(): Promise<boolean> {
+    if (ctx.arch !== 'x64') return false;
+    const appleSilicon = await runCommand(
+      ctx.hostProcess,
+      '/usr/sbin/sysctl',
+      ['-n', 'hw.optional.arm64'],
+      { timeout: probeTimeoutMs },
+    ).catch(() => undefined);
+    return appleSilicon?.stdout.trim() !== '1';
+  }
+
+  async function builtForAnotherChip(): Promise<boolean> {
+    return (await isArm64OnlyBinary(appBin).catch(() => false)) && (await isIntelMac());
+  }
+
   async function legacyMcpFile(): Promise<LegacyMcpFile | undefined> {
     try {
       return parseLegacyMcpFile(await readFile(userMcpConfigPath, 'utf8'), appBin);
@@ -371,11 +403,14 @@ function createMacKimiCuEntry(ctx: CapabilityEntryContext): CapabilityEntry {
 
     const version = await readAppBundleVersion(infoPlist);
     const appExists = await exists(appBin);
-    const appUsable = appExists && (await executable(appBin)) && (await exists(infoPlist));
+    const appComplete = appExists && (await executable(appBin)) && (await exists(infoPlist));
+    const wrongChip = appComplete && (await builtForAnotherChip());
     steps.push({
       id: 'app',
-      state: appUsable ? 'ok' : 'missing',
-      detail: appExists && !appUsable ? 'not executable' : version,
+      state: appComplete && !wrongChip ? 'ok' : 'missing',
+      detail: wrongChip
+        ? 'built for Apple silicon, not for this Intel Mac'
+        : appExists && !appComplete ? 'not executable' : version,
     });
 
     try {
@@ -502,8 +537,9 @@ function createMacKimiCuEntry(ctx: CapabilityEntryContext): CapabilityEntry {
       try {
         report('download', 0);
         const zipPath = path.join(workDir, 'KimiCU.app.zip');
+        const appZip = (await isIntelMac()) ? 'KimiCU-x86_64.app.zip' : 'KimiCU.app.zip';
         await downloadToFile(
-          kimiCdnContentUrl('kimi-computer-use/latest/KimiCU.app.zip'),
+          kimiCdnContentUrl(`kimi-computer-use/latest/${appZip}`),
           zipPath,
           (percent) => {
             report('download', percent);

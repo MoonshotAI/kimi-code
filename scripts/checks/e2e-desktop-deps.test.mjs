@@ -10,7 +10,7 @@ function install(missing = '', failAt = '', glyph = 'present', { status = 100, f
       [[ "$1" == ':charset=6d4b' && "$2" == family ]] || return 2
       case "$GLYPH" in
         present) echo 'Already installed' ;;
-        missing) [[ "$installed" == yes ]] && echo 'Noto Sans CJK SC' || true ;;
+        missing) [[ "$installed" == yes ]] && echo 'Droid Sans Fallback' || true ;;
         unavailable) return 127 ;;
       esac
     }
@@ -26,7 +26,7 @@ function install(missing = '', failAt = '', glyph = 'present', { status = 100, f
         failed=$((failed + 1))
         return "$STATUS"
       fi
-      if [[ " $* " == *" install "* && " $* " == *" fonts-noto-cjk "* && " $* " != *" --download-only "* ]]; then installed=yes; fi
+      if [[ " $* " == *" install "* && " $* " == *" fonts-droid-fallback "* && " $* " != *" --download-only "* ]]; then installed=yes; fi
     }
     source ./install-desktop-deps.sh
   `], {
@@ -60,12 +60,12 @@ await test('a missing Desktop dependency triggers one update and installation wi
 });
 
 await test('Desktop setup provisions the workspace glyph even when the display libraries are present', () => {
-  const result = install('fonts-noto-cjk', '', 'missing');
+  const result = install('fonts-droid-fallback', '', 'missing');
   assert.equal(result.status, 0, result.stderr);
   const calls = result.stdout.trim().split('\n');
   assert.equal(calls.length, 3);
-  for (const call of calls.slice(1)) assert.match(call, / install .*--no-upgrade .*fonts-noto-cjk/);
-  assert.doesNotMatch(install('xvfb').stdout, /fonts-noto-cjk/);
+  for (const call of calls.slice(1)) assert.match(call, / install .*--no-upgrade .*fonts-droid-fallback/);
+  assert.doesNotMatch(install('xvfb').stdout, /fonts-droid-fallback/);
 });
 
 await test('Desktop setup fails if Fontconfig still cannot find the workspace glyph', () => {

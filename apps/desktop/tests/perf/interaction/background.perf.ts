@@ -5,7 +5,7 @@ import { agent, bash, batch, held, paced, say, unitsOf } from '@moonshot-ai/test
 import type { Page } from '@playwright/test';
 import { expect, it } from 'vitest';
 
-import { input, withRenderer } from './browser';
+import { input, waitForFeedback, withRenderer } from './browser';
 import { seed, withSession, type Session } from './fixture';
 import { paired } from './paired';
 import { draft, observe, typeDraft } from './sampling';
@@ -50,7 +50,7 @@ it('keeps the draft responsive while two background agents write their reviews',
       const pill = page.getByRole('button', { name: /^Background Agent\b/ }).first();
       const clicked = performance.now();
       await pill.click();
-      for (const task of [first, second]) await page.getByRole('button', { name: task.description, exact: true }).waitFor();
+      for (const task of [first, second]) await waitForFeedback(page.getByRole('button', { name: task.description, exact: true }));
       const panel = performance.now() - clicked;
       await pill.click();
       await input(page).click();
@@ -90,9 +90,11 @@ it('keeps typing responsive while a background command fills its output panel', 
       await page.getByText('Building in background.', { exact: true }).last().waitFor();
       const clicked = performance.now();
       await page.getByRole('button', { name: /^(?:Bash|Background tasks)\b/ }).first().click();
-      await page.getByRole('button', { name: description, exact: true }).last().click();
+      const task = page.getByRole('button', { name: description, exact: true }).last();
+      await waitForFeedback(task);
+      await task.click();
       const detail = page.getByRole('complementary', { name: 'Detail panel' });
-      await detail.getByText('Build starting', { exact: false }).first().waitFor();
+      await waitForFeedback(detail.getByText('Build starting', { exact: false }).first());
       const panel = performance.now() - clicked;
       await input(page).click();
       const read = await observe(page);
@@ -125,7 +127,7 @@ it('interrupts a running build without losing its earlier output or blocking the
       await page.getByText('worker-online', { exact: false }).first().waitFor();
       const click = performance.now();
       await page.getByRole('button', { name: /^Interrupt$/ }).click();
-      await page.getByText('Manually stopped', { exact: true }).last().waitFor();
+      await waitForFeedback(page.getByText('Manually stopped', { exact: true }).last());
       const ready = performance.now();
       await input(page).click();
       await page.keyboard.insertText('What did it print?');

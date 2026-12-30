@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import type { DesktopCleanup } from './windows-desktop';
 import type { Metric } from './metrics';
 import { evidenceText, failureEvidence, type FailureEvidence } from './failure-evidence';
@@ -141,6 +143,17 @@ export interface RecordRequest {
 }
 
 export interface RecordFailure {
+  readonly hold?: {
+    readonly name: string;
+    readonly beforeUnit?: number;
+    readonly requestIndex?: number;
+    readonly timeoutMs: number;
+    readonly waitStartedMs: number;
+    readonly timedOutMs: number;
+    readonly reachedMs?: number;
+    readonly teardownStartedMs: number;
+    readonly observedMs: number;
+  };
   readonly step: number | null;
   readonly message: string;
   readonly expected: string | null;
@@ -154,6 +167,7 @@ type CleanupSample = DesktopCleanup['samples'][number] & { readonly driverStep?:
 type CleanupRecord = Omit<DesktopCleanup, 'samples'> & { readonly samples: readonly CleanupSample[] };
 
 export interface RunRecord {
+  readonly firstSend?: RecordData['firstSend'];
   readonly schema: typeof RECORD_SCHEMA;
   readonly diagnosis?: FailureEvidence;
   readonly tuiApproval?: { readonly step: number; readonly firstFrame: number; readonly inLastFrame: boolean };
@@ -217,6 +231,11 @@ export function plain(text: string): string {
 
 export function caseId(file: string, title: string): string {
   return `${file.startsWith('scenarios/') ? file.slice('scenarios/'.length) : file} › ${title}`;
+}
+
+export function recordStem(project: string, id: string, repeat: number, retry: number, rerun: boolean): string {
+  const hash = createHash('sha256').update(`${project}\u0000${id}`).digest('hex').slice(0, 16);
+  return `${hash}-${repeat}-${retry}${rerun ? '-rerun' : ''}`;
 }
 
 function cellsOf(line: string): string[] {
@@ -319,6 +338,20 @@ function modelOf(data: RecordData | undefined, startTime: Date): RecordRequest[]
   }));
 }
 
+function timedOutHold(input: RecordInput): RecordFailure['hold'] {
+  const { data } = input;
+  if (!data?.holdTimeout || input.attempt.status !== 'failed' || input.errors.length !== 1) return undefined;
+  const hold = data.holdTimeout;
+  const start = input.startTime.getTime() - data.timeOrigin;
+  const ms = (at: number) => Math.round(at - start);
+  return {
+    name: hold.name, beforeUnit: hold.beforeUnit, requestIndex: hold.requestIndex, timeoutMs: hold.timeoutMs,
+    waitStartedMs: ms(hold.waitStartedAt), timedOutMs: ms(hold.timedOutAt),
+    reachedMs: hold.reachedAt === undefined ? undefined : ms(hold.reachedAt),
+    teardownStartedMs: ms(hold.teardownStartedAt), observedMs: ms(hold.observedAt),
+  };
+}
+
 function failureOf(input: RecordInput, steps: readonly RecordStep[], frame: MediaFile | null, logs: readonly { readonly name: string; readonly entries: readonly LogLine[] }[]): RecordFailure | null {
   if (!FAILED.has(input.attempt.status)) return null;
   const error = input.errors[0];
@@ -329,6 +362,7 @@ function failureOf(input: RecordInput, steps: readonly RecordStep[], frame: Medi
   const failed = lateFailure ? undefined : failedSteps.find((step) => step.error === message) ?? failedSteps.at(-1);
   return {
     step: failed?.index ?? null,
+    hold: !failed && !lateFailure ? timedOutHold(input) : undefined,
     message,
     expected: EXPECTED.exec(message)?.[1]?.trim() ?? null,
     actual: RECEIVED.exec(message)?.[1]?.trim() ?? null,
@@ -416,6 +450,7 @@ export function buildRecord(input: RecordInput): RunRecord {
     run: input.run,
     attempt: input.attempt,
     steps,
+    ...(data?.firstSend ? { firstSend: data.firstSend } : {}),
     ...(data?.calls ? { calls: data.calls } : {}),
     ...(data?.checks?.length ? { checks: data.checks } : {}),
     ...(input.cleanupError ? { cleanupError: input.cleanupError } : {}),
@@ -535,7 +570,12 @@ export function renderMarkdown(record: RunRecord): string {
     const failed = record.steps.find((step) => step.index === failure.step);
     const label = diagnosis?.phase === 'unknown' ? '记录位置（未确认）' : '哪一步';
     const where = failed === undefined ? '没有明确步骤' : `${failed.index} ${failed.title}${failed.location === null ? '' : `（${failed.location}）`}`;
-    lines.push('', '## 失败', '', diagnosis?.phase === 'cleanup' ? '- 失败阶段：收尾之后的清理' : `- ${label}：${where}`);
+    lines.push('', '## 失败', '');
+    if (diagnosis?.phase === 'cleanup') lines.push('- 失败阶段：收尾之后的清理');
+    else if (diagnosis?.phase === 'model-wait' && failure.hold) {
+      const hold = failure.hold;
+      lines.push(`- 模型等待（从用例开始计）：${hold.waitStartedMs} 毫秒开始，${hold.timedOutMs} 毫秒超时，${hold.teardownStartedMs} 毫秒进入收尾，观察至 ${hold.observedMs} 毫秒。`);
+    } else lines.push(`- ${label}：${where}`);
     if (failure.expected !== null) lines.push(`- 期望：${failure.expected}`);
     if (failure.actual !== null) lines.push(`- 实际：${failure.actual}`);
     const message = failure.message.length > LONGEST_MESSAGE ? `${failure.message.slice(0, LONGEST_MESSAGE)}\n…（完整报错在 JSON 记录的 failure.message 里）` : failure.message;

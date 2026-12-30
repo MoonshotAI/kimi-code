@@ -82,6 +82,8 @@ Before the body is sent to the model, a small set of placeholders are expanded:
 
 Positional arguments support single and double quoting, so in `/skill:commit "fix login" patch`, `$0` expands to `fix login`. If the body contains no argument placeholders, text passed at invocation is appended to the end of the body as `\n\nARGUMENTS: <text>`.
 
+In an editor connected through [`kimi acp`](../reference/kimi-acp.md), a skill that declares `arguments` or uses `$ARGUMENTS` or `$0`, `$1` in its body is listed as a command that takes input, so the editor can wait for you to type it. Declare `arguments` to show the names as the hint.
+
 ## Skill Locations
 
 Kimi Code CLI scans four tiers by scope; more specific scopes take higher priority: **Project > User > Extra > Built-in**
@@ -112,7 +114,7 @@ Paths starting with `~` or `~/` and absolute paths point to a single directory; 
 
 Users can invoke a Skill manually with a slash command:
 
-```
+```text
 /skill:code-style
 /skill:git-commits fix concurrency issue in login endpoint
 ```

@@ -102,6 +102,7 @@ export function inspectArchive(file, name, version) {
   if (manifest.bin?.kimi !== 'dist/main.mjs' || !(need('dist/main.mjs').mode & 0o111)) {
     throw new Error('Expected an executable bin.kimi at dist/main.mjs');
   }
+  if (files.has('dist/app.mjs')) need('dist/app.mjs');
   if (manifest.scripts?.postinstall !== 'node scripts/postinstall.mjs') throw new Error('Unexpected CLI postinstall');
   need('scripts/postinstall.mjs');
   const web = /^2\.[78]\./.test(version) ? 'dist-web' : 'web-dist';

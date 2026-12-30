@@ -1,9 +1,8 @@
 import { say } from '@moonshot-ai/testkit/model';
 
-import { expect, scenario } from '../../support/scenario';
+import { deviceHeaderNames, expect, scenario } from '../../support/scenario';
 
 const ALT_MODEL = 'Alt Seven';
-const IDENTITY_HEADERS = ['x-msh-platform', 'x-msh-version', 'x-msh-device-name', 'x-msh-device-model', 'x-msh-os-version', 'x-msh-device-id'];
 const FIRST = 'Summarise the open pull requests.';
 const AFTER_RESTART = 'Which one is the oldest?';
 const AFTER_DELETE = 'Is anyone still listening?';
@@ -32,7 +31,7 @@ scenario(
     const alt = model.requests('main');
     expect(alt.map((request) => request.view.model), '重启前后都使用自定义服务商的模型').toEqual(['alt-model-7', 'alt-model-7']);
     for (const request of alt) expect(request.authorization, '自定义服务商请求使用用户填写的密钥').toMatch(/ sk-alt-key$/);
-    expect(alt.flatMap((request) => Object.keys(request.headers).filter((name) => IDENTITY_HEADERS.includes(name.toLowerCase()))), '自定义服务商请求不带设备身份头').toEqual([]);
+    expect(alt.flatMap(deviceHeaderNames), '自定义服务商请求不带设备身份头').toEqual([]);
 
     await product.deleteProvider('Alt Lab');
     await product.sendWithoutModel(AFTER_DELETE);

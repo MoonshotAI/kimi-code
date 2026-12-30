@@ -1,9 +1,10 @@
 import { visibleWidth } from '@moonshot-ai/pi-tui';
 import chalk from 'chalk';
 import * as cliHighlight from 'cli-highlight';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Markdown } from '#/tui/components/markdown/markdown';
+import { clearHighlightCache } from '#/tui/components/media/code-highlight';
 import { AssistantMessageComponent } from '#/tui/components/messages/assistant-message';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
@@ -33,6 +34,14 @@ function strip(text: string): string {
 }
 
 describe('AssistantMessageComponent', () => {
+  beforeEach(() => {
+    clearHighlightCache();
+  });
+
+  afterEach(() => {
+    clearHighlightCache();
+  });
+
   it('defines the shared status bullet as a stable non-emoji glyph', () => {
     expect(STATUS_BULLET).toBe('● ');
     expect(visibleWidth(STATUS_BULLET)).toBe(2);
