@@ -158,7 +158,7 @@ const INVALID_INPUTS: readonly [string, (session: Session) => Promise<unknown>, 
   ['a contributed command that does not exist', (session) => session.runCommand('missing'), { code: 'request.invalid' }],
   ['blank text to import', (session) => session.importContext(' ', 'notes.md'), { code: 'request.invalid', details: { reason: 'import_content_empty' } }],
   ['an import without a source', (session) => session.importContext('notes', ' '), { code: 'request.invalid', details: { reason: 'import_source_empty' } }],
-  ['an import larger than the context window', (session) => session.importContext('x'.repeat(2_000_000), 'notes.md'), { code: 'context.overflow' }],
+  ['an import larger than the context window', (session) => session.importContext('x'.repeat(6_000_000), 'notes.md'), { code: 'context.overflow' }],
 ];
 
 test('a session rejects invalid input with a usable code and changes nothing', async ({ harness, model, testHome }) => {

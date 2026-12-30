@@ -7,17 +7,7 @@ scenario(
   {
     onlyOn: ['web'],
     reason: 'Only Web has a page to refresh; Desktop reloads its window only from its native View menu.',
-    config: {
-      models: {
-        testkit: {
-          provider: 'testkit',
-          model: 'testkit-model',
-          maxContextSize: 262_144,
-          capabilities: ['thinking'],
-          extra: { support_efforts: ['low', 'high'], default_effort: 'low' },
-        },
-      },
-    },
+    provider: { defaultEffort: 'low' },
   },
   async ({ product, model }) => {
     model.script(say('Thought hard about the plan.'), say('I will go on without asking.'), say('Still thinking hard on my own.'));

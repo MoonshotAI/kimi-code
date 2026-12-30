@@ -1,13 +1,13 @@
 import { call, say } from '@moonshot-ai/testkit/model';
 
-import { expect, scenario } from '../../support/scenario';
+import { expect, MODEL_WITHOUT_TOOL_LOADING, scenario } from '../../support/scenario';
 
 const SEARCH = { name: 'search', description: 'Search the docs.', inputSchema: { properties: { query: { type: 'string' } }, required: ['query'] }, reply: 'found 2 pages' };
 const LOOKUP = { name: 'lookup', description: 'Look up one page of the docs.', inputSchema: { properties: { page: { type: 'string' } }, required: ['page'] }, reply: 'page found' };
 
 scenario(
   'keeps the tool list and the prompt cache prefix, also after a restart, when an MCP server adds a tool in the middle of a session',
-  { mcp: { docs: { tools: [SEARCH] } }, config: { defaultPermissionMode: 'auto' } },
+  { provider: MODEL_WITHOUT_TOOL_LOADING, mcp: { docs: { tools: [SEARCH] } }, config: { defaultPermissionMode: 'auto' } },
   async ({ product, model, mcp }) => {
     model.script(
       call('mcp__docs__search', { query: 'prompt cache' }),

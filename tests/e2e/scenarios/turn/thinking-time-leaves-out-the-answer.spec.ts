@@ -27,10 +27,12 @@ scenario(
     await product.restart();
     await product.expectThinkingTime(thought);
 
-    model.script(say('The tests run after the bundle is signed.'));
+    // The model thinks before this answer too, so the newest time on the page is the one of the new thinking.
+    model.script(paced(1_500, think(['Look at the test job. ', 'Compare the order.'], say('The tests run after the bundle is signed.'))));
+    const again = Date.now();
     await product.send('When do the tests run?');
     await product.waitIdle();
     await product.expectReply('The tests run after the bundle is signed.');
-    await product.expectThinkingTime(thought);
+    await product.expectThinkingTime({ atLeast: 1, atMost: Math.ceil((Date.now() - again) / 1_000) });
   },
 );

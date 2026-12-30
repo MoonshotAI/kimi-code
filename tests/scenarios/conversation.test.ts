@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { bashPathOf, deferred, slashPathOf, solidPng, startFakeMcpHttpServer, TIMEOUTS, writeMcpConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import type { KapFrame, KapItem, KapSession, KapSocket, KapTurn, KapTurnsPage } from '@moonshot-ai/testkit/kap';
-import { agent, askUserQuestion, bash, batch, call, fakeModelConfig, held, httpError, paced, reply, say, streamError, think, todoList, withoutReminders, withUsage } from '@moonshot-ai/testkit/model';
+import { agent, askUserQuestion, bash, batch, call, FAKE_PROVIDER_DEFAULTS, fakeModelConfig, held, httpError, paced, PLAIN_MODEL, reply, say, streamError, think, todoList, withoutReminders, withUsage } from '@moonshot-ai/testkit/model';
 import { test as base, describe, expect } from 'vitest';
 
 import { scenarioFixtures, type ScenarioFixtures } from './support/scenario';
@@ -14,30 +14,7 @@ const test = base.extend<ScenarioFixtures>(scenarioFixtures());
 const visionTest = base.extend<ScenarioFixtures>(
   scenarioFixtures({
     provider: 'openai',
-    config: {
-      models: {
-        testkit: {
-          provider: 'testkit',
-          model: 'testkit-model',
-          maxContextSize: 262_144,
-          capabilities: ['thinking', 'image_in'],
-        },
-      },
-    },
-  }),
-);
-const thinkingTest = base.extend<ScenarioFixtures>(
-  scenarioFixtures({
-    config: {
-      models: {
-        testkit: {
-          provider: 'testkit',
-          model: 'testkit-model',
-          maxContextSize: 262_144,
-          capabilities: ['thinking'],
-        },
-      },
-    },
+    config: { models: { testkit: { provider: 'testkit', model: PLAIN_MODEL.modelName, maxContextSize: PLAIN_MODEL.maxContextSize, capabilities: ['thinking', 'image_in'] } } },
   }),
 );
 
@@ -95,8 +72,8 @@ describe('conversation over KAP', () => {
     const items = (await kap.turns(session.id))[0]?.items ?? [];
     const debugged = items.filter((item) => item['debug'] !== undefined).map((item) => [item.type, item['debug']]);
     expect(debugged).toEqual([
-      ['tool_call', expect.objectContaining({ provider: 'testkit', protocol: 'openai', model: 'testkit-model' })],
-      ['assistant_message', expect.objectContaining({ provider: 'testkit', protocol: 'openai', model: 'testkit-model' })],
+      ['tool_call', expect.objectContaining({ provider: 'testkit', protocol: 'openai', model: FAKE_PROVIDER_DEFAULTS.modelName })],
+      ['assistant_message', expect.objectContaining({ provider: 'testkit', protocol: 'openai', model: FAKE_PROVIDER_DEFAULTS.modelName })],
     ]);
   });
 
@@ -511,7 +488,7 @@ describe('conversation over KAP', () => {
     expect(lastTaskFrame()?.['outcome']).toBe('killed');
     await socket.waitFor((frame) => isMainTurnEnd(frame, session.id), { after: beforeStop });
     const [, notified] = await kap.turns(session.id);
-    expect(notified?.items.map((item) => item.type)).toEqual(['notification', 'assistant_message']);
+    expect(notified?.items.map((item) => item.type)).toEqual(['notification', 'reasoning', 'assistant_message']);
     expect(notified?.items[0]).toMatchObject({
       type: 'notification',
       notification_type: 'task.killed',
@@ -702,8 +679,7 @@ describe('conversation over KAP', () => {
     await socket.subscribe(session.id);
     await kap.prompt(session.id, 'initial prompt');
     await model.hold('after-text').reached();
-    const firstItem = await socket.waitFor((frame) => frame.type === 'item.started');
-    expect(firstItem['item']).toMatchObject({ type: 'assistant_message', text: 'partial answer' });
+    await socket.waitFor((frame) => frame.type === 'item.started' && (frame['item'] as KapItem).type === 'assistant_message');
     const aborted = once(await entered.promise, 'abort');
     await kap.steer(session.id, 'change direction');
     await aborted;
@@ -1462,7 +1438,7 @@ describe('conversation over KAP', () => {
     expect(JSON.stringify(wsUserItems)).not.toContain(secondPath);
   });
 
-  thinkingTest('aligns compaction tokens_after with the context summary when compaction thinks', async ({ kap, model }) => {
+  test('aligns compaction tokens_after with the context summary when compaction thinks', async ({ kap, model }) => {
     model.script(withUsage({ input: 80_000, output: 100 }, say('first reply')));
     model.lane('compaction').script(
       withUsage(

@@ -43,6 +43,8 @@ const answers = (acts: number, wait: number): PageSample => asks(acts, wait, { a
 const leaves = (acts: number, wait: number): PageSample => asks(acts, wait, { areas: [area('dock', [], acts)] });
 const without = (name: string): readonly SampledArea[] => page.filter((item) => item.name !== name);
 const toolCard = [asked[0]!, row(2, 'assistant', 80, 80, { texts: written('Running a command', 'Thinking', 'Run') })];
+const doing = (text: string, height: number, activity = 7): readonly SampledRow[] => [asked[0]!, row(2, 'assistant', 80, height, { texts: [{ element: activity + 1, slot: `activity:${activity}`, text, opacity: 1 }] })];
+const commandCard = (activity: number): readonly SampledRow[] => doing('Running a command', 80, activity).map((item, at) => (at === 0 ? item : { ...item, texts: [...item.texts, { element: activity + 2, slot: '', text: 'Run pnpm test', opacity: 1 }] }));
 const startingCard = [asked[0]!, row(2, 'assistant', 80, 30, { texts: [] })];
 const half = [asked[0]!, row(2, 'assistant', 80, 200, { texts: written('First half.', 'Second half.') })];
 const scrolledUp = (by: number, more: Partial<PageSample> = {}): PageSample => frame({ rows: lower(asked, by), scrollTop: 1500 - by, scrollRange: 1500, ...more });
@@ -175,6 +177,11 @@ function commandDrawnAgain(actedAgo: number): readonly PictureEvent[] {
 }
 
 const steady: Record<string, readonly PictureEvent[]> = {
+  'an activity row that says what the turn is doing now': [
+    frame({ rows: doing('Running a command', 80), working: 'Working…' }),
+    frame({ rows: doing('Thinking', 40), working: 'Working…' }),
+    frame({ rows: doing('Running a command', 80), working: 'Working…' }),
+  ],
   'a failed turn that the user continues after a while': [frame({ rows: [asked[0]!], working: 'Working…' }), frame({ rows: [asked[0]!], failed: true }), frame({ rows: [asked[0]!], failed: true, at: clock + 1000 }), frame({ rows: [asked[0]!], acted: 1, at: clock + 1016 }), frame({ rows: asked, acted: 1, at: clock + 1200 })],
   'an answer that comes soon after the user pressed something on a page that had just gone idle': [frame({ rows: [asked[0]!], working: 'Working…' }), frame({ rows: [asked[0]!] }), frame({ rows: [asked[0]!], acted: 1, at: clock + 300 }), frame({ rows: asked, acted: 1, at: clock + 600 })],
   'a changed file that is committed': ['No changes', '1 file changed', 'No changes'].map((text) => frame({ areas: [area('info', changes(text))] })),
@@ -331,6 +338,21 @@ test('the picture rules accept every steady picture', () => {
 });
 
 const broken: Record<string, readonly [rule: string, events: readonly PictureEvent[]]> = {
+  'an activity row that goes blank and comes back': ['flash', [
+    frame({ rows: doing('Running a command', 80), working: 'Working…' }),
+    frame({ rows: startingCard, working: 'Working…' }),
+    frame({ rows: doing('Running a command', 80), working: 'Working…' }),
+  ]],
+  'an activity row that gives way to another one and comes back': ['flash', [
+    frame({ rows: doing('Running a command', 80), working: 'Working…' }),
+    frame({ rows: doing('Thinking', 40, 17), working: 'Working…' }),
+    frame({ rows: doing('Running a command', 80), working: 'Working…' }),
+  ]],
+  'a command card that leaves for one frame and is drawn anew': ['flash', [
+    frame({ rows: commandCard(7), working: 'Working…' }),
+    frame({ rows: startingCard, working: 'Working…' }),
+    frame({ rows: commandCard(17), working: 'Working…' }),
+  ]],
   'a conversation that is empty for one frame': ['blank', [frame({ rows: asked }), frame({ size: 2 }), frame({ rows: asked })]],
   'messages that are there but show nothing': ['blank', [frame({ rows: asked }), frame({ rows: asked.map((item) => ({ ...item, content: false })) })]],
   'a message that leaves after one frame': ['message-gone', [frame({ rows: asked }), frame({ rows: followed }), frame({ rows: asked }), frame({ rows: followed })]],

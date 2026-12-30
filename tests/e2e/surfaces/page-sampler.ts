@@ -99,6 +99,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   const PASSING = '[data-worktree-create-block], .composer-placeholder-overlay, .sending-placeholder, .se .act, .msg-time, .a-time, svg';
   const SCROLLS = '.jump-pill, .conversation-toc';
   const CHANGES = '.sif-diff-button';
+  const ACTIVITY = '.ar-sum';
   const CHANGES_STATE = '.chdr-fc, .chdr ~ .cp-body .cp-empty, .chdr ~ .cp-dock';
   const CHANGES_FILES = '.chdr ~ .cp-body [data-path]';
   const ANSWERING = '.dock-approval button:disabled, .dock-question [aria-busy="true"]';
@@ -290,6 +291,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
         if (child.matches(CHANGES)) next = 'changes';
         else if (child.matches(CHANGES_STATE)) next = 'changes-state';
         else if (child.matches(CHANGES_FILES)) next = 'changes-files';
+        else if (child.matches(ACTIVITY)) next = `activity:${numberOf(child)}`;
         else if (area === 'info') {
           if (child.matches('.ctx-summary-btn')) next = 'compact';
           else if (child.matches('.sic-usage, .ctx-capacity-tokens, .ctx-capacity-share')) next = 'context-value';

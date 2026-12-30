@@ -1,6 +1,6 @@
 import { say } from '@moonshot-ai/testkit/model';
 
-import { expect, scenario } from '../../support/scenario';
+import { expect, scenario, usableTools } from '../../support/scenario';
 
 const BROWSER_TOOL = 'mcp__desktop_browser__run';
 const TURNED_OFF = 'built-in browser is turned off';
@@ -27,7 +27,7 @@ scenario(
 
     const requests = model.requests('main');
     expect(requests, '前提：浏览器控制开关前后共三次主通道请求').toHaveLength(3);
-    expect(requests[0]?.tools, '关闭前，模型已能使用内置浏览器控制工具').toContain(BROWSER_TOOL);
+    expect(usableTools(requests[0]!), '关闭前，模型已能使用内置浏览器控制工具').toContain(BROWSER_TOOL);
     expect(requests[1]?.remindersSinceReply.join('\n'), '关闭后，提醒模型内置浏览器已停用').toContain(TURNED_OFF);
     expect(requests[2]?.remindersSinceReply.join('\n'), '重新开启后，提醒模型内置浏览器已可用').toContain(AVAILABLE);
     expect(requests.map((request) => request.tools), '关闭再开启浏览器控制不改工具列表').toEqual(requests.map(() => requests[0]?.tools));

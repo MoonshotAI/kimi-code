@@ -21,17 +21,15 @@ const test = base.extend<HomeFixtures & ModelFixtures & EditorFixtures & { sessi
   ...editorFixtures(),
   session: async ({ openEditor, testHome }, use) => {
     await writeFile(join(testHome.workspace, 'parser.ts'), 'export const parser = 1;');
-    const editor = await openEditor({
-      modelOptions: { maxContextSize: 40_000 },
-      config: { loopControl: { compaction_trigger_ratio: 0.7, compaction_max_attempts: 1 } },
-    });
+    // With a ratio below the default the agent also compacts right after an answer, not only before the next step.
+    const editor = await openEditor({ config: { loopControl: { compaction_trigger_ratio: 0.7, compaction_max_attempts: 1 } } });
     await use(await editor.openSession());
   },
 });
 
 test('tells the user an automatic compaction started and finished without asking for a retry', { timeout: 30_000 }, async ({ session, model }) => {
   model.lane('compaction').script(say('Summary: the parser was read.'));
-  model.script(withUsage({ input: 30_000, output: 10 }, read('parser.ts')), say('It returns a tree.'));
+  model.script(withUsage({ input: 900_000, output: 10 }, read('parser.ts')), say('It returns a tree.'));
 
   expect(await session.prompt('Explain the parser.')).toEqual({ stopReason: 'end_turn' });
 
@@ -44,8 +42,7 @@ test('tells the user an automatic compaction started and finished without asking
 
 test('gives a command its own card when the model reuses a call id after a compaction within the turn', { timeout: 30_000 }, async ({ openEditor, model }) => {
   const { client, openSession } = await openEditor({
-    modelOptions: { maxContextSize: 40_000 },
-    config: { loopControl: { compaction_trigger_ratio: 0.7, compaction_max_attempts: 1 } },
+    config: { loopControl: { compaction_max_attempts: 1 } },
   });
   const session = await openSession();
   const approvals: string[] = [];
@@ -55,7 +52,7 @@ test('gives a command its own card when the model reuses a call id after a compa
   });
   model.lane('compaction').script(say('Summary: the first command ran.'));
   model.script(
-    withUsage({ input: 30_000, output: 10 }, bash('mkdir first', { id: 'Bash_0' })),
+    withUsage({ input: 900_000, output: 10 }, bash('mkdir first', { id: 'Bash_0' })),
     bash('mkdir second', { id: 'Bash_0' }),
     say('Both ran.'),
   );
@@ -145,7 +142,7 @@ test('reports a failed compaction as failed after an earlier answer was cancelle
 
 test('reports a compaction that failed during an answer as failed, not cancelled', { timeout: 30_000 }, async ({ session, model }) => {
   model.lane('compaction').script(httpError(400, { message: 'The summary request was refused.' }));
-  model.script(withUsage({ input: 30_000, output: 10 }, read('parser.ts')));
+  model.script(withUsage({ input: 900_000, output: 10 }, read('parser.ts')));
 
   await expect(session.prompt('Explain the parser.')).rejects.toThrow('The summary request was refused.');
   await session.prompt('/status');
@@ -224,7 +221,7 @@ test('cancels both the turn and the compaction waiting for it', { timeout: 30_00
 
 test('cancels an automatic compaction that a requested one is waiting for', { timeout: 30_000 }, async ({ session, model }) => {
   model.lane('compaction').script(held('automatic', say('Summary: the parser was read.')), say('Summary: the parser was read.'));
-  model.script(withUsage({ input: 30_000, output: 10 }, held('reply', say('The parser reads tokens.'))), say('It returns a tree.'));
+  model.script(withUsage({ input: 900_000, output: 10 }, held('reply', say('The parser reads tokens.'))), say('It returns a tree.'));
   const answer = session.prompt('Explain the parser.');
   await model.hold('reply').reached();
   const compacted = session.prompt('/compact');
@@ -241,7 +238,7 @@ test('cancels an automatic compaction that a requested one is waiting for', { ti
 
 test('reports a compaction the user stopped as cancelled, not failed', { timeout: 30_000 }, async ({ session, model }) => {
   model.lane('compaction').script(held('summary', say('Summary: the parser was read.')));
-  model.script(withUsage({ input: 30_000, output: 10 }, read('parser.ts')));
+  model.script(withUsage({ input: 900_000, output: 10 }, read('parser.ts')));
   const answer = session.prompt('Explain the parser.');
   await model.hold('summary').reached();
 
@@ -260,7 +257,7 @@ test('does not blame compaction for a prompt that failed on its own', { timeout:
   expect(session.shownTexts()).toEqual([expect.stringContaining('(thinking:')]);
 });
 
-const longAnswer = () => withUsage({ input: 30_000, output: 10 }, say('It returns a tree.'));
+const longAnswer = () => withUsage({ input: 900_000, output: 10 }, say('It returns a tree.'));
 
 test('runs a message sent while the compaction that follows an answer is running', { timeout: 30_000 }, async ({ session, model }) => {
   model.lane('compaction').script(held('summary', say('Summary: the parser was read.')));

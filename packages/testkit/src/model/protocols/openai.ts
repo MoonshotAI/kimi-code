@@ -1,6 +1,7 @@
 import { TestkitError } from '#/errors';
 import { openaiRejections } from '#/model/acceptance/openai';
-import { deltasOf, emissionsOf, unsignedText, type Emission } from '#/model/emission';
+import { deltasOf, emissionsOf, estimateTokens, unsignedText, type Emission } from '#/model/emission';
+import { KIMI_ERRORS, kimiArgumentPieces, kimiPieces, type KimiAnswerStyle } from '#/model/kimi-answers';
 import {
   jsonResponse,
   SSE_HEADERS,
@@ -13,7 +14,7 @@ import {
 import { pickedFields, promptSegment, type PromptPrefix } from '#/model/prompt-cache';
 import { asArray, asRecord, contentPartsOf, optionalString, stringOf } from '#/model/protocols/json';
 import { argumentsText } from '#/model/steps';
-import type { ErrorSpec, FinishSpec, ReplyStep, RequestView, ToolCallSpec, ViewCall, ViewMessage, ViewPart } from '#/model/types';
+import type { ErrorSpec, FinishSpec, ReplyStep, RequestView, ToolCallSpec, ViewCall, ViewMessage, ViewPart, ViewTool } from '#/model/types';
 import { textOfParts } from '#/model/view';
 
 export const openaiCodec: ProtocolCodec = {
@@ -34,6 +35,7 @@ export const openaiCodec: ProtocolCodec = {
         choices: [{ index: 0, delta, finish_reason: finishReason }],
         usage: usage ?? (context.asServed === true ? null : undefined),
       });
+    if (context.kimi !== undefined) return streamOfKimi(step, emissions, context, context.kimi);
     if (context.asServed === true) return streamAsServed(step, emissions, chunk, context);
     return {
       headers: SSE_HEADERS,
@@ -83,7 +85,7 @@ export const openaiCodec: ProtocolCodec = {
           },
         },
       ],
-      usage: usageOf(context.usage),
+      usage: usageOf(context.usage, context.kimi === undefined ? undefined : reasoningTokensOf(step, context.usage)),
     });
   },
   encodeError(error) {
@@ -106,6 +108,71 @@ function streamAsServed(
     trailer: [...(emissions.length === 0 ? opening : []), chunk({}, finishReasonOf(step)), ...usageChunk, 'data: [DONE]\n\n'],
     usageOnly: usageChunk[0],
   };
+}
+
+type Delta = Record<string, unknown>;
+
+function streamOfKimi(step: ReplyStep, emissions: readonly Emission[], context: EncodeContext, style: KimiAnswerStyle): StreamEncoding {
+  const answer = (rest: Delta): string => sseData({ id: context.responseId, object: 'chat.completion.chunk', created: 0, model: context.model, ...rest });
+  const chunk = (delta: Delta): string => answer({ choices: [{ index: 0, delta, finish_reason: null }] });
+  const opening = chunk({ role: 'assistant', content: '' });
+  const usage = usageOf(context.usage, reasoningTokensOf(step, context.usage));
+  const usageChunk = usage === undefined ? [] : [answer({ choices: [], usage })];
+  const units = emissions.filter((emission) => !isUnscripted(emission));
+  const unscripted = emissions.filter(isUnscripted);
+  const packed = style.packed && units.filter((emission) => emission.type === 'call-start').length > 1;
+  const endOfThinking: Delta[] = style.packed ? [{ reasoning_content: '' }] : [];
+  const deltas = units.map((emission, unit) => {
+    const next = units[unit + 1];
+    const ends = emission.type === 'think' && next !== undefined && next.type !== 'think';
+    return [...kimiDeltas(emission, style, packed), ...(ends ? endOfThinking : [])];
+  });
+  if (packed) startWithArguments(units, deltas, step.hold?.beforeUnit);
+  if (unscripted.length > 0) deltas[0]?.unshift(...unscripted.flatMap((emission) => kimiDeltas(emission, style, packed)), ...endOfThinking);
+  return {
+    headers: SSE_HEADERS,
+    segments: deltas.flatMap((list, unit) => [...(unit === 0 ? [opening] : []), ...list.map(chunk)].map((data) => ({ unit, data }))),
+    trailer: [
+      ...(units.length === 0 ? [opening] : []),
+      answer({ choices: [{ index: 0, delta: {}, finish_reason: finishReasonOf(step), usage }] }),
+      ...usageChunk,
+      'data: [DONE]\n\n',
+    ],
+    usageOnly: usageChunk[0],
+  };
+}
+
+function isUnscripted(emission: Emission): boolean {
+  return emission.type === 'think' && emission.unscripted === true;
+}
+
+function kimiDeltas(emission: Emission, style: KimiAnswerStyle, packed: boolean): Delta[] {
+  if (emission.type === 'text') return kimiPieces(unsignedText(emission), style).map((content) => ({ content }));
+  if (emission.type === 'think' && emission.signature === undefined) return kimiPieces(emission.text, style).map((text) => ({ reasoning_content: text }));
+  if (emission.type !== 'call-arguments') return [deltaOf(emission)];
+  const fragments = kimiArgumentPieces(emission.piece, style).map((piece) => ({ index: emission.callIndex, function: { arguments: piece } }));
+  const size = packed ? PACKED_FRAGMENTS : 1;
+  return Array.from({ length: Math.ceil(fragments.length / size) }, (_, index) => ({ tool_calls: fragments.slice(index * size, (index + 1) * size) }));
+}
+
+const PACKED_FRAGMENTS = 3;
+
+/** Some calls start in the same chunk as their arguments; not where a test pauses between the two. */
+function startWithArguments(units: readonly Emission[], deltas: Delta[][], heldBefore: number | undefined): void {
+  for (const [unit, emission] of units.entries()) {
+    const next = units[unit + 1];
+    if (emission.type !== 'call-start' || emission.callIndex % 2 === 1 || heldBefore === unit + 1) continue;
+    if (next?.type !== 'call-arguments' || next.callIndex !== emission.callIndex) continue;
+    const start = deltas[unit]?.[0];
+    const first = deltas[unit + 1]?.shift();
+    if (start === undefined || first === undefined) continue;
+    start['tool_calls'] = [...asArray(start['tool_calls']), ...asArray(first['tool_calls'])];
+  }
+}
+
+function reasoningTokensOf(step: ReplyStep, usage: ResolvedUsage | null): number {
+  const thinking = step.parts.reduce((total, part) => total + (part.type === 'think' ? part.text.length : 0), 0);
+  return thinking === 0 ? 0 : Math.min(estimateTokens(thinking), usage?.output ?? 0);
 }
 
 function splitDeltas(emission: Emission): Record<string, unknown>[] {
@@ -166,7 +233,7 @@ export function finishReasonOf(step: ReplyStep): string | null {
   }
 }
 
-function usageOf(usage: ResolvedUsage | null): Record<string, unknown> | undefined {
+function usageOf(usage: ResolvedUsage | null, reasoning?: number): Record<string, unknown> | undefined {
   if (usage === null) return undefined;
   const prompt = usage.input + usage.cacheRead + usage.cacheWrite;
   return {
@@ -174,12 +241,13 @@ function usageOf(usage: ResolvedUsage | null): Record<string, unknown> | undefin
     completion_tokens: usage.output,
     total_tokens: prompt + usage.output,
     cached_tokens: usage.cacheRead,
+    ...(reasoning === undefined ? {} : { completion_tokens_details: { reasoning_tokens: reasoning } }),
     prompt_tokens_details: { cached_tokens: usage.cacheRead },
   };
 }
 
 function errorBody(error: ErrorSpec): Record<string, unknown> {
-  return { message: error.message, type: error.type ?? 'testkit_error', code: error.code };
+  return { message: error.message, type: error.type ?? KIMI_ERRORS[error.status]?.type ?? 'testkit_error', code: error.code };
 }
 
 const SYSTEM_ROLES: ReadonlySet<unknown> = new Set(['system', 'developer']);
@@ -214,8 +282,11 @@ function parseRequest(body: unknown): RequestView {
   const record = asRecord(body);
   const system: string[] = [];
   const messages: ViewMessage[] = [];
+  const loadedTools = new Map<string, ViewTool>();
   for (const raw of asArray(record['messages'])) {
     const message = asRecord(raw);
+    for (const tool of asArray(message['tools']).map(toolOf)) loadedTools.set(tool.name, tool);
+    for (const name of asArray(message['unload_tools'])) loadedTools.delete(stringOf(name));
     const parts = contentParts(message['content']);
     const text = textOfParts(parts);
     switch (message['role']) {
@@ -244,12 +315,15 @@ function parseRequest(body: unknown): RequestView {
     model: optionalString(record['model']),
     stream: record['stream'] === true,
     system: system.join('\n'),
-    tools: asArray(record['tools']).map((tool) => {
-      const fn = asRecord(asRecord(tool)['function']);
-      return { name: stringOf(fn['name']), description: optionalString(fn['description']), parameters: fn['parameters'] };
-    }),
+    tools: asArray(record['tools']).map(toolOf),
+    loadedTools: [...loadedTools.values()],
     messages,
   };
+}
+
+function toolOf(raw: unknown): ViewTool {
+  const fn = asRecord(asRecord(raw)['function']);
+  return { name: stringOf(fn['name']), description: optionalString(fn['description']), parameters: fn['parameters'] };
 }
 
 function callOf(raw: unknown): ViewCall {
