@@ -30,11 +30,15 @@ export {
 } from "./element.ts";
 export {
 	type CancelReason,
+	type CustomEventInit,
 	type ElementEventMap,
+	type EventInit,
 	type ListenerOptions,
 	type PointerButton,
 	TuiCancelEvent,
+	TuiCustomEvent,
 	TuiEvent,
+	TuiEventTarget,
 	TuiFocusEvent,
 	TuiKeyboardEvent,
 	TuiPasteEvent,
