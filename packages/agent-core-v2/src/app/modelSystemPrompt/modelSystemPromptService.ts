@@ -5,6 +5,7 @@ import { ILogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import {
+  CLIENT_CONFIG_MIN_REFRESH_INTERVAL_MS,
   IKimiCodeClientConfigService,
   type KimiCodeClientConfig,
 } from '#/app/kimiCodeClientConfig/kimiCodeClientConfig';
@@ -35,7 +36,7 @@ export class ModelSystemPromptService extends Disposable implements IModelSystem
     this.rules = this._register(
       clientConfigs.track({
         name: MODEL_SYSTEM_PROMPT_CONFIG_NAME,
-        minRefreshIntervalMs: 5 * 60_000,
+        minRefreshIntervalMs: CLIENT_CONFIG_MIN_REFRESH_INTERVAL_MS,
         schema: createModelSystemPromptConfigSchema((count) => {
           log.warn('skipped invalid model_system_prompt rules', { count });
         }),

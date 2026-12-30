@@ -223,7 +223,11 @@ describe('ModelSystemPromptService', () => {
       });
       expect(warn).toHaveBeenCalledWith('skipped invalid model_system_prompt rules', { count: 1 });
 
-      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      await vi.advanceTimersByTimeAsync(5 * 60_000 - 1);
+      await service.resolveForModel(managedModel);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(services.requests('client-configs')).toHaveLength(1);
+
       await expect(service.resolveForModel(managedModel)).resolves.toEqual({
         systemPrompt: 'cloud',
         configVersion: 3,

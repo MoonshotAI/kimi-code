@@ -5,6 +5,8 @@ import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiatio
 import type { IDisposable } from '#/_base/di/lifecycle';
 import type { Event } from '#/_base/event';
 
+export const CLIENT_CONFIG_MIN_REFRESH_INTERVAL_MS = 5 * 60_000;
+
 export interface KimiCodeClientConfigOptions<T> {
   readonly name: string;
   readonly minRefreshIntervalMs?: number;
