@@ -462,7 +462,7 @@ describe('PluginQuickActionsMenu across 4 host touchpoints', () => {
     expect(fakes.openPluginSettings).toHaveBeenCalledExactlyOnceWith('usage-board');
   });
 
-  it('opens quick menu from SessionInfoPluginCards heading ... button and right-click', async () => {
+  it('opens quick menu from SessionInfoPluginCards heading right-click without a ... button', async () => {
     const onOpenSettings = vi.fn();
     const el = mountWithI18n(() =>
       h(SessionInfoPluginCards, {
@@ -471,11 +471,14 @@ describe('PluginQuickActionsMenu across 4 host touchpoints', () => {
     );
     await nextTick();
 
-    const moreBtn = el.querySelector<HTMLButtonElement>(
-      '[data-testid="plugin-card-more-usage-board:quota"]',
+    expect(el.querySelector('[data-testid="plugin-card-more-usage-board:quota"]')).toBeNull();
+    expect(el.querySelector('.sipc-more')).toBeNull();
+
+    const headRow = el.querySelector<HTMLElement>('.sipc-head-row');
+    expect(headRow).not.toBeNull();
+    headRow!.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 48, clientY: 32 }),
     );
-    expect(moreBtn).not.toBeNull();
-    moreBtn!.click();
     await nextTick();
     await nextTick();
 

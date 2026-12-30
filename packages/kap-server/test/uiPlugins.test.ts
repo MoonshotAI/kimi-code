@@ -222,6 +222,15 @@ describe('KAP Extension v1 (per-plugin HMAC asset tokens, kimi-ui.css, baked hos
     expect(cssText).toContain('.kc-detail-hero');
     expect(cssText).toContain('.kc-table');
     expect(cssText).toContain('tabular-nums');
+    expect(cssText).toContain('html[data-kimi-view-mode="sessionCard"] body { padding: 0 8px; display: flow-root; }');
+    expect(cssText).toContain('.kc-list-item');
+    expect(cssText).toContain('.kc-list-item-icon');
+    expect(cssText).toContain('.kc-list-item-label');
+    expect(cssText).toContain('.kc-list-item-meta');
+    expect(cssText).toContain('.kc-list-item-action');
+    expect(cssText).toContain('margin: 0 -8px;');
+    expect(cssText).toContain('padding: 5px 8px;');
+    expect(cssText).toContain('border-radius: 6px;');
 
     const futurePluginDir = await writePluginFixture(
       fixturesDir,

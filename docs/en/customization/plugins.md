@@ -506,6 +506,35 @@ Plugin hooks reuse the same mechanism as global hooks. See [Hooks](./hooks.md) f
 
 Installing a plugin never runs its hooks by itself. They only fire when their matching event occurs while the plugin is enabled.
 
+## Desktop and web session cards (`sessionCards`)
+
+When the `ui_plugins` experimental flag is enabled, a plugin can declare `sessionCards` in `kimi.plugin.json` and call `ctx.ui.registerSessionCard({ id, title?, actions?, mount })` from its `main` module. The host renders a native `32px` collapsible header row (right-click the header or press `ContextMenu` / `Shift+F10` to open plugin actions):
+
+- **Monochrome header buttons (up to 2)**: Pass `actions` or call `ctx.ui.sessionCard.setActions(actions)` / `card.setActions(actions)` with built-in icon names (such as `refresh`, `plus`, `external-link`, `settings`, `search`, `copy`, `check`, `filter`, `trash`, `play`, `stop`) or a plugin-relative `./*.svg` path (rendered via CSS `mask-image` + `currentColor`; external URLs and bitmaps are rejected).
+- **Hover-bleed list rows (`.kc-list-item`)**: Session cards default to `padding: 0 8px` so plain content stays aligned at `16px`, while `.kc-list-item` (with `.kc-list-item-icon`, `.kc-list-item-label`, `.kc-list-item-meta`, and `.kc-list-item-action`) bleeds `8px` horizontally for native rounded hover states.
+
+```js
+export function activate(ctx) {
+  ctx.subscriptions.push(
+    ctx.ui.registerSessionCard({
+      id: 'pulls',
+      title: 'Pull Requests',
+      mount(el, card) {
+        card.setSummary('2 open', 'info');
+        void ctx.ui.sessionCard.setActions([
+          { id: 'sync', icon: './icons/sync.svg', title: 'Sync', onClick: () => card.setSummary('Synced', 'success') },
+          { id: 'open', icon: 'external-link', title: 'Open board', onClick: () => ctx.openExternal('https://example.com/pulls') },
+        ]);
+        el.innerHTML = `<button type="button" class="kc-list-item">
+          <span class="kc-list-item-label">PR #128 · Align session card header</span>
+          <span class="kc-list-item-meta">Open</span>
+        </button>`;
+      },
+    }),
+  );
+}
+```
+
 ## Security Model
 
 Plugins have a limited loading scope. The following operations do not occur during installation or session startup:

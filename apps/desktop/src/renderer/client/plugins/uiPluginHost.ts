@@ -51,6 +51,7 @@ import {
   isPluginLocalProcessUntrusted,
   isPluginVersionAhead,
   isSafePluginDataImageUri,
+  isSafePluginSvgDataImageUri,
   isUrlAllowedByPluginNetwork,
   normalizePluginOriginPattern,
   parsePluginDeepLink,
@@ -110,6 +111,7 @@ export const PLUGIN_HOOK_INVOKE_TIMEOUT_MS = 4000;
 export const MAX_KEEP_ALIVE_PLUGIN_PANELS = 3;
 export const MAX_PLUGIN_DIAGNOSTICS = 10;
 export const SESSION_CARD_MAX_HEIGHT = 260;
+export const SESSION_CARD_MAX_HEADER_ACTIONS = 2;
 const PLUGIN_PICK_FILE_MAX_BYTES = 20 * 1024 * 1024;
 const PLUGIN_PICK_FILE_TEXT_MAX_BYTES = 2 * 1024 * 1024;
 const PLUGIN_SAVE_FILE_MAX_BYTES = 25 * 1024 * 1024;
@@ -157,6 +159,25 @@ export interface PluginMessagePortLike {
   off?(event: 'message', listener: (data: unknown) => void): void;
   start?(): void;
   close?(): void;
+}
+
+export interface SessionCardHeaderAction {
+  id: string;
+  icon: IconName | `./${string}.svg` | `data:image/svg+xml,${string}` | `data:image/svg+xml;${string}`;
+  title: string;
+  disabled?: boolean;
+  loading?: boolean;
+  onClick?: () => void | Promise<void>;
+}
+
+export interface PluginSessionCardHeaderActionItem {
+  id: string;
+  iconName?: IconName;
+  iconUrl?: string;
+  title: string;
+  disabled?: boolean;
+  loading?: boolean;
+  targetId: string;
 }
 
 export interface PluginSessionCardActionItem {
@@ -267,6 +288,7 @@ export interface UiPluginSessionCardEntry {
   collapsed?: boolean;
   summaryText?: string;
   summaryTone?: PluginSessionCardTone;
+  headerActions?: PluginSessionCardHeaderActionItem[];
   url?: string;
   resolvedUrl?: string;
   isLocalAsset?: boolean;
@@ -525,6 +547,7 @@ interface PluginSandboxInstance {
   panelTitleSpecs: Map<string, PluginTitleSpec | undefined>;
   sessionCards: Map<string, UiPluginSessionCardEntry>;
   sessionCardFrames: Map<string, SessionCardFrameState>;
+  sessionCardActionPorts: Map<string, PortBinding>;
   sessionCardTitleSpecs: Map<string, PluginTitleSpec | undefined>;
   tools: Map<string, RegisteredToolInternal>;
   hooks: Map<string, RegisteredHookInternal>;
@@ -1217,6 +1240,49 @@ export function resolvePluginContributionIcon(input: {
     };
   }
   return { icon: undefined, iconName: 'plugin' };
+}
+
+function parseSessionCardHeaderActions(
+  instance: PluginSandboxInstance,
+  rawActions: unknown,
+): PluginSessionCardHeaderActionItem[] {
+  if (!Array.isArray(rawActions)) return [];
+  const items: PluginSessionCardHeaderActionItem[] = [];
+  const seenIds = new Set<string>();
+  for (let index = 0; index < rawActions.length; index += 1) {
+    const raw: unknown = rawActions[index];
+    if (!raw || typeof raw !== 'object') continue;
+    const obj = raw as Record<string, unknown>;
+    const id = typeof obj['id'] === 'string' && obj['id'].trim() ? obj['id'].trim() : `header_action_${index}`;
+    const title = typeof obj['title'] === 'string' ? obj['title'].trim() : '';
+    const rawIcon = typeof obj['icon'] === 'string' ? obj['icon'].trim() : '';
+    const targetId = typeof obj['targetId'] === 'string' ? obj['targetId'].trim() : '';
+    if (!title || !rawIcon || !targetId || seenIds.has(id)) continue;
+    const iconName = resolveBuiltinIconName(rawIcon) ?? undefined;
+    const iconUrl =
+      iconName === undefined && ((rawIcon.startsWith('./') && /\.svg$/i.test(rawIcon)) || isSafePluginSvgDataImageUri(rawIcon))
+        ? resolvePluginContributionIcon({
+            pluginId: instance.pluginId,
+            rawIcon,
+            assetToken: instance.assetToken,
+            bootNonce: instance.bootNonce,
+            effectivePermissions: instance.effectivePermissions,
+          }).iconUrl
+        : undefined;
+    if (!iconName && !iconUrl) continue;
+    seenIds.add(id);
+    items.push({
+      id,
+      title,
+      targetId,
+      ...(iconName !== undefined ? { iconName } : {}),
+      ...(iconUrl !== undefined ? { iconUrl } : {}),
+      ...(obj['disabled'] === true ? { disabled: true } : {}),
+      ...(obj['loading'] === true ? { loading: true } : {}),
+    });
+    if (items.length >= SESSION_CARD_MAX_HEADER_ACTIONS) break;
+  }
+  return items;
 }
 
 function effectivePermissionsFor(summary: AppPluginSummary): AppPluginUiPermissions {
@@ -2787,12 +2853,14 @@ function makeSessionCardEntry(
     url?: string;
     html?: string;
     hasMount?: boolean;
+    headerActions?: PluginSessionCardHeaderActionItem[];
     prev?: UiPluginSessionCardEntry;
   },
 ): UiPluginSessionCardEntry {
   const prev = input.prev;
   const effectiveUrl = input.url ?? prev?.url;
   const frameCfg = buildViewFrameConfig(instance, effectiveUrl);
+  const headerActions = input.headerActions ?? prev?.headerActions;
   return {
     key: `${instance.pluginId}:${input.id}`,
     pluginId: instance.pluginId,
@@ -2802,6 +2870,7 @@ function makeSessionCardEntry(
     collapsed: input.collapsed ?? prev?.collapsed,
     summaryText: prev?.summaryText,
     summaryTone: prev?.summaryTone,
+    ...(headerActions !== undefined ? { headerActions } : {}),
     url: effectiveUrl,
     html: input.html ?? prev?.html,
     hasMount: input.hasMount ?? prev?.hasMount ?? effectiveUrl === undefined,
@@ -3121,7 +3190,12 @@ function teardownAuxiliaryViewFrame<TFrame extends { portBinding: PortBinding | 
 
 export function teardownPluginSessionCardFrame(cardKey: string): void {
   const r = resolveSessionCardContext(cardKey);
-  if (r) teardownAuxiliaryViewFrame(r.instance, r.instance.sessionCardFrames, r.cardId, r.card);
+  if (!r) return;
+  const framePort = r.instance.sessionCardFrames.get(r.cardId)?.portBinding ?? null;
+  teardownAuxiliaryViewFrame(r.instance, r.instance.sessionCardFrames, r.cardId, r.card);
+  if (framePort && r.instance.sessionCardActionPorts.get(r.cardId) === framePort) {
+    r.instance.sessionCardActionPorts.delete(r.cardId);
+  }
 }
 
 export function registerSessionCardIframeWindow(cardKey: string, win: Window | null): void {
@@ -3839,6 +3913,12 @@ async function handleRpcRequest(
       const rawUrl = typeof params['url'] === 'string' ? params['url'] : undefined;
       const html = typeof params['html'] === 'string' ? params['html'] : undefined;
       const hasMount = params['hasMount'] === true ? true : existing?.hasMount;
+      const headerActions = Array.isArray(params['actions'])
+        ? parseSessionCardHeaderActions(instance, params['actions'])
+        : undefined;
+      if (headerActions !== undefined) {
+        instance.sessionCardActionPorts.set(id, binding);
+      }
       instance.sessionCards.set(
         id,
         makeSessionCardEntry(instance, {
@@ -3849,9 +3929,20 @@ async function handleRpcRequest(
           url: rawUrl,
           html,
           hasMount,
+          headerActions,
           prev: existing,
         }),
       );
+      bumpRegistry();
+      return null;
+    }
+    case 'ui.setSessionCardActions': {
+      if (instance.disabledCapabilities.has('sessionCards')) return null;
+      const id = typeof params['id'] === 'string' ? params['id'].trim() : '';
+      const existing = instance.sessionCards.get(id);
+      if (!existing) return null;
+      instance.sessionCardActionPorts.set(id, binding);
+      instance.sessionCards.set(id, { ...existing, headerActions: parseSessionCardHeaderActions(instance, params['actions']) });
       bumpRegistry();
       return null;
     }
@@ -3931,6 +4022,7 @@ async function handleRpcRequest(
     case 'ui.unregisterSessionCard': {
       const id = typeof params['id'] === 'string' ? params['id'] : '';
       teardownPluginSessionCardFrame(`${pluginId}:${id}`);
+      instance.sessionCardActionPorts.delete(id);
       instance.sessionCardTitleSpecs.delete(id);
       instance.sessionCards.delete(id);
       bumpRegistry();
@@ -5259,6 +5351,7 @@ export function teardownUiPlugin(
     frame.iframeWindow = null;
   }
   instance.sessionCardFrames.clear();
+  instance.sessionCardActionPorts.clear();
 
   for (const frame of instance.pageFrames.values()) {
     if (frame.portBinding) try { frame.portBinding.port.postMessage({ type: 'callback.invoke', id: nextCallbackId(), kind: 'sandbox.dispose', targetId: pluginId }); } catch {}
@@ -5420,6 +5513,7 @@ function createSandboxInstanceRecord(init: {
     panelTitleSpecs: new Map(),
     sessionCards: new Map(),
     sessionCardFrames: new Map(),
+    sessionCardActionPorts: new Map(),
     sessionCardTitleSpecs: new Map(),
     tools: new Map(),
     hooks: new Map(),
@@ -6449,6 +6543,21 @@ export async function triggerPluginSessionCardAction(
   pluginId: string,
   targetId: string,
 ): Promise<void> {
+  const current = instances[pluginId];
+  if (current?.disabledCapabilities.has('sessionCards')) return;
+  for (const [cardId, card] of current?.sessionCards ?? []) {
+    const matched = card.headerActions?.find((item) => item.targetId === targetId);
+    if (!matched) continue;
+    if (matched.disabled || matched.loading) return;
+    const boundPort =
+      current?.sessionCardActionPorts.get(cardId) ??
+      current?.sessionCardFrames.get(cardId)?.portBinding ??
+      current?.primaryPort;
+    if (boundPort) {
+      await invokePortCallback(boundPort, 'sessionCard.action', targetId, {}).catch(() => {});
+      return;
+    }
+  }
   await ensurePluginSandboxBooted(pluginId);
   const instance = instances[pluginId];
   if (!instance || !instance.primaryPort || instance.disabledCapabilities.has('sessionCards')) return;
