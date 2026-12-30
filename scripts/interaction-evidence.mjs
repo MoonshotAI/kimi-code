@@ -164,15 +164,15 @@ export function checkMeasurements(profile, commit, results, metrics, platform = 
 export function interactionProblems(record, documents) {
   const problems = [];
   for (const job of record.jobs) {
-    const profile = /Performance \((daily|web|desktop|sessions|macos|windows)\)$/.exec(job.name)?.[1];
-    if (profile === undefined) continue;
+    const profile = /Performance \((\w+)\)$/.exec(job.name)?.[1];
+    if (profile === undefined || !Object.hasOwn(groups, profile)) continue;
     if (job.conclusion !== 'success') {
       problems.push(`交互性能 ${profile} 未通过，查看对应作业和首次样本`);
       continue;
     }
     const source = `e2e-results-interaction-${profile}`;
     const results = record.results.filter(row => row.source === source);
-    const platform = { windows: 'win32', macos: 'darwin' }[profile] ?? 'linux';
+    const platform = { windows: 'win32', packaged: 'win32', macos: 'darwin' }[profile] ?? 'linux';
     const metrics = { documents: documents.filter(doc => doc.metrics.some(item => item.labels.profile === profile)), problems: [] };
     try {
       if (results.length !== 1) throw new Error(`expected one result file, received ${results.length}`);

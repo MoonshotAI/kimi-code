@@ -153,6 +153,29 @@ await test('reads a long conversation every day and compares the installed Deskt
   assert.match(packaged[0].reference, /^kimi-code-desktop@\d+\.\d+\.\d+$/);
 });
 
+await test('notices when any comparison fails or leaves no results', () => {
+  const [{ reference }] = interactionJobs(0, 'packaged');
+  for (const { name } of interactionJobs(0, 'all')) {
+    const record = conclusion => ({
+      run: { sha: 'today' }, jobs: [{ name: `Performance (interaction) / Performance (${name})`, conclusion }], results: [],
+    });
+    assert.match(interactionProblems(record('failure'), [])[0], new RegExp(name));
+    assert.match(interactionProblems(record('success'), [])[0], new RegExp(name));
+  }
+  const labels = { mode: 'compare', profile: 'packaged', pairs: '4', surface: 'packaged', reference, candidate: 'canary' };
+  const metrics = indicators.packaged.flatMap(key => ['', '.hits', '.ratio', '.delta', '.stalls'].map(suffix => ({
+    name: `interaction.packaged.${key}${suffix}`, kind: suffix ? 'ratio' : 'wallclock', baseline: 10, value: suffix ? 1 : 11, labels,
+  })));
+  const record = {
+    run: { sha: 'today' }, jobs: [{ name: 'Performance (interaction) / Performance (packaged)', conclusion: 'success' }],
+    results: [{
+      suite: 'perf', platform: 'win32', status: 'passed', source: 'e2e-results-interaction-packaged',
+      files: [{ file: 'packaged.perf.ts', project: 'interaction-perf-packaged', passed: 1, failed: 0, skipped: 0 }],
+    }],
+  };
+  assert.deepEqual(interactionProblems(record, [{ source: 'perf', platform: 'win32', commit: 'today', metrics }]), []);
+});
+
 await test('checks the coding task on everyday Web and in the desktop rotation', () => {
   const jobs = interactionJobs(0, 'all').filter(job => job.files.split(' ').includes('coding'));
   assert.deepEqual(jobs.map(job => job.name).toSorted((a, b) => a.localeCompare(b)), ['daily', 'desktop']);
