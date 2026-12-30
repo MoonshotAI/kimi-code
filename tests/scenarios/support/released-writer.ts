@@ -120,7 +120,7 @@ interface ReleasedWriterOptions {
 
 async function prepareReleasedWriter(work: TestHome, model: FakeModel, workspace: string): Promise<void> {
   await model.listen();
-  await writeKimiConfig(work.dataDir, fakeModelConfig(model, { type: 'openai' }));
+  await writeKimiConfig(work.dataDir, { ...fakeModelConfig(model, { type: 'openai' }), promptPrediction: { enabled: false } });
   await mkdir(workspace, { recursive: true });
   await mkdir(writerEnv(work).TMPDIR);
 }
