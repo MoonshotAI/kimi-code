@@ -11,6 +11,9 @@ export const DEFAULT_MAX_CHARS_LIMIT = 100_000;
 
 export const TRANSCODE_MAX_BYTES: number = 10 * 1024 * 1024;
 
+const LINE_OFFSET_DESCRIPTION =
+  'The line number to start reading from. Omit to start at line 1. Negative values read from the end of the file (for example, -100 reads the last 100 lines).';
+
 const PositiveLineOffsetSchema = z.number().int().min(1);
 const TailLineOffsetSchema = z.number().int().negative();
 
@@ -23,9 +26,7 @@ export const ReadInputSchema = z.object({
   line_offset: z
     .union([PositiveLineOffsetSchema, TailLineOffsetSchema])
     .optional()
-    .describe(
-      'The line number to start reading from. Omit to start at line 1. Negative values read from the end of the file (for example, -100 reads the last 100 lines).',
-    ),
+    .describe(LINE_OFFSET_DESCRIPTION),
   column_offset: z.number().int().nonnegative().optional().describe(
     'Zero-based character offset within the first line of a forward read, excluding its line-number prefix. Uses JavaScript string length in the displayed text. Copy continuation arguments from the previous result to resume a long line.',
   ),
@@ -45,6 +46,17 @@ export const ReadInputSchema = z.object({
 export const ReadOutputSchema = z.object({
   content: z.string(),
   lineCount: z.number().int().nonnegative(),
+});
+
+/**
+ * Schema published to the model. It differs from the input schema in one place:
+ * `line_offset` is a plain integer, because a union of two integer ranges is
+ * not reliably read as an integer by every model. A model that cannot
+ * interpret the union sends the offset as a string and the call is rejected.
+ * The range itself is checked by the tool, which rejects a zero offset.
+ */
+export const ReadPublishedInputSchema = ReadInputSchema.extend({
+  line_offset: z.number().int().optional().describe(LINE_OFFSET_DESCRIPTION),
 });
 
 export type ReadInput = z.infer<typeof ReadInputSchema>;
