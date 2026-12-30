@@ -12,7 +12,7 @@ import { useFakeStdio } from './fake-stdio';
 
 vi.mock('#/utils/flow-control', () => ({ disableFlowControl: () => undefined }));
 
-it('speaks the language saved in tui.toml', async () => {
+it('speaks the language saved in tui.toml without drawing an early input box', async () => {
   const home = await mkdtemp(join(tmpdir(), 'early-input-'));
   await writeFile(join(home, 'tui.toml'), 'language = "zh"\n');
   vi.stubEnv('KIMI_CODE_HOME', home);
@@ -33,11 +33,21 @@ it('speaks the language saved in tui.toml', async () => {
 
   await showEarlyInput();
 
+  const early = getEarlyInput()!;
+  expect(early.isShown).toBe(true);
+  expect(stdio.isRaw()).toBe(true);
+  stdio.type('中文');
   stdio.type('\r');
-  await stdio.rowsShowing('正在启动 Kimi Code…');
+  await early.drawWaitingKeys();
+  expect(stdio.output()).not.toContain('中文');
+  expect(stdio.output()).not.toContain('\u001B[?1049h');
+  expect(stdio.output()).not.toMatch(/[╭╰]/u);
+
   stdio.type('\u0003');
-  await stdio.rowsShowing('再按一次 Ctrl+C 退出');
+  await early.drawWaitingKeys();
+  expect(exit).not.toHaveBeenCalled();
   stdio.type('\u0003');
   expect(exit).toHaveBeenCalledWith(0);
+  expect(stdio.isRaw()).toBe(false);
   expect(stdio.output()).toContain('再见！');
 });

@@ -21,7 +21,6 @@ export class EarlyTerminal extends ProcessTerminal {
   private deliverTo: ((data: string) => void) | undefined;
   private resized: (() => void) | undefined;
   private running = false;
-  private handingOver = false;
   private writing = false;
 
   get hasUnfinishedKey(): boolean {
@@ -49,32 +48,17 @@ export class EarlyTerminal extends ProcessTerminal {
   }
 
   override stop(): void {
-    if (this.handingOver) return;
     this.running = false;
     process.stdin.off('data', this.noteInput);
     super.stop();
   }
 
   override write(data: string): void {
-    if (this.handingOver) return;
     this.writing = true;
     try {
       super.write(data);
     } finally {
       this.writing = false;
-    }
-  }
-
-  override showCursor(): void {
-    if (!this.handingOver) super.showCursor();
-  }
-
-  handOver(release: () => void): void {
-    this.handingOver = true;
-    try {
-      release();
-    } finally {
-      this.handingOver = false;
     }
   }
 

@@ -26,7 +26,7 @@ export function wrapStartupSource(bundle) {
   return `(function (exports, require, module, __filename, __dirname, __importModule) {${body}${source.slice(end)}\n})`;
 }
 
-async function recordStartup(name, bundlePath, readyText) {
+async function recordStartup(name, bundlePath, readyText, mode) {
   const outDir = resolve(nativeIntermediatesDir(), 'startup');
   const sourcePath = resolve(outDir, `${name}.cjs`);
   const cachePath = resolve(outDir, `${name}.cache`);
@@ -55,7 +55,7 @@ async function recordStartup(name, bundlePath, readyText) {
     );
     await run(
       process.execPath,
-      [...SEA_EXEC_ARGV, resolve(import.meta.dirname, 'record-code-cache.cjs'), sourcePath, cachePath, readyText],
+      [...SEA_EXEC_ARGV, resolve(import.meta.dirname, 'record-code-cache.cjs'), sourcePath, cachePath, readyText, mode],
       {
         cwd: home,
         env: {
@@ -81,7 +81,7 @@ async function recordStartup(name, bundlePath, readyText) {
 
 export async function buildStartupAssets() {
   return {
-    ...(await recordStartup('early', nativeEarlyBundlePath(), '╰')),
-    ...(await recordStartup('main', nativeJsBundlePath(), MODEL)),
+    ...(await recordStartup('early', nativeEarlyBundlePath(), '\u001B[?2004h', 'headless')),
+    ...(await recordStartup('main', nativeJsBundlePath(), MODEL, 'echo')),
   };
 }
