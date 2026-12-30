@@ -244,8 +244,9 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   const endless = (animation: Animation): boolean => animation.effect?.getComputedTiming().iterations === Infinity;
   const targetOf = (animation: Animation): Element | null => (animation.effect instanceof KeyframeEffect ? animation.effect.target : null);
   const onElement = (animation: Animation): boolean => animation.effect instanceof KeyframeEffect && animation.effect.pseudoElement === null;
+  const timed = (animation: Animation): boolean => animation.timeline instanceof DocumentTimeline;
 
-  const fading = (): readonly Animation[] => document.getAnimations().filter((animation) => animation.playState === 'running' && !endless(animation) && onElement(animation));
+  const fading = (): readonly Animation[] => document.getAnimations().filter((animation) => animation.playState === 'running' && timed(animation) && !endless(animation) && onElement(animation));
   const noteWaiting = (): void => {
     for (const animation of fading()) {
       const target = targetOf(animation);
@@ -421,7 +422,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   const followAnimations = (): void => {
     const running = new Set<Element>();
     for (const animation of document.getAnimations()) {
-      const target = animation.playState === 'running' && !endless(animation) ? targetOf(animation) : null;
+      const target = animation.playState === 'running' && timed(animation) && !endless(animation) ? targetOf(animation) : null;
       if (target !== null) running.add(target);
     }
     for (const target of new Set([...running, ...animated])) {
