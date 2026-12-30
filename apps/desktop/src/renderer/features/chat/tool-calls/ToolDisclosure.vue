@@ -102,6 +102,12 @@ const chevronLabel = computed(() =>
               >· {{ t('tools.agent.status.cancelled') }}</span>
             </template>
           </slot>
+          <span
+            v-if="status === 'running'"
+            class="tl-status-live"
+            role="status"
+            :aria-label="t('tools.agent.status.running')"
+          />
         </span>
         <span class="tl-tail">
           <slot name="trailing" />
@@ -220,6 +226,13 @@ const chevronLabel = computed(() =>
   display: inline-flex;
   align-items: center;
   flex: none;
+}
+.tl-status-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 .tl-status.error {
   color: var(--color-danger);

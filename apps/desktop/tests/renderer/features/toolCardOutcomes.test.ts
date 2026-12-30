@@ -132,7 +132,7 @@ describe('sub agent card', () => {
   });
 
   it.each<[TaskItem['state'] | undefined, string | undefined, string]>([
-    ['run', undefined, '0 / 1'],
+    ['run', msg('tools.agent.status.running'), '0 / 1'],
     ['done', undefined, '1 / 1'],
     ['fail', msg('tools.agent.status.error'), '0 / 1'],
     ['cancelled', msg('tools.agent.status.cancelled'), '0 / 1'],
@@ -158,7 +158,7 @@ describe('sub agent card', () => {
     await settle();
 
     expect(isRunningRow()).toBe(true);
-    expect(statusName()).toBeUndefined();
+    expect(statusName()).toBe(msg('tools.agent.status.running'));
     screen.getByText('0 / 1');
     screen.getByText('Kimi K3 · high');
     expect(screen.queryByRole('button', { name: msg('tasks.toBackground') })).toBeNull();
@@ -260,7 +260,7 @@ describe('to-do list card', () => {
     await settle();
     expect(expandable()).toBe(false);
     expect(isRunningRow()).toBe(true);
-    expect(statusName()).toBeUndefined();
+    expect(statusName()).toBe(msg('tools.agent.status.running'));
 
     tool.arg = JSON.stringify({ todos });
     tool.status = 'ok';

@@ -77,7 +77,7 @@ watch(
       <span class="tl-status tl-status-dim" role="status" aria-label="exit 1">· exit 1</span>
     </template>
     <template #leading><Icon name="terminal" size="sm" /></template>
-    <span class="tl-name">{{ isRunning ? runningLabel : t('tools.label.bash') }}</span>
+    <span class="tl-name" :title="isRunning && command ? command : undefined">{{ isRunning ? runningLabel : t('tools.label.bash') }}</span>
     <span v-if="commandPreview" class="tl-mono" :title="command">{{ commandPreview }}</span>
     <template #trailing>
       <button

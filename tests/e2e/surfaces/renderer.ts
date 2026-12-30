@@ -101,8 +101,12 @@ const WAIT_SHOWS: { readonly [O in WaitOutcome]: RegExp } = {
   interrupted: /^output_status: interrupted\b/,
   'timed out': /^output_status: timed_out\b/,
 };
-const OUTPUT_PANEL = 'Output';
-const PANEL_BODY = 'xpath=ancestor::*[2]/following-sibling::*[1]';
+const RUNNING_COMMAND_LABEL = /^Running(?: \S+)?$/;
+const OUTPUT_PANEL_BODY = '.bash-sec--out .tp-body';
+const TOOL_HEAD = '.tl-head';
+const TOOL_RUNNING = `[role="status"][aria-label="Running"]`;
+const TOOL_FAILED = `[role="status"][aria-label="Failed"]`;
+const TOOL_STOPPED = `[role="status"]:is([aria-label="Cancelled"], [aria-label="exit 1"])`;
 const INTERRUPT = /^(?:Interrupt|Press Esc again to interrupt)$/;
 const SHOWN = ':not([inert], [inert] *)';
 const MENTION_NAME = '.mention-name';
@@ -218,7 +222,9 @@ const MCP_AUTH_ENDINGS = ['No valid authorization link for', 'was cancelled.', '
 const TURN_FILES = '.turn-files';
 const ACTIVITY_RUN = '.activity-run';
 const ACTIVITY_SUMMARY = '.ar-sum';
-const SUMMARY_CLAUSES: Readonly<Partial<Record<Exclude<ToolName, 'AskUserQuestion'>, RegExp>>> = { Bash: /^Ran (\d+) commands?(?: \((\d+) failed\))?$/, Read: /^Read (\d+) files?(?: \((\d+) failed\))?$/, Edit: /^Made (\d+) edits?(?: \((\d+) failed\))?$/ };
+const SUMMARY_CLAUSES: Readonly<Partial<Record<Exclude<ToolName, 'AskUserQuestion'>, RegExp>>> = { Bash: /^ran (\d+) commands?(?: \((\d+) failed\))?$/i, Read: /^read (\d+) files?(?: \((\d+) failed\))?$/i, Edit: /^edited (\d+) files?(?: \((\d+) failed\))?$/i };
+const SUMMARY_REST = /^and \d+ more actions?(?: \(\d+ failed\))?$/;
+const SUMMARY_BY_FILE: ReadonlySet<ToolName> = new Set(['Read', 'Edit']);
 const TURN_FILES_TITLE = '.tf-title';
 const TURN_FILE = 'button.tf-file';
 const TURN_FILE_STATS = '.tf-add, .tf-del';
@@ -373,9 +379,9 @@ const PLAN_PILL = 'Plan';
 const SWARM_ITEM = /^Swarm/;
 const SWARM_PILL = 'Swarm';
 const SWARM_OFF = 'Turn off Swarm';
-const SWARM_CARD = '.sw-content';
-const SWARM_TITLE = '.sw-title';
-const SWARM_COUNT = '.sw-count';
+const SWARM_CARD = '.tool-line:has(.sw-content)';
+const SWARM_TITLE = '.tl-head .tl-dim';
+const SWARM_COUNT = '.tl-head .tl-faint';
 const SWARM_MEMBER_STATE = '.sw-row .sw-state';
 const SWARM_WAITING = 'Waiting for subagents…';
 const SWARM_MEMBER_LABELS: { readonly [S in SwarmMemberStatus]: string } = { running: 'Running', finished: 'Finished' };
@@ -5661,7 +5667,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     return this.wait(`the ${JSON.stringify(MANUALLY_STOPPED)} mark of the latest turn`, async () => {
       if ((await this.stoppedMarks()) > 0) return 'found';
       const items = this.turnItems();
-      if (!(await this.idle()) || (await items.locator(`${STATE}[aria-label="running"]${SHOWN}`).count()) > 0) {
+      if (!(await this.idle()) || (await items.locator(`${TOOL_RUNNING}${SHOWN}`).count()) > 0) {
         previous = undefined;
         return undefined;
       }
@@ -5821,7 +5827,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     for (;;) {
       const top = (await this.scrollerBox(verb)).y;
       if (view.first === undefined) return;
-      if (view.earlier === 'none' && view.first.position === 1 && view.first.top >= top) return;
+      if (view.earlier === 'none' && view.first.position === 1 && (view.first.top >= top || (await this.scroller().evaluate((element) => element.scrollTop <= 0)))) return;
       const button = view.earlier === 'button' ? await this.earlierButton().boundingBox({ timeout: TIMEOUTS.wait }).catch(() => null) : null;
       if (button !== null && button.y >= top) await (await reach(this.earlierButton())).click({ timeout: TIMEOUTS.wait }).catch(() => undefined);
       else await this.wheel(verb, -1);
@@ -5952,8 +5958,11 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const onCard = this.page.locator(ON_A_CARD);
     const labelled = this.turnItems()
       .locator(`${BLOCK}:not(${REPLY})`)
-      .filter({ has: this.page.getByText(TOOL_LABELS[name], { exact: true }).and(onCard) });
-    if (name === 'Bash') return labelled.filter({ has: this.page.getByText(target, { exact: true }).and(onCard) });
+      .filter({ has: this.toolLabel(name) });
+    if (name === 'Bash') {
+      const head = this.page.locator(TOOL_HEAD);
+      return labelled.filter({ has: head.getByText(target, { exact: true }).or(head.locator(`[title=${quoted(target)}]`)).and(onCard) });
+    }
     const file = this.page
       .getByRole('button', { name: target.slice(target.lastIndexOf('/') + 1), exact: true })
       .and(this.page.locator(`[data-file-path=${quoted(target)}], [data-file-path=${quoted(`${this.workspace}/${target}`)}]`))
@@ -5961,11 +5970,17 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     return labelled.filter({ has: file });
   }
 
+  private toolLabel(name: Exclude<ToolName, 'AskUserQuestion'>): Locator {
+    const settled = this.page.getByText(TOOL_LABELS[name], { exact: true });
+    const label = name === 'Bash' ? settled.or(this.page.getByText(RUNNING_COMMAND_LABEL)) : settled;
+    return label.and(this.page.locator(ON_A_CARD));
+  }
+
   private async expectRunSummary(expectation: ToolExpectation): Promise<void> {
     if (expectation.name === 'TaskOutput' || expectation.name === 'AskUserQuestion') return;
     const clause = SUMMARY_CLAUSES[expectation.name];
     if (clause === undefined || !(await this.idle())) return;
-    const label = this.page.getByText(TOOL_LABELS[expectation.name], { exact: true }).and(this.page.locator(ON_A_CARD));
+    const label = this.toolLabel(expectation.name);
     const runs = this.turnItems().locator(ACTIVITY_RUN).filter({ has: label });
     let problem = '';
     const counts = async (run: Locator): Promise<string> => {
@@ -5973,11 +5988,16 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       const grouped = await run.locator(`${BLOCK}:not(${REPLY})`).count();
       if (summary === '') return grouped > 1 ? `its group of ${grouped} cards shows no summary above them` : '';
       const cards = run.locator(`${BLOCK}:not(${REPLY})`).filter({ has: label });
-      const count = await cards.count();
-      const failed = await cards.filter({ has: this.page.locator(`${STATE}[aria-label="error"]${SHOWN}`) }).count();
-      const shown = summary.split(' · ').map((part) => clause.exec(part)).find((match) => match !== null);
+      const calls = await cards.count();
+      const files = new Set(await attributesOf(cards.locator('[data-file-path]'), 'data-file-path'));
+      const count = SUMMARY_BY_FILE.has(expectation.name) ? files.size : calls;
+      const failed = await cards.filter({ has: this.page.locator(`${TOOL_FAILED}${SHOWN}`) }).count();
+      const parts = summary.split(', ');
+      const shown = parts.map((part) => clause.exec(part)).find((match) => match !== null);
+      if (shown === undefined && parts.some((part) => SUMMARY_REST.test(part))) return '';
       if (Number(shown?.[1] ?? 0) === count && Number(shown?.[2] ?? 0) === failed) return '';
-      return `its group lists ${count} ${TOOL_LABELS[expectation.name]} call(s) with ${failed} failed while the summary above them says ${JSON.stringify(summary)}`;
+      const listed = SUMMARY_BY_FILE.has(expectation.name) ? `${calls} ${TOOL_LABELS[expectation.name]} call(s) on ${count} file(s)` : `${calls} ${TOOL_LABELS[expectation.name]} call(s)`;
+      return `its group lists ${listed} with ${failed} failed while the summary above them says ${JSON.stringify(summary)}`;
     };
     try {
       await until(`the summary of ${describeTool(expectation)} to count its group`, async () => {
@@ -5993,9 +6013,9 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   private async toolStatus(card: Locator): Promise<ToolStatus | undefined> {
     if ((await card.locator(`${STATE}${SHOWN}`).count()) === 0) return 'done';
-    if ((await card.locator(`${STATE}[aria-label="running"]${SHOWN}`).count()) > 0) return 'running';
-    if ((await card.locator(`${STATE}[aria-label="cancelled"]${SHOWN}`).count()) > 0) return 'failed';
-    if ((await card.locator(`${STATE}[aria-label="error"]${SHOWN}`).count()) === 0) return undefined;
+    if ((await card.locator(`${TOOL_RUNNING}${SHOWN}`).count()) > 0) return 'running';
+    if ((await card.locator(`${TOOL_STOPPED}${SHOWN}`).count()) > 0) return 'failed';
+    if ((await card.locator(`${TOOL_FAILED}${SHOWN}`).count()) === 0) return undefined;
     return (await card.getByText(REJECTION_NOTICE).count()) > 0 ? 'rejected' : 'failed';
   }
 
@@ -6063,12 +6083,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   private async outputPanelLines(card: CardHandle): Promise<string[]> {
-    const titles = await card.$$(`:text-is("${OUTPUT_PANEL}")${SHOWN}`);
-    for (const title of titles.toReversed()) {
-      const body = await title.$(PANEL_BODY);
-      if (body !== null) return (await body.innerText()).split('\n').map((line) => line.trim());
-    }
-    return [];
+    const body = (await card.$$(`${OUTPUT_PANEL_BODY}${SHOWN}`)).at(-1);
+    return body === undefined ? [] : (await body.innerText()).split('\n').map((line) => line.trim());
   }
 
   private async unfoldGroups(scope: Locator = this.turnItems()): Promise<string[]> {
