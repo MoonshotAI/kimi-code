@@ -15,12 +15,13 @@ type CompactionContext = {
   readonly reservedContextSize?: number;
 };
 
-function compactionThreshold(context: CompactionContext): number {
+function compactionThreshold(context: CompactionContext, target: 'trigger' | 'window'): number {
   const window = context.model.maxInputSize ?? context.model.maxContextSize ?? 0;
   if (!Number.isFinite(window) || window <= 0) return Infinity;
   const reserve = context.reservedContextSize ?? 0;
-  const trigger = window * (context.compactionTriggerRatio ?? DEFAULT_COMPACTION_CONFIG.triggerRatio);
-  return reserve > 0 && reserve < window ? Math.min(trigger, window - reserve) : trigger;
+  const ratio = context.compactionTriggerRatio ?? DEFAULT_COMPACTION_CONFIG.triggerRatio;
+  const limit = target === 'window' ? window : window * ratio;
+  return reserve > 0 && reserve < window ? Math.min(limit, window - reserve) : limit;
 }
 
 export class RuntimeCompactionStrategy {
@@ -30,12 +31,12 @@ export class RuntimeCompactionStrategy {
   ) {}
 
   shouldCompact(usedSize: number): boolean {
-    return usedSize >= compactionThreshold(this.context());
+    return usedSize >= compactionThreshold(this.context(), 'trigger');
   }
 
-  postCompactionMessageBudget(baseOverheadTokens: number): number {
-    const trigger = compactionThreshold(this.context());
-    return Math.max(0, Math.floor(trigger - Math.max(0, baseOverheadTokens)));
+  postCompactionMessageBudget(baseOverheadTokens: number, target: 'trigger' | 'window' = 'trigger'): number {
+    const limit = compactionThreshold(this.context(), target);
+    return Math.max(0, Math.floor(limit - Math.max(0, baseOverheadTokens)));
   }
 
   get checkAfterStep(): boolean {

@@ -588,7 +588,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       contents?.protocol?.name === 'anthropic' &&
       !protocolKeepsUnsignedThinking('anthropic', contents.model?.spec?.name ?? '');
     return planCompactionCut(history, {
-      postCompactionBudget: this.strategy.postCompactionMessageBudget(this.postCompactionOverheadTokens()),
+      postCompactionBudget: this.strategy.postCompactionMessageBudget(this.postCompactionOverheadTokens(), 'window'),
       keepThinking,
       requiresSignedToolThinking,
       hasUnloadedDynamicToolCall: this.latestStepHasUnloadedDynamicToolCall(history),
@@ -1208,7 +1208,10 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         const overhead = this.postCompactionOverheadTokens();
         const budget = this.strategy.postCompactionMessageBudget(overhead);
         const { compactedCount, preserveLatestStep } = cut;
-        const protectedStart = preserveLatestStep || budget === 0 ? compactedCount : originalRaw.length;
+        // Only overflow recovery may excerpt unanswered input when the latest step cannot be kept.
+        const trimPending = data.source === 'auto' && this.consecutiveOverflowCompactions > 0 &&
+          !preserveLatestStep && budget > 0;
+        const protectedStart = trimPending ? originalRaw.length : compactedCount;
         const tail = currentRaw.slice(protectedStart);
         const carried = preserveLatestStep
           ? estimateCarriedPrefixToolTokens(currentRaw.slice(0, compactedCount), tail)
@@ -1226,16 +1229,10 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
           protectedTailStart: compactionProtectedTailStart(currentRaw, protectedStart),
           retentionStrategy: this.strategy.retentionStrategy.id,
         }, undefined, this.strategy.retentionStrategy);
-        const size = this.estimateHistoryMessages(projectCompactionBoundaryMessages(compacted.messages), keepThinking) + carried;
         const pending = currentRaw.slice(compactedCount).filter(isRealUserInput);
         const afterSummary = compacted.messages.slice(compacted.messages.findLastIndex(isCompactionSummaryMessage) + 1);
         if (afterSummary.filter(isRealUserInput).length < pending.length) {
           throw new Error('The summary leaves no room for pending user input.');
-        }
-        const inputWindow = resolvedModel.model.maxInputSize ?? maxContextTokens;
-        const room = inputWindow > overhead ? inputWindow - overhead : inputWindow;
-        if (room > 0 && size > room) {
-          throw new Error('The summary and required messages exceed the context window.');
         }
         const summaryOutputTokens =
           attempt.summaryOutputTokens === undefined

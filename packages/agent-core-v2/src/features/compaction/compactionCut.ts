@@ -23,7 +23,6 @@ import {
 
 export const COMPACTION_TOOL_RESULT_STUB = '[Tool result omitted for compaction]';
 
-const SUMMARY_RESERVE_TOKENS = 4_096;
 const LOADABLE_TOOLS_VARIANT = 'loadable-tools';
 const TOOLS_REMOVED_BLOCK = /<tools_removed>\n?([\s\S]*?)\n?<\/tools_removed>/g;
 
@@ -48,7 +47,7 @@ export function planCompactionCut(
   messages: readonly Message[],
   options?: PlanCompactionCutOptions,
 ): CompactionCut {
-  const { index: latestUsageIndex } = findLatestPostCompactionUsageIndex(messages);
+  const { index: latestUsageIndex, summaryIndex } = findLatestPostCompactionUsageIndex(messages);
   const stepStart = findLatestCommittedAssistantIndex(messages);
   const stepEnd = stepStart < 0 ? messages.length : findAssistantStepEnd(messages, stepStart);
   const closed =
@@ -58,12 +57,15 @@ export function planCompactionCut(
   const anchorIndex = closed ? stepStart : latestUsageIndex;
   const anchor = messages[anchorIndex];
   if (anchor?.role !== 'assistant') {
+    // A second compaction before the next reply must leave unanswered input after the summary.
+    const pending = stepStart < 0 && summaryIndex >= 0 && messages.slice(summaryIndex + 1).some(isRealUserInput);
+    const compactedCount = pending ? summaryIndex + 1 : messages.length;
     return {
       anchorIndex: -1,
       latestUsageIndex,
-      summaryPrefix: messages,
+      summaryPrefix: messages.slice(0, compactedCount),
       toolStubs: [],
-      compactedCount: messages.length,
+      compactedCount,
       preserveLatestStep: false,
     };
   }
@@ -164,7 +166,6 @@ function canPreserveLatestStep(
   const tail = messages.slice(stepStart);
   tail[0] = projectPreservedCompactionMessage(stepAnchor);
   const required =
-    SUMMARY_RESERVE_TOKENS +
     (firstUser === undefined ? 0 : estimateMessageTokens(firstUser)) +
     estimateMessagesTokens(tail, { keepThinking: options?.keepThinking }) +
     estimateCarriedPrefixToolTokens(prefix, tail) +

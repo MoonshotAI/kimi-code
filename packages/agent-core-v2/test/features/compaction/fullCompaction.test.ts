@@ -253,6 +253,13 @@ describe('compaction cut point', () => {
     expect(history.slice(cut.compactedCount).map((message) => message.role)).toEqual(['assistant', 'tool', 'tool', 'user']);
   });
 
+  it('keeps the latest step exactly when the known required messages fit', () => {
+    const history = [createUserMessage('task'), assistant('first'), ...toolStep(usage), createUserMessage('pending')];
+    const required = estimateTokensForMessages([history[0]!, ...history.slice(3)]);
+    expect(planCompactionCut(history, { postCompactionBudget: required }).preserveLatestStep).toBe(true);
+    expect(planCompactionCut(history, { postCompactionBudget: required - 1 }).preserveLatestStep).toBe(false);
+  });
+
   it('excludes ineligible tool exchanges from verbatim retention', () => {
     const history: Message[] = [
       createUserMessage('u1'),
@@ -1931,7 +1938,7 @@ describe('FullCompaction', () => {
     await ctx.expectResumeMatches();
   });
 
-  it('leaves the history intact without resummarizing when the summary and preserved step exceed the window', async () => {
+  it('applies the summary once when the client estimates the preserved step and summary exceed the window', async () => {
     const ctx = await openTestAgent({ model: model(), initialConfig: { providers: {} } });
     await ctx.restorePersisted();
     ctx.configure({
@@ -1941,24 +1948,20 @@ describe('FullCompaction', () => {
     const latest = `latest reply ${'r'.repeat(280_000)}`;
     ctx.appendExchange(1, 't'.repeat(240_000), 'started', 85_000);
     ctx.appendExchange(2, 'continue', latest, 185_000);
-    const before = ctx.context.history();
     model().lane('compaction').script(say('s'.repeat(240_000)));
-    const failed = ctx.once('error');
+    const completed = ctx.once('compaction.completed');
     await ctx.rpc.beginCompaction({});
-    await failed;
-    expect(ctx.newEvents()).toContainEqual(expect.objectContaining({
-      event: 'error',
-      args: expect.objectContaining({ message: expect.stringContaining('exceed the context window') }),
-    }));
+    await completed;
 
     const summaries = model().requests('compaction');
     expect(summaries).toHaveLength(1);
     expect(summaries[0]!.texts('assistant')).not.toContain(latest);
-    expect(ctx.context.history()).toEqual(before);
+    expect(ctx.compactHistory()).toContainEqual(expect.objectContaining({ role: 'assistant', text: latest }));
+    expect(ctx.get(IAgentStateService).get(fullCompactionLastCompactedTokenCountKey)).toBeGreaterThan(262_144);
     await ctx.expectResumeMatches();
   });
 
-  it.each([1, 2])('keeps the original history if the summary alone exceeds the window with %i allowed attempts', async (attempts) => {
+  it.each([1, 2])('accepts an estimated oversized summary without retrying with %i allowed attempts', async (attempts) => {
     const ctx = await openTestAgent({
       model: model(),
       initialConfig: { providers: {}, loopControl: { compactionMaxAttempts: attempts } },
@@ -1970,13 +1973,14 @@ describe('FullCompaction', () => {
     });
     ctx.appendExchange(1, 'task', 'started', 20);
     ctx.appendExchange(2, 'continue', 'latest reply', 80);
-    const before = ctx.context.history();
-    model().lane('compaction').script(say('s'.repeat(95_000)));
-    const failed = ctx.once('error');
+    const summary = 's'.repeat(95_000);
+    model().lane('compaction').script(say(summary));
+    const completed = ctx.once('compaction.completed');
     await ctx.rpc.beginCompaction({});
-    await failed;
+    await completed;
     expect(model().requests('compaction')).toHaveLength(1);
-    expect(ctx.context.history()).toEqual(before);
+    expect(ctx.compactHistory().some(({ text }) => text.includes(summary))).toBe(true);
+    await ctx.expectResumeMatches();
   });
 
   it('honors loopControl.compactionMaxAttempts for retryable generation failures', async () => {
@@ -3419,7 +3423,7 @@ describe('FullCompaction', () => {
     await ctx.expectResumeMatches();
   });
 
-  it('bounds an oversized pending user prompt to the post-compaction waterline with an explicit excerpt notice', async () => {
+  it('keeps pending input verbatim above the automatic trigger without a provider rejection', async () => {
     const ctx = await openTestAgent({
       model: model(),
       initialConfig: { providers: {}, loopControl: { compactionTriggerRatio: 0.85, reservedContextSize: 0 } },
@@ -3433,7 +3437,7 @@ describe('FullCompaction', () => {
       tools: ['Read'],
     });
     ctx.appendExchange(1, 'old user one', 'old assistant one', 6_800);
-    const oversizedPrompt = `keep-this-pending-bounded:${'x'.repeat(20_000)}:TAIL_END`;
+    const oversizedPrompt = `keep-this-pending-verbatim:${'x'.repeat(20_000)}:TAIL_END`;
 
     model().lane('compaction').script(say('Oversized prompt summary.'));
     model().script(say('I can answer the oversized prompt.'));
@@ -3442,17 +3446,13 @@ describe('FullCompaction', () => {
 
     expect(model().requests()).toHaveLength(2);
     const [compactionCall, answerCall] = model().requests();
-    expect(sentTexts(compactionCall).some((text) => text.includes('keep-this-pending-bounded'))).toBe(false);
+    expect(sentTexts(compactionCall).some((text) => text.includes('keep-this-pending-verbatim'))).toBe(false);
     expect(answerCall?.view.messages.map((message) => message.role)).toEqual(['user', 'user', 'user']);
     expect(answerCall?.view.messages[0]?.text).toBe('old user one');
     expect(answerCall?.view.messages[1]?.text).toContain('Oversized prompt summary.');
-    const trimmed = answerCall?.view.messages[2]?.text ?? '';
-    expect(trimmed).toContain('keep-this-pending-bounded:');
-    expect(trimmed).toContain(':TAIL_END');
-    expect(trimmed).toContain('Treat this as an excerpt, not the complete input');
-    expect(trimmed.length).toBeLessThan(oversizedPrompt.length);
+    expect(answerCall?.view.messages[2]?.text).toBe(oversizedPrompt);
     expect(eventIndex(events, 'compaction.completed')).toBeGreaterThanOrEqual(0);
-    expect(ctx.get(IAgentStateService).get(fullCompactionLastCompactedTokenCountKey)).toBeLessThanOrEqual(6_800);
+    expect(ctx.get(IAgentStateService).get(fullCompactionLastCompactedTokenCountKey)).toBeGreaterThan(6_800);
     await ctx.expectResumeMatches();
   });
 
@@ -4222,8 +4222,8 @@ describe('FullCompaction', () => {
         args: expect.objectContaining({
           result: expect.objectContaining({
             summary: 'Placeholder compacted summary.',
-            compactedCount: 4,
-            droppedCount: 2,
+            compactedCount: 3,
+            droppedCount: 1,
           }),
         }),
       }),
@@ -4240,7 +4240,6 @@ describe('FullCompaction', () => {
           "user: old user zero",
           "assistant: old assistant zero",
           "user: old user one",
-          "assistant: old assistant one",
           "user: You are about to run out of context. Create a handoff summary for the
       model that will resume this conversation after the earlier conversation is
       cleared.
@@ -4315,8 +4314,8 @@ describe('FullCompaction', () => {
       Wrap your entire handoff summary inside <summary>...</summary> tags and output nothing outside those tags. Respond with text only — do NOT call any tools; you already have everything you need in the conversation history.",
         ],
         [
+          "assistant: old assistant zero",
           "user: old user one",
-          "assistant: old assistant one",
           "user: You are about to run out of context. Create a handoff summary for the
       model that will resume this conversation after the earlier conversation is
       cleared.
@@ -4394,7 +4393,10 @@ describe('FullCompaction', () => {
           "user: old user zero",
           "user: old user one",
           "user: The conversation so far has been compacted to free up context. What follows is your own working summary of this task — use it to continue your train of thought rather than starting over. Do not redo work it reports as done or re-run checks it reports as passed; check anything it marks as unverified before relying on it. Any user messages earlier in this context are preserved verbatim from the compacted conversation; where a system-reminder note among them marks an omitted middle section, the user messages it replaced are covered by this summary. The summary records which earlier requests were already addressed.
-      Placeholder compacted summary.",
+      Placeholder compacted summary.
+
+      The messages after this summary are the most recent step from before compaction, kept verbatim. The summary excludes this step. Check its results before repeating any action.",
+          "assistant: old assistant one",
           "user: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
         ],
       ]
@@ -6028,7 +6030,7 @@ describe('FullCompaction default-threshold invariants', () => {
     await ctx.expectResumeMatches();
   });
 
-  it('bounds bulky middle history, a large summary, and an oversized pending prompt inside a small window under default config', async () => {
+  it('excerpts pending input only after the provider rejects the first K = 0 handoff', async () => {
     const window = 32_768;
     const ratioWaterline = window * DEFAULT_COMPACTION_CONFIG.triggerRatio;
     const ctx = await openTestAgent({ model: model(), initialConfig: { providers: {} } });
@@ -6050,8 +6052,9 @@ describe('FullCompaction default-threshold invariants', () => {
     await ctx.untilTurnEnd();
     expect(model().requests('compaction')).toHaveLength(0);
 
-    model().lane('compaction').script(say(`Detailed summary ${'s '.repeat(3_000)}`));
+    model().lane('compaction').script(say(`Detailed summary ${'s '.repeat(3_000)}`), say('Shorter summary.'));
     model().script(
+      httpError(400, { message: 'Context length exceeded', requestId: 'req-after-compact' }),
       withUsage({ input: 20_000, output: 50 }, say('answered trimmed pending input')),
       withUsage({ input: 21_000, output: 50 }, say('follow up without retriggering')),
     );
@@ -6059,10 +6062,13 @@ describe('FullCompaction default-threshold invariants', () => {
     await ctx.rpc.prompt({ input: [{ type: 'text', text: pending }] });
     expect(await ctx.untilTurnEnd()).toContainEqual(expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }));
 
-    expect(model().requests('compaction')).toHaveLength(1);
+    expect(model().requests('compaction')).toHaveLength(2);
     const before = model().requests('main')[1]!;
     const compaction = model().requests('compaction')[0]!;
-    const recovered = model().requests('main')[2]!;
+    const firstRetry = model().requests('main')[2]!;
+    expect(firstRetry.view.messages.at(-1)?.text).toBe(pending);
+    const recovered = model().requests('main')[3]!;
+    expect(sentTexts(model().requests('compaction')[1]).some((text) => text.includes('PENDING_HEAD'))).toBe(false);
     expectExtendsMainRequest(before, compaction);
     expect(sentTexts(compaction).some((text) => text.includes('PENDING_HEAD'))).toBe(false);
     expectRestartsHistoryOnly(before, recovered);
@@ -6081,7 +6087,7 @@ describe('FullCompaction default-threshold invariants', () => {
 
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'follow up' }] });
     expect(await ctx.untilTurnEnd()).toContainEqual(expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }));
-    expect(model().requests('compaction')).toHaveLength(1);
+    expect(model().requests('compaction')).toHaveLength(2);
     expect(model().promptCacheProblems()).toEqual([]);
     await ctx.expectResumeMatches();
   });
