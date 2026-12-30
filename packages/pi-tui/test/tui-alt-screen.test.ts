@@ -3690,4 +3690,25 @@ describe("TuiAltScreen", () => {
 		narrowTui.stop();
 		tui.stop();
 	});
+
+	it("keeps every letter of a Chinese reply while it is written in a console that draws its quotes wide", async () => {
+		const reply = [
+			"构建脚本叫“build”，测试脚本叫“test”，两者都用 pnpm 运行。",
+			"保存失败时给出原因 → 用户可以重试。",
+			"我再跑一遍全部测试 —— 大约两分钟；",
+		].join("\n");
+		const terminal = new VirtualTerminal(80, 6, { wideAmbiguous: true });
+		const tui = new TuiAltScreen(terminal);
+		const text = new Text("", 0, 0);
+		tui.setLayoutRoot(text);
+		tui.start();
+		const rows = (lines: readonly string[]) => lines.map((line) => line.trimEnd()).filter((line) => line !== "");
+		for (let end = 4; end < reply.length + 4; end += 4) {
+			text.setText(reply.slice(0, end));
+			tui.requestRender();
+			await terminal.waitForRender();
+			assert.deepStrictEqual(rows(terminal.getViewport()), rows(reply.slice(0, end).split("\n")));
+		}
+		tui.stop();
+	});
 });

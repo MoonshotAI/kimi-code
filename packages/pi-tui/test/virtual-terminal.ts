@@ -1,5 +1,6 @@
 import type { IUnicodeVersionProvider, Terminal as XtermTerminalType } from "@xterm/headless";
 import xterm from "@xterm/headless";
+import { eastAsianWidthType } from "get-east-asian-width";
 import type { Terminal } from "../src/terminal.ts";
 import { getGraphemeSegmenter, visibleWidth } from "../src/utils.ts";
 
@@ -12,6 +13,11 @@ export interface VirtualTerminalOptions {
 	 * Without it xterm uses Unicode 6 widths: one cell per emoji and one cell group per code point.
 	 */
 	readonly matchVisibleWidth?: boolean;
+	/**
+	 * Draw characters of ambiguous width, such as “ ” … — ●, two cells wide while visibleWidth() counts one,
+	 * as the Windows console does with a Chinese or Japanese font and code page.
+	 */
+	readonly wideAmbiguous?: boolean;
 }
 
 /** What one cell shows. Color modes: 0 default, 1 16-color palette, 2 256-color palette, 3 RGB. */
@@ -54,8 +60,8 @@ export class VirtualTerminal implements Terminal {
 			disableStdin: true,
 			allowProposedApi: true,
 		});
-		if (options.matchVisibleWidth) {
-			const provider = createVisibleWidthProvider();
+		if (options.matchVisibleWidth || options.wideAmbiguous) {
+			const provider = createWidthProvider(options.wideAmbiguous ? wideAmbiguousWidth : visibleWidth);
 			this.xterm.unicode.register(provider);
 			this.xterm.unicode.activeVersion = provider.version;
 		}
@@ -286,15 +292,22 @@ export class VirtualTerminal implements Terminal {
 	}
 }
 
-function createVisibleWidthProvider(): IUnicodeVersionProvider {
+function wideAmbiguousWidth(text: string): number {
+	const code = text.codePointAt(0) ?? 0;
+	// Box drawing stays one cell wide in the Windows console.
+	const wide = eastAsianWidthType(code) === "ambiguous" && !(code >= 0x2500 && code <= 0x257f);
+	return wide ? 2 : visibleWidth(text);
+}
+
+function createWidthProvider(measure: (text: string) => number): IUnicodeVersionProvider {
 	const segmenter = getGraphemeSegmenter();
 	let cluster = "";
 	let clusterWidth = 0;
 	const properties = (width: number, joinsPreceding: boolean) =>
 		(Math.min(width, 2) << 1) | (joinsPreceding ? 1 : 0);
 	return {
-		version: "pi-tui-visible-width",
-		wcwidth: (codePoint) => Math.min(visibleWidth(String.fromCodePoint(codePoint)), 2) as 0 | 1 | 2,
+		version: "pi-tui-test-width",
+		wcwidth: (codePoint) => Math.min(measure(String.fromCodePoint(codePoint)), 2) as 0 | 1 | 2,
 		// xterm calls this once per code point and resets `preceding` to 0 after control and escape sequences.
 		charProperties(codePoint, preceding) {
 			const char = String.fromCodePoint(codePoint);
@@ -302,11 +315,11 @@ function createVisibleWidthProvider(): IUnicodeVersionProvider {
 			if (preceding !== 0 && segmenter.segment(joined).containing(0)?.segment === joined) {
 				cluster = joined;
 				// xterm cannot narrow a cell group, and a cluster can measure narrower midway, as ZWJ sequences do.
-				clusterWidth = Math.max(clusterWidth, visibleWidth(joined));
+				clusterWidth = Math.max(clusterWidth, measure(joined));
 				return properties(clusterWidth, true);
 			}
 			cluster = char;
-			clusterWidth = visibleWidth(char);
+			clusterWidth = measure(char);
 			return properties(clusterWidth, clusterWidth === 0);
 		},
 	};
