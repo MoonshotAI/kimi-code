@@ -9,6 +9,7 @@ const SCROLL_REVEAL_MS = 900;
 
 interface InnerEntry {
   el: HTMLElement;
+  trackAnchor: HTMLElement | null;
   track: HTMLDivElement;
   thumb: HTMLDivElement;
   ac: AbortController;
@@ -83,6 +84,7 @@ export function installChatInnerScrollbars(outer: HTMLElement): () => void {
     const ac = new AbortController();
     const entry: InnerEntry = {
       el,
+      trackAnchor: el.closest<HTMLElement>('.bash-boxes') ?? el.closest<HTMLElement>('.tp'),
       track,
       thumb,
       ac,
@@ -192,7 +194,8 @@ export function installChatInnerScrollbars(outer: HTMLElement): () => void {
         && (hoveredEl === el || entry.hoverTrack || entry.dragging || entry.scrollReveal);
 
       if (hasOverflow && trackH > 16) {
-        const trackLeft = rect.right - TRACK_SIZE_PX;
+        const trackRight = entry.trackAnchor ? entry.trackAnchor.getBoundingClientRect().right : rect.right;
+        const trackLeft = trackRight - TRACK_SIZE_PX;
         const m = overlayScrollbarThumb(el.scrollTop, sh, trackH, TRACK_INSET_PX, THUMB_MIN_PX);
         if (m) {
           entry.trackH = trackH;

@@ -101,6 +101,18 @@
   pointer-events: auto;
 }
 
+.tp:hover > .tp-body.scroll,
+.tp:focus-within > .tp-body.scroll {
+  clip-path: inset(0 30px 0 0);
+}
+
+.bash-boxes > .bash-sec:hover > .tp-body > .bash-cmd,
+.bash-boxes > .bash-sec:hover > .tp-body > .op,
+.bash-boxes > .bash-sec:focus-within > .tp-body > .bash-cmd,
+.bash-boxes > .bash-sec:focus-within > .tp-body > .op {
+  clip-path: inset(0 56px 0 0);
+}
+
 @media (hover: none), (pointer: coarse) {
   .tp-hover-actions {
     opacity: 1;

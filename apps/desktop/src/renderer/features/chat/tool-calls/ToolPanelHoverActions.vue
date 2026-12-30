@@ -61,7 +61,7 @@ onBeforeUnmount(() => clearTimeout(resetTimer));
 .tp-hover-actions {
   position: absolute;
   top: var(--tp-actions-top, calc(var(--tool-panel-padding-y) + var(--tool-panel-line-height) / 2 - 11px));
-  right: calc(var(--tp-actions-inset, var(--tool-panel-padding-x)) + var(--space-2) + var(--space-1));
+  right: var(--tp-actions-inset, var(--tool-panel-padding-x));
   z-index: 3;
   display: inline-flex;
   align-items: center;
@@ -87,7 +87,7 @@ onBeforeUnmount(() => clearTimeout(resetTimer));
 }
 .tp-hover-actions :deep(.ui-icon-button.ui-icon-button:hover:not(:disabled)),
 .tp-hover-actions :deep(.ui-icon-button.ui-icon-button.is-pressed:hover:not(:disabled)) {
-  background-color: var(--color-fill-2);
+  background-color: var(--color-surface);
   color: var(--color-text-muted);
 }
 .tp-hover-actions :deep(.ui-icon-button.ui-icon-button:focus-visible) {

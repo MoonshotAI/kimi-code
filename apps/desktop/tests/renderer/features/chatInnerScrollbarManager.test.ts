@@ -202,12 +202,13 @@ describe('chatInnerScrollbars overlay manager', () => {
     outer.remove();
   });
 
-  it('keeps overlay track at inner right edge and never mutates inner margin even with action buttons', () => {
+  it('anchors overlay track to the card right edge in the padding gutter and never mutates inner margin', () => {
     const outer = document.createElement('div');
     outer.className = 'panes chat-scroll';
     outer.getBoundingClientRect = () => rectOf(0, 0, 800, 700);
     const panel = document.createElement('div');
     panel.className = 'tp';
+    panel.getBoundingClientRect = () => rectOf(32, 92, 316, 216);
     const actions = document.createElement('div');
     actions.className = 'tp-hover-actions';
     actions.getBoundingClientRect = () => rectOf(306, 94, 22, 22);
@@ -217,7 +218,7 @@ describe('chatInnerScrollbars overlay manager', () => {
     innerEl.style.marginRight = '7px';
     Object.defineProperty(innerEl, 'scrollHeight', { get: () => 1000, configurable: true });
     Object.defineProperty(innerEl, 'clientHeight', { get: () => 200, configurable: true });
-    innerEl.getBoundingClientRect = () => rectOf(40, 100, 300, 200);
+    innerEl.getBoundingClientRect = () => rectOf(44, 100, 292, 200);
     panel.append(actions, innerEl);
     outer.appendChild(panel);
     document.body.appendChild(outer);
@@ -227,12 +228,43 @@ describe('chatInnerScrollbars overlay manager', () => {
 
     const track = findTrack()!;
     expect(innerEl.style.marginRight).toBe('7px');
-    expect(track.style.left).toBe('332px');
+    expect(track.style.left).toBe('340px');
     expect(track.style.top).toBe('100px');
     expect(track.style.height).toBe('200px');
     innerEl.dispatchEvent(pe('pointerover', { bubbles: true }));
     flushRaf();
     expect(track.classList.contains('is-visible')).toBe(true);
     expect(innerEl.style.marginRight).toBe('7px');
+  });
+
+  it('anchors bash inner tracks to the outer bash-boxes right edge rather than the inset scroller right', () => {
+    const outer = document.createElement('div');
+    outer.className = 'panes chat-scroll';
+    outer.getBoundingClientRect = () => rectOf(0, 0, 800, 700);
+    const boxes = document.createElement('div');
+    boxes.className = 'bash-boxes';
+    boxes.getBoundingClientRect = () => rectOf(20, 100, 380, 300);
+    const innerEl = document.createElement('div');
+    innerEl.className = 'bash-cmd';
+    innerEl.style.overflowY = 'auto';
+    Object.defineProperty(innerEl, 'scrollHeight', { get: () => 600, configurable: true });
+    Object.defineProperty(innerEl, 'clientHeight', { get: () => 100, configurable: true });
+    innerEl.getBoundingClientRect = () => rectOf(33, 109, 355, 100);
+    const child = document.createElement('div');
+    innerEl.appendChild(child);
+    boxes.appendChild(innerEl);
+    outer.appendChild(boxes);
+    document.body.appendChild(outer);
+    const dispose = installChatInnerScrollbars(outer);
+    disposers.push(() => { dispose(); outer.remove(); });
+    flushRaf();
+
+    child.dispatchEvent(pe('pointerover', { bubbles: true }));
+    flushRaf();
+    const track = findTrack()!;
+    expect(track.classList.contains('is-visible')).toBe(true);
+    expect(track.style.left).toBe(`${400 - 8}px`);
+    expect(track.style.top).toBe('109px');
+    expect(track.style.height).toBe('100px');
   });
 });
