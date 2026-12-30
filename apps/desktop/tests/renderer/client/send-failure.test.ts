@@ -179,8 +179,12 @@ describe('session occupancy notices', () => {
 
     await (confirmed ? expect(result).resolves.toBe('done') : expect(result).rejects.toBe(err));
     expect(run).toHaveBeenCalledTimes(confirmed ? 3 : 2);
-    expect(takeoverSessionLock).toHaveBeenCalledTimes(confirmed ? 1 : 0);
-    expect(takeoverSessionLock.mock.calls).toEqual(confirmed ? [['s1', { mode: 'graceful' }]] : []);
+    expect(takeoverSessionLock).toHaveBeenCalledTimes(confirmed ? 2 : 1);
+    expect(takeoverSessionLock.mock.calls).toEqual(
+      confirmed
+        ? [['s1', { mode: 'inspect' }], ['s1', { mode: 'graceful' }]]
+        : [['s1', { mode: 'inspect' }]],
+    );
     expect(reloadSession.mock.calls).toEqual(confirmed ? [['s1']] : []);
     expect(trackSpy).toHaveBeenLastCalledWith('occupied_choice', {
       choice: confirmed ? 'takeover' : 'cancel',

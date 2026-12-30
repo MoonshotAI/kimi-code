@@ -9,8 +9,10 @@ import { t, type LocalizedText } from '#/tui/i18n';
 
 type SessionOccupancyHost = Pick<
   SlashCommandHost,
-  'state' | 'track' | 'showError' | 'mountEditorReplacement' | 'restoreEditor'
->;
+  'track' | 'showError' | 'mountEditorReplacement' | 'restoreEditor'
+> & {
+  readonly state: { readonly ui: { requestRender(full?: boolean): void } };
+};
 
 type TakeoverPreview = Extract<SessionTakeoverResult, { status: 'inspected' }>;
 
@@ -34,12 +36,14 @@ const inFlightPreviews = new WeakMap<Session, Promise<TakeoverPreview | undefine
 function inspectTakeover(session: Session): Promise<TakeoverPreview | undefined> {
   const existing = inFlightPreviews.get(session);
   if (existing !== undefined) return existing;
-  const preview = session.takeOverLock({ mode: 'inspect' }).then(
-    (result) => (result.status === 'inspected' && result.available ? result : undefined),
-    () => undefined,
-  );
+  const preview = Promise.resolve()
+    .then(() => session.takeOverLock({ mode: 'inspect' }))
+    .then(
+      (result) => (result.status === 'inspected' && result.available ? result : undefined),
+      () => undefined,
+    );
   inFlightPreviews.set(session, preview);
-  void preview.finally(() => {
+  void preview.then(() => {
     if (inFlightPreviews.get(session) === preview) inFlightPreviews.delete(session);
   });
   return preview;

@@ -35,7 +35,7 @@ function makeSession(takeOverLock: ReturnType<typeof vi.fn>): Session {
 }
 
 describe('TUI session occupancy takeover flow', () => {
-  it('shows the interrupting takeover notice and keeps Cancel first by default', () => {
+  it('shows the interrupting takeover notice and keeps Cancel first by default', async () => {
     const takeOverLock = vi.fn(async (): Promise<SessionTakeoverResult> => ({
       status: 'inspected',
       sessionId: 's1',
@@ -56,7 +56,7 @@ describe('TUI session occupancy takeover flow', () => {
     expect(text).toContain('interrupts the other instance');
     expect(text).not.toContain('mix up the history');
     expect(text).toContain('interrupt the other instance and hand over');
-    expect(takeOverLock).toHaveBeenCalledWith({ mode: 'inspect' });
+    await vi.waitFor(() => expect(takeOverLock).toHaveBeenCalledWith({ mode: 'inspect' }));
     expect(takeOverLock).not.toHaveBeenCalledWith({ mode: 'graceful' });
   });
 
@@ -80,8 +80,7 @@ describe('TUI session occupancy takeover flow', () => {
     await vi.waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
 
     expect(mounted).toHaveLength(1);
-    expect(takeOverLock).toHaveBeenCalledTimes(2);
-    expect(takeOverLock).toHaveBeenNthCalledWith(2, { mode: 'graceful' });
+    expect(takeOverLock.mock.calls.filter(([opts]) => opts?.mode === 'graceful')).toEqual([[{ mode: 'graceful' }]]);
     expect(host.restoreEditor).toHaveBeenCalled();
     expect(restore).not.toHaveBeenCalled();
     expect(showError).not.toHaveBeenCalled();
@@ -120,8 +119,7 @@ describe('TUI session occupancy takeover flow', () => {
     mounted[0]!.handleInput('\r');
     await vi.waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
     expect(mounted).toHaveLength(1);
-    expect(takeOverLock).toHaveBeenCalledTimes(2);
-    expect(takeOverLock).toHaveBeenNthCalledWith(2, { mode: 'graceful' });
+    expect(takeOverLock.mock.calls.filter(([opts]) => opts?.mode === 'graceful')).toEqual([[{ mode: 'graceful' }]]);
   });
 
   it('does not open a second picker if an older daemon declines with background_tasks', async () => {

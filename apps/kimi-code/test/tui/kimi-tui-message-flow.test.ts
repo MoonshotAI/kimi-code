@@ -282,6 +282,13 @@ function makeSession(overrides: Record<string, unknown> = {}) {
     undoHistory: vi.fn(async () => {}),
     cancel: vi.fn(async () => {}),
     cancelCompaction: vi.fn(async () => {}),
+    takeOverLock: vi.fn(async () => ({
+      status: 'inspected' as const,
+      sessionId: 'ses-1',
+      available: false,
+      activity: 'idle' as const,
+      backgroundTasks: [],
+    })),
     getStatus: vi.fn(async () => ({
       model,
       thinkingEffort,
@@ -1744,13 +1751,13 @@ describe('KimiTUI message flow', () => {
       await vi.waitFor(() => {
         expect(prompt).toHaveBeenCalledTimes(3);
       });
-      expect(takeOverLock).toHaveBeenCalledTimes(1);
+      expect(takeOverLock.mock.calls.filter(([opts]) => opts?.mode === 'graceful')).toEqual([[{ mode: 'graceful' }]]);
     } else {
       await vi.waitFor(() => {
         expect(driver.state.editor.getText()).toBe('hello');
       });
       expect(prompt).toHaveBeenCalledTimes(2);
-      expect(takeOverLock).not.toHaveBeenCalled();
+      expect(takeOverLock).not.toHaveBeenCalledWith({ mode: 'graceful' });
     }
   });
 
