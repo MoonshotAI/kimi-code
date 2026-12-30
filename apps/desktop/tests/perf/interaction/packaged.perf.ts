@@ -9,7 +9,7 @@ import { openDraft } from './draft';
 import { withWorkload, type Workload } from './fixture';
 import { embeddedServer, keepData, withPackagedApp } from './packaged';
 import { paired } from './paired';
-import { pageThrough } from './paging';
+import { extraPauses, pageThrough } from './paging';
 import { observe, typeDraft } from './sampling';
 
 const short = 'Ready for changes.';
@@ -68,7 +68,8 @@ it('opens, reads, switches and asks in the installed app of two versions', async
         return {
           durations: { start, switch: small, open, page: paging.work, ...asked },
           counters: { long_pauses: paging.pauses },
-          details: { version, paging },
+          details: { paging },
+          version,
         };
       });
     };
@@ -87,6 +88,6 @@ it('opens, reads, switches and asks in the installed app of two versions', async
         warm.add(side);
       }
       return visit(entry, side);
-    });
+    }, { long_pauses: extraPauses });
   });
 });

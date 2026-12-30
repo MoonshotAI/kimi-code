@@ -7,7 +7,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { PerfReport } from '../../../../../tests/scenarios/support/perf-metrics';
 import { median } from '../../../../../tests/scenarios/support/perf-stats';
 
-import { checkBudget, compare, orders, type Limit, type Side } from './compare';
+import { checkBudget, compare, compareCounts, orders, type Limit, type Side } from './compare';
 import { current } from './fixture';
 import { packagedAssets } from './packaged';
 
@@ -15,6 +15,8 @@ interface Sample {
   readonly durations: Record<string, number>;
   readonly details?: unknown;
   readonly counters?: Readonly<Record<string, number>>;
+  /** The version of an installed app, to name it when it is slower. */
+  readonly version?: string;
 }
 
 const samples = process.env['PERF_SAMPLES_DIR'];
@@ -111,7 +113,8 @@ export async function budgeted(name: string, limits: Readonly<Record<string, num
   if (failed.length) throw new Error(`${name} exceeded the recovery budget: ${JSON.stringify(failed)}`);
 }
 
-export async function paired(name: string, limits: Readonly<Record<string, Limit>>, measure: Measure) {
+/** `extra` holds the counters that are compared too, and how many more of them count as worse. */
+export async function paired(name: string, limits: Readonly<Record<string, Limit>>, measure: Measure, extra: Readonly<Record<string, number>> = {}) {
   const keys = Object.keys(limits);
   const series = await collect(name, keys, measure, 'pairs');
   if (!series) return;
@@ -136,18 +139,26 @@ export async function paired(name: string, limits: Readonly<Record<string, Limit
     if (result.suspect) alerts.push(`${key}: ${result.reference.toFixed(0)} to ${result.candidate.toFixed(0)} ms, ${result.hits}/4 pairs`);
   }
   const counters = new Set([...measurements.candidate, ...measurements.reference].flatMap(s => Object.keys(s.counters ?? {})));
-  for (const counter of counters) {
-    const count = (side: Side) => median(measurements[side].map(sample => {
+  for (const counter of new Set([...counters, ...Object.keys(extra)])) {
+    const counts = (side: Side) => measurements[side].map(sample => {
       const result = sample.counters?.[counter];
       if (result === undefined || !Number.isFinite(result)) throw new Error(`Incomplete ${name}.${counter} sample`);
       return result;
-    }));
-    metrics.add({
-      name: `interaction.${name}.${counter}`, value: count('candidate'), baseline: count('reference'),
-      kind: 'count', unit: counter.split('_').at(-1)!, labels,
     });
+    const [reference, candidate] = [counts('reference'), counts('candidate')];
+    const metric = `interaction.${name}.${counter}`;
+    metrics.add({ name: metric, value: median(candidate), baseline: median(reference), kind: 'count', unit: counter.split('_').at(-1)!, labels });
+    const limit = extra[counter];
+    if (limit === undefined) continue;
+    const pairs = candidate.map((value, i) => ({ reference: reference[i]!, candidate: value }));
+    const result = compareCounts(pairs, limit);
+    results.push({ key: counter, limit, pairs, result });
+    metrics.add({ name: `${metric}.hits`, kind: 'count', unit: 'pairs', value: result.hits, labels });
+    if (result.suspect) alerts.push(`${counter}: ${median(reference)} to ${median(candidate)}, ${result.hits}/4 pairs`);
   }
   await save(name, { ...identity, mode: labels['mode'], results, labels });
   await metrics.write();
-  if (alerts.length) throw new Error(`Possible slowdown in ${name}: ${alerts.join(', ')}. Repeat on a clean runner.`);
+  const [older, newer] = [measurements.reference[0]!.version, measurements.candidate[0]!.version];
+  const versions = older && newer ? ` of ${newer} against ${older}` : '';
+  if (alerts.length) throw new Error(`Possible slowdown in ${name}${versions}: ${alerts.join(', ')}. Repeat on a clean runner.`);
 }

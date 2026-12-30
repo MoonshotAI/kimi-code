@@ -5,7 +5,7 @@ import { input, switchTo, withRenderer } from './browser';
 import { holdConversation, lastLine as end } from './conversation';
 import { seed, withSession } from './fixture';
 import { paired } from './paired';
-import { pageThrough } from './paging';
+import { extraPauses, pageThrough } from './paging';
 
 const short = 'Ready for changes.';
 
@@ -67,5 +67,5 @@ it('reads a long review, scrolls up, comes back to the draft after switching ses
         details: { ...details, paging },
       };
     });
-  }));
+  }), { long_pauses: extraPauses });
 });

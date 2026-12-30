@@ -46,7 +46,8 @@ export async function withPackagedApp<T>(executable: string, { home }: Workload,
 
 /** The server inside the app takes only requests that carry the secret of this launch, so it is read from one of them. */
 export async function embeddedServer({ page }: PackagedApp, workspace: string) {
-  const origin = new URL(page.url()).searchParams.get('kimi_origin');
+  // The address names the server too, but after a slow launch it no longer does.
+  const origin = await page.evaluate(() => sessionStorage.getItem('kimi-desktop-server-origin'));
   if (!origin) throw new Error('The window does not name its server');
   const [request] = await Promise.all([
     page.waitForRequest(item => item.url() === `${origin}/api/v1/healthz`),

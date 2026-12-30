@@ -2,10 +2,13 @@ import type { Page } from '@playwright/test';
 
 const painted = (page: Page) => page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 
+/** So many more pauses of 100 ms or longer in the 160 steps are worse. The same build differs by two at most. */
+export const extraPauses = 30;
+
 /**
- * Pages up through many screens of the conversation and back. What makes reading stutter is the style and layout work
- * for the content that scrolls in, so that work is what two versions are compared on. How many pauses it causes
- * depends on how fast the machine is, and a fast runner shows none, so the pauses are only reported.
+ * Pages up through many screens of the conversation and back. What makes reading stutter is mostly the style and
+ * layout work for the content that scrolls in, so that work is compared: it doubles even on a machine that is too fast
+ * to pause. The pauses are compared too, because a slow script on every step does not add to that work.
  */
 export async function pageThrough(page: Page) {
   const panel = page.locator('.panes.chat-scroll');
