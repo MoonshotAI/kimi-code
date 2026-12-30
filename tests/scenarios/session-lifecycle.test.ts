@@ -9,6 +9,7 @@ import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } fr
 import { expect, test as base } from 'vitest';
 
 import { scenarioFixtures, type ScenarioFixtures } from './support/scenario';
+import { withoutThinkingTime } from './support/turns';
 
 const test = base.extend<ScenarioFixtures>(scenarioFixtures());
 const processTest = base.extend<HomeFixtures & ModelFixtures>({ ...homeFixtures(), ...modelFixtures() });
@@ -107,7 +108,7 @@ test('keeps the original instruction, latest summary and subsequent tool result 
   expect(history.filter(turn => turn['kind'] === 'agent')).toHaveLength(25);
   expect(history.filter(turn => turn['kind'] === 'system')).toHaveLength(2);
   await kap.restart();
-  expect(await kap.turns(id)).toEqual(history);
+  expect(withoutThinkingTime(await kap.turns(id))).toEqual(withoutThinkingTime(history));
   const followUp = 'Which platform should I head to?';
   model.script(say('Use the current platform.'));
   await kap.prompt(id, followUp);

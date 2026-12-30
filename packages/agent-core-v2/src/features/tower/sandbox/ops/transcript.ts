@@ -1,6 +1,6 @@
-import type { ContentPart } from '@moonshot-ai/core/llm/message';
+import type { ContentPart, Message } from '@moonshot-ai/core/llm/message';
 
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { TowerProtocolError, type TowerStore } from '#/features/tower/protocol/index';
 import type { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
@@ -37,7 +37,7 @@ function clip(text: string, maxChars: number): string {
   return text.length <= maxChars ? text : `${text.slice(0, maxChars)}…`;
 }
 
-function textOf(message: ContextMessage): string {
+function textOf(message: Message): string {
   return message.content
     .filter(isTextPart)
     .map((part) => part.text)
@@ -88,8 +88,9 @@ export async function readTowerWorkerTranscript(input: {
   const loop = handle.accessor.get(IAgentLoopService);
   const snapshot = loop.snapshot();
   const folded: { entries: string[]; calls: Map<string, string> }[] = [];
-  for (const message of loop.history()) {
-    if (message.role === 'user' && message.origin?.kind !== 'injection') {
+  for (const message of loop.messages()) {
+    const origin = message.attributes?.origin as PromptOrigin | undefined;
+    if (message.role === 'user' && origin?.kind !== 'injection') {
       folded.push({ entries: [], calls: new Map() });
     }
     let current = folded.at(-1);
@@ -100,7 +101,7 @@ export async function readTowerWorkerTranscript(input: {
     if (message.role === 'user') {
       const text = textOf(message);
       if (text.length > 0) {
-        const kind = message.origin?.kind === 'injection' ? 'steer' : 'task';
+        const kind = origin?.kind === 'injection' ? 'steer' : 'task';
         current.entries.push(`${kind}: ${clip(text, TEXT_CLIP_CHARS)}`);
       }
       continue;
@@ -114,7 +115,7 @@ export async function readTowerWorkerTranscript(input: {
     if (message.role === 'tool') {
       const name = current.calls.get(message.toolCallId) ?? message.toolCallId;
       current.entries.push(
-        message.isError === true
+        message.attributes?.isError === true
           ? `tool ${name} ERROR: ${clip(textOf(message), TOOL_ERROR_CLIP_CHARS)}`
           : `tool ${name}: ok`,
       );

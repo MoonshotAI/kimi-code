@@ -3,7 +3,7 @@ import { mkdir, open } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 import { withoutByteOrderMark } from '@moonshot-ai/agent-core-v2/_base/text/encoding';
-import { loopControlToToml } from '@moonshot-ai/agent-core-v2/agent/loop/loopControlConfig';
+import { loopControlToToml } from './loop-control';
 import {
   permissionFromToml,
   permissionToToml,

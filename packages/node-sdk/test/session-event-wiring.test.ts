@@ -8,10 +8,12 @@ import {
   IAgentLoopService,
   IAgentScopeContext,
   IEventBus,
+  ISessionRequestAttributionService,
   ISessionTokenCountingService,
   ISessionUsageService,
   MAIN_AGENT_ID,
   makeAgentScopeContext,
+  type AgentLoopEvent,
   type ISessionScopeHandle,
 } from '@moonshot-ai/agent-core-v2';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
@@ -131,13 +133,13 @@ describe('SessionEventWiring status snapshot fold', () => {
     try {
       sub.bus.emit({ type: 'agent.status.updated', usage: USAGE });
       sub.bus.emit({
-        type: 'core.loop.event',
+        type: 'agent.loop.event',
         agentId: 'agent-1',
         time: 1_700_000_000_122,
         event: { type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' },
       });
       sub.bus.emit({
-        type: 'core.loop.event',
+        type: 'agent.loop.event',
         agentId: 'agent-1',
         time: 1_700_000_000_123,
         event: {
@@ -413,41 +415,61 @@ describe('SessionEventWiring status snapshot fold', () => {
     expect(events[1]).not.toHaveProperty('promptAttachments');
   });
 
-  it('projects CoreLoopEvent turn lifecycle, retries, and stream deltas without leaking core.loop.event', () => {
+  it('projects AgentLoopEvent turn lifecycle, retries, and stream deltas without leaking core.loop.event', () => {
     const sub = new FakeAgentHandle('agent-1');
+    sub.set(ISessionRequestAttributionService, {
+      turnSummary: () => ({
+        requestId: 'req-1',
+        replyModel: { provider: 'openai', model: 'mock-model' },
+        modelSteps: [{ step: 1, role: 'step', model: 'mock-model', provider: 'openai', isKfc: false }],
+      }),
+    });
     const { sink, events } = collectingSink();
     const wiring = new SessionEventWiring(makeSession([sub]), sink);
-    const emitCore = (event: Record<string, unknown>, committed?: Record<string, unknown>, time = 100): void => {
+    const turns = new Map<number, NonNullable<AgentLoopEvent['turn']>>();
+    const emitCore = (event: Record<string, unknown>, time = 100): void => {
+      if (event['type'] === 'turn.started') {
+        const promptIds = event['promptIds'] as string[];
+        turns.set(event['turnId'] as number, {
+          id: event['turnId'] as number, kind: 'prompt', trigger: event['trigger'] as 'normal',
+          step: 0, bypassMaxSteps: false, promptOnly: false, pending: [], starting: false,
+          startBlocked: false, gatePassed: false, promptIds, headPromptId: promptIds[0],
+        });
+      } else if (event['type'] === 'turn.ended') {
+        const turn = turns.get(event['turnId'] as number);
+        const outcome = event['outcome'] as { type?: string; at?: string } | undefined;
+        if (turn !== undefined && outcome?.type === 'blocked' && outcome.at === 'turn.starting') {
+          turns.set(turn.id, { ...turn, startBlocked: true, gatePassed: false });
+        }
+      } else if (event['type'] === 'message.appended' && event['source'] === 'normal') {
+        const turn = turns.get(event['turnId'] as number);
+        const message = event['message'] as NonNullable<AgentLoopEvent['turn']>['message'];
+        if (turn !== undefined && message !== undefined) {
+          turns.set(turn.id, { ...turn, message, origin: message.attributes?.origin, headPromptId: message.attributes?.promptId ?? turn.headPromptId });
+        }
+      }
+      const turn = typeof event['turnId'] === 'number' ? turns.get(event['turnId']) : undefined;
       sub.bus.emit({
-        type: 'core.loop.event',
+        type: 'agent.loop.event',
         agentId: 'agent-1',
         time,
         event,
-        ...(committed === undefined ? {} : { committed }),
+        ...(turn === undefined ? {} : { turn }),
       });
     };
     try {
       emitCore({
-        type: 'turn.started', promptId: 'blocked-prompt', promptIds: ['blocked-prompt'],
+        type: 'turn.started',
         turnId: 5,
         trigger: 'normal',
-        origin: { kind: 'user' },
-        outcome: undefined,
+        promptIds: ['blocked-prompt'],
       });
       emitCore({
-        type: 'turn.ended', promptIds: ['blocked-prompt'],
+        type: 'turn.ended',
         turnId: 5,
-        outcome: { type: 'blocked', at: 'turn.starting', cause: { reason: 'blocked', message: 'Policy gate' } },
-        continuation: 'none',
-      }, {
-        agentId: 'agent-1',
-        turnId: 5,
-        reason: 'blocked',
-        error: { code: 'prompt.blocked', message: 'Policy gate', name: 'Error2', retryable: false },
+        outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked', message: 'Policy gate' } },
         durationMs: 0,
-        interruptReason: 'blocked',
         continuation: 'none',
-        promptIds: ['blocked-prompt'],
       });
       expect(events.map((event) => event.type)).toEqual(['turn.started', 'turn.ended']);
       expect(events[0]).toMatchObject({ type: 'turn.started', turnId: 5, promptId: 'blocked-prompt', origin: { kind: 'user' } });
@@ -463,9 +485,17 @@ describe('SessionEventWiring status snapshot fold', () => {
       events.length = 0;
 
       emitCore({
-        type: 'turn.started', promptIds: [],
+        type: 'turn.started',
+        promptIds: ['prompt-1'],
         turnId: 1,
         trigger: 'normal',
+      });
+      expect(events).toEqual([]);
+      emitCore({
+        type: 'message.appended',
+        turnId: 1,
+        source: 'normal',
+        promptId: 'prompt-1',
         message: {
           role: 'user',
           content: [
@@ -478,35 +508,34 @@ describe('SessionEventWiring status snapshot fold', () => {
           ],
           attributes: { promptId: 'prompt-1', origin: { kind: 'user' } },
         },
-      });
-      expect(events).toEqual([]);
-      emitCore({ type: 'step.started', turnId: 1, step: 1, stepId: 'step-uuid-1' }, undefined, 101);
+      }, 101);
+      emitCore({ type: 'step.started', turnId: 1, step: 1, stepId: 'step-uuid-1' }, 101);
       emitCore({
         type: 'llm.delta.part',
         turnId: 1,
         step: 1,
         block: 0,
         part: { type: 'think', think: 'planning' },
-      }, undefined, 102);
+      }, 102);
       emitCore({
         type: 'llm.delta.part',
         turnId: 1,
         step: 1,
         block: 1,
         part: { type: 'text', text: 'Hello' },
-      }, undefined, 103);
+      }, 103);
       emitCore({
         type: 'llm.delta.part',
         turnId: 1,
         step: 1,
         part: { type: 'function', id: 'call-1', name: 'Bash', arguments: '{"cmd":', _streamIndex: 0 },
-      }, undefined, 104);
+      }, 104);
       emitCore({
         type: 'llm.delta.part',
         turnId: 1,
         step: 1,
         part: { type: 'tool_call_part', toolCallId: 'call-1', index: 0, argumentsPart: '"ls"}' },
-      }, undefined, 105);
+      }, 105);
       emitCore({
         type: 'llm.retry',
         turnId: 1,
@@ -517,28 +546,20 @@ describe('SessionEventWiring status snapshot fold', () => {
         nextAttempt: 2,
         maxAttempts: 5,
         delayMs: 25,
-      }, undefined, 106);
-      emitCore({ type: 'llm.requested', turnId: 1, step: 1 }, undefined, 107);
+      }, 106);
+      emitCore({ type: 'llm.requested', turnId: 1, step: 1 }, 107);
       emitCore({
-        type: 'turn.ended', promptIds: [],
+        type: 'turn.ended',
         turnId: 1,
         outcome: { type: 'done' },
-        continuation: 'none',
-      }, {
-        agentId: 'agent-1',
-        turnId: 1,
-        reason: 'completed',
         durationMs: 42,
-        requestId: 'req-1',
-        replyModel: { provider: 'openai', model: 'mock-model' },
-        modelSteps: [{ step: 1, role: 'step', model: 'mock-model', provider: 'openai', isKfc: false }],
         continuation: 'none',
       }, 108);
     } finally {
       wiring.dispose();
     }
 
-    expect(events.some((event) => event.type === ('core.loop.event' as never))).toBe(false);
+    expect(events.some((event) => event.type === ('agent.loop.event' as never))).toBe(false);
     expect(events.map((event) => event.type)).toEqual([
       'turn.prompt',
       'turn.started',
@@ -637,23 +658,22 @@ describe('SessionEventWiring status snapshot fold', () => {
     try {
       expect(events).toEqual([]);
       sub.bus.emit({
-        type: 'core.loop.event',
+        type: 'agent.loop.event',
         agentId: 'agent-1',
         time: 200,
         event: { type: 'llm.delta.part', turnId: 7, step: 1, block: 0, part: { type: 'text', text: 'mid' } },
       });
       sub.bus.emit({
-        type: 'core.loop.event',
+        type: 'agent.loop.event',
         agentId: 'agent-1',
         time: 201,
         event: { type: 'step.started', turnId: 7, step: 2, stepId: 'step-7-2' },
       });
       sub.bus.emit({
-        type: 'core.loop.event',
+        type: 'agent.loop.event',
         agentId: 'agent-1',
         time: 202,
-        event: { type: 'turn.ended', promptIds: [], turnId: 7, outcome: { type: 'done' } },
-        committed: { agentId: 'agent-1', turnId: 7, reason: 'completed', durationMs: 10 },
+        event: { type: 'turn.ended', promptIds: [], turnId: 7, outcome: { type: 'done' }, durationMs: 10 },
       });
     } finally {
       wiring.dispose();
