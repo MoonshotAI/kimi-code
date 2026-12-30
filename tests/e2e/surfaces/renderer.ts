@@ -221,7 +221,6 @@ const SUMMARY_CLAUSES: Readonly<Partial<Record<Exclude<ToolName, 'AskUserQuestio
 const TURN_FILES_TITLE = '.tf-title';
 const TURN_FILE = 'button.tf-file';
 const TURN_FILE_STATS = '.tf-add, .tf-del';
-const TURN_DIFF_TAB = 'Turn Diff';
 const CHANGES_TAB = 'Changes';
 const CHANGES_SHORTCUT = 'Control+Shift+G';
 const CHANGES_COUNT = '.chdr-fc';
@@ -1428,14 +1427,16 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (wanted === null) return;
     const card = this.conversation().locator(TURN_FILES).last();
     const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
-    const tab = panel.getByRole('tab', { name: TURN_DIFF_TAB, exact: true });
+    const tab = panel.getByRole('tab', { name: CHANGES_TAB, exact: true });
+    const alreadyOpen = (await tab.count()) > 0;
     try {
       for (const [path, change] of Object.entries(files)) {
         await this.press(verb, path, card.getByRole('button', { name: path, exact: true }));
-        await this.expectDiff(verb, `the Turn Diff of ${JSON.stringify(path)}`, panel, path, change, control?.against[path], false);
+        const file = panel.locator(`${CHANGES_FILE}[data-path=${JSON.stringify(path)}]`);
+        await this.expectDiff(verb, `the turn changes of ${JSON.stringify(path)}`, file, path, change, control?.against[path], false, cardChangesShown);
       }
     } finally {
-      if ((await tab.count()) > 0) await this.press(verb, CLOSE_TAB, this.panelTabClose(tab.first()));
+      if (!alreadyOpen && (await tab.count()) > 0) await this.press(verb, CLOSE_TAB, this.panelTabClose(tab.first()));
     }
   }
 

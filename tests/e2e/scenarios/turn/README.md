@@ -43,6 +43,7 @@ ACP 上编辑器在一个回合里只能发一个 `session/prompt`，所以排�
 | `steer-tip-aligns-with-composer-under-work-pills` | 底部有后台任务的工作栏时，插话流程照常；插话提示和输入框对齐 | 修 bug #5707（插话提示和输入框对不齐） | 对齐由插话前后的 `expectComposerLayout()` 检查（插话前工作栏和输入框隔 4px；插话后宽度一致、上下 8px），像素值是现状，见 [`layout/README.md`](../layout/README.md) |
 | `background-subagent-notification-keeps-the-earlier-reply` | 后台子 agent 完成、产品自己开回合报告时，上一回合的回复不消失 | #5582；守 #3799、#3154（同一个问题修过两次） | 契约。ACP 排除：由下一条覆盖 |
 | `background-task-reply-reaches-acp-editor` | 两次提示之间，后台任务的回复和工具卡片也送到 ACP 编辑器 | 修 bug #5447 | 契约 |
+| `background-command-ending-mid-reply-keeps-the-reply-whole` | 后台命令在模型写回复的中途做完：正在写的回复仍是完整的一条，写完后模型收到通知再汇报；关掉重开后两条都在，接着问，模型看到的也是完整的回复 | #7599：同一时刻 `kimi -p` 的 stream-json 把回复断成两条；其他界面实测没有问题，原来没有测试 | 契约：回复不断开、不丢字。造景：回复停在一半，等命令写出 `built.txt` 再继续，每段间隔 0.4 秒，让完成的消息落在回复中途 |
 | `background-notifications-do-not-trim-the-earlier-turn` | 21 条后台通知之后，TUI 的转录里第一回合还在 | 修 bug #5808（后台通知占了转录窗口的回合预算） | 契约。造景：21 只要超过窗口预算即可。全屏下第一回合被推出可视区，`expectTranscript` 翻页翻到欢迎框去找 |
 | `steer-queue-stop-and-continue` | 关键旅程 J5 的金路径：模型输出时插话纠正，这次请求带着纠正重发；回合还在跑时排队下一句，回合结束后它单独成一回合；停下这一回合，已经输出的半截和停止标记留着，没输出的部分不出现；再发一句照常回答，请求里带着之前的对话 | 随 #6154 加入；关键旅程 J5（逃逸复盘：#4731 Web 上插话被当成排队） | 契约：插话进当前回合，排队的各成一回合，停止后没输出的部分不出现。ACP 排除：协议不支持插话和排队 |
 | `esc-twice-stops-the-turn-in-the-window` | 焦点还在输入框时连按两次 Esc 停下回合，没输出的内容不再出现，下一条消息照常得到回答 | #6818 | 契约 |

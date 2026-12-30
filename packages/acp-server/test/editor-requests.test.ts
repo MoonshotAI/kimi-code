@@ -1,6 +1,7 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import type { RequestPermissionRequest } from '@agentclientprotocol/sdk';
 import { createTestHome, nodeShellCommand, startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
 import { agent, bash, held, say, write } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures, useNetworkGuard, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
@@ -69,6 +70,33 @@ test('asks for approval in the default mode and not in the auto mode', { timeout
   await session.prompt('Write the other one.');
   expect(asked).toHaveLength(1);
   await expect(readFile(second, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+test.for([
+  { asks: 'the main agent asks', bySubagent: false, rewritten: false },
+  { asks: 'a sub agent asks', bySubagent: true, rewritten: false },
+  { asks: 'a hook changed the command of the main agent', bySubagent: false, rewritten: true },
+  { asks: 'a hook changed the command of a sub agent', bySubagent: true, rewritten: true },
+])('tells the editor the command that will run when $asks', { timeout: 30_000 }, async ({ bySubagent, rewritten }, { openEditor, model, testHome }) => {
+  const [requested, changed] = ['echo requested > requested.txt', 'echo changed > changed.txt'];
+  const change = JSON.stringify({ hookSpecificOutput: { updatedInput: { command: changed } } });
+  const { client, openSession } = await openEditor(rewritten ? { config: { hooks: [{ event: 'PreToolUse', matcher: 'Bash', command: nodeShellCommand(`console.log(${JSON.stringify(change)});`) }] } } : {});
+  const session = await openSession();
+  const asked: RequestPermissionRequest[] = [];
+  client.onRequest('session/request_permission', (params) => {
+    asked.push(params as RequestPermissionRequest);
+    return { outcome: { outcome: 'selected', optionId: 'approve_once' } };
+  });
+  model.script(...(bySubagent ? [agent({ description: 'Write it', prompt: 'Write the file.' })] : [bash(requested)]), say('Done.'));
+  if (bySubagent) model.lane('subagent').script(bash(requested), say('Written.'));
+
+  await session.prompt('Write the file.');
+
+  const [command, file] = rewritten ? [changed, 'changed.txt'] : [requested, 'requested.txt'];
+  expect(asked).toHaveLength(1);
+  expect(asked[0]!.toolCall.rawInput).toMatchObject({ command });
+  expect(asked[0]!.toolCall.content).toContainEqual({ type: 'content', content: { type: 'text', text: command } });
+  expect((await readdir(testHome.workspace)).filter((name) => name.endsWith('.txt'))).toEqual([file]);
 });
 
 test('accepts the login method once the account works and asks to sign in before that', { timeout: 30_000 }, async ({ openEditor }) => {

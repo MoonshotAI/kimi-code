@@ -44,7 +44,7 @@
 | `going-back-to-an-earlier-session-keeps-its-prefix` | A2 | 开新会话再回到旧会话，旧会话的前缀不变 | #5578 |
 | `manual-compaction-keeps-the-prefix-across-a-restart` | A3 | 手动压缩之后（含重启）前缀延续 | #5578 |
 | `automatic-compaction-keeps-the-prefix` | A4 | 回合中途触发自动压缩，前缀延续 | #5526 |
-| `automatic-compaction-at-window-boundaries` | A4 | 四档窗口、六种配置，检查触发时点、预留空间和工具占位 | 补 #6493 的触发边界和 #6310 的末次工具占位 |
+| `automatic-compaction-at-window-boundaries` | A4 | 四档窗口、七种配置，检查触发时点、预留空间和工具占位 | 补 #6493 的触发边界和 #6310 的末次工具占位 |
 | `repeated-manual-compaction-keeps-large-reads-out-of-follow-ups` | A3 | 两次读大文件并手动压缩，检查重建与重启后的未复用增量 | 扩展 #5578 的手动压缩和 #5868 的工具恢复 |
 | `repeated-compaction-across-a-restart` | A3、A4 | 128K 和 256K 各跑一轮三次自动压缩，重启后手动压缩，旧摘要不回流 | 组合 #6161 的原文保留与 #6398 的压缩恢复 |
 | `fork-after-compaction-keeps-the-inherited-prefix` | A3、A10 | 分叉继承压缩后历史，分支再次压缩，再切回、重启 | 扩展 #6386 的分叉隔离与 #5868 的工具恢复 |
@@ -68,6 +68,8 @@
 | `stopped-turns-keep-the-prefix-across-a-restart` | D5 | 模型写到一半停一次、命令跑到一半停一次，之后重启，前缀不变；「上一回合被中断」的提醒和被停掉的命令结果在重启之后也被比较 | 补 #5838 的重建覆盖率摘要列出的缺口 |
 | `retry-after-a-finished-turn-keeps-the-prefix` | D6 | 回合结束后模型服务失败一次、产品重试，前缀不变 | #5526 |
 | `subagent-requests-extend-each-other` | D7 | 子 agent 的每一步延续它自己的上一次请求，主 agent 前后也延续 | #5553 |
+| `next-prompt-prediction-keeps-the-prefix` | D11 | 「预测下一句」按产品默认打开：每个回合只多发一次预测，它和主请求用同一套系统提示词、工具和历史；用户等建议出来或抢先发下一条，主对话都接着原来的前缀，没采纳的建议不进历史 | #7504 默认打开后，其他场景都关着它 |
+| `next-prompt-prediction-reuses-the-last-request` | D12 | 「预测下一句」的请求自己读得到缓存：读过图片、重开会话、换模型、压缩之后各预测一次，每次都和刚结束的那次主请求用同一个模型、思考设置、工具和历史，只在末尾多出回答和预测用的指令 | #7563 只比较了连续聊天，没有这几种情况 |
 | `side-question-keeps-the-prefix` | D9 | `/btw` 问个旁支问题再回来，主对话前缀不变，旁支请求复用这个前缀 | #5578 |
 | `agents-md-written-mid-session-keeps-the-prefix` | E1 | 关闭监听后新增项目 `AGENTS.md`，下一轮请求把全文交给模型；再改它，重启后的首次请求提醒一次，后续不重复，四轮仍延续原前缀 | #6616（补 #5573 的恢复检查） |
 | `files-changed-outside-the-product-keep-the-prefix` | E2 | 两个回合之间用户在产品外改、加文件，前缀不变 | #5526 |

@@ -90,7 +90,7 @@ kimi -c
 
 On first launch you need to configure an API source. In the interactive UI, enter `/login` to begin the login flow:
 
-```
+```text
 /login
 ```
 
@@ -113,7 +113,7 @@ Once logged in, describe a task in natural language. A good starting point is to
 Take a look at this project's directory structure and briefly describe what each directory is for.
 ```
 
-Kimi Code CLI automatically calls file-reading, search, and other tools to browse the relevant content before responding. Read-only operations are executed automatically by default without requiring confirmation. For operations that modify files or run shell commands, it asks for your confirmation before proceeding.
+Kimi Code CLI automatically calls file-reading, search, and other tools to browse the relevant content before responding. By default, read-only operations and file edits inside a Git repository run automatically. It asks for your confirmation before running other shell commands or editing files elsewhere. On Windows, it asks before editing any file. See [the three permission modes](./interaction.md#the-three-permission-modes).
 
 You can also describe a more concrete task directly:
 
@@ -124,7 +124,7 @@ Add a function in src/utils that converts any string to kebab-case, and add a un
 Kimi Code CLI plans the steps, modifies the code, runs the tests, and tells you what it did at each step.
 
 ::: tip Not sure what to do? Type `/help`
-Type `/help` at any time to open the built-in command and keyboard shortcut panel. Use `↑`/`↓` to browse and `Esc` to close. To exit, type `/exit`, press `Ctrl-C` twice, or press `Ctrl-D` with the input box empty.
+Type `/help` at any time to open the built-in command and keyboard shortcut panel. Use `↑`/`↓` to browse and `Esc` to close. To exit, type `/exit`, press `Ctrl+C` twice, or press `Ctrl+D` with the input box empty.
 :::
 
 ## Common commands and keyboard shortcuts
@@ -146,10 +146,10 @@ For a first-time user, the following is all you need to know:
 | Shortcut | Description |
 | --- | --- |
 | `Esc` | Interrupt streaming output / close a popup |
-| `Ctrl-C` | Interrupt output; press twice while idle to exit |
-| `Shift-Tab` | Toggle Plan mode |
-| `Ctrl-S` | Inject a message mid-stream without waiting for the current response to finish |
-| `Ctrl-O` | Collapse / expand tool output and compaction summaries |
+| `Ctrl+C` | Interrupt output; press twice while idle to exit |
+| `Shift+Tab` | Toggle Plan mode |
+| `Ctrl+S` | Inject a message mid-stream without waiting for the current response to finish |
+| `Ctrl+O` | Collapse / expand tool output and compaction summaries |
 
 For the full list, type `/help` or visit [Slash commands reference](../reference/slash-commands.md) and [Keyboard shortcuts](../reference/keyboard.md).
 

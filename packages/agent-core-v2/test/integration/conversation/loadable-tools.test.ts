@@ -223,14 +223,24 @@ it('tools that come, go or change during a session are announced once, and a cha
   expect(announced(last())).toEqual(history);
   expect(saysEmpty(last())).toBe(0);
 
+  const updatedInput = {
+    type: 'object',
+    properties: { title: { type: 'string' }, notify: { type: 'boolean', default: true } },
+    required: ['title'],
+  };
   await change('docs', (server) => {
-    server.updateTool('write', { inputSchema: takes('title'), description: 'Runs the new write.' });
+    server.updateTool('write', { inputSchema: updatedInput, description: 'Runs the new write.' });
     server.updateTool('archive', { description: 'Runs the new archive.' });
   });
-  const calls = () => servers.docs!.requests.filter(({ rpcMethods }) => rpcMethods.includes('tools/call')).length;
-  expect(await ask(use('mcp__docs__write'), select('mcp__docs__write', 'mcp__docs__archive'), use('mcp__docs__write', { title: 'x' })))
+  const draft = { title: 'Draft', notify: false };
+  expect(await ask(use('mcp__docs__write'), select('mcp__docs__write', 'mcp__docs__archive'), use('mcp__docs__write', draft)))
     .toEqual([failed(mustReload('mcp__docs__write')), 'Loaded: mcp__docs__write, mcp__docs__archive', 'write ran']);
-  expect(calls()).toBe(2);
+  const beforeWrite = requests().at(-2)!.body as { messages: readonly SentMessage[] };
+  const write = beforeWrite.messages.flatMap(({ tools }) => tools ?? []).findLast((tool) => tool.function.name === 'mcp__docs__write');
+  expect(write?.function.parameters).toMatchObject(updatedInput);
+  const calls = servers.docs!.requests.filter(({ rpcMethods }) => rpcMethods.includes('tools/call'));
+  expect(calls).toHaveLength(2);
+  expect(JSON.parse(calls[1]!.body)).toMatchObject({ params: { name: 'write', arguments: draft } });
   history.push('removed mcp__docs__write; added mcp__docs__write');
   const seen = [
     'mcp__docs__write(text): Runs write.',

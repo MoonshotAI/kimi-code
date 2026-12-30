@@ -62,8 +62,8 @@
 
 | 分类 | 配置节 / 顶层字段 | 说明 |
 | --- | --- | --- |
-| 模型与供应商 | `default_model`、`[providers]`、`[models]`、`[model_catalog]`、`[thinking]`、`[secondary_model]` | 钉住默认模型、定义企业网关供应商与模型别名、设置 Thinking 档位与 subagent 模型池 |
-| 权限与安全 | `default_permission_mode`、`default_plan_mode`、`[permission]`、`[tools]`、`[workspace]` | 钉住默认权限模式、初始 Plan 模式、权限规则与守卫开关（`dangerous_command_guard`、`sensitive_file_guard`）、全局工具开关、工作区信任要求 |
+| 模型与供应商 | `default_model`、`[providers]`、`[models]`、`[model_catalog]`、`[thinking]`、`[secondary_model]` | 钉住默认模型、定义企业网关供应商与模型别名、设置思考强度与 subagent 模型池 |
+| 权限与安全 | `default_permission_mode`、`default_plan_mode`、`[permission]`、`[tools]`、`[workspace]` | 钉住默认权限模式、初始计划模式、权限规则与守卫开关（`dangerous_command_guard`、`sensitive_file_guard`）、全局工具开关、工作区信任要求 |
 | 生命周期与扩展 | `[[hooks]]`、`extra_skill_dirs`、`extra_agent_dirs`、`merge_all_available_skills`、`builtin_product_skills`、`[hosts]`、`[experimental]` | 受管 hooks、额外 Skill / Agent 搜索目录、内置产品 Skills、远程主机声明、Beta / 实验功能开关 |
 | 循环与后台任务 | `[loop_control]`、`[task]`、`[background]`、`[subagent]`、`[swarm]`、`[cron]` | 单轮步数、重试与压缩阈值、后台任务保留与超时、subagent / swarm 超时、定时任务开关 |
 | MCP 与外部服务 | `[mcp]`、`[services]`、`[environments]` | MCP 全局超时与按需加载默认值、内置搜索 / 抓取服务端点、远程环境声明 |
@@ -121,7 +121,7 @@ update_channel = "stable"
 | 阶段 | 事件名 |
 | --- | --- |
 | 工具与审批 | `PreToolUse`、`PostToolUse`、`PostToolUseFailure`、`PermissionRequest`、`PermissionResult` |
-| 用户输入与轮次 | `UserPromptSubmit`、`UserPromptQueued`、`TurnStarted`、`Stop`、`StopFailure`、`Interrupt` |
+| 用户输入与回合 | `UserPromptSubmit`、`UserPromptQueued`、`TurnStarted`、`Stop`、`StopFailure`、`Interrupt` |
 | 会话与后台任务 | `SessionStart`、`SessionEnd`、`SessionHeartbeat`、`TaskStarted` |
 | Subagent 与压缩 | `SubagentStart`、`SubagentStop`、`PreCompact`、`PostCompact` |
 | 通知 | `Notification` |
@@ -315,7 +315,7 @@ MCP 来源优先级从低到高如下（同名 server 由高优先级来源接�
 
 | 能力 | 受管行为 |
 | --- | --- |
-| `systemPrompt` / `systemPromptPath` | 作为组织管控指令，按插件 ID 排序追加在 `AGENTS.md` 和 `rules/*.md` 之后（标题为 `## plugins/<id>`），与组织指令共用 64 KB 总上限；单个插件上限 32 KB，超限拒绝启动。不进入普通插件的「非特权参考数据」段落，请求期动态拼接，resume 时实时生效 |
+| `systemPrompt` / `systemPromptPath` | 作为组织管控指令，按插件 ID 排序追加在 `AGENTS.md` 和 `rules/*.md` 之后（标题为 `## plugins/<id>`），与组织指令共用 64 KB 总上限；单个插件上限 32 KB，超限拒绝启动。不进入普通插件的“非特权参考数据”段落，请求期动态拼接，resume 时实时生效 |
 | `hooks` | 紧随 `config.toml` 的 `[[hooks]]` 之后、用户 `[[hooks]]` 与用户插件 hooks 之前执行；`cwd` 和 `KIMI_PLUGIN_ROOT` 指向受管插件目录 |
 | `mcpServers` | 命名为 `plugin-<id>:<server>`，通过独立的 `managed-plugin` MCP 来源（优先级 `150`，高于 `caller(100)`、低于 `managed(200)`）进入会话启动基线；用户无法在其他来源覆盖或禁用，工作区未受信任时仍生效 |
 | `skills` | 沿用 `<pluginId>:<skill>` 命名空间，通过高优先级 `managed-plugin` 来源注册；若用户或项目 Skill 在 frontmatter 中声明相同的限定名，以受管插件为准 |
@@ -366,7 +366,7 @@ MCP 来源优先级从低到高如下（同名 server 由高优先级来源接�
 
 - **拦截报错**：所有运行期拒绝信息统一以 `Blocked by managed policy:` 开头，后接具体原因（如 `model is pinned to "ACME Final K2" (org-final-model)`——配置了 `display_name` 时同时展示显示名与配置别名，`tool "..." is disabled`）。
 - **配置来源检查**：通过 `config.inspect`（或 `GET /api/v1/config`）查看各配置节的 `managedValue`，区分哪些值来自受管层。
-- **诊断信息**：`GET /api/v1/config` 响应的 `warnings` 字段返回当前生效的诊断（含因不信任被跳过的文件、`policy.toml` 被忽略的未知字段）；Desktop App 与 Web 在启动及热重载时会在右下角弹出「配置告警 / Configuration warning」提示卡片（同一诊断去重展示，消失后再次出现会重新提醒）。TUI 在对话区显示对应告警，CLI `-p` 输出到 stderr。`ManagedPolicyService` 另暴露 `loadedFiles`、`skippedFiles`、`pinnedKeys` 和 `diagnostics`。
+- **诊断信息**：`GET /api/v1/config` 响应的 `warnings` 字段返回当前生效的诊断（含因不信任被跳过的文件、`policy.toml` 被忽略的未知字段）；Desktop App 与 Web 在启动及热重载时会在右下角弹出“配置告警 / Configuration warning”提示卡片（同一诊断去重展示，消失后再次出现会重新提醒）。TUI 在对话区显示对应告警，CLI `-p` 输出到 stderr。`ManagedPolicyService` 另暴露 `loadedFiles`、`skippedFiles`、`pinnedKeys` 和 `diagnostics`。
 
 ## 测试配置包
 

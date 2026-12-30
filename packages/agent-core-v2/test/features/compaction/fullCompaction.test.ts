@@ -27,9 +27,11 @@ import {
   COMPACTION_TOOL_RESULT_STUB,
   planCompactionCut,
   POST_COMPACT_PRESERVED_TAIL_NOTE,
+  shrinkCompactionHistoryAfterOverflow,
   fullCompactionActiveTurnIdKey,
   fullCompactionConsecutiveOverflowCompactionsKey,
   fullCompactionLastCompactedTokenCountKey,
+  fullCompactionObservedMaxContextTokensByModelKey,
 } from '#/features/compaction/fullCompactionService';
 import { DEFAULT_COMPACTION_CONFIG } from '#/features/compaction/strategy';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
@@ -149,32 +151,32 @@ describe('compaction request budget', () => {
     ...overrides,
   });
 
-  it('uses the anchor grand total plus tool stubs, instruction, and two percent margin without accumulating it', () => {
+  it('counts the anchor, tool stubs and instruction once without padding the input', () => {
     const args = input({ toolStubTokens: 30 });
-    expect(compactionRequestBudget(args)).toEqual({ estimatedTokens: 21_000, usedTokens: 1_244 });
-    expect(compactionRequestBudget(args).usedTokens).toBe(1_244);
+    expect(compactionRequestBudget(args)).toEqual({ estimatedTokens: 21_000, usedTokens: 1_044 });
+    expect(compactionRequestBudget(args).usedTokens).toBe(1_044);
     expect(args.estimatedRequestTokens).toBe(21_000);
   });
 
-  it('uses the measured lower bound for overflow detection without adding the completion margin', () => {
+  it('uses measured usage as a lower bound for overflow detection', () => {
     expect(compactionRequestBudget(input({ estimatedRequestTokens: 500 }))).toEqual({
       estimatedTokens: 1_014,
-      usedTokens: 1_214,
+      usedTokens: 1_014,
     });
   });
 
   it('excludes anchor output tokens when includeAnchorOutput is false', () => {
-    expect(compactionRequestBudget(input({ includeAnchorOutput: false })).usedTokens).toBe(1_114);
+    expect(compactionRequestBudget(input({ includeAnchorOutput: false })).usedTokens).toBe(914);
   });
 
   it('uses numeric grand totals when cache read details are unreported', () => {
     expect(compactionRequestBudget(input({
       anchorUsage: { inputOther: 800, inputCacheCreation: 0, output: 100 },
-    })).usedTokens).toBe(1_114);
+    })).usedTokens).toBe(914);
   });
 
   it('uses the shrunk prefix estimate after overflow shrink instead of the pre-shrink anchor', () => {
-    expect(compactionRequestBudget(input({ droppedCount: 2, estimatedRequestTokens: 4_000 })).usedTokens).toBe(4_200);
+    expect(compactionRequestBudget(input({ droppedCount: 2, estimatedRequestTokens: 4_000 })).usedTokens).toBe(4_000);
   });
 
   it.each([
@@ -183,13 +185,13 @@ describe('compaction request budget', () => {
     ['non-finite', { ...usage, output: Infinity }],
     ['invalid', { ...usage, inputOther: Number.NaN }],
   ] as const)('falls back to the estimated request size with %s anchor usage', (_label, anchorUsage) => {
-    expect(compactionRequestBudget(input({ anchorUsage })).usedTokens).toBe(21_200);
+    expect(compactionRequestBudget(input({ anchorUsage })).usedTokens).toBe(21_000);
   });
 
   it('keeps exhausted windows anchored to measured usage', () => {
     expect(compactionRequestBudget(input({
       anchorUsage: { ...usage, inputOther: 10_000 },
-    })).usedTokens).toBe(10_414);
+    })).usedTokens).toBe(10_214);
   });
 
   it('returns undefined when the configured window or fallback estimate is unavailable', () => {
@@ -5389,6 +5391,90 @@ describe('FullCompaction cache probe', () => {
 
 });
 
+describe('Responses compaction request window', () => {
+  const model = useTestkitModel({
+    roleOf: ({ view }) =>
+      view.messages.at(-1)?.text.includes('Create a handoff summary for the') ? 'compaction' : undefined,
+  });
+
+  const provider = { ...CATALOGUED_PROVIDER, type: 'openai_responses', model: 'gpt-test' } as const;
+  const modelCapabilities = { ...CATALOGUED_MODEL_CAPABILITIES, maxContextSize: 80_000 };
+
+  it('leaves the history intact without sending a request when the instruction alone exceeds the window', async () => {
+    const ctx = await openTestAgent({ model: model(), initialConfig: { providers: {} } });
+    await ctx.restorePersisted();
+    ctx.configure({ provider, modelCapabilities: { ...modelCapabilities, maxContextSize: 1024 } });
+    ctx.appendExchange(1, 'Last question', 'Last reply', 100);
+    const before = ctx.context.history();
+    const failed = ctx.once('error');
+    await ctx.rpc.beginCompaction({});
+    await failed;
+
+    expect(model().requests()).toHaveLength(0);
+    expect(ctx.context.history()).toEqual(before);
+  });
+
+  it('stops after a remote overflow when the fixed tool definitions alone exceed the retry window', async () => {
+    const ctx = await openTestAgent({ model: model(), initialConfig: { providers: {} } });
+    await ctx.restorePersisted();
+    ctx.get(IAgentToolRegistryService).register(stubNativeTool({
+      name: 'LargeSchema',
+      description: 'tool description '.repeat(6_000),
+      parameters: { type: 'object', properties: {} },
+      execute: () => ({ output: 'ok' }),
+    }));
+    ctx.configure({ provider, modelCapabilities: { ...modelCapabilities, maxContextSize: 16_000 }, tools: ['LargeSchema'] });
+    ctx.appendExchange(1, 'Earlier question', 'Earlier reply', 6_000);
+    ctx.appendExchange(2, 'Last question', 'Last reply', 12_000);
+    const before = ctx.context.history();
+    model().lane('compaction').script(httpError(400, { message: 'Context length exceeded' }));
+
+    const failed = ctx.once('error');
+    await ctx.rpc.beginCompaction({});
+    await failed;
+
+    expect(model().requests()).toHaveLength(1);
+    expect(ctx.context.history()).toEqual(before);
+  });
+
+  it('shrinks an over-budget Responses summary before using the only allowed request', async () => {
+    const ctx = await openTestAgent({
+      model: model(),
+      initialConfig: { providers: {}, loopControl: { compactionMaxAttempts: 1 } },
+    });
+    ctx.configure({ provider, modelCapabilities });
+    ctx.appendExchange(1, 'Earlier question', 'Earlier reply', 22_000);
+    ctx.appendExchange(2, 'Keep this recent question', 'A long reply', 82_000);
+    appendContext(
+      ctx.context,
+      createUserMessage('Last question'),
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'Last reply' }],
+        toolCalls: [],
+        usage: { inputOther: 20_000, inputCacheRead: 70_000, inputCacheCreation: 0, output: 1_000 },
+      },
+    );
+    model().lane('compaction').script(say('<summary>Ready to continue.</summary>'));
+    model().script(say('Continued.'));
+
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Continue.' }] });
+    const events = await ctx.untilTurnEnd();
+
+    const requests = model().requests('compaction');
+    expect(requests).toHaveLength(1);
+    expect((requests[0]!.body as { max_output_tokens: number }).max_output_tokens).toBeGreaterThanOrEqual(16);
+    expect(sentTexts(requests[0])).not.toContain('Earlier question');
+    expect(sentTexts(requests[0])).toContain('Keep this recent question');
+    expect(sentTexts(requests[0])).toContain('Last question');
+    expect(ctx.get(IAgentStateService).get(fullCompactionObservedMaxContextTokensByModelKey).size).toBe(0);
+    expect(events).toContainEqual(expect.objectContaining({ event: 'compaction.completed' }));
+    expect(events).toContainEqual(
+      expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }),
+    );
+  });
+});
+
 describe('FullCompaction request window', () => {
   const model = useTestkitModel();
   const NEAR_WINDOW = 80_000;
@@ -5400,7 +5486,7 @@ describe('FullCompaction request window', () => {
   function appendNearWindowHistory(ctx: TestAgentContext): void {
     ctx.appendExchange(1, 'old user one', `old assistant one ${'a'.repeat(200_000)}`, 14_000);
     ctx.appendExchange(2, 'mid user two', `mid assistant two ${'b'.repeat(80_000)}`, 20_000);
-    ctx.appendExchange(3, 'recent user three', `recent assistant three ${'c'.repeat(1_000)}`, 36_000);
+    ctx.appendExchange(3, 'recent user three', `recent assistant three ${'c'.repeat(1_000)}`, 70_000);
   }
 
   it('sends the full history on the first request when it already fits the budget', async () => {
@@ -5522,7 +5608,7 @@ describe('FullCompaction request window', () => {
         step,
         `user ${step}`,
         `assistant ${step} ${'lorem ipsum '.repeat(15_000)}`,
-        step === 4 ? 210_000 : 0,
+        step === 4 ? 220_000 : 0,
       );
     }
     model().lane('compaction').script(say('Full-history summary.'));
@@ -5562,7 +5648,7 @@ describe('FullCompaction request window', () => {
         step,
         `user ${step}`,
         `assistant ${step} ${'lorem ipsum '.repeat(15_000)}`,
-        step === 4 ? 210_000 : 0,
+        step === 4 ? 220_000 : 0,
       );
     }
     const previousHistory = ctx.context.history().map(messageText);
@@ -5877,12 +5963,7 @@ describe('FullCompaction default-threshold invariants', () => {
 
   it('keeps auto and manual compaction cache-safe and below the default waterline on the same model', async () => {
     const window = 262_144;
-    const waterline = Math.min(
-      window * DEFAULT_COMPACTION_CONFIG.triggerRatio,
-      window - DEFAULT_COMPACTION_CONFIG.reservedContextSize,
-    );
-    expect(DEFAULT_COMPACTION_CONFIG.triggerRatio).toBe(0.85);
-    expect(DEFAULT_COMPACTION_CONFIG.reservedContextSize).toBe(50_000);
+    const waterline = window * 0.85;
     const ctx = await openTestAgent({ model: model(), initialConfig: { providers: {} } });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
@@ -5892,8 +5973,8 @@ describe('FullCompaction default-threshold invariants', () => {
     await ctx.restorePersisted();
 
     model().script(
-      withUsage({ input: 150_000, output: 200 }, say('first reply')),
-      withUsage({ input: 212_100, output: 100 }, say('second reply')),
+      withUsage({ input: 212_100, output: 200 }, say('first reply')),
+      withUsage({ input: Math.ceil(waterline), output: 100 }, say('second reply')),
     );
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'FIRST-ANCHOR' }] });
     expect(await ctx.untilTurnEnd()).toContainEqual(expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }));
@@ -5916,7 +5997,6 @@ describe('FullCompaction default-threshold invariants', () => {
     const autoTokensAfter = ctx.get(IAgentStateService).get(fullCompactionLastCompactedTokenCountKey);
     expect(autoTokensAfter).not.toBeNull();
     expect(autoTokensAfter!).toBeLessThanOrEqual(waterline);
-    expect(autoTokensAfter!).toBeLessThan(window - DEFAULT_COMPACTION_CONFIG.reservedContextSize + 1);
     expect(mainAfterAuto.view.messages[0]?.text).toBe('FIRST-ANCHOR');
     expect(mainAfterAuto.view.messages.at(-1)?.text).toBe('LATEST-AUTO-QUESTION');
 
@@ -6051,7 +6131,7 @@ describe('FullCompaction default-threshold invariants', () => {
     ctx.get(IAgentLoopService).update({ thinkingLevel: 'medium' });
     model().script(
       withUsage({ input: 1_000, output: 60 }, say('ready')),
-      withUsage({ input: 156_000, output: 200 },
+      withUsage({ input: 170_000, output: 200 },
         thinkSigned('checking', 'sig_step', call('Read', { path: 'package.json' }, { id: 'call_read' }))),
       say('done'),
     );
@@ -6527,6 +6607,45 @@ describe('FullCompaction default-threshold invariants', () => {
       { role: 'assistant', text: expect.stringContaining('latest step') },
     ]);
     await ctx.expectResumeMatches();
+  });
+
+  it('steps down across five fallback ratios so a 1M history converges onto a 128k window within five attempts', async () => {
+    const unitMessages = Array.from({ length: 100 }, (_, i) => createUserMessage(`m-${String(i)}`));
+    expect(
+      [1, 2, 3, 4, 5, 6].map(
+        (attempt) => shrinkCompactionHistoryAfterOverflow(unitMessages, () => 10, undefined, attempt).length,
+      ),
+    ).toEqual([70, 60, 50, 40, 35, 35]);
+
+    const ctx = await openTestAgent({ model: model(), initialConfig: { providers: {} } });
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, maxContextSize: 128_000 },
+    });
+    await ctx.restorePersisted();
+
+    for (let i = 1; i <= 40; i++) {
+      ctx.appendExchange(i, `user ${String(i)}`, `assistant ${String(i)}`, i * 20_000);
+    }
+
+    model().lane('compaction').script(
+      httpError(400, { message: 'Context length exceeded' }),
+      httpError(400, { message: 'Context length exceeded' }),
+      httpError(400, { message: 'Context length exceeded' }),
+      httpError(400, { message: 'Context length exceeded' }),
+      say('Converged onto 128k window.'),
+    );
+
+    const completed = ctx.once('compaction.completed');
+    await ctx.rpc.beginCompaction({});
+    await completed;
+
+    const compactions = model().requests('compaction');
+    expect(compactions).toHaveLength(5);
+    // 40 exchanges (~780k prefix before the preserved 40th step) shrink via 0.7 -> 0.6 -> 0.5 -> 0.4
+    // down to < 10% of the prefix (<= 66k tokens), well inside the 128k target window.
+    expect(compactions[4]!.view.messages.length).toBeLessThanOrEqual(9);
+    expect(compactions[4]!.view.messages.length).toBeGreaterThanOrEqual(3);
   });
 });
 

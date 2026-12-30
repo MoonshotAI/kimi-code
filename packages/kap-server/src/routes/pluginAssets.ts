@@ -157,6 +157,7 @@ export function registerPluginAssetRoutes(
       description: 'Serve the sandboxed plugin frontend bridge ES module',
       tags: ['plugins'],
       operationId: 'getPluginRuntimeBridgeJs',
+      hide: true,
     },
     (req, reply) =>
       serveAuthorizedRuntimeStatic(
@@ -185,6 +186,7 @@ export function registerPluginAssetRoutes(
       description: 'Serve the native Kimi Code harmonious .kc-* stylesheet for sandboxed plugins',
       tags: ['plugins'],
       operationId: 'getPluginRuntimeKimiUiCss',
+      hide: true,
     },
     (req, reply) =>
       serveAuthorizedRuntimeStatic(
@@ -214,6 +216,7 @@ export function registerPluginAssetRoutes(
       description: 'Serve the sandboxed plugin iframe bootstrap HTML document with baked entry',
       tags: ['plugins'],
       operationId: 'getPluginRuntimeHostHtml',
+      hide: true,
     },
     async (req, reply) => {
       const assetReply = reply as unknown as PluginAssetsReply;
@@ -300,6 +303,7 @@ export function registerPluginAssetRoutes(
       description: 'Serve an isolated static asset from an enabled UI plugin with dynamic CSP',
       tags: ['plugins'],
       operationId: 'getPluginAsset',
+      hide: true,
     },
     async (req, reply) => {
       const assetReply = reply as unknown as PluginAssetsReply;

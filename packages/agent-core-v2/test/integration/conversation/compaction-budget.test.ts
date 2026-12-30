@@ -119,6 +119,7 @@ test('keeps the original history if the summary would silently discard pending i
 
 test('keeps the first user request when the latest reply competes for space and the summary input shrinks', async ({ agent, model }) => {
   agent.configure({ ...config, tools: ['Read'] });
+  agent.kimiConfig = { ...agent.kimiConfig, loopControl: { reservedContextSize: 50_000 } };
   const first = `Only inspect these files. ${'q'.repeat(540_000)}`;
   const latest = `Latest findings ${'r'.repeat(64_000)}`;
   agent.appendExchange(1, first, 'started', 191_000);

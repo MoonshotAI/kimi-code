@@ -66,7 +66,7 @@ export interface FakeModel {
   script(...steps: readonly Step[]): Lane;
   scriptFor(firstUserTextIncludes: string, ...steps: readonly Step[]): Lane;
   lane(name: string): Lane;
-  route(name: string, match: LaneMatcher): Lane;
+  route(name: string, match: LaneMatcher, cacheRole?: BuiltInLaneName): Lane;
   refuseWhile(reason: string, matches: LaneMatcher, error: RefusalOptions): void;
   hold(name: string): Hold;
   holdTimeout(error: unknown): HoldTimeout | undefined;
@@ -79,6 +79,8 @@ export interface FakeModel {
   callId(requestIndex: number, callIndex: number): string;
   uploads(): readonly FileUpload[];
   holdUploads(): void;
+  goOffline(): Promise<void>;
+  goOnline(): Promise<void>;
   promptCache(): readonly PromptCacheEntry[];
   expectCacheBreak(reason: string, options?: CacheBreakOptions): void;
   allowCacheBreak(request: number, reason: string): void;
@@ -149,10 +151,14 @@ export class FakeModelImpl implements FakeModel {
   }
 
   get origin(): string {
+    return this.listening().origin;
+  }
+
+  private listening(): HttpEndpoint {
     if (this.endpoint === undefined) {
       throw new TestkitError('The fake model is not listening; call listen() or create it with startFakeModel()');
     }
-    return this.endpoint.origin;
+    return this.endpoint;
   }
 
   get baseUrl(): string {
@@ -190,11 +196,11 @@ export class FakeModelImpl implements FakeModel {
     return lane;
   }
 
-  route(name: string, match: LaneMatcher): Lane {
+  route(name: string, match: LaneMatcher, cacheRole?: BuiltInLaneName): Lane {
     if (this.builtIn.has(name) || this.routes.some((route) => route.name === name)) {
       throw new TestkitError(`A lane named ${JSON.stringify(name)} already exists`);
     }
-    const lane = new LaneState(name, 'fail', (step) => this.onScripted(step), this.closing.signal, match);
+    const lane = new LaneState(name, 'fail', (step) => this.onScripted(step), this.closing.signal, match, cacheRole);
     this.routes.push(lane);
     return lane;
   }
@@ -260,6 +266,14 @@ export class FakeModelImpl implements FakeModel {
 
   holdUploads(): void {
     this.uploadsHeld = true;
+  }
+
+  async goOffline(): Promise<void> {
+    await this.listening().offline();
+  }
+
+  async goOnline(): Promise<void> {
+    await this.listening().online();
   }
 
   promptCache(): readonly PromptCacheEntry[] {
@@ -391,7 +405,7 @@ export class FakeModelImpl implements FakeModel {
     let role: BuiltInLaneName;
     try {
       lane = this.classify(facts);
-      role = promptCacheRoleOf(facts, this.options.roleOf);
+      role = lane.cacheRole ?? promptCacheRoleOf(facts, this.options.roleOf);
     } catch (error) {
       this.problem(`could not route ${incoming.method} ${incoming.path} (first user text ${JSON.stringify(facts.firstUserText)}): ${messageOf(error)}`);
       respondEncoded(sink, codec, { status: 400, message: 'testkit could not route this request', type: 'testkit_error' });

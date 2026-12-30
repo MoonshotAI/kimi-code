@@ -21,7 +21,7 @@ import {
   markTranscriptComponentTurnId,
 } from '../utils/transcript-component-metadata';
 import { nextTranscriptId } from '../utils/transcript-id';
-import { TurnTimeline } from '../utils/turn-timeline';
+import { isToolCallId, TurnTimeline } from '../utils/turn-timeline';
 import type {
   AppState,
   Elapsed,
@@ -363,6 +363,13 @@ export class StreamingUIController {
     if (target === undefined) return false;
     target.setBackgroundTaskTerminalStatus(args.status, { errorText: args.errorText });
     return true;
+  }
+
+  markCommandBackgrounded(toolCallId: string): void {
+    const tc = this._pendingToolComponents.get(toolCallId);
+    if (tc?.toolCallView.name !== 'Bash') return;
+    if (isToolCallId(toolCallId)) this.timeline.callResult(toolCallId);
+    tc.markCommandBackgrounded();
   }
 
   markSubagentBackgrounded(agentId: string | undefined): boolean {

@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { say } from '@moonshot-ai/testkit/model';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   conversation,
@@ -59,15 +59,28 @@ describe('a first-time user without a project', () => {
   it('signs in from the sidebar, sees the account name and can send feedback', async () => {
     await signIn(running());
     const account = sidebar().getByRole('button', { name: new RegExp(running().kimi.nickname) });
-    for (const way of [label.cancel, label.close]) {
+    const track = vi.fn();
+    vi.stubGlobal('kimiDesktop', { track });
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const openFromSidebar = async (): Promise<void> => {
       await press(() => account);
       await press(() => screen.getByRole('menuitem', { name: label.feedback }));
+    };
+    for (const [source, open, way] of [
+      ['user_menu', openFromSidebar, label.cancel],
+      ['command', () => sendMessage('/feedback'), label.close],
+    ] as const) {
+      await open();
       const feedback = await eventually(() =>
         screen.getByRole('dialog', { name: label.feedbackDialog }),
       );
       await press(() => within(feedback).getByRole('button', { name: way }));
       await eventually(() =>
         expect(screen.queryByRole('dialog', { name: label.feedbackDialog })).toBeNull(),
+      );
+      expect(track).toHaveBeenCalledWith(
+        'global_feedback_dialog',
+        expect.objectContaining({ action: 'opened', source }),
       );
     }
     await signOut(running());

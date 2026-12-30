@@ -161,6 +161,30 @@ describe('BusinessSystemPromptService', () => {
     });
   });
 
+  it('refreshes on the first new session after five minutes and serves the update to later sessions', async () => {
+    vi.useFakeTimers();
+    try {
+      services.accountReply('workspaces', { status: 200, body: BUSINESS_WORKSPACES });
+      services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, { enabled: true, system_prompt: 'V1' });
+      const service = createService('u_business');
+      await expect(service.captureForNewSession()).resolves.toBe('V1');
+
+      services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, { enabled: true, system_prompt: 'V2' });
+      await vi.advanceTimersByTimeAsync(5 * 60_000 - 1);
+      await expect(service.captureForNewSession()).resolves.toBe('V1');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(services.requests('client-configs')).toHaveLength(1);
+
+      await expect(service.captureForNewSession()).resolves.toBe('V1');
+      await vi.waitFor(async () => {
+        await expect(service.captureForNewSession()).resolves.toBe('V2');
+      });
+      expect(services.requests('client-configs')).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('skips the business_system_prompt request in a personal workspace', async () => {
     services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, {
       enabled: true,

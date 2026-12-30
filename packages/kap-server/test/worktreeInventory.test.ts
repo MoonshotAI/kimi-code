@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 
@@ -125,7 +125,7 @@ describe('server-v2 worktree inventory', () => {
     await eventually(async () => {
       const sized = await listWorktrees();
       expect(sized.items.every((item) => item.size_status === 'ready')).toBe(true);
-      expect(sized.items.find((item) => item.path === path)?.size_bytes).toBeGreaterThan(0);
+      expect(sized.items.find((item) => item.path === slashPathOf(path))?.size_bytes).toBeGreaterThan(0);
       expect(sized.total_size_bytes).toBe(
         sized.items.reduce((total, item) => total + (item.size_bytes ?? 0), 0),
       );
@@ -147,8 +147,8 @@ describe('server-v2 worktree inventory', () => {
 
   it('dedupes git scans per repository and reuses unchanged listings across polls', async () => {
     const { root } = await project('cache-repo');
-    const first = join(fixture.scratch, 'cache-one');
-    const second = join(fixture.scratch, 'cache-two');
+    const first = slashPathOf(join(fixture.scratch, 'cache-one'));
+    const second = slashPathOf(join(fixture.scratch, 'cache-two'));
     gitOutput(root, 'worktree', 'add', '-q', '-b', 'one', first);
     expect((await post<{ id: string }>('/workspaces', { root: first })).code).toBe(0);
     const plain = join(fixture.scratch, 'plain-folder');
@@ -163,9 +163,9 @@ describe('server-v2 worktree inventory', () => {
       clock.mockRestore();
       listSpy.mockRestore();
     });
-    const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+    const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => slashPathOf(cwd) === slashPathOf(root)).length;
     const mine = async () =>
-      (await listWorktrees()).items.filter((item) => item.repo_root === root).map((item) => item.path);
+      (await listWorktrees()).items.filter((item) => item.repo_root === slashPathOf(root)).map((item) => item.path);
 
     expect(await mine()).toEqual([first]);
     expect(repoCalls()).toBe(1);
@@ -183,7 +183,7 @@ describe('server-v2 worktree inventory', () => {
 
   it('shares one in-flight scan across concurrent ordinary reads', async () => {
     const { root, workspaceId } = await project('flight-shared');
-    const linked = join(fixture.scratch, 'flight-shared-wt');
+    const linked = slashPathOf(join(fixture.scratch, 'flight-shared-wt'));
     gitOutput(root, 'worktree', 'add', '-q', '-b', 'flight-shared', linked);
     const service = new SessionWorktreeService(fixture.server.core);
     scopedServices.push(service);
@@ -203,7 +203,7 @@ describe('server-v2 worktree inventory', () => {
 
     expect(first.items.map((item) => item.path)).toEqual([linked]);
     expect(second.items).toEqual(first.items);
-    expect(worktreeList.mock.calls.filter(([cwd]) => cwd === root)).toHaveLength(1);
+    expect(worktreeList.mock.calls.filter(([cwd]) => slashPathOf(cwd) === slashPathOf(root))).toHaveLength(1);
     expect(sessionList.mock.calls.filter(([query]) => query.includeArchived === true)).toHaveLength(1);
   });
 
@@ -222,7 +222,7 @@ describe('server-v2 worktree inventory', () => {
     });
 
     await listWorktrees();
-    const initialCalls = listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+    const initialCalls = listSpy.mock.calls.filter(([cwd]) => slashPathOf(cwd) === slashPathOf(root)).length;
     expect((await listedAt(path))?.sessions.map((ref) => ref.id)).toEqual([session.id]);
 
     offset = 45_500;
@@ -236,28 +236,28 @@ describe('server-v2 worktree inventory', () => {
     offset = 46_100;
     expect((await deleteSession(forked.data.id)).data.deleted).toBe(true);
     expect((await listedAt(path))?.sessions.map((ref) => ref.id)).toEqual([session.id]);
-    expect(listSpy.mock.calls.filter(([cwd]) => cwd === root)).toHaveLength(initialCalls);
+    expect(listSpy.mock.calls.filter(([cwd]) => slashPathOf(cwd) === slashPathOf(root))).toHaveLength(initialCalls);
   });
 
   it('matches sessions by directory boundary rather than string prefix', async () => {
     const { root, workspaceId } = await project('boundary');
-    const app = join(fixture.scratch, 'app');
-    const other = join(fixture.scratch, 'app-other');
+    const app = slashPathOf(join(fixture.scratch, 'app'));
+    const other = slashPathOf(join(fixture.scratch, 'app-other'));
     gitOutput(root, 'worktree', 'add', '-q', '-b', 'app', app);
     gitOutput(root, 'worktree', 'add', '-q', '-b', 'app-other', other);
     expect((await post<Session>('/sessions', { workspace_id: workspaceId, cwd: other, title: 'Other' })).code).toBe(0);
 
-    const mine = (await listWorktrees()).items.filter((item) => item.repo_root === root);
+    const mine = (await listWorktrees()).items.filter((item) => item.repo_root === slashPathOf(root));
     expect(mine.find((item) => item.path === app)?.sessions).toEqual([]);
     expect(mine.find((item) => item.path === other)?.sessions.map((ref) => ref.title)).toEqual(['Other']);
   });
 
   it('lists worktrees of an independent bare repository from its registered linked checkout', async () => {
     const source = await createRepo('bare-source');
-    const bare = join(fixture.scratch, 'bare-source.git');
+    const bare = slashPathOf(join(fixture.scratch, 'bare-source.git'));
     gitOutput(fixture.scratch, 'clone', '-q', '--bare', source, bare);
-    const linked = join(fixture.scratch, 'bare-linked');
-    const sibling = join(fixture.scratch, 'bare-sibling');
+    const linked = slashPathOf(join(fixture.scratch, 'bare-linked'));
+    const sibling = slashPathOf(join(fixture.scratch, 'bare-sibling'));
     gitOutput(bare, 'worktree', 'add', '-q', '--detach', linked, 'HEAD');
     gitOutput(bare, 'worktree', 'add', '-q', '-b', 'sibling', sibling, 'HEAD');
     expect((await post<{ id: string }>('/workspaces', { root: linked })).code).toBe(0);
@@ -271,7 +271,8 @@ describe('server-v2 worktree inventory', () => {
     );
   });
 
-  it('caps concurrent size measurements and refreshes without blocking on du', async () => {
+  // The size cases marked for macOS and Linux hold or fail `du`; on Windows sizes come from walking the folder.
+  it.skipIf(process.platform === 'win32')('caps concurrent size measurements and refreshes without blocking on du', async () => {
     const { root } = await project('size-cap');
     const count = WORKTREE_SIZE_CONCURRENCY + 3;
     const expectedPaths = new Set<string>();
@@ -340,7 +341,7 @@ describe('server-v2 worktree inventory', () => {
     expect(duCwds.filter((cwd) => expectedPaths.has(cwd))).toHaveLength(count);
   });
 
-  it('keeps failed size measurements settled until an explicit refresh', async () => {
+  it.skipIf(process.platform === 'win32')('keeps failed size measurements settled until an explicit refresh', async () => {
     const { root } = await project('size-failed');
     const path = join(fixture.scratch, 'size-failed-one');
     gitOutput(root, 'worktree', 'add', '-q', '-b', 'failed-one', path);
@@ -390,11 +391,14 @@ describe('server-v2 worktree inventory', () => {
     expect(targetDuCalls).toBe(2);
   });
 
-  it.skipIf(process.platform === 'win32')('falls back to walking when du cannot be spawned', async () => {
+  it('adds up subfolders without following links when it walks the folder, as on Windows', async () => {
     const { root } = await project('size-no-du');
     const path = join(fixture.scratch, 'size-no-du-one');
     gitOutput(root, 'worktree', 'add', '-q', '-b', 'no-du-one', path);
-    await writeFile(join(path, 'payload.bin'), 'x'.repeat(4096));
+    const packages = join(path, 'packages', 'app');
+    await mkdir(packages, { recursive: true });
+    await writeFile(join(packages, 'payload.bin'), Buffer.alloc(3 * 1024 * 1024, 'x'));
+    await symlink(path, join(packages, 'linked-back'), 'junction');
     const realSpawn = HostProcessService.prototype.spawn;
     const spawnSpy = vi.spyOn(HostProcessService.prototype, 'spawn').mockImplementation(async function (
       this: HostProcessService,
@@ -413,7 +417,8 @@ describe('server-v2 worktree inventory', () => {
     await eventually(async () => {
       const item = await listedAt(path);
       expect(item?.size_status).toBe('ready');
-      expect(item?.size_bytes).toBeGreaterThanOrEqual(4096);
+      expect(item?.size_bytes).toBeGreaterThanOrEqual(3 * 1024 * 1024);
+      expect(item?.size_bytes).toBeLessThan(6 * 1024 * 1024);
     });
   });
 
@@ -441,7 +446,7 @@ describe('server-v2 worktree inventory', () => {
     });
   });
 
-  it('keeps aborted size jobs visible to shutdown until their child processes settle', async () => {
+  it.skipIf(process.platform === 'win32')('keeps aborted size jobs visible to shutdown until their child processes settle', async () => {
     const { root } = await project('size-abort-close');
     const path = join(fixture.scratch, 'size-abort-close-wt');
     gitOutput(root, 'worktree', 'add', '-q', '-b', 'size-abort-close', path);
@@ -493,7 +498,7 @@ describe('server-v2 worktree inventory', () => {
     expect(closed).toBe(true);
   });
 
-  it('omits size_status for legacy clients and waits for refresh=sizes to settle', async () => {
+  it.skipIf(process.platform === 'win32')('omits size_status for legacy clients and waits for refresh=sizes to settle', async () => {
     const { root } = await project('size-legacy');
     const count = WORKTREE_SIZE_CONCURRENCY + 2;
     const expectedPaths = new Set<string>();

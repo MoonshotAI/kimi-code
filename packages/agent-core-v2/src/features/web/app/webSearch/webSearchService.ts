@@ -57,8 +57,8 @@ export class WebSearchProviderService implements IWebSearchProviderService {
 
   private configuredSearch(): (ServicesConfig['moonshotSearch'] & { baseUrl: string }) | undefined {
     const search = this.config.get<ServicesConfig>(SERVICES_SECTION)?.moonshotSearch;
-    if (search?.baseUrl === undefined) return undefined;
-    return search as ServicesConfig['moonshotSearch'] & { baseUrl: string };
+    const baseUrl = nonEmptyString(search?.baseUrl);
+    return baseUrl === undefined ? undefined : { ...search, baseUrl };
   }
 
   private modelSearchProvider(modelAlias?: string):

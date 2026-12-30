@@ -290,6 +290,58 @@ describe('server-v2 OpenAPI', () => {
       }
     }
   });
+
+  it('keeps experimental ui_plugins routes and WebSocket frames out of published contracts while retaining base plugin routes', async () => {
+    const doc = await fetchPublishedOpenApi();
+    const paths = asRecord(doc['paths']);
+
+    expect(paths['/api/v1/plugins']).toBeDefined();
+    expect(paths['/api/v1/plugins/marketplace']).toBeDefined();
+    expect(paths['/api/v1/plugins/preview']).toBeDefined();
+    expect(paths['/api/v1/plugins/{tail}']).toBeDefined();
+    expect(paths['/api/v1/plugins{reload}']).toBeDefined();
+
+    for (const hiddenPath of [
+      '/api/v1/plugins/custom-marketplaces',
+      '/api/v1/plugins/{plugin_id}/governance',
+      '/api/v1/plugins/{plugin_id}/settings',
+      '/api/v1/plugins/{plugin_id}/settings:resolve',
+      '/api/v1/plugins/{plugin_id}/kv',
+      '/api/v1/plugins/{plugin_id}/kv/{key}',
+      '/api/v1/plugins/{plugin_id}/fs:read',
+      '/api/v1/plugins/{plugin_id}/fs:write',
+      '/api/v1/plugins/{plugin_id}/fs:list',
+      '/api/v1/plugins/{plugin_id}/fs:delete',
+      '/api/v1/plugins/{plugin_id}/worktrees:check-merged',
+      '/api/v1/plugins/{plugin_id}/workspace:git-status',
+      '/api/v1/plugins/{plugin_id}/workspace:list-files',
+      '/api/v1/plugins/{plugin_id}/workspace:read-text',
+      '/api/v1/plugins/{plugin_id}/diagnostics',
+      '/api/v1/plugins/{plugin_id}/mcp/{server_name}/tools/{tool_name}:call',
+      '/api/v1/plugins/{plugin_id}/mcp/{server_name}/tools/{tail}',
+      '/api/v1/plugins/{plugin_id}/backend:call',
+      '/api/v1/plugins/{plugin_id}/providers',
+      '/api/v1/plugins/{plugin_id}/providers/{provider_id}',
+      '/api/v1/plugins/{plugin_id}/net:fetch',
+      '/api/v1/plugins/{plugin_id}/package',
+    ]) {
+      expect(paths[hiddenPath], hiddenPath).toBeUndefined();
+    }
+    expect(Object.keys(paths).filter((path) => path.startsWith('/api/v1/plugin-assets/'))).toEqual([]);
+
+    const asyncRes = await fetch(`${sharedServer().base}/asyncapi.json`, {
+      headers: sharedAuthHeaders(),
+    } as never);
+    expect(asyncRes.status).toBe(200);
+    const asyncDoc = (await asyncRes.json()) as Record<string, unknown>;
+    const componentMessages = asRecord(asRecord(asyncDoc['components'])['messages']);
+    const channelMessages = asRecord(asRecord(asRecord(asyncDoc['channels'])['kimiCodeWebSocket'])['messages']);
+
+    expect(componentMessages['subscribe']).toBeDefined();
+    expect(componentMessages['turns']).toBeDefined();
+    expect(Object.keys(componentMessages).filter((key) => key.startsWith('plugin_'))).toEqual([]);
+    expect(Object.keys(channelMessages).filter((key) => key.startsWith('plugin_'))).toEqual([]);
+  });
 });
 
 function asRecord(value: unknown): Record<string, unknown> {

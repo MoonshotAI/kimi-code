@@ -24,6 +24,7 @@ interface TuiInternals {
 }
 
 type TranscriptConfig = KimiTUIStartupInput['tuiConfig']['transcript'];
+type TuiMode = KimiTUIStartupInput['tuiConfig']['tuiMode'];
 type EmittedEvent = Record<string, unknown> & { readonly type: Event['type'] };
 
 export interface LiveTui {
@@ -46,7 +47,7 @@ export interface FakeSession {
 
 const UNFOLDED: TranscriptConfig = { toolCallDensity: 'ungrouped', thinking: 'ungrouped' };
 
-const startup = (transcript: TranscriptConfig): KimiTUIStartupInput => ({
+const startup = (transcript: TranscriptConfig, tuiMode: TuiMode, tuiDom?: boolean): KimiTUIStartupInput => ({
   cliOptions: {
     session: undefined,
     continue: false,
@@ -68,10 +69,12 @@ const startup = (transcript: TranscriptConfig): KimiTUIStartupInput => ({
     notifications: { enabled: true, condition: 'always' },
     upgrade: { autoInstall: true },
     transcript,
+    tuiMode,
     statusLine: { items: null, command: null },
   },
   version: '0.0.0-test',
   workDir: '/tmp/proj-a',
+  tuiDom,
 });
 
 function fakeSession(id: string, overrides: Record<string, unknown>): FakeSession {
@@ -152,6 +155,8 @@ function plain(lines: readonly string[]): string {
 export async function startLiveTui(
   sessionOverrides: Record<string, unknown> = {},
   transcript: TranscriptConfig = UNFOLDED,
+  tuiMode?: TuiMode,
+  tuiDom?: boolean,
 ): Promise<LiveTui> {
   let created = 0;
   let session = fakeSession('ses-1', sessionOverrides);
@@ -160,7 +165,7 @@ export async function startLiveTui(
     session = fakeSession(`ses-${String(created + 1)}`, sessionOverrides);
     return session;
   };
-  const tui = new KimiTUI(fakeHarness(nextSession) as never, startup(transcript)) as unknown as TuiInternals;
+  const tui = new KimiTUI(fakeHarness(nextSession) as never, startup(transcript, tuiMode, tuiDom)) as unknown as TuiInternals;
   const { state } = tui;
   vi.spyOn(state.ui, 'requestRender').mockImplementation(() => {});
   for (const method of ['setProgress', 'setTitle', 'hideCursor', 'showCursor'] as const) {

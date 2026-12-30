@@ -25,7 +25,7 @@ Once set, **all** Kimi Code data lands under the new path: config, sessions, log
 
 ## Directory layout
 
-```
+```text
 $KIMI_CODE_HOME  (default: ~/.kimi-code)
 ├── config.toml             # User configuration
 ├── tui.toml                # Terminal UI preferences (including auto-update toggle)

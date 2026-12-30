@@ -171,15 +171,6 @@ function payloadOf(type: PanelTabType, value: unknown): Record<string, unknown> 
     case 'btw': return string('parentId') && string('agentId') && Number.isSafeInteger(value['seq']) && (value['seq'] as number) > 0 ? value : null;
     case 'compaction': return string('turnId') && (value['text'] === undefined || string('text')) ? value : null;
     case 'term': return { ...(string('title') ? { title: value['title'] } : {}), ...(string('cwd') ? { cwd: value['cwd'] } : {}) };
-    case 'turn-diff': {
-      const change = value['change'];
-      return string('turnId') && object(change) && typeof change['path'] === 'string' &&
-        typeof change['added'] === 'number' && Number.isFinite(change['added']) &&
-        typeof change['removed'] === 'number' && Number.isFinite(change['removed']) &&
-        (value['sessionId'] === undefined || string('sessionId')) &&
-        (value['cwd'] === undefined || string('cwd')) &&
-        (value['daemonTurnId'] === undefined || Number.isSafeInteger(value['daemonTurnId'])) ? value : null;
-    }
   }
 }
 

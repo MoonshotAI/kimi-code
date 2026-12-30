@@ -47,7 +47,7 @@ If a test deliberately triggers a failure, declare it with `expectFailure(operat
 
 The [corpus directory](corpus/) contains sessions written by published `@moonshot-ai/kimi-code` versions. Import the helpers from `@moonshot-ai/testkit/fixtures`: `releasedCorpora()` lists them, `releasedCorpus(version)` selects one or reports the available versions, and `latestRichCorpus()` selects the highest numeric version with the rich recipe. `installCorpus(corpus, home)` copies its product data into a test home and replaces captured paths, including the workspace folder name under `sessions/` and the project name in `projects.json`; expected snapshots stay in the corpus.
 
-Run `pnpm qa:capture-released <version>` from the repository root to add a corpus. Pass `--interactive` for a single-turn session with a title and last prompt, `--tools` for a Web-server session with `TodoList` and `ReadMediaFile`, or `--interactive-tools` (recent npm versions with KAP server support) for a KAP-driven session with ~20 real tool calls across Bash (foreground/background `disable_timeout`/`timeout`), task stop/wait/output/list, file write/read/edit, search, TodoList, Skill, CronCreate/CronDelete, plan mode and ExitPlanMode, ReadMediaFile (`full_resolution`), FetchURL (loopback), Agent subagents, AskUserQuestion, ExitPlanMode approvals and GetGoal, with interactions answered through `/interactions` and a title and last prompt. Published corpora are never rewritten.
+Run `pnpm qa:capture-released <version>` from the repository root to add a corpus. Pass `--interactive` for a single-turn session with a title and last prompt, `--tools` for a Web-server session with `TodoList` and `ReadMediaFile`, `--undo-and-steer` for a Web-server session with an undone exchange and a message steered into a running answer, or `--interactive-tools` (recent npm versions with KAP server support) for a KAP-driven session with ~20 real tool calls across Bash (foreground/background `disable_timeout`/`timeout`), task stop/wait/output/list, file write/read/edit, search, TodoList, Skill, CronCreate/CronDelete, plan mode and ExitPlanMode, ReadMediaFile (`full_resolution`), FetchURL (loopback), Agent subagents, AskUserQuestion, ExitPlanMode approvals and GetGoal, with interactions answered through `/interactions` and a title and last prompt. Published corpora are never rewritten.
 
 ## A scenario test
 
@@ -138,6 +138,8 @@ Tool calls get deterministic ids, `call_<requestIndex>_<callIndex>`; `model.call
 
 The model also answers the Kimi files API: `POST …/files` stores the upload and returns a ready file object with ID `file-<uploadIndex>`, and `GET …/files/<id>` returns it again. `model.uploads()` lists each upload's filename, purpose, content types and raw body. Use `await upload.fileBytes()` to read the binary file part without converting it to text. Match the upload ID to the URL in the model request first. After `model.holdUploads()`, uploads stay open until the client gives up, and are then recorded as `aborted`.
 
+`await model.goOffline()` drops every connection and refuses new ones, as an outage or a wrong address does. `await model.goOnline()` answers again at the same address. Requests sent in between never arrive, so they are not in `model.requests()`. Both need a listening model, not `model.fetch`.
+
 For OpenAI Responses history, each reasoning item contributes its summary to the assistant's `reasoning` in `request.view.messages`. If the summary has no text, the view joins the item's `reasoning_text` content parts in order. To check which field was sent, inspect `request.body`.
 
 When inspecting Google request history, use the IDs in `request.view.messages` to match results to calls. The view preserves explicit wire IDs. Each call with an omitted ID gets its own ID, and results with omitted IDs match pending calls of the same name in order.
@@ -152,7 +154,8 @@ Requests are sorted into lanes, and each lane has its own script:
 
 - With the `kimi` provider type, the `X-Msh-Client-Metadata` header gives the role: `main`, `subagent` or `compaction`. `model.lane('subagent').script(...)` scripts a subagent.
 - Other provider types send no metadata: requests with tools go to `main`, requests without tools go to `side`. `createFakeModel({ roleOf })` lets a test name the role of such a request from its content, such as a compaction request by its instruction; it returns a built-in lane, or `undefined` to keep the default. The role it names also counts for the prompt cache check. Metadata, where a request has it, wins.
-- `model.route(name, match)` and `model.scriptFor(firstUserTextIncludes, ...)` take requests before the built-in lanes.
+- `model.route(name, match)` and `model.scriptFor(firstUserTextIncludes, ...)` take requests before the built-in lanes. `model.route(name, match, role)` also sets the role these requests have in the prompt cache check.
+- `predictionLane(model)` takes the next-prompt predictions the product sends after a finished turn; script it with `suggest(message)`. Without it they count as main requests. The prompt cache check skips them, so the next main request is compared with the last main one.
 
 ### Strict by default
 

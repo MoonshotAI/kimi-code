@@ -1420,4 +1420,27 @@ describe('ModelPickerDialog folded models', () => {
     expect(onSelect).toHaveBeenCalledOnce();
     expect(onSelect.mock.calls[0]![0].alias).toBe('hidden');
   });
+
+  it('finds a folded model by searching and selects it', async () => {
+    const { state, dom, vt } = await startDomHost({ width: 120, height: 36 });
+    const onSelect = vi.fn();
+    new ModelPickerDialog(dom, state, {
+      models: {
+        main: makeModel('K3 Flash', 'managed:kimi-code'),
+        hidden: makeModel('K3 Legacy', 'managed:kimi-code', { fold: true }),
+      },
+      providers: { 'managed:kimi-code': { displayName: 'Kimi Code' } },
+      currentValue: 'main',
+      currentThinkingEffort: 'on',
+      onSelect,
+      onCancel: vi.fn(),
+    }).open();
+    await settle(vt, (s) => s.some((r) => r.includes('More models (1)')));
+
+    vt.sendInput('legacy');
+    await settle(vt, (s) => s.some((r) => r.includes('▪ K3 Legacy')));
+    vt.sendInput('\r');
+    await settle(vt, () => onSelect.mock.calls.length > 0);
+    expect(onSelect.mock.calls[0]![0].alias).toBe('hidden');
+  });
 });

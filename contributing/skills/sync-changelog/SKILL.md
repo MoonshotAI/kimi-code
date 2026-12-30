@@ -9,4 +9,4 @@ For a published CLI release, use the [CLI changelog workflow](references/cli.md)
 
 ## Desktop update dialog
 
-Read the released desktop version with `node scripts/read-changelog-entries.mjs apps/desktop/CHANGELOG.md <version>`. Draft `release-notes/<version>/changelog.en.md` and `changelog.zh.md`, then run `node scripts/check-desktop-release-notes.mjs release-notes/<version>`. Show both drafts to the release owner and wait for approval before committing or publishing them.
+Read the released desktop version with `node scripts/read-changelog-entries.mjs apps/desktop/CHANGELOG.md <version>`. Draft `release-notes/<version>/changelog.en.md` and `changelog.zh.md`, then run `node scripts/check-desktop-release-notes.mjs release-notes/<version>`. It allows 1 to 10 entries, each with at most 15 English words or 40 Chinese characters. Show both drafts to the release owner and wait for approval before committing or publishing them.
