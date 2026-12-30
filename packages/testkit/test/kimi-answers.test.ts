@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import OpenAI, { APIError } from 'openai';
 import { describe, expect, it } from 'vitest';
 
-import { call, createFakeModel, held, httpError, KIMI_MODELS, kimiModelOptions, reply, say, think, withUsage, type FakeModel, type ReplyStep } from '#/model/index';
+import { call, createFakeModel, finishWith, held, httpError, KIMI_MODELS, kimiModelOptions, reply, say, think, withUsage, type FakeModel, type ReplyStep } from '#/model/index';
 
 interface Recording {
   readonly model: string;
@@ -47,14 +47,15 @@ function post(fake: FakeModel, model: string): Promise<Response> {
 }
 
 /** The same answer as the recorded one, as a test would script it. */
-function scripted({ deltas }: Recording): ReplyStep {
+function scripted({ deltas, ending }: Recording): ReplyStep {
   const text = joined(deltas, 'content');
   const calls = deltas.flatMap((delta) => delta.tool_calls ?? []);
   const reads = calls.filter((fragment) => fragment.id !== undefined).map(({ index, function: { name } }) => {
     const args = calls.filter((fragment) => fragment.index === index).map((fragment) => fragment.function.arguments).join('');
     return call(name!, JSON.parse(args) as Record<string, unknown>, { rawArguments: args });
   });
-  return think(joined(deltas, 'reasoning_content'), reply(...(text === '' ? [] : [say(text)]), ...reads));
+  const answer = think(joined(deltas, 'reasoning_content'), reply(...(text === '' ? [] : [say(text)]), ...reads));
+  return reasonsOf(ending).includes('length') ? finishWith('truncated', answer) : answer;
 }
 
 function joined(deltas: readonly Delta[], field: 'content' | 'reasoning_content'): string {
@@ -82,6 +83,10 @@ function keysOf(value: unknown): unknown {
   return Object.fromEntries(Object.entries(value).filter(([key]) => !OPTIONAL_USAGE.has(key)).map(([key, entry]) => [key, keysOf(entry)]).toSorted(([left], [right]) => String(left).localeCompare(String(right))));
 }
 
+function reasonsOf(ending: readonly unknown[]): (string | null)[] {
+  return (ending as { choices: { finish_reason: string | null }[] }[]).flatMap(({ choices }) => choices.map((choice) => choice.finish_reason));
+}
+
 function middle(numbers: readonly number[]): number {
   return numbers.toSorted((left, right) => left - right)[Math.floor(numbers.length / 2)]!;
 }
@@ -90,13 +95,12 @@ function pieceSize(deltas: readonly Delta[], field: 'content' | 'reasoning_conte
   return middle(deltas.map((delta) => delta[field]?.length ?? 0).filter((length) => length > 0));
 }
 
-const complete = RECORDINGS.filter(({ case: name }) => name !== 'cut-short');
-
-describe.each(complete)('the answer of $model to "$case"', (recording) => {
+describe.each(RECORDINGS)('the answer of $model to "$case"', (recording) => {
   it('arrives in the same order and ends the same way as from the service', async () => {
     const answer = await answerOf(recording.model, scripted(recording));
     expect(orderOf(answer.deltas)).toEqual(orderOf(recording.deltas));
     expect(keysOf(answer.ending)).toEqual(keysOf(recording.ending));
+    expect(reasonsOf(answer.ending)).toEqual(reasonsOf(recording.ending));
     expect(answer.otherLines).toEqual(recording.otherLines);
     expect(joined(answer.deltas, 'content')).toBe(joined(recording.deltas, 'content'));
   });
