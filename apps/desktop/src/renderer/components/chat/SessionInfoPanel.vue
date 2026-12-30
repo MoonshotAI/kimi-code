@@ -5,7 +5,8 @@ import { useSessionInfoItemLayout } from '../../core/composables/useSessionInfoI
 import { sessionInfoCardItemKey, sessionInfoCardKeyFromItem } from '../../core/lib/sessionInfoLayout';
 import { setSessionInfoPanelOpen, useUiPlugins } from '../../client/plugins';
 import { sessionsStore, workspacesStore } from '../../client/stores';
-import { SessionInfoPluginCards } from '../../features';
+import { PanelContextMenu, SessionInfoPluginCards } from '../../features';
+import { usePanelTabContextMenu } from '../../lib/panelTabContextMenu';
 import { sessionWorktreeDisplay, type CompactPhase } from '../../features/support';
 import { useSessionInfo, useWorkspaceViews, type PanelTab } from '../../client/composables';
 import type { PanelLauncherType } from '../../client/panel';
@@ -43,9 +44,28 @@ const emit = defineEmits<{
   showTabs: [];
   compact: [];
   cancelCompact: [];
+  customize: [returnFocus?: HTMLElement];
 }>();
 
 const { t } = useI18n();
+const asideRef = ref<HTMLElement | null>(null);
+const contextMenu = usePanelTabContextMenu({
+  id: 'session-info-panel.context',
+  items: () => [{ id: 'customize-layout', icon: 'sliders', label: t('header.customizeSessionInfo') }],
+  select: (action) => {
+    if (action === 'customize-layout') emit('customize', asideRef.value ?? undefined);
+  },
+  trigger: () => asideRef.value ?? undefined,
+});
+const contextMenuRef = contextMenu.menuRef;
+
+function onAsideContextMenu(event: MouseEvent): void {
+  if (event.defaultPrevented) return;
+  if (event.target instanceof Element && event.target.closest('a[href], input, textarea, [contenteditable="true"]')) return;
+  event.preventDefault();
+  contextMenu.show('session-info', event.clientX, event.clientY);
+}
+
 const { sessionCards, panels: pluginPanels } = useUiPlugins();
 const sessionInfoItemLayout = useSessionInfoItemLayout();
 const cardKeys = computed(() => sessionCards.value.map(card => card.key));
@@ -192,7 +212,15 @@ watch(
 </script>
 
 <template>
-  <aside class="session-info" :class="`is-${mode}`" role="complementary" :aria-label="t('header.sessionInfo')">
+  <aside
+    ref="asideRef"
+    class="session-info"
+    :class="`is-${mode}`"
+    role="complementary"
+    :aria-label="t('header.sessionInfo')"
+    tabindex="-1"
+    @contextmenu="onAsideContextMenu"
+  >
     <div v-if="sessionId" class="si-body">
       <template v-for="item in physicalItems" :key="item.key">
         <template v-if="isItemRendered(item.key)">
@@ -267,10 +295,11 @@ watch(
       </template>
     </div>
   </aside>
+  <PanelContextMenu ref="contextMenuRef" :items="contextMenu.items.value" @select="contextMenu.select" />
 </template>
 
 <style scoped>
-.session-info { box-sizing: border-box; flex: none; min-height: 0; color: var(--color-text); }
+.session-info { box-sizing: border-box; flex: none; min-height: 0; color: var(--color-text); outline: none; }
 .session-info.is-sidebar {
   width: 280px;
   overflow-x: hidden;

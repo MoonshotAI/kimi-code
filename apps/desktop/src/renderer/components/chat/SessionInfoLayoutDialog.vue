@@ -2,7 +2,7 @@
 import { computed, nextTick, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Dialog, Icon, IconButton, Switch } from '../../ui';
-import { SettingsRow, SettingsSection } from '../../features/settings/ui';
+import { SettingsRow } from '../../features/settings/ui';
 import { useSessionInfoItemLayout } from '../../core/composables/useSessionInfoItemLayout';
 import {
   resolveDropIndex,
@@ -332,68 +332,66 @@ defineExpose({ openDialog, closeDialog, isOpen: open });
       data-testid="session-info-layout-list"
       @keydown="onListKeydown"
     >
-      <SettingsSection>
-        <SettingsRow
-          v-for="row in rows"
-          :key="row.key"
-          lines="one"
-          class="sil-row settings-row-hover"
-          :class="{ 'is-hidden-item': !row.shown, 'is-drag-source': draggingKey === row.key }"
-          :data-session-info-key="row.key"
-        >
-          <template #lead>
-            <button
-              type="button"
-              class="sil-grip"
-              :class="{ 'is-dragging': draggingKey === row.key }"
-              :aria-label="t('header.sessionInfoDragHandle', { name: row.label })"
-              @pointerdown="onGripPointerDown($event, row.key)"
-              @click.stop="onGripClick"
-              @keydown="onGripKeydown($event, row.key)"
-            >
-              <Icon name="grip" size="sm" />
-            </button>
-          </template>
+      <SettingsRow
+        v-for="row in rows"
+        :key="row.key"
+        lines="one"
+        class="sil-row"
+        :class="{ 'is-hidden-item': !row.shown, 'is-drag-source': draggingKey === row.key }"
+        :data-session-info-key="row.key"
+      >
+        <template #lead>
           <button
             type="button"
-            class="sil-row-main"
-            :aria-pressed="row.shown"
-            :aria-label="row.label"
-            @click="toggleRow(row.key)"
+            class="sil-grip"
+            :class="{ 'is-dragging': draggingKey === row.key }"
+            :aria-label="t('header.sessionInfoDragHandle', { name: row.label })"
+            @pointerdown="onGripPointerDown($event, row.key)"
+            @click.stop="onGripClick"
+            @keydown="onGripKeydown($event, row.key)"
           >
-            <span class="sil-row-name">{{ row.label }}</span>
+            <Icon name="grip" size="sm" />
           </button>
-          <template #trail>
-            <IconButton
-              size="sm"
-              class="sil-move-btn sil-move-up"
-              :label="t('header.sessionInfoMoveUp')"
-              :tooltip="t('header.sessionInfoMoveUp')"
-              :disabled="!row.canMoveUp"
-              @click.stop="moveRow(row.key, 'up')"
-            >
-              <Icon name="arrow-up" size="sm" />
-            </IconButton>
-            <IconButton
-              size="sm"
-              class="sil-move-btn sil-move-down"
-              :label="t('header.sessionInfoMoveDown')"
-              :tooltip="t('header.sessionInfoMoveDown')"
-              :disabled="!row.canMoveDown"
-              @click.stop="moveRow(row.key, 'down')"
-            >
-              <Icon name="arrow-down" size="sm" />
-            </IconButton>
-            <Switch
-              class="sil-row-switch"
-              :model-value="row.shown"
-              :label="row.label"
-              @update:model-value="setRowShown(row.key, $event)"
-              @click.stop
-            />
-          </template>
-        </SettingsRow>
-      </SettingsSection>
+        </template>
+        <button
+          type="button"
+          class="sil-row-main"
+          :aria-pressed="row.shown"
+          :aria-label="row.label"
+          @click="toggleRow(row.key)"
+        >
+          <span class="sil-row-name">{{ row.label }}</span>
+        </button>
+        <template #trail>
+          <IconButton
+            size="sm"
+            class="sil-move-btn sil-move-up"
+            :label="t('header.sessionInfoMoveUp')"
+            :tooltip="t('header.sessionInfoMoveUp')"
+            :disabled="!row.canMoveUp"
+            @click.stop="moveRow(row.key, 'up')"
+          >
+            <Icon name="arrow-up" size="sm" />
+          </IconButton>
+          <IconButton
+            size="sm"
+            class="sil-move-btn sil-move-down"
+            :label="t('header.sessionInfoMoveDown')"
+            :tooltip="t('header.sessionInfoMoveDown')"
+            :disabled="!row.canMoveDown"
+            @click.stop="moveRow(row.key, 'down')"
+          >
+            <Icon name="arrow-down" size="sm" />
+          </IconButton>
+          <Switch
+            class="sil-row-switch"
+            :model-value="row.shown"
+            :label="row.label"
+            @update:model-value="setRowShown(row.key, $event)"
+            @click.stop
+          />
+        </template>
+      </SettingsRow>
       <div
         v-if="draggingKey !== null && dropIndicatorTop !== null"
         class="sil-drop-indicator"
@@ -442,35 +440,27 @@ defineExpose({ openDialog, closeDialog, isOpen: open });
 <style scoped>
 .sil-list {
   --sil-grip-w: 18px;
-  --sil-row-gap: calc(10px * var(--ui-density));
-  --sil-row-pad-x: var(--space-1);
   position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
   max-height: min(420px, calc(100vh - 280px));
-  margin-inline: calc(-1 * var(--space-2));
-  padding-inline: var(--space-2);
+  padding-block: 2px;
   overflow-x: hidden;
   overflow-y: auto;
   user-select: none;
 }
 .sil-list.is-dragging { cursor: grabbing; }
-.sil-row {
+.sil-row.settings-row {
   position: relative;
-  gap: var(--space-3);
-  padding-inline: var(--sil-row-pad-x);
+  gap: var(--space-2);
+  min-height: calc(38px * var(--ui-density));
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-md);
+  transition: background var(--duration-fast) var(--ease-out);
 }
+.sil-row.settings-row:hover { background: var(--color-hover); }
 .sil-row.is-drag-source { opacity: 0.35; }
-.sil-list :deep(.settings-section__list > .sil-row + .sil-row) { border-top: 0; }
-.sil-row + .sil-row::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: calc(var(--sil-row-pad-x) + var(--sil-grip-w) + var(--sil-row-gap));
-  right: var(--sil-row-pad-x);
-  z-index: 1;
-  height: var(--p-hairline);
-  background: var(--color-separator);
-  pointer-events: none;
-}
 .sil-grip {
   flex: none;
   width: var(--sil-grip-w);
@@ -485,13 +475,14 @@ defineExpose({ openDialog, closeDialog, isOpen: open });
   color: var(--color-text-faint);
   cursor: grab;
   touch-action: none;
+  transition: color var(--duration-fast) var(--ease-out);
 }
 .sil-grip :deep(svg) { width: 14px; height: 14px; display: block; }
-.sil-grip:hover { color: var(--color-text); background: var(--color-hover); }
+.sil-row:hover .sil-grip { color: var(--color-text-muted); }
 .sil-grip:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
 .sil-grip:active,
 .sil-grip.is-dragging { cursor: grabbing; }
-.sil-row.is-hidden-item .sil-grip { color: var(--color-text-faint); opacity: 0.6; }
+.sil-row.is-hidden-item .sil-grip { opacity: 0.6; }
 .sil-row-main {
   display: flex;
   align-items: center;
@@ -517,6 +508,8 @@ defineExpose({ openDialog, closeDialog, isOpen: open });
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.sil-row .sil-move-btn { color: var(--color-text-faint); }
+.sil-row .sil-move-btn:hover:not(:disabled) { background: transparent; color: var(--color-text); }
 .sil-move-btn :deep(svg) { width: 14px; height: 14px; }
 .sil-foot {
   display: flex;
@@ -527,8 +520,8 @@ defineExpose({ openDialog, closeDialog, isOpen: open });
 .sil-reset-btn { margin-inline-end: auto; }
 .sil-drop-indicator {
   position: absolute;
-  left: calc(var(--sil-row-pad-x) + var(--sil-grip-w) + var(--sil-row-gap));
-  right: var(--sil-row-pad-x);
+  left: var(--space-2);
+  right: var(--space-2);
   z-index: 3;
   height: 2px;
   border-radius: var(--radius-full);
@@ -560,7 +553,7 @@ defineExpose({ openDialog, closeDialog, isOpen: open });
 
 <style>
 .ui-dialog.sil-dialog {
-  --dialog-pad-x: var(--space-6);
+  --dialog-pad-x: var(--space-5);
   border-color: var(--color-separator);
   --space-05: calc(2px * var(--ui-density));
   --space-1: calc(4px * var(--ui-density));
@@ -575,7 +568,7 @@ defineExpose({ openDialog, closeDialog, isOpen: open });
   --space-12: calc(48px * var(--ui-density));
 }
 .ui-dialog.sil-dialog .ui-dialog__head {
-  padding: var(--space-5) var(--space-6) 0;
+  padding: var(--space-5) var(--space-5) 0;
 }
 .ui-dialog.sil-dialog .ui-dialog__title {
   font-size: var(--text-lg);
@@ -589,10 +582,10 @@ defineExpose({ openDialog, closeDialog, isOpen: open });
   color: var(--color-text-faint);
 }
 .ui-dialog.sil-dialog .ui-dialog__body {
-  padding: var(--space-3) var(--space-6) var(--space-4);
+  padding: var(--space-3) var(--space-3) var(--space-2);
 }
 .ui-dialog.sil-dialog .ui-dialog__foot {
-  padding: var(--space-3) var(--space-6) var(--space-5);
+  padding: var(--space-2) var(--space-5) var(--space-5);
 }
 .ui-dialog.sil-dialog .ui-button--md {
   height: calc(32px * var(--ui-density));

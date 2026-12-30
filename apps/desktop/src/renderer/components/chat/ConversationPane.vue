@@ -236,10 +236,13 @@ const {
 });
 const sessionInfoLayoutDialogRef = ref<InstanceType<typeof SessionInfoLayoutDialog> | null>(null);
 
-async function onCustomizeSessionInfo(anchor?: HTMLElement, returnFocus?: HTMLElement): Promise<void> {
+async function onCustomizeSessionInfo(returnFocus?: HTMLElement): Promise<void> {
   if (!sessionInfoVisible.value) toggleSessionInfo();
+  // Let PanelContextMenu's own post-select focus restore settle before the dialog takes focus.
   await nextTick();
-  sessionInfoLayoutDialogRef.value?.openDialog({ anchor, returnFocus });
+  await nextTick();
+  const fallback = document.querySelector<HTMLElement>('.ch-session-info') ?? undefined;
+  await sessionInfoLayoutDialogRef.value?.openDialog({ returnFocus: returnFocus ?? fallback });
 }
 
 function onRejectTrust(): void {
@@ -976,7 +979,6 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
       @toggle-pin="(id) => emit('togglePin', id)"
       @toggle-session-info="toggleSessionInfo"
       @toggle-debug-context="toggleDebugContext"
-      @customize-session-info="onCustomizeSessionInfo"
     />
     <div
       v-else-if="!mobile"
@@ -1252,6 +1254,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
         @show-tabs="emit('showTabs')"
         @compact="composerEvents.command({ cmd: '/compact', attachments: [], preserveDraft: true })"
         @cancel-compact="handleCancelScheduledCompact"
+        @customize="onCustomizeSessionInfo"
       />
       </Transition>
     </div>

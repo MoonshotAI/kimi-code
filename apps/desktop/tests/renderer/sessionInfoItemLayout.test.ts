@@ -184,12 +184,7 @@ function mountIntegratedPanel(sessionId = 's1'): HTMLElement {
     setup() {
       const layoutDialogRef = ref<InstanceType<typeof SessionInfoLayoutDialog> | null>(null);
       return () => h('div', [
-        h(ChatHeader, {
-          sessionInfoEnabled: true,
-          onCustomizeSessionInfo: (anchor?: HTMLElement, returnFocus?: HTMLElement) => {
-            void layoutDialogRef.value?.openDialog({ anchor, returnFocus });
-          },
-        }),
+        h(ChatHeader, { sessionInfoEnabled: true }),
         h(SessionInfoPanel, {
           sessionId,
           mode: 'sidebar',
@@ -198,6 +193,11 @@ function mountIntegratedPanel(sessionId = 's1'): HTMLElement {
           modelId: 'Kimi K2.5',
           tabs: PANEL_TABS,
           available: AVAILABLE_TABS,
+          onCustomize: async (returnFocus?: HTMLElement) => {
+            await nextTick();
+            await nextTick();
+            await layoutDialogRef.value?.openDialog({ returnFocus });
+          },
         }),
         h(SessionInfoLayoutDialog, { ref: layoutDialogRef }),
       ]);
@@ -248,20 +248,19 @@ function panelItemKeys(root: HTMLElement): string[] {
     .map(entry => entry.key);
 }
 
-async function openFromKebab(): Promise<HTMLElement> {
-  document.querySelector<HTMLButtonElement>('.ch-act-more')!.click();
-  await nextTick();
-  const trigger = document.querySelector<HTMLButtonElement>('[data-session-info-layout-trigger]');
-  expect(trigger).not.toBeNull();
-  expect(trigger!.textContent).toContain('自定义侧栏…');
-  trigger!.click();
-  await vi.waitFor(() => expect(dialogEl()).not.toBeNull());
-  return dialogEl()!;
+async function openSidebarContextMenu(): Promise<HTMLElement> {
+  const aside = document.querySelector<HTMLElement>('aside.session-info')!;
+  aside.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 1000, clientY: 200 }));
+  await vi.waitFor(() => expect(document.querySelector('.panel-context-menu')).not.toBeNull());
+  return document.querySelector<HTMLElement>('.panel-context-menu')!;
 }
 
 async function openFromContextMenu(): Promise<HTMLElement> {
-  document.querySelector<HTMLButtonElement>('.ch-session-info')!
-    .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  const menu = await openSidebarContextMenu();
+  const item = menu.querySelector<HTMLButtonElement>('.ui-menu-item');
+  expect(item).not.toBeNull();
+  expect(item!.textContent).toContain('自定义侧栏…');
+  item!.click();
   await vi.waitFor(() => expect(dialogEl()).not.toBeNull());
   return dialogEl()!;
 }
@@ -385,7 +384,7 @@ describe('session info layout menu and panel behavior', () => {
         'available-tabs',
       ]);
     });
-    expect(conversationPaneSource).toContain('@customize-session-info="onCustomizeSessionInfo"');
+    expect(conversationPaneSource).toContain('@customize="onCustomizeSessionInfo"');
     expect(conversationPaneSource).toContain('<SessionInfoLayoutDialog ref="sessionInfoLayoutDialogRef"');
 
     const menu = await openFromContextMenu();
@@ -415,6 +414,12 @@ describe('session info layout menu and panel behavior', () => {
     expect(root.querySelector('.si-body')).toBeNull();
     expect(panelItemKeys(root)).toEqual([]);
 
+    document.querySelector<HTMLButtonElement>('.ch-act-more')!.click();
+    await nextTick();
+    expect(document.querySelector('[data-session-info-layout-trigger]')).toBeNull();
+    document.body.click();
+    await nextTick();
+
     await openFromContextMenu();
     const keys = Array.from(dialogEl()!.querySelectorAll('.sil-row')).map(node =>
       node.getAttribute('data-session-info-key'),
@@ -430,14 +435,14 @@ describe('session info layout menu and panel behavior', () => {
     expect(root.querySelector('.si-body')).toBeNull();
   });
 
-  it('opens from the kebab menu and applies two consecutive moves live to both menu and panel', async () => {
+  it('opens from the sidebar context menu and applies two consecutive moves live to both dialog and panel', async () => {
     await seedPluginCards();
     const root = mountIntegratedPanel();
     await vi.waitFor(() => expect(root.querySelectorAll('.sipc-section')).toHaveLength(2));
 
-    const menu = await openFromKebab();
+    const menu = await openFromContextMenu();
     expect(dialogEl()).toBe(menu);
-    await vi.waitFor(() => expect(document.querySelector('[data-session-info-layout-trigger]')).toBeNull());
+    await vi.waitFor(() => expect(document.querySelector('.panel-context-menu')).toBeNull());
 
     clickMove('folders', 'down');
     await nextTick();
@@ -595,8 +600,17 @@ describe('session info layout menu and panel behavior', () => {
     const root = mountIntegratedPanel();
     await vi.waitFor(() => expect(panelItemKeys(root)).toHaveLength(4));
 
-    const sessionInfoBtn = document.querySelector<HTMLButtonElement>('.ch-session-info')!;
+    const aside = document.querySelector<HTMLElement>('aside.session-info')!;
+
+    // Escape on the context menu itself closes only the menu and focuses the sidebar.
+    const ctxMenu = await openSidebarContextMenu();
+    ctxMenu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(document.querySelector('.panel-context-menu')).toBeNull());
+    expect(dialogEl()).toBeNull();
+    expect(document.activeElement).toBe(aside);
+
     await openFromContextMenu();
+    expect(dialogEl()!.contains(document.activeElement)).toBe(true);
     clickMove('opened-tabs', 'up');
     await nextTick();
     clickMove('opened-tabs', 'up');
@@ -606,10 +620,10 @@ describe('session info layout menu and panel behavior', () => {
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(dialogEl()).toBeNull());
-    expect(document.activeElement).toBe(sessionInfoBtn);
+    expect(document.activeElement).toBe(aside);
     expect(panelItemKeys(root)).toEqual(['opened-tabs', 'folders', 'context']);
 
-    await openFromKebab();
+    await openFromContextMenu();
     expect(rowSwitch('available-tabs').getAttribute('aria-checked')).toBe('false');
     const keysInMenu = Array.from(dialogEl()!.querySelectorAll('.sil-row'))
       .map(node => node.getAttribute('data-session-info-key'));
@@ -618,12 +632,12 @@ describe('session info layout menu and panel behavior', () => {
     const overlay = document.querySelector<HTMLElement>('.ui-dialog__overlay')!;
     overlay.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(dialogEl()).toBeNull());
-    await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector<HTMLButtonElement>('.ch-act-more')));
+    await vi.waitFor(() => expect(document.activeElement).toBe(aside));
 
     await openFromContextMenu();
     document.querySelector<HTMLButtonElement>('[data-testid="session-info-layout-done"]')!.click();
     await vi.waitFor(() => expect(dialogEl()).toBeNull());
-    await vi.waitFor(() => expect(document.activeElement).toBe(sessionInfoBtn));
+    await vi.waitFor(() => expect(document.activeElement).toBe(aside));
   });
 
   it('renders only real adjacent visible blocks so generic sibling rules draw single hairlines', async () => {
