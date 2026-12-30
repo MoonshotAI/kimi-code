@@ -786,6 +786,9 @@ importers:
       '@moonshot-ai/core':
         specifier: workspace:^
         version: link:../core
+      '@moonshot-ai/kimi-code-sdk':
+        specifier: workspace:^
+        version: link:../node-sdk
       '@moonshot-ai/klient':
         specifier: workspace:^
         version: link:../klient

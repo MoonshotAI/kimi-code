@@ -235,6 +235,33 @@ test('finishes the card of a call that a turn of the agent still runs when the s
   await vi.waitFor(() => { expect(model.requests()).toHaveLength(4); }, T);
 });
 
+test('keeps a running card in progress when a compacted session is loaded while the next turn still runs', T, async ({ openEditor, model, testHome }) => {
+  const { client, openSession } = await openEditor(YOLO);
+  const session = await openSession();
+  const [prepared, release] = [join(testHome.workspace, 'prepared'), join(testHome.workspace, 'release')];
+  const waitFor = (path: string) => `until [ -e '${path}' ]; do sleep 0.05; done`;
+  model.lane('compaction').script(say('Summary.'));
+  model.script(
+    bash({ command: waitFor(prepared), run_in_background: true, description: 'Prepare' }),
+    say('Started.'),
+    bash(waitFor(release)),
+    say('All done.'),
+  );
+  await session.prompt('Prepare.');
+  await session.prompt('/compact');
+  await writeFile(prepared, '');
+  await vi.waitFor(() => { expect([...lastStatuses(session.updates()).values()]).toEqual(['completed', 'in_progress']); }, T);
+  const before = session.updates().length;
+
+  await client.send('session/load', { sessionId: session.id, cwd: testHome.workspace, mcpServers: [] });
+  const reloaded = () => [...lastStatuses(session.updates().slice(before)).values()];
+  expect(reloaded()).toEqual(['in_progress']);
+  await writeFile(release, '');
+
+  await vi.waitFor(() => { expect(reloaded()).toEqual(['completed']); }, T);
+  await vi.waitFor(() => { expect(session.shownTexts().at(-1)).toBe('All done.'); }, T);
+});
+
 test('keeps the cards of finished calls finished when the session is loaded while another call of the same step still runs', T, async ({ openEditor, model, testHome }) => {
   const { client, openSession } = await openEditor(YOLO);
   const session = await openSession();

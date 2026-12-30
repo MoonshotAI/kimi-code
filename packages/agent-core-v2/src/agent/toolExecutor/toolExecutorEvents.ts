@@ -1,5 +1,4 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
-import type { ToolCallDeltaPayload } from '#/agent/loop/turnEvents';
 import type {
   McpServerStatusEventPayload,
   ToolListUpdatedPayload,
@@ -13,6 +12,14 @@ import { AgentEvent2 } from '#/app/event/event2';
 import type { ToolExecutionOrigin } from '#/tool/toolContract';
 import type { ToolExecutionStatus } from '@moonshot-ai/core/tool/types';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
+
+export interface ToolCallDeltaPayload {
+  readonly agentId: string;
+  readonly turnId: number;
+  readonly toolCallId: string;
+  readonly name?: string;
+  readonly argumentsPart?: string;
+}
 
 export interface ToolCallStartedPayload {
   readonly agentId: string;
