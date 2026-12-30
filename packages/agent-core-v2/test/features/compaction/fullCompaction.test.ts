@@ -2322,7 +2322,7 @@ describe('FullCompaction', () => {
     {
       label: 'discarded think blocks with thinking enabled',
       thinkingLevel: 'high' as const,
-      expectedEffort: 'on',
+      expectedEffort: 'high',
       step: () =>
         withUsage(
           { input: 50_000, output: 8_000 },
@@ -2332,7 +2332,7 @@ describe('FullCompaction', () => {
     {
       label: 'hidden reasoning output tokens when thinking is enabled without think blocks',
       thinkingLevel: 'high' as const,
-      expectedEffort: 'on',
+      expectedEffort: 'high',
       step: () => withUsage({ input: 50_000, output: 8_000 }, say('Concise summary.')),
     },
     {
@@ -2349,9 +2349,7 @@ describe('FullCompaction', () => {
     'excludes reasoning output tokens from tokensAfter ($label)',
     async ({ label: _label, thinkingLevel, expectedEffort, step }, { agent: ctx, model }) => {
       ctx.configure({ modelCapabilities: CATALOGUED_MODEL_CAPABILITIES });
-      if (thinkingLevel !== 'off') {
-        ctx.get(IAgentLoopService).update({ thinkingLevel });
-      }
+      ctx.get(IAgentLoopService).update({ thinkingLevel });
       const track2 = vi.spyOn(ctx.get(ITelemetryService), 'track2');
       ctx.appendExchange(1, 'old user one', 'old assistant one', 20_000);
       ctx.appendExchange(2, 'recent user two', 'recent assistant two', 50_000);
@@ -2420,7 +2418,8 @@ describe('FullCompaction', () => {
   testkitTest(
     'records measured summary output tokens while projecting tokensAfter from the compacted history when thinking is off',
     async ({ agent: ctx, model }) => {
-      ctx.configure({ modelCapabilities: CATALOGUED_MODEL_CAPABILITIES });
+      // The Kimi models people use never turn thinking off, so this one has another name.
+      ctx.configure({ provider: CATALOGUED_PROVIDER, modelCapabilities: CATALOGUED_MODEL_CAPABILITIES });
       ctx.appendExchange(1, 'old user one', 'old assistant one', 20_000);
       ctx.appendExchange(2, 'recent user two', 'recent assistant two', 50_000);
 

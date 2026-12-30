@@ -12,7 +12,7 @@ import {
   startFakeMcpHttpServer,
   startHttpFixture,
 } from '@moonshot-ai/testkit/fixtures';
-import { agent as subagent, batch, call, createFakeModel, createGoal, held, reply, say, thinkRedacted, thinkSigned, withUsage } from '@moonshot-ai/testkit/model';
+import { agent as subagent, batch, call, createFakeModel, createGoal, held, reply, say, selectTools, thinkRedacted, thinkSigned, withUsage } from '@moonshot-ai/testkit/model';
 import { verifyModelOnce } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base, vi } from 'vitest';
 
@@ -100,13 +100,13 @@ test('completes a turn using an MCP server launched through a PATH shim, includi
     );
     try {
       await manager.connectAll({ shim: { transport: 'stdio', command: entry.command, args: [...entry.args], env: entry.env } });
-      model.script(reply(call('mcp__shim__ping', {}, { id: 'shim-call' })), say('The shim tool completed.'));
+      model.script(selectTools('mcp__shim__ping'), reply(call('mcp__shim__ping', {}, { id: 'shim-call' })), say('The shim tool completed.'));
       await agent.rpc.prompt({ input: [{ type: 'text', text: 'Call the shim server ping tool.' }] });
       expect(await agent.untilTurnEnd()).toContainEqual(completed);
 
       const requests = model.requests('main');
-      expect(requests).toHaveLength(2);
-      expect(requests[1]!.view.messages.filter(({ role }) => role === 'tool').map(({ callId, text }) => ({ callId, text }))).toEqual([
+      expect(requests).toHaveLength(3);
+      expect(requests[2]!.view.messages.filter(({ role }) => role === 'tool').slice(1).map(({ callId, text }) => ({ callId, text }))).toEqual([
         { callId: 'shim-call', text: expect.stringMatching(/^Wall time: \d+\.\d{3} seconds\nMCP PATH shim returned: 你好 世界$/) },
       ]);
       expect(JSON.parse(await readFile(argvLog, 'utf8'))).toEqual([entry.args[0], 'two words', '你好 世界']);

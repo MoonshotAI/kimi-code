@@ -3,6 +3,7 @@ import { isAbsolute, relative, resolve } from 'node:path';
 import { Readable, type Writable } from 'node:stream';
 import { appendContext } from '../agent/contextMemory/stubs';
 
+import { kimiModelOptions } from '@moonshot-ai/testkit/model';
 import { createControlledPromise } from '@antfu/utils';
 import { expect, vi } from 'vitest';
 
@@ -285,12 +286,21 @@ import {
 
 const TEST_HOME_DIR = '/nonexistent';
 
+/** An alias for `k3.1-pro`, one of the two models most Kimi users have; the service gets the real name. */
 export const MOCK_PROVIDER = {
   type: 'kimi',
   apiKey: 'test-key',
   baseUrl: 'https://api.example.test/v1',
   model: 'mock-model',
 } as const;
+
+/** The other model most Kimi users have. */
+export const FLASH_PROVIDER = { ...MOCK_PROVIDER, model: 'k3.2-flash' } as const;
+
+const CATALOGUED_MODELS = new Map([
+  [MOCK_PROVIDER.model as string, kimiModelOptions('k3.1-pro')],
+  [FLASH_PROVIDER.model, kimiModelOptions('k3.2-flash')],
+]);
 
 interface TestModelProviderOptions {
   readonly promptCacheKey?: string;
@@ -3319,6 +3329,7 @@ function configWithProvider(
 ): KimiConfig {
   const providerName = 'test-provider';
   const maxContextSize = modelCapabilities?.maxContextSize;
+  const defaults = provider.type === 'kimi' ? CATALOGUED_MODELS.get(provider.model) : undefined;
   return {
     ...config,
     providers: {
@@ -3329,11 +3340,13 @@ function configWithProvider(
       ...config.models,
       [provider.model]: {
         provider: providerName,
-        model: provider.model,
+        model: defaults?.modelName ?? provider.model,
         maxContextSize:
-          maxContextSize === undefined || maxContextSize <= 0 ? 1_000_000 : maxContextSize,
+          maxContextSize === undefined || maxContextSize <= 0 ? (defaults?.maxContextSize ?? 1_000_000) : maxContextSize,
         maxInputSize: modelCapabilities?.maxInputSize,
-        capabilities: capabilityNames(modelCapabilities),
+        capabilities: defaults !== undefined && !namesCapabilities(modelCapabilities) ? [...defaults.capabilities] : capabilityNames(modelCapabilities),
+        supportEfforts: defaults?.supportEfforts && [...defaults.supportEfforts],
+        defaultEffort: defaults?.defaultEffort,
       },
     },
     defaultProvider: providerName,
@@ -3347,6 +3360,11 @@ function providerConfigForAlias(provider: TestProviderConfig): KimiConfig['provi
     apiKey: provider.apiKey,
     baseUrl: provider.baseUrl,
   };
+}
+
+/** Whether a test says what the model can do, and not only how large its window is. */
+function namesCapabilities(capabilities: TestModelCapabilities | undefined): boolean {
+  return Object.values(capabilities ?? {}).some((value) => typeof value === 'boolean');
 }
 
 function capabilityNames(capabilities: ModelCapability | undefined): string[] {

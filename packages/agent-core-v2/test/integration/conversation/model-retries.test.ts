@@ -80,7 +80,7 @@ it('a reply that breaks off is asked for again, and nothing of the first half is
   const [first, again] = model().requests('main');
   expect(again!.rawBody).toBe(first!.rawBody);
   const at = { turnId: 0, step: 1, stepId: events('turn.step.started')[0]!.stepId };
-  expect(told.filter(({ type }) => type !== 'turn.prompt' && type !== 'turn.started')).toMatchObject([
+  expect(told.filter(({ type }) => type !== 'turn.prompt' && type !== 'turn.started' && type !== 'thinking.delta')).toMatchObject([
     { ...at, type: 'turn.step.started' }, { type: 'assistant.delta', delta: 'Half of' },
     { ...at, type: 'turn.step.stream_reset' }, { ...at, type: 'turn.step.retrying', failedAttempt: 1, nextAttempt: 2, maxAttempts: 2, delayMs: expect.any(Number), errorMessage: 'Slow down.' },
     { ...at, type: 'turn.step.started' }, { type: 'assistant.delta', delta: 'The whole answer.' },

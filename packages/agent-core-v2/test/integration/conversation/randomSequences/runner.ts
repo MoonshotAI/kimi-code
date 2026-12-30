@@ -96,6 +96,8 @@ const KILLED_EXIT_CODE = 143;
 export const MCP_SERVER = 'docs';
 export const MCP_SEARCH = 'search';
 const SIGNATURE_CHECKED_MODELS = { main: 'gemini-3.6-flash', other: 'gemini-3.8-flash' };
+/** Under these names the engine treats the models as it does for users; what they can do differs from sequence to sequence. */
+const KIMI_MODELS = { main: 'k3.1-pro', other: 'k3.2-flash' };
 const MOCK_MODELS = { main: MOCK_PROVIDER.model, other: `${MOCK_PROVIDER.model}-b` };
 
 const HOOKED_EVENTS: ReadonlySet<string> = new Set(['PreToolUse', 'PostToolUse', 'UserPromptSubmit']);
@@ -151,6 +153,7 @@ export interface SequenceConfig {
 }
 
 export function sequenceModels({ provider, images }: Pick<SequenceConfig, 'provider' | 'images'>): { readonly main: string; readonly other: string } {
+  if (provider === 'kimi') return KIMI_MODELS;
   return provider === 'google-genai' && !images ? SIGNATURE_CHECKED_MODELS : MOCK_MODELS;
 }
 

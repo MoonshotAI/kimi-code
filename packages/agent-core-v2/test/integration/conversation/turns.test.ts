@@ -90,14 +90,14 @@ it('a conversation goes on where it stopped after the session is opened again', 
   const first = await ask('Hi', { ...reply1, headers: { 'x-trace-id': 'req-1' } });
   expect([...new Set(told.map(({ type }) => type))]).toEqual(['turn.prompt', 'turn.started', 'turn.step.started', 'thinking.delta', 'assistant.delta', 'turn.step.completed', 'turn.ended']);
   expect(events('turn.started')).toMatchObject([{ turnId: 0, promptId: expect.any(String), origin: { kind: 'user' }, prompt: 'Hi' }]);
-  expect(events('thinking.delta').map(({ delta }) => delta)).toEqual(['Let me', ' see.']);
+  expect(events('thinking.delta').map(({ delta }) => delta)).toEqual(['Let me', ' see.', '']);
   expect(events('assistant.delta').map(({ delta }) => delta)).toEqual(['Hello', ' there.']);
   const [step] = events('turn.step.started');
   expect(events('turn.step.completed')).toMatchObject([{
     turnId: 0, step: 1, stepId: step!.stepId, finishReason: 'completed', usage: { inputOther: 20, output: 5 },
     llmFirstTokenLatencyMs: expect.any(Number), llmStreamDurationMs: expect.any(Number),
   }]);
-  const by = { provider: 'openai', model: 'mock-model' };
+  const by = { provider: 'openai', model: 'k3.1-pro' };
   const last = { reason: 'completed', durationMs: expect.any(Number), replyModel: by, continuation: 'none' };
   expect(first).toMatchObject({ ...last, turnId: 0, requestId: 'req-1', modelSteps: [{ ...by, step: 1, role: 'step', requestId: 'req-1' }] });
   const rawArguments = '{ "query":  "moon", "limit": 1e3 }';

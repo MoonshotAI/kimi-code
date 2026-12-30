@@ -362,7 +362,7 @@ describe('ToolManager SkillTool wire behavior', () => {
     expect(persistence.records.some((record) => record.type === 'skill.activate')).toBe(false);
     expect(context.history().at(-1)).toMatchObject({
       role: 'assistant',
-      content: [{ type: 'text', text: 'Review skill loaded.' }],
+      content: [{ type: 'think' }, { type: 'text', text: 'Review skill loaded.' }],
     });
     expect(context.history().at(-2)).toMatchObject({
       role: 'user',

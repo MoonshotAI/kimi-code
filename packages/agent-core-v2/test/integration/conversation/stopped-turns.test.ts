@@ -173,9 +173,9 @@ it('of a stopped answer, only text and the thinking that the model signed before
   ]);
   const { history } = await session.rpc.getContext({});
   const kept = history.filter(({ role }) => role === 'assistant').map(({ content }) => content.map((part) => part.type));
-  expect(kept).toEqual([['text'], ['text'], ['think', 'text'], ['text']]);
+  expect(kept).toEqual([['text'], ['text'], ['think', 'text'], ['think', 'text']]);
   const { view, rawBody } = model().requests('main').at(-1)!;
-  expect(view.messages.filter(({ role }) => role === 'assistant').map(({ reasoning, calls }) => [reasoning, calls])).toEqual([[undefined, []], [undefined, []], ['reasoning', []]]);
+  expect(view.messages.filter(({ role }) => role === 'assistant').map(({ reasoning, calls }) => [reasoning, calls])).toEqual([['', []], ['', []], ['reasoning', []]]);
   expect(rawBody).toContain('signature-1');
 });
 

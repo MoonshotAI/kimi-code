@@ -187,7 +187,7 @@ describe('LLMRequester service migration coverage', () => {
 
       await requestCore(llmRequester);
 
-      expect((model().request(0).body as { thinking: unknown }).thinking).toEqual({ type: 'enabled', keep: 'all' });
+      expect((model().request(0).body as { thinking: unknown }).thinking).toEqual({ type: 'enabled', effort: 'high', keep: 'all' });
     });
 
     it('sends the env-forced Kimi effort to the provider', async () => {
@@ -208,7 +208,7 @@ describe('LLMRequester service migration coverage', () => {
       });
       const profile = ctx.get(IAgentLoopService);
       profile.update({ thinkingLevel: 'high' });
-      expect(profile.data().thinkingLevel).toBe('on');
+      expect(profile.data().thinkingLevel).toBe('high');
       expect(profile.resolveModelContext().thinkingLevel).toBe('max');
 
       await requestCore(llmRequester);

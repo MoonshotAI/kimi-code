@@ -4196,7 +4196,7 @@ describe('AgentSwarm tool execution contract', () => {
           runInBackground: false,
           signal: expect.any(AbortSignal),
           timeout: DEFAULT_SUBAGENT_TIMEOUT_MS,
-          plan: { profileName: 'explore', model: 'mock-model', modelSource: 'inherited', thinking: 'off' },
+          plan: { profileName: 'explore', model: 'mock-model', modelSource: 'inherited', thinking: 'high' },
         },
         {
           kind: 'spawn',
@@ -4210,7 +4210,7 @@ describe('AgentSwarm tool execution contract', () => {
           runInBackground: false,
           signal: expect.any(AbortSignal),
           timeout: DEFAULT_SUBAGENT_TIMEOUT_MS,
-          plan: { profileName: 'explore', model: 'mock-model', modelSource: 'inherited', thinking: 'off' },
+          plan: { profileName: 'explore', model: 'mock-model', modelSource: 'inherited', thinking: 'high' },
         },
       ],
     });
@@ -4475,7 +4475,7 @@ describe('AgentSwarm tool execution contract', () => {
           runInBackground: false,
           signal: expect.any(AbortSignal),
           timeout: DEFAULT_SUBAGENT_TIMEOUT_MS,
-          plan: { profileName: 'explore', model: 'mock-model', modelSource: 'inherited', thinking: 'off' },
+          plan: { profileName: 'explore', model: 'mock-model', modelSource: 'inherited', thinking: 'high' },
         },
       ],
     });
