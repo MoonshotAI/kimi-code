@@ -76,7 +76,7 @@ async function readValidKey(keyPath: string): Promise<Buffer | undefined> {
   return undefined;
 }
 
-const LINK_FALLBACK_CODES = new Set(['EXDEV', 'EPERM', 'ENOTSUP', 'ENOSYS', 'EINVAL']);
+const LINK_FALLBACK_CODES = new Set(['EXDEV', 'EPERM', 'ENOTSUP', 'ENOSYS', 'EINVAL', 'EISDIR']);
 
 export async function loadWindowsIpcKey(homeDir: string): Promise<Buffer> {
   const serverDir = join(homeDir, 'server');

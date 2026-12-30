@@ -14,7 +14,7 @@ const POWERSHELL_SINGLE_QUOTES = /['\u2018-\u201b]/g;
 export const WINDOWS_MISSING_COMMAND_RE =
   /not recognized as an internal or external command|is not recognized as the name of a cmdlet/i;
 
-const SHELL_MARKER = 'echo "__KAP_OS__%OS% $OSTYPE $HOME"';
+const SHELL_MARKER = 'echo "__KAP_OS__%OS% ${OSTYPE-} $HOME"';
 
 function quotePowerShellLiteral(value: string): string {
   return `'${value.replaceAll(POWERSHELL_SINGLE_QUOTES, '$&$&')}'`;

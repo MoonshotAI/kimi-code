@@ -1,4 +1,5 @@
 import { lstatSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { link } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -32,6 +33,11 @@ import { darkColors } from '#/tui/theme/colors';
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>();
   return { ...actual, spawn: vi.fn() };
+});
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...actual, link: vi.fn(actual.link) };
 });
 
 function stripAnsi(text: string): string {
@@ -1438,6 +1444,13 @@ describe('`kimi server ensure-daemon`', () => {
     writeFileSync(join(outsideDir, 'ipc.key'), Buffer.alloc(32, 8));
     symlinkSync(outsideDir, join(linkedDirHome, 'server'), process.platform === 'win32' ? 'junction' : 'dir');
     await expect(loadWindowsIpcKey(linkedDirHome)).rejects.toThrow('Invalid Windows IPC key directory');
+  });
+
+  it('persists the Windows IPC key when exFAT reports EISDIR for hard links', async () => {
+    vi.mocked(link).mockRejectedValueOnce(Object.assign(new Error('link failed'), { code: 'EISDIR' }));
+    const key = await loadWindowsIpcKey(homeDir);
+    expect(key).toHaveLength(32);
+    expect(await loadWindowsIpcKey(homeDir)).toEqual(key);
   });
 
   it('quotes Windows daemon command lines with spaces, quotes, and trailing backslashes', () => {

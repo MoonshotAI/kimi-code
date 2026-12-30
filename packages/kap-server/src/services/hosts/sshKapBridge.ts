@@ -119,10 +119,14 @@ export function classifySshFailure(stderr: string, exitCode: number | null): Hos
   if (/Connection refused/i.test(stderr)) return 'connection_refused';
   if (/No route to host|Network is unreachable/i.test(stderr)) return 'host_unreachable';
   if (/timed out/i.test(stderr)) return 'connect_timeout';
-  if (exitCode === 126 || exitCode === 127 || exitCode === 9009 || WINDOWS_MISSING_COMMAND_RE.test(stderr)) {
+  return classifyExecutorFailure(stderr, exitCode);
+}
+
+function classifyExecutorFailure(output: string, exitCode: number | null): 'executor_not_found' | 'executor_outdated' | 'unknown' {
+  if (exitCode === 126 || exitCode === 127 || exitCode === 9009 || WINDOWS_MISSING_COMMAND_RE.test(output)) {
     return 'executor_not_found';
   }
-  if (/unknown command|unknown option|too many arguments|excess arguments|has been deprecated/i.test(stderr)) return 'executor_outdated';
+  if (/unknown command|unknown option|too many arguments|excess arguments|has been deprecated/i.test(output)) return 'executor_outdated';
   return 'unknown';
 }
 
@@ -502,7 +506,7 @@ export class SshKapBridge {
         let error: HostConnectError;
         try {
           if (checkBootstrapOutput(candidate.stdout, remote.bin, remote.target)) return { remote, probed: true };
-          const failure = classifySshFailure(candidate.stdout, candidate.code ?? null);
+          const failure = classifyExecutorFailure(candidate.stdout, candidate.code ?? null);
           if (failure === 'executor_not_found') continue;
           error = new HostConnectError(failure, '', readVersionLine(candidate.stdout));
         } catch (caught) {
@@ -512,8 +516,6 @@ export class SshKapBridge {
         if (error.failure === 'executor_outdated') {
           const { remoteVersion } = await this.withOutdatedVersion(error, remote);
           outdated.push({ bin: remote.bin, version: remoteVersion });
-        } else if (SSH_CONNECTION_FAILURES.has(error.failure)) {
-          throw error;
         } else {
           fallback ??= remote;
         }

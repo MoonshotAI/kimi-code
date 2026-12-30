@@ -140,6 +140,7 @@ async function withShellDiscoveryHost(
     env: NodeJS.ProcessEnv;
     commands: () => string[];
   }) => Promise<void>,
+  shellInit = '',
 ): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), 'kimi-discovery-host-'));
   const home = join(dir, 'home');
@@ -159,7 +160,7 @@ import { spawn } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 const cmd = process.argv[process.argv.length - 1];
 appendFileSync(${JSON.stringify(sshLog)}, JSON.stringify(cmd) + '\\n');
-const child = spawn('/bin/sh', ['-c', cmd], { stdio: 'inherit', env: process.env });
+const child = spawn('/bin/sh', ['-c', ${JSON.stringify(shellInit)} + cmd], { stdio: 'inherit', env: process.env });
 child.on('close', (code) => process.exit(code ?? 1));
 `,
     async (ssh) => {
@@ -1046,6 +1047,38 @@ process.stdout.write('__KIMI_ENSURE_DAEMON__${JSON.stringify({ protocol: HOST_PR
         bridge.dispose();
       }
     }),
+  );
+
+  it.skipIf(process.platform === 'win32')('keeps looking when a candidate reports Permission denied after SSH succeeds', () =>
+    withShellDiscoveryHost(async ({ ssh, home, pathKimi, binLog, env, commands }) => {
+      const brokenBin = join(home, '.kimi-code/bin/kimi');
+      mkdirSync(dirname(brokenBin), { recursive: true });
+      writeFileSync(brokenBin, "#!/bin/sh\necho 'Permission denied' >&2\nexit 1\n", { mode: 0o755 });
+      remoteKimiFixture(pathKimi, '2.6.0', 'cmd-v', binLog);
+
+      const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, env });
+      try {
+        await bridge.probe();
+        await bridge.connect();
+        expect(commands().at(-1)).toBe(`${remoteBinCommand(pathKimi)} server ensure-daemon`);
+      } finally {
+        bridge.dispose();
+      }
+    }),
+  );
+
+  it.skipIf(process.platform === 'win32').each([undefined, 'kimi'])(
+    'probes with nounset and no OSTYPE when remoteBin is %s',
+    (remoteBin) => withShellDiscoveryHost(async ({ ssh, pathKimi, binLog, env }) => {
+      remoteKimiFixture(pathKimi, '2.6.0', 'cmd-v', binLog);
+      const bridge = new SshKapBridge({ host: 'dev', remoteBin }, { sshProgram: ssh, env });
+      try {
+        await bridge.probe();
+        expect(readFileSync(binLog, 'utf8').trim()).toBe('cmd-v');
+      } finally {
+        bridge.dispose();
+      }
+    }, 'unset OSTYPE; set -u; '),
   );
 
   it.skipIf(process.platform === 'win32')('reports executor_outdated with every probed path and highest semver in a single ssh call', () =>
