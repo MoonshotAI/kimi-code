@@ -86,6 +86,7 @@
     "ajv-formats": "^3.0.1",
     "chokidar": "^4.0.3",
     "cross-spawn": "^7.1.2",
+    "htmlparser2": "^10.1.0",
     "ignore": "^5.3.2",
     "immer": "^11.1.0",
     "jimp": "^1.6.1",

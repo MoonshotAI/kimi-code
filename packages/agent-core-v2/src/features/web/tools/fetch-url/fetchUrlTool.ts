@@ -35,6 +35,7 @@ export class FetchURLTool implements IFetchURLTool {
       type: 'execute',
       prepared: {
         accesses: ToolAccesses.none(),
+        concurrencySafe: true,
         description: `Fetching: ${preview}`,
         display: { kind: 'url_fetch', url: args.url },
         approvalRule: literalRulePattern(this.name, args.url),
