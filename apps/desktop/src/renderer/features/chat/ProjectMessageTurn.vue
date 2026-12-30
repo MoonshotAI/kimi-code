@@ -178,5 +178,6 @@ function openPeer(threadId: string, id?: string): void {
 <style scoped>
 .project-message-turn p { margin: 0; }
 .project-message-turn p + p { margin-top: 6px; }
+.project-message-turn code { font-family: var(--font-mono); }
 .project-message-note { margin-top: 12px; }
 </style>
