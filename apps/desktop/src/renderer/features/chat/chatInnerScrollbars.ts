@@ -233,29 +233,26 @@ export function installChatInnerScrollbars(outer: HTMLElement): () => void {
     const target = event.target;
     if (!(target instanceof Element)) return;
     let next: HTMLElement | null = null;
-    let node: Element | null = target;
-    while (node && node !== outer) {
-      if (node instanceof HTMLElement && node.matches(CHAT_INNER_SCROLLER_SELECTOR) && isScrollableInner(node)) {
-        next = node;
-        break;
-      }
-      node = node.parentElement;
-    }
-    if (!next) {
-      const x = event.clientX;
-      const y = event.clientY;
-      let bestArea = Number.POSITIVE_INFINITY;
-      for (const entry of entries.values()) {
-        const host = entry.buttonHost;
-        if (!host || !isScrollableInner(entry.el)) continue;
-        const hr = host.getBoundingClientRect();
-        if (x >= hr.left && x <= hr.right && y >= hr.top && y <= hr.bottom) {
-          const area = hr.width * hr.height;
-          if (area < bestArea) {
-            bestArea = area;
-            next = entry.el;
-          }
+    const card = target.closest('.tp');
+    if (card && outer.contains(card)) {
+      let bestDist = Number.POSITIVE_INFINITY;
+      for (const el of card.querySelectorAll<HTMLElement>(CHAT_INNER_SCROLLER_SELECTOR)) {
+        if (el.closest('.tp') !== card || !isScrollableInner(el)) continue;
+        const r = el.getBoundingClientRect();
+        const dist = event.clientY < r.top ? r.top - event.clientY : event.clientY > r.bottom ? event.clientY - r.bottom : 0;
+        if (dist < bestDist) {
+          bestDist = dist;
+          next = el;
         }
+      }
+    } else {
+      let node: Element | null = target;
+      while (node && node !== outer) {
+        if (node instanceof HTMLElement && node.matches(CHAT_INNER_SCROLLER_SELECTOR) && isScrollableInner(node)) {
+          next = node;
+          break;
+        }
+        node = node.parentElement;
       }
     }
     if (hoveredEl !== next) {

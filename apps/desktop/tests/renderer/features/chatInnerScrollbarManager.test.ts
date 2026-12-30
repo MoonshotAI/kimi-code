@@ -322,4 +322,58 @@ describe('chatInnerScrollbars overlay manager', () => {
     dispose();
     expect(panel.classList.contains('is-inner-sb-hover')).toBe(false);
   });
+
+  it('never bubbles card hover up to an outer group scroller in the yielded strip or on non-scrolling cards', () => {
+    const outer = document.createElement('div');
+    outer.className = 'panes chat-scroll';
+    outer.getBoundingClientRect = () => rectOf(0, 0, 800, 900);
+    const groupBody = document.createElement('div');
+    groupBody.className = 'ar-body-inner scroll-fade-region';
+    groupBody.style.overflowY = 'auto';
+    Object.defineProperty(groupBody, 'scrollHeight', { get: () => 2000, configurable: true });
+    Object.defineProperty(groupBody, 'clientHeight', { get: () => 400, configurable: true });
+    groupBody.getBoundingClientRect = () => rectOf(40, 50, 500, 400);
+
+    const makeCard = (top: number, sh: number, ch: number) => {
+      const panel = document.createElement('div');
+      panel.className = 'tp';
+      panel.getBoundingClientRect = () => rectOf(60, top, 460, ch + 20);
+      const bodyWrap = document.createElement('div');
+      bodyWrap.className = 'tp-body';
+      bodyWrap.getBoundingClientRect = () => rectOf(72, top + 10, 436, ch);
+      const innerEl = document.createElement('div');
+      innerEl.className = 'bash-cmd';
+      innerEl.style.overflowY = 'auto';
+      Object.defineProperty(innerEl, 'scrollHeight', { get: () => sh, configurable: true });
+      Object.defineProperty(innerEl, 'clientHeight', { get: () => ch, configurable: true });
+      innerEl.getBoundingClientRect = () => rectOf(72, top + 10, 380, ch);
+      const txt = document.createElement('span');
+      innerEl.appendChild(txt);
+      bodyWrap.appendChild(innerEl);
+      panel.appendChild(bodyWrap);
+      groupBody.appendChild(panel);
+      return { panel, bodyWrap, innerEl };
+    };
+
+    const cardA = makeCard(400, 500, 120);
+    const cardB = makeCard(560, 100, 100);
+    outer.appendChild(groupBody);
+    document.body.appendChild(outer);
+    const dispose = installChatInnerScrollbars(outer);
+    disposers.push(() => { dispose(); outer.remove(); });
+    flushRaf();
+
+    cardA.bodyWrap.dispatchEvent(pe('pointermove', { bubbles: true, clientX: 500, clientY: 440 }));
+    flushRaf();
+    const visibleTracks = [...document.querySelectorAll<HTMLElement>('.chat-inner-sb-track.is-visible')];
+    expect(visibleTracks).toHaveLength(1);
+    expect(visibleTracks[0].style.top).toBe(`${400 + 10}px`);
+    expect(cardA.panel.classList.contains('is-inner-sb-hover')).toBe(true);
+
+    cardB.bodyWrap.dispatchEvent(pe('pointermove', { bubbles: true, clientX: 500, clientY: 590 }));
+    flushRaf();
+    expect(document.querySelectorAll('.chat-inner-sb-track.is-visible')).toHaveLength(0);
+    expect(cardA.panel.classList.contains('is-inner-sb-hover')).toBe(false);
+    expect(cardB.panel.classList.contains('is-inner-sb-hover')).toBe(false);
+  });
 });
