@@ -1,6 +1,6 @@
 import { isContextMessage } from '../v1x/compactionRecord1x';
 import { cutTurnUndo } from '../v1x/undo1x';
-import { markWireTurnClockOnly } from '#/wire/turnInput';
+import { isWireTurnClockOnly, markWireTurnClockOnly } from '#/wire/turnInput';
 import type { WireRecord } from '#/wire/record';
 
 import { activeChain, AGENT_SWITCHED_TYPE, parseTree, type WireLine, type WireTree } from './tree';
@@ -65,6 +65,29 @@ export function restorableChain(
       const origin = message.origin;
       if (origin?.kind !== 'injection') continue;
       if (origin.ownerPromptId === undefined || keptPromptIds.has(origin.ownerPromptId)) survivingChain.push(item);
+    }
+  }
+  let unconsumedPromptIndex = -1;
+  for (let index = 0; index < survivingChain.length; index++) {
+    const record = survivingChain[index]!.record;
+    if (record.type === 'turn.prompt') {
+      if (isWireTurnClockOnly(record)) continue;
+      if (unconsumedPromptIndex >= 0) {
+        const ghost = survivingChain[unconsumedPromptIndex]!;
+        survivingChain[unconsumedPromptIndex] = { ...ghost, record: markWireTurnClockOnly(ghost.record) };
+      }
+      unconsumedPromptIndex = index;
+      continue;
+    }
+    if (
+      record.type === 'context.append_message' ||
+      record.type === 'context.append_loop_event' ||
+      record.type === 'turn.ended' ||
+      record.type === 'turn.steer' ||
+      record.type === 'context.apply_compaction' ||
+      record.type === 'context.clear'
+    ) {
+      unconsumedPromptIndex = -1;
     }
   }
   const chainLines = new Set(survivingChain.map((entry) => entry.line));
