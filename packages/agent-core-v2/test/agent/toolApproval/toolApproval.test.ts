@@ -349,6 +349,7 @@ describe('AgentToolApprovalService', () => {
         toolName: 'Bash',
         action: 'clean build output',
         display,
+        approvalRule: 'Bash',
       });
     });
 

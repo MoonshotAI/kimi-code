@@ -44,6 +44,7 @@ export function adaptApprovalRequest(event: ApprovalRequest): ApprovalPanelData 
     tool_call_id: event.toolCallId,
     tool_name: event.toolName,
     action: event.action,
+    ...(event.approvalRule === undefined ? {} : { approval_rule: event.approvalRule }),
     description: resolved.description,
     display: event.approvalDetail === undefined
       ? resolved.blocks

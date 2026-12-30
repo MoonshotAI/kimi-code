@@ -27,6 +27,7 @@ export interface ApprovalRequest {
   readonly toolName: string;
   readonly action: string;
   readonly display: ToolInputDisplay;
+  readonly approvalRule?: string | undefined;
   readonly approvalDetail?: ApprovalReviewDetail;
 }
 

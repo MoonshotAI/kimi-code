@@ -9,6 +9,7 @@ describe('approval adapter', () => {
         toolCallId: 'tc-1',
         toolName: 'EnterPlanMode',
         action: 'run',
+        approvalRule: 'EnterPlanMode',
         display: {
           kind: 'generic',
           summary: 'run',
@@ -24,6 +25,7 @@ describe('approval adapter', () => {
       id: 'tc-1',
       tool_call_id: 'tc-1',
       tool_name: 'EnterPlanMode',
+      approval_rule: 'EnterPlanMode',
       display: [
         {
           type: 'shell',

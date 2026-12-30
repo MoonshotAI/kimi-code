@@ -8,6 +8,8 @@ import {
   IAgentLoopService,
   IAgentScopeContext,
   IEventBus,
+  INTERACTION_TAG_SESSION_ID,
+  interactions,
   ISessionTokenCountingService,
   ISessionUsageService,
   MAIN_AGENT_ID,
@@ -814,6 +816,38 @@ describe('SessionEventWiring status snapshot fold', () => {
       expect(() => sub.bus.emit({ type: 'agent.status.updated', usage: USAGE })).toThrow(
         'provider settings are invalid',
       );
+    } finally {
+      wiring.dispose();
+    }
+  });
+});
+
+describe('SessionEventWiring approval bridge', () => {
+  it('hands the approval rule to the approval handler and decides the request with its answer', async () => {
+    const requests: Parameters<SessionEventSink['requestApproval']>[0][] = [];
+    const sink: SessionEventSink = {
+      ...collectingSink().sink,
+      requestApproval: (request) => {
+        requests.push(request);
+        return Promise.resolve({ decision: 'approved', scope: 'session' });
+      },
+    };
+    const wiring = new SessionEventWiring(makeSession([new FakeAgentHandle(MAIN_AGENT_ID)]), sink);
+    try {
+      const answer = interactions.request({
+        id: 'approval-rule-bridge',
+        kind: 'approval',
+        payload: {
+          toolCallId: 'call-1',
+          toolName: 'Bash',
+          action: 'Running: ls',
+          display: { kind: 'command', command: 'ls -la' },
+          approvalRule: 'Bash(ls -la)',
+        },
+        tags: { [INTERACTION_TAG_SESSION_ID]: 's1' },
+      });
+      await expect(answer).resolves.toEqual({ decision: 'approved', scope: 'session' });
+      expect(requests).toEqual([expect.objectContaining({ toolCallId: 'call-1', approvalRule: 'Bash(ls -la)' })]);
     } finally {
       wiring.dispose();
     }

@@ -28,22 +28,23 @@ function callId(id: string): ToolCallId {
 }
 
 describe('approval reverse-rpc', () => {
-  it('auto-approves queued requests with the same action when the current is approved for session', async () => {
+  it('auto-approves queued requests with the same approval rule when the current is approved for session', async () => {
     const controller = new ApprovalController();
-    const panel = (id: string, action: string) => ({
+    const panel = (id: string, approvalRule: string) => ({
       id,
       tool_call_id: id,
       tool_name: 'Bash',
-      action,
+      action: 'Running: ls',
+      approval_rule: approvalRule,
       description: '',
       display: [],
       choices: [],
     });
 
-    const first = controller.show(panel('tc-1', 'run command: ls'));
-    const second = controller.show(panel('tc-2', 'run command: ls'));
-    const third = controller.show(panel('tc-3', 'edit src/x.ts'));
-    const fourth = controller.show(panel('tc-4', 'run command: ls'));
+    const first = controller.show(panel('tc-1', 'Bash(ls)'));
+    const second = controller.show(panel('tc-2', 'Bash(ls)'));
+    const third = controller.show(panel('tc-3', 'Edit(src/x.ts)'));
+    const fourth = controller.show(panel('tc-4', 'Bash(ls)'));
 
     controller.respond({ decision: 'approved', scope: 'session', feedback: 'ok' });
 
@@ -60,6 +61,34 @@ describe('approval reverse-rpc', () => {
     await expect(third).resolves.toEqual({ decision: 'rejected' });
   });
 
+  it('asks again for a queued request whose display text matches but whose approval rule differs', async () => {
+    const controller = new ApprovalController();
+    const prefix = 'x'.repeat(50);
+    const panel = (id: string, approvalRule: string | undefined) => ({
+      id,
+      tool_call_id: id,
+      tool_name: 'Bash',
+      action: `Running: ${prefix}…`,
+      ...(approvalRule === undefined ? {} : { approval_rule: approvalRule }),
+      description: '',
+      display: [],
+      choices: [],
+    });
+
+    const first = controller.show(panel('tc-1', `Bash(${prefix} a)`));
+    const second = controller.show(panel('tc-2', `Bash(${prefix} b)`));
+    const third = controller.show(panel('tc-3', undefined));
+
+    controller.respond({ decision: 'approved', scope: 'session' });
+
+    await expect(first).resolves.toEqual({ decision: 'approved', scope: 'session' });
+    controller.respond({ decision: 'rejected' });
+    await expect(second).resolves.toEqual({ decision: 'rejected' });
+    expect(controller.hasPending()).toBe(true);
+    controller.respond({ decision: 'rejected' });
+    await expect(third).resolves.toEqual({ decision: 'rejected' });
+  });
+
   it('does not auto-approve queued requests when only approved-once is chosen', async () => {
     const controller = new ApprovalController();
     const panel = (id: string) => ({
@@ -67,6 +96,7 @@ describe('approval reverse-rpc', () => {
       tool_call_id: id,
       tool_name: 'Bash',
       action: 'run command: ls',
+      approval_rule: 'Bash(ls)',
       description: '',
       display: [],
       choices: [],

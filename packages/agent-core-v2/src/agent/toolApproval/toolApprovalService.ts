@@ -137,6 +137,7 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
       toolName: name,
       action,
       display,
+      approvalRule: context.execution.approvalRule,
       approvalDetail: result.approvalDetail,
     };
     const approvalContext = {

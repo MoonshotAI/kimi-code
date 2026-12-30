@@ -18,7 +18,8 @@ export class ApprovalController extends ReverseRpcController<
   ): ApprovalResponse | undefined {
     if (response.decision !== 'approved') return undefined;
     if (response.scope !== 'session') return undefined;
-    if (resolvedPayload.action !== queuedPayload.action) return undefined;
+    if (resolvedPayload.approval_rule === undefined) return undefined;
+    if (resolvedPayload.approval_rule !== queuedPayload.approval_rule) return undefined;
     return { decision: 'approved', scope: 'session' };
   }
 }

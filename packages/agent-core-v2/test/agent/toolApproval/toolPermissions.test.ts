@@ -155,7 +155,11 @@ describe('before a tool call runs', () => {
 
   it('the user is asked, and the call runs once approved', async () => {
     const { ran, asked, decisions } = await attempt(bash(DANGEROUS_COMMAND), { mode: 'yolo', answer: { decision: 'approved' } });
-    expect(asked).toMatchObject({ toolName: 'Bash', display: { kind: 'command', command: DANGEROUS_COMMAND } });
+    expect(asked).toMatchObject({
+      toolName: 'Bash',
+      display: { kind: 'command', command: DANGEROUS_COMMAND },
+      approvalRule: `Bash(${DANGEROUS_COMMAND})`,
+    });
     expect(ran).toBe(true);
     expect(decisions).toEqual([
       expect.objectContaining({ policy_name: 'dangerous-command-ask', decision: 'ask', dangerous_command: expect.anything() }),
