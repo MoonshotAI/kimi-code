@@ -512,7 +512,13 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
     if (resolved.kind === 'agent' && name === 'events') {
       const agent = resolved.handle as IAgentScopeHandle;
       const bus = agent.accessor.get(IEventBus);
-      return bus.subscribe((event) => {
+      let loop: IAgentLoopService | undefined;
+      try {
+        loop = agent.accessor.get(IAgentLoopService);
+      } catch {
+        loop = undefined;
+      }
+      const busSub = bus.subscribe((event) => {
         if (event instanceof AgentLoopEvent || event.type === AgentLoopEvent.type) {
           const loopEvent = event as AgentLoopEvent;
           handler(wireClone({
@@ -525,6 +531,32 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
         }
         handler(wireClone(projectAgentEvent(event)));
       });
+      const promptSub = typeof loop?.onDidSettlePrompt === 'function'
+        ? loop.onDidSettlePrompt((notice) => {
+            if (notice.state === 'cancelled') {
+              handler(wireClone({
+                type: 'prompt.aborted',
+                time: notice.time,
+                promptId: notice.promptId,
+                abortedAt: new Date(notice.time).toISOString(),
+              }));
+              return;
+            }
+            handler(wireClone({
+              type: 'prompt.completed',
+              time: notice.time,
+              promptId: notice.promptId,
+              finishedAt: new Date(notice.time).toISOString(),
+              reason: notice.state,
+            }));
+          })
+        : undefined;
+      return {
+        dispose: () => {
+          busSub.dispose();
+          promptSub?.dispose();
+        },
+      };
     }
     throw new RPCError(REQUEST_INVALID, `unknown event stream: ${name} (${resolved.kind})`);
   }

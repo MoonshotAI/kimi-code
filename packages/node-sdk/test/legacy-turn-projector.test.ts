@@ -86,7 +86,11 @@ describe('subscribeLegacyTurnEvents', () => {
 
     expect(
       projector.events.map((event) =>
-        event.type === 'turn.step.started' ? `${event.type}:${String(event.turnId)}:${String(event.step)}` : `${event.type}:${String(event.turnId)}`,
+        event.type === 'turn.step.started'
+          ? `${event.type}:${String(event.turnId)}:${String(event.step)}`
+          : 'turnId' in event
+            ? `${event.type}:${String(event.turnId)}`
+            : event.type,
       ),
     ).toEqual([
       'turn.started:4',

@@ -23,7 +23,7 @@ import { LoopErrors } from './errors';
 import type { RecordedTurnEnd } from './outcome';
 import type { ToolCompletionFactory } from '@moonshot-ai/core/loop/tool/outcome';
 import type { LoopHooks } from '@moonshot-ai/core/loop/contract/hook';
-import type { ContextCheckpoint } from '@moonshot-ai/core/loop/contract/emitted';
+import type { ContextCheckpoint, LoopEmitted } from '@moonshot-ai/core/loop/contract/emitted';
 import type { LoopGate, LoopHold, LoopHoldKind, QuiesceAndCloseOptions } from '@moonshot-ai/core/loop/contract/hold';
 import type { Loop } from '@moonshot-ai/core/loop/create-loop';
 import type { CanonicalReplayFrame } from '#/wire/v1x/index';
@@ -306,6 +306,8 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   readonly onDidChangeQueuedSteers: Event<void>;
 
+  readonly onDidSettlePrompt: Event<PromptSettledNotice>;
+
   queuedSteerState(promptId: string): QueuedSteerState | undefined;
 
   cancel(target?: LoopCancelTarget, reason?: unknown, options?: LoopCancelOptions): boolean;
@@ -347,6 +349,26 @@ export interface IAgentLoopService extends EffectiveProfileReader {
   flushReminders(): void;
 
   promptSnapshot(id: string): PromptSnapshot | undefined;
+}
+
+export interface PromptSettledNotice {
+  readonly promptId: string;
+  readonly state: 'completed' | 'failed' | 'blocked' | 'cancelled';
+  readonly time: number;
+}
+
+export function promptQueueState(
+  loop: IAgentLoopService,
+  event: Extract<LoopEmitted, { type: 'prompt.submitted' | 'prompt.notified' }>,
+): { readonly queued: boolean; readonly queueLength: number } {
+  const id = event.message.attributes?.promptId;
+  const state = loop.loop.state;
+  const queued = id !== undefined && (
+    event.type === 'prompt.submitted'
+      ? state.inbox.normal.some((m) => m.attributes?.promptId === id)
+      : state.inbox.notify.some((m) => m.attributes?.promptId === id) && event.message.attributes?.promptOnly !== true
+  );
+  return { queued, queueLength: queued ? loop.snapshot().queue.length : 0 };
 }
 
 export const IAgentLoopService = createDecorator<IAgentLoopService>('agentLoopService');

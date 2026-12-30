@@ -44,6 +44,12 @@ async function conversation(session: Awaited<ReturnType<ISessionManager['resume'
   const heard: { readonly type: string; readonly promptId?: string }[] = [];
   const answering = deferred();
   agent.get(IEventBus).subscribe((event) => { heard.push(event); });
+  loop.onDidSettlePrompt((notice) => {
+    heard.push({
+      type: notice.state === 'cancelled' ? 'prompt.aborted' : 'prompt.completed',
+      promptId: notice.promptId,
+    });
+  });
   onLoopEvent(agent.get(IEventBus), 'llm.delta.part', ({ part }) => { if (part.type === 'text') answering.resolve(); });
   return {
     loop,

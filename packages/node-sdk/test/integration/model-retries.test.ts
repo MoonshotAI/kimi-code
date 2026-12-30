@@ -18,6 +18,7 @@ const model = useTestkitModel();
 let session: TestAgentContext;
 let telemetry: TelemetryRecord[];
 let told: ProjectedTurnEvent[];
+let promptCompletions: Array<{ readonly promptId: string; readonly reason: string }>;
 
 let waiting: boolean;
 
@@ -38,10 +39,14 @@ const events = <T extends ProjectedTurnEvent['type']>(type: T) => told.filter((e
 async function open(...inputs: TestAgentInput[]): Promise<void> {
   telemetry = [];
   told = [];
+  promptCompletions = [];
   session = await openTestAgent(
     telemetryServices(recordingTelemetry(telemetry)), { initialConfig: { providers: {}, loopControl: { maxAttemptsPerStep: 2 } } }, ...inputs, { model: model() },
   );
   await session.restorePersisted();
+  loop().onDidSettlePrompt((notice) => {
+    if (notice.state !== 'cancelled') promptCompletions.push({ promptId: notice.promptId, reason: notice.state });
+  });
   subscribeLegacyTurnEvents(session.get(IEventBus), {
     agentId: 'main',
     turnSummary: (turnId) => session.get(ISessionRequestAttributionService).turnSummary('main', turnId),
@@ -132,7 +137,7 @@ it('when every attempt fails, the user gets the last error, and the next message
   expect(ends).toMatchObject([{ reason: 'failed', error_type: 'provider.api_error', request_id: 'req-2' }, { request_id: 'req-4' }, { turn_id: 2 }]);
   expect(ends[2]).not.toHaveProperty('request_id');
   expect(await ask('Once more', say('Hello.'))).toMatchObject({ reason: 'completed' });
-  expect(client('prompt.completed')).toMatchObject([{ reason: 'failed' }, { reason: 'failed' }, { reason: 'failed' }, { reason: 'completed' }]);
+  expect(promptCompletions).toMatchObject([{ reason: 'failed' }, { reason: 'failed' }, { reason: 'failed' }, { reason: 'completed' }]);
   expect(conversation()).toEqual(['user: Hi', 'user: Again', 'user: And now?', 'user: Once more']);
 });
 

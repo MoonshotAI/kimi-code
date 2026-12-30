@@ -11,7 +11,6 @@ import { registerAgentMediaPolicy, registerAgentMediaTools } from './mediaPolicy
 import type { RequestConfigSnapshot } from './requesterContract';
 import { createStructureRecovery, createStructureResolver } from '@moonshot-ai/core/llm/policy/structure';
 import type { LlmNoticeInput } from '@moonshot-ai/core/llm/response';
-import { stripBundledSkillBlocks } from '@moonshot-ai/core/llm/origin';
 import { shouldRenderWallTime } from '#/agent/contextMemory/toolResultRender';
 import { createBashToolSchemaResolver } from './bashToolSchemaResolver';
 import { createManagedInstructionsResolver } from './managedInstructionsPolicy';
@@ -120,6 +119,7 @@ import { IAgentLoopSeed,
   type LoopSubmitResult,
   type LoopSuspensionBarrier,
   type PromptCompletion,
+  type PromptSettledNotice,
   type PromptSnapshot,
   type SteerResult,
   type TurnResult } from './loop';
@@ -149,13 +149,6 @@ import {
 } from '#/wire/v1x/index';
 import type { WireRecord } from '#/wire/record';
 import { LoopJournal } from './journal';
-import {
-  PromptAborted,
-  PromptCompleted,
-  PromptQueued,
-  PromptSteered,
-  PromptSubmitted,
-} from '#/agent/prompt/promptEvents';
 import { AgentNotificationProjection } from './notificationProjection';
 import { AgentLoopProfileAdapter } from './profileAdapter';
 import { AgentTurnRuntime } from './turnRuntime';
@@ -197,6 +190,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private readonly queuedSteers = new Map<string, QueuedSteerState>();
   private readonly queuedSteersEmitter = this._register(new Emitter<void>());
   readonly onDidChangeQueuedSteers = this.queuedSteersEmitter.event;
+  private readonly promptSettledEmitter = this._register(new Emitter<PromptSettledNotice>());
+  readonly onDidSettlePrompt = this.promptSettledEmitter.event;
   private readonly willCancelActiveTurnEmitter = this._register(
     new Emitter<{ readonly turnId: number; readonly reason: 'user_cancelled' | 'aborted' }>(),
   );
@@ -1016,7 +1011,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   submit(input: UserMessage): LoopSubmitResult {
     const queued = !this.canDispatchImmediately();
-    const { id, entry } = this.admit(input, queued);
+    const { id, entry } = this.admit(input);
     this.loop.submit(entry);
     return { id, acceptedAs: queued ? 'queue' : 'turn' };
   }
@@ -1095,7 +1090,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     });
   }
 
-  private admit(input: UserMessage, queued: boolean): { readonly id: string; readonly entry: UserMessage } {
+  private admit(input: UserMessage): { readonly id: string; readonly entry: UserMessage } {
     if (this.disposing) throw abortError('Agent loop disposed');
     if (this.dispatcher.restorePhase === 'ready') {
       void this.ready().catch(() => this.close().catch(() => undefined));
@@ -1106,8 +1101,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.settledPrompts.delete(id);
     this.steeredPromptIds.delete(id);
     this.activePrompts.set(id, entry);
-    this.publishPromptSubmitted(entry, queued ? 'queued' : 'running');
-    if (queued) this.publishPromptQueued(entry, this.snapshot().queue.length + 1);
     return { id, entry };
   }
 
@@ -1240,7 +1233,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       const normalized = normalizePromptEntry(entry);
       const id = normalized.attributes?.promptId;
       if (id !== undefined) this.activePrompts.set(id, normalized);
-      this.publishPromptSubmitted(normalized, 'running');
     }
   }
 
@@ -1265,33 +1257,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.steeredPromptIds.clear();
   }
 
-  private publishPromptSubmitted(entry: UserMessage, status: 'running' | 'queued'): void {
-    const attributes = entry.attributes!;
-    const origin = attributes.origin as PromptOrigin;
-    void this.dispatcher.dispatch(new PromptSubmitted({
-      agentId: this.scopeContext.agentId,
-      promptId: attributes.promptId!,
-      userMessageId: attributes.userMessageId ?? attributes.promptId!,
-      status,
-      content: stripBundledSkillBlocks({ content: entry.content, origin }),
-      origin,
-      clientMetadata: origin.kind === 'user' ? origin.clientMetadata : undefined,
-      createdAt: attributes.createdAt!,
-    }));
-  }
-
-  private publishPromptQueued(entry: UserMessage, queueLength: number): void {
-    const attributes = entry.attributes!;
-    const origin = attributes.origin as PromptOrigin;
-    void this.dispatcher.dispatch(new PromptQueued({
-      agentId: this.scopeContext.agentId,
-      promptId: attributes.promptId!,
-      content: stripBundledSkillBlocks({ content: entry.content, origin }),
-      clientMetadata: origin.kind === 'user' ? origin.clientMetadata : undefined,
-      queueLength,
-    }));
-  }
-
   private projectPromptQueueEvent(event: LoopEmitted): void {
     if (event.type === 'prompt.notified') {
       const existingId = event.message.attributes?.promptId;
@@ -1300,12 +1265,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         : normalizePromptEntry(event.message);
       const id = entry.attributes!.promptId!;
       if (!this.activePrompts.has(id)) this.activePrompts.set(id, entry);
-      if (event.message.attributes?.createdAt === undefined) {
-        const live = this.loop.state.status === 'running' ? this.loop.state.turn : undefined;
-        const queued = live !== undefined && !live.starting;
-        this.publishPromptSubmitted(entry, queued ? 'queued' : 'running');
-        if (queued) this.publishPromptQueued(entry, this.snapshot().queue.length);
-      }
       return;
     }
     if (event.type === 'message.appended' && (event.source === 'normal' || event.source === 'notify')) {
@@ -1323,22 +1282,12 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const live = this.loop.state.turn;
     if (live === undefined || live.starting) return false;
     const entries = event.type === 'prompt.steered' ? (event.messages ?? []) : [event.message];
-    const activePromptId = live.headPromptId;
     let accepted = false;
     for (const entry of entries) {
       const id = entry.attributes?.promptId;
       if (id === undefined || this.settledPrompts.has(id)) continue;
       this.steeredPromptIds.add(id);
       accepted = true;
-      const origin = (entry.attributes?.origin as PromptOrigin | undefined) ?? { kind: 'user' as const };
-      void this.dispatcher.dispatch(new PromptSteered({
-        agentId: this.scopeContext.agentId,
-        ...(activePromptId === undefined ? {} : { activePromptId }),
-        promptIds: [id],
-        messageId: id,
-        content: stripBundledSkillBlocks({ content: entry.content, origin }),
-        steeredAt: new Date().toISOString(),
-      }));
     }
     return accepted;
   }
@@ -1362,20 +1311,11 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       ...(parentPromptId === undefined ? {} : { parentPromptId }),
     });
     this.steeredPromptIds.delete(id);
-    if (completion.state === 'cancelled') {
-      void this.dispatcher.dispatch(new PromptAborted({
-        agentId: this.scopeContext.agentId,
-        promptId: id,
-        abortedAt: new Date().toISOString(),
-      }));
-    } else {
-      void this.dispatcher.dispatch(new PromptCompleted({
-        agentId: this.scopeContext.agentId,
-        promptId: id,
-        finishedAt: new Date().toISOString(),
-        reason: completion.state,
-      }));
-    }
+    this.promptSettledEmitter.fire({
+      promptId: id,
+      state: completion.state,
+      time: Date.now(),
+    });
   }
 
   private settleTurnPrompts(event: Extract<LoopEmitted, { type: 'turn.ended' }>, result: TurnResult): void {
@@ -1394,7 +1334,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   notify(note?: LoopNotify): LoopNotifyHandle;
   notify(note: LoopNotify | LoopNotifyMessage = {}): LoopSubmitResult | LoopNotifyHandle {
     if ('role' in note) {
-      const { id, entry } = this.admit(note, !this.canDispatchImmediately());
+      const { id, entry } = this.admit(note);
       this.loop.notify(entry);
       return { id, acceptedAs: 'queue' };
     }
@@ -1406,7 +1346,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       origin: note.message?.attributes?.origin as PromptOrigin | undefined,
       bypassMaxSteps: note.bypassMaxSteps === true || note.message?.attributes?.bypassMaxSteps === true,
     });
-    const admitted = this.admit(entry, !this.canDispatchImmediately());
+    const admitted = this.admit(entry);
     this.notifications.register(id, note);
     this.loop.notify(admitted.entry);
     const notifications = this.notifications;
@@ -1424,7 +1364,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     if (Array.isArray(input)) return this.sendNowEntries(input);
     const entry = input as LoopNotifyMessage;
     const running = this.loop.state.status === 'running';
-    const { id, entry: admitted } = this.admit(entry, running);
+    const { id, entry: admitted } = this.admit(entry);
     if (this.steerCheck?.applies(admitted) === true) {
       this.loop.submit(admitted);
       if (running) this.checkThenSteer([id], (ids) => this.loop.sendNowQueued(ids));

@@ -24,7 +24,7 @@
  *   pending, so a late answer after a turn cancellation is safe.
  */
 import type { Event, ToolInputDisplay } from '../v1-dto';
-import { subscribeLegacyTurnEvents } from '#/v2/legacyTurnProjector';
+import { subscribeLegacyPromptEvents, subscribeLegacyTurnEvents } from '#/v2/legacyTurnProjector';
 import {
   agentContextOf,
   AgentLoopEvent,
@@ -33,6 +33,7 @@ import {
   IAgentLifecycleService,
   IAgentLoopService, ISessionRequestAttributionService,
   IEventBus,
+  promptQueueState,
   interactions,
   isMissingConfiguredModelError,
   ISessionTokenCountingService,
@@ -170,6 +171,14 @@ export class SessionEventWiring {
         snapshot: () => loop?.snapshot(),
         resumedMessage: () => loop?.loop?.state.turn?.message,
         turnSummary: (turnId) => attribution?.turnSummary(agentId, turnId),
+        onEvent: (event) => {
+          const translated = translateDomainEvent(event, sessionId, agentId);
+          if (translated !== undefined) this.sink.receiveEvent(translated);
+        },
+      }),
+      subscribeLegacyPromptEvents(bus, {
+        agentId,
+        promptQueueState: loop === undefined ? undefined : (event) => promptQueueState(loop, event),
         onEvent: (event) => {
           const translated = translateDomainEvent(event, sessionId, agentId);
           if (translated !== undefined) this.sink.receiveEvent(translated);

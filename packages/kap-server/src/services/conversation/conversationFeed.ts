@@ -524,6 +524,12 @@ export class ConversationFeed implements IDisposable {
         } as CanonicalEvent, now);
         return;
       }
+      case 'prompt.canceled':
+        if (event.canceled) this.applyCanonical(event, now);
+        return;
+      case 'prompt.steered':
+        if (event.activeTurnId !== undefined) this.applyCanonical(event, now);
+        return;
       case 'context.rejected':
       case 'hook.failed':
       case 'llm.delta.finish':
@@ -533,10 +539,8 @@ export class ConversationFeed implements IDisposable {
       case 'llm.delta.tool_call_end':
       case 'llm.delta.usage':
       case 'llm.notice':
-      case 'prompt.canceled':
       case 'prompt.notified':
       case 'prompt.reminded':
-      case 'prompt.steered':
       case 'prompt.submitted':
       case 'system_prompt.settled':
       case 'tool.async_ended':

@@ -26,7 +26,7 @@ import { createAssistantMessage, createUserMessage, type ToolCall, type UserMess
 import type { ThinkingEffort } from '@moonshot-ai/core/llm/request';
 import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
-import { PromptCompleted } from '#/agent/prompt/promptEvents';
+import { WarningIssued } from '#/agent/profile/profileOps';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { AgentEventBusView, EventBusService } from '#/app/event/eventBusService';
 import type { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
@@ -884,7 +884,7 @@ describe('loop journal terminal records', () => {
       });
       let loopPublications = 0;
       bus.subscribe(AgentLoopEvent, () => { loopPublications += 1; });
-      bus.subscribe(PromptCompleted, () => order.push('v2:PromptCompleted'));
+      bus.subscribe(WarningIssued, () => order.push('v2:WarningIssued'));
 
       const event: Extract<LoopEmitted, { type: 'turn.ended' }> = {
         type: 'turn.ended',
@@ -899,11 +899,9 @@ describe('loop journal terminal records', () => {
         durationMs: 42,
         requestId: 'req-1',
       });
-      await dispatcher.dispatch(new PromptCompleted({
+      await dispatcher.dispatch(new WarningIssued({
         agentId: 'main',
-        promptId: 'p0',
-        finishedAt: new Date(0).toISOString(),
-        reason: 'completed',
+        message: 'after-commit',
       }));
       await committed;
       journal.append(event);
@@ -913,7 +911,7 @@ describe('loop journal terminal records', () => {
       expect(order).toEqual([
         'wire:turn.prompt',
         'wire:turn.ended',
-        'v2:PromptCompleted',
+        'v2:WarningIssued',
       ]);
       expect(flushes).toBe(0);
       expect(persisted.filter((record) => record.type === 'turn.ended')).toEqual([

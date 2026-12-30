@@ -700,6 +700,10 @@ export function waitForLegacyPromptStatus(
         finish(legacyEndStatus(event.outcome));
         return;
       }
+      if (event.type === 'prompt.steered' && event.promptIds.includes(promptId)) {
+        finish('running');
+        return;
+      }
       if (event.type === 'prompt.canceled' && event.canceled && event.promptId === promptId) finish('queued');
     };
 

@@ -217,36 +217,57 @@ describe('SessionEventWiring status snapshot fold', () => {
     expect(JSON.stringify(events[6])).not.toContain('"source"');
   });
 
-  it.each(['blocked', 'failed'] as const)('forwards prompt.queued and prompt.completed(%s) so clients can track prompts', (reason) => {
+  it.each(['blocked', 'failed'] as const)('projects prompt.queued and prompt.completed(%s) from core loop events so clients can track prompts', (reason) => {
     const sub = new FakeAgentHandle('agent-1');
+    const queuedMessage = {
+      role: 'user' as const,
+      content: [{ type: 'text' as const, text: 'queued' }],
+      attributes: {
+        promptId: 'prompt-1',
+        userMessageId: 'prompt-1',
+        origin: { kind: 'user' as const },
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+    };
+    sub.set(IAgentLoopService, {
+      snapshot: () => ({ queue: [queuedMessage] }),
+      loop: { state: { status: 'running', inbox: { normal: [queuedMessage], notify: [], remind: [] } } },
+    });
     const { sink, events } = collectingSink();
     const wiring = new SessionEventWiring(makeSession([sub]), sink);
     try {
       sub.bus.emit({
-        type: 'prompt.queued',
-        promptId: 'prompt-1',
-        content: [{ type: 'text', text: 'queued' }],
-        queueLength: 1,
+        type: 'agent.loop.event',
+        agentId: 'agent-1',
+        time: 1_700_000_000_000,
+        event: { type: 'prompt.submitted', message: queuedMessage },
       });
       sub.bus.emit({
-        type: 'prompt.completed',
-        promptId: 'prompt-1',
-        finishedAt: '2026-01-01T00:00:00.000Z',
-        reason,
+        type: 'agent.loop.event',
+        agentId: 'agent-1',
+        time: 1_700_000_000_001,
+        event: {
+          type: 'turn.ended',
+          turnId: 0,
+          promptIds: ['prompt-1'],
+          outcome: reason === 'blocked'
+            ? { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked', message: 'Policy gate' } }
+            : { type: 'failed', error: new Error('boom') },
+        },
       });
     } finally {
       wiring.dispose();
     }
 
-    expect(events).toHaveLength(2);
-    expect(events[0]).toMatchObject({
+    expect(events.map((event) => event.type)).toEqual(['prompt.submitted', 'prompt.queued', 'prompt.completed']);
+    expect(events[1]).toMatchObject({
       type: 'prompt.queued',
       sessionId: 's1',
       agentId: 'agent-1',
       promptId: 'prompt-1',
       queueLength: 1,
     });
-    expect(events[1]).toMatchObject({
+    expect(events[2]).toMatchObject({
       type: 'prompt.completed',
       sessionId: 's1',
       agentId: 'agent-1',
@@ -255,21 +276,35 @@ describe('SessionEventWiring status snapshot fold', () => {
     });
   });
 
-  it('forwards prompt.submitted and prompt.aborted so hosts can settle a prompt cancelled before its turn', () => {
+  it('projects prompt.submitted and prompt.aborted so hosts can settle a prompt cancelled before its turn', () => {
     const sub = new FakeAgentHandle('agent-1');
     const { sink, events } = collectingSink();
     const wiring = new SessionEventWiring(makeSession([sub]), sink);
     try {
       sub.bus.emit({
-        type: 'prompt.submitted',
-        promptId: 'prompt-1',
-        userMessageId: 'prompt-1',
-        status: 'running',
-        content: [{ type: 'text', text: 'hello' }],
-        origin: { kind: 'user' },
-        createdAt: '2026-01-01T00:00:00.000Z',
+        type: 'agent.loop.event',
+        agentId: 'agent-1',
+        time: 1_700_000_000_000,
+        event: {
+          type: 'prompt.submitted',
+          message: {
+            role: 'user',
+            content: [{ type: 'text', text: 'hello' }],
+            attributes: {
+              promptId: 'prompt-1',
+              userMessageId: 'prompt-1',
+              origin: { kind: 'user' },
+              createdAt: '2026-01-01T00:00:00.000Z',
+            },
+          },
+        },
       });
-      sub.bus.emit({ type: 'prompt.aborted', promptId: 'prompt-1', abortedAt: '2026-01-01T00:00:01.000Z' });
+      sub.bus.emit({
+        type: 'agent.loop.event',
+        agentId: 'agent-1',
+        time: 1_700_000_001_000,
+        event: { type: 'prompt.canceled', promptId: 'prompt-1', canceled: true },
+      });
     } finally {
       wiring.dispose();
     }
@@ -292,33 +327,56 @@ describe('SessionEventWiring status snapshot fold', () => {
 
   it('projects prompt.submitted and prompt.queued media parts into the public MessageContent shape', () => {
     const sub = new FakeAgentHandle('agent-1');
+    const videoMessage = {
+      role: 'user' as const,
+      content: [{ type: 'video_url' as const, videoUrl: { url: 'https://example.com/clip.mp4', name: 'clip.mp4' } }],
+      attributes: {
+        promptId: 'prompt-video',
+        userMessageId: 'prompt-video',
+        origin: { kind: 'user' as const },
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+    };
+    sub.set(IAgentLoopService, {
+      snapshot: () => ({ queue: [videoMessage] }),
+      loop: { state: { status: 'running', inbox: { normal: [videoMessage], notify: [], remind: [] } } },
+    });
     const { sink, events } = collectingSink();
     const wiring = new SessionEventWiring(makeSession([sub]), sink);
     try {
       sub.bus.emit({
-        type: 'prompt.submitted',
-        promptId: 'prompt-media',
-        userMessageId: 'prompt-media',
-        status: 'running',
-        content: [
-          { type: 'text', text: 'look at these' },
-          { type: 'image_url', imageUrl: { url: 'kimi-file://file_123', name: 'photo.png' } },
-          { type: 'image_url', imageUrl: { url: 'data:image/png;base64,aGVsbG8=' } },
-        ],
-        origin: { kind: 'user' },
-        createdAt: '2026-01-01T00:00:00.000Z',
+        type: 'agent.loop.event',
+        agentId: 'agent-1',
+        time: 1_700_000_000_000,
+        event: {
+          type: 'prompt.submitted',
+          message: {
+            role: 'user',
+            content: [
+              { type: 'text', text: 'look at these' },
+              { type: 'image_url', imageUrl: { url: 'kimi-file://file_123', name: 'photo.png' } },
+              { type: 'image_url', imageUrl: { url: 'data:image/png;base64,aGVsbG8=' } },
+            ],
+            attributes: {
+              promptId: 'prompt-media',
+              userMessageId: 'prompt-media',
+              origin: { kind: 'user' },
+              createdAt: '2026-01-01T00:00:00.000Z',
+            },
+          },
+        },
       });
       sub.bus.emit({
-        type: 'prompt.queued',
-        promptId: 'prompt-video',
-        content: [{ type: 'video_url', videoUrl: { url: 'https://example.com/clip.mp4', name: 'clip.mp4' } }],
-        queueLength: 1,
+        type: 'agent.loop.event',
+        agentId: 'agent-1',
+        time: 1_700_000_000_001,
+        event: { type: 'prompt.submitted', message: videoMessage },
       });
     } finally {
       wiring.dispose();
     }
 
-    expect(events).toHaveLength(2);
+    expect(events.map((event) => event.type)).toEqual(['prompt.submitted', 'prompt.submitted', 'prompt.queued']);
     expect(events[0]).toMatchObject({
       type: 'prompt.submitted',
       promptId: 'prompt-media',
@@ -328,7 +386,7 @@ describe('SessionEventWiring status snapshot fold', () => {
         { type: 'image', source: { kind: 'base64', media_type: 'image/png', data: 'aGVsbG8=' } },
       ],
     });
-    expect(events[1]).toMatchObject({
+    expect(events[2]).toMatchObject({
       type: 'prompt.queued',
       promptId: 'prompt-video',
       content: [
@@ -337,17 +395,16 @@ describe('SessionEventWiring status snapshot fold', () => {
     });
   });
 
-  it('keeps prompt.completed(completed) on the internal bus', () => {
-    const reason = 'completed';
+  it('does not emit prompt.completed(completed) on a completed turn', () => {
     const sub = new FakeAgentHandle('agent-1');
     const { sink, events } = collectingSink();
     const wiring = new SessionEventWiring(makeSession([sub]), sink);
     try {
       sub.bus.emit({
-        type: 'prompt.completed',
-        promptId: 'prompt-1',
-        finishedAt: '2026-01-01T00:00:00.000Z',
-        reason,
+        type: 'agent.loop.event',
+        agentId: 'agent-1',
+        time: 1_700_000_000_000,
+        event: { type: 'turn.ended', turnId: 0, promptIds: ['prompt-1'], outcome: { type: 'done' } },
       });
     } finally {
       wiring.dispose();
@@ -450,7 +507,7 @@ describe('SessionEventWiring status snapshot fold', () => {
         durationMs: 0,
         continuation: 'none',
       });
-      expect(events.map((event) => event.type)).toEqual(['turn.started', 'turn.ended']);
+      expect(events.map((event) => event.type)).toEqual(['turn.started', 'turn.ended', 'prompt.completed']);
       expect(events[0]).toMatchObject({ type: 'turn.started', turnId: 5, promptId: 'blocked-prompt', origin: { kind: 'user' } });
       expect(events[0]).not.toHaveProperty('prompt');
       expect(events[1]).toMatchObject({
@@ -460,6 +517,11 @@ describe('SessionEventWiring status snapshot fold', () => {
         error: { code: 'prompt.blocked', message: 'Policy gate' },
         continuation: 'none',
         promptIds: ['blocked-prompt'],
+      });
+      expect(events[2]).toMatchObject({
+        type: 'prompt.completed',
+        promptId: 'blocked-prompt',
+        reason: 'blocked',
       });
       events.length = 0;
 

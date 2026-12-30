@@ -27,7 +27,6 @@ import type {
 } from '@moonshot-ai/core/loop/index';
 import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { isTurnStartingBlocked, turnEndedFactsOf, type TurnEndedFacts } from '#/agent/loop/outcome';
-import { PromptAborted } from '#/agent/prompt/promptEvents';
 import type { ToolCallRejection } from '@moonshot-ai/core/tool/types';
 import {
   IAgentPermissionGate,
@@ -1392,6 +1391,9 @@ const goalEffects = fromCallback(({
       if (pendingTurn?.turnId === event.turnId) pendingTurn = undefined;
       if (!started && !isTurnStartingBlocked(event.outcome)) {
         clearTurnTracking(context, event.turnId);
+        if (event.outcome.type === 'aborted') {
+          for (const id of event.promptIds ?? []) handlers.pendingCanceled(id);
+        }
         return;
       }
       const facts = turnEndedFactsOf(event);
@@ -1400,11 +1402,8 @@ const goalEffects = fromCallback(({
         ...(facts.error === undefined ? {} : { error: facts.error }),
       });
       if (!started) clearTurnTracking(context, event.turnId);
-      if (event.outcome.type !== 'blocked' && event.outcome.type !== 'failed') return;
+      if (event.outcome.type !== 'blocked' && event.outcome.type !== 'failed' && event.outcome.type !== 'aborted') return;
       for (const id of event.promptIds ?? []) handlers.pendingCanceled(id);
-    }));
-    disposables.push(bus.subscribe(PromptAborted, (event) => {
-      handlers.pendingCanceled(event.promptId);
     }));
     disposables.push(loop.addLoopHook({
       id: 'goal-count-turn',

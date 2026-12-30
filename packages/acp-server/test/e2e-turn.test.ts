@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { RequestError, type NewSessionResponse, type RequestPermissionRequest } from '@agentclientprotocol/sdk';
 import { AgentLoopEvent, getLiveSessionById, IAgentLifecycleService, IAgentLoopService, IEventBus, type Interaction } from '@moonshot-ai/agent-core-v2';
-import { PromptSubmitted } from '@moonshot-ai/agent-core-v2/agent/prompt/promptEvents';
+import { onLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
 import { ToolUpdated } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import {
   agent,
@@ -258,8 +258,8 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     const steerAdmitted = new Promise<void>((resolve) => {
       steerSubmitted = resolve;
     });
-    const submitted = bus.subscribe(PromptSubmitted, (event) => {
-      if (event.content.some((part) => part.type === 'text' && part.text === 'do something else after tool')) {
+    const submitted = onLoopEvent(bus, 'prompt.notified', (event) => {
+      if (event.message.content.some((part) => part.type === 'text' && part.text === 'do something else after tool')) {
         steerSubmitted();
       }
     });

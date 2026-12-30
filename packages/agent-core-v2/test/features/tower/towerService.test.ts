@@ -22,7 +22,6 @@ import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { PromptSubmitted } from '#/agent/prompt/promptEvents';
 import { isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
 import { runWillBeginStepHooks, stubLoopWithHooks, type StubLoop } from '../../agent/loop/stubs';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
@@ -3226,14 +3225,16 @@ describe('AgentTowerService', () => {
       await Promise.resolve();
       expect(loop.queue.hasPendingRequests()).toBe(false);
 
-      publishAsMain(ix, new PromptSubmitted({
+      publishAsMain(ix, new AgentLoopEvent({
         agentId: 'main',
-        promptId: 'cron-hold',
-        userMessageId: 'cron-hold',
-        status: 'queued',
-        content: [{ type: 'text', text: 'cron' }],
-        origin: { kind: 'injection', variant: 'cron' },
-        createdAt: new Date().toISOString(),
+        event: {
+          type: 'prompt.submitted',
+          message: {
+            role: 'user',
+            content: [{ type: 'text', text: 'cron' }],
+            attributes: { promptId: 'cron-hold', origin: { kind: 'injection', variant: 'cron' } as { kind: 'injection' } },
+          },
+        },
       }));
       expect(tower.autoWakeState().paused).toBe(true);
 
@@ -3251,14 +3252,16 @@ describe('AgentTowerService', () => {
       await Promise.resolve();
       expect(loop.queue.hasPendingRequests()).toBe(false);
 
-      publishAsMain(ix, new PromptSubmitted({
+      publishAsMain(ix, new AgentLoopEvent({
         agentId: 'main',
-        promptId: 'user-resume',
-        userMessageId: 'user-resume',
-        status: 'queued',
-        content: [{ type: 'text', text: 'continue' }],
-        origin: { kind: 'user' },
-        createdAt: new Date().toISOString(),
+        event: {
+          type: 'prompt.submitted',
+          message: {
+            role: 'user',
+            content: [{ type: 'text', text: 'continue' }],
+            attributes: { promptId: 'user-resume', origin: { kind: 'user' } },
+          },
+        },
       }));
       await flushWake();
       const resumed = drainWakeMessages();
@@ -4534,22 +4537,24 @@ describe('AgentTowerService', () => {
       }
     });
 
-    function publishPrompt(promptId: string, origin: PromptSubmitted['origin']): void {
+    function publishPrompt(promptId: string, origin: PromptOrigin): void {
       publishAsMain(
         ix,
-        new PromptSubmitted({
+        new AgentLoopEvent({
           agentId: 'main',
-          promptId,
-          userMessageId: promptId,
-          status: 'queued',
-          content: [{ type: 'text', text: 'hold on' }],
-          origin,
-          createdAt: new Date().toISOString(),
+          event: {
+            type: 'prompt.submitted',
+            message: {
+              role: 'user',
+              content: [{ type: 'text', text: 'hold on' }],
+              attributes: { promptId, origin },
+            },
+          },
         }),
       );
     }
 
-    function publishCoreTurnStarted(turnId: number, origin: PromptSubmitted['origin']): void {
+    function publishCoreTurnStarted(turnId: number, origin: PromptOrigin): void {
       const promptId = `wake-${String(turnId)}`;
       const message = {
         role: 'user' as const,

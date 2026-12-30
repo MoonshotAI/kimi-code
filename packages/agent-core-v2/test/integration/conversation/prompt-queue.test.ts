@@ -1,6 +1,7 @@
 import { Readable } from 'node:stream';
 
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
+import { stripBundledSkillBlocks } from '@moonshot-ai/core/llm/origin';
 import { deferred, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import { bash, batch, held, httpError, reply, say, streamError } from '@moonshot-ai/testkit/model';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -12,8 +13,7 @@ import {
   IAgentToolExecutorService,
   IEventBus,
   IFileService,
-  PromptAborted,
-  PromptSteered,
+  promptQueueState,
   type PromptOrigin,
   onLoopEvent,
   turnOutcomeReason,
@@ -35,6 +35,7 @@ const model = useTestkitModel();
 let session: TestAgentContext;
 /** How each turn ended, as clients hear it. */
 let ended: unknown[];
+let promptLog: Array<{ readonly kind: string; readonly payload: Told & Record<string, unknown> }>;
 
 async function close(): Promise<void> {
   const ends = session.allEvents.filter(({ event }) => event === 'agent.loop.event').flatMap(({ args }) => {
@@ -51,7 +52,82 @@ async function open(...inputs: TestAgentInput[]): Promise<void> {
   session = await openTestAgent(permissionModeServices('yolo'), ...inputs, { model: model() });
   await session.restorePersisted();
   ended = [];
-  onLoopEvent(session.get(IEventBus), 'turn.ended', (event) => { ended.push(turnOutcomeReason(event.outcome)); });
+  promptLog = [];
+  const bus = session.get(IEventBus);
+  const currentLoop = session.get(IAgentLoopService);
+  onLoopEvent(bus, 'turn.ended', (event) => { ended.push(turnOutcomeReason(event.outcome)); });
+  bus.subscribe(AgentLoopEvent, ({ event }) => {
+    if (event.type === 'prompt.submitted' || event.type === 'prompt.notified') {
+      const promptId = event.message.attributes?.promptId;
+      if (promptId === undefined) return;
+      const origin = (event.message.attributes?.origin as PromptOrigin | undefined) ?? { kind: 'user' as const };
+      const content = stripBundledSkillBlocks({ content: event.message.content, origin });
+      const clientMetadata = origin.kind === 'user' ? origin.clientMetadata : undefined;
+      const { queued, queueLength } = promptQueueState(currentLoop, event);
+      promptLog.push({
+        kind: 'submitted',
+        payload: {
+          promptId,
+          userMessageId: event.message.attributes?.userMessageId ?? promptId,
+          status: queued ? 'queued' : 'running',
+          content,
+          origin,
+          ...(clientMetadata === undefined ? {} : { clientMetadata }),
+        },
+      });
+      if (queued) {
+        promptLog.push({
+          kind: 'queued',
+          payload: {
+            promptId,
+            queueLength,
+            content,
+            ...(clientMetadata === undefined ? {} : { clientMetadata }),
+          },
+        });
+      }
+      if (event.type === 'prompt.notified') {
+        const live = currentLoop.loop.state.turn;
+        if (live !== undefined && !live.starting) {
+          promptLog.push({
+            kind: 'steered',
+            payload: {
+              ...(live.headPromptId === undefined ? {} : { activePromptId: live.headPromptId }),
+              promptIds: [promptId],
+              messageId: promptId,
+              content,
+            },
+          });
+        }
+      }
+      return;
+    }
+    if (event.type === 'prompt.steered') {
+      const live = currentLoop.loop.state.turn;
+      if (live === undefined || live.starting) return;
+      for (const entry of event.messages ?? []) {
+        const promptId = entry.attributes?.promptId;
+        if (promptId === undefined) continue;
+        const origin = (entry.attributes?.origin as PromptOrigin | undefined) ?? { kind: 'user' as const };
+        promptLog.push({
+          kind: 'steered',
+          payload: {
+            ...(live.headPromptId === undefined ? {} : { activePromptId: live.headPromptId }),
+            promptIds: [promptId],
+            messageId: promptId,
+            content: stripBundledSkillBlocks({ content: entry.content, origin }),
+          },
+        });
+      }
+    }
+  });
+  currentLoop.onDidSettlePrompt((notice) => {
+    if (notice.state === 'cancelled') {
+      promptLog.push({ kind: 'aborted', payload: { promptId: notice.promptId } });
+    } else {
+      promptLog.push({ kind: 'completed', payload: { promptId: notice.promptId, reason: notice.state } });
+    }
+  });
 }
 
 async function reopen(): Promise<void> {
@@ -116,7 +192,7 @@ interface Told {
 }
 
 function told(kind: string): readonly (Told & Record<string, unknown>)[] {
-  return session.allEvents.filter(({ type, event }) => type !== '[wire]' && event === `prompt.${kind}`).map(({ args }) => args as Told & Record<string, unknown>);
+  return promptLog.filter((entry) => entry.kind === kind).map((entry) => entry.payload);
 }
 
 const review: ContentPart = { type: 'text', text: '<skill>review</skill>', meta: { source: 'skill activation', activationId: 'act-review' } };
@@ -278,12 +354,10 @@ it.each(['user steer', 'background notify'] as const)('%s during a tool call pas
   await open(command.services);
   const bus = session.get(IEventBus);
   const coreEvents: Array<{ type: string; promptId?: string }> = [];
-  const steered: PromptSteered[] = [];
   const subscription = bus.subscribe(AgentLoopEvent, ({ event }) => {
     if (event.type === 'prompt.notified') coreEvents.push({ type: event.type, promptId: event.message.attributes?.promptId });
     else if (event.type === 'prompt.steered') coreEvents.push({ type: event.type, promptId: event.promptIds[0] });
   });
-  bus.subscribe(PromptSteered, (event) => steered.push(event));
   let steerSignal: AbortSignal | undefined;
   session.get(IAgentToolExecutorService).registerHook({
     starting: (context) => {
@@ -306,7 +380,7 @@ it.each(['user steer', 'background notify'] as const)('%s during a tool call pas
 
   expect(id).toBe('incoming');
   expect(coreEvents).toEqual([{ type: 'prompt.notified', promptId: id }]);
-  expect(steered).toMatchObject([{ activePromptId: 'active', promptIds: [id], messageId: id, content }]);
+  expect(told('steered')).toMatchObject([{ activePromptId: 'active', promptIds: [id], messageId: id, content }]);
   expect(steerSignal?.aborted).toBe(true);
   expect(loop().promptSnapshot(id)?.state).toBe('steered');
 
@@ -314,7 +388,7 @@ it.each(['user steer', 'background notify'] as const)('%s during a tool call pas
   await loop().settled();
   expect(asked()).toEqual([['active'], [messageText]]);
   expect(loop().promptSnapshot(id)?.state).toBe('completed');
-  expect(steered).toMatchObject([{ activePromptId: 'active', promptIds: [id], messageId: id, content }]);
+  expect(told('steered')).toMatchObject([{ activePromptId: 'active', promptIds: [id], messageId: id, content }]);
   expect((await session.persistedWireRecords()).some(({ type }) => type === 'prompt.steered')).toBe(false);
   subscription.dispose();
 });
@@ -705,7 +779,9 @@ it('when clients hear that a message is done, its approval and swarm mode are ov
   submit('ask me');
   await session.untilApprovalRequest();
   const aborted: string[] = [];
-  session.get(IEventBus).subscribe(PromptAborted, () => aborted.push('prompt.aborted'));
+  loop().onDidSettlePrompt((notice) => {
+    if (notice.state === 'cancelled') aborted.push('prompt.aborted');
+  });
   expect(loop().cancel()).toBe(true);
   await loop().settled();
   const over = ['interaction.resolved', 'swarm_mode.exit', 'prompt.aborted'];

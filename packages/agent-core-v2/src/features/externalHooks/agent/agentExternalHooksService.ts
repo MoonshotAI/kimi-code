@@ -12,17 +12,17 @@ import {
   type FullCompactionTask,
 } from '#/features/compaction/fullCompaction';
 import type { CompactionResult } from '#/features/compaction/types';
+import { stripBundledSkillBlocks } from '@moonshot-ai/core/llm/origin';
 import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { turnPromptText } from '#/agent/loop/turnPromptSummary';
-import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentLoopService, promptQueueState } from '#/agent/loop/loop';
 import { titleFromPromptMetadataText } from '#/agent/prompt/promptMetadataText';
 import { isUntitled } from '#/session/sessionMetadata/promptMetadata';
-import type { StepStoppingEvent } from '@moonshot-ai/core/loop/index';
+import type { LoopEmitted, StepStoppingEvent } from '@moonshot-ai/core/loop/index';
 import { isTurnStartingBlocked, turnEndedFactsOf, type TurnEndedFacts } from '#/agent/loop/outcome';
 import type { FinishReason } from '@moonshot-ai/core/llm/response';
 import { emptyUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
-import { PromptAborted, PromptCompleted, PromptQueued } from '#/agent/prompt/promptEvents';
 import type { AgentTaskInfo } from '#/features/task/agent/task';
 import { taskKey, TaskStarted } from '#/features/task/agent/taskOps';
 import {
@@ -328,21 +328,31 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         return { message: { ...message, content: [...parts, ...message.content] } };
       },
     }));
-    this._register(this.eventBus.subscribe(PromptCompleted, (event) => this.forgetPrompt(event.promptId)));
-    this._register(this.eventBus.subscribe(PromptAborted, (event) => this.forgetPrompt(event.promptId)));
-    this._register(
-      this.eventBus.subscribe(PromptQueued, (e) => {
-        this.fireAndForget(
-          'UserPromptQueued',
-          {
-            promptId: e.promptId,
-            prompt: e.content.map((part) => fromCorePart(part)),
-            queueLength: e.queueLength,
-          },
-          e.content,
-        );
-      }),
-    );
+    this._register(onLoopEvent(this.eventBus, 'prompt.canceled', (event) => {
+      if (event.canceled) this.forgetPrompt(event.promptId);
+    }));
+    this._register(onLoopEvent(this.eventBus, 'turn.ended', (event) => {
+      for (const promptId of event.promptIds ?? []) this.forgetPrompt(promptId);
+    }));
+    const onPromptMaybeQueued = (event: Extract<LoopEmitted, { type: 'prompt.submitted' | 'prompt.notified' }>): void => {
+      const { queued, queueLength } = promptQueueState(loop, event);
+      if (!queued) return;
+      const promptId = event.message.attributes?.promptId;
+      if (promptId === undefined) return;
+      const origin = (event.message.attributes?.origin as PromptOrigin | undefined) ?? USER_PROMPT_ORIGIN;
+      const content = stripBundledSkillBlocks({ content: event.message.content, origin });
+      this.fireAndForget(
+        'UserPromptQueued',
+        {
+          promptId,
+          prompt: content.map((part) => fromCorePart(part)),
+          queueLength,
+        },
+        content,
+      );
+    };
+    this._register(onLoopEvent(this.eventBus, 'prompt.submitted', (event) => onPromptMaybeQueued(event)));
+    this._register(onLoopEvent(this.eventBus, 'prompt.notified', (event) => onPromptMaybeQueued(event)));
   }
 
   private async runUserPromptSubmit(

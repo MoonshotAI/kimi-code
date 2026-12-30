@@ -364,14 +364,22 @@ export function reduceConversationFrame(
           applyStepEnd(state, event.turnId, openStep.index, stepOutcome, time);
         }
       }
+      const promptIds = Array.isArray(rawPromptIds) ? rawPromptIds.filter((id): id is string => typeof id === 'string') : [];
       applyTurnEnded(state, {
         turnId: event.turnId,
         reason,
         ...(error === undefined ? {} : { error }),
         ...(event.durationMs === undefined ? {} : { durationMs: event.durationMs }),
         ...(event.continuation === undefined ? {} : { continuation: event.continuation }),
-        ...(Array.isArray(rawPromptIds) ? { promptIds: rawPromptIds.filter((id): id is string => typeof id === 'string') } : {}),
+        ...(Array.isArray(rawPromptIds) ? { promptIds } : {}),
       }, time);
+      return;
+    }
+    case 'prompt.canceled': {
+      if (event.canceled) {
+        state.awaitingContinuationTurnNumber = undefined;
+        state.promptTurnNumbers.delete(event.promptId);
+      }
       return;
     }
     case 'prompt.steered': {
@@ -441,7 +449,6 @@ export function reduceConversationFrame(
     case 'llm.started':
     case 'llm.tools_snapshot':
     case 'profile.bind':
-    case 'prompt.canceled':
     case 'prompt.notified':
     case 'prompt.reminded':
     case 'prompt.submitted':
@@ -853,7 +860,8 @@ function applySteer(state: ConversationState, record: Record<string, unknown>): 
       return;
     }
   }
-  state.pendingSteers += 1;
+  const count = Array.isArray(promptIds) && promptIds.length > 0 ? promptIds.length : 1;
+  state.pendingSteers += count;
 }
 
 function applyStepRetrying(state: ConversationState, record: Record<string, unknown>): void {

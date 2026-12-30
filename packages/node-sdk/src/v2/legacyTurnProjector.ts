@@ -1,6 +1,6 @@
 import { retryErrorFields } from '@moonshot-ai/agent-core-v2/_base/utils/retry';
 import type { AssistantMessage, ContentPart, UserMessage } from '@moonshot-ai/core/llm/message';
-import { USER_PROMPT_ORIGIN } from '@moonshot-ai/core/llm/origin';
+import { stripBundledSkillBlocks, USER_PROMPT_ORIGIN } from '@moonshot-ai/core/llm/origin';
 import type { FinishReason, LlmOutcome, LlmTiming } from '@moonshot-ai/core/llm/response';
 import { emptyUsage, mergeUsagePatch, toPublicUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import type { LoopEmitted, StepOutcome, TurnOutcome, TurnTrigger } from '@moonshot-ai/core/loop/index';
@@ -64,6 +64,40 @@ export interface ProjectedTurnEndedPayload {
   readonly modelSteps?: TurnAttributionSummary['modelSteps'];
 }
 
+export interface ProjectedPromptSubmittedPayload {
+  readonly promptId: string;
+  readonly userMessageId: string;
+  readonly status: 'running' | 'queued';
+  readonly content: readonly ContentPart[];
+  readonly origin: EnginePromptOrigin;
+  readonly clientMetadata?: Extract<EnginePromptOrigin, { readonly kind: 'user' }>['clientMetadata'];
+  readonly createdAt: string;
+}
+
+export interface ProjectedPromptQueuedPayload {
+  readonly promptId: string;
+  readonly content: readonly ContentPart[];
+  readonly queueLength: number;
+  readonly clientMetadata?: Extract<EnginePromptOrigin, { readonly kind: 'user' }>['clientMetadata'];
+}
+
+export interface ProjectedPromptCompletedPayload {
+  readonly promptId: string;
+  readonly finishedAt: string;
+  readonly reason: 'blocked' | 'failed';
+}
+
+export interface ProjectedPromptAbortedPayload {
+  readonly promptId: string;
+  readonly abortedAt: string;
+}
+
+export type ProjectedPromptEvent =
+  | Stamped<ProjectedPromptSubmittedPayload, 'prompt.submitted'>
+  | Stamped<ProjectedPromptQueuedPayload, 'prompt.queued'>
+  | Stamped<ProjectedPromptCompletedPayload, 'prompt.completed'>
+  | Stamped<ProjectedPromptAbortedPayload, 'prompt.aborted'>;
+
 export type ProjectedTurnEvent =
   | Stamped<ProjectedTurnPromptPayload, 'turn.prompt'>
   | Stamped<ProjectedTurnStartedPayload, 'turn.started'>
@@ -122,6 +156,14 @@ export interface LegacyTurnProjectorOptions {
   readonly resumedMessage?: () => UserMessage | undefined;
   readonly turnSummary?: (turnId: number) => TurnAttributionSummary | undefined;
   readonly onEvent: (event: ProjectedTurnEvent) => void;
+}
+
+export interface LegacyPromptProjectorOptions {
+  readonly agentId: string;
+  readonly promptQueueState?: (
+    event: Extract<LoopEmitted, { type: 'prompt.submitted' | 'prompt.notified' }>,
+  ) => { readonly queued: boolean; readonly queueLength: number };
+  readonly onEvent: (event: ProjectedPromptEvent) => void;
 }
 
 interface StepStreamState {
@@ -536,6 +578,89 @@ export function subscribeLegacyTurnEvents(
       case 'tool.started':
       case 'tools.settled':
         return;
+    }
+  });
+}
+
+export function subscribeLegacyPromptEvents(
+  bus: IEventBus,
+  options: LegacyPromptProjectorOptions,
+): IDisposable {
+  const { agentId } = options;
+  const settledPromptIds = new Set<string>();
+  return bus.subscribe(AgentLoopEvent, (envelope) => {
+    if (envelope.agentId !== agentId) return;
+    const { event } = envelope;
+    if (event.type === 'prompt.submitted' || event.type === 'prompt.notified') {
+      const promptId = event.message.attributes?.promptId;
+      if (promptId === undefined) return;
+      settledPromptIds.delete(promptId);
+      const origin = (event.message.attributes?.origin as EnginePromptOrigin | undefined) ?? USER_PROMPT_ORIGIN;
+      const content = stripBundledSkillBlocks({ content: event.message.content, origin });
+      const { queued, queueLength } = options.promptQueueState?.(event) ?? { queued: false, queueLength: 0 };
+      const clientMetadata = origin.kind === 'user' ? origin.clientMetadata : undefined;
+      options.onEvent({
+        type: 'prompt.submitted',
+        time: envelope.time,
+        agentId,
+        promptId,
+        userMessageId: event.message.attributes?.userMessageId ?? promptId,
+        status: queued ? 'queued' : 'running',
+        content,
+        origin,
+        ...(clientMetadata === undefined ? {} : { clientMetadata }),
+        createdAt: event.message.attributes?.createdAt ?? new Date(envelope.time).toISOString(),
+      });
+      if (queued) {
+        options.onEvent({
+          type: 'prompt.queued',
+          time: envelope.time,
+          agentId,
+          promptId,
+          content,
+          ...(clientMetadata === undefined ? {} : { clientMetadata }),
+          queueLength,
+        });
+      }
+      return;
+    }
+    if (event.type === 'prompt.canceled') {
+      if (!event.canceled || settledPromptIds.has(event.promptId)) return;
+      settledPromptIds.add(event.promptId);
+      options.onEvent({
+        type: 'prompt.aborted',
+        time: envelope.time,
+        agentId,
+        promptId: event.promptId,
+        abortedAt: new Date(envelope.time).toISOString(),
+      });
+      return;
+    }
+    if (event.type !== 'turn.ended') return;
+    for (const promptId of event.promptIds ?? []) {
+      if (settledPromptIds.has(promptId)) continue;
+      settledPromptIds.add(promptId);
+      if (event.outcome.type === 'aborted') {
+        options.onEvent({
+          type: 'prompt.aborted',
+          time: envelope.time,
+          agentId,
+          promptId,
+          abortedAt: new Date(envelope.time).toISOString(),
+        });
+      } else if (event.outcome.type === 'blocked' || event.outcome.type === 'failed') {
+        const reason = isTurnStartingBlocked(event.outcome) && event.outcome.cause.reason === 'blocked'
+          ? 'blocked'
+          : 'failed';
+        options.onEvent({
+          type: 'prompt.completed',
+          time: envelope.time,
+          agentId,
+          promptId,
+          finishedAt: new Date(envelope.time).toISOString(),
+          reason,
+        });
+      }
     }
   });
 }

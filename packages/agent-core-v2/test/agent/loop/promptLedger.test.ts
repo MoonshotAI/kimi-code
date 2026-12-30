@@ -1,9 +1,8 @@
 import { say } from '@moonshot-ai/testkit/model';
 import { describe, expect, test as base } from 'vitest';
 
-import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
-import { IAgentLoopService } from '#/agent/loop/loop';
-import { PromptAborted, PromptCompleted, PromptQueued, PromptSubmitted } from '#/agent/prompt/promptEvents';
+import { AgentLoopEvent, onLoopEvent } from '#/agent/loop/agentLoopEvent';
+import { IAgentLoopService, promptQueueState } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';
 import { permissionModeServices, testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness';
 
@@ -52,21 +51,22 @@ describe('AgentLoopService prompt ledger', () => {
     }
   });
 
-  ledgerTest('publishes loop turn.ended before PromptCompleted on the bus', async ({ agent: ctx, model }) => {
+  ledgerTest('publishes loop turn.ended before onDidSettlePrompt', async ({ agent: ctx, model }) => {
     ctx.configure({});
+    const loop = ctx.get(IAgentLoopService);
     const bus = ctx.get(IEventBus);
     const order: string[] = [];
     const subscriptions = [
       bus.subscribe(AgentLoopEvent, (envelope) => {
         if (envelope.event.type === 'turn.ended') order.push('loop:turn.ended');
       }),
-      bus.subscribe(PromptCompleted, () => order.push('prompt.completed')),
+      loop.onDidSettlePrompt((notice) => order.push(`settled:${notice.state}`)),
     ];
     try {
       model.script(say('ok'));
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
       await ctx.untilTurnEnd();
-      expect(order).toEqual(['loop:turn.ended', 'prompt.completed']);
+      expect(order).toEqual(['loop:turn.ended', 'settled:completed']);
     } finally {
       for (const sub of subscriptions) sub.dispose();
     }
@@ -116,14 +116,14 @@ describe('AgentLoopService prompt ledger', () => {
     }
   });
 
-  ledgerTest('preserves cancelled queued message metadata, exposes snapshot inside PromptSubmitted, hides historical prompts after reset, and clears turnId on restored blocked notify (P1-1, P1-2, P2-1, P2-3)', async ({ agent: ctx, model }) => {
+  ledgerTest('preserves cancelled queued message metadata, exposes snapshot inside prompt.submitted, hides historical prompts after reset, and clears turnId on restored blocked notify (P1-1, P1-2, P2-1, P2-3)', async ({ agent: ctx, model }) => {
     ctx.configure({});
     const loop = ctx.get(IAgentLoopService);
     const bus = ctx.get(IEventBus);
     await loop.ready();
     let seenInSubmitted: ReturnType<typeof loop.promptSnapshot> | undefined;
-    const submittedSub = bus.subscribe(PromptSubmitted, (event) => {
-      if (event.promptId === 'p_sync') seenInSubmitted = loop.promptSnapshot('p_sync');
+    const submittedSub = onLoopEvent(bus, 'prompt.submitted', (event) => {
+      if (event.message.attributes?.promptId === 'p_sync') seenInSubmitted = loop.promptSnapshot('p_sync');
     });
     try {
       model.script(say('first reply'));
@@ -198,16 +198,24 @@ describe('AgentLoopService prompt ledger', () => {
     }
   });
 
-  ledgerTest('does not duplicate active prompt in snapshot().queue during message.appending or emit spurious PromptQueued for idle notify (P1-3, P1-4)', async ({ agent: ctx, model }) => {
+  ledgerTest('does not duplicate active prompt in snapshot().queue during message.appending or report queued for idle notify (P1-3, P1-4)', async ({ agent: ctx, model }) => {
     ctx.configure({});
     const loop = ctx.get(IAgentLoopService);
     const bus = ctx.get(IEventBus);
     await loop.ready();
     const queuedEvents: Array<{ promptId: string; queueLength: number }> = [];
     const abortedEvents: string[] = [];
+    const recordQueued = (event: Extract<AgentLoopEvent['event'], { type: 'prompt.submitted' | 'prompt.notified' }>): void => {
+      const { queued, queueLength } = promptQueueState(loop, event);
+      const promptId = event.message.attributes?.promptId;
+      if (queued && promptId !== undefined) queuedEvents.push({ promptId, queueLength });
+    };
     const subs = [
-      bus.subscribe(PromptQueued, (event) => queuedEvents.push({ promptId: event.promptId, queueLength: event.queueLength })),
-      bus.subscribe(PromptAborted, (event) => abortedEvents.push(event.promptId)),
+      onLoopEvent(bus, 'prompt.submitted', recordQueued),
+      onLoopEvent(bus, 'prompt.notified', recordQueued),
+      loop.onDidSettlePrompt((notice) => {
+        if (notice.state === 'cancelled') abortedEvents.push(notice.promptId);
+      }),
     ];
     let releaseAppend: (() => void) | undefined;
     let resolveEntered!: () => void;

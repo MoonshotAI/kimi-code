@@ -7,8 +7,8 @@ import { deferred, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import { agent, bash, batch, call, edit, finishWith, held, say, think, updateGoal, withUsage, write, type Step } from '@moonshot-ai/testkit/model';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { AgentLoopEvent, ISessionRequestAttributionService, IAgentEnvironmentService, IAgentLifecycleService, IAgentLoopService, IAgentToolExecutorService, IConfigService, IEventBus, IFileService, IFileSystemStorageService, ISessionMetadata, type PromptOrigin } from '@moonshot-ai/agent-core-v2';
-import { subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/v2/legacyTurnProjector';
+import { AgentLoopEvent, ISessionRequestAttributionService, IAgentEnvironmentService, IAgentLifecycleService, IAgentLoopService, IAgentToolExecutorService, IConfigService, IEventBus, IFileService, IFileSystemStorageService, ISessionMetadata, promptQueueState, type PromptOrigin } from '@moonshot-ai/agent-core-v2';
+import { subscribeLegacyPromptEvents, subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/v2/legacyTurnProjector';
 import { FILE_MUTATION_NOTE } from '@moonshot-ai/agent-core-v2/agent/tools/fileMutation';
 import { contextFromHistoryEntry } from '@moonshot-ai/agent-core-v2/wire/v1x';
 
@@ -26,6 +26,7 @@ const model = useTestkitModel();
 let session: TestAgentContext;
 let telemetry: TelemetryRecord[];
 let told: ProjectedTurnEvent[];
+let promptLog: Array<{ readonly type: string } & Record<string, unknown>>;
 
 afterEach(() => session.dispose());
 
@@ -35,9 +36,44 @@ const events = <T extends ProjectedTurnEvent['type']>(type: T, agentId = 'main')
 
 function follow(): void {
   told = [];
+  promptLog = [];
   const agents = session.get(IAgentLifecycleService);
   const attribution = session.get(ISessionRequestAttributionService);
-  const listen = (agentId: string) => subscribeLegacyTurnEvents(agents.handleOf(agentId)!.accessor.get(IEventBus), { agentId, turnSummary: (turnId) => attribution.turnSummary(agentId, turnId), onEvent: (event) => told.push(event) });
+  const listen = (agentId: string) => {
+    const handle = agents.handleOf(agentId)!;
+    const bus = handle.accessor.get(IEventBus);
+    const agentLoop = handle.accessor.get(IAgentLoopService);
+    subscribeLegacyTurnEvents(bus, { agentId, turnSummary: (turnId) => attribution.turnSummary(agentId, turnId), onEvent: (event) => told.push(event) });
+    subscribeLegacyPromptEvents(bus, {
+      agentId,
+      promptQueueState: (event) => promptQueueState(agentLoop, event),
+      onEvent: (event) => {
+        if (event.type === 'prompt.submitted') promptLog.push(event as unknown as { type: string } & Record<string, unknown>);
+      },
+    });
+    bus.subscribe(AgentLoopEvent, ({ event }) => {
+      if (event.type !== 'prompt.steered') return;
+      const live = agentLoop.loop.state.turn;
+      if (live === undefined || live.starting) return;
+      for (const entry of event.messages ?? []) {
+        const promptId = entry.attributes?.promptId;
+        if (promptId === undefined) continue;
+        promptLog.push({
+          type: 'prompt.steered',
+          ...(live.headPromptId === undefined ? {} : { activePromptId: live.headPromptId }),
+          promptIds: [promptId],
+          messageId: promptId,
+        });
+      }
+    });
+    agentLoop.onDidSettlePrompt((notice) => {
+      if (notice.state === 'cancelled') {
+        promptLog.push({ type: 'prompt.aborted', promptId: notice.promptId });
+      } else {
+        promptLog.push({ type: 'prompt.completed', promptId: notice.promptId, reason: notice.state });
+      }
+    });
+  };
   listen('main');
   agents.onDidCreate(({ agentId }) => listen(agentId));
 }
@@ -45,8 +81,8 @@ function follow(): void {
 async function open(...inputs: TestAgentInput[]): Promise<void> {
   telemetry = [];
   session = await openTestAgent(permissionModeServices('yolo'), telemetryServices(recordingTelemetry(telemetry)), ...inputs, { model: model() });
-  follow();
   await session.restorePersisted();
+  follow();
 }
 
 async function reopen(): Promise<void> {
@@ -74,7 +110,10 @@ async function untilAnswering(part: string, answer: Extract<Step, { kind: 'reply
   await expect.poll(() => events('assistant.delta').at(-1)?.delta, WAIT).toBe(part);
 }
 
-const client = (kind: string) => session.allEvents.filter(({ type, event }) => type !== '[wire]' && event === kind).map(({ args }) => args as Record<string, unknown>);
+const client = (kind: string) =>
+  kind.startsWith('prompt.')
+    ? promptLog.filter((entry) => entry.type === kind)
+    : session.allEvents.filter(({ type, event }) => type !== '[wire]' && event === kind).map(({ args }) => args as Record<string, unknown>);
 const conversation = () => model().requests('main').at(-1)!.view.messages.map(({ role, text: said }) => `${role}: ${said}`);
 const tracked = (event: string) => telemetry.filter((record) => record.event === event).map(({ properties }) => properties);
 const saved = async (kind: string) => (await session.persistedWireRecords()).filter(({ type }) => type === kind);

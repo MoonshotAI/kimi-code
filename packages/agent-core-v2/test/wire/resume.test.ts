@@ -18,12 +18,10 @@ import {
   ISessionContext,
   type WireRecord,
   type PromptOrigin,
-  IEventBus,
-  PromptCompleted,
+  IAgentLoopService,
 } from '#/index';
 import { decode1xRecords } from '#/wire/v1x/index';
 import { IAgentPlanService } from '#/features/plan/plan';
-import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
 import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
@@ -298,9 +296,11 @@ describe('Agent resume', () => {
     const ctx = resumeAgent({ persistence, autoConfigure: false });
 
     try {
-      const completed: string[] = [];
-      ctx.get(IEventBus).subscribe(PromptCompleted, (event) => completed.push(event.promptId));
       await ctx.restorePersisted();
+      const completed: string[] = [];
+      ctx.get(IAgentLoopService).onDidSettlePrompt((notice) => {
+        if (notice.state === 'completed') completed.push(notice.promptId);
+      });
       modelOf(ctx).script(say('done'));
       const prompt = await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
       await ctx.untilTurnEnd();
@@ -1785,42 +1785,6 @@ function canonicalContinuationTurn(
     turnPromptRecord(turnId, { kind: 'system_trigger', name: 'goal_continuation' }),
     contextAppendRecord(start, [{ role: 'assistant', text: responseText }]),
   ];
-}
-
-function loopEventsForTurn(turnId: string, responseText: string): WireRecord[] {
-  return [
-    {
-      type: 'context.append_loop_event',
-      event: { type: 'step.begin', uuid: `step-${turnId}`, turnId, step: 1 },
-    },
-    {
-      type: 'context.append_loop_event',
-      event: {
-        type: 'content.part',
-        uuid: `content-${turnId}`,
-        turnId,
-        step: 1,
-        stepUuid: `step-${turnId}`,
-        part: { type: 'text', text: responseText },
-      },
-    },
-    {
-      type: 'context.append_loop_event',
-      event: {
-        type: 'step.end',
-        uuid: `step-${turnId}`,
-        turnId,
-        step: 1,
-        usage: { inputOther: 5, output: 2, inputCacheRead: 0, inputCacheCreation: 0 },
-        finishReason: 'completed',
-      },
-    },
-    {
-      type: 'usage.record',
-      model: MOCK_PROVIDER.model,
-      usage: { inputOther: 5, output: 2, inputCacheRead: 0, inputCacheCreation: 0 },
-    },
-  ] as unknown as WireRecord[];
 }
 
 function multiTurnResumeHistory(): WireRecord[] {

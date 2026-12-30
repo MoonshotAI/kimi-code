@@ -690,8 +690,8 @@ describe('server-v2 /api/v1 prompts', () => {
         ...(outcome.type === 'failed' ? { error: toKimiErrorPayload(outcome.error) } : {}),
       });
     });
-    const promptSub = bus.subscribe((event) => {
-      if (event.type === 'prompt.completed') completed.push(event as (typeof completed)[number]);
+    const promptSub = main.accessor.get(IAgentLoopService).onDidSettlePrompt((notice) => {
+      if (notice.state !== 'cancelled') completed.push({ reason: notice.state });
     });
     const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
       content: [{ type: 'text', text: 'hello' }],
@@ -728,8 +728,8 @@ describe('server-v2 /api/v1 prompts', () => {
         ...(outcome.type === 'failed' ? { error: toKimiErrorPayload(outcome.error) } : {}),
       });
     });
-    const promptSub = bus.subscribe((event) => {
-      if (event.type === 'prompt.completed') completed.push(event as (typeof completed)[number]);
+    const promptSub = main.accessor.get(IAgentLoopService).onDidSettlePrompt((notice) => {
+      if (notice.state !== 'cancelled') completed.push({ reason: notice.state });
     });
     const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
       content: [{ type: 'text', text: 'hello' }],
