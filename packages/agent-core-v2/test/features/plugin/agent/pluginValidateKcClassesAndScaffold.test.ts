@@ -1,0 +1,222 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { reply, call, say } from '@moonshot-ai/testkit/model';
+import { afterEach, describe, expect, it, test as base, vi } from 'vitest';
+
+import {
+  IAgentPermissionModeService,
+  IAgentPluginDevService,
+  IBootstrapService,
+  IPluginUiGovernanceService,
+  UI_PLUGINS_FLAG_ENV,
+} from '#/index';
+import { runStaticPluginValidation } from '#/features/plugin/agent/pluginDevMode';
+
+import { stubBootstrap } from '../../../app/bootstrap/stubs';
+import {
+  appService,
+  openTestAgent,
+  testkitAgentFixtures,
+  type TestkitAgentFixtures,
+} from '../../../harness';
+
+const engineTest = base.extend<TestkitAgentFixtures>(testkitAgentFixtures());
+
+const REPO_ROOT = fileURLToPath(new URL('../../../../../../', import.meta.url));
+
+describe('plugin_validate unknown .kc-* class interception and focus-safe plugin_scaffold', () => {
+  const tempDirs: string[] = [];
+
+  async function makeTempDir(prefix: string): Promise<string> {
+    const dir = await mkdtemp(path.join(tmpdir(), prefix));
+    tempDirs.push(dir);
+    return dir;
+  }
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    while (tempDirs.length > 0) {
+      const dir = tempDirs.pop()!;
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  });
+
+  it('flags hallucinated .kc-* classes with similar official hints while ignoring kct-*, --kc-*, data-kc-*, URLs, and plugin-defined <style>/.css classes', async () => {
+    const root = await makeTempDir('kimi-plugin-validate-kc-');
+    const pluginDir = path.join(root, 'kimi-code-audit');
+    await mkdir(path.join(pluginDir, 'dist'), { recursive: true });
+    await writeFile(
+      path.join(pluginDir, 'kimi.plugin.json'),
+      JSON.stringify(
+        {
+          id: 'kimi-code-audit',
+          name: 'Audit Workbench',
+          version: '0.1.0',
+          apiVersion: 1,
+          main: './dist/index.js',
+          pages: [{ id: 'home', title: 'Audit', url: './dist/view.html' }],
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    );
+    await writeFile(
+      path.join(pluginDir, 'dist', 'custom.css'),
+      `.kc-custom-stat { color: var(--color-text); padding: var(--kc-custom-pad, 8px); }\n`,
+      'utf8',
+    );
+    await writeFile(
+      path.join(pluginDir, 'dist', 'view.html'),
+      [
+        '<!doctype html>',
+        '<html><head>',
+        '<link rel="stylesheet" href="./custom.css" />',
+        '<style>.kc-inline-chip { display: inline-flex; }</style>',
+        '</head><body>',
+        '<div id="kc-ignored-id" data-kc-role="kc-ignored-data" class="kc-workbench kct-shell">',
+        '  <aside class="kc-workbench-rail"><button class="kc-workbench-item is-active">All</button></aside>',
+        '  <section class="kc-workbench-main">',
+        '    <header class="kc-page-header"><h2 class="kc-page-title">Audit</h2><div class="kc-page-actions"></div></header>',
+        '    <div class="kc-custom-stat kc-inline-chip kc-sidebar-fake">https://kc-extensions.example.com/feed</div>',
+        '  </section>',
+        '</div>',
+        '</body></html>',
+      ].join('\n'),
+      'utf8',
+    );
+    await writeFile(
+      path.join(pluginDir, 'dist', 'index.js'),
+      [
+        `const FEED_URL = 'https://kc-portal.example.com/api';`,
+        `const INLINE_STYLE = '.kc-js-defined { gap: 4px; }';`,
+        `export async function activate(ctx) {`,
+        `  void FEED_URL;`,
+        `  ctx.ui.registerPage({`,
+        `    id: 'home',`,
+        `    mount(el) {`,
+        `      const style = document.createElement('style');`,
+        `      style.textContent = INLINE_STYLE;`,
+        `      const wrap = document.createElement('div');`,
+        `      wrap.className = 'kct-board kc-js-defined kc-list kc-tab';`,
+        `      const tone = 'success';`,
+        `      const dot = document.createElement('span');`,
+        `      dot.className = \`kc-status kc-status--\${tone}\`;`,
+        `      el.append(style, wrap, dot);`,
+        `    }`,
+        `  });`,
+        `}`,
+      ].join('\n'),
+      'utf8',
+    );
+
+    const report = await runStaticPluginValidation(pluginDir);
+    expect(report.valid).toBe(true);
+    expect(report.errors).toEqual([]);
+
+    expect(report.warnings).toHaveLength(3);
+    const warningText = report.warnings.join('\n');
+    expect(warningText).toContain('Unknown Kimi UI class ".kc-list"');
+    expect(warningText).toContain('.kc-row-list');
+    expect(warningText).toContain('Unknown Kimi UI class ".kc-tab"');
+    expect(warningText).toContain('.kc-page-tab');
+    expect(warningText).toContain('Unknown Kimi UI class ".kc-sidebar-fake"');
+
+    expect(warningText).not.toContain('kct-');
+    expect(warningText).not.toContain('kc-custom-stat');
+    expect(warningText).not.toContain('kc-inline-chip');
+    expect(warningText).not.toContain('kc-js-defined');
+    expect(warningText).not.toContain('kc-custom-pad');
+    expect(warningText).not.toContain('kc-ignored');
+    expect(warningText).not.toContain('kc-extensions');
+    expect(warningText).not.toContain('kc-portal');
+    expect(warningText).not.toContain('Unknown Kimi UI class ".kc-workbench"');
+    expect(warningText).not.toContain('Unknown Kimi UI class ".kc-page-header"');
+    expect(warningText).not.toContain('Unknown Kimi UI class ".kc-status"');
+  });
+
+  engineTest(
+    'scaffolds focus-safe local list rendering plus single-source kimi-plugin.d.ts with zero validation warnings',
+    async ({ model }) => {
+      vi.stubEnv(UI_PLUGINS_FLAG_ENV, '1');
+      const root = await makeTempDir('kimi-plugin-scaffold-dts-');
+      const homeDir = path.join(root, 'home');
+      const scaffoldDir = path.join(root, 'kimi-code-inbox');
+      await mkdir(homeDir, { recursive: true });
+
+      const agent = await openTestAgent(
+        { model },
+        [
+          appService(
+            IBootstrapService,
+            stubBootstrap(homeDir, { [UI_PLUGINS_FLAG_ENV]: '1' }),
+          ),
+        ],
+      );
+
+      try {
+        agent.get(IAgentPermissionModeService).setMode('auto');
+        await agent.get(IAgentPluginDevService).setActive(true);
+
+        let validateText = '';
+        model.script(
+          reply(
+            call(
+              'plugin_scaffold',
+              {
+                pluginDir: scaffoldDir,
+                id: 'kimi-code-inbox',
+                name: 'Triage Inbox',
+                slots: ['page', 'panel', 'sessionCard'],
+              },
+              { invalid: true },
+            ),
+          ),
+          reply(call('plugin_validate', { pluginDir: scaffoldDir }, { invalid: true })),
+          (req) => {
+            validateText = req.view.messages.filter((m) => m.role === 'tool').at(-1)?.text ?? '';
+            return say('done');
+          },
+        );
+
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'Scaffold triage inbox' }] });
+        await agent.untilTurnEnd();
+
+        const report = JSON.parse(validateText) as {
+          valid: boolean;
+          errors: string[];
+          warnings: string[];
+        };
+        expect(report).toMatchObject({
+          valid: true,
+          errors: [],
+          warnings: [],
+        });
+
+        const entryCode = await readFile(path.join(scaffoldDir, 'dist', 'index.js'), 'utf8');
+        expect(entryCode).toContain('renderRows()');
+        expect(entryCode).toContain("inputEl.addEventListener('input', (ev) => { query = ev.target.value; renderRows(); });");
+        expect(entryCode).not.toContain("inputEl.addEventListener('input', (ev) => { query = ev.target.value; render(); });");
+        expect(entryCode).not.toContain('//');
+        expect(entryCode).not.toContain('/*');
+
+        const generatedDts = await readFile(path.join(scaffoldDir, 'kimi-plugin.d.ts'), 'utf8');
+        const publicDts = await readFile(
+          path.join(REPO_ROOT, 'skills', 'create-kimi-plugin', 'references', 'kimi-plugin.d.ts'),
+          'utf8',
+        );
+        expect(generatedDts).toBe(publicDts);
+        expect(generatedDts).toContain('readonly mimeType: string;');
+        expect(generatedDts).toContain('readonly bytes: Uint8Array;');
+        expect(generatedDts).not.toContain('bytesBase64');
+      } finally {
+        await agent.get(IPluginUiGovernanceService).flush();
+        await agent.dispose();
+      }
+    },
+  );
+});
