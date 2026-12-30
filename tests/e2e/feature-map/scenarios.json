@@ -171,6 +171,7 @@
     {"file": "errors/gateway-failures-are-asked-again.spec.ts", "features": ["37", "38", "C12", "G19", "K032", "K046", "T62"]},
     {"file": "errors/fatal-error-fails-the-turn-visibly.spec.ts", "features": ["37", "A13", "T62"]},
     {"file": "errors/message-sent-while-kimi-web-is-stopped-goes-out-once-it-is-back.spec.ts", "features": ["38", "39", "K032", "K046"]},
+    {"file": "errors/stop-while-waiting-for-the-network.spec.ts", "features": ["37", "A13", "T62"]},
     {"file": "errors/rejected-key-fails-without-retrying.spec.ts", "features": ["37", "A13", "T62"]},
     {"file": "errors/reopened-retry-keeps-only-the-successful-answer.spec.ts", "features": ["37", "38", "C12", "K032", "K046", "T62"]},
     {"file": "errors/retry-leaves-only-the-final-reply.spec.ts", "features": ["37", "T62"]},

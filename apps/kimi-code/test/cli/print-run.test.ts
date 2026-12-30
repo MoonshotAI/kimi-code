@@ -110,6 +110,17 @@ test('kimi -p stream-json drops the part of a reply that a lost connection cut o
   ]);
 });
 
+test('kimi -p says on stderr that it tries again and why, and keeps the reply on stdout as it was', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {
+  model.script(httpError(503, { message: 'The example service is not ready yet.' }), say('Answer'));
+  await preparePrintRun(testHome, model);
+
+  const run = startPrint('hello');
+  await run.done;
+
+  expect(run.stdout.text()).toBe('• Answer\n\n');
+  expect(run.stderr.text()).toMatch(/^kimi version \S+\nRetrying \(2\/\d+\) · \S+ · in \ds · 503 · [^\n]*The example service is not ready yet\.\nTo resume this session: [^\n]+\n$/);
+});
+
 test.for([
   {
     outputFormat: 'text',

@@ -256,6 +256,21 @@ describe('file uploads', () => {
     await expect.poll(() => model.uploads()[0]?.state).toBe('aborted');
   });
 
+  it('refuses connections while it is offline and answers again at the same address', async () => {
+    const model = fakeModel();
+    const client = new OpenAI({ apiKey: 'sk-test', baseURL: await model.listen(), maxRetries: 0 });
+    model.script(say('Hello.'), say('Back.'));
+    expect(contentOf(await collect(client))).toBe('Hello.');
+
+    await model.goOffline();
+    await expect(collect(client)).rejects.toMatchObject({ cause: { cause: { code: 'ECONNREFUSED' } } });
+    await model.goOnline();
+
+    expect(contentOf(await collect(client))).toBe('Back.');
+    expect(model.requests()).toHaveLength(2);
+    model.verify();
+  });
+
   it('reports a request for a file that was never uploaded', async () => {
     const model = fakeModel();
     await expect(clientOf(model).files.retrieve('file-7')).rejects.toThrow();

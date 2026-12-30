@@ -1,3 +1,5 @@
+import { formatStepRetryDetail, formatStepRetryLabel } from '#/tui/utils/step-retry';
+
 import type { PromptOutputFormat } from './options';
 
 interface HookResultEventLike {
@@ -78,7 +80,10 @@ export class PromptTranscriptWriter implements PromptTurnWriter {
   private readonly assistantWriter: PromptBlockWriter;
   private readonly thinkingWriter: PromptBlockWriter;
 
-  constructor(stdout: PromptOutput, stderr: PromptOutput) {
+  constructor(
+    stdout: PromptOutput,
+    private readonly stderr: PromptOutput,
+  ) {
     this.assistantWriter = new PromptBlockWriter(stdout);
     this.thinkingWriter = new PromptBlockWriter(stderr);
   }
@@ -105,7 +110,12 @@ export class PromptTranscriptWriter implements PromptTurnWriter {
 
   writeToolResult(): void {}
 
-  writeRetrying(): void {}
+  writeRetrying(event: RetryingEventLike): void {
+    this.thinkingWriter.finish();
+    this.assistantWriter.finish();
+    const retry = { ...event, phase: 'backoff' } as const;
+    this.stderr.write(`${formatStepRetryLabel(retry)} · ${formatStepRetryDetail(retry)}\n`);
+  }
 
   flushAssistant(): void {
     this.assistantWriter.finish();
