@@ -7,10 +7,9 @@ import { installSession, photoPng, type TestHome } from '@moonshot-ai/testkit/fi
 const REPOSITORY = join(import.meta.dirname, '../../..');
 const SOURCES = 'packages/agent-core-v2/src';
 const RECORDINGS = join(REPOSITORY, 'packages/testkit/test/recordings/kimi-2026-12-30.json');
-const TURNS = 40;
-const FILES_PER_TURN = 3;
+const TURNS = 24;
+const FILES_PER_TURN = 5;
 const BYTES_PER_READ = 20_000;
-const TURNS_PER_PICTURE = 2;
 const MODEL = 'k3.1-pro';
 
 /** A conversation as long as people have them before they compact it, with the sizes a scenario can check. */
@@ -27,15 +26,15 @@ export interface LongSession {
 
 /**
  * Writes a review of this repository's own engine into the home, in the form CLI 2.12.0 stores a session: in every turn
- * the model thinks, reads three source files at once, searches, and answers with headings, code and a table, and every
- * other prompt carries a screenshot. The files, the thinking and the screenshots have the size they have for a user, so
+ * the model thinks, reads five source files at once, searches, and answers with headings, code and a table, and every
+ * prompt after the first carries a screenshot. The files, the thinking and the screenshots have the size they have for a user, so
  * nothing about the conversation is only a big number the model reports. Going through the turns in the product instead
  * would take the scenario minutes.
  */
 export async function installLongSession(home: TestHome): Promise<LongSession> {
   const [sources, thinking] = await Promise.all([readSources(TURNS * FILES_PER_TURN), readThinking()]);
   const written = Date.now() - 24 * 60 * 60_000;
-  const pictures = Array.from({ length: TURNS / TURNS_PER_PICTURE }, (_, index) => ({ name: `screen-${index + 1}.png`, fileId: `f_${randomUUID()}`, bytes: photoPng(1440, 900, 90, index) }));
+  const pictures = Array.from({ length: TURNS - 1 }, (_, index) => ({ name: `screen-${index + 1}.png`, fileId: `f_${randomUUID()}`, bytes: photoPng(1440, 900, 90, index) }));
   const prompts: string[] = [];
   const records: object[] = [{ type: 'metadata', protocol_version: '1.5', created_at: written, min_protocol_version: '1.5' }];
   let time = written;
@@ -49,7 +48,7 @@ export async function installLongSession(home: TestHome): Promise<LongSession> {
     const read = sources.slice(turn * FILES_PER_TURN, (turn + 1) * FILES_PER_TURN);
     const prompt = `Review part ${turn + 1}: ${read[0]!.path}`;
     prompts.push(prompt);
-    const picture = turn % TURNS_PER_PICTURE === 1 ? pictures[(turn - 1) / TURNS_PER_PICTURE] : undefined;
+    const picture = turn === 0 ? undefined : pictures[turn - 1];
     const promptId = `prompt_${randomUUID()}`;
     const input = [
       { type: 'text', text: prompt },
@@ -137,12 +136,13 @@ function closingLine(part: number): string {
 
 function answer(part: number, files: readonly SourceFile[]): string {
   const [first] = files;
+  const largest = files.slice(0, 2);
   return [
     `### Part ${part}`,
     'The state is written before the event goes out, and a failed write leaves the earlier state in place.',
-    files.map(({ path, text }) => `- \`${path}\` has **${text.split('\n').length}** lines`).join('\n'),
+    largest.map(({ path, text }) => `- \`${path}\` has **${text.split('\n').length}** lines`).join('\n'),
     `\`\`\`ts\n${first!.text.split('\n').slice(0, 8).join('\n')}\n\`\`\``,
-    ['| file | bytes |', '|---|---|', ...files.map(({ path, text }) => `| ${path.split('/').at(-1)!} | ${text.length} |`)].join('\n'),
+    ['| file | bytes |', '|---|---|', ...largest.map(({ path, text }) => `| ${path.split('/').at(-1)!} | ${text.length} |`)].join('\n'),
     closingLine(part),
   ].join('\n\n');
 }
