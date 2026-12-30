@@ -25,6 +25,7 @@ import {
   namesFile,
   PERMISSION_MODE_NAMES,
   QUESTION_PENDING,
+  type RetryingOptions,
   UnexpectedTranscriptText,
   waitOutcome,
   wantedOutput,
@@ -46,6 +47,7 @@ import {
   type TakeOverAnswer,
   type TaskExpectation,
   type TaskPanelExpectation,
+  type ThinkingTime,
   type WaitExpectation,
   type WaitOutcome,
   type TaskStatus,
@@ -219,6 +221,8 @@ const MCP_AUTH_CARD = '.mcp-auth-card';
 const MCP_AUTH_URL = '.mcp-auth-url';
 const OPEN_MCP_AUTHORIZATION = 'Open authorization page';
 const MCP_AUTH_ENDINGS = ['No valid authorization link for', 'was cancelled.', 'did not finish.', 'expired.', 'could not connect to'];
+const THINKING_HEAD = '.think-head';
+const THINKING_TIME = /^Thinking(…)? (?:· )?(?:(\d+)m ?)?(?:(\d+)s)?$/;
 const TURN_FILES = '.turn-files';
 const ACTIVITY_RUN = '.activity-run';
 const ACTIVITY_SUMMARY = '.ar-sum';
@@ -322,6 +326,7 @@ const STOP_MARK_QUIET_MS = 200;
 const CONTINUE = 'Continue';
 const QUEUE_WAITING = /\d+ waiting to send$/;
 const RETRYING = /Retrying \((\d+)\/\d+\)/;
+const STILL_RETRYING_MS = 1_000;
 const MESSAGE_TIME = '.msg-time';
 const DEFAULT_WINDOW = FAKE_PROVIDER_DEFAULTS.maxContextSize;
 const QUEUE_REMOVE = 'Remove';
@@ -608,6 +613,10 @@ function startingWith(text: string): RegExp {
 
 function effortLabel(effort: string): string {
   return `${effort.charAt(0).toUpperCase()}${effort.slice(1)}`;
+}
+
+function turnOfItem(id: string): string {
+  return id.slice(0, id.lastIndexOf(':'));
 }
 
 function squashed(text: string | null): string {
@@ -2231,7 +2240,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.waitForSteer('steerQueued()', latest, text);
   }
 
-  async expectRetrying(attempt: number): Promise<void> {
+  async expectRetrying(attempt: number, options: RetryingOptions = {}): Promise<void> {
+    if (options.still === true) return this.expectStillRetrying(attempt);
     const seen: string[] = [];
     const note = (text: string): void => {
       const match = RETRYING.exec(text);
@@ -2245,6 +2255,21 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       return (await this.idle()) ? ('over' as const) : undefined;
     });
     if (outcome === 'over') throw new Error(`expectRetrying() wanted the conversation to say it is making attempt ${attempt}, but the turn ended after it showed ${seen.length === 0 ? 'no retry' : JSON.stringify(seen)}.\n${await this.describe()}`);
+  }
+
+  private async expectStillRetrying(attempt: number): Promise<void> {
+    let since: number | undefined;
+    const outcome = await this.wait(`the conversation to keep saying that it is making attempt ${attempt}`, async () => {
+      const shown = await this.page.getByText(RETRYING).filter({ visible: true }).allTextContents();
+      if (!shown.some((text) => RETRYING.exec(squashed(text))?.[1] === String(attempt))) {
+        if (since !== undefined) return 'gone' as const;
+        return (await this.idle()) ? ('over' as const) : undefined;
+      }
+      since ??= performance.now();
+      return performance.now() - since >= STILL_RETRYING_MS ? ('shown' as const) : undefined;
+    });
+    if (outcome === 'shown') return;
+    throw new Error(`expectRetrying() wanted the conversation to keep saying that it is making attempt ${attempt}, but ${outcome === 'gone' ? 'the notice went away' : 'the turn ended without it'}.\n${await this.describe()}`);
   }
 
   async expectContextUsage(tokens: number, window: number = DEFAULT_WINDOW): Promise<void> {
@@ -3001,6 +3026,19 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
   }
 
+  async expectThinkingTime({ running = false, atLeast, atMost = Infinity }: ThinkingTime): Promise<void> {
+    const wanted = `the newest thinking to ${running ? 'be running for' : 'have taken'} ${atLeast} ${atMost === Infinity ? 'or more' : `to ${atMost}`} seconds`;
+    await observe<string>(wanted, {
+      read: async () => squashed((await this.conversation().locator(THINKING_HEAD).filter({ visible: true }).allInnerTexts()).at(-1) ?? 'no thinking'),
+      matches: (head) => {
+        const [time, live, minutes = 0, seconds = 0] = THINKING_TIME.exec(head) ?? [];
+        const shown = Number(minutes) * 60 + Number(seconds);
+        return time !== undefined && (live !== undefined) === running && shown >= atLeast && shown <= atMost;
+      },
+      difference: async (head) => `expectThinkingTime() wanted ${wanted}, but the conversation shows ${JSON.stringify(head)}.\n${await this.describe()}`,
+    });
+  }
+
   async expectReplyPicture(alt: string, color: PictureColor): Promise<void> {
     const label = `the picture ${JSON.stringify(alt)} to be shown in the reply in the color ${color.join(', ')}`;
     const picture = this.replies().getByRole('img', { name: alt, exact: true }).filter({ visible: true });
@@ -3566,6 +3604,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const wanted = `${finished} / ${members.length}; ${members.map((status) => SWARM_MEMBER_LABELS[status]).join(', ')}`;
     const card = this.page.locator(`${SWARM_CARD}${SHOWN}`).filter({ has: this.page.locator(SWARM_TITLE, { hasText: exactly(description) }) }).last();
     const read = async (): Promise<string> => {
+      if ((await card.count()) === 0 && (await this.idle())) await this.unfoldGroups();
       if ((await card.count()) === 0) return 'no Swarm card';
       const [count] = await card.locator(SWARM_COUNT).allInnerTexts();
       const states = (await card.locator(SWARM_MEMBER_STATE).allInnerTexts()).map((state) => state.trim());
@@ -3745,8 +3784,11 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
         if (await row.count() !== 1 || !(await row.getByRole('button', { name: 'Open Session', exact: true }).isVisible())) {
           throw new Error(`${verb} needs one linked checkout for ${JSON.stringify(title)}, saw ${JSON.stringify(listed)}.`);
         }
-        const shown = await row.locator('.manage-row__size').innerText({ timeout: TIMEOUTS.wait });
-        if (shown.trim() !== `${size} MB`) throw new Error(`${verb} expected ${size} MB for ${JSON.stringify(title)}, saw ${shown}.`);
+        const shown = await this.wait(`the disk usage of ${JSON.stringify(title)} to finish calculating`, async () => {
+          const label = (await row.locator('.manage-row__size').innerText({ timeout: TIMEOUTS.wait })).trim();
+          return label === 'Calculating…' ? undefined : label;
+        });
+        if (shown !== `${size} MB`) throw new Error(`${verb} expected ${size} MB for ${JSON.stringify(title)}, saw ${shown}.`);
       }
       if (!(await settings.getByText(`Total: ${total} MB.`, { exact: true }).isVisible())) {
         throw new Error(`${verb} expected a total of ${total} MB.\n${await this.describe()}`);
@@ -3767,12 +3809,17 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.wait(`the ${JSON.stringify(WORKTREES_REFRESH)} button of the Worktrees settings`, async () => ((await refresh.isVisible()) && (await refresh.isEnabled()) ? true : undefined));
     await this.press(verb, WORKTREES_REFRESH, refresh);
     const listed = await this.wait(`the ${JSON.stringify(CREATED_WORKTREES)} list to finish refreshing`, async () => {
-      if (await settings.getByText(WORKTREES_LOAD_FAILED, { exact: true }).isVisible()) return { kind: 'failed' as const };
+      if (await settings.getByText(WORKTREES_LOAD_FAILED, { exact: true }).isVisible()) return 'failed';
       if (!(await settings.getByRole('heading', { name: CREATED_WORKTREES, exact: true }).isVisible()) || (await settings.getByText(WORKTREES_LOADING, { exact: true }).isVisible()) || !(await refresh.isEnabled())) return undefined;
-      return { kind: 'listed' as const, shown: await rows.allTextContents() };
+      return 'ready';
     });
-    if (listed.kind === 'failed') throw new Error(`${verb} saw the settings show ${JSON.stringify(WORKTREES_LOAD_FAILED)}.\n${await this.describe()}`);
-    return listed.shown;
+    if (listed === 'failed') throw new Error(`${verb} saw the settings show ${JSON.stringify(WORKTREES_LOAD_FAILED)}.\n${await this.describe()}`);
+    for (const group of await settings.locator('.wtp-group').all()) {
+      const toggle = group.locator('.wtp-group-toggle');
+      if (await toggle.getAttribute('aria-expanded') === 'false') await this.press(verb, 'Expand worktrees', toggle);
+      await group.locator(WORKTREE_ROW).first().waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    }
+    return rows.allTextContents();
   }
 
   async deleteWorktree(choice: 'keep' | 'delete', uncommittedFiles: number): Promise<void> {
@@ -3937,7 +3984,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if ((await row.count()) !== 1) throw new Error('expectSessionTarget() needs a unique visible reply in the open conversation.');
     if (replyId === undefined) return;
     const actual = await row.getAttribute('data-turn-id', { timeout: TIMEOUTS.wait });
-    if (!actual || actual !== replyId) throw new Error(`expectSessionTarget() expected reply ${replyId}, but the selected answer belongs to ${String(actual)}.`);
+    // The row carries the id of the first item of the turn, which is the thinking when the model thought before it replied.
+    if (!actual || turnOfItem(actual) !== turnOfItem(replyId)) throw new Error(`expectSessionTarget() expected reply ${replyId}, but the selected answer belongs to ${String(actual)}.`);
   }
 
   async expectSessionBadge(title: string, badge: SessionBadge): Promise<void> {
@@ -4751,13 +4799,13 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       }
     }
     await this.press('addProvider()', `the ${JSON.stringify(SAVE_PROVIDER)} button`, form.getByRole('button', { name: SAVE_PROVIDER, exact: true }));
-    const refusal = form.getByRole('alert');
+    const refusal = form.getByRole('alert').or(form.locator('.provider-form__error, .pmt-error')).filter({ visible: true }).first();
     const outcome = await this.wait(`the provider list to show ${JSON.stringify(provider.name)} or the form to refuse it`, async () => {
       if ((await row.count()) > 0) return 'listed';
-      return (await refusal.first().isVisible()) ? 'refused' : undefined;
+      return (await refusal.isVisible()) ? 'refused' : undefined;
     });
     if (outcome === 'refused') {
-      const reason = squashed(await refusal.first().textContent());
+      const reason = squashed(await refusal.textContent());
       await this.closeSettings('addProvider()', settings);
       throw new Error(`addProvider() could not save ${JSON.stringify(provider.name)}: the form says ${JSON.stringify(reason)}.\n${await this.describe()}`);
     }

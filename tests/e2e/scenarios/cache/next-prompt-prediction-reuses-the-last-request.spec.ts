@@ -2,7 +2,6 @@ import { predictionLane, read, say, suggest, think } from '@moonshot-ai/testkit/
 
 import { expect, expectPredictionsKeepThePrefix, expectSummary, scenario, solidPng } from '../../support/scenario';
 
-const LIKE_KIMI = { maxContextSize: 262_144, capabilities: ['thinking', 'image_in'], extra: { support_efforts: ['low', 'high'], default_effort: 'high' } };
 const SUMMARY = 'The user is checking the colors of a poster, which is red.';
 
 scenario(
@@ -11,14 +10,9 @@ scenario(
     promptPrediction: 'product default',
     except: { acp: 'An editor draws its own input box and has no place for the suggestion.' },
     workspace: { 'poster.png': solidPng(16, 12, [200, 30, 30, 255]) },
-    config: {
-      models: {
-        testkit: { provider: 'testkit', model: 'testkit-model', ...LIKE_KIMI },
-        second: { provider: 'testkit', model: 'testkit-second-model', displayName: 'Second Model', ...LIKE_KIMI },
-      },
-    },
+    config: ({ other }) => ({ models: { second: { ...other, displayName: 'Second Model' } } }),
   },
-  async ({ product, model }) => {
+  async ({ product, model, models }) => {
     const predictions = predictionLane(model);
     predictions.unscripted({ reply: suggest('print the poster') });
     model.lane('compaction').script(say(SUMMARY));
@@ -49,7 +43,7 @@ scenario(
     const pictures = [withPicture, reopened, switched].map((request) => request!.view.messages.flatMap((message) => message.parts).filter((part) => part.type === 'image').length);
     expect(pictures, '前提：读过的图片一直在历史里，重开和换模型后也在').toEqual([1, 1, 1]);
     expect(compacted!.body, '前提：主请求带着思考设置').toMatchObject({ thinking: { type: 'enabled', effort: 'high' } });
-    expect(switched!.view.model, '前提：第三轮由另一个模型回答').toBe('testkit-second-model');
+    expect(switched!.view.model, '前提：第三轮由另一个模型回答').toBe(models.other.model);
     expectSummary(compacted!, SUMMARY);
     expectPredictionsKeepThePrefix(model, ['main', 'main', 'prediction', 'main', 'prediction', 'main', 'prediction', 'compaction', 'main', 'prediction']);
   },

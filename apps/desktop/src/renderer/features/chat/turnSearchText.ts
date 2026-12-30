@@ -34,6 +34,7 @@ import {
   parseTaskStopResult,
   parseWaitForResult,
   pathRelativeTo,
+  readLineRange,
   type CompiledSearchSegments,
   type CronJobFields,
   type SegmentText,
@@ -116,7 +117,6 @@ import {
   parseGlobToolArgs,
   parseGrepMatches,
   parseGrepToolArgs,
-  parseReadLineRange,
   parseSwarmInput,
   parseTodoItems,
   searchResultLines,
@@ -1298,8 +1298,8 @@ function pushToolCall(
     const path = argFilePath(args) ?? '';
     const fileName = path ? basename(path) : '';
     const argText = argFallbackText(tool.arg);
-    const { range } = parseReadLineRange(args);
     const parsed = tool.status === 'ok' ? parseReadOutput(tool.output ?? []) : null;
+    const { range } = readLineRange(args, parsed?.lineNumbers);
     const hasMedia = tool.status === 'ok' && tool.media !== undefined;
     const lineCount = parsed?.contents.length ?? tool.output?.length ?? 0;
     const canExpand = hasMedia || parsed !== null || !!(tool.output && tool.output.length > 0);

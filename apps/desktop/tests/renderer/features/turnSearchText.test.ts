@@ -428,6 +428,8 @@ describe('extractTurnSearchSegments', () => {
     };
     expect(countInTurn(readTurn, msg('tools.chip.lines', { count: 2 }), baseOpts)).toBe(1);
     expect(countInTurn(readTurn, 'const alpha = 1;', baseOpts)).toBe(0);
+    const lastLines = { id: 'rd-2', name: 'Read', arg: '{"path":"/workspace/file.ts","line_offset":-2}', status: 'ok' as const, output: ['8\tconst alpha = 1;', '9\tconst beta = 2;'] };
+    expect(countInTurn({ ...readTurn, blocks: [{ kind: 'tool', tool: lastLines }] }, ':8-9', baseOpts)).toBe(1);
     const readOpen = makeSoleRunBlockState('rd-1', [['tool:rd-1:open', true]]);
     expect(countInTurn(readTurn, 'const alpha = 1;', { ...baseOpts, rowState: () => readOpen })).toBe(1);
 

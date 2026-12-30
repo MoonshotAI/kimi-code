@@ -84,24 +84,6 @@ export function parseBashToolArgs(arg: string): { command: string; cwd: string }
   };
 }
 
-export function parseReadLineRange(args: Record<string, unknown> | null): {
-  startLine?: number;
-  endLine?: number;
-  range: string;
-} {
-  const startLine = args ? (num(args.offset) ?? num(args.line_start) ?? num(args.start_line)) : undefined;
-  const len = args ? (num(args.limit) ?? num(args.length)) : undefined;
-  const endLine = args
-    ? (num(args.line_end) ?? num(args.end_line) ?? (startLine !== undefined && len !== undefined ? startLine + len : undefined))
-    : undefined;
-  const range = startLine !== undefined && endLine !== undefined
-    ? `:${startLine}-${endLine}`
-    : startLine !== undefined
-      ? `:${startLine}`
-      : '';
-  return { startLine, endLine, range };
-}
-
 export interface GrepMatch {
   path?: string;
   line?: number;

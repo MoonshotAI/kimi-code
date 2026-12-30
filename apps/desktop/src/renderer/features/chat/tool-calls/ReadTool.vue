@@ -4,8 +4,8 @@ import { useI18n } from 'vue-i18n';
 import { Icon, Tooltip } from '../../../ui';
 import type { OpenMediaRequest } from '../../../core/client/types';
 import { basename } from '../../../core/lib';
-import { parseReadOutput } from '../../../core/lib';
-import { argFilePath, parseReadLineRange } from './toolArgs';
+import { parseReadOutput, readLineRange } from '../../../core/lib';
+import { argFilePath } from './toolArgs';
 import MediaTool from './MediaTool.vue';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
@@ -20,13 +20,11 @@ const { panelApi, status, args, argText, hasOutput } = useToolCard(props, t);
 
 const path = computed(() => argFilePath(args.value) ?? '');
 const fileName = computed(() => (path.value ? basename(path.value) : ''));
-const lineRange = computed(() => parseReadLineRange(args.value));
-const startLine = computed(() => lineRange.value.startLine);
-const range = computed(() => lineRange.value.range);
 
 const parsed = computed(() => (props.tool.status === 'ok' ? parseReadOutput(props.tool.output ?? []) : null));
 const contentRows = computed(() => parsed.value?.contents ?? []);
 const lineNumbers = computed(() => parsed.value?.lineNumbers);
+const lineRange = computed(() => readLineRange(args.value, lineNumbers.value));
 
 const lineCount = computed(() => parsed.value?.contents.length ?? props.tool.output?.length ?? 0);
 
@@ -43,7 +41,7 @@ watch(open, (v) => {
 
 function openFile(): void {
   if (!path.value) return;
-  panelApi?.openFile({ path: path.value, line: startLine.value });
+  panelApi?.openFile({ path: path.value, line: lineRange.value.startLine });
 }
 </script>
 
@@ -53,7 +51,7 @@ function openFile(): void {
     <span class="tl-name">{{ t('tools.label.read') }}</span>
     <Tooltip v-if="fileName" :text="path">
       <button class="tl-file" type="button" :data-file-path="path" @click.stop="openFile">{{ fileName }}</button>
-      <span v-if="range" class="tl-faint">{{ range }}</span>
+      <span v-if="lineRange.range" class="tl-faint">{{ lineRange.range }}</span>
     </Tooltip>
     <span v-if="!fileName && (path || argText)" class="tl-dim">{{ path || argText }}</span>
     <template #trailing>

@@ -11,11 +11,11 @@
 
 ## 压缩回归
 
-窗口用例从 128K 起，覆盖 128K、256K、512K 和 1M。在 128K 下分别检查默认预留、预留等于窗口和超过窗口 1 个 token 的情况。前一次读取的总量离触发点差一个 token，后一次正好到达。输入含 4096 个缓存读取 token，输出 1 个 token。分别固定回答用量，避免客户端工具清单大小影响下一轮。这里控制的是模型上报的用量，真实工具调用、压缩、重启、分叉和下一次发送都由产品执行。
+窗口用例先在用户最常用的 K3.1 Pro 和 K3.2 Flash 上跑，100 万窗口，触发设置都用默认值。改过触发比例和预留空间的情况在 K3-256k 上检查，含预留等于窗口和超过窗口 1 个 token。前一次读取的总量离触发点差一个 token，后一次正好到达。输入含 4096 个缓存读取 token，输出 1 个 token。分别固定回答用量，避免客户端工具清单大小影响下一轮。这里控制的是模型上报的用量，真实工具调用、压缩、重启、分叉和下一次发送都由产品执行。
 
 每次压缩检查上一条主请求、压缩请求、重建后的第一条主请求及后续接续。正常压缩时只允许重建历史，摘要必须恰好一份。A7 的 HTTP 拒绝与 A15 的截断响应分别检查。A10 还逐项比较换键时的请求前缀，A11 的服务端跨键命中仍未知。
 
-[进程崩溃恢复](../../../scenarios/compaction-cache-recovery.test.ts) 单独覆盖 A14。进程在提问落盘后崩溃，新窗口从 262144 缩到 131072。摘要只能覆盖已完成的部分，压缩请求必须保留提问前的前缀。被中断的问题和修正都要原样交给后续主请求，再重开时仍应逐条延续。
+[进程崩溃恢复](../../../scenarios/compaction-cache-recovery.test.ts) 单独覆盖 A14。进程在提问落盘后崩溃，模型从 100 万窗口的换成 K3-256k。摘要只能覆盖已完成的部分，压缩请求必须保留提问前的前缀。被中断的问题和修正都要原样交给后续主请求，再重开时仍应逐条延续。
 
 ## 如何登记有意断开的请求
 
@@ -44,9 +44,9 @@
 | `going-back-to-an-earlier-session-keeps-its-prefix` | A2 | 开新会话再回到旧会话，旧会话的前缀不变 | #5578 |
 | `manual-compaction-keeps-the-prefix-across-a-restart` | A3 | 手动压缩之后（含重启）前缀延续 | #5578 |
 | `automatic-compaction-keeps-the-prefix` | A4 | 回合中途触发自动压缩，前缀延续 | #5526 |
-| `automatic-compaction-at-window-boundaries` | A4 | 四档窗口、七种配置，检查触发时点、预留空间和工具占位 | 补 #6493 的触发边界和 #6310 的末次工具占位 |
+| `automatic-compaction-at-window-boundaries` | A4 | K3.1 Pro 和 K3.2 Flash 的 100 万窗口用默认设置，另有 K3-256k 的四种触发设置，检查触发时点、预留空间和工具占位 | 补 #6493 的触发边界和 #6310 的末次工具占位 |
 | `repeated-manual-compaction-keeps-large-reads-out-of-follow-ups` | A3 | 两次读大文件并手动压缩，检查重建与重启后的未复用增量 | 扩展 #5578 的手动压缩和 #5868 的工具恢复 |
-| `repeated-compaction-across-a-restart` | A3、A4 | 128K 和 256K 各跑一轮三次自动压缩，重启后手动压缩，旧摘要不回流 | 组合 #6161 的原文保留与 #6398 的压缩恢复 |
+| `repeated-compaction-across-a-restart` | A3、A4 | K3.1 Pro 和 K3.2 Flash 各跑一轮三次自动压缩，重启后手动压缩，旧摘要不回流 | 组合 #6161 的原文保留与 #6398 的压缩恢复 |
 | `fork-after-compaction-keeps-the-inherited-prefix` | A3、A10 | 分叉继承压缩后历史，分支再次压缩，再切回、重启 | 扩展 #6386 的分叉隔离与 #5868 的工具恢复 |
 | `compaction-retry-keeps-the-prefix` | A7 | 拒绝后缩短重试，重建与重启续接 | 扩展 #6456 的缩短重试 |
 | `compaction-protects-the-pending-prompt` | A15 | 摘要截断重试不吞掉待处理的修正 | 扩展 #6310 的窗口不足重试 |

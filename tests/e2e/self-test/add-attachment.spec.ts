@@ -13,7 +13,6 @@ selfTest('addAttachment', {
   positive: {
     'adds an image to the message input without sending it, and the next message takes it along': {
       workspace: FILES,
-      provider: { capabilities: ['image_in'] },
       run: async ({ product, model }) => {
         model.script(say('A single dot.'));
         await product.addAttachment('shots/dot.png');
@@ -42,7 +41,6 @@ selfTest('addAttachment', {
     },
     'fails for an image that is not in the workspace, and for one already in the message input': {
       workspace: FILES,
-      provider: { capabilities: ['image_in'] },
       run: async ({ product, model }) => {
         await expect(product.addAttachment('shots/missing.png')).rejects.toThrow('found no file "shots/missing.png"');
         await product.addAttachment('shots/dot.png');

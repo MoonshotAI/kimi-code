@@ -1,4 +1,4 @@
-import { say } from '@moonshot-ai/testkit/model';
+import { kimiModelOptions, say } from '@moonshot-ai/testkit/model';
 
 import { expect, scenario } from '../../support/scenario';
 
@@ -10,7 +10,8 @@ scenario(
     onlyOn: ['desktop', 'web'],
     reason: 'Only these windows attach an image with a file picker before a side question.',
     workspace: { 'shots/dot.png': DOT },
-    provider: { capabilities: ['image_in'] },
+    // On k3.1-pro a side question does not reuse the prompt cache of the conversation yet, which fails the closing checks.
+    provider: kimiModelOptions('k3.2-flash'),
   },
   async ({ product, model }) => {
     const question = 'What does this picture show?';

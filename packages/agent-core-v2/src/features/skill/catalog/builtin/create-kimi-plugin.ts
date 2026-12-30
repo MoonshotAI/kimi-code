@@ -2,7 +2,7 @@ import { UI_PLUGINS_FLAG_ID } from '#/features/plugin/app/flag';
 import { parseSkillText } from '#/features/skill/catalog/parser';
 import type { SkillDefinition } from '#/features/skill/catalog/types';
 
-import CREATE_KIMI_PLUGIN_BODY from './create-kimi-plugin.md?raw';
+import CREATE_KIMI_PLUGIN_BODY from '../../../../../../../skills/create-kimi-plugin/SKILL.md?raw';
 
 const PSEUDO_PATH = 'builtin://create-kimi-plugin';
 
