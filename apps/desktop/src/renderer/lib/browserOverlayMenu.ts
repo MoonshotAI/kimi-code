@@ -95,6 +95,7 @@ export function toPlainModelMenuPayload(payload: ModelSelectMenuPayload): ModelS
     ...(model.capabilities === undefined ? {} : { capabilities: [...model.capabilities] }),
     ...(model.supportEfforts === undefined ? {} : { supportEfforts: [...model.supportEfforts] }),
     ...(model.defaultEffort === undefined ? {} : { defaultEffort: model.defaultEffort }),
+    ...(model.fold === undefined ? {} : { fold: model.fold }),
     ...(model.upgrade === undefined ? {} : {
       upgrade: {
         model: model.upgrade.model,
@@ -256,11 +257,9 @@ export function registerBrowserOverlayMenu(
     triggerEl = options?.focusReturn ?? null;
     toggleTriggerEl = null;
     pendingRefocus = false;
-    if (!open.value) {
-      open.value = true;
-      releaseSurface = registerExternalMenuSurface();
-      document.addEventListener('mousedown', onDocumentMousedown, true);
-    }
+    open.value = true;
+    if (releaseSurface === null) releaseSurface = registerExternalMenuSurface();
+    document.addEventListener('mousedown', onDocumentMousedown, true);
     bridge.browserOverlayOpenMenu({
       menuId: nativeMenuId,
       ...(refreshing ? { refresh: true } : {}),
@@ -290,6 +289,7 @@ export function registerBrowserOverlayMenu(
       return;
     }
     closePending.value = true;
+    open.value = false;
     bridge.browserOverlayCloseMenu(nativeMenuId);
   }
 

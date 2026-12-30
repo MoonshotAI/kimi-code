@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { kimiCliEnv, NETWORK_GUARD_PRELOAD, networkGuardEnv, readNetworkViolations, until, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
-import { _electron, chromium, type Page } from '@playwright/test';
+import { _electron, chromium, type Locator, type Page } from '@playwright/test';
 import { expect } from 'vitest';
 
 import { offlineStubs } from '../../../../../tests/e2e/surfaces/offline';
@@ -16,14 +16,20 @@ export function input(page: Page) {
   return page.getByRole('combobox', { name: 'Message input' });
 }
 
+export async function waitForFeedback(locator: Locator, state: 'visible' | 'hidden' = 'visible') {
+  await until(`${locator.toString()} to be ${state}`, () => state === 'visible' ? locator.isVisible() : locator.isHidden(),
+    { timeoutMs: TIMEOUTS.server });
+}
+
 async function interact<T>(page: Page, run: (page: Page) => Promise<T>) {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.name));
   page.setDefaultTimeout(TIMEOUTS.server);
   const skip = page.getByRole('button', { name: 'Skip', exact: true });
+  await waitForFeedback(skip);
   await skip.click();
-  await skip.waitFor({ state: 'hidden' });
-  await input(page).waitFor();
+  await waitForFeedback(skip, 'hidden');
+  await waitForFeedback(input(page));
   await page.bringToFront();
   await page.waitForFunction(() => document.visibilityState === 'visible' && document.hasFocus());
   const result = await run(page);
@@ -56,10 +62,10 @@ async function desktop<T>({ server, home, entry }: Session, run: (page: Page) =>
     { timeoutMs: TIMEOUTS.server });
     await page.waitForLoadState('domcontentloaded');
     const dialog = page.getByRole('dialog', { name: 'Server token required' });
-    await dialog.waitFor();
+    await waitForFeedback(dialog);
     await dialog.getByPlaceholder('Token').fill(server.token);
     await dialog.getByRole('button', { name: 'Connect' }).click();
-    await dialog.waitFor({ state: 'hidden' });
+    await waitForFeedback(dialog, 'hidden');
     return await interact(page, run);
   } finally {
     await app.close();
@@ -90,7 +96,7 @@ export async function switchTo(page: Page, id: string, message: string, expected
   const start = performance.now();
   await row.click();
   await page.waitForURL(url => url.pathname.includes(id) || url.hash.includes(id));
-  await page.getByText(message, { exact: false }).last().waitFor();
+  await waitForFeedback(page.getByText(message, { exact: false }).last());
   if (expectedDraft !== undefined) {
     await page.waitForFunction(text => {
       const editor = document.querySelector<HTMLElement>('[role="combobox"][aria-label="Message input"]');

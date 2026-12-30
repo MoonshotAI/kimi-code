@@ -36,6 +36,7 @@ export interface ManagedKimiCodeModelInfo {
   readonly defaultEffort?: string;
   readonly displayName?: string | undefined;
   readonly protocol?: ManagedKimiCodeProtocol | undefined;
+  readonly fold?: boolean | undefined;
 }
 
 export interface ManagedKimiCodeProvisionResult {
@@ -123,6 +124,7 @@ export interface ManagedKimiModelAlias {
   protocol?: ManagedKimiCodeProtocol;
   betaApi?: boolean;
   adaptiveThinking?: boolean | undefined;
+  fold?: boolean | undefined;
   overrides?: ManagedKimiModelAliasOverrides | undefined;
   readonly [key: string]: unknown;
 }
@@ -258,6 +260,7 @@ function toModelInfo(item: unknown): ManagedKimiCodeModelInfo | undefined {
     defaultEffort: reasoning.defaultEffort,
     displayName: normalizedDisplayName,
     protocol: parseModelProtocol(item['protocol']),
+    fold: item['fold'] === true,
   };
 }
 
@@ -389,6 +392,7 @@ export function toManagedModelAlias(
     protocol: model.protocol,
     betaApi: model.protocol === 'anthropic' ? true : undefined,
     adaptiveThinking: supportsAdaptiveThinking ? true : undefined,
+    ...(model.fold === true ? { fold: true } : {}),
   };
 }
 

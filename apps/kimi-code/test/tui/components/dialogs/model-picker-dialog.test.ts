@@ -12,6 +12,7 @@ import { ModelPickerDialog } from '#/tui/components/dialogs/model-picker-dialog'
 import { ModelSelectorComponent } from '#/tui/components/dialogs/model-selector';
 import { ModelSwitchConfirmDialogComponent } from '#/tui/components/dialogs/model-switch-confirm-dialog';
 import { TabbedModelSelectorComponent } from '#/tui/components/dialogs/tabbed-model-selector';
+import { setLocale } from '#/tui/i18n';
 import { createTUIState } from '#/tui/kimi-tui';
 import { currentTheme } from '#/tui/theme';
 import { contrastRatio, parseHexColor } from '#/tui/theme/color-mix';
@@ -248,7 +249,7 @@ async function openGatewayPicker(gatewayName: string, models: Record<string, Mod
     onSelect: vi.fn(),
     onCancel: vi.fn(),
   }).open();
-  await settle(vt, (s) => s.some((r) => r.includes('Select a model')));
+  await settle(vt, (s) => s.some((r) => r.includes(' esc')));
   const modelRows = (): string[] =>
     rows(vt)
       .filter((row) => /GPT-5\.5|Met/.test(row))
@@ -309,6 +310,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   chalk.level = savedChalkLevel;
   currentTheme.setPalette(darkColors);
+  setLocale('en');
 });
 
 describe('ModelPickerDialog on TuiDomScreen', () => {
@@ -815,7 +817,7 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
       providers,
       currentValue: 'managed:kimi-code/kimi-k2.5',
       currentThinkingEffort: 'high',
-      warning: MODEL_SWITCH_CACHE_WARNING,
+      warning: MODEL_SWITCH_CACHE_WARNING.en,
       onSelect: vi.fn(),
       onSessionOnlySelect: vi.fn(),
       onCancel: vi.fn(),
@@ -1012,7 +1014,7 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     state.ui.stop();
   });
 
-  it.each([undefined, MODEL_SWITCH_CACHE_WARNING])('fits narrow and short terminals with the selected model in view, with the warning %s', async (warning) => {
+  it.each([undefined, MODEL_SWITCH_CACHE_WARNING.en])('fits narrow and short terminals with the selected model in view, with the warning %s', async (warning) => {
     const { state, vt, dialogRows } = await openEffortPicker({ width: 80, height: 24 }, warning);
     for (const height of [24, 16]) {
       for (const width of [36, 44, 50, 60, 100]) {
@@ -1120,6 +1122,20 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     state.ui.stop();
   });
 
+  it('keeps the Chinese mark of the current model whole beside a long name', async () => {
+    setLocale('zh');
+    const { state, vt, modelRows } = await openGatewayPicker('openrouter', {
+      current: makeModel('Meta: Llama 4 Maverick 17B 128E Instruct', 'gateway'),
+      other: makeModel('GPT-5.5', 'openai'),
+    });
+    for (const columns of [60, 44, 40, 36]) {
+      vt.resize(columns, 30);
+      await vt.waitForRender();
+      expect(modelRows()[0]).toMatch(/^Met.*… {2}● 当前 +openr/);
+    }
+    state.ui.stop();
+  });
+
   it('keeps header, at least 2 model rows, Thinking pills, Session only, and Apply visible on short 60x20 and 60x16 terminals with warning and 10 providers', async () => {
     const { state, dom, vt } = await startDomHost({ width: 60, height: 20 });
     const { models, providers } = buildTenProviderCatalog();
@@ -1131,7 +1147,7 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
       providers,
       currentValue: 'managed:kimi-code/kimi-k2.5',
       currentThinkingEffort: 'high',
-      warning: MODEL_SWITCH_CACHE_WARNING,
+      warning: MODEL_SWITCH_CACHE_WARNING.en,
       onSelect,
       onSessionOnlySelect,
       onCancel: vi.fn(),
@@ -1328,5 +1344,80 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
       expect(mountEditorReplacement).toHaveBeenCalledOnce();
       expect(mountEditorReplacement.mock.calls[0]![0]).toBeInstanceOf(ModelSelectorComponent);
     }
+  });
+});
+
+
+describe('ModelPickerDialog folded models', () => {
+  it.each(['dialog', 'list'])('changes effort on the current folded model without switching models (%s)', async (view) => {
+    const onSelect = vi.fn();
+    const options = {
+      models: {
+        main: makeEffortModel('K3 Flash', 'managed:kimi-code', ['low', 'high'], 'low'),
+        old: { ...makeEffortModel('K3 Legacy', 'managed:kimi-code', ['low', 'high'], 'low'), fold: true },
+        lite: { ...makeEffortModel('K3 Lite', 'managed:kimi-code', ['low', 'high'], 'low'), fold: true },
+      },
+      providers: { 'managed:kimi-code': { displayName: 'Kimi Code' } },
+      currentValue: 'lite',
+      currentThinkingEffort: 'low' as const,
+      onSelect,
+      onCancel: vi.fn(),
+    };
+    if (view === 'dialog') {
+      const { dom, state, vt } = await startDomHost();
+      new ModelPickerDialog(dom, state, options).open();
+      await settle(vt, (s) => s.some((r) => r.includes('Select a model')));
+      vt.sendInput(RIGHT);
+      await vt.waitForRender();
+      vt.sendInput('\r');
+      await settle(vt, () => onSelect.mock.calls.length > 0);
+    } else {
+      const picker = new TabbedModelSelectorComponent(options);
+      picker.handleInput(RIGHT);
+      picker.handleInput('\r');
+    }
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith({ alias: 'lite', thinking: 'high' });
+  });
+
+  it('opens More models from the list, expands folded models and selects one', async () => {
+    const { state, dom, vt } = await startDomHost({ width: 120, height: 36 });
+    const models: Record<string, ModelAlias> = {
+      main: makeModel('K3 Flash', 'managed:kimi-code'),
+      hidden: makeModel('K3 Legacy', 'managed:kimi-code', { fold: true }),
+    };
+    const onSelect = vi.fn();
+    new ModelPickerDialog(dom, state, {
+      models,
+      providers: { 'managed:kimi-code': { displayName: 'Kimi Code' } },
+      currentValue: 'main',
+      currentThinkingEffort: 'on',
+      onSelect,
+      onCancel: vi.fn(),
+    }).open();
+
+    await settle(vt, (s) => s.some((r) => r.includes('More models (1)')));
+    vt.sendInput(`${ESC}[A`);
+    const onMoreRow = await settle(vt, (s) => s.some((r) => r.includes('▪ More models (1)')));
+    expect(onMoreRow.some((r) => r.includes('↑↓ select · ←→ effort'))).toBe(true);
+    expect(onMoreRow.some((r) => r.includes('Thinking'))).toBe(true);
+
+    vt.sendInput('\r');
+    const expanded = await settle(vt, (s) => s.some((r) => r.includes('▪ K3 Legacy')));
+    expect(expanded.some((r) => r.includes('K3 Legacy') && r.includes('▪'))).toBe(true);
+
+    vt.sendInput(DOWN);
+    const onLessRow = await settle(vt, (s) => s.some((r) => r.includes('▪ Less models')));
+    expect(onLessRow.some((r) => r.includes('Thinking'))).toBe(true);
+
+    vt.sendInput('\r');
+    await settle(vt, (s) => s.some((r) => r.includes('▪ More models (1)')));
+
+    vt.sendInput('\r');
+    await settle(vt, (s) => s.some((r) => r.includes('▪ K3 Legacy')));
+
+    vt.sendInput('\r');
+    await settle(vt, () => onSelect.mock.calls.length > 0);
+    expect(onSelect).toHaveBeenCalledOnce();
+    expect(onSelect.mock.calls[0]![0].alias).toBe('hidden');
   });
 });

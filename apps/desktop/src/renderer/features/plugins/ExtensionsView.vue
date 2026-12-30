@@ -1,9 +1,16 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, IconButton, Spinner, Tooltip } from '../../ui';
+import { Button, Icon, PageTabs, RefreshIconButton } from '../../ui';
 import type { AppSkillEntry } from '../../core/api';
-import { isMacosDesktop } from '../../core/lib';
+import { doesPluginHavePendingApproval, isMacosDesktop } from '../../core/lib';
+import {
+  ensurePluginSandboxBooted,
+  reloadPluginSandbox,
+  requestPluginPermissionApproval,
+  useUiPlugins,
+  type UiPluginMarketplacePageEntry,
+} from '../../client/plugins';
 import {
   mcpEntryKey,
   useMcpEntries,
@@ -16,13 +23,14 @@ import {
   trackExtensionManageCustomAddView,
   trackExtensionManageDetailViewed,
   skillEntryKey,
+  skillOverrideHint,
   usePluginCapabilityGuides,
   usePluginDetails,
   isCustomMarketplaceTab,
   type CustomMarketplaceTabKey,
+  type PluginSourceView,
   usePluginRowStates,
   showSuccessToast,
-  shouldOpenMcpAfterInstall,
   useExtensionsPageData,
   type InstalledKindTab,
   usePluginsSearch,
@@ -38,9 +46,7 @@ import {
   requestPluginDetailsFocus,
   useKimiConnection,
 } from '../../client/composables';
-import { workspacesStore } from '../../client/stores';
 import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
-import { shortenHomePath } from '../worktree/sessionDirectoryDisplay';
 import AddMenu from './AddMenu.vue';
 import ListState from './ListState.vue';
 import SearchField from './SearchField.vue';
@@ -51,11 +57,18 @@ import AddPluginDialog from './AddPluginDialog.vue';
 import InstalledPlugins from './InstalledPlugins.vue';
 import PluginDetails from './PluginDetails.vue';
 import PluginMarketplace from './PluginMarketplace.vue';
+import PluginSandboxStatusGate from './PluginSandboxStatusGate.vue';
 import WebBridgeGuideDialog from './WebBridgeGuideDialog.vue';
 import SkillDetailsView from './skills/SkillDetailsView.vue';
 import SkillsPanel from './skills/SkillsPanel.vue';
 
 const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true });
+const emit = defineEmits<{
+  marketplaceSlotChange: [el: HTMLElement | null];
+  marketplaceHostViewChange: [
+    view: { pluginId: string; viewKind: 'marketplacePage'; viewId: string } | null,
+  ];
+}>();
 
 const { t, locale } = useI18n();
 const active = toRef(props, 'active');
@@ -82,13 +95,22 @@ const { refreshAuthorizations, attentionFor } = usePluginRowStates(installedRows
 
 const skills = useSkills({ locale });
 const mcp = useMcpEntries();
-const { workspacesView } = useWorkspaceViews();
+const { workspacesView, visibleWorkspace } = useWorkspaceViews();
 const localProjects = computed(() =>
   workspacesView.value
     .filter((workspace) => workspace.hostId === undefined)
     .map((workspace) => ({ id: workspace.id, name: workspace.name })),
 );
 const projectNameById = computed(() => new Map(localProjects.value.map((project) => [project.id, project.name])));
+const projectNameOf = (id: string | undefined): string | undefined =>
+  id !== undefined ? projectNameById.value.get(id) : undefined;
+const currentProject = computed(() => {
+  const workspace = visibleWorkspace.value;
+  return workspace !== null && workspace.hostId === undefined
+    ? { id: workspace.id, name: workspace.name }
+    : null;
+});
+const currentProjectId = computed(() => currentProject.value?.id ?? null);
 
 const pageRef = ref<HTMLElement | null>(null);
 const scrolling = ref(false);
@@ -129,6 +151,7 @@ const {
   skills,
   mcp,
   localProjects,
+  currentProjectId,
   refreshAuthorizations,
   connectEvents: connectEventsIfNeeded,
 });
@@ -143,7 +166,13 @@ const {
   onDelete: onMcpDelete,
   onAuthorized: onMcpAuthorized,
   onSaved: onMcpSaved,
-} = useMcpPanelActions({ mcp, mcpProjectId });
+} = useMcpPanelActions({ mcp, mcpProjectId, currentProjectId });
+
+const mcpProjectScope = computed(() =>
+  currentProject.value === null
+    ? null
+    : { name: currentProject.value.name, serverNames: mcp.projectServerNames.value },
+);
 
 const { selectedRow, openDetails, closeDetails, clearDetails } = usePluginDetails({
   activeView: topTab,
@@ -157,11 +186,110 @@ const { selectedRow, openDetails, closeDetails, clearDetails } = usePluginDetail
   },
 });
 
+const pageTabItems = computed(() => [
+  { value: 'marketplace', label: t('plugins.marketplace') },
+  ...customMarketplaceGroups.value.map((group) => ({ value: group.key, label: group.title })),
+  { value: 'installed', label: t('plugins.installed') },
+]);
+
+function onSelectTopTab(value: string): void {
+  selectTopTab(value as PluginSourceView);
+}
+
 const activeCustomMarketplaceGroup = computed(() =>
   isCustomMarketplaceTab(topTab.value)
     ? customMarketplaceGroups.value.find((group) => group.key === topTab.value)
     : undefined,
 );
+
+const {
+  marketplacePages,
+  pluginCrashErrors,
+  pendingRuntimePermissionRequest,
+  dismissPluginCrashError,
+} = useUiPlugins();
+
+const customMarketplaceSlotEl = ref<HTMLElement | null>(null);
+const customMarketplaceApprovalPending = ref(false);
+
+const activeCustomMarketplacePage = computed<UiPluginMarketplacePageEntry | undefined>(() => {
+  const group = activeCustomMarketplaceGroup.value;
+  if (!group) return undefined;
+  return marketplacePages.value.find(
+    (entry) => entry.pluginId === group.pluginId && entry.marketplaceId === group.id,
+  );
+});
+
+const activeCustomMarketplaceOwnerPlugin = computed(() => {
+  const group = activeCustomMarketplaceGroup.value;
+  if (!group) return undefined;
+  return (
+    state.installed.find((plugin) => plugin.id === group.pluginId) ??
+    installedRows.value.find((item) => item.installedPlugin?.id === group.pluginId)?.installedPlugin
+  );
+});
+
+const hasCustomMarketplacePage = computed(() => activeCustomMarketplacePage.value !== undefined);
+
+const customMarketplaceNeedsApproval = computed(() => {
+  const page = activeCustomMarketplacePage.value;
+  if (!page) return false;
+  if (page.needsPermissionApproval) return true;
+  const owner = activeCustomMarketplaceOwnerPlugin.value;
+  return owner !== undefined && doesPluginHavePendingApproval(owner);
+});
+
+const isCustomMarketplacePermissionDialogOpen = computed(() => {
+  const pid =
+    activeCustomMarketplacePage.value?.pluginId ?? activeCustomMarketplaceGroup.value?.pluginId;
+  if (!pid) return false;
+  return (
+    customMarketplaceApprovalPending.value ||
+    pendingRuntimePermissionRequest.value?.pluginId === pid
+  );
+});
+
+const customMarketplaceReloadBusy = computed(() => {
+  const pid = activeCustomMarketplacePage.value?.pluginId;
+  if (!pid) return false;
+  const reloadKey =
+    typeof plugins.busyKey === 'function' ? plugins.busyKey(pid, 'reload') : `${pid}:reload`;
+  return state.busy[reloadKey] === true;
+});
+
+const customMarketplaceCrashMessage = computed<string | null>(() => {
+  const pid = activeCustomMarketplacePage.value?.pluginId;
+  if (!pid || customMarketplaceNeedsApproval.value) return null;
+  return pluginCrashErrors[pid] ?? null;
+});
+
+async function onApproveCustomMarketplacePermissions(): Promise<void> {
+  const pid =
+    activeCustomMarketplacePage.value?.pluginId ?? activeCustomMarketplaceGroup.value?.pluginId;
+  if (!pid || customMarketplaceApprovalPending.value) return;
+  customMarketplaceApprovalPending.value = true;
+  try {
+    await requestPluginPermissionApproval(pid);
+  } finally {
+    customMarketplaceApprovalPending.value = false;
+  }
+}
+
+async function onReloadCustomMarketplacePlugin(): Promise<void> {
+  const pid = activeCustomMarketplacePage.value?.pluginId;
+  if (!pid || customMarketplaceReloadBusy.value) return;
+  await reloadPluginSandbox(pid);
+}
+
+function onDismissCustomMarketplaceCrash(): void {
+  const pid = activeCustomMarketplacePage.value?.pluginId;
+  if (!pid) return;
+  if (typeof dismissPluginCrashError === 'function') {
+    dismissPluginCrashError(pid);
+  } else {
+    delete pluginCrashErrors[pid];
+  }
+}
 
 const selectedSkillKey = ref<string | null>(null);
 const selectedSkill = computed(() =>
@@ -206,7 +334,7 @@ function closeSkillDetails(): void {
 function openPluginById(pluginId: string): void {
   const row = installedRows.value.find((item) => item.installedPlugin?.id === pluginId);
   if (row === undefined) return;
-  if (topTab.value !== 'installed') topTab.value = 'installed';
+  showInstalledTab('plugins');
   selectedSkillKey.value = null;
   void openDetails(row);
 }
@@ -290,7 +418,6 @@ const {
   skills,
   selectedSkillKey,
   projectNameById,
-  formatPath: (path) => shortenHomePath(path, workspacesStore().fsHome),
 });
 
 const {
@@ -304,6 +431,7 @@ const {
   hasMoreSuggestions,
   commitSearch,
   clearSearch,
+  resetInstalledSearch,
   onSearchSelect,
 } = usePluginsSearch({
   topTab,
@@ -317,6 +445,104 @@ const {
   onEditMcp: openEditMcp,
   onOpenPlugin: openPluginDetails,
   onOpenPluginById: openPluginById,
+});
+
+const showCustomMarketplacePage = computed(
+  () =>
+    isCustomMarketplaceTab(topTab.value) &&
+    hasCustomMarketplacePage.value &&
+    selectedRow.value === undefined &&
+    selectedSkill.value === undefined,
+);
+
+const showCustomMarketplacePendingBanner = computed(() => {
+  if (!isCustomMarketplaceTab(topTab.value) || showCustomMarketplacePage.value) {
+    return false;
+  }
+  if (selectedRow.value !== undefined || selectedSkill.value !== undefined) {
+    return false;
+  }
+  const owner = activeCustomMarketplaceOwnerPlugin.value;
+  return owner !== undefined && Boolean(owner.ui?.main) && doesPluginHavePendingApproval(owner);
+});
+
+watch(
+  [active, activeCustomMarketplaceOwnerPlugin, activeCustomMarketplacePage],
+  ([isActive, owner, customPage]) => {
+    if (!isActive || !owner || customPage !== undefined) return;
+    if (Boolean(owner.ui?.main) && !doesPluginHavePendingApproval(owner)) {
+      void ensurePluginSandboxBooted(owner.id);
+    }
+  },
+  { immediate: true },
+);
+
+const headerRefreshing = computed(
+  () => refreshing.value || (showCustomMarketplacePage.value && customMarketplaceReloadBusy.value),
+);
+
+async function onHeaderRefresh(): Promise<void> {
+  const customPage = showCustomMarketplacePage.value ? activeCustomMarketplacePage.value : undefined;
+  if (!customPage) {
+    await onRefresh();
+    return;
+  }
+  if (headerRefreshing.value) return;
+  await Promise.all([
+    plugins
+      .refresh(true)
+      .then(() => refreshAuthorizations())
+      .catch(() => {}),
+    reloadPluginSandbox(customPage.pluginId).catch(() => false),
+  ]);
+  showSuccessToast(t('plugins.refreshSucceeded'));
+}
+
+const activeMarketplaceHostView = computed<{
+  pluginId: string;
+  viewKind: 'marketplacePage';
+  viewId: string;
+} | null>(() => {
+  if (!active.value || !showCustomMarketplacePage.value || customMarketplaceNeedsApproval.value) {
+    return null;
+  }
+  const page = activeCustomMarketplacePage.value;
+  if (!page || !page.usesHostFrame) return null;
+  return {
+    pluginId: page.pluginId,
+    viewKind: 'marketplacePage',
+    viewId: page.marketplaceId,
+  };
+});
+
+const hasOpenDialog = computed(
+  () =>
+    addPluginOpen.value ||
+    mcpDialogOpen.value ||
+    webBridgeGuideOpen.value ||
+    skillDeleteTarget.value !== undefined,
+);
+
+watch(
+  customMarketplaceSlotEl,
+  (el) => {
+    emit('marketplaceSlotChange', el);
+  },
+  { immediate: true },
+);
+
+watch(
+  activeMarketplaceHostView,
+  (view) => {
+    emit('marketplaceHostViewChange', view);
+  },
+  { immediate: true },
+);
+
+defineExpose({
+  customMarketplaceSlotEl,
+  activeMarketplaceHostView,
+  hasOpenDialog,
 });
 
 const showPluginListState = computed(() => topTab.value !== 'installed' || installedTab.value === 'plugins');
@@ -380,15 +606,20 @@ function onAddSelect(kind: 'plugin' | 'mcp'): void {
 function onPluginAdded(name: string): void {
   addPluginOpen.value = false;
   clearDetails();
-  if (topTab.value !== 'installed') selectTopTab('installed');
+  selectTopTab('installed');
+  selectInstalledTab('plugins');
+  resetInstalledSearch('plugins');
   showSuccessToast(t('plugins.installSucceeded', { name }));
 }
 
-function onPluginInstalledInView(row: PluginViewModel): void {
-  onPluginInstalled(row);
-  if (topTab.value === 'installed' || !shouldOpenMcpAfterInstall(row, state.installed)) return;
+async function onMcpSavedInView(mode: 'create' | 'update'): Promise<void> {
+  await onMcpSaved(mode);
+  if (mode !== 'create') return;
+  resetInstalledSearch('mcp');
+  if (topTab.value === 'installed') return;
   clearDetails();
-  showInstalledTab('mcp');
+  selectTopTab('installed');
+  selectInstalledTab('mcp');
 }
 </script>
 
@@ -432,14 +663,15 @@ function onPluginInstalledInView(row: PluginViewModel): void {
             :row="selectedRow"
             :source-view="topTab"
             :cu-permission-waiting="cuPermissionWaiting"
-            @installed="onPluginInstalledInView"
+            @installed="onPluginInstalled"
             @open-webbridge-guide="openWebBridgeGuide('detail')"
             @request-cu-permissions="guides.requestCuPermissionsFromDetail"
           />
           <SkillDetailsView
             v-else-if="selectedSkill"
             :skill="selectedSkill"
-            :project-name="selectedSkill.projectId !== undefined ? projectNameById.get(selectedSkill.projectId) : undefined"
+            :project-name="projectNameOf(selectedSkill.projectId)"
+            :override-hint="skillOverrideHint(selectedSkill, { t, projectNameOf, enabledGlobalNames: skills.enabledGlobalNames.value })"
             :busy="selectedSkill.path !== undefined && skills.busy[selectedSkill.path] === true"
             :list-files="skills.listFiles"
             :read-file="skills.readFile"
@@ -452,59 +684,61 @@ function onPluginInstalledInView(row: PluginViewModel): void {
       </div>
     </div>
 
-    <div v-else ref="pageRef" class="ext-body" :class="{ scrolling }" @scroll="onPageScroll">
+    <div
+      v-else
+      ref="pageRef"
+      class="ext-body"
+      :class="{ scrolling, 'ext-body--custom-marketplace': showCustomMarketplacePage }"
+      @scroll="onPageScroll"
+    >
+      <div class="ext-container ext-container--title">
+        <h1 class="ext-page-title">{{ t('sidebar.extensions') }}</h1>
+      </div>
       <div class="ext-fixed">
         <div class="ext-container ext-container--fixed">
           <div class="ext-header">
-            <div class="ext-page-tabs" role="tablist" :aria-label="t('plugins.title')">
-              <button
-                type="button"
-                role="tab"
-                class="ext-page-tab"
-                :class="{ 'is-active': topTab === 'marketplace' }"
-                :aria-selected="topTab === 'marketplace'"
-                @click="selectTopTab('marketplace')"
-              >
-                {{ t('plugins.marketplace') }}
-              </button>
-              <button
-                v-for="group in customMarketplaceGroups"
-                :key="group.key"
-                type="button"
-                role="tab"
-                class="ext-page-tab"
-                :class="{ 'is-active': topTab === group.key }"
-                :aria-selected="topTab === group.key"
-                @click="selectTopTab(group.key as CustomMarketplaceTabKey)"
-              >
-                {{ group.title }}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                class="ext-page-tab"
-                :class="{ 'is-active': topTab === 'installed' }"
-                :aria-selected="topTab === 'installed'"
-                @click="selectTopTab('installed')"
-              >
-                {{ t('plugins.installed') }}
-              </button>
-            </div>
-            <Tooltip :text="t('plugins.refresh')">
-              <IconButton
-                class="ext-header__refresh"
-                size="sm"
-                :label="t('plugins.refresh')"
-                :disabled="refreshing"
-                @click="onRefresh"
-              >
-                <Spinner v-if="refreshing" size="sm" />
-                <Icon v-else name="refresh" />
-              </IconButton>
-            </Tooltip>
+            <PageTabs
+              :model-value="topTab"
+              :items="pageTabItems"
+              :aria-label="t('plugins.title')"
+              @update:model-value="onSelectTopTab"
+            />
+            <RefreshIconButton
+              class="ext-header__refresh"
+              size="sm"
+              :label="t('plugins.refresh')"
+              :tooltip="t('plugins.refresh')"
+              :loading="headerRefreshing"
+              @click="onHeaderRefresh"
+            />
           </div>
 
-          <div class="ext-toolbar">
+          <div
+            v-if="showCustomMarketplacePendingBanner"
+            class="ext-custom-marketplace-pending-banner"
+            role="status"
+            data-testid="custom-marketplace-pending-permissions-banner"
+          >
+            <Icon
+              name="shield-question"
+              size="sm"
+              class="ext-custom-marketplace-pending-banner__icon"
+            />
+            <span class="ext-custom-marketplace-pending-banner__text">
+              {{ t('plugins.customMarketplacePendingPermissionsBanner') }}
+            </span>
+            <Button
+              size="xs"
+              variant="primary"
+              :loading="customMarketplaceApprovalPending"
+              data-testid="custom-marketplace-pending-permissions-btn"
+              @click="onApproveCustomMarketplacePermissions"
+            >
+              {{ t('plugins.customMarketplaceApprovePermissionsAction') }}
+            </Button>
+          </div>
+
+          <div v-if="!showCustomMarketplacePage" class="ext-toolbar">
             <SearchField
               v-model="activeDraft"
               :placeholder="searchPlaceholder"
@@ -569,7 +803,52 @@ function onPluginInstalledInView(row: PluginViewModel): void {
         </div>
       </div>
 
-      <div class="ext-scroll ext-scroll--list">
+      <div v-if="showCustomMarketplacePage" class="ext-custom-marketplace-body">
+        <PluginSandboxStatusGate
+          v-if="customMarketplaceCrashMessage"
+          mode="crash"
+          :crash-message="customMarketplaceCrashMessage"
+          :reload-busy="customMarketplaceReloadBusy"
+          test-id-prefix="custom-marketplace"
+          dismiss-test-id="custom-marketplace-crash-dismiss-btn"
+          @reload="onReloadCustomMarketplacePlugin"
+          @dismiss-crash="onDismissCustomMarketplaceCrash"
+        />
+
+        <PluginSandboxStatusGate
+          v-if="customMarketplaceNeedsApproval"
+          mode="permission"
+          :plugin-name="
+            activeCustomMarketplaceOwnerPlugin?.displayName ||
+            activeCustomMarketplacePage?.title ||
+            ''
+          "
+          :approval-pending="customMarketplaceApprovalPending"
+          :dialog-open="isCustomMarketplacePermissionDialogOpen"
+          test-id-prefix="custom-marketplace"
+          @approve="onApproveCustomMarketplacePermissions"
+        />
+
+        <iframe
+          v-else-if="activeCustomMarketplacePage && activeCustomMarketplacePage.resolvedUrl !== undefined"
+          :key="`${activeCustomMarketplacePage.key}:${activeCustomMarketplacePage.bootNonce}`"
+          class="ext-custom-marketplace-frame"
+          :src="activeCustomMarketplacePage.resolvedUrl"
+          :sandbox="activeCustomMarketplacePage.iframeSandbox"
+          :allow="activeCustomMarketplacePage.iframeAllow || undefined"
+          :title="activeCustomMarketplacePage.title"
+          data-testid="ext-custom-marketplace-iframe"
+        />
+
+        <div
+          v-show="!customMarketplaceNeedsApproval && activeCustomMarketplacePage?.usesHostFrame === true"
+          ref="customMarketplaceSlotEl"
+          class="ext-custom-marketplace-slot"
+          data-testid="ext-custom-marketplace-slot"
+        />
+      </div>
+
+      <div v-else class="ext-scroll ext-scroll--list">
         <div class="ext-container ext-container--list">
           <ListState
             v-if="showPluginListState"
@@ -589,7 +868,7 @@ function onPluginInstalledInView(row: PluginViewModel): void {
               :catalog-unavailable="topTab === 'marketplace' && (state.catalogError !== null || state.capabilitiesLoadFailed)"
               :attention-for="attentionFor"
               @details="openPluginDetails"
-              @installed="onPluginInstalledInView"
+              @installed="onPluginInstalled"
             />
             <InstalledPlugins
               v-else
@@ -612,14 +891,15 @@ function onPluginInstalledInView(row: PluginViewModel): void {
             :error-kind="skills.errorKind.value"
             :busy="skills.busy"
             :custom-title="skillsProjectName"
-            :project-name-of="(id) => (id !== undefined ? projectNameById.get(id) : undefined)"
+            :project-name-of="projectNameOf"
+            :enabled-global-names="skills.enabledGlobalNames.value"
             :can-manage-plugin="(entry) => entry.plugin !== undefined && skills.isPluginInstalled(entry.plugin.id) !== undefined"
             :expansion="skillsExpansion"
             @open-details="openSkillDetails"
             @toggle="onSkillToggle"
             @delete="openSkillDelete"
             @manage-plugin="openPluginById"
-            @retry="skills.refresh(skillsProjectId)"
+            @retry="skills.refresh(skillsProjectId, currentProjectId)"
           />
 
           <McpPanel
@@ -632,7 +912,10 @@ function onPluginInstalledInView(row: PluginViewModel): void {
             :error-kind="mcp.errorKind.value"
             :busy="mcp.busy"
             :project-id="mcpProjectId"
-            :project-name-of="(id) => (id !== undefined ? projectNameById.get(id) : undefined)"
+            :project-name-of="projectNameOf"
+            :enabled-global-names="mcp.enabledGlobalNames.value"
+            :enabled-project-names="mcp.enabledProjectNames.value"
+            :shadow-project-id="mcp.shadowProjectId.value"
             :expansion="mcpExpansion"
             @edit="openEditMcp"
             @toggle="onMcpToggle"
@@ -655,9 +938,11 @@ function onPluginInstalledInView(row: PluginViewModel): void {
     <McpEntryDialog
       :open="mcpDialogOpen"
       :entry="editingMcpEntry"
+      :global-entries="mcp.globalCustomEntries.value"
+      :project-scope="mcpProjectScope"
       :delete-busy="editingMcpEntry !== null && mcp.busy[mcpEntryKey(editingMcpEntry)] === true"
       @close="mcpDialogOpen = false"
-      @saved="onMcpSaved"
+      @saved="onMcpSavedInView"
       @delete="onMcpDelete"
     />
 
@@ -769,6 +1054,19 @@ function onPluginInstalledInView(row: PluginViewModel): void {
   box-sizing: border-box;
 }
 
+.ext-container--title {
+  gap: 0;
+  padding-bottom: 0;
+}
+
+.ext-page-title {
+  margin: 0;
+  color: var(--color-text);
+  font-size: var(--text-xl);
+  font-weight: var(--weight-medium);
+  line-height: 26px;
+}
+
 .ext-container--fixed {
   padding-bottom: 0;
 }
@@ -778,8 +1076,53 @@ function onPluginInstalledInView(row: PluginViewModel): void {
   padding-top: 0;
 }
 
-.ext-body--details {
+.ext-body--details,
+.ext-body--custom-marketplace {
   overflow: hidden;
+}
+
+.ext-custom-marketplace-body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+}
+
+.ext-custom-marketplace-slot,
+.ext-custom-marketplace-frame {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border: none;
+  display: block;
+  box-sizing: border-box;
+}
+
+.ext-custom-marketplace-pending-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 8px 12px;
+  border-radius: var(--radius-lg);
+  background: var(--color-fill-1);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  line-height: 20px;
+}
+
+.ext-custom-marketplace-pending-banner__icon {
+  flex: none;
+  color: var(--color-text-muted);
+}
+
+.ext-custom-marketplace-pending-banner__text {
+  flex: 1;
+  min-width: 0;
+  color: var(--color-text-muted);
 }
 
 .ext-details__fixed {
@@ -849,48 +1192,13 @@ function onPluginInstalledInView(row: PluginViewModel): void {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  height: 26px;
+  height: 32px;
   margin-bottom: 8px;
 }
 
 .ext-header .ext-header__refresh :deep(svg) {
   width: 18px;
   height: 18px;
-}
-
-.ext-page-tabs {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.ext-page-tabs::-webkit-scrollbar {
-  display: none;
-}
-
-.ext-page-tab {
-  flex: none;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--color-text-faint);
-  font-family: var(--font-ui);
-  font-size: var(--text-lg);
-  font-weight: var(--weight-medium);
-  line-height: 24px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.ext-page-tab.is-active {
-  color: var(--color-text);
-}
-
-.ext-page-tab:hover:not(.is-active) {
-  color: var(--color-text-muted);
 }
 
 .ext-toolbar {
@@ -942,7 +1250,7 @@ function onPluginInstalledInView(row: PluginViewModel): void {
   font-weight: var(--weight-medium);
 }
 
-.ext-page :deep(:is(button, [role="button"], [role="tab"], [role="menuitem"], [role="option"], [role="switch"]):focus-visible) {
+.ext-page :deep(:is(button, [role="button"], [role="tab"], [role="menuitem"], [role="option"], [role="switch"]):not(:where(.ui-page-tabs__tab)):focus-visible) {
   outline: none;
   box-shadow: none;
 }

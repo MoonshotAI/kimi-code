@@ -23,6 +23,23 @@ export interface Resolved {
   indeterminate: boolean;
 }
 
+const ASK_SUMMARY_MAX = 80;
+
+export function clipAskSummary(text: string, max = ASK_SUMMARY_MAX): string {
+  const trimmed = text.trim();
+  return trimmed.length > max ? `${trimmed.slice(0, max - 1)}…` : trimmed;
+}
+
+export function formatAskQuestionSummary(
+  questions: readonly AskQuestion[],
+  moreLabel: (count: number) => string,
+): string {
+  const first = questions[0]?.question ?? '';
+  const base = clipAskSummary(first);
+  if (questions.length <= 1) return base;
+  return `${base}  ${moreLabel(questions.length - 1)}`;
+}
+
 export function parseAskBackground(arg: string): boolean {
   if (!arg) return false;
   try {

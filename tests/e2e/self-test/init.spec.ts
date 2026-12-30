@@ -6,7 +6,7 @@ const INSTRUCTIONS = '# Copper Finch\n\nRun the tests with make check.\n';
 
 selfTest('init', {
   positive: {
-    'starts a main-agent turn that writes AGENTS.md, and the main agent hears what it wrote on the next prompt': {
+    'starts a main-agent turn that writes AGENTS.md, and the main agent hears what it wrote in the same turn': {
       run: async ({ product, model, workspace }) => {
         model.script(say('Hello there.'), write({ path: 'AGENTS.md', content: INSTRUCTIONS }), say('AGENTS.md is written.'), say('Use the command from AGENTS.md.'));
         await product.send('Hello.');
@@ -20,8 +20,8 @@ selfTest('init', {
         await product.send('How do I run the tests?');
         await product.waitIdle();
         await product.expectReply('Use the command from AGENTS.md.');
-        const reminders = model.requests('main')[3]?.remindersSinceReply.join('\n') ?? '';
-        expect(reminders).toContain('AGENTS.md');
+        const reminders = model.requests('main')[2]?.remindersSinceReply.join('\n') ?? '';
+        expect(reminders).toContain('Run the tests with make check.');
       },
     },
   },

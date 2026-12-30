@@ -6,6 +6,7 @@ import { basename, dirname, join, relative, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import {
+  AFTER_UNDO_PROMPT,
   corpusDirectory,
   createTestHome,
   isBinaryCorpusFile,
@@ -24,6 +25,8 @@ import {
   TOOL_INTERACTIVE_MID_PROMPT,
   TOOL_INTERACTIVE_PLAN_ANSWER,
   TOOL_INTERACTIVE_PLAN_PROMPT,
+  STEER_PROMPT,
+  UNDONE_PROMPT,
   type CapturedPaths,
   type CorpusManifest,
   type CorpusRecipe,
@@ -31,7 +34,7 @@ import {
 import { createFakeModel } from '@moonshot-ai/testkit/model';
 
 import { contextOf } from './support/released-corpus';
-import { describeStep, firstSentForms, RICH_STEPS, writeInteractiveSession, writeRichSession, writeToolInteractiveSession, writerTurns, writeToolSession } from './support/released-writer';
+import { describeStep, firstSentForms, RICH_STEPS, writeInteractiveSession, writeRichSession, writeToolInteractiveSession, writerTurns, writeToolSession, writeUndoAndSteerSession } from './support/released-writer';
 
 const SESSION_FOLDERS_LEFT_OUT = new Set(['logs', 'presence']);
 
@@ -53,12 +56,12 @@ function templated(content: string, paths: CapturedPaths, machinePaths: readonly
   return template;
 }
 
-const { positionals, values } = parseArgs({ allowPositionals: true, options: { out: { type: 'string' }, interactive: { type: 'boolean', default: false }, tools: { type: 'boolean', default: false }, 'interactive-tools': { type: 'boolean', default: false } } });
+const { positionals, values } = parseArgs({ allowPositionals: true, options: { out: { type: 'string' }, interactive: { type: 'boolean', default: false }, tools: { type: 'boolean', default: false }, 'interactive-tools': { type: 'boolean', default: false }, 'undo-and-steer': { type: 'boolean', default: false } } });
 const [version] = positionals;
-if (version === undefined || positionals.length !== 1 || !/^\d+\.\d+\.\d+$/.test(version) || [values.interactive, values.tools, values['interactive-tools']].filter(Boolean).length > 1) {
-  throw new Error('Usage: pnpm qa:capture-released <released version> [--interactive | --tools | --interactive-tools] [--out <directory>]');
+if (version === undefined || positionals.length !== 1 || !/^\d+\.\d+\.\d+$/.test(version) || [values.interactive, values.tools, values['interactive-tools'], values['undo-and-steer']].filter(Boolean).length > 1) {
+  throw new Error('Usage: pnpm qa:capture-released <released version> [--interactive | --tools | --interactive-tools | --undo-and-steer] [--out <directory>]');
 }
-const recipe: CorpusRecipe = values['interactive-tools'] ? 'interactive-tools' : values.interactive ? 'interactive' : values.tools ? 'tools' : 'rich';
+const recipe: CorpusRecipe = values['interactive-tools'] ? 'interactive-tools' : values.interactive ? 'interactive' : values.tools ? 'tools' : values['undo-and-steer'] ? 'undo-and-steer' : 'rich';
 if (process.env['CI'] !== undefined && process.env['CI'] !== '') throw new Error('Capture released corpora locally; CI only reads them');
 if (process.platform === 'win32') throw new Error('Capture released corpora on macOS or Linux; templating only knows POSIX paths');
 const target = values.out ?? corpusDirectory(version);
@@ -74,7 +77,7 @@ try {
   run('npm', ['install', '--prefix', join(work.root, 'install'), '--ignore-scripts', '--no-audit', '--no-fund', join(work.root, packed.filename)], work.root);
   const entry = join(work.root, 'install', 'node_modules', ...RELEASED_PACKAGE.split('/'), 'dist', 'main.mjs');
 
-  const writer = { interactive: writeInteractiveSession, tools: writeToolSession, rich: writeRichSession, 'interactive-tools': writeToolInteractiveSession }[recipe];
+  const writer = { interactive: writeInteractiveSession, tools: writeToolSession, rich: writeRichSession, 'interactive-tools': writeToolInteractiveSession, 'undo-and-steer': writeUndoAndSteerSession }[recipe];
   const { session, workspace } = await writer({ spec, entry, work, model });
 
   const sessionDir = `sessions/${session.workspaceKey}/${session.id}`;
@@ -92,11 +95,12 @@ try {
     const content = await readFile(join(work.dataDir, file));
     captured.set(file, isBinaryCorpusFile(file) ? content : templated(content.toString('utf8'), paths, machinePaths, file));
   }
-  if (recipe === 'rich' || recipe === 'interactive-tools') {
+  if (recipe === 'rich' || recipe === 'interactive-tools' || recipe === 'undo-and-steer') {
     const lastSent = contextOf(model.requests('main').at(-1)!.view.messages);
     captured.set('expected/first-sent.json', templated(`${JSON.stringify(firstSentForms(model.requests('main')), null, 2)}\n`, paths, machinePaths, 'expected/first-sent.json'));
     captured.set('expected/last-sent.json', templated(`${JSON.stringify(lastSent, null, 2)}\n`, paths, machinePaths, 'expected/last-sent.json'));
-
+  }
+  if (recipe === 'rich' || recipe === 'interactive-tools') {
     captured.set('expected/turns.json', templated(`${JSON.stringify(await writerTurns(entry, work, session), null, 2)}\n`, paths, machinePaths, 'expected/turns.json'));
   }
 
@@ -123,6 +127,15 @@ try {
       `- Last prompt "${TOOL_INTERACTIVE_LAST_PROMPT}" -> ${TOOL_INTERACTIVE_LAST_ANSWER} (ReadMediaFile pixel.png with full_resolution true, foreground Bash ls with timeout 45 and disable_timeout false, FetchURL on the loopback HTML server, Agent subagent, AskUserQuestion answered through /interactions, GetGoal).`,
       '',
       `The writer ran its KAP server with image_in capability so media tools were available, used /interactions to answer every approval and question without leaving pending prompts, set the session title via POST /profile, and kept no background command or cron job running at shutdown. expected/last-sent.json and expected/first-sent.json record the model context of the last main request as ${spec} sent it, and expected/turns.json holds the turns its KAP server returned.`,
+      '',
+    ] : recipe === 'undo-and-steer' ? [
+      `\`pnpm qa:capture-released ${version} --undo-and-steer\` installed the release without install scripts and started its web server (\`kimi web\`) in an isolated test home with a loopback provider. A client drove one session through the REST API of the release:`,
+      '',
+      `- It sent '${RELEASED_PROMPT}' and '${UNDONE_PROMPT}', and took the second exchange back with \`POST /api/v1/sessions/{id}:undo\`.`,
+      `- It sent '${AFTER_UNDO_PROMPT}' and, while the answer was still coming in, steered '${STEER_PROMPT}' into the turn. The model finished the first answer and then answered the steered message.`,
+      '- It gave the session a title, and the server shut down normally.',
+      '',
+      `Releases up to 0.42.0 record the undo as a \`context.undo\` line of its own; 0.43.0 writes \`agent.switched\` in front of it. 0.43.0 also writes \`turn.steer\` before the end of the step that the message waited for. \`expected/last-sent.json\` and \`expected/first-sent.json\` hold the model context of the last request as ${spec} sent it: without the exchange that was taken back, and with the first answer in front of the steered message.`,
       '',
     ] : recipe === 'tools' ? [
       `\`pnpm qa:capture-released ${version} --tools\` installed the release without install scripts and started its web server (\`kimi web\`) in an isolated test home with a loopback provider. A client created the session, sent '${RELEASED_PROMPT}' and gave the session the same text as its title, all through the REST API of the release; the server then shut down normally. The title and the last prompt are what the session lists show.`,

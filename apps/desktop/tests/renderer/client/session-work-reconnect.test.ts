@@ -13,6 +13,7 @@ import { initClientApi, resetClientApi } from '../../../src/renderer/client/clie
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
 import { agentState } from './agentFrames';
+import './clientModulesLoaded';
 
 function listedOf(s: AppSession): AppSession {
   return {
@@ -125,7 +126,7 @@ describe('Kimi client session work reconnect baseline', () => {
       session(liveWork.id, false, false),
       {
         ...session(liveTurn.id, false, false),
-        lastTurnReason: 'completed' as const,
+        lastTurnReason: 'failed' as const,
       },
       (() => {
         const value = session(interaction.id, false, false);

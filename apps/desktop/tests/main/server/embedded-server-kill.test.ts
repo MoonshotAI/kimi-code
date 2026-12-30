@@ -55,7 +55,7 @@ it('stops the engine before it kills child processes, so a command it kills is n
   const model = await startFakeModel();
   let handle: Awaited<ReturnType<typeof startDesktopServer>> | undefined;
   try {
-    await writeKimiConfig(home, fakeModelConfig(model));
+    await writeKimiConfig(home,{ ...fakeModelConfig(model), promptPrediction: { enabled: false } });
     handle = await startDesktopServer({ logger: createServerLogger({ level: 'silent' }) });
     const server = handle;
     const kap = new KapClient({ origin: () => server.origin, token: desktopServerSecret });

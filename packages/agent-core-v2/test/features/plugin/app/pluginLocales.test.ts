@@ -4,7 +4,13 @@ import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { parseManifest, PluginManager } from '#/index';
+import {
+  parseManifest,
+  PluginManager,
+  PluginRuntimeToolService,
+  renderPluginToolTitleTemplate,
+  UI_PLUGINS_FLAG_ID,
+} from '#/index';
 
 async function writePlugin(
   baseDir: string,
@@ -155,5 +161,133 @@ describe('flat kimi.plugin.json locales', () => {
       { severity: 'warn', message: '"locales" path is not a directory' },
     ]);
     expect(parsed.interfaceLocales).toBeUndefined();
+  });
+
+  it('preserves custom translation keys in PluginSummary.interfaceLocales for sandbox ctx.i18n', async () => {
+    const pluginDir = await writePlugin(
+      tempRoot,
+      {
+        name: 'sample-notes',
+        displayName: 'Sample Notes',
+        version: '1.0.0',
+        apiVersion: 1,
+        main: './dist/index.js',
+        locales: './locales',
+        panels: [{ id: 'editor', title: 'Editor' }],
+      },
+      {
+        'locales/zh-CN.json': {
+          panels: { editor: '笔记编辑器' },
+          editor: {
+            greeting: '你好，{name}！',
+            savedCount: '已保存 {count} 篇',
+          },
+          'toolbar.publish': '发布',
+        },
+        'locales/en-US.json': {
+          panels: { editor: 'Notes Editor' },
+          editor: {
+            greeting: 'Hello, {name}!',
+            savedCount: 'Saved {count} notes',
+          },
+          'toolbar.publish': 'Publish',
+        },
+      },
+    );
+
+    const manager = new PluginManager({ kimiHomeDir: path.join(tempRoot, 'home') });
+    await manager.load();
+    await manager.install(pluginDir);
+
+    const summary = manager.summaries('zh-CN')[0]!;
+    expect(summary.ui?.panels?.[0]?.title).toBe('笔记编辑器');
+    expect(summary.interfaceLocales).toMatchObject({
+      'zh-CN': {
+        panels: { editor: '笔记编辑器' },
+        editor: {
+          greeting: '你好，{name}！',
+          savedCount: '已保存 {count} 篇',
+        },
+        'toolbar.publish': '发布',
+      },
+      'en-US': {
+        panels: { editor: 'Notes Editor' },
+        editor: {
+          greeting: 'Hello, {name}!',
+          savedCount: 'Saved {count} notes',
+        },
+        'toolbar.publish': 'Publish',
+      },
+    });
+  });
+
+  it('renders dynamic plugin tool titleTemplate and static title safely on the server', async () => {
+    expect(
+      renderPluginToolTitleTemplate('Compile {{path}} ({{meta.mode}})', {
+        path: 'docs/guide.md\nrm -rf /',
+        meta: { mode: 'strict' },
+      }),
+    ).toBe('Compile docs/guide.md rm -rf / (strict)');
+    expect(
+      renderPluginToolTitleTemplate('Inspect {{__proto__.polluted}}', {
+        path: 'safe.md',
+      }),
+    ).toBe('Inspect');
+
+    const service = new PluginRuntimeToolService(
+      {
+        _serviceBrand: undefined,
+        enabled: (id: string) => id === UI_PLUGINS_FLAG_ID,
+      } as never,
+      {
+        _serviceBrand: undefined,
+        onDidReload: () => ({ dispose() {} }),
+        getPluginInfo: async () => ({
+          id: 'sample-notes',
+          enabled: true,
+          state: 'ok',
+          manifest: {
+            name: 'sample-notes',
+            ui: { permissions: { scopes: ['tools:register'] } },
+          },
+        }),
+      } as never,
+      {
+        _serviceBrand: undefined,
+        onDidChange: () => ({ dispose() {} }),
+        hasActiveScope: async () => true,
+        appendDiagnostic: async () => {},
+      } as never,
+    );
+
+    await service.registerTool({
+      connectionId: 'conn-1',
+      pluginId: 'sample-notes',
+      name: 'compile_note',
+      description: 'Compile a markdown note',
+      parameters: { type: 'object', properties: { path: { type: 'string' } } },
+      title: 'Compile Note',
+      titleTemplate: 'Compile {{path}}',
+      execute: async () => ({ output: 'compiled' }),
+    });
+
+    await service.registerTool({
+      connectionId: 'conn-1',
+      pluginId: 'sample-notes',
+      name: 'export_diagram',
+      description: 'Export diagram preview',
+      parameters: { type: 'object', properties: {} },
+      title: 'Export Diagram',
+      execute: async () => ({ output: 'exported' }),
+    });
+
+    const entries = service.listForSession('session-1');
+    const compileEntry = entries.find((item) => item.name === 'compile_note')!;
+    const exportEntry = entries.find((item) => item.name === 'export_diagram')!;
+    expect(compileEntry.hasTitle).toBe(true);
+    expect(compileEntry.title?.({ path: 'notes/roadmap.md' })).toBe('Compile notes/roadmap.md');
+    expect(compileEntry.title?.({})).toBe('Compile');
+    expect(exportEntry.hasTitle).toBe(true);
+    expect(exportEntry.title?.({})).toBe('Export Diagram');
   });
 });

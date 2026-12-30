@@ -1,7 +1,14 @@
 import { computed, ref, watch, type Ref } from 'vue';
-import { lt, valid } from 'semver';
+import {
+  CLIENT_UPGRADE_POLICY_CONFIG_NAME,
+  isUpgradeRequired,
+  parseClientUpgradePolicy,
+  resolveUpgradeMinimumVersion,
+} from '@moonshot-ai/kimi-code-product/client-configs/common';
 import type { UpdateCheckResult, UpdateStatus } from '../client/composables';
 import { track } from './track';
+
+export { CLIENT_UPGRADE_POLICY_CONFIG_NAME };
 
 export type ForcedUpgradePhase = 'idle' | 'prompt' | 'checking' | 'downloading' | 'downloaded' | 'installing' | 'error' | 'skipped';
 export type ForcedUpgradeErrorStage = 'check' | 'download' | 'install';
@@ -20,10 +27,7 @@ interface ForcedUpgradeDeps {
 }
 
 export function isForcedUpgradeRequired(currentVersion: string, minimumVersion: unknown): minimumVersion is string {
-  if (typeof minimumVersion !== 'string') return false;
-  const current = valid(currentVersion);
-  const minimum = valid(minimumVersion);
-  return current !== null && minimum !== null && lt(current, minimum);
+  return typeof minimumVersion === 'string' && isUpgradeRequired(currentVersion, minimumVersion);
 }
 
 export type ForcedUpgradeChannel = 'latest' | 'canary' | 'stable';
@@ -38,18 +42,7 @@ export function resolveForcedUpgradeChannel(
 }
 
 export function desktopMinimumVersion(raw: unknown, channel: ForcedUpgradeChannel = 'latest'): string | null {
-  if (typeof raw !== 'object' || raw === null) return null;
-  const record = raw as Record<string, unknown>;
-  if (channel === 'stable') {
-    const channels = record['channels'];
-    if (typeof channels !== 'object' || channels === null) return null;
-    const entry = (channels as Record<string, unknown>)['stable'];
-    if (typeof entry !== 'object' || entry === null) return null;
-    const value = (entry as Record<string, unknown>)['desktopMinVersion'];
-    return typeof value === 'string' && valid(value) !== null ? value : null;
-  }
-  const value = record['desktopMinVersion'];
-  return typeof value === 'string' && valid(value) !== null ? value : null;
+  return resolveUpgradeMinimumVersion(parseClientUpgradePolicy(raw), 'desktop', channel);
 }
 
 export function createForcedUpgradeController(deps: ForcedUpgradeDeps) {

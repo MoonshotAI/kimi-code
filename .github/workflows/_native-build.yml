@@ -132,6 +132,10 @@ jobs:
 
       - name: Build Kimi web assets
         if: inputs.web-ci-run-id == ''
+        env:
+          # Node caps its heap at about 2 GB on both macOS runners, and bundling
+          # the Web assets can run out of it.
+          NODE_OPTIONS: ${{ runner.os == 'macOS' && '--max-old-space-size=4096' || '' }}
         run: node apps/kimi-code/scripts/sync-web-dist.mjs
 
       - name: Verify CLI Web assets before embedding

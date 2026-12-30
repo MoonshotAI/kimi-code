@@ -199,6 +199,8 @@ async function keptFrom(baseline: SentRequest, next: SentRequest): Promise<Kept>
     const problems = judge.problems();
     if (problems.length > 0) throw new Error(`the resume check could not read requests #${String(baseline.index)} and #${String(next.index)}: ${problems.join('; ')}`);
     const [first, second] = judge.promptCache();
+    if (second?.break !== undefined) judge.allowCacheBreak(second.request, 'The resume check compares this break with the live turn.');
+    judge.verify();
     return { ...keptOf(first, second), messages: judge.requests('main')[1]?.view.messages ?? [] };
   } finally {
     await judge.close();

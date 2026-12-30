@@ -385,7 +385,7 @@ interface TransportCall {
   readonly body: unknown;
 }
 
-function mountMockResponse(
+export function mountMockResponse(
   server: ReturnType<typeof useAimock>,
   path: string,
   response: MockResponse,
@@ -406,6 +406,9 @@ function mountMockResponse(
         headers,
         body: text.length === 0 ? null : JSON.parse(text),
       });
+      if (!Object.keys(response.headers ?? {}).some((name) => name.toLowerCase() === 'x-request-id')) {
+        res.removeHeader('x-request-id');
+      }
       res.writeHead(response.status ?? 200, {
         'content-type': 'application/json',
         ...response.headers,

@@ -1,3 +1,4 @@
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AppSession } from '../../../src/renderer/core/api';
@@ -7,6 +8,10 @@ import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeK
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
 import { setSessionLifecycleHandlers } from '../../../src/renderer/client/client/sessionLifecycle';
 import { createSessionActions } from '../../../src/renderer/client/client/sessionActions';
+import { appSession } from '../../../src/renderer/client/testing/worktreeFixtures';
+import { useConversations } from '../../../src/renderer/client/composables/useConversations';
+import { useSessionSelection } from '../../../src/renderer/client/composables/useSessionSelection';
+import { sessionShellStore } from '../../../src/renderer/client/stores/sessionShell';
 import { useConfirmDialog } from '../../../src/renderer/client/composables/useConfirmDialog';
 import { noopProductTracker, setProductTracker } from '../../../src/renderer/client/contracts';
 import { promptStore } from '../../../src/renderer/client/stores/prompt';
@@ -22,7 +27,7 @@ vi.mock('../../../src/renderer/client/lib/trace', () => ({
 }));
 
 const apiMock = {
-  forkSession: vi.fn(async () => ({ id: 'fork-1', cwd: '/workspace' } as AppSession)),
+  forkSession: vi.fn(async () => appSession({ id: 'fork-1', title: 'Fork: Original' })),
   reloadSession: vi.fn(async () => ({ id: 's1', cwd: '/workspace' } as AppSession)),
   undoSession: vi.fn(async () => ({})),
   getSession: vi.fn(async () => ({ id: 's1', lastTurnReason: 'complete' })),
@@ -361,34 +366,72 @@ describe('sessionActions exportSession', () => {
 
 
 describe('sessionActions fork', () => {
-  it('prepares forked browser tabs before selecting the new session', async () => {
-    const onSessionForked = vi.fn(async () => {});
-    initClientApi(createFakeKimiWebApi(apiMock as never));
+  const onSessionForked = vi.fn<(source: string, target: string) => Promise<void>>().mockResolvedValue(undefined);
+
+  beforeEach(() => {
+    onSessionForked.mockClear();
     setSessionLifecycleHandlers({ onSessionForked });
-    await createSessionActions(deps).forkSession(undefined, 7);
-    expect(apiMock.forkSession).toHaveBeenCalledWith('s1', { turnIndex: 7 });
-    expect(onSessionForked).toHaveBeenCalledWith('s1', 'fork-1');
+    sessionsStore().setSessions([appSession({ id: 's1', title: 'Original' })]);
+  });
+
+  afterEach(() => {
+    useConversations().mainConversations.forget('fork-1');
+    sessionShellStore().sessionLoading = false;
+  });
+
+  it('prepares forked browser tabs before selecting the new session', async () => {
+    const tabs = deferred();
+    onSessionForked.mockReturnValueOnce(tabs.promise);
+    const pending = createSessionActions(deps).forkSession(undefined, 7);
+    try {
+      await vi.waitFor(() => expect(onSessionForked).toHaveBeenCalled(), { interval: 1 });
+      expect(deps.selectSession).not.toHaveBeenCalled();
+      expect(sessionsStore().activeSessionId).toBe('s1');
+    } finally {
+      tabs.resolve();
+      await pending;
+    }
+    expect(apiMock.forkSession).toHaveBeenCalledExactlyOnceWith('s1', { turnIndex: 7 });
+    expect(onSessionForked).toHaveBeenCalledExactlyOnceWith('s1', 'fork-1');
     expect(onSessionForked.mock.invocationCallOrder[0]).toBeLessThan(deps.selectSession.mock.invocationCallOrder[0]!);
-    expect(deps.selectSession).toHaveBeenCalledWith('fork-1', { skipTrack: true });
+    expect(deps.selectSession).toHaveBeenCalledExactlyOnceWith('fork-1', { skipTrack: true });
   });
 
   it('still selects the created session and reports a tab-copy failure', async () => {
-    initClientApi(createFakeKimiWebApi(apiMock as never));
-    setSessionLifecycleHandlers({
-      onSessionForked: async () => { throw new Error('tab closed'); },
+    const selectSession = vi.fn(useSessionSelection().selectSession);
+    const actions = createSessionActions({
+      ...deps,
+      selectSession,
+      upsertSessionSorted: sessionsStore().upsertSessionSorted,
     });
-    await createSessionActions(deps).forkSession();
-    expect(deps.selectSession).toHaveBeenCalledWith('fork-1', { skipTrack: true });
-    expect(warningsStore().warnings).toHaveLength(1);
+    onSessionForked.mockRejectedValueOnce(new Error('tab closed'));
+
+    await actions.forkSession();
+
+    expect(onSessionForked).toHaveBeenCalledExactlyOnceWith('s1', 'fork-1');
+    expect(selectSession).toHaveBeenCalledExactlyOnceWith('fork-1', { skipTrack: true });
+    expect(sessionsStore().activeSessionId).toBe('fork-1');
+    expect(sessionsStore().sessions.map(s => s.id)).toContain('fork-1');
+    const notices = warningsStore().warnings;
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({ severity: 'error', message: 'browser.forkTabsFailed' });
+    expect(notices[0]?.details).toContainEqual({ label: 'warnings.details.sessionId', value: 'fork-1' });
   });
 
   it('does not copy tabs when the server fork fails', async () => {
-    const onSessionForked = vi.fn();
-    initClientApi(createFakeKimiWebApi(apiMock as never));
-    setSessionLifecycleHandlers({ onSessionForked });
+    const actions = createSessionActions(deps);
     apiMock.forkSession.mockRejectedValueOnce(new Error('fork failed'));
-    await createSessionActions(deps).forkSession();
+    await actions.forkSession();
+    expect(apiMock.forkSession).toHaveBeenCalledExactlyOnceWith('s1', { turnIndex: undefined });
     expect(onSessionForked).not.toHaveBeenCalled();
     expect(deps.selectSession).not.toHaveBeenCalled();
+    expect(sessionsStore().activeSessionId).toBe('s1');
+    expect(sessionsStore().sessions.map(s => s.id)).toEqual(['s1']);
+
+    await actions.forkSession();
+    expect(apiMock.forkSession).toHaveBeenCalledTimes(2);
+    expect(apiMock.forkSession).toHaveBeenLastCalledWith('s1', { turnIndex: undefined });
+    expect(onSessionForked).toHaveBeenCalledExactlyOnceWith('s1', 'fork-1');
+    expect(deps.selectSession).toHaveBeenCalledExactlyOnceWith('fork-1', { skipTrack: true });
   });
 });

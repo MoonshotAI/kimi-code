@@ -646,6 +646,27 @@ describe('McpOAuthService interactive flow serialization', () => {
     await flow.cancel();
   }, 15000);
 
+  it('marks missing client registration support as a configuration error', async () => {
+    const fixture = makeFixture();
+    cleanups.push(() => fixture.service.dispose());
+    const authServer = await startFakeAuthServer({ registration: false });
+    const provider = await readyProvider(fixture);
+    const discovery = authServerState(authServer.url).discovery;
+    const { registration_endpoint: _omitted, ...metadataWithoutRegistration } =
+      discovery.authorizationServerMetadata;
+    await provider.saveDiscoveryState({
+      ...discovery,
+      authorizationServerMetadata: metadataWithoutRegistration,
+    });
+
+    await expect(
+      fixture.service.beginAuthorization(SERVER_NAME, SERVER_URL),
+    ).rejects.toMatchObject({
+      code: 'mcp.oauth_failed',
+      details: { reason: 'config' },
+    });
+  }, 15000);
+
   it('closes the callback listener when stale registration cleanup fails', async () => {
     const memory = createMemoryMcpOAuthStore();
     const store: McpOAuthStore = {
@@ -953,7 +974,10 @@ describe('McpOAuthService interactive flow serialization', () => {
     const third = await fixture.service.beginAuthorization(SERVER_NAME, SERVER_URL);
     expect(third.authorizationUrl.toString()).not.toBe(first.authorizationUrl.toString());
     expect(third.authorizationUrl.searchParams.get('scope')).toBeNull();
-    expect(authServer.registerScopes).toEqual([undefined, undefined]);
+    expect(new Set(authServer.registerScopes)).toEqual(new Set([undefined]));
+    // The system may hand out the first callback port again, and then the first registration still holds.
+    const registered = await fixture.service.getProvider(SERVER_NAME, SERVER_URL).clientInformation();
+    expect(registered).toMatchObject({ redirect_uris: [third.authorizationUrl.searchParams.get('redirect_uri')] });
     await third.cancel();
   }, 15000);
 

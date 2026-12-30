@@ -15,7 +15,7 @@ function finishTurn(live: LiveTui, turnId: number, continuation: 'none' | 'backg
     { type: 'turn.started', turnId, origin: { kind: 'user' } },
     { type: 'turn.step.started', turnId, step: 1 },
     { type: 'assistant.delta', turnId, delta: 'Done.' },
-    { type: 'turn.step.completed', turnId, step: 1, finishReason: 'stop' },
+    { type: 'turn.step.completed', turnId, step: 1, finishReason: 'completed' },
     { type: 'turn.ended', turnId, reason: 'completed', continuation },
   );
 }
@@ -200,7 +200,7 @@ describe('a reply cut off by the output limit', () => {
     { type: 'turn.started', turnId: 1, origin: { kind: 'user' } },
     { type: 'turn.step.started', turnId: 1, step: 1 },
   ] as const;
-  const cutOff = { type: 'turn.step.completed', turnId: 1, step: 1, finishReason: 'max_tokens' } as const;
+  const cutOff = { type: 'turn.step.completed', turnId: 1, step: 1, finishReason: 'truncated', providerFinishReason: 'truncated' } as const;
 
   it('says the tool call never ran when its arguments were cut off', async () => {
     const live = await startLiveTui();
@@ -222,6 +222,30 @@ describe('a reply cut off by the output limit', () => {
       { type: 'tool.call.started', turnId: 1, toolCallId: 'call_1', name: 'Read', args: { path: 'notes.md' } },
       { type: 'tool.result', turnId: 1, toolCallId: 'call_1', output: 'text' },
       { ...cutOff },
+    );
+
+    expect(live.screen()).toContain('Model hit max_tokens — no tool call was emitted.');
+  });
+
+  it('stays quiet when a truncated provider response already emitted executed tool calls', async () => {
+    const live = await startLiveTui();
+    live.emit(
+      ...start,
+      { type: 'tool.call.started', turnId: 1, toolCallId: 'call_1', name: 'Read', args: { path: 'notes.md' } },
+      { type: 'tool.result', turnId: 1, toolCallId: 'call_1', output: 'text' },
+      { type: 'turn.step.completed', turnId: 1, step: 1, finishReason: 'tool_calls', providerFinishReason: 'truncated' },
+    );
+
+    expect(live.screen()).not.toContain('max_tokens');
+    expect(live.screen()).not.toContain('no tool call was emitted');
+  });
+
+  it('reports truncation when finishReason is truncated without providerFinishReason', async () => {
+    const live = await startLiveTui();
+    live.emit(
+      ...start,
+      { type: 'assistant.delta', turnId: 1, delta: 'A long' },
+      { type: 'turn.step.completed', turnId: 1, step: 1, finishReason: 'truncated' },
     );
 
     expect(live.screen()).toContain('Model hit max_tokens — no tool call was emitted.');
@@ -256,7 +280,7 @@ describe('a reply blocked by the provider', () => {
     live.emit(
       { type: 'turn.started', turnId: 1, origin: { kind: 'user' } },
       { type: 'turn.step.started', turnId: 1, step: 1 },
-      { type: 'turn.step.completed', turnId: 1, step: 1, finishReason: 'max_tokens', providerFinishReason: 'filtered', ...detail },
+      { type: 'turn.step.completed', turnId: 1, step: 1, finishReason: 'filtered', providerFinishReason: 'filtered', ...detail },
     );
 
     expect(live.screen()).toContain('Provider safety policy blocked the response.');

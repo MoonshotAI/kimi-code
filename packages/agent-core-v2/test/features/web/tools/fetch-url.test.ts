@@ -40,7 +40,7 @@ describe('FetchURLTool abort signal', () => {
     const tool = new FetchURLTool({
       _serviceBrand: undefined,
       getUrlFetcher: () => ({ fetch }),
-    });
+    }, { writeTaskOutput: async () => undefined } as never);
 
     await execute(tool, 'https://example.com', controller.signal);
 
@@ -62,7 +62,7 @@ describe('FetchURLTool abort signal', () => {
     const tool = new FetchURLTool({
       _serviceBrand: undefined,
       getUrlFetcher: () => ({ fetch }),
-    });
+    }, { writeTaskOutput: async () => undefined } as never);
 
     const result = await execute(tool, 'https://example.com', controller.signal);
 
@@ -88,7 +88,7 @@ describe('FetchURLTool abort signal', () => {
     const tool = new FetchURLTool({
       _serviceBrand: undefined,
       getUrlFetcher: () => ({ fetch }),
-    });
+    }, { writeTaskOutput: async () => undefined } as never);
     const pending = execute(tool, 'https://example.com', controller.signal);
     await started;
 
@@ -105,7 +105,7 @@ describe('FetchURLTool abort signal', () => {
     const tool = new FetchURLTool({
       _serviceBrand: undefined,
       getUrlFetcher: () => ({ fetch }),
-    });
+    }, { writeTaskOutput: async () => undefined } as never);
 
     const result = await execute(tool, 'https://example.com', controller.signal);
 
@@ -129,7 +129,7 @@ describe('FetchURLTool default timeout', () => {
       const tool = new FetchURLTool({
         _serviceBrand: undefined,
         getUrlFetcher: () => ({ fetch }),
-      });
+      }, { writeTaskOutput: async () => undefined } as never);
       let settled = false;
       const pending = execute(tool, 'https://example.com', controller.signal).then((result) => {
         settled = true;
@@ -172,7 +172,7 @@ describe('FetchURLTool default timeout', () => {
       const tool = new FetchURLTool({
         _serviceBrand: undefined,
         getUrlFetcher: () => provider,
-      });
+      }, { writeTaskOutput: async () => undefined } as never);
       let settled = false;
       const pending = execute(tool, 'https://example.com', controller.signal).then((result) => {
         settled = true;
@@ -200,7 +200,7 @@ describe('FetchURLTool output note', () => {
     const tool = new FetchURLTool({
       _serviceBrand: undefined,
       getUrlFetcher: () => ({ fetch }),
-    });
+    }, { writeTaskOutput: async () => undefined } as never);
     const result = await execute(tool, 'https://example.com', new AbortController().signal);
     expect(result.outcome).toEqual({ type: 'success' });
     return toolResultText(result);
@@ -229,7 +229,10 @@ describe('FetchURLTool backend resolution', () => {
       .fn<UrlFetcher['fetch']>()
       .mockResolvedValue({ content: 'hello', kind: 'passthrough' } satisfies UrlFetchResult);
     const getUrlFetcher = vi.fn(() => ({ fetch }));
-    const tool = new FetchURLTool({ _serviceBrand: undefined, getUrlFetcher });
+    const tool = new FetchURLTool(
+      { _serviceBrand: undefined, getUrlFetcher },
+      { writeTaskOutput: async () => undefined } as never,
+    );
 
     expect(getUrlFetcher).not.toHaveBeenCalled();
 

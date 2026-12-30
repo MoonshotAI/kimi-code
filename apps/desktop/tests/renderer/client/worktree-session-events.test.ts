@@ -16,6 +16,7 @@ import {
   sessionWorktree as worktree,
   workspaceGitBranches,
 } from '../../../src/renderer/client/testing/worktreeFixtures';
+import './clientModulesLoaded';
 
 async function flushMicrotasks(): Promise<void> {
   for (let round = 0; round < 20; round++) await Promise.resolve();

@@ -2,17 +2,13 @@ import { STORAGE_KEYS } from '../../core/lib';
 import { recoverConnection } from '../client/connectionRecovery';
 import { sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
+import { isUserWatching } from './useUserWatching';
 
 function clearActiveUnread(): void {
   const active = sessionsStore().activeSessionId;
-  if (
-    active &&
-    sessionViewsStore().unreadBySession[active] &&
-    typeof document !== 'undefined' &&
-    document.visibilityState === 'visible'
-  ) {
-    sessionViewsStore().clearAutomaticUnread(active);
-  }
+  if (!active || !sessionViewsStore().unreadBySession[active]) return;
+  if (!isUserWatching(active)) return;
+  sessionViewsStore().clearAutomaticUnread(active);
 }
 
 function onUnreadStorageChange(event: StorageEvent): void {
@@ -28,13 +24,18 @@ function onDocumentVisibilityChange(): void {
   recoverConnection();
 }
 
+function onWindowFocus(): void {
+  clearActiveUnread();
+  recoverConnection();
+}
+
 export function usePageEvents() {
   function listenToPageEvents(): () => void {
     const hasWindow = typeof window !== 'undefined';
     const hasDocument = typeof document !== 'undefined';
     if (hasWindow) {
       window.addEventListener('storage', onUnreadStorageChange);
-      window.addEventListener('focus', recoverConnection);
+      window.addEventListener('focus', onWindowFocus);
       window.addEventListener('online', recoverConnection);
       window.addEventListener('pageshow', recoverConnection);
     }
@@ -42,7 +43,7 @@ export function usePageEvents() {
     return () => {
       if (hasWindow) {
         window.removeEventListener('storage', onUnreadStorageChange);
-        window.removeEventListener('focus', recoverConnection);
+        window.removeEventListener('focus', onWindowFocus);
         window.removeEventListener('online', recoverConnection);
         window.removeEventListener('pageshow', recoverConnection);
       }

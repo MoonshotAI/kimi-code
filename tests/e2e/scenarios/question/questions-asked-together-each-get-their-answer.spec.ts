@@ -4,7 +4,7 @@ import { expect, scenario } from '../../support/scenario';
 
 scenario(
   'gives the model an answer for each of the questions it asked together, and still shows them after a restart',
-  { exceptVariants: { 'bare-editor': 'An editor without forms gets a permission request, which carries a single question.' } },
+  {},
   async ({ product, model }) => {
     const target = 'Where should the release go?';
     const pace = 'How should it roll out?';

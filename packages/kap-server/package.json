@@ -21,6 +21,14 @@
       "types": "./src/protocol/*.ts",
       "default": "./src/protocol/*.ts"
     },
+    "./host-protocol": {
+      "types": "./src/services/hosts/hostProtocol.ts",
+      "default": "./src/services/hosts/hostProtocol.ts"
+    },
+    "./protocol-version": {
+      "types": "./src/protocolVersion.ts",
+      "default": "./src/protocolVersion.ts"
+    },
     "./ssh-options": {
       "types": "./src/services/hosts/sshOptions.ts",
       "default": "./src/services/hosts/sshOptions.ts"

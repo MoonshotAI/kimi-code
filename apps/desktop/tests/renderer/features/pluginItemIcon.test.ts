@@ -1,9 +1,18 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick } from 'vue';
 import { afterEach, describe, expect, it } from 'vitest';
+import { KNOWN_PLUGIN_ICON_NAMES } from '../../../../../packages/agent-core-v2/src/features/plugin/app/uiContract';
+import { resolvePluginContributionIcon } from '../../../src/renderer/client/plugins/uiPluginHost';
+import { resolvePluginIcon } from '../../../src/renderer/composables/usePluginIcons';
 import ItemIcon from '../../../src/renderer/features/plugins/ItemIcon.vue';
 import { IconResolverKey } from '../../../src/renderer/ui/iconResolver';
-import { getIcon, type IconName } from '../../../src/renderer/ui/icons/icons';
+import {
+  getIcon,
+  ICONS,
+  PLUGIN_ICON_ALIASES,
+  resolveBuiltinIconName,
+  type IconName,
+} from '../../../src/renderer/ui/icons/icons';
 
 describe('ItemIcon', () => {
   let host: HTMLElement | undefined;
@@ -44,5 +53,60 @@ describe('ItemIcon', () => {
     const el = await mountIcon('https://user:secret@catalog.example.com/icon.png');
     expect(el.querySelector('.plugin-icon__image')).toBeNull();
     expect(el.querySelector('svg')).not.toBeNull();
+  });
+
+  it('renders high-frequency Lucide icon names and aliases as distinct built-in SVGs and stays 100% synced with KNOWN_PLUGIN_ICON_NAMES', async () => {
+    const desktopSupported = new Set([...Object.keys(ICONS), ...Object.keys(PLUGIN_ICON_ALIASES)]);
+    expect([...KNOWN_PLUGIN_ICON_NAMES].toSorted()).toEqual([...desktopSupported].toSorted());
+
+    const defaultEl = await mountIcon('plugin');
+    const defaultSvgHtml = defaultEl.querySelector('svg')?.outerHTML;
+    expect(defaultSvgHtml).toBeTruthy();
+    app?.unmount();
+    host?.remove();
+    app = undefined;
+    host = undefined;
+
+    for (const lucideName of [
+      'activity',
+      'credit-card',
+      'message-circle',
+      'message-square',
+      'file-text',
+      'git-pull-request',
+      'git-branch',
+      'terminal',
+      'check-circle',
+      'alert-circle',
+      'sliders',
+      'sliders-horizontal',
+      'layers',
+      'clock',
+      'user',
+      'users',
+      'shield',
+      'zap',
+      'database',
+      'globe',
+      'book-open',
+      'cpu',
+      'eye',
+    ]) {
+      const resolved = resolveBuiltinIconName(lucideName);
+      expect(resolved, lucideName).not.toBeNull();
+      expect(resolvePluginIcon(lucideName)).toBe(resolved);
+      expect(
+        resolvePluginContributionIcon({ pluginId: 'sample-plugin', rawIcon: lucideName }).iconName,
+      ).toBe(resolved);
+
+      const el = await mountIcon(lucideName);
+      const svg = el.querySelector('svg');
+      expect(svg, lucideName).not.toBeNull();
+      expect(svg?.outerHTML, lucideName).not.toBe(defaultSvgHtml);
+      app?.unmount();
+      host?.remove();
+      app = undefined;
+      host = undefined;
+    }
   });
 });

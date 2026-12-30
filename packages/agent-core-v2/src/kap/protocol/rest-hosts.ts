@@ -1,11 +1,12 @@
 import { z } from 'zod';
 
 import { hostSnapshotSchema } from './events-zod';
+import { limitUtf16Length } from './primitives';
 
 export const hostWireObjectSchema = z
   .object({
     host: z.string().min(1).refine((value) => !value.startsWith('-'), 'host must not start with "-"'),
-    name: z.string().min(1).max(64).optional(),
+    name: limitUtf16Length(z.string().min(1), 64).optional(),
     enabled: z.boolean().optional(),
     identity_file: z.string().min(1).optional(),
     remote_bin: z.string().min(1).optional(),

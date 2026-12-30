@@ -1,61 +1,64 @@
-import { getClientApi } from '../client/api';
 import { shallowRef } from 'vue';
+import { getClientApi } from '../client/api';
 import type { ReadRequestOptions } from '../../core/api';
 
-export function createClientConfigLoader<T>(
-  name: string,
-  parse: (raw: unknown) => T,
-) {
+export function createClientConfigLoader<T>(name: string, parse: (raw: unknown) => T) {
   const value = shallowRef<T>();
-  let loadState: 'idle' | 'loading' | 'settled' = 'idle';
-  let refreshFlight: {
+  let settled = false;
+  let pending: {
     signal?: AbortSignal;
     background: boolean;
-    promise: Promise<void>;
-  } | null = null;
-  let latestRequest: object | null = null;
-
-  async function refresh(options?: ReadRequestOptions): Promise<void> {
-    const signal = options?.signal;
-    const background = options?.background ?? true;
-    if (
-      refreshFlight !== null &&
-      refreshFlight.signal === signal &&
-      refreshFlight.background === background &&
-      signal?.aborted !== true
-    ) {
-      return refreshFlight.promise;
-    }
-    value.value = undefined;
-    loadState = 'loading';
-    const requestId = {};
-    latestRequest = requestId;
-    const request = (async () => {
-      try {
-        const raw = await getClientApi().getClientConfig(name, options);
-        if (latestRequest === requestId) value.value = raw === null ? undefined : parse(raw);
-      } catch {
-        if (latestRequest === requestId) value.value = undefined;
-      }
-    })();
-    refreshFlight = { signal, background, promise: request };
-    try {
-      await request;
-    } finally {
-      if (latestRequest === requestId) loadState = 'settled';
-      if (refreshFlight?.promise === request) refreshFlight = null;
-    }
-  }
+    promise: Promise<T | undefined>;
+  } | undefined;
 
   function needsLoad(): boolean {
-    return value.value === undefined && loadState !== 'settled';
+    return value.value === undefined && !settled;
+  }
+
+  async function refresh(
+    options?: ReadRequestOptions,
+    fetchBatch?: () => Promise<Record<string, unknown>>,
+  ): Promise<void> {
+    const signal = options?.signal;
+    if (signal?.aborted) return;
+    const background = options?.background ?? true;
+    const previous = pending;
+    if (
+      previous && previous.background === background && !previous.signal?.aborted &&
+      (signal === undefined || signal === previous.signal)
+    ) {
+      await previous.promise;
+      if (!signal && previous.signal?.aborted && needsLoad() && !pending) await refresh(options);
+      return;
+    }
+
+    async function load(): Promise<T | undefined> {
+      try {
+        const raw = fetchBatch
+          ? (await fetchBatch())[name]
+          : await getClientApi().getClientConfig(name, options);
+        return raw === null || raw === undefined ? undefined : parse(raw);
+      } catch {
+        return undefined;
+      }
+    }
+
+    const promise = load();
+    pending = { signal, background, promise };
+    try {
+      const config = await promise;
+      if (pending?.promise !== promise || signal?.aborted) return;
+      value.value = config;
+      settled = true;
+    } finally {
+      if (pending?.promise === promise) pending = undefined;
+    }
   }
 
   function reset(): void {
+    pending = undefined;
+    settled = false;
     value.value = undefined;
-    loadState = 'idle';
-    refreshFlight = null;
-    latestRequest = null;
   }
 
   return { value, refresh, needsLoad, reset };

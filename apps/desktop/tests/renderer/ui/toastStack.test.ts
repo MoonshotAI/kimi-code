@@ -21,7 +21,7 @@ describe('Toast floating surface registration', () => {
       render: () =>
         visible.value
           ? h(Toast, {
-              variant: 'warning',
+              tone: 'warning',
               title: 'Configuration warning (loopControl)',
               duration: 0,
             })

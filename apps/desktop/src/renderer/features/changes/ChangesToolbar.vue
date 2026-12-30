@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { ChangeFileSummary } from '../../client/composables';
+import { useIsMobile, type ChangeFileSummary } from '../../client/composables';
 import type { ChangesDisplayPrefs, ChangesDiffLayout } from '../../client/stores';
 import {
   focusMenuContainerItem,
@@ -38,6 +38,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const isMobile = useIsMobile();
 const jumpOpen = ref(false);
 const query = ref('');
 const selectedIndex = ref(0);
@@ -180,7 +181,7 @@ function pathParts(path: string): { base: string; dir: string } {
           >
             <Icon name="close" size="sm" />
           </IconButton>
-          <Kbd v-else keys="mod+f" />
+          <Kbd v-else-if="!isMobile" keys="mod+f" />
         </div>
         <Menu v-if="jumpOpen" id="changes-jump-list" class="ctb-qo" role="listbox" :aria-label="t('diff.changedFiles')">
           <div v-if="matches.length === 0" class="ctb-qo-empty">{{ t('diff.noMatchingFiles') }}</div>

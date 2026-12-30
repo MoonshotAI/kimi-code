@@ -770,18 +770,23 @@ describe('loop request history pairing', () => {
     expect(nextMessages[1]).toMatchObject({
       role: 'assistant',
       content: [{ type: 'text', text: 'partial stream' }],
-      attributes: { source: 'salvaged', partial: true },
+      attributes: { source: 'llm' },
       toolCalls: [],
     });
     expect(loop.state.messages[1]).toBe(durablePartial);
     expect(loop.state.messages[1]).toMatchObject({
       role: 'assistant',
+      attributes: { source: 'llm' },
       toolCalls: [workCall('call_failed_stream_dangling')],
     });
+    expect(durablePartial.attributes?.partial).toBeUndefined();
     const appended = emitted.filter((event) => event.type === 'message.appended');
     expect(appended[1]).toMatchObject({
-      source: 'partial',
-      message: { toolCalls: [workCall('call_failed_stream_dangling')] },
+      source: 'llm',
+      message: {
+        attributes: { source: 'llm' },
+        toolCalls: [workCall('call_failed_stream_dangling')],
+      },
     });
     await loop.close();
   });
@@ -1052,7 +1057,7 @@ describe('loop terminal outcome convergence', () => {
     expect(JSON.parse(JSON.stringify(error))).toEqual({
       code: 'loop.max_steps_exceeded',
       name: 'LoopError',
-      message: 'Turn exceeded maxSteps=2. If max_steps_per_turn is too small, raise it in config.toml (loop_control.max_steps_per_turn), or run "/update-config" to update it, then "/reload".',
+      message: 'Turn exceeded maxSteps=2. Raise loop_control.max_steps_per_turn in config.toml (takes effect without /reload for subsequent turns) or run "/update-config" to update it.',
       details: { maxSteps: 2 },
       retryable: false,
     });
@@ -1175,12 +1180,16 @@ describe('loop starting-window retraction', () => {
       expect(await entered.promise).toBe(0);
 
       loop.remind(createUserMessage('late reminder'));
-      expect(loop.cancel('p_first', { includeStarting: true })).toEqual({
+      expect(loop.cancel('p_first')).toEqual({
         type: 'prompt.canceled',
         promptId: 'p_first',
-        canceled: true,
-        startingTurnId: 0,
+        canceled: false,
       });
+      loop.abort();
+      expect(events.filter((event) => event.type === 'prompt.canceled')).toEqual([
+        { type: 'prompt.canceled', promptId: 'p_first', canceled: false },
+        { type: 'prompt.canceled', promptId: 'p_first', canceled: true, startingTurnId: 0 },
+      ]);
       release.resolve();
       await loop.waitForIdle();
 
@@ -1276,10 +1285,10 @@ describe('loop starting-window retraction', () => {
       bgDone.resolve();
       await asyncEnded.promise;
 
-      expect(loop.cancel('p_retract', { includeStarting: true })).toMatchObject({
-        canceled: true,
-        startingTurnId: 1,
-      });
+      loop.abort();
+      expect(events.filter((event) => event.type === 'prompt.canceled')).toMatchObject([
+        { promptId: 'p_retract', canceled: true, startingTurnId: 1 },
+      ]);
       startingRelease.resolve();
       await loop.waitForIdle();
 
@@ -1325,15 +1334,14 @@ describe('loop starting-window retraction', () => {
       if (event.type === 'turn.started') announced.resolve();
     });
     try {
-      loop.submit(createUserMessage('cancel active', { promptId: 'p_active' }));
+      loop.submit(createUserMessage('cancel active', { promptId: 'p_active', origin: { kind: 'user' } }));
       await announced.promise;
       await appendEntered.promise;
 
-      expect(loop.cancel('p_active', { includeStarting: true })).toEqual({
-        type: 'prompt.canceled',
-        promptId: 'p_active',
-        canceled: true,
-      });
+      loop.abort();
+      expect(events.filter((event) => event.type === 'prompt.canceled')).toEqual([
+        { type: 'prompt.canceled', promptId: 'p_active', canceled: true },
+      ]);
       appendGate.resolve();
       await loop.waitForIdle();
 

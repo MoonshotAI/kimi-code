@@ -20,6 +20,7 @@ const recordTypes = [
   'tool.ended',
   'tool.async_ended',
   'hook.failed',
+  'llm.ended',
   'llm.retry',
   'llm.notice',
 ] as const;
@@ -148,7 +149,7 @@ export function loopProjection(): Projection<LoopRecordState, LoopRecord> {
               stepUnfinished: false,
               appended: false,
               ...(event.promptOnly === true ? { promptOnly: true } : {}),
-              ...(event.message === undefined ? {} : { message: event.message }),
+              ...(event.trigger !== 'continue' && event.message !== undefined ? { message: event.message } : {}),
             },
           };
         case 'step.started':

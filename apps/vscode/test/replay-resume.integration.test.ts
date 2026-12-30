@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -23,8 +23,9 @@ import {
   type Lane,
 } from "@moonshot-ai/testkit/model";
 import { Events } from "../shared/bridge";
+import type { ToolCall, ToolResult } from "../shared/legacy-sdk";
 import type { UIStreamEvent } from "../shared/types";
-import { replaySessionToWebviewEvents } from "../src/runtime/replay-adapter";
+import { hydrateReplayAttachments, replaySessionToWebviewEvents } from "../src/runtime/replay-adapter";
 import { SessionRuntime } from "../src/runtime/session-runtime";
 
 const MODEL_ALIAS = "vscode-replay-test";
@@ -54,7 +55,7 @@ async function createReplayRig(): Promise<ReplayRig> {
     homeDir,
     identity: { productName: "kimi-code-vscode", version: "test", platform: "kimi_code_vscode" },
   });
-  await harness.setConfig({
+  await harness.setConfig({ ...{
     providers: {
       local: {
         type: "kimi",
@@ -67,10 +68,11 @@ async function createReplayRig(): Promise<ReplayRig> {
         provider: "local",
         model: "mock-model",
         maxContextSize: 128_000,
+        capabilities: ["image_in"],
       },
     },
     defaultModel: MODEL_ALIAS,
-  });
+  }, promptPrediction: { enabled: false } });
   cleanups.push(async () => {
     try {
       await harness.close();
@@ -162,6 +164,12 @@ async function replayAfterResume(rig: ReplayRig, sessionId: string): Promise<UIS
   return replaySessionToWebviewEvents(state, resumed.id);
 }
 
+function answersOf(events: readonly UIStreamEvent[]): unknown[] {
+  return events.flatMap((event) =>
+    event.type === "ContentPart" ? [(event.payload as { text?: string }).text] : [],
+  );
+}
+
 describe("VS Code replay from a public Node SDK resume state", () => {
   it("restores the same inline error that the live failed turn showed", async () => {
     const rig = await createReplayRig();
@@ -206,16 +214,38 @@ describe("VS Code replay from a public Node SDK resume state", () => {
     expect(turnOutcomes(restored)).toEqual(turnOutcomes(live.streamed));
   });
 
+  it("gives a chat that is already open every turn so far", async () => {
+    const rig = await createReplayRig();
+    rig.replies.script(say("First answer"), say("Second answer"));
+    const session = await rig.harness.createSession({
+      id: "ses_vscode_replay_open_chat",
+      workDir: rig.workDir,
+      model: MODEL_ALIAS,
+    });
+
+    await runPrompt(session, "First question");
+    expect(answersOf(await replayAfterResume(rig, session.id))).toEqual(["First answer"]);
+    await runPrompt(session, "Second question");
+    expect(answersOf(await replayAfterResume(rig, session.id))).toEqual(["First answer", "Second answer"]);
+  });
+
   it("restores persisted file and todo displays", async () => {
     const rig = await createReplayRig();
     const filePath = join(rig.workDir, "sample.txt");
+    const draftPath = join(rig.workDir, "draft.txt");
     await writeFile(filePath, "before\n", "utf8");
+    await writeFile(draftPath, "unchanged\n", "utf8");
     rig.replies.script(
       reply(
         call(
           "Edit",
           { path: "sample.txt", old_string: "before", new_string: "after" },
           { id: "edit-call-1" },
+        ),
+        call(
+          "Edit",
+          { path: "draft.txt", old_string: "missing", new_string: "replacement" },
+          { id: "edit-call-2" },
         ),
         call("Write", { path: "created.txt", content: "created content\n" }, { id: "write-call-1" }),
         call(
@@ -242,6 +272,22 @@ describe("VS Code replay from a public Node SDK resume state", () => {
     const state = resumed.getResumeState();
     if (state === undefined) throw new Error("Expected public resume state");
     const events = replaySessionToWebviewEvents(state, resumed.id);
+
+    await expect(readFile(filePath, "utf8")).resolves.toBe("after\n");
+    await expect(readFile(draftPath, "utf8")).resolves.toBe("unchanged\n");
+    const calls = events.flatMap((event) => event.type === "ToolCall" ? [event.payload as ToolCall] : []);
+    const results = events.flatMap((event) => event.type === "ToolResult" ? [event.payload as ToolResult] : []);
+    for (const { id, path, isError } of [
+      { id: "edit-call-1", path: "sample.txt", isError: false },
+      { id: "edit-call-2", path: "draft.txt", isError: true },
+    ]) {
+      const edits = calls.filter((call) => call.id === id);
+      expect(edits, id).toHaveLength(1);
+      expect(JSON.parse(edits[0]!.function.arguments ?? "{}"), id).toMatchObject({ path });
+      expect(results.filter((result) => result.tool_call_id === id), id).toMatchObject([
+        { return_value: { is_error: isError } },
+      ]);
+    }
 
     expect(events).toContainEqual(
       expect.objectContaining({
@@ -336,6 +382,56 @@ describe("VS Code replay from a public Node SDK resume state", () => {
           parent_tool_call_id: "agent-call-1",
           event: { type: "ContentPart", payload: { type: "text", text: childAnswer } },
         },
+      }),
+    );
+  });
+
+  it("keeps a sent image out of wire.jsonl and restores it on resume", async () => {
+    const rig = await createReplayRig();
+    rig.replies.script(say("I see an image."));
+    const session = await rig.harness.createSession({
+      id: "ses_vscode_replay_image",
+      workDir: rig.workDir,
+      model: MODEL_ALIAS,
+    });
+    const encoded = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.alloc(8192, 7),
+    ]).toString("base64");
+    const live = watchLive(session);
+
+    await expect(
+      live.runtime.prompt([
+        { type: "text", text: "What is this?" },
+        { type: "image_url", image_url: { url: `data:image/png;base64,${encoded}` } },
+      ]),
+    ).resolves.toEqual({ status: "finished" });
+    await live.runtime.close();
+
+    const wire = await readFile(
+      join(session.summary!.sessionDir, "agents", "main", "wire.jsonl"),
+      "utf-8",
+    );
+    expect(wire).not.toContain(encoded);
+    expect(wire).toContain("kimi-file://f_attachment_");
+
+    const resumed = await rig.harness.resumeSession({ id: session.id, includeSubagents: true });
+    const state = resumed.getResumeState();
+    if (state === undefined) throw new Error("Expected public resume state");
+    const restored = await hydrateReplayAttachments(
+      replaySessionToWebviewEvents(state, resumed.id),
+      (fileId) => resumed.readAttachment(fileId),
+    );
+
+    expect(restored).toContainEqual(
+      expect.objectContaining({
+        type: "TurnBegin",
+        payload: expect.objectContaining({
+          user_input: [
+            { type: "text", text: "What is this?" },
+            { type: "image_url", image_url: { url: `data:image/png;base64,${encoded}` } },
+          ],
+        }),
       }),
     );
   });

@@ -2,24 +2,24 @@
 import { createApp, h, nextTick, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
-import SecondaryModelPicker from '../../../src/renderer/features/settings/SecondaryModelPicker.vue';
+import ModelPoolMenu from '../../../src/renderer/features/settings/ModelPoolMenu.vue';
 
 let app: App | null = null;
 let host: HTMLDivElement;
 let followToggles: number;
-let discards: number;
 let openChanges: boolean[];
 let modelToggles: string[];
 let providerToggles: string[];
+let discards: number;
 
 beforeEach(() => {
   host = document.createElement('div');
   document.body.append(host);
   followToggles = 0;
-  discards = 0;
   openChanges = [];
   modelToggles = [];
   providerToggles = [];
+  discards = 0;
   Element.prototype.scrollIntoView = vi.fn();
 });
 
@@ -32,29 +32,33 @@ afterEach(() => {
 
 function mount(options?: {
   summary?: string;
-  placeholder?: boolean;
-  preventClose?: boolean;
   followMain?: boolean;
+  preventClose?: boolean;
+  placeholder?: boolean;
   selected?: string[];
   allProviders?: string[];
   withEmptyProvider?: boolean;
 }): void {
   app = createApp({
     render: () =>
-      h(SecondaryModelPicker, {
-        summary: options?.summary ?? '跟随当前会话',
-        placeholder: options?.placeholder ?? false,
-        preventClose: options?.preventClose ?? false,
+      h(ModelPoolMenu, {
+        summary: options?.summary ?? '跟随主模型',
         followMain: options?.followMain ?? true,
+        preventClose: options?.preventClose ?? false,
+        placeholder: options?.placeholder ?? false,
         selected: options?.selected ?? [],
         allProviders: options?.allProviders ?? [],
         groups: [
           {
             provider: 'acme',
             options: [
-              { id: 'a', label: 'Alpha' },
+              { id: 'a', label: 'Alpha Coder' },
               { id: 'b', label: 'Beta' },
             ],
+          },
+          {
+            provider: 'beta-corp',
+            options: [{ id: 'c', label: 'Gamma' }],
           },
           ...(options?.withEmptyProvider ? [{ provider: 'empty', options: [] }] : []),
         ],
@@ -73,238 +77,252 @@ function mount(options?: {
   app.mount(host);
 }
 
-function option(label: string, index = 0): HTMLButtonElement {
-  const matches = [...document.querySelectorAll<HTMLButtonElement>('.sm-picker__option')].filter(
-    (element) => element.textContent?.includes(label),
+function trigger(): HTMLButtonElement {
+  return host.querySelector<HTMLButtonElement>('.mpm-trigger')!;
+}
+
+function menu(): HTMLElement | null {
+  return document.querySelector<HTMLElement>('.mpm-menu');
+}
+
+function rows(): HTMLButtonElement[] {
+  return [...document.querySelectorAll<HTMLButtonElement>('.mpm-row')];
+}
+
+function option(label: string): HTMLButtonElement {
+  const match = rows().find(
+    (element) =>
+      element.textContent?.trim() === label ||
+      element.querySelector('.mpm-row__label')?.textContent?.trim() === label,
   );
-  const match = matches[index];
   if (!match) throw new Error(`Missing option ${label}`);
   return match;
 }
 
+function searchInput(): HTMLInputElement {
+  return document.querySelector<HTMLInputElement>('.mpm-menu input')!;
+}
+
+async function typeQuery(value: string): Promise<void> {
+  const input = searchInput();
+  input.value = value;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  await nextTick();
+}
+
 async function openMenu(): Promise<void> {
-  host.querySelector<HTMLButtonElement>('.sm-picker__trigger')!.click();
+  trigger().click();
+  await nextTick();
   await nextTick();
 }
 
 async function key(key: string): Promise<void> {
-  host
-    .querySelector<HTMLButtonElement>('.sm-picker__trigger')!
-    .dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+  (document.activeElement ?? trigger()).dispatchEvent(
+    new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }),
+  );
   await nextTick();
 }
 
-describe('SecondaryModelPicker multi-select', () => {
-  it('keeps the menu open when toggling models, follow-main, and provider all-models', async () => {
+describe('ModelPoolMenu', () => {
+  it('lays out every provider flat with an all-models row and keeps the menu open while toggling', async () => {
     mount({ followMain: true, selected: ['a'] });
     await openMenu();
 
-    expect(option('跟随当前会话').getAttribute('aria-selected')).toBe('true');
-    expect(option('Alpha').getAttribute('aria-selected')).toBe('true');
+    expect(option('跟随主模型').getAttribute('aria-selected')).toBe('true');
+    expect(option('Alpha Coder').getAttribute('aria-selected')).toBe('true');
+    expect(option('Gamma').getAttribute('aria-selected')).toBe('false');
+    expect(rows().map((row) => row.querySelector('.mpm-row__label')?.textContent?.trim())).toEqual([
+      '跟随主模型',
+      '全部模型',
+      'Alpha Coder',
+      'Beta',
+      '全部模型',
+      'Gamma',
+    ]);
+    expect([...document.querySelectorAll('.mpm-group')].map((el) => el.textContent?.trim())).toEqual([
+      'acme',
+      'beta-corp',
+    ]);
 
     option('Beta').click();
     await nextTick();
-    option('跟随当前会话').click();
+    option('Gamma').click();
     await nextTick();
-    option('全部模型').click();
+    option('跟随主模型').click();
     await nextTick();
 
-    expect(modelToggles).toEqual(['b']);
+    expect(modelToggles).toEqual(['b', 'c']);
     expect(followToggles).toBe(1);
-    expect(providerToggles).toEqual(['acme']);
-    expect(document.querySelector('.sm-picker__menu')).not.toBeNull();
+    expect(menu()).not.toBeNull();
   });
 
-  it('allows unchecking follow-main even when it is the only selected candidate', async () => {
-    mount({ followMain: true, selected: [] });
-    await openMenu();
-
-    const follow = option('跟随当前会话');
-    expect(follow.disabled).toBe(false);
-    expect(follow.classList.contains('is-active')).toBe(true);
-    follow.click();
-    await nextTick();
-    expect(followToggles).toBe(1);
-    expect(document.querySelector('.sm-picker__menu')).not.toBeNull();
-  });
-
-  it('blocks normal closing with a red flash when preventClose is true, but discards on Escape or ancestor hide', async () => {
+  it('keeps the menu open with a steady invalid trigger on trigger or outside clicks while preventClose is set, and discards on Escape', async () => {
     vi.useFakeTimers();
     try {
-      mount({
-        summary: '请选择至少一项',
-        placeholder: true,
-        preventClose: true,
-        followMain: false,
-        selected: [],
-      });
-      const picker = host.querySelector<HTMLElement>('.sm-picker')!;
-      const trigger = host.querySelector<HTMLButtonElement>('.sm-picker__trigger')!;
-      trigger.focus();
+      mount({ followMain: false, preventClose: true, placeholder: true, selected: [] });
       await openMenu();
-      expect(openChanges).toEqual([true]);
-      expect(picker.classList.contains('is-placeholder')).toBe(true);
 
-      trigger.click();
+      trigger().click();
       await nextTick();
-      expect(document.querySelector('.sm-picker__menu')).not.toBeNull();
-      expect(picker.classList.contains('is-flashing')).toBe(true);
-      expect(trigger.getAttribute('aria-invalid')).toBe('true');
+      expect(menu()).not.toBeNull();
+      expect(trigger().getAttribute('aria-invalid')).toBe('true');
 
-      await vi.advanceTimersByTimeAsync(600);
-      await nextTick();
-      expect(picker.classList.contains('is-flashing')).toBe(false);
-
+      await vi.advanceTimersByTimeAsync(500);
       document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
       document.body.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
       await vi.advanceTimersByTimeAsync(10);
       await nextTick();
-      expect(document.querySelector('.sm-picker__menu')).not.toBeNull();
-      expect(picker.classList.contains('is-flashing')).toBe(true);
-      expect(document.activeElement).toBe(trigger);
-
-      await vi.advanceTimersByTimeAsync(600);
-      await nextTick();
-      expect(picker.classList.contains('is-flashing')).toBe(false);
-
-      const tabEvent = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
-      trigger.dispatchEvent(tabEvent);
-      await nextTick();
-      expect(tabEvent.defaultPrevented).toBe(true);
-      expect(document.querySelector('.sm-picker__menu')).not.toBeNull();
-      expect(picker.classList.contains('is-flashing')).toBe(true);
+      expect(menu()).not.toBeNull();
+      expect(trigger().getAttribute('aria-invalid')).toBe('true');
       expect(discards).toBe(0);
 
-      await key('Escape');
-      expect(document.querySelector('.sm-picker__menu')).toBeNull();
-      expect(picker.classList.contains('is-flashing')).toBe(false);
+      trigger().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await nextTick();
+      expect(menu()).toBeNull();
       expect(discards).toBe(1);
-      expect(openChanges).toEqual([true, false]);
-
-      await openMenu();
-      host.style.display = 'none';
-      await nextTick();
-      await vi.advanceTimersByTimeAsync(10);
-      await nextTick();
-      expect(document.querySelector('.sm-picker__menu')).toBeNull();
-      expect(picker.classList.contains('is-flashing')).toBe(false);
-      expect(discards).toBe(2);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it('supports keyboard toggling without closing, and closes on Escape', async () => {
+  it('closes on outside pointerdown, Escape, and when an ancestor hides the trigger', async () => {
+    mount({ followMain: true, selected: [] });
+    await openMenu();
+    expect(openChanges).toEqual([true]);
+    expect(document.activeElement).toBe(searchInput());
+
+    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    await nextTick();
+    expect(menu()).toBeNull();
+    expect(openChanges).toEqual([true, false]);
+
+    await openMenu();
+    searchInput().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await nextTick();
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(trigger());
+
+    await openMenu();
+    host.style.display = 'none';
+    await nextTick();
+    await nextTick();
+    expect(menu()).toBeNull();
+  });
+
+  it('supports keyboard toggling from the search box without closing, and closes on Escape', async () => {
     mount({ followMain: false, selected: ['a'] });
     await openMenu();
 
-    expect(option('Alpha').classList.contains('is-active')).toBe(true);
+    expect(option('Alpha Coder').classList.contains('is-active')).toBe(true);
     await key('ArrowDown');
+    expect(option('Beta').classList.contains('is-active')).toBe(true);
     await key('Enter');
     expect(modelToggles).toEqual(['b']);
-    expect(document.querySelector('.sm-picker__menu')).not.toBeNull();
+    expect(menu()).not.toBeNull();
 
-    await key('Home');
-    await key(' ');
+    await key('ArrowUp');
+    await key('ArrowUp');
+    await key('ArrowUp');
+    await key('Enter');
     expect(followToggles).toBe(1);
 
     await key('Escape');
-    expect(document.querySelector('.sm-picker__menu')).toBeNull();
+    expect(menu()).toBeNull();
   });
 
-  it('keeps models selected via provider all-models reachable and emits toggles for them', async () => {
-    mount({ followMain: false, selected: ['a', 'b'], allProviders: ['acme'] });
+  it('filters by group while searching, hides the follow-main row, highlights hits, and resets on close', async () => {
+    mount({ followMain: true, selected: [] });
     await openMenu();
 
-    const all = option('全部模型');
-    expect(all.textContent?.trim()).toBe('全部模型 随模型列表自动更新');
-    expect(all.querySelector('.sm-picker__option-hint')?.textContent).toBe('随模型列表自动更新');
-    expect(all.getAttribute('aria-selected')).toBe('true');
-    expect(all.classList.contains('is-active')).toBe(true);
-    expect(option('Alpha').getAttribute('aria-selected')).toBe('true');
-    expect(option('Alpha').hasAttribute('aria-disabled')).toBe(false);
+    await typeQuery('coder');
+    expect(rows().map((row) => row.textContent?.trim())).toEqual(['Alpha Coder']);
+    expect([...document.querySelectorAll('.mpm-group')].map((el) => el.textContent?.trim())).toEqual(['acme']);
+    expect(document.querySelector('.mpm-divider')).toBeNull();
+    const hit = option('Alpha Coder').querySelector<HTMLElement>('.mpm-hit');
+    expect(hit?.textContent).toBe('Coder');
 
-    await key('ArrowDown');
-    expect(option('Alpha').classList.contains('is-active')).toBe(true);
-    await key('Enter');
-    expect(modelToggles).toEqual(['a']);
+    await typeQuery('beta-corp');
+    expect(rows().map((row) => row.textContent?.trim())).toEqual(['Gamma']);
+    expect(document.querySelector('.mpm-group .mpm-hit')?.textContent).toBe('beta-corp');
 
-    option('Beta').click();
+    await typeQuery('nothing-here');
+    expect(rows()).toHaveLength(0);
+    expect(document.querySelector('.mpm-note')?.textContent?.trim()).toBe('没有匹配的模型');
+
+    await key('Escape');
+    await openMenu();
+    expect(searchInput().value).toBe('');
+    expect(option('跟随主模型')).toBeDefined();
+  });
+
+  it('shows an empty-provider note without an all-models row for that provider', async () => {
+    mount({ followMain: true, selected: [], withEmptyProvider: true });
+    await openMenu();
+
+    const notes = [...document.querySelectorAll('.mpm-note')].map((el) => el.textContent?.trim());
+    expect(notes).toEqual(['暂无可用模型']);
+    expect(rows()).toHaveLength(6);
+  });
+
+  it('toggles all models of a provider from its all-models row and hides that row while searching', async () => {
+    mount({ followMain: false, selected: [], allProviders: ['beta-corp'] });
+    await openMenu();
+
+    const allRows = rows().filter((row) => row.querySelector('.mpm-row__label--all'));
+    expect(allRows).toHaveLength(2);
+    expect(allRows[0]?.getAttribute('aria-selected')).toBe('false');
+    expect(allRows[1]?.getAttribute('aria-selected')).toBe('true');
+    expect(allRows[0]?.textContent).toContain('随模型列表自动更新');
+
+    allRows[0]?.click();
     await nextTick();
-    expect(modelToggles).toEqual(['a', 'b']);
-    expect(document.querySelector('.sm-picker__menu')).not.toBeNull();
+    expect(providerToggles).toEqual(['acme']);
+    expect(menu()).not.toBeNull();
+
+    await typeQuery('gamma');
+    expect(rows().map((row) => row.textContent?.trim())).toEqual(['Gamma']);
   });
 
-  it('lets a selected empty provider be unchecked', async () => {
-    mount({ followMain: true, selected: [], allProviders: ['empty'], withEmptyProvider: true });
-    await openMenu();
-    const selectedEmptyAll = option('全部模型', 1);
-    expect(selectedEmptyAll.getAttribute('aria-selected')).toBe('true');
-    selectedEmptyAll.click();
-    await nextTick();
-    expect(providerToggles).toEqual(['empty']);
-  });
-
-  it('shows indeterminate provider checkbox when some or all models are individually selected without provider all-models', async () => {
-    mount({ followMain: false, selected: ['a'], allProviders: [] });
-    await openMenu();
-
-    const partialAll = option('全部模型');
-    expect(partialAll.getAttribute('aria-selected')).toBe('false');
-    expect(partialAll.querySelector('.ui-check')?.classList.contains('is-on')).toBe(true);
-
-    app?.unmount();
-    document.body.innerHTML = '';
-    host = document.createElement('div');
-    document.body.append(host);
-
-    mount({ followMain: false, selected: ['a', 'b'], allProviders: [] });
-    await openMenu();
-    const fullIndividualAll = option('全部模型');
-    expect(fullIndividualAll.getAttribute('aria-selected')).toBe('false');
-    expect(fullIndividualAll.querySelector('.ui-check')?.classList.contains('is-on')).toBe(true);
-  });
-
-  it('clamps the menu to the available viewport space and blocks scroll behind it', async () => {
+  it('right-aligns a 240px menu under the trigger, flips up when space below is short, and blocks scroll behind it', async () => {
     mount({ followMain: false, selected: [] });
-    const trigger = host.querySelector<HTMLButtonElement>('.sm-picker__trigger')!;
-    vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue({
-      top: 220,
-      bottom: 258,
-      left: 100,
-      width: 260,
-      right: 360,
-      x: 100,
-      y: 220,
+    vi.spyOn(trigger(), 'getBoundingClientRect').mockReturnValue({
+      top: 380,
+      bottom: 412,
+      left: 500,
+      width: 160,
+      right: 660,
+      x: 500,
+      y: 380,
       toJSON: () => ({}),
     } as DOMRect);
     const originalHeight = window.innerHeight;
     Object.defineProperty(window, 'innerHeight', { configurable: true, value: 480 });
     try {
       await openMenu();
-      const menu = document.querySelector<HTMLElement>('.sm-picker__menu')!;
-      Object.defineProperty(menu, 'offsetHeight', { configurable: true, value: 280 });
+      const panel = menu()!;
+      Object.defineProperty(panel, 'offsetHeight', { configurable: true, value: 220 });
       document.dispatchEvent(new Event('scroll'));
       await nextTick();
 
-      expect(menu.style.top).toBe('262px');
-      expect(menu.style.left).toBe('100px');
-      expect(menu.style.width).toBe('268px');
-      expect(menu.style.maxHeight).toBe('210px');
+      expect(panel.style.left).toBe('420px');
+      expect(panel.style.width).toBe('240px');
+      expect(panel.style.top).toBe('auto');
+      expect(panel.style.bottom).toBe('104px');
+      expect(panel.classList.contains('mpm-menu--up')).toBe(true);
 
       const outsideWheel = new WheelEvent('wheel', { bubbles: true, cancelable: true });
       document.body.dispatchEvent(outsideWheel);
       expect(outsideWheel.defaultPrevented).toBe(true);
 
       const insideWheel = new WheelEvent('wheel', { bubbles: true, cancelable: true });
-      menu.querySelector('.sm-picker__models')!.dispatchEvent(insideWheel);
+      panel.querySelector('.mpm-list')!.dispatchEvent(insideWheel);
       expect(insideWheel.defaultPrevented).toBe(false);
     } finally {
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight });
     }
   });
 
-  it('keeps arrow navigation working after clicking an option and consumes Escape before document listeners', async () => {
+  it('keeps search focus and arrow navigation after clicking a row and consumes Escape before document listeners', async () => {
     let outerEscapes = 0;
     const onDocumentKeydown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape' && !event.defaultPrevented) outerEscapes += 1;
@@ -312,11 +330,9 @@ describe('SecondaryModelPicker multi-select', () => {
     document.addEventListener('keydown', onDocumentKeydown);
     try {
       mount({ followMain: false, selected: [] });
-      const trigger = host.querySelector<HTMLButtonElement>('.sm-picker__trigger')!;
-      trigger.focus();
       await openMenu();
 
-      const alpha = option('Alpha');
+      const alpha = option('Alpha Coder');
       alpha.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }));
       const mousedown = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
       alpha.dispatchEvent(mousedown);
@@ -326,45 +342,16 @@ describe('SecondaryModelPicker multi-select', () => {
       await nextTick();
 
       expect(modelToggles).toEqual(['a']);
-      expect(document.querySelector('.sm-picker__menu')).not.toBeNull();
+      expect(menu()).not.toBeNull();
+      expect(document.activeElement).toBe(searchInput());
 
-      (document.activeElement ?? document.body).dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
-      );
-      await nextTick();
+      await key('ArrowDown');
       expect(option('Beta').classList.contains('is-active')).toBe(true);
 
-      (document.activeElement ?? document.body).dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
-      );
-      await nextTick();
-      expect(document.querySelector('.sm-picker__menu')).toBeNull();
+      await key('Escape');
+      expect(menu()).toBeNull();
       expect(outerEscapes).toBe(0);
-      expect(document.activeElement).toBe(trigger);
-
-      await openMenu();
-      const modelsList = document.querySelector<HTMLElement>('.sm-picker__models')!;
-      modelsList.tabIndex = -1;
-      modelsList.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }));
-      modelsList.focus();
-      expect(document.activeElement).toBe(modelsList);
-      document.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, cancelable: true }));
-      expect(document.activeElement).toBe(trigger);
-
-      option('Alpha').focus();
-      (document.activeElement ?? document.body).dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
-      );
-      await nextTick();
-      expect(option('Beta').classList.contains('is-active')).toBe(true);
-
-      (document.activeElement ?? document.body).dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
-      );
-      await nextTick();
-      expect(document.querySelector('.sm-picker__menu')).toBeNull();
-      expect(outerEscapes).toBe(0);
-      expect(document.activeElement).toBe(trigger);
+      expect(document.activeElement).toBe(trigger());
     } finally {
       document.removeEventListener('keydown', onDocumentKeydown);
     }

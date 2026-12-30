@@ -1,5 +1,5 @@
 import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
-import type { AuthSummary } from './authLegacy';
+import type { AuthSummary, ManagedProviderStatus } from './authLegacy';
 import { IOAuthService } from './auth';
 import { IConfigService } from '#/app/config/config';
 import {
@@ -39,21 +39,22 @@ export class AuthLegacyService implements IAuthLegacyService {
 
     let managed_provider: AuthSummary['managed_provider'] = null;
     if (providers[MANAGED_PROVIDER_NAME] !== undefined) {
-      const loggedIn = await this.managedLoggedIn();
       managed_provider = {
         name: MANAGED_PROVIDER_NAME,
-        status: loggedIn ? 'authenticated' : 'unauthenticated',
+        status: await this.managedStatus(),
       };
     }
 
     return { models_ready, providers_count, managed_provider };
   }
 
-  private async managedLoggedIn(): Promise<boolean> {
+  private async managedStatus(): Promise<ManagedProviderStatus> {
     try {
-      return (await this.oauth.status(MANAGED_PROVIDER_NAME)).loggedIn;
+      const status = await this.oauth.status(MANAGED_PROVIDER_NAME);
+      if (status.loggedIn) return 'authenticated';
+      return status.revoked === true ? 'revoked' : 'unauthenticated';
     } catch {
-      return false;
+      return 'unauthenticated';
     }
   }
 }

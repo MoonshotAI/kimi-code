@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createFakeModel, type FakeModel, type FakeModelOptions } from '#/model/fake-model';
 import { call, chatChunks, cutShort, finishWith, httpError, reply, say, saySigned, streamError, think, thinkRedacted, thinkSigned, withResponseId, withUsage } from '#/model/steps';
+import { historyFeatures } from '#/model/view';
 
 const models: FakeModel[] = [];
 
@@ -154,6 +155,37 @@ describe('openai responses', () => {
     ],
     tools,
   };
+
+  const parts = ['part one', ' and two'];
+  it.each([
+    { label: 'no summary', summary: [], content: parts, expected: 'part one and two' },
+    { label: 'an empty summary block', summary: [''], content: parts, expected: 'part one and two' },
+    { label: 'a nonempty summary', summary: ['short', ' version'], content: parts, expected: 'short version' },
+    { label: 'only encrypted content', summary: [], content: [], expected: '' },
+  ])('reads the reasoning sent with a tool call from Responses history with $label', async ({ summary, content, expected }) => {
+    const model = fakeModel();
+    model.script(say('Done.'));
+    await responsesClient(model).responses.create({
+      ...ask,
+      input: [
+        ask.input[0]!,
+        {
+          type: 'reasoning',
+          id: 'rs_previous',
+          encrypted_content: 'opaque',
+          summary: summary.map(text => ({ type: 'summary_text', text })),
+          content: content.map(text => ({ type: 'reasoning_text', text })),
+        },
+        ...ask.input.slice(1),
+      ],
+    });
+
+    const { messages } = model.request(0).view;
+    expect(messages[1]).toMatchObject({ role: 'assistant', reasoning: expected, text: '', calls: [{ id: 'call_prev' }] });
+    expect(messages[2]).toMatchObject({ role: 'tool', callId: 'call_prev', text: '/work' });
+    expect(historyFeatures(messages).includes('assistant: thinking')).toBe(expected !== '');
+    model.verify();
+  });
 
   it('streams reasoning, text and a tool call that the official SDK assembles into one response', async () => {
     const model = fakeModel();

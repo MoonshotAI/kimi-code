@@ -1,5 +1,5 @@
 import type { AssistantMessage, UserMessage } from '@moonshot-ai/core/llm/message';
-import type { FinishReason, LlmTiming } from '@moonshot-ai/core/llm/response';
+import type { FinishReason, LlmOutcome, LlmTiming } from '@moonshot-ai/core/llm/response';
 import {
   emptyUsage,
   mergeUsagePatch,
@@ -15,15 +15,19 @@ import { retryErrorFields } from '#/_base/utils/retry';
 import { USER_PROMPT_ORIGIN, type PromptOrigin } from '#/agent/contextMemory/types';
 import type { IEventBus } from '#/app/event/eventBus';
 import { ErrorCodes, Error2, fromErrorPayload, isCodedError, isError2, toKimiErrorPayload } from '#/errors';
+import {
+  isTurnStartingBlocked,
+  turnOutcomeReason,
+  turnStartingBlockedError,
+} from '#/wire/turnOutcome';
 
-import { CoreLoopEvent, coreTurnStart, isTurnStartingBlocked, turnOutcomeReason, turnStartingBlockedError } from './coreLoopEvent';
+import { CoreLoopEvent, coreTurnStart } from './coreLoopEvent';
 import { isMaxStepsExceededError, type LoopSnapshot } from './loop';
 import {
   turnPromptAttachments,
   type AssistantDeltaPayload,
   type ThinkingDeltaPayload,
   type ToolCallDeltaPayload,
-  type TurnInterruptReason,
   type TurnStartedPayload,
   type TurnStepCompletedPayload,
   type TurnStepInterruptedPayload,
@@ -31,7 +35,7 @@ import {
   type TurnStepStartedPayload,
   type TurnStepStreamResetPayload,
 } from './turnEvents';
-import { turnInterruptReason, type TurnEndedPayload, type TurnPrompt } from './turnOps';
+import { turnInterruptReason, type TurnEndedPayload, type TurnInterruptReason, type TurnPrompt } from './turnOps';
 
 type Stamped<P, T extends string> = P & { readonly type: T; readonly time: number };
 
@@ -58,11 +62,11 @@ export interface LegacyTurnEventProjectorOptions {
 interface StepStreamState {
   readonly number: number;
   readonly uuid?: string;
-  entry?: AssistantMessage;
   usage?: TokenUsage;
   timing?: LlmTiming;
   providerFinishReason?: FinishReason;
   rawFinishReason?: string;
+  llmOutcomeType?: LlmOutcome['type'];
   pendingToolIds: Set<string>;
 }
 
@@ -146,9 +150,6 @@ export function subscribeLegacyTurnEvents(
 
   const completeStep = (envelope: CoreLoopEvent, step: StepStreamState, finishReason: FinishReason): void => {
     if (activeTurnId === undefined || options.isTurnEnding?.() === true) return;
-    const normalized = finishReason === 'tool_calls' && step.entry?.toolCalls.length === 0
-      ? 'other'
-      : normalizeStepFinishReason(finishReason);
     options.onEvent({
       type: 'turn.step.completed',
       time: envelope.time,
@@ -157,7 +158,7 @@ export function subscribeLegacyTurnEvents(
       step: step.number,
       stepId: step.uuid,
       usage: step.usage ?? emptyUsage(),
-      finishReason: normalized,
+      finishReason,
       llmFirstTokenLatencyMs: step.timing?.firstTokenLatencyMs,
       llmStreamDurationMs: step.timing?.streamDurationMs,
       llmRequestBuildMs: step.timing?.requestBuildMs,
@@ -206,8 +207,8 @@ export function subscribeLegacyTurnEvents(
           return;
         }
         if (event.source !== 'llm' || activeTurnId !== event.turnId || current === undefined) return;
+        if (current.llmOutcomeType === 'failed') return;
         const entry = event.message as AssistantMessage;
-        current.entry = entry;
         const attributes = entry.attributes;
         current.usage = attributes?.usage ?? current.usage;
         current.providerFinishReason = attributes?.finish?.finishReason ?? current.providerFinishReason;
@@ -326,6 +327,7 @@ export function subscribeLegacyTurnEvents(
       }
       case 'llm.ended': {
         if (activeTurnId !== event.turnId || current === undefined) return;
+        current.llmOutcomeType = event.outcome.type;
         if (event.outcome.type === 'done') {
           current.timing = event.outcome.timing;
           current.usage = toPublicUsage(event.outcome.usage);
@@ -442,7 +444,6 @@ export function subscribeLegacyTurnEvents(
       case 'llm.delta.timing':
       case 'llm.delta.tool_call_end':
       case 'llm.notice':
-      case 'llm.queued':
       case 'llm.started':
       case 'prompt.canceled':
       case 'prompt.notified':
@@ -530,11 +531,4 @@ function fallbackTurnEnded(
     requestId: event.requestId,
     continuation: event.continuation,
   };
-}
-
-function normalizeStepFinishReason(reason: FinishReason): string {
-  if (reason === 'tool_calls') return 'tool_use';
-  if (reason === 'completed') return 'end_turn';
-  if (reason === 'truncated') return 'max_tokens';
-  return reason;
 }

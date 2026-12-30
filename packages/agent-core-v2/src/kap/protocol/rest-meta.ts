@@ -50,7 +50,7 @@ export const metaExperimentalFeatureSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1),
   description: z.string(),
-  stage: z.enum(['experimental', 'beta', 'ga']),
+  stage: z.enum(['experimental', 'beta', 'canary', 'ga']),
   effect_timing: z.enum(['immediate', 'next-session', 'restart']),
   env: z.string().min(1),
   enabled: z.boolean(),

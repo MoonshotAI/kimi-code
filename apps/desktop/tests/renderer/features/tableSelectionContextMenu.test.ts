@@ -149,10 +149,26 @@ it('quotes the selection as Markdown through the existing quote action', async (
   await openMenu();
   menuItem(menuEl()!, 'Add to chat').click();
   await flush();
+  expect(quote).toHaveBeenCalledTimes(1);
   expect(quote).toHaveBeenCalledWith('| Name | Department |\n| --- | --- |\n| Alice | Product |\n| Bob | R&amp;D |');
+  expect(quote.mock.calls[0]![0]).not.toContain('Carol');
   expect(selectedCount()).toBe(4);
   expect(menuEl()).toBeNull();
   expect(document.activeElement).toBe(editor);
+});
+
+it('quotes the whole table once after selecting all from the menu', async () => {
+  await openMenu();
+  menuItem(menuEl()!, 'Select entire table').click();
+  await flush();
+  await openMenu();
+  menuItem(menuEl()!, 'Add to chat').click();
+  await flush();
+  expect(quote).toHaveBeenCalledTimes(1);
+  const markdown = quote.mock.calls[0]![0];
+  expect(markdown).toContain('Alice');
+  expect(markdown).toContain('Bob');
+  expect(markdown).toContain('Carol');
 });
 
 it('supports keyboard navigation and closes the submenu before the parent', async () => {

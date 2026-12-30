@@ -7,7 +7,7 @@ const MAX_HIGHLIGHT_CHARS = 100_000;
 </script>
 
 <template>
-  <HighlightedCode v-if="json.length <= MAX_HIGHLIGHT_CHARS" :code="json" path="entry.json" :framed="false" />
+  <HighlightedCode v-if="json.length <= MAX_HIGHLIGHT_CHARS" :code="json" path="entry.json" :framed="false" virtualize />
   <pre v-else class="insp-json-plain">{{ json }}</pre>
 </template>
 

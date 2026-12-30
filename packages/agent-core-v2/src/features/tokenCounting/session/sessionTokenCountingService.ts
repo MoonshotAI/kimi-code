@@ -1,9 +1,14 @@
 import { Disposable } from '#/_base/di/lifecycle';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import type { AgentSpaceImpl } from '#/agent/agentContext/agentSpace';
-import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IConfigService } from '#/app/config/config';
+import {
+  assistantUsageOf,
+  assistantUsageTotal,
+  findLatestPostCompactionUsageIndex,
+  projectCompactionBoundaryMessages,
+} from '#/features/compaction/compactionBoundary';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import {
   estimateContextUsagePrefixTokens,
@@ -11,18 +16,20 @@ import {
   estimateMessageTokens,
   estimateTextTokens,
   estimateToolsTokens,
+  type MessageTokenEstimateOptions,
 } from '@moonshot-ai/core/llm/context-usage';
 import type { Message, ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
-import { grandTotal, usageSourceOf, type TokenUsage } from '@moonshot-ai/core/llm/usage';
+import { usageSourceOf } from '@moonshot-ai/core/llm/usage';
 
 import {
   TOKEN_COUNTING_SECTION,
   type TokenCountingConfig,
 } from '../agent/configSection';
-import type {
-  ContextSize,
-  TokenCountingRequest,
-  TokenCountingStrategy,
+import {
+  shouldKeepUnsignedThinking,
+  type ContextSize,
+  type TokenCountingRequest,
+  type TokenCountingStrategy,
 } from '../agent/tokenCounting';
 import { ISessionTokenCountingService } from './sessionTokenCounting';
 
@@ -44,28 +51,37 @@ export class SessionTokenCountingService extends Disposable implements ISessionT
   }
 
   get(agent: AgentContext, start?: number, end?: number): ContextSize {
-    const history = this.historyOf(agent);
-    const from = normalizeSliceIndex(start ?? 0, history.length);
-    const to = normalizeSliceIndex(end ?? history.length, history.length);
+    const { history: rawHistory, loop } = this.contextOf(agent);
+    const from = normalizeSliceIndex(start ?? 0, rawHistory.length);
+    const to = normalizeSliceIndex(end ?? rawHistory.length, rawHistory.length);
     if (to <= from) return { size: 0, measured: 0, estimated: 0 };
-    const anchorIndex = findLatestUsageIndex(history, history.length);
+    const { index: anchorIndex } = findLatestPostCompactionUsageIndex(rawHistory, rawHistory.length);
     const boundary = anchorIndex >= 0 ? anchorIndex + 1 : 0;
     const measuredEnd = Math.min(to, boundary);
     const estimatedStart = Math.max(from, boundary);
+    if (from === 0 && to === boundary) {
+      const measured = assistantUsageTotal(rawHistory[anchorIndex]!) ?? 0;
+      return { size: measured, measured, estimated: 0 };
+    }
+    const history = projectCompactionBoundaryMessages(rawHistory);
+    const options = { keepThinking: shouldKeepUnsignedThinking(loop) };
     const measured =
       from === 0 && measuredEnd === boundary
-        ? (anchorIndex >= 0 ? messageUsageTotal(history[anchorIndex]!) : 0)
-        : estimateMessagesTokens(history.slice(from, measuredEnd));
-    const estimated = estimateMessagesTokens(history.slice(estimatedStart, to));
+        ? (anchorIndex >= 0 ? (assistantUsageTotal(rawHistory[anchorIndex]!) ?? 0) : 0)
+        : estimateMessagesTokens(history.slice(from, measuredEnd), options);
+    const estimated = estimateMessagesTokens(history.slice(estimatedStart, to), options);
     return { size: measured + estimated, measured, estimated };
   }
 
   latestMeasured(agent: AgentContext): number {
-    const history = this.historyOf(agent);
-    for (let i = history.length - 1; i >= 0; i--) {
+    const { history } = this.contextOf(agent);
+    const { summaryIndex, preservedAssistantIndex } = findLatestPostCompactionUsageIndex(history, history.length);
+    const floor = summaryIndex + 1;
+    for (let i = history.length - 1; i >= floor; i--) {
+      if (i === preservedAssistantIndex) continue;
       const usage = assistantUsageOf(history[i]!);
       if (usage !== undefined && usageSourceOf(usage) !== 'estimated') {
-        return messageUsageTotal(history[i]!);
+        return assistantUsageTotal(history[i]!) ?? 0;
       }
     }
     return 0;
@@ -73,16 +89,19 @@ export class SessionTokenCountingService extends Disposable implements ISessionT
 
   statusSize(agent: AgentContext): number {
     if (this.strategy === 'measured') return this.latestMeasured(agent);
-    const history = this.historyOf(agent);
-    if (this.strategy === 'estimated') return estimateMessagesTokens(history);
+    const { history, loop } = this.contextOf(agent);
     if (history.length === 0) return 0;
+    if (this.strategy === 'estimated') {
+      return estimateMessagesTokens(
+        projectCompactionBoundaryMessages(history),
+        { keepThinking: shouldKeepUnsignedThinking(loop) },
+      );
+    }
     const projected = this.get(agent);
-    if (projected.measured > 0) return projected.size;
-    const loop = this.agentLifecycle.handleOf(agent.agentId)?.accessor.get(IAgentLoopService);
-    if (loop === undefined) return estimateMessagesTokens(history);
+    if (projected.measured > 0 || loop === undefined) return projected.size;
     const systemPrompt = loop.getSystemPrompt();
     const tools = loop.previewRequestContent().tools.filter((tool) => tool.deferred !== true);
-    return estimateContextUsagePrefixTokens({ systemPrompt, tools }) + estimateMessagesTokens(history);
+    return estimateContextUsagePrefixTokens({ systemPrompt, tools }) + projected.size;
   }
 
   requestSize(request: TokenCountingRequest): number {
@@ -96,43 +115,26 @@ export class SessionTokenCountingService extends Disposable implements ISessionT
     return estimateTextTokens(text);
   }
 
-  estimateMessage(message: Message): number {
-    return estimateMessageTokens(message);
+  estimateMessage(message: Message, options?: MessageTokenEstimateOptions): number {
+    return estimateMessageTokens(message, options);
   }
 
-  estimateMessages(messages: readonly Message[]): number {
-    return estimateMessagesTokens(messages);
+  estimateMessages(messages: readonly Message[], options?: MessageTokenEstimateOptions): number {
+    return estimateMessagesTokens(messages, options);
   }
 
   estimateTools(tools: readonly Tool[]): number {
     return estimateToolsTokens(tools);
   }
 
-  private historyOf(agent: AgentContext): readonly Message[] {
+  private contextOf(agent: AgentContext): {
+    readonly loop: IAgentLoopService | undefined;
+    readonly history: readonly Message[];
+  } {
     const loop = this.agentLifecycle.handleOf(agent.agentId)?.accessor.get(IAgentLoopService);
-    if (loop !== undefined) return loop.history();
-    return (agent.space as AgentSpaceImpl).readHistory?.() ?? [];
+    const history = loop?.history() ?? (agent.space as AgentSpaceImpl).readHistory?.() ?? [];
+    return { loop, history };
   }
-}
-
-function findLatestUsageIndex(history: readonly Message[], end: number): number {
-  const limit = Math.min(end, history.length);
-  for (let i = limit - 1; i >= 0; i--) {
-    if (messageUsageTotal(history[i]!) > 0) return i;
-  }
-  return -1;
-}
-
-function assistantUsageOf(message: Message): TokenUsage | undefined {
-  if (message.role !== 'assistant') return undefined;
-  return (message as ContextMessage).usage ?? message.attributes?.usage;
-}
-
-function messageUsageTotal(message: Message): number {
-  const usage = assistantUsageOf(message);
-  if (usage === undefined) return 0;
-  const total = grandTotal(usage);
-  return Number.isFinite(total) && total > 0 ? total : 0;
 }
 
 function normalizeSliceIndex(index: number, length: number): number {
