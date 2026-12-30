@@ -2942,11 +2942,16 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     }
   }
 
-  async takeOver(): Promise<void> {
+  async takeOver(showing?: string): Promise<void> {
     const text = this.inUse;
     const screen = await this.read();
     if (text === undefined || inUsePrompt(screen)?.title !== SESSION_STILL_IN_USE) {
       throw this.failure(`takeOver() answers the ${JSON.stringify(SESSION_STILL_IN_USE)} prompt; call sendWhileInUse() and retryStillInUse() first.`, screen);
+    }
+    if (showing !== undefined) {
+      await this.wait(`the ${JSON.stringify(SESSION_STILL_IN_USE)} prompt to show ${JSON.stringify(showing)}`, (current) =>
+        inUsePrompt(current)?.said.includes(showing) ? true : undefined,
+      );
     }
     this.inUse = undefined;
     this.write(KEYS.down);

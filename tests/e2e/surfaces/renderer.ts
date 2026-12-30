@@ -4879,10 +4879,13 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
   }
 
-  async takeOver(): Promise<void> {
+  async takeOver(showing?: string): Promise<void> {
     const held = this.inUse;
     if (held === undefined || !(await this.stillInUse().isVisible())) {
       throw new Error(`takeOver() answers the ${JSON.stringify(SESSION_STILL_IN_USE_DIALOG)} prompt; call sendWhileInUse() and retryStillInUse() first.\n${await this.describe()}`);
+    }
+    if (showing !== undefined) {
+      await this.stillInUse().getByText(showing, { exact: false }).first().waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
     }
     const failures = this.notices(TAKEOVER_FAILED);
     const failed = await failures.count();

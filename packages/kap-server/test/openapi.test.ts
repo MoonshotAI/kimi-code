@@ -127,7 +127,7 @@ describe('server-v2 OpenAPI', () => {
     const takeoverSchema = bodySchema('takeover');
     expect(takeoverSchema['required']).toBeUndefined();
     const takeoverProps = asRecord(takeoverSchema['properties']);
-    expect(takeoverProps['mode']).toMatchObject({ type: 'string', enum: ['graceful', 'kill_background', 'cancel'] });
+    expect(takeoverProps['mode']).toMatchObject({ type: 'string', enum: ['graceful', 'kill_background', 'inspect', 'cancel'] });
     expect(takeoverProps['request_id']).toMatchObject({ type: 'string', minLength: 1 });
   });
 

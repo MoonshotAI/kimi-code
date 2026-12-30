@@ -34,7 +34,7 @@ scenario(
 
     await product.sendWhileInUse(ASK, 'Kimi Code CLI');
     await product.retryStillInUse();
-    await product.takeOver();
+    await product.takeOver(WATCH);
     await workspace.write('kiln.go', '');
     await product.waitIdle();
     await product.expectReply('Not yet.');

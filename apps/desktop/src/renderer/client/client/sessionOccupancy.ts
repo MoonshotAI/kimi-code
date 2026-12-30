@@ -9,7 +9,7 @@ import {
 } from '../../core/api';
 import { isDesktop } from '../../core/lib';
 import { track } from '../contracts';
-import { useConfirmDialog } from '../composables/useConfirmDialog';
+import { useConfirmDialog, type ConfirmMessageBlock } from '../composables/useConfirmDialog';
 import { sessionOccupiedMessage } from '../lib/sessionConflictErrors';
 import { sessionAccessStore } from '../stores/sessionAccess';
 import { sessionsStore } from '../stores/sessions';
@@ -126,8 +126,68 @@ export async function confirmSessionOccupied(err: unknown, sessionId: string): P
   return ok && sessionsStore().activeSessionId === sessionId;
 }
 
-async function confirmSessionTakeover(err: unknown, sessionId: string): Promise<boolean> {
+const MAX_BG_TASKS_LISTED = 5;
+
+function formatTaskDuration(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  if (total < 60) return `${total}s`;
+  return `${Math.floor(total / 60)}m ${total % 60}s`;
+}
+
+async function inspectSessionTakeover(sessionId: string): Promise<AppTakeoverSessionResponse | undefined> {
+  try {
+    const preview = await getClientApi().takeoverSessionLock(sessionId, { mode: 'inspect' });
+    return preview.status === 'inspected' && preview.available === true ? preview : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function takeoverPreviewBlocks(preview: AppTakeoverSessionResponse | undefined): ConfirmMessageBlock[] {
+  const blocks: ConfirmMessageBlock[] = [];
+  if (preview?.activity === 'busy') {
+    blocks.push({ type: 'text', text: t('warnings.sessionOccupied.activityBusy') });
+  } else if (preview?.activity === 'awaiting_interaction') {
+    blocks.push({ type: 'text', text: t('warnings.sessionOccupied.activityAwaitingInteraction') });
+  } else if (preview?.activity === 'compacting') {
+    blocks.push({ type: 'text', text: t('warnings.sessionOccupied.activityCompacting') });
+  }
+  const tasks = preview?.backgroundTasks ?? [];
+  if (tasks.length > 0) {
+    const now = Date.now();
+    blocks.push({
+      type: 'text',
+      text: t('warnings.sessionOccupied.bgListTitle', { count: tasks.length }),
+    });
+    blocks.push({
+      type: 'list',
+      items: tasks.slice(0, MAX_BG_TASKS_LISTED).map((task) =>
+        t('warnings.sessionOccupied.bgTaskLine', {
+          tool: task.toolName ?? 'Task',
+          label: task.description ?? task.taskId,
+          duration: formatTaskDuration(task.startedAt === undefined ? 0 : now - task.startedAt),
+        }),
+      ),
+      ...(tasks.length > MAX_BG_TASKS_LISTED
+        ? { more: t('warnings.sessionOccupied.bgMore', { count: tasks.length - MAX_BG_TASKS_LISTED }) }
+        : {}),
+    });
+  }
+  blocks.push({ type: 'text', text: t('warnings.sessionOccupied.takingOverHint') });
+  return blocks;
+}
+
+async function confirmSessionTakeover(
+  err: unknown,
+  sessionId: string,
+  previewPromise?: Promise<AppTakeoverSessionResponse | undefined>,
+): Promise<boolean> {
   const dialog = useConfirmDialog();
+  if (dialog.isConfirmOpen.value) {
+    pushSessionOccupiedWarning(err);
+    return false;
+  }
+  const preview = await (previewPromise ?? inspectSessionTakeover(sessionId));
   if (dialog.isConfirmOpen.value) {
     pushSessionOccupiedWarning(err);
     return false;
@@ -136,7 +196,7 @@ async function confirmSessionTakeover(err: unknown, sessionId: string): Promise<
   const confirmed = await dialog.confirm({
     title: t('warnings.sessionOccupied.stillTitle'),
     message: t('warnings.sessionOccupied.takeoverMessage'),
-    blocks: [{ type: 'text', text: t('warnings.sessionOccupied.takingOverHint') }],
+    blocks: takeoverPreviewBlocks(preview),
     confirmLabel: t('warnings.sessionOccupied.takeover'),
     variant: 'danger',
     initialFocus: 'cancel',
@@ -205,13 +265,15 @@ export async function retryWhileOccupied<T>(
   onRetry?: () => void,
 ): Promise<T> {
   let retried = false;
+  let previewPromise: Promise<AppTakeoverSessionResponse | undefined> | undefined;
   for (;;) {
     try {
       return await run();
     } catch (err) {
       if (!isSessionOccupiedError(err)) throw err;
+      previewPromise ??= inspectSessionTakeover(sessionId);
       const confirmed = retried
-        ? await confirmSessionTakeover(err, sessionId)
+        ? await confirmSessionTakeover(err, sessionId, previewPromise)
         : await confirmSessionOccupied(err, sessionId);
       if (!confirmed) throw err;
       retried = true;

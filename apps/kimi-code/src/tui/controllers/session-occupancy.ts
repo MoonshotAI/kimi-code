@@ -9,8 +9,10 @@ import { t, type LocalizedText } from '#/tui/i18n';
 
 type SessionOccupancyHost = Pick<
   SlashCommandHost,
-  'track' | 'showError' | 'mountEditorReplacement' | 'restoreEditor'
+  'state' | 'track' | 'showError' | 'mountEditorReplacement' | 'restoreEditor'
 >;
+
+type TakeoverPreview = Extract<SessionTakeoverResult, { status: 'inspected' }>;
 
 interface SessionOccupancyPrompt {
   readonly session: Session;
@@ -25,12 +27,58 @@ const TAKEOVER_NOTICE: LocalizedText = {
   zh: '接管会中断另一个实例正在进行的回合、压缩、待处理审批和后台任务；对方尽量保存数据后，把会话交给当前实例。',
 };
 
+const MAX_BG_TASKS_LISTED = 3;
+
+const inFlightPreviews = new WeakMap<Session, Promise<TakeoverPreview | undefined>>();
+
+function inspectTakeover(session: Session): Promise<TakeoverPreview | undefined> {
+  const existing = inFlightPreviews.get(session);
+  if (existing !== undefined) return existing;
+  const preview = session.takeOverLock({ mode: 'inspect' }).then(
+    (result) => (result.status === 'inspected' && result.available ? result : undefined),
+    () => undefined,
+  );
+  inFlightPreviews.set(session, preview);
+  void preview.finally(() => {
+    if (inFlightPreviews.get(session) === preview) inFlightPreviews.delete(session);
+  });
+  return preview;
+}
+
+function takeoverNoticeWithPreview(preview: TakeoverPreview): string {
+  const lines = [t(TAKEOVER_NOTICE)];
+  if (preview.activity === 'busy') {
+    lines.push(t({ en: 'The other instance is currently replying.', zh: '对方正在生成回复。' }));
+  } else if (preview.activity === 'awaiting_interaction') {
+    lines.push(t({ en: 'The other instance is waiting for an approval or an answer.', zh: '对方正在等待审批或回答。' }));
+  } else if (preview.activity === 'compacting') {
+    lines.push(t({ en: 'The other instance is compacting context.', zh: '对方正在压缩上下文。' }));
+  }
+  const tasks = preview.backgroundTasks;
+  if (tasks.length > 0) {
+    lines.push(
+      t({
+        en: `Running background tasks (${String(tasks.length)}; all will be stopped):`,
+        zh: `正在运行的后台任务（${String(tasks.length)} 个，接管后将全部停止）：`,
+      }),
+    );
+    for (const task of tasks.slice(0, MAX_BG_TASKS_LISTED)) {
+      lines.push(`• ${task.toolName ?? 'Task'} · ${task.description ?? task.taskId}`);
+    }
+    if (tasks.length > MAX_BG_TASKS_LISTED) {
+      lines.push(t({ en: `… and ${String(tasks.length - MAX_BG_TASKS_LISTED)} more`, zh: `… 以及另外 ${String(tasks.length - MAX_BG_TASKS_LISTED)} 个任务` }));
+    }
+  }
+  return lines.join('\n');
+}
+
 export function showSessionOccupancyPrompt(
   host: SessionOccupancyHost,
   prompt: SessionOccupancyPrompt,
 ): void {
+  const preview = inspectTakeover(prompt.session);
   if (prompt.retried) {
-    showSessionTakeover(host, prompt);
+    showSessionTakeover(host, prompt, preview);
   } else {
     showSessionOccupied(host, prompt);
   }
@@ -84,46 +132,57 @@ function showSessionOccupied(
 function showSessionTakeover(
   host: SessionOccupancyHost,
   { session, error, retry, restore }: SessionOccupancyPrompt,
+  preview: Promise<TakeoverPreview | undefined>,
 ): void {
   const holderClient = occupiedHolderClientId(error);
   let pending = false;
+  let settled = false;
+  const baseNotice = t(TAKEOVER_NOTICE);
   const cancel = (): void => {
     if (pending) return;
+    settled = true;
     host.track('occupied_choice', { choice: 'cancel', holder_client: holderClient });
     restore();
   };
-  host.mountEditorReplacement(
-    new ChoicePickerComponent({
-      title: t({ en: 'Session still in use', zh: '会话仍被占用' }),
-      notice: t(TAKEOVER_NOTICE),
-      noticeTone: 'warning',
-      options: [
-        {
-          value: 'cancel',
-          label: t({ en: 'Cancel', zh: '取消' }),
-          description: t({ en: 'get your message back', zh: '取回你的消息' }),
-        },
-        {
-          value: 'takeover',
-          label: t({ en: 'Take over', zh: '接管' }),
-          tone: 'danger',
-          description: t({ en: 'ask the other instance to hand over', zh: '让另一个实例交出会话' }),
-        },
-      ],
-      spaceSelect: false,
-      onSelect: (action) => {
-        if (action !== 'takeover') {
-          cancel();
-          return;
-        }
-        if (pending) return;
-        pending = true;
-        host.track('occupied_choice', { choice: 'takeover', holder_client: holderClient });
-        requestTakeover(host, session, 'graceful', retry, restore);
+  const picker = new ChoicePickerComponent({
+    title: t({ en: 'Session still in use', zh: '会话仍被占用' }),
+    notice: baseNotice,
+    noticeTone: 'warning',
+    options: [
+      {
+        value: 'cancel',
+        label: t({ en: 'Cancel', zh: '取消' }),
+        description: t({ en: 'get your message back', zh: '取回你的消息' }),
       },
-      onCancel: cancel,
-    }),
-  );
+      {
+        value: 'takeover',
+        label: t({ en: 'Take over', zh: '接管' }),
+        tone: 'danger',
+        description: t({ en: 'interrupt the other instance and hand over', zh: '中断对方当前工作并交出会话' }),
+      },
+    ],
+    spaceSelect: false,
+    onSelect: (action) => {
+      if (action !== 'takeover') {
+        cancel();
+        return;
+      }
+      if (pending) return;
+      pending = true;
+      settled = true;
+      host.track('occupied_choice', { choice: 'takeover', holder_client: holderClient });
+      requestTakeover(host, session, 'graceful', retry, restore);
+    },
+    onCancel: cancel,
+  });
+  host.mountEditorReplacement(picker);
+  void preview.then((info) => {
+    if (settled || info === undefined) return;
+    const notice = takeoverNoticeWithPreview(info);
+    if (notice === baseNotice) return;
+    picker.setNotice(notice);
+    host.state.ui.requestRender(true);
+  });
 }
 
 function requestTakeover(

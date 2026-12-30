@@ -495,10 +495,13 @@ export class Session {
   }
 
   /**
-   * Requests a cooperative handoff of this session's write lock from another
-   * live instance. `mode` defaults to `'graceful'`; `'kill_background'` also stops
-   * background tasks when that is the only blocker; `'cancel'` aborts this
-   * process's pending takeover request for the session.
+   * Requests a handoff of this session's write lock from another live instance.
+   * `mode` defaults to `'graceful'`, which interrupts the holder's active turn,
+   * compaction, pending approvals, and background tasks before closing its local
+   * scope, and falls back to claiming an unresponsive same-host lock after the
+   * reply timeout. `'inspect'` takes a read-only snapshot of the holder's current
+   * activity and background tasks without interrupting anything; `'cancel'` aborts
+   * this process's pending takeover request for the session.
    */
   async takeOverLock(
     options?: { mode?: SessionTakeoverMode },

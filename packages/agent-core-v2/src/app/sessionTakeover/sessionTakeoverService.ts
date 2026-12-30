@@ -36,16 +36,18 @@ import {
   type PublicSessionLockHolder,
   type SessionLockHandoff,
 } from '#/persistence/interface/sessionLock';
-import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
 import { SessionAccessChanged } from '#/project/sessionLifecycle/sessionLifecycleEvents';
+import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
 import { IWireService } from '#/wire/wire';
 
 import {
   ISessionTakeoverService,
   type SessionAccessState,
+  type SessionTakeoverActivity,
   type SessionTakeoverBackgroundTask,
   type SessionTakeoverDeclineReason,
   type SessionTakeoverOptions,
@@ -69,6 +71,8 @@ const SIGKILL_RETRY_INTERVAL_MS = 400;
 const PROC_POLL_INTERVAL_MS = 50;
 const SWEEP_INTERVAL_MS = 1_000;
 const DEDUP_TTL_MS = 60_000;
+const INSPECT_TIMEOUT_MS = 2_000;
+const INSPECT_POLL_INTERVAL_MS = 100;
 
 const DECLINE_REASONS = new Set<string>([
   'busy',
@@ -95,15 +99,16 @@ interface TakeoverRequestFile {
   readonly hostname: string;
   readonly owner: string;
   readonly clientDisplayName?: string;
-  readonly mode: 'graceful' | 'kill_background';
+  readonly mode: 'graceful' | 'kill_background' | 'inspect';
   readonly requestedAt: number;
 }
 
 interface TakeoverReplyFile {
   readonly requestId: string;
   readonly holderPid: number;
-  readonly status: 'accepted' | 'declined';
+  readonly status: 'accepted' | 'declined' | 'inspected';
   readonly reason?: SessionTakeoverDeclineReason;
+  readonly activity?: SessionTakeoverActivity;
   readonly backgroundTasks?: readonly SessionTakeoverBackgroundTask[];
   readonly repliedAt: number;
 }
@@ -255,7 +260,7 @@ function parseRequestFile(value: unknown): TakeoverRequestFile | undefined {
     typeof raw.startedAt !== 'number' ||
     typeof raw.hostname !== 'string' ||
     typeof raw.owner !== 'string' ||
-    (raw.mode !== 'graceful' && raw.mode !== 'kill_background') ||
+    (raw.mode !== 'graceful' && raw.mode !== 'kill_background' && raw.mode !== 'inspect') ||
     typeof raw.requestedAt !== 'number'
   ) {
     return undefined;
@@ -273,6 +278,16 @@ function parseRequestFile(value: unknown): TakeoverRequestFile | undefined {
     mode: raw.mode,
     requestedAt: raw.requestedAt,
   };
+}
+
+function taskToolName(kind: string): string {
+  if (kind === 'process') return 'Bash';
+  if (kind === 'agent') return 'Agent';
+  return kind;
+}
+
+function parseActivity(value: unknown): SessionTakeoverActivity {
+  return value === 'busy' || value === 'awaiting_interaction' || value === 'compacting' ? value : 'idle';
 }
 
 function parseDeclineReason(value: unknown): SessionTakeoverDeclineReason {
@@ -347,6 +362,10 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
       throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} does not exist`);
     }
 
+    if (mode === 'inspect') {
+      return this.inspectHolderWork(sessionId, options);
+    }
+
     if (this.isLocallyWritable(sessionId)) {
       return { status: 'already_writable', sessionId };
     }
@@ -357,6 +376,65 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
     }
 
     return this.negotiate(sessionId, mode, this.locks.peekHolder(sessionId)?.token ?? '', options);
+  }
+
+  private async inspectHolderWork(sessionId: string, options?: SessionTakeoverOptions): Promise<SessionTakeoverResult> {
+    const empty = (available: boolean): SessionTakeoverResult => ({
+      status: 'inspected',
+      sessionId,
+      available,
+      activity: 'idle',
+      backgroundTasks: [],
+    });
+    if (this.isLocallyWritable(sessionId)) return empty(true);
+    const holder = this.locks.peekHolder(sessionId);
+    if (holder === undefined) return empty(true);
+
+    const requestId = options?.requestId ?? randomUUID();
+    const reqPath = this.requestFilePath(sessionId, requestId);
+    const replyPath = this.replyFilePath(sessionId, requestId);
+    const liveness = currentProcessLiveness();
+    const request: TakeoverRequestFile = {
+      requestId,
+      instanceId: this.instanceId,
+      holderToken: holder.token,
+      pid: process.pid,
+      startedAt: Date.now(),
+      ...(liveness === undefined ? {} : { liveness }),
+      hostname: this.hostname,
+      owner: this.clientIdentity,
+      ...(this.clientDisplayName === undefined ? {} : { clientDisplayName: this.clientDisplayName }),
+      mode: 'inspect',
+      requestedAt: Date.now(),
+    };
+
+    try {
+      this.ensureLockDir();
+      writeJsonAtomic(reqPath, request);
+      const deadline = Date.now() + INSPECT_TIMEOUT_MS;
+      while (Date.now() < deadline && !options?.signal?.aborted) {
+        const reply = this.readReply(replyPath, requestId);
+        if (reply?.status === 'inspected') {
+          return {
+            status: 'inspected',
+            sessionId,
+            available: true,
+            activity: parseActivity(reply.activity),
+            backgroundTasks: reply.backgroundTasks ?? [],
+          };
+        }
+        if (this.locks.peekHolder(sessionId) === undefined) return empty(true);
+        await delay(Math.min(INSPECT_POLL_INTERVAL_MS, Math.max(1, deadline - Date.now())), options?.signal);
+      }
+      return empty(false);
+    } catch (error) {
+      if (this.isOccupiedError(error)) return empty(true);
+      onUnexpectedError(error);
+      return empty(false);
+    } finally {
+      unlinkIfExists(reqPath);
+      unlinkIfExists(replyPath);
+    }
   }
 
   private isLocallyWritable(sessionId: string): boolean {
@@ -562,8 +640,26 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
   private readReply(replyPath: string, requestId: string): TakeoverReplyFile | undefined {
     const raw = readJsonFile(replyPath) as Partial<TakeoverReplyFile> | undefined;
     if (raw === undefined || raw.requestId !== requestId) return undefined;
-    if (raw.status !== 'accepted' && raw.status !== 'declined') return undefined;
+    if (raw.status !== 'accepted' && raw.status !== 'declined' && raw.status !== 'inspected') return undefined;
     return raw as TakeoverReplyFile;
+  }
+
+  private handleInspectRequest(sessionId: string, req: TakeoverRequestFile): void {
+    if (!this.locks.held(sessionId)) return;
+    const { activity, backgroundTasks } = this.inspectActiveWork(sessionId);
+    try {
+      const reply: TakeoverReplyFile = {
+        requestId: req.requestId,
+        holderPid: process.pid,
+        status: 'inspected',
+        activity,
+        backgroundTasks,
+        repliedAt: Date.now(),
+      };
+      writeJsonAtomic(this.replyFilePath(sessionId, req.requestId), reply);
+    } catch (error) {
+      onUnexpectedError(error);
+    }
   }
 
   private cancelOwnRequests(sessionId: string, requestId?: string): void {
@@ -649,6 +745,13 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
       if (expired || !alive) {
         this.handledRequests.set(dedupKey, now + DEDUP_TTL_MS);
         this.unlinkFileIfRequestId(filePath, req.requestId, req.instanceId);
+        continue;
+      }
+      if (req.mode === 'inspect') {
+        if (!this.inFlightHolderSessions.has(sessionId)) {
+          this.handledRequests.set(dedupKey, now + DEDUP_TTL_MS);
+          this.handleInspectRequest(sessionId, req);
+        }
         continue;
       }
       if (this.inFlightHolderSessions.has(sessionId) || !this.locks.held(sessionId)) return;
@@ -818,6 +921,49 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
         onUnexpectedError(error);
       }
     }
+  }
+
+  private inspectActiveWork(sessionId: string): {
+    readonly activity: SessionTakeoverActivity;
+    readonly backgroundTasks: readonly SessionTakeoverBackgroundTask[];
+  } {
+    const { session, entries } = this.liveContext(sessionId);
+    const activeRefs = this.collectActiveBackgroundRefs(entries);
+    const backgroundTasks = activeRefs.map((ref) => ({
+      taskId: ref.task.taskId,
+      toolName: taskToolName(ref.task.kind),
+      ...(ref.task.description === undefined ? {} : { description: ref.task.description }),
+      ...(ref.task.startedAt === undefined ? {} : { startedAt: ref.task.startedAt }),
+    }));
+    const pending = session === undefined ? 'none' : session.accessor.get(ISessionActivityView).state().pendingInteraction;
+    if (pending !== 'none' || this.hasActiveQuestionTask(entries)) {
+      return { activity: 'awaiting_interaction', backgroundTasks };
+    }
+    for (const entry of entries) {
+      const compaction = tryGet(entry.handle, IAgentFullCompactionService);
+      if (compaction !== undefined && (compaction.compacting !== null || (compaction.pendingManual ?? null) !== null)) {
+        return { activity: 'compacting', backgroundTasks };
+      }
+    }
+    const backgroundAgentIds = new Set<string>();
+    for (const ref of activeRefs) {
+      if (ref.task.kind === 'agent' && ref.task.agentId !== undefined) backgroundAgentIds.add(ref.task.agentId);
+    }
+    for (const entry of entries) {
+      const loop = tryGet(entry.handle, IAgentLoopService);
+      if (loop?.loop.state.status !== 'running') continue;
+      if (entry.agentId === MAIN_AGENT_ID || !backgroundAgentIds.has(entry.agentId)) {
+        return { activity: 'busy', backgroundTasks };
+      }
+    }
+    return { activity: 'idle', backgroundTasks };
+  }
+
+  private hasActiveQuestionTask(entries: readonly AgentEntry[]): boolean {
+    const handles = entries.map((entry) => entry.handle);
+    return collectDetachedTaskRefs(handles)
+      .filter((ref) => ref.task.kind === 'question')
+      .some((ref) => this.isBackgroundTaskActive(entries, ref));
   }
 
   private collectActiveBackgroundRefs(entries: readonly AgentEntry[]): DetachedTaskRef[] {

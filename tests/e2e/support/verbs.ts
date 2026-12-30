@@ -1072,7 +1072,7 @@ interface VerbSignatures {
   sendWhileInUse(text: string, holder: string): Promise<void>;
   retrySend(): Promise<void>;
   retryStillInUse(): Promise<void>;
-  takeOver(): Promise<void>;
+  takeOver(showing?: string): Promise<void>;
   expectTakenOver(owner: string, draft: string): Promise<void>;
   takeOverHere(): Promise<void>;
   expectStartupFailure(reason: string): Promise<void>;

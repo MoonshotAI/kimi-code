@@ -112,12 +112,14 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
   private choiceRegions: readonly MouseRowRegion[] = [];
   private isFocused = false;
   private elements: PickerElements | undefined;
+  private notice: ChoicePickerOptions['notice'];
 
   constructor(
     opts: ChoicePickerOptions,
     private readonly onSelectionChange?: () => void,
   ) {
     this.opts = opts;
+    this.notice = opts.notice;
     const initialIdx = opts.options.findIndex(
       (o) => o.value === (opts.initialValue ?? opts.currentValue),
     );
@@ -137,6 +139,11 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
   set focused(focused: boolean) {
     this.isFocused = focused;
     this.updateElements();
+  }
+
+  setNotice(notice: ChoicePickerOptions['notice']): void {
+    this.notice = notice;
+    this.invalidate();
   }
 
   invalidate(): void {
@@ -242,7 +249,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
     for (const hintLine of hintLines) {
       lines.push(currentTheme.fg('textMuted', ` ${hintLine}`));
     }
-    const notice = this.opts.notice;
+    const notice = this.notice;
     if (typeof notice === 'object' && 'lines' in notice) {
       const noticeWidth = Math.max(1, width - 1);
       lines.push('');
@@ -460,7 +467,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
   }
 
   private noticeElements(): Box[] {
-    const notice = this.opts.notice;
+    const notice = this.notice;
     if (notice === undefined) return [];
     if (typeof notice === 'object' && 'lines' in notice) {
       return [blankRow(), ...notice.lines.flatMap((line) => wrappedText(1, line.text, line.tone))];

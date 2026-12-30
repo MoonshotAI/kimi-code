@@ -343,6 +343,66 @@ describe('SessionTakeoverService', () => {
     expect(a.closed).toEqual([SID]);
   });
 
+  it('inspect returns holder activity and background tasks without interrupting work or releasing the lock', async () => {
+    const home = tempHome();
+    const ops: string[] = [];
+    const spec: FakeSessionSpec = {
+      pendingInteraction: 'approval',
+      tasks: [{ taskId: 'task-1', kind: 'process', description: 'pnpm dev', status: 'running', startedAt: 1234 }],
+      onOrder: (op) => ops.push(op),
+    };
+    const sessionsA = new Map<string, ISessionScopeHandle>([[SID, makeLiveWithLockRef(SID, spec, home)]]);
+    const a = createInstance(home, 'kimi_code_desktop', sessionsA);
+    a.locks.hold(SID);
+    const b = createInstance(home, 'kimi_code_cli', new Map());
+
+    const result = await b.service.takeover(SID, { mode: 'inspect' });
+    expect(result).toEqual({
+      status: 'inspected',
+      sessionId: SID,
+      available: true,
+      activity: 'awaiting_interaction',
+      backgroundTasks: [{ taskId: 'task-1', toolName: 'Bash', description: 'pnpm dev', startedAt: 1234 }],
+    });
+    expect(ops).toEqual([]);
+    expect(spec.tasks?.[0]?.status).toBe('running');
+    expect(a.locks.held(SID)).toBe(true);
+    expect(b.locks.held(SID)).toBe(false);
+    expect(a.closed).toEqual([]);
+    expect(a.published).toEqual([]);
+    expect(mailboxFiles(home)).toEqual([]);
+  });
+
+  it.each([
+    { spec: { loopStatus: 'running' as const }, expected: 'busy' as const },
+    { spec: { compacting: true }, expected: 'compacting' as const },
+  ])('inspect classifies $expected without cancelling active work', async ({ spec, expected }) => {
+    const home = tempHome();
+    const ops: string[] = [];
+    const sessionsA = new Map<string, ISessionScopeHandle>([[SID, makeLiveWithLockRef(SID, { ...spec, onOrder: (op) => ops.push(op) }, home)]]);
+    const a = createInstance(home, 'kimi_code_desktop', sessionsA);
+    a.locks.hold(SID);
+    const b = createInstance(home, 'kimi_code_cli', new Map());
+
+    const result = await b.service.takeover(SID, { mode: 'inspect' });
+    expect(result).toMatchObject({ status: 'inspected', available: true, activity: expected, backgroundTasks: [] });
+    expect(ops).toEqual([]);
+    expect(a.locks.held(SID)).toBe(true);
+  });
+
+  it('inspect returns available: false when the holder does not answer', async () => {
+    const home = tempHome();
+    const a = createInstance(home, 'kimi_code_desktop', new Map());
+    a.locks.hold(SID);
+    a.service.dispose();
+    const b = createInstance(home, 'kimi_code_cli', new Map());
+
+    const result = await b.service.takeover(SID, { mode: 'inspect' });
+    expect(result).toEqual({ status: 'inspected', sessionId: SID, available: false, activity: 'idle', backgroundTasks: [] });
+    expect(a.locks.held(SID)).toBe(true);
+    expect(mailboxFiles(home)).toEqual([]);
+  });
+
   it.each(['graceful', 'kill_background'] as const)('$mode takes over during active foreground work and stops background tasks', async (mode) => {
     const home = tempHome();
     const fullSpec: FakeSessionSpec = {

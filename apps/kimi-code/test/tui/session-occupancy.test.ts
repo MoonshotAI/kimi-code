@@ -20,7 +20,13 @@ function setupHost() {
   const mountEditorReplacement = vi.fn((component: unknown) => {
     mounted.push(component as ChoicePickerComponent);
   });
-  const host = { track, showError, mountEditorReplacement, restoreEditor };
+  const host = {
+    state: { ui: { requestRender: vi.fn() } },
+    track,
+    showError,
+    mountEditorReplacement,
+    restoreEditor,
+  };
   return { host, mounted, showError, track, restoreEditor };
 }
 
@@ -30,7 +36,13 @@ function makeSession(takeOverLock: ReturnType<typeof vi.fn>): Session {
 
 describe('TUI session occupancy takeover flow', () => {
   it('shows the interrupting takeover notice and keeps Cancel first by default', () => {
-    const takeOverLock = vi.fn();
+    const takeOverLock = vi.fn(async (): Promise<SessionTakeoverResult> => ({
+      status: 'inspected',
+      sessionId: 's1',
+      available: false,
+      activity: 'idle',
+      backgroundTasks: [],
+    }));
     const { host, mounted } = setupHost();
     showSessionOccupancyPrompt(host, {
       session: makeSession(takeOverLock),
@@ -43,8 +55,9 @@ describe('TUI session occupancy takeover flow', () => {
     expect(text).toContain('Session still in use');
     expect(text).toContain('interrupts the other instance');
     expect(text).not.toContain('mix up the history');
-    expect(text).toContain('ask the other instance to hand over');
-    expect(takeOverLock).not.toHaveBeenCalled();
+    expect(text).toContain('interrupt the other instance and hand over');
+    expect(takeOverLock).toHaveBeenCalledWith({ mode: 'inspect' });
+    expect(takeOverLock).not.toHaveBeenCalledWith({ mode: 'graceful' });
   });
 
   it('takes over in one step without showing a background task confirmation picker', async () => {
@@ -67,11 +80,48 @@ describe('TUI session occupancy takeover flow', () => {
     await vi.waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
 
     expect(mounted).toHaveLength(1);
-    expect(takeOverLock).toHaveBeenCalledTimes(1);
-    expect(takeOverLock).toHaveBeenCalledWith({ mode: 'graceful' });
+    expect(takeOverLock).toHaveBeenCalledTimes(2);
+    expect(takeOverLock).toHaveBeenNthCalledWith(2, { mode: 'graceful' });
     expect(host.restoreEditor).toHaveBeenCalled();
     expect(restore).not.toHaveBeenCalled();
     expect(showError).not.toHaveBeenCalled();
+  });
+
+  it('shows holder activity and background tasks inline in the takeover picker and takes over in one step', async () => {
+    const takeOverLock = vi.fn(async (opts?: { mode?: string }): Promise<SessionTakeoverResult> => {
+      if (opts?.mode === 'inspect') {
+        return {
+          status: 'inspected',
+          sessionId: 's1',
+          available: true,
+          activity: 'compacting',
+          backgroundTasks: [{ taskId: 't1', toolName: 'Bash', description: 'pnpm dev' }],
+        };
+      }
+      return { status: 'accepted', sessionId: 's1' };
+    });
+    const { host, mounted } = setupHost();
+    const retry = vi.fn();
+    showSessionOccupancyPrompt(host, {
+      session: makeSession(takeOverLock),
+      error: new Error('occupied'),
+      retried: true,
+      retry,
+      restore: vi.fn(),
+    });
+
+    await vi.waitFor(() => expect(renderPicker(mounted[0]!)).toContain('pnpm dev'));
+    const text = renderPicker(mounted[0]!);
+    expect(text).toContain('compacting context');
+    expect(text).toContain('Bash · pnpm dev');
+    expect(mounted).toHaveLength(1);
+
+    mounted[0]!.handleInput('\u001B[B');
+    mounted[0]!.handleInput('\r');
+    await vi.waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
+    expect(mounted).toHaveLength(1);
+    expect(takeOverLock).toHaveBeenCalledTimes(2);
+    expect(takeOverLock).toHaveBeenNthCalledWith(2, { mode: 'graceful' });
   });
 
   it('does not open a second picker if an older daemon declines with background_tasks', async () => {
@@ -95,7 +145,7 @@ describe('TUI session occupancy takeover flow', () => {
     setup.mounted[0]!.handleInput('\r');
     await vi.waitFor(() => expect(restore).toHaveBeenCalledTimes(1));
     expect(setup.mounted).toHaveLength(1);
-    expect(takeOverLock).toHaveBeenCalledTimes(1);
+    expect(takeOverLock).toHaveBeenCalledTimes(2);
     expect(retry).not.toHaveBeenCalled();
     expect(setup.showError.mock.calls[0]?.[0]).toContain('background tasks');
   });

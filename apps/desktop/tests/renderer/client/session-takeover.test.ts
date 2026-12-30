@@ -54,7 +54,10 @@ describe('session takeover UIUX orchestration', () => {
 
   it('reloads before retrying the original operation once takeover is accepted', async () => {
     const order: string[] = [];
-    const takeoverSessionLock = vi.fn(async () => {
+    const takeoverSessionLock = vi.fn(async (_sid: string, opts?: { mode?: string }) => {
+      if (opts?.mode === 'inspect') {
+        return { takenOver: false, status: 'inspected', available: true, activity: 'idle', backgroundTasks: [] };
+      }
       order.push('takeover');
       return { takenOver: true, status: 'accepted' };
     });
@@ -98,8 +101,19 @@ describe('session takeover UIUX orchestration', () => {
     expect(useConfirmDialog().isConfirmOpen.value).toBe(false);
   });
 
-  it('does not open a second confirmation dialog for background_tasks and only calls graceful once', async () => {
-    const takeoverSessionLock = vi.fn(async () => ({ takenOver: true, status: 'accepted' }));
+  it('shows holder activity and background tasks inline in the single takeover dialog and takes over in one step', async () => {
+    const takeoverSessionLock = vi.fn(async (_sid: string, opts?: { mode?: string }): Promise<AppTakeoverSessionResponse> => {
+      if (opts?.mode === 'inspect') {
+        return {
+          takenOver: false,
+          status: 'inspected',
+          available: true,
+          activity: 'awaiting_interaction',
+          backgroundTasks: [{ taskId: 't1', toolName: 'Bash', description: 'pnpm dev', startedAt: Date.now() - 65_000 }],
+        };
+      }
+      return { takenOver: true, status: 'accepted' };
+    });
     const reloadSession = vi.fn(async () => ({ id: 's1', sessionAccess: { writable: true } }));
     setupApi({ takeoverSessionLock, reloadSession });
     const err = occupiedError();
@@ -107,13 +121,23 @@ describe('session takeover UIUX orchestration', () => {
 
     const pending = retryWhileOccupied('s1', run);
     await vi.waitFor(() => expect(useConfirmDialog().current.value?.title).toBe('warnings.sessionOccupied.title'));
+    expect(takeoverSessionLock).toHaveBeenCalledWith('s1', { mode: 'inspect' });
     useConfirmDialog().settle(true);
     await vi.waitFor(() => expect(useConfirmDialog().current.value?.title).toBe('warnings.sessionOccupied.stillTitle'));
+    expect(useConfirmDialog().current.value?.blocks).toEqual([
+      { type: 'text', text: 'warnings.sessionOccupied.activityAwaitingInteraction' },
+      { type: 'text', text: 'warnings.sessionOccupied.bgListTitle({"count":1})' },
+      {
+        type: 'list',
+        items: ['warnings.sessionOccupied.bgTaskLine({"tool":"Bash","label":"pnpm dev","duration":"1m 5s"})'],
+      },
+      { type: 'text', text: 'warnings.sessionOccupied.takingOverHint' },
+    ]);
     await useConfirmDialog().runAction();
 
     await expect(pending).resolves.toBe('done');
-    expect(takeoverSessionLock).toHaveBeenCalledTimes(1);
-    expect(takeoverSessionLock).toHaveBeenCalledWith('s1', { mode: 'graceful' });
+    expect(takeoverSessionLock).toHaveBeenCalledTimes(2);
+    expect(takeoverSessionLock).toHaveBeenNthCalledWith(2, 's1', { mode: 'graceful' });
     expect(run).toHaveBeenCalledTimes(3);
     expect(useConfirmDialog().isConfirmOpen.value).toBe(false);
   });
@@ -136,8 +160,8 @@ describe('session takeover UIUX orchestration', () => {
     await useConfirmDialog().runAction();
 
     await expect(pending).rejects.toBe(err);
-    expect(takeoverSessionLock).toHaveBeenCalledTimes(1);
-    expect(takeoverSessionLock).toHaveBeenCalledWith('s1', { mode: 'graceful' });
+    expect(takeoverSessionLock).toHaveBeenCalledTimes(2);
+    expect(takeoverSessionLock).toHaveBeenNthCalledWith(2, 's1', { mode: 'graceful' });
     expect(run).toHaveBeenCalledTimes(2);
     expect(useConfirmDialog().isConfirmOpen.value).toBe(false);
     const lastWarning = warningsStore().warnings.at(-1);
@@ -171,7 +195,7 @@ describe('session takeover UIUX orchestration', () => {
     await useConfirmDialog().runAction();
 
     await expect(pending).rejects.toBe(err);
-    expect(takeoverSessionLock).toHaveBeenCalledTimes(1);
+    expect(takeoverSessionLock).toHaveBeenCalledTimes(2);
     expect(run).toHaveBeenCalledTimes(2);
     expect(useConfirmDialog().isConfirmOpen.value).toBe(false);
     expect(warningsStore().warnings).toHaveLength(1);
