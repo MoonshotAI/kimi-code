@@ -298,6 +298,11 @@ export function reduceConversationFrame(
       return;
     case 'llm.requested': {
       const turn = findTurnByNumber(state, event.turnId) ?? unnumberedOpenTurn(state);
+      if (turn?.retry !== undefined) turn.retry = { ...turn.retry, delay_ms: 0 };
+      return;
+    }
+    case 'llm.delta.part': {
+      const turn = findTurnByNumber(state, event.turnId) ?? unnumberedOpenTurn(state);
       if (turn !== undefined) turn.retry = undefined;
       return;
     }
@@ -431,7 +436,6 @@ export function reduceConversationFrame(
     case 'hook.failed':
     case 'llm.delta.finish':
     case 'llm.delta.message_id':
-    case 'llm.delta.part':
     case 'llm.delta.request_id':
     case 'llm.delta.response_header':
     case 'llm.delta.timing':
