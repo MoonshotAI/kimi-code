@@ -1488,14 +1488,14 @@ const userPrompt = (id: string, text: string): ContextAppendMessage =>
 
 const loopEvent = (event: LoopRecordedEvent) => wireEvent({ type: 'context.append_loop_event', agentId: 'main', event });
 
-const emitCore = (h: FeedHarness, event: LoopEmitted): void => {
-  h.bus.publish(new AgentLoopEvent({ agentId: 'main', event }), h.agentContext);
+const emitCore = (h: FeedHarness, event: LoopEmitted, time?: number): void => {
+  h.bus.publish(new AgentLoopEvent({ agentId: 'main', event }, time), h.agentContext);
 };
 
 const streamPart = (
   h: FeedHarness,
   part: StreamedMessagePart,
-  options: { turnId?: number; step?: number; block?: number } = {},
+  options: { turnId?: number; step?: number; block?: number; time?: number } = {},
 ): void => {
   emitCore(h, {
     type: 'llm.delta.part',
@@ -1503,7 +1503,7 @@ const streamPart = (
     step: options.step ?? 1,
     block: options.block,
     part,
-  });
+  }, options.time);
 };
 
 const retryAttempt = (
@@ -1972,6 +1972,26 @@ describe('conversation feed', () => {
     const ended = h.events.flatMap((event) => (event.type === 'item.ended' && 'item' in event ? [event.item] : []));
     expect(ended.map((item) => item.item_id)).toEqual(['s1:0', 's1:1']);
     expect(ended[0]).toMatchObject({ type: 'reasoning', duration_ms: 1_500 });
+    h.dispatcher.dispose();
+  });
+
+  it('times a live thinking block up to its last delta, not to the end of the reply', async () => {
+    const h = feedHarness([]);
+    await runningTurn(h);
+
+    for (const [time, think] of [[1_000, 'look '], [2_000, 'around '], [4_000, 'first']] as const) streamPart(h, { type: 'think', think }, { block: 0, time });
+    for (const [time, text] of [[4_500, 'long '], [10_000, 'answer']] as const) streamPart(h, { type: 'text', text }, { block: 1, time });
+    emitCore(h, {
+      type: 'message.appended',
+      turnId: 0,
+      step: 1,
+      source: 'llm',
+      message: { role: 'assistant', content: [{ type: 'think', think: 'look around first' }, { type: 'text', text: 'long answer' }], toolCalls: [] },
+    }, 10_100);
+    await flushed();
+
+    const ended = h.events.flatMap((event) => (event.type === 'item.ended' && 'item' in event ? [event.item] : []));
+    expect(ended).toMatchObject([{ type: 'reasoning', started_at: iso(1_000), duration_ms: 3_000 }, { type: 'assistant_message', text: 'long answer' }]);
     h.dispatcher.dispose();
   });
 

@@ -46,6 +46,7 @@ import {
   type TakeOverAnswer,
   type TaskExpectation,
   type TaskPanelExpectation,
+  type ThinkingTime,
   type WaitExpectation,
   type WaitOutcome,
   type TaskStatus,
@@ -215,6 +216,8 @@ const MCP_AUTH_CARD = '.mcp-auth-card';
 const MCP_AUTH_URL = '.mcp-auth-url';
 const OPEN_MCP_AUTHORIZATION = 'Open authorization page';
 const MCP_AUTH_ENDINGS = ['No valid authorization link for', 'was cancelled.', 'did not finish.', 'expired.', 'could not connect to'];
+const THINKING_HEAD = '.think-head';
+const THINKING_TIME = /^Thinking(…)? (?:· )?(?:(\d+)m ?)?(?:(\d+)s)?$/;
 const TURN_FILES = '.turn-files';
 const ACTIVITY_RUN = '.activity-run';
 const ACTIVITY_SUMMARY = '.ar-sum';
@@ -2997,6 +3000,19 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (times > 1) {
       throw new Error(`expectReply() found ${JSON.stringify(text)} ${times} times in the replies of this turn; it must appear exactly once.\n${await this.describe()}`);
     }
+  }
+
+  async expectThinkingTime({ running = false, atLeast, atMost = Infinity }: ThinkingTime): Promise<void> {
+    const wanted = `the newest thinking to ${running ? 'be running for' : 'have taken'} ${atLeast} ${atMost === Infinity ? 'or more' : `to ${atMost}`} seconds`;
+    await observe<string>(wanted, {
+      read: async () => squashed((await this.conversation().locator(THINKING_HEAD).filter({ visible: true }).allInnerTexts()).at(-1) ?? 'no thinking'),
+      matches: (head) => {
+        const [time, live, minutes = 0, seconds = 0] = THINKING_TIME.exec(head) ?? [];
+        const shown = Number(minutes) * 60 + Number(seconds);
+        return time !== undefined && (live !== undefined) === running && shown >= atLeast && shown <= atMost;
+      },
+      difference: async (head) => `expectThinkingTime() wanted ${wanted}, but the conversation shows ${JSON.stringify(head)}.\n${await this.describe()}`,
+    });
   }
 
   async expectReplyPicture(alt: string, color: PictureColor): Promise<void> {

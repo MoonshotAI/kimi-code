@@ -7,7 +7,6 @@ import { held, say } from '@moonshot-ai/testkit/model';
 import { test as base, describe, expect } from 'vitest';
 
 import { scenarioFixtures, type ScenarioFixtures } from './support/scenario';
-import { withoutThinkingTime } from './support/turns';
 
 const BLOCK_REASON = 'forbidden by policy';
 const GATE_HOOK_SOURCE = [
@@ -224,6 +223,6 @@ describe('hooks over KAP', () => {
     expect(requests[1]?.userTextsSinceReply.at(-1)).toBe('steer the survivor');
 
     await kap.restart();
-    expect(withoutThinkingTime(await kap.turns(session.id))).toEqual(withoutThinkingTime(turns));
+    expect(await kap.turns(session.id)).toEqual(turns);
   });
 });
