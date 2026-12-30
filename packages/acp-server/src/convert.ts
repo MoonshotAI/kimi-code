@@ -22,9 +22,16 @@ export interface AcpImage {
   readonly data: string;
 }
 
+/** ACP `annotations.audience`: when present, the block only goes to the listed roles. */
+function isAssistantVisible(block: ContentBlock): boolean {
+  const audience = block.annotations?.audience;
+  return audience === undefined || audience === null || audience.includes('assistant');
+}
+
 export function acpBlocksToContentParts(blocks: readonly ContentBlock[]): readonly ContentPart[] {
   const out: ContentPart[] = [];
   for (const block of blocks) {
+    if (!isAssistantVisible(block)) continue;
     if (block.type === 'text') {
       out.push({ type: 'text', text: block.text });
       continue;
@@ -70,6 +77,7 @@ export function acpBlocksToContentParts(blocks: readonly ContentBlock[]): readon
 
 export function unreadableAttachments(blocks: readonly ContentBlock[]): string[] {
   return blocks.flatMap((block) => {
+    if (!isAssistantVisible(block)) return [];
     if (block.type === 'audio') return [`audio (${block.mimeType})`];
     if (block.type !== 'resource' || 'text' in block.resource) return [];
     const { uri, mimeType } = block.resource;
