@@ -382,6 +382,42 @@ if (!process.argv.some((arg) => arg.includes('--probe'))) process.stdin.resume()
     ),
   );
 
+  it('looks up missing versions only when no compatible candidate was found', () =>
+    withFakeSsh(`
+const cmd = process.argv.at(-1);
+if (cmd.endsWith('--version')) {
+  if (cmd.includes('/opt/legacy/kimi')) console.log('2.10.0');
+} else {
+  console.log('__KAP_CAND__/opt/legacy/kimi');
+  console.log("error: unknown option '--probe'");
+  console.log('__KAP_END__1');
+  console.log('__KAP_CAND__/opt/other/kimi');
+  console.log('__KIMI_ENSURE_DAEMON__' + JSON.stringify({
+    protocol: process.argv.at(-2) === 'mixed' ? ${String(HOST_PROTOCOL_VERSION)} : 0,
+    api_level: ${String(HOST_API_LEVEL)}, version: '2.9.0',
+  }));
+  console.log('__KAP_END__0');
+}
+`, async (ssh) => {
+      const mixed = new SshKapBridge({ host: 'mixed' }, { sshProgram: ssh });
+      const outdated = new SshKapBridge({ host: 'old' }, { sshProgram: ssh });
+      try {
+        await mixed.probe();
+        expect(fakeSshChildren.get(ssh)).toHaveLength(1);
+
+        await expect(outdated.probe()).rejects.toMatchObject({
+          failure: 'executor_outdated',
+          remoteVersion: '2.10.0',
+          message: expect.stringContaining('/opt/legacy/kimi (2.10.0), /opt/other/kimi (2.9.0)'),
+        });
+        expect(fakeSshChildren.get(ssh)).toHaveLength(3);
+      } finally {
+        mixed.dispose();
+        outdated.dispose();
+      }
+    }),
+  );
+
   it('passes multiplexing options to ssh probes on POSIX hosts and omits them on Windows', () =>
     withFakeSsh('process.exitCode = 1;', async (ssh) => {
       const posixBridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, platform: 'darwin' });
@@ -1381,8 +1417,13 @@ const host = process.argv[process.argv.length - 2];
 appendFileSync(${JSON.stringify(join(dir, 'cmds'))}, JSON.stringify(cmd) + '\\n');
 const mode = existsSync(${JSON.stringify(join(dir, 'mode'))}) ? readFileSync(${JSON.stringify(join(dir, 'mode'))}, 'utf8').trim() : 'ok';
 if (cmd.includes('for p in ')) {
-  if (host === 'win-gitbash') {
+  if (host === 'win-gitbash' || host === 'win-ok') {
     console.log('__KAP_OS__%OS% msys /c/Users/alice');
+    if (host === 'win-ok') {
+      console.log('__KAP_CAND__/usr/bin/kimi');
+      console.log("error: unknown option '--probe'");
+      console.log('__KAP_END__1');
+    }
   } else {
     console.error('p was unexpected at this time.');
     process.exitCode = 1;

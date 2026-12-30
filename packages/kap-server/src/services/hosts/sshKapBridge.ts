@@ -458,7 +458,13 @@ export class SshKapBridge {
           this.resolvedRemote = undefined;
           remote = undefined;
         } else {
-          if (error instanceof HostConnectError) throw await this.withOutdatedVersion(error, remote);
+          if (
+            error instanceof HostConnectError &&
+            error.failure === 'executor_outdated' && error.remoteVersion === undefined
+          ) {
+            const version = await this.readRemoteVersion(remote);
+            if (version !== undefined) throw new HostConnectError(error.failure, error.message, version);
+          }
           throw error;
         }
         retried = true;
@@ -476,7 +482,7 @@ export class SshKapBridge {
   private async discoverRemote(): Promise<Discovery> {
     const key = `${this.sshProgram}\0${this.entry.host}\0${this.entry.identityFile ?? ''}`;
     const shells: ResolvedRemote['shell'][] = powerShellHosts.has(key) ? ['powershell', 'posix'] : ['posix', 'powershell'];
-    const outdated: { bin: string; version?: string }[] = [];
+    const outdated: (ResolvedRemote & { version?: string })[] = [];
     let fallback: ResolvedRemote | undefined;
     let windows = false;
     for (const shell of shells) {
@@ -514,15 +520,19 @@ export class SshKapBridge {
           error = caught;
         }
         if (error.failure === 'executor_outdated') {
-          const { remoteVersion } = await this.withOutdatedVersion(error, remote);
-          outdated.push({ bin: remote.bin, version: remoteVersion });
+          outdated.push({ ...remote, version: error.remoteVersion });
         } else {
           fallback ??= remote;
         }
       }
       if (shell === 'powershell' || !windows) break;
     }
-    if (outdated.length > 0) throw outdatedCandidatesError(outdated);
+    if (outdated.length > 0) {
+      for (const candidate of outdated) {
+        candidate.version ??= await this.readRemoteVersion(candidate);
+      }
+      throw outdatedCandidatesError(outdated);
+    }
     if (fallback) return { remote: fallback, probed: false };
     throw new HostConnectError(
       windows ? 'executor_not_found_windows' : 'executor_not_found',
@@ -532,11 +542,10 @@ export class SshKapBridge {
     );
   }
 
-  private async withOutdatedVersion(error: HostConnectError, remote: ResolvedRemote): Promise<HostConnectError> {
-    if (this.disposed || error.failure !== 'executor_outdated' || error.remoteVersion !== undefined) return error;
+  private async readRemoteVersion(remote: ResolvedRemote): Promise<string | undefined> {
+    if (this.disposed) return undefined;
     const result = await this.collect(remoteKimiCommand(remote.bin, '--version', remote.shell), VERSION_TIMEOUT_MS);
-    const version = readVersionLine(result.stdout);
-    return version === undefined ? error : new HostConnectError(error.failure, error.message, version);
+    return readVersionLine(result.stdout);
   }
 
   private update(status: HostStatus, failure?: HostConnectFailure, error?: string): void {
