@@ -1,4 +1,4 @@
-import { predictionLane, read, say, suggest } from '@moonshot-ai/testkit/model';
+import { predictionLane, read, say, suggest, think } from '@moonshot-ai/testkit/model';
 
 import { expect, expectPredictionsKeepThePrefix, expectSummary, scenario, solidPng } from '../../support/scenario';
 
@@ -30,19 +30,19 @@ scenario(
       await expect.poll(() => predictions.requests()[before]?.state, { message: `「${prompt}」答完后，产品预测了一次下一句` }).toBe('finished');
     };
 
-    model.script(read('poster.png'), say('The poster is red.'));
+    model.script(think('Look at it first.', read('poster.png')), think('It is red.', say('The poster is red.')));
     await turn('What color is poster.png?', 'The poster is red.');
 
     await product.restart();
-    model.script(say('White text reads best.'));
+    model.script(think('White on red.', say('White text reads best.')));
     await turn('Which text color fits?', 'White text reads best.');
 
     await product.switchModel('Second Model');
-    model.script(say('A thin gold frame.'));
+    model.script(think('Gold fits.', say('A thin gold frame.')));
     await turn('And which frame?', 'A thin gold frame.');
 
     await product.compact();
-    model.script(say('Matte paper.'));
+    model.script(think('No glare.', say('Matte paper.')));
     await turn('Which paper?', 'Matte paper.');
 
     const [, withPicture, reopened, switched, compacted] = model.requests('main');
