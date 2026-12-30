@@ -8,6 +8,7 @@ import { Disposable } from '#/_base/di/lifecycle';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import {
+  CLIENT_CONFIG_MIN_REFRESH_INTERVAL_MS,
   IKimiCodeClientConfigService,
   type KimiCodeClientConfig,
 } from '#/app/kimiCodeClientConfig/kimiCodeClientConfig';
@@ -82,7 +83,7 @@ export class CloudSecondaryModelService
       clientConfigs.track({
         name: SECONDARY_MODEL_CLIENT_CONFIG_NAME,
         schema: cloudSecondaryModelConfigSchema,
-        minRefreshIntervalMs: 60_000,
+        minRefreshIntervalMs: CLIENT_CONFIG_MIN_REFRESH_INTERVAL_MS,
       }),
     );
     this.ready = this.tracked.ready;
