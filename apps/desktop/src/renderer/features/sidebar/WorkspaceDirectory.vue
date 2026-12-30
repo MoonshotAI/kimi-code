@@ -38,6 +38,10 @@ function onDirRenameEnter(e: KeyboardEvent): void {
   if (isImeKeyEvent(e)) return;
   confirmRenameWorkspace();
 }
+function onDirRenameEscape(e: KeyboardEvent): void {
+  if (isImeKeyEvent(e)) return;
+  cancelRenameWorkspace();
+}
 
 function setRenameInputRef(el: unknown): void {
   renameInputRef.value = el instanceof HTMLInputElement ? el : null;
@@ -74,7 +78,7 @@ function onWorkspaceMouseLeave(): void {
         class="ws-dir-rename"
         type="text"
         @keydown.enter.stop="onDirRenameEnter"
-        @keydown.esc.stop="cancelRenameWorkspace()"
+        @keydown.esc.stop="onDirRenameEscape"
         @blur="confirmRenameWorkspace()"
         @click.stop
       />

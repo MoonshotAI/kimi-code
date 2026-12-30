@@ -28,6 +28,7 @@ afterEach(() => {
   host = null;
   platform.windows = false;
   useFontPrefs().setFontPref('ui', { mode: 'kimi', families: [] });
+  useFontPrefs().setFontPref('terminal', { size: null });
 });
 
 const TARGETS: FontTarget[] = ['ui', 'transcript', 'code', 'terminal'];
@@ -81,6 +82,18 @@ describe('font settings child page', () => {
     expect(row('ui').querySelector('[data-icon="chevron-right"]')).not.toBeNull();
   });
 
+  it('keeps the terminal font size off the row and edits it on the child page', async () => {
+    useFontPrefs().setFontPref('terminal', { size: 16 });
+    const { row, page } = mount();
+    await flush();
+    expect(row('terminal').querySelector('input[role="spinbutton"]')).toBeNull();
+    expect(row('terminal').textContent).toContain('Same as code font');
+    expect(row('terminal').textContent).not.toContain('16px');
+    row('terminal').click();
+    await flush();
+    expect(page()?.querySelector('input[role="spinbutton"]')).not.toBeNull();
+  });
+
   it('opens the child page from a row and focuses its back link', async () => {
     const { row, page, back, overviewHidden } = mount();
     row('code').focus();
@@ -89,9 +102,9 @@ describe('font settings child page', () => {
     expect(overviewHidden()).toBe(true);
     expect(page()?.querySelector('.settings-subpage-title')?.textContent).toBe('Code font');
     expect(page()?.textContent).toContain('Code blocks, diffs, and file previews');
-    expect(back()?.textContent).toContain('Typefaces and Fonts');
-    expect(back()?.getAttribute('aria-label')).toBe('Back to Typefaces and Fonts');
-    expect(document.activeElement).toBe(back());
+    expect(back()?.textContent).toContain('General');
+    expect(back()?.getAttribute('aria-label')).toBe('Back to General');
+    expect(document.activeElement).toBe(row('code'));
     expect(page()?.querySelectorAll('[role="radio"]')).toHaveLength(3);
   });
 

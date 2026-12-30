@@ -54,6 +54,7 @@ import type {
   SkillSummary,
   PluginCommandDef,
   ThinkingEffort,
+  SessionAttachmentContent,
   UploadFileOptions,
   Unsubscribe,
 } from '#/types';
@@ -127,15 +128,20 @@ export class Session {
     return this.resumeState;
   }
 
+  /** @internal */
+  useSummary(summary: ResumedSessionSummary): void {
+    this._workDir = summary.workDir;
+    this.summary = summary;
+    this.resumeState = resumeStateFromSummary(summary);
+  }
+
   async reloadSession(options?: ReloadSessionOptions): Promise<ResumedSessionSummary> {
     this.ensureOpen();
     const summary = await this.rpc.reloadSession({
       sessionId: this.id,
       forcePluginSessionStartReminder: options?.forcePluginSessionStartReminder,
     });
-    this._workDir = summary.workDir;
-    this.summary = summary;
-    this.resumeState = resumeStateFromSummary(summary);
+    this.useSummary(summary);
     return summary;
   }
 
@@ -145,9 +151,7 @@ export class Session {
       sessionId: this.id,
       workDir,
     });
-    this._workDir = summary.workDir;
-    this.summary = summary;
-    this.resumeState = resumeStateFromSummary(summary);
+    this.useSummary(summary);
     return summary;
   }
 
@@ -180,9 +184,7 @@ export class Session {
     this.ensureOpen();
     this.staleReloadHandler = handler;
     this.rpc.setStaleReloadHandler(this.id, async (summary) => {
-      this._workDir = summary.workDir;
-      this.summary = summary;
-      this.resumeState = resumeStateFromSummary(summary);
+      this.useSummary(summary);
       await this.staleReloadHandler?.();
     });
   }
@@ -286,7 +288,11 @@ export class Session {
       path: normalized,
       persist: options?.persist ?? true,
     });
-    this.summary = { ...this.requireSummary(), additionalDirs: result.additionalDirs };
+    this.summary = {
+      ...this.requireSummary(),
+      additionalDirs: result.additionalDirs,
+      sessionAdditionalDirs: result.sessionAdditionalDirs,
+    };
     return result;
   }
 
@@ -297,7 +303,7 @@ export class Session {
 
   async predictNextPrompt(input: {
     predictionId: string;
-    expectedTurnId: number;
+    expectedTurnId?: number;
   }): Promise<string | null> {
     this.ensureOpen();
     return this.rpc.predictNextPrompt({ sessionId: this.id, ...input });
@@ -334,6 +340,11 @@ export class Session {
   async attachFile(data: Uint8Array, options: Pick<UploadFileOptions, 'name' | 'mimeType'>): Promise<string> {
     this.ensureOpen();
     return this.rpc.attachFile({ sessionId: this.id, data, options });
+  }
+
+  async readAttachment(fileId: string): Promise<SessionAttachmentContent | undefined> {
+    this.ensureOpen();
+    return this.rpc.readAttachment({ sessionId: this.id, fileId });
   }
 
   async getEnvironment(): Promise<AgentEnvironmentBinding> {

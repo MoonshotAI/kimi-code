@@ -9,7 +9,6 @@ const clientState = vi.hoisted(() => ({
   activeSessionId: null as null | { value: string | null },
   working: null as null | { value: boolean },
   status: null as null | { value: ConversationStatus | null },
-  thinking: null as null | { value: string },
   models: null as null | { value: AppModel[] },
   recentModelIds: null as null | { value: string[] },
   selectModel: vi.fn(async (id: string) => {
@@ -47,6 +46,77 @@ function defaultModels(): AppModel[] {
   ];
 }
 
+vi.mock('../../../src/renderer/client/composables/useConversationStatus', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useConversationStatus')>()),
+    useConversationStatus: () => ({ status: clientState.status! }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables/useModelProvider', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useModelProvider')>()),
+    useModelProvider: () => ({
+      models: clientState.models!,
+      recentModelIds: clientState.recentModelIds!,
+      skillsByWorkspace: { value: {} },
+      loadSkillsForWorkspace: vi.fn(),
+      refreshAllProviders: clientState.refreshAllProviders,
+    }),
+    useChatGate: () => ({ chatGateVerdict: vue.ref('ok') }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables/useActiveSkills', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useActiveSkills')>()),
+    useActiveSkills: () => ({ skills: vue.ref([]), skillsLoaded: vue.ref(true) }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables/useModelSwitching', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useModelSwitching')>()),
+    useModelSwitching: () => ({
+      setThinking: clientState.setThinking,
+      selectModel: clientState.selectModel,
+      setSessionModel: clientState.setSessionModel,
+      saveModelSelection: clientState.saveModelSelection,
+    }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables/usePromptPipeline', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/usePromptPipeline')>()),
+    usePromptPipeline: () => ({ uploadImage: vi.fn() }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables/useSessionActivity', async (importOriginal) => {
+  const vue = await import('vue');
+  const actual = await importOriginal<typeof import('../../../src/renderer/client/composables/useSessionActivity')>();
+  return {
+    ...actual,
+    useSessionActivity: () => ({
+      ...actual.useSessionActivity(),
+      activity: vue.ref('running'),
+      working: clientState.working!,
+      isStartingFirstPrompt: vue.ref(false),
+      inFlight: vue.ref(false),
+    }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables/useConversationViews', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useConversationViews')>()),
+    useConversationViews: () => ({ goal: vue.ref(null), activationBadges: vue.ref([]) }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables/useActiveSession', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useActiveSession')>()),
+    useActiveSession: () => ({ activeSessionId: clientState.activeSessionId! }),
+  };
+});
 vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const vue = await import('vue');
@@ -60,50 +130,10 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
     ctxUsed: 76200,
     ctxMax: 262144,
   });
-  clientState.thinking = vue.ref('max');
   clientState.recentModelIds = vue.ref<string[]>([]);
   clientState.models = vue.ref<AppModel[]>(defaultModels());
   return {
     ...actual,
-    useKimiWebClient: () => ({
-      activeSessionId: clientState.activeSessionId!,
-      activity: vue.ref('running'),
-      working: clientState.working!,
-      isStartingFirstPrompt: vue.ref(false),
-      inFlight: vue.ref(false),
-      queued: vue.ref([]),
-      uploadImage: vi.fn(),
-      status: clientState.status!,
-      thinking: clientState.thinking!,
-      planMode: vue.ref(false),
-      planArmed: vue.ref(false),
-      swarmMode: vue.ref(false),
-      towerMode: vue.ref(false),
-      goalMode: vue.ref(false),
-      goal: vue.ref(null),
-      activationBadges: vue.ref([]),
-      models: clientState.models!,
-      recentModelIds: clientState.recentModelIds!,
-      skills: vue.ref([]),
-      skillsLoaded: vue.ref(true),
-      chatGateVerdict: vue.ref('ok'),
-      experimentalFlags: vue.ref({}),
-      promptPrediction: vue.ref(null),
-      acceptPromptPrediction: vi.fn(() => null),
-      handlePromptPredictionInput: vi.fn(),
-      handlePromptPredictionSubmit: vi.fn(),
-      notify: vi.fn(),
-      toggleGoalMode: vi.fn(),
-      togglePlanMode: vi.fn(),
-      toggleSwarmMode: vi.fn(),
-      toggleTowerMode: vi.fn(),
-      setThinking: clientState.setThinking,
-      setPermission: vi.fn(),
-      selectModel: clientState.selectModel,
-      setSessionModel: clientState.setSessionModel,
-      saveModelSelection: clientState.saveModelSelection,
-      refreshAllProviders: clientState.refreshAllProviders,
-    }),
     getClientApi: () => ({
       getSessionContextSummary: vi.fn(async () => ({
         session_id: 'sess-1',
@@ -249,6 +279,8 @@ async function mountComposer(viewportWidth: number, viewportHeight: number): Pro
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: viewportWidth });
   Object.defineProperty(window, 'innerHeight', { configurable: true, value: viewportHeight });
   await installFakeClientApi();
+  const { modeStore } = await import('../../../src/renderer/client/stores');
+  modeStore().thinking = 'max';
   const { default: Composer } = await import('../../../src/renderer/features/composer/Composer.vue');
   composerInstance = undefined;
   app = createApp({
@@ -263,6 +295,7 @@ async function mountComposer(viewportWidth: number, viewportHeight: number): Pro
 async function mountComposerWithNativeMenu(): Promise<{
   dispatchModelAction: (action: ModelSelectMenuAction) => void;
   closeMenu: (reason?: string) => void;
+  modelNativeCloseCount: () => number;
 }> {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 });
   Object.defineProperty(window, 'innerHeight', { configurable: true, value: 820 });
@@ -273,6 +306,7 @@ async function mountComposerWithNativeMenu(): Promise<{
   ]);
   let dispatchModelAction: (action: ModelSelectMenuAction) => void = () => {};
   let closeMenu: (reason?: string) => void = () => {};
+  let modelCloseCount = 0;
   app = createApp({
     render: () => h(Composer, { ref: (el) => { composerInstance = el as typeof composerInstance; } }),
   });
@@ -291,7 +325,11 @@ async function mountComposerWithNativeMenu(): Promise<{
         available: true,
         open,
         toggle: () => { open.value = !open.value; },
-        close: () => { open.value = false; },
+        close: () => {
+          if (!open.value) return;
+          if (options.modelMenu !== undefined) modelCloseCount += 1;
+          open.value = false;
+        },
         refresh: () => {},
       };
     },
@@ -301,6 +339,7 @@ async function mountComposerWithNativeMenu(): Promise<{
   return {
     dispatchModelAction: (action) => dispatchModelAction(action),
     closeMenu: (reason?: string) => closeMenu(reason),
+    modelNativeCloseCount: () => modelCloseCount,
   };
 }
 
@@ -309,11 +348,6 @@ function mockUncrushedToolbar(): void {
   Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable: true, value: 100 });
   const toolbar = host.querySelector<HTMLElement>('.toolbar');
   if (toolbar) mockRect(toolbar, { left: 0, right: 1000, width: 1000, top: 0, bottom: 44, height: 44 });
-}
-
-async function setContextInspectorEnabled(enabled: boolean): Promise<void> {
-  const { useContextInspector } = await import('../../../src/renderer/core/composables');
-  useContextInspector().setContextInspectorEnabled(enabled);
 }
 
 describe('Composer model pill retirement', () => {
@@ -331,24 +365,8 @@ describe('Composer model pill retirement', () => {
 });
 
 describe('Composer context ring', () => {
-  it('stays a static usage indicator while the context inspector is off', async () => {
-    isMobileViewport = false;
-    await setContextInspectorEnabled(false);
-    await mountComposer(1200, 820);
-
-    const ring = host.querySelector<HTMLElement>('.ctx-group')!;
-    expect(ring.tagName).toBe('SPAN');
-    expect(ring.getAttribute('role')).toBe('img');
-    expect(ring.getAttribute('aria-label')).toMatch(/^使用 .+ tokens \(30%\)$/);
-
-    ring.click();
-    await nextTick();
-    expect(host.querySelector('.ctx-card')).toBeNull();
-  });
-
   it('opens the context card on mouse hover without a tooltip and keeps it open across the card gap', async () => {
     isMobileViewport = false;
-    await setContextInspectorEnabled(true);
     await mountComposer(1200, 820);
 
     vi.useFakeTimers();
@@ -384,9 +402,49 @@ describe('Composer context ring', () => {
     }
   });
 
+  it('stays closed when the ring appears under a resting mouse, and opens once the mouse comes back to it', async () => {
+    isMobileViewport = false;
+    await mountComposer(1200, 820);
+    const ring = host.querySelector<HTMLButtonElement>('.ctx-trigger')!;
+    const mouse = (target: EventTarget, type: string, clientX: number) => {
+      const event = new Event(type, { bubbles: type === 'pointermove' });
+      Object.defineProperties(event, { pointerType: { value: 'mouse' }, clientX: { value: clientX }, clientY: { value: 500 } });
+      target.dispatchEvent(event);
+    };
+
+    mouse(document.body, 'pointermove', 300);
+    mouse(ring, 'pointerenter', 300);
+    await nextTick();
+    expect(host.querySelector('.ctx-card')).toBeNull();
+    expect(ring.getAttribute('aria-expanded')).toBe('false');
+
+    mouse(ring, 'pointermove', 302);
+    mouse(ring, 'pointerleave', 330);
+    mouse(document.body, 'pointermove', 330);
+    mouse(ring, 'pointerenter', 302);
+    await nextTick();
+    expect(host.querySelector('.ctx-card')).not.toBeNull();
+  });
+
+  it('opens the card on a click while the mouse rests where the ring appeared', async () => {
+    isMobileViewport = false;
+    await mountComposer(1200, 820);
+    const ring = host.querySelector<HTMLButtonElement>('.ctx-trigger')!;
+    for (const [target, type] of [[document.body, 'pointermove'], [ring, 'pointerenter']] as const) {
+      const event = new Event(type, { bubbles: type === 'pointermove' });
+      Object.defineProperties(event, { pointerType: { value: 'mouse' }, clientX: { value: 300 }, clientY: { value: 500 } });
+      target.dispatchEvent(event);
+    }
+    ring.click();
+    await nextTick();
+    expect(ring.getAttribute('aria-expanded')).toBe('true');
+    ring.click();
+    await nextTick();
+    expect(ring.getAttribute('aria-expanded')).toBe('false');
+  });
+
   it('closes the card with Escape while focus stays on the ring', async () => {
     isMobileViewport = false;
-    await setContextInspectorEnabled(true);
     await mountComposer(1200, 820);
 
     const ring = host.querySelector<HTMLButtonElement>('.ctx-group')!;
@@ -408,7 +466,6 @@ describe('Composer recent model menu', () => {
   beforeEach(() => {
     isMobileViewport = false;
     clientState.activeSessionId!.value = 'sess-1';
-    clientState.thinking!.value = 'max';
     clientState.status!.value = {
       connected: true,
       model: 'GPT-6.1 Sol',
@@ -770,6 +827,51 @@ describe('Composer recent model menu', () => {
     expect(clientState.setSessionModel).toHaveBeenCalledWith('sess-bg', 'gpt-6-astra', 'high');
   });
 
+  it('keeps an open native model menu open on host window resize events', async () => {
+    const nativeMenu = await mountComposerWithNativeMenu();
+    mockUncrushedToolbar();
+
+    const modelPill = host.querySelector<HTMLButtonElement>('.model-pill')!;
+    modelPill.click();
+    await nextTick();
+    await nextTick();
+    expect(modelPill.getAttribute('aria-expanded')).toBe('true');
+
+    const closesBeforeResize = nativeMenu.modelNativeCloseCount();
+    window.dispatchEvent(new Event('resize'));
+    await nextTick();
+    await nextTick();
+
+    expect(nativeMenu.modelNativeCloseCount()).toBe(closesBeforeResize);
+    expect(modelPill.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('commits a staged native model selection when reopened before the close acknowledgement arrives', async () => {
+    const nativeMenu = await mountComposerWithNativeMenu();
+    mockUncrushedToolbar();
+
+    const modelPill = host.querySelector<HTMLButtonElement>('.model-pill')!;
+    modelPill.click();
+    await nextTick();
+    await nextTick();
+
+    nativeMenu.dispatchModelAction({ type: 'select-model', modelId: 'gpt-6-astra', effort: 'low' });
+    await nextTick();
+
+    modelPill.click();
+    await nextTick();
+    expect(modelPill.getAttribute('aria-expanded')).toBe('false');
+
+    modelPill.click();
+    await nextTick();
+    await nextTick();
+    expect(modelPill.getAttribute('aria-expanded')).toBe('true');
+
+    await vi.waitFor(() => expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra'));
+    expect(clientState.selectModel).toHaveBeenCalledTimes(1);
+    expect(clientState.setThinking).toHaveBeenCalledWith('low');
+  });
+
   it('previews staged model and effort on the outer pill until the native menu closes', async () => {
     const nativeMenu = await mountComposerWithNativeMenu();
     mockUncrushedToolbar();
@@ -832,6 +934,12 @@ describe('Composer recent model menu', () => {
     expect(modelPill.querySelector('.think-suffix')?.textContent).toBe(' · Max');
     expect(clientState.selectModel).not.toHaveBeenCalled();
     expect(clientState.setThinking).not.toHaveBeenCalled();
+
+    modelPill.click();
+    await nextTick();
+    await nextTick();
+    expect(modelPill.getAttribute('aria-expanded')).toBe('true');
+    expect(clientState.selectModel).not.toHaveBeenCalled();
   });
 
   it('updates the collapsed pill label during preview and restores it when dismissed', async () => {
@@ -890,7 +998,6 @@ describe('Composer recent model menu', () => {
 describe('Composer toolbar popup viewport clamping', () => {
   beforeEach(() => {
     clientState.activeSessionId!.value = 'sess-1';
-    clientState.thinking!.value = 'max';
     clientState.status!.value = {
       connected: true,
       model: 'GPT-6.1 Sol',
@@ -1058,7 +1165,6 @@ describe('Composer toolbar popup viewport clamping', () => {
 
   it('centers the context ring card above the ring and clamps it within toolbar bounds', async () => {
     isMobileViewport = false;
-    await setContextInspectorEnabled(true);
     await mountComposer(1200, 820);
 
     const toolbar = host.querySelector<HTMLElement>('.toolbar')!;

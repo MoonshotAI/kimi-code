@@ -223,14 +223,24 @@ it('tools that come, go or change during a session are announced once, and a cha
   expect(announced(last())).toEqual(history);
   expect(saysEmpty(last())).toBe(0);
 
+  const updatedInput = {
+    type: 'object',
+    properties: { title: { type: 'string' }, notify: { type: 'boolean', default: true } },
+    required: ['title'],
+  };
   await change('docs', (server) => {
-    server.updateTool('write', { inputSchema: takes('title'), description: 'Runs the new write.' });
+    server.updateTool('write', { inputSchema: updatedInput, description: 'Runs the new write.' });
     server.updateTool('archive', { description: 'Runs the new archive.' });
   });
-  const calls = () => servers.docs!.requests.filter(({ rpcMethods }) => rpcMethods.includes('tools/call')).length;
-  expect(await ask(use('mcp__docs__write'), select('mcp__docs__write', 'mcp__docs__archive'), use('mcp__docs__write', { title: 'x' })))
+  const draft = { title: 'Draft', notify: false };
+  expect(await ask(use('mcp__docs__write'), select('mcp__docs__write', 'mcp__docs__archive'), use('mcp__docs__write', draft)))
     .toEqual([failed(mustReload('mcp__docs__write')), 'Loaded: mcp__docs__write, mcp__docs__archive', 'write ran']);
-  expect(calls()).toBe(2);
+  const beforeWrite = requests().at(-2)!.body as { messages: readonly SentMessage[] };
+  const write = beforeWrite.messages.flatMap(({ tools }) => tools ?? []).findLast((tool) => tool.function.name === 'mcp__docs__write');
+  expect(write?.function.parameters).toMatchObject(updatedInput);
+  const calls = servers.docs!.requests.filter(({ rpcMethods }) => rpcMethods.includes('tools/call'));
+  expect(calls).toHaveLength(2);
+  expect(JSON.parse(calls[1]!.body)).toMatchObject({ params: { name: 'write', arguments: draft } });
   history.push('removed mcp__docs__write; added mcp__docs__write');
   const seen = [
     'mcp__docs__write(text): Runs write.',
@@ -506,7 +516,8 @@ it('a model that cannot load tools gets them all up front and never sees the loa
   await change('crm', (server) => server.updateTool('lookup', { inputSchema: takes('id') }));
   await ask();
   expect(last().view.tools).toEqual(given);
-  expect(announced(last())).toEqual(['added mcp__docs__archive; removed mcp__docs__search']);
+  expect(announced(last())).toEqual(['removed mcp__docs__search']);
+  expect(last().texts('user').filter((text) => text.includes('<tools_unavailable>\nmcp__docs__archive\n</tools_unavailable>'))).toHaveLength(1);
   expect(updates(last())).toEqual(['mcp__crm__lookup']);
   const cannotLoad = 'The current model cannot load runtime tool additions with select_tools. Do not call select_tools. Use the tool definitions provided in this request.';
   expect(last().texts('user').filter((text) => text.includes(cannotLoad))).toHaveLength(1);
@@ -524,7 +535,7 @@ it('a model that cannot load tools gets them all up front and never sees the loa
   session.configure({ modelCapabilities: CANNOT_LOAD });
   expect(await ask(use('mcp__docs__write', { title: 'x' }))).toEqual(['write ran']);
   expect(last().view.tools).toEqual(given);
-  expect(announced(last())).toEqual(['added mcp__docs__archive; removed mcp__docs__search', 'added mcp__docs__write; removed mcp__docs__write']);
+  expect(announced(last())).toEqual(['removed mcp__docs__search', 'added mcp__docs__write; removed mcp__docs__write']);
   expect(definitions(last())).toEqual([]);
   expect(last().view.messages.flatMap(({ calls }) => calls.map(({ name }) => name)))
     .toEqual(['mcp__docs__write', 'mcp__crm__lookup', 'mcp__docs__archive', 'mcp__docs__write']);

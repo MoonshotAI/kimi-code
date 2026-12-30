@@ -9,7 +9,6 @@ import { IProjectLocalConfigService } from '#/app/projectLocalConfig/projectLoca
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { IProjectService } from '#/app/project/project';
 import { IProjectPersistence } from '#/app/project/projectPersistence';
-import type { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { IProjectStateService } from '#/project/state/projectState';
 import { IProjectContext } from '#/project/projectContext/projectContext';
 import { watchCandidates } from '#human/utils/watch';
@@ -24,10 +23,6 @@ const WATCH_DEBOUNCE_MS = 200;
 
 export const projectDirsFileDirsKey = defineState<readonly string[]>(
   'workspaceDirs.fileDirs',
-  () => [],
-);
-export const projectDirsEphemeralDirsKey = defineState<readonly string[]>(
-  'workspaceDirs.ephemeralDirs',
   () => [],
 );
 export const projectDirsRegistryDirsKey = defineState<readonly string[]>(
@@ -46,6 +41,7 @@ export class ProjectDirsService implements IProjectDirs {
   private projectRoot: string;
   private configPath: string;
   private readonly legacyProjectConfig: boolean;
+  private skippedFileDirs: readonly string[] = [];
   readonly ready: Promise<void>;
   private readonly onDidChangeEmitter = this._register(new Emitter<void>());
   readonly onDidChange: Event<void> = this.onDidChangeEmitter.event;
@@ -67,7 +63,6 @@ export class ProjectDirsService implements IProjectDirs {
     private readonly followsPrimary = environmentId === LOCAL_ENVIRONMENT_ID,
   ) {
     this.states.contributeState(projectDirsFileDirsKey);
-    this.states.contributeState(projectDirsEphemeralDirsKey);
     this.states.contributeState(projectDirsRegistryDirsKey);
     this.states.contributeState(projectDirsPrimaryByProjectKey);
     this.projectRoot = project.cwd;
@@ -96,14 +91,6 @@ export class ProjectDirsService implements IProjectDirs {
     this.states.set(projectDirsFileDirsKey, value);
   }
 
-  private get ephemeralDirs(): readonly string[] {
-    return this.states.get(projectDirsEphemeralDirsKey);
-  }
-
-  private set ephemeralDirs(value: readonly string[]) {
-    this.states.set(projectDirsEphemeralDirsKey, value);
-  }
-
   private get registryDirs(): readonly string[] {
     return this.states.get(projectDirsRegistryDirsKey);
   }
@@ -125,24 +112,16 @@ export class ProjectDirsService implements IProjectDirs {
     return this.primaryByWorkspace[this.project.workspaceId] ?? this.project.meta.root;
   }
 
-  get sharedAdditionalDirs(): readonly string[] {
+  get additionalDirs(): readonly string[] {
     return [...new Set([...this.fileDirs, ...this.registryDirs])];
   }
 
-  get additionalDirs(): readonly string[] {
-    return [...new Set([...this.sharedAdditionalDirs, ...this.ephemeralDirs])];
+  get skippedDirs(): readonly string[] {
+    return this.skippedFileDirs;
   }
 
   addDir(input: ProjectAddDirInput): Promise<ProjectAdditionalDirsResult> {
     return this.enqueue(() => this.applyAddDir(input));
-  }
-
-  mergeAdditionalDirs(baseDir: string, dirs: readonly string[]): Promise<void> {
-    if (dirs.length === 0) return Promise.resolve();
-    return this.enqueue(async () => {
-      const resolved = await this.localConfig.resolveAdditionalDirs(baseDir, dirs);
-      if (this.unionEphemeral(resolved)) this.fireChange();
-    });
   }
 
   reload(): Promise<void> {
@@ -164,39 +143,21 @@ export class ProjectDirsService implements IProjectDirs {
     });
   }
 
-  sessionInfo(): ISessionProjectInfo {
-    const currentDirs = (): readonly string[] => this.additionalDirs;
-    const currentPrimary = (): Readonly<Record<string, string>> => this.primaryByWorkspace;
-    return {
-      _serviceBrand: undefined,
-      ready: this.ready,
-      onDidChange: this.onDidChange,
-      get additionalDirs() {
-        return currentDirs();
-      },
-      get primaryByWorkspace() {
-        return currentPrimary();
-      },
-    };
-  }
-
   private async applyAddDir(input: ProjectAddDirInput): Promise<ProjectAdditionalDirsResult> {
-    const persist = input.persist ?? true;
-    const onDisk = await this.localConfig.readAdditionalDirs(this.primary);
+    const onDisk = await this.localConfig.readAdditionalDirs(this.primary, 'skipUnavailable');
     this.projectRoot = onDisk.projectRoot;
     this.configPath = onDisk.configPath;
 
     const resolved = await this.localConfig.resolveAdditionalDirs(this.primary, [
       input.path,
     ]);
-    const persisted = persist && (await this.registerDir(input.path, resolved[0]));
-    const unshared = persist ? resolved.filter((dir) => !this.sharesDir(dir)) : resolved;
-    if (this.unionEphemeral(unshared)) this.fireChange();
+    const persisted = await this.registerDir(input.path, resolved[0]);
     return {
       projectRoot: onDisk.projectRoot,
       configPath: onDisk.configPath,
       additionalDirs: this.additionalDirs,
       persisted,
+      unshared: resolved.filter((dir) => !this.sharesDir(dir)),
     };
   }
 
@@ -219,20 +180,21 @@ export class ProjectDirsService implements IProjectDirs {
 
   private sharesDir(dir: string): boolean {
     const dirKey = workspaceRootKey(dir);
-    return [this.primary, ...this.sharedAdditionalDirs].some((shared) => workspaceRootKey(shared) === dirKey);
+    return [this.primary, ...this.additionalDirs].some((shared) => workspaceRootKey(shared) === dirKey);
   }
 
   private async reloadFromDisk(): Promise<void> {
-    const onDisk = await this.localConfig.readAdditionalDirs(this.primary);
+    const onDisk = await this.localConfig.readAdditionalDirs(this.primary, 'skipUnavailable');
     this.projectRoot = onDisk.projectRoot;
     this.configPath = onDisk.configPath;
+    this.skippedFileDirs = onDisk.skippedDirs;
     if (this.setFileDirs(onDisk.additionalDirs)) this.fireChange();
   }
 
   private setFileDirs(dirs: readonly string[]): boolean {
-    const before = this.sharedAdditionalDirs;
+    const before = this.additionalDirs;
     this.fileDirs = dirs;
-    return !sameStringList(before, this.sharedAdditionalDirs);
+    return !sameStringList(before, this.additionalDirs);
   }
 
   private async reloadFromRegistry(): Promise<void> {
@@ -274,22 +236,16 @@ export class ProjectDirsService implements IProjectDirs {
         dirs.push(dir);
       }
     }
-    const beforeDirs = this.sharedAdditionalDirs;
+    const beforeDirs = this.additionalDirs;
     const beforePrimary = this.primaryByWorkspace;
     this.registryDirs = dirs;
     this.primaryByWorkspace = primary;
     if (
-      !sameStringList(beforeDirs, this.sharedAdditionalDirs) ||
+      !sameStringList(beforeDirs, this.additionalDirs) ||
       !samePrimaryByProject(beforePrimary, primary)
     ) {
       this.fireChange();
     }
-  }
-
-  private unionEphemeral(dirs: readonly string[]): boolean {
-    const before = this.additionalDirs;
-    this.ephemeralDirs = [...new Set([...this.ephemeralDirs, ...dirs])];
-    return !sameStringList(before, this.additionalDirs);
   }
 
   private fireChange(): void {

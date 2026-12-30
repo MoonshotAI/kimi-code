@@ -28,9 +28,8 @@ import type {
 import {
   CoreLoopEvent,
   onCoreTurnLifecycle,
-  type CoreTurnEndResult,
 } from '#/agent/loop/coreLoopEvent';
-import { TurnEnded } from '#/agent/loop/turnOps';
+import { TurnEnded, type TurnEndedPayload } from '#/agent/loop/turnOps';
 import { PromptAborted } from '#/agent/prompt/promptEvents';
 import type { ToolCallRejection } from '@moonshot-ai/core/tool/types';
 import {
@@ -689,9 +688,10 @@ function stopAfterBudgetReached(context: GoalOperationContext, ctx: StepStopping
     return 'none';
   }
   const maxSteps = context.runtime.get(IConfigService).get<LoopControl>(LOOP_CONTROL_SECTION)?.maxStepsPerTurn;
-  const finishReason = context.runtime.get(IAgentLoopService).snapshot().turn?.providerFinishReason ?? 'completed';
+  const finishReason = ctx.llm?.finish?.finishReason ?? 'completed';
   if (
-    finishReason === 'tool_calls' &&
+    (finishReason === 'tool_calls' || finishReason === 'completed') &&
+    ctx.tools.length > 0 &&
     !context.effects.budgetGraceTurns.has(ctx.turnId) &&
     hasStepBudgetRemaining(maxSteps, ctx.step)
   ) {
@@ -706,7 +706,7 @@ function stopAfterBudgetReached(context: GoalOperationContext, ctx: StepStopping
 
 async function handleTurnEnded(context: GoalOperationContext,
   turnId: number,
-  result: CoreTurnEndResult,
+  result: Pick<TurnEndedPayload, 'reason' | 'error'>,
 ): Promise<void> {
   const { goalId, lifecycleGoalId, starterTurn } = clearTurnTracking(context, turnId);
   const resumeContinuation = context.effects.resumeContinuation;
@@ -767,7 +767,7 @@ function clearTurnTracking(
 }
 
 async function settleAbnormalTurn(context: GoalOperationContext,
-  result: CoreTurnEndResult,
+  result: Pick<TurnEndedPayload, 'reason' | 'error'>,
   goalId: string,
 ): Promise<boolean> {
   if (!isActiveGoal(context, goalId)) return false;
@@ -1161,7 +1161,7 @@ function isTerminalUpdateGoalResult(
   return status === 'complete' || status === 'blocked';
 }
 
-function isMaxStepsTurnFailure(result: CoreTurnEndResult): boolean {
+function isMaxStepsTurnFailure(result: Pick<TurnEndedPayload, 'reason' | 'error'>): boolean {
   return (
     result.reason === 'failed' &&
     normalizeGoalErrorPayload(result.error).code === LoopErrors.codes.LOOP_MAX_STEPS_EXCEEDED
@@ -1210,13 +1210,13 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
     if (goalId === undefined) return false;
     const maxSteps = context.runtime.get(IConfigService).get<LoopControl>(LOOP_CONTROL_SECTION)?.maxStepsPerTurn;
     let stopTurn = false;
-    for (const tool of context.runtime.get(IAgentLoopService).stepTools()) {
-      const output = typeof tool.result?.output === 'string'
-        ? tool.result.output
-        : [...(tool.result?.output ?? tool.outcome.message.content)];
+    for (const tool of step.tools) {
+      const output = typeof tool.outcome.output === 'string'
+        ? tool.outcome.output
+        : [...tool.outcome.output];
       const result: AgentToolResultData = {
         output,
-        isError: tool.result?.isError ?? (tool.outcome.type === 'succeeded' ? undefined : true),
+        isError: tool.outcome.isError ?? (tool.outcome.type === 'succeeded' ? undefined : true),
       };
       const args = parseToolCallArguments(tool.toolCall.arguments).data;
       if (!isTerminalUpdateGoalResult(tool.toolCall.name, args, result)) continue;
@@ -1288,7 +1288,7 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
       }
       return undefined;
     },
-    turnEnded: (turnId: number, result: CoreTurnEndResult) => {
+    turnEnded: (turnId: number, result: Pick<TurnEndedPayload, 'reason' | 'error'>) => {
       const goalId = goalTurnTarget(context, turnId);
       void handleTurnEnded(context, turnId, result).catch(
         (error) => settleGoalAfterContinuationFailure(context, error, goalId),

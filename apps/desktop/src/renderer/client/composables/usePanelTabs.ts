@@ -4,12 +4,15 @@ import type { PromptEnvelopeContent } from '../client/types';
 import { computed, getCurrentScope, onScopeDispose, shallowRef, shallowReactive, ref, readonly, watch, watchEffect, type Ref } from 'vue';
 import type { BrowserPanelSession } from '../../core/client';
 import { panelCloseTargets } from '../panel/panelCloseTargets';
+import type { OpenChangesPanelOptions } from '../panel/panelApi';
+import { changesStore, changesViewKey } from '../stores/changes';
+import { sessionsStore } from '../stores/sessions';
 import { reorderedPanelTabs } from '../lib/panelTabDrag';
 import { defaultPanelStorage, onPanelBtwDestroyed, onPanelContextDestroyed, onPanelWorkspaceDestroyed, panelContextsOfWorkspace, readPanelSnapshot, removeStoredBtwTab, writePanelSnapshot, type PanelStorage, type StoredPanelSnapshot } from '../panel/panelPersistence';
 
 import type { AppTask } from '../../core/api';
-import type { MainView } from '../../core/lib';
-import type { AgentMember, ChatTurn, ConversationProjector, ToolStatus, TurnFileChange } from '../../core/client';
+import { isSafePluginImageUrl, type MainView } from '../../core/lib';
+import type { AgentMember, ChatTurn, ConversationProjector, ToolStatus } from '../../core/client';
 import type { Translator } from '../../core/contracts';
 import { createConversationProjector, toAgentMember } from '../../core/client';
 import { openingItem, turnResult } from '../../core/conversation';
@@ -28,7 +31,6 @@ import {
   type FileTabPayload,
   type PanelTabType,
   type PluginTabPayload,
-  type TurnDiffTabPayload,
 } from '../panel/panelRegistry';
 import { clampPanelWidth, panelMaxWidth, useViewportWidth } from './useViewportWidth';
 import { filesStore } from '../stores/files';
@@ -88,26 +90,10 @@ const PREVIEW_WIDTH_KEY = 'kimi-web.file-preview-width';
 export const PREVIEW_MIN = 320;
 const MAX_PARKED_BROWSER_TABS = 16;
 
-const SAFE_PLUGIN_TAB_DATA_IMAGE_RE =
-  /^data:image\/(?:svg\+xml|png|jpeg|jpg|gif|webp|avif|x-icon|vnd\.microsoft\.icon);(?:base64,[A-Za-z0-9+/=]+|utf8,.+)$/i;
-
 function isPluginTabCustomIconUrl(raw: string | undefined): raw is string {
   if (!raw) return false;
   const trimmed = raw.trim();
-  if (!trimmed) return false;
-  if (trimmed.startsWith('data:')) {
-    return trimmed.length <= 256 * 1024 && SAFE_PLUGIN_TAB_DATA_IMAGE_RE.test(trimmed);
-  }
-  if (trimmed.startsWith('/api/') || trimmed.startsWith('blob:')) return true;
-  if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
-    try {
-      const parsed = new URL(trimmed);
-      return parsed.protocol === 'https:' || parsed.protocol === 'http:';
-    } catch {
-      return false;
-    }
-  }
-  return false;
+  return trimmed.length > 0 && isSafePluginImageUrl(trimmed);
 }
 
 export function buildPluginTabPresentation(payload: PluginTabPayload): PanelTabPresentation | undefined {
@@ -146,6 +132,7 @@ export interface UsePanelTabsOptions {
   locale?: Ref<string>;
   onTabRemoved?: (tab: PanelTab) => void;
   storage?: PanelStorage;
+  suppressInitialOpen?: boolean;
   onBrowserSuspended?: (tab: PanelTab) => void;
   browserPersistence?: {
     load(): Promise<BrowserPanelSession[]>;
@@ -154,7 +141,7 @@ export interface UsePanelTabsOptions {
   };
 }
 
-export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBrowserSuspended, browserPersistence, storage = defaultPanelStorage() }: UsePanelTabsOptions) {
+export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBrowserSuspended, browserPersistence, storage = defaultPanelStorage(), suppressInitialOpen = false }: UsePanelTabsOptions) {
   const { viewportWidth } = useViewportWidth();
   const { activeWorkspaceId } = useWorkspaceViews();
   const { loadGitStatus } = useWorkspaceFiles();
@@ -233,7 +220,6 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     'agent',
     'diff',
     'files',
-    'turn-diff',
     'compaction',
     'btw',
     'term',
@@ -392,6 +378,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   );
 
   function openTab(type: PanelTabType, payload?: unknown): PanelTab {
+    suppressAutoOpen = false;
     const def = panelRegistry[type];
     let tab: PanelTab | undefined;
     if (def.policy === 'singleton') {
@@ -696,6 +683,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   }
 
   function showPanel(): void {
+    suppressAutoOpen = false;
     if (!panelAllowed.value) return;
     panelVisible.value = true;
     panelInteractionVersion.value += 1;
@@ -703,6 +691,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   }
 
   function toggleExpanded(): void {
+    suppressAutoOpen = false;
     if (!panelAllowed.value || !panelCanExpand.value) return;
     panelExpanded.value = !panelExpanded.value;
     if (panelExpanded.value) panelVisible.value = true;
@@ -937,12 +926,26 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     detailDiffPath.value = null;
   }
 
-  function openDiffDetail(root?: string): void {
+  function openDiffDetail(root?: string, options?: OpenChangesPanelOptions): void {
     const existing = panelTabs.value.find((tab) => tab.type === 'diff');
     const currentRoot = (existing?.payload as DiffTabPayload | undefined)?.root;
     if (!existing || currentRoot !== root) {
       resetDiffState();
       if (existing) filesStore().clearFileDiff();
+    }
+    const sessionId = client.activeSessionId.value;
+    if (sessionId !== null && (options?.scope !== undefined || options?.path !== undefined)) {
+      const resolvedRoot = root ?? sessionsStore().sessions.find((s) => s.id === sessionId)?.cwd;
+      const key = changesViewKey(sessionId, resolvedRoot);
+      if (options.scope !== undefined) {
+        changesStore().setScope(key, options.scope, {
+          turnNumber: options.turnNumber ?? undefined,
+          turnNumbers: options.turnNumbers,
+          commitSha: options.commitSha ?? undefined,
+          baseRef: options.baseRef ?? undefined,
+        });
+      }
+      if (options.path !== undefined) changesStore().panelStateOf(key).revealPath = options.path;
     }
     openTab('diff', root === undefined ? {} : { root } satisfies DiffTabPayload);
   }
@@ -957,45 +960,6 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     detailDiffPath.value = path;
     if (root === undefined) await loadFileDiff(path);
     else await loadFileDiff(path, { root });
-  }
-
-  function openTurnDiff(target: {
-    turnId: string;
-    daemonTurnId?: number;
-    sessionId?: string;
-    cwd?: string;
-    change: TurnFileChange;
-  }): void {
-    const source = client.turns.value.find((candidate) => candidate.id === target.turnId);
-    const sessionId = target.sessionId ?? source?.sessionId;
-    target = {
-      turnId: target.turnId,
-      daemonTurnId: target.daemonTurnId,
-      sessionId,
-      cwd: target.cwd,
-      change: target.change,
-    };
-    const active = activeTab.value;
-    const activePayload =
-      active?.type === 'turn-diff' ? (active.payload as TurnDiffTabPayload | undefined) : undefined;
-    if (
-      panelVisible.value &&
-      active != null &&
-      activePayload !== undefined &&
-      activePayload.sessionId === target.sessionId &&
-      activePayload.turnId === target.turnId &&
-      activePayload.change.path === target.change.path
-    ) {
-      closeTab(active.id);
-      return;
-    }
-    openTab('turn-diff', {
-      turnId: target.turnId,
-      daemonTurnId: target.daemonTurnId,
-      sessionId: target.sessionId,
-      cwd: target.cwd,
-      change: target.change,
-    } satisfies TurnDiffTabPayload);
   }
 
   function openFilePreview(target: FileTabPayload): void {
@@ -1256,6 +1220,20 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   }
 
   let nativeBrowserLayoutLoaded = false;
+  let suppressAutoOpen = suppressInitialOpen;
+  let suppressedSessionId: string | null = null;
+
+  function shouldSuppressOpenFor(contextKey: string): boolean {
+    if (!suppressAutoOpen) return false;
+    if (contextKey.startsWith(DRAFT_CONTEXT_PREFIX)) return true;
+    if (suppressedSessionId === null) {
+      suppressedSessionId = contextKey;
+      return true;
+    }
+    if (suppressedSessionId === contextKey) return true;
+    suppressAutoOpen = false;
+    return false;
+  }
 
   function withNativeBrowserTabs(snapshot: PanelSnapshot, native: readonly PanelTab[], activeBrowserId: string | null): PanelSnapshot {
     const browserIdOf = (tab: PanelTab): string => (tab.payload as BrowserTabPayload).browserId;
@@ -1324,13 +1302,14 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
         if (dedupKey !== null) survivorByKey.set(dedupKey, tab.id);
         if (snap.activeIndex === index) restoredActiveId = tab.id;
       });
+      const suppressOpen = shouldSuppressOpenFor(sessionId);
       if (panelTabs.value.length === 0) {
-        panelVisible.value = panelAllowed.value && snap.tabs.length === 0 && snap.visible;
+        panelVisible.value = !suppressOpen && panelAllowed.value && snap.tabs.length === 0 && snap.visible;
         panelExpanded.value = panelVisible.value && snap.expanded;
         return;
       }
       activeTabId.value = restoredActiveId ?? panelTabs.value.at(-1)!.id;
-      panelVisible.value = panelAllowed.value && snap.visible;
+      panelVisible.value = !suppressOpen && panelAllowed.value && snap.visible;
       panelExpanded.value = panelVisible.value && snap.expanded;
       syncAgentConversation();
     });
@@ -1605,7 +1584,6 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     openDiffDetail,
     closeDiffDetail,
     selectDiffFile,
-    openTurnDiff,
     openFilePreview,
     openFilesPanel,
     openPluginPanel,

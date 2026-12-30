@@ -90,7 +90,7 @@ describe('worktree list', () => {
   it('re-fetches the list while sizes are still being computed, a bounded number of times', async () => {
     vi.useFakeTimers();
     api.listWorktrees.mockResolvedValue({ items: [item('a', { sizeBytes: undefined })] });
-    await loadedStore();
+    const store = await loadedStore();
     expect(api.listWorktrees).toHaveBeenCalledTimes(1);
 
     await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS);
@@ -99,9 +99,27 @@ describe('worktree list', () => {
 
     await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS * (WORKTREE_SIZE_BACKFILL_MAX_ATTEMPTS + 3));
     expect(api.listWorktrees).toHaveBeenCalledTimes(1 + WORKTREE_SIZE_BACKFILL_MAX_ATTEMPTS);
+    expect(store.sizesPending).toBe(false);
+    expect(store.items[0]?.sizeStatus).toBe('failed');
   });
 
-  it('stops re-fetching once every size is known', async () => {
+  it('marks only unresolved legacy placeholders as failed when bounded polling exhausts', async () => {
+    vi.useFakeTimers();
+    api.listWorktrees.mockResolvedValue({
+      items: [item('a'), item('b', { sizeBytes: undefined })],
+    });
+    const store = await loadedStore();
+
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS * (WORKTREE_SIZE_BACKFILL_MAX_ATTEMPTS + 1));
+
+    expect(store.sizesPending).toBe(false);
+    expect(store.items[0]).toMatchObject({ name: 'a', sizeBytes: GB });
+    expect(store.items[0]?.sizeStatus).toBeUndefined();
+    expect(store.items[1]).toMatchObject({ name: 'b', sizeStatus: 'failed' });
+    expect(store.totalSizeBytes).toBe(GB);
+  });
+
+    it('stops re-fetching once every size is known', async () => {
     vi.useFakeTimers();
     api.listWorktrees
       .mockResolvedValueOnce({ items: [item('a', { sizeBytes: undefined })] })
@@ -114,7 +132,111 @@ describe('worktree list', () => {
     expect(store.items[0]?.sizeBytes).toBe(GB);
     expect(store.totalSizeBytes).toBe(GB);
   });
-});
+
+  it('keeps the cached list visible while revalidating in the background', async () => {
+    const store = await loadedStore();
+    const pending = Promise.withResolvers<WorktreeList>();
+    api.listWorktrees.mockReturnValueOnce(pending.promise);
+
+    const revalidating = store.load();
+    expect(store.loaded).toBe(true);
+    expect(store.items.map((entry) => entry.name)).toEqual(['a', 'b', 'c']);
+
+    pending.resolve(list([item('a'), item('b')], 2 * GB));
+    await revalidating;
+    expect(store.items.map((entry) => entry.name)).toEqual(['a', 'b']);
+  });
+
+  it('polls while explicit size statuses are pending or measuring and stops once settled', async () => {
+    vi.useFakeTimers();
+    api.listWorktrees
+      .mockResolvedValueOnce({
+        items: [
+          item('a', { sizeBytes: undefined, sizeStatus: 'measuring' }),
+          item('b', { sizeBytes: undefined, sizeStatus: 'pending' }),
+        ],
+      })
+      .mockResolvedValueOnce({
+        items: [
+          item('a', { sizeStatus: 'ready' }),
+          item('b', { sizeBytes: undefined, sizeStatus: 'measuring' }),
+        ],
+      })
+      .mockResolvedValue({
+        items: [item('a', { sizeStatus: 'ready' }), item('b', { sizeStatus: 'ready' })],
+        totalSizeBytes: 2 * GB,
+      });
+    const store = await loadedStore();
+    expect(store.sizesPending).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(2);
+    expect(store.sizesPending).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(3);
+    expect(store.sizesPending).toBe(false);
+    expect(store.totalSizeBytes).toBe(2 * GB);
+
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS * 10);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(3);
+  });
+
+  it('stops polling when a size measurement fails instead of retrying forever', async () => {
+    vi.useFakeTimers();
+    api.listWorktrees
+      .mockResolvedValueOnce({ items: [item('a', { sizeBytes: undefined, sizeStatus: 'measuring' })] })
+      .mockResolvedValue({ items: [item('a', { sizeBytes: undefined, sizeStatus: 'failed' })] });
+    const store = await loadedStore();
+
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS * 10);
+
+    expect(api.listWorktrees).toHaveBeenCalledTimes(2);
+    expect(store.sizesPending).toBe(false);
+    expect(store.items[0]?.sizeStatus).toBe('failed');
+  });
+
+  it('stops background size polling when the consumer leaves and resumes on refresh', async () => {
+    vi.useFakeTimers();
+    api.listWorktrees.mockResolvedValue({ items: [item('a', { sizeBytes: undefined, sizeStatus: 'pending' })] });
+    const store = freshStore();
+    const release = store.acquireSizeBackfill();
+    await store.load();
+
+    release();
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS * 3);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(1);
+
+    const reopen = store.acquireSizeBackfill();
+    await store.refreshSizes();
+    expect(api.listWorktrees).toHaveBeenLastCalledWith({ refreshSizes: true });
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(3);
+    expect(api.listWorktrees).toHaveBeenLastCalledWith(undefined);
+    reopen();
+  });
+
+      it('keeps polling until every size consumer releases its lease', async () => {
+    vi.useFakeTimers();
+    api.listWorktrees.mockResolvedValue({ items: [item('a', { sizeBytes: undefined, sizeStatus: 'pending' })] });
+    const store = await loadedStore();
+
+    const releaseReminder = store.acquireSizeBackfill();
+    const releasePanel = store.acquireSizeBackfill();
+    releasePanel();
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(2);
+
+    releasePanel();
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(3);
+
+    releaseReminder();
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS * 3);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(3);
+  });
+
+  });
 
 describe('worktree removal queue', () => {
   it('deletes one worktree at a time in order', async () => {
@@ -265,7 +387,7 @@ describe('worktree removal queue', () => {
 });
 
 describe('worktree disk reminder', () => {
-  it('reminds once at the threshold and persists the reminded level', async () => {
+        it('reminds once at the threshold and persists the reminded level', async () => {
     api.listWorktrees.mockResolvedValueOnce(list([], 5.4 * GB));
     const store = freshStore();
 
@@ -303,4 +425,65 @@ describe('worktree disk reminder', () => {
     await store.load();
     expect(store.shouldRemindDiskUsage).toBe(true);
   });
-});
+
+    it('shares an in-flight poll on revalidate and fetches again once idle', async () => {
+    vi.useFakeTimers();
+    const poll = Promise.withResolvers<WorktreeList>();
+    api.listWorktrees
+      .mockResolvedValueOnce({ items: [item('a', { sizeBytes: undefined, sizeStatus: 'measuring' })] })
+      .mockReturnValueOnce(poll.promise)
+      .mockResolvedValueOnce(list([item('a')], GB));
+    const store = await loadedStore();
+    const release = store.acquireSizeBackfill();
+
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(2);
+
+    const first = store.revalidate();
+    const second = store.revalidate();
+    expect(api.listWorktrees).toHaveBeenCalledTimes(2);
+
+    poll.resolve({ items: [item('a', { sizeBytes: 6 * GB, sizeStatus: 'ready' })], totalSizeBytes: 6 * GB });
+    expect(await first).toBe(true);
+    expect(await second).toBe(true);
+    expect(store.totalSizeBytes).toBe(6 * GB);
+
+    await store.revalidate();
+    expect(api.listWorktrees).toHaveBeenCalledTimes(3);
+    expect(store.totalSizeBytes).toBe(GB);
+    release();
+  });
+
+  it('derives a partial lower bound from ready sizes and preserves the reminded level when the server omits an exact total', async () => {
+    storage.set(STORAGE_KEYS.worktreeDiskRemindedLevel, '6');
+    api.listWorktrees.mockResolvedValueOnce({
+      items: [
+        item('known', { sizeBytes: 2 * GB, sizeStatus: 'ready' }),
+        item('broken', { sizeBytes: undefined, sizeStatus: 'failed' }),
+      ],
+    });
+    const store = await loadedStore();
+
+    expect(store.totalSizeBytes).toBe(2 * GB);
+    expect(store.sizesPartial).toBe(true);
+    expect(store.lastRemindedLevel).toBe(6);
+    store.markDiskUsageReminded();
+    expect(store.lastRemindedLevel).toBe(6);
+    expect(storage.get(STORAGE_KEYS.worktreeDiskRemindedLevel)).toBe('6');
+
+    api.listWorktrees.mockResolvedValueOnce(
+      list(
+        [
+          item('known', { sizeBytes: 2 * GB, sizeStatus: 'ready' }),
+          item('broken', { sizeBytes: 4 * GB, sizeStatus: 'ready' }),
+        ],
+        6 * GB,
+      ),
+    );
+    await store.refreshSizes();
+    expect(store.totalSizeBytes).toBe(6 * GB);
+    expect(store.shouldRemindDiskUsage).toBe(false);
+    expect(await store.checkDiskUsageReminder()).toBeNull();
+  });
+
+                    });

@@ -492,7 +492,7 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown));
   border-radius: var(--radius-2xl);
   box-shadow: var(--shadow-input);
   overflow: hidden auto;
-  animation: kimi-card-in var(--duration-base) var(--ease-out);
+  animation: kimi-card-in var(--duration-base) var(--ease-out) backwards;
   container-type: inline-size;
 }
 .qcard > .qh,

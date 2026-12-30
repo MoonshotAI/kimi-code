@@ -3,8 +3,8 @@ import { computed, ref, shallowRef, watch } from 'vue';
 
 import type { AppImportableSession } from '../../core/api';
 import { basename } from '../../core/lib';
-import { nextToastKey, toast, useKimiWebClient } from '../../client/client';
-import { useCliSessionImportActions, useDeviceFs } from '../../client/composables';
+import { nextToastKey, toast } from '../../client/client';
+import { useCliSessionImportActions, useDeviceFs, useSessionSelection } from '../../client/composables';
 import { cliSessionImportStore, formatTime } from '../../client/stores';
 import { useKimiI18n } from '../../i18n';
 import { Button, Checkbox, Dialog, Icon, Spinner } from '../../ui';
@@ -33,7 +33,7 @@ interface DirectoryGroup {
 }
 
 const { t } = useKimiI18n();
-const client = useKimiWebClient();
+const { selectSession } = useSessionSelection();
 const store = cliSessionImportStore();
 const { importSessions } = useCliSessionImportActions();
 const search = ref('');
@@ -76,7 +76,7 @@ watch([() => store.loadError, () => store.loadMoreError], ([failed, moreFailed])
       layout: 'bar',
       mode: 'replace',
       title: t('cliSessionImport.loadFailed'),
-      variant: 'danger',
+      tone: 'danger',
       duration: 4000,
     },
     nextToastKey(),
@@ -159,7 +159,7 @@ async function submit(): Promise<void> {
           layout: 'bar',
           mode: 'replace',
           title: t('cliSessionImport.importFailedToast'),
-          variant: 'danger',
+          tone: 'danger',
           duration: 4000,
         },
         nextToastKey(),
@@ -178,7 +178,7 @@ async function submit(): Promise<void> {
             succeeded: result.succeeded,
             failed: result.failed,
           }),
-          variant: 'warning',
+          tone: 'warning',
           duration: 5000,
         },
         nextToastKey(),
@@ -189,20 +189,20 @@ async function submit(): Promise<void> {
           layout: 'bar',
           mode: 'replace',
           title: t('cliSessionImport.importedToast', { n: result.succeeded }),
-          variant: 'success',
+          tone: 'success',
           duration: 4000,
         },
         nextToastKey(),
       );
     }
-    if (newestActive !== undefined) await client.selectSession(newestActive.id);
+    if (newestActive !== undefined) await selectSession(newestActive.id);
   } catch {
     toast(
       {
         layout: 'bar',
         mode: 'replace',
         title: t('cliSessionImport.importFailedToast'),
-        variant: 'danger',
+        tone: 'danger',
         duration: 4000,
       },
       nextToastKey(),

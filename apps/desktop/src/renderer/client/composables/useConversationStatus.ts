@@ -2,13 +2,14 @@ import { computed } from 'vue';
 import type { ConversationStatus } from '../../core/client/types';
 import { filesStore } from '../stores/files';
 import { modelsStore } from '../stores/models';
-import { permissionsStore } from '../stores/permissions';
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
 import { sessionsStore } from '../stores/sessions';
 import { useModelProvider } from './useModelProvider';
+import { useSessionPermission } from './useSessionPermission';
 
 function createConversationStatus() {
   const { models } = useModelProvider();
+  const { activePermission } = useSessionPermission();
 
   const gitInfo = computed<{ branch: string; ahead: number; behind: number } | null>(() => {
     const sid = sessionsStore().activeSessionId;
@@ -49,7 +50,7 @@ function createConversationStatus() {
       modelId: matched?.id ?? rawModel,
       ctxUsed: activeSession?.usage.contextTokens ?? 0,
       ctxMax: activeSession?.usage.contextLimit ?? 0,
-      permission: permissionsStore().forActive(),
+      permission: activePermission.value,
       branch,
       cwd: activeSession?.cwd ?? '',
       isGitRepo: gitInfo.value !== null,

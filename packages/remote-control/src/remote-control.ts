@@ -19,9 +19,9 @@ import {
 import {
   createKimiDeviceId,
   FileTokenStorage,
-  resolveKimiRemoteControlAuth,
   resolveKimiTokenStorageName,
 } from '@moonshot-ai/kimi-code-account';
+import { resolveKimiRemoteControlAuth } from '@moonshot-ai/agent-core-v2/features/serviceRegion/resolve';
 import { HttpsProxyAgent } from 'https-proxy-agent';
 import { WebSocket, type RawData } from 'ws';
 
@@ -278,11 +278,24 @@ export function filterForwardRequestHeaders(
   return result;
 }
 
+export function isRemoteControlApiRequestPath(requestPath: string): boolean {
+  const rawPathname = requestPath.split('?', 1)[0] ?? '';
+  if (rawPathname === '/api' || rawPathname.startsWith('/api/')) return true;
+  try {
+    const pathname = new URL(rawPathname, 'http://localhost').pathname;
+    return pathname === '/api' || pathname.startsWith('/api/');
+  } catch {
+    return false;
+  }
+}
+
 export function rewriteRemoteControlResponse(
   contentType: string,
   body: Buffer,
   publicPrefix: string,
+  requestPath?: string,
 ): Buffer {
+  if (requestPath !== undefined && isRemoteControlApiRequestPath(requestPath)) return body;
   if (!rewritesContentType(contentType)) return body;
   const normalizedPrefix = publicPrefix.replace(/\/+$/, '');
   if (contentType.toLowerCase().includes('text/html')) {
@@ -1228,9 +1241,11 @@ function requestLocalHttp(
             const responseHead = (headers: readonly string[]): Buffer =>
               Buffer.from(`HTTP/1.1 ${statusCode} ${statusMessage}\r\n${headerLines(headers)}\r\n\r\n`);
             const contentType = localResponse.headers['content-type'] ?? '';
+            const skipRewrite = isRemoteControlApiRequestPath(parsed.path);
             const transformable =
               localResponse.headers['content-encoding'] === undefined &&
-              (rewritesContentType(contentType) || isGzipCompressibleType(contentType));
+              ((!skipRewrite && rewritesContentType(contentType)) ||
+                isGzipCompressibleType(contentType));
             if (!transformable) {
               const headers = filterResponseHeaders(localResponse.rawHeaders);
               headers.push('Content-Length', String(receivedBytes));
@@ -1238,8 +1253,8 @@ function requestLocalHttp(
             }
             const receivedBody = Buffer.concat(chunks);
             let body =
-              localResponse.headers['content-encoding'] === undefined
-                ? rewriteRemoteControlResponse(contentType, receivedBody, publicPrefix)
+              !skipRewrite && localResponse.headers['content-encoding'] === undefined
+                ? rewriteRemoteControlResponse(contentType, receivedBody, publicPrefix, parsed.path)
                 : receivedBody;
             const rewritten = body !== receivedBody;
             const headers = filterResponseHeaders(localResponse.rawHeaders, rewritten);

@@ -64,6 +64,8 @@ export interface TrackOptions {
   readonly endLeftovers?: boolean;
   /** Asked when the host exits: true leaves the process running instead of force-killing it. */
   readonly keepOnExit?: () => boolean;
+  /** Fires when the answer of `keepOnExit` may have changed. */
+  readonly onDidChangeKeepOnExit?: Event<void>;
 }
 
 export interface EnvironmentLease {

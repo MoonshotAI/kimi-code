@@ -3,19 +3,17 @@ import type { PanelTabType } from '../../client/panel';
 import {
   AgentPanel,
   CompactionPanel,
-  DiffView,
+  ChangesPanel,
   FilePreviewPanel,
   FilesPanel,
   InspectorPane,
   SideChatPanel,
-  TurnDiffPanel,
 } from '../../features';
 
 export const panelComponents: Partial<Record<PanelTabType, Component>> = {
   file: FilePreviewPanel,
   files: FilesPanel,
-  diff: DiffView,
-  'turn-diff': TurnDiffPanel,
+  diff: ChangesPanel,
   compaction: CompactionPanel,
   agent: AgentPanel,
   btw: SideChatPanel,

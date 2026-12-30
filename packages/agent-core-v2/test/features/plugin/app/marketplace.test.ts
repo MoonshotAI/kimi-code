@@ -1,7 +1,21 @@
-import { describe, expect, it } from 'vitest';
+import { join } from 'node:path';
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  OAuthUnauthorizedError,
+  RetryableRefreshError,
+} from '@moonshot-ai/kimi-code-account';
+
+import {
+  isMarketplaceNetworkError,
+  isMissingMarketplaceTokenError,
+  marketplaceEntryInstallableOnHost,
+  marketplaceEntryVisibleOnHost,
+  MarketplaceHttpError,
   parsePluginMarketplace,
+  pluginClientForIdentity,
+  readPluginMarketplace,
   resolveMarketplaceLocation,
   withLatestVersions,
 } from '#/features/plugin/app/marketplace';
@@ -11,6 +25,23 @@ const location = resolveMarketplaceLocation('https://plugins.example.test/catalo
 function parseEntries(...plugins: readonly unknown[]) {
   return parsePluginMarketplace(JSON.stringify({ plugins }), location).plugins;
 }
+
+describe('a Windows home path in a plugin catalog', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('points to the home directory, for the catalog itself and for its plugins', () => {
+    const home = 'C:\\Users\\me';
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+
+    expect(resolveMarketplaceLocation('~\\catalog.json', '/work')).toMatchObject({ resolved: join(home, 'catalog.json') });
+    expect(parseEntries({ id: 'board', source: '~\\plugins\\board.zip' })).toMatchObject([
+      { source: join(home, 'plugins\\board.zip') },
+    ]);
+  });
+});
 
 describe('a plugin catalog maintained by hand', () => {
   it.each([
@@ -104,5 +135,84 @@ describe('a plugin catalog maintained by hand', () => {
 
   it('refuses an empty catalog address', () => {
     expect(() => resolveMarketplaceLocation('  ', '/work')).toThrow('cannot be empty');
+  });
+});
+
+describe('isMarketplaceNetworkError', () => {
+  it('classifies timeouts, transport failures, throttling, and 5xx responses as network errors', async () => {
+    const httpError = await readPluginMarketplace({
+      source: location.resolved,
+      workDir: '/work',
+      fetchImpl: async () => new Response(null, { status: 503 }),
+    }).catch((error: unknown) => error);
+
+    expect(httpError).toBeInstanceOf(MarketplaceHttpError);
+    expect((httpError as Error).message).toBe('Plugin marketplace returned HTTP 503');
+    expect(isMarketplaceNetworkError(httpError)).toBe(true);
+    expect(isMarketplaceNetworkError(new MarketplaceHttpError(429))).toBe(true);
+    expect(isMarketplaceNetworkError(new DOMException('timed out', 'TimeoutError'))).toBe(true);
+    expect(
+      isMarketplaceNetworkError(new TypeError('fetch failed', { cause: { code: 'ENOTFOUND' } })),
+    ).toBe(true);
+    expect(isMarketplaceNetworkError(new RetryableRefreshError('Token refresh failed (HTTP 502).'))).toBe(true);
+  });
+
+  it('classifies 4xx responses, rejected credentials, and invalid catalogs as non-network errors', () => {
+    expect(isMarketplaceNetworkError(new MarketplaceHttpError(401))).toBe(false);
+    expect(isMarketplaceNetworkError(new MarketplaceHttpError(404))).toBe(false);
+    expect(
+      isMarketplaceNetworkError(
+        new OAuthUnauthorizedError('Stored token for "kimi-code" was rejected; re-login required.'),
+      ),
+    ).toBe(false);
+    expect(isMarketplaceNetworkError(new Error('Plugin marketplace is not valid JSON'))).toBe(false);
+  });
+});
+
+describe('isMissingMarketplaceTokenError', () => {
+  it('treats a signed-out or rejected login as having no token, whatever the wording', () => {
+    expect(
+      isMissingMarketplaceTokenError(
+        new OAuthUnauthorizedError('No token for "kimi-code". Run /login to authenticate.', {
+          reason: 'missing',
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isMissingMarketplaceTokenError(
+        new OAuthUnauthorizedError('Stored token for "kimi-code" was rejected; re-login required.', {
+          reason: 'revoked',
+        }),
+      ),
+    ).toBe(true);
+    expect(isMissingMarketplaceTokenError(new OAuthUnauthorizedError('any wording'))).toBe(true);
+  });
+
+  it('does not treat a failed refresh or an unrelated error as having no token', () => {
+    expect(isMissingMarketplaceTokenError(new RetryableRefreshError('Token refresh failed (HTTP 502).'))).toBe(false);
+    expect(isMissingMarketplaceTokenError(new Error('No token for "kimi-code". Run /login to authenticate.'))).toBe(false);
+  });
+});
+
+describe('surface-aware marketplace client filtering', () => {
+  it('exposes desktop and web plugins on web surface while keeping tui filtered as cli', () => {
+    const webClient = pluginClientForIdentity('kimi_code_cli', 'web');
+    const tuiClient = pluginClientForIdentity('kimi_code_cli', 'tui');
+    const desktopClient = pluginClientForIdentity('kimi_code_desktop', 'desktop');
+    const [desktopOnly, webOnly, cliOnly] = parseEntries(
+      { id: 'ui-desktop', source: './ui-desktop.zip', clients: ['desktop'] },
+      { id: 'ui-web', source: './ui-web.zip', clients: ['web'] },
+      { id: 'cli-tool', source: './cli-tool.zip', clients: ['cli'] },
+    );
+
+    expect([webClient, tuiClient, desktopClient]).toEqual(['web', 'cli', 'desktop']);
+    expect(marketplaceEntryVisibleOnHost(desktopOnly!, webClient, 'darwin')).toBe(true);
+    expect(marketplaceEntryInstallableOnHost(desktopOnly!, webClient, 'darwin')).toBe(true);
+    expect(marketplaceEntryVisibleOnHost(webOnly!, webClient, 'darwin')).toBe(true);
+    expect(marketplaceEntryVisibleOnHost(cliOnly!, webClient, 'darwin')).toBe(false);
+    expect(marketplaceEntryVisibleOnHost(desktopOnly!, tuiClient, 'darwin')).toBe(false);
+    expect(marketplaceEntryInstallableOnHost(desktopOnly!, tuiClient, 'darwin')).toBe(false);
+    expect(marketplaceEntryVisibleOnHost(cliOnly!, tuiClient, 'darwin')).toBe(true);
+    expect(marketplaceEntryVisibleOnHost(webOnly!, desktopClient, 'darwin')).toBe(false);
   });
 });

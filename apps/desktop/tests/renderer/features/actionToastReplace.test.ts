@@ -8,12 +8,12 @@ import {
   setKimiClientDeps,
   startKimiClient,
   toast,
-  useKimiWebClient,
   type ToastEvent, initClientApi, resetClientApi,
 } from '../../../src/renderer/client/client';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing';
 import { warningsStore } from '../../../src/renderer/client/stores';
 import AppToasts from '../../../src/renderer/features/AppToasts.vue';
+import { useSessionToasts } from '../../../src/renderer/client/composables';
 
 const clientApiMock: Record<string, unknown> = {};
 let app: App | null = null;
@@ -63,9 +63,8 @@ describe('action toast replacement', () => {
     clientApiMock.restoreSessions = vi.fn(() => new Promise((resolve) => { finishRestore = resolve; }));
     const events: ToastEvent[] = [];
     const off = onToast((event) => events.push(event));
-    const client = useKimiWebClient();
 
-    client.showActionToast({
+    useSessionToasts().showActionToast({
       kind: 'adminBatch',
       plan: { direction: 'archive', ids: ['s1'], succeeded: 1, failed: 0 },
     });

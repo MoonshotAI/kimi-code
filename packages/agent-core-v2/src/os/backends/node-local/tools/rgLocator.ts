@@ -4,10 +4,11 @@ import { homedir, tmpdir } from 'node:os';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
-import { kimiRegionProfile, resolveKimiRegion, type KimiRegion } from '@moonshot-ai/kimi-code-account';
+import { kimiRegionProfile, type KimiRegion } from '#/features/serviceRegion/profile';
+import { resolveKimiRegion } from '#/features/serviceRegion/resolve';
 import { dirname, join } from 'pathe';
 
-import { abortable } from '#/_base/utils/abort';
+import { abortable, throwIfAborted } from '#/_base/utils/abort';
 import { Error2 } from '#/_base/errors/errors';
 import { LOCAL_ENVIRONMENT_ID, type Environment } from '#/environment/environment';
 import {
@@ -88,12 +89,6 @@ function getShareDir(): string {
 function rgBaseUrl(resolveRegion: (() => KimiRegion | undefined) | undefined): string {
   const region = resolveRegion?.() ?? resolveKimiRegion();
   return `${kimiRegionProfile(region).cdnBase}/rg`;
-}
-
-function throwIfAborted(signal: AbortSignal | undefined): void {
-  if (signal?.aborted === true) {
-    throw new DOMException('Aborted', 'AbortError');
-  }
 }
 
 export async function ensureRgPath(

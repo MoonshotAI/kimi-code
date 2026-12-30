@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { resolveKimiRegionDetailed } from '@moonshot-ai/kimi-code-account';
+import { resolveKimiRegionDetailed } from '#/features/serviceRegion/resolve';
 
 import {
   resetUnexpectedErrorHandler,
@@ -519,6 +519,30 @@ describe('CloudAppender', () => {
     appender.track({ event: 'e1', context: {}, properties: {} });
     await appender.shutdown();
     expect(sends).toBe(1);
+  });
+
+  it('shutdown saves events for the next start instead of waiting to retry', async () => {
+    let attempts = 0;
+    let waits = 0;
+    const appender = new CloudAppender(
+      baseOptions({
+        homeDir,
+        fetchImpl: makeFetch(() => {
+          attempts += 1;
+          return statusResponse(503);
+        }),
+        sleep: async () => {
+          waits += 1;
+        },
+      }),
+    );
+
+    appender.track({ event: 'evt', context: {}, properties: {} });
+    await appender.shutdown();
+
+    expect({ attempts, waits }).toEqual({ attempts: 1, waits: 0 });
+    const files = readdirSync(join(homeDir, 'telemetry')).filter((f) => f.startsWith('failed_'));
+    expect(files).toHaveLength(1);
   });
 
   it('retries on 5xx and saves to disk after exhausting backoffs', async () => {

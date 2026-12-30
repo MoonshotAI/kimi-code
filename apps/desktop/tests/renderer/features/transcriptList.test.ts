@@ -11,6 +11,7 @@ import TranscriptList from '../../../src/renderer/features/chat/TranscriptList.v
 
 const VIEWPORT = 300;
 const WIDTH = 600;
+const ROW_HEIGHT = 100;
 
 type Size = { block: number; inline: number };
 
@@ -43,7 +44,7 @@ function heightOf(el: Element): number {
   if (html.classList.contains('transcript-measure')) return 0;
   if (html.classList.contains('transcript-space')) return parseFloat(html.style.height) || 0;
   const key = html.dataset?.rowKey;
-  return key === undefined ? 0 : rowHeights.get(key) ?? 100;
+  return key === undefined ? 0 : rowHeights.get(key) ?? ROW_HEIGHT;
 }
 
 function listHeight(): number {
@@ -110,6 +111,7 @@ function flushResize(): number {
 }
 
 let frames: FrameRequestCallback[] = [];
+let reducedMotion = true;
 
 async function settle(): Promise<void> {
   for (let i = 0; i < 6; i++) {
@@ -160,6 +162,7 @@ beforeEach(async () => {
   FakeResizeObserver.instances = [];
   frames = [];
   rawTop = 0;
+  reducedMotion = true;
   rowHeights.clear();
   stateMap.clear();
   injectedStates.clear();
@@ -191,7 +194,7 @@ beforeEach(async () => {
     setup() {
       scroll = useTranscriptScroll({
         sessionId: () => props.scope,
-        controller: { reducedMotion: () => true, supportsScrollEnd: false, fontScale: () => 'medium' },
+        controller: { reducedMotion: () => reducedMotion, animationMs: 240, supportsScrollEnd: false, fontScale: () => 'medium' },
       });
       onMounted(() => scroll.bindScroller(scroller));
       return () => h('div', { class: 'content-wrap' }, [
@@ -201,7 +204,7 @@ beforeEach(async () => {
           state: stateMap,
           items: props.items,
           itemKey: (item: string) => item,
-          estimate: () => 100,
+          estimate: () => ROW_HEIGHT,
           renderAll: props.renderAll,
         }, { default: ({ item }: { item: string }) => h(RowState, { id: item }) }),
       ]);
@@ -222,8 +225,35 @@ afterEach(() => {
 });
 
 describe('TranscriptList', () => {
+  it('renders the rows crossed by a smooth jump before the next scroll event', async () => {
+    await userScrollTo(0);
+    reducedMotion = false;
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+    const done = scroll.host.navigate({ row: 'a49' }, { smooth: true });
+    await nextTick();
+
+    clock.mockReturnValue(80);
+    for (const callback of frames.splice(0)) callback(performance.now());
+    await nextTick();
+    expect(rawTop).toBeGreaterThan(VIEWPORT);
+    expect(rawTop).toBeLessThan(maxTop() - VIEWPORT);
+    const visible = props.items.slice(Math.floor(rawTop / ROW_HEIGHT), Math.ceil((rawTop + VIEWPORT) / ROW_HEIGHT));
+    const mounted = renderedKeys();
+    expect(mounted.filter(key => {
+      const row = rowEl(key)!.getBoundingClientRect();
+      return row.bottom > 0 && row.top < VIEWPORT;
+    })).toEqual(visible);
+    expect(mounted).toContain('a49');
+    expect(mounted.length).toBeLessThan(props.items.length);
+
+    clock.mockReturnValue(300);
+    await settle();
+    await done;
+    expect(rawTop).toBe(maxTop());
+  });
+
   it('renders only the rows around the viewport and sizes the placeholder from the model', async () => {
-    expect(rawTop).toBe(50 * 100 - VIEWPORT);
+    expect(rawTop).toBe(50 * ROW_HEIGHT - VIEWPORT);
     expect(renderedKeys()).toEqual(keys('a', 42, 50));
     const spacer = list()!.querySelector<HTMLElement>('.transcript-space')!;
     expect(spacer.style.height).toBe('4200px');
@@ -318,6 +348,25 @@ describe('TranscriptList', () => {
     props.items = keys('b', 0, 60);
     await settle();
     expect(sync).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the conversation height in layout while scrolling back replaces the placeholder', async () => {
+    const root = list()!;
+    const placeholder = root.querySelector<HTMLElement>('.transcript-space')!;
+    const layouts: { floor: string; placeholderMounted: boolean }[] = [];
+    Object.defineProperty(root, 'offsetHeight', {
+      configurable: true,
+      get: () => {
+        layouts.push({ floor: root.style.minHeight, placeholderMounted: placeholder.isConnected });
+        return listHeight();
+      },
+    });
+    scroll.onInput(new WheelEvent('wheel', { deltaY: -100 }));
+    rawTop = Math.max(0, rawTop - 1500);
+    scroll.onScroll();
+    await nextTick();
+    expect(placeholder.isConnected).toBe(false);
+    expect(layouts[0]).toEqual({ floor: '5000px', placeholderMounted: true });
   });
 
   it('measures newly mounted rows into the model before the resize observer reports them', async () => {

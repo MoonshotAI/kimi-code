@@ -10,6 +10,7 @@ import { FakeModelClosedError, FakeModelVerificationError, TestkitError } from '
 import { deferred } from '#/fixtures/wait';
 import { requestCost } from '#/model/cost';
 import { createFakeModel, type FakeModel } from '#/model/fake-model';
+import { predictionLane, suggest } from '#/model/prediction';
 import {
   after,
   batch,
@@ -255,6 +256,21 @@ describe('file uploads', () => {
     await expect.poll(() => model.uploads()[0]?.state).toBe('aborted');
   });
 
+  it('refuses connections while it is offline and answers again at the same address', async () => {
+    const model = fakeModel();
+    const client = new OpenAI({ apiKey: 'sk-test', baseURL: await model.listen(), maxRetries: 0 });
+    model.script(say('Hello.'), say('Back.'));
+    expect(contentOf(await collect(client))).toBe('Hello.');
+
+    await model.goOffline();
+    await expect(collect(client)).rejects.toMatchObject({ cause: { cause: { code: 'ECONNREFUSED' } } });
+    await model.goOnline();
+
+    expect(contentOf(await collect(client))).toBe('Back.');
+    expect(model.requests()).toHaveLength(2);
+    model.verify();
+  });
+
   it('reports a request for a file that was never uploaded', async () => {
     const model = fakeModel();
     await expect(clientOf(model).files.retrieve('file-7')).rejects.toThrow();
@@ -467,6 +483,18 @@ describe('routing', () => {
     expect(contentOf(await collect(clientOf(model)))).toBe('main');
     expect(() => model.route('main', () => true)).toThrow(/already exists/);
     expect(() => model.lane('nope')).toThrow(/Unknown lane "nope"/);
+  });
+
+  it('takes next-prompt predictions off the main lane', async () => {
+    const model = fakeModel();
+    predictionLane(model).script(suggest('run the tests'));
+    model.script(say('main'));
+    const format = (name: string) => ({ type: 'json_schema' as const, json_schema: { name, schema: { type: 'object' } } });
+    const ask = (name: string) => clientOf(model).chat.completions.create({ model: 'testkit-model', messages: [{ role: 'user', content: 'hi' }], tools: TOOLS, response_format: format(name) });
+    expect((await ask('next_prompt_prediction')).choices[0]?.message.content).toBe('{"show":"yes","message":"run the tests"}');
+    expect((await ask('another_schema')).choices[0]?.message.content).toBe('main');
+    expect(model.requests().map((request) => request.lane)).toEqual(['prediction', 'main']);
+    expect(model.promptCache().map(({ role, baseline }) => ({ role, baseline }))).toEqual([{ role: 'side', baseline: undefined }, { role: 'main', baseline: undefined }]);
   });
 
   it('lets a step be computed from the request and its position in the lane', async () => {

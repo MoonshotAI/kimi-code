@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
+import { storeToRefs } from 'pinia';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi, type MockInstance } from 'vitest';
 import { nextTick } from 'vue';
 
 import type { AppConfig, AppSession, AppWorkspace, ReadRequestOptions, SessionsPage } from '../../../src/renderer/core/api';
@@ -13,10 +14,13 @@ import { sessionListStore, setSessionListHooks } from '../../../src/renderer/cli
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import { warningsStore } from '../../../src/renderer/client/stores/warnings';
 import { useFlatSessions } from '../../../src/renderer/client/composables/useFlatSessions';
+import { useSidebarSessionLists } from '../../../src/renderer/client/composables/useSidebarSessionLists';
 import { useWorkspaceFiles } from '../../../src/renderer/client/composables/useWorkspaceFiles';
-import { useWorkspaceActions } from '../../../src/renderer/client/composables/useWorkspaceActions';
-import { useWorkspaceLifecycle } from '../../../src/renderer/client/composables/useWorkspaceLifecycle';
+import { createWorkspaceActions } from '../../../src/renderer/client/composables/useWorkspaceActions';
+import { createWorkspaceLifecycle } from '../../../src/renderer/client/composables/useWorkspaceLifecycle';
 import { useWorkspaceViews } from '../../../src/renderer/client/composables/useWorkspaceViews';
+import { appSession } from '../../../src/renderer/client/testing/worktreeFixtures';
+import { showOnlyWorkspace } from '../../../src/renderer/client/testing/workspaceViews';
 import { createWorkspaceNavigationStub } from '../../../src/renderer/client/testing/workspaceNavigation';
 
 const { loadFileTreeChildren, observeSessionMoves } = useWorkspaceFiles();
@@ -135,6 +139,8 @@ describe('sessionListStore title domain', () => {
   const failureMock = vi.fn();
 
   beforeEach(() => {
+    notifyMock.mockClear();
+    failureMock.mockClear();
     initClientApi(createFakeKimiWebApi(apiMock as never));
     setKimiClientDeps({ t: (key) => key });
     setSessionListHooks({
@@ -205,6 +211,32 @@ describe('sessionListStore title domain', () => {
     expect(sessionsStore().sessions[0]!.title).toBe('renamed');
     expect(sessionListStore().doneSessions[0]!.title).toBe('renamed');
     expect(apiMock.updateSession).toHaveBeenCalledWith('a', { title: 'renamed' });
+  });
+
+  it('renames only the selected archived session in the list', async () => {
+    showOnlyWorkspace('workspace');
+    onTestFinished(() => {
+      delete apiMock.listSessions;
+      showOnlyWorkspace(null);
+    });
+    const older = appSession({ id: 'a', title: 'Alpha', archived: true, lastPrompt: 'One' });
+    const newer = appSession({
+      id: 'b', title: 'Beta', archived: true, lastPrompt: 'Two', updatedAt: '2026-12-01T00:00:00Z',
+    });
+    const listSessions = vi.fn().mockResolvedValue({ items: [newer, older], hasMore: false, nextPageToken: null, total: 2 });
+    apiMock.listSessions = listSessions;
+    apiMock.updateSession = vi.fn().mockResolvedValue({ session: { ...older, title: 'new title' } });
+    const { doneSessions } = useSidebarSessionLists();
+    const titles = () => doneSessions.value.map((row) => [row.id, row.title]);
+
+    await sessionListStore().ensureDoneSessions();
+    expect(listSessions.mock.calls[0]?.[0]).toMatchObject({ archived: true });
+    expect(titles()).toEqual([['b', 'Beta'], ['a', 'Alpha']]);
+
+    await sessionListStore().renameSession('a', 'new title');
+
+    expect(apiMock.updateSession).toHaveBeenCalledExactlyOnceWith('a', { title: 'new title' });
+    expect(titles()).toEqual([['b', 'Beta'], ['a', 'new title']]);
   });
 
   it('renameSession surfaces failures via pushOperationFailure', async () => {
@@ -295,6 +327,34 @@ describe('sessionListStore cancellable background reads', () => {
     resetClientApi();
     resetKimiClientDeps();
     setSessionListHooks(null);
+  });
+
+  it('appends the next page in the flat list and stops at the last page', async () => {
+    const next = deferred<SessionsPage>();
+    const recent = { ...row('recent'), updatedAt: '2026-01-01T00:00:00Z' };
+    listSessions
+      .mockResolvedValueOnce({ items: [recent], hasMore: true, nextPageToken: 'next', total: 2 })
+      .mockReturnValueOnce(next.promise);
+    const { flatSessions, flatSessionsHasMore, loadMoreFlatSessions } = useSidebarSessionLists();
+    const { flatSessionsLoadingMore } = storeToRefs(sessionListStore());
+    const ids = () => flatSessions.value.map((item) => item.id);
+
+    await ensureFlatSessions();
+    expect(ids()).toEqual(['recent']);
+    expect(flatSessionsHasMore.value).toBe(true);
+
+    loadMoreFlatSessions();
+    await vi.waitFor(() => expect(listSessions).toHaveBeenCalledTimes(2));
+    expect(listSessions.mock.calls[1]?.[0]).toMatchObject({ pageToken: 'next' });
+    expect(flatSessionsLoadingMore.value).toBe(true);
+    expect(ids()).toEqual(['recent']);
+
+    next.resolve({ ...page('older'), total: 2 });
+    await vi.waitFor(() => expect(flatSessionsLoadingMore.value).toBe(false));
+    expect(ids()).toEqual(['recent', 'older']);
+    expect(flatSessionsHasMore.value).toBe(false);
+    loadMoreFlatSessions();
+    expect(listSessions).toHaveBeenCalledTimes(2);
   });
 
   it('defaults non-current hydration to background but keeps current hydration in the foreground', async () => {
@@ -403,12 +463,15 @@ describe('sessionListStore cancellable background reads', () => {
     store.flatSessionsNextPageToken = 'flat';
     store.doneSessionsNextPageToken = 'done';
     listSessions.mockReturnValue(pending.promise);
+    const loadingMore = () => kind === 'flat' ? store.flatSessionsLoadingMore : store.doneSessionsLoadingMore;
     const load = kind === 'flat' ? loadMoreFlatSessions() : store.loadMoreDoneSessions();
+    expect(loadingMore()).toBe(true);
     store.resetSessionList();
     pending.reject(new Error('late transport error'));
     await load;
     expect(listSessions).toHaveBeenCalledOnce();
     expect(failure).not.toHaveBeenCalled();
+    expect(loadingMore()).toBe(false);
     expect(store.flatSessionsNextPageToken).toBeNull();
     expect(store.doneSessionsNextPageToken).toBeNull();
   });
@@ -540,12 +603,12 @@ describe('session directories after a project moves', () => {
   const listDirectory = vi.fn();
   const getGitStatus = vi.fn();
   const setWorkspacePrimary = vi.fn();
-  const { setWorkspacePrimary: promoteWorkspacePrimary } = useWorkspaceActions({
+  const { setWorkspacePrimary: promoteWorkspacePrimary } = createWorkspaceActions({
     t: (key) => key,
     refreshWorkspaceSkills: vi.fn(),
     navigation: createWorkspaceNavigationStub(),
   });
-  const { applyWorkspaceEvent } = useWorkspaceLifecycle(createWorkspaceNavigationStub());
+  const { applyWorkspaceEvent } = createWorkspaceLifecycle(createWorkspaceNavigationStub());
   const { activePanelRoots } = useWorkspaceViews();
   let stopObserving: (() => void) | undefined;
 
@@ -654,57 +717,46 @@ describe('session directories after a project moves', () => {
   });
 });
 
-describe('facade bridge (rawState accessors → sessionList store)', () => {
-  const clientApiMock: Record<string, unknown> = {};
+describe('session lists in a newly started client', () => {
+  let stores: typeof import('../../../src/renderer/client/stores');
+  let hooks: typeof import('../../../src/renderer/client/composables');
+  let list: ReturnType<typeof sessionListStore>;
 
-  beforeEach(() => {
-    initClientApi(createFakeKimiWebApi(clientApiMock as never));
-    setKimiClientDeps({ t: (key) => key });
-    clientApiMock.connectEvents = vi.fn(() => ({
-      subscribeConversation: vi.fn(),
-      unsubscribeConversation: vi.fn(),
-      health: () => ({ connected: false, open: false, stale: false }),
-      close: vi.fn(),
-    }));
-  });
-
-  afterEach(() => {
-    resetClientApi();
-    resetKimiClientDeps();
-  });
-
-  it('facade computeds track store pagination state (read direction)', async () => {
+  beforeAll(async () => {
     vi.resetModules();
-    const { initClientApi: initFreshClientApi } = await import('../../../src/renderer/client/client/api');
-    initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
-    const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
-    startKimiClient();
-    const { sessionListStore: freshSessionListStore } = await import('../../../src/renderer/client/stores/sessionList');
-    const client = useKimiWebClient();
-
-    expect(client.flatSessionsHasMore.value).toBe(true);
-    expect(client.flatSessionsLoadingMore.value).toBe(false);
-
-    freshSessionListStore().flatSessionsHasMore = false;
-    freshSessionListStore().flatSessionsLoadingMore = true;
-
-    expect(client.flatSessionsHasMore.value).toBe(false);
-    expect(client.flatSessionsLoadingMore.value).toBe(true);
+    const client = await import('../../../src/renderer/client/client');
+    stores = await import('../../../src/renderer/client/stores');
+    hooks = await import('../../../src/renderer/client/composables');
+    const { sessionListStore: getList } = await import('../../../src/renderer/client/stores/sessionList');
+    client.initClientApi(createFakeKimiWebApi({ updateSession: vi.fn().mockResolvedValue({}) }));
+    const stop = client.startKimiClient();
+    list = getList();
+    return () => {
+      stop();
+      client.resetClientApi();
+    };
   });
 
-  it('facade renameSession writes doneSessions through to the store (write direction)', async () => {
-    vi.resetModules();
-    const { initClientApi: initFreshClientApi } = await import('../../../src/renderer/client/client/api');
-    initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
-    const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
-    startKimiClient();
-    const { sessionListStore: freshSessionListStore } = await import('../../../src/renderer/client/stores/sessionList');
-    const client = useKimiWebClient();
+  it('does not offer another flat page just because a request is pending', () => {
+    onTestFinished(() => list.resetSessionList());
+    const { flatSessionsHasMore } = hooks.useSidebarSessionLists();
+    const { flatSessionsLoadingMore } = storeToRefs(stores.sessionListStore());
+    expect(flatSessionsHasMore.value).toBe(true);
+    expect(flatSessionsLoadingMore.value).toBe(false);
 
-    clientApiMock.updateSession = vi.fn().mockResolvedValue({});
-    freshSessionListStore().doneSessions = [makeSession('a', '2026-01-01T00:00:00.000Z')];
+    list.flatSessionsHasMore = false;
+    list.flatSessionsLoadingMore = true;
 
-    await client.renameSession('a', 'new title');
-    expect(freshSessionListStore().doneSessions[0]!.title).toBe('new title');
+    expect(flatSessionsHasMore.value).toBe(false);
+    expect(flatSessionsLoadingMore.value).toBe(true);
+  });
+
+  it('renames the only archived row without an open copy', async () => {
+    onTestFinished(() => { list.doneSessions = []; });
+    list.doneSessions = [makeSession('a', '2026-01-01T00:00:00.000Z')];
+
+    await stores.sessionListStore().renameSession('a', 'new title');
+
+    expect(list.doneSessions[0]!.title).toBe('new title');
   });
 });

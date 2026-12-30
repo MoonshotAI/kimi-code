@@ -12,16 +12,16 @@ const fakes = vi.hoisted(() => ({
 }));
 
 vi.mock('../../../src/renderer/client/client', () => ({
-  useKimiWebClient: () => ({
-    loadServerHome: async () => '/home/.kimi-code',
-    readHostTextFile: fakes.readHostTextFile,
-    writeHostTextFile: fakes.writeHostTextFile,
-  }),
-  toast: fakes.toast,
+  showBarToast: fakes.toast,
 }));
 
 vi.mock('../../../src/renderer/client/composables', () => ({
   useConfirmDialog: () => ({ confirm: fakes.confirm }),
+  useHostTextFiles: () => ({
+      loadServerHome: async () => '/home/.kimi-code',
+      readHostTextFile: fakes.readHostTextFile,
+      writeHostTextFile: fakes.writeHostTextFile,
+    }),
 }));
 
 import GlobalAgentsMdSetting from '../../../src/renderer/features/settings/GlobalAgentsMdSetting.vue';
@@ -112,7 +112,7 @@ describe('global AGENTS.md setting', () => {
     expect(fakes.writeHostTextFile).toHaveBeenCalledWith('/home/.kimi-code/AGENTS.md', '  Updated instructions\n\n', 'original');
     expect(context.editor()?.value).toBe('  Updated instructions\n\n');
     expect(context.save().disabled).toBe(true);
-    expect(fakes.toast).toHaveBeenCalledWith({ layout: 'bar', mode: 'replace', variant: 'success', title: 'Saved' });
+    expect(fakes.toast).toHaveBeenCalledWith({ tone: 'success', title: 'Saved' });
     expect(context.page()?.textContent).not.toContain('Saved');
   });
 
@@ -154,6 +154,10 @@ describe('global AGENTS.md setting', () => {
 
     expect(context.editor()?.value).toBe('');
     expect(context.page()?.textContent).toContain('The file doesn’t exist yet and will be created when you save');
+    const createHint = context.page()?.querySelector<HTMLElement>('.global-agents-md-footer [role="status"]');
+    expect(createHint?.textContent?.trim()).toBe('The file doesn’t exist yet and will be created when you save');
+    expect(createHint?.closest('[data-tone]')).toBeNull();
+    expect(createHint?.querySelector('svg')).toBeNull();
 
     edit(context, '# New file\n');
     await flush();
@@ -161,7 +165,7 @@ describe('global AGENTS.md setting', () => {
     await flush();
 
     expect(fakes.writeHostTextFile).toHaveBeenCalledWith('/home/.kimi-code/AGENTS.md', '# New file\n', null);
-    expect(fakes.toast).toHaveBeenCalledWith({ layout: 'bar', mode: 'replace', variant: 'success', title: 'Saved' });
+    expect(fakes.toast).toHaveBeenCalledWith({ tone: 'success', title: 'Saved' });
     expect(context.page()?.textContent).not.toContain('Saved');
   });
 
@@ -206,6 +210,32 @@ describe('global AGENTS.md setting', () => {
     expect(context.save().disabled).toBe(false);
     expect(fakes.toast).not.toHaveBeenCalled();
     expect(context.page()?.textContent).toContain('Unsaved changes');
+  });
+
+  it('marks unsaved edits as a warning notice and save failures as an error notice', async () => {
+    fakes.writeHostTextFile.mockRejectedValueOnce(new Error('Read-only file system'));
+    const context = await mountSetting();
+    await openEditor(context);
+
+    edit(context, '# Unsaved\n');
+    await flush();
+
+    const warning = context.page()?.querySelector<HTMLElement>('.global-agents-md-footer [data-tone="warning"]');
+    expect(warning?.getAttribute('role')).toBe('status');
+    expect(warning?.textContent?.trim()).toBe('Unsaved changes');
+    expect(warning?.querySelector('svg')?.getAttribute('data-icon')).toBe('alert-triangle');
+
+    context.save().click();
+    await flush();
+
+    const error = context.page()?.querySelector<HTMLElement>('.global-agents-md-footer [data-tone="danger"]');
+    expect(error?.getAttribute('role')).toBe('alert');
+    expect(error?.textContent).toContain('Couldn’t save AGENTS.md. Try again');
+    expect(error?.textContent).toContain('Read-only file system');
+    expect(error?.querySelector('svg')?.getAttribute('data-icon')).toBe('exclamation');
+    expect(context.page()?.querySelector('.global-agents-md-footer [data-tone="warning"]')).toBeNull();
+    expect(context.editor()?.value).toBe('# Unsaved\n');
+    expect(context.save().disabled).toBe(false);
   });
 
   it('confirms before discarding unsaved edits', async () => {

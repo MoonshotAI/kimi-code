@@ -4,6 +4,7 @@ import type { usePlugins } from './usePlugins';
 import type { useSkills } from '../skills/useSkills';
 import type { useMcpEntries } from '../mcp/useMcpEntries';
 import { isCustomMarketplaceTab, type PluginSourceView } from './usePluginDetails';
+import { useExtensionsNavigation } from './useExtensionsNavigation';
 import { trackExtensionManageScopeFiltered, trackExtensionManageTabSwitched } from './pluginsTelemetry';
 import { showRetryToast, showSuccessToast } from './retryToast';
 
@@ -17,14 +18,15 @@ export interface LocalProjectOption {
 export function useExtensionsPageData(options: {
   active: Ref<boolean>;
   plugins: Pick<ReturnType<typeof usePlugins>, 'state' | 'customMarketplaceGroups' | 'refresh' | 'clearRowErrors'> &
-    Partial<Pick<ReturnType<typeof usePlugins>, 'refreshInstalledOnly'>>;
+    Partial<Pick<ReturnType<typeof usePlugins>, 'refreshInstalledOnly' | 'refreshCustomMarketplaces'>>;
   skills: ReturnType<typeof useSkills>;
   mcp: ReturnType<typeof useMcpEntries>;
   localProjects: ComputedRef<readonly LocalProjectOption[]>;
+  currentProjectId: ComputedRef<string | null>;
   refreshAuthorizations: () => Promise<void>;
   connectEvents: () => void;
 }) {
-  const { active, plugins, skills, mcp, localProjects, refreshAuthorizations, connectEvents } = options;
+  const { active, plugins, skills, mcp, localProjects, currentProjectId, refreshAuthorizations, connectEvents } = options;
   const { state, refresh, clearRowErrors } = plugins;
   const { t } = useKimiI18n();
 
@@ -62,10 +64,10 @@ export function useExtensionsPageData(options: {
     try {
       let failed = false;
       if (topTab.value === 'installed' && installedTab.value === 'mcp') {
-        await mcp.refresh(mcpProjectId.value);
+        await mcp.refresh(mcpProjectId.value, currentProjectId.value);
         failed = mcp.error.value !== null;
       } else if (topTab.value === 'installed' && installedTab.value === 'skills') {
-        await skills.refresh(skillsProjectId.value);
+        await skills.refresh(skillsProjectId.value, currentProjectId.value);
         failed = skills.error.value !== null;
       } else {
         await refresh(true);
@@ -94,11 +96,11 @@ export function useExtensionsPageData(options: {
   function ensureSkillsLoaded(): void {
     if (skillsLoadedOnce) return;
     skillsLoadedOnce = true;
-    void skills.refresh(skillsProjectId.value);
+    void skills.refresh(skillsProjectId.value, currentProjectId.value);
   }
 
   async function refreshMcpList(projectId: string | null): Promise<void> {
-    await mcp.refresh(projectId);
+    await mcp.refresh(projectId, currentProjectId.value);
     if (mcp.error.value !== null && active.value && topTab.value === 'installed' && installedTab.value === 'mcp') {
       showRefreshFailureToast();
     }
@@ -111,9 +113,20 @@ export function useExtensionsPageData(options: {
   }
 
   function refreshCurrentInstalledTab(): void {
-    if (installedTab.value === 'plugins') void refreshAuthorizations();
-    else if (installedTab.value === 'skills') void skills.refresh(skillsProjectId.value);
-    else void refreshMcpList(mcpProjectId.value);
+    if (installedTab.value === 'plugins') {
+      if (
+        state.uiPluginsEnabled &&
+        !(state.customMarketplacesLoaded ?? false) &&
+        !state.customMarketplacesLoading
+      ) {
+        void plugins.refreshCustomMarketplaces?.();
+      }
+      void refreshAuthorizations();
+    } else if (installedTab.value === 'skills') {
+      void skills.refresh(skillsProjectId.value, currentProjectId.value);
+    } else {
+      void refreshMcpList(mcpProjectId.value);
+    }
   }
 
   watch(
@@ -124,6 +137,9 @@ export function useExtensionsPageData(options: {
         loadedOnce = true;
         clearRowErrors();
         connectEvents();
+        if (topTab.value === 'installed' && !state.loaded) {
+          void plugins.refreshInstalledOnly?.();
+        }
         void refresh(true).then(() => {
           void refreshAuthorizations();
           if (topTab.value !== 'installed') return;
@@ -156,10 +172,22 @@ export function useExtensionsPageData(options: {
     if (installedTab.value === 'plugins') void refreshAuthorizations();
   });
 
+  const { requestedTab, consumeRequestedTab } = useExtensionsNavigation();
+  watch(
+    requestedTab,
+    (tab) => {
+      if (tab === null) return;
+      consumeRequestedTab();
+      selectTopTab(tab);
+      if (tab === 'installed') selectInstalledTab('plugins');
+    },
+    { immediate: true },
+  );
+
   watch(skillsProjectId, (projectId, previous) => {
     if (previous === undefined) return;
     trackExtensionManageScopeFiltered('skill', projectId === null ? 'global' : 'project');
-    if (skillsLoadedOnce) void skills.refresh(projectId);
+    if (skillsLoadedOnce) void skills.refresh(projectId, currentProjectId.value);
   });
 
   watch(mcpProjectId, (projectId, previous) => {
@@ -168,9 +196,14 @@ export function useExtensionsPageData(options: {
     if (mcpLoadedOnce) void refreshMcpList(projectId);
   });
 
+  watch(currentProjectId, () => {
+    if (skillsLoadedOnce && skillsProjectId.value === null) void skills.refresh(null, currentProjectId.value);
+    if (mcpLoadedOnce) void refreshMcpList(mcpProjectId.value);
+  });
+
   watch(installedTab, (tab) => {
     if (tab === 'skills') {
-      if (skillsLoadedOnce) void skills.refresh(skillsProjectId.value);
+      if (skillsLoadedOnce) void skills.refresh(skillsProjectId.value, currentProjectId.value);
       else ensureSkillsLoaded();
     } else if (tab === 'mcp') {
       if (mcpLoadedOnce) void refreshMcpList(mcpProjectId.value);
@@ -191,7 +224,7 @@ export function useExtensionsPageData(options: {
     () => state.installed.map((plugin) => `${plugin.id}:${plugin.enabled}`).join(','),
     (next, previous) => {
       if (previous === undefined || next === previous) return;
-      if (skillsLoadedOnce) void skills.refresh(skillsProjectId.value);
+      if (skillsLoadedOnce) void skills.refresh(skillsProjectId.value, currentProjectId.value);
       if (mcpLoadedOnce) void refreshMcpList(mcpProjectId.value);
     },
   );

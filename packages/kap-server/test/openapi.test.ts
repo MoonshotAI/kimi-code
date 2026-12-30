@@ -163,7 +163,7 @@ describe('server-v2 OpenAPI', () => {
     expect(content['multipart/form-data']).toBeDefined();
   });
 
-  it('describes session export as a ZIP or JSON error envelope', async () => {
+  it('describes session export as a ZIP with JSON errors under their HTTP statuses', async () => {
     const doc = await fetchOpenApi();
     const exportOp = operation(doc, '/api/v1/sessions/{session_id}/export', 'post');
     const responses = asRecord(exportOp['responses']);
@@ -171,19 +171,20 @@ describe('server-v2 OpenAPI', () => {
     const content = asRecord(response['content']);
     const headers = asRecord(response['headers']);
     const zipSchema = asRecord(asRecord(content['application/zip'])['schema']);
-    const errorSchema = asRecord(asRecord(content['application/json'])['schema']);
-    const errorProperties = asRecord(errorSchema['properties']);
 
     expect(zipSchema).toMatchObject({ type: 'string', format: 'binary' });
-    expect(errorProperties).toMatchObject({
-      code: expect.any(Object),
-      msg: expect.any(Object),
-      data: expect.any(Object),
-      request_id: expect.any(Object),
-    });
+    expect(content['application/json']).toBeUndefined();
     expect(headers['content-disposition']).toBeDefined();
     expect(headers['content-length']).toBeDefined();
     expect(headers['cache-control']).toBeDefined();
+
+    for (const [status, code] of [['400', 40001], ['404', 40401], ['500', 50001]] as const) {
+      const errorContent = asRecord(asRecord(responses[status])['content']);
+      const errorSchema = asRecord(asRecord(errorContent['application/json'])['schema']);
+      expect(errorSchema, `HTTP ${status}`).toMatchObject({
+        properties: { code: { enum: [code] }, data: { nullable: true } },
+      });
+    }
   });
 
   it('documents raw download failures with HTTP error statuses', async () => {
@@ -288,6 +289,58 @@ describe('server-v2 OpenAPI', () => {
         ).toBe(true);
       }
     }
+  });
+
+  it('keeps experimental ui_plugins routes and WebSocket frames out of published contracts while retaining base plugin routes', async () => {
+    const doc = await fetchPublishedOpenApi();
+    const paths = asRecord(doc['paths']);
+
+    expect(paths['/api/v1/plugins']).toBeDefined();
+    expect(paths['/api/v1/plugins/marketplace']).toBeDefined();
+    expect(paths['/api/v1/plugins/preview']).toBeDefined();
+    expect(paths['/api/v1/plugins/{tail}']).toBeDefined();
+    expect(paths['/api/v1/plugins{reload}']).toBeDefined();
+
+    for (const hiddenPath of [
+      '/api/v1/plugins/custom-marketplaces',
+      '/api/v1/plugins/{plugin_id}/governance',
+      '/api/v1/plugins/{plugin_id}/settings',
+      '/api/v1/plugins/{plugin_id}/settings:resolve',
+      '/api/v1/plugins/{plugin_id}/kv',
+      '/api/v1/plugins/{plugin_id}/kv/{key}',
+      '/api/v1/plugins/{plugin_id}/fs:read',
+      '/api/v1/plugins/{plugin_id}/fs:write',
+      '/api/v1/plugins/{plugin_id}/fs:list',
+      '/api/v1/plugins/{plugin_id}/fs:delete',
+      '/api/v1/plugins/{plugin_id}/worktrees:check-merged',
+      '/api/v1/plugins/{plugin_id}/workspace:git-status',
+      '/api/v1/plugins/{plugin_id}/workspace:list-files',
+      '/api/v1/plugins/{plugin_id}/workspace:read-text',
+      '/api/v1/plugins/{plugin_id}/diagnostics',
+      '/api/v1/plugins/{plugin_id}/mcp/{server_name}/tools/{tool_name}:call',
+      '/api/v1/plugins/{plugin_id}/mcp/{server_name}/tools/{tail}',
+      '/api/v1/plugins/{plugin_id}/backend:call',
+      '/api/v1/plugins/{plugin_id}/providers',
+      '/api/v1/plugins/{plugin_id}/providers/{provider_id}',
+      '/api/v1/plugins/{plugin_id}/net:fetch',
+      '/api/v1/plugins/{plugin_id}/package',
+    ]) {
+      expect(paths[hiddenPath], hiddenPath).toBeUndefined();
+    }
+    expect(Object.keys(paths).filter((path) => path.startsWith('/api/v1/plugin-assets/'))).toEqual([]);
+
+    const asyncRes = await fetch(`${sharedServer().base}/asyncapi.json`, {
+      headers: sharedAuthHeaders(),
+    } as never);
+    expect(asyncRes.status).toBe(200);
+    const asyncDoc = (await asyncRes.json()) as Record<string, unknown>;
+    const componentMessages = asRecord(asRecord(asyncDoc['components'])['messages']);
+    const channelMessages = asRecord(asRecord(asRecord(asyncDoc['channels'])['kimiCodeWebSocket'])['messages']);
+
+    expect(componentMessages['subscribe']).toBeDefined();
+    expect(componentMessages['turns']).toBeDefined();
+    expect(Object.keys(componentMessages).filter((key) => key.startsWith('plugin_'))).toEqual([]);
+    expect(Object.keys(channelMessages).filter((key) => key.startsWith('plugin_'))).toEqual([]);
   });
 });
 

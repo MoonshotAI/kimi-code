@@ -9,7 +9,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { KimiTUI } from '#/tui/kimi-tui';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
-import { quoteShellArg } from '#/utils/shell-quote';
+import { resumeInDirectoryCommand } from '#/utils/resume-command';
 
 import { startLiveTui, type FakeSession, type LiveTui } from '../helpers/live-tui';
 
@@ -117,7 +117,7 @@ describe('the session picker', () => {
       expect(live.screen()).toContain('Failed to copy command to clipboard');
     });
     const shown = live.screen().replaceAll(/\s+/g, '');
-    expect(shown).toContain(`cd ${quoteShellArg(elsewhere)} && kimi --resume ${quoteShellArg('ses-far')}`.replaceAll(/\s+/g, ''));
+    expect(shown).toContain(resumeInDirectoryCommand(elsewhere, 'ses-far').shown.replaceAll(/\s+/g, ''));
     expect(live.screen()).not.toContain('Command copied');
   });
 

@@ -14,12 +14,17 @@ import { setProductTracker } from '../../../src/renderer/client/contracts';
 import { modelsStore } from '../../../src/renderer/client/stores/models';
 import { modeStore } from '../../../src/renderer/client/stores/mode';
 import { permissionsStore } from '../../../src/renderer/client/stores/permissions';
+import { queuedPromptViews } from '../../../src/renderer/client/client/queuedPromptViews';
+import { useOptimisticPrompts } from '../../../src/renderer/client/composables/useOptimisticPrompts';
 import { promptStore } from '../../../src/renderer/client/stores/prompt';
+import { sessionViewsStore } from '../../../src/renderer/client/stores/sessionViews';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import { warningsStore } from '../../../src/renderer/client/stores/warnings';
 import { workspacesStore } from '../../../src/renderer/client/stores/workspaces';
+import { beginFirstPrompt, settleFirstPrompt } from '../../../src/renderer/client/lib/firstPromptDrafts';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { showOnlyWorkspace } from '../../../src/renderer/client/testing/workspaceViews';
+import { networkError } from './daemonErrors';
 import { appSession, heldPromptFixture, sessionWorktree, workspaceGitBranches } from '../../../src/renderer/client/testing/worktreeFixtures';
 
 const SID = 's1';
@@ -131,6 +136,8 @@ function resetStores(): void {
   }
   sessionsStore().setSessions([]);
   sessionsStore().setActiveSessionId(undefined);
+  sessionViewsStore().clearUnread(SID);
+  sessionViewsStore().clearUnread(OTHER);
   modeStore().resetMode();
   permissionsStore().$reset();
   useNewSessionEnvironment().reset();
@@ -190,6 +197,94 @@ describe('sending while the session is busy', () => {
     expect(bubbles()[0]?.metadata).toMatchObject({ 'kimiWeb.optimisticUserMessage': true, 'kimiWeb.queued': true });
     answer.reject(apiError(50001));
     expect(await sending).toBe('rejected');
+  });
+
+  it('keeps what the queue shows of a message while the server has not answered', async () => {
+    const answer = Promise.withResolvers<never>();
+    const { activity, api, pipeline, prompt } = rig({ api: { submitPrompt: vi.fn(() => answer.promise) } });
+    activity.value = 'running';
+
+    const sending = pipeline.sendPrompt(prompt('next'), '/goal next');
+    await settle();
+
+    expect(sent(api)[0]?.metadata).toMatchObject({ edit_text: '/goal next' });
+    expect(bubbles()[0]?.metadata?.['kimiWeb.clientMetadata']).toEqual(sent(api)[0]?.metadata);
+    answer.reject(apiError(50001));
+    await sending;
+    expect(bubbles()).toEqual([]);
+  });
+
+  describe('when the connection comes back before the server has answered', () => {
+    const send = async () => {
+      const answer = Promise.withResolvers<{ promptId: string; userMessageId: string; acceptedAs: 'queue' }>();
+      const { activity, api, pipeline, prompt } = rig({ api: { submitPrompt: vi.fn(() => answer.promise) } });
+      activity.value = 'running';
+      const sending = pipeline.sendPrompt(prompt('next'));
+      await settle();
+      const promptId = sent(api)[0]!.promptId!;
+      return {
+        sending,
+        promptId,
+        accept: () => answer.resolve({ promptId, userMessageId: promptId, acceptedAs: 'queue' }),
+        lose: () => answer.reject(apiError(50001)),
+      };
+    };
+    const reconnect = (listed: readonly string[]) => {
+      promptStore().awaitQueueSnapshots();
+      promptStore().setQueue(SID, listed.map((promptId) => queued(promptId)));
+    };
+    const waiting = () => bubbles().map((message) => message.metadata?.['kimiWeb.promptId']);
+
+    it('keeps showing the message until the server lists it', async () => {
+      const { sending, promptId, accept } = await send();
+      reconnect([]);
+      expect(waiting()).toEqual([promptId]);
+
+      promptStore().setQueue(SID, [queued(promptId)]);
+      accept();
+      expect(await sending).toBe('queued');
+      expect(waiting()).toEqual([promptId]);
+    });
+
+    it('drops the message once the answer shows that somebody else removed it', async () => {
+      const { sending, promptId, accept } = await send();
+      promptStore().setQueue(SID, [queued(promptId)]);
+      reconnect([]);
+      expect(waiting()).toEqual([promptId]);
+
+      accept();
+      expect(await sending).toBe('queued');
+      expect(waiting()).toEqual([]);
+    });
+
+    it('keeps a message that left the queue to run before its answer came', async () => {
+      const { sending, promptId, accept } = await send();
+      reconnect([]);
+      promptStore().setQueue(SID, [queued(promptId)]);
+      promptStore().setQueue(SID, []);
+
+      accept();
+      expect(await sending).toBe('queued');
+      expect(waiting()).toEqual([promptId]);
+    });
+
+    it('drops a message somebody else removed later, although its answer was lost', async () => {
+      const { sending, promptId, lose } = await send();
+      promptStore().setQueue(SID, [queued(promptId)]);
+      lose();
+      expect(await sending).toBe('queued');
+
+      reconnect([]);
+      expect(waiting()).toEqual([]);
+    });
+
+    it('takes the message back when sending it fails', async () => {
+      const { sending, lose } = await send();
+      reconnect([]);
+      lose();
+      expect(await sending).toBe('rejected');
+      expect(waiting()).toEqual([]);
+    });
   });
 
   it('shows the second of two messages sent at once as queued', async () => {
@@ -301,6 +396,18 @@ describe('sending while the session is busy', () => {
 });
 
 describe('what a sent message carries', () => {
+  it('gives an attached skill the same arguments an idle activation gets: names for attached files, not composer links', async () => {
+    const { api, pipeline, prompt } = rig();
+    const link = '[notes.txt](kimi-code-composer://attachments/1)';
+    const pill = '[deploy](kimi-code://skill/deploy)';
+    await pipeline.sendPrompt(prompt(`${pill} read ${link} now`, { skills: [{ name: 'deploy', args: `read ${link} now` }] }));
+    await pipeline.sendPrompt(prompt(pill, { skills: [{ name: 'deploy' }] }));
+
+    expect(sent(api)[0]?.skills).toEqual([{ name: 'deploy', args: 'read notes.txt now' }]);
+    expect(sent(api)[1]?.skills).toEqual([{ name: 'deploy' }]);
+    expect(bubbles()[0]?.metadata).toMatchObject({ origin: { skillActivations: [{ skillName: 'deploy', skillArgs: 'read notes.txt now' }] } });
+  });
+
   it('sends skills and the composer content only when there are any', async () => {
     const { api, pipeline, prompt } = rig();
     const snapshot = { version: 1, doc: { type: 'doc', content: [{ type: 'paragraph' }] }, attachments: [], attachmentOrder: [] };
@@ -619,6 +726,133 @@ describe('messages kept in this window', () => {
     expect(linedTexts()).toEqual(['c', 'a', 'b']);
     await pipeline.reorderQueue(c!, undefined);
     expect(linedTexts()).toEqual(['a', 'b', 'c']);
+  });
+});
+
+describe('a message that a prompt script checks before it is steered', () => {
+  const list = (steer?: 'checking' | 'refused', promptId = 'q1') => promptStore().setQueue(SID, [queued(promptId, steer === undefined ? {} : { steer })]);
+  const places = () => {
+    const { pendingTranscriptOptimisticMessages, pendingQueueOptimisticMessages } = useOptimisticPrompts();
+    return {
+      transcript: pendingTranscriptOptimisticMessages(SID).map(({ metadata }) => [metadata?.['kimiWeb.promptId'], metadata?.['kimiWeb.steerPhase']]),
+      queue: queuedPromptViews(createFakeKimiWebApi({}), SID, {
+        held: [],
+        confirmed: promptStore().queueBySession[SID] ?? [],
+        sending: pendingQueueOptimisticMessages(SID),
+      }).map(({ id }) => id),
+    };
+  };
+  const steer = async () => {
+    const answer = Promise.withResolvers<{ promptId: string; userMessageId: string; acceptedAs: 'queue' }>();
+    const { api, pipeline, prompt } = rig({ api: { submitPrompt: vi.fn(() => answer.promise) } });
+    const sending = pipeline.steerPrompt(prompt('hello'));
+    await settle();
+    const id = sent(api)[0]!.promptId!;
+    return { id, accept: async () => { answer.resolve({ promptId: id, userMessageId: id, acceptedAs: 'queue' }); expect(await sending).toBe('queued'); } };
+  };
+  const talk = (id: string) => ({ transcript: [[id, 'accepted']], queue: [] });
+  const wait = (id: string) => ({ transcript: [], queue: [id] });
+
+  it.each(['before', 'after'])('stays in the conversation while the script runs and once it is let in, when the list comes %s the answer', async (order) => {
+    const { id, accept } = await steer();
+    if (order === 'after') await accept();
+    expect(places()).toMatchObject({ transcript: [[id, order === 'after' ? undefined : 'sending']], queue: [] });
+    list('checking', id);
+    expect(places()).toEqual(talk(id));
+    if (order === 'before') await accept();
+    expect(places()).toEqual(talk(id));
+
+    promptStore().setQueue(SID, []);
+    expect(places()).toEqual(talk(id));
+  });
+
+  it('stays in the conversation when the script is done before the answer comes', async () => {
+    const { id, accept } = await steer();
+    list('checking', id);
+    promptStore().setQueue(SID, []);
+    await accept();
+
+    expect(places()).toEqual(talk(id));
+  });
+
+  it.each(['before', 'after'])('moves to the queue when the script refuses it %s the answer', async (order) => {
+    const { id, accept } = await steer();
+    list('checking', id);
+    if (order === 'after') await accept();
+    list('refused', id);
+    if (order === 'before') await accept();
+
+    expect(places()).toEqual(wait(id));
+  });
+
+  it('waits in the queue, as before, when the server does not say that a script runs', async () => {
+    const { id, accept } = await steer();
+    await accept();
+    list(undefined, id);
+
+    expect(places()).toEqual(wait(id));
+  });
+
+  it('is shown in the conversation of a page that did not send it, for as long as the script runs', () => {
+    list('checking');
+    expect(places()).toEqual(talk('q1'));
+    list('refused');
+    expect(places()).toEqual(wait('q1'));
+  });
+
+  it('goes back to the queue when a message steered from there is refused, also for the second time', async () => {
+    const { pipeline } = rig();
+    list();
+    expect(await pipeline.steerQueued('q1')).toBe('ok');
+    list('checking');
+    expect(places()).toEqual(talk('q1'));
+    list('refused');
+    expect(places()).toEqual(wait('q1'));
+
+    expect(await pipeline.steerQueued('q1')).toBe('ok');
+    expect(places()).toEqual(wait('q1'));
+  });
+});
+
+describe('while compaction is running', () => {
+  it('sends a steered prompt as a queued one', async () => {
+    const r = rig({ api: { submitPrompt: vi.fn(async (_sid: string, input: PromptSubmission) => {
+      promptStore().setQueue(SID, [queued(input.promptId!)]);
+      return { promptId: input.promptId!, userMessageId: input.promptId!, acceptedAs: 'queue' as const };
+    }) } });
+    r.state.compacting = true;
+
+    expect(await r.pipeline.steerPrompt(r.prompt('after compact'))).toBe('queued');
+    expect(sent(r.api).map((input) => input.delivery)).toEqual(['queue']);
+    expect((promptStore().queueBySession[SID] ?? []).map((input) => input.promptId)).toEqual([sent(r.api)[0]!.promptId]);
+  });
+
+  it('keeps a locally queued message in the queue until compaction ends', async () => {
+    const r = rig({ api: { submitPrompt: vi.fn(acceptAs('steer')) } });
+    r.state.compacting = true;
+    r.enqueue('first', 'second');
+    const first = lined()[0]!.id!;
+
+    expect(await r.pipeline.steerQueued(first)).toBe('rejected');
+    expect(linedTexts()).toEqual(['first', 'second']);
+
+    r.state.running = true;
+    r.state.compacting = false;
+    expect(await r.pipeline.steerQueued(first)).toBe('ok');
+    expect(linedTexts()).toEqual(['second']);
+  });
+
+  it('keeps a server-queued message in the queue until compaction ends', async () => {
+    const r = rig();
+    r.state.compacting = true;
+    promptStore().setQueue(SID, [queued('q1'), queued('q2')]);
+
+    expect(await r.pipeline.steerQueued('q1')).toBe('rejected');
+    expect((promptStore().queueBySession[SID] ?? []).map((input) => input.promptId)).toEqual(['q1', 'q2']);
+
+    r.state.compacting = false;
+    expect(await r.pipeline.steerQueued('q1')).toBe('ok');
+    expect((promptStore().queueBySession[SID] ?? []).map((input) => input.promptId)).toEqual(['q2']);
   });
 });
 
@@ -1071,6 +1305,27 @@ describe('starting a session', () => {
     expect(await pipeline.startSessionAndSendPrompt('workspace', prompt('hello'))).toEqual({ sessionId: 'new', promptRejected: true });
   });
 
+  it.each([
+    { failures: 1, sends: 2, result: { sessionId: 'new', promptRejected: false } },
+    { failures: 3, sends: 3, result: { sessionId: 'new', promptRejected: true, unconfirmed: true } },
+  ])('resends a first message under the same ID when the network fails $failures time(s)', async ({ failures, sends, result }) => {
+    vi.useFakeTimers();
+    try {
+      const { api, pipeline, prompt } = rig();
+      for (let i = 0; i < failures; i += 1) api.submitPrompt.mockRejectedValueOnce(networkError());
+      const first = beginFirstPrompt('workspace', 0, { text: 'hello' })!;
+      const sending = pipeline.startSessionAndSendPrompt('workspace', prompt('hello'), first);
+      await vi.advanceTimersByTimeAsync(2_000);
+
+      expect(await sending).toEqual(result);
+      const ids = api.submitPrompt.mock.calls.map(([, input]) => input.promptId);
+      expect(ids).toEqual(Array.from({ length: sends }, () => first.promptId));
+      settleFirstPrompt(first, 'accepted');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('opens a side chat in the project folder even when new sessions get a worktree', async () => {
     const { api, deps, pipeline, prompt } = rig();
     useNewSessionEnvironment().selectEnvironment('worktree');
@@ -1280,5 +1535,115 @@ describe('waiting for a worktree', () => {
     expect(api.getWorkspaceGitBranches).not.toHaveBeenCalled();
     await start(apiError(40001));
     expect(api.getWorkspaceGitBranches).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+describe('unread clearing when the user speaks in this window', () => {
+  function markBoth(): void {
+    sessionViewsStore().markUnread(SID);
+    sessionViewsStore().markManualUnread(SID);
+  }
+
+  it.each(['turn', 'queue', 'steer'] as const)('clears automatic and manual unread once submitPromptInternal is accepted as %s', async (kind) => {
+    const { pipeline, prompt, api } = rig();
+    api.submitPrompt.mockImplementationOnce(acceptAs(kind));
+    markBoth();
+
+    const outcome = await pipeline.submitPromptInternal(SID, prompt('hello'), {
+      delivery: kind === 'steer' ? 'steer' : 'queue',
+    });
+
+    expect(outcome).toBe(kind === 'queue' ? 'queued' : 'ok');
+    expect(sessionViewsStore().unreadBySession[SID]).toBeUndefined();
+  });
+
+  it('clears unread on sendPrompt, including while the queue is held', async () => {
+    const { pipeline, prompt, state } = rig();
+    state.held = true;
+    markBoth();
+
+    expect(await pipeline.sendPrompt(prompt('queued while held'))).toBe('queued');
+
+    expect(sessionViewsStore().unreadBySession[SID]).toBeUndefined();
+    expect(linedTexts()).toEqual(['queued while held']);
+  });
+
+  it('clears unread on local enqueue and on steerPrompt routed into a held queue', async () => {
+    const { pipeline, prompt, state } = rig();
+    markBoth();
+    pipeline.enqueue(prompt('first'));
+    expect(sessionViewsStore().unreadBySession[SID]).toBeUndefined();
+
+    state.held = true;
+    markBoth();
+    expect(await pipeline.steerPrompt(prompt('steer held'))).toBe('queued');
+    expect(sessionViewsStore().unreadBySession[SID]).toBeUndefined();
+  });
+
+  it('clears unread when activateSkill succeeds or is queued while held, and keeps it when activation fails', async () => {
+    const { pipeline, deps, state } = rig();
+    markBoth();
+    expect(await pipeline.activateSkill('review')).toBe(true);
+    expect(sessionViewsStore().unreadBySession[SID]).toBeUndefined();
+
+    state.held = true;
+    markBoth();
+    expect(await pipeline.activateSkill('review', 'src')).toBe(true);
+    expect(sessionViewsStore().unreadBySession[SID]).toBeUndefined();
+    expect(linedTexts()).toEqual(['/review src']);
+
+    state.held = false;
+    deps.modelProvider.activateSkill.mockResolvedValueOnce(false);
+    markBoth();
+    expect(await pipeline.activateSkill('review')).toBe(false);
+    expect(sessionViewsStore().unreadBySession[SID]).toBe(true);
+  });
+
+  it('clears unread when continueSession succeeds and keeps it when rejected', async () => {
+    const ok = rig();
+    markBoth();
+    expect(await ok.pipeline.continueSession()).toBe('ok');
+    expect(sessionViewsStore().unreadBySession[SID]).toBeUndefined();
+    resetStores();
+
+    const rejected = rig();
+    rejected.api.continueSession.mockRejectedValueOnce(apiError(50001));
+    markBoth();
+    expect(await rejected.pipeline.continueSession()).toBe('rejected');
+    expect(sessionViewsStore().unreadBySession[SID]).toBe(true);
+  });
+
+  it('keeps unread when a submission is rejected, aborted, or withdrawn before reaching the server', async () => {
+    const rejected = rig();
+    rejected.api.submitPrompt.mockRejectedValueOnce(apiError(50001));
+    markBoth();
+    expect(await rejected.pipeline.sendPrompt(rejected.prompt('nope'))).toBe('rejected');
+    expect(sessionViewsStore().unreadBySession[SID]).toBe(true);
+    resetStores();
+
+    const aborted = rig();
+    aborted.api.submitPrompt.mockImplementationOnce(async (_sid: string, input: PromptSubmission) => ({
+      promptId: input.promptId!,
+      userMessageId: input.promptId!,
+      aborted: true,
+    }));
+    markBoth();
+    expect(await aborted.pipeline.sendPrompt(aborted.prompt('stop'))).toBe('stopped');
+    expect(sessionViewsStore().unreadBySession[SID]).toBe(true);
+    resetStores();
+
+    const withdrawn = rig();
+    const gate = Promise.withResolvers<boolean>();
+    withdrawn.deps.whenSessionProfileSettled.mockImplementationOnce(() => gate.promise);
+    markBoth();
+    const sending = withdrawn.pipeline.submitPromptInternal(SID, withdrawn.prompt('withdraw'));
+    const pendingId = (promptStore().optimisticMessagesBySession[SID] ?? [])[0]?.metadata?.['kimiWeb.promptId'] as string;
+    withdrawn.state.abortable = pendingId;
+    await withdrawn.pipeline.abortCurrentPrompt();
+    gate.resolve(true);
+    expect(await sending).toBe('ok');
+    expect(withdrawn.api.submitPrompt).not.toHaveBeenCalled();
+    expect(sessionViewsStore().unreadBySession[SID]).toBe(true);
   });
 });

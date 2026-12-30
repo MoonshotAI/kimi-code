@@ -1,3 +1,5 @@
+import type { TurnOutcome } from '@moonshot-ai/core/loop/index';
+
 import { Disposable, DisposableStore, toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import type { ServiceIdentifier } from '#/_base/di/instantiation';
 import {
@@ -7,11 +9,11 @@ import { Emitter, type Event } from '#/_base/event';
 import { defineState } from '#/state/state';
 import { IEventBus } from '#/app/event/eventBus';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { CoreLoopEvent, turnOutcomeReason } from '#/agent/loop/coreLoopEvent';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import type { TurnEndReason } from '#/agent/loop/turnEvents';
-import { turnKey } from '#/agent/loop/turnOps';
+import { turnKey, type TurnEndedEvent } from '#/agent/loop/turnOps';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { ContextUndone } from '#/agent/undo/undoService';
 import { TaskStarted, TaskTerminatedNotice } from '#/features/task/agent/taskOps';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import {
@@ -190,10 +192,15 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
           ...this.readLoopWork(handle.id, stillRunning),
           lastTurnReason:
             handle.id === MAIN_AGENT_ID && hadActiveStep
-              ? mapTurnReason(turnOutcomeReason(event.outcome))
+              ? sessionOutcomeOf(event.outcome)
               : fold.lastTurnReason,
         }));
       }),
+    );
+    subscriptions.add(
+      bus.subscribe(ContextUndone, () =>
+        this.patchFold(handle.id, (fold) => ({ ...fold, lastTurnReason: recordedTurnReason(handle) })),
+      ),
     );
     subscriptions.add(
       bus.subscribe(TaskStarted, (event) =>
@@ -336,14 +343,15 @@ function readCompacting(handle: IAgentScopeHandle): boolean {
   return compaction.compacting !== null || (compaction.pendingManual ?? null) !== null;
 }
 
+function recordedTurnReason(handle: IAgentScopeHandle): SessionTurnOutcome | undefined {
+  if (handle.id !== MAIN_AGENT_ID) return undefined;
+  const states = tryGet(handle, IAgentStateService);
+  return states?.has(turnKey) === true ? mapTurnReason(states.get(turnKey).lastEnded?.reason) : undefined;
+}
+
 function seedFold(handle: IAgentScopeHandle): AgentWorkFold {
   const loop = tryGet(handle, IAgentLoopService);
   const toolExecutor = tryGet(handle, IAgentToolExecutorService);
-  const states = tryGet(handle, IAgentStateService);
-  const lastEnded =
-    handle.id === MAIN_AGENT_ID && states?.has(turnKey) === true
-      ? states.get(turnKey).lastEnded
-      : undefined;
   const loopState = loop?.loop?.state;
   return {
     turnActive: loop?.snapshot().state === 'running',
@@ -353,11 +361,23 @@ function seedFold(handle: IAgentScopeHandle): AgentWorkFold {
     ) ?? []),
     compacting: readCompacting(handle),
     lastTurnReason:
-      loop?.snapshot().state === 'running' ? undefined : mapTurnReason(lastEnded?.reason),
+      loop?.snapshot().state === 'running' ? undefined : recordedTurnReason(handle),
   };
 }
 
-function mapTurnReason(reason: TurnEndReason | undefined): SessionTurnOutcome | undefined {
+function sessionOutcomeOf(outcome: TurnOutcome): SessionTurnOutcome {
+  switch (outcome.type) {
+    case 'done':
+      return 'completed';
+    case 'aborted':
+      return 'cancelled';
+    case 'failed':
+    case 'blocked':
+      return 'failed';
+  }
+}
+
+function mapTurnReason(reason: TurnEndedEvent['reason'] | undefined): SessionTurnOutcome | undefined {
   if (reason === undefined) return undefined;
   return reason === 'completed' ? 'completed' : reason === 'cancelled' ? 'cancelled' : 'failed';
 }

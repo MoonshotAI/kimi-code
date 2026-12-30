@@ -1,274 +1,225 @@
-
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type {
-  AppSession,
-  AppSessionSnapshot,
-  KimiEventConnection,
-  KimiEventHandlers,
-  KimiWebApi,
-} from '../../../src/renderer/core/api';
-import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
-import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
-import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
-
-function listedOf(s: AppSession): AppSession {
-  return { ...s, lastPrompt: s.lastPrompt ?? 'prompt' };
-}
-
-const clientApiMock: Record<string, unknown> = {};
-
-beforeEach(() => {
-  initClientApi(createFakeKimiWebApi(clientApiMock as never));
-  setKimiClientDeps({ t: (key) => key });
-});
-
-afterEach(() => {
-  resetClientApi();
-  resetKimiClientDeps();
-});
+import { deferred } from '@moonshot-ai/testkit/fixtures';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { initClientApi, resetClientApi, startKimiClient } from '../../../src/renderer/client/client';
+import {
+  useConversations, useSessionAdmin, useSessionViews, useSideChat, useWorkspaceBoot,
+} from '../../../src/renderer/client/composables';
+import {
+  agentStatesStore, approvalsStore, goalStore, sessionInfoStore, sessionListStore, sessionRuntimeStore, tasksStore,
+} from '../../../src/renderer/client/stores';
+import { appSession, appWorkspace, createFakeKimiWebApi } from '../../../src/renderer/client/testing';
+import type { AppSession, KimiEventHandlers, KimiWebApi, SessionsPage } from '../../../src/renderer/core/api';
 
 const sessionId = 'session-1';
-
-const session: AppSession = {
+const session = appSession({
   id: sessionId,
   title: 'Session',
-  createdAt: '2026-01-01T00:00:00.000Z',
-  updatedAt: '2026-01-01T00:00:00.000Z',
-  status: 'idle',
-  archived: false,
-  cwd: '/workspace',
-  model: 'model-1',
-  usage: {
-    inputTokens: 0,
-    outputTokens: 0,
-    cacheReadTokens: 0,
-    cacheCreationTokens: 0,
-    totalCostUsd: 0,
-    contextTokens: 0,
-    contextLimit: 0,
-    turnCount: 1,
-  },
-  messageCount: 1,
   workspaceId: 'workspace-1',
-};
+  model: 'model-1',
+  lastPrompt: 'prompt',
+  messageCount: 1,
+});
+const unsubscribeConversation = vi.fn();
+const listSessions = vi.fn<KimiWebApi['listSessions']>();
+const archiveSessions = vi.fn<KimiWebApi['archiveSessions']>();
+let handlers: KimiEventHandlers;
+let stop = () => {};
 
-const initialSnapshot: AppSessionSnapshot = {
-  asOfSeq: 10,
-  epoch: 'epoch-1',
-  session,
-  messages: [
-    {
-      id: 'message-1',
-      sessionId,
-      role: 'assistant',
-      content: [{ type: 'text', text: 'seed' }],
-      createdAt: '2026-01-01T00:00:00.000Z',
+function reportWork(id: string, suffix: number) {
+  handlers.onEvent({
+    type: 'approvalRequested',
+    sessionId: id,
+    approval: {
+      approvalId: 'a' + suffix, sessionId: id, toolCallId: 'tc-a' + suffix, toolName: 'Bash', action: 'run', display: {},
     },
-  ],
-  hasMoreMessages: false,
-  inFlightTurn: null,
-  subagents: [],
-  pendingApprovals: [],
-  pendingQuestions: [],
-};
+  }, { sessionId: id });
+  handlers.onTask?.(id, 'main', { taskId: 't' + suffix, kind: 'shell', state: 'running', detached: true });
+  handlers.onAgentState?.(id, 'main', {
+    status: 'running', compacting: false, planMode: false, swarmMode: false, towerMode: false,
+  });
+  handlers.onAgentGoal?.(id, 'main', {
+    goalId: 'g' + suffix, objective: 'goal-' + suffix, status: 'active', turnsUsed: 1, tokensUsed: 1, wallClockMs: 100,
+    budget: {
+      tokenBudget: null, remainingTokens: null, turnBudget: null, remainingTurns: null,
+      wallClockBudgetMs: null, remainingWallClockMs: null, overBudget: false,
+    },
+  });
+}
 
-describe('useKimiWebClient — remote sessionDeleted teardown', () => {
+function page(items: AppSession[]) {
+  return { items, hasMore: false, nextPageToken: null, total: items.length };
+}
+
+beforeAll(async () => {
+  vi.stubGlobal('WebSocket', vi.fn());
+  listSessions.mockResolvedValue(page([session]));
+  initClientApi(createFakeKimiWebApi({
+    getAuth: async () => ({ modelsReady: true, providersCount: 1, managedProvider: null }),
+    getConfig: async () => ({ providers: {}, defaultModel: 'model-1' }),
+    listWorkspaces: async () => [appWorkspace('workspace-1', { root: '/workspace', sessionCount: 1 })],
+    listSessions,
+    archiveSessions,
+    listSessionGroups: async () => ({
+      groups: [{ workspaceId: 'workspace-1', sessions: [session], total: 1 }],
+      hasMore: false, nextPageToken: null, total: 1,
+    }),
+    getSession: async (id) => id === sessionId ? session : appSession({ id, workspaceId: 'workspace-1' }),
+    getGitStatus: async () => ({
+      branch: '', ahead: 0, behind: 0, entries: {}, additions: 0, deletions: 0, pullRequest: null,
+    }),
+    startBtw: async () => ({ agentId: 'agent-btw-1' }),
+    connectEvents: (next) => {
+      handlers = next;
+      return { ...createFakeKimiWebApi().connectEvents(next), unsubscribeConversation };
+    },
+  }));
+  stop = startKimiClient();
+  await useWorkspaceBoot().load();
+});
+
+afterAll(() => {
+  stop();
+  resetClientApi();
+});
+
+describe('Kimi client — remote sessionDeleted teardown', () => {
   it('cleans session state and lists after a sessionDeleted event', async () => {
-    vi.resetModules();
-    const { initClientApi: initFreshClientApi } = await import('../../../src/renderer/client/client/api');
-    initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
-    vi.stubGlobal('WebSocket', class {});
-
-    let handlers: KimiEventHandlers | undefined;
-    const unsubscribeConversationMock: KimiEventConnection['unsubscribeConversation'] = vi.fn();
-    const connection: KimiEventConnection = {
-      subscribeConversation: vi.fn(),
-      unsubscribeConversation: unsubscribeConversationMock,
-      health: () => ({ connected: true, open: true, stale: false }),
-      reconnect: vi.fn(),
-      close: vi.fn(),
-    };
-    const api: Partial<KimiWebApi> = {
-      getAuth: vi.fn(async () => ({ modelsReady: true, providersCount: 1, managedProvider: null })),
-      getHealth: vi.fn(async () => ({ status: 'ok', uptimeSec: 1 })),
-      getMeta: vi.fn(async () => ({
-        serverVersion: '0.0.0',
-        serverId: 'server-1',
-        startedAt: '2026-01-01T00:00:00.000Z',
-        capabilities: {},
-        openInApps: [],
-        dangerousBypassAuth: false,
-        backend: 'v2',
-      })),
-      getConfig: vi.fn(async () => ({ providers: {}, defaultModel: 'model-1' })),
-      listModels: vi.fn(async () => []),
-      listProviders: vi.fn(async () => []),
-      listWorkspaces: vi.fn(async () => [
-        { id: 'workspace-1', root: '/workspace', name: 'Workspace', sessionCount: 1 },
-      ]),
-      getFsHome: vi.fn(async () => ({ home: '/home/test', recentRoots: [] })),
-      listSessions: vi.fn(async () => ({ items: [session], hasMore: false, nextPageToken: null, total: 1 })),
-      listSessionGroups: vi.fn(async () => ({
-        groups: [
-          {
-            workspaceId: 'workspace-1',
-            sessions: [listedOf(session)],
-            total: 1,
-          },
-        ],
-        hasMore: false,
-        nextPageToken: null,
-        total: 1,
-      })),
-      getSessionSnapshot: vi.fn(async () => initialSnapshot),
-      getSessionGoal: vi.fn(async () => null),
-      getSessionWarnings: vi.fn(async () => []),
-      getGitStatus: vi.fn(async () => ({
-        branch: '',
-        ahead: 0,
-        behind: 0,
-        entries: {},
-        additions: 0,
-        deletions: 0,
-        pullRequest: null,
-      })),
-      listSkills: vi.fn(async () => []),
-      listSkillsForWorkspace: vi.fn(async () => []),
-      startBtw: vi.fn(async () => ({ agentId: 'agent-btw-1' })),
-      getFileUrl: (fileId) => `file:${fileId}`,
-      connectEvents: vi.fn((nextHandlers) => {
-        handlers = nextHandlers;
-        return connection;
-      }),
-    };
-    for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
-    Object.assign(clientApiMock, api);
-
-    try {
-      const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
-      startKimiClient();
-      const client = useKimiWebClient();
-      await client.load();
-      expect(handlers).toBeDefined();
-
-      await client.openSideChat();
-      expect(client.sideChatVisible.value).toBe(true);
-      expect(client.auxiliaryConversations.getEntry(sessionId, 'agent-btw-1')).toBeDefined();
-      handlers!.onConversation?.(sessionId, 'agent-btw-1', {
-        type: 'turns',
-        turns: [{
-          turn_id: 't0',
-          ordinal: 0,
-          turn_number: 1,
-          kind: 'agent',
+    expect(handlers).toBeDefined();
+    const { sessions } = useSessionViews();
+    await useSideChat().openSideChat();
+    expect(useSideChat().sideChatVisible.value).toBe(true);
+    expect(useConversations().auxiliaryConversations.getEntry(sessionId, 'agent-btw-1')).toBeDefined();
+    handlers.onConversation?.(sessionId, 'agent-btw-1', {
+      type: 'turns',
+      turns: [{
+        turn_id: 't0',
+        ordinal: 0,
+        turn_number: 1,
+        kind: 'agent',
+        status: 'ended',
+        outcome: 'completed',
+        started_at: '2026-01-01T00:00:01.000Z',
+        steps: [],
+        items: [{
+          type: 'user_message',
+          item_id: 'prompt-btw-1',
           status: 'ended',
           outcome: 'completed',
-          started_at: '2026-01-01T00:00:01.000Z',
-          steps: [],
-          items: [{
-            type: 'user_message',
-            item_id: 'prompt-btw-1',
-            status: 'ended',
-            outcome: 'completed',
-            created_at: '2026-01-01T00:00:01.000Z',
-            placement: 'opener',
-            prompt_ids: ['prompt-btw-1'],
-            origin: { kind: 'user' },
-            text: 'side question',
-            attachments: [],
-            skills: [],
-          }],
+          created_at: '2026-01-01T00:00:01.000Z',
+          placement: 'opener',
+          prompt_ids: ['prompt-btw-1'],
+          origin: { kind: 'user' },
+          text: 'side question',
+          attachments: [],
+          skills: [],
         }],
-        has_more: false,
-      });
-      await vi.waitFor(() => expect(client.sideChatTurns.value).toHaveLength(1));
+      }],
+      has_more: false,
+    });
+    await vi.waitFor(() => expect(useSideChat().sideChatTurns.value).toHaveLength(1));
 
-      const { sessionListStore } = await import('../../../src/renderer/client/stores/sessionList');
-      const { approvalsStore } = await import('../../../src/renderer/client/stores/approvals');
-      const { tasksStore } = await import('../../../src/renderer/client/stores/tasks');
-      const { agentStatesStore } = await import('../../../src/renderer/client/stores/agentStates');
-      const { goalStore } = await import('../../../src/renderer/client/stores/goal');
-      const { sessionRuntimeStore } = await import('../../../src/renderer/client/stores/sessionRuntime');
-      const { sessionInfoStore } = await import('../../../src/renderer/client/stores/sessionInfo');
-      const survivorId = 'session-survivor';
+    const survivorId = 'session-survivor';
 
-      approvalsStore().setSessionApprovals(sessionId, [{
-        approvalId: 'a1',
-        sessionId,
-        toolCallId: 'tc-a1',
-        toolName: 'Bash',
-        action: 'run',
-        display: {},
-      }]);
-      approvalsStore().setSessionQuestions(sessionId, [{ questionId: 'q1', sessionId, questions: [] }]);
-      approvalsStore().markApprovalAnswered(sessionId, 'a1');
-      approvalsStore().setSessionApprovals(survivorId, [{
-        approvalId: 'a2',
-        sessionId: survivorId,
-        toolCallId: 'tc-a2',
-        toolName: 'Bash',
-        action: 'run',
-        display: {},
-      }]);
-      tasksStore().upsertTask(sessionId, 'main', { taskId: 't1', kind: 'shell', state: 'running', detached: true });
-      tasksStore().upsertTask(survivorId, 'main', { taskId: 't2', kind: 'shell', state: 'running', detached: true });
-      agentStatesStore().setState(sessionId, 'main', {
-        status: 'running',
-        compacting: false,
-        planMode: false,
-        swarmMode: false,
-        towerMode: false,
-      });
-      agentStatesStore().setState(survivorId, 'main', {
-        status: 'running',
-        compacting: false,
-        planMode: false,
-        swarmMode: false,
-        towerMode: false,
-      });
-      goalStore().applyGoalFrame(sessionId, { objective: 'goal-1', status: 'active', turnsUsed: 1, wallClockMs: 100 });
-      goalStore().applyGoalFrame(survivorId, { objective: 'goal-2', status: 'active', turnsUsed: 1, wallClockMs: 100 });
-      sessionInfoStore().setObservedFolders(sessionId, [{ path: '/workspace', primary: true }]);
-      sessionInfoStore().setObservedFolders(survivorId, [{ path: '/other', primary: true }]);
-      sessionRuntimeStore().runtimeFor(sessionId);
-      sessionRuntimeStore().runtimeFor(survivorId);
-      sessionRuntimeStore().noteLastTurnReasonChange(sessionId);
-      sessionRuntimeStore().noteLastTurnReasonChange(survivorId);
+    reportWork(sessionId, 1);
+    reportWork(survivorId, 2);
+    handlers.onEvent({
+      type: 'questionRequested', sessionId, question: { questionId: 'q1', sessionId, questions: [] },
+    }, { sessionId });
+    approvalsStore().markApprovalAnswered(sessionId, 'a1');
+    sessionInfoStore().setObservedFolders(sessionId, [{ path: '/workspace', primary: true }]);
+    sessionInfoStore().setObservedFolders(survivorId, [{ path: '/other', primary: true }]);
+    sessionRuntimeStore().runtimeFor(sessionId);
+    sessionRuntimeStore().runtimeFor(survivorId);
+    sessionRuntimeStore().noteLastTurnReasonChange(sessionId);
+    sessionRuntimeStore().noteLastTurnReasonChange(survivorId);
 
-      sessionListStore().doneSessions = [{ ...session, archived: true }];
-      client.sessionAdminItems.value.push(listedOf(session));
-      client.sessionAdminSelectedIds.value.add(sessionId);
-      handlers!.onEvent({ type: 'sessionDeleted', sessionId }, { sessionId });
-      expect(sessionListStore().doneSessions).toEqual([]);
-      expect(client.sessionAdminItems.value).toEqual([]);
-      expect(client.sessionAdminSelectedIds.value.has(sessionId)).toBe(false);
+    expect(sessions.value.some((row) => row.id === sessionId)).toBe(true);
+    expect(approvalsStore().approvalsBySession[sessionId]).toHaveLength(1);
+    expect(approvalsStore().questionsBySession[sessionId]).toHaveLength(1);
+    expect(approvalsStore().isApprovalAnswered(sessionId, 'a1')).toBe(true);
+    expect(sessionInfoStore().rows(sessionId)).toHaveLength(1);
+    expect(sessionRuntimeStore().peekRuntime(sessionId)).toBeDefined();
+    expect(sessionRuntimeStore().lastTurnReasonChangeBySession[sessionId]).toBe(1);
+    expect(tasksStore().tasksOf(sessionId, 'main')).toHaveLength(1);
+    expect(agentStatesStore().stateOf(sessionId, 'main')).toBeDefined();
+    expect(goalStore().goalBySession[sessionId]?.objective).toBe('goal-1');
+    expect(goalStore().goalVersionBySession[sessionId]).toBe(1);
 
-      expect(approvalsStore().approvalsBySession[sessionId]).toBeUndefined();
-      expect(approvalsStore().questionsBySession[sessionId]).toBeUndefined();
-      expect(approvalsStore().isApprovalAnswered(sessionId, 'a1')).toBe(false);
-      expect(approvalsStore().approvalsBySession[survivorId]).toHaveLength(1);
-      expect(tasksStore().tasksOf(sessionId, 'main')).toEqual([]);
-      expect(tasksStore().tasksOf(survivorId, 'main')).toHaveLength(1);
-      expect(agentStatesStore().stateOf(sessionId, 'main')).toBeUndefined();
-      expect(agentStatesStore().stateOf(survivorId, 'main')?.status).toBe('running');
-      expect(goalStore().goalBySession[sessionId]).toBeUndefined();
-      expect(goalStore().goalVersionBySession[sessionId]).toBeUndefined();
-      expect(goalStore().goalBySession[survivorId]?.objective).toBe('goal-2');
-      expect(goalStore().goalVersionBySession[survivorId]).toBe(1);
-      expect(sessionInfoStore().rows(sessionId)).toEqual([]);
-      expect(sessionInfoStore().rows(survivorId)).toHaveLength(1);
-      expect(sessionRuntimeStore().peekRuntime(sessionId)).toBeUndefined();
-      expect(sessionRuntimeStore().lastTurnReasonChangeBySession[sessionId]).toBeUndefined();
-      expect(sessionRuntimeStore().peekRuntime(survivorId)).toBeDefined();
-      expect(sessionRuntimeStore().lastTurnReasonChangeBySession[survivorId]).toBe(1);
+    sessionListStore().doneSessions = [{ ...session, archived: true }];
+    const admin = useSessionAdmin();
+    admin.clearSelection();
+    listSessions.mockResolvedValue(page([session]));
+    await admin.refresh();
+    expect(admin.state.items.map((row) => row.id)).toEqual([sessionId]);
+    admin.toggleSelection(sessionId, session.archived);
+    expect(admin.state.selectedIds.has(sessionId)).toBe(true);
+    expect(admin.selectedIdsByArchived(false)).toEqual([sessionId]);
+    listSessions.mockResolvedValue(page([]));
+    expect(unsubscribeConversation).not.toHaveBeenCalledWith(sessionId, ['agent-btw-1']);
+    handlers.onEvent({ type: 'sessionDeleted', sessionId }, { sessionId });
+    expect(sessionListStore().doneSessions).toEqual([]);
+    expect(admin.state.items).toEqual([]);
+    expect(admin.state.selectedIds.has(sessionId)).toBe(false);
+    expect(admin.selectedIdsByArchived(false)).toEqual([]);
 
-      expect(client.sessions.value.some((s) => s.id === sessionId)).toBe(false);
-      expect(unsubscribeConversationMock).toHaveBeenCalledWith(sessionId, ['agent-btw-1']);
-      expect(client.sideChatVisible.value).toBe(false);
-      expect(client.sideChatTurns.value).toEqual([]);
-      expect(client.auxiliaryConversations.getEntry(sessionId, 'agent-btw-1')).toBeUndefined();
-    } finally {
-      connection.close();
-    }
+    expect(approvalsStore().approvalsBySession[sessionId]).toBeUndefined();
+    expect(approvalsStore().questionsBySession[sessionId]).toBeUndefined();
+    expect(approvalsStore().isApprovalAnswered(sessionId, 'a1')).toBe(false);
+    expect(approvalsStore().approvalsBySession[survivorId]).toHaveLength(1);
+    expect(tasksStore().tasksOf(sessionId, 'main')).toEqual([]);
+    expect(tasksStore().tasksOf(survivorId, 'main')).toHaveLength(1);
+    expect(agentStatesStore().stateOf(sessionId, 'main')).toBeUndefined();
+    expect(agentStatesStore().stateOf(survivorId, 'main')?.status).toBe('running');
+    expect(goalStore().goalBySession[sessionId]).toBeUndefined();
+    expect(goalStore().goalVersionBySession[sessionId]).toBeUndefined();
+    expect(goalStore().goalBySession[survivorId]?.objective).toBe('goal-2');
+    expect(goalStore().goalVersionBySession[survivorId]).toBe(1);
+    expect(sessionInfoStore().rows(sessionId)).toEqual([]);
+    expect(sessionInfoStore().rows(survivorId)).toHaveLength(1);
+    expect(sessionRuntimeStore().peekRuntime(sessionId)).toBeUndefined();
+    expect(sessionRuntimeStore().lastTurnReasonChangeBySession[sessionId]).toBeUndefined();
+    expect(sessionRuntimeStore().peekRuntime(survivorId)).toBeDefined();
+    expect(sessionRuntimeStore().lastTurnReasonChangeBySession[survivorId]).toBe(1);
+
+    expect(sessions.value.some((s) => s.id === sessionId)).toBe(false);
+    expect(unsubscribeConversation).toHaveBeenCalledWith(sessionId, ['agent-btw-1']);
+    expect(useSideChat().sideChatVisible.value).toBe(false);
+    expect(useSideChat().sideChatTurns.value).toEqual([]);
+    expect(useConversations().auxiliaryConversations.getEntry(sessionId, 'agent-btw-1')).toBeUndefined();
+  });
+
+  it('keeps the other selections and excludes the deleted row from a later batch', async () => {
+    const admin = useSessionAdmin();
+    const removed = appSession({ id: 'removed', workspaceId: 'workspace-1' });
+    const open = appSession({ id: 'open', workspaceId: 'workspace-1' });
+    const done = appSession({ id: 'done', workspaceId: 'workspace-1', archived: true });
+    const rows = [open, removed, done];
+    const visibleIds = () => admin.state.items.map((row) => row.id);
+    admin.clearSelection();
+    listSessions.mockResolvedValue(page(rows));
+    admin.applyFilters({ workspaceIds: [], status: 'all', updatedFrom: '', updatedTo: '' });
+    await vi.waitFor(() => expect(visibleIds()).toEqual(['open', 'removed', 'done']));
+    for (const row of admin.state.items) admin.toggleSelection(row.id, row.archived);
+    expect(admin.selectedIdsByArchived(false)).toEqual(['open', 'removed']);
+    expect(admin.selectedIdsByArchived(true)).toEqual(['done']);
+
+    const stale = deferred<SessionsPage>();
+    listSessions.mockReturnValueOnce(stale.promise).mockResolvedValue(page([open, done]));
+    const pending = admin.refresh();
+    expect(admin.state.loading).toBe(true);
+    handlers.onEvent({ type: 'sessionDeleted', sessionId: removed.id }, { sessionId: removed.id });
+    expect(visibleIds()).toEqual(['open', 'done']);
+    expect(admin.selectedIdsByArchived(true)).toEqual(['done']);
+    stale.resolve(page(rows));
+    await pending;
+
+    expect(visibleIds()).toEqual(['open', 'done']);
+    expect(admin.state.selectedIds).toEqual(new Set(['open', 'done']));
+    expect(admin.selectedIdsByArchived(true)).toEqual(['done']);
+    archiveSessions.mockResolvedValue({ results: [{ id: open.id, ok: true }], succeeded: 1, failed: 0 });
+    listSessions.mockResolvedValue(page([{ ...open, archived: true }, done]));
+    await admin.archiveSessions(admin.selectedIdsByArchived(false));
+    expect(archiveSessions).toHaveBeenCalledExactlyOnceWith(['open']);
+    expect(admin.selectedIdsByArchived(true)).toEqual(['done']);
   });
 });

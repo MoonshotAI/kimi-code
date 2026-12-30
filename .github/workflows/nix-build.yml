@@ -6,6 +6,7 @@ name: Nix Build
 # branches always run it, so a source-only break still surfaces after merge.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches:
       - main
       - release/**
@@ -40,6 +41,7 @@ concurrency:
 jobs:
   check-workspace-sync:
     name: Check flake.nix workspace sync
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 5
 

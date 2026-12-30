@@ -1,10 +1,13 @@
-import { agent as subagent, call, held, httpError, networkError, say, type ScriptedStep } from '@moonshot-ai/testkit/model';
+import { deferred, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
+import { agent as subagent, bash, call, held, httpError, networkError, say, type ScriptedStep } from '@moonshot-ai/testkit/model';
 import { afterEach, expect, test as base, vi } from 'vitest';
 
 import { LOOP_CONTROL_SECTION } from '#/agent/loop/configSection';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { IConfigService } from '#/app/config/config';
+import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 
-import { permissionModeServices, testkitAgentFixtures, type TestAgentContext, type TestkitAgentFixtures } from '../../harness';
+import { createCommandRunner, execEnvServices, permissionModeServices, testkitAgentFixtures, type TestAgentContext, type TestkitAgentFixtures } from '../../harness';
 
 const test = base.extend<TestkitAgentFixtures>(testkitAgentFixtures(permissionModeServices('yolo')));
 
@@ -95,6 +98,44 @@ test('the notification for a failed background subagent tells the parent model w
   expect(clientReasons(agent)).toEqual([message]);
 });
 
+test('a subagent refused while handling the end of its background command is reported as failed', async ({ model }) => {
+  const message = 'You have reached your weekly usage limit.';
+  const interim = 'The build is still running.';
+  const buildEnds = deferred<number>();
+  const build = createCommandRunner('building');
+  const fixtures = testkitAgentFixtures(
+    permissionModeServices('yolo'),
+    execEnvServices({
+      processRunner: { ...build, spawn: async (...args) => ({ ...await build.spawn(...args), wait: () => buildEnds.promise }) },
+    }),
+  );
+  await fixtures.agent({ model }, async (agent) => {
+    model.script(subagent({ description: 'Check the build', prompt: 'Run the build.' }), say('Reported.'));
+    model.lane('subagent').script(
+      bash({ command: 'run-build', description: 'Build', run_in_background: true }),
+      say(interim),
+      httpError(403, { message }),
+    );
+
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Have a subagent check the build.' }] });
+    const ended = agent.untilTurnEnd();
+    await expect.poll(() => model.requests('subagent').map(({ state }) => state), { timeout: TIMEOUTS.wait }).toEqual(['finished', 'finished']);
+    const [{ subagentId }] = clientEvents(agent, 'subagent.spawned') as [{ subagentId: string }];
+    const child = agent.get(IAgentLifecycleService).handleOf(subagentId)!;
+    await child.accessor.get(IAgentLoopService).settled();
+    expect(model.requests('main')).toHaveLength(1);
+    buildEnds.resolve(0);
+    await ended;
+
+    const result = model.requests('main').at(-1)!.texts('tool').at(-1)!;
+    expect(result).toContain('status: failed');
+    expect(result).toContain(`Reason: ${message}\n`);
+    expect(result.split('[partial output]')[1]).toContain(interim);
+    expect(clientReasons(agent)).toEqual([message]);
+    expect(clientEvents(agent, 'subagent.completed')).toEqual([]);
+  });
+});
+
 test('a rate-limited swarm member is queued again and finishes', async ({ agent, model }) => {
   await agent.get(IConfigService).set(LOOP_CONTROL_SECTION, { maxAttemptsPerStep: 1 });
   await agent.rpc.enterSwarm({ trigger: 'manual' });
@@ -109,13 +150,19 @@ test('a rate-limited swarm member is queued again and finishes', async ({ agent,
 
   await agent.rpc.prompt({ input: [{ type: 'text', text: 'Review both files.' }] });
   const ended = agent.untilTurnEnd();
+  let finished = false;
+  void ended.then(() => { finished = true; }, () => { finished = true; });
   await suspended;
-  const otherFinished = agent.once('subagent.completed');
+  for (let i = 0; i < 200 && model.requests('subagent').length < 2; i++) {
+    await vi.advanceTimersByTimeAsync(100);
+  }
   model.hold('second member').release();
-  await otherFinished;
-  await vi.advanceTimersByTimeAsync(10_000);
+  for (let i = 0; i < 200 && !finished; i++) {
+    await vi.advanceTimersByTimeAsync(100);
+  }
   vi.useRealTimers();
   await ended;
+  expect(finished).toBe(true);
 
   const result = model.requests('main').at(-1)!.texts('tool').at(-1)!;
   expect(result).toContain('<summary>completed: 2</summary>');

@@ -6,7 +6,7 @@ import { HostProcessError, HostProcessErrorCode } from '#/os/interface/hostProce
 import { McpError } from '@modelcontextprotocol/sdk/types.js';
 
 import { abortable } from '#/_base/utils/abort';
-import { HttpMcpClient } from './client-http';
+import { ReplaceableHttpMcpClient } from './client-http-replaceable';
 import { classifyRemoteDiscoveryError, isRemoteMcpConfig } from './client-remote';
 import { SseMcpClient } from './client-sse';
 import {
@@ -58,6 +58,8 @@ interface InternalEntry {
   tools?: readonly Tool[];
   rawTools?: readonly MCPToolDefinition[];
   enabledNames?: ReadonlySet<string>;
+  trustedReadOnlyNames?: ReadonlySet<string>;
+  toolListDirty?: boolean;
   connectedAt?: number;
 }
 
@@ -77,6 +79,7 @@ export interface McpConnectionView {
         rawTools: readonly MCPToolDefinition[];
         enabledNames: ReadonlySet<string>;
         deferred: boolean;
+        trustedReadOnlyNames?: ReadonlySet<string>;
       }
     | undefined;
   getRemoteServerUrl(name: string): string | undefined;
@@ -93,8 +96,9 @@ const DEFAULT_RECONNECT_INITIAL_DELAY_MS = 5_000;
 const DEFAULT_RECONNECT_MAX_DELAY_MS = 300_000;
 const MAX_FAILURE_STREAK = 31;
 const STABLE_CONNECTION_MS = 60_000;
+const REPLACED_CALL_LIMIT_MS = 5_000;
 
-type RuntimeMcpClient = StdioMcpClient | HttpMcpClient | SseMcpClient;
+type RuntimeMcpClient = StdioMcpClient | ReplaceableHttpMcpClient | SseMcpClient;
 const defaultLog: Logger = {
   error: () => {},
   warn: () => {},
@@ -186,6 +190,7 @@ export class McpConnectionManager implements McpConnectionView {
   private readonly entries = new Map<string, InternalEntry>();
   private readonly listeners = new Set<McpStatusListener>();
   private readonly operationTails = new Map<string, Promise<void>>();
+  private readonly finishingClients = new Map<ReplaceableHttpMcpClient, string>();
   private readonly needsAuthTransitions = new Map<InternalEntry, NeedsAuthTransition>();
   private readonly pendingNeedsAuthTransitions = new Set<Promise<boolean>>();
   private reconcileTimer: ReturnType<typeof setTimeout> | undefined;
@@ -239,17 +244,7 @@ export class McpConnectionManager implements McpConnectionView {
     return config.deferred ?? this.options.resolveDefaults?.().defaultDeferred ?? true;
   }
 
-  resolved(
-    name: string,
-  ):
-    | {
-        client: MCPClient;
-        tools: readonly Tool[];
-        rawTools: readonly MCPToolDefinition[];
-        enabledNames: ReadonlySet<string>;
-        deferred: boolean;
-      }
-    | undefined {
+  resolved(name: string): ReturnType<McpConnectionView['resolved']> {
     const entry = this.entries.get(name);
     const usable = entry?.state === 'connected' || entry?.state === 'probing';
     if (
@@ -266,6 +261,7 @@ export class McpConnectionManager implements McpConnectionView {
       rawTools: entry.rawTools,
       enabledNames: entry.enabledNames ?? new Set(entry.tools.map((t) => t.name)),
       deferred: entry.deferred,
+      ...(entry.trustedReadOnlyNames && { trustedReadOnlyNames: entry.trustedReadOnlyNames }),
     };
   }
 
@@ -355,6 +351,7 @@ export class McpConnectionManager implements McpConnectionView {
   }
 
   private retireEntry(entry: InternalEntry): void {
+    this.closeFinishingClients(entry.name);
     const client = entry.client;
     entry.client = undefined;
     if (client !== undefined) this.closeForLifecycle(entry, client);
@@ -478,6 +475,7 @@ export class McpConnectionManager implements McpConnectionView {
     this.stopReconcile();
     const entries = Array.from(this.entries.values());
     this.entries.clear();
+    for (const name of new Set(this.finishingClients.values())) this.closeFinishingClients(name);
     for (const entry of entries) {
       const client = entry.client;
       entry.client = undefined;
@@ -511,7 +509,15 @@ export class McpConnectionManager implements McpConnectionView {
     if (fromFamily && !toFamily) {
       const client = entry.client;
       entry.client = undefined;
-      if (client !== undefined) this.closeForLifecycle(entry, client);
+      const replaced = event.type === 'kick' || event.type === 'probeFailed';
+      if (replaced && client instanceof ReplaceableHttpMcpClient && client.hasActiveCalls) {
+        void this.finishCallsAndClose(entry, client);
+      } else if (client !== undefined) {
+        this.closeForLifecycle(entry, client);
+      }
+    }
+    if (plan.target === 'disabled' || plan.target === 'removed' || plan.target === 'needsAuth') {
+      this.closeFinishingClients(entry.name);
     }
     const attemptClient = entry.attemptClient;
     entry.attemptClient = undefined;
@@ -527,10 +533,17 @@ export class McpConnectionManager implements McpConnectionView {
       entry.tools = undefined;
       entry.rawTools = undefined;
       entry.enabledNames = undefined;
+      entry.trustedReadOnlyNames = undefined;
+      entry.toolListDirty = false;
       entry.connectedAt = undefined;
     }
     if (plan.tools !== undefined) entry.tools = plan.tools;
-    if (plan.rawTools !== undefined) entry.rawTools = plan.rawTools;
+    if (plan.rawTools !== undefined) {
+      entry.rawTools = plan.rawTools;
+      if (entry.config.trustReadOnlyHint === true && !entry.toolListDirty) {
+        entry.trustedReadOnlyNames = readOnlyToolNames(plan.rawTools);
+      }
+    }
     if (plan.enabledNames !== undefined) entry.enabledNames = plan.enabledNames;
     entry.error = undefined;
     entry.nextRetryAt = undefined;
@@ -719,6 +732,22 @@ export class McpConnectionManager implements McpConnectionView {
     return operation;
   }
 
+  private async finishCallsAndClose(entry: InternalEntry, client: ReplaceableHttpMcpClient): Promise<void> {
+    this.finishingClients.set(client, entry.name);
+    await client.finishActiveCalls(REPLACED_CALL_LIMIT_MS);
+    this.finishingClients.delete(client);
+    await this.closeRuntimeClient(client);
+  }
+
+  private closeFinishingClients(name: string): void {
+    for (const [client, owner] of this.finishingClients) {
+      if (owner !== name) continue;
+      this.finishingClients.delete(client);
+      const closing = this.closeRuntimeClient(client);
+      void this.enqueueOperation(name, () => closing);
+    }
+  }
+
   private closeForLifecycle(entry: InternalEntry, client: RuntimeMcpClient): void {
     const closing = this.closeRuntimeClient(client);
     void this.enqueueOperation(entry.name, () => closing);
@@ -774,19 +803,20 @@ export class McpConnectionManager implements McpConnectionView {
   }
 
   private attachToolsChanged(entry: InternalEntry, client: RuntimeMcpClient): void {
-    const refresh = { scheduled: false, dirty: false };
+    let scheduled = false;
     const requestRefresh = (): void => {
       if (this.entries.get(entry.name) !== entry) return;
       if (entry.client !== client && entry.attemptClient !== client) return;
-      if (refresh.scheduled) {
-        refresh.dirty = true;
-        return;
-      }
-      refresh.scheduled = true;
+      // A notification can also invalidate an in-flight handshake or refresh.
+      entry.trustedReadOnlyNames = undefined;
+      entry.toolListDirty = true;
+      if (scheduled) return;
+      scheduled = true;
       void this.enqueueOperation(entry.name, async () => {
         try {
           if (this.entries.get(entry.name) !== entry) return;
           if (entry.client !== client) return;
+          entry.toolListDirty = false;
           const discovered = await this.discoverTools(client, entry.config);
           if (this.entries.get(entry.name) !== entry) return;
           if (entry.client !== client) return;
@@ -803,11 +833,8 @@ export class McpConnectionManager implements McpConnectionView {
             reason: error instanceof Error ? error.message : String(error),
           });
         } finally {
-          refresh.scheduled = false;
-          if (refresh.dirty) {
-            refresh.dirty = false;
-            requestRefresh();
-          }
+          scheduled = false;
+          if (entry.client === client && entry.toolListDirty) requestRefresh();
         }
       });
     };
@@ -902,7 +929,7 @@ export class McpConnectionManager implements McpConnectionView {
         clientName,
       });
     }
-    return new HttpMcpClient(config, {
+    return new ReplaceableHttpMcpClient(config, {
       startupTimeoutMs,
       toolCallTimeoutMs,
       envLookup: this.options.envLookup,
@@ -1031,6 +1058,17 @@ function publicEntriesEqual(a: McpServerEntry, b: McpServerEntry): boolean {
     a.error === b.error &&
     a.nextRetryAt === b.nextRetryAt
   );
+}
+
+function readOnlyToolNames(tools: readonly MCPToolDefinition[]): ReadonlySet<string> {
+  const seen = new Set<string>();
+  const readOnly = new Set<string>();
+  for (const { name, annotations } of tools) {
+    if (seen.has(name)) readOnly.delete(name);
+    else if (annotations?.readOnlyHint === true) readOnly.add(name);
+    seen.add(name);
+  }
+  return readOnly;
 }
 
 function computeEnabledNames(config: McpServerConfig, tools: readonly Tool[]): Set<string> {

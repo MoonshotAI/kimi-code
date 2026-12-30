@@ -32,9 +32,10 @@ export async function collectGitContext(
   process: IHostProcessService,
   cwd: string,
   log?: ILogger,
+  program = 'git',
 ): Promise<string> {
   const revParseArgs = ['rev-parse', '--is-inside-work-tree'] as const;
-  const revParse = await runGit(process, cwd, revParseArgs);
+  const revParse = await runGit(process, program, cwd, revParseArgs);
   if (!revParse.ok) {
     if (revParse.kind === 'command-failed' && isNotARepo(revParse.stderr)) {
       return `<git-context status="unavailable" reason="not-a-repo"/>`;
@@ -50,7 +51,7 @@ export async function collectGitContext(
     ['log', '-3', '--format=%h %s'],
   ] as const;
   const [remote, branch, status, gitLog] = (await Promise.all(
-    commandArgs.map(async (args) => ({ args, result: await runGit(process, cwd, args) })),
+    commandArgs.map(async (args) => ({ args, result: await runGit(process, program, cwd, args) })),
   )) as unknown as [TaggedGitResult, TaggedGitResult, TaggedGitResult, TaggedGitResult];
 
   for (const { args, result } of [remote, branch, status, gitLog]) {
@@ -168,12 +169,13 @@ function logGitFailure(
 
 async function runGit(
   process: IHostProcessService,
+  program: string,
   cwd: string,
   args: readonly string[],
 ): Promise<GitResult> {
   let proc: IHostProcess | undefined;
   try {
-    proc = await process.spawn('git', ['-C', cwd, ...args], { cwd, env: { ...READ_ONLY_GIT_ENV } });
+    proc = await process.spawn(program, ['-C', cwd, ...args], { cwd, env: { ...READ_ONLY_GIT_ENV } });
   } catch {
     return { ok: false, kind: 'spawn-error' };
   }

@@ -1,68 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { computed, createApp, defineComponent, h, nextTick, ref, type App, type Ref } from 'vue';
+import { createApp, defineComponent, h, nextTick, ref, type App, type Ref } from 'vue';
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { createKimiI18n } from '../../src/renderer/i18n';
 import { IconResolverKey } from '../../src/renderer/ui';
-import { clientPinia, type SwitchManagedWorkspaceOutcome } from '../../src/renderer/client/stores';
-import { BUSINESS_WORKSPACE_DISABLED_ERROR_CODE } from '../../src/renderer/core/api';
+import { authStore, clientPinia } from '../../src/renderer/client/stores';
+import { initClientApi, onToast, resetClientApi, startKimiClient } from '../../src/renderer/client/client';
+import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
+import { BUSINESS_WORKSPACE_DISABLED_ERROR_CODE, type ManagedWorkspaceSwitchResult } from '../../src/renderer/core/api';
 import type { ManagedUserInfo, ManagedWorkspace, ManagedWorkspaceTarget } from '../../src/renderer/api/types';
 import type { ConversationStatus } from '../../src/renderer/types';
-
-const mockConfig = ref<{ autoSessionTitle?: boolean } | null>({ autoSessionTitle: true });
-const mockManagedProviderStatus = ref<string | null>('authenticated');
-const mockManagedUserInfo = ref<ManagedUserInfo | null>(null);
-const mockManagedWorkspaces = ref<readonly ManagedWorkspace[]>([]);
-const mockManagedWorkspacesLoading = ref(false);
-const mockManagedWorkspacesError = ref<string | null>(null);
-const mockSwitchingWorkspaceKey = ref<string | null>(null);
-const mockHasBusinessWorkspace = computed(
-  () =>
-    mockManagedWorkspaces.value.some((entry) => entry.kind === 'business') ||
-    Boolean(mockManagedUserInfo.value?.workspaceName),
-);
-
-const mockToast = vi.fn();
-const mockProbeManagedMembership = vi.fn().mockResolvedValue(undefined);
-const mockReloadManagedWorkspaces = vi.fn().mockResolvedValue(undefined);
-const mockSwitchManagedWorkspace = vi.fn<
-  (target: ManagedWorkspaceTarget, displayName?: string) => Promise<SwitchManagedWorkspaceOutcome>
->();
-const mockGetUsage = vi.fn().mockResolvedValue({ kind: 'ok', quota: { usages: {}, extraUsage: null } });
-const mockUpdateConfig = vi.fn().mockResolvedValue(undefined);
-const mockNotify = vi.fn();
-
-vi.mock('../../src/renderer/client/client', () => ({
-  toast: (...args: unknown[]) => mockToast(...args),
-  useKimiWebClient: () => ({
-    config: mockConfig,
-    managedProviderStatus: mockManagedProviderStatus,
-    managedUserInfo: mockManagedUserInfo,
-    managedWorkspaces: mockManagedWorkspaces,
-    managedWorkspacesLoading: mockManagedWorkspacesLoading,
-    managedWorkspacesError: mockManagedWorkspacesError,
-    hasBusinessWorkspace: mockHasBusinessWorkspace,
-    switchingWorkspaceKey: mockSwitchingWorkspaceKey,
-    probeManagedMembership: mockProbeManagedMembership,
-    reloadManagedWorkspaces: mockReloadManagedWorkspaces,
-    switchManagedWorkspace: mockSwitchManagedWorkspace,
-    getUsage: mockGetUsage,
-    updateConfig: mockUpdateConfig,
-    notify: mockNotify,
-  }),
-}));
-
-vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
-  return {
-    ...actual,
-    useConfirmDialog: () => ({ confirm: vi.fn(), isConfirmOpen: ref(false) }),
-  };
-});
-
-vi.mock('../../src/renderer/client/contracts', () => ({
-  track: vi.fn(),
-}));
-
 import MobileSettingsSheet from '../../src/renderer/components/mobile/MobileSettingsSheet.vue';
 
 let app: App | undefined;
@@ -130,8 +77,8 @@ function mountMobileSettingsSheet(locale: 'zh' | 'en' = 'zh', initialOpen = true
         modelValue: open.value,
         'onUpdate:modelValue': onUpdateModelValue,
         status: baseStatus,
-        managedProviderStatus: mockManagedProviderStatus.value,
-        managedUserInfo: mockManagedUserInfo.value,
+        managedProviderStatus: authStore().managedProviderStatus,
+        managedUserInfo: authStore().managedUserInfo,
       }),
   });
   app.use(createKimiI18n({ locale }));
@@ -145,6 +92,12 @@ function mountMobileSettingsSheet(locale: 'zh' | 'en' = 'zh', initialOpen = true
   return { el: host, open, onUpdateModelValue };
 }
 
+let workspaces: ManagedWorkspace[];
+const switchWorkspace = vi.fn<(target: ManagedWorkspaceTarget) => Promise<ManagedWorkspaceSwitchResult>>();
+const toastEvent = vi.fn();
+let stopToast: () => void;
+let stopClient: () => void;
+
 beforeEach(() => {
   vi.stubGlobal(
     'ResizeObserver',
@@ -154,25 +107,30 @@ beforeEach(() => {
       disconnect(): void {}
     },
   );
-  mockConfig.value = { autoSessionTitle: true };
-  mockManagedProviderStatus.value = 'authenticated';
-  mockManagedUserInfo.value = baseUserInfo;
-  mockManagedWorkspaces.value = [];
-  mockManagedWorkspacesLoading.value = false;
-  mockManagedWorkspacesError.value = null;
-  mockSwitchingWorkspaceKey.value = null;
-  mockToast.mockReset();
-  mockProbeManagedMembership.mockClear();
-  mockReloadManagedWorkspaces.mockClear();
-  mockSwitchManagedWorkspace.mockReset();
-  mockGetUsage.mockClear();
-  mockUpdateConfig.mockClear();
-  mockNotify.mockReset();
+  workspaces = [];
+  switchWorkspace.mockReset();
+  toastEvent.mockClear();
+  stopToast = onToast(toastEvent);
+  initClientApi(createFakeKimiWebApi({
+    getAuth: async () => ({ modelsReady: true, providersCount: 1, managedProvider: { status: 'authenticated' } }),
+    getUserInfo: async () => ({ kind: 'ok', userInfo: baseUserInfo }),
+    listManagedWorkspaces: async () => ({ kind: 'ok', workspaces }),
+    getUsage: async () => ({ kind: 'ok', quota: { usages: {}, extraUsage: null } }),
+    switchManagedWorkspace: switchWorkspace,
+  }));
+  stopClient = startKimiClient();
+  authStore().managedProviderStatus = 'authenticated';
+  authStore().managedUserInfo = baseUserInfo;
 });
 
 afterEach(() => {
   app?.unmount();
   host?.remove();
+  stopToast();
+  stopClient();
+  vi.restoreAllMocks();
+  authStore().resetAuth();
+  resetClientApi();
   app = undefined;
   host = undefined;
   document.body.innerHTML = '';
@@ -181,8 +139,12 @@ afterEach(() => {
 describe('MobileSettingsSheet enterprise workspace behavior', () => {
   it('renders workspace switching, closes sheet with a success toast on switch, and hides sign out in Remote Control (?rc=1) mode', async () => {
     const previousUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-    mockManagedWorkspaces.value = [personalWorkspace, businessWorkspace];
-    mockSwitchManagedWorkspace.mockResolvedValueOnce({ ok: true });
+    workspaces = [personalWorkspace, businessWorkspace];
+    const switchAccount = vi.spyOn(authStore(), 'switchManagedWorkspace');
+    switchWorkspace.mockImplementationOnce(async (target) => {
+      workspaces = [{ ...personalWorkspace, current: false }, { ...businessWorkspace, current: true }];
+      return { kind: 'ok', provider: 'managed:kimi-code', target };
+    });
 
     window.history.replaceState({}, '', '/devices/dev-1/?rc=1');
     try {
@@ -204,19 +166,23 @@ describe('MobileSettingsSheet enterprise workspace behavior', () => {
       if (!businessRow) throw new Error('Expected business workspace row in RC mode');
 
       businessRow.click();
-      await Promise.resolve();
-      await nextTick();
+      await vi.waitFor(() => expect(toastEvent).toHaveBeenCalledOnce(), { interval: 1 });
+      expect(switchWorkspace).toHaveBeenCalledExactlyOnceWith({ kind: 'business', businessId: 'biz_acme_991' });
 
-      expect(mockSwitchManagedWorkspace).toHaveBeenCalledExactlyOnceWith(
+      expect(switchAccount).toHaveBeenCalledExactlyOnceWith(
         { kind: 'business', businessId: 'biz_acme_991' },
         'Acme Studio',
       );
       expect(onUpdateModelValue).toHaveBeenCalledExactlyOnceWith(false);
       expect(open.value).toBe(false);
-      expect(mockToast).toHaveBeenCalledExactlyOnceWith({
-        variant: 'success',
-        position: 'bottom-right',
-        title: '当前身份已切换为「Acme Studio」，后续用量计入对应空间',
+      expect(toastEvent).toHaveBeenCalledExactlyOnceWith({
+        type: 'show',
+        key: undefined,
+        options: {
+          tone: 'success',
+          position: 'bottom-right',
+          title: '当前身份已切换为「Acme Studio」，后续用量计入对应空间',
+        },
       });
     } finally {
       window.history.replaceState({}, '', previousUrl);
@@ -243,8 +209,12 @@ describe('MobileSettingsSheet enterprise workspace behavior', () => {
         businessId: 'biz_unnamed',
         name: '   ',
       };
-      mockManagedWorkspaces.value = [personalWorkspace, unnamed];
-      mockSwitchManagedWorkspace.mockResolvedValueOnce({ ok: true });
+      workspaces = [personalWorkspace, unnamed];
+      const switchAccount = vi.spyOn(authStore(), 'switchManagedWorkspace');
+      switchWorkspace.mockImplementationOnce(async (target) => {
+        workspaces = [{ ...personalWorkspace, current: false }, { ...unnamed, current: true }];
+        return { kind: 'ok', provider: 'managed:kimi-code', target };
+      });
 
       const { el } = mountMobileSettingsSheet(locale);
       await nextTick();
@@ -256,29 +226,33 @@ describe('MobileSettingsSheet enterprise workspace behavior', () => {
       expect(rows[1]?.querySelector('.srow-label')?.textContent).toBe(fallback);
 
       rows[1]!.click();
-      await Promise.resolve();
-      await nextTick();
+      await vi.waitFor(() => expect(toastEvent).toHaveBeenCalledOnce(), { interval: 1 });
+      expect(switchWorkspace).toHaveBeenCalledExactlyOnceWith({ kind: 'business', businessId: 'biz_unnamed' });
 
-      expect(mockSwitchManagedWorkspace).toHaveBeenCalledExactlyOnceWith(
+      expect(switchAccount).toHaveBeenCalledExactlyOnceWith(
         { kind: 'business', businessId: 'biz_unnamed' },
         '   ',
       );
-      expect(mockToast).toHaveBeenCalledExactlyOnceWith({
-        variant: 'success',
-        position: 'bottom-right',
-        title: toastTitle,
+      expect(toastEvent).toHaveBeenCalledExactlyOnceWith({
+        type: 'show',
+        key: undefined,
+        options: {
+          tone: 'success',
+          position: 'bottom-right',
+          title: toastTitle,
+        },
       });
     },
   );
 
   it('does not render the workspace section for a pure personal account', async () => {
-    mockManagedWorkspaces.value = [personalWorkspace];
+    workspaces = [personalWorkspace];
 
     const { el } = mountMobileSettingsSheet('zh');
     await nextTick();
     await nextTick();
 
-    expect(mockHasBusinessWorkspace.value).toBe(false);
+    expect(authStore().hasBusinessWorkspace).toBe(false);
     const groupTitles = [...el.querySelectorAll<HTMLElement>('.group-title')].map((node) =>
       node.textContent?.trim(),
     );
@@ -288,15 +262,15 @@ describe('MobileSettingsSheet enterprise workspace behavior', () => {
   });
 
   it('shows the localized disabled-workspace toast when switchManagedWorkspace fails with business_workspace_disabled', async () => {
-    mockManagedWorkspaces.value = [personalWorkspace, businessWorkspace];
-    mockSwitchManagedWorkspace
+    workspaces = [personalWorkspace, businessWorkspace];
+    switchWorkspace
       .mockResolvedValueOnce({
-        ok: false,
+        kind: 'error',
         errorCode: BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
         message: 'This business workspace is disabled. Contact your workspace administrator.',
       })
       .mockResolvedValueOnce({
-        ok: false,
+        kind: 'error',
         message: 'Workspace service temporarily unavailable',
       });
 
@@ -310,42 +284,57 @@ describe('MobileSettingsSheet enterprise workspace behavior', () => {
     if (!businessRow) throw new Error('Expected business workspace row');
 
     businessRow.click();
-    await Promise.resolve();
-    await nextTick();
+    await vi.waitFor(() => expect(toastEvent).toHaveBeenCalledTimes(1), { interval: 1 });
+    expect(switchWorkspace).toHaveBeenNthCalledWith(1, { kind: 'business', businessId: 'biz_acme_991' });
 
-    expect(mockToast).toHaveBeenNthCalledWith(1, {
-      variant: 'danger',
-      position: 'bottom-right',
-      title: '企业空间已停用',
-      message: '请联系企业管理员恢复使用',
+    expect(toastEvent).toHaveBeenNthCalledWith(1, {
+      type: 'show',
+      key: undefined,
+      options: {
+        tone: 'danger',
+        position: 'bottom-right',
+        title: '企业空间已停用',
+        message: '请联系企业管理员恢复使用',
+      },
     });
     expect(open.value).toBe(true);
     expect(onUpdateModelValue).not.toHaveBeenCalled();
 
     businessRow.click();
-    await Promise.resolve();
-    await nextTick();
+    await vi.waitFor(() => expect(toastEvent).toHaveBeenCalledTimes(2), { interval: 1 });
+    expect(switchWorkspace).toHaveBeenNthCalledWith(2, { kind: 'business', businessId: 'biz_acme_991' });
 
-    expect(mockToast).toHaveBeenNthCalledWith(2, {
-      variant: 'danger',
-      position: 'bottom-right',
-      title: '切换工作空间失败',
-      message: 'Workspace service temporarily unavailable',
+    expect(toastEvent).toHaveBeenNthCalledWith(2, {
+      type: 'show',
+      key: undefined,
+      options: {
+        tone: 'danger',
+        position: 'bottom-right',
+        title: '切换工作空间失败',
+        message: 'Workspace service temporarily unavailable',
+      },
     });
+    expect(open.value).toBe(true);
+    expect(onUpdateModelValue).not.toHaveBeenCalled();
+    expect(switchWorkspace).toHaveBeenCalledTimes(2);
   });
 
   it('probes managed membership when mounted open or opened later, and disables Retry while switching', async () => {
-    mockManagedWorkspaces.value = [personalWorkspace, businessWorkspace];
-    mockManagedWorkspacesError.value = 'Workspace service unavailable';
+    workspaces = [personalWorkspace, businessWorkspace];
+    const auth = authStore();
+    auth.managedWorkspaces = workspaces;
+    auth.managedWorkspacesError = 'Workspace service unavailable';
+    const probe = vi.spyOn(auth, 'probeMembership').mockResolvedValue(undefined);
+    const reload = vi.spyOn(auth, 'reloadManagedWorkspaces').mockResolvedValue(undefined);
 
     const closed = mountMobileSettingsSheet('zh', false);
     await nextTick();
-    expect(mockProbeManagedMembership).not.toHaveBeenCalled();
+    expect(probe).not.toHaveBeenCalled();
 
     closed.open.value = true;
     await nextTick();
     await nextTick();
-    expect(mockProbeManagedMembership).toHaveBeenCalledTimes(1);
+    expect(probe).toHaveBeenCalledTimes(1);
 
     const retryButton = [...closed.el.querySelectorAll<HTMLButtonElement>('button')].find(
       (btn) => btn.textContent?.trim() === '重试',
@@ -353,25 +342,25 @@ describe('MobileSettingsSheet enterprise workspace behavior', () => {
     if (!retryButton) throw new Error('Expected mobile workspace retry button');
     expect(retryButton.disabled).toBe(false);
 
-    mockSwitchingWorkspaceKey.value = 'business:biz_acme_991';
+    auth.switchingWorkspaceKey = 'business:biz_acme_991';
     await nextTick();
     expect(retryButton.disabled).toBe(true);
     retryButton.click();
-    expect(mockReloadManagedWorkspaces).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
 
-    mockSwitchingWorkspaceKey.value = null;
+    auth.switchingWorkspaceKey = null;
     await nextTick();
     expect(retryButton.disabled).toBe(false);
     retryButton.click();
-    expect(mockReloadManagedWorkspaces).toHaveBeenCalledTimes(1);
+    expect(reload).toHaveBeenCalledTimes(1);
 
     app?.unmount();
     host?.remove();
-    mockProbeManagedMembership.mockClear();
+    probe.mockClear();
 
     mountMobileSettingsSheet('zh', true);
     await nextTick();
-    expect(mockProbeManagedMembership).toHaveBeenCalledTimes(1);
+    expect(probe).toHaveBeenCalledTimes(1);
   });
 
   it('clears the mobile workspace search filter and shows all remaining workspaces when the list shrinks from 4 to 3', async () => {
@@ -397,7 +386,7 @@ describe('MobileSettingsSheet enterprise workspace behavior', () => {
       switchable: true,
       roles: ['ROLE_MEMBER'],
     };
-    mockManagedWorkspaces.value = [
+    workspaces = [
       personalWorkspace,
       businessWorkspace,
       betaWorkspace,
@@ -418,7 +407,7 @@ describe('MobileSettingsSheet enterprise workspace behavior', () => {
     expect(filteredRows).toHaveLength(1);
     expect(filteredRows[0]?.textContent).toContain('Cobalt Works');
 
-    mockManagedWorkspaces.value = [personalWorkspace, businessWorkspace, betaWorkspace];
+    authStore().managedWorkspaces = [personalWorkspace, businessWorkspace, betaWorkspace];
     await nextTick();
     await nextTick();
 
@@ -432,7 +421,7 @@ describe('MobileSettingsSheet enterprise workspace behavior', () => {
       expect.stringContaining('Beta Labs'),
     ]);
 
-    mockManagedWorkspaces.value = [
+    authStore().managedWorkspaces = [
       personalWorkspace,
       businessWorkspace,
       betaWorkspace,
@@ -625,10 +614,12 @@ describe('mobile settings static profile header', () => {
 
 describe('MobileSettingsSheet workspace switcher entry', () => {
   it('opens the workspace switcher from the settings home entry when the user belongs to a business workspace', async () => {
-    mockManagedWorkspaces.value = [personalWorkspace, businessWorkspace];
-    mockSwitchManagedWorkspace.mockResolvedValueOnce({ ok: true });
+    workspaces = [personalWorkspace, businessWorkspace];
+    const switchAccount = vi.spyOn(authStore(), 'switchManagedWorkspace');
+    const reply = deferred<ManagedWorkspaceSwitchResult>();
+    switchWorkspace.mockReturnValueOnce(reply.promise);
 
-    const { el } = mountMobileSettingsSheet('zh');
+    const { el, open, onUpdateModelValue } = mountMobileSettingsSheet('zh');
     await nextTick();
     await nextTick();
 
@@ -648,12 +639,38 @@ describe('MobileSettingsSheet workspace switcher entry', () => {
     const businessRow = workspaceRows.find((row) => row.textContent?.includes('Acme Studio'));
     if (!businessRow) throw new Error('Expected business workspace row in the opened workspace subpage');
     businessRow.click();
-    await Promise.resolve();
     await nextTick();
-
-    expect(mockSwitchManagedWorkspace).toHaveBeenCalledExactlyOnceWith(
+    expect(switchAccount).toHaveBeenCalledExactlyOnceWith(
       { kind: 'business', businessId: 'biz_acme_991' },
       'Acme Studio',
     );
+    expect(switchWorkspace).toHaveBeenCalledExactlyOnceWith({ kind: 'business', businessId: 'biz_acme_991' });
+    expect(open.value).toBe(true);
+    expect(onUpdateModelValue).not.toHaveBeenCalled();
+    expect(toastEvent).not.toHaveBeenCalled();
+    expect(businessRow.disabled).toBe(true);
+    businessRow.click();
+    expect(switchAccount).toHaveBeenCalledOnce();
+
+    workspaces = [{ ...personalWorkspace, current: false }, { ...businessWorkspace, current: true }];
+    reply.resolve({ kind: 'ok', provider: 'managed:kimi-code', target: { kind: 'business', businessId: 'biz_acme_991' } });
+    await vi.waitFor(() => expect(onUpdateModelValue).toHaveBeenCalledExactlyOnceWith(false), { interval: 1 });
+    expect(open.value).toBe(false);
+
+    open.value = true;
+    await nextTick();
+    el.querySelector<HTMLButtonElement>('.pref-workspace-entry')!.click();
+    await nextTick();
+    expect(el.querySelector<HTMLElement>('.pref-home')!.style.display).toBe('none');
+    const current = [...el.querySelectorAll<HTMLButtonElement>('.mobile-ws-row')].filter((row) =>
+      row.querySelector('[data-icon="check"]'),
+    );
+    expect(current).toHaveLength(1);
+    expect(current[0]?.textContent).toContain('Acme Studio');
+    expect(current[0]?.disabled).toBe(false);
+    current[0]!.click();
+    await nextTick();
+    expect(switchWorkspace).toHaveBeenCalledOnce();
+    expect(open.value).toBe(true);
   });
 });

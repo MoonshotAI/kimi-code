@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { Emitter } from '#/_base/event';
 import { EnvironmentError, EnvironmentRegistry } from '#/environment/environmentRegistry';
+import type { ProcessTree } from '#/os/interface/processTree';
 import { fakeEnvironment } from './stubs';
+
+const tree = (pid: number): ProcessTree => ({ pid, parentPid: 4000, startedAtMs: 1_000 });
 
 describe('EnvironmentRegistry', () => {
   let registry: EnvironmentRegistry;
@@ -281,6 +285,69 @@ describe('EnvironmentRegistry', () => {
     await disposal;
     registry.killTrackedProcessesSync();
     expect(killed).toEqual(['process']);
+    lease.dispose();
+  });
+
+  it('lists the processes it would force-kill and announces every change', async () => {
+    registry.register(fakeEnvironment('local', 'one'));
+    const lease = registry.acquire({ environmentId: 'local' });
+    const snapshots: (readonly number[])[] = [];
+    registry.onDidChangeTrackedProcesses(() => snapshots.push(registry.trackedProcesses().map(({ pid }) => pid)));
+    let exitBash = (_code: number): void => {};
+    const bashExited = new Promise<number>((resolve) => {
+      exitBash = resolve;
+    });
+    const bash = lease.track({ processTree: tree(4101), dispose: () => {}, forceKillSync: () => {}, wait: () => bashExited }, 'session-1');
+    const mcp = lease.track({ processTree: tree(4102), dispose: () => {}, forceKillSync: () => {} }, 'session-1');
+    lease.track({ processTree: tree(4103), dispose: () => {} });
+
+    bash.dispose();
+    exitBash(0);
+    await bashExited;
+    await Promise.resolve();
+    mcp.dispose();
+
+    expect(snapshots).toEqual([[4101], [4101, 4102], [4102], []]);
+    lease.dispose();
+  });
+
+  it('leaves out a process that may outlive the host, and announces when that changes', () => {
+    registry.register(fakeEnvironment('local', 'one'));
+    const lease = registry.acquire({ environmentId: 'local' });
+    const changed = new Emitter<void>();
+    let kept = false;
+    const bash = lease.track({ processTree: tree(4101), dispose: () => {}, forceKillSync: () => {} }, 'session-1', {
+      keepOnExit: () => kept,
+      onDidChangeKeepOnExit: changed.event,
+    });
+    const snapshots: (readonly number[])[] = [];
+    registry.onDidChangeTrackedProcesses(() => snapshots.push(registry.trackedProcesses().map(({ pid }) => pid)));
+
+    kept = true;
+    changed.fire();
+    kept = false;
+    changed.fire();
+    bash.dispose();
+    changed.fire();
+
+    expect(snapshots).toEqual([[], [4101], []]);
+    lease.dispose();
+  });
+
+  it('lists what a process left behind until nothing of it runs', async () => {
+    registry.register(fakeEnvironment('local', 'one'));
+    const lease = registry.acquire({ environmentId: 'local' });
+    const exited = Promise.resolve(0);
+    lease.track(
+      { processTree: tree(4101), dispose: () => {}, forceKillSync: () => {}, wait: () => exited, signalLeftovers: (signal: NodeJS.Signals | 0) => signal === 0 },
+      'session-1',
+      { endLeftovers: true },
+    );
+
+    await exited;
+    await Promise.resolve();
+
+    expect(registry.trackedProcesses()).toEqual([{ ...tree(4101), leaderExited: true }]);
     lease.dispose();
   });
 

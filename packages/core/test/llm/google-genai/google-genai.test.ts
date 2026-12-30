@@ -2,6 +2,7 @@ import { acceptanceProblems } from '@moonshot-ai/testkit/model';
 import { describe, expect, it } from 'vitest';
 
 import { googleGenAIProtocol } from '#/llm/builtin/protocol/google-genai/index';
+import { stripPrefixBoundSignatures, type Message } from '#/llm/message';
 
 import {
   aimockEndpoint,
@@ -11,6 +12,7 @@ import {
   runEncodeFixtures,
   runGenerate,
   runTransportFixtures,
+  TEST_MODEL,
   testModule,
   useAimockServer,
 } from '../harness';
@@ -24,6 +26,35 @@ describe('Google GenAI encode fixtures', () => {
     tools: request.params.config?.tools,
     systemInstruction: request.params.config?.systemInstruction,
   }));
+
+  it('produces gemini-4-neon requests accepted by the Google model-scoped acceptance rules', () => {
+    const request = googleGenAIProtocol.encode(testModule({
+      model: {
+        ...TEST_MODEL,
+        spec: { ...TEST_MODEL.spec, provider: 'google', name: 'gemini-4-neon' },
+      },
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'Run the Skill tool.' }] },
+        {
+          role: 'assistant',
+          content: [],
+          toolCalls: [
+            { type: 'function', id: 'call_one', name: 'Skill', arguments: '{"name":"ticket-to-pr"}', extras: { thought_signature_b64: 'sig-1' } },
+            { type: 'function', id: 'call_two', name: 'Read', arguments: '{"path":"AGENTS.md"}' },
+          ],
+        },
+        { role: 'tool', toolCallId: 'call_one', content: [{ type: 'text', text: 'skill body' }] },
+        { role: 'tool', toolCallId: 'call_two', content: [{ type: 'text', text: 'agents body' }] },
+        { role: 'user', content: [{ type: 'text', text: '<system-reminder>Skill tool loaded instructions</system-reminder>' }] },
+        { role: 'user', content: [{ type: 'text', text: 'Continue to the next phase.' }] },
+      ],
+    }));
+    expect(acceptanceProblems('google', {
+      contents: request.params.contents,
+      tools: request.params.config?.tools,
+      systemInstruction: request.params.config?.systemInstruction,
+    }, { model: request.params.model })).toEqual([]);
+  });
 });
 
 describe('Google GenAI decode fixtures', () => {
@@ -181,6 +212,77 @@ describe('Google GenAI response headers and request ids', () => {
     ]);
   });
 
+  it.each([
+    { code: 400, status: 'INVALID_ARGUMENT', kind: 'status', retryable: false },
+    { code: 429, status: 'RESOURCE_EXHAUSTED', kind: 'rate_limit', retryable: true },
+    { code: 503, status: 'UNAVAILABLE', kind: 'status', retryable: true },
+  ])('reports the $code error that ends a stream after part of the reply', async ({ code, status, kind, retryable }) => {
+    server().llm.on({ predicate: () => true }, rawMockResponse('gemini', {
+      headers: { 'x-request-id': 'req-stream-error' },
+      sse: {
+        done: false,
+        events: [
+          { candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'Partial "error" answer' }] } }] },
+          { error: { code, status, message: `Original ${status}` } },
+        ],
+      },
+    }));
+
+    const { outcome, events } = await runGenerate(googleGenAIProtocol, {
+      module: testModule(),
+      endpoint: aimockEndpoint(server().url, '/v1beta'),
+    });
+
+    expect(failedOutcome(outcome).error).toMatchObject({
+      kind,
+      message: `Original ${status}`,
+      retryable,
+      requestId: 'req-stream-error',
+    });
+    expect(events).toContainEqual(expect.objectContaining({
+      type: 'llm.delta.part',
+      part: { type: 'text', text: 'Partial "error" answer' },
+    }));
+  });
+
+  it.each(['FINISH_REASON_UNSPECIFIED', ''])('reports the error that ends a stream whose chunks carry the finish reason %j', async (finishReason) => {
+    server().llm.on({ predicate: () => true }, rawMockResponse('gemini', {
+      sse: {
+        done: false,
+        events: [
+          { candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'Partial answer' }] }, finishReason }] },
+          { error: { code: 503, status: 'UNAVAILABLE', message: 'Original UNAVAILABLE' } },
+        ],
+      },
+    }));
+
+    const { outcome } = await runGenerate(googleGenAIProtocol, {
+      module: testModule(),
+      endpoint: aimockEndpoint(server().url, '/v1beta'),
+    });
+
+    expect(failedOutcome(outcome).error).toMatchObject({ kind: 'status', message: 'Original UNAVAILABLE', retryable: true });
+  });
+
+  it('keeps a finished reply when an error follows it', async () => {
+    server().llm.on({ predicate: () => true }, rawMockResponse('gemini', {
+      sse: {
+        done: false,
+        events: [
+          { candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'Complete answer' }] }, finishReason: 'STOP' }] },
+          { error: { code: 503, status: 'UNAVAILABLE', message: 'too late' } },
+        ],
+      },
+    }));
+
+    const { outcome } = await runGenerate(googleGenAIProtocol, {
+      module: testModule(),
+      endpoint: aimockEndpoint(server().url, '/v1beta'),
+    });
+
+    expect(outcome).toMatchObject({ type: 'done' });
+  });
+
   it('reads requestId and retry-after from HTTP error headers when the body has no RetryInfo', async () => {
     server().llm.on({ predicate: () => true }, rawMockResponse('gemini', {
       status: 429,
@@ -209,5 +311,37 @@ describe('Google GenAI response headers and request ids', () => {
       retryAfterMs: 2000,
       headers: { 'x-request-id': 'req-rate-limit-header', 'retry-after': '2' },
     });
+  });
+});
+
+describe('Google GenAI prefix-invalidated signature stripping', () => {
+  it('strips prefix-bound thought signatures across think, text, and toolCalls while preserving fresh turns', () => {
+    const retainedAssistant: Message = stripPrefixBoundSignatures({
+      role: 'assistant',
+      content: [
+        { type: 'think', think: 'Inspecting file.', encrypted: 'sig_think_old' },
+        { type: 'text', text: '', meta: { thought_signature_b64: 'sig_blank_carrier' } },
+        { type: 'text', text: 'Calling Read.', meta: { thought_signature_b64: 'sig_text_old', customTag: 'keep-me' } },
+      ],
+      toolCalls: [{ type: 'function', id: 'Read_call_1', rawId: 'call_1', name: 'Read', arguments: '{"path":"a.ts"}', extras: { thought_signature_b64: 'sig_tool_old' } }],
+    });
+    const request = googleGenAIProtocol.encode(
+      testModule({
+        messages: [
+          { role: 'user', content: [{ type: 'text', text: 'Compacted summary' }] },
+          retainedAssistant,
+          { role: 'tool', toolCallId: 'Read_call_1', content: [{ type: 'text', text: 'export const x = 1;' }] },
+          { role: 'assistant', content: [{ type: 'think', think: 'Fresh reasoning.', encrypted: 'sig_fresh' }, { type: 'text', text: 'Done.' }], toolCalls: [] },
+          { role: 'user', content: [{ type: 'text', text: 'Next' }] },
+        ],
+      }),
+    );
+    const modelTurns = (request.params.contents as readonly { role: string; parts: readonly Record<string, unknown>[] }[]).filter((turn) => turn.role === 'model');
+    expect(modelTurns[0]?.parts).toEqual([
+      { text: 'Inspecting file.', thought: true },
+      { text: 'Calling Read.', thoughtSignature: undefined },
+      { functionCall: { id: 'call_1', name: 'Read', args: { path: 'a.ts' } } },
+    ]);
+    expect(modelTurns[1]?.parts[0]).toEqual({ text: 'Fresh reasoning.', thought: true, thoughtSignature: 'sig_fresh' });
   });
 });

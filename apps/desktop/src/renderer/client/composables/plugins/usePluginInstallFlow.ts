@@ -4,6 +4,7 @@ import {
   canReinstallBrokenPlugin,
   isCapabilityRepairNeeded,
   isMembershipCreditPlugin,
+  useForegroundPluginInstallFlow,
   type PluginInstallConflict,
   type PluginViewModel,
   type useCodeMembership,
@@ -31,7 +32,7 @@ import {
 import { showRetryToast, showSuccessToast } from './retryToast';
 import { buildPluginOverwriteComparison, formatPluginVersion } from './pluginPresentation';
 
-export type PluginPermissionDialogMode = 'install' | 'approve' | 'enable' | 'reinstall';
+export type PluginPermissionDialogMode = 'install' | 'approve' | 'enable';
 
 export interface PluginPermissionDialogState {
   open: boolean;
@@ -237,6 +238,16 @@ export function usePluginInstallFlow(options: {
     resolveStopProcesses?.(confirmed);
     resolveStopProcesses = undefined;
   }
+
+  useForegroundPluginInstallFlow?.(
+    () =>
+      creditConfirmOpen.value ||
+      creditProbePending.value ||
+      stopProcessesConfirmOpen.value ||
+      permissionProbePending.value ||
+      permissionDialog.open ||
+      pendingOverwrite.value !== null,
+  );
 
   onBeforeUnmount(() => {
     disposed = true;

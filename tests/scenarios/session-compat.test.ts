@@ -57,11 +57,11 @@ async function bootCorpus(
     await writeFile(join(testHome.workspace, 'pixel.png'), Buffer.from(ONE_PIXEL_PNG_BASE64, 'base64'));
   }
   await model.listen();
-  await writeKimiConfig(testHome.dataDir, {
+  await writeKimiConfig(testHome.dataDir, { ...{
     ...fakeModelConfig(model, { type: 'openai', capabilities: ['thinking', 'image_in'] }),
     defaultPermissionMode: 'yolo',
     ...(options.toolsDisabled === undefined ? {} : { extra: { tools: { disabled: [...options.toolsDisabled] } } }),
-  });
+  }, promptPrediction: { enabled: false } });
   const server = await startTrackedServer(testHome, servers);
   return { server, wirePath: installedCorpusPath(corpus, wireFileOf(corpus), testHome) };
 }
@@ -310,12 +310,12 @@ test('a restored 2.10.2 session runs legacy and new TaskOutput, Bash and ReadMed
 
     const afterMixed = await continueTurn(server, model, id, 'Combine the new timeout argument with legacy Bash and media arguments.', [
       taskOutput({ task_id: oldTaskId, timeout: 2 }, { invalid: true }),
-      bash({ command: 'echo compat-bash-ok', timeout: 45, disable_timeout: true }),
+      bash({ command: 'echo compat-bash-ok', timeout: 45 }),
       call('ReadMediaFile', { path: 'pixel.png', full_resolution: true }),
       say('Both old and new arguments completed.'),
     ]);
     const mixedBash = cardFor(afterMixed.newTurns, 'Bash', 'command', 'echo compat-bash-ok');
-    expect(mixedBash['input']).toEqual({ command: 'echo compat-bash-ok', timeout: 45, disable_timeout: true });
+    expect(mixedBash['input']).toEqual({ command: 'echo compat-bash-ok', timeout: 45 });
     expect(textField(mixedBash, 'output')).toContain('compat-bash-ok');
 
     const mixedMedia = cardFor(afterMixed.newTurns, 'ReadMediaFile');

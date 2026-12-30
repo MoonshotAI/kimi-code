@@ -1,4 +1,4 @@
-import type { KimiRegion } from '@moonshot-ai/kimi-code-account';
+import type { KimiRegion } from '#/features/serviceRegion/profile';
 
 export type OAuthFlowStatus =
   | 'pending'

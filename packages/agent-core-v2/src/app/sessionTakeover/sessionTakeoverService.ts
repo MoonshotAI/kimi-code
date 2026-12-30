@@ -11,8 +11,11 @@ import type { IAgentScopeHandle, ISessionScopeHandle } from '#/_base/di/scope';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { ILogService } from '#/_base/log/log';
 import { currentProcessLiveness, processStampAlive } from '#/_base/utils/processLiveness';
+import type { LoopGate } from '@moonshot-ai/core/loop/contract/hold';
+
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { windowsSystemProgram } from '#/environment/programPath';
 import { Error2, ErrorCodes } from '#/errors';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import {
@@ -60,6 +63,7 @@ const QUIESCE_POLL_INTERVAL_MS = 50;
 const FLUSH_TIMEOUT_MS = 1_500;
 const BACKGROUND_STOP_BUDGET_MS = 3_500;
 const PROCESS_SIGTERM_GRACE_MS = 1_200;
+const POST_SIGKILL_REAP_GRACE_MS = 200;
 const SIGKILL_RETRY_INTERVAL_MS = 400;
 const PROC_POLL_INTERVAL_MS = 50;
 const SWEEP_INTERVAL_MS = 1_000;
@@ -135,13 +139,13 @@ function processGroupAlive(pid: number): boolean {
   }
 }
 
-function signalProcessGroup(pid: number, signal: 'SIGTERM' | 'SIGKILL'): string | undefined {
+function signalProcessGroup(pid: number, signal: 'SIGTERM' | 'SIGKILL', timeoutMs = 2_000): string | undefined {
   if (!Number.isSafeInteger(pid) || pid <= 0) return undefined;
   if (process.platform === 'win32') {
     try {
-      execFileSync('taskkill', ['/T', '/F', '/PID', String(pid)], {
+      execFileSync(windowsSystemProgram('taskkill.exe'), ['/T', '/F', '/PID', String(pid)], {
         stdio: 'ignore',
-        timeout: 2_000,
+        timeout: Math.min(2_000, Math.max(100, timeoutMs)),
         windowsHide: true,
       });
       return undefined;
@@ -330,31 +334,16 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
   }
 
   sessionAccess(sessionId: string): SessionAccessState {
-    const hint = this.takenOverHints.get(sessionId);
-    if (hint !== undefined && hint.expiresAt <= Date.now()) {
-      this.takenOverHints.delete(sessionId);
-    }
-    const activeHint = this.takenOverHints.get(sessionId);
-    const external = this.locks.peekHolder(sessionId);
-    const heldByOther = external !== undefined && !(external.pid === process.pid && this.locks.held(sessionId));
-    if (heldByOther) {
-      const holder = toPublicSessionLockHolder(external);
-      return { writable: false, ...(holder === undefined ? {} : { holder }) };
-    }
     if (this.locks.held(sessionId)) return { writable: true };
-    if (activeHint !== undefined) return { writable: false, holder: activeHint.holder };
+    const hint = this.takenOverHints.get(sessionId);
+    const holder = toPublicSessionLockHolder(this.locks.peekHolder(sessionId));
+    if (holder !== undefined) return { writable: false, holder };
+    if (hint !== undefined && hint.expiresAt > Date.now()) return { writable: false, holder: hint.holder };
     return { writable: true };
   }
 
   wasTakenOverLocally(sessionId: string): boolean {
-    if (this.locks.held(sessionId)) return false;
-    const hint = this.takenOverHints.get(sessionId);
-    if (hint === undefined) return false;
-    if (hint.expiresAt <= Date.now()) {
-      this.takenOverHints.delete(sessionId);
-      return false;
-    }
-    return true;
+    return this.takenOverHints.has(sessionId) && !this.locks.held(sessionId);
   }
 
   async takeover(sessionId: string, options?: SessionTakeoverOptions): Promise<SessionTakeoverResult> {
@@ -474,18 +463,48 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
             ...(reply.backgroundTasks === undefined ? {} : { backgroundTasks: reply.backgroundTasks }),
           };
         }
+        if (currentLock === undefined && this.tryDirectLease(sessionId)) {
+          this.removeHandoffIfRequestId(this.lockPath(sessionId), requestId);
+          return { status: 'accepted', sessionId };
+        }
         const remaining = deadline - Date.now();
         await delay(Math.min(REPLY_POLL_INTERVAL_MS, Math.max(1, remaining)), controller.signal);
       }
-      return controller.signal.aborted
-        ? { status: 'cancelled', sessionId }
-        : { status: 'timeout', sessionId };
+      if (controller.signal.aborted) return { status: 'cancelled', sessionId };
+      if (this.claimOnTimeReply(sessionId, request, replyPath, deadline)) return { status: 'accepted', sessionId };
+      return { status: 'timeout', sessionId };
     } finally {
       externalSignal?.removeEventListener('abort', forwardAbort);
       this.ownRequests.delete(requestId);
       unlinkIfExists(reqPath);
       unlinkIfExists(replyPath);
     }
+  }
+
+  private claimOnTimeReply(sessionId: string, request: TakeoverRequestFile, replyPath: string, deadline: number): boolean {
+    const reply = this.readReply(replyPath, request.requestId);
+    if (reply?.status !== 'accepted' || !Number.isSafeInteger(reply.repliedAt) || reply.repliedAt < request.requestedAt || reply.repliedAt > deadline) {
+      return false;
+    }
+    const lockPath = this.lockPath(sessionId);
+    const handoff = readJsonFile(`${lockPath}${SESSION_LOCK_HANDOFF_SUFFIX}`) as Partial<SessionLockHandoff> | undefined;
+    if (
+      handoff?.requestId !== request.requestId ||
+      handoff.targetPid !== request.pid ||
+      handoff.targetStartedAt !== request.startedAt ||
+      handoff.hostname !== request.hostname ||
+      typeof handoff.expiresAt !== 'number' ||
+      handoff.expiresAt <= Date.now()
+    ) return false;
+
+    try {
+      this.locks.hold(sessionId, { required: true });
+    } catch (error) {
+      if (!this.isOccupiedError(error)) this.log.warn('could not claim the handoff at the deadline', { sessionId, error: String(error) });
+      return false;
+    }
+    this.removeHandoffIfRequestId(lockPath, request.requestId);
+    return true;
   }
 
   private async claimAcceptedHandoff(sessionId: string, requestId: string, signal: AbortSignal): Promise<SessionTakeoverResult> {
@@ -609,6 +628,10 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
     this.inFlightHolderSessions.add(sessionId);
     let disposeAdmission: (() => void) | undefined;
     let handoffLease: { release(): void } | undefined;
+    const gates: LoopGate[] = [];
+    const openGates = () => {
+      for (const gate of gates.splice(0)) gate.dispose();
+    };
     try {
       if (!this.locks.held(sessionId)) return;
       const initialContext = this.liveContext(sessionId);
@@ -633,25 +656,21 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
       handoffLease = this.locks.lease(sessionId);
 
       const releaseUncommitted = () => {
+        openGates();
         handoffLease?.release();
         handoffLease = undefined;
         disposeAdmission?.();
         disposeAdmission = undefined;
       };
-      const rollback = (reason: SessionTakeoverDeclineReason, tasks?: readonly SessionTakeoverBackgroundTask[]) => {
+      const rollback = (reason: SessionTakeoverDeclineReason) => {
         releaseUncommitted();
-        this.writeDeclinedReply(
-          sessionId,
-          req.requestId,
-          reason,
-          reason === 'background_tasks' ? (tasks ?? this.currentBackgroundTasks(sessionId)) : undefined,
-        );
+        this.writeDeclinedReply(sessionId, req.requestId, reason);
       };
 
       const afterSuspend = this.liveContext(sessionId);
       const nonBackgroundAfterSuspend = this.inspectBlockers(sessionId, afterSuspend.entries).nonBackground;
       if (nonBackgroundAfterSuspend !== undefined) {
-        rollback(nonBackgroundAfterSuspend.reason, nonBackgroundAfterSuspend.tasks);
+        rollback(nonBackgroundAfterSuspend.reason);
         return;
       }
       if (!this.requesterStillWaiting(sessionId, req)) {
@@ -673,7 +692,7 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
       }
       const nonBackgroundAfterFlush = this.inspectBlockers(sessionId, this.liveContext(sessionId).entries).nonBackground;
       if (nonBackgroundAfterFlush !== undefined) {
-        rollback(nonBackgroundAfterFlush.reason, nonBackgroundAfterFlush.tasks);
+        rollback(nonBackgroundAfterFlush.reason);
         return;
       }
       if (!this.requesterStillWaiting(sessionId, req)) {
@@ -684,11 +703,11 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
       const stopContext = this.liveContext(sessionId);
       const stopRefs = this.collectActiveBackgroundRefs(stopContext.entries);
       if (req.mode === 'kill_background' && stopRefs.length > 0) {
-        const stopped = await this.stopBackgroundTasksUntilGone(stopRefs);
-        if (!stopped) {
-          rollback('background_tasks', this.currentBackgroundTasks(sessionId));
-          return;
+        for (const { handle } of stopContext.entries) {
+          const gate = tryGet(handle, IAgentLoopService)?.acquireGate();
+          if (gate !== undefined) gates.push(gate);
         }
+        await this.stopBackgroundTasksUntilGone(stopRefs);
       }
 
       const handoff: SessionLockHandoff = {
@@ -753,6 +772,7 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
     } catch (error) {
       onUnexpectedError(error);
     } finally {
+      openGates();
       handoffLease?.release();
       disposeAdmission?.();
       this.inFlightHolderSessions.delete(sessionId);
@@ -863,11 +883,6 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
     };
   }
 
-  private currentBackgroundTasks(sessionId: string): readonly SessionTakeoverBackgroundTask[] {
-    const { entries } = this.liveContext(sessionId);
-    return this.toBackgroundBlocker(this.collectActiveBackgroundRefs(entries)).tasks;
-  }
-
   private requesterStillWaiting(sessionId: string, req: TakeoverRequestFile): boolean {
     if (Date.now() - req.requestedAt > REPLY_TIMEOUT_MS) return false;
     const current = parseRequestFile(readJsonFile(this.requestFilePath(sessionId, req.requestId)));
@@ -875,12 +890,13 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
     return current.instanceId === req.instanceId && current.holderToken === req.holderToken;
   }
 
-  private async stopBackgroundTasksUntilGone(refs: readonly DetachedTaskRef[]): Promise<boolean> {
+  private async stopBackgroundTasksUntilGone(refs: readonly DetachedTaskRef[]): Promise<void> {
     const processRefs = refs.filter((ref) => ref.task.kind === 'process');
     requestDetachedTaskStop(refs, 'session takeover', (error) => onUnexpectedError(error));
-    if (processRefs.length === 0) return true;
+    if (processRefs.length === 0) return;
     const startedAt = Date.now();
     const deadline = startedAt + BACKGROUND_STOP_BUDGET_MS;
+    const firstKillAt = new Map<number, number>();
     const lastKillAt = new Map<number, number>();
     const signalIssues: string[] = [];
     this.log.debug('session takeover stopping background process tasks', {
@@ -888,40 +904,58 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
     });
     while (Date.now() < deadline) {
       const now = Date.now();
-      const { pids, fallbackActive } = this.activeProcessSnapshot(processRefs);
+      const { pids, fallbackActive } = this.activeProcessSnapshot(processRefs, firstKillAt, now);
       if (pids.size === 0 && !fallbackActive) {
         this.log.debug('session takeover background process tasks exited', { elapsedMs: Date.now() - startedAt });
-        return true;
+        return;
       }
       if (now - startedAt >= PROCESS_SIGTERM_GRACE_MS) {
+        const remainingMs = deadline - now;
+        if (remainingMs <= 0) break;
         for (const pid of pids) {
           if (now - (lastKillAt.get(pid) ?? 0) < SIGKILL_RETRY_INTERVAL_MS) continue;
           lastKillAt.set(pid, now);
-          const issue = signalProcessGroup(pid, 'SIGKILL');
-          if (issue !== undefined) {
+          const issue = signalProcessGroup(pid, 'SIGKILL', remainingMs);
+          if (issue === undefined) {
+            if (!firstKillAt.has(pid)) firstKillAt.set(pid, Date.now());
+          } else {
             signalIssues.push(`pid=${String(pid)}: ${issue}`);
             this.log.warn('session takeover SIGKILL issue', { pid, issue });
           }
         }
       }
-      await delay(PROC_POLL_INTERVAL_MS);
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) break;
+      await delay(Math.min(PROC_POLL_INTERVAL_MS, remainingMs));
     }
-    const remaining = this.activeProcessSnapshot(processRefs);
-    this.log.warn('session takeover background process stop budget exhausted', {
-      alivePids: [...remaining.pids],
-      fallbackActive: remaining.fallbackActive,
-      signalIssues,
-    });
-    return remaining.pids.size === 0 && !remaining.fallbackActive;
+    const remaining = this.activeProcessSnapshot(processRefs, firstKillAt, Date.now());
+    if (remaining.pids.size > 0 || remaining.fallbackActive) {
+      this.log.warn('session takeover background process stop budget exhausted', {
+        alivePids: [...remaining.pids],
+        fallbackActive: remaining.fallbackActive,
+        signalIssues,
+      });
+    }
   }
 
-  private activeProcessSnapshot(processRefs: readonly DetachedTaskRef[]): { pids: Set<number>; fallbackActive: boolean } {
+  private activeProcessSnapshot(
+    processRefs: readonly DetachedTaskRef[],
+    firstKillAt: ReadonlyMap<number, number>,
+    now: number,
+  ): { pids: Set<number>; fallbackActive: boolean } {
     const pids = new Set<number>();
     let fallbackActive = false;
     for (const ref of processRefs) {
       const pid = ref.task.kind === 'process' ? ref.task.pid : undefined;
       if (typeof pid === 'number' && pid > 0) {
-        if (processGroupAlive(pid)) pids.add(pid);
+        if (!processGroupAlive(pid)) continue;
+        if (process.platform !== 'win32') {
+          const killedAt = firstKillAt.get(pid);
+          if (killedAt !== undefined && now - killedAt >= POST_SIGKILL_REAP_GRACE_MS && !pidAlive(pid)) {
+            continue;
+          }
+        }
+        pids.add(pid);
         continue;
       }
       const current = ref.service.getTask(ref.task.taskId);

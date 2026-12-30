@@ -103,6 +103,19 @@ describe('kimi doctor', () => {
     expect(out).toContain('built-in defaults will apply');
   });
 
+  it('accepts config files saved with a byte order mark', async () => {
+    const { deps, stdout, stderr } = makeDeps();
+    await writeFile(join(dir, 'config.toml'), '\uFEFFdefault_model = "kimi"\n', 'utf-8');
+    await writeFile(join(dir, 'tui.toml'), '\uFEFFtheme = "dark"\n', 'utf-8');
+
+    const code = await handleDoctor(deps, {});
+
+    expect(stderr.join('')).toBe('');
+    expect(code).toBe(0);
+    expect(stdout.join('')).toContain('OK config.toml');
+    expect(stdout.join('')).toContain('OK tui.toml');
+  });
+
   it('keeps v2 validation for a valid config', async () => {
     const configPath = join(dir, 'config.toml');
     await writeFile(

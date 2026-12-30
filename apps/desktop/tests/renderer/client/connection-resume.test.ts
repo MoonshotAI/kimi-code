@@ -7,6 +7,7 @@ import { initClientApi, resetClientApi } from '../../../src/renderer/client/clie
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
 import { setEventConn } from '../../../src/renderer/client/stores/connection';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
+import './clientModulesLoaded';
 
 let health = { connected: true, open: true, stale: false };
 const reconnect = vi.fn();
@@ -33,7 +34,7 @@ beforeEach(async () => {
   health = { connected: true, open: true, stale: false };
   reconnect.mockClear();
   setEventConn(connection());
-  const { startKimiClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+  const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
   stop = startKimiClient();
 });
 

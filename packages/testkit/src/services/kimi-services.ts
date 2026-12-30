@@ -770,6 +770,28 @@ class KimiServicesImpl implements KimiServices {
   }
 
   private answerConfig(request: ServiceRequest, body: Record<string, unknown>): (sink: PlaybackSink) => void {
+    const names = body['names'];
+    if (Array.isArray(names)) {
+      if (names.length === 0 || names.some((entry) => typeof entry !== 'string')) {
+        this.log.problem(`request #${String(request.index)} to ${request.endpoint} sent invalid config names`);
+        return (sink) => respond(sink, 400, { message: 'expected non-empty string config names' });
+      }
+      const configs: Record<string, unknown> = {};
+      for (const name of names as string[]) {
+        const config = this.configs.findLast((candidate) => candidate.endpoint === request.endpoint && candidate.name === name);
+        if (config === undefined) {
+          configs[name] = null;
+          continue;
+        }
+        config.requested += 1;
+        const reply = config.reply;
+        if (isServiceFailure(reply)) {
+          return (sink) => respond(sink, reply.status, { message: reply.message });
+        }
+        configs[name] = reply;
+      }
+      return (sink) => respond(sink, 200, configs);
+    }
     const name = body['name'];
     if (typeof name !== 'string') {
       this.log.problem(`request #${String(request.index)} to ${request.endpoint} did not name a config`);
@@ -898,6 +920,7 @@ class KimiServicesImpl implements KimiServices {
     if (path.endsWith('/feedback/update')) return 'feedback-update';
     if (path.endsWith('/feedback/upload_url')) return 'upload-url';
     if (path.endsWith('/feedback/upload_complete')) return 'upload-complete';
+    if (path.endsWith('/client_configs/batch')) return 'client-configs';
     if (path.endsWith('/client_configs')) return 'client-configs';
     if (path.endsWith('/resource_configs')) return 'resource-configs';
     if (codecForPath(path) !== undefined) return 'model';

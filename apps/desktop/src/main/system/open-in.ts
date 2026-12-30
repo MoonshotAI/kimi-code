@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { dirname, extname, join, win32 } from 'node:path';
 
 import { isOfficeDocumentPath } from '../../renderer/core/lib/purePreview';
+import { REMOTE_OPEN_IN_APP_IDS, type RemoteOpenInAppId, type RemoteOpenInRequest } from '../../shared/open-in';
 
 import { queryRegValue, type RegQuery } from './win-registry';
 
@@ -109,7 +110,7 @@ const WIN_BROWSER_FILE_EXTS: ReadonlySet<string> = new Set([
 const MARKDOWN_FILE_EXTS: ReadonlySet<string> = new Set(['.md', '.markdown', '.mdx']);
 const EDITOR_IDS: ReadonlySet<string> = new Set(['typora', 'vscode', 'vscode-insiders', 'cursor', 'zed', 'xcode']);
 
-function defaultExists(path: string): boolean {
+export function pathOrAliasExists(path: string): boolean {
   if (existsSync(path)) return true;
   try {
     lstatSync(path);
@@ -179,7 +180,7 @@ export async function listAvailableOpenInApps(deps: OpenInDetectDeps = {}): Prom
   const platform = deps.platform ?? process.platform;
   if (platform === 'win32') {
     const env = deps.env ?? process.env;
-    const exists = deps.exists ?? defaultExists;
+    const exists = deps.exists ?? pathOrAliasExists;
     const queryReg = deps.queryReg ?? queryRegValue;
     const detect = async (specs: readonly WindowsAppSpec[], preferred: boolean) => {
       const results = await Promise.all(
@@ -192,9 +193,12 @@ export async function listAvailableOpenInApps(deps: OpenInDetectDeps = {}): Prom
       );
       return results.filter((info): info is OpenInAppInfo => info !== null);
     };
-    const base = await detect(WINDOWS_APP_SPECS, false);
+    const [base, typora] = await Promise.all([
+      detect(WINDOWS_APP_SPECS, false),
+      detect([WINDOWS_TYPORA_SPEC], false),
+    ]);
     const ext = fileExtension(deps.filePath);
-    const markdownApps = MARKDOWN_FILE_EXTS.has(ext) ? await detect([WINDOWS_TYPORA_SPEC], false) : [];
+    const markdownApps = MARKDOWN_FILE_EXTS.has(ext) ? typora : [];
     if (!WIN_BROWSER_FILE_EXTS.has(ext)) return [...markdownApps, ...base];
     const browsers = await detect(WINDOWS_BROWSER_SPECS, true);
     return [...browsers, ...markdownApps, ...dropEditorsForPdf(ext, base)];
@@ -602,6 +606,118 @@ function defaultRun(command: string, args: string[]): Promise<{ code: number | n
 
 export type OpenInResult = { ok: true } | { ok: false; error: string };
 
+const REMOTE_OPEN_SCHEMES: Record<RemoteOpenInAppId, string> = {
+  vscode: 'vscode',
+  'vscode-insiders': 'vscode-insiders',
+  cursor: 'cursor',
+  zed: 'zed',
+};
+
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
+const IPV6_LITERAL_RE = /^[0-9A-Fa-f:.]+$/;
+
+function isRemoteOpenInAppId(value: string): value is RemoteOpenInAppId {
+  return (REMOTE_OPEN_IN_APP_IDS as readonly string[]).includes(value);
+}
+
+function parseSshDestination(host: string): { user?: string; hostName: string; port?: number } | null {
+  const trimmed = host.trim();
+  const hasScheme = /^ssh:\/\//i.test(trimmed);
+  const withoutScheme = hasScheme ? trimmed.slice('ssh://'.length) : trimmed;
+  const raw = hasScheme && withoutScheme.endsWith('/') ? withoutScheme.slice(0, -1) : withoutScheme;
+  if (raw === '' || raw.startsWith('-') || /[\s/\\]/.test(raw)) return null;
+  const at = raw.lastIndexOf('@');
+  if (at === 0) return null;
+  const user = at > 0 ? raw.slice(0, at) : undefined;
+  const hostPort = at > 0 ? raw.slice(at + 1) : raw;
+  if (hostPort === '' || hostPort.startsWith('-')) return null;
+
+  if (hostPort.includes('[') || hostPort.includes(']')) {
+    const bracketMatch = /^\[([^\]]+)\](?::(\d+))?$/.exec(hostPort);
+    if (bracketMatch === null) return null;
+    const ipv6Host = bracketMatch[1] ?? '';
+    if (!ipv6Host.includes(':') || !IPV6_LITERAL_RE.test(ipv6Host)) return null;
+    const portDigits = bracketMatch[2];
+    if (portDigits === undefined) return { user, hostName: ipv6Host };
+    const port = Number(portDigits);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+    return { user, hostName: ipv6Host, port };
+  }
+
+  const firstColon = hostPort.indexOf(':');
+  if (firstColon === -1) return { user, hostName: hostPort };
+  if (hostPort.indexOf(':', firstColon + 1) !== -1) {
+    return IPV6_LITERAL_RE.test(hostPort) ? { user, hostName: hostPort } : null;
+  }
+
+  const hostName = hostPort.slice(0, firstColon);
+  const portDigits = hostPort.slice(firstColon + 1);
+  if (hostName === '' || !/^\d+$/.test(portDigits)) return null;
+  const port = Number(portDigits);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+  return { user, hostName, port };
+}
+
+export function buildRemoteOpenInUrl(
+  input: RemoteOpenInRequest,
+): { ok: true; url: string } | { ok: false; error: string } {
+  const { appId, host, path, line, isDirectory } = input;
+  if (!isRemoteOpenInAppId(appId)) return { ok: false, error: `unsupported remote open-in app: ${appId}` };
+  if (host.length > 512 || CONTROL_CHARS_RE.test(host)) return { ok: false, error: 'invalid ssh destination' };
+  const destination = parseSshDestination(host);
+  if (destination === null) return { ok: false, error: 'invalid ssh destination' };
+  if (!path.startsWith('/') || CONTROL_CHARS_RE.test(path)) return { ok: false, error: 'invalid remote path' };
+  if (line !== undefined && (!Number.isInteger(line) || line < 1)) {
+    return { ok: false, error: 'invalid line number' };
+  }
+
+  const encodedPath = path.split('/').map(encodeURIComponent).join('/');
+  const scheme = REMOTE_OPEN_SCHEMES[appId];
+  const { user, hostName, port } = destination;
+  const isIpv6 = hostName.includes(':');
+
+  if (scheme === 'zed') {
+    const zedHost = isIpv6 ? `[${hostName}]` : encodeURIComponent(hostName);
+    const zedDestination =
+      `${user === undefined ? '' : `${encodeURIComponent(user)}@`}${zedHost}` +
+      (port === undefined ? '' : `:${port}`);
+    return { ok: true, url: `zed://ssh/${zedDestination}${encodedPath}` };
+  }
+
+  const useHexAuthority =
+    port !== undefined || isIpv6 || hostName.includes('+') || (user?.includes('+') ?? false);
+  const authority = useHexAuthority
+    ? Array.from(
+        new TextEncoder().encode(JSON.stringify({ hostName, user, port })),
+        (byte) => byte.toString(16).padStart(2, '0'),
+      ).join('')
+    : `${user === undefined ? '' : `${user}@`}${hostName}`;
+  const suffix = isDirectory === true ? '?windowId=_blank' : `:${line ?? 1}:1`;
+  return {
+    ok: true,
+    url: `${scheme}://vscode-remote/ssh-remote+${encodeURIComponent(authority)}${encodedPath}${suffix}`,
+  };
+}
+
+export interface OpenRemoteInDeps {
+  shell?: Pick<typeof import('electron').shell, 'openExternal'>;
+}
+
+export async function openRemoteInApp(
+  input: RemoteOpenInRequest,
+  deps: OpenRemoteInDeps = {},
+): Promise<OpenInResult> {
+  const built = buildRemoteOpenInUrl(input);
+  if (!built.ok) return built;
+  try {
+    const shell = deps.shell ?? (await import('electron')).shell;
+    await shell.openExternal(built.url);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 function runDetached(
   command: string,
   args: string[],
@@ -655,7 +771,7 @@ async function openInAppWindows(
   }
   const command = await spec.resolve(
     deps.env ?? process.env,
-    deps.exists ?? defaultExists,
+    deps.exists ?? pathOrAliasExists,
     deps.queryReg ?? queryRegValue,
   );
   if (command === null) return { ok: false, error: `${spec.label} is not installed` };

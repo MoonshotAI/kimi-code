@@ -48,7 +48,11 @@ const CATALOG: AppCatalogModel[] = [
 
 function mountTable(
   initial: ModelRow[],
-  opts: { managed?: boolean; locale?: 'en' | 'zh' } = {},
+  opts: {
+    managed?: boolean;
+    locale?: 'en' | 'zh';
+    error?: { row: number; field: 'model' | 'maxContextSize'; message: string } | null;
+  } = {},
 ): { rows: Ref<ModelRow[]>; change: ReturnType<typeof vi.fn> } {
   const rows = ref<ModelRow[]>(initial);
   const change = vi.fn();
@@ -61,6 +65,7 @@ function mountTable(
         },
         managed: opts.managed,
         catalogModels: CATALOG,
+        error: opts.error ?? null,
         onChange: change,
       }),
   });
@@ -156,6 +161,17 @@ describe('ProviderModelTable advanced settings', () => {
     expect(switches().map((el) => el.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false']);
   });
 
+  it('gives every control a unique id and points every field label at an existing control', async () => {
+    mountTable([modelRow()], { locale: 'zh' });
+    await openAdvanced();
+    const ids = [...dialog().querySelectorAll('[id]')].map((el) => el.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    const dangling = [...dialog().querySelectorAll('label[for]')]
+      .map((label) => label.getAttribute('for') ?? '')
+      .filter((target) => dialog().querySelectorAll(`[id="${target}"]`).length !== 1);
+    expect(dangling).toEqual([]);
+  });
+
   it('adds a level box from the plus button, edits and removes levels, and writes them back on confirm', async () => {
     const { rows, change } = mountTable([modelRow()]);
     await openAdvanced();
@@ -220,8 +236,24 @@ describe('ProviderModelTable advanced settings', () => {
     await openAdvanced();
     await typeInto(dialogInputs()[2]!, '12.5');
     await clickFoot('primary');
-    expect(dialog().querySelector('[role="alert"]')?.textContent).toContain('Max output tokens');
+    expect(dialog().querySelector('.ui-form-field.has-error .ui-form-field__error')?.textContent).toContain('Max output tokens');
     expect(rows.value[0]?.maxOutputSize).toBe(32768);
+  });
+});
+
+describe('ProviderModelTable row errors', () => {
+  it('renders the error directly under the failing row and above the add-model button', () => {
+    mountTable([modelRow(), modelRow({ model: '' })], {
+      error: { row: 1, field: 'model', message: 'Model ID cannot be empty' },
+    });
+
+    const rowElements = [...host.querySelectorAll<HTMLElement>('.pmt-row')];
+    expect(rowElements[0]!.querySelector('.pmt-error')).toBeNull();
+    const failing = rowElements[1]!;
+    expect(failing.querySelector('.pmt-grid')?.nextElementSibling?.classList.contains('pmt-error')).toBe(true);
+    expect(failing.querySelector('.pmt-error')?.textContent).toBe('Model ID cannot be empty');
+    expect(failing.querySelector<HTMLInputElement>('input')?.getAttribute('aria-invalid')).toBe('true');
+    expect(failing.nextElementSibling?.textContent).toContain('Add model');
   });
 });
 

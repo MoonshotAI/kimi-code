@@ -30,7 +30,7 @@ vi.mock('#/os/backends/node-local/tools/rgLocator', () => ({
 const signal = new AbortController().signal;
 const NO_MATCH = { Glob: 'No matches found', Grep: 'No non-sensitive matches found' } as const;
 const isWindows = process.platform === 'win32';
-const canReadEverything = isWindows || process.getuid?.() === 0;
+const canReadEverything = process.getuid?.() === 0;
 
 let root: string;
 let host: IHostEnvironment;
@@ -80,6 +80,20 @@ async function write(files: Readonly<Record<string, string | Buffer>>): Promise<
     await fs.mkdir(path.dirname(target), { recursive: true });
     await fs.writeFile(target, content);
   }
+}
+
+function windowsUser(): string {
+  return execFileSync('whoami', { encoding: 'utf8' }).trim();
+}
+
+async function denyAccess(folder: string): Promise<void> {
+  if (isWindows) execFileSync('icacls', [folder, '/deny', `${windowsUser()}:(OI)(CI)(RX)`]);
+  else await fs.chmod(folder, 0o000);
+}
+
+async function allowAccess(folder: string): Promise<void> {
+  if (isWindows) execFileSync('icacls', [folder, '/remove:d', windowsUser()]);
+  else await fs.chmod(folder, 0o755);
 }
 
 function needles(names: readonly string[]): Record<string, string> {
@@ -138,9 +152,93 @@ describe('file patterns of Grep and Glob (real ripgrep)', () => {
     expect((await glob({ pattern: 'main/*.js', path: 'migrations' })).output).toBe('main/a.js');
   });
 
-  it.skipIf(isWindows)('reads the pattern relative to a search path that is a symbolic link', async () => {
+  it.each<[searched: string, pattern: string, expected: readonly string[]]>([
+    ['src', 'src/**/*.ts', ['src/a.ts', 'src/ui/b.ts', 'src/ui/src/c.ts']],
+    ['src', './src/ui/*.ts', ['src/ui/b.ts']],
+    ['src', '**/src/**/*.ts', ['src/a.ts', 'src/ui/b.ts', 'src/ui/src/c.ts']],
+    ['src', '<root>/**/*.ts', ['src/a.ts', 'src/ui/b.ts', 'src/ui/src/c.ts']],
+    ['src', '{src,lib}/*.ts', ['src/a.ts']],
+    ['src', 'ui/*.ts', ['src/ui/b.ts']],
+    ['src', 'lib/*.ts', []],
+    ['src', '!src/ui/**', ['src/a.ts', 'src/a.js']],
+    ['src/ui', '**/src/*.ts', ['src/ui/src/c.ts']],
+    ['src/ui', 'src/*.ts', ['src/ui/src/c.ts']],
+    ['src/ui', 'src/*/*.ts', ['src/ui/b.ts']],
+    ['src/ui', 'src/**/*.ts', ['src/ui/b.ts', 'src/ui/src/c.ts']],
+    ['packages/[id]', 'packages/[[]id]/*.ts', ['packages/[id]/d.ts']],
+    ['packages/[id]', '**/packages/**/*.ts', ['packages/[id]/d.ts']],
+    ['.', 'src/*.ts', ['src/a.ts']],
+  ])('in %s, also reads the Grep glob %s from the workspace', async (searched, pattern, expected) => {
+    await write(needles(['src/a.ts', 'src/a.js', 'src/ui/b.ts', 'src/ui/src/c.ts', 'lib/a.ts', 'packages/[id]/d.ts']));
+
+    const { output } = await grep({ pattern: 'needle', path: searched, glob: pattern.replace('<root>', root.replaceAll('\\', '/')) });
+
+    expect(output.split('\n').toSorted()).toEqual(expected.length === 0 ? [NO_MATCH.Grep] : expected.toSorted());
+  });
+
+  it('keeps ignore rules and sensitive files when the Grep glob repeats the search path', async () => {
+    await write({
+      ...needles(['app/src/a.ts', 'app/src/gen/b.ts', 'app/src/.env', 'app/node_modules/dep/c.ts']),
+      '.gitignore': 'gen/\nnode_modules/\n',
+      '.git/HEAD': '',
+    });
+
+    expect((await grep({ pattern: 'needle', path: 'app/src', glob: '**/src/**' })).output.split('\n'))
+      .toEqual(['app/src/a.ts', expect.stringContaining('1 matching file is excluded by ignore files')]);
+    expect((await grep({ pattern: 'needle', path: 'app', glob: 'app/node_modules/dep/*.ts' })).output).toBe('app/node_modules/dep/c.ts');
+    expect((await grep({ pattern: 'needle', path: 'app/node_modules/dep', glob: 'app/node_modules/dep/*.ts' })).output)
+      .toBe('app/node_modules/dep/c.ts');
+  });
+
+  it('searches an ignored folder that the Grep glob names in one of its readings', async () => {
+    await write({
+      ...needles(['src/b.ts', 'src/src/a.ts', 'src/c.ts/src/d.ts']),
+      '.gitignore': '/src/src/\n',
+      'src/src/.gitignore': '*\n',
+      '.git/HEAD': '',
+    });
+
+    const { output } = await grep({ pattern: 'needle', path: 'src', glob: 'src/**/*.ts' });
+    expect(output.split('\n').toSorted()).toEqual(['src/b.ts', 'src/c.ts/src/d.ts', 'src/src/a.ts']);
+    expect((await grep({ pattern: 'needle', path: 'src', glob: 'src/**/*.ts', output_mode: 'count_matches' })).output)
+      .toBe('Found 3 total occurrences across 3 files.\nsrc/b.ts:1\nsrc/c.ts/src/d.ts:1\nsrc/src/a.ts:1');
+    expect((await grep({ pattern: 'needle', path: 'src', glob: 'src/*.ts', output_mode: 'content', '-C': 1 })).output)
+      .toBe('src/b.ts:1:needle\n--\nsrc/src/a.ts:1:needle');
+  });
+
+  it.skipIf(isWindows)('reads the Grep glob in a long folder below a link', async () => {
+    const real = path.join(root, 'real');
+    const long = path.join(...Array.from({ length: 3 }, () => 'd'.repeat(100)));
+    await write(needles([`real/${long}/deep/a.ts`]));
+    await fs.symlink(real, path.join(root, 'link'));
+    const workspace = root;
+    root = path.join(root, 'link');
+    try {
+      expect((await grep({ pattern: 'needle', path: long, glob: '*/a.ts' })).output).toBe(`${long}/deep/a.ts`);
+    } finally {
+      root = workspace;
+    }
+  });
+
+  it('reads the Grep glob from the repository or the parent of a folder outside the workspace', async () => {
+    const outside = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'search-rg-outside-')));
+    try {
+      await fs.mkdir(path.join(outside, 'packages/app/src'), { recursive: true });
+      await fs.writeFile(path.join(outside, 'packages/app/src/a.ts'), 'needle\n');
+      const found = path.join(outside, 'packages/app/src/a.ts').replaceAll('\\', '/');
+      const src = path.join(outside, 'packages/app/src');
+
+      expect((await grep({ pattern: 'needle', path: src, glob: 'src/*.ts' })).output).toBe(found);
+      await fs.mkdir(path.join(outside, '.git'));
+      expect((await grep({ pattern: 'needle', path: src, glob: 'packages/*/src/*.ts' })).output).toBe(found);
+    } finally {
+      await fs.rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('reads the pattern relative to a search path that is a link', async () => {
     await write(needles(TREE.map((name) => `real/${name}`)));
-    await fs.symlink(path.join(root, 'real'), path.join(root, 'link'));
+    await fs.symlink(path.join(root, 'real'), path.join(root, 'link'), 'junction');
 
     expect((await grep({ pattern: 'needle', path: 'link', glob: 'migrations/main/*.js' })).output)
       .toBe('link/migrations/main/a.js');
@@ -531,11 +629,11 @@ describe('unreadable paths in Grep and Glob (real ripgrep)', () => {
 
   beforeEach(async () => {
     await write(needles(['a.ts', 'src/b.ts', ...locked.map((name) => `${name}/c.ts`)]));
-    for (const name of locked) await fs.chmod(path.join(root, name), 0o000);
+    for (const name of locked) await denyAccess(path.join(root, name));
   });
 
   afterEach(async () => {
-    for (const name of locked) await fs.chmod(path.join(root, name), 0o755);
+    for (const name of locked) await allowAccess(path.join(root, name));
   });
 
   it.skipIf(canReadEverything).each<[mode: GrepInput['output_mode'], expected: readonly string[]]>([
@@ -548,7 +646,7 @@ describe('unreadable paths in Grep and Glob (real ripgrep)', () => {
     expect(isError).toBe(false);
     expect(output.split('\n')).toEqual(expect.arrayContaining([...expected]));
     expect(output).toContain('Some paths could not be read and were not searched:');
-    expect(output.match(/Permission denied/g)).toHaveLength(5);
+    expect(output.match(isWindows ? /os error 5\b/g : /Permission denied/g)).toHaveLength(5);
     expect(output).toContain('(+2 more)');
   });
 
@@ -628,8 +726,7 @@ describe.runIf(isWindows)('Windows paths (real ripgrep)', () => {
 
   it('keeps the other results when a folder denies access', async () => {
     const denied = path.join(root, 'src', 'deep');
-    const user = execFileSync('whoami', { encoding: 'utf8' }).trim();
-    execFileSync('icacls', [denied, '/deny', `${user}:(OI)(CI)(RX)`]);
+    await denyAccess(denied);
     try {
       expect(() => globSync('*', { cwd: denied }).length + execFileSync('cmd', ['/c', 'type', path.join(denied, 'b.ts')], { stdio: 'pipe' }).length).toThrow();
 
@@ -641,7 +738,7 @@ describe.runIf(isWindows)('Windows paths (real ripgrep)', () => {
       expect(found.output).toMatch(/deep.*os error 5/);
       expect(listed.output).toContain('a.ts');
     } finally {
-      execFileSync('icacls', [denied, '/remove:d', user]);
+      await allowAccess(denied);
     }
   });
 

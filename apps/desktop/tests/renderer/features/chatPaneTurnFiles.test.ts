@@ -2,35 +2,6 @@
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-vi.mock('../../../src/renderer/markdown', async () => {
-  const vue = await import('vue');
-  return {
-    Markdown: vue.defineComponent({
-      name: 'Markdown',
-      props: ['text'],
-      setup: (props) => () => vue.h('div', { class: 'msg' }, String(props.text ?? '')),
-    }),
-    createHistoryImageCache: () => ({}),
-    HistoryImageCacheKey: Symbol('historyImageCache'),
-  };
-});
-
-vi.mock('../../../src/renderer/client/client', async () => {
-  const vue = await import('vue');
-  return {
-    useKimiWebClient: () => ({
-      experimentalFlags: vue.ref({}),
-      activeSessionId: vue.ref(null),
-      resolveImageUrl: (src: string) => src,
-      skills: vue.ref([]),
-      notify: vi.fn(),
-      unqueue: vi.fn(),
-    }),
-    getClientApi: () => ({}),
-    t: (key: string) => key,
-  };
-});
-
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import type { ChatTurn } from '../../../src/renderer/core/client/types';
 import type { TurnFileHistoryChange } from '../../../src/renderer/core/api';

@@ -369,7 +369,7 @@ describe('subagent task reminders and btw request parity', () => {
     if (injector === undefined) throw new Error('expected context-injector hook');
     await runStepStarting(
       registry.hook,
-      { turnId: 0, step: 2, messages: loop.rawHistory(), profile: {} },
+      { turnId: 0, step: 2, messages: loop.rawHistory(), profile: {}, append: () => {} },
       new AbortController().signal,
     );
     loop.flushReminders();

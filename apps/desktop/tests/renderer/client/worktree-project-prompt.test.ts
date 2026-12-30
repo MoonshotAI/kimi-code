@@ -8,7 +8,7 @@ import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeK
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
 import { onToast } from '../../../src/renderer/client/client/toast';
 import { resetWorktreeManageDialogs, useWorktreeManageDialogs } from '../../../src/renderer/client/composables/useWorktreeManageDialogs';
-import { useWorkspaceActions } from '../../../src/renderer/client/composables/useWorkspaceActions';
+import { createWorkspaceActions } from '../../../src/renderer/client/composables/useWorkspaceActions';
 import { noopProductTracker, setProductTracker } from '../../../src/renderer/client/contracts';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import { workspacesStore } from '../../../src/renderer/client/stores/workspaces';
@@ -23,7 +23,7 @@ beforeEach(() => {
 const i18n = createKimiI18n({ locale: 'en' });
 const translate = (key: string, params?: Record<string, unknown>) =>
   (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params));
-const { addWorkspaceByPath, createWorkspace } = useWorkspaceActions({
+const { addWorkspaceByPath, createWorkspace } = createWorkspaceActions({
   t: translate,
   refreshWorkspaceSkills: vi.fn(),
   navigation: createWorkspaceNavigationStub(),

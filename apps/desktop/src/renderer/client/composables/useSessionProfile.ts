@@ -83,6 +83,8 @@ export function useSessionProfile() {
     ackTowerPending(modeStore(), sid, tokens.tower);
     ackPluginDevPending(modeStore(), sid, tokens.pluginDev);
     ackPlanPending(modeStore(), sid, tokens.plan);
+    const reported = agentStatesStore().stateOf(sid, MAIN_AGENT_ID)?.permissionMode;
+    if (ok && reported !== undefined) permissionsStore().foldDaemonMode(sid, reported);
     permissionsStore().settleExplicit(sid, tokens.permission, ok);
     if (!ok || !preserveDraftThinking) resyncMainAgentState(sid);
     return ok;

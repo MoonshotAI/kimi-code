@@ -40,6 +40,12 @@ export function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<
   });
 }
 
+export function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted === true) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
+}
+
 export function linkAbortSignal(source: AbortSignal, target: AbortController): () => void {
   const onAbort = () => {
     target.abort(source.reason);

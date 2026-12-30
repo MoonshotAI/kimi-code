@@ -2,34 +2,6 @@
 import { nextTick } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../../src/renderer/markdown', async () => {
-  const vue = await import('vue');
-  return {
-    Markdown: vue.defineComponent({
-      props: ['text'],
-      setup: (props) => () => vue.h('div', String(props.text ?? '')),
-    }),
-    createHistoryImageCache: () => ({}),
-    HistoryImageCacheKey: Symbol('historyImageCache'),
-  };
-});
-
-vi.mock('../../../src/renderer/client/client', async () => {
-  const vue = await import('vue');
-  return {
-    useKimiWebClient: () => ({
-      experimentalFlags: vue.ref({}),
-      activeSessionId: vue.ref(null),
-      resolveImageUrl: (src: string) => src,
-      skills: vue.ref([]),
-      notify: vi.fn(),
-      unqueue: vi.fn(),
-      cancelScheduledCompaction: vi.fn(),
-    }),
-    getClientApi: () => ({}),
-  };
-});
-
 import type { ChatTurn } from '../../../src/renderer/core/client/types';
 import ChatPane from '../../../src/renderer/features/chat/ChatPane.vue';
 import { cleanup, getByRole, getByText, msg, render, settle } from './helpers/dom';

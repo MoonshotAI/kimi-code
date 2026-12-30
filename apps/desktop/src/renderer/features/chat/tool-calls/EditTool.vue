@@ -4,10 +4,7 @@ import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, Tooltip } from '../../../ui';
 import type { DiffViewLine } from '../../../core/client/types';
-import { diffStats } from '../../../core/client';
-import { buildEditDiffLines, buildWriteContent } from '../../../core/client';
-import { basename } from '../../../core/lib';
-import { argFallbackText, argFilePath, parseArgRecord, pathDirname } from './toolArgs';
+import { parseEditToolView } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 import HighlightedCode from '../../HighlightedCode.vue';
@@ -19,23 +16,19 @@ const { t } = useI18n();
 const { panelApi, status, kind } = useToolCard(props, t);
 const isWrite = computed(() => kind.value === 'write');
 
-const path = computed(() => argFilePath(parseArgRecord(props.tool.arg)) ?? '');
-const fileName = computed(() => (path.value ? basename(path.value) : ''));
-const pathText = computed(() => path.value || argFallbackText(props.tool.arg));
-const dirName = computed(() => (path.value ? pathDirname(path.value) : ''));
-
-const editDiff = computed<DiffViewLine[] | null>(() => buildEditDiffLines(props.tool));
-const writeContent = computed(() => buildWriteContent(props.tool));
-const stats = computed(() => {
-  const diff = editDiff.value;
-  if (!diff || props.tool.status === 'error') return { added: 0, removed: 0 };
-  return diffStats(diff);
-});
-const hasStats = computed(() => stats.value.added > 0 || stats.value.removed > 0);
+const view = computed(() => parseEditToolView(props.tool));
+const path = computed(() => view.value.path);
+const fileName = computed(() => view.value.fileName);
+const pathText = computed(() => view.value.pathText);
+const dirName = computed(() => view.value.dirName);
+const editDiff = computed<DiffViewLine[] | null>(() => view.value.editDiff);
+const writeContent = computed(() => view.value.writeContent);
+const stats = computed(() => view.value.stats);
+const hasStats = computed(() => view.value.hasStats);
 
 const hasOutput = computed(() => !!props.tool.output && props.tool.output.length > 0);
-const showDiff = computed(() => editDiff.value !== null && props.tool.status !== 'error');
-const showContent = computed(() => writeContent.value !== null && props.tool.status !== 'error');
+const showDiff = computed(() => view.value.showDiff);
+const showContent = computed(() => view.value.showContent);
 const canExpand = computed(() => showDiff.value || showContent.value || hasOutput.value);
 const open = useHistoryState(`tool:${props.tool.id}:open`, false);
 

@@ -249,6 +249,7 @@ const ModelBaseSchema = z.object({
   supportEfforts: z.array(z.string()).optional(),
   defaultEffort: z.string().optional(),
   offEffort: z.string().optional(),
+  fold: z.boolean().optional(),
   upgrade: modelUpgradeSchema.optional(),
 });
 
@@ -263,6 +264,7 @@ export const ModelOverrideSchema = ModelBaseSchema.omit({
   provider: true,
   model: true,
   betaApi: true,
+  fold: true,
   upgrade: true,
 }).partial();
 
@@ -359,6 +361,7 @@ export const modelsToToml = (value: unknown, rawSnake: unknown): unknown => {
     }
     const merged = cloneRecord(rawSub[id]);
     if (!Object.hasOwn(entry, 'upgrade')) delete merged['upgrade'];
+    if (!Object.hasOwn(entry, 'fold')) delete merged['fold'];
     for (const [key, field] of Object.entries(entry)) {
       if (key === 'capabilities' && Array.isArray(field)) {
         merged[camelToSnake(key)] = [...field];
@@ -435,3 +438,14 @@ export const ModelCatalogConfigSchema = z.object({
 export type ModelCatalogConfig = z.infer<typeof ModelCatalogConfigSchema>;
 
 registerConfigSection(MODEL_CATALOG_SECTION, ModelCatalogConfigSchema);
+
+const MODEL_CATALOG_REFRESH_ON_START_ENV = 'KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START';
+
+export function refreshesModelCatalogOnStart(env: NodeJS.ProcessEnv, config: ModelCatalogConfig | undefined): boolean {
+  const raw = env[MODEL_CATALOG_REFRESH_ON_START_ENV];
+  if (raw !== undefined && raw.trim().length > 0) {
+    const normalized = raw.trim().toLowerCase();
+    return normalized === '1' || normalized === 'true' || normalized === 'yes';
+  }
+  return config?.refreshOnStart ?? true;
+}

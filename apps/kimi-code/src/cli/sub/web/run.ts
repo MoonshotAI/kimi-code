@@ -2,13 +2,8 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
-import {
-  createServerLogger,
-  KIMI_AGENT_PROTOCOL_VERSION,
-  startServer,
-  type IAuthTokenService,
-  type ServerLogger,
-} from '@moonshot-ai/kap-server';
+import type { IAuthTokenService, ServerLogger } from '@moonshot-ai/kap-server';
+import { KIMI_AGENT_PROTOCOL_VERSION } from '@moonshot-ai/kap-server/protocol-version';
 import { shutdownTelemetry, track } from '@moonshot-ai/kimi-telemetry';
 import chalk from 'chalk';
 import { type Command, Option } from 'commander';
@@ -392,6 +387,7 @@ async function runServerInProcess(
     process.exit(failures.length === 0 ? 0 : 1);
   }
 
+  const { createServerLogger, startServer } = await import('@moonshot-ai/kap-server');
   const logger = createServerLogger({
     level: options.logLevel,
     stream: options.logToStderr === true ? process.stderr : undefined,

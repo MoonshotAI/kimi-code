@@ -1,14 +1,18 @@
 <script setup lang="ts">
 import { createComposerSnapshot, parseComposerSnapshot, textToDoc, type ComposerDocumentSnapshot } from '../../editor/model';
-import { computed, inject, nextTick, onMounted, onUnmounted, provide, ref, watch, type ComponentPublicInstance } from 'vue';
+import { computed, inject, nextTick, onMounted, onUnmounted, provide, ref, watch, watchEffect, type ComponentPublicInstance } from 'vue';
+import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ConversationStatus, OpenMediaRequest, QueuedPromptView, TaskItem, TurnAttachment, UIQuestion } from '../../types';
 import type { QuestionResponse } from '../../api/types';
 import { useSidebarTabs } from '../../core/composables';
 import { BottomSheet, ChatPane, JumpToBottomPill, TurnFailedCard } from '../../features';
 import { HostNotice, resolveCompactPhase, WorkspaceIcon } from '../../features/support';
-import { hostsStore } from '../../client/stores';
+import { authStore, hostsStore, configStore, sessionShellStore, promptStore } from '../../client/stores';
 import { ErrorBoundary } from '../../features';
+import { firstPromptsFor, settleFirstPrompt } from '../../client/lib/firstPromptDrafts';
+import { useMainConversation } from '../../client/composables/useMainConversation';
+import { findPromptTurn } from '../../core/conversation';
 import ChatHeader from './ChatHeader.vue';
 import ViewToggles from './ViewToggles.vue';
 import { Composer } from '../../features';
@@ -45,21 +49,15 @@ import type { AttachmentEntry } from '../../editor/features/attachment';
 import { FetchTurnFileChangesKey, ModelDisplayKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey, SubagentEffortKey } from '../../client/contracts';
 import { sessionObservationOptions, toast, turnFileChangesFetcher } from '../../client/client';
 import { track } from '../../lib/track';
-import { useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust, useWorkspaceViews } from '../../client/composables';
-import { useKimiWebClient } from '../../client/client';
+import { useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust, useWorkspaceViews, useSidebarSessionLists, useSessionActions, useMainComposerEvents, useMessageEdit, usePromptPipeline, usePromptSubmission, useCompactionStatus, useMainTranscript, useTaskViews, useConversationViews, usePendingInteractions, useSessionActivity, useActiveSession } from '../../client/composables';
 import { sessionRuntimeStore } from '../../client/stores';
-import { useAppDialogs } from '../../client/composables';
+import { useAppDialogs, useChatGate } from '../../client/composables';
 import { restoreSendDraftAtOrigin, seedEntriesForTurnAttachments, type SelectionActionPayload } from '../../client/lib';
 import type { PanelTab } from '../../client/composables';
 import type { PanelLauncherType } from '../../client/panel';
 import type { PanelLauncherItem } from '../../lib/panelLauncher';
 import { turnHasOutput, turnTocTitle } from '../../features';
-import type {
-  ComposerCommandPayload,
-  ComposerSteerPayload,
-  ComposerSubmitPayload,
-  TurnFileChange,
-} from '../../features';
+import type { TurnFileChange } from '../../features';
 import type { SlashCommand } from '../../core/lib';
 import { feedbackTurnTarget } from '../../composables/useDesktopFeedback';
 import TurnFeedbackActions from '../feedback/TurnFeedbackActions.vue';
@@ -89,16 +87,7 @@ const props = defineProps<{
 const feedbackCommands: readonly SlashCommand[] = [{ name: '/feedback', desc: 'feedback.send', noArgs: true }];
 
 const emit = defineEmits<{
-  submit: [payload: ComposerSubmitPayload];
-  steer: [payload: ComposerSteerPayload];
-  command: [payload: ComposerCommandPayload];
-  interrupt: [];
-  continue: [];
-  steerQueued: [promptId: string];
-  login: [];
-  configureModel: [];
   openMedia: [payload: OpenMediaRequest];
-  editMessage: [payload: { text: string; attachments?: TurnAttachment[]; snapshot?: ComposerDocumentSnapshot; turnId: string }];
   quoteAction: [payload: SelectionActionPayload];
   screenshot: [];
   selectWorkspace: [workspaceId: string];
@@ -126,46 +115,60 @@ const screenshotProps = computed(() => ({
   screenshotShortcutFailureReason: osGlobalFailures.captureScreenshot,
   onConfigureScreenshotShortcut: configureScreenshotShortcut,
 }));
-
-const client = useKimiWebClient();
+const { draftEntry, draftEntryNonce } = storeToRefs(promptStore());
+const { turns, firstPrompt: firstSend, activeModelContext: modelContext } = useMainTranscript();
+const { tasks } = useTaskViews();
+const {
+  goal,
+  todos,
+  sessionPlans,
+  hasMoreMessages,
+  loadingMoreMessages: loadingMore,
+  loadOlderMessages,
+} = useConversationViews();
+const { questions, pendingApprovals: approvals } = usePendingInteractions();
+const {
+  activity,
+  turnActive,
+  activeTurnError,
+  activeTurnRetry,
+  activeTurnEnd: turnEnd,
+  isStartingFirstPrompt: starting,
+} = useSessionActivity();
+const { activeSessionWorktree: sessionWorktree, activeSessionEnvironment, activeSessionId: currentSessionId } = useActiveSession();
+const { sessionLoading } = storeToRefs(sessionShellStore());
+const { cancelScheduledCompaction, unqueue, reorderQueue, abortCurrentPrompt } = usePromptPipeline();
+const { steerQueuedPrompt, continueActiveSession } = usePromptSubmission();
+const { editMessage } = useMessageEdit();
+const composerEvents = useMainComposerEvents({ onDispatch: () => followAfterUserAction() });
+const { compaction, pendingCompaction } = useCompactionStatus();
+const { config } = storeToRefs(configStore());
+const { recentSessionsForWorkspace } = useSidebarSessionLists();
+const { forkSession } = useSessionActions();
 const { respondQuestion, respondApproval } = useApprovalActions();
-const { anyOverlayOpen } = useAppDialogs();
+const { anyOverlayOpen, openLogin } = useAppDialogs();
+const { chatGateVerdict } = useChatGate();
 const { debugModeEnabled, showDebugContext, toggleDebugContext } = useDebugContextOverlay();
 
-const turns = client.turns;
-const modelContext = client.activeModelContext;
-const approvals = client.pendingApprovals;
-const tasks = client.tasks;
-const todos = client.todos;
-const goal = client.goal;
-const sessionPlans = client.sessionPlans;
-const questions = client.questions;
-const turnActive = client.turnActive;
-const starting = client.isStartingFirstPrompt;
-const sessionLoading = client.sessionLoading;
-const compaction = client.compaction;
-const pendingCompaction = client.pendingCompaction;
 const compactPhase = computed(() => resolveCompactPhase(compaction.value, pendingCompaction?.value));
-const hasMoreMessages = client.hasMoreMessages;
-const loadingMore = client.loadingMoreMessages;
 const {
   workspacesView: workspaces,
   activeWorkspaceId,
   visibleWorkspace,
   activePanelRoots: panelRoots,
 } = useWorkspaceViews();
-const draftEntry = client.draftEntry;
 const workspaceName = computed(() => visibleWorkspace.value?.name);
 const activeHostId = computed(() => visibleWorkspace.value?.hostId);
 const hostBlocked = computed(() => hostsStore().blocked(activeHostId.value));
-const sessionWorktree = client.activeSessionWorktree;
 const interruptible = computed(
-  () => props.working === true || client.activeSessionEnvironment.value === 'settingUp',
+  () => props.working === true || activeSessionEnvironment.value === 'settingUp',
 );
-const turnError = computed(() => client.activeTurnError.value ?? null);
-const turnRetry = computed(() => client.activeTurnRetry.value ?? null);
-const turnEnd = client.activeTurnEnd;
-const recentSessions = computed(() => client.recentSessionsForWorkspace(activeWorkspaceId.value));
+const turnError = computed(() => activeTurnError.value ?? null);
+const turnRelogin = computed(
+  () => turnError.value?.code === 'provider.auth_error' && chatGateVerdict.value === 'login' && authStore().loginRejected,
+);
+const turnRetry = computed(() => activeTurnRetry.value ?? null);
+const recentSessions = computed(() => recentSessionsForWorkspace(activeWorkspaceId.value));
 
 const {
   trustDenied,
@@ -190,7 +193,21 @@ function gateSubmit(): boolean {
 }
 
 
-const isEmptyDraft = computed(() => turns.value.length === 0 && !sessionLoading.value);
+const firstPrompts = computed(() => firstPromptsFor(activeWorkspaceId.value, props.sessionId, draftEntryNonce.value));
+const { activeMainConversation } = useMainConversation();
+watchEffect(() => {
+  const sid = props.sessionId;
+  if (!sid) return;
+  for (const item of firstPrompts.value) {
+    if (item.status !== 'unknown' || !item.promptId || !item.original) continue;
+    const conversation = activeMainConversation();
+    if ((conversation?.sessionId === sid && findPromptTurn(conversation.view.turns, item.promptId)) ||
+        promptStore().queueBySession[sid]?.some(queued => queued.promptId === item.promptId)) {
+      settleFirstPrompt(item, 'accepted');
+    }
+  }
+});
+const isEmptyDraft = computed(() => turns.value.length === 0 && !sessionLoading.value && !firstSend.value);
 const showTrustDialog = computed(
   () => trustDenied.value && (trustGateOpen.value || (isEmptyDraft.value && !trustRejected.value)),
 );
@@ -200,7 +217,11 @@ const sessionInfoEligible = computed(() =>
   !props.mobile && (props.mainView ?? 'chat') === 'chat' && !isEmptyDraft.value,
 );
 const conversationWidth = computed(() => props.conversationWidth ?? 0);
-const activeSessionId = computed(() => props.sessionId);
+const activeSessionId = computed(() => props.sessionId || firstSend.value?.id);
+const chatPaneKey = ref(props.sessionId);
+watch(() => props.sessionId, (next, previous) => {
+  if (previous || !next || firstSend.value?.session !== next) chatPaneKey.value = next;
+}, { flush: 'sync' });
 const rightPanelOpen = computed(() => props.rightPanelOpen === true);
 const {
   mode: sessionInfoMode,
@@ -321,7 +342,7 @@ safeRemove(STORAGE_KEYS.contentAlign);
 const chatPaneRef = ref<InstanceType<typeof ChatPane> | null>(null);
 const emptyComposerRef = ref<ComposerHandle | null>(null);
 const mascotRef = ref<InstanceType<typeof KimiMascotPeek> | null>(null);
-watch(client.draftEntryNonce, () => {
+watch(draftEntryNonce, () => {
   void nextTick(() => mascotRef.value?.playEntrance());
 });
 const dockedComposerRef = ref<ComposerHandle | null>(null);
@@ -510,6 +531,11 @@ const sessionInfoAnimated = useSessionInfoMotion({
   layoutMoving: computed(() => props.layoutMoving === true),
 });
 
+function startSessionInfoEnter(element: Element): void {
+  void (element as HTMLElement).offsetWidth;
+  element.classList.remove('session-info-slide-enter-from');
+}
+
 const pendingQuestion = computed<UIQuestion | undefined>(() =>
   questions.value.length > 0 ? questions.value[0] : undefined,
 );
@@ -535,6 +561,7 @@ const historySelection = ref(false);
 const historyState = new Map<string, unknown>();
 
 const transcriptSearchRef = ref<InstanceType<typeof TranscriptSearch> | null>(null);
+const searchPinnedRowKey = ref<string | null>(null);
 let searchPreFocus: Element | null = null;
 
 function openTranscriptSearch(): void {
@@ -544,16 +571,46 @@ function openTranscriptSearch(): void {
     return;
   }
   searchPreFocus = document.activeElement;
+  searchPinnedRowKey.value =
+    searchPreFocus instanceof Element
+      ? searchPreFocus.closest<HTMLElement>('[data-row-key]')?.getAttribute('data-row-key') ?? null
+      : null;
   transcriptSearchOpen.value = true;
   track('search_opened', {});
 }
 
 function closeTranscriptSearch(): void {
-  if (searchPreFocus instanceof HTMLElement && searchPreFocus.isConnected) {
-    searchPreFocus.focus();
-  }
+  const preFocus = searchPreFocus;
   searchPreFocus = null;
   transcriptSearchOpen.value = false;
+  if (preFocus instanceof HTMLElement && preFocus.isConnected) {
+    preFocus.focus({ preventScroll: true });
+  }
+  searchPinnedRowKey.value = null;
+}
+
+watch(
+  () => props.sessionId,
+  () => {
+    searchPreFocus = null;
+    searchPinnedRowKey.value = null;
+  },
+);
+
+function revealSearchTurn(id: string): Promise<HTMLElement | null> {
+  return chatPaneRef.value?.revealTurn(id) ?? Promise.resolve(null);
+}
+
+function releaseSearchTurn(): void {
+  chatPaneRef.value?.releaseTurn();
+}
+
+function getTurnSearchIndex(turn: ChatTurn, index: number) {
+  return chatPaneRef.value?.searchTurnIndex(turn, index) ?? null;
+}
+
+function getTurnSearchSignature(turn: ChatTurn, index: number): string | null {
+  return chatPaneRef.value?.searchTurnSignature(turn, index) ?? null;
 }
 
 watch(
@@ -592,7 +649,7 @@ const {
   hasMoreMessages,
   loadingMore,
   conversationTocItems,
-  loadOlderMessages: (sessionId) => client.loadOlderMessages(sessionId),
+  loadOlderMessages: (sessionId) => loadOlderMessages(sessionId),
   keyScrollBlocked: (event) => isImeKeyEvent(event) || anyOverlayOpen.value || composerPopupOpen(),
 });
 useTranscriptStabilityProbe(panesRef);
@@ -682,41 +739,24 @@ function bindChatDock(el: RefArg): void {
   bindDock(node);
 }
 
-function handleComposerSubmit(payload: ComposerSubmitPayload): void {
-  followAfterUserAction();
-  emit('submit', payload);
-}
-
-function handleComposerSteer(payload: ComposerSteerPayload): void {
-  followAfterUserAction();
-  emit('steer', payload);
-}
-
-function handleComposerCommand(payload: ComposerCommandPayload): void {
-  if (payload.delivery !== undefined || payload.cmd === '/compact' || payload.cmd.startsWith('/compact ')) {
-    followAfterUserAction();
-  }
-  emit('command', payload);
-}
-
 function handleEditMessage(payload: {
   text: string;
   attachments?: TurnAttachment[];
   snapshot?: ComposerDocumentSnapshot;
   turnId: string;
-}): void {
+}): Promise<void> {
   followAfterUserAction();
-  emit('editMessage', { ...payload, text: reviveQuoteBlockLinks(payload.text) });
+  return editMessage({ ...payload, text: reviveQuoteBlockLinks(payload.text) });
 }
 
 async function handleEditQueued(promptId: string): Promise<void> {
   const item = props.queued?.find((entry) => entry.id === promptId);
-  const originSid = client.activeSessionId.value ?? undefined;
+  const originSid = currentSessionId.value ?? undefined;
   const wasEmpty = isComposerEmpty();
-  if (item === undefined || item.editable === false || !(await client.unqueue(item.id))) return;
+  if (item === undefined || item.editable === false || !(await unqueue(item.id))) return;
   const text = item.editText ?? item.text;
   const snapshot = parseComposerSnapshot(item.snapshot) ?? undefined;
-  if ((client.activeSessionId.value ?? undefined) === originSid) {
+  if ((currentSessionId.value ?? undefined) === originSid) {
     if (wasEmpty && !isComposerEmpty()) {
       const entries = seedEntriesForTurnAttachments(item.attachments ?? []);
       const remembered = snapshot ?? createComposerSnapshot(textToDoc(text, { reviveMentions: true }), entries, entries.map((entry) => entry.attId));
@@ -731,21 +771,21 @@ async function handleEditQueued(promptId: string): Promise<void> {
     snapshot,
     restoreEntries: snapshot === undefined ? seedEntriesForTurnAttachments(item.attachments ?? []) : undefined,
   }, {
-    activeSessionId: () => client.activeSessionId.value ?? undefined,
+    activeSessionId: () => currentSessionId.value ?? undefined,
     composer: () => null,
   });
 }
 
 function handleReorderQueue(payload: { from: number; to: number }): void {
-  const ids = (props.queued ?? []).map((item) => item.id);
+  const ids = (props.queued ?? []).flatMap((item) => (item.sending === true ? [] : [item.id]));
   const moved = ids[payload.from];
   if (moved === undefined || payload.from === payload.to) return;
   const rest = ids.filter((id) => id !== moved);
-  void client.reorderQueue(moved, rest[payload.to]);
+  void reorderQueue(moved, rest[payload.to]);
 }
 
 function handleCancelScheduledCompact(): void {
-  void client.cancelScheduledCompaction?.();
+  void cancelScheduledCompaction();
 }
 
 function handleQuestionAnswer(qid: string, resp: QuestionResponse): void {
@@ -783,15 +823,15 @@ const emptyTurnBlocked = computed<boolean>(
     !turnActive.value,
 );
 
-function handleResumeTurn(): void {
+async function handleResumeTurn(): Promise<void> {
   if (!gateSubmit()) return;
   followAfterUserAction();
-  emit('continue');
+  await continueActiveSession();
 }
 
 function handleForkTurn(payload: { turnIndex: number }): void {
   if (!props.sessionId) return;
-  void client.forkSession(props.sessionId, payload.turnIndex);
+  void forkSession(props.sessionId, payload.turnIndex);
 }
 
 const forkPending = computed(
@@ -808,7 +848,7 @@ const { armed: escInterruptArmed, press: pressEscInterrupt, reset: resetEscInter
 
 function handleInterrupt(): void {
   resetEscInterrupt();
-  emit('interrupt');
+  void abortCurrentPrompt();
 }
 
 function composerPopupOpen(): boolean {
@@ -906,7 +946,7 @@ useComposerAutoFocus({
 });
 
 function notifyUndone(): void {
-  toast({ layout: 'bar', mode: 'replace', variant: 'success', title: t('conversation.undone'), duration: 3000 });
+  toast({ layout: 'bar', mode: 'replace', tone: 'success', title: t('conversation.undone'), duration: 3000 });
 }
 
 const showEmptyToggles = computed(
@@ -963,7 +1003,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
         @touchmove.passive="onPanesTouchMove"
       >
         <div class="content-wrap" :class="[mobile ? 'align-mobile' : 'align-center']" :style="contentWrapStyle">
-          <template v-if="turns.length === 0 && !sessionLoading">
+          <template v-if="isEmptyDraft">
             <div class="empty-spacer" />
             <WorkspaceHome
               v-if="showWorkspaceHome"
@@ -1065,14 +1105,9 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
               :defer-submit-reset="true"
               :extra-builtin-commands="feedbackCommands"
               v-bind="screenshotProps"
-              @submit="handleComposerSubmit"
-              @steer="handleComposerSteer"
-              @steer-queued="emit('steerQueued', $event)"
-              @command="handleComposerCommand"
+              v-on="composerEvents"
               @interrupt="handleInterrupt"
               @focus-goal="focusGoal"
-              @login="emit('login')"
-              @configure-model="emit('configureModel')"
             />
             <!-- Backdrop must live outside the composer card (container-type
                  captures position:fixed). -->
@@ -1090,20 +1125,21 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
             <ErrorBoundary>
             <ChatPane
               ref="chatPaneRef"
-              :key="sessionId ?? 'no-session'"
+              :key="chatPaneKey || 'no-session'"
               :session-id="sessionId"
               :fork-enabled="sessionId !== undefined"
               :fork-pending="forkPending"
               :turns="turns"
               :window-history="true"
               :history-state="historyState"
-              :render-all-history="transcriptSearchOpen || historySelection"
+              :render-all-history="historySelection"
+              :pinned-row-key="searchPinnedRowKey"
               :cwd="status.cwd"
               :worktree="sessionWorktree"
               :approvals="approvals"
               :questions="questions"
               :turn-active="turnActive"
-              :working="working"
+              :working="working || firstSend?.message !== undefined"
               :session-loading="sessionLoading"
               :compaction="compaction"
               :has-more-messages="hasMoreMessages"
@@ -1115,9 +1151,11 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
               :interrupted-turn-id="interruptedTurnId"
               :turn-failed="turnFailed"
               :turn-error="turnError"
+              :turn-relogin="turnRelogin"
               :turn-retry="turnRetry"
               :model-context="modelContext"
               @resume-turn="handleResumeTurn"
+              @relogin="openLogin()"
               @fork-turn="handleForkTurn"
               @open-media="emit('openMedia', $event)"
               @edit-message="handleEditMessage"
@@ -1125,7 +1163,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
               @load-older-messages="handleLoadOlderMessages"
               @edit-queued="handleEditQueued"
               @reorder-queue="handleReorderQueue"
-              @steer-queued="emit('steerQueued', $event)"
+              @steer-queued="steerQueuedPrompt"
             >
               <template v-if="supportsReplyFeedback" #assistant-reply-actions="{ turn }">
                 <TurnFeedbackActions :target="feedbackTurnTarget(sessionId, turn)" />
@@ -1139,7 +1177,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
         </div>
       </div>
       <ChatDock
-        v-if="!(turns.length === 0 && !sessionLoading)"
+        v-if="!isEmptyDraft"
         :ref="bindChatDock"
         :interrupt-armed="escInterruptArmed"
         :style="chatDockStyle"
@@ -1167,14 +1205,9 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
         @close-dock-panel="closeDockPanel()"
         @answer="handleQuestionAnswer"
         @approval="handleApproval"
-        @submit="handleComposerSubmit"
-              @steer="handleComposerSteer"
-        @steer-queued="emit('steerQueued', $event)"
-        @command="handleComposerCommand"
+        @dispatch="followAfterUserAction"
         @interrupt="handleInterrupt"
         @focus-goal="focusGoal"
-        @login="emit('login')"
-        @configure-model="emit('configureModel')"
       >
         <template #notice>
           <HostNotice class="dock-host-notice" :host-id="activeHostId" />
@@ -1188,7 +1221,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
         @click="scrollToBottom(true)"
       />
       </div>
-      <Transition name="session-info-slide" :css="sessionInfoAnimated">
+      <Transition name="session-info-slide" :css="sessionInfoAnimated" @enter="startSessionInfoEnter">
       <SessionInfoPanel
         v-if="sessionInfoVisible"
         :key="sessionInfoMode"
@@ -1196,9 +1229,9 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
         :mode="sessionInfoMode"
         :ctx-used="status.ctxUsed"
         :ctx-max="status.ctxMax"
-        :loop-control="client.config?.value?.loopControl"
+        :loop-control="config?.loopControl"
         :model-id="status.modelId"
-        :running="client.activity.value !== 'idle'"
+        :running="activity !== 'idle'"
         :has-messages="turns.length > 0 || Boolean(working)"
         :compact-phase="compactPhase"
         :tabs="panelTabs ?? []"
@@ -1208,7 +1241,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
         @activate="(id) => emit('activateTab', id)"
         @open="(type) => emit('openTab', type)"
         @show-tabs="emit('showTabs')"
-        @compact="handleComposerCommand({ cmd: '/compact', attachments: [], preserveDraft: true })"
+        @compact="composerEvents.command({ cmd: '/compact', attachments: [], preserveDraft: true })"
         @cancel-compact="handleCancelScheduledCompact"
       />
       </Transition>
@@ -1228,7 +1261,13 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
       ref="transcriptSearchRef"
       :pane="panesRef"
       :mobile="mobile"
+      :session-id="sessionId"
+      :turns="turns"
       :reveal="revealTranscriptRange"
+      :reveal-turn="revealSearchTurn"
+      :release-turn="releaseSearchTurn"
+      :get-turn-search-index="getTurnSearchIndex"
+      :get-turn-search-signature="getTurnSearchSignature"
       @close="closeTranscriptSearch"
     />
 
@@ -1372,6 +1411,9 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
 .chat-layout > .session-info-slide-leave-active.is-sidebar {
   overflow: hidden;
   transition: width var(--motion-layout);
+}
+.chat-layout > .session-info-slide-leave-active.is-sidebar {
+  width: 0;
 }
 .chat-layout > .session-info-slide-enter-from.is-sidebar,
 .chat-layout > .session-info-slide-leave-to.is-sidebar {

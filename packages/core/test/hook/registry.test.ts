@@ -49,7 +49,7 @@ function createTestRegistry() {
 }
 
 function stepEvent(step = 1): StepStartingEvent {
-  return { turnId: 0, step, messages: [createUserMessage('hello')], profile: {} };
+  return { turnId: 0, step, messages: [createUserMessage('hello')], profile: {}, append: () => {} };
 }
 
 function toolContext(args: unknown = {}): ToolDecisionContext {
@@ -162,7 +162,7 @@ describe('single-implementer hook guard', () => {
     });
     const run = await runStepEnding(
       registry.hook,
-      { turnId: 1, step: 1, draft: { type: 'continue' }, messages: [] },
+      { turnId: 1, step: 1, draft: { type: 'continue' }, messages: [], tools: [] },
       new AbortController().signal,
     );
     expect(run.stoppingDecided).toBe(true);

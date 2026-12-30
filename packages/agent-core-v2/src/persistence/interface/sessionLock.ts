@@ -53,6 +53,7 @@ export interface ISessionLockService {
   held(sessionId: string): boolean;
   peekHolder(sessionId: string): SessionLockHolder | undefined;
   releaseForHandoff(sessionId: string): boolean;
+  releaseAll(): void;
 }
 
 export const ISessionLockService: ServiceIdentifier<ISessionLockService> =
@@ -161,7 +162,7 @@ export abstract class SessionLockHolds extends Disposable implements ISessionLoc
     return this.heldSessions.size > 0;
   }
 
-  protected releaseAll(): void {
+  releaseAll(): void {
     const held = [...this.heldSessions];
     this.heldSessions.clear();
     for (const [sessionId, state] of held) this.unpublish(sessionId, state.token);

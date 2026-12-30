@@ -272,6 +272,72 @@ describe('selection bubble comment keeps the selection visible', () => {
   });
 });
 
+describe('writing a comment on the selection', () => {
+  const box = (): HTMLTextAreaElement => document.querySelector<HTMLTextAreaElement>('.sab textarea')!;
+  const buttonNamed = (name: string): HTMLButtonElement =>
+    Array.from(document.querySelectorAll<HTMLButtonElement>('.sab button')).find((button) => button.textContent?.includes(name))!;
+  const key = (target: Element, name: string, init: KeyboardEventInit = {}): KeyboardEvent => {
+    const event = new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init });
+    target.dispatchEvent(event);
+    return event;
+  };
+  async function write(text: string): Promise<void> {
+    select(0, 8);
+    await settle();
+    buttonNamed('Comment').click();
+    await settle();
+    box().value = text;
+    box().dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+  }
+
+  it('sends the trimmed comment together with the selected words on Enter', async () => {
+    await write('  is that right?  ');
+    expect(key(box(), 'Enter').defaultPrevented).toBe(true);
+    expect(action.mock.calls.map(([payload]) => payload)).toEqual([
+      expect.objectContaining({ action: 'comment', quote: 'Selected', comment: 'is that right?' }),
+    ]);
+  });
+
+  it('leaves Shift+Enter to the text box and does not send while an input method is composing', async () => {
+    await write('first line');
+    expect(key(box(), 'Enter', { shiftKey: true }).defaultPrevented).toBe(false);
+    key(box(), 'Enter', { isComposing: true });
+    await settle();
+    expect(action).not.toHaveBeenCalled();
+    expect(box().value).toBe('first line');
+  });
+
+  it('does not send an empty comment, neither by key nor by button', async () => {
+    await write('   ');
+    expect(buttonNamed('Add to chat').disabled).toBe(true);
+    key(box(), 'Enter');
+    await settle();
+    expect(action).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(box());
+  });
+
+  it('selects only the comment with the select-all key', async () => {
+    await write('is that right?');
+    box().setSelectionRange(3, 3);
+    keyMocks.apple = false;
+    expect(key(box(), 'a', { code: 'KeyA', ctrlKey: true, metaKey: false }).defaultPrevented).toBe(true);
+    expect(box().value.slice(box().selectionStart, box().selectionEnd)).toBe('is that right?');
+  });
+
+  it('keeps Tab between the comment and its buttons, in both directions', async () => {
+    await write('is that right?');
+    const visited = [];
+    for (let step = 0; step < 3; step += 1) {
+      expect(key(document.activeElement!, 'Tab').defaultPrevented).toBe(true);
+      visited.push(document.activeElement);
+    }
+    expect(visited).toEqual([buttonNamed('Cancel'), buttonNamed('Add to chat'), box()]);
+    key(box(), 'Tab', { shiftKey: true });
+    expect(document.activeElement).toBe(buttonNamed('Add to chat'));
+  });
+});
+
 describe('selection bubble add-to-chat key hint', () => {
   async function enterComment(): Promise<void> {
     select(0, 18);
@@ -385,5 +451,29 @@ describe('mobile selection comment bubble positioning while typing', () => {
 
     expect(sabEl.style.top).toBe('328px');
     expect(Math.round(Number.parseFloat(sabEl.style.top) + sabEl.offsetHeight)).toBe(552);
+  });
+});
+
+describe('where the menu for a selection opens', () => {
+  it.each([
+    { name: 'below words with room under them', y: 100, bottom: 120, pointer: undefined, side: 'below', edge: 120 },
+    { name: 'above words at the end of the window', y: 700, bottom: 720, pointer: undefined, side: 'above', edge: 700 },
+    { name: 'below the pointer after selecting downwards', y: 300, bottom: 400, pointer: 390, side: 'below', edge: 390 },
+    { name: 'above the pointer after selecting upwards', y: 300, bottom: 400, pointer: 310, side: 'above', edge: 310 },
+  ])('is $name', async ({ y, bottom, pointer, side, edge }) => {
+    const height = 80;
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(height);
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(200);
+    const target = document.createElement('div');
+    const menuApp = createApp(() => h(SelectionActionBubble, { visible: true, x: 300, y, bottom, px: pointer && 300, py: pointer, quote: 'Selected' }));
+    menuApp.use(createKimiI18n({ locale: 'en' }));
+    menuApp.mount(target);
+    await settle();
+    const { top, bottom: fromEnd } = document.querySelector<HTMLElement>('.sab')!.style;
+    menuApp.unmount();
+    const start = top === '' ? window.innerHeight - Number.parseInt(fromEnd, 10) - height : Number.parseInt(top, 10);
+    const distance = side === 'below' ? start - edge : edge - (start + height);
+    expect(distance).toBeGreaterThanOrEqual(0);
+    expect(distance).toBeLessThan(40);
   });
 });

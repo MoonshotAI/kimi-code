@@ -211,6 +211,24 @@ describe('QuestionDialogComponent', () => {
     expect(collected).toEqual([[]]);
   });
 
+  it.each([
+    { way: 'down to Cancel', keys: ['\u001B[B'], answers: [] },
+    { way: 'down to Cancel and up to Submit', keys: ['\u001B[B', '\u001B[A'], answers: ['A'] },
+  ])('review follows the arrows $way before Enter', ({ keys, answers }) => {
+    const { dialog, collected } = makeDialog(
+      makePending([
+        { question: 'Pick one?', multi_select: false, options: [{ label: 'A' }, { label: 'B' }] },
+      ]),
+    );
+
+    dialog.handleInput('1');
+    for (const key of keys) dialog.handleInput(key);
+    expect(collected).toEqual([]);
+
+    dialog.handleInput('\r');
+    expect(collected).toEqual([answers]);
+  });
+
   it('single-select Other input is inline and auto-advances after commit', () => {
     const pending = makePending([
       {

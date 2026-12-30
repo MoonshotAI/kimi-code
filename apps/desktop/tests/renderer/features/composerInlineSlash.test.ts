@@ -1,97 +1,65 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, type App, type Ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { h, nextTick } from 'vue';
+
+import { appWorkspace } from '../../../src/renderer/client/testing';
 import type { AppSkill } from '../../../src/renderer/core/api';
-
-const clientState = vi.hoisted(() => ({
-  activeSessionId: null as null | Ref<string | null>,
-  skills: null as null | Ref<AppSkill[]>,
-}));
-
-vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  const vue = await import('vue');
-  clientState.activeSessionId = vue.ref<string | null>('sess-inline');
-  clientState.skills = vue.ref<AppSkill[]>([]);
-  return {
-    ...actual,
-    useKimiWebClient: () => ({
-      activeSessionId: clientState.activeSessionId!,
-      activeSessionEnvironment: vue.ref('local'),
-      activity: vue.ref('idle'),
-      working: vue.ref(false),
-      isStartingFirstPrompt: vue.ref(false),
-      inFlight: vue.ref(false),
-      queued: vue.ref([]),
-      uploadImage: vi.fn(async () => ({ fileId: 'fake-upload', name: 'mock.png', mediaType: 'image/png' })),
-      status: vue.ref({}),
-      thinking: vue.ref('high'),
-      planMode: vue.ref(false),
-      planArmed: vue.ref(false),
-      swarmMode: vue.ref(false),
-      towerMode: vue.ref(false),
-      goalMode: vue.ref(false),
-      goal: vue.ref(null),
-      activationBadges: vue.ref([]),
-      models: vue.ref([]),
-      recentModelIds: vue.ref([]),
-      skills: clientState.skills!,
-      skillsLoaded: vue.ref(true),
-      sessionMentionCandidates: vue.ref([]),
-      searchSessionMentions: vi.fn(async () => []),
-      chatGateVerdict: vue.ref(null),
-      experimentalFlags: vue.ref({}),
-      promptPrediction: vue.ref(null),
-      acceptPromptPrediction: vi.fn(() => null),
-      handlePromptPredictionInput: vi.fn(),
-      handlePromptPredictionSubmit: vi.fn(),
-      notify: vi.fn(),
-      toggleGoalMode: vi.fn(),
-      togglePlanMode: vi.fn(),
-      toggleSwarmMode: vi.fn(),
-      toggleTowerMode: vi.fn(),
-      setThinking: vi.fn(),
-      setPermission: vi.fn(),
-      selectModel: vi.fn(),
-    }),
-  };
-});
-
-import { createKimiI18n } from '../../../src/renderer/i18n';
-import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
-import { createFakeKimiWebApi, showOnlyWorkspace } from '../../../src/renderer/client/testing';
 import { useInlineSlashTrigger } from '../../../src/renderer/client/composables';
 import { liveComposerEditorFor, runComposerMenuEdit, type ComposerEditorApi } from '../../../src/renderer/editor/runtime';
 import Composer from '../../../src/renderer/features/composer/Composer.vue';
+import { settle, useLiveUi } from '../support/liveUi';
 
 const SKILLS: AppSkill[] = [
   { name: 'review', description: 'Review code changes', path: '/skills/review/SKILL.md', source: 'project' },
   { name: 'release-notes', description: 'Draft release notes', path: '/skills/release-notes/SKILL.md', source: 'user' },
 ];
+const PROJECT = appWorkspace('ws-inline', { root: '/work/inline' });
+const SESSION_IDS = Array.from({ length: 40 }, (_, index) => `sess-inline-${String(index + 1)}`);
+const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+const originalUserAgent = window.navigator.userAgent;
 
-let app: App | undefined;
-let host: HTMLDivElement;
+let served: AppSkill[] = [...SKILLS];
+let skillRoots = 0;
+
+const ui = useLiveUi({
+  locale: 'zh',
+  workspaces: [PROJECT],
+  sessions: SESSION_IDS.map((id) => ({ id })),
+  server: { listSkills: async () => [...served] },
+});
+
+let host: HTMLElement;
+let unmount: () => void = () => {};
 let mobileViewport = false;
 let submitted: string[] = [];
 let sessionSeq = 0;
 let currentSid = '';
 
-const originalUserAgent = window.navigator.userAgent;
-const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
-
-function mountComposer(): void {
+async function mountComposer(options: { mobile?: boolean } = {}): Promise<void> {
+  unmount();
+  mobileViewport = options.mobile === true;
   Object.defineProperty(window.navigator, 'userAgent', {
     configurable: true,
     value: mobileViewport ? IPHONE_UA : originalUserAgent,
   });
   submitted = [];
-  app = createApp({
-    render: () => h(Composer, {
-      onSubmit: (payload: { text: string }) => { submitted.push(payload.text); },
-    }),
-  });
-  app.use(createKimiI18n({ locale: 'zh' }));
-  app.mount(host);
+  const shown = await ui.mount(() => h(Composer, {
+    onSubmit: (payload: { text: string }) => { submitted.push(payload.text); },
+  }));
+  host = shown.host;
+  unmount = shown.unmount;
+}
+
+async function serveSkills(list: AppSkill[]): Promise<void> {
+  served = [...list];
+  skillRoots += 1;
+  const asked = ui.sent('listSkills').length;
+  ui.server.onEvent({
+    type: 'workspaceUpdated',
+    workspace: { ...PROJECT, additionalDirs: [`/work/extra-${String(skillRoots)}`] },
+  }, { sessionId: '' });
+  await vi.waitFor(() => { expect(ui.sent('listSkills').some((args) => args[0] === currentSid) && ui.sent('listSkills').length > asked).toBe(true); });
+  await settle();
 }
 
 function editorApi(): ComposerEditorApi {
@@ -116,9 +84,7 @@ function pressKey(key: string): void {
   inputEl().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
 }
 
-beforeEach(() => {
-  showOnlyWorkspace('ws-1');
-  mobileViewport = false;
+beforeEach(async () => {
   const createStorage = (): Storage => {
     const storage = new Map<string, string>();
     return {
@@ -132,48 +98,24 @@ beforeEach(() => {
   };
   vi.stubGlobal('localStorage', createStorage());
   vi.stubGlobal('sessionStorage', createStorage());
-  Object.defineProperty(Range.prototype, 'getClientRects', {
-    configurable: true,
-    value: () => [new DOMRect(0, 0, 10, 20)],
-  });
-  Object.defineProperty(Range.prototype, 'getBoundingClientRect', {
-    configurable: true,
-    value: () => new DOMRect(0, 0, 10, 20),
-  });
-  window.scrollBy = () => {};
-  HTMLElement.prototype.scrollIntoView = () => {};
-  vi.stubGlobal('ResizeObserver', class {
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {}
-  });
-  Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
-    configurable: true,
-    value: () => ({ font: '', measureText: (text: string) => ({ width: text.length * 8 }) }),
-  });
+  mobileViewport = false;
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: mobileViewport && query.includes('max-width'),
     media: query,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   }));
-  currentSid = `sess-inline-${++sessionSeq}`;
-  clientState.activeSessionId!.value = currentSid;
-  clientState.skills!.value = [...SKILLS];
-  initClientApi(createFakeKimiWebApi());
+  served = [...SKILLS];
+  currentSid = SESSION_IDS[sessionSeq++]!;
+  await ui.openSession(currentSid);
   useInlineSlashTrigger().setInlineSlashTrigger(true);
-  host = document.createElement('div');
-  document.body.append(host);
-  mountComposer();
+  unmount = () => {};
+  await mountComposer();
 });
 
 afterEach(() => {
-  app?.unmount();
-  app = undefined;
-  host.remove();
-  document.querySelectorAll('body > .sheet-root').forEach((el) => el.remove());
+  unmount();
   useInlineSlashTrigger().setInlineSlashTrigger(true);
-  resetClientApi();
 });
 
 describe('Composer inline slash menu', () => {
@@ -338,9 +280,7 @@ describe('Composer inline slash menu', () => {
   });
 
   it('preserves the draft when priming / from the mobile Add menu', async () => {
-    app?.unmount();
-    mobileViewport = true;
-    mountComposer();
+    await mountComposer({ mobile: true });
     await nextTick();
 
     const ed = editorApi();
@@ -360,9 +300,7 @@ describe('Composer inline slash menu', () => {
   });
 
   it('preserves suffix text, existing pills, and undo history when filtering inline slash in the mobile sheet', async () => {
-    app?.unmount();
-    mobileViewport = true;
-    mountComposer();
+    await mountComposer({ mobile: true });
     await nextTick();
 
     const ed = editorApi();
@@ -407,9 +345,7 @@ describe('Composer inline slash menu', () => {
   });
 
   it('preserves suffix text, existing pills, and undo history when filtering an added mention in the mobile sheet', async () => {
-    app?.unmount();
-    mobileViewport = true;
-    mountComposer();
+    await mountComposer({ mobile: true });
     await nextTick();
 
     const ed = editorApi();
@@ -454,9 +390,7 @@ describe('Composer inline slash menu', () => {
   });
 
   it('does not reopen the closed mobile slash sheet when skills refresh', async () => {
-    app?.unmount();
-    mobileViewport = true;
-    mountComposer();
+    await mountComposer({ mobile: true });
     await nextTick();
 
     const ed = editorApi();
@@ -477,10 +411,10 @@ describe('Composer inline slash menu', () => {
     expect(inputEl().getAttribute('aria-expanded')).toBe('false');
     expect(document.querySelector('.sheet-root:not(.sheet-leave-active)')).toBeNull();
 
-    clientState.skills!.value = [
+    await serveSkills([
       ...SKILLS,
       { name: 'deploy', description: 'Deploy', path: '/skills/deploy/SKILL.md', source: 'plugin' },
-    ];
+    ]);
     await nextTick();
     await nextTick();
     expect(inputEl().getAttribute('aria-expanded')).toBe('false');
@@ -489,10 +423,8 @@ describe('Composer inline slash menu', () => {
   });
 
   it('does not open the mobile slash sheet when skills arrive after a pending inline / blurs', async () => {
-    app?.unmount();
-    mobileViewport = true;
-    clientState.skills!.value = [];
-    mountComposer();
+    await serveSkills([]);
+    await mountComposer({ mobile: true });
     await nextTick();
 
     const ed = editorApi();
@@ -504,7 +436,7 @@ describe('Composer inline slash menu', () => {
     inputEl().dispatchEvent(new FocusEvent('blur'));
     await nextTick();
 
-    clientState.skills!.value = [...SKILLS];
+    await serveSkills([...SKILLS]);
     await nextTick();
     await nextTick();
     expect(inputEl().getAttribute('aria-expanded')).toBe('false');
@@ -553,9 +485,7 @@ describe('Composer inline slash menu', () => {
   });
 
   it('keeps the explicit mobile Add menu slash entry working when the inline setting is off', async () => {
-    app?.unmount();
-    mobileViewport = true;
-    mountComposer();
+    await mountComposer({ mobile: true });
     await nextTick();
     useInlineSlashTrigger().setInlineSlashTrigger(false);
 
@@ -611,9 +541,7 @@ describe('Composer inline slash menu', () => {
     { trigger: '/', query: 'r', expected: '已有草稿 /r' },
     { trigger: '@', query: 'r', expected: '已有草稿 @r' },
   ])('keeps focus in the mobile $trigger sheet search input during IME composition updates', async ({ trigger, query, expected }) => {
-    app?.unmount();
-    mobileViewport = true;
-    mountComposer();
+    await mountComposer({ mobile: true });
     await nextTick();
 
     const ed = editorApi();
@@ -643,9 +571,7 @@ describe('Composer inline slash menu', () => {
 
 describe('mobile Add menu slash and mention sheets', () => {
   it.each(['命令', '提及'])('does not auto-focus the search input when opened from %s in the Add menu', async (label) => {
-    app?.unmount();
-    mobileViewport = true;
-    mountComposer();
+    await mountComposer({ mobile: true });
     await nextTick();
 
     host.querySelector<HTMLButtonElement>('.composer-attach')?.click();
@@ -665,9 +591,7 @@ describe('mobile Add menu slash and mention sheets', () => {
   });
 
   it('does not restore focus to the editor when opening the file picker from the Add menu', async () => {
-    app?.unmount();
-    mobileViewport = true;
-    mountComposer();
+    await mountComposer({ mobile: true });
     await nextTick();
 
     inputEl().focus();
@@ -693,9 +617,7 @@ describe('mobile Add menu slash and mention sheets', () => {
   });
 
   it('does not focus the editor when picked images are inserted after choosing files', async () => {
-    app?.unmount();
-    mobileViewport = true;
-    mountComposer();
+    await mountComposer({ mobile: true });
     await nextTick();
 
     const fileInput = host.querySelector<HTMLInputElement>('input[type="file"]');

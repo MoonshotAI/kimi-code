@@ -6,6 +6,7 @@ import { toAppSession, wireEventSessionId,
   toAppConfig,
   toAppEvent,
   toAppGoal,
+  toAppPromptContent,
   toAppInteractionEvent,
   toAppFsEntry,
   toAppWorkspace,
@@ -49,6 +50,28 @@ describe('toWireMessageContent media sources', () => {
   });
 });
 
+describe('messages waiting on the server', () => {
+  it('keeps text, files and pictures of every origin, and marks what the composer cannot show', () => {
+    expect([
+      { type: 'text', text: 'hello' },
+      { type: 'file', file_id: 'f1', name: 'a.pdf', media_type: 'application/pdf', size: 3 },
+      { type: 'image', source: { kind: 'file', file_id: 'f2' }, name: 'a.png' },
+      { type: 'video', source: { kind: 'session_media', file_id: 'f3' } },
+      { type: 'image', source: { kind: 'url', url: 'https://example.com/a.png' } },
+      { type: 'image', source: { kind: 'base64', media_type: 'image/png', data: 'AAAA' } },
+      { type: 'thinking', thinking: 'hm' },
+    ].map((part) => toAppPromptContent(part as Parameters<typeof toAppPromptContent>[0]))).toEqual([
+      { type: 'text', text: 'hello' },
+      { type: 'file', fileId: 'f1', name: 'a.pdf', mediaType: 'application/pdf', size: 3 },
+      { type: 'image', source: { kind: 'file', fileId: 'f2' }, name: 'a.png' },
+      { type: 'video', source: { kind: 'sessionMedia', fileId: 'f3' } },
+      { type: 'image', source: { kind: 'url', url: 'https://example.com/a.png' } },
+      { type: 'image', source: { kind: 'base64', mediaType: 'image/png', data: 'AAAA' } },
+      { type: 'unknown', raw: { type: 'thinking', thinking: 'hm' } },
+    ]);
+  });
+});
+
 describe('toAppEvent session', () => {
   function frame(change: 'created' | 'updated' | 'archived' | 'restored' | 'deleted') {
     return {
@@ -61,7 +84,7 @@ describe('toAppEvent session', () => {
         cwd: '/work/app',
         title: 'Renamed',
         created_at: '2026-01-01T00:00:00.000Z',
-        updated_at: '2026-01-01T00:00:00.000Z',
+        updated_at: '2026-01-02T00:00:00.000Z',
         activity: 'background' as const,
         archived: false,
         last_prompt: 'hello',
@@ -88,7 +111,13 @@ describe('toAppEvent session', () => {
       sessionId: 'sess_1',
       busy: true,
       mainTurnActive: false,
-      session: { title: 'Renamed', lastPrompt: 'hello', cwd: '/work/app' },
+      session: {
+        title: 'Renamed',
+        lastPrompt: 'hello',
+        cwd: '/work/app',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-02T00:00:00.000Z',
+      },
     });
   });
 
@@ -335,5 +364,11 @@ describe('agent feed frames', () => {
       timeoutMs: 25000,
     });
     expect(toAppConfig({ providers: {} } as never).autoReview).toBeUndefined();
+  });
+
+  it('maps prompt_prediction enabled state and defaults to undefined when absent', () => {
+    expect(toAppConfig({ providers: {} } as never).promptPrediction).toBeUndefined();
+    expect(toAppConfig({ providers: {}, prompt_prediction: { enabled: false } } as never).promptPrediction).toEqual({ enabled: false });
+    expect(toAppConfig({ providers: {}, prompt_prediction: { enabled: true } } as never).promptPrediction).toEqual({ enabled: true });
   });
 });

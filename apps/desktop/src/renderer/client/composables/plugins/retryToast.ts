@@ -4,7 +4,7 @@ export function showRetryToast(title: string, retryLabel: string, retry: () => P
   toast({
     layout: 'bar',
     mode: 'replace',
-    variant: 'danger',
+    tone: 'danger',
     title,
     duration: 5_000,
     actions: [
@@ -23,7 +23,7 @@ export function showSuccessToast(title: string): void {
   toast({
     layout: 'bar',
     mode: 'replace',
-    variant: 'success',
+    tone: 'success',
     title,
     duration: 3_000,
   });

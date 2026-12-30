@@ -111,19 +111,23 @@ interface SdkListedTool {
   readonly name: string;
   readonly description?: string;
   readonly inputSchema: Record<string, unknown>;
+  readonly annotations?: { readonly readOnlyHint?: boolean };
 }
 
 function toMcpToolDefinition(tool: SdkListedTool): MCPToolDefinition {
+  const readOnlyHint = tool.annotations?.readOnlyHint;
   return {
     name: tool.name,
     description: tool.description ?? '',
     inputSchema: tool.inputSchema,
+    ...(typeof readOnlyHint === 'boolean' ? { annotations: { readOnlyHint } } : {}),
   };
 }
 
 export async function listMcpTools(
   client: Pick<Client, 'listTools'>,
   timeoutMs: number | undefined,
+  signal?: AbortSignal,
 ): Promise<MCPToolDefinition[]> {
   const startedAt = Date.now();
   const tools: MCPToolDefinition[] = [];
@@ -133,7 +137,7 @@ export async function listMcpTools(
   for (;;) {
     const page = await client.listTools(
       cursor === undefined ? undefined : { cursor },
-      buildRequestOptions(remainingMs, undefined),
+      buildRequestOptions(remainingMs, signal),
     );
     const listedEarlier = new Set(tools.map((tool) => tool.name));
     tools.push(
@@ -150,6 +154,13 @@ export class McpToolOutcomeUnknownError extends Error {
   constructor(cause: Error) {
     super(cause.message, { cause });
     this.name = 'McpToolOutcomeUnknownError';
+  }
+}
+
+export class McpReplacedConnectionTimeoutError extends McpError {
+  constructor() {
+    super(ErrorCode.ConnectionClosed, 'MCP connection was replaced before the server answered');
+    this.name = 'McpReplacedConnectionTimeoutError';
   }
 }
 

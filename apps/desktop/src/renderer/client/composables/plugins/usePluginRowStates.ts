@@ -1,4 +1,8 @@
 import { computed, ref, watch, type ComputedRef } from 'vue';
+import {
+  doesPluginHavePendingApproval,
+  doesPluginNeedInitialApproval,
+} from '../../../core/lib';
 import { useKimiI18n } from '../../../i18n';
 import {
   isCapabilityRepairNeeded,
@@ -91,14 +95,15 @@ export function usePluginRowStates(
       outcome,
     });
     pendingAuthRow.value = null;
-    notifyMcpAuthOutcome(t, outcome, row.displayName, current.find((item) => item.error !== undefined)?.error);
+    const failed = current.find((item) => item.error !== undefined);
+    notifyMcpAuthOutcome(t, outcome, row.displayName, failed?.error, failed?.errorKind);
   }
 
   const pendingAuthSnapshot = computed(() => {
     const row = pendingAuthRow.value;
     if (row === null) return '';
     return authStatesFor(row)
-      .map((item) => `${item.status ?? ''}:${item.phase}:${item.error ?? ''}:${item.cancelled === true}`)
+      .map((item) => `${item.status ?? ''}:${item.phase}:${item.error ?? ''}:${item.errorKind ?? ''}:${item.cancelled === true}`)
       .join('|');
   });
 
@@ -108,7 +113,13 @@ export function usePluginRowStates(
 
   function attentionFor(row: PluginViewModel): PluginRowAttention | undefined {
     const plugin = row.installedPlugin;
-    if (plugin === undefined || plugin.state === 'error' || !plugin.enabled || plugin.managed) return undefined;
+    if (plugin === undefined || plugin.state === 'error' || plugin.managed) return undefined;
+    if (doesPluginNeedInitialApproval(plugin)) {
+      return {
+        badge: { text: t('plugins.pendingAuth'), tone: 'warning' },
+      };
+    }
+    if (!plugin.enabled) return undefined;
     const entries = authEntriesFor(row);
     const auth = entries.map(([, value]) => value);
     const pending = entries.find(([, item]) => item.phase === 'waiting' || item.phase === 'starting');
@@ -119,6 +130,11 @@ export function usePluginRowStates(
         busy: true,
         authorizationUrl: item.authorizationUrl,
         cancel: () => void cancel(runtimeName),
+      };
+    }
+    if (doesPluginHavePendingApproval(plugin)) {
+      return {
+        badge: { text: t('plugins.pendingAuth'), tone: 'warning' },
       };
     }
     if (

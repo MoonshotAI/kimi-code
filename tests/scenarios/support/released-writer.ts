@@ -1,9 +1,9 @@
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { kimiCliEnv, kimiServiceStubs, startHttpFixture, RELEASED_ANSWER, RELEASED_PROMPT, RELEASED_WORKSPACE, RICH_FINAL_ANSWER, RICH_FIRST_PROMPT, solidPng, TOOL_INTERACTIVE_APPROVAL_ANSWER, TOOL_INTERACTIVE_APPROVAL_PROMPT, TOOL_INTERACTIVE_FIRST_ANSWER, TOOL_INTERACTIVE_FIRST_PROMPT, TOOL_INTERACTIVE_LAST_ANSWER, TOOL_INTERACTIVE_LAST_PROMPT, TOOL_INTERACTIVE_MID_ANSWER, TOOL_INTERACTIVE_MID_PROMPT, TOOL_INTERACTIVE_PLAN_ANSWER, TOOL_INTERACTIVE_PLAN_PROMPT, TestProcess, TIMEOUTS, until, writeKimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import { AFTER_UNDO_ANSWER, AFTER_UNDO_PROMPT, kimiCliEnv, kimiServiceStubs, startHttpFixture, RELEASED_ANSWER, RELEASED_PROMPT, RELEASED_WORKSPACE, RICH_FINAL_ANSWER, RICH_FIRST_PROMPT, solidPng, STEER_PROMPT, STEERED_ANSWER, TOOL_INTERACTIVE_APPROVAL_ANSWER, TOOL_INTERACTIVE_APPROVAL_PROMPT, TOOL_INTERACTIVE_FIRST_ANSWER, TOOL_INTERACTIVE_FIRST_PROMPT, TOOL_INTERACTIVE_LAST_ANSWER, TOOL_INTERACTIVE_LAST_PROMPT, TOOL_INTERACTIVE_MID_ANSWER, TOOL_INTERACTIVE_MID_PROMPT, TOOL_INTERACTIVE_PLAN_ANSWER, TOOL_INTERACTIVE_PLAN_PROMPT, TestProcess, TIMEOUTS, UNDONE_ANSWER, UNDONE_PROMPT, until, writeKimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { KapProcess, type KapTurn } from '@moonshot-ai/testkit/kap';
-import { agent, askUserQuestion, batch, bash, call, edit, exitPlanMode, fakeModelConfig, glob, grep, httpError, read, say, skill, taskOutput, taskStop, todoList, updateGoal, write, writePlan, type FakeModel, type ModelRequest } from '@moonshot-ai/testkit/model';
+import { agent, askUserQuestion, batch, bash, call, edit, exitPlanMode, fakeModelConfig, glob, grep, held, httpError, read, say, skill, taskOutput, taskStop, todoList, updateGoal, write, writePlan, type FakeModel, type ModelRequest } from '@moonshot-ai/testkit/model';
 
 import { contextOf, type ContextMessage } from './released-corpus';
 
@@ -204,6 +204,40 @@ export async function writeToolSession({ spec, entry, work, model, env }: Releas
   return { session: written, workspace };
 }
 
+export async function writeUndoAndSteerSession({ spec, entry, work, model, env }: ReleasedWriterOptions): Promise<{ session: CapturedSession; workspace: string }> {
+  const workspace = work.workspace;
+  await prepareReleasedWriter(work, model, workspace);
+  const { defaultModel } = fakeModelConfig(model, { type: 'openai' });
+  model.script(say(RELEASED_ANSWER), say(UNDONE_ANSWER), held('half', say(AFTER_UNDO_ANSWER), 1), say(STEERED_ANSWER));
+  let written: CapturedSession | undefined;
+  await withWebServer(spec, entry, work, env, async (post) => {
+    const { id } = await post('/api/v1/sessions', { metadata: { cwd: workspace } }) as { readonly id: string };
+    const send = async (text: string): Promise<string> =>
+      (await post(`/api/v1/sessions/${id}/prompts`, { content: [{ type: 'text', text }], model: defaultModel }) as { readonly prompt_id: string }).prompt_id;
+    const ended = async (count: number): Promise<void> => {
+      const session = { workspaceKey: await onlyEntry(join(work.dataDir, 'sessions'), (name) => name.startsWith('wd_')), id };
+      await until(`${spec} ends turn ${count}`, async () => (await wireTypes(work, session)).filter((type) => type === 'turn.ended').length === count);
+      written = session;
+    };
+    await send(RELEASED_PROMPT);
+    await ended(1);
+    await send(UNDONE_PROMPT);
+    await ended(2);
+    await post(`/api/v1/sessions/${id}:undo`, { count: 1 });
+    await send(AFTER_UNDO_PROMPT);
+    await model.hold('half').reached();
+    await post(`/api/v1/sessions/${id}/prompts:steer`, { prompt_ids: [await send(STEER_PROMPT)] });
+    model.hold('half').release();
+    await ended(3);
+    await post(`/api/v1/sessions/${id}/profile`, { title: RELEASED_PROMPT });
+  });
+  if (written === undefined) throw new Error(`${spec} wrote no session`);
+  model.verify();
+  const types = await wireTypes(work, written);
+  if (!types.includes('context.undo') || !types.includes('turn.steer')) throw new Error(`${spec} did not record the undo and the steer: ${types.join(', ')}`);
+  return { session: written, workspace };
+}
+
 function lastBashTaskId(request: ModelRequest): string {
   const texts = request.texts('tool').toReversed();
   for (const text of texts) {
@@ -264,9 +298,9 @@ export async function writeToolInteractiveSession({ spec, entry, work, model, en
     };
 
     model.script(
-      bash({ command: 'sleep 30', run_in_background: true, disable_timeout: true, description: 'long task to stop' }),
+      call('Bash', { command: 'sleep 30', run_in_background: true, disable_timeout: true, description: 'long task to stop' }),
       (request: ModelRequest) => taskStop(lastBashTaskId(request)),
-      bash({ command: 'printf "legacy-task-payload-4242\\n"', run_in_background: true, disable_timeout: true, description: 'release smoke task' }),
+      call('Bash', { command: 'printf "legacy-task-payload-4242\\n"', run_in_background: true, disable_timeout: true, description: 'release smoke task' }),
       (request: ModelRequest) => call('WaitFor', { timeout: 30, task_id: lastBashTaskId(request) }),
       (request: ModelRequest) => taskOutput(lastBashTaskId(request)),
       call('TaskList', {}),
@@ -309,7 +343,7 @@ export async function writeToolInteractiveSession({ spec, entry, work, model, en
 
     model.script(
       call('ReadMediaFile', { path: 'pixel.png', full_resolution: true }),
-      bash({ command: 'ls', timeout: 45, disable_timeout: false }),
+      call('Bash', { command: 'ls', timeout: 45, disable_timeout: false }),
       call('FetchURL', { url: localUrl }),
       agent({ prompt: subagentPrompt, description: 'Summarise notes' }),
       askUserQuestion({ questions: [{ question: 'Which colour label?', header: 'label', options: [{ label: 'Blue' }, { label: 'Green' }] }] }),

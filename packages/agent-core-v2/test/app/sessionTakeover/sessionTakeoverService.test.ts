@@ -1,8 +1,9 @@
-import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
 
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -24,6 +25,13 @@ import { IWireService } from '#/wire/wire';
 import { SessionLockService } from '#/persistence/backends/node-fs/sessionLockService';
 import type { ILogService } from '#/_base/log/log';
 import type { ISessionScopeHandle } from '#/_base/di/scope';
+
+vi.mock('node:child_process', async (importOriginal) => {
+  const original = await importOriginal<typeof import('node:child_process')>();
+  return { ...original, execFileSync: vi.fn(original.execFileSync) };
+});
+
+const { execFileSync: originalExecFileSync } = await vi.importActual<typeof import('node:child_process')>('node:child_process');
 
 const SID = 'session-takeover-test';
 
@@ -103,7 +111,13 @@ function makeAgentHandle(
   lockFilePath: string,
   includeWire: boolean,
 ): { accessor: { get: (key: unknown) => unknown } } {
-  const loop = { loop: { state: { status: loopStatus } } } as unknown as IAgentLoopService;
+  const loop = {
+    loop: { state: { status: loopStatus } },
+    acquireGate: () => {
+      spec.onOrder?.('gate', existsSync(lockFilePath));
+      return { dispose: () => spec.onOrder?.('ungate', existsSync(lockFilePath)) };
+    },
+  } as unknown as IAgentLoopService;
   const compaction = {
     compacting: compacting ? {} : null,
     pendingManual: null,
@@ -400,8 +414,8 @@ describe('SessionTakeoverService', () => {
     const result = await b.service.takeover(SID, { mode: 'kill_background' });
     expect(result).toEqual({ status: 'accepted', sessionId: SID });
 
-    expect(order.map((entry) => entry.op)).toEqual(['wire.flush', 'stop', 'close']);
-    for (const entry of order) expect(entry.lockExists).toBe(true);
+    expect(order.map((entry) => entry.op)).toEqual(['wire.flush', 'gate', 'stop', 'close', 'ungate']);
+    for (const entry of order.slice(0, 4)) expect(entry.lockExists).toBe(true);
     expect(spec.tasks?.[0]?.status).toBe('killed');
 
     expect(a.locks.held(SID)).toBe(false);
@@ -424,6 +438,72 @@ describe('SessionTakeoverService', () => {
     expect(a.published[0]?.payload.holder).not.toHaveProperty('token');
 
     expect(a.locks.tryHold(SID)).toBe(false);
+  });
+
+  it('keeps the session for the client that asked for it until that client takes the lock', async () => {
+    const home = tempHome();
+    const a = createInstance(home, 'kimi_code_desktop', new Map([[SID, makeLiveWithLockRef(SID, {}, home)]]));
+    a.locks.hold(SID);
+    const targets: number[] = [];
+    const releaseForHandoff = a.locks.releaseForHandoff.bind(a.locks);
+    vi.spyOn(a.locks, 'releaseForHandoff').mockImplementation((id) => {
+      targets.push((JSON.parse(readFileSync(handoffFilePath(home), 'utf8')) as { targetPid: number }).targetPid);
+      return releaseForHandoff(id);
+    });
+    const b = createInstance(home, 'kimi_code_cli', new Map());
+
+    expect(await b.service.takeover(SID)).toEqual({ status: 'accepted', sessionId: SID });
+    expect(targets).toEqual([process.pid]);
+    expect(existsSync(handoffFilePath(home))).toBe(false);
+  });
+
+  it('refuses a free lock that is kept for another running process', () => {
+    const home = tempHome();
+    const a = createInstance(home, 'kimi_code_desktop', new Map());
+    a.locks.hold(SID);
+    a.locks.release(SID);
+    const kept = { targetPid: process.ppid, requestId: 'request-1', hostname: os.hostname(), expiresAt: Date.now() + 10_000 };
+    writeFileSync(handoffFilePath(home), JSON.stringify(kept));
+    expect(a.locks.tryHold(SID)).toBe(false);
+
+    writeFileSync(handoffFilePath(home), JSON.stringify({ ...kept, expiresAt: Date.now() - 1 }));
+    expect(a.locks.tryHold(SID)).toBe(true);
+  });
+
+  it('lets the client that handed a session over take it back', async () => {
+    const home = tempHome();
+    const a = createInstance(home, 'kimi_code_desktop', new Map([[SID, makeLiveWithLockRef(SID, {}, home)]]));
+    a.locks.hold(SID);
+    const b = createInstance(home, 'kimi_code_cli', new Map());
+    await b.service.takeover(SID);
+    b.locks.release(SID);
+
+    expect(await a.service.takeover(SID)).toEqual({ status: 'accepted', sessionId: SID });
+    expect(a.locks.held(SID)).toBe(true);
+  });
+
+  it('gets the session as soon as the holder releases the lock without answering', async () => {
+    const home = tempHome();
+    const holderLocks = new SessionLockService(bootstrapStub(home, 'kimi_code_desktop'), logStub());
+    disposables.push(holderLocks);
+    holderLocks.hold(SID);
+    const b = createInstance(home, 'kimi_code_cli', new Map());
+
+    const pending = b.service.takeover(SID);
+    await vi.waitFor(() => expect(mailboxFiles(home)).toHaveLength(1));
+    holderLocks.release(SID);
+    expect(await pending).toEqual({ status: 'accepted', sessionId: SID });
+    expect(b.locks.held(SID)).toBe(true);
+    expect(mailboxFiles(home)).toEqual([]);
+  });
+
+  it('knows it can write a session it holds without looking up the lock holder', () => {
+    const home = tempHome();
+    const a = createInstance(home, 'kimi_code_desktop', new Map());
+    a.locks.hold(SID);
+    const peek = vi.spyOn(a.locks, 'peekHolder');
+    expect(a.service.sessionAccess(SID)).toEqual({ writable: true });
+    expect(peek).not.toHaveBeenCalled();
   });
 
   it('tracks locally taken-over sessions until the lock is reacquired', async () => {
@@ -530,6 +610,70 @@ describe('SessionTakeoverService', () => {
 
     a.locks.release(SID);
     expect(b.service.sessionAccess(SID).writable).toBe(true);
+  });
+
+  it.each([
+    ['available', 'accepted'],
+    ['expired', 'timeout'],
+    ['occupied', 'timeout'],
+    ['late', 'timeout'],
+    ['replaced', 'timeout'],
+    ['cancelled', 'cancelled'],
+  ] as const)('checks an acceptance between the final poll and the deadline when the handoff is %s', async (condition, status) => {
+    vi.useFakeTimers();
+    const home = tempHome();
+    const finishFlush = deferred();
+    const finishClose = deferred();
+    const abort = new AbortController();
+    const spec: FakeSessionSpec = {
+      wireFlush: () => finishFlush.promise,
+    };
+    const owner = createInstance(home, 'kimi_code_cli', new Map([[SID, makeLiveWithLockRef(SID, spec, home)]]));
+    const requester = createInstance(home, 'kimi_code_desktop', new Map());
+    const close = owner.sessionManager.withLifecycleSerialization.bind(owner.sessionManager);
+    vi.spyOn(owner.sessionManager, 'withLifecycleSerialization').mockImplementation(async (id, work) => {
+      await finishClose.promise;
+      return close(id, work);
+    });
+    owner.locks.hold(SID);
+    vi.mocked(execFileSync).mockImplementation(((program: string, args: string[], options: object) =>
+      program === 'ps' ? 'S 01:00' : originalExecFileSync(program, args, options)) as typeof execFileSync);
+    try {
+      const pending = requester.service.takeover(SID, { signal: abort.signal });
+      const reserveAt = condition === 'expired' ? 1900 : 2400;
+      await vi.advanceTimersByTimeAsync(reserveAt);
+      finishFlush.resolve();
+      await vi.advanceTimersByTimeAsync(11_950 - reserveAt);
+      expect(owner.locks.held(SID)).toBe(true);
+      if (condition === 'late') vi.setSystemTime(Date.now() + 100);
+      finishClose.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(owner.closed).toEqual([SID]);
+      expect(owner.locks.held(SID)).toBe(false);
+      expect(mailboxFiles(home).some((file) => file.includes('.reply.'))).toBe(true);
+
+      if (condition === 'occupied') owner.locks.hold(SID);
+      if (condition === 'replaced') {
+        const handoff = JSON.parse(readFileSync(handoffFilePath(home), 'utf8')) as Record<string, unknown>;
+        writeFileSync(handoffFilePath(home), JSON.stringify({ ...handoff, requestId: 'different-request' }));
+      }
+      if (condition === 'cancelled') {
+        vi.setSystemTime(Date.now() + 50);
+        abort.abort();
+      }
+      await vi.advanceTimersByTimeAsync(50);
+      await expect(pending).resolves.toEqual({ status, sessionId: SID });
+      expect(mailboxFiles(home)).toEqual([]);
+      const accepted = status === 'accepted';
+      const holder = accepted ? 'kimi_code_desktop' : condition === 'occupied' ? 'kimi_code_cli' : undefined;
+      expect(requester.locks.held(SID)).toBe(accepted);
+      expect(owner.locks.peekHolder(SID)?.clientIdentity).toBe(holder);
+      expect(existsSync(handoffFilePath(home))).toBe(!accepted);
+      const ownerHasLock = accepted ? owner.locks.tryHold(SID) : owner.locks.held(SID);
+      expect(ownerHasLock).toBe(condition === 'occupied');
+    } finally {
+      vi.mocked(execFileSync).mockImplementation(originalExecFileSync);
+    }
   });
 
   it('times out after 12s without forcing lock and cleans own request files', async () => {
@@ -832,9 +976,10 @@ describe('SessionTakeoverService', () => {
     );
     const pid = child.pid;
     if (pid === undefined) throw new Error('child pid unavailable');
-    const killGroup = (signal: NodeJS.Signals): void => {
+    const target = process.platform === 'win32' ? pid : -pid;
+    const signalChild = (signal: NodeJS.Signals): void => {
       try {
-        process.kill(-pid, signal);
+        process.kill(target, signal);
       } catch {
         return;
       }
@@ -851,8 +996,7 @@ describe('SessionTakeoverService', () => {
           { taskId: 'real-stubborn-proc', kind: 'process', description: 'stubborn', status: 'running', startedAt: Date.now(), pid },
         ],
         onOrder: (op) => {
-          if (op !== 'stop') return;
-          killGroup('SIGTERM');
+          if (op === 'stop' && process.platform !== 'win32') signalChild('SIGTERM');
         },
       };
       const sessionsA = new Map<string, ISessionScopeHandle>([[SID, makeLiveWithLockRef(SID, spec, home)]]);
@@ -862,16 +1006,81 @@ describe('SessionTakeoverService', () => {
 
       const result = await b.service.takeover(SID, { mode: 'kill_background' });
       expect(result).toEqual({ status: 'accepted', sessionId: SID });
-      let groupGone = false;
-      try {
-        process.kill(-pid, 0);
-      } catch {
-        groupGone = true;
-      }
-      expect(groupGone).toBe(true);
+      expect(() => process.kill(target, 0)).toThrow('ESRCH');
       expect(b.locks.held(SID)).toBe(true);
     } finally {
-      killGroup('SIGKILL');
+      signalChild('SIGKILL');
+    }
+  }, 15_000);
+
+  it('stops a leftover command on Windows with the taskkill of the system', async () => {
+    const home = tempHome();
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000);'], { stdio: 'ignore' });
+    const pid = child.pid!;
+    const exited = new Promise((resolve) => { child.once('exit', resolve); });
+    const platform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    vi.stubEnv('SystemRoot', 'C:\\Windows');
+    const started: unknown[][] = [];
+    vi.mocked(execFileSync).mockImplementation(((program: string, args: string[], options: object) => {
+      if (!program.includes('taskkill')) return originalExecFileSync(program, args, options);
+      started.push([program, args]);
+      child.kill('SIGKILL');
+      return '';
+    }) as typeof execFileSync);
+    try {
+      const spec: FakeSessionSpec = {
+        stopSetsTerminal: false,
+        tasks: [{ taskId: 'leftover', kind: 'process', description: 'leftover', status: 'running', startedAt: Date.now(), pid }],
+      };
+      const a = createInstance(home, 'kimi_code_desktop', new Map([[SID, makeLiveWithLockRef(SID, spec, home)]]));
+      a.locks.hold(SID);
+      const b = createInstance(home, 'kimi_code_cli', new Map());
+
+      await expect(b.service.takeover(SID, { mode: 'kill_background' })).resolves.toEqual({ status: 'accepted', sessionId: SID });
+      expect(started).toEqual([
+        ['C:\\Windows\\System32\\taskkill.exe', ['/T', '/F', '/PID', String(pid)]],
+      ]);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      vi.unstubAllEnvs();
+      vi.mocked(execFileSync).mockImplementation(originalExecFileSync);
+      child.kill('SIGKILL');
+      await exited;
+    }
+  }, 15_000);
+
+  it('does not refuse the takeover over background tasks it already stopped when the process of one is slow to exit', async () => {
+    const home = tempHome();
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000);'], { stdio: 'ignore' });
+    const pid = child.pid!;
+    const exited = new Promise((resolve) => { child.once('exit', resolve); });
+    const platform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    vi.stubEnv('SystemRoot', 'C:\\Windows');
+    vi.mocked(execFileSync).mockImplementation(((program: string, args: string[], options: object) => {
+      if (!program.includes('taskkill')) return originalExecFileSync(program, args, options);
+      throw new Error(`spawnSync ${program} ETIMEDOUT`);
+    }) as typeof execFileSync);
+    try {
+      const spec: FakeSessionSpec = {
+        tasks: [{ taskId: 'slow-to-exit', kind: 'process', description: 'watch the kiln', status: 'running', startedAt: Date.now(), pid }],
+      };
+      const a = createInstance(home, 'kimi_code_cli', new Map([[SID, makeLiveWithLockRef(SID, spec, home)]]));
+      a.locks.hold(SID);
+      const b = createInstance(home, 'kimi_code_desktop', new Map());
+
+      const confirmed = await b.service.takeover(SID, { mode: 'kill_background' });
+      expect(spec.tasks?.[0]?.status).toBe('killed');
+      expect(confirmed).toEqual({ status: 'accepted', sessionId: SID });
+      expect(a.closed).toEqual([SID]);
+      expect(b.locks.held(SID)).toBe(true);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      vi.unstubAllEnvs();
+      vi.mocked(execFileSync).mockImplementation(originalExecFileSync);
+      child.kill('SIGKILL');
+      await exited;
     }
   }, 15_000);
 });

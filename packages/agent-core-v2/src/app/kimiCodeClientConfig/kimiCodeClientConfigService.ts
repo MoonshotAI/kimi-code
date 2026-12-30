@@ -1,18 +1,23 @@
 import {
+  type ClientConfigRequestFailure,
+  type ClientConfigRequestResult,
   KIMI_CODE_PROVIDER_NAME,
-  KIMI_REGION_PROFILES,
   OAuthUnauthorizedError,
+  requestClientConfigs,
+  resolveClientConfigsBaseUrl,
   resolveKimiCodeRuntimeAuth,
+  tokenIdentity,
   workspaceKindOf,
 } from '@moonshot-ai/kimi-code-account';
-import { z } from 'zod';
+import { KIMI_REGION_PROFILES } from '#/features/serviceRegion/profile';
 
 import { Disposable } from '#/_base/di/lifecycle';
+import { Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { abortable } from '#/_base/utils/abort';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
-import { kimiRegionEnv } from '#/app/region/regionService';
+import { kimiRegionEnv } from '#/features/serviceRegion/service';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IOAuthService, IOAuthToolkit } from '#/features/auth/auth';
 import type { OAuthRef } from '#/features/providerCatalog/catalog/provider/provider';
@@ -23,6 +28,7 @@ import type {
   IKimiCodeClientConfigService,
   KimiCodeClientConfig,
   KimiCodeClientConfigOptions,
+  KimiCodeClientConfigSnapshot,
 } from './kimiCodeClientConfig';
 
 const ENABLED_HOST_PLATFORMS = new Set(['kimi_code_cli', 'kimi_code_desktop']);
@@ -36,17 +42,26 @@ interface Dependencies {
   readonly providers: IProviderCatalogService;
   readonly telemetry: ITelemetryService;
   readonly log: ILogService;
+  readonly pendingBatches: Set<PendingBatch>;
 }
 
 interface ManagedKimiCodeAuth {
   readonly baseUrl: string;
   readonly oauthRef: OAuthRef;
-  readonly identityKey: string;
+  readonly slotKey: string;
+}
+
+interface PendingBatch {
+  readonly slotKey: string;
+  readonly accessToken: string;
+  readonly readers: Map<AbortSignal, string>;
+  readonly controller: AbortController;
+  readonly response: Promise<{ result: ClientConfigRequestResult; batched: boolean }>;
 }
 
 type FetchOutcome<T> =
   | { readonly kind: 'success'; readonly config: T }
-  | { readonly kind: 'http_error' | 'timeout' | 'network_error' | 'invalid_schema' };
+  | { readonly kind: ClientConfigRequestFailure | 'missing'; readonly status?: number };
 
 export class KimiCodeClientConfigService implements IKimiCodeClientConfigService {
   declare readonly _serviceBrand: undefined;
@@ -62,22 +77,50 @@ export class KimiCodeClientConfigService implements IKimiCodeClientConfigService
     @ITelemetryService telemetry: ITelemetryService,
     @ILogService log: ILogService,
   ) {
-    this.deps = { bootstrap, config, oauth, toolkit, providers, telemetry, log };
+    this.deps = { bootstrap, config, oauth, toolkit, providers, telemetry, log, pendingBatches: new Set() };
+  }
+
+  async fetch(names: readonly string[]): Promise<ClientConfigRequestResult> {
+    const { bootstrap, oauth } = this.deps;
+    const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
+    const auth = resolveManagedKimiCodeAuth(this.deps);
+    const baseUrl = auth?.baseUrl ?? resolveClientConfigsBaseUrl(
+      KIMI_REGION_PROFILES[oauth.getRegion()].baseUrl,
+      kimiRegionEnv(bootstrap)['KIMI_CODE_BASE_URL'],
+    );
+    const provider = auth && oauth.resolveTokenProvider(KIMI_CODE_PROVIDER_NAME, auth.oauthRef);
+    const token = provider && await abortable(provider.getAccessToken(), signal).catch(() => undefined);
+    return requestClientConfigs(baseUrl, names, {
+      accessToken: token?.trim() ? token : undefined,
+      headers: bootstrap.args.requestHeaders,
+      signal,
+      timeoutMs: FETCH_TIMEOUT_MS,
+    });
   }
 
   track<T>(options: KimiCodeClientConfigOptions<T>): KimiCodeClientConfig<T> {
     if (!ENABLED_HOST_PLATFORMS.has(this.deps.bootstrap.clientIdentity.platform)) {
-      return { get: async () => undefined, dispose: () => {} };
+      return {
+        ready: Promise.resolve(),
+        onDidChange: () => Disposable.None,
+        get: async () => undefined,
+        peek: () => undefined,
+        refreshInBackground: () => {},
+        dispose: () => {},
+      };
     }
     return new TrackedClientConfig(options, this.deps);
   }
 }
 
 class TrackedClientConfig<T> extends Disposable implements KimiCodeClientConfig<T> {
-  private readonly startup: Promise<void>;
-  private committed: { readonly config: T; readonly identityKey: string } | undefined;
-  private inFlight: { readonly controller: AbortController; identityKey?: string } | undefined;
-  private generation = 0;
+  readonly ready: Promise<void>;
+  private readonly _onDidChange = this._register(new Emitter<void>());
+  readonly onDidChange: Event<void> = this._onDidChange.event;
+  private committed: KimiCodeClientConfigSnapshot<T> | undefined;
+  private slotKey: string | undefined;
+  private nextRefreshAt = 0;
+  private inFlight: AbortController | undefined;
   private disposed = false;
 
   constructor(
@@ -98,56 +141,53 @@ class TrackedClientConfig<T> extends Disposable implements KimiCodeClientConfig<
         this.reset();
       },
     });
-    this.startup = this.refresh();
+    this.ready = this.refresh();
   }
 
   async get(): Promise<T | undefined> {
-    await this.startup;
-    if (this.disposed || this.options.enabled?.() === false) return undefined;
-    const currentIdentityKey = resolveManagedAuth(this.deps)?.identityKey;
-    if (
-      (this.committed !== undefined && this.committed.identityKey !== currentIdentityKey) ||
-      (this.inFlight?.identityKey !== undefined &&
-        this.inFlight.identityKey !== currentIdentityKey)
-    ) {
-      this.reset();
-    }
-    const config = this.committed?.config;
+    await this.ready;
+    const config = this.peek()?.config;
     this.refreshInBackground();
     return config;
   }
 
-  private refreshInBackground(): void {
-    if (this.disposed || this.inFlight !== undefined) return;
+  peek(): KimiCodeClientConfigSnapshot<T> | undefined {
+    if (!this.committed || this.disposed || this.options.enabled?.() === false) return undefined;
+    return resolveManagedKimiCodeAuth(this.deps)?.slotKey === this.slotKey
+      ? this.committed
+      : undefined;
+  }
+
+  refreshInBackground(): void {
+    if (this.disposed || this.options.enabled?.() === false) return;
+    if (this.slotKey !== undefined && this.slotKey !== resolveManagedKimiCodeAuth(this.deps)?.slotKey) {
+      this.reset();
+    }
+    if (this.inFlight || Date.now() < this.nextRefreshAt) return;
     void this.refresh();
   }
 
   private refresh(): Promise<void> {
-    const generation = this.generation;
     const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)]);
-    const entry: { readonly controller: AbortController; identityKey?: string } = { controller };
-    this.inFlight = entry;
-    return this.performRefresh(entry, signal, generation)
+    this.inFlight = controller;
+    return this.performRefresh(controller)
       .catch((error: unknown) => {
-        if (generation === this.generation) this.warn(error);
+        if (this.inFlight === controller) this.warn(error);
       })
       .finally(() => {
-        if (this.inFlight === entry) this.inFlight = undefined;
+        if (this.inFlight === controller) this.inFlight = undefined;
       });
   }
 
-  private async performRefresh(
-    entry: { readonly controller: AbortController; identityKey?: string },
-    signal: AbortSignal,
-    generation: number,
-  ): Promise<void> {
+  private async performRefresh(controller: AbortController): Promise<void> {
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)]);
     const { bootstrap, config, oauth, providers, telemetry } = this.deps;
     await Promise.all([config.ready, providers.ready]);
-    if (generation !== this.generation || this.options.enabled?.() === false) return;
-    const auth = resolveManagedAuth(this.deps);
+    if (this.inFlight !== controller || this.options.enabled?.() === false) return;
+    const auth = resolveManagedKimiCodeAuth(this.deps);
     if (auth === undefined) return;
-    entry.identityKey = auth.identityKey;
+    this.slotKey = auth.slotKey;
+    this.nextRefreshAt = Date.now() + (this.options.minRefreshIntervalMs ?? 0);
     const tokenProvider = oauth.resolveTokenProvider(KIMI_CODE_PROVIDER_NAME, auth.oauthRef);
     if (tokenProvider === undefined) return;
     let accessToken: string;
@@ -157,43 +197,48 @@ class TrackedClientConfig<T> extends Disposable implements KimiCodeClientConfig<
       if (error instanceof OAuthUnauthorizedError) return;
       throw error;
     }
-    if (generation !== this.generation) return;
+    if (this.inFlight !== controller) return;
     if (accessToken.trim().length === 0) throw new Error('empty access token');
     if (this.options.workspace === 'business') {
       const isBusiness = await isBusinessWorkspace(this.deps.toolkit, auth);
-      if (generation !== this.generation || !isBusiness) return;
+      if (this.inFlight !== controller || !isBusiness) return;
     }
     const startedAt = Date.now();
-    const outcome = await fetchClientConfig(this.options, {
-      baseUrl: auth.baseUrl,
-      accessToken,
-      headers: bootstrap.args.requestHeaders,
-      signal,
-    });
-    if (generation !== this.generation) return;
+    const outcome = await fetchClientConfig(this.deps, this.options, auth, accessToken, signal);
+    if (this.inFlight !== controller) return;
     telemetry.track2('client_config_refresh', {
       name: this.options.name,
       outcome: outcome.kind,
+      ...(outcome.kind !== 'success' && outcome.status !== undefined
+        ? { status: outcome.status }
+        : {}),
       duration_ms: Date.now() - startedAt,
     });
     if (outcome.kind !== 'success') {
-      this.warn(outcome.kind);
+      if (outcome.kind !== 'missing') this.warn(outcome.kind);
       return;
     }
     if (
       this.options.enabled?.() === false ||
-      resolveManagedAuth(this.deps)?.identityKey !== auth.identityKey
+      resolveManagedKimiCodeAuth(this.deps)?.slotKey !== auth.slotKey
     ) {
       return;
     }
-    this.committed = { config: outcome.config, identityKey: auth.identityKey };
+    const { userId, businessId } = tokenIdentity(bootstrap.homeDir, accessToken);
+    const identityKey = userId === undefined
+      ? auth.slotKey
+      : JSON.stringify([auth.slotKey, userId, businessId ?? '']);
+    this.committed = { config: outcome.config, identityKey };
+    this._onDidChange.fire();
   }
 
   private reset(): void {
-    this.generation += 1;
-    this.inFlight?.controller.abort();
+    this.inFlight?.abort();
     this.inFlight = undefined;
     this.committed = undefined;
+    this.slotKey = undefined;
+    this.nextRefreshAt = 0;
+    if (!this.disposed) this._onDidChange.fire();
   }
 
   private warn(reason: unknown): void {
@@ -204,7 +249,7 @@ class TrackedClientConfig<T> extends Disposable implements KimiCodeClientConfig<
   }
 }
 
-function resolveManagedAuth({
+function resolveManagedKimiCodeAuth({
   bootstrap,
   oauth,
   providers,
@@ -226,7 +271,7 @@ function resolveManagedAuth({
   return {
     baseUrl,
     oauthRef: runtime.oauthRef,
-    identityKey: JSON.stringify([
+    slotKey: JSON.stringify([
       baseUrl,
       runtime.oauthRef.storage,
       runtime.oauthRef.key,
@@ -245,50 +290,72 @@ async function isBusinessWorkspace(
   return workspaceKindOf(identity) === 'business';
 }
 
-async function fetchClientConfig<T>(
-  options: KimiCodeClientConfigOptions<T>,
-  request: {
-    readonly baseUrl: string;
-    readonly accessToken: string;
-    readonly headers: Readonly<Record<string, string>> | undefined;
-    readonly signal: AbortSignal;
-  },
-): Promise<FetchOutcome<T>> {
-  let response: Response;
-  try {
-    response = await fetch(`${request.baseUrl.replace(/\/+$/, '')}/client_configs`, {
-      method: 'POST',
-      headers: {
-        ...request.headers,
-        accept: 'application/json',
-        'content-type': 'application/json',
-        authorization: `Bearer ${request.accessToken}`,
-      },
-      body: JSON.stringify({ name: options.name }),
-      signal: request.signal,
-    });
-  } catch (error) {
-    return transportFailure(error, request.signal);
+function pendingBatch(deps: Dependencies, auth: ManagedKimiCodeAuth, accessToken: string): PendingBatch {
+  for (const batch of deps.pendingBatches) {
+    if (batch.slotKey === auth.slotKey && batch.accessToken === accessToken) return batch;
   }
-  if (!response.ok) return { kind: 'http_error' };
-  let body: unknown;
-  try {
-    body = await response.json();
-  } catch (error) {
-    if (error instanceof SyntaxError) return { kind: 'invalid_schema' };
-    return transportFailure(error, request.signal);
-  }
-  const parsed = z
-    .object({ name: z.literal(options.name), config: options.schema })
-    .safeParse(body);
-  return parsed.success
-    ? { kind: 'success', config: parsed.data.config }
-    : { kind: 'invalid_schema' };
+
+  const readers = new Map<AbortSignal, string>();
+  const controller = new AbortController();
+  const batch: PendingBatch = {
+    slotKey: auth.slotKey,
+    accessToken,
+    readers,
+    controller,
+    // Collect ready readers for one microtask, without waiting for workspace discovery.
+    response: Promise.resolve().then(async () => {
+      deps.pendingBatches.delete(batch);
+      const names = new Set<string>();
+      for (const [signal, name] of readers) {
+        if (!signal.aborted) names.add(name);
+      }
+      const result = await requestClientConfigs(auth.baseUrl, [...names], {
+        accessToken,
+        headers: deps.bootstrap.args.requestHeaders,
+        signal: controller.signal,
+        timeoutMs: FETCH_TIMEOUT_MS,
+      });
+      return { result, batched: names.size > 1 };
+    }),
+  };
+  deps.pendingBatches.add(batch);
+  return batch;
 }
 
-function transportFailure(error: unknown, signal: AbortSignal): FetchOutcome<never> {
-  const isTimeout =
-    (error instanceof Error && error.name === 'TimeoutError') ||
-    (signal.aborted && signal.reason instanceof Error && signal.reason.name === 'TimeoutError');
-  return { kind: isTimeout ? 'timeout' : 'network_error' };
+async function fetchClientConfig<T>(
+  deps: Dependencies,
+  options: KimiCodeClientConfigOptions<T>,
+  auth: ManagedKimiCodeAuth,
+  accessToken: string,
+  signal: AbortSignal,
+): Promise<FetchOutcome<T>> {
+  if (signal.aborted) return { kind: 'timeout' };
+  const batch = pendingBatch(deps, auth, accessToken);
+  batch.readers.set(signal, options.name);
+  try {
+    let { result, batched } = await abortable(batch.response, signal);
+    // Older deployments may serve only the single-config endpoint.
+    if (batched && !result.ok && (result.status === 404 || result.status === 405 || result.status === 501)) {
+      signal.throwIfAborted();
+      result = await requestClientConfigs(auth.baseUrl, [options.name], {
+        accessToken,
+        headers: deps.bootstrap.args.requestHeaders,
+        signal,
+        timeoutMs: FETCH_TIMEOUT_MS,
+      });
+      batched = false;
+    }
+    if (!result.ok) return { kind: result.kind, status: result.status };
+    if (!Object.hasOwn(result.configs, options.name)) {
+      return { kind: batched ? 'missing' : 'invalid_schema' };
+    }
+    const parsed = options.schema.safeParse(result.configs[options.name]);
+    return parsed.success ? { kind: 'success', config: parsed.data } : { kind: 'invalid_schema' };
+  } catch (error) {
+    if (signal.aborted) return { kind: 'timeout' };
+    throw error;
+  } finally {
+    batch.readers.delete(signal);
+    if (signal.aborted && batch.readers.size === 0) batch.controller.abort(signal.reason);
+  }
 }

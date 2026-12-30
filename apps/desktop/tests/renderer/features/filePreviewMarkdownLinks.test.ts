@@ -16,6 +16,7 @@ vi.mock('../../../src/renderer/markdown', async () => {
       setup: () => ({ openImage: inject(OpenMarkdownImageKey, undefined) }),
       template:
         '<button class="nested-link" @click="openFile({ path: \'~/rules.md\' })">rules</button>' +
+        '<button class="nested-windows-link" @click="openFile({ path: \'~\\\\rules.md\' })">rules</button>' +
         '<button class="nested-image" @click="openImage({ src: \'data:image/png;base64,\', path: \'images/chart.png\' })">chart</button>',
     },
   };
@@ -48,13 +49,16 @@ function mount(path: string, openFile: (target: { path: string }) => void, openI
   return host;
 }
 
-it('passes a tilde link through without joining it to the preview directory', async () => {
+it.each([
+  ['.nested-link', '~/rules.md'],
+  ['.nested-windows-link', '~\\rules.md'],
+])('passes the home link of %s through without joining it to the preview directory', async (link, path) => {
   const openFile = vi.fn();
   const el = mount('/Users/test/docs/readme.md', openFile);
 
-  el.querySelector<HTMLButtonElement>('.nested-link')!.click();
+  el.querySelector<HTMLButtonElement>(link)!.click();
 
-  await vi.waitFor(() => expect(openFile).toHaveBeenCalledExactlyOnceWith({ path: '~/rules.md' }));
+  await vi.waitFor(() => expect(openFile).toHaveBeenCalledExactlyOnceWith({ path }));
 });
 
 it('opens a relative image from the folder of the previewed file', () => {

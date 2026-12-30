@@ -11,7 +11,6 @@ import {
   isTransientHttpStatus,
   toLlmStatusErrorMessage,
   toLlmStreamErrorMessage,
-  isUnreachableConnection,
   toLlmTransportErrorMessage,
   toLlmUnparsedStatusErrorMessage,
 } from '#/llm/protocol/rules/status';
@@ -33,8 +32,11 @@ import type { DecodeSink, Decoder } from '#/llm/protocol/protocol';
 export type RawUsage = {
   prompt_tokens?: number;
   completion_tokens?: number;
+  total_tokens?: number;
+  cache_creation_input_tokens?: number;
   cached_tokens?: number;
   prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number } | null;
+  completion_tokens_details?: { reasoning_tokens?: number } | null;
 };
 
 export type RawStreamToolCallDelta = {
@@ -248,14 +250,32 @@ export function parseUsage(usage: RawUsage | null | undefined): Partial<TokenUsa
   }
   const promptTokens = usage.prompt_tokens ?? 0;
   const cached = usage.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens;
-  const cacheWrite = usage.prompt_tokens_details?.cache_write_tokens ?? 0;
+  const reportedWrite = usage.prompt_tokens_details?.cache_write_tokens ?? 0;
+  const separate = separateCacheWrite(usage, cached ?? 0, reportedWrite);
+  const cacheWrite = separate ?? reportedWrite;
   return {
-    inputOther: promptTokens - (cached ?? 0) - cacheWrite,
+    inputOther: separate === undefined ? promptTokens - (cached ?? 0) - cacheWrite : promptTokens,
     output: usage.completion_tokens ?? 0,
     inputCacheRead: cached,
     inputCacheCreation: cacheWrite,
     raw: usage as Record<string, unknown>,
   };
+}
+
+function separateCacheWrite(
+  usage: RawUsage,
+  cacheRead: number,
+  reportedWrite: number,
+): number | undefined {
+  const cacheWrite = reportedWrite || (usage.cache_creation_input_tokens ?? 0);
+  const cacheTokens = cacheRead + cacheWrite;
+  const promptTokens = usage.prompt_tokens;
+  if (typeof promptTokens !== 'number' || cacheTokens === 0) return undefined;
+  if (cacheTokens > promptTokens) return cacheWrite;
+  if (typeof usage.total_tokens !== 'number') return undefined;
+  const beyondPrompt = usage.total_tokens - promptTokens - (usage.completion_tokens ?? 0);
+  const reasoning = usage.completion_tokens_details?.reasoning_tokens;
+  return beyondPrompt === cacheTokens && beyondPrompt !== reasoning ? cacheWrite : undefined;
 }
 
 export function replay(response: RawResponse): RawChunk[] {
@@ -290,6 +310,7 @@ export function createDecoder(
   const bufferedToolCalls = new Map<number | string, BufferedStreamToolCall>();
   const seenIndexes = new Set<number | string>();
   let lastActiveIndex: number | string | undefined;
+  let selectedReasoningKey = reasoningKey;
   let seenReasoningContent = false;
 
   const closeActiveToolCall = (): void => {
@@ -389,14 +410,21 @@ export function createDecoder(
         const reasoningDetails =
           reasoningKey === undefined ? extractReasoningDetails(delta) : undefined;
         const reasoningStrings = extractReasoningStrings(delta);
-        const detected = reasoningStrings[0];
-        if (reasoningKey === undefined && detected !== undefined) {
-          onReasoningKey?.(detected.key);
+        const reasoning =
+          reasoningStrings.find(
+            (candidate) => candidate.key === selectedReasoningKey && candidate.value.length > 0,
+          ) ??
+          reasoningStrings.find((candidate) => candidate.value.length > 0) ??
+          reasoningStrings.find((candidate) => candidate.key === selectedReasoningKey) ??
+          reasoningStrings[0];
+        if (reasoningKey === undefined && selectedReasoningKey === undefined && reasoning !== undefined) {
+          selectedReasoningKey = reasoning.key;
+          onReasoningKey?.(reasoning.key);
         }
-        for (const reasoning of reasoningStrings) {
-          if (reasoning.key === 'reasoning_content') {
-            seenReasoningContent = true;
-          }
+        if (reasoningStrings.some((candidate) => candidate.key === 'reasoning_content')) {
+          seenReasoningContent = true;
+        }
+        if (reasoning !== undefined) {
           sink.onDelta({
             type: 'think',
             think: reasoning.value,
@@ -474,7 +502,7 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     return {
       kind: 'connection',
       message: cause instanceof Error ? cause.message : error.message,
-      retryable: !isUnreachableConnection(error),
+      retryable: true,
       code:
         typeof cause === 'object' && cause !== null && typeof (cause as { code?: unknown }).code === 'string'
           ? (cause as { code: string }).code
@@ -488,7 +516,8 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     const body = error.error as
       | { code?: unknown; message?: unknown; type?: unknown }
       | undefined;
-    const message = typeof body?.message === 'string' ? body.message : '';
+    const text: unknown = typeof body === 'string' ? body : body?.message;
+    const message = typeof text === 'string' ? text : '';
     const rawCode = error.code ?? body?.code;
     const code = typeof rawCode === 'string' && rawCode.length > 0 ? rawCode : undefined;
     const rawType = error.type ?? body?.type;

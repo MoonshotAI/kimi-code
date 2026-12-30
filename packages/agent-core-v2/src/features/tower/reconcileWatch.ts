@@ -6,7 +6,7 @@ export const TOWER_RECONCILE_TICK_MS = 60_000;
 export const TOWER_RECONCILE_SENDER = 'tower-reconcile';
 export const TOWER_RECONCILE_ALERT_LIMIT = 200;
 
-export type TowerReconcileReason = 'ended-without-complete' | 'ended-without-review' | 'died';
+export type TowerReconcileReason = 'ended-without-complete' | 'ended-without-review' | 'unassigned-review' | 'died';
 
 export interface TowerReconcileLoopView {
   readonly idle: boolean;
@@ -51,9 +51,10 @@ export function collectTowerReconcileGaps(input: {
   readonly runningAgentIds: ReadonlySet<string>;
   readonly loopView: (agentId: string) => TowerReconcileLoopView | undefined;
   readonly hasReviewBy: (agent: TowerRosterEntry, branch: string) => boolean;
+  readonly hasReviewFor: (mission: TowerMission) => boolean;
   readonly alerted: ReadonlySet<string>;
 }): readonly TowerReconcileGap[] {
-  const { state, runningAgentIds, loopView, hasReviewBy, alerted } = input;
+  const { state, runningAgentIds, loopView, hasReviewBy, hasReviewFor, alerted } = input;
   const open = state.missions.filter(
     (mission) => mission.status !== 'merged' && mission.status !== 'abandoned',
   );
@@ -99,6 +100,27 @@ export function collectTowerReconcileGaps(input: {
       agentId: agent.agentId,
       missionId: mission.id,
       subject: `${agent.name.slice(0, 16)} ${mission.id} ${shortReason} — read: tower.worker.transcript({agent_id:"${agent.agentId}"})`,
+    });
+  }
+  for (const mission of completedBuild) {
+    if (mission.blockers.length > 0 || hasReviewFor(mission)) continue;
+    if (mission.tasks.some((task) => !task.done && task.dropped !== true)) continue;
+    const depsClosed = mission.deps.every((dep) => {
+      const dependency = state.missions.find((candidate) => candidate.id === dep);
+      return dependency === undefined || dependency.status === 'merged' || dependency.status === 'abandoned';
+    });
+    if (!depsClosed) continue;
+    const assigned = state.roster.agents.some(
+      (agent) => agent.kind === 'reviewer' && matchesReviewerTarget(agent, mission),
+    );
+    if (assigned) continue;
+    const key = `${mission.id}:unassigned-review:${String(mission.notes.length)}`;
+    if (alerted.has(key)) continue;
+    gaps.push({
+      key,
+      agentId: `mission:${mission.id}:unassigned-review`,
+      missionId: mission.id,
+      subject: `${mission.id} is completed with no review and no reviewer assigned — rebase if needed and spawn a reviewer via tower.spawn (or check tower.gate for ${mission.branch})`,
     });
   }
   return gaps;

@@ -2,6 +2,7 @@ import { watch } from 'vue';
 import {
   FS_DIRECTORY_NOT_FOUND_CODE,
   isDaemonApiError,
+  isGitMissingError,
   isFileTooLargeError,
   type AppSession,
   type FsEntry,
@@ -10,7 +11,12 @@ import {
   type SuggestFilesOptions,
 } from '../../core/api';
 import type { FileItem } from '../../core/client';
-import { createImageObjectUrl, expandWorkspacePathTilde, fileUrlPath, isAbsoluteLocalPath, logWarn, pathRelativeTo, releaseImageObjectUrl, workspaceRootKey } from '../../core/lib';
+import { createImageObjectUrl, expandWorkspacePathTilde, fileUrlPath, isAbsoluteLocalPath, isHomePathInput, logWarn, pathRelativeTo, releaseImageObjectUrl, workspaceRootKey } from '../../core/lib';
+import {
+  noteCreatedLocalImageBlobUrl,
+  noteRevokedLocalImageBlobUrl,
+  registerLocalImageBlobInvalidator,
+} from '../../markdown/lib/localImageUrls';
 import { getClientApi, getDeviceApi } from '../client/api';
 import { filesStore, type FileTreeWorkspaceScope } from '../stores/files';
 import { sessionsStore } from '../stores/sessions';
@@ -23,43 +29,182 @@ const FS_PATH_NOT_FOUND_CODE = 40409;
 const FS_TOO_LARGE_CODE = 41302;
 const IMAGE_READ_MAX_BYTES = 10_485_760;
 const IMAGE_STREAM_MAX_BYTES = 50 * 1024 * 1024;
+const IMAGE_STREAM_MAX_REFRESH_RETRIES = 2;
 const IMAGE_BLOB_CACHE_MAX_ENTRIES = 8;
 const IMAGE_BLOB_CACHE_MAX_BYTES = 64 * 1024 * 1024;
 
-const imageBlobCache = new Map<string, { url: string; bytes: number }>();
+export type ImageBlobInvalidationReason = 'refresh' | 'dispose';
+
+export interface InvalidateImageBlobsOptions {
+  reason?: ImageBlobInvalidationReason;
+}
+
+interface ImageBlobCacheEntry {
+  url: string;
+  bytes: number;
+  sessionId: string;
+}
+
+interface ImageBlobInFlightState {
+  invalidated?: ImageBlobInvalidationReason;
+}
+
+interface ImageBlobInFlightEntry {
+  promise: Promise<string | null>;
+  sessionId: string;
+  token: symbol;
+  state: ImageBlobInFlightState;
+}
+
+interface DeferredBlobRelease {
+  timer: ReturnType<typeof setTimeout>;
+  url: string;
+  sessionId: string;
+  flush: () => void;
+}
+
+const imageBlobCache = new Map<string, ImageBlobCacheEntry>();
+const imageBlobInFlight = new Map<string, ImageBlobInFlightEntry>();
+const deferredBlobReleases = new Set<DeferredBlobRelease>();
+const sessionDisposeEpoch = new Map<string, number>();
 let imageBlobCacheBytes = 0;
+let imageBlobClearEpoch = 0;
+
+function removeCachedImageBlob(key: string, entry: ImageBlobCacheEntry): void {
+  imageBlobCache.delete(key);
+  imageBlobCacheBytes -= entry.bytes;
+  releaseImageObjectUrl(entry.url);
+}
+
+function deferImageBlobRelease(url: string, sessionId: string): void {
+  let released = false;
+  const entry: DeferredBlobRelease = {
+    timer: setTimeout(() => {
+      entry.flush();
+    }, 0),
+    url,
+    sessionId,
+    flush: () => {
+      if (released) return;
+      released = true;
+      clearTimeout(entry.timer);
+      deferredBlobReleases.delete(entry);
+      releaseImageObjectUrl(url);
+    },
+  };
+  deferredBlobReleases.add(entry);
+}
+
+export function invalidateImageBlobUrl(url: string): void {
+  if (!url.startsWith('blob:')) return;
+  for (const [key, entry] of imageBlobCache) {
+    if (entry.url === url) removeCachedImageBlob(key, entry);
+  }
+  for (const pending of deferredBlobReleases) {
+    if (pending.url === url) pending.flush();
+  }
+}
+
+export function invalidateImageBlobsForSession(sessionId: string, options?: InvalidateImageBlobsOptions): void {
+  const reason: ImageBlobInvalidationReason = options?.reason ?? 'dispose';
+  if (reason === 'dispose') {
+    sessionDisposeEpoch.set(sessionId, (sessionDisposeEpoch.get(sessionId) ?? 0) + 1);
+  }
+  for (const [key, entry] of imageBlobCache) {
+    if (entry.sessionId === sessionId) removeCachedImageBlob(key, entry);
+  }
+  for (const [key, entry] of imageBlobInFlight) {
+    if (entry.sessionId !== sessionId) continue;
+    entry.state.invalidated = reason;
+    imageBlobInFlight.delete(key);
+  }
+  for (const pending of deferredBlobReleases) {
+    if (pending.sessionId === sessionId) pending.flush();
+  }
+}
+
+export function clearImageBlobCache(sessionId?: string): void {
+  if (sessionId !== undefined) {
+    invalidateImageBlobsForSession(sessionId, { reason: 'dispose' });
+    return;
+  }
+  imageBlobClearEpoch += 1;
+  sessionDisposeEpoch.clear();
+  for (const [key, entry] of imageBlobCache) {
+    imageBlobCache.delete(key);
+    releaseImageObjectUrl(entry.url);
+  }
+  imageBlobCacheBytes = 0;
+  for (const [key, entry] of imageBlobInFlight) {
+    entry.state.invalidated = 'dispose';
+    imageBlobInFlight.delete(key);
+  }
+  for (const pending of deferredBlobReleases) pending.flush();
+}
+
+registerLocalImageBlobInvalidator(invalidateImageBlobUrl);
 
 function isImageTooLargeError(err: unknown): boolean {
   return isFileTooLargeError(err) || (isDaemonApiError(err) && err.code === FS_TOO_LARGE_CODE);
 }
 
-async function streamImageBlob(key: string, load: () => Promise<Blob>): Promise<string | null> {
+async function streamImageBlob(sessionId: string, key: string, load: () => Promise<Blob>, attempt = 0): Promise<string | null> {
+  if (sessionsStore().activeSessionId !== sessionId) return null;
   const cached = imageBlobCache.get(key);
   if (cached !== undefined) {
     imageBlobCache.delete(key);
     imageBlobCache.set(key, cached);
     return cached.url;
   }
+  const pending = imageBlobInFlight.get(key);
+  if (pending !== undefined) return pending.promise;
   if (typeof URL.createObjectURL !== 'function') return null;
-  try {
-    const blob = await load();
-    if (blob.size > IMAGE_STREAM_MAX_BYTES) return null;
-    const existing = imageBlobCache.get(key);
-    if (existing) return existing.url;
-    const url = createImageObjectUrl(blob);
-    imageBlobCache.set(key, { url, bytes: blob.size });
-    imageBlobCacheBytes += blob.size;
-    while (imageBlobCache.size > IMAGE_BLOB_CACHE_MAX_ENTRIES || (imageBlobCacheBytes > IMAGE_BLOB_CACHE_MAX_BYTES && imageBlobCache.size > 1)) {
-      const oldest = imageBlobCache.entries().next().value;
-      if (oldest === undefined) break;
-      imageBlobCache.delete(oldest[0]);
-      imageBlobCacheBytes -= oldest[1].bytes;
-      releaseImageObjectUrl(oldest[1].url);
+  const token = Symbol('stream-image-blob');
+  const state: ImageBlobInFlightState = {};
+  const clearEpoch = imageBlobClearEpoch;
+  const disposeEpoch = sessionDisposeEpoch.get(sessionId) ?? 0;
+  const task = (async (): Promise<string | null> => {
+    try {
+      const blob = await load();
+      if (imageBlobInFlight.get(key)?.token !== token) {
+        if (
+          state.invalidated === 'refresh' &&
+          attempt < IMAGE_STREAM_MAX_REFRESH_RETRIES &&
+          clearEpoch === imageBlobClearEpoch &&
+          (sessionDisposeEpoch.get(sessionId) ?? 0) === disposeEpoch &&
+          sessionsStore().activeSessionId === sessionId
+        ) {
+          return await streamImageBlob(sessionId, key, load, attempt + 1);
+        }
+        return null;
+      }
+      if (sessionsStore().activeSessionId !== sessionId) return null;
+      const bytes = Number.isFinite(blob.size) ? blob.size : 0;
+      if (bytes > IMAGE_STREAM_MAX_BYTES) return null;
+      const existing = imageBlobCache.get(key);
+      if (existing) return existing.url;
+      let url = '';
+      url = createImageObjectUrl(blob, () => noteRevokedLocalImageBlobUrl(url));
+      noteCreatedLocalImageBlobUrl(url);
+      imageBlobCache.set(key, { url, bytes, sessionId });
+      imageBlobCacheBytes += bytes;
+      while (imageBlobCache.size > IMAGE_BLOB_CACHE_MAX_ENTRIES || (imageBlobCacheBytes > IMAGE_BLOB_CACHE_MAX_BYTES && imageBlobCache.size > 1)) {
+        const oldest = imageBlobCache.entries().next().value;
+        if (oldest === undefined) break;
+        imageBlobCache.delete(oldest[0]);
+        imageBlobCacheBytes -= oldest[1].bytes;
+        deferImageBlobRelease(oldest[1].url, oldest[1].sessionId);
+      }
+      return url;
+    } catch {
+      return null;
     }
-    return url;
-  } catch {
-    return null;
-  }
+  })();
+  imageBlobInFlight.set(key, { promise: task, sessionId, token, state });
+  void task.finally(() => {
+    if (imageBlobInFlight.get(key)?.token === token) imageBlobInFlight.delete(key);
+  });
+  return task;
 }
 
 type SuggestRequest = [input: { query: string; limit: number }, options: SuggestFilesOptions];
@@ -162,6 +307,7 @@ export function useWorkspaceFiles() {
         samePullRequest(s.pullRequest, pr) ? s : { ...s, pullRequest: pr },
       );
     } catch (error) {
+      if (isCurrent()) store.setGitStatusProblem(requestKey, isGitMissingError(error) ? 'unavailable' : 'failed');
       if (!isDaemonApiError(error) || error.code !== FS_DIRECTORY_NOT_FOUND_CODE || !isCurrent()) return;
       if (checkout?.setup.status !== 'ready' || !checkout.path) return;
       const fresh = await getClientApi().getSession(sessionId, options).catch(() => undefined);
@@ -224,6 +370,7 @@ export function useWorkspaceFiles() {
 
   function observeSessionMoves(): () => void {
     function onSessionMoved(sid: string): void {
+      invalidateImageBlobsForSession(sid, { reason: 'refresh' });
       if (sessionsStore().activeSessionId !== sid) {
         store.clearSessionFileTree(sid);
         store.clearSessionGitStatus(sid);
@@ -340,9 +487,9 @@ export function useWorkspaceFiles() {
     const deviceApi = getDeviceApi(hostId);
     let path = /^file:/i.test(candidate) ? fileUrlPath(candidate) : candidate;
     if (path === null) return null;
-    if (path === '~' || path.startsWith('~/')) {
+    if (isHomePathInput(path)) {
       const { home } = await deviceApi.getFsHome();
-      if (!home) return null;
+      if (!home || sessionsStore().activeSessionId !== sid) return null;
       path = expandWorkspacePathTilde(path, home);
     }
 
@@ -355,7 +502,12 @@ export function useWorkspaceFiles() {
       } catch (err) {
         if (!isImageTooLargeError(err)) return null;
       }
-      return streamImageBlob(`${hostId ?? ''}\0${path}`, () => deviceApi.downloadHostFile(path, { maxBytes: IMAGE_STREAM_MAX_BYTES }));
+      if (sessionsStore().activeSessionId !== sid) return null;
+      return streamImageBlob(
+        sid,
+        `${sid}\0host:${hostId ?? ''}\0${path}`,
+        () => deviceApi.downloadHostFile(path, { maxBytes: IMAGE_STREAM_MAX_BYTES }),
+      );
     }
 
     const sessionPath = relative ?? path;
@@ -371,7 +523,8 @@ export function useWorkspaceFiles() {
     } catch (err) {
       if (!isImageTooLargeError(err)) return null;
     }
-    return streamImageBlob(`${sid}\0${sessionPath}`, () =>
+    if (sessionsStore().activeSessionId !== sid) return null;
+    return streamImageBlob(sid, `${sid}\0session:${sessionPath}`, () =>
       api.downloadSessionFile(sid, sessionPath, { allowExternalSymlinks: true, maxBytes: IMAGE_STREAM_MAX_BYTES }),
     );
   }

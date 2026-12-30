@@ -132,6 +132,32 @@ max_context_size = "large"
     expect(await readFile(file, 'utf-8')).toBe(text);
   });
 
+  it('keeps model fold across config reads and drops it from TOML when cleared', async () => {
+    const dir = await makeTempDir();
+    const file = join(dir, 'config.toml');
+    const text = [
+      '[providers.kimi]',
+      'type = "kimi"',
+      '',
+      '[models."kimi/folded"]',
+      'provider = "kimi"',
+      'model = "folded"',
+      'max_context_size = 131072',
+      'fold = true',
+      '',
+    ].join('\n');
+    await writeFile(file, text);
+
+    const config = readConfigFileForUpdate(file);
+    expect(config.models?.['kimi/folded']?.fold).toBe(true);
+    await writeConfigFile(file, config);
+    expect(await readFile(file, 'utf-8')).toBe(text);
+
+    delete config.models?.['kimi/folded']?.fold;
+    await writeConfigFile(file, config);
+    expect(await readFile(file, 'utf-8')).not.toContain('fold = true');
+  });
+
   it('rejects an invalid [loop_control] max_attempts_per_step the way the engine does', async () => {
     const dir = await makeTempDir();
     const file = join(dir, 'config.toml');
@@ -335,6 +361,18 @@ timeout_ms = 20000
       effort: 'low',
       timeout_ms: 20000,
     });
+  });
+
+  it('reads and updates a config file saved with a byte order mark', async () => {
+    const filePath = join(await makeTempDir(), 'config.toml');
+    await writeFile(filePath, '\uFEFF# team defaults\ndefault_model = "acme/old"\n', 'utf-8');
+
+    const { config, fileWarnings } = loadRuntimeConfigSafe(filePath, {});
+    expect(fileWarnings).toEqual([]);
+    expect(config.defaultModel).toBe('acme/old');
+
+    await writeConfigFile(filePath, { ...config, defaultModel: 'acme/new' });
+    expect(await readFile(filePath, 'utf-8')).toContain('# team defaults\ndefault_model = "acme/new"\n');
   });
 
   it('preserves comments and table order in writeConfigFile when updating config', async () => {

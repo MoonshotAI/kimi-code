@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { DisplayBlock, ApprovalResponse } from "shared/legacy-sdk";
+import type { DisplayBlock, ApprovalResponse, ApprovalResponseDetail } from "shared/legacy-sdk";
 import { bridge } from "@/services";
 
 export interface ApprovalRequest {
@@ -15,7 +15,7 @@ interface ApprovalState {
   pending: ApprovalRequest[];
   addRequest: (request: ApprovalRequest) => void;
   removeRequest: (id: string) => void;
-  respondToRequest: (id: string, response: ApprovalResponse) => Promise<void>;
+  respondToRequest: (id: string, response: ApprovalResponse, detail?: ApprovalResponseDetail) => Promise<void>;
   clearRequests: () => void;
 }
 
@@ -30,8 +30,8 @@ export const useApprovalStore = create<ApprovalState>((set, get) => ({
     set((s) => ({ pending: s.pending.filter((r) => r.id !== id) }));
   },
 
-  respondToRequest: async (id, response) => {
-    await bridge.respondApproval(id, response);
+  respondToRequest: async (id, response, detail) => {
+    await bridge.respondApproval(id, response, detail);
     get().removeRequest(id);
   },
 

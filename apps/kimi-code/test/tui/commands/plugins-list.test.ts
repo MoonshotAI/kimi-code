@@ -3,7 +3,8 @@ import { stripVTControlCharacters } from 'node:util';
 import type { PluginInfo } from '@moonshot-ai/kimi-code-sdk';
 import { describe, expect, it } from 'vitest';
 
-import { buildPluginsInfoLines, buildPluginsListLines } from '#/tui/components/messages/plugins-status-panel';
+import { pluginsInfoParts, pluginsListParts } from '#/tui/components/messages/plugins-status-panel';
+import { styledPanelLine } from '#/tui/components/messages/usage-panel';
 
 const DEMO: PluginInfo = {
   id: 'demo',
@@ -29,9 +30,9 @@ const DEMO: PluginInfo = {
 } as PluginInfo;
 
 const listed = (plugin: Partial<PluginInfo>) =>
-  buildPluginsListLines({ plugins: [{ ...DEMO, ...plugin }] }).map(stripVTControlCharacters);
+  pluginsListParts({ plugins: [{ ...DEMO, ...plugin }] }).map(styledPanelLine).map(stripVTControlCharacters);
 const described = (plugin: Partial<PluginInfo>) =>
-  buildPluginsInfoLines({ info: { ...DEMO, ...plugin } }).map(stripVTControlCharacters);
+  pluginsInfoParts({ info: { ...DEMO, ...plugin } }).map(styledPanelLine).map(stripVTControlCharacters);
 const zip = (originalSource: string) => ({ source: 'zip-url', originalSource }) as const;
 const github = {
   source: 'github',

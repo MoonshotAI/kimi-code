@@ -14,7 +14,6 @@ import {
   createCwdAssumedResolver,
   type StatusGlyphStatus,
 } from '../../features';
-import { useKimiWebClient } from '../../client/client';
 import { basename, isApplePlatform } from '../../core/lib';
 import {
   approvalDecisionName,
@@ -22,6 +21,7 @@ import {
   type ApprovalVia,
 } from '../../lib/approvalTelemetry';
 import { track } from '../../client/contracts';
+import { useConversationStatus } from '../../client/composables';
 
 const props = defineProps<{
   block: ApprovalBlock;
@@ -35,9 +35,8 @@ const emit = defineEmits<{
 }>();
 
 const panelApi = inject(panelApiKey, undefined);
-
-const client = useKimiWebClient();
-const assumedFilePathResolver = computed(() => createCwdAssumedResolver(client.status.value.cwd));
+const { status } = useConversationStatus();
+const assumedFilePathResolver = computed(() => createCwdAssumedResolver(status.value.cwd));
 
 const { t } = useI18n();
 
@@ -376,7 +375,7 @@ onUpdated(updateScrollSeams);
     <div class="ah" :class="{ clickable: minimized }" @click="expandFromBar">
       <span class="adot" aria-hidden="true" />
       <span class="akind">{{ title() }}</span>
-      <Badge v-if="agentName && !minimized" variant="neutral" size="sm">{{ t('approval.subagentBadge', { name: agentName }) }}</Badge>
+      <Badge v-if="agentName && !minimized" size="sm">{{ t('approval.subagentBadge', { name: agentName }) }}</Badge>
       <Transition name="apeek">
         <span v-if="minimized && peek" class="apeek">{{ peek }}</span>
       </Transition>

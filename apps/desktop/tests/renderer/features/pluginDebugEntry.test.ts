@@ -32,7 +32,6 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
       installedRows: computed(() => []),
       installedGroups: computed(() => ({ marketplace: [], custom: [] })),
       installRow: vi.fn(),
-      reinstallPlugin: vi.fn(),
       loadPluginCapabilities: fakes.loadPluginCapabilities,
       getGovernance: vi.fn(),
       approvePendingPermissions: vi.fn(),
@@ -134,7 +133,9 @@ describe('Plugin debug window entry points', () => {
       loaded: true,
       loading: false,
       error: null,
+      errorKind: null,
       catalogError: null,
+      catalogErrorKind: null,
       unsupported: false,
       capabilitiesUnsupported: false,
       capabilitiesLoadFailed: false,
@@ -259,6 +260,10 @@ describe('Plugin debug window entry points', () => {
     moreBtn?.click();
     await nextTick();
 
+    const menuLabels = [...document.body.querySelectorAll<HTMLElement>('.plugin-actions__menu .ui-menu-item')]
+      .map((item) => item.textContent?.trim());
+    expect(menuLabels).toEqual(['查看详情', '重载', '调试窗口', '卸载插件']);
+
     const reloadMenuItem = document.body.querySelector<HTMLButtonElement>(
       '[data-testid="plugin-menu-reload"]',
     );
@@ -288,5 +293,27 @@ describe('Plugin debug window entry points', () => {
     inlineReloadBtn?.click();
     await nextTick();
     expect(fakes.reloadPluginSandbox).toHaveBeenCalledExactlyOnceWith('git-plugin');
+
+    app?.unmount();
+    host?.remove();
+    vi.clearAllMocks();
+
+    fakes.shelfState.uiPluginsEnabled = false;
+    const localModifiedRow = makeInstalledRow({
+      installedPlugin: {
+        ...makeInstalledRow().installedPlugin!,
+        source: 'local-path',
+        originalSource: '/Users/dev/demo-plugin',
+        locallyModified: true,
+      },
+      displayName: 'Demo Plugin',
+    });
+    const disabledLocalEl = mountComponent(() => h(PluginActions, { row: localModifiedRow }));
+    await nextTick();
+
+    expect(disabledLocalEl.querySelector('[data-testid="plugin-reload-btn"]')).toBeNull();
+    disabledLocalEl.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')?.click();
+    await nextTick();
+    expect(document.body.querySelector('[data-testid="plugin-menu-reload"]')).toBeNull();
   });
 });

@@ -6,10 +6,6 @@ export interface SubagentModelPoolSnapshot {
   readonly models: Readonly<Record<string, string>>;
 }
 
-export interface SubagentChangesInput {
-  readonly previousSubagentNames?: readonly string[];
-}
-
 export interface BeliefsSeed {
   readonly agentsMd: string;
   readonly agentsMdPaths: readonly string[];
@@ -17,16 +13,12 @@ export interface BeliefsSeed {
 }
 
 export interface ReloadNotificationGuard {
-  readonly previousSubagentNames: readonly string[];
   restoreAfterFailure(): Promise<void>;
 }
 
 export interface IAgentChangeNotifierService {
   readonly _serviceBrand: undefined;
-  notifyAgentsMdChanges(): Promise<void>;
-  notifySubagentChanges(input?: SubagentChangesInput): Promise<void>;
-  notifyWorkspaceDirsChanges(): Promise<void>;
-  notifyAllChanges(input?: SubagentChangesInput): Promise<void>;
+  notifyAllChanges(): Promise<void>;
   prepareForReload(): ReloadNotificationGuard;
   seedBeliefs(seed: BeliefsSeed): Promise<void>;
   syncAgentsMdSnapshot(loaded: LoadedAgentsMd): Promise<void>;

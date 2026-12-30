@@ -16,6 +16,7 @@ scenario(
     await product.background();
     await product.waitIdle();
     await product.expectReply('The build runs in the background.');
+    await product.expectTool({ name: 'Bash', target: command, status: 'done' });
     await product.expectTask({ description, status: 'running' });
 
     await workspace.write('gate.txt', '');

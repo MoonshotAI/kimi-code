@@ -5,7 +5,7 @@ import { createKimiI18n } from '../../src/renderer/i18n';
 import { buildWholeFileDiffLines, type ChatTurn, type QueuedPromptView } from '../../src/renderer/core/client';
 import { draftStorageKey } from '../../src/renderer/core/lib';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
-import { FetchTurnFileContentKey, ModelDisplayKey, SubagentEffortKey } from '../../src/renderer/client/contracts';
+import { ModelDisplayKey, SubagentEffortKey } from '../../src/renderer/client/contracts';
 import { panelApiKey } from '../../src/renderer/client/panel';
 import { usePanelTabs } from '../../src/renderer/client/composables';
 import { sessionsStore, workspacesStore } from '../../src/renderer/client/stores';
@@ -18,17 +18,24 @@ interface QueueActions {
 }
 
 const mocks = vi.hoisted(() => ({
-  client: null as unknown,
+  client: {} as Record<string, unknown>,
   queueActions: null as QueueActions | null,
   composer: {} as Record<string, unknown>,
   agentMounts: 0,
   syncBounds: (() => {}) as () => void,
 }));
 
+vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../src/renderer/client/stores')>()),
+    sessionShellStore: () => vue.reactive({ sessionLoading: mocks.client.sessionLoading, mainView: mocks.client.mainView }),
+    promptStore: () => vue.reactive({ draftEntryNonce: mocks.client.draftEntryNonce, draftEntry: mocks.client.draftEntry }),
+  };
+});
 vi.mock('../../src/renderer/client/client', () => ({
   sessionObservationOptions: () => ({}),
   turnFileChangesFetcher: () => async () => [],
-  useKimiWebClient: () => mocks.client,
 }));
 
 vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({
@@ -121,12 +128,52 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
     rejectTrust: vi.fn(),
     gateSubmitForTrust: () => true,
   }),
+  useSessionActions: () => ({ forkSession: mocks.client.forkSession }),
+  useSidebarSessionLists: () => ({ recentSessionsForWorkspace: mocks.client.recentSessionsForWorkspace }),
+  useSessionViews: () => ({ activeSessionArchived: mocks.client.activeSessionArchived }),
+  useConversationStatus: () => ({ status: mocks.client.status }),
+  useQueuedPrompts: () => ({ queued: mocks.client.queued }),
+  useSideChat: () => ({
+    sideChatRunningOf: mocks.client.sideChatRunningOf,
+    sideChatSendingOf: mocks.client.sideChatSendingOf,
+    sideChatTargetsOfSession: mocks.client.sideChatTargetsOfSession,
+    sideChatTurnsOf: mocks.client.sideChatTurnsOf,
+    sideChatTurnErrorOf: mocks.client.sideChatTurnErrorOf,
+  }),
+  usePromptPipeline: () => ({ reorderQueue: mocks.client.reorderQueue, unqueue: mocks.client.unqueue }),
+  useCompactionStatus: () => ({ compaction: mocks.client.compaction }),
+  useSessionActivity: () => ({
+      activity: mocks.client.activity,
+      turnActive: mocks.client.turnActive,
+      activeTurnEnd: mocks.client.activeTurnEnd,
+      isStartingFirstPrompt: mocks.client.isStartingFirstPrompt,
+      activeTurnRetry: mocks.client.activeTurnRetry,
+      activeTurnError: mocks.client.activeTurnError,
+    }),
+  useConversationViews: () => ({
+      loadingMoreMessages: mocks.client.loadingMoreMessages,
+      loadOlderMessages: mocks.client.loadOlderMessages,
+      sessionPlans: mocks.client.sessionPlans,
+      todos: mocks.client.todos,
+      goal: mocks.client.goal,
+      hasMoreMessages: mocks.client.hasMoreMessages,
+    }),
+  usePendingInteractions: () => ({ questions: mocks.client.questions, pendingApprovals: mocks.client.pendingApprovals }),
+  useMainTranscript: () => ({ turns: mocks.client.turns }),
+  useConversations: () => ({ auxiliaryConversations: mocks.client.auxiliaryConversations }),
+  useTaskViews: () => ({ activeAppTasks: mocks.client.activeAppTasks, tasks: mocks.client.tasks }),
+  useActiveSession: () => ({
+      activeSessionEnvironment: mocks.client.activeSessionEnvironment,
+      activeSessionWorktree: mocks.client.activeSessionWorktree,
+      activeSessionId: mocks.client.activeSessionId,
+    }),
 }));
 
 import ConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';
 import PanelTabs from '../../src/renderer/components/panel/PanelTabs.vue';
 import { useLayoutMotion } from '../../src/renderer/composables/useLayoutMotion';
 import appSource from '../../src/renderer/App.vue?raw';
+import conversationPaneSource from '../../src/renderer/components/chat/ConversationPane.vue?raw';
 import chatHeaderSource from '../../src/renderer/components/chat/ChatHeader.vue?raw';
 
 class TestWorker {
@@ -291,7 +338,6 @@ afterEach(() => {
 function mountShell(options: {
   withPanelTabs?: boolean;
   queued?: QueuedPromptView[];
-  fetchContent?: (turnId: number, path: string, phase: 'start' | 'end', sessionId?: string) => Promise<{ version: number; content: string }>;
 }) {
   host = document.createElement('div');
   document.body.append(host);
@@ -348,7 +394,6 @@ function mountShell(options: {
   app.provide(panelApiKey, undefined);
   app.provide(ModelDisplayKey, (alias: string | undefined) => alias);
   app.provide(SubagentEffortKey, () => undefined);
-  if (options.fetchContent) app.provide(FetchTurnFileContentKey, options.fetchContent);
   app.mount(host);
   return { panel, host, motion };
 }
@@ -429,6 +474,24 @@ describe('session switch panel transitions', () => {
     panel.openFilesPanel();
     await nextTick();
     expect(host.querySelector('.session-info-slide-leave-active')).not.toBeNull();
+  });
+
+  it('starts the session info slide together with the panel, before the next frame', async () => {
+    const { panel, host } = mountShell({ withPanelTabs: true });
+    panel.openFilesPanel();
+    await nextTick();
+    expect(host.querySelector('.global-preview.open.moving')).not.toBeNull();
+    expect(host.querySelector('.session-info-slide-leave-active.is-sidebar')).not.toBeNull();
+    expect(conversationPaneSource).toMatch(/\.session-info-slide-leave-active\.is-sidebar \{\s*width: 0;\s*\}/);
+    await settleTransitions();
+    finishPanelSlide(host.querySelector('.global-preview')!);
+    await nextTick();
+
+    panel.closeAllTabs();
+    await nextTick();
+    expect(host.querySelector('.global-preview.moving:not(.open)')).not.toBeNull();
+    expect(host.querySelector('.session-info-slide-enter-active.is-sidebar')).not.toBeNull();
+    expect(host.querySelector('.session-info-slide-enter-from')).toBeNull();
   });
 
   it('keeps one beside-the-panel session info choice across sessions', async () => {
@@ -569,68 +632,5 @@ describe('session switch panel transitions', () => {
     expect(appSource).toMatch(/\.app\.layout-moving:not\(\.mobile\) :deep\(\.chat-header\),\s*\.app\.layout-moving:not\(\.mobile\) :deep\(\.session-admin \.sa-head\)\s*\{\s*transition: padding-left var\(--motion-layout\), padding-right var\(--motion-layout\);\s*\}/);
     expect(appSource).not.toMatch(/\.app:not\(\.mobile\) :deep\(\.chat-header\)\s*\{\s*transition/);
     expect(chatHeaderSource).not.toMatch(/\.chat-header\)\s*\{\s*transition/);
-  });
-
-  it('does not evict cached agent panels when browsing more than six turn diffs', async () => {
-    const fetchContent = vi.fn(async (_turnId: number, path: string, phase: 'start' | 'end') => ({
-      version: 1,
-      content: phase === 'start' ? '' : `${path}\n`,
-    }));
-    const { panel, host } = mountShell({ withPanelTabs: true, fetchContent });
-    panel.openAgentPanel('agent-1');
-    const agentTabId = panel.activeTabId.value!;
-    await nextTick();
-    const agentButton = host.querySelector<HTMLButtonElement>('.test-agent-panel')!;
-    agentButton.click();
-    await nextTick();
-    expect(agentButton.getAttribute('data-expanded')).toBe('true');
-    expect(mocks.agentMounts).toBe(1);
-
-    for (let index = 0; index < 7; index += 1) {
-      panel.openTurnDiff({
-        turnId: 'turn-1',
-        daemonTurnId: 1,
-        sessionId: 'session-a',
-        cwd: '/repo',
-        change: { path: `src/file-${index}.ts`, added: 1, removed: 0 },
-      });
-      await vi.waitFor(() => expect(host.querySelector('.row-add .hl-text')?.textContent).toBe(`src/file-${index}.ts`));
-    }
-
-    panel.activateTab(agentTabId);
-    await nextTick();
-    expect(host.querySelector('.test-agent-panel')?.getAttribute('data-expanded')).toBe('true');
-    expect(mocks.agentMounts).toBe(1);
-  });
-
-  it('keeps the rendered turn diff and its header actions when switching away and back', async () => {
-    const fetchContent = vi.fn(async (_turnId: number, _path: string, phase: 'start' | 'end') => ({
-      version: 1,
-      content: phase === 'start' ? 'export const a = 1;\n' : 'export const a = 2;\n',
-    }));
-    const { panel, host } = mountShell({ withPanelTabs: true, fetchContent });
-    panel.openTurnDiff({
-      turnId: 'turn-1',
-      daemonTurnId: 1,
-      sessionId: 'session-a',
-      cwd: '/repo',
-      change: { path: 'src/index.ts', added: 1, removed: 1 },
-    });
-    await vi.waitFor(() => expect(host.querySelector('.row-add .hl-text')?.textContent).toBe('export const a = 2;'));
-    const wrapButton = host.querySelector<HTMLButtonElement>('[aria-label="Enable word wrap"]')!;
-    wrapButton.click();
-    await nextTick();
-    expect(wrapButton.getAttribute('aria-pressed')).toBe('true');
-    expect(fetchContent).toHaveBeenCalledTimes(2);
-
-    activeSessionId.value = 'session-b';
-    await nextTick();
-    activeSessionId.value = 'session-a';
-    await nextTick();
-
-    expect(host.textContent).not.toContain('Loading this turn’s changes…');
-    expect(host.querySelector('.row-add .hl-text')?.textContent).toBe('export const a = 2;');
-    expect(host.querySelector('[aria-label="Disable word wrap"]')?.getAttribute('aria-pressed')).toBe('true');
-    expect(fetchContent).toHaveBeenCalledTimes(2);
   });
 });

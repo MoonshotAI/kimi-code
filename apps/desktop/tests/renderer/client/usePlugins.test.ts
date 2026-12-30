@@ -30,6 +30,7 @@ import {
 } from '../../../src/renderer/core/api';
 import {
   usePlugins,
+  usePluginRowStates,
   __resetPluginsForTests,
   __setSettleTimersForTests,
   canReinstallBrokenPlugin,
@@ -120,7 +121,9 @@ function resetState(): void {
   state.catalogLoaded = false;
   state.loading = false;
   state.error = null;
+  state.errorKind = null;
   state.catalogError = null;
+  state.catalogErrorKind = null;
   state.unsupported = false;
   state.capabilitiesUnsupported = false;
   state.capabilitiesLoadFailed = false;
@@ -211,8 +214,50 @@ describe('usePlugins', () => {
 
     await refresh(true);
     expect(state.catalogError).toBeNull();
+    expect(state.catalogErrorKind).toBeNull();
     expect(state.entries.map((e) => e.id)).toEqual(['vercel-plugin']);
     expect(installedGroups.value.custom.map((row) => row.id)).toEqual(['my-local']);
+  });
+
+  it('classifies list load failures as network or other errors', async () => {
+    apiMock.listPluginMarketplace.mockRejectedValueOnce(
+      new DaemonApiError({
+        code: 50001,
+        msg: 'Plugin marketplace is unavailable: Plugin marketplace returned HTTP 503',
+        requestId: 'r',
+        details: { reason: 'network' },
+      }),
+    );
+    apiMock.listPlugins.mockRejectedValueOnce(
+      new DaemonNetworkError({
+        message: 'Network error calling GET /plugins',
+        cause: new Error('ECONNREFUSED'),
+        method: 'GET',
+        path: '/plugins',
+        url: 'http://x/plugins',
+        requestId: 'r',
+        phase: 'fetch',
+        timeoutMs: 0,
+      }),
+    );
+    const { state, refresh } = usePlugins();
+
+    await refresh();
+    expect(state.catalogErrorKind).toBe('network');
+    expect(state.errorKind).toBe('network');
+
+    apiMock.listPluginMarketplace.mockRejectedValueOnce(
+      new DaemonApiError({
+        code: 50001,
+        msg: 'Plugin marketplace is unavailable: Stored token for "kimi-code" was rejected; re-login required.',
+        requestId: 'r',
+      }),
+    );
+    apiMock.listPlugins.mockRejectedValueOnce(new Error('Plugin state failed to load: bad json'));
+
+    await refresh(true);
+    expect(state.catalogErrorKind).toBe('other');
+    expect(state.errorKind).toBe('other');
   });
 
   it('keeps only installed management after a cold-start catalog failure', async () => {
@@ -2469,4 +2514,154 @@ describe('useCodeMembership', () => {
       probe.mockRestore();
     },
   );
+
+  it('passes grantPermissions: true when reloading a local-path plugin via reloadLocalPlugin', async () => {
+    const localSummary: AppPluginSummary = {
+      id: 'local-board',
+      displayName: 'Local Board',
+      version: '0.1.0',
+      enabled: true,
+      state: 'ok',
+      skillCount: 0,
+      mcpServerCount: 0,
+      enabledMcpServerCount: 0,
+      hookCount: 0,
+      commandCount: 0,
+      hasErrors: false,
+      source: 'local-path',
+      origin: 'custom',
+      installedAt: '2026-12-23T00:00:00.000Z',
+      originalSource: '/tmp/local-board',
+    };
+    const plugins = usePlugins();
+    plugins.state.installed = [localSummary];
+    apiMock.installPlugin.mockResolvedValueOnce({
+      ...localSummary,
+      updatedAt: '2026-12-23T00:01:00.000Z',
+    });
+
+    const updated = await plugins.reloadLocalPlugin('local-board');
+    expect(updated?.id).toBe('local-board');
+    expect(apiMock.installPlugin).toHaveBeenCalledWith(
+      { source: '/tmp/local-board', grantPermissions: true },
+      { overwrite: true },
+    );
+  });
+
+  it('computes pendingAuth warning badge without duplicate OAuth actionLabel for initial and enabled incremental UI pending approvals', async () => {
+    const { computed, reactive } = await import('vue');
+    const makeInstalledRow = (plugin: AppPluginSummary): PluginViewModel => ({
+      id: plugin.id,
+      installId: plugin.id,
+      installedPlugin: plugin,
+      capabilityRequired: false,
+      capabilityUnavailable: false,
+      cloudOnly: false,
+      official: false,
+      displayName: plugin.displayName || plugin.id,
+      updateAvailable: false,
+    });
+
+    const basePlugin: AppPluginSummary = {
+      id: 'ui-ext',
+      displayName: 'UI Ext',
+      version: '0.1.0',
+      enabled: false,
+      state: 'ok',
+      skillCount: 0,
+      mcpServerCount: 1,
+      enabledMcpServerCount: 1,
+      hookCount: 0,
+      commandCount: 0,
+      hasErrors: false,
+      source: 'zip-url',
+      origin: 'custom',
+      installedAt: '2026-12-23T00:00:00.000Z',
+    };
+
+    const initialUnapprovedDisabled = makeInstalledRow({
+      ...basePlugin,
+      id: 'initial-disabled',
+      enabled: false,
+      uiGovernance: {
+        pluginId: 'initial-disabled',
+        trustLevel: 'sandbox',
+        localProcessTrusted: true,
+        declaredPermissions: { scopes: ['session:read'] },
+        grantedPermissions: {},
+        pendingPermissions: { scopes: ['session:read'] },
+        hasPendingPermissions: true,
+        disabledCapabilities: [],
+        effectivePermissions: {},
+        scopeMode: 'all',
+        enabledWorkspaceIds: [],
+        settingsSchema: [],
+        settings: {},
+        secretSetKeys: [],
+        dataDirBytes: 0,
+      },
+    });
+
+    const incrementalEnabled = makeInstalledRow({
+      ...basePlugin,
+      id: 'delta-enabled',
+      enabled: true,
+      uiGovernance: {
+        pluginId: 'delta-enabled',
+        trustLevel: 'sandbox',
+        localProcessTrusted: true,
+        declaredPermissions: { scopes: ['session:read', 'workspace:read'] },
+        grantedPermissions: { scopes: ['session:read'] },
+        pendingPermissions: { scopes: ['workspace:read'] },
+        hasPendingPermissions: true,
+        disabledCapabilities: [],
+        effectivePermissions: { scopes: ['session:read'] },
+        scopeMode: 'all',
+        enabledWorkspaceIds: [],
+        settingsSchema: [],
+        settings: {},
+        secretSetKeys: [],
+        dataDirBytes: 0,
+      },
+    });
+
+    const incrementalDisabled = makeInstalledRow({
+      ...incrementalEnabled,
+      id: 'delta-disabled',
+      installedPlugin: {
+        ...incrementalEnabled.installedPlugin!,
+        id: 'delta-disabled',
+        enabled: false,
+      },
+    });
+
+    const oauthStates = reactive<Record<string, any>>({
+      'plugin-delta-enabled:srv': { status: 'oauth-required', phase: 'idle' },
+    });
+
+    const rowStates = usePluginRowStates(
+      computed(() => [initialUnapprovedDisabled, incrementalEnabled, incrementalDisabled]),
+      {
+        cuPermissionWaiting: { value: false },
+        openWebBridgeGuide: vi.fn(),
+        requestCuPermissionsFromList: vi.fn(async () => {}),
+      },
+      {
+        states: oauthStates,
+        refresh: vi.fn(async () => {}),
+        authorizePlugin: vi.fn(async () => {}),
+        cancel: vi.fn(),
+      },
+    );
+
+    const initialAttention = rowStates.attentionFor(initialUnapprovedDisabled);
+    expect(initialAttention?.badge?.tone).toBe('warning');
+    expect(initialAttention?.actionLabel).toBeUndefined();
+
+    const deltaEnabledAttention = rowStates.attentionFor(incrementalEnabled);
+    expect(deltaEnabledAttention?.badge?.tone).toBe('warning');
+    expect(deltaEnabledAttention?.actionLabel).toBeUndefined();
+
+    expect(rowStates.attentionFor(incrementalDisabled)).toBeUndefined();
+  });
 });

@@ -249,7 +249,12 @@ vi.mock('electron', () => {
     shell: { openExternal: vi.fn() },
   };
 });
-vi.mock('../../../src/main/server/connect', () => ({ connect: mocks.connect }));
+vi.mock('../../../src/main/server/connect', () => ({
+  connect: mocks.connect,
+  isRendererSettled: () => true,
+  onRendererSettled: vi.fn(),
+  showWhenServerStalls: vi.fn(),
+}));
 vi.mock('../../../src/main/browser/downloads', () => ({ installDownloadHandler: mocks.installDownloadHandler }));
 vi.mock('../../../src/main/shell/external-links', () => ({ installExternalLinkGuard: mocks.installExternalLinkGuard }));
 vi.mock('../../../src/main/app/permissions', () => ({ installPermissionHandler: mocks.installPermissionHandler }));
@@ -259,6 +264,7 @@ vi.mock('../../../src/main/server/server-auth', () => ({
   registerAppWebContents: mocks.registerAppWebContents,
 }));
 vi.mock('../../../src/main/diagnostics/log', () => ({
+  diagnosticRoots: () => ['/tmp/kimi-window-test/logs'],
   log: { info: mocks.logInfo, error: vi.fn(), warn: vi.fn() },
   logStartup: mocks.logStartup,
   onStartupStep: (listener: (entry: { step: string }) => void) => {
@@ -541,6 +547,25 @@ describe('window lifecycle telemetry', () => {
     expect(win.hide).toHaveBeenCalledOnce();
   });
 
+  it('leaves full screen before hiding on close, and stays when the user opened it again meanwhile', async () => {
+    const { showMainWindow } = await import('../../../src/main/window/main-window');
+    showMainWindow();
+    const win = lastWindow() as FakeWindowHandle & { isFullScreen(): boolean; setFullScreen: ReturnType<typeof vi.fn> };
+    vi.spyOn(win, 'isFullScreen').mockReturnValue(true);
+    const event = { preventDefault: vi.fn() };
+    win.emit('close', event);
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    expect(win.setFullScreen).toHaveBeenCalledExactlyOnceWith(false);
+    expect(win.hide).not.toHaveBeenCalled();
+    win.emit('leave-full-screen');
+    expect(win.hide).toHaveBeenCalledOnce();
+
+    win.emit('close', event);
+    showMainWindow();
+    win.emit('leave-full-screen');
+    expect(win.hide).toHaveBeenCalledOnce();
+  });
+
   it("tracks 'hidden' with reason 'deactivate' on minimize", async () => {
     const { showMainWindow } = await import('../../../src/main/window/main-window');
     showMainWindow();
@@ -596,11 +621,9 @@ describe('window lifecycle telemetry', () => {
     win.webContents.emit('did-finish-load');
     expect(phases()).toEqual(['window_shown', 'renderer_loaded', 'renderer_ready']);
 
-    for (const call of mocks.trackDesktopEvent.mock.calls) {
-      if (call[0] === 'startup_timing') {
-        expect((call[1] as { duration_ms: number }).duration_ms).toEqual(expect.any(Number));
-      }
-    }
+    expect(mocks.trackDesktopEvent.mock.calls.filter((call) => call[0] === 'startup_timing').map((call) => call[1])).toEqual(
+      ['window_shown', 'renderer_loaded', 'renderer_ready'].map((phase) => ({ phase, duration_ms: expect.any(Number), engine_process: 'utility' })),
+    );
   });
 
   it('ignores transient data: pages when reporting renderer_loaded', async () => {
@@ -939,32 +962,54 @@ describe('window lifecycle telemetry', () => {
     }
   });
 
-  it('reloads a crashed renderer after the grace period and bounds rapid recovery attempts', async () => {
-    const { showMainWindow } = await import('../../../src/main/window/main-window');
+  it('reloads a crashed renderer with crash-recovery marker, shows a recovery screen once attempts are exhausted, and recovers from it on reload', async () => {
+    const { showMainWindow, reloadMainWindow } = await import('../../../src/main/window/main-window');
     showMainWindow();
     const win = lastWindow() as unknown as {
-      webContents: { emit(event: string, ...args: unknown[]): void; reload: ReturnType<typeof vi.fn> };
+      webContents: {
+        emit(event: string, ...args: unknown[]): void;
+        getURL: () => string;
+        loadURL: ReturnType<typeof vi.fn<(url: string) => Promise<void>>>;
+        reload: ReturnType<typeof vi.fn>;
+      };
     };
+    let activeUrl = 'app://renderer/sessions/session_abc';
+    win.webContents.getURL = () => activeUrl;
+    win.webContents.loadURL.mockClear();
+    win.webContents.loadURL.mockImplementation((url: string) => {
+      activeUrl = url;
+      return Promise.resolve();
+    });
     vi.useFakeTimers();
     try {
       win.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: -1 });
       vi.advanceTimersByTime(4_999);
-      expect(win.webContents.reload).not.toHaveBeenCalled();
+      expect(win.webContents.loadURL).not.toHaveBeenCalled();
       vi.advanceTimersByTime(1);
-      expect(win.webContents.reload).toHaveBeenCalledTimes(1);
+      expect(win.webContents.loadURL).toHaveBeenCalledTimes(1);
+      expect(win.webContents.loadURL).toHaveBeenLastCalledWith('app://renderer/sessions/session_abc?kimi_crash_recovery=1');
 
       win.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: -1 });
       vi.advanceTimersByTime(5_000);
-      expect(win.webContents.reload).toHaveBeenCalledTimes(2);
+      expect(win.webContents.loadURL).toHaveBeenCalledTimes(2);
+      expect(win.webContents.loadURL).toHaveBeenLastCalledWith('app://renderer/sessions/session_abc?kimi_crash_recovery=1');
+
       win.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: -1 });
       vi.advanceTimersByTime(5_000);
-      expect(win.webContents.reload).toHaveBeenCalledTimes(2);
+      expect(win.webContents.loadURL).toHaveBeenCalledTimes(3);
+      expect(activeUrl.startsWith('data:text/html')).toBe(true);
+      expect(decodeURIComponent(activeUrl)).toContain('kimi-screen-action:reload-renderer');
+
+      reloadMainWindow();
+      expect(win.webContents.loadURL).toHaveBeenCalledTimes(4);
+      expect(win.webContents.loadURL).toHaveBeenLastCalledWith('app://renderer/sessions/session_abc?kimi_crash_recovery=1');
 
       win.webContents.emit('did-finish-load', true);
       vi.advanceTimersByTime(60_000);
       win.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: -1 });
       vi.advanceTimersByTime(5_000);
-      expect(win.webContents.reload).toHaveBeenCalledTimes(3);
+      expect(win.webContents.loadURL).toHaveBeenCalledTimes(5);
+      expect(win.webContents.loadURL).toHaveBeenLastCalledWith('app://renderer/sessions/session_abc?kimi_crash_recovery=1');
     } finally {
       vi.useRealTimers();
     }
@@ -1090,6 +1135,7 @@ describe('window lifecycle telemetry', () => {
     const win = lastWindow() as unknown as {
       webContents: {
         emit(event: string, ...args: unknown[]): void;
+        loadURL: ReturnType<typeof vi.fn<(url: string) => Promise<void>>>;
         reload: ReturnType<typeof vi.fn>;
         forcefullyCrashRenderer: ReturnType<typeof vi.fn>;
       };
@@ -1106,6 +1152,7 @@ describe('window lifecycle telemetry', () => {
         win.webContents.emit('render-process-gone', {}, { reason: 'killed', exitCode: 1 });
       });
       win.webContents.reload.mockClear();
+      win.webContents.loadURL.mockClear();
 
       reloadMainWindow();
       expect(win.webContents.forcefullyCrashRenderer).toHaveBeenCalledOnce();
@@ -1116,13 +1163,14 @@ describe('window lifecycle telemetry', () => {
 
       vi.advanceTimersByTime(5_000);
       expect(win.webContents.reload).toHaveBeenCalledTimes(1);
+      expect(win.webContents.loadURL).not.toHaveBeenCalled();
 
       win.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: -1 });
       vi.advanceTimersByTime(5_000);
-      expect(win.webContents.reload).toHaveBeenCalledTimes(2);
+      expect(win.webContents.loadURL).toHaveBeenCalledTimes(1);
       win.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: -1 });
       vi.advanceTimersByTime(5_000);
-      expect(win.webContents.reload).toHaveBeenCalledTimes(3);
+      expect(win.webContents.loadURL).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
     }

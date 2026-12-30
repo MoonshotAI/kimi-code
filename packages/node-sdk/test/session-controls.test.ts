@@ -59,9 +59,9 @@ describe('modes of a session', () => {
   });
 
   test('send the chosen thinking effort with the next request', async ({ harness, model, testHome }) => {
-    await harness.setConfig({
+    await harness.setConfig({ ...{
       models: { deep: { provider: 'testkit', model: 'deep-model', maxContextSize: 262_144, capabilities: ['thinking'], supportEfforts: ['low', 'high'], defaultEffort: 'low' } },
-    });
+    }, promptPrediction: { enabled: false } });
     model.script(say('Thought briefly.'), say('Thought hard.'));
     const session = await harness.createSession({ workDir: testHome.workspace, model: 'deep' });
     await runTurn(session, 'think about it');
@@ -92,7 +92,7 @@ describe('what a session reports about its work', () => {
   });
 
   test('lists the local machine and every declared environment with its type', async ({ harness, testHome }) => {
-    await harness.setConfig({ environments: { 'build-box': { type: 'ssh', host: 'build.example.test', defaultCwd: '/srv' }, sandbox: { command: 'sandbox-shell' } } });
+    await harness.setConfig({ ...{ environments: { 'build-box': { type: 'ssh', host: 'build.example.test', defaultCwd: '/srv' }, sandbox: { command: 'sandbox-shell' } } }, promptPrediction: { enabled: false } });
     const session = await harness.createSession({ workDir: testHome.workspace });
 
     const { environments } = await session.listEnvironments();

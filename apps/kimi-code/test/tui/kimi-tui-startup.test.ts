@@ -15,7 +15,7 @@ import {
   type WorktreeListing,
   type WorktreeRemovalCheck,
 } from '@moonshot-ai/kimi-code-sdk/lite';
-import { fetchOpenPlatformModels } from '@moonshot-ai/kimi-code-account';
+import { fetchOpenPlatformModels } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/open-platform';
 import {
   clientBannerDefinition,
   readResourceConfigShownState,
@@ -53,6 +53,10 @@ import { BannerComponent } from '#/tui/components/chrome/banner';
 import { WelcomeComponent } from '#/tui/components/chrome/welcome';
 import { MoonLoader } from '#/tui/components/chrome/moon-loader';
 import type { FooterGitBinding } from '#/tui/components/chrome/footer';
+import { EarlyInput } from '#/early-input/early-input';
+import { QUIET_MS } from '#/early-input/quiet-gate';
+import { setEarlyInput } from '#/early-input/slot';
+import { DEFAULT_LOCALE, setLocale } from '#/tui/i18n';
 import { KimiTUI, type KimiTUIStartupInput, type TUIState } from '#/tui/kimi-tui';
 import { maybeShowModelMigrationPrompt } from '#/tui/controllers/model-migration';
 import type { ApprovalPanelData, QuestionPanelData } from '#/tui/reverse-rpc/types';
@@ -64,13 +68,15 @@ import { acknowledgeModelMigration } from '#/utils/model-migration-state';
 import { appendInputHistory, loadInputHistory } from '#/utils/history/input-history';
 import { getCacheDir, getInputHistoryFile } from '#/utils/paths';
 import { mountFooter } from '#/tui/tui-state';
-import { quoteShellArg } from '#/utils/shell-quote';
+import { resumeInDirectoryCommand } from '#/utils/resume-command';
+import { resumeElsewhereHint } from '#/utils/session-directory';
 import { getBuiltInPalette } from '#/tui/theme';
 
+import { useFakeStdio } from '../early-input/fake-stdio';
 import { decodeOsc7577Writes } from '../helpers/osc7577';
 
-vi.mock('@moonshot-ai/kimi-code-account', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/kimi-code-account')>();
+vi.mock(import('@moonshot-ai/agent-core-v2/features/providerCatalog/config/open-platform'), async (importOriginal) => {
+  const actual = await importOriginal();
   return { ...actual, fetchOpenPlatformModels: vi.fn() };
 });
 vi.mock('#/tui/commands/prompts', async (importOriginal) => {
@@ -80,6 +86,7 @@ vi.mock('#/tui/commands/prompts', async (importOriginal) => {
 vi.mock('#/utils/clipboard/clipboard-text', () => ({
   copyTextToClipboard: vi.fn(async () => {}),
 }));
+vi.mock('#/utils/flow-control', () => ({ disableFlowControl: () => undefined }));
 vi.mock('#/utils/open-url', () => ({ openUrl: vi.fn() }));
 vi.mock('#/utils/process/fd-detect', () => ({
   detectFdPath: vi.fn(() => null),
@@ -2157,7 +2164,13 @@ describe('KimiTUI startup', () => {
 
     await (driver as unknown as { createNewSession(): Promise<void> }).createNewSession();
     expect(driver.state.appState.sessionId).toBe('ses-current');
-    driver.state.appState.additionalDirs = ['/tmp/live-extra'];
+    driver.state.appState.additionalDirs = ['/tmp/project-shared', '/tmp/live-extra'];
+    Object.assign(session, {
+      summary: {
+        additionalDirs: ['/tmp/project-shared', '/tmp/live-extra'],
+        sessionAdditionalDirs: ['/tmp/live-extra'],
+      },
+    });
     vi.spyOn(driver as unknown as { hasSessionContent(): boolean }, 'hasSessionContent')
       .mockReturnValue(true);
 
@@ -2583,15 +2596,15 @@ describe('KimiTUI startup', () => {
     picker.handleInput('\u001B[B');
     picker.handleInput('\r');
 
-    const expectedResumeCmd = `cd ${quoteShellArg(otherDir)} && kimi --resume ${quoteShellArg('ses-other-cwd')}`;
+    const expectedResume = resumeInDirectoryCommand(otherDir, 'ses-other-cwd');
     await vi.waitFor(() => {
-      expect(copyTextToClipboardMock).toHaveBeenCalledWith(expectedResumeCmd);
+      expect(copyTextToClipboardMock).toHaveBeenCalledWith(expectedResume.clipboard);
     });
     expect(resumeSession).not.toHaveBeenCalled();
     expect(driver.state.activeDialog).toBeNull();
-    const transcript = driver.state.transcriptContainer.render(160 + expectedResumeCmd.length).join('\n');
+    const transcript = driver.state.transcriptContainer.render(160 + expectedResume.clipboard.length).join('\n');
     expect(transcript).toContain('Current session is in a different working directory.');
-    expect(transcript).toContain(`To resume, run: ${expectedResumeCmd}`);
+    for (const line of `To resume, run:${expectedResume.shown}`.split('\n')) expect(transcript).toContain(line);
     expect(transcript).toContain('Command copied to clipboard');
   });
 
@@ -2623,13 +2636,13 @@ describe('KimiTUI startup', () => {
     picker.handleInput('\u001B[B');
     picker.handleInput('\r');
 
-    const expectedResumeCmd = `cd ${quoteShellArg(otherDir)} && kimi --resume ${quoteShellArg('ses-other-cwd')}`;
+    const expectedResume = resumeInDirectoryCommand(otherDir, 'ses-other-cwd');
     await vi.waitFor(() => {
-      expect(copyTextToClipboardMock).toHaveBeenCalledWith(expectedResumeCmd);
+      expect(copyTextToClipboardMock).toHaveBeenCalledWith(expectedResume.clipboard);
     });
     expect(resumeSession).not.toHaveBeenCalled();
-    const transcript = driver.state.transcriptContainer.render(160 + expectedResumeCmd.length).join('\n');
-    expect(transcript).toContain(`To resume, run: ${expectedResumeCmd}`);
+    const transcript = driver.state.transcriptContainer.render(160 + expectedResume.clipboard.length).join('\n');
+    for (const line of `To resume, run:${expectedResume.shown}`.split('\n')) expect(transcript).toContain(line);
   });
 
   it('exits after picking another cwd from the startup picker', async () => {
@@ -2666,8 +2679,8 @@ describe('KimiTUI startup', () => {
       expect(stop).toHaveBeenCalledWith(0);
     });
     expect(resumeSession).not.toHaveBeenCalled();
-    const expectedResumeCmd = `cd ${quoteShellArg(otherDir)} && kimi --resume ${quoteShellArg('ses-other-cwd')}`;
-    expect(copyTextToClipboardMock).toHaveBeenCalledWith(expectedResumeCmd);
+    const expectedResume = resumeInDirectoryCommand(otherDir, 'ses-other-cwd');
+    expect(copyTextToClipboardMock).toHaveBeenCalledWith(expectedResume.clipboard);
     expect(stop).toHaveBeenCalledOnce();
   });
 
@@ -4605,6 +4618,40 @@ describe('KimiTUI startup', () => {
     expect(onExit).toHaveBeenCalledWith(0);
   });
 
+  it.each([null, MIGRATION_PLAN])('ends startup when the user declines to trust the workspace and exiting returns, as on Windows', async (migrationPlan) => {
+    const getWorkspaceTrustInfo = vi.fn(async () => ({
+      trusted: false,
+      projectRoot: '/tmp/proj-a',
+      gatedMcpServers: [],
+      gatedAdditionalDirs: [], additionalDirSources: [], warnings: [],
+      instructionSources: { agentsMdPaths: [], skills: [], agentProfiles: [], paths: [] },
+    }));
+    const harness = makeHarness(makeSession(), { getWorkspaceTrustInfo });
+    const driver = makeDriver(harness, { ...makeStartupInput(), migrationPlan }) as unknown as MigrateExitDriver & {
+      mountEditorReplacement(panel: { handleInput(data: string): void }): void;
+      initMainTui(): Promise<boolean>;
+    };
+    vi.spyOn(driver.state.ui, 'start').mockImplementation(() => {});
+    vi.spyOn(driver.state.ui, 'stop').mockImplementation(() => {});
+    vi.spyOn(driver.state.terminal, 'write').mockImplementation(() => {});
+    const migration = vi.spyOn(driver, 'runMigrationScreen').mockResolvedValue({ decision: 'later' });
+    const initMainTui = vi.spyOn(driver, 'initMainTui').mockRejectedValue(new Error('InstantiationService has been disposed'));
+    const mountSpy = vi.spyOn(driver, 'mountEditorReplacement');
+    const onExit = vi.fn(async () => {});
+    driver.onExit = onExit;
+
+    const started = driver.start();
+    await vi.waitFor(() => {
+      expect(mountSpy).toHaveBeenCalled();
+    });
+    mountSpy.mock.calls[0]![0].handleInput('\u001B');
+    await started;
+
+    expect(onExit).toHaveBeenCalledTimes(1);
+    expect(migration).not.toHaveBeenCalled();
+    expect(initMainTui).not.toHaveBeenCalled();
+  });
+
   it('prompts for workspace trust when trust info cannot be read', async () => {
     const getWorkspaceTrustInfo = vi.fn(async () => ({
       trusted: false,
@@ -4645,6 +4692,217 @@ describe('KimiTUI startup', () => {
     expect(text).toContain('Could not inspect project settings.');
     expect(trustWorkspace).toHaveBeenCalledWith('/tmp/proj-a');
     expect(onExit).toHaveBeenCalledWith(0);
+  });
+
+  describe('keys pressed before the interface has loaded', () => {
+    const EARLY_KEYS = ['y', 'n', ' ', '1', '2', '\r', '\n', '\t', '\u001B', '\u001B[A', '\u001B[B', '\u0003', '\u0004'];
+
+    function earlyStartup(overrides: Record<string, unknown>, input: Partial<KimiTUIStartupInput> = {}) {
+      const stdio = useFakeStdio();
+      const early = new EarlyInput({ detectTheme: false, disablePasteBurst: false });
+      setEarlyInput(early);
+      onTestFinished(() => {
+        early.withdraw();
+        setEarlyInput(undefined);
+      });
+      const harness = makeHarness(makeSession(), overrides);
+      const driver = makeDriver(harness, { ...makeStartupInput({}, { tuiMode: 'fullscreen' }), ...input }) as unknown as MigrateExitDriver & {
+        mountEditorReplacement(panel: Component): void;
+        sendNormalUserInput(text: string): Promise<void>;
+        sendInlineSkillUserInput(text: string): Promise<void>;
+      };
+      expect(driver.state.terminal).toBe(early.terminal);
+      driver.onExit = vi.fn(async () => {});
+      return { stdio, driver, mountSpy: vi.spyOn(driver, 'mountEditorReplacement') };
+    }
+
+    const untrusted = async () => ({
+      trusted: false,
+      projectRoot: '/tmp/proj-a',
+      gatedMcpServers: [],
+      gatedAdditionalDirs: [], additionalDirSources: [], warnings: [],
+      instructionSources: { agentsMdPaths: [], skills: [], agentProfiles: [], paths: [] },
+    });
+
+    function useFakeWaits() {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'clearImmediate'] });
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
+    }
+
+    it.each(EARLY_KEYS)('do not answer the workspace trust prompt with %j, and the prompt works after a pause', async (key) => {
+      const trustWorkspace = vi.fn(async () => {});
+      const { stdio, driver, mountSpy } = earlyStartup({ getWorkspaceTrustInfo: vi.fn(untrusted), trustWorkspace });
+      stdio.type(`${key}a`);
+      const started = driver.start();
+      stdio.type(key);
+      await vi.waitFor(() => {
+        expect(mountSpy).toHaveBeenCalled();
+      });
+      const answer = vi.spyOn(mountSpy.mock.calls[0]![0], 'handleInput');
+      useFakeWaits();
+      stdio.type(key);
+      vi.advanceTimersByTime(QUIET_MS - 1);
+      stdio.type(key);
+      expect(answer).not.toHaveBeenCalled();
+      expect(trustWorkspace).not.toHaveBeenCalled();
+      expect(driver.onExit).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(QUIET_MS * 2);
+      vi.useRealTimers();
+      stdio.type('\u001B[A');
+      stdio.type('\r');
+      await started;
+      expect(trustWorkspace).toHaveBeenCalledWith('/tmp/proj-a');
+    });
+
+    it.each(EARLY_KEYS)('do not answer the migration screen with %j', async (key) => {
+      const { stdio, driver, mountSpy } = earlyStartup({}, { migrationPlan: MIGRATION_PLAN });
+      stdio.type(`${key}a`);
+      const started = driver.start();
+      stdio.type(key);
+      await vi.waitFor(() => {
+        expect(mountSpy).toHaveBeenCalled();
+      });
+      const answer = vi.spyOn(mountSpy.mock.calls[0]![0], 'handleInput');
+      useFakeWaits();
+      stdio.type(key);
+      vi.advanceTimersByTime(QUIET_MS - 1);
+      stdio.type(key);
+      expect(answer).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(QUIET_MS * 2);
+      vi.useRealTimers();
+      stdio.type('\u001B[B');
+      expect(answer).toHaveBeenCalledWith('\u001B[B');
+      stdio.type('\r');
+      await started;
+    });
+
+    it('are sent or typed as pressed when nothing asks a question', async () => {
+      const { stdio, driver } = earlyStartup({});
+      const send = vi.spyOn(driver, 'sendNormalUserInput').mockResolvedValue();
+      stdio.type('first');
+      stdio.type('\r');
+      stdio.type('second');
+      const started = driver.start();
+      stdio.type('!');
+      await started;
+      await vi.waitFor(() => {
+        expect(send.mock.calls.map(([text]) => text)).toEqual(['first']);
+      });
+      expect(driver.state.editor.getText()).toBe('second!');
+    });
+
+    it('run a skill command whose list is still loading', async () => {
+      const skills = Promise.withResolvers<unknown[]>();
+      const { stdio, driver } = earlyStartup({ listWorkspaceSkills: vi.fn(() => skills.promise) });
+      const send = vi.spyOn(driver, 'sendNormalUserInput').mockResolvedValue();
+      const runSkill = vi.spyOn(driver, 'sendInlineSkillUserInput').mockResolvedValue();
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        stdio.type('/skill:x');
+        vi.advanceTimersByTime(150);
+        stdio.type('\r');
+      } finally {
+        vi.useRealTimers();
+      }
+      await driver.start();
+      stdio.type('later');
+      expect(driver.state.editor.getText()).toBe('');
+      skills.resolve([{ name: 'x', description: 'Test skill', path: '/skills/x/SKILL.md', source: 'user', type: 'prompt' }]);
+      await vi.waitFor(() => {
+        expect(driver.state.editor.getText()).toBe('later');
+      });
+      await vi.waitFor(() => {
+        expect(runSkill).toHaveBeenCalledOnce();
+      });
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it.each(['/help', '/find'])('are not sent behind what %s opened', async (command) => {
+      const { stdio, driver } = earlyStartup({});
+      const send = vi.spyOn(driver, 'sendNormalUserInput').mockResolvedValue();
+      const replay = vi.spyOn(driver as unknown as { replayEarlyKeys(): Promise<void> }, 'replayEarlyKeys');
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        stdio.type(command);
+        vi.advanceTimersByTime(150);
+        stdio.type('\r');
+        vi.advanceTimersByTime(150);
+        stdio.type('text');
+        vi.advanceTimersByTime(150);
+        stdio.type('\r');
+      } finally {
+        vi.useRealTimers();
+      }
+      useFakeWaits();
+      await driver.start();
+      expect(replay).toHaveBeenCalledOnce();
+      await replay.mock.results[0]!.value;
+      expect(send).not.toHaveBeenCalled();
+      expect(driver.state.editor.getText()).toBe('');
+      const focused = driver.state.ui.getFocusedComponent();
+      expect(focused).not.toBeNull();
+      expect(focused).not.toBe(driver.state.editor);
+      expect(driver.state.ui.hasOverlay()).toBe(command === '/find');
+      expect(driver.state.activeDialog).toBe(command === '/help' ? 'help' : null);
+      await vi.advanceTimersByTimeAsync(QUIET_MS * 2);
+      expect(send).not.toHaveBeenCalled();
+      expect(driver.state.editor.getText()).toBe('text');
+    });
+
+    it('shut the interface down normally when Ctrl-C is pressed twice while it starts', async () => {
+      const checked = Promise.withResolvers<{ trusted: boolean }>();
+      const { stdio, driver, mountSpy } = earlyStartup({ getWorkspaceTrustInfo: vi.fn(() => checked.promise) });
+      const exit = vi.spyOn(process, 'exit').mockImplementation((() => {}) as unknown as typeof process.exit);
+      onTestFinished(() => {
+        exit.mockRestore();
+      });
+      const started = driver.start();
+      stdio.type('\u0003');
+      stdio.type('\u0003');
+      await vi.waitFor(() => {
+        expect(driver.onExit).toHaveBeenCalledOnce();
+      });
+      expect(exit).not.toHaveBeenCalled();
+      expect(stdio.isRaw()).toBe(false);
+      checked.resolve({ trusted: false });
+      await started;
+      expect(mountSpy).not.toHaveBeenCalled();
+      expect(stdio.isRaw()).toBe(false);
+    });
+
+    it('remember that the window lost the focus while the program loaded', async () => {
+      const { stdio, driver } = earlyStartup({});
+      stdio.type('\u001B[O');
+      await driver.start();
+      expect(driver.state.terminalState.focused).toBe(false);
+      stdio.type('\u001B[I');
+      expect(driver.state.terminalState.focused).toBe(true);
+    });
+
+    it('are typed into the input box, without sending, after the workspace is trusted', async () => {
+      const { stdio, driver, mountSpy } = earlyStartup({ getWorkspaceTrustInfo: vi.fn(untrusted) });
+      const send = vi.spyOn(driver, 'sendNormalUserInput');
+      stdio.type('first');
+      stdio.type('\r');
+      stdio.type('second');
+      const started = driver.start();
+      await vi.waitFor(() => {
+        expect(mountSpy).toHaveBeenCalled();
+      });
+      useFakeWaits();
+      stdio.type('!');
+      vi.advanceTimersByTime(QUIET_MS * 2);
+      vi.useRealTimers();
+      stdio.type('\u001B[A');
+      stdio.type('\r');
+      await started;
+      expect(driver.state.editor.getText()).toBe('first\nsecond!');
+      expect(send).not.toHaveBeenCalled();
+    });
   });
 
   describe('workspace trust of a session resumed at startup', () => {
@@ -5039,7 +5297,7 @@ describe('KimiTUI startup', () => {
     try {
       await expect(driver.init()).rejects.toThrow('Session "ses-other" was created under a different directory.');
       expect(stderr.mock.calls.map(([chunk]) => String(chunk)).join('')).toContain(
-        `  cd "${otherDir}" && kimi -r ses-other`,
+        resumeElsewhereHint('ses-other', otherDir).detail,
       );
     } finally {
       stderr.mockRestore();
@@ -5204,7 +5462,7 @@ describe('KimiTUI resume location and sessions tabs', () => {
       'Session "ses-other" was created under a different directory.',
     );
 
-    expect(String(stderrWrite.mock.calls[0]?.[0])).toContain(`cd "${project}" && kimi -r ses-other`);
+    expect(String(stderrWrite.mock.calls[0]?.[0])).toContain(resumeElsewhereHint('ses-other', project).detail);
     expect(harness.resumeSession).not.toHaveBeenCalled();
     expect(driver.state.appState.workDir).toBe(elsewhere);
   });
@@ -7558,6 +7816,33 @@ describe('KimiTUI start-up from the first frame to the prompt', () => {
     };
   }
 
+  it('asks for a new sign-in instead of printing the refresh failure when the Kimi login was rejected', async () => {
+    const harness = makeHarness(makeSession(), {
+      refreshProviderModels: vi.fn(async () => ({
+        changed: [],
+        unchanged: [],
+        failed: [
+          {
+            provider: 'managed:kimi-code',
+            reason: 'Stored token for "kimi-code" was rejected; re-login required.',
+          },
+          { provider: 'team-gateway', reason: 'HTTP 503' },
+        ],
+      })),
+    });
+    harness.auth.status.mockResolvedValue({
+      providers: [{ providerName: 'managed:kimi-code', hasToken: false, revoked: true }],
+    } as never);
+    const { started, screen } = launch(harness, makeStartupInput());
+    await started;
+
+    await vi.waitFor(() => {
+      expect(screen()).toContain('OAuth login expired. Send /login to login.');
+      expect(screen()).toContain('Skipped refreshing team-gateway: HTTP 503');
+    });
+    expect(screen()).not.toContain('Stored token');
+  });
+
   it('opens a new session for --continue in a folder without any, and lists what needs attention', async () => {
     const session = makeSession({
       getSessionWarnings: vi.fn(async () => [
@@ -7583,6 +7868,50 @@ describe('KimiTUI start-up from the first frame to the prompt', () => {
     expect(screen()).toContain('Warning: AGENTS.md is too long');
     expect(harness.createSession).toHaveBeenCalledOnce();
     expect(harness.resumeSession).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      language: 'zh',
+      title: '警告：已跳过无法访问的附加目录',
+      project: '项目配置（local.toml）：',
+      session: '当前会话：',
+      both: '项目配置和当前会话：',
+      recovery: '重新加载项目并恢复会话',
+    },
+    {
+      language: 'en',
+      title: 'Warning: Skipped unavailable additional directories',
+      project: 'Project (local.toml): ',
+      session: 'Current session: ',
+      both: 'Project and session: ',
+      recovery: 'reload the project and resume the session',
+    },
+  ] as const)('shows unavailable additional directories once with their sources and recovery steps in $language', async (expected) => {
+    setLocale(expected.language);
+    onTestFinished(() => setLocale(DEFAULT_LOCALE));
+    const shared = '/tmp/研究, 归档';
+    const session = makeSession({
+      getSessionWarnings: vi.fn(async () => [{
+        code: 'additional-dirs-missing',
+        severity: 'warning',
+        message: 'Unavailable directories',
+        details: { project_paths: ['/data/archive', shared], session_paths: [shared, '/data/tools'] },
+      }]),
+    });
+    const { started, screen } = launch(
+      makeHarness(session),
+      makeStartupInput({ continue: true }, { language: expected.language }),
+    );
+    await started;
+
+    const text = screen();
+    expect(text).toContain(expected.title);
+    expect(text).toContain(`${expected.project}/data/archive`);
+    expect(text).toContain(`${expected.session}/data/tools`);
+    expect(text).toContain(`${expected.both}${shared}`);
+    expect(text.split(shared)).toHaveLength(2);
+    expect(text).toContain(expected.recovery);
   });
 
   it('says that --plan was refused on --continue and does not pretend to be in plan mode', async () => {

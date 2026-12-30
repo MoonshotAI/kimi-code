@@ -32,9 +32,9 @@ import { noopProductTracker, setProductTracker } from '../../../src/renderer/cli
 import { useWorkspaceTrustActions } from '../../../src/renderer/client/composables/useWorkspaceTrustActions';
 import { useWorkspaceLoader } from '../../../src/renderer/client/composables/useWorkspaceLoader';
 import { useDeviceFs } from '../../../src/renderer/client/composables/useDeviceFs';
-import { useWorkspaceActions } from '../../../src/renderer/client/composables/useWorkspaceActions';
-import { useWorkspaceLifecycle } from '../../../src/renderer/client/composables/useWorkspaceLifecycle';
-import { useWorkspaceNavigation } from '../../../src/renderer/client/composables/useWorkspaceNavigation';
+import { createWorkspaceActions } from '../../../src/renderer/client/composables/useWorkspaceActions';
+import { createWorkspaceLifecycle } from '../../../src/renderer/client/composables/useWorkspaceLifecycle';
+import { createWorkspaceNavigation } from '../../../src/renderer/client/composables/useWorkspaceNavigation';
 import { useWorkspaceViews } from '../../../src/renderer/client/composables/useWorkspaceViews';
 import { useWorkspaceRecency } from '../../../src/renderer/client/composables/useWorkspaceRecency';
 import { createWorkspaceNavigationStub } from '../../../src/renderer/client/testing/workspaceNavigation';
@@ -641,7 +641,7 @@ describe('removed projects', () => {
   const app = makeWorkspace('wd_app', '/app', { name: 'app' });
   const listWorkspaces = vi.fn<() => Promise<AppWorkspace[]>>();
   const deleteWorkspace = vi.fn<(id: string) => Promise<void>>();
-  const { deleteWorkspace: removeWorkspace, applyWorkspaceEvent } = useWorkspaceLifecycle(createWorkspaceNavigationStub());
+  const { deleteWorkspace: removeWorkspace, applyWorkspaceEvent } = createWorkspaceLifecycle(createWorkspaceNavigationStub());
 
   function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void } {
     let resolve!: (value: T) => void;
@@ -996,7 +996,7 @@ describe('loadWorkspaces', () => {
     apiMock.listWorkspaces = vi.fn().mockResolvedValue([local]);
     apiMock.getFsHome = vi.fn().mockResolvedValue({ home: '', recentRoots: [] });
 
-    const { openWorkspaceDraft } = useWorkspaceNavigation(createWorkspaceNavigationStub());
+    const { openWorkspaceDraft } = createWorkspaceNavigation(createWorkspaceNavigationStub());
 
     try {
       await loadWorkspaces();
@@ -1062,9 +1062,9 @@ describe('workspace navigation and lifecycle', () => {
     leaveToDraft: vi.fn(() => sessionsStore().setActiveSessionId(undefined)),
   };
   const { openWorkspace, openWorkspaceDraft, openMostRecentWorkspaceByRoot } =
-    useWorkspaceNavigation(createWorkspaceNavigationStub(navigation));
+    createWorkspaceNavigation(createWorkspaceNavigationStub(navigation));
   const { applyWorkspaceEvent, deleteWorkspace, handleUnavailableHosts, removeHostWorkspaces } =
-    useWorkspaceLifecycle(createWorkspaceNavigationStub(navigation));
+    createWorkspaceLifecycle(createWorkspaceNavigationStub(navigation));
   const { activeWorkspaceId } = useWorkspaceViews();
 
   beforeEach(() => {
@@ -1351,7 +1351,7 @@ describe('createWorkspace', () => {
     openDraft: vi.fn(() => sessionsStore().setActiveSessionId(undefined)),
     leaveToDraft: vi.fn(() => sessionsStore().setActiveSessionId(undefined)),
   };
-  const { createWorkspace } = useWorkspaceActions({
+  const { createWorkspace } = createWorkspaceActions({
     t: (key) => key,
     refreshWorkspaceSkills: vi.fn(),
     navigation: createWorkspaceNavigationStub(navigation),
@@ -1423,7 +1423,7 @@ describe('createWorkspace', () => {
 
   it('reports duplicate directories with the localized path-aware message', async () => {
     const translate = vi.fn((key: string) => key);
-    const { createWorkspace: createTranslated } = useWorkspaceActions({
+    const { createWorkspace: createTranslated } = createWorkspaceActions({
       t: translate,
       refreshWorkspaceSkills: vi.fn(),
       navigation: createWorkspaceNavigationStub(navigation),
@@ -1447,12 +1447,12 @@ describe('createWorkspace', () => {
 describe('saveWorkspace', () => {
   const apiMock: Record<string, unknown> = {};
   const refreshWorkspaceSkills = vi.fn();
-  const { saveWorkspace } = useWorkspaceActions({
+  const { saveWorkspace } = createWorkspaceActions({
     t: (key) => key,
     refreshWorkspaceSkills,
     navigation: createWorkspaceNavigationStub(),
   });
-  const { deleteWorkspace } = useWorkspaceLifecycle(createWorkspaceNavigationStub());
+  const { deleteWorkspace } = createWorkspaceLifecycle(createWorkspaceNavigationStub());
   let pushOperationFailure: MockInstance<ReturnType<typeof warningsStore>['pushOperationFailure']>;
 
   beforeEach(() => {
@@ -1619,7 +1619,7 @@ describe('saveWorkspace', () => {
 
   it('reports duplicate directories with the localized path-aware message', async () => {
     const translate = vi.fn((key: string) => key);
-    const { saveWorkspace: saveTranslated } = useWorkspaceActions({
+    const { saveWorkspace: saveTranslated } = createWorkspaceActions({
       t: translate,
       refreshWorkspaceSkills,
       navigation: createWorkspaceNavigationStub(),

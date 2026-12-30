@@ -1,93 +1,102 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
-import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
-import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
-import { setSessionLifecycleHandlers } from '../../../src/renderer/client/client/sessionLifecycle';
-import type { ToastEvent } from '../../../src/renderer/client/client/toast';
+import { deferred } from '@moonshot-ai/testkit/fixtures';
+import { assert, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { nextTick } from 'vue';
+import {
+  initClientApi, onToast, resetClientApi, resetKimiClientDeps, setKimiClientDeps,
+  setSessionLifecycleHandlers, startKimiClient, type ToastEvent,
+} from '../../../src/renderer/client/client';
+import { useSessionToasts } from '../../../src/renderer/client/composables';
+import { appSession, createFakeKimiWebApi } from '../../../src/renderer/client/testing';
+import type { BatchSessionResponse, KimiWebApi } from '../../../src/renderer/core/api';
+import AppToasts from '../../../src/renderer/features/AppToasts.vue';
+import { cleanup, msg, render, screen } from '../features/helpers/dom';
 
-const clientApiMock: Record<string, unknown> = {};
-const destroyed = vi.fn();
-
-beforeEach(() => {
-  destroyed.mockReset();
-  initClientApi(createFakeKimiWebApi(clientApiMock as never));
-  setKimiClientDeps({ t: (key) => key });
+function mountToasts(api: Partial<KimiWebApi>) {
+  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  const destroyed = vi.fn();
+  const shown: ToastEvent[] = [];
+  initClientApi(createFakeKimiWebApi(api));
+  setKimiClientDeps({ t: msg });
   setSessionLifecycleHandlers({ onSessionDestroyed: destroyed });
-  for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
-  clientApiMock.connectEvents = vi.fn(() => ({
-    subscribeConversation: vi.fn(),
-    unsubscribeConversation: vi.fn(),
-    health: () => ({ connected: true, open: true, stale: false }),
-    reconnect: vi.fn(),
-    close: vi.fn(),
-  }));
-  clientApiMock.listSessions = vi.fn(async () => ({ items: [], total: 0 }));
-  vi.stubGlobal('WebSocket', class {});
-  vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
-});
-
-afterEach(() => {
-  resetClientApi();
-  resetKimiClientDeps();
-  setSessionLifecycleHandlers(null);
-});
-
-async function freshFacade() {
-  vi.resetModules();
-  const { initClientApi: initFreshClientApi } = await import('../../../src/renderer/client/client/api');
-  const { setKimiClientDeps: setFreshKimiClientDeps } = await import('../../../src/renderer/client/client/deps');
-  const { setSessionLifecycleHandlers: setFreshSessionLifecycleHandlers } = await import('../../../src/renderer/client/client/sessionLifecycle');
-  initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
-  setFreshKimiClientDeps({ t: (key) => key });
-  setFreshSessionLifecycleHandlers({ onSessionDestroyed: destroyed });
-  const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
-  startKimiClient();
-  const { dismissToastByKey, onToast } = await import('../../../src/renderer/client/client/toast');
-  const events: ToastEvent[] = [];
-  const off = onToast((event) => events.push(event));
-  return { client: useKimiWebClient(), dismissToastByKey, events, off };
+  const stop = startKimiClient();
+  const off = onToast((event) => {
+    if (event.type === 'show') shown.push(event);
+  });
+  onTestFinished(() => {
+    off();
+    cleanup();
+    stop();
+    setSessionLifecycleHandlers(null);
+    resetClientApi();
+    resetKimiClientDeps();
+  });
+  render(AppToasts);
+  return { destroyed, shown, showActionToast: useSessionToasts().showActionToast };
 }
 
-describe('action toast dismissal', () => {
-  it('does not show batch undo feedback after its toast is dismissed', async () => {
-    let finishRestore!: (value: {
-      results: Array<{ id: string; ok: boolean }>;
-      succeeded: number;
-      failed: number;
-    }) => void;
-    clientApiMock.restoreSessions = vi.fn(() => new Promise((resolve) => { finishRestore = resolve; }));
-    const { client, dismissToastByKey, events, off } = await freshFacade();
+async function checkFeedback(shown: ToastEvent[], dismissed: boolean) {
+  await nextTick();
+  expect(shown).toHaveLength(dismissed ? 1 : 2);
+  await vi.waitFor(() => {
+    expect(screen.queryAllByRole('status')).toHaveLength(dismissed ? 0 : 1);
+  });
+}
 
-    client.showActionToast({
+describe.each([
+  { dismissed: true, outcome: 'does not return after dismissal' },
+  { dismissed: false, outcome: 'is replaced with feedback if left open' },
+])('action toast $outcome', ({ dismissed }) => {
+  it('batch undo restores the archived sessions', async () => {
+    const reply = deferred<BatchSessionResponse>();
+    const restoreSessions = vi.fn(() => reply.promise);
+    const { shown, showActionToast } = mountToasts({ restoreSessions });
+
+    showActionToast({
       kind: 'adminBatch',
       plan: { direction: 'archive', ids: ['s1'], succeeded: 1, failed: 0 },
     });
-    const action = events.find((event) => event.type === 'show');
-    const pending = action!.options!.actions![0]!.onClick({ dismiss: vi.fn() });
-    dismissToastByKey(action!.key!);
-    finishRestore({ results: [{ id: 's1', ok: true }], succeeded: 1, failed: 0 });
-    await pending;
-    off();
+    await nextTick();
 
-    expect(events.filter((event) => event.type === 'show')).toHaveLength(1);
+    expect(screen.getByRole('status').textContent).toContain('1 marked as done');
+    const action = shown[0]?.options?.actions?.find((item) => item.label === 'Undo');
+    assert.isDefined(action);
+    const batchUndo = vi.spyOn(action, 'onClick');
+    screen.getByRole('button', { name: 'Undo' }).click();
+    expect(restoreSessions).toHaveBeenCalledExactlyOnceWith(['s1']);
+    if (dismissed) screen.getByRole('button', { name: 'Dismiss' }).click();
+    expect(shown).toHaveLength(1);
+
+    reply.resolve({ results: [{ id: 's1', ok: true }], succeeded: 1, failed: 0 });
+    expect(batchUndo).toHaveBeenCalledTimes(1);
+    await batchUndo.mock.results[0]!.value;
+    expect(restoreSessions).toHaveBeenCalledTimes(1);
+    await checkFeedback(shown, dismissed);
+    expect(screen.queryAllByRole('status', { name: /1 moved back to open/ })).toHaveLength(dismissed ? 0 : 1);
   });
 
-  it('does not show reopen undo feedback after its toast is dismissed', async () => {
-    let finishArchive!: () => void;
-    clientApiMock.archiveSession = vi.fn(() => new Promise<void>((resolve) => { finishArchive = resolve; }));
-    const { client, dismissToastByKey, events, off } = await freshFacade();
+  it('reopen undo archives the reopened session', async () => {
+    const reply = deferred<{ archived: true }>();
+    const archiveSession = vi.fn(() => reply.promise);
+    const restoreSession = vi.fn(async () => appSession({ id: 's1' }));
+    const { destroyed, shown, showActionToast } = mountToasts({ archiveSession, restoreSession });
 
-    client.showActionToast({ kind: 'archive', id: 's1', reopen: true });
-    const action = events.find((event) => event.type === 'show');
-    const body = action!.options!.body as unknown as () => Array<{ props: { onClick: () => void } }>;
-    body()[0]!.props.onClick();
-    dismissToastByKey(action!.key!);
-    finishArchive();
-    await vi.waitFor(() => expect(destroyed).toHaveBeenCalledWith('s1'));
-    await Promise.resolve();
-    off();
+    showActionToast({ kind: 'archive', id: 's1', reopen: true });
+    await nextTick();
+    screen.getByRole('button', { name: 'Undo' }).click();
+    expect(archiveSession).toHaveBeenCalledExactlyOnceWith('s1');
+    if (dismissed) screen.getByRole('button', { name: 'Dismiss' }).click();
+    expect(shown).toHaveLength(1);
+    expect(destroyed).not.toHaveBeenCalled();
 
-    expect(events.filter((event) => event.type === 'show')).toHaveLength(1);
+    reply.resolve({ archived: true });
+    await vi.waitFor(() => expect(destroyed).toHaveBeenCalledExactlyOnceWith('s1'));
+    await checkFeedback(shown, dismissed);
+
+    expect(restoreSession).not.toHaveBeenCalled();
+    if (!dismissed) screen.getByRole('button', { name: 'Undo' }).click();
+    expect(restoreSession.mock.calls).toEqual(dismissed ? [] : [['s1']]);
+    expect(archiveSession).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(screen.queryByRole('status')).toBeNull());
   });
 });

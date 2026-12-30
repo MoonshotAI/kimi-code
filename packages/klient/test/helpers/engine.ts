@@ -1,4 +1,4 @@
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -17,6 +17,7 @@ export interface TestEngine {
 
 export async function makeEngine(prefix = 'klient-test-engine-', surface?: ClientKind): Promise<TestEngine> {
   const homeDir = await mkdtemp(join(tmpdir(), prefix));
+  await writeFile(join(homeDir, 'config.toml'), '[prompt_prediction]\nenabled = false\n', 'utf8');
   const { app } = bootstrap({
     homeDir,
     clientIdentity: TEST_CLIENT_IDENTITY,

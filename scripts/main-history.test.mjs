@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { commitsBetween, newestMainArtifactRun, recentRuns } from './main-history.mjs';
+import { commitsBetween, isNightlyRun, newestMainArtifactRun, recentRuns } from './main-history.mjs';
 
 function answering(responses) {
   const asked = [];
@@ -86,4 +86,27 @@ await test('finds the run on main that kept an artifact last, not an expired one
   ]));
   assert.equal(await newestMainArtifactRun({ get, repo: 'o/r', name: 'state' }), 2);
   assert.equal(await newestMainArtifactRun({ get, repo: 'o/r', name: 'none' }), undefined);
+});
+
+await test('filters schedule runs by the nightly window before taking the newest most entries', async () => {
+  assert.equal(isNightlyRun({ createdAt: '2026-12-23T20:07:00Z' }), true);
+  assert.equal(isNightlyRun({ createdAt: '2026-12-23T20:14:45Z' }), true);
+  assert.equal(isNightlyRun({ createdAt: '2026-12-24T05:35:00Z' }), false);
+  assert.equal(isNightlyRun({ createdAt: '2026-12-24T10:35:00Z' }), false);
+
+  const apiRuns = [
+    { id: 106, run_attempt: 1, status: 'completed', conclusion: 'success', event: 'schedule', head_sha: 'day-1835', created_at: '2026-12-24T10:36:00Z' },
+    { id: 105, run_attempt: 1, status: 'completed', conclusion: 'success', event: 'schedule', head_sha: 'day-1335', created_at: '2026-12-24T05:40:00Z' },
+    { id: 104, run_attempt: 1, status: 'completed', conclusion: 'success', event: 'schedule', head_sha: 'night2', created_at: '2026-12-23T20:12:00Z' },
+    { id: 103, run_attempt: 1, status: 'completed', conclusion: 'success', event: 'schedule', head_sha: 'day-1835-prev', created_at: '2026-12-22T10:36:00Z' },
+    { id: 102, run_attempt: 1, status: 'completed', conclusion: 'failure', event: 'schedule', head_sha: 'night1', created_at: '2026-12-22T20:09:00Z' },
+  ];
+  const asked = [];
+  const get = async path => {
+    asked.push(path);
+    return { workflow_runs: apiRuns };
+  };
+  const nights = await recentRuns({ get, repo: 'o/r', workflow: 'e2e.yml', event: 'schedule', most: 2, match: isNightlyRun });
+  assert.deepEqual(nights.map(run => run.sha), ['night2', 'night1']);
+  assert.match(asked[0], /per_page=100/);
 });

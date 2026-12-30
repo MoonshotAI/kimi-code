@@ -1544,12 +1544,30 @@ export class ProjectFsService implements IProjectFsService {
       }
     }
 
-    return this.git.statusAt(cwd, {
+    const revisionReq = req.revision;
+    const statusPromise = this.git.statusAt(cwd, {
       pathFilter: filter,
       scopeToCwd: req.root !== undefined,
-      includePullRequest: req.include_pull_request !== false,
+      includePullRequest: revisionReq === undefined ? req.include_pull_request !== false : req.include_pull_request === true,
       ...(req.include_untracked === true ? { includeUntracked: true } : {}),
+      ...(req.include_file_details === true ? { includeFileDetails: true } : {}),
+      ...(req.include_repo_operation === true ? { includeRepoOperation: true } : {}),
+      ...(req.commit_limit !== undefined ? { commitLimit: req.commit_limit } : {}),
+      ...(req.include_refs === true ? { includeRefs: true } : {}),
     });
+    if (revisionReq === undefined) return statusPromise;
+    const revisionPromise = this.git.revisionChangesAt === undefined
+      ? Promise.reject(new Error2(ErrorCodes.FS_GIT_UNAVAILABLE, `git revision queries are unavailable at ${cwd}`))
+      : this.git.revisionChangesAt(cwd, {
+          scope: revisionReq.scope,
+          ref: revisionReq.ref,
+          base: revisionReq.base,
+          pathFilter: filter,
+          scopeToCwd: req.root !== undefined,
+        });
+    const [status, revision] = await Promise.all([statusPromise, revisionPromise]);
+    status.revision = revision;
+    return status;
   }
 
   gitStatusBatch(req: FsGitStatusBatchRequest): Promise<FsGitStatusBatchResponse> {
@@ -1616,7 +1634,19 @@ export class ProjectFsService implements IProjectFsService {
         details: { cwd, path: req.path },
       });
     }
-    return this.git.diffAt(cwd, rel, abs);
+    if (req.scope === undefined) return this.git.diffAt(cwd, rel, abs);
+    if (this.git.scopedDiffAt === undefined) {
+      throw new Error2(ErrorCodes.FS_GIT_UNAVAILABLE, `git scoped diff is unavailable at ${cwd}`);
+    }
+    return this.git.scopedDiffAt(cwd, {
+      scope: req.scope,
+      relPath: rel,
+      absPath: abs,
+      ref: req.ref,
+      base: req.base,
+      contextLines: req.context_lines,
+      originalPath: req.original_path,
+    });
   }
 
   private async resolveGitRoot(root?: string): Promise<string> {

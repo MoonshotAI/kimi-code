@@ -15,6 +15,7 @@ export interface SessionSummary {
   readonly cwd?: string;
   readonly environmentId?: string;
   readonly environmentCwd?: string;
+  readonly additionalDirs?: readonly string[];
   readonly title?: string;
   readonly lastPrompt?: string;
   readonly createdAt: number;

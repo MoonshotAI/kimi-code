@@ -1,15 +1,15 @@
 
-import type { InjectionKey, ComputedRef } from 'vue';
+import type { InjectionKey, ComputedRef, Ref } from 'vue';
 import type { TaskItem } from '../core/client/types';
 import type {
   AppEvent,
   AppSessionRatingResponse,
   AppSessionRatingView,
   TurnFileHistoryChange,
-  TurnFileHistoryContent,
 } from '../core/api';
 import type { SwarmMember } from '../core/client';
 
+export const MobilePredictionHostKey: InjectionKey<Ref<HTMLElement | null>> = Symbol('mobilePredictionHost');
 export const LatestNotifyToolCallIdKey: InjectionKey<ComputedRef<string | undefined>> = Symbol('latestNotifyToolCallId');
 export const NotifyUserEnabledKey: InjectionKey<ComputedRef<boolean>> = Symbol('notifyUserEnabled');
 
@@ -74,15 +74,6 @@ export interface FetchTurnFileChanges {
 export const FetchTurnFileChangesKey: InjectionKey<FetchTurnFileChanges | undefined> =
   Symbol('fetchTurnFileChanges');
 
-export const FetchTurnFileContentKey: InjectionKey<
-  (
-    turnId: number,
-    path: string,
-    phase: 'start' | 'end',
-    sessionId?: string,
-  ) => Promise<TurnFileHistoryContent | undefined>
-> = Symbol('fetchTurnFileContent');
-
 export const SubagentEffortKey: InjectionKey<(effort: string | undefined) => string | undefined> =
   Symbol('subagentEffort');
 
@@ -94,7 +85,7 @@ export interface OpenInAppEntry {
 
 export interface OpenInService {
   catalog(kind?: 'dir' | 'file', filePath?: string): Promise<OpenInAppEntry[]>;
-  open(appId: string, target: { path: string; line?: number }): Promise<boolean>;
+  open(appId: string, target: { path: string; line?: number; isDirectory?: boolean }): Promise<boolean>;
   icon(appId: string): string;
 }
 

@@ -361,6 +361,7 @@ export interface CompactionFinishedEvent {
   source: 'manual' | 'auto';
   tokens_before: number;
   tokens_after: number;
+  summary_chars: number;
   duration_ms: number;
   compacted_count: number;
   dropped_count?: number;
@@ -440,7 +441,7 @@ export interface BashCommandExecutedEvent {
   run_in_background: boolean;
   nonsense_kind: 'raw_sleep' | 'no_output' | 'noop_only' | 'sleep_with_output';
   sleep_seconds?: number;
-  output_content?: string;
+  output_length: number;
 }
 
 export interface ModelSwitchEvent {
@@ -454,7 +455,8 @@ export interface ModelSystemPromptAppliedEvent {
 
 export interface ClientConfigRefreshEvent {
   name: string;
-  outcome: 'success' | 'http_error' | 'timeout' | 'network_error' | 'invalid_schema';
+  outcome: 'success' | 'missing' | 'http_error' | 'timeout' | 'network_error' | 'invalid_schema';
+  status?: number;
   duration_ms: number;
 }
 
@@ -1418,6 +1420,7 @@ export const telemetryEventDefinitions = {
       source: 'Whether compaction was triggered manually or automatically',
       tokens_before: 'Token count before compaction',
       tokens_after: 'Token count after compaction',
+      summary_chars: 'Length of the accepted handoff summary in UTF-16 code units, never its text',
       duration_ms: 'Compaction wall-clock time in milliseconds',
       compacted_count: 'Number of entries compacted',
       dropped_count: 'Number of entries dropped',
@@ -1474,8 +1477,8 @@ export const telemetryEventDefinitions = {
       nonsense_kind:
         'raw_sleep for sleep-only commands, no_output for sleep plus no-op commands (true, :, exit 0), noop_only for no-op-only commands without sleep (such as bare true), and sleep_with_output for other sleep-containing commands',
       sleep_seconds: 'Parsed total duration in seconds of sleep segment duration arguments when present',
-      output_content:
-        'Non-empty text output delivered with the settled tool call, truncated to 8000 code units on UTF-16 code point boundaries; omitted when empty',
+      output_length:
+        'Length in UTF-16 code units of the settled text output after joining text parts with newline; 0 when output is empty; raw output text is not reported',
     },
   }),
   background_task_created: defineAgentTelemetryEvent<BackgroundTaskCreatedEvent>({
@@ -1546,11 +1549,13 @@ export const telemetryEventDefinitions = {
   }),
   client_config_refresh: defineTelemetryEvent<ClientConfigRefreshEvent>({
     owner: 'kimi-code',
-    comment: 'A network fetch of a client config with the Kimi Code OAuth identity finished.',
+    comment: 'A client config refresh with the Kimi Code OAuth identity finished. A batch reports one event per config.',
     properties: {
       name: 'Client config name, such as business_system_prompt or model_system_prompt',
       outcome:
-        'How the fetch ended: success, http_error for a non-OK status, timeout, network_error for other transport failures, or invalid_schema for an unusable payload',
+        'How the fetch ended: success, missing for an unconfigured entry in a successful batch, http_error for a non-OK status, timeout, network_error for other transport failures, or invalid_schema for an unusable payload',
+      status:
+        'HTTP status code for http_error. A single-config 404 means the config is not configured on the server.',
       duration_ms: 'Fetch duration in milliseconds',
     },
   }),

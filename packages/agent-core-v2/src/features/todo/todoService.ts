@@ -1,16 +1,18 @@
 import { assign, fromCallback, setup, type Snapshot } from 'xstate';
 
+import type { TurnOutcome } from '@moonshot-ai/core/loop/index';
 import { createDecorator, IInstantiationService } from '#/_base/di/instantiation';
 import type { Event } from '#/_base/event';
 import { registerEvent2Class } from '#/app/event/event2';
 import { IEventBus } from '#/app/event/eventBus';
+import type { TodoTurnEndedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import {
   AgentActorService,
   type AgentActorContext,
   type AgentActorRestoreEvent,
 } from '#/agent/actorService/agentActorService';
-import { onCoreTurnLifecycle, turnOutcomeReason } from '#/agent/loop/coreLoopEvent';
+import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -53,7 +55,7 @@ const todoTelemetry = fromCallback(({
       if (progress.total === 0 && !updatedInTurn) return;
       telemetry.track2('todo_turn_ended', {
         turn_id: event.turnId,
-        reason: turnOutcomeReason(event.outcome),
+        reason: todoTurnReason(event.outcome),
         item_count: progress.total,
         open_count: progress.open,
         updated_in_turn: updatedInTurn,
@@ -65,6 +67,19 @@ const todoTelemetry = fromCallback(({
     change.dispose();
   };
 });
+
+function todoTurnReason(outcome: TurnOutcome): TodoTurnEndedEvent['reason'] {
+  switch (outcome.type) {
+    case 'done':
+      return 'completed';
+    case 'aborted':
+      return 'cancelled';
+    case 'failed':
+      return 'failed';
+    case 'blocked':
+      return 'blocked';
+  }
+}
 
 const todoActorLogic = setup({
   types: {} as {

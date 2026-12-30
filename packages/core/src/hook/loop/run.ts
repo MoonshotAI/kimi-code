@@ -6,12 +6,14 @@ import type {
   MessageAppendingDecision,
   MessageAppendingEvent,
   StepContinuingVerdict,
+  StepFactFields,
   StepStartingDecision,
   StepStartingEvent,
   StepStoppingVerdict,
   HookToolResult,
   ToolBatchStartingDecision,
   ToolBatchStartingEvent,
+  TurnEndingEvent,
   TurnStartingEvent,
   TurnStartingVerdict,
 } from '#/loop/contract/hook';
@@ -108,6 +110,26 @@ export async function runTurnStarting(
   return blocked === undefined ? { failures: run.failures } : { blocked, failures: run.failures };
 }
 
+export interface TurnEndingRun {
+  readonly failures: readonly HookFailure[];
+}
+
+export async function runTurnEnding(
+  hooks: Partial<LoopHooks>,
+  event: TurnEndingEvent,
+  signal: AbortSignal,
+): Promise<TurnEndingRun> {
+  const hook = hooks['turn.ending'];
+  if (hook === undefined) return { failures: [] };
+  try {
+    const execution = invokeHookChain(hook, [event, signal]);
+    await execution.result;
+    return { failures: execution.failures };
+  } catch (error) {
+    return { failures: [{ error, paused: false, blocking: false }] };
+  }
+}
+
 export interface MessageAppendingRun {
   message: Message;
   blocked?: Cause;
@@ -167,11 +189,8 @@ export async function runToolBatchStarting(
     : { blocked: { cause: run.blocked }, failures: run.failures };
 }
 
-export interface StepEndingInput {
-  readonly turnId: number;
-  readonly step: number;
+export interface StepEndingInput extends StepFactFields {
   readonly draft: StepOutcome;
-  readonly messages: readonly Message[];
 }
 
 export interface StepEndingFailure {

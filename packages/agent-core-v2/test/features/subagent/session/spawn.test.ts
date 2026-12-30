@@ -673,12 +673,12 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     expect(createdUserTools.inheritUserTools).toHaveBeenCalledWith(callerUserTools);
   });
 
-  it('applies the profile prompt prefix to the spawned prompt', async () => {
+  it('applies the profile prompt prefix, made for the environment of the child, to the spawned prompt', async () => {
     profiles = [
       normalizeAgentProfile({
         name: 'coder',
         description: 'Coder',
-        promptPrefix: async () => 'FIXED-PREFIX',
+        promptPrefix: async ({ environmentId }) => `PREFIX-FOR ${environmentId}`,
         systemPrompt: () => 'coder',
       }),
     ];
@@ -691,7 +691,7 @@ describe('SessionSubagentService planSpawn and spawn', () => {
       profileName: 'coder',
       model: 'provider/fast',
       modelSource: 'secondary_pool',
-      promptText: 'FIXED-PREFIX\n\nReview the file',
+      promptText: 'PREFIX-FOR acp:s1\n\nReview the file',
     });
   });
 

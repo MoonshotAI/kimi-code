@@ -338,5 +338,12 @@ describe('usePinnedListDrag', () => {
       key: 'ws:w1',
       position: 'after',
     });
+
+    startWorkspaceDrag('w3', mockDragEvent().event);
+    const workspaceTailDrop = mockDragEvent({ types: [WORKSPACE_DRAG_MIME] });
+    drag.onContainerDrop(workspaceTailDrop.event);
+    expect(onDropPinWorkspace).toHaveBeenLastCalledWith('w3');
+    expect(workspaceTailDrop.preventDefault).toHaveBeenCalledOnce();
+    expect(workspaceDragId.value).toBeNull();
   });
 });

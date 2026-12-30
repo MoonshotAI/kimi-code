@@ -2,46 +2,6 @@
 import { createApp, h, nextTick, provide, reactive, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../../src/renderer/markdown', async () => {
-  const vue = await import('vue');
-  return {
-    Markdown: vue.defineComponent({
-      name: 'Markdown',
-      props: ['text'],
-      setup: (props) => () => vue.h('div', { class: 'msg' }, String(props.text ?? '')),
-    }),
-    createHistoryImageCache: () => ({}),
-    HistoryImageCacheKey: Symbol('historyImageCache'),
-  };
-});
-
-vi.mock('../../../src/renderer/editor/transcript', async () => {
-  const vue = await import('vue');
-  return {
-    ComposerText: vue.defineComponent({
-      name: 'ComposerText',
-      props: ['text'],
-      setup: (props) => () => vue.h('span', { class: 'u-text' }, String(props.text ?? '')),
-    }),
-    copyComposerSnapshot: vi.fn(),
-    copyTextWithFlavor: vi.fn(),
-  };
-});
-
-vi.mock('../../../src/renderer/client/client', async () => {
-  const vue = await import('vue');
-  return {
-    useKimiWebClient: () => ({
-      experimentalFlags: vue.ref({}),
-      activeSessionId: vue.ref(null),
-      resolveImageUrl: (src: string) => src,
-      notify: vi.fn(),
-      unqueue: vi.fn(),
-    }),
-    getClientApi: () => ({}),
-  };
-});
-
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { SessionRatingKey } from '../../../src/renderer/client/contracts';
 import type { SessionRatingBinding } from '../../../src/renderer/client/contracts';
@@ -49,6 +9,7 @@ import { panelApiKey, type PanelApi } from '../../../src/renderer/client/panel';
 import type { ChatTurn } from '../../../src/renderer/core/client/types';
 import ChatPane from '../../../src/renderer/features/chat/ChatPane.vue';
 import CompactionPanel from '../../../src/renderer/features/chat/CompactionPanel.vue';
+import { getByRole, getByText } from './helpers/dom';
 
 const raw = `{
   "error": {
@@ -269,10 +230,10 @@ describe('CompactionPanel', () => {
     app.mount(host);
     await nextTick();
 
-    const bodyText = host.querySelector('.cp-doc .msg')?.textContent ?? '';
-    expect(bodyText).toContain('## Handoff');
-    expect(bodyText).not.toContain('The conversation so far has been compacted');
-    expect(bodyText).not.toContain('system-reminder');
+    const summary = host.querySelector<HTMLElement>('.cp-doc')!;
+    await vi.waitFor(() => expect(getByRole(summary, 'heading', { name: 'Handoff' })).toBeTruthy());
+    expect(getByText(summary, 'src/App.vue').tagName).toBe('CODE');
+    expect(summary.textContent).toBe('HandoffUpdated src/App.vue');
 
     state.text = null;
     await nextTick();

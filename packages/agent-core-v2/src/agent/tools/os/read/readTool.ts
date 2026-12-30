@@ -1,7 +1,7 @@
 import * as posixPath from 'node:path/posix';
 import * as win32Path from 'node:path/win32';
 
-import { IHostEnvironment, type PathClass } from '#/os/interface/hostEnvironment';
+import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { isTaskOutputFilePath } from '#/features/task/agent/persist';
@@ -15,7 +15,7 @@ import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { isDaemonFileUrl } from '#/agent/media/mediaRef';
 import { attachmentFileSource, environmentFileSource, withAttachmentLocation, type FileReadSource } from '#/agent/tools/fileReadSource';
-import { toolWorkspaceConfig, toolWorkspaceView } from '#/agent/tools/toolWorkspace';
+import { toolWorkspaceView } from '#/agent/tools/toolWorkspace';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
 import { unwrapErrorCause } from '#/_base/errors/errors';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
@@ -42,12 +42,13 @@ import {
 import { ToolAccesses } from '#/tool/toolContract';
 import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import {
-  resolvePathAccessPath,
   type WorkspaceConfig,
 } from '#/tool/path-access';
 import { MEDIA_SNIFF_BYTES, detectFileType } from '#/agent/media/file-type';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { literalRulePattern, matchesGlobRuleSubject, matchesPathRuleSubject } from '#/tool/rule-match';
+import { resolveRuledPath } from '#/agent/tools/ruledPath';
+import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 import { makeCarriageReturnsVisible, splitLinesKeepingTerminator, type LineEndingStyle } from '#/_base/text/line-endings';
 import { detectTextEncoding, type UtfTextEncoding } from '#/_base/text/encoding';
 import { renderPrompt } from '#/_base/utils/render-prompt';
@@ -271,6 +272,14 @@ function readToolReturn(
   return { content: typeof result.output === 'string' ? textToolContent(result.output) : result.output };
 }
 
+function readDisplay(displayPath: string, path: string): Pick<AgentToolPrepared, 'accesses' | 'description' | 'display'> {
+  return {
+    accesses: ToolAccesses.readFile(path),
+    description: `Reading ${displayPath}`,
+    display: { kind: 'file_io', operation: 'read', path },
+  };
+}
+
 export class ReadTool implements IReadTool {
   declare readonly _serviceBrand: undefined;
   readonly name = READ_TOOL_NAME;
@@ -303,6 +312,7 @@ export class ReadTool implements IReadTool {
     @IAgentScopeContext private readonly agent?: IAgentScopeContext,
     @ITelemetryService private readonly telemetry?: ITelemetryService,
     @IAgentReadMediaModeService private readonly readMediaMode?: IAgentReadMediaModeService,
+    @IAgentPermissionRulesService private readonly permissionRules?: IAgentPermissionRulesService,
   ) {}
 
   private mediaMerged(): boolean {
@@ -334,7 +344,7 @@ export class ReadTool implements IReadTool {
           description: `Reading ${args.path}`,
           display: { kind: 'file_io', operation: 'read', path: source.localPath ?? args.path },
           approvalRule: literalRulePattern(this.name, args.path),
-          matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.path),
+          matchesRule: (ruleArgs, decision) => matchesGlobRuleSubject(ruleArgs, args.path, decision),
           readKind: 'attachment',
           source,
         },
@@ -349,18 +359,12 @@ export class ReadTool implements IReadTool {
       const inspected = resolutionLease.environment;
       const expectedGeneration = pinnedGeneration(inspected);
       const view = toolWorkspaceView(inspected, this.workspaceCtx, this.skillCatalog);
-      const env = { _serviceBrand: undefined, ...view.host, ready: Promise.resolve() };
-      const workspace = toolWorkspaceConfig(view);
-      const path = resolvePathAccessPath(args.path, {
-        env,
-        shellPathBridge: view.shellPathBridge,
-        workspace,
-        operation: 'read',
-      });
+      const { path, permission } = await resolveRuledPath(this.name, args.path, 'read', inspected, view, this.permissionRules);
       return {
         type: 'execute',
         prepared: {
-          ...this.readMetadata(args.path, path, workspace.workspaceDir, env.pathClass, env.homeDir),
+          ...readDisplay(args.path, path),
+          ...permission,
           readKind: 'file',
           path,
           expectedGeneration,
@@ -411,26 +415,6 @@ export class ReadTool implements IReadTool {
     return { fs: this.hostFs, path: normalized, environmentPath: { ...environmentPath, separator: environmentPath.sep, delimiter: environmentPath.delimiter }, pathClass: this.hostEnvironment.pathClass };
   }
 
-  private readMetadata(
-    displayPath: string,
-    path: string,
-    cwd: string,
-    pathClass: PathClass,
-    homeDir?: string,
-  ): AgentToolPrepared {
-    return {
-      accesses: ToolAccesses.readFile(path),
-      description: `Reading ${displayPath}`,
-      display: { kind: 'file_io', operation: 'read', path },
-      approvalRule: literalRulePattern(this.name, path),
-      matchesRule: (ruleArgs) => matchesPathRuleSubject(ruleArgs, path, {
-        cwd,
-        pathClass,
-        ...(homeDir === undefined ? {} : { homeDir }),
-      }),
-    };
-  }
-
   private localArtifactPreparation(
     args: ReadInput,
     target: PlanFileTarget,
@@ -440,7 +424,12 @@ export class ReadTool implements IReadTool {
     return {
       type: 'execute',
       prepared: {
-        ...this.readMetadata(args.path, path, target.environmentPath.dirname(path), target.pathClass),
+        ...readDisplay(args.path, path),
+        approvalRule: literalRulePattern(this.name, path),
+        matchesRule: (ruleArgs, decision) => matchesPathRuleSubject(ruleArgs, path, {
+          cwd: target.environmentPath.dirname(path),
+          pathClass: target.pathClass,
+        }, decision),
         readKind: planFile ? 'plan' : 'artifact',
         target,
       },

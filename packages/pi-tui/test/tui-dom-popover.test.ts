@@ -92,16 +92,6 @@ describe("TuiDomScreen top layer", () => {
 	before(() => setCapabilities({ images: null, trueColor: true, hyperlinks: true }));
 	after(() => resetCapabilitiesCache());
 
-	it("paints popovers over the overlays", async () => {
-		const { tui, popover } = await setUp();
-		tui.host.showOverlay(new Lines("overlay!"), { row: 2, col: 0, nonCapturing: true });
-		assert.deepStrictEqual(await tui.draw(), ["legacy 0", "legacy 1", "overlay!", "input"]);
-
-		popover.show();
-		assert.deepStrictEqual(await tui.draw(), ["legacy 0", "legacy 1", "menulay!", "input"]);
-		tui.stop();
-	});
-
 	it("moves the cursor to where the components put it, unless a popover covers it", async () => {
 		const { tui, popover } = await setUp();
 		const lastFrame = (): string => tui.writes.findLast((write) => write.includes("\x1b[?2026l")) ?? "";

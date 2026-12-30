@@ -59,7 +59,7 @@ await test('a hand-written Kimi service stub counts everywhere except the manage
   ].join('\n');
   const counts = countLegacyDoubles([
     { file: 'packages/kap-server/test/feedback.test.ts', text: stub },
-    { file: 'packages/account/test/managed-tools.test.ts', text: stub },
+    { file: 'packages/agent-core-v2/test/features/sessionTitle/titleClient.test.ts', text: stub },
     { file: 'packages/agent-core-v2/test/session/title.test.ts', text: "services.title('x');\nconst hold = services.holdNext('title');" },
   ]);
   assert.deepEqual(counts['kimi-service-stub'], { 'packages/kap-server/test/feedback.test.ts': 6 });
@@ -102,6 +102,10 @@ await test('a hand-written Remote Control relay counts everywhere except the tun
     {
       file: 'apps/desktop/tests/main/remote-control.test.ts',
       text: "const relay = await startRemoteControlRelay();\nexpect(relay.requests().map((r) => r.pathname)).toEqual(['/auth/exchange']);\nexpect(r.cookie).toBe('rc_session=session-1');",
+    },
+    {
+      file: 'packages/kap-server/test/uiPlugins.test.ts',
+      text: "fetch('/api/v1/plugins/sample/net:fetch', { body: JSON.stringify({ url: 'https://api.example.com', body_base64: 'AQID' }) });",
     },
   ]);
   assert.deepEqual(counts['remote-control-relay-stub'], { 'packages/kap-server/test/remoteControl.test.ts': 4 });
@@ -299,11 +303,11 @@ await test('account, search, upload, catalog and GitHub behavior stays in testki
 
 await test('protocol client exceptions cover just their own file and service', () => {
   const text = "res.end(JSON.stringify({ method: 'chat_title' }))";
-  assert.deepEqual(countLegacyDoubles([{ file: 'packages/account/test/managed-tools.test.ts', text }]), {});
-  for (const file of ['packages/account/test/other.test.ts', 'packages/account/test/managed-tools.test.ts.mock.ts']) {
+  assert.deepEqual(countLegacyDoubles([{ file: 'packages/agent-core-v2/test/features/sessionTitle/titleClient.test.ts', text }]), {});
+  for (const file of ['packages/account/test/other.test.ts', 'packages/agent-core-v2/test/features/sessionTitle/titleClient.test.ts.mock.ts']) {
     assert.ok(countLegacyDoubles([{ file, text }])['kimi-service-stub'][file]);
   }
-  const file = 'packages/account/test/managed-tools.test.ts';
+  const file = 'packages/agent-core-v2/test/features/sessionTitle/titleClient.test.ts';
   assert.ok(countLegacyDoubles([{ file, text: 'new McpServer({})' }])['mcp-server-stub'][file]);
 });
 

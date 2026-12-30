@@ -15,6 +15,7 @@ import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
 import { IMcpConfigStore, type McpConfigWriteEvent } from '#/features/mcp/app/mcpConfig/configStore';
 import { McpOAuthService } from '#/mcpCore/oauth/service';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { ICapabilityService } from '#/app/capability/capability';
 import { IConfigService } from '#/app/config/config';
 import { IPluginService } from '#/features/plugin/app/plugin';
 import type { PluginReloadEvent } from '#/features/plugin/app/types';
@@ -83,7 +84,6 @@ describe('Workspace MCP initialization', () => {
           ready: Promise.resolve(),
           primary: cwd,
           additionalDirs: [],
-          sharedAdditionalDirs: [],
           primaryByWorkspace: {},
           onDidChange: Event.None as Event<void>,
         });
@@ -92,6 +92,10 @@ describe('Workspace MCP initialization', () => {
           enabledManagedMcpServers: async () => ({}),
           mcpServerEntries: async () => [],
           onDidReload: Event.None as Event<PluginReloadEvent>,
+        });
+        reg.definePartialInstance(ICapabilityService, {
+          onDidChangeInstall: Event.None as ICapabilityService['onDidChangeInstall'],
+          describeCapabilities: () => [],
         });
         oauthService = new McpOAuthService({ store: createMemoryMcpOAuthStore() });
         reg.definePartialInstance(IMcpOAuthService, oauthService);

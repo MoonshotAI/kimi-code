@@ -11,6 +11,7 @@ import {
   Tooltip,
 } from '../../ui';
 import {
+  reportExtensionToggleResult,
   canReinstallBrokenPlugin,
   isCapabilityRepairNeeded,
   pluginRowShowsInstall,
@@ -27,8 +28,14 @@ import {
   usePluginInstallFlow,
 } from '../../client/composables';
 import { openPluginDebugWindow, reloadPluginSandbox } from '../../client/plugins';
-import { hasDeclaredPluginUiPermissions } from '../../core/lib';
-import type { AppPluginTrustLevel } from '../../core/api';
+import {
+  copyTextToClipboard,
+  doesPluginHavePendingApproval,
+  doesPluginNeedInitialApproval,
+  hasDeclaredPluginUiPermissions,
+  isPluginLocalProcessUntrusted,
+} from '../../core/lib';
+import type { AppPluginSummary, AppPluginUiPermissions } from '../../core/api';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
 import EnableSwitch from './EnableSwitch.vue';
@@ -49,7 +56,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ installed: [row: PluginViewModel]; details: [] }>();
 const { t, locale } = useI18n();
 const plugins = usePlugins({ locale });
-const { state, remove, setEnabled, reinstallPlugin, approvePendingPermissions, busyKey } = plugins;
+const { state, remove, setEnabled, approvePendingPermissions, busyKey } = plugins;
 const { authorizePlugin } = useMcpAuthorization();
 const membership = useCodeMembership();
 
@@ -96,31 +103,37 @@ const canManageUiRuntime = computed(() =>
   !props.row.capabilityRequired,
 );
 const canMenuReload = computed(() =>
-  canManageUiRuntime.value && (state.uiPluginsEnabled || isLocalPathPlugin.value),
+  canManageUiRuntime.value && state.uiPluginsEnabled === true,
 );
-const canOpenDebugWindow = computed(() => canManageUiRuntime.value && state.uiPluginsEnabled);
-const canReinstall = computed(() =>
-  canManageUiRuntime.value && Boolean(props.row.installedPlugin?.originalSource),
-);
+const canOpenDebugWindow = computed(() => canManageUiRuntime.value && state.uiPluginsEnabled === true);
 const showInlineReload = computed(() =>
   canManageUiRuntime.value &&
+  state.uiPluginsEnabled === true &&
   props.surface !== 'marketplace' &&
   (isLocalPathPlugin.value || props.row.installedPlugin?.locallyModified === true),
 );
-const installedTrustLevel = computed<AppPluginTrustLevel | undefined>(() =>
-  props.row.installedPlugin?.trustLevel ??
-  props.row.installedPlugin?.uiGovernance?.trustLevel ??
-  props.row.installedPlugin?.ui?.trustLevel,
-);
 const needsLocalProcessTrust = computed(() =>
-  !managed.value &&
-  installedTrustLevel.value === 'local-process' &&
-  props.row.installedPlugin?.uiGovernance?.localProcessTrusted !== true,
+  isPluginLocalProcessUntrusted(props.row.installedPlugin),
 );
 const hasPendingPermissions = computed(() =>
-  !managed.value &&
-  props.row.installedPlugin !== undefined &&
-  (props.row.installedPlugin.uiGovernance?.hasPendingPermissions === true || needsLocalProcessTrust.value),
+  !broken.value && doesPluginHavePendingApproval(props.row.installedPlugin),
+);
+const needsInitialApproval = computed(() =>
+  !broken.value && doesPluginNeedInitialApproval(props.row.installedPlugin),
+);
+const hideSwitchForInitialApproval = computed(() =>
+  needsInitialApproval.value && props.surface !== 'marketplace',
+);
+const showAuthorizeButton = computed(() =>
+  props.surface !== 'marketplace' &&
+  !broken.value &&
+  (needsInitialApproval.value ||
+    (hasPendingPermissions.value && props.row.installedPlugin?.enabled === true)),
+);
+const authorizeButtonLabel = computed(() =>
+  needsInitialApproval.value
+    ? t('settings.plugins.authorizeAndEnable')
+    : t('settings.plugins.authorizePermissions'),
 );
 const showInstall = computed(() =>
   !managed.value &&
@@ -155,13 +168,12 @@ const showUnsupportedInstall = computed(() =>
   (props.surface === 'marketplace' || props.surface === 'detail'),
 );
 const installLabel = computed(() => {
-  if (running.value || installBusy.value) return t('settings.plugins.installing');
   if (reinstallable.value) return t('plugins.reinstall');
   if (repairNeeded.value) return t('plugins.repair');
   if (props.row.updateAvailable) return t('settings.plugins.update');
   return t('settings.plugins.install');
 });
-const switchDisabled = computed(() => rowBusy.value || managed.value || broken.value);
+const switchDisabled = computed(() => rowBusy.value || installPending.value || managed.value || broken.value);
 const switchTooltip = computed(() => {
   if (managed.value) return t('plugins.managedSwitchTooltip');
   return props.row.installedPlugin?.enabled === true
@@ -173,10 +185,6 @@ const hasTrailingControls = computed(() => props.hasAction || showInstall.value 
 function isBusy(id: string, action: PluginRowAction): boolean {
   return state.busy[busyKey(id, action)] === true;
 }
-
-watch(installing, (isInstalling) => {
-  if (isInstalling) close();
-});
 
 const {
   creditConfirmOpen,
@@ -208,11 +216,29 @@ const {
   onInstalled: (installedRow) => emit('installed', installedRow),
 });
 
+const installPending = computed(() =>
+  installBusy.value || running.value || creditProbePending.value || permissionProbePending.value,
+);
+const canUninstall = computed(() => props.row.installedPlugin !== undefined && !managed.value);
+const showViewDetailsItem = computed(() =>
+  props.surface === 'marketplace' ||
+  (props.surface === 'installed' && props.row.installedPlugin !== undefined),
+);
+const hasMenuItems = computed(() =>
+  showViewDetailsItem.value || Boolean(props.row.shareLink) || canUninstall.value,
+);
+const showMoreActions = computed(() =>
+  hasMenuItems.value && !installPending.value,
+);
+
+watch(showMoreActions, (visible) => {
+  if (!visible) close();
+});
+
 const removeConfirmOpen = ref(false);
 const deleteDataOnRemove = ref(false);
 
 const permissionDialogConfirmLabel = computed(() => {
-  if (permissionDialog.mode === 'reinstall') return t('settings.plugins.reinstall');
   if (permissionDialog.mode === 'install') {
     if (
       permissionDialog.overwriteWarning &&
@@ -223,31 +249,33 @@ const permissionDialogConfirmLabel = computed(() => {
     }
     return t('settings.plugins.permissionConfirmAction');
   }
+  if (permissionDialog.mode === 'enable') return t('settings.plugins.authorizeAndEnable');
   return t('settings.plugins.permissionApproveAction');
 });
+
+function resolvePendingPermissionsForDialog(
+  installed: AppPluginSummary,
+  initial: boolean,
+): AppPluginUiPermissions {
+  const gov = installed.uiGovernance;
+  if (gov !== undefined) {
+    if (hasDeclaredPluginUiPermissions(gov.pendingPermissions)) {
+      return gov.pendingPermissions;
+    }
+    return initial ? gov.declaredPermissions : {};
+  }
+  return installed.ui?.permissions ?? {};
+}
 
 function openApprovePendingDialog(): void {
   const installed = props.row.installedPlugin;
   if (installed === undefined) return;
-  openPermissionDialog('approve', {
-    permissions: installed.uiGovernance?.pendingPermissions ?? {},
-    ui: installed.ui,
+  const initial = needsInitialApproval.value;
+  openPermissionDialog(initial ? 'enable' : 'approve', {
+    permissions: resolvePendingPermissionsForDialog(installed, initial),
+    ui: initial ? installed.ui : undefined,
     trustLevel: needsLocalProcessTrust.value ? 'local-process' : 'sandbox',
   });
-}
-
-async function executeReinstall(id: string): Promise<void> {
-  const updated = await reinstallPlugin(id);
-  if (updated === undefined) return;
-  const updatedTrust = updated.trustLevel ?? updated.uiGovernance?.trustLevel ?? updated.ui?.trustLevel;
-  const needsTrust = updatedTrust === 'local-process' && updated.uiGovernance?.localProcessTrusted !== true;
-  if (updated.uiGovernance?.hasPendingPermissions === true || needsTrust) {
-    openPermissionDialog('approve', {
-      permissions: updated.uiGovernance?.pendingPermissions ?? {},
-      ui: updated.ui,
-      trustLevel: needsTrust ? 'local-process' : 'sandbox',
-    });
-  }
 }
 
 async function confirmPermissionDialog(payload?: { trustLocalProcess: boolean }): Promise<void> {
@@ -257,21 +285,22 @@ async function confirmPermissionDialog(payload?: { trustLocalProcess: boolean })
     await confirmPermissionInstall(payload);
     return;
   }
-  if (permissionDialog.mode === 'reinstall') {
-    closePermissionDialog();
-    if (id) await executeReinstall(id);
-    return;
-  }
   if (!id) return;
+  const governanceOpts =
+    permissionDialog.trustLevel === 'local-process'
+      ? { localProcessTrusted: trustLocal }
+      : undefined;
   if (permissionDialog.mode === 'approve') {
-    const updated = await approvePendingPermissions(id, trustLocal ? { localProcessTrusted: true } : undefined);
+    const updated = await approvePendingPermissions(id, governanceOpts);
     if (updated) closePermissionDialog();
     return;
   }
-  const updated = await approvePendingPermissions(id, { localProcessTrusted: trustLocal });
+  const updated = await approvePendingPermissions(id, governanceOpts);
   if (updated === undefined) return;
   closePermissionDialog();
-  await onToggle(true);
+  if (props.row.installedPlugin?.enabled !== true) {
+    await onToggle(true);
+  }
 }
 
 async function requestReload(): Promise<void> {
@@ -288,27 +317,29 @@ async function requestOpenDebugWindow(): Promise<void> {
   await openPluginDebugWindow({ pluginId: id, pluginName: props.row.displayName });
 }
 
-async function requestReinstall(): Promise<void> {
-  const id = props.row.installedPlugin?.id;
-  if (!id || rowBusy.value) return;
-  close();
-  if (props.row.installedPlugin?.locallyModified === true) {
-    openPermissionDialog('reinstall', { overwriteWarning: true });
-    return;
-  }
-  await executeReinstall(id);
-}
-
 function onSwitchChange(enabled: boolean): void {
-  if (enabled && needsLocalProcessTrust.value) {
+  const installed = props.row.installedPlugin;
+  if (enabled && hasPendingPermissions.value && installed !== undefined) {
+    const initial = needsInitialApproval.value;
     openPermissionDialog('enable', {
-      permissions: props.row.installedPlugin?.uiGovernance?.pendingPermissions ?? {},
-      ui: props.row.installedPlugin?.ui,
-      trustLevel: 'local-process',
+      permissions: resolvePendingPermissionsForDialog(installed, initial),
+      ui: initial ? installed.ui : undefined,
+      trustLevel: needsLocalProcessTrust.value ? 'local-process' : 'sandbox',
     });
     return;
   }
   void onToggle(enabled);
+}
+
+async function copyShareLink(): Promise<void> {
+  const link = props.row.shareLink;
+  if (link === undefined) return;
+  close();
+  if (await copyTextToClipboard(link)) {
+    showSuccessToast(t('plugins.shareLinkCopied'));
+    return;
+  }
+  showActionRetryToast(t('plugins.shareLinkCopyFailed'), t('plugins.retry'), copyShareLink);
 }
 
 function viewDetails(): void {
@@ -320,7 +351,15 @@ async function onToggle(enabled: boolean): Promise<void> {
   const plugin = props.row.installedPlugin;
   if (plugin === undefined || broken.value) return;
   await setEnabled(plugin.id, enabled);
-  if (state.rowErrors[plugin.id] === undefined) return;
+  const failed = state.rowErrors[plugin.id] !== undefined;
+  reportExtensionToggleResult({
+    objectType: 'plugin',
+    targetId: plugin.id,
+    origin: pluginOriginOf(props.row),
+    enabled,
+    ok: !failed,
+  });
+  if (!failed) return;
   state.rowErrors[plugin.id] = undefined;
   showActionRetryToast(
     t(enabled ? 'plugins.enableFailed' : 'plugins.disableFailed'),
@@ -370,27 +409,7 @@ async function removePlugin(): Promise<void> {
 
 <template>
   <div class="plugin-actions" :class="`plugin-actions--${surface}`" @click.stop>
-    <span
-      v-if="surface === 'marketplace' && (installing || creditProbePending || permissionProbePending)"
-      class="plugin-actions__installing"
-      role="status"
-      :aria-label="t('settings.plugins.installing')"
-    >
-      <Spinner size="sm" />
-    </span>
-    <template v-else-if="row.installedPlugin && !installing">
-      <span v-if="hasPendingPermissions && surface !== 'marketplace'" class="plugin-actions__item plugin-actions__slot">
-        <Button
-          size="xs"
-          variant="secondary"
-          class="plugin-actions__authorize"
-          :disabled="rowBusy"
-          data-testid="plugin-row-authorize-btn"
-          @click="openApprovePendingDialog"
-        >
-          {{ t('settings.plugins.authorizePermissions') }}
-        </Button>
-      </span>
+    <template v-if="row.installedPlugin">
       <span
         v-if="showInlineReload"
         :class="surface === 'detail' ? 'plugin-actions__item plugin-actions__slot' : 'ext-reveal'"
@@ -418,23 +437,25 @@ async function removePlugin(): Promise<void> {
           <Icon name="refresh" size="md" />
         </IconButton>
       </span>
-      <span
-        v-if="!managed || surface !== 'detail'"
-        :class="surface === 'detail' ? undefined : 'ext-reveal'"
+    </template>
+    <span
+      v-if="showMoreActions"
+      :class="surface === 'detail' ? 'plugin-actions__item' : 'ext-reveal'"
+    >
+      <IconButton
+        size="sm"
+        :label="t('settings.plugins.moreActions')"
+        :tooltip="t('settings.plugins.moreActions')"
+        :pressed="open"
+        :aria-expanded="open"
+        aria-haspopup="menu"
+        :disabled="rowBusy"
+        @click="toggleMenu"
       >
-        <IconButton
-          size="sm"
-          :label="t('settings.plugins.moreActions')"
-          :tooltip="t('settings.plugins.moreActions')"
-          :pressed="open"
-          :aria-expanded="open"
-          aria-haspopup="menu"
-          :disabled="rowBusy"
-          @click="toggleMenu"
-        >
-          <Icon name="dots-horizontal" size="md" />
-        </IconButton>
-      </span>
+        <Icon name="dots-horizontal" size="md" />
+      </IconButton>
+    </span>
+    <template v-if="row.installedPlugin">
       <span v-if="surface === 'detail' && $slots.action" class="plugin-actions__item plugin-actions__slot">
         <slot name="action" />
       </span>
@@ -443,6 +464,7 @@ async function removePlugin(): Promise<void> {
         size="xs"
         variant="secondary"
         class="plugin-actions__item"
+        :loading="installPending"
         :disabled="installDisabled"
         @click="requestInstall"
       >
@@ -456,21 +478,22 @@ async function removePlugin(): Promise<void> {
       >
         <Icon name="check" size="sm" />
       </span>
-      <span v-if="broken" class="plugin-actions__item plugin-actions__broken">
-        <Tooltip :text="t('plugins.pluginBrokenTooltip')" placement="bottom" arrow>
-          <span
-            class="plugin-actions__broken-icon"
-            role="img"
-            tabindex="0"
-            :aria-label="t('plugins.pluginBrokenTooltip')"
-          >
-            <Icon name="exclamation" size="md" />
-          </span>
-        </Tooltip>
+      <span v-if="showAuthorizeButton" class="plugin-actions__item plugin-actions__slot">
+        <Button
+          size="xs"
+          variant="secondary"
+          class="plugin-actions__authorize"
+          :disabled="rowBusy"
+          data-testid="plugin-row-authorize-btn"
+          @click="openApprovePendingDialog"
+        >
+          {{ authorizeButtonLabel }}
+        </Button>
       </span>
       <span
+        v-if="!hideSwitchForInitialApproval"
         :class="surface === 'marketplace'
-          ? ['ext-reveal', { 'ext-reveal--gap-start': !managed || hasTrailingControls }]
+          ? ['ext-reveal', { 'ext-reveal--gap-start': showMoreActions || hasTrailingControls }]
           : 'plugin-actions__item plugin-actions__switch'"
       >
         <EnableSwitch
@@ -482,7 +505,7 @@ async function removePlugin(): Promise<void> {
         />
       </span>
       <span
-        v-if="surface === 'detail' && managed"
+        v-if="surface === 'detail' && managed && !showMoreActions"
         class="plugin-actions__item plugin-actions__spacer"
         aria-hidden="true"
       />
@@ -491,6 +514,7 @@ async function removePlugin(): Promise<void> {
         size="xs"
         variant="secondary"
         class="plugin-actions__item"
+        :loading="installPending"
         :disabled="installDisabled"
         @click="requestInstall"
       >
@@ -500,17 +524,6 @@ async function removePlugin(): Promise<void> {
         <slot name="action" />
       </span>
     </template>
-    <Button
-      v-else-if="installing"
-      size="xs"
-      variant="secondary"
-      class="plugin-actions__item"
-      loading
-      disabled
-      :aria-label="installLabel"
-    >
-      {{ '' }}
-    </Button>
     <template v-else>
       <Tooltip
         v-if="showUnsupportedInstall && surface === 'detail'"
@@ -518,13 +531,21 @@ async function removePlugin(): Promise<void> {
         placement="bottom"
         arrow
       >
-        <span class="plugin-actions__disabled-install" tabindex="0">
+        <span
+          class="plugin-actions__disabled-install"
+          :class="{ 'plugin-actions__item': showMoreActions }"
+          tabindex="0"
+        >
           <Button size="xs" variant="primary" disabled tabindex="-1">
             {{ t('settings.plugins.install') }}
           </Button>
         </span>
       </Tooltip>
-      <span v-else-if="showUnsupportedInstall" class="ext-reveal">
+      <span
+        v-else-if="showUnsupportedInstall"
+        class="ext-reveal"
+        :class="{ 'ext-reveal--gap-start': showMoreActions }"
+      >
         <Tooltip :text="unsupportedTooltip ?? ''" placement="bottom" arrow>
           <span
             class="plugin-actions__unsupported"
@@ -540,33 +561,40 @@ async function removePlugin(): Promise<void> {
         v-else-if="surface !== 'marketplace' && showInstall"
         size="xs"
         :variant="surface === 'detail' ? 'primary' : 'secondary'"
-        :loading="installBusy || running || creditProbePending || permissionProbePending"
+        :class="{ 'plugin-actions__item': showMoreActions }"
+        :loading="installPending"
         :disabled="installDisabled"
-        :aria-label="installBusy || running ? installLabel : undefined"
         @click="requestInstall"
       >
-        {{ installBusy || running ? '' : installLabel }}
+        {{ installLabel }}
       </Button>
       <Button
         v-else-if="showDisabledInstall"
         size="xs"
         variant="secondary"
+        :class="{ 'plugin-actions__item': showMoreActions }"
         disabled
       >
         {{ installLabel }}
       </Button>
-      <span v-else-if="showInstall" class="ext-reveal">
+      <span
+        v-else-if="showInstall"
+        class="ext-reveal"
+        :class="{ 'ext-reveal--gap-start': showMoreActions }"
+      >
         <IconButton
           size="sm"
           class="plugin-actions__quick-install"
           :label="t('settings.plugins.install')"
+          :disabled="installPending || installDisabled"
           @click="requestInstall"
         >
-          <Icon name="plus" size="md" />
+          <Spinner v-if="installPending" size="sm" />
+          <Icon v-else name="plus" size="md" />
         </IconButton>
       </span>
     </template>
-    <template v-if="row.installedPlugin && !installing">
+    <template v-if="showMoreActions">
       <Transition name="ui-menu-pop">
         <Menu
           v-if="open"
@@ -576,12 +604,21 @@ async function removePlugin(): Promise<void> {
           @click.stop
           @keydown="onMenuKeydown"
         >
-          <MenuItem v-if="surface !== 'detail'" :disabled="rowBusy" @click="viewDetails">
+          <MenuItem v-if="showViewDetailsItem" :disabled="rowBusy" @click="viewDetails">
             <Icon name="info" size="sm" />
             {{ t('plugins.viewDetails') }}
           </MenuItem>
-          <template v-if="!managed">
-            <MenuItem v-if="surface !== 'detail'" separator />
+          <MenuItem
+            v-if="row.shareLink"
+            :disabled="rowBusy"
+            data-testid="plugin-menu-copy-share-link"
+            @click="copyShareLink"
+          >
+            <Icon name="link" size="sm" />
+            {{ t('plugins.copyShareLink') }}
+          </MenuItem>
+          <template v-if="canUninstall">
+            <MenuItem v-if="showViewDetailsItem || row.shareLink" separator />
             <MenuItem
               v-if="canMenuReload"
               :disabled="rowBusy"
@@ -600,11 +637,7 @@ async function removePlugin(): Promise<void> {
               <Icon name="terminal" size="sm" />
               {{ t('settings.plugins.openDebugWindow') }}
             </MenuItem>
-            <MenuItem v-if="canReinstall" :disabled="rowBusy" @click="requestReinstall">
-              <Icon name="refresh" size="sm" />
-              {{ t('settings.plugins.reinstall') }}
-            </MenuItem>
-            <MenuItem v-if="canMenuReload || canOpenDebugWindow || canReinstall" separator />
+            <MenuItem v-if="canMenuReload || canOpenDebugWindow" separator />
             <MenuItem danger :disabled="rowBusy" @click="requestRemove">
               <Icon name="trash" size="sm" />
               {{ t('plugins.uninstallPlugin') }}
@@ -699,21 +732,10 @@ async function removePlugin(): Promise<void> {
 }
 
 .plugin-actions__slot,
-.plugin-actions__switch,
-.plugin-actions__broken {
+.plugin-actions__switch {
   display: inline-flex;
   align-items: center;
   flex: none;
-}
-
-.plugin-actions__broken-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  color: var(--color-danger);
-  cursor: default;
 }
 
 .plugin-actions__spacer {
@@ -741,7 +763,6 @@ async function removePlugin(): Promise<void> {
   min-height: 26px;
 }
 
-.plugin-actions__installing,
 .plugin-actions__installed {
   display: inline-flex;
   align-items: center;
@@ -750,14 +771,7 @@ async function removePlugin(): Promise<void> {
   width: 26px;
   height: 26px;
   border-radius: var(--radius-sm);
-}
 
-.plugin-actions__installing {
-  background: var(--color-fill-1);
-  color: var(--color-text-quaternary);
-}
-
-.plugin-actions__installed {
   color: var(--color-success);
 }
 

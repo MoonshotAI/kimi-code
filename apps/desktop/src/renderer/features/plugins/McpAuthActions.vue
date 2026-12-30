@@ -5,32 +5,18 @@ import { Button } from '../../ui';
 withDefaults(defineProps<{
   actionLabel?: string;
   busy?: boolean;
-  authorizationUrl?: string;
   showCancel?: boolean;
 }>(), {
   actionLabel: undefined,
   busy: false,
-  authorizationUrl: undefined,
   showCancel: false,
 });
 
 const emit = defineEmits<{ action: []; cancel: [] }>();
 const { t } = useI18n();
-
-function openAuthorizationUrl(url: string): void {
-  window.open(url, '_blank', 'noopener,noreferrer');
-}
 </script>
 
 <template>
-  <Button
-    v-if="authorizationUrl"
-    size="xs"
-    variant="secondary"
-    @click="openAuthorizationUrl(authorizationUrl)"
-  >
-    {{ t('plugins.openAuthorizationLink') }}
-  </Button>
   <Button
     v-if="showCancel"
     size="xs"

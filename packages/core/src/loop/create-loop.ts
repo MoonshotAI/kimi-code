@@ -1,4 +1,4 @@
-import type { Message, SystemMessage, ToolCall, UserMessage } from '#/llm/message';
+import type { Message, SystemMessage, ToolCall, ToolDescription, UserMessage } from '#/llm/message';
 import type { PolicyRegistry } from '#/llm/policy/registry';
 import type { ToolExecutionHandler } from '#/tool/types';
 import type { WaitOpts } from '#/utils/wait';
@@ -13,7 +13,7 @@ import type { LoopProfile } from './contract/profile';
 import type { FullLoopLlmRequester, LoopLlmRunObserver, LoopRequestRuntime } from './request';
 import type { LoopState } from './state';
 import type { WaitForTasks } from './tool/tasks';
-import type { ToolCompletionFactory } from './tool/outcome';
+import type { ToolCompletionFactory, ToolResultFields } from './tool/outcome';
 
 export interface LoopToolContext {
   readonly origin: 'loop';
@@ -26,7 +26,10 @@ export interface LoopToolContext {
 }
 
 export interface LoopToolExecutor {
-  execute(call: ToolCall, context: LoopToolContext): ToolExecutionHandler;
+  execute(
+    call: ToolCall,
+    context: LoopToolContext,
+  ): ToolExecutionHandler<ToolResultFields>;
 }
 
 export interface CreateLoopOptions {
@@ -57,6 +60,7 @@ export interface Loop {
     checkpoint?: ContextCheckpoint,
   ): LoopAck<'context.settled' | 'context.rejected'> | undefined;
   setSystemPrompt(systemPrompt: string): LoopAck<'system_prompt.settled'> | undefined;
+  setTools(tools: readonly ToolDescription[]): LoopAck<'tools.settled'> | undefined;
   seedProfile(profile: LoopProfile): void;
   /**
    * Queues a user message at the tail of the normal inbox and emits
@@ -197,7 +201,19 @@ export interface Loop {
    * Returns `undefined` once the loop is closed. Throws `TypeError` when
    * `promptId` is not a string.
    */
-  cancel(promptId: string, options?: { readonly includeStarting?: boolean }): LoopAck<'prompt.canceled'> | undefined;
+  cancel(promptId: string): LoopAck<'prompt.canceled'> | undefined;
+  /**
+   * Withdraws the pending input carrying `promptId` from an active turn that
+   * has not yet emitted `turn.started` (the `turn.starting` hook window),
+   * emits `prompt.canceled` with `startingTurnId`, and aborts the turn so it
+   * retracts quietly without re-queueing the withdrawn input. Announced turns
+   * and resume turns are left untouched.
+   *
+   * Returns `{ type: 'prompt.canceled', promptId, canceled: false }` without
+   * emitting an event when no unannounced starting turn holds `promptId`, and
+   * `undefined` once the loop is closed.
+   */
+  cancelStarting(promptId: string, reason?: unknown): LoopAck<'prompt.canceled'> | undefined;
   abort(reason?: unknown, options?: { readonly continue?: boolean }): void;
   abortTool(toolCallId: string, reason?: unknown): void;
   detachTool(toolCallId: string, text?: string, completion?: ToolCompletionFactory): void;

@@ -40,10 +40,102 @@ export interface FsGitStatusRequest {
   paths?: string[];
   include_pull_request?: boolean;
   include_untracked?: boolean;
+  include_file_details?: boolean;
+  include_repo_operation?: boolean;
+  commit_limit?: number;
+  include_refs?: boolean;
+  revision?: FsGitRevisionRequest;
 }
 
 export interface FsPullRequestRequest {
   root?: string;
+}
+
+export type GitChangeScope = 'uncommitted' | 'staged' | 'unstaged' | 'commit' | 'branch';
+
+export type GitFileStatusCode =
+  | 'modified'
+  | 'added'
+  | 'deleted'
+  | 'renamed'
+  | 'copied'
+  | 'typechange'
+  | 'untracked'
+  | 'conflicted'
+  | 'unchanged';
+
+export interface GitLineStats {
+  additions: number;
+  deletions: number;
+  binary?: boolean;
+}
+
+export interface GitFileChange {
+  path: string;
+  index_status: GitFileStatusCode;
+  worktree_status: GitFileStatusCode;
+  renamed_from?: string;
+  staged_stats?: GitLineStats;
+  unstaged_stats?: GitLineStats;
+  uncommitted_stats?: GitLineStats;
+}
+
+export interface GitRepoOperation {
+  kind: 'rebase' | 'merge' | 'cherry-pick' | 'revert' | 'bisect';
+  step?: number;
+  total?: number;
+  onto?: string;
+}
+
+export interface GitCommitSummary {
+  sha: string;
+  short_sha: string;
+  parents: string[];
+  author: string;
+  email: string;
+  date: string;
+  subject: string;
+  body: string;
+  local: boolean;
+}
+
+export interface GitRefSummary {
+  name: string;
+  full_name: string;
+  kind: 'local' | 'remote';
+  sha: string;
+  upstream?: string;
+  is_head?: boolean;
+}
+
+export interface FsGitRevisionRequest {
+  scope: 'commit' | 'branch';
+  ref?: string;
+  base?: string;
+}
+
+export interface GitRevisionChangesOptions extends FsGitRevisionRequest {
+  pathFilter?: ReadonlySet<string>;
+  scopeToCwd?: boolean;
+}
+
+export interface FsGitRevisionResponse {
+  files: GitFileChange[];
+  additions: number;
+  deletions: number;
+  commit?: GitCommitSummary;
+  merge_base?: string;
+  base?: string;
+}
+
+export interface GitScopedDiffOptions {
+  scope: GitChangeScope;
+  relPath: string;
+  absPath: string;
+  ref?: string;
+  base?: string;
+  contextLines?: number;
+  originalPath?: string;
 }
 
 export interface GitStatusOptions {
@@ -51,8 +143,14 @@ export interface GitStatusOptions {
   scopeToCwd?: boolean;
   includePullRequest?: boolean;
   includeUntracked?: boolean;
+  includeFileDetails?: boolean;
+  includeRepoOperation?: boolean;
+  commitLimit?: number;
+  includeRefs?: boolean;
   includeStats?: boolean;
 }
+
+export type GitUnavailableReason = 'not_a_repository' | 'git_failed';
 
 export interface FsGitStatusResponse {
   branch: string;
@@ -68,6 +166,12 @@ export interface FsGitStatusResponse {
   stats_error?: string;
   pull_request_status?: FsPullRequestStatus;
   pull_request_error?: string;
+  files?: GitFileChange[];
+  operation?: GitRepoOperation | null;
+  commits?: GitCommitSummary[];
+  refs?: GitRefSummary[];
+  default_branch?: string;
+  revision?: FsGitRevisionResponse;
 }
 
 export interface FsBatchError {
@@ -99,12 +203,18 @@ export interface FsPullRequestBatchResponse {
 export interface FsDiffRequest {
   path: string;
   root?: string;
+  scope?: GitChangeScope;
+  ref?: string;
+  base?: string;
+  context_lines?: number;
+  original_path?: string;
 }
 
 export interface FsDiffResponse {
   path: string;
   diff: string;
   truncated: boolean;
+  binary?: boolean;
 }
 
 export interface IGitService {
@@ -115,6 +225,8 @@ export interface IGitService {
   pullRequest(cwd: string): Promise<FsPullRequest | null>;
   pullRequestLookup(cwd: string): Promise<FsPullRequestLookup>;
   diff(cwd: string, relPath: string, absPath: string): Promise<FsDiffResponse>;
+  revisionChanges?(cwd: string, req: GitRevisionChangesOptions): Promise<FsGitRevisionResponse>;
+  scopedDiff?(cwd: string, options: GitScopedDiffOptions): Promise<FsDiffResponse>;
   findWorkTree(cwd: string): Promise<GitWorkTree | null>;
 }
 

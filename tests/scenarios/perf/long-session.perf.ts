@@ -39,7 +39,7 @@ describe('long session performance', () => {
     home = await createTestHome('perf-long-session');
     model = createFakeModel();
     await model.listen();
-    await writeKimiConfig(home.dataDir, fakeModelConfig(model, { maxContextSize: 8_000_000 }));
+    await writeKimiConfig(home.dataDir, { ...fakeModelConfig(model, { maxContextSize: 8_000_000 }), promptPrediction: { enabled: false } });
     await writeFile(join(home.workspace, LONG_SESSION_NOTES), longSessionNotes());
     server = await KapProcess.start({ home, command: kimiCliCommand(), env: { KIMI_CODE_PERSISTENCE_MINIDB_READMODEL: undefined } });
 
