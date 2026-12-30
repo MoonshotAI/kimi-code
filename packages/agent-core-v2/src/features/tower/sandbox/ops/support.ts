@@ -58,6 +58,51 @@ export function runningTowerAgentIds(taskExecutor: IAgentToolExecutorService): R
   );
 }
 
+const WAVE_TEARDOWN_DETAIL_LIMIT = 10;
+
+export async function closedWaveTeardownLines(
+  store: TowerStore,
+  tasks: IAgentToolExecutorService,
+): Promise<readonly string[]> {
+  try {
+    const state = await store.load();
+    if (
+      state.missions.length === 0 ||
+      state.missions.some((m) => m.status !== 'merged' && m.status !== 'abandoned')
+    ) {
+      return [];
+    }
+    const summary = await store.teardownClosedWave({ liveAgentIds: runningTowerAgentIds(tasks) });
+    const counts: string[] = [];
+    if (summary.removed.length > 0) counts.push(`removed ${String(summary.removed.length)} worktree(s)`);
+    if (summary.kept.length > 0) counts.push(`kept ${String(summary.kept.length)}`);
+    if (summary.failed.length > 0) counts.push(`failed to remove ${String(summary.failed.length)}`);
+    const header =
+      counts.length === 0
+        ? 'Wave complete — closed worktrees are already cleaned up (branches and .tower/comms/ kept).'
+        : `Wave complete — auto worktree cleanup: ${counts.join(', ')} (branches and .tower/comms/ kept).`;
+    const details = [
+      ...summary.kept.map((item) => `kept ${item.worktree}: ${item.reason}`),
+      ...summary.failed.map((item) => `failed ${item.worktree}: ${item.reason}`),
+    ];
+    const shown = details
+      .slice(0, WAVE_TEARDOWN_DETAIL_LIMIT)
+      .map((line) => `- ${line}`);
+    if (details.length > WAVE_TEARDOWN_DETAIL_LIMIT) {
+      shown.push(
+        `- …and ${String(details.length - WAVE_TEARDOWN_DETAIL_LIMIT)} more (tower.teardown({ dry_run: true }) lists remaining worktrees)`,
+      );
+    }
+    return [header, ...shown];
+  } catch (error) {
+    return [
+      `Wave complete — auto worktree cleanup warning (merge/mission status already saved): ${
+        error instanceof Error ? error.message : String(error)
+      }. Run tower.teardown() manually to finish cleanup.`,
+    ];
+  }
+}
+
 export function towerOpPreparation(
   toolName: string,
   description: string,

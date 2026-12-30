@@ -4698,6 +4698,116 @@ describe('teardown', () => {
   });
 });
 
+describe('teardownClosedWave', () => {
+  beforeEach(async () => {
+    await store.init();
+  });
+
+  it('removes closed and orphan worktrees while keeping open mission worktrees', async () => {
+    const closed = await setupMission({
+      title: 'wave closed',
+      scope: 'src/wc/**',
+      file: 'src/wc/a.ts',
+      content: 'a\n',
+      status: 'abandoned',
+    });
+    const open = await setupMission({
+      title: 'wave open',
+      scope: 'src/wo/**',
+      file: 'src/wo/a.ts',
+      content: 'a\n',
+      status: 'active',
+    });
+    const state = await store.load();
+    await store.addWorktree('wt-orphan', 'feat/orphan-wt', state.base);
+
+    const summary = await store.teardownClosedWave({ liveAgentIds: new Set() });
+
+    expect(summary.removed).toEqual(expect.arrayContaining([closed.worktree, 'wt-orphan']));
+    expect(summary.removed).not.toContain(open.worktree);
+    expect(summary.failed).toEqual([]);
+    await expect(stat(worktreeOf(closed))).rejects.toThrow();
+    await expect(stat(store.abs(join('.tower/worktrees', 'wt-orphan')))).rejects.toThrow();
+    expect((await stat(worktreeOf(open))).isDirectory()).toBe(true);
+    expect(await git(repo, 'branch', '--list', closed.branch)).not.toBe('');
+    expect(await git(repo, 'branch', '--list', 'feat/orphan-wt')).not.toBe('');
+    expect((await store.recentLog(30)).join('\n')).toContain('wave.teardown');
+  });
+
+  it('keeps tracked-dirty, untracked-only, and live-agent worktrees without forcing them away', async () => {
+    const trackedDirty = await setupMission({
+      title: 'tracked dirty',
+      scope: 'src/td/**',
+      file: 'src/td/a.ts',
+      content: 'base\n',
+      status: 'abandoned',
+    });
+    await writeFile(join(worktreeOf(trackedDirty), 'src/td/a.ts'), 'edited\n');
+    const untrackedOnly = await setupMission({
+      title: 'untracked only',
+      scope: 'src/uo/**',
+      file: 'src/uo/a.ts',
+      content: 'base\n',
+      status: 'abandoned',
+    });
+    await writeFile(join(worktreeOf(untrackedOnly), 'run.log'), 'log\n');
+    const live = await setupMission({
+      title: 'live worker',
+      scope: 'src/lw/**',
+      file: 'src/lw/a.ts',
+      content: 'base\n',
+      status: 'abandoned',
+    });
+    await store.registerAgent(
+      rosterEntry({
+        name: 'w-wave-live',
+        kind: 'worker',
+        agentId: 'agent-wave-live',
+        worktree: live.worktree,
+      }),
+    );
+
+    const summary = await store.teardownClosedWave({ liveAgentIds: new Set(['agent-wave-live']) });
+
+    expect(summary.removed).toEqual([]);
+    expect(summary.kept).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ worktree: trackedDirty.worktree, reason: 'uncommitted changes' }),
+        expect.objectContaining({
+          worktree: untrackedOnly.worktree,
+          reason: expect.stringContaining('untracked files only'),
+        }),
+        expect.objectContaining({
+          worktree: live.worktree,
+          reason: 'live agent: w-wave-live',
+        }),
+      ]),
+    );
+    expect((await stat(worktreeOf(trackedDirty))).isDirectory()).toBe(true);
+    expect((await stat(worktreeOf(untrackedOnly))).isDirectory()).toBe(true);
+    expect((await stat(worktreeOf(live))).isDirectory()).toBe(true);
+  });
+
+  it('is idempotent and reports already removed worktrees without failing', async () => {
+    const closed = await setupMission({
+      title: 'wave idem',
+      scope: 'src/wi/**',
+      file: 'src/wi/a.ts',
+      content: 'a\n',
+      status: 'abandoned',
+    });
+
+    const first = await store.teardownClosedWave();
+    const second = await store.teardownClosedWave();
+
+    expect(first.removed).toContain(closed.worktree);
+    expect(second.removed).toEqual([]);
+    expect(second.alreadyRemoved).toContain(closed.worktree);
+    expect(second.failed).toEqual([]);
+    expect((await store.recentLog(50)).join('\n')).not.toContain('worktree.remove.failed');
+  });
+});
+
 describe('addWorktree branch ownership', () => {
   beforeEach(async () => {
     await store.init();

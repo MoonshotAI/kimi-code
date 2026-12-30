@@ -2445,6 +2445,86 @@ describe('TowerMergeOp', () => {
     expect(result.output).toContain('read-only survey');
     expect(result.output).toContain('ready for tower.teardown()');
   });
+
+  it('keeps merged worktrees mid-wave for coordination and auto-cleans them once the wave closes via abandon', async () => {
+    await initViaTool();
+    await run(ix.createInstance(TowerPlanOp), {
+      missions: [
+        { title: 'Build part one', scope: ['src/one/**'] },
+        { title: 'Build part two', scope: ['src/two/**'] },
+      ],
+    });
+    const store = new TowerStore(repo);
+    const state = await store.load();
+    const [m1, m2] = state.missions;
+    await store.addWorktree(m1!.worktree, m1!.branch, state.base);
+    await store.addWorktree(m2!.worktree, m2!.branch, state.base);
+    const wt1 = join(repo, '.tower/worktrees', m1!.worktree);
+    const wt2 = join(repo, '.tower/worktrees', m2!.worktree);
+    await commitFile(wt1, 'src/one/part1.ts', 'export const one = 1;\n', 'part one');
+    await commitFile(wt2, 'src/two/part2.ts', 'export const two = 2;\n', 'part two');
+    await store.updateMission('tower', m1!.id, { status: 'completed' }, { silent: true });
+    await store.submitReview('tower', {
+      target: m1!.branch,
+      status: 'clean',
+      merge: 'merge',
+      findings: 'none',
+      decision: 'ok',
+    });
+
+    const merged = await run(ix.createInstance(TowerMergeOp), { branch: m1!.branch });
+    expect(merged.isError).toBeFalsy();
+    expect(merged.output).toContain('Continue with the remaining missions');
+    expect(merged.output).not.toContain('auto worktree cleanup');
+    expect((await stat(wt1)).isDirectory()).toBe(true);
+    expect((await stat(wt2)).isDirectory()).toBe(true);
+
+    const abandoned = await run(ix.createInstance(TowerMissionOp), {
+      id: m2!.id,
+      status: 'abandoned',
+    });
+    expect(abandoned.isError).toBeFalsy();
+    expect(abandoned.output).toContain('auto worktree cleanup');
+    await expect(stat(wt1)).rejects.toThrow();
+    await expect(stat(wt2)).rejects.toThrow();
+    expect(await git(repo, 'branch', '--list', m1!.branch)).not.toBe('');
+    expect(await git(repo, 'branch', '--list', m2!.branch)).not.toBe('');
+  });
+
+  it('auto-cleans unreferenced worktrees on wave close while keeping untracked leftovers safe', async () => {
+    await initViaTool();
+    await run(ix.createInstance(TowerPlanOp), {
+      missions: [{ title: 'Build solo', scope: ['src/solo/**'] }],
+    });
+    const store = new TowerStore(repo);
+    const state = await store.load();
+    const mission = state.missions[0]!;
+    await store.addWorktree(mission.worktree, mission.branch, state.base);
+    const wt = join(repo, '.tower/worktrees', mission.worktree);
+    await commitFile(wt, 'src/solo/solo.ts', 'export const solo = true;\n', 'solo work');
+    await store.addWorktree('wt-orphan-clean', 'feat/orphan-clean', state.base);
+    await store.addWorktree('wt-orphan-dirty', 'feat/orphan-dirty', state.base);
+    const orphanCleanAbs = join(repo, '.tower/worktrees', 'wt-orphan-clean');
+    const orphanDirtyAbs = join(repo, '.tower/worktrees', 'wt-orphan-dirty');
+    await writeFile(join(orphanDirtyAbs, 'cache.tmp'), 'tmp\n');
+
+    await store.updateMission('tower', mission.id, { status: 'completed' }, { silent: true });
+    await store.submitReview('tower', {
+      target: mission.branch,
+      status: 'clean',
+      merge: 'merge',
+      findings: 'none',
+      decision: 'ok',
+    });
+
+    const merged = await run(ix.createInstance(TowerMergeOp), { branch: mission.branch });
+    expect(merged.isError).toBeFalsy();
+    expect(merged.output).toContain('auto worktree cleanup');
+    expect(merged.output).toContain('untracked files only');
+    await expect(stat(wt)).rejects.toThrow();
+    await expect(stat(orphanCleanAbs)).rejects.toThrow();
+    expect((await stat(orphanDirtyAbs)).isDirectory()).toBe(true);
+  });
 });
 
 describe('TowerRebaseOp', () => {

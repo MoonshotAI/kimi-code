@@ -250,6 +250,13 @@ export interface TowerTeardownOptions {
   readonly liveAgentIds?: ReadonlySet<string>;
 }
 
+export interface TowerClosedWaveTeardownSummary {
+  readonly removed: readonly string[];
+  readonly alreadyRemoved: readonly string[];
+  readonly kept: readonly { readonly worktree: string; readonly reason: string }[];
+  readonly failed: readonly { readonly worktree: string; readonly reason: string }[];
+}
+
 const FINDING_TYPES: readonly TowerFindingType[] = ['bug', 'improve', 'vuln', 'idea'];
 const PREPARED_OPERATION_TIMEOUT_MS = 60_000;
 const MISSIONS_INDEX_CLOSED_PREVIEW = 5;
@@ -3259,6 +3266,134 @@ export class TowerStore {
       await this.appendLog(TOWER_NAME, 'teardown', { force: force ? 'yes' : undefined });
     }
     return report;
+  }
+
+  async teardownClosedWave(
+    options: { readonly liveAgentIds?: ReadonlySet<string> } = {},
+  ): Promise<TowerClosedWaveTeardownSummary> {
+    const state = await this.load();
+    const liveAgentIds = options.liveAgentIds ?? new Set<string>();
+    const missionSlots = new Set(state.missions.map((mission) => mission.worktree));
+    const closedSlots = new Set(
+      state.missions.filter((mission) => !isOpenMission(mission)).map((mission) => mission.worktree),
+    );
+    const closedMissionOrder = state.missions
+      .map((mission) => mission.worktree)
+      .filter((slot) => closedSlots.has(slot));
+
+    const entries = await readdir(this.abs(WORKTREES_DIR), { withFileTypes: true }).catch(() => []);
+    const orphanSlots = entries
+      .filter(
+        (entry) =>
+          (entry.isDirectory() || entry.isSymbolicLink()) && !missionSlots.has(entry.name),
+      )
+      .map((entry) => entry.name)
+      .toSorted();
+    const slots = [...new Set([...closedMissionOrder, ...orphanSlots])];
+
+    type SlotOutcome =
+      | { readonly kind: 'already'; readonly slot: string }
+      | { readonly kind: 'removed'; readonly slot: string }
+      | {
+          readonly kind: 'kept';
+          readonly slot: string;
+          readonly reason: string;
+          readonly logReason: string;
+        }
+      | { readonly kind: 'failed'; readonly slot: string; readonly reason: string };
+
+    const outcomes = await mapWithConcurrency(
+      slots,
+      TOWER_GIT_CONCURRENCY,
+      async (slot): Promise<SlotOutcome> => {
+        const absPath = this.abs(join(WORKTREES_DIR, slot));
+        if (!(await isRegisteredWorktree(this.repoRoot, absPath))) {
+          return { kind: 'already', slot };
+        }
+        const liveAgent = state.roster.agents.find(
+          (agent) => agent.worktree === slot && liveAgentIds.has(agent.agentId),
+        );
+        if (liveAgent !== undefined) {
+          return {
+            kind: 'kept',
+            slot,
+            reason: `live agent: ${liveAgent.name}`,
+            logReason: 'live-agent',
+          };
+        }
+        try {
+          const status = await git(absPath, ['status', '--porcelain']);
+          const statusLines = status.split('\n').filter((line) => line.trim().length > 0);
+          if (statusLines.length > 0) {
+            const untrackedOnly = statusLines.every((line) => line.startsWith('??'));
+            return untrackedOnly
+              ? {
+                  kind: 'kept',
+                  slot,
+                  reason: 'untracked files only (pass force via tower.teardown if disposable)',
+                  logReason: 'untracked-files',
+                }
+              : {
+                  kind: 'kept',
+                  slot,
+                  reason: 'uncommitted changes',
+                  logReason: 'uncommitted-changes',
+                };
+          }
+          await worktreeRemove(this.repoRoot, absPath);
+          return { kind: 'removed', slot };
+        } catch (error) {
+          if (!existsSync(absPath)) return { kind: 'already', slot };
+          return {
+            kind: 'failed',
+            slot,
+            reason: error instanceof Error ? error.message : String(error),
+          };
+        }
+      },
+    );
+
+    const removed: string[] = [];
+    const alreadyRemoved: string[] = [];
+    const kept: { worktree: string; reason: string }[] = [];
+    const failed: { worktree: string; reason: string }[] = [];
+    for (const outcome of outcomes) {
+      switch (outcome.kind) {
+        case 'already':
+          alreadyRemoved.push(outcome.slot);
+          if (closedSlots.has(outcome.slot)) {
+            await this.appendLog(TOWER_NAME, 'worktree.remove.skipped', {
+              worktree: outcome.slot,
+              reason: 'already-removed',
+            });
+          }
+          break;
+        case 'removed':
+          removed.push(outcome.slot);
+          await this.appendLog(TOWER_NAME, 'worktree.remove', { worktree: outcome.slot });
+          break;
+        case 'kept':
+          kept.push({ worktree: outcome.slot, reason: outcome.reason });
+          await this.appendLog(TOWER_NAME, 'worktree.keep', {
+            worktree: outcome.slot,
+            reason: outcome.logReason,
+          });
+          break;
+        case 'failed':
+          failed.push({ worktree: outcome.slot, reason: outcome.reason });
+          await this.appendLog(TOWER_NAME, 'worktree.remove.failed', {
+            worktree: outcome.slot,
+            reason: outcome.reason,
+          });
+          break;
+      }
+    }
+    await this.appendLog(TOWER_NAME, 'wave.teardown', {
+      removed: removed.length,
+      kept: kept.length,
+      failed: failed.length,
+    });
+    return { removed, alreadyRemoved, kept, failed };
   }
 
   private async renderMissionsIndex(state: TowerState): Promise<void> {

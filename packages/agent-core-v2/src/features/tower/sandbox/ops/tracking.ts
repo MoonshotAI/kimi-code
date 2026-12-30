@@ -8,7 +8,12 @@ import type {
   ToolReturn,
 } from '@moonshot-ai/core/tool/types';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import type { AgentCoreTool, AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import {
+  IAgentToolExecutorService,
+  type AgentCoreTool,
+  type AgentToolContext,
+  type AgentToolFields,
+} from '#/agent/toolExecutor/toolExecutor';
 import {
   failedToolReturn,
   textToolReturn,
@@ -25,7 +30,7 @@ import {
   type TowerFindingInput,
   type TowerMissionInput,
 } from '../schemas';
-import { runTowerCallerTool, towerOpPreparation } from './support';
+import { closedWaveTeardownLines, runTowerCallerTool, towerOpPreparation } from './support';
 
 function missionHasPatch(args: TowerMissionInput): boolean {
   return (
@@ -47,6 +52,7 @@ export class TowerMissionOp implements AgentCoreTool<TowerMissionInput> {
   constructor(
     @ISessionContext private readonly sessionContext: ISessionContext,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
+    @IAgentToolExecutorService private readonly tasks: IAgentToolExecutorService,
   ) {}
 
   prepare({ args }: ToolPrepareContext<TowerMissionInput>): ToolPreparation<AgentToolPrepared> {
@@ -81,10 +87,13 @@ export class TowerMissionOp implements AgentCoreTool<TowerMissionInput> {
             : { text: args.task_drop, reason: args.task_drop_reason },
         scope: args.scope,
       });
+      const cleanupLines =
+        args.status === 'abandoned' ? await closedWaveTeardownLines(store, this.tasks) : [];
       return textToolReturn([
         `mission ${mission.id} updated — status: ${mission.status}, open tasks: ${String(mission.tasks.filter((t) => !t.done && t.dropped !== true).length)}, blockers: ${String(mission.blockers.length)}`,
         '',
         await renderMission(store, mission),
+        ...(cleanupLines.length > 0 ? ['', ...cleanupLines] : []),
       ].join('\n'));
     });
   }
