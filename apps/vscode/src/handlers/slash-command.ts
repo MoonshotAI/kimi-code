@@ -133,7 +133,9 @@ async function toggleLegacyPermission(
       ? "You only live once! Tool actions will be auto-approved; the agent may still ask questions."
       : flags.afk
         ? "Yolo disabled, but Auto is still on — tool calls remain auto-approved."
-        : "You only die once! Reads run automatically, as do file edits in a Git repository (except on Windows); everything else asks first.");
+        : process.platform === "win32"
+          ? "You only die once! Reads run automatically; everything else asks first."
+          : "You only die once! Reads run automatically, as do file edits in a Git repository; everything else asks first.");
     return;
   }
   emit(flags.afk
