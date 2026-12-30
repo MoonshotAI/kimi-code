@@ -3242,8 +3242,22 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
       await triggerPluginSessionCardAction('card-actions-ext', getCard()!.headerActions![0]!.targetId);
       expect(clicks).toEqual(['primary:sync', 'frame:sync']);
 
+      await frameCtx.ui.sessionCard.setActions([
+        { id: 'sync', icon: 'refresh', title: 'Sync Ready', onClick: () => clicks.push('frame:ready') },
+      ]);
+      await vi.waitFor(() => expect(getCard()?.headerActions?.[0]?.title).toBe('Sync Ready'));
+
       teardownPluginSessionCardFrame('card-actions-ext:prs');
-      expect(getCard()?.headerActions).toBeUndefined();
+      expect(getCard()?.headerActions).toHaveLength(1);
+      expect(getCard()?.headerActions?.[0]?.title).toBe('Sync Ready');
+      await triggerPluginSessionCardAction('card-actions-ext', getCard()!.headerActions![0]!.targetId);
+      expect(clicks).toEqual(['primary:sync', 'frame:sync', 'primary:sync']);
+
+      const headerCard = primaryCtx.ui.registerSessionCard({ id: 'header', title: 'Header Card' });
+      headerCard.update({ actions: [{ id: 'body-btn', label: 'Body', onClick: () => clicks.push('header:body') }] });
+      await triggerPluginSessionCardAction('card-actions-ext', getCard()!.headerActions![0]!.targetId);
+      await triggerPluginSessionCardAction('card-actions-ext', 'header:body-btn');
+      expect(clicks).toEqual(['primary:sync', 'frame:sync', 'primary:sync', 'primary:sync', 'header:body']);
     } finally {
       stopHost();
       (globalThis as { window?: unknown }).window = prevWindow;

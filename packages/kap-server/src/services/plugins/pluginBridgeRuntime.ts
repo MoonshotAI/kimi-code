@@ -711,6 +711,7 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
   const sessionCards = new Map();
   const sessionCardHandles = new Map();
   const sessionCardActions = new Map();
+  const sessionCardHeaderActions = new Map();
   const sessionCardToggles = new Map();
   const tools = new Map();
   const hooks = new Map();
@@ -1186,7 +1187,9 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         return '';
       }
       case 'sessionCard.action': {
-        const handler = sessionCardActions.get(targetId);
+        const handler = targetId.startsWith('header\u0000')
+          ? sessionCardHeaderActions.get(targetId.slice(7))
+          : sessionCardActions.get(targetId);
         if (typeof handler === 'function') {
           await handler();
         }
@@ -1682,10 +1685,10 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         if (viewMode === 'page' || (viewMode === 'sessionCard' && cardId !== targetCardId)) {
           return { setSummary() {}, setActions: () => Promise.resolve(), setTitle: () => Promise.resolve(), update() {}, dispose() {} };
         }
-        const hasMount = typeof (def.mount ?? def.render) === 'function', cardPrefix = cardId + ':', headerPrefix = 'header:' + cardId + ':';
+        const hasMount = typeof (def.mount ?? def.render) === 'function', cardPrefix = cardId + ':', headerPrefix = JSON.stringify(cardId) + ':';
         const serializeHeaderActions = (rawList) => {
-          for (const key of Array.from(sessionCardActions.keys())) {
-            if (key.startsWith(headerPrefix)) sessionCardActions.delete(key);
+          for (const key of Array.from(sessionCardHeaderActions.keys())) {
+            if (key.startsWith(headerPrefix)) sessionCardHeaderActions.delete(key);
           }
           if (!Array.isArray(rawList)) return [];
           const seenIds = new Set();
@@ -1694,15 +1697,15 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
             const actionId = typeof action.id === 'string' && action.id.trim() ? action.id.trim() : 'header_action_' + index;
             if (seenIds.has(actionId)) return [];
             seenIds.add(actionId);
-            const targetKey = headerPrefix + actionId;
-            if (typeof action.onClick === 'function') sessionCardActions.set(targetKey, action.onClick);
+            const mapKey = headerPrefix + actionId;
+            if (typeof action.onClick === 'function') sessionCardHeaderActions.set(mapKey, action.onClick);
             return [{
               id: actionId,
               icon: typeof action.icon === 'string' ? action.icon.trim() : '',
               title: typeof action.title === 'string' ? action.title.trim() : '',
               ...(action.disabled === true ? { disabled: true } : {}),
               ...(action.loading === true ? { loading: true } : {}),
-              targetId: targetKey,
+              targetId: 'header\u0000' + mapKey,
             }];
           });
         };
@@ -1804,8 +1807,8 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
           dispose() {
             sessionCards.delete(cardId);
             sessionCardHandles.delete(cardId);
-            for (const key of Array.from(sessionCardActions.keys())) {
-              if (key.startsWith(headerPrefix)) sessionCardActions.delete(key);
+            for (const key of Array.from(sessionCardHeaderActions.keys())) {
+              if (key.startsWith(headerPrefix)) sessionCardHeaderActions.delete(key);
             }
             if (viewMode === 'sessionCard') {
               unmountRegisteredView('sessionCard', cardId);

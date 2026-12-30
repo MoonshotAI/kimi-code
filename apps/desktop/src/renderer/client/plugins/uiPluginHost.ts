@@ -3157,11 +3157,6 @@ export function teardownPluginSessionCardFrame(cardKey: string): void {
   teardownAuxiliaryViewFrame(r.instance, r.instance.sessionCardFrames, r.cardId, r.card);
   if (framePort && r.instance.sessionCardActionPorts.get(r.cardId) === framePort) {
     r.instance.sessionCardActionPorts.delete(r.cardId);
-    const latest = r.instance.sessionCards.get(r.cardId);
-    if (latest?.headerActions !== undefined) {
-      r.instance.sessionCards.set(r.cardId, { ...latest, headerActions: undefined });
-      bumpRegistry();
-    }
   }
 }
 
