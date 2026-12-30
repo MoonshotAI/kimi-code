@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { nextTick } from 'vue';
 
 import { installBrowserGaps } from './app/support/browser';
 
 async function start() {
+  // Otherwise the app that is being closed still writes its last changes to the page of the next one.
+  await nextTick();
   vi.resetModules();
   const page = document.documentElement;
   delete page.dataset['colorScheme'];
