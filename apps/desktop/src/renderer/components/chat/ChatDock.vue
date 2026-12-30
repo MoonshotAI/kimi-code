@@ -960,13 +960,15 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
   padding: var(--space-1) var(--space-2);
   border: none;
   border-radius: var(--radius-dock-pill);
-  background: var(--color-hover);
-  -webkit-backdrop-filter: var(--p-menu-backdrop);
-  backdrop-filter: var(--p-menu-backdrop);
   color: var(--color-text);
   font-size: var(--text-base);
   font-weight: var(--weight-regular);
   line-height: round(calc(var(--text-base) * 1.42), 1px);
+}
+.dock-workbar :deep(.ui-pill),
+.dock-workbar :deep(.ui-pill:hover:not(:disabled)),
+.dock-workbar :deep(.ui-pill.is-active) {
+  background: linear-gradient(var(--color-hover), var(--color-hover)), var(--color-bg);
 }
 .dock-workbar :deep(.ui-pill svg) {
   width: var(--p-ic-dock);
