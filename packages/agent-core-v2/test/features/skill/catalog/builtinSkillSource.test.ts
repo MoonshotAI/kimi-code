@@ -200,6 +200,8 @@ describe('create-kimi-plugin execution model guidance', () => {
     expect(rawPublicSkill).toContain('/// <reference path="../kimi-plugin.d.ts" />');
     expect(rawPublicSkill).toContain('// @ts-check');
     expect(rawPublicSkill).toContain('bytes: Uint8Array');
+    expect(rawPublicSkill).toContain('http://127.0.0.1:*');
+    expect(rawPublicSkill).toContain('ctx.ui.openBrowser');
 
     const whitelistSection =
       /### Canonical `\.kc-\*` Class Whitelist[\s\S]*?(?=\n### Four Visual Prohibitions)/.exec(

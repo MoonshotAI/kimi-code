@@ -106,6 +106,28 @@ describe('pluginLinks helpers', () => {
     expect(isOriginAllowedByPluginNetwork('https://api.example.com:0', ['https://api.example.com:0'])).toBe(false);
   });
 
+  it('supports loopback dynamic port wildcards (127.0.0.1:* and localhost:*) while rejecting public port wildcards', () => {
+    expect(normalizePluginOriginPattern('http://127.0.0.1:*')).toBe('http://127.0.0.1:*');
+    expect(normalizePluginOriginPattern('http://localhost:*')).toBe('http://localhost:*');
+    expect(normalizePluginOriginPattern('http://127.0.0.1:*/*')).toBe('http://127.0.0.1:*');
+    expect(normalizePluginOriginPattern('https://127.0.0.1:*')).toBe('https://127.0.0.1:*');
+    expect(normalizePluginOriginPattern('https://localhost:*')).toBe('https://localhost:*');
+
+    expect(normalizePluginOriginPattern('https://example.com:*')).toBeNull();
+    expect(normalizePluginOriginPattern('http://example.com:*')).toBeNull();
+    expect(normalizePluginOriginPattern('https://*.example.com:*')).toBeNull();
+    expect(normalizePluginOriginPattern('http://0.0.0.0:*')).toBeNull();
+    expect(normalizePluginOriginPattern('http://192.168.1.1:*')).toBeNull();
+
+    const allowlist = ['http://127.0.0.1:*', 'http://localhost:*'];
+    expect(isUrlAllowedByPluginNetwork('http://127.0.0.1:49750/projects/demo', allowlist)).toBe(true);
+    expect(isUrlAllowedByPluginNetwork('ws://127.0.0.1:49750/live', allowlist)).toBe(true);
+    expect(isUrlAllowedByPluginNetwork('http://localhost:51200/s/tok/preview/1', allowlist)).toBe(true);
+    expect(isUrlAllowedByPluginNetwork('https://127.0.0.1:49750/projects/demo', allowlist)).toBe(false);
+    expect(isUrlAllowedByPluginNetwork('http://127.0.0.1:0/projects/demo', allowlist)).toBe(false);
+    expect(isUrlAllowedByPluginNetwork('https://example.com:49750/', allowlist)).toBe(false);
+  });
+
   it('detects declared UI permissions accurately', () => {
     expect(hasDeclaredPluginUiPermissions(undefined)).toBe(false);
     expect(hasDeclaredPluginUiPermissions({})).toBe(false);

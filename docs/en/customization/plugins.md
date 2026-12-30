@@ -535,6 +535,31 @@ export function activate(ctx) {
 }
 ```
 
+## Desktop UI extension network allowlist and built-in browser
+
+When the `ui_plugins` experimental feature is enabled, UI extensions with a `"main"` frontend entry declare outbound origins in `permissions.network` and can open approved pages in the desktop right-hand built-in browser panel:
+
+- **Loopback dynamic port wildcards**: Alongside fixed origins (`https://studio.example.com`, `https://*.studio.example.com`, `http://127.0.0.1:8080`), `permissions.network` accepts `http://127.0.0.1:*` and `http://localhost:*` (plus their `https://` forms) for local web apps that bind a dynamic port. The `:*` port wildcard is restricted to `127.0.0.1` and `localhost` (rejected for public domains), is never added to `script-src`, and runtime checks continue to block requests targeting the host's own internal ports.
+- **Opening pages in the built-in browser (`ctx.ui.openBrowser`)**: Call `await ctx.ui.openBrowser(url, options?)` to open an `http://` or `https://` URL permitted by `permissions.network` inside the desktop split-panel browser; on pure Web without the built-in browser, it falls back to opening a new browser tab.
+
+```js
+await ctx.ui.openBrowser('http://127.0.0.1:49750/projects/demo', {
+  tabKey: 'studio',
+  title: 'Local Studio',
+  activate: true,
+  muted: false
+});
+```
+
+Supported `options` fields:
+
+| Field | Description |
+| --- | --- |
+| `tabKey` | Stable reuse key scoped to the plugin; passing the same `tabKey` reuses and navigates the existing built-in browser tab instead of opening duplicates (capped at 3 concurrent built-in browser tabs per plugin) |
+| `title` | Custom tab title |
+| `activate` | Whether to focus and switch to the built-in browser tab immediately (defaults to `true`); when `false`, background tabs are always kept muted |
+| `muted` / `requestAudio` | Page audio control; passing `muted: false` (or `requestAudio: true`) on a foreground tab prompts the user with a native confirmation dialog (`Allow sound` vs `Open muted`, revocable anytime in plugin settings, and never silently overrides a tab muted manually by the user) |
+
 ## Security Model
 
 Plugins have a limited loading scope. The following operations do not occur during installation or session startup:

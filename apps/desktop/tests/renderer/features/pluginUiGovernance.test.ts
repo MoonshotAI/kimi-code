@@ -36,6 +36,11 @@ const fakes = vi.hoisted(() => ({
   updatePluginSettings: vi.fn(),
   sessionCards: [] as UiPluginSessionCardEntry[],
   pluginDiagnostics: {} as Record<string, UiPluginDiagnosticEntry[]>,
+  pluginBrowserAudioStates: {} as Record<string, 'granted' | 'denied' | 'revoked'>,
+  setPluginBrowserAudioConsent: vi.fn((id: string, state: 'granted' | 'denied' | 'revoked' | undefined) => {
+    if (state === undefined) delete fakes.pluginBrowserAudioStates[id];
+    else fakes.pluginBrowserAudioStates[id] = state;
+  }),
   triggerSessionCardAction: vi.fn(),
   triggerSessionCardToggle: vi.fn(),
   ensureSessionCardFrame: vi.fn(),
@@ -126,6 +131,8 @@ vi.mock('../../../src/renderer/client/plugins', async (importOriginal) => {
       movePageOrder: vi.fn(() => false),
       pendingRuntimePermissionRequest: fakes.pendingRuntimePermissionRequest,
       pluginDiagnostics: fakes.pluginDiagnostics,
+      pluginBrowserAudioStates: fakes.pluginBrowserAudioStates,
+      setPluginBrowserAudioConsent: fakes.setPluginBrowserAudioConsent,
       pluginCrashErrors: reactive({}),
       triggerSessionCardAction: fakes.triggerSessionCardAction,
       triggerSessionCardToggle: fakes.triggerSessionCardToggle,
@@ -183,6 +190,7 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
     fakes.sessionCards = [];
     fakes.pendingRuntimePermissionRequest = ref<any>(null);
     fakes.pluginDiagnostics = reactive({});
+    fakes.pluginBrowserAudioStates = reactive({});
     fakes.shelfState = reactive<PluginsShelfState>({
       entries: [],
       installed: [],
@@ -518,6 +526,19 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
     panelCapSwitch!.click();
     await settle();
     expect(fakes.updateDisabledCapabilities).toHaveBeenCalledWith('acme-board', ['panels']);
+
+    fakes.pluginBrowserAudioStates['acme-board'] = 'granted';
+    await settle();
+    const audioCapSwitch = document.body.querySelector<HTMLButtonElement>(
+      '[data-plugin-capability="browserAudio"] [role="switch"]',
+    );
+    expect(audioCapSwitch).not.toBeNull();
+    expect(audioCapSwitch?.getAttribute('aria-checked')).toBe('true');
+    audioCapSwitch!.click();
+    await settle();
+    expect(fakes.setPluginBrowserAudioConsent).toHaveBeenCalledWith('acme-board', 'revoked');
+    expect(audioCapSwitch?.getAttribute('aria-checked')).toBe('false');
+    delete fakes.pluginBrowserAudioStates['acme-board'];
   });
 
   it('renders Position ③ flat collapsible session info cards with toggles and actions', async () => {

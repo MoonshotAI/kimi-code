@@ -6,6 +6,10 @@ import {
 import { OPEN_PLATFORMS } from '#/features/providerCatalog/config/open-platform';
 import { KIMI_REGION_PROFILES } from '#/features/serviceRegion/profile';
 import {
+  isBlockedLoopbackTargetUrl,
+  isUrlAllowedAgainstOriginList,
+} from '#/features/plugin/app/uiContract';
+import {
   apiKeyEnvMissingMessage,
   declaredProviderCredential,
   type DeclaredProviderCredential,
@@ -1390,35 +1394,27 @@ function isRuntimeRedirectUrlAllowed(
   targetUrl: string,
   allowedOrigins: readonly string[],
 ): boolean {
+  if (isBlockedLoopbackTargetUrl(targetUrl)) return false;
+  if (isUrlAllowedAgainstOriginList(targetUrl, allowedOrigins)) return true;
   let parsed: URL;
   try {
     parsed = new URL(targetUrl);
   } catch {
     return false;
   }
-  if (parsed.username !== '' || parsed.password !== '') return false;
-  const isHttps = parsed.protocol === 'https:';
-  const isLocalHttp =
-    parsed.protocol === 'http:' &&
-    (parsed.hostname === 'localhost' ||
-      parsed.hostname === '127.0.0.1' ||
-      parsed.hostname === '[::1]');
-  if (!isHttps && !isLocalHttp) return false;
-
+  if (
+    parsed.protocol !== 'http:' ||
+    parsed.hostname !== '[::1]' ||
+    parsed.username !== '' ||
+    parsed.password !== ''
+  ) {
+    return false;
+  }
   for (const rawPattern of allowedOrigins) {
-    const pattern = rawPattern.trim().toLowerCase();
-    const wildcardMatch = /^https:\/\/\*\.([a-z0-9.-]+)(?::([1-9][0-9]{0,4}))?$/.exec(pattern);
-    if (wildcardMatch !== null) {
-      if (!isHttps) continue;
-      const domain = wildcardMatch[1]!;
-      const expectedPort = wildcardMatch[2] ?? '';
-      if (parsed.port !== expectedPort) continue;
-      const host = parsed.hostname.toLowerCase();
-      if (host !== domain && host.endsWith(`.${domain}`)) return true;
-      continue;
-    }
     try {
-      if (parsed.origin.toLowerCase() === new URL(pattern).origin.toLowerCase()) return true;
+      if (parsed.origin.toLowerCase() === new URL(rawPattern.trim()).origin.toLowerCase()) {
+        return true;
+      }
     } catch {}
   }
   return false;

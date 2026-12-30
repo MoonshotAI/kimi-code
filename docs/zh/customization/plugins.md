@@ -534,6 +534,31 @@ export function activate(ctx) {
 }
 ```
 
+## 桌面端 UI 扩展网络白名单与内置浏览器
+
+开启实验特性 `ui_plugins` 后，带 `"main"` 前端入口的 UI 扩展可通过 `permissions.network` 声明允许访问的网络源，并在桌面端右侧内置浏览器分栏打开受控页面：
+
+- **本地回环动态端口通配**：除固定源（如 `https://studio.example.com`、`https://*.studio.example.com`、`http://127.0.0.1:8080`）外，`permissions.network` 支持声明 `http://127.0.0.1:*`、`http://localhost:*`（及对应的 `https://` 形式），用于连接端口动态分配的本机 Web 服务。`:*` 端口通配仅限 `127.0.0.1` 与 `localhost`（禁止用于公网域名），不会注入 `script-src`，且运行时继续拦截对宿主自身服务端口的请求。
+- **在内置浏览器打开页面（`ctx.ui.openBrowser`）**：调用 `await ctx.ui.openBrowser(url, options?)` 可在桌面端右侧分栏内置浏览器中打开已匹配 `permissions.network` 的 `http://` 或 `https://` 地址；在无内置浏览器的纯 Web 端会自动回退到新标签页打开。
+
+```js
+await ctx.ui.openBrowser('http://127.0.0.1:49750/projects/demo', {
+  tabKey: 'studio',
+  title: 'Local Studio',
+  activate: true,
+  muted: false
+});
+```
+
+可选参数 `options`：
+
+| 字段 | 说明 |
+| --- | --- |
+| `tabKey` | 同一 plugin 内的稳定复用键；再次传入相同 `tabKey` 时优先复用并更新已打开的内置浏览器标签页（单 plugin 最多同时保留 3 个内置浏览器标签页） |
+| `title` | 自定义标签页标题 |
+| `activate` | 是否立即切换到该内置浏览器标签页（默认 `true`）；传 `false` 在后台打开时始终强制保持静音 |
+| `muted` / `requestAudio` | 请求页面声音控制；传 `muted: false`（或 `requestAudio: true`）且位于前台时，宿主首次会弹出原生确认对话框由用户决定「允许开启声音」或「仅静音打开」（授权后可在插件详情权限区随时关闭撤销，用户手动将标签页静音后也不会被静默覆盖） |
+
 ## 安全模型
 
 Plugin 的加载范围有限，安装和运行时的安全边界如下：

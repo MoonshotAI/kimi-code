@@ -52,6 +52,7 @@ import {
   isPluginVersionAhead,
   isSafePluginDataImageUri,
   isSafePluginSvgDataImageUri,
+  isOriginAllowedByPluginNetwork,
   isUrlAllowedByPluginNetwork,
   normalizePluginOriginPattern,
   parsePluginDeepLink,
@@ -116,6 +117,12 @@ const PLUGIN_PICK_FILE_MAX_BYTES = 20 * 1024 * 1024;
 const PLUGIN_PICK_FILE_TEXT_MAX_BYTES = 2 * 1024 * 1024;
 const PLUGIN_SAVE_FILE_MAX_BYTES = 25 * 1024 * 1024;
 const PLUGIN_COMPOSER_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+export const MAX_PLUGIN_BROWSER_TABS = 3;
+export const PLUGIN_OPEN_BROWSER_RATE_WINDOW_MS = 10_000;
+export const MAX_PLUGIN_OPEN_BROWSER_CALLS_PER_WINDOW = 5;
+export const PLUGIN_BROWSER_AUDIO_PROMPT_COOLDOWN_MS = 30_000;
+
+export type PluginBrowserAudioConsentState = 'granted' | 'denied' | 'revoked';
 
 export const RESERVED_BUILTIN_SLASH_COMMANDS: ReadonlySet<string> = new Set([
   'agents',
@@ -411,6 +418,39 @@ interface PluginInstallConfirmationTarget {
   extraSummaryItems?: UiPluginRuntimePermissionSummaryItem[];
 }
 
+export interface PluginOpenBrowserOptions {
+  tabKey?: string;
+  title?: string;
+  activate?: boolean;
+  muted?: boolean;
+  requestAudio?: boolean;
+}
+
+export interface UiPluginOpenBrowserInput {
+  url: string;
+  pluginId: string;
+  tabKey?: string;
+  pluginTabKey?: string;
+  title?: string;
+  activate: boolean;
+  muted?: boolean;
+  clearUserMuteOverride?: boolean;
+}
+
+export interface UiPluginBrowserTabInspection {
+  count: number;
+  hasTabKey: (pluginTabKey: string) => boolean;
+  isTabUserMuted: (pluginTabKey: string) => boolean;
+}
+
+export interface UiPluginBrowserAudioConfirmInput {
+  pluginId: string;
+  pluginDisplayName: string;
+  origin: string;
+  url: string;
+  remuteOverride: boolean;
+}
+
 export interface UiPluginHostDelegates {
   fillDraft?: (input: { text: string; mode: 'replace' | 'append' }) => void | Promise<void>;
   addComposerAttachments?: (input: {
@@ -423,6 +463,12 @@ export interface UiPluginHostDelegates {
   openPluginPanel?: (entry: UiPluginPanelEntry) => void;
   closePluginPanels?: (pluginId: string, panelId?: string) => void;
   openPluginDetails?: (pluginId: string) => void | Promise<void>;
+  openBrowser?: (
+    input: UiPluginOpenBrowserInput,
+  ) => Promise<{ fallbackExternal?: boolean } | void> | { fallbackExternal?: boolean } | void;
+  countPluginBrowserTabs?: (pluginId: string) => UiPluginBrowserTabInspection;
+  confirmPluginBrowserAudio?: (input: UiPluginBrowserAudioConfirmInput) => Promise<boolean>;
+  mutePluginBrowserTabs?: (pluginId: string) => void | Promise<void>;
   openExternal?: (url: string) => Promise<void>;
   pickFile?: (input: { accept?: string }) => Promise<UiPluginPickedFilePayload | null>;
   saveFile?: (input: {
@@ -789,8 +835,69 @@ const inFlightAutoApprovalIds = new Set<string>();
 const inFlightNetFetches = new Map<string, AbortController>();
 const inFlightBackendCalls = new Map<string, AbortController>();
 const inFlightSaveFilePlugins = new Set<string>();
+const inFlightOpenBrowserPlugins = new Set<string>();
+const openBrowserTimestampsByPlugin = new Map<string, number[]>();
+const lastBrowserAudioPromptDismissedAt = new Map<string, number>();
+const pluginBrowserAudioStates = reactive<Record<string, PluginBrowserAudioConsentState>>({});
+let browserAudioStatesHydrated = false;
 const globalWatchedSessionRefs = new Map<string, number>();
 const globalWatchedSessionVersion = ref(0);
+
+function ensureBrowserAudioStatesHydrated(): void {
+  if (browserAudioStatesHydrated) return;
+  browserAudioStatesHydrated = true;
+  const raw = safeGetString(STORAGE_KEYS.pluginBrowserAudioConsent);
+  if (!raw) return;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+    for (const [id, val] of Object.entries(parsed as Record<string, unknown>)) {
+      if (val === 'granted' || val === 'denied' || val === 'revoked') {
+        pluginBrowserAudioStates[id] = val;
+      }
+    }
+  } catch {}
+}
+
+function persistBrowserAudioStates(): void {
+  const snapshot: Record<string, PluginBrowserAudioConsentState> = {};
+  for (const [id, val] of Object.entries(pluginBrowserAudioStates)) {
+    if (val === 'granted' || val === 'denied' || val === 'revoked') {
+      snapshot[id] = val;
+    }
+  }
+  safeSetJson(STORAGE_KEYS.pluginBrowserAudioConsent, snapshot);
+}
+
+export function getPluginBrowserAudioConsent(
+  pluginId: string,
+): PluginBrowserAudioConsentState | undefined {
+  ensureBrowserAudioStatesHydrated();
+  return pluginBrowserAudioStates[pluginId];
+}
+
+export function isPluginBrowserAudioAllowed(pluginId: string): boolean {
+  ensureBrowserAudioStatesHydrated();
+  if (pluginBrowserAudioStates[pluginId] !== 'granted') return false;
+  return !(instances[pluginId]?.disabledCapabilities.has('browserAudio') ?? false);
+}
+
+export function setPluginBrowserAudioConsent(
+  pluginId: string,
+  state: PluginBrowserAudioConsentState | undefined,
+): void {
+  ensureBrowserAudioStatesHydrated();
+  const prev = pluginBrowserAudioStates[pluginId];
+  if (state === undefined) {
+    delete pluginBrowserAudioStates[pluginId];
+  } else {
+    pluginBrowserAudioStates[pluginId] = state;
+  }
+  persistBrowserAudioStates();
+  if (prev === 'granted' && state !== 'granted') {
+    void delegates.mutePluginBrowserTabs?.(pluginId);
+  }
+}
 
 let bootCounter = 0;
 let delegates: UiPluginHostDelegates = {};
@@ -1057,6 +1164,8 @@ function collectProtectedHostUrls(): URL[] {
   return out;
 }
 
+const PROTECTED_HOST_LOOPBACK_PORTS: ReadonlySet<string> = new Set(['10086']);
+
 function targetsProtectedHostOrLoopbackAlias(parsed: URL): boolean {
   const hostOrigin = currentHostOrigin();
   if (hostOrigin !== null && parsed.origin.toLowerCase() === hostOrigin) {
@@ -1064,6 +1173,9 @@ function targetsProtectedHostOrLoopbackAlias(parsed: URL): boolean {
   }
   const candidateIsLoopback = isLoopbackHostname(parsed.hostname);
   const candidatePort = effectiveHttpPort(parsed);
+  if (candidateIsLoopback && PROTECTED_HOST_LOOPBACK_PORTS.has(candidatePort)) {
+    return true;
+  }
   for (const protectedUrl of collectProtectedHostUrls()) {
     if (parsed.origin.toLowerCase() === protectedUrl.origin.toLowerCase()) {
       return true;
@@ -1075,6 +1187,35 @@ function targetsProtectedHostOrLoopbackAlias(parsed: URL): boolean {
   return false;
 }
 
+function throwNetworkDenied(pluginId: string, message: string, method: string): never {
+  recordPluginDiagnostic(pluginId, 'network-denied', message, method);
+  const err = new Error(message);
+  (err as Error & { code?: string }).code = 'NETWORK_ORIGIN_DENIED';
+  throw err;
+}
+
+function assertPluginRuntimeUrlAllowed(
+  instance: PluginSandboxInstance,
+  url: string,
+  parsed: URL,
+  method: string,
+  protectedLabel: string,
+): void {
+  if (targetsProtectedHostOrLoopbackAlias(parsed)) {
+    throwNetworkDenied(
+      instance.pluginId,
+      `URL "${url}" ${protectedLabel} "${instance.pluginId}"`,
+      method,
+    );
+  }
+  if (!isUrlAllowedByPluginNetwork(url, instance.effectivePermissions.network)) {
+    throwNetworkDenied(
+      instance.pluginId,
+      `URL "${url}" is not permitted by plugin "${instance.pluginId}" network permissions`,
+      method,
+    );
+  }
+}
 const FORBIDDEN_RELATIVE_URL_CHARS = /[\u0000-\u001F\u007F\\?#]/;
 const FORBIDDEN_ASSET_TOP_DIRS = new Set(['mcp', 'server', 'hooks']);
 
@@ -2377,7 +2518,12 @@ function permissionsContainAll(
     if (!held.sandbox?.includes(sb)) return false;
   }
   for (const net of query.network ?? []) {
-    if (!held.network?.includes(net)) return false;
+    if (held.network?.includes(net)) continue;
+    let blockedHost = false;
+    try {
+      blockedHost = targetsProtectedHostOrLoopbackAlias(new URL(net));
+    } catch {}
+    if (blockedHost || !isOriginAllowedByPluginNetwork(net, held.network)) return false;
   }
   return true;
 }
@@ -3543,13 +3689,13 @@ async function handleRpcRequest(
       if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
         throw new Error('net.fetch only permits http(s) URLs');
       }
-      if (!isUrlAllowedByPluginNetwork(url, instance.effectivePermissions.network)) {
-        const message = `URL "${url}" is not permitted by plugin "${pluginId}" network permissions`;
-        recordPluginDiagnostic(pluginId, 'network-denied', message, method);
-        const err = new Error(message);
-        (err as Error & { code?: string }).code = 'NETWORK_ORIGIN_DENIED';
-        throw err;
-      }
+      assertPluginRuntimeUrlAllowed(
+        instance,
+        url,
+        parsed,
+        method,
+        'targets a protected host loopback port and is blocked for plugin',
+      );
       const reqMethod =
         typeof params['method'] === 'string' && params['method'].trim().length > 0
           ? params['method'].trim()
@@ -3863,6 +4009,194 @@ async function handleRpcRequest(
       if (id !== undefined) { removeKeepAlivePluginPanel(`${pluginId}:${id}`); delegates.closePluginPanels?.(pluginId, id); }
       else { for (const pid of instance.panels.keys()) removeKeepAlivePluginPanel(`${pluginId}:${pid}`); delegates.closePluginPanels?.(pluginId); }
       return null;
+    }
+    case 'ui.openBrowser': {
+      const url = typeof params['url'] === 'string' ? params['url'].trim() : '';
+      if (!url || /[\u0000-\u001F\u007F\\]/.test(url)) {
+        throw new Error('ui.openBrowser requires a valid http(s) URL');
+      }
+      let parsed: URL;
+      try {
+        parsed = new URL(url);
+      } catch {
+        throw new Error('ui.openBrowser requires a valid http(s) URL');
+      }
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        throw new Error('ui.openBrowser only permits http(s) URLs');
+      }
+      if (parsed.username !== '' || parsed.password !== '') {
+        throw new Error('ui.openBrowser does not permit embedded URL credentials');
+      }
+      assertPluginRuntimeUrlAllowed(
+        instance,
+        url,
+        parsed,
+        method,
+        'targets a protected host origin and cannot be opened by plugin',
+      );
+      if (inFlightOpenBrowserPlugins.has(pluginId)) {
+        const msg = `Another ctx.ui.openBrowser request is already in progress for plugin "${pluginId}"`;
+        recordPluginDiagnostic(pluginId, 'permission-denied', msg, method);
+        throw Object.assign(new Error(msg), { code: 'RATE_LIMITED' });
+      }
+      const nowMs = Date.now();
+      const recentCalls = (openBrowserTimestampsByPlugin.get(pluginId) ?? []).filter(
+        (ts) => nowMs - ts < PLUGIN_OPEN_BROWSER_RATE_WINDOW_MS,
+      );
+      if (recentCalls.length >= MAX_PLUGIN_OPEN_BROWSER_CALLS_PER_WINDOW) {
+        openBrowserTimestampsByPlugin.set(pluginId, recentCalls);
+        const msg = `Plugin "${pluginId}" exceeded ctx.ui.openBrowser rate limit (max ${MAX_PLUGIN_OPEN_BROWSER_CALLS_PER_WINDOW} calls per ${Math.round(PLUGIN_OPEN_BROWSER_RATE_WINDOW_MS / 1000)}s)`;
+        recordPluginDiagnostic(pluginId, 'permission-denied', msg, method);
+        throw Object.assign(new Error(msg), { code: 'RATE_LIMITED' });
+      }
+      recentCalls.push(nowMs);
+      openBrowserTimestampsByPlugin.set(pluginId, recentCalls);
+
+      const tabKey =
+        typeof params['tabKey'] === 'string' && params['tabKey'].trim().length > 0
+          ? params['tabKey'].trim().slice(0, 128)
+          : undefined;
+      const pluginTabKey = tabKey !== undefined ? `${pluginId}:${tabKey}` : undefined;
+      const title =
+        typeof params['title'] === 'string' && params['title'].trim().length > 0
+          ? params['title'].trim().slice(0, 512)
+          : undefined;
+      const activate = params['activate'] !== false;
+      const wantsAudio = params['requestAudio'] === true || params['muted'] === false;
+      const explicitMute = params['muted'] === true && params['requestAudio'] !== true;
+
+      inFlightOpenBrowserPlugins.add(pluginId);
+      try {
+        const tabInspection = delegates.countPluginBrowserTabs?.(pluginId);
+        const isReusingExistingTab = Boolean(
+          pluginTabKey !== undefined && tabInspection?.hasTabKey(pluginTabKey),
+        );
+        if (!isReusingExistingTab && (tabInspection?.count ?? 0) >= MAX_PLUGIN_BROWSER_TABS) {
+          const msg = `Plugin "${pluginId}" already has ${MAX_PLUGIN_BROWSER_TABS} open built-in browser tabs; pass a stable "tabKey" to reuse an existing tab or close unused tabs first`;
+          recordPluginDiagnostic(pluginId, 'permission-denied', msg, method);
+          throw Object.assign(new Error(msg), { code: 'TAB_LIMIT_EXCEEDED' });
+        }
+
+        let resolvedMuted = true;
+        let clearUserMuteOverride = false;
+        if (!activate) {
+          resolvedMuted = true;
+          if (wantsAudio) {
+            recordPluginDiagnostic(
+              pluginId,
+              'permission-denied',
+              'Background browser tab (activate: false) cannot play audio and was opened muted',
+              method,
+            );
+          }
+        } else if (explicitMute) {
+          resolvedMuted = true;
+        } else if (wantsAudio) {
+          const consent = getPluginBrowserAudioConsent(pluginId);
+          const capabilityDisabled =
+            consent === 'revoked' || instance.disabledCapabilities.has('browserAudio');
+          if (capabilityDisabled) {
+            resolvedMuted = true;
+          } else {
+            const tabWasMutedByUser = Boolean(
+              isReusingExistingTab &&
+                pluginTabKey !== undefined &&
+                tabInspection?.isTabUserMuted(pluginTabKey),
+            );
+            const alreadyAllowed = isPluginBrowserAudioAllowed(pluginId);
+            if (alreadyAllowed && !tabWasMutedByUser) {
+              resolvedMuted = false;
+            } else {
+              const lastDismissed = lastBrowserAudioPromptDismissedAt.get(pluginId);
+              const inCooldown =
+                lastDismissed !== undefined &&
+                Date.now() - lastDismissed < PLUGIN_BROWSER_AUDIO_PROMPT_COOLDOWN_MS;
+              if (inCooldown || !delegates.confirmPluginBrowserAudio) {
+                resolvedMuted = true;
+                recordPluginDiagnostic(
+                  pluginId,
+                  'permission-denied',
+                  inCooldown
+                    ? `Browser audio prompt suppressed during cooldown for "${parsed.origin}"; opened muted`
+                    : `Browser audio confirmation unavailable for "${parsed.origin}"; opened muted`,
+                  method,
+                );
+              } else {
+                assertNotAborted(rpcSignal);
+                const confirmPromise = delegates.confirmPluginBrowserAudio({
+                  pluginId,
+                  pluginDisplayName: instance.displayName,
+                  origin: parsed.origin,
+                  url,
+                  remuteOverride: tabWasMutedByUser,
+                });
+                const approved =
+                  rpcSignal !== undefined
+                    ? await new Promise<boolean>((resolve, reject) => {
+                        if (rpcSignal.aborted) {
+                          reject(createHostAbortError());
+                          return;
+                        }
+                        const onAbort = () => {
+                          reject(createHostAbortError());
+                        };
+                        rpcSignal.addEventListener('abort', onAbort, { once: true });
+                        confirmPromise.then(
+                          (val) => {
+                            rpcSignal.removeEventListener('abort', onAbort);
+                            resolve(val);
+                          },
+                          (err: unknown) => {
+                            rpcSignal.removeEventListener('abort', onAbort);
+                            reject(err instanceof Error ? err : new Error(String(err)));
+                          },
+                        );
+                      })
+                    : await confirmPromise;
+                assertNotAborted(rpcSignal);
+                if (approved) {
+                  setPluginBrowserAudioConsent(pluginId, 'granted');
+                  resolvedMuted = false;
+                  clearUserMuteOverride = true;
+                } else {
+                  if (!alreadyAllowed) {
+                    setPluginBrowserAudioConsent(pluginId, 'denied');
+                  }
+                  lastBrowserAudioPromptDismissedAt.set(pluginId, Date.now());
+                  recordPluginDiagnostic(
+                    pluginId,
+                    'permission-denied',
+                    `User declined browser audio for "${parsed.origin}"; opened muted`,
+                    method,
+                  );
+                  resolvedMuted = true;
+                }
+              }
+            }
+          }
+        }
+
+        assertNotAborted(rpcSignal);
+        if (delegates.openBrowser) {
+          const outcome = await delegates.openBrowser({
+            url,
+            pluginId,
+            ...(tabKey !== undefined ? { tabKey, pluginTabKey } : {}),
+            ...(title !== undefined ? { title } : {}),
+            activate,
+            muted: resolvedMuted,
+            ...(clearUserMuteOverride ? { clearUserMuteOverride: true } : {}),
+          });
+          assertNotAborted(rpcSignal);
+          if (outcome?.fallbackExternal !== true) {
+            return null;
+          }
+        }
+        await openExternalHttpUrl(url);
+        return null;
+      } finally {
+        inFlightOpenBrowserPlugins.delete(pluginId);
+      }
     }
     case 'ui.setViewTitle': {
       const id = typeof params['id'] === 'string' ? params['id'].trim() : '', viewKind = params['viewKind'], titleSpec = parsePluginTitleSpec(params['title']);
@@ -7065,6 +7399,11 @@ export function startUiPluginHost(options?: {
         emitPluginsListChanged();
         return;
       }
+      if (event.kind === 'remove' && event.pluginId !== undefined) {
+        setPluginBrowserAudioConsent(event.pluginId, undefined);
+        openBrowserTimestampsByPlugin.delete(event.pluginId);
+        lastBrowserAudioPromptDismissedAt.delete(event.pluginId);
+      }
       syncPluginsWithShelf(
         event.kind === 'install' || event.kind === 'reload' || event.kind === 'governance'
           ? event.pluginId
@@ -7385,6 +7724,13 @@ export function __resetUiPluginHostForTests(): void {
   inFlightBackendCalls.clear();
   inFlightSaveFilePlugins.clear();
   pluginToastTimestamps.clear();
+  inFlightOpenBrowserPlugins.clear();
+  openBrowserTimestampsByPlugin.clear();
+  lastBrowserAudioPromptDismissedAt.clear();
+  for (const key of Object.keys(pluginBrowserAudioStates)) {
+    delete pluginBrowserAudioStates[key];
+  }
+  browserAudioStatesHydrated = false;
   pendingApprovalBaselineCaptured = false;
   globalWatchedSessionRefs.clear();
   globalWatchedSessionVersion.value = 0;
@@ -7679,7 +8025,11 @@ export function useUiPlugins(): {
   clearPluginDiagnostics: typeof clearPluginDiagnostics;
   reportPluginSandboxCrash: typeof reportPluginSandboxCrash;
   dismissPluginCrashError: typeof dismissPluginCrashError;
+  pluginBrowserAudioStates: Record<string, PluginBrowserAudioConsentState>;
+  getPluginBrowserAudioConsent: typeof getPluginBrowserAudioConsent;
+  setPluginBrowserAudioConsent: typeof setPluginBrowserAudioConsent;
 } {
+  ensureBrowserAudioStatesHydrated();
   return {
     pluginDevMode: activePluginDevMode,
     setPluginDevMode: setActivePluginDevMode,
@@ -7730,5 +8080,8 @@ export function useUiPlugins(): {
     clearPluginDiagnostics,
     reportPluginSandboxCrash,
     dismissPluginCrashError,
+    pluginBrowserAudioStates,
+    getPluginBrowserAudioConsent,
+    setPluginBrowserAudioConsent,
   };
 }
