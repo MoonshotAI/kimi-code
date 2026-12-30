@@ -119,13 +119,10 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
   useComposerAutoFocus: vi.fn(),
   useEscInterrupt: () => ({ armed: ref(false), press: vi.fn(), reset: vi.fn() }),
   useWorkspaceTrust: () => ({
-    trustDenied: ref(false),
     trustReadPending: ref(false),
-    trustRejected: ref(false),
     trustGateOpen: ref(false),
     busy: ref(false),
     trustWorkspace: vi.fn(),
-    rejectTrust: vi.fn(),
     gateSubmitForTrust: () => true,
   }),
   useSessionActions: () => ({ forkSession: mocks.client.forkSession }),

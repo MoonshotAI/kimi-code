@@ -173,11 +173,9 @@ const recentSessions = computed(() => recentSessionsForWorkspace(activeWorkspace
 const {
   trustDenied,
   trustReadPending,
-  trustRejected,
   trustGateOpen,
   busy: trustBusy,
   trustWorkspace: onTrustWorkspace,
-  rejectTrust,
   gateSubmitForTrust,
 } = useWorkspaceTrust();
 
@@ -208,9 +206,6 @@ watchEffect(() => {
   }
 });
 const isEmptyDraft = computed(() => turns.value.length === 0 && !sessionLoading.value && !firstSend.value);
-const showTrustDialog = computed(
-  () => trustDenied.value && (trustGateOpen.value || (isEmptyDraft.value && !trustRejected.value)),
-);
 
 const sessionInfoSessionId = computed(() => props.sessionId ?? '');
 const sessionInfoEligible = computed(() =>
@@ -234,9 +229,16 @@ const {
   eligible: sessionInfoEligible,
 });
 
+watch(trustDenied, (denied) => {
+  if (!denied) trustGateOpen.value = false;
+});
+
+onUnmounted(() => {
+  trustGateOpen.value = false;
+});
+
 function onRejectTrust(): void {
   trustGateOpen.value = false;
-  if (isEmptyDraft.value) rejectTrust();
 }
 
 const wsPickOpen = ref(false);
@@ -1248,7 +1250,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
     </div>
 
     <WorkspaceTrustDialog
-      :open="showTrustDialog"
+      :open="trustGateOpen"
       :busy="trustBusy"
       @trust="onTrustWorkspace"
       @reject="onRejectTrust"
