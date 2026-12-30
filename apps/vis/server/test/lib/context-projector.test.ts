@@ -645,14 +645,14 @@ describe('context-projector', () => {
     expect(proj.messages[2]!.lineNo).toBe(4);
   });
 
-  it('context.undo removes injection messages inside the undo window', () => {
+  it('context.undo removes injection messages owned by the undone prompt inside the undo window', () => {
     const userMsg = (text: string) => ({
-      role: 'user' as const, content: [{ type: 'text' as const, text }], toolCalls: [],
+      id: text, role: 'user' as const, content: [{ type: 'text' as const, text }], toolCalls: [],
       origin: { kind: 'user' as const },
     });
-    const injectionMsg = (text: string) => ({
+    const injectionMsg = (text: string, ownerPromptId: string) => ({
       role: 'user' as const, content: [{ type: 'text' as const, text }], toolCalls: [],
-      origin: { kind: 'injection' as const },
+      origin: { kind: 'injection' as const, ownerPromptId },
     });
     const entries = [
       { lineNo: 1, data: { type: 'context.append_message' as const, message: userMsg('u1') }, raw: {} },
@@ -660,7 +660,7 @@ describe('context-projector', () => {
           message: { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'a1' }], toolCalls: [] } }, raw: {} },
       { lineNo: 3, data: turnPrompt('u2'), raw: {} },
       { lineNo: 3, data: { type: 'context.append_message' as const, message: userMsg('u2') }, raw: {} },
-      { lineNo: 4, data: { type: 'context.append_message' as const, message: injectionMsg('inj') }, raw: {} },
+      { lineNo: 4, data: { type: 'context.append_message' as const, message: injectionMsg('inj', 'u2') }, raw: {} },
       { lineNo: 5, data: { type: 'context.append_message' as const,
           message: { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'a2' }], toolCalls: [] } }, raw: {} },
       { lineNo: 6, data: { type: 'context.undo' as const, count: 1 }, raw: {} },
@@ -703,6 +703,101 @@ describe('context-projector', () => {
     expect(proj.messages.map((message) => message.source)).toEqual(['append_message', 'undo']);
     expect(proj.messages[0]!.message.content[0]).toMatchObject({ text: 'u1' });
     expect(proj.messages[1]!.undo).toEqual({ count: 1, removedMessageCount: 3 });
+  });
+
+  it('context.undo in model mode retains surviving ownerPromptId injections written inside the undone turn window', () => {
+    const entries = [
+      { lineNo: 1, data: turnPrompt('u1', 'p1'), raw: {} },
+      { lineNo: 2, data: { type: 'context.append_message' as const, message: {
+          id: 'p1', role: 'user' as const, content: [{ type: 'text' as const, text: 'u1' }], toolCalls: [], origin: { kind: 'user' as const },
+        } }, raw: {} },
+      { lineNo: 3, data: { type: 'context.append_message' as const, message: {
+          role: 'assistant' as const, content: [{ type: 'text' as const, text: 'a1' }], toolCalls: [],
+        } }, raw: {} },
+      { lineNo: 4, data: turnPrompt('u2', 'p2'), raw: {} },
+      { lineNo: 5, data: { type: 'context.append_message' as const, message: {
+          id: 'p2', role: 'user' as const, content: [{ type: 'text' as const, text: 'u2' }], toolCalls: [], origin: { kind: 'user' as const },
+        } }, raw: {} },
+      { lineNo: 6, data: { type: 'context.append_message' as const, message: {
+          role: 'user' as const, content: [{ type: 'text' as const, text: 'late reminder for p1' }], toolCalls: [],
+          origin: { kind: 'injection' as const, ownerPromptId: 'p1' },
+        } }, raw: {} },
+      { lineNo: 7, data: { type: 'context.append_message' as const, message: {
+          role: 'assistant' as const, content: [{ type: 'text' as const, text: 'a2' }], toolCalls: [],
+        } }, raw: {} },
+      { lineNo: 8, data: { type: 'context.undo' as const, count: 1 }, raw: {} },
+    ];
+    const proj = projectContext(entries as any, 'model');
+    expect(proj.messages.map((m) => m.source)).toEqual(['append_message', 'append_message', 'append_message', 'undo']);
+    expect(proj.messages.slice(0, 3).map((m) => m.message.content[0])).toEqual([
+      { type: 'text', text: 'u1' },
+      { type: 'text', text: 'a1' },
+      { type: 'text', text: 'late reminder for p1' },
+    ]);
+    expect(proj.messages[3]!.undo).toEqual({ count: 1, removedMessageCount: 2 });
+  });
+
+  it('context.undo in model mode keeps engine counts across mixed bare and agent.switched undos', () => {
+    const user = (id: string, text: string) => ({ type: 'context.append_message' as const, message: {
+      id, role: 'user' as const, content: [{ type: 'text' as const, text }], toolCalls: [], origin: { kind: 'user' as const },
+    } });
+    const assistant = (text: string) => ({ type: 'context.append_message' as const, message: {
+      role: 'assistant' as const, content: [{ type: 'text' as const, text }], toolCalls: [],
+    } });
+    const entries = [
+      { lineNo: 1, data: turnPrompt('u1', 'p1'), raw: {} },
+      { lineNo: 2, data: user('p1', 'u1'), raw: {} },
+      { lineNo: 3, data: assistant('a1'), raw: {} },
+      { lineNo: 4, data: turnPrompt('u2', 'p2'), raw: {} },
+      { lineNo: 5, data: user('p2', 'u2'), raw: {} },
+      { lineNo: 6, data: assistant('a2'), raw: {} },
+      { lineNo: 7, data: { type: 'context.undo' as const, count: 1 }, raw: {} },
+      { lineNo: 8, data: turnPrompt('u3', 'p3'), raw: {} },
+      { lineNo: 9, data: user('p3', 'u3'), raw: {} },
+      { lineNo: 10, data: assistant('a3'), raw: {} },
+      { lineNo: 11, data: { type: 'turn.ended' as const, turnId: 2, reason: 'completed' as const }, raw: {} },
+      { lineNo: 12, data: {
+          type: 'agent.switched' as const, branch: 'b1', reason: 'undo',
+          base: { branch: 'main', line: 8 }, turns: 1, legacyUndoLine: 13,
+        }, raw: {} },
+      { lineNo: 13, data: { type: 'context.undo' as const, count: 1 }, raw: {} },
+      { lineNo: 14, data: { type: 'context.undone' as const, turns: 1, fromTurnId: 2 }, raw: {} },
+      { lineNo: 15, data: turnPrompt('u4', 'p4'), raw: {} },
+      { lineNo: 16, data: user('p4', 'u4'), raw: {} },
+      { lineNo: 17, data: assistant('a4'), raw: {} },
+    ];
+    const proj = projectContext(entries as any, 'model');
+    const undos = proj.messages.filter((m) => m.source === 'undo').map((m) => m.undo);
+    expect(undos).toEqual([{ count: 1, removedMessageCount: 2 }, { count: 1, removedMessageCount: 2 }]);
+    expect(proj.messages.filter((m) => m.source === 'append_message').map((m) => m.message.content[0])).toEqual([
+      { type: 'text', text: 'u1' }, { type: 'text', text: 'a1' },
+      { type: 'text', text: 'u4' }, { type: 'text', text: 'a4' },
+    ]);
+  });
+
+  it('context.apply_compaction after a bare context.undo compacts only the surviving engine context', () => {
+    const entries = [
+      { lineNo: 1, data: turnPrompt('u1', 'p1'), raw: {} },
+      { lineNo: 2, data: { type: 'context.append_message' as const, message: {
+          id: 'p1', role: 'user' as const, content: [{ type: 'text' as const, text: 'keep me' }], toolCalls: [], origin: { kind: 'user' as const },
+        } }, raw: {} },
+      { lineNo: 3, data: { type: 'context.append_message' as const, message: {
+          role: 'assistant' as const, content: [{ type: 'text' as const, text: 'keep answer' }], toolCalls: [],
+        } }, raw: {} },
+      { lineNo: 4, data: turnPrompt('u2', 'p2'), raw: {} },
+      { lineNo: 5, data: { type: 'context.append_message' as const, message: {
+          id: 'p2', role: 'user' as const, content: [{ type: 'text' as const, text: 'drop me' }], toolCalls: [], origin: { kind: 'user' as const },
+        } }, raw: {} },
+      { lineNo: 6, data: { type: 'context.append_message' as const, message: {
+          role: 'assistant' as const, content: [{ type: 'text' as const, text: 'drop answer' }], toolCalls: [],
+        } }, raw: {} },
+      { lineNo: 7, data: { type: 'context.undo' as const, count: 1 }, raw: {} },
+      { lineNo: 8, data: { type: 'context.apply_compaction' as const, summary: 'summary of kept', keptUserMessageCount: 0, compactedCount: 2, tokensBefore: 100, tokensAfter: 10 }, raw: {} },
+    ];
+    const proj = projectContext(entries as any, 'model');
+    expect(proj.messages.some((m) => m.source === 'compaction_summary')).toBe(true);
+    expect(JSON.stringify(proj.messages)).not.toContain('drop me');
+    expect(JSON.stringify(proj.messages)).not.toContain('drop answer');
   });
 
   it('micro_compaction.apply blanks tool-result content before the cutoff', () => {

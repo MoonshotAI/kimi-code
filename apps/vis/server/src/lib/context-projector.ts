@@ -72,7 +72,6 @@ export function projectContext(
   let settledCompactionMessages: readonly CoreMessage[] | undefined;
   const toolResultLines = new Map<string, number>();
   const deferredMessageLines: number[] = [];
-  let activeEntries: WireEntry[] = [];
   let overrideCompactionMessages: readonly CoreMessage[] | undefined;
 
   const pushModelMessage = (message: ProjectedMessage): void => {
@@ -270,7 +269,7 @@ export function projectContext(
         break;
       case 'context.apply_compaction': {
         if (mode === 'model') {
-          const localFrames = decodeDiagnosticFrames([...activeEntries, entry], false);
+          const localFrames = decodeDiagnosticFrames(entries.slice(0, entryIndex + 1), true);
           for (let cursor = localFrames.length - 1; cursor >= 0; cursor--) {
             const event = localFrames[cursor]!.event;
             if (event.type === 'context.settled' && (event as { reason?: string }).reason === 'compaction') {
@@ -334,34 +333,30 @@ export function projectContext(
       case 'plan_mode.exit':
         planActive = false; planId = undefined; break;
       case 'context.undo': {
-        const cut = cutTurnUndo1x(
-          entries.slice(0, entryIndex).map((candidate) => ({
-            record: candidate.data as never,
-            line: candidate.lineNo,
-          })),
-          rec.count ?? 0,
-        );
-        const removedMessageCount = cut === undefined
-          ? 0
-          : modelMessages.filter((message) => message.lineNo > cut.line).length;
-        if (cut !== undefined) {
-          modelMessages = modelMessages.filter((message) => message.lineNo <= cut.line);
-          if (mode === 'model') {
-            const removedIndexes = new Set(
-              entries.slice(cut.index, entryIndex)
-                .filter((candidate) => isConversationRecordType(candidate.data.type))
-                .map((candidate) => candidate.lineNo),
-            );
-            activeEntries = activeEntries.filter((candidate) => !removedIndexes.has(candidate.lineNo));
-          }
-          stepOpen = false;
-          stepStartLine = 0;
-          stepUuid = undefined;
-          if (mode === 'model') {
-            messages = messages.filter((message) => message.lineNo <= cut.line);
-            microCutoff = Math.min(microCutoff, modelMessages.length);
+        let removedMessageCount = 0;
+        if (mode === 'model') {
+          const prev = entries[entryIndex - 1]?.data as { type?: unknown; legacyUndoLine?: unknown } | undefined;
+          const pairedSwitch = prev?.type === 'agent.switched' && prev.legacyUndoLine === entry.lineNo;
+          const undoStartIndex = pairedSwitch ? entryIndex - 1 : entryIndex;
+          const beforeUndoCount = countModelMessages(decodeDiagnosticFrames(entries.slice(0, undoStartIndex), true));
+          removedMessageCount = Math.max(0, beforeUndoCount - modelMessages.length);
+          microCutoff = Math.min(microCutoff, modelMessages.length);
+        } else {
+          const cut = cutTurnUndo1x(
+            entries.slice(0, entryIndex).map((candidate) => ({
+              record: candidate.data as never,
+              line: candidate.lineNo,
+            })),
+            rec.count ?? 0,
+          );
+          if (cut !== undefined) {
+            removedMessageCount = modelMessages.filter((message) => message.lineNo > cut.line).length;
+            modelMessages = modelMessages.filter((message) => message.lineNo <= cut.line);
           }
         }
+        stepOpen = false;
+        stepStartLine = 0;
+        stepUuid = undefined;
         messages.push({
           lineNo: entry.lineNo,
           time: rec.time,
@@ -414,9 +409,6 @@ export function projectContext(
         break;
       default:
         break;
-    }
-    if (rec.type !== 'context.undo' && isConversationRecordType(rec.type)) {
-      activeEntries.push(entry);
     }
   }
 
@@ -478,17 +470,15 @@ function decodeDiagnosticFrames(
   }
 }
 
-function isConversationRecordType(type: string): boolean {
-  return (
-    type === 'turn.prompt' ||
-    type === 'turn.steer' ||
-    type === 'turn.cancel' ||
-    type === 'turn.ended' ||
-    type === 'context.append_message' ||
-    type === 'context.append_loop_event' ||
-    type === 'context.apply_compaction' ||
-    type === 'context.clear'
-  );
+function countModelMessages(frames: readonly CanonicalReplayFrame[]): number {
+  let count = 0;
+  for (const { event } of frames) {
+    if (event.type === 'message.appended') count++;
+    else if (event.type === 'context.settled') {
+      count = (event as { messages: readonly CoreMessage[] }).messages.length;
+    }
+  }
+  return count;
 }
 
 function nextMessageMatches(
