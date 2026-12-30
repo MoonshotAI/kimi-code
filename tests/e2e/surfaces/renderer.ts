@@ -5420,6 +5420,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private async leavePluginPage(verb: string): Promise<void> {
     if (!(await this.page.locator(PLUGIN_PAGE).isVisible())) return;
     await this.closePlugins(verb, await this.openExtensions(verb));
+    await this.wait('the plugin page to close', async () => ((await this.page.locator(PLUGIN_PAGE).isVisible()) ? undefined : true));
   }
 
   private async pluginPageFrame(verb: string): Promise<FrameLocator> {
