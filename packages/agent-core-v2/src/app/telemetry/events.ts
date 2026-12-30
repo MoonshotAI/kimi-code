@@ -455,7 +455,7 @@ export interface ModelSystemPromptAppliedEvent {
 
 export interface ClientConfigRefreshEvent {
   name: string;
-  outcome: 'success' | 'http_error' | 'timeout' | 'network_error' | 'invalid_schema';
+  outcome: 'success' | 'missing' | 'http_error' | 'timeout' | 'network_error' | 'invalid_schema';
   status?: number;
   duration_ms: number;
 }
@@ -1549,13 +1549,13 @@ export const telemetryEventDefinitions = {
   }),
   client_config_refresh: defineTelemetryEvent<ClientConfigRefreshEvent>({
     owner: 'kimi-code',
-    comment: 'A network fetch of a client config with the Kimi Code OAuth identity finished.',
+    comment: 'A client config refresh with the Kimi Code OAuth identity finished. A batch reports one event per config.',
     properties: {
       name: 'Client config name, such as business_system_prompt or model_system_prompt',
       outcome:
-        'How the fetch ended: success, http_error for a non-OK status, timeout, network_error for other transport failures, or invalid_schema for an unusable payload',
+        'How the fetch ended: success, missing for an unconfigured entry in a successful batch, http_error for a non-OK status, timeout, network_error for other transport failures, or invalid_schema for an unusable payload',
       status:
-        'HTTP status code when outcome is http_error (404 means the config is not configured on the server); absent for other outcomes',
+        'HTTP status code for http_error. A single-config 404 means the config is not configured on the server.',
       duration_ms: 'Fetch duration in milliseconds',
     },
   }),
