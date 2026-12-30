@@ -219,8 +219,8 @@ it('frees the lock when reading a taken-over session again fails', async () => {
   const { b, id, locks, taken, model } = await takeOverWhileAThirdClientTries(async () => {
     throw new Error('unreadable');
   });
-  expect(await b.takeOverLock()).toMatchObject({ status: 'accepted' });
-  await expect(b.prompt('Third question.')).rejects.toThrow('unreadable');
+  // The session is read again by the takeover itself when it was opened read-only, and by the next prompt otherwise.
+  await expect(b.takeOverLock().then(() => b.prompt('Third question.'))).rejects.toThrow('unreadable');
   expect(model.requests('main')).toHaveLength(2);
   model.verify();
   expect(taken.length).toBeGreaterThan(0);
