@@ -9,7 +9,7 @@ import { Disposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
 import { ServiceCollection } from '#/_base/di/serviceCollection';
 import { AgentEvent2, Event2 } from '#/app/event/event2';
-import { IEventBus } from '#/app/event/eventBus';
+import { IEventBus, type BusEvent } from '#/app/event/eventBus';
 import { AgentEventBusView, EventBusService } from '#/app/event/eventBusService';
 import '#/app/event/fiberEventResolver';
 import { makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -45,7 +45,7 @@ interface TestAgentEvent {
 describe('event bus (full-stream and per-type delivery, dispose and empty-publish tolerance)', () => {
   it('delivers every published event to a full-stream subscriber', () => {
     const bus = new EventBusService();
-    const seen: Event2[] = [];
+    const seen: BusEvent[] = [];
     bus.subscribe((e) => seen.push(e));
 
     bus.publish(new TestA({ x: 1 }));

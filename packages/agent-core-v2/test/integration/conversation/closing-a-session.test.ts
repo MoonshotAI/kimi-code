@@ -6,7 +6,7 @@ import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } fr
 import { join, normalize } from 'pathe';
 import { afterEach, expect, test as base } from 'vitest';
 
-import { bootstrap, ensureMainAgentHandle, IAgentGoalService, IAgentLoopService, IEventBus, ISessionManager, logSeed, resolveLoggingConfig, type Scope, onLoopEvent } from '#/index';
+import { bootstrap, ensureMainAgentHandle, IAgentGoalService, IAgentLoopService, IEventBus, ISessionManager, logSeed, resolveLoggingConfig, type Scope } from '#/index';
 
 import { stubClientIdentity } from '../../app/bootstrap/stubs';
 
@@ -50,7 +50,7 @@ async function conversation(session: Awaited<ReturnType<ISessionManager['resume'
       promptId: notice.promptId,
     });
   });
-  onLoopEvent(agent.get(IEventBus), 'llm.delta.part', ({ part }) => { if (part.type === 'text') answering.resolve(); });
+  agent.get(IEventBus).subscribe('llm.delta.part', ({ part }) => { if (part.type === 'text') answering.resolve(); });
   return {
     loop,
     goals: agent.get(IAgentGoalService),

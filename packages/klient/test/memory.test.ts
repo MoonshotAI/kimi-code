@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import {
   ensureMainAgent,
   getLiveSessionById,
@@ -7,7 +8,6 @@ import {
   IProjectService,
   resumeSessionById,
 } from '@moonshot-ai/agent-core-v2';
-import { AgentLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
 import { ContextAppendMessage } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextFoldEvents';
 import { IConfigService } from '@moonshot-ai/agent-core-v2/app/config/config';
@@ -59,15 +59,15 @@ describe('memory dispatcher specifics', () => {
       });
       const main = getLiveSessionById(app.accessor, sessionId)!.accessor.get(IAgentLifecycleService).handleOf('main')!;
       const bus = main.accessor.get(IEventBus);
-      const emit = (event: ConstructorParameters<typeof AgentLoopEvent>[0]['event']) => {
-        bus.publish(new AgentLoopEvent({ agentId: 'main', event }));
+      const emit = (event: LoopEmitted) => {
+        bus.publish({ ...event, agentId: 'main', time: Date.now() });
       };
       emit({
         type: 'turn.resumed',
         turnId: 3,
         step: 2,
         trigger: 'normal',
-        origin: { kind: 'system_trigger', name: 'stop_hook' } as unknown as Extract<AgentLoopEvent['event'], { type: 'turn.resumed' }>['origin'],
+        origin: { kind: 'system_trigger', name: 'stop_hook' } as unknown as Extract<LoopEmitted, { type: 'turn.resumed' }>['origin'],
         promptIds: [],
       });
       emit({ type: 'turn.ended', turnId: 3, outcome: { type: 'done' }, promptIds: ['p-resume'] });
@@ -79,17 +79,25 @@ describe('memory dispatcher specifics', () => {
         promptIds: ['p-block'],
       });
       await vi.waitFor(() => {
-        expect(events.some((event) => event['type'] === 'turn.started' || event['type'] === 'turn.ended')).toBe(false);
-        const loopEvents = events.filter((event) => event['type'] === 'agent.loop.event');
+        expect(events.some((event) => event['type'] === 'agent.loop.event' || event['type'] === 'turn.prompt')).toBe(false);
+        const loopEvents = events.filter(
+          (event) => event['type'] === 'turn.resumed' || event['type'] === 'turn.started' || event['type'] === 'turn.ended',
+        );
         expect(loopEvents).toHaveLength(4);
         expect(loopEvents[0]).toMatchObject({
+          type: 'turn.resumed',
           agentId: 'main',
-          event: { type: 'turn.resumed', turnId: 3, origin: { kind: 'system_trigger', name: 'stop_hook' } },
+          turnId: 3,
+          origin: { kind: 'system_trigger', name: 'stop_hook' },
         });
         expect(loopEvents[3]).toMatchObject({
+          type: 'turn.ended',
           agentId: 'main',
-          event: { type: 'turn.ended', turnId: 4, outcome: { type: 'blocked' }, promptIds: ['p-block'] },
+          turnId: 4,
+          outcome: { type: 'blocked' },
+          promptIds: ['p-block'],
         });
+        expect(loopEvents[3]).not.toHaveProperty('reason');
       });
     } finally {
       subscribeAgentSpy.mockRestore();

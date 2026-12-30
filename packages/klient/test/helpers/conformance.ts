@@ -40,6 +40,7 @@ import {
 
 import type { Klient } from '../../src/index.js';
 import type { KlientChannel } from '../../src/core/channel.js';
+import { LOOP_AGENT_EVENT_TYPES } from '../../src/contract/agent/events.js';
 import type { TestEngine } from './engine.js';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
@@ -116,9 +117,11 @@ function recordAgentEvents(
   const seen: Array<Record<string, unknown>> = [];
   const subs = [
     agent.events.onError((error) => errors.push(error)),
-    agent.events.on('agent.loop.event', (envelope) => {
-      seen.push({ ...envelope.event, time: envelope.time } as Record<string, unknown>);
-    }),
+    ...LOOP_AGENT_EVENT_TYPES.map((type) =>
+      agent.events.on(type, (event) => {
+        seen.push(event as unknown as Record<string, unknown>);
+      }),
+    ),
   ];
   return {
     seen,
@@ -1106,7 +1109,7 @@ export function defineKlientConformance(
         }
 
         expect(errors).toEqual([]);
-        expect(seen.every((event) => !('agentId' in event))).toBe(true);
+        expect(seen.every((event) => event['type'] !== 'agent.loop.event' && event['agentId'] === 'main')).toBe(true);
         expect(seen.find((event) => event['type'] === 'turn.started')).toMatchObject({
           type: 'turn.started',
           turnId: 0,
@@ -1329,8 +1332,8 @@ export function defineKlientConformance(
         leaving,
         session.events.on('interactions.changed', (list) => pending.push(list.map(({ kind }) => kind))),
         session.events.on('interactions.resolved', ({ id, response }) => resolved.push({ id, response })),
-        agent.events.on('agent.loop.event', (envelope) => {
-          if (envelope.event.type === 'turn.ended') ended.resolve();
+        agent.events.on('turn.ended', () => {
+          ended.resolve();
         }),
       ];
       const nextOf = async <T>(list: () => Promise<readonly T[]>): Promise<T> => {

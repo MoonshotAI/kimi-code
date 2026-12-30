@@ -19,8 +19,6 @@ import {
   IProjectInstanceManager,
   ISessionManager,
   MAX_IMAGE_DECODE_BYTES,
-  AgentLoopEvent,
-  onLoopEvent,
   turnOutcomeReason,
   toKimiErrorPayload,
   Error2,
@@ -684,7 +682,7 @@ describe('server-v2 /api/v1 prompts', () => {
     const ended: { reason?: string; error?: { code?: string; message?: string } }[] = [];
     const completed: { reason?: string }[] = [];
     const bus = main.accessor.get(IEventBus);
-    const subscription = onLoopEvent(bus, 'turn.ended', ({ outcome }) => {
+    const subscription = bus.subscribe('turn.ended', ({ outcome }) => {
       ended.push({
         reason: turnOutcomeReason(outcome),
         ...(outcome.type === 'failed' ? { error: toKimiErrorPayload(outcome.error) } : {}),
@@ -722,7 +720,7 @@ describe('server-v2 /api/v1 prompts', () => {
     const ended: { reason?: string; error?: { code?: string; message?: string } }[] = [];
     const completed: { reason?: string }[] = [];
     const bus = main.accessor.get(IEventBus);
-    const subscription = onLoopEvent(bus, 'turn.ended', ({ outcome }) => {
+    const subscription = bus.subscribe('turn.ended', ({ outcome }) => {
       ended.push({
         reason: turnOutcomeReason(outcome),
         ...(outcome.type === 'failed' ? { error: toKimiErrorPayload(outcome.error) } : {}),
@@ -1440,7 +1438,7 @@ describe('server-v2 /api/v1 prompts', () => {
         return { dispose: vi.fn() };
       },
     };
-    const core = (event: LoopEmitted) => new AgentLoopEvent({ agentId: 'main', event });
+    const core = (event: LoopEmitted) => ({ ...event, agentId: 'main', time: Date.now() });
     const turnEnded = (turnId: number, _promptIds: string[]): LoopEmitted => ({
       type: 'turn.ended',
       turnId,
@@ -1525,14 +1523,13 @@ describe('server-v2 /api/v1 prompts', () => {
       promptSnapshot: (id: string) => (id === 'p_late' ? { state: 'pending', turnId: 1 } : undefined),
     };
     const statusPromise = waitForLegacyPromptStatus(loop as never, events as never, 'p_late', 'turn');
-    handlers[0]!(new AgentLoopEvent({
+    handlers[0]!({
+      type: 'turn.ended',
       agentId: 'main',
-      event: {
-        type: 'turn.ended',
-        turnId: 1,
-        outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
-      },
-    }));
+      time: Date.now(),
+      turnId: 1,
+      outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
+    });
     await expect(statusPromise).resolves.toBe('blocked');
   });
 
@@ -1548,16 +1545,15 @@ describe('server-v2 /api/v1 prompts', () => {
       promptSnapshot: (id: string) => (id === 'p_abort' ? { state: 'pending', turnId: 3 } : undefined),
     };
     const statusPromise = waitForLegacyPromptStatus(loop as never, events as never, 'p_abort', 'turn');
-    handlers[0]!(new AgentLoopEvent({
+    handlers[0]!({
+      type: 'turn.ended',
       agentId: 'main',
-      event: {
-        type: 'turn.ended',
-        turnId: 3,
-        outcome: { type: 'aborted', reason: 'user_cancelled' },
-        promptIds: ['p_abort'],
-        continuation: 'none',
-      },
-    }));
+      time: Date.now(),
+      turnId: 3,
+      outcome: { type: 'aborted', reason: 'user_cancelled' },
+      promptIds: ['p_abort'],
+      continuation: 'none',
+    });
     await expect(statusPromise).resolves.toBe('queued');
   });
 

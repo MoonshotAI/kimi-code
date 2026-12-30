@@ -6,18 +6,16 @@ import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { abortable, abortError, createDeadlineAbortSignal, type DeadlineAbortSignal } from '#/_base/utils/abort';
 import { ContextUndone } from '#/agent/undo/undoService';
-import { onLoopEvent, type AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService, type LoopSnapshot } from '#/agent/loop/loop';
 import { errorFromLlmMessage } from '#/features/providerCatalog/catalog/errors';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
-import { IEventBus } from '#/app/event/eventBus';
+import { IEventBus, type AgentLoopBusEvent } from '#/app/event/eventBus';
 import type { PredictionGeneratedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentPlanService } from '#/features/plan/plan';
 import { createUserMessage, type Message } from '@moonshot-ai/core/llm/message';
 import type { LlmOutcome, LlmTiming } from '@moonshot-ai/core/llm/response';
-import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import {
@@ -122,21 +120,21 @@ export const sessionPromptPredictionService = Object.assign(
         return;
       }
       const subscriptions = new DisposableStore();
-      subscriptions.add(onLoopEvent(bus, 'turn.started', (_event, envelope) => {
-        if (envelope.agentId !== MAIN_AGENT_ID) return;
+      subscriptions.add(bus.subscribe('turn.started', (event) => {
+        if (event.agentId !== MAIN_AGENT_ID) return;
         invalidate('activity_turn_started');
       }));
-      subscriptions.add(onLoopEvent(bus, 'turn.resumed', (_event, envelope) => {
-        if (envelope.agentId !== MAIN_AGENT_ID) return;
+      subscriptions.add(bus.subscribe('turn.resumed', (event) => {
+        if (event.agentId !== MAIN_AGENT_ID) return;
         invalidate('activity_turn_started');
       }));
-      subscriptions.add(onLoopEvent(bus, 'turn.ended', (event, envelope) => {
-        if (envelope.agentId !== MAIN_AGENT_ID) return;
-        onTurnEnded(event, envelope);
+      subscriptions.add(bus.subscribe('turn.ended', (event) => {
+        if (event.agentId !== MAIN_AGENT_ID) return;
+        onTurnEnded(event);
       }));
       subscriptions.add(bus.subscribe(ContextUndone, () => invalidate('session')));
-      subscriptions.add(onLoopEvent(bus, 'context.settled', (event, envelope) => {
-        if (envelope.agentId !== MAIN_AGENT_ID) return;
+      subscriptions.add(bus.subscribe('context.settled', (event) => {
+        if (event.agentId !== MAIN_AGENT_ID) return;
         if (event.reason === 'clear' || event.reason === 'context.clear') invalidate('session');
       }));
       mainBus = subscriptions;
@@ -304,7 +302,7 @@ export const sessionPromptPredictionService = Object.assign(
       }
     }
 
-    function onTurnEnded(event: Extract<LoopEmitted, { type: 'turn.ended' }>, envelope: AgentLoopEvent): void {
+    function onTurnEnded(event: AgentLoopBusEvent<'turn.ended'>): void {
       if (!isEnabled()) return;
       if (bootstrap.args.nonInteractive === true) return;
       if (event.outcome.type !== 'done') return;
@@ -317,7 +315,7 @@ export const sessionPromptPredictionService = Object.assign(
       const created: PredictionSlot = {
         turnId: event.turnId,
         predictionId: randomUUID(),
-        endedAt: envelope.time,
+        endedAt: event.time,
         startedAt: Date.now(),
         handle: scope.handle,
         controller,

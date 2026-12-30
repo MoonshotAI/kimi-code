@@ -8,7 +8,6 @@ import { userCancellationReason } from '#/_base/utils/abort';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IAgentTodoService } from '#/features/todo/todoService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
-import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService, type LoopNotifyHandle } from '#/agent/loop/loop';
 import { turnEndedFactsOf, type TurnEndedFacts } from '#/agent/loop/outcome';
 import { IWireService } from '#/wire/wire';
@@ -250,15 +249,15 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       this.wakeTurnBatch = this.inboxWakeLastNotified;
       this.consecutiveAutoWakes += 1;
     };
-    this._register(onLoopEvent(eventBus, 'turn.started', (event, envelope) => {
+    this._register(eventBus.subscribe('turn.started', (event) => {
       if (event.startBlocked === true) return;
-      onTurnStarted(event.turnId, event.origin as PromptOrigin | undefined, envelope.agentId);
+      onTurnStarted(event.turnId, event.origin as PromptOrigin | undefined, event.agentId);
     }));
-    this._register(onLoopEvent(eventBus, 'turn.resumed', (event, envelope) => {
-      onTurnStarted(event.turnId, event.origin as PromptOrigin | undefined, envelope.agentId);
+    this._register(eventBus.subscribe('turn.resumed', (event) => {
+      onTurnStarted(event.turnId, event.origin as PromptOrigin | undefined, event.agentId);
     }));
-    this._register(onLoopEvent(eventBus, 'turn.ended', (event, envelope) => {
-      if (this.agentCtx.agentId !== 'main' || envelope.agentId !== this.agentCtx.agentId) return;
+    this._register(eventBus.subscribe('turn.ended', (event) => {
+      if (this.agentCtx.agentId !== 'main' || event.agentId !== this.agentCtx.agentId) return;
       const ended = turnEndedFactsOf(event);
       if (ended.turnId === this.wakeTurnId) {
         this.wakeTurnId = undefined;
@@ -301,13 +300,13 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       });
     };
     this._register(
-      onLoopEvent(eventBus, 'prompt.submitted', (event, envelope) => {
-        onPromptInput((event.message.attributes?.origin as PromptOrigin | undefined) ?? USER_PROMPT_ORIGIN, envelope.agentId);
+      eventBus.subscribe('prompt.submitted', (event) => {
+        onPromptInput((event.message.attributes?.origin as PromptOrigin | undefined) ?? USER_PROMPT_ORIGIN, event.agentId);
       }),
     );
     this._register(
-      onLoopEvent(eventBus, 'prompt.notified', (event, envelope) => {
-        onPromptInput((event.message.attributes?.origin as PromptOrigin | undefined) ?? USER_PROMPT_ORIGIN, envelope.agentId);
+      eventBus.subscribe('prompt.notified', (event) => {
+        onPromptInput((event.message.attributes?.origin as PromptOrigin | undefined) ?? USER_PROMPT_ORIGIN, event.agentId);
       }),
     );
     this._register(

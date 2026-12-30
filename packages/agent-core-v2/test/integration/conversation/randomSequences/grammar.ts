@@ -6,7 +6,6 @@ import { createTestHome } from '@moonshot-ai/testkit/fixtures';
 import { batch, call, disconnect, held, read, say, streamError, think, thinkSigned, write, type Hold, type ModelRequest, type ReplyStep, type ScriptedStep } from '@moonshot-ai/testkit/model';
 
 import { toolResultProblems } from './compactedTools';
-import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';
 import { IAgentPlanService } from '#/features/plan/plan';
@@ -580,7 +579,7 @@ export class InterruptedPromptCommand implements SequenceCommand {
           return [];
         }
         const steered = new Promise<void>((resolve) => {
-          const sub = onLoopEvent(conversation.agent.get(IEventBus), 'prompt.notified', () => {
+          const sub = conversation.agent.get(IEventBus).subscribe('prompt.notified', () => {
             sub.dispose();
             resolve();
           });

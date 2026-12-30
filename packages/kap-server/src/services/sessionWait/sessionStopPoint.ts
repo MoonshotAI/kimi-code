@@ -1,9 +1,9 @@
 import {
-  AgentLoopEvent,
   IAgentLifecycleService,
   IAgentLoopService,
   IEventBus,
   interactions,
+  isLoopEvent,
   type IDisposable,
   type ISessionScopeHandle,
   type LoopSnapshot,
@@ -50,8 +50,9 @@ export function watchSessionStopPoint(
         work.observeInFlight(promptIntake.inFlight(sessionId, MAIN_AGENT_ID));
         check();
       }),
-      bus.subscribe(AgentLoopEvent, (envelope) => {
-        work.project(envelope.event);
+      bus.subscribe((event) => {
+        if (!isLoopEvent(event)) return;
+        work.project(event);
         check();
       }),
     );

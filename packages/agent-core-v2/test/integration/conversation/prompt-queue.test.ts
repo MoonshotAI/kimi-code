@@ -7,15 +7,14 @@ import { bash, batch, held, httpError, reply, say, streamError } from '@moonshot
 import { afterEach, expect, it, vi } from 'vitest';
 
 import {
-  AgentLoopEvent,
   IAgentFullCompactionService,
   IAgentLoopService,
   IAgentToolExecutorService,
   IEventBus,
   IFileService,
+  isLoopEvent,
   promptQueueState,
   type PromptOrigin,
-  onLoopEvent,
   turnOutcomeReason,
 } from '#/index';
 
@@ -38,10 +37,7 @@ let ended: unknown[];
 let promptLog: Array<{ readonly kind: string; readonly payload: Told & Record<string, unknown> }>;
 
 async function close(): Promise<void> {
-  const ends = session.allEvents.filter(({ event }) => event === 'agent.loop.event').flatMap(({ args }) => {
-    const { event } = args as { event: { type: string; turnId: number } };
-    return event.type === 'turn.ended' ? [event.turnId] : [];
-  });
+  const ends = session.allEvents.filter(({ type, event }) => type === '[rpc]' && event === 'turn.ended').map(({ args }) => (args as { turnId: number }).turnId);
   await session.dispose();
   expect(ends, 'clients hear the end of each turn once').toEqual([...new Set(ends)]);
 }
@@ -55,8 +51,9 @@ async function open(...inputs: TestAgentInput[]): Promise<void> {
   promptLog = [];
   const bus = session.get(IEventBus);
   const currentLoop = session.get(IAgentLoopService);
-  onLoopEvent(bus, 'turn.ended', (event) => { ended.push(turnOutcomeReason(event.outcome)); });
-  bus.subscribe(AgentLoopEvent, ({ event }) => {
+  bus.subscribe('turn.ended', (event) => { ended.push(turnOutcomeReason(event.outcome)); });
+  bus.subscribe((event) => {
+    if (!isLoopEvent(event)) return;
     if (event.type === 'prompt.submitted' || event.type === 'prompt.notified') {
       const promptId = event.message.attributes?.promptId;
       if (promptId === undefined) return;
@@ -319,11 +316,11 @@ it('a message sent into the running turn cuts the answer short, but not a tool c
   const answering = deferred();
   const calling = deferred();
   const interrupted: unknown[] = [];
-  onLoopEvent(session.get(IEventBus), 'llm.delta.part', ({ part }) => {
+  session.get(IEventBus).subscribe('llm.delta.part', ({ part }) => {
     if (part.type === 'text') answering.resolve();
     if (part.type === 'function' || part.type === 'tool_call_part') calling.resolve();
   });
-  onLoopEvent(session.get(IEventBus), 'step.ended', ({ outcome }) => {
+  session.get(IEventBus).subscribe('step.ended', ({ outcome }) => {
     if (outcome.type === 'aborted') interrupted.push('aborted');
     else if (outcome.type === 'failed') interrupted.push('error');
     else if (outcome.type === 'done' && outcome.cause?.reason === 'steered') interrupted.push('steered');
@@ -354,7 +351,8 @@ it.each(['user steer', 'background notify'] as const)('%s during a tool call pas
   await open(command.services);
   const bus = session.get(IEventBus);
   const coreEvents: Array<{ type: string; promptId?: string }> = [];
-  const subscription = bus.subscribe(AgentLoopEvent, ({ event }) => {
+  const subscription = bus.subscribe((event) => {
+    if (!isLoopEvent(event)) return;
     if (event.type === 'prompt.notified') coreEvents.push({ type: event.type, promptId: event.message.attributes?.promptId });
     else if (event.type === 'prompt.steered') coreEvents.push({ type: event.type, promptId: event.promptIds[0] });
   });
@@ -655,7 +653,8 @@ it('a background command finishing during a running turn passes core prompt.noti
   const noticeId = `task:${task!.taskId}:completed`;
 
   const coreEvents: Array<{ type: string; promptId?: string }> = [];
-  const subscription = session.get(IEventBus).subscribe(AgentLoopEvent, ({ event }) => {
+  const subscription = session.get(IEventBus).subscribe((event) => {
+    if (!isLoopEvent(event)) return;
     if (event.type === 'prompt.notified') coreEvents.push({ type: event.type, promptId: event.message.attributes?.promptId });
     else if (event.type === 'prompt.steered') coreEvents.push({ type: event.type, promptId: event.promptIds[0] });
   });

@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 
 import {
-  AgentLoopEvent,
   IAgentCronService,
   IAgentFileHistoryService,
   IAgentGoalService,
@@ -35,6 +34,7 @@ import {
   createCloudAppender,
   ensureMainAgent,
   isVisibleToClient,
+  isLoopEvent,
   visibilityClientKind,
   reloadOnStale,
   ErrorCodes,
@@ -46,8 +46,8 @@ import {
   resolveKimiHome,
   resolvePrintBackgroundMode,
   setClampedTimeout,
+  type BusEvent,
   type Error2,
-  type Event2,
   type IAgentScopeHandle,
   type ISessionScopeHandle,
   type LoopRunResult,
@@ -643,7 +643,8 @@ async function runNativeTurn(
   const toolStatuses = new Map<string, string>();
   const bus = agent.accessor.get(IEventBus);
   const loop = agent.accessor.get(IAgentLoopService);
-  const subscription = bus.subscribe((event: Event2<any>) => {
+  const subscription = bus.subscribe((event: BusEvent) => {
+    if (isLoopEvent(event)) return;
     dispatchNativeEvent(writer, event, stderr, toolStatuses);
   });
   const promptId = randomUUID();
@@ -656,9 +657,8 @@ async function runNativeTurn(
     finishTurnOutcome = resolve;
     failTurnOutcome = reject;
   });
-  const promptSubscription = bus.subscribe(AgentLoopEvent, (envelope) => {
-    if (envelope.agentId !== agent.id) return;
-    const { event } = envelope;
+  const promptSubscription = bus.subscribe((event) => {
+    if (!isLoopEvent(event) || event.agentId !== agent.id) return;
     dispatchCanonicalLoopPrintEvent(writer, event);
     if (event.type === 'turn.started') {
       if (event.promptIds.includes(promptId)) turnId = event.turnId;
@@ -692,7 +692,7 @@ async function runNativeTurn(
         !committed &&
         !(event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') &&
         event.promptIds?.includes(promptId) !== true &&
-        loop.promptSnapshot(promptId)?.state === 'pending'
+        loop.promptSnapshot?.(promptId)?.state === 'pending'
       ) {
         turnId = undefined;
         return;
@@ -847,7 +847,7 @@ async function runNativeGoalTurn(
 ): Promise<void> {
   const goalService = agent.accessor.get(IAgentGoalService);
   let completedSnapshot: { readonly status: string } | null = null;
-  const subscription = agent.accessor.get(IEventBus).subscribe((event: Event2<any>) => {
+  const subscription = agent.accessor.get(IEventBus).subscribe((event) => {
     if (event.type === 'goal.updated') {
       const updated = event as unknown as GoalUpdated;
       if (updated.change?.kind === 'completion' && updated.snapshot !== null) {
@@ -959,7 +959,7 @@ function toPrintTurnEnding(event: Extract<LoopEmitted, { type: 'turn.ended' }>):
 
 function dispatchNativeEvent(
   writer: PromptTurnWriter,
-  event: Event2<any>,
+  event: BusEvent,
   stderr: PromptOutput,
   toolStatuses: Map<string, string>,
 ): void {

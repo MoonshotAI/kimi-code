@@ -1,7 +1,7 @@
 import { say } from '@moonshot-ai/testkit/model';
 import { describe, expect, test as base } from 'vitest';
 
-import { AgentLoopEvent, onLoopEvent } from '#/agent/loop/agentLoopEvent';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { IAgentLoopService, promptQueueState } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';
 import { permissionModeServices, testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness';
@@ -57,8 +57,8 @@ describe('AgentLoopService prompt ledger', () => {
     const bus = ctx.get(IEventBus);
     const order: string[] = [];
     const subscriptions = [
-      bus.subscribe(AgentLoopEvent, (envelope) => {
-        if (envelope.event.type === 'turn.ended') order.push('loop:turn.ended');
+      bus.subscribe('turn.ended', () => {
+        order.push('loop:turn.ended');
       }),
       loop.onDidSettlePrompt((notice) => order.push(`settled:${notice.state}`)),
     ];
@@ -122,7 +122,7 @@ describe('AgentLoopService prompt ledger', () => {
     const bus = ctx.get(IEventBus);
     await loop.ready();
     let seenInSubmitted: ReturnType<typeof loop.promptSnapshot> | undefined;
-    const submittedSub = onLoopEvent(bus, 'prompt.submitted', (event) => {
+    const submittedSub = bus.subscribe('prompt.submitted', (event) => {
       if (event.message.attributes?.promptId === 'p_sync') seenInSubmitted = loop.promptSnapshot('p_sync');
     });
     try {
@@ -205,14 +205,14 @@ describe('AgentLoopService prompt ledger', () => {
     await loop.ready();
     const queuedEvents: Array<{ promptId: string; queueLength: number }> = [];
     const abortedEvents: string[] = [];
-    const recordQueued = (event: Extract<AgentLoopEvent['event'], { type: 'prompt.submitted' | 'prompt.notified' }>): void => {
+    const recordQueued = (event: Extract<LoopEmitted, { type: 'prompt.submitted' | 'prompt.notified' }>): void => {
       const { queued, queueLength } = promptQueueState(loop, event);
       const promptId = event.message.attributes?.promptId;
       if (queued && promptId !== undefined) queuedEvents.push({ promptId, queueLength });
     };
     const subs = [
-      onLoopEvent(bus, 'prompt.submitted', recordQueued),
-      onLoopEvent(bus, 'prompt.notified', recordQueued),
+      bus.subscribe('prompt.submitted', recordQueued),
+      bus.subscribe('prompt.notified', recordQueued),
       loop.onDidSettlePrompt((notice) => {
         if (notice.state === 'cancelled') abortedEvents.push(notice.promptId);
       }),
@@ -253,16 +253,14 @@ describe('AgentLoopService prompt ledger', () => {
     }
   });
 
-  ledgerTest('carries terminal promptIds on turn.ended without attaching LoopTurn to AgentLoopEvent', async ({ agent: ctx, model }) => {
+  ledgerTest('carries terminal promptIds on flat turn.ended events', async ({ agent: ctx, model }) => {
     ctx.configure({});
     const loop = ctx.get(IAgentLoopService);
     const bus = ctx.get(IEventBus);
     await loop.ready();
     const endedPromptIds: Array<{ turnId: number; promptIds: readonly string[] | undefined }> = [];
-    const sub = bus.subscribe(AgentLoopEvent, (envelope) => {
-      if (envelope.event.type === 'turn.ended') {
-        endedPromptIds.push({ turnId: envelope.event.turnId, promptIds: envelope.event.promptIds });
-      }
+    const sub = bus.subscribe('turn.ended', (event) => {
+      endedPromptIds.push({ turnId: event.turnId, promptIds: event.promptIds });
     });
     try {
       model.script(say('first'), say('second'));

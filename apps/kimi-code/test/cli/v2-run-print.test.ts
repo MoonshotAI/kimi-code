@@ -7,7 +7,6 @@ import { normalize } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  AgentLoopEvent,
   IAgentCronService,
   IAgentFileHistoryService,
   IAgentGoalService,
@@ -51,7 +50,8 @@ import {
   makeSessionContext,
   resolveKimiHome,
   type BootstrapInput,
-  type Event2,
+  type BusEvent,
+  type LoopEmitted,
 } from '@moonshot-ai/agent-core-v2';
 
 import {
@@ -176,7 +176,7 @@ function opts(overrides: Record<string, unknown> = {}) {
 }
 
 function makeFakeHarness(toolUpdates = false) {
-  const eventListeners = new Set<(event: Event2<any>) => void>();
+  const eventListeners = new Set<(event: BusEvent) => void>();
   const profileState: { profileName: string | undefined } = { profileName: undefined };
   const planState = { active: false };
 
@@ -206,8 +206,8 @@ function makeFakeHarness(toolUpdates = false) {
       IEventBus,
       {
         subscribe: vi.fn((
-          typeOrHandler: string | { readonly type: string } | ((event: Event2<any>) => void),
-          maybeHandler?: (event: Event2<any>) => void,
+          typeOrHandler: string | { readonly type: string } | ((event: BusEvent) => void),
+          maybeHandler?: (event: BusEvent) => void,
         ) => {
           const type = typeof typeOrHandler === 'function' && !('type' in typeOrHandler)
             ? undefined
@@ -216,8 +216,8 @@ function makeFakeHarness(toolUpdates = false) {
               : typeOrHandler.type;
           const handler = (typeof typeOrHandler === 'function' && !('type' in typeOrHandler)
             ? typeOrHandler
-            : maybeHandler) as (event: Event2<any>) => void;
-          const wrapped = (event: Event2<any>): void => {
+            : maybeHandler) as (event: BusEvent) => void;
+          const wrapped = (event: BusEvent): void => {
             if (type === undefined || event.type === type) handler(event);
           };
           eventListeners.add(wrapped);
@@ -240,52 +240,55 @@ function makeFakeHarness(toolUpdates = false) {
         submit: vi.fn((input?: { attributes?: { promptId?: string } }) => {
           const promptId = input?.attributes?.promptId ?? 'p1';
           queueMicrotask(() => {
+            const now = Date.now();
             for (const listener of [...eventListeners]) {
-              listener(new AgentLoopEvent({
+              listener({
+                type: 'turn.started',
                 agentId: 'main',
-                event: {
-                  type: 'turn.started',
-                  turnId: 1,
-                  trigger: 'normal',
-                  promptIds: [promptId],
-                },
-              }));
-              listener(new AgentLoopEvent({
+                time: now,
+                turnId: 1,
+                trigger: 'normal',
+                promptIds: [promptId],
+              } as BusEvent);
+              listener({
+                type: 'step.started',
                 agentId: 'main',
-                event: { type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' },
-              }));
+                time: now,
+                turnId: 1,
+                step: 1,
+                stepId: 'step-1',
+              } as BusEvent);
               if (toolUpdates) {
                 const base = {
                   type: 'tool.updated',
+                  time: now,
                   turnId: 1,
                   toolCallId: 'call-1',
                   taskId: 'task-1',
                   status: 'running',
                   detached: false,
                 };
-                listener({ ...base, fields: { status: 'working' } } as unknown as Event2<any>);
-                listener({ ...base, fields: { status: 'working' } } as unknown as Event2<any>);
-                listener({ ...base, fields: {}, output: { offset: 0, text: 'chunk' } } as unknown as Event2<any>);
+                listener({ ...base, fields: { status: 'working' } } as BusEvent);
+                listener({ ...base, fields: { status: 'working' } } as BusEvent);
+                listener({ ...base, fields: {}, output: { offset: 0, text: 'chunk' } } as BusEvent);
               }
-              listener(new AgentLoopEvent({
+              listener({
+                type: 'llm.delta.part',
                 agentId: 'main',
-                event: {
-                  type: 'llm.delta.part',
-                  turnId: 1,
-                  step: 1,
-                  block: 0,
-                  part: { type: 'text', text: 'hello world' },
-                },
-              }));
-              listener(new AgentLoopEvent({
+                time: now,
+                turnId: 1,
+                step: 1,
+                block: 0,
+                part: { type: 'text', text: 'hello world' },
+              } as BusEvent);
+              listener({
+                type: 'turn.ended',
                 agentId: 'main',
-                event: {
-                  type: 'turn.ended',
-                  turnId: 1,
-                  outcome: { type: 'done' },
-                  continuation: 'none',
-                },
-              }));
+                time: now,
+                turnId: 1,
+                outcome: { type: 'done' },
+                continuation: 'none',
+              } as BusEvent);
             }
           });
           return { id: promptId, acceptedAs: 'turn' as const };
@@ -303,6 +306,7 @@ function makeFakeHarness(toolUpdates = false) {
         })),
         cancel: vi.fn(() => false),
         settled: vi.fn(async () => {}),
+        promptSnapshot: vi.fn(() => undefined),
         loop: { tryAcquireHold: vi.fn(() => ({ dispose: vi.fn() })) },
         tryAcquireHold: vi.fn(() => ({ dispose: vi.fn() })),
       },
@@ -438,9 +442,9 @@ function makeFakeHarness(toolUpdates = false) {
     ],
   ]);
   const app = fakeScope('app', appServices);
-  const emitCoreEvent = (event: ConstructorParameters<typeof AgentLoopEvent>[0]['event']): void => {
-    const envelope = new AgentLoopEvent({ agentId: 'main', event });
-    for (const listener of [...eventListeners]) listener(envelope);
+  const emitCoreEvent = (event: LoopEmitted): void => {
+    const flat = { ...event, agentId: 'main', time: Date.now() };
+    for (const listener of [...eventListeners]) listener(flat);
   };
   return {
     app,

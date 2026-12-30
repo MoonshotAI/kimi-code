@@ -1,5 +1,4 @@
 import {
-  AgentLoopEvent,
   Error2,
   ErrorCodes,
   IAgentBlobService,
@@ -9,6 +8,8 @@ import {
   IEventDispatcher,
   ILogService,
   ISessionRequestAttributionService,
+  isLoopEvent,
+  type AgentLoopBusEvent,
   type Event2Class,
   type IAgentScopeHandle,
   type IDisposable,
@@ -363,8 +364,8 @@ export class ConversationFeed implements IDisposable {
 
   private onBusEvent(raw: unknown): void {
     if (this.disposed || raw === null || typeof raw !== 'object') return;
-    if (raw instanceof AgentLoopEvent) {
-      this.onLoopEnvelope(raw);
+    if (isLoopEvent(raw)) {
+      this.onLoopEvent(raw);
       return;
     }
     if (this.beforeReplay !== undefined) return;
@@ -373,6 +374,16 @@ export class ConversationFeed implements IDisposable {
     switch (event.type) {
       case 'context.undone':
         this.rebuildFromRestored();
+        return;
+      case 'llm.part_sealed': {
+        const sealed = event as unknown as LlmPartSealedFrame;
+        this.openParts.delete(`${sealed.turnId}:${sealed.step}:${sealed.block}`);
+        this.applyCanonical(sealed, eventTime);
+        return;
+      }
+      case 'step.observed':
+      case TURN_ATTRIBUTION_SETTLED_TYPE:
+        this.applyCanonical(event as unknown as CanonicalEvent, eventTime);
         return;
       case 'interaction.request':
       case 'interaction.resolved':
@@ -431,21 +442,9 @@ export class ConversationFeed implements IDisposable {
     }
   }
 
-  private onLoopEnvelope(envelope: AgentLoopEvent): void {
+  private onLoopEvent(event: AgentLoopBusEvent): void {
     if (this.beforeReplay !== undefined) return;
-    const { event } = envelope;
-    const now = envelope.time;
-    const rawType: string = event.type;
-    if (rawType === 'llm.part_sealed') {
-      const sealed = event as unknown as LlmPartSealedFrame;
-      this.openParts.delete(`${sealed.turnId}:${sealed.step}:${sealed.block}`);
-      this.applyCanonical(sealed, now);
-      return;
-    }
-    if (rawType === 'step.observed' || rawType === 'session.turn_attribution_settled') {
-      this.applyCanonical(event as unknown as CanonicalEvent, now);
-      return;
-    }
+    const now = event.time;
     switch (event.type) {
       case 'turn.started':
       case 'turn.resumed':
@@ -460,7 +459,7 @@ export class ConversationFeed implements IDisposable {
         this.onStreamPart(event.turnId, event.block, event.part);
         return;
       case 'llm.delta.timing': {
-        const { type: _type, turnId: _turnId, step: _step, ...timing } = event;
+        const { type: _type, turnId: _turnId, step: _step, agentId: _agentId, time: _time, ...timing } = event;
         this.liveStepTimings.set(`${event.turnId}:${event.step}`, { ...this.liveStepTimings.get(`${event.turnId}:${event.step}`), ...timing });
         return;
       }
@@ -507,11 +506,11 @@ export class ConversationFeed implements IDisposable {
       case 'turn.ended': {
         this.sealTurnParts(event.turnId, now);
         const attribution = this.handle.accessor.get(ISessionRequestAttributionService);
-        const summary = attribution.turnSummary(envelope.agentId, event.turnId);
+        const summary = attribution.turnSummary(event.agentId, event.turnId);
         if (summary !== undefined && (summary.requestId !== undefined || summary.replyModel !== undefined || summary.modelSteps !== undefined)) {
           this.applyCanonical({
             type: TURN_ATTRIBUTION_SETTLED_TYPE,
-            agentId: envelope.agentId,
+            agentId: event.agentId,
             turnId: event.turnId,
             ...(summary.requestId === undefined ? {} : { requestId: summary.requestId }),
             ...(summary.replyModel === undefined ? {} : { replyModel: summary.replyModel }),

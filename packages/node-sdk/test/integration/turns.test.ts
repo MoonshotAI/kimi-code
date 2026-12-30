@@ -7,7 +7,7 @@ import { deferred, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import { agent, bash, batch, call, edit, finishWith, held, say, think, updateGoal, withUsage, write, type Step } from '@moonshot-ai/testkit/model';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { AgentLoopEvent, ISessionRequestAttributionService, IAgentEnvironmentService, IAgentLifecycleService, IAgentLoopService, IAgentToolExecutorService, IConfigService, IEventBus, IFileService, IFileSystemStorageService, ISessionMetadata, promptQueueState, type PromptOrigin } from '@moonshot-ai/agent-core-v2';
+import { ISessionRequestAttributionService, IAgentEnvironmentService, IAgentLifecycleService, IAgentLoopService, IAgentToolExecutorService, IConfigService, IEventBus, IFileService, IFileSystemStorageService, ISessionMetadata, isLoopEvent, promptQueueState, type PromptOrigin } from '@moonshot-ai/agent-core-v2';
 import { subscribeLegacyPromptEvents, subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/v2/legacyTurnProjector';
 import { FILE_MUTATION_NOTE } from '@moonshot-ai/agent-core-v2/agent/tools/fileMutation';
 import { contextFromHistoryEntry } from '@moonshot-ai/agent-core-v2/wire/v1x';
@@ -51,8 +51,7 @@ function follow(): void {
         if (event.type === 'prompt.submitted') promptLog.push(event as unknown as { type: string } & Record<string, unknown>);
       },
     });
-    bus.subscribe(AgentLoopEvent, ({ event }) => {
-      if (event.type !== 'prompt.steered') return;
+    bus.subscribe('prompt.steered', (event) => {
       const live = agentLoop.loop.state.turn;
       if (live === undefined || live.starting) return;
       for (const entry of event.messages ?? []) {
@@ -158,7 +157,8 @@ it('file mutation notes reach the model, match the saved tool result, and surviv
   await open(agentService(IAgentEnvironmentService, stubPlanEnvironment({ fs: createMapFs(files), tempDir: '/work/tmp' })));
   const coreEvents: LoopEmitted[] = [];
   const settledResults = new Map<string, ToolResult>();
-  const subscription = session.get(IEventBus).subscribe(AgentLoopEvent, ({ event }) => {
+  const subscription = session.get(IEventBus).subscribe((event) => {
+    if (!isLoopEvent(event)) return;
     coreEvents.push(event);
     if (event.type !== 'tool.ended' || event.taskId === undefined) return;
     const result = session.get(IAgentToolExecutorService).handler(event.taskId)?.snapshot().result;
@@ -636,7 +636,7 @@ it('a message can be taken back until it has been answered', async () => {
   expect(await saved('turn.cancel')).toMatchObject([{ target: 'active', reason: 'user_cancelled' }]);
 });
 
-it('reports an idle snapshot inside synchronous AgentLoopEvent turn.ended listeners', async () => {
+it('reports an idle snapshot inside synchronous turn.ended listeners', async () => {
   await open();
   const snapshots: Array<{
     state: string;
@@ -645,8 +645,7 @@ it('reports an idle snapshot inside synchronous AgentLoopEvent turn.ended listen
     turn: unknown;
     activeRequestId: string | undefined;
   }> = [];
-  const sub = session.get(IEventBus).subscribe(AgentLoopEvent, (envelope) => {
-    if (envelope.event.type !== 'turn.ended') return;
+  const sub = session.get(IEventBus).subscribe('turn.ended', () => {
     const snap = loop().snapshot();
     snapshots.push({
       state: snap.state,

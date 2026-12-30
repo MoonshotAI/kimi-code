@@ -3,7 +3,6 @@ import { join } from 'node:path';
 
 import type { ClientCapabilities, SessionNotification } from '@agentclientprotocol/sdk';
 import {
-  AgentLoopEvent,
   getLiveSessionById,
   IAgentLifecycleService,
   IAgentLoopService,
@@ -20,7 +19,7 @@ import {
   type HomeFixtures,
   type ModelFixtures,
 } from '@moonshot-ai/testkit/vitest';
-import type { LoopTurn } from '@moonshot-ai/core/loop/index';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { describe, expect, test as base, vi } from 'vitest';
 
 import { retryingToSessionUpdate } from '../src/events-map';
@@ -35,11 +34,11 @@ function emitAgentEvent(
   payload: unknown,
 ): void {
   const loop = (event: Record<string, unknown>): void => {
-    listeners.get('agent.loop.event')?.({
-      type: 'agent.loop.event',
+    const type = event['type'] as string;
+    listeners.get(type)?.({
+      ...event,
       agentId: 'main',
       time: Date.now(),
-      event,
     });
   };
   if (name === 'turn.started') {
@@ -361,7 +360,7 @@ test('drops late output and accepts a new prompt when a notification is aborted 
   await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
     const live = getLiveSessionById(client.server.core.accessor, sessionId)!;
     const bus = live.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!.accessor.get(IEventBus);
-    const emit = (event: AgentLoopEvent['event']) => bus.publish(new AgentLoopEvent({ agentId: MAIN_AGENT_ID, event }));
+    const emit = (event: LoopEmitted) => bus.publish({ ...event, agentId: MAIN_AGENT_ID, time: Date.now() });
     const turnId = 42;
     emit({ type: 'turn.started', turnId, trigger: 'notify', promptIds: ['wake'] });
     emit({ type: 'message.appended', turnId, source: 'notify', promptId: 'wake', message: { role: 'user', content: [] } });
@@ -962,7 +961,6 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
   }> {
     const updates: SessionNotification[] = [];
     const agentListeners = new Map<string, (event: unknown) => void>();
-    const busListeners: Array<(envelope: { event: unknown }) => void> = [];
     const unsubscribed = { dispose: () => {} };
     let launch: ((launched: unknown) => void) | undefined;
     let rejectLaunch: ((error: unknown) => void) | undefined;
@@ -1000,19 +998,15 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
       false,
       undefined,
       () => ({
-        subscribe: (event: unknown, listener: (envelope: { event: unknown }) => void) => {
-          if (event === AgentLoopEvent) busListeners.push(listener);
-          return unsubscribed;
-        },
+        subscribe: () => unsubscribed,
       }) as unknown as ReturnType<SessionArgs[6]>,
     );
     await session.init();
     const agentEvent = (name: string, event: unknown) => {
       emitAgentEvent(agentListeners, name, event);
     };
-    const emitBus = (event: unknown) => {
-      for (const listener of busListeners) listener({ event });
-      agentListeners.get('agent.loop.event')?.({ type: 'agent.loop.event', agentId: 'main', time: Date.now(), event });
+    const emitBus = (event: Record<string, unknown>) => {
+      agentListeners.get(event['type'] as string)?.({ ...event, agentId: 'main', time: Date.now() });
     };
     return {
       session,
@@ -1095,7 +1089,6 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
   test('returns promptRequired on steer when only an agent-started turn is active and buffers early steered continuation events in FIFO order', async () => {
     const updates: SessionNotification[] = [];
     const agentListeners = new Map<string, (event: unknown) => void>();
-    const busListeners: Array<(envelope: { event: unknown }) => void> = [];
     const unsubscribed = { dispose: () => {} };
     let launchPrompt: ((launched: unknown) => void) | undefined;
     let sentPromptId: string | undefined;
@@ -1137,10 +1130,7 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
       false,
       undefined,
       () => ({
-        subscribe: (event: unknown, listener: (envelope: { event: unknown }) => void) => {
-          if (event === AgentLoopEvent) busListeners.push(listener);
-          return unsubscribed;
-        },
+        subscribe: () => unsubscribed,
       }) as unknown as ReturnType<SessionArgs[6]>,
     );
     await session.init();
@@ -1148,8 +1138,15 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
       emitAgentEvent(agentListeners, name, event);
     };
     const say = (turnId: number, text: string) => {
-      const event = { type: 'llm.delta.part', turnId, step: 1, block: 0, part: { type: 'text', text } };
-      agentListeners.get('agent.loop.event')?.({ type: 'agent.loop.event', agentId: 'main', time: Date.now(), event });
+      agentListeners.get('llm.delta.part')?.({
+        type: 'llm.delta.part',
+        agentId: 'main',
+        time: Date.now(),
+        turnId,
+        step: 1,
+        block: 0,
+        part: { type: 'text', text },
+      });
     };
     const agentText = () =>
       updates
@@ -1171,9 +1168,6 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
     });
     launchPrompt!({ prompt_id: sentPromptId, submitted: true, accepted_as: 'turn' });
     agentEvent('turn.started', { turnId: 1, origin: { kind: 'user' }, promptId: sentPromptId });
-    for (const listener of busListeners) {
-      listener({ event: { type: 'turn.started', turnId: 1, promptIds: [sentPromptId!] } });
-    }
     say(1, 'First ');
 
     const steer1 = session.steer([{ type: 'text', text: 'Steer 1' }]);
@@ -1229,8 +1223,7 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
   test('ignores late steer RPC responses for finished turns, uses unique promptIds across sessions, and cancels pending steered turns', async () => {
     const createHarness = async () => {
       const agentListeners = new Map<string, (event: unknown) => void>();
-      const busListeners: Array<(envelope: { event: unknown }) => void> = [];
-      const unsubscribed = { dispose: () => {} };
+        const unsubscribed = { dispose: () => {} };
       const launchResolvers: Array<(launched: unknown) => void> = [];
       const sentPromptIds: string[] = [];
       const steerResolvers: Array<(result: { steered: boolean; state: string; prompt_id: string; created_at: string }) => void> = [];
@@ -1274,10 +1267,7 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
         false,
         undefined,
         () => ({
-          subscribe: (event: unknown, listener: (envelope: { event: unknown }) => void) => {
-            if (event === AgentLoopEvent) busListeners.push(listener);
-            return unsubscribed;
-          },
+          subscribe: () => unsubscribed,
         }) as unknown as ReturnType<SessionArgs[6]>,
       );
       await session.init();
@@ -1292,7 +1282,6 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
         startPromptTurn: (index: number, turnId: number) => {
           const promptId = sentPromptIds[index]!;
           agentEvent('turn.started', { turnId, origin: { kind: 'user' }, promptId });
-          for (const listener of busListeners) listener({ event: { type: 'turn.started', turnId, promptIds: [promptId] } });
         },
       };
     };
@@ -1363,8 +1352,7 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
     const createHarness = async () => {
       const updates: SessionNotification[] = [];
       const agentListeners = new Map<string, (event: unknown) => void>();
-      const busListeners: Array<(envelope: { event: unknown }) => void> = [];
-      const unsubscribed = { dispose: () => {} };
+        const unsubscribed = { dispose: () => {} };
       const launchResolvers: Array<(launched: unknown) => void> = [];
       let sentPromptId: string | undefined;
       const steerResolvers: Array<(result: SteerResultStub) => void> = [];
@@ -1408,10 +1396,7 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
         false,
         undefined,
         () => ({
-          subscribe: (event: unknown, listener: (envelope: { event: unknown }) => void) => {
-            if (event === AgentLoopEvent) busListeners.push(listener);
-            return unsubscribed;
-          },
+          subscribe: () => unsubscribed,
         }) as unknown as ReturnType<SessionArgs[6]>,
       );
       await session.init();
@@ -1428,8 +1413,15 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
           return { answer };
         },
         say: (turnId: number, text: string) => {
-          const event = { type: 'llm.delta.part', turnId, step: 1, block: 0, part: { type: 'text', text } };
-          agentListeners.get('agent.loop.event')?.({ type: 'agent.loop.event', agentId: 'main', time: Date.now(), event });
+          agentListeners.get('llm.delta.part')?.({
+            type: 'llm.delta.part',
+            agentId: 'main',
+            time: Date.now(),
+            turnId,
+            step: 1,
+            block: 0,
+            part: { type: 'text', text },
+          });
         },
         agentEvent: (name: string, event: unknown) => emitAgentEvent(agentListeners, name, event),
         agentText: () =>
@@ -1597,17 +1589,22 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
     await vi.waitFor(() => expect(launchResolvers).toHaveLength(1));
     launchResolvers[0]!({ submitted: true });
     const promptId = sentPromptId!;
-    agentListeners.get('agent.loop.event')?.({
-      type: 'agent.loop.event',
+    agentListeners.get('turn.started')?.({
+      type: 'turn.started',
       agentId: 'main',
       time: Date.now(),
-      event: { type: 'turn.started', turnId: 8, trigger: 'normal', origin: { kind: 'user' }, promptIds: [promptId] },
+      turnId: 8,
+      trigger: 'normal',
+      origin: { kind: 'user' },
+      promptIds: [promptId],
     });
-    agentListeners.get('agent.loop.event')?.({
-      type: 'agent.loop.event',
+    agentListeners.get('turn.ended')?.({
+      type: 'turn.ended',
       agentId: 'main',
       time: Date.now(),
-      event: { type: 'turn.ended', turnId: 8, outcome: { type: 'aborted', reason: 'user' }, promptIds: [promptId] },
+      turnId: 8,
+      outcome: { type: 'aborted', reason: 'user' },
+      promptIds: [promptId],
     });
     await expect(answer).resolves.toEqual({ stopReason: 'cancelled' });
   });

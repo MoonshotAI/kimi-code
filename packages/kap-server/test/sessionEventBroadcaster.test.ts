@@ -12,7 +12,6 @@ import type {
   SessionActivityState,
 } from '@moonshot-ai/agent-core-v2';
 import {
-  AgentLoopEvent,
   Error2,
   ErrorCodes,
   IBootstrapService,
@@ -307,12 +306,11 @@ class FakeLifecycle {
   addAgent(id: string): FakeAgentHandle {
     const handle = new FakeAgentHandle(id);
     const onTurnStarted = handle.bus.subscribe((e) => {
-      if (e.type !== 'agent.loop.event') return;
-      const inner = (e as unknown as AgentLoopEvent).event;
+      const inner = e as { readonly type: string; readonly turnId?: number; readonly promptOnly?: boolean };
       if (inner.type !== 'step.started' && inner.type !== 'turn.resumed' && !(inner.type === 'turn.started' && inner.promptOnly === true)) return;
       handle.activity = {
         turn: {
-          turnId: inner.turnId,
+          turnId: inner.turnId!,
           phase: 'running',
           step: 1,
           ending: false,
@@ -322,9 +320,7 @@ class FakeLifecycle {
       };
     });
     const onTurnEnded = handle.bus.subscribe((e) => {
-      if (e.type !== 'agent.loop.event') return;
-      const inner = (e as unknown as AgentLoopEvent).event;
-      if (inner.type !== 'turn.ended') return;
+      if (e.type !== 'turn.ended') return;
       handle.activity = {};
     });
     this.turnCounters.set(id, {
@@ -610,12 +606,9 @@ function agentEvent(type: string, extra: Record<string, unknown> = {}): FakeBusE
 }
 
 function turnBoundaryEvent(agentId: string, kind: 'started' | 'ended', turnId: number): FakeBusEvent {
-  return agentEvent('agent.loop.event', {
-    agentId,
-    event: kind === 'started'
-      ? { type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` }
-      : { type: 'turn.ended', promptIds: [], turnId, outcome: { type: 'done' } },
-  });
+  return kind === 'started'
+    ? agentEvent('step.started', { agentId, time: Date.now(), turnId, step: 1, stepId: `step-${turnId}` })
+    : agentEvent('turn.ended', { agentId, time: Date.now(), promptIds: [], turnId, outcome: { type: 'done' } });
 }
 
 function settle(): Promise<void> {

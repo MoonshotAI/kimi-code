@@ -250,6 +250,19 @@ interface CompactionPrompt {
 
 const REPLAYED_CALL_ID_PREFIX = 'replayed:';
 
+const CANONICAL_LOOP_EVENT_TYPES = [
+  'llm.delta.part',
+  'llm.retry',
+  'llm.ended',
+  'step.started',
+  'step.ended',
+  'turn.started',
+  'turn.resumed',
+  'message.appended',
+  'turn.ended',
+  'prompt.canceled',
+] as const;
+
 export class AcpSession {
   private readonly klient: Klient;
   private readonly session: SessionHandle;
@@ -404,9 +417,11 @@ export class AcpSession {
         this.noteMcpServer(server);
         this.reportWarnings();
       }),
-      events.on('agent.loop.event', ({ event }) => {
-        this.onCanonicalLoopEvent(event);
-      }),
+      ...CANONICAL_LOOP_EVENT_TYPES.map((type) =>
+        events.on(type, (event) => {
+          this.onCanonicalLoopEvent(event);
+        }),
+      ),
     );
     this.subscriptions.push(
       this.session.events.on('metadata.changed', (event) => {
@@ -1543,8 +1558,8 @@ export class AcpSession {
       events.on('tool.result', (event) => {
         if (event.turnId === turnId && event.toolCallId === toolCallId) finish(event.isError === true ? 'failed' : 'completed');
       }),
-      events.on('agent.loop.event', ({ event }) => {
-        if (event.type === 'turn.ended' && event.turnId === turnId) finish('failed');
+      events.on('turn.ended', (event) => {
+        if (event.turnId === turnId) finish('failed');
       }),
     ];
     this.subscriptions.push(...following);

@@ -1,8 +1,9 @@
 export {
-  AgentLoopEvent,
-  onLoopEvent,
+  isLoopEvent,
+  LOOP_EMITTED_TYPES,
   progressToolFields,
-  type AgentLoopEventPayload,
+  type AgentLoopBusEvent,
+  type BusEvent,
   type IDisposable,
   type IEventBus,
   type TurnAttributionSummary,

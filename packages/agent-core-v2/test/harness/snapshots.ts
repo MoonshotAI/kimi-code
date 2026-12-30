@@ -61,23 +61,25 @@ export function eventSnapshot(
     ) {
       stableEvent = { ...event, args: { ...event.args, toolsHash: '<tools-hash>' } };
     }
-    if (event.type === '[rpc]' && event.event === 'agent.loop.event') {
+    if (event.type === '[rpc]' && event.args !== null && typeof event.args === 'object') {
       const args = event.args as {
-        readonly event: {
-          readonly type: string;
-          readonly tools?: readonly { readonly name: string }[];
-          readonly toolsHash?: string;
-          readonly taskId?: string;
-        };
+        readonly tools?: readonly { readonly name: string }[];
+        readonly toolsHash?: string;
+        readonly taskId?: string;
       };
-      const inner = args.event;
-      const nextInner: Record<string, unknown> = { ...inner };
-      if (inner.type === 'tools.settled' && Array.isArray(inner.tools)) {
-        nextInner['tools'] = inner.tools.map((tool) => tool.name);
+      if (
+        (event.event === 'tools.settled' && Array.isArray(args.tools)) ||
+        typeof args.toolsHash === 'string' ||
+        typeof args.taskId === 'string'
+      ) {
+        const nextArgs: Record<string, unknown> = { ...args };
+        if (event.event === 'tools.settled' && Array.isArray(args.tools)) {
+          nextArgs['tools'] = args.tools.map((tool) => tool.name);
+        }
+        if (typeof args.toolsHash === 'string') nextArgs['toolsHash'] = '<tools-hash>';
+        if (typeof args.taskId === 'string') nextArgs['taskId'] = '<taskId>';
+        stableEvent = { ...event, args: nextArgs };
       }
-      if (typeof inner.toolsHash === 'string') nextInner['toolsHash'] = '<tools-hash>';
-      if (typeof inner.taskId === 'string') nextInner['taskId'] = '<taskId>';
-      stableEvent = { ...event, args: { ...args, event: nextInner } };
     }
     return normalizeValue(stableEvent, labels);
   });

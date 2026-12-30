@@ -14,7 +14,6 @@ import {
 import type { CompactionResult } from '#/features/compaction/types';
 import { stripBundledSkillBlocks } from '@moonshot-ai/core/llm/origin';
 import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
-import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { turnPromptText } from '#/agent/loop/turnPromptSummary';
 import { IAgentLoopService, promptQueueState } from '#/agent/loop/loop';
 import { titleFromPromptMetadataText } from '#/agent/prompt/promptMetadataText';
@@ -328,10 +327,10 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         return { message: { ...message, content: [...parts, ...message.content] } };
       },
     }));
-    this._register(onLoopEvent(this.eventBus, 'prompt.canceled', (event) => {
+    this._register(this.eventBus.subscribe('prompt.canceled', (event) => {
       if (event.canceled) this.forgetPrompt(event.promptId);
     }));
-    this._register(onLoopEvent(this.eventBus, 'turn.ended', (event) => {
+    this._register(this.eventBus.subscribe('turn.ended', (event) => {
       for (const promptId of event.promptIds ?? []) this.forgetPrompt(promptId);
     }));
     const onPromptMaybeQueued = (event: Extract<LoopEmitted, { type: 'prompt.submitted' | 'prompt.notified' }>): void => {
@@ -351,8 +350,8 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         content,
       );
     };
-    this._register(onLoopEvent(this.eventBus, 'prompt.submitted', (event) => onPromptMaybeQueued(event)));
-    this._register(onLoopEvent(this.eventBus, 'prompt.notified', (event) => onPromptMaybeQueued(event)));
+    this._register(this.eventBus.subscribe('prompt.submitted', (event) => onPromptMaybeQueued(event)));
+    this._register(this.eventBus.subscribe('prompt.notified', (event) => onPromptMaybeQueued(event)));
   }
 
   private async runUserPromptSubmit(
@@ -426,8 +425,8 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         : turnPromptText(message.content.filter((part) => !isUserPromptSubmitHookPart(part)), origin);
     const matches = (agentId: string): boolean => agentId === this.scopeContext.agentId;
 
-    this._register(onLoopEvent(this.eventBus, 'turn.started', (event, envelope) => {
-      if (!matches(envelope.agentId)) return;
+    this._register(this.eventBus.subscribe('turn.started', (event) => {
+      if (!matches(event.agentId)) return;
       pending = {
         turnId: event.turnId,
         origin: (event.origin as PromptOrigin | undefined) ?? USER_PROMPT_ORIGIN,
@@ -435,8 +434,8 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       };
       if (startedTurnId === event.turnId) startedTurnId = undefined;
     }));
-    this._register(onLoopEvent(this.eventBus, 'turn.resumed', (event, envelope) => {
-      if (!matches(envelope.agentId)) return;
+    this._register(this.eventBus.subscribe('turn.resumed', (event) => {
+      if (!matches(event.agentId)) return;
       pending = undefined;
       const message = event.trigger === 'continue' ? undefined : loop.loop.state.turn?.message;
       const origin =
@@ -446,8 +445,8 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       startedTurnId = event.turnId;
       this.notifyTurnStarted({ turnId: event.turnId, origin, prompt: promptTextOf(message, origin) });
     }));
-    this._register(onLoopEvent(this.eventBus, 'message.appended', (event, envelope) => {
-      if (!matches(envelope.agentId)) return;
+    this._register(this.eventBus.subscribe('message.appended', (event) => {
+      if (!matches(event.agentId)) return;
       if (event.source !== 'normal' && event.source !== 'notify') return;
       if (startedTurnId === event.turnId) return;
       if (pending?.turnId === event.turnId && pending.startBlocked) return;
@@ -458,16 +457,16 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       startedTurnId = event.turnId;
       this.notifyTurnStarted({ turnId: event.turnId, origin, prompt: promptTextOf(message, origin) });
     }));
-    this._register(onLoopEvent(this.eventBus, 'step.started', (event, envelope) => {
-      if (!matches(envelope.agentId)) return;
+    this._register(this.eventBus.subscribe('step.started', (event) => {
+      if (!matches(event.agentId)) return;
       if (startedTurnId === event.turnId) return;
       if (pending?.turnId === event.turnId && pending.startBlocked) return;
       const origin = pending?.turnId === event.turnId ? pending.origin : USER_PROMPT_ORIGIN;
       startedTurnId = event.turnId;
       this.notifyTurnStarted({ turnId: event.turnId, origin });
     }));
-    this._register(onLoopEvent(this.eventBus, 'turn.ended', (event, envelope) => {
-      if (!matches(envelope.agentId)) return;
+    this._register(this.eventBus.subscribe('turn.ended', (event) => {
+      if (!matches(event.agentId)) return;
       const started = startedTurnId === event.turnId;
       if (started) startedTurnId = undefined;
       if (pending?.turnId === event.turnId) pending = undefined;
@@ -580,7 +579,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       this.eventBus.subscribe(TaskStarted, (e) => this.notifyTaskStarted(e.info)),
     );
     this._register(
-      onLoopEvent(this.eventBus, 'message.appended', ({ message }) => {
+      this.eventBus.subscribe('message.appended', ({ message }) => {
         const origin = message?.role === 'user' ? (message.attributes?.origin as PromptOrigin | undefined) : undefined;
         if (origin?.kind === 'task') void this.notifyTaskNotification(origin).catch(() => undefined);
       }),

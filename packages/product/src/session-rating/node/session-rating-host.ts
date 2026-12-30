@@ -21,7 +21,6 @@ import {
   CompactionCompleted,
   ISessionRequestAttributionService,
   isTurnStartingBlocked,
-  onLoopEvent,
   SubagentSpawned,
   USER_PROMPT_ORIGIN,
   type AgentMeta,
@@ -242,23 +241,23 @@ export class SessionRatingHost implements IDisposable {
       const bus = agent.accessor.get(IEventBus);
       const attribution = agent.accessor.get(ISessionRequestAttributionService);
       const subscriptions = [
-        onLoopEvent(bus, 'turn.started', (event) => {
+        bus.subscribe('turn.started', (event) => {
           if (event.startBlocked === true || event.trigger === 'continue') return;
           mount.observe({
             kind: 'turn-started',
             origin: (event.origin as PromptOrigin | undefined) ?? USER_PROMPT_ORIGIN,
           });
         }),
-        onLoopEvent(bus, 'turn.resumed', (event) => {
+        bus.subscribe('turn.resumed', (event) => {
           if (event.trigger === 'continue') return;
           mount.observe({
             kind: 'turn-started',
             origin: (event.origin as PromptOrigin | undefined) ?? USER_PROMPT_ORIGIN,
           });
         }),
-        onLoopEvent(bus, 'turn.ended', (event, envelope) => {
+        bus.subscribe('turn.ended', (event) => {
           if (isTurnStartingBlocked(event.outcome)) return;
-          const requestId = event.outcome.type === 'aborted' ? undefined : attribution.turnSummary(envelope.agentId, event.turnId)?.requestId;
+          const requestId = event.outcome.type === 'aborted' ? undefined : attribution.turnSummary(event.agentId, event.turnId)?.requestId;
           mount.observe({ kind: 'turn-ended', requestId });
         }),
         bus.subscribe(ToolCallStarted, (event) => {

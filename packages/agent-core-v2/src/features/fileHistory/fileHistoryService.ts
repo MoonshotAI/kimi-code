@@ -7,7 +7,6 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolExecutorService, type AgentToolDecisionContext } from '#/agent/toolExecutor/toolExecutor';
 import { toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
-import { AgentLoopEvent, onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { isHostFsNotFound } from '#/os/interface/hostFsErrors';
@@ -85,17 +84,17 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
     this._register(toolExecutor.registerHook({
       beforeExecute: (context) => this.captureBeforeExecute(context),
     }));
-    const onStarted = (turnId: number, envelope: AgentLoopEvent): void => {
-      if (envelope.agentId !== this.agentCtx.agentId) return;
+    const onStarted = (turnId: number, agentId: string): void => {
+      if (agentId !== this.agentCtx.agentId) return;
       this.activeTurnId = turnId;
     };
-    this._register(onLoopEvent(eventBus, 'turn.started', (event, envelope) => {
+    this._register(eventBus.subscribe('turn.started', (event) => {
       if (event.startBlocked === true) return;
-      onStarted(event.turnId, envelope);
+      onStarted(event.turnId, event.agentId);
     }));
-    this._register(onLoopEvent(eventBus, 'turn.resumed', (event, envelope) => onStarted(event.turnId, envelope)));
-    this._register(onLoopEvent(eventBus, 'turn.ended', (event, envelope) => {
-      if (envelope.agentId !== this.agentCtx.agentId) return;
+    this._register(eventBus.subscribe('turn.resumed', (event) => onStarted(event.turnId, event.agentId)));
+    this._register(eventBus.subscribe('turn.ended', (event) => {
+      if (event.agentId !== this.agentCtx.agentId) return;
       if (this.activeTurnId === event.turnId) this.activeTurnId = undefined;
       if (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') return;
       void this.enqueue(() => this.endCheckpoint(event.turnId));

@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { RequestError, type NewSessionResponse, type RequestPermissionRequest } from '@agentclientprotocol/sdk';
-import { AgentLoopEvent, getLiveSessionById, IAgentLifecycleService, IAgentLoopService, IEventBus, type Interaction } from '@moonshot-ai/agent-core-v2';
-import { onLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
+import { getLiveSessionById, IAgentLifecycleService, IAgentLoopService, IEventBus, type Interaction } from '@moonshot-ai/agent-core-v2';
 import { ToolUpdated } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import {
   agent,
@@ -258,7 +258,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     const steerAdmitted = new Promise<void>((resolve) => {
       steerSubmitted = resolve;
     });
-    const submitted = onLoopEvent(bus, 'prompt.notified', (event) => {
+    const submitted = bus.subscribe('prompt.notified', (event) => {
       if (event.message.content.some((part) => part.type === 'text' && part.text === 'do something else after tool')) {
         steerSubmitted();
       }
@@ -1057,8 +1057,8 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
 
     const session = getLiveSessionById(c.server.core.accessor, created.sessionId)!;
     const bus = session.accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IEventBus);
-    const emit = (event: AgentLoopEvent['event']): void => {
-      bus.publish(new AgentLoopEvent({ agentId: 'main', event }));
+    const emit = (event: LoopEmitted): void => {
+      bus.publish({ ...event, agentId: 'main', time: Date.now() });
     };
 
     emit({ type: 'llm.delta.part', turnId: 0, step: 1, block: 0, part: { type: 'text', text: 'Hello ' } });

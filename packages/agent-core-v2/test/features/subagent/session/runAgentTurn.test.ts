@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import { createControlledPromise } from '@antfu/utils';
 import type { UserMessage } from '@moonshot-ai/core/llm/message';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { nodeShellCommand, until } from '@moonshot-ai/testkit/fixtures';
 import { bash, held, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import { describe, expect, it, vi, type TestContext } from 'vitest';
@@ -11,8 +12,7 @@ import { describe, expect, it, vi, type TestContext } from 'vitest';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { Emitter } from '#/_base/event';
 import { userCancellationReason } from '#/_base/utils/abort';
-import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
-import type { Event2 } from '#/app/event/event2';
+import { IEventBus, ISessionEventBus, isLoopEvent, type AgentLoopBusEvent, type BusEvent } from '#/app/event/eventBus';
 import { IFlagService } from '#/app/flag/flag';
 import { LifecycleScope } from '#/app/scopes';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
@@ -25,7 +25,6 @@ import {
   type LoopSnapshot,
   type TurnResult,
 } from '#/agent/loop/loop';
-import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { Error2, ErrorCodes, isError2 } from '#/errors';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
@@ -102,15 +101,31 @@ function assistant(text: string): ContextMessage {
 }
 
 class EventBusStub {
-  private readonly handlers = new Map<string, Set<(event: Event2<any>) => void>>();
+  private readonly handlers = new Map<string, Set<(event: BusEvent) => void>>();
+  private readonly wildcardHandlers = new Set<(event: BusEvent) => void>();
   activeTurnId: number | undefined;
   readonly queue: UserMessage[] = [];
 
   readonly bus = {
-    subscribe: (cls: { readonly type: string }, handler: (event: Event2<any>) => void) => {
-      const handlers = this.handlers.get(cls.type) ?? new Set();
+    subscribe: (
+      typeOrHandler: string | { readonly type: string } | ((event: BusEvent) => void),
+      maybeHandler?: (event: BusEvent) => void,
+    ) => {
+      if (typeof typeOrHandler === 'function' && !('type' in typeOrHandler)) {
+        this.wildcardHandlers.add(typeOrHandler);
+        return {
+          dispose: () => {
+            this.wildcardHandlers.delete(typeOrHandler);
+          },
+        };
+      }
+      const type = typeof typeOrHandler === 'string'
+        ? typeOrHandler
+        : (typeOrHandler as { readonly type: string }).type;
+      const handler = maybeHandler!;
+      const handlers = this.handlers.get(type) ?? new Set();
       handlers.add(handler);
-      this.handlers.set(cls.type, handlers);
+      this.handlers.set(type, handlers);
       return {
         dispose: () => {
           handlers.delete(handler);
@@ -119,13 +134,14 @@ class EventBusStub {
     },
   } as unknown as IEventBus;
 
-  emit(event: Event2<any>): void {
-    if (event instanceof AgentLoopEvent) this.trackLoopEvent(event.event);
+  emit(event: BusEvent): void {
+    if (isLoopEvent(event)) this.trackLoopEvent(event);
     for (const handler of [...(this.handlers.get(event.type) ?? [])]) handler(event);
+    for (const handler of [...this.wildcardHandlers]) handler(event);
   }
 
   listenerCount(): number {
-    let count = 0;
+    let count = this.wildcardHandlers.size;
     for (const handlers of this.handlers.values()) count += handlers.size;
     return count;
   }
@@ -141,7 +157,7 @@ class EventBusStub {
     };
   }
 
-  private trackLoopEvent(event: AgentLoopEvent['event']): void {
+  private trackLoopEvent(event: LoopEmitted): void {
     if (event.type === 'turn.started') {
       this.activeTurnId = event.turnId;
       this.queue.shift();
@@ -169,33 +185,28 @@ class EventBusStub {
   }
 }
 
-function stepStarted(turnId: number, stepId: string, step = 1): AgentLoopEvent {
-  return new AgentLoopEvent({
-    agentId: 'agent-child',
-    event: { type: 'step.started', turnId, step, stepId },
-  });
+function flatLoopEvent<T extends LoopEmitted>(event: T): T & { readonly agentId: string; readonly time: number } {
+  return { ...event, agentId: 'agent-child', time: Date.now() };
 }
 
-function delta(turnId: number, text: string): AgentLoopEvent {
-  return new AgentLoopEvent({
-    agentId: 'agent-child',
-    event: { type: 'llm.delta.part', turnId, step: 1, block: 0, part: { type: 'text', text } },
-  });
+function stepStarted(turnId: number, stepId: string, step = 1): AgentLoopBusEvent<'step.started'> {
+  return flatLoopEvent({ type: 'step.started', turnId, step, stepId });
 }
 
-function thinking(turnId: number, think: string, hidden?: boolean): AgentLoopEvent {
-  return new AgentLoopEvent({
-    agentId: 'agent-child',
-    event: { type: 'llm.delta.part', turnId, step: 1, block: 0, part: { type: 'think', think, hidden } },
-  });
+function delta(turnId: number, text: string): AgentLoopBusEvent<'llm.delta.part'> {
+  return flatLoopEvent({ type: 'llm.delta.part', turnId, step: 1, block: 0, part: { type: 'text', text } });
+}
+
+function thinking(turnId: number, think: string, hidden?: boolean): AgentLoopBusEvent<'llm.delta.part'> {
+  return flatLoopEvent({ type: 'llm.delta.part', turnId, step: 1, block: 0, part: { type: 'think', think, hidden } });
 }
 
 function retrying(
   turnId: number,
   reason: 'backoff' | 'recovery' = 'backoff',
-): AgentLoopEvent {
+): AgentLoopBusEvent<'llm.retry'> {
   const error = { kind: 'connection', message: 'connection reset', retryable: true } as const;
-  const event: Extract<AgentLoopEvent['event'], { type: 'llm.retry' }> = reason === 'recovery'
+  const event: Extract<LoopEmitted, { type: 'llm.retry' }> = reason === 'recovery'
     ? { type: 'llm.retry', turnId, step: 1, reason, strategy: 'strict', action: 'retry', error }
     : {
         type: 'llm.retry',
@@ -208,7 +219,7 @@ function retrying(
         delayMs: 0,
         error,
       };
-  return new AgentLoopEvent({ agentId: 'agent-child', event });
+  return flatLoopEvent(event);
 }
 
 interface TaskFixture {
@@ -219,41 +230,29 @@ interface TaskFixture {
 
 let lastSubmittedPromptId = 'p';
 
-function promptTurnStarted(turnId: number): AgentLoopEvent {
-  return new AgentLoopEvent({
-    agentId: 'agent-child',
-    event: { type: 'turn.started', turnId, trigger: 'normal', promptIds: [lastSubmittedPromptId] },
-  });
+function promptTurnStarted(turnId: number): AgentLoopBusEvent<'turn.started'> {
+  return flatLoopEvent({ type: 'turn.started', turnId, trigger: 'normal', promptIds: [lastSubmittedPromptId] });
 }
 
-function turnStarted(turnId: number): AgentLoopEvent {
-  return new AgentLoopEvent({
-    agentId: 'agent-child',
-    event: { type: 'turn.started', promptIds: [], turnId, trigger: 'notify' },
-  });
+function turnStarted(turnId: number): AgentLoopBusEvent<'turn.started'> {
+  return flatLoopEvent({ type: 'turn.started', promptIds: [], turnId, trigger: 'notify' });
 }
 
 function turnEnded(
   turnId: number,
   continuation: 'turn' | 'background' | 'none' = 'none',
-  outcome: Extract<AgentLoopEvent['event'], { type: 'turn.ended' }>['outcome'] = { type: 'done' },
-): AgentLoopEvent {
-  return new AgentLoopEvent({
-    agentId: 'agent-child',
-    event: { type: 'turn.ended', turnId, outcome, continuation },
-  });
+  outcome: Extract<LoopEmitted, { type: 'turn.ended' }>['outcome'] = { type: 'done' },
+): AgentLoopBusEvent<'turn.ended'> {
+  return flatLoopEvent({ type: 'turn.ended', turnId, outcome, continuation });
 }
 
-function promptNotified(promptId: string): AgentLoopEvent {
-  return new AgentLoopEvent({
-    agentId: 'agent-child',
-    event: {
-      type: 'prompt.notified',
-      message: {
-        role: 'user',
-        content: [{ type: 'text', text: 'background task completed' }],
-        attributes: { promptId, origin: { kind: 'task' } },
-      },
+function promptNotified(promptId: string): AgentLoopBusEvent<'prompt.notified'> {
+  return flatLoopEvent({
+    type: 'prompt.notified',
+    message: {
+      role: 'user',
+      content: [{ type: 'text', text: 'background task completed' }],
+      attributes: { promptId, origin: { kind: 'task' } },
     },
   });
 }
@@ -752,10 +751,7 @@ describe('runAgentTurn', () => {
     events.emit(turnEnded(1, 'turn'));
     first.finish({ type: 'completed', steps: 1, truncated: false });
     await Promise.resolve();
-    events.emit(new AgentLoopEvent({
-      agentId: 'agent-child',
-      event: { type: 'prompt.canceled', promptId: 'p-retracted', canceled: true },
-    }));
+    events.emit(flatLoopEvent({ type: 'prompt.canceled', promptId: 'p-retracted', canceled: true }));
     events.emit(turnEnded(2, 'none', { type: 'aborted' }));
     await expect(run.completion).resolves.toMatchObject({ summary: 'done' });
   });
@@ -995,9 +991,8 @@ describe('runAgentTurn engine lifecycle', () => {
     await withEngine(context, async ({ model, main }) => {
       const child = await createChild(main);
       const turnOrigins: string[] = [];
-      const subscription = child.accessor.get(IEventBus).subscribe(AgentLoopEvent, (envelope) => {
-        if (envelope.event.type !== 'turn.started') return;
-        const origin = envelope.event.origin;
+      const subscription = child.accessor.get(IEventBus).subscribe('turn.started', (event) => {
+        const origin = event.origin;
         turnOrigins.push(origin?.kind ?? 'unknown');
       });
       try {
@@ -1076,8 +1071,8 @@ describe('runAgentTurn engine lifecycle', () => {
       const childLoop = child.accessor.get(IAgentLoopService);
       const controller = new AbortController();
       const startedTurnIds: number[] = [];
-      const subscription = child.accessor.get(IEventBus).subscribe(AgentLoopEvent, (envelope) => {
-        if (envelope.event.type === 'turn.started') startedTurnIds.push(envelope.event.turnId);
+      const subscription = child.accessor.get(IEventBus).subscribe('turn.started', (event) => {
+        startedTurnIds.push(event.turnId);
       });
       try {
         model.lane('subagent').script(held('child-turn', say('working')));
@@ -1115,8 +1110,8 @@ describe('runAgentTurn engine lifecycle', () => {
         terminalTypes.push(event.type);
       });
       const waitingBackground = new Promise<void>((resolve) => {
-        const sub = child.accessor.get(IEventBus).subscribe(AgentLoopEvent, (envelope) => {
-          if (envelope.event.type !== 'turn.ended' || envelope.event.continuation !== 'background') return;
+        const sub = child.accessor.get(IEventBus).subscribe('turn.ended', (event) => {
+          if (event.continuation !== 'background') return;
           sub.dispose();
           resolve();
         });

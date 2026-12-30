@@ -52,13 +52,23 @@ describe('Cluster 1/2 — real KapProcess phase × action matrix', () => {
         await proc.prompt(id, 'clean follow-up', { promptId: 'p1' });
         await writeFile(release, '1');
         await proc.waitIdle(id, { timeoutMs: 30_000 });
+        const expectedRequestCount = action === 'esc' ? 1 : 2;
+        const expectedUserTexts =
+          action === 'esc'
+            ? ['clean follow-up']
+            : ['HOLD_P1 first draft', 'steered while P1 held', 'clean follow-up'];
         const requests = model.requests('main');
-        expect(requests.length).toBeGreaterThanOrEqual(1);
-        expect(requests.at(-1)!.rawBody).toContain('clean follow-up');
-        const steeredTurns = (await proc.turns(id)).flatMap((turn) => turn.items).filter((item) => item.type === 'user_message' && String(item['text']).includes('steered while P1 held'));
-        expect(steeredTurns.length).toBeLessThanOrEqual(action === 'steer' ? 1 : 0);
         const turns = await proc.turns(id);
+        const userTexts = turns
+          .flatMap((turn) => turn.items)
+          .filter((item) => item.type === 'user_message')
+          .map((item) => String(item['text']));
         expect(turns.every((turn) => turn['status'] === 'ended')).toBe(true);
+        expect(requests).toHaveLength(expectedRequestCount);
+        expect(requests[0]!.rawBody.includes('HOLD_P1 first draft')).toBe(action === 'steer');
+        expect(requests[0]!.rawBody.includes('steered while P1 held')).toBe(action === 'steer');
+        expect(requests.at(-1)!.rawBody).toContain('clean follow-up');
+        expect(userTexts).toEqual(expectedUserTexts);
       } finally {
         await writeFile(release, '1').catch(() => undefined);
         await proc.close();

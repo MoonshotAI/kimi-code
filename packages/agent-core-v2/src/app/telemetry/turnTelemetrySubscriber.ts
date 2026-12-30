@@ -1,11 +1,10 @@
 import { Disposable } from '#/_base/di/lifecycle';
 import type { ThinkingEffort } from '@moonshot-ai/core/llm/request';
 
-import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { turnEndedFactsOf } from '#/agent/loop/outcome';
 import { apiRequestId } from '#/agent/loop/requestObservation';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IEventBus } from '#/app/event/eventBus';
+import { IEventBus, isLoopEvent, type AgentLoopBusEvent } from '#/app/event/eventBus';
 import { IPluginService } from '#/features/plugin/app/plugin';
 import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 
@@ -38,8 +37,8 @@ export class TurnTelemetrySubscriber extends Disposable {
   ) {
     super();
     this.agentId = scopeContext.agentId;
-    this._register(bus.subscribe(AgentLoopEvent, (envelope) => {
-      if (envelope.agentId === this.agentId) this.onLoopEvent(envelope.event);
+    this._register(bus.subscribe((event) => {
+      if (isLoopEvent(event) && event.agentId === this.agentId) this.onLoopEvent(event);
     }));
   }
 
@@ -70,7 +69,7 @@ export class TurnTelemetrySubscriber extends Disposable {
     this.telemetry.track2('turn_started', started);
   }
 
-  private onLoopEvent(event: AgentLoopEvent['event']): void {
+  private onLoopEvent(event: AgentLoopBusEvent): void {
     if (event.type === 'turn.started') {
       this.activate(event.turnId, event.promptOnly === true, event.startBlocked === true);
       return;

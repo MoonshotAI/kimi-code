@@ -129,7 +129,6 @@ import { createLoop,
   type ContextCheckpoint,
   type Loop,
   type LoopEmitted,
-  type LoopTurn,
   type LoopGate,
   type LoopHold,
   type LoopHoldKind,
@@ -139,7 +138,6 @@ import { createLoop,
   type QuiesceAndCloseOptions,
   type TurnOutcome } from '@moonshot-ai/core/loop/index';
 import { createLoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
-import { AgentLoopEvent } from './agentLoopEvent';
 import {
   decode1xRecords,
   decodeLoopState1x,
@@ -1003,10 +1001,11 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   private publishLoopEvent(enriched: LoopEmitted, time?: number): void {
     if (!this.sessionBus.isAgentActive(this.scopeContext.agentContext)) return;
-    this.eventBus.publish(new AgentLoopEvent({
+    this.eventBus.publish({
+      ...enriched,
       agentId: this.scopeContext.agentId,
-      event: enriched,
-    }, time));
+      time: time ?? Date.now(),
+    });
   }
 
   submit(input: UserMessage): LoopSubmitResult {

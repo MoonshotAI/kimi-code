@@ -27,7 +27,7 @@ import { InMemoryStorageService } from '#/persistence/backends/memory/inMemorySt
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { createAssistantMessage } from '@moonshot-ai/core/llm/message';
-import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
+import { IEventBus } from '#/app/event/eventBus';
 import { ToolsUpdateStore } from '#/features/todo/todoOps';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import type { Event2Class } from '#/app/event/event2';
@@ -120,6 +120,7 @@ describe('v1 wire vocabulary', () => {
 
   let disposables: DisposableStore;
   let dispatcher: IEventDispatcher;
+  let bus: IEventBus;
   let log: IAppendLogStore;
 
   beforeEach(() => {
@@ -129,6 +130,7 @@ describe('v1 wire vocabulary', () => {
     ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
     log = ix.get(IAppendLogStore);
     registerTestAgentWire(ix, SCOPE, { log });
+    bus = ix.get(IEventBus);
     dispatcher = registerTestEventDispatcher(ix);
   });
 
@@ -182,40 +184,34 @@ describe('v1 wire vocabulary', () => {
 
   it('keeps core loop retry and step-ended events live-only and replays safely', async () => {
     await dispatcher.restore();
-    await dispatcher.dispatch(
-      new AgentLoopEvent({
-        agentId: 'test-agent',
-        event: {
-          type: 'llm.retry',
-          turnId: 1,
-          step: 2,
-          reason: 'backoff',
-          error: {
-            kind: 'rate_limit',
-            message: 'Overloaded',
-            requestId: null,
-            retryAfterMs: null,
-            headers: null,
-            retryable: true,
-          },
-          failedAttempt: 1,
-          nextAttempt: 2,
-          maxAttempts: 10,
-          delayMs: 500,
-        },
-      }),
-    );
-    await dispatcher.dispatch(
-      new AgentLoopEvent({
-        agentId: 'test-agent',
-        event: {
-          type: 'step.ended',
-          turnId: 1,
-          step: 2,
-          outcome: { type: 'failed', error: new Error('boom') },
-        },
-      }),
-    );
+    bus.publish({
+      type: 'llm.retry',
+      agentId: 'test-agent',
+      time: Date.now(),
+      turnId: 1,
+      step: 2,
+      reason: 'backoff',
+      error: {
+        kind: 'rate_limit',
+        message: 'Overloaded',
+        requestId: null,
+        retryAfterMs: null,
+        headers: null,
+        retryable: true,
+      },
+      failedAttempt: 1,
+      nextAttempt: 2,
+      maxAttempts: 10,
+      delayMs: 500,
+    });
+    bus.publish({
+      type: 'step.ended',
+      agentId: 'test-agent',
+      time: Date.now(),
+      turnId: 1,
+      step: 2,
+      outcome: { type: 'failed', error: new Error('boom') },
+    });
     const records = await readRecords();
     expect(records).toEqual([
       {

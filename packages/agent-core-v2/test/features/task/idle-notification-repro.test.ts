@@ -11,7 +11,6 @@ import { IAgentTaskService, type AgentTaskInfo } from '#/features/task/agent/tas
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { runAgentTurn } from '#/features/subagent/session/runAgentTurn';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IEventBus } from '#/app/event/eventBus';
 import {
   ISessionSubagentService,
@@ -111,7 +110,7 @@ describe('task notification → main agent (real Agent instance)', () => {
 
       const turnStarted: Array<{ turnId: number; origin?: { kind?: string; taskId?: string; status?: string }; promptId?: string }> = [];
       const turnPrompts: Array<{ turnId: number; origin: { kind?: string }; input: unknown }> = [];
-      const subscription = onLoopEvent(ctx.get(IEventBus), 'turn.started', (event) => {
+      const subscription = ctx.get(IEventBus).subscribe('turn.started', (event) => {
         if (event.startBlocked === true) return;
         turnStarted.push({
           turnId: event.turnId,
@@ -119,7 +118,7 @@ describe('task notification → main agent (real Agent instance)', () => {
           promptId: event.promptIds[0],
         });
       });
-      const promptSubscription = onLoopEvent(ctx.get(IEventBus), 'message.appended', (event) => {
+      const promptSubscription = ctx.get(IEventBus).subscribe('message.appended', (event) => {
         const origin = event.message.attributes?.origin as { kind?: string } | undefined;
         if ((event.source === 'normal' || event.source === 'notify') && event.message.role === 'user' && origin?.kind === 'task') {
           turnPrompts.push({ turnId: event.turnId, origin, input: event.message.content });
@@ -382,7 +381,7 @@ describe('task notification → main agent (real Agent instance)', () => {
 
     it('RESUME: previous-session terminal and lost tasks record prompt-only turns without model requests', async () => {
       const launches: Array<{ turnId: number; origin?: { kind?: string } }> = [];
-      const launchSubscription = onLoopEvent(ctx.get(IEventBus), 'turn.started', (event) => {
+      const launchSubscription = ctx.get(IEventBus).subscribe('turn.started', (event) => {
         if (event.startBlocked === true) return;
         launches.push({
           turnId: event.turnId,

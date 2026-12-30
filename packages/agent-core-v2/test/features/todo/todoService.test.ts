@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { TurnOutcome } from '@moonshot-ai/core/loop/index';
-import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IEventBus } from '#/app/event/eventBus';
 import type { TodoTurnEndedEvent } from '#/app/telemetry/events';
 import { IAgentTodoService } from '#/features/todo/todoService';
@@ -31,23 +30,30 @@ describe('AgentTodoService telemetry', () => {
     [{ type: 'blocked', at: 'step.starting', cause: { by: 'hook', reason: 'hook_failed' } }, 'blocked'],
   ])('maps core outcome %j to todo_turn_ended reason %s', (outcome, expected) => {
     const bus = ctx.get(IEventBus);
-    bus.publish(new AgentLoopEvent({
+    bus.publish({
+      type: 'turn.started',
       agentId: 'main',
-      event: { type: 'turn.started', turnId: 1, trigger: 'notify', promptOnly: true, promptIds: [] },
-    }));
-    bus.publish(new AgentLoopEvent({
+      time: Date.now(),
+      turnId: 1,
+      trigger: 'notify',
+      promptOnly: true,
+      promptIds: [],
+    });
+    bus.publish({
+      type: 'message.appended',
       agentId: 'main',
-      event: {
-        type: 'message.appended',
-        turnId: 1,
-        source: 'notify',
-        message: { role: 'user', content: [{ type: 'text', text: 'note' }] },
-      },
-    }));
-    bus.publish(new AgentLoopEvent({
+      time: Date.now(),
+      turnId: 1,
+      source: 'notify',
+      message: { role: 'user', content: [{ type: 'text', text: 'note' }] },
+    });
+    bus.publish({
+      type: 'turn.ended',
       agentId: 'main',
-      event: { type: 'turn.ended', turnId: 1, outcome },
-    }));
+      time: Date.now(),
+      turnId: 1,
+      outcome,
+    });
 
     expect(records.filter((record) => record.event === 'todo_turn_ended')).toEqual([
       {

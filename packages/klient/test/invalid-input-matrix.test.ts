@@ -167,16 +167,16 @@ async function newCase(kind: ProviderKind, label: string): Promise<CaseContext> 
     (payload: Record<string, unknown>): void => {
       events.push({ name, payload });
     };
-  agent.events.on('agent.loop.event', ({ event }) => {
-    if (event.type === 'turn.started') record('turn.started')(event as unknown as Record<string, unknown>);
-    if (event.type === 'turn.ended') {
-      const { outcome } = event;
-      record('turn.ended')({
-        ...event,
-        reason: outcome.type === 'done' ? 'completed' : outcome.type === 'aborted' ? 'cancelled' : outcome.type,
-        ...(outcome.type === 'failed' ? { error: toKimiErrorPayload(outcome.error) } : {}),
-      } as unknown as Record<string, unknown>);
-    }
+  agent.events.on('turn.started', (event) => {
+    record('turn.started')(event as unknown as Record<string, unknown>);
+  });
+  agent.events.on('turn.ended', (event) => {
+    const { outcome } = event;
+    record('turn.ended')({
+      ...event,
+      reason: outcome.type === 'done' ? 'completed' : outcome.type === 'aborted' ? 'cancelled' : outcome.type,
+      ...(outcome.type === 'failed' ? { error: toKimiErrorPayload(outcome.error) } : {}),
+    } as unknown as Record<string, unknown>);
   });
   agent.events.on('error', record('error'));
   agent.events.on('prompt.completed', record('prompt.completed'));

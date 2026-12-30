@@ -1,7 +1,6 @@
 import { Disposable, DisposableStore } from '#/_base/di/lifecycle';
 import { isUserCancellation } from '#/_base/utils/abort';
 import { IEventBus } from '#/app/event/eventBus';
-import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { isTurnStartingBlocked } from '#/agent/loop/outcome';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { ContextUndone } from '#/agent/undo/undoService';
@@ -72,14 +71,14 @@ export class SessionOutcomeMirror extends Disposable implements ISessionOutcomeM
       this.write(undefined);
     };
     subscription.add(
-      onLoopEvent(bus, 'turn.started', (event) => {
+      bus.subscribe('turn.started', (event) => {
         if (event.startBlocked === true) return;
         onTurnStarted();
       }),
     );
-    subscription.add(onLoopEvent(bus, 'turn.resumed', () => onTurnStarted()));
+    subscription.add(bus.subscribe('turn.resumed', () => onTurnStarted()));
     subscription.add(
-      onLoopEvent(bus, 'turn.ended', (event) => {
+      bus.subscribe('turn.ended', (event) => {
         if (isTurnStartingBlocked(event.outcome)) return;
         const { outcome } = event;
         if (outcome.type === 'done') {

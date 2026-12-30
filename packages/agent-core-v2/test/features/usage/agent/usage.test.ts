@@ -14,8 +14,7 @@ import {
 } from '#/features/usage/agent/usage';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { SessionUsageService } from '#/features/usage/session/sessionUsageService';
-import type { Event2 } from '#/app/event/event2';
-import { IEventBus } from '#/app/event/eventBus';
+import { IEventBus, type BusEvent } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
@@ -146,7 +145,7 @@ describe('SessionUsageService (wire-backed)', () => {
   });
 
   it('emits agent.status.updated with the usage snapshot after each live record', async () => {
-    const events: Event2[] = [];
+    const events: BusEvent[] = [];
     disposables.add(ix.get(IEventBus).subscribe((e) => events.push(e)));
 
     await svc.record(agent, 'model-a', a1);

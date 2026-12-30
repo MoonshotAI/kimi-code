@@ -65,7 +65,7 @@ import {
   ISessionSubagentService,
   type RunAgentOptions,
 } from '#/features/subagent/session/subagent';
-import { IEventBus } from '#/app/event/eventBus';
+import { IEventBus, type BusEvent } from '#/app/event/eventBus';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import type { Event2 } from '#/app/event/event2';
 import { IConfigService } from '#/app/config/config';
@@ -2515,11 +2515,11 @@ describe('Agent tool execution contract', () => {
 
   it('mirrors v1-compatible subagent lifecycle event fields', async () => {
     const lifecycle = createAgentLifecycleStub();
-    const events: Event2[] = [];
+    const events: BusEvent[] = [];
     let agentStateService: AgentStateService | undefined;
     const eventBus = {
       _serviceBrand: undefined,
-      publish: vi.fn((event: Event2) => {
+      publish: vi.fn((event: BusEvent) => {
         events.push(event);
       }),
       subscribe: vi.fn(() => noopDisposable()),

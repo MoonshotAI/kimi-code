@@ -35,7 +35,6 @@ import {
 } from '#/features/compaction/fullCompactionService';
 import { DEFAULT_COMPACTION_CONFIG } from '#/features/compaction/strategy';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
-import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IEventBus } from '#/app/event/eventBus';
 import { IAgentStateService } from '#/agent/state/agentState';
 import {
@@ -2155,12 +2154,18 @@ describe('FullCompaction', () => {
           activeTurnId: states.get(fullCompactionActiveTurnIdKey),
         });
       };
-      const subscription = ctx.get(IEventBus).subscribe(AgentLoopEvent, (envelope) => {
-        const { event } = envelope;
-        if (event.type !== 'turn.started' && event.type !== 'step.started' && event.type !== 'turn.ended') return;
-        if (event.turnId !== 1) return;
-        record(`core.${event.type}`);
-      });
+      const bus = ctx.get(IEventBus);
+      const subscriptions = [
+        bus.subscribe('turn.started', (event) => {
+          if (event.turnId === 1) record('core.turn.started');
+        }),
+        bus.subscribe('step.started', (event) => {
+          if (event.turnId === 1) record('core.step.started');
+        }),
+        bus.subscribe('turn.ended', (event) => {
+          if (event.turnId === 1) record('core.turn.ended');
+        }),
+      ];
       const hook = ctx.get(IAgentLoopService).addLoopHook({
         id: 'test-observe',
         point: 'step.starting',
@@ -2173,7 +2178,7 @@ describe('FullCompaction', () => {
         await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Second turn' }] });
         await ctx.untilTurnEnd();
       } finally {
-        subscription.dispose();
+        for (const sub of subscriptions) sub.dispose();
         hook.dispose();
       }
 
@@ -2193,7 +2198,7 @@ describe('FullCompaction', () => {
       const states = ctx.get(IAgentStateService);
       const bus = ctx.get(IEventBus);
       const emit = (event: LoopEmitted): void => {
-        bus.publish(new AgentLoopEvent({ agentId: 'main', event }));
+        bus.publish({ ...event, agentId: 'main', time: Date.now() });
       };
       states.set(fullCompactionLastCompactedTokenCountKey, 123);
       states.set(fullCompactionConsecutiveOverflowCompactionsKey, 1);
@@ -2857,8 +2862,8 @@ describe('FullCompaction', () => {
 
     const events = await ctx.untilTurnEnd();
     const stepStartedIndex = events.findIndex((event) => {
-      const entry = event as { event?: string; args?: { event?: { type?: string } } };
-      return entry.event === 'agent.loop.event' && entry.args?.event?.type === 'step.started';
+      const entry = event as { type?: string; event?: string };
+      return entry.type === '[rpc]' && entry.event === 'step.started';
     });
     expect(events).toEqual(
       expect.arrayContaining([

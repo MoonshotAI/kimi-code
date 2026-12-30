@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { createUserMessage, type UserMessage } from '@moonshot-ai/core/llm/message';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
-import { AgentLoopEvent, SessionRequestAttributionService } from '@moonshot-ai/agent-core-v2';
+import { SessionRequestAttributionService } from '@moonshot-ai/agent-core-v2';
 import { EventBusService } from '@moonshot-ai/agent-core-v2/app/event/eventBusService';
 import type { AgentActivityTurnSnapshot, LoopSnapshot } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
 import { stubAgentContext } from '../../agent-core-v2/test/agent/agentContext/stubs';
@@ -40,7 +40,7 @@ describe('subscribeLegacyTurnEvents', () => {
       onEvent: (event) => events.push(event),
     });
     const emit = (event: LoopEmitted, time = 100): void => {
-      bus.publish(new AgentLoopEvent({ agentId: 'main', event }, time), agent);
+      bus.publish({ ...event, agentId: 'main', time }, agent);
     };
     return {
       bus,
@@ -88,9 +88,7 @@ describe('subscribeLegacyTurnEvents', () => {
       projector.events.map((event) =>
         event.type === 'turn.step.started'
           ? `${event.type}:${String(event.turnId)}:${String(event.step)}`
-          : 'turnId' in event
-            ? `${event.type}:${String(event.turnId)}`
-            : event.type,
+          : `${event.type}:${String(event.turnId)}`,
       ),
     ).toEqual([
       'turn.started:4',

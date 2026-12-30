@@ -29,7 +29,6 @@ import { retryBackoffDelay } from '#/_base/utils/retry';
 import { IAgentLoopService, type LoopSuspensionBarrier } from '#/agent/loop/loop';
 import { newMessageId } from '#/agent/contextMemory/messageId';
 import type { StepStoppingEvent, StepStoppingVerdict } from '@moonshot-ai/core/loop/index';
-import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { isAbortError } from '#/_base/utils/abort';
 import type { ProfileModelContext } from '#/agent/profile/profile';
 import { agentContextOfScope, IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -234,14 +233,14 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         this.normalizeAfterReplay();
       }),
     );
-    this._register(onLoopEvent(this.eventBus, 'message.appended', (event) => {
+    this._register(this.eventBus.subscribe('message.appended', (event) => {
       if (event.source !== 'normal' && event.source !== 'notify') return;
       this.resetForTurnOnce(event.turnId);
     }));
-    this._register(onLoopEvent(this.eventBus, 'turn.resumed', (event) => {
+    this._register(this.eventBus.subscribe('turn.resumed', (event) => {
       this.resetForTurnOnce(event.turnId);
     }));
-    this._register(onLoopEvent(this.eventBus, 'turn.ended', (event) => {
+    this._register(this.eventBus.subscribe('turn.ended', (event) => {
       if (this.activeTurnId !== event.turnId && this.resetTurnId !== event.turnId) return;
       this.activeTurnId = undefined;
       this.resetTurnId = undefined;

@@ -1,5 +1,4 @@
 import {
-  AgentLoopEvent,
   IAgentBlobService,
   IAgentLoopService,
   IEventBus,
@@ -1263,7 +1262,7 @@ function feedHarness(records: readonly WireRecord[], blobs: IAgentBlobService = 
   let currentTime: number | undefined;
   const publish = (event: unknown): void => { bus.publish(event as never, scope.agentContext); };
   const emitCore = (event: Record<string, unknown>): void => {
-    publish(new AgentLoopEvent({ agentId: 'main', event: event as unknown as LoopEmitted }, currentTime));
+    publish({ ...event, agentId: 'main', time: currentTime ?? Date.now() });
   };
   const readFrames = (): readonly CanonicalReplayFrame[] => {
     if (failReplay) {
@@ -1384,9 +1383,17 @@ function feedHarness(records: readonly WireRecord[], blobs: IAgentBlobService = 
             : reason === 'failed' ? { type: 'failed', error: event['error'] }
             : reason === 'blocked' ? { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked' }, error: event['error'] }
             : { type: 'done' };
-          const envelope = new AgentLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId, outcome: outcome as never, durationMs: event['durationMs'] as number | undefined, continuation: event['continuation'] as never } }, currentTime);
-          Object.assign(envelope, { turn: { id: turnId, promptIds: Array.isArray(event['promptIds']) ? event['promptIds'] : [] } });
-          publish(envelope);
+          const flat = {
+            type: 'turn.ended',
+            agentId: 'main',
+            time: currentTime ?? Date.now(),
+            turnId,
+            outcome: outcome as never,
+            promptIds: Array.isArray(event['promptIds']) ? event['promptIds'] : [],
+            durationMs: event['durationMs'] as number | undefined,
+            continuation: event['continuation'] as never,
+          };
+          publish(flat);
           return;
         }
         case 'tool.updated': {
@@ -1489,7 +1496,7 @@ const userPrompt = (id: string, text: string): ContextAppendMessage =>
 const loopEvent = (event: LoopRecordedEvent) => wireEvent({ type: 'context.append_loop_event', agentId: 'main', event });
 
 const emitCore = (h: FeedHarness, event: LoopEmitted): void => {
-  h.bus.publish(new AgentLoopEvent({ agentId: 'main', event }), h.agentContext);
+  h.bus.publish({ ...event, agentId: 'main', time: Date.now() }, h.agentContext);
 };
 
 const streamPart = (
@@ -1622,11 +1629,11 @@ describe('conversation feed', () => {
 
     await h.dispatcher.dispatch({ type: 'turn.prompt', agentId: 'main', turnId: 0, promptId: 'p1', trigger: 'normal', time: 1000 });
     await h.dispatcher.dispatch({ type: 'context.append_message', agentId: 'main', message: { role: 'user', id: 'p1', content: [{ type: 'text', text: 'hello' }], origin: { kind: 'user' } }, time: 1001 });
-    h.bus.publish(new AgentLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 0, outcome: { type: 'failed', error: authError } } }, 1002), h.agentContext);
+    h.bus.publish({ type: 'turn.ended', agentId: 'main', time: 1002, turnId: 0, outcome: { type: 'failed', error: authError } }, h.agentContext);
 
     await h.dispatcher.dispatch({ type: 'turn.prompt', agentId: 'main', turnId: 1, promptId: 'p2', trigger: 'normal', time: 1003 });
     await h.dispatcher.dispatch({ type: 'context.append_message', agentId: 'main', message: { role: 'user', id: 'p2', content: [{ type: 'text', text: 'retry' }], origin: { kind: 'user' } }, time: 1004 });
-    h.bus.publish(new AgentLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 1, outcome: { type: 'failed', error: gatewayError } } }, 1005), h.agentContext);
+    h.bus.publish({ type: 'turn.ended', agentId: 'main', time: 1005, turnId: 1, outcome: { type: 'failed', error: gatewayError } }, h.agentContext);
 
     const liveErrors = h.feed.turns().map((turn) => turn.error);
     expect(liveErrors[0]).toMatchObject({

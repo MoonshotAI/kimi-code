@@ -12,7 +12,6 @@ import {
   type AgentActorContext,
   type AgentActorRestoreEvent,
 } from '#/agent/actorService/agentActorService';
-import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { isTurnStartingBlocked } from '#/agent/loop/outcome';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
@@ -49,14 +48,14 @@ const todoTelemetry = fromCallback(({
   const bus = runtime.get(IEventBus);
   let updatedInTurn = false;
   const change = runtime.onDidChange(() => { updatedInTurn = true; });
-  const startedSub = onLoopEvent(bus, 'turn.started', (event) => {
+  const startedSub = bus.subscribe('turn.started', (event) => {
     if (event.startBlocked === true) return;
     updatedInTurn = false;
   });
-  const resumedSub = onLoopEvent(bus, 'turn.resumed', () => {
+  const resumedSub = bus.subscribe('turn.resumed', () => {
     updatedInTurn = false;
   });
-  const endedSub = onLoopEvent(bus, 'turn.ended', (event) => {
+  const endedSub = bus.subscribe('turn.ended', (event) => {
     if (isTurnStartingBlocked(event.outcome)) return;
     const progress = todoProgress(runtime.getState());
     if (progress.total === 0 && !updatedInTurn) return;

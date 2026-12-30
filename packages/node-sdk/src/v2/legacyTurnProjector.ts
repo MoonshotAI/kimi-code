@@ -5,7 +5,7 @@ import type { FinishReason, LlmOutcome, LlmTiming } from '@moonshot-ai/core/llm/
 import { emptyUsage, mergeUsagePatch, toPublicUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import type { LoopEmitted, StepOutcome, TurnOutcome, TurnTrigger } from '@moonshot-ai/core/loop/index';
 import {
-  AgentLoopEvent,
+  isLoopEvent,
   turnPromptAttachments,
   turnPromptText,
   type IDisposable,
@@ -216,7 +216,7 @@ export function subscribeLegacyTurnEvents(
   }
 
   const emitPrompt = (
-    envelope: AgentLoopEvent,
+    time: number,
     turnId: number,
     trigger: TurnTrigger,
     message?: UserMessage,
@@ -225,7 +225,7 @@ export function subscribeLegacyTurnEvents(
     const promptId = message?.attributes?.promptId;
     options.onEvent({
       type: 'turn.prompt',
-      time: envelope.time,
+      time,
       agentId,
       input: message?.content ?? [],
       origin,
@@ -236,7 +236,7 @@ export function subscribeLegacyTurnEvents(
   };
 
   const emitStart = (
-    envelope: AgentLoopEvent,
+    time: number,
     turnId: number,
     message?: UserMessage,
     origin?: EnginePromptOrigin,
@@ -250,18 +250,18 @@ export function subscribeLegacyTurnEvents(
       : turnPromptAttachments(message.content, started.origin);
     options.onEvent({
       type: 'turn.started',
-      time: envelope.time,
+      time,
       agentId,
       ...started,
       ...(promptAttachments === undefined ? {} : { promptAttachments }),
     });
   };
 
-  const completeStep = (envelope: AgentLoopEvent, step: StepStreamState, finishReason: FinishReason): void => {
+  const completeStep = (time: number, step: StepStreamState, finishReason: FinishReason): void => {
     if (activeTurnId === undefined || step.interrupted === true) return;
     options.onEvent({
       type: 'turn.step.completed',
-      time: envelope.time,
+      time,
       agentId,
       turnId: activeTurnId,
       step: step.number,
@@ -280,9 +280,8 @@ export function subscribeLegacyTurnEvents(
     });
   };
 
-  return bus.subscribe(AgentLoopEvent, (envelope) => {
-    if (envelope.agentId !== agentId) return;
-    const { event } = envelope;
+  return bus.subscribe((event) => {
+    if (!isLoopEvent(event) || event.agentId !== agentId) return;
     switch (event.type) {
       case 'turn.started': {
         pendingTurnId = event.turnId;
@@ -301,7 +300,7 @@ export function subscribeLegacyTurnEvents(
         turnTrigger = event.trigger;
         promptOnlyPending = false;
         if (activeTurnId === event.turnId) return;
-        emitStart(envelope, event.turnId, turnMessage, turnOrigin, turnPromptId);
+        emitStart(event.time, event.turnId, turnMessage, turnOrigin, turnPromptId);
         return;
       }
       case 'message.appended': {
@@ -313,8 +312,8 @@ export function subscribeLegacyTurnEvents(
           if (activeTurnId !== undefined || (!promptOnlyPending && pendingTurnId !== event.turnId)) return;
           promptOnlyPending = false;
           const trigger = turnTrigger ?? (event.source === 'notify' ? 'notify' : 'normal');
-          emitPrompt(envelope, event.turnId, trigger, turnMessage);
-          emitStart(envelope, event.turnId, turnMessage);
+          emitPrompt(event.time, event.turnId, trigger, turnMessage);
+          emitStart(event.time, event.turnId, turnMessage);
           return;
         }
         if (event.source !== 'llm' || activeTurnId !== event.turnId || current === undefined) return;
@@ -330,14 +329,14 @@ export function subscribeLegacyTurnEvents(
           return;
         }
         if (attributes?.partial === true) return;
-        completeStep(envelope, current, current.providerFinishReason ?? 'completed');
+        completeStep(event.time, current, current.providerFinishReason ?? 'completed');
         return;
       }
       case 'step.started': {
         if (activeTurnId === undefined) {
           const trigger = turnTrigger ?? 'continue';
-          emitPrompt(envelope, event.turnId, trigger, trigger === 'continue' ? undefined : turnMessage);
-          emitStart(envelope, event.turnId, turnMessage);
+          emitPrompt(event.time, event.turnId, trigger, trigger === 'continue' ? undefined : turnMessage);
+          emitStart(event.time, event.turnId, turnMessage);
         }
         if (activeTurnId !== event.turnId) return;
         stepIds.set(event.step, event.stepId);
@@ -345,7 +344,7 @@ export function subscribeLegacyTurnEvents(
         retryPending = false;
         options.onEvent({
           type: 'turn.step.started',
-          time: envelope.time,
+          time: event.time,
           agentId,
           turnId: event.turnId,
           step: event.step,
@@ -361,7 +360,7 @@ export function subscribeLegacyTurnEvents(
         current = { number: event.step, ...(stepId === undefined ? {} : { uuid: stepId }), pendingToolIds: new Set() };
         options.onEvent({
           type: 'turn.step.started',
-          time: envelope.time,
+          time: event.time,
           agentId,
           turnId: event.turnId,
           step: event.step,
@@ -374,16 +373,16 @@ export function subscribeLegacyTurnEvents(
         const part = event.part;
         switch (part.type) {
           case 'text':
-            options.onEvent({ type: 'assistant.delta', time: envelope.time, agentId, turnId: event.turnId, delta: part.text, ...(event.block === undefined ? {} : { block: event.block }) });
+            options.onEvent({ type: 'assistant.delta', time: event.time, agentId, turnId: event.turnId, delta: part.text, ...(event.block === undefined ? {} : { block: event.block }) });
             return;
           case 'think':
             if (part.hidden === true) return;
-            options.onEvent({ type: 'thinking.delta', time: envelope.time, agentId, turnId: event.turnId, delta: part.think, ...(event.block === undefined ? {} : { block: event.block }) });
+            options.onEvent({ type: 'thinking.delta', time: event.time, agentId, turnId: event.turnId, delta: part.think, ...(event.block === undefined ? {} : { block: event.block }) });
             return;
           case 'function':
             options.onEvent({
               type: 'tool.call.delta',
-              time: envelope.time,
+              time: event.time,
               agentId,
               turnId: event.turnId,
               toolCallId: part.id,
@@ -396,7 +395,7 @@ export function subscribeLegacyTurnEvents(
             if (toolCallId === undefined) return;
             options.onEvent({
               type: 'tool.call.delta',
-              time: envelope.time,
+              time: event.time,
               agentId,
               turnId: event.turnId,
               toolCallId,
@@ -437,7 +436,7 @@ export function subscribeLegacyTurnEvents(
         if (current?.uuid !== undefined) {
           options.onEvent({
             type: 'turn.step.stream_reset',
-            time: envelope.time,
+            time: event.time,
             agentId,
             turnId: event.turnId,
             step: current.number,
@@ -450,7 +449,7 @@ export function subscribeLegacyTurnEvents(
         const fields = retryErrorFields(event.error);
         options.onEvent({
           type: 'turn.step.retrying',
-          time: envelope.time,
+          time: event.time,
           agentId,
           turnId: event.turnId,
           step: event.step,
@@ -470,7 +469,7 @@ export function subscribeLegacyTurnEvents(
         if (event.outcome.type === 'aborted' || event.outcome.type === 'blocked') current.interrupted = true;
         current.pendingToolIds.delete(event.toolCallId);
         if (current.pendingToolIds.size > 0) return;
-        completeStep(envelope, current, 'tool_calls');
+        completeStep(event.time, current, 'tool_calls');
         return;
       }
       case 'step.ended': {
@@ -485,7 +484,7 @@ export function subscribeLegacyTurnEvents(
         lastStep = undefined;
         options.onEvent({
           type: 'turn.step.interrupted',
-          time: envelope.time,
+          time: event.time,
           agentId,
           turnId: event.turnId,
           step: event.step,
@@ -508,10 +507,10 @@ export function subscribeLegacyTurnEvents(
           }
           if (promptOnlyPending || !blockedAtStart) {
             const trigger = turnTrigger ?? 'normal';
-            emitPrompt(envelope, event.turnId, trigger, trigger === 'continue' ? undefined : turnMessage);
+            emitPrompt(event.time, event.turnId, trigger, trigger === 'continue' ? undefined : turnMessage);
           }
           emitStart(
-            envelope,
+            event.time,
             event.turnId,
             promptOnlyPending || !blockedAtStart ? turnMessage : undefined,
             blockedAtStart ? undefined : turnOrigin,
@@ -539,7 +538,7 @@ export function subscribeLegacyTurnEvents(
         if (step !== undefined && isInterruptedStepOutcome(step.outcome)) {
           options.onEvent({
             type: 'turn.step.interrupted',
-            time: envelope.time,
+            time: event.time,
             agentId,
             turnId: event.turnId,
             step: step.number,
@@ -548,7 +547,7 @@ export function subscribeLegacyTurnEvents(
         }
         options.onEvent({
           type: 'turn.ended',
-          time: envelope.time,
+          time: event.time,
           agentId,
           ...payload,
           ...summary,
@@ -588,9 +587,8 @@ export function subscribeLegacyPromptEvents(
 ): IDisposable {
   const { agentId } = options;
   const settledPromptIds = new Set<string>();
-  return bus.subscribe(AgentLoopEvent, (envelope) => {
-    if (envelope.agentId !== agentId) return;
-    const { event } = envelope;
+  return bus.subscribe((event) => {
+    if (!isLoopEvent(event) || event.agentId !== agentId) return;
     if (event.type === 'prompt.submitted' || event.type === 'prompt.notified') {
       const promptId = event.message.attributes?.promptId;
       if (promptId === undefined) return;
@@ -601,7 +599,7 @@ export function subscribeLegacyPromptEvents(
       const clientMetadata = origin.kind === 'user' ? origin.clientMetadata : undefined;
       options.onEvent({
         type: 'prompt.submitted',
-        time: envelope.time,
+        time: event.time,
         agentId,
         promptId,
         userMessageId: event.message.attributes?.userMessageId ?? promptId,
@@ -609,12 +607,12 @@ export function subscribeLegacyPromptEvents(
         content,
         origin,
         ...(clientMetadata === undefined ? {} : { clientMetadata }),
-        createdAt: event.message.attributes?.createdAt ?? new Date(envelope.time).toISOString(),
+        createdAt: event.message.attributes?.createdAt ?? new Date(event.time).toISOString(),
       });
       if (queued) {
         options.onEvent({
           type: 'prompt.queued',
-          time: envelope.time,
+          time: event.time,
           agentId,
           promptId,
           content,
@@ -629,10 +627,10 @@ export function subscribeLegacyPromptEvents(
       settledPromptIds.add(event.promptId);
       options.onEvent({
         type: 'prompt.aborted',
-        time: envelope.time,
+        time: event.time,
         agentId,
         promptId: event.promptId,
-        abortedAt: new Date(envelope.time).toISOString(),
+        abortedAt: new Date(event.time).toISOString(),
       });
       return;
     }
@@ -643,10 +641,10 @@ export function subscribeLegacyPromptEvents(
       if (event.outcome.type === 'aborted') {
         options.onEvent({
           type: 'prompt.aborted',
-          time: envelope.time,
+          time: event.time,
           agentId,
           promptId,
-          abortedAt: new Date(envelope.time).toISOString(),
+          abortedAt: new Date(event.time).toISOString(),
         });
       } else if (event.outcome.type === 'blocked' || event.outcome.type === 'failed') {
         const reason = isTurnStartingBlocked(event.outcome) && event.outcome.cause.reason === 'blocked'
@@ -654,10 +652,10 @@ export function subscribeLegacyPromptEvents(
           : 'failed';
         options.onEvent({
           type: 'prompt.completed',
-          time: envelope.time,
+          time: event.time,
           agentId,
           promptId,
-          finishedAt: new Date(envelope.time).toISOString(),
+          finishedAt: new Date(event.time).toISOString(),
           reason,
         });
       }

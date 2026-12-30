@@ -2,7 +2,6 @@ import { IInstantiationService } from '@moonshot-ai/agent-core-v2/_base/di/insta
 import type { IDisposable } from '@moonshot-ai/agent-core-v2/_base/di/lifecycle';
 import { Service } from '@moonshot-ai/agent-core-v2/_base/di/service';
 import { Emitter } from '@moonshot-ai/agent-core-v2/_base/event';
-import { onLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
 import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
 import { IImageLimitsService } from '@moonshot-ai/agent-core-v2/agent/media/imageLimits';
@@ -134,12 +133,12 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
         this.mainTurns.start(turnId);
         host.observeMainTurn(sessionId, turnId);
       };
-      this._register(onLoopEvent(eventBus, 'turn.started', (event) => {
+      this._register(eventBus.subscribe('turn.started', (event) => {
         if (event.startBlocked === true) return;
         onMainStarted(event.turnId);
       }));
-      this._register(onLoopEvent(eventBus, 'turn.resumed', (event) => onMainStarted(event.turnId)));
-      this._register(onLoopEvent(eventBus, 'turn.ended', (event) => {
+      this._register(eventBus.subscribe('turn.resumed', (event) => onMainStarted(event.turnId)));
+      this._register(eventBus.subscribe('turn.ended', (event) => {
         if (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') return;
         this.mainTurns.finish(event.turnId);
       }));
@@ -162,12 +161,12 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
           }
         },
       });
-      this._register(onLoopEvent(eventBus, 'turn.started', (event) => {
+      this._register(eventBus.subscribe('turn.started', (event) => {
         if (event.startBlocked === true) return;
         stateChanged.fire();
       }));
-      this._register(onLoopEvent(eventBus, 'turn.resumed', () => stateChanged.fire()));
-      this._register(onLoopEvent(eventBus, 'turn.ended', (event) => {
+      this._register(eventBus.subscribe('turn.resumed', () => stateChanged.fire()));
+      this._register(eventBus.subscribe('turn.ended', (event) => {
         if (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') return;
         stateChanged.fire();
         host.finishSubagentTurn(sessionId, { agentId, generation, turnId: event.turnId });

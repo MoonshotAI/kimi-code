@@ -1,46 +1,38 @@
 import { describe, expect, it } from 'vitest';
 
 import { createUserMessage } from '@moonshot-ai/core/llm/message';
+import { isLoopEvent, LOOP_EMITTED_TYPES } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
-import { AgentLoopEvent, onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { AgentTurnRuntime } from '#/agent/loop/turnRuntime';
 
 import { stubAgentContext } from '../agentContext/stubs';
 
 
-describe('AgentLoopEvent', () => {
-  it('declares a non-durable observable agent-domain event', () => {
-    expect(AgentLoopEvent.type).toBe('agent.loop.event');
-    expect(AgentLoopEvent.durable).toBe(false);
-    expect(AgentLoopEvent.observable).toBe(true);
-    expect(AgentLoopEvent.agentDomain).toBe(true);
+describe('flat LoopEmitted on IEventBus', () => {
+  it('recognizes all flat loop events via LOOP_EMITTED_TYPES and isLoopEvent', () => {
+    expect(LOOP_EMITTED_TYPES.has('turn.started')).toBe(true);
+    expect(LOOP_EMITTED_TYPES.has('step.started')).toBe(true);
+    expect(isLoopEvent({ type: 'step.started', agentId: 'main', time: 1, turnId: 0, step: 1, stepId: 's1' })).toBe(true);
+    expect(isLoopEvent({ type: 'step.started', time: 1 })).toBe(false);
+    expect(isLoopEvent({ type: 'tool.result', agentId: 'main', time: 1 })).toBe(false);
   });
 
-  it('subscribes by core event type with the narrowed payload and agent envelope until disposed', () => {
+  it('subscribes by core event type with the narrowed flat payload until disposed', () => {
     const bus = new EventBusService();
     const agent = stubAgentContext('main');
     bus.activateAgent(agent);
     try {
       const seen: Array<{ stepId: string; agentId: string; type: string }> = [];
-      const subscription = onLoopEvent(bus, 'step.started', (event, envelope) => {
-        seen.push({ stepId: event.stepId, agentId: envelope.agentId, type: envelope.type });
+      const subscription = bus.subscribe('step.started', (event) => {
+        seen.push({ stepId: event.stepId, agentId: event.agentId, type: event.type });
       });
 
-      bus.publish(new AgentLoopEvent({
-        agentId: 'main',
-        event: { type: 'turn.started', promptIds: [], turnId: 0, trigger: 'normal' },
-      }), agent);
-      bus.publish(new AgentLoopEvent({
-        agentId: 'main',
-        event: { type: 'step.started', turnId: 0, step: 1, stepId: 'step-a' },
-      }), agent);
+      bus.publish({ type: 'turn.started', promptIds: [], turnId: 0, trigger: 'normal', agentId: 'main', time: 1 }, agent);
+      bus.publish({ type: 'step.started', turnId: 0, step: 1, stepId: 'step-a', agentId: 'main', time: 2 }, agent);
       subscription.dispose();
-      bus.publish(new AgentLoopEvent({
-        agentId: 'main',
-        event: { type: 'step.started', turnId: 0, step: 2, stepId: 'step-b' },
-      }), agent);
+      bus.publish({ type: 'step.started', turnId: 0, step: 2, stepId: 'step-b', agentId: 'main', time: 3 }, agent);
 
-      expect(seen).toEqual([{ stepId: 'step-a', agentId: 'main', type: 'agent.loop.event' }]);
+      expect(seen).toEqual([{ stepId: 'step-a', agentId: 'main', type: 'step.started' }]);
     } finally {
       bus.dispose();
     }

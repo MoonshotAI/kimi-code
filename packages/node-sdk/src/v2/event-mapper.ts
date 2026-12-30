@@ -13,9 +13,8 @@
  * `{type, payload}` envelope.
  */
 import type { Event } from '../v1-dto';
-import type { Event2 } from '@moonshot-ai/agent-core-v2';
+import { isLoopEvent, projectPromptContentParts, type BusEvent } from '@moonshot-ai/agent-core-v2';
 import type { ProjectedPromptEvent, ProjectedTurnEvent } from '#/v2/legacyTurnProjector';
-import { projectPromptContentParts } from '@moonshot-ai/agent-core-v2';
 import { fromCoreToolOutput } from '@moonshot-ai/agent-core-v2/human/message';
 
 /**
@@ -38,7 +37,6 @@ import { fromCoreToolOutput } from '@moonshot-ai/agent-core-v2/human/message';
  */
 const DROPPED_DOMAIN_EVENT_TYPES: ReadonlySet<string> = new Set([
   'context.spliced',
-  'agent.loop.event',
   'task.notified',
   'plan.revision',
   'permission.approval.requested',
@@ -65,7 +63,7 @@ const RENAMED_DOMAIN_EVENT_TYPES: Readonly<Record<string, string>> = {
  * been projected back to their public legacy shape.
  */
 export function translateDomainEvent(
-  event: Event2<any> | ProjectedTurnEvent | ProjectedPromptEvent,
+  event: BusEvent | ProjectedTurnEvent | ProjectedPromptEvent,
   sessionId: string,
   agentId: string,
 ): Event | undefined {
@@ -74,6 +72,9 @@ export function translateDomainEvent(
     if (reason !== 'blocked' && reason !== 'failed') return undefined;
   }
   if (DROPPED_DOMAIN_EVENT_TYPES.has(event.type)) return undefined;
+  // Raw core loop events are projected at the wiring boundary (never forwarded raw),
+  // whereas projected v1 events (`turn.started`, `turn.ended`, `prompt.submitted`) share names.
+  if (isLoopEvent(event) && !isProjectedTurnOrPromptEvent(event)) return undefined;
   const type = RENAMED_DOMAIN_EVENT_TYPES[event.type] ?? event.type;
   if (event.type === 'turn.started') {
     const { promptAttachments: _internal, ...publicFields } = event as ProjectedTurnEvent & {
@@ -110,10 +111,17 @@ export function translateDomainEvent(
  * other global-bus type is a daemon/WS-edge event the in-process v1 client
  * never saw.
  */
-export function translateGlobalEvent(event: Event2<any>): Event | undefined {
+export function translateGlobalEvent(event: BusEvent): Event | undefined {
   const payload = (event as { readonly payload?: unknown }).payload;
   if (event.type !== 'session.meta.updated' || typeof payload !== 'object') {
     return undefined;
   }
   return { type: event.type, ...payload } as unknown as Event;
+}
+
+function isProjectedTurnOrPromptEvent(event: BusEvent): boolean {
+  if (event.type === 'turn.started') return !('trigger' in event) && !('promptIds' in event);
+  if (event.type === 'turn.ended') return 'reason' in event && !('outcome' in event);
+  if (event.type === 'prompt.submitted') return 'promptId' in event && !('message' in event);
+  return false;
 }

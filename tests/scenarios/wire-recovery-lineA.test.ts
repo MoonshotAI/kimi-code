@@ -161,11 +161,49 @@ test('W2: mid-file corrupt line cold-resumes consistently in KapProcess', { time
       await second.waitIdle(id);
       const turns = await second.turns(id);
       const lastRequest = model.requests('main').at(-1)!;
+      const kapModelView = summarizeModelMessages(lastRequest.view.messages);
+      const kapTurns = summarizeTurns(turns);
+      const backupExists = existsSync(`${wire}.bak`);
       emitSnapshot('W2_SNAPSHOT', {
-        kapModelView: summarizeModelMessages(lastRequest.view.messages),
-        kapTurns: summarizeTurns(turns),
-        backupExists: existsSync(`${wire}.bak`),
+        kapModelView,
+        kapTurns,
+        backupExists,
       });
+
+      expect(backupExists).toBe(true);
+      const backupText = await readFile(`${wire}.bak`, 'utf8');
+      expect(backupText).toContain(corruptLine);
+      expect(backupText).toContain('Question two');
+      const repairedWire = await readFile(wire, 'utf8');
+      expect(repairedWire).not.toContain(corruptLine);
+      expect(repairedWire).not.toContain('Question two');
+      expect(repairedWire).toContain('Question one');
+      expect(repairedWire).toContain('Question after corrupt');
+
+      expect(model.requests('main')).toHaveLength(3);
+      expect(kapModelView).toContain('user:Question one');
+      expect(kapModelView).toContain('assistant:Answer one.');
+      expect(kapModelView).toContain('user:Question after corrupt');
+      expect(kapModelView.some((line) => line.includes('Question two') || line.includes('Answer two.'))).toBe(false);
+
+      expect(kapTurns).toEqual([
+        {
+          id: 'turn#0',
+          outcome: 'completed',
+          items: [
+            { type: 'user_message', text: 'Question one' },
+            { type: 'assistant_message', text: 'Answer one.' },
+          ],
+        },
+        {
+          id: 'turn#1',
+          outcome: 'completed',
+          items: [
+            { type: 'user_message', text: 'Question after corrupt' },
+            { type: 'assistant_message', text: 'Answer after corrupt.' },
+          ],
+        },
+      ]);
     } finally {
       await second.close();
     }

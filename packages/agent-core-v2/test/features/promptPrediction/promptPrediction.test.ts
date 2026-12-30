@@ -7,7 +7,6 @@ import { InstantiationService } from '#/_base/di/instantiationService';
 import { ServiceCollection } from '#/_base/di/serviceCollection';
 import { ILogService } from '#/_base/log/log';
 import { ContextUndone } from '#/agent/undo/undoService';
-import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEventBus } from '#/app/event/eventBus';
@@ -200,15 +199,14 @@ function createHarness(options: HarnessOptions = {}) {
             ? { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked' } }
             : { type: 'done' }
     );
-    bus.publish(new AgentLoopEvent({
+    bus.publish({
+      type: 'turn.ended',
       agentId: MAIN_AGENT_ID,
-      event: {
-        type: 'turn.ended',
-        turnId,
-        outcome,
-        continuation: overrides.continuation ?? 'none',
-      },
-    }, endedAt), agent);
+      time: endedAt ?? Date.now(),
+      turnId,
+      outcome,
+      continuation: overrides.continuation ?? 'none',
+    }, agent);
   }
 
   return {
@@ -219,16 +217,23 @@ function createHarness(options: HarnessOptions = {}) {
     generatedRequests,
     endTurn,
     startTurn: (turnId: number, trigger: 'normal' | 'notify' | 'continue' = 'normal') => {
-      bus.publish(new AgentLoopEvent({
+      bus.publish({
+        type: 'turn.started',
         agentId: MAIN_AGENT_ID,
-        event: { type: 'turn.started', turnId, trigger, promptIds: [] },
-      }), agent);
+        time: Date.now(),
+        turnId,
+        trigger,
+        promptIds: [],
+      }, agent);
     },
     undo: () => bus.publish(new ContextUndone({ agentId: MAIN_AGENT_ID, turns: 1 }), agent),
-    clear: () => bus.publish(new AgentLoopEvent({
+    clear: () => bus.publish({
+      type: 'context.settled',
       agentId: MAIN_AGENT_ID,
-      event: { type: 'context.settled', reason: 'clear', messages: [] },
-    }), agent),
+      time: Date.now(),
+      reason: 'clear',
+      messages: [],
+    }, agent),
     setActivity: (next: Partial<SessionActivityState>, cause: SessionActivityChangedEvent['cause']) => {
       activityState = { ...activityState, ...next };
       activityEmitter.fire({ state: activityState, cause });

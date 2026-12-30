@@ -27,12 +27,12 @@ import type { Event, ToolInputDisplay } from '../v1-dto';
 import { subscribeLegacyPromptEvents, subscribeLegacyTurnEvents } from '#/v2/legacyTurnProjector';
 import {
   agentContextOf,
-  AgentLoopEvent,
   INTERACTION_TAG_AGENT_ID,
   INTERACTION_TAG_SESSION_ID,
   IAgentLifecycleService,
   IAgentLoopService, ISessionRequestAttributionService,
   IEventBus,
+  isLoopEvent,
   promptQueueState,
   interactions,
   isMissingConfiguredModelError,
@@ -40,7 +40,7 @@ import {
   ISessionUsageService,
   MAIN_AGENT_ID,
   toDisposable,
-  type Event2,
+  type BusEvent,
   type IAgentScopeHandle,
   type IDisposable,
   type Interaction,
@@ -185,7 +185,7 @@ export class SessionEventWiring {
         },
       }),
       bus.subscribe((event) => {
-        if (event instanceof AgentLoopEvent || event.type === AgentLoopEvent.type) return;
+        if (isLoopEvent(event)) return;
         const enriched =
           event.type === 'agent.status.updated' ? withStatusSnapshot(agent, event) : event;
         const translated = translateDomainEvent(enriched, sessionId, agentId);
@@ -302,7 +302,7 @@ function interactionAgentId(interaction: Interaction): string | undefined {
  * two client-facing packages so the core engine stays free of v1
  * wire-compatibility concerns.
  */
-function withStatusSnapshot(agent: IAgentScopeHandle, event: Event2<any>): Event2<any> {
+function withStatusSnapshot(agent: IAgentScopeHandle, event: BusEvent): BusEvent {
   const profile = agent.accessor.get(IAgentLoopService) as IAgentLoopService | undefined;
   const usageService = agent.accessor.get(ISessionUsageService) as ISessionUsageService | undefined;
   const tokenCounting = agent.accessor.get(ISessionTokenCountingService) as
@@ -324,7 +324,7 @@ function withStatusSnapshot(agent: IAgentScopeHandle, event: Event2<any>): Event
     maxContextTokens: maxContextTokens > 0 ? maxContextTokens : undefined,
     contextUsage,
     model: modelAlias,
-  }) as unknown as Event2<any>;
+  }) as unknown as BusEvent;
 }
 
 export function readStatusModelContext(agent: IAgentScopeHandle): {

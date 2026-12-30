@@ -14,12 +14,51 @@ interface StreamEventRegistration {
 
 type AgentEventRegistration = EventRegistration | StreamEventRegistration;
 
-export const agentLoopEventSchema = z.object({
-  type: z.literal('agent.loop.event'),
-  agentId: z.string(),
-  time: z.number(),
-  event: z.looseObject({ type: z.string() }),
-});
+const LOOP_EVENT_TYPE_MAP: { readonly [K in LoopEmitted['type']]: true } = {
+  'prompt.submitted': true,
+  'prompt.notified': true,
+  'prompt.reminded': true,
+  'prompt.steered': true,
+  'prompt.canceled': true,
+  'turn.started': true,
+  'turn.resumed': true,
+  'turn.ended': true,
+  'message.appended': true,
+  'step.started': true,
+  'step.ended': true,
+  'llm.started': true,
+  'llm.requested': true,
+  'llm.notice': true,
+  'llm.retry': true,
+  'llm.ended': true,
+  'llm.delta.response_header': true,
+  'llm.delta.request_id': true,
+  'llm.delta.timing': true,
+  'llm.delta.part': true,
+  'llm.delta.usage': true,
+  'llm.delta.finish': true,
+  'llm.delta.tool_call_end': true,
+  'llm.delta.message_id': true,
+  'tool.started': true,
+  'tool.delta': true,
+  'tool.ended': true,
+  'tool.async_ended': true,
+  'hook.failed': true,
+  'context.settled': true,
+  'context.rejected': true,
+  'system_prompt.settled': true,
+  'tools.settled': true,
+};
+
+export const LOOP_AGENT_EVENT_TYPES = Object.keys(LOOP_EVENT_TYPE_MAP) as readonly LoopEmitted['type'][];
+
+export function loopAgentEventSchema<T extends LoopEmitted['type']>(type: T) {
+  return z.looseObject({
+    type: z.literal(type),
+    agentId: z.string(),
+    time: z.number(),
+  });
+}
 
 export const toolCallStartedEventSchema = z.object({
   type: z.literal('tool.call.started'),
@@ -135,13 +174,14 @@ export const agentStatusUpdatedEventSchema = z.looseObject({
   phase: z.string().optional(),
 });
 
-export interface AgentEventPayloads {
-  'agent.loop.event': {
-    readonly type: 'agent.loop.event';
+export type LoopAgentEventPayloads = {
+  readonly [K in LoopEmitted['type']]: Extract<LoopEmitted, { readonly type: K }> & {
     readonly agentId: string;
     readonly time: number;
-    readonly event: LoopEmitted;
   };
+};
+
+export interface AgentEventPayloads extends LoopAgentEventPayloads {
   'tool.call.started': z.infer<typeof toolCallStartedEventSchema>;
   'tool.updated': z.infer<typeof toolUpdatedEventSchema>;
   'tool.result': z.infer<typeof toolResultEventSchema>;
@@ -160,13 +200,20 @@ export interface AgentEventPayloads {
 
 export type AgentEventName = keyof AgentEventPayloads;
 
+const loopAgentEventRegistrations = Object.fromEntries(
+  LOOP_AGENT_EVENT_TYPES.map((type) => [
+    type,
+    {
+      kind: 'stream',
+      name: 'events',
+      type,
+      schema: loopAgentEventSchema(type),
+    },
+  ]),
+) as unknown as Record<LoopEmitted['type'], StreamEventRegistration>;
+
 export const agentEvents = {
-  'agent.loop.event': {
-    kind: 'stream',
-    name: 'events',
-    type: 'agent.loop.event',
-    schema: agentLoopEventSchema,
-  },
+  ...loopAgentEventRegistrations,
   'tool.call.started': { kind: 'stream', name: 'events', type: 'tool.call.started', schema: toolCallStartedEventSchema },
   'tool.updated': { kind: 'stream', name: 'events', type: 'tool.updated', schema: toolUpdatedEventSchema },
   'tool.result': { kind: 'stream', name: 'events', type: 'tool.result', schema: toolResultEventSchema },

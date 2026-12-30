@@ -179,7 +179,7 @@ import {
   usageStatusSchema,
 } from '../src/contract/agent/schemas.js';
 import {
-  agentLoopEventSchema,
+  loopAgentEventSchema,
   compactionBlockedEventSchema,
   compactionCancelledEventSchema,
   compactionCompletedEventSchema,
@@ -648,9 +648,10 @@ const _mcpServerEntry: AssertWire<typeof mcpServerEntrySchema, McpServerEntry> =
 const _fullCompactionInput: AssertWire<typeof fullCompactionInputSchema, FullCompactionInput> =
   true;
 
+const _loopAgentEventSchema = loopAgentEventSchema('turn.started');
 const _agentLoopEvent: AssertWire<
-  typeof agentLoopEventSchema,
-  { type: 'agent.loop.event'; agentId: string; time: number; event: { type: string } }
+  typeof _loopAgentEventSchema,
+  { type: 'turn.started'; agentId: string; time: number }
 > = true;
 const _toolCallStartedEvent: AssertEngineToWire<
   typeof toolCallStartedEventSchema,
