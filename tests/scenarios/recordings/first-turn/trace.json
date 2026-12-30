@@ -36,6 +36,15 @@
                     {
                       "created_at": "2000-01-01T00:00:00.000Z",
                       "item_id": "<item_id:2>",
+                      "started_at": "2000-01-01T00:00:00.000Z",
+                      "status": "running",
+                      "step_index": 1,
+                      "text": "The user is waiting for step 1. Let me look at what I already know, check what is still missing, and then take the shortest way there.",
+                      "type": "reasoning"
+                    },
+                    {
+                      "created_at": "2000-01-01T00:00:00.000Z",
+                      "item_id": "<item_id:3>",
                       "status": "running",
                       "step_index": 1,
                       "text": "First",
@@ -63,7 +72,7 @@
               "delta": " answer",
               "event_created_at": "2000-01-01T00:00:00.000Z",
               "field": "text",
-              "item_id": "<item_id:2>",
+              "item_id": "<item_id:3>",
               "session_id": "<session_id:1>",
               "turn_id": "<turn_id:1>",
               "type": "item.delta"
@@ -73,7 +82,25 @@
               "event_created_at": "2000-01-01T00:00:00.000Z",
               "item": {
                 "created_at": "2000-01-01T00:00:00.000Z",
+                "duration_ms": 0,
                 "item_id": "<item_id:2>",
+                "outcome": "completed",
+                "started_at": "2000-01-01T00:00:00.000Z",
+                "status": "ended",
+                "step_index": 1,
+                "text": "The user is waiting for step 1. Let me look at what I already know, check what is still missing, and then take the shortest way there.",
+                "type": "reasoning"
+              },
+              "session_id": "<session_id:1>",
+              "turn_id": "<turn_id:1>",
+              "type": "item.ended"
+            },
+            {
+              "agent_id": "main",
+              "event_created_at": "2000-01-01T00:00:00.000Z",
+              "item": {
+                "created_at": "2000-01-01T00:00:00.000Z",
+                "item_id": "<item_id:3>",
                 "outcome": "completed",
                 "status": "ended",
                 "step_index": 1,
@@ -87,15 +114,15 @@
             {
               "agent_id": "main",
               "event_created_at": "2000-01-01T00:00:00.000Z",
-              "item_id": "<item_id:2>",
+              "item_id": "<item_id:3>",
               "session_id": "<session_id:1>",
               "set": {
                 "debug": {
                   "finish_reason": "end_turn",
-                  "model": "testkit-model",
+                  "model": "k3.1-pro",
                   "protocol": "openai",
                   "provider": "testkit",
-                  "thinking_effort": "off",
+                  "thinking_effort": "high",
                   "timing": {
                     "client_blocked_ms": 0,
                     "client_consume_ms": 0,
@@ -206,12 +233,23 @@
               },
               {
                 "created_at": "2000-01-01T00:00:00.000Z",
+                "duration_ms": 0,
+                "item_id": "<item_id:2>",
+                "outcome": "completed",
+                "started_at": "2000-01-01T00:00:00.000Z",
+                "status": "ended",
+                "step_index": 1,
+                "text": "The user is waiting for step 1. Let me look at what I already know, check what is still missing, and then take the shortest way there.",
+                "type": "reasoning"
+              },
+              {
+                "created_at": "2000-01-01T00:00:00.000Z",
                 "debug": {
                   "finish_reason": "end_turn",
-                  "model": "testkit-model",
+                  "model": "k3.1-pro",
                   "protocol": "openai",
                   "provider": "testkit",
-                  "thinking_effort": "off",
+                  "thinking_effort": "high",
                   "timing": {
                     "client_blocked_ms": 0,
                     "client_consume_ms": 0,
@@ -228,7 +266,7 @@
                     "output": 3
                   }
                 },
-                "item_id": "<item_id:2>",
+                "item_id": "<item_id:3>",
                 "outcome": "completed",
                 "status": "ended",
                 "step_index": 1,
@@ -292,6 +330,15 @@
               {
                 "created_at": "2000-01-01T00:00:00.000Z",
                 "item_id": "<item_id:2>",
+                "started_at": "2000-01-01T00:00:00.000Z",
+                "status": "running",
+                "step_index": 1,
+                "text": "The user is waiting for step 1. Let me look at what I already know, check what is still missing, and then take the shortest way there.",
+                "type": "reasoning"
+              },
+              {
+                "created_at": "2000-01-01T00:00:00.000Z",
+                "item_id": "<item_id:3>",
                 "status": "running",
                 "step_index": 1,
                 "text": "First",
@@ -372,6 +419,82 @@
               "item": {
                 "created_at": "2000-01-01T00:00:00.000Z",
                 "item_id": "<item_id:2>",
+                "started_at": "2000-01-01T00:00:00.000Z",
+                "status": "running",
+                "step_index": 1,
+                "text": "The user is waiting ",
+                "type": "reasoning"
+              },
+              "session_id": "<session_id:1>",
+              "turn_id": "<turn_id:1>",
+              "type": "item.started"
+            },
+            {
+              "agent_id": "main",
+              "delta": "for step 1. Let me l",
+              "event_created_at": "2000-01-01T00:00:00.000Z",
+              "field": "text",
+              "item_id": "<item_id:2>",
+              "session_id": "<session_id:1>",
+              "turn_id": "<turn_id:1>",
+              "type": "item.delta"
+            },
+            {
+              "agent_id": "main",
+              "delta": "ook at what I alread",
+              "event_created_at": "2000-01-01T00:00:00.000Z",
+              "field": "text",
+              "item_id": "<item_id:2>",
+              "session_id": "<session_id:1>",
+              "turn_id": "<turn_id:1>",
+              "type": "item.delta"
+            },
+            {
+              "agent_id": "main",
+              "delta": "y know, check what i",
+              "event_created_at": "2000-01-01T00:00:00.000Z",
+              "field": "text",
+              "item_id": "<item_id:2>",
+              "session_id": "<session_id:1>",
+              "turn_id": "<turn_id:1>",
+              "type": "item.delta"
+            },
+            {
+              "agent_id": "main",
+              "delta": "s still missing, and",
+              "event_created_at": "2000-01-01T00:00:00.000Z",
+              "field": "text",
+              "item_id": "<item_id:2>",
+              "session_id": "<session_id:1>",
+              "turn_id": "<turn_id:1>",
+              "type": "item.delta"
+            },
+            {
+              "agent_id": "main",
+              "delta": " then take the short",
+              "event_created_at": "2000-01-01T00:00:00.000Z",
+              "field": "text",
+              "item_id": "<item_id:2>",
+              "session_id": "<session_id:1>",
+              "turn_id": "<turn_id:1>",
+              "type": "item.delta"
+            },
+            {
+              "agent_id": "main",
+              "delta": "est way there.",
+              "event_created_at": "2000-01-01T00:00:00.000Z",
+              "field": "text",
+              "item_id": "<item_id:2>",
+              "session_id": "<session_id:1>",
+              "turn_id": "<turn_id:1>",
+              "type": "item.delta"
+            },
+            {
+              "agent_id": "main",
+              "event_created_at": "2000-01-01T00:00:00.000Z",
+              "item": {
+                "created_at": "2000-01-01T00:00:00.000Z",
+                "item_id": "<item_id:3>",
                 "status": "running",
                 "step_index": 1,
                 "text": "First",
@@ -395,7 +518,7 @@
               "delta": " answer",
               "event_created_at": "2000-01-01T00:00:00.000Z",
               "field": "text",
-              "item_id": "<item_id:2>",
+              "item_id": "<item_id:3>",
               "session_id": "<session_id:1>",
               "turn_id": "<turn_id:1>",
               "type": "item.delta"
@@ -405,7 +528,25 @@
               "event_created_at": "2000-01-01T00:00:00.000Z",
               "item": {
                 "created_at": "2000-01-01T00:00:00.000Z",
+                "duration_ms": 0,
                 "item_id": "<item_id:2>",
+                "outcome": "completed",
+                "started_at": "2000-01-01T00:00:00.000Z",
+                "status": "ended",
+                "step_index": 1,
+                "text": "The user is waiting for step 1. Let me look at what I already know, check what is still missing, and then take the shortest way there.",
+                "type": "reasoning"
+              },
+              "session_id": "<session_id:1>",
+              "turn_id": "<turn_id:1>",
+              "type": "item.ended"
+            },
+            {
+              "agent_id": "main",
+              "event_created_at": "2000-01-01T00:00:00.000Z",
+              "item": {
+                "created_at": "2000-01-01T00:00:00.000Z",
+                "item_id": "<item_id:3>",
                 "outcome": "completed",
                 "status": "ended",
                 "step_index": 1,
@@ -419,15 +560,15 @@
             {
               "agent_id": "main",
               "event_created_at": "2000-01-01T00:00:00.000Z",
-              "item_id": "<item_id:2>",
+              "item_id": "<item_id:3>",
               "session_id": "<session_id:1>",
               "set": {
                 "debug": {
                   "finish_reason": "end_turn",
-                  "model": "testkit-model",
+                  "model": "k3.1-pro",
                   "protocol": "openai",
                   "provider": "testkit",
-                  "thinking_effort": "off",
+                  "thinking_effort": "high",
                   "timing": {
                     "client_blocked_ms": 0,
                     "client_consume_ms": 0,
@@ -538,12 +679,23 @@
               },
               {
                 "created_at": "2000-01-01T00:00:00.000Z",
+                "duration_ms": 0,
+                "item_id": "<item_id:2>",
+                "outcome": "completed",
+                "started_at": "2000-01-01T00:00:00.000Z",
+                "status": "ended",
+                "step_index": 1,
+                "text": "The user is waiting for step 1. Let me look at what I already know, check what is still missing, and then take the shortest way there.",
+                "type": "reasoning"
+              },
+              {
+                "created_at": "2000-01-01T00:00:00.000Z",
                 "debug": {
                   "finish_reason": "end_turn",
-                  "model": "testkit-model",
+                  "model": "k3.1-pro",
                   "protocol": "openai",
                   "provider": "testkit",
-                  "thinking_effort": "off",
+                  "thinking_effort": "high",
                   "timing": {
                     "client_blocked_ms": 0,
                     "client_consume_ms": 0,
@@ -560,7 +712,7 @@
                     "output": 3
                   }
                 },
-                "item_id": "<item_id:2>",
+                "item_id": "<item_id:3>",
                 "outcome": "completed",
                 "status": "ended",
                 "step_index": 1,
