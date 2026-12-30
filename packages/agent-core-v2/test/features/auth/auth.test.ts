@@ -1017,6 +1017,21 @@ describe('OAuthService', () => {
     ]);
   });
 
+  it('uses the login the user renewed in another window after a rejection', async () => {
+    const rejected = new OAuthUnauthorizedError(
+      'Stored token for "kimi-code" was rejected; re-login required.',
+      { reason: 'revoked' },
+    );
+    toolkit.tokenProvider.mockReturnValue({
+      getAccessToken: vi.fn().mockRejectedValueOnce(rejected).mockResolvedValue('renewed-elsewhere'),
+    });
+    toolkit.getTokenStateKind.mockResolvedValue('revoked');
+    const provider = createService().resolveTokenProvider(OAUTH_PROVIDER);
+
+    await expect(provider?.getAccessToken()).rejects.toBe(rejected);
+    await expect(provider?.getAccessToken()).resolves.toBe('renewed-elsewhere');
+  });
+
   it('leaves a revoked workspace membership to its own client flow', async () => {
     toolkit.tokenProvider.mockReturnValue({
       getAccessToken: vi.fn().mockRejectedValue(new BusinessMembershipRevokedError('REASON_BUSINESS_MEMBER_REMOVED')),
