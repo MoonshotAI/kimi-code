@@ -25,6 +25,7 @@ import { expect, onTestFinished, test as base } from 'vitest';
 
 import { expectContinuedContext } from './support/released-checks';
 import { contextOf, expectedOf, untilTurnEndedOnDisk, type ContextMessage } from './support/released-corpus';
+import { withoutThinkingTime } from './support/turns';
 
 const test = base.extend<HomeFixtures & ModelFixtures>({ ...homeFixtures(), ...modelFixtures() });
 const released = await releasedCorpora();
@@ -53,9 +54,12 @@ test.for(undone)('continues the session $version wrote without the exchange it u
   const server = await startServer(testHome);
   try {
     const turns = await server.turns(sessionId);
-    const shown = turns.flatMap(({ items }) => items.flatMap((item) => (item.type === 'user_message' || item.type === 'assistant_message' ? [item['text']] : [])));
-    expect.soft(shown.toSorted(), `chat of the session ${writer} wrote`)
-      .toEqual([RELEASED_PROMPT, RELEASED_ANSWER, AFTER_UNDO_PROMPT, AFTER_UNDO_ANSWER, STEER_PROMPT, STEERED_ANSWER].toSorted());
+    const shownByTurn = turns.map(({ items }) => items.flatMap((item) => (item.type === 'user_message' || item.type === 'assistant_message' ? [item['text']] : [])));
+    expect(shownByTurn, `grouped chat of the session ${writer} wrote`).toEqual([
+      [RELEASED_PROMPT, RELEASED_ANSWER],
+      [AFTER_UNDO_PROMPT, AFTER_UNDO_ANSWER],
+      [STEER_PROMPT, STEERED_ANSWER],
+    ]);
     await server.prompt(sessionId, RICH_CONTINUE_PROMPT);
     expect((await server.waitIdle(sessionId)).last_turn_outcome).toBe('completed');
   } finally {
@@ -118,8 +122,8 @@ test.for(corpora)('shows the turns $version showed, continues the session throug
     expect(recovered.pid).not.toBe(server.pid);
     const socket = await recovered.connect();
     await socket.subscribe(sessionId);
-    expect(socket.turns(sessionId), `turns continuing ${writer} after a crash`).toEqual(turns);
-    expect(await recovered.turns(sessionId)).toEqual(turns);
+    expect(withoutThinkingTime(socket.turns(sessionId)), `turns continuing ${writer} after a crash`).toEqual(withoutThinkingTime(turns));
+    expect(withoutThinkingTime(await recovered.turns(sessionId))).toEqual(withoutThinkingTime(turns));
   } finally {
     await recovered.close();
   }

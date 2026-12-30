@@ -7,6 +7,7 @@ import { held, say } from '@moonshot-ai/testkit/model';
 import { test as base, describe, expect } from 'vitest';
 
 import { scenarioFixtures, type ScenarioFixtures } from './support/scenario';
+import { withoutThinkingTime } from './support/turns';
 
 const BLOCK_REASON = 'forbidden by policy';
 const GATE_HOOK_SOURCE = [
@@ -181,7 +182,7 @@ describe('hooks over KAP', () => {
     expect(JSON.stringify(model.requests('main'))).not.toContain(STOPPED_TEXT);
   });
 
-  gateTest('retracts a prompt aborted during UserPromptSubmit, reuses turn number zero, and keeps numbering across steer and restart', async ({ kap, model }) => {
+  gateTest('aborts a prompt during UserPromptSubmit without calling the model, advances the turn counter, and keeps numbering across steer and restart', async ({ kap, model }) => {
     model.script(
       held('survivor-stream', say(['survivor part one ', 'survivor part two']), 1),
       say('survivor steered reply'),
@@ -213,8 +214,8 @@ describe('hooks over KAP', () => {
 
     const turns = await kap.turns(session.id);
     expect(turns.map((turn) => [turn.ordinal, turn['turn_number']])).toEqual([
-      [0, 0],
-      [1, 1],
+      [0, 1],
+      [1, 2],
     ]);
     expect(turns.at(-1)).toMatchObject({ outcome: 'completed' });
     const requests = model.requests('main');
@@ -223,6 +224,6 @@ describe('hooks over KAP', () => {
     expect(requests[1]?.userTextsSinceReply.at(-1)).toBe('steer the survivor');
 
     await kap.restart();
-    expect(await kap.turns(session.id)).toEqual(turns);
+    expect(withoutThinkingTime(await kap.turns(session.id))).toEqual(withoutThinkingTime(turns));
   });
 });

@@ -12,7 +12,7 @@ import {
   type AgentActorContext,
   type AgentActorRestoreEvent,
 } from '#/agent/actorService/agentActorService';
-import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
+import { onLoopEvent, onLoopTurnStarted } from '#/agent/loop/agentLoopEvent';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -48,22 +48,23 @@ const todoTelemetry = fromCallback(({
   const bus = runtime.get(IEventBus);
   let updatedInTurn = false;
   const change = runtime.onDidChange(() => { updatedInTurn = true; });
-  const turnLifecycle = onCoreTurnLifecycle(bus, {
-    onStarted: () => { updatedInTurn = false; },
-    onEnded: (event) => {
-      const progress = todoProgress(runtime.getState());
-      if (progress.total === 0 && !updatedInTurn) return;
-      telemetry.track2('todo_turn_ended', {
-        turn_id: event.turnId,
-        reason: todoTurnReason(event.outcome),
-        item_count: progress.total,
-        open_count: progress.open,
-        updated_in_turn: updatedInTurn,
-      });
-    },
+  const startedSub = onLoopTurnStarted(bus, () => { updatedInTurn = false; });
+  const endedSub = onLoopEvent(bus, 'turn.ended', (event, envelope) => {
+    if (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') return;
+    if (envelope.turn !== undefined && (envelope.turn.startBlocked || !envelope.turn.gatePassed)) return;
+    const progress = todoProgress(runtime.getState());
+    if (progress.total === 0 && !updatedInTurn) return;
+    telemetry.track2('todo_turn_ended', {
+      turn_id: event.turnId,
+      reason: todoTurnReason(event.outcome),
+      item_count: progress.total,
+      open_count: progress.open,
+      updated_in_turn: updatedInTurn,
+    });
   });
   return () => {
-    turnLifecycle.dispose();
+    startedSub.dispose();
+    endedSub.dispose();
     change.dispose();
   };
 });

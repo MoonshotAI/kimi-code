@@ -444,10 +444,10 @@ describe('AgentProfileService.bind', () => {
     const svc = ctx.get(IAgentLoopService);
     svc.remind({ role: 'system', content: [{ type: 'text', text: 'before loop start' }] });
     svc.flushReminders();
-    expect(svc.history()).toHaveLength(0);
+    expect(svc.messages()).toHaveLength(0);
     await svc.ready();
     svc.flushReminders();
-    expect(svc.history()).toContainEqual(expect.objectContaining({
+    expect(svc.messages()).toContainEqual(expect.objectContaining({
       role: 'system',
       content: [{ type: 'text', text: 'before loop start' }],
     }));

@@ -1,6 +1,6 @@
 import { edit, read, say } from '@moonshot-ai/testkit/model';
 
-import { expect, scenario } from '../../support/scenario';
+import { approveRepositoryEdit, expect, scenario } from '../../support/scenario';
 
 scenario(
   'keeps the cards of the files it read and edited, with their file, after the user restarts the product',
@@ -14,7 +14,7 @@ scenario(
     );
 
     await product.send('Read a.txt, then change old to new in b.txt.');
-    await product.approve();
+    await approveRepositoryEdit(product, { name: 'Edit', target: 'b.txt' });
     await product.waitIdle();
     await product.expectTool({ name: 'Read', target: 'a.txt', status: 'done' });
     await product.expectTool({ name: 'Edit', target: 'b.txt', status: 'done' });

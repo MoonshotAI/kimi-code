@@ -8,7 +8,7 @@ import {
   ContextApplyCompaction,
   ContextClear,
   type ContextApplyCompactionPayload,
-} from '#/agent/contextMemory/contextEvents';
+} from '#/agent/contextMemory/contextFoldEvents';
 import type { WireLineRange } from '#/wire/record';
 import type { KimiErrorPayload } from '#/_base/errors/serialize';
 

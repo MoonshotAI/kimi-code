@@ -123,6 +123,32 @@ test('kimi -p says on stderr that it tries again and why, and keeps the reply on
   expect(run.stderr.text()).toMatch(/^kimi version \S+\nRetrying \(2\/\d+\) · \S+ · in \ds · 503 · [^\n]*The example service is not ready yet\.\n• Think first\.\n\nTo resume this session: [^\n]+\n$/);
 });
 
+test('kimi -p adds no blank paragraph when a retry happens before the reply starts', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {
+  model.script(held('cut', disconnect(say('never sent')), 0), say('whole reply'));
+  await preparePrintRun(testHome, model);
+
+  const run = startPrint('hello');
+  await model.hold('cut').reached();
+  expect(run.stdout.text()).toBe('');
+  model.hold('cut').release();
+  await run.done;
+
+  expect(run.stdout.text()).toBe('• whole reply\n\n');
+});
+
+test('kimi -p stream-json emits only the retried full reply and never the cut-off draft', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {
+  model.script(held('cut', disconnect(say('half a rep')), 1), say('whole reply'));
+  await preparePrintRun(testHome, model);
+
+  const run = startPrint('hello', { outputFormat: 'stream-json' });
+  await model.hold('cut').reached();
+  model.hold('cut').release();
+  await run.done;
+
+  expect(printRecords(run.stdout.text()).filter((row) => row['role'] === 'assistant')).toEqual([
+    { role: 'assistant', content: 'whole reply' },
+  ]);
+});
 test.for([
   {
     outputFormat: 'text',

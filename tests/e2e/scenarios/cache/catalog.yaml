@@ -453,6 +453,9 @@ entries:
       - kind: kap
         test: tests/scenarios/prompt-cache.test.ts
         case: keeps every main request and every request of a subagent on the prompt cache prefix through a retry, compaction, a restart, an automatic compaction and a subagent
+      - kind: engine
+        test: packages/agent-core-v2/test/integration/conversation/subagent-restriction.test.ts
+        case: applies subagent restrictions uniformly to task subagents on restricted models across steps
 
   - id: D8
     operation: A background task finishes while the editor waits between prompts
@@ -467,6 +470,9 @@ entries:
     coverage:
       - kind: explicit
         test: tests/e2e/scenarios/cache/side-question-keeps-the-prefix.spec.ts
+      - kind: engine
+        test: packages/agent-core-v2/test/integration/conversation/subagent-restriction.test.ts
+        case: keeps /btw side-question requests on the main conversation prefix for restricted and unrestricted models
 
   - id: D10
     operation: The model service rejects a request because of its message structure, and the product retries it with a strictly repaired history
@@ -582,6 +588,12 @@ entries:
       - kind: engine
         test: packages/agent-core-v2/test/integration/conversation/subagent-restriction.test.ts
         case: keeps each model request prefix identical across turns and when switching between models and back
+      - kind: engine
+        test: packages/agent-core-v2/test/integration/conversation/subagent-restriction.test.ts
+        case: keeps /btw side-question requests on the main conversation prefix for restricted and unrestricted models
+      - kind: engine
+        test: packages/agent-core-v2/test/integration/conversation/subagent-restriction.test.ts
+        case: applies subagent restrictions uniformly to task subagents on restricted models across steps
 
   - id: F1
     operation: Two clients follow the same session
@@ -644,7 +656,7 @@ sources:
   - kind: resolver
     name: subagent-restriction
     affects: request
-    entries: [E10]
+    entries: [D7, D9, E10]
 
   - kind: resolver
     name: tool-select
@@ -691,10 +703,28 @@ sources:
     entries: [A10, A11]
 
   - kind: rebuild
-    name: restoreLoopJournal
-    file: packages/agent-core-v2/src/agent/loop/journal.ts
+    name: decode1xRecords
+    file: packages/agent-core-v2/src/agent/loop/loopService.ts
     affects: request
     entries: [A1, A6, A9]
+
+  - kind: rebuild
+    name: decode1xEntries
+    file: packages/agent-core-v2/src/wire/v1x/decode1x.ts
+    affects: request
+    entries: [A1, A6, A9]
+
+  - kind: rebuild
+    name: decode1xRecords
+    file: packages/node-sdk/src/v2/resume-replay.ts
+    affects: nothing
+    reason: Replays persisted wire records into client-side SDK resume events; engine history and outgoing model requests are untouched.
+
+  - kind: rebuild
+    name: decode1xRecords
+    file: packages/acp-server/src/start.ts
+    affects: nothing
+    reason: Replays persisted wire records into ACP session/load notifications for the editor transcript; engine history and outgoing model requests are untouched.
 
   - kind: record
     name: auto_review.ancestry_recorded
@@ -892,21 +922,6 @@ sources:
     entries: [A1, B3]
 
   - kind: record
-    name: prompt.aborted
-    affects: nothing
-    reason: Prompt lifecycle for clients and the prompt queue; what the model receives goes through the turn.* and context.* records.
-
-  - kind: record
-    name: prompt.completed
-    affects: nothing
-    reason: Prompt lifecycle for clients and the prompt queue; what the model receives goes through the turn.* and context.* records.
-
-  - kind: record
-    name: prompt.steered
-    affects: nothing
-    reason: Takes a steered prompt off the queue; the steered message reaches the model through turn.steer and context.append_message.
-
-  - kind: record
     name: subagent.cancelled
     affects: nothing
     reason: Mirrors a subagent's run into the parent's records for clients; the parent sees the subagent only through the Agent tool result, and the subagent rebuilds its own requests from its own records.
@@ -1079,7 +1094,7 @@ sources:
   - kind: command
     name: exit
     affects: nothing
-    reason: Quits the product; what the next start sends is rebuilt by restoreLoopJournal.
+    reason: Quits the product; what the next start sends is rebuilt by decode1xRecords.
 
   - kind: command
     name: export

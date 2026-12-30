@@ -399,9 +399,6 @@ describe('fileHistoryKey folds at scale', () => {
 
   const foldCtx: FoldContext = {
     silent: true,
-    checkpoint: () => {},
-    clearCheckpoints: () => {},
-    undoToCheckpoint: () => {},
     emit: () => {},
   };
 

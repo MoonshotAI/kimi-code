@@ -82,6 +82,7 @@ export default {
   lab: {
     betaGroup: 'Beta 功能',
     betaGroupHint: '即将推出的新功能，可能不稳定',
+    betaEmpty: '暂无 Beta 功能',
     experimentalGroup: '实验性功能',
     experimentalGroupHint: 'Agent 体验与形态探索，尚未定型，可能不稳定',
     enableAll: '全部',

@@ -9,6 +9,7 @@ import { agent, askUserQuestion, bash, batch, call, FAKE_PROVIDER_DEFAULTS, fake
 import { test as base, describe, expect } from 'vitest';
 
 import { scenarioFixtures, type ScenarioFixtures } from './support/scenario';
+import { withoutThinkingTime } from './support/turns';
 
 const test = base.extend<ScenarioFixtures>(scenarioFixtures());
 const visionTest = base.extend<ScenarioFixtures>(
@@ -843,7 +844,7 @@ describe('conversation over KAP', () => {
     expect(JSON.stringify(wire)).not.toContain('call_partial_never_ran');
   });
 
-  test('persists turn.ended before prompt.completed without deferred token counting records', async ({ kap, model }) => {
+  test('persists turn.ended without prompt lifecycle or deferred token counting records', async ({ kap, model }) => {
     model.script(withUsage({ input: 64, output: 12 }, say('counted answer')));
     const session = await kap.createSession();
     await kap.prompt(session.id, 'count this turn');
@@ -852,10 +853,9 @@ describe('conversation over KAP', () => {
     const wire = await readMainWireRecords(kap.home, session.id);
     const types = wire.map((record) => String(record['type']));
     const turnEnded = types.indexOf('turn.ended');
-    const promptCompleted = types.indexOf('prompt.completed');
     expect(turnEnded).toBeGreaterThanOrEqual(0);
-    expect(promptCompleted).toBeGreaterThan(turnEnded);
-    expect(types.slice(turnEnded, promptCompleted + 1)).toEqual(['turn.ended', 'prompt.completed']);
+    expect(types.slice(turnEnded)).toEqual(['turn.ended']);
+    expect(types.some((type) => type.startsWith('prompt.'))).toBe(false);
     expect(types.some((type) => type.startsWith('token_counting.'))).toBe(false);
   });
 
@@ -890,8 +890,8 @@ describe('conversation over KAP', () => {
     const forkedBeforeRestart = await kap.turns(forked.id);
     await kap.restart();
 
-    expect(await kap.turns(session.id)).toEqual(beforeRestart);
-    expect(await kap.turns(forked.id)).toEqual(forkedBeforeRestart);
+    expect(withoutThinkingTime(await kap.turns(session.id))).toEqual(withoutThinkingTime(beforeRestart));
+    expect(withoutThinkingTime(await kap.turns(forked.id))).toEqual(withoutThinkingTime(forkedBeforeRestart));
   });
 
   test('shows how much context the conversation left after undo, compaction, a fork and a server restart takes', async ({ kap, model }) => {
@@ -973,6 +973,17 @@ describe('conversation over KAP', () => {
     expect(await kap.turns(session.id)).toMatchObject(failed);
   });
 
+  test('reports HTTP 400 Bad Request when a failed model request carries no message, over REST and after a restart', async ({ kap, model }) => {
+    model.script(httpError(400, { message: '' }));
+    const session = await kap.createSession();
+    await kap.prompt(session.id, 'hello');
+    await kap.waitIdle(session.id);
+
+    const failed = [{ outcome: 'failed', error: { status_code: 400, message: 'HTTP 400 Bad Request' } }];
+    expect(await kap.turns(session.id)).toMatchObject(failed);
+    await kap.restart();
+    expect(await kap.turns(session.id)).toMatchObject(failed);
+  });
   test('continues an interrupted or failed turn and refuses when nothing is left to continue or a turn is running', async ({ kap, model }) => {
     model.script(
       held('interrupted-answer', say(['half-1 ', 'half-2']), 1),

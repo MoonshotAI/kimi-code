@@ -11,8 +11,8 @@
  * escapers byte-identical with the legacy v1 output so a v1-written and a
  * v2-written import reduce to the same history.
  */
-import type { ContextMessage } from '@moonshot-ai/agent-core-v2';
 import { estimateMessagesTokens as estimateTokensForMessages } from '@moonshot-ai/core/llm/context-usage';
+import type { UserMessage } from '@moonshot-ai/core/llm/message';
 
 import { ErrorCodes, KimiError } from '#/errors';
 
@@ -41,7 +41,7 @@ function escapeXmlAttr(input: string): string {
  * (`import_source_empty`) fail with v1's `request.invalid` shapes before any
  * token math runs.
  */
-export function buildImportContextMessage(content: string, source: string): ContextMessage {
+export function buildImportContextMessage(content: string, source: string): UserMessage {
   if (content.trim().length === 0) {
     throw new KimiError(ErrorCodes.REQUEST_INVALID, 'Imported context cannot be empty', {
       details: { reason: 'import_content_empty' },
@@ -69,7 +69,7 @@ export function buildImportContextMessage(content: string, source: string): Cont
           `${content}\n</imported_context>`,
       },
     ],
-    origin: { kind: 'user' },
+    attributes: { origin: { kind: 'user' } },
   };
 }
 
@@ -80,7 +80,7 @@ export function buildImportContextMessage(content: string, source: string): Cont
  * — and therefore the rejection — agree.
  */
 export function assertImportFits(
-  message: ContextMessage,
+  message: UserMessage,
   currentTokenCount: number,
   maxContextTokens: number,
 ): void {

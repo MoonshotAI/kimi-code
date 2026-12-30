@@ -4,7 +4,10 @@ import { expect, scenario } from '../../support/scenario';
 
 scenario(
   'reopens a published-version session, reads one file and changes another after approval',
-  { releasedSession: '2.9.1', workspace: { 'schedule.txt': 'release day: Friday\n', 'status.txt': 'draft\n' } },
+  {
+    outsideGit: 'The user sees the change before it is made only when an edit asks.',
+    releasedSession: '2.9.1', workspace: { 'schedule.txt': 'release day: Friday\n', 'status.txt': 'draft\n' },
+  },
   async ({ product, model, releasedSession, workspace }) => {
     const prompt = 'Read the release schedule and mark the release as ready.';
     const reply = 'The Friday release is ready.';

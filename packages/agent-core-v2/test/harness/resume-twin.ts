@@ -230,17 +230,38 @@ async function replay(judge: FakeModel, request: SentRequest): Promise<void> {
 }
 
 export function turnEndOf(events: readonly unknown[]): string {
-  const args = recordOf(recordOf(recordOf(events.findLast(isTurnEnded))?.['args'])?.['committed']);
-  const reason = typeof args?.['reason'] === 'string' ? args['reason'] : 'without a reason';
-  const message = recordOf(args?.['error'])?.['message'];
-  return typeof message === 'string' ? `${reason} (${message})` : reason;
+  const last = recordOf(events.findLast(isTurnEnded));
+  const args = recordOf(last?.['args']);
+  if (last?.['type'] === '[wire]') {
+    const reason = typeof args?.['reason'] === 'string' ? args['reason'] : 'without a reason';
+    const error = recordOf(args?.['error']);
+    const message = error?.['message'] ?? error?.['code'];
+    return typeof message === 'string' && message !== '' ? `${reason} (${message})` : reason;
+  }
+  const event = recordOf(args?.['event']);
+  const outcome = recordOf(event?.['outcome']);
+  const type = outcome?.['type'];
+  const reason = type === 'done'
+    ? 'completed'
+    : type === 'aborted'
+      ? 'cancelled'
+      : type === 'blocked'
+        ? (recordOf(outcome?.['cause'])?.['reason'] === 'blocked' ? 'blocked' : 'failed')
+        : type === 'failed'
+          ? 'failed'
+          : 'without a reason';
+  const cause = recordOf(outcome?.['cause']);
+  const failure = recordOf(outcome?.['error']) ?? recordOf(cause?.['error']);
+  const message = failure?.['message'] ?? cause?.['message'] ?? failure?.['code'];
+  return typeof message === 'string' && message !== '' ? `${reason} (${message})` : reason;
 }
 
 function isTurnEnded(entry: unknown): boolean {
   const record = recordOf(entry);
-  if (record?.['type'] !== '[rpc]' || record['event'] !== 'core.loop.event') return false;
+  if (record?.['type'] === '[wire]') return record['event'] === 'turn.ended';
+  if (record?.['type'] !== '[rpc]' || record['event'] !== 'agent.loop.event') return false;
   const args = recordOf(record['args']);
-  return recordOf(args?.['event'])?.['type'] === 'turn.ended' && args?.['committed'] !== undefined;
+  return recordOf(args?.['event'])?.['type'] === 'turn.ended';
 }
 
 function keptPhrase(segments: number): string {

@@ -277,7 +277,7 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
             if (injectedPositions.length === 0 || lastDisclosure === PLUGIN_DEV_EXIT_DISCLOSURE) {
               return PLUGIN_DEV_FULL_REMINDER;
             }
-            const variant = selectReminderVariant(lastInjectedAt, this.loop.history());
+            const variant = selectReminderVariant(lastInjectedAt, this.loop.messages());
             if (variant === 'full') return PLUGIN_DEV_FULL_REMINDER;
             if (variant === 'sparse') return PLUGIN_DEV_SPARSE_REMINDER;
             return undefined;

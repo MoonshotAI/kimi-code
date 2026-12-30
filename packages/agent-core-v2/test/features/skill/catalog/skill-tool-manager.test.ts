@@ -360,15 +360,17 @@ describe('ToolManager SkillTool wire behavior', () => {
       },
     ]);
     expect(persistence.records.some((record) => record.type === 'skill.activate')).toBe(false);
-    expect(context.history().at(-1)).toMatchObject({
+    expect(context.messages().at(-1)).toMatchObject({
       role: 'assistant',
       content: [{ type: 'think' }, { type: 'text', text: 'Review skill loaded.' }],
     });
-    expect(context.history().at(-2)).toMatchObject({
+    expect(context.messages().at(-2)).toMatchObject({
       role: 'user',
-      origin: {
-        kind: 'skill_activation',
-        skillName: 'review',
+      attributes: {
+        origin: {
+          kind: 'skill_activation',
+          skillName: 'review',
+        },
       },
     });
   });
@@ -581,7 +583,7 @@ describe('ToolManager SkillTool restore behavior', () => {
       expect.objectContaining({ type: '[rpc]', event: 'skill.activated' }),
     );
     expect(track).not.toHaveBeenCalledWith('skill_invoked', expect.anything());
-    expect(context.history()).toMatchObject([message]);
+    expect(context.messages()).toMatchObject([{ role: message.role, content: message.content, attributes: { origin } }]);
   });
 });
 

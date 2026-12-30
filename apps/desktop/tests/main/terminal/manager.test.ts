@@ -226,6 +226,8 @@ describe('createTerminalManager', () => {
       expect.stringMatching(/ControlPath=.*[\\/]cm-%C$/),
       '-o',
       'ControlPersist=60',
+      '-o',
+      'ClearAllForwardings=yes',
       '-i',
       '/home/u/.ssh/id_ed25519',
       '-o',

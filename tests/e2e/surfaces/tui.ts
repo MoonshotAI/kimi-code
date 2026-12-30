@@ -67,6 +67,7 @@ import {
   StartupFailure,
   type SurfaceLaunch,
   type SwarmModeState,
+  type SwitchOptions,
   type TakeOverAnswer,
   type SessionMode,
   type ToolExpectation,
@@ -394,6 +395,12 @@ const MODEL_SWITCHED = 'Switched to ';
 const FROM_THE_NEXT_TURN = '. Takes effect from the next turn.';
 const EFFORT_COMMAND = '/effort';
 const EFFORT_PICKER = 'Select thinking effort';
+const MODEL_SWITCH_DIALOG = 'Switch model?';
+const EFFORT_SWITCH_DIALOG = 'Switch effort from ';
+const COMPACT_AND_SWITCH = 'Compact and continue';
+const SWITCH_AS_IS = 'Continue as-is';
+const CONFIRM_SWITCH = 'Confirm switch';
+const CANCEL_SWITCH = 'Cancel';
 const EFFORT_ACTIVE = /\[ [^\]]+ \]/;
 const EFFORT_SEGMENT = /\[ ([^\]]+?) \]|(\S+)/g;
 const EFFORT_SET = 'Thinking set to ';
@@ -1487,7 +1494,7 @@ function pluginsPanel(screen: Screen): PluginsPanel | undefined {
 }
 
 function choiceCursor(screen: Screen, title: string): string | undefined {
-  return pickerRegion(screen, (line) => line.startsWith(title))?.find((line) => line.startsWith(PICKER_CURSOR))?.slice(PICKER_CURSOR.length);
+  return pickerRegion(screen, (line) => line.startsWith(title))?.find((line) => line.startsWith(PICKER_CURSOR))?.slice(PICKER_CURSOR.length).split(/ {2,}/)[0];
 }
 
 function pluginNotices(screen: Screen, matches: (line: string) => boolean): string[] {
@@ -2594,14 +2601,15 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     }
     const reloaded = rowsShowing(before, SESSION_RELOADED, true);
     const failures = commandFailures(before);
-    const clears = this.screenClears;
     this.queued = [];
     this.turn = undefined;
-    await this.command(RELOAD_COMMAND);
+    await this.type(RELOAD_COMMAND);
+    const beforeSubmit = this.renderProgress();
+    this.write(KEYS.enter);
     let previous: string | undefined;
     const outcome = await this.wait('the CLI to reload the session and finish redrawing it', (screen) => {
       if (commandFailures(screen) > failures) return 'failed' as const;
-      if (this.screenClears <= clears || rowsShowing(screen, SESSION_RELOADED, true) <= reloaded || !this.turnOver(screen)) {
+      if (this.renderProgress() <= beforeSubmit || rowsShowing(screen, SESSION_RELOADED, true) <= reloaded || !this.turnOver(screen) || composerText(screen) !== '') {
         previous = undefined;
         return undefined;
       }
@@ -4056,8 +4064,8 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     }
   }
 
-  async switchModel(name: string): Promise<void> {
-    await this.pickModel('switchModel()', name, KEYS.enter, '.', await this.idleScreen('switchModel()'));
+  async switchModel(name: string, options?: SwitchOptions): Promise<void> {
+    await this.pickModel('switchModel()', name, KEYS.enter, '.', await this.idleScreen('switchModel()'), options);
   }
 
   async switchModelForSession(name: string): Promise<void> {
@@ -4072,7 +4080,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     await this.pickModel(verb, name, KEYS.enter, FROM_THE_NEXT_TURN, screen);
   }
 
-  private async pickModel(verb: string, name: string, confirm: string, ending: string, screen: Screen): Promise<void> {
+  private async pickModel(verb: string, name: string, confirm: string, ending: string, screen: Screen, options?: SwitchOptions): Promise<void> {
     await this.command(MODEL_COMMAND);
     let picker = await this.wait('the model picker to open', (current) => modelPicker(current));
     if (picker.current === name || !picker.names.includes(name)) {
@@ -4090,11 +4098,27 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       });
     }
     this.write(confirm);
+    if (options !== undefined) await this.answerSwitch(verb, MODEL_SWITCH_DIALOG, options);
+    if (options?.asks.choose === 'cancel') return;
     const notice = await this.switchNotice('the transcript to record the model switch', screen);
     if (!notice.startsWith(`${MODEL_SWITCHED}${name} with thinking `) || !notice.endsWith(ending) || (ending === '.' && notice.includes(' for this session only'))) {
       throw this.failure(`${verb} chose ${JSON.stringify(name)}, but the transcript recorded ${JSON.stringify(notice)}.`, await this.read());
     }
     if (!this.models.includes(name)) this.models = [...this.models, name];
+  }
+
+  private async answerSwitch(verb: string, title: string, { asks: { says, choose } }: SwitchOptions): Promise<void> {
+    const shown = await this.wait(`the ${JSON.stringify(title)} prompt`, (current) =>
+      choiceCursor(current, title) === undefined ? undefined : pickerRegion(current, (line) => line.startsWith(title)),
+    );
+    const text = shown.filter((line) => line !== '').join(' ');
+    const unexpected = text.includes(says)
+      ? undefined
+      : this.failure(`${verb} expected the ${JSON.stringify(title)} prompt to say ${JSON.stringify(says)}, but it says ${JSON.stringify(text)}.`, await this.read());
+    const labels = { compact: COMPACT_AND_SWITCH, continue: text.includes(SWITCH_AS_IS) ? SWITCH_AS_IS : CONFIRM_SWITCH, cancel: CANCEL_SWITCH };
+    await this.choose(title, labels[unexpected === undefined ? choose : 'cancel']);
+    await this.wait(`the ${JSON.stringify(title)} prompt to close`, (current) => (current.input === 'editor' && choiceCursor(current, title) === undefined ? true : undefined));
+    if (unexpected !== undefined) throw unexpected;
   }
 
   async setSubagentModel(name: string): Promise<void> {
@@ -4258,7 +4282,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     this.write(KEYS.enter);
   }
 
-  async setThinkingEffort(effort: string): Promise<void> {
+  async setThinkingEffort(effort: string, options?: SwitchOptions<'continue' | 'cancel'>): Promise<void> {
     const screen = await this.idleScreen('setThinkingEffort()');
     await this.command(EFFORT_COMMAND);
     let picker = await this.wait('the thinking effort picker to open', (current) => effortPicker(current));
@@ -4277,6 +4301,8 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       });
     }
     this.write(KEYS.enter);
+    if (options !== undefined) await this.answerSwitch('setThinkingEffort()', EFFORT_SWITCH_DIALOG, options);
+    if (options?.asks.choose === 'cancel') return;
     const notice = await this.switchNotice('the transcript to record the thinking effort', screen);
     if (!notice.startsWith(`${EFFORT_SET}${effort}.`)) {
       throw this.failure(`setThinkingEffort() chose ${JSON.stringify(effort)}, but the transcript recorded ${JSON.stringify(notice)}.`, await this.read());
@@ -4883,18 +4909,20 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     await this.pressAndSettle(KEYS.toggleDetails, label, shown, (screen) => rowsAfterLatestUserMessage(screen).join('\n'), idle);
   }
 
+  private renderProgress(): number {
+    return process.platform === 'win32' ? this.received : this.frames;
+  }
+
   private async pressAndSettle(key: string, label: string, shown: Screen, rowsOf: (screen: Screen) => string, idle: boolean): Promise<Screen | undefined> {
     if (idle && composerText(shown) === '') return this.pressBeforeBarrier(key, label, shown, rowsOf);
     const before = rowsOf(shown);
-    const frames = this.frames;
-    const received = this.received;
+    const beforePress = this.renderProgress();
     this.write(key);
-    const rendered = (): boolean => (process.platform === 'win32' ? this.received > received : this.frames > frames);
     let quiet: string | undefined;
     const outcome = await this.wait(label, (screen) => {
       const rows = rowsOf(screen);
       if (rows !== before) return { screen };
-      if (!rendered()) return undefined;
+      if (this.renderProgress() <= beforePress) return undefined;
       if (quiet === rows) return { unchanged: true } as const;
       quiet = rows;
       return undefined;

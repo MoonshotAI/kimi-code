@@ -4,7 +4,9 @@ import { afterEach, expect, test as base, vi } from 'vitest';
 
 import { LOOP_CONTROL_SECTION } from '#/agent/loop/configSection';
 import { IConfigService } from '#/app/config/config';
-import { IEventBus, interactions, subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/index';
+import { retryErrorFields } from '#/_base/utils/retry';
+import { toKimiErrorPayload } from '#/errors';
+import { IEventBus, interactions, onLoopEvent, turnOutcomeReason } from '#/index';
 
 import { MOCK_PROVIDER, permissionModeServices, testkitAgentFixtures, type TestAgentContext, type TestkitAgentFixtures } from '../../harness';
 
@@ -40,10 +42,35 @@ async function ask(agent: TestAgentContext, text: string): Promise<void> {
 const told = (agent: TestAgentContext, name: string) =>
   agent.allEvents.filter(({ type, event }) => type !== '[wire]' && event === name).map(({ args }) => args as Record<string, unknown>);
 
+interface ObservedTurnEvent {
+  readonly type: 'turn.ended' | 'turn.step.retrying';
+  readonly [key: string]: unknown;
+}
+
 /** What a client is told about the turns of the session from now on. */
-function turnsOf(agent: TestAgentContext): (type: ProjectedTurnEvent['type']) => ProjectedTurnEvent[] {
-  const events: ProjectedTurnEvent[] = [];
-  subscribeLegacyTurnEvents(agent.get(IEventBus), { agentId: 'main', onEvent: (event) => events.push(event) });
+function turnsOf(agent: TestAgentContext): (type: ObservedTurnEvent['type']) => ObservedTurnEvent[] {
+  const events: ObservedTurnEvent[] = [];
+  const bus = agent.get(IEventBus);
+  onLoopEvent(bus, 'turn.ended', (event) => {
+    events.push({
+      type: 'turn.ended',
+      reason: turnOutcomeReason(event.outcome),
+      ...(event.outcome.type === 'failed'
+        ? { error: toKimiErrorPayload(event.outcome.error ?? new Error('Turn failed')) }
+        : {}),
+    });
+  });
+  onLoopEvent(bus, 'llm.retry', (event) => {
+    if (event.reason === 'recovery') return;
+    events.push({
+      type: 'turn.step.retrying',
+      failedAttempt: event.failedAttempt,
+      nextAttempt: event.nextAttempt,
+      maxAttempts: event.maxAttempts,
+      delayMs: event.delayMs,
+      ...retryErrorFields(event.error),
+    });
+  });
   return (type) => events.filter((event) => event.type === type);
 }
 

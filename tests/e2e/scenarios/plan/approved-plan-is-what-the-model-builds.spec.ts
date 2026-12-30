@@ -1,6 +1,6 @@
 import { exitPlanMode, say, write, writePlan } from '@moonshot-ai/testkit/model';
 
-import { expect, scenario } from '../../support/scenario';
+import { approveRepositoryEdit, expect, scenario } from '../../support/scenario';
 
 const PLAN = '# Greeting plan\n\n- Add greeting.txt with a hello line\n';
 const PLAN_OFF = 'Plan mode is no longer active';
@@ -12,8 +12,7 @@ scenario('hands the approved plan to the model and lets it change the workspace 
   await product.send('Plan a greeting file.');
   await product.expectPlanReview('Add greeting.txt with a hello line');
   await product.approvePlan();
-  await product.expectApproval({ name: 'Write', target: 'greeting.txt' });
-  await product.approve();
+  await approveRepositoryEdit(product, { name: 'Write', target: 'greeting.txt' });
   await product.waitIdle();
   await product.expectReply('Added greeting.txt.');
   await workspace.expectFile('greeting.txt', 'hello\n');
