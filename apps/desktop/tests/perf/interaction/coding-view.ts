@@ -87,9 +87,10 @@ export function codingVisible(target: Target) {
       Array.from(document.querySelectorAll('.turn-files button')).some(button => button.getAttribute('aria-label') === target.file && enabled(button));
   }
   return Array.from(document.querySelectorAll('[data-panel-content]:not(.dim)')).some(panel => {
-    const rows = Array.from(panel.querySelectorAll('.hl-row'));
-    const line = (sign: string, value: string) => rows.some(row =>
-      readable(row.querySelector('.hl-sign'), sign) && readable(row.querySelector('.hl-text'), value));
-    return line('-', target.previous) && line('+', target.changed);
+    // The reference build still draws the changes with the older rows.
+    const rows = Array.from(panel.querySelectorAll('.cdl-row, .hl-row'));
+    const line = (signs: readonly string[], value: string) => rows.some(row =>
+      signs.some(sign => readable(row.querySelector('.cdl-marker, .hl-sign'), sign)) && readable(row.querySelector('.cdl-code, .hl-text'), value));
+    return line(['−', '-'], target.previous) && line(['+'], target.changed);
   });
 }
