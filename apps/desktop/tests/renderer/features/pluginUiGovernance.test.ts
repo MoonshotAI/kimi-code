@@ -36,7 +36,7 @@ const fakes = vi.hoisted(() => ({
   updatePluginSettings: vi.fn(),
   sessionCards: [] as UiPluginSessionCardEntry[],
   pluginDiagnostics: {} as Record<string, UiPluginDiagnosticEntry[]>,
-  pluginBrowserAudioStates: reactive({} as Record<string, 'granted' | 'denied' | 'revoked'>),
+  pluginBrowserAudioStates: {} as Record<string, 'granted' | 'denied' | 'revoked'>,
   setPluginBrowserAudioConsent: vi.fn((id: string, state: 'granted' | 'denied' | 'revoked' | undefined) => {
     if (state === undefined) delete fakes.pluginBrowserAudioStates[id];
     else fakes.pluginBrowserAudioStates[id] = state;
@@ -190,6 +190,7 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
     fakes.sessionCards = [];
     fakes.pendingRuntimePermissionRequest = ref<any>(null);
     fakes.pluginDiagnostics = reactive({});
+    fakes.pluginBrowserAudioStates = reactive({});
     fakes.shelfState = reactive<PluginsShelfState>({
       entries: [],
       installed: [],
