@@ -177,6 +177,86 @@ describe('decode1x boundary invariants', () => {
     ]);
   });
 
+  function toolEndOutcomes(records: readonly WireRecord[]): Array<{ toolCallId: string; outcome: unknown }> {
+    return assertPlainFrames(records).frames.flatMap((frame) =>
+      frame.event.type === 'tool.ended'
+        ? [{ toolCallId: (frame.event as Extract<LoopEmitted, { type: 'tool.ended' }>).toolCallId, outcome: (frame.event as Extract<LoopEmitted, { type: 'tool.ended' }>).outcome }]
+        : [],
+    );
+  }
+
+  it.each([
+    ['Bash', 'Aborted before command started'],
+    ['AskUserQuestion', 'Tool "AskUserQuestion" was aborted'],
+    ['Task', 'The subagent was stopped before it finished by user.'],
+  ])('projects a %s error result recorded after turn.cancel as aborted with its original output', (name, output) => {
+    const outcomes = toolEndOutcomes([
+      { type: 'turn.prompt', agentId: 'main', turnId: 0, promptId: 'p0', trigger: 'normal', input: [{ type: 'text', text: 'run' }], time: 1 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.begin', uuid: 's1', turnId: '0', step: 1 }, time: 2 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.call', stepUuid: 's1', turnId: '0', step: 1, toolCallId: 'call_wait', callIndex: 0, name, args: {} }, time: 3 },
+      { type: 'turn.cancel', agentId: 'main', turnId: 0, target: 'active', reason: 'user_cancelled', time: 4 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.result', toolCallId: 'call_wait', result: { output, isError: true } }, time: 5 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.end', stepUuid: 's1', uuid: 's1', turnId: '0', step: 1, finishReason: 'interrupted' }, time: 6 },
+      { type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'cancelled', time: 7 },
+    ]);
+    expect(outcomes).toEqual([
+      { toolCallId: 'call_wait', outcome: { type: 'aborted', reason: 'user_cancelled', output, isError: true } },
+    ]);
+  });
+
+  it('normalizes a legacy turn.cancel reason of "user" to user_cancelled', () => {
+    const outcomes = toolEndOutcomes([
+      { type: 'turn.prompt', agentId: 'main', turnId: 0, promptId: 'p0', trigger: 'normal', input: [{ type: 'text', text: 'run' }], time: 1 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.begin', uuid: 's1', turnId: '0', step: 1 }, time: 2 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.call', stepUuid: 's1', turnId: '0', step: 1, toolCallId: 'call_legacy', callIndex: 0, name: 'Bash', args: {} }, time: 3 },
+      { type: 'turn.cancel', agentId: 'main', turnId: 0, target: 'active', reason: 'user', time: 4 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.result', toolCallId: 'call_legacy', result: { output: 'Aborted before command started', isError: true } }, time: 5 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.end', stepUuid: 's1', uuid: 's1', turnId: '0', step: 1, finishReason: 'interrupted' }, time: 6 },
+      { type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'cancelled', time: 7 },
+    ]);
+    expect(outcomes).toEqual([
+      { toolCallId: 'call_legacy', outcome: { type: 'aborted', reason: 'user_cancelled', output: 'Aborted before command started', isError: true } },
+    ]);
+  });
+
+  it('keeps a tool that failed in an earlier step of the same turn as failed when a later step is cancelled', () => {
+    const outcomes = toolEndOutcomes([
+      { type: 'turn.prompt', agentId: 'main', turnId: 0, promptId: 'p0', trigger: 'normal', input: [{ type: 'text', text: 'run' }], time: 1 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.begin', uuid: 's1', turnId: '0', step: 1 }, time: 2 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.call', stepUuid: 's1', turnId: '0', step: 1, toolCallId: 'call_fail', callIndex: 0, name: 'Bash', args: {} }, time: 3 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.result', toolCallId: 'call_fail', result: { output: 'exit code 1', isError: true } }, time: 4 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.end', stepUuid: 's1', uuid: 's1', turnId: '0', step: 1, finishReason: 'tool_calls' }, time: 5 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.begin', uuid: 's2', turnId: '0', step: 2 }, time: 6 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.call', stepUuid: 's2', turnId: '0', step: 2, toolCallId: 'call_stop', callIndex: 0, name: 'Task', args: {} }, time: 7 },
+      { type: 'turn.cancel', agentId: 'main', turnId: 0, target: 'active', reason: 'user_cancelled', time: 8 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.result', toolCallId: 'call_stop', result: { output: 'The subagent was stopped before it finished.', isError: true } }, time: 9 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.end', stepUuid: 's2', uuid: 's2', turnId: '0', step: 2, finishReason: 'interrupted' }, time: 10 },
+      { type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'cancelled', time: 11 },
+    ]);
+    expect(outcomes.map(({ toolCallId, outcome }) => [toolCallId, (outcome as { type: string }).type])).toEqual([
+      ['call_fail', 'failed'],
+      ['call_stop', 'aborted'],
+    ]);
+  });
+
+  it('judges out-of-order parallel tool results by their wire position relative to turn.cancel, not flush order', () => {
+    const outcomes = toolEndOutcomes([
+      { type: 'turn.prompt', agentId: 'main', turnId: 0, promptId: 'p0', trigger: 'normal', input: [{ type: 'text', text: 'run' }], time: 1 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.begin', uuid: 's1', turnId: '0', step: 1 }, time: 2 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.call', stepUuid: 's1', turnId: '0', step: 1, toolCallId: 'call_a', callIndex: 0, name: 'Task', args: {} }, time: 3 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.call', stepUuid: 's1', turnId: '0', step: 1, toolCallId: 'call_b', callIndex: 1, name: 'Bash', args: {} }, time: 4 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.result', toolCallId: 'call_b', result: { output: 'exit code 2', isError: true } }, time: 5 },
+      { type: 'turn.cancel', agentId: 'main', turnId: 0, target: 'active', reason: 'user_cancelled', time: 6 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.result', toolCallId: 'call_a', result: { output: 'The subagent was stopped before it finished by user.', isError: true } }, time: 7 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.end', stepUuid: 's1', uuid: 's1', turnId: '0', step: 1, finishReason: 'interrupted' }, time: 8 },
+      { type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'cancelled', time: 9 },
+    ]);
+    expect(outcomes.map(({ toolCallId, outcome }) => [toolCallId, (outcome as { type: string }).type])).toEqual([
+      ['call_a', 'aborted'],
+      ['call_b', 'failed'],
+    ]);
+  });
+
   it('does not fabricate llm.ended for hook-blocked steps without LLM evidence', () => {
     const records: WireRecord[] = [
       { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.begin', uuid: 's1', turnId: '0', step: 1 }, time: 1 },

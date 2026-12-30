@@ -371,7 +371,7 @@ function llmSettlementOf(stepEnd: StepEndRecord): LoopLlmSettlement {
   };
 }
 
-function rawToolOutcomeOf(message: ContextMessage): RawToolOutcome {
+function rawToolOutcomeOf(message: ContextMessage, cancelReason?: 'user_cancelled' | 'aborted'): RawToolOutcome {
   const output: string | readonly ContentPart[] = message.content.every((part) => part.type === 'text')
     ? message.content.map((part) => part.type === 'text' ? part.text : '').join('')
     : message.content;
@@ -381,6 +381,7 @@ function rawToolOutcomeOf(message: ContextMessage): RawToolOutcome {
     ...(message.note === undefined ? {} : { note: message.note }),
     ...(message.durationMs === undefined ? {} : { durationMs: message.durationMs }),
   };
+  if (cancelReason !== undefined) return { type: 'aborted', reason: cancelReason, ...fields, isError: true };
   if (message.isError === true) return { type: 'failed', error: { name: 'Error', message: 'Tool failed' }, ...fields, isError: true };
   return { type: 'succeeded', ...fields };
 }
@@ -434,6 +435,9 @@ function decode1xEntries(
   let openStep: OpenStepState | undefined;
   const clock = new WireTurnClock();
   const pendingToolNames = new Map<string, string>();
+  const toolCallTurnIds = new Map<string, number>();
+  const cancelledTurnReasons = new Map<number, 'user_cancelled' | 'aborted'>();
+  const cancelledToolResults = new Map<string, 'user_cancelled' | 'aborted'>();
 
   const emit = (event: CanonicalEvent, time: number): void => {
     frames.push({ seq: ++seq, time, event });
@@ -559,6 +563,7 @@ function decode1xEntries(
       context[openDraftIndex] = openDraft;
       pendingToolNames.set(call.id, call.name);
       if (openStep === undefined) return;
+      toolCallTurnIds.set(call.id, openStep.turnId);
       bufferOrEmit({
         type: 'tool.started',
         turnId: openStep.turnId,
@@ -608,6 +613,9 @@ function decode1xEntries(
       const toolMessage = withoutLlmTiming([message])[0]!;
       const toolCallId = toolMessage.role === 'tool' ? toolMessage.toolCallId : undefined;
       const wasPending = toolCallId !== undefined && pendingToolNames.delete(toolCallId);
+      if (toolCallId !== undefined) toolCallTurnIds.delete(toolCallId);
+      const cancelReason = toolCallId === undefined ? undefined : cancelledToolResults.get(toolCallId);
+      if (toolCallId !== undefined) cancelledToolResults.delete(toolCallId);
       const turnId = openStep?.turnId ?? openTurn?.turnId ?? 0;
       const step = openStep?.step ?? openTurn?.step ?? 0;
       const stamp = time ?? currentEventTime;
@@ -619,7 +627,7 @@ function decode1xEntries(
           step,
           toolCallId,
           detached: false,
-          outcome: rawToolOutcomeOf(message),
+          outcome: rawToolOutcomeOf(message, cancelReason),
         }, stamp);
       }
       bufferOrEmit({ type: 'message.appended', turnId, step, source: 'tool', message: toolMessage }, stamp);
@@ -721,6 +729,9 @@ function decode1xEntries(
       }
       case 'turn.cancel': {
         const cancel = record as WireRecord & Partial<TurnCancelRecord>;
+        if (cancel.target === 'active' && typeof cancel.turnId === 'number') {
+          cancelledTurnReasons.set(cancel.turnId, cancel.reason === 'aborted' ? 'aborted' : 'user_cancelled');
+        }
         if (cancel.turnId !== undefined && openTurn?.turnId === cancel.turnId && cancel.target === 'active') {
           ensureTurn(cancel.turnId, openTurn.trigger, openTurn.promptIds, time);
         }
@@ -772,6 +783,11 @@ function decode1xEntries(
       case 'context.append_loop_event': {
         const event = record['event'] as LoopRecordedEvent;
         if (!isObject(event)) break;
+        if (event.type === 'tool.result' && event.result.isError === true) {
+          const turnId = toolCallTurnIds.get(event.toolCallId) ?? openStep?.turnId;
+          const cancelReason = turnId === undefined ? undefined : cancelledTurnReasons.get(turnId);
+          if (cancelReason !== undefined) cancelledToolResults.set(event.toolCallId, cancelReason);
+        }
         if (event.type === 'step.begin') {
           closeStep(time, false);
           requestingStep = event;
