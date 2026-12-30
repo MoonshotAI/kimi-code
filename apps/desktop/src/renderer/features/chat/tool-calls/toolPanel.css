@@ -180,7 +180,8 @@
 }
 
 .tool-line.is-running > .tl-head .tl-lead,
-.tool-line.is-running .tl-body .op-empty {
+.tool-line.is-running .tl-body .op-empty,
+.tool-shimmer-text {
   background-image: linear-gradient(
     100deg,
     var(--color-text-faint) 0%,
@@ -190,21 +191,24 @@
     var(--color-text-faint) 100%
   );
   background-size: 250% 100%;
-  background-repeat: repeat;
   -webkit-background-clip: text;
   background-clip: text;
-  color: transparent !important;
   animation: tool-text-sweep 1.8s steps(30) infinite;
+}
+.tool-line.is-running > .tl-head .tl-lead,
+.tool-line.is-running .tl-body .op-empty {
+  background-repeat: repeat;
+  color: transparent !important;
 }
 .tool-line[data-motion-paused] > .tl-head .tl-lead,
 .tool-line[data-motion-paused] .tl-body .op-empty {
   animation-play-state: paused;
 }
-.tool-line.is-running > .tl-head .tl-lead :is(.tl-name, .tl-dim, .tl-mono, .tl-faint, .tl-chip, .tl-status-run),
+.tool-line.is-running > .tl-head .tl-lead :is(.tl-name, .tl-dim, .tl-mono, .tl-faint, .tl-chip),
 .tool-line.is-running > .tl-head .tl-lead :is(.tl-name, .tl-dim, .tl-mono, .tl-faint) > span {
   color: transparent !important;
 }
-.tool-line.is-running > .tl-head .tl-lead :is(.tl-car, .tl-file) {
+.tool-line.is-running > .tl-head .tl-lead .tl-file {
   color: var(--color-text-faint) !important;
 }
 
@@ -215,7 +219,7 @@
     background: none !important;
     color: var(--color-text-muted) !important;
   }
-  .tool-line.is-running > .tl-head .tl-lead :is(.tl-name, .tl-dim, .tl-mono, .tl-faint, .tl-chip, .tl-status-run) {
+  .tool-line.is-running > .tl-head .tl-lead :is(.tl-name, .tl-dim, .tl-mono, .tl-faint, .tl-chip) {
     color: inherit !important;
   }
 }
@@ -264,19 +268,7 @@
 }
 
 .tool-shimmer-text {
-  background-image: linear-gradient(
-    100deg,
-    var(--color-text-faint) 0%,
-    var(--color-text-faint) 38%,
-    var(--color-text) 50%,
-    var(--color-text-faint) 62%,
-    var(--color-text-faint) 100%
-  );
-  background-size: 250% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
   color: transparent;
-  animation: tool-text-sweep 1.8s steps(30) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

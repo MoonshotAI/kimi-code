@@ -111,23 +111,6 @@ function openFile(): void {
 .ed-file {
   color: var(--color-text);
 }
-.ed-open {
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  font: inherit;
-  cursor: pointer;
-}
-.ed-open:hover {
-  color: var(--color-accent);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.ed-open:focus-visible {
-  outline: none;
-  box-shadow: var(--p-focus-ring);
-}
 .ed-stats {
   display: inline-flex;
   align-items: center;

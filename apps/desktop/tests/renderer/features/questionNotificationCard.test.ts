@@ -98,6 +98,7 @@ describe('background question answer receipts', () => {
 
     const titles = [...host.querySelectorAll('.tl-name')].map(el => el.textContent);
     expect(titles).toEqual(['后台提问未回答', '后台提问已取消']);
+    expect(host.querySelector('.tl-status.cancelled')).toBeNull();
     expect(host.querySelector('.rc-list')).toBeNull();
     expect(host.querySelectorAll('.ntn-bubble')).toHaveLength(0);
   });

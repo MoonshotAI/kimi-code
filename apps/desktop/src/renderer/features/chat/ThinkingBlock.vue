@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { useHistoryState } from './historyState';
-import { computed, inject, nextTick, ref, watch } from 'vue';
+import { inject, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '../../ui';
 import { track } from '../../client/contracts';
@@ -8,6 +7,7 @@ import { PinScrollKey } from '../../core/contracts';
 import { useToolRowHoverIntent } from './tool-calls/useToolRowHoverIntent';
 import { useFollowScroll } from './useFollowScroll';
 import { SoleItemOpenKey } from './tool-calls/toolStatusContext';
+import { useToolOpenState } from './tool-calls/useToolCard';
 import './innerScrollbar.css';
 import './scrollFade.css';
 import './tool-calls/toolPanel.css';
@@ -17,25 +17,16 @@ const props = withDefaults(
     text: string;
     mobile?: boolean;
     streaming?: boolean;
-    startedAt?: string;
-    durationMs?: number;
     instantReveal?: boolean;
     nested?: boolean;
   }>(),
-  { mobile: false, streaming: false, startedAt: undefined, durationMs: undefined, instantReveal: false, nested: false },
+  { mobile: false, streaming: false, instantReveal: false, nested: false },
 );
 
-const open = useHistoryState('thinking:open', false);
+const open = useToolOpenState('thinking:open', false);
 const { t } = useI18n();
 
 const soleOpen = inject(SoleItemOpenKey, undefined);
-watch(
-  () => soleOpen?.value,
-  (value) => {
-    if (value !== undefined) open.value = value;
-  },
-  { immediate: true },
-);
 
 watch(
   () => props.streaming,
@@ -305,8 +296,5 @@ function onHeadClick(): void {
 
 .think.no-icon .think-text::before {
   display: none;
-}
-.mob .think-text {
-  color: var(--color-text-muted);
 }
 </style>

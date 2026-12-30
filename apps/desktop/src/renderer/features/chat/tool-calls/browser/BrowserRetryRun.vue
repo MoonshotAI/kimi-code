@@ -59,8 +59,6 @@ function attemptState(attempt: ActivityItem): Map<string, unknown> | undefined {
               v-if="attempt.kind === 'thinking'"
               :text="attempt.thinking"
               :mobile="mobile"
-              :started-at="attempt.startedAt"
-              :duration-ms="attempt.durationMs"
             />
             <ToolCall
               v-else

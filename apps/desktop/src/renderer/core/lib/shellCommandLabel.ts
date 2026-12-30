@@ -205,10 +205,6 @@ export function bashCommandTextFromArg(arg: string): string {
   return trimmed.startsWith('{') ? '' : trimmed;
 }
 
-export function programFromShellCommand(input: string): string {
-  return parseShellCommandLabel(input).program;
-}
-
 export function programFromBashArg(arg: string): string {
   return parseShellCommandLabel(bashCommandTextFromArg(arg)).program;
 }
@@ -236,9 +232,10 @@ function gitSubcommand(command: string): string {
 
 export function isBenignExitOne(command: string, output: readonly string[]): boolean {
   if (!command.trim()) return false;
-  const text = output.join('\n');
-  if (!EXIT_ONE_OUTPUT_RE.test(text) || BENIGN_BLOCKERS_RE.test(text)) return false;
   const parsed = parseShellCommandLabel(command);
-  if (BENIGN_EXIT_ONE_PROGRAMS.has(parsed.program)) return true;
-  return parsed.program === 'git' && BENIGN_GIT_SUBCOMMANDS.has(gitSubcommand(parsed.display));
+  const benignProgram = BENIGN_EXIT_ONE_PROGRAMS.has(parsed.program)
+    || (parsed.program === 'git' && BENIGN_GIT_SUBCOMMANDS.has(gitSubcommand(parsed.display)));
+  if (!benignProgram) return false;
+  const text = output.join('\n');
+  return EXIT_ONE_OUTPUT_RE.test(text) && !BENIGN_BLOCKERS_RE.test(text);
 }

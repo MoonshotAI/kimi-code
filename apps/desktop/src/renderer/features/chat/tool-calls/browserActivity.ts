@@ -284,7 +284,7 @@ export function browserClauseProvider(
           ? t('tools.browser.activity.livePages', { count: visited.length })
           : read.length > 0
             ? t('tools.browser.activity.liveRead', { count: read.length })
-            : `${t('tools.activity.liveDonePrefix')}${t('tools.group.typed.browser.done', { count: tools.length })}`;
+            : t('tools.group.typed.browser.done', { count: tools.length });
         const fragments: SummaryFragment[] = [{ text, tone }];
         if (summary.failed > 0) fragments.push(failedFragment(summary.failed, tone));
         return [{ fragments }];

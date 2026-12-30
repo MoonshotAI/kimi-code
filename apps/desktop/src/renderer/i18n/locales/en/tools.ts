@@ -803,7 +803,6 @@ export default {
   },
   activity: {
     failedClause: ' ({count} failed)',
-    liveDonePrefix: '',
     busy: 'Working…',
     doing: {
       read: 'Reading {subject}',

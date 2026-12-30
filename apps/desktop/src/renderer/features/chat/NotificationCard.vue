@@ -146,6 +146,7 @@ function canExpand(n: TaskNotification): boolean {
           :status="toolStatusOf(n)"
           :open="isOpen(n, i)"
           :expandable="canExpand(n)"
+          :hide-status="toolStatusOf(n) === 'cancelled'"
           @toggle="toggleOpen(n, i)"
         >
           <template #leading>
@@ -154,7 +155,6 @@ function canExpand(n: TaskNotification): boolean {
           <span class="tl-name">{{ senderShortLabel(n) }}</span>
           <span v-if="subjectText(n)" class="tl-dim">{{ subjectText(n) }}</span>
           <span class="tl-faint" :class="{ 'ntn-warn-label': isWarningNotice(n) }">{{ statusLabel(n) }}</span>
-          <template v-if="toolStatusOf(n) === 'cancelled'" #status />
           <template #trailing>
             <span v-if="durationText(n)" class="tl-chip">{{ durationText(n) }}</span>
             <span v-if="isWarningNotice(n)" class="ntn-warn-ico" aria-hidden="true">

@@ -14,8 +14,9 @@ const props = withDefaults(
     open?: boolean;
     expandable?: boolean;
     soft?: boolean;
+    hideStatus?: boolean;
   }>(),
-  { open: false, expandable: false, soft: false },
+  { open: false, expandable: false, soft: false, hideStatus: false },
 );
 
 const emit = defineEmits<{ toggle: [] }>();
@@ -56,7 +57,6 @@ const chevronLabel = computed(() =>
       soft: softState,
       err: status === 'error' && !softState,
       'is-running': status === 'running',
-      'is-cancelled': status === 'cancelled',
     }"
     :data-motion-paused="motionPaused ? '' : undefined"
     :data-hover-intent="hoverIntent ? '' : undefined"
@@ -88,17 +88,19 @@ const chevronLabel = computed(() =>
         <span class="tl-lead">
           <slot />
           <slot name="status" :status="status">
-            <Tooltip v-if="status === 'error' && !softState" :text="t('tools.agent.status.error')">
-              <span class="tl-status error tl-status-err" role="status" :aria-label="t('tools.agent.status.error')">
-                <Icon name="close" size="sm" aria-hidden="true" />
-              </span>
-            </Tooltip>
-            <span
-              v-else-if="status === 'cancelled'"
-              class="tl-status cancelled tl-status-dim"
-              role="status"
-              :aria-label="t('tools.agent.status.cancelled')"
-            >· {{ t('tools.agent.status.cancelled') }}</span>
+            <template v-if="!hideStatus">
+              <Tooltip v-if="status === 'error' && !softState" :text="t('tools.agent.status.error')">
+                <span class="tl-status error tl-status-err" role="status" :aria-label="t('tools.agent.status.error')">
+                  <Icon name="close" size="sm" aria-hidden="true" />
+                </span>
+              </Tooltip>
+              <span
+                v-else-if="status === 'cancelled'"
+                class="tl-status cancelled tl-status-dim"
+                role="status"
+                :aria-label="t('tools.agent.status.cancelled')"
+              >· {{ t('tools.agent.status.cancelled') }}</span>
+            </template>
           </slot>
         </span>
         <span class="tl-tail">

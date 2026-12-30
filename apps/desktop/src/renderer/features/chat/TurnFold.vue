@@ -190,8 +190,6 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
             :text="blk.thinking"
             :mobile="mobile"
             :streaming="isBlockStreaming(blk)"
-            :started-at="blk.startedAt"
-            :duration-ms="blk.durationMs"
           />
           <div v-else-if="blk.kind === 'text' && blk.text" class="msg">
             <Markdown

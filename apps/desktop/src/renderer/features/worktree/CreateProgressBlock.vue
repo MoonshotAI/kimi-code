@@ -93,7 +93,7 @@ function toggle(): void {
           :data-step="step.kind"
           :data-state="step.tone"
         >
-          <StatusGlyph class="wcb-glyph" :status="glyphOf(step.tone)" />
+          <StatusGlyph :status="glyphOf(step.tone)" />
           <span class="wcb-label" :class="{ 'tool-shimmer-text': step.tone === 'running' }">{{ step.label }}</span>
           <WorktreeCommand v-if="step.command" class="wcb-command" :text="step.command" />
           <WorktreeOutput v-if="step.output && step.tone !== 'done'" class="wcb-output" :text="step.output" />

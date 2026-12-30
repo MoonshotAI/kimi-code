@@ -802,7 +802,6 @@ export default {
   },
   activity: {
     failedClause: '（{count} 次失败）',
-    liveDonePrefix: '',
     busy: '正在执行…',
     doing: {
       read: '正在读取 {subject}',

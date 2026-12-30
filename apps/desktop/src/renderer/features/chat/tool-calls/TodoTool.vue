@@ -47,7 +47,7 @@ function glyphStatus(item: TodoItem): StatusGlyphStatus {
     <template #body>
       <ToolPanel v-if="total > 0" scroll>
         <div class="todo-list">
-          <div v-for="(td, i) in todos" :key="i" class="todo-row" :class="[`s-${td.status}`, { 'is-running': td.status === 'in_progress' }]">
+          <div v-for="(td, i) in todos" :key="i" class="todo-row" :class="`s-${td.status}`">
             <StatusGlyph :status="glyphStatus(td)" />
             <span class="todo-title" :class="{ 'tool-shimmer-text': td.status === 'in_progress' }">{{ td.title }}</span>
           </div>

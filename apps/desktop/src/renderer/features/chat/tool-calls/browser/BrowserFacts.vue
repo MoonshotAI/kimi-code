@@ -23,9 +23,6 @@ const { t } = useI18n();
 </template>
 
 <style scoped>
-.bf-rows dt {
-  user-select: none;
-}
 .bf-chips {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);

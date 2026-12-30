@@ -104,7 +104,7 @@ import {
 } from './tool-calls/browserToolView';
 import { answerFor, clipAskSummary, formatAskQuestionSummary, parseAskBackground, parseAskInput, parseAskOutput, resolveAnswer } from './tool-calls/askUserToolParse';
 import { GOAL_TOOL_KIND, goalHeadline, goalVisibleOutput } from './tool-calls/goalToolOutput';
-import { parseSelectToolsNames, parseSelectToolsResult } from './tool-calls/selectToolsTool';
+import { isSelectToolsCatalogFailure, parseSelectToolsNames, parseSelectToolsResult } from './tool-calls/selectToolsTool';
 import {
   argFallbackText,
   argFilePath,
@@ -165,8 +165,6 @@ export interface TurnSearchContext {
   readonly resolveAgentTaskId?: (toolCallId: string) => string | undefined;
   readonly resolveAgentModel?: (toolCallId: string, agentId?: string) => { display?: string; effort?: string } | undefined;
   readonly resolveAgentTaskState?: (toolCallId: string, agentId: string | undefined) => string | undefined;
-  readonly modelDisplay?: (alias: string | undefined) => string | undefined;
-  readonly subagentEffort?: (effort: string | undefined) => string | undefined;
 }
 
 const LANGUAGE_OVERRIDES: Record<string, string> = {
@@ -1455,7 +1453,7 @@ function pushToolCall(
       if (parsed.unknown.length > 0) summaryParts.push(t('tools.selectTools.unknown', { count: parsed.unknown.length }));
     }
     const rawResultText = tool.resultText ?? tool.output?.join('\n') ?? '';
-    const selectSoft = tool.status === 'error' && /select_tools failed:|tool catalog is unavailable/i.test(rawResultText);
+    const selectSoft = tool.status === 'error' && isSelectToolsCatalogFailure(rawResultText);
     const headerSummary = summaryParts.length > 0
       ? summaryParts.join(' · ')
       : selectSoft
@@ -1776,7 +1774,7 @@ function pushActivityRun(
   ctx: TurnSearchContext,
   state: Map<string, unknown> | undefined,
 ): void {
-  const { t, locale } = ctx;
+  const { t } = ctx;
   const contextOf = (tool: ToolCall) => ctx.browserContexts.get(tool);
   const folded = foldBrowserRetries(items, contextOf);
   const firstKey = items[0] ? activityRunItemKey(items[0]) : '';
@@ -1796,7 +1794,6 @@ function pushActivityRun(
       builder.pushBlock(t(runStatus === 'running' ? 'thinking.streaming' : 'thinking.panelTitle'));
     } else {
       const summary = summarizeActivity(t, items, {
-        locale,
         browser: { contextOf, recovered: folded.recovered },
       });
       summary.headline.forEach((clause, ci) => {

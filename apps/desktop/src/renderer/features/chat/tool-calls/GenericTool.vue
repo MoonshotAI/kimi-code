@@ -78,22 +78,7 @@ const { open } = useToolCardExpansion(props, canExpand);
   overflow-wrap: anywhere;
 }
 .gt-fields {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: var(--tool-panel-gap-item) var(--tool-panel-padding-x);
-  margin: 0 0 var(--tool-panel-gap-block);
-  font: var(--weight-regular) var(--tool-panel-font-size)/var(--tool-panel-line-height) var(--font-mono);
-}
-.gt-fields dt {
-  color: var(--color-text-faint);
-  user-select: none;
-}
-.gt-fields dd {
-  min-width: 0;
-  margin: 0;
-  color: var(--color-text-muted);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  margin-bottom: var(--tool-panel-gap-block);
 }
 .gl {
   display: inline-flex;

@@ -31,7 +31,7 @@ import BrowserSources from './tool-calls/browser/BrowserSources.vue';
 import NotificationCard from './NotificationCard.vue';
 import { createHistoryImageCache, HistoryImageCacheKey, Markdown, tableSelectionContextText } from '../../markdown';
 import { tagImageResolver } from '../../markdown/lib/historyImages';
-import { FetchTurnFileChangesKey, LatestNotifyToolCallIdKey, ModelDisplayKey, NotifyUserEnabledKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveSwarmMembersKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from '../../client/contracts';
+import { FetchTurnFileChangesKey, LatestNotifyToolCallIdKey, NotifyUserEnabledKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveSwarmMembersKey, SelectionContextMenuKey, SessionRatingKey } from '../../client/contracts';
 import { useTurnFileStats } from './useTurnFileStats';
 import { editedFileCount } from '../lib/fileStaleness';
 import type { TurnFileChange } from '../../core/client/types';
@@ -1374,8 +1374,6 @@ const resolveSwarmMembers = inject(ResolveSwarmMembersKey, undefined);
 const resolveAgentTaskId = inject(ResolveAgentTaskIdKey, undefined);
 const resolveAgentModel = inject(ResolveAgentModelKey, undefined);
 const resolveAgentTaskState = inject(ResolveAgentTaskStateKey, undefined);
-const modelDisplay = inject(ModelDisplayKey, undefined);
-const subagentEffort = inject(SubagentEffortKey, undefined);
 const compiledTurnSearch = createTurnSearchIndexCache();
 function historyRowState(turnId: string): Map<string, unknown> | undefined {
   const scopeStates = historyState.get(`transcript:${props.sessionId ?? 'empty'}`) as
@@ -1425,8 +1423,6 @@ const turnSearchContext = computed<TurnSearchContext>(() => ({
   resolveAgentTaskId,
   resolveAgentModel,
   resolveAgentTaskState,
-  modelDisplay,
-  subagentEffort,
 }));
 function searchTurnIndex(turn: ChatTurn, index: number): CompiledSearchSegments {
   return compiledTurnSearch(turn, index, turnSearchContext.value);
@@ -1957,7 +1953,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           @detach="onDetach"
         />
         <BlockList :items="assistantVisibleBlocks(turn)" :item-key="renderBlockKey" :enabled="windowHistory" scope="visible-blocks"><template #default="{ item: blk, index: bi }">
-          <ThinkingBlock v-if="blk.kind === 'thinking'" :data-block-key="renderBlockKey(blk, bi)" :text="blk.thinking" mobile :streaming="isStreamingRenderBlock(turn, blk)" :started-at="blk.startedAt" :duration-ms="blk.durationMs" :instant-reveal="inspector" />
+          <ThinkingBlock v-if="blk.kind === 'thinking'" :data-block-key="renderBlockKey(blk, bi)" :text="blk.thinking" mobile :streaming="isStreamingRenderBlock(turn, blk)" :instant-reveal="inspector" />
           <div v-else-if="blk.kind === 'text' && blk.text" class="msg" :data-block-key="renderBlockKey(blk, bi)"><Markdown :text="blk.text" :streaming="isStreamingRenderBlock(turn, blk)" :state-key="renderBlockKey(blk, bi)" :open-file="panelApi?.openFile" :resolve-file-path="turnFilePathResolver(turn)" :resolve-image="turnImageResolver(turn)" /></div>
           <ActivityRun
             v-else-if="blk.kind === 'activity-run'"

@@ -4,12 +4,11 @@ defineProps<{
   labelDetail?: string | null;
   ariaLabel?: string;
   idle?: boolean;
-  staticLabel?: boolean;
 }>();
 </script>
 
 <template>
-  <div class="working-indicator" :class="{ idle, 'static-label': staticLabel }" role="status" :aria-label="ariaLabel ?? label">
+  <div class="working-indicator" :class="{ idle }" role="status" :aria-label="ariaLabel ?? label">
     <span class="wi-face" aria-hidden="true">
       <span class="wi-eyes">
         <span class="wi-eye wi-eye--left" />

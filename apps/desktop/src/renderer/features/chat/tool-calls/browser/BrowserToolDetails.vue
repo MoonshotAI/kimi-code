@@ -328,17 +328,6 @@ const emptyOutput = computed(() => t(props.running ? 'tools.output.waiting' : 't
 .btd-changes-title {
   color: var(--color-text);
 }
-.btd-change-rows {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: var(--tool-panel-gap-item) var(--tool-panel-padding-x);
-  margin: 0;
-  font-family: var(--font-mono);
-}
-.btd-change-rows dt {
-  color: var(--color-text-faint);
-  user-select: none;
-}
 .btd-change-rows dd {
   display: flex;
   flex-wrap: wrap;

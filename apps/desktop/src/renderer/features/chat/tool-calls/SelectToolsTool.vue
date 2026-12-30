@@ -3,7 +3,7 @@ import { computed, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '../../../ui';
 import type { ToolCall } from '../../../core/client/types';
-import { parseSelectToolsNames, parseSelectToolsResult } from './selectToolsTool';
+import { isSelectToolsCatalogFailure, parseSelectToolsNames, parseSelectToolsResult } from './selectToolsTool';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 import OutputPanel from './OutputPanel.vue';
@@ -15,7 +15,7 @@ const { t } = useI18n();
 
 const status = computed(() => props.tool.status);
 const resultText = computed(() => props.tool.resultText ?? props.tool.output?.join('\n') ?? '');
-const soft = computed(() => status.value === 'error' && /select_tools failed:|tool catalog is unavailable/i.test(resultText.value));
+const soft = computed(() => status.value === 'error' && isSelectToolsCatalogFailure(resultText.value));
 const requested = computed(() => parseSelectToolsNames(props.tool.arg));
 const result = computed(() =>
   status.value !== 'running' && props.tool.resultText !== undefined

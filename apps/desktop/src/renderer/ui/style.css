@@ -572,8 +572,6 @@ html[data-color-scheme="dark"] {
   --tool-panel-gap-block: 8px;
   --tool-panel-gap-item: 4px;
   --tool-panel-top-gap: 6px;
-  --tool-panel-indent: calc(20px + var(--space-2));
-  --tool-panel-sub-indent: calc(14px + var(--space-2));
 
   /* -- focus ring ----------------------------------------------------------- */
   /* The ring's spread width as its own token: anything that must reserve

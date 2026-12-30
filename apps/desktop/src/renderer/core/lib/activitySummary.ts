@@ -136,7 +136,6 @@ function doneClauses(
   live: boolean,
 ): WeightedClause[] {
   const tone: SummaryTone = live ? 'faint' : 'normal';
-  const prefix = live ? t('tools.activity.liveDonePrefix') : '';
   const entries: WeightedClause[] = [];
   for (const kind of order) {
     const acc = byKind.get(kind);
@@ -147,7 +146,7 @@ function doneClauses(
       continue;
     }
     if (kind === OTHER_KIND) continue;
-    const fragments: SummaryFragment[] = [{ text: `${prefix}${doneClauseText(t, kind, acc)}`, tone }];
+    const fragments: SummaryFragment[] = [{ text: doneClauseText(t, kind, acc), tone }];
     if (acc.errors > 0) fragments.push(failedFragment(t, acc.errors, tone));
     entries.push({ clause: { fragments }, weight: weightOf(kind), kind });
   }
@@ -158,11 +157,11 @@ function doneClauses(
   const other = byKind.get(OTHER_KIND);
   if (other) {
     const alone = entries.length === 0;
-    const fragments = restFragments(t, other.count, other.errors, alone, tone, prefix);
+    const fragments = restFragments(t, other.count, other.errors, alone, tone);
     entries.push({ clause: { fragments }, weight: alone ? OTHER_WEIGHT : REST_WEIGHT, kind: OTHER_KIND });
   }
   if (notifications > 0) {
-    const text = `${prefix}${t('tools.group.notifications', { count: notifications })}`;
+    const text = t('tools.group.notifications', { count: notifications });
     entries.push({ clause: { fragments: [{ text, tone }] }, weight: NOTIFICATION_WEIGHT });
   }
   return entries
@@ -211,11 +210,21 @@ function detailText(providers: readonly ActivityClauseProvider[], order: string[
   return lines.length > 0 ? lines.join('\n') : undefined;
 }
 
+const filePathCache = new WeakMap<ActivitySummaryTool, { arg: string; path: string | undefined }>();
+
+function cachedFilePath(tool: ActivitySummaryTool): string | undefined {
+  const hit = filePathCache.get(tool);
+  if (hit && hit.arg === tool.arg) return hit.path;
+  const path = toolFilePath(tool.arg);
+  filePathCache.set(tool, { arg: tool.arg, path });
+  return path;
+}
+
 function fileCount(tools: readonly ActivitySummaryTool[]): number {
   const paths = new Set<string>();
   let unnamed = 0;
   for (const tool of tools) {
-    const path = toolFilePath(tool.arg);
+    const path = cachedFilePath(tool);
     if (path === undefined) unnamed++;
     else paths.add(path);
   }
@@ -227,8 +236,8 @@ function doneClauseText(t: Translator, kind: string, acc: KindAcc): string {
   return t(`tools.group.typed.${kind}.done`, { count: acc.count });
 }
 
-function restFragments(t: Translator, count: number, errors: number, alone: boolean, tone: SummaryTone, prefix = ''): SummaryFragment[] {
-  const text = alone ? `${prefix}${t('tools.group.countOnly', { count })}` : t('tools.group.countOther', { count });
+function restFragments(t: Translator, count: number, errors: number, alone: boolean, tone: SummaryTone): SummaryFragment[] {
+  const text = alone ? t('tools.group.countOnly', { count }) : t('tools.group.countOther', { count });
   const fragments: SummaryFragment[] = [{ text, tone }];
   if (errors > 0) fragments.push(failedFragment(t, errors, tone));
   return fragments;

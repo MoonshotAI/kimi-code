@@ -4,7 +4,6 @@ import { useI18n } from 'vue-i18n';
 import { Icon, Tooltip } from '../../ui';
 import { HistoryStateKey, PinScrollKey } from '../../core/contracts';
 import BlockList from './BlockList.vue';
-import { useHistoryState } from './historyState';
 import { useActivityRunFolding, useDebugContextOverlay } from '../../client/composables';
 import ThinkingBlock from './ThinkingBlock.vue';
 import NotificationCard from './NotificationCard.vue';
@@ -273,8 +272,6 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
               :text="item.thinking"
               :mobile="mobile"
               :streaming="isThinkingStreaming(item)"
-              :started-at="item.startedAt"
-              :duration-ms="item.durationMs"
               :instant-reveal="forceOpen"
             />
             <NotificationCard v-else-if="item.kind === 'notification'" :items="item.items" />
