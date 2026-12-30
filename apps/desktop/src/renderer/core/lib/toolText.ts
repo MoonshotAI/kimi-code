@@ -7,6 +7,7 @@ import { isAbsoluteLocalPath } from './isAbsoluteLocalPath';
 import { normalizeToolName } from './normalizeToolName';
 import { parseToolArg } from './parseToolArg';
 import { basename } from './pathBasename';
+import { readLineRange } from './readOutput';
 
 const TOOL_LABEL_KEYS: Record<string, string> = {
   read: 'tools.label.read',
@@ -354,12 +355,7 @@ export function toolSummary(t: Translator, name: string, arg: string, full = fal
       case 'read': {
         const path = filePath(d);
         if (!path) return fallback();
-        const start = num(d.offset) ?? num(d.line_start) ?? num(d.start_line);
-        const len = num(d.limit) ?? num(d.length);
-        const end = num(d.line_end) ?? num(d.end_line) ?? (start !== undefined && len !== undefined ? start + len : undefined);
-        if (start !== undefined && end !== undefined) return c(`${path}:${start}-${end}`);
-        if (start !== undefined) return c(`${path}:${start}`);
-        return c(path);
+        return c(`${path}${readLineRange(d).range}`);
       }
       case 'readmediafile': {
         const path = filePath(d);
