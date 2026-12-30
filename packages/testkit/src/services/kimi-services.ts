@@ -131,7 +131,7 @@ export interface ManagedModel {
   readonly id: string;
   readonly display_name?: string;
   readonly limit: { readonly context: number };
-  readonly reasoning?: { readonly type: string };
+  readonly reasoning?: { readonly type: string; readonly effort?: { readonly valid: readonly string[]; readonly default?: string } };
 }
 
 type AccountEndpoint = Extract<KimiEndpoint, 'models' | 'user-info' | 'workspaces' | 'usages' | 'workspace-switch' | 'refresh'>;
@@ -141,7 +141,13 @@ export type AccountReply =
   | { readonly status: number; readonly text: string }
   | { readonly disconnect: true };
 
+export interface KimiServiceConfigs {
+  readonly client: Readonly<Record<string, unknown>>;
+  readonly resource: Readonly<Record<string, unknown>>;
+}
+
 export interface KimiServicesOptions {
+  readonly configs?: KimiServiceConfigs;
   readonly storage?: { readonly origin: string; readonly query?: string; readonly omitEtag?: boolean };
   readonly managedModels?: readonly ManagedModel[];
   readonly searchResults?: readonly { readonly title: string; readonly url: string; readonly snippet: string }[];
@@ -780,7 +786,7 @@ class KimiServicesImpl implements KimiServices {
       for (const name of names as string[]) {
         const config = this.configs.findLast((candidate) => candidate.endpoint === request.endpoint && candidate.name === name);
         if (config === undefined) {
-          configs[name] = null;
+          configs[name] = this.standingConfig(request.endpoint, name) ?? null;
           continue;
         }
         config.requested += 1;
@@ -798,12 +804,21 @@ class KimiServicesImpl implements KimiServices {
       return (sink) => respond(sink, 400, { message: 'expected a config name' });
     }
     const config = this.configs.findLast((candidate) => candidate.endpoint === request.endpoint && candidate.name === name);
-    if (config === undefined) return (sink) => respond(sink, 404, { message: `no config named ${name}` });
+    if (config === undefined) {
+      const standing = this.standingConfig(request.endpoint, name);
+      return standing === undefined
+        ? (sink) => respond(sink, 404, { message: `no config named ${name}` })
+        : (sink) => respond(sink, 200, { name, config: standing });
+    }
     config.requested += 1;
     const reply = config.reply;
     return isServiceFailure(reply)
       ? (sink) => respond(sink, reply.status, { message: reply.message })
       : (sink) => respond(sink, 200, { name, config: reply });
+  }
+
+  private standingConfig(endpoint: KimiEndpoint, name: string): unknown {
+    return this.options.configs?.[endpoint === 'client-configs' ? 'client' : 'resource'][name];
   }
 
   private answerTitle(request: ServiceRequest, body: Record<string, unknown>): (sink: PlaybackSink) => void {

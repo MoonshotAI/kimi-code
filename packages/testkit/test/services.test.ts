@@ -645,6 +645,25 @@ describe('fake Kimi services: client and resource configs', () => {
     expect(() => services.verify()).not.toThrow();
   });
 
+  it('answers with the configs it was created with until a test scripts another reply, before and after a reset', async () => {
+    const services = track(createKimiServices({ configs: { client: { survey_popup: { probability: 0.2 } }, resource: { client_banner: { items: [] } } } }));
+
+    const first = await askConfig(services, '/client_configs', { name: 'survey_popup' });
+    const batch = await askConfig(services, '/client_configs/batch', { names: ['survey_popup', 'client_banner'] });
+    const resource = await askConfig(services, '/resource_configs', { name: 'client_banner' });
+    services.clientConfig('survey_popup', { probability: 1 });
+    const scripted = await askConfig(services, '/client_configs', { name: 'survey_popup' });
+    await services.reset();
+    const afterReset = await askConfig(services, '/client_configs', { name: 'survey_popup' });
+
+    expect(await first.json()).toEqual({ name: 'survey_popup', config: { probability: 0.2 } });
+    expect(await batch.json()).toEqual({ survey_popup: { probability: 0.2 }, client_banner: null });
+    expect(await resource.json()).toEqual({ name: 'client_banner', config: { items: [] } });
+    expect(await scripted.json()).toEqual({ name: 'survey_popup', config: { probability: 1 } });
+    expect(await afterReset.json()).toEqual({ name: 'survey_popup', config: { probability: 0.2 } });
+    expect(() => services.verify()).not.toThrow();
+  });
+
   it('answers /client_configs/batch with a name-keyed map and null for unscripted names', async () => {
     const services = track(createKimiServices());
     services.clientConfig('survey_popup', { enable: true });

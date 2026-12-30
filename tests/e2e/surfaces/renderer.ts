@@ -41,6 +41,7 @@ import {
   type SubagentExpectation,
   type SwarmMemberStatus,
   type SwarmModeState,
+  type SwitchOptions,
   type UiExtensionsState,
   type TakeOverAnswer,
   type TaskExpectation,
@@ -468,12 +469,12 @@ const REPLY_FEEDBACK_CONVERSATION = 'Also submit this conversation';
 const REPLY_FEEDBACK_FAILED = 'Couldn’t submit feedback, please try again';
 const RATING_FAILED = /Couldn’t (?:save|remove) your rating|The feedback service denied access/;
 const REPLY_FEEDBACK_REASONS: Readonly<Record<ReplyFeedbackReason, string>> = {
-  incorrect: 'Incorrect or incomplete',
-  missed_instructions: "Didn't follow instructions",
-  off_topic: 'Off-topic or out of scope',
-  lost_context: 'Lost context',
-  slow: 'Slow or stuck',
-  other: 'Other',
+  incorrect_or_incomplete: 'Incorrect or incomplete result',
+  says_one_thing_does_another: 'Says one thing, does another',
+  hallucination: 'Hallucination',
+  reckless_overreach: 'Reckless overreach',
+  didnt_answer_my_question: "Didn't answer my question",
+  troubleshooting_misses_the_point: 'Troubleshooting misses the point',
 };
 const CANCEL = 'Cancel';
 
@@ -481,6 +482,11 @@ export type MenuPage = () => Promise<Page>;
 
 export const WELCOME_DIALOG = 'Welcome to Kimi Code';
 const MODEL_UNAVAILABLE_DIALOG = 'Session model unavailable';
+const MODEL_SWITCH_DIALOG = 'Confirm model switch?';
+const EFFORT_SWITCH_DIALOG = 'Confirm effort switch from ';
+const COMPACT_AND_SWITCH = 'Compact and continue';
+const SWITCH_AS_IS = 'Continue as-is';
+const CONFIRM_SWITCH = 'Confirm switch';
 const CHANGE_MODEL = 'Change model';
 const WIZARD_CONTINUE = 'Continue';
 const ACCOUNT_SIGN_IN_CARD = /^(?:Sign in with Kimi|Kimi Code)\b/;
@@ -2457,8 +2463,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.wait(`the permission mode button to show ${name}`, async () => ((await this.modeButton(name).isVisible()) && !(await choice.isVisible()) ? true : undefined));
   }
 
-  async switchModel(name: string): Promise<void> {
-    await this.pickModel('switchModel()', name, await this.shownModel('switchModel()'));
+  async switchModel(name: string, options?: SwitchOptions): Promise<void> {
+    await this.pickModel('switchModel()', name, await this.shownModel('switchModel()'), options);
   }
 
   async switchModelDuringTurn(name: string): Promise<void> {
@@ -2468,7 +2474,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (await this.idle()) throw new Error(`${verb} needs a running turn, but it ended before the model changed.\n${await this.describe()}`);
   }
 
-  private async pickModel(verb: string, name: string, shown: string): Promise<void> {
+  private async pickModel(verb: string, name: string, shown: string, options?: SwitchOptions): Promise<void> {
     if (shown === name || shown.startsWith(`${name}${MODEL_SUFFIX}`)) {
       throw new Error(`${verb} asked for ${JSON.stringify(name)}, but that is already the model.\n${await this.describe()}`);
     }
@@ -2486,10 +2492,34 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.press(verb, name, choice);
     await this.wait(`the model menu to mark ${name} as chosen`, async () => ((await choice.getAttribute('aria-checked')) === 'true' ? true : undefined));
     await this.closeModelMenu(verb, choice);
+    if (options !== undefined) await this.answerSwitch(verb, MODEL_SWITCH_DIALOG, options);
+    if (options?.asks.choose === 'cancel') {
+      await this.wait(`the model button to still show ${shown}`, async () => ((await this.modelName()) === shown ? true : undefined));
+      return;
+    }
     await this.wait(`the model button to show ${name}`, async () => {
       const now = await this.modelName();
       return now === name || now?.startsWith(`${name}${MODEL_SUFFIX}`) === true ? true : undefined;
     });
+  }
+
+  private async answerSwitch(verb: string, title: string, { asks: { says, choose } }: SwitchOptions): Promise<void> {
+    const dialog = this.page.getByRole('dialog', { name: startingWith(title) });
+    await this.wait(`the ${JSON.stringify(title)} dialog`, async () => ((await dialog.isVisible()) ? true : undefined));
+    const text = squashed(await dialog.textContent());
+    const unexpected = text.includes(says)
+      ? undefined
+      : new Error(`${verb} expected the ${JSON.stringify(title)} dialog to say ${JSON.stringify(says)}, but it says ${JSON.stringify(text)}.\n${await this.describe()}`);
+    const asIs = dialog.getByRole('button', { name: startingWith(SWITCH_AS_IS) });
+    const buttons = {
+      compact: dialog.getByRole('button', { name: startingWith(COMPACT_AND_SWITCH) }),
+      continue: (await asIs.count()) > 0 ? asIs : dialog.getByRole('button', { name: CONFIRM_SWITCH, exact: true }),
+      cancel: dialog.getByRole('button', { name: CANCEL, exact: true }),
+    };
+    const answer = unexpected === undefined ? choose : 'cancel';
+    await this.press(verb, answer, buttons[answer]);
+    await this.wait(`the ${JSON.stringify(title)} dialog to close`, async () => ((await dialog.isVisible()) ? undefined : true));
+    if (unexpected !== undefined) throw unexpected;
   }
 
   async editGlobalInstructions(previous: string, draft: string, action: 'save' | 'discard'): Promise<void> {
@@ -2838,7 +2868,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     return named;
   }
 
-  async setThinkingEffort(effort: string): Promise<void> {
+  async setThinkingEffort(effort: string, options?: SwitchOptions<'continue' | 'cancel'>): Promise<void> {
     const before = await this.shownModel('setThinkingEffort()');
     const wanted = effortLabel(effort);
     const menu = await this.openModelMenu('setThinkingEffort()');
@@ -2861,9 +2891,15 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       await this.closeModelMenu('setThinkingEffort()', row);
       throw new Error(`setThinkingEffort() asked for ${JSON.stringify(effort)}, but the model menu offers only ${JSON.stringify(offered)}.\n${await this.describe()}`);
     }
+    await choice.hover({ timeout: TIMEOUTS.wait });
     await this.press('setThinkingEffort()', wanted, choice);
     await this.wait(`the model menu to show thinking ${wanted}`, async () => ((await this.thinkingShown(row)) === wanted ? true : undefined));
     await this.closeModelMenu('setThinkingEffort()', row);
+    if (options !== undefined) await this.answerSwitch('setThinkingEffort()', EFFORT_SWITCH_DIALOG, options);
+    if (options?.asks.choose === 'cancel') {
+      await this.wait(`the model button to still show ${before}`, async () => ((await this.modelName()) === before ? true : undefined));
+      return;
+    }
     const model = current === effortLabel('off') ? before : before.slice(0, before.lastIndexOf(MODEL_SUFFIX));
     const expected = effort === 'off' ? model : `${model}${MODEL_SUFFIX}${effort === 'on' ? THINKING_ON : wanted}`;
     await this.wait(`the model button to show ${expected}`, async () => ((await this.modelName()) === expected ? true : undefined));
