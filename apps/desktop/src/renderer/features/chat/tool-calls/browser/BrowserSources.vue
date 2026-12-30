@@ -262,7 +262,8 @@ async function copy(url: string): Promise<void> {
   width: 100%;
   max-height: var(--browser-sources-list-max-height);
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-y: auto;
+  overscroll-behavior-x: contain;
   padding: var(--space-1);
   border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--radius-lg);

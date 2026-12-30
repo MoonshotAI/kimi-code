@@ -180,7 +180,8 @@ function toggleTool(name: string): void {
   gap: 4px;
   max-height: 420px;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-y: auto;
+  overscroll-behavior-x: contain;
 }
 
 .cp-row {
