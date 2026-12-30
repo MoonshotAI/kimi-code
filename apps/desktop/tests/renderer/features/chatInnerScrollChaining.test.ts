@@ -109,6 +109,11 @@ describe('chat stream unified hover thin scrollbars', () => {
     expect(sourceOf('features/chat/tool-calls/BashTool.vue')).toContain('--tp-actions-inset: 0px;');
     expect(sourceOf('features/chat/chatInnerScrollbars.ts')).not.toContain('marginRight');
 
+    const tpGlobalCss = sourceOf('features/chat/tool-calls/toolPanel.css');
+    expect(tpGlobalCss).toContain('.tp:hover > .tp-hover-actions');
+    expect(tpGlobalCss).not.toContain('.tool-line:hover .tp-hover-actions');
+    expect(tpGlobalCss).not.toContain('.tool-line:focus-within .tp-hover-actions');
+
     const btnCss = stylesOf('features/chat/tool-calls/ToolPanelHoverActions.vue');
     expect(declValue(ruleBody(btnCss, '.tp-hover-actions'), 'background')).toBeUndefined();
     expect(declValue(ruleBody(btnCss, '.tp-hover-actions'), 'padding-left')).toBeUndefined();
