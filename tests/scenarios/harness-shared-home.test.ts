@@ -12,7 +12,7 @@ const test = base.extend<HomeFixtures & ModelFixtures>({ ...homeFixtures(), ...m
 
 test('lets an embedded host and a server process take turns on one session, freeing it when either one closes or is killed', { timeout: 120_000 }, async ({ testHome, model }) => {
   await model.listen();
-  await writeKimiConfig(testHome.dataDir, { ...fakeModelConfig(model, { type: 'openai' }), defaultPermissionMode: 'yolo' });
+  await writeKimiConfig(testHome.dataDir, { ...fakeModelConfig(model, { type: 'openai' }), defaultPermissionMode: 'yolo', promptPrediction: { enabled: false } });
   model.script(
     say('Embedded first answer.'),
     held('embedded-second', say('Embedded second answer.')),
