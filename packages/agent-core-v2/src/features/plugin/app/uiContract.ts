@@ -89,6 +89,166 @@ export const KNOWN_PLUGIN_ICON_NAME_SET: ReadonlySet<string> = new Set(KNOWN_PLU
 export const isKnownPluginIconName = (name: string): boolean => KNOWN_PLUGIN_ICON_NAME_SET.has(name);
 const FALLBACK_POPULAR_PLUGIN_ICONS = ['plugin', 'activity', 'layers', 'terminal', 'globe'] as const;
 
+export function extractPluginKimiUiClassNames(cssText: string): readonly string[] {
+  const stripped = cssText
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '""');
+  const found = new Set<string>();
+  const preludeRe = /(?:^|[;{}])([^;{}]*)\{/g;
+  const classRe = /(?<![A-Za-z0-9_-])\.((?:kc-[a-z0-9_-]*[a-z0-9]))(?![A-Za-z0-9_-])/g;
+  let preludeMatch: RegExpExecArray | null;
+  while ((preludeMatch = preludeRe.exec(stripped)) !== null) {
+    const prelude = preludeMatch[1] ?? '';
+    let classMatch: RegExpExecArray | null;
+    classRe.lastIndex = 0;
+    while ((classMatch = classRe.exec(prelude)) !== null) {
+      if (classMatch[1]) found.add(classMatch[1]);
+    }
+  }
+  return [...found].toSorted((a, b) => a.localeCompare(b));
+}
+
+export const KNOWN_PLUGIN_KIMI_UI_CLASS_NAMES = [
+  'kc-badge',
+  'kc-badge--danger',
+  'kc-badge--info',
+  'kc-badge--success',
+  'kc-badge--warning',
+  'kc-badge-danger',
+  'kc-badge-info',
+  'kc-badge-success',
+  'kc-badge-warning',
+  'kc-breadcrumb',
+  'kc-breadcrumb-back',
+  'kc-breadcrumb-current',
+  'kc-breadcrumb-sep',
+  'kc-btn',
+  'kc-btn--md',
+  'kc-btn-danger',
+  'kc-btn-ghost',
+  'kc-btn-outline',
+  'kc-btn-primary',
+  'kc-card',
+  'kc-container',
+  'kc-detail-content',
+  'kc-detail-hero',
+  'kc-detail-identity',
+  'kc-detail-section',
+  'kc-detail-section-title',
+  'kc-detail-tagline',
+  'kc-detail-text',
+  'kc-detail-title',
+  'kc-detail-title-line',
+  'kc-empty',
+  'kc-grid',
+  'kc-group',
+  'kc-group-row',
+  'kc-header',
+  'kc-input',
+  'kc-item-icon',
+  'kc-item-icon--lg',
+  'kc-kv',
+  'kc-kv-key',
+  'kc-kv-row',
+  'kc-kv-value',
+  'kc-modal',
+  'kc-modal-backdrop',
+  'kc-modal-foot',
+  'kc-modal-head',
+  'kc-modal-title',
+  'kc-page',
+  'kc-page--full',
+  'kc-page-actions',
+  'kc-page-header',
+  'kc-page-header-left',
+  'kc-page-subtitle',
+  'kc-page-tab',
+  'kc-page-tabs',
+  'kc-page-title',
+  'kc-pill',
+  'kc-pills',
+  'kc-prose',
+  'kc-reveal',
+  'kc-row',
+  'kc-row--static',
+  'kc-row-actions',
+  'kc-row-body',
+  'kc-row-desc',
+  'kc-row-grid',
+  'kc-row-head',
+  'kc-row-list',
+  'kc-row-main',
+  'kc-row-meta',
+  'kc-row-text',
+  'kc-row-title',
+  'kc-row-title-line',
+  'kc-search',
+  'kc-search-icon',
+  'kc-search-input',
+  'kc-section',
+  'kc-section-title',
+  'kc-seg',
+  'kc-seg-item',
+  'kc-select',
+  'kc-status',
+  'kc-status--danger',
+  'kc-status--info',
+  'kc-status--muted',
+  'kc-status--success',
+  'kc-status--warning',
+  'kc-status-dot',
+  'kc-table',
+  'kc-tag',
+  'kc-textarea',
+  'kc-toolbar',
+  'kc-workbench',
+  'kc-workbench-body',
+  'kc-workbench-header',
+  'kc-workbench-item',
+  'kc-workbench-main',
+  'kc-workbench-rail',
+] as const;
+
+export type KnownPluginKimiUiClassName = (typeof KNOWN_PLUGIN_KIMI_UI_CLASS_NAMES)[number];
+export const KNOWN_PLUGIN_KIMI_UI_CLASS_SET: ReadonlySet<string> = new Set(
+  KNOWN_PLUGIN_KIMI_UI_CLASS_NAMES,
+);
+export const isKnownPluginKimiUiClassName = (name: string): boolean =>
+  KNOWN_PLUGIN_KIMI_UI_CLASS_SET.has(name);
+
+const FALLBACK_LAYOUT_KIMI_UI_CLASSES = [
+  'kc-page',
+  'kc-workbench',
+  'kc-workbench-rail',
+  'kc-workbench-main',
+  'kc-page-header',
+  'kc-row-list',
+  'kc-group',
+] as const;
+
+const SEMANTIC_KIMI_UI_CLASS_HINTS: Readonly<Record<string, readonly KnownPluginKimiUiClassName[]>> = {
+  'kc-list': ['kc-row-list', 'kc-row-grid'],
+  'kc-tab': ['kc-page-tab', 'kc-seg-item'],
+  'kc-tabs': ['kc-page-tabs', 'kc-seg'],
+  'kc-segmented': ['kc-seg', 'kc-pills'],
+  'kc-seg-btn': ['kc-seg-item', 'kc-pill'],
+  'kc-sidebar': ['kc-workbench-rail'],
+  'kc-rail': ['kc-workbench-rail'],
+  'kc-nav': ['kc-workbench-rail', 'kc-page-tabs'],
+  'kc-nav-item': ['kc-workbench-item', 'kc-page-tab'],
+  'kc-main': ['kc-workbench-main', 'kc-page'],
+  'kc-body': ['kc-workbench-body', 'kc-row-body'],
+  'kc-content': ['kc-workbench-body', 'kc-detail-content'],
+  'kc-page-body': ['kc-workbench-body', 'kc-page'],
+  'kc-page-content': ['kc-workbench-body', 'kc-detail-content'],
+  'kc-title': ['kc-page-title', 'kc-section-title', 'kc-row-title'],
+  'kc-subtitle': ['kc-page-subtitle', 'kc-row-desc', 'kc-detail-tagline'],
+  'kc-actions': ['kc-page-actions', 'kc-row-actions'],
+  'kc-box': ['kc-group', 'kc-row-list'],
+  'kc-panel': ['kc-workbench', 'kc-page'],
+  'kc-row-between': ['kc-page-header', 'kc-group-row', 'kc-row'],
+};
+
 function editDistance(a: string, b: string): number {
   const dp = Array.from({ length: b.length + 1 }, (_, j) => j);
   for (let i = 1; i <= a.length; i += 1) {
@@ -98,19 +258,71 @@ function editDistance(a: string, b: string): number {
   return dp[b.length]!;
 }
 
+function rankSimilarCatalogNames(input: {
+  readonly target: string;
+  readonly candidates: readonly string[];
+  readonly fallback: readonly string[];
+  readonly limit: number;
+  readonly maxCap: number;
+  readonly tokenSource: string;
+  readonly candidateTokens: (cand: string) => readonly string[];
+  readonly skip?: (cand: string) => boolean;
+}): readonly string[] {
+  const tokens = input.tokenSource.split(/[-_]+/).filter((p) => p.length >= 2);
+  const maxDist = Math.max(2, Math.min(input.maxCap, Math.floor(input.target.length / 2)));
+  const scored: Array<{ readonly name: string; readonly score: number }> = [];
+  for (const cand of input.candidates) {
+    if (input.skip?.(cand)) continue;
+    const dist = editDistance(input.target, cand);
+    const parts = input.candidateTokens(cand);
+    const sub =
+      cand.includes(input.target) ||
+      input.target.includes(cand) ||
+      tokens.some((tok) => parts.includes(tok));
+    if (sub || dist <= maxDist) {
+      scored.push({ name: cand, score: (sub ? 0 : 10) + dist });
+    }
+  }
+  return scored.length === 0
+    ? input.fallback.slice(0, input.limit)
+    : scored
+        .toSorted((a, b) => (a.score !== b.score ? a.score - b.score : a.name.localeCompare(b.name)))
+        .slice(0, input.limit)
+        .map((e) => e.name);
+}
+
+export function suggestSimilarPluginKimiUiClassNames(
+  rawName: string,
+  limit = 4,
+): readonly string[] {
+  const target = rawName.trim().toLowerCase();
+  if (!target) return FALLBACK_LAYOUT_KIMI_UI_CLASSES.slice(0, limit);
+  const direct = SEMANTIC_KIMI_UI_CLASS_HINTS[target];
+  if (direct !== undefined) return direct.slice(0, limit);
+  return rankSimilarCatalogNames({
+    target,
+    candidates: KNOWN_PLUGIN_KIMI_UI_CLASS_NAMES,
+    fallback: FALLBACK_LAYOUT_KIMI_UI_CLASSES,
+    limit,
+    maxCap: 5,
+    tokenSource: target.replace(/^kc-/, ''),
+    candidateTokens: (cand) => cand.slice(3).split(/[-_]+/),
+  });
+}
+
 export function suggestSimilarPluginIconNames(rawName: string, limit = 5): readonly string[] {
   const target = rawName.trim().toLowerCase();
   if (!target) return FALLBACK_POPULAR_PLUGIN_ICONS.slice(0, limit);
-  const tokens = target.split(/[-_]+/).filter((p) => p.length >= 2), maxDist = Math.max(2, Math.min(4, Math.floor(target.length / 2)));
-  const scored: Array<{ readonly name: string; readonly score: number }> = [];
-  for (const c of KNOWN_PLUGIN_ICON_NAMES) {
-    if (c.startsWith('ft-') && !target.startsWith('ft-')) continue;
-    const dist = editDistance(target, c), sub = c.includes(target) || target.includes(c) || tokens.some((tok) => c.split('-').includes(tok));
-    if (sub || dist <= maxDist) scored.push({ name: c, score: (sub ? 0 : 10) + dist });
-  }
-  return scored.length === 0
-    ? FALLBACK_POPULAR_PLUGIN_ICONS.slice(0, limit)
-    : scored.toSorted((a, b) => (a.score !== b.score ? a.score - b.score : a.name.localeCompare(b.name))).slice(0, limit).map((e) => e.name);
+  return rankSimilarCatalogNames({
+    target,
+    candidates: KNOWN_PLUGIN_ICON_NAMES,
+    fallback: FALLBACK_POPULAR_PLUGIN_ICONS,
+    limit,
+    maxCap: 4,
+    tokenSource: target,
+    candidateTokens: (cand) => cand.split('-'),
+    skip: (cand) => cand.startsWith('ft-') && !target.startsWith('ft-'),
+  });
 }
 
 const FORBIDDEN_ORIGIN_CHARS_RE = /[\s\x00-\x1f\x7f;,'"`\\?#@]/;

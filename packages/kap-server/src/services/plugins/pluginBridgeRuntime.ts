@@ -1564,10 +1564,12 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         });
         if (!res || typeof res !== 'object') return null;
         const bytes = typeof res.bytesBase64 === 'string' ? base64ToBytes(res.bytesBase64) : new Uint8Array(0);
+        const mimeType = String(res.mimeType ?? res.type ?? '');
         return {
           name: String(res.name ?? ''),
+          mimeType,
+          type: mimeType,
           size: typeof res.size === 'number' ? res.size : bytes.byteLength,
-          type: String(res.type ?? ''),
           text: typeof res.text === 'string' ? res.text : new TextDecoder().decode(bytes),
           bytes,
         };
