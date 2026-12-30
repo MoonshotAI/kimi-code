@@ -1321,6 +1321,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       return;
     }
     if (event.type === 'message.appended' && (event.source === 'normal' || event.source === 'notify')) {
+      if (event.blocked === true) return;
       if (event.promptId !== undefined && event.message.role === 'user') {
         this.activePrompts.set(event.promptId, event.message);
       }

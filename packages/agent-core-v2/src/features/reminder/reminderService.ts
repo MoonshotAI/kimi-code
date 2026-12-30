@@ -284,6 +284,7 @@ const reminderEffects = fromCallback(({ input }: { input: { readonly runtime: Ag
 
   const unsubscribeLoop = loop.loop.subscribe((event) => {
     if (event.type === 'message.appended') {
+      if (event.blocked === true) return;
       for (const entry of context.stateEntries.values()) {
         entry.state = entry.fold.reduce(entry.state, event.message);
       }

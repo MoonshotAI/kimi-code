@@ -224,6 +224,7 @@ export interface MessageAttributes {
   key?: string;
   origin?: PromptOrigin;
   partial?: true;
+  blocked?: true;
   llmTiming?: {
     llmFirstTokenLatencyMs?: number;
     llmStreamDurationMs?: number;

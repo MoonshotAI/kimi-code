@@ -524,7 +524,9 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       this.eventBus.subscribe(TaskStarted, (e) => this.notifyTaskStarted(e.info)),
     );
     this._register(
-      onLoopEvent(this.eventBus, 'message.appended', ({ message }) => {
+      onLoopEvent(this.eventBus, 'message.appended', (event) => {
+        if (event.blocked === true) return;
+        const { message } = event;
         const origin = message?.role === 'user' ? (message.attributes?.origin as PromptOrigin | undefined) : undefined;
         if (origin?.kind === 'task') void this.notifyTaskNotification(origin).catch(() => undefined);
       }),

@@ -144,7 +144,7 @@ export function timingToStepFields(timing: LlmTiming | undefined): Partial<FoldS
 }
 
 export function stepFinishReason(outcome: StepOutcome): string {
-  if (outcome.type === 'failed') return 'error';
+  if (outcome.type === 'failed' || outcome.type === 'blocked') return 'error';
   if (outcome.type === 'aborted') return 'interrupted';
   if (outcome.type === 'continue') return 'tool_use';
   return 'end_turn';

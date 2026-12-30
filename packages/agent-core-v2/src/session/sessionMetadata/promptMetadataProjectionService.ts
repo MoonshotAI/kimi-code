@@ -69,6 +69,7 @@ export class SessionPromptMetadataProjection
 
   private observe(event: AgentLoopEvent['event']): void {
     if (event.type !== 'message.appended' || event.message === undefined) return;
+    if (event.blocked === true) return;
     if (event.source !== 'normal' && event.source !== 'notify') return;
     if (event.message.role !== 'user') return;
     const text = promptMetadataTextOf({

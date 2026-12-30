@@ -921,6 +921,7 @@ function dispatchCanonicalLoopPrintEvent(writer: PromptTurnWriter, event: LoopEm
     case 'prompt.reminded':
     case 'prompt.steered':
     case 'prompt.submitted':
+    case 'step.starting':
     case 'system_prompt.settled':
     case 'tool.async_ended':
     case 'tool.delta':
@@ -930,6 +931,7 @@ function dispatchCanonicalLoopPrintEvent(writer: PromptTurnWriter, event: LoopEm
     case 'turn.ended':
     case 'turn.resumed':
     case 'turn.started':
+    case 'turn.starting':
       return;
   }
 }

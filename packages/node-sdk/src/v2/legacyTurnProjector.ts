@@ -262,6 +262,7 @@ export function subscribeLegacyTurnEvents(
         return;
       }
       case 'message.appended': {
+        if (event.blocked === true) return;
         if (
           (event.source === 'normal' || event.source === 'notify') &&
           event.message?.role === 'user'
@@ -529,11 +530,13 @@ export function subscribeLegacyTurnEvents(
       case 'prompt.reminded':
       case 'prompt.steered':
       case 'prompt.submitted':
+      case 'step.starting':
       case 'system_prompt.settled':
       case 'tool.async_ended':
       case 'tool.delta':
       case 'tool.started':
       case 'tools.settled':
+      case 'turn.starting':
         return;
     }
   });

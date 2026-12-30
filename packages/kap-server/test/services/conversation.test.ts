@@ -14,14 +14,16 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 import { ContextAppendMessage, ContextClear } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextFoldEvents';
 import type { LoopRecordedEvent } from '@moonshot-ai/agent-core-v2/agent/contextMemory/loopEventFold';
+import { LoopJournal } from '@moonshot-ai/agent-core-v2/agent/loop/journal';
 import { LlmToolsSnapshot } from '@moonshot-ai/agent-core-v2/agent/loop/llmRequestOps';
 import { ConfigUpdate, ProfileBind, WarningIssued } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
 import { TaskStarted } from '@moonshot-ai/agent-core-v2/features/task/agent/taskOps';
 import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/types';
 import { ToolUpdated } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import { EventBusService } from '@moonshot-ai/agent-core-v2/app/event/eventBusService';
-import type { ContentPart, StreamedMessagePart } from '@moonshot-ai/core/llm/message';
-import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
+import { createUserMessage, type ContentPart, type StreamedMessagePart } from '@moonshot-ai/core/llm/message';
+import { createLoop, type LoopEmitted } from '@moonshot-ai/core/loop/index';
+import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
 import { decode1xRecords, type CanonicalReplayFrame } from '@moonshot-ai/agent-core-v2/wire/v1x';
 import { isCrashedTurnEnd, isInterruptedOnResumeContent } from '../../src/services/conversation/canonicalFrames';
 import type { WireRecord } from '@moonshot-ai/agent-core-v2/wire/record';
@@ -2370,6 +2372,108 @@ describe('conversation feed', () => {
       items: [],
     });
     expect(state.anchors).toHaveLength(2);
+  });
+
+  it('matches Live and 1.x Replay step summaries when a step.starting hook blocks', async () => {
+    const wireRecords: WireRecord[] = [];
+    const wire = {
+      append: (entry: WireRecord) => { wireRecords.push(entry); },
+      settled: async () => {},
+    } as unknown as ConstructorParameters<typeof LoopJournal>[0];
+    const journal = new LoopJournal(wire, 'main');
+    const liveEvents: LoopEmitted[] = [];
+    const loop = createLoop({
+      executor: new ToolExecutor([]),
+      hook: {
+        'step.starting': () => ({ blocked: { by: 'guard', reason: 'blocked', message: 'step denied' } }),
+      },
+    });
+    loop.subscribe((event) => {
+      liveEvents.push(event);
+      journal.append(event, clock++);
+    });
+    try {
+      await expect(loop.runTurn(createUserMessage('hello', { promptId: 'p_step_block', origin: { kind: 'user' } })))
+        .resolves.toMatchObject({ type: 'blocked', at: 'step.starting' });
+    } finally {
+      await loop.close();
+      journal.dispose();
+    }
+
+    const liveState = createConversationState('main');
+    liveState.recordsTurnEnds = true;
+    const ended = liveEvents.findLast((event) => event.type === 'turn.ended');
+    const persistedError = {
+      code: 'prompt.blocked',
+      message: 'step denied',
+      name: 'Error2',
+      retryable: false,
+    };
+    for (const [seq, event] of liveEvents.entries()) {
+      reduceConversationFrame(liveState, { seq, time: clock++, event }, event === ended ? persistedError : undefined);
+    }
+    const replayState = createConversationState('main');
+    applyRecords(replayState, wireRecords);
+
+    const liveSteps = liveState.turns[0]?.steps ?? [];
+    const replaySteps = replayState.turns[0]?.steps ?? [];
+    expect(liveSteps).toHaveLength(1);
+    expect(replaySteps).toHaveLength(1);
+    expect(liveSteps[0]).toMatchObject({ index: 1, outcome: 'failed', finish_reason: 'error' });
+    expect(replaySteps[0]).toMatchObject({ index: 1, outcome: 'failed', finish_reason: 'error' });
+    expect(liveSteps[0]?.outcome).toBe(replaySteps[0]?.outcome);
+    expect(liveSteps[0]?.finish_reason).toBe(replaySteps[0]?.finish_reason);
+  });
+
+  it('ignores synthesized blocked message.appended frames and lets turn.ended fold the rejected turn', () => {
+    const state = createConversationState('main');
+    const persistedError = { code: 'prompt.blocked', message: 'no secrets allowed', name: 'Error2', retryable: false };
+    reduceConversationFrame(state, {
+      seq: 1,
+      time: clock++,
+      event: {
+        type: 'turn.started',
+        turnId: 1,
+        trigger: 'normal',
+        startBlocked: true,
+        promptIds: ['p2'],
+      },
+    });
+    reduceConversationFrame(state, {
+      seq: 2,
+      time: clock++,
+      event: {
+        type: 'message.appended',
+        turnId: 1,
+        source: 'normal',
+        promptId: 'p2',
+        blocked: true,
+        message: { role: 'user', content: [], toolCalls: [], attributes: { promptId: 'p2', origin: { kind: 'user' }, blocked: true } },
+      },
+    });
+    expect(state.turns).toEqual([]);
+
+    reduceConversationFrame(state, {
+      seq: 3,
+      time: clock++,
+      event: {
+        type: 'turn.ended',
+        turnId: 1,
+        promptIds: ['p2'],
+        outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked', message: 'no secrets allowed' } },
+      },
+    }, persistedError);
+
+    expect(state.trailingRejectedPrompt).toBe(true);
+    expect(state.turns).toHaveLength(1);
+    expect(state.turns[0]).toMatchObject({
+      turn_number: 1,
+      status: 'ended',
+      outcome: 'failed',
+      end_reason: 'blocked',
+      prompt_ids: ['p2'],
+      items: [],
+    });
   });
 
   it('shows a prompt whose hook gate failed before its turn as an ended failed turn carrying the hook error and its prompt ids', () => {
