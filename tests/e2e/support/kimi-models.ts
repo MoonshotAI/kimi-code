@@ -6,9 +6,9 @@ import { FAKE_PROVIDER_DEFAULTS, kimiModelOptions, PLAIN_MODEL, type FakeProvide
  * surfaces share the engine, so every behavior meets both models without running twice. A scenario about something
  * that depends on the model, such as the request prefix, runs once for each of them on every surface.
  */
-export const COMMON_KIMI_MODELS = ['k3.1-pro', 'k3.2-flash'] as const;
+export const COMMON_MODELS = ['k3.1-pro', 'k3.2-flash'] as const;
 
-export type CommonKimiModel = (typeof COMMON_KIMI_MODELS)[number];
+export type CommonKimiModel = (typeof COMMON_MODELS)[number];
 
 type ScenarioModel = ModelConfig & { readonly maxContextSize: number };
 
@@ -22,7 +22,7 @@ export interface ScenarioModels {
 export const MODEL_WITHOUT_TOOL_LOADING = { ...PLAIN_MODEL, capabilities: ['tool_use'] } as const satisfies FakeProviderOptions;
 
 export function scenarioModels(picked: CommonKimiModel, provider: FakeProviderOptions = {}): ScenarioModels {
-  const main = COMMON_KIMI_MODELS.find((model) => model === provider.modelName) ?? picked;
+  const main = COMMON_MODELS.find((model) => model === provider.modelName) ?? picked;
   return { main: modelConfig(main), other: modelConfig(main === 'k3.1-pro' ? 'k3.2-flash' : 'k3.1-pro') };
 }
 

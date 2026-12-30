@@ -67,7 +67,7 @@ import { startTui } from '../surfaces/tui';
 import { startWeb, WebPageCheckFailure, type DesktopServer } from '../surfaces/web';
 import { checkBrowserToolResults } from './browser';
 import { Diagnostics } from './diagnostics';
-import { COMMON_KIMI_MODELS, scenarioModels, scenarioProvider, scenarioWindow, type CommonKimiModel, type ScenarioModels } from './kimi-models';
+import { COMMON_MODELS, scenarioModels, scenarioProvider, scenarioWindow, type CommonKimiModel, type ScenarioModels } from './kimi-models';
 import { FirstSendObserver } from './first-send';
 import { attachMetric } from './metrics';
 import { checkPastedImages, pastesByRequest, type PastedImage } from './pasted-image';
@@ -130,7 +130,7 @@ export { OUTLIVES_THE_TERMINAL } from './outliving-command';
 export { DIRECT_TERMINAL_WRITE } from './direct-terminal-write';
 export { referencedSession } from './session-reference';
 import { reportedContext } from './context-usage';
-export { COMMON_KIMI_MODELS, MODEL_WITHOUT_TOOL_LOADING, type ScenarioModels } from './kimi-models';
+export { COMMON_MODELS, MODEL_WITHOUT_TOOL_LOADING, type ScenarioModels } from './kimi-models';
 export { reportedContext };
 export { feedbackArchive } from './feedback-archive';
 export { occupyImportedSession } from './imported-session';
@@ -2280,7 +2280,7 @@ const test = base.extend<SurfaceOptions & { session: ScenarioSession }>({
   session: async ({ surface, variant, kimiModel }, use, testInfo) => {
     if (surface === undefined) throw new Error(`The Playwright project must set use.surface to one of: ${ALL_SURFACES.join(', ')}`);
     if (variant !== undefined && VARIANTS[variant] !== surface) throw new Error(`The Playwright project runs ${surface}, but the variant ${variant} belongs to ${VARIANTS[variant]}.`);
-    if (kimiModel === undefined) throw new Error(`The Playwright project must set use.kimiModel to one of: ${COMMON_KIMI_MODELS.join(', ')}`);
+    if (kimiModel === undefined) throw new Error(`The Playwright project must set use.kimiModel to one of: ${COMMON_MODELS.join(', ')}`);
     const session = new ScenarioSession(surface, variant, kimiModel);
     await use(session);
     await session.finish(testInfo);

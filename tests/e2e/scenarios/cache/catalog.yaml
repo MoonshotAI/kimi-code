@@ -157,7 +157,7 @@ entries:
     coverage:
       - kind: kap
         test: tests/scenarios/compaction-cache-recovery.test.ts
-        case: keeps the pending correction across a crash during a question, a smaller window and another restart
+        case: keeps the pending correction across a crash during a question, a switch to a model with a smaller window and another restart
 
   - id: A15
     operation: Keep the pending correction and resume the completed summary across restart after a window-squeezed summary was truncated and retried
@@ -315,7 +315,7 @@ entries:
     coverage:
       - kind: kap
         test: tests/scenarios/prompt-cache.test.ts
-        case: a deferred MCP server behind progressive tool loading
+        case: an MCP server whose tools the model loads itself
 
   - id: C4
     operation: Use a skill or a slash command between two turns

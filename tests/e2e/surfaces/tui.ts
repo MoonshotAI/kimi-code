@@ -77,7 +77,7 @@ import {
 import { mismatch, observe, ObservedMismatch, sameRows } from './observation';
 import { CastRecorder, recordMode, REPLAY_TYPES, SECOND_TERMINAL_CAST, type Recording } from '../support/replay';
 import { productEnv } from './environment';
-import { COMMON_KIMI_MODELS } from '../support/kimi-models';
+import { COMMON_MODELS } from '../support/kimi-models';
 import { describeUsage, usageMismatch, type ShownUsage } from '../support/context-usage';
 import { hasTaskAbove, lastEntryStopsTheTurn, mayRead, pinnedProvesSent, promptBlockedSince, rowsSince, squash, taskDetails, TURN_STOPPED, WORKTREE_FORM_HINT, WORKTREE_FORM_TITLE, worktreeForm, worktreeLayer, worktreePanel, type WorktreeRow } from './tui-evidence';
 import { offlineStubs } from './offline';
@@ -607,7 +607,7 @@ type Settled<T> = { readonly found: T } | { readonly over: Screen };
 const REMOVED_MODEL = new RegExp(`^\\s*${FAKE_PROVIDER_DEFAULTS.alias}(?: thinking)? {2}`);
 
 function namesSessionModel(line: string, models: readonly string[]): boolean {
-  return [...COMMON_KIMI_MODELS, PLAIN_MODEL.modelName, ...models].some((name) => line.includes(name)) || REMOVED_MODEL.test(line);
+  return [...COMMON_MODELS, PLAIN_MODEL.modelName, ...models].some((name) => line.includes(name)) || REMOVED_MODEL.test(line);
 }
 
 function reopenArgs({ relaunch, state }: Reopen): readonly string[] {

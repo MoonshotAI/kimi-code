@@ -1,11 +1,11 @@
 import { kimiModelOptions, read, say, withUsage } from '@moonshot-ai/testkit/model';
 
-import { COMMON_KIMI_MODELS, expect, expectCompactionChain, expectSummary, expectTrailingStub, scenario } from '../../support/scenario';
+import { COMMON_MODELS, expect, expectCompactionChain, expectSummary, expectTrailingStub, scenario } from '../../support/scenario';
 
 const files = { 'a.txt': 'Batch A92\n', 'b.txt': 'Batch B31\n', 'c.txt': 'Batch C76\n' };
 const summaries = ['First batch indexed.', 'Two batches indexed.', 'Index covers all batches.'];
 
-for (const name of COMMON_KIMI_MODELS) {
+for (const name of COMMON_MODELS) {
   const provider = kimiModelOptions(name);
   scenario(
     `keeps the prefix through three automatic compactions in one turn, a restart and manual compaction on ${name}`,

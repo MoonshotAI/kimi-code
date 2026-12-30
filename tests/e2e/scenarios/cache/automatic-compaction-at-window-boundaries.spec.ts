@@ -1,11 +1,11 @@
 import { kimiModelOptions, read, say, withUsage, type KimiModelId } from '@moonshot-ai/testkit/model';
 
-import { COMMON_KIMI_MODELS, expect, expectCompactionChain, expectSummary, scenario } from '../../support/scenario';
+import { COMMON_MODELS, expect, expectCompactionChain, expectSummary, scenario } from '../../support/scenario';
 
 const SMALLER_WINDOW = 'k3-256k';
 
 const windows = [
-  ...COMMON_KIMI_MODELS.map((name) => ({ name, threshold: 891_290 })),
+  ...COMMON_MODELS.map((name) => ({ name, threshold: 891_290 })),
   { name: SMALLER_WINDOW, ratio: 0.7, reserve: 100_000, threshold: 162_144 },
   { name: SMALLER_WINDOW, ratio: 0.7, threshold: 183_501 },
   { name: SMALLER_WINDOW, ratio: 0.85, reserve: 262_144, threshold: 222_823 },
