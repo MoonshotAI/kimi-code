@@ -9,6 +9,7 @@ import {
   InteractionRequestEvent,
   InteractionResolvedEvent,
   makeAgentScopeContext,
+  toKimiErrorPayload,
   type IAgentScopeHandle,
 } from '@moonshot-ai/agent-core-v2';
 import { ContextAppendMessage, ContextClear } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextFoldEvents';
@@ -124,8 +125,6 @@ function applyRecords(state: ConversationState, records: readonly WireRecord[]):
   if (records.some((entry) => entry.type === 'turn.prompt' && typeof entry['trigger'] === 'string')) {
     state.recordsTurnEnds = true;
   }
-  let cancelledActive = false;
-  const finishedBeforeCancel = new Set<string>();
   const runSegment = (segment: readonly WireRecord[]): void => {
     if (segment.length === 0) return;
     const lastPromptIndex = segment.findLastIndex((entry) => entry.type === 'turn.prompt');
@@ -152,15 +151,6 @@ function applyRecords(state: ConversationState, records: readonly WireRecord[]):
           if (Array.isArray(msg.content) && isInterruptedOnResumeContent(msg.content)) continue;
         }
       }
-      if (cancelledActive && frame.event.type === 'tool.ended' && 'outcome' in frame.event) {
-        const outcome = frame.event.outcome as { type?: string; isError?: boolean };
-        const rawToolCallId = (frame.event as { toolCallId?: unknown }).toolCallId;
-        const toolCallId = typeof rawToolCallId === 'string' ? rawToolCallId : '';
-        if (outcome.isError === true && !finishedBeforeCancel.has(toolCallId)) {
-          reduceConversationFrame(state, { ...frame, event: { ...frame.event, outcome: { ...outcome, type: 'aborted' } } as never });
-          continue;
-        }
-      }
       const ev = frame.event as { type: string; turnId?: number; outcome?: { type?: string } };
       const persistedError = ev.type === 'turn.ended' && typeof ev.turnId === 'number' &&
         (ev.outcome?.type === 'blocked' || ev.outcome?.type === 'failed')
@@ -172,10 +162,6 @@ function applyRecords(state: ConversationState, records: readonly WireRecord[]):
   let segment: WireRecord[] = [];
   const flushSegment = (): void => { runSegment(segment); segment = []; };
   for (const entry of records) {
-    if (!cancelledActive && entry.type === 'context.append_loop_event') {
-      const loopRecord = entry['event'] as { type?: string; toolCallId?: string } | undefined;
-      if (loopRecord?.type === 'tool.result' && typeof loopRecord.toolCallId === 'string') finishedBeforeCancel.add(loopRecord.toolCallId);
-    }
     const direct = directFrameOf(entry);
     if (direct !== undefined) {
       flushSegment();
@@ -193,10 +179,6 @@ function applyRecords(state: ConversationState, records: readonly WireRecord[]):
       continue;
     }
     if (entry.type === 'turn.steer' && entry['turnId'] === undefined) {
-      continue;
-    }
-    if (entry.type === 'turn.cancel') {
-      cancelledActive = true;
       continue;
     }
     segment.push(entry);
@@ -1611,6 +1593,48 @@ async function runningTurn(h: FeedHarness): Promise<void> {
 }
 
 describe('conversation feed', () => {
+  it('normalizes live model request failures identically to wire replay (401 with requestId and empty-message 502)', async () => {
+    const authError = { kind: 'auth', message: 'The API key was rejected.', statusCode: 401, requestId: 'req-401', retryable: false };
+    const gatewayError = { kind: 'status', message: '', statusCode: 502, retryable: true };
+    const h = feedHarness([]);
+    await h.dispatcher.restore();
+    await h.feed.ready;
+
+    await h.dispatcher.dispatch({ type: 'turn.prompt', agentId: 'main', turnId: 0, promptId: 'p1', trigger: 'normal', time: 1000 });
+    await h.dispatcher.dispatch({ type: 'context.append_message', agentId: 'main', message: { role: 'user', id: 'p1', content: [{ type: 'text', text: 'hello' }], origin: { kind: 'user' } }, time: 1001 });
+    h.bus.publish(new AgentLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 0, outcome: { type: 'failed', error: authError } } }, 1002), h.agentContext);
+
+    await h.dispatcher.dispatch({ type: 'turn.prompt', agentId: 'main', turnId: 1, promptId: 'p2', trigger: 'normal', time: 1003 });
+    await h.dispatcher.dispatch({ type: 'context.append_message', agentId: 'main', message: { role: 'user', id: 'p2', content: [{ type: 'text', text: 'retry' }], origin: { kind: 'user' } }, time: 1004 });
+    h.bus.publish(new AgentLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 1, outcome: { type: 'failed', error: gatewayError } } }, 1005), h.agentContext);
+
+    const liveErrors = h.feed.turns().map((turn) => turn.error);
+    expect(liveErrors[0]).toMatchObject({
+      code: 'provider.auth_error',
+      status_code: 401,
+      request_id: 'req-401',
+      message: 'The API key was rejected.',
+      retryable: false,
+    });
+    expect(liveErrors[1]).toMatchObject({
+      code: 'provider.api_error',
+      status_code: 502,
+      message: 'HTTP 502 Bad Gateway',
+      retryable: true,
+    });
+
+    const replayed = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'hello'),
+      turnEnded(0, 'failed', { error: toKimiErrorPayload(authError) }),
+      turnPrompt(1, 'p2'),
+      userMessage('p2', 'retry'),
+      turnEnded(1, 'failed', { error: toKimiErrorPayload(gatewayError) }),
+    ]);
+    expect(replayed.turns.map((turn) => turn.error)).toEqual(liveErrors);
+    h.dispatcher.dispose();
+  });
+
   it('publishes turn continuation on live turn.ended frames, REST pages, and replay', async () => {
     const h = feedHarness([]);
     await runningTurn(h);
