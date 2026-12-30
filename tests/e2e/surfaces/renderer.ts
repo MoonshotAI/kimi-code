@@ -3739,8 +3739,11 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
         if (await row.count() !== 1 || !(await row.getByRole('button', { name: 'Open Session', exact: true }).isVisible())) {
           throw new Error(`${verb} needs one linked checkout for ${JSON.stringify(title)}, saw ${JSON.stringify(listed)}.`);
         }
-        const shown = await row.locator('.manage-row__size').innerText({ timeout: TIMEOUTS.wait });
-        if (shown.trim() !== `${size} MB`) throw new Error(`${verb} expected ${size} MB for ${JSON.stringify(title)}, saw ${shown}.`);
+        const shown = await this.wait(`the disk usage of ${JSON.stringify(title)} to finish calculating`, async () => {
+          const label = (await row.locator('.manage-row__size').innerText({ timeout: TIMEOUTS.wait })).trim();
+          return label === 'Calculating…' ? undefined : label;
+        });
+        if (shown !== `${size} MB`) throw new Error(`${verb} expected ${size} MB for ${JSON.stringify(title)}, saw ${shown}.`);
       }
       if (!(await settings.getByText(`Total: ${total} MB.`, { exact: true }).isVisible())) {
         throw new Error(`${verb} expected a total of ${total} MB.\n${await this.describe()}`);
@@ -3761,12 +3764,17 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.wait(`the ${JSON.stringify(WORKTREES_REFRESH)} button of the Worktrees settings`, async () => ((await refresh.isVisible()) && (await refresh.isEnabled()) ? true : undefined));
     await this.press(verb, WORKTREES_REFRESH, refresh);
     const listed = await this.wait(`the ${JSON.stringify(CREATED_WORKTREES)} list to finish refreshing`, async () => {
-      if (await settings.getByText(WORKTREES_LOAD_FAILED, { exact: true }).isVisible()) return { kind: 'failed' as const };
+      if (await settings.getByText(WORKTREES_LOAD_FAILED, { exact: true }).isVisible()) return 'failed';
       if (!(await settings.getByRole('heading', { name: CREATED_WORKTREES, exact: true }).isVisible()) || (await settings.getByText(WORKTREES_LOADING, { exact: true }).isVisible()) || !(await refresh.isEnabled())) return undefined;
-      return { kind: 'listed' as const, shown: await rows.allTextContents() };
+      return 'ready';
     });
-    if (listed.kind === 'failed') throw new Error(`${verb} saw the settings show ${JSON.stringify(WORKTREES_LOAD_FAILED)}.\n${await this.describe()}`);
-    return listed.shown;
+    if (listed === 'failed') throw new Error(`${verb} saw the settings show ${JSON.stringify(WORKTREES_LOAD_FAILED)}.\n${await this.describe()}`);
+    for (const group of await settings.locator('.wtp-group').all()) {
+      const toggle = group.locator('.wtp-group-toggle');
+      if (await toggle.getAttribute('aria-expanded') === 'false') await this.press(verb, 'Expand worktrees', toggle);
+      await group.locator(WORKTREE_ROW).first().waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    }
+    return rows.allTextContents();
   }
 
   async deleteWorktree(choice: 'keep' | 'delete', uncommittedFiles: number): Promise<void> {
@@ -4745,13 +4753,13 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       }
     }
     await this.press('addProvider()', `the ${JSON.stringify(SAVE_PROVIDER)} button`, form.getByRole('button', { name: SAVE_PROVIDER, exact: true }));
-    const refusal = form.getByRole('alert');
+    const refusal = form.getByRole('alert').or(form.locator('.provider-form__error, .pmt-error')).filter({ visible: true }).first();
     const outcome = await this.wait(`the provider list to show ${JSON.stringify(provider.name)} or the form to refuse it`, async () => {
       if ((await row.count()) > 0) return 'listed';
-      return (await refusal.first().isVisible()) ? 'refused' : undefined;
+      return (await refusal.isVisible()) ? 'refused' : undefined;
     });
     if (outcome === 'refused') {
-      const reason = squashed(await refusal.first().textContent());
+      const reason = squashed(await refusal.textContent());
       await this.closeSettings('addProvider()', settings);
       throw new Error(`addProvider() could not save ${JSON.stringify(provider.name)}: the form says ${JSON.stringify(reason)}.\n${await this.describe()}`);
     }

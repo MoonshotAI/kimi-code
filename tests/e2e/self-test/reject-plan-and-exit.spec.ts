@@ -1,12 +1,28 @@
 import { edit, exitPlanMode, say, writePlan } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest } from '../support/scenario';
+import { expect, selfTest, selfTestCase } from '../support/scenario';
 
 const PLAN = '# Cleanup plan\n\n- Delete the history folder\n';
 const PLAN_ON = 'Plan mode is active';
 
 selfTest('rejectPlanAndExit', {
   positive: {
+    'can click the message input after the plan buttons give way to the context ring': selfTestCase(
+      { onlyOn: ['web'], reason: 'Only Web can resize to the small Desktop window used on Windows.' },
+      async ({ product, model }) => {
+        model.script(writePlan(PLAN), exitPlanMode(), say('Ready for a different task.'));
+        await product.resize('small');
+        await product.setPlanMode('on');
+        await product.send('Plan a cleanup.');
+        await product.rejectPlanAndExit();
+        await product.waitIdle();
+        expect(model.requests('main')).toHaveLength(2);
+        await product.send('Change of plans.');
+        await product.waitIdle();
+        await product.expectReply('Ready for a different task.');
+        expect(model.requests('main')[2]?.userTextsSinceReply).toEqual(['Change of plans.']);
+      },
+    ),
     'rejects the plan, ends the turn without asking the model again and turns plan mode off': {
       run: async ({ product, model }) => {
         model.script(writePlan(PLAN), exitPlanMode(), say('Understood, no cleanup.'));

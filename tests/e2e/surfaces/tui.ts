@@ -2590,14 +2590,15 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     }
     const reloaded = rowsShowing(before, SESSION_RELOADED, true);
     const failures = commandFailures(before);
-    const clears = this.screenClears;
     this.queued = [];
     this.turn = undefined;
-    await this.command(RELOAD_COMMAND);
+    await this.type(RELOAD_COMMAND);
+    const beforeSubmit = this.renderProgress();
+    this.write(KEYS.enter);
     let previous: string | undefined;
     const outcome = await this.wait('the CLI to reload the session and finish redrawing it', (screen) => {
       if (commandFailures(screen) > failures) return 'failed' as const;
-      if (this.screenClears <= clears || rowsShowing(screen, SESSION_RELOADED, true) <= reloaded || !this.turnOver(screen)) {
+      if (this.renderProgress() <= beforeSubmit || rowsShowing(screen, SESSION_RELOADED, true) <= reloaded || !this.turnOver(screen) || composerText(screen) !== '') {
         previous = undefined;
         return undefined;
       }
@@ -4897,18 +4898,20 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     await this.pressAndSettle(KEYS.toggleDetails, label, shown, (screen) => rowsAfterLatestUserMessage(screen).join('\n'), idle);
   }
 
+  private renderProgress(): number {
+    return process.platform === 'win32' ? this.received : this.frames;
+  }
+
   private async pressAndSettle(key: string, label: string, shown: Screen, rowsOf: (screen: Screen) => string, idle: boolean): Promise<Screen | undefined> {
     if (idle && composerText(shown) === '') return this.pressBeforeBarrier(key, label, shown, rowsOf);
     const before = rowsOf(shown);
-    const frames = this.frames;
-    const received = this.received;
+    const beforePress = this.renderProgress();
     this.write(key);
-    const rendered = (): boolean => (process.platform === 'win32' ? this.received > received : this.frames > frames);
     let quiet: string | undefined;
     const outcome = await this.wait(label, (screen) => {
       const rows = rowsOf(screen);
       if (rows !== before) return { screen };
-      if (!rendered()) return undefined;
+      if (this.renderProgress() <= beforePress) return undefined;
       if (quiet === rows) return { unchanged: true } as const;
       quiet = rows;
       return undefined;
