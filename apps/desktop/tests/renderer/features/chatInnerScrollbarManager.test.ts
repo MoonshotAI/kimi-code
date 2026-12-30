@@ -267,4 +267,59 @@ describe('chatInnerScrollbars overlay manager', () => {
     expect(track.style.top).toBe('109px');
     expect(track.style.height).toBe('100px');
   });
+
+  it('keeps thumb and button host hover state across yielded strip and scrollbar track, and clears on leave and dispose', () => {
+    const outer = document.createElement('div');
+    outer.className = 'panes chat-scroll';
+    outer.getBoundingClientRect = () => rectOf(0, 0, 800, 700);
+    const panel = document.createElement('div');
+    panel.className = 'tp';
+    panel.getBoundingClientRect = () => rectOf(100, 100, 500, 200);
+    const body = document.createElement('div');
+    body.className = 'tp-body';
+    body.getBoundingClientRect = () => rectOf(112, 108, 476, 184);
+    const innerEl = document.createElement('div');
+    innerEl.className = 'bash-cmd';
+    innerEl.style.overflowY = 'auto';
+    Object.defineProperty(innerEl, 'scrollHeight', { get: () => 600, configurable: true });
+    Object.defineProperty(innerEl, 'clientHeight', { get: () => 100, configurable: true });
+    innerEl.getBoundingClientRect = () => rectOf(130, 108, 400, 100);
+    const text = document.createElement('span');
+    innerEl.appendChild(text);
+    body.appendChild(innerEl);
+    panel.appendChild(body);
+    outer.appendChild(panel);
+    document.body.appendChild(outer);
+    const dispose = installChatInnerScrollbars(outer);
+    disposers.push(() => { dispose(); outer.remove(); });
+    flushRaf();
+
+    const track = findTrack()!;
+    text.dispatchEvent(pe('pointermove', { bubbles: true, clientX: 200, clientY: 150 }));
+    flushRaf();
+    expect(track.classList.contains('is-visible')).toBe(true);
+    expect(panel.classList.contains('is-inner-sb-hover')).toBe(true);
+
+    panel.dispatchEvent(pe('pointermove', { bubbles: true, clientX: 565, clientY: 120 }));
+    flushRaf();
+    expect(track.classList.contains('is-visible')).toBe(true);
+    expect(panel.classList.contains('is-inner-sb-hover')).toBe(true);
+
+    outer.dispatchEvent(pe('pointerleave', { bubbles: false }));
+    track.dispatchEvent(pe('pointerenter', { bubbles: false }));
+    flushRaf();
+    expect(track.classList.contains('is-visible')).toBe(true);
+    expect(panel.classList.contains('is-inner-sb-hover')).toBe(true);
+
+    track.dispatchEvent(pe('pointerleave', { bubbles: false }));
+    flushRaf();
+    expect(track.classList.contains('is-visible')).toBe(false);
+    expect(panel.classList.contains('is-inner-sb-hover')).toBe(false);
+
+    text.dispatchEvent(pe('pointermove', { bubbles: true, clientX: 200, clientY: 150 }));
+    flushRaf();
+    expect(panel.classList.contains('is-inner-sb-hover')).toBe(true);
+    dispose();
+    expect(panel.classList.contains('is-inner-sb-hover')).toBe(false);
+  });
 });

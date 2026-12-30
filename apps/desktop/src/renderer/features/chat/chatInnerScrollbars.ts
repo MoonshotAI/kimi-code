@@ -9,6 +9,7 @@ const SCROLL_REVEAL_MS = 900;
 
 interface InnerEntry {
   el: HTMLElement;
+  buttonHost: HTMLElement | null;
   trackAnchor: HTMLElement | null;
   track: HTMLDivElement;
   thumb: HTMLDivElement;
@@ -44,6 +45,7 @@ export function installChatInnerScrollbars(outer: HTMLElement): () => void {
 
   const entries = new Map<HTMLElement, InnerEntry>();
   let hoveredEl: HTMLElement | null = null;
+  let activeButtonHosts = new Set<HTMLElement>();
   let rafId = 0;
   let discoveryDirty = true;
   let disposed = false;
@@ -84,6 +86,7 @@ export function installChatInnerScrollbars(outer: HTMLElement): () => void {
     const ac = new AbortController();
     const entry: InnerEntry = {
       el,
+      buttonHost: el.closest<HTMLElement>('.tp'),
       trackAnchor: el.closest<HTMLElement>('.bash-boxes') ?? el.closest<HTMLElement>('.tp'),
       track,
       thumb,
@@ -182,6 +185,7 @@ export function installChatInnerScrollbars(outer: HTMLElement): () => void {
     const topBound = Math.max(outerRect.top, 0);
     const bottomBound = Math.min(outerRect.bottom, dockTop, view.innerHeight);
 
+    const nextActiveButtonHosts = new Set<HTMLElement>();
     for (const entry of entries.values()) {
       const { el } = entry;
       const hasOverflow = isScrollableInner(el);
@@ -211,7 +215,18 @@ export function installChatInnerScrollbars(outer: HTMLElement): () => void {
         entry.visible = visible;
         entry.track.classList.toggle('is-visible', visible);
       }
+      if ((hoveredEl === el || entry.hoverTrack || entry.dragging) && entry.buttonHost) {
+        nextActiveButtonHosts.add(entry.buttonHost);
+      }
     }
+
+    for (const host of activeButtonHosts) {
+      if (!nextActiveButtonHosts.has(host)) host.classList.remove('is-inner-sb-hover');
+    }
+    for (const host of nextActiveButtonHosts) {
+      if (!activeButtonHosts.has(host)) host.classList.add('is-inner-sb-hover');
+    }
+    activeButtonHosts = nextActiveButtonHosts;
   };
 
   const onPointerOver = (event: PointerEvent): void => {
@@ -225,6 +240,23 @@ export function installChatInnerScrollbars(outer: HTMLElement): () => void {
         break;
       }
       node = node.parentElement;
+    }
+    if (!next) {
+      const x = event.clientX;
+      const y = event.clientY;
+      let bestArea = Number.POSITIVE_INFINITY;
+      for (const entry of entries.values()) {
+        const host = entry.buttonHost;
+        if (!host || !isScrollableInner(entry.el)) continue;
+        const hr = host.getBoundingClientRect();
+        if (x >= hr.left && x <= hr.right && y >= hr.top && y <= hr.bottom) {
+          const area = hr.width * hr.height;
+          if (area < bestArea) {
+            bestArea = area;
+            next = entry.el;
+          }
+        }
+      }
     }
     if (hoveredEl !== next) {
       hoveredEl = next;
@@ -267,6 +299,7 @@ export function installChatInnerScrollbars(outer: HTMLElement): () => void {
   mo?.observe(outer, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class'] });
 
   outer.addEventListener('pointerover', onPointerOver, { passive: true });
+  outer.addEventListener('pointermove', onPointerOver, { passive: true });
   outer.addEventListener('pointerleave', onOuterLeave, { passive: true });
   outer.addEventListener('scroll', onCaptureScroll, { capture: true, passive: true });
   view.addEventListener('blur', onOuterLeave);
@@ -281,12 +314,15 @@ export function installChatInnerScrollbars(outer: HTMLElement): () => void {
     ro?.disconnect();
     mo?.disconnect();
     outer.removeEventListener('pointerover', onPointerOver);
+    outer.removeEventListener('pointermove', onPointerOver);
     outer.removeEventListener('pointerleave', onOuterLeave);
     outer.removeEventListener('scroll', onCaptureScroll, true);
     view.removeEventListener('blur', onOuterLeave);
     view.removeEventListener('resize', scheduleSync);
     for (const entry of entries.values()) removeEntry(entry);
     entries.clear();
+    for (const host of activeButtonHosts) host.classList.remove('is-inner-sb-hover');
+    activeButtonHosts.clear();
     layer.remove();
   };
 }

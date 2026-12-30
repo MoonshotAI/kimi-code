@@ -105,29 +105,31 @@ describe('chat stream unified hover thin scrollbars', () => {
     expect(sourceOf('features/chat/tool-calls/ReadTool.vue')).not.toMatch(/<ToolPanel[^>]*>\s*<ToolPanelHoverActions/);
     expect(sourceOf('features/chat/tool-calls/EditTool.vue')).not.toMatch(/<ToolPanel[^>]*>\s*<ToolPanelHoverActions/);
 
-    expect(sourceOf('features/chat/tool-calls/ToolPanelHoverActions.vue')).toContain('right: var(--tp-actions-inset, var(--tool-panel-padding-x));');
-    expect(sourceOf('features/chat/tool-calls/BashTool.vue')).toContain('--tp-actions-inset: 0px;');
-    expect(sourceOf('features/chat/chatInnerScrollbars.ts')).not.toContain('marginRight');
+    expect(sourceOf('features/chat/tool-calls/ToolPanelHoverActions.vue')).toContain('right: var(--tp-actions-inset, calc(var(--space-2) - var(--p-hairline)));');
+    expect(sourceOf('features/chat/tool-calls/ToolPanelHoverActions.vue')).toContain('top: var(--tp-actions-top, calc(var(--space-2) - var(--p-hairline)));');
+    expect(sourceOf('features/chat/tool-calls/BashTool.vue')).toContain('--tp-actions-inset: calc(var(--space-2) - var(--tool-panel-padding-x) - var(--p-hairline));');
+    expect(sourceOf('features/chat/chatInnerScrollbars.ts')).not.toContain('marginRight =');
 
     const tpGlobalCss = sourceOf('features/chat/tool-calls/toolPanel.css');
     expect(tpGlobalCss).toContain('.tp:hover > .tp-hover-actions');
+    expect(tpGlobalCss).toContain('.tp.is-inner-sb-hover > .tp-hover-actions');
+    expect(tpGlobalCss).toContain('.tp:has(> .tp-hover-actions :focus-visible) > .tp-hover-actions');
+    expect(tpGlobalCss).not.toContain('.tp:focus-within > .tp-hover-actions');
     expect(tpGlobalCss).not.toContain('.tool-line:hover .tp-hover-actions');
-    expect(tpGlobalCss).not.toContain('.tool-line:focus-within .tp-hover-actions');
+    expect(tpGlobalCss).not.toContain('clip-path');
 
     const btnCss = stylesOf('features/chat/tool-calls/ToolPanelHoverActions.vue');
     const wrapRule = ruleBody(btnCss, '.tp-hover-actions');
     expect(declValue(wrapRule, 'background')).toBeUndefined();
     expect(declValue(wrapRule, 'background-color')).toBeUndefined();
     expect(declValue(wrapRule, 'padding-left')).toBeUndefined();
-    expect(declValue(wrapRule, 'top')).toContain('var(--tool-panel-line-height) / 2 - 11px');
     expect(ruleBody(btnCss, '.tp-hover-actions :deep(.ui-icon-button.ui-icon-button)')).toContain('background-color: var(--color-bg);');
     expect(ruleBody(btnCss, '.tp-hover-actions :deep(.ui-icon-button.ui-icon-button.is-pressed)')).toContain('background-color: var(--color-bg);');
     expect(btnCss).toMatch(/ui-icon-button:hover:not\(:disabled\)[\s\S]*?\{[^}]*background-color:\s*var\(--color-surface\)/);
     expect(btnCss).not.toContain('var(--color-fill-2)');
     expect(sourceOf('features/chat/tool-calls/ToolPanelHoverActions.vue').match(/tooltip-placement="bottom"/g)).toHaveLength(2);
-    expect(sourceOf('features/chat/tool-calls/BashTool.vue')).toContain('--tp-actions-top: calc(var(--tool-panel-line-height) / 2 - 11px);');
-    expect(tpGlobalCss).toMatch(/\.tp:hover\s*>\s*\.tp-body\.scroll[^{]*\{[^}]*clip-path:\s*inset\(0 30px 0 0\)/);
-    expect(tpGlobalCss).toMatch(/\.bash-boxes\s*>\s*\.bash-sec:hover\s*>\s*\.tp-body\s*>\s*\.bash-cmd[^{]*\{[^}]*clip-path:\s*inset\(0 56px 0 0\)/);
+    expect(tpGlobalCss).toMatch(/\.tp:has\(> \.tp-hover-actions\)\s*>\s*\.tp-body\.scroll\s*\{[^}]*margin-right:/);
+    expect(tpGlobalCss).toMatch(/\.bash-boxes\s*>\s*\.bash-sec:has\(> \.tp-hover-actions\)\s*>\s*\.tp-body\s*>\s*\.bash-cmd[\s\S]*?\{[^}]*margin-right:/);
     expect(tpGlobalCss).not.toContain('mask-image');
     expect(sourceOf('features/chat/chatInnerScrollbars.ts')).toContain("el.closest<HTMLElement>('.bash-boxes') ?? el.closest<HTMLElement>('.tp')");
   });

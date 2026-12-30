@@ -60,8 +60,8 @@ onBeforeUnmount(() => clearTimeout(resetTimer));
 <style scoped>
 .tp-hover-actions {
   position: absolute;
-  top: var(--tp-actions-top, calc(var(--tool-panel-padding-y) + var(--tool-panel-line-height) / 2 - 11px));
-  right: var(--tp-actions-inset, var(--tool-panel-padding-x));
+  top: var(--tp-actions-top, calc(var(--space-2) - var(--p-hairline)));
+  right: var(--tp-actions-inset, calc(var(--space-2) - var(--p-hairline)));
   z-index: 3;
   display: inline-flex;
   align-items: center;

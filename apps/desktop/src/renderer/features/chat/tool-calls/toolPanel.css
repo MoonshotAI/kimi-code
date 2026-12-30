@@ -96,21 +96,19 @@
 }
 
 .tp:hover > .tp-hover-actions,
-.tp:focus-within > .tp-hover-actions {
+.tp.is-inner-sb-hover > .tp-hover-actions,
+.tp:has(> .tp-hover-actions :focus-visible) > .tp-hover-actions {
   opacity: 1;
   pointer-events: auto;
 }
 
-.tp:hover > .tp-body.scroll,
-.tp:focus-within > .tp-body.scroll {
-  clip-path: inset(0 30px 0 0);
+.tp:has(> .tp-hover-actions) > .tp-body.scroll {
+  margin-right: calc(var(--space-2) + var(--space-2) + 22px - var(--tool-panel-padding-x) - var(--p-hairline));
 }
 
-.bash-boxes > .bash-sec:hover > .tp-body > .bash-cmd,
-.bash-boxes > .bash-sec:hover > .tp-body > .op,
-.bash-boxes > .bash-sec:focus-within > .tp-body > .bash-cmd,
-.bash-boxes > .bash-sec:focus-within > .tp-body > .op {
-  clip-path: inset(0 56px 0 0);
+.bash-boxes > .bash-sec:has(> .tp-hover-actions) > .tp-body > .bash-cmd,
+.bash-boxes > .bash-sec:has(> .tp-hover-actions) > .tp-body > .op {
+  margin-right: calc(var(--tp-actions-inset, 0px) + 48px + var(--space-2));
 }
 
 @media (hover: none), (pointer: coarse) {

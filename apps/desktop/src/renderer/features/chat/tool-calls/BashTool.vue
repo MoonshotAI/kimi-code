@@ -143,8 +143,8 @@ watch(
 }
 .bash-boxes > .tp,
 .bash-boxes > .tp.flush.compact {
-  --tp-actions-inset: 0px;
-  --tp-actions-top: calc(var(--tool-panel-line-height) / 2 - 11px);
+  --tp-actions-inset: calc(var(--space-2) - var(--tool-panel-padding-x) - var(--p-hairline));
+  --tp-actions-top: calc(var(--space-2) - var(--tool-panel-padding-y) - var(--p-hairline));
   position: relative;
   padding: 0;
   gap: 0;
@@ -154,7 +154,7 @@ watch(
   overflow: visible;
 }
 .bash-boxes > .tp.flush.compact.has-divider {
-  --tp-actions-top: calc(var(--tool-panel-padding-y) + var(--tool-panel-line-height) / 2 - 11px);
+  --tp-actions-top: calc(var(--space-2) - var(--p-hairline));
   margin-top: calc(-1 * var(--space-1));
   padding-top: var(--space-2);
   border-top: var(--p-hairline) solid var(--color-line);
