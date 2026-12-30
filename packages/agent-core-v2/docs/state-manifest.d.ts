@@ -27,7 +27,7 @@
 // references become '(circular)', and class instances collapse to a '(ClassName)'
 // marker — the wire shape of an entry is the JSON projection of the type here.
 //
-// Index (App: 0 keys · Workspace: 7 keys · Session: 9 keys · Agent: 62 keys)
+// Index (App: 0 keys · Workspace: 7 keys · Session: 9 keys · Agent: 61 keys)
 //   App
 //   Workspace
 //     workspaceDirs.fileDirs               src/project/projectDirs/projectDirsService.ts
@@ -107,7 +107,6 @@
 //     toolSelect                                        src/features/toolSelect/toolSelectOps.ts
 //     tower                                             src/features/tower/towerOps.ts
 //     tower.owner                                       src/features/tower/towerOps.ts
-//     turn                                              src/agent/loop/turnOps.ts
 //     userTool                                          src/agent/userTool/userToolOps.ts
 //     workdirMove                                       src/features/worktree/agent/workdirMoveOps.ts
 
@@ -1105,19 +1104,6 @@ export interface AgentStateSnapshot {
     readonly messageCount: number;
     readonly historyHash: string;
   } | undefined;
-  // src/agent/loop/turnOps.ts
-  // replayable · durable — folds: ContextAppendLoopEvent, TurnPrompt, TurnSteer, ToolsSettled, ContextUndo, ContextApplyCompaction, ContextClear, TurnCancel, TurnEnded
-  'turn': /* TurnModelState — packages/agent-core-v2/src/agent/loop/turnOps.ts */ {
-    readonly nextTurnId: number;
-    readonly cancelledTurnIds: readonly number[];
-    readonly anchorTurnIds: readonly number[];
-    readonly lastEnded?: {
-      readonly turnId: number;
-      readonly reason: 'completed' | 'cancelled' | 'failed' | 'blocked';
-      readonly durationMs?: number;
-      readonly endedAt?: number;
-    };
-  };
   // src/agent/media/mediaResolverService.ts
   'media.budgetDropped': Set<string>;
   'media.resolved': Map<string, /* ContentPart — packages/core/src/llm/message.ts */ /* TextPart — packages/core/src/llm/message.ts */ {
@@ -1207,8 +1193,8 @@ export interface AgentStateSnapshot {
     readonly rules: readonly /* PermissionRule — packages/agent-core-v2/src/agent/permissionRules/permissionRules.ts */ {
       readonly scope: /* PermissionRuleScope — packages/agent-core-v2/src/agent/permissionRules/permissionRules.ts */ 'project' | 'user' | 'managed' | 'turn-override' | 'session-runtime';
       readonly pattern: string;
-      readonly reason?: string;
       readonly decision: /* PermissionRuleDecision — packages/agent-core-v2/src/agent/permissionRules/permissionRules.ts */ 'allow' | 'deny' | 'ask';
+      readonly reason?: string;
     }[];
     readonly sessionApprovalRulePatterns: readonly string[];
   };
@@ -1243,7 +1229,7 @@ export interface AgentStateSnapshot {
     readonly name: string;
     readonly description: string;
     readonly parameters: Record<string, unknown>;
-    readonly disclosure?: 'deferred' | 'inline';
+    readonly disclosure?: 'inline' | 'deferred';
   }>;
   // src/features/autoReview/autoReviewEvents.ts
   // replayable · durable — folds: AutoReviewAncestryRecorded
@@ -1417,7 +1403,7 @@ export interface AgentStateSnapshot {
       readonly description: string;
       readonly parameters: Record<string, unknown>;
       readonly source: /* ToolSource — packages/agent-core-v2/src/tool/toolContract.ts */ 'user' | 'builtin' | 'mcp';
-      readonly disclosure?: 'deferred' | 'inline';
+      readonly disclosure?: 'inline' | 'deferred';
       readonly origin: 'initial' | 'runtime';
     }[] | undefined;
     readonly current: readonly /* ToolSelectTool — packages/agent-core-v2/src/features/toolSelect/toolSelectOps.ts */ {
@@ -1425,7 +1411,7 @@ export interface AgentStateSnapshot {
       readonly description: string;
       readonly parameters: Record<string, unknown>;
       readonly source: /* ToolSource — packages/agent-core-v2/src/tool/toolContract.ts */ 'user' | 'builtin' | 'mcp';
-      readonly disclosure?: 'deferred' | 'inline';
+      readonly disclosure?: 'inline' | 'deferred';
       readonly origin: 'initial' | 'runtime';
     }[];
     readonly changes: readonly /* ToolSelectChange — packages/agent-core-v2/src/features/toolSelect/toolSelectOps.ts */ {
@@ -1434,7 +1420,7 @@ export interface AgentStateSnapshot {
         readonly description: string;
         readonly parameters: Record<string, unknown>;
         readonly source: /* ToolSource — packages/agent-core-v2/src/tool/toolContract.ts */ 'user' | 'builtin' | 'mcp';
-        readonly disclosure?: 'deferred' | 'inline';
+        readonly disclosure?: 'inline' | 'deferred';
         readonly origin: 'initial' | 'runtime';
       }[];
       readonly removed: readonly /* ToolSelectTool — packages/agent-core-v2/src/features/toolSelect/toolSelectOps.ts */ {
@@ -1442,7 +1428,7 @@ export interface AgentStateSnapshot {
         readonly description: string;
         readonly parameters: Record<string, unknown>;
         readonly source: /* ToolSource — packages/agent-core-v2/src/tool/toolContract.ts */ 'user' | 'builtin' | 'mcp';
-        readonly disclosure?: 'deferred' | 'inline';
+        readonly disclosure?: 'inline' | 'deferred';
         readonly origin: 'initial' | 'runtime';
       }[];
     }[];
@@ -1451,7 +1437,7 @@ export interface AgentStateSnapshot {
       readonly description: string;
       readonly parameters: Record<string, unknown>;
       readonly source: /* ToolSource — packages/agent-core-v2/src/tool/toolContract.ts */ 'user' | 'builtin' | 'mcp';
-      readonly disclosure?: 'deferred' | 'inline';
+      readonly disclosure?: 'inline' | 'deferred';
       readonly origin: 'initial' | 'runtime';
     }[];
   };

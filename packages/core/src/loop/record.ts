@@ -94,25 +94,9 @@ function withTask(notify: readonly UserMessage[], toolCallId: string, message: U
 
 type AppendedRecord = Extract<LoopRecord, { type: 'message.appended' }>;
 
-function consumedTrigger(unfinished: UnfinishedTurn, event: AppendedRecord): boolean {
-  if (unfinished.message === undefined || event.source !== unfinished.trigger) return false;
-  const promptId = unfinished.message.attributes?.promptId;
-  return promptId === undefined || event.promptId === promptId;
-}
-
-function withoutTrigger(unfinished: UnfinishedTurn): UnfinishedTurn {
-  const { message: _, ...rest } = unfinished;
-  return rest;
-}
-
 function appended(state: LoopRecordState, event: AppendedRecord): LoopRecordState {
   const current = state.unfinished;
-  let unfinished = current;
-  if (current?.turnId === event.turnId) {
-    unfinished = event.message === undefined ? current : { ...current, appended: true as const };
-    if (consumedTrigger(current, event)) unfinished = withoutTrigger(unfinished);
-  }
-  if (event.message === undefined) return withUnfinished(state, unfinished);
+  const unfinished = current?.turnId === event.turnId ? { ...current, appended: true as const } : current;
   const consumed = event.source !== 'tool' && event.message.role === 'user' ? taskOf(event.message) : undefined;
   const notify = consumed === undefined
     ? state.notify
@@ -149,7 +133,6 @@ export function loopProjection(): Projection<LoopRecordState, LoopRecord> {
               stepUnfinished: false,
               appended: false,
               ...(event.promptOnly === true ? { promptOnly: true } : {}),
-              ...(event.trigger !== 'continue' && event.message !== undefined ? { message: event.message } : {}),
             },
           };
         case 'step.started':

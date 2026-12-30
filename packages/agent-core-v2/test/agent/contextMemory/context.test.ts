@@ -32,7 +32,7 @@ import {
   readContextCompactionShapeInput,
 } from '#/agent/contextMemory/contextOps';
 import { type ContextMessage } from '#/agent/contextMemory/types';
-import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '#/agent/loop/history';
+import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '#/wire/v1x/index';
 import {
   closeTrailingOpenToolExchange,
   INHERITED_IN_FLIGHT_TOOL_OUTPUT,
@@ -87,7 +87,7 @@ describe('Agent context', () => {
       },
     );
 
-    expect(context.history().map(({ role, origin }) => ({ role, origin }))).toEqual([
+    expect(context.messages().map(({ role, attributes }) => ({ role, origin: attributes?.origin }))).toEqual([
       { role: 'user', origin: { kind: 'user' } },
       { role: 'user', origin: { kind: 'injection', variant: 'host' } },
       { role: 'assistant', origin: undefined },
@@ -273,7 +273,7 @@ describe('Agent context', () => {
       },
     );
 
-    expect(context.history()).toHaveLength(4);
+    expect(context.messages()).toHaveLength(4);
     expect(ctx.project()).toEqual([
       {
         role: 'user',
@@ -322,7 +322,7 @@ describe('Agent context', () => {
     );
     ctx.appendUserMessage([{ type: 'text', text: 'safe followup' }]);
 
-    expect(context.history()).toHaveLength(3);
+    expect(context.messages()).toHaveLength(3);
     expect(ctx.project()).toEqual([
       {
         role: 'user',
@@ -417,7 +417,7 @@ describe('Agent context', () => {
       },
     );
 
-    expect(context.history().map((message) => message.role)).toEqual(['user', 'assistant', 'user']);
+    expect(context.messages().map((message) => message.role)).toEqual(['user', 'assistant', 'user']);
     expect(ctx.project().map((message) => message.role)).toEqual([
       'user',
       'assistant',
@@ -467,12 +467,11 @@ describe('Agent context', () => {
     const dispatched = vi.spyOn(ctx.dispatcher, 'dispatch');
     try {
       await ctx.rpc.clearContext({});
-      expect(context.history()).toEqual([]);
+      expect(context.messages()).toEqual([]);
       expect(tokenCounting.get()).toMatchObject({ size: 0, measured: 0 });
       expect(dispatched.mock.calls.map(([event]) => event.type)).toEqual([
         'context.clear',
         'agent.status.updated',
-        'context.spliced',
       ]);
     } finally {
       dispatched.mockRestore();
@@ -497,7 +496,7 @@ describe('Agent context', () => {
 
     ctx.appendUserMessage([{ type: 'text', text: 'next user prompt'.repeat(20) }]);
 
-    const pendingMessages = context.history().slice(-1);
+    const pendingMessages = context.messages().slice(-1);
     expect(tokenCounting.get().size).toBe(
       tokenCounting.get().measured + estimateTokensForMessages(pendingMessages),
     );
@@ -528,7 +527,7 @@ describe('Agent context', () => {
       },
     );
 
-    const pendingMessages = context.history().slice(-1);
+    const pendingMessages = context.messages().slice(-1);
     expect(tokenCounting.get().measured).toBe(1_280);
     expect(tokenCounting.get().size).toBe(
       1_280 + estimateTokensForMessages(pendingMessages),
@@ -554,7 +553,7 @@ describe('Agent context', () => {
     ctx.appendUserMessage([{ type: 'text', text: 'pending one'.repeat(20) }]);
     ctx.appendUserMessage([{ type: 'text', text: 'pending two'.repeat(20) }]);
 
-    const messages = context.history();
+    const messages = context.messages();
     const tailEstimate = estimateTokensForMessages(messages.slice(2));
 
     expect(tokenCounting.get()).toEqual({
@@ -617,7 +616,7 @@ describe('Agent context', () => {
 
     await ctx.undoHistory(1);
 
-    const surviving = context.history();
+    const surviving = context.messages();
     expect(surviving.map((m) => m.role)).toEqual(['user', 'assistant']);
     expect(tokenCounting.get()).toEqual({ size: 1_000, measured: 1_000, estimated: 0 });
   });
@@ -629,7 +628,7 @@ describe('Agent context', () => {
 
     await ctx.undoHistory(1);
 
-    expect(context.history().map((m) => m.role)).toEqual(['user', 'assistant']);
+    expect(context.messages().map((m) => m.role)).toEqual(['user', 'assistant']);
     expect(tokenCounting.get()).toEqual({ size: 1_000, measured: 1_000, estimated: 0 });
   });
 
@@ -650,7 +649,7 @@ describe('Agent context', () => {
       },
     );
 
-    expect(context.history().map((m) => m.role)).toEqual([
+    expect(context.messages().map((m) => m.role)).toEqual([
       'user',
       'assistant',
       'user',
@@ -660,7 +659,7 @@ describe('Agent context', () => {
 
     await ctx.undoHistory(1);
 
-    expect(context.history().map((m) => m.role)).toEqual(['user', 'assistant']);
+    expect(context.messages().map((m) => m.role)).toEqual(['user', 'assistant']);
   });
 
   it('keeps un-owned injection messages from the undone turn in the rebuilt context', async () => {
@@ -683,7 +682,7 @@ describe('Agent context', () => {
 
     await ctx.undoHistory(1);
 
-    expect(context.history()).toEqual([
+    expect(context.messages().map((entry) => contextFromHistoryEntry(entry))).toEqual([
       expect.objectContaining({
         role: 'user',
         content: [{ type: 'text', text: 'earlier question' }],
@@ -711,10 +710,12 @@ describe('Agent context', () => {
     });
     await ctx.untilTurnEnd();
 
-    expect(context.history()).toMatchObject([
+    expect(context.messages()).toMatchObject([
       {
-        origin: { kind: 'user' },
-        id: expect.any(String),
+        attributes: {
+          origin: { kind: 'user' },
+          promptId: expect.any(String),
+        },
         content: [{ type: 'text', text: `inspect this image ${caption}` }],
       },
       { role: 'assistant' },
@@ -722,7 +723,7 @@ describe('Agent context', () => {
 
     await ctx.undoHistory(1);
 
-    expect(context.history()).toEqual([]);
+    expect(context.messages()).toEqual([]);
   });
 
   describe('notification projection', () => {

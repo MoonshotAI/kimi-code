@@ -50,6 +50,7 @@ selfTest('rejectPlanAndExit', {
       },
     },
     'fails when an ordinary approval is pending, not a plan review': {
+      outsideGit: 'An edit asks here on every system.',
       workspace: { 'b.txt': 'old\n' },
       run: async ({ product, model, workspace }) => {
         model.script(edit({ path: 'b.txt', old_string: 'old', new_string: 'new' }), say('Edited b.txt.'));

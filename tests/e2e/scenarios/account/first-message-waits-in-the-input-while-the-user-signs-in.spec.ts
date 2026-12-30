@@ -14,7 +14,7 @@ scenario(
   },
   async ({ product, model, kimi, configure }) => {
     model.script(say('Signed in; here is the plan.'));
-    await configure((config) => ({ ...config, defaultModel: undefined, models: undefined, providers: undefined }));
+    await configure(({ extra, promptPrediction }) => ({ extra, promptPrediction }));
     await product.restart();
 
     await product.sendWithoutSignIn(FIRST);

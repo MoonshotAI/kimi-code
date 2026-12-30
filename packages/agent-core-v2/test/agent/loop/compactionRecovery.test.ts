@@ -1,7 +1,8 @@
+import { restore1x } from '../../wire/v1x/restore';
 import { expect, it } from 'vitest';
 
 import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
-import { restoreLoopJournal } from '#/agent/loop/journal';
+
 import type { WireRecord } from '#/wire/record';
 
 const loop = (event: LoopRecordedEvent): WireRecord => ({ type: 'context.append_loop_event', event });
@@ -25,7 +26,7 @@ it.each([false, true])('keeps parallel tool results in call order, with follow-u
     ...corrections, compact,
   ];
   const snapshot = structuredClone(records);
-  const messages = restoreLoopJournal(records).input.messages!;
+  const messages = restore1x(records).input.messages!;
   expect(messages.filter(m => m.role === 'tool')).toMatchObject([
     { toolCallId: 'a', attributes: { isError: true } },
     { toolCallId: 'b', content: [{ type: 'text', text: 'second result' }] },
@@ -43,7 +44,7 @@ it('uses the recorded tool reply exactly once when replaying an older compaction
     ...start, { type: 'context.append_message', message: tool }, user('Keep this.'),
     { type: 'context.apply_compaction', compactedCount: 1, summary: 'Earlier work.' },
   ];
-  const messages = restoreLoopJournal(records).input.messages!;
+  const messages = restore1x(records).input.messages!;
   expect(messages.filter(m => m.role === 'tool')).toMatchObject([tool]);
   expect(messages.at(-1)).toMatchObject({ role: 'user', content: [{ type: 'text', text: 'Keep this.' }] });
 });

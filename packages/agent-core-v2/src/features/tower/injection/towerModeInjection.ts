@@ -1,7 +1,7 @@
 import { Service } from '#/_base/di/service';
+import { stateReminderVariant } from '#/features/reminder/folds';
 import type { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IFlagService } from '#/app/flag/flag';
 import { IAgentTowerService, TOWER_FLAG_ID } from '#/features/tower/tower';
 import TOWER_MODE_EXIT_REMINDER from './tower-mode-exit-reminder.md?raw';
@@ -35,7 +35,10 @@ export class TowerModeInjection extends Service {
           if (injectedPositions.length === 0 || lastDisclosure === TOWER_MODE_EXIT_DISCLOSURE) {
             return TOWER_MODE_FULL_REMINDER;
           }
-          const variant = towerModeReminderVariant(injectedAt, this.context.history());
+          const variant = stateReminderVariant(injectedAt, this.context.messages(), {
+            fullRefreshTurns: TOWER_MODE_FULL_REFRESH_TURNS,
+            dedupMinTurns: TOWER_MODE_DEDUP_MIN_TURNS,
+          });
           if (variant === 'full') return TOWER_MODE_FULL_REMINDER;
           if (variant === 'sparse') return TOWER_MODE_SPARSE_REMINDER;
           return undefined;
@@ -45,30 +48,3 @@ export class TowerModeInjection extends Service {
   }
 }
 
-type TowerModeReminderVariant = 'full' | 'sparse';
-
-function towerModeReminderVariant(
-  injectedAt: number | null,
-  history: readonly ContextMessage[],
-): TowerModeReminderVariant | null {
-  if (injectedAt === null) return 'full';
-  let assistantTurnsSince = 0;
-  for (let i = injectedAt + 1; i < history.length; i++) {
-    const message = history[i];
-    if (message === undefined) continue;
-    if (message.role === 'assistant') {
-      assistantTurnsSince += 1;
-      continue;
-    }
-    if (
-      message.role === 'user' &&
-      message.origin?.kind !== 'injection' &&
-      assistantTurnsSince >= 1
-    ) {
-      return 'full';
-    }
-  }
-  if (assistantTurnsSince >= TOWER_MODE_FULL_REFRESH_TURNS) return 'full';
-  if (assistantTurnsSince >= TOWER_MODE_DEDUP_MIN_TURNS) return 'sparse';
-  return null;
-}

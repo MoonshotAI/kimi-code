@@ -13,7 +13,7 @@ import { Event } from '#/_base/event';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { AgentLoopService } from '#/agent/loop/loopService';
-import { onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentTaskService } from '#/features/task/agent/task';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
@@ -129,7 +129,7 @@ describe('subagent task reminders and btw request parity', () => {
 
   function childWrote(text: string): Promise<void> {
     return new Promise((resolve) => {
-      const subscription = onCoreLoopEvent(ctx.get(ISessionEventBus), 'llm.delta.part', (event) => {
+      const subscription = onLoopEvent(ctx.get(ISessionEventBus), 'llm.delta.part', (event) => {
         if (event.part.type !== 'text' || !event.part.text.includes(text)) return;
         subscription.dispose();
         resolve();
@@ -216,7 +216,7 @@ describe('subagent task reminders and btw request parity', () => {
         expect(request.view.tools.some((tool) => tool.name === 'TaskOutput')).toBe(true);
         expect(taskReminders(request.view.messages)).toEqual([wrapSystemReminder(SUBAGENT_BACKGROUND_TASK_NOTICE)]);
       }
-      expect(taskReminders(child.accessor.get(IAgentLoopService).history())).toHaveLength(1);
+      expect(taskReminders(child.accessor.get(IAgentLoopService).messages())).toHaveLength(1);
     },
   );
 
@@ -250,13 +250,13 @@ describe('subagent task reminders and btw request parity', () => {
       const restored = lifecycle.handleOf(restoredContext.agentId)!;
       expect(restoredContext.generation).not.toBe(originalContext.generation);
       expect(restored.accessor.get(IAgentLoopService).data().profileName).toBe('coder');
-      const history = restored.accessor.get(IAgentLoopService).history();
+      const history = restored.accessor.get(IAgentLoopService).messages();
       expect(taskReminders(history)).toHaveLength(hasReminder ? 1 : 0);
 
       await runPrompt(restored);
 
       expect(taskReminders(model().request(0).view.messages)).toHaveLength(1);
-      expect(restored.accessor.get(IAgentLoopService).history().slice(0, history.length)).toEqual(history);
+      expect(restored.accessor.get(IAgentLoopService).messages().slice(0, history.length)).toEqual(history);
     },
   );
 
@@ -292,7 +292,7 @@ describe('subagent task reminders and btw request parity', () => {
             hook: () => {
               compactContext(loop, {
                 summary: 'The child still needs to finish the task.',
-                compactedCount: loop.history().length,
+                compactedCount: loop.messages().length,
                 tokensBefore: 1000,
               });
             },
@@ -303,21 +303,21 @@ describe('subagent task reminders and btw request parity', () => {
       const child = await createDirectChild();
       const context = child.accessor.get(IAgentLoopService);
       await runPrompt(child);
-      expect(taskReminders(context.history())).toHaveLength(1);
+      expect(taskReminders(context.messages())).toHaveLength(1);
       if (!insideStep) {
         compactContext(context,{
           summary: 'The child still needs to finish the task.',
-          compactedCount: context.history().length,
+          compactedCount: context.messages().length,
           tokensBefore: 1000,
         });
       }
-      expect(taskReminders(context.history())).toHaveLength(insideStep ? 1 : 0);
+      expect(taskReminders(context.messages())).toHaveLength(insideStep ? 1 : 0);
 
       await runPrompt(child, 'finish the task');
 
       expect(model().requests()).toHaveLength(2);
       expect(taskReminders(model().request(1).view.messages)).toHaveLength(1);
-      expect(taskReminders(context.history())).toHaveLength(1);
+      expect(taskReminders(context.messages())).toHaveLength(1);
     },
   );
 
@@ -375,7 +375,7 @@ describe('subagent task reminders and btw request parity', () => {
     loop.flushReminders();
 
     expect(list).toHaveBeenCalled();
-    expect(taskReminders(child.accessor.get(IAgentLoopService).history())).toHaveLength(1);
+    expect(taskReminders(child.accessor.get(IAgentLoopService).messages())).toHaveLength(1);
   });
 
   it('keeps btw system, tools and inherited history identical to main', async () => {
@@ -387,9 +387,9 @@ describe('subagent task reminders and btw request parity', () => {
     main.accessor.get(IAgentPermissionModeService).setMode('yolo');
     model().script(call('Write', { path: '/tmp/fork-tool-result-note.txt', content: 'probe' }, { id: 'call_write' }));
     await runPrompt(main);
-    const projectedToolResult = main.accessor.get(IAgentLoopService).history()
+    const projectedToolResult = main.accessor.get(IAgentLoopService).messages()
       .find((message) => message.role === 'tool' && message.toolCallId === 'call_write');
-    expect(projectedToolResult?.note).toBeDefined();
+    expect(projectedToolResult?.attributes?.note).toBeDefined();
     expect(projectedToolResult?.content.some((part) => part.type === 'text' && part.text.includes('<system>'))).toBe(false);
     main.accessor.get(IAgentLoopService).update({ activeToolNames: ['Read', 'Grep', 'Glob'] });
     const childId = await ctx.get(ISessionBtwService).start();
@@ -397,9 +397,9 @@ describe('subagent task reminders and btw request parity', () => {
 
     await runPrompt(child);
 
-    const childToolResult = child.accessor.get(IAgentLoopService).history()
+    const childToolResult = child.accessor.get(IAgentLoopService).messages()
       .find((message) => message.role === 'tool' && message.toolCallId === 'call_write');
-    expect(childToolResult?.note).toBeDefined();
+    expect(childToolResult?.attributes?.note).toBeDefined();
     expect(childToolResult?.content.some((part) => part.type === 'text' && part.text.includes('<system>'))).toBe(false);
 
     const parentReq = model().request(1).view;
@@ -477,7 +477,7 @@ describe('subagent task reminders and btw request parity', () => {
     const context = main.accessor.get(IAgentLoopService);
     compactContext(context,{
       summary: 'The main agent still needs to finish the task.',
-      compactedCount: context.history().length,
+      compactedCount: context.messages().length,
       tokensBefore: 1000,
     });
     const afterCompaction = await ctx.get(ISessionBtwService).start();
@@ -573,7 +573,7 @@ describe('subagent task reminders and btw request parity', () => {
     expect(model().requests('subagent')).toHaveLength(1);
     const agentResult = ctx
       .get(IAgentLoopService)
-      .history()
+      .messages()
       .filter((message) => message.role === 'tool' && message.toolCallId === 'call_agent')
       .flatMap((message) => message.content)
       .map((part) => (part.type === 'text' ? part.text : ''))

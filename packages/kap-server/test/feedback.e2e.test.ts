@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as timerPromisesSetTimeout } from 'node:timers/promises';
 
-import { closeSessionById, IOAuthService, ISessionExportService, ITelemetryService, MAIN_AGENT_ID, sessionDirOf } from '@moonshot-ai/agent-core-v2';
+import { closeSessionById, getLiveSessionById, IAgentLifecycleService, IAgentLoopService, IOAuthService, ISessionExportService, ITelemetryService, MAIN_AGENT_ID, sessionDirOf } from '@moonshot-ai/agent-core-v2';
 import { createPacProxyDispatcher } from '@moonshot-ai/agent-core-v2/_base/utils/proxy';
 import {
   FileTokenStorage,
@@ -1704,6 +1704,56 @@ alternate = ""
       result.release();
     }
     await completedTurn(session.id, 'The helper has finished.');
+  });
+
+  it('includes a background helper whose first model request starts only after the parent turn has ended', async () => {
+    const { data: session } = await request<{ id: string }>('POST', '/sessions', { metadata: { cwd: home } });
+    let releaseHelper!: () => void;
+    const helperGate = new Promise<void>((resolve) => { releaseHelper = resolve; });
+    let markHelperGated!: () => void;
+    const helperGated = new Promise<void>((resolve) => { markHelperGated = resolve; });
+    const liveSession = getLiveSessionById(server.core.accessor, session.id)!;
+    const watch = liveSession.accessor.get(IAgentLifecycleService).onDidCreateScope(({ handle }) => {
+      if (handle.id === MAIN_AGENT_ID) return;
+      handle.accessor.get(IAgentLoopService).addLoopHook({
+        point: 'turn.starting',
+        hook: async () => {
+          markHelperGated();
+          await helperGate;
+          return undefined;
+        },
+      });
+    });
+    model.script(
+      withRequestId('late-delegate', delegate(true)),
+      withRequestId('late-parent-reply', say('Parent finished first.')),
+      say('Helper finished.'),
+    );
+    managed.script(held('late-helper-request', withRequestId('late-helper-reply', say('Helper reply.'))));
+    const helperRequest = model.hold('late-helper-request');
+    try {
+      const base = `/sessions/${session.id}`;
+      await request('POST', `${base}/prompts`, { content: [{ type: 'text', text: 'Start a gated background helper.' }], permission_mode: 'yolo' });
+      await helperGated;
+      const parent = await completedTurn(session.id, 'Parent finished first.');
+      releaseHelper();
+      await helperRequest.reached();
+      const rating = await request('POST', '/feedback', { kind: 'turn', session_id: session.id, turn_id: parent.turn_id, rating: 'up' });
+      expect(rating.code).toBe(0);
+      expect(created().at(-1)).toMatchObject({ info: {
+        request_id: 'late-parent-reply',
+        participating_models: [
+          { role: 'step', model_id: 'stub', is_kfc: false, step: 1 },
+          { role: 'step', model_id: 'stub', is_kfc: false, step: 2 },
+          { role: 'subagent', model_id: 'different-model', is_kfc: true, step: 2 },
+        ],
+      } });
+    } finally {
+      releaseHelper();
+      helperRequest.release();
+      watch.dispose();
+    }
+    await completedTurn(session.id, 'Helper finished.');
   });
 
   it('forwards valid trimmed contact on global create and turn detail update, omits when absent, and rejects invalid or overlong values', async () => {

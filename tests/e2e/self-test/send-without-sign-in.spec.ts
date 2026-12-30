@@ -9,7 +9,7 @@ selfTest('sendWithoutSignIn', {
     'asks the user to sign in and sends nothing while no model is configured, then sends after the user signs in': {
       kimiAccount: true,
       run: async ({ product, model, configure }) => {
-        await configure((config) => ({ ...config, defaultModel: undefined, models: undefined, providers: undefined }));
+        await configure(({ extra, promptPrediction }) => ({ extra, promptPrediction }));
         await product.restart();
         await product.sendWithoutSignIn(FIRST);
         expect(model.requests('main')).toHaveLength(0);

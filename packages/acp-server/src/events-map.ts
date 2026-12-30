@@ -13,17 +13,16 @@ import {
 } from '@agentclientprotocol/sdk';
 import { isWindowsAbsolutePath } from '@moonshot-ai/agent-core-v2/_base/utils/paths';
 import { isDaemonFileUrl } from '@moonshot-ai/agent-core-v2/agent/media/mediaRef';
-import type { AgentEvent, ToolResultEvent } from '@moonshot-ai/agent-core-v2/events';
 import type {
+  AgentEvent,
   AssistantDeltaEvent,
   ThinkingDeltaEvent,
-} from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
-import type {
   ToolCallDeltaEvent,
   ToolCallStartedEvent,
+  ToolInputDisplay,
+  ToolResultEvent,
   ToolUpdatedEvent,
-} from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
-import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInputDisplay';
+} from '@moonshot-ai/kimi-code-sdk';
 import type { TurnOutcome } from '@moonshot-ai/core/loop/index';
 
 import { type AcpImage, displayBlockToAcpContent, toolResultToAcpContent } from './convert';

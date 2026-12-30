@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import type { LoopEmitted, LoopTurn } from '@moonshot-ai/core/loop/index';
+
 import { allowMissing } from '../helpers.js';
 import type { EventRegistration } from '../types.js';
 
@@ -12,59 +14,12 @@ interface StreamEventRegistration {
 
 type AgentEventRegistration = EventRegistration | StreamEventRegistration;
 
-export const turnStartedEventSchema = z.object({
-  type: z.literal('turn.started'),
-  time: z.number().optional(),
-  turnId: z.number(),
-  origin: allowMissing(z.unknown()),
-  prompt: z.string().optional(),
-  promptId: z.string().optional(),
-});
-
-export const turnEndedEventSchema = z.object({
-  type: z.literal('turn.ended'),
-  time: z.number().optional(),
-  turnId: z.number(),
-  reason: z.enum(['completed', 'cancelled', 'failed', 'blocked']),
-  error: z.unknown().optional(),
-  durationMs: z.number().optional(),
-  interruptReason: z
-    .enum(['user_cancelled', 'aborted', 'max_steps', 'error', 'filtered', 'blocked'])
-    .optional(),
-  requestId: z.string().optional(),
-  continuation: z.enum(['turn', 'background', 'none']).optional(),
-});
-
-const turnStepRetryingAttemptSchema = z.object({
-  failedAttempt: z.number(),
-  nextAttempt: z.number(),
-  maxAttempts: z.number(),
-  delayMs: z.number(),
-});
-
-export const turnStepRetryingEventSchema = turnStepRetryingAttemptSchema.extend({
-  type: z.literal('turn.step.retrying'),
-  time: z.number().optional(),
-  turnId: z.number(),
-  step: z.number(),
-  stepId: z.string().optional(),
-  errorName: z.string(),
-  errorMessage: z.string(),
-  statusCode: z.number().optional(),
-});
-
-export const assistantDeltaEventSchema = z.object({
-  type: z.literal('assistant.delta'),
-  time: z.number().optional(),
-  turnId: z.number(),
-  delta: z.string(),
-});
-
-export const thinkingDeltaEventSchema = z.object({
-  type: z.literal('thinking.delta'),
-  time: z.number().optional(),
-  turnId: z.number(),
-  delta: z.string(),
+export const agentLoopEventSchema = z.object({
+  type: z.literal('agent.loop.event'),
+  agentId: z.string(),
+  time: z.number(),
+  event: z.looseObject({ type: z.string() }),
+  turn: z.looseObject({ id: z.number() }).optional(),
 });
 
 export const toolCallStartedEventSchema = z.object({
@@ -77,15 +32,6 @@ export const toolCallStartedEventSchema = z.object({
   args: allowMissing(z.unknown()),
   description: z.string().optional(),
   display: z.unknown().optional(),
-});
-
-export const toolCallDeltaEventSchema = z.object({
-  type: z.literal('tool.call.delta'),
-  time: z.number().optional(),
-  turnId: z.number(),
-  toolCallId: z.string(),
-  name: z.string().optional(),
-  argumentsPart: z.string().optional(),
 });
 
 export const toolUpdatedEventSchema = z.object({
@@ -191,13 +137,14 @@ export const agentStatusUpdatedEventSchema = z.looseObject({
 });
 
 export interface AgentEventPayloads {
-  'turn.started': z.infer<typeof turnStartedEventSchema>;
-  'turn.ended': z.infer<typeof turnEndedEventSchema>;
-  'turn.step.retrying': z.infer<typeof turnStepRetryingEventSchema>;
-  'assistant.delta': z.infer<typeof assistantDeltaEventSchema>;
-  'thinking.delta': z.infer<typeof thinkingDeltaEventSchema>;
+  'agent.loop.event': {
+    readonly type: 'agent.loop.event';
+    readonly agentId: string;
+    readonly time: number;
+    readonly event: LoopEmitted;
+    readonly turn?: LoopTurn;
+  };
   'tool.call.started': z.infer<typeof toolCallStartedEventSchema>;
-  'tool.call.delta': z.infer<typeof toolCallDeltaEventSchema>;
   'tool.updated': z.infer<typeof toolUpdatedEventSchema>;
   'tool.result': z.infer<typeof toolResultEventSchema>;
   'prompt.completed': z.infer<typeof promptCompletedEventSchema>;
@@ -216,13 +163,13 @@ export interface AgentEventPayloads {
 export type AgentEventName = keyof AgentEventPayloads;
 
 export const agentEvents = {
-  'turn.started': { kind: 'stream', name: 'events', type: 'turn.started', schema: turnStartedEventSchema },
-  'turn.ended': { kind: 'stream', name: 'events', type: 'turn.ended', schema: turnEndedEventSchema },
-  'turn.step.retrying': { kind: 'stream', name: 'events', type: 'turn.step.retrying', schema: turnStepRetryingEventSchema },
-  'assistant.delta': { kind: 'stream', name: 'events', type: 'assistant.delta', schema: assistantDeltaEventSchema },
-  'thinking.delta': { kind: 'stream', name: 'events', type: 'thinking.delta', schema: thinkingDeltaEventSchema },
+  'agent.loop.event': {
+    kind: 'stream',
+    name: 'events',
+    type: 'agent.loop.event',
+    schema: agentLoopEventSchema,
+  },
   'tool.call.started': { kind: 'stream', name: 'events', type: 'tool.call.started', schema: toolCallStartedEventSchema },
-  'tool.call.delta': { kind: 'stream', name: 'events', type: 'tool.call.delta', schema: toolCallDeltaEventSchema },
   'tool.updated': { kind: 'stream', name: 'events', type: 'tool.updated', schema: toolUpdatedEventSchema },
   'tool.result': { kind: 'stream', name: 'events', type: 'tool.result', schema: toolResultEventSchema },
   'prompt.completed': { kind: 'stream', name: 'events', type: 'prompt.completed', schema: promptCompletedEventSchema },
