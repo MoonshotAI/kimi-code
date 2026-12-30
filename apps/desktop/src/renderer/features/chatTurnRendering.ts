@@ -201,6 +201,8 @@ export function latestNotifyToolCallId(turns: readonly ChatTurn[]): string | und
   return undefined;
 }
 
+const STANDALONE_TOOL_KINDS = new Set(['task', 'agentswarm']);
+
 export function assistantRenderBlocks(turn: ChatTurn, options?: { notifyUserEnabled?: boolean }): AssistantRenderBlock[] {
   const blocks = turnBlocks(turn);
   const rendered: AssistantRenderBlock[] = [];
@@ -238,7 +240,7 @@ export function assistantRenderBlocks(turn: ChatTurn, options?: { notifyUserEnab
       block.kind === 'tool' &&
       !block.tool.mcpAuth &&
       !rendersProgressRow(block, options?.notifyUserEnabled) &&
-      normalizeToolName(block.tool.name) !== 'task'
+      !STANDALONE_TOOL_KINDS.has(normalizeToolName(block.tool.name))
     ) {
       run.push({ kind: 'tool', tool: block.tool, sourceIndex, debug: block.debug });
       return;

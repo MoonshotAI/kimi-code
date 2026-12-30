@@ -316,9 +316,9 @@ describe('extractTurnSearchSegments', () => {
     expect(countInTurn(swarmTurn, 'Track Reviewer', baseOpts)).toBe(1);
     expect(countInTurn(swarmTurn, '01', baseOpts)).toBe(1);
     expect(countInTurn(swarmTurn, 'Found shadow host bug', baseOpts)).toBe(0);
-    const swarmRowExpanded = makeSoleRunBlockState('sw-1', [['tool:sw-1:openRows', ['Track Reviewer']]]);
+    const swarmRowExpanded = makeBlockState('sw-1', [['tool:sw-1:openRows', ['Track Reviewer']]]);
     expect(countInTurn(swarmTurn, 'Found shadow host bug', { ...baseOpts, rowState: () => swarmRowExpanded })).toBe(1);
-    const swarmClosed = makeSoleRunBlockState('sw-1', [['tool:sw-1:open', false]]);
+    const swarmClosed = makeBlockState('sw-1', [['tool:sw-1:open', false]]);
     expect(countInTurn(swarmTurn, 'Parallel review pass', { ...baseOpts, rowState: () => swarmClosed })).toBe(1);
     expect(countInTurn(swarmTurn, 'Track Reviewer', { ...baseOpts, rowState: () => swarmClosed })).toBe(0);
 

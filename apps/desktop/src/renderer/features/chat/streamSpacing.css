@@ -43,6 +43,21 @@
   margin-top: var(--chat-group-gap);
 }
 
+:is(.a-msg.a-msg, .tf-body-inner.tf-body-inner) > .mcp-auth-card,
+:is(.a-msg.a-msg, .tf-body-inner.tf-body-inner) > .block-list > .history-row > .mcp-auth-card {
+  margin-top: var(--chat-group-gap);
+}
+
+:is(.a-msg.a-msg, .tf-body-inner.tf-body-inner) > .msg + .mcp-auth-card,
+:is(.a-msg.a-msg, .tf-body-inner.tf-body-inner) > .block-list > .history-row:has(> .msg) + .history-row > .mcp-auth-card {
+  margin-top: var(--chat-strip-gap);
+}
+
+:is(.a-msg.a-msg, .tf-body-inner.tf-body-inner) > .mcp-auth-card:first-child,
+:is(.a-msg.a-msg, .tf-body-inner.tf-body-inner) > .block-list:first-child > .history-row:first-child > .mcp-auth-card {
+  margin-top: 0;
+}
+
 .a-msg > .msg:has(.markdown-renderer > .node-slot:last-child > .node-content > :is(ul, ol, .table-node-wrapper, .md-table-scroll-host)) + .turn-files,
 .a-msg > .block-list:has(> .history-row:last-child > .msg .markdown-renderer > .node-slot:last-child > .node-content > :is(ul, ol, .table-node-wrapper, .md-table-scroll-host)) + .turn-files {
   margin-top: var(--chat-group-space-after);

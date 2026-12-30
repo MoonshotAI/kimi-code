@@ -89,8 +89,7 @@ export default {
   turnFiles: {
     titleOne: '{number} 个文件已修改',
     titleOther: '{number} 个文件已修改',
-    more: '还有 {number} 个文件',
-    moreOne: '还有 1 个文件',
+    more: '展开更多',
     showLess: '收起',
     diffUnavailable: '此文件的改动无法逐项展示',
     rebuilding: '正在加载本轮改动…',

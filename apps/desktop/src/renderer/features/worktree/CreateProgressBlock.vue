@@ -2,10 +2,13 @@
 import { computed, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppSessionWorktree } from '../../core/api';
-import { Icon, Spinner } from '../../ui';
+import { Icon } from '../../ui';
 import { useHistoryState } from '../chat/historyState';
+import StatusGlyph, { type StatusGlyphStatus } from '../chat/StatusGlyph.vue';
+import ToolPanel from '../chat/tool-calls/ToolPanel.vue';
+import '../chat/tool-calls/toolPanel.css';
 import { noteCreateBlockShown, recallCreateRun, rememberCreateRun } from './createBlockMemory';
-import { createBlockView } from './createPresentation';
+import { createBlockView, type CreateStepTone } from './createPresentation';
 import WorktreeCommand from './WorktreeCommand.vue';
 import WorktreeOutput from './WorktreeOutput.vue';
 
@@ -43,6 +46,15 @@ watch(
   },
 );
 
+const running = computed(() => view.value.steps.some((step) => step.tone === 'running'));
+const failed = computed(() => view.value.steps.some((step) => step.tone === 'failed'));
+
+const GLYPHS: Partial<Record<CreateStepTone, StatusGlyphStatus>> = { running: 'run', done: 'done', failed: 'fail' };
+
+function glyphOf(tone: CreateStepTone): StatusGlyphStatus {
+  return GLYPHS[tone] ?? 'pending';
+}
+
 function toggle(): void {
   if (!view.value.expandable) return;
   open.value = !open.value;
@@ -66,31 +78,28 @@ function toggle(): void {
       "
       @click="toggle"
     >
-      <span class="wcb-title" role="status">{{ view.title }}</span>
-      <span v-if="view.meta" class="wcb-meta">{{ view.meta }}</span>
-      <Icon v-if="view.expandable" class="wcb-car" name="chevron-down" size="sm" aria-hidden="true" />
+      <span class="wcb-title" :class="{ 'tool-shimmer-text': running }" role="status">{{ view.title }}</span>
+      <Icon v-if="failed" class="wcb-fail" name="close" size="sm" aria-hidden="true" />
+      <Icon v-if="view.expandable" class="wcb-car" name="chevron-right" size="sm" aria-hidden="true" />
     </component>
     <p v-if="view.note" class="wcb-note">{{ view.note }}</p>
-    <ol v-if="effectiveOpen" class="wcb-steps">
-      <li
-        v-for="step in view.steps"
-        :key="step.key"
-        class="wcb-step"
-        :class="[`is-${step.tone}`, { connected: step.connected }]"
-        :data-step="step.kind"
-        :data-state="step.tone"
-      >
-        <span class="wcb-glyph" aria-hidden="true">
-          <Spinner v-if="step.tone === 'running'" size="sm" />
-          <Icon v-else-if="step.tone === 'done'" name="check" size="md" />
-          <Icon v-else-if="step.tone === 'failed'" name="alert-triangle" size="md" />
-          <span v-else class="wcb-circle" />
-        </span>
-        <span class="wcb-label">{{ step.label }}</span>
-        <WorktreeCommand v-if="step.command" class="wcb-command" :text="step.command" />
-        <WorktreeOutput v-if="step.output && step.tone !== 'done'" class="wcb-output" :text="step.output" />
-      </li>
-    </ol>
+    <ToolPanel v-if="effectiveOpen" class="wcb-panel">
+      <ol class="wcb-steps">
+        <li
+          v-for="step in view.steps"
+          :key="step.key"
+          class="wcb-step"
+          :class="`is-${step.tone}`"
+          :data-step="step.kind"
+          :data-state="step.tone"
+        >
+          <StatusGlyph class="wcb-glyph" :status="glyphOf(step.tone)" />
+          <span class="wcb-label" :class="{ 'tool-shimmer-text': step.tone === 'running' }">{{ step.label }}</span>
+          <WorktreeCommand v-if="step.command" class="wcb-command" :text="step.command" />
+          <WorktreeOutput v-if="step.output && step.tone !== 'done'" class="wcb-output" :text="step.output" />
+        </li>
+      </ol>
+    </ToolPanel>
   </div>
 </template>
 
@@ -101,10 +110,6 @@ function toggle(): void {
   align-self: stretch;
   width: 100%;
   margin-top: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-xl);
-  background: var(--color-bg);
   font-family: var(--font-ui);
   text-align: left;
 }
@@ -113,117 +118,104 @@ function toggle(): void {
   animation: kimi-card-in var(--duration-base) var(--ease-out) backwards;
 }
 .wcb-head {
-  color: var(--color-text);
+  min-height: var(--tool-row-line-height);
+  color: var(--color-text-faint);
   font-family: inherit;
+  font-size: var(--tool-row-font-size);
+  line-height: var(--tool-row-line-height);
+  transition: color var(--duration-base) var(--ease-out);
+}
+.wcb-head:not(.is-static):hover {
+  color: var(--color-text-muted);
 }
 .wcb-head.is-static {
   cursor: default;
 }
 .wcb-head:focus-visible {
   outline: none;
-  box-shadow: var(--p-focus-ring);
+  box-shadow: inset 0 0 0 2px var(--color-accent-soft);
 }
 .wcb-title {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-regular);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.wcb-meta {
+.wcb-fail {
   flex: none;
-  color: var(--color-text-muted);
-  transition: color var(--duration-base) var(--ease-out);
-}
-.wcb-head:not(.is-static):hover .wcb-meta {
-  color: var(--color-text);
+  color: var(--color-danger);
 }
 .wcb-car {
   flex: none;
-  width: 13px;
-  height: 13px;
-  color: var(--color-text-muted);
-  transform: rotate(-90deg);
-  transition: transform var(--duration-base) var(--ease-out);
+  width: 12px;
+  height: 12px;
+  opacity: 0;
+  transition: transform var(--duration-base) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
+}
+.wcb-head:hover .wcb-car,
+.wcb-head:focus-visible .wcb-car,
+.wcb.open .wcb-car {
+  opacity: 1;
 }
 .wcb.open .wcb-car {
-  transform: none;
+  transform: rotate(90deg);
+}
+@media (hover: none), (pointer: coarse) {
+  .wcb-car {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wcb-car {
+    transition: none;
+  }
 }
 .wcb-note {
   margin: var(--space-1) 0 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-  line-height: var(--leading-normal);
+  color: var(--color-text-faint);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
+}
+.wcb-panel {
+  margin-top: var(--tool-panel-top-gap);
 }
 .wcb-steps {
-  margin: var(--space-3) 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--tool-panel-gap-block);
+  margin: 0;
   padding: 0;
   list-style: none;
 }
 .wcb-step {
-  --wcb-line: calc(var(--text-base) * var(--leading-normal));
-  position: relative;
   display: grid;
-  grid-template-columns: 15px minmax(0, 1fr);
+  grid-template-columns: 14px minmax(0, 1fr);
   column-gap: var(--space-2);
-  padding-bottom: var(--space-2);
-  color: var(--color-text-muted);
-}
-.wcb-step:last-child {
-  padding-bottom: 0;
-}
-.wcb-step.connected::after {
-  content: '';
-  position: absolute;
-  top: var(--wcb-line);
-  bottom: var(--space-05);
-  left: 7px;
-  width: 1px;
-  background: var(--color-line);
-}
-.wcb-glyph {
-  position: relative;
-  z-index: 1;
-  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 15px;
-  height: var(--wcb-line);
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
 }
-.wcb-step.is-done .wcb-glyph {
-  color: var(--color-success);
-}
-.wcb-step.is-running {
-  color: var(--color-text);
-}
-.wcb-step.is-failed {
-  color: var(--color-danger);
-}
-.wcb-circle {
-  box-sizing: border-box;
-  width: 11px;
-  height: 11px;
-  border: 1.25px solid var(--color-line-strong);
-  border-radius: var(--radius-full);
+.wcb-step.is-done {
+  color: var(--color-text-faint);
 }
 .wcb-label {
   min-width: 0;
-  font-size: var(--text-base);
-  line-height: var(--wcb-line);
   overflow-wrap: anywhere;
 }
-.wcb-command,
-.wcb-output {
+.wcb-step .wcb-command,
+.wcb-step .wcb-output {
   grid-column: 2;
 }
-.wcb-command {
-  margin-top: 3px;
+.wcb-step .wcb-command {
+  margin-top: var(--tool-panel-gap-item);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
 }
-.wcb-step.is-running .wcb-command {
-  color: var(--color-text-muted);
-}
-.wcb-output {
-  margin-top: var(--space-2);
+.wcb-step .wcb-output {
+  margin-top: var(--tool-panel-gap-item);
 }
 </style>

@@ -15,7 +15,7 @@ afterEach(() => {
   host = undefined;
 });
 
-it('renders the filename before its directory without a trailing slash', () => {
+it('renders only the filename and keeps the full path as the accessible name', () => {
   host = document.createElement('div');
   document.body.append(host);
   app = createApp({
@@ -37,17 +37,12 @@ it('renders the filename before its directory without a trailing slash', () => {
 
   const files = host.querySelectorAll('.tf-file');
   expect(files).toHaveLength(2);
-  expect(files[0]?.children[0]?.classList.contains('tf-base')).toBe(true);
-  expect(files[0]?.children[1]?.classList.contains('tf-dir')).toBe(true);
-  expect(files[0]?.querySelector('.tf-base')?.textContent).toBe('index.html');
-  expect(files[0]?.querySelector('.tf-dir')?.textContent).toBe(
-    '.tmp/activity-summary-ui-test-v2/a-very-long-directory-name-for-checking-ellipsis',
-  );
+  expect(files[0]?.children).toHaveLength(1);
+  expect(files[0]?.textContent).toBe('index.html');
   expect(files[0]?.getAttribute('aria-label')).toBe(
     '.tmp/activity-summary-ui-test-v2/a-very-long-directory-name-for-checking-ellipsis/index.html',
   );
-  expect(files[1]?.querySelector('.tf-base')?.textContent).toBe('README.md');
-  expect(files[1]?.querySelector('.tf-dir')).toBeNull();
+  expect(files[1]?.textContent).toBe('README.md');
   expect(files[1]?.getAttribute('aria-label')).toBe('README.md');
 });
 

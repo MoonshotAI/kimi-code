@@ -1960,22 +1960,15 @@ function pushTurnFilesSummary(
     const relative = cwd ? pathRelativeTo(change.path, cwd) : null;
     const disp = relative !== null ? (relative || basename(change.path)) : change.path.replace(/\\/g, '/');
     const idx = Math.max(disp.lastIndexOf('/'), disp.lastIndexOf('\\'));
-    const dir = idx > 0 ? disp.slice(0, idx) : '';
     const base = idx >= 0 ? disp.slice(idx + 1) : disp;
     builder.pushBlock(base);
-    if (dir) builder.pushBlock(dir);
+    if (change.status === 'added') builder.pushBlock('A');
+    else if (change.status === 'deleted') builder.pushBlock('D');
     if (change.added > 0) builder.pushBlock(`+${change.added}`);
     if (change.removed > 0) builder.pushBlock(`−${change.removed}`);
   }
   if (n > 3) {
-    const hidden = n - 3;
-    builder.pushBlock(
-      expanded
-        ? t('conversation.turnFiles.showLess')
-        : hidden === 1
-          ? t('conversation.turnFiles.moreOne')
-          : t('conversation.turnFiles.more', { number: hidden }),
-    );
+    builder.pushBlock(t(expanded ? 'conversation.turnFiles.showLess' : 'conversation.turnFiles.more'));
   }
 }
 

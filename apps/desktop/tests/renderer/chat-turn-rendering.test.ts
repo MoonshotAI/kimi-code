@@ -190,10 +190,9 @@ describe('assistantRenderBlocks', () => {
     }
   });
 
-  it('folds interaction and progress card kinds too (todo, question, goals, swarm)', () => {
+  it('folds interaction and progress card kinds too (todo, question, goals)', () => {
     for (const name of [
       'todo',
-      'agentswarm',
       'askuserquestion',
       'creategoal',
       'getgoal',

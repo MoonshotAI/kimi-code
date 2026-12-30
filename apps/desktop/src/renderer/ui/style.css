@@ -1359,6 +1359,15 @@ a.mention-folder {
   line-height: var(--leading-normal);
 }
 
+.ui-frosted-menu {
+  background: var(--color-menu-bg-frost);
+  -webkit-backdrop-filter: var(--p-menu-backdrop);
+  backdrop-filter: var(--p-menu-backdrop);
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-menu);
+}
+
 .mention-tip {
   /* Width cap with the narrow-viewport clamp folded in — position() only
      reads the resulting box. */

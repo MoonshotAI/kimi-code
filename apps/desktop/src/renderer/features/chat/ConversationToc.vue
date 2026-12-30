@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Card } from '../../ui';
 import VirtualList from './VirtualList.vue';
 import type { ChatTurn } from '../../core/client/types';
 
@@ -349,7 +348,8 @@ onBeforeUnmount(() => {
         </template>
       </VirtualList>
     </div>
-    <Card v-if="panelVisible" :id="listDomId" class="toc-directory" :class="{ 'can-scroll-up': canScrollUp, 'can-scroll-down': canScrollDown }" size="sm">
+    <Transition name="toc-dir">
+    <div v-if="panelVisible" :id="listDomId" class="toc-directory ui-frosted-menu" :class="{ 'can-scroll-up': canScrollUp, 'can-scroll-down': canScrollDown }">
       <div ref="listRef" class="toc-list" role="list" @scroll="syncRail" @wheel="beginDirectoryBrowse" @pointerdown="beginDirectoryBrowse" @keydown="beginDirectoryBrowse">
         <VirtualList ref="listHistoryRef" :items="items" :item-key="tocItemKey" :enabled="virtualDirectory" :item-size="DIRECTORY_ROW_HEIGHT" :gap="DIRECTORY_ROW_GAP" scroll-root=".toc-list">
           <template #default="{ item, index }: { item: ConversationTocItem; index: number }">
@@ -375,7 +375,8 @@ onBeforeUnmount(() => {
           </template>
         </VirtualList>
       </div>
-    </Card>
+    </div>
+    </Transition>
   </nav>
 </template>
 
@@ -420,7 +421,7 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .toc-row:focus-visible {
-  outline: var(--p-focus-ring-w) solid var(--color-accent);
+  outline: 1.5px solid var(--color-text-faint);
   outline-offset: -2px;
   border-radius: var(--radius-sm);
 }
@@ -428,55 +429,47 @@ onBeforeUnmount(() => {
   width: 8px;
   height: 2px;
   border-radius: var(--radius-full);
-  background: var(--color-line-strong);
+  background: var(--color-fill-4);
   transform: scaleX(var(--toc-bar-scale, 1));
   transform-origin: left center;
-  transition: transform var(--duration-fast) var(--ease-out);
+  transition:
+    transform var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out);
 }
-.expanded .toc-bar { background: var(--color-fill-4); }
+.toc-row.active .toc-bar { background: var(--color-text-muted); }
 .toc-row.hovered .toc-bar,
-.toc-row:focus-visible .toc-bar { background: var(--color-accent); }
+.toc-row:focus-visible .toc-bar { background: var(--color-text); }
 .toc-row:focus-visible .toc-bar { transform: scaleX(3.5); }
 .toc-directory {
   position: absolute;
   top: 50%;
   left: 44px;
   transform: translateY(-50%);
+  transform-origin: left center;
   width: var(--toc-expanded-width);
   box-sizing: border-box;
-  background: var(--color-surface-raised);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-menu);
-  animation: toc-directory-in var(--duration-fast) var(--ease-out);
+  padding: var(--space-2);
+  overflow: hidden;
 }
-@keyframes toc-directory-in {
-  from { translate: calc(var(--space-1) * -1) 0; }
-  to { translate: 0 0; }
+.toc-dir-enter-active {
+  transition:
+    opacity var(--duration-base) var(--ease-out),
+    translate var(--duration-base) var(--ease-out),
+    scale var(--duration-base) var(--ease-out);
 }
-.toc-directory::before,
-.toc-directory::after {
-  content: '';
-  position: absolute;
-  z-index: 1;
-  left: var(--p-hairline);
-  right: var(--space-2);
-  height: var(--space-4);
+.toc-dir-leave-active {
+  transition:
+    opacity var(--duration-fast) ease-in,
+    translate var(--duration-fast) ease-in;
+}
+.toc-dir-enter-from {
   opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--duration-fast) var(--ease-out);
+  translate: calc(var(--space-1) * -1) 0;
+  scale: 0.97;
 }
-.toc-directory::before {
-  top: calc(var(--space-2) + var(--p-hairline));
-  background: linear-gradient(to bottom, var(--color-surface-raised), transparent);
-}
-.toc-directory::after {
-  bottom: calc(var(--space-2) + var(--p-hairline));
-  background: linear-gradient(to top, var(--color-surface-raised), transparent);
-}
-.toc-directory.can-scroll-up::before,
-.toc-directory.can-scroll-down::after { opacity: 1; }
-.toc-directory.ui-card :deep(.ui-card__body) {
-  padding: var(--space-2) 0;
+.toc-dir-leave-to {
+  opacity: 0;
+  translate: -2px 0;
 }
 .toc-list {
   box-sizing: border-box;
@@ -484,18 +477,24 @@ onBeforeUnmount(() => {
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  padding: var(--space-1) var(--space-4);
+  padding: 0;
   margin: 0;
+}
+.toc-directory.can-scroll-up .toc-list {
+  mask-image: linear-gradient(to bottom, transparent, black var(--space-4));
+}
+.toc-directory.can-scroll-down .toc-list {
+  mask-image: linear-gradient(to top, transparent, black var(--space-4));
+}
+.toc-directory.can-scroll-up.can-scroll-down .toc-list {
+  mask-image: linear-gradient(to bottom, transparent, black var(--space-4), black calc(100% - var(--space-4)), transparent);
 }
 .toc-entry {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
-  border-radius: var(--radius-md);
+  border-radius: calc(var(--radius-lg) - var(--space-2));
 }
 .toc-entry + .toc-entry { margin-top: var(--space-1); }
-.toc-entry.active,
-.toc-entry.hovered { background: var(--color-hover); }
 .toc-link {
   display: flex;
   align-items: center;
@@ -505,15 +504,30 @@ onBeforeUnmount(() => {
   min-height: 36px;
   padding: var(--space-2);
   border: none;
-  border-radius: var(--radius-md);
+  border-radius: calc(var(--radius-lg) - var(--space-2));
   background: none;
-  color: inherit;
+  color: var(--color-text-muted);
   font-family: var(--font-ui);
   text-align: left;
   font-weight: var(--weight-regular);
   cursor: pointer;
 }
-.toc-link:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
+.toc-link:focus-visible {
+  outline: 1.5px solid var(--color-text-faint);
+  outline-offset: -1.5px;
+}
+.toc-entry.active .toc-link {
+  background: var(--color-fill-2);
+  color: var(--color-text);
+}
+.toc-entry.hovered .toc-link,
+.toc-entry .toc-link:hover,
+.toc-link:focus-visible {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.toc-entry.active.hovered .toc-link,
+.toc-entry.active .toc-link:hover { background: var(--color-fill-2); }
 .toc-title {
   display: block;
   flex: 1;
@@ -524,13 +538,14 @@ onBeforeUnmount(() => {
   font-size: var(--ui-b2);
   line-height: round(calc(var(--ui-b2) * 1.42), 1px);
 }
-.toc-entry.hovered .toc-link,
-.toc-entry .toc-link:hover,
-.toc-link:focus-visible { background: var(--color-hover); color: var(--color-accent); }
 @media (prefers-reduced-motion: reduce) {
-  .toc-bar,
-  .toc-directory::before,
-  .toc-directory::after { transition: none; }
-  .toc-directory { animation: none; }
+  .toc-bar { transition: none; }
+  .toc-dir-enter-active { transition: opacity var(--duration-base) var(--ease-out); }
+  .toc-dir-leave-active { transition: opacity var(--duration-fast) ease-in; }
+  .toc-dir-enter-from,
+  .toc-dir-leave-to {
+    translate: none;
+    scale: 1;
+  }
 }
 </style>

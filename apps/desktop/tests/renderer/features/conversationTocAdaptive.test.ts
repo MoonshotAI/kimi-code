@@ -57,6 +57,10 @@ describe('ConversationToc adaptive layout', () => {
     return container.querySelector<HTMLElement>('.conversation-toc');
   }
 
+  function directory(): HTMLElement | null {
+    return container.querySelector<HTMLElement>('.toc-directory:not(.toc-dir-leave-active)');
+  }
+
   function rows(): HTMLElement[] {
     return [...container.querySelectorAll<HTMLElement>('.toc-row')];
   }
@@ -188,96 +192,96 @@ describe('ConversationToc adaptive layout', () => {
     rows()[1]!.dispatchEvent(new MouseEvent('mousemove', { clientX: 20, clientY: 12 }));
     await vi.advanceTimersByTimeAsync(100);
     await nextTick();
-    expect(container.querySelector('.toc-directory')).toBeNull();
+    expect(directory()).toBeNull();
     nav()!.dispatchEvent(new MouseEvent('mouseleave'));
     await vi.advanceTimersByTimeAsync(300);
     await nextTick();
-    expect(container.querySelector('.toc-directory')).toBeNull();
+    expect(directory()).toBeNull();
     expect(rows()[1]!.classList.contains('hovered')).toBe(false);
 
     await hoverOpen(nav()!);
-    expect(container.querySelector('.toc-directory')).not.toBeNull();
+    expect(directory()).not.toBeNull();
     nav()!.dispatchEvent(new MouseEvent('mouseleave'));
     await vi.advanceTimersByTimeAsync(100);
     nav()!.dispatchEvent(new MouseEvent('mouseenter'));
     await nextTick();
-    expect(container.querySelector('.toc-directory')).not.toBeNull();
+    expect(directory()).not.toBeNull();
   });
 
   it('opens every title after a short hover dwell and dismisses after hover leave or on Escape', async () => {
     await mountToc(() => ({ items: [turn(1), turn(2), turn(3)], activeTurnId: 't1' }));
-    expect(container.querySelector('.toc-directory')).toBeNull();
+    expect(directory()).toBeNull();
     await hoverOpen(nav()!);
     expect([...container.querySelectorAll('.toc-title')].map(el => el.textContent)).toEqual(['Turn 1', 'Turn 2', 'Turn 3']);
     expect(rows()[0]!.getAttribute('aria-expanded')).toBe('true');
-    expect(rows()[0]!.getAttribute('aria-controls')).toBe(container.querySelector('.toc-directory')!.id);
+    expect(rows()[0]!.getAttribute('aria-controls')).toBe(directory()!.id);
     container.querySelector('.toc-list')!.dispatchEvent(new Event('scroll'));
     await nextTick();
-    expect(container.querySelector('.toc-directory')).not.toBeNull();
+    expect(directory()).not.toBeNull();
     nav()!.dispatchEvent(new MouseEvent('mouseleave'));
     await nextTick();
-    expect(container.querySelector('.toc-directory')).not.toBeNull();
+    expect(directory()).not.toBeNull();
     await vi.advanceTimersByTimeAsync(250);
-    expect(container.querySelector('.toc-directory')).toBeNull();
+    expect(directory()).toBeNull();
     rows()[0]!.focus();
     await nextTick();
     expect(container.querySelectorAll('.toc-title')).toHaveLength(3);
     rows()[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await nextTick();
-    expect(container.querySelector('.toc-directory')).toBeNull();
+    expect(directory()).toBeNull();
     expect(rows()[0]!.getAttribute('aria-expanded')).toBe('false');
   });
 
   it('cancels the delayed close when the pointer moves back into the outline', async () => {
     await mountToc(() => ({ items: [turn(1), turn(2), turn(3)], activeTurnId: 't1' }));
     await hoverOpen(nav()!);
-    expect(container.querySelector('.toc-directory')).not.toBeNull();
+    expect(directory()).not.toBeNull();
 
     nav()!.dispatchEvent(new MouseEvent('mouseleave'));
     await vi.advanceTimersByTimeAsync(200);
-    expect(container.querySelector('.toc-directory')).not.toBeNull();
+    expect(directory()).not.toBeNull();
 
     nav()!.dispatchEvent(new MouseEvent('mouseenter'));
     await vi.advanceTimersByTimeAsync(300);
-    expect(container.querySelector('.toc-directory')).not.toBeNull();
+    expect(directory()).not.toBeNull();
 
     nav()!.dispatchEvent(new MouseEvent('mouseleave'));
     await vi.advanceTimersByTimeAsync(250);
-    expect(container.querySelector('.toc-directory')).toBeNull();
+    expect(directory()).toBeNull();
   });
 
   it('shows edge fades only where content remains and updates after resizing', async () => {
     await mountToc(() => ({ items: Array.from({ length: 20 }, (_, i) => turn(i + 1)), activeTurnId: null }));
     await hoverOpen(nav()!);
     const list = container.querySelector<HTMLElement>('.toc-list')!;
-    const directory = container.querySelector<HTMLElement>('.toc-directory')!;
+    const card = directory()!;
     let contentHeight = 400;
     Object.defineProperty(list, 'clientHeight', { value: 150 });
     Object.defineProperty(list, 'scrollHeight', { get: () => contentHeight });
     const resize = FakeResizeObserver.instances.find(instance => instance.observed.has(list))!;
     resize.trigger();
     await nextTick();
-    expect(directory.classList.contains('can-scroll-up')).toBe(false);
-    expect(directory.classList.contains('can-scroll-down')).toBe(true);
+    expect(card.classList.contains('can-scroll-up')).toBe(false);
+    expect(card.classList.contains('can-scroll-down')).toBe(true);
 
     list.scrollTop = 100;
     list.dispatchEvent(new Event('scroll'));
     await nextTick();
-    expect(directory.classList.contains('can-scroll-up')).toBe(true);
-    expect(directory.classList.contains('can-scroll-down')).toBe(true);
+    expect(card.classList.contains('can-scroll-up')).toBe(true);
+    expect(card.classList.contains('can-scroll-down')).toBe(true);
 
     list.scrollTop = 250;
     list.dispatchEvent(new Event('scroll'));
     await nextTick();
-    expect(directory.classList.contains('can-scroll-up')).toBe(true);
-    expect(directory.classList.contains('can-scroll-down')).toBe(false);
+    expect(card.classList.contains('can-scroll-up')).toBe(true);
+    expect(card.classList.contains('can-scroll-down')).toBe(false);
 
     contentHeight = 150;
     list.scrollTop = 0;
     resize.trigger();
     await nextTick();
-    expect(directory.classList.contains('can-scroll-up')).toBe(false);
-    expect(directory.classList.contains('can-scroll-down')).toBe(false);
+    expect(card.classList.contains('can-scroll-up')).toBe(false);
+    expect(card.classList.contains('can-scroll-down')).toBe(false);
   });
 
   it('smoothly shifts the rail wave within a marker without selecting a turn', async () => {
@@ -424,10 +428,10 @@ describe('ConversationToc adaptive layout', () => {
     const sessionId = ref('session-a');
     await mountToc(() => ({ items: [turn(1), turn(2), turn(3)], activeTurnId: null, sessionId: sessionId.value }));
     await hoverOpen(rows()[0]!);
-    expect(container.querySelector('.toc-directory')).not.toBeNull();
+    expect(directory()).not.toBeNull();
     sessionId.value = 'session-b';
     await nextTick();
-    expect(container.querySelector('.toc-directory')).toBeNull();
+    expect(directory()).toBeNull();
     expect(rows()[0]!.getAttribute('aria-expanded')).toBe('false');
   });
 
@@ -437,10 +441,10 @@ describe('ConversationToc adaptive layout', () => {
     await nextTick();
     container.querySelector<HTMLButtonElement>('.toc-link')!.focus();
     await nextTick();
-    expect(container.querySelector('.toc-directory')).not.toBeNull();
+    expect(directory()).not.toBeNull();
     container.querySelector<HTMLButtonElement>('.toc-link')!.blur();
     await nextTick();
-    expect(container.querySelector('.toc-directory')).toBeNull();
+    expect(directory()).toBeNull();
   });
 
   it('stays away while the session is loading and reappears once loaded', async () => {

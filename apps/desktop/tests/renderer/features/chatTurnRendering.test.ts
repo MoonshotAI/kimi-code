@@ -293,6 +293,20 @@ describe('assistantRenderBlocks progress updates', () => {
     const standaloneToolIds = rendered.flatMap((block) => block.kind === 'tool' ? [block.tool.id] : []);
     expect(standaloneToolIds).toEqual(['agent-1', 'agent-2']);
   });
+
+  it('keeps swarm cards standalone, even next to other tool calls', () => {
+    const rendered = assistantRenderBlocks(
+      assistant([
+        tool('read-1', 'Read'),
+        tool('swarm-1', 'AgentSwarm'),
+        tool('read-2', 'Read'),
+        tool('swarm-2', 'AgentSwarm'),
+      ]),
+    );
+    expect(rendered.map((block) => block.kind)).toEqual(['activity-run', 'tool', 'activity-run', 'tool']);
+    const standaloneToolIds = rendered.flatMap((block) => block.kind === 'tool' ? [block.tool.id] : []);
+    expect(standaloneToolIds).toEqual(['swarm-1', 'swarm-2']);
+  });
 });
 
 describe('latestNotifyToolCallId', () => {

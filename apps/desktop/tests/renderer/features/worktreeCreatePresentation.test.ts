@@ -80,7 +80,7 @@ describe('worktree creation block', () => {
     expect(createBlockView(worktree(overrides), t).title).toBe(`worktreeCreate.block.${title}`);
   });
 
-  it('counts the running command and connects each step to a reached successor', () => {
+  it('connects each step to a reached successor', () => {
     const view = createBlockView(
       worktree({
         status: 'running',
@@ -94,7 +94,6 @@ describe('worktree creation block', () => {
       t,
     );
 
-    expect(view.meta).toBe('worktreeCreate.block.commandsRan(n=2)');
     expect(view.steps.map((item) => [item.tone, item.connected])).toEqual([
       ['done', true],
       ['running', false],
