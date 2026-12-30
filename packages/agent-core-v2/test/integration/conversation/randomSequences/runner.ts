@@ -2,7 +2,6 @@ import { rm } from 'node:fs/promises';
 import { PassThrough, Readable } from 'node:stream';
 
 import * as fc from 'fast-check';
-import { estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
 import type { ContentPart, Message, ToolDescription } from '@moonshot-ai/core/llm/message';
 import { contentsOf } from '@moonshot-ai/core/llm/requester';
 import { ONE_PIXEL_PNG_BASE64, startFakeMcpHttpServer, type FakeMcpHttpServer, type FakeMcpTool } from '@moonshot-ai/testkit/fixtures';
@@ -16,6 +15,7 @@ import {
   type FakeModel,
   type Hold,
   type BuiltInLaneName,
+  type CacheBreakOptions,
   type CacheBreakPart,
   type PromptBoundary,
   type Lane,
@@ -41,7 +41,6 @@ import {
   type CompactionCut,
   fullCompactionObservedMaxContextTokensByModelKey,
   planCompactionCut,
-  shrinkCompactionHistoryAfterOverflow,
 } from '#/features/compaction/fullCompactionService';
 import { RuntimeCompactionStrategy } from '#/features/compaction/strategy';
 import { protocolKeepsUnsignedThinking } from '#/features/providerCatalog/catalog/protocol/protocol-base';
@@ -828,30 +827,24 @@ export class Conversation {
   }
 
   async compact(rejected = false): Promise<boolean> {
-    const keepThinking = shouldKeepUnsignedThinking(this.loop());
-    const estimate = (message: Message): number =>
-      estimateMessageTokens(message, { keepThinking });
     const cut = this.planCut();
     const prefix = cut.summaryPrefix;
-    const dropsOldest =
-      rejected &&
-      prefix.length > 1 &&
-      shrinkCompactionHistoryAfterOverflow(prefix, estimate).length > 0;
-    const cannotComplete = prefix.length === 0 || (rejected && !dropsOldest);
+    const sent = this.model.requests().length;
     if (rejected && prefix.length > 0) this.model.lane('compaction').script(httpError(400, { message: CONTEXT_TOO_LONG }));
-    if (!cannotComplete) this.declarePendingBreaks({ prefix, preserveLatestStep: cut.preserveLatestStep, dropsOldest });
+    if (!rejected && prefix.length > 0) this.declarePendingBreaks({ prefix, preserveLatestStep: cut.preserveLatestStep });
     const finished = this.agent.onceAny(['compaction.completed', 'compaction.cancelled', 'compaction.blocked', 'error']);
     this.ledger.act();
     const historyLength = this.loop().history().length;
     await this.agent.rpc.beginCompaction({});
     const outcome = await finished;
-    if (cannotComplete) {
-      if (outcome !== 'compaction.cancelled') throw new Error(`manual compaction without a shrinkable prefix ended with ${outcome}`);
+    if (prefix.length === 0 && outcome !== 'compaction.cancelled') throw new Error(`manual compaction without anything to summarize ended with ${outcome}`);
+    if (outcome === 'compaction.cancelled' && (prefix.length === 0 || rejected)) {
       if (this.loop().history().length !== historyLength) throw new Error('cancelled compaction changed the history');
       await this.settle();
       return false;
     }
     if (outcome !== 'compaction.completed') throw new Error(`manual compaction ended with ${outcome}`);
+    if (rejected) this.allowRetryBreaks(sent);
     await this.settle();
     return true;
   }
@@ -1052,16 +1045,34 @@ export class Conversation {
     await Promise.all([...this.planFiles].map((file) => rm(file, { force: true })));
   }
 
-  private declarePendingBreaks(compaction?: { readonly prefix: readonly Message[]; readonly preserveLatestStep: boolean; readonly dropsOldest: boolean }): void {
-    const dropsOldest = compaction?.dropsOldest ?? false;
+  // Whether a rejected compaction can be retried depends on token counts that only
+  // the engine has, so the break of the retry is judged after it was sent.
+  private allowRetryBreaks(sent: number): void {
+    const retry = this.model.promptCache().find((entry) => entry.request >= sent && entry.role === 'compaction' && !entry.rejected);
+    if (retry === undefined) throw new Error('the compaction completed although the provider rejected its only request');
+    this.declarePendingBreaks(undefined, {
+      before: sent,
+      declare: (reason, { at }) => {
+        if (retry.break?.part === at) this.model.allowCacheBreak(retry.request, reason);
+      },
+    });
+  }
+
+  private declarePendingBreaks(
+    compaction?: { readonly prefix: readonly Message[]; readonly preserveLatestStep: boolean },
+    retry?: { readonly before: number; readonly declare: (reason: string, options: { readonly at: CacheBreakPart }) => void },
+  ): void {
+    const dropsOldest = retry !== undefined;
+    const before = retry?.before ?? this.model.requests().length;
+    const declare = retry?.declare ?? ((reason: string, options: CacheBreakOptions): void => this.model.expectCacheBreak(reason, options));
     const model = this.loop().getModel();
     const baseline = this.lastMainRequest(model);
     const thinking = this.loop().bindingSnapshot().thinkingLevel;
-    this.thinkingLevels.push({ request: this.model.requests().length, level: thinking });
+    this.thinkingLevels.push({ request: before, level: thinking });
     const thinkingBreak = baseline === undefined ? undefined : this.thinkingBreakFrom(baseline.index, thinking);
     const due: { readonly pending: PendingBreak; readonly position: number }[] = [];
     this.pendingBreaks = this.pendingBreaks.filter((pending) => {
-      if (pending.part === 'history' && this.compactedSince(pending.since)) {
+      if (pending.part === 'history' && this.compactedSince(pending.since, before)) {
         this.log.push(`  no break declared because ${pending.reason}${pending.kept === undefined ? '' : `, kept before ${JSON.stringify(pending.kept)}`}; the history was compacted since`);
         return false;
       }
@@ -1079,19 +1090,19 @@ export class Conversation {
       ? this.compactionCutoff(baseline, compaction.prefix, compaction.preserveLatestStep)
       : undefined;
     if (thinkingBreak !== undefined) {
-      this.model.expectCacheBreak(`the thinking level is part of the request parameters, and ${model} last got ${thinkingBreak}`, { at: 'header' });
+      declare(`the thinking level is part of the request parameters, and ${model} last got ${thinkingBreak}`, { at: 'header' });
     } else if (cutoff !== undefined && (firstDue === undefined || (firstDue.pending.part === 'history' && cutoff.position < firstDue.position))) {
-      this.model.expectCacheBreak(COMPACTION_TAIL_BREAK, {
+      declare(COMPACTION_TAIL_BREAK, {
         at: 'history',
         ...(cutoff.kept === undefined ? {} : { keepsBefore: cutoff.kept }),
       });
     } else if (earliest !== undefined && (earliest.part === 'header' || !dropsOldest)) {
-      this.model.expectCacheBreak(earliest.reason, { at: earliest.part, ...(earliest.kept === undefined ? {} : { keepsBefore: earliest.kept }) });
+      declare(earliest.reason, { at: earliest.part, ...(earliest.kept === undefined ? {} : { keepsBefore: earliest.kept }) });
     } else if (dropsOldest && baseline !== undefined) {
-      if (this.compactedSince(baseline.index)) {
+      if (this.compactedSince(baseline.index, before)) {
         this.log.push(`  no break declared because the provider rejected the compaction; the history was compacted since request #${String(baseline.index)}, the last one ${model} got, so the history restarts anyway`);
       } else {
-        this.model.expectCacheBreak('the provider rejected the compaction as too long, and the retry leaves out the oldest messages', { at: 'history' });
+        declare('the provider rejected the compaction as too long, and the retry leaves out the oldest messages', { at: 'history' });
       }
     }
   }
@@ -1244,8 +1255,8 @@ export class Conversation {
       .filter((message) => message.origin?.kind === 'task').length;
   }
 
-  compactedSince(request: number): boolean {
-    return this.model.requests().slice(request).some((sent) => sent.lane === 'compaction' && !this.rejected(sent.index));
+  compactedSince(request: number, before?: number): boolean {
+    return this.model.requests().slice(request, before).some((sent) => sent.lane === 'compaction' && !this.rejected(sent.index));
   }
 
   private loop(): IAgentLoopService {
