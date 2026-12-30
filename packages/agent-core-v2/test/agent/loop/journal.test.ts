@@ -995,7 +995,7 @@ describe('restored context undo boundaries', () => {
     );
   }
 
-  it('ignores unpaired legacy context.undo records without agent.switched', () => {
+  it('removes the undone exchange for unpaired legacy context.undo records without agent.switched', () => {
     const messages = restore1x([
       appendMessage(userMessage('message A')),
       appendMessage(assistantMessage('reply A')),
@@ -1004,7 +1004,7 @@ describe('restored context undo boundaries', () => {
       appendMessage(assistantMessage('reply B')),
       undo(1),
     ]).input.messages!.map((entry) => contextFromHistoryEntry(entry));
-    expect(texts(messages)).toEqual(['message A', 'reply A', 'message B', 'reply B']);
+    expect(texts(messages)).toEqual(['message A', 'reply A']);
   });
 
   it('undo without compaction keeps the earlier exchange intact', () => {

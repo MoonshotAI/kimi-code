@@ -257,6 +257,64 @@ describe('decode1x boundary invariants', () => {
     ]);
   });
 
+  function bareUndoFixture(secondUndo = false): WireRecord[] {
+    const turn = (id: number, promptId: string, text: string, answer: string, start: number): WireRecord[] => [
+      { type: 'turn.prompt', agentId: 'main', turnId: id, promptId, trigger: 'normal', input: [{ type: 'text', text }], time: start },
+      { type: 'context.append_message', agentId: 'main', message: { role: 'user', id: promptId, origin: { kind: 'user' }, content: [{ type: 'text', text }], toolCalls: [] }, time: start + 1 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.begin', uuid: `s${id}`, turnId: String(id), step: 1 }, time: start + 2 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'content.part', stepUuid: `s${id}`, turnId: String(id), step: 1, part: { type: 'text', text: answer } }, time: start + 3 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.end', stepUuid: `s${id}`, uuid: `s${id}`, turnId: String(id), step: 1, finishReason: 'end_turn' }, time: start + 4 },
+      { type: 'turn.ended', agentId: 'main', turnId: id, reason: 'completed', time: start + 5 },
+    ];
+    return [
+      ...turn(0, 'p0', 'keep zero', 'answer zero', 1),
+      ...turn(1, 'p1', 'take back one', 'answer one', 10),
+      ...(secondUndo ? turn(2, 'p2', 'take back two', 'answer two', 20) : []),
+      { type: 'context.undo', agentId: 'main', count: 1, time: 30 },
+      ...(secondUndo ? [{ type: 'context.undo', agentId: 'main', count: 1, time: 31 } as WireRecord] : []),
+      ...turn(secondUndo ? 3 : 2, 'p3', 'after undo', 'after answer', 40),
+    ];
+  }
+
+  it('truncates unpaired legacy context.undo records on the restorable chain while keeping journal history intact', () => {
+    const records = bareUndoFixture();
+    expect(messageSequenceOf(assertPlainFrames(records))).toEqual([
+      'user:keep zero@0',
+      'assistant:answer zero@0',
+      'user:after undo@2',
+      'assistant:after answer@2',
+    ]);
+    const journal = decode1xRecords(records, { pruneHistory: false });
+    expect(messageSequenceOf(journal as Decoded1x)).toContain('user:take back one@1');
+  });
+
+  it('applies consecutive unpaired legacy context.undo records cumulatively', () => {
+    expect(messageSequenceOf(assertPlainFrames(bareUndoFixture(true)))).toEqual([
+      'user:keep zero@0',
+      'assistant:answer zero@0',
+      'user:after undo@3',
+      'assistant:after answer@3',
+    ]);
+  });
+
+  it('does not double-truncate paired agent.switched undo records', () => {
+    const records = bareUndoFixture();
+    const switchIndex = records.findIndex((record) => record.type === 'context.undo');
+    const paired: WireRecord[] = [
+      ...records.slice(0, switchIndex),
+      { type: 'agent.switched', agentId: 'main', branch: 'b1', reason: 'undo', base: { branch: 'main', line: 7 }, turns: 1, legacyUndoLine: switchIndex + 2, time: 30 },
+      { type: 'context.undo', agentId: 'main', count: 1, time: 30 },
+      { type: 'context.undone', agentId: 'main', turns: 1, fromTurnId: 1, time: 30 },
+      ...records.slice(switchIndex + 1),
+    ];
+    expect(messageSequenceOf(assertPlainFrames(paired))).toEqual([
+      'user:keep zero@0',
+      'assistant:answer zero@0',
+      'user:after undo@2',
+      'assistant:after answer@2',
+    ]);
+  });
+
   it('does not fabricate llm.ended for hook-blocked steps without LLM evidence', () => {
     const records: WireRecord[] = [
       { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.begin', uuid: 's1', turnId: '0', step: 1 }, time: 1 },
