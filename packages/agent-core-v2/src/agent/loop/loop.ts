@@ -2,7 +2,6 @@ import { createDecorator } from '#/_base/di/instantiation';
 import type { IDisposable } from '#/_base/di/lifecycle';
 import type { Event } from '#/_base/event';
 import { Error2, isError2, type Error2Options } from '#/_base/errors/errors';
-import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { AgentTaskInfo } from '#/features/task/agent/types';
 import type { FinishReason, LlmTiming } from '@moonshot-ai/core/llm/response';
 import type { ContentPart, Message, ToolDescription as Tool, UserMessage } from '@moonshot-ai/core/llm/message';
@@ -170,8 +169,9 @@ export interface PromptSnapshot {
   readonly userMessageId: string;
   readonly createdAt: string;
   readonly state: PromptState;
-  readonly message: ContextMessage;
+  readonly message: UserMessage;
   readonly turnId?: number;
+  readonly parentPromptId?: string;
   readonly result?: TurnResult;
 }
 
@@ -189,7 +189,7 @@ export interface SteerResult {
 }
 
 export interface LoopNotify {
-  readonly message?: ContextMessage;
+  readonly message?: UserMessage;
   readonly bypassMaxSteps?: boolean;
   readonly onConsume?: () => void;
   readonly onDrop?: () => void;
@@ -263,7 +263,7 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   removeActiveTool(name: string): void;
 
-  history(): readonly ContextMessage[];
+  messages(): readonly Message[];
 
   rawHistory(): readonly Message[];
 

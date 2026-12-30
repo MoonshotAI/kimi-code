@@ -8,12 +8,13 @@ import { userCancellationReason } from '#/_base/utils/abort';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IAgentTodoService } from '#/features/todo/todoService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
-import { onCoreTurnLifecycle } from '#/agent/loop/agentLoopEvent';
+import { IAgentPromptService, onTurnStarted, turnStartFromView } from '#/agent/prompt/promptService';
 import { IAgentLoopService, type LoopNotifyHandle } from '#/agent/loop/loop';
 import { ToolsSettled, TurnEnded } from '#/agent/loop/turnOps';
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { WarningIssued } from '#/agent/profile/profileOps';
 import { PromptSubmitted } from '#/agent/prompt/promptEvents';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { ContextUndone } from '#/agent/undo/undoService';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -167,6 +168,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     @IEventBus eventBus: IEventBus,
     @ILogService private readonly log: ILogService,
     @IAgentLoopService private readonly loop: IAgentLoopService,
+    @IAgentPromptService private readonly prompts: IAgentPromptService,
     @ISessionEventBus sessionBus: ISessionEventBus,
     @IBashParserService private readonly bashParser: IBashParserService,
     @ISessionWorkspaceContext private readonly workspaceCtx: ISessionWorkspaceContext | undefined,
@@ -239,22 +241,18 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       );
     }
     this._register(
-      onCoreTurnLifecycle(
-        eventBus,
-        {
-          onStarted: (turnId, envelope, started) => {
-            if (this.agentCtx.agentId !== 'main') return;
-            if (!this.isActive) return;
-            if (envelope.agentId !== this.agentCtx.agentId) return;
-            if (started.origin.kind !== 'injection' || started.origin.variant !== TOWER_INBOX_WAKE_VARIANT) {
-              return;
-            }
-            this.wakeTurnId = turnId;
-            this.wakeTurnBatch = this.inboxWakeLastNotified;
-            this.consecutiveAutoWakes += 1;
-          },
-        },
-      ),
+      onTurnStarted(eventBus, this.prompts, (view, envelope) => {
+        if (this.agentCtx.agentId !== 'main') return;
+        if (!this.isActive) return;
+        if (envelope.agentId !== this.agentCtx.agentId) return;
+        const started = turnStartFromView(view);
+        if (started.origin.kind !== 'injection' || started.origin.variant !== TOWER_INBOX_WAKE_VARIANT) {
+          return;
+        }
+        this.wakeTurnId = view.turnId;
+        this.wakeTurnBatch = this.inboxWakeLastNotified;
+        this.consecutiveAutoWakes += 1;
+      }),
     );
     this._register(
       this.dispatcher.onDidDispatch(TurnEnded, (ended) => {
@@ -1051,7 +1049,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
               snapshot.state === 'idle' &&
               snapshot.queue.length === 0 &&
               !snapshot.hasPendingRequests,
-            fingerprint: `${String(child.history().length)}:${String(child.historyRevision())}`,
+            fingerprint: `${String(child.messages().length)}:${String(child.historyRevision())}`,
           };
         },
       });
@@ -1187,7 +1185,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       message: {
         role: 'user',
         content: [{ type: 'text', text }],
-        origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT },
+        attributes: { origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as PromptOrigin },
       },
       onConsume: () => {
         this.inboxWakeHandle = undefined;

@@ -10,7 +10,9 @@ import {
   getLiveSessionById,
   IEventBus,
   IAgentLoopService,
+  IAgentPromptService,
   IEventDispatcher,
+  ISessionRequestAttributionService,
   ISessionManager,
   ISessionMetadata,
   ITelemetryService,
@@ -101,22 +103,34 @@ class RatingClient {
       content: [{ type: 'text' as const, text: 'Please rate.' }],
       attributes: { origin },
     };
-    bus.publish(new AgentLoopEvent({
-      agentId: MAIN_AGENT_ID,
-      event: { type: 'turn.started', promptIds: [], turnId, trigger: 'normal', message },
-    }));
+    const prompts = agent.accessor.get(IAgentPromptService);
+    const emit = (event: AgentLoopEvent['event']) => {
+      prompts.observe(event);
+      bus.publish(new AgentLoopEvent({ agentId: MAIN_AGENT_ID, event }));
+    };
+    const promptId = `p-rate-${String(turnId)}`;
+    const withId = { ...message, attributes: { ...message.attributes, promptId } };
+    emit({ type: 'prompt.submitted', message: withId });
+    emit({ type: 'turn.started', promptIds: [promptId], turnId, trigger: 'normal' });
+    emit({ type: 'message.appended', turnId, source: 'normal', promptId, message: withId });
     bus.publish(new AgentLoopEvent({
       agentId: MAIN_AGENT_ID,
       event: { type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` },
     }));
     during?.(bus);
+    agent.accessor.get(ISessionRequestAttributionService).observe(MAIN_AGENT_ID, {
+      type: 'llm.ended',
+      turnId,
+      step: 1,
+      outcome: { type: 'done', requestId: 'trace-1', usage: { inputOther: 1, output: 1, inputCacheCreation: 0 } },
+    });
     const ended = new TurnEnded({
       agentId: MAIN_AGENT_ID, turnId, reason: 'completed', requestId: 'trace-1',
     });
     await dispatcher.dispatch(ended);
     bus.publish(new AgentLoopEvent({
       agentId: MAIN_AGENT_ID,
-      event: { type: 'turn.ended', promptIds: [], turnId, outcome: { type: 'done' }, requestId: 'trace-1' },
+      event: { type: 'turn.ended', turnId, outcome: { type: 'done' } },
     }));
   }
 

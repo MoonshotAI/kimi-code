@@ -22,7 +22,7 @@ import {
 import { join } from 'pathe';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { HostFileSystem, IAgentLoopService, ISessionRequestAttributionService, IBootstrapService, IEventBus, InMemorySkillCatalog, IPluginService, subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/index';
+import { HostFileSystem, IAgentLoopService, ISessionRequestAttributionService, IBootstrapService, IEventBus, InMemorySkillCatalog, IPluginService, subscribeLegacyTurnEvents, type ProjectedTurnEvent, IAgentPromptService } from '#/index';
 
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
@@ -86,9 +86,10 @@ class Client {
   constructor() {
     subscribeLegacyTurnEvents(session.get(IEventBus), {
       agentId: 'main',
+      turnView: (turnId) => session.get(IAgentPromptService).turnView(turnId),
       isTurnEnding: () => loop().snapshot().turn?.ending === true,
       snapshot: () => loop().snapshot(),
-      turnSummary: (turnId, requestId) => session.get(ISessionRequestAttributionService).turnSummary('main', turnId, requestId),
+      turnSummary: (turnId) => session.get(ISessionRequestAttributionService).turnSummary('main', turnId),
       onEvent: (event) => this.shown.push({ ...event }),
     });
   }
@@ -230,6 +231,28 @@ it('every turn is reported with its settings, how it ended and the request it en
     { turnId: 7, step: 1, reason: 'aborted', message: undefined },
     { turnId: 8, step: 1, reason: 'aborted', message: 'The session is closing.' },
   ]);
+});
+
+it('clears the turn requestId and replyModel when the final step is blocked at step.starting', async () => {
+  await open(execEnvServices({ processRunner: createCommandRunner('ok') }));
+  const client = new Client();
+  const registration = loop().addLoopHook({
+    point: 'step.starting',
+    hook: (event) => (event.step === 2 ? { blocked: { reason: 'blocked', message: 'stop before step 2' } } : undefined),
+  });
+  try {
+    await ask('Blocked on second step', traced('req-step-1', bash('one')));
+  } finally {
+    registration.dispose();
+  }
+  const ended = client.events('turn.ended');
+  expect(ended).toHaveLength(1);
+  expect(ended[0]).toMatchObject({ reason: 'failed', requestId: undefined, replyModel: undefined });
+  const saved = (await session.persistedWireRecords()).filter(({ type }) => type === 'turn.ended');
+  expect(saved).toHaveLength(1);
+  expect(saved[0]).toMatchObject({ reason: 'failed' });
+  expect(saved[0]).not.toHaveProperty('requestId');
+  expect(saved[0]).not.toHaveProperty('replyModel');
 });
 
 it('a turn is reported with the model, mode and thinking it started with, and what happens between turns belongs to none', async () => {
@@ -415,7 +438,7 @@ it('clients learn which message each turn answers and what the user wrote', asyn
     [3, 'turn.step.started', 1],
     [3, 'turn.ended', 'completed', undefined],
     [4, 'turn.prompt', 'continue', undefined, user, []],
-    [4, 'turn.started', taskId, task, notice],
+    [4, 'turn.started', undefined, user, undefined],
     [4, 'turn.step.started', 1],
     [4, 'turn.ended', 'completed', undefined],
     [5, 'turn.prompt', 'normal', 'cut short', user, [text('cut short')]],

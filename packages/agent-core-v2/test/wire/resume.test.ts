@@ -18,7 +18,10 @@ import {
   ISessionContext,
   type WireRecord,
   type PromptOrigin,
+  IEventBus,
+  PromptCompleted,
 } from '#/index';
+import { decode1xRecords } from '#/wire/v1x/index';
 import { IAgentPlanService } from '#/features/plan/plan';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
@@ -138,16 +141,18 @@ describe('Agent resume', () => {
     try {
       await ctx.restorePersisted();
 
-      expect(ctx.context.history()).not.toContainEqual(
-        expect.objectContaining({ origin: { kind: 'injection', variant: 'interruption' } }),
+      expect(ctx.context.messages()).not.toContainEqual(
+        expect.objectContaining({
+          attributes: expect.objectContaining({ origin: { kind: 'injection', variant: 'interruption' } }),
+        }),
       );
       modelOf(ctx).script(say('Fresh response after resume.'));
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Fresh prompt after resume' }] });
       await ctx.untilTurnEnd();
-      expect(ctx.context.history()).not.toContainEqual(
+      expect(ctx.context.messages()).not.toContainEqual(
         expect.objectContaining({
           role: 'user',
-          origin: { kind: 'injection', variant: 'interruption' },
+          attributes: expect.objectContaining({ origin: { kind: 'injection', variant: 'interruption' } }),
         }),
       );
       expect(persistence.appended).not.toContainEqual(
@@ -279,28 +284,33 @@ describe('Agent resume', () => {
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Fresh prompt after resume' }] });
       await ctx.untilTurnEnd();
 
-      expect(ctx.context.history()).not.toContainEqual(
-        expect.objectContaining({ origin: { kind: 'injection', variant: 'interruption' } }),
+      expect(ctx.context.messages()).not.toContainEqual(
+        expect.objectContaining({
+          attributes: expect.objectContaining({ origin: { kind: 'injection', variant: 'interruption' } }),
+        }),
       );
     } finally {
       await ctx.dispose();
     }
   });
 
-  it('persists prompt terminal events as durable records so replays can reconcile the queue', async () => {
+  it('emits prompt terminal events as observable records and reconstructs them in canonical replay', async () => {
     const persistence = new RecordingAgentPersistence([resumeProfileRecord()]);
     const ctx = resumeAgent({ persistence, autoConfigure: false });
 
     try {
+      const completed: string[] = [];
+      ctx.get(IEventBus).subscribe(PromptCompleted, (event) => completed.push(event.promptId));
       await ctx.restorePersisted();
       modelOf(ctx).script(say('done'));
-      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
+      const prompt = await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
       await ctx.untilTurnEnd();
 
-      await vi.waitFor(() => {
-        const types = persistence.appended.map((record) => record.type);
-        expect(types).toContain('prompt.completed');
-      });
+      expect(completed).toEqual([prompt.id]);
+      const types = persistence.appended.map((record) => record.type);
+      expect(types).not.toContain('prompt.completed');
+      const replayedTypes = decode1xRecords(persistence.appended).frames.map((frame) => frame.event.type);
+      expect(replayedTypes).toContain('prompt.completed');
     } finally {
       await ctx.dispose();
     }
@@ -486,7 +496,7 @@ describe('Agent resume', () => {
     const ctx = resumeAgent({ persistence, autoConfigure: false });
 
     await ctx.restorePersisted();
-    expect(JSON.stringify(ctx.context.history())).not.toContain('ignored agent history');
+    expect(JSON.stringify(ctx.context.messages())).not.toContain('ignored agent history');
     modelOf(ctx).script(say('Fresh response.'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Fresh prompt' }] });
     await ctx.untilTurnEnd();
@@ -549,7 +559,7 @@ describe('Agent resume', () => {
 
     await ctx.restorePersisted();
 
-    expect(ctx.context.history().map((message) => message.role)).toEqual([
+    expect(ctx.context.messages().map((message) => message.role)).toEqual([
       'user',
       'assistant',
       'user',
@@ -573,14 +583,14 @@ describe('Agent resume', () => {
 
     await ctx.restorePersisted();
 
-    expect(ctx.context.history().map((message) => message.role)).toEqual([
+    expect(ctx.context.messages().map((message) => message.role)).toEqual([
       'user',
       'assistant',
       'tool',
       'tool',
       'user',
     ]);
-    expect(ctx.context.history()[4]?.content).toEqual([
+    expect(ctx.context.messages()[4]?.content).toEqual([
       {
         type: 'text',
         text: '<system-reminder>\nresume skill body\n</system-reminder>',
@@ -638,7 +648,7 @@ describe('Agent resume', () => {
 
     await ctx.restorePersisted();
 
-    const message = ctx.context.history()[0];
+    const message = ctx.context.messages()[0];
     if (message?.role !== 'assistant') throw new Error('expected assistant message');
     const toolCall = message.toolCalls[0] as
       | { name?: string; arguments?: string | null; function?: unknown }
@@ -700,7 +710,7 @@ describe('Agent resume', () => {
 
       expect(ctx.get(IAgentLoopService).snapshot().hasPendingRequests).toBe(false);
       expect(
-        ctx.context.history().some((message) => message.origin?.kind === 'task'),
+        ctx.context.messages().some((message) => message.attributes?.origin?.kind === 'task'),
       ).toBe(false);
     } finally {
       await ctx.dispose();
@@ -744,11 +754,13 @@ describe('Agent resume', () => {
 
     await ctx.restorePersisted();
 
-    expect(ctx.context.history()).toEqual([
+    expect(ctx.context.messages()).toEqual([
       expect.objectContaining({
         role: 'user',
         content: [{ type: 'text', text: 'Compacted implementation notes.' }],
-        origin: { kind: 'compaction_summary' },
+        attributes: expect.objectContaining({
+          origin: { kind: 'compaction_summary' },
+        }),
       }),
     ]);
   });
@@ -807,10 +819,12 @@ describe('Agent resume', () => {
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Fresh prompt' }] });
       await ctx.untilTurnEnd();
       expect(
-        ctx.context.history().some(
+        ctx.context.messages().some(
           (message) =>
-            message.origin?.kind === 'task' &&
-            message.origin.taskId === 'agent-new00000',
+            {
+            const origin = message.attributes?.origin;
+            return origin?.kind === 'task' && (origin as Extract<PromptOrigin, { kind: 'task' }>).taskId === 'agent-new00000';
+          },
         ),
       ).toBe(true);
       expect(persistence.appended).toContainEqual(
@@ -889,7 +903,7 @@ describe('Agent resume', () => {
 
     await ctx.restorePersisted();
 
-    expect(ctx.context.history().map((message) => message.role)).toEqual([
+    expect(ctx.context.messages().map((message) => message.role)).toEqual([
       'user',
       'assistant',
       'tool',
@@ -925,7 +939,7 @@ describe('Agent resume', () => {
 
     await ctx.restorePersisted();
 
-    expect(ctx.context.history()).toHaveLength(0);
+    expect(ctx.context.messages()).toHaveLength(0);
   });
 
   it('restores an envelope-less active goal without charging offline time', async () => {
@@ -1169,10 +1183,10 @@ describe('Agent resume', () => {
     try {
       await ctx.restorePersisted();
 
-      expect(ctx.context.history()).toHaveLength(3);
-      expect(ctx.context.history()[0]?.role).toBe('user');
-      expect(ctx.context.history()[1]?.role).toBe('assistant');
-      expect(ctx.context.history()[2]?.role).toBe('user');
+      expect(ctx.context.messages()).toHaveLength(3);
+      expect(ctx.context.messages()[0]?.role).toBe('user');
+      expect(ctx.context.messages()[1]?.role).toBe('assistant');
+      expect(ctx.context.messages()[2]?.role).toBe('user');
       const skipped = unexpected.filter(
         (error) => (error as { code?: unknown }).code === 'wire.unknown_record',
       );
@@ -1210,7 +1224,7 @@ describe('Agent resume', () => {
     try {
       await ctx.restorePersisted();
 
-      expect(ctx.context.history()).toHaveLength(1);
+      expect(ctx.context.messages()).toHaveLength(1);
       await expect(ctx.get(IAgentPlanService).status()).resolves.toBeNull();
       const malformed = unexpected.filter((error) =>
         String((error as Error).message).includes('Malformed wire record'),

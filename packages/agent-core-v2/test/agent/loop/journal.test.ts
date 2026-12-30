@@ -138,18 +138,18 @@ describe('loop journal restore', () => {
     journal.append({ type: 'message.appended', turnId: 0, step: 0, source: 'remind', message: prior });
     expect(records).toMatchObject([{ type: 'context.append_message' }]);
     journal.append({ type: 'prompt.submitted', message: prompt('active') });
-    journal.append({ type: 'turn.started', promptIds: [], turnId: 0, trigger: 'normal', message: prompt('active') });
+    journal.append({ type: 'turn.started', promptIds: [], turnId: 0, trigger: 'normal' });
     journal.append({ type: 'message.appended', turnId: 0, step: 0, source: 'normal', message: prompt('active') });
     journal.append({ type: 'prompt.submitted', message: first });
     journal.append({ type: 'prompt.submitted', message: second });
     journal.append({ type: 'prompt.steered', promptIds: ['p1', 'p2'], messages: [first, second] });
-    journal.append({ type: 'turn.ended', promptIds: [], turnId: 0, outcome: { type: 'done' }, continuation: 'turn' });
-    journal.append({ type: 'turn.started', promptIds: [], turnId: 1, trigger: 'notify', promptOnly: true, message: first });
+    journal.append({ type: 'turn.ended', turnId: 0, outcome: { type: 'done' }, continuation: 'turn' });
+    journal.append({ type: 'turn.started', promptIds: [], turnId: 1, trigger: 'notify', promptOnly: true });
     journal.append({ type: 'message.appended', turnId: 1, step: 0, source: 'notify', message: first });
-    journal.append({ type: 'turn.ended', promptIds: [], turnId: 1, outcome: { type: 'done' }, continuation: 'turn' });
-    journal.append({ type: 'turn.started', promptIds: [], turnId: 2, trigger: 'notify', message: second });
+    journal.append({ type: 'turn.ended', turnId: 1, outcome: { type: 'done' }, continuation: 'turn' });
+    journal.append({ type: 'turn.started', promptIds: [], turnId: 2, trigger: 'notify' });
     journal.append({ type: 'message.appended', turnId: 2, step: 0, source: 'notify', message: second });
-    journal.append({ type: 'turn.ended', promptIds: [], turnId: 2, outcome: { type: 'done' }, continuation: 'none' });
+    journal.append({ type: 'turn.ended', turnId: 2, outcome: { type: 'done' }, continuation: 'none' });
 
     expect(records.at(-1)).toMatchObject({ type: 'turn.ended', turnId: 2, continuation: 'none' });
     expect(records.filter((record) => record.type === 'turn.steer')).toHaveLength(0);
@@ -192,11 +192,9 @@ describe('loop journal restore', () => {
     const journal = new LoopJournal(memoryWire(records), 'main');
     const cause = { by: 'prompt', reason: 'blocked', message: 'no secrets' };
     journal.append({ type: 'prompt.submitted', message: prompt('p_block', 'secret text') });
-    journal.append({ type: 'turn.started', promptIds: ['p_block'], promptId: 'p_block', turnId: 0, trigger: 'normal' });
-    journal.append({ type: 'message.appended', turnId: 0, source: 'normal', promptId: 'p_block', blocked: cause });
+    journal.append({ type: 'turn.started', promptIds: ['p_block'], turnId: 0, trigger: 'normal' });
     journal.append({
       type: 'turn.ended',
-      promptIds: ['p_block'],
       turnId: 0,
       outcome: { type: 'blocked', at: 'turn.starting', cause },
       continuation: 'none',
@@ -207,10 +205,38 @@ describe('loop journal restore', () => {
     expect(restore1x(records).input.messages).toEqual([]);
   });
 
+  it('omits TurnEnded.promptIds for a start-blocked notify head and reports only the normal head when mixed', () => {
+    const records: WireRecord[] = [];
+    const journal = new LoopJournal(memoryWire(records), 'main');
+    const cause = { by: 'prompt', reason: 'blocked', message: 'denied' } as const;
+    journal.append({ type: 'prompt.notified', message: prompt('n_block') });
+    journal.append({ type: 'turn.started', promptIds: ['n_block'], startBlocked: true, turnId: 0, trigger: 'notify' });
+    journal.append({
+      type: 'turn.ended',
+      turnId: 0,
+      outcome: { type: 'blocked', at: 'turn.starting', cause },
+      continuation: 'none',
+    });
+    journal.append({ type: 'turn.started', promptIds: ['p_head', 'n_piggyback'], startBlocked: true, turnId: 1, trigger: 'normal' });
+    journal.append({
+      type: 'turn.ended',
+      turnId: 1,
+      outcome: { type: 'blocked', at: 'turn.starting', cause },
+      continuation: 'none',
+    });
+
+    const ended = records.filter((record) => record.type === 'turn.ended');
+    expect(ended).toHaveLength(2);
+    expect(ended[0]).toMatchObject({ turnId: 0, reason: 'blocked' });
+    expect(ended[0]).not.toHaveProperty('promptIds');
+    expect(ended[1]).toMatchObject({ turnId: 1, reason: 'blocked', promptIds: ['p_head'] });
+  });
+
   it('persists a single step.begin/end pair with the step.started id across retries', () => {
     const records: WireRecord[] = [];
     const journal = new LoopJournal(memoryWire(records), 'main');
-    journal.append({ type: 'turn.started', promptIds: [], turnId: 0, trigger: 'normal', message: prompt('p1') });
+    journal.append({ type: 'turn.started', promptIds: ['p1'], turnId: 0, trigger: 'normal' });
+    journal.append({ type: 'message.appended', turnId: 0, source: 'normal', message: prompt('p1') });
     journal.append({ type: 'step.started', turnId: 0, step: 1, stepId: 'logical-step-1' });
     journal.append({ type: 'llm.started', turnId: 0, step: 1, provider: 'test', model: 'm', messageCount: 1 });
     expect(records.at(-1)).toMatchObject({
@@ -276,7 +302,7 @@ describe('loop journal restore', () => {
   it('writes step-setup reminders before step.begin so wire 1.5 readers keep reminder order', () => {
     const records: WireRecord[] = [];
     const journal = new LoopJournal(memoryWire(records), 'main');
-    journal.append({ type: 'turn.started', promptIds: [], turnId: 0, trigger: 'normal', message: prompt('p1') });
+    journal.append({ type: 'turn.started', promptIds: [], turnId: 0, trigger: 'normal' });
     journal.append({ type: 'message.appended', turnId: 0, step: 0, source: 'normal', message: prompt('p1') });
     journal.append({ type: 'step.started', turnId: 0, step: 1, stepId: 'logical-step-1' });
     journal.append({
@@ -297,7 +323,7 @@ describe('loop journal restore', () => {
     });
     journal.append({ type: 'message.appended', turnId: 0, step: 1, source: 'llm', message: assistant('answer') });
     journal.append({ type: 'step.ended', turnId: 0, step: 1, outcome: { type: 'done' } });
-    journal.append({ type: 'turn.ended', promptIds: [], turnId: 0, outcome: { type: 'done' }, continuation: 'none' });
+    journal.append({ type: 'turn.ended', turnId: 0, outcome: { type: 'done' }, continuation: 'none' });
 
     const summary = records.map((record) => {
       if (record.type === 'context.append_message') {
@@ -322,7 +348,7 @@ describe('loop journal restore', () => {
   it('closes a step that never reached llm.started with a paired step.begin/end after reminders', () => {
     const records: WireRecord[] = [];
     const journal = new LoopJournal(memoryWire(records), 'main');
-    journal.append({ type: 'turn.started', promptIds: [], turnId: 0, trigger: 'normal', message: prompt('p1') });
+    journal.append({ type: 'turn.started', promptIds: [], turnId: 0, trigger: 'normal' });
     journal.append({ type: 'message.appended', turnId: 0, step: 0, source: 'normal', message: prompt('p1') });
     journal.append({ type: 'step.started', turnId: 0, step: 1, stepId: 'blocked-step' });
     journal.append({
@@ -696,27 +722,26 @@ describe('loop journal terminal records', () => {
       finish: { finishReason: 'filtered', rawFinishReason: 'content_filter' },
     });
 
-    journal.append({ type: 'turn.started', promptIds: [], turnId: 0, trigger: 'normal', message: prompt('p0') });
+    journal.append({ type: 'turn.started', promptIds: [], turnId: 0, trigger: 'normal' });
     journal.append({ type: 'step.started', turnId: 0, step: 1, stepId: 'step-filtered' });
     journal.append({ type: 'message.appended', turnId: 0, step: 1, source: 'llm', message: filteredAssistant });
     journal.append({ type: 'step.ended', turnId: 0, step: 1, outcome: { type: 'done' } });
     journal.append({
-      type: 'turn.ended', promptIds: [],
+      type: 'turn.ended',
       turnId: 0,
       outcome: { type: 'failed', error: createProviderFilteredError() },
-      stopReason: 'filtered',
       continuation: 'none',
     });
-    journal.append({ type: 'turn.started', promptIds: [], turnId: 1, trigger: 'normal', message: prompt('p1') });
+    journal.append({ type: 'turn.started', promptIds: [], turnId: 1, trigger: 'normal' });
     journal.append({
-      type: 'turn.ended', promptIds: [],
+      type: 'turn.ended',
       turnId: 1,
       outcome: { type: 'failed', error: createMaxStepsExceededError(2) },
       continuation: 'none',
     });
-    journal.append({ type: 'turn.started', promptIds: [], turnId: 2, trigger: 'normal', message: prompt('p2') });
+    journal.append({ type: 'turn.started', promptIds: [], turnId: 2, trigger: 'normal' });
     journal.append({
-      type: 'turn.ended', promptIds: [],
+      type: 'turn.ended',
       turnId: 2,
       outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
       continuation: 'none',
@@ -788,7 +813,7 @@ describe('loop journal terminal records', () => {
     observer.noteModel(context('off', 2));
     attribution.noteModel('main', 0, 4, { model: 'example-model', provider: 'openai', isKfc: false });
 
-    journal.append({ type: 'turn.started', promptIds: ['p0'], turnId: 0, trigger: 'normal', message: prompt('p0') });
+    journal.append({ type: 'turn.started', promptIds: ['p0'], turnId: 0, trigger: 'normal' });
     for (const step of [1, 2, 3, 4]) {
       journal.append({ type: 'step.started', turnId: 0, step, stepId: `step-${String(step)}` });
       journal.append({ type: 'message.appended', turnId: 0, step, source: 'llm', message: assistant(`answer ${String(step)}`) });
@@ -825,7 +850,11 @@ describe('loop journal terminal records', () => {
         requestId: 'req-1',
       }];
       const attribution = {
-        finishModelSteps: vi.fn(() => modelSteps),
+        turnSummary: vi.fn(() => ({
+          requestId: 'req-1',
+          replyModel: { provider: 'test', model: 'test-model' },
+          modelSteps,
+        })),
       } as unknown as ISessionRequestAttributionService;
       const journal = new LoopJournal(wire, 'main', dispatcher, { attribution });
       const order: string[] = [];
@@ -861,20 +890,17 @@ describe('loop journal terminal records', () => {
       bus.subscribe(PromptCompleted, () => order.push('v2:PromptCompleted'));
 
       const event: Extract<LoopEmitted, { type: 'turn.ended' }> = {
-        type: 'turn.ended', promptIds: [],
+        type: 'turn.ended',
         turnId: 0,
         outcome: { type: 'done' },
-        stopReason: 'completed',
-        requestId: 'req-1',
         continuation: 'none',
       };
-      journal.append({ type: 'turn.started', promptIds: [], turnId: 0, trigger: 'normal', message: prompt('p0') });
+      journal.append({ type: 'turn.started', promptIds: [], turnId: 0, trigger: 'normal' });
       const committed = journal.commitTurnEnded({
         event,
         result: { type: 'completed', steps: 1, truncated: false, stopReason: 'guard_stop' },
         durationMs: 42,
         requestId: 'req-1',
-        replyModel: { requestId: 'req-1', model: { provider: 'test', model: 'test-model' } },
       });
       await dispatcher.dispatch(new PromptCompleted({
         agentId: 'main',
@@ -892,7 +918,6 @@ describe('loop journal terminal records', () => {
         'wire:turn.ended',
         'committed:turn.ended:completed',
         'wire:turn.cancel',
-        'wire:prompt.completed',
         'v2:PromptCompleted',
       ]);
       expect(flushes).toBe(0);
@@ -961,11 +986,31 @@ describe('restored context undo boundaries', () => {
     return { type: 'context.undo', count };
   }
 
+  function switchedUndo(baseLine: number, legacyUndoLine: number, turns: number): WireRecord[] {
+    return [
+      { type: 'agent.switched', branch: 'b1', reason: 'undo', base: { branch: 'main', line: baseLine }, turns, legacyUndoLine },
+      undo(turns),
+      { type: 'context.undone', turns, fromTurnId: 0 },
+    ];
+  }
+
   function texts(messages: readonly ContextMessage[]): string[] {
     return messages.map((message) =>
       message.content.map((part) => (part.type === 'text' ? part.text : `[${part.type}]`)).join(''),
     );
   }
+
+  it('ignores unpaired legacy context.undo records without agent.switched', () => {
+    const messages = restore1x([
+      appendMessage(userMessage('message A')),
+      appendMessage(assistantMessage('reply A')),
+      turnPrompt('message B'),
+      appendMessage(userMessage('message B')),
+      appendMessage(assistantMessage('reply B')),
+      undo(1),
+    ]).input.messages!.map((entry) => contextFromHistoryEntry(entry));
+    expect(texts(messages)).toEqual(['message A', 'reply A', 'message B', 'reply B']);
+  });
 
   it('undo without compaction keeps the earlier exchange intact', () => {
     const messages = restore1x([
@@ -974,7 +1019,7 @@ describe('restored context undo boundaries', () => {
       turnPrompt('message B'),
       appendMessage(userMessage('message B')),
       appendMessage(assistantMessage('reply B')),
-      undo(1),
+      ...switchedUndo(2, 7, 1),
     ]).input.messages!.map((entry) => contextFromHistoryEntry(entry));
     expect(texts(messages)).toEqual(['message A', 'reply A']);
   });
@@ -991,7 +1036,7 @@ describe('restored context undo boundaries', () => {
       turnPrompt('undo me', 'prompt-1'),
       appendMessage({ ...userMessage('undo me', { kind: 'user' }), id: 'prompt-1' }),
       appendMessage(assistantMessage('undone answer')),
-      undo(1),
+      ...switchedUndo(0, 6, 1),
       appendMessage(userMessage('keep me', { kind: 'user' })),
       appendMessage(assistantMessage('kept answer')),
     ]).input.messages!.map((entry) => contextFromHistoryEntry(entry));
@@ -1021,7 +1066,7 @@ describe('restored context undo boundaries', () => {
       turnPrompt('u2', 'p2'),
       appendMessage({ ...userMessage('u2', { kind: 'user' }), id: 'p2' }),
       ...assistantStep('s2', 'a2'),
-      undo(2),
+      ...switchedUndo(0, 14, 2),
     ];
     const messages = restore1x(records).input.messages!.map((entry) => contextFromHistoryEntry(entry));
     expect(messages).toEqual([]);
@@ -1048,7 +1093,7 @@ describe('restored context undo boundaries', () => {
       turnPrompt('u2', 'shared'),
       appendMessage({ ...userMessage('u2', { kind: 'user' }), id: 'shared' }),
       ...assistantStep('s2', 'a2'),
-      undo(1),
+      ...switchedUndo(5, 13, 1),
     ];
     const messages = restore1x(records).input.messages!.map((entry) => contextFromHistoryEntry(entry));
     expect(texts(messages)).toEqual(['injA', 'u1', 'a1']);
@@ -1072,7 +1117,7 @@ describe('restored context undo boundaries', () => {
       turnPrompt('u1'),
       appendMessage(userMessage('u1')),
       appendMessage(assistantMessage('a1')),
-      undo(1),
+      ...switchedUndo(1, 6, 1),
     ]).input.messages!.map((entry) => contextFromHistoryEntry(entry));
     expect(texts(messages)).toEqual(['note']);
   });
@@ -1087,7 +1132,7 @@ describe('restored context undo boundaries', () => {
       turnPrompt('u3'),
       appendMessage(userMessage('u3')),
       ...assistantStep('s3', 'a3'),
-      undo(1),
+      ...switchedUndo(9, 16, 1),
     ];
     const messages = restore1x(records).input.messages!;
     expect(messages.map((message) => message.role)).toEqual(['user', 'assistant']);

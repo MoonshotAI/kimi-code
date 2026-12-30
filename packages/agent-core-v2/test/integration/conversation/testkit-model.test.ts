@@ -1,3 +1,4 @@
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
@@ -544,8 +545,11 @@ test('reminds about still-running background tasks after compaction without repe
       request.texts('user').some((text) => text.includes(REMINDER_MARKER) && text.includes(taskId) && text.includes('Hold background task'))
     )).toBe(true);
 
-    const reminderMessages = (): number => agent.get(IAgentLoopService).history().filter(
-      (message) => message.origin?.kind === 'injection' && message.origin.variant === 'background_tasks_after_compaction',
+    const reminderMessages = (): number => agent.get(IAgentLoopService).messages().filter(
+      (message) => {
+        const origin = message.attributes?.origin;
+        return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === 'background_tasks_after_compaction';
+      },
     ).length;
     expect(reminderMessages()).toBe(1);
 
@@ -576,8 +580,11 @@ test('does not remind after compaction when no background tasks are running', as
     await agent.rpc.prompt({ input: [{ type: 'text', text: 'Continue.' }] });
     await agent.untilTurnEnd();
     expect(
-      agent.get(IAgentLoopService).history().filter(
-        (message) => message.origin?.kind === 'injection' && message.origin.variant === 'background_tasks_after_compaction',
+      agent.get(IAgentLoopService).messages().filter(
+        (message) => {
+          const origin = message.attributes?.origin;
+          return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === 'background_tasks_after_compaction';
+        },
       ),
     ).toEqual([]);
     expect(model.requests('main').slice(-1)[0]!.texts('user').some((text) => text.includes(REMINDER_MARKER))).toBe(false);

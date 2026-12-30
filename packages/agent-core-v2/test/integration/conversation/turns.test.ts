@@ -10,8 +10,10 @@ import { afterEach, expect, it, vi } from 'vitest';
 import {
   AgentLoopEvent, ISessionRequestAttributionService, IAgentEnvironmentService, IAgentLifecycleService, IAgentLoopService, IAgentToolExecutorService, IConfigService, IEventBus, IFileService, IFileSystemStorageService, ISessionMetadata, subscribeLegacyTurnEvents,
   type ProjectedTurnEvent, type PromptOrigin,
+  IAgentPromptService,
 } from '#/index';
 import { FILE_MUTATION_NOTE } from '#/agent/tools/fileMutation';
+import { contextFromHistoryEntry } from '#/wire/v1x/messageCodec';
 
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import { createMapFs, stubPlanEnvironment } from '../../features/plan/stubs';
@@ -39,7 +41,7 @@ function follow(): void {
   told = [];
   const agents = session.get(IAgentLifecycleService);
   const attribution = session.get(ISessionRequestAttributionService);
-  const listen = (agentId: string) => subscribeLegacyTurnEvents(agents.handleOf(agentId)!.accessor.get(IEventBus), { agentId, turnSummary: (turnId, requestId) => attribution.turnSummary(agentId, turnId, requestId), onEvent: (event) => told.push(event) });
+  const listen = (agentId: string) => subscribeLegacyTurnEvents(agents.handleOf(agentId)!.accessor.get(IEventBus), { agentId, turnSummary: (turnId) => attribution.turnSummary(agentId, turnId), turnView: (turnId) => agents.handleOf(agentId)!.accessor.get(IAgentPromptService).turnView(turnId), onEvent: (event) => told.push(event) });
   listen('main');
   agents.onDidCreate(({ agentId }) => listen(agentId));
 }
@@ -191,18 +193,20 @@ it('file mutation notes reach the model, match the saved tool result, and surviv
     expect(JSON.stringify(providerBody.messages)).not.toContain('"attributes"');
     expect(JSON.stringify(providerBody.messages)).not.toContain('"note":');
 
-    const liveHistory = loop().history();
+    const liveHistory = loop().messages();
     const liveToolEntries = liveHistory.filter((message) => message.role === 'tool');
     expect(liveToolEntries).toHaveLength(2);
     for (const entry of liveToolEntries) {
       if (entry.role !== 'tool') continue;
-      expect(entry.note).toBe(FILE_MUTATION_NOTE);
+      expect(entry.attributes?.note).toBe(FILE_MUTATION_NOTE);
       expect(JSON.stringify(entry.content)).not.toContain(FILE_MUTATION_NOTE);
-      expect(entry.durationMs).toBe(wireResults.get(entry.toolCallId)?.durationMs);
+      expect(entry.attributes?.durationMs).toBe(wireResults.get(entry.toolCallId)?.durationMs);
     }
 
     await reopen();
-    expect(loop().history()).toEqual(liveHistory);
+    expect(loop().messages().map((entry) => contextFromHistoryEntry(entry))).toEqual(
+      liveHistory.map((entry) => contextFromHistoryEntry(entry)),
+    );
   } finally {
     subscription.dispose();
   }
@@ -402,6 +406,34 @@ it('an interrupted turn goes on without a new message when the user asks to cont
   expect(conversation().at(-1)).toBe('user: Shorter.');
   expect(events('turn.ended')).toMatchObject([{ turnId: 1, continuation: 'turn' }, { turnId: 2, reason: 'completed', continuation: 'none' }]);
   expect(await saved('turn.prompt')).toMatchObject([{ turnId: 0, trigger: 'normal' }, { turnId: 1, trigger: 'continue', input: [] }, { turnId: 2, promptId: 'Shorter.' }]);
+
+  model().script(held('retrying', say('retried.')));
+  told.length = 0;
+  const retrying = loop().retry();
+  await model().hold('retrying').reached();
+  expect(loop().snapshot().activePromptId).toBeUndefined();
+  await session.rpc.cancel({});
+  await retrying;
+  expect(await saved('turn.cancel')).toMatchObject([
+    { turnId: 0, target: 'active', reason: 'user_cancelled' },
+    { turnId: 3, target: 'active', reason: 'user_cancelled' },
+  ]);
+  expect(events('turn.ended').at(-1)).toMatchObject({ turnId: 3, reason: 'cancelled', interruptReason: 'user_cancelled' });
+
+  model().script(say('Short answer.'), held('continuing', say('resumed.')), say('Done.'));
+  send('Base.');
+  await loop().settled();
+  told.length = 0;
+  loop().continueTurn();
+  await model().hold('continuing').reached();
+  expect(loop().snapshot().activePromptId).toBeUndefined();
+  send('Background note.');
+  await loop().steer(['Background note.']);
+  expect(loop().snapshot().activePromptId).toBeUndefined();
+  expect(client('prompt.steered').at(-1)).toMatchObject({ promptIds: ['Background note.'] });
+  expect(client('prompt.steered').at(-1)).not.toHaveProperty('activePromptId');
+  model().hold('continuing').release();
+  await loop().settled();
 });
 
 it('the model gets its own tool calls back unchanged, also after the session is opened again', async () => {

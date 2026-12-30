@@ -36,6 +36,7 @@ import {
   interactions,
   isMissingConfiguredModelError,
   ISessionTokenCountingService,
+  IAgentPromptService,
   ISessionUsageService,
   MAIN_AGENT_ID,
   subscribeLegacyTurnEvents,
@@ -165,12 +166,14 @@ export class SessionEventWiring {
     const bus = agent.accessor.get(IEventBus);
     const loop = agent.accessor.get(IAgentLoopService) as IAgentLoopService | undefined;
     const attribution = agent.accessor.get(ISessionRequestAttributionService) as ISessionRequestAttributionService | undefined;
+    const prompts = agent.accessor.get(IAgentPromptService) as IAgentPromptService | undefined;
     this.agentSubscriptions.set(agentId, [
       subscribeLegacyTurnEvents(bus, {
         agentId,
         isTurnEnding: () => loop?.snapshot().turn?.ending === true,
         snapshot: () => loop?.snapshot(),
-        turnSummary: (turnId, requestId) => attribution?.turnSummary(agentId, turnId, requestId),
+        turnSummary: (turnId) => attribution?.turnSummary(agentId, turnId),
+        turnView: (turnId) => prompts?.turnView(turnId),
         onEvent: (event) => {
           const translated = translateDomainEvent(event, sessionId, agentId);
           if (translated !== undefined) this.sink.receiveEvent(translated);

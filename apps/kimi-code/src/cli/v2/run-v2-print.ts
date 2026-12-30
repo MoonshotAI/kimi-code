@@ -45,6 +45,7 @@ import {
   resolveKimiHome,
   resolvePrintBackgroundMode,
   setClampedTimeout,
+  IAgentPromptService,
   subscribeLegacyTurnEvents,
   toKimiErrorPayload,
   type Error2,
@@ -641,7 +642,8 @@ async function runNativeTurn(
     agentId: agent.id,
     isTurnEnding: () => loop.snapshot().turn?.ending === true,
     snapshot: () => loop.snapshot(),
-    turnSummary: (turnId, requestId) => agent.accessor.get(ISessionRequestAttributionService).turnSummary(agent.id, turnId, requestId),
+    turnSummary: (turnId) => agent.accessor.get(ISessionRequestAttributionService).turnSummary(agent.id, turnId),
+    turnView: (turnId) => agent.accessor.get(IAgentPromptService)?.turnView?.(turnId),
     onEvent: (event) => {
       dispatchProjectedPrintEvent(writer, event);
       if (event.type === 'turn.ended') turnEndings.push(event);
@@ -663,7 +665,7 @@ async function runNativeTurn(
     if (envelope.agentId !== agent.id || promptId === undefined) return;
     const { event } = envelope;
     if (event.type === 'turn.started') {
-      if (event.promptId === promptId || event.promptIds.includes(promptId)) turnId = event.turnId;
+      if (event.promptIds.includes(promptId)) turnId = event.turnId;
       return;
     }
     if (event.type === 'step.started' && turnId !== undefined && event.turnId === turnId) {
@@ -673,7 +675,7 @@ async function runNativeTurn(
     if (event.type === 'turn.ended') {
       const mine = turnId !== undefined
         ? event.turnId === turnId
-        : event.promptId === promptId || event.promptIds.includes(promptId);
+        : (agent.accessor.get(IAgentPromptService).turnView?.(event.turnId)?.promptIds.includes(promptId) ?? false);
       if (!mine) return;
       if (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') {
         failTurnOutcome(new Error(

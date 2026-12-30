@@ -910,21 +910,6 @@ sources:
     entries: [A1, B3]
 
   - kind: record
-    name: prompt.aborted
-    affects: nothing
-    reason: Prompt lifecycle for clients and the prompt queue; what the model receives goes through the turn.* and context.* records.
-
-  - kind: record
-    name: prompt.completed
-    affects: nothing
-    reason: Prompt lifecycle for clients and the prompt queue; what the model receives goes through the turn.* and context.* records.
-
-  - kind: record
-    name: prompt.steered
-    affects: nothing
-    reason: Takes a steered prompt off the queue; the steered message reaches the model through turn.steer and context.append_message.
-
-  - kind: record
     name: subagent.cancelled
     affects: nothing
     reason: Mirrors a subagent's run into the parent's records for clients; the parent sees the subagent only through the Agent tool result, and the subagent rebuilds its own requests from its own records.

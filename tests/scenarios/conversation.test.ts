@@ -867,7 +867,7 @@ describe('conversation over KAP', () => {
     expect(JSON.stringify(wire)).not.toContain('call_partial_never_ran');
   });
 
-  test('persists turn.ended before prompt.completed without deferred token counting records', async ({ kap, model }) => {
+  test('persists turn.ended without prompt lifecycle or deferred token counting records', async ({ kap, model }) => {
     model.script(withUsage({ input: 64, output: 12 }, say('counted answer')));
     const session = await kap.createSession();
     await kap.prompt(session.id, 'count this turn');
@@ -876,10 +876,9 @@ describe('conversation over KAP', () => {
     const wire = await readMainWireRecords(kap.home, session.id);
     const types = wire.map((record) => String(record['type']));
     const turnEnded = types.indexOf('turn.ended');
-    const promptCompleted = types.indexOf('prompt.completed');
     expect(turnEnded).toBeGreaterThanOrEqual(0);
-    expect(promptCompleted).toBeGreaterThan(turnEnded);
-    expect(types.slice(turnEnded, promptCompleted + 1)).toEqual(['turn.ended', 'prompt.completed']);
+    expect(types.slice(turnEnded)).toEqual(['turn.ended']);
+    expect(types.some((type) => type.startsWith('prompt.'))).toBe(false);
     expect(types.some((type) => type.startsWith('token_counting.'))).toBe(false);
   });
 

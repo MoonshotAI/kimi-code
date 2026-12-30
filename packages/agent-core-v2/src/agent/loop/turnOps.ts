@@ -13,7 +13,7 @@ import {
 } from '#/agent/contextMemory/contextEvents';
 import { isUndoAnchorTurnPrompt } from '#/agent/undo/undoAnchor';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
-import { AgentEvent2, type SerializedEvent2 } from '#/app/event/event2';
+import { AgentEvent2, registerEvent2Class, type SerializedEvent2 } from '#/app/event/event2';
 import type { ContentPart, ToolDescription } from '@moonshot-ai/core/llm/message';
 import type { TurnContinuation } from '@moonshot-ai/core/loop/index';
 import { ErrorCodes, isError2 } from '#/errors';
@@ -113,6 +113,8 @@ export interface TurnSteer {
   readonly promptIds?: readonly string[];
   readonly turnId?: number;
 }
+
+registerEvent2Class(TurnSteer);
 
 const turnCancelSchema = z.object({
   agentId: z.string(),

@@ -303,8 +303,9 @@ test('drops late output and accepts a new prompt when a notification is aborted 
     const bus = live.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!.accessor.get(IEventBus);
     const emit = (event: AgentLoopEvent['event']) => bus.publish(new AgentLoopEvent({ agentId: MAIN_AGENT_ID, event }));
     const turnId = 42;
-    emit({ type: 'turn.started', turnId, trigger: 'notify', promptIds: ['wake'], message: { role: 'user', content: [] } });
-    emit({ type: 'turn.ended', turnId, promptIds: ['wake'], outcome: { type: 'aborted' } });
+    emit({ type: 'turn.started', turnId, trigger: 'notify', promptIds: ['wake'] });
+    emit({ type: 'message.appended', turnId, source: 'notify', promptId: 'wake', message: { role: 'user', content: [] } });
+    emit({ type: 'turn.ended', turnId, outcome: { type: 'aborted' } });
     emit({ type: 'llm.delta.part', turnId, step: 1, part: { type: 'text', text: 'Stale reply.' } });
 
     expect(await promptAnswer(client, sessionId, 'Ready?')).toEqual({ result: { stopReason: 'end_turn' } });

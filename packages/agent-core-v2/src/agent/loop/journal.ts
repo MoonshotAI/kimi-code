@@ -11,9 +11,10 @@ import type { IEventDispatcher } from '#/state/eventDispatcher';
 import type { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import {
   isTurnStartingBlocked,
+  stepStopReason,
   turnOutcomeReason,
   turnStartingBlockedError,
-} from '#/wire/turnOutcome';
+} from '#/agent/loop/outcome';
 import { stepFinishReason } from '#/wire/stepFinishReason';
 import { ContextAppendLoopEvent, ContextAppendMessage, ContextClear } from '#/agent/contextMemory/contextEvents';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
@@ -24,7 +25,7 @@ import type { LlmTiming } from '@moonshot-ai/core/llm/response';
 
 import { contextFromHistoryEntry } from '#/wire/v1x/messageCodec';
 import type { TurnResult } from './loop';
-import { ToolsSettled, TurnCancel, TurnEnded, turnInterruptReason, TurnPrompt, type TurnReplyModel } from './turnOps';
+import { ToolsSettled, TurnCancel, TurnEnded, turnInterruptReason, TurnPrompt } from './turnOps';
 import type {
   LoopEmitted,
   RemindMessage,
@@ -40,13 +41,12 @@ export interface TurnEndedCommit {
   readonly result: TurnResult;
   readonly durationMs: number;
   readonly requestId: string | undefined;
-  readonly replyModel?: { readonly requestId?: string; readonly model: TurnReplyModel };
 }
 
 interface PendingTurn {
-  readonly entry?: UserMessage;
+  entry?: UserMessage;
   readonly trigger: 'normal' | 'notify' | 'continue';
-  readonly consumedPromptIds: string[];
+  readonly promptIds: readonly string[];
   prompted: boolean;
   recorded: boolean;
 }
@@ -121,7 +121,7 @@ export class LoopJournal implements IDisposable {
   dispose(): void {
   }
 
-  commitTurnEnded({ event, result, durationMs, requestId, replyModel }: TurnEndedCommit): Promise<void> {
+  commitTurnEnded({ event, result, durationMs, requestId }: TurnEndedCommit): Promise<void> {
     if (!isTurnStartingBlocked(event.outcome)) this.writeTurnPrompt();
     const promptIds = this.unrecordedPromptIds(event);
     this.turn = undefined;
@@ -130,7 +130,7 @@ export class LoopJournal implements IDisposable {
       this.writeStandaloneTurnEnded(event, promptIds);
       return Promise.resolve();
     }
-    const modelSteps = this.commit?.attribution.finishModelSteps(this.agentId, event.turnId);
+    const summary = this.commit?.attribution.turnSummary(this.agentId, event.turnId);
     const dispatched = dispatcher.dispatch(new TurnEnded({
         agentId: this.agentId,
         turnId: event.turnId,
@@ -139,9 +139,9 @@ export class LoopJournal implements IDisposable {
         durationMs,
         interruptReason: result.type === 'completed' ? undefined : turnInterruptReason(result),
         stopReason: result.type === 'completed' ? result.stopReason : undefined,
-        requestId,
-        replyModel: result.type !== 'cancelled' && modelSteps !== undefined && replyModel?.requestId === requestId ? replyModel?.model : undefined,
-        modelSteps,
+        requestId: summary?.requestId ?? requestId,
+        replyModel: result.type !== 'cancelled' ? summary?.replyModel : undefined,
+        modelSteps: summary?.modelSteps,
         continuation: event.continuation,
       ...(promptIds === undefined ? {} : { promptIds }),
     }));
@@ -209,11 +209,11 @@ export class LoopJournal implements IDisposable {
       }
       case 'turn.started':
         this.turnId = event.turnId;
+        this.lastStopReason = event.promptOnly === true ? 'prompt_only' : undefined;
         if (event.trigger === 'normal') this.normal.shift();
         this.turn = {
-          entry: event.trigger === 'continue' ? undefined : event.message,
           trigger: event.trigger,
-          consumedPromptIds: [],
+          promptIds: [...event.promptIds],
           prompted: false,
           recorded: false,
         };
@@ -302,6 +302,8 @@ export class LoopJournal implements IDisposable {
         return;
       }
       case 'step.ended': {
+        const stopReason = stepStopReason(event.outcome);
+        if (stopReason !== undefined) this.lastStopReason = stopReason;
         this.writeTurnPrompt();
         const key = stepKey(event.turnId, event.step);
         const step = this.steps.get(key);
@@ -338,10 +340,10 @@ export class LoopJournal implements IDisposable {
         return;
       }
       case 'turn.ended': {
+        if (this.dispatcher !== undefined) return;
         if (!isTurnStartingBlocked(event.outcome)) this.writeTurnPrompt();
         const promptIds = this.unrecordedPromptIds(event);
         this.turn = undefined;
-        if (this.dispatcher !== undefined) return;
         this.writeStandaloneTurnEnded(event, promptIds);
         return;
       }
@@ -366,14 +368,12 @@ export class LoopJournal implements IDisposable {
 
   private appendMessage(event: Extract<LoopEmitted, { type: 'message.appended' }>): void {
     const input = event.source === 'normal' || event.source === 'notify';
-    if (input && this.turn !== undefined && event.promptId !== undefined) {
-      this.turn.consumedPromptIds.push(event.promptId);
+    if (input && this.turn !== undefined && event.message.role === 'user') {
+      this.turn.entry ??= event.message;
     }
-    if (event.message === undefined) {
-      if (input && this.turn !== undefined) this.turn.prompted = true;
-      return;
+    if (input || this.turn?.trigger === 'continue') {
+      this.writeTurnPrompt(input ? (event.message as UserMessage) : undefined);
     }
-    this.writeTurnPrompt(input ? event.message as UserMessage : undefined);
     if (event.source === 'llm') {
       const assistant = event.message as AssistantMessage;
       const step = event.step === undefined ? undefined : this.steps.get(stepKey(event.turnId, event.step));
@@ -487,11 +487,12 @@ export class LoopJournal implements IDisposable {
 
   private unrecordedPromptIds(event: Extract<LoopEmitted, { type: 'turn.ended' }>): readonly string[] | undefined {
     const turn = this.turn;
-    if (turn === undefined || turn.recorded || !isTurnStartingBlocked(event.outcome)) return undefined;
-    return [...turn.consumedPromptIds];
+    if (turn === undefined || turn.recorded || turn.trigger !== 'normal' || !isTurnStartingBlocked(event.outcome)) return undefined;
+    return turn.promptIds.slice(0, 1);
   }
 
   private turnId = 0;
+  private lastStopReason: string | undefined;
 
   private writeStandaloneTurnEnded(
     event: Extract<LoopEmitted, { type: 'turn.ended' }>,
@@ -506,8 +507,8 @@ export class LoopJournal implements IDisposable {
         : turnOutcomeReason(event.outcome),
       error: standaloneTurnError(event.outcome),
       durationMs: event.durationMs,
-      stopReason: event.stopReason,
-      requestId: event.requestId,
+      stopReason: this.lastStopReason,
+      requestId: this.commit?.attribution.turnSummary(this.agentId, event.turnId)?.requestId,
       continuation: event.continuation,
       ...(promptIds === undefined ? {} : { promptIds }),
     };

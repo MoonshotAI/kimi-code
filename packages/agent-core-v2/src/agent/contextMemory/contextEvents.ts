@@ -61,6 +61,8 @@ export interface ContextClear {
   readonly agentId: string;
 }
 
+registerEvent2Class(ContextClear);
+
 const contextCompactionBaseShape = {
   agentId: z.string(),
   tokensBefore: z.number().optional(),
@@ -109,6 +111,8 @@ export class ContextApplyCompaction extends AgentEvent2<ContextApplyCompactionPa
   static override readonly schema = contextApplyCompactionSchema;
 }
 
+registerEvent2Class(ContextApplyCompaction);
+
 const contextUndoSchema = z.object({
   agentId: z.string(),
   count: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
@@ -124,16 +128,4 @@ export interface ContextUndo {
   readonly count: number;
 }
 
-export interface ContextSplicedPayload {
-  readonly agentId: string;
-  start: number;
-  deleteCount: number;
-  messages: readonly ContextMessage[];
-  tokens?: number;
-}
-
-export class ContextSpliced extends AgentEvent2<ContextSplicedPayload> {
-  static override readonly type = 'context.spliced';
-  static override readonly observable = true;
-}
-export interface ContextSpliced extends ContextSplicedPayload {}
+registerEvent2Class(ContextUndo);

@@ -25,10 +25,8 @@ import type {
   StepStoppingEvent,
   StepStoppingVerdict,
 } from '@moonshot-ai/core/loop/index';
-import {
-  AgentLoopEvent,
-  onCoreTurnLifecycle,
-} from '#/agent/loop/agentLoopEvent';
+import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
+import { IAgentPromptService, turnStartFromView } from '#/agent/prompt/promptService';
 import { TurnEnded, type TurnEndedPayload } from '#/agent/loop/turnOps';
 import { PromptAborted } from '#/agent/prompt/promptEvents';
 import type { ToolCallRejection } from '@moonshot-ai/core/tool/types';
@@ -586,6 +584,7 @@ function incrementGoalTurn(context: GoalOperationContext, goalId?: string): Goal
 }
 
 function handleTurnLaunched(context: GoalOperationContext, turnId: number, origin: PromptOrigin, promptId?: string): void {
+  if (context.effects.liveTurnId === turnId) return;
   context.effects.liveTurnId = turnId;
   context.effects.resumeAfterShell = undefined;
   context.effects.goalTurnTargets.delete(turnId);
@@ -1341,16 +1340,14 @@ const goalEffects = fromCallback(({
     disposables.push(input.runtime.get(ISessionUsageService).onDidRecord(handlers.usageRecorded));
     const loop = input.runtime.get(IAgentLoopService);
     const bus = input.runtime.get(IEventBus);
-    disposables.push(
-      onCoreTurnLifecycle(
-        bus,
-        {
-          onStarted: (turnId, _envelope, started) => {
-            handlers.turnStarted(turnId, started.origin, started.promptId);
-          },
-        },
-      ),
-    );
+    const prompts = input.runtime.get(IAgentPromptService);
+    const context = goalOperationContext(input.runtime);
+    const launchTurn = (turnId: number, inputsCommitted = false): void => {
+      const view = prompts.turnView(turnId);
+      if (view === undefined || view.startBlocked || (!view.gatePassed && !inputsCommitted)) return;
+      const started = turnStartFromView(view);
+      handlers.turnStarted(turnId, started.origin, started.promptId);
+    };
     disposables.push(
       input.runtime.get(IEventDispatcher).onDidDispatch(TurnEnded, (ended) => {
         handlers.turnEnded(ended.turnId, {
@@ -1363,6 +1360,15 @@ const goalEffects = fromCallback(({
       const event = envelope.event;
       if (event.type === 'turn.started') {
         handlers.turnAnnounced(event.turnId, event.promptIds);
+        if (event.startBlocked !== true) launchTurn(event.turnId);
+        return;
+      }
+      if (event.type === 'turn.resumed') {
+        launchTurn(event.turnId);
+        return;
+      }
+      if (event.type === 'message.appended' && (event.source === 'normal' || event.source === 'notify')) {
+        launchTurn(event.turnId);
         return;
       }
       if (event.type === 'prompt.canceled') {
@@ -1370,8 +1376,9 @@ const goalEffects = fromCallback(({
         return;
       }
       if (event.type !== 'turn.ended') return;
+      if (prompts.turnView(event.turnId)?.gatePassed !== true) clearTurnTracking(context, event.turnId);
       if (event.outcome.type !== 'blocked' && event.outcome.type !== 'failed') return;
-      for (const id of event.promptIds) handlers.pendingCanceled(id);
+      for (const id of prompts.turnView(event.turnId)?.promptIds ?? []) handlers.pendingCanceled(id);
     }));
     disposables.push(bus.subscribe(PromptAborted, (event) => {
       handlers.pendingCanceled(event.promptId);
@@ -1379,8 +1386,8 @@ const goalEffects = fromCallback(({
     disposables.push(loop.addLoopHook({
       id: 'goal-count-turn',
       point: 'step.starting',
-      blocking: false,
       hook: (event) => {
+        launchTurn(event.turnId, true);
         handlers.beforeStep(event);
       },
     }));

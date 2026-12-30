@@ -15,16 +15,20 @@ import { retryErrorFields } from '#/_base/utils/retry';
 import { USER_PROMPT_ORIGIN, type PromptOrigin } from '#/agent/contextMemory/types';
 import type { IEventBus } from '#/app/event/eventBus';
 import type { TurnAttributionSummary } from '#/session/requestAttribution/requestAttribution';
+import type { TurnGateView,
+} from '#/agent/prompt/promptService';
 import { ErrorCodes, Error2, fromErrorPayload, isCodedError, isError2, toKimiErrorPayload } from '#/errors';
 import {
   isTurnStartingBlocked,
   turnStartingBlockedError,
-} from '#/wire/turnOutcome';
+} from '#/agent/loop/outcome';
 
-import { AgentLoopEvent, coreTurnStart } from './agentLoopEvent';
+import { AgentLoopEvent } from './agentLoopEvent';
+import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import { isMaxStepsExceededError, type LoopSnapshot } from './loop';
 import {
   turnPromptAttachments,
+  turnPromptText,
   type AssistantDeltaPayload,
   type ThinkingDeltaPayload,
   type ToolCallDeltaPayload,
@@ -56,7 +60,8 @@ export interface LegacyTurnEventProjectorOptions {
   readonly agentId: string;
   readonly isTurnEnding?: () => boolean;
   readonly snapshot?: () => LoopSnapshot | undefined;
-  readonly turnSummary?: (turnId: number, requestId: string | undefined) => TurnAttributionSummary | undefined;
+  readonly turnSummary?: (turnId: number) => TurnAttributionSummary | undefined;
+  readonly turnView?: (turnId: number) => TurnGateView | undefined;
   readonly onEvent: (event: ProjectedTurnEvent) => void;
 }
 
@@ -87,6 +92,7 @@ export function subscribeLegacyTurnEvents(
   let current: StepStreamState | undefined;
   let retryPending = false;
   let lastStep: { readonly number: number; readonly outcome: StepOutcome } | undefined;
+  let lastStepStopReason: string | undefined;
 
   const initialTurn = options.snapshot?.()?.turn;
   if (initialTurn !== undefined) {
@@ -177,21 +183,36 @@ export function subscribeLegacyTurnEvents(
     const { event } = envelope;
     switch (event.type) {
       case 'turn.started': {
+        if (event.startBlocked === true) {
+          pendingTurnId = event.turnId;
+          turnMessage = undefined;
+          turnOrigin = undefined;
+          turnPromptId = event.promptIds[0];
+          promptOnlyPending = false;
+          return;
+        }
         pendingTurnId = event.turnId;
-        turnMessage = event.message;
+        const view = options.turnView?.(event.turnId);
+        turnMessage = view?.message;
         turnTrigger = event.trigger;
-        turnOrigin = event.origin as PromptOrigin | undefined;
-        turnPromptId = event.promptId;
+        turnOrigin = view?.origin;
+        turnPromptId = view?.promptId;
         promptOnlyPending = event.promptOnly === true;
+        if (promptOnlyPending || event.trigger !== 'continue' || activeTurnId === event.turnId) return;
+        emitPrompt(envelope, event.turnId, event.trigger, event.trigger === 'continue' ? undefined : turnMessage);
+        emitStart(envelope, event.turnId, turnMessage, turnOrigin, turnPromptId);
         return;
       }
       case 'turn.resumed': {
         pendingTurnId = event.turnId;
-        turnMessage = event.message;
+        const view = options.turnView?.(event.turnId);
+        turnMessage = view?.message;
+        turnOrigin = view?.origin;
+        turnPromptId = view?.promptId;
         turnTrigger = event.trigger;
         promptOnlyPending = false;
         if (activeTurnId === event.turnId) return;
-        emitStart(envelope, event.turnId, event.message);
+        emitStart(envelope, event.turnId, turnMessage, turnOrigin, turnPromptId);
         return;
       }
       case 'message.appended': {
@@ -200,7 +221,7 @@ export function subscribeLegacyTurnEvents(
           event.message?.role === 'user'
         ) {
           turnMessage = event.message;
-          if (activeTurnId !== undefined || !promptOnlyPending) return;
+          if (activeTurnId !== undefined || (!promptOnlyPending && pendingTurnId !== event.turnId)) return;
           promptOnlyPending = false;
           const trigger = turnTrigger ?? (event.source === 'notify' ? 'notify' : 'normal');
           emitPrompt(envelope, event.turnId, trigger, turnMessage);
@@ -380,6 +401,9 @@ export function subscribeLegacyTurnEvents(
         if (activeTurnId !== event.turnId) return;
         current = undefined;
         lastStep = { number: event.step, outcome: event.outcome };
+        const doneCause = event.outcome.type === 'done' ? event.outcome.cause : undefined;
+        if (doneCause?.reason === 'stop_turn') lastStepStopReason = doneCause.message;
+        else if (doneCause?.by === 'toolDedupe') lastStepStopReason = doneCause.message ?? doneCause.reason;
         if (event.outcome.type !== 'done' || event.outcome.cause?.reason !== 'steered') return;
         lastStep = undefined;
         options.onEvent({
@@ -423,9 +447,9 @@ export function subscribeLegacyTurnEvents(
         activeTurnId = undefined;
         const step = lastStep;
         lastStep = undefined;
-        const payload = fallbackTurnEnded(agentId, event);
-        const requestId = payload.reason === 'cancelled' ? undefined : event.requestId;
-        const summary = options.turnSummary?.(event.turnId, requestId);
+        const payload = fallbackTurnEnded(agentId, event, options.turnView?.(event.turnId)?.promptIds ?? [], lastStepStopReason);
+        lastStepStopReason = undefined;
+        const summary = options.turnSummary?.(event.turnId);
         if (step !== undefined && isInterruptedStepOutcome(step.outcome)) {
           options.onEvent({
             type: 'turn.step.interrupted',
@@ -441,7 +465,7 @@ export function subscribeLegacyTurnEvents(
           time: envelope.time,
           ...payload,
           ...summary,
-          requestId: summary?.requestId ?? requestId,
+          requestId: summary?.requestId,
           replyModel: payload.reason === 'cancelled' ? undefined : summary?.replyModel,
         });
         return;
@@ -504,9 +528,10 @@ function stepInterruptionDetail(
 function fallbackTurnEnded(
   agentId: string,
   event: Extract<LoopEmitted, { type: 'turn.ended' }>,
+  promptIds: readonly string[],
+  stepStopReason?: string,
 ): TurnEndedPayload {
   const { outcome } = event;
-  const requestId = outcome.type === 'aborted' ? undefined : event.requestId;
   const shared = {
     agentId,
     turnId: event.turnId,
@@ -521,11 +546,11 @@ function fallbackTurnEnded(
     };
   }
   if (outcome.type === 'done') {
+    const stopReason = outcome.cause?.reason === 'prompt_only' ? 'prompt_only' : stepStopReason;
     return {
       ...shared,
       reason: 'completed',
-      ...(event.stopReason === undefined ? {} : { stopReason: event.stopReason }),
-      ...(requestId === undefined ? {} : { requestId }),
+      ...(stopReason === undefined ? {} : { stopReason }),
     };
   }
   if (outcome.type === 'blocked' && outcome.at === 'turn.starting') {
@@ -536,8 +561,7 @@ function fallbackTurnEnded(
       reason: blocked ? 'blocked' : 'failed',
       error: toKimiErrorPayload(failure),
       interruptReason: blocked ? 'blocked' : turnInterruptReason({ type: 'failed', steps: 0, error: failure }),
-      ...(requestId === undefined ? {} : { requestId }),
-      promptIds: [...event.promptIds],
+      promptIds: [...promptIds],
     };
   }
   const failure = outcome.type === 'failed'
@@ -549,6 +573,29 @@ function fallbackTurnEnded(
     reason: 'failed',
     error,
     interruptReason: turnInterruptReason({ type: 'failed', steps: 0, error: fromErrorPayload(error) }),
-    ...(requestId === undefined ? {} : { requestId }),
   };
+}
+
+interface LegacyTurnStart {
+  readonly turnId: number;
+  readonly promptId?: string;
+  readonly origin: PromptOrigin;
+  readonly prompt?: string;
+}
+
+function coreTurnStart(
+  turnId: number,
+  message?: UserMessage,
+  originOverride?: PromptOrigin,
+  promptIdOverride?: string,
+): LegacyTurnStart {
+  const origin = originOverride ?? (message?.attributes?.origin as PromptOrigin | undefined) ?? USER_PROMPT_ORIGIN;
+  const promptId = promptIdOverride ?? message?.attributes?.promptId;
+  const base = promptId === undefined ? { turnId, origin } : { turnId, promptId, origin };
+  if (message === undefined) return base;
+  const prompt = turnPromptText(
+    message.content.filter((part) => !isUserPromptSubmitHookPart(part)),
+    origin,
+  );
+  return prompt === undefined ? base : { ...base, prompt };
 }

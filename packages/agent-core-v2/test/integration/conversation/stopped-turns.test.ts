@@ -4,7 +4,9 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { abortError } from '#/_base/utils/abort';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
-import { IAgentLoopService, IEventBus, interactions, ISessionRequestAttributionService, subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/index';
+import { IAgentLoopService, IEventBus, IEventDispatcher, interactions, ISessionRequestAttributionService, ITelemetryService, subscribeLegacyTurnEvents, type ProjectedTurnEvent, IAgentPromptService } from '#/index';
+import { TurnEnded } from '#/agent/loop/turnOps';
+import { AgentErrorEvent } from '#/features/mcp/agent/mcpEvents';
 
 import {
   createCommandRunner,
@@ -37,9 +39,10 @@ async function open(...inputs: TestAgentInput[]): Promise<void> {
   shown = [];
   subscribeLegacyTurnEvents(session.get(IEventBus), {
     agentId: 'main',
+    turnView: (turnId) => session.get(IAgentPromptService).turnView(turnId),
     isTurnEnding: () => loop().snapshot().turn?.ending === true,
     snapshot: () => loop().snapshot(),
-    turnSummary: (turnId, requestId) => session.get(ISessionRequestAttributionService).turnSummary('main', turnId, requestId),
+    turnSummary: (turnId) => session.get(ISessionRequestAttributionService).turnSummary('main', turnId),
     onEvent: (event) => shown.push({ ...event }),
   });
 }
@@ -187,7 +190,7 @@ it('a turn that ends because its goal is cancelled keeps what was written, does 
   await askAndStop('Start', [say('Half an'), say(' answer')], {
     stop: async () => {
       model().script(say('Good morning.'));
-      loop().notify({ message: { role: 'user', content: [{ type: 'text', text: 'Say good morning.' }], origin: scheduled } });
+      loop().notify({ message: { role: 'user', content: [{ type: 'text', text: 'Say good morning.' }], attributes: { origin: scheduled } } });
       await session.rpc.cancelGoal({});
     },
   });
@@ -443,10 +446,9 @@ it('stopping a notify-headed turn during turn.starting parks the notification wi
     };
     const handle = loop().notify({
       message: {
-        id: 'n_task',
         role: 'user',
         content: [{ type: 'text', text: 'background task finished payload' }],
-        origin: taskOrigin,
+        attributes: { promptId: 'n_task', origin: taskOrigin },
       },
       onDrop: () => drops.push('n_task'),
     });
@@ -532,10 +534,9 @@ it('targeted cancel of a swept-in notify during turn.starting withdraws it witho
     const { ended } = await send('user prompt A', say('reply A'));
     loop().notify({
       message: {
-        id: 'n_tower',
         role: 'user',
         content: [{ type: 'text', text: 'tower inbox wake payload' }],
-        origin: { kind: 'injection', variant: 'tower_inbox_wake' },
+        attributes: { promptId: 'n_tower', origin: { kind: 'injection', variant: 'tower_inbox_wake' } as PromptOrigin },
       },
       onDrop: () => drops.push('n_tower'),
     });
@@ -554,6 +555,93 @@ it('targeted cancel of a swept-in notify during turn.starting withdraws it witho
   } finally {
     gate.dispose();
     release.resolve();
+    hook.dispose();
+  }
+});
+
+it('reports AgentErrorEvent for a mid-turn step.starting block but not for a turn.starting gate failure', async () => {
+  await open();
+  const agentErrors: unknown[] = [];
+  const endedReasons: string[] = [];
+  const errorSub = session.get(IEventBus).subscribe(AgentErrorEvent, (event) => agentErrors.push(event));
+  const endedSub = session.get(IEventDispatcher).onDidDispatch(TurnEnded, (event) => endedReasons.push(event.reason));
+  const stepGate = loop().addLoopHook({
+    id: 'test-block-step-2',
+    point: 'step.starting',
+    onFailure: 'block',
+    hook: (event) => (event.step === 2 ? { blocked: { reason: 'blocked', message: 'stop at step 2' } } : undefined),
+  });
+  try {
+    await send('step-blocked', bash({ command: 'echo one', description: 'first' }));
+    await loop().settled();
+    expect(endedReasons).toEqual(['failed']);
+    expect(agentErrors).toHaveLength(1);
+    expect(agentErrors[0]).toMatchObject({ agentId: 'main', message: 'stop at step 2' });
+  } finally {
+    stepGate.dispose();
+  }
+
+  agentErrors.length = 0;
+  endedReasons.length = 0;
+  const turnGate = loop().addLoopHook({
+    id: 'test-fail-turn-starting',
+    point: 'turn.starting',
+    onFailure: 'block',
+    hook: () => {
+      throw new Error('gate exploded');
+    },
+  });
+  try {
+    await session.rpc.prompt({ input: [{ type: 'text', text: 'gate-fail' }], promptId: 'p-gate-fail' });
+    await loop().settled();
+    expect(endedReasons.length).toBeGreaterThan(0);
+    expect(endedReasons.every((reason) => reason === 'failed')).toBe(true);
+    expect(agentErrors).toEqual([]);
+  } finally {
+    turnGate.dispose();
+    errorSub.dispose();
+    endedSub.dispose();
+  }
+});
+
+it('aborts a turn held in message.appending without writing ghost 1.x turn records or settling TurnEnded', async () => {
+  await open();
+  const gate = deferred();
+  const entered = deferred();
+  const hook = loop().addLoopHook({
+    id: 'test-hold-message-appending',
+    point: 'message.appending',
+    hook: async () => {
+      entered.resolve();
+      await gate.promise;
+      return undefined;
+    },
+  });
+  try {
+    const endedDispatches: unknown[] = [];
+    const sub = session.get(IEventDispatcher).onDidDispatch(TurnEnded, (event) => endedDispatches.push(event));
+    const track2 = vi.spyOn(session.get(ITelemetryService), 'track2');
+
+    await session.rpc.prompt({ input: [{ type: 'text', text: 'held-before-append' }], promptId: 'p-esc' });
+    await entered.promise;
+    expect(loop().snapshot().state).toBe('running');
+    loop().cancel();
+    gate.resolve();
+    await loop().settled();
+    sub.dispose();
+
+    const records = (await session.persistedWireRecords()).filter((r) => r.type === 'turn.prompt' || r.type === 'turn.ended');
+    expect(records).toEqual([]);
+    expect(endedDispatches).toEqual([]);
+    expect(events('turn.prompt')).toEqual([]);
+    expect(track2.mock.calls.filter(([name]) => name === 'turn_started' || name === 'turn_ended')).toEqual([]);
+
+    await ask('after-esc', say('Recovered.'));
+    const after = await session.persistedWireRecords();
+    expect(after.filter((r) => r.type === 'turn.prompt' && r['promptId'] === 'after-esc')).toHaveLength(1);
+    expect(events('turn.ended').at(-1)).toMatchObject({ reason: 'completed' });
+  } finally {
+    gate.resolve();
     hook.dispose();
   }
 });

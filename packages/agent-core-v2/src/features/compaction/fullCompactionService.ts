@@ -29,7 +29,8 @@ import { retryBackoffDelay } from '#/_base/utils/retry';
 import { IAgentLoopService, type LoopSuspensionBarrier } from '#/agent/loop/loop';
 import { newMessageId } from '#/agent/contextMemory/messageId';
 import type { StepStoppingEvent, StepStoppingVerdict } from '@moonshot-ai/core/loop/index';
-import { onCoreTurnLifecycle } from '#/agent/loop/agentLoopEvent';
+import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
+import { IAgentPromptService, onTurnStarted } from '#/agent/prompt/promptService';
 import { isAbortError } from '#/_base/utils/abort';
 import type { ProfileModelContext } from '#/agent/profile/profile';
 import { agentContextOfScope, IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -210,6 +211,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IEventBus private readonly eventBus: IEventBus,
     @IAgentLoopService private readonly loopService: IAgentLoopService,
+    @IAgentPromptService private readonly prompts: IAgentPromptService,
     @IAgentStateService private readonly states: IAgentStateService,
     @IWireService private readonly wire: IWireService,
     @ISessionRunGate private readonly runGate: ISessionRunGate,
@@ -234,14 +236,13 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         this.normalizeAfterReplay();
       }),
     );
-    this._register(
-      onCoreTurnLifecycle(this.eventBus, {
-        onStarted: () => this.resetForTurn(),
-        onEnded: () => {
-          this.activeTurnId = undefined;
-        },
-      }),
-    );
+    this._register(onTurnStarted(this.eventBus, this.prompts, (view) => this.resetForTurnOnce(view.turnId)));
+    this._register(onLoopEvent(this.eventBus, 'turn.ended', (event) => {
+      const view = this.prompts.turnView(event.turnId);
+      if (view === undefined || view.startBlocked || !view.gatePassed) return;
+      this.activeTurnId = undefined;
+      this.resetTurnId = undefined;
+    }));
     this._register(this.loopService.addLoopHook({
       id: 'full-compaction',
       point: 'step.starting',
@@ -809,7 +810,16 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     );
   }
 
+  private resetTurnId: number | undefined;
+
+  private resetForTurnOnce(turnId: number): void {
+    if (this.resetTurnId === turnId) return;
+    this.resetTurnId = turnId;
+    this.resetForTurn();
+  }
+
   private async beforeStep(signal: AbortSignal, turnId?: number): Promise<void> {
+    if (turnId !== undefined) this.resetForTurnOnce(turnId);
     this.activeTurnId = turnId;
     await this.atApplyBoundary(async () => {
       this.checkAutoCompaction();

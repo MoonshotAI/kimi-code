@@ -12,12 +12,11 @@ import {
   type FullCompactionTask,
 } from '#/features/compaction/fullCompaction';
 import type { CompactionResult } from '#/features/compaction/types';
-import {
-  onLoopEvent,
-  onCoreTurnLifecycle,
-  type CoreTurnStart,
-} from '#/agent/loop/agentLoopEvent';
+import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
+import { IAgentPromptService, onTurnStarted, turnStartFromView, type TurnStart } from '#/agent/prompt/promptService';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { titleFromPromptMetadataText } from '#/agent/prompt/promptMetadataText';
+import { isUntitled } from '#/session/sessionMetadata/promptMetadata';
 import type { StepStoppingEvent } from '@moonshot-ai/core/loop/index';
 import { TurnEnded, type TurnEndedPayload } from '#/agent/loop/turnOps';
 import type { FinishReason } from '@moonshot-ai/core/llm/response';
@@ -124,6 +123,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
   constructor(
     @IExternalHooksRunnerService private readonly runner: IExternalHooksRunnerService,
     @IAgentLoopService private readonly loop: IAgentLoopService,
+    @IAgentPromptService private readonly prompts: IAgentPromptService,
     @IEventBus private readonly eventBus: IEventBus,
     @IInstantiationService private readonly instantiation: IInstantiationService,
     @ISessionContext private readonly sessionContext: ISessionContext,
@@ -411,14 +411,9 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
   }
 
   private registerTurnHooks(): void {
-    this._register(
-      onCoreTurnLifecycle(
-        this.eventBus,
-        {
-          onStarted: (_turnId, _envelope, started) => this.notifyTurnStarted(started),
-        },
-      ),
-    );
+    this._register(onTurnStarted(this.eventBus, this.prompts, (view) => {
+      this.notifyTurnStarted(turnStartFromView(view));
+    }));
     this._register(
       this.dispatcher.onDidDispatch(TurnEnded, (ended) => {
         this.notifyTurnEnded(ended.turnId, {
@@ -429,7 +424,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     );
   }
 
-  private notifyTurnStarted({ turnId, origin, prompt }: CoreTurnStart): void {
+  private notifyTurnStarted({ turnId, origin, prompt }: TurnStart): void {
     this.deferredStop = undefined;
     if (origin.kind === 'system_trigger' && origin.name === 'stop_hook') {
       this.stopHookContinuationTurnIds.add(turnId);
@@ -441,6 +436,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         originKind: origin.kind,
         originName: 'name' in origin ? origin.name : undefined,
         prompt,
+        ...(isUntitled(this.sessionTitle) && prompt !== undefined ? { sessionTitle: titleFromPromptMetadataText(prompt) } : {}),
       },
       origin.kind,
     );
@@ -694,13 +690,13 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     }
     const fullCompaction = this.instantiation.invokeFunction((accessor) => accessor.get(IAgentFullCompactionService));
     if (fullCompaction.busy) {
-      this.deferredStop = { facts, stopHookContinuation, responseText: lastAssistantText(this.loop.history()) };
+      this.deferredStop = { facts, stopHookContinuation, responseText: lastAssistantText(this.loop.messages()) };
       void fullCompaction.settled().then(() => this.flushDeferredStop());
       return;
     }
     if (this.loop.snapshot().hasPendingRequests) return;
     this.deferredStop = undefined;
-    this.enqueueStop(facts, stopHookContinuation, lastAssistantText(this.loop.history()));
+    this.enqueueStop(facts, stopHookContinuation, lastAssistantText(this.loop.messages()));
   }
 
   private flushDeferredStop(): void {
@@ -772,7 +768,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       message: {
         role: 'user',
         content: [{ type: 'text', text: reason }],
-        origin: { kind: 'system_trigger', name: 'stop_hook' },
+        attributes: { origin: { kind: 'system_trigger', name: 'stop_hook' } as PromptOrigin },
       },
     });
   }

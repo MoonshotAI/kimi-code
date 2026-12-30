@@ -576,18 +576,30 @@ describe('session skills routing', () => {
     const envelope = {
       id: 'message-1',
       providerMessageId: 'provider-1',
-      name: 'named',
       origin: { kind: 'user' },
       isError: false,
       partial: false,
-      toolCallDisplays: {},
       note: '',
       usage: { inputOther: 1, output: 2, inputCacheRead: 3, inputCacheCreation: 4 },
       llmTiming: { llmFirstTokenLatencyMs: 5, llmStreamDurationMs: 6 },
       durationMs: 0,
     };
     channel.results.set('agentContextMemoryService.get', [
-      { role: 'user', content: [{ type: 'text', text: 'hello' }], ...envelope },
+      {
+        role: 'user',
+        content: [{ type: 'text', text: 'hello' }],
+        attributes: {
+          promptId: 'message-1',
+          messageId: 'provider-1',
+          origin: { kind: 'user' },
+          isError: false,
+          partial: false,
+          note: '',
+          usage: { inputOther: 1, output: 2, inputCacheRead: 3, inputCacheCreation: 4 },
+          llmTiming: { llmFirstTokenLatencyMs: 5, llmStreamDurationMs: 6 },
+          durationMs: 0,
+        },
+      },
     ]);
     await expect(agent.getContext()).resolves.toStrictEqual({
       history: [

@@ -33,11 +33,11 @@ describe('AgentTodoService telemetry', () => {
     const bus = ctx.get(IEventBus);
     bus.publish(new AgentLoopEvent({
       agentId: 'main',
-      event: { type: 'turn.started', promptIds: [], turnId: 1, trigger: 'notify', promptOnly: true },
+      event: { type: 'turn.started', turnId: 1, trigger: 'notify', promptOnly: true, promptIds: [] },
     }));
     bus.publish(new AgentLoopEvent({
       agentId: 'main',
-      event: { type: 'turn.ended', promptIds: [], turnId: 1, outcome },
+      event: { type: 'turn.ended', turnId: 1, outcome },
     }));
 
     expect(records.filter((record) => record.event === 'todo_turn_ended')).toEqual([

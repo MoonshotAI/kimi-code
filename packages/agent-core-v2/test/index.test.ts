@@ -365,7 +365,7 @@ describe('AgentRecords persistence metadata', () => {
       type: 'metadata',
       protocol_version: WIRE_PROTOCOL_VERSION,
     });
-    expect(ctx.context.history()).toHaveLength(1);
+    expect(ctx.context.messages()).toHaveLength(1);
   });
 
   it('restores existing metadata records without rewriting them', async () => {
@@ -406,7 +406,7 @@ describe('AgentRecords persistence metadata', () => {
       if (record.type === 'context.append_message') break;
     }
     await restoreSeeded();
-    expect(ctx.context.history()).toHaveLength(2);
+    expect(ctx.context.messages()).toHaveLength(2);
   });
 
   it('rewrites migrated records to the current wire version after replay', async () => {
@@ -512,7 +512,7 @@ describe('AgentRecords persistence metadata', () => {
     );
 
     await restorePersisted();
-    expect(context.history()).toHaveLength(0);
+    expect(context.messages()).toHaveLength(0);
     expect(ctx.get(IAgentGoalService).getGoal().goal).toMatchObject({
       goalId: 'g1',
       objective: 'do work',
@@ -542,10 +542,10 @@ describe('AgentRecords persistence metadata', () => {
       'forked',
     ]);
     expect(ctx.get(IAgentGoalService).getGoal().goal).toBeNull();
-    expect(context.history()).toHaveLength(1);
+    expect(context.messages()).toHaveLength(1);
     context.flushReminders();
-    const reminder = context.history().at(-1);
-    expect(reminder?.origin).toEqual({
+    const reminder = context.messages().at(-1);
+    expect(reminder?.attributes?.origin).toEqual({
       kind: 'injection',
       variant: 'goal_fork_cleared',
     });
@@ -573,9 +573,9 @@ describe('AgentRecords persistence metadata', () => {
       goalId: 'fork-goal',
       objective: 'fork work',
     });
-    expect(context.history()).toHaveLength(1);
+    expect(context.messages()).toHaveLength(1);
     context.flushReminders();
-    expect(context.history().at(-1)?.origin).toEqual({
+    expect(context.messages().at(-1)?.attributes?.origin).toEqual({
       kind: 'injection',
       variant: 'goal_fork_cleared',
     });
@@ -588,7 +588,7 @@ describe('AgentRecords persistence metadata', () => {
     );
 
     await restorePersisted();
-    expect(context.history()).toHaveLength(0);
+    expect(context.messages()).toHaveLength(0);
   });
 
   it('keeps context size tracking live across runtime restore', async () => {
@@ -618,7 +618,7 @@ describe('AgentRecords persistence metadata', () => {
 
     context = ctx.get(IAgentLoopService);
     tokenCounting = ctx.tokenCounting;
-    expect(context.history()).toHaveLength(1);
+    expect(context.messages()).toHaveLength(1);
     const restored = tokenCounting.get();
     expect(restored.measured).toBe(0);
     expect(restored.size).toBe(restored.estimated);

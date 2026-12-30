@@ -664,6 +664,7 @@ export * from '#/_base/utils/promise';
 export * from '#/_base/utils/retry';
 export * from '#/_base/utils/timer';
 import '#/agent/loop/configSection';
+export { progressToolFields } from '#/agent/toolExecutor/toolFields';
 export * from '#/agent/loop/agentLoopEvent';
 export * from '#/session/requestAttribution/requestAttribution';
 export * from '#/session/requestAttribution/requestAttributionService';
@@ -724,6 +725,18 @@ export * from '#/agent/environmentBinding/workspaceDirsReminder';
 export * from '#/agent/agentsMdReminder/agentsMdContextReminder';
 export * from '#/agent/prompt/messageContent';
 export * from '#/agent/prompt/promptEvents';
+export {
+  IAgentPromptService,
+  PromptService,
+  onTurnStarted,
+  turnStartFromView,
+  type ActivePrompt,
+  type PromptInboxSeed,
+  type PromptProjection,
+  type PromptRecord,
+  type TurnGateView,
+  type TurnStart,
+} from '#/agent/prompt/promptService';
 export * from '#/agent/prompt/mentionTag';
 export * from '#/agent/prompt/promptMetadataText';
 export * from '#/agent/replayBuilder/types';
@@ -763,3 +776,5 @@ export type { AgentToolContributionOptions } from '#/agent/toolRegistry/toolCont
 export * from '#/agent/userTool/userTool';
 export * from '#/agent/userTool/userToolOps';
 export * from '#/agent/userTool/userToolService';
+
+export { contextFromHistoryEntry, contextMessageFromLegacy, toLegacyContextMessage, type LegacyContextMessage } from './wire/v1x/messageCodec';

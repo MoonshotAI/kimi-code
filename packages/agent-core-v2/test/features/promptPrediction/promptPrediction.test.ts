@@ -121,7 +121,7 @@ function createHarness(options: HarnessOptions = {}) {
       requests.push({ maxOutputSize });
       return maxOutputSize;
     },
-    history: () => contextSnapshot,
+    messages: () => contextSnapshot,
     rawHistory: () => contextSnapshot,
     snapshot: () => ({
       state: 'idle',
@@ -228,7 +228,6 @@ function createHarness(options: HarnessOptions = {}) {
         turnId,
         outcome,
         continuation: overrides.continuation ?? 'none',
-        promptIds: [],
       },
     }, endedAt), agent);
   }
