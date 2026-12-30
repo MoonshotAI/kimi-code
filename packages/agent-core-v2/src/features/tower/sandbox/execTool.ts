@@ -23,7 +23,9 @@ import {
   syntheticToolFailure,
   type AgentToolPrepared,
 } from '#/agent/toolExecutor/toolPrepared';
+import { generateTaskId } from '@moonshot-ai/core/task/control';
 import { ITowerRateLimitService } from '#/features/tower/towerRateLimit';
+import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { IAgentTowerService, TOWER_SANDBOX_OP_METADATA, TOWER_WORKER_PROFILE } from '#/features/tower/tower';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
@@ -39,7 +41,9 @@ import {
   runTowerSandbox,
   TOWER_EXEC_DEFAULT_TIMEOUT_MS,
   TOWER_EXEC_MAX_OUTPUT_CHARS,
+  TOWER_EXEC_MAX_SPILL_CHARS,
   TOWER_EXEC_SYNC_TIMEOUT_MS,
+  type TowerSandboxSpill,
 } from './sandbox';
 import {
   TowerCompleteInputSchema,
@@ -57,6 +61,9 @@ import {
   TowerSpawnInputSchema,
   TowerStateReadInputSchema,
   TowerTeardownInputSchema,
+  TowerHandoverNoteInputSchema,
+  TowerHandoverStartInputSchema,
+  TowerHandoverStopInputSchema,
   TowerWorkerTranscriptInputSchema,
 } from './schemas';
 import { TowerMergeOp, TowerRebaseOp } from './ops/integration';
@@ -64,6 +71,7 @@ import { TowerCompleteOp, TowerReviewOp, TowerSendOp } from './ops/messaging';
 import { TowerSpawnOp } from './ops/spawn';
 import { TowerFindingOp, TowerMissionOp } from './ops/tracking';
 import { TowerInitOp, TowerPlanOp, TowerTeardownOp } from './ops/workspace';
+import { TowerHandoverStartOp, TowerHandoverStopOp } from './ops/handover';
 import { readTowerGate, readTowerMissions, readTowerStatus } from './ops/statusReader';
 import { readTowerWorkerTranscript } from './ops/transcript';
 import {
@@ -75,6 +83,7 @@ import {
 import DESCRIPTION from './exec.md?raw';
 import WORKER_DESCRIPTION from './worker-exec.md?raw';
 import { TOWER_EXEC_TOOL_NAME } from '../tower';
+import { HANDOVER_NOTES_FILE } from '../protocol/paths';
 import {
   ITowerExecTool,
   TowerExecToolInputSchema,
@@ -89,8 +98,15 @@ const MAIN_READ_METHODS = [
   'worker.transcript',
   'inbox.list',
   'inbox.ack',
+  'handover.notes',
 ] as const;
-const WORKER_READ_METHODS = ['status', 'missions', 'inbox.list', 'inbox.ack'] as const;
+const WORKER_READ_METHODS = [
+  'status',
+  'missions',
+  'inbox.list',
+  'inbox.ack',
+  'handover.notes',
+] as const;
 const PROGRESS_ACTIONS: ReadonlySet<string> = new Set([
   'plan',
   'spawn',
@@ -100,6 +116,8 @@ const PROGRESS_ACTIONS: ReadonlySet<string> = new Set([
   'send',
   'review',
   'finding',
+  'handover.start',
+  'handover.stop',
 ]);
 const PASSIVE_READ_METHODS: ReadonlySet<string> = new Set([
   'status',
@@ -107,6 +125,7 @@ const PASSIVE_READ_METHODS: ReadonlySet<string> = new Set([
   'gate',
   'worker.transcript',
   'inbox.list',
+  'handover.notes',
 ]);
 type ReadMethod = (typeof MAIN_READ_METHODS)[number];
 
@@ -136,6 +155,8 @@ const MAIN_ACTIONS: readonly ActionDefinition[] = [
   { method: 'merge', toolName: 'TowerMerge', schema: TowerMergeInputSchema, create: (ix) => ix.createInstance(TowerMergeOp) },
   { method: 'rebase', toolName: 'TowerRebase', schema: TowerRebaseInputSchema, create: (ix) => ix.createInstance(TowerRebaseOp) },
   { method: 'teardown', toolName: 'TowerTeardown', schema: TowerTeardownInputSchema, create: (ix) => ix.createInstance(TowerTeardownOp) },
+  { method: 'handover.start', toolName: 'TowerHandoverStart', schema: TowerHandoverStartInputSchema, create: (ix) => ix.createInstance(TowerHandoverStartOp) },
+  { method: 'handover.stop', toolName: 'TowerHandoverStop', schema: TowerHandoverStopInputSchema, create: (ix) => ix.createInstance(TowerHandoverStopOp) },
   ...SHARED_ACTIONS,
 ];
 
@@ -186,6 +207,7 @@ export class TowerExecTool implements ITowerExecTool {
     @IAgentLoopService private readonly loop: IAgentLoopService,
     @IAgentLifecycleService private readonly agentLifecycle: IAgentLifecycleService,
     @IEventDispatcher dispatcher: IEventDispatcher,
+    @IAgentTaskOutputService private readonly taskOutputs: IAgentTaskOutputService,
     @IInstantiationService instantiation: IInstantiationService,
   ) {
     this.taskLifecycle = new AgentTaskLifecycleBridge(dispatcher, scopeContext, toolExecutor);
@@ -197,7 +219,11 @@ export class TowerExecTool implements ITowerExecTool {
       this.actions.set(method, { toolName, schema });
       this.toolExecutor.executor.addExecute(create(instantiation));
     }
-    this.methods = [...this.readMethods, ...this.actions.keys()];
+    this.methods = [
+      ...this.readMethods,
+      ...this.actions.keys(),
+      ...(worker ? ['handover.note'] : []),
+    ];
   }
 
   prepare(_context: ToolPrepareContext<TowerExecToolInput>): ToolPreparation<AgentToolPrepared> {
@@ -243,6 +269,26 @@ export class TowerExecTool implements ITowerExecTool {
         throw new Error(`tower exec exceeded the operation budget (${String(MAX_TOWER_EXEC_OPS)} calls)`);
       }
       const callArgs = JSON.parse(argsJson) as unknown[];
+      if (method === 'handover.note') {
+        if (!this.isWorker) {
+          throw new Error(
+            'tower.handover.note is worker/reviewer-only — the main agent must not author field notes; record main rulings in HANDOVER.md Decisions',
+          );
+        }
+        const noteInput = parseTowerInput(method, TowerHandoverNoteInputSchema, callArgs[0]);
+        const store = newTowerStore(this.sessionContext);
+        const state = await store.load();
+        if (state.handover === undefined) {
+          throw new Error('handover is not active — field notes are only written during an active handover');
+        }
+        const author = callerName(this.scopeContext.agentId, store, state);
+        await store.appendHandoverNote({ author, kind: noteInput.kind, text: noteInput.text });
+        return JSON.stringify({
+          ok: true,
+          output: `Recorded field note in ${HANDOVER_NOTES_FILE} (author: ${author})`,
+          fields: {},
+        });
+      }
       if (this.readMethods.includes(method)) {
         const value = await this.read(method as ReadMethod, callArgs[0]);
         return value === undefined ? undefined : JSON.stringify(value);
@@ -288,6 +334,7 @@ export class TowerExecTool implements ITowerExecTool {
         timeoutMs: args.timeout_ms ?? TOWER_EXEC_DEFAULT_TIMEOUT_MS,
         syncTimeoutMs: TOWER_EXEC_SYNC_TIMEOUT_MS,
         maxOutputChars: TOWER_EXEC_MAX_OUTPUT_CHARS,
+        maxSpillChars: TOWER_EXEC_MAX_SPILL_CHARS,
       },
       onInterrupt: (reason) => {
         for (const handler of inflight) {
@@ -302,9 +349,27 @@ export class TowerExecTool implements ITowerExecTool {
     if (result.returnValue !== undefined) sections.push(`return: ${result.returnValue}`);
     if (result.errorMessage !== undefined) sections.push(`Error: ${result.errorMessage}`);
     if (sections.length === 0) sections.push('(no output)');
-    const output = sections.join('\n\n');
+    let output = sections.join('\n\n');
+    if (result.spill !== undefined) {
+      const pointer = await this.saveSpill(result.spill);
+      if (pointer !== undefined) output = `${output}\n\n${pointer}`;
+    }
     if (result.truncated) ctx.set({ truncated: true });
     return result.isError ? failedToolReturn(output) : okTextToolReturn(ctx, output);
+  }
+
+  private async saveSpill(spill: TowerSandboxSpill): Promise<string | undefined> {
+    try {
+      const taskId = generateTaskId('TowerExec');
+      await this.taskOutputs.appendTaskOutput(taskId, spill.text);
+      const outputPath = this.taskOutputs.taskOutputPhysicalPath(taskId);
+      const summary = spill.complete
+        ? `Full output (${String(spill.totalChars)} chars) saved to: ${outputPath}`
+        : `Output exceeded the ${String(TOWER_EXEC_MAX_SPILL_CHARS)}-char spill limit; the first ${String(spill.text.length)} chars (of ${String(spill.totalChars)}) were saved to: ${outputPath}`;
+      return `[${summary} — use Read or Grep on that path to inspect the rest.]`;
+    } catch {
+      return undefined;
+    }
   }
 
   private async read(method: ReadMethod, input: unknown): Promise<unknown> {
@@ -353,6 +418,14 @@ export class TowerExecTool implements ITowerExecTool {
     const store = newTowerStore(this.sessionContext);
     const state = await store.load();
     const caller = callerName(this.scopeContext.agentId, store, state);
+    if (method === 'handover.notes') {
+      const notes = await store.readHandoverNotes();
+      const clipped =
+        notes.length > 24_000
+          ? `… [earlier notes omitted; full file at ${store.abs(HANDOVER_NOTES_FILE)}]\n${notes.slice(-24_000)}`
+          : notes;
+      return { path: HANDOVER_NOTES_FILE, notes: clipped };
+    }
     if (method === 'inbox.list') {
       const options = parseTowerInput(method, TowerInboxListInputSchema, input);
       const limit = options.limit ?? 20;

@@ -34,10 +34,13 @@ interface TowerLayout {
   readonly worktreesDir: string;
 }
 
+type GuardMode = 'workspace' | 'external';
+
 interface GuardContext {
   readonly layout: TowerLayout;
   readonly parse: TowerBashGuardParse;
   readonly depth: number;
+  readonly mode: GuardMode;
 }
 
 interface WalkResult {
@@ -62,7 +65,19 @@ export function analyzeTowerBashCommand(
   parse: TowerBashGuardParse,
 ): string | undefined {
   const layout = towerLayout(target.mainCheckout);
-  return analyzeSource(target.command, resolve(target.cwd), layout, parse, 0);
+  return analyzeSource(target.command, resolve(target.cwd), layout, parse, 0, 'workspace');
+}
+
+export function commandNeedsExternalGuard(command: string): boolean {
+  return /\bgit\b[^\n]*\bpush\b|\bgh\b|\b(?:npm|pnpm|yarn)\b[^\n]*\bpublish\b/u.test(command);
+}
+
+export function analyzeHandoverExternalCommand(
+  command: string,
+  parse: TowerBashGuardParse,
+): string | undefined {
+  const home = homedir();
+  return analyzeSource(command, home, towerLayout(home), parse, 0, 'external');
 }
 
 function towerLayout(mainCheckout: string): TowerLayout {
@@ -81,10 +96,13 @@ function analyzeSource(
   layout: TowerLayout,
   parse: TowerBashGuardParse,
   depth: number,
+  mode: GuardMode,
 ): string | undefined {
   const parsed = parse(source);
-  if (!parsed.ok || parsed.hasError) return unanalyzableVeto();
-  return walkNode(parsed.root, cwd, { layout, parse, depth }).veto;
+  if (!parsed.ok || parsed.hasError) {
+    return mode === 'external' ? externalUnanalyzableVeto() : unanalyzableVeto();
+  }
+  return walkNode(parsed.root, cwd, { layout, parse, depth, mode }).veto;
 }
 
 function walkNode(node: BashSyntaxNode, cwd: string, ctx: GuardContext): WalkResult {
@@ -176,18 +194,22 @@ function analyzeInvocation(
     }
     const payload = payloadIndex < 0 ? undefined : args[payloadIndex];
     if (payload === undefined || ctx.depth >= MAX_NESTED_PARSE_DEPTH) return { cwd };
-    const veto = analyzeSource(payload, cwd, ctx.layout, ctx.parse, ctx.depth + 1);
+    const veto = analyzeSource(payload, cwd, ctx.layout, ctx.parse, ctx.depth + 1, ctx.mode);
     return veto === undefined ? { cwd } : { veto, cwd };
   }
   if (name === 'eval') {
     if (args.length === 0 || ctx.depth >= MAX_NESTED_PARSE_DEPTH) return { cwd };
-    const veto = analyzeSource(args.join(' '), cwd, ctx.layout, ctx.parse, ctx.depth + 1);
+    const veto = analyzeSource(args.join(' '), cwd, ctx.layout, ctx.parse, ctx.depth + 1, ctx.mode);
     return veto === undefined ? { cwd } : { veto, cwd };
   }
   if (name === 'busybox') {
     const applet = args[0];
     if (applet === undefined || applet.startsWith('-')) return { cwd };
     return analyzeInvocation(normalizeCommandName(applet), args.slice(1), dropped, cwd, ctx);
+  }
+  if (ctx.mode === 'external') {
+    const veto = analyzeExternalSideEffect(name, args, dropped);
+    return veto === undefined ? { cwd } : { veto, cwd };
   }
   if (name === 'cd') {
     let index = 0;
@@ -511,5 +533,131 @@ function unanalyzableVeto(): string {
     'this Bash command mentions git clean / git reset / rm and the tower guard could not parse it safely, ' +
     'so it is blocked conservatively — a misread command could delete .tower/comms, the tower protocol state. ' +
     'Split it into simpler commands or run it inside your tower worktree.'
+  );
+}
+
+const GH_WRITE_SUBCOMMANDS: Readonly<Record<string, ReadonlySet<string>>> = {
+  pr: new Set(['create', 'edit', 'comment', 'review', 'merge', 'close', 'reopen', 'ready', 'lock', 'unlock']),
+  issue: new Set(['create', 'edit', 'comment', 'close', 'reopen', 'delete', 'lock', 'unlock', 'pin', 'unpin']),
+  release: new Set(['create', 'edit', 'delete', 'upload']),
+  repo: new Set(['create', 'edit', 'delete', 'archive', 'fork', 'sync']),
+  workflow: new Set(['run', 'enable', 'disable']),
+  run: new Set(['rerun', 'cancel']),
+  gist: new Set(['create', 'edit', 'delete']),
+};
+
+function analyzeExternalSideEffect(name: string, args: readonly string[], dropped: boolean): string | undefined {
+  if (name === 'git') {
+    let subcommand: string | undefined;
+    let subargs: readonly string[] = [];
+    for (let i = 0; i < args.length; i += 1) {
+      const arg = args[i]!;
+      if (arg === '-C' || arg === '-c' || arg === '--git-dir' || arg === '--work-tree') {
+        i += 1;
+        continue;
+      }
+      if (arg.startsWith('-')) continue;
+      subcommand = arg;
+      subargs = args.slice(i + 1);
+      break;
+    }
+    if (subcommand === 'push') {
+      if (subargs.includes('--dry-run')) return undefined;
+      return externalSideEffectVeto('git push (non-dry-run push to a git remote)');
+    }
+    if (dropped && subcommand === undefined) {
+      return externalSideEffectVeto('a git command with dynamic subcommand text that cannot be verified not to push');
+    }
+    return undefined;
+  }
+  if (name === 'gh') {
+    const pos: string[] = [];
+    for (let i = 0; i < args.length; i += 1) {
+      const arg = args[i]!;
+      if (arg === '-R' || arg === '--repo') {
+        i += 1;
+        continue;
+      }
+      if (arg.startsWith('-')) continue;
+      pos.push(arg);
+    }
+    const group = pos[0];
+    const action = pos[1];
+    if (group === 'api') {
+      if (ghApiHasWriteIntent(args)) return externalSideEffectVeto('gh api with a non-GET method or request body');
+      return undefined;
+    }
+    if (group !== undefined && action !== undefined && GH_WRITE_SUBCOMMANDS[group]?.has(action) === true) {
+      return externalSideEffectVeto(`gh ${group} ${action}`);
+    }
+    if (dropped && group === undefined) {
+      return externalSideEffectVeto('a gh command with dynamic arguments that cannot be verified as read-only');
+    }
+    return undefined;
+  }
+  if (name === 'npm' || name === 'pnpm' || name === 'yarn') {
+    const pos: string[] = [];
+    for (let i = 0; i < args.length; i += 1) {
+      const arg = args[i]!;
+      if (arg === '--filter') {
+        i += 1;
+        continue;
+      }
+      if (arg.startsWith('-')) continue;
+      pos.push(arg);
+    }
+    if (pos[0] === 'publish' || (name === 'yarn' && pos[0] === 'npm' && pos[1] === 'publish')) {
+      return externalSideEffectVeto(`${name} package publish`);
+    }
+  }
+  return undefined;
+}
+
+function ghApiHasWriteIntent(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (arg === '-X' || arg === '--method') {
+      const method = (args[i + 1] ?? '').toUpperCase();
+      if (method !== 'GET' && method !== 'HEAD') return true;
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith('--method=')) {
+      const method = arg.slice('--method='.length).toUpperCase();
+      if (method !== 'GET' && method !== 'HEAD') return true;
+      continue;
+    }
+    if (
+      arg === '-f' ||
+      arg === '-F' ||
+      arg === '--raw-field' ||
+      arg === '--field' ||
+      arg === '--input' ||
+      /^-[fF]\S/u.test(arg) ||
+      arg.startsWith('--raw-field=') ||
+      arg.startsWith('--field=') ||
+      arg.startsWith('--input=')
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function externalSideEffectVeto(action: string): string {
+  return (
+    `Handover holds remote side effects for human approval — ${action} changes an external service and was NOT run ` +
+    '(local commits and local tower merges into base are still allowed). ' +
+    'It has been recorded in .tower/HANDOVER-DEFERRED.md for the human to review and run after returning. ' +
+    'Do NOT work around this hold with scripts, aliases, or other tools for the same remote effect; ' +
+    'continue local work and mention the pending remote action in Final Handoff Summary.'
+  );
+}
+
+function externalUnanalyzableVeto(): string {
+  return (
+    'This Bash command looks like a remote push / gh / publish action but handover could not parse it safely, ' +
+    'so it is blocked conservatively during handover and recorded in .tower/HANDOVER-DEFERRED.md for human review. ' +
+    'Do not work around it; leave it for the human or simplify local read-only commands.'
   );
 }

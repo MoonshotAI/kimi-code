@@ -303,9 +303,51 @@ describe('runTowerSandbox', () => {
       );
       expect(retained).toBeLessThanOrEqual(1000);
       expect(result.stdout).toContain('[truncated');
+      expect(result.spill).toBeUndefined();
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it('captures full truncated stdout and return value into spill when maxSpillChars is set', async () => {
+    const result = await runTowerSandbox(makeOptions(
+      "console.log('HEAD-' + 'a'.repeat(400)); console.log('TAIL-' + 'b'.repeat(400)); return 'RET-' + 'c'.repeat(400);",
+      { budget: { timeoutMs: 5_000, syncTimeoutMs: 5_000, maxOutputChars: 200, maxSpillChars: 10_000 } },
+    ));
+    expect(result.isError, result.errorMessage).toBe(false);
+    expect(result.truncated).toBe(true);
+    expect(result.stdout).not.toContain('TAIL-');
+    expect(result.spill).toBeDefined();
+    expect(result.spill?.complete).toBe(true);
+    expect(result.spill?.text).toContain(`HEAD-${'a'.repeat(400)}`);
+    expect(result.spill?.text).toContain(`TAIL-${'b'.repeat(400)}`);
+    expect(result.spill?.text).toContain(`return: RET-${'c'.repeat(400)}`);
+    expect(result.spill?.text.length).toBeLessThanOrEqual(10_000);
+    expect(result.spill?.totalChars).toBe(406 + 406 + 404);
+  });
+
+  it('bounds spill capture to maxSpillChars and reports incomplete spill', async () => {
+    const result = await runTowerSandbox(makeOptions(
+      "for (let i = 0; i < 20; i++) console.log('row-' + i + '-' + 'x'.repeat(200));",
+      { budget: { timeoutMs: 5_000, syncTimeoutMs: 5_000, maxOutputChars: 200, maxSpillChars: 600 } },
+    ));
+    expect(result.isError).toBe(false);
+    expect(result.truncated).toBe(true);
+    expect(result.spill?.complete).toBe(false);
+    expect(result.spill?.text.length).toBeLessThanOrEqual(600);
+    expect(result.spill?.totalChars).toBeGreaterThan(4000);
+  });
+
+  it('spills full output when truncation is triggered by the 500-line budget rather than chars', async () => {
+    const result = await runTowerSandbox(makeOptions(
+      "for (let i = 1; i <= 600; i++) console.log('line ' + i);",
+      { budget: { timeoutMs: 5_000, syncTimeoutMs: 5_000, maxOutputChars: 100_000, maxSpillChars: 20_000 } },
+    ));
+    expect(result.truncated).toBe(true);
+    expect(result.stdout).not.toContain('line 600');
+    expect(result.spill?.complete).toBe(true);
+    expect(result.spill?.text).toContain('line 1\n');
+    expect(result.spill?.text).toContain('line 600');
   });
 
   it('refuses long sleeps that wait on background agents instead of clamping them', async () => {

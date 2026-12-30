@@ -978,6 +978,7 @@ export class FooterComponent implements Component, DomComponent {
     if (state.planMode) pushMode(t({ en: 'plan', zh: '计划模式' }), 'primary');
     if (state.swarmMode) pushMode(t({ en: 'swarm', zh: 'Swarm 模式' }), 'accent');
     if (state.towerMode) pushMode(t({ en: 'tower', zh: 'Tower 模式' }), 'accent');
+    if (state.towerHandoverActive === true) pushMode(t({ en: 'handover', zh: 'handover' }), 'accent');
     if (modes.length > 0) slots['mode'] = [modes];
 
     const goalBadge = goalBadgeSegments(state.goal, this.goalWallClockMs(state.goal));

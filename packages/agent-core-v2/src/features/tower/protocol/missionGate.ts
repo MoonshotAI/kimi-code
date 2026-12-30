@@ -1,6 +1,7 @@
 import picomatch from 'picomatch';
 
 import type { TowerMission, TowerRebaseWaiver, TowerReviewInfo, TowerState } from './types';
+import { allowsHandoverMinorNotesMerge, isTowerReviewVerdictAllowed } from './handoverPolicy';
 
 export type TowerWorkerRuntimeStatus = 'idle' | 'busy' | 'unknown';
 
@@ -188,6 +189,12 @@ export function evaluateMissionGate(input: TowerMissionGateInput): TowerMissionG
         : `${mission.branch} has no review — assign a reviewer first`,
     );
   }
+  if (!isTowerReviewVerdictAllowed(mission.kind, state.handover, selectedReview.reviewer)) {
+    return block(
+      'review-not-approved',
+      `${mission.branch} has a review submitted by tower itself — during handover a build mission requires an independent reviewer, not tower self-approval; spawn a reviewer for "${mission.branch}"`,
+    );
+  }
   if (
     mission.kind === 'artifact' &&
     (selectedReview.reviewer !== 'tower' || selectedReview.mission !== mission.id)
@@ -205,7 +212,10 @@ export function evaluateMissionGate(input: TowerMissionGateInput): TowerMissionG
         : `latest applicable review (round ${String(selectedReview.round)} by ${selectedReview.reviewer}) says hold — do not merge until a later clean review with merge approval supersedes it`,
     );
   }
-  if (selectedReview.status !== 'clean') {
+  if (
+    selectedReview.status !== 'clean' &&
+    !allowsHandoverMinorNotesMerge(mission.kind, state.handover, selectedReview)
+  ) {
     return block(
       'not-clean',
       mission.kind === 'artifact'
@@ -252,6 +262,18 @@ export function evaluateMissionGate(input: TowerMissionGateInput): TowerMissionG
       'review-mission-mismatch',
       `"${mission.branch}" is shared with other mission record(s) ${siblingMissions.map((sibling) => `${sibling.id} (${sibling.status})`).join(', ')}, and the latest clean review (round ${String(selectedReview.round)} by ${selectedReview.reviewer}) predates mission-stamped reviews — re-review ${mission.id} so the gate can tell which mission was audited`,
     );
+  }
+  const forbiddenScopes = state.handover?.forbiddenScopes ?? [];
+  if (forbiddenScopes.length > 0) {
+    const forbiddenHits = branch.changedFiles.filter((file) =>
+      forbiddenScopes.some((glob) => picomatch.isMatch(file, glob)),
+    );
+    if (forbiddenHits.length > 0) {
+      return block(
+        'out-of-scope',
+        `${mission.branch} changes files matching handover charter forbiddenScopes (${forbiddenScopes.join(', ')}): ${forbiddenHits.slice(0, 5).join(', ')} — charter forbiddenScopes are hard red lines and cannot be widened during handover; revert those changes on the branch or abandon the mission`,
+      );
+    }
   }
   const outOfScope = branch.changedFiles.filter(
     (file) => !mission.scope.some((glob) => picomatch.isMatch(file, glob)),

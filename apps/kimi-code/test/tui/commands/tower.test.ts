@@ -306,4 +306,60 @@ describe('handleTowerCommand', () => {
     expect(session.setTowerMode).not.toHaveBeenCalled();
     expect(host.sendNormalUserInput).not.toHaveBeenCalled();
   });
+
+  it('enables tower mode via tower on logic when tower is off and collects the handover contract', async () => {
+    const { host, session } = makeHost({ towerMode: false });
+
+    await handleTowerCommand(host, 'handover');
+
+    expect(session.setTowerMode).toHaveBeenCalledWith(true, undefined);
+    expect(host.state.appState.towerMode).toBe(true);
+    expect(host.sendNormalUserInput).toHaveBeenCalledWith('/tower handover');
+    expect(host.showNotice).toHaveBeenCalledWith(
+      'Handover: 收集契约中',
+      expect.stringContaining('任何一条消息'),
+    );
+  });
+
+  it('sends only the short /tower handover line on a running tower without pasting the playbook prompt', async () => {
+    const { host, session } = makeHost({ towerMode: true });
+
+    await handleTowerCommand(host, 'handover');
+
+    expect(session.setTowerMode).toHaveBeenCalledWith(true, undefined);
+    expect(host.state.appState.towerMode).toBe(true);
+    expect(host.sendNormalUserInput).toHaveBeenCalledTimes(1);
+    expect(host.sendNormalUserInput).toHaveBeenCalledWith('/tower handover');
+    expect(host.showNotice).toHaveBeenCalledWith(
+      'Handover: 收集契约中',
+      expect.stringContaining('在跑 worker 不会被杀'),
+    );
+  });
+
+  it('appends user notes inline to the short /tower handover input', async () => {
+    const { host, session } = makeHost({ towerMode: true });
+
+    await handleTowerCommand(host, 'handover 重点做联机体验');
+
+    expect(session.setTowerMode).toHaveBeenCalledWith(true, undefined);
+    expect(host.sendNormalUserInput).toHaveBeenCalledTimes(1);
+    expect(host.sendNormalUserInput).toHaveBeenCalledWith('/tower handover 重点做联机体验');
+  });
+
+  it('does not send the handover input when tower mode cannot be enabled', async () => {
+    const { host } = makeHost({ towerMode: false, refuseTowerEntry: true });
+
+    await handleTowerCommand(host, 'handover');
+
+    expect(host.sendNormalUserInput).not.toHaveBeenCalled();
+  });
+
+  it('treats trailing words after handover as ordinary command notes rather than stop subcommands', async () => {
+    const { host, session } = makeHost({ towerMode: true });
+
+    await handleTowerCommand(host, 'handover off');
+
+    expect(session.setTowerMode).toHaveBeenCalledWith(true, undefined);
+    expect(host.sendNormalUserInput).toHaveBeenCalledWith('/tower handover off');
+  });
 });

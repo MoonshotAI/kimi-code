@@ -18,10 +18,13 @@ import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMo
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
+import { IEventDispatcher } from '#/state/eventDispatcher';
+import { WarningIssued } from '#/agent/profile/profileOps';
 import { EventBusService } from '#/app/event/eventBusService';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { TOWER_TOOL_CONTRIBUTIONS } from '#/features/tower/towerFeature';
 import { IAgentTowerService } from '#/features/tower/tower';
+import { TowerHandoverStartOp, TowerHandoverStopOp } from '#/features/tower/sandbox/ops/handover';
 import { ITowerRateLimitService } from '#/features/tower/towerRateLimit';
 import {
   STATE_FILE,
@@ -81,6 +84,7 @@ const liveAgentTaskStatuses = new Map<string, 'running' | 'stopping' | 'success'
 let towerBudget: number;
 let currentPermissionMode: PermissionMode;
 let nonInteractive: boolean;
+let dispatchedWarnings: WarningIssued[];
 const agentContexts = new Map<string, AgentContext>();
 const agentLoops = new Map<string, { state: 'idle' | 'running'; submitted: string[] }>();
 
@@ -98,6 +102,7 @@ beforeEach(async () => {
   towerBudget = 2;
   currentPermissionMode = 'manual';
   nonInteractive = false;
+  dispatchedWarnings = [];
   currentSessionId = 'session-test';
   agentContexts.clear();
   agentLoops.clear();
@@ -109,6 +114,11 @@ beforeEach(async () => {
       const eventBus = disposables.add(new EventBusService());
       reg.defineInstance(ISessionEventBus, eventBus);
       reg.defineInstance(IEventBus, eventBus);
+      reg.defineInstance(IEventDispatcher, {
+        dispatch: async (event: unknown) => {
+          if (event instanceof WarningIssued) dispatchedWarnings.push(event);
+        },
+      } as unknown as IEventDispatcher);
       reg.defineInstance(ISessionContext, {
         _serviceBrand: undefined,
         get sessionId() {
@@ -139,6 +149,9 @@ beforeEach(async () => {
       reg.definePartialInstance(IAgentPermissionModeService, {
         get mode() {
           return currentPermissionMode;
+        },
+        setMode: (mode: PermissionMode) => {
+          currentPermissionMode = mode;
         },
       });
       reg.definePartialInstance(IBootstrapService, {
@@ -2042,6 +2055,45 @@ describe('TowerReviewOp', () => {
     expect(accepted.output).toContain('next: feat/build-engine is merge-ready');
   });
 
+  it('refuses a merge-approved P2 review while reviewer background tasks are running and accepts after they finish', async () => {
+    const store = await setupReviewableBranch();
+    let testStatus = 'running';
+    ix.stub(IAgentToolExecutorService, {
+      handlers: () => [backgroundProcessHandler('task-test-p2', 'pnpm test', testStatus)],
+    } as unknown as IAgentToolExecutorService);
+
+    const refused = await run(ix.createInstance(TowerReviewOp), {
+      target: 'feat/build-engine',
+      status: 'p2-1items',
+      merge: 'merge',
+      findings: 'minor naming nit',
+      decision: 'merge once tests pass',
+    });
+    expect(refused.isError).toBe(true);
+    expect(refused.output).toContain('cannot submit a merge-approved review');
+    expect(refused.output).toContain('1 background task(s) are still running');
+    expect(await store.latestReview('feat/build-engine')).toBeUndefined();
+
+    const nonMerge = await run(ix.createInstance(TowerReviewOp), {
+      target: 'feat/build-engine',
+      status: 'p2-1items',
+      merge: 'fix-then-merge',
+      findings: 'minor naming nit',
+      decision: 'report while tests run without merge verdict',
+    });
+    expect(nonMerge.isError).toBeFalsy();
+
+    testStatus = 'success';
+    const accepted = await run(ix.createInstance(TowerReviewOp), {
+      target: 'feat/build-engine',
+      status: 'p2-1items',
+      merge: 'merge',
+      findings: 'minor naming nit',
+      decision: 'tests exited 0',
+    });
+    expect(accepted.isError).toBeFalsy();
+  });
+
   it('checks an explicit reviewed_tip against the target tip at submission', async () => {
     const store = await setupReviewableBranch();
     const tip = await git(repo, 'rev-parse', 'feat/build-engine');
@@ -2668,5 +2720,587 @@ describe('tool registration', () => {
     }
     expect(towerActive).toBe(false);
     expect((await stat(join(repo, '.tower')).catch(() => undefined))).toBeUndefined();
+  });
+});
+
+describe('handover ops and review gates', () => {
+  async function setupBuildBranch(): Promise<TowerStore> {
+    await initViaTool();
+    await run(ix.createInstance(TowerPlanOp), {
+      missions: [{ title: 'Build engine', scope: ['src/engine/**'] }],
+    });
+    await git(repo, 'checkout', '-b', 'feat/build-engine');
+    await commitFile(repo, 'src/engine/engine.ts', 'export const engine = 1;\n', 'engine work');
+    await git(repo, 'checkout', 'main');
+    const store = new TowerStore(repo);
+    await store.updateMission('tower', 'M1', { status: 'completed' }, { silent: true });
+    return store;
+  }
+
+  async function addReviewer(store: TowerStore, name: string, branch: string): Promise<void> {
+    await store.registerAgent({
+      name,
+      kind: 'reviewer',
+      agentId: `agent-${name}`,
+      reviewTarget: branch,
+      spawnedAt: new Date().toISOString(),
+    });
+  }
+
+  it('starts handover with default 8h, switches main to auto, writes HANDOVER.md, and restores permission on stop', async () => {
+    const store = new TowerStore(repo);
+    await initViaTool();
+    currentPermissionMode = 'yolo';
+
+    const started = await run(ix.createInstance(TowerHandoverStartOp), {
+      vision: 'Make co-op combat readable',
+      boundaries: 'No push or deploy',
+      verifyCommands: ['pnpm run lint', 'pnpm run test'],
+    });
+
+    expect(started.isError).toBeFalsy();
+    expect(currentPermissionMode).toBe('auto');
+    const state = await store.load();
+    expect(state.handover?.vision).toBe('Make co-op combat readable');
+    expect(state.handover?.boundaries).toBe('No push or deploy');
+    expect(state.handover?.permissionModeBefore).toBe('yolo');
+    expect(state.handover?.verifyCommands).toEqual(['pnpm run lint', 'pnpm run test']);
+    expect(Date.parse(state.handover!.deadlineAt) - Date.parse(state.handover!.startedAt)).toBe(8 * 3_600_000);
+    expect(await readFile(join(repo, '.tower', 'HANDOVER.md'), 'utf8')).toContain('Make co-op combat readable');
+
+    const duplicate = await run(ix.createInstance(TowerHandoverStartOp), { vision: 'Overwrite' });
+    expect(duplicate.isError).toBe(true);
+    expect(duplicate.output).toContain('already active');
+    expect((await store.load()).handover?.vision).toBe('Make co-op combat readable');
+    expect(currentPermissionMode).toBe('auto');
+
+    const stopped = await run(ix.createInstance(TowerHandoverStopOp), { reason: 'converged' });
+    expect(stopped.isError).toBeFalsy();
+    expect(currentPermissionMode).toBe('yolo');
+    expect((await store.load()).handover).toBeUndefined();
+    expect(stopped.output).toContain('交接班报告（摘要）');
+    expect(stopped.output).toContain('Do NOT repeat');
+    expect(stopped.output).toContain('.tower/handover-reports/');
+    expect(stopped.output).not.toContain('禁改路径红线（merge gate 强制）');
+    const reportFile = await readFile(join(repo, '.tower', 'HANDOVER-REPORT.md'), 'utf8');
+    expect(reportFile).toContain('代码生成');
+    expect(reportFile).toContain('`pnpm run lint`');
+    expect(reportFile).toContain('`pnpm run test`');
+    expect(reportFile).toContain('主控主动调用 handover.stop 收工');
+    const reportWarnings = dispatchedWarnings.filter((w) => w.code === 'tower.handover_report');
+    expect(reportWarnings).toHaveLength(1);
+    expect(reportWarnings[0]!.message).toContain('交接班报告（摘要）');
+    expect(reportWarnings[0]!.message).toContain('.tower/handover-reports/');
+    expect(reportWarnings[0]!.message).not.toContain('`pnpm run test`');
+  });
+
+  it('refuses handover start when tower mode is not active without touching permission', async () => {
+    const store = new TowerStore(repo);
+    await initViaTool();
+    currentPermissionMode = 'manual';
+    towerActive = false;
+    const noTower = await run(ix.createInstance(TowerHandoverStartOp), { vision: 'Vision' });
+    expect(noTower.isError).toBe(true);
+    expect(noTower.output).toContain('/tower on');
+    expect(currentPermissionMode).toBe('manual');
+    expect((await store.load()).handover).toBeUndefined();
+  });
+
+  it('supports scheduling a future handover without switching permission now, rejects past startAt, and cancels via stop', async () => {
+    const store = await setupBuildBranch();
+    currentPermissionMode = 'yolo';
+    towerActive = true;
+
+    const past = await run(ix.createInstance(TowerHandoverStartOp), {
+      vision: 'Too late start',
+      startAt: new Date(Date.now() - 60_000).toISOString(),
+    });
+    expect(past.isError).toBe(true);
+    expect(past.output).toContain('startAt must be a future ISO 8601 timestamp');
+    expect((await store.load()).scheduledHandover).toBeUndefined();
+
+    const startAt = new Date(Date.now() + 3_600_000).toISOString();
+    const scheduled = await run(ix.createInstance(TowerHandoverStartOp), {
+      vision: 'Run after late-night 429 peak subsides',
+      deliveryLevel: 'commercial',
+      startAt,
+      hours: 4,
+    });
+    expect(scheduled.isError).toBeFalsy();
+    expect(scheduled.output).toContain('Handover is SCHEDULED (not started yet)');
+    expect(currentPermissionMode).toBe('yolo');
+    const state = (await store.load());
+    expect(state.handover).toBeUndefined();
+    expect(state.scheduledHandover?.startAt).toBe(startAt);
+    expect(state.scheduledHandover?.hours).toBe(4);
+    expect(state.scheduledHandover?.deliveryLevel).toBe('commercial');
+    expect(state.scheduledHandover?.permissionModeBefore).toBe('yolo');
+    expect(await readFile(join(repo, '.tower', 'HANDOVER.md'), 'utf8').catch(() => '')).toBe('');
+    expect(dispatchedWarnings.some((w) => w.code === 'tower.handover_scheduled')).toBe(true);
+
+    const cancelled = await run(ix.createInstance(TowerHandoverStopOp), { reason: '改主意了' });
+    expect(cancelled.isError).toBeFalsy();
+    expect(cancelled.output).toContain('Scheduled handover');
+    expect((await store.load()).scheduledHandover).toBeUndefined();
+    expect(currentPermissionMode).toBe('yolo');
+    expect(dispatchedWarnings.some((w) => w.code === 'tower.handover_schedule_cancelled')).toBe(true);
+  });
+
+  it('records inherited live board at handover start and splits inherited vs new missions in the exit report', async () => {
+    const store = await setupBuildBranch();
+    await store.registerAgent({
+      name: 'w-engine',
+      kind: 'worker',
+      agentId: 'agent-w-engine',
+      missionId: 'M1',
+      spawnedAt: new Date().toISOString(),
+    });
+    currentPermissionMode = 'yolo';
+
+    const started = await run(ix.createInstance(TowerHandoverStartOp), {
+      vision: 'Continue co-op engine work and converge in-flight branches',
+      boundaries: 'Never push',
+    });
+
+    expect(started.isError).toBeFalsy();
+    expect(started.output).toContain('1 open mission(s) inherited');
+    expect(started.output).toContain('Take over the live board FIRST');
+
+    const activeState = await store.load();
+    expect(activeState.handover?.inheritedMissionIds).toEqual(['M1']);
+    expect(activeState.handover?.preexistingMissionIds).toEqual(['M1']);
+    const journal = await readFile(join(repo, '.tower', 'HANDOVER.md'), 'utf8');
+    expect(journal).toContain('## Inherited Live Board');
+    expect(journal).toContain('M1 [completed/build] Build engine');
+    expect(journal).toContain('w-engine (worker) mission M1');
+    expect(journal).toContain('## Final Handoff Summary');
+    expect(journal).toContain('### 交付结论');
+
+    const planned = await run(ix.createInstance(TowerPlanOp), {
+      missions: [{ title: 'Follow-up handover bet', scope: ['src/ui/**'] }],
+    });
+    expect(planned.isError).toBeFalsy();
+
+    const stopped = await run(ix.createInstance(TowerHandoverStopOp), { reason: 'shift done' });
+    expect(stopped.isError).toBeFalsy();
+    const stopOutput = typeof stopped.output === 'string' ? stopped.output : JSON.stringify(stopped.output);
+    expect(stopOutput).toContain('交接班报告（摘要）');
+    const reportText = await readFile(join(repo, '.tower', 'HANDOVER-REPORT.md'), 'utf8');
+    expect(stopOutput).toContain('.tower/handover-reports/');
+    const createdHeaderIdx = reportText.indexOf('交接期间新建的 mission（共 1 个');
+    const inheritedHeaderIdx = reportText.indexOf('接班时未完结的遗留 mission（共 1 个');
+    expect(createdHeaderIdx).toBeGreaterThan(0);
+    expect(inheritedHeaderIdx).toBeGreaterThan(createdHeaderIdx);
+    const newIdx = reportText.indexOf('`M2`', createdHeaderIdx);
+    const inheritedIdx = reportText.indexOf('`M1`', inheritedHeaderIdx);
+    expect(newIdx).toBeGreaterThan(createdHeaderIdx);
+    expect(newIdx).toBeLessThan(inheritedHeaderIdx);
+    expect(inheritedIdx).toBeGreaterThan(inheritedHeaderIdx);
+    expect(currentPermissionMode).toBe('yolo');
+
+    const mainStatus = await readStatus();
+    expect(mainStatus.initialized && mainStatus.lastHandover?.vision).toBe(
+      'Continue co-op engine work and converge in-flight branches',
+    );
+    const workerStatus = await readTowerStatus({
+      active: towerActive,
+      cwd: repo,
+      agentId: 'agent-w-engine',
+      toolExecutor: statusToolExecutor(),
+      concurrency: () => ix.get(ITowerRateLimitService).snapshot(),
+    });
+    expect(workerStatus.initialized && workerStatus.lastHandover).toBeUndefined();
+  });
+
+  it('does not switch permission to auto when handover prerequisites fail to load', async () => {
+    currentPermissionMode = 'manual';
+    towerActive = true;
+
+    const result = await run(ix.createInstance(TowerHandoverStartOp), { vision: 'Uninitialized tower' });
+
+    expect(result.isError).toBe(true);
+    expect(currentPermissionMode).toBe('manual');
+    expect(await stat(join(repo, '.tower', 'HANDOVER.md')).catch(() => undefined)).toBeUndefined();
+    expect(dispatchedWarnings.some((w) => w.code === 'tower.handover_started')).toBe(false);
+  });
+
+  it('does not persist handover state when switching to Never Ask fails', async () => {
+    const store = new TowerStore(repo);
+    await initViaTool();
+    currentPermissionMode = 'yolo';
+    ix.stub(IAgentPermissionModeService, {
+      get mode() {
+        return currentPermissionMode;
+      },
+      setMode: () => {
+        throw new Error('managed policy forbids auto');
+      },
+    } as unknown as IAgentPermissionModeService);
+
+    const result = await run(ix.createInstance(TowerHandoverStartOp), { vision: 'Vision' });
+
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain('cannot switch main permission mode');
+    expect(currentPermissionMode).toBe('yolo');
+    expect((await store.load()).handover).toBeUndefined();
+  });
+
+  it('leaves non-auto modes unchanged on stop and refuses non-main callers', async () => {
+    await initViaTool();
+    currentPermissionMode = 'manual';
+    await run(ix.createInstance(TowerHandoverStartOp), { vision: 'Vision' });
+    currentPermissionMode = 'yolo';
+
+    const stopped = await run(ix.createInstance(TowerHandoverStopOp), {});
+    expect(stopped.isError).toBeFalsy();
+    expect(currentPermissionMode).toBe('yolo');
+
+    currentAgentId = 'agent-w1';
+    const startResult = await run(ix.createInstance(TowerHandoverStartOp), { vision: 'V' });
+    const stopResult = await run(ix.createInstance(TowerHandoverStopOp), {});
+    for (const result of [startResult, stopResult]) {
+      expect(result.isError).toBe(true);
+      expect(result.output).toBe('Tower orchestration tools are only supported by the main agent.');
+    }
+  });
+
+  it('allows only merge-approved P2 notes on build missions in handover while normal tower stays strict', async () => {
+    const store = await setupBuildBranch();
+    const branch = 'feat/build-engine';
+
+    await addReviewer(store, 'normal-rev', branch);
+    await store.submitReview('normal-rev', {
+      target: branch,
+      status: 'p2-1items',
+      merge: 'merge',
+      findings: 'minor wording',
+      decision: 'minor notes',
+    });
+    expect((await store.load()).missions[0]?.status).toBe('active');
+
+    await store.updateMission('tower', 'M1', { status: 'completed' }, { silent: true });
+    const now = Date.now();
+    await store.startHandover({
+      vision: 'Vision',
+      boundaries: 'Bounds',
+      directions: [],
+      startedAt: new Date(now).toISOString(),
+      deadlineAt: new Date(now + 8 * 3_600_000).toISOString(),
+      permissionModeBefore: 'auto',
+    });
+
+    await addReviewer(store, 'handover-p2-merge', branch);
+    await store.submitReview('handover-p2-merge', {
+      target: branch,
+      status: 'p2-1items',
+      merge: 'merge',
+      findings: 'minor font note',
+      decision: 'merge with notes',
+    });
+    let state = await store.load();
+    expect(state.missions[0]?.status).toBe('completed');
+    const passGate = await store.missionGate(state, state.missions[0]!);
+    expect(passGate.ready).toBe(true);
+
+    await addReviewer(store, 'handover-p2-hold', branch);
+    await store.submitReview('handover-p2-hold', {
+      target: branch,
+      status: 'p2-1items',
+      merge: 'fix-then-merge',
+      findings: 'needs fix first',
+      decision: 'fix then merge',
+    });
+    expect((await store.load()).missions[0]?.status).toBe('active');
+
+    await store.updateMission('tower', 'M1', { status: 'completed' }, { silent: true });
+    await addReviewer(store, 'handover-p1', branch);
+    await store.submitReview('handover-p1', {
+      target: branch,
+      status: 'p1-1items',
+      merge: 'merge',
+      findings: 'contract broken',
+      decision: 'must fix',
+    });
+    state = await store.load();
+    expect(state.missions[0]?.status).toBe('active');
+  });
+
+  it('caps handover branch review rounds across fresh reviewer names while normal tower keeps per-reviewer rounds', async () => {
+    await initViaTool();
+    await run(ix.createInstance(TowerPlanOp), {
+      missions: [{ title: 'Normal review branch', scope: ['src/normal/**'] }],
+    });
+    await git(repo, 'checkout', '-b', 'feat/normal-review-branch');
+    await commitFile(repo, 'src/normal/a.ts', 'export const a = 1;\n', 'a');
+    await git(repo, 'checkout', 'main');
+    const store = new TowerStore(repo);
+
+    for (let i = 1; i <= 6; i += 1) {
+      const name = `normal-reviewer-${String(i)}`;
+      await addReviewer(store, name, 'feat/normal-review-branch');
+      await store.submitReview(name, {
+        target: 'feat/normal-review-branch',
+        status: 'clean',
+        merge: 'merge',
+        findings: 'none',
+        decision: 'ok',
+      });
+    }
+
+    await run(ix.createInstance(TowerPlanOp), {
+      missions: [{ title: 'Handover review branch', scope: ['src/handover/**'] }],
+    });
+    await git(repo, 'checkout', '-b', 'feat/handover-review-branch');
+    await commitFile(repo, 'src/handover/b.ts', 'export const b = 2;\n', 'b');
+    await git(repo, 'checkout', 'main');
+    const now = Date.now();
+    await store.startHandover({
+      vision: 'Vision',
+      boundaries: 'Bounds',
+      directions: [],
+      startedAt: new Date(now).toISOString(),
+      deadlineAt: new Date(now + 3_600_000).toISOString(),
+      permissionModeBefore: 'auto',
+    });
+
+    for (let i = 1; i <= 5; i += 1) {
+      const name = `handover-reviewer-${String(i)}`;
+      await addReviewer(store, name, 'feat/handover-review-branch');
+      await store.submitReview(name, {
+        target: 'feat/handover-review-branch',
+        status: 'clean',
+        merge: 'merge',
+        findings: 'none',
+        decision: 'ok',
+      });
+    }
+    await addReviewer(store, 'handover-reviewer-6', 'feat/handover-review-branch');
+    await expect(
+      store.submitReview('handover-reviewer-6', {
+        target: 'feat/handover-review-branch',
+        status: 'clean',
+        merge: 'merge',
+        findings: 'none',
+        decision: 'ok',
+      }),
+    ).rejects.toThrow('handover review budget');
+  });
+});
+
+describe('handover hard guardrails', () => {
+  async function startViaOp(forbiddenScopes?: string[]) {
+    await initViaTool();
+    currentPermissionMode = 'yolo';
+    const result = await run(ix.createInstance(TowerHandoverStartOp), {
+      vision: 'Vision',
+      boundaries: 'Bounds',
+      ...(forbiddenScopes === undefined ? {} : { forbiddenScopes }),
+      hours: 4,
+    });
+    expect(result.isError).toBeFalsy();
+    return result;
+  }
+
+  it('locks handover against self-restart after agent stop until a human clears the lock', async () => {
+    const store = new TowerStore(repo);
+    await startViaOp();
+
+    await run(ix.createInstance(TowerHandoverStopOp), { reason: 'agent finished early' });
+    expect((await store.load()).handover).toBeUndefined();
+    expect((await store.load()).handoverNeedsUserRestart).toBe(true);
+    expect(currentPermissionMode).toBe('yolo');
+
+    const selfRestart = await run(ix.createInstance(TowerHandoverStartOp), {
+      vision: 'Rewrite charter and extend deadline',
+      hours: 72,
+    });
+    expect(selfRestart.isError).toBe(true);
+    expect(selfRestart.output).toContain('human');
+    expect((await store.load()).handover).toBeUndefined();
+    expect((await store.load()).handoverNeedsUserRestart).toBe(true);
+    expect(currentPermissionMode).toBe('yolo');
+
+    await store.stopHandover('human message', { byUser: true });
+    expect((await store.load()).handoverNeedsUserRestart).toBeUndefined();
+
+    const afterHuman = await run(ix.createInstance(TowerHandoverStartOp), { vision: 'Next run' });
+    expect(afterHuman.isError).toBeFalsy();
+    expect((await store.load()).handover?.vision).toBe('Next run');
+  });
+
+  it('blocks new mission planning in handover closing phase', async () => {
+    await initViaTool();
+    const store = new TowerStore(repo);
+    const now = Date.now();
+    await store.startHandover({
+      vision: 'Vision',
+      boundaries: 'Bounds',
+      directions: [],
+      startedAt: new Date(now - 3_600_000).toISOString(),
+      deadlineAt: new Date(now - 1_000).toISOString(),
+      permissionModeBefore: 'yolo',
+    });
+
+    const refused = await run(ix.createInstance(TowerPlanOp), {
+      missions: [{ title: 'Late mission', scope: ['src/**'] }],
+    });
+    expect(refused.isError).toBe(true);
+    expect(refused.output).toContain('closing phase');
+    expect((await store.load()).missions).toHaveLength(0);
+  });
+
+  it('rejects tower self-review on build in handover at write and gate while allowing normal tower self-review', async () => {
+    await initViaTool();
+    await run(ix.createInstance(TowerPlanOp), {
+      missions: [{ title: 'Build engine', scope: ['src/engine/**'] }],
+    });
+    await git(repo, 'checkout', '-b', 'feat/build-engine');
+    await commitFile(repo, 'src/engine/engine.ts', 'export const engine = 1;\n', 'engine work');
+    await git(repo, 'checkout', 'main');
+    const store = new TowerStore(repo);
+    await store.updateMission('tower', 'M1', { status: 'completed' }, { silent: true });
+
+    await store.submitReview('tower', {
+      target: 'feat/build-engine',
+      status: 'clean',
+      merge: 'merge',
+      findings: 'none',
+      decision: 'pre-handover tower review',
+    });
+
+    const now = Date.now();
+    await store.startHandover({
+      vision: 'Vision',
+      boundaries: 'Bounds',
+      directions: [],
+      startedAt: new Date(now).toISOString(),
+      deadlineAt: new Date(now + 3_600_000).toISOString(),
+      permissionModeBefore: 'auto',
+    });
+
+    await expect(
+      store.submitReview('tower', {
+        target: 'feat/build-engine',
+        status: 'clean',
+        merge: 'merge',
+        findings: 'none',
+        decision: 'try self approve',
+      }),
+    ).rejects.toThrow('self-review');
+
+    let state = await store.load();
+    const gate = await store.missionGate(state, state.missions[0]!);
+    expect(gate.ready).toBe(false);
+    expect(gate.blocks.map((b) => b.reason)).toContain('review-not-approved');
+
+    await addReviewerForTest(store, 'independent-rev', 'feat/build-engine');
+    await store.submitReview('independent-rev', {
+      target: 'feat/build-engine',
+      status: 'clean',
+      merge: 'merge',
+      findings: 'none',
+      decision: 'independent review',
+    });
+    state = await store.load();
+    expect((await store.missionGate(state, state.missions[0]!)).ready).toBe(true);
+  });
+
+  it('enforces charter forbiddenScopes at merge gate even if mission scope is widened, and persists them in charter and journal', async () => {
+    const store = new TowerStore(repo);
+    await startViaOp(['drizzle/**', 'src/db/**']);
+    expect((await store.load()).handover?.forbiddenScopes).toEqual(['drizzle/**', 'src/db/**']);
+    expect(await readFile(join(repo, '.tower', 'HANDOVER.md'), 'utf8')).toContain('src/db/**');
+
+    await run(ix.createInstance(TowerPlanOp), {
+      missions: [{ title: 'Build scoped feature', scope: ['src/engine/**'] }],
+    });
+    await git(repo, 'checkout', '-b', 'feat/build-scoped-feature');
+    await commitFile(repo, 'src/engine/engine.ts', 'export const e = 1;\n', 'clean feature');
+    await git(repo, 'checkout', 'main');
+    await store.updateMission('tower', 'M1', { status: 'completed' }, { silent: true });
+    await addReviewerForTest(store, 'rev-clean-base', 'feat/build-scoped-feature');
+    await store.submitReview('rev-clean-base', {
+      target: 'feat/build-scoped-feature',
+      status: 'clean',
+      merge: 'merge',
+      findings: 'none',
+      decision: 'clean',
+    });
+    let state = await store.load();
+    expect((await store.missionGate(state, state.missions[0]!)).ready).toBe(true);
+
+    await git(repo, 'checkout', 'feat/build-scoped-feature');
+    await commitFile(repo, 'src/db/schema.ts', 'export const t = 1;\n', 'forbidden db change');
+    await git(repo, 'checkout', 'main');
+    await addReviewerForTest(store, 'rev-clean-forbidden', 'feat/build-scoped-feature');
+    await store.submitReview('rev-clean-forbidden', {
+      target: 'feat/build-scoped-feature',
+      status: 'clean',
+      merge: 'merge',
+      findings: 'none',
+      decision: 'clean at new tip',
+    });
+    await store.updateMission('tower', 'M1', { scope: ['src/**'] }, { silent: true });
+    state = await store.load();
+    expect(state.missions[0]!.scope).toEqual(['src/**']);
+    const blocked = await store.missionGate(state, state.missions[0]!);
+    expect(blocked.ready).toBe(false);
+    expect(blocked.blocks.map((b) => b.reason)).toContain('out-of-scope');
+    expect(blocked.blocks.some((b) => b.message.includes('forbiddenScopes'))).toBe(true);
+  });
+
+  async function addReviewerForTest(store: TowerStore, name: string, branch: string): Promise<void> {
+    await store.registerAgent({
+      name,
+      kind: 'reviewer',
+      agentId: `agent-${name}`,
+      reviewTarget: branch,
+      spawnedAt: new Date().toISOString(),
+    });
+  }
+
+  it('forbids dropping acceptance tasks during handover while allowing ordinary task drops and whole abandon', async () => {
+    await startViaOp();
+    await run(ix.createInstance(TowerPlanOp), {
+      missions: [
+        {
+          title: 'Build acceptance tasks',
+          scope: ['src/**'],
+          tasks: ['ordinary polish', { text: 'acceptance: feature test passes', acceptance: true }],
+        },
+      ],
+    });
+    const store = new TowerStore(repo);
+
+    await expect(
+      store.updateMission('tower', 'M1', {
+        taskDrop: { text: 'acceptance: feature test', reason: 'skip it' },
+      }),
+    ).rejects.toThrow('acceptance task');
+    const unchanged = (await store.load()).missions[0]!;
+    expect(unchanged.tasks.find((t) => t.acceptance === true)?.dropped).toBeUndefined();
+
+    const droppedOrdinary = await store.updateMission('tower', 'M1', {
+      taskDrop: { text: 'ordinary polish', reason: 'not needed this round' },
+    });
+    expect(droppedOrdinary.tasks.find((t) => t.text === 'ordinary polish')?.dropped).toBe(true);
+
+    const abandoned = await store.updateMission('tower', 'M1', { status: 'abandoned' });
+    expect(abandoned.status).toBe('abandoned');
+
+    await store.stopHandover('human reset', { byUser: true });
+    await run(ix.createInstance(TowerPlanOp), {
+      missions: [
+        {
+          title: 'Normal mode tasks',
+          scope: ['docs/**'],
+          tasks: [{ text: 'normal acceptance task', acceptance: true }],
+        },
+      ],
+    });
+    const normalDrop = await store.updateMission('tower', 'M2', {
+      taskDrop: { text: 'normal acceptance task', reason: 'normal tower descope allowed outside handover' },
+    });
+    expect(normalDrop.tasks[0]?.dropped).toBe(true);
   });
 });

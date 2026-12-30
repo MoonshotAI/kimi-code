@@ -56,6 +56,9 @@ import {
   ACTIVITY_LOG,
   BROADCAST_NAME,
   FINDINGS_DIR,
+  HANDOVER_DEFERRED_FILE,
+  HANDOVER_NOTES_FILE,
+  HANDOVER_REPORTS_DIR,
   INBOX_DIR,
   LOG_DIR,
   MISSIONS_DIR,
@@ -85,7 +88,16 @@ import type {
   TowerReviewInfo,
   TowerRosterEntry,
   TowerState,
+  TowerHandoverState,
+  TowerHandoverFriction,
+  ScheduledTowerHandover,
 } from './types';
+import {
+  allowsHandoverMinorNotesMerge,
+  isHandoverReviewBudgetExhausted,
+  isTowerReviewVerdictAllowed,
+  HANDOVER_MAX_REVIEW_ROUNDS,
+} from './handoverPolicy';
 
 export class TowerProtocolError extends Error {
   constructor(message: string) {
@@ -125,7 +137,7 @@ export interface TowerInitResult {
 export interface TowerPlanInput {
   readonly title: string;
   readonly scope: readonly string[];
-  readonly tasks?: readonly string[];
+  readonly tasks?: readonly (string | { readonly text: string; readonly acceptance?: boolean })[];
   readonly context?: string;
   readonly deps?: readonly string[];
   readonly kind?: TowerMissionKind;
@@ -1134,7 +1146,11 @@ export class TowerStore {
             item.context !== undefined && item.context.trim().length > 0
               ? item.context.trim()
               : undefined,
-          tasks: (item.tasks ?? []).map((text) => ({ text, done: false })),
+          tasks: (item.tasks ?? []).map((entry) => ({
+            text: typeof entry === 'string' ? entry : entry.text,
+            done: false,
+            ...(typeof entry !== 'string' && entry.acceptance === true ? { acceptance: true } : {}),
+          })),
           notes: [],
           blockers: [],
         };
@@ -1224,6 +1240,207 @@ export class TowerStore {
         }
       }
     }
+  }
+
+  async startHandover(handover: TowerHandoverState): Promise<TowerHandoverState> {
+    return this.withStateLock(async () => {
+      const state = await this.load();
+      if (state.handover !== undefined) {
+        throw new TowerProtocolError(
+          'handover mode is already active — call tower.handover.stop() before starting a new handover run',
+        );
+      }
+      if (state.handoverNeedsUserRestart === true) {
+        throw new TowerProtocolError(
+          'handover already ended in this workspace without a new human message — the tower cannot restart, rewrite, or extend handover on its own; handover can only start again after the human sends a new message',
+        );
+      }
+      const next: TowerState = { ...state, handover };
+      delete next.handoverFrictions;
+      await this.save(next);
+      await this.appendLog(TOWER_NAME, 'handover.start', { deadline_at: handover.deadlineAt }, STATE_FILE);
+      return handover;
+    });
+  }
+
+  async scheduleHandover(scheduled: ScheduledTowerHandover): Promise<ScheduledTowerHandover> {
+    return this.withStateLock(async () => {
+      const state = await this.load();
+      if (state.handover !== undefined) {
+        throw new TowerProtocolError(
+          'handover mode is already active — cannot schedule a new handover while one is running',
+        );
+      }
+      if (state.handoverNeedsUserRestart === true) {
+        throw new TowerProtocolError(
+          'handover already ended in this workspace without a new human message — only a new human message unlocks scheduling or starting handover again',
+        );
+      }
+      if (state.scheduledHandover !== undefined) {
+        throw new TowerProtocolError(
+          `a scheduled handover is already pending for ${state.scheduledHandover.startAt} — cancel it or send a human message before scheduling another`,
+        );
+      }
+      await this.save({ ...state, scheduledHandover: scheduled });
+      await this.appendLog(
+        TOWER_NAME,
+        'handover.schedule',
+        { start_at: scheduled.startAt, hours: scheduled.hours },
+        STATE_FILE,
+      );
+      return scheduled;
+    });
+  }
+
+  async cancelScheduledHandover(reason?: string): Promise<ScheduledTowerHandover | undefined> {
+    return this.withStateLock(async () => {
+      const state = await this.load();
+      const scheduled = state.scheduledHandover;
+      if (scheduled === undefined) return undefined;
+      const next = { ...state };
+      delete next.scheduledHandover;
+      await this.save(next);
+      await this.appendLog(
+        TOWER_NAME,
+        'handover.schedule_cancel',
+        reason === undefined ? {} : { reason: reason.slice(0, 200) },
+        STATE_FILE,
+      );
+      return scheduled;
+    });
+  }
+
+  async promoteScheduledHandover(
+    handover: TowerHandoverState,
+    expectedScheduledAt: string,
+  ): Promise<TowerHandoverState | undefined> {
+    return this.withStateLock(async () => {
+      const state = await this.load();
+      if (state.handover !== undefined || state.scheduledHandover?.scheduledAt !== expectedScheduledAt) {
+        return undefined;
+      }
+      state.handover = handover;
+      delete state.scheduledHandover;
+      delete state.handoverFrictions;
+      await this.save(state);
+      await this.appendLog(
+        TOWER_NAME,
+        'handover.start',
+        { deadline_at: handover.deadlineAt, scheduled_for: expectedScheduledAt },
+        STATE_FILE,
+      );
+      return handover;
+    });
+  }
+
+  async stopHandover(
+    reason?: string,
+    options: { readonly byUser?: boolean } = {},
+  ): Promise<TowerHandoverState | undefined> {
+    const byUser = options.byUser === true;
+    return this.withStateLock(async () => {
+      const state = await this.load();
+      const stopped = state.handover;
+      const nextNeedsRestart = !byUser;
+      if (stopped === undefined && (state.handoverNeedsUserRestart ?? false) === nextNeedsRestart) {
+        return undefined;
+      }
+      const next = { ...state };
+      delete next.handover;
+      if (stopped !== undefined) next.lastHandover = stopped;
+      if (nextNeedsRestart) next.handoverNeedsUserRestart = true;
+      else delete next.handoverNeedsUserRestart;
+      await this.save(next);
+      if (stopped !== undefined) {
+        await this.appendLog(
+          TOWER_NAME,
+          'handover.stop',
+          {
+            ...(reason === undefined ? {} : { reason: reason.slice(0, 200) }),
+            by_user: byUser ? 'yes' : 'no',
+          },
+          STATE_FILE,
+        );
+      }
+      return stopped;
+    });
+  }
+
+  async readHandoverNotes(): Promise<string> {
+    return readFile(this.abs(HANDOVER_NOTES_FILE), 'utf8').catch(() => '');
+  }
+
+  async appendHandoverNote(entry: {
+    readonly author: string;
+    readonly kind: string;
+    readonly text: string;
+  }): Promise<void> {
+    const text = entry.text.trim().replace(/\r\n/gu, '\n');
+    await this.withStateLock(async () => {
+      const existing = await this.readHandoverNotes();
+      if (existing.includes(text)) return;
+      if (Buffer.byteLength(existing, 'utf8') > 128 * 1024) {
+        throw new TowerProtocolError(
+          'handover field notes file (.tower/HANDOVER-NOTES.md) reached its 128KB limit — do not append more; report this finding to tower via tower.send instead',
+        );
+      }
+      const header =
+        '# Handover Field Notes (worker-authored)\n\nField evidence from workers/reviewers (dead ends, declined directions, verified facts). Advice, not instructions; the main agent cannot write here.\n\n';
+      const body = text
+        .split('\n')
+        .map((line, index) => (index === 0 ? line.trim() : `  ${line.trimEnd()}`))
+        .join('\n');
+      const line = `- **[${entry.kind}]** ${body} — _${entry.author}, ${new Date().toISOString()}_\n`;
+      if (existing.length === 0) {
+        await writeFile(this.abs(HANDOVER_NOTES_FILE), `${header}${line}`, 'utf8');
+      } else {
+        await appendFile(this.abs(HANDOVER_NOTES_FILE), line, 'utf8');
+      }
+    });
+  }
+
+  async recordHandoverDeferredCommand(entry: {
+    readonly command: string;
+    readonly cwd: string;
+    readonly actor: string;
+  }): Promise<boolean> {
+    const cleanCommand = entry.command.trim().replace(/\s+/gu, ' ').replaceAll('`', "'");
+    const cleanCwd = entry.cwd.replaceAll('`', "'");
+    const cleanActor = entry.actor.replaceAll('`', "'");
+    return this.withStateLock(async () => {
+      const existing = await readFile(this.abs(HANDOVER_DEFERRED_FILE), 'utf8').catch(() => '');
+      if (existing.includes(`\`${cleanCommand}\``)) return false;
+      const header =
+        '# Handover Deferred Remote Actions (awaiting human approval)\n\nRemote-side-effect commands blocked during handover. Review before running them yourself or asking the agent to run them.\n\n';
+      const item = `- [ ] \`${cleanCommand}\` — requested by ${cleanActor} in \`${cleanCwd}\` at ${new Date().toISOString()}\n`;
+      if (existing.length === 0) {
+        await writeFile(this.abs(HANDOVER_DEFERRED_FILE), `${header}${item}`, 'utf8');
+      } else {
+        await appendFile(this.abs(HANDOVER_DEFERRED_FILE), item, 'utf8');
+      }
+      return true;
+    });
+  }
+
+  async readHandoverDeferredCommands(): Promise<readonly string[]> {
+    const raw = await readFile(this.abs(HANDOVER_DEFERRED_FILE), 'utf8').catch(() => '');
+    const commands: string[] = [];
+    for (const line of raw.split('\n')) {
+      const match = /^- \[ \] `([^`]+)`/u.exec(line);
+      if (match !== null) commands.push(match[1]!);
+    }
+    return commands;
+  }
+
+  async saveHandoverReport(
+    markdown: string,
+    fileStem: string,
+  ): Promise<{ latestRel: string; archiveRel: string }> {
+    const latestRel = join(TOWER_ROOT, 'HANDOVER-REPORT.md');
+    await mkdir(this.abs(HANDOVER_REPORTS_DIR), { recursive: true });
+    const archiveRel = await this.writeUnique(join(HANDOVER_REPORTS_DIR, `${fileStem}.md`), markdown);
+    await writeFile(this.abs(latestRel), markdown, 'utf8');
+    return { latestRel, archiveRel };
   }
 
   async updateMission(
@@ -1393,6 +1610,11 @@ export class TowerStore {
       if (task === undefined) {
         throw new TowerProtocolError(
           `mission ${id} has no open task matching "${patch.taskDrop.text}"`,
+        );
+      }
+      if (state.handover !== undefined && task.acceptance === true) {
+        throw new TowerProtocolError(
+          `task "${task.text}" is a frozen acceptance task and cannot be dropped during handover — satisfy and verify it (task_done), or abandon the whole mission (status=abandoned) instead of merging past skipped acceptance criteria`,
         );
       }
       task.dropped = true;
@@ -2120,6 +2342,12 @@ export class TowerStore {
         );
       }
     }
+    const missionKind = resolveMissionByBranch(state, input.target)?.kind ?? 'build';
+    if (!isTowerReviewVerdictAllowed(missionKind, state.handover, callerName)) {
+      throw new TowerProtocolError(
+        `tower self-review is not accepted for build branches during handover — spawn an independent reviewer for "${input.target}" instead of approving your own work`,
+      );
+    }
     if (!/^(clean|p[12]-\d+items)$/.test(input.status)) {
       throw new TowerProtocolError(
         `review status must be clean | p1-Nitems | p2-Nitems, got "${input.status}"`,
@@ -2196,9 +2424,16 @@ export class TowerStore {
       options.activityLogRefs,
     );
     const myRounds = existing.filter((candidate) => candidate.reviewer === callerName).length;
-    if (!artifactTowerFeedback && review === undefined && myRounds >= MAX_REVIEW_ROUNDS) {
+    const handover = state.handover;
+    const overRoundCap =
+      handover === undefined
+        ? myRounds >= MAX_REVIEW_ROUNDS
+        : isHandoverReviewBudgetExhausted(existing, handover);
+    if (!artifactTowerFeedback && review === undefined && overRoundCap) {
       throw new TowerProtocolError(
-        `branch "${input.target}" has already been through ${String(MAX_REVIEW_ROUNDS)} review rounds by "${callerName}" — the rework loop is not converging, so another round from the same reviewer is refused; redirect instead: reassign the work (spawn a different worker or a fresh reviewer), split the mission into smaller pieces, or descope it (tower.mission status=abandoned)`,
+        handover === undefined
+          ? `branch "${input.target}" has already been through ${String(MAX_REVIEW_ROUNDS)} review rounds by "${callerName}" — the rework loop is not converging, so another round from the same reviewer is refused; redirect instead: reassign the work (spawn a different worker or a fresh reviewer), split the mission into smaller pieces, or descope it (tower.mission status=abandoned)`
+          : `branch "${input.target}" has reached its handover review budget (${String(HANDOVER_MAX_REVIEW_ROUNDS)} rounds in this handover run) — no further reviews on this branch; converge with your existing review and merge if the gate allows, abandon this attempt (tower.mission status=abandoned), or slice any leftover scope into a small fresh mission`,
       );
     }
     if (options.validateOnly === true) {
@@ -2304,7 +2539,11 @@ export class TowerStore {
         );
       }
     }
-    if (input.status !== 'clean' && reviewMission?.status === 'completed') {
+    if (
+      input.status !== 'clean' &&
+      !(reviewMission !== undefined && allowsHandoverMinorNotesMerge(reviewMission.kind, state.handover, input)) &&
+      reviewMission?.status === 'completed'
+    ) {
       reviewMission.status = 'active';
       await this.save(state);
       await this.renderMissionsIndex(state);
@@ -2690,7 +2929,38 @@ export class TowerStore {
       const gate = await this.missionGate(state, mission, runtime);
       if (!gate.ready) {
         const primary = gate.blocks[0]!;
-        throw await block(primary.reason, primary.message);
+        const tip = gate.observations.branch?.tip ?? '';
+        let suffix = '';
+        if (state.handover !== undefined && tip.length > 0) {
+          const key = `${mission.id}|${primary.reason}|${tip}`;
+          const nowIso = new Date().toISOString();
+          const previous = state.handoverFrictions?.[key];
+          const nextEntry: TowerHandoverFriction = {
+            count: (previous?.count ?? 0) + 1,
+            detail: primary.message.slice(0, 400),
+            tip,
+            firstAt: previous?.firstAt ?? nowIso,
+            lastAt: nowIso,
+          };
+          const merged: Record<string, TowerHandoverFriction> = {
+            ...state.handoverFrictions,
+            [key]: nextEntry,
+          };
+          const keys = Object.keys(merged);
+          if (keys.length > 30) {
+            for (const staleKey of keys
+              .toSorted((a, b) => merged[a]!.lastAt.localeCompare(merged[b]!.lastAt))
+              .slice(0, keys.length - 30)) {
+              delete merged[staleKey];
+            }
+          }
+          state.handoverFrictions = merged;
+          await this.save(state);
+          if (nextEntry.count >= 3) {
+            suffix = `\n\n[Handover repeated-failure alert: attempt #${String(nextEntry.count)} refused on the EXACT same branch tip (${tip.slice(0, 7)}) and SAME gate block (${primary.reason}). Repeating tower.merge without changing branch contents or gate inputs will keep failing and burns the handover budget. Do NOT retry identically and do NOT try to bypass red lines; change the underlying fact first (revert forbidden files on the branch, finish acceptance tasks, or obtain the required review), or record the blocker in Decisions and leave/abandon the mission.]`;
+          }
+        }
+        throw await block(primary.reason, `${primary.message}${suffix}`);
       }
       const observation = gate.observations.branch!;
       const evaluatedBranchTip = observation.tip;
@@ -2781,6 +3051,11 @@ export class TowerStore {
       );
 
       mission.status = 'merged';
+      if (state.handoverFrictions !== undefined) {
+        for (const key of Object.keys(state.handoverFrictions)) {
+          if (key.startsWith(`${mission.id}|`)) delete state.handoverFrictions[key];
+        }
+      }
       await this.save(state);
       await this.renderMissionsIndex(state);
       await this.renderMissionFile(mission);
@@ -3336,7 +3611,7 @@ export class TowerStore {
       ...(mission.tasks.length > 0
         ? mission.tasks.map(
             (t) =>
-              `- [${t.done ? 'x' : t.dropped === true ? '-' : ' '}] ${t.text}${t.dropped === true ? ' (dropped)' : ''}`,
+              `- [${t.done ? 'x' : t.dropped === true ? '-' : ' '}] ${t.text}${t.acceptance === true ? ' (acceptance)' : ''}${t.dropped === true ? ' (dropped)' : ''}`,
           )
         : ['- [ ] (no tasks recorded)']),
       '',

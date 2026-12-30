@@ -1205,6 +1205,37 @@ export class SessionEventHandler {
   }
 
   private handleSessionWarning(event: WarningEvent): void {
+    if (event.code === 'tower.handover_started') {
+      this.host.setAppState({ towerHandoverActive: true });
+      this.host.showNotice(t({ en: 'Handover active', zh: '交接状态已开启（Handover active）' }), event.message);
+      return;
+    }
+    if (event.code === 'tower.handover_scheduled') {
+      this.host.showNotice(t({ en: 'Handover scheduled', zh: '已预约定时交接（Handover scheduled）' }), event.message);
+      return;
+    }
+    if (event.code === 'tower.handover_schedule_cancelled') {
+      this.host.showNotice(t({ en: 'Handover schedule cancelled', zh: '定时交接已取消（Handover schedule cancelled）' }), event.message);
+      return;
+    }
+    if (event.code === 'tower.handover_report' || event.message.includes('<!-- handover-report -->')) {
+      this.host.setAppState({ towerHandoverActive: false });
+      this.host.streamingUI.timeline.outputEnded();
+      this.host.streamingUI.flushNow();
+      this.host.streamingUI.finalizeAssistantStream();
+      this.host.appendTranscriptEntry({
+        id: nextTranscriptId(),
+        kind: 'assistant',
+        renderMode: 'markdown',
+        content: event.message.replace('<!-- handover-report -->', '').trim(),
+      });
+      this.host.patchLivePane({
+        mode: 'idle',
+        pendingApproval: null,
+        pendingQuestion: null,
+      });
+      return;
+    }
     this.host.showStatus(
       t({ en: `Warning: ${event.message}`, zh: `警告：${event.message}` }),
       'warning',

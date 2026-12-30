@@ -53,6 +53,7 @@ export interface AppState {
   inputMode: 'prompt' | 'bash';
   swarmMode: boolean;
   towerMode: boolean;
+  towerHandoverActive?: boolean;
   thinkingEffort: ThinkingEffort;
   configDefaultPlanMode?: boolean;
   lazySessionThinking?: ThinkingEffort;

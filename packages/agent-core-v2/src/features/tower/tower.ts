@@ -1,5 +1,7 @@
 import { createDecorator } from "#/_base/di/instantiation";
 
+import type { TowerHandoverState } from './protocol/types';
+
 export const TOWER_EXEC_TOOL_NAME = 'TowerExec';
 export const TOWER_TOOL_NAMES = [TOWER_EXEC_TOOL_NAME] as const;
 
@@ -24,6 +26,8 @@ export const TOWER_MAIN_EXECUTION_TOOL_NAMES: readonly string[] = [
   ...Object.keys(REMOVED_TOWER_TOOL_API).filter(
     (name) => name !== 'TowerComplete' && name !== 'TowerInbox' && name !== 'TowerStatus',
   ),
+  'TowerHandoverStart',
+  'TowerHandoverStop',
 ];
 
 export const TOWER_WORKER_EXECUTION_TOOL_NAMES: readonly string[] = [
@@ -99,6 +103,12 @@ export interface IAgentTowerService {
   withBranchLease<T>(branch: string, execute: () => Promise<T>): Promise<T>;
   autoWakeState(): TowerAutoWakeState;
   noteProgress(): void;
+  activeAgentIds?(): ReadonlySet<string> | undefined;
+  handoverState?(): TowerHandoverState | undefined;
+  syncHandoverState?(handover: TowerHandoverState | undefined): void;
+  takeHandoverExitNotice?(): string | undefined;
+  needsHandoverReminderPrep?(): boolean;
+  prepareHandoverTurn?(): Promise<void>;
 }
 
 export const IAgentTowerService = createDecorator<IAgentTowerService>('agentTowerService');
