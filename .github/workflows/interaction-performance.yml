@@ -91,6 +91,14 @@ jobs:
           commit: ${{ matrix.reference }}
           directory: .tmp/ref
           desktop: ${{ matrix.desktop }}
+      - name: Prepare the reference with next-prompt prediction enabled by default
+        id: submit
+        if: matrix.submitReference
+        uses: ./.github/actions/interaction-reference
+        with:
+          commit: ${{ matrix.submitReference }}
+          directory: .tmp/submit
+          desktop: ${{ matrix.desktop }}
       - name: Prepare the request cost reference
         id: cost
         if: matrix.costReference
@@ -113,6 +121,7 @@ jobs:
           FILES: ${{ matrix.files }}
           PERF_MODE: compare
           PERF_REFERENCE_ENTRY: ${{ steps.timing.outputs.entry }}
+          PERF_SUBMIT_REFERENCE_ENTRY: ${{ steps.submit.outputs.entry }}
           PERF_COST_REFERENCE_ENTRY: ${{ steps.cost.outputs.entry }}
           PERF_PROFILE: ${{ matrix.name }}
           PERF_SAMPLES_DIR: ${{ runner.temp }}/interaction

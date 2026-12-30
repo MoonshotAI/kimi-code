@@ -18,6 +18,10 @@ export type SessionCreateSource = 'startup' | 'resume' | 'reclaimed' | 'fork';
 
 export type SessionCloseReason = 'exit' | 'reclaim' | 'archive';
 
+export interface CloseSessionOptions {
+  readonly keepLeftovers?: boolean;
+}
+
 export interface CreateSessionOptions {
   readonly sessionId?: string;
   readonly workDir: string;
@@ -119,7 +123,7 @@ export interface ISessionLifecycleService {
   get(sessionId: string): ISessionScopeHandle | undefined;
   list(): readonly ISessionScopeHandle[];
   resume(sessionId: string, opts?: ResumeSessionOptions): Promise<ISessionScopeHandle | undefined>;
-  close(sessionId: string): Promise<void>;
+  close(sessionId: string, reason?: Exclude<SessionCloseReason, 'archive'>, options?: CloseSessionOptions): Promise<void>;
   archive(sessionId: string): Promise<void>;
   restore(sessionId: string, opts?: ResumeSessionOptions): Promise<ISessionScopeHandle | undefined>;
   delete(sessionId: string): Promise<void>;

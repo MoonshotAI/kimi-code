@@ -7,11 +7,24 @@ import {
 import { RuntimeCompactionStrategy } from '#/features/compaction/strategy';
 
 describe('default compaction thresholds', () => {
-  it('reserves response context by default before the ratio threshold is reached', () => {
-    const strategy = new RuntimeCompactionStrategy(() => ({ model: { maxContextSize: 256_000 } }));
+  it.each([50_000, 50_001, 80_000, 131_072, 256_000, 333_333, 333_334, 1_000_000])(
+    'uses the same 85% default across a %i token window',
+    (maxContextSize) => {
+      const strategy = new RuntimeCompactionStrategy(() => ({ model: { maxContextSize } }));
+      const trigger = Math.ceil(maxContextSize * 0.85);
+      expect(strategy.shouldCompact(trigger - 1)).toBe(false);
+      expect(strategy.shouldCompact(trigger)).toBe(true);
+    },
+  );
 
-    expect(strategy.shouldCompact(210_000)).toBe(true);
-    expect(strategy.shouldBlock(210_000)).toBe(true);
+  it('still honors an explicit output reserve before the ratio threshold', () => {
+    const strategy = new RuntimeCompactionStrategy(() => ({
+      model: { maxContextSize: 256_000 },
+      reservedContextSize: 50_000,
+    }));
+
+    expect(strategy.shouldCompact(205_999)).toBe(false);
+    expect(strategy.shouldCompact(206_000)).toBe(true);
   });
 
   it('ignores reserved context when the reserve is not smaller than the model window', () => {
@@ -21,16 +34,14 @@ describe('default compaction thresholds', () => {
     }));
 
     expect(strategy.shouldCompact(1)).toBe(false);
-    expect(strategy.shouldBlock(1)).toBe(false);
     expect(strategy.shouldCompact(28_000)).toBe(true);
-    expect(strategy.shouldBlock(28_000)).toBe(true);
   });
 
   it.each([
-    { name: '256k window uses the reserved threshold', maxSize: 262_144, config: {}, overhead: 20_000, expected: 192_144 },
-    { name: '128k window aligns with the 50k reserved threshold', maxSize: 131_072, config: {}, overhead: 1_072, expected: 80_000 },
+    { name: '256k window uses the explicit reserve', maxSize: 262_144, config: { reservedContextSize: 50_000 }, overhead: 20_000, expected: 192_144 },
+    { name: '128k window uses the default ratio', maxSize: 131_072, config: {}, overhead: 1_072, expected: 110_339 },
     { name: '1M window aligns with the 85% ratio threshold', maxSize: 1_048_576, config: {}, overhead: 48_576, expected: 842_713 },
-    { name: 'reserve larger than the window falls back to the ratio threshold', maxSize: 32_000, config: {}, overhead: 1_000, expected: 26_200 },
+    { name: 'reserve larger than the window falls back to the ratio threshold', maxSize: 32_000, config: { reservedContextSize: 50_000 }, overhead: 1_000, expected: 26_200 },
     { name: 'zero reserve uses the ratio threshold', maxSize: 10_000, config: { reservedContextSize: 0 }, overhead: 500, expected: 8_000 },
     { name: 'overhead above the trigger leaves no history budget', maxSize: 10_000, config: { reservedContextSize: 0 }, overhead: 9_000, expected: 0 },
     { name: 'overhead near the window clamps to zero', maxSize: 10_000, config: { reservedContextSize: 0 }, overhead: 9_600, expected: 0 },

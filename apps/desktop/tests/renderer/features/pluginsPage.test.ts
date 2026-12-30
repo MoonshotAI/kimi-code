@@ -218,6 +218,7 @@ function makePlugins(rows: PluginViewModel[]): ReturnType<typeof usePlugins> {
     entries: [],
     installed: [],
     capabilities: [],
+    uiPluginsEnabled: false,
     loaded: true,
     catalogLoaded: true,
     loading: false,
@@ -2056,15 +2057,17 @@ describe('ExtensionsView', () => {
 
     rowData[0]!.capability!.install = { running: true, step: 'daemon', percent: 42 };
     await nextTick();
-    expect(host.querySelector('.ext-item .plugin-actions__installing')?.getAttribute('aria-label')).toContain('Installing');
-    expect(host.querySelector('.ext-item .plugin-actions [role="switch"]')).toBeNull();
+    const busyButton = host.querySelector<HTMLButtonElement>('.ext-item .plugin-actions .ui-button')!;
+    expect(busyButton.getAttribute('aria-busy')).toBe('true');
+    expect(busyButton.querySelector('.ui-button__spinner')).not.toBeNull();
+    expect(host.querySelector<HTMLButtonElement>('.ext-item .plugin-actions [role="switch"]')?.disabled).toBe(true);
     expect(host.querySelector('.ext-item .plugin-actions [aria-label="More actions"]')).toBeNull();
     expect(host.querySelector('[role="progressbar"]')).toBeNull();
     expect(host.textContent).not.toContain('Background service');
     expect(host.textContent).not.toContain('42%');
   });
 
-  it('shows only the installing status while a capability install is running and restores actions after settlement', async () => {
+  it('shows loading on the action button while a capability install is running and restores actions after settlement', async () => {
     rowData.push(row('kimi-browser-extension', {
       installId: 'kimi-webbridge',
       catalogEntry: entry('kimi-browser-extension', 'Kimi Browser Extension', {
@@ -2088,17 +2091,18 @@ describe('ExtensionsView', () => {
     await mountPanel();
 
     const rowActions = '.ext-item .plugin-actions';
-    expect(host.querySelector(`${rowActions} .plugin-actions__installing`)?.getAttribute('aria-label')).toContain('Installing');
-    expect(host.querySelector(`${rowActions} [role="switch"]`)).toBeNull();
+    expect(host.querySelector(`${rowActions} .ui-button`)?.getAttribute('aria-busy')).toBe('true');
+    expect(host.querySelector(`${rowActions} .ui-button__spinner`)).not.toBeNull();
+    expect(host.querySelector<HTMLButtonElement>(`${rowActions} [role="switch"]`)?.disabled).toBe(true);
     expect(host.querySelector(`${rowActions} [aria-label="More actions"]`)).toBeNull();
 
     clickButton('Kimi Browser Extension');
     await settle();
     const detailActions = '.plugin-details .plugin-actions';
     expect(host.querySelector<HTMLButtonElement>(`${detailActions} .ui-button`)?.getAttribute('aria-busy')).toBe('true');
-    expect(host.querySelector(`${detailActions} .ui-button`)?.textContent?.trim()).toBe('');
+    expect(host.querySelector(`${detailActions} .ui-button__spinner`)).not.toBeNull();
     expect(host.querySelector<HTMLButtonElement>(`${detailActions} .ui-button`)?.disabled).toBe(true);
-    expect(host.querySelector(`${detailActions} [role="switch"]`)).toBeNull();
+    expect(host.querySelector<HTMLButtonElement>(`${detailActions} [role="switch"]`)?.disabled).toBe(true);
     expect(host.querySelector(`${detailActions} [aria-label="More actions"]`)).toBeNull();
 
     rowData[0]!.capability = {
@@ -2115,14 +2119,14 @@ describe('ExtensionsView', () => {
 
     host.querySelector<HTMLButtonElement>('.plugin-details__header [aria-label="Back"]')!.click();
     await settle();
-    expect(host.querySelector(`${rowActions} .plugin-actions__installing`)).toBeNull();
+    expect(host.querySelector(`${rowActions} .ui-button`)).toBeNull();
     expect(host.querySelector(`${rowActions} .plugin-actions__installed`)?.getAttribute('aria-label')).toBe('Installed');
     expect(host.querySelector(`${rowActions} [role="switch"]`)).not.toBeNull();
     expect(host.querySelector<HTMLButtonElement>(`${rowActions} [role="switch"]`)?.disabled).toBe(false);
     expect(host.querySelector<HTMLButtonElement>(`${rowActions} [aria-label="More actions"]`)?.disabled).toBe(false);
   });
 
-  it('shows only the installing status during a marketplace update and restores actions when it fails or succeeds', async () => {
+  it('keeps the update button in a loading state during a marketplace update and restores actions when it fails or succeeds', async () => {
     const updateRow = row('vercel', {
       catalogEntry: entry('vercel', 'Vercel', { version: '2.0.0' }),
       installedPlugin: installed('vercel', 'marketplace', { version: '1.0.0' }),
@@ -2136,16 +2140,21 @@ describe('ExtensionsView', () => {
     await nextTick();
 
     const rowActions = '.ext-item .plugin-actions';
-    expect(host.querySelector(`${rowActions} .plugin-actions__installing`)?.getAttribute('aria-label')).toContain('Installing');
-    expect(host.querySelector(`${rowActions} [role="switch"]`)).toBeNull();
+    const rowUpdateButton = host.querySelector<HTMLButtonElement>(`${rowActions} .ui-button`)!;
+    expect(rowUpdateButton.getAttribute('aria-busy')).toBe('true');
+    expect(rowUpdateButton.textContent?.trim()).toBe('Update');
+    expect(host.querySelector(`${rowActions} .ui-button__spinner`)).not.toBeNull();
+    expect(host.querySelector<HTMLButtonElement>(`${rowActions} [role="switch"]`)?.disabled).toBe(true);
     expect(host.querySelector(`${rowActions} [aria-label="More actions"]`)).toBeNull();
 
     clickButton('Vercel');
     await settle();
     const detailActions = '.plugin-details .plugin-actions';
-    expect(host.querySelector(`${detailActions} .ui-button`)?.getAttribute('aria-busy')).toBe('true');
-    expect(host.querySelector(`${detailActions} .ui-button`)?.textContent?.trim()).toBe('');
-    expect(host.querySelector(`${detailActions} [role="switch"]`)).toBeNull();
+    const detailUpdateButton = host.querySelector<HTMLButtonElement>(`${detailActions} .ui-button`)!;
+    expect(detailUpdateButton.getAttribute('aria-busy')).toBe('true');
+    expect(detailUpdateButton.textContent?.trim()).toBe('Update');
+    expect(host.querySelector(`${detailActions} .ui-button__spinner`)).not.toBeNull();
+    expect(host.querySelector<HTMLButtonElement>(`${detailActions} [role="switch"]`)?.disabled).toBe(true);
     expect(host.querySelector(`${detailActions} [aria-label="More actions"]`)).toBeNull();
 
     plugins.state.busy['vercel:install'] = undefined;
@@ -2167,7 +2176,8 @@ describe('ExtensionsView', () => {
     plugins.state.rowErrors['vercel'] = undefined;
     plugins.state.busy['vercel:install'] = true;
     await nextTick();
-    expect(host.querySelector(`${rowActions} [role="switch"]`)).toBeNull();
+    expect(host.querySelector(`${rowActions} .ui-button`)?.getAttribute('aria-busy')).toBe('true');
+    expect(host.querySelector<HTMLButtonElement>(`${rowActions} [role="switch"]`)?.disabled).toBe(true);
     expect(host.querySelector(`${rowActions} [aria-label="More actions"]`)).toBeNull();
 
     rowData[0] = {
@@ -2247,7 +2257,9 @@ describe('ExtensionsView', () => {
 
     plugins.state.busy['vercel:install'] = true;
     await nextTick();
-    expect(host.querySelector('.ext-item .plugin-actions__installing')?.getAttribute('aria-label')).toContain('Installing');
+    const busyQuickInstall = quickInstallButton();
+    expect(busyQuickInstall.disabled).toBe(true);
+    expect(busyQuickInstall.querySelector('.ui-spinner')).not.toBeNull();
     expect(host.querySelector('.ext-item .plugin-actions [role="switch"]')).toBeNull();
     expect(host.querySelector('.ext-item .plugin-actions [aria-label="More actions"]')).toBeNull();
 
@@ -5078,6 +5090,72 @@ describe('ExtensionsView', () => {
       channel.port2.close();
       vi.restoreAllMocks();
     }
+  });
+
+  it('hides inline and overflow reload actions for locally modified local-path plugins when ui_plugins is disabled, and shows them when enabled', async () => {
+    rowData.push(
+      row('demo-plugin', {
+        official: false,
+        displayName: 'Demo Plugin',
+        shortDescription: 'Local workflow helper',
+        installedPlugin: installed('demo-plugin', 'custom', {
+          displayName: 'Demo Plugin',
+          source: 'local-path',
+          originalSource: '/Users/dev/demo-plugin',
+          locallyModified: true,
+        }),
+      }),
+    );
+    await mountPanel('en', (shelf) => {
+      shelf.state.uiPluginsEnabled = false;
+    });
+
+    clickButton('Installed');
+    await settle();
+
+    const installedItem = () =>
+      host.querySelector<HTMLElement>('[data-plugin-row="demo-plugin"]')!.closest<HTMLElement>('.ext-item')!;
+
+    expect(installedItem().querySelector('[data-testid="plugin-reload-btn"]')).toBeNull();
+
+    installedItem().querySelector<HTMLButtonElement>('[aria-label="More actions"]')!.click();
+    await settle();
+    expect(installedItem().querySelector('[data-testid="plugin-menu-reload"]')).toBeNull();
+    expect(
+      [...installedItem().querySelectorAll<HTMLElement>('.plugin-actions__menu .ui-menu-item')].map((item) =>
+        item.textContent?.trim(),
+      ),
+    ).toEqual(['View details', 'Uninstall plugin']);
+    expect(installedItem().querySelectorAll('.plugin-actions__menu .ui-menu-sep')).toHaveLength(1);
+
+    clickButton('Demo Plugin');
+    await settle();
+    const details = () => host.querySelector<HTMLElement>('.plugin-details')!;
+    expect(details().querySelector('[data-testid="plugin-reload-btn"]')).toBeNull();
+
+    details().querySelector<HTMLButtonElement>('[aria-label="More actions"]')!.click();
+    await settle();
+    expect(details().querySelector('[data-testid="plugin-menu-reload"]')).toBeNull();
+    expect(
+      [...details().querySelectorAll<HTMLElement>('.plugin-actions__menu .ui-menu-item')].map((item) =>
+        item.textContent?.trim(),
+      ),
+    ).toEqual(['Uninstall plugin']);
+    expect(details().querySelector('.plugin-actions__menu .ui-menu-sep')).toBeNull();
+
+    plugins.state.uiPluginsEnabled = true;
+    await settle();
+
+    expect(details().querySelector('[data-testid="plugin-reload-btn"]')).not.toBeNull();
+    expect(details().querySelector('[data-testid="plugin-menu-reload"]')).not.toBeNull();
+
+    host.querySelector<HTMLButtonElement>('.plugin-details__header [aria-label="Back"]')!.click();
+    await settle();
+
+    expect(installedItem().querySelector('[data-testid="plugin-reload-btn"]')).not.toBeNull();
+    installedItem().querySelector<HTMLButtonElement>('[aria-label="More actions"]')!.click();
+    await settle();
+    expect(installedItem().querySelector('[data-testid="plugin-menu-reload"]')).not.toBeNull();
   });
 
 });

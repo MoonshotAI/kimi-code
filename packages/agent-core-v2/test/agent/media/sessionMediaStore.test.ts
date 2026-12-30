@@ -331,6 +331,55 @@ describe('SessionMediaStoreService', () => {
     expect(writes).toHaveBeenCalledTimes(alreadyAborted ? 0 : 1);
   });
 
+  it('keeps an already saved screenshot without a second durable metadata write', async () => {
+    const documents = ix.get(IAtomicDocumentStore);
+    const save = vi.spyOn(documents, 'set');
+    const shot = input({ name: 'layout.png', mimeType: 'image/png' });
+    const path = await store.materialize(shot);
+    expect(save).toHaveBeenCalledTimes(1);
+
+    const reopened = new SessionMediaStoreService(ix.get(ISessionContext), ix.get(IFileSystemStorageService), documents);
+    const read = vi.fn(shot.stream);
+    expect(await reopened.materialize({ ...shot, stream: read })).toBe(path);
+    expect(read).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(await reopened.open(shot.fileId)).toMatchObject({ name: shot.name, mediaType: shot.mimeType, size: BYTES.length });
+    expect(await readFile(path!)).toEqual(BYTES);
+  });
+
+  it('repairs missing or unreadable metadata and updates a changed type on the same file', async () => {
+    const documents = ix.get(IAtomicDocumentStore);
+    const save = vi.spyOn(documents, 'set');
+    const path = await store.materialize(input());
+    const [scope, key] = save.mock.calls[0]!;
+    await documents.delete(scope, key);
+    await store.materialize(input());
+    expect((await store.open('f_1'))?.name).toBe('clip.mp4');
+
+    await writeFile(ix.get(IFileSystemStorageService).pathFor(scope, key)!, '{');
+    await store.materialize(input());
+    expect((await store.open('f_1'))?.name).toBe('clip.mp4');
+    await store.materialize(input({ mimeType: 'video/quicktime' }));
+    expect(await store.open('f_1')).toMatchObject({ name: 'clip.mp4', mediaType: 'video/quicktime' });
+    expect(await readFile(path!)).toEqual(BYTES);
+  });
+
+  it('does not report reuse after cancellation during the metadata read', async () => {
+    await store.materialize(input());
+    const controller = new AbortController();
+    const storage = ix.get(IFileSystemStorageService);
+    const read = storage.read.bind(storage);
+    vi.spyOn(storage, 'read').mockImplementationOnce(async (scope, key) => {
+      const bytes = await read(scope, key);
+      controller.abort();
+      return bytes;
+    });
+    const save = vi.spyOn(ix.get(IAtomicDocumentStore), 'set');
+    await expect(store.materialize(input({ signal: controller.signal }))).rejects.toMatchObject({ name: 'AbortError' });
+    expect(save).not.toHaveBeenCalled();
+    expect((await store.open('f_1'))?.name).toBe('clip.mp4');
+  });
+
   it('keeps a same-size copy without re-reading the stream or changing metadata on abort', async () => {
     await store.materialize(input({ name: 'original.mp4' }));
     const again = await store.materialize(

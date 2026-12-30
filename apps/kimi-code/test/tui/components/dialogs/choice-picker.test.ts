@@ -289,12 +289,14 @@ describe('ChoicePickerComponent', () => {
     const permission = new PermissionSelectorComponent({
       currentValue: 'manual',
       initialValue: 'yolo',
+      manualDescription: { en: 'Asks first.', zh: '先问你。' },
       onSelect,
       onCancel,
     });
     const permissionOutput = permission.render(120).map(strip);
     expect(permissionOutput).toContain('  ❯ Ask When Needed');
     expect(permissionOutput).toContain('    Always Ask ← current');
+    expect(permissionOutput).toContain('    Asks first.');
 
     const settings = new SettingsSelectorComponent({
       onSelect,

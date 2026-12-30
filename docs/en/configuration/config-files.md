@@ -115,6 +115,7 @@ Fields in the config file fall into two categories: **top-level scalars** that d
 | [`thinking`](#thinking) | `table` | — | Default parameters for Thinking mode |
 | [`loop_control`](#loop-control) | `table` | — | Agent loop control parameters |
 | [`auto_review`](#auto-review) | `table` | — | Experimental LLM review in Ask When Needed and Never Ask modes |
+| [`prompt_prediction`](#prompt-prediction) | `table` | `{ enabled: true }` (TUI / web / desktop only) | Next-prompt suggestions shown as an input-box placeholder |
 | [`task`](#task) | `table` | — | Background task and Tower agent runtime parameters; `background` is the legacy section name |
 | [`tools`](#tools) | `table` | — | Global tool switch |
 | [`skills`](#skills) | `table` | — | Disable Skills by name or path |
@@ -401,13 +402,15 @@ The official Anthropic SDK rejects non-streaming requests expected to run longer
 | --- | --- | --- | --- |
 | `max_steps_per_turn` | `integer` | — | Maximum steps per turn; unset or `0` means unlimited |
 | `max_attempts_per_step` | `integer` | `10` | Maximum total attempts for a failing step, including the initial attempt |
-| `reserved_context_size` | `integer` | — | Number of tokens reserved for model output; automatic compaction is triggered when the remaining context window falls below this value |
+| `reserved_context_size` | `integer` | — | Tokens reserved for model output. Applies only to positive values smaller than the window |
 | `compaction_trigger_ratio` | `number` | `0.85` | Context usage ratio that triggers automatic compaction; accepts values from `0.5` to `0.99` inclusive |
 | `compaction_max_attempts` | `integer` | `5` | Maximum total attempts for a failing compaction request, including the initial attempt |
 
+By default, automatic compaction starts when context usage reaches 85% of the window. If you also set `reserved_context_size`, compaction starts when usage reaches the ratio or the remaining space falls to the reserve, whichever happens first. To keep the previous 50,000-token reserve, set `reserved_context_size = 50000` under `[loop_control]`.
+
 `max_steps_per_turn` can be overridden by the `KIMI_LOOP_MAX_STEPS_PER_TURN` environment variable, `max_attempts_per_step` by `KIMI_LOOP_MAX_ATTEMPTS_PER_STEP`, and `compaction_trigger_ratio` by `KIMI_LOOP_COMPACTION_TRIGGER_RATIO`; all take higher priority than the config file. The former `KIMI_LOOP_MAX_RETRIES_PER_STEP` variable is deprecated but still honored (with a startup warning) when the new one is unset.
 
-Retries only apply to transient failures: connection errors, timeouts, HTTP 429 rate limits, and 5xx server errors. A 429 caused by an exhausted quota or insufficient account balance is not retried and fails immediately, since it cannot succeed until the account is recharged.
+Retries only apply to transient failures: connection errors, timeouts, HTTP 429 rate limits, and 5xx server errors. A 429 caused by an exhausted quota or insufficient account balance is not retried and fails immediately, since it cannot succeed until the account is recharged. If nothing answers at a provider address you configured and that address has not answered since Kimi Code started, the request also fails immediately, because the address may be wrong. Once the address has answered, losing the connection is treated as a network outage and retried.
 
 ## `auto_review`
 
@@ -431,6 +434,19 @@ Review requests resolve thinking effort independently of the main loop and globa
 [auto_review]
 model = "kimi-code/kimi-for-coding-highspeed"
 timeout_ms = 30000
+```
+
+## `prompt_prediction`
+
+`prompt_prediction` controls next-prompt suggestions after a main agent turn completes normally (shown as a placeholder in an empty input box). It is enabled by default only in the TUI, desktop app, and web UI. Over ACP (`kimi acp`) and in the VS Code extension, it is disabled by default because those clients do not display suggestions yet; set `enabled = true` explicitly to opt in. In the TUI press `Tab` or `→` to insert a suggestion; in the desktop app and web UI you can also toggle it under **Settings > Agent & Sessions > Composer** (same setting, applied immediately). Non-interactive mode (`kimi -p`) and cancelled, failed, or blocked turns do not produce suggestions.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `enabled` | `boolean` | `true` (`false` over ACP and VS Code unless explicitly set) | Whether to predict the next prompt once a turn finishes and the session is idle; set to `false` to turn it off |
+
+```toml
+[prompt_prediction]
+enabled = false
 ```
 
 ## `token_counting`
@@ -820,6 +836,17 @@ remoteBin = "/root/.kimi-code/bin/kimi"
 defaultCwd = "/workspace"
 ```
 
+## When configuration changes take effect
+
+Different settings take effect at different times. With file watching enabled (the default: `[watch] enabled = true` and `KIMI_CODE_WATCH` not set to `false`), automatically detected changes apply without running `/reload`; when watching is disabled, run `/reload` after editing files externally. In all cases, the session's frozen top-level tool list and system prompt prefix are never rewritten in place; runtime tool and content changes are surfaced through reminders and on-demand `select_tools` loading.
+
+| Tier | Settings | How it applies |
+| --- | --- | --- |
+| On save (reconciled immediately) | `[[hooks]]`, `mcp.json` and plugin MCP toggles, `AGENTS.md`, skill directories, subagent `.md` files, `[permission]`, `default_permission_mode`, `[tools]`, `[watch]` | Applies automatically on save when watching is enabled. Hooks use the new index on the next trigger; MCP servers connect/disconnect automatically and announce tool changes on the next step; `AGENTS.md`, skill, and subagent changes notify the model on the next step (newly spawned subagents use the latest definitions); once a capability such as KimiCU finishes installing, its previously failed plugin MCP servers reconnect automatically |
+| Next step or next operation | `[mcp]` (timeouts and retry delays), `[loop_control]`, `[autoReview]`, `[token_counting]`, `[task]`, `[read]`, `[image]`, `[skills]`, `[subagent]`, `[swarm]` | Read at the next step's compaction check, the next connect/reconnect attempt, review, file read, image processing, or subagent dispatch |
+| New session (or explicit switch) only | `default_model`, `[providers]`, `[models]`, `[secondary_model]`, `[thinking]`, `defaultCwd`, plugin `sessionStart` hooks, and experimental flags scoped to new sessions | Used by newly created sessions. Existing sessions keep the model and working directory bound at startup; switch models explicitly with `/model`. Plugin `sessionStart` hooks run only in a new session |
+| Process restart required | `[database]`, `[services]`, runtime bindings in `[environments]`, and experimental flags that require a restart | Initialized when the process starts; exit and relaunch Kimi Code CLI after editing |
+
 ## `tui.toml`
 
 Alongside `config.toml`, the CLI keeps terminal-UI and client preferences in a companion `tui.toml` in the same directory (`~/.kimi-code/tui.toml`, or `$KIMI_CODE_HOME/tui.toml` when overridden). It is created with defaults on first run, and the interactive commands `/config`, `/theme`, and `/editor` write to it for you, so you rarely need to edit it by hand. If the file is malformed, the CLI falls back to defaults and shows a notice instead of failing to start.
@@ -829,7 +856,7 @@ Alongside `config.toml`, the CLI keeps terminal-UI and client preferences in a c
 | `theme` | `string` | `auto` | Color theme: `auto`, `dark`, `light`, or the name of a [custom theme](../customization/themes.md) |
 | `language` | `string` | `en` | Language of the terminal UI: `en` (English) or `zh` (Simplified Chinese) |
 | `tui_mode` | `string` | `fullscreen` | UI layout: `regular` renders into the terminal scrollback; `fullscreen` makes parts of the UI mouse-interactive for a smoother experience |
-| `copy_on_select` | `boolean` | `true` | Fullscreen mode only: copy text as soon as you select it; you can also press `Ctrl-C` to copy |
+| `copy_on_select` | `boolean` | `true` | Fullscreen mode only: copy text as soon as you select it; you can also press `Ctrl+C` to copy |
 | `wheel_scroll_lines` | `"auto" \| integer` | `"auto"` | Fullscreen mode only: lines scrolled per mouse-wheel event (`"auto"` or a positive integer); `"auto"` speeds up automatically when scrolling fast |
 | `render_latex` | `boolean` | `true` | Render LaTeX math expressions in Markdown messages as Unicode text; `false` keeps the raw source |
 | `disable_paste_burst` | `boolean` | `false` | Disable the non-bracketed paste-burst fallback that keeps rapid multi-line pastes from submitting line by line |
@@ -884,7 +911,7 @@ thinking = "grouped" # "grouped" | "ungrouped"
 # command = "~/.kimi-code/statusline.sh"
 ```
 
-Changes apply on the next start, or immediately with `/reload-tui` (which reloads only `tui.toml`); `/reload` reloads both `config.toml` and `tui.toml`.
+Changes apply on the next start, or immediately with `/reload-tui` (which reloads only `tui.toml`). `/reload` reloads `config.toml` and the session without applying `tui.toml`.
 
 ## Project-local configuration
 

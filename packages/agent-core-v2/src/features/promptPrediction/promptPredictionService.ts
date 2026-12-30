@@ -12,8 +12,9 @@ import { turnKey } from '#/agent/loop/turnOps';
 import { errorFromLlmMessage } from '#/features/providerCatalog/catalog/errors';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import type { ClientKind } from '#/app/clientKind/clientKind';
+import { IConfigService } from '#/app/config/config';
 import { IEventBus } from '#/app/event/eventBus';
-import { IFlagService } from '#/app/flag/flag';
 import type { PredictionGeneratedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentPlanService } from '#/features/plan/plan';
@@ -27,8 +28,11 @@ import {
 } from '#/session/sessionActivity/sessionActivity';
 
 import {
+  PROMPT_PREDICTION_SECTION,
+  type PromptPredictionConfig,
+} from './configSection';
+import {
   ISessionPromptPredictionService,
-  PROMPT_PREDICTION_FLAG_ID,
   PROMPT_PREDICTION_INSTRUCTION,
   PROMPT_PREDICTION_MAX_CHARS,
   PROMPT_PREDICTION_MAX_OUTPUT_TOKENS,
@@ -77,13 +81,36 @@ interface PredictionScope {
   readonly telemetry: ITelemetryService;
 }
 
+const PROMPT_PREDICTION_DEFAULT_CLIENT_KINDS: ReadonlySet<ClientKind> = new Set([
+  'cli',
+  'cli/web',
+  'cli/rc',
+  'desktop',
+  'desktop/rc',
+]);
+
 export const sessionPromptPredictionService = Object.assign(
   (fiber: Fiber): ISessionPromptPredictionService => {
     const agents = fiber.get(IAgentLifecycleService);
     const activity = fiber.get(ISessionActivityView);
-    const flags = fiber.get(IFlagService);
+    const config = fiber.get(IConfigService);
     const log = fiber.get(ILogService);
     const bootstrap = fiber.get(IBootstrapService);
+
+    function isEnabled(): boolean {
+      if (
+        bootstrap.clientKind !== undefined &&
+        !PROMPT_PREDICTION_DEFAULT_CLIENT_KINDS.has(bootstrap.clientKind)
+      ) {
+        const { managedValue, memoryValue, envValue, userValue } =
+          config.inspect<PromptPredictionConfig>(PROMPT_PREDICTION_SECTION);
+        for (const layer of [managedValue, memoryValue, envValue, userValue]) {
+          if (layer?.enabled !== undefined) return layer.enabled;
+        }
+        return false;
+      }
+      return config.get<PromptPredictionConfig>(PROMPT_PREDICTION_SECTION)?.enabled === true;
+    }
 
     let slot: PredictionSlot | undefined;
     let mainBus: DisposableStore | undefined;
@@ -173,7 +200,7 @@ export const sessionPromptPredictionService = Object.assign(
       return (
         slot === current &&
         !current.deadline.signal.aborted &&
-        flags.enabled(PROMPT_PREDICTION_FLAG_ID) &&
+        isEnabled() &&
         agents.handleOf(MAIN_AGENT_ID) === current.handle &&
         scope.loop.rawHistory() === contextSnapshot &&
         scope.states.get(turnKey).lastEnded?.turnId === current.turnId &&
@@ -301,7 +328,7 @@ export const sessionPromptPredictionService = Object.assign(
     function onTurnEnded(envelope: CoreLoopEvent): void {
       const committed = envelope.committed;
       if (committed === undefined) return;
-      if (!flags.enabled(PROMPT_PREDICTION_FLAG_ID)) return;
+      if (!isEnabled()) return;
       if (bootstrap.args.nonInteractive === true) return;
       if (committed.reason !== 'completed' || committed.promptIds !== undefined) return;
       if (committed.continuation === 'turn') return;
@@ -332,8 +359,8 @@ export const sessionPromptPredictionService = Object.assign(
     subscriptions.add(activity.onDidChange((event) => {
       if (event.state.pendingInteraction !== 'none') abortActive('activity_interaction');
     }));
-    subscriptions.add(flags.onDidChangeFlags(() => {
-      if (!flags.enabled(PROMPT_PREDICTION_FLAG_ID)) invalidate('unspecified');
+    subscriptions.add(config.onDidChangeConfiguration((event) => {
+      if (event.domain === PROMPT_PREDICTION_SECTION && !isEnabled()) invalidate('unspecified');
     }));
     subscriptions.add(agents.onWillClose((agent) => {
       if (agent.agentId === MAIN_AGENT_ID) invalidate('agent_will_close');
@@ -363,7 +390,7 @@ export const sessionPromptPredictionService = Object.assign(
       _serviceBrand: undefined,
       predict(input: PromptPredictionInput): Promise<string | null> {
         const current = slot;
-        if (current === undefined || !flags.enabled(PROMPT_PREDICTION_FLAG_ID)) return Promise.resolve(null);
+        if (current === undefined || !isEnabled()) return Promise.resolve(null);
         if (input.expectedTurnId !== undefined && input.expectedTurnId !== current.turnId) return Promise.resolve(null);
         if (agents.handleOf(MAIN_AGENT_ID) !== current.handle) return Promise.resolve(null);
         if (Date.now() - current.endedAt > PROMPT_PREDICTION_MAX_TURN_AGE_MS) {
@@ -385,7 +412,7 @@ export const sessionPromptPredictionService = Object.assign(
     inject: [
       IAgentLifecycleService,
       ISessionActivityView,
-      IFlagService,
+      IConfigService,
       ILogService,
       IBootstrapService,
     ],

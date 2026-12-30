@@ -376,8 +376,7 @@ describe('Plugin dynamic providers (ctx.providers.register) and built-in AcpTurn
     fakeStaticModel = await startFakeModel();
 
     await writeFile(
-      path.join(homeDir, 'config.toml'),
-      [
+      path.join(homeDir, 'config.toml'), ([
         'default_model = "static-openai/base-chat"',
         '',
         '[providers.static-openai]',
@@ -390,7 +389,7 @@ describe('Plugin dynamic providers (ctx.providers.register) and built-in AcpTurn
         'model = "base-chat-v1"',
         'max_context_size = 128000',
         '',
-      ].join('\n'),
+      ].join('\n') + '\n[prompt_prediction]\nenabled = false\n'),
       'utf8',
     );
 

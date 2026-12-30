@@ -19,7 +19,7 @@ let app: Scope | undefined;
 
 async function start({ dataDir, home, workspace }: TestHome, model: FakeModel, config: KimiConfig = {}) {
   await model.listen();
-  await writeKimiConfig(dataDir, { ...fakeModelConfig(model), defaultPermissionMode: 'yolo', ...config });
+  await writeKimiConfig(dataDir, { ...fakeModelConfig(model), defaultPermissionMode: 'yolo', promptPrediction: { enabled: false }, ...config });
   app = bootstrap(
     // Locks belong to a process, and here the one that quits is also the one that starts again.
     { homeDir: dataDir, osHomeDir: home, cwd: workspace, clientIdentity: stubClientIdentity, env: { KIMI_CODE_SESSION_LOCK: '0' } },

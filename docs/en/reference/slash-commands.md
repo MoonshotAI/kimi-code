@@ -5,7 +5,7 @@ Slash commands are built-in control commands provided by Kimi Code CLI in the in
 After typing the full command name, press `Enter` to execute. If the `/`-prefixed input does not match any built-in or Skill command, it is sent to the Agent as a regular message.
 
 ::: tip
-Some commands are only available in the idle state. Executing these commands while a session is streaming output or compacting context will be blocked — press `Esc` or `Ctrl-C` to interrupt first. The "Always available" column in the tables below indicates commands that are also available during streaming.
+Some commands are only available in the idle state. Executing these commands while a session is streaming output or compacting context will be blocked — press `Esc` or `Ctrl+C` to interrupt first. The "Always available" column in the tables below indicates commands that are also available during streaming.
 :::
 
 ## Account & Configuration
@@ -22,7 +22,7 @@ Some commands are only available in the idle state. Executing these commands whi
 | `/settings` | `/config` | Open the settings panel inside the TUI | Yes |
 | `/lab` | `/experiments`, `/experimental` | Open the Lab feature panel | No |
 | `/permission` | — | Select a permission mode | Yes |
-| `/editor` | — | Configure the external editor launched by `Ctrl-G` | Yes |
+| `/editor` | — | Configure the external editor launched by `Ctrl+G` | Yes |
 | `/theme` | — | Switch the terminal UI color theme | Yes |
 
 ## Session Management
@@ -37,7 +37,7 @@ Some commands are only available in the idle state. Executing these commands whi
 | `/title [<text>]` | `/rename` | Without arguments, display the current session title; with an argument, set a new title (max 200 characters) | Yes |
 | `/compact [<instruction>]` | — | Compact the current conversation context to free up token usage; an optional custom instruction can hint to the model what to preserve; when used while the agent is busy, the command is scheduled to run right after the current turn finishes, before queued messages, and is skipped if the context was auto-compacted after the request and no instruction was given | Yes |
 | `/undo [<count>]` | — | Undo recent prompts from the active context. Without a count, opens a selector; with a count, undoes that many prompts. Prompts before the last compaction cannot be undone. Commands run with `!` are not counted; they are undone together with the prompt before them. Undoing also rolls back the todo list and plan mode state produced by those prompts (code changes are not reverted) | No |
-| `/reload` | — | Reload the current session and apply the latest `config.toml` settings (providers, models, etc.) and `tui.toml` UI preferences, without restarting the CLI; the agent is also notified of external changes to AGENTS.md files, skills, and subagent profiles or models | No |
+| `/reload` | — | Reload the current session and apply the latest `config.toml` settings (providers, models, etc.) without restarting the CLI; the agent is also notified of external changes to AGENTS.md files, skills, and subagent profiles or models. Does not reload `tui.toml` (use `/reload-tui`) or plugins (use `/plugins reload`) | No |
 | `/reload-tui` | — | Reload only the `tui.toml` UI preferences (theme, editor, notifications, etc.) without rebuilding the session | Yes |
 | `/init` | — | Analyze the current codebase and generate `AGENTS.md` | No |
 | `/export-md [<path>]` | `/export` | Export the current session as a Markdown file | No |
@@ -88,7 +88,7 @@ Tower is experimental. For enablement, workflow, safety, and cleanup boundaries,
 | `/goal cancel` | Remove the current goal | Always available |
 | `/goal replace <objective>` | Replace the saved goal with a new objective | Idle only |
 | `/goal next <objective>` | Queue an upcoming goal for this session. If no goal is active, start it immediately. The agent does not see queued goals until the current goal completes | Always available |
-| `/goal next manage` | Open the upcoming-goal manager. Use <kbd>↑</kbd> / <kbd>↓</kbd> to browse, <kbd>Space</kbd> to select a goal for moving, selected <kbd>↑</kbd> / <kbd>↓</kbd> to reorder it, <kbd>E</kbd> to edit, <kbd>D</kbd> to delete, and <kbd>Esc</kbd> to cancel. In the edit field, use <kbd>Shift-Enter</kbd> or <kbd>Ctrl-J</kbd> for a new line and <kbd>Enter</kbd> to save | Always available |
+| `/goal next manage` | Open the upcoming-goal manager. Use <kbd>↑</kbd> / <kbd>↓</kbd> to browse, <kbd>Space</kbd> to select a goal for moving, selected <kbd>↑</kbd> / <kbd>↓</kbd> to reorder it, <kbd>E</kbd> to edit, <kbd>D</kbd> to delete, and <kbd>Esc</kbd> to cancel. In the edit field, use <kbd>Shift+Enter</kbd> or <kbd>Ctrl+J</kbd> for a new line and <kbd>Enter</kbd> to save | Always available |
 
 The words `status`, `pause`, `resume`, `cancel`, `replace`, and `next` act as subcommands only when they are the first word after `/goal`. If your objective needs to start with one of those words, put `--` before it:
 
@@ -148,7 +148,7 @@ All built-in Skill commands are only available in the idle state.
 
 Activated external Skills are automatically registered as slash commands. Ordinary external Skills use the `skill:` namespace prefix:
 
-```
+```text
 /skill:<name> [extra text]
 ```
 
@@ -156,7 +156,7 @@ For example, `/skill:code-style` loads the Skill named `code-style` and sends it
 
 External sub-skills appear directly in the slash command panel with dotted names:
 
-```
+```text
 /<parent-skill>.<sub-skill> [extra text]
 ```
 
@@ -167,7 +167,7 @@ For convenience, external Skill commands also support a shorthand form that omit
 Built-in Skills shipped with Kimi Code CLI appear directly as `/<name>` in the slash command panel. For example, `/mcp-config` helps configure MCP servers and handle MCP OAuth login, and `/custom-theme [extra text]` invokes the custom-theme workflow to create or edit a TUI theme.
 
 ::: info
-External Skill commands entered while the agent is busy are queued behind the running turn instead of being rejected — press `Ctrl-S` to steer a queued command into the running turn immediately. `flow`-type Skills are also exposed via `/skill:<name>` — there is no separate `/flow:` namespace.
+External Skill commands entered while the agent is busy are queued behind the running turn instead of being rejected — press `Ctrl+S` to steer a queued command into the running turn immediately. `flow`-type Skills are also exposed via `/skill:<name>` — there is no separate `/flow:` namespace.
 :::
 
 For installing and authoring Skills, see [Agent Skills](../customization/skills.md).

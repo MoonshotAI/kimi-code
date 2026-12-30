@@ -4,6 +4,7 @@ import type { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import type { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
 import type { IAgentProfileRegistry } from '#/app/agentProfileCatalog/agentProfileRegistry';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import type { ICapabilityService } from '#/app/capability/capability';
 import type { IConfigService } from '#/app/config/config';
 import type { IGitService } from '#/app/git/git';
 import type { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
@@ -49,6 +50,7 @@ export interface ProgramDependencies {
   readonly oauth: McpOAuthService;
   readonly configStore: IMcpConfigStore;
   readonly plugins: IPluginService;
+  readonly capabilities?: ICapabilityService;
   readonly sessionManager: LiveRef<ISessionManager>;
   readonly agentProfiles: IAgentProfileRegistry;
   readonly builtinAgentProfiles: IBuiltinAgentProfileLoader;

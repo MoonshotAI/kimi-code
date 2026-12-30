@@ -4,17 +4,18 @@ import {
   errorStatusCode,
   errorText,
   isAbortError,
+  SyntaxRequestFormatError,
   toLlmErrorMessage,
   toLlmSyntaxErrorMessage,
 } from '#/llm/protocol/errors';
 import type { DecodeSink, LlmModule, ProtocolReply } from '#/llm/protocol/protocol';
+import { toLlmUnreachableErrorMessage } from '#/llm/protocol/rules/reachability';
 import { toLlmStatusErrorMessage } from '#/llm/protocol/rules/status';
 import { passthroughKey, type LlmRequest } from '#/llm/request';
 import type {
   LlmDeltaEvent,
   LlmErrorMessage,
   LlmNoticeEvent,
-  LlmRemoteErrorMessage,
   LlmTiming,
 } from '#/llm/response';
 import { onAbort } from '#/utils/abort';
@@ -47,20 +48,27 @@ function moduleOf(request: LlmRequest): LlmModule {
   };
 }
 
-function remoteErrorOf(
+function transportErrorOf(
   request: LlmRequest,
   error: unknown,
   source?: 'stream',
-): LlmRemoteErrorMessage {
+): LlmErrorMessage {
   if (isAbortError(error)) return toLlmErrorMessage(error);
+  if (error instanceof SyntaxRequestFormatError) return error.toLlmErrorMessage();
+  if (error instanceof Error && error.cause instanceof SyntaxRequestFormatError) return error.cause.toLlmErrorMessage();
+  if (source !== 'stream') {
+    const unreachable = toLlmUnreachableErrorMessage(error, request.endpoint, 'request');
+    if (unreachable !== undefined) return unreachable;
+  }
   return request.protocol.base.decodeError(error, source);
 }
 
-function credentialErrorOf(request: LlmRequest, error: unknown): LlmRemoteErrorMessage {
+function credentialErrorOf(request: LlmRequest, error: unknown): LlmErrorMessage {
   const statusCode = errorStatusCode(error);
-  if (isAbortError(error) || (statusCode !== 401 && statusCode !== 403)) {
-    return remoteErrorOf(request, error);
-  }
+  if (isAbortError(error)) return transportErrorOf(request, error);
+  const unreachable = toLlmUnreachableErrorMessage(error, request.endpoint, 'credentials');
+  if (unreachable !== undefined) return unreachable;
+  if (statusCode !== 401 && statusCode !== 403) return transportErrorOf(request, error);
   return toLlmStatusErrorMessage({
     statusCode,
     message: errorText(error),
@@ -246,6 +254,7 @@ export async function generate(
     const chunks = stream
       ? receive(request, await base.sendStream(client, encodedRequest, attempt.signal), onEvent)
       : base.replay(receive(request, await base.send(client, encodedRequest, attempt.signal), onEvent));
+    request.endpoint?.reachability?.confirm();
     streamStarted = stream;
     const decoder = base.decoder(module, sink);
     for await (const chunk of chunks) {
@@ -261,9 +270,10 @@ export async function generate(
     return sink.failure();
   } catch (error) {
     emitTiming();
+    if (endpointResolved && errorStatusCode(error) !== undefined) request.endpoint?.reachability?.confirm();
     const failure: LlmGenerateFailure = {
       error: endpointResolved
-        ? remoteErrorOf(request, error, streamStarted ? 'stream' : undefined)
+        ? transportErrorOf(request, error, streamStarted ? 'stream' : undefined)
         : credentialErrorOf(request, error),
       rawError: error,
     };

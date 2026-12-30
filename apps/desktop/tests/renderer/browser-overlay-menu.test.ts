@@ -184,7 +184,7 @@ describe('browser overlay menu renderer adapter', () => {
     const onModelAction = vi.fn();
     const onSelect = vi.fn();
     const scope = effectScope();
-    const model = reactive({ id: 'p/m', provider: 'p', model: 'm', displayName: 'Model M', maxContextSize: 262144, supportEfforts: ['low', 'high'] });
+    const model = reactive({ id: 'p/m', provider: 'p', model: 'm', displayName: 'Model M', maxContextSize: 262144, capabilities: ['thinking', 'image_in'], supportEfforts: ['low', 'high'], defaultEffort: 'high', fold: true });
     const state = reactive({
       models: [model],
       recentModels: [model],
@@ -217,12 +217,12 @@ describe('browser overlay menu renderer adapter', () => {
       modelMenu: expect.objectContaining({ activeProvider: 'p', currentModelId: 'p/m', effortDescriptions: { low: '轻量思考', high: '深入思考' } }),
     }));
     const sent = openMenu.mock.lastCall![0].modelMenu;
+    expect(sent).toEqual(state);
     expect(isProxy(sent)).toBe(false);
     expect(isProxy(sent.effortDescriptions)).toBe(false);
     expect(isProxy(sent.models)).toBe(false);
     expect(isProxy(sent.models[0])).toBe(false);
     expect(isProxy(sent.models[0].supportEfforts)).toBe(false);
-    expect(sent.options).toEqual([{ id: 'follow', label: '跟随主模型', description: '由主会话决定', value: 'Auto', selected: true, disabled: false, placement: 'top' }]);
     expect(isProxy(sent.options[0])).toBe(false);
     expect(() => structuredClone(sent)).not.toThrow();
 

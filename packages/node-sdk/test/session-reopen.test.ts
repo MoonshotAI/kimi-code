@@ -1,14 +1,28 @@
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { createGitRepository, installCorpus, releasedCorpus, slashPathOf } from '@moonshot-ai/testkit/fixtures';
-import { say } from '@moonshot-ai/testkit/model';
+import {
+  AFTER_UNDO_ANSWER,
+  AFTER_UNDO_PROMPT,
+  createGitRepository,
+  installCorpus,
+  recipeOf,
+  RELEASED_ANSWER,
+  RELEASED_PROMPT,
+  releasedCorpora,
+  releasedCorpus,
+  slashPathOf,
+  STEER_PROMPT,
+  STEERED_ANSWER,
+} from '@moonshot-ai/testkit/fixtures';
+import { bash, say } from '@moonshot-ai/testkit/model';
 import { describe, expect, test as base } from 'vitest';
 
 import { harnessFixtures, MODEL_CONFIG, runTurn, type HarnessFixtures } from './harness-fixtures';
 import { recordingTelemetry, type TelemetryRecord } from './telemetry';
 
 const test = base.extend<HarnessFixtures>(harnessFixtures());
+const undone = (await releasedCorpora()).filter((corpus) => recipeOf(corpus) === 'undo-and-steer');
 
 describe('a session that is not open', () => {
   test('keeps the failed turn between successful turns when resuming recent history from 2.7.3', async ({ openHarness, testHome }) => {
@@ -28,11 +42,22 @@ describe('a session that is not open', () => {
     ]);
   });
 
+  test.for(undone)('is resumed from $version without the exchange that was undone, in the order it was written', async (corpus, { openHarness, testHome }) => {
+    await installCorpus(corpus, testHome);
+    const harness = openHarness();
+    await harness.setConfig(MODEL_CONFIG);
+
+    const session = await harness.resumeSession({ id: corpus.manifest.sessionId });
+    const replay = session.getResumeState()?.agents['main']?.replay ?? [];
+    const texts = replay.flatMap((record) => (record.type === 'message' && record.message.origin?.kind !== 'injection' ? [record.message.content.map((part) => (part.type === 'text' ? part.text : '')).join('')] : []));
+    expect(texts).toEqual([RELEASED_PROMPT, RELEASED_ANSWER, AFTER_UNDO_PROMPT, AFTER_UNDO_ANSWER, STEER_PROMPT, STEERED_ANSWER]);
+  });
+
   test('is reopened by a reload, with its history and saved metadata, and takes the next prompt', async ({ openHarness, model, testHome }) => {
     model.script(say('First answer.'), say('Second answer.'));
     const records: TelemetryRecord[] = [];
     const harness = openHarness({ telemetry: recordingTelemetry(records) });
-    await harness.setConfig(MODEL_CONFIG);
+    await harness.setConfig({ ...MODEL_CONFIG, promptPrediction: { enabled: false } });
     const first = await harness.createSession({ workDir: testHome.workspace });
     await first.updateMetadata({ ticket: 'A-1', owner: 'kim' });
     await runTurn(first, 'first question');
@@ -53,6 +78,31 @@ describe('a session that is not open', () => {
       ['session_started', first.id, true, 'resume'],
       ['session_reload', first.id, undefined, undefined],
     ]);
+  });
+
+  test.skipIf(process.platform === 'win32')('keeps a server started with & running through a reload', async ({ harness, model, testHome }) => {
+    const pidFile = join(testHome.workspace, 'server.pid');
+    const isRunning = (pid: number): boolean => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    model.script(bash("sh -c 'echo $$ > server.pid; until [ -e stop ]; do sleep 0.1; done' > /dev/null 2>&1 &"), say('Started.'));
+    const session = await harness.createSession({ workDir: testHome.workspace, permission: 'yolo' });
+    await runTurn(session, 'start the server');
+    await expect.poll(async () => Number(await readFile(pidFile, 'utf8').catch(() => '0'))).toBeGreaterThan(1);
+    const pid = Number(await readFile(pidFile, 'utf8'));
+    try {
+      const reloaded = await harness.reloadSession({ id: session.id });
+      expect(isRunning(pid)).toBe(true);
+      await reloaded.close();
+      await expect.poll(() => isRunning(pid), { timeout: 10_000 }).toBe(false);
+    } finally {
+      await writeFile(join(testHome.workspace, 'stop'), '');
+    }
   });
 
   test('is reopened in another directory of its project by a move, and refuses another project', async ({ harness, model, testHome }) => {

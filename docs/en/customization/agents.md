@@ -22,11 +22,11 @@ If a sub-agent finishes its turn while background tasks are still running, its r
 
 ## How to Invoke
 
-The full pipeline has only three stages (dispatch, approval, and collection), and none of them require manual management.
+The full pipeline has only three stages (dispatch, execution, and collection), and none of them require manual management.
 
 Sub-agents are scheduled automatically by the main Agent, based on task complexity, context consumption, and sub-task independence. They are dispatched at the right moment without the user having to specify one.
 
-Each dispatch is presented in the terminal as an approval request (unless it matches an allow rule or Ask When Needed mode is active), giving you a chance to review the task description. You can also instruct the main Agent directly in conversation to use a specific sub-agent, for example: "Use explore to map out the relevant files before making any changes."
+Dispatching a sub-agent does not need approval by default. When the sub-agent runs commands or edits files, your current [permission mode](../guides/interaction.md#the-three-permission-modes) still decides whether to ask. You can also instruct the main Agent directly in conversation to use a specific sub-agent, for example: "Use explore to map out the relevant files before making any changes."
 
 Sub-agents support running in the background: results are automatically returned to the main Agent upon completion, with no manual polling needed. You can also call back an existing sub-agent instance to continue the same task.
 
@@ -79,7 +79,9 @@ extra_agent_dirs = ["~/team-agents", ".agents/team-agents"]
 
 Agents delivered by administrators through [organization-managed plugins](../configuration/managed-policy.md#managed-plugins-plugins) hold the highest priority and override same-named custom agents from every scope, including `--agent-file`.
 
-Separately, `$KIMI_CODE_HOME/SYSTEM.md` permanently overrides the default main agent's system prompt; it is not part of agent-file discovery. Its precedence interactions are covered in the [SYSTEM.md section](#overriding-the-main-agents-system-prompt-with-systemmd).
+Separately, `$KIMI_CODE_HOME/SYSTEM.md` permanently overrides the default main agent's system prompt; it is not part of agent-file discovery. Its precedence interactions are covered in the [SYSTEM.md section](#overriding-the-main-agent-s-system-prompt-with-system-md).
+
+When file watching is enabled, adding, deleting, or editing an agent `.md` file in these directories refreshes the current session's agent catalog automatically. The main agent is notified on the next step only when the list of agent types changes or a same-name agent's `description` or `whenToUse` changes; same-name edits to tool permissions or the prompt body do not send that reminder. Newly spawned subagents use the latest definition from the catalog, while subagents already in flight keep the definition they started with.
 
 ::: warning Trust model
 Agent files are prompt configuration, and project-level files come from the repository itself, including repositories you have just cloned and do not trust yet. A project-scoped file can take over a built-in agent entirely: naming it `agent.md` with `override: true` replaces the **default main agent's whole system prompt**, and `coder.md` with `override: true` replaces the default sub-agent type. Unlike `AGENTS.md` content, which is injected into the prompt as reference data, an override file *is* the system prompt, and a file without a `tools` list keeps every tool. Review `.kimi-code/agents/` and `.agents/agents/` in unfamiliar repositories with the same caution you would apply to scripts, before running Kimi Code inside them.
@@ -125,7 +127,7 @@ Built-in and user tools match by exact, case-sensitive name; entries starting wi
 - An incomplete `mcp__` literal: `mcp__github` matches nothing; use `mcp__github__*` for the whole server.
 - A name no registered or built-in tool has, usually a typo such as `read` instead of `Read`.
 
-The body is the agent's system prompt. Only `${base_prompt}` is substituted: it embeds the effective default system prompt (the built-in default, or your `SYSTEM.md` override when present), so a file can wrap the default behavior instead of replacing it. Every other `${...}` placeholder (such as `${cwd}` or `${skills}`) stays verbatim, and a bare `$` is never special. Runtime context such as environment details, `AGENTS.md` content, the Skills catalog, plugin instructions, and organization instructions is delivered separately as `<system-reminder>` messages, not through template variables. See the [SYSTEM.md section](#overriding-the-main-agents-system-prompt-with-systemmd) for the variable table.
+The body is the agent's system prompt. Only `${base_prompt}` is substituted: it embeds the effective default system prompt (the built-in default, or your `SYSTEM.md` override when present), so a file can wrap the default behavior instead of replacing it. Every other `${...}` placeholder (such as `${cwd}` or `${skills}`) stays verbatim, and a bare `$` is never special. Runtime context such as environment details, `AGENTS.md` content, the Skills catalog, plugin instructions, and organization instructions is delivered separately as `<system-reminder>` messages, not through template variables. See the [SYSTEM.md section](#overriding-the-main-agent-s-system-prompt-with-system-md) for the variable table.
 
 Unknown fields are ignored, so newer files stay readable by older versions. Fields from other agent tools (such as Claude Code's `model` or OpenCode's `mode`) are ignored the same way, the comma-separated `tools` form keeps Claude Code-style agent files loadable, and a missing `name` falls back to the file name so OpenCode-style files load too. A minimal file with `description` and a body works across tools.
 

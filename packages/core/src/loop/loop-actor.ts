@@ -799,7 +799,6 @@ class LoopActor implements Loop {
   }
 
   notify(message: UserMessage): LoopAck<'prompt.notified'> | undefined {
-    // jscpd:ignore-start
     const normalized = normalizeUserMessage(message);
     this.check({ type: 'input.notify', message: normalized });
     if (!this.open()) return undefined;
@@ -809,7 +808,6 @@ class LoopActor implements Loop {
       this.releaseIntake();
       return ack;
     });
-    // jscpd:ignore-end
   }
 
   recordNotification(message: UserMessage): LoopAck<'prompt.notified'> | undefined {

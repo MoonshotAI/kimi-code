@@ -576,6 +576,10 @@ test('does not fork a working session into an empty one when its history file is
   model.script(held('answer', say('Red it is.')));
   const prompt = session.prompt('Make it red.');
   await model.hold('answer').reached();
+  const fork = () => client.send('session/fork', { sessionId: session.id, cwd: testHome.workspace });
+  // The request can reach the model before its records reach the disk, and a write after the deletion would bring the
+  // file back. A fork first writes out everything recorded so far.
+  await fork();
   const sessions = join(testHome.dataDir, 'sessions');
   const projects = (await readdir(sessions)).filter((name) => !name.startsWith('.'));
   const histories = await Promise.all(projects.map(async (project) => {
@@ -584,7 +588,7 @@ test('does not fork a working session into an empty one when its history file is
   }));
   await rm(histories.find((history) => history !== undefined)!);
 
-  await expect(client.send('session/fork', { sessionId: session.id, cwd: testHome.workspace })).rejects.toThrow('history file is missing or empty');
+  await expect(fork()).rejects.toThrow('history file is missing or empty');
   model.hold('answer').release();
   expect(await prompt).toEqual({ stopReason: 'end_turn' });
 });

@@ -140,5 +140,5 @@ Each worker and reviewer has an independent model context and consumes tokens se
 ## Next steps
 
 - [Slash commands](../reference/slash-commands.md#modes-run-control) — `/tower` command forms
-- [Environment variables](../configuration/env-vars.md#runtime-switches) — `KIMI_CODE_EXPERIMENTAL_TOWER` and related runtime switches
+- [Environment variables](../configuration/env-vars.md#environment-switches) — `KIMI_CODE_EXPERIMENTAL_TOWER` and related runtime switches
 - [Agents and Sub-Agents](../customization/agents.md) — simpler delegation for focused subtasks

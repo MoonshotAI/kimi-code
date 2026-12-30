@@ -2639,7 +2639,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     const refresh = input?.refreshSizes === true;
     const data = await this.http.get<WireListWorktreesResponse>(
       '/worktrees',
-      refresh ? { refresh: 'sizes' } : undefined,
+      refresh ? { refresh: 'sizes', size_status: '1' } : { size_status: '1' },
       refresh ? { ...options, timeoutMs: WORKTREE_SLOW_REQUEST_TIMEOUT_MS } : options,
     );
     return toWorktreeList(data);
@@ -2895,6 +2895,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
       mergeAllAvailableSkills: 'merge_all_available_skills',
       extraSkillDirs: 'extra_skill_dirs',
       loopControl: 'loop_control',
+      promptPrediction: 'prompt_prediction',
       background: 'background',
       experimental: 'experimental',
       telemetry: 'telemetry',

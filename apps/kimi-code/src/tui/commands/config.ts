@@ -91,6 +91,7 @@ import { DOCK_MODEL_SELECTOR_ROWS, DOCK_PREVIEW_ROWS } from '../constant/renderi
 import type { TuiModeSwitchResult } from '../tui-renderer';
 import type { QueuedModelSwitch } from '../types';
 import { formatErrorMessage } from '../utils/event-payload';
+import { showProviderRefreshFailures } from '../utils/login-rejected';
 import { setMarkdownMermaidMode, type MermaidRenderMode } from '../utils/markdown-options';
 import {
   effectiveModelForHost,
@@ -100,7 +101,7 @@ import {
   thinkingEffortText,
   type ModelSwitchPersistence,
 } from '../utils/model-switch';
-import { PERMISSION_MODE_DESCRIPTIONS, PERMISSION_MODE_DISPLAY_NAMES } from '../utils/permission-mode';
+import { manualModeDescription, PERMISSION_MODE_DESCRIPTIONS, PERMISSION_MODE_DISPLAY_NAMES } from '../utils/permission-mode';
 import { showUsage } from './info';
 import { setExperimentalFeatures } from './experimental-flags';
 import type { SlashCommandHost } from './dispatch';
@@ -522,15 +523,7 @@ async function refreshModelsForPicker(host: SlashCommandHost): Promise<void> {
       MODEL_PICKER_REFRESH_TIMEOUT_MS,
     );
     if (result === undefined) return;
-    for (const f of result.failed) {
-      host.showStatus(
-        t({
-          en: `Skipped refreshing ${f.provider}: ${f.reason}`,
-          zh: `已跳过刷新 ${f.provider}：${f.reason}`,
-        }),
-        'warning',
-      );
-    }
+    await showProviderRefreshFailures(host, result.failed);
   } catch (error) {
     host.showStatus(
       t({
@@ -1124,6 +1117,7 @@ export function showPermissionPicker(host: SlashCommandHost, initialMode?: Permi
     new PermissionSelectorComponent({
       currentValue: host.state.appState.permissionMode,
       initialValue: initialMode,
+      manualDescription: manualModeDescription(host.state.appState),
       onSelect: (value) => {
         host.restoreEditor();
         void applyPermissionChoice(host, value);

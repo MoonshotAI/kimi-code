@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -90,6 +90,30 @@ await test('actual Playwright results, interrupted progress and a stale artifact
   assert.equal(cancelled.execution.complete, false);
   assert.equal(cancelled.execution.groups.scenario.ran, 0);
   assert.ok(!cancelled.metrics.some(m => m.name === 'e2e.cases.pass_rate'));
+});
+
+await test('the note of a failed case names the cause below the closing headings or above a page dump, the compared values and the awaited element', async t => {
+  const { child, resultsDir } = playwrightProject(t, `
+    const { expect } = require(${JSON.stringify(fromE2E.resolve('@playwright/test'))});
+    test('first', async () => {
+      throw new Error('The scenario body passed, but the closing checks failed:\\n\\nThe product did not shut down cleanly:\\nThe picture went wrong (flash) at /sessions/session_4368a99c-03df-43ba-9350-6f94d2199253, 6867 ms after the page opened: "Compact context" was shown, then not for 126 ms. The frames up to it:\\n  6600 ms 2 messages');
+    });
+    test('broken', async () => { expect(['a', 'kept'], 'the reply is saved once').toEqual(['a', 'saved']); });
+    test('started', async () => { expect(2, 'sent once').toBe(1); });
+    test('last', async () => { throw new Error('locator.click: Timeout 10000ms exceeded.\\nCall log:\\n  - waiting for getByRole(\\'button\\')\\nPage:\\n- text: Projects'); });
+    test('reply', async () => { throw new Error('expectReply() did not find "Noted." in an assistant reply. The turn ended and it shows:\\nPage:\\n- complementary:\\n  - img "Kimi Code"'); });
+    test('list', async () => { throw new Error('openSession() found no session titled "Plans". It lists:\\n- Notes\\n- Ideas'); });
+  `);
+  assert.equal(child.status, 1, child.stderr);
+  const { failures } = JSON.parse(readFileSync(join(resultsDir, source, 'e2e-results.json'), 'utf8'));
+  assert.deepEqual(failures.map(failure => failure.note), [
+    'The picture went wrong (flash) at /sessions/session_4368a99c…, 6867 ms after the page opened: "Compact context" was shown, then not for 126 ms. The frames up to it: 6600 ms 2 messages',
+    'Error: the reply is saved once · - "saved", · + "kept",',
+    'Error: sent once · Expected: 1 · Received: 2',
+    "Error: locator.click: Timeout 10000ms exceeded. · - waiting for getByRole('button')",
+    'Error: expectReply() did not find "Noted." in an assistant reply. The turn ended and it shows:',
+    'Error: openSession() found no session titled "Plans". It lists: - Notes',
+  ]);
 });
 
 const stuckCases = {

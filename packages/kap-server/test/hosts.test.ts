@@ -23,6 +23,7 @@ import { HOST_API_LEVEL, HOST_PROTOCOL_VERSION } from '../src/services/hosts/hos
 import { matchHostProxyPath, proxyHostWebSocket, registerHostProxyRoutes, upstreamHeaders } from '../src/services/hosts/hostProxy';
 import { sshMultiplexArgs } from '../src/services/hosts/sshOptions';
 import { HostBridgeManager } from '../src/services/hosts/hostBridgeManager';
+import { collectSharedProviders } from '../src/services/hosts/hostProviders';
 import { hostWireSchema } from '../src/services/hosts/hostsConfig';
 import { HostRequestError, type HostHttpRequest, type HostHttpResponse, type HostSession } from '../src/services/hosts/hostSession';
 import { StdioHostSession } from '../src/services/hosts/stdioHostSession';
@@ -1962,6 +1963,50 @@ describe('host model providers', () => {
 
         await expect(manager.copyProviders('dev')).resolves.toEqual({ providers: ['gateway', 'taken'] });
         await expect(manager.copyProviders('missing')).rejects.toThrow(/not configured/);
+        await expect(collectSharedProviders(local.core)).resolves.not.toHaveProperty('providerRegistries');
+      },
+    );
+  }, 30_000);
+
+  it('copies registry providers together with the registry that holds their credential', async () => {
+    await withManagedHostPair(
+      async () => new Response(null, { status: 404 }),
+      async ({ local, remote }) => {
+        const localConfig = local.core.accessor.get(IConfigService);
+        const remoteConfig = remote.core.accessor.get(IConfigService);
+        await localConfig.ready;
+        await remoteConfig.ready;
+        await localConfig.replace('providerRegistries', {
+          team: { url: 'https://team.example.test/api.json', apiKey: 'sk-team', exclude: ['team_hidden'] },
+          envTeam: { url: 'https://env-team.example.test/api.json', apiKeyEnv: 'TEAM_KEY' },
+          localTeam: { url: 'http://127.0.0.1:8080/api.json', apiKey: 'sk-local-team' },
+          unused: { url: 'https://unused.example.test/api.json', apiKey: 'sk-unused' },
+        });
+        await localConfig.replace('providers', {
+          team_kimi: { type: 'openai', baseUrl: 'https://team.example.test/v1', registry: 'team' },
+          envTeam_kimi: { type: 'openai', baseUrl: 'https://env-team.example.test/v1', registry: 'envTeam' },
+          localTeam_kimi: { type: 'openai', baseUrl: 'https://local-team.example.test/v1', registry: 'localTeam' },
+          orphan_kimi: { type: 'openai', baseUrl: 'https://orphan.example.test/v1', registry: 'missing' },
+        });
+        await localConfig.replace('models', {
+          'team_kimi/k2': { provider: 'team_kimi', model: 'k2', maxContextSize: 100_000 },
+          'envTeam_kimi/k2': { provider: 'envTeam_kimi', model: 'k2', maxContextSize: 100_000 },
+        });
+        await remoteConfig.replace('providerRegistries', {
+          team: { url: 'https://stale.example.test/api.json', apiKey: 'sk-stale' },
+          kept: { url: 'https://kept.example.test/api.json', apiKey: 'sk-kept' },
+        });
+
+        await expect(local.hostBridges.copyProviders('dev')).resolves.toEqual({ providers: ['team_kimi'] });
+        const providers = remoteConfig.inspect<Record<string, Record<string, unknown>>>('providers').userValue ?? {};
+        expect(Object.keys(providers)).toEqual(['team_kimi']);
+        expect(providers['team_kimi']).toMatchObject({ registry: 'team' });
+        expect(remoteConfig.inspect('providerRegistries').userValue).toEqual({
+          team: { url: 'https://team.example.test/api.json', apiKey: 'sk-team', exclude: ['team_hidden'] },
+          kept: { url: 'https://kept.example.test/api.json', apiKey: 'sk-kept' },
+        });
+        expect(Object.keys(remoteConfig.inspect<Record<string, unknown>>('models').userValue ?? {})).toEqual(['team_kimi/k2']);
+        expect(remoteConfig.inspect('defaultModel').userValue).toBe('team_kimi/k2');
       },
     );
   }, 30_000);
