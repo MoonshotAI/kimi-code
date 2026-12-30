@@ -31,7 +31,9 @@ export class AcpInteractionBridge {
   private readonly inFlight = new Set<string>();
   private readonly queued = new Set<string>();
   private readonly forms = new Map<string, AbortController>();
+  private readonly approvals = new Map<string, AbortController>();
   private readonly subscription: IDisposable;
+  private readonly resolutions: IDisposable;
   private disposed = false;
 
   constructor(
@@ -48,6 +50,9 @@ export class AcpInteractionBridge {
     this.subscription = session.events.on('interactions.changed', (pending) => {
       this.withdrawResolved(pending);
       this.onPendingChanged(pending);
+    });
+    this.resolutions = session.events.on('interactions.resolved', ({ id, response }) => {
+      if (isApprovalDecision(response)) this.approvals.get(id)?.abort();
     });
     void this.session.interactions.list().then(
       (pending) => {
@@ -66,6 +71,7 @@ export class AcpInteractionBridge {
     if (this.disposed) return;
     this.disposed = true;
     this.subscription.dispose();
+    this.resolutions.dispose();
     this.inFlight.clear();
     this.queued.clear();
   }
@@ -98,8 +104,10 @@ export class AcpInteractionBridge {
       this.session.interactions.respond(interaction.id, response);
     try {
       if (interaction.kind === 'approval') {
-        const response = await this.handleApproval(interaction.payload as ApprovalRequest);
-        await respond(response);
+        const withdrawn = new AbortController();
+        this.approvals.set(interaction.id, withdrawn);
+        const response = await this.handleApproval(interaction.payload as ApprovalRequest, withdrawn.signal);
+        if (!withdrawn.signal.aborted) await respond(response);
         return;
       }
       if (interaction.kind === 'question') {
@@ -128,10 +136,11 @@ export class AcpInteractionBridge {
       });
     } finally {
       this.forms.delete(interaction.id);
+      this.approvals.delete(interaction.id);
     }
   }
 
-  private async handleApproval(req: ApprovalRequest): Promise<ApprovalResult> {
+  private async handleApproval(req: ApprovalRequest, withdrawn: AbortSignal): Promise<ApprovalResult> {
     const { agentId } = req;
     const ofMainAgent = agentId === undefined || agentId === MAIN_AGENT_ID;
     const card = ofMainAgent && req.turnId !== undefined && req.toolCallId !== undefined ? this.cardOf(req.turnId, req.toolCallId) : undefined;
@@ -149,7 +158,7 @@ export class AcpInteractionBridge {
         sessionId: this.sessionId,
         options: [...options],
         toolCall,
-      });
+      }, withdrawn);
       const result = permissionResponseToApprovalResponse(req, response);
       if (result.decision === 'error') {
         log.warn('acp: unrecognized approval option', {
@@ -246,4 +255,8 @@ export class AcpInteractionBridge {
       return undefined;
     }
   }
+}
+
+function isApprovalDecision(response: unknown): boolean {
+  return typeof response === 'object' && response !== null && 'decision' in response;
 }

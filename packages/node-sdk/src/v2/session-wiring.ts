@@ -34,6 +34,7 @@ import {
   IAgentLoopService,
   IEventBus,
   interactions,
+  isInteractionCancellation,
   isMissingConfiguredModelError,
   ISessionTokenCountingService,
   ISessionUsageService,
@@ -112,6 +113,7 @@ export class SessionEventWiring {
   private readonly agentSubscriptions = new Map<string, IDisposable[]>();
   /** Pending interactions already handed to the sink (the kernel re-fires the full pending set on every change). */
   private readonly bridgedInteractionIds = new Set<string>();
+  private readonly approvalWithdrawals = new Map<string, AbortController>();
   private disposed = false;
 
   constructor(
@@ -126,8 +128,12 @@ export class SessionEventWiring {
         }),
       ),
       toDisposable(
-        interactions.onDidResolve(({ id }) => {
+        interactions.onDidResolve(({ id, response }) => {
           this.bridgedInteractionIds.delete(id);
+          this.approvalWithdrawals.get(id)?.abort(
+            isInteractionCancellation(response) ? { decision: 'cancelled' } satisfies ApprovalResponse : response,
+          );
+          this.approvalWithdrawals.delete(id);
         }),
       ),
     );
@@ -223,6 +229,8 @@ export class SessionEventWiring {
    */
   private async bridgeApproval(interaction: Interaction): Promise<void> {
     const payload = interaction.payload as ApprovalInteractionPayload;
+    const withdrawal = new AbortController();
+    this.approvalWithdrawals.set(interaction.id, withdrawal);
     try {
       const response = await this.sink.requestApproval({
         turnId: payload.turnId,
@@ -233,6 +241,7 @@ export class SessionEventWiring {
         approvalDetail: payload.approvalDetail,
         sessionId: this.session.id,
         agentId: payload.agentId ?? interactionAgentId(interaction) ?? MAIN_AGENT_ID,
+        signal: withdrawal.signal,
       });
       interactions.respond(interaction.id, response);
     } catch {}

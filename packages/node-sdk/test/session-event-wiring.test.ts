@@ -8,6 +8,8 @@ import {
   IAgentLoopService,
   IAgentScopeContext,
   IEventBus,
+  INTERACTION_TAG_SESSION_ID,
+  interactions,
   ISessionTokenCountingService,
   ISessionUsageService,
   MAIN_AGENT_ID,
@@ -814,6 +816,37 @@ describe('SessionEventWiring status snapshot fold', () => {
       expect(() => sub.bus.emit({ type: 'agent.status.updated', usage: USAGE })).toThrow(
         'provider settings are invalid',
       );
+    } finally {
+      wiring.dispose();
+    }
+  });
+});
+
+describe('SessionEventWiring approval bridge', () => {
+  it('withdraws an approval from the handler with the answer the engine gave elsewhere', async () => {
+    let signal: AbortSignal | undefined;
+    const sink: SessionEventSink = {
+      ...collectingSink().sink,
+      requestApproval: (request) => {
+        signal = request.signal;
+        return new Promise(() => {});
+      },
+    };
+    const wiring = new SessionEventWiring(makeSession([new FakeAgentHandle(MAIN_AGENT_ID)]), sink);
+    try {
+      const answer = interactions.request({
+        id: 'approval-withdrawn',
+        kind: 'approval',
+        payload: { toolCallId: 'call-1', toolName: 'Bash', action: 'Running: ls', display: { kind: 'command', command: 'ls' } },
+        tags: { [INTERACTION_TAG_SESSION_ID]: 's1' },
+      });
+      expect(signal?.aborted).toBe(false);
+
+      interactions.respond('approval-withdrawn', { decision: 'approved', scope: 'session' });
+
+      await expect(answer).resolves.toEqual({ decision: 'approved', scope: 'session' });
+      expect(signal?.aborted).toBe(true);
+      expect(signal?.reason).toEqual({ decision: 'approved', scope: 'session' });
     } finally {
       wiring.dispose();
     }

@@ -57,45 +57,28 @@ describe('ReverseRpcController', () => {
     expect(hidePanel).toHaveBeenCalledTimes(1);
   });
 
-  it('auto-resolves matching queued requests via the autoResolveFor hook', async () => {
-    class AutoController extends ReverseRpcController<
-      { action: string; id: string },
-      string
-    > {
-      protected createCancelResponse(reason: string): string {
-        return `cancel:${reason}`;
-      }
-      protected override autoResolveFor(
-        resolved: { action: string; id: string },
-        response: string,
-        queued: { action: string; id: string },
-      ): string | undefined {
-        if (response === 'approve_all_same' && resolved.action === queued.action) {
-          return `auto:${queued.id}`;
-        }
-        return undefined;
-      }
-    }
-    const controller = new AutoController();
+  it('withdraws a request that was answered elsewhere, whether it is shown or queued', async () => {
+    const controller = new TestController();
     const showPanel = vi.fn();
     const hidePanel = vi.fn();
     controller.setUIHooks({ showPanel, hidePanel });
+    const shown = new AbortController();
+    const queued = new AbortController();
 
-    const first = controller.show({ action: 'run', id: 'a' });
-    const second = controller.show({ action: 'run', id: 'b' });
-    const third = controller.show({ action: 'edit', id: 'c' });
-    const fourth = controller.show({ action: 'run', id: 'd' });
+    const first = controller.show('first', shown.signal);
+    const second = controller.show('second', queued.signal);
+    const third = controller.show('third');
 
-    controller.respond('approve_all_same');
+    queued.abort('elsewhere-second');
+    await expect(second).resolves.toBe('elsewhere-second');
+    expect(showPanel).toHaveBeenCalledTimes(1);
 
-    await expect(first).resolves.toBe('approve_all_same');
-    await expect(second).resolves.toBe('auto:b');
-    await expect(fourth).resolves.toBe('auto:d');
-    expect(showPanel).toHaveBeenLastCalledWith({ action: 'edit', id: 'c' });
-    expect(controller.hasPending()).toBe(true);
+    shown.abort('elsewhere-first');
+    await expect(first).resolves.toBe('elsewhere-first');
+    expect(showPanel).toHaveBeenLastCalledWith('third');
 
-    controller.respond('approve_all_same');
-    await expect(third).resolves.toBe('approve_all_same');
+    controller.respond('answer-third');
+    await expect(third).resolves.toBe('answer-third');
     expect(controller.hasPending()).toBe(false);
     expect(hidePanel).toHaveBeenCalledTimes(1);
   });

@@ -5,6 +5,7 @@ import { createServices } from '#/_base/di/test';
 import type { TestInstantiationService } from '#/_base/di/test';
 import { UserCancellationError } from '#/_base/utils/abort';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { IAgentPermissionPolicyService } from '#/agent/permissionPolicy/permissionPolicy';
 import type {
   PermissionMode,
   PermissionPolicyContext,
@@ -136,8 +137,10 @@ describe('AgentToolApprovalService', () => {
           dispatch: async (event: Event2) => {
             eventBus.publish(event, ix.get(IAgentScopeContext).agentContext);
           },
+          onDidCommit: () => toDisposable(() => {}),
         } as unknown as IEventDispatcher;
         reg.defineInstance(IEventDispatcher, dispatcher);
+        reg.definePartialInstance(IAgentPermissionPolicyService, {});
         reg.define(IAgentToolApprovalService, AgentToolApprovalService);
       },
       strict: true,

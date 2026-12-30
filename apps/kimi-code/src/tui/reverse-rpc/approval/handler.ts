@@ -46,7 +46,7 @@ export function createApprovalRequestHandler(
         ...data,
         ...(environment === undefined ? {} : { environment }),
         ...(agentId === MAIN_AGENT_ID ? {} : { subagent: subagentName(agentId, describeSubagent) }),
-      });
+      }, event.signal);
       onResponse?.(event, response);
       return response;
     } catch {
