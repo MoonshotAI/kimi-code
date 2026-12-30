@@ -689,6 +689,31 @@ describe('requests', () => {
     expect(problems).not.toContain('request #1');
   });
 
+  it('checks scripted calls against the loaded tools the model still has, in their latest definition', async () => {
+    const model = fakeModel();
+    const lookup = (argument: string) => ({
+      type: 'function',
+      function: { name: 'lookup', parameters: { type: 'object', properties: { [argument]: { type: 'string' } }, required: [argument], additionalProperties: false } },
+    });
+    const send = (...lifecycle: readonly object[]): Promise<unknown> =>
+      clientOf(model).chat.completions.create({
+        model: 'testkit-model',
+        messages: [{ role: 'user', content: 'go' }, ...lifecycle.map((message) => ({ role: 'system', ...message }))] as OpenAI.ChatCompletionMessageParam[],
+        tools: TOOLS,
+      });
+    const [loaded, unloaded, reloaded] = [{ tools: [lookup('text')] }, { unload_tools: ['lookup'] }, { tools: [lookup('title')] }];
+    model.script(call('lookup', { title: 'x' }), call('lookup', { text: 'x' }), call('lookup', { text: 'x' }));
+
+    await send(loaded, unloaded, reloaded);
+    expect(model.problems()).toEqual([]);
+    expect(model.requests().at(-1)!.loadedTools).toEqual(['lookup']);
+    await send(loaded, unloaded, reloaded);
+    expect(model.problems()).toEqual([expect.stringContaining('missing required argument title; unknown argument text')]);
+    await send(loaded, unloaded);
+    expect(model.problems()[1]).toContain('scripted call "lookup" names a tool the request did not offer (the request offered Bash)');
+    expect(model.requests().at(-1)!.loadedTools).toEqual([]);
+  });
+
   it('builds tool calls in the wire shape of the engine tools', () => {
     const argsOf = (step: ReplyStep): unknown => (step.parts[0]?.type === 'call' ? step.parts[0].call.args : undefined);
     expect(argsOf(bash('ls'))).toEqual({ command: 'ls' });

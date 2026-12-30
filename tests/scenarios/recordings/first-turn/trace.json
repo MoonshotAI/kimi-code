@@ -39,7 +39,7 @@
                       "started_at": "2000-01-01T00:00:00.000Z",
                       "status": "running",
                       "step_index": 1,
-                      "text": "The user is waiting for step 1. Let me look at what I already know, check what is still missing, and then take the shortest way there.",
+                      "text": "The user is waiting for step 1. Let me look at what I know so far, see what is still missing, and then take the shortest way there.",
                       "type": "reasoning"
                     },
                     {
@@ -88,7 +88,7 @@
                 "started_at": "2000-01-01T00:00:00.000Z",
                 "status": "ended",
                 "step_index": 1,
-                "text": "The user is waiting for step 1. Let me look at what I already know, check what is still missing, and then take the shortest way there.",
+                "text": "The user is waiting for step 1. Let me look at what I know so far, see what is still missing, and then take the shortest way there.",
                 "type": "reasoning"
               },
               "session_id": "<session_id:1>",
@@ -239,7 +239,7 @@
                 "started_at": "2000-01-01T00:00:00.000Z",
                 "status": "ended",
                 "step_index": 1,
-                "text": "The user is waiting for step 1. Let me look at what I already know, check what is still missing, and then take the shortest way there.",
+                "text": "The user is waiting for step 1. Let me look at what I know so far, see what is still missing, and then take the shortest way there.",
                 "type": "reasoning"
               },
               {
@@ -333,7 +333,7 @@
                 "started_at": "2000-01-01T00:00:00.000Z",
                 "status": "running",
                 "step_index": 1,
-                "text": "The user is waiting for step 1. Let me look at what I already know, check what is still missing, and then take the shortest way there.",
+                "text": "The user is waiting for step 1. Let me look at what I know so far, see what is still missing, and then take the shortest way there.",
                 "type": "reasoning"
               },
               {
@@ -441,7 +441,7 @@
             },
             {
               "agent_id": "main",
-              "delta": "ook at what I alread",
+              "delta": "ook at what I know s",
               "event_created_at": "2000-01-01T00:00:00.000Z",
               "field": "text",
               "item_id": "<item_id:2>",
@@ -451,7 +451,7 @@
             },
             {
               "agent_id": "main",
-              "delta": "y know, check what i",
+              "delta": "o far, see what is s",
               "event_created_at": "2000-01-01T00:00:00.000Z",
               "field": "text",
               "item_id": "<item_id:2>",
@@ -461,7 +461,7 @@
             },
             {
               "agent_id": "main",
-              "delta": "s still missing, and",
+              "delta": "till missing, and th",
               "event_created_at": "2000-01-01T00:00:00.000Z",
               "field": "text",
               "item_id": "<item_id:2>",
@@ -471,7 +471,7 @@
             },
             {
               "agent_id": "main",
-              "delta": " then take the short",
+              "delta": "en take the shortest",
               "event_created_at": "2000-01-01T00:00:00.000Z",
               "field": "text",
               "item_id": "<item_id:2>",
@@ -481,7 +481,7 @@
             },
             {
               "agent_id": "main",
-              "delta": "est way there.",
+              "delta": " way there.",
               "event_created_at": "2000-01-01T00:00:00.000Z",
               "field": "text",
               "item_id": "<item_id:2>",
@@ -534,7 +534,7 @@
                 "started_at": "2000-01-01T00:00:00.000Z",
                 "status": "ended",
                 "step_index": 1,
-                "text": "The user is waiting for step 1. Let me look at what I already know, check what is still missing, and then take the shortest way there.",
+                "text": "The user is waiting for step 1. Let me look at what I know so far, see what is still missing, and then take the shortest way there.",
                 "type": "reasoning"
               },
               "session_id": "<session_id:1>",
@@ -685,7 +685,7 @@
                 "started_at": "2000-01-01T00:00:00.000Z",
                 "status": "ended",
                 "step_index": 1,
-                "text": "The user is waiting for step 1. Let me look at what I already know, check what is still missing, and then take the shortest way there.",
+                "text": "The user is waiting for step 1. Let me look at what I know so far, see what is still missing, and then take the shortest way there.",
                 "type": "reasoning"
               },
               {

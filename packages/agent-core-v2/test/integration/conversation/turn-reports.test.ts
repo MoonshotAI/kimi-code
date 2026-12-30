@@ -500,7 +500,7 @@ it('a request that fails is shown as another try of the same step, also to clien
     thought('Hm.'),
     said('A first try', 1),
     reset,
-    { ...retry, failedAttempt: 2, nextAttempt: 3, errorName: 'status', errorMessage: 'Slow down again.' },
+    { ...retry, failedAttempt: 2, nextAttempt: 3, errorName: 'rate_limit', errorMessage: 'Slow down again.' },
     start,
     ...answer,
     worked,

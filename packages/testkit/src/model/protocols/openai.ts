@@ -282,10 +282,11 @@ function parseRequest(body: unknown): RequestView {
   const record = asRecord(body);
   const system: string[] = [];
   const messages: ViewMessage[] = [];
-  const loadedTools: ViewTool[] = [];
+  const loadedTools = new Map<string, ViewTool>();
   for (const raw of asArray(record['messages'])) {
     const message = asRecord(raw);
-    loadedTools.push(...asArray(message['tools']).map(toolOf));
+    for (const tool of asArray(message['tools']).map(toolOf)) loadedTools.set(tool.name, tool);
+    for (const name of asArray(message['unload_tools'])) loadedTools.delete(stringOf(name));
     const parts = contentParts(message['content']);
     const text = textOfParts(parts);
     switch (message['role']) {
@@ -315,7 +316,7 @@ function parseRequest(body: unknown): RequestView {
     stream: record['stream'] === true,
     system: system.join('\n'),
     tools: asArray(record['tools']).map(toolOf),
-    loadedTools,
+    loadedTools: [...loadedTools.values()],
     messages,
   };
 }
