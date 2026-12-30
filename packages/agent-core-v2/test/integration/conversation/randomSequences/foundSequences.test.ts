@@ -480,7 +480,7 @@ const FOUND: readonly { readonly finding: string; readonly sequence: SavedSequen
     },
   },
   {
-    finding: 'rejected manual compaction whose summary prefix ends in a large tool result is retried when the measured usage leaves room',
+    finding: 'rejected manual compaction whose summary prefix ends in a large tool result may be retried although a plain token estimate leaves nothing to send',
     sequence: {
       config: { provider: 'openai', images: true, thinking: false, smallWindow: false, toolLoading: true, hooks: true },
       commands: [

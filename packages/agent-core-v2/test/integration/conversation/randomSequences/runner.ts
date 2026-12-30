@@ -2,6 +2,7 @@ import { rm } from 'node:fs/promises';
 import { PassThrough, Readable } from 'node:stream';
 
 import * as fc from 'fast-check';
+import { estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
 import type { ContentPart, Message, ToolDescription } from '@moonshot-ai/core/llm/message';
 import { contentsOf } from '@moonshot-ai/core/llm/requester';
 import { ONE_PIXEL_PNG_BASE64, startFakeMcpHttpServer, type FakeMcpHttpServer, type FakeMcpTool } from '@moonshot-ai/testkit/fixtures';
@@ -41,6 +42,7 @@ import {
   type CompactionCut,
   fullCompactionObservedMaxContextTokensByModelKey,
   planCompactionCut,
+  shrinkCompactionHistoryAfterOverflow,
 } from '#/features/compaction/fullCompactionService';
 import { RuntimeCompactionStrategy } from '#/features/compaction/strategy';
 import { protocolKeepsUnsignedThinking } from '#/features/providerCatalog/catalog/protocol/protocol-base';
@@ -829,6 +831,10 @@ export class Conversation {
   async compact(rejected = false): Promise<boolean> {
     const cut = this.planCut();
     const prefix = cut.summaryPrefix;
+    // The engine also weighs in the usage the provider measured, so it can find room
+    // for a retry where this plain estimate finds none.
+    const keepThinking = shouldKeepUnsignedThinking(this.loop());
+    const retriable = rejected && shrinkCompactionHistoryAfterOverflow(prefix, (message) => estimateMessageTokens(message, { keepThinking })).length > 0;
     const sent = this.model.requests().length;
     if (rejected && prefix.length > 0) this.model.lane('compaction').script(httpError(400, { message: CONTEXT_TOO_LONG }));
     if (!rejected && prefix.length > 0) this.declarePendingBreaks({ prefix, preserveLatestStep: cut.preserveLatestStep });
@@ -839,6 +845,7 @@ export class Conversation {
     const outcome = await finished;
     if (prefix.length === 0 && outcome !== 'compaction.cancelled') throw new Error(`manual compaction without anything to summarize ended with ${outcome}`);
     if (outcome === 'compaction.cancelled' && (prefix.length === 0 || rejected)) {
+      if (retriable) throw new Error('the engine gave up on a rejected manual compaction although a shorter one was left to send');
       if (this.loop().history().length !== historyLength) throw new Error('cancelled compaction changed the history');
       await this.settle();
       return false;
@@ -1045,8 +1052,8 @@ export class Conversation {
     await Promise.all([...this.planFiles].map((file) => rm(file, { force: true })));
   }
 
-  // Whether a rejected compaction can be retried depends on token counts that only
-  // the engine has, so the break of the retry is judged after it was sent.
+  // Only the engine knows whether a rejected compaction is retried, so the break
+  // of the retry is judged after it was sent.
   private allowRetryBreaks(sent: number): void {
     const retry = this.model.promptCache().find((entry) => entry.request >= sent && entry.role === 'compaction' && !entry.rejected);
     if (retry === undefined) throw new Error('the compaction completed although the provider rejected its only request');
