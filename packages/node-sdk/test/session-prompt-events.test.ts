@@ -186,6 +186,27 @@ describe('Session.prompt events', () => {
     }
   });
 
+  it('keeps long input readable through the session without warning the user', async () => {
+    const harness = createKimiHarness({ identity: TEST_IDENTITY, homeDir: await makeTempDir() });
+    try {
+      await configureFakeProvider(harness);
+      const session = await harness.createSession({ workDir: await makeTempDir() });
+      const events: Event[] = [];
+      session.onEvent((event) => events.push(event));
+      const input = 'a'.repeat(50_001);
+      await runPrompt(session, input, 'Received.');
+      expect(events).not.toContainEqual(expect.objectContaining({ type: 'warning' }));
+      const excerpt = model.request(0).texts('user')[0]!;
+      const fileId = excerpt.match(/kimi-file:\/\/(f_\w+)/)?.[1];
+      expect(fileId).toBeDefined();
+      expect(excerpt.length).toBeLessThan(5_000);
+      const attachment = await session.readAttachment(fileId!);
+      expect(Buffer.from(attachment!.data).toString()).toBe(input);
+    } finally {
+      await harness.close();
+    }
+  });
+
   it('persists sanitized prompt metadata without marking the title custom', async () => {
     const homeDir = await makeTempDir();
     const workDir = await makeTempDir();

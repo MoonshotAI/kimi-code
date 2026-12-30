@@ -7,6 +7,7 @@ import { abortError, isUserCancellation, userCancellationReason } from '#/_base/
 import { toErrorMessage } from '#/_base/errors/errorMessage';
 import { parseBooleanEnv } from '#/_base/utils/env';
 import { AgentLoopRequestObserver } from './requestObservation';
+import { attachLongInput, isLongInput } from './longInput';
 import { registerAgentMediaPolicy, registerAgentMediaTools } from './mediaPolicy';
 import type { RequestConfigSnapshot } from './requesterContract';
 import { createStructureRecovery, createStructureResolver } from '@moonshot-ai/core/llm/policy/structure';
@@ -54,6 +55,7 @@ import { type ContextMessage } from '#/agent/contextMemory/types';
 import { gateImageFormatParts } from '#/agent/media/image-compress';
 import { daemonFileRefFromPart } from '#/agent/media/mediaRef';
 import { materializePromptDaemonRefs } from '#/agent/media/promptMediaIntake';
+import { WarningIssued } from '#/agent/profile/profileOps';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import {
   IAgentProfileService,
@@ -184,6 +186,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private closePromise: Promise<void> | undefined;
   private quiesceClosePromise: Promise<void> | undefined;
   private readonly loopHooks = createLoopHookRegistry();
+  private readonly inputExcerpts = new WeakMap<UserMessage, ContentPart[]>();
   private readonly journal: LoopJournal;
   private readonly prompts: AgentPromptProjection;
   private readonly turns: AgentTurnProjection;
@@ -278,6 +281,12 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.loopHooks.addLoopHook({
       point: 'turn.starting',
       hook: (event) => this.turnStarting(event),
+    });
+    this.loopHooks.addLoopHook({
+      point: 'turn.starting',
+      // Run after UserPromptSubmit so blocked input never becomes an attachment.
+      order: 100,
+      hook: (event, signal) => this.prepareLongInput(event, signal),
     });
     this.loopHooks.addLoopHook({
       point: 'message.appending',
@@ -1194,13 +1203,40 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return undefined;
   }
 
+  private async prepareLongInput(event: TurnStartingEvent, signal: AbortSignal) {
+    const item = event.pending.find((entry) => entry.kind !== 'remind');
+    if (item === undefined || item.message.attributes?.origin?.kind !== 'user') return undefined;
+    const { message } = item;
+    if (!message.content.some(isLongInput)) return undefined;
+
+    // Reject failed writes before a model request can start. The queue keeps the
+    // original message until message.appending commits the excerpt to context.
+    try {
+      const store = this.instantiation.invokeFunction((accessor) => accessor.get(ISessionMediaStore));
+      this.inputExcerpts.set(message, await attachLongInput(message.content, store, signal));
+    } catch (error) {
+      signal.throwIfAborted();
+      this.logger.warn('Could not save long input', { error });
+      const detail = 'Input not sent. Could not save the message.';
+      // Blocked notifications are normally requeued. A failed write must not replay on the next prompt.
+      if (item.kind === 'notify' && message.attributes?.promptId !== undefined) {
+        this.loop.cancelStarting(message.attributes.promptId, error);
+        void this.dispatcher.dispatch(new WarningIssued({ agentId: this.scopeContext.agentId, message: detail }));
+      }
+      return { type: 'blocked' as const, cause: { by: 'prompt', reason: 'failed', message: detail } };
+    }
+    return undefined;
+  }
+
   private async messageAppending(event: MessageAppendingEvent, signal: AbortSignal) {
     if (event.item.kind === 'normal' || event.item.kind === 'notify') {
-      await this.materializeDaemonRefs(event.item.message, signal);
+      const { message } = event.item;
+      await this.materializeDaemonRefs(message, signal);
+      const content = this.inputExcerpts.get(message) ?? message.content;
       return {
         message: {
-          ...event.item.message,
-          content: gateImageFormatParts(event.item.message.content, this.getModelProviderType()),
+          ...message,
+          content: gateImageFormatParts(content, this.getModelProviderType()),
         },
       };
     }

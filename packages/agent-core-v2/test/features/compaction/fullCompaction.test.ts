@@ -6045,7 +6045,8 @@ describe('FullCompaction default-threshold invariants', () => {
     );
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'SMALL-WINDOW-ANCHOR' }] });
     await ctx.untilTurnEnd();
-    await ctx.rpc.prompt({ input: [{ type: 'text', text: `BULKY-MIDDLE ${'m'.repeat(100_000)}` }] });
+    // Keep each input below the attachment threshold while estimating about 35k tokens.
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: `BULKY-MIDDLE ${'中'.repeat(33_333)}` }] });
     await ctx.untilTurnEnd();
     expect(model().requests('compaction')).toHaveLength(0);
 
@@ -6054,7 +6055,7 @@ describe('FullCompaction default-threshold invariants', () => {
       withUsage({ input: 20_000, output: 50 }, say('answered trimmed pending input')),
       withUsage({ input: 21_000, output: 50 }, say('follow up without retriggering')),
     );
-    const pending = `PENDING_HEAD ${'z'.repeat(100_000)} PENDING_TAIL`;
+    const pending = `PENDING_HEAD ${'文'.repeat(33_333)} PENDING_TAIL`;
     await ctx.rpc.prompt({ input: [{ type: 'text', text: pending }] });
     expect(await ctx.untilTurnEnd()).toContainEqual(expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }));
 
