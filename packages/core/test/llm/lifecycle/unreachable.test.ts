@@ -1,7 +1,5 @@
-import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
-
-import { afterEach, describe, expect, it } from 'vitest';
+import { httpError, say, startFakeModel, type FakeModel } from '@moonshot-ai/testkit/model';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { anthropicProtocol } from '#/llm/builtin/protocol/anthropic/index';
 import { googleGenAIProtocol } from '#/llm/builtin/protocol/google-genai/index';
@@ -10,53 +8,25 @@ import type { Protocol } from '#/llm/protocol/protocol';
 import type { LlmEndpoint, LlmReachability } from '#/llm/request';
 import type { LlmOutcome } from '#/llm/response';
 
-import { openAIChunk, runGenerate, testModule } from '../harness';
+import { runGenerate, testModule } from '../harness';
 
 type AnyProtocol = Protocol<any>;
 
-/** A model service that can go away and come back at the same address. */
-class Service {
-  asked = 0;
-  private server: Server | undefined;
-  private port = 0;
+let model: FakeModel;
 
-  get url(): string {
-    return `http://127.0.0.1:${String(this.port)}`;
-  }
+beforeEach(async () => {
+  model = await startFakeModel();
+});
 
-  async up(status = 200): Promise<void> {
-    const server = createServer((request, response) => {
-      request.resume();
-      this.asked += 1;
-      if (status !== 200) {
-        response.writeHead(status, { 'content-type': 'application/json', connection: 'close' }).end('{"error":{"message":"No."}}');
-        return;
-      }
-      response.writeHead(200, { 'content-type': 'text/event-stream', connection: 'close' });
-      response.end(`data: ${JSON.stringify(openAIChunk({ content: 'ok' }, { finishReason: 'stop' }))}\n\ndata: [DONE]\n\n`);
-    });
-    await new Promise<void>((resolve) => server.listen(this.port, '127.0.0.1', resolve));
-    this.port = (server.address() as AddressInfo).port;
-    this.server = server;
-  }
-
-  async down(): Promise<void> {
-    const server = this.server;
-    this.server = undefined;
-    if (server !== undefined) await new Promise<void>((resolve) => server.close(() => { resolve(); }));
-  }
-}
+afterEach(() => model.close());
 
 function addressBook(): LlmReachability {
   let known = false;
   return { confirmed: () => known, confirm: () => { known = true; } };
 }
 
-const service = new Service();
-afterEach(() => service.down());
-
 function endpoint(part: Partial<LlmEndpoint> = {}): LlmEndpoint {
-  return { baseUrl: `${service.url}/v1`, credentials: { resolve: () => ({ apiKey: 'test-key' }) }, ...part };
+  return { baseUrl: model.baseUrl, credentials: { resolve: () => ({ apiKey: 'test-key' }) }, ...part };
 }
 
 async function failureOf(protocol: AnyProtocol, part: Partial<LlmEndpoint>, maxAttemptsPerStep = 1): Promise<{ error: Extract<LlmOutcome, { type: 'failed' }>['error']; attempts: number }> {
@@ -67,26 +37,32 @@ async function failureOf(protocol: AnyProtocol, part: Partial<LlmEndpoint>, maxA
 
 describe('a model service that cannot be reached', () => {
   it('as a user, I want a request to be sent again once a service that answered before is back', async () => {
-    await service.up();
+    model.lane('side').script(say('Hello.'), say('Still here.'));
     const reachability = addressBook();
     await runGenerate(openAIProtocol, { module: testModule(), endpoint: endpoint({ reachability }) });
-    await service.down();
+    await model.goOffline();
 
-    const waiting = runGenerate(openAIProtocol, { module: testModule(), endpoint: endpoint({ reachability }), policy: { retry: { maxAttemptsPerStep: 4 } } });
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    await service.up();
+    let back: Promise<void> | undefined;
+    const { outcome, events } = await runGenerate(openAIProtocol, {
+      module: testModule(),
+      endpoint: endpoint({ reachability }),
+      policy: { retry: { maxAttemptsPerStep: 3 } },
+      onEvent: (event) => {
+        if (event.type === 'llm.retry') back ??= model.goOnline();
+      },
+    });
+    await back;
 
-    const { outcome, events } = await waiting;
-    expect(outcome.type).toBe('done');
-    expect(service.asked).toBe(2);
-    const { host } = new URL(service.url);
+    expect(outcome).toMatchObject({ type: 'done', message: { content: [{ type: 'text', text: 'Still here.' }] } });
+    expect(model.requests()).toHaveLength(2);
+    const { host } = new URL(model.origin);
     expect(events.filter((event) => event.type === 'llm.retry')).toMatchObject([
       { reason: 'backoff', failedAttempt: 1, nextAttempt: 2, error: { kind: 'connection', message: `Cannot connect to ${host} (connect ECONNREFUSED ${host}). Check your network connection.` } },
     ]);
   });
 
   it('as a user, I want an answer of any kind to prove that the address is right', async () => {
-    await service.up(401);
+    model.lane('side').script(httpError(401, { message: 'No such key.' }));
     const reachability = addressBook();
     await failureOf(openAIProtocol, { reachability });
     expect(reachability.confirmed()).toBe(true);
@@ -97,14 +73,13 @@ describe('a model service that cannot be reached', () => {
     ['anthropic', anthropicProtocol],
     ['google-genai', googleGenAIProtocol],
   ])('as a user of %s, I want a wrong address reported at once and an outage retried', async (_name, protocol) => {
-    await service.up();
-    await service.down();
-    const { host } = new URL(service.url);
+    await model.goOffline();
+    const { host } = new URL(model.origin);
 
     const wrong = await failureOf(protocol, { reachability: addressBook() }, 3);
     expect(wrong.attempts).toBe(1);
     expect(wrong.error).toMatchObject({
-      kind: 'connection', retryable: false,
+      kind: 'connection', retryable: false, code: 'ECONNREFUSED',
       message: `Cannot connect to ${host} (connect ECONNREFUSED ${host}). Check the address of the model provider and your network connection.`,
     });
 

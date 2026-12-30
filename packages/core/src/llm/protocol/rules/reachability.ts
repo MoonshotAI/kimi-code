@@ -69,6 +69,7 @@ export function toLlmUnreachableErrorMessage(
   return {
     kind: 'connection',
     message: `Cannot connect to ${host} (${reason}). ${advice}`,
+    code,
     retryable: addressIsRight || !NOBODY_THERE_CODES.has(code),
   };
 }
