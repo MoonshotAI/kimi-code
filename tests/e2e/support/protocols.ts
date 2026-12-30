@@ -1,6 +1,7 @@
 import { call, reply, say, saySigned, think, thinkRedacted, thinkSigned, type ReplyStep } from '@moonshot-ai/testkit/model';
 
 import type { ScenarioProvider } from './scenario';
+import { DEFAULT_MODEL } from './default-model';
 
 const IDENTITY_HEADERS = ['x-msh-platform', 'x-msh-version', 'x-msh-device-name', 'x-msh-device-model', 'x-msh-os-version', 'x-msh-device-id'];
 
@@ -30,7 +31,7 @@ function signedCalls(step: string, calls: readonly ReplyStep[]): ReplyStep {
 
 export const KIMI: ProtocolCase = {
   name: 'Kimi',
-  provider: { type: 'kimi', modelName: 'kimi-k3', capabilities: ['thinking', 'tool_use', 'image_in', 'video_in'] },
+  provider: DEFAULT_MODEL,
   calls: (step, ...calls) => think(`Working on ${step}.`, reply(...calls)),
   answer: (step, text) => think(`Answering ${step}.`, say(text)),
   carries: (body, step) => body.includes(`"reasoning_content":"Working on ${step}."`),

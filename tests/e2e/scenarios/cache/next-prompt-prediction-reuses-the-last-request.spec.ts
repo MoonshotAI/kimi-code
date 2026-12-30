@@ -1,8 +1,7 @@
 import { predictionLane, read, say, suggest, think } from '@moonshot-ai/testkit/model';
 
-import { expect, expectPredictionsKeepThePrefix, expectSummary, scenario, solidPng } from '../../support/scenario';
+import { expect, expectPredictionsKeepThePrefix, expectSummary, modelConfig, OTHER_KIMI_MODEL, scenario, solidPng } from '../../support/scenario';
 
-const LIKE_KIMI = { maxContextSize: 262_144, capabilities: ['thinking', 'image_in'], extra: { support_efforts: ['low', 'high'], default_effort: 'high' } };
 const SUMMARY = 'The user is checking the colors of a poster, which is red.';
 
 scenario(
@@ -13,8 +12,7 @@ scenario(
     workspace: { 'poster.png': solidPng(16, 12, [200, 30, 30, 255]) },
     config: {
       models: {
-        testkit: { provider: 'testkit', model: 'k3.1-pro', ...LIKE_KIMI },
-        second: { provider: 'testkit', model: 'k3.2-flash', displayName: 'Second Model', ...LIKE_KIMI },
+        second: { ...modelConfig(OTHER_KIMI_MODEL), displayName: 'Second Model' },
       },
     },
   },

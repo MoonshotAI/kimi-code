@@ -4,6 +4,7 @@ import { TestkitError } from '#/errors';
 import type { FakeModel } from '#/model/fake-model';
 import { createFetchTransport } from '#/model/fetch-transport';
 import { serveHttp, type HttpEndpoint } from '#/model/http-transport';
+import { kimiModel } from '#/model/kimi-models';
 import type { PlaybackSink } from '#/model/playback';
 import { codecForPath } from '#/model/protocols/registry';
 import type { IncomingRequest } from '#/model/transport';
@@ -22,7 +23,9 @@ const DEVICE_CODE_LIFETIME_SECONDS = 600;
 const TOKEN_LIFETIME_SECONDS = 3600;
 const SIGNED_IN_ACCESS_TOKEN = 'testkit-access-token';
 const SIGNED_IN_REFRESH_TOKEN = 'testkit-refresh-token';
-const ACCOUNT_MODELS = [{ id: 'kimi-testkit', display_name: 'Kimi testkit', limit: { context: 131072 } }];
+/** Not the model the other scenarios run on, so that a test can tell whether the account's model answered. */
+const ACCOUNT_MODEL = kimiModel('k3.2-flash');
+const ACCOUNT_MODELS = [ACCOUNT_MODEL];
 const ACCOUNT_NICKNAME = 'Testkit User';
 const ACCOUNT_PROFILE = { user_id: 'testkit-user', nickname: ACCOUNT_NICKNAME, status: 'active', user_level: 20, user_level_name: 'Member' };
 const ACCOUNT_WORKSPACES = { workspaces: [{ type: 'personal', current: true, user: { nickname: ACCOUNT_NICKNAME }, roles: [] }] };
@@ -296,11 +299,11 @@ class KimiServicesImpl implements KimiServices {
   }
 
   get modelName(): string {
-    return (this.options.managedModels ?? ACCOUNT_MODELS)[0]?.id ?? 'kimi-testkit';
+    return (this.options.managedModels ?? ACCOUNT_MODELS)[0]?.id ?? ACCOUNT_MODEL.id;
   }
 
   get modelDisplayName(): string {
-    return (this.options.managedModels ?? ACCOUNT_MODELS)[0]?.display_name ?? this.options.managedModels?.[0]?.id ?? 'Kimi testkit';
+    return (this.options.managedModels ?? ACCOUNT_MODELS)[0]?.display_name ?? this.options.managedModels?.[0]?.id ?? ACCOUNT_MODEL.display_name;
   }
 
   get nickname(): string {

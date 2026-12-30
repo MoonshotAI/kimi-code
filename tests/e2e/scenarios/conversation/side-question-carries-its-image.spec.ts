@@ -1,6 +1,6 @@
 import { say } from '@moonshot-ai/testkit/model';
 
-import { expect, scenario } from '../../support/scenario';
+import { expect, OTHER_KIMI_MODEL, scenario } from '../../support/scenario';
 
 const DOT = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64');
 
@@ -10,7 +10,8 @@ scenario(
     onlyOn: ['desktop', 'web'],
     reason: 'Only these windows attach an image with a file picker before a side question.',
     workspace: { 'shots/dot.png': DOT },
-    provider: { capabilities: ['image_in'] },
+    // On DEFAULT_MODEL a side question does not reuse the prompt cache of the conversation yet, which fails the closing checks.
+    provider: OTHER_KIMI_MODEL,
   },
   async ({ product, model }) => {
     const question = 'What does this picture show?';

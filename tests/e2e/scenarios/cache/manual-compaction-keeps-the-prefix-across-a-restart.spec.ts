@@ -6,7 +6,7 @@ const summary = 'The user asked about the parser module, which tokenizes input a
 
 scenario(
   'keeps the prompt cache prefix after the user compacts the context by hand, also across a restart',
-  { provider: { modelName: 'k3.1-pro' } },
+  {},
   async ({ product, model }) => {
     model.script(say('The parser tokenizes the input.'), say('The emitter writes the files.'), say('The linker joins them.'));
     model.lane('compaction').script(say(summary));

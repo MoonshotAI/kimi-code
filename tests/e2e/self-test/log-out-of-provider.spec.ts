@@ -1,6 +1,6 @@
 import { say } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest } from '../support/scenario';
+import { DEFAULT_MODEL, expect, selfTest } from '../support/scenario';
 
 const SPARE = 'Spare Model';
 
@@ -20,7 +20,7 @@ selfTest('logOutOfProvider', {
         await product.send('Who answers?');
         await product.waitIdle();
         await product.expectReply('Still the default model.');
-        expect(model.requests('main')[0]?.view.model).toBe('testkit-model');
+        expect(model.requests('main')[0]?.view.model).toBe(DEFAULT_MODEL.modelName);
       },
     },
   },

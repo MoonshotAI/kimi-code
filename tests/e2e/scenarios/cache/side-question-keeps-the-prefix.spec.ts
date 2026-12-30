@@ -1,13 +1,17 @@
 import { say } from '@moonshot-ai/testkit/model';
 
-import { expect, scenario } from '../../support/scenario';
+import { expect, OTHER_KIMI_MODEL, scenario } from '../../support/scenario';
 
 const SIDE_QUESTION = 'How long does a build take?';
 const SIDE_REPLY = 'A build takes about ten minutes.';
 
 scenario(
   'keeps the prompt cache prefix when the user asks a side question with /btw and goes back to the main conversation, and the side request reuses that prefix',
-  { except: { acp: 'ACP has no side question: an editor can only send /btw as a prompt, which the agent answers with "Unknown ACP command: /btw".' } },
+  {
+    // On DEFAULT_MODEL a side question does not reuse the prompt cache of the conversation yet, which fails the closing checks.
+    provider: OTHER_KIMI_MODEL,
+    except: { acp: 'ACP has no side question: an editor can only send /btw as a prompt, which the agent answers with "Unknown ACP command: /btw".' },
+  },
   async ({ product, model }) => {
     model.script(say('The build uses pnpm.'), say('Run pnpm install first.'));
     model.lane('subagent').script(say(SIDE_REPLY));

@@ -1,6 +1,6 @@
 import { say } from '@moonshot-ai/testkit/model';
 
-import { expect, scenario } from '../../support/scenario';
+import { DEFAULT_MODEL, expect, scenario } from '../../support/scenario';
 
 const SPARE = 'Spare Model';
 
@@ -25,7 +25,7 @@ scenario(
     await product.waitIdle();
     await product.expectReply('The spare provider answers.');
     await product.logOutOfProvider('spare');
-    await product.switchModel('testkit-model');
+    await product.switchModel(DEFAULT_MODEL.modelName);
     await product.send('And now?');
     await product.waitIdle();
     await product.expectReply('The first provider carries on.');
@@ -36,7 +36,7 @@ scenario(
     await product.expectReply('Still the first provider.');
 
     const requests = model.requests('main');
-    expect(requests.map((request) => request.view.model), '移除服务商后请求发给剩下的服务商').toEqual(['spare-model', 'testkit-model', 'testkit-model']);
+    expect(requests.map((request) => request.view.model), '移除服务商后请求发给剩下的服务商').toEqual(['spare-model', DEFAULT_MODEL.modelName, DEFAULT_MODEL.modelName]);
     expect(requests.slice(1).filter((request) => request.authorization?.endsWith('sk-spare')), '移除后的请求不再带被移除服务商的密钥').toEqual([]);
     expect(requests[2]?.texts('assistant'), '移除服务商前后的回复都留在会话里').toEqual(['The spare provider answers.', 'The first provider carries on.']);
   },

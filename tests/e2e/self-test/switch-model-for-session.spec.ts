@@ -1,6 +1,6 @@
 import { say } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest } from '../support/scenario';
+import { DEFAULT_MODEL, expect, selfTest } from '../support/scenario';
 
 const SECOND = 'Second Model';
 const TWO_MODELS = { config: { models: { second: { provider: 'testkit', model: 'testkit-second-model', maxContextSize: 262_144, displayName: SECOND } } } };
@@ -19,7 +19,7 @@ selfTest('switchModelForSession', {
         await terminal.waitIdle();
         await terminal.expectReply('Answered by the first model.');
         await terminal.exit();
-        expect(model.requests('main').map((request) => request.view.model)).toEqual(['testkit-second-model', 'testkit-model']);
+        expect(model.requests('main').map((request) => request.view.model)).toEqual(['testkit-second-model', DEFAULT_MODEL.modelName]);
       },
     },
   },
@@ -31,7 +31,7 @@ selfTest('switchModelForSession', {
         await product.send('Which model answers?');
         await product.waitIdle();
         await product.expectReply('Still the only model.');
-        expect(model.requests('main')[0]?.view.model).toBe('testkit-model');
+        expect(model.requests('main')[0]?.view.model).toBe(DEFAULT_MODEL.modelName);
       },
     },
   },

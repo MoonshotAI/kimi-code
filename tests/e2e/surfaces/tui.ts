@@ -19,6 +19,7 @@ import {
 import { FAKE_PROVIDER_DEFAULTS } from '@moonshot-ai/testkit/model';
 import type { IPty } from 'node-pty';
 
+import { DEFAULT_MODEL } from '../support/default-model';
 import type { DriverEvidence } from '../support/record-data';
 import {
   APPROVAL_PENDING,
@@ -601,7 +602,7 @@ interface QueuedMessage {
 type Settled<T> = { readonly found: T } | { readonly over: Screen };
 
 function namesSessionModel(line: string, models: readonly string[]): boolean {
-  return [FAKE_PROVIDER_DEFAULTS.modelName, ...models].some((name) => line.includes(name)) || line.trimStart().startsWith(`${FAKE_PROVIDER_DEFAULTS.alias}  `);
+  return [DEFAULT_MODEL.modelName, FAKE_PROVIDER_DEFAULTS.modelName, ...models].some((name) => line.includes(name)) || line.trimStart().startsWith(`${FAKE_PROVIDER_DEFAULTS.alias}  `);
 }
 
 function reopenArgs({ relaunch, state }: Reopen): readonly string[] {

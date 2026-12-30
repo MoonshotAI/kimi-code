@@ -1,6 +1,6 @@
 import { read, say, withUsage } from '@moonshot-ai/testkit/model';
 
-import { expect, expectCompactionChain, expectSummary, scenario } from '../../support/scenario';
+import { DEFAULT_MODEL, expect, expectCompactionChain, expectSummary, modelConfig, scenario } from '../../support/scenario';
 
 const windows = [
   { size: 131_072, ratio: 0.7, reserve: 50_000, threshold: 81_072 },
@@ -22,7 +22,7 @@ for (const { size, ratio, reserve, threshold } of windows) {
     {
       workspace: { 'east.txt': 'Eastbound E19\n', 'west.txt': 'Westbound W45\n' },
       config: {
-        models: { testkit: { provider: 'testkit', model: 'testkit-model', maxContextSize: size } },
+        models: { testkit: { ...modelConfig(DEFAULT_MODEL), maxContextSize: size } },
         loopControl: {
           compaction_trigger_ratio: ratio,
           ...(reserve === undefined ? {} : { reserved_context_size: reserve }),

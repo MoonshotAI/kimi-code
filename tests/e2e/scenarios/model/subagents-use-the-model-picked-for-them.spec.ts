@@ -1,6 +1,6 @@
 import { agent, say } from '@moonshot-ai/testkit/model';
 
-import { expect, scenario } from '../../support/scenario';
+import { DEFAULT_MODEL, expect, scenario } from '../../support/scenario';
 
 const HELPER = 'Helper Model';
 
@@ -24,13 +24,13 @@ scenario(
     await product.waitIdle();
     await product.expectReply('The helper counted 42 files.');
     expect(model.requests('subagent').map((request) => request.view.model), '首次子 agent 请求使用为它单独选的模型').toEqual(['testkit-helper']);
-    expect(model.requests('main').map((request) => request.view.model), '单独选择子 agent 模型不改变主通道模型').toEqual(['testkit-model', 'testkit-model']);
+    expect(model.requests('main').map((request) => request.view.model), '单独选择子 agent 模型不改变主通道模型').toEqual([DEFAULT_MODEL.modelName, DEFAULT_MODEL.modelName]);
 
     await product.restart();
     await product.send('Count them once more with a subagent.');
     await product.waitIdle();
     await product.expectReply('The helper counted 43 files.');
     expect(model.requests('subagent').map((request) => request.view.model), '重启后子 agent 仍使用单独选的模型').toEqual(['testkit-helper', 'testkit-helper']);
-    expect(model.requests('main').map((request) => request.view.model), '重启后主通道仍使用原来的模型').toEqual(['testkit-model', 'testkit-model', 'testkit-model', 'testkit-model']);
+    expect(model.requests('main').map((request) => request.view.model), '重启后主通道仍使用原来的模型').toEqual([DEFAULT_MODEL.modelName, DEFAULT_MODEL.modelName, DEFAULT_MODEL.modelName, DEFAULT_MODEL.modelName]);
   },
 );

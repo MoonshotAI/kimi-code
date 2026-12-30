@@ -132,6 +132,8 @@ export interface RequestView {
   readonly stream: boolean;
   readonly system: string;
   readonly tools: readonly ViewTool[];
+  /** Tools the model loaded on demand; their definitions stand in the messages, not in the tool list. */
+  readonly loadedTools?: readonly ViewTool[];
   readonly messages: readonly ViewMessage[];
 }
 
@@ -166,6 +168,8 @@ export interface ModelRequest {
   readonly state: RequestState;
   readonly usage: Required<UsageSpec> | null;
   readonly tools: readonly string[];
+  /** Names of the tools the model loaded on demand up to this request. */
+  readonly loadedTools: readonly string[];
   readonly firstUserText: string;
   readonly userTextsSinceReply: readonly string[];
   readonly remindersSinceReply: readonly string[];

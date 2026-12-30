@@ -4,7 +4,7 @@ import { expect, scenario } from '../../support/scenario';
 
 scenario(
   'keeps the prompt cache prefix for a subagent that uses a tool and for the main agent around it, and starts the next subagent of the same type from the same instructions and tools',
-  { provider: { modelName: 'k3.1-pro' }, workspace: { 'notes.txt': 'launch on friday\n', 'agenda.txt': 'review on monday\n' } },
+  { workspace: { 'notes.txt': 'launch on friday\n', 'agenda.txt': 'review on monday\n' } },
   async ({ product, model, workspace }) => {
     model.script(agent({ prompt: 'Read notes.txt and report what it says.', description: 'read notes' }), say('The helper says the notes mention friday.'));
     model.lane('subagent').script(read('notes.txt'), say('notes.txt says launch on friday.'));

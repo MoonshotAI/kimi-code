@@ -13,7 +13,7 @@ import {
 import { pickedFields, promptSegment, type PromptPrefix } from '#/model/prompt-cache';
 import { asArray, asRecord, contentPartsOf, optionalString, stringOf } from '#/model/protocols/json';
 import { argumentsText } from '#/model/steps';
-import type { ErrorSpec, FinishSpec, ReplyStep, RequestView, ToolCallSpec, ViewCall, ViewMessage, ViewPart } from '#/model/types';
+import type { ErrorSpec, FinishSpec, ReplyStep, RequestView, ToolCallSpec, ViewCall, ViewMessage, ViewPart, ViewTool } from '#/model/types';
 import { textOfParts } from '#/model/view';
 
 export const openaiCodec: ProtocolCodec = {
@@ -214,8 +214,10 @@ function parseRequest(body: unknown): RequestView {
   const record = asRecord(body);
   const system: string[] = [];
   const messages: ViewMessage[] = [];
+  const loadedTools: ViewTool[] = [];
   for (const raw of asArray(record['messages'])) {
     const message = asRecord(raw);
+    loadedTools.push(...asArray(message['tools']).map(toolOf));
     const parts = contentParts(message['content']);
     const text = textOfParts(parts);
     switch (message['role']) {
@@ -244,12 +246,15 @@ function parseRequest(body: unknown): RequestView {
     model: optionalString(record['model']),
     stream: record['stream'] === true,
     system: system.join('\n'),
-    tools: asArray(record['tools']).map((tool) => {
-      const fn = asRecord(asRecord(tool)['function']);
-      return { name: stringOf(fn['name']), description: optionalString(fn['description']), parameters: fn['parameters'] };
-    }),
+    tools: asArray(record['tools']).map(toolOf),
+    loadedTools,
     messages,
   };
+}
+
+function toolOf(raw: unknown): ViewTool {
+  const fn = asRecord(asRecord(raw)['function']);
+  return { name: stringOf(fn['name']), description: optionalString(fn['description']), parameters: fn['parameters'] };
 }
 
 function callOf(raw: unknown): ViewCall {

@@ -1,8 +1,8 @@
 import { held, say } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest } from '../support/scenario';
+import { DEFAULT_MODEL, expect, selfTest } from '../support/scenario';
 
-const FIRST = 'testkit-model';
+const FIRST = DEFAULT_MODEL.modelName;
 const SECOND = 'Second Model';
 const TWO_MODELS = { config: { models: { second: { provider: 'testkit', model: 'testkit-second-model', maxContextSize: 262_144, displayName: SECOND } } } };
 
@@ -18,7 +18,7 @@ selfTest('switchModel', {
         await product.send('Who answers now?');
         await product.waitIdle();
         await product.expectReply('Answered by the second model.');
-        expect(model.requests('main').map((request) => request.view.model)).toEqual(['testkit-model', 'testkit-second-model']);
+        expect(model.requests('main').map((request) => request.view.model)).toEqual([DEFAULT_MODEL.modelName, 'testkit-second-model']);
       },
     },
     'switches back to the first model': {
@@ -32,7 +32,7 @@ selfTest('switchModel', {
         await product.send('Who answers now?');
         await product.waitIdle();
         await product.expectReply('Answered by the first model again.');
-        expect(model.requests('main').map((request) => request.view.model)).toEqual(['testkit-model', 'testkit-model']);
+        expect(model.requests('main').map((request) => request.view.model)).toEqual([DEFAULT_MODEL.modelName, DEFAULT_MODEL.modelName]);
       },
     },
     'switches back to the first model in an earlier session that the user left on the second one': {
@@ -50,7 +50,7 @@ selfTest('switchModel', {
         await product.send('Which model answers in the first session now?');
         await product.waitIdle();
         await product.expectReply('Back on the first model.');
-        expect(model.requests('main').at(-1)?.view.model).toBe('testkit-model');
+        expect(model.requests('main').at(-1)?.view.model).toBe(DEFAULT_MODEL.modelName);
       },
     },
     'switches to a model of another provider, so the next request goes there with that provider\'s key': {
@@ -81,7 +81,7 @@ selfTest('switchModel', {
         await product.send('Which model answers?');
         await product.waitIdle();
         await product.expectReply('Still the first model.');
-        expect(model.requests('main')[0]?.view.model).toBe('testkit-model');
+        expect(model.requests('main')[0]?.view.model).toBe(DEFAULT_MODEL.modelName);
       },
     },
     'fails for a model the configuration does not have': {
@@ -91,7 +91,7 @@ selfTest('switchModel', {
         await product.send('Which model answers?');
         await product.waitIdle();
         await product.expectReply('Still the only model.');
-        expect(model.requests('main')[0]?.view.model).toBe('testkit-model');
+        expect(model.requests('main')[0]?.view.model).toBe(DEFAULT_MODEL.modelName);
       },
     },
     'fails while a turn is running': {
@@ -104,7 +104,7 @@ selfTest('switchModel', {
         model.hold('busy').release();
         await product.waitIdle();
         await product.expectReply('Finished on the first model.');
-        expect(model.requests('main')[0]?.view.model).toBe('testkit-model');
+        expect(model.requests('main')[0]?.view.model).toBe(DEFAULT_MODEL.modelName);
       },
     },
   },

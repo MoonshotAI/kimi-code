@@ -429,7 +429,7 @@ export class FakeModelImpl implements FakeModel {
     }
     if (step.kind === 'error' || step.kind === 'network-error' || (step.kind === 'raw' && step.status >= 400)) this.cache.reject(record.index);
     if (step.kind === 'reply' && this.options.checkCalls !== false) {
-      for (const problem of callProblems(step, record.view.tools)) this.problem(`request #${record.index} (${lane.name}): ${problem}`);
+      for (const problem of callProblems(step, [...record.view.tools, ...(record.view.loadedTools ?? [])])) this.problem(`request #${record.index} (${lane.name}): ${problem}`);
     }
     if (step.kind === 'reply') this.sent.record(codec.name, record.view.model, step, (callIndex, call) => call.id ?? this.callId(record.index, callIndex), codec.name === 'anthropic' ? conversationOf(body) : undefined);
     record.playing(step);

@@ -6,7 +6,7 @@ const WINDOW = 131_072;
 
 scenario(
   'compacts and answers when the model runs out of its context window before writing anything',
-  { provider: { capabilities: ['thinking'], maxContextSize: WINDOW }, workspace: { 'east.txt': 'Eastbound E19\n' } },
+  { provider: { maxContextSize: WINDOW }, workspace: { 'east.txt': 'Eastbound E19\n' } },
   async ({ product, model }) => {
     const summary = 'The east route file was read; it says Eastbound E19.';
     const question = 'Which route should I take?';

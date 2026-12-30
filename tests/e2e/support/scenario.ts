@@ -66,6 +66,7 @@ import { startPrint } from '../surfaces/print';
 import { startTui } from '../surfaces/tui';
 import { startWeb, WebPageCheckFailure, type DesktopServer } from '../surfaces/web';
 import { checkBrowserToolResults } from './browser';
+import { scenarioModel } from './default-model';
 import { Diagnostics } from './diagnostics';
 import { FirstSendObserver } from './first-send';
 import { attachMetric } from './metrics';
@@ -129,6 +130,7 @@ export { OUTLIVES_THE_TERMINAL } from './outliving-command';
 export { DIRECT_TERMINAL_WRITE } from './direct-terminal-write';
 export { referencedSession } from './session-reference';
 import { reportedContext } from './context-usage';
+export { DEFAULT_MODEL, MODEL_WITHOUT_TOOL_LOADING, modelConfig, OTHER_KIMI_MODEL } from './default-model';
 export { reportedContext };
 export { feedbackArchive } from './feedback-archive';
 export { occupyImportedSession } from './imported-session';
@@ -153,7 +155,7 @@ export interface SurfaceOptions {
 
 const COMPACTION_REQUEST = 'Create a handoff summary for the';
 
-export type ScenarioProvider = Pick<FakeProviderOptions, 'type' | 'modelName' | 'capabilities' | 'maxContextSize'>;
+export type ScenarioProvider = Pick<FakeProviderOptions, 'type' | 'modelName' | 'capabilities' | 'maxContextSize' | 'supportEfforts' | 'defaultEffort'>;
 
 export interface ScenarioMcpServer {
   readonly tools: readonly FakeMcpTool[];
@@ -1080,7 +1082,7 @@ class ScenarioSession {
     const kimi = options.kimiAccount === undefined ? undefined : await startKimiServices({ accessToken: SIGNED_IN_TOKEN, model, ...options.accountWeb });
     this.kimi = kimi;
     this.kimiOnly = options.kimiAccount === 'only';
-    const defaults = mergeKimiConfig(options.promptPrediction === undefined ? { promptPrediction: { enabled: false } } : {}, mergeKimiConfig(this.kimiOnly ? {} : fakeModelConfig(model, options.provider), kimi === undefined ? {} : NO_AUTO_TITLES));
+    const defaults = mergeKimiConfig(options.promptPrediction === undefined ? { promptPrediction: { enabled: false } } : {}, mergeKimiConfig(this.kimiOnly ? {} : fakeModelConfig(model, scenarioModel(options.provider)), kimi === undefined ? {} : NO_AUTO_TITLES));
     let config = mergeKimiConfig(defaults, options.config ?? {});
     this.configuredModel = configuredModelOf(config);
     await writeKimiConfig(home.dataDir, config, options.configFile);

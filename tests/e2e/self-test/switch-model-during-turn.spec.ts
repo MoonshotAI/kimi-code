@@ -1,8 +1,8 @@
 import { held, say } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest } from '../support/scenario';
+import { DEFAULT_MODEL, expect, selfTest } from '../support/scenario';
 
-const FIRST = 'testkit-model';
+const FIRST = DEFAULT_MODEL.modelName;
 const SECOND = 'Second Model';
 const TWO_MODELS = { config: { models: { second: { provider: 'testkit', model: 'testkit-second-model', maxContextSize: 262_144, displayName: SECOND } } } };
 
@@ -23,7 +23,7 @@ selfTest('switchModelDuringTurn', {
         await product.send('Who answers now?');
         await product.waitIdle();
         await product.expectReply('Answered by the second model.');
-        expect(model.requests('main').map((request) => request.view.model)).toEqual(['testkit-model', 'testkit-second-model']);
+        expect(model.requests('main').map((request) => request.view.model)).toEqual([DEFAULT_MODEL.modelName, 'testkit-second-model']);
       },
     },
     'switches back to the first model in the same turn': {
@@ -39,7 +39,7 @@ selfTest('switchModelDuringTurn', {
         await product.send('Who answers now?');
         await product.waitIdle();
         await product.expectReply('Answered by the first model again.');
-        expect(model.requests('main').map((request) => request.view.model)).toEqual(['testkit-model', 'testkit-model']);
+        expect(model.requests('main').map((request) => request.view.model)).toEqual([DEFAULT_MODEL.modelName, DEFAULT_MODEL.modelName]);
       },
     },
   },
@@ -55,7 +55,7 @@ selfTest('switchModelDuringTurn', {
         model.hold('first').release();
         await product.waitIdle();
         await product.expectReply('Still the first model.');
-        expect(model.requests('main').map((request) => [request.view.model, request.state])).toEqual([['testkit-model', 'finished']]);
+        expect(model.requests('main').map((request) => [request.view.model, request.state])).toEqual([[DEFAULT_MODEL.modelName, 'finished']]);
       },
     },
     'fails when no turn is running': {
@@ -66,7 +66,7 @@ selfTest('switchModelDuringTurn', {
         await product.send('Which model answers?');
         await product.waitIdle();
         await product.expectReply('Still the first model.');
-        expect(model.requests('main')[0]?.view.model).toBe('testkit-model');
+        expect(model.requests('main')[0]?.view.model).toBe(DEFAULT_MODEL.modelName);
       },
     },
   },

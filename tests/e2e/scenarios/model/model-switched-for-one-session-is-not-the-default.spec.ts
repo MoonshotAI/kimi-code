@@ -1,6 +1,6 @@
 import { say } from '@moonshot-ai/testkit/model';
 
-import { expect, scenario } from '../../support/scenario';
+import { DEFAULT_MODEL, expect, scenario } from '../../support/scenario';
 
 const SPARE = 'Spare Model';
 
@@ -31,6 +31,6 @@ scenario(
     expect(
       model.requests('main').map((request) => request.view.model),
       '只在本会话切换的模型重启后仍留在这个会话里，另开的终端用默认模型',
-    ).toEqual(['testkit-spare', 'testkit-spare', 'testkit-model']);
+    ).toEqual(['testkit-spare', 'testkit-spare', DEFAULT_MODEL.modelName]);
   },
 );

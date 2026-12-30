@@ -1,6 +1,6 @@
 import { agent, held, say } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest } from '../support/scenario';
+import { DEFAULT_MODEL, expect, selfTest } from '../support/scenario';
 
 const HELPER = 'Helper Model';
 const TWO_MODELS = { config: { models: { helper: { provider: 'testkit', model: 'testkit-helper', maxContextSize: 262_144, displayName: HELPER } } } };
@@ -17,7 +17,7 @@ selfTest('setSubagentModel', {
         await product.waitIdle();
         await product.expectReply('Counted.');
         expect(model.requests('subagent').map((request) => request.view.model)).toEqual(['testkit-helper']);
-        expect(model.requests('main').map((request) => request.view.model)).toEqual(['testkit-model', 'testkit-model']);
+        expect(model.requests('main').map((request) => request.view.model)).toEqual([DEFAULT_MODEL.modelName, DEFAULT_MODEL.modelName]);
       },
     },
   },
@@ -31,7 +31,7 @@ selfTest('setSubagentModel', {
         await product.send('Count the files with a subagent.');
         await product.waitIdle();
         await product.expectReply('Counted.');
-        expect(model.requests('subagent').map((request) => request.view.model)).toEqual(['testkit-model']);
+        expect(model.requests('subagent').map((request) => request.view.model)).toEqual([DEFAULT_MODEL.modelName]);
       },
     },
     'fails for the model subagents already use': {

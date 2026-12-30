@@ -7,6 +7,7 @@ import { WebSocket } from 'ws';
 
 import { TestkitError } from '#/errors';
 import { createFakeModel } from '#/model/fake-model';
+import { kimiModel } from '#/model/kimi-models';
 import { say } from '#/model/steps';
 import {
   createKimiServices,
@@ -341,7 +342,7 @@ describe('fake Kimi services: device sign-in', () => {
     const workspaces = await get('/workspaces');
     const refused = await get('/me', 'other');
 
-    expect(await models.json()).toEqual({ data: [{ id: 'kimi-testkit', display_name: 'Kimi testkit', limit: { context: 131072 } }] });
+    expect(await models.json()).toEqual({ data: [kimiModel('k3.2-flash')] });
     expect(await profile.json()).toEqual({ user_id: 'testkit-user', nickname: 'Testkit User', status: 'active', user_level: 20, user_level_name: 'Member' });
     expect(await workspaces.json()).toEqual({ workspaces: [{ type: 'personal', current: true, user: { nickname: 'Testkit User' }, roles: [] }] });
     expect(refused.status).toBe(401);
@@ -551,7 +552,7 @@ describe('fake Kimi services: model calls', () => {
     const expired = await chat(services, 'signed-in');
 
     expect(answered.status).toBe(200);
-    expect(await answered.json()).toMatchObject({ object: 'chat.completion', model: 'kimi-testkit' });
+    expect(await answered.json()).toMatchObject({ object: 'chat.completion', model: services.modelName });
     expect(expired.status).toBe(401);
     expect(model.requests()).toHaveLength(1);
     expect(services.requests('model').map((request) => request.authorization)).toEqual(['Bearer signed-in', 'Bearer signed-in']);

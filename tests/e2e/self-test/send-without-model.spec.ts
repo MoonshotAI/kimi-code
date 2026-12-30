@@ -1,6 +1,6 @@
 import { held, say } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest } from '../support/scenario';
+import { DEFAULT_MODEL, expect, selfTest } from '../support/scenario';
 
 const QUESTION = 'Who answers now?';
 
@@ -13,12 +13,12 @@ selfTest('sendWithoutModel', {
         await product.deleteProvider('Alt Lab');
         await product.sendWithoutModel(QUESTION);
         expect(model.requests('main')).toHaveLength(0);
-        await product.switchModel('testkit-model');
+        await product.switchModel(DEFAULT_MODEL.modelName);
         model.script(say('The default model answers.'));
         await product.submit(QUESTION);
         await product.waitIdle();
         await product.expectReply('The default model answers.');
-        expect(model.requests('main')[0]?.view.model).toBe('testkit-model');
+        expect(model.requests('main')[0]?.view.model).toBe(DEFAULT_MODEL.modelName);
       },
     },
   },

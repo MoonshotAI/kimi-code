@@ -1,10 +1,10 @@
 import { finishWith, say, withUsage } from '@moonshot-ai/testkit/model';
 
-import { expect, expectSummary, scenario } from '../../support/scenario';
+import { DEFAULT_MODEL, expect, expectSummary, modelConfig, scenario } from '../../support/scenario';
 
 scenario(
   'keeps a pending correction outside both summary attempts when a nearly full window truncates the first summary',
-  { config: { models: { testkit: { provider: 'testkit', model: 'testkit-model', maxContextSize: 131_072 } } } },
+  { config: { models: { testkit: { ...modelConfig(DEFAULT_MODEL), maxContextSize: 131_072 } } } },
   async ({ product, model }) => {
     const task = 'Prepare a plan for the regional release.';
     const correction = 'Exclude the north coast and keep the inland route.';

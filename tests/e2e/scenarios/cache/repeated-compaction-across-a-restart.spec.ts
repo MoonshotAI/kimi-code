@@ -1,6 +1,6 @@
 import { read, say, withUsage } from '@moonshot-ai/testkit/model';
 
-import { expect, expectCompactionChain, expectSummary, expectTrailingStub, scenario } from '../../support/scenario';
+import { DEFAULT_MODEL, expect, expectCompactionChain, expectSummary, expectTrailingStub, modelConfig, scenario } from '../../support/scenario';
 
 const files = { 'a.txt': 'Batch A92\n', 'b.txt': 'Batch B31\n', 'c.txt': 'Batch C76\n' };
 const summaries = ['First batch indexed.', 'Two batches indexed.', 'Index covers all batches.'];
@@ -11,7 +11,7 @@ for (const size of [131_072, 262_144]) {
     {
       workspace: files,
       config: {
-        models: { testkit: { provider: 'testkit', model: 'testkit-model', maxContextSize: size } },
+        models: { testkit: { ...modelConfig(DEFAULT_MODEL), maxContextSize: size } },
         loopControl: { compaction_trigger_ratio: 0.5 },
       },
     },

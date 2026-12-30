@@ -1,6 +1,6 @@
 import { say } from '@moonshot-ai/testkit/model';
 
-import { deviceHeaderNames, expect, scenario } from '../../support/scenario';
+import { DEFAULT_MODEL, deviceHeaderNames, expect, scenario } from '../../support/scenario';
 
 const ALT_MODEL = 'Alt Seven';
 const FIRST = 'Summarise the open pull requests.';
@@ -37,12 +37,12 @@ scenario(
     await product.sendWithoutModel(AFTER_DELETE);
     expect(model.requests('main'), '删除服务商后未选模型时不发请求').toHaveLength(2);
 
-    await product.switchModel('testkit-model');
+    await product.switchModel(DEFAULT_MODEL.modelName);
     await product.submit(AFTER_DELETE);
     await product.waitIdle();
     await product.expectReply('The default model is listening.');
     const last = model.requests('main').at(-1);
-    expect(last?.view.model, '选回默认模型后消息发给默认模型').toBe('testkit-model');
+    expect(last?.view.model, '选回默认模型后消息发给默认模型').toBe(DEFAULT_MODEL.modelName);
     expect(last?.authorization, '选回默认模型后使用默认服务商的密钥').toMatch(/ sk-testkit$/);
   },
 );

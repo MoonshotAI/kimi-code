@@ -6,7 +6,7 @@ const summary = 'The user asked to read notes.txt, which says launch on friday.'
 
 scenario(
   'keeps the prompt cache prefix when the context grows past the compaction trigger in the middle of a turn',
-  { provider: { modelName: 'k3.1-pro' }, workspace: { 'notes.txt': 'launch on friday\n' }, config: { loopControl: { compaction_trigger_ratio: 0.5 } } },
+  { workspace: { 'notes.txt': 'launch on friday\n' }, config: { loopControl: { compaction_trigger_ratio: 0.5 } } },
   async ({ product, model, workspace }) => {
     model.script(say('Ready.'));
     await product.send('Get ready.');

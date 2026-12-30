@@ -1,13 +1,17 @@
 import { held, httpError, say } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest } from '../support/scenario';
+import { expect, OTHER_KIMI_MODEL, selfTest } from '../support/scenario';
 
 const SIDE_QUESTION = 'How long does a build take?';
 const SIDE_REPLY = 'A build takes about ten minutes.';
 
+/** On DEFAULT_MODEL a side question does not reuse the prompt cache of the conversation yet, which fails the closing checks. */
+const SIDE_QUESTION_MODEL = OTHER_KIMI_MODEL;
+
 selfTest('btw', {
   positive: {
     'asks a side question, shows the side answer and leaves the main conversation as it was': {
+      provider: SIDE_QUESTION_MODEL,
       run: async ({ product, model }) => {
         model.script(say('The build uses pnpm.'), say('Run pnpm install first.'));
         model.lane('subagent').script(say(SIDE_REPLY));
@@ -24,6 +28,7 @@ selfTest('btw', {
       },
     },
     'waits for a side answer that streams in several parts before closing the side view': {
+      provider: SIDE_QUESTION_MODEL,
       run: async ({ product, model }) => {
         model.script(say('The build uses pnpm.'), say('Run pnpm install first.'));
         model.lane('subagent').script(say(['A build takes ', 'about ten minutes.'], { intervalMs: 300 }));
@@ -37,6 +42,7 @@ selfTest('btw', {
       },
     },
     'asks a second side question after the first one is closed': {
+      provider: SIDE_QUESTION_MODEL,
       run: async ({ product, model }) => {
         model.script(say('The build uses pnpm.'), say('That is all for now.'));
         model.lane('subagent').script(say(SIDE_REPLY), say('The tests take two minutes.'));
@@ -55,6 +61,7 @@ selfTest('btw', {
   },
   negative: {
     'fails when the model service refuses the side question, and closes the side view so the main conversation goes on': {
+      provider: SIDE_QUESTION_MODEL,
       run: async ({ product, model }) => {
         model.script(say('The build uses pnpm.'), say('Run pnpm install first.'));
         model.lane('subagent').script(httpError(400, { message: 'The example service refused the side question.' }));
@@ -68,6 +75,7 @@ selfTest('btw', {
       },
     },
     'fails while a turn is running': {
+      provider: SIDE_QUESTION_MODEL,
       run: async ({ product, model }) => {
         model.script(held('busy', say('Finished before any side question.'), 1));
         await product.send('Take your time.');

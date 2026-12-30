@@ -1,23 +1,13 @@
 import { say } from '@moonshot-ai/testkit/model';
 
-import { expect, scenario } from '../../support/scenario';
+import { DEFAULT_MODEL, expect, modelConfig, scenario } from '../../support/scenario';
 
 scenario(
   'keeps the prompt cache prefix, the thinking effort and the permission mode when the user refreshes the page between two turns',
   {
     onlyOn: ['web'],
     reason: 'Only Web has a page to refresh; Desktop reloads its window only from its native View menu.',
-    config: {
-      models: {
-        testkit: {
-          provider: 'testkit',
-          model: 'testkit-model',
-          maxContextSize: 262_144,
-          capabilities: ['thinking'],
-          extra: { support_efforts: ['low', 'high'], default_effort: 'low' },
-        },
-      },
-    },
+    config: { models: { testkit: { ...modelConfig(DEFAULT_MODEL), defaultEffort: 'low' } } },
   },
   async ({ product, model }) => {
     model.script(say('Thought hard about the plan.'), say('I will go on without asking.'), say('Still thinking hard on my own.'));
