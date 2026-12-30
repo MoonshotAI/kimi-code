@@ -4,4 +4,4 @@
 "kimi-code-app": patch
 ---
 
-Automatically remove clean closed worktrees and unreferenced `.tower/worktrees/` leftovers once every mission in the wave is merged or abandoned (without `force` or touching open-mission worktrees), while keeping manual `tower.teardown()` for partial cleanup.
+Tower wave-close worktree auto-cleanup (`tower.merge` / abandon closing all missions, clean closed and `.tower/worktrees/` orphan worktrees, non-force removal, dirty/symlink guards) and manual `tower.teardown()` partial cleanup.
