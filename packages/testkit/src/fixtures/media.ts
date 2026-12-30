@@ -41,6 +41,13 @@ export function mp4Video(seconds: number): Buffer {
   return Buffer.concat([mp4Header(), movie]);
 }
 
+/** A screen recording of a Mac or a video of an iPhone: the boxes of an `.mp4`, but the header names the QuickTime format. */
+export function quickTimeVideo(seconds: number): Buffer {
+  const video = mp4Video(seconds);
+  video.write('qt  ', 8, 'ascii');
+  return video;
+}
+
 function mp4Box(type: string, ...content: readonly Buffer[]): Buffer {
   const head = Buffer.alloc(8);
   head.writeUInt32BE(head.length + content.reduce((total, part) => total + part.length, 0), 0);

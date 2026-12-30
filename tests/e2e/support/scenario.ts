@@ -144,7 +144,7 @@ export { ACCOUNT_FLASH, ACCOUNT_PRO } from './account-models';
 export { deviceHeaderNames, KIMI, PROTOCOLS, RESPONSES, type ProtocolCase } from './protocols';
 export type { SecondTerminal };
 
-export { mp4Video, solidPng } from '@moonshot-ai/testkit/fixtures';
+export { mp4Video, quickTimeVideo, solidPng } from '@moonshot-ai/testkit/fixtures';
 export { TIMEOUTS };
 export { offersPluginSkill, publishPlugin, RELEASE_BOARD, RELEASE_BOARD_GRANTS, type MarketplacePlugin } from './plugins';
 export const localPageUrl = (path: string): string => pathToFileURL(path).href;

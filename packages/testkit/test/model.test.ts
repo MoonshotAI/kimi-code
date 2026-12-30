@@ -7,6 +7,7 @@ import type { ChatCompletionChunk, ChatCompletionMessageParam } from 'openai/res
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { FakeModelClosedError, FakeModelVerificationError, TestkitError } from '#/errors';
+import { mp4Video, quickTimeVideo } from '#/fixtures/media';
 import { deferred } from '#/fixtures/wait';
 import { requestCost } from '#/model/cost';
 import { createFakeModel, type FakeModel } from '#/model/fake-model';
@@ -239,6 +240,18 @@ describe('file uploads', () => {
     ]);
     expect(model.uploads()[0]?.contentType).toContain('multipart/form-data');
     expect(await client.files.retrieve('file-0')).toMatchObject({ id: 'file-0', status: 'ready' });
+    model.verify();
+  });
+
+  it('refuses a QuickTime video under any name that does not end in .mp4, as the real service does', async () => {
+    const model = fakeModel();
+    const send = (name: string, bytes: Buffer) =>
+      clientOf(model).files.create({ file: new File([new Uint8Array(bytes)], name, { type: 'video/quicktime' }), purpose: 'video' as never });
+
+    expect(await send('clip.mov', quickTimeVideo(6))).toMatchObject({ status: 'error', status_details: 'parsing failed' });
+    expect(await send('clip.mov.mp4', quickTimeVideo(6))).toMatchObject({ status: 'ready' });
+    expect(await send('clip.mov', mp4Video(6))).toMatchObject({ status: 'ready' });
+    expect(model.uploads().map(({ state }) => state)).toEqual(['rejected', 'stored', 'stored']);
     model.verify();
   });
 
