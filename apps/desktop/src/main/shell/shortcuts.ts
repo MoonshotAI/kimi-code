@@ -4,7 +4,7 @@ import { bindingToAccelerator } from './menu';
 import { getMainWindow, sendToRenderer } from '../window/window-registry';
 import { isRendererReady, showMainWindow } from '../window/main-window';
 import { log } from '../diagnostics/log';
-import { isScreenshotShortcutEnabled } from '../release/release-channel';
+import { isScreenshotCaptureSupported, isScreenshotShortcutEnabled } from '../release/release-channel';
 import { trackDesktopEvent } from '../diagnostics/track';
 import { noteHotkeyTrigger, captureScreenshot } from '../screenshot/controller';
 import { IPC } from '../ipc/ipc-channels';
@@ -56,7 +56,7 @@ function deactivateAll(): void {
 }
 
 function activate(action: GlobalShortcutAction, binding: string): GlobalShortcutResult {
-  if (action === 'captureScreenshot' && !isScreenshotShortcutEnabled(app.getVersion())) {
+  if (action === 'captureScreenshot' && (!isScreenshotCaptureSupported(app.isPackaged) || !isScreenshotShortcutEnabled(app.getVersion()))) {
     log.warn(`[kimi-desktop] screenshot global shortcut is disabled on this build (${app.getVersion()})`);
     return { ok: false, reason: 'channel-disabled' };
   }

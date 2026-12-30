@@ -149,6 +149,15 @@ describe('keyboard shortcuts', () => {
     expect(bridge.hideWindow).toHaveBeenCalledTimes(1);
   });
 
+  it('leaves the screenshot shortcut alone where screenshots are unsupported', () => {
+    const { view, press } = mountActions();
+    expect(press('S', 'KeyS', { shiftKey: true }).defaultPrevented).toBe(true);
+    expect(view.captureScreenshot).toHaveBeenCalledTimes(1);
+    (window as unknown as { kimiDesktop: { isScreenshotSupported: () => boolean } }).kimiDesktop.isScreenshotSupported = () => false;
+    expect(press('S', 'KeyS', { shiftKey: true }).defaultPrevented).toBe(false);
+    expect(view.captureScreenshot).toHaveBeenCalledTimes(1);
+  });
+
   it('ignores session shortcuts when no session is open', () => {
     const { press } = mountActions();
     press('a', 'KeyA', { altKey: true });
@@ -266,12 +275,13 @@ describe('the application menu', () => {
 describe('screenshots', () => {
   const shot = (captureId: string) => ({ status: 'ok', pngBytes: new Uint8Array([1, 2]), comment: ' look here ', captureId });
 
-  function mountScreenshots() {
+  function mountScreenshots(supported = true) {
     const ready = ref(true);
     const composer = { hasInsertableComposer: () => ready.value, insertScreenshotAnnotation: vi.fn((_file: File, _comment: string) => true), focusComposer: vi.fn() };
     const handlers = {} as { hotkey: () => void; result: (result: unknown) => void };
     const captureScreenshot = vi.fn();
     vi.stubGlobal('kimiDesktop', {
+      isScreenshotSupported: () => supported,
       captureScreenshot,
       onScreenshotHotkey: (cb: () => void) => { handlers.hotkey = cb; return () => {}; },
       onScreenshotHotkeyResult: (cb: (result: unknown) => void) => { handlers.result = cb; return () => {}; },
@@ -291,6 +301,12 @@ describe('screenshots', () => {
     await first;
     expect(composer.insertScreenshotAnnotation).toHaveBeenCalledWith(expect.any(File), 'look here');
     expect(composer.focusComposer).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not start a capture where screenshots are unsupported', async () => {
+    const { bridge, hook } = mountScreenshots(false);
+    await hook.captureScreenshot();
+    expect(bridge.captureScreenshot).not.toHaveBeenCalled();
   });
 
   it('holds a hotkey screenshot for the session it was taken in', async () => {

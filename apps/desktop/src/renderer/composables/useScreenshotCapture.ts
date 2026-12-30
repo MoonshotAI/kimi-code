@@ -11,6 +11,7 @@ type ScreenshotCaptureBridgeResult =
   | { status: 'error'; reason: string; captureId?: string };
 
 interface ScreenshotBridge {
+  isScreenshotSupported?: () => boolean;
   captureScreenshot?: () => Promise<ScreenshotCaptureBridgeResult>;
   onScreenshotHotkey?: (cb: () => void) => () => void;
   onScreenshotHotkeyResult?: (cb: (result: ScreenshotCaptureBridgeResult) => void) => () => void;
@@ -27,7 +28,8 @@ function captureBridge(): ScreenshotBridge | undefined {
 }
 
 export function canCaptureScreenshot(): boolean {
-  return typeof captureBridge()?.captureScreenshot === 'function';
+  const bridge = captureBridge();
+  return typeof bridge?.captureScreenshot === 'function' && bridge.isScreenshotSupported?.() !== false;
 }
 
 export function useScreenshotCapture({ composer, t }: { composer: () => ScreenshotComposer | null; t: Translator }) {
@@ -87,7 +89,7 @@ export function useScreenshotCapture({ composer, t }: { composer: () => Screensh
 
   async function captureScreenshot(): Promise<void> {
     const bridge = captureBridge();
-    if (typeof bridge?.captureScreenshot !== 'function' || screenshotInFlight) return;
+    if (typeof bridge?.captureScreenshot !== 'function' || !canCaptureScreenshot() || screenshotInFlight) return;
     const targetSessionId = activeSessionId.value;
     screenshotInFlight = true;
     try {

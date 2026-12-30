@@ -12,9 +12,10 @@ const noteHotkeyTrigger = vi.fn();
 const captureScreenshot = vi.fn<() => Promise<unknown>>();
 const trackDesktopEvent = vi.fn();
 let appVersion = '1.0.1';
+let appPackaged = true;
 
 vi.mock('electron', () => ({
-  app: { focus, getVersion: () => appVersion },
+  app: { focus, getVersion: () => appVersion, get isPackaged() { return appPackaged; } },
   globalShortcut: { register, unregister, unregisterAll },
 }));
 
@@ -66,7 +67,9 @@ async function importShortcuts(): Promise<typeof import('../../../src/main/shell
 
 beforeEach(() => {
   vi.resetModules();
+  vi.unstubAllEnvs();
   appVersion = '1.0.1';
+  appPackaged = true;
   register.mockReset();
   unregister.mockReset();
   unregisterAll.mockReset();
@@ -400,6 +403,23 @@ describe('capture-screenshot shortcut release gate', () => {
     const { setGlobalShortcutForAction } = await importShortcuts();
     expect(setGlobalShortcutForAction('captureScreenshot', SHOT_BINDING)).toEqual({ ok: false, reason: 'channel-disabled' });
     expect(register).not.toHaveBeenCalled();
+  });
+
+  it('refuses capture registration on development builds', async () => {
+    appPackaged = false;
+    vi.stubEnv('KIMI_SCREENSHOT_FAKE_FRAME', '');
+    const { setGlobalShortcutForAction } = await importShortcuts();
+    expect(setGlobalShortcutForAction('captureScreenshot', SHOT_BINDING)).toEqual({ ok: false, reason: 'channel-disabled' });
+    expect(register).not.toHaveBeenCalled();
+  });
+
+  it('registers capture on development builds that use fake frames', async () => {
+    appPackaged = false;
+    vi.stubEnv('KIMI_SCREENSHOT_FAKE_FRAME', '1');
+    const { setGlobalShortcutForAction } = await importShortcuts();
+    register.mockReturnValue(true);
+    expect(setGlobalShortcutForAction('captureScreenshot', SHOT_BINDING)).toEqual({ ok: true });
+    expect(register).toHaveBeenCalledWith(SHOT_ACCEL, expect.any(Function));
   });
 
   it('still registers summonApp on canary builds', async () => {
