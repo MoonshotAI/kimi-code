@@ -461,6 +461,7 @@ export class ConversationFeed implements IDisposable {
         return;
       case 'llm.delta.part':
         this.trackStreamPart(event, now);
+        if (this.liveTarget(event.turnId)?.turn.retry?.delay_ms === 0) this.applyCanonical(event, now);
         this.onStreamPart(event.turnId, event.block, event.part);
         return;
       case 'llm.delta.timing': {

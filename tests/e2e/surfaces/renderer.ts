@@ -25,6 +25,7 @@ import {
   namesFile,
   PERMISSION_MODE_NAMES,
   QUESTION_PENDING,
+  type RetryingOptions,
   UnexpectedTranscriptText,
   waitOutcome,
   wantedOutput,
@@ -319,6 +320,7 @@ const STOP_MARK_QUIET_MS = 200;
 const CONTINUE = 'Continue';
 const QUEUE_WAITING = /\d+ waiting to send$/;
 const RETRYING = /Retrying \((\d+)\/\d+\)/;
+const STILL_RETRYING_MS = 1_000;
 const MESSAGE_TIME = '.msg-time';
 const DEFAULT_WINDOW = FAKE_PROVIDER_DEFAULTS.maxContextSize;
 const QUEUE_REMOVE = 'Remove';
@@ -2232,7 +2234,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.waitForSteer('steerQueued()', latest, text);
   }
 
-  async expectRetrying(attempt: number): Promise<void> {
+  async expectRetrying(attempt: number, options: RetryingOptions = {}): Promise<void> {
+    if (options.still === true) return this.expectStillRetrying(attempt);
     const seen: string[] = [];
     const note = (text: string): void => {
       const match = RETRYING.exec(text);
@@ -2246,6 +2249,21 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       return (await this.idle()) ? ('over' as const) : undefined;
     });
     if (outcome === 'over') throw new Error(`expectRetrying() wanted the conversation to say it is making attempt ${attempt}, but the turn ended after it showed ${seen.length === 0 ? 'no retry' : JSON.stringify(seen)}.\n${await this.describe()}`);
+  }
+
+  private async expectStillRetrying(attempt: number): Promise<void> {
+    let since: number | undefined;
+    const outcome = await this.wait(`the conversation to keep saying that it is making attempt ${attempt}`, async () => {
+      const shown = await this.page.getByText(RETRYING).filter({ visible: true }).allTextContents();
+      if (!shown.some((text) => RETRYING.exec(squashed(text))?.[1] === String(attempt))) {
+        if (since !== undefined) return 'gone' as const;
+        return (await this.idle()) ? ('over' as const) : undefined;
+      }
+      since ??= performance.now();
+      return performance.now() - since >= STILL_RETRYING_MS ? ('shown' as const) : undefined;
+    });
+    if (outcome === 'shown') return;
+    throw new Error(`expectRetrying() wanted the conversation to keep saying that it is making attempt ${attempt}, but ${outcome === 'gone' ? 'the notice went away' : 'the turn ended without it'}.\n${await this.describe()}`);
   }
 
   async expectContextUsage(tokens: number, window: number = DEFAULT_WINDOW): Promise<void> {

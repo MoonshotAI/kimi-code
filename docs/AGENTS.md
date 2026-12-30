@@ -4,7 +4,7 @@
 
 - 新增页面时，在 `docs/.vitepress/config.ts` 里为两种语言都加上侧边栏入口，否则读者从导航里找不到它。
 - 改 H1、导航标签或页面路径时，同时改两种语言、`config.ts` 的侧边栏和跳转，并搜索仓库里的旧路径。
-- 外部 agent 接入 Kimi Code 的中英文用户指南放在 `docs/{en,zh}/customization/other-agents.md`。`skills/use-kimi-code/SKILL.md` 是跨版本的公开技能，构建时复制到 `/skills/use-kimi-code.md`。`packages/kap-server/docs/kap.md` 是与运行版本匹配的 KAP 协议指南，由服务通过 `GET /api/v1/kap.md` 提供。公开技能里不要写具体端点的载荷，让 agent 从运行中的服务读取 API 用法（`GET /api/v1/kap.md`）和字段定义（`GET /openapi.json`）。
+- 外部 agent 接入 Kimi Code 的中英文用户指南放在 `docs/{en,zh}/customization/other-agents.md`。`skills/use-kimi-code/SKILL.md` 与 `skills/create-kimi-plugin/SKILL.md`（含 `skills/create-kimi-plugin/references/kimi-plugin.d.ts`）是跨版本的公开技能，构建时复制到 `/skills/use-kimi-code.md`、`/skills/create-kimi-plugin.md` 与 `/skills/create-kimi-plugin/references/`。`packages/kap-server/docs/kap.md` 是与运行版本匹配的 KAP 协议指南，由服务通过 `GET /api/v1/kap.md` 提供。公开技能里不要写具体端点的载荷，让 agent 从运行中的服务读取 API 用法（`GET /api/v1/kap.md`）和字段定义（`GET /openapi.json`）。
 
 ## 唯一依据
 
