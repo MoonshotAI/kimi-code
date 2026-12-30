@@ -115,7 +115,7 @@ timeout = 5
 | [`thinking`](#thinking) | `table` | — | 思考模式默认参数 |
 | [`loop_control`](#loop-control) | `table` | — | Agent 循环控制参数 |
 | [`auto_review`](#auto-review) | `table` | — | “Ask When Needed”和“Never Ask”模式下的实验性 LLM 复核 |
-| [`prompt_prediction`](#prompt-prediction) | `table` | `{ enabled: true }` | 下一条提示词预测（空输入框中的占位建议） |
+| [`prompt_prediction`](#prompt-prediction) | `table` | `{ enabled: true }`（仅 TUI / Web / 桌面端默认开启） | 下一条提示词预测（空输入框中的占位建议） |
 | [`task`](#task) | `table` | — | 后台任务与 Tower Agent 运行参数；`background` 为 legacy 配置节名称 |
 | [`tools`](#tools) | `table` | — | 全局工具开关 |
 | [`skills`](#skills) | `table` | — | 按名称或路径禁用 Skill |
