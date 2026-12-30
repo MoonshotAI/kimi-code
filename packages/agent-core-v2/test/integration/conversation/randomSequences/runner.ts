@@ -1165,7 +1165,7 @@ export class Conversation {
       messages: [],
     });
     return planCompactionCut(history, {
-      postCompactionBudget: strategy.postCompactionMessageBudget(Math.max(requestOverhead, previewOverhead)),
+      postCompactionBudget: strategy.postCompactionMessageBudget(Math.max(requestOverhead, previewOverhead), 'window'),
       keepThinking: shouldKeepUnsignedThinking(loop),
       requiresSignedToolThinking,
       hasUnloadedDynamicToolCall:

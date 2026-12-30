@@ -70,6 +70,7 @@ describe('RuntimeCompactionStrategy', () => {
 
     expect(strategy.retentionStrategy).toBe(custom);
     expect(strategy.postCompactionMessageBudget(5_000)).toBe(75_000);
+    expect(strategy.postCompactionMessageBudget(5_000, 'window')).toBe(85_000);
     expect(new RuntimeCompactionStrategy(() => context).retentionStrategy.id).toBe(HEAD_TAIL_RETENTION_STRATEGY_ID);
   });
 });
