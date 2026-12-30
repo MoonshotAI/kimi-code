@@ -393,7 +393,7 @@
     "packages/node-sdk/src/v2/session-wiring.ts": 3
   },
   "typescript/no-extraneous-class": {
-    "apps/desktop/src/renderer/markdown/lib/markdownWorkers.test.ts": 3,
+    "apps/desktop/src/renderer/markdown/lib/markdownWorkers.test.ts": 2,
     "apps/desktop/tests/main/browser/browser-annotations.test.ts": 3,
     "apps/desktop/tests/main/browser/browser-link-click-script.test.ts": 1,
     "apps/desktop/tests/main/browser/browser-page.test.ts": 2,
