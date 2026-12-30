@@ -1,7 +1,5 @@
 import { grandTotal, inputTotal, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 
-export const COMPACTION_COMPLETION_BUDGET_MARGIN_RATIO = 0.02;
-
 export function compactionRequestBudget(input: {
   readonly anchorUsage: TokenUsage | undefined;
   readonly includeAnchorOutput?: boolean;
@@ -23,7 +21,7 @@ export function compactionRequestBudget(input: {
   const completionBase = measured ?? input.estimatedRequestTokens;
   const estimatedTokens = Math.max(completionBase, input.estimatedRequestTokens);
   const usedTokens = Number.isFinite(input.maxTokens) && input.maxTokens > 0 && Number.isFinite(completionBase)
-    ? completionBase + Math.ceil(input.maxTokens * COMPACTION_COMPLETION_BUDGET_MARGIN_RATIO)
+    ? completionBase
     : undefined;
   return { estimatedTokens, usedTokens };
 }

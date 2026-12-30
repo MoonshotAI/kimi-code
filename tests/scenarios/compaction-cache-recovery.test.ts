@@ -28,14 +28,14 @@ test('keeps the pending correction across a crash during a question, a smaller w
   const summary = 'A report has been drafted.';
   const start = () => KapProcess.start({ home });
   try {
-    await writeKimiConfig(home.dataDir, fakeModelConfig(model, { maxContextSize: 262_144 }));
+    await writeKimiConfig(home.dataDir, { ...fakeModelConfig(model, { maxContextSize: 262_144 }), promptPrediction: { enabled: false } });
     const first = await start();
     let id: string;
     let wire: string;
     try {
       id = (await first.createSession()).id;
       model.script(
-        withUsage({ input: 92_000, cacheRead: 0, output: 6 }, say('Draft prepared.')),
+        withUsage({ input: 120_000, cacheRead: 0, output: 6 }, say('Draft prepared.')),
         askUserQuestion({ questions: [{ question: 'Where should I save it?', header: 'Storage', options: [{ label: 'Local' }, { label: 'Cloud' }], multi_select: false }] }),
       );
       await first.prompt(id, 'Prepare a report.');
@@ -52,7 +52,7 @@ test('keeps the pending correction across a crash during a question, a smaller w
       await first.crash();
     }
 
-    await writeKimiConfig(home.dataDir, fakeModelConfig(model, { maxContextSize: 131_072 }));
+    await writeKimiConfig(home.dataDir, { ...fakeModelConfig(model, { maxContextSize: 131_072 }), promptPrediction: { enabled: false } });
     model.lane('compaction').script(say(summary));
     model.script(say('Staying local.'), say('Saved locally.'));
     const second = await start();

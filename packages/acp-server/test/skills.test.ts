@@ -136,7 +136,7 @@ describe('acp-server skills / available commands', () => {
     homeDir = await mkdtemp(join(tmpdir(), 'acp-skills-turn-'));
     model = createFakeModel();
     await model.listen();
-    await writeKimiConfig(homeDir, fakeModelConfig(model, { type: 'openai', capabilities }));
+    await writeKimiConfig(homeDir, { ...fakeModelConfig(model, { type: 'openai', capabilities }), promptPrediction: { enabled: false } });
     await mkdir(join(homeDir, '.kimi-code', 'skills', 'acp-fixture'), { recursive: true });
     await writeFile(
       join(homeDir, '.kimi-code', 'skills', 'acp-fixture', 'SKILL.md'),
@@ -418,7 +418,7 @@ describe('acp-server skills / available commands', () => {
     homeDir = await mkdtemp(join(tmpdir(), 'acp-skills-sub-'));
     model = createFakeModel();
     await model.listen();
-    await writeKimiConfig(homeDir, fakeModelConfig(model, { type: 'openai' }));
+    await writeKimiConfig(homeDir, { ...fakeModelConfig(model, { type: 'openai' }), promptPrediction: { enabled: false } });
     const bundle = join(homeDir, '.kimi-code', 'skills', 'bundle');
     await mkdir(join(bundle, 'child'), { recursive: true });
     await writeFile(

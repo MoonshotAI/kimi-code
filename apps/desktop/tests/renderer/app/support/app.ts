@@ -191,7 +191,7 @@ export async function openApp(options: OpenAppOptions = {}): Promise<RunningApp>
     await writeKimiConfig(
       home.dataDir,
       [
-        BASE_CONFIG,
+        { promptPrediction: { enabled: false }, ...BASE_CONFIG },
         fakeModelConfig(model, { capabilities: ['image_in'] }),
         options.config ?? {},
       ].reduce((merged, next) => mergeKimiConfig(merged, next)),
@@ -433,6 +433,10 @@ export async function signIn(app: RunningApp): Promise<void> {
   const before = app.kimi.signIns().length;
   await press(() => sidebar().getByRole('button', { name: label.notSignedIn }));
   await press(() => screen.getByRole('menuitem', { name: label.signIn }));
+  await finishSignIn(app, before);
+}
+
+export async function finishSignIn(app: RunningApp, before: number): Promise<void> {
   const dialog = await eventually(() => screen.getByRole('dialog', { name: label.signInDialog }));
   await press(() => {
     const card = within(dialog).getByRole('button', {

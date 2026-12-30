@@ -8,14 +8,14 @@ const test = base.extend<ScenarioFixtures>(scenarioFixtures());
 
 test('exposes the configured model alias and sends the wire model name through its provider', async ({ kap, model }) => {
   expect(await kap.rest.get('/api/v1/providers/testkit')).toMatchObject({ id: 'testkit', models: ['testkit'] });
-  await kap.writeConfig(fakeModelConfig(model, {
+  await kap.writeConfig( { ...fakeModelConfig(model, {
     type: 'openai',
     alias: 'e2e/stub',
     providerAlias: 'e2e',
     modelName: 'stub',
     maxContextSize: 128_000,
     apiKey: 'test-key',
-  }));
+  }), promptPrediction: { enabled: false } });
   await kap.restart();
 
   expect(await kap.rest.get('/api/v1/providers/e2e')).toMatchObject({ id: 'e2e', type: 'openai', models: ['e2e/stub'] });
@@ -30,7 +30,7 @@ test('exposes the configured model alias and sends the wire model name through i
 
 test('sets a model whose alias includes its provider through the catalog action', async ({ kap, model }) => {
   const alias = 'lab/blue';
-  await kap.writeConfig(fakeModelConfig(model, { alias, providerAlias: 'lab' }));
+  await kap.writeConfig( { ...fakeModelConfig(model, { alias, providerAlias: 'lab' }), promptPrediction: { enabled: false } });
   await kap.restart();
   expect(await kap.rest.get('/api/v1/auth')).toMatchObject({ models_ready: true });
   expect(await kap.rest.get('/api/v1/models')).toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ model: alias })]) });
@@ -135,7 +135,7 @@ describe('renaming a provider', () => {
       maxContextSize: 128_000,
       apiKey: 'alt-key',
     });
-    await kap.writeConfig(config);
+    await kap.writeConfig( { ...config, promptPrediction: { enabled: false } });
     await kap.restart();
     model.script(say('before the rename'), say('after the rename'));
     const session = await kap.createSession({ agentConfig: { model: 'alt/model-a' } });

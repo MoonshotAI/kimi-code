@@ -103,7 +103,7 @@ async function runOnMainThread(job: InternalJob): Promise<void> {
   try {
     const { ensureCoreHighlighter } = await loadCoreModule();
     if (job.cancelled) return;
-    const highlighter = await ensureCoreHighlighter(job.lang, job.theme);
+    const highlighter = await ensureCoreHighlighter(job.lang, job.theme, job.blocks);
     if (job.cancelled) return;
     if (highlighter === null) {
       job.onDone?.();

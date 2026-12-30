@@ -67,11 +67,11 @@ it('sends feedback to the configured managed deployment with its scoped OAuth cr
   const ref = resolveKimiCodeOAuthRef({ baseUrl, oauthHost });
   const home = await mkdtemp(join(tmpdir(), 'kimi-feedback-deployment-'));
   onTestFinished(() => rm(home, { recursive: true, force: true }));
-  await writeFile(join(home, 'config.toml'), `[providers."managed:kimi-code"]
+  await writeFile(join(home, 'config.toml'), (`[providers."managed:kimi-code"]
 type = "kimi"
 base_url = "${baseUrl}"
 oauth = { storage = "file", key = "${ref.key}", oauth_host = "${oauthHost}" }
-`);
+` + '\n[prompt_prediction]\nenabled = false\n'));
   await new FileTokenStorage(join(home, 'credentials')).save(resolveKimiTokenStorageName({ oauthKey: ref.key }), {
     accessToken: token, refreshToken: 'test-refresh', expiresAt: Math.floor(Date.now() / 1_000) + 3_600,
     expiresIn: 3_600, scope: '', tokenType: 'Bearer',
@@ -444,7 +444,7 @@ describe('desktop feedback', () => {
     vi.stubEnv('KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START', '0');
     vi.stubEnv('KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS', '0');
     home = await mkdtemp(join(tmpdir(), 'kimi-feedback-test-'));
-    await writeFile(join(home, 'config.toml'), `default_model = "stub"
+    await writeFile(join(home, 'config.toml'), (`default_model = "stub"
 
 [providers.stub]
 type = "openai"
@@ -468,7 +468,7 @@ api_key = "test-model-key"
 
 [secondary_model.models]
 alternate = ""
-`);
+` + '\n[prompt_prediction]\nenabled = false\n'));
     const oauth: IOAuthService = {
       _serviceBrand: undefined,
       onDidChangeIdentity: () => ({ dispose: () => {} }),
@@ -1674,7 +1674,7 @@ alternate = ""
     const { data: session } = await request<{ id: string }>('POST', '/sessions', { metadata: { cwd: home } });
     model.script(
       withRequestId('background-delegate', delegate(true)),
-      withRequestId('background-running', say('The helper is running.')),
+      held('main-reply', withRequestId('background-running', say('The helper is running.'))),
       withRequestId('separate-reply', say('A separate reply.')),
       withRequestId('background-notification', say('The helper has finished.')),
     );
@@ -1683,8 +1683,10 @@ alternate = ""
     try {
       const base = `/sessions/${session.id}`;
       await request('POST', `${base}/prompts`, { content: [{ type: 'text', text: 'Start a background helper.' }], permission_mode: 'yolo' });
-      const first = await completedTurn(session.id, 'The helper is running.');
+      // Only a helper whose request went out before the turn ended counts towards that turn.
       await result.reached();
+      model.hold('main-reply').release();
+      const first = await completedTurn(session.id, 'The helper is running.');
       const rate = async (turnId: string) => {
         const rating = await request('POST', '/feedback', { kind: 'turn', session_id: session.id, turn_id: turnId, rating: 'up' });
         expect(rating.code).toBe(0);

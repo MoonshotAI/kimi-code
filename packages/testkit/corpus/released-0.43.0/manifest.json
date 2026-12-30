@@ -1,0 +1,15 @@
+{
+  "writer": "@moonshot-ai/kimi-code@0.43.0",
+  "integrity": "sha512-J8GnyiHKxjBA1kGkPGnxXWY2rbQ+O4WwBDfiOOqKAYOpptVk568l9qp5edlmz1iBXUpCZZUyw3pPnJhM5hZl2A==",
+  "sessionId": "session_d8db6c4d-8776-4698-95cc-c3845f9451a1",
+  "recipe": "undo-and-steer",
+  "files": {
+    "workspaces.json": "42e18ba3eb53d107c1cc874a1d5c4605a5fbea172544d3f8ea2be57da2c35747",
+    "session_index.jsonl": "c0c0467256309200016c79737d0f41309f242667e62d989d66d38c88a6316269",
+    "sessions/wd_workspace_415cc87f1e41/session_d8db6c4d-8776-4698-95cc-c3845f9451a1/agents/main/wire.jsonl": "cf1bc825a69989d9b0930a094fd397cf39fce202be168c3393cdd6841b9b2597",
+    "sessions/wd_workspace_415cc87f1e41/session_d8db6c4d-8776-4698-95cc-c3845f9451a1/notify/state.json": "5acf3ff77b4420677b5923071f303facaba7a9273a346284a667a275df325146",
+    "sessions/wd_workspace_415cc87f1e41/session_d8db6c4d-8776-4698-95cc-c3845f9451a1/state.json": "672815bdf1133c151044234e8c8fe6d9c5cc514347d08eb1666c324649de3f32",
+    "expected/first-sent.json": "7b486f3aa86c070523d9520624bd3185c6e60d463d844fbf7cdf41232113b87e",
+    "expected/last-sent.json": "7b486f3aa86c070523d9520624bd3185c6e60d463d844fbf7cdf41232113b87e"
+  }
+}

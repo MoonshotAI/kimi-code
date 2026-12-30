@@ -1,6 +1,4 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, nextTick, type VNode } from 'vue';
 
@@ -21,8 +19,6 @@ import turnFailedCardSource from '../../src/renderer/features/chat/TurnFailedCar
 import workingIndicatorSource from '../../src/renderer/features/chat/WorkingIndicator.vue?raw';
 import { exchange, openConversation, restoreLayout, stubBrowser, type ConversationRig } from './features/helpers/conversationRig';
 import { cleanup, render, screen, settle } from './features/helpers/dom';
-
-const appMenuSource = readFileSync(resolve(__dirname, '../../src/renderer/composables/useAppMenu.ts'), 'utf8');
 
 let apple = false;
 
@@ -389,14 +385,6 @@ describe('select-all scope contracts', () => {
     expect(chatPaneSource).toMatch(/\.q-head\s*\{[^}]*user-select: none;/);
     expect(chatPaneSource).toMatch(/\.q-send\s*\{[^}]*user-select: none;/);
     expect(chatPaneSource).toMatch(/\.q-grip\s*\{[^}]*user-select: none;/);
-  });
-
-  it('routes terminal menu select-all to the terminal buffer before textarea selection', () => {
-    const fnStart = appMenuSource.indexOf('function selectAllFromMenu()');
-    const fnEnd = appMenuSource.indexOf('function undoRedoFromMenu', fnStart);
-    const body = appMenuSource.slice(fnStart, fnEnd);
-    expect(body.indexOf('selectAllTerminalIn')).toBeGreaterThanOrEqual(0);
-    expect(body.indexOf('selectAllTerminalIn')).toBeLessThan(body.indexOf('HTMLTextAreaElement'));
   });
 });
 

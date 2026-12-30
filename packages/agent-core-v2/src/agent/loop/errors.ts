@@ -14,7 +14,7 @@ export const LoopErrors = {
       retryable: false,
       public: true,
       action:
-        'Raise loop_control.max_steps_per_turn in config.toml, or run "/update-config" then "/reload".',
+        'Raise loop_control.max_steps_per_turn in config.toml (takes effect without /reload) or run "/update-config" to update it.',
     },
   },
 } as const satisfies ErrorDomain;

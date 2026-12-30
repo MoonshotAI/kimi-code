@@ -91,9 +91,9 @@ Then do two checks `kimi doctor` can't:
 
 Once local validation passes, tell the user how to make the change take effect — **the reload command depends on which file you changed**:
 
-- changed **`config.toml`** → run **`/reload`** in the TUI (reloads the session and applies `config.toml`; it also reloads `tui.toml`).
-- changed **`tui.toml`** → run **`/reload-tui`** (reloads only `tui.toml`, lighter); `/reload` works too (reloads both).
-- changed both → a single **`/reload`** covers it.
+- changed **`config.toml`** → run **`/reload`** in the TUI (reloads the session and applies `config.toml`; it does not reload plugins).
+- changed **`tui.toml`** → run **`/reload-tui`** (reloads only `tui.toml`; `/reload` does not reload it).
+- changed both → run **`/reload`** and **`/reload-tui`**. To reload plugins without reloading the session, use **`/plugins reload`**.
 
 Note: `/reload` is available **only when idle** — if a reply is streaming, press Esc / Ctrl-C to stop first. `kimi doctor` already validated the schema before the overwrite, so reload should apply cleanly; if it still errors, follow the message to fix it or recover from the most recent timestamped backup. If you don't want to reload now, the **next new session** picks it up automatically.
 

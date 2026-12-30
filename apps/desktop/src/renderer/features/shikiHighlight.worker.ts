@@ -26,7 +26,7 @@ async function processQueue(): Promise<void> {
       const job = pendingJobs.shift()!;
       activeJobId = job.id;
       try {
-        const highlighter = await ensureCoreHighlighter(job.lang, job.theme);
+        const highlighter = await ensureCoreHighlighter(job.lang, job.theme, job.blocks);
         if (cancelledIds.has(job.id)) continue;
         if (highlighter === null) {
           post({ type: 'done', id: job.id });

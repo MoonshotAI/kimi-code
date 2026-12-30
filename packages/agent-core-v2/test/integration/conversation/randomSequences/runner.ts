@@ -87,7 +87,6 @@ export const REWRITTEN_SHAPE = 'parts+noNote';
 
 const ANSWERED_QUESTION = 'Which shape should I check next?';
 const DISMISSED_QUESTION = 'Should I check another shape?';
-export const SMALL_WINDOW = 16_000;
 export const SKILL = 'shapes';
 const SHELL_OUTPUT = 'circle.txt\nsquare.txt\n';
 export const BACKGROUND_COMMAND = 'count-shapes';
@@ -649,7 +648,7 @@ export class Conversation {
       thinking: config.thinking,
       tool_use: true,
       dynamically_loaded_tools: config.toolLoading,
-      ...(config.smallWindow ? { maxContextSize: SMALL_WINDOW } : {}),
+      ...(config.smallWindow ? { maxContextSize: smallWindowSize(config.provider) } : {}),
     };
     const models = sequenceModels(config);
     const provider = { ...MOCK_PROVIDER, type: config.provider, model: models.main };
@@ -837,7 +836,7 @@ export class Conversation {
     const dropsOldest =
       rejected &&
       prefix.length > 1 &&
-      shrinkCompactionHistoryAfterOverflow(prefix, 1, estimate).length > 0;
+      shrinkCompactionHistoryAfterOverflow(prefix, estimate).length > 0;
     const cannotComplete = prefix.length === 0 || (rejected && !dropsOldest);
     if (rejected && prefix.length > 0) this.model.lane('compaction').script(httpError(400, { message: CONTEXT_TOO_LONG }));
     if (!cannotComplete) this.declarePendingBreaks({ prefix, preserveLatestStep: cut.preserveLatestStep, dropsOldest });
@@ -1414,8 +1413,12 @@ function approvalResponse(answer: Exclude<ApprovalAnswer, 'stop'>): { decision: 
   }
 }
 
+function smallWindowSize(provider: SequenceProvider): number {
+  return provider === 'openai_responses' ? 32_768 : 16_000;
+}
+
 function describeConfig(config: SequenceConfig): string {
-  const window = config.smallWindow ? `a ${String(SMALL_WINDOW)}-token context window` : 'the default context window';
+  const window = config.smallWindow ? `a ${String(smallWindowSize(config.provider))}-token context window` : 'the default context window';
   const on = (enabled: boolean): string => (enabled ? 'on' : 'off');
   return `start on ${config.provider} with image input ${on(config.images)}, thinking ${on(config.thinking)}, on-demand tool loading ${on(config.toolLoading)}, hooks ${on(config.hooks)} and ${window}`;
 }

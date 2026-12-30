@@ -34,7 +34,11 @@ export type LlmErrorKind =
 
 export type LlmRemoteErrorKind = Exclude<LlmErrorKind, 'syntax'>;
 
-export type LlmSyntaxErrorCode = 'request_format' | 'thinking_config' | 'internal';
+type LlmSyntaxError =
+  | { readonly code: 'request_format' | 'thinking_config' | 'internal' }
+  | { readonly code: 'insufficient_output_budget'; readonly maxInputTokens: number };
+
+export type LlmSyntaxErrorCode = LlmSyntaxError['code'];
 
 export type LlmStatusErrorKind =
   | 'status'
@@ -61,7 +65,7 @@ export type LlmErrorMessage<T extends LlmErrorKind = LlmErrorKind> =
   T extends LlmStatusErrorKind
     ? { readonly kind: T; readonly message: string } & LlmStatusErrorInfo
     : T extends 'syntax'
-      ? { readonly kind: T; readonly message: string; readonly code: LlmSyntaxErrorCode }
+      ? { readonly kind: T; readonly message: string } & LlmSyntaxError
       : T extends 'empty_response'
         ? {
             readonly kind: T;

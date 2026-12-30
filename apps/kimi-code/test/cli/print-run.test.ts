@@ -134,6 +134,19 @@ test.for([
   expect(model.requests('main')[0]?.texts('user').join('\n')).toContain('use tabs');
 });
 
+test('kimi -p starts the retried reply on a line of its own after the part that a lost connection cut off', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {
+  model.script(held('cut', disconnect(say('half a rep')), 1), say('whole reply'));
+  await preparePrintRun(testHome, model);
+
+  const run = startPrint('hello');
+  await model.hold('cut').reached();
+  await vi.waitFor(() => expect(run.stdout.text()).toContain('half a rep'), { timeout: TIMEOUTS.wait });
+  model.hold('cut').release();
+  await run.done;
+
+  expect(run.stdout.text()).toBe('• half a rep\n\n• whole reply\n\n');
+});
+
 test('kimi -p shows the reason of a hook that blocks the prompt, asks the model nothing and fails without a resume hint', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {
   await preparePrintRun(testHome, model, { hooks: [hook('UserPromptSubmit', "process.stderr.write('mentions a secret'); process.exit(2)")] });
 

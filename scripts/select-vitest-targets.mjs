@@ -34,7 +34,7 @@ export const NO_VITEST = [
   /^tests\/[^/]+\.(?:md|yaml)$/,
   /^[^/]+\.md$/,
   /^(?:LICENSE|Makefile|flake\.nix|flake\.lock)$/,
-  /^\.(?:commentignore|editorconfig|env\.example|gitattributes|gitignore|jscpd\.json|oxfmtrc\.json|oxlintrc\.json|oxlintrc\.ratchet\.json)$/,
+  /^\.(?:editorconfig|env\.example|gitattributes|gitignore|oxfmtrc\.json|oxlintrc\.json|oxlintrc\.ratchet\.json)$/,
 ];
 
 export const UNDECLARED_READS = [

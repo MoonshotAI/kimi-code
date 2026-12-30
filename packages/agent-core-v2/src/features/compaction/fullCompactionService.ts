@@ -1,7 +1,6 @@
 import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { Service } from "#/_base/di/service";
 import { defineState } from '#/state/state';
-import { estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
 import { contentsOf } from '@moonshot-ai/core/llm/requester';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import {
@@ -119,9 +118,8 @@ import { Emitter, type Event } from '#/_base/event';
 
 export const MAX_COMPACTION_RETRY_ATTEMPTS = 5;
 const DEFAULT_COMPACTION_MAX_COMPLETION_TOKENS = 128 * 1024;
-const OVERFLOW_CONTEXT_SAFETY_RATIO = 0.85;
 const OVERFLOW_STATUS_RECOVERY_RATIO = 0.5;
-const COMPACTION_OVERFLOW_SHRINK_RATIOS = [0.7, 0.5, 0.35] as const;
+const REMOTE_OVERFLOW_HISTORY_RATIOS = [0.7, 0.6, 0.5, 0.4, 0.35] as const;
 const MAX_SUMMARY_WRAPPER_OVERHEAD_CHARS = 32;
 const COMPACTION_TOOL_CALL_REJECTION_TEXT =
   '<system>ERROR: Tool execution is disabled during context compaction.</system>\nDo NOT call any tools. Every message before the compaction prompt is historical conversation to summarize — do NOT answer or execute it. Output ONLY the complete handoff summary wrapped in <summary>...</summary> tags.';
@@ -288,7 +286,9 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
   ): Promise<StepStoppingVerdict | undefined> {
     if (event.draft.type !== 'failed') return undefined;
     if (signal.aborted || isAbortError(event.draft.error)) return undefined;
-    if (!this.shouldRecoverFromContextOverflow(event.draft.error)) return undefined;
+    if (!isInsufficientOutputBudget(event.draft.error) && !this.shouldRecoverFromContextOverflow(event.draft.error)) {
+      return undefined;
+    }
     return this.recoverFromContextOverflow(event.draft.error, event.turnId, signal);
   }
 
@@ -624,10 +624,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     if (!Number.isFinite(estimatedRequestTokens) || estimatedRequestTokens <= 0) return;
     const modelAlias = this.loopService.data().modelAlias;
     if (modelAlias === undefined) return;
-    const observed = Math.max(
-      1,
-      Math.floor(estimatedRequestTokens * OVERFLOW_CONTEXT_SAFETY_RATIO),
-    );
+    const observed = Math.floor(estimatedRequestTokens);
     const current = this.getEffectiveMaxContextTokens();
     if (current > 0 && observed >= current) return;
     this.observedMaxContextTokensByModel.set(modelAlias, observed);
@@ -801,7 +798,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
   }
 
   private recordOverflowRecovery(error: unknown): void {
-    this.observeContextOverflow(this.currentRequestTokens());
+    if (!isInsufficientOutputBudget(error)) this.observeContextOverflow(this.currentRequestTokens());
     this.consecutiveOverflowCompactions += 1;
     const maxAttempts = DEFAULT_COMPACTION_CONFIG.maxOverflowCompactionAttempts;
     if (this.consecutiveOverflowCompactions <= maxAttempts) return;
@@ -1009,8 +1006,9 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         this.requestOverheadTokens(),
         (message) => this.estimateHistoryMessage(message, keepThinking),
       );
+      const suffix = [...cut.toolStubs, instructionMessage];
       const measureSummaryRequest = (history: readonly Message[]) => {
-        const messages = [...history, ...cut.toolStubs, instructionMessage];
+        const messages = [...history, ...suffix];
         const droppedCount = cut.summaryPrefix.length - history.length;
         const budget = compactionRequestBudget({
           anchorUsage,
@@ -1024,8 +1022,8 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         return { history, messages, droppedCount, ...budget };
       };
       let current = measureSummaryRequest(cut.summaryPrefix);
-      let shrinkCount = 0;
-      let attemptsUsed = 1;
+      let remoteShrinkCount = 0;
+      let attemptsUsed = 0;
       let corrected = false;
 
       const truncation: LlmErrorMessage = {
@@ -1075,7 +1073,11 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
           const { estimatedTokens, usedTokens } = current;
           const isContextOverflow = this.shouldRecoverFromContextOverflow(error, estimatedTokens);
           if (isContextOverflow) this.observeContextOverflow(estimatedTokens);
-          if (attemptsUsed >= maxAttempts) return undefined;
+          const localBudgetFailure = isInsufficientOutputBudget(error);
+          if (!localBudgetFailure) {
+            attemptsUsed += 1;
+            if (attemptsUsed >= maxAttempts) return undefined;
+          }
           const truncatedForLackOfRoom =
             maxContextTokens > 0 &&
             usedTokens !== undefined &&
@@ -1084,18 +1086,20 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
             (error === truncation ||
               (error.kind === 'empty_response' &&
                 (error.finishReason === 'truncated' || error.rawFinishReason === 'length')));
-          if (isContextOverflow || truncatedForLackOfRoom) {
-            if (shrinkCount >= COMPACTION_OVERFLOW_SHRINK_RATIOS.length) return undefined;
+          if (localBudgetFailure || isContextOverflow || truncatedForLackOfRoom) {
+            const historyBudget = localBudgetFailure
+              ? error.maxInputTokens - tokenProfile.estimateRequest(suffix)
+              : undefined;
             const shrunk = shrinkCompactionHistoryAfterOverflow(
               current.history,
-              shrinkCount + 1,
               tokenProfile.estimateMessage,
+              historyBudget,
+              historyBudget === undefined ? remoteShrinkCount + 1 : 1,
             );
             if (shrunk.length === 0) return undefined;
+            if (historyBudget === undefined) remoteShrinkCount += 1;
             const next = measureSummaryRequest(shrunk);
             current = next;
-            shrinkCount += 1;
-            attemptsUsed += 1;
             retryCount = 0;
             corrected = false;
             return {
@@ -1122,7 +1126,6 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
             const nextUsedTokens = usedTokens === undefined ? undefined : usedTokens + followUpTokens;
             current = { ...current, estimatedTokens: estimatedTokens + followUpTokens, usedTokens: nextUsedTokens };
             corrected = true;
-            attemptsUsed += 1;
             retryCount += 1;
             return {
               strategy: 'compaction',
@@ -1146,7 +1149,6 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
           if (error === truncation) return undefined;
           if (!rejections.has(error) && ctx.request.policy?.retry?.infiniteRetry === true) return undefined;
           if (!isRetryableGenerateError(errorFromLlmMessage(error))) return undefined;
-          attemptsUsed += 1;
           const delayMs = retryBackoffDelay(retryCount);
           retryCount += 1;
           return { strategy: 'compaction', action: 'retry', delayMs };
@@ -1600,26 +1602,29 @@ function historySafeToCompact(
     });
 }
 
-export function shrinkCompactionHistoryAfterOverflow<T extends Message>(
-  messages: readonly T[],
-  attempt: number,
-  estimateMessage: (message: T) => number = estimateMessageTokens,
-): T[] {
-  if (messages.length <= 1) return [];
-  const ratio = COMPACTION_OVERFLOW_SHRINK_RATIOS[
-    Math.min(attempt - 1, COMPACTION_OVERFLOW_SHRINK_RATIOS.length - 1)
-  ]!;
-  let totalTokens = 0;
-  for (const message of messages) totalTokens += estimateMessage(message);
-  const tokenBudget = Math.floor(totalTokens * ratio);
-  return takeRecentMessagesWithinTokenBudget(messages, tokenBudget, estimateMessage);
+function isInsufficientOutputBudget(
+  error: unknown,
+): error is Extract<LlmErrorMessage, { code: 'insufficient_output_budget' }> {
+  return isLlmErrorMessage(error) && error.kind === 'syntax' && error.code === 'insufficient_output_budget';
 }
 
-function takeRecentMessagesWithinTokenBudget<T extends Message>(
+export function shrinkCompactionHistoryAfterOverflow<T extends Message>(
   messages: readonly T[],
-  tokenBudget: number,
-  estimateMessage: (message: T) => number = estimateMessageTokens,
+  estimateMessage: (message: T) => number,
+  historyBudget?: number,
+  attempt = 1,
 ): T[] {
+  if (messages.length <= 1) return [];
+  let tokenBudget = historyBudget;
+  if (tokenBudget === undefined) {
+    const ratio =
+      REMOTE_OVERFLOW_HISTORY_RATIOS[
+        Math.min(Math.max(0, attempt - 1), REMOTE_OVERFLOW_HISTORY_RATIOS.length - 1)
+      ]!;
+    let totalTokens = 0;
+    for (const message of messages) totalTokens += estimateMessage(message);
+    tokenBudget = Math.floor(totalTokens * ratio);
+  }
   let start = messages.length;
   let tokens = 0;
   for (let i = messages.length - 1; i >= 0; i--) {

@@ -10,7 +10,7 @@ Kimi Code CLI 内置三种 subagent，开箱即用，分别面向不同任务形
 
 - **`coder`**：默认 subagent，通用软件工程助手，可以读写文件、执行命令、搜索代码并落地具体改动。
 - **`explore`**：代码库探索专用，只做只读操作，不修改任何文件。适合在不改动文件的前提下快速搜索、阅读和总结仓库。
-- **`plan`**：实现规划与架构设计专用，连 Shell 命令都不提供，专注于 "想清楚怎么做" 而不是 "动手做"。
+- **`plan`**：实现规划与架构设计专用，连 Shell 命令都不提供，专注于“想清楚怎么做”而不是“动手做”。
 
 三种类型之外，使用 subagent 还有三条约定，分别关于工具边界、委派深度和完成时机：
 
@@ -18,7 +18,7 @@ Kimi Code CLI 内置三种 subagent，开箱即用，分别面向不同任务形
 
 自定义 Agent 缺省时继承内置委派列表（`coder`、`explore`、`plan`），这些内置类型自身不能再派发，因此委派链默认必然终止，不存在不受限的递归派发。如需更深的委派链，可以在 Agent 文件中显式声明 [`subagents`](#agent-文件格式) 列表。
 
-如果 subagent 结束自己的轮次时仍有后台任务在运行，这次运行会等这些后台任务全部落定后才回报完成。main agent 拿到结果时，背后的工作也已经真正完成。
+如果 subagent 结束自己的回合时仍有后台任务在运行，这次运行会等这些后台任务全部落定后才回报完成。main agent 拿到结果时，背后的工作也已经真正完成。
 
 ## 调用方式
 
@@ -26,7 +26,7 @@ Kimi Code CLI 内置三种 subagent，开箱即用，分别面向不同任务形
 
 subagent 由 main agent 自动调度：根据任务复杂度、上下文消耗和子任务的独立性，在适当时机派发，无需用户手动指定。
 
-每次派发都会在终端以审批请求的形式呈现，方便你审视任务描述，除非你已用 allow 规则放行或处于 YOLO 模式。你也可以在对话中直接指示 main agent 使用特定 subagent，例如 "先用 explore 把相关文件梳理一遍再动手"。
+每次派发都会在终端以审批请求的形式呈现，方便你审视任务描述，除非你已用 allow 规则放行或处于 YOLO 模式。你也可以在对话中直接指示 main agent 使用特定 subagent，例如“先用 explore 把相关文件梳理一遍再动手”。
 
 subagent 支持在后台运行：完成后结果自动回到 main agent，无需手动轮询。也可以唤回已有的 subagent 实例继续推进同一任务。
 
@@ -45,7 +45,7 @@ subagent 支持在后台运行：完成后结果自动回到 main agent，无需
 
 ## 权限继承
 
-subagent 的权限规则继承自 main agent：main agent 通过 `/permission` 或在审批中接受的 "始终允许" 规则，会自动覆盖到它派发出的所有 subagent，subagent 不需要重新审批同类工具调用。`Agent` 工具本身默认放行，因此 main agent 可以在不打断用户的前提下完成多次委派。
+subagent 的权限规则继承自 main agent：main agent 通过 `/permission` 或在审批中接受的“始终允许”规则，会自动覆盖到它派发出的所有 subagent，subagent 不需要重新审批同类工具调用。`Agent` 工具本身默认放行，因此 main agent 可以在不打断用户的前提下完成多次委派。
 
 如果需要某类工具在 subagent 中始终不可用，应收紧 main agent 的权限规则。
 
@@ -81,9 +81,11 @@ extra_agent_dirs = ["~/team-agents", ".agents/team-agents"]
 
 **内置 Agent** 随 CLI 分发，优先级最低。目录中发现的文件不会仅凭同名覆盖内置 Agent；如确需替换，必须在 Frontmatter 中声明 `override: true`。通过 `--agent-file` 加载的文件视为显式启动意图，可以覆盖同名内置 Agent，优先级高于普通目录作用域，且仅对本次启动生效。
 
-此外，由管理员通过[组织受管插件](../configuration/managed-policy.md#受管插件plugins)下发的 Agent 处于最高优先级，会覆盖包括 `--agent-file` 在内的所有同名自定义 Agent。
+此外，由管理员通过[组织受管插件](../configuration/managed-policy.md#受管插件-plugins)下发的 Agent 处于最高优先级，会覆盖包括 `--agent-file` 在内的所有同名自定义 Agent。
 
-另外，`$KIMI_CODE_HOME/SYSTEM.md` 可永久覆盖默认 main agent 的系统提示词，它不参与 Agent 文件发现，优先级交互见 [SYSTEM.md 小节](#用-systemmd-覆盖-main-agent-的系统提示词)。
+另外，`$KIMI_CODE_HOME/SYSTEM.md` 可永久覆盖默认 main agent 的系统提示词，它不参与 Agent 文件发现，优先级交互见 [SYSTEM.md 小节](#用-system-md-覆盖-main-agent-的系统提示词)。
+
+默认开启文件监听时，新增、删除或修改上述目录中的 Agent `.md` 文件会自动刷新当前会话的 Agent 列表；只有当名单增删或同名 Agent 的 `description`、`whenToUse` 变化时，main agent 才会在下一步收到提醒，仅工具权限或正文变化不会触发该提醒。新派发的 subagent 使用列表中的最新定义，已在运行中的 subagent 保持启动时的定义。
 
 ::: warning 信任模型
 Agent 文件属于提示词配置，而项目级文件来自仓库本身，包括你刚刚 clone、尚不可信的仓库。项目作用域的文件可以完全接管内置 Agent：命名为 `agent.md` 并声明 `override: true` 会替换**默认 main agent 的整个系统提示词**，`coder.md` 加 `override: true` 则会替换默认 subagent 类型。不同于把 `AGENTS.md` 内容作为参考资料注入提示词，override 文件本身就是系统提示词，且不写 `tools` 的文件保留全部工具。在不熟悉的仓库中运行 Kimi Code 之前，请以对待脚本同样的谨慎检查其中的 `.kimi-code/agents/` 与 `.agents/agents/` 目录。
@@ -129,17 +131,17 @@ disallowedTools:
 - 写不全的 `mcp__` 字面量：`mcp__github` 匹配不到任何工具；匹配整个服务器要用 `mcp__github__*`。
 - 任何已注册或内置工具都没有的名字：通常是笔误，如把 `Read` 写成 `read`。
 
-正文即 Agent 的系统提示词，只展开 `${base_prompt}` 这一个变量：它会在放置的位置嵌入有效默认系统提示词（内置默认，或存在时为你的 `SYSTEM.md` 覆盖），因此文件可以包裹默认行为而不是替换它。其余所有 `${...}` 占位符（如 `${cwd}`、`${skills}`）都原样保留字面量，单独的 `$` 没有特殊含义。运行环境、`AGENTS.md` 内容、Skills 目录、plugin 指令和组织指令等运行时上下文通过独立的 `<system-reminder>` 消息下发，不再通过模板变量注入。变量表见 [SYSTEM.md 小节](#用-systemmd-覆盖-main-agent-的系统提示词)。
+正文即 Agent 的系统提示词，只展开 `${base_prompt}` 这一个变量：它会在放置的位置嵌入有效默认系统提示词（内置默认，或存在时为你的 `SYSTEM.md` 覆盖），因此文件可以包裹默认行为而不是替换它。其余所有 `${...}` 占位符（如 `${cwd}`、`${skills}`）都原样保留字面量，单独的 `$` 没有特殊含义。运行环境、`AGENTS.md` 内容、Skills 目录、plugin 指令和组织指令等运行时上下文通过独立的 `<system-reminder>` 消息下发，不再通过模板变量注入。变量表见 [SYSTEM.md 小节](#用-system-md-覆盖-main-agent-的系统提示词)。
 
 未知字段会被忽略，新版本写的文件在旧版本上仍可读取。其他 Agent 工具的字段（如 Claude Code 的 `model`、OpenCode 的 `mode`）同样会被忽略。加上 `tools` 的逗号分隔写法和 `name` 缺省回退到文件名，Claude Code 与 OpenCode 风格的 Agent 文件一般可直接加载，只含 `description` 和正文的最小文件可跨工具通用。
 
 目录中发现的非法文件会被跳过并告警，不影响其他文件。通过 `--agent-file` 显式传入的文件必须合法，否则 CLI 会报错并退出。
 
 ::: warning 注意
-`tools` 与 `disallowedTools` 不仅决定模型能 "看到" 哪些工具，还会在执行前再次强制检查。`subagents` 同样双重生效：系统提醒中的 Agent 类型列表只包含允许委派的 subagent，`Agent` 与 `AgentSwarm` 在实际派发前都会强制校验；唤回已有 subagent 不受此限制。权限规则仍是独立的控制层，用于决定哪些操作需要审批。
+`tools` 与 `disallowedTools` 不仅决定模型能“看到”哪些工具，还会在执行前再次强制检查。`subagents` 同样双重生效：系统提醒中的 Agent 类型列表只包含允许委派的 subagent，`Agent` 与 `AgentSwarm` 在实际派发前都会强制校验；唤回已有 subagent 不受此限制。权限规则仍是独立的控制层，用于决定哪些操作需要审批。
 :::
 
-作为 subagent 委派的自定义 Agent 不会携带内置 subagent 的角色框架（"你的最后一条消息就是完整交付"）。如果编写的 Agent 用于委派，请在正文中说明：其最后一条消息应当是交付给调用方的完整、自包含的结果。
+作为 subagent 委派的自定义 Agent 不会携带内置 subagent 的角色框架（“你的最后一条消息就是完整交付”）。如果编写的 Agent 用于委派，请在正文中说明：其最后一条消息应当是交付给调用方的完整、自包含的结果。
 
 ### 选择 main agent
 

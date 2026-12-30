@@ -15,7 +15,7 @@ const processTest = base.extend<HomeFixtures & ModelFixtures>({ ...homeFixtures(
 
 processTest('continues after a crash at the second approval without repeating an earlier write or approving the pending one', { timeout: 90_000 }, async ({ testHome, model }) => {
   await model.listen();
-  await writeKimiConfig(testHome.dataDir, { ...fakeModelConfig(model, { type: 'openai' }), defaultPermissionMode: 'manual' });
+  await writeKimiConfig(testHome.dataDir, { ...{ ...fakeModelConfig(model, { type: 'openai' }), defaultPermissionMode: 'manual' }, promptPrediction: { enabled: false } });
   const file = join(testHome.workspace, 'entries.txt');
   const prompt = 'Append the receipt and then the delivery.';
   const receipt = bash("printf 'receipt\\n' >> entries.txt; cat entries.txt");

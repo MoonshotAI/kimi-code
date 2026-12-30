@@ -71,7 +71,7 @@ Both web tools always run from the machine running Kimi Code, even when the sess
 | --- | --- | --- |
 | `ExitPlanMode` | Auto-allow (requires user to confirm the plan) | Exit Plan mode and submit the plan |
 
-Plan mode is a constrained working state that only the user can turn on (`Shift-Tab` or `/plan`); the agent has no tool to enter it. Once it is on, the main agent's `Write` and `Edit` are restricted to writing the current plan file only (sub-agents are not), and `TaskStop`, `CronCreate`, and `CronDelete` are blocked entirely. All other tools (including `Bash` and MCP tools) are still governed by the current permission rules; see [Plan mode](../guides/interaction.md#plan-mode) for what each permission mode does.
+Plan mode is a constrained working state that only the user can turn on (`Shift+Tab` or `/plan`); the agent has no tool to enter it. Once it is on, the main agent's `Write` and `Edit` are restricted to writing the current plan file only (sub-agents are not), and `TaskStop`, `CronCreate`, and `CronDelete` are blocked entirely. All other tools (including `Bash` and MCP tools) are still governed by the current permission rules; see [Plan mode](../guides/interaction.md#plan-mode) for what each permission mode does.
 
 **`ExitPlanMode`** reads the current plan file, presents the plan to the user for approval in every permission mode, then exits Plan mode. The optional `options` parameter lets the Agent offer 1–3 alternative approaches (each with a `label` and `description`; `label` max 80 characters) for the user to choose from during approval. Labels must be unique and cannot use reserved words such as `Approve`, `Reject`, `Reject and Exit`, or `Revise`.
 
@@ -114,7 +114,7 @@ In foreground mode, the parent Agent waits for the sub-Agent to complete before 
 
 When several foreground `Agent` calls run in the same step, the TUI groups them and shows each subagent's running, waiting, completed, or failed status with elapsed time. See [Agent & Sub-Agents](../customization/agents.md) for details.
 
-**`AgentSwarm`** launches subagents from a shared `prompt_template` and an `items` array, resumes existing subagents through `resume_agent_ids`, or combines both in one call. It runs only while swarm mode is on, which you enable with `/swarm` or by setting [`KIMI_CODE_SWARM`](../configuration/env-vars.md#runtime-switches) to a truthy value so new sessions start with swarm mode on. Calls made while swarm mode is off are rejected and no subagents start.
+**`AgentSwarm`** launches subagents from a shared `prompt_template` and an `items` array, resumes existing subagents through `resume_agent_ids`, or combines both in one call. It runs only while swarm mode is on, which you enable with `/swarm` or by setting [`KIMI_CODE_SWARM`](../configuration/env-vars.md#environment-switches) to a truthy value so new sessions start with swarm mode on. Calls made while swarm mode is off are rejected and no subagents start.
 
 | Parameter | Requirement | Description |
 | --- | --- | --- |
@@ -142,7 +142,7 @@ Set `KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY` to a positive integer to cap how man
 
 **`NotifyUser`** lets the main agent and subagents post progress updates without ending the turn. Each update has an optional `title` — one short line that is shown on its own wherever space is tight — and a `message` with the details in light Markdown. An update appears only after a successful tool result confirms it was displayed; failed, interrupted, or suppressed calls are not shown, and the transcript keeps whether each call displayed an update. Important findings still belong in the final reply or the subagent's handoff.
 
-In the TUI, updates appear in the `Updates` panel above the input box, grouped by agent. Press `Ctrl-N` (or click the panel in fullscreen mode) to browse them. The panel folds when the turn ends and resets for the next main-agent turn.
+In the TUI, updates appear in the `Updates` panel above the input box, grouped by agent. Press `Ctrl+N` (or click the panel in fullscreen mode) to browse them. The panel folds when the turn ends and resets for the next main-agent turn.
 
 In the desktop app and the web UI (`kimi web`), each update appears in the conversation as a progress row showing its title; click it to read the message.
 
@@ -174,11 +174,11 @@ Without `task_id`, a positive `timeout` waits for any task running at the time o
 
 **`TaskStop`** accepts a `task_id` and an optional `reason` (defaults to `Stopped by TaskStop`) and returns the task status. It's safe to call on a task that has already ended. After stopping a background subagent, call `TaskOutput` with the same `task_id` to read any text the subagent wrote, marked as incomplete. If the user asks to continue the work, call `Agent` with `resume` set to the `agent_id` from the original `Agent` response.
 
-In the terminal, pressing `Enter` while the agent waits in a positive-timeout `TaskOutput` call steers the message into the turn, and messages already queued when the wait starts are steered in automatically too. If the queue holds a shell command or skill, automatic steering is skipped and the queue and new input stay queued until the turn ends. Press `Ctrl-S` to manually steer non-shell inputs from the editor and the queue. Steered text stays faded until the agent reads it, even if an interrupted turn carries it into a later turn. Background tasks keep running and still notify the agent on completion.
+In the terminal, pressing `Enter` while the agent waits in a positive-timeout `TaskOutput` call steers the message into the turn, and messages already queued when the wait starts are steered in automatically too. If the queue holds a shell command or skill, automatic steering is skipped and the queue and new input stay queued until the turn ends. Press `Ctrl+S` to manually steer non-shell inputs from the editor and the queue. Steered text stays faded until the agent reads it, even if an interrupted turn carries it into a later turn. Background tasks keep running and still notify the agent on completion.
 
 ## Scheduled Tasks
 
-Scheduled task tools allow the Agent to re-inject a prompt into the current session at a future time — either as a one-time reminder or as a recurring cron-triggered task (periodic checks, daily reports, deployment monitoring, etc.). Schedules are bound to the session and remain active when you resume it with `kimi --session`, but are not carried into a brand-new session. A single session can hold at most 50 active scheduled tasks. Set `KIMI_DISABLE_CRON=1` to disable them entirely; see [Environment Variables](../configuration/env-vars.md#runtime-switches).
+Scheduled task tools allow the Agent to re-inject a prompt into the current session at a future time — either as a one-time reminder or as a recurring cron-triggered task (periodic checks, daily reports, deployment monitoring, etc.). Schedules are bound to the session and remain active when you resume it with `kimi --session`, but are not carried into a brand-new session. A single session can hold at most 50 active scheduled tasks. Set `KIMI_DISABLE_CRON=1` to disable them entirely; see [Environment Variables](../configuration/env-vars.md#environment-switches).
 
 | Tool | Default Approval | Description |
 | --- | --- | --- |

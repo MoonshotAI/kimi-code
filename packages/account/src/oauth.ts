@@ -277,6 +277,7 @@ export async function refreshAccessToken(
           error: new OAuthUnauthorizedError(detail ?? 'Token refresh unauthorized.', {
             httpStatus: status,
             oauthErrorCode: typeof data['error'] === 'string' ? data['error'] : errorCode || undefined,
+            reason: 'rejected',
           }),
           retryable: false,
         };

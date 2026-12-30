@@ -25,16 +25,10 @@ export async function handleReloadTuiCommand(host: SlashCommandHost): Promise<vo
 }
 
 export async function handleReloadCommand(host: SlashCommandHost): Promise<void> {
-  const tuiConfig = await loadTuiConfig(undefined, (message) =>
-    host.showStatus(message, 'warning'),
-  );
   const session = host.session;
 
   if (session !== undefined) {
-    const reloadedSession = await host.harness.reloadSession({
-      id: session.id,
-      forcePluginSessionStartReminder: true,
-    });
+    const reloadedSession = await host.harness.reloadSession({ id: session.id });
     await host.reloadCurrentSessionView(
       reloadedSession,
       t({ en: 'Session reloaded.', zh: '会话已重新加载。' }),
@@ -50,16 +44,15 @@ export async function handleReloadCommand(host: SlashCommandHost): Promise<void>
   host.refreshSlashCommandAutocomplete();
   applyRuntimeConfig(host, config);
   host.setAppState({
-    disableFeedbackSurvey: config.disableFeedbackSurvey ?? tuiConfig.disableFeedbackSurvey,
+    disableFeedbackSurvey: config.disableFeedbackSurvey,
   });
-  await applyReloadedTuiConfig(host, tuiConfig);
 
   if (session === undefined) {
     await host.hydrateLazyConfigDefaults();
     host.showStatus(
       t({
-        en: 'Environment and TUI config reloaded; no active session.',
-        zh: 'config.toml 和 tui.toml 已重新加载，当前没有会话。',
+        en: 'config.toml reloaded; no active session.',
+        zh: 'config.toml 已重新加载，当前没有会话。',
       }),
       'success',
     );
