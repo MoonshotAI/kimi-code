@@ -1,12 +1,12 @@
-import { held, httpError, say } from '@moonshot-ai/testkit/model';
+import { held, httpError, kimiModelOptions, say } from '@moonshot-ai/testkit/model';
 
-import { expect, OTHER_KIMI_MODEL, selfTest } from '../support/scenario';
+import { expect, selfTest } from '../support/scenario';
 
 const SIDE_QUESTION = 'How long does a build take?';
 const SIDE_REPLY = 'A build takes about ten minutes.';
 
-/** On DEFAULT_MODEL a side question does not reuse the prompt cache of the conversation yet, which fails the closing checks. */
-const SIDE_QUESTION_MODEL = OTHER_KIMI_MODEL;
+/** On k3.1-pro a side question does not reuse the prompt cache of the conversation yet, which fails the closing checks. */
+const SIDE_QUESTION_MODEL = kimiModelOptions('k3.2-flash');
 
 selfTest('btw', {
   positive: {

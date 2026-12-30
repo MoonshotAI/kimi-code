@@ -1,15 +1,15 @@
 import { say } from '@moonshot-ai/testkit/model';
 
-import { DEFAULT_MODEL, expect, modelConfig, scenario } from '../../support/scenario';
+import { expect, scenario } from '../../support/scenario';
 
 const EFFORT_CHANGED = 'the user changed the thinking effort, which is part of the model settings';
 
 scenario(
   'breaks the prompt cache only in the model settings, and continues from there, when the user changes the thinking effort',
   {
-    config: { models: { testkit: { ...modelConfig(DEFAULT_MODEL), defaultEffort: 'low' } } },
+    provider: { defaultEffort: 'low' },
   },
-  async ({ product, model }) => {
+  async ({ product, model, models }) => {
     model.script(say('Thought a little.'), say('Thought hard.'), say('Still thinking hard.'));
     await product.send('Think a little about the plan.');
     await product.waitIdle();
@@ -32,7 +32,7 @@ scenario(
       { thinking: { type: 'enabled', effort: 'high' } },
       { thinking: { type: 'enabled', effort: 'high' } },
     ]);
-    expect(requests.map((request) => request.view.model), '调整思考强度没有切换模型').toEqual([DEFAULT_MODEL.modelName, DEFAULT_MODEL.modelName, DEFAULT_MODEL.modelName]);
+    expect(requests.map((request) => request.view.model), '调整思考强度没有切换模型').toEqual([models.main.model, models.main.model, models.main.model]);
     expect(requests.map((request) => request.view.system), '调整思考强度不改系统提示词').toEqual(requests.map(() => requests[0]?.view.system));
     expect(requests.map((request) => request.tools), '调整思考强度不改工具列表').toEqual(requests.map(() => requests[0]?.tools));
     const before = requests[0]?.view.messages ?? [];

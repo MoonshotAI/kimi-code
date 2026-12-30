@@ -1,6 +1,6 @@
 import { say } from '@moonshot-ai/testkit/model';
 
-import { DEFAULT_MODEL, deviceHeaderNames, expect, scenario } from '../../support/scenario';
+import { deviceHeaderNames, expect, scenario } from '../../support/scenario';
 
 const ALT_MODEL = 'Alt Seven';
 const FIRST = 'Summarise the open pull requests.';
@@ -14,7 +14,7 @@ scenario(
     reason:
       'Only Desktop and Web have a settings form where the user types the address, the key and the models of a provider; the terminal UI adds providers from a catalog or a registry, and ACP has no request that adds one.',
   },
-  async ({ product, model }) => {
+  async ({ product, model, models }) => {
     model.script(say('Alt Lab lists two pull requests.'), say('Alt Lab says the first one is older.'), say('The default model is listening.'));
 
     await product.addProvider({ name: 'Alt Lab', apiKey: 'sk-alt-key', baseUrl: model.baseUrl, models: [{ id: 'alt-model-7', contextSize: 262_144, displayName: ALT_MODEL }] });
@@ -37,12 +37,12 @@ scenario(
     await product.sendWithoutModel(AFTER_DELETE);
     expect(model.requests('main'), '删除服务商后未选模型时不发请求').toHaveLength(2);
 
-    await product.switchModel(DEFAULT_MODEL.modelName);
+    await product.switchModel(models.main.model);
     await product.submit(AFTER_DELETE);
     await product.waitIdle();
     await product.expectReply('The default model is listening.');
     const last = model.requests('main').at(-1);
-    expect(last?.view.model, '选回默认模型后消息发给默认模型').toBe(DEFAULT_MODEL.modelName);
+    expect(last?.view.model, '选回默认模型后消息发给默认模型').toBe(models.main.model);
     expect(last?.authorization, '选回默认模型后使用默认服务商的密钥').toMatch(/ sk-testkit$/);
   },
 );

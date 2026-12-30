@@ -1,7 +1,6 @@
 import { call, reply, say, saySigned, think, thinkRedacted, thinkSigned, type ReplyStep } from '@moonshot-ai/testkit/model';
 
 import type { ScenarioProvider } from './scenario';
-import { DEFAULT_MODEL } from './default-model';
 
 const IDENTITY_HEADERS = ['x-msh-platform', 'x-msh-version', 'x-msh-device-name', 'x-msh-device-model', 'x-msh-os-version', 'x-msh-device-id'];
 
@@ -9,9 +8,9 @@ export function deviceHeaderNames(request: { readonly headers: Readonly<Record<s
   return Object.keys(request.headers).filter((name) => IDENTITY_HEADERS.includes(name.toLowerCase()));
 }
 
-export interface ProtocolCase {
+export interface ProtocolCase<P extends ScenarioProvider = ScenarioProvider> {
   readonly name: string;
-  readonly provider: ScenarioProvider & { readonly modelName: string };
+  readonly provider: P;
   calls(step: string, ...calls: readonly ReplyStep[]): ReplyStep;
   answer(step: string, text: string): ReplyStep;
   carries(body: string, step: string): boolean;
@@ -31,13 +30,13 @@ function signedCalls(step: string, calls: readonly ReplyStep[]): ReplyStep {
 
 export const KIMI: ProtocolCase = {
   name: 'Kimi',
-  provider: DEFAULT_MODEL,
+  provider: {},
   calls: (step, ...calls) => think(`Working on ${step}.`, reply(...calls)),
   answer: (step, text) => think(`Answering ${step}.`, say(text)),
   carries: (body, step) => body.includes(`"reasoning_content":"Working on ${step}."`),
 };
 
-export const RESPONSES: ProtocolCase = {
+export const RESPONSES: ProtocolCase<ScenarioProvider & { readonly modelName: string }> = {
   name: 'OpenAI Responses',
   provider: { type: 'openai_responses', modelName: 'gpt-5.2', capabilities: ['thinking', 'tool_use', 'image_in'] },
   calls: (step, ...calls) => thinkSigned(`Working on ${step}.`, base64(`signed ${step}`), reply(...calls)),
@@ -45,7 +44,7 @@ export const RESPONSES: ProtocolCase = {
   carries: (body, step) => body.includes(`"encrypted_content":"${base64(`signed ${step}`)}"`),
 };
 
-export const PROTOCOLS: readonly ProtocolCase[] = [
+export const PROTOCOLS: readonly ProtocolCase<ScenarioProvider & { readonly modelName: string }>[] = [
   {
     name: 'Anthropic',
     provider: { type: 'anthropic', modelName: 'claude-sonnet-5', capabilities: ['thinking', 'tool_use', 'image_in'] },

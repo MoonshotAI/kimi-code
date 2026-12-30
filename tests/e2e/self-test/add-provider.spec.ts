@@ -1,6 +1,6 @@
 import { held, say } from '@moonshot-ai/testkit/model';
 
-import { DEFAULT_MODEL, expect, selfTest } from '../support/scenario';
+import { expect, selfTest } from '../support/scenario';
 
 function altLab(baseUrl: string, models: readonly { readonly id: string; readonly contextSize: number; readonly displayName?: string }[]) {
   return { name: 'Alt Lab', apiKey: 'sk-alt-key', baseUrl, models };
@@ -40,7 +40,7 @@ selfTest('addProvider', {
   },
   negative: {
     'fails when the provider list already has that name': {
-      run: async ({ product, model }) => {
+      run: async ({ product, model, models }) => {
         const alt = altLab(model.baseUrl, [{ id: 'alt-model', contextSize: 262_144, displayName: 'Alt Model' }]);
         await product.addProvider(alt);
         await expect(product.addProvider(alt)).rejects.toThrow('already has it');
@@ -48,17 +48,17 @@ selfTest('addProvider', {
         await product.send('Who answers?');
         await product.waitIdle();
         await product.expectReply('Still the default model.');
-        expect(model.requests('main')[0]?.view.model).toBe(DEFAULT_MODEL.modelName);
+        expect(model.requests('main')[0]?.view.model).toBe(models.main.model);
       },
     },
     'fails when the form refuses the provider': {
-      run: async ({ product, model }) => {
+      run: async ({ product, model, models }) => {
         await expect(product.addProvider(altLab(model.baseUrl, [{ id: 'alt-model', contextSize: 0 }]))).rejects.toThrow('the form says');
         model.script(say('Still the default model.'));
         await product.send('Who answers?');
         await product.waitIdle();
         await product.expectReply('Still the default model.');
-        expect(model.requests('main')[0]?.view.model).toBe(DEFAULT_MODEL.modelName);
+        expect(model.requests('main')[0]?.view.model).toBe(models.main.model);
       },
     },
     'fails while a turn is running': {

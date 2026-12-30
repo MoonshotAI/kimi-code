@@ -6,6 +6,7 @@ const LOG = Array.from({ length: 50 }, (_, line) => Array.from({ length: 45 }, (
 
 scenario(
   'does not compact a half-full conversation because the user stopped a reply',
+  // The size the product estimates itself after a stop comes from the real text, so the window is small enough for two logs to half fill it.
   { provider: { maxContextSize: 100_000 }, workspace: { 'a.log': LOG, 'b.log': LOG } },
   async ({ product, model }) => {
     model.script(

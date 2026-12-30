@@ -16,10 +16,9 @@ import {
   until,
   WaitTimeoutError,
 } from '@moonshot-ai/testkit/fixtures';
-import { FAKE_PROVIDER_DEFAULTS } from '@moonshot-ai/testkit/model';
+import { FAKE_PROVIDER_DEFAULTS, PLAIN_MODEL } from '@moonshot-ai/testkit/model';
 import type { IPty } from 'node-pty';
 
-import { DEFAULT_MODEL } from '../support/default-model';
 import type { DriverEvidence } from '../support/record-data';
 import {
   APPROVAL_PENDING,
@@ -78,6 +77,7 @@ import {
 import { mismatch, observe, ObservedMismatch, sameRows } from './observation';
 import { CastRecorder, recordMode, REPLAY_TYPES, SECOND_TERMINAL_CAST, type Recording } from '../support/replay';
 import { productEnv } from './environment';
+import { COMMON_KIMI_MODELS } from '../support/kimi-models';
 import { describeUsage, usageMismatch, type ShownUsage } from '../support/context-usage';
 import { hasTaskAbove, lastEntryStopsTheTurn, mayRead, pinnedProvesSent, promptBlockedSince, rowsSince, squash, taskDetails, TURN_STOPPED, WORKTREE_FORM_HINT, WORKTREE_FORM_TITLE, worktreeForm, worktreeLayer, worktreePanel, type WorktreeRow } from './tui-evidence';
 import { offlineStubs } from './offline';
@@ -602,7 +602,7 @@ interface QueuedMessage {
 type Settled<T> = { readonly found: T } | { readonly over: Screen };
 
 function namesSessionModel(line: string, models: readonly string[]): boolean {
-  return [DEFAULT_MODEL.modelName, FAKE_PROVIDER_DEFAULTS.modelName, ...models].some((name) => line.includes(name)) || line.trimStart().startsWith(`${FAKE_PROVIDER_DEFAULTS.alias}  `);
+  return [...COMMON_KIMI_MODELS, PLAIN_MODEL.modelName, ...models].some((name) => line.includes(name)) || line.trimStart().startsWith(`${FAKE_PROVIDER_DEFAULTS.alias}  `);
 }
 
 function reopenArgs({ relaunch, state }: Reopen): readonly string[] {

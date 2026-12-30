@@ -54,7 +54,7 @@ import {
   watchDisk,
   type DiskWatch,
 } from '@moonshot-ai/testkit/fixtures';
-import { FAKE_PROVIDER_DEFAULTS, fakeModelConfig, historyFeatures, startFakeModel, type BuiltInLaneName, type FakeModel, type FakeProviderOptions, type RequestFacts } from '@moonshot-ai/testkit/model';
+import { fakeModelConfig, historyFeatures, startFakeModel, type BuiltInLaneName, type FakeModel, type FakeProviderOptions, type RequestFacts } from '@moonshot-ai/testkit/model';
 import { startKimiServices, type KimiServices, type KimiServicesOptions } from '@moonshot-ai/testkit/services';
 import { expect, test as base, type TestInfo } from '@playwright/test';
 
@@ -66,8 +66,8 @@ import { startPrint } from '../surfaces/print';
 import { startTui } from '../surfaces/tui';
 import { startWeb, WebPageCheckFailure, type DesktopServer } from '../surfaces/web';
 import { checkBrowserToolResults } from './browser';
-import { scenarioModel } from './default-model';
 import { Diagnostics } from './diagnostics';
+import { COMMON_KIMI_MODELS, scenarioModels, scenarioProvider, scenarioWindow, type CommonKimiModel, type ScenarioModels } from './kimi-models';
 import { FirstSendObserver } from './first-send';
 import { attachMetric } from './metrics';
 import { checkPastedImages, pastesByRequest, type PastedImage } from './pasted-image';
@@ -130,7 +130,7 @@ export { OUTLIVES_THE_TERMINAL } from './outliving-command';
 export { DIRECT_TERMINAL_WRITE } from './direct-terminal-write';
 export { referencedSession } from './session-reference';
 import { reportedContext } from './context-usage';
-export { DEFAULT_MODEL, MODEL_WITHOUT_TOOL_LOADING, modelConfig, OTHER_KIMI_MODEL } from './default-model';
+export { COMMON_KIMI_MODELS, MODEL_WITHOUT_TOOL_LOADING, type ScenarioModels } from './kimi-models';
 export { reportedContext };
 export { feedbackArchive } from './feedback-archive';
 export { occupyImportedSession } from './imported-session';
@@ -151,6 +151,7 @@ export { BROWSER_PERMISSION, browse, browserTab, browserElement, browserDialog, 
 export interface SurfaceOptions {
   surface: Surface | undefined;
   variant: Variant | undefined;
+  kimiModel: CommonKimiModel | undefined;
 }
 
 const COMPACTION_REQUEST = 'Create a handoff summary for the';
@@ -197,7 +198,7 @@ export interface ScenarioOptions {
   readonly git?: ScenarioGit;
   readonly clock?: string;
   readonly provider?: ScenarioProvider;
-  readonly config?: KimiConfig;
+  readonly config?: KimiConfig | ((models: ScenarioModels) => KimiConfig);
   readonly configFile?: KimiConfigFileFormat;
   readonly mcp?: Readonly<Record<string, ScenarioMcpServer>>;
   readonly kimiAccount?: true | 'only';
@@ -262,6 +263,7 @@ export interface ScenarioContext<S extends Surface> {
   readonly outsideFile: (path: string) => string;
   readonly product: ProductOn<S>;
   readonly model: FakeModel;
+  readonly models: ScenarioModels;
   readonly kimi: KimiServices;
   readonly workspace: Workspace;
   readonly mcp: (name: string) => McpServerHandle;
@@ -285,6 +287,7 @@ interface RunningContext {
   readonly outsideFile: (path: string) => string;
   readonly product: Actions;
   readonly model: FakeModel;
+  readonly models: ScenarioModels;
   readonly kimi: KimiServices;
   readonly workspace: Workspace;
   readonly mcp: (name: string) => McpServerHandle;
@@ -1021,7 +1024,7 @@ class ScenarioSession {
   private readonly checks = new Set<CheckSource>();
   private closing: ClosingChecks = { ran: false, problems: [] };
 
-  constructor(surface: Surface, variant: Variant | undefined) {
+  constructor(surface: Surface, variant: Variant | undefined, private readonly kimiModel: CommonKimiModel) {
     this.surface = surface;
     this.variant = variant;
     if (surface === 'print') this.conversations.pop();
@@ -1082,8 +1085,9 @@ class ScenarioSession {
     const kimi = options.kimiAccount === undefined ? undefined : await startKimiServices({ accessToken: SIGNED_IN_TOKEN, model, ...options.accountWeb });
     this.kimi = kimi;
     this.kimiOnly = options.kimiAccount === 'only';
-    const defaults = mergeKimiConfig(options.promptPrediction === undefined ? { promptPrediction: { enabled: false } } : {}, mergeKimiConfig(this.kimiOnly ? {} : fakeModelConfig(model, scenarioModel(options.provider)), kimi === undefined ? {} : NO_AUTO_TITLES));
-    let config = mergeKimiConfig(defaults, options.config ?? {});
+    const defaults = mergeKimiConfig(options.promptPrediction === undefined ? { promptPrediction: { enabled: false } } : {}, mergeKimiConfig(this.kimiOnly ? {} : fakeModelConfig(model, scenarioProvider(this.kimiModel, options.provider)), kimi === undefined ? {} : NO_AUTO_TITLES));
+    const models = scenarioModels(this.kimiModel, options.provider);
+    let config = mergeKimiConfig(defaults, typeof options.config === 'function' ? options.config(models) : options.config ?? {});
     this.configuredModel = configuredModelOf(config);
     await writeKimiConfig(home.dataDir, config, options.configFile);
     await this.startMcpServers(home, options.mcp);
@@ -1125,6 +1129,7 @@ class ScenarioSession {
       { params: { action: 'launch' } },
     );
     return {
+      models,
       get site(): BrowserSite {
         if (site === undefined) throw new Error('site needs the browserSite scenario option.');
         return site;
@@ -1529,7 +1534,7 @@ class ScenarioSession {
     try {
       call.phase = 'driver';
       const observed = verb === 'queue' || verb === 'stop' || verb === 'expectReply';
-      const passed = verb === 'compact' && client === undefined ? [args[0], this.contextBeforeCompacting()] : verb === 'expectContextUsage' ? [args[0], this.options.provider?.maxContextSize ?? FAKE_PROVIDER_DEFAULTS.maxContextSize] : observed ? [...args, call] : args;
+      const passed = verb === 'compact' && client === undefined ? [args[0], this.contextBeforeCompacting()] : verb === 'expectContextUsage' ? [args[0], scenarioWindow(this.options.provider)] : observed ? [...args, call] : args;
       const first = verb === 'send' && this.calls[0] === call ? this.directSend : undefined;
       await Reflect.apply(method, target, first ? [...passed, first] : passed);
       first?.returned();
@@ -2075,7 +2080,8 @@ class ScenarioSession {
         git: options.git === undefined ? null : { branches: Object.keys(options.git.branches ?? {}) },
         clock: options.clock ?? null,
         provider: plainValue(options.provider ?? null),
-        config: plainValue(options.config ?? null),
+        kimiModel: this.kimiModel,
+        config: plainValue(typeof options.config === 'function' ? options.config(scenarioModels(this.kimiModel, options.provider)) : options.config ?? null),
         mcp: plainValue(
           Object.fromEntries(Object.entries(options.mcp ?? {}).map(([name, server]) => [name, { ...server, tools: server.tools.map((tool) => tool.name) }])),
         ),
@@ -2269,10 +2275,12 @@ class ScenarioSession {
 const test = base.extend<SurfaceOptions & { session: ScenarioSession }>({
   surface: [undefined, { option: true }],
   variant: [undefined, { option: true }],
-  session: async ({ surface, variant }, use, testInfo) => {
+  kimiModel: [undefined, { option: true }],
+  session: async ({ surface, variant, kimiModel }, use, testInfo) => {
     if (surface === undefined) throw new Error(`The Playwright project must set use.surface to one of: ${ALL_SURFACES.join(', ')}`);
     if (variant !== undefined && VARIANTS[variant] !== surface) throw new Error(`The Playwright project runs ${surface}, but the variant ${variant} belongs to ${VARIANTS[variant]}.`);
-    const session = new ScenarioSession(surface, variant);
+    if (kimiModel === undefined) throw new Error(`The Playwright project must set use.kimiModel to one of: ${COMMON_KIMI_MODELS.join(', ')}`);
+    const session = new ScenarioSession(surface, variant, kimiModel);
     await use(session);
     await session.finish(testInfo);
   },

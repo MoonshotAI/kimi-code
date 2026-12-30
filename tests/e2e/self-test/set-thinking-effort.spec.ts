@@ -1,9 +1,9 @@
 import { held, say } from '@moonshot-ai/testkit/model';
 
-import { DEFAULT_MODEL, expect, modelConfig, selfTest } from '../support/scenario';
+import { expect, selfTest } from '../support/scenario';
 
 const EFFORT_CHANGED = 'the user changed the thinking effort, which is part of the model settings';
-const THINKING_MODEL = { config: { models: { testkit: { ...modelConfig(DEFAULT_MODEL), defaultEffort: 'low' } } } };
+const THINKING_MODEL = { provider: { defaultEffort: 'low' } };
 
 selfTest('setThinkingEffort', {
   positive: {

@@ -1,6 +1,6 @@
 import { predictionLane, read, say, suggest, think } from '@moonshot-ai/testkit/model';
 
-import { expect, expectPredictionsKeepThePrefix, expectSummary, modelConfig, OTHER_KIMI_MODEL, scenario, solidPng } from '../../support/scenario';
+import { expect, expectPredictionsKeepThePrefix, expectSummary, scenario, solidPng } from '../../support/scenario';
 
 const SUMMARY = 'The user is checking the colors of a poster, which is red.';
 
@@ -10,11 +10,7 @@ scenario(
     promptPrediction: 'product default',
     except: { acp: 'An editor draws its own input box and has no place for the suggestion.' },
     workspace: { 'poster.png': solidPng(16, 12, [200, 30, 30, 255]) },
-    config: {
-      models: {
-        second: { ...modelConfig(OTHER_KIMI_MODEL), displayName: 'Second Model' },
-      },
-    },
+    config: ({ other }) => ({ models: { second: { ...other, displayName: 'Second Model' } } }),
   },
   async ({ product, model }) => {
     const predictions = predictionLane(model);

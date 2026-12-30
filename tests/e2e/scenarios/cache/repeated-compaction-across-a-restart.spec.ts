@@ -1,19 +1,17 @@
-import { read, say, withUsage } from '@moonshot-ai/testkit/model';
+import { kimiModelOptions, read, say, withUsage } from '@moonshot-ai/testkit/model';
 
-import { DEFAULT_MODEL, expect, expectCompactionChain, expectSummary, expectTrailingStub, modelConfig, scenario } from '../../support/scenario';
+import { COMMON_KIMI_MODELS, expect, expectCompactionChain, expectSummary, expectTrailingStub, scenario } from '../../support/scenario';
 
 const files = { 'a.txt': 'Batch A92\n', 'b.txt': 'Batch B31\n', 'c.txt': 'Batch C76\n' };
 const summaries = ['First batch indexed.', 'Two batches indexed.', 'Index covers all batches.'];
 
-for (const size of [131_072, 262_144]) {
+for (const name of COMMON_KIMI_MODELS) {
+  const provider = kimiModelOptions(name);
   scenario(
-    `keeps the prefix through three automatic compactions in one turn, a restart and manual compaction in a ${size} token window`,
+    `keeps the prefix through three automatic compactions in one turn, a restart and manual compaction on ${name}`,
     {
       workspace: files,
-      config: {
-        models: { testkit: { ...modelConfig(DEFAULT_MODEL), maxContextSize: size } },
-        loopControl: { compaction_trigger_ratio: 0.5 },
-      },
+      provider,
     },
     async ({ product, model, workspace }) => {
       const task = 'Index a.txt, b.txt and c.txt in order.';
@@ -21,7 +19,7 @@ for (const size of [131_072, 262_144]) {
       const review = 'Review the index.';
       model.lane('compaction').script(...summaries.map(summary => say(summary)), say(manual));
       model.script(
-        ...Object.keys(files).map((file, index) => withUsage({ input: Math.floor(size * 0.9) + index, cacheRead: 0, output: 1 }, read(file))),
+        ...Object.keys(files).map((file, index) => withUsage({ input: Math.floor(provider.maxContextSize * 0.9) + index, cacheRead: 0, output: 1 }, read(file))),
         ...['Index complete.', 'Review successful.', 'Ready to publish.', 'No issues found.'].map(text => withUsage({ input: 10_000, cacheRead: 0, output: 5 }, say(text))),
       );
 

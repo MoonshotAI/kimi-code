@@ -1,14 +1,14 @@
-import { say } from '@moonshot-ai/testkit/model';
+import { kimiModelOptions, say } from '@moonshot-ai/testkit/model';
 
-import { expect, OTHER_KIMI_MODEL, scenario } from '../../support/scenario';
+import { expect, scenario } from '../../support/scenario';
 
 const SIDE_CHANNEL = 'This is a side-channel conversation with the user.';
 
 scenario(
   'answers a side question from the conversation so far, and keeps it out of the conversation and of later requests, also after a restart',
   {
-    // On DEFAULT_MODEL a side question does not reuse the prompt cache of the conversation yet, which fails the closing checks.
-    provider: OTHER_KIMI_MODEL,
+    // On k3.1-pro a side question does not reuse the prompt cache of the conversation yet, which fails the closing checks.
+    provider: kimiModelOptions('k3.2-flash'),
     except: { acp: 'ACP has no side question: an editor can only send /btw as a prompt, which the agent answers with "Unknown ACP command: /btw".' },
   },
   async ({ product, model }) => {

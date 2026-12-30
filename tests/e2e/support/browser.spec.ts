@@ -24,7 +24,7 @@ async function reportToolResult(model: FakeModel, step: ReplyStep, output: strin
   const tool = { role: 'tool', tool_call_id: id, content: output };
   for (const messages of [[user], [user, assistant, tool]]) {
     const body = JSON.stringify({
-      model: 'testkit-model',
+      model: 'k3.1-pro',
       messages,
       tools: [{ type: 'function', function: { name, parameters: { type: 'object' } } }],
     });

@@ -1,11 +1,11 @@
 import { say } from '@moonshot-ai/testkit/model';
 
-import { DEFAULT_MODEL, deviceHeaderNames, expect, scenario } from '../../support/scenario';
+import { deviceHeaderNames, expect, scenario } from '../../support/scenario';
 
 scenario(
   'uses the configured headers on every turn with a provider and drops them when the user switches back',
   { provider: { type: 'kimi' } },
-  async ({ product, model, configure }) => {
+  async ({ product, model, configure, models }) => {
     model.script(say('Ready for questions.'), say('The next release is in June.'), say('It ships on Monday.'), say('I will note the date.'));
     await product.send('Start a release discussion.');
     await product.waitIdle();
@@ -27,12 +27,12 @@ scenario(
     await product.waitIdle();
     await product.expectReply('It ships on Monday.');
 
-    await product.switchModel(DEFAULT_MODEL.modelName);
+    await product.switchModel(models.main.model);
     await product.send('Record the plan.');
     await product.waitIdle();
     await product.expectReply('I will note the date.');
     const requests = model.requests('main');
-    expect(requests.map((request) => request.view.model), '先用默认模型，切到新服务商连续问两次，再切回默认模型').toEqual([DEFAULT_MODEL.modelName, 'release-model', 'release-model', DEFAULT_MODEL.modelName]);
+    expect(requests.map((request) => request.view.model), '先用默认模型，切到新服务商连续问两次，再切回默认模型').toEqual([models.main.model, 'release-model', 'release-model', models.main.model]);
     expect(requests.map((request) => request.headers['x-workspace-tag']), '只有发给新服务商的两次对话请求带它的自定义头').toEqual([undefined, 'release-team', 'release-team', undefined]);
     expect(requests.flatMap(deviceHeaderNames), '自定义地址上的 Kimi 和 OpenAI 兼容服务都不应收到设备身份头').toEqual([]);
   },

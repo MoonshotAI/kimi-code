@@ -1,14 +1,13 @@
 import { say } from '@moonshot-ai/testkit/model';
 
-import { DEFAULT_MODEL, expect, modelConfig, OTHER_KIMI_MODEL, scenario } from '../../support/scenario';
+import { expect, scenario } from '../../support/scenario';
 
-const FIRST = DEFAULT_MODEL.modelName;
 const SECOND = 'Second Model';
 
 scenario(
   'keeps the prompt cache prefix of the first model when the user switches to another model and back',
-  { config: { models: { second: { ...modelConfig(OTHER_KIMI_MODEL), displayName: SECOND } } } },
-  async ({ product, model }) => {
+  { config: ({ other }) => ({ models: { second: { ...other, displayName: SECOND } } }) },
+  async ({ product, model, models }) => {
     model.script(say('Hello from the first model.'), say('Hello from the second model.'), say('Hello again from the first model.'));
     await product.send('Hello.');
     await product.waitIdle();
@@ -19,19 +18,19 @@ scenario(
     await product.waitIdle();
     await product.expectReply('Hello from the second model.');
 
-    await product.switchModel(FIRST);
+    await product.switchModel(models.main.model);
     await product.send('And who answers now?');
     await product.waitIdle();
     await product.expectReply('Hello again from the first model.');
 
     const requests = model.requests('main');
-    expect(requests.map((request) => request.view.model), '模型选择按原模型、另一模型、原模型的顺序生效').toEqual([DEFAULT_MODEL.modelName, OTHER_KIMI_MODEL.modelName, DEFAULT_MODEL.modelName]);
+    expect(requests.map((request) => request.view.model), '模型选择按原模型、另一模型、原模型的顺序生效').toEqual([models.main.model, models.other.model, models.main.model]);
     expect(requests[2]?.texts('assistant'), '切回原模型后，保留两个模型先前的回答').toEqual(['Hello from the first model.', 'Hello from the second model.']);
     expect(requests[2]?.view.system, '切回原模型后，系统提示词和第一次一样').toBe(requests[0]?.view.system);
     expect(requests[2]?.tools, '切回原模型后，工具列表和第一次一样').toEqual(requests[0]?.tools);
 
     const main = model.promptCache().filter((entry) => entry.role === 'main');
-    expect(main.map((entry) => entry.model), '提示词缓存账本记录了先切模型再切回的顺序').toEqual([DEFAULT_MODEL.modelName, OTHER_KIMI_MODEL.modelName, DEFAULT_MODEL.modelName]);
+    expect(main.map((entry) => entry.model), '提示词缓存账本记录了先切模型再切回的顺序').toEqual([models.main.model, models.other.model, models.main.model]);
     expect(main.map((entry) => entry.baseline), '另一模型独立起步，切回后接续原模型的前缀').toEqual([undefined, undefined, main[0]?.request]);
     expect(main.map((entry) => entry.break), '切到另一模型再切回都没有打断各自的提示词缓存').toEqual([undefined, undefined, undefined]);
     expect(main[2]?.reusedFrom, '切回原模型后，复用它首次请求的缓存').toBe(main[0]?.request);

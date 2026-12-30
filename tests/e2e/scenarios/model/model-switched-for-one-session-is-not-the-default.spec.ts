@@ -1,6 +1,6 @@
 import { say } from '@moonshot-ai/testkit/model';
 
-import { DEFAULT_MODEL, expect, scenario } from '../../support/scenario';
+import { expect, scenario } from '../../support/scenario';
 
 const SPARE = 'Spare Model';
 
@@ -9,9 +9,9 @@ scenario(
   {
     onlyOn: ['tui'],
     reason: 'Only the terminal UI has a key that switches the model without saving it as the default.',
-    config: { models: { spare: { provider: 'testkit', model: 'testkit-spare', maxContextSize: 262_144, displayName: SPARE } } },
+    config: ({ other }) => ({ models: { spare: { ...other, displayName: SPARE } } }),
   },
-  async ({ product, model, secondTerminal }) => {
+  async ({ product, model, secondTerminal, models }) => {
     model.script(say('The spare model answers.'), say('The spare model again.'), say('The default model answers.'));
 
     await product.switchModelForSession(SPARE);
@@ -31,6 +31,6 @@ scenario(
     expect(
       model.requests('main').map((request) => request.view.model),
       '只在本会话切换的模型重启后仍留在这个会话里，另开的终端用默认模型',
-    ).toEqual(['testkit-spare', 'testkit-spare', DEFAULT_MODEL.modelName]);
+    ).toEqual([models.other.model, models.other.model, models.main.model]);
   },
 );

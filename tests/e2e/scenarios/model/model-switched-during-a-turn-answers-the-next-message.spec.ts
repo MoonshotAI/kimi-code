@@ -1,13 +1,13 @@
 import { held, read, say } from '@moonshot-ai/testkit/model';
 
-import { DEFAULT_MODEL, expect, scenario } from '../../support/scenario';
+import { expect, scenario } from '../../support/scenario';
 
 const SECOND = 'Second Model';
 
 scenario(
   'finishes the running turn on the model it started with, and answers the next message with the model the user picked meanwhile, also after a restart',
-  { config: { models: { second: { provider: 'testkit', model: 'testkit-second-model', maxContextSize: 262_144, displayName: SECOND } } } },
-  async ({ product, model, workspace }) => {
+  { config: ({ other }) => ({ models: { second: { ...other, displayName: SECOND } } }) },
+  async ({ product, model, workspace, models }) => {
     const date = 'Release on Friday.';
     const requirement = 'Hold until Mae signs off.';
     await workspace.write('notes.txt', `${date}\n${requirement}\n`);
@@ -25,9 +25,9 @@ scenario(
     await product.waitIdle();
     await product.expectReply('Answered by the second model.');
     expect(model.requests('main').map((request) => [request.view.model, request.state]), '进行中的回合用原来的模型做完，下一条才换').toEqual([
-      [DEFAULT_MODEL.modelName, 'finished'],
-      [DEFAULT_MODEL.modelName, 'finished'],
-      ['testkit-second-model', 'finished'],
+      [models.main.model, 'finished'],
+      [models.main.model, 'finished'],
+      [models.other.model, 'finished'],
     ]);
 
     await product.restart();
@@ -36,7 +36,7 @@ scenario(
     await product.expectReply('Still the second model.');
     const requests = model.requests('main');
     expect(requests, '重启后只新增一次追问').toHaveLength(4);
-    expect(requests[3]?.view.model, '重启后会话还用换过的模型').toBe('testkit-second-model');
+    expect(requests[3]?.view.model, '重启后会话还用换过的模型').toBe(models.other.model);
 
     const readId = model.callId(0, 0);
     for (const request of requests.slice(1)) {

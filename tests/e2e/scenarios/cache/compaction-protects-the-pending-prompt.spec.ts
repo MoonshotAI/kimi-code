@@ -1,16 +1,16 @@
 import { finishWith, say, withUsage } from '@moonshot-ai/testkit/model';
 
-import { DEFAULT_MODEL, expect, expectSummary, modelConfig, scenario } from '../../support/scenario';
+import { expect, expectSummary, scenario } from '../../support/scenario';
 
 scenario(
   'keeps a pending correction outside both summary attempts when a nearly full window truncates the first summary',
-  { config: { models: { testkit: { ...modelConfig(DEFAULT_MODEL), maxContextSize: 131_072 } } } },
-  async ({ product, model }) => {
+  {},
+  async ({ product, model, models }) => {
     const task = 'Prepare a plan for the regional release.';
     const correction = 'Exclude the north coast and keep the inland route.';
     const partial = 'Unfinished regional plan';
     const summary = 'A regional plan is in progress.';
-    model.script(withUsage({ input: 130_000, output: 5, cacheRead: 0 }, say('The first draft is ready.')), say('Route updated.'), say('Inland only.'));
+    model.script(withUsage({ input: models.main.maxContextSize - 1_000, output: 5, cacheRead: 0 }, say('The first draft is ready.')), say('Route updated.'), say('Inland only.'));
     model.lane('compaction').script(finishWith('truncated', say(partial)), say(summary));
 
     await product.send(task);

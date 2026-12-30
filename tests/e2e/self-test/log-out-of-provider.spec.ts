@@ -1,13 +1,13 @@
 import { say } from '@moonshot-ai/testkit/model';
 
-import { DEFAULT_MODEL, expect, selfTest } from '../support/scenario';
+import { expect, selfTest } from '../support/scenario';
 
 const SPARE = 'Spare Model';
 
 selfTest('logOutOfProvider', {
   positive: {
     'removes the provider the user picks, so the model menu no longer offers its model': {
-      run: async ({ product, model, configure }) => {
+      run: async ({ product, model, configure, models }) => {
         await configure((config) => ({
           ...config,
           providers: { ...config.providers, spare: { type: 'kimi', baseUrl: model.baseUrl, apiKey: 'sk-spare' } },
@@ -20,7 +20,7 @@ selfTest('logOutOfProvider', {
         await product.send('Who answers?');
         await product.waitIdle();
         await product.expectReply('Still the default model.');
-        expect(model.requests('main')[0]?.view.model).toBe(DEFAULT_MODEL.modelName);
+        expect(model.requests('main')[0]?.view.model).toBe(models.main.model);
       },
     },
   },
