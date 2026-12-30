@@ -51,7 +51,10 @@ interface ManagedKimiCodeAuth {
 
 type FetchOutcome<T> =
   | { readonly kind: 'success'; readonly config: T }
-  | { readonly kind: 'http_error' | 'timeout' | 'network_error' | 'invalid_schema' };
+  | {
+      readonly kind: 'http_error' | 'timeout' | 'network_error' | 'invalid_schema';
+      readonly status?: number;
+    };
 
 export class KimiCodeClientConfigService implements IKimiCodeClientConfigService {
   declare readonly _serviceBrand: undefined;
@@ -204,6 +207,9 @@ class TrackedClientConfig<T> extends Disposable implements KimiCodeClientConfig<
     telemetry.track2('client_config_refresh', {
       name: this.options.name,
       outcome: outcome.kind,
+      ...(outcome.kind !== 'success' && outcome.status !== undefined
+        ? { status: outcome.status }
+        : {}),
       duration_ms: Date.now() - startedAt,
     });
     if (outcome.kind !== 'success') {
@@ -297,7 +303,7 @@ async function fetchClientConfig<T>(
     signal: request.signal,
     timeoutMs: FETCH_TIMEOUT_MS,
   });
-  if (!result.ok) return { kind: result.kind };
+  if (!result.ok) return { kind: result.kind, status: result.status };
   if (!Object.hasOwn(result.configs, options.name)) return { kind: 'invalid_schema' };
   const parsed = options.schema.safeParse(result.configs[options.name]);
   return parsed.success ? { kind: 'success', config: parsed.data } : { kind: 'invalid_schema' };

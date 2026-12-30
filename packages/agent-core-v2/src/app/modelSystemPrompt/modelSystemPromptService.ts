@@ -35,6 +35,7 @@ export class ModelSystemPromptService extends Disposable implements IModelSystem
     this.rules = this._register(
       clientConfigs.track({
         name: MODEL_SYSTEM_PROMPT_CONFIG_NAME,
+        minRefreshIntervalMs: 5 * 60_000,
         schema: createModelSystemPromptConfigSchema((count) => {
           log.warn('skipped invalid model_system_prompt rules', { count });
         }),

@@ -23,6 +23,7 @@ export class BusinessSystemPromptService
     this.prompt = this._register(
       clientConfigs.track({
         name: BUSINESS_SYSTEM_PROMPT_CONFIG_NAME,
+        minRefreshIntervalMs: 5 * 60_000,
         schema: businessSystemPromptConfigSchema,
         workspace: 'business',
       }),

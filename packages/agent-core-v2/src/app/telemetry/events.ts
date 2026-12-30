@@ -456,6 +456,7 @@ export interface ModelSystemPromptAppliedEvent {
 export interface ClientConfigRefreshEvent {
   name: string;
   outcome: 'success' | 'http_error' | 'timeout' | 'network_error' | 'invalid_schema';
+  status?: number;
   duration_ms: number;
 }
 
@@ -1553,6 +1554,8 @@ export const telemetryEventDefinitions = {
       name: 'Client config name, such as business_system_prompt or model_system_prompt',
       outcome:
         'How the fetch ended: success, http_error for a non-OK status, timeout, network_error for other transport failures, or invalid_schema for an unusable payload',
+      status:
+        'HTTP status code when outcome is http_error (404 means the config is not configured on the server); absent for other outcomes',
       duration_ms: 'Fetch duration in milliseconds',
     },
   }),

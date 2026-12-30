@@ -315,16 +315,25 @@ describe('KimiCodeClientConfigService', () => {
   });
 
   it.each([
-    ['http_error', serviceError(500)],
-    ['invalid_schema', 42],
-  ] as const)('serves nothing and reports %s when the startup fetch fails', async (outcome, reply) => {
-    services.clientConfig(NAME, reply);
-    const config = create();
+    ['http_error', serviceError(404), 404],
+    ['http_error', serviceError(500), 500],
+    ['invalid_schema', 42, undefined],
+  ] as const)(
+    'serves nothing and reports %s when the startup fetch fails',
+    async (outcome, reply, status) => {
+      services.clientConfig(NAME, reply);
+      const config = create();
 
-    await expect(config.get()).resolves.toBeUndefined();
-    expect(refreshes()[0]).toMatchObject({ name: NAME, outcome });
-    expect(warn).toHaveBeenCalled();
-  });
+      await expect(config.get()).resolves.toBeUndefined();
+      expect(refreshes()[0]).toEqual({
+        name: NAME,
+        outcome,
+        ...(status === undefined ? {} : { status }),
+        duration_ms: expect.any(Number),
+      });
+      expect(warn).toHaveBeenCalled();
+    },
+  );
 
   it('bounds a hanging token lookup by the five second refresh timeout', async () => {
     vi.useFakeTimers();
