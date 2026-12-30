@@ -65,18 +65,39 @@ Type `@` to trigger file-path completion; the selected path is inserted in relat
 
 ## Approval flow
 
-When the agent calls a tool that has side effects — modifying files, running commands — the TUI displays an approval panel for your confirmation.
+When the agent wants to run a command, change a file, or do something else with side effects, the TUI displays an approval panel for your confirmation. The [permission mode](#the-three-permission-modes) decides which operations ask.
 
 - **Approve**: select with the arrow keys and press `Enter`, or press `1` / `2` / `3` to choose directly
 - **Reject**: `Esc`, `Ctrl+C`, or `Ctrl+D`
 - **Approve for this session**: auto-approves the same kind of call for the rest of the session
 - **Permanent rules**: add allow / deny entries in [Configuration files](../configuration/config-files.md#permission)
 
-Approvals are not triggered for regular tool calls in Ask When Needed mode, nor for writes to plan files in Plan mode.
+Approvals are not triggered for regular tool calls in Ask When Needed mode, for file edits inside a Git repository in Always Ask mode (except on Windows), or for writes to plan files in Plan mode.
 
 ### The three permission modes
 
-**Always Ask mode**, formerly Manual, is the default: read-only operations run automatically, while editing files or running other commands asks for your confirmation one by one. Use it when you want full control over every change.
+**Always Ask mode**, formerly Manual, is the default: read-only operations and file edits inside a Git repository run automatically, while running other commands, calling MCP tools, or editing files elsewhere asks for your confirmation one by one.
+
+::: warning File edits inside a Git repository are approved automatically
+When the working directory is inside a Git repository, the agent changes files in the working directory (and in directories added with `/add-dir`) through `Write` and `Edit` without asking. Review the changes with `git status` and `git diff`. It still asks when:
+
+- you are on Windows, for any file
+- the working directory is not inside a Git repository
+- the file is outside the working directory
+- the file is inside `.git`, such as a Git hook
+
+To confirm every change, add `ask` rules in [Configuration files](../configuration/config-files.md#permission):
+
+```toml
+[[permission.rules]]
+decision = "ask"
+pattern = "Write"
+
+[[permission.rules]]
+decision = "ask"
+pattern = "Edit"
+```
+:::
 
 ::: warning Read-only shell commands are approved automatically
 Always Ask mode also runs shell commands such as `ls`, `cat`, `rg`, `find`, or `git status` without asking when they can be statically proven to be read-only. To keep confirming these commands, add an `ask` rule for them in [Configuration files](../configuration/config-files.md#permission).

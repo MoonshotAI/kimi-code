@@ -7,7 +7,7 @@ export default {
   closeSheet: 'Close',
   back: 'Back',
   clearSearch: 'Clear search',
-  permManualSub: 'Auto-read only; everything else needs your approval first',
+  permManualSub: 'Reads run automatically, as do file edits in a Git repository (except on Windows); everything else asks first',
   permAutoSub: 'Everything runs and is decided automatically; only plans in Plan mode wait for your review',
   permYoloSub: 'Routine edits and commands run automatically; risky actions, questions, and plans still ask',
   planModeSub: 'Plan mode',

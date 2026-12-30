@@ -66,8 +66,8 @@ export function goalStartOptions(mode: 'manual' | 'yolo'): readonly StartPermiss
 
 const manualNoticeLines = (): readonly string[] => [
   t({
-    en: 'Always Ask mode asks you before Kimi Code runs commands, edits files, or takes other risky actions, and is not suitable for unattended goal work.',
-    zh: '「始终询问」模式会在运行命令、修改文件或执行其他有风险的操作前先问你，不适合无人值守的目标。',
+    en: 'Always Ask mode asks you before Kimi Code runs commands or takes other risky actions, and is not suitable for unattended goal work.',
+    zh: '「始终询问」模式会在运行命令或执行其他有风险的操作前先问你，不适合无人值守的目标。',
   }),
   t({ en: 'You can go back without losing your command.', zh: '可以返回，命令不会丢失。' }),
 ];

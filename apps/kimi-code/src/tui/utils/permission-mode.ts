@@ -10,8 +10,8 @@ export const PERMISSION_MODE_DISPLAY_NAMES: Readonly<Record<PermissionMode, Loca
 
 export const PERMISSION_MODE_DESCRIPTIONS: Readonly<Record<PermissionMode, LocalizedText>> = {
   manual: {
-    en: 'Auto-read only; everything else needs your approval first.',
-    zh: '只有读取会自动执行，其他操作都要先经你批准。',
+    en: 'Reads run automatically, as do file edits in a Git repository (except on Windows); everything else asks first.',
+    zh: '自动读取，在 Git 仓库里也自动改文件（Windows 除外）；其余操作先问你。',
   },
   yolo: {
     en: 'Routine edits and commands run automatically; risky actions, questions, and plans still ask.',

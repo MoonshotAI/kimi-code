@@ -5,7 +5,7 @@ export const ACP_MODES = [
   {
     id: 'default',
     name: 'Default',
-    description: 'Manual approvals; tools execute normally.',
+    description: 'Reads run automatically, as do file edits in a Git repository (except on Windows); everything else asks first.',
   },
   {
     id: 'plan',

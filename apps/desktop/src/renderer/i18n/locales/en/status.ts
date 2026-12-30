@@ -7,7 +7,7 @@ export default {
   permissionManual: 'Always Ask',
   permissionAuto: 'Never Ask',
   permissionYolo: 'Ask When Needed',
-  permissionManualDesc: 'Auto-read only; everything else needs your approval first',
+  permissionManualDesc: 'Reads run automatically, as do file edits in a Git repository (except on Windows); everything else asks first',
   permissionAutoDesc: 'Everything runs and is decided automatically; only plans in Plan mode wait for your review',
   permissionYoloDesc: 'Routine edits and commands run automatically; risky actions, questions, and plans still ask',
   planLabel: 'Plan',
