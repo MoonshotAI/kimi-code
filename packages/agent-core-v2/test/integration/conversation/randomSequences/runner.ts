@@ -1079,7 +1079,7 @@ export class Conversation {
     const baseline = this.lastMainRequest(model);
     const thinking = this.loop().bindingSnapshot().thinkingLevel;
     this.thinkingLevels.push({ request: before, level: thinking });
-    const thinkingBreak = baseline === undefined ? undefined : this.thinkingBreakFrom(baseline.index, thinking);
+    const thinkingBreak = baseline === undefined ? undefined : this.thinkingBreakFrom(baseline.index, thinking, dropsOldest);
     const due: { readonly pending: PendingBreak; readonly position: number }[] = [];
     this.pendingBreaks = this.pendingBreaks.filter((pending) => {
       if (pending.part === 'history' && this.compactedSince(pending.since, before)) {
@@ -1117,12 +1117,13 @@ export class Conversation {
     }
   }
 
-  private thinkingBreakFrom(baseline: number, thinking: string): string | undefined {
+  /** A retried compaction is only allowed the break; the next reply still has it ahead. */
+  private thinkingBreakFrom(baseline: number, thinking: string, retried: boolean): string | undefined {
     const sent = this.thinkingLevels.findLast((recorded) => recorded.request <= baseline)?.level;
     if (sent === undefined || sent === thinking) return undefined;
     const declared = this.declaredThinkingBreaks.get(baseline) ?? new Set<string>();
     if (declared.has(thinking)) return undefined;
-    this.declaredThinkingBreaks.set(baseline, declared.add(thinking));
+    if (!retried) this.declaredThinkingBreaks.set(baseline, declared.add(thinking));
     return sent;
   }
 
@@ -1309,15 +1310,17 @@ export class Conversation {
     const entry = this.agent.snapshots.entries[this.cursor];
     if (entry === undefined) return false;
     this.cursor += 1;
-    if (entry.type === '[wire]') this.trackSettledTools(entry.event);
+    if (entry.type === '[wire]') this.trackSettledTools(entry);
     if (entry.type === '[wire]' && entry.event === 'turn.ended') this.endedTurns.add((entry.args as { readonly turnId: number }).turnId);
     if (entry.type === '[rpc]' && entry.event === 'requestApproval') this.answerApproval(entry);
     if (entry.type === '[rpc]' && entry.event === 'requestQuestion') this.agent.snapshots.respond(entry, questionAnswer(entry.args as QuestionRequest));
     return true;
   }
 
-  private trackSettledTools(record: string): void {
-    if (record === 'turn.prompt' || record === 'turn.steer') this.turnsSettlingTools.push(false);
+  private trackSettledTools({ event: record, args }: RecordedEventEntry): void {
+    // Undo passes over the turn that a task notice starts and takes the prompt before it.
+    const fromTask = (args as { readonly origin?: { readonly kind: string } }).origin?.kind === 'task';
+    if ((record === 'turn.prompt' || record === 'turn.steer') && !fromTask) this.turnsSettlingTools.push(false);
     if (record !== 'tools.settled') return;
     this.settledToolsUndone = false;
     if (this.turnsSettlingTools.length > 0) this.turnsSettlingTools[this.turnsSettlingTools.length - 1] = true;
