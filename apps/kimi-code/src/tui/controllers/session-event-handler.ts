@@ -822,6 +822,7 @@ export class SessionEventHandler {
       this.host.steerQueuedMessagesIntoRunningTurn();
     }
     this.syncForegroundTaskState(event);
+    if (event.detached) this.host.streamingUI.markCommandBackgrounded(event.toolCallId);
     const tc = this.host.streamingUI.getToolComponent(event.toolCallId);
     if (tc === undefined) return;
     if (event.output !== undefined) {
