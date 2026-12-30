@@ -15,7 +15,7 @@ defineProps<{
         <span class="wi-eye wi-eye--right" />
       </span>
     </span>
-    <span v-if="label || labelDetail" class="wi-label" aria-hidden="true">
+    <span v-if="label || labelDetail" class="wi-label">
       {{ label }}<span v-if="labelDetail" aria-hidden="true"> · {{ labelDetail }}</span>
     </span>
     <slot />

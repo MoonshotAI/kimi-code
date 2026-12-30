@@ -63,7 +63,8 @@ describe('WorkingIndicator accessible label', () => {
     }), { locale: 'en' });
     const root = host.querySelector<HTMLElement>('.working-indicator')!;
     expect(root.getAttribute('aria-label')).toBe('Working');
-    expect(root.querySelector('.wi-label')?.getAttribute('aria-hidden')).toBe('true');
-    expect(root.querySelector('.wi-label')?.textContent).toContain('12s');
+    const label = root.querySelector<HTMLElement>('.wi-label')!;
+    expect(label.getAttribute('aria-hidden')).toBeNull();
+    expect(label.querySelector('span[aria-hidden="true"]')?.textContent).toContain('12s');
   });
 });

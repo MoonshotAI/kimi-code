@@ -111,7 +111,6 @@ export function createStepLabel(step: AppWorktreeSetupStep, t: CreateTranslate):
 function staticBlockView(setup: AppWorktreeSetup, t: CreateTranslate): CreateBlockView {
   return {
     title: t(setup.status === 'local' ? 'worktreeCreate.block.local' : 'worktreeCreate.block.created'),
-    meta: null,
     note: null,
     steps: [],
     expandable: false,
