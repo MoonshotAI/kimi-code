@@ -437,11 +437,11 @@ timeout_ms = 30000
 
 ## `prompt_prediction`
 
-`prompt_prediction` 控制主 Agent 正常完成回合后的下一条提示词预测（显示为空输入框的占位建议），默认开启。TUI 中按 `Tab` 或 `→` 填入建议；桌面端和 Web UI 也可以在 **设置 > 智能体与会话 > 输入框** 中开关（对应同一个配置项，修改后立即生效）。非交互模式（`kimi -p`）、已取消、失败或阻塞的回合不会生成预测。
+`prompt_prediction` 控制主 Agent 正常完成回合后的下一条提示词预测（显示为空输入框的占位建议），仅在 TUI、桌面端和 Web UI 中默认开启。通过 ACP（`kimi acp`）或在 VS Code 扩展中使用时，由于客户端尚未展示预测建议，默认不发起预测；如需开启，可显式设置 `enabled = true`。TUI 中按 `Tab` 或 `→` 填入建议；桌面端和 Web UI 也可以在 **设置 > 智能体与会话 > 输入框** 中开关（对应同一个配置项，修改后立即生效）。非交互模式（`kimi -p`）、已取消、失败或阻塞的回合不会生成预测。
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `enabled` | `boolean` | `true` | 是否在回合结束且会话空闲时预测下一条提示词；设为 `false` 关闭 |
+| `enabled` | `boolean` | `true`（ACP 与 VS Code 下未显式配置时为 `false`） | 是否在回合结束且会话空闲时预测下一条提示词；设为 `false` 关闭 |
 
 ```toml
 [prompt_prediction]
