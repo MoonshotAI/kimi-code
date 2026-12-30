@@ -53,7 +53,7 @@ selfTest('addProvider', {
     },
     'fails when the form refuses the provider': {
       run: async ({ product, model, models }) => {
-        await expect(product.addProvider(altLab(model.baseUrl, [{ id: 'alt-model', contextSize: 0 }]))).rejects.toThrow('the form says');
+        await expect(product.addProvider(altLab(model.baseUrl, [{ id: 'alt-model', contextSize: 0 }]))).rejects.toThrow('the form says "Max context size must be a positive integer"');
         model.script(say('Still the default model.'));
         await product.send('Who answers?');
         await product.waitIdle();

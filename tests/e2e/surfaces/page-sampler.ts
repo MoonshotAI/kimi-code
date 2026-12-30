@@ -99,6 +99,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   const PASSING = '[data-worktree-create-block], .composer-placeholder-overlay, .sending-placeholder, .se .act, .msg-time, .a-time, svg';
   const SCROLLS = '.jump-pill, .conversation-toc';
   const CHANGES = '.sif-diff-button';
+  const ACTIVITY = '.ar-sum';
   const CHANGES_STATE = '.chdr-fc, .chdr ~ .cp-body .cp-empty, .chdr ~ .cp-dock';
   const CHANGES_FILES = '.chdr ~ .cp-body [data-path]';
   const ANSWERING = '.dock-approval button:disabled, .dock-question [aria-busy="true"]';
@@ -284,7 +285,20 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
         const notice = topRight ? connectionPart(element, own) : undefined;
         texts.push(notice ? { ...text, notice } : text);
       }
-      for (const child of element.children) if (!child.matches(PASSING) && (area === 'conversation' || !child.matches(nested))) walk(child, opacity, child.getAttribute('data-session-id') ?? (child.matches(CHANGES) ? 'changes' : child.matches(CHANGES_STATE) ? 'changes-state' : child.matches(CHANGES_FILES) ? 'changes-files' : slot));
+      for (const child of element.children) {
+        if (child.matches(PASSING) || (area !== 'conversation' && child.matches(nested))) continue;
+        let next = slot;
+        if (child.matches(CHANGES)) next = 'changes';
+        else if (child.matches(CHANGES_STATE)) next = 'changes-state';
+        else if (child.matches(CHANGES_FILES)) next = 'changes-files';
+        else if (child.matches(ACTIVITY)) next = `activity:${numberOf(child)}`;
+        else if (area === 'info') {
+          if (child.matches('.ctx-summary-btn')) next = 'compact';
+          else if (child.matches('.sic-usage, .ctx-capacity-tokens, .ctx-capacity-share')) next = 'context-value';
+          else if (child.matches('.ctx-role-row[data-context-role]')) next = `context-role:${child.getAttribute('data-context-role')}`;
+        }
+        walk(child, opacity, child.getAttribute('data-session-id') ?? next);
+      }
     };
     let above = 1;
     for (let parent = root.parentElement; parent !== null; parent = parent.parentElement) above *= opacityOf(parent, getComputedStyle(parent));
