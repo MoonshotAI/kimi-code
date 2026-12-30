@@ -835,6 +835,10 @@ process.exitCode = 255;
       (dir) => `
 import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
+if (process.argv.includes('-O')) {
+  appendFileSync(${JSON.stringify(join(dir, 'exit'))}, process.argv.slice(2).join(' ') + '\\n');
+  process.exit(0);
+}
 appendFileSync(${JSON.stringify(join(dir, 'count'))}, 'x\\n');
 console.log('__KIMI_ENSURE_DAEMON__{"protocol":${String(HOST_PROTOCOL_VERSION)},"api_level":${String(HOST_API_LEVEL)},"version":"1.2.3"}');
 for await (const line of createInterface({ input: process.stdin })) {
@@ -853,7 +857,8 @@ process.stdin.destroy();
 `,
       async (ssh, dir) => {
         const stall = join(dir, 'stall');
-        const bridge = new SshKapBridge({ host: 'dev', remoteBin: 'kimi' }, { sshProgram: ssh });
+        const exitLog = join(dir, 'exit');
+        const bridge = new SshKapBridge({ host: 'dev', remoteBin: 'kimi' }, { sshProgram: ssh, platform: 'darwin' });
         try {
           const initial = await bridge.connect();
           bridge.recover();
@@ -862,12 +867,13 @@ process.stdin.destroy();
             expect(res.status).toBe(200);
           });
           expect(bridge.session).toBe(initial);
+          expect(existsSync(exitLog)).toBe(false);
           expect(readFileSync(join(dir, 'count'), 'utf8').trim().split('\n')).toHaveLength(1);
 
           writeFileSync(stall, '');
           vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
           try {
-            bridge.recover();
+            bridge.probeHealth();
             await vi.waitFor(() => expect(readFileSync(join(dir, 'stalled'), 'utf8')).toBe('/api/v1/healthz'));
             rmSync(stall);
             await vi.advanceTimersByTimeAsync(3_000);
@@ -881,6 +887,9 @@ process.stdin.destroy();
             expect(bridge.session).not.toBe(initial);
             expect(bridge.status).toBe('ready');
           });
+          const exitArgs = readFileSync(exitLog, 'utf8').trim().split('\n');
+          expect(exitArgs).toHaveLength(1);
+          expect(exitArgs[0]).toMatch(/ControlPath=.+ -O exit dev$/);
 
           await bridge.session!.request({ method: 'GET', path: '/idle-exit', headers: {} }).catch(() => {});
           await vi.waitFor(() => {
@@ -1720,7 +1729,7 @@ describe('host HTTP proxy', () => {
     const stream = new PassThrough();
     const session = new StdioHostSession(stream);
     const app = Fastify();
-    registerHostProxyRoutes(app, { session: () => session, connect: async () => session });
+    registerHostProxyRoutes(app, { session: () => session, connect: async () => session, probeHealth: () => {} });
     await app.ready();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
@@ -1746,6 +1755,7 @@ describe('host HTTP proxy', () => {
         request: async () => { throw new HostRequestError('timeout', 'host request timed out'); },
         openWebSocket: () => { throw new Error('unexpected websocket'); },
       }),
+      probeHealth: () => {},
     } as never);
     await app.ready();
     const timeout = await app.inject({ method: 'GET', url: '/api/v1/hosts/dev/proxy/api/v1/healthz' });
@@ -1760,11 +1770,32 @@ describe('host HTTP proxy', () => {
     await app.close();
   });
 
+  it.each([
+    ['timeout', true],
+    ['cancelled', true],
+    ['unavailable', false],
+  ] as const)('probes host health on %s failure: %s', async (failure, expected) => {
+    const app = Fastify();
+    const probeHealth = vi.fn();
+    registerHostProxyRoutes(app, {
+      session: () => ({
+        request: async () => { throw new HostRequestError(failure, failure); },
+        openWebSocket: () => { throw new Error('unexpected websocket'); },
+      }),
+      connect: async () => { throw new Error('unexpected connect'); },
+      probeHealth,
+    });
+    await app.ready();
+    await app.inject({ method: 'GET', url: '/api/v1/hosts/dev/proxy/api/v1/models' });
+    expect(probeHealth.mock.calls).toEqual(expected ? [['dev']] : []);
+    await app.close();
+  });
+
   it.each(['/sessions/s1/messages', '/feedback/42/attachments/session', '/feedback/42/attachments?kind=media'])('cancels the remote %s request when the client disconnects', async (path) => {
     const app = Fastify();
     const stream = new PassThrough();
     const session = new StdioHostSession(stream);
-    registerHostProxyRoutes(app, { session: () => session, connect: async () => session });
+    registerHostProxyRoutes(app, { session: () => session, connect: async () => session, probeHealth: () => {} });
     await app.listen({ host: '127.0.0.1', port: 0 });
     const address = app.server.address();
     if (address === null || typeof address === 'string') throw new Error('missing test server address');

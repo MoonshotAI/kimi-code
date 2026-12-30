@@ -6,11 +6,14 @@ const MUX_PERSIST_SECONDS = 60;
 const MUX_CONTROL_PATH_MAX_BYTES = 80;
 const MUX_HASH_HEX_LENGTH = 40;
 
-export function sshMultiplexArgs(
-  options: { platform?: NodeJS.Platform; directory?: string } = {},
-): string[] {
+interface SshMultiplexOptions {
+  readonly platform?: NodeJS.Platform;
+  readonly directory?: string;
+}
+
+function resolveControlPath(options: SshMultiplexOptions): string | undefined {
   const platform = options.platform ?? process.platform;
-  if (platform === 'win32') return [];
+  if (platform === 'win32') return undefined;
   const uid = typeof process.getuid === 'function' ? String(process.getuid()) : 'user';
   const preferred = options.directory ?? join(tmpdir(), `kimi-ssh-mux-${uid}`);
   const candidates = [...new Set([preferred, join('/tmp', `km-${uid}`)])];
@@ -22,14 +25,25 @@ export function sshMultiplexArgs(
     } catch {
       continue;
     }
-    return [
-      '-o',
-      'ControlMaster=auto',
-      '-o',
-      `ControlPath=${join(directory, 'cm-%C')}`,
-      '-o',
-      `ControlPersist=${String(MUX_PERSIST_SECONDS)}`,
-    ];
+    return join(directory, 'cm-%C');
   }
-  return [];
+  return undefined;
+}
+
+export function sshMultiplexArgs(options: SshMultiplexOptions = {}): string[] {
+  const controlPath = resolveControlPath(options);
+  if (controlPath === undefined) return [];
+  return [
+    '-o',
+    'ControlMaster=auto',
+    '-o',
+    `ControlPath=${controlPath}`,
+    '-o',
+    `ControlPersist=${String(MUX_PERSIST_SECONDS)}`,
+  ];
+}
+
+export function sshMultiplexExitArgs(options: SshMultiplexOptions = {}): string[] {
+  const controlPath = resolveControlPath(options);
+  return controlPath === undefined ? [] : ['-o', `ControlPath=${controlPath}`, '-O', 'exit'];
 }
