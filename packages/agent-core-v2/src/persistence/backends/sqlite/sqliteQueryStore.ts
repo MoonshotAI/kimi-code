@@ -14,6 +14,7 @@ import {
   isVisibleToClient,
   parseClientKind,
   parseVisibility,
+  VISIBILITY_NONE_SENTINEL,
   visibilityBit,
   visibilityFromMask,
   visibilityMask,
@@ -450,6 +451,25 @@ function matchCond(value: unknown, cond: unknown): boolean {
       case '$notVisibleTo':
         if (!isVisibilityClientKind(arg) || isVisibleToClient(parseVisibility(value), arg)) return false;
         break;
+      case '$hiddenOnly': {
+        const parsed = parseVisibility(value);
+        const isHidden = parsed !== undefined && parsed.length === 0;
+        if (isHidden !== Boolean(arg)) return false;
+        break;
+      }
+      case '$notHidden': {
+        const parsed = parseVisibility(value);
+        const isHidden = parsed !== undefined && parsed.length === 0;
+        if (arg ? isHidden : !isHidden) return false;
+        break;
+      }
+      case '$includeHidden': {
+        if (!isVisibilityClientKind(arg)) break;
+        const parsed = parseVisibility(value);
+        const isHidden = parsed !== undefined && parsed.length === 0;
+        if (!isHidden && !isVisibleToClient(parsed, arg)) return false;
+        break;
+      }
       case '$like':
         if (typeof arg !== 'string' || typeof value !== 'string') return false;
         if (!value.toLowerCase().includes(arg.toLowerCase())) return false;
@@ -765,6 +785,33 @@ function compileSessionCond(
         }
         clauses.push(`(${columnSql} != 0 AND (${columnSql} & ?) = 0)`);
         params.push(visibilityBit(arg));
+        break;
+      }
+      case '$hiddenOnly': {
+        if (arg === undefined) break;
+        if (typeof arg !== 'boolean' || columnSql !== SESSION_SCALAR_COLUMNS['visibility']) {
+          return undefined;
+        }
+        clauses.push(arg ? `${columnSql} = ?` : `${columnSql} != ?`);
+        params.push(VISIBILITY_NONE_SENTINEL);
+        break;
+      }
+      case '$notHidden': {
+        if (arg === undefined) break;
+        if (typeof arg !== 'boolean' || columnSql !== SESSION_SCALAR_COLUMNS['visibility']) {
+          return undefined;
+        }
+        clauses.push(arg ? `${columnSql} != ?` : `${columnSql} = ?`);
+        params.push(VISIBILITY_NONE_SENTINEL);
+        break;
+      }
+      case '$includeHidden': {
+        if (arg === undefined) break;
+        if (!isVisibilityClientKind(arg) || columnSql !== SESSION_SCALAR_COLUMNS['visibility']) {
+          return undefined;
+        }
+        clauses.push(`(${columnSql} = 0 OR ${columnSql} = ? OR (${columnSql} & ?) != 0)`);
+        params.push(VISIBILITY_NONE_SENTINEL, visibilityBit(arg));
         break;
       }
       case '$like': {

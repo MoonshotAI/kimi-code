@@ -31,7 +31,7 @@ export function directoryQueryFilter(
 ): QueryFilter {
   const filter: Record<string, unknown> = {
     clientKind: query.clientKinds.length === 1 ? query.clientKinds[0] : { $in: [...query.clientKinds] },
-    visibility: { $notVisibleTo: query.target },
+    visibility: { $notVisibleTo: query.target, $notHidden: true },
     lastPrompt: { $exists: true, $ne: '' },
     [`custom.${PARENT_SESSION_ID_KEY}`]: { $exists: false },
   };
@@ -61,6 +61,7 @@ export function matchesDirectorySummary(
 ): boolean {
   if (!query.includeArchived && summary.archived) return false;
   if (summary.clientKind === undefined || !query.clientKinds.includes(summary.clientKind)) return false;
+  if (summary.visibility !== undefined && summary.visibility.length === 0) return false;
   if (isVisibleToClient(summary.visibility, query.target)) return false;
   if ((summary.lastPrompt ?? '').length === 0) return false;
   if (summary.custom?.[PARENT_SESSION_ID_KEY] !== undefined) return false;

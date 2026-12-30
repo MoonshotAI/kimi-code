@@ -80,6 +80,7 @@ export const sessionCreateSchema = z
     title: z.string().min(1).optional(),
     cwd: z.string().min(1).optional().meta({ deprecated: true }),
     hidden: z.boolean().optional(),
+    visibility: z.array(visibilityClientKindSchema).optional(),
     metadata: sessionMetadataSchema.partial().optional(),
     agent_config: sessionAgentConfigPartialSchema
       .extend({
@@ -107,6 +108,7 @@ export const sessionForkSchema = z.object({
   title: z.string().min(1).optional(),
   metadata: z.record(z.string(), z.unknown()).optional(),
   turn_index: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+  visibility: z.array(visibilityClientKindSchema).optional(),
 });
 
 export type SessionFork = z.infer<typeof sessionForkSchema>;

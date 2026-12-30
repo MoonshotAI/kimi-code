@@ -66,6 +66,9 @@ export type SessionsView = z.infer<typeof sessionsViewSchema>;
 export const sessionsArchivedFilterSchema = z.enum(['false', 'true', 'all']);
 export type SessionsArchivedFilter = z.infer<typeof sessionsArchivedFilterSchema>;
 
+export const sessionsVisibilityFilterSchema = z.enum(['visible', 'hidden', 'all']);
+export type SessionsVisibilityFilter = z.infer<typeof sessionsVisibilityFilterSchema>;
+
 const KNOWN_INCLUDE_DOMAINS = new Set(['git']);
 const KNOWN_FIELDS = new Set(['id', 'archived']);
 export const IDS_PROJECTION_PAGE_SIZE_MAX = 10000;
@@ -98,6 +101,8 @@ export const listSessionsQuerySchema = z
   .object({
     workspace_id: repeatedParam(z.string().min(1)),
     archived: sessionsArchivedFilterSchema.optional(),
+    visibility: sessionsVisibilityFilterSchema.optional(),
+    include_hidden: booleanQueryParam,
     has_prompt: booleanQueryParam,
     busy: booleanQueryParam,
     activity: repeatedParam(sessionActivitySchema),

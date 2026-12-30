@@ -12,7 +12,7 @@ const META_KEY = 'state.json';
 export const SESSION_INDEX_SCAN_CACHE_DIR = '.index-cache';
 
 const SCAN_CACHE_KEY = 'scan.json';
-const SCAN_CACHE_VERSION = 4;
+const SCAN_CACHE_VERSION = 5;
 
 export interface SessionScanCacheEntry {
   readonly projectId: string;

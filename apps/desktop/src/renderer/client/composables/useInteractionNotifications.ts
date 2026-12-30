@@ -1,6 +1,7 @@
 import type { AppApprovalRequest, AppQuestionRequest } from '../../core/api';
 import type { ConversationContinuation } from '../../core/conversation';
 import {
+  isVisibleToClient,
   notificationKindForStatus,
   turnEndAttention,
   type SessionAttentionNotificationKind,
@@ -16,6 +17,7 @@ import { sessionListStore } from '../stores/sessionList';
 import { sessionRatingStore } from '../stores/sessionRating';
 import { sessionsStore } from '../stores/sessions';
 import { sessionViewsStore } from '../stores/sessionViews';
+import { useHostProfile } from '../../core/composables';
 import { refreshChangesForSession } from './useChanges';
 import { useMainConversation } from './useMainConversation';
 import { useSessionInfo } from './useSessionInfo';
@@ -58,7 +60,14 @@ export function useInteractionNotifications() {
   const { refreshSessionWarnings } = useWarningActions();
   const { loadGitStatus } = useWorkspaceFiles();
 
+  function isVisibleForNotifications(sid: string): boolean {
+    const session = sessionsStore().sessions.find((s) => s.id === sid);
+    if (!session) return false;
+    return isVisibleToClient(session.visibility, useHostProfile().visibilityKind.value);
+  }
+
   function shouldNotifyInteraction(sid: string, kind: SessionAttentionNotificationKind): boolean {
+    if (!isVisibleForNotifications(sid)) return false;
     return notificationKindForStatus(sessionStatusFor(sid).status) === kind;
   }
 
@@ -72,28 +81,33 @@ export function useInteractionNotifications() {
       continuation?: ConversationContinuation;
     },
   ): void {
+    const visibleToHost = isVisibleForNotifications(sid);
     const goalActive = goalStore().goalBySession[sid]?.status === 'active';
     const compactionPending = promptStore().pendingCompactionBySession[sid] !== undefined || isMainCompactingOrStarting(sid);
 
-    if (opts.firstTurn) {
+    if (opts.firstTurn && visibleToHost) {
       sessionListStore().maybeGenerateSessionTitle(sid);
     }
-    if (opts.ratingTurnId !== undefined) {
+    if (opts.ratingTurnId !== undefined && visibleToHost) {
       sessionRatingStore().noteMainTurnEnded(sid, opts.ratingTurnId, () => isUserWatching(sid));
     }
 
     const readOptions = sid === sessionsStore().activeSessionId
       ? sessionReadScope.options(sid)
       : sessionReadScope.offscreenOptions(sid);
-    void loadGitStatus(sid, readOptions);
-    refreshChangesForSession(sid);
-    void refreshSessionInfo(sid, readOptions);
-    refreshSessionWarnings(sid, readOptions);
-    void modelsStore().loadSkillsForSession(sid, readOptions);
+    if (visibleToHost || sid === sessionsStore().activeSessionId) {
+      void loadGitStatus(sid, readOptions);
+      refreshChangesForSession(sid);
+      void refreshSessionInfo(sid, readOptions);
+      refreshSessionWarnings(sid, readOptions);
+      void modelsStore().loadSkillsForSession(sid, readOptions);
+    }
     if (sid === sessionsStore().activeSessionId) {
       const diffRoot = filesStore().selectedDiffRoot;
       if (diffRoot !== undefined) void loadGitStatus(sid, { ...readOptions, root: diffRoot });
     }
+
+    if (!visibleToHost) return;
 
     const watching = isUserWatching(sid);
     const postTurnStatus: SessionDisplayStatus =

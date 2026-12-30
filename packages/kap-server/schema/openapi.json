@@ -4994,18 +4994,6 @@
         ],
         "type": "object"
       },
-      "GetWorkspacesResponseItemVisibility": {
-        "items": {
-          "enum": [
-            "desktop",
-            "cli",
-            "vscode",
-            "acp"
-          ],
-          "type": "string"
-        },
-        "type": "array"
-      },
       "GetWorkspacesTrustResponse": {
         "oneOf": [
           {
@@ -6809,6 +6797,18 @@
         ],
         "type": "string"
       },
+      "PostSessionsRequestVisibility": {
+        "items": {
+          "enum": [
+            "desktop",
+            "cli",
+            "vscode",
+            "acp"
+          ],
+          "type": "string"
+        },
+        "type": "array"
+      },
       "PostSessionsResponse": {
         "additionalProperties": false,
         "properties": {
@@ -7668,7 +7668,7 @@
             "type": "integer"
           },
           "visibility": {
-            "$ref": "#/components/schemas/GetWorkspacesResponseItemVisibility"
+            "$ref": "#/components/schemas/PostSessionsRequestVisibility"
           }
         },
         "required": [
@@ -7843,7 +7843,7 @@
           },
           "updated_at": {},
           "visibility": {
-            "$ref": "#/components/schemas/GetWorkspacesResponseItemVisibility"
+            "$ref": "#/components/schemas/PostSessionsRequestVisibility"
           },
           "workspace_id": {
             "pattern": "^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
@@ -16931,6 +16931,27 @@
           },
           {
             "in": "query",
+            "name": "visibility",
+            "required": false,
+            "schema": {
+              "enum": [
+                "visible",
+                "hidden",
+                "all"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_hidden",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
             "name": "has_prompt",
             "required": false,
             "schema": {
@@ -17357,6 +17378,9 @@
                   "title": {
                     "minLength": 1,
                     "type": "string"
+                  },
+                  "visibility": {
+                    "$ref": "#/components/schemas/PostSessionsRequestVisibility"
                   },
                   "workspace_id": {
                     "pattern": "^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
@@ -24036,6 +24060,9 @@
                     "maximum": 9007199254740991,
                     "minimum": 0,
                     "type": "integer"
+                  },
+                  "visibility": {
+                    "$ref": "#/components/schemas/PostSessionsRequestVisibility"
                   }
                 },
                 "type": "object"
@@ -26530,7 +26557,7 @@
                                 "type": "integer"
                               },
                               "visibility": {
-                                "$ref": "#/components/schemas/GetWorkspacesResponseItemVisibility"
+                                "$ref": "#/components/schemas/PostSessionsRequestVisibility"
                               }
                             },
                             "required": [

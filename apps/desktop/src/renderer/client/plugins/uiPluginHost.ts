@@ -27,6 +27,7 @@ import type {
   AppQuestionRequest,
   AppRegisterPluginProviderInput,
   AppSessionInteractions,
+  AppVisibilityClientKind,
   ApprovalDecision,
   GitStatusEntry,
   KimiEventConnection,
@@ -2275,13 +2276,13 @@ function buildSessionPendingInteractions(sessionId: string, source?: AppSessionI
   return out;
 }
 function formatPluginSessionRecord(
-  s: { id: string; title: string; workspaceId?: string; cwd: string; mainTurnActive?: boolean; busy: boolean; pendingInteraction?: string; worktree?: { path?: string; branch?: string } },
+  s: { id: string; title: string; workspaceId?: string; cwd: string; mainTurnActive?: boolean; busy: boolean; pendingInteraction?: string; visibility?: readonly string[]; worktree?: { path?: string; branch?: string } },
   model: { id: string; displayName: string; maxContextSize: number; capabilities: readonly string[] },
   tokens: { used: number; max: number },
   pendingInteractions: ReturnType<typeof buildSessionPendingInteractions>,
 ): Record<string, unknown> {
   const fk = pendingInteractions[0]?.kind, pendingInteraction = s.pendingInteraction && s.pendingInteraction !== 'none' ? s.pendingInteraction : fk === 'approval' || fk === 'question' ? fk : 'none';
-  return { id: s.id, title: s.title, workspaceId: s.workspaceId ?? '', cwd: s.cwd, activity: s.mainTurnActive ? 'turn' : s.busy ? 'background' : 'idle', pendingInteraction, pendingInteractions, modes: buildSessionModes(s.id), worktree: buildSessionWorktree(s), todos: buildSessionTodos(s.id), model, goal: goalStore().goalBySession[s.id] ?? null, tokens };
+  return { id: s.id, title: s.title, workspaceId: s.workspaceId ?? '', cwd: s.cwd, activity: s.mainTurnActive ? 'turn' : s.busy ? 'background' : 'idle', pendingInteraction, pendingInteractions, modes: buildSessionModes(s.id), worktree: buildSessionWorktree(s), todos: buildSessionTodos(s.id), model, goal: goalStore().goalBySession[s.id] ?? null, tokens, ...(s.visibility !== undefined && s.visibility.length === 0 ? { visibility: [] } : {}) };
 }
 function buildSessionInfo(sessionId: string): Record<string, unknown> | null {
   const session = sessionsStore().sessions.find((s) => s.id === sessionId);
@@ -4757,10 +4758,18 @@ async function handleRpcRequest(
           ? params['limit']
           : 50;
       const includeArchived = params['includeArchived'] === true;
+      const rawVisibility = params['visibility'];
+      const visibility =
+        rawVisibility === 'visible' || rawVisibility === 'hidden' || rawVisibility === 'all'
+          ? rawVisibility
+          : params['includeHidden'] === true
+            ? 'all'
+            : undefined;
       const page = await api.listSessions({
         workspaceId: requestedWsId,
         pageSize: limit,
         archived: includeArchived ? 'all' : false,
+        ...(visibility !== undefined ? { visibility } : {}),
         include: 'git',
       });
       return page.items.map((s) => ({
@@ -4770,6 +4779,7 @@ async function handleRpcRequest(
         cwd: s.cwd,
         activity: s.mainTurnActive ? 'turn' : s.busy ? 'background' : 'idle',
         updatedAt: s.updatedAt,
+        ...(s.visibility !== undefined ? { visibility: s.visibility } : {}),
         ...(s.pullRequest || s.worktree?.branch
           ? {
               git: {
@@ -4793,6 +4803,20 @@ async function handleRpcRequest(
           ? params['agentProfileId'].trim()
           : undefined;
       const hidden = params['hidden'] === true;
+      const validVisibilityKinds = new Set<AppVisibilityClientKind>(['desktop', 'cli', 'vscode', 'acp']);
+      const rawVisibilityArr = Array.isArray(params['visibility']) ? params['visibility'] : undefined;
+      const filteredVisibility = rawVisibilityArr?.filter(
+        (item): item is AppVisibilityClientKind =>
+          typeof item === 'string' && validVisibilityKinds.has(item as AppVisibilityClientKind),
+      );
+      const explicitVisibility =
+        rawVisibilityArr === undefined
+          ? undefined
+          : rawVisibilityArr.length === 0
+            ? ([] as AppVisibilityClientKind[])
+            : filteredVisibility !== undefined && filteredVisibility.length > 0
+              ? filteredVisibility
+              : undefined;
       const toolsOption =
         params['tools'] === 'none'
           ? 'none'
@@ -4805,6 +4829,7 @@ async function handleRpcRequest(
         cwd: ws?.root,
         model: typeof params['model'] === 'string' ? params['model'] : undefined,
         ...(hidden ? { hidden: true } : {}),
+        ...(explicitVisibility !== undefined ? { visibility: explicitVisibility } : {}),
         ...(toolsOption !== undefined ? { tools: toolsOption } : {}),
         ...(agentProfileId !== undefined ? { agentProfileId } : {}),
         ...(rawWorktree !== undefined
@@ -4833,6 +4858,7 @@ async function handleRpcRequest(
         id: created.id,
         workspaceId: created.workspaceId ?? requestedWsId ?? '',
         cwd: created.cwd,
+        ...(created.visibility !== undefined ? { visibility: created.visibility } : {}),
       };
     }
     case 'workspace.activateSession': {

@@ -215,6 +215,7 @@ export class SessionManager implements ISessionManager {
     const lease = await this.projects.acquire(
       options.workspaceId === undefined ? { cwd: workDir } : { workspaceId: options.workspaceId },
       options.clientKind,
+      options.visibility,
     );
     try {
       if (!remote) {

@@ -6,7 +6,7 @@ import { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAge
 import { IAgentProfileRegistry } from '#/app/agentProfileCatalog/agentProfileRegistry';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { ICapabilityService } from '#/app/capability/capability';
-import type { ClientKind } from '#/app/clientKind/clientKind';
+import type { ClientKind, VisibilityClientKind } from '#/app/clientKind/clientKind';
 import { IConfigService } from '#/app/config/config';
 import { IEventService } from '#/app/event/event';
 import { IFlagService } from '#/app/flag/flag';
@@ -137,14 +137,18 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
     return { workspaces: this.list().map((instance) => instance.snapshot()) };
   }
 
-  acquire(ref: ProjectInstanceRef, clientKind?: ClientKind): Promise<ProjectInstanceLease> {
+  acquire(
+    ref: ProjectInstanceRef,
+    clientKind?: ClientKind,
+    visibility?: readonly VisibilityClientKind[],
+  ): Promise<ProjectInstanceLease> {
     if (this.disposing) return Promise.reject(new Error('workspace instance manager is disposing'));
     const key = 'workspaceId' in ref
       ? `id:${ref.workspaceId}`
       : `cwd:${ref.cwd.replace(/[\\/]$/, '')}`;
     let request = this.requests.get(key);
     if (request === undefined) {
-      const pending: Promise<Project> = this.resolveWorkspace(ref, clientKind).finally(() => {
+      const pending: Promise<Project> = this.resolveWorkspace(ref, clientKind, visibility).finally(() => {
         if (this.requests.get(key) === pending) this.requests.delete(key);
       });
       this.requests.set(key, pending);
@@ -153,8 +157,12 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
     return request.then((workspace) => this.acquireWorkspace(workspace));
   }
 
-  private async resolveWorkspace(ref: ProjectInstanceRef, clientKind?: ClientKind): Promise<Project> {
-    if ('cwd' in ref) return this.projects.resolveImplicit(ref.cwd, clientKind);
+  private async resolveWorkspace(
+    ref: ProjectInstanceRef,
+    clientKind?: ClientKind,
+    visibility?: readonly VisibilityClientKind[],
+  ): Promise<Project> {
+    if ('cwd' in ref) return this.projects.resolveImplicit(ref.cwd, clientKind, visibility);
     const workspace = await this.projects.get(ref.workspaceId);
     if (workspace !== undefined) return workspace;
     if (ref.reviveFrom !== undefined) return this.projects.reviveImplicit(ref.workspaceId, ref.reviveFrom);

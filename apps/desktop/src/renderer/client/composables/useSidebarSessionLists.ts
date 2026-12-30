@@ -1,5 +1,6 @@
 import { computed, ref } from 'vue';
-import { basename, sessionEnvironmentTag, sessionStatusEntry } from '../../core/lib';
+import { basename, isVisibleToClient, sessionEnvironmentTag, sessionStatusEntry } from '../../core/lib';
+import { useHostProfile } from '../../core/composables';
 import type { Session } from '../../core/client/types';
 import { t } from '../client/deps';
 import { FLAT_SESSIONS_PAGE_SIZE, sessionListStore } from '../stores/sessionList';
@@ -105,8 +106,13 @@ function createSidebarSessionLists() {
 
   const doneSessionsAll = computed<Session[]>(() => {
     const _trackedClock = sessionViewsStore().sessionTimeClock;
+    const visibilityKind = useHostProfile().visibilityKind.value;
     return sessionListStore().doneSessions
-      .filter((s) => visibleWorkspaceIds.value.has(workspacesStore().workspaceIdForSession(s)))
+      .filter(
+        (s) =>
+          isVisibleToClient(s.visibility, visibilityKind) &&
+          visibleWorkspaceIds.value.has(workspacesStore().workspaceIdForSession(s)),
+      )
       .map((s) => {
         const workspaceId = workspacesStore().workspaceIdForSession(s);
         const ws = workspaceById.value.get(workspaceId);
