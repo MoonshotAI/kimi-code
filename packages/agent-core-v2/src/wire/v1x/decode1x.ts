@@ -153,9 +153,10 @@ export interface Decode1xFileOptions extends Decode1xOptions {
 interface OpenTurnState {
   readonly turnId: number;
   readonly trigger: 'normal' | 'notify' | 'continue';
-  readonly promptIds: readonly string[];
+  promptIds: readonly string[];
   step: number;
   stepOpen: boolean;
+  hasUserAppend: boolean;
 }
 
 interface PendingPromptState {
@@ -507,7 +508,7 @@ function decode1xEntries(
       openTurn = undefined;
     }
     if (openTurn === undefined) {
-      openTurn = { turnId, trigger, promptIds, step: 0, stepOpen: false };
+      openTurn = { turnId, trigger, promptIds, step: 0, stepOpen: false, hasUserAppend: false };
       emit({ type: 'turn.started', turnId, trigger, promptIds }, time);
       maxEmittedNextTurnId = Math.max(maxEmittedNextTurnId, turnId + 1);
     }
@@ -657,6 +658,7 @@ function decode1xEntries(
           source = pendingPrompt.trigger === 'notify' ? 'notify' : 'normal';
           promptId = message.id ?? pendingPrompt.promptId;
           ensureTurn(turnId, pendingPrompt.trigger, promptId === undefined ? [] : [promptId], stamp);
+          if (openTurn !== undefined) openTurn.hasUserAppend = true;
           step = undefined;
           pendingPrompt = undefined;
         } else if (origin?.kind === 'task') {
@@ -718,11 +720,36 @@ function decode1xEntries(
         const prompt = record as WireRecord & Partial<TurnPromptRecord>;
         const trigger = prompt.trigger ?? 'normal';
         const turnId = assignedTurnId ?? prompt.turnId ?? clock.nextTurnId;
-        const promptIds = trigger !== 'continue' && prompt.promptId !== undefined ? [prompt.promptId] : [];
+        const explicitPromptIds = Array.isArray(prompt.promptIds)
+          ? prompt.promptIds.filter((id): id is string => typeof id === 'string')
+          : [];
+        const promptIds = trigger === 'continue'
+          ? []
+          : explicitPromptIds.length > 0
+            ? [...new Set(explicitPromptIds)]
+            : prompt.promptId !== undefined
+              ? [prompt.promptId]
+              : [];
         if (openStep !== undefined || openDraft !== undefined || stepFrameBuffer.length > 0) {
           closeStep(time, true);
         }
         requestingStep = undefined;
+        if (
+          openTurn !== undefined &&
+          openTurn.turnId === turnId &&
+          !openTurn.hasUserAppend &&
+          !openTurn.stepOpen &&
+          openStep === undefined &&
+          openDraft === undefined &&
+          promptIds.length > 0
+        ) {
+          openTurn.promptIds = promptIds;
+          const startedIndex = frames.findLastIndex((frame) => frame.event.type === 'turn.started' && frame.event.turnId === turnId);
+          const started = startedIndex >= 0 ? frames[startedIndex] : undefined;
+          if (started !== undefined && started.event.type === 'turn.started') {
+            frames[startedIndex] = { ...started, event: { ...started.event, promptIds } };
+          }
+        }
         ensureTurn(turnId, trigger, promptIds, time);
         pendingPrompt = { turnId, promptId: prompt.promptId, trigger };
         break;
