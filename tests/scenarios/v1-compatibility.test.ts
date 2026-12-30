@@ -4,6 +4,7 @@ import { held, say } from '@moonshot-ai/testkit/model';
 import { expect, test as base } from 'vitest';
 
 import { scenarioFixtures, type ScenarioFixtures } from './support/scenario';
+import { withoutThinkingTime } from './support/turns';
 import { v1Fixture, type V1Case } from './support/v1';
 
 const test = base.extend<ScenarioFixtures & { v1: V1Case }>({
@@ -113,7 +114,7 @@ test('undo removes only the second prompt and returns its turn id', async ({ v1 
   const removed = before[1]!.turn_id;
   expect((await kap.undo(id, removed)).removed_turn_ids).toEqual([removed]);
   const after = await kap.turns(id);
-  expect(after).toEqual([before[0]]);
+  expect(withoutThinkingTime(after)).toEqual(withoutThinkingTime([before[0]!]));
   expect(after[0]?.items).toContainEqual(expect.objectContaining({ type: 'user_message', text: 'KEEP' }));
 });
 

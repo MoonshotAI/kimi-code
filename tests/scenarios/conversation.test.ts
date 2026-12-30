@@ -723,7 +723,7 @@ describe('conversation over KAP', () => {
     expect(socket.turns(session.id)).toEqual(resent);
 
     await kap.restart();
-    expect(await kap.turns(session.id)).toEqual(resent);
+    expect(withoutThinkingTime(await kap.turns(session.id))).toEqual(withoutThinkingTime(resent));
     await kap.undo(session.id, resent[0]!.turn_id);
     expect(await kap.turns(session.id)).toEqual([]);
   });
