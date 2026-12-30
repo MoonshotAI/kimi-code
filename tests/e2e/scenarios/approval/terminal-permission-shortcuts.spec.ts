@@ -5,6 +5,7 @@ import { expect, scenario } from '../../support/scenario';
 scenario(
   'keeps the old mode on Esc and applies the preselected permission shortcut on Enter',
   {
+    outsideGit: 'The edit has to ask, to tell the modes apart.',
     onlyOn: ['tui'],
     reason: 'The /yolo and /auto shortcuts open a selection dialog in the terminal UI.',
     workspace: { 'note.txt': 'draft\n', 'keep/one.txt': 'one\n', 'scratch/two.txt': 'two\n' },

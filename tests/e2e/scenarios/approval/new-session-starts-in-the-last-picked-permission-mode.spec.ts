@@ -5,6 +5,7 @@ import { expect, scenario } from '../../support/scenario';
 scenario(
   'starts a new session in the permission mode the user picked last',
   {
+    outsideGit: 'The first edit has to ask, to tell the two modes apart.',
     except: {
       acp: 'An editor sets the mode of each session with session/set_mode: a session it opens with session/new starts in the default mode, not in the mode of the session before it.',
     },

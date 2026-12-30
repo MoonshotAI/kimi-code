@@ -136,6 +136,7 @@ export { busyTerminal, desktopTakenOver, HELD_CLOSE, holdNextClose, ON_DESKTOP, 
 export { expect };
 export { expectCompactionChain, expectSummary, expectTrailingStub } from './compaction-cache';
 export { expectPredictionsKeepThePrefix } from './prompt-prediction';
+export { approveRepositoryEdit } from './repository-edits';
 export { deviceHeaderNames, KIMI, PROTOCOLS, RESPONSES, type ProtocolCase } from './protocols';
 export type { SecondTerminal };
 
@@ -193,6 +194,8 @@ export interface ScenarioOptions {
   readonly kimiCliSession?: KimiCliSession;
   readonly outsideFiles?: Readonly<Record<string, string>>;
   readonly git?: ScenarioGit;
+  /** Why this scenario works in a plain folder; every other workspace is a git repository, as most users' folders are. */
+  readonly outsideGit?: string;
   readonly clock?: string;
   readonly provider?: ScenarioProvider;
   readonly config?: KimiConfig;
@@ -383,7 +386,7 @@ function assertOutsideGitWorkTree(workspace: string): void {
     if (existsSync(join(directory, '.git'))) {
       throw new Error(
         `The scenario workspace ${workspace} is inside the git work tree at ${directory}. ` +
-          'On POSIX the product approves Edit and Write automatically inside a git work tree, so approval scenarios would hang. ' +
+          'The scenario decides whether its workspace is a repository, because on POSIX the product approves Edit and Write there without asking. ' +
           'Point TMPDIR at a directory outside every repository.',
       );
     }
@@ -1066,8 +1069,9 @@ class ScenarioSession {
     const released = options.releasedSession === undefined ? undefined : await installReleasedSession(home, options.releasedSession);
     const newer = options.newerReleaseSession === undefined ? undefined : await installNewerReleaseSession(home, options.newerReleaseSession);
     if (options.kimiCliSession !== undefined) await installKimiCliSession(home, options.kimiCliSession);
-    if (options.git !== undefined) await createGitRepository(home.workspace, { branches: options.git.branches });
-    this.gitWorkspace = options.git !== undefined;
+    if (options.git !== undefined && options.outsideGit !== undefined) throw new Error('A scenario outside a git repository has no use for the git option.');
+    this.gitWorkspace = options.outsideGit === undefined;
+    if (this.gitWorkspace) await createGitRepository(home.workspace, { branches: options.git?.branches });
     const model = await startFakeModel({ requirePromptCacheKey: true, checkFileReferences: true, spacedArguments: true, serviceStreams: true, roleOf: compactionRoleOf, reportCachedTokens: options.reportCachedTokens === true });
     this.model = model;
     const kimi = options.kimiAccount === undefined ? undefined : await startKimiServices({ accessToken: SIGNED_IN_TOKEN, model, ...options.accountWeb });
@@ -1946,7 +1950,7 @@ class ScenarioSession {
         ),
       git: (args) =>
         base.step(GIT_TITLE(args), async () => {
-          if (!this.gitWorkspace) throw new Error('workspace.git() runs git in the workspace like the user in a terminal; make the workspace a repository with the git option.');
+          if (!this.gitWorkspace) throw new Error('workspace.git() runs git in the workspace like the user in a terminal; drop the outsideGit option.');
           const before = await this.workTreeSnapshot(root);
           const output = await runGit(root, args);
           const after = await this.workTreeSnapshot(root);
@@ -1955,7 +1959,7 @@ class ScenarioSession {
         }, stepOptions({ action: 'workspace.git', args: [...args] }, callerLocation())),
       worktrees: () =>
         base.step(DISK_TITLES.worktrees(), async () => {
-          if (!this.gitWorkspace) throw new Error('workspace.worktrees() runs git in the workspace like the user in a terminal; make the workspace a repository with the git option.');
+          if (!this.gitWorkspace) throw new Error('workspace.worktrees() runs git in the workspace like the user in a terminal; drop the outsideGit option.');
           const listed = await runGit(root, ['worktree', 'list', '--porcelain', '-z']);
           return listed.split('\0\0').filter((record) => record !== '').slice(1).map((record): WorktreeCheckout => {
             const fields = record.split('\0');
@@ -2063,7 +2067,7 @@ class ScenarioSession {
         folderLinks: options.folderLinks ?? {},
         homeFiles: Object.keys(options.homeFiles ?? {}),
         outsideFiles: Object.keys(options.outsideFiles ?? {}),
-        git: options.git === undefined ? null : { branches: Object.keys(options.git.branches ?? {}) },
+        git: options.outsideGit === undefined ? { branches: Object.keys(options.git?.branches ?? {}) } : null,
         clock: options.clock ?? null,
         provider: plainValue(options.provider ?? null),
         config: plainValue(options.config ?? null),
