@@ -91,6 +91,8 @@ export default {
   updatedTo: 'Updated {name} to {version}',
   addPluginSourceLabel: 'Source',
   installSucceeded: 'Installed {name}',
+  reloadSucceeded: 'Reloaded {name}',
+  reloadFailed: 'Reload failed. Check the plugin source',
   reinstallSucceeded: 'Reinstalled {name}',
   repairSucceeded: 'Repaired {name}',
   installFailed: 'Installation failed. Check your network and try again',

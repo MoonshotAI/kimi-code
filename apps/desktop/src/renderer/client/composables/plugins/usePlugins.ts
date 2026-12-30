@@ -16,7 +16,8 @@ import {
   requestPluginDetailsFocus,
 } from './pluginDetailsFocus';
 import type { PluginSourceView } from './usePluginDetails';
-import { clearPluginUpdates, forgetPluginUpdate, remoteUpdateVersion } from './pluginSourceUpdates';
+import { clearPluginUpdates, forgetPluginUpdate, remoteUpdate } from './pluginSourceUpdates';
+import { showRetryToast, showSuccessToast } from './retryToast';
 import { extensionListErrorKind, type ExtensionListErrorKind } from './useExtensionList';
 import { DaemonNetworkError, isDaemonApiError, isDaemonNetworkError } from '../../../core/api';
 import {
@@ -416,7 +417,8 @@ function installedPluginForCatalogEntry(
   installedById: ReadonlyMap<string, AppPluginSummary>,
 ): AppPluginSummary | undefined {
   const installed = installedByCatalogId.get(entryId) ?? installedById.get(entryId);
-  return installed?.origin === 'unknown' || installed?.catalogId === entryId
+  return installed?.origin === 'unknown' || installed?.catalogId === entryId ||
+    (installed?.origin === 'marketplace' && installed.catalogId === undefined)
     ? installed
     : undefined;
 }
@@ -739,6 +741,31 @@ function applyRemoveLocally(id: string): void {
   if (index >= 0) state.installed.splice(index, 1);
 }
 
+async function restorePlugin(
+  plugin: AppPluginSummary,
+  t: (key: string, params?: Record<string, string>) => string,
+): Promise<void> {
+  const { id } = plugin;
+  const key = busyKey(id, 'reload');
+  const current = state.installed.find((candidate) => candidate.id === id);
+  if (current?.state !== 'error' || current.originalSource !== plugin.originalSource || state.busy[key]) return;
+  state.busy[key] = true;
+  try {
+    const api = getClientApi();
+    if (!api.reloadPlugin) throw new Error('Plugin reload unavailable');
+    await api.reloadPlugin(id);
+    await refreshInstalledOnly();
+    const restored = state.installed.find((candidate) => candidate.id === id);
+    if (restored?.state !== 'ok') throw new Error('Plugin reload failed');
+    emitPluginsShelfMutated({ kind: 'reload', pluginId: id });
+    showSuccessToast(t('plugins.reloadSucceeded', { name: restored.displayName }));
+  } catch {
+    showRetryToast(t('plugins.reloadFailed'), t('plugins.retry'), () => restorePlugin(plugin, t));
+  } finally {
+    delete state.busy[key];
+  }
+}
+
 export function pluginRowShowsInstall(row: PluginViewModel): boolean {
   if (row.customInstallSource !== undefined) {
     return row.installedPlugin === undefined || row.updateAvailable;
@@ -1012,8 +1039,8 @@ function makeRow(
     installedPlugin?.version !== undefined &&
     catalogEntry?.version !== undefined &&
     installedPlugin.version === catalogEntry.version;
-  const remoteVersion = installedPlugin && !catalogEntry && !capabilityRequired
-    ? remoteUpdateVersion(state, installedPlugin)
+  const update = installedPlugin && !catalogEntry && !capabilityRequired
+    ? remoteUpdate(state, installedPlugin)
     : undefined;
   const shareLink =
     installedPlugin === undefined || installedPlugin.origin === 'custom'
@@ -1053,8 +1080,8 @@ function makeRow(
       nonEmptyString(installedPlugin?.icon) ??
       nonEmptyString(installedPlugin?.ui?.icon),
     ...(shareLink !== undefined ? { shareLink } : {}),
-    ...(remoteVersion ? { customInstallSource: installedPlugin?.originalSource, customVersion: remoteVersion } : {}),
-    updateAvailable: remoteVersion !== undefined ||
+    ...update,
+    updateAvailable: update !== undefined ||
       (installedPlugin !== undefined && catalogEntry?.updateAvailable === true && !sameVersion),
   };
 }
@@ -1575,6 +1602,7 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
       return installEntry(row.catalogEntry, options);
     },
     installSource: installFromSource,
+    restorePlugin,
     reloadLocalPlugin: async (id: string): Promise<AppPluginSummary | undefined> => {
       const existing = state.installed.find((candidate) => candidate.id === id);
       if (existing?.source !== 'local-path' || !existing.originalSource) return undefined;

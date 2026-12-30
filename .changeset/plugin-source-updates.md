@@ -2,4 +2,4 @@
 "kimi-code-app": minor
 ---
 
-Use the plugin menu to check for updates from GitHub, GitLab, Git, or ZIP URLs. Reload is now available only in the menu for local folder installs.
+Check for marketplace, GitHub, GitLab, Git, and ZIP updates in the plugin menu. Reload local folders from the menu or use Reload on a broken custom plugin to restore it from its original source.

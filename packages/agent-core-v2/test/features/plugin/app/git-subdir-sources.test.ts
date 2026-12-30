@@ -206,6 +206,20 @@ describe('Git repository and monorepo subdirectory plugin sources', () => {
     };
   }
 
+  it('restores a broken GitLab subdirectory from its original branch even at the same version', async () => {
+    const repo = await setupMonorepoGitFixture();
+    const manager = new PluginManager({ kimiHomeDir: homeDir });
+    await manager.load();
+    const source = `${repo.httpBaseUrl}/acme/team/plugins/-/tree/main/packages/acme-board`;
+    const { root, id } = await manager.install(source);
+    await writeFile(path.join(root, 'kimi.plugin.json'), '{ invalid');
+    await manager.reload();
+    expect(manager.get(id)?.state).toBe('error');
+    const { record } = await manager.reloadInstalled(id, true);
+    expect(record).toMatchObject({ id, state: 'ok', originalSource: source, manifest: { version: '1.0.0' } });
+    expect(record.skills?.map((skill) => skill.name)).toEqual(['board-skill']);
+  });
+
   it('installs, inspects, checks updates, and upgrades GitLab multi-group and #ref:subpath sources', async () => {
     const repo = await setupMonorepoGitFixture();
     const manager = new PluginManager({ kimiHomeDir: homeDir });

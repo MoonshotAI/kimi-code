@@ -115,6 +115,7 @@ export interface PluginManagerOptions {
 }
 
 export interface PluginInstallOptions {
+  readonly requireHealthy?: boolean;
   readonly updateTarget?: PluginUpdateTarget;
   readonly expectedSha256?: string;
   readonly expectedPluginId?: string;
@@ -512,7 +513,7 @@ export class PluginManager {
           );
         }
         if (
-          options.requiredSkill !== undefined &&
+          (options.requireHealthy || options.requiredSkill !== undefined) &&
           (installedRecord.state !== 'ok' || installedRecord.manifest === undefined)
         ) {
           throw new Error2(
@@ -615,8 +616,22 @@ export class PluginManager {
     this.userRecords = next;
   }
 
-  async reloadInstalled(id: string): Promise<PluginInstallReloadResult> {
+  async reloadInstalled(
+    id: string,
+    restoreIfBroken = false,
+  ): Promise<PluginInstallReloadResult & { restored?: boolean }> {
     const { key, current } = this.requireMutableUserRecord(id);
+    if (
+      restoreIfBroken && current.state === 'error' && current.originalSource &&
+      current.origin !== 'marketplace' && current.catalogId === undefined
+    ) {
+      const result = await this.installAndReload(current.originalSource, {
+        expectedPluginId: key,
+        origin: current.origin,
+        requireHealthy: true,
+      });
+      return { ...result, restored: true };
+    }
     const managedParsed = await parseManifest(current.root);
     if (managedParsed.manifest === undefined) {
       const msg =

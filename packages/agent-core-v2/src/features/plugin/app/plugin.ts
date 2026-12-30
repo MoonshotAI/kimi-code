@@ -55,6 +55,7 @@ export interface SetPluginMcpServerEnabledInput {
 
 export interface ReloadInstalledPluginInput {
   readonly id: string;
+  readonly restoreIfBroken?: boolean;
   readonly grantPermissions?: boolean;
   readonly trustLocalProcess?: boolean;
 }

@@ -16,6 +16,7 @@ import {
   checkingPluginUpdate,
   checkPluginSourceUpdate,
   canReinstallBrokenPlugin,
+  canRestorePlugin,
   isCapabilityRepairNeeded,
   pluginRowShowsInstall,
   usePlugins,
@@ -96,9 +97,11 @@ const rowBusy = computed(() =>
   governanceBusy.value ||
   running.value,
 );
-const sourceAction = computed(() => props.row.capabilityRequired || props.row.customMarketplaceId
-  ? undefined
-  : pluginSourceAction(state, props.row.installedPlugin));
+const sourceAction = computed(() => pluginSourceAction(state, props.row.installedPlugin));
+const showReload = computed(() =>
+  !props.row.catalogEntry && !props.row.customMarketplaceId && !props.row.capabilityRequired &&
+  canRestorePlugin(state, props.row.installedPlugin),
+);
 const checkingUpdate = computed(() =>
   props.row.installedPlugin !== undefined && checkingPluginUpdate(props.row.installedPlugin.id),
 );
@@ -501,7 +504,17 @@ async function removePlugin(): Promise<void> {
           aria-hidden="true"
         />
         <Button
-          v-if="showInstall && surface !== 'detail'"
+          v-if="showReload"
+          size="xs"
+          variant="secondary"
+          class="plugin-actions__item"
+          :disabled="rowBusy"
+          @click="plugins.restorePlugin(row.installedPlugin, t)"
+        >
+          {{ t('settings.plugins.reloadPlugin') }}
+        </Button>
+        <Button
+          v-else-if="showInstall && surface !== 'detail'"
           size="xs"
           variant="secondary"
           class="plugin-actions__item"

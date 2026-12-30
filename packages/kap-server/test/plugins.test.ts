@@ -1152,6 +1152,21 @@ describe('server-v2 /api/v1 plugins', () => {
     expect(archiveRequests()).toEqual([]);
   });
 
+  it.each(['local', 'zip'])('restores a broken %s plugin from its original source on explicit reload', async (kind) => {
+    const id = 'restore-demo';
+    const source = kind === 'local'
+      ? await makePluginDir(id, '1.0.0')
+      : publishArchive(cdn, `${id}.zip`, makeZip(id, '1.0.0')).url;
+    expect((await call('POST', '/api/v1/plugins', { source })).body.code).toBe(0);
+    await writeFile(join(home!, 'plugins', 'managed', id, 'kimi.plugin.json'), '{ broken');
+    expect((await call('POST', '/api/v1/plugins:reload')).body.code).toBe(0);
+    const info = async () => (await call('GET', `/api/v1/plugins/${id}`)).body.data;
+    expect(await info()).toMatchObject({ id, state: 'error' });
+    expect((await call('POST', `/api/v1/plugins/${id}:reload`, {})).body.code).toBe(0);
+    expect(await info()).toMatchObject({ id, state: 'ok', version: '1.0.0' });
+    expect((await call('POST', `/api/v1/plugins/${id}:remove`)).body.code).toBe(0);
+  });
+
   it('checks a custom ZIP for a newer version and installs only the confirmed update target', async () => {
     const id = 'zip-update';
     const publish = (version: string) => publishArchive(cdn, `${id}.zip`, makeZip(id, version)).url;

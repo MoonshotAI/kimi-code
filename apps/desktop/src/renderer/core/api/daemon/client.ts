@@ -1609,7 +1609,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
   }
 
   async reloadPlugin(pluginId: string): Promise<{ ok: true }> {
-    return this.http.post<{ ok: true }>(`/plugins/${encodeURIComponent(pluginId)}:reload`, {});
+    return this.http.post<{ ok: true }>(`/plugins/${encodeURIComponent(pluginId)}:reload`, {}, { timeoutMs: 180_000 });
   }
 
   async getPluginGovernance(pluginId: string): Promise<AppPluginUiGovernance> {

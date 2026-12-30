@@ -275,6 +275,7 @@ function makePlugins(rows: PluginViewModel[]): ReturnType<typeof usePlugins> {
     })),
     install: vi.fn(async () => 'installed' as const),
     installRow: vi.fn(async () => 'installed' as const),
+    restorePlugin: vi.fn(async () => {}),
     installSource: vi.fn(async (source: string) => {
       if (source === 'bad') {
         state.rowErrors.__custom__ = 'bad zip';
@@ -1635,6 +1636,7 @@ describe('ExtensionsView', () => {
     expect(brokenIcon?.getAttribute('role')).toBe('img');
     expect(brokenIcon?.getAttribute('tabindex')).toBe('0');
     expect(brokenIcon?.getAttribute('aria-label')).toBe('插件文件已损坏，无法使用。需要重新安装或修复插件');
+    expect(brokenRow.querySelector('.ext-item__actions .ui-button')?.textContent?.trim()).toBe('重载');
     const rowSwitch = brokenRow.querySelector<HTMLButtonElement>('[role="switch"]')!;
     expect(rowSwitch.getAttribute('aria-checked')).toBe('false');
     expect(rowSwitch.disabled).toBe(true);
@@ -2204,7 +2206,7 @@ describe('ExtensionsView', () => {
       await settle();
 
       expect(trigger.getAttribute('aria-expanded')).toBe('true');
-      expect(host.querySelectorAll('.ext-item .plugin-actions__menu .ui-menu-item').length).toBe(2);
+      expect(host.querySelector('.ext-item .plugin-actions__menu')?.textContent).toContain('Check for updates');
       const docMouseDown = addDocumentListener.mock.calls.findLast(([type]) => type === 'mousedown')?.[1];
       const docKeyDown = addDocumentListener.mock.calls.findLast(([type]) => type === 'keydown')?.[1];
       const winResize = addWindowListener.mock.calls.findLast(([type]) => type === 'resize')?.[1];
@@ -4054,6 +4056,23 @@ describe('ExtensionsView', () => {
     expect(actionButtons('cloudbase')).toEqual([{ label: '更新', afterSwitch: true }]);
   });
 
+  it.each(['github', 'git', 'local-path'] as const)('restores a broken %s plugin from its row', async (source) => {
+    const plugin = installed('board', 'custom', {
+      source, state: 'error', hasErrors: true,
+      originalSource: source === 'local-path' ? '/workspace/board' : 'https://example.com/team/board.git',
+    });
+    rowData.push(row(plugin.id, { installedPlugin: plugin }));
+    await mountPanel('zh');
+    clickButton('已安装');
+    await settle();
+    const item = host.querySelector('[data-plugin-row="board"]')!.closest('.ext-item')!;
+    const reload = item.querySelector<HTMLButtonElement>('.ext-item__actions .ui-button')!;
+    expect(reload.textContent?.trim()).toBe('重载');
+    reload.click();
+    await settle();
+    expect(plugins.restorePlugin).toHaveBeenCalledWith(expect.objectContaining({ id: plugin.id, source }), expect.any(Function));
+  });
+
   it('reinstalls a broken marketplace plugin directly from the row ahead of authorize and update', async () => {
     rowData.push(row('demo', {
       catalogEntry: entry('demo', 'Demo', { version: '2.0.0' }),
@@ -4453,7 +4472,7 @@ describe('ExtensionsView', () => {
     expect(await hoverTooltipText(host.querySelector('.ext-item [role="switch"]'))).toBe(expected);
   });
 
-  it('offers only uninstall in the details more-actions menu', async () => {
+  it('offers update checks and uninstall in the marketplace plugin details menu', async () => {
     rowData.push(row('cloudbase', {
       catalogEntry: entry('cloudbase', 'CloudBase'),
       installedPlugin: installed('cloudbase', 'marketplace', { displayName: 'CloudBase' }),
@@ -4469,7 +4488,7 @@ describe('ExtensionsView', () => {
     await settle();
     const items = [...host.querySelectorAll<HTMLElement>('.plugin-details .plugin-actions__menu .ui-menu-item')]
       .map((item) => item.textContent?.trim());
-    expect(items).toEqual(['卸载插件']);
+    expect(items).toEqual(['检查更新', '卸载插件']);
   });
 
   it('focuses a specific plugin details view and returns to the installed plugins list on requestPluginsInstalledListFocus', async () => {

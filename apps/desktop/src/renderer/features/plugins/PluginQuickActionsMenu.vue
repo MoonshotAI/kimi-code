@@ -104,9 +104,7 @@ const hasPendingPermissions = computed(
     doesPluginNeedPermissionApproval(installedPlugin.value),
 );
 
-const sourceAction = computed(() => isCapabilityRequired.value
-  ? undefined
-  : pluginSourceAction(state, installedPlugin.value));
+const sourceAction = computed(() => pluginSourceAction(state, installedPlugin.value));
 
 const showDebugWindowItem = computed(
   () =>

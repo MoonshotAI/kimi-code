@@ -202,7 +202,7 @@ async function removePluginAction(ctx: PluginActionCtx): Promise<void> {
 
 async function reloadPluginAction(ctx: PluginActionCtx): Promise<void> {
   if (ctx.plugins.reloadPlugin) {
-    await ctx.plugins.reloadPlugin({ id: ctx.id });
+    await ctx.plugins.reloadPlugin({ id: ctx.id, restoreIfBroken: true });
   } else {
     await ctx.plugins.reloadPlugins();
   }

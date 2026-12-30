@@ -350,8 +350,8 @@ export class PluginService extends Service implements IPluginService {
 
   reloadPlugin(input: ReloadInstalledPluginInput): Promise<PluginSummary> {
     return this.runNotifiedMutation(async () => {
-      const { record, summary } = await this.manager.reloadInstalled(input.id);
-      if (input.grantPermissions !== undefined || input.trustLocalProcess !== undefined) {
+      const { record, summary, restored } = await this.manager.reloadInstalled(input.id, input.restoreIfBroken);
+      if (restored || input.grantPermissions !== undefined || input.trustLocalProcess !== undefined) {
         const governanceUi =
           record.manifest?.ui ??
           (record.manifest?.backend !== undefined

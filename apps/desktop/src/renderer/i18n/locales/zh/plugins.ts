@@ -90,6 +90,8 @@ export default {
   updatedTo: '已更新 {name} 至 {version}',
   addPluginSourceLabel: '来源',
   installSucceeded: '已安装 {name}',
+  reloadSucceeded: '已重载 {name}',
+  reloadFailed: '重载失败，请检查插件来源',
   reinstallSucceeded: '已重新安装 {name}',
   repairSucceeded: '已修复 {name}',
   installFailed: '安装失败，请检查网络后重试',

@@ -20,6 +20,7 @@ import { createApp, ref } from 'vue';
 import type { AppCustomPluginMarketplace, AppPluginSummary } from '../../../src/renderer/core/api';
 import {
   __resetPluginsForTests,
+  checkPluginSourceUpdate,
   pluginRowShowsInstall,
   usePlugins,
   usePluginsSearch,
@@ -118,6 +119,22 @@ describe('usePlugins custom marketplaces', () => {
 
     expect(plugins.installedRows.value.map((row) => row.id).toSorted()).toEqual(['acme-board', 'acme-notes']);
     expect(plugins.marketplaceRows.value).toEqual([]);
+  });
+
+  it('checks the matching custom market and uses its new download URL in the installed list', async () => {
+    const plugins = usePlugins();
+    const entry = acmeInternal.entries[0]!;
+    const plugin = { ...installed(entry.id, '1.2.0'), originalSource: entry.installSource, canCheckUpdates: true };
+    apiMock.listPluginsState.mockResolvedValue({ plugins: [plugin], uiPluginsEnabled: true });
+    await plugins.refresh(true);
+    const installSource = 'https://catalog.example.com/packages/acme-notes-1.3.0.zip';
+    apiMock.listCustomPluginMarketplaces.mockResolvedValueOnce([
+      { ...acmeInternal, entries: [{ ...entry, version: '1.3.0', installSource }] },
+    ]);
+    await checkPluginSourceUpdate(plugins.state, plugin, (key) => key);
+    expect(plugins.installedRows.value[0]).toMatchObject({
+      customMarketplaceId: acmeInternal.id, customVersion: '1.3.0', customInstallSource: installSource, updateAvailable: true,
+    });
   });
 
   it('previews and installs custom rows from their remote install source', async () => {

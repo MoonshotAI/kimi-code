@@ -354,6 +354,19 @@ describe('usePlugins', () => {
     expect(apiMock.installPlugin).not.toHaveBeenCalled();
   });
 
+  it('checks a marketplace install by catalog ID and offers the refreshed version', async () => {
+    apiMock.listPluginMarketplace.mockResolvedValueOnce([{ ...entryVercel, version: '1.0.0' }]);
+    apiMock.listPlugins.mockResolvedValue([
+      { id: 'package-plugin', catalogId: entryVercel.id, origin: 'marketplace', version: '1.0.0', state: 'ok' },
+    ]);
+    const { state, installedRows, refresh } = usePlugins();
+    await refresh();
+    apiMock.listPluginMarketplace.mockResolvedValueOnce([{ ...entryVercel, updateAvailable: true }]);
+    await checkPluginSourceUpdate(state, state.installed[0]!, (key) => key);
+    expect(installedRows.value[0]).toMatchObject({ updateAvailable: true, catalogEntry: { version: '2.0.0' } });
+    expect(pluginRowShowsInstall(installedRows.value[0]!)).toBe(true);
+  });
+
   it('associates catalog entries and local updates by catalogId', async () => {
     apiMock.listPluginMarketplace.mockResolvedValue([entryVercel]);
     apiMock.listPlugins.mockResolvedValue([
