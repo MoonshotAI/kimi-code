@@ -19,10 +19,9 @@ import { showOnlyWorkspace } from '../../../src/renderer/client/testing/workspac
 import type {
   BrowserTabPayload,
   BtwTabPayload,
-  TurnDiffTabPayload,
 } from '../../../src/renderer/client/panel/panelRegistry';
 import type { AppTask } from '../../../src/renderer/core/api';
-import type { ChatTurn, TurnFileChange } from '../../../src/renderer/core/client';
+import type { ChatTurn } from '../../../src/renderer/core/client';
 import type { MainView } from '../../../src/renderer/core/lib';
 
 const fileActions = vi.hoisted(() => ({
@@ -51,12 +50,6 @@ beforeEach(() => {
   fileActions.loadFileDiff.mockClear();
   clearFileDiff.mockClear();
 });
-
-const editChange: TurnFileChange = {
-  path: '/repo/src/a.ts',
-  added: 3,
-  removed: 1,
-};
 
 function createClient(overrides: Record<string, unknown> = {}) {
   return {
@@ -343,63 +336,6 @@ describe('usePanelTabs close / hide', () => {
     client.activeSessionId.value = 'session-1';
     await nextTick();
     expect(panel.activeTabId.value).toBe(file.id);
-  });
-});
-
-describe('usePanelTabs turn-diff toggle', () => {
-  it('second openTurnDiff with the same change object closes its tab', () => {
-    const panel = createPanel(createClient());
-    panel.openTurnDiff({ turnId: 'turn-1', change: editChange });
-    expect(panel.panelTabs.value).toHaveLength(1);
-    expect(panel.activeTab.value?.type).toBe('turn-diff');
-    panel.openTurnDiff({ turnId: 'turn-1', change: editChange });
-    expect(panel.panelTabs.value).toHaveLength(0);
-    expect(panel.panelVisible.value).toBe(false);
-  });
-
-  it('same change object while the panel is hidden re-shows the tab instead of closing it', () => {
-    const panel = createPanel(createClient());
-    panel.openTurnDiff({ turnId: 'turn-1', change: editChange });
-    panel.hidePanel();
-    expect(panel.panelVisible.value).toBe(false);
-    panel.openTurnDiff({ turnId: 'turn-1', change: editChange });
-    expect(panel.panelTabs.value).toHaveLength(1);
-    expect(panel.activeTab.value?.type).toBe('turn-diff');
-    expect(panel.panelVisible.value).toBe(true);
-  });
-
-  it('same turn+path with a different change object activates the existing tab', () => {
-    const panel = createPanel(createClient());
-    const tab = panel.openTab('turn-diff', { turnId: 'turn-1', change: editChange });
-    panel.openTab('file', { path: '/elsewhere.ts' });
-    panel.openTurnDiff({ turnId: 'turn-1', change: { ...editChange } });
-    expect(
-      panel.panelTabs.value.filter((candidate) => candidate.type === 'turn-diff'),
-    ).toHaveLength(1);
-    expect(panel.activeTabId.value).toBe(tab.id);
-  });
-
-  it('same change object while another tab is active switches back instead of closing', () => {
-    const panel = createPanel(createClient());
-    const tab = panel.openTab('turn-diff', { turnId: 'turn-1', change: editChange });
-    panel.openTab('file', { path: '/elsewhere.ts' });
-    panel.openTurnDiff({ turnId: 'turn-1', change: editChange });
-    expect(panel.panelTabs.value.filter((candidate) => candidate.type === 'turn-diff')).toHaveLength(1);
-    expect(panel.activeTabId.value).toBe(tab.id);
-  });
-
-  it('a different turn+path replaces the single turn-diff tab in place', () => {
-    const panel = createPanel(createClient());
-    const tab = panel.openTab('turn-diff', { turnId: 'turn-1', change: editChange });
-    const otherChange: TurnFileChange = { ...editChange, path: '/repo/src/b.ts' };
-    panel.openTurnDiff({ turnId: 'turn-2', change: otherChange });
-    const tabs = panel.panelTabs.value.filter((candidate) => candidate.type === 'turn-diff');
-    expect(tabs).toHaveLength(1);
-    expect(tabs[0]!.id).toBe(tab.id);
-    expect((tabs[0]!.payload as TurnDiffTabPayload).turnId).toBe('turn-2');
-    expect((tabs[0]!.payload as TurnDiffTabPayload).change).toBe(otherChange);
-    expect(tabs[0]!.title).toBe('panel.tabs.turnDiff');
-    expect(panel.activeTabId.value).toBe(tab.id);
   });
 });
 
@@ -1868,7 +1804,6 @@ describe('panel tab persistence', () => {
     first.openTab('file', { path: '/a', content: 'saved preview' });
     first.openTab('term', { ptyId: 'old-process', title: 'zsh', cwd: '/repo' });
     first.openTab('compaction', { turnId: 'c1', text: 'summary' });
-    first.openTab('turn-diff', { turnId: 'turn-1', sessionId: 'session-1', change: editChange });
     first.openTab('btw', { parentId: 'session-1', agentId: 'side-1', seq: 2 });
     first.openTab('diff', {});
     first.toggleExpanded();
@@ -1879,7 +1814,7 @@ describe('panel tab persistence', () => {
     client.sideChatTargetsOfSession.mockImplementation(() => targets as never);
     const restore = vi.fn((_sid: string, target: { agentId: string; seq: number }) => { targets.push(target); });
     const restored = usePanelTabs({ client: { ...client, restoreSideChatTarget: restore }, sideWidth: ref(280), t, storage });
-    expect(restored.panelTabs.value.map(tab => tab.type)).toEqual(['file', 'term', 'compaction', 'turn-diff', 'btw', 'diff']);
+    expect(restored.panelTabs.value.map(tab => tab.type)).toEqual(['file', 'term', 'compaction', 'btw', 'diff']);
     expect(restored.panelTabs.value[1]?.payload).toEqual({ title: 'zsh', cwd: '/repo' });
     expect(restored.compactionPanelTextOf('c1')).toBe('summary');
     expect(restored.activeTab.value?.type).toBe('diff');
@@ -1888,6 +1823,31 @@ describe('panel tab persistence', () => {
     restored.closeAllTabs();
     await nextTick();
     expect(storage.values.size).toBe(0);
+  });
+
+  it('drops a stored tab of a type that no longer exists and keeps the others', () => {
+    const storage = memoryStorage();
+    const store = (key: string, tabs: unknown[], activeIndex: number) => {
+      storage.setItem(`kimi-web.panel-tabs.v1:${key}`, JSON.stringify({ tabs, activeIndex, visible: true, expanded: false, savedAt: 1 }));
+    };
+    const oldTab = { type: 'turn-diff', payload: { turnId: 'turn-1', sessionId: 'session-1', change: { path: '/repo/src/a.ts', added: 3, removed: 1 } } };
+    store('session-1', [{ type: 'file', payload: { path: '/a' } }, oldTab, { type: 'diff', payload: {} }], 1);
+    store('session-2', [oldTab], 0);
+
+    expect(readPanelSnapshot(storage, 'session-1')).toMatchObject({ tabs: [{ type: 'file' }, { type: 'diff' }], activeIndex: null, visible: true });
+    const client = createClient();
+    const scope = effectScope();
+    const panel = scope.run(() => usePanelTabs({ client, sideWidth: ref(280), t, storage }))!;
+    expect(panel.panelTabs.value.map(tab => tab.type)).toEqual(['file', 'diff']);
+    expect(panel.activeTab.value?.type).toBe('diff');
+    expect(panel.panelVisible.value).toBe(true);
+    scope.stop();
+
+    const otherScope = effectScope();
+    const other = otherScope.run(() => usePanelTabs({ client: createClient({ activeSessionId: ref<string | null>('session-2') }), sideWidth: ref(280), t, storage }))!;
+    expect(other.panelTabs.value).toHaveLength(0);
+    expect(other.activeTab.value).toBeNull();
+    otherScope.stop();
   });
 
   it('persists separate sessions and draft workspaces, including a hidden selected tab', async () => {

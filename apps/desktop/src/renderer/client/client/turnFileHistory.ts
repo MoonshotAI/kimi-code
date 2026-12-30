@@ -1,6 +1,5 @@
 import { getClientApi } from './api';
-import { MAX_TURN_DIFF_CHARS } from '../../core/client';
-import type { ReadRequestOptions, TurnFileHistoryChange, TurnFileHistoryContent } from '../../core/api';
+import type { ReadRequestOptions, TurnFileHistoryChange } from '../../core/api';
 
 import type { FetchTurnFileChanges, TurnFileChangesResult } from '../contracts';
 
@@ -9,13 +8,7 @@ const cache = new Map<
   Promise<readonly TurnFileHistoryChange[] | 'unrecorded' | undefined>
 >();
 const settled = new Map<string, readonly TurnFileHistoryChange[]>();
-const contentCache = new Map<string, Promise<TurnFileHistoryContent | undefined>>();
-const contentBytes = new Map<string, number>();
-let contentBudget = 0;
 const CACHE_CAP = 500;
-const CONTENT_ENTRY_BYTE_CAP = MAX_TURN_DIFF_CHARS * 2;
-const CONTENT_CACHE_BYTE_BUDGET = 32 * 1024 * 1024;
-const CONTENT_CACHE_ENTRY_CAP = 500;
 
 const pendingSignals = new WeakMap<Promise<unknown>, AbortSignal>();
 
@@ -66,15 +59,6 @@ export function clearTurnFileHistorySession(sessionId: string): void {
   }
   for (const key of settled.keys()) {
     if (key.startsWith(prefix)) settled.delete(key);
-  }
-  for (const key of [...contentCache.keys()]) {
-    if (!key.startsWith(prefix)) continue;
-    contentCache.delete(key);
-    const bytes = contentBytes.get(key);
-    if (bytes !== undefined) {
-      contentBudget -= bytes;
-      contentBytes.delete(key);
-    }
   }
 }
 
@@ -131,44 +115,4 @@ export function turnFileChangesFetcher(
     return sessionId ? settled.get(`${sessionId}:${turnId}`) : undefined;
   };
   return Object.assign(fetchChanges, { getSignal: () => getReadOptions?.()?.signal, peek });
-}
-
-export function turnFileContentFetcher(
-  getSessionId: () => string | undefined,
-): (
-  turnId: number,
-  path: string,
-  phase: 'start' | 'end',
-  sessionId?: string,
-) => Promise<TurnFileHistoryContent | undefined> {
-  return (turnId, path, phase, sourceSessionId) => {
-    const sessionId = sourceSessionId ?? getSessionId();
-    if (!sessionId) return Promise.resolve(undefined);
-    const key = `${sessionId}:${turnId}:${phase}:${path}`;
-    return memoPromise(
-      contentCache,
-      key,
-      () =>
-        getClientApi()
-          .getTurnFileContent(sessionId, turnId, path, phase)
-          .then((content) => content ?? undefined),
-      (pending, content) => {
-        if (contentCache.get(key) !== pending) return;
-        const bytes = (content?.content?.length ?? 0) * 2;
-        if (content === undefined || bytes > CONTENT_ENTRY_BYTE_CAP) {
-          contentCache.delete(key);
-          return;
-        }
-        contentBytes.set(key, bytes);
-        contentBudget += bytes;
-        while (contentBudget > CONTENT_CACHE_BYTE_BUDGET || contentBytes.size > CONTENT_CACHE_ENTRY_CAP) {
-          const oldest = contentBytes.keys().next().value;
-          if (oldest === undefined) break;
-          contentBudget -= contentBytes.get(oldest) ?? 0;
-          contentBytes.delete(oldest);
-          contentCache.delete(oldest);
-        }
-      },
-    );
-  };
 }

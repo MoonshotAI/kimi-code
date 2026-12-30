@@ -1,6 +1,6 @@
 
 import type { InjectionKey } from 'vue';
-import type { FilePreviewRequest, TurnFileChange } from '../../core/client';
+import type { FilePreviewRequest } from '../../core/client';
 import type { ChangesPanelScope } from '../stores/changes';
 import type { PanelTabType, PluginTabPayload } from './panelRegistry';
 
@@ -17,13 +17,6 @@ export interface PanelApi {
   openFile: (req: FilePreviewRequest) => void;
   openAgent: (id: string) => void;
   openPluginPanel?: (payload: PluginTabPayload) => void;
-  openTurnDiff: (payload: {
-    turnId: string;
-    daemonTurnId?: number;
-    sessionId?: string;
-    cwd?: string;
-    change: TurnFileChange;
-  }) => void;
   openCompaction?: (target: { turnId: string }) => void;
   isCompactionOpen?: (turnId: string) => boolean;
   openDiff: (options?: OpenChangesPanelOptions) => void;

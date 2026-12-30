@@ -12,7 +12,7 @@ import { defaultPanelStorage, onPanelBtwDestroyed, onPanelContextDestroyed, onPa
 
 import type { AppTask } from '../../core/api';
 import { isSafePluginImageUrl, type MainView } from '../../core/lib';
-import type { AgentMember, ChatTurn, ConversationProjector, ToolStatus, TurnFileChange } from '../../core/client';
+import type { AgentMember, ChatTurn, ConversationProjector, ToolStatus } from '../../core/client';
 import type { Translator } from '../../core/contracts';
 import { createConversationProjector, toAgentMember } from '../../core/client';
 import { openingItem, turnResult } from '../../core/conversation';
@@ -31,7 +31,6 @@ import {
   type FileTabPayload,
   type PanelTabType,
   type PluginTabPayload,
-  type TurnDiffTabPayload,
 } from '../panel/panelRegistry';
 import { clampPanelWidth, panelMaxWidth, useViewportWidth } from './useViewportWidth';
 import { filesStore } from '../stores/files';
@@ -221,7 +220,6 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     'agent',
     'diff',
     'files',
-    'turn-diff',
     'compaction',
     'btw',
     'term',
@@ -964,45 +962,6 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     else await loadFileDiff(path, { root });
   }
 
-  function openTurnDiff(target: {
-    turnId: string;
-    daemonTurnId?: number;
-    sessionId?: string;
-    cwd?: string;
-    change: TurnFileChange;
-  }): void {
-    const source = client.turns.value.find((candidate) => candidate.id === target.turnId);
-    const sessionId = target.sessionId ?? source?.sessionId;
-    target = {
-      turnId: target.turnId,
-      daemonTurnId: target.daemonTurnId,
-      sessionId,
-      cwd: target.cwd,
-      change: target.change,
-    };
-    const active = activeTab.value;
-    const activePayload =
-      active?.type === 'turn-diff' ? (active.payload as TurnDiffTabPayload | undefined) : undefined;
-    if (
-      panelVisible.value &&
-      active != null &&
-      activePayload !== undefined &&
-      activePayload.sessionId === target.sessionId &&
-      activePayload.turnId === target.turnId &&
-      activePayload.change.path === target.change.path
-    ) {
-      closeTab(active.id);
-      return;
-    }
-    openTab('turn-diff', {
-      turnId: target.turnId,
-      daemonTurnId: target.daemonTurnId,
-      sessionId: target.sessionId,
-      cwd: target.cwd,
-      change: target.change,
-    } satisfies TurnDiffTabPayload);
-  }
-
   function openFilePreview(target: FileTabPayload): void {
     openTab('file', { ...target });
   }
@@ -1625,7 +1584,6 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     openDiffDetail,
     closeDiffDetail,
     selectDiffFile,
-    openTurnDiff,
     openFilePreview,
     openFilesPanel,
     openPluginPanel,
