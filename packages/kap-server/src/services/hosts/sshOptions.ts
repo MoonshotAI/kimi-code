@@ -40,6 +40,8 @@ export function sshMultiplexArgs(options: SshMultiplexOptions = {}): string[] {
     `ControlPath=${controlPath}`,
     '-o',
     `ControlPersist=${String(MUX_PERSIST_SECONDS)}`,
+    '-o',
+    'ClearAllForwardings=yes',
   ];
 }
 
