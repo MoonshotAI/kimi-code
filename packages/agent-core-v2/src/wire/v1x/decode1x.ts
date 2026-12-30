@@ -107,8 +107,8 @@ export interface Decode1xOptions {
 
 export interface Decode1xFileOptions {
   readonly turnLimit?: number;
-  readonly onRecord?: (record: WireRecord, line: number, byteOffset: number) => void;
-  readonly onCorruptLine?: (line: number) => void;
+  readonly onRecord?: (record: WireRecord, line: number, byteOffset: number, preparedRecord: WireRecord) => void;
+  readonly onCorruptLine?: (line: number, truncatedTail: boolean) => void;
 }
 
 interface OpenTurnState {
@@ -230,6 +230,8 @@ function turnOutcomeOf(record: TurnEnded): TurnOutcome {
         at: 'turn.starting',
         cause: { by: 'hook', reason: 'blocked', message: record.error?.message },
       };
+    default:
+      return { type: 'failed', error: record.error ?? new Error('Turn failed') };
   }
 }
 
@@ -641,7 +643,8 @@ function decode1xEntries(
         if (!Number.isInteger(ended.turnId)) break;
         closeStep(time, ended.reason === 'cancelled');
         flushStepBuffer();
-        const promptIds = Array.isArray(ended.promptIds)
+        const hasExplicitPromptIds = Array.isArray(ended.promptIds);
+        const promptIds = hasExplicitPromptIds
           ? ended.promptIds.filter((id): id is string => typeof id === 'string')
           : [];
         const turn = ensureTurn(ended.turnId, openTurn?.trigger ?? 'normal', openTurn?.promptIds ?? promptIds, time);
@@ -655,11 +658,12 @@ function decode1xEntries(
             ...(ended.modelSteps === undefined ? {} : { modelSteps: ended.modelSteps }),
           }, time);
         }
+        const endedPromptIds = turn.promptIds.length > 0 ? turn.promptIds : promptIds;
         emit({
           type: 'turn.ended',
           turnId: ended.turnId,
           outcome: turnOutcomeOf(ended),
-          promptIds: turn.promptIds.length > 0 ? turn.promptIds : promptIds,
+          ...(hasExplicitPromptIds || endedPromptIds.length > 0 ? { promptIds: endedPromptIds } : {}),
           ...(ended.durationMs === undefined ? {} : { durationMs: ended.durationMs }),
           ...(ended.continuation === undefined ? {} : { continuation: ended.continuation }),
         }, time);
@@ -765,7 +769,7 @@ function decode1xEntries(
       case 'config.update':
         profile = reduceLoopConfigUpdate(profile ?? EMPTY_LOOP_PROFILE, record as WireRecord & ConfigUpdatePayload);
         syncProfile(time);
-        emit(plainDomainFrame(record), time);
+        bufferOrEmit(plainDomainFrame(record), time);
         break;
       case 'tools.set_active_tools':
         profile = reduceLoopActiveTools(profile ?? EMPTY_LOOP_PROFILE, record['names'] as readonly string[]);
@@ -807,7 +811,7 @@ function decode1xEntries(
         break;
       case 'tools.update_store':
         if (typeof record['key'] === 'string') toolStore[record['key']] = record['value'];
-        emit(plainDomainFrame(record), time);
+        bufferOrEmit(plainDomainFrame(record), time);
         break;
       case 'prompt.completed':
       case 'prompt.aborted': {
@@ -835,7 +839,7 @@ function decode1xEntries(
       case 'permission.set_mode':
       case 'permission.record_approval_result':
       case 'forked':
-        emit(plainDomainFrame(record), time);
+        bufferOrEmit(plainDomainFrame(record), time);
         break;
       default:
         break;
@@ -901,7 +905,7 @@ export async function decode1xFile(path: string, options: Decode1xFileOptions = 
   const handle = await open(path, 'r');
   try {
     let pending: Buffer | undefined;
-    const consume = (lineBytes: Buffer): void => {
+    const consume = (lineBytes: Buffer, truncatedTail = false): void => {
       const startOffset = byteOffset;
       byteOffset += lineBytes.length + 1;
       lineNo += 1;
@@ -913,7 +917,7 @@ export async function decode1xFile(path: string, options: Decode1xFileOptions = 
         if (!isWireRecord(parsed)) throw new SyntaxError('Malformed wire record');
       } catch {
         skippedLines.push(lineNo);
-        options.onCorruptLine?.(lineNo);
+        options.onCorruptLine?.(lineNo, truncatedTail);
         return;
       }
       if (!sawMetadata) {
@@ -923,15 +927,23 @@ export async function decode1xFile(path: string, options: Decode1xFileOptions = 
           if (!isWireMetadataRecord(parsed)) throw new Error('Agent wire metadata is malformed');
           newerWireVersion = isNewerWireVersion(parsed.protocol_version);
           if (!newerWireVersion) migrations = resolveWireMigrations(parsed.protocol_version);
-          options.onRecord?.(parsed, lineNo, startOffset);
+          options.onRecord?.(parsed, lineNo, startOffset, parsed);
           entries.push({ record: parsed, line: lineNo });
           return;
         }
         migrations = [migrateV1_4ToV1_5];
       }
-      const migrated = newerWireVersion ? parsed : migrateWireRecord(parsed, migrations);
-      options.onRecord?.(parsed, lineNo, startOffset);
-      entries.push({ record: fromPersistentWireRecord(migrated), line: lineNo });
+      let prepared: WireRecord;
+      try {
+        const migrated = newerWireVersion ? parsed : migrateWireRecord(parsed, migrations);
+        prepared = fromPersistentWireRecord(migrated);
+      } catch {
+        skippedLines.push(lineNo);
+        options.onCorruptLine?.(lineNo, truncatedTail);
+        return;
+      }
+      options.onRecord?.(parsed, lineNo, startOffset, prepared);
+      entries.push({ record: prepared, line: lineNo });
     };
 
     const stream = handle.createReadStream({ highWaterMark: CHUNK_BYTES }) as AsyncIterable<Buffer>;
@@ -944,7 +956,7 @@ export async function decode1xFile(path: string, options: Decode1xFileOptions = 
       }
       pending = start === 0 ? data : data.subarray(start);
     }
-    if (pending !== undefined && pending.length > 0) consume(pending);
+    if (pending !== undefined && pending.length > 0) consume(pending, true);
   } finally {
     await handle.close();
   }

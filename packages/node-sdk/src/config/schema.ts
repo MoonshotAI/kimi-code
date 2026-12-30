@@ -1,4 +1,3 @@
-import { LoopControlSchema } from '@moonshot-ai/agent-core-v2/agent/loop/loopControlConfig';
 import { ImageConfigSchema as CoreImageConfigSchema } from '@moonshot-ai/agent-core-v2/agent/media/imageConfig';
 import { PermissionConfigSchema } from '@moonshot-ai/agent-core-v2/agent/permissionRules/permissionConfig';
 import {
@@ -29,6 +28,7 @@ import {
 import { z } from 'zod';
 
 import { ErrorCodes, KimiError } from '#/errors';
+import { LoopControlSchema } from './loop-control';
 
 export const ProviderTypeSchema = z.enum([
   'anthropic',
