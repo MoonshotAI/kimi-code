@@ -1588,6 +1588,7 @@ class ScenarioSession {
       return;
     }
     if (verb === 'editPastedText' || verb === 'mentionBy') this.conversation.lastPrompt = String(args[2]);
+    if (verb === 'editQueued') this.conversation.lastPrompt = `${String(args[0])}${String(args[1])}`;
     if (verb === 'sendPasted') {
       this.conversation.title ??= String(args[1]);
       this.conversation.lastPrompt = String(args[1]);
