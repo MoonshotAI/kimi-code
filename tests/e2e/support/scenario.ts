@@ -196,8 +196,6 @@ export interface ScenarioOptions {
   readonly homeFiles?: Readonly<Record<string, string>>;
   readonly releasedSession?: true | string;
   readonly newerReleaseSession?: string;
-  /** How the model service answers when the product sends it a file. Without it, the service takes every file that the real one takes. */
-  readonly fileService?: () => FileHandlers;
   readonly kimiCliSession?: KimiCliSession;
   readonly outsideFiles?: Readonly<Record<string, string>>;
   readonly git?: ScenarioGit;
@@ -211,6 +209,8 @@ export interface ScenarioOptions {
   readonly kimiAccount?: true | 'only';
   readonly accountModels?: readonly ManagedModel[];
   readonly accountWeb?: Required<Pick<KimiServicesOptions, 'searchResults' | 'webPages'>>;
+  /** How the model service answers when the product sends it a file. Without it, the service takes every file that the real one takes. */
+  readonly fileService?: () => FileHandlers;
   readonly workspaceTrust?: SurfaceLaunch['workspaceTrust'];
   readonly args?: readonly string[];
   readonly terminalLagMs?: number;
