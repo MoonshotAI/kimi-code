@@ -60,9 +60,9 @@ export async function foldAgentWireReplay(
   let decoded: Decoded1x;
   try {
     decoded = await decode1xFile(wirePath, {
-      onRecord: (record, line, _byteOffset, preparedRecord) => {
+      onRecord: (record, line) => {
         userTurns.observe(record, line - 1);
-        entries.push({ lineNumber: line, record: preparedRecord });
+        entries.push({ lineNumber: line, record });
       },
       onCorruptLine: (_line, truncatedTail) => {
         userTurns.invalidate();
