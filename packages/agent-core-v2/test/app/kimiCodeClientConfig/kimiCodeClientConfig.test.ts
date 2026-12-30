@@ -22,9 +22,10 @@ import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
-import type {
-  KimiCodeClientConfig,
-  KimiCodeClientConfigOptions,
+import {
+  IKimiCodeClientConfigService,
+  type KimiCodeClientConfig,
+  type KimiCodeClientConfigOptions,
 } from '#/app/kimiCodeClientConfig/kimiCodeClientConfig';
 import { KimiCodeClientConfigService } from '#/app/kimiCodeClientConfig/kimiCodeClientConfigService';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -103,6 +104,7 @@ describe('KimiCodeClientConfigService', () => {
     };
     ix = createServices(disposables, {
       additionalServices: (reg) => {
+        reg.define(IKimiCodeClientConfigService, KimiCodeClientConfigService);
         reg.definePartialInstance(IConfigService, { ready: Promise.resolve() });
         reg.definePartialInstance(IProviderCatalogService, {
           ready: Promise.resolve(),
@@ -138,9 +140,7 @@ describe('KimiCodeClientConfigService', () => {
   function create(
     overrides: Partial<KimiCodeClientConfigOptions<string | undefined>> = {},
   ): KimiCodeClientConfig<string | undefined> {
-    return disposables.add(
-      ix.createInstance(KimiCodeClientConfigService).track({ ...options, ...overrides }),
-    );
+    return disposables.add(ix.get(IKimiCodeClientConfigService).track({ ...options, ...overrides }));
   }
 
   function refreshes(): unknown[] {
@@ -162,6 +162,173 @@ describe('KimiCodeClientConfigService', () => {
       headers: expect.objectContaining({ 'content-type': 'application/json', 'x-host': 'test' }),
     });
     expect(refreshes()[0]).toMatchObject({ name: NAME, outcome: 'success' });
+  });
+
+  it('batches ready configs and still refreshes each on its own schedule', async () => {
+    services.clientConfig('model_system_prompt', 'prompt');
+    services.clientConfig('secondary_model', 'pool');
+    const prompt = create({ name: 'model_system_prompt', minRefreshIntervalMs: 5 * 60_000 });
+    const pool = create({ name: 'secondary_model' });
+    await Promise.all([prompt.ready, pool.ready]);
+
+    expect(services.requests('client-configs')).toMatchObject([{
+      path: expect.stringMatching(/\/batch$/),
+      authorization: 'Bearer access-token',
+      headers: expect.objectContaining({ 'x-host': 'test' }),
+      json: { names: ['model_system_prompt', 'secondary_model'] },
+    }]);
+    expect(prompt.peek()?.config).toBe('prompt');
+    expect(pool.peek()?.config).toBe('pool');
+
+    services.clientConfig('secondary_model', 'updated');
+    prompt.refreshInBackground();
+    pool.refreshInBackground();
+    await vi.waitFor(() => expect(pool.peek()?.config).toBe('updated'));
+    expect(services.requests('client-configs').map((request) => request.json)).toEqual([
+      { names: ['model_system_prompt', 'secondary_model'] },
+      { name: 'secondary_model' },
+    ]);
+  });
+
+  it('uses one single-config request for two readers of the same name', async () => {
+    services.clientConfig(NAME, 'V1');
+    const first = create();
+    const second = create();
+    await Promise.all([first.ready, second.ready]);
+
+    expect(services.requests('client-configs')).toMatchObject([{ json: { name: NAME } }]);
+    expect(first.peek()?.config).toBe('V1');
+    expect(second.peek()?.config).toBe('V1');
+  });
+
+  it('keeps good values when a sibling is absent or malformed in a batch', async () => {
+    services.clientConfig('valid', 'V1');
+    services.clientConfig('malformed', 42);
+    const valid = create({ name: 'valid' });
+    const missing = create({ name: 'missing' });
+    const malformed = create({ name: 'malformed' });
+    await Promise.all([valid.ready, missing.ready, malformed.ready]);
+
+    expect(services.requests('client-configs')).toHaveLength(1);
+    expect(valid.peek()?.config).toBe('V1');
+    expect(missing.peek()).toBeUndefined();
+    expect(malformed.peek()).toBeUndefined();
+    expect(refreshes()).toEqual([
+      { name: 'valid', outcome: 'success', duration_ms: expect.any(Number) },
+      { name: 'missing', outcome: 'missing', duration_ms: expect.any(Number) },
+      { name: 'malformed', outcome: 'invalid_schema', duration_ms: expect.any(Number) },
+    ]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    services.clientConfig('valid', null);
+    services.clientConfig('missing', 'published');
+    valid.refreshInBackground();
+    missing.refreshInBackground();
+    await vi.waitFor(() => expect(missing.peek()?.config).toBe('published'));
+    expect(valid.peek()?.config).toBe('V1');
+    expect(services.requests('client-configs')).toHaveLength(2);
+  });
+
+  it('reports a failed batch per config without retrying a server error as individual requests', async () => {
+    services.clientConfig(NAME, serviceError(503));
+    const first = create();
+    const second = create({ name: 'other' });
+    await Promise.all([first.ready, second.ready]);
+
+    expect(services.requests('client-configs')).toHaveLength(1);
+    expect(refreshes()).toMatchObject([
+      { name: NAME, outcome: 'http_error', status: 503 },
+      { name: 'other', outcome: 'http_error', status: 503 },
+    ]);
+  });
+
+  it.each([404, 405, 501])('uses single requests when the batch endpoint returns %i', async (status) => {
+    services.clientConfig(NAME, serviceError(status));
+    services.clientConfig('other', 'V1');
+    const first = create();
+    const second = create({ name: 'other' });
+    await Promise.all([first.ready, second.ready]);
+
+    expect(services.requests('client-configs').map((request) => request.json)).toEqual([
+      { names: [NAME, 'other'] },
+      { name: NAME },
+      { name: 'other' },
+    ]);
+    expect(second.peek()?.config).toBe('V1');
+    expect(refreshes()).toContainEqual(expect.objectContaining({ name: NAME, outcome: 'http_error', status }));
+  });
+
+  it('does not mix requests with different access tokens', async () => {
+    getAccessToken.mockResolvedValueOnce('first-token').mockResolvedValueOnce('second-token');
+    const first = create();
+    const second = create({ name: 'other' });
+    await Promise.all([first.ready, second.ready]);
+    expect(services.requests('client-configs')).toMatchObject([
+      { authorization: 'Bearer first-token', json: { name: NAME } },
+      { authorization: 'Bearer second-token', json: { name: 'other' } },
+    ]);
+  });
+
+  it('lets a disposed reader leave a batch without cancelling its sibling', async () => {
+    services.clientConfig('other', 'V1');
+    const hold = services.holdNext('client-configs');
+    const first = create();
+    const second = create({ name: 'other' });
+    await hold.reached();
+    first.dispose();
+    await first.ready;
+    hold.release();
+    await second.ready;
+
+    expect(services.requests('client-configs')).toHaveLength(1);
+    expect(second.peek()?.config).toBe('V1');
+    expect(refreshes()).toMatchObject([{ name: 'other', outcome: 'success' }]);
+  });
+
+  it('discards the previous batch on login and refetches both names for the new identity', async () => {
+    const fetchRequest = vi.fn(services.fetch);
+    vi.stubGlobal('fetch', fetchRequest);
+    services.clientConfig(NAME, 'old');
+    const hold = services.holdNext('client-configs');
+    const first = create();
+    const second = create({ name: 'other' });
+    await hold.reached();
+    getAccessToken.mockResolvedValue('new-token');
+    services.clientConfig(NAME, 'new');
+    services.clientConfig('other', 'sibling');
+    identityEvents.fire({ provider: KIMI_CODE_PROVIDER_NAME, kind: 'authenticated' });
+    await Promise.all([first.ready, second.ready]);
+    expect(fetchRequest.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    await vi.waitFor(() => expect(first.peek()?.config).toBe('new'));
+    hold.release();
+
+    expect(second.peek()?.config).toBe('sibling');
+    expect(services.requests('client-configs')).toMatchObject([
+      { authorization: 'Bearer access-token', json: { names: [NAME, 'other'] } },
+      { authorization: 'Bearer new-token', json: { names: [NAME, 'other'] } },
+    ]);
+    expect(refreshes()).toHaveLength(2);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('keeps independent timeouts for readers sharing a batch', async () => {
+    const deadline = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(deadline.signal);
+    try {
+      services.clientConfig('other', 'V1');
+      const hold = services.holdNext('client-configs');
+      const first = create();
+      const second = create({ name: 'other' });
+      await hold.reached();
+      deadline.abort(new DOMException('timed out', 'TimeoutError'));
+      await first.ready;
+      expect(refreshes()).toMatchObject([{ name: NAME, outcome: 'timeout' }]);
+      hold.release();
+      await second.ready;
+      expect(second.peek()?.config).toBe('V1');
+      expect(services.requests('client-configs')).toHaveLength(1);
+    } finally {
+      timeout.mockRestore();
+    }
   });
 
   it('notifies onDidChange and serves peek snapshots without triggering background network fetches', async () => {
@@ -315,16 +482,25 @@ describe('KimiCodeClientConfigService', () => {
   });
 
   it.each([
-    ['http_error', serviceError(500)],
-    ['invalid_schema', 42],
-  ] as const)('serves nothing and reports %s when the startup fetch fails', async (outcome, reply) => {
-    services.clientConfig(NAME, reply);
-    const config = create();
+    ['http_error', serviceError(404), 404],
+    ['http_error', serviceError(500), 500],
+    ['invalid_schema', 42, undefined],
+  ] as const)(
+    'serves nothing and reports %s when the startup fetch fails',
+    async (outcome, reply, status) => {
+      services.clientConfig(NAME, reply);
+      const config = create();
 
-    await expect(config.get()).resolves.toBeUndefined();
-    expect(refreshes()[0]).toMatchObject({ name: NAME, outcome });
-    expect(warn).toHaveBeenCalled();
-  });
+      await expect(config.get()).resolves.toBeUndefined();
+      expect(refreshes()[0]).toEqual({
+        name: NAME,
+        outcome,
+        ...(status === undefined ? {} : { status }),
+        duration_ms: expect.any(Number),
+      });
+      expect(warn).toHaveBeenCalled();
+    },
+  );
 
   it('bounds a hanging token lookup by the five second refresh timeout', async () => {
     vi.useFakeTimers();
@@ -539,6 +715,23 @@ describe('KimiCodeClientConfigService', () => {
       });
       getAccessToken.mockResolvedValue(accessToken);
     }
+
+    it('sends ready configs without waiting for business workspace eligibility', async () => {
+      signInWorkspace('u_business');
+      services.accountReply('workspaces', { status: 200, body: BUSINESS_WORKSPACES });
+      const workspace = services.holdNext('workspaces');
+      const business = create({ name: 'business_system_prompt', workspace: 'business' });
+      const prompt = create({ name: 'model_system_prompt' });
+      const pool = create({ name: 'secondary_model' });
+      await workspace.reached();
+      await Promise.all([prompt.ready, pool.ready]);
+      expect(services.requests('client-configs')).toMatchObject([
+        { json: { names: ['model_system_prompt', 'secondary_model'] } },
+      ]);
+      workspace.release();
+      await business.ready;
+      expect(services.requests('client-configs')[1]?.json).toEqual({ name: 'business_system_prompt' });
+    });
 
     it('looks up an uncached personal workspace once and never fetches the config', async () => {
       signInWorkspace('u_personal');

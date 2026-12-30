@@ -293,5 +293,27 @@ describe('Plugin debug window entry points', () => {
     inlineReloadBtn?.click();
     await nextTick();
     expect(fakes.reloadPluginSandbox).toHaveBeenCalledExactlyOnceWith('git-plugin');
+
+    app?.unmount();
+    host?.remove();
+    vi.clearAllMocks();
+
+    fakes.shelfState.uiPluginsEnabled = false;
+    const localModifiedRow = makeInstalledRow({
+      installedPlugin: {
+        ...makeInstalledRow().installedPlugin!,
+        source: 'local-path',
+        originalSource: '/Users/dev/demo-plugin',
+        locallyModified: true,
+      },
+      displayName: 'Demo Plugin',
+    });
+    const disabledLocalEl = mountComponent(() => h(PluginActions, { row: localModifiedRow }));
+    await nextTick();
+
+    expect(disabledLocalEl.querySelector('[data-testid="plugin-reload-btn"]')).toBeNull();
+    disabledLocalEl.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')?.click();
+    await nextTick();
+    expect(document.body.querySelector('[data-testid="plugin-menu-reload"]')).toBeNull();
   });
 });

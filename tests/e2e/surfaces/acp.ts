@@ -71,6 +71,7 @@ import {
   type PlanModeState,
   type ReopenState,
   type SurfaceDriver,
+  type SwitchOptions,
   StartupFailure,
   type EditorMcpServer,
   type SurfaceLaunch,
@@ -92,6 +93,7 @@ const DEFAULT_WINDOW = FAKE_PROVIDER_DEFAULTS.maxContextSize;
 
 const IMAGE_TYPES: Readonly<Record<string, string>> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 const EDITOR_NAME = 'e2e-editor';
+const NEVER_ASKS_BEFORE_A_SWITCH = 'kimi acp changes the model and the thinking effort an editor sets without asking.';
 const HISTORY_UPDATES: ReadonlySet<SessionUpdate['sessionUpdate']> = new Set(['user_message_chunk', 'agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update']);
 const WIRE_LOG_LINES = 4000;
 const RECENT_WIRE_LINES = 20;
@@ -918,7 +920,8 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     }
   }
 
-  async switchModel(name: string): Promise<void> {
+  async switchModel(name: string, options?: SwitchOptions): Promise<void> {
+    if (options !== undefined) throw new Error(`switchModel() cannot answer a question: ${NEVER_ASKS_BEFORE_A_SWITCH}`);
     this.assertIdle('switchModel()');
     await this.pickModel('switchModel()', name);
   }
@@ -944,7 +947,8 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     await this.setConfigOption(verb, option, choice.value);
   }
 
-  async setThinkingEffort(effort: string): Promise<void> {
+  async setThinkingEffort(effort: string, options?: SwitchOptions<'continue' | 'cancel'>): Promise<void> {
+    if (options !== undefined) throw new Error(`setThinkingEffort() cannot answer a question: ${NEVER_ASKS_BEFORE_A_SWITCH}`);
     this.assertIdle('setThinkingEffort()');
     const option = await this.configOption('setThinkingEffort()', THINKING_OPTION);
     const offered = choicesOf(option);
