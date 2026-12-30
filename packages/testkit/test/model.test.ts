@@ -233,12 +233,12 @@ describe('file uploads', () => {
       file: new File([new Uint8Array([1, 2, 3])], 'clip.mp4', { type: 'video/mp4' }),
       purpose: 'video' as never,
     });
-    expect(uploaded).toMatchObject({ id: 'file-0', object: 'file', filename: 'clip.mp4', purpose: 'video', status: 'ok' });
+    expect(uploaded).toMatchObject({ id: 'file-0', object: 'file', filename: 'clip.mp4', purpose: 'video', status: 'ready', file_type: 'video/mp4' });
     expect(model.uploads()).toEqual([
       expect.objectContaining({ index: 0, id: 'file-0', filename: 'clip.mp4', purpose: 'video', fileContentType: 'video/mp4', state: 'stored' }),
     ]);
     expect(model.uploads()[0]?.contentType).toContain('multipart/form-data');
-    expect(await client.files.retrieve('file-0')).toMatchObject({ id: 'file-0', status: 'ok' });
+    expect(await client.files.retrieve('file-0')).toMatchObject({ id: 'file-0', status: 'ready' });
     model.verify();
   });
 

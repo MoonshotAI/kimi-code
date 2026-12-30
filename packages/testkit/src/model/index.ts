@@ -21,6 +21,7 @@ export { predictionLane, suggest } from '#/model/prediction';
 export {
   FAKE_PROVIDER_DEFAULTS,
   fakeModelConfig,
+  PLAIN_MODEL,
   type FakeModelEndpoint,
   type FakeProviderOptions,
   type FakeProviderType,
