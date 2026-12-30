@@ -89,4 +89,31 @@ describe('chat stream unified hover thin scrollbars', () => {
     expect(sharedCss).toContain('opacity: 0;\n  pointer-events: none;');
     expect(sharedCss).toContain('div.ui-scroll-area .ui-scroll-area__bar .ui-scroll-area__thumb');
   });
+
+  it('hides non-table horizontal markdown bars inside chat and avoids horizontal overlay bars from manager', () => {
+    expect(declValue(ruleBody(sharedCss, '.chat-scroll :is(.code-block-container, .diff-wrap, .md-code-scroll-host) > .md-code-scrollbar--horizontal'), 'display')).toBe('none !important');
+  });
+
+  it('renders hover actions outside scrolling bodies and styles pure icon buttons without wrapper backdrop', () => {
+    const tp = sourceOf('features/chat/tool-calls/ToolPanel.vue');
+    expect(tp).toContain('<slot name="hover-actions">');
+    for (const rel of ['ReadTool.vue', 'EditTool.vue', 'BashTool.vue']) {
+      const src = sourceOf(`features/chat/tool-calls/${rel}`);
+      expect(src).not.toContain('createCodeScrollbars');
+      expect(src).not.toContain('bash-sec-actions');
+    }
+    expect(sourceOf('features/chat/tool-calls/ReadTool.vue')).not.toMatch(/<ToolPanel[^>]*>\s*<ToolPanelHoverActions/);
+    expect(sourceOf('features/chat/tool-calls/EditTool.vue')).not.toMatch(/<ToolPanel[^>]*>\s*<ToolPanelHoverActions/);
+
+    expect(sourceOf('features/chat/tool-calls/ToolPanelHoverActions.vue')).toContain('right: calc(var(--tp-actions-inset, var(--tool-panel-padding-x)) + var(--space-2) + var(--space-1));');
+    expect(sourceOf('features/chat/tool-calls/BashTool.vue')).toContain('--tp-actions-inset: 0px;');
+    expect(sourceOf('features/chat/chatInnerScrollbars.ts')).not.toContain('marginRight');
+
+    const btnCss = stylesOf('features/chat/tool-calls/ToolPanelHoverActions.vue');
+    expect(declValue(ruleBody(btnCss, '.tp-hover-actions'), 'background')).toBeUndefined();
+    expect(declValue(ruleBody(btnCss, '.tp-hover-actions'), 'padding-left')).toBeUndefined();
+    expect(btnCss).toContain('.ui-icon-button.ui-icon-button.is-pressed');
+    expect(btnCss).toContain('background-color: transparent;');
+    expect(btnCss).toContain('background-color: var(--color-fill-2);');
+  });
 });

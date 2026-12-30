@@ -201,4 +201,38 @@ describe('chatInnerScrollbars overlay manager', () => {
     expect(document.querySelector('.chat-inner-sb-layer')).toBeNull();
     outer.remove();
   });
+
+  it('keeps overlay track at inner right edge and never mutates inner margin even with action buttons', () => {
+    const outer = document.createElement('div');
+    outer.className = 'panes chat-scroll';
+    outer.getBoundingClientRect = () => rectOf(0, 0, 800, 700);
+    const panel = document.createElement('div');
+    panel.className = 'tp';
+    const actions = document.createElement('div');
+    actions.className = 'tp-hover-actions';
+    actions.getBoundingClientRect = () => rectOf(306, 94, 22, 22);
+    const innerEl = document.createElement('div');
+    innerEl.className = 'tp-body scroll';
+    innerEl.style.overflowY = 'auto';
+    innerEl.style.marginRight = '7px';
+    Object.defineProperty(innerEl, 'scrollHeight', { get: () => 1000, configurable: true });
+    Object.defineProperty(innerEl, 'clientHeight', { get: () => 200, configurable: true });
+    innerEl.getBoundingClientRect = () => rectOf(40, 100, 300, 200);
+    panel.append(actions, innerEl);
+    outer.appendChild(panel);
+    document.body.appendChild(outer);
+    const dispose = installChatInnerScrollbars(outer);
+    disposers.push(() => { dispose(); outer.remove(); });
+    flushRaf();
+
+    const track = findTrack()!;
+    expect(innerEl.style.marginRight).toBe('7px');
+    expect(track.style.left).toBe('332px');
+    expect(track.style.top).toBe('100px');
+    expect(track.style.height).toBe('200px');
+    innerEl.dispatchEvent(pe('pointerover', { bubbles: true }));
+    flushRaf();
+    expect(track.classList.contains('is-visible')).toBe(true);
+    expect(innerEl.style.marginRight).toBe('7px');
+  });
 });

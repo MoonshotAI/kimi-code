@@ -1,15 +1,13 @@
 <script setup lang="ts">
 import { useHistoryState } from '../historyState';
 import { useIsMobile } from '../../../client/composables';
-import { computed, inject, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, inject, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '../../../ui';
 import type { ToolCall } from '../../../core/client/types';
 import { ResolveDetachableTaskKey } from '../../../client/contracts';
 import { parseBashToolArgs } from './toolArgs';
 import { isBenignExitOne, parseShellCommandLabel } from '../../../core/lib';
-import { createCodeScrollbars } from '../../../markdown/lib/codeScrollbars';
-import '../../../markdown/codeScrollbars.css';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 import ToolPanelHoverActions from './ToolPanelHoverActions.vue';
@@ -62,24 +60,6 @@ watch(
 );
 const showCommand = computed(() => open.value || everOpened.value);
 
-const boxesEl = ref<HTMLElement | null>(null);
-let scrollbars: ReturnType<typeof createCodeScrollbars> | null = null;
-
-watch(
-  [showCommand, boxesEl, () => command.value.length > 0],
-  ([opened, el]) => {
-    if (!opened || !el) return;
-    scrollbars ??= createCodeScrollbars(el, { viewports: '.bash-cmd, .op' });
-    scrollbars.sync();
-  },
-  { flush: 'post', immediate: true },
-);
-
-onBeforeUnmount(() => {
-  scrollbars?.destroy();
-  scrollbars = null;
-});
-
 const resolveDetachableTask = inject(ResolveDetachableTaskKey, undefined);
 const canDetach = computed(() => isRunning.value && resolveDetachableTask?.(props.tool.id) === true);
 
@@ -109,15 +89,16 @@ watch(
       >{{ t('tasks.toBackground') }}</button>
     </template>
     <template #body>
-      <div ref="boxesEl" class="bash-boxes" :class="{ 'bash-out-nowrap': !outputWrap }">
+      <div class="bash-boxes" :class="{ 'bash-out-nowrap': !outputWrap }">
         <ToolPanel v-if="command" flush compact class="bash-sec bash-sec--cmd">
-          <ToolPanelHoverActions
-            class="bash-sec-actions"
-            wrap
-            :wrapped="commandWrap"
-            :copy-text="command"
-            @toggle-wrap="commandWrap = !commandWrap"
-          />
+          <template #hover-actions>
+            <ToolPanelHoverActions
+              wrap
+              :wrapped="commandWrap"
+              :copy-text="command"
+              @toggle-wrap="commandWrap = !commandWrap"
+            />
+          </template>
           <div class="bash-cmd">
             <HighlightedCode v-if="showCommand" :code="command" path="command.bash" :framed="false" :wrap="commandWrap" />
           </div>
@@ -128,14 +109,15 @@ watch(
           class="bash-sec bash-sec--out"
           :class="{ 'has-divider': command.length > 0 }"
         >
-          <ToolPanelHoverActions
-            v-if="hasOutput"
-            class="bash-sec-actions"
-            wrap
-            :wrapped="outputWrap"
-            :copy-text="outputText"
-            @toggle-wrap="outputWrap = !outputWrap"
-          />
+          <template #hover-actions>
+            <ToolPanelHoverActions
+              v-if="hasOutput"
+              wrap
+              :wrapped="outputWrap"
+              :copy-text="outputText"
+              @toggle-wrap="outputWrap = !outputWrap"
+            />
+          </template>
           <OutputPanel
             :lines="tool.output"
             :empty-text="isRunning ? t('tools.output.waiting') : t('tools.output.empty')"
@@ -161,6 +143,7 @@ watch(
 }
 .bash-boxes > .tp,
 .bash-boxes > .tp.flush.compact {
+  --tp-actions-inset: 0px;
   position: relative;
   padding: 0;
   gap: 0;
@@ -173,10 +156,6 @@ watch(
   margin-top: calc(-1 * var(--space-1));
   padding-top: var(--space-2);
   border-top: var(--p-hairline) solid var(--color-line);
-}
-.bash-boxes > .tp .bash-sec-actions {
-  top: -4px;
-  right: -8px;
 }
 .bash-boxes > .tp :deep(.tp-body:has(> .bash-cmd)) {
   display: flex;

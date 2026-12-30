@@ -109,8 +109,8 @@ describe('bash tool command', () => {
     await nextTick();
     expect(commandRows(root)).toEqual([command]);
     const viewport = root.querySelector<HTMLElement>('.bash-cmd')!;
-    await vi.waitFor(() => expect(viewport.classList.contains('md-code-scroll-viewport')).toBe(true));
-    expect(viewport.parentElement!.querySelector(':scope > .md-code-scrollbar--vertical')).not.toBeNull();
+    expect(viewport.classList.contains('md-code-scroll-viewport')).toBe(false);
+    expect(root.querySelector('.md-code-scrollbar')).toBeNull();
   }
 
   it('renders the command when the tool call mounts already expanded', async () => {
@@ -308,11 +308,12 @@ describe('bash tool command', () => {
     const commandToggle = commandBox.querySelector<HTMLButtonElement>('.tp-hover-actions button')!;
     const outputToggle = outputBox.querySelector<HTMLButtonElement>('.tp-hover-actions button')!;
     const boxes = root.querySelector<HTMLElement>('.bash-boxes')!;
-    await vi.waitFor(() => expect(output.classList.contains('md-code-scroll-viewport')).toBe(true));
+    expect(output.classList.contains('md-code-scroll-viewport')).toBe(false);
 
     expect(outputBox.querySelectorAll('button')).toHaveLength(2);
     expect(outputBox.querySelector('.tp-hover-actions')!.contains(outputToggle)).toBe(true);
-    expect(outputBox.querySelector('.tp-body .tp-hover-actions')!.contains(outputToggle)).toBe(true);
+    expect(outputBox.querySelector('.tp-body .tp-hover-actions')).toBeNull();
+    expect(outputBox.querySelector(':scope > .tp-hover-actions')).not.toBeNull();
     expect(root.querySelector('.bash-out, .bash-out-wrap')).toBeNull();
     expect(boxes.classList.contains('bash-out-nowrap')).toBe(true);
     expect(outputToggle.getAttribute('aria-label')).toBe('Enable word wrap');
@@ -338,8 +339,8 @@ describe('bash tool command', () => {
     expect(boxes.classList.contains('bash-out-nowrap')).toBe(true);
     expect(commandCode().classList.contains('wrap')).toBe(true);
     expect(root.querySelector('.tl-body')!.classList.contains('open')).toBe(true);
-    expect(output.classList.contains('md-code-scroll-viewport')).toBe(true);
-    expect(output.parentElement!.classList.contains('md-code-scroll-host')).toBe(true);
+    expect(output.classList.contains('md-code-scroll-viewport')).toBe(false);
+    expect(output.parentElement!.classList.contains('md-code-scroll-host')).toBe(false);
   });
 
   it('copies the full output from the panel hover copy button placed after the wrap toggle', async () => {
@@ -370,23 +371,22 @@ describe('bash tool command', () => {
     expect(rows.every((row) => row.parentElement!.classList.contains('op'))).toBe(true);
   });
 
-  it('gives both boxes the Markdown code block overlay scrollbars once opened', async () => {
+  it('keeps bash command and output on native scroll containers without Markdown overlay bars', async () => {
     const root = mount(tool(LONG_COMMAND, { output: ['ok'] }));
-    expect(root.querySelector('.md-code-scrollbar')).toBeNull();
     await expand(root);
     await nextTick();
     const command = root.querySelector<HTMLElement>('.bash-cmd')!;
     const output = root.querySelector<HTMLElement>('.tp-body > .op')!;
+    expect(root.querySelector('.md-code-scrollbar')).toBeNull();
     for (const viewport of [command, output]) {
-      await vi.waitFor(() => expect(viewport.classList.contains('md-code-scroll-viewport')).toBe(true));
-      const host = viewport.parentElement!;
-      expect(host.classList.contains('md-code-scroll-host')).toBe(true);
-      expect(host.querySelector(':scope > .md-code-scrollbar--horizontal')).not.toBeNull();
-      expect(host.querySelector(':scope > .md-code-scrollbar--vertical')).not.toBeNull();
+      expect(viewport.classList.contains('md-code-scroll-viewport')).toBe(false);
+      expect(viewport.parentElement!.classList.contains('md-code-scroll-host')).toBe(false);
+      expect(viewport.closest('.tp')!.querySelector(':scope > .tp-hover-actions')).not.toBeNull();
+      expect(viewport.querySelector('.tp-hover-actions')).toBeNull();
     }
-    app!.unmount();
-    app = null;
-    expect(command.classList.contains('md-code-scroll-viewport')).toBe(false);
+    const commandActions = command.closest('.tp')!.querySelector(':scope > .tp-hover-actions');
+    const outputActions = output.closest('.tp')!.querySelector(':scope > .tp-hover-actions');
+    expect(commandActions).not.toBe(outputActions);
   });
 
   it('pads the compact head equally above and below and spaces the icon glyphs evenly', () => {

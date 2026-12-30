@@ -17,7 +17,9 @@ withDefaults(
 
 <template>
   <div class="tp" :class="{ flush, compact }">
-    <ToolPanelHoverActions v-if="copyText && !$slots.actions" :copy-text="copyText" />
+    <slot name="hover-actions">
+      <ToolPanelHoverActions v-if="copyText && !$slots.actions" :copy-text="copyText" />
+    </slot>
     <div v-if="title || meta || $slots.head || $slots.actions" class="tp-head">
       <span class="tp-titles">
         <slot name="head">

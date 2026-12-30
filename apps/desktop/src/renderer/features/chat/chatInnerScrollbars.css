@@ -43,11 +43,11 @@
   }
 }
 
+.chat-scroll :is(.code-block-container, .diff-wrap, .md-code-scroll-host) > .md-code-scrollbar--horizontal {
+  display: none !important;
+}
 .chat-scroll .md-code-scrollbar--vertical {
   width: var(--space-2);
-}
-.chat-scroll .md-code-scrollbar--horizontal {
-  height: var(--space-2);
 }
 .chat-scroll .md-code-scrollbar--vertical .md-code-scrollbar-thumb,
 .chat-scroll .md-code-scrollbar--vertical:hover .md-code-scrollbar-thumb,
@@ -58,42 +58,48 @@
   border-radius: var(--radius-full);
   background-clip: padding-box;
 }
-.chat-scroll .md-code-scrollbar--horizontal .md-code-scrollbar-thumb,
-.chat-scroll .md-code-scrollbar--horizontal:hover .md-code-scrollbar-thumb,
-.chat-scroll .md-code-scrollbar--horizontal.is-dragging .md-code-scrollbar-thumb {
-  bottom: 0;
-  height: var(--space-2);
-  border: var(--space-05) solid transparent;
-  border-radius: var(--radius-full);
-  background-clip: padding-box;
-}
 .chat-scroll .md-code-scrollbar .md-code-scrollbar-thumb {
   background-color: transparent;
 }
-.chat-scroll :is(.code-block-container, .diff-wrap, .md-code-scroll-host, .md-table-scroll-host):is(:hover, :focus-within) > .md-code-scrollbar .md-code-scrollbar-thumb,
-.chat-scroll .md-table-scroll-host.md-table-scrolling > .md-code-scrollbar .md-code-scrollbar-thumb {
+.chat-scroll :is(.code-block-container, .diff-wrap, .md-code-scroll-host):is(:hover, :focus-within) > .md-code-scrollbar--vertical .md-code-scrollbar-thumb {
   background-color: var(--color-chat-scrollbar);
 }
-.chat-scroll :is(.code-block-container, .diff-wrap, .md-code-scroll-host, .md-table-scroll-host) .md-code-scrollbar:hover .md-code-scrollbar-thumb,
-.chat-scroll :is(.code-block-container, .diff-wrap, .md-code-scroll-host, .md-table-scroll-host) .md-code-scrollbar.is-dragging .md-code-scrollbar-thumb {
+.chat-scroll :is(.code-block-container, .diff-wrap, .md-code-scroll-host) > .md-code-scrollbar--vertical:hover .md-code-scrollbar-thumb,
+.chat-scroll :is(.code-block-container, .diff-wrap, .md-code-scroll-host) > .md-code-scrollbar--vertical.is-dragging .md-code-scrollbar-thumb {
   background-color: var(--color-chat-scrollbar-hover);
 }
-.chat-scroll :is(.code-block-container, .diff-wrap, .md-code-scroll-host, .md-table-scroll-host) > .md-code-scrollbar {
+.chat-scroll :is(.code-block-container, .diff-wrap, .md-code-scroll-host) > .md-code-scrollbar {
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--markdown-code-scrollbar-transition-duration) var(--ease-out);
 }
-.chat-scroll :is(.code-block-container, .diff-wrap, .md-code-scroll-host, .md-table-scroll-host):is(:hover, :focus-within) > .md-code-scrollbar,
-.chat-scroll .md-table-scroll-host.md-table-scrolling > .md-code-scrollbar,
-.chat-scroll .md-code-scrollbar:hover,
-.chat-scroll .md-code-scrollbar.is-dragging {
+.chat-scroll :is(.code-block-container, .diff-wrap, .md-code-scroll-host):is(:hover, :focus-within) > .md-code-scrollbar--vertical,
+.chat-scroll :is(.code-block-container, .diff-wrap, .md-code-scroll-host) > .md-code-scrollbar--vertical:hover,
+.chat-scroll :is(.code-block-container, .diff-wrap, .md-code-scroll-host) > .md-code-scrollbar--vertical.is-dragging {
   opacity: 1;
   pointer-events: auto;
 }
 @media (prefers-reduced-motion: reduce) {
-  .chat-scroll :is(.code-block-container, .diff-wrap, .md-code-scroll-host, .md-table-scroll-host) > .md-code-scrollbar {
+  .chat-scroll :is(.code-block-container, .diff-wrap, .md-code-scroll-host) > .md-code-scrollbar {
     transition: none;
   }
+}
+
+.chat-scroll .md-table-scroll-host .md-code-scrollbar--horizontal {
+  height: var(--space-2);
+}
+.chat-scroll .md-table-scroll-host .md-code-scrollbar--horizontal .md-code-scrollbar-thumb,
+.chat-scroll .md-table-scroll-host .md-code-scrollbar--horizontal:hover .md-code-scrollbar-thumb,
+.chat-scroll .md-table-scroll-host .md-code-scrollbar--horizontal.is-dragging .md-code-scrollbar-thumb {
+  height: var(--space-2);
+  border: var(--space-05) solid transparent;
+  border-radius: var(--radius-full);
+  background-clip: padding-box;
+  background-color: var(--color-chat-scrollbar);
+}
+.chat-scroll .md-table-scroll-host:is(:hover, :focus-within) > .md-code-scrollbar--horizontal:hover .md-code-scrollbar-thumb,
+.chat-scroll .md-table-scroll-host > .md-code-scrollbar--horizontal.is-dragging .md-code-scrollbar-thumb {
+  background-color: var(--color-chat-scrollbar-hover);
 }
 
 .chat-scroll div.ui-scroll-area .ui-scroll-area__bar .ui-scroll-area__thumb {
@@ -105,7 +111,4 @@
 }
 .chat-scroll div.ui-scroll-area .ui-scroll-area__bar--vertical:hover .ui-scroll-area__thumb {
   width: var(--space-1);
-}
-.chat-scroll div.ui-scroll-area .ui-scroll-area__bar--horizontal:hover .ui-scroll-area__thumb {
-  height: var(--space-1);
 }

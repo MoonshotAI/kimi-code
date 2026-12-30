@@ -59,37 +59,36 @@ onBeforeUnmount(() => clearTimeout(resetTimer));
 .tp-hover-actions {
   position: absolute;
   top: 4px;
-  right: 4px;
-  z-index: 2;
+  right: calc(var(--tp-actions-inset, var(--tool-panel-padding-x)) + var(--space-2) + var(--space-1));
+  z-index: 3;
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  padding-left: var(--space-3);
-  border-radius: var(--radius-xs);
-  background: linear-gradient(to right, transparent 0, var(--color-bg) var(--space-3));
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--duration-fast) var(--ease-out);
 }
-.tp-hover-actions :deep(.ui-icon-button) {
+.tp-hover-actions :deep(.ui-icon-button.ui-icon-button) {
   width: 22px;
   height: 22px;
   padding: 0;
   border: none;
   border-radius: var(--radius-xs);
-  background: transparent;
+  background-color: transparent;
   color: var(--color-text-faint);
   box-shadow: none;
   transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
-.tp-hover-actions :deep(.ui-icon-button:hover) {
-  background: var(--color-fill-2);
+.tp-hover-actions :deep(.ui-icon-button.ui-icon-button.is-pressed) {
+  background-color: transparent;
   color: var(--color-text-muted);
 }
-.tp-hover-actions :deep(.ui-icon-button.is-pressed) {
+.tp-hover-actions :deep(.ui-icon-button.ui-icon-button:hover:not(:disabled)),
+.tp-hover-actions :deep(.ui-icon-button.ui-icon-button.is-pressed:hover:not(:disabled)) {
+  background-color: var(--color-fill-2);
   color: var(--color-text-muted);
 }
-.tp-hover-actions :deep(.ui-icon-button:focus-visible) {
+.tp-hover-actions :deep(.ui-icon-button.ui-icon-button:focus-visible) {
   outline: 1.5px solid var(--color-text-faint);
   outline-offset: 1px;
   box-shadow: none;

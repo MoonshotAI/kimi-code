@@ -1,6 +1,6 @@
 import { overlayScrollbarThumb } from '../../ui/composables/useOverlayScrollbar';
 
-export const CHAT_INNER_SCROLLER_SELECTOR = '.scroll-fade-region:not(.md-code-scroll-host), .tp-body.scroll:not(.md-code-scroll-host), .op:not(.md-code-scroll-host), .bash-cmd:not(.md-code-scroll-host), .hl-code:not(.md-code-scroll-host), .cp-list:not(.md-code-scroll-host), .bsrc-list:not(.md-code-scroll-host)';
+export const CHAT_INNER_SCROLLER_SELECTOR = '.scroll-fade-region:not(.md-code-scroll-host):not(.md-code-scroll-viewport), .tp-body.scroll:not(.md-code-scroll-host):not(.md-code-scroll-viewport), .op:not(.md-code-scroll-host):not(.md-code-scroll-viewport), .bash-cmd:not(.md-code-scroll-host):not(.md-code-scroll-viewport), .hl-code:not(.md-code-scroll-host):not(.md-code-scroll-viewport), .cp-list:not(.md-code-scroll-host):not(.md-code-scroll-viewport), .bsrc-list:not(.md-code-scroll-host):not(.md-code-scroll-viewport)';
 
 const TRACK_SIZE_PX = 8;
 const THUMB_MIN_PX = 24;
@@ -192,11 +192,12 @@ export function installChatInnerScrollbars(outer: HTMLElement): () => void {
         && (hoveredEl === el || entry.hoverTrack || entry.dragging || entry.scrollReveal);
 
       if (hasOverflow && trackH > 16) {
+        const trackLeft = rect.right - TRACK_SIZE_PX;
         const m = overlayScrollbarThumb(el.scrollTop, sh, trackH, TRACK_INSET_PX, THUMB_MIN_PX);
         if (m) {
           entry.trackH = trackH;
           entry.thumbH = m.height;
-          entry.track.style.left = `${rect.right - TRACK_SIZE_PX}px`;
+          entry.track.style.left = `${trackLeft}px`;
           entry.track.style.top = `${visTop}px`;
           entry.track.style.height = `${trackH}px`;
           entry.thumb.style.top = `${m.top}px`;

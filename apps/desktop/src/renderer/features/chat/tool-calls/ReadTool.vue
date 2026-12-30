@@ -9,7 +9,6 @@ import { argFilePath, parseReadLineRange } from './toolArgs';
 import MediaTool from './MediaTool.vue';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
-import ToolPanelHoverActions from './ToolPanelHoverActions.vue';
 import HighlightedCode from '../../HighlightedCode.vue';
 import OutputPanel from './OutputPanel.vue';
 import { useToolCard, useToolCardExpansion, type ToolCardProps } from './useToolCard';
@@ -64,8 +63,7 @@ function openFile(): void {
       <ToolPanel v-if="hasMedia" scroll>
         <MediaTool v-if="open" :tool="tool" :mobile="mobile" @open-media="emit('openMedia', $event)" />
       </ToolPanel>
-      <ToolPanel v-else class="read-panel" scroll>
-        <ToolPanelHoverActions :copy-text="copyText" />
+      <ToolPanel v-else class="read-panel" scroll :copy-text="copyText">
         <HighlightedCode v-if="parsed && everOpened" :code="contentRows" :path="path" :line-numbers="lineNumbers" :framed="false" />
         <OutputPanel v-else :lines="tool.output" :empty-text="t('tools.output.waiting')" />
       </ToolPanel>

@@ -6,7 +6,6 @@ import type { DiffViewLine } from '../../../core/client/types';
 import { parseEditToolView } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
-import ToolPanelHoverActions from './ToolPanelHoverActions.vue';
 import HighlightedCode from '../../HighlightedCode.vue';
 import OutputPanel from './OutputPanel.vue';
 import { useToolCard, type ToolCardProps, useToolOpenState } from './useToolCard';
@@ -72,8 +71,7 @@ function openFile(): void {
       <span v-if="!hasStats && isWrite && status === 'ok'" class="tl-chip">{{ t('tools.chip.created') }}</span>
     </template>
     <template #body>
-      <ToolPanel flush scroll>
-        <ToolPanelHoverActions :copy-text="copyText" />
+      <ToolPanel flush scroll :copy-text="copyText">
         <template v-if="!rowNamesFile" #head>
           <span class="ed-path">
             <span v-if="dirName" class="ed-dir"><span class="ed-dir-text">{{ dirName }}</span><span class="ed-dir-sep">/</span></span>
