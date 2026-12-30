@@ -152,8 +152,8 @@ Requests are sorted into lanes, and each lane has its own script:
 
 - With the `kimi` provider type, the `X-Msh-Client-Metadata` header gives the role: `main`, `subagent` or `compaction`. `model.lane('subagent').script(...)` scripts a subagent.
 - Other provider types send no metadata: requests with tools go to `main`, requests without tools go to `side`. `createFakeModel({ roleOf })` lets a test name the role of such a request from its content, such as a compaction request by its instruction; it returns a built-in lane, or `undefined` to keep the default. The role it names also counts for the prompt cache check. Metadata, where a request has it, wins.
-- `model.route(name, match)` and `model.scriptFor(firstUserTextIncludes, ...)` take requests before the built-in lanes.
-- `predictionLane(model)` takes the next-prompt predictions the product sends after a finished turn; script it with `suggest(message)`. Without it they count as main requests.
+- `model.route(name, match)` and `model.scriptFor(firstUserTextIncludes, ...)` take requests before the built-in lanes. `model.route(name, match, role)` also sets the role these requests have in the prompt cache check.
+- `predictionLane(model)` takes the next-prompt predictions the product sends after a finished turn; script it with `suggest(message)`. Without it they count as main requests. The prompt cache check skips them, so the next main request is compared with the last main one.
 
 ### Strict by default
 

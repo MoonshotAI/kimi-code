@@ -479,7 +479,7 @@ describe('routing', () => {
     expect((await ask('next_prompt_prediction')).choices[0]?.message.content).toBe('{"show":"yes","message":"run the tests"}');
     expect((await ask('another_schema')).choices[0]?.message.content).toBe('main');
     expect(model.requests().map((request) => request.lane)).toEqual(['prediction', 'main']);
-    model.allowCacheBreak(1, 'Another schema');
+    expect(model.promptCache().map(({ role, baseline }) => ({ role, baseline }))).toEqual([{ role: 'side', baseline: undefined }, { role: 'main', baseline: undefined }]);
   });
 
   it('lets a step be computed from the request and its position in the lane', async () => {

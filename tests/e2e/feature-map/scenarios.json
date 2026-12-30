@@ -59,6 +59,7 @@
     {"file": "cache/mcp-tool-change-keeps-the-tool-list.spec.ts", "features": ["123", "124", "A31", "A32", "T65", "T66"]},
     {"file": "cache/mcp-tool-change-with-on-demand-loading-keeps-the-prefix.spec.ts", "features": ["123", "124", "A31", "A32", "T65", "T66"]},
     {"file": "cache/next-prompt-prediction-keeps-the-prefix.spec.ts", "features": ["123", "T65"]},
+    {"file": "cache/next-prompt-prediction-reuses-the-last-request.spec.ts", "features": ["123", "T65"]},
     {"file": "cache/page-refresh-keeps-the-prefix.spec.ts", "features": ["08", "31", "123", "K105"]},
     {"file": "cache/permission-mode-changes-keep-the-prefix-across-a-restart.spec.ts", "features": ["31", "123", "A09", "A31", "K105", "T03", "T65"]},
     {"file": "cache/plan-mode-keeps-the-prefix.spec.ts", "features": ["29", "123", "A09", "A31", "K105", "T05", "T65"]},
