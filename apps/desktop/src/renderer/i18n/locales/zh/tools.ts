@@ -800,7 +800,6 @@ export default {
   },
   activity: {
     failedClause: '（{count} 失败）',
-    progressDone: '已完成 {done} / {total}',
     liveDonePrefix: '已',
     busy: '正在执行…',
     doing: {
