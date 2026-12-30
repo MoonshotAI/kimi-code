@@ -11,15 +11,8 @@ import {
   type PluginTabPayload,
   type TermTabPayload,
 } from '../../../src/renderer/client/panel/panelRegistry';
-import type { TurnFileChange } from '../../../src/renderer/core/client';
 
 const t = (key: string) => key;
-
-const editChange: TurnFileChange = {
-  path: '/repo/src/a.ts',
-  added: 3,
-  removed: 1,
-};
 
 describe('panel registry', () => {
   it('registers all panel types', () => {
@@ -35,7 +28,6 @@ describe('panel registry', () => {
         'inspector',
         'plugin',
         'term',
-        'turn-diff',
       ].sort(),
     );
     for (const [type, def] of Object.entries(panelRegistry)) {
@@ -51,7 +43,6 @@ describe('panel registry', () => {
       file: { policy: 'keyed', restorable: true },
       files: { policy: 'singleton', restorable: true },
       agent: { policy: 'keyed', restorable: true },
-      'turn-diff': { policy: 'singleton', restorable: true },
       compaction: { policy: 'keyed', restorable: true },
       btw: { policy: 'always', restorable: true },
       term: { policy: 'always', restorable: true },
@@ -103,9 +94,6 @@ describe('panel registry', () => {
   it('titles singleton / generic tabs from their i18n keys', () => {
     expect(panelRegistry.diff.title(undefined, t)).toBe('panel.tabs.diff');
     expect(panelRegistry.agent.title(undefined, t)).toBe('panel.tabs.agent');
-    expect(panelRegistry['turn-diff'].title({ turnId: 't1', change: editChange }, t)).toBe(
-      'panel.tabs.turnDiff',
-    );
     expect(panelRegistry.compaction.title({ turnId: 't1' }, t)).toBe('panel.tabs.compaction');
     expect(panelRegistry.browser.title(undefined, t)).toBe('panel.tabs.browser');
     expect(panelRegistry.browser.title({ browserId: 'browser-1', title: 'Example' }, t)).toBe('Example');

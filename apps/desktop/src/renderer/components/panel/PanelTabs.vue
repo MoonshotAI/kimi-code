@@ -30,7 +30,6 @@ import type {
   PanelLauncherType,
   PluginTabPayload,
   TermTabPayload,
-  TurnDiffTabPayload,
 } from '../../client/panel';
 import { isDebugModeEnabled, setTraceEnabled } from '../../client/lib/trace';
 import { createSideChatCloseGuard, panelCloseTargets, type PanelCloseAction } from '../../client/panel';
@@ -235,12 +234,10 @@ const activeBinding = computed(() => {
   const bindings = panelTabProps(tab, adapterCtx);
   if (!bindings) return null;
   let key = tab.id;
-  if (tab.type === 'turn-diff' && tab.payload !== undefined) {
-    key = `${tab.id}:${(tab.payload as TurnDiffTabPayload).turnId}:${(tab.payload as TurnDiffTabPayload).change.path}`;
-  } else if (tab.type === 'diff') {
+  if (tab.type === 'diff') {
     key = `${tab.id}:${activeSessionId.value ?? ''}:${bindings['root'] ?? ''}`;
   }
-  const cache = tab.type === 'agent' || tab.type === 'turn-diff' ? tab.type : null;
+  const cache = tab.type === 'agent' ? tab.type : null;
   return { tabId: tab.id, key, component, props: bindings, cache };
 });
 
@@ -759,15 +756,6 @@ watch(
           <component
             :is="activeBinding.component"
             v-if="activeBinding?.cache === 'agent'"
-            :key="activeBinding.key"
-            ref="activePanelRef"
-            v-bind="activeBinding.props"
-          />
-        </KeepAlive>
-        <KeepAlive :max="2">
-          <component
-            :is="activeBinding.component"
-            v-if="activeBinding?.cache === 'turn-diff'"
             :key="activeBinding.key"
             ref="activePanelRef"
             v-bind="activeBinding.props"
