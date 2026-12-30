@@ -1,6 +1,10 @@
-import { say } from '@moonshot-ai/testkit/model';
+import { call, reply, say } from '@moonshot-ai/testkit/model';
 import { expect, test as base } from 'vitest';
 
+import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+
+import { waitForPrompt } from '../../agent/loop/stubs';
 import { testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness';
 
 const SP_RESTRICTION =
@@ -117,4 +121,86 @@ test('keeps each model request prefix identical across turns and when switching 
       expect(agentToolDescription(view)).toBe(agentToolDescription(first!));
     }
   }
+});
+
+test('keeps /btw side-question requests on the main conversation prefix for restricted and unrestricted models', async ({ agent, model }) => {
+  const aliases = ['pro-alias', 'pro-highspeed-alias', 'flash-alias'] as const;
+  for (const [index, alias] of aliases.entries()) {
+    model.script(say(`${alias} main 1`), say(`${alias} main 2`));
+    await runTurn(agent, alias, `main question ${index} a`);
+    await runTurn(agent, alias, `main question ${index} b`);
+
+    const btwId = await agent.rpc.startBtw({});
+    const btwHandle = agent.get(IAgentLifecycleService).handleOf(btwId);
+    expect(btwHandle).toBeDefined();
+    const btwLoop = btwHandle!.accessor.get(IAgentLoopService);
+    model.lane('subagent').script(say(`${alias} side reply`));
+    const prompt = btwLoop.submit({
+      role: 'user',
+      content: [{ type: 'text', text: `side question ${index}` }],
+    });
+    expect((await waitForPrompt(btwLoop, prompt.id, 'settled')).state).toBe('completed');
+
+    model.script(say(`${alias} main 3`));
+    await runTurn(agent, alias, `main question ${index} c`);
+  }
+
+  const mainViews = model.requests('main').map((request) => request.view);
+  const btwViews = model.requests('subagent').map((request) => request.view);
+  expect(mainViews).toHaveLength(9);
+  expect(btwViews.map((view) => view.model)).toEqual(['k3.1-pro', 'k3.1-pro-highspeed', 'k3.2-flash']);
+
+  for (const [index, btwView] of btwViews.entries()) {
+    const beforeBtw = mainViews[index * 3 + 1]!;
+    const afterBtw = mainViews[index * 3 + 2]!;
+    const restricted = btwView.model !== 'k3.2-flash';
+
+    expect(btwView.system).toBe(beforeBtw.system);
+    expect(btwView.tools).toEqual(beforeBtw.tools);
+    expect(btwView.messages.slice(0, beforeBtw.messages.length)).toEqual(beforeBtw.messages);
+    expect(btwView.system.includes(SP_RESTRICTION)).toBe(restricted);
+    expect(agentToolDescription(btwView).includes(TOOL_RESTRICTION)).toBe(restricted);
+
+    expect(afterBtw.system).toBe(beforeBtw.system);
+    expect(afterBtw.tools).toEqual(beforeBtw.tools);
+    expect(afterBtw.messages.slice(0, beforeBtw.messages.length)).toEqual(beforeBtw.messages);
+  }
+
+  const entries = model.promptCache();
+  expect(entries.every((entry) => entry.break === undefined)).toBe(true);
+  const sideEntries = entries.filter((entry) => entry.role === 'subagent');
+  expect(sideEntries).toHaveLength(3);
+  for (const side of sideEntries) {
+    const baseline = entries.findLast(
+      (entry) => entry.role === 'main' && entry.model === side.model && entry.request < side.request,
+    );
+    expect(side.reusedFrom).toBe(baseline?.request);
+    expect(side.reusedTokens).toBeGreaterThanOrEqual(baseline?.totalTokens ?? Number.POSITIVE_INFINITY);
+  }
+});
+
+test('applies subagent restrictions uniformly to task subagents on restricted models across steps', async ({ agent, model }) => {
+  await agent.rpc.setPermission({ mode: 'yolo' });
+  await agent.rpc.setModel({ model: 'pro-alias' });
+  model.script(
+    call('Agent', { description: 'read a file', prompt: 'Read package.json and summarize.' }, { id: 'call_agent' }),
+    say('main done'),
+  );
+  model.lane('subagent').script(
+    reply(say('reading'), call('Read', { path: 'package.json' }, { id: 'call_read' })),
+    say('subagent done'),
+  );
+
+  await agent.rpc.prompt({ input: [{ type: 'text', text: 'delegate a read' }] });
+  expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+  const subagentViews = model.requests('subagent').map((request) => request.view);
+  expect(subagentViews).toHaveLength(2);
+  for (const view of subagentViews) {
+    expect(view.model).toBe('k3.1-pro');
+    expect(view.system).toContain(`${SP_ANCHOR}\n\n${SP_RESTRICTION}`);
+  }
+  expect(subagentViews[1]!.system).toBe(subagentViews[0]!.system);
+  expect(subagentViews[1]!.tools).toEqual(subagentViews[0]!.tools);
+  expect(model.promptCache().every((entry) => entry.break === undefined)).toBe(true);
 });

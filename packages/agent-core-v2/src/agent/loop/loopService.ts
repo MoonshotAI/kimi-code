@@ -351,9 +351,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       createManagedInstructionsResolver(() => this.managedPolicy?.instructions ?? ''),
     );
     loop.policy.addResolver(createBashToolSchemaResolver());
-    if (this.scopeContext.agentId === MAIN_AGENT_ID) {
-      loop.policy.addResolver(createSubagentRestrictionResolver());
-    }
+    loop.policy.addResolver(createSubagentRestrictionResolver());
     this.startupGate = loop.acquireGate();
     loop.subscribe((event) => {
       if (event.type !== 'turn.ended' || !this.turns.commitsTurnEnded(event)) {
