@@ -49,7 +49,7 @@ export function uploadFactsOf(incoming: IncomingRequest): UploadFacts {
 
 /** The real files endpoint reads a QuickTime or 3GP video only when its name ends in `.mp4`. Measured on 2026-12-30. */
 export function isUnreadableVideo(filename: string, body: string): boolean {
-  return /ftyp(?:qt {2}|3g)/.test(body) && !/\.mp4$/i.test(filename);
+  return /\r\n\r\n[\s\S]{4}ftyp(?:qt {2}|3g)/.test(body) && !/\.mp4$/i.test(filename);
 }
 
 function readFilePart(bytes: Uint8Array, contentType: string): Promise<Uint8Array> {

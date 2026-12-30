@@ -251,7 +251,8 @@ describe('file uploads', () => {
     expect(await send('clip.mov', quickTimeVideo(6))).toMatchObject({ status: 'error', status_details: 'parsing failed' });
     expect(await send('clip.mov.mp4', quickTimeVideo(6))).toMatchObject({ status: 'ready' });
     expect(await send('clip.mov', mp4Video(6))).toMatchObject({ status: 'ready' });
-    expect(model.uploads().map(({ state }) => state)).toEqual(['rejected', 'stored', 'stored']);
+    expect(await send('about-ftypqt  .png', Buffer.from('a picture whose text says ftypqt  '))).toMatchObject({ status: 'ready' });
+    expect(model.uploads().map(({ state }) => state)).toEqual(['rejected', 'stored', 'stored', 'stored']);
     model.verify();
   });
 

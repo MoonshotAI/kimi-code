@@ -93,6 +93,7 @@ import {
 const VIDEO_CACHE_SCOPE = 'video-upload-cache';
 const IMAGE_CACHE_SCOPE = 'image-upload-cache';
 const IMAGE_FIT_CACHE_SCOPE = 'image-fit-cache';
+const REFUSED_VIDEO_SCOPE = 'refused-videos';
 const UPLOAD_STATUS_CHECK_CONCURRENCY = 4;
 const UPLOAD_STATUS_CHECK_TIMEOUT_MS = 5_000;
 const PROVIDER_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -135,10 +136,6 @@ function inlineOnlyUploadKey(coords: UploadCoords): string {
 
 function inlineOnlyUploadBlobKey(cacheKey: string): string {
   return blobKey(`inline-only\0${cacheKey}`);
-}
-
-function refusedVideoBlobKey(cacheKey: string): string {
-  return blobKey(`refused\0${cacheKey}`);
 }
 
 interface MediaBudgetEntry {
@@ -199,6 +196,7 @@ interface CachedUploadRecord {
 export class AgentMediaResolverService implements IAgentMediaResolverService {
   declare readonly _serviceBrand: undefined;
   private readonly fitCacheScope: string;
+  private readonly refusedVideoScope: string;
 
   constructor(
     @IFileService private readonly files: IFileService,
@@ -214,6 +212,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     @ISessionContext sessionContext: ISessionContext,
   ) {
     this.fitCacheScope = sessionContext.scope(IMAGE_FIT_CACHE_SCOPE);
+    this.refusedVideoScope = sessionContext.scope(REFUSED_VIDEO_SCOPE);
     this.states.contributeState(mediaResolvedKey);
     this.states.contributeState(mediaBudgetDroppedKey);
   }
@@ -475,16 +474,17 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       .catch(() => undefined);
   }
 
+  /** Kept per session: another session tries once, so that its user is told too and a file the service has learned to read gets through. */
   private async isVideoRefused(coords: UploadCoords): Promise<boolean> {
     if (this.refusedVideos.has(coords.cacheKey)) return true;
-    const refused = await this.blobs.has(coords.scope, refusedVideoBlobKey(coords.cacheKey)).catch(() => false);
+    const refused = await this.blobs.has(this.refusedVideoScope, blobKey(coords.cacheKey)).catch(() => false);
     if (refused) this.refusedVideos.add(coords.cacheKey);
     return refused;
   }
 
   private async markVideoRefused(coords: UploadCoords): Promise<void> {
     this.refusedVideos.add(coords.cacheKey);
-    await this.blobs.put(coords.scope, refusedVideoBlobKey(coords.cacheKey), new Uint8Array([1])).catch(() => undefined);
+    await this.blobs.put(this.refusedVideoScope, blobKey(coords.cacheKey), new Uint8Array([1])).catch(() => undefined);
   }
 
   private trackUploadedMedia(coords: UploadCoords, part: ContentPart): ContentPart {

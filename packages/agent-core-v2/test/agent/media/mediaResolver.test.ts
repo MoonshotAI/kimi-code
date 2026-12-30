@@ -401,6 +401,7 @@ function resolver(
   environmentId = LOCAL_ENVIRONMENT_ID,
   blobs: IBlobStore = blobStore(),
   imageLimits: IImageLimitsService = stubImageLimits(),
+  sessionContext: ISessionContext = stubSessionContext,
 ): IAgentMediaResolverService {
   const ix = createServices(disposables, {
     base: [registerStateServices],
@@ -422,7 +423,7 @@ function resolver(
       );
       reg.defineInstance(IAgentEnvironmentBindingService, stubEnvironmentBinding(environmentId));
       reg.defineInstance(IImageLimitsService, imageLimits);
-      reg.defineInstance(ISessionContext, stubSessionContext);
+      reg.defineInstance(ISessionContext, sessionContext);
       reg.define(IAgentMediaResolverService, AgentMediaResolverService);
     },
   });
@@ -647,14 +648,15 @@ describe('AgentMediaResolverService video strategy', () => {
       res.resolve([message], req.requester.request({ content: { messages: [] }, attributes }));
 
     it.each(['the service cannot read the file', 'the file is empty', 'the file is too large'] as const)(
-      'tells the user and the model once that a video was refused, and never sends it again, when %s',
+      'tells the user and the model once that a video was refused, and sends it again only in another session, when %s',
       async (reason) => {
         const canonical = await plantCanonical(FILE_ID, '.mp4', VIDEO_BYTES);
         const blobs = blobStore();
         const events: Event2[] = [];
         const upload = failing(FAILURES[reason]);
         const req = requester({ uploadVideo: upload });
-        const open = () => resolver(files, sessionDir, undefined, events, LOCAL_ENVIRONMENT_ID, blobs);
+        const open = (session = stubSessionContext) =>
+          resolver(files, sessionDir, undefined, events, LOCAL_ENVIRONMENT_ID, blobs, undefined, session);
 
         const res = open();
         const first = await resolveIn(res, req, { kind: 'loop', turnId: 0 });
@@ -669,9 +671,13 @@ describe('AgentMediaResolverService video strategy', () => {
         expect(next).toEqual(first);
         expect(reopened).toEqual(first);
         expect(upload).toHaveBeenCalledTimes(1);
-        expect(events).toEqual([
-          expect.objectContaining({ type: 'warning', code: 'media-upload-refused', message: expect.stringContaining('clip.mp4') }),
-        ]);
+        const warning = expect.objectContaining({ type: 'warning', code: 'media-upload-refused', message: expect.stringContaining('clip.mp4') });
+        expect(events).toEqual([warning]);
+
+        const elsewhere = await resolveIn(open({ ...stubSessionContext, scope: () => 'another-session' }), req, { kind: 'loop', turnId: 0 });
+        expect(elsewhere).toEqual(first);
+        expect(upload).toHaveBeenCalledTimes(2);
+        expect(events).toEqual([warning, warning]);
       },
     );
 
