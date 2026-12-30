@@ -4,12 +4,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const markdownResolvers: ((src: string) => Promise<string>)[] = [];
 const injectedImageCaches: Array<import('../../../src/renderer/markdown/lib/historyImages').HistoryImageCache | undefined> = [];
-const resolveImageUrl = vi.fn(async (src: string) => `data:image/png;base64,${src}`);
 
-vi.mock('../../../src/renderer/markdown', async () => {
+vi.mock('../../../src/renderer/markdown', async (importOriginal) => {
   const vue = await import('vue');
   const historyImages = await import('../../../src/renderer/markdown/lib/historyImages');
   return {
+    ...(await importOriginal<typeof import('../../../src/renderer/markdown')>()),
     Markdown: vue.defineComponent({
       name: 'Markdown',
       props: ['text', 'resolveImage'],
@@ -21,33 +21,6 @@ vi.mock('../../../src/renderer/markdown', async () => {
         };
       },
     }),
-    createHistoryImageCache: historyImages.createHistoryImageCache,
-    HistoryImageCacheKey: historyImages.HistoryImageCacheKey,
-  };
-});
-
-vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
-  const vue = await import('vue');
-  return {
-    ...(await importOriginal<typeof import('../../../src/renderer/client/stores')>()),
-    configStore: () => vue.reactive({ experimentalFlags: vue.ref({}) }),
-    warningsStore: () => vue.reactive({ pushWarning: vi.fn() }),
-  };
-});
-vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
-  const vue = await import('vue');
-  return {
-    ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
-    useWorkspaceFiles: () => ({ resolveImageUrl }),
-    useActiveSkills: () => ({ skills: vue.ref([]) }),
-    usePromptPipeline: () => ({ unqueue: vi.fn() }),
-    useActiveSession: () => ({ activeSessionId: vue.ref(null) }),
-  };
-});
-vi.mock('../../../src/renderer/client/client', async () => {
-  return {
-    getClientApi: () => ({}),
-    t: (key: string) => key,
   };
 });
 
@@ -98,8 +71,6 @@ beforeEach(() => {
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   markdownResolvers.length = 0;
   injectedImageCaches.length = 0;
-  resolveImageUrl.mockReset();
-  resolveImageUrl.mockImplementation(async (src: string) => `data:image/png;base64,${src}`);
   host = document.createElement('div');
   document.body.append(host);
 });
@@ -161,6 +132,10 @@ it.each([
 });
 
 it('refreshes the image resolver once a tool adds a new file path to the turn', async () => {
+  const readHostFileContent = vi.fn(async (path: string) => ({ path, content: 'c2hvdA==', encoding: 'base64' as const, isBinary: true, mime: 'image/png', size: 4 }));
+  initClientApi(createFakeKimiWebApi({ readHostFileContent }));
+  sessionsStore().setSessions([{ id: 's1', cwd: '/repo' } as never]);
+  sessionsStore().setActiveSessionId('s1');
   mount(conversation('![shot](shot.png)'));
   await nextTick();
   const before = latestResolver();
@@ -170,8 +145,8 @@ it('refreshes the image resolver once a tool adds a new file path to the turn', 
   const after = latestResolver();
 
   expect(after).not.toBe(before);
-  await after('shot.png');
-  expect(resolveImageUrl).toHaveBeenLastCalledWith('/elsewhere/out/shot.png');
+  expect(await after('shot.png')).toBe('data:image/png;base64,c2hvdA==');
+  expect(readHostFileContent).toHaveBeenCalledExactlyOnceWith('/elsewhere/out/shot.png');
 });
 
 it('clears cached blob images on session switch and disposes them on unmount', async () => {
@@ -258,7 +233,6 @@ it('invalidates cached >10 MiB blobs when Write or Bash completes and when switc
   ]);
   sessionsStore().setActiveSessionId('s1');
   const realFiles = useWorkspaceFiles();
-  resolveImageUrl.mockImplementation((src: string) => realFiles.resolveImageUrl(src));
 
   const shot = read('t1', '/repo/.tmp/chart.png');
   const bash = (status: ToolCall['status']): ToolCall => ({
@@ -339,7 +313,6 @@ it('skips blob invalidation on initial hydration, prepended older turns, and rea
   sessionsStore().setSessions([{ id: 's1', cwd: '/repo-a' } as never]);
   sessionsStore().setActiveSessionId('s1');
   const realFiles = useWorkspaceFiles();
-  resolveImageUrl.mockImplementation((src: string) => realFiles.resolveImageUrl(src));
 
   const cachedBeforeHydration = await realFiles.resolveImageUrl('.tmp/chart.png');
   expect(cachedBeforeHydration).toBe('blob:guard-1');
