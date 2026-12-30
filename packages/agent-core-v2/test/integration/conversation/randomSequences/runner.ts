@@ -1225,6 +1225,16 @@ export class Conversation {
     if (omitted.role === 'tool' && omitted.callId && anchor.toolCalls.some(call => (call.rawId ?? call.id) === omitted.callId)) {
       return { position, kept: { toolResultFor: omitted.callId } };
     }
+    if (baseline.protocol === 'openai-responses' && omitted.reasoning !== undefined) {
+      const reasoning = omitted.reasoning;
+      const unique =
+        reasoning !== '' &&
+        !messages.some(
+          (message, offset) =>
+            offset !== position && (message.reasoning?.includes(reasoning) === true || message.text.includes(reasoning)),
+        );
+      return unique ? { position, kept: reasoning } : { position };
+    }
     for (const part of omitted.parts) {
       if (part.type === 'text' && part.text !== '' && !messages.some((message, offset) => offset !== position && message.text.includes(part.text))) {
         return { position, kept: part.text };
