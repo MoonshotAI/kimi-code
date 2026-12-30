@@ -130,11 +130,11 @@ await test('groups failed cases by platform, project and shard, and marks cases 
 });
 
 await test('keeps the card small: lists at most fifteen cases, counts the rest, and shortens long notes', () => {
-  const many = Array.from({ length: 18 }, (_, index) => failure('Desktop', `case ${String(index + 1).padStart(2, '0')}`, 'failed', 'x'.repeat(300)));
+  const many = Array.from({ length: 18 }, (_, index) => failure('Desktop', `case ${String(index + 1).padStart(2, '0')}`, 'failed', 'x'.repeat(400)));
   const card = failureCard({ run, jobs: [job('Desktop (optional, 1/2)', 'failure'), notifyJob], results: [results('linux', { current: 1, total: 2 }, many)] });
   const lines = texts(card)[8].split('\n');
   assert.equal(lines.length, 1 + 15 + 1);
-  assert.equal(lines[1], `· [没有复跑] case 01：${'x'.repeat(120)}…`);
+  assert.equal(lines[1], `· [没有复跑] case 01：${'x'.repeat(240)}…`);
   assert.equal(lines.at(-1), '……另有 3 条没列出，完整的结果在运行页的摘要里');
   assert.equal(texts(card)[7], '**没通过的用例（18 条）**');
 });

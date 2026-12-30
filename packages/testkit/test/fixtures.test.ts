@@ -1,4 +1,4 @@
-import { execFileSync, execSync, spawn, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, execSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
@@ -10,6 +10,7 @@ import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { PassThrough, type Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import { crc32, inflateSync } from 'node:zlib';
 
 import { auth, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
@@ -53,7 +54,7 @@ import { BROKEN_DATA_URLS, dataUrl, mp4Header, ONE_PIXEL_PNG_BASE64, solidPng } 
 import { installNetworkGuard, isLoopback, tcpTargetOf } from '#/fixtures/network';
 import { createNormalizer, FIXED_TIME, normalize, slashPathOf } from '#/fixtures/normalize';
 import { killProcessTree, nodeShellCommand, readNetworkViolations, TestProcess, type StartTestProcessOptions } from '#/fixtures/process';
-import { childProcessTree, listProcesses, processesLeftBehind, processTree, stopProcesses, trackProcesses, type ProcessEntry } from '#/fixtures/process-tree';
+import { childProcessTree, listProcesses, processesLeftBehind, processTree, queryFailure, stopProcesses, trackProcesses, type ProcessEntry } from '#/fixtures/process-tree';
 import { powerShellBrowserStandIn } from '#/fixtures/powershell-browser-stand-in';
 import { programStandIn } from '#/fixtures/program-stand-in';
 import { repoPath } from '#/fixtures/repo';
@@ -546,6 +547,23 @@ describe('process tree', () => {
     const self = (await listProcesses()).find((entry) => entry.pid === process.pid);
     expect(self).toMatchObject({ parent: process.ppid });
     expect(self?.command).not.toBe('');
+  });
+
+  it('says whether a failed process listing ran out of time or what it reported, without the encoded command', async () => {
+    const failing = async (code: string, timeout: number): Promise<string> => {
+      const failure: unknown = await promisify(execFile)(process.execPath, ['-e', code], { timeout }).catch((error: unknown) => error);
+      return queryFailure(failure, timeout);
+    };
+    const progress = '#< CLIXML\r\n<Objs Version="1.1.0.1"><Obj S="progress" RefId="0"><AV>Preparing modules for first use.</AV></Obj>';
+    const reported = `${progress}<S S="Error">Get-CimInstance : Access is denied. _x000D__x000A_</S><S S="Error">At line:1_x000D__x000A_</S></Objs>`;
+    expect(await failing('setInterval(() => {}, 60_000)', 300)).toBe('no answer within 300 ms');
+    expect(await failing(`process.stderr.write(${JSON.stringify(reported)}); process.exitCode = 1`, 10_000)).toBe('it ended with 1: Get-CimInstance : Access is denied. At line:1');
+    expect(await failing(`process.stderr.write(${JSON.stringify(`${progress}</Objs>`)}); process.exitCode = 1`, 10_000)).toBe('it ended with 1 and reported no error');
+    expect(await failing("process.stderr.write('out of memory'); process.exitCode = 3", 10_000)).toBe('it ended with 3: out of memory');
+  }, 30_000);
+
+  it.runIf(process.platform === 'win32')('names the time it gave PowerShell when that was too short', async () => {
+    await expect(listProcesses(1)).rejects.toThrow(/^PowerShell could not list the Windows processes: no answer within 1 ms$/);
   });
 
   it('takes the tree of a process only when this test process started it, and says so when it did not', async () => {

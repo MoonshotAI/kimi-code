@@ -16,7 +16,8 @@ const MOST_CASES = 15;
 const MOST_COMMITS = 20;
 const MOST_PUSHES = 10;
 const MOST_ACTIONS = 5;
-const LONGEST_NOTE = 120;
+const LONGEST_NOTE = 240;
+const LONGEST_SUBJECT = 120;
 const BEIJING_OFFSET = 8 * 60 * 60 * 1000;
 const TRIAGE_NAME = /^[\p{L}\p{N}_.-]+$/u;
 
@@ -101,9 +102,9 @@ function placeOf(result, label) {
   return `${node === undefined ? `${platform} ` : `${platform}（${node}）`}· ${label}${shard}`;
 }
 
-export function shortened(text) {
+export function shortened(text, longest = LONGEST_NOTE) {
   const line = text.replaceAll(/\s+/g, ' ').trim();
-  return line.length > LONGEST_NOTE ? `${line.slice(0, LONGEST_NOTE)}…` : line;
+  return line.length > longest ? `${line.slice(0, longest)}…` : line;
 }
 
 function rerunTag(rerun, policy) {
@@ -203,7 +204,7 @@ export function button(text, url, type = 'default') {
 
 function commitLine({ sha, subject, by }) {
   const pull = PULL_REQUEST.exec(subject);
-  const line = pull === null ? `· ${sha.slice(0, 9)} ${shortened(subject)}` : `· #${pull[2]} ${shortened(pull[1])}`;
+  const line = pull === null ? `· ${sha.slice(0, 9)} ${shortened(subject, LONGEST_SUBJECT)}` : `· #${pull[2]} ${shortened(pull[1], LONGEST_SUBJECT)}`;
   return by === undefined ? line : `${line}（${by}）`;
 }
 
