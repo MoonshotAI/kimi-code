@@ -2,8 +2,10 @@ import {
   createHarness,
   ConfigWarning,
   CapabilityChanged,
+  IAppendLogStore,
   IConfigService,
   IEventService,
+  ILogService,
   IProviderDiscoveryService,
   ISessionManager,
   ICapabilityService,
@@ -23,6 +25,7 @@ import {
   type Scope,
   type ScopeSeed,
   type ClientKind,
+  type ExperimentalSurface,
 } from '@moonshot-ai/agent-core-v2';
 import {
   createKimiDefaultHeaders,
@@ -30,6 +33,7 @@ import {
   type KimiHostIdentity,
 } from '@moonshot-ai/kimi-code-account';
 import type { ServiceClassRecipe } from '@moonshot-ai/agent-core-v2/_base/di/fiber';
+import { EngineMemory } from '@moonshot-ai/agent-core-v2/app/diagnostics/engineMemory';
 import { RemoteEnvironmentProviderFactory } from '@moonshot-ai/agent-core-v2/remote';
 import { createAsyncApiDocument } from './protocol/asyncapi';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -37,6 +41,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { installErrorHandler } from './error-handler';
 import { trackHttpConnections } from './httpConnections';
 import { createInstanceRegistry, type InstanceRegistration } from './instanceRegistry';
+import { documentRouteSchema } from './middleware/defineRoute';
 import { transformAsyncApiDocument, transformOpenApiDocument } from './openapi/transforms';
 import { registerRequestLogging } from './requestLogging';
 import { resolveRequestId } from './request-id';
@@ -83,6 +88,7 @@ import { ModelCatalogRefreshScheduler } from './services/modelCatalog/modelCatal
 import { HostBridgeManager, hostSnapshots } from './services/hosts/hostBridgeManager';
 import { matchHostProxyPath, proxyHostWebSocket, registerHostProxyRoutes } from './services/hosts/hostProxy';
 import { DEFAULT_MANAGED_IDLE_EXIT_MS, ManagedIdleExit } from './services/managedIdleExit';
+import { EngineMemorySampler } from './services/engineMemorySampler';
 import { SessionIdleReaper, closeIdleSessions, resolveSessionIdleReclaimMs } from './services/sessionIdleReaper';
 import { heldPromptDispatcher } from './routes/heldPromptDispatcher';
 import { SessionWorktreeService } from './services/worktrees/sessionWorktreeService';
@@ -129,6 +135,7 @@ export interface ServerStartOptions {
   readonly seeds?: ScopeSeed;
   readonly features?: readonly ServiceClassRecipe[];
   readonly hostIdentity: ServerHostIdentity;
+  readonly surface?: ExperimentalSurface;
   readonly clientKind?: ClientKind;
   readonly skillDirs?: readonly string[];
   readonly webAssetsDir?: string;
@@ -237,7 +244,8 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       displayName: opts.hostIdentity.displayName,
       replyRendering: opts.hostIdentity.replyRendering,
       uiCapabilities: [NOTIFY_USER_UI_CAPABILITY],
-      surface: opts.hostIdentity.platform === 'kimi_code_desktop' ? 'desktop' : 'web',
+      surface:
+        opts.surface ?? (opts.hostIdentity.platform === 'kimi_code_desktop' ? 'desktop' : 'web'),
       experimentalProfile,
       clientKind: opts.clientKind,
     },
@@ -366,8 +374,11 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
 
   let rpcServer: { close(): Promise<void> } | undefined;
   let remoteEnvironmentProvider: { dispose(): Promise<void> } | undefined;
+  const appendLogStore = core.accessor.get(IAppendLogStore);
+  let memorySampler: EngineMemorySampler | undefined;
 
   const close = async (): Promise<void> => {
+    memorySampler?.dispose();
     await rpcServer?.close();
     configChangedPublisher.close();
     await pluginMcpCaller.close();
@@ -518,6 +529,10 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
           { name: 'remote-control', description: 'Remote Control tunnel' },
         ],
       },
+      transform: ({ schema, url }) => ({
+        schema: schema === undefined ? schema : documentRouteSchema(schema as Record<string, unknown>),
+        url,
+      }),
       transformObject: (documentObject) => {
         if (!('openapiObject' in documentObject)) {
           return documentObject.swaggerObject;
@@ -714,6 +729,20 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   });
   sessionIdleReaper.start();
   managedIdleExit?.start();
+  const engineLog = core.accessor.get(ILogService);
+  if (engineLog.level === 'info' || engineLog.level === 'debug') {
+    try {
+      memorySampler = new EngineMemorySampler({
+        source: new EngineMemory(sessionManager),
+        append: () => appendLogStore.memoryStats?.(),
+        log: engineLog,
+      });
+      memorySampler.start();
+    } catch {
+      memorySampler?.dispose();
+      engineLog.warn('engine memory sampling unavailable');
+    }
+  }
 
   process.on('unhandledRejection', onUnhandledRejection);
   process.on('uncaughtException', onUncaughtException);

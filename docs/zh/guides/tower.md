@@ -62,23 +62,23 @@ Tower 可能把未提交和未跟踪的文件快照到 worker branch 中；创�
 
    Tower 可以随时开关，包括会话进行中。对于支持动态加载工具的模型，`/tower on` 后 Tower 工具会通过 `<tools_added>` 通告下发，并可经 `select_tools` 加载；对于不支持动态加载的模型，会话中注册的工具不会进入模型请求，请改在新会话中使用 Tower。
 
-2. **发送开发目标。** 像平常对话一样输入任务，例如 "把结算文档更新拆成相互独立的 mission，分别测试，只合并通过独立 review 的 branch。" 最好同时说明如何验证、什么情况下算完成。Tower 会初始化 `.tower/`、规划 mission，并在后台启动依赖已经满足的 worker。worker 完成任务或 Tower 收到 inbox 消息时，Tower 就会自动继续处理，不用你反复查询。
+2. **发送开发目标。** 像平常对话一样输入任务，例如“把结算文档更新拆成相互独立的 mission，分别测试，只合并通过独立 review 的 branch。”最好同时说明如何验证、什么情况下算完成。Tower 会初始化 `.tower/`、规划 mission，并在后台启动依赖已经满足的 worker。worker 完成任务或 Tower 收到 inbox 消息时，Tower 就会自动继续处理，不用你反复查询。
 
 3. **让任务在后台推进。** worker 会在各自的 branch 上提交改动。对于 build mission，Tower 会安排独立 reviewer；对于 artifact mission，Tower 会展示交付物供你验收。必要时 Tower 会 rebase，并按依赖顺序合并通过审核的 mission。如果出现审批提示，或 Tower 询问任务范围和优先级，请及时处理。
 
-4. **验收合并结果。** 检查 `git status`、base branch 的提交历史和最终 diff，并运行你关心的测试或验收命令。这些检查只能作为基础保障，不能替代人工验收。
+4. **验收合并结果。** 检查 `git status`、base branch 的提交历史和最终差异，并运行你关心的测试或验收命令。这些检查只能作为基础保障，不能替代人工验收。
 
-5. **清理并退出。** 所有 mission 都已合并或放弃后，先输入 `/tower teardown` 清理可以移除的 mission worktree，再输入 `/tower off` 退出 Tower。不同操作的区别见 [停止、清理与重启](#停止清理与重启)。
+5. **清理并退出。** 所有 mission 都已合并或放弃后，先输入 `/tower teardown` 清理可以移除的 mission worktree，再输入 `/tower off` 退出 Tower。不同操作的区别见 [停止、清理与重启](#停止、清理与重启)。
 
 ## 选择 mission 类型
 
 Tower 支持三种 mission 类型。可以根据 worker 能否写入产物以及关闭 mission 前需要哪些检查来选择。
 
-- **Build（`kind: "build"`）**：为代码改动预留 scope，要求有已提交的 Diff 和独立 clean review，最后执行实际合并。
+- **Build（`kind: "build"`）**：为代码改动预留 scope，要求有已提交的改动和独立 clean review，最后执行实际合并。
 - **Artifact（`kind: "artifact"`）**：常用于模型训练、行业分析等的临时产物交付。交付物先提交，人类确认后即可合入，无需独立 reviewer。
 - **Survey（`kind: "survey"`）**：scope 仅用于说明调查范围，全程只读，最终以 zero-diff 关闭，不需要 review，也不执行 Git merge。
 
-当工作需要读取业务输入并写出交付物时，使用 `artifact`。例如："创建一个 artifact mission 生成季度分析，提交 `reports/q3/summary.html` 和 `reports/q3/data.csv`，然后把这些文件交给我验收。"
+当工作需要读取业务输入并写出交付物时，使用 `artifact`。例如：“创建一个 artifact mission 生成季度分析，提交 `reports/q3/summary.html` 和 `reports/q3/data.csv`，然后把这些文件交给我验收。”
 
 worker 会在预留的 scope 内提交所有交付物，并将 `reports/q3/summary.html` 和 `reports/q3/data.csv` 标记为关键产物；未提交的文件不会参与验收或合并。Tower 展示关键产物和其他已提交文件的数量，需要查看细节时也可以打开完整清单。验收覆盖当前整个 tip，包括未列入关键产物清单的改动。你提出修改时会进入返工，任何新 commit 或 rebase 后都需要重新验收。能否验收合并取决于用户的 merge 意图；权限模式只影响意图不明时 Tower 如何收尾。
 
@@ -116,16 +116,16 @@ kimi-code 重启后，如果改由另一个会话接管当前项目，原会话�
 
 ## 模式互斥与 secondary model
 
-Tower 与 Goal、Plan 和 swarm 模式互斥。进入 Tower 会退出 Plan 或 swarm，并暂停正在运行的 goal；启用 goal、Plan 或 swarm 也会退出 Tower。Tower 的状态会保留在磁盘上，之后可以用 `/tower on` 返回。
+Tower 与 Goal、计划模式和 swarm 互斥。进入 Tower 会退出计划模式或 swarm，并暂停正在运行的 goal；启用 goal、计划模式或 swarm 也会退出 Tower。Tower 的状态会保留在磁盘上，之后可以用 `/tower on` 返回。
 
-`TodoList` 在 Tower 开启期间不可用。进入 Tower 时会清空已有 todo 列表，避免它继续留在界面的待办面板或上下文压缩生成的摘要中；在 Tower 开启期间撤销之前的轮次也不会把它恢复。退出 Tower 后会恢复 `TodoList` 工具，但不会带回已清空的列表。
+`TodoList` 在 Tower 开启期间不可用。进入 Tower 时会清空已有 todo 列表，避免它继续留在界面的待办面板或上下文压缩生成的摘要中；在 Tower 开启期间撤销之前的回合也不会把它恢复。退出 Tower 后会恢复 `TodoList` 工具，但不会带回已清空的列表。
 
 未配置 `[secondary_model]` 时，worker 继承 Tower 当前模型；只配置 1 个候选模型时，新派生的 worker 自动使用该模型；配置 2 个及以上候选模型时，Tower 派生 worker 必须按选择规则从可选模型中指定一个，开启 `follow_main` 时也可以传入 `inherit` 使用 Tower 当前模型。reviewer 则默认继承 Tower 当前模型，让合并门禁的评审与 Tower 保持同一模型；只有显式指定可选别名时，reviewer 才改用其他模型。配置方式见 [subagent 模型池](../configuration/config-files.md#subagent-模型池)。
 
 你也可以通过普通消息为某次新派生明确指定模型。例如，假设 `smart/slow` 已在池内配置：
 
-- "让 worker agent-docs 使用 smart/slow。"
-- "让审查 feat/build-gemm 的 reviewer 使用 smart/slow。"
+- “让 worker agent-docs 使用 smart/slow。”
+- “让审查 feat/build-gemm 的 reviewer 使用 smart/slow。”
 
 配置模型池时，可选值限 `[secondary_model.models]` 中的别名、`providers` 展开的供应商模型，以及开启 `follow_main` 时的 `inherit`（即 Tower 当前模型）。未配置模型池时，显式传入任何 `model` 都会被拒绝，包括只存在于 `[models]` 中的别名。`model` 参数始终可用，单条目池也不例外，reviewer 可用它显式选用池中模型。
 
@@ -135,7 +135,7 @@ Tower 与 Goal、Plan 和 swarm 模式互斥。进入 Tower 会退出 Plan 或 s
 
 worktree 只能隔离写入，不能当作安全沙箱。worker 可以读取仓库内容，并以你的权限运行工具；在 Never Ask 模式下，worker 和 reviewer 不会逐项向你请求审批，但会继承父 profile 的 [`tools` 和 `disallowedTools`](../customization/agents.md#agent-文件格式) 限制，并在执行前拒绝这些工具。如果父 profile 配置了 `tools` 白名单，worker 仍会保留 `TowerExec` 以及 `TowerComplete`、`TowerSend`、`TowerFinding`、`TowerReview`、`TowerMission` 这些 Tower 协议工具名，以便与 Tower 协作汇报；`disallowedTools` 对它们依然生效。Tower worker 没有 `Agent` 工具，不能再派发 subagent。不过，mission 范围和合并检查只是流程约束，不是安全边界。
 
-worker 和 reviewer 都有独立的模型上下文，也会分别消耗 token。Tower 的规划、消息路由、故障恢复和合并轮次还会产生额外消耗。Agent 越多，配额、CPU 和磁盘压力越大。Tower 同时运行的 worker 和 reviewer 合计最多 256 个。`/tower status` 会显示当前数值预算和运行数量，而且不会启动模型轮次。建议先拆少量相互独立的 mission，完成后及时清理 worktree，释放磁盘空间。
+worker 和 reviewer 都有独立的模型上下文，也会分别消耗 token。Tower 的规划、消息路由、故障恢复和合并回合还会产生额外消耗。Agent 越多，配额、CPU 和磁盘压力越大。Tower 同时运行的 worker 和 reviewer 合计最多 256 个。`/tower status` 会显示当前数值预算和运行数量，而且不会启动模型回合。建议先拆少量相互独立的 mission，完成后及时清理 worktree，释放磁盘空间。
 
 ## 下一步
 

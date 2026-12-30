@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { AppApprovalRequest } from '../../../src/renderer/core/api';
+import { toAppEvent, type AppApprovalRequest } from '../../../src/renderer/core/api';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
 import { useKimiEvents } from '../../../src/renderer/client/composables/useKimiEvents';
@@ -10,6 +10,7 @@ import { connectionStore, type SessionWorkBaselineRun } from '../../../src/rende
 import { hostsStore } from '../../../src/renderer/client/stores/hosts';
 import { notificationsStore } from '../../../src/renderer/client/stores/notifications';
 import { sessionAccessStore } from '../../../src/renderer/client/stores/sessionAccess';
+import { sessionViewsStore } from '../../../src/renderer/client/stores/sessionViews';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import { warningsStore } from '../../../src/renderer/client/stores/warnings';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
@@ -21,6 +22,31 @@ function approval(approvalId: string): AppApprovalRequest {
   return { approvalId, sessionId: SID, agentId: 'main', toolCallId: `call-${approvalId}`, toolName: 'Bash', action: 'run', display: null } as AppApprovalRequest;
 }
 
+function sessionUpdated(over: {
+  id?: string;
+  lastPrompt?: string;
+  activity?: 'idle' | 'turn' | 'background';
+  lastTurnOutcome?: 'completed' | 'failed' | 'interrupted';
+} = {}) {
+  return toAppEvent({
+    type: 'session',
+    change: 'updated',
+    event_created_at: '2026-01-01T00:01:00.000Z',
+    session: {
+      id: over.id ?? SID,
+      workspace_id: 'ws',
+      cwd: '/repo',
+      title: 'Session',
+      created_at: '2026-01-01T00:00:00.000Z',
+      updated_at: '2026-01-01T00:01:00.000Z',
+      activity: over.activity ?? 'idle',
+      archived: false,
+      ...(over.lastPrompt === undefined ? {} : { last_prompt: over.lastPrompt }),
+      ...(over.lastTurnOutcome === undefined ? {} : { last_turn_outcome: over.lastTurnOutcome }),
+    },
+  });
+}
+
 beforeEach(() => {
   initClientApi(createFakeKimiWebApi());
   sessionsStore().setSessions([appSession({ id: SID })]);
@@ -30,6 +56,7 @@ afterEach(() => {
   connectionStore().clearSessionWorkBaseline();
   approvalsStore().$resetSession(SID);
   sessionAccessStore().reset();
+  sessionViewsStore().clearUnread(SID);
   warningsStore().resetWarnings();
   sessionsStore().setSessions([]);
   resetKimiClientDeps();
@@ -105,5 +132,56 @@ describe('useKimiEvents', () => {
 
     onEvent({ type: 'sessionAccessChanged', sessionId: SID, writable: true }, { sessionId: SID });
     expect(sessionAccessStore().isReadOnly(SID)).toBe(false);
+  });
+
+  it('clears automatic and manual unread when a session.updated frame brings a new non-empty lastPrompt', () => {
+    sessionsStore().setSessions([appSession({ id: SID, lastPrompt: 'old prompt' })]);
+    sessionViewsStore().markUnread(SID);
+    sessionViewsStore().markManualUnread(SID);
+    const onEvent = useKimiEvents().createOnEventHandler();
+
+    onEvent(sessionUpdated({ lastPrompt: 'new user prompt', activity: 'turn' }), { sessionId: SID });
+
+    expect(sessionViewsStore().unreadBySession[SID]).toBeUndefined();
+  });
+
+  it.each([
+    { name: 'the same lastPrompt', lastPrompt: 'old prompt' },
+    { name: 'an empty lastPrompt', lastPrompt: '' },
+    { name: 'whitespace only', lastPrompt: '   ' },
+    { name: 'no lastPrompt field', lastPrompt: undefined },
+  ])('keeps unread when a session.updated frame carries $name', ({ lastPrompt }) => {
+    sessionsStore().setSessions([appSession({ id: SID, lastPrompt: 'old prompt' })]);
+    sessionViewsStore().markUnread(SID);
+    const onEvent = useKimiEvents().createOnEventHandler();
+
+    onEvent(sessionUpdated({ lastPrompt, activity: 'turn' }), { sessionId: SID });
+
+    expect(sessionViewsStore().unreadBySession[SID]).toBe(true);
+  });
+
+  it('keeps unread when a session.updated snapshot with a historical lastPrompt arrives before the session is loaded', () => {
+    sessionsStore().setSessions([]);
+    sessionViewsStore().markUnread(SID);
+    const onEvent = useKimiEvents().createOnEventHandler();
+
+    onEvent(sessionUpdated({ lastPrompt: 'historical user prompt', activity: 'turn' }), { sessionId: SID });
+
+    expect(sessionViewsStore().unreadBySession[SID]).toBe(true);
+  });
+
+  it('keeps unread after interruption when an unparked background session is resent with identical prompt text (known snapshot boundary)', () => {
+    sessionsStore().setSessions([appSession({ id: SID, lastPrompt: 'same prompt' })]);
+    sessionViewsStore().markManualUnread(SID);
+    const onEvent = useKimiEvents().createOnEventHandler();
+
+    onEvent(sessionUpdated({ lastPrompt: 'same prompt', activity: 'turn' }), { sessionId: SID });
+    expect(sessionViewsStore().unreadBySession[SID]).toBe(true);
+
+    onEvent(
+      sessionUpdated({ lastPrompt: 'same prompt', activity: 'idle', lastTurnOutcome: 'interrupted' }),
+      { sessionId: SID },
+    );
+    expect(sessionViewsStore().unreadBySession[SID]).toBe(true);
   });
 });

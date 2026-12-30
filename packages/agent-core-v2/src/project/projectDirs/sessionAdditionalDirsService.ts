@@ -10,6 +10,7 @@ import type {
   SessionAddDirInput,
   SessionAddDirResult,
 } from '#/session/additionalDirs/additionalDirs';
+import type { SessionWarningEntry } from '#/session/additionalDirs/sessionWarnings';
 import type { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import type { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 
@@ -56,9 +57,22 @@ export class SessionAdditionalDirsService implements ISessionAdditionalDirs {
     return this.unavailable;
   }
 
-  get missingWarning(): string | undefined {
-    if (this.unavailable.length === 0) return undefined;
-    return `Skipped additional directories that could not be opened: ${this.unavailable.join(', ')}. They stay saved with this session and are tried again the next time it is resumed.`;
+  get missingWarning(): SessionWarningEntry | undefined {
+    const project = this.project.skippedDirs;
+    if (project.length === 0 && this.unavailable.length === 0) return undefined;
+    const paths = new Map(project.map((path) => [workspaceRootKey(path), path]));
+    const session = this.unavailable.map((path) => paths.get(workspaceRootKey(path)) ?? path);
+    const skipped = [...new Set([...project, ...session])];
+    const recovery = [
+      ...(project.length ? ['Reload the project after restoring directories listed in local.toml.'] : []),
+      ...(session.length ? ['Directories saved with this session are retried the next time it is resumed.'] : []),
+    ].join(' ');
+    return {
+      code: 'additional-dirs-missing',
+      severity: 'warning',
+      details: { project_paths: [...project], session_paths: session },
+      message: `Skipped additional directories that could not be opened: ${skipped.join(', ')}. ${recovery}`,
+    };
   }
 
   async restore(saved: readonly string[], mode: AdditionalDirsMode): Promise<void> {

@@ -262,6 +262,54 @@ describe('event adapter (projects SDK events into the legacy Webview contract)',
     });
   });
 
+  it('carries a structured plan display from ExitPlanMode start into its result', () => {
+    const started = adaptSdkEvent(createEventAdapterState(), {
+      type: 'tool.call.started',
+      sessionId: 'session-1',
+      origin: 'loop',
+      agentId: 'main',
+      turnId: 7,
+      toolCallId: 'plan-1',
+      name: 'ExitPlanMode',
+      args: {},
+      display: {
+        kind: 'plan_review',
+        plan: '# Ship it\n\n- step one',
+        path: '/workspace/.kimi/plans/ship-it.md',
+        options: [
+          { label: 'Fast', description: 'Skip docs' },
+          { label: 'Safe', description: 'Write docs' },
+        ],
+      },
+    });
+    const finished = adaptSdkEvent(started.state, {
+      type: 'tool.result',
+      sessionId: 'session-1',
+      origin: 'loop',
+      agentId: 'main',
+      turnId: 7,
+      toolCallId: 'plan-1',
+      output: 'Exited plan mode.',
+    });
+
+    expect(finished.event).toMatchObject({
+      type: 'ToolResult',
+      payload: {
+        return_value: {
+          display: [{
+            type: 'plan',
+            plan: '# Ship it\n\n- step one',
+            path: '/workspace/.kimi/plans/ship-it.md',
+            options: [
+              { label: 'Fast', description: 'Skip docs' },
+              { label: 'Safe', description: 'Write docs' },
+            ],
+          }],
+        },
+      },
+    });
+  });
+
   it('emits snake-case status fields when agent status changes', () => {
     const result = adaptSdkEvent(createEventAdapterState(), {
       type: 'agent.status.updated',

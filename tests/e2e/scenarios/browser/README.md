@@ -8,6 +8,7 @@ agent 控制 Desktop 内置浏览器时用户守得住的边界：用户接管�
 
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
+| `agent-download-keeps-the-existing-file` | 用户把 agent 下载上限设为 100 MB。收据与已有文件同名，两个文件都保留。第二个下载中途超过上限，浏览器断开连接并清理残片，模型知道原因 | #5079 的 `downloads-and-print`，旧套件在 #6137 退役 | 使用临时 Downloads。核对站点断流、浏览器交给模型的记录及目录全部文件名和内容。站点不预告压缩包大小，在本机回环最多发送 101 MiB。 |
 | `allow-once-uploads-only-the-selected-receipt` | 同名同大小文件中，页面拿到的是获批的外部文件。原页再次请求同一文件时需要重新批准，拒绝后没有第二次接收 | 延伸 #6069 工作区外上传审批 | 测试页在浏览器里计算样本 batch-02 的 SHA-256 并清空选择框。先等待站点收到选择记录，再读页面摘要。两次都检查审批和实际接收次数。 |
 | `taking-over-prevents-the-next-browser-action` | 模型打开并读 Save 页面，回合结束后控制工具栏消失；下一回合模型重新拿到标签、在点击前挂起，用户接管后点击被拒绝，服务端保存次数为零，模型收到 BROWSER_USER_TAKEOVER，后续回复显示出来 | #6069 | 契约：回合结束就交还浏览器；接管立即阻止本回合的后续操作，模型必须知道原因。现状：Agent is in control 工具栏和 Take over 按钮的文案。造景：页面、提示词和回复 |
 | `outside-workspace-uploads-need-user-approval` | 工作区文件直接上传；工作区外文件先返回 WAITING_FOR_USER，拒绝时页面收不到文件且模型知道已拒绝，允许一次时服务端只收到获批文件名；源文件不变 | #6069 | 契约：未批准的文件不能到页面，批准必须对应完整路径，决定交给模型。现状：Allow upload?、Allow once、Deny 文案。造景：文件名、内容、回复；工作区外的文件放在测试根目录的 `outside/`，不在工作区、用户目录和下载目录里，各平台都必须问用户 |
@@ -39,10 +40,11 @@ agent 控制 Desktop 内置浏览器时用户守得住的边界：用户接管�
 - 控制交还用户时页面打开的文件系统选择器被吞、提示用户重试：要故意让主进程的 CDP 调用失败才能造出来，由 `browser-page-dialogs.test.ts` 守着。
 - 站点设置页（`Site settings`）里列出站点、把定位改回 `Ask`：由本组迁移时新增的 `apps/desktop/tests/renderer/browser-sites-panel.test.ts` 守着；站点菜单里的系统权限提示、删除后显示清空的站点由 `browser-site-info.test.ts` 守着，选择按规范化的站点保存由 `browser-sites.test.ts` 的 `persists permission choices by canonical origin` 守着；新 E2E 只看页面真正拿到的权限和数据。
 - 本地页面读剪贴板、子框架写剪贴板仍被拒：`apps/desktop/tests/main/browser/browser-sites.test.ts`。
-- 下载：macOS 上 Electron 不认测试设的 `HOME`，agent 下载会写进开发者真实的下载目录；换目录只能走原生选择框，新 E2E 不给原生对话框注入回答，所以这里没有下载场景，旧用例 `downloads-and-print` 也已删除。落盘、上限、归属、残片清理由 `browser-view.test.ts` 守着，它用替身代替 Electron 和文件系统，真实 Chromium 把下载写到磁盘这一段没有测试。迟到的 agent 下载在下一回合提醒里怎么写，由 `browser-dialog-reminder.test.ts` 守着。打印被拒在上面的场景里，接管后交给原生打印由 `browser-page-dialogs.test.ts` 守着。
+- 下载位置的原生选择、另存为、在文件管理器里显示由主进程测试覆盖。已知大小的超限请求在写盘前拦下，见 `browser-view.test.ts`。迟到的下载在下一回合的提醒见 `browser-dialog-reminder.test.ts`。
 
 ## 红了先看
 
+- Electron 的下载目录必须与当前测试的临时目录一致。驱动在启动时核对，缺少回执或目录不符会直接失败。不要改用本机默认下载目录。
 - 接管之后仍有保存，或拒绝的文件出现在服务端：按数据安全回归处理，不改断言。
 - tabId、dialogId、snapshotId 或 ref 提取失败：报错包含模型收到的工具原文，先核对 TOON 格式与浏览器工具结果。
 - 站点只监听回环地址，断言读取服务器记录；不通过网页 DOM 或测试专用产品接口证明上传成功。

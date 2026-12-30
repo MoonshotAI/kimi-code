@@ -69,6 +69,7 @@ export interface InProcessEntry extends KapEntry {
 }
 
 const BASE_CONFIG: KimiConfig = {
+  promptPrediction: { enabled: false },
   extra: { model_catalog: { refresh_on_start: false, refresh_interval_ms: 0 } },
 };
 

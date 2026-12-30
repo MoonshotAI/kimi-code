@@ -663,7 +663,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
         disallowedTools: [],
       });
 
-      discovery.retire({ from: 'acme/current', to: 'acme/next' });
+      discovery.retire({ from: 'acme/current', to: 'acme/next', fromDisplayName: 'Current' });
 
       expect(loop.getModel()).toBe('acme/next');
       expect(loop.data().thinkingLevel).toBe('high');
@@ -673,7 +673,7 @@ describe('AgentProfileService (wire-backed config.update)', () => {
       const loop = (await createRetiredAgent()).get(IAgentLoopService);
       await loop.setModel('acme/other');
 
-      discovery.retire({ from: 'acme/current', to: 'acme/next' });
+      discovery.retire({ from: 'acme/current', to: 'acme/next', fromDisplayName: 'Current' });
 
       expect(loop.getModel()).toBe('acme/other');
     });

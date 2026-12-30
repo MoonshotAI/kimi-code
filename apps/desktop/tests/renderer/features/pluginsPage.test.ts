@@ -13,6 +13,7 @@ import {
   requestMarketplaceFocus,
   requestPluginDetailsFocus,
   requestPluginsInstalledListFocus,
+  useExtensionsNavigation,
   usePlugins,
   useSkills,
   useMcpAuthorization,
@@ -22,7 +23,17 @@ import {
   type PluginViewModel,
 } from '../../../src/renderer/client/composables';
 import { onToast } from '../../../src/renderer/client/client';
+import { initClientApi } from '../../../src/renderer/client/client/api';
 import { setProductTracker } from '../../../src/renderer/client/contracts';
+import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
+import PluginSandboxStage from '../../../src/renderer/components/plugins/PluginSandboxStage.vue';
+import {
+  __resetUiPluginHostForTests,
+  attachUiPluginPort,
+  registerUiPluginMetadata,
+  useUiPlugins,
+  type UiPluginHostViewKind,
+} from '../../../src/renderer/client/plugins';
 
 const fakes = vi.hoisted(() => ({
   current: null as unknown as ReturnType<typeof usePlugins>,
@@ -250,6 +261,7 @@ function makePlugins(rows: PluginViewModel[]): ReturnType<typeof usePlugins> {
       marketplace: installedRows.value.filter((item) => installedGroup(item) === 'marketplace'),
     })),
     loadPluginCapabilities: vi.fn(async () => ({ skills: [], mcpServers: [] })),
+    approvePendingPermissions: vi.fn(async () => undefined),
     probeSupport: vi.fn(async () => {}),
     clearRowErrors: vi.fn(() => {
       state.rowErrors = {};
@@ -280,7 +292,7 @@ function makePlugins(rows: PluginViewModel[]): ReturnType<typeof usePlugins> {
     setupCapability: vi.fn(async () => 'installed' as const),
     remove: vi.fn(async () => {}),
     setEnabled: vi.fn(async () => {}),
-    busyKey: (id: string, action: 'install' | 'remove' | 'toggle') => `${id}:${action}`,
+    busyKey: (id: string, action: 'install' | 'remove' | 'toggle' | 'governance') => `${id}:${action}`,
   };
 }
 
@@ -311,6 +323,7 @@ beforeEach(() => {
 
 afterEach(() => {
   stopToastListener?.();
+  __resetUiPluginHostForTests();
   setProductTracker({ track: () => {} });
   app?.unmount();
   app = null;
@@ -416,15 +429,37 @@ async function openAddPluginDialog(label = 'Add plugin'): Promise<void> {
 describe('ExtensionsView', () => {
   it('opens on the marketplace tab by default and switches to installed or marketplace on focus requests', async () => {
     await mountPanel('en');
-    expect(host.querySelector('.ext-page-tab.is-active')?.textContent?.trim()).toBe('Marketplace');
+    expect(host.querySelector('.ui-page-tabs__tab.is-on')?.textContent?.trim()).toBe('Marketplace');
 
     requestPluginsInstalledListFocus();
     await settle();
-    expect(host.querySelector('.ext-page-tab.is-active')?.textContent?.trim()).toBe('Installed');
+    expect(host.querySelector('.ui-page-tabs__tab.is-on')?.textContent?.trim()).toBe('Installed');
 
     requestMarketplaceFocus();
     await settle();
-    expect(host.querySelector('.ext-page-tab.is-active')?.textContent?.trim()).toBe('Marketplace');
+    expect(host.querySelector('.ui-page-tabs__tab.is-on')?.textContent?.trim()).toBe('Marketplace');
+  });
+
+  it('returns to the marketplace home with details closed when extensions is opened from the entry', async () => {
+    rowData.push(row('cloudbase', { catalogEntry: entry('cloudbase', 'CloudBase'), displayName: 'CloudBase' }));
+    await mountPanel('en');
+
+    clickButton('Installed');
+    await settle();
+    expect(host.querySelector('.ui-page-tabs__tab.is-on')?.textContent?.trim()).toBe('Installed');
+
+    useExtensionsNavigation().openExtensions();
+    await settle();
+    expect(host.querySelector('.ui-page-tabs__tab.is-on')?.textContent?.trim()).toBe('Marketplace');
+
+    host.querySelector<HTMLButtonElement>('[data-plugin-row="cloudbase"]')!.click();
+    await settle();
+    expect(host.querySelector('.plugin-details__name')?.textContent).toBe('CloudBase');
+
+    useExtensionsNavigation().openExtensions();
+    await settle();
+    expect(host.querySelector('.plugin-details')).toBeNull();
+    expect(host.querySelector('.ui-page-tabs__tab.is-on')?.textContent?.trim()).toBe('Marketplace');
   });
 
   it('opens a plugin detail once the marketplace finishes loading', async () => {
@@ -464,7 +499,7 @@ describe('ExtensionsView', () => {
 
     const pluginRow = host.querySelector<HTMLElement>('[data-plugin-row="acme-org"]')!;
     const managedRow = pluginRow.closest<HTMLElement>('.ext-item')!;
-    expect(pluginRow.textContent).toContain('Enterprise');
+    expect([...managedRow.querySelectorAll('.ext-tag')].map((tag) => tag.textContent?.trim())).toEqual(['Enterprise']);
     expect(host.querySelector('[data-origin="managed"]')?.contains(pluginRow)).toBe(true);
     const sectionTitles = [...host.querySelectorAll<HTMLElement>('.pp-installed-section')]
       .filter((section) => section.style.display !== 'none')
@@ -481,7 +516,9 @@ describe('ExtensionsView', () => {
       .click();
     await settle();
     expect(host.querySelector('.plugin-details')?.textContent).toContain('Acme Org');
-    expect(host.querySelector('.plugin-details')?.textContent).toContain('Enterprise');
+    expect(
+      [...host.querySelectorAll('.plugin-details__name-line .ui-badge')].map((badge) => badge.textContent?.trim()),
+    ).toEqual(['Enterprise']);
     expect(host.querySelector('.plugin-details__tagline')?.textContent?.trim()).toBe('Organization standards');
     const detailsToggle = host.querySelector<HTMLButtonElement>('.plugin-details .plugin-actions [role="switch"]');
     expect(detailsToggle?.disabled).toBe(true);
@@ -498,7 +535,7 @@ describe('ExtensionsView', () => {
     );
     await mountPanel();
     expect(
-      [...host.querySelectorAll<HTMLButtonElement>('.ext-page-tab')].map((tab) => tab.textContent?.trim()),
+      [...host.querySelectorAll<HTMLButtonElement>('.ui-page-tabs__tab')].map((tab) => tab.textContent?.trim()),
     ).toEqual(['Marketplace', 'Installed']);
     expect(host.querySelector('.ext-subbar')).toBeNull();
     app?.unmount();
@@ -544,7 +581,7 @@ describe('ExtensionsView', () => {
     await mountPanel();
 
     const topTabLabels = () =>
-      [...host.querySelectorAll<HTMLButtonElement>('.ext-page-tab')].map((tab) => tab.textContent?.trim());
+      [...host.querySelectorAll<HTMLButtonElement>('.ui-page-tabs__tab')].map((tab) => tab.textContent?.trim());
     expect(topTabLabels()).toEqual(['Marketplace', 'Team Catalog', 'Staging Catalog', 'Installed']);
     expect(host.querySelector('.ext-subbar')).toBeNull();
     const publicSectionTitles = [...host.querySelectorAll<HTMLElement>('.pp-section')]
@@ -590,7 +627,7 @@ describe('ExtensionsView', () => {
     expect(host.querySelectorAll('.ext-item')).toHaveLength(0);
     expect(host.querySelector('.ext-search-empty__title')?.textContent).toBe('No matching plugins');
 
-    host.querySelector<HTMLButtonElement>('.ext-search__clear')!.click();
+    host.querySelector<HTMLButtonElement>('.ext-search .ui-search-clear')!.click();
     await settle();
     const sprintRowButton = host.querySelector<HTMLButtonElement>('[data-plugin-row="sprint-board"]')!;
     sprintRowButton.click();
@@ -602,7 +639,7 @@ describe('ExtensionsView', () => {
     );
     host.querySelector<HTMLButtonElement>('.plugin-details__header [aria-label="Back"]')!.click();
     await settle();
-    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Team Catalog');
+    expect(host.querySelector('.ui-page-tabs__tab[aria-selected="true"]')?.textContent?.trim()).toBe('Team Catalog');
     expect((document.activeElement as HTMLElement)?.dataset.pluginRow).toBe('sprint-board');
 
     clickButton('Staging Catalog');
@@ -617,7 +654,7 @@ describe('ExtensionsView', () => {
     customGroupData.splice(1, 1);
     await settle();
     expect(topTabLabels()).toEqual(['Marketplace', 'Team Catalog', 'Installed']);
-    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Marketplace');
+    expect(host.querySelector('.ui-page-tabs__tab[aria-selected="true"]')?.textContent?.trim()).toBe('Marketplace');
   });
 
   it('renders a ready custom marketplace tab immediately while the public catalog is still loading or unavailable', async () => {
@@ -736,7 +773,7 @@ describe('ExtensionsView', () => {
     await settle();
     expect(fakes.copyText).toHaveBeenLastCalledWith('https://plugins.example.com/?install=demo-board');
     expect(fakes.toast).toHaveBeenLastCalledWith(
-      expect.objectContaining({ variant: 'success', title: 'Share link copied' }),
+      expect.objectContaining({ tone: 'success', title: 'Share link copied' }),
       undefined,
     );
 
@@ -761,13 +798,28 @@ describe('ExtensionsView', () => {
     await settle();
     expect(fakes.copyText).toHaveBeenLastCalledWith(remoteShareLink);
     expect(fakes.toast).toHaveBeenLastCalledWith(
-      expect.objectContaining({ variant: 'danger', title: 'Failed to copy the share link' }),
+      expect.objectContaining({ tone: 'danger', title: 'Failed to copy the share link' }),
       undefined,
     );
 
     const localItem = await openMenu('local-kit');
     expect(localItem.querySelector('.plugin-actions__menu')).not.toBeNull();
     expect(localItem.querySelector('[data-testid="plugin-menu-copy-share-link"]')).toBeNull();
+  });
+
+  it('renders the Extensions title above the sticky header on the list view', async () => {
+    rowData.push(
+      row('vercel', {
+        catalogEntry: entry('vercel', 'Vercel'),
+        displayName: 'Vercel',
+      }),
+    );
+    await mountPanel();
+
+    const title = host.querySelector('.ext-body > .ext-container--title > .ext-page-title');
+    expect(title?.textContent?.trim()).toBe('Extensions');
+    const fixed = host.querySelector('.ext-fixed')!;
+    expect(title!.compareDocumentPosition(fixed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('shows marketplace suggestions first and filters rows on Enter', async () => {
@@ -907,7 +959,7 @@ describe('ExtensionsView', () => {
       }),
     );
     await mountPanel();
-    const pageTabs = [...host.querySelectorAll<HTMLButtonElement>('.ext-page-tab')];
+    const pageTabs = [...host.querySelectorAll<HTMLButtonElement>('.ui-page-tabs__tab')];
     expect(pageTabs.map((tab) => tab.textContent?.trim())).toEqual(['Marketplace', 'Installed']);
     const input = host.querySelector<HTMLInputElement>('.ext-search input')!;
 
@@ -1075,6 +1127,111 @@ describe('ExtensionsView', () => {
     );
   });
 
+  it('renders declared hooks below skills with timeout and command', async () => {
+    rowData.push(row('guard-plugin', {
+      catalogEntry: entry('guard-plugin', 'Guard Plugin'),
+      displayName: 'Guard Plugin',
+    }));
+    await mountPanel('zh');
+    vi.mocked(plugins.loadPluginCapabilities).mockResolvedValue({
+      skills: [{
+        name: 'security-audit',
+        displayName: '安全审计技能',
+        description: '扫描工作区依赖风险',
+      }],
+      mcpServers: [],
+      hooks: [
+        { event: 'PreToolUse', matcher: 'Bash', command: 'node ./hooks/check.mjs', timeout: 5 },
+        { event: 'SessionStart', command: './hooks/context.sh' },
+      ],
+    });
+
+    clickButton('Guard Plugin');
+    await settle();
+
+    const group = host.querySelector('[data-testid="plugin-hooks-group"]');
+    expect(group?.textContent).toContain('Hooks');
+    expect(group?.textContent).toContain('PreToolUse');
+    expect(group?.textContent).toContain('超时 5s');
+    expect(group?.textContent).toContain('Bash');
+    const firstRowTitle = group?.querySelector('.ext-item__title')?.textContent ?? '';
+    expect(firstRowTitle.indexOf('Bash')).toBeGreaterThanOrEqual(0);
+    expect(firstRowTitle.indexOf('Bash')).toBeLessThan(firstRowTitle.indexOf('超时 5s'));
+    expect(group?.textContent).toContain('node ./hooks/check.mjs');
+    expect(group?.textContent).toContain('SessionStart');
+    expect(group?.textContent).toContain('超时 30s');
+    expect(group?.textContent).toContain('./hooks/context.sh');
+    const capabilitiesText = host.querySelector('.plugin-capabilities')?.textContent ?? '';
+    expect(capabilitiesText.indexOf('安全审计技能')).toBeLessThan(capabilitiesText.indexOf('node ./hooks/check.mjs'));
+  });
+
+  it('authorizes local process trust from the hooks section', async () => {
+    const untrustedGovernance: NonNullable<AppPluginSummary['uiGovernance']> = {
+      pluginId: 'guard-local',
+      trustLevel: 'local-process',
+      localProcessTrusted: false,
+      declaredPermissions: {},
+      grantedPermissions: {},
+      pendingPermissions: {},
+      hasPendingPermissions: false,
+      disabledCapabilities: [],
+      effectivePermissions: {},
+      scopeMode: 'all',
+      enabledWorkspaceIds: [],
+      settingsSchema: [],
+      settings: {},
+      secretSetKeys: [],
+      dataDirBytes: 0,
+    };
+    rowData.push(row('guard-local', {
+      installedPlugin: installed('guard-local', 'custom', {
+        trustLevel: 'local-process',
+        hookCount: 1,
+        uiGovernance: untrustedGovernance,
+      }),
+      displayName: 'Guard Local',
+    }));
+    await mountPanel('zh', (shelf) => {
+      vi.mocked(shelf.approvePendingPermissions).mockImplementation(async (id, opts) => {
+        const target = rowData.find((item) => item.id === id)?.installedPlugin;
+        if (target === undefined) return undefined;
+        target.uiGovernance = {
+          ...untrustedGovernance,
+          localProcessTrusted: opts?.localProcessTrusted === true,
+        };
+        return target.uiGovernance;
+      });
+      vi.mocked(shelf.loadPluginCapabilities).mockResolvedValue({
+        skills: [],
+        mcpServers: [],
+        trustLevel: 'local-process',
+        hooks: [{ event: 'PreToolUse', matcher: 'Bash', command: 'node ./hooks/check.mjs', timeout: 5 }],
+      });
+    });
+
+    requestPluginsInstalledListFocus();
+    await settle();
+    clickButton('Guard Local');
+    await settle();
+
+    const group = host.querySelector('[data-testid="plugin-hooks-group"]');
+    expect(group?.textContent).toContain('未生效');
+    expect(group?.textContent).toContain('node ./hooks/check.mjs');
+
+    host.querySelector<HTMLButtonElement>('[data-testid="plugin-hooks-authorize-btn"]')?.click();
+    await settle();
+
+    const checkbox = document.body.querySelector<HTMLElement>('[data-testid="plugin-local-process-checkbox"]');
+    const checkboxInput = checkbox?.querySelector<HTMLInputElement>('input[type="checkbox"]') ?? checkbox;
+    checkboxInput?.click();
+    await settle();
+    document.body.querySelector<HTMLButtonElement>('[data-testid="plugin-permission-confirm"]')?.click();
+    await settle();
+
+    expect(plugins.approvePendingPermissions).toHaveBeenCalledWith('guard-local', { localProcessTrusted: true });
+    expect(group?.textContent).toContain('生效中');
+  });
+
   it('retries capability loading in place after a failure', async () => {
     rowData.push(row('vercel', {
       catalogEntry: entry('vercel', 'Vercel'),
@@ -1147,7 +1304,7 @@ describe('ExtensionsView', () => {
 
     host.querySelector<HTMLButtonElement>('.plugin-details__header [aria-label="Back"]')!.click();
     await settle();
-    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Installed');
+    expect(host.querySelector('.ui-page-tabs__tab[aria-selected="true"]')?.textContent?.trim()).toBe('Installed');
   });
 
   it('keeps installed details selected when catalog rows change ids', async () => {
@@ -1260,7 +1417,7 @@ describe('ExtensionsView', () => {
     await settle();
 
     expect(host.querySelector('.plugin-details')).toBeNull();
-    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Marketplace');
+    expect(host.querySelector('.ui-page-tabs__tab[aria-selected="true"]')?.textContent?.trim()).toBe('Marketplace');
   });
 
   it('shows marketplace error states for refresh failure, unavailable catalog, and initial load failure', async () => {
@@ -1280,7 +1437,7 @@ describe('ExtensionsView', () => {
     expect(plugins.refresh).toHaveBeenCalledWith(true);
     expect(lastToast()).toMatchObject({
       layout: 'bar',
-      variant: 'danger',
+      tone: 'danger',
       title: '刷新失败',
       actions: [expect.objectContaining({ label: '重试' })],
     });
@@ -1322,15 +1479,41 @@ describe('ExtensionsView', () => {
     plugins.state.catalogError = rejected;
     plugins.state.catalogErrorKind = 'other';
     await settle();
-    expect(host.querySelector('.ext-load-error__raw-text')?.textContent).toBe(rejected);
+    expect(host.querySelector('.ext-load-error__raw .ui-log-block__content')?.textContent).toBe(rejected);
     expect([...host.querySelectorAll<HTMLButtonElement>('.ext-load-error__actions button')].map((button) => button.textContent?.trim()))
       .toEqual(['重试']);
 
     fakes.copyText.mockClear();
-    host.querySelector<HTMLButtonElement>('.ext-load-error__copy')!.click();
+    host.querySelector<HTMLButtonElement>('.ext-load-error__raw .ui-log-block__copy')!.click();
     await settle();
     expect(fakes.copyText).toHaveBeenCalledWith(rejected);
-    expect(lastToast()).toMatchObject({ variant: 'success', title: '已复制错误信息' });
+    expect(lastToast()).toMatchObject({ tone: 'success', title: '已复制错误信息' });
+  });
+
+  it('keeps focus on the header refresh button with busy semantics while a refresh is in flight', async () => {
+    await mountPanel('zh');
+    vi.mocked(plugins.refresh).mockClear();
+    const pending = Promise.withResolvers<void>();
+    vi.mocked(plugins.refresh).mockImplementationOnce(() => pending.promise);
+
+    const refreshBtn = host.querySelector<HTMLButtonElement>('[aria-label="刷新"]')!;
+    refreshBtn.focus();
+    refreshBtn.click();
+    await nextTick();
+
+    expect(plugins.refresh).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(refreshBtn);
+    expect(refreshBtn.getAttribute('aria-busy')).toBe('true');
+    expect(refreshBtn.getAttribute('aria-disabled')).toBe('true');
+
+    refreshBtn.click();
+    expect(plugins.refresh).toHaveBeenCalledTimes(1);
+
+    pending.resolve();
+    await settle();
+    refreshBtn.click();
+    await settle();
+    expect(plugins.refresh).toHaveBeenCalledTimes(2);
   });
 
   it('shows a centered empty hint in the custom group when only marketplace plugins are installed', async () => {
@@ -1411,7 +1594,7 @@ describe('ExtensionsView', () => {
     expect(details.querySelector('.plugin-details__version')).toBeNull();
     expect(details.querySelector('.plugin-details__current-version')?.textContent?.trim()).toBe('v2.0.0');
     expect(fakes.toast).toHaveBeenCalledWith(
-      expect.objectContaining({ variant: 'success', title: 'Updated CloudBase to v2.0.0', duration: 3_000 }),
+      expect.objectContaining({ tone: 'success', title: 'Updated CloudBase to v2.0.0', duration: 3_000 }),
       undefined,
     );
 
@@ -1446,8 +1629,12 @@ describe('ExtensionsView', () => {
     await settle();
 
     const brokenRow = host.querySelector<HTMLElement>('[data-plugin-row="broken-scripts"]')!.closest('.ext-item')!;
-    const brokenIcon = brokenRow.querySelector<HTMLElement>('.plugin-actions__broken-icon')!;
-    expect(brokenIcon.getAttribute('aria-label')).toBe('插件文件已损坏，无法使用。需要重新安装或修复插件');
+    const title = brokenRow.querySelector<HTMLElement>('.ext-item__title')!;
+    expect(title.children[0]?.classList.contains('ext-item__name')).toBe(true);
+    const brokenIcon = title.children[1]?.querySelector<HTMLElement>('.plugin-broken-badge');
+    expect(brokenIcon?.getAttribute('role')).toBe('img');
+    expect(brokenIcon?.getAttribute('tabindex')).toBe('0');
+    expect(brokenIcon?.getAttribute('aria-label')).toBe('插件文件已损坏，无法使用。需要重新安装或修复插件');
     const rowSwitch = brokenRow.querySelector<HTMLButtonElement>('[role="switch"]')!;
     expect(rowSwitch.getAttribute('aria-checked')).toBe('false');
     expect(rowSwitch.disabled).toBe(true);
@@ -1456,7 +1643,10 @@ describe('ExtensionsView', () => {
     host.querySelector<HTMLButtonElement>('[data-plugin-row="broken-scripts"]')!.click();
     await settle();
     expect(host.querySelector('.plugin-details__path')?.textContent).toBe('~/code/my-scripts');
-    expect(host.querySelector('.plugin-details .plugin-actions__broken-icon')).not.toBeNull();
+    const detailNameLine = host.querySelector<HTMLElement>('.plugin-details__name-line')!;
+    expect(detailNameLine.children[0]?.classList.contains('plugin-details__name')).toBe(true);
+    expect(detailNameLine.children[1]?.querySelector('.plugin-broken-badge')?.getAttribute('aria-label'))
+      .toBe('插件文件已损坏，无法使用。需要重新安装或修复插件');
     const detailSwitch = host.querySelector<HTMLButtonElement>('.plugin-details [role="switch"]')!;
     expect(detailSwitch.getAttribute('aria-checked')).toBe('false');
     expect(detailSwitch.disabled).toBe(true);
@@ -1562,8 +1752,77 @@ describe('ExtensionsView', () => {
 
     expect(plugins.installSource).toHaveBeenCalledWith('https://example.test/custom.zip');
     expect(customDialog()).toBeNull();
-    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent).toContain('Installed');
+    expect(host.querySelector('.ui-page-tabs__tab[aria-selected="true"]')?.textContent).toContain('Installed');
     expect(host.querySelector('[data-origin="custom"]')?.textContent).toContain('Custom plugin');
+  });
+
+  it('lands on the Installed plugins tab after a custom install even if MCP was selected earlier', async () => {
+    await mountPanel();
+    clickButton('Installed');
+    await settle();
+    clickButton('MCP');
+    await settle();
+    clickButton('Marketplace');
+    await settle();
+
+    await openAddPluginDialog();
+    await settle();
+    const input = customDialog()!.querySelector<HTMLInputElement>('input')!;
+    await setInput(input, 'https://example.test/custom.zip');
+    customDialog()!.querySelector<HTMLFormElement>('.pp-custom-form')!.dispatchEvent(
+      new Event('submit', { bubbles: true, cancelable: true }),
+    );
+    await settle();
+
+    expect(host.querySelector('.ui-page-tabs__tab[aria-selected="true"]')?.textContent).toContain('Installed');
+    expect(host.querySelector('.ext-kind-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Plugins');
+  });
+
+  it('clears a previous installed plugins search filter after a custom install', async () => {
+    rowData.push(row('supa-plugin', {
+      catalogEntry: entry('supa-plugin', 'Supa Plugin'),
+      installedPlugin: installed('supa-plugin', 'marketplace', { displayName: 'Supa Plugin' }),
+      displayName: 'Supa Plugin',
+    }));
+    await mountPanel();
+    clickButton('Installed');
+    await settle();
+    const search = host.querySelector<HTMLInputElement>('.ext-search input')!;
+    await setInput(search, 'supa');
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await settle();
+    expect(search.value).toBe('supa');
+
+    clickButton('Marketplace');
+    await settle();
+    await openAddPluginDialog();
+    await settle();
+    const input = customDialog()!.querySelector<HTMLInputElement>('input')!;
+    await setInput(input, 'https://example.test/custom.zip');
+    customDialog()!.querySelector<HTMLFormElement>('.pp-custom-form')!.dispatchEvent(
+      new Event('submit', { bubbles: true, cancelable: true }),
+    );
+    await settle();
+
+    expect(host.querySelector('.ext-kind-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Plugins');
+    expect(host.querySelector<HTMLInputElement>('.ext-search input')?.value).toBe('');
+    expect(host.querySelector('[data-origin="custom"]')?.textContent).toContain('Custom plugin');
+  });
+
+  it('lands on the Installed plugins sub-tab when navigation requests the installed tab', async () => {
+    await mountPanel();
+    clickButton('Installed');
+    await settle();
+    clickButton('MCP');
+    await settle();
+    clickButton('Marketplace');
+    await settle();
+
+    useExtensionsNavigation().openExtensions({ tab: 'installed' });
+    await settle();
+
+    expect(host.querySelector('.ui-page-tabs__tab[aria-selected="true"]')?.textContent).toContain('Installed');
+    expect(host.querySelector('.ext-kind-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Plugins');
   });
 
   it('asks to overwrite when a custom install matches an installed plugin and keeps the input on cancel', async () => {
@@ -1600,12 +1859,18 @@ describe('ExtensionsView', () => {
     expect(confirm()?.textContent).toContain('v2.0.0 | ZIP URL');
     expect(confirm()?.textContent).toContain('v1.0.0 | From marketplace');
 
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_overwrite_dialog', { target_type: 'plugin', action: 'view' });
+
     [...confirm()!.querySelectorAll<HTMLButtonElement>('button')]
       .find((item) => item.textContent?.trim() === 'Cancel')!
       .click();
     await settle();
     expect(confirm()).toBeUndefined();
     expect(customDialog()?.querySelector('input')?.value).toBe('https://example.test/team-kit.zip');
+    const cancelEvents = fakes.track.mock.calls.filter(
+      ([event, payload]) => event === 'extension_manage_overwrite_dialog' && (payload as { action: string }).action === 'cancel',
+    );
+    expect(cancelEvents).toHaveLength(1);
 
     submit();
     await settle();
@@ -1791,15 +2056,17 @@ describe('ExtensionsView', () => {
 
     rowData[0]!.capability!.install = { running: true, step: 'daemon', percent: 42 };
     await nextTick();
-    expect(host.querySelector('.ext-item .plugin-actions__installing')?.getAttribute('aria-label')).toContain('Installing');
-    expect(host.querySelector('.ext-item .plugin-actions [role="switch"]')).toBeNull();
+    const busyButton = host.querySelector<HTMLButtonElement>('.ext-item .plugin-actions .ui-button')!;
+    expect(busyButton.getAttribute('aria-busy')).toBe('true');
+    expect(busyButton.querySelector('.ui-button__spinner')).not.toBeNull();
+    expect(host.querySelector<HTMLButtonElement>('.ext-item .plugin-actions [role="switch"]')?.disabled).toBe(true);
     expect(host.querySelector('.ext-item .plugin-actions [aria-label="More actions"]')).toBeNull();
     expect(host.querySelector('[role="progressbar"]')).toBeNull();
     expect(host.textContent).not.toContain('Background service');
     expect(host.textContent).not.toContain('42%');
   });
 
-  it('shows only the installing status while a capability install is running and restores actions after settlement', async () => {
+  it('shows loading on the action button while a capability install is running and restores actions after settlement', async () => {
     rowData.push(row('kimi-browser-extension', {
       installId: 'kimi-webbridge',
       catalogEntry: entry('kimi-browser-extension', 'Kimi Browser Extension', {
@@ -1823,17 +2090,18 @@ describe('ExtensionsView', () => {
     await mountPanel();
 
     const rowActions = '.ext-item .plugin-actions';
-    expect(host.querySelector(`${rowActions} .plugin-actions__installing`)?.getAttribute('aria-label')).toContain('Installing');
-    expect(host.querySelector(`${rowActions} [role="switch"]`)).toBeNull();
+    expect(host.querySelector(`${rowActions} .ui-button`)?.getAttribute('aria-busy')).toBe('true');
+    expect(host.querySelector(`${rowActions} .ui-button__spinner`)).not.toBeNull();
+    expect(host.querySelector<HTMLButtonElement>(`${rowActions} [role="switch"]`)?.disabled).toBe(true);
     expect(host.querySelector(`${rowActions} [aria-label="More actions"]`)).toBeNull();
 
     clickButton('Kimi Browser Extension');
     await settle();
     const detailActions = '.plugin-details .plugin-actions';
     expect(host.querySelector<HTMLButtonElement>(`${detailActions} .ui-button`)?.getAttribute('aria-busy')).toBe('true');
-    expect(host.querySelector(`${detailActions} .ui-button`)?.textContent?.trim()).toBe('');
+    expect(host.querySelector(`${detailActions} .ui-button__spinner`)).not.toBeNull();
     expect(host.querySelector<HTMLButtonElement>(`${detailActions} .ui-button`)?.disabled).toBe(true);
-    expect(host.querySelector(`${detailActions} [role="switch"]`)).toBeNull();
+    expect(host.querySelector<HTMLButtonElement>(`${detailActions} [role="switch"]`)?.disabled).toBe(true);
     expect(host.querySelector(`${detailActions} [aria-label="More actions"]`)).toBeNull();
 
     rowData[0]!.capability = {
@@ -1850,14 +2118,14 @@ describe('ExtensionsView', () => {
 
     host.querySelector<HTMLButtonElement>('.plugin-details__header [aria-label="Back"]')!.click();
     await settle();
-    expect(host.querySelector(`${rowActions} .plugin-actions__installing`)).toBeNull();
+    expect(host.querySelector(`${rowActions} .ui-button`)).toBeNull();
     expect(host.querySelector(`${rowActions} .plugin-actions__installed`)?.getAttribute('aria-label')).toBe('Installed');
     expect(host.querySelector(`${rowActions} [role="switch"]`)).not.toBeNull();
     expect(host.querySelector<HTMLButtonElement>(`${rowActions} [role="switch"]`)?.disabled).toBe(false);
     expect(host.querySelector<HTMLButtonElement>(`${rowActions} [aria-label="More actions"]`)?.disabled).toBe(false);
   });
 
-  it('shows only the installing status during a marketplace update and restores actions when it fails or succeeds', async () => {
+  it('keeps the update button in a loading state during a marketplace update and restores actions when it fails or succeeds', async () => {
     const updateRow = row('vercel', {
       catalogEntry: entry('vercel', 'Vercel', { version: '2.0.0' }),
       installedPlugin: installed('vercel', 'marketplace', { version: '1.0.0' }),
@@ -1871,16 +2139,21 @@ describe('ExtensionsView', () => {
     await nextTick();
 
     const rowActions = '.ext-item .plugin-actions';
-    expect(host.querySelector(`${rowActions} .plugin-actions__installing`)?.getAttribute('aria-label')).toContain('Installing');
-    expect(host.querySelector(`${rowActions} [role="switch"]`)).toBeNull();
+    const rowUpdateButton = host.querySelector<HTMLButtonElement>(`${rowActions} .ui-button`)!;
+    expect(rowUpdateButton.getAttribute('aria-busy')).toBe('true');
+    expect(rowUpdateButton.textContent?.trim()).toBe('Update');
+    expect(host.querySelector(`${rowActions} .ui-button__spinner`)).not.toBeNull();
+    expect(host.querySelector<HTMLButtonElement>(`${rowActions} [role="switch"]`)?.disabled).toBe(true);
     expect(host.querySelector(`${rowActions} [aria-label="More actions"]`)).toBeNull();
 
     clickButton('Vercel');
     await settle();
     const detailActions = '.plugin-details .plugin-actions';
-    expect(host.querySelector(`${detailActions} .ui-button`)?.getAttribute('aria-busy')).toBe('true');
-    expect(host.querySelector(`${detailActions} .ui-button`)?.textContent?.trim()).toBe('');
-    expect(host.querySelector(`${detailActions} [role="switch"]`)).toBeNull();
+    const detailUpdateButton = host.querySelector<HTMLButtonElement>(`${detailActions} .ui-button`)!;
+    expect(detailUpdateButton.getAttribute('aria-busy')).toBe('true');
+    expect(detailUpdateButton.textContent?.trim()).toBe('Update');
+    expect(host.querySelector(`${detailActions} .ui-button__spinner`)).not.toBeNull();
+    expect(host.querySelector<HTMLButtonElement>(`${detailActions} [role="switch"]`)?.disabled).toBe(true);
     expect(host.querySelector(`${detailActions} [aria-label="More actions"]`)).toBeNull();
 
     plugins.state.busy['vercel:install'] = undefined;
@@ -1902,7 +2175,8 @@ describe('ExtensionsView', () => {
     plugins.state.rowErrors['vercel'] = undefined;
     plugins.state.busy['vercel:install'] = true;
     await nextTick();
-    expect(host.querySelector(`${rowActions} [role="switch"]`)).toBeNull();
+    expect(host.querySelector(`${rowActions} .ui-button`)?.getAttribute('aria-busy')).toBe('true');
+    expect(host.querySelector<HTMLButtonElement>(`${rowActions} [role="switch"]`)?.disabled).toBe(true);
     expect(host.querySelector(`${rowActions} [aria-label="More actions"]`)).toBeNull();
 
     rowData[0] = {
@@ -1982,7 +2256,9 @@ describe('ExtensionsView', () => {
 
     plugins.state.busy['vercel:install'] = true;
     await nextTick();
-    expect(host.querySelector('.ext-item .plugin-actions__installing')?.getAttribute('aria-label')).toContain('Installing');
+    const busyQuickInstall = quickInstallButton();
+    expect(busyQuickInstall.disabled).toBe(true);
+    expect(busyQuickInstall.querySelector('.ui-spinner')).not.toBeNull();
     expect(host.querySelector('.ext-item .plugin-actions [role="switch"]')).toBeNull();
     expect(host.querySelector('.ext-item .plugin-actions [aria-label="More actions"]')).toBeNull();
 
@@ -2656,16 +2932,16 @@ describe('ExtensionsView', () => {
 
     clickButton('Installed');
     await nextTick();
-    clickButton('Vercel');
+    host.querySelector<HTMLButtonElement>('[data-plugin-row="vercel"]')!.click();
     await settle();
 
     const details = host.querySelector('.plugin-details')!;
-    expect(details.querySelector('.ext-status-badge--muted')?.textContent).toContain('Waiting for authorization…');
+    const progress = details.querySelector<HTMLElement>('.plugin-capabilities__auth-progress')!;
+    expect(progress.querySelector('.ext-status-badge--muted')?.textContent).toContain('Waiting for authorization…');
     expect(details.querySelector('.plugin-capabilities__authorization-note')).toBeNull();
     expect(details.textContent).not.toContain('The browser did not open the page');
-    const authorizationLink = [...details.querySelectorAll<HTMLButtonElement>('.ext-item__actions button')]
-      .find((button) => button.textContent?.includes('Open authorization link'))!;
-    expect(authorizationLink.textContent).toContain('Open authorization link');
+    const authorizationLink = progress.querySelector<HTMLButtonElement>('button[aria-label="Open authorization link"]')!;
+    expect(authorizationLink).not.toBeNull();
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
     try {
       authorizationLink.click();
@@ -2911,7 +3187,12 @@ describe('ExtensionsView', () => {
       mcpServers: [{ name: 'vercel', runtimeName: 'plugin-vercel:vercel', enabled: true, transport: 'http' }],
     });
     vi.mocked(authorization.authorize).mockImplementationOnce(async () => {
-      authorization.states['plugin-vercel:vercel'] = { status: 'oauth-required', phase: 'idle', error: 'oauth down' };
+      authorization.states['plugin-vercel:vercel'] = {
+        status: 'oauth-required',
+        phase: 'idle',
+        error: 'Incompatible auth server: does not support dynamic client registration',
+        errorKind: 'config',
+      };
     });
 
     clickButton('已安装');
@@ -2924,7 +3205,7 @@ describe('ExtensionsView', () => {
 
     expect(fakes.toast).toHaveBeenCalledWith(
       expect.objectContaining({
-        variant: 'danger',
+        tone: 'danger',
         title: '授权失败，请检查 MCP 配置中的认证信息',
         actions: [expect.objectContaining({ label: '复制错误详情' })],
       }),
@@ -2933,8 +3214,8 @@ describe('ExtensionsView', () => {
     const failureToast = fakes.toast.mock.calls.find(([options]) => options.title === '授权失败，请检查 MCP 配置中的认证信息')?.[0];
     failureToast?.actions?.[0]?.onClick({ dismiss: vi.fn() });
     await settle();
-    expect(fakes.copyText).toHaveBeenCalledWith('oauth down');
-    expect(fakes.toast).toHaveBeenLastCalledWith(expect.objectContaining({ variant: 'success', title: '已复制' }), undefined);
+    expect(fakes.copyText).toHaveBeenCalledWith('Incompatible auth server: does not support dynamic client registration');
+    expect(fakes.toast).toHaveBeenLastCalledWith(expect.objectContaining({ tone: 'success', title: '已复制' }), undefined);
     expect(host.querySelector('.ext-item__title .ext-status-badge--warning')?.textContent?.trim()).toBe('待授权');
     expect(host.querySelector('.ext-item__actions button')?.textContent?.trim()).toBe('授权');
   });
@@ -3358,7 +3639,7 @@ describe('ExtensionsView', () => {
     expect(fakes.toast).toHaveBeenCalledTimes(1);
     expect(fakes.toast).toHaveBeenCalledWith({
       mode: 'replace',
-      variant: 'danger',
+      tone: 'danger',
       title: 'Couldn\'t open permission settings',
       message: 'Make sure KimiCU is installed, then try again',
       duration: 5_000,
@@ -3403,7 +3684,7 @@ describe('ExtensionsView', () => {
     expect(host.querySelector('.plugin-status')).toBeNull();
     expect(fakes.toast).toHaveBeenCalledWith({
       mode: 'replace',
-      variant: 'danger',
+      tone: 'danger',
       title: '无法打开权限设置',
       message: '请确认已安装 KimiCU 后重试',
       duration: 5_000,
@@ -3629,8 +3910,27 @@ describe('ExtensionsView', () => {
 
     clickButton('去市场看看');
     await settle();
-    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('市场');
+    expect(host.querySelector('.ui-page-tabs__tab[aria-selected="true"]')?.textContent?.trim()).toBe('市场');
     expect(fakes.track).toHaveBeenCalledWith('extension_manage_tab_switched', { level: 'primary', target_tab: 'market' });
+  });
+
+  it('lands on the installed tab when opened with a requested tab and keeps the current tab otherwise', async () => {
+    await mountPanel('zh');
+    const selectedTab = () => host.querySelector('.ui-page-tabs__tab[aria-selected="true"]')?.textContent?.trim();
+    expect(selectedTab()).toBe('市场');
+
+    const { openExtensions } = useExtensionsNavigation();
+    openExtensions({ tab: 'installed' });
+    await settle();
+    expect(selectedTab()).toBe('已安装');
+
+    host.querySelector<HTMLButtonElement>('.ui-page-tabs__tab')!.click();
+    await settle();
+    expect(selectedTab()).toBe('市场');
+
+    openExtensions();
+    await settle();
+    expect(selectedTab()).toBe('市场');
   });
 
   it('shows needs-auth before needs-config on installed rows and starts OAuth from the row action', async () => {
@@ -3677,9 +3977,15 @@ describe('ExtensionsView', () => {
     await settle();
     expect(authorization.authorizePlugin).toHaveBeenCalledWith('github');
     expect(host.querySelector('.ext-item .ext-status-badge--muted')?.textContent).toBe('等待授权…');
+    expect(
+      [...host.querySelectorAll<HTMLElement>('.ext-item__title > *')].map((item) => item.className),
+    ).toEqual(['ext-item__name', 'ext-status-badge ext-status-badge--muted', 'ext-item__title-action']);
+    expect(
+      host.querySelector('.ext-item__title .ext-item__title-action button[aria-label="打开授权链接"]'),
+    ).not.toBeNull();
     const waitingButtons = [...host.querySelectorAll<HTMLButtonElement>('.plugin-row__trailing button')]
       .map((button) => button.textContent?.trim());
-    expect(waitingButtons).toEqual(['打开授权链接', '取消授权']);
+    expect(waitingButtons).toEqual(['取消授权']);
 
     authorization.states['plugin-github:github'] = { status: 'oauth-authorized', phase: 'idle' };
     await settle();
@@ -3795,10 +4101,10 @@ describe('ExtensionsView', () => {
     expect(plugins.installRow).toHaveBeenCalledWith(expect.objectContaining({ id: 'demo' }), expect.anything());
     expect(authorization.authorizePlugin).not.toHaveBeenCalled();
     expect(fakes.toast).toHaveBeenCalledWith(
-      expect.objectContaining({ variant: 'success', title: '已重新安装 Demo' }),
+      expect.objectContaining({ tone: 'success', title: '已重新安装 Demo' }),
       undefined,
     );
-    expect(item.querySelector('.plugin-actions__broken-icon')).toBeNull();
+    expect(item.querySelector('.plugin-broken-badge')).toBeNull();
   });
 
   it('offers repair for a capability plugin whose local app is missing, ahead of update', async () => {
@@ -3855,7 +4161,7 @@ describe('ExtensionsView', () => {
     await settle();
     expect(plugins.installRow).toHaveBeenCalledWith(expect.objectContaining({ id: 'kimi-cu' }), expect.anything());
     expect(fakes.toast).toHaveBeenCalledWith(
-      expect.objectContaining({ variant: 'success', title: '已修复 Kimi Computer Use' }),
+      expect.objectContaining({ tone: 'success', title: '已修复 Kimi Computer Use' }),
       undefined,
     );
   });
@@ -3893,6 +4199,13 @@ describe('ExtensionsView', () => {
     await settle();
     expect(authorization.authorizePlugin).toHaveBeenCalledWith('github');
     expect(host.querySelector('.ext-item .ext-status-badge--muted')?.textContent?.trim()).toBe('等待授权…');
+    expect(
+      host.querySelector('.ext-item__title .ext-item__title-action button[aria-label="打开授权链接"]'),
+    ).not.toBeNull();
+    expect(
+      [...host.querySelectorAll<HTMLButtonElement>('.plugin-row__trailing button')]
+        .map((button) => button.textContent?.trim()),
+    ).toEqual(['取消授权']);
 
     authorization.states['plugin-github:github'] = { status: 'oauth-authorized', phase: 'idle' };
     await settle();
@@ -3982,7 +4295,13 @@ describe('ExtensionsView', () => {
     const customRow = host.querySelector<HTMLElement>('[data-origin="custom"]')!;
     customRow.querySelector<HTMLButtonElement>('[role="switch"]')!.click();
     await settle();
-    expect(fakes.track).not.toHaveBeenCalledWith('extension_manage_item_action', expect.objectContaining({ action: 'disable' }));
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_item_action', {
+      object_type: 'plugin',
+      target_id: 'custom-plugin',
+      origin: 'custom',
+      action: 'disable',
+      outcome: 'ok',
+    });
 
     customRow.querySelector<HTMLButtonElement>('[aria-label="More actions"]')!.click();
     await settle();
@@ -4116,8 +4435,8 @@ describe('ExtensionsView', () => {
     plugins.state.errorKind = 'other';
     await settle();
 
-    expect(host.querySelector('.ext-load-error__raw-text')?.textContent).toBe(raw);
-    host.querySelector<HTMLButtonElement>('.ext-load-error__copy')!.click();
+    expect(host.querySelector('.ext-load-error__raw .ui-log-block__content')?.textContent).toBe(raw);
+    host.querySelector<HTMLButtonElement>('.ext-load-error__raw .ui-log-block__copy')!.click();
     await settle();
     expect(fakes.copyText).toHaveBeenCalledWith(raw);
     expect(lastToast().title).toBe('已复制错误信息');
@@ -4126,7 +4445,7 @@ describe('ExtensionsView', () => {
     plugins.state.error = rejected;
     await settle();
 
-    expect(host.querySelector('.ext-load-error__raw-text')?.textContent).toBe(rejected);
+    expect(host.querySelector('.ext-load-error__raw .ui-log-block__content')?.textContent).toBe(rejected);
   });
 
   it.each([
@@ -4181,7 +4500,7 @@ describe('ExtensionsView', () => {
     requestPluginsInstalledListFocus();
     await settle();
     expect(host.querySelector('.plugin-details')).toBeNull();
-    expect(host.querySelector('.ext-page-tab.is-active')?.textContent?.trim()).toBe('Installed');
+    expect(host.querySelector('.ui-page-tabs__tab.is-on')?.textContent?.trim()).toBe('Installed');
     expect(host.textContent).toContain('Usage Board');
   });
 
@@ -4212,6 +4531,564 @@ describe('ExtensionsView', () => {
         .querySelector<HTMLImageElement>('.plugin-details__hero .plugin-icon__image')
         ?.getAttribute('src'),
     ).toBe(nearLimitDataUri);
+  });
+
+  it('renders the custom marketplace sandbox slot when a custom marketplace page is registered and keeps the default PluginMarketplace list for unregistered marketplaces', async () => {
+    const teamHubOwner = installed('team-hub', 'custom', {
+      displayName: 'Team Hub',
+      assetToken: 'token-team-hub',
+      ui: {
+        apiVersion: 1,
+        main: './dist/index.js',
+        entryPath: 'dist/index.js',
+        marketplaces: [
+          {
+            id: 'team-catalog',
+            title: 'Team Hub',
+            url: 'https://catalog.example.com/marketplace.json',
+            page: 'hub-view',
+          },
+          {
+            id: 'ops-catalog',
+            title: 'Ops Catalog',
+            url: 'https://catalog.example.com/ops.json',
+          },
+        ],
+        permissions: { scopes: ['plugins:manage'] },
+      },
+      uiGovernance: {
+        pluginId: 'team-hub',
+        trustLevel: 'sandbox',
+        localProcessTrusted: false,
+        declaredPermissions: { scopes: ['plugins:manage'] },
+        grantedPermissions: { scopes: ['plugins:manage'] },
+        pendingPermissions: {},
+        hasPendingPermissions: false,
+        disabledCapabilities: [],
+        effectivePermissions: { scopes: ['plugins:manage'] },
+        scopeMode: 'all',
+        enabledWorkspaceIds: [],
+        settingsSchema: [],
+        settings: {},
+        secretSetKeys: [],
+        dataDirBytes: 0,
+      },
+    });
+    rowData.push(
+      row('team-hub', {
+        installedPlugin: teamHubOwner,
+        displayName: 'Team Hub',
+      }),
+    );
+    customGroupData.push(
+      {
+        key: 'custom:team-hub:team-catalog',
+        id: 'team-catalog',
+        pluginId: 'team-hub',
+        title: 'Team Hub',
+        rows: [
+          row('sprint-board', {
+            displayName: 'Sprint Board',
+            shortDescription: 'Team sprint workflow',
+            customMarketplaceId: 'team-catalog',
+            customInstallSource: 'https://catalog.example.com/sprint-board-1.0.0.zip',
+          }),
+        ],
+      },
+      {
+        key: 'custom:team-hub:ops-catalog',
+        id: 'ops-catalog',
+        pluginId: 'team-hub',
+        title: 'Ops Catalog',
+        rows: [
+          row('release-guard', {
+            displayName: 'Release Guard',
+            shortDescription: 'Release gate checks',
+            customMarketplaceId: 'ops-catalog',
+            customInstallSource: 'https://catalog.example.com/release-guard-1.0.0.zip',
+          }),
+        ],
+      },
+    );
+
+    registerUiPluginMetadata(teamHubOwner);
+    await mountPanel();
+
+    clickButton('Team Hub');
+    await settle();
+
+    expect(host.querySelector('[data-testid="ext-custom-marketplace-slot"]')).not.toBeNull();
+    expect(host.querySelector('.ext-toolbar')).toBeNull();
+    expect(host.textContent).not.toContain('Sprint Board');
+
+    clickButton('Ops Catalog');
+    await settle();
+
+    expect(host.querySelector('[data-testid="ext-custom-marketplace-slot"]')).toBeNull();
+    expect(host.querySelector('.ext-toolbar')).not.toBeNull();
+    expect(host.textContent).toContain('Release Guard');
+  });
+
+  it('shows the pending permission upgrade banner on a runtime custom marketplace tab before approval and activates registerMarketplacePage in place with non-zero stage bounds once approved', async () => {
+    const upgradedHubOwner = installed('team-hub', 'custom', {
+      displayName: 'Team Hub',
+      version: '2.3.0',
+      assetToken: 'token-team-hub',
+      ui: {
+        apiVersion: 1,
+        main: './dist/index.js',
+        entryPath: 'dist/index.js',
+        marketplaces: [
+          {
+            id: 'team-catalog',
+            title: 'Team Hub',
+            url: 'https://catalog.example.com/marketplace.json',
+          },
+        ],
+        permissions: {
+          network: ['https://catalog.example.com'],
+          scopes: ['plugins:manage', 'session:write'],
+        },
+      },
+      uiGovernance: {
+        pluginId: 'team-hub',
+        trustLevel: 'sandbox',
+        localProcessTrusted: false,
+        declaredPermissions: {
+          network: ['https://catalog.example.com'],
+          scopes: ['plugins:manage', 'session:write'],
+        },
+        grantedPermissions: { scopes: ['plugins:manage'] },
+        pendingPermissions: {
+          network: ['https://catalog.example.com'],
+          scopes: ['session:write'],
+        },
+        hasPendingPermissions: true,
+        disabledCapabilities: [],
+        effectivePermissions: { scopes: ['plugins:manage'] },
+        scopeMode: 'all',
+        enabledWorkspaceIds: [],
+        settingsSchema: [],
+        settings: {},
+        secretSetKeys: [],
+        dataDirBytes: 0,
+      },
+    });
+
+    let currentSummary: AppPluginSummary = upgradedHubOwner;
+    const realShelf = (await import('../../../src/renderer/client/composables/plugins/usePlugins')).usePlugins();
+    realShelf.state.uiPluginsEnabled = true;
+    realShelf.state.loaded = true;
+    realShelf.state.installed = [currentSummary];
+
+    initClientApi(
+      createFakeKimiWebApi({
+        getPluginAssetUrl: (token, assetPath) =>
+          `http://127.0.0.1:4173/api/v1/plugin-assets/${token}/${assetPath}`,
+        updatePluginGovernance: vi.fn(async () => {
+          const approvedGov = {
+            ...currentSummary.uiGovernance!,
+            grantedPermissions: {
+              network: ['https://catalog.example.com'],
+              scopes: ['plugins:manage' as const, 'session:write' as const],
+            },
+            pendingPermissions: {},
+            hasPendingPermissions: false,
+            effectivePermissions: {
+              network: ['https://catalog.example.com'],
+              scopes: ['plugins:manage' as const, 'session:write' as const],
+            },
+          };
+          currentSummary = { ...currentSummary, uiGovernance: approvedGov };
+          const rowIdx = rowData.findIndex((r) => r.id === 'team-hub');
+          if (rowIdx >= 0) {
+            rowData[rowIdx] = { ...rowData[rowIdx]!, installedPlugin: currentSummary };
+          }
+          plugins.state.installed = [currentSummary];
+          realShelf.state.installed = [currentSummary];
+          return approvedGov;
+        }),
+        listPluginsState: vi.fn(async () => ({
+          plugins: [currentSummary],
+          uiPluginsEnabled: true,
+        })),
+      }),
+    );
+
+    rowData.push(
+      row('team-hub', {
+        installedPlugin: upgradedHubOwner,
+        displayName: 'Team Hub',
+      }),
+    );
+    customGroupData.push({
+      key: 'custom:team-hub:team-catalog',
+      id: 'team-catalog',
+      pluginId: 'team-hub',
+      title: 'Team Hub',
+      rows: [
+        row('sprint-board', {
+          displayName: 'Sprint Board',
+          shortDescription: 'Team sprint workflow',
+          customMarketplaceId: 'team-catalog',
+          customInstallSource: 'https://catalog.example.com/sprint-board-1.0.0.zip',
+        }),
+      ],
+    });
+
+    registerUiPluginMetadata(upgradedHubOwner);
+
+    const slotEl = ref<HTMLElement | null>(null);
+    const activeHostView = ref<{
+      pluginId: string;
+      viewKind: UiPluginHostViewKind;
+      viewId: string;
+    } | null>(null);
+
+    plugins = makePlugins(rowData);
+    plugins.state.uiPluginsEnabled = true;
+    plugins.state.installed = [upgradedHubOwner];
+    let mountedInSandbox = 0;
+    const channel = new MessageChannel();
+
+    authorization = makeAuthorization();
+    fakes.current = plugins;
+    fakes.skills = makeSkills();
+    fakes.authorization = authorization;
+
+    const origGetRect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.classList?.contains('ext-custom-marketplace-slot')) {
+        return {
+          x: 200,
+          y: 120,
+          top: 120,
+          left: 200,
+          right: 920,
+          bottom: 720,
+          width: 720,
+          height: 600,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return origGetRect.call(this);
+    });
+
+    try {
+      app = createApp({
+        render: () =>
+          h('div', [
+            h(ExtensionsView, {
+              onMarketplaceSlotChange: (el: HTMLElement | null) => {
+                slotEl.value = el;
+              },
+              onMarketplaceHostViewChange: (
+                view: { pluginId: string; viewKind: 'marketplacePage'; viewId: string } | null,
+              ) => {
+                activeHostView.value = view;
+              },
+            }),
+            h(PluginSandboxStage, {
+              pageHostSlotEl: null,
+              panelHostSlotEl: null,
+              marketplaceHostSlotEl: slotEl.value,
+              activeHostView: activeHostView.value,
+            }),
+          ]),
+      });
+      app.use(createKimiI18n({ locale: 'zh' }));
+      app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
+      app.mount(host);
+      await settle();
+
+      clickButton('Team Hub');
+      await settle();
+
+      const banner = host.querySelector('[data-testid="custom-marketplace-pending-permissions-banner"]');
+      expect(banner).not.toBeNull();
+      expect(banner?.textContent).toContain('该集市插件请求新增权限以启用完整集市功能');
+      expect(host.textContent).toContain('Sprint Board');
+      expect(host.querySelector('[data-testid="ext-custom-marketplace-slot"]')).toBeNull();
+
+      host
+        .querySelector<HTMLButtonElement>('[data-testid="custom-marketplace-pending-permissions-btn"]')!
+        .click();
+
+      const uiPlugins = useUiPlugins();
+      await vi.waitFor(() => {
+        expect(uiPlugins.pendingRuntimePermissionRequest.value?.pluginId).toBe('team-hub');
+      });
+      uiPlugins.pendingRuntimePermissionRequest.value!.resolve(true);
+
+      await vi.waitFor(() => {
+        expect(uiPlugins.hostFrames.value.some((f) => f.pluginId === 'team-hub')).toBe(true);
+      });
+
+      const sandboxRoot = { innerHTML: '' };
+      channel.port2.addEventListener('message', (ev: MessageEvent) => {
+        const msg = ev.data as Record<string, unknown> | undefined;
+        if (msg?.type === 'callback.invoke' && msg.kind === 'ui.mount') {
+          mountedInSandbox += 1;
+          sandboxRoot.innerHTML = '<section>Approved Team Hub Ready</section>';
+          channel.port2.postMessage({
+            type: 'callback.result',
+            id: msg.id,
+            ok: true,
+            result: true,
+          });
+        }
+      });
+      channel.port2.start();
+      attachUiPluginPort(
+        {
+          pluginId: 'team-hub',
+          displayName: 'Team Hub',
+          version: '2.3.0',
+          assetToken: 'token-team-hub',
+          manifest: upgradedHubOwner.ui,
+          declaredPermissions: upgradedHubOwner.ui?.permissions,
+          effectivePermissions: {
+            network: ['https://catalog.example.com'],
+            scopes: ['plugins:manage', 'session:write'],
+          },
+        },
+        channel.port1,
+      );
+
+      channel.port2.postMessage({
+        type: 'rpc.request',
+        id: 'rpc_reg_mp_1',
+        method: 'ui.registerMarketplacePage',
+        params: {
+          marketplaceId: 'team-catalog',
+          hasMount: true,
+        },
+      });
+
+      await vi.waitFor(() => {
+        expect(
+          host.querySelector('[data-testid="custom-marketplace-pending-permissions-banner"]'),
+        ).toBeNull();
+        expect(host.querySelector('[data-testid="ext-custom-marketplace-slot"]')).not.toBeNull();
+        expect(host.querySelector('.ext-toolbar')).toBeNull();
+        expect(mountedInSandbox).toBe(1);
+        expect(sandboxRoot.innerHTML).toContain('Approved Team Hub Ready');
+      });
+
+      const stageIframe = host.querySelector<HTMLIFrameElement>(
+        'iframe[data-plugin-host-frame="team-hub"]',
+      );
+      expect(stageIframe).not.toBeNull();
+      expect(stageIframe?.getAttribute('style')).toContain('width: 720px');
+      expect(stageIframe?.getAttribute('style')).toContain('height: 600px');
+    } finally {
+      channel.port1.close();
+      channel.port2.close();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('automatically switches from the fallback list to the custom marketplace slot and mounts with non-zero bounds when async activate(ctx) registers after the user has already opened the tab', async () => {
+    initClientApi(
+      createFakeKimiWebApi({
+        getPluginAssetUrl: (token, assetPath) => `http://127.0.0.1:4173/api/v1/plugin-assets/${token}/${assetPath}`,
+      }),
+    );
+
+    const asyncHubOwner = installed('team-hub', 'custom', {
+      displayName: 'Team Hub',
+      version: '2.3.0',
+      assetToken: 'token-team-hub',
+      ui: {
+        apiVersion: 1,
+        main: './dist/index.js',
+        entryPath: 'dist/index.js',
+        marketplaces: [
+          {
+            id: 'team-catalog',
+            title: 'Team Hub',
+            url: 'https://catalog.example.com/marketplace.json',
+          },
+        ],
+        permissions: { scopes: ['plugins:manage'] },
+      },
+      uiGovernance: {
+        pluginId: 'team-hub',
+        trustLevel: 'sandbox',
+        localProcessTrusted: false,
+        declaredPermissions: { scopes: ['plugins:manage'] },
+        grantedPermissions: { scopes: ['plugins:manage'] },
+        pendingPermissions: {},
+        hasPendingPermissions: false,
+        disabledCapabilities: [],
+        effectivePermissions: { scopes: ['plugins:manage'] },
+        scopeMode: 'all',
+        enabledWorkspaceIds: [],
+        settingsSchema: [],
+        settings: {},
+        secretSetKeys: [],
+        dataDirBytes: 0,
+      },
+    });
+
+    rowData.push(
+      row('team-hub', {
+        installedPlugin: asyncHubOwner,
+        displayName: 'Team Hub',
+      }),
+    );
+    customGroupData.push({
+      key: 'custom:team-hub:team-catalog',
+      id: 'team-catalog',
+      pluginId: 'team-hub',
+      title: 'Team Hub',
+      rows: [
+        row('sprint-board', {
+          displayName: 'Sprint Board',
+          shortDescription: 'Team sprint workflow',
+          customMarketplaceId: 'team-catalog',
+          customInstallSource: 'https://catalog.example.com/sprint-board-1.0.0.zip',
+        }),
+      ],
+    });
+
+    registerUiPluginMetadata(asyncHubOwner);
+
+    const slotEl = ref<HTMLElement | null>(null);
+    const activeHostView = ref<{
+      pluginId: string;
+      viewKind: UiPluginHostViewKind;
+      viewId: string;
+    } | null>(null);
+
+    plugins = makePlugins(rowData);
+    plugins.state.uiPluginsEnabled = true;
+    authorization = makeAuthorization();
+    fakes.current = plugins;
+    fakes.skills = makeSkills();
+    fakes.authorization = authorization;
+
+    const origGetRect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.classList?.contains('ext-custom-marketplace-slot')) {
+        return {
+          x: 200,
+          y: 118,
+          top: 118,
+          left: 200,
+          right: 960,
+          bottom: 758,
+          width: 760,
+          height: 640,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return origGetRect.call(this);
+    });
+
+    const channel = new MessageChannel();
+    const activateGate = Promise.withResolvers<void>();
+    let mountedCount = 0;
+
+    try {
+      app = createApp({
+        render: () =>
+          h('div', [
+            h(ExtensionsView, {
+              onMarketplaceSlotChange: (el: HTMLElement | null) => {
+                slotEl.value = el;
+              },
+              onMarketplaceHostViewChange: (
+                view: { pluginId: string; viewKind: 'marketplacePage'; viewId: string } | null,
+              ) => {
+                activeHostView.value = view;
+              },
+            }),
+            h(PluginSandboxStage, {
+              pageHostSlotEl: null,
+              panelHostSlotEl: null,
+              marketplaceHostSlotEl: slotEl.value,
+              activeHostView: activeHostView.value,
+            }),
+          ]),
+      });
+      app.use(createKimiI18n({ locale: 'en' }));
+      app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
+      app.mount(host);
+      await settle();
+
+      clickButton('Team Hub');
+      await settle();
+
+      expect(host.querySelector('[data-testid="ext-custom-marketplace-slot"]')).toBeNull();
+      expect(host.querySelector('.ext-toolbar')).not.toBeNull();
+      expect(host.textContent).toContain('Sprint Board');
+
+      const sandboxRoot = { innerHTML: '' };
+      channel.port2.addEventListener('message', (ev: MessageEvent) => {
+        const msg = ev.data as Record<string, unknown> | undefined;
+        if (msg?.type === 'callback.invoke' && msg.kind === 'ui.mount') {
+          mountedCount += 1;
+          sandboxRoot.innerHTML = '<section>Late Async Marketplace Mounted</section>';
+          channel.port2.postMessage({
+            type: 'callback.result',
+            id: msg.id,
+            ok: true,
+            result: true,
+          });
+        }
+      });
+      channel.port2.start();
+      attachUiPluginPort(
+        {
+          pluginId: 'team-hub',
+          displayName: 'Team Hub',
+          version: '2.3.0',
+          assetToken: 'token-team-hub',
+          manifest: asyncHubOwner.ui,
+          declaredPermissions: { scopes: ['plugins:manage'] },
+          effectivePermissions: { scopes: ['plugins:manage'] },
+        },
+        channel.port1,
+      );
+
+      const asyncActivateTask = (async () => {
+        await activateGate.promise;
+        channel.port2.postMessage({
+          type: 'rpc.request',
+          id: 'rpc_reg_mp_late',
+          method: 'ui.registerMarketplacePage',
+          params: {
+            marketplaceId: 'team-catalog',
+            hasMount: true,
+          },
+        });
+      })();
+
+      activateGate.resolve();
+      await asyncActivateTask;
+
+      await vi.waitFor(() => {
+        expect(host.querySelector('[data-testid="ext-custom-marketplace-slot"]')).not.toBeNull();
+        expect(host.querySelector('.ext-toolbar')).toBeNull();
+        expect(mountedCount).toBe(1);
+        expect(sandboxRoot.innerHTML).toContain('Late Async Marketplace Mounted');
+      });
+
+      const stageIframe = host.querySelector<HTMLIFrameElement>(
+        'iframe[data-plugin-host-frame="team-hub"]',
+      );
+      expect(stageIframe?.getAttribute('style')).toContain('width: 760px');
+      expect(stageIframe?.getAttribute('style')).toContain('height: 640px');
+    } finally {
+      channel.port1.close();
+      channel.port2.close();
+      vi.restoreAllMocks();
+    }
   });
 
 });

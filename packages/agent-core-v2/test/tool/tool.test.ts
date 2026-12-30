@@ -25,7 +25,8 @@ import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/envi
 import { ToolAccesses, type AnyNativeExecutableTool } from '#/tool/toolContract';
 import { textToolReturn } from '#/agent/toolExecutor/toolPrepared';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { historyEntryFromContext } from '#/agent/loop/history';
+import { createUserMessage } from '@moonshot-ai/core/llm/message';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { agentContextOf, IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentUserToolService, type UserToolRegistration } from '#/agent/userTool/userTool';
@@ -702,7 +703,7 @@ describe('Agent tool description', () => {
     const description = agentDescription();
 
     expect(description).toContain('Launch a subagent to handle a task in its own context.');
-    expect(description).toContain('Agent type descriptions in the latest system reminder guide selection');
+    expect(description).not.toContain('Agent type descriptions in the latest system reminder guide selection');
     expect(description).toContain('With `run_in_background=true`');
     expect(description).not.toContain('Available agent types');
     expect(description).not.toContain('Tools:');
@@ -1018,6 +1019,50 @@ describe('subagent roles reminder', () => {
     expect(roleReminders()).toHaveLength(4);
   });
 
+  it('pushes only when description or whenToUse changes, not when tools or prompt change', async () => {
+    const agent = normalizeAgentProfile({
+      name: 'agent',
+      description: 'Default agent',
+      subagents: ['coder'],
+      systemPrompt: () => 'agent',
+    });
+    const makeCoder = (description: string, whenToUse: string, tools: string[], prompt: string): AgentProfile =>
+      normalizeAgentProfile({
+        name: 'coder',
+        description,
+        whenToUse,
+        tools,
+        systemPrompt: () => prompt,
+      });
+    const live = mutableCatalog(agent, [makeCoder('Coder', 'Use for coding', ['Read'], 'prompt v1')]);
+    ctx = await openTestAgent(
+      { model: model() },
+      sessionService(ISessionAgentProfileCatalog, live.catalog),
+    );
+    await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
+
+    await runTurn('turn 1');
+    expect(roleReminders()).toHaveLength(1);
+
+    live.profiles[0] = makeCoder('Coder', 'Use for coding', ['Read', 'Edit'], 'prompt v2');
+    await live.fire();
+    await runTurn('turn 2');
+    expect(roleReminders()).toHaveLength(1);
+
+    live.profiles[0] = makeCoder('Coder', 'Use for refactoring', ['Read', 'Edit'], 'prompt v2');
+    await live.fire();
+    await runTurn('turn 3');
+    expect(roleReminders()).toHaveLength(2);
+    expect(roleReminders()[1]).toContain('Updated:');
+    expect(roleReminders()[1]).toContain('- coder: Coder Use for refactoring');
+
+    live.profiles[0] = makeCoder('Senior coder', 'Use for refactoring', ['Read', 'Edit'], 'prompt v2');
+    await live.fire();
+    await runTurn('turn 4');
+    expect(roleReminders()).toHaveLength(3);
+    expect(roleReminders()[2]).toContain('- coder: Senior coder Use for refactoring');
+  });
+
   it('honors the caller binding allowlist and excludes delegating targets when inherited', async () => {
     const defaultProfile = normalizeAgentProfile({
       name: 'agent',
@@ -1280,14 +1325,12 @@ describe('subagent models reminder', () => {
     const recorded =
       '<system-reminder>\nAvailable subagent models (pass via model):\n- provider/fast [default]\n</system-reminder>';
     loop.remind(
-      historyEntryFromContext({
-        role: 'user',
-        content: [{ type: 'text', text: recorded }],
+      createUserMessage(recorded, {
         origin: {
           kind: 'injection',
           variant: 'subagent_models',
           disclosure: { defaultModel: 'provider/fast', models: { 'provider/fast': '' } },
-        },
+        } as PromptOrigin,
       }),
     );
 

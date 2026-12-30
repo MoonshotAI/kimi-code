@@ -13,7 +13,7 @@
 | 文件 | 指标 | 怎么量 | 报警 |
 |---|---|---|---|
 | `startup.perf.ts` | `startup.<路径>.ms`、`startup.<路径>` | 当前构建和 npm 上最新的正式版在同一台机器上各预热一次，再交替启动，各取中位数。四条路径：`--version` 到进程退出；`-p` 到假模型收到第一个请求；`web --json` 到服务就绪；`acp` 从启动到 `session/new` 的答复 | 当前构建是正式版的 `STARTUP_LIMIT` 倍以上 |
-| | `cli.bundle_bytes` | `dist/main.mjs` 的字节数，基线是正式版的 | 不报警 |
+| | `cli.bundle_bytes` | `dist/main.mjs` 加 `dist/app.mjs` 的字节数，基线是正式版的 | 不报警 |
 | `long-session.perf.ts` | `long_session.request.*` | 在一个服务里把会话跑到 400 轮：每轮读一遍约 1 KB 的笔记再回答，发两次模型请求。从发出消息到假模型收到这一轮第一个请求，第 11 到 30 轮和最后 20 轮各取中位数 | 后段是前段的 `REQUEST_GROWTH_LIMIT` 倍以上 |
 | | `long_session.turn.*` | 同样两段，从发出消息到会话空闲 | 不报警 |
 | | `long_session.reopen.*` | 另建 1 轮和 200 轮的会话。重启服务 12 次，每次先打开一个预热会话，再像应用那样用 WebSocket 订阅依次打开三个会话（每次换一个先后顺序），等到第一页回合。每次重启里，400 轮和 200 轮会话各减去同一次打开 1 轮会话的耗时，取中位数，再除以多出的轮数，得到每轮的成本 | 400 轮的每轮成本是 200 轮的 `REOPEN_GROWTH_LIMIT` 倍以上 |
@@ -32,7 +32,7 @@
 - 3 次和 npm 上最新的正式版（2.9.1）比，看不同机器的噪声；1 次同一个构建自己和自己比。
 - 3 次各植入一种回归：
   - 启动多等 300 ms（`apps/kimi-code/src/main.ts`）；
-  - 请求构建随历史条数的平方变慢（在 `packages/agent-core-v2/src/agent/loop/projection.ts` 里忙等，400 轮时约 100 ms）；
+  - 请求构建随历史条数的平方变慢（在构建请求消息的代码里忙等，400 轮时约 100 ms）；
   - 重开随会话长度的平方变慢（`packages/agent-core-v2/src/wire/wireService.ts` 读每条记录时按序号多等一点，400 轮会话的重开多约 0.9 秒）。
 - 第一轮还没有重开的回注，只有 6 个作业。
 

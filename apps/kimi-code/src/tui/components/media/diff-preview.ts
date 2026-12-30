@@ -1,6 +1,9 @@
 import chalk from 'chalk';
 
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
+
+import { buildDeletionTable } from './diff-alignment';
 
 export type DiffLineKind = 'context' | 'add' | 'delete';
 
@@ -31,6 +34,16 @@ export interface DiffLine {
   code: string;
 }
 
+function planDeletions(oldLines: readonly string[], newLines: readonly string[]) {
+  if (oldLines.length === 0 || newLines.length === 0) return () => false;
+  const ids = new Map<string, number>();
+  for (let i = 0; i < oldLines.length; i++) ids.set(oldLines[i]!, i);
+  const newIds = newLines.map((line) => ids.get(line));
+  if (newIds.every((id) => id === undefined)) return () => false;
+  const oldIds = oldLines.map((line) => ids.get(line)!);
+  return buildDeletionTable(oldLines.length, newLines.length, (i, j) => oldIds[i] === newIds[j]);
+}
+
 export function computeDiffLines(
   oldText: string,
   newText: string,
@@ -43,18 +56,7 @@ export function computeDiffLines(
   const m = oldLines.length;
   const n = newLines.length;
 
-  const dp: number[][] = Array.from({ length: m + 1 }, () =>
-    Array.from({ length: n + 1 }, () => 0),
-  );
-  for (let i = 1; i <= m; i++) {
-    for (let j = 1; j <= n; j++) {
-      if (oldLines[i - 1] === newLines[j - 1]) {
-        dp[i]![j] = dp[i - 1]![j - 1]! + 1;
-      } else {
-        dp[i]![j] = Math.max(dp[i - 1]![j]!, dp[i]![j - 1]!);
-      }
-    }
-  }
+  const shouldDelete = planDeletions(oldLines, newLines);
 
   const reversed: DiffLine[] = [];
   let i = m;
@@ -64,7 +66,7 @@ export function computeDiffLines(
       reversed.push({ kind: 'context', lineNum: newStart + j - 1, code: newLines[j - 1]! });
       i--;
       j--;
-    } else if (j > 0 && (i === 0 || dp[i]![j - 1]! >= dp[i - 1]![j]!)) {
+    } else if (j > 0 && (i === 0 || !shouldDelete(i, j))) {
       reversed.push({ kind: 'add', lineNum: newStart + j - 1, code: newLines[j - 1]! });
       j--;
     } else {
@@ -165,12 +167,27 @@ function formatDiffRow(line: DiffLine, s: DiffStyles): string {
   return gutter + '  ' + line.code;
 }
 
+export interface ClusteredDiff {
+  readonly lines: string[];
+  readonly hiddenHint: string | undefined;
+}
+
 export function renderDiffLinesClustered(
   oldText: string,
   newText: string,
   path: string,
   opts: ClusteredDiffOptions = {},
 ): string[] {
+  const { lines, hiddenHint } = renderClusteredDiff(oldText, newText, path, opts);
+  return hiddenHint === undefined ? lines : [...lines, hiddenHint];
+}
+
+export function renderClusteredDiff(
+  oldText: string,
+  newText: string,
+  path: string,
+  opts: ClusteredDiffOptions = {},
+): ClusteredDiff {
   const s = makeDiffStyles();
   const contextLines = opts.contextLines ?? 3;
   const maxLines = opts.maxLines;
@@ -193,7 +210,7 @@ export function renderDiffLinesClustered(
   header += path;
   output.push(header);
 
-  if (clusters.length === 0) return output;
+  if (clusters.length === 0) return { lines: output, hiddenHint: undefined };
 
   const cap = maxLines !== undefined && maxLines >= 0 ? maxLines : Number.POSITIVE_INFINITY;
   let body = 0;
@@ -213,7 +230,14 @@ export function renderDiffLinesClustered(
           truncated = true;
           break;
         }
-        output.push(s.meta(`     … ${String(gap)} unchanged line${gap > 1 ? 's' : ''} …`));
+        output.push(
+          s.meta(
+            t({
+              en: `     … ${String(gap)} unchanged line${gap > 1 ? 's' : ''} …`,
+              zh: `     … ${String(gap)} 行未改动 …`,
+            }),
+          ),
+        );
         body++;
       }
     }
@@ -230,17 +254,16 @@ export function renderDiffLinesClustered(
     }
   }
 
-  if (truncated) {
-    const hidden = changedCount - shownChanges;
-    if (hidden > 0) {
-      const hint = opts.expandKeyHint ?? 'ctrl+o';
-      output.push(
-        s.meta(
-          `     … ${String(hidden)} more change${hidden > 1 ? 's' : ''} hidden (${hint} to expand)`,
-        ),
-      );
-    }
-  }
-
-  return output;
+  const hidden = truncated ? changedCount - shownChanges : 0;
+  if (hidden <= 0) return { lines: output, hiddenHint: undefined };
+  const hint = opts.expandKeyHint ?? t({ en: 'ctrl+o', zh: 'ctrl+o 展开' });
+  return {
+    lines: output,
+    hiddenHint: s.meta(
+      t({
+        en: `     … ${String(hidden)} more change${hidden > 1 ? 's' : ''} hidden (${hint} to expand)`,
+        zh: `     … 还有 ${String(hidden)} 行改动（${hint}）`,
+      }),
+    ),
+  };
 }

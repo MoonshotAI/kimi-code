@@ -12,6 +12,7 @@ export interface PromptSegment {
   readonly label: string;
   readonly text: string;
   readonly fromModel?: boolean;
+  readonly reasoning?: boolean;
   readonly toolResultFor?: string;
 }
 
@@ -465,7 +466,10 @@ function historyBoundary(segments: readonly PromptSegment[], boundary: PromptBou
   const label = segments[found]?.label;
   if (label === undefined) return found;
   const message = segments.findLastIndex((segment, index) => index < found && segment.region === 'messages' && label.startsWith(`${segment.label} `));
-  return message === -1 ? found : message;
+  let start = message === -1 ? found : message;
+  if (segments[start]?.fromModel !== true) return start;
+  while (segments[start - 1]?.reasoning === true) start -= 1;
+  return start;
 }
 
 function breaksTooEarly(comparison: Comparison, found: PromptCacheBreak, keepsBefore: PromptBoundary): string | undefined {

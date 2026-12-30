@@ -197,12 +197,12 @@ function pullRequestGate(t, files, labels = {}) {
 function scope(t, event, options = {}) {
   const { schedule, ...inputs } = options;
   const outputs = gateRun(t, { event, schedule: schedule ?? (event === 'schedule' ? '7 20 * * *' : ''), inputs });
-  const names = list => JSON.parse(list).map(({ surface, shard, shards }) => `${surface} ${shard}/${shards}`);
+  const names = list => JSON.parse(list).map(({ surface, variant, shard, shards }) => `${[surface, variant].filter(Boolean).join(' ')} ${shard}/${shards}`);
   return { ...outputs, windows: names(outputs.windows), macos_jobs: names(outputs.macos_jobs) };
 }
 
 const ALL_SURFACES = 'tui acp desktop web';
-const ALL_WINDOWS = ['tui 1/1', 'acp 1/1', ...['desktop', 'web'].flatMap(surface => [1, 2, 3, 4].map(shard => `${surface} ${shard}/4`))];
+const ALL_WINDOWS = ['tui 1/2', 'tui 2/2', 'tui dom 1/1', ...Object.entries({ acp: 1, desktop: 5, web: 6 }).flatMap(([surface, shards]) => Array.from({ length: shards }, (_, index) => `${surface} ${index + 1}/${shards}`))];
 
 await test('a manual run takes the user scenarios on Linux unless its inputs ask for more or for less', t => {
   const file = 'scenarios/turn/stop-running-command.spec.ts';
@@ -210,14 +210,14 @@ await test('a manual run takes the user scenarios on Linux unless its inputs ask
     'no inputs': [{}, { linux: ALL_SURFACES, windows: [], self_tests: 'false', extras: 'false', filter: '' }],
     'one surface': [{ surface: 'web' }, { linux: 'web', windows: [], self_tests: 'false', extras: 'false' }],
     'Windows only': [{ system: 'windows' }, { linux: '', windows: ALL_WINDOWS, self_tests: 'false' }],
-    'one surface on both': [{ surface: 'tui', system: 'both' }, { linux: 'tui', windows: ['tui 1/1'] }],
+    'one surface on both': [{ surface: 'tui', system: 'both' }, { linux: 'tui', windows: ['tui 1/2', 'tui 2/2', 'tui dom 1/1'] }],
     everything: [{ system: 'both', full: true }, { linux: ALL_SURFACES, windows: ALL_WINDOWS, self_tests: 'true', extras: 'true' }],
     'one surface with its self-tests': [{ surface: 'acp', full: true }, { linux: 'acp', self_tests: 'true', extras: 'false' }],
     'chosen cases': [{ cases: ` ${file}  self-test/send.spec.ts:12 `, system: 'both' }, {
       linux: ALL_SURFACES, windows: ['tui 1/1', 'acp 1/1', 'desktop 1/1', 'web 1/1'], self_tests: 'true', extras: 'false',
       cases: `${file} self-test/send.spec.ts:12`, filter: `--pass-with-no-tests ${file} self-test/send.spec.ts:12`,
     }],
-    'one surface on macOS': [{ surface: 'web', macos: true }, { macos: 'true', macos_jobs: ['web 1/2', 'web 2/2'] }],
+    'one surface on macOS': [{ surface: 'web', macos: true }, { macos: 'true', macos_jobs: ['web 1/4', 'web 2/4', 'web 3/4', 'web 4/4'] }],
     'the nightly checks': [{ notify: true, surface: 'web', cases: file }, { linux: ALL_SURFACES, windows: ALL_WINDOWS, self_tests: 'true', extras: 'true', filter: '' }],
   })) {
     const actual = scope(t, 'workflow_dispatch', inputs);
@@ -377,14 +377,19 @@ await test('a run without self-tests keeps every surface, takes fewer shards and
   assert.deepEqual(flagged.map(([name]) => name), ['build', 'tui', 'acp', 'desktop', 'web', 'windows', 'windows-nightly']);
   for (const [name, { needs, steps }] of flagged) {
     assert.ok([needs].flat().includes('gate'), name);
-    assert.ok(steps.every(step => (step.env?.E2E_SCENARIOS_ONLY ?? flag) === flag), name);
+    const own = name.startsWith('windows') ? "${{ (needs.gate.outputs.self_tests == 'false' || matrix.scenariosOnly) && '1' || '' }}" : flag;
+    assert.ok(steps.every(step => (step.env?.E2E_SCENARIOS_ONLY ?? own) === own), name);
   }
+  const dom = reportPlan().find(report => report.source === 'e2e-results-windows-tui-dom');
+  assert.deepEqual([dom?.projects, dom?.scenariosOnly, dom?.shard], [['tui-dom'], true, null]);
+  assert.deepEqual(reportPlan().filter(report => report.scenariosOnly).length, 1);
+  assert.deepEqual(reportPlan().find(report => report.source === 'e2e-results-windows-acp')?.projects, ['acp', 'acp-bare', 'print']);
   const linux = options => reportPlan(options).filter(report => report.platform === 'linux');
   const projects = plan => new Set(plan.flatMap(report => report.projects));
-  assert.deepEqual(projects(linux({ selfTests: false })), projects(linux()));
+  assert.deepEqual(projects(linux({ selfTests: false })), projects(linux().filter(report => report.source !== 'e2e-results-webkit')));
   const windows = options => reportPlan(options).filter(report => report.platform === 'win32');
   assert.deepEqual(windows({ selfTests: false }), windows());
-  const names = (plan, surface) => plan.flatMap(({ push }) => (push.name.startsWith(surface) ? [push.name] : []));
+  const names = (plan, surface) => plan.flatMap(({ push }) => (push?.name.startsWith(surface) ? [push.name] : []));
   assert.deepEqual(names(linux({ selfTests: false }), 'Desktop'), ['Desktop (optional, 1/2)', 'Desktop (optional, 2/2)']);
   assert.deepEqual(names(linux(), 'Web').at(-1), 'Web (optional, 4/4)');
   for (const name of ['desktop', 'web']) assert.match(jobs[name].steps.find(step => step.id === 'suite').run, /--shard=\$\{\{ matrix\.shard \}\}\/\$\{\{ strategy\.job-total \}\}$/);
@@ -402,6 +407,16 @@ await test('only selected PRs aggregate regular results, and PR reporting cannot
     assert.equal(upload['continue-on-error'], "${{ github.event_name == 'pull_request' }}");
     assert.equal(upload.with.path, steps.find(step => step.id === 'suite').env.E2E_RESULTS_FILE);
   }
+});
+
+await test('WebKit never runs on a pull request, whose summary leaves its report out', t => {
+  const [, condition] = /^\$\{\{([\s\S]+)\}\}$/.exec(jobs.webkit.if.trim());
+  const webkitRuns = (outputs, inputs) => Boolean(evaluate(condition, {}, { inputs, needs: { gate: { outputs } } }));
+  for (const label of ['HAS_LABEL', 'HAS_MACOS_LABEL', 'HAS_RECORDINGS_LABEL']) {
+    assert.equal(webkitRuns(pullRequestGate(t, ['tests/e2e/support/scenario.ts'], { [label]: 'true' })), false, label);
+  }
+  assert.equal(webkitRuns({ extras: 'true' }), true);
+  assert.equal(webkitRuns({ extras: 'false' }, { webkit: true }), true);
 });
 
 await test('a PR summary counts first results, rejects stale reports and distinguishes an absent catalog from zero tests', t => {
@@ -423,6 +438,9 @@ await test('a PR summary counts first results, rejects stale reports and disting
     status: 'passed', errors: [], failures: [], cases, shard: null,
   };
   const command = jobs['pr-summary'].steps.at(-1).run;
+  const bin = join(dir, 'bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'gh'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   function read(report, download = 'success', upstreamFailed = false, windows = 'success') {
     const summary = join(dir, 'summary');
     writeFileSync(summary, '');
@@ -431,7 +449,7 @@ await test('a PR summary counts first results, rejects stale reports and disting
     else writeFileSync(path, JSON.stringify(report));
     execFileSync('bash', ['-c', command], {
       cwd: new URL('../../', import.meta.url),
-      env: { ...process.env, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: summary, RESULTS_DOWNLOAD: download, UPSTREAM_FAILED: String(upstreamFailed), WINDOWS_RESULT: windows,
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: summary, RESULTS_DOWNLOAD: download, UPSTREAM_FAILED: String(upstreamFailed), WINDOWS_RESULT: windows,
         GITHUB_RUN_ID: '42', GITHUB_RUN_ATTEMPT: '1', E2E_COMMIT: 'head' },
     });
     return readFileSync(summary, 'utf8');
@@ -440,6 +458,15 @@ await test('a PR summary counts first results, rejects stale reports and disting
   writeFileSync(join(catalogDir, 'catalog.json'), JSON.stringify(catalog));
   assert.match(read(result), /全部通过[\s\S]*适用 2 项，已核实结束 2 项/);
   assert.match(jobs['pr-summary'].steps.at(-1).env.UPSTREAM_FAILED, /needs\.\*\.result/);
+  const webkit = { source: 'e2e-results-webkit', platform: 'linux', projects: ['web-webkit'], shard: null };
+  const web = { source: 'e2e-results-web-1', platform: 'linux', projects: ['web'], shard: { current: 1, total: 1 } };
+  const runs = [{ project: 'acp', runs: true }, { project: 'web', runs: true }, { project: 'web-webkit', runs: true }];
+  const planned = (...reports) => writeFileSync(join(catalogDir, 'catalog.json'), JSON.stringify({ ...catalog, reports: [...catalog.reports, ...reports], cases: catalog.cases.map(row => ({ ...row, projects: runs })) }));
+  planned(webkit);
+  assert.match(read(result), /全部通过[\s\S]*适用 2 项[\s\S]*计划 1 片，缺报 0 片/);
+  planned(webkit, web);
+  assert.match(read(result), /证据不足[\s\S]*缺报 1 片[\s\S]*缺少报告 e2e-results-web-1/);
+  writeFileSync(join(catalogDir, 'catalog.json'), JSON.stringify(catalog));
   assert.match(read(result, 'success', true), /用例通过，作业未成功/);
   const withWindows = { ...catalog, reports: [...catalog.reports, { source: 'e2e-results-windows-acp', platform: 'win32', projects: ['acp'], shard: null }] };
   writeFileSync(join(catalogDir, 'catalog.json'), JSON.stringify(withWindows));
@@ -454,6 +481,7 @@ await test('a PR summary counts first results, rejects stale reports and disting
   const failed = { ...cases[0], status: 'failed' };
   const red = read({ ...result, status: 'failed', failures: [{ ...failed, note: 'private details' }], cases: [failed, cases[1]] });
   assert.match(red, /有失败[\s\S]*其中失败 1 项/);
+  assert.match(red, /没通过的用例（1 条）[\s\S]*没能读到 main 的结果，没有对照[\s\S]*- Linux acp · `start`/);
   assert.doesNotMatch(red, /private details/);
   assert.match(read(), /缺报 1 片[\s\S]*e2e-results-acp/);
   assert.match(read({}), /无法读取 1 份/);
@@ -462,4 +490,74 @@ await test('a PR summary counts first results, rejects stale reports and disting
   for (const change of [{ attempt: 2 }, { commit: 'old' }, { runId: '41' }, { shardSource: 'other' }]) {
     assert.match(read({ ...result, ...change }), /证据不足[\s\S]*已核实结束 0 项/);
   }
+});
+
+await test('Windows Web keeps all its shards but only one worker records Chromium on each runner', () => {
+  const suite = jobs.windows.steps.find(step => step.id === 'suite');
+  for (const surface of ['web', 'desktop', 'tui', 'acp']) {
+    const matrix = { surface, shard: 2, shards: 6, extraProjects: '', variant: '' };
+    const needs = { gate: { outputs: { filter: 'chosen.spec.ts' } } };
+    const args = suite.run.replaceAll(/\$\{\{(.+?)\}\}/g, (_, expression) =>
+      runInNewContext(expression, { matrix, needs })).trim().split(/\s+/);
+    assert.ok(args.includes('chosen.spec.ts') && args.includes(`--project=${surface}`) && args.includes('--shard=2/6'));
+    assert.deepEqual(args.filter(arg => arg.startsWith('--workers')), surface === 'web' ? ['--workers=1'] : []);
+  }
+});
+
+await test('a PR summary tells the failures main has too from the ones only the PR has, by the newest main run that ran the case', t => {
+  const dir = temp(t);
+  const source = 'e2e-results-acp';
+  const file = 'scenarios/example.spec.ts';
+  const failing = { shared: 'Timed out after 30000 ms', 'other cause': 'expected 1', 'only here': 'boom', 'fixed since': 'boom', 'new `case`': 'boom', nightly: 'left 2 processes' };
+  const report = (runId, commit, notes, passed = [], skipped = []) => ({
+    runId, attempt: 1, shardSource: source, commit, platform: 'linux', repeatEach: 1, shard: null, errors: [], status: Object.keys(notes).length > 0 ? 'failed' : 'passed',
+    failures: Object.entries(notes).map(([title, note]) => ({ file, title, projectName: 'acp', status: 'failed', note })),
+    cases: [[Object.keys(notes), 'failed'], [passed, 'passed'], [skipped, 'skipped']].flatMap(([titles, status]) => titles.map(title => ({ file, title, projectName: 'acp', status, repeat: 0 }))),
+  });
+  const save = (path, value) => {
+    mkdirSync(join(path, '..'), { recursive: true });
+    writeFileSync(path, JSON.stringify(value));
+  };
+  save(join(dir, 'e2e-catalog/catalog.json'), {
+    schema: 1, runId: '42', commit: 'head', reports: [{ source, platform: 'linux', projects: ['acp'], shard: null }],
+    cases: Object.keys(failing).map(title => ({ file, title, kind: 'scenario', platforms: {}, projects: [{ project: 'acp', runs: true }] })),
+  });
+  save(join(dir, 'e2e-results', source, 'e2e-results.json'), report('42', 'head', failing));
+  save(join(dir, 'main/runs.json'), { workflow_runs: [3, 2, 1].map(id => ({ id, html_url: `https://example.org/run/${id}`, created_at: `2026-12-0${id}T20:07:00Z` })) });
+  save(join(dir, 'main/2', source, 'e2e-results.json'), report('2', 'daytime', { shared: 'Timed out after 60000 ms', 'other cause': 'crashed' }, ['only here', 'fixed since'], ['nightly']));
+  save(join(dir, 'main/1/night.json'), { results: [
+    { ...report('1', 'night', { 'fixed since': 'boom', nightly: 'left 3 processes' }), source },
+    { ...report('1', 'night', { 'new `case`': 'boom' }), source, repeatEach: 3 },
+  ] });
+  const bin = join(dir, 'bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'gh'), [
+    '#!/bin/sh',
+    'if [ "$1" = api ]; then case "$2" in repos/example/repo/*event=schedule*branch=main*status=completed*) cat "$MAIN/runs.json"; exit 0;; esac; exit 1; fi',
+    '[ "$1 $2 $4 $5 $6" = "run download --repo example/repo --dir" ] || exit 1',
+    'case "$8" in --name) cp "$MAIN/$3/night.json" "$7";; --pattern) cp -R "$MAIN/$3"/e2e-results-* "$7";; esac',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  const step = jobs['pr-summary'].steps.at(-1);
+  assert.equal(step.env.GH_TOKEN, '${{ github.token }}');
+  assert.equal(jobs['pr-summary'].permissions.actions, 'read');
+  const summary = join(dir, 'summary');
+  const log = execFileSync('bash', ['-c', step.run], {
+    encoding: 'utf8',
+    cwd: new URL('../../', import.meta.url),
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, MAIN: join(dir, 'main'), GITHUB_REPOSITORY: 'example/repo', RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: summary,
+      RESULTS_DOWNLOAD: 'success', UPSTREAM_FAILED: 'true', WINDOWS_RESULT: 'success', GITHUB_RUN_ID: '42', GITHUB_RUN_ATTEMPT: '1', E2E_COMMIT: 'head' },
+  });
+  const text = readFileSync(summary, 'utf8');
+  assert.ok(log.includes(text), 'the job log carries the summary too');
+  assert.match(text, /没通过的用例（6 条）[\s\S]*2 条在那里也没通过且报错一样[\s\S]*1 条也没通过但报错不同/);
+  const daytime = '[main 12-03 04:07](https://example.org/run/2)';
+  assert.deepEqual(text.split('\n').filter(line => line.startsWith('- ')), [
+    `- Linux acp · ${daytime} 也没通过，报错不同 · \`other cause\``,
+    `- Linux acp · ${daytime} 通过 · \`only here\``,
+    `- Linux acp · ${daytime} 通过 · \`fixed since\``,
+    "- Linux acp · main 最近没跑过 · `new 'case'`",
+    `- Linux acp · ${daytime} 也没通过，报错一样 · \`shared\``,
+    '- Linux acp · [main 12-02 04:07](https://example.org/run/1) 也没通过，报错一样 · `nightly`',
+  ]);
 });

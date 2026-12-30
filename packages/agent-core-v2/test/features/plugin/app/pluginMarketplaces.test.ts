@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -7,12 +7,14 @@ import { verifyModelOnce } from '@moonshot-ai/testkit/vitest';
 import { afterEach, beforeEach, describe, expect, it, test as base, vi } from 'vitest';
 
 import {
+  extractZip,
   IAgentPermissionModeService,
   IAgentPluginDevService,
   IBootstrapService,
   IPluginUiGovernanceService,
   parseManifest,
   PluginManager,
+  resolvePluginDataDirPath,
   UI_PLUGINS_FLAG_ENV,
 } from '#/index';
 
@@ -150,5 +152,115 @@ describe('kimi.plugin.json marketplaces', () => {
       await agent.get(IPluginUiGovernanceService).flush();
       await agent.dispose();
     }
+  });
+
+  it('supports optional marketplaces[].page with main or url-backed pages and rejects unresolved static page bindings without main', async () => {
+    const withMainDir = await writePlugin(tempRoot, {
+      ...CATALOG_MANIFEST,
+      name: 'team-hub-main',
+      locales: undefined,
+      main: './dist/index.js',
+      marketplaces: [
+        {
+          id: 'team-catalog',
+          title: 'Team Hub',
+          url: 'https://catalog.example.com/marketplace.json',
+          page: 'hub-page',
+        },
+      ],
+    });
+    const parsedWithMain = await parseManifest(withMainDir);
+    expect(parsedWithMain.diagnostics).toEqual([]);
+    expect(parsedWithMain.manifest?.ui?.marketplaces?.[0]).toEqual({
+      id: 'team-catalog',
+      title: 'Team Hub',
+      url: 'https://catalog.example.com/marketplace.json',
+      page: 'hub-page',
+    });
+
+    const withoutMainNoUrlDir = await writePlugin(tempRoot, {
+      ...CATALOG_MANIFEST,
+      name: 'team-hub-broken',
+      locales: undefined,
+      pages: [{ id: 'hub-page', title: 'Team Hub' }],
+      marketplaces: [
+        {
+          id: 'team-catalog',
+          title: 'Team Hub',
+          url: 'https://catalog.example.com/marketplace.json',
+          page: 'hub-page',
+        },
+      ],
+    });
+    const parsedBroken = await parseManifest(withoutMainNoUrlDir);
+    expect(
+      parsedBroken.diagnostics.some(
+        (d) => d.severity === 'error' && d.message.includes('references page "hub-page"'),
+      ),
+    ).toBe(true);
+    expect(parsedBroken.manifest?.ui).toBeUndefined();
+  });
+
+  it('exports an installed plugin code root as a sanitized .zip while excluding .git, node_modules, .env, out-of-root symlinks, plugin-data, and ui-secrets.json', async () => {
+    const homeDir = path.join(tempRoot, 'export-home');
+    const externalSecretDir = path.join(tempRoot, 'outside-secrets');
+    await mkdir(externalSecretDir, { recursive: true });
+    const outsideSecretFile = path.join(externalSecretDir, 'host-token.txt');
+    await writeFile(outsideSecretFile, 'TOP_SECRET_HOST_TOKEN', 'utf8');
+
+    const pluginSrcDir = await writePlugin(tempRoot, {
+      id: 'team-helper',
+      name: 'Team Helper',
+      version: '1.4.2',
+      apiVersion: 1,
+      main: './dist/index.js',
+    });
+
+    const manager = new PluginManager({ kimiHomeDir: homeDir });
+    await manager.load();
+    const record = await manager.install(pluginSrcDir);
+
+    await mkdir(path.join(record.root, '.git'), { recursive: true });
+    await writeFile(path.join(record.root, '.git', 'config'), '[core]\n', 'utf8');
+    await mkdir(path.join(record.root, 'node_modules', 'demo-pkg'), { recursive: true });
+    await writeFile(
+      path.join(record.root, 'node_modules', 'demo-pkg', 'index.js'),
+      'export default 1;\n',
+      'utf8',
+    );
+    await writeFile(path.join(record.root, '.DS_Store'), 'mac-meta', 'utf8');
+    await writeFile(path.join(record.root, '.env'), 'API_SECRET=never-leak\n', 'utf8');
+    await writeFile(path.join(record.root, '.env.local'), 'LOCAL_SECRET=never-leak\n', 'utf8');
+    await writeFile(path.join(record.root, '.env.example'), 'API_ENDPOINT=https://api.example.com\n', 'utf8');
+
+    const pluginDataDir = resolvePluginDataDirPath(homeDir, 'team-helper');
+    await mkdir(path.join(pluginDataDir, 'global'), { recursive: true });
+    await writeFile(path.join(pluginDataDir, 'global', 'user-cache.json'), '{"private":true}', 'utf8');
+    const uiSecretsPath = path.join(homeDir, 'plugins', 'ui-secrets.json');
+    await mkdir(path.dirname(uiSecretsPath), { recursive: true });
+    await writeFile(uiSecretsPath, '{"team-helper":{"apiKey":"encrypted-secret"}}', 'utf8');
+
+    await symlink(outsideSecretFile, path.join(record.root, 'leaked-link.txt'));
+    await symlink(pluginDataDir, path.join(record.root, 'linked-plugin-data'));
+
+    const exported = await manager.exportPackage('team-helper');
+    expect(exported.pluginId).toBe('team-helper');
+    expect(exported.version).toBe('1.4.2');
+    expect(exported.fileName).toBe('team-helper-1.4.2.zip');
+    expect(exported.sizeBytes).toBeGreaterThan(0);
+
+    const extractedDir = path.join(tempRoot, 'extracted-export');
+    const zipBuf = Buffer.from(exported.zipBase64, 'base64');
+    expect(zipBuf.byteLength).toBe(exported.sizeBytes);
+    await extractZip(zipBuf, extractedDir);
+
+    const topEntries = (await readdir(extractedDir)).toSorted();
+    expect(topEntries).toEqual(['.env.example', 'dist', 'kimi.plugin.json']);
+    expect(await readFile(path.join(extractedDir, '.env.example'), 'utf8')).toContain(
+      'https://api.example.com',
+    );
+    expect(await readFile(path.join(extractedDir, 'dist', 'index.js'), 'utf8')).toContain(
+      'activate',
+    );
   });
 });

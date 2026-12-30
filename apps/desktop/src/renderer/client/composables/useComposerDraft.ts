@@ -1,3 +1,4 @@
+import { isFirstDraftScope, pendingFirstPrompt, writeFollowUp } from '../lib/firstPromptDrafts';
 import { sessionListStore } from '../stores/sessionList';
 import { nextTick, ref, watch, type Ref } from 'vue';
 import { draftAttachmentsStorageKey, draftSnapshotStorageKey, draftStorageKey, safeGetJson, safeGetString, safeRemove, safeSetJson, safeSetString } from '../../core/lib';
@@ -20,6 +21,7 @@ export function useComposerDraft(deps: ComposerDraftDeps) {
     return safeGetString(draftStorageKey(sid)) ?? '';
   }
   function saveDraft(sid: string | undefined, value: string): void {
+    if (isFirstDraftScope(sid)) return;
     const key = draftStorageKey(sid);
     if (sid && sessionListStore().hasDeletedTombstone(sid)) {
       value = '';
@@ -32,12 +34,13 @@ export function useComposerDraft(deps: ComposerDraftDeps) {
   }
 
   function loadDraftSnapshot(sid: string | undefined): ComposerDocumentSnapshot | null {
+    if (isFirstDraftScope(sid)) return pendingFirstPrompt(sid)?.followUp?.snapshot ?? null;
     return parseComposerSnapshot(safeGetJson<unknown>(draftSnapshotStorageKey(sid)));
   }
 
   function loadRestorableDraftSnapshot(sid: string | undefined): ComposerDocumentSnapshot | null {
     const snapshot = loadDraftSnapshot(sid);
-    if (snapshot === null) return null;
+    if (snapshot === null || pendingFirstPrompt(sid)) return snapshot;
     const lost = new Set(snapshot.attachments
       .filter((entry) => entry.purpose !== 'browser-screenshot' && !isDraftEntryRecoverable(entry, sid))
       .map((entry) => entry.attId));
@@ -45,6 +48,14 @@ export function useComposerDraft(deps: ComposerDraftDeps) {
   }
 
   function saveDraftSnapshot(sid: string | undefined, snapshot: ComposerDocumentSnapshot): void {
+    if (isFirstDraftScope(sid)) {
+      const first = pendingFirstPrompt(sid);
+      if (first) {
+        const wire = docToText(composerSnapshotDocument(snapshot));
+        writeFollowUp(first, wire || snapshot.attachmentOrder.length ? { text: wire, snapshot } : undefined);
+      }
+      return;
+    }
     if (sid && sessionListStore().hasDeletedTombstone(sid)) {
       safeRemove(draftSnapshotStorageKey(sid));
       safeRemove(draftStorageKey(sid));
@@ -68,6 +79,7 @@ export function useComposerDraft(deps: ComposerDraftDeps) {
   }
 
   function loadDraftAttachments(sid: string | undefined): AttachmentEntry[] {
+    if (isFirstDraftScope(sid)) return pendingFirstPrompt(sid)?.followUp?.snapshot?.attachments ?? [];
     const parsed = safeGetJson<unknown>(draftAttachmentsStorageKey(sid));
     if (!Array.isArray(parsed)) return [];
     const entries: AttachmentEntry[] = [];
@@ -80,6 +92,15 @@ export function useComposerDraft(deps: ComposerDraftDeps) {
 
   let lastAttachmentsWrite: { key: string; json: string } | null = null;
   function saveDraftAttachments(sid: string | undefined, entries: readonly AttachmentEntry[]): void {
+    if (isFirstDraftScope(sid)) {
+      const item = pendingFirstPrompt(sid);
+      const input = item?.followUp;
+      if (item && input?.snapshot) {
+        const attachments = input.snapshot.attachments.map(old => entries.find(e => e.attId === old.attId) ?? old);
+        writeFollowUp(item, { ...input, snapshot: { ...input.snapshot, attachments } });
+      }
+      return;
+    }
     const key = draftAttachmentsStorageKey(sid);
     if (entries.length === 0 || (sid && sessionListStore().hasDeletedTombstone(sid))) {
       lastAttachmentsWrite = null;
@@ -122,7 +143,11 @@ export function useComposerDraft(deps: ComposerDraftDeps) {
     text.value = loadDraftText(newSid);
   });
 
-  function loadForEdit(value: string): void {
+  function loadForEdit(value: string, options?: { focus?: boolean }): void {
+    if (options?.focus === false) {
+      text.value = value;
+      return;
+    }
     setTextAndFocus(value);
   }
 
@@ -138,8 +163,8 @@ export function useComposerDraft(deps: ComposerDraftDeps) {
   }
 
   function clearDraft(): void {
-    safeRemove(draftSnapshotStorageKey(sessionId()));
-    saveDraft(sessionId(), '');
+    safeRemove(draftSnapshotStorageKey(textSessionId));
+    saveDraft(textSessionId, '');
   }
 
   return { text, editorRef, loadForEdit, clearDraft, loadDraftAttachments, saveDraftAttachments, saveDraft, loadDraftSnapshot, loadRestorableDraftSnapshot, saveDraftSnapshot };

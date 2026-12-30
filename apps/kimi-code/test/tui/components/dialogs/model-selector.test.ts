@@ -751,3 +751,72 @@ describe('ModelSelectorComponent overrides', () => {
     }
   });
 });
+
+
+describe('ModelSelectorComponent folded models', () => {
+  const ENTER = '\r';
+
+  function foldModels(): Record<string, ModelAlias> {
+    return {
+      main: model('K3 Flash'),
+      legacy: { ...model('K3 Legacy'), fold: true },
+    };
+  }
+
+  it('expands and collapses More models without height jitter and selects a folded model', () => {
+    const onSelect = vi.fn();
+    const picker = new ModelSelectorComponent({
+      models: foldModels(),
+      currentValue: 'main',
+      currentThinkingEffort: 'on',
+      searchable: true,
+      onSelect,
+      onCancel: vi.fn(),
+    });
+
+    const initialHeight = picker.render(120).length;
+    expect(text(picker)).toContain('More models (1)');
+    picker.handleInput(DOWN);
+    expect(text(picker)).toContain('Thinking');
+    expect(picker.render(120)).toHaveLength(initialHeight);
+
+    picker.handleInput(ENTER);
+    expect(text(picker)).toContain('K3 Legacy');
+    expect(picker.selectedRowIndex()).toBe(1);
+
+    picker.handleInput(DOWN);
+    expect(text(picker)).toContain('Less models');
+    expect(text(picker)).toContain('Thinking');
+    expect(picker.render(120)).toHaveLength(initialHeight);
+    picker.handleInput(DOWN);
+    expect(picker.selectedRowIndex()).toBe(2);
+
+    picker.handleInput(ENTER);
+    expect(text(picker)).toContain('More models (1)');
+    expect(picker.selectedRowIndex()).toBe(1);
+    expect(picker.render(120)).toHaveLength(initialHeight);
+
+    picker.handleInput(ENTER);
+    expect(text(picker)).toContain('K3 Legacy');
+    expect(picker.selectedRowIndex()).toBe(1);
+    picker.handleInput(ENTER);
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith({ alias: 'legacy', thinking: 'on' });
+  });
+
+  it('finds a folded model by searching and selects it', () => {
+    const onSelect = vi.fn();
+    const picker = new ModelSelectorComponent({
+      models: foldModels(),
+      currentValue: 'main',
+      currentThinkingEffort: 'on',
+      searchable: true,
+      onSelect,
+      onCancel: vi.fn(),
+    });
+
+    for (const ch of 'legacy') picker.handleInput(ch);
+    expect(text(picker)).toContain('K3 Legacy');
+    picker.handleInput(ENTER);
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith({ alias: 'legacy', thinking: 'on' });
+  });
+});

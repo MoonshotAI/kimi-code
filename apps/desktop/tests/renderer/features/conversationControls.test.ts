@@ -9,8 +9,8 @@ import { useWorkspaceNavigation } from '../../../src/renderer/client/composables
 import { OpenInServiceKey } from '../../../src/renderer/client/contracts';
 import { approvalsStore, sessionsStore } from '../../../src/renderer/client/stores';
 import { liveComposerEditorFor } from '../../../src/renderer/editor/runtime';
-import { setContextInspectorEnabled } from '../../../src/renderer/core/composables';
-import { composerSessionScope } from '../../../src/renderer/core/lib';
+import { useSidebarTabs } from '../../../src/renderer/core/composables';
+import { composerSessionScope, parseSessionIdOrLink } from '../../../src/renderer/core/lib';
 import { openDialogCount } from '../../../src/renderer/ui';
 import type { AppApprovalRequest, AppGoal } from '../../../src/renderer/core/api';
 import { cleanup, containing, getByRole, msg, nextMillisecond, pointerDown, press, queryByRole, screen, settle, textOf } from './helpers/dom';
@@ -41,7 +41,6 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   Reflect.deleteProperty(navigator, 'clipboard');
-  setContextInspectorEnabled(false);
   restoreLayout();
 });
 
@@ -169,6 +168,46 @@ describe('the options of a conversation', () => {
     await choose('header.archiveSession');
     await eventually(() => expect(archiveSession.mock.calls).toEqual([[rig.sessionId]]));
     await eventually(() => expect(sessionsStore().activeSessionId).not.toBe(rig.sessionId));
+  });
+
+  it('fork and export exactly this conversation', async () => {
+    const forkSession = vi.fn(async (_id: string) => appSessionOf('forked'));
+    const exportSession = vi.fn(async (_id: string) => ({ blob: new Blob(['zip']), fileName: 'conversation.zip' }));
+    const saved: string[] = [];
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:export', revokeObjectURL: () => {} }));
+    const save = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { saved.push(this.download); });
+    onTestFinished(() => save.mockRestore());
+    const rig = await openConversation({ turns: talk, api: { forkSession, exportSession } as never });
+    await openOptions();
+    menuItem(msg('header.exportSession')).click();
+    await eventually(() => expect(saved).toEqual(['conversation.zip']));
+    expect(exportSession.mock.calls.map(([id]) => id)).toEqual([rig.sessionId]);
+    await eventually(() => expect(screen.queryByRole('menuitem', { name: msg('header.forkSession') })).toBeNull());
+    await openOptions();
+    menuItem(msg('header.forkSession')).click();
+    await eventually(() => expect(forkSession.mock.calls.map(([id]) => id)).toEqual([rig.sessionId]));
+  });
+
+  it('copy a link to this conversation where the application can open one', async () => {
+    vi.stubGlobal('kimiDesktop', { sessionLinksSupported: true });
+    const rig = await openConversation({ turns: talk });
+    await openOptions();
+    menuItem(msg('header.copySessionLink')).click();
+    await eventually(() => expect(menuItem(msg('header.copied'))).toBeInstanceOf(HTMLElement));
+    expect(writeText.mock.calls.map(([text]) => parseSessionIdOrLink(text))).toEqual([rig.sessionId]);
+    expect(writeText.mock.calls[0]![0]).not.toBe(rig.sessionId);
+  });
+
+  it('reopen a conversation that was marked as done', async () => {
+    useSidebarTabs().setSidebarTabs(true);
+    onTestFinished(() => useSidebarTabs().setSidebarTabs(false));
+    const restoreSession = vi.fn(async (id: string) => appSessionOf(id));
+    const rig = await openConversation({ turns: talk, session: { archived: true }, api: { restoreSession } });
+    await openOptions();
+    menuItem(msg('header.reopenSession')).click();
+    await eventually(() => expect(restoreSession.mock.calls).toEqual([[rig.sessionId]]));
+    await eventually(() => expect(screen.queryByRole('menu')).toBeNull());
+    await eventually(() => expect(sessionsStore().sessions.find(({ id }) => id === rig.sessionId)?.archived).toBeFalsy());
   });
 
   it('leave out what an archived conversation cannot do', async () => {
@@ -481,7 +520,6 @@ describe('what is open around the message field', () => {
   });
 
   it('is closed when a request takes its place: how full the context is', async () => {
-    setContextInspectorEnabled(true);
     const rig = await start();
     const ring = button(msg('status.ctxTooltip', { used: '0', max: '0', pct: 0 }));
     ring.click();

@@ -8,6 +8,7 @@ scenario(
   async ({ product, model, workspace }) => {
     const watcher = 'Watch the queue';
     const build = 'Compile the project';
+    const diagnostic = 'build-broken';
     const stopped = 'The watcher has stopped.';
     const failed = 'The compiler reported a failure.';
     const gate = 'while [ ! -f finish.go ]; do sleep 0.1; done';
@@ -35,18 +36,22 @@ scenario(
     await product.expectReply(stopped);
     await product.expectTask({ description: watcher, status: 'stopped' });
     await product.expectTask({ description: build, status: 'running' });
-    expect(killed.userTextsSinceReply.join('\n'), '停止通知属于用户选中的任务').toContain(`${watcher} was stopped`);
+    const stopNotice = killed.userTextsSinceReply.join('\n');
+    expect(stopNotice, '停止通知属于用户选中的任务').toContain(`${watcher} was stopped`);
+    expect(stopNotice, '停止监视任务的通知不夹带构建报错').not.toContain(diagnostic);
 
     await workspace.write('finish.go', '');
     const error = await model.hold('build failed').reached();
     model.hold('build failed').release();
     await product.waitIdle();
     await product.expectReply(failed);
-    await product.expectTask({ description: build, status: 'failed', output: 'build-broken' });
+    await product.expectTask({ description: build, status: 'failed', output: diagnostic });
     await product.expectTask({ description: watcher, status: 'stopped' });
-    expect(error.userTextsSinceReply.join('\n'), '另一任务的失败通知带有正确的任务名').toContain(`${build} failed`);
+    const failureNotice = error.userTextsSinceReply.join('\n');
+    expect(failureNotice, '另一任务的失败通知带有正确的任务名').toContain(`${build} failed`);
+    expect(failureNotice.split(diagnostic).length - 1, '主模型在失败通知里收到一次构建报错原文').toBe(1);
     await workspace.expectMissing('watcher.txt');
-    await workspace.expectFile('build.txt', 'build-broken\n');
+    await workspace.expectFile('build.txt', `${diagnostic}\n`);
 
     await product.send('Which jobs are still running?');
     await product.waitIdle();

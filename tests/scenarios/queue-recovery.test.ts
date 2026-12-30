@@ -42,7 +42,12 @@ test('a reconnect sees the reordered queue, and a stale withdrawal cannot cancel
     await before.close();
     const beforeMove = live.mark();
     await kap.rest.post(`${queue}/check:move`, { before_prompt_id: 'draft' });
-    await expectQueue(live, id, ['check', 'draft', 'publish'], beforeMove);
+    const moved = await expectQueue(live, id, ['check', 'draft', 'publish'], beforeMove);
+    expect(moved['inputs']).toMatchObject([
+      { prompt_id: 'check', content: [{ type: 'text', text: priority }] },
+      { prompt_id: 'draft', content: [{ type: 'text', text: tail }] },
+      { prompt_id: 'publish', content: [{ type: 'text', text: withdrawn }] },
+    ]);
 
     const late = await kap.connect();
     await late.subscribe(id);

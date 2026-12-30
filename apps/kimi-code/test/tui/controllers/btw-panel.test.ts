@@ -1,3 +1,5 @@
+import { join } from 'node:path';
+
 import type { Event, KimiHarness, Session } from '@moonshot-ai/kimi-code-sdk';
 import { Container } from '@moonshot-ai/pi-tui';
 import { describe, expect, it, vi } from 'vitest';
@@ -116,7 +118,7 @@ describe('BtwPanelController read-only tool call progress', () => {
     );
     let snapshot = renderLines().join('\n');
     expect(snapshot).not.toContain('Waiting for answer…');
-    expect(snapshot).toContain('● Read src/tui/controllers/btw-panel.ts…');
+    expect(snapshot).toContain(`● Read ${join('src', 'tui', 'controllers', 'btw-panel.ts')}…`);
 
     controller.routeEvent(
       makeEvent('btw-1', {
@@ -163,14 +165,14 @@ describe('BtwPanelController read-only tool call progress', () => {
 
     snapshot = renderLines().join('\n');
     expect(snapshot).not.toContain('Waiting for answer…');
-    expect(snapshot).toContain('✓ Read src/tui/controllers/btw-panel.ts · 3 lines');
-    expect(snapshot).toContain('✓ Grep "routeEvent" in src/tui · 2 files');
+    expect(snapshot).toContain(`✓ Read ${join('src', 'tui', 'controllers', 'btw-panel.ts')} · 3 lines`);
+    expect(snapshot).toContain(`✓ Grep "routeEvent" in ${join('src', 'tui')} · 2 files`);
     expect(snapshot).toContain('● Glob "**/*.test.ts" in test/tui…');
     expect(controller.getToolCalls('btw-1')).toEqual([
       {
         toolCallId: 'tc-read',
         toolName: 'Read',
-        summary: 'src/tui/controllers/btw-panel.ts',
+        summary: join('src', 'tui', 'controllers', 'btw-panel.ts'),
         summaryKeep: 'tail',
         chip: '3 lines',
         status: 'done',
@@ -178,7 +180,7 @@ describe('BtwPanelController read-only tool call progress', () => {
       {
         toolCallId: 'tc-grep',
         toolName: 'Grep',
-        summary: '"routeEvent" in src/tui',
+        summary: `"routeEvent" in ${join('src', 'tui')}`,
         summaryKeep: 'head',
         chip: '2 files',
         status: 'done',
@@ -233,7 +235,7 @@ describe('BtwPanelController read-only tool call progress', () => {
     );
 
     const beforeAnswer = renderLines(80).join('\n');
-    expect(beforeAnswer).toContain('✓ Read src/btw.ts · 1 line');
+    expect(beforeAnswer).toContain(`✓ Read ${join('src', 'btw.ts')} · 1 line`);
     expect(beforeAnswer).toContain('✗ Bash git status --short · tool disabled');
 
     controller.routeEvent(
@@ -277,7 +279,7 @@ describe('BtwPanelController read-only tool call progress', () => {
 
     expect(controller.getToolCalls('btw-1')[0]?.status).toBe('error');
     const rendered = renderLines(80).join('\n');
-    expect(rendered).toContain('✗ Read src/large.ts');
+    expect(rendered).toContain(`✗ Read ${join('src', 'large.ts')}`);
     expect(rendered).toContain('Interrupted by user');
   });
 

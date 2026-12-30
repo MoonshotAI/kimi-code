@@ -47,7 +47,8 @@ function editorPeer() {
   let current = 'a';
   const requests: string[] = [];
   const script = {
-    peer, requests, reply, replay, commands, approval,
+    peer, requests, notify, reply, replay, commands, approval,
+    request: (method: string, params: object) => send({ method, id: 100, params }),
     answers: [] as unknown[],
     onLoad: (_id: string) => {},
     onCreate: (_id: string) => {},

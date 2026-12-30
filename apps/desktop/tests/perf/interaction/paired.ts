@@ -1,6 +1,8 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 
 import { PerfReport } from '../../../../../tests/scenarios/support/perf-metrics';
 import { median } from '../../../../../tests/scenarios/support/perf-stats';
@@ -24,7 +26,8 @@ async function save(name: string, value: unknown) {
 
 async function fingerprint(entry: string, surface: string) {
   if (!isAbsolute(entry)) throw new Error('Use an absolute path to a built CLI');
-  const assets = [entry];
+  const app = resolve(entry, '../app.mjs');
+  const assets = existsSync(app) ? [entry, app] : [entry];
   if (surface === 'web') assets.push(resolve(entry, '../../web-dist/index.html'));
   if (surface === 'desktop') assets.push(resolve(entry, '../../../desktop/desktop-dist/index.html'), resolve(entry, '../../../desktop/out/main.cjs'));
   const hash = createHash('sha256');
@@ -32,21 +35,22 @@ async function fingerprint(entry: string, surface: string) {
   return hash.digest('hex');
 }
 
-type Measure = (entry: string, side: Side) => Promise<Sample>;
+type Measure = (entry: string, side: Side, pair: number) => Promise<Sample>;
 
 async function collect(name: string, keys: readonly string[], measure: Measure, kind: 'pairs' | 'budget') {
   const candidate = process.env['PERF_CANDIDATE_ENTRY'] ?? current;
   const mode = process.env['PERF_MODE'] ?? 'compare';
   if (mode === 'smoke') {
     if (process.env['CI']) throw new Error('A local smoke sample cannot stand in for a CI comparison');
-    const sample = await measure(candidate, 'candidate');
+    const sample = await measure(candidate, 'candidate', 0);
     process.stdout.write(`Smoke only: ${name} ${JSON.stringify(sample.durations)}\n`);
     await save(`${name}-smoke`, sample);
     return;
   }
   if (mode !== 'compare' && mode !== 'self') throw new Error(`Unknown PERF_MODE: ${mode}`);
-  const reference = kind === 'budget' ? undefined : mode === 'self' ? candidate : process.env['PERF_REFERENCE_ENTRY'];
-  if (kind === 'pairs' && !reference) throw new Error('Set PERF_REFERENCE_ENTRY or explicitly choose PERF_MODE=self');
+  const source = name === 'submit' ? 'PERF_SUBMIT_REFERENCE_ENTRY' : 'PERF_REFERENCE_ENTRY';
+  const reference = kind === 'budget' ? undefined : mode === 'self' ? candidate : process.env[source];
+  if (kind === 'pairs' && !reference) throw new Error(`Set ${source} or explicitly choose PERF_MODE=self`);
   const entries = { reference, candidate };
   const surface = ['terminal', 'editor', 'long'].includes(name) ? name : process.env['PERF_SURFACE'] ?? 'web';
   const [headHash, baseHash] = await Promise.all([
@@ -59,6 +63,9 @@ async function collect(name: string, keys: readonly string[], measure: Measure, 
     profile: process.env['PERF_PROFILE'] ?? 'local', surface, rule: '1', candidate: headHash,
     ...(baseHash ? { mode, reference: baseHash, pairs: String(orders.length) } : { mode: 'budget', samples: String(orders.length) }),
   };
+  if (name === 'submit' && mode === 'compare' && reference) {
+    labels['submitReference'] = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dirname(reference), encoding: 'utf8' }).trim();
+  }
   const measurements = { reference: [] as Sample[], candidate: [] as Sample[] };
   for (const [index, order] of orders.entries()) {
     for (const side of order) {
@@ -66,7 +73,7 @@ async function collect(name: string, keys: readonly string[], measure: Measure, 
       if (entry === undefined) continue;
       const file = `${name}-${index}-${side}`;
       await save(file, { ...identity, index, side, status: 'started' });
-      const sample = await measure(entry, side);
+      const sample = await measure(entry, side, index);
       await save(file, { ...identity, index, side, status: 'measured', sample });
       process.stdout.write(`${name} ${index + 1} ${side} ${JSON.stringify(sample.durations)}\n`);
       for (const key of keys) {

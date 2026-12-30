@@ -4,7 +4,7 @@ import { basename, dirname, join } from 'node:path';
 
 import { METRIC_PREFIX, parseMetric, type Metric } from './metrics';
 import { evidenceText, failureEvidence } from './failure-evidence';
-import { CLEANUP_ERROR, DEFINED_AT, RECORD_DATA, SELF_TEST, type RecordData } from './record-data';
+import { CLEANUP_ERROR, DEFINED_AT, readRecordData, RECORD_DATA, SELF_TEST, type RecordData } from './record-data';
 import { WINDOWS_CLEANUP, type DesktopCleanup } from './windows-desktop';
 import { PRODUCT_LOG, REPLAY_TYPES, SECOND_TERMINAL_CAST } from './replay';
 import {
@@ -12,6 +12,7 @@ import {
   caseId,
   caseRows,
   recordProblems,
+  recordStem,
   renderMarkdown,
   type AttemptStatus,
   type CaseRow,
@@ -26,7 +27,7 @@ import {
   type ReplayText,
   type RunRecord,
 } from './run-record';
-import { SURFACES, VERB_NAMES, type Surface } from './verbs';
+import { ALL_SURFACES, VERB_NAMES, type Surface } from './verbs';
 
 interface ReportedTest {
   readonly title: string;
@@ -74,6 +75,22 @@ const RECORDING_TYPES: ReadonlySet<string> = new Set(Object.values(REPLAY_TYPES)
 const MARKED_TYPES: ReadonlySet<string> = new Set([REPLAY_TYPES.cast, REPLAY_TYPES.wire]);
 const PULL_REF = /^refs\/pull\/(\d+)\//;
 const FRAME = /\.(?:png|txt)$/;
+const RESULT_SOURCE = /^e2e-results-((?:windows-|macos-)?(?:acp|(?:tui|desktop|web)(?:-\d+)?|tui-(?:dom|kitty|regular))|webkit|repeat-(?:tui-acp|desktop(?:-inline-engine)?|web))$/;
+
+function failureSource(record: RunRecord, index: number | undefined): string {
+  const { file } = record.case;
+  if (!/^(?:scenarios|self-test|support|surfaces|probes)\/(?:[\w-]+\/)*[\w-]+\.spec\.ts$/.test(file)) return 'test';
+  const step = index === undefined ? undefined : record.steps[index - 1];
+  if (!step) return file;
+  const inCase = (location: string | null): location is string =>
+    location?.startsWith(file + ':') === true && /^[1-9]\d*$/.test(location.slice(file.length + 1));
+  if (inCase(step.location)) return step.location;
+  const previous = record.steps[step.index - 2];
+  if (previous?.status === 'passed' && previous.endMs <= step.startMs && inCase(previous.location)) {
+    return `第 ${previous.index} 步已通过（${previous.location}）`;
+  }
+  return file;
+}
 
 function bytesOf(attachment: ReportedAttachment): Buffer | undefined {
   return attachment.body ?? (attachment.path !== undefined && existsSync(attachment.path) && statSync(attachment.path).isFile() ? readFileSync(attachment.path) : undefined);
@@ -104,7 +121,7 @@ function recordingStarts(data: RecordData | undefined, startTime: Date): Map<str
 }
 
 function isSurface(value: unknown): value is Surface {
-  return (SURFACES as readonly unknown[]).includes(value);
+  return (ALL_SURFACES as readonly unknown[]).includes(value);
 }
 
 function environmentRun(shard: ReportedConfig['shard']): RecordRun {
@@ -134,7 +151,12 @@ export default class RunRecords {
   private written = 0;
   private readonly stepClocks = new WeakMap<ReportedStep, { started: number; elapsedMs?: number }>();
 
-  constructor(private readonly options: { readonly directory?: string; readonly diagnostic?: (message: string) => void; readonly summary?: string } = {}) {}
+  constructor(private readonly options: {
+    readonly directory?: string;
+    readonly diagnostic?: (message: string) => void;
+    readonly summary?: string;
+    readonly progressSource?: string;
+  } = {}) {}
 
   printsToStdio(): boolean {
     return false;
@@ -220,7 +242,7 @@ export default class RunRecords {
     });
     const invalid = recordProblems(record);
     for (const problem of [...record.problems, ...invalid]) this.problems.push(`${project} ${id}: ${problem}`);
-    const name = `${createHash('sha256').update(`${project}\u0000${id}`).digest('hex').slice(0, 16)}-${test.repeatEachIndex}-${result.retry}${this.run.rerun ? '-rerun' : ''}`;
+    const name = recordStem(project, id, test.repeatEachIndex, result.retry, this.run.rerun);
     const target = join(this.directory, 'records', project);
     mkdirSync(target, { recursive: true });
     const checked = invalid.length === 0 ? record : { ...record, problems: [...record.problems, ...invalid] };
@@ -249,12 +271,15 @@ export default class RunRecords {
     writeFileSync(join(target, `${name}.md`), renderMarkdown(final));
     this.written += 1;
     if (!diagnosis) return;
-    const { project, file } = checked.case;
+    const { project } = checked.case;
     try {
       const label = /^[\w-]+$/.test(project) ? project : 'project';
       const text = `[${label}] ${evidenceText(diagnosis)}`;
-      const source = /^[\w./-]+$/.test(file) ? file : 'test';
-      const example = `${source} · records/${label}/${name}.json`;
+      const source = this.options.progressSource ?? process.env['E2E_PROGRESS_SOURCE'] ?? '';
+      const shard = RESULT_SOURCE.exec(source)?.[1];
+      const member = `${label}/${name}.json`;
+      const path = shard ? `e2e-records-${shard} → ${member}` : `records/${member}`;
+      const example = `${failureSource(checked, diagnosis.step)} · ${path}`;
       const group = this.failures.get(text) ?? { count: 0, example };
       group.count++;
       this.failures.set(text, group);
@@ -303,7 +328,7 @@ export default class RunRecords {
     const body = result.attachments.find((attachment) => attachment.name === RECORD_DATA)?.body;
     if (body === undefined) return undefined;
     try {
-      const data = JSON.parse(body.toString('utf8')) as RecordData;
+      const data = readRecordData(body);
       const cleanup = result.attachments.find(attachment => attachment.name === WINDOWS_CLEANUP)?.body;
       if (data.expectsDesktopCleanup && !cleanup) problems.push('Windows Desktop cleanup evidence is missing');
       return cleanup ? { ...data, desktopCleanup: JSON.parse(cleanup.toString('utf8')) as DesktopCleanup } : data;

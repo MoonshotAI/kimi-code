@@ -27,7 +27,7 @@
 // references become '(circular)', and class instances collapse to a '(ClassName)'
 // marker — the wire shape of an entry is the JSON projection of the type here.
 //
-// Index (App: 0 keys · Workspace: 7 keys · Session: 9 keys · Agent: 64 keys)
+// Index (App: 0 keys · Workspace: 7 keys · Session: 9 keys · Agent: 62 keys)
 //   App
 //   Workspace
 //     workspaceDirs.fileDirs               src/project/projectDirs/projectDirsService.ts
@@ -48,70 +48,68 @@
 //     workspaceContext.additionalDirs    src/session/workspaceContext/workspaceContextService.ts
 //     workspaceContext.workDir           src/session/workspaceContext/workspaceContextService.ts
 //   Agent
-//     agentPlugin.sessionStartRefreshPending          src/features/plugin/agent/agentPluginService.ts
-//     agentsMdReminder.cwd                            src/agent/agentsMdReminder/agentsMdReminderService.ts
-//     agentsMdReminder.known                          src/agent/agentsMdReminder/agentsMdReminderService.ts
-//     agentsMdReminder.seeded                         src/agent/agentsMdReminder/agentsMdReminderService.ts
-//     autoReview.ancestry                             src/features/autoReview/autoReviewEvents.ts
-//     autoReview.callDecisions                        src/features/autoReview/autoReviewEvents.ts
-//     changeNotifier.snapshot                         src/agent/changeNotifier/changeNotifierOps.ts
-//     contextProjector.lastRepairSignature            src/agent/loop/requestObservation.ts
-//     environmentBinding                              src/agent/environmentBinding/environmentBindingOps.ts
-//     fileHistory                                     src/features/fileHistory/fileHistoryOps.ts
-//     fullCompaction                                  src/features/compaction/compactionOps.ts
-//     fullCompaction.activeTurnId                     src/features/compaction/fullCompactionService.ts
-//     fullCompaction.compactionCountInTurn            src/features/compaction/fullCompactionService.ts
-//     fullCompaction.consecutiveOverflowCompactions   src/features/compaction/fullCompactionService.ts
-//     fullCompaction.lastCompactedTokenCount          src/features/compaction/fullCompactionService.ts
-//     fullCompaction.observedMaxContextTokensByModel  src/features/compaction/fullCompactionService.ts
-//     fullCompaction.wireRanges                       src/features/compaction/compactionOps.ts
-//     interruptionReminder                            src/features/interruptionReminder/interruptionReminderOps.ts
-//     llm.requestTrace                                src/agent/loop/llmRequestOps.ts
-//     llmRequester.emittedThinkingEffortWarnings      src/agent/loop/requestObservation.ts
-//     llmRequester.lastConfigLogSignature             src/agent/loop/requestObservation.ts
-//     llmRequester.lastMeasuredRequest                src/agent/loop/requestObservation.ts
-//     loop.disposing                                  src/agent/loop/loopService.ts
-//     loop.lastRequestId                              src/agent/loop/turnProjection.ts
-//     mcp.discovery                                   src/features/mcp/agent/mcpDiscoveryOps.ts
-//     mcp.discoveryWritesReady                        src/features/mcp/agent/mcpService.ts
-//     mcp.failures                                    src/features/mcp/agent/mcpFailureOps.ts
-//     mcp.mcpToolsByServer                            src/features/mcp/agent/mcpService.ts
-//     media.budgetDropped                             src/agent/media/mediaResolverService.ts
-//     media.registeredKey                             src/agent/media/mediaToolsRegistrar.ts
-//     media.resolved                                  src/agent/media/mediaResolverService.ts
-//     permissionMode                                  src/agent/permissionMode/permissionModeOps.ts
-//     permissionMode.configured                       src/agent/permissionMode/permissionModeOps.ts
-//     permissionMode.lastMode                         src/agent/permissionMode/injection/permissionModeInjection.ts
-//     permissionRules                                 src/agent/permissionRules/permissionRulesOps.ts
-//     plan                                            src/features/plan/planOps.ts
-//     plan.wasActive                                  src/features/plan/injection/planModeInjection.ts
-//     pluginSessionStartSnapshot                      src/features/plugin/agent/agentPluginOps.ts
-//     profile.agentsMdWarning                         src/agent/profile/profileService.ts
-//     profile.emittedPluginBudgetWarnings             src/agent/profile/profileService.ts
-//     profile.emittedThinkingEffortWarnings           src/agent/profile/profileService.ts
-//     profile.emittedToolPatternWarnings              src/agent/profile/profileService.ts
-//     profile.managedFallbackWarnings                 src/agent/profile/profileOps.ts
-//     shellCommand.tasks                              src/agent/shellCommand/shellCommandService.ts
-//     swarm                                           src/features/swarm/swarmOps.ts
-//     task                                            src/features/task/agent/taskOps.ts
-//     toolDedupe.activeStep                           src/agent/toolDedupe/toolDedupeService.ts
-//     toolDedupe.activeTurnId                         src/agent/toolDedupe/toolDedupeService.ts
-//     toolDedupe.callKeyByCallId                      src/agent/toolDedupe/toolDedupeService.ts
-//     toolDedupe.consecutiveCount                     src/agent/toolDedupe/toolDedupeService.ts
-//     toolDedupe.consecutiveKey                       src/agent/toolDedupe/toolDedupeService.ts
-//     toolDedupe.originalCallIndex                    src/agent/toolDedupe/toolDedupeService.ts
-//     toolDedupe.stepCalls                            src/agent/toolDedupe/toolDedupeService.ts
-//     toolDedupe.syntheticCallIds                     src/agent/toolDedupe/toolDedupeService.ts
-//     toolDedupe.turnCallRecords                      src/agent/toolDedupe/toolDedupeService.ts
-//     toolDedupe.turnRepeatCount                      src/agent/toolDedupe/toolDedupeService.ts
-//     toolExecutor.dupTypeTurnId                      src/agent/toolExecutor/toolExecutorService.ts
-//     toolExecutor.toolCallDupTypes                   src/agent/toolExecutor/toolExecutorService.ts
-//     toolSelect                                      src/features/toolSelect/toolSelectOps.ts
-//     tower                                           src/features/tower/towerOps.ts
-//     tower.owner                                     src/features/tower/towerOps.ts
-//     turn                                            src/agent/loop/turnOps.ts
-//     userTool                                        src/agent/userTool/userToolOps.ts
-//     workdirMove                                     src/features/worktree/agent/workdirMoveOps.ts
+//     agentPlugin.sessionStartRefreshPending            src/features/plugin/agent/agentPluginService.ts
+//     agentsMdReminder.cwd                              src/agent/agentsMdReminder/agentsMdReminderService.ts
+//     agentsMdReminder.known                            src/agent/agentsMdReminder/agentsMdReminderService.ts
+//     agentsMdReminder.seeded                           src/agent/agentsMdReminder/agentsMdReminderService.ts
+//     autoReview.ancestry                               src/features/autoReview/autoReviewEvents.ts
+//     autoReview.callDecisions                          src/features/autoReview/autoReviewEvents.ts
+//     changeNotifier.snapshot                           src/agent/changeNotifier/changeNotifierOps.ts
+//     contextProjector.lastRepairSignature              src/agent/loop/requestObservation.ts
+//     environmentBinding                                src/agent/environmentBinding/environmentBindingOps.ts
+//     fileHistory                                       src/features/fileHistory/fileHistoryOps.ts
+//     fullCompaction                                    src/features/compaction/compactionOps.ts
+//     fullCompaction.activeTurnId                       src/features/compaction/fullCompactionService.ts
+//     fullCompaction.consecutiveOverflowCompactions     src/features/compaction/fullCompactionService.ts
+//     fullCompaction.lastCompactedTokenCount            src/features/compaction/fullCompactionService.ts
+//     fullCompaction.observedMaxContextTokensByModel    src/features/compaction/fullCompactionService.ts
+//     fullCompaction.wireRanges                         src/features/compaction/compactionOps.ts
+//     interruptionReminder                              src/features/interruptionReminder/interruptionReminderOps.ts
+//     llm.requestTrace                                  src/agent/loop/llmRequestOps.ts
+//     llmRequester.emittedThinkingEffortWarnings        src/agent/loop/requestObservation.ts
+//     llmRequester.lastConfigLogSignature               src/agent/loop/requestObservation.ts
+//     llmRequester.lastMeasuredRequest                  src/agent/loop/requestObservation.ts
+//     loop.disposing                                    src/agent/loop/loopService.ts
+//     mcp.discovery                                     src/features/mcp/agent/mcpDiscoveryOps.ts
+//     mcp.discoveryWritesReady                          src/features/mcp/agent/mcpService.ts
+//     mcp.failures                                      src/features/mcp/agent/mcpFailureOps.ts
+//     mcp.mcpToolsByServer                              src/features/mcp/agent/mcpService.ts
+//     media.budgetDropped                               src/agent/media/mediaResolverService.ts
+//     media.registeredKey                               src/agent/media/mediaToolsRegistrar.ts
+//     media.resolved                                    src/agent/media/mediaResolverService.ts
+//     permissionMode                                    src/agent/permissionMode/permissionModeOps.ts
+//     permissionMode.configured                         src/agent/permissionMode/permissionModeOps.ts
+//     permissionMode.lastMode                           src/agent/permissionMode/injection/permissionModeInjection.ts
+//     permissionRules                                   src/agent/permissionRules/permissionRulesOps.ts
+//     plan                                              src/features/plan/planOps.ts
+//     plan.wasActive                                    src/features/plan/injection/planModeInjection.ts
+//     pluginInstructionsReminder.emittedBudgetWarnings  src/features/plugin/agent/pluginInstructionsReminder.ts
+//     pluginSessionStartSnapshot                        src/features/plugin/agent/agentPluginOps.ts
+//     profile.agentsMdWarning                           src/agent/profile/profileService.ts
+//     profile.emittedThinkingEffortWarnings             src/agent/profile/profileService.ts
+//     profile.emittedToolPatternWarnings                src/agent/profile/profileService.ts
+//     profile.managedFallbackWarnings                   src/agent/profile/profileOps.ts
+//     shellCommand.tasks                                src/agent/shellCommand/shellCommandService.ts
+//     swarm                                             src/features/swarm/swarmOps.ts
+//     task                                              src/features/task/agent/taskOps.ts
+//     toolDedupe.activeStep                             src/agent/toolDedupe/toolDedupeService.ts
+//     toolDedupe.activeTurnId                           src/agent/toolDedupe/toolDedupeService.ts
+//     toolDedupe.callKeyByCallId                        src/agent/toolDedupe/toolDedupeService.ts
+//     toolDedupe.consecutiveCount                       src/agent/toolDedupe/toolDedupeService.ts
+//     toolDedupe.consecutiveKey                         src/agent/toolDedupe/toolDedupeService.ts
+//     toolDedupe.originalCallIndex                      src/agent/toolDedupe/toolDedupeService.ts
+//     toolDedupe.stepCalls                              src/agent/toolDedupe/toolDedupeService.ts
+//     toolDedupe.syntheticCallIds                       src/agent/toolDedupe/toolDedupeService.ts
+//     toolDedupe.turnCallRecords                        src/agent/toolDedupe/toolDedupeService.ts
+//     toolDedupe.turnRepeatCount                        src/agent/toolDedupe/toolDedupeService.ts
+//     toolExecutor.dupTypeTurnId                        src/agent/toolExecutor/toolExecutorService.ts
+//     toolExecutor.toolCallDupTypes                     src/agent/toolExecutor/toolExecutorService.ts
+//     toolSelect                                        src/features/toolSelect/toolSelectOps.ts
+//     tower                                             src/features/tower/towerOps.ts
+//     tower.owner                                       src/features/tower/towerOps.ts
+//     turn                                              src/agent/loop/turnOps.ts
+//     userTool                                          src/agent/userTool/userToolOps.ts
+//     workdirMove                                       src/features/worktree/agent/workdirMoveOps.ts
 
 /** App-scope keys registered into IAppStateService. */
 export interface AppStateSnapshot {
@@ -1120,8 +1118,6 @@ export interface AgentStateSnapshot {
       readonly endedAt?: number;
     };
   };
-  // src/agent/loop/turnProjection.ts
-  'loop.lastRequestId': string | undefined;
   // src/agent/media/mediaResolverService.ts
   'media.budgetDropped': Set<string>;
   'media.resolved': Map<string, /* ContentPart — packages/core/src/llm/message.ts */ /* TextPart — packages/core/src/llm/message.ts */ {
@@ -1220,7 +1216,6 @@ export interface AgentStateSnapshot {
   'profile.managedFallbackWarnings': Set<string>;
   // src/agent/profile/profileService.ts
   'profile.agentsMdWarning': string | undefined;
-  'profile.emittedPluginBudgetWarnings': Set<string>;
   'profile.emittedThinkingEffortWarnings': Set<string>;
   'profile.emittedToolPatternWarnings': Set<string>;
   // src/agent/shellCommand/shellCommandService.ts
@@ -1293,7 +1288,6 @@ export interface AgentStateSnapshot {
   }[];
   // src/features/compaction/fullCompactionService.ts
   'fullCompaction.activeTurnId': number | undefined;
-  'fullCompaction.compactionCountInTurn': number;
   'fullCompaction.consecutiveOverflowCompactions': number;
   'fullCompaction.lastCompactedTokenCount': number | null;
   'fullCompaction.observedMaxContextTokensByModel': Map<string, number>;
@@ -1354,6 +1348,8 @@ export interface AgentStateSnapshot {
   };
   // src/features/plugin/agent/agentPluginService.ts
   'agentPlugin.sessionStartRefreshPending': boolean;
+  // src/features/plugin/agent/pluginInstructionsReminder.ts
+  'pluginInstructionsReminder.emittedBudgetWarnings': Set<string>;
   // src/features/swarm/swarmOps.ts
   // replayable · durable — folds: SwarmModeEnter, SwarmModeExit
   'swarm': 'manual' | 'task' | 'tool' | null;
@@ -1414,7 +1410,7 @@ export interface AgentStateSnapshot {
     readonly timeoutMs?: number;
   }>;
   // src/features/toolSelect/toolSelectOps.ts
-  // replayable · durable — folds: ToolSelectInitialized, ToolSelectToolsChanged
+  // replayable · durable — folds: ToolSelectInitialized, ToolSelectToolsChanged, ContextApplyCompaction, ContextClear
   'toolSelect': /* ToolSelectModelState — packages/agent-core-v2/src/features/toolSelect/toolSelectOps.ts */ {
     readonly initial: readonly /* ToolSelectTool — packages/agent-core-v2/src/features/toolSelect/toolSelectOps.ts */ {
       readonly name: string;
@@ -1449,6 +1445,14 @@ export interface AgentStateSnapshot {
         readonly disclosure?: 'deferred' | 'inline';
         readonly origin: 'initial' | 'runtime';
       }[];
+    }[];
+    readonly atCompaction?: readonly /* ToolSelectTool — packages/agent-core-v2/src/features/toolSelect/toolSelectOps.ts */ {
+      readonly name: string;
+      readonly description: string;
+      readonly parameters: Record<string, unknown>;
+      readonly source: /* ToolSource — packages/agent-core-v2/src/tool/toolContract.ts */ 'user' | 'builtin' | 'mcp';
+      readonly disclosure?: 'deferred' | 'inline';
+      readonly origin: 'initial' | 'runtime';
     }[];
   };
   // src/features/tower/towerOps.ts

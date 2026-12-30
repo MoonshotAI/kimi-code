@@ -11,7 +11,7 @@ export function showWorkspaceSwitchFailureToast(
   if (outcome.revoked) return;
   if (outcome.errorCode === BUSINESS_WORKSPACE_DISABLED_ERROR_CODE) {
     toast({
-      variant: 'danger',
+      tone: 'danger',
       position: 'bottom-right',
       title: t('account.workspaceDisabledTitle'),
       message: t('account.workspaceDisabledHint'),
@@ -20,7 +20,7 @@ export function showWorkspaceSwitchFailureToast(
   }
   if (outcome.message) {
     toast({
-      variant: 'danger',
+      tone: 'danger',
       position: 'bottom-right',
       title: t('account.switchFailedTitle'),
       message: outcome.message,

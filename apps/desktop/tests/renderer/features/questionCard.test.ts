@@ -43,6 +43,10 @@ function question(options: { label: string; description?: string }[], multiSelec
   };
 }
 
+function checkedLabels(card: HTMLElement): string[] {
+  return [...card.querySelectorAll('.qopt.selected .qopt-label')].map((el) => el.textContent ?? '');
+}
+
 async function selectedLabels(input: UIQuestion): Promise<string[]> {
   host = document.createElement('div');
   document.body.append(host);
@@ -51,7 +55,7 @@ async function selectedLabels(input: UIQuestion): Promise<string[]> {
   app.provide(IconResolverKey, (name: string) => ({ render: () => h('svg', { 'data-icon': name }) }));
   app.mount(host);
   await nextTick();
-  return [...host.querySelectorAll('.qopt.selected .qopt-label')].map((el) => el.textContent ?? '');
+  return checkedLabels(host);
 }
 
 describe('QuestionCard recommended options', () => {
@@ -115,6 +119,8 @@ describe('QuestionCard multi-select answers', () => {
     await nextTick();
     const card = host;
     return {
+      onAnswer,
+      selected: () => checkedLabels(card),
       async toggle(label: string) {
         const row = [...card.querySelectorAll<HTMLElement>('.qopt')].find((el) => el.querySelector('.qopt-label')?.textContent === label);
         if (row === undefined) throw new Error(`No option ${label} on the card`);
@@ -136,6 +142,25 @@ describe('QuestionCard multi-select answers', () => {
       },
     };
   }
+
+  it('submits only the options left checked after moving with arrows and toggling with Space', async () => {
+    const card = await mountMulti();
+    async function press(key: string) {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      await nextTick();
+    }
+
+    for (const key of [' ', 'ArrowDown', ' ', 'ArrowDown', ' ']) await press(key);
+    expect.soft(card.selected()).toEqual(['Lint', 'Typecheck', 'Tests']);
+    await press('ArrowUp');
+    await press(' ');
+    expect.soft(card.selected()).toEqual(['Lint', 'Tests']);
+    expect(card.onAnswer).not.toHaveBeenCalled();
+    await press('Enter');
+    expect(card.onAnswer).toHaveBeenCalledExactlyOnceWith('q-1', expect.objectContaining({
+      answers: { q_0: { kind: 'multi', optionIds: ['opt_0_0', 'opt_0_2'] } },
+    }));
+  });
 
   it('sends the typed answer together with options ticked after it', async () => {
     const card = await mountMulti();
@@ -191,9 +216,10 @@ describe('QuestionCard with several questions', () => {
   async function mountPair() {
     const asked = ref(pair('q-1', 'Where should it go?', 'How should it roll out?'));
     const onAnswer = vi.fn();
+    const onDismiss = vi.fn();
     host = document.createElement('div');
     document.body.append(host);
-    app = createApp({ render: () => h(QuestionCard, { question: asked.value, onAnswer }) });
+    app = createApp({ render: () => h(QuestionCard, { question: asked.value, onAnswer, onDismiss }) });
     app.use(createKimiI18n({ locale: 'en' }));
     app.provide(IconResolverKey, (name: string) => ({ render: () => h('svg', { 'data-icon': name }) }));
     app.mount(host);
@@ -202,6 +228,7 @@ describe('QuestionCard with several questions', () => {
     return {
       asked,
       onAnswer,
+      onDismiss,
       shown: () => ({
         title: card.querySelector('.qtitle')?.textContent,
         selected: [...card.querySelectorAll('.qopt.selected .qopt-label')].map((el) => el.textContent),
@@ -210,7 +237,7 @@ describe('QuestionCard with several questions', () => {
         [...card.querySelectorAll<HTMLElement>('.qopt')].find((el) => el.querySelector('.qopt-label')?.textContent === label)!.click();
         await nextTick();
       },
-      async press(kind: 'qback' | 'qmain') {
+      async press(kind: 'qback' | 'qmain' | 'qmin' | 'qclose' | 'qdismiss') {
         card.querySelector<HTMLButtonElement>(`button.${kind}`)!.click();
         await nextTick();
       },
@@ -232,6 +259,23 @@ describe('QuestionCard with several questions', () => {
     expect(card.onAnswer.mock.calls.map(([id, response]) => [id, response.answers])).toEqual([
       ['q-1', { q_0: { kind: 'single', optionId: 'opt_0_1' }, q_1: { kind: 'single', optionId: 'opt_1_1' } }],
     ]);
+  });
+
+  it('can be put aside and brought back with what was picked, and is dismissed only with its own buttons', async () => {
+    const card = await mountPair();
+    await card.pick('Production');
+    await card.press('qmin');
+    expect(host!.querySelector('.qcard')!.classList.contains('minimized')).toBe(true);
+    expect(card.shown().title).toBe('Where should it go?');
+    host!.querySelector<HTMLElement>('.qh')!.click();
+    await nextTick();
+    expect(host!.querySelector('.qcard')!.classList.contains('minimized')).toBe(false);
+    expect(card.shown().selected).toEqual(['Production']);
+    expect(card.onDismiss).not.toHaveBeenCalled();
+    await card.press('qclose');
+    await card.press('qdismiss');
+    expect(card.onDismiss.mock.calls.map(([id]) => id)).toEqual(['q-1', 'q-1']);
+    expect(card.onAnswer).not.toHaveBeenCalled();
   });
 
   it('starts a new set of questions from its first one with nothing picked', async () => {

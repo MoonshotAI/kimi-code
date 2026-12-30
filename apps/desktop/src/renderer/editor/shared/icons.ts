@@ -4,7 +4,7 @@ import RawPlugin from '~icons/kimi/plugin?raw';
 import RawSkill from '~icons/kimi/skill?raw';
 import RawCopy from '~icons/kimi/copy?raw';
 import RawCheck from '~icons/kimi/check?raw';
-import RawExternalLinkLine from '~icons/ri/external-link-line?raw';
+import RawExternalLink from '~icons/kimi/external-link?raw';
 import RawTarget from '~icons/kimi/target?raw';
 import RawEdit from '~icons/kimi/edit?raw';
 import RawClose from '~icons/kimi/close?raw';
@@ -52,7 +52,7 @@ const RAW: Record<IconName, string> = {
   session: RawComment,
   copy: RawCopy,
   check: RawCheck,
-  'external-link': RawExternalLinkLine,
+  'external-link': RawExternalLink,
   target: RawTarget,
   'file-edit': RawEdit,
   close: RawClose,

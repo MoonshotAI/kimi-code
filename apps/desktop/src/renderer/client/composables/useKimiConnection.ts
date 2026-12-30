@@ -20,7 +20,7 @@ const MAIN_AGENT_ID = 'main';
 function createKimiConnection() {
   const { failConversations } = useConversations();
   const { applyMainAgentState, applyMainAgentUsage } = useMainAgentState();
-  const { noteAgentRunStarted, noteDequeuedPromptsRunning, pruneSettledOptimisticPrompts } = useOptimisticPrompts();
+  const { noteAgentRunStarted, noteDequeuedPromptsRunning, pruneMissedSteers, pruneSettledOptimisticPrompts } = useOptimisticPrompts();
   const { observeMainCompaction } = useMainTurnLifecycle();
   const { showDebugContext } = useDebugContextOverlay();
 
@@ -93,6 +93,7 @@ function createKimiConnection() {
           if (agentId !== MAIN_AGENT_ID) return;
           promptStore().setQueue(sessionId, inputs, canceledPromptIds);
           if (agentStatesStore().stateOf(sessionId, MAIN_AGENT_ID)?.status === 'running') noteDequeuedPromptsRunning(sessionId);
+          pruneMissedSteers(sessionId);
         },
         onTaskOutput: taskOutputStream.receive,
         onTaskOutputFailed: taskOutputStream.fail,

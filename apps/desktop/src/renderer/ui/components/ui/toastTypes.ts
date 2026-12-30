@@ -1,7 +1,7 @@
 import type { Component } from 'vue';
 import type { AppNoticeCopyLink, AppNoticeDetail, AppNoticePosition } from '../../../core/contracts';
 
-export type ToastVariant = 'info' | 'success' | 'warning' | 'danger';
+export type ToastTone = 'info' | 'success' | 'warning' | 'danger';
 export type ToastPosition = AppNoticePosition;
 
 export interface ToastAction {
@@ -11,7 +11,7 @@ export interface ToastAction {
 
 export interface ToastOptions {
   layout?: 'card' | 'bar';
-  variant?: ToastVariant;
+  tone?: ToastTone;
   title?: string;
   message?: string;
   details?: AppNoticeDetail[];

@@ -7,6 +7,7 @@ import {
   acpMcpServersToConfigRecord,
   displayBlockToAcpContent,
   materializePromptImageParts,
+  toolResultToAcpContent,
 } from '../src/convert';
 import { inferToolKind } from '../src/events-map';
 import { solidPng, solidPngBase64 } from './_helpers/png';
@@ -122,7 +123,8 @@ describe('prompt blocks an editor can send', () => {
 describe('inferToolKind', () => {
   it.each([
     ['Read', 'read'],
-    ['Grep', 'read'],
+    ['Grep', 'search'],
+    ['Glob', 'search'],
     ['Edit', 'edit'],
     ['Bash', 'execute'],
     ['WebFetch', 'fetch'],
@@ -165,5 +167,23 @@ describe('materializePromptImageParts', () => {
     expect(put.mock.calls[0]![0]).toMatchObject({ mimeType: 'image/png', filename: 'image.png' });
     expect(Buffer.from(put.mock.calls[0]![0].bytes)).toEqual(original);
     expect(put.mock.calls[1]![0]).toMatchObject({ mimeType: 'image/heic' });
+  });
+});
+
+describe('toolResultToAcpContent', () => {
+  const shown = (output: unknown): unknown[] =>
+    toolResultToAcpContent({ type: 'tool.result', origin: 'loop', turnId: 1, toolCallId: 'call', output })
+      .map((part) => (part.type === 'content' ? part.content : part));
+
+  it.each([
+    { name: 'the reason a tool failed', output: [{ type: 'text', text: 'Timed out.' }], expected: [{ type: 'text', text: 'Timed out.' }] },
+    { name: 'nothing for an empty result', output: [], expected: [] },
+    { name: 'a placeholder for a picture that cannot be read', output: [{ type: 'text', text: '<image path="/a.png">' }, { type: 'image_url', imageUrl: { url: 'kimi-file://gone' } }, { type: 'text', text: '</image>' }], expected: [{ type: 'text', text: '[image_url]' }] },
+    { name: 'a link for a picture on the web', output: [{ type: 'text', text: '<mcp_tool_result name="mcp__docs__find">' }, { type: 'image_url', imageUrl: { url: 'https://example.com/a.png' } }, { type: 'text', text: '</mcp_tool_result>' }], expected: [{ type: 'resource_link', uri: 'https://example.com/a.png', name: 'https://example.com/a.png' }] },
+    { name: 'a placeholder for a recording', output: [{ type: 'text', text: 'Recorded.' }, { type: 'audio_url', audioUrl: { url: 'kimi-file://voice' } }], expected: [{ type: 'text', text: 'Recorded.' }, { type: 'text', text: '[audio_url]' }] },
+    { name: 'tags that do not wrap a picture as they are', output: [{ type: 'text', text: '<image path="/a.png">' }, { type: 'text', text: '</image>' }], expected: [{ type: 'text', text: '<image path="/a.png">' }, { type: 'text', text: '</image>' }] },
+    { name: 'JSON for a result of another shape', output: [{ rows: 2 }], expected: [{ type: 'text', text: '[{"rows":2}]' }] },
+  ])('shows $name', ({ output, expected }) => {
+    expect(shown(output)).toEqual(expected);
   });
 });

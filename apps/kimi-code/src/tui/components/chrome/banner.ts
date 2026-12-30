@@ -1,7 +1,7 @@
 import { visibleWidth, wrapTextWithAnsi } from '@moonshot-ai/pi-tui';
 import { Box, DOM_ELEMENT, type DomComponent, themeColor } from '@moonshot-ai/pi-tui/dom';
 
-import { multiLine, span } from '#/tui/components/dialogs/dialog-elements';
+import { DECORATION, multiLine, span } from '#/tui/components/dialogs/dialog-elements';
 import { WIDTH_BEFORE_LAYOUT } from '#/tui/constant/rendering';
 import { currentTheme } from '#/tui/theme';
 import type { BannerState } from '#/tui/types';
@@ -48,7 +48,7 @@ export class BannerComponent extends Box implements DomComponent {
     super();
     const tagStyle = { bold: true, color: themeColor('primary') };
     this.tag.append(
-      span(`${PREFIX_STAR} `, { ...tagStyle, userSelect: 'none' }),
+      span(`${PREFIX_STAR} `, { ...tagStyle, ...DECORATION }),
       span(state.tag ?? '', tagStyle),
       this.tagGap,
     );

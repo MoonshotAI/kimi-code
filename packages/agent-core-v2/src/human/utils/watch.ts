@@ -129,6 +129,48 @@ interface ChokidarLegInput {
   readonly ignored: (path: string) => boolean;
 }
 
+interface ChokidarThrottleEntry {
+  readonly timeoutObject?: ReturnType<typeof setTimeout>;
+  clear?(): unknown;
+}
+
+interface ChokidarThrottleHost {
+  closed?: boolean;
+  _throttled?: Map<unknown, Map<unknown, ChokidarThrottleEntry | null | undefined>>;
+  _throttle?: (...args: unknown[]) => ChokidarThrottleEntry | false | null | undefined;
+}
+
+function unrefChokidarThrottles(watcher: FSWatcher): void {
+  const host = watcher as unknown as ChokidarThrottleHost;
+  const originalThrottle = host._throttle;
+  if (typeof originalThrottle !== 'function') return;
+  host._throttle = function (this: ChokidarThrottleHost, ...args: unknown[]) {
+    if (this.closed === true) return false;
+    const throttler = originalThrottle.apply(this, args);
+    if (throttler !== false) throttler?.timeoutObject?.unref?.();
+    return throttler;
+  };
+}
+
+function clearChokidarThrottles(watcher: FSWatcher): void {
+  const throttled = (watcher as unknown as ChokidarThrottleHost)._throttled;
+  if (!(throttled instanceof Map)) return;
+  for (const action of throttled.values()) {
+    if (!(action instanceof Map)) continue;
+    for (const entry of action.values()) {
+      if (entry === null || entry === undefined) continue;
+      try {
+        if (typeof entry.clear === 'function') entry.clear();
+        else if (entry.timeoutObject !== undefined) clearTimeout(entry.timeoutObject);
+      } catch {
+        try {
+          if (entry.timeoutObject !== undefined) clearTimeout(entry.timeoutObject);
+        } catch {}
+      }
+    }
+  }
+}
+
 const chokidarLeg = fromCallback<WatchEvent, ChokidarLegInput>(({ input, sendBack }) => {
   const watcher = new FSWatcher({
     ignoreInitial: true,
@@ -137,6 +179,7 @@ const chokidarLeg = fromCallback<WatchEvent, ChokidarLegInput>(({ input, sendBac
     depth: input.depth,
     ignored: input.ignored,
   });
+  unrefChokidarThrottles(watcher);
   watcher.on('all', (eventName: string, absPath: string) => {
     const mapped = CHOKIDAR_EVENTS[eventName];
     if (mapped !== undefined) sendBack({ type: 'leg.change', change: { path: absPath, ...mapped } });
@@ -145,7 +188,11 @@ const chokidarLeg = fromCallback<WatchEvent, ChokidarLegInput>(({ input, sendBac
   watcher.once('ready', () => sendBack({ type: 'leg.ready' }));
   watcher.add(input.path);
   return () => {
-    void watcher.close().catch(() => undefined);
+    try {
+      clearChokidarThrottles(watcher);
+    } finally {
+      void watcher.close().catch(() => undefined);
+    }
   };
 });
 
