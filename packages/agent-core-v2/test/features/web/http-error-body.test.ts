@@ -139,7 +139,7 @@ describe('HTTP error bodies', () => {
       expect(result.outcome.type).toBe('failed');
       const outputPath = /^output_path: (.+)$/m.exec(text)?.[1];
       expect(outputPath).toBeDefined();
-      expect(outputPath).toContain(home);
+      expect(outputPath).toContain(home.replaceAll('\\', '/'));
       const raw = await readFile(outputPath!, 'utf8');
       expect(raw).toBe(html);
       expect(raw).toContain('REAL_AGENT_TAIL');
