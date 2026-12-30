@@ -432,6 +432,10 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return this.decodeRestorable().frames;
   }
 
+  restoredJournalRecords(): readonly unknown[] {
+    return this.wire.readRestoreChains().journal;
+  }
+
   restoredTurnError(turnId: number): unknown {
     return this.decodeRestorable().turnErrors[turnId];
   }

@@ -739,3 +739,49 @@ describe('decode1x P4-d frame ordering invariants', () => {
     ]);
   });
 });
+
+describe('decode1xFile bestEffortUnknownVersion diagnostic isolation', () => {
+  it('keeps strict mode throwing on unknown versions, and emits only diagnostic onRecord data with empty frames in best-effort mode', async () => {
+    const lines = [
+      '{"type":"metadata","protocol_version":"0.9","created_at":1}',
+      '{"type":"turn.prompt","agentId":"main","turnId":0,"promptId":"p0","trigger":"normal","input":[{"type":"text","text":"hello"}],"time":2}',
+      '{"type":"context.append_message","agentId":"main","message":{"role":"user","id":"p0","origin":{"kind":"user"},"content":[{"type":"text","text":"hello"}],"toolCalls":[]},"time":3}',
+    ];
+    const path = join(tmpdir(), `decode1x-best-effort-${process.pid}-${Date.now()}.wire.jsonl`);
+    await writeFile(path, lines.join('\n') + '\n', 'utf8');
+    try {
+      await expect(decode1xFile(path)).rejects.toMatchObject({ code: 'wire.migration_missing' });
+
+      const seenVersions: string[] = [];
+      const seenMessages: string[] = [];
+      const observed: string[] = [];
+      const decoded = await decode1xFile(path, {
+        bestEffortUnknownVersion: (version, error) => {
+          seenVersions.push(version);
+          seenMessages.push(error.message);
+        },
+        onRecord: (record) => { observed.push(record.type); },
+      });
+      expect(seenVersions).toEqual(['0.9']);
+      expect(seenMessages[0]).toContain('0.9');
+      expect(observed).toEqual(['metadata', 'turn.prompt', 'context.append_message']);
+      expect(decoded.degraded).toBe(true);
+      expect(decoded.frames).toEqual([]);
+      expect(decoded.nextTurnId).toBe(0);
+      expect(decoded.toolStore).toEqual({});
+      expect(decoded.turnErrors).toEqual({});
+    } finally {
+      await rm(path, { force: true });
+    }
+  });
+
+  it('does not relax min_protocol_version gates under bestEffortUnknownVersion', async () => {
+    const path = join(tmpdir(), `decode1x-too-new-${process.pid}-${Date.now()}.wire.jsonl`);
+    await writeFile(path, '{"type":"metadata","protocol_version":"9.9","min_protocol_version":"9.9","created_at":1}\n', 'utf8');
+    try {
+      await expect(decode1xFile(path, { bestEffortUnknownVersion: () => {} })).rejects.toMatchObject({ code: 'wire.version_too_low' });
+    } finally {
+      await rm(path, { force: true });
+    }
+  });
+});

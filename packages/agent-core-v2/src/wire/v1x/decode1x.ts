@@ -48,6 +48,7 @@ import type { FullCompactionBegin } from '#/features/compaction/compactionOps';
 import type { ConfigUpdatePayload } from '#/agent/profile/profileOps';
 
 import { normalizeLegacyTurnSteerRecords } from '../human';
+import { WireError, WireErrors } from '../errors';
 import {
   isNewerWireVersion,
   migrateV1_4ToV1_5,
@@ -130,6 +131,8 @@ export interface Decoded1x {
   readonly turnErrors: Readonly<Record<number, unknown>>;
   readonly skippedLines?: readonly number[];
   readonly warnings?: readonly string[];
+  /** Set when an unknown protocol version used a best-effort migration fallback; frames are empty and onRecord output is for diagnostic display only, never for model context restore. */
+  readonly degraded?: true;
 }
 
 export interface Decode1xOptions {
@@ -140,6 +143,11 @@ export interface Decode1xFileOptions {
   readonly turnLimit?: number;
   readonly onRecord?: (record: WireRecord, line: number, byteOffset: number, preparedRecord: WireRecord) => void;
   readonly onCorruptLine?: (line: number, truncatedTail: boolean) => void;
+  /**
+   * Diagnostic fallback when metadata declares an unknown older protocol_version without a migration chain.
+   * Only onRecord diagnostic records are emitted; canonical frames stay empty (degraded: true).
+   */
+  readonly bestEffortUnknownVersion?: (version: string, error: Error) => void;
 }
 
 interface OpenTurnState {
@@ -1031,12 +1039,21 @@ export function decodeLoopState1x(decoded: Decoded1x): DecodedLoopState1x {
 
 const CHUNK_BYTES = 1024 * 1024;
 
+function bestEffortMigrations(): readonly WireMigration[] {
+  try {
+    return resolveWireMigrations('1.0');
+  } catch {
+    return [];
+  }
+}
+
 export async function decode1xFile(path: string, options: Decode1xFileOptions = {}): Promise<Decoded1x> {
   const entries: WireLine[] = [];
   const skippedLines: number[] = [];
   let migrations: readonly WireMigration[] = [];
   let newerWireVersion = false;
   let sawMetadata = false;
+  let degraded = false;
   let lineNo = 0;
   let byteOffset = 0;
 
@@ -1064,9 +1081,24 @@ export async function decode1xFile(path: string, options: Decode1xFileOptions = 
           assertWireRecordsReaderVersion([parsed]);
           if (!isWireMetadataRecord(parsed)) throw new Error('Agent wire metadata is malformed');
           newerWireVersion = isNewerWireVersion(parsed.protocol_version);
-          if (!newerWireVersion) migrations = resolveWireMigrations(parsed.protocol_version);
+          if (!newerWireVersion) {
+            try {
+              migrations = resolveWireMigrations(parsed.protocol_version);
+            } catch (error) {
+              if (
+                !(error instanceof WireError) ||
+                error.code !== WireErrors.codes.WIRE_MIGRATION_MISSING ||
+                options.bestEffortUnknownVersion === undefined
+              ) {
+                throw error;
+              }
+              degraded = true;
+              options.bestEffortUnknownVersion(parsed.protocol_version, error);
+              migrations = bestEffortMigrations();
+            }
+          }
           options.onRecord?.(parsed, lineNo, startOffset, parsed);
-          entries.push({ record: parsed, line: lineNo });
+          if (!degraded) entries.push({ record: parsed, line: lineNo });
           return;
         }
         migrations = [migrateV1_4ToV1_5];
@@ -1081,7 +1113,7 @@ export async function decode1xFile(path: string, options: Decode1xFileOptions = 
         return;
       }
       options.onRecord?.(parsed, lineNo, startOffset, prepared);
-      entries.push({ record: prepared, line: lineNo });
+      if (!degraded) entries.push({ record: prepared, line: lineNo });
     };
 
     const stream = handle.createReadStream({ highWaterMark: CHUNK_BYTES }) as AsyncIterable<Buffer>;
@@ -1099,7 +1131,9 @@ export async function decode1xFile(path: string, options: Decode1xFileOptions = 
     await handle.close();
   }
 
-  const decoded = decode1xEntries(entries, lineNo);
+  const decoded: Decoded1x = degraded
+    ? { frames: [], nextTurnId: 0, toolStore: {}, turnErrors: {}, degraded: true }
+    : decode1xEntries(entries, lineNo);
   const warnings = skippedLines.length > 0
     ? [`Skipped ${skippedLines.length} corrupt record(s) while replaying session history (lines ${skippedLines.join(', ')}).`]
     : undefined;
@@ -1107,7 +1141,7 @@ export async function decode1xFile(path: string, options: Decode1xFileOptions = 
     ...(skippedLines.length > 0 ? { skippedLines } : {}),
     ...(warnings === undefined ? {} : { warnings }),
   };
-  if (options.turnLimit === undefined) return { ...decoded, ...extras };
+  if (options.turnLimit === undefined || degraded) return { ...decoded, ...extras };
 
   const userTurnIndices = decoded.frames.flatMap((frame, index) => {
     if (frame.event.type !== 'message.appended') return [];

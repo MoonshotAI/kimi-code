@@ -1,107 +1,55 @@
 import {
-  buildContextCompactionShape,
-  isCompactionSummaryMessage,
-} from '@moonshot-ai/agent-core-v2/agent/contextMemory/compactionHandoff';
-import { readContextCompactionShapeInput } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextOps';
-import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '@moonshot-ai/agent-core-v2/wire/v1x/messageCodec';
-import { cutTurnUndo } from '@moonshot-ai/agent-core-v2/agent/undo/turnUndo';
-import type { WireRecord } from '@moonshot-ai/agent-core-v2';
-import { createLoopEventFold } from '@moonshot-ai/agent-core-v2/agent/contextMemory/loopEventFold';
-import { renderToolResultForModel } from '@moonshot-ai/agent-core-v2/agent/contextMemory/toolResultRender';
-import type { ContentPart } from '@moonshot-ai/core/llm/message';
+  renderToolResultForModel,
+  type ContentPart,
+  type Message as CoreMessage,
+} from '@moonshot-ai/core/llm/message';
+import {
+  cutTurnUndo1x,
+  decode1xRecords,
+  type CanonicalEvent,
+  type CanonicalReplayFrame,
+} from '@moonshot-ai/agent-core-v2/wire/v1x';
+
 import type {
+  ConfigSnapshot,
   ContextMessage,
+  ContextProjection,
+  DiagnosticRecord,
+  GoalSnapshot,
   PermissionMode,
+  ProjectedMessage,
+  PromptOrigin,
   TokenUsage,
+  UsageTotals,
   WireEntry,
 } from './agent-record-types';
 
-export interface ProjectedMessage {
-  lineNo: number;
-  time?: number;
-  source: 'append_message' | 'compaction_summary' | 'undo' | 'clear';
-  message: ContextMessage;
-  toolStepUuids: string[];
-  undo?: { count: number; removedMessageCount: number };
-  compaction?: { compactedCount: number; tokensBefore?: number; tokensAfter?: number };
-}
-
-export interface UsageTotals {
-  byScope: { session: TokenUsage; turn: TokenUsage; prediction: TokenUsage };
-  byModel: Record<string, TokenUsage>;
-}
-
-export interface ConfigSnapshot {
-  cwd?: string;
-  modelAlias?: string;
-  profileName?: string;
-  thinkingEffort?: string;
-  systemPrompt?: string;
-}
-
-export interface GoalSnapshot {
-  goalId: string;
-  objective: string;
-  completionCriterion?: string;
-  status?: string;
-  actor?: string;
-  reason?: string;
-  tokensUsed?: number;
-  turnsUsed?: number;
-  wallClockMs?: number;
-}
-
-export interface ContextProjection {
-  messages: ProjectedMessage[];
-  usage: UsageTotals;
-  contextTokens: number;
-  config: ConfigSnapshot;
-  permission: { mode: PermissionMode | null };
-  planMode: { active: boolean; id?: string };
-  goal: GoalSnapshot | null;
-  swarm: { active: boolean; trigger?: string };
-}
+export type {
+  ConfigSnapshot,
+  ContextProjection,
+  GoalSnapshot,
+  ProjectedMessage,
+  UsageTotals,
+} from './agent-record-types';
 
 const ZERO: TokenUsage = { inputOther: 0, output: 0, inputCacheRead: 0, inputCacheCreation: 0 };
 
-/** Build a conversation timeline + derived state from a sequence of
- *  wire entries. The reconstruction mirrors the engine's own loop-event
- *  fold logic, so:
- *
- *  - `context.append_message` records become messages as-is (the
- *    user / tool messages and any explicit assistant injections).
- *  - `step.begin` settles a preceding attempt and opens a fresh assistant;
- *    later `content.part` and `tool.call` events on the same step grow that
- *    message. A `step.end` seals it (or drops it when vacuous), including
- *    interrupted and error endings.
- *  - pending tool calls defer appended messages; matching `tool.result`
- *    events close them, and an attempt that settles first gets synthetic
- *    interrupted results, exactly like engine replay.
- *
- *  Without this loop-event reconstruction the timeline would only
- *  show user prompts — the engine does not emit a synthetic
- *  `context.append_message` for assistant turns.
- *
- *  `mode` selects between two views of the four destructive lifecycle
- *  events (compaction / undo / clear / micro-compaction):
- *
- *  - `'model'` (default): faithfully mirrors what the model currently
- *    sees — compaction drops the compacted prefix, undo splices removed
- *    messages out, clear empties the list, micro-compaction blanks old
- *    tool results. All existing behaviour.
- *  - `'full'`: full reconstructed history for debugging — the same four
- *    events insert an INLINE MARKER but do NOT mutate/drop the message
- *    list, so messages compacted/undone/cleared away stay visible and
- *    micro-compacted tool results keep their original content.
- *
- *  Everything else (append_message, loop events, goal/swarm/permission/
- *  plan/config/usage/contextTokens derived state) is identical in both
- *  modes — `mode` only affects the `messages` array and which markers
- *  appear. */
+/**
+ * Build the `vis` conversation timeline from `wire/v1x` canonical frames plus
+ * physical wire lines:
+ * - message and context transitions come from `decode1x` (`message.appended`,
+ *   `context.settled`, `compaction.completed`), so step folding, interrupted
+ *   tool closure, and compaction retention stay single-sourced in `wire/v1x`;
+ * - physical `lineNo` markers and observational side-panel records (`usage.*`,
+ *   `token_counting.*`, `micro_compaction.*`, `swarm_mode.*`, `context.undo`)
+ *   are read from the migrated diagnostic records via weak field guards.
+ */
 export function projectContext(
   entries: ReadonlyArray<WireEntry>,
   mode: 'model' | 'full' = 'model',
 ): ContextProjection {
+  const frames = decodeDiagnosticFrames(entries, mode === 'model');
+  let frameCursor = 0;
   let messages: ProjectedMessage[] = [];
   let modelMessages: ProjectedMessage[] = [];
   const usage: UsageTotals = {
@@ -116,243 +64,251 @@ export function projectContext(
   let goal: GoalSnapshot | null = null;
   let swarm: { active: boolean; trigger?: string } = { active: false };
   let microCutoff = 0;
-  let currentEntry: WireEntry | undefined;
-  let openMessage: ProjectedMessage | undefined;
+  let stepOpen = false;
+  let stepStartLine = 0;
+  let stepUuid: string | undefined;
   let syntheticToolOrdinal = 0;
-  const appendMessageEntries = new WeakMap<ContextMessage, ProjectedMessage>();
+  let settledCompactionMessages: readonly CoreMessage[] | undefined;
+  const toolResultLines = new Map<string, number>();
+  const deferredMessageLines: number[] = [];
+  let activeEntries: WireEntry[] = [];
+  let overrideCompactionMessages: readonly CoreMessage[] | undefined;
 
   const pushModelMessage = (message: ProjectedMessage): void => {
     modelMessages.push(message);
     messages.push(message);
   };
 
-  const removeModelMessage = (message: ProjectedMessage): void => {
-    const modelIndex = modelMessages.indexOf(message);
-    if (modelIndex !== -1) modelMessages.splice(modelIndex, 1);
-    const displayIndex = messages.indexOf(message);
-    if (displayIndex !== -1) messages.splice(displayIndex, 1);
-  };
-
-  const currentLineNo = (): number => currentEntry?.lineNo ?? 0;
-
-  const fold = createLoopEventFold({
-    openAssistant: (time) => {
-      const event = currentEntry?.data;
-      const stepUuid =
-        event?.type === 'context.append_loop_event' && event.event.type === 'step.begin'
-          ? event.event.uuid
-          : undefined;
-      openMessage = {
-        lineNo: currentLineNo(),
-        time,
-        source: 'append_message',
-        message: { role: 'assistant', content: [], toolCalls: [], partial: true },
-        toolStepUuids: stepUuid === undefined ? [] : [stepUuid],
-      };
-      pushModelMessage(openMessage);
-    },
-    appendOpenContent: (part) => {
-      if (openMessage === undefined) return;
-      openMessage.message = {
-        ...openMessage.message,
-        content: [...openMessage.message.content, part],
-      };
-    },
-    insertOpenToolCall: (call, _display, position) => {
-      if (openMessage === undefined || openMessage.message.role !== 'assistant') return;
-      const toolCalls = [...openMessage.message.toolCalls];
-      toolCalls.splice(position ?? toolCalls.length, 0, call);
-      openMessage.message = { ...openMessage.message, toolCalls };
-    },
-    dropOpenAssistant: () => {
-      if (openMessage === undefined) return;
-      removeModelMessage(openMessage);
-      openMessage = undefined;
-    },
-    sealOpenAssistant: () => {
-      if (openMessage === undefined) return;
-      openMessage.message = { ...openMessage.message, partial: undefined };
-      openMessage = undefined;
-    },
-    pushToolMessage: (message, time) => {
-      const event = currentEntry?.data;
-      const directResult =
-        event?.type === 'context.append_loop_event' && event.event.type === 'tool.result';
-      const lineNo = directResult
-        ? currentLineNo()
-        : currentLineNo() - 0.25 - syntheticToolOrdinal++ / 1000;
+  const onFrame = (frame: CanonicalReplayFrame, lineNo: number, rawRecord?: Partial<DiagnosticRecord<string>>): void => {
+    const event = frame.event;
+    if (event.type === 'message.appended') {
+      const source = event.source;
+      const message = toVisMessage(event.message as CoreMessage);
+      let assignedLine = lineNo;
+      let toolStepUuids: string[] = [];
+      if (source === 'llm' && stepStartLine > 0) {
+        assignedLine = stepStartLine;
+        if (stepUuid !== undefined) toolStepUuids = [stepUuid];
+      } else if (message.role === 'tool') {
+        const directLine = message.toolCallId === undefined ? undefined : toolResultLines.get(message.toolCallId);
+        if (message.toolCallId !== undefined) toolResultLines.delete(message.toolCallId);
+        assignedLine = directLine ?? lineNo - 0.25 - syntheticToolOrdinal++ / 1000;
+      } else if (deferredMessageLines.length > 0) {
+        assignedLine = deferredMessageLines.shift()!;
+      }
       pushModelMessage({
-        lineNo,
-        time,
+        lineNo: assignedLine,
+        time: frame.time,
         source: 'append_message',
-        message: modelFacingMessage(message),
-        toolStepUuids: [],
-      });
-    },
-    pushMessage: (message, time) => {
-      const projected = appendMessageEntries.get(message) ?? {
-        lineNo: currentLineNo(),
-        time,
-        source: 'append_message' as const,
         message,
-        toolStepUuids: [],
-      };
-      projected.message = modelFacingMessage(message);
-      pushModelMessage(projected);
-    },
-  });
-
-  const resetFold = (): void => {
-    fold.reset();
-    openMessage = undefined;
-  };
-
-  for (const [entryIndex, entry] of entries.entries()) {
-    currentEntry = entry;
-    syntheticToolOrdinal = 0;
-    const rec = entry.data;
-    switch (rec.type) {
-      case 'context.append_message': {
-        const message = normalizeLegacyOrigin(rec.message);
-        appendMessageEntries.set(message, {
-          lineNo: entry.lineNo,
-          time: rec.time,
-          source: 'append_message',
-          message,
-          toolStepUuids: [],
-        });
-        fold.appendMessage(message, rec.time);
-        break;
-      }
-      case 'context.append_loop_event': {
-        const ev = rec.event;
-        fold.loopEvent(ev, rec.time);
-        if (ev.type === 'step.end') {
-          if ('usage' in ev && ev.usage !== undefined) {
-            const fill =
-              ev.usage.inputCacheRead === undefined
-                ? undefined
-                : ev.usage.inputCacheRead +
-                  ev.usage.inputCacheCreation +
-                  ev.usage.inputOther +
-                  ev.usage.output;
-            if (fill !== undefined && fill > 0) contextTokens = fill;
-          }
-        }
-        break;
-      }
-      case 'context.update_token_count':
-        contextTokens = rec.tokenCount;
-        break;
-      case 'context.clear':
-        resetFold();
+        toolStepUuids,
+      });
+      return;
+    }
+    if (event.type === 'context.settled') {
+      const reason = (event as { reason?: string }).reason;
+      if (reason === 'clear') {
+        settledCompactionMessages = undefined;
         modelMessages = [];
         if (mode === 'model') {
           messages = [];
           microCutoff = 0;
         } else {
           messages.push({
-            lineNo: entry.lineNo,
-            time: rec.time,
+            lineNo,
+            time: frame.time,
             source: 'clear',
-            message: { role: 'assistant', content: [], toolCalls: [] } as ContextMessage,
+            message: { role: 'assistant', content: [], toolCalls: [] },
             toolStepUuids: [],
           });
         }
-        contextTokens = 0;
-        break;
-      case 'context.apply_compaction': {
-        let compactionInput: ReturnType<typeof readContextCompactionShapeInput>;
-        try {
-          compactionInput = readContextCompactionShapeInput(rec);
-        } catch {
-          break;
+      } else if (reason === 'compaction') {
+        settledCompactionMessages = overrideCompactionMessages ?? (event as { messages: CoreMessage[] }).messages;
+        overrideCompactionMessages = undefined;
+      }
+      return;
+    }
+    if (event.type === 'compaction.completed') {
+      const shapeMessages = settledCompactionMessages ?? [];
+      settledCompactionMessages = undefined;
+      const result: Partial<DiagnosticRecord<string>> =
+        (event as { result?: Partial<DiagnosticRecord<string>> }).result ?? {};
+      const legacyTail = rawRecord?.legacyTail === true || rawRecord?.keptUserMessageCount === undefined;
+      const stats = {
+        compactedCount: result.compactedCount ?? rawRecord?.count ?? 0,
+        tokensBefore: typeof rawRecord?.tokensBefore === 'number'
+          ? rawRecord.tokensBefore
+          : legacyTail ? undefined : typeof result.tokensBefore === 'number' ? result.tokensBefore : undefined,
+        tokensAfter: typeof result.tokensAfter === 'number' ? result.tokensAfter : undefined,
+      };
+      const summaryIndex = legacyTail
+        ? (shapeMessages.length > 0 ? 0 : -1)
+        : shapeMessages.findIndex((m) => (
+            (m.attributes as { origin?: { kind?: string } } | undefined)?.origin?.kind === 'compaction_summary'
+          ));
+      const summaryCore = summaryIndex >= 0 ? shapeMessages[summaryIndex] : undefined;
+      const fullSummaryText = rawSummaryText(rawRecord, result.contextSummary);
+      const summaryBubble: ProjectedMessage = {
+        lineNo,
+        time: frame.time,
+        source: 'compaction_summary',
+        message: {
+          role: 'user',
+          content: [{ type: 'text', text: fullSummaryText }],
+          origin: { kind: 'compaction_summary' },
+        },
+        toolStepUuids: [],
+        compaction: stats,
+      };
+      const modelSummaryBubble: ProjectedMessage = summaryCore === undefined
+        ? summaryBubble
+        : { ...summaryBubble, message: toVisMessage(summaryCore) };
+
+      const prior = [...modelMessages];
+      const used = new Set<ProjectedMessage>();
+      let syntheticOrdinal = 0;
+      modelMessages = shapeMessages.map((core, index) => {
+        if (index === summaryIndex) return modelSummaryBubble;
+        const view = toVisMessage(core);
+        const match = prior.find((candidate) => !used.has(candidate) && sameMessage(candidate.message, view));
+        if (match !== undefined) {
+          used.add(match);
+          return match;
         }
-        if (mode === 'full' && rec.keptUserMessageCount !== undefined) {
-          fold.settle(rec.time);
-        }
-        const historyEntries = [...modelMessages];
-        resetFold();
-        const rawSummary = rec.summary;
-        const contextSummary = 'contextSummary' in rec ? rec.contextSummary : undefined;
-        const summaryText =
-          typeof rawSummary === 'string'
-            ? rawSummary
-            : rawSummary !== undefined
-              ? contextMessageText(rawSummary)
-              : (contextSummary ?? '');
-        const coreHistory = historyFromContextPreservingToolNotes(
-          historyEntries.map((entry) => entry.message),
-        );
-        const shape = buildContextCompactionShape(coreHistory, compactionInput);
-        const compactedCount = shape.compactedCount;
-        const summaryBubble: ProjectedMessage = {
-          lineNo: entry.lineNo,
-          time: rec.time,
-          source: 'compaction_summary',
-          message: {
-            role: 'user',
-            content: [{ type: 'text', text: summaryText }],
-            toolCalls: [],
-            origin: { kind: 'compaction_summary' },
-          } as ContextMessage,
+        syntheticOrdinal += 1;
+        return {
+          lineNo: lineNo - 0.5 - syntheticOrdinal / 1000,
+          time: frame.time,
+          source: 'append_message',
+          message: view,
           toolStepUuids: [],
-          compaction: {
-            compactedCount,
-            tokensBefore: rec.tokensBefore,
-            tokensAfter: shape.tokensAfter,
-          },
         };
-        const legacyTail = rec.legacyTail === true || rec.keptUserMessageCount === undefined;
-        const summaryIndex = legacyTail
-          ? 0
-          : shape.messages.findIndex(isCompactionSummaryMessage);
-        const summaryMessage = shape.messages[summaryIndex];
-        const modelSummaryBubble: ProjectedMessage = {
-          ...summaryBubble,
-          message: modelFacingMessage(
-            summaryMessage === undefined ? summaryBubble.message : contextFromHistoryEntry(summaryMessage),
-          ),
-        };
-        const available = new Set(historyEntries);
-        let syntheticOrdinal = 0;
-        modelMessages = shape.messages.map((message, index) => {
-          if (index === summaryIndex) return modelSummaryBubble;
-          const original = historyEntries.find(
-            (candidate, index) => available.has(candidate) && coreHistory[index] === message,
-          );
-          if (original !== undefined) {
-            available.delete(original);
-            return original;
-          }
-          syntheticOrdinal += 1;
-          return {
-            lineNo: entry.lineNo - 0.5 - syntheticOrdinal / 1000,
-            time: rec.time,
-            source: 'append_message',
-            message: modelFacingMessage(contextFromHistoryEntry(message)),
-            toolStepUuids: [],
-          };
-        });
-        if (mode === 'model') {
-          messages = [...modelMessages];
-        } else {
-          messages.push(summaryBubble);
+      });
+      if (mode === 'model') {
+        messages = [...modelMessages];
+      } else {
+        messages.push(summaryBubble);
+      }
+      microCutoff = 0;
+      if (stats.tokensAfter !== undefined) contextTokens = stats.tokensAfter;
+    }
+  };
+
+  const consumeUntil = (
+    predicate: (event: CanonicalEvent) => boolean,
+    lineNo: number,
+    rawRecord?: Partial<DiagnosticRecord<string>>,
+  ): void => {
+    while (frameCursor < frames.length) {
+      const frame = frames[frameCursor++]!;
+      onFrame(frame, lineNo, rawRecord);
+      if (predicate(frame.event)) return;
+    }
+  };
+
+  const nextMessageFrame = (): Extract<CanonicalEvent, { type: 'message.appended' }> | undefined => {
+    for (let cursor = frameCursor; cursor < frames.length; cursor++) {
+      const event = frames[cursor]!.event;
+      if (event.type === 'message.appended') return event as Extract<CanonicalEvent, { type: 'message.appended' }>;
+      if (event.type === 'context.settled') return undefined;
+    }
+    return undefined;
+  };
+
+  for (const [entryIndex, entry] of entries.entries()) {
+    syntheticToolOrdinal = 0;
+    const rec: DiagnosticRecord<string> = entry.data;
+    switch (rec.type) {
+      case 'context.append_message': {
+        if (stepOpen) {
+          deferredMessageLines.push(entry.lineNo);
+        } else if (rec.message !== undefined && nextMessageMatches(nextMessageFrame(), rec.message)) {
+          consumeUntil((event) => event.type === 'message.appended', entry.lineNo, rec);
         }
-        microCutoff = 0;
-        contextTokens = shape.tokensAfter;
         break;
       }
+      case 'context.append_loop_event': {
+        const ev = rec.event;
+        if (ev?.type === 'step.begin') {
+          stepOpen = true;
+          stepStartLine = entry.lineNo;
+          stepUuid = typeof ev.uuid === 'string' ? ev.uuid : undefined;
+        } else if (ev?.type === 'content.part' || ev?.type === 'tool.call') {
+          if (!stepOpen && frames[frameCursor]?.event.type !== 'turn.ended' && frames[frameCursor]?.event.type !== 'context.settled') {
+            stepStartLine = entry.lineNo;
+            stepUuid = typeof ev.stepUuid === 'string' ? ev.stepUuid : undefined;
+            stepOpen = true;
+          }
+        } else if (ev?.type === 'tool.result') {
+          if (typeof ev.toolCallId === 'string') toolResultLines.set(ev.toolCallId, entry.lineNo);
+          if (!stepOpen && nextMessageMatches(nextMessageFrame(), { role: 'tool', toolCallId: ev.toolCallId })) {
+            consumeUntil((event) => event.type === 'message.appended', entry.lineNo, rec);
+          }
+        } else if (ev?.type === 'step.end') {
+          if (stepOpen) {
+            consumeUntil((event) => event.type === 'step.ended', entry.lineNo, rec);
+            stepOpen = false;
+            stepStartLine = 0;
+            stepUuid = undefined;
+          }
+          const stepUsage = ev.usage as TokenUsage | undefined;
+          if (stepUsage?.inputCacheRead !== undefined) {
+            const fill = stepUsage.inputCacheRead + stepUsage.inputCacheCreation + stepUsage.inputOther + stepUsage.output;
+            if (fill > 0) contextTokens = fill;
+          }
+        }
+        break;
+      }
+      case 'turn.ended':
+        if (stepOpen || frames[frameCursor]?.event.type === 'turn.ended') {
+          consumeUntil((event) => event.type === 'turn.ended', entry.lineNo, rec);
+          stepOpen = false;
+          stepStartLine = 0;
+          stepUuid = undefined;
+        }
+        break;
+      case 'context.apply_compaction': {
+        if (mode === 'model') {
+          const localFrames = decodeDiagnosticFrames([...activeEntries, entry], false);
+          for (let cursor = localFrames.length - 1; cursor >= 0; cursor--) {
+            const event = localFrames[cursor]!.event;
+            if (event.type === 'context.settled' && (event as { reason?: string }).reason === 'compaction') {
+              overrideCompactionMessages = (event as { messages: CoreMessage[] }).messages;
+              break;
+            }
+          }
+        }
+        consumeUntil((event) => event.type === 'compaction.completed', entry.lineNo, rec);
+        stepOpen = false;
+        stepStartLine = 0;
+        stepUuid = undefined;
+        if (typeof rec.tokensAfter === 'number') contextTokens = rec.tokensAfter;
+        break;
+      }
+      case 'context.clear':
+        consumeUntil((event) => event.type === 'context.settled', entry.lineNo, rec);
+        stepOpen = false;
+        stepStartLine = 0;
+        stepUuid = undefined;
+        deferredMessageLines.length = 0;
+        contextTokens = 0;
+        break;
+      case 'context.update_token_count':
+        contextTokens = rec.tokenCount ?? 0;
+        break;
       case 'usage.record': {
-        const scope = rec.usageScope ?? 'session';
-        addUsage(usage.byScope[scope], rec.usage);
-        usage.byModel[rec.model] ??= { ...ZERO };
-        addUsage(usage.byModel[rec.model]!, rec.usage);
+        const scope = (rec.usageScope ?? 'session') as keyof UsageTotals['byScope'];
+        if (rec.usage !== undefined) {
+          addUsage(usage.byScope[scope] ?? usage.byScope.session, rec.usage);
+          if (typeof rec.model === 'string') {
+            usage.byModel[rec.model] ??= { ...ZERO };
+            addUsage(usage.byModel[rec.model]!, rec.usage);
+          }
+        }
         break;
       }
       case 'config.update': {
-        if (rec.environmentDisclosure !== undefined)
-          config.cwd = rec.environmentDisclosure.cwd;
+        if (rec.environmentDisclosure?.cwd !== undefined) config.cwd = rec.environmentDisclosure.cwd;
         if (rec.modelAlias !== undefined) config.modelAlias = rec.modelAlias;
         if (rec.profileName !== undefined) config.profileName = rec.profileName;
         const effort = rec.thinkingEffort ?? rec.thinkingLevel;
@@ -361,8 +317,7 @@ export function projectContext(
         break;
       }
       case 'profile.bind': {
-        if (rec.environmentDisclosure !== undefined)
-          config.cwd = rec.environmentDisclosure.cwd;
+        if (rec.environmentDisclosure?.cwd !== undefined) config.cwd = rec.environmentDisclosure.cwd;
         if (rec.modelAlias !== undefined) config.modelAlias = rec.modelAlias;
         if (rec.profileName !== undefined) config.profileName = rec.profileName;
         config.thinkingEffort = rec.thinkingEffort;
@@ -370,7 +325,7 @@ export function projectContext(
         break;
       }
       case 'permission.set_mode':
-        permissionMode = rec.mode;
+        permissionMode = rec.mode as PermissionMode;
         break;
       case 'plan_mode.enter':
         planActive = true; planId = rec.id; break;
@@ -378,50 +333,51 @@ export function projectContext(
       case 'plan_mode.exit':
         planActive = false; planId = undefined; break;
       case 'context.undo': {
-        // Mirror the engine's turn-based undo: locate the requested turn start,
-        // include an immediately preceding prompt-owned injection in the cut,
-        // then remove projected messages from that Wire line onward. The UI adds
-        // a marker afterwards. Only visible removal is gated on 'model' mode.
-        const result = cutTurnUndo(
+        const cut = cutTurnUndo1x(
           entries.slice(0, entryIndex).map((candidate) => ({
-            record: candidate.data as WireRecord,
+            record: candidate.data as never,
             line: candidate.lineNo,
           })),
-          new Set(),
-          rec.count,
+          rec.count ?? 0,
         );
-        const applied = result.cut !== undefined;
-        const removedMessageCount = applied
-          ? modelMessages.filter((message) => message.lineNo > result.cut!.line).length
-          : 0;
-        if (applied) {
-          const cutLine = result.cut!.line;
-          modelMessages = modelMessages.filter((message) => message.lineNo <= cutLine);
-          resetFold();
+        const removedMessageCount = cut === undefined
+          ? 0
+          : modelMessages.filter((message) => message.lineNo > cut.line).length;
+        if (cut !== undefined) {
+          modelMessages = modelMessages.filter((message) => message.lineNo <= cut.line);
           if (mode === 'model') {
-            messages = messages.filter((message) => message.lineNo <= cutLine);
+            const removedIndexes = new Set(
+              entries.slice(cut.index, entryIndex)
+                .filter((candidate) => isConversationRecordType(candidate.data.type))
+                .map((candidate) => candidate.lineNo),
+            );
+            activeEntries = activeEntries.filter((candidate) => !removedIndexes.has(candidate.lineNo));
           }
-        }
-        if (mode === 'model') {
-          microCutoff = Math.min(microCutoff, modelMessages.length);
+          stepOpen = false;
+          stepStartLine = 0;
+          stepUuid = undefined;
+          if (mode === 'model') {
+            messages = messages.filter((message) => message.lineNo <= cut.line);
+            microCutoff = Math.min(microCutoff, modelMessages.length);
+          }
         }
         messages.push({
           lineNo: entry.lineNo,
           time: rec.time,
           source: 'undo',
-          message: { role: 'assistant', content: [], toolCalls: [] } as ContextMessage,
+          message: { role: 'assistant', content: [], toolCalls: [] },
           toolStepUuids: [],
-          undo: { count: rec.count, removedMessageCount },
+          undo: { count: rec.count ?? 0, removedMessageCount },
         });
         break;
       }
       case 'micro_compaction.apply':
-        microCutoff = rec.cutoff;
+        microCutoff = rec.cutoff ?? 0;
         break;
       case 'goal.create':
         goal = {
-          goalId: rec.goalId,
-          objective: rec.objective,
+          goalId: rec.goalId ?? '',
+          objective: rec.objective ?? '',
           completionCriterion: rec.completionCriterion,
         };
         break;
@@ -449,75 +405,23 @@ export function projectContext(
       case 'swarm_mode.exit':
         swarm = { active: false };
         break;
-      case 'tower_mode.enter':
-      case 'tower_mode.exit':
-        break;
       case 'token_counting.measured':
       case 'token_counting.truncated':
       case 'token_counting.rebased':
       case 'token_counting.turn_recorded':
-        contextTokens = rec.tokens;
+        contextTokens = rec.tokens ?? 0;
         break;
-      case 'metadata':
-      case 'forked':
-      case 'changeNotifier.snapshot':
-      case 'turn.prompt':
-      case 'turn.steer':
-      case 'turn.cancel':
-      case 'turn.ended':
-      case 'turn.step.interrupted':
-      case 'turn.step.retrying':
-      case 'prompt.accepted':
-      case 'prompt.aborted':
-      case 'prompt.completed':
-      case 'prompt.steered':
-      case 'interaction.request':
-      case 'interaction.resolved':
-      case 'task.started':
-      case 'task.terminated':
-      case 'task.waitDelivered':
-      case 'subagent.spawned':
-      case 'subagent.started':
-      case 'subagent.completed':
-      case 'subagent.failed':
-      case 'subagent.cancelled':
-      case 'cron.add':
-      case 'cron.cursor':
-      case 'cron.delete':
-      case 'plan.revision':
-      case 'plugin.session_start':
-      case 'environment.set_binding':
-      case 'staleGuard.recorded':
-      case 'staleGuard.cleared':
-      case 'interruptionReminder.recorded':
-      case 'interruptionReminder.requested':
-      case 'permission.record_approval_result':
-      case 'full_compaction.begin':
-      case 'full_compaction.cancel':
-      case 'full_compaction.complete':
-      case 'tools.register_user_tool':
-      case 'tools.unregister_user_tool':
-      case 'tools.set_active_tools':
-      case 'tools.update_store':
-      case 'tools.reset_active_tools':
-      case 'llm.tools_snapshot':
-      case 'llm.request':
-      case 'mcp.tools_discovered':
-      case 'tool_select.initialized':
-      case 'tool_select.tools_changed':
-      case 'tools.settled':
-      case 'mcp.server_failed':
-      case 'mcp.server_failure_resolved':
-      case 'file_history.checkpoint':
-      case 'file_history.tracked':
-      case 'auto_review.ancestry_recorded':
-      case 'auto_review.decision':
+      default:
         break;
-      default: {
-        const _exhaustive: never = rec;
-        break;
-      }
     }
+    if (rec.type !== 'context.undo' && isConversationRecordType(rec.type)) {
+      activeEntries.push(entry);
+    }
+  }
+
+  const lastLine = entries.at(-1)?.lineNo ?? 0;
+  while (frameCursor < frames.length) {
+    onFrame(frames[frameCursor++]!, lastLine);
   }
 
   if (mode === 'model' && microCutoff > 0) {
@@ -547,6 +451,72 @@ export function projectContext(
     goal,
     swarm,
   };
+}
+
+function decodeDiagnosticFrames(
+  entries: ReadonlyArray<WireEntry>,
+  pruneHistory: boolean,
+): readonly CanonicalReplayFrame[] {
+  const records = entries.map((entry) => entry.data as never);
+  try {
+    return decode1xRecords(records, { pruneHistory }).frames;
+  } catch {
+    const kept: unknown[] = [];
+    for (const record of records) {
+      try {
+        decode1xRecords([...kept, record] as never[], { pruneHistory });
+        kept.push(record);
+      } catch {}
+    }
+    try {
+      return decode1xRecords(kept as never[], { pruneHistory }).frames;
+    } catch {
+      return [];
+    }
+  }
+}
+
+function isConversationRecordType(type: string): boolean {
+  return (
+    type === 'turn.prompt' ||
+    type === 'turn.steer' ||
+    type === 'turn.cancel' ||
+    type === 'turn.ended' ||
+    type === 'context.append_message' ||
+    type === 'context.append_loop_event' ||
+    type === 'context.apply_compaction' ||
+    type === 'context.clear'
+  );
+}
+
+function nextMessageMatches(
+  event: Extract<CanonicalEvent, { type: 'message.appended' }> | undefined,
+  raw: { role?: unknown; content?: unknown; toolCallId?: unknown },
+): boolean {
+  if (event === undefined) return false;
+  const message = event.message as CoreMessage;
+  if (message.role !== raw.role) return false;
+  if (message.role === 'tool') return raw.toolCallId === undefined || message.toolCallId === raw.toolCallId;
+  return raw.content === undefined || JSON.stringify(message.content) === JSON.stringify(raw.content);
+}
+
+function toVisMessage(message: CoreMessage): ContextMessage {
+  const attrs = (message.attributes ?? {}) as {
+    readonly origin?: PromptOrigin;
+    readonly promptId?: string;
+    readonly isError?: boolean;
+    readonly note?: string;
+    readonly partial?: boolean;
+  };
+  const raw = {
+    ...message,
+    ...(attrs.origin !== undefined ? { origin: normalizeLegacyOrigin(attrs.origin) } : {}),
+    ...(attrs.promptId !== undefined ? { id: attrs.promptId } : {}),
+    ...(attrs.isError !== undefined ? { isError: attrs.isError } : {}),
+    ...(attrs.note !== undefined ? { note: attrs.note } : {}),
+    ...(attrs.partial === true ? { partial: true } : {}),
+  } as ContextMessage;
+  return modelFacingMessage(raw);
 }
 
 function addUsage(into: TokenUsage, src: TokenUsage): void {
@@ -598,15 +568,34 @@ function modelFacingMessage(message: ContextMessage): ContextMessage {
   };
 }
 
-function normalizeLegacyOrigin(message: ContextMessage): ContextMessage {
-  const origin = message.origin as { readonly kind: string } | undefined;
-  if (origin?.kind !== 'background_task') return message;
-  return { ...message, origin: { ...origin, kind: 'task' } as ContextMessage['origin'] };
+function normalizeLegacyOrigin(origin: PromptOrigin): PromptOrigin {
+  if (origin.kind !== 'background_task') return origin;
+  return { ...origin, kind: 'task' };
 }
 
-function contextMessageText(message: ContextMessage): string {
-  return message.content
-    .filter((part) => part.type === 'text')
-    .map((part) => part.text)
-    .join('\n');
+function sameMessage(a: ContextMessage, b: ContextMessage): boolean {
+  if (a.role !== b.role) return false;
+  if (a.role === 'tool' && b.role === 'tool' && a.toolCallId !== b.toolCallId) return false;
+  if (a.content.length !== b.content.length) return false;
+  const aCalls = a.role === 'assistant' ? a.toolCalls : [];
+  const bCalls = b.role === 'assistant' ? b.toolCalls : [];
+  return JSON.stringify(a.content) === JSON.stringify(b.content) &&
+    JSON.stringify(aCalls) === JSON.stringify(bCalls);
+}
+
+function rawSummaryText(rec: Partial<DiagnosticRecord<string>> | undefined, contextSummary: unknown): string {
+  const rawSummary = rec?.summary;
+  if (typeof rawSummary === 'string') return rawSummary;
+  if (typeof rawSummary === 'object' && rawSummary !== null && 'content' in rawSummary) {
+    const content = (rawSummary as { content?: unknown }).content;
+    if (Array.isArray(content)) {
+      return (content as ContentPart[])
+        .filter((part): part is Extract<ContentPart, { type: 'text' }> => part?.type === 'text')
+        .map((part) => part.text)
+        .join('\n');
+    }
+  }
+  return typeof contextSummary === 'string'
+    ? contextSummary
+    : typeof rec?.contextSummary === 'string' ? rec.contextSummary : '';
 }

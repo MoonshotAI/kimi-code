@@ -30,6 +30,12 @@ export function contextRoute(home: string = KIMI_CODE_HOME): Hono {
       const baseUrl = new URL(c.req.url).origin;
       rehydrateWireEntries(wire.records, id, agentId, baseUrl);
       const mode = c.req.query('history') === 'full' ? 'full' : 'model';
+      if (wire.degraded && mode === 'model') {
+        return c.json({
+          error: `cannot reconstruct model context from unknown wire protocol_version "${wire.metadata.protocolVersion}"`,
+          code: 'READ_ERROR',
+        }, 500);
+      }
       const proj = projectContext(wire.records, mode);
       return c.json({
         sessionId: id,
