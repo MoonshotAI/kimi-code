@@ -294,8 +294,8 @@ watch(
         </template>
       </template>
     </div>
+    <PanelContextMenu ref="contextMenuRef" :items="contextMenu.items.value" @select="contextMenu.select" />
   </aside>
-  <PanelContextMenu ref="contextMenuRef" :items="contextMenu.items.value" @select="contextMenu.select" />
 </template>
 
 <style scoped>
