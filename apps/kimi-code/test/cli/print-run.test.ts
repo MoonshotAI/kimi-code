@@ -1,7 +1,7 @@
 import { access, mkdir, rmdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { createGitRepository, slashPathOf, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
+import { createGitRepository, slashPathOf, TIMEOUTS, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import {
   agent,
   bash,
@@ -359,21 +359,27 @@ test.for([
   expect(model.requests()).toEqual([]);
 });
 
+const asked = (id: string, name: string, args: Record<string, unknown>) => ({ type: 'function', id, function: { name, arguments: JSON.stringify(args) } });
+const BUILD = { command: 'while [ ! -f release.go ]; do sleep 0.1; done; echo built | tee built.txt', description: 'Build', run_in_background: true, timeout: 30 };
+const BUILD_CALL = { role: 'assistant', tool_calls: [asked('build', 'Bash', BUILD)] };
+const BUILD_RESULT = { role: 'tool', tool_call_id: 'build', content: 'built\n' };
+
+async function finishBuild(home: TestHome): Promise<void> {
+  await writeFile(join(home.workspace, 'release.go'), '');
+  await vi.waitFor(() => access(join(home.workspace, 'built.txt')), { timeout: TIMEOUTS.wait });
+}
+
 test('kimi -p stream-json records every call of a reply once, also those that wait for an earlier one', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {
-  const write = (id: string, path: string) => call('Write', { path, content: id }, { id });
-  const asked = (id: string, path: string) => ({ type: 'function', id, function: { name: 'Write', arguments: JSON.stringify({ path, content: id }) } });
-  model.script(
-    batch(say('Writing three files.'), write('one', 'a.txt'), write('two', 'a.txt'), write('three', 'a.txt')),
-    say('Done'),
-  );
+  const write = (id: string) => call('Write', { path: 'a.txt', content: id }, { id });
+  model.script(batch(say('Writing three times.'), write('one'), write('two'), write('three')), say('Done'));
   await preparePrintRun(testHome, model);
 
   const run = startPrint('hello', { outputFormat: 'stream-json' });
   await run.done;
 
-  const result = (id: string) => expect.objectContaining({ role: 'tool', tool_call_id: id });
+  const result = (id: string) => ({ role: 'tool', tool_call_id: id, content: expect.stringContaining('a.txt') });
   expect(printRecords(run.stdout.text()).slice(1, -1)).toEqual([
-    { role: 'assistant', content: 'Writing three files.', tool_calls: [asked('one', 'a.txt'), asked('two', 'a.txt'), asked('three', 'a.txt')] },
+    { role: 'assistant', content: 'Writing three times.', tool_calls: ['one', 'two', 'three'].map((id) => asked(id, 'Write', { path: 'a.txt', content: id })) },
     result('one'),
     result('two'),
     result('three'),
@@ -385,33 +391,55 @@ test.for([
   {
     writes: 'its answer',
     reply: say(['The build ', 'is running ', 'and the tests ', 'are next.']),
-    record: { role: 'assistant', content: 'The build is running and the tests are next.' },
-    last: 'The build is done.',
+    records: [{ role: 'assistant', content: 'The build is running and the tests are next.' }, BUILD_RESULT],
   },
   {
     writes: 'the next call',
-    reply: bash('echo the tests are next', { id: 'tests', argumentChunks: 4 }),
-    record: { role: 'assistant', tool_calls: [{ type: 'function', id: 'tests', function: { name: 'Bash', arguments: '{"command":"echo the tests are next"}' } }] },
-    last: 'The build and the tests are done.',
+    reply: bash('echo tested', { id: 'tests', argumentChunks: 4 }),
+    records: [
+      { role: 'assistant', tool_calls: [asked('tests', 'Bash', { command: 'echo tested' })] },
+      BUILD_RESULT,
+      { role: 'tool', tool_call_id: 'tests', content: 'tested\n' },
+    ],
   },
-])('kimi -p stream-json keeps a reply in one record when a background command ends while the model writes $writes', { timeout: TIMEOUTS.server }, async ({ reply, record, last }, { model, testHome }) => {
-  model.script(
-    bash({ command: 'while [ ! -f release.go ]; do sleep 0.1; done; echo built | tee built.txt', description: 'Build', run_in_background: true, timeout: 30 }, { id: 'build' }),
-    held('writing', paced(300, reply), 2),
-    say(last),
-  );
+  {
+    writes: 'a reply that is cut off and asked for again',
+    reply: disconnect(say(['The build ', 'is running ', 'and the tests ', 'are next.'])),
+    again: [say('The tests are next.')],
+    records: [
+      BUILD_RESULT,
+      expect.objectContaining({ role: 'meta', type: 'turn.step.retrying', failed_attempt: 1 }),
+      { role: 'assistant', content: 'The tests are next.' },
+    ],
+  },
+])('kimi -p stream-json keeps every reply and result whole when a background command ends while the model writes $writes', { timeout: TIMEOUTS.server }, async ({ reply, again = [], records }, { model, testHome }) => {
+  model.script(bash(BUILD, { id: 'build' }), held('writing', paced(300, reply), 2), ...again, say('All done.'));
   await preparePrintRun(testHome, model);
 
   const run = startPrint('hello', { outputFormat: 'stream-json' });
   await model.hold('writing').reached();
-  await writeFile(join(testHome.workspace, 'release.go'), '');
-  await vi.waitFor(() => access(join(testHome.workspace, 'built.txt')), { timeout: TIMEOUTS.wait });
+  await finishBuild(testHome);
   model.hold('writing').release();
   await run.done;
 
-  const records = printRecords(run.stdout.text());
-  const at = records.findIndex((row) => row['role'] === 'tool' && row['tool_call_id'] === 'build');
-  expect(records[at]).toMatchObject({ content: 'built\n' });
-  expect(records[at - 1]).toEqual(record);
-  expect(records.filter((row) => row['role'] === 'assistant')).toHaveLength(3);
+  expect(printRecords(run.stdout.text()).slice(1, -1)).toEqual([BUILD_CALL, ...records, { role: 'assistant', content: 'All done.' }]);
+});
+
+test('kimi -p stream-json shows the result of a background command while a later command still runs', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {
+  const check = { command: 'touch checking.txt; while [ ! -f checked.go ]; do sleep 0.1; done; echo checked' };
+  model.script(bash(BUILD, { id: 'build' }), bash(check, { id: 'check' }), say('All done.'));
+  await preparePrintRun(testHome, model);
+
+  const run = startPrint('hello', { outputFormat: 'stream-json' });
+  await vi.waitFor(() => access(join(testHome.workspace, 'checking.txt')), { timeout: TIMEOUTS.wait });
+  await finishBuild(testHome);
+  await vi.waitFor(() => expect(printRecords(run.stdout.text()).slice(1)).toEqual([
+    BUILD_CALL,
+    { role: 'assistant', tool_calls: [asked('check', 'Bash', check)] },
+    BUILD_RESULT,
+  ]), { timeout: TIMEOUTS.wait });
+  await writeFile(join(testHome.workspace, 'checked.go'), '');
+  await run.done;
+
+  expect(printRecords(run.stdout.text()).slice(4, -1)).toEqual([{ role: 'tool', tool_call_id: 'check', content: 'checked\n' }, { role: 'assistant', content: 'All done.' }]);
 });
