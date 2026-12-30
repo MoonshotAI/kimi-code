@@ -9,6 +9,7 @@ import { median } from '../../../../../tests/scenarios/support/perf-stats';
 
 import { checkBudget, compare, orders, type Limit, type Side } from './compare';
 import { current } from './fixture';
+import { packagedAssets } from './packaged';
 
 interface Sample {
   readonly durations: Record<string, number>;
@@ -24,12 +25,17 @@ async function save(name: string, value: unknown) {
   await writeFile(join(samples, `${name}.json`), JSON.stringify(value));
 }
 
-async function fingerprint(entry: string, surface: string) {
-  if (!isAbsolute(entry)) throw new Error('Use an absolute path to a built CLI');
+function builtAssets(entry: string, surface: string) {
   const app = resolve(entry, '../app.mjs');
   const assets = existsSync(app) ? [entry, app] : [entry];
   if (surface === 'web') assets.push(resolve(entry, '../../web-dist/index.html'));
   if (surface === 'desktop') assets.push(resolve(entry, '../../../desktop/desktop-dist/index.html'), resolve(entry, '../../../desktop/out/main.cjs'));
+  return assets;
+}
+
+async function fingerprint(entry: string, surface: string) {
+  if (!isAbsolute(entry)) throw new Error('Use an absolute path to a built CLI or an installed app');
+  const assets = surface === 'packaged' ? packagedAssets(entry) : builtAssets(entry, surface);
   const hash = createHash('sha256');
   for (const bytes of await Promise.all(assets.map(file => readFile(file)))) hash.update(bytes);
   return hash.digest('hex');
@@ -38,7 +44,7 @@ async function fingerprint(entry: string, surface: string) {
 type Measure = (entry: string, side: Side, pair: number) => Promise<Sample>;
 
 async function collect(name: string, keys: readonly string[], measure: Measure, kind: 'pairs' | 'budget') {
-  const candidate = process.env['PERF_CANDIDATE_ENTRY'] ?? current;
+  const candidate = process.env['PERF_CANDIDATE_ENTRY'] || current;
   const mode = process.env['PERF_MODE'] ?? 'compare';
   if (mode === 'smoke') {
     if (process.env['CI']) throw new Error('A local smoke sample cannot stand in for a CI comparison');
@@ -52,7 +58,7 @@ async function collect(name: string, keys: readonly string[], measure: Measure, 
   const reference = kind === 'budget' ? undefined : mode === 'self' ? candidate : process.env[source];
   if (kind === 'pairs' && !reference) throw new Error(`Set ${source} or explicitly choose PERF_MODE=self`);
   const entries = { reference, candidate };
-  const surface = ['terminal', 'editor', 'long'].includes(name) ? name : process.env['PERF_SURFACE'] ?? 'web';
+  const surface = ['terminal', 'editor', 'long', 'packaged'].includes(name) ? name : process.env['PERF_SURFACE'] ?? 'web';
   const [headHash, baseHash] = await Promise.all([
     fingerprint(candidate, surface),
     reference && fingerprint(reference, surface),
