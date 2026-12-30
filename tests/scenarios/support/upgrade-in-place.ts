@@ -1,7 +1,7 @@
 import { isAbsolute, join } from 'node:path';
 
 import type { TestHome } from '@moonshot-ai/testkit/fixtures';
-import type { KapProcess } from '@moonshot-ai/testkit/kap';
+import type { KapProcess, KapTurn } from '@moonshot-ai/testkit/kap';
 import type { FakeModel } from '@moonshot-ai/testkit/model';
 
 import type { ContinuedContext } from './released-checks';
@@ -76,6 +76,15 @@ export async function sessionsForWorkspace(server: KapProcess, workspaceKey: str
     total: listed.total,
     has_more: listed.has_more,
   };
+}
+
+// Releases up to 2.12.0 took the time of a compaction, and the turn id made from it, from the record that ends it; now it comes from the record with the summary, a millisecond earlier.
+export function withoutCompactionTime(turns: readonly KapTurn[]): readonly Record<string, unknown>[] {
+  return turns.map((turn) => {
+    if (turn['kind'] !== 'system' || turn.items[0]?.['kind'] !== 'compaction') return turn;
+    const { turn_id: _turnId, started_at: _startedAt, ended_at: _endedAt, ...shown } = turn;
+    return { ...shown, items: turn.items.map(({ item_id: _itemId, created_at: _createdAt, ...item }) => item) };
+  });
 }
 
 export async function untilUpgradeTurnEndedOnDisk(work: TestHome, session: CapturedSession, writer: string, turnNumber: unknown): Promise<void> {

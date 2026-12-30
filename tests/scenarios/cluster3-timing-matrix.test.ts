@@ -370,7 +370,6 @@ test('ESC with parallel tool A persisted and tool B suspended synthesizes B canc
     const wireRef = { path: '' };
     await waitToolAPersistedBeforeStepEnd(home, id, wireRef);
     await kap.rest.post(`/api/v1/sessions/${id}:cancel`, {});
-    await writeFile(join(home.workspace, 'b-gate'), 'open');
     await kap.waitIdle(id);
     await kap.prompt(id, 'follow up after parallel cancel', { promptId: 'p2' });
     await kap.waitIdle(id);
