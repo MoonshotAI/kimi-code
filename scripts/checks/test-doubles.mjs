@@ -118,6 +118,10 @@ export const ENGINE_HARNESS_IMPORTERS = new Map([
     `packages/node-sdk/test/integration/${name}.test.ts`,
     'migrated verbatim from agent-core-v2/test/integration/conversation to guard the SDK-owned v1 turn projector against real engine loop, hook, tool, and subagent lifecycles',
   ]),
+  [
+    'packages/node-sdk/test/integration/prompt-queue.test.ts',
+    'migrated verbatim from agent-core-v2/test/integration/conversation to guard the SDK-owned v1 prompt projector against real engine queue, steer, hook-block, cancel, and subagent lifecycles',
+  ],
 ]);
 
 export const KIMI_CLIENT_PROTOCOL_TESTS = new Map([

@@ -28,6 +28,7 @@ import { deferred, done, fullRequester } from '../../../core/test/loop/helpers';
 import { decode1xRecords, type CanonicalReplayFrame } from '@moonshot-ai/agent-core-v2/wire/v1x';
 import { isCrashedTurnEnd, isInterruptedOnResumeContent } from '../../src/services/conversation/canonicalFrames';
 import type { WireRecord } from '@moonshot-ai/agent-core-v2/wire/record';
+import type { PromptOrigin } from '@moonshot-ai/agent-core-v2/agent/contextMemory/types';
 import { describe, expect, it, vi } from 'vitest';
 
 import { requestDebugSchema, type ConversationItem, type ConversationTurn } from '../../src/protocol/conversation';
@@ -2705,6 +2706,225 @@ describe('conversation feed', () => {
       record('prompt.completed', { promptId: 'p2', reason: 'failed' }),
     ]);
     expect(cancelledContinuationThenGateFailure.trailingRejectedPrompt).toBe(true);
+  });
+
+  it('folds live Core prompt/turn facts identically to cold 1.x replay across 8 lifecycle scenarios without synthetic prompt events', async () => {
+    type Step = {
+      readonly live: (publish: (event: LoopEmitted, time: number) => void, time: number) => void;
+      readonly record: (time: number) => WireRecord | undefined;
+    };
+    const run = async (label: string, steps: readonly Step[], expectTrailingRejected = false) => {
+      let time = 10_000;
+      const h = feedHarness([]);
+      await h.dispatcher.restore();
+      await h.feed.ready;
+      const records: WireRecord[] = [];
+      for (const step of steps) {
+        const now = time++;
+        step.live((event, stamp) => {
+          h.bus.publish(new AgentLoopEvent({ agentId: 'main', event }, stamp), h.agentContext);
+        }, now);
+        const record = step.record(now);
+        if (record !== undefined) records.push(record);
+      }
+      await flushed();
+      const replayed = fold(records);
+      const liveState = h.feed as unknown as { readonly state: { readonly pendingSteers: number } };
+      expect(h.feed.turns(), `${label}: live turns === replay turns`).toEqual(replayed.turns);
+      expect(h.feed.hasTrailingRejectedPrompt(), `${label}: trailingRejectedPrompt`).toBe(expectTrailingRejected);
+      expect(replayed.trailingRejectedPrompt, `${label}: replay trailingRejectedPrompt`).toBe(expectTrailingRejected);
+      expect(liveState.state.pendingSteers, `${label}: live pendingSteers drained`).toBe(0);
+      expect(replayed.pendingSteers, `${label}: replay pendingSteers drained`).toBe(0);
+      h.dispatcher.dispose();
+    };
+
+    const userAppend = (id: string, text: string, source: 'normal' | 'notify' = 'normal', turnId = 0, origin: PromptOrigin = { kind: 'user' }): Step => ({
+      live: (publish, time) => publish({
+        type: 'message.appended',
+        turnId,
+        source,
+        promptId: id,
+        message: { role: 'user', content: [{ type: 'text', text }], attributes: { promptId: id, origin } },
+      }, time),
+      record: (time) => ({
+        type: 'context.append_message',
+        agentId: 'main',
+        message: { role: 'user', id, content: [{ type: 'text', text }], toolCalls: [], origin },
+        time,
+      }),
+    });
+    const stepSpan = (turnId: number, text: string, uuid = `s-${turnId}`): Step[] => [
+      {
+        live: (publish, time) => publish({ type: 'step.started', turnId, step: 1, stepId: uuid }, time),
+        record: (time) => ({ type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.begin', uuid, turnId: String(turnId), step: 1 }, time }),
+      },
+      {
+        live: (publish, time) => {
+          publish({ type: 'step.ended', turnId, step: 1, outcome: { type: 'done' } }, time);
+        },
+        record: (time) => ({ type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.end', uuid, turnId: String(turnId), step: 1, finishReason: 'end_turn', messageId: `m-${turnId}` }, time }),
+      },
+      {
+        live: (publish, time) => {
+          publish({ type: 'message.appended', turnId, source: 'llm', message: { role: 'assistant', content: [{ type: 'text', text }], toolCalls: [] } }, time);
+        },
+        record: (time) => ({
+          type: 'context.append_message',
+          agentId: 'main',
+          message: { role: 'assistant', id: `m-${turnId}`, content: [{ type: 'text', text }], toolCalls: [] },
+          time,
+        }),
+      },
+    ];
+    const opener = (turnId: number, promptId: string): Step => ({
+      live: (publish, time) => publish({ type: 'turn.started', turnId, trigger: 'normal', promptIds: [promptId] }, time),
+      record: (time) => ({ type: 'turn.prompt', agentId: 'main', turnId, promptId, trigger: 'normal', origin: { kind: 'user' }, input: [{ type: 'text', text: promptId }], time }),
+    });
+
+    await run('1. multi-prompt turn settles every prompt once with authoritative duration', [
+      opener(0, 'p1'),
+      userAppend('p1', 'first'),
+      ...stepSpan(0, 'partial'),
+      userAppend('p2', 'second', 'notify'),
+      {
+        live: (publish, time) => publish({ type: 'turn.ended', turnId: 0, outcome: { type: 'done' }, promptIds: ['p1', 'p2'], durationMs: 42 }, time),
+        record: (time) => ({ type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'completed', promptIds: ['p1', 'p2'], durationMs: 42, time }),
+      },
+    ]);
+
+    await run('2. Core prompt.steered is not double-counted in KAP live (matches main and cold replay)', [
+      opener(0, 'p1'),
+      userAppend('p1', 'work'),
+      ...stepSpan(0, 'half'),
+      {
+        live: (publish, time) => publish({ type: 'prompt.steered', promptIds: ['q1', 'q2'], activeTurnId: 0 }, time),
+        record: () => undefined,
+      },
+      userAppend('q1', 'steer one', 'notify'),
+      userAppend('q2', 'steer two', 'notify'),
+      {
+        live: (publish, time) => publish({ type: 'turn.ended', turnId: 0, outcome: { type: 'done' }, promptIds: ['p1', 'q1', 'q2'], durationMs: 10 }, time),
+        record: (time) => ({ type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'completed', durationMs: 10, time }),
+      },
+    ]);
+
+    await run('3. mid-turn prompt.notified (sendNow) is never synthesized into a KAP steer', [
+      opener(0, 'p1'),
+      userAppend('p1', 'work'),
+      ...stepSpan(0, 'half'),
+      {
+        live: (publish, time) => publish({
+          type: 'prompt.notified',
+          message: { role: 'user', content: [{ type: 'text', text: 'now' }], attributes: { promptId: 'n1', origin: { kind: 'user' } } },
+        }, time),
+        record: () => undefined,
+      },
+      userAppend('n1', 'now', 'notify'),
+      {
+        live: (publish, time) => publish({ type: 'turn.ended', turnId: 0, outcome: { type: 'done' }, promptIds: ['p1', 'n1'] }, time),
+        record: (time) => ({ type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'completed', time }),
+      },
+    ]);
+
+    await run('4. starting-window prompt.notified and promptOnly notify leave no steer residue', [
+      {
+        live: (publish, time) => publish({ type: 'turn.starting', turnId: 0, trigger: 'normal', promptIds: ['p1'] }, time),
+        record: () => undefined,
+      },
+      {
+        live: (publish, time) => {
+          publish({ type: 'prompt.notified', message: { role: 'user', content: [{ type: 'text', text: 'queued' }], attributes: { promptId: 'n0' } } }, time);
+          publish({ type: 'prompt.notified', message: { role: 'user', content: [{ type: 'text', text: 'only' }], attributes: { promptId: 'po', promptOnly: true } } }, time);
+        },
+        record: () => undefined,
+      },
+      opener(0, 'p1'),
+      userAppend('p1', 'p1'),
+      ...stepSpan(0, 'ok'),
+      {
+        live: (publish, time) => publish({ type: 'turn.ended', turnId: 0, outcome: { type: 'done' }, promptIds: ['p1'] }, time),
+        record: (time) => ({ type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'completed', time }),
+      },
+    ]);
+
+    await run('5. hook-blocked turn writes ended_at and authoritative duration_ms exactly once', [
+      opener(0, 'p-block'),
+      {
+        live: (publish, time) => publish({
+          type: 'turn.ended',
+          turnId: 0,
+          outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked' } },
+          promptIds: ['p-block'],
+          durationMs: 7,
+        }, time),
+        record: (time) => ({ type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'blocked', promptIds: ['p-block'], durationMs: 7, time }),
+      },
+    ], true);
+
+    await run('6. mid-turn ESC abort closes the active turn without synthetic prompt.aborted', [
+      opener(0, 'p-esc'),
+      userAppend('p-esc', 'long task'),
+      {
+        live: (publish, time) => publish({ type: 'step.started', turnId: 0, step: 1, stepId: 's-esc' }, time),
+        record: (time) => ({ type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.begin', uuid: 's-esc', turnId: '0', step: 1 }, time }),
+      },
+      {
+        live: () => {},
+        record: (time) => ({ type: 'turn.cancel', agentId: 'main', turnId: 0, target: 'active', reason: 'aborted', time }),
+      },
+      {
+        live: (publish, time) => publish({ type: 'turn.ended', turnId: 0, outcome: { type: 'aborted', reason: 'user_cancelled' }, promptIds: ['p-esc'] }, time),
+        record: (time) => ({ type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'cancelled', promptIds: ['p-esc'], time }),
+      },
+    ]);
+
+    await run('7. pre-turn prompt.canceled(true) clears queued prompt bookkeeping while canceled(false) is a no-op', [
+      opener(0, 'p1'),
+      userAppend('p1', 'busy'),
+      {
+        live: (publish, time) => {
+          publish({ type: 'prompt.canceled', promptId: 'q-miss', canceled: false }, time);
+          publish({ type: 'prompt.canceled', promptId: 'q-drop', canceled: true }, time);
+        },
+        record: () => undefined,
+      },
+      ...stepSpan(0, 'done'),
+      {
+        live: (publish, time) => publish({ type: 'turn.ended', turnId: 0, outcome: { type: 'done' }, promptIds: ['p1'] }, time),
+        record: (time) => ({ type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'completed', time }),
+      },
+    ]);
+
+    await run('8. failed injection-opened turn is not a trailing rejected prompt', [
+      {
+        live: (publish, time) => publish({ type: 'turn.started', turnId: 0, trigger: 'notify', promptIds: ['wake-1'] }, time),
+        record: (time) => ({ type: 'turn.prompt', agentId: 'main', turnId: 0, promptId: 'wake-1', origin: { kind: 'injection', variant: 'tower_inbox' }, input: [], trigger: 'notify', time }),
+      },
+      {
+        live: (publish, time) => publish({
+          type: 'message.appended',
+          turnId: 0,
+          source: 'remind',
+          message: { role: 'user', content: [{ type: 'text', text: '1 new tower inbox message' }], attributes: { promptId: 'wake-1', origin: { kind: 'injection', variant: 'tower_inbox' } as PromptOrigin } },
+        }, time),
+        record: (time) => ({
+          type: 'context.append_message',
+          agentId: 'main',
+          message: { role: 'user', id: 'wake-1', content: [{ type: 'text', text: '1 new tower inbox message' }], toolCalls: [], origin: { kind: 'injection', variant: 'tower_inbox' } as PromptOrigin },
+          time,
+        }),
+      },
+      ...stepSpan(0, 'wake'),
+      {
+        live: (publish, time) => publish({
+          type: 'turn.ended',
+          turnId: 0,
+          outcome: { type: 'failed', error: { kind: 'unknown', message: 'fetch failed', retryable: true } },
+          promptIds: ['wake-1'],
+        }, time),
+        record: (time) => ({ type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'failed', error: { code: 'provider.api_error', name: 'ChatProviderError', message: 'fetch failed', retryable: true }, time }),
+      },
+    ]);
   });
 });
 

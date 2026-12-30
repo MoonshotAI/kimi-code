@@ -3,6 +3,7 @@ import { disconnect, held, httpError, say, streamError, withUsage, type Step } f
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { IAgentLoopService, IConfigService, IEventBus, ISessionRequestAttributionService } from '@moonshot-ai/agent-core-v2';
+import { subscribeLegacyPromptEvents, type ProjectedPromptEvent } from '#/v2/legacyPromptProjector';
 import { subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/v2/legacyTurnProjector';
 
 import { recordingTelemetry, type TelemetryRecord } from '../../../agent-core-v2/test/app/telemetry/stubs';
@@ -18,6 +19,7 @@ const model = useTestkitModel();
 let session: TestAgentContext;
 let telemetry: TelemetryRecord[];
 let told: ProjectedTurnEvent[];
+let promptTold: ProjectedPromptEvent[];
 
 let waiting: boolean;
 
@@ -38,6 +40,7 @@ const events = <T extends ProjectedTurnEvent['type']>(type: T) => told.filter((e
 async function open(...inputs: TestAgentInput[]): Promise<void> {
   telemetry = [];
   told = [];
+  promptTold = [];
   session = await openTestAgent(
     telemetryServices(recordingTelemetry(telemetry)), { initialConfig: { providers: {}, loopControl: { maxAttemptsPerStep: 2 } } }, ...inputs, { model: model() },
   );
@@ -50,6 +53,11 @@ async function open(...inputs: TestAgentInput[]): Promise<void> {
       if (event.type === 'turn.step.retrying' && !waiting) setImmediate(() => vi.advanceTimersByTime(event.delayMs));
     },
   });
+  subscribeLegacyPromptEvents(session.get(IEventBus), {
+    agentId: 'main',
+    loop: session.get(IAgentLoopService),
+    onEvent: (event) => promptTold.push(event),
+  });
 }
 
 async function ask(text: string, ...steps: Step[]): Promise<Told<'turn.ended'>> {
@@ -59,7 +67,9 @@ async function ask(text: string, ...steps: Step[]): Promise<Told<'turn.ended'>> 
   return events('turn.ended').at(-1)!;
 }
 
-const client = (kind: string) => session.allEvents.filter(({ type, event }) => type !== '[wire]' && event === kind).map(({ args }) => args);
+const client = (kind: string): unknown[] => kind.startsWith('prompt.')
+  ? promptTold.filter((event) => event.type === kind)
+  : session.allEvents.filter(({ type, event }) => type !== '[wire]' && event === kind).map(({ args }) => args);
 const isAgentsMdReminder = (text: string) => text.startsWith('<system-reminder>') && text.includes('# Project information');
 const conversation = () =>
   model()

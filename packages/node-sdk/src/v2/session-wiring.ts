@@ -26,6 +26,7 @@
 import type { UserMessage } from '@moonshot-ai/core/llm/message';
 
 import type { Event, ToolInputDisplay } from '../v1-dto';
+import { subscribeLegacyPromptEvents } from '#/v2/legacyPromptProjector';
 import { subscribeLegacyTurnEvents } from '#/v2/legacyTurnProjector';
 import {
   agentContextOf,
@@ -185,8 +186,18 @@ export class SessionEventWiring {
           if (translated !== undefined) this.sink.receiveEvent(translated);
         },
       }),
+      subscribeLegacyPromptEvents(bus, {
+        agentId,
+        loop,
+        onEvent: (event) => {
+          const translated = translateDomainEvent(event, sessionId, agentId);
+          if (translated !== undefined) this.sink.receiveEvent(translated);
+        },
+      }),
       bus.subscribe((event) => {
         if (event instanceof AgentLoopEvent || event.type === AgentLoopEvent.type) return;
+        if (event.type === 'prompt.submitted' || event.type === 'prompt.queued'
+          || event.type === 'prompt.completed' || event.type === 'prompt.aborted') return;
         const enriched =
           event.type === 'agent.status.updated' ? withStatusSnapshot(agent, event) : event;
         const translated = translateDomainEvent(enriched, sessionId, agentId);

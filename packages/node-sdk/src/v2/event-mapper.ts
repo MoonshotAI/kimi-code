@@ -14,6 +14,7 @@
  */
 import type { Event } from '../v1-dto';
 import type { Event2 } from '@moonshot-ai/agent-core-v2';
+import type { ProjectedPromptEvent } from '#/v2/legacyPromptProjector';
 import type { ProjectedTurnEvent } from '#/v2/legacyTurnProjector';
 import { projectPromptContentParts } from '@moonshot-ai/agent-core-v2';
 import { fromCoreToolOutput } from '@moonshot-ai/agent-core-v2/human/message';
@@ -65,7 +66,7 @@ const RENAMED_DOMAIN_EVENT_TYPES: Readonly<Record<string, string>> = {
  * been projected back to their public legacy shape.
  */
 export function translateDomainEvent(
-  event: Event2<any> | ProjectedTurnEvent,
+  event: Event2<any> | ProjectedTurnEvent | ProjectedPromptEvent,
   sessionId: string,
   agentId: string,
 ): Event | undefined {

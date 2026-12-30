@@ -8,6 +8,7 @@ import { agent, bash, batch, call, edit, finishWith, held, say, think, updateGoa
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { AgentLoopEvent, ISessionRequestAttributionService, IAgentEnvironmentService, IAgentLifecycleService, IAgentLoopService, IAgentToolExecutorService, IConfigService, IEventBus, IFileService, IFileSystemStorageService, ISessionMetadata, type PromptOrigin } from '@moonshot-ai/agent-core-v2';
+import { subscribeLegacyPromptEvents, type ProjectedPromptEvent } from '#/v2/legacyPromptProjector';
 import { subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/v2/legacyTurnProjector';
 import { FILE_MUTATION_NOTE } from '@moonshot-ai/agent-core-v2/agent/tools/fileMutation';
 import { contextFromHistoryEntry } from '@moonshot-ai/agent-core-v2/wire/v1x';
@@ -26,6 +27,7 @@ const model = useTestkitModel();
 let session: TestAgentContext;
 let telemetry: TelemetryRecord[];
 let told: ProjectedTurnEvent[];
+let promptTold: ProjectedPromptEvent[];
 
 afterEach(() => session.dispose());
 
@@ -35,9 +37,19 @@ const events = <T extends ProjectedTurnEvent['type']>(type: T, agentId = 'main')
 
 function follow(): void {
   told = [];
+  promptTold = [];
   const agents = session.get(IAgentLifecycleService);
   const attribution = session.get(ISessionRequestAttributionService);
-  const listen = (agentId: string) => subscribeLegacyTurnEvents(agents.handleOf(agentId)!.accessor.get(IEventBus), { agentId, turnSummary: (turnId) => attribution.turnSummary(agentId, turnId), onEvent: (event) => told.push(event) });
+  const listen = (agentId: string) => {
+    const handle = agents.handleOf(agentId)!;
+    const bus = handle.accessor.get(IEventBus);
+    subscribeLegacyTurnEvents(bus, { agentId, turnSummary: (turnId) => attribution.turnSummary(agentId, turnId), onEvent: (event) => told.push(event) });
+    subscribeLegacyPromptEvents(bus, {
+      agentId,
+      loop: handle.accessor.get(IAgentLoopService),
+      onEvent: (event) => promptTold.push(event),
+    });
+  };
   listen('main');
   agents.onDidCreate(({ agentId }) => listen(agentId));
 }
@@ -74,7 +86,9 @@ async function untilAnswering(part: string, answer: Extract<Step, { kind: 'reply
   await expect.poll(() => events('assistant.delta').at(-1)?.delta, WAIT).toBe(part);
 }
 
-const client = (kind: string) => session.allEvents.filter(({ type, event }) => type !== '[wire]' && event === kind).map(({ args }) => args as Record<string, unknown>);
+const client = (kind: string): Record<string, unknown>[] => kind.startsWith('prompt.')
+  ? promptTold.filter((event) => event.type === kind) as unknown as Record<string, unknown>[]
+  : session.allEvents.filter(({ type, event }) => type !== '[wire]' && event === kind).map(({ args }) => args as Record<string, unknown>);
 const conversation = () => model().requests('main').at(-1)!.view.messages.map(({ role, text: said }) => `${role}: ${said}`);
 const tracked = (event: string) => telemetry.filter((record) => record.event === event).map(({ properties }) => properties);
 const saved = async (kind: string) => (await session.persistedWireRecords()).filter(({ type }) => type === kind);

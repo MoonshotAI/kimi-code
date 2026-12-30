@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import type { UserMessage } from '@moonshot-ai/core/llm/message';
+
 import type { Event } from '#/index';
 import {
   Error2,
@@ -56,11 +58,20 @@ class FakeAgentHandle {
   readonly accessor;
   readonly context;
   private readonly services = new Map<unknown, unknown>();
-  constructor(readonly id: string) {
+  constructor(readonly id: string, inbox?: { readonly normal?: readonly UserMessage[]; readonly notify?: readonly UserMessage[] }) {
     const scopeContext = makeAgentScopeContext({ agentId: id, agentScope: `agents/${id}` });
     this.context = scopeContext.agentContext;
     this.services.set(IAgentScopeContext, scopeContext);
     this.services.set(IEventBus, this.bus);
+    if (inbox !== undefined) {
+      const normal = inbox.normal ?? [];
+      const notify = inbox.notify ?? [];
+      this.services.set(IAgentLoopService, {
+        loop: { state: { status: 'running', inbox: { normal, notify, remind: [] } } },
+        snapshot: () => ({ queue: normal }),
+        promptSnapshot: () => undefined,
+      });
+    }
     this.accessor = {
       get: (token: unknown) => this.services.get(token),
     };
@@ -216,36 +227,51 @@ describe('SessionEventWiring status snapshot fold', () => {
     expect(JSON.stringify(events[6])).not.toContain('"source"');
   });
 
-  it.each(['blocked', 'failed'] as const)('forwards prompt.queued and prompt.completed(%s) so clients can track prompts', (reason) => {
-    const sub = new FakeAgentHandle('agent-1');
+  const emitLoop = (sub: FakeAgentHandle, event: Record<string, unknown>, time = 100): void => {
+    sub.bus.emit({ type: 'agent.loop.event', agentId: sub.id, time, event });
+  };
+
+  it.each(['blocked', 'failed'] as const)('forwards prompt.queued and prompt.completed(%s) so clients can track prompts', async (reason) => {
+    const queued: UserMessage[] = [];
+    const sub = new FakeAgentHandle('agent-1', { normal: queued });
     const { sink, events } = collectingSink();
     const wiring = new SessionEventWiring(makeSession([sub]), sink);
     try {
-      sub.bus.emit({
-        type: 'prompt.queued',
-        promptId: 'prompt-1',
-        content: [{ type: 'text', text: 'queued' }],
-        queueLength: 1,
+      queued.push({ role: 'user', content: [{ type: 'text', text: 'queued' }], attributes: { promptId: 'prompt-1' } });
+      emitLoop(sub, {
+        type: 'prompt.submitted',
+        message: { role: 'user', content: [{ type: 'text', text: 'queued' }], attributes: { promptId: 'prompt-1' } },
       });
-      sub.bus.emit({
-        type: 'prompt.completed',
-        promptId: 'prompt-1',
-        finishedAt: '2026-01-01T00:00:00.000Z',
-        reason,
+      emitLoop(sub, {
+        type: 'turn.ended',
+        turnId: 0,
+        outcome: reason === 'blocked'
+          ? { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked', message: 'no' } }
+          : { type: 'failed', error: new Error('boom') },
+        promptIds: ['prompt-1'],
+        continuation: 'none',
       });
+      await Promise.resolve();
     } finally {
       wiring.dispose();
     }
 
-    expect(events).toHaveLength(2);
+    expect(events).toHaveLength(3);
     expect(events[0]).toMatchObject({
+      type: 'prompt.submitted',
+      sessionId: 's1',
+      agentId: 'agent-1',
+      promptId: 'prompt-1',
+      status: 'queued',
+    });
+    expect(events[1]).toMatchObject({
       type: 'prompt.queued',
       sessionId: 's1',
       agentId: 'agent-1',
       promptId: 'prompt-1',
       queueLength: 1,
     });
-    expect(events[1]).toMatchObject({
+    expect(events[2]).toMatchObject({
       type: 'prompt.completed',
       sessionId: 's1',
       agentId: 'agent-1',
@@ -254,21 +280,21 @@ describe('SessionEventWiring status snapshot fold', () => {
     });
   });
 
-  it('forwards prompt.submitted and prompt.aborted so hosts can settle a prompt cancelled before its turn', () => {
+  it('forwards prompt.submitted and prompt.aborted so hosts can settle a prompt cancelled before its turn', async () => {
     const sub = new FakeAgentHandle('agent-1');
     const { sink, events } = collectingSink();
     const wiring = new SessionEventWiring(makeSession([sub]), sink);
     try {
-      sub.bus.emit({
+      emitLoop(sub, {
         type: 'prompt.submitted',
-        promptId: 'prompt-1',
-        userMessageId: 'prompt-1',
-        status: 'running',
-        content: [{ type: 'text', text: 'hello' }],
-        origin: { kind: 'user' },
-        createdAt: '2026-01-01T00:00:00.000Z',
+        message: {
+          role: 'user',
+          content: [{ type: 'text', text: 'hello' }],
+          attributes: { promptId: 'prompt-1', userMessageId: 'prompt-1', origin: { kind: 'user' }, createdAt: '2026-01-01T00:00:00.000Z' },
+        },
       });
-      sub.bus.emit({ type: 'prompt.aborted', promptId: 'prompt-1', abortedAt: '2026-01-01T00:00:01.000Z' });
+      emitLoop(sub, { type: 'prompt.canceled', promptId: 'prompt-1', canceled: true }, 1000);
+      await Promise.resolve();
     } finally {
       wiring.dispose();
     }
@@ -290,34 +316,37 @@ describe('SessionEventWiring status snapshot fold', () => {
   });
 
   it('projects prompt.submitted and prompt.queued media parts into the public MessageContent shape', () => {
-    const sub = new FakeAgentHandle('agent-1');
+    const queued: UserMessage[] = [];
+    const sub = new FakeAgentHandle('agent-1', { normal: queued });
     const { sink, events } = collectingSink();
     const wiring = new SessionEventWiring(makeSession([sub]), sink);
     try {
-      sub.bus.emit({
+      queued.push({ role: 'user', content: [{ type: 'video_url', videoUrl: { url: 'https://example.com/clip.mp4', name: 'clip.mp4' } }], attributes: { promptId: 'prompt-video' } });
+      emitLoop(sub, {
         type: 'prompt.submitted',
-        promptId: 'prompt-media',
-        userMessageId: 'prompt-media',
-        status: 'running',
-        content: [
-          { type: 'text', text: 'look at these' },
-          { type: 'image_url', imageUrl: { url: 'kimi-file://file_123', name: 'photo.png' } },
-          { type: 'image_url', imageUrl: { url: 'data:image/png;base64,aGVsbG8=' } },
-        ],
-        origin: { kind: 'user' },
-        createdAt: '2026-01-01T00:00:00.000Z',
+        message: {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'look at these' },
+            { type: 'image_url', imageUrl: { url: 'kimi-file://file_123', name: 'photo.png' } },
+            { type: 'image_url', imageUrl: { url: 'data:image/png;base64,aGVsbG8=' } },
+          ],
+          attributes: { promptId: 'prompt-media', userMessageId: 'prompt-media', origin: { kind: 'user' }, createdAt: '2026-01-01T00:00:00.000Z' },
+        },
       });
-      sub.bus.emit({
-        type: 'prompt.queued',
-        promptId: 'prompt-video',
-        content: [{ type: 'video_url', videoUrl: { url: 'https://example.com/clip.mp4', name: 'clip.mp4' } }],
-        queueLength: 1,
+      emitLoop(sub, {
+        type: 'prompt.submitted',
+        message: {
+          role: 'user',
+          content: [{ type: 'video_url', videoUrl: { url: 'https://example.com/clip.mp4', name: 'clip.mp4' } }],
+          attributes: { promptId: 'prompt-video' },
+        },
       });
     } finally {
       wiring.dispose();
     }
 
-    expect(events).toHaveLength(2);
+    expect(events).toHaveLength(3);
     expect(events[0]).toMatchObject({
       type: 'prompt.submitted',
       promptId: 'prompt-media',
@@ -327,7 +356,7 @@ describe('SessionEventWiring status snapshot fold', () => {
         { type: 'image', source: { kind: 'base64', media_type: 'image/png', data: 'aGVsbG8=' } },
       ],
     });
-    expect(events[1]).toMatchObject({
+    expect(events[2]).toMatchObject({
       type: 'prompt.queued',
       promptId: 'prompt-video',
       content: [
@@ -414,7 +443,7 @@ describe('SessionEventWiring status snapshot fold', () => {
     expect(events[1]).not.toHaveProperty('promptAttachments');
   });
 
-  it('projects AgentLoopEvent turn lifecycle, retries, and stream deltas without leaking core.loop.event', () => {
+  it('projects AgentLoopEvent turn lifecycle, retries, and stream deltas without leaking core.loop.event', async () => {
     const sub = new FakeAgentHandle('agent-1');
     sub.set(ISessionRequestAttributionService, {
       turnSummary: () => ({
@@ -469,7 +498,8 @@ describe('SessionEventWiring status snapshot fold', () => {
         durationMs: 0,
         continuation: 'none',
       });
-      expect(events.map((event) => event.type)).toEqual(['turn.started', 'turn.ended']);
+      await Promise.resolve();
+      expect(events.map((event) => event.type)).toEqual(['turn.started', 'turn.ended', 'prompt.completed']);
       expect(events[0]).toMatchObject({ type: 'turn.started', turnId: 5, promptId: 'blocked-prompt', origin: { kind: 'user' } });
       expect(events[0]).not.toHaveProperty('prompt');
       expect(events[1]).toMatchObject({

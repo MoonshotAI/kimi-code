@@ -632,16 +632,6 @@ function snapshotPromptStatus(loop: IAgentLoopService, promptId: string): Prompt
   return undefined;
 }
 
-function promptEventId(event: { readonly type: string }): string | undefined {
-  const promptId = (event as { readonly promptId?: unknown }).promptId;
-  return typeof promptId === 'string' ? promptId : undefined;
-}
-
-function steeredPromptIds(event: { readonly type: string }): readonly unknown[] {
-  const promptIds = (event as { readonly promptIds?: unknown }).promptIds;
-  return Array.isArray(promptIds) ? promptIds : [];
-}
-
 function turnCarriesPrompt(
   event: Extract<LoopEmitted, { type: 'turn.starting' | 'turn.started' | 'turn.resumed' }>,
   promptId: string,
@@ -694,7 +684,7 @@ export function waitForLegacyPromptStatus(
         return;
       }
       if (event.type === 'turn.ended') {
-        if (event.turnId !== boundTurnId) return;
+        if (event.turnId !== boundTurnId && !event.promptIds?.includes(promptId)) return;
         if (event.outcome.type === 'aborted' && !committed) {
           finish('queued');
           return;
@@ -702,24 +692,15 @@ export function waitForLegacyPromptStatus(
         finish(legacyEndStatus(event.outcome));
         return;
       }
-      if (event.type === 'prompt.canceled' && event.canceled && event.promptId === promptId) finish('queued');
-    };
-
-    const subscription = events.subscribe((event) => {
-      if (event instanceof AgentLoopEvent) {
-        onCoreEvent(event);
-        return;
-      }
-      if (event.type === 'prompt.completed' && promptEventId(event) === promptId) {
-        const reason = (event as { readonly reason?: unknown }).reason;
-        finish(reason === 'blocked' ? 'blocked' : reason === 'failed' ? 'failed' : 'running');
-        return;
-      }
-      if (event.type === 'prompt.aborted' && promptEventId(event) === promptId) {
+      if (event.type === 'prompt.canceled' && event.canceled && event.promptId === promptId) {
         finish('queued');
         return;
       }
-      if (event.type === 'prompt.steered' && steeredPromptIds(event).includes(promptId)) finish('running');
+      if (event.type === 'prompt.steered' && event.promptIds.includes(promptId)) finish('running');
+    };
+
+    const subscription = events.subscribe((event) => {
+      if (event instanceof AgentLoopEvent) onCoreEvent(event);
     });
     boundTurnId =
       loop.promptSnapshot(promptId)?.turnId ??
@@ -1023,6 +1004,12 @@ export function watchPromptSettlements(events: IEventBus): {
       for (const id of event.promptIds) turnOf.set(id, event.turnId);
       return;
     }
+    if (event.type === 'prompt.steered') {
+      if (event.activeTurnId !== undefined) {
+        for (const id of event.promptIds) turnOf.set(id, event.activeTurnId);
+      }
+      return;
+    }
     if (event.type === 'message.appended') {
       if (event.promptId !== undefined) turnOf.set(event.promptId, event.turnId);
       return;
@@ -1045,15 +1032,7 @@ export function watchPromptSettlements(events: IEventBus): {
     release();
   };
   const subscription = events.subscribe((event) => {
-    if (event instanceof AgentLoopEvent) {
-      onCoreEvent(event);
-      return;
-    }
-    if (event.type !== 'prompt.completed' && event.type !== 'prompt.aborted') return;
-    const id = promptEventId(event);
-    if (id === undefined) return;
-    settledIds.add(id);
-    release();
+    if (event instanceof AgentLoopEvent) onCoreEvent(event);
   });
   return {
     settle(promptId: string, discard: () => void | Promise<void>): void {

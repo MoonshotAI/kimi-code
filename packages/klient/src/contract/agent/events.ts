@@ -58,21 +58,6 @@ export const toolResultEventSchema = z.object({
   synthetic: z.boolean().optional(),
 });
 
-export const promptCompletedEventSchema = z.object({
-  type: z.literal('prompt.completed'),
-  time: z.number().optional(),
-  promptId: z.string(),
-  finishedAt: z.string(),
-  reason: z.enum(['completed', 'failed', 'blocked']).optional(),
-});
-
-export const promptAbortedEventSchema = z.object({
-  type: z.literal('prompt.aborted'),
-  time: z.number().optional(),
-  promptId: z.string(),
-  abortedAt: z.string(),
-});
-
 export const compactionStartedEventSchema = z.object({
   type: z.literal('compaction.started'),
   time: z.number().optional(),
@@ -146,8 +131,6 @@ export interface AgentEventPayloads {
   'tool.call.started': z.infer<typeof toolCallStartedEventSchema>;
   'tool.updated': z.infer<typeof toolUpdatedEventSchema>;
   'tool.result': z.infer<typeof toolResultEventSchema>;
-  'prompt.completed': z.infer<typeof promptCompletedEventSchema>;
-  'prompt.aborted': z.infer<typeof promptAbortedEventSchema>;
   'compaction.started': z.infer<typeof compactionStartedEventSchema>;
   'compaction.blocked': z.infer<typeof compactionBlockedEventSchema>;
   'compaction.cancelled': z.infer<typeof compactionCancelledEventSchema>;
@@ -171,8 +154,6 @@ export const agentEvents = {
   'tool.call.started': { kind: 'stream', name: 'events', type: 'tool.call.started', schema: toolCallStartedEventSchema },
   'tool.updated': { kind: 'stream', name: 'events', type: 'tool.updated', schema: toolUpdatedEventSchema },
   'tool.result': { kind: 'stream', name: 'events', type: 'tool.result', schema: toolResultEventSchema },
-  'prompt.completed': { kind: 'stream', name: 'events', type: 'prompt.completed', schema: promptCompletedEventSchema },
-  'prompt.aborted': { kind: 'stream', name: 'events', type: 'prompt.aborted', schema: promptAbortedEventSchema },
   'compaction.started': {
     kind: 'stream',
     name: 'events',

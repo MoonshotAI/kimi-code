@@ -22,7 +22,7 @@ import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { PromptSubmitted } from '#/agent/prompt/promptEvents';
+
 import { isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
 import { runWillBeginStepHooks, stubLoopWithHooks, type StubLoop } from '../../agent/loop/stubs';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
@@ -3234,15 +3234,7 @@ describe('AgentTowerService', () => {
       await Promise.resolve();
       expect(loop.queue.hasPendingRequests()).toBe(false);
 
-      publishAsMain(ix, new PromptSubmitted({
-        agentId: 'main',
-        promptId: 'cron-hold',
-        userMessageId: 'cron-hold',
-        status: 'queued',
-        content: [{ type: 'text', text: 'cron' }],
-        origin: { kind: 'injection', variant: 'cron' },
-        createdAt: new Date().toISOString(),
-      }));
+      publishPromptSubmitted('cron-hold', { kind: 'injection', variant: 'cron' }, 'cron');
       expect(tower.autoWakeState().paused).toBe(true);
 
       publishInbox({ from: 'w1', to: 'tower', subject: 'fresh worker report', messageId: 'msg-real-during-cooldown' });
@@ -3259,15 +3251,7 @@ describe('AgentTowerService', () => {
       await Promise.resolve();
       expect(loop.queue.hasPendingRequests()).toBe(false);
 
-      publishAsMain(ix, new PromptSubmitted({
-        agentId: 'main',
-        promptId: 'user-resume',
-        userMessageId: 'user-resume',
-        status: 'queued',
-        content: [{ type: 'text', text: 'continue' }],
-        origin: { kind: 'user' },
-        createdAt: new Date().toISOString(),
-      }));
+      publishPromptSubmitted('user-resume', { kind: 'user' }, 'continue');
       await flushWake();
       const resumed = drainWakeMessages();
       expect(resumed).toHaveLength(1);
@@ -4542,22 +4526,28 @@ describe('AgentTowerService', () => {
       }
     });
 
-    function publishPrompt(promptId: string, origin: PromptSubmitted['origin']): void {
+    function publishPromptSubmitted(promptId: string, origin: PromptOrigin, text: string): void {
       publishAsMain(
         ix,
-        new PromptSubmitted({
+        new AgentLoopEvent({
           agentId: 'main',
-          promptId,
-          userMessageId: promptId,
-          status: 'queued',
-          content: [{ type: 'text', text: 'hold on' }],
-          origin,
-          createdAt: new Date().toISOString(),
+          event: {
+            type: 'prompt.submitted',
+            message: {
+              role: 'user',
+              content: [{ type: 'text', text }],
+              attributes: { promptId, userMessageId: promptId, origin, createdAt: new Date().toISOString() },
+            },
+          },
         }),
       );
     }
 
-    function publishCoreTurnStarted(turnId: number, origin: PromptSubmitted['origin']): void {
+    function publishPrompt(promptId: string, origin: PromptOrigin): void {
+      publishPromptSubmitted(promptId, origin, 'hold on');
+    }
+
+    function publishCoreTurnStarted(turnId: number, origin: PromptOrigin): void {
       const promptId = `wake-${String(turnId)}`;
       const message = {
         role: 'user' as const,

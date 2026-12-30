@@ -87,13 +87,14 @@ async function main(): Promise<void> {
         sub.dispose();
         resolve('timeout');
       }, 120_000);
-      const sub = agent.events.on('prompt.completed', (event) => {
+      const sub = agent.events.on('agent.loop.event', ({ event }) => {
+        if (event.type !== 'turn.ended') return;
         clearTimeout(timer);
         sub.dispose();
         console.log(
-          `[event]   ${elapsed()} prompt.completed     -> reason=${event.reason ?? 'unknown'}`,
+          `[event]   ${elapsed()} turn.ended (settle) -> outcome=${event.outcome.type}`,
         );
-        resolve(event.reason === 'failed' ? 'failed' : 'completed');
+        resolve(event.outcome.type === 'failed' ? 'failed' : 'completed');
       });
     });
 
@@ -130,7 +131,7 @@ async function main(): Promise<void> {
     polling = false;
     await pollLoop;
     lastKey = '';
-    await snapshot('after prompt.completed');
+    await snapshot('after turn.ended');
 
     const ctx = await agent.getContext();
     const usage = await agent.getUsage();
@@ -154,7 +155,7 @@ async function main(): Promise<void> {
         '            the measured total never made it onto the wire model and the reading\n' +
         '            silently fell back to per-message estimates.\n' +
         '          - outcome "timeout" means the turn finished its work but the\n' +
-        '            prompt.completed event never reached the client.',
+        '            turn.ended event never reached the client.',
     );
     console.log('[note]    session left in the (disposed) temp home ->', session.id);
 

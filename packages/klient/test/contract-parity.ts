@@ -134,10 +134,6 @@ import type {
   CompactionCompletedEvent,
   CompactionStartedEvent,
 } from '@moonshot-ai/agent-core-v2/features/compaction/compactionOps';
-import type {
-  PromptAbortedEvent,
-  PromptCompletedEvent,
-} from '@moonshot-ai/agent-core-v2/agent/prompt/promptEvents';
 import type { TaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/types';
 import type {
   ToolCallStartedEvent,
@@ -184,8 +180,6 @@ import {
   compactionCancelledEventSchema,
   compactionCompletedEventSchema,
   compactionStartedEventSchema,
-  promptAbortedEventSchema,
-  promptCompletedEventSchema,
   toolCallStartedEventSchema,
   toolUpdatedEventSchema,
   toolResultEventSchema,
@@ -658,9 +652,6 @@ const _toolCallStartedEvent: AssertEngineToWire<
 > = true;
 const _toolUpdatedEvent: AssertWire<typeof toolUpdatedEventSchema, ToolUpdatedEvent> = true;
 const _toolResultEvent: AssertWire<typeof toolResultEventSchema, ToolResultEvent> = true;
-const _promptCompletedEvent: AssertWire<typeof promptCompletedEventSchema, PromptCompletedEvent> =
-  true;
-const _promptAbortedEvent: AssertWire<typeof promptAbortedEventSchema, PromptAbortedEvent> = true;
 const _compactionStartedEvent: AssertWire<
   typeof compactionStartedEventSchema,
   CompactionStartedEvent

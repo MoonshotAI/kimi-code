@@ -5,6 +5,7 @@ import { Disposable, toDisposable } from '#/_base/di/lifecycle';
 import { type ISessionScopeHandle } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { userCancellationReason } from '#/_base/utils/abort';
+import type { UserMessage } from '@moonshot-ai/core/llm/message';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IAgentTodoService } from '#/features/todo/todoService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
@@ -14,8 +15,7 @@ import { turnEndedFactsOf, type TurnEndedFacts } from '#/agent/loop/outcome';
 import { IWireService } from '#/wire/wire';
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { WarningIssued } from '#/agent/profile/profileOps';
-import { PromptSubmitted } from '#/agent/prompt/promptEvents';
-import type { PromptOrigin } from '#/agent/contextMemory/types';
+import { isUserInitiatedPromptMessage, type PromptOrigin } from '#/agent/contextMemory/types';
 import { ContextUndone } from '#/agent/undo/undoService';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -320,32 +320,32 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
         this.scheduleInboxWake();
       }),
     );
-    this._register(
-      eventBus.subscribe(PromptSubmitted, (event) => {
-        if (this.agentCtx.agentId !== 'main') return;
-        if (!this.isActive) return;
-        if (event.agentId !== this.agentCtx.agentId) return;
-        const userInitiated =
-          event.origin.kind === 'user' ||
-          event.origin.kind === 'plugin_command' ||
-          (event.origin.kind === 'skill_activation' && event.origin.trigger === 'user-slash');
-        if (!userInitiated) return;
-        this.consecutiveAutoWakes = 0;
-        this.autoWakePaused = false;
-        this.autoWakePausedAt = undefined;
-        this.clearWakePause();
-        if (this.inboxWakeItems.length > 0) this.scheduleInboxWake();
-        const turnId = this.wakeTurnId;
-        if (turnId === undefined) return;
-        queueMicrotask(() => {
-          if (this.wakeDisposed || !this.isActive || this.loop === undefined) return;
-          this.wakeAbortedForUserPrompt = true;
-          if (!this.loop.cancel({ turnId }, userCancellationReason())) {
-            this.wakeAbortedForUserPrompt = false;
-          }
-        });
-      }),
-    );
+    const onPromptAdmitted = (message: UserMessage, agentId: string): void => {
+      if (this.agentCtx.agentId !== 'main') return;
+      if (!this.isActive) return;
+      if (agentId !== this.agentCtx.agentId) return;
+      if (!isUserInitiatedPromptMessage(message)) return;
+      this.consecutiveAutoWakes = 0;
+      this.autoWakePaused = false;
+      this.autoWakePausedAt = undefined;
+      this.clearWakePause();
+      if (this.inboxWakeItems.length > 0) this.scheduleInboxWake();
+      const turnId = this.wakeTurnId;
+      if (turnId === undefined) return;
+      queueMicrotask(() => {
+        if (this.wakeDisposed || !this.isActive || this.loop === undefined) return;
+        this.wakeAbortedForUserPrompt = true;
+        if (!this.loop.cancel({ turnId }, userCancellationReason())) {
+          this.wakeAbortedForUserPrompt = false;
+        }
+      });
+    };
+    this._register(onLoopEvent(eventBus, 'prompt.submitted', (event, envelope) => {
+      onPromptAdmitted(event.message, envelope.agentId);
+    }));
+    this._register(onLoopEvent(eventBus, 'prompt.notified', (event, envelope) => {
+      onPromptAdmitted(event.message, envelope.agentId);
+    }));
     this._register(
       toDisposable(() => {
         this.wakeDisposed = true;

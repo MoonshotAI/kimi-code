@@ -8,16 +8,19 @@ import { afterEach, expect, it, vi } from 'vitest';
 import {
   AgentLoopEvent,
   IAgentFullCompactionService,
+  IAgentLifecycleService,
   IAgentLoopService,
   IAgentToolExecutorService,
   IEventBus,
   IFileService,
-  PromptAborted,
-  PromptSteered,
   type PromptOrigin,
   onLoopEvent,
   turnOutcomeReason,
-} from '#/index';
+} from '@moonshot-ai/agent-core-v2';
+import {
+  createPromptLifecycleProjector,
+  type ProjectedPromptLifecycleEvent,
+} from '#/v2/promptLifecycle';
 
 import {
   createCommandRunner,
@@ -28,13 +31,14 @@ import {
   useTestkitModel,
   type TestAgentContext,
   type TestAgentInput,
-} from '../../harness';
+} from '../../../agent-core-v2/test/harness';
 
 const WAIT = { timeout: TIMEOUTS.wait };
 const model = useTestkitModel();
 let session: TestAgentContext;
 /** How each turn ended, as clients hear it. */
 let ended: unknown[];
+let promptTold: ProjectedPromptLifecycleEvent[];
 
 async function close(): Promise<void> {
   const ends = session.allEvents.filter(({ event }) => event === 'agent.loop.event').flatMap(({ args }) => {
@@ -47,17 +51,37 @@ async function close(): Promise<void> {
 
 afterEach(close);
 
+function followPrompts(): void {
+  promptTold = [];
+  const loop = session.get(IAgentLoopService);
+  const projector = createPromptLifecycleProjector({
+    agentId: 'main',
+    loop,
+    onEvent: (event) => promptTold.push(event),
+  });
+  const bus = session.get(IEventBus);
+  const listen = (agentId: string): void => {
+    bus.subscribe(AgentLoopEvent, (envelope) => {
+      if (envelope.agentId === agentId) projector.observe(envelope.event, envelope.time);
+    });
+  };
+  listen('main');
+  session.get(IAgentLifecycleService).onDidCreate(({ agentId }) => listen(agentId));
+  onLoopEvent(bus, 'turn.ended', (event) => { ended.push(turnOutcomeReason(event.outcome)); });
+}
+
 async function open(...inputs: TestAgentInput[]): Promise<void> {
   session = await openTestAgent(permissionModeServices('yolo'), ...inputs, { model: model() });
-  await session.restorePersisted();
   ended = [];
-  onLoopEvent(session.get(IEventBus), 'turn.ended', (event) => { ended.push(turnOutcomeReason(event.outcome)); });
+  followPrompts();
+  await session.restorePersisted();
 }
 
 async function reopen(): Promise<void> {
   const live = session;
   session = await live.resumeFromWire();
   await live.dispose();
+  followPrompts();
 }
 
 function heldCommand() {
@@ -116,7 +140,7 @@ interface Told {
 }
 
 function told(kind: string): readonly (Told & Record<string, unknown>)[] {
-  return session.allEvents.filter(({ type, event }) => type !== '[wire]' && event === `prompt.${kind}`).map(({ args }) => args as Told & Record<string, unknown>);
+  return promptTold.filter((event) => event.type === `prompt.${kind}`) as unknown as (Told & Record<string, unknown>)[];
 }
 
 const review: ContentPart = { type: 'text', text: '<skill>review</skill>', meta: { source: 'skill activation', activationId: 'act-review' } };
@@ -278,12 +302,10 @@ it.each(['user steer', 'background notify'] as const)('%s during a tool call pas
   await open(command.services);
   const bus = session.get(IEventBus);
   const coreEvents: Array<{ type: string; promptId?: string }> = [];
-  const steered: PromptSteered[] = [];
   const subscription = bus.subscribe(AgentLoopEvent, ({ event }) => {
     if (event.type === 'prompt.notified') coreEvents.push({ type: event.type, promptId: event.message.attributes?.promptId });
     else if (event.type === 'prompt.steered') coreEvents.push({ type: event.type, promptId: event.promptIds[0] });
   });
-  bus.subscribe(PromptSteered, (event) => steered.push(event));
   let steerSignal: AbortSignal | undefined;
   session.get(IAgentToolExecutorService).registerHook({
     starting: (context) => {
@@ -306,15 +328,13 @@ it.each(['user steer', 'background notify'] as const)('%s during a tool call pas
 
   expect(id).toBe('incoming');
   expect(coreEvents).toEqual([{ type: 'prompt.notified', promptId: id }]);
-  expect(steered).toMatchObject([{ activePromptId: 'active', promptIds: [id], messageId: id, content }]);
   expect(steerSignal?.aborted).toBe(true);
-  expect(loop().promptSnapshot(id)?.state).toBe('steered');
+  expect(loop().promptSnapshot(id)).toMatchObject({ state: 'steered', message: { content } });
 
   command.finish();
   await loop().settled();
   expect(asked()).toEqual([['active'], [messageText]]);
-  expect(loop().promptSnapshot(id)?.state).toBe('completed');
-  expect(steered).toMatchObject([{ activePromptId: 'active', promptIds: [id], messageId: id, content }]);
+  expect(loop().promptSnapshot(id)).toMatchObject({ state: 'completed', message: { content } });
   expect((await session.persistedWireRecords()).some(({ type }) => type === 'prompt.steered')).toBe(false);
   subscription.dispose();
 });
@@ -705,7 +725,9 @@ it('when clients hear that a message is done, its approval and swarm mode are ov
   submit('ask me');
   await session.untilApprovalRequest();
   const aborted: string[] = [];
-  session.get(IEventBus).subscribe(PromptAborted, () => aborted.push('prompt.aborted'));
+  onLoopEvent(session.get(IEventBus), 'turn.ended', (event) => {
+    if (event.outcome.type === 'aborted' && (event.promptIds?.length ?? 0) > 0) aborted.push('prompt.aborted');
+  });
   expect(loop().cancel()).toBe(true);
   await loop().settled();
   const over = ['interaction.resolved', 'swarm_mode.exit', 'prompt.aborted'];

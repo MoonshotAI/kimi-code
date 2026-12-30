@@ -18,11 +18,12 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { turnPromptText } from '#/agent/loop/turnPromptSummary';
 import { titleFromPromptMetadataText } from '#/agent/prompt/promptMetadataText';
 import { isUntitled } from '#/session/sessionMetadata/promptMetadata';
-import type { StepStoppingEvent } from '@moonshot-ai/core/loop/index';
+import type { LoopEmitted, StepStoppingEvent } from '@moonshot-ai/core/loop/index';
 import { isTurnStartingBlocked, turnEndedFactsOf, type TurnEndedFacts } from '#/agent/loop/outcome';
 import type { FinishReason } from '@moonshot-ai/core/llm/response';
 import { emptyUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
-import { PromptAborted, PromptCompleted, PromptQueued } from '#/agent/prompt/promptEvents';
+import { stripBundledSkillBlocks } from '@moonshot-ai/core/llm/origin';
+import { queuedPromptQueueLength } from '#/agent/prompt/promptQueueFacts';
 import type { AgentTaskInfo } from '#/features/task/agent/task';
 import { taskKey, TaskStarted } from '#/features/task/agent/taskOps';
 import {
@@ -331,21 +332,35 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         return { message: { ...message, content: [...parts, ...message.content] } };
       },
     }));
-    this._register(this.eventBus.subscribe(PromptCompleted, (event) => this.forgetPrompt(event.promptId)));
-    this._register(this.eventBus.subscribe(PromptAborted, (event) => this.forgetPrompt(event.promptId)));
-    this._register(
-      this.eventBus.subscribe(PromptQueued, (e) => {
-        this.fireAndForget(
-          'UserPromptQueued',
-          {
-            promptId: e.promptId,
-            prompt: e.content.map((part) => fromCorePart(part)),
-            queueLength: e.queueLength,
-          },
-          e.content,
-        );
-      }),
-    );
+    const onPromptAdmitted = (event: Extract<LoopEmitted, { type: 'prompt.submitted' | 'prompt.notified' }>, agentId: string): void => {
+      if (agentId !== this.scopeContext.agentId) return;
+      const promptId = event.message.attributes?.promptId;
+      if (promptId === undefined) return;
+      const queueLength = queuedPromptQueueLength(loop, event);
+      if (queueLength === undefined) return;
+      const message = loop.promptSnapshot(promptId)?.message ?? event.message;
+      const origin = (message.attributes?.origin as PromptOrigin | undefined) ?? USER_PROMPT_ORIGIN;
+      const content = stripBundledSkillBlocks({ content: message.content, origin });
+      this.fireAndForget(
+        'UserPromptQueued',
+        {
+          promptId,
+          prompt: content.map((part) => fromCorePart(part)),
+          queueLength,
+        },
+        content,
+      );
+    };
+    this._register(onLoopEvent(this.eventBus, 'prompt.submitted', (event, envelope) => {
+      onPromptAdmitted(event, envelope.agentId);
+    }));
+    this._register(onLoopEvent(this.eventBus, 'prompt.notified', (event, envelope) => {
+      onPromptAdmitted(event, envelope.agentId);
+    }));
+    this._register(onLoopEvent(this.eventBus, 'prompt.canceled', (event, envelope) => {
+      if (envelope.agentId !== this.scopeContext.agentId || !event.canceled) return;
+      this.forgetPrompt(event.promptId);
+    }));
   }
 
   private async runUserPromptSubmit(
@@ -468,6 +483,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     }));
     this._register(onLoopEvent(this.eventBus, 'turn.ended', (event, envelope) => {
       if (!matches(envelope.agentId)) return;
+      for (const promptId of event.promptIds ?? []) this.forgetPrompt(promptId);
       const started = startedTurnId === event.turnId;
       if (started) startedTurnId = undefined;
       if (pending?.turnId === event.turnId) pending = undefined;

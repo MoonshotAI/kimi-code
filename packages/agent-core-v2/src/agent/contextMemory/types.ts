@@ -1,4 +1,4 @@
-import type { ContentPart, Message } from '@moonshot-ai/core/llm/message';
+import type { ContentPart, Message, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
@@ -153,4 +153,11 @@ export interface SystemReminderRecord {
 export interface AgentContextData {
   history: readonly ContextMessage[];
   tokenCount: number;
+}
+
+export function isUserInitiatedPromptMessage(message: UserMessage): boolean {
+  const origin = (message.attributes?.origin as PromptOrigin | undefined) ?? USER_PROMPT_ORIGIN;
+  return origin.kind === 'user'
+    || origin.kind === 'plugin_command'
+    || (origin.kind === 'skill_activation' && origin.trigger === 'user-slash');
 }
