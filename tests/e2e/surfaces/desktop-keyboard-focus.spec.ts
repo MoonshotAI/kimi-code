@@ -108,7 +108,8 @@ test('the agent opening the built-in browser leaves the keyboard with the messag
     await withDesktop(BROWSER_PERMISSION, async (desktop) => {
       const { app, driver, model } = desktop;
       const url = `${site.origin}/form`;
-      model.script(held('open', browse('browser.create_tab', { url })), ...openBrowserPage(url).slice(1), say('Opened.'));
+      const [load, , ...rest] = openBrowserPage(url);
+      model.script(load!, held('open', browse('browser.create_tab', { url })), ...rest, say('Opened.'));
       await driver.send('Open the form.');
       await model.hold('open').reached();
       await giveKeyboardToInput(desktop);
