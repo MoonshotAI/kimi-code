@@ -26,3 +26,10 @@ test('ignores lookalike text that was already in the transcript before expansion
   expect(folded(reply, ['Checking 2 tasks'])).toBe(true);
   expect(folded(reply)).toBe(false);
 });
+
+test('knows a group that starts with thinking, during the turn and in a reopened session', () => {
+  const steps = [' ├ Thought', ' │   The user wants the file.', ' └ Read notes.txt', '       1   Noon'];
+  expect(folded([' ● Thought for 3s, read 1 file', ...steps])).toBe(false);
+  expect(folded([' ● Thought, read 1 file', ...steps])).toBe(false);
+  expect(folded(['   Thought, read 1 file'])).toBe(true);
+});

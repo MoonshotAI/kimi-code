@@ -261,7 +261,7 @@ const APPROVAL_HEADERS: Readonly<Record<string, ApprovalToolName>> = { 'Run this
 const COMMAND_PROMPT = '$ ';
 const GROUP_ITEM = /^(?:\$|Read|Edit|Write|View|Fetch|Find|Search|Wait for|Load skill|Read output of) /;
 const GROUP_SUMMARY =
-  /^(?:Thinking|Thought for \S+|(?:Read|Reading|Searched|Searching|Fetched|Fetching|Ran|Running|Loaded|Loading|Edited|Editing|Checked|Checking|Used|Using) (?:\d+ \S+|commands|files|patterns|pages|skills|tasks|tools|web searches)|(?:Updated|Updating) todos|(?:Called|Calling) \S)/;
+  /^(?:Thinking|Thought(?: for \S+|,|$)|(?:Read|Reading|Searched|Searching|Fetched|Fetching|Ran|Running|Loaded|Loading|Edited|Editing|Checked|Checking|Used|Using) (?:\d+ \S+|commands|files|patterns|pages|skills|tasks|tools|web searches)|(?:Updated|Updating) todos|(?:Called|Calling) \S)/;
 const GROUP_BRANCH = /^[├└] /;
 const GROUP_BRANCH_WIDTH = 2;
 const GROUP_GUIDE = /^│ ?/;
@@ -601,8 +601,11 @@ interface QueuedMessage {
 
 type Settled<T> = { readonly found: T } | { readonly over: Screen };
 
+/** A model that is gone from the config shows under its alias. */
+const REMOVED_MODEL = new RegExp(`^\\s*${FAKE_PROVIDER_DEFAULTS.alias}(?: thinking)? {2}`);
+
 function namesSessionModel(line: string, models: readonly string[]): boolean {
-  return [...COMMON_KIMI_MODELS, PLAIN_MODEL.modelName, ...models].some((name) => line.includes(name)) || line.trimStart().startsWith(`${FAKE_PROVIDER_DEFAULTS.alias}  `);
+  return [...COMMON_KIMI_MODELS, PLAIN_MODEL.modelName, ...models].some((name) => line.includes(name)) || REMOVED_MODEL.test(line);
 }
 
 function reopenArgs({ relaunch, state }: Reopen): readonly string[] {
