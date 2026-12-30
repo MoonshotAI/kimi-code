@@ -218,6 +218,31 @@ describe('prompt cache ledger', () => {
     expect(problemsOf(model)).toEqual([]);
   });
 
+  it('counts the reasoning items right before a reply as part of that reply on the Responses protocol', async () => {
+    const reasoning = (text: string): OpenAI.Responses.ResponseInputItem => ({ type: 'reasoning', id: 'rs_1', summary: [{ type: 'summary_text', text }] });
+    const question: OpenAI.Responses.ResponseInputItem = { role: 'user', content: 'Read notes.txt.' };
+    const reply: OpenAI.Responses.ResponseInputItem = { role: 'assistant', content: 'It says launch on friday.' };
+    const tools = [{ type: 'function' as const, name: 'Bash', description: 'Run a command.', parameters: { type: 'object', properties: {} }, strict: false }];
+    const first = [question, reasoning('The file is short.'), reply, { role: 'user', content: 'And then?' }] satisfies OpenAI.Responses.ResponseInputItem[];
+    const run = async (next: OpenAI.Responses.ResponseInputItem[], keepsBefore: string) => {
+      const model = fakeModel();
+      const client = new OpenAI({ apiKey: 'sk-test', baseURL: 'http://testkit.invalid/v1', fetch: model.fetch, maxRetries: 0 });
+      const ask = (input: OpenAI.Responses.ResponseInputItem[]) => client.responses.create({ model: 'testkit-model', input, tools, prompt_cache_key: 'session-a' });
+      await ask(first);
+      model.expectCacheBreak('compaction leaves the last reply out', { at: 'history', keepsBefore });
+      await ask(next);
+      return problemsOf(model);
+    };
+
+    expect(await run([question, { role: 'user', content: 'Summarize.' }], 'It says launch on friday.')).toEqual([]);
+    expect(await run([{ role: 'user', content: 'Read todo.txt.' }, { role: 'user', content: 'Summarize.' }], 'It says launch on friday.')).toEqual([
+      expect.stringMatching(/ at input\[0\] user, before input\[1\] reasoning with "It says launch on friday\."/),
+    ]);
+    expect(await run([question, reasoning('The file is long.'), reply, { role: 'user', content: 'Check again.' }], 'And then?')).toEqual([
+      expect.stringMatching(/ at input\[1\] reasoning, before input\[3\] user with "And then\?"/),
+    ]);
+  });
+
   it('requires a prompt cache key on main requests only when asked, and not on a protocol without one', async () => {
     const unkeyed = async (options: FakeModelOptions) => {
       const model = fakeModel(options);

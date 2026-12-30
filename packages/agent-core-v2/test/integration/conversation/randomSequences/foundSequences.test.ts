@@ -467,6 +467,18 @@ const FOUND: readonly { readonly finding: string; readonly sequence: SavedSequen
       ],
     },
   },
+  {
+    finding: 'compaction that preserves a reply with reasoning after an undo breaks history at the reasoning item of that reply',
+    sequence: {
+      config: { provider: 'openai_responses', images: false, thinking: false, smallWindow: false, toolLoading: false, hooks: true },
+      commands: [
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [['text+noNote']], thinking: true, answers: [] }, kind: 'prompt' } },
+        { type: 'ToolResultCommand', fields: { kind: 'read after write', value: 0 } },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'CompactCommand', fields: { rejected: false } },
+      ],
+    },
+  },
 ];
 
 describe('sequences that nightly exploration found keep the prompt cache', () => {
