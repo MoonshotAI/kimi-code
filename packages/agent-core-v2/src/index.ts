@@ -735,7 +735,6 @@ export * from '#/agent/environmentBinding/workspaceDirsReminder';
 export * from '#/agent/agentsMdReminder/agentsMdContextReminder';
 export * from '#/agent/prompt/messageContent';
 export * from '#/agent/prompt/promptEvents';
-export { onLoopTurnStarted, turnStartFromFacts, type TurnStart } from '#/agent/loop/agentLoopEvent';
 export * from '#/agent/prompt/mentionTag';
 export * from '#/agent/prompt/promptMetadataText';
 export { type SessionSummary } from '#/app/sessionIndex/sessionIndex';

@@ -5356,7 +5356,7 @@ describe('POST /api/v1/sessions/{id}:wait and live turns buffer flush', () => {
       const live = getLiveSessionById(server!.core.accessor, sid)!;
       const main = live.accessor.get(IAgentLifecycleService).handleOf('main')!;
       await vi.waitFor(() => {
-        expect(main.accessor.get(IAgentLoopService).loop.state.turn).toMatchObject({ id: 0, starting: false });
+        expect(main.accessor.get(IAgentLoopService).loop.state.turn).toMatchObject({ id: 0 });
       });
       const subscribeSpy = vi.spyOn(main.accessor.get(IEventBus), 'subscribe');
       const waitPromise = fetch(`${base}/api/v1/sessions/${sid}:wait`, {
@@ -5422,6 +5422,14 @@ describe('POST /api/v1/sessions/{id}:wait and live turns buffer flush', () => {
         }),
       } as never);
       await entered;
+      const busyWaitRes = await fetch(`${base}/api/v1/sessions/${sid}:wait`, {
+        method: 'POST',
+        headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ timeout_ms: 80 }),
+      } as never);
+      const busyBody = (await busyWaitRes.json()) as Envelope<{ timed_out: boolean; session: SessionWire }>;
+      expect(busyBody.code).toBe(0);
+      expect(busyBody.data.timed_out).toBe(true);
       const subscribeSpy = vi.spyOn(main.accessor.get(IEventBus), 'subscribe');
       const waitPromise = fetch(`${base}/api/v1/sessions/${sid}:wait`, {
         method: 'POST',
@@ -5434,7 +5442,10 @@ describe('POST /api/v1/sessions/{id}:wait and live turns buffer flush', () => {
       subscribeSpy.mockRestore();
       loop.cancel({ promptId: 'p-wait-starting' });
       releaseHook?.();
-      await promptPromise;
+      const promptRes = await promptPromise;
+      const promptBody = (await promptRes.json()) as Envelope<{ prompt_id: string; status: string }>;
+      expect(promptBody.code).toBe(0);
+      expect(promptBody.data).toMatchObject({ prompt_id: 'p-wait-starting', status: 'queued' });
       const waitRes = await waitPromise;
       const body = (await waitRes.json()) as Envelope<{ timed_out: boolean; session: SessionWire }>;
       expect(body.code).toBe(0);
@@ -5801,6 +5812,76 @@ kapTest('answers the legacy prompt request when the prompt is aborted before its
   release.resolve();
   await expect(answer).resolves.toMatchObject({ prompt_id: 'legacy-aborted', status: 'queued' });
   expect((await kap.wait(session.id, 10_000)).session.activity).toBe('idle');
+  expect(model.requests('main')).toHaveLength(0);
+});
+
+kapTest('answers the legacy prompt as queued and settles an in-flight :wait when :cancel interrupts turn.starting', { timeout: 30_000 }, async ({ kap, model }) => {
+  const session = await kap.createSession();
+  const agent = await ensureMainAgent((await resumeSessionById(kap.server.core.accessor, session.id))!);
+  const loop = agent.accessor.get(IAgentLoopService);
+  await loop.ready();
+  const starting = deferred();
+  const release = deferred();
+  const hook = loop.addLoopHook({
+    id: 'test-hold-turn-start-for-session-cancel',
+    point: 'turn.starting',
+    hook: async () => {
+      starting.resolve();
+      await release.promise;
+      return undefined;
+    },
+  });
+  onTestFinished(() => {
+    hook.dispose();
+    release.resolve();
+  });
+  const answer = kap.rest.post(`/api/v1/sessions/${session.id}/prompts`, {
+    prompt_id: 'legacy-esc-cancelled',
+    content: [{ type: 'text', text: 'Cancel from the session level.' }],
+  });
+  await starting.promise;
+  expect((await kap.wait(session.id, 80)).timed_out).toBe(true);
+  const waiting = kap.wait(session.id, 10_000);
+  await expect(kap.rest.post(`/api/v1/sessions/${session.id}:cancel`, {})).resolves.toMatchObject({ cancelled: true });
+  release.resolve();
+  await expect(answer).resolves.toMatchObject({ prompt_id: 'legacy-esc-cancelled', status: 'queued' });
+  const settled = await waiting;
+  expect(settled.timed_out).toBe(false);
+  expect(settled.session.activity).toBe('idle');
+  expect(model.requests('main')).toHaveLength(0);
+});
+
+kapTest('settles an in-flight :wait without hanging when a turn.starting hook blocks the legacy prompt', { timeout: 30_000 }, async ({ kap, model }) => {
+  const session = await kap.createSession();
+  const agent = await ensureMainAgent((await resumeSessionById(kap.server.core.accessor, session.id))!);
+  const loop = agent.accessor.get(IAgentLoopService);
+  await loop.ready();
+  const starting = deferred();
+  const release = deferred();
+  const hook = loop.addLoopHook({
+    id: 'test-block-turn-start-for-wait',
+    point: 'turn.starting',
+    hook: async () => {
+      starting.resolve();
+      await release.promise;
+      return { type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked' } };
+    },
+  });
+  onTestFinished(() => {
+    hook.dispose();
+    release.resolve();
+  });
+  const answer = kap.rest.post(`/api/v1/sessions/${session.id}/prompts`, {
+    prompt_id: 'legacy-hook-blocked',
+    content: [{ type: 'text', text: 'Blocked before launch.' }],
+  });
+  await starting.promise;
+  expect((await kap.wait(session.id, 80)).timed_out).toBe(true);
+  const waiting = kap.wait(session.id, 10_000);
+  release.resolve();
+  await expect(answer).resolves.toMatchObject({ prompt_id: 'legacy-hook-blocked', status: 'blocked' });
+  const settled = await waiting;
+  expect(settled.timed_out).toBe(false);
   expect(model.requests('main')).toHaveLength(0);
 });
 

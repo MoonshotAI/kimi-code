@@ -89,13 +89,30 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
       if (envelope.agentId !== this.agentCtx.agentId) return;
       this.activeTurnId = turnId;
     };
-    this._register(onLoopEvent(eventBus, 'turn.started', (event, envelope) => onStarted(event.turnId, envelope)));
-    this._register(onLoopEvent(eventBus, 'turn.resumed', (event, envelope) => onStarted(event.turnId, envelope)));
+    const committedTurnIds = new Set<number>();
+    const markCommitted = (turnId: number): void => {
+      committedTurnIds.add(turnId);
+    };
+    this._register(onLoopEvent(eventBus, 'turn.started', (event, envelope) => {
+      if (event.startBlocked === true) return;
+      onStarted(event.turnId, envelope);
+    }));
+    this._register(onLoopEvent(eventBus, 'turn.resumed', (event, envelope) => {
+      markCommitted(event.turnId);
+      onStarted(event.turnId, envelope);
+    }));
+    this._register(onLoopEvent(eventBus, 'step.started', (event, envelope) => {
+      if (envelope.agentId === this.agentCtx.agentId) markCommitted(event.turnId);
+    }));
+    this._register(onLoopEvent(eventBus, 'message.appended', (event, envelope) => {
+      if (envelope.agentId !== this.agentCtx.agentId) return;
+      if (event.blocked === true || (event.source !== 'normal' && event.source !== 'notify')) return;
+      markCommitted(event.turnId);
+    }));
     this._register(onLoopEvent(eventBus, 'turn.ended', (event, envelope) => {
       if (envelope.agentId !== this.agentCtx.agentId) return;
       if (this.activeTurnId === event.turnId) this.activeTurnId = undefined;
-      if (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') return;
-      if (envelope.turn !== undefined && (envelope.turn.startBlocked || !envelope.turn.gatePassed)) return;
+      if (!committedTurnIds.delete(event.turnId)) return;
       void this.enqueue(() => this.endCheckpoint(event.turnId));
     }));
     this.effect(() => () => this.queue, 'fileHistory:drain');

@@ -5,6 +5,7 @@ import {
   applyPrintBackgroundPolicy,
   createPrintTurnEndings,
   formatTrustGatedMcpWarning,
+  notePrintTurnCommitment,
   PrintSteeredTurnFailedError,
   shouldRecordPrintTurnEnding,
   type PrintBackgroundPolicyInput,
@@ -638,32 +639,55 @@ describe('formatTrustGatedMcpWarning', () => {
 });
 
 describe('shouldRecordPrintTurnEnding', () => {
-  const baseTurn = {
-    id: 2,
-    kind: 'prompt' as const,
-    trigger: 'normal' as const,
-    step: 0,
-    bypassMaxSteps: false,
-    promptOnly: false,
-    pending: [],
-    starting: false,
-    promptIds: ['p2'],
-  };
-
-  it('ignores un-gated pre-gate turn.ended events while recording startBlocked and gatePassed endings', () => {
+  it('ignores un-committed pre-gate turn.ended events while recording turn.starting-blocked and committed endings', () => {
+    const committedTurnIds = new Set<number>();
     const endedEvent = { type: 'turn.ended' as const, turnId: 2, outcome: { type: 'aborted' as const, reason: 'user_cancelled' } };
+
+    notePrintTurnCommitment(committedTurnIds, { type: 'turn.starting', turnId: 2, trigger: 'normal', promptIds: ['p2'] });
+    notePrintTurnCommitment(committedTurnIds, { type: 'turn.started', turnId: 2, trigger: 'normal', promptIds: ['p2'] });
+    expect(shouldRecordPrintTurnEnding(endedEvent, committedTurnIds.delete(2))).toBe(false);
+
     expect(shouldRecordPrintTurnEnding({
-      event: endedEvent,
-      turn: { ...baseTurn, startBlocked: false, gatePassed: false },
-    })).toBe(false);
+      type: 'turn.ended',
+      turnId: 3,
+      outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked', message: 'denied' } },
+      promptIds: ['p3'],
+    }, committedTurnIds.delete(3))).toBe(true);
+
+    notePrintTurnCommitment(committedTurnIds, { type: 'turn.started', turnId: 4, trigger: 'continue', promptIds: [] });
+    notePrintTurnCommitment(committedTurnIds, { type: 'step.started', turnId: 4, step: 1, stepId: 's4-1' });
+    expect(shouldRecordPrintTurnEnding({ ...endedEvent, turnId: 4 }, committedTurnIds.delete(4))).toBe(true);
+
+    notePrintTurnCommitment(committedTurnIds, { type: 'turn.resumed', turnId: 5, step: 2, trigger: 'normal', promptIds: [] });
+    expect(shouldRecordPrintTurnEnding({ ...endedEvent, turnId: 5 }, committedTurnIds.delete(5))).toBe(true);
+
+    notePrintTurnCommitment(committedTurnIds, {
+      type: 'message.appended',
+      turnId: 6,
+      source: 'normal',
+      promptId: 'p6',
+      message: { role: 'user', content: [] },
+    });
+    expect(shouldRecordPrintTurnEnding({ ...endedEvent, turnId: 6 }, committedTurnIds.delete(6))).toBe(true);
+  });
+
+  it('does not treat a synthetic blocked message.appended or a step.starting block without step.started as committed', () => {
+    const committedTurnIds = new Set<number>();
+    notePrintTurnCommitment(committedTurnIds, {
+      type: 'message.appended',
+      turnId: 7,
+      source: 'normal',
+      promptId: 'p7',
+      blocked: true,
+      message: { role: 'user', content: [], attributes: { blocked: true } },
+    });
+    expect(committedTurnIds.has(7)).toBe(false);
+
+    notePrintTurnCommitment(committedTurnIds, { type: 'step.starting', turnId: 8, step: 1, stepId: 's8-1' });
     expect(shouldRecordPrintTurnEnding({
-      event: endedEvent,
-      turn: { ...baseTurn, startBlocked: true, gatePassed: false },
-    })).toBe(true);
-    expect(shouldRecordPrintTurnEnding({
-      event: endedEvent,
-      turn: { ...baseTurn, startBlocked: false, gatePassed: true },
-    })).toBe(true);
-    expect(shouldRecordPrintTurnEnding({ event: endedEvent })).toBe(true);
+      type: 'turn.ended',
+      turnId: 8,
+      outcome: { type: 'blocked', at: 'step.starting', cause: { by: 'hook', reason: 'blocked', message: 'step denied' } },
+    }, committedTurnIds.delete(8))).toBe(false);
   });
 });

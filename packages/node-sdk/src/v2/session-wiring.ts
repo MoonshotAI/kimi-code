@@ -23,6 +23,8 @@
  *   The kernel's `respond` no-ops on an id that is no longer
  *   pending, so a late answer after a turn cancellation is safe.
  */
+import type { UserMessage } from '@moonshot-ai/core/llm/message';
+
 import type { Event, ToolInputDisplay } from '../v1-dto';
 import { subscribeLegacyTurnEvents } from '#/v2/legacyTurnProjector';
 import {
@@ -168,6 +170,15 @@ export class SessionEventWiring {
       subscribeLegacyTurnEvents(bus, {
         agentId,
         snapshot: () => loop?.snapshot(),
+        resumedMessage: (turnId, promptIds) => {
+          const live = loop?.loop?.state.turn;
+          if (live?.id === turnId && live.message !== undefined) return live.message;
+          const promptId = promptIds[0];
+          if (promptId === undefined) return undefined;
+          return loop?.rawHistory?.().findLast(
+            (message): message is UserMessage => message.role === 'user' && message.attributes?.promptId === promptId,
+          );
+        },
         turnSummary: (turnId) => attribution?.turnSummary(agentId, turnId),
         onEvent: (event) => {
           const translated = translateDomainEvent(event, sessionId, agentId);

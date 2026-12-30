@@ -32,7 +32,7 @@ import {
 
 export const CONTEXT_FRAME_INTERVAL_MS = 250;
 
-const TURN_EVENT_TYPES = ['turn.started', 'step.started', 'turn.resumed', 'turn.ended'] as const;
+const TURN_EVENT_TYPES = ['turn.starting', 'turn.started', 'step.started', 'turn.resumed', 'turn.ended'] as const;
 
 const STATE_EVENT_TYPES = [
   'compaction.started',
@@ -193,6 +193,13 @@ class AgentWatch implements IDisposable {
     if (loop !== undefined && typeof loop.onDidChangeQueue === 'function') {
       this.subscriptions.push({
         dispose: loop.onDidChangeQueue(() => {
+          this.schedule();
+        }),
+      });
+    }
+    if (loop !== undefined && typeof loop.onDidChangeState === 'function') {
+      this.subscriptions.push({
+        dispose: loop.onDidChangeState(() => {
           this.schedule();
         }),
       });

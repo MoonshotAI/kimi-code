@@ -15,7 +15,7 @@ import type {
 import { RequestError } from '@agentclientprotocol/sdk';
 import { HookResult, McpServerStatusChanged, promptDisplayTextFromContentParts, toKimiErrorPayload, type IEventBus, type ISessionMediaStore, type PermissionMode, type SentPrompt, type TodoItem } from '@moonshot-ai/agent-core-v2';
 import type { LoopEmitted, TurnOutcome } from '@moonshot-ai/core/loop/index';
-import { retryErrorFields, turnOutcomeReason, turnStartingBlockedError, type LoopTurn, type TurnEndReason } from '@moonshot-ai/kimi-code-sdk/v2-host';
+import { isTurnStartingBlocked, retryErrorFields, turnOutcomeReason, turnStartingBlockedError, type TurnEndReason } from '@moonshot-ai/kimi-code-sdk/v2-host';
 import {
   RPCError,
   type AgentEventPayloads,
@@ -280,6 +280,8 @@ export class AcpSession {
   private driver: TurnDriver | undefined;
   private readonly agentStartedTurnIds = new Set<number>();
   private readonly notifyTurnCandidates = new Set<number>();
+  private readonly committedTurnIds = new Set<number>();
+  private readonly turnStartingPromptIds = new Map<number, readonly string[]>();
   private readonly finishedCalls = new Map<string, SessionNotification>();
   private readonly compactionPrompts = new Set<CompactionPrompt>();
   private compacting = false;
@@ -403,8 +405,8 @@ export class AcpSession {
         this.noteMcpServer(server);
         this.reportWarnings();
       }),
-      events.on('agent.loop.event', ({ event, turn }) => {
-        this.onCanonicalLoopEvent(event, turn);
+      events.on('agent.loop.event', ({ event }) => {
+        this.onCanonicalLoopEvent(event);
       }),
     );
     this.subscriptions.push(
@@ -1179,9 +1181,11 @@ export class AcpSession {
     return driver;
   }
 
-  private onCanonicalLoopEvent(event: LoopEmitted, turn?: LoopTurn): void {
+  private onCanonicalLoopEvent(event: LoopEmitted): void {
     const ownedByDriver = (turnId: number): boolean =>
       this.driverFor(turnId) !== undefined || this.driver?.pendingSteeredTurnIds.has(turnId) === true;
+    const promptIdsOf = (turnId: number, promptIds?: readonly string[]): readonly string[] =>
+      promptIds ?? this.turnStartingPromptIds.get(turnId) ?? [];
     switch (event.type) {
       case 'llm.delta.part':
         this.dispatchTurnEvent(event.turnId, () => {
@@ -1210,6 +1214,7 @@ export class AcpSession {
         return;
       }
       case 'step.started':
+        this.committedTurnIds.add(event.turnId);
         this.finishedCalls.clear();
         return;
       case 'step.ended':
@@ -1217,9 +1222,17 @@ export class AcpSession {
           this.streamAttempts.delete(`${event.turnId}:${event.step}`);
         });
         return;
+      case 'turn.starting': {
+        this.turnStartingPromptIds.set(event.turnId, event.promptIds);
+        if (this.continueHandedOffTurn(event.turnId)) return;
+        if (!ownedByDriver(event.turnId) && isAgentStartedOrigin(event.origin)) {
+          this.agentStartedTurnIds.add(event.turnId);
+        }
+        return;
+      }
       case 'turn.started': {
         if (this.continueHandedOffTurn(event.turnId)) return;
-        const promptIds = coreEventPromptIds(event);
+        const promptIds = promptIdsOf(event.turnId, event.promptIds);
         const driver = this.driver;
         if (driver !== undefined && !driver.settled) {
           const steered = promptIds.find((id) => driver.steeredPromptIds.has(id));
@@ -1228,23 +1241,26 @@ export class AcpSession {
         if (event.trigger === 'notify') {
           this.notifyTurnCandidates.add(event.turnId);
         }
-        if (!ownedByDriver(event.turnId) && isAgentStartedOrigin(turn?.origin)) {
+        if (!ownedByDriver(event.turnId) && isAgentStartedOrigin(event.origin)) {
           this.agentStartedTurnIds.add(event.turnId);
         }
         this.bindCoreTurnPromptIds(event.turnId, promptIds);
         return;
       }
       case 'turn.resumed':
+        this.committedTurnIds.add(event.turnId);
         if (this.continueHandedOffTurn(event.turnId)) return;
-        this.bindCoreTurnPromptIds(event.turnId, turn?.promptIds ?? coreEventPromptIds(event));
-        if (!ownedByDriver(event.turnId) && isAgentStartedOrigin(turn?.origin)) {
+        this.bindCoreTurnPromptIds(event.turnId, promptIdsOf(event.turnId, event.promptIds));
+        if (!ownedByDriver(event.turnId) && isAgentStartedOrigin(event.origin)) {
           this.agentStartedTurnIds.add(event.turnId);
         }
         return;
       case 'message.appended': {
         if (event.blocked === true) return;
+        const inputAppended = event.source === 'normal' || event.source === 'notify';
+        if (inputAppended) this.committedTurnIds.add(event.turnId);
         if (
-          (event.source === 'normal' || event.source === 'notify') &&
+          inputAppended &&
           event.message.role === 'user' &&
           !ownedByDriver(event.turnId) &&
           (isAgentStartedOrigin(event.message.attributes?.origin) ||
@@ -1261,21 +1277,19 @@ export class AcpSession {
         return;
       }
       case 'turn.ended': {
+        const committed = this.committedTurnIds.delete(event.turnId);
+        this.turnStartingPromptIds.delete(event.turnId);
         this.notifyTurnCandidates.delete(event.turnId);
         const driver = this.driver;
         if (
           driver !== undefined &&
           !driver.settled &&
           driver.turnId === event.turnId &&
-          turn !== undefined &&
-          !turn.gatePassed &&
-          !turn.startBlocked
+          !committed &&
+          !isTurnStartingBlocked(event.outcome)
         ) {
-          if (turn.promptIds.includes(driver.promptId)) {
-            this.finishDriverTurn(driver, { stopReason: 'cancelled' }, undefined);
-          } else {
-            driver.turnId = undefined;
-          }
+          this.agentStartedTurnIds.delete(event.turnId);
+          this.finishDriverTurn(driver, { stopReason: 'cancelled' }, undefined);
           return;
         }
         if (continuesInNextTurn(event) && this.driver !== undefined) this.driver.handedOffTurnId = event.turnId;
@@ -1328,7 +1342,6 @@ export class AcpSession {
       case 'tool.ended':
       case 'tool.started':
       case 'tools.settled':
-      case 'turn.starting':
         return;
     }
   }
@@ -1687,7 +1700,7 @@ export class AcpSession {
     if (driver === undefined) return;
     const error = event.error as TurnEndError | undefined;
     const answer: TurnEndAnswer =
-      event.reason === 'failed' && driver.cancelRequested === true
+      (event.reason === 'failed' || event.reason === 'blocked') && driver.cancelRequested === true
         ? { stopReason: 'cancelled' }
         : answerForTurnEnd(event.reason, error, this.truncatedTurnId === event.turnId);
     if (
@@ -2028,18 +2041,6 @@ export class AcpSession {
 
 function builtinCommandFailure(name: AcpBuiltinSlashCommandName, error: unknown): string {
   return `/${name} failed: ${error instanceof Error ? error.message : String(error)}`;
-}
-
-function coreEventPromptIds(event: {
-  readonly promptId?: string;
-  readonly promptIds?: readonly string[];
-  readonly message?: { readonly attributes?: { readonly promptId?: string } };
-}): string[] {
-  const ids = [...(event.promptIds ?? [])];
-  if (event.promptId !== undefined) ids.push(event.promptId);
-  const messagePromptId = event.message?.attributes?.promptId;
-  if (typeof messagePromptId === 'string') ids.push(messagePromptId);
-  return ids;
 }
 
 function formatCompactionCompleted(result: {

@@ -30,10 +30,19 @@ export class AgentSwarmService extends Service implements IAgentSwarmService {
   ) {
     super();
     this.agentState.contributeState(swarmKey);
+    const committedTurnIds = new Set<number>();
+    const markCommitted = (turnId: number): void => {
+      committedTurnIds.add(turnId);
+    };
+    this._register(onLoopEvent(eventBus, 'step.started', (event) => markCommitted(event.turnId)));
+    this._register(onLoopEvent(eventBus, 'turn.resumed', (event) => markCommitted(event.turnId)));
+    this._register(onLoopEvent(eventBus, 'message.appended', (event) => {
+      if (event.blocked === true || (event.source !== 'normal' && event.source !== 'notify')) return;
+      markCommitted(event.turnId);
+    }));
     this._register(
-      onLoopEvent(eventBus, 'turn.ended', (_event, envelope) => {
-        const view = envelope.turn;
-        if (view === undefined || view.startBlocked || !view.gatePassed) return;
+      onLoopEvent(eventBus, 'turn.ended', (event) => {
+        if (!committedTurnIds.delete(event.turnId)) return;
         if (!this.shouldAutoExit) return;
         this.exit();
       }),

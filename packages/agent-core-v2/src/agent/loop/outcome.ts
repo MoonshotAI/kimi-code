@@ -1,4 +1,4 @@
-import type { Cause, LoopEmitted, LoopTurn, StepOutcome, TurnOutcome } from '@moonshot-ai/core/loop/index';
+import type { Cause, LoopEmitted, StepOutcome, TurnOutcome } from '@moonshot-ai/core/loop/index';
 
 import { CoreErrors } from '#/_base/errors/codes';
 import { Error2, isError2 } from '#/_base/errors/errors';
@@ -25,14 +25,6 @@ export interface TurnEndedFacts {
 
 export function isTurnStartingBlocked(outcome: TurnOutcome): outcome is Extract<TurnOutcome, { type: 'blocked' }> {
   return outcome.type === 'blocked' && outcome.at === 'turn.starting';
-}
-
-export function isRecordedTurnEndedEnvelope(
-  event: Extract<LoopEmitted, { type: 'turn.ended' }>,
-  turn: LoopTurn | undefined,
-): boolean {
-  if (turn?.id !== event.turnId) return false;
-  return isTurnStartingBlocked(event.outcome) || turn.gatePassed;
 }
 
 export function stepStopReason(outcome: StepOutcome): string | undefined {

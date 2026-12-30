@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import { createUserMessage, type UserMessage } from '@moonshot-ai/core/llm/message';
-import type { LoopEmitted, LoopTurn } from '@moonshot-ai/core/loop/index';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { AgentLoopEvent, SessionRequestAttributionService } from '@moonshot-ai/agent-core-v2';
 import { EventBusService } from '@moonshot-ai/agent-core-v2/app/event/eventBusService';
 import type { AgentActivityTurnSnapshot, LoopSnapshot } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
 import { stubAgentContext } from '../../agent-core-v2/test/agent/agentContext/stubs';
-import { stubTurnFacts } from '../../agent-core-v2/test/agent/loop/turnFactsStub';
 import {
   subscribeLegacyTurnEvents,
   type LegacyTurnProjectorOptions,
@@ -33,26 +32,16 @@ describe('subscribeLegacyTurnEvents', () => {
     const agent = stubAgentContext('main');
     bus.activateAgent(agent);
     const events: ProjectedTurnEvent[] = [];
-    let lastEmittedUserMessage: UserMessage | undefined;
-    const views = new Map<number, LoopTurn>();
+    let fallbackResumedMessage: UserMessage | undefined;
     const subscription = subscribeLegacyTurnEvents(bus, {
       agentId: 'main',
+      resumedMessage: () => fallbackResumedMessage,
       ...options,
       onEvent: (event) => events.push(event),
     });
-    const emit = (event: LoopEmitted, time = 100, turnOverride?: LoopTurn): void => {
-      if (event.type === 'turn.started' || event.type === 'turn.resumed') {
-        const message = event.trigger === 'continue' ? undefined : event.type === 'turn.resumed' ? fallbackResumedMessage : lastEmittedUserMessage;
-        const facts = stubTurnFacts(event, message);
-        if (facts !== undefined) views.set(event.turnId, facts);
-      }
-      if (event.type === 'message.appended' && (event.source === 'normal' || event.source === 'notify') && event.message.role === 'user') {
-        lastEmittedUserMessage = event.message;
-      }
-      const turn = turnOverride ?? ('turnId' in event ? views.get(event.turnId) : undefined);
-      bus.publish(new AgentLoopEvent({ agentId: 'main', event, ...(turn === undefined ? {} : { turn }) }, time), agent);
+    const emit = (event: LoopEmitted, time = 100): void => {
+      bus.publish(new AgentLoopEvent({ agentId: 'main', event }, time), agent);
     };
-    let fallbackResumedMessage: UserMessage | undefined;
     return {
       bus,
       events,
@@ -79,18 +68,19 @@ describe('subscribeLegacyTurnEvents', () => {
     const projector = setupProjector();
     try {
       projector.setResumedMessage(fallback);
-      projector.emit({ type: 'turn.resumed', trigger: 'normal', promptIds: [], turnId: 4, step: 2 });
+      projector.emit({ type: 'turn.resumed', trigger: 'normal', promptIds: [], turnId: 4, step: 2, origin: { kind: 'user' } });
       projector.emit({ type: 'step.started', turnId: 4, step: 2, stepId: 's4-2' });
-      projector.emit({ type: 'turn.ended', turnId: 4, outcome: { type: 'done' } });
+      projector.emit({ type: 'turn.ended', turnId: 4, outcome: { type: 'done' }, promptIds: ['fallback-id'] });
 
+      projector.emit({ type: 'turn.starting', promptIds: ['queued-id'], turnId: 5, trigger: 'normal', origin: { kind: 'user' } });
+      projector.emit({ type: 'turn.started', promptIds: ['queued-id'], turnId: 5, trigger: 'normal', promptOnly: true, origin: { kind: 'user' } });
       projector.emit({ type: 'message.appended', turnId: 5, source: 'normal', promptId: 'queued-id', message: queued });
-      projector.emit({ type: 'turn.started', promptIds: ['queued-id'], turnId: 5, trigger: 'normal', promptOnly: true });
-      projector.emit({ type: 'message.appended', turnId: 5, source: 'notify', promptId: 'queued-id', message: queued });
-      projector.emit({ type: 'turn.ended', turnId: 5, outcome: { type: 'done' } });
+      projector.emit({ type: 'turn.ended', turnId: 5, outcome: { type: 'done' }, promptIds: ['queued-id'] });
 
+      projector.emit({ type: 'turn.starting', promptIds: [], turnId: 6, trigger: 'continue' });
       projector.emit({ type: 'turn.started', promptIds: [], turnId: 6, trigger: 'continue' });
       projector.emit({ type: 'step.started', turnId: 6, step: 1, stepId: 's6-1' });
-      projector.emit({ type: 'turn.ended', turnId: 6, outcome: { type: 'done' } });
+      projector.emit({ type: 'turn.ended', turnId: 6, outcome: { type: 'done' }, promptIds: [] });
     } finally {
       projector.dispose();
     }
@@ -327,8 +317,7 @@ describe('subscribeLegacyTurnEvents', () => {
   it('preserves core durationMs and stopReason on a promptOnly fallback turn.ended', () => {
     const projector = setupProjector();
     try {
-      const note = createUserMessage('background done', { promptId: 'np1' });
-      projector.emit({ type: 'message.appended', turnId: 0, source: 'notify', promptId: 'np1', message: note });
+      projector.emit({ type: 'turn.starting', turnId: 0, trigger: 'notify', promptIds: ['np1'] });
       projector.emit({
         type: 'turn.started',
         promptIds: ['np1'],
@@ -340,6 +329,7 @@ describe('subscribeLegacyTurnEvents', () => {
         type: 'turn.ended',
         turnId: 0,
         outcome: { type: 'done', cause: { by: 'loop', reason: 'prompt_only' } },
+        promptIds: ['np1'],
         durationMs: 0,
         continuation: 'none',
       });
@@ -422,49 +412,54 @@ describe('subscribeLegacyTurnEvents', () => {
     }
   });
 
-  it('emits turn.prompt, turn.started, and turn.ended when a gated continue turn ends before step.started', () => {
-    const gatedContinueTurn = (id: number): LoopTurn => ({
-      id,
-      kind: 'continue',
-      trigger: 'continue',
-      step: 0,
-      bypassMaxSteps: false,
-      promptOnly: false,
-      pending: [],
-      starting: false,
-      startBlocked: false,
-      gatePassed: true,
-      promptIds: [],
-    });
-
+  it('emits turn.prompt, turn.started, and turn.ended for a continue turn committed by step.started', () => {
     const aborted = setupProjector();
     const blocked = setupProjector();
     try {
-      aborted.emit({ type: 'turn.started', turnId: 10, trigger: 'continue', promptIds: [] }, 100, gatedContinueTurn(10));
+      aborted.emit({ type: 'turn.starting', turnId: 10, trigger: 'continue', promptIds: [] }, 100);
+      aborted.emit({ type: 'turn.started', turnId: 10, trigger: 'continue', promptIds: [] }, 100);
+      aborted.emit({ type: 'step.started', turnId: 10, step: 1, stepId: 's10-1' }, 105);
       aborted.emit(
-        { type: 'turn.ended', turnId: 10, outcome: { type: 'aborted', reason: 'user_cancelled' } },
+        { type: 'turn.ended', turnId: 10, outcome: { type: 'aborted', reason: 'user_cancelled' }, promptIds: [] },
         110,
-        gatedContinueTurn(10),
       );
-      expect(aborted.events.map((event) => event.type)).toEqual(['turn.prompt', 'turn.started', 'turn.ended']);
+      expect(aborted.events.map((event) => event.type)).toEqual(['turn.prompt', 'turn.started', 'turn.step.started', 'turn.ended']);
       expect(aborted.events[0]).toMatchObject({ type: 'turn.prompt', turnId: 10, trigger: 'continue', input: [] });
       expect(aborted.events[1]).toMatchObject({ type: 'turn.started', turnId: 10 });
-      expect(aborted.events[2]).toMatchObject({ type: 'turn.ended', turnId: 10, reason: 'cancelled' });
+      expect(aborted.events[3]).toMatchObject({ type: 'turn.ended', turnId: 10, reason: 'cancelled' });
 
-      blocked.emit({ type: 'turn.started', turnId: 11, trigger: 'continue', promptIds: [] }, 200, gatedContinueTurn(11));
+      blocked.emit({ type: 'turn.starting', turnId: 11, trigger: 'continue', promptIds: [] }, 200);
+      blocked.emit({ type: 'turn.started', turnId: 11, trigger: 'continue', promptIds: [] }, 200);
+      blocked.emit({ type: 'step.starting', turnId: 11, step: 1, stepId: 's11-1' }, 205);
+      blocked.emit({ type: 'step.started', turnId: 11, step: 1, stepId: 's11-1', startBlocked: true }, 205);
+      blocked.emit(
+        {
+          type: 'step.ended',
+          turnId: 11,
+          step: 1,
+          outcome: { type: 'blocked', at: 'step.starting', cause: { by: 'hook', reason: 'blocked', message: 'stopped before step' } },
+        },
+        206,
+      );
       blocked.emit(
         {
           type: 'turn.ended',
           turnId: 11,
           outcome: { type: 'blocked', at: 'step.starting', cause: { by: 'hook', reason: 'blocked', message: 'stopped before step' } },
+          promptIds: [],
         },
         210,
-        gatedContinueTurn(11),
       );
-      expect(blocked.events.map((event) => event.type)).toEqual(['turn.prompt', 'turn.started', 'turn.ended']);
+      expect(blocked.events.map((event) => event.type)).toEqual([
+        'turn.prompt',
+        'turn.started',
+        'turn.step.started',
+        'turn.step.interrupted',
+        'turn.ended',
+      ]);
       expect(blocked.events[0]).toMatchObject({ type: 'turn.prompt', turnId: 11, trigger: 'continue', input: [] });
       expect(blocked.events[1]).toMatchObject({ type: 'turn.started', turnId: 11 });
-      expect(blocked.events[2]).toMatchObject({
+      expect(blocked.events[4]).toMatchObject({
         type: 'turn.ended',
         turnId: 11,
         reason: 'failed',
@@ -476,27 +471,20 @@ describe('subscribeLegacyTurnEvents', () => {
     }
   });
 
-  it('emits no v1 events when an un-gated turn aborts before turn.starting completes', () => {
+  it('emits no v1 events when a continue turn ends at step.starting without a commitment frame', () => {
     const projector = setupProjector();
-    const preGateTurn: LoopTurn = {
-      id: 12,
-      kind: 'prompt',
-      trigger: 'normal',
-      step: 0,
-      bypassMaxSteps: false,
-      promptOnly: false,
-      pending: [],
-      starting: true,
-      startBlocked: false,
-      gatePassed: false,
-      promptIds: ['p12'],
-    };
     try {
-      projector.emit({ type: 'turn.started', turnId: 12, trigger: 'normal', promptIds: ['p12'] }, 100, preGateTurn);
+      projector.emit({ type: 'turn.starting', turnId: 16, trigger: 'continue', promptIds: [] }, 100);
+      projector.emit({ type: 'turn.started', turnId: 16, trigger: 'continue', promptIds: [] }, 100);
+      projector.emit({ type: 'step.starting', turnId: 16, step: 1, stepId: 's16-1' }, 105);
       projector.emit(
-        { type: 'turn.ended', turnId: 12, outcome: { type: 'aborted', reason: 'user_cancelled' } },
+        {
+          type: 'turn.ended',
+          turnId: 16,
+          outcome: { type: 'blocked', at: 'step.starting', cause: { by: 'hook', reason: 'blocked', message: 'stopped before step' } },
+          promptIds: [],
+        },
         110,
-        preGateTurn,
       );
       expect(projector.events).toEqual([]);
     } finally {
@@ -504,64 +492,71 @@ describe('subscribeLegacyTurnEvents', () => {
     }
   });
 
-  it('omits origin on startBlocked turns and uses turn.promptIds ownership for promptId', () => {
+  it('emits no v1 events when an un-gated turn aborts before turn.starting completes', () => {
     const projector = setupProjector();
-    const notifyStarting: LoopTurn = {
-      id: 13,
-      kind: 'prompt',
-      trigger: 'notify',
-      step: 0,
-      bypassMaxSteps: false,
-      promptOnly: false,
-      pending: [],
-      starting: true,
-      startBlocked: false,
-      gatePassed: false,
-      promptIds: ['task-note-13'],
-      headPromptId: 'task-note-13',
-      origin: { kind: 'task' },
-    };
-    const notifyBlocked: LoopTurn = {
-      ...notifyStarting,
-      starting: false,
-      startBlocked: true,
-      promptIds: [],
-      headPromptId: undefined,
-    };
-    const pluginStarting: LoopTurn = {
-      id: 14,
-      kind: 'prompt',
-      trigger: 'normal',
-      step: 0,
-      bypassMaxSteps: false,
-      promptOnly: false,
-      pending: [],
-      starting: true,
-      startBlocked: false,
-      gatePassed: false,
-      promptIds: ['p-plugin-14'],
-      headPromptId: 'p-plugin-14',
-      origin: { kind: 'plugin_command' },
-    };
-    const pluginBlocked: LoopTurn = {
-      ...pluginStarting,
-      starting: false,
-      startBlocked: true,
-    };
-
     try {
-      projector.emit({ type: 'turn.started', turnId: 13, trigger: 'notify', promptIds: ['task-note-13'] }, 100, notifyStarting);
+      projector.emit({ type: 'turn.starting', turnId: 12, trigger: 'normal', promptIds: ['p12'], origin: { kind: 'user' } }, 100);
+      projector.emit({ type: 'prompt.canceled', promptId: 'p12', canceled: true }, 105);
+      projector.emit({ type: 'turn.started', turnId: 12, trigger: 'normal', promptIds: ['p12'], origin: { kind: 'user' } }, 110);
       projector.emit(
-        { type: 'turn.ended', turnId: 13, outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked', message: 'wait' } } },
+        { type: 'turn.ended', turnId: 12, outcome: { type: 'aborted', reason: 'user_cancelled' }, promptIds: [] },
         110,
-        notifyBlocked,
       );
 
-      projector.emit({ type: 'turn.started', turnId: 14, trigger: 'normal', promptIds: ['p-plugin-14'] }, 200, pluginStarting);
+      projector.emit({ type: 'turn.starting', turnId: 17, trigger: 'notify', promptIds: ['n17'] }, 120);
+      projector.emit({ type: 'prompt.canceled', promptId: 'n17', canceled: true }, 125);
+      projector.emit({ type: 'turn.started', turnId: 17, trigger: 'notify', promptOnly: true, promptIds: ['n17'] }, 130);
       projector.emit(
-        { type: 'turn.ended', turnId: 14, outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'error', message: 'hook boom' } } },
+        { type: 'turn.ended', turnId: 17, outcome: { type: 'aborted', reason: 'user_cancelled' }, promptIds: [] },
+        130,
+      );
+      expect(projector.events).toEqual([]);
+    } finally {
+      projector.dispose();
+    }
+  });
+
+  it('emits no v1 events when a turn aborts in message.appending before its first commit', () => {
+    const projector = setupProjector();
+    try {
+      projector.emit({ type: 'turn.starting', turnId: 18, trigger: 'normal', promptIds: ['p18'], origin: { kind: 'user' } }, 100);
+      projector.emit({ type: 'turn.started', turnId: 18, trigger: 'normal', promptIds: ['p18'], origin: { kind: 'user' } }, 101);
+      projector.emit({ type: 'prompt.canceled', promptId: 'p18', canceled: true }, 102);
+      projector.emit(
+        { type: 'turn.ended', turnId: 18, outcome: { type: 'aborted', reason: 'user_cancelled' }, promptIds: [] },
+        103,
+      );
+      expect(projector.events).toEqual([]);
+    } finally {
+      projector.dispose();
+    }
+  });
+
+  it('omits origin on startBlocked turns and uses turn.ended promptIds ownership for promptId', () => {
+    const projector = setupProjector();
+    try {
+      projector.emit({ type: 'turn.starting', turnId: 13, trigger: 'notify', promptIds: ['task-note-13'], origin: { kind: 'task' } }, 100);
+      projector.emit({ type: 'turn.started', turnId: 13, trigger: 'notify', startBlocked: true, promptIds: [], origin: { kind: 'task' } }, 105);
+      projector.emit(
+        {
+          type: 'turn.ended',
+          turnId: 13,
+          outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked', message: 'wait' } },
+          promptIds: [],
+        },
+        110,
+      );
+
+      projector.emit({ type: 'turn.starting', turnId: 14, trigger: 'normal', promptIds: ['p-plugin-14'], origin: { kind: 'plugin_command' } }, 200);
+      projector.emit({ type: 'turn.started', turnId: 14, trigger: 'normal', startBlocked: true, promptIds: ['p-plugin-14'], origin: { kind: 'plugin_command' } }, 205);
+      projector.emit(
+        {
+          type: 'turn.ended',
+          turnId: 14,
+          outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'error', message: 'hook boom' } },
+          promptIds: ['p-plugin-14'],
+        },
         210,
-        pluginBlocked,
       );
 
       const started13 = projector.events.find((event) => event.type === 'turn.started' && event.turnId === 13);
@@ -579,24 +574,9 @@ describe('subscribeLegacyTurnEvents', () => {
 
   it('ignores synthetic blocked message.appended events so turn.ended emits the legacy blocked frames', () => {
     const projector = setupProjector();
-    const blockedTurn: LoopTurn = {
-      id: 15,
-      kind: 'prompt',
-      trigger: 'normal',
-      step: 0,
-      bypassMaxSteps: false,
-      promptOnly: false,
-      pending: [],
-      starting: false,
-      startBlocked: true,
-      gatePassed: false,
-      promptIds: ['p-blocked-15'],
-      headPromptId: 'p-blocked-15',
-      origin: { kind: 'user' },
-      message: createUserMessage([{ type: 'text', text: 'secret' }], { promptId: 'p-blocked-15', origin: { kind: 'user' } }),
-    };
     try {
-      projector.emit({ type: 'turn.started', turnId: 15, trigger: 'normal', startBlocked: true, promptIds: ['p-blocked-15'] }, 100, blockedTurn);
+      projector.emit({ type: 'turn.starting', turnId: 15, trigger: 'normal', promptIds: ['p-blocked-15'], origin: { kind: 'user' } }, 100);
+      projector.emit({ type: 'turn.started', turnId: 15, trigger: 'normal', startBlocked: true, promptIds: ['p-blocked-15'], origin: { kind: 'user' } }, 100);
       projector.emit({
         type: 'message.appended',
         turnId: 15,
@@ -604,19 +584,20 @@ describe('subscribeLegacyTurnEvents', () => {
         promptId: 'p-blocked-15',
         blocked: true,
         message: createUserMessage([], { promptId: 'p-blocked-15', origin: { kind: 'user' }, blocked: true }),
-      }, 105, blockedTurn);
+      }, 105);
       expect(projector.events).toEqual([]);
 
       projector.emit({
         type: 'turn.ended',
         turnId: 15,
         outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked', message: 'denied' } },
-      }, 110, blockedTurn);
+        promptIds: ['p-blocked-15'],
+      }, 110);
 
       expect(projector.events.map((event) => event.type)).toEqual(['turn.started', 'turn.ended']);
       expect(projector.events[0]).toMatchObject({ type: 'turn.started', turnId: 15, promptId: 'p-blocked-15', origin: { kind: 'user' } });
       expect(projector.events[0]).not.toHaveProperty('prompt');
-      expect(projector.events[1]).toMatchObject({ type: 'turn.ended', turnId: 15, reason: 'blocked' });
+      expect(projector.events[1]).toMatchObject({ type: 'turn.ended', turnId: 15, reason: 'blocked', promptIds: ['p-blocked-15'] });
     } finally {
       projector.dispose();
     }

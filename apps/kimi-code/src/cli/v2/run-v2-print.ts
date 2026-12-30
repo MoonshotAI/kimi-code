@@ -55,6 +55,7 @@ import {
   type ServicesAccessor,
 } from '@moonshot-ai/agent-core-v2';
 import {
+  isTurnStartingBlocked,
   retryErrorFields,
   toKimiErrorPayload,
   turnOutcomeReason,
@@ -647,6 +648,7 @@ async function runNativeTurn(
     dispatchNativeEvent(writer, event, stderr, toolStatuses);
   });
   const promptId = randomUUID();
+  const committedTurnIds = new Set<number>();
   let turnId: number | undefined;
   let sawOutputStep = false;
   let finishTurnOutcome!: (outcome: LoopRunResult) => void;
@@ -659,15 +661,13 @@ async function runNativeTurn(
     if (envelope.agentId !== agent.id) return;
     const { event } = envelope;
     dispatchCanonicalLoopPrintEvent(writer, event);
-    if (event.type === 'turn.ended' && shouldRecordPrintTurnEnding(envelope)) {
-      turnEndings.push(toPrintTurnEnding(event));
-    }
+    notePrintTurnCommitment(committedTurnIds, event);
     if (event.type === 'turn.started') {
       if (event.promptIds.includes(promptId)) turnId = event.turnId;
       return;
     }
     if (event.type === 'message.appended' && (event.source === 'normal' || event.source === 'notify')) {
-      if (event.promptId === promptId && turnId === undefined) turnId = event.turnId;
+      if (event.blocked !== true && event.promptId === promptId && turnId === undefined) turnId = event.turnId;
       return;
     }
     if (event.type === 'step.started' && turnId !== undefined && event.turnId === turnId) {
@@ -675,16 +675,19 @@ async function runNativeTurn(
       return;
     }
     if (event.type === 'turn.ended') {
+      const committed = committedTurnIds.delete(event.turnId);
+      if (shouldRecordPrintTurnEnding(event, committed)) {
+        turnEndings.push(toPrintTurnEnding(event));
+      }
       const mine = turnId !== undefined
         ? event.turnId === turnId
-        : (envelope.turn?.promptIds.includes(promptId) ?? false);
+        : (event.promptIds?.includes(promptId) ?? false);
       if (!mine) return;
       if (
         event.turnId === turnId &&
-        envelope.turn !== undefined &&
-        !envelope.turn.gatePassed &&
-        !envelope.turn.startBlocked &&
-        !envelope.turn.promptIds.includes(promptId) &&
+        !committed &&
+        !isTurnStartingBlocked(event.outcome) &&
+        !(event.promptIds?.includes(promptId) ?? false) &&
         loop.promptSnapshot(promptId)?.state === 'pending'
       ) {
         turnId = undefined;
@@ -1010,11 +1013,23 @@ export interface PrintTurnEnding {
   readonly error?: { readonly code: string; readonly message: string };
 }
 
+export function notePrintTurnCommitment(committedTurnIds: Set<number>, event: LoopEmitted): void {
+  if (event.type === 'turn.resumed' || event.type === 'step.started') {
+    committedTurnIds.add(event.turnId);
+  } else if (
+    event.type === 'message.appended' &&
+    (event.source === 'normal' || event.source === 'notify') &&
+    event.blocked !== true
+  ) {
+    committedTurnIds.add(event.turnId);
+  }
+}
+
 export function shouldRecordPrintTurnEnding(
-  envelope: Pick<AgentLoopEvent, 'event' | 'turn'>,
-): envelope is Pick<AgentLoopEvent, 'turn'> & { readonly event: Extract<LoopEmitted, { type: 'turn.ended' }> } {
-  if (envelope.event.type !== 'turn.ended') return false;
-  return envelope.turn === undefined || envelope.turn.startBlocked || envelope.turn.gatePassed;
+  event: Extract<LoopEmitted, { type: 'turn.ended' }>,
+  committed: boolean,
+): boolean {
+  return isTurnStartingBlocked(event.outcome) || committed;
 }
 
 export interface PrintTurnEndings {

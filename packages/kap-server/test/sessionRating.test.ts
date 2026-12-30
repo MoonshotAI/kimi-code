@@ -104,16 +104,11 @@ class RatingClient {
     };
     const promptId = `p-rate-${String(turnId)}`;
     const withId = { ...message, attributes: { ...message.attributes, promptId } };
-    const turn: AgentLoopEvent['turn'] = {
-      id: turnId, kind: 'prompt', trigger: 'normal', step: 1, bypassMaxSteps: false, promptOnly: false,
-      pending: [], starting: false, startBlocked: false, gatePassed: true,
-      promptIds: [promptId], headPromptId: promptId, origin, message: withId,
-    };
     const emit = (event: AgentLoopEvent['event'], time?: number) => {
-      bus.publish(new AgentLoopEvent({ agentId: MAIN_AGENT_ID, event, turn }, time));
+      bus.publish(new AgentLoopEvent({ agentId: MAIN_AGENT_ID, event }, time));
     };
     emit({ type: 'prompt.submitted', message: withId }, promptRecord.time);
-    emit({ type: 'turn.started', promptIds: [promptId], turnId, trigger: 'normal' }, appendRecord.time);
+    emit({ type: 'turn.started', promptIds: [promptId], turnId, trigger: 'normal', origin }, appendRecord.time);
     emit({ type: 'message.appended', turnId, source: 'normal', promptId, message: withId }, appendRecord.time);
     emit({ type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` });
     during?.(bus);

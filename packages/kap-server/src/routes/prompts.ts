@@ -643,7 +643,7 @@ function steeredPromptIds(event: { readonly type: string }): readonly unknown[] 
 }
 
 function turnCarriesPrompt(
-  event: Extract<LoopEmitted, { type: 'turn.started' | 'turn.resumed' }>,
+  event: Extract<LoopEmitted, { type: 'turn.starting' | 'turn.started' | 'turn.resumed' }>,
   promptId: string,
 ): boolean {
   return event.promptIds.includes(promptId);
@@ -665,6 +665,7 @@ export function waitForLegacyPromptStatus(
   return new Promise<PromptStatus>((resolve) => {
     let active = true;
     let boundTurnId: number | undefined;
+    let committed = false;
 
     const finish = (status: PromptStatus): void => {
       if (!active) return;
@@ -675,22 +676,26 @@ export function waitForLegacyPromptStatus(
 
     const onCoreEvent = (envelope: AgentLoopEvent): void => {
       const { event } = envelope;
-      if (event.type === 'turn.started' || event.type === 'turn.resumed') {
+      if (event.type === 'turn.starting' || event.type === 'turn.started' || event.type === 'turn.resumed') {
         if (turnCarriesPrompt(event, promptId)) boundTurnId = event.turnId;
         return;
       }
       if (event.type === 'message.appended') {
-        if (event.blocked === true) return;
-        if (event.message !== undefined && event.promptId === promptId) finish('running');
+        if (event.blocked === true || event.promptId !== promptId) return;
+        if (event.source === 'normal' || event.source === 'notify') committed = true;
+        if (event.message !== undefined) finish('running');
         return;
       }
       if (event.type === 'step.started') {
-        if (boundTurnId !== undefined && event.turnId === boundTurnId) finish('running');
+        if (boundTurnId !== undefined && event.turnId === boundTurnId) {
+          committed = true;
+          finish('running');
+        }
         return;
       }
       if (event.type === 'turn.ended') {
         if (event.turnId !== boundTurnId) return;
-        if (event.outcome.type === 'aborted' && envelope.turn?.gatePassed !== true) {
+        if (event.outcome.type === 'aborted' && !committed) {
           finish('queued');
           return;
         }
@@ -1014,7 +1019,7 @@ export function watchPromptSettlements(events: IEventBus): {
   };
   const onCoreEvent = (envelope: AgentLoopEvent): void => {
     const { event } = envelope;
-    if (event.type === 'turn.started' || event.type === 'turn.resumed') {
+    if (event.type === 'turn.starting' || event.type === 'turn.started' || event.type === 'turn.resumed') {
       for (const id of event.promptIds) turnOf.set(id, event.turnId);
       return;
     }
@@ -1023,7 +1028,7 @@ export function watchPromptSettlements(events: IEventBus): {
       return;
     }
     if (event.type === 'turn.ended') {
-      const owned = envelope.turn?.promptIds;
+      const owned = event.promptIds;
       for (const [id, turnId] of turnOf) {
         if (turnId !== event.turnId) continue;
         if (owned !== undefined && !owned.includes(id)) {
