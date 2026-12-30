@@ -301,7 +301,15 @@ export class AcpServer {
 
   async listSessions(params: ListSessionsRequest): Promise<ListSessionsResponse> {
     const cwd = params.cwd ?? undefined;
-    const page = await this.klient.global.sessions.list({ visibility: ACP_VISIBILITY_KIND });
+    // The ACP cursor is opaque to clients but is the keyset boundary of the
+    // underlying listing. Filtering a page by cwd happens after it is fetched,
+    // so `nextCursor` still names the underlying page boundary; forwarding it
+    // as `before` lets a paginating client keep advancing past filtered-out
+    // entries without skipping or repeating any session.
+    const page = await this.klient.global.sessions.list({
+      visibility: ACP_VISIBILITY_KIND,
+      ...(params.cursor ? { before: params.cursor } : {}),
+    });
     const items = cwd === undefined ? page.items : await summariesInDirectory(page.items, cwd);
     const sessions: SessionInfo[] = items.map(sessionSummaryToSessionInfo);
     return { sessions, nextCursor: page.nextCursor ?? null };
