@@ -376,4 +376,60 @@ describe('chatInnerScrollbars overlay manager', () => {
     expect(cardA.panel.classList.contains('is-inner-sb-hover')).toBe(false);
     expect(cardB.panel.classList.contains('is-inner-sb-hover')).toBe(false);
   });
+
+  it('keeps the track visible across the card outer padding gap and supports hover then drag onto it', () => {
+    const outer = document.createElement('div');
+    outer.className = 'panes chat-scroll';
+    outer.getBoundingClientRect = () => rectOf(0, 0, 800, 700);
+    const boxes = document.createElement('div');
+    boxes.className = 'bash-boxes';
+    boxes.getBoundingClientRect = () => rectOf(20, 100, 380, 300);
+    const panel = document.createElement('div');
+    panel.className = 'tp bash-sec';
+    panel.getBoundingClientRect = () => rectOf(33, 108, 355, 130);
+    const bodyWrap = document.createElement('div');
+    bodyWrap.className = 'tp-body';
+    bodyWrap.getBoundingClientRect = () => rectOf(33, 108, 355, 130);
+    const innerEl = document.createElement('div');
+    innerEl.className = 'bash-cmd';
+    innerEl.style.overflowY = 'auto';
+    Object.defineProperty(innerEl, 'scrollHeight', { get: () => 600, configurable: true });
+    Object.defineProperty(innerEl, 'clientHeight', { get: () => 100, configurable: true });
+    innerEl.getBoundingClientRect = () => rectOf(33, 108, 307, 100);
+    const text = document.createElement('span');
+    innerEl.appendChild(text);
+    bodyWrap.appendChild(innerEl);
+    panel.appendChild(bodyWrap);
+    boxes.appendChild(panel);
+    outer.appendChild(boxes);
+    document.body.appendChild(outer);
+    const dispose = installChatInnerScrollbars(outer);
+    disposers.push(() => { dispose(); outer.remove(); });
+    flushRaf();
+
+    text.dispatchEvent(pe('pointerover', { bubbles: true, clientX: 100, clientY: 120 }));
+    flushRaf();
+    const track = findTrack()!;
+    expect(track.classList.contains('is-visible')).toBe(true);
+    expect(track.style.left).toBe('392px');
+
+    boxes.dispatchEvent(pe('pointerover', { bubbles: true, clientX: 390, clientY: 120 }));
+    flushRaf();
+    expect(track.classList.contains('is-visible')).toBe(true);
+    expect(panel.classList.contains('is-inner-sb-hover')).toBe(true);
+
+    track.dispatchEvent(pe('pointerover', { bubbles: true, clientX: 394, clientY: 120 }));
+    flushRaf();
+    expect(track.classList.contains('is-visible')).toBe(true);
+
+    track.setPointerCapture = vi.fn();
+    track.dispatchEvent(pe('pointerdown', { pointerId: 3, button: 0, clientY: 120, bubbles: true, cancelable: true }));
+    track.dispatchEvent(pe('pointermove', { pointerId: 3, clientX: 360, clientY: 170, bubbles: true }));
+    flushRaf();
+    expect(innerEl.scrollTop).toBeGreaterThan(0);
+    expect(track.classList.contains('is-visible')).toBe(true);
+    track.dispatchEvent(pe('pointerup', { pointerId: 3, clientY: 170, bubbles: true }));
+    flushRaf();
+    expect(track.classList.contains('is-visible')).toBe(true);
+  });
 });

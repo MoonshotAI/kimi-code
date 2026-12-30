@@ -232,27 +232,59 @@ export function installChatInnerScrollbars(outer: HTMLElement): () => void {
   const onPointerOver = (event: PointerEvent): void => {
     const target = event.target;
     if (!(target instanceof Element)) return;
+    const x = event.clientX;
+    const y = event.clientY;
     let next: HTMLElement | null = null;
     const card = target.closest('.tp');
     if (card && outer.contains(card)) {
-      let bestDist = Number.POSITIVE_INFINITY;
+      const cands: HTMLElement[] = [];
       for (const el of card.querySelectorAll<HTMLElement>(CHAT_INNER_SCROLLER_SELECTOR)) {
-        if (el.closest('.tp') !== card || !isScrollableInner(el)) continue;
-        const r = el.getBoundingClientRect();
-        const dist = event.clientY < r.top ? r.top - event.clientY : event.clientY > r.bottom ? event.clientY - r.bottom : 0;
-        if (dist < bestDist) {
-          bestDist = dist;
+        if (el.closest('.tp') === card && isScrollableInner(el)) cands.push(el);
+      }
+      for (const el of cands) {
+        if (el.contains(target)) {
           next = el;
+          break;
+        }
+      }
+      if (!next) {
+        const cardTop = card.getBoundingClientRect().top;
+        for (const el of cands) {
+          const r = el.getBoundingClientRect();
+          const anchorR = entries.get(el)?.trackAnchor?.getBoundingClientRect() ?? r;
+          const right = Math.max(r.right, anchorR.right);
+          const top = Math.max(cardTop, r.top - 8);
+          if (x >= r.left && x <= right && y >= top && y <= r.bottom) {
+            next = el;
+            break;
+          }
         }
       }
     } else {
-      let node: Element | null = target;
-      while (node && node !== outer) {
-        if (node instanceof HTMLElement && node.matches(CHAT_INNER_SCROLLER_SELECTOR) && isScrollableInner(node)) {
-          next = node;
-          break;
+      let bestArea = Number.POSITIVE_INFINITY;
+      for (const entry of entries.values()) {
+        if (!isScrollableInner(entry.el)) continue;
+        const r = entry.el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+        const right = entry.trackAnchor ? Math.max(r.right, entry.trackAnchor.getBoundingClientRect().right) : r.right;
+        const top = entry.buttonHost ? Math.max(entry.buttonHost.getBoundingClientRect().top, r.top - 8) : r.top;
+        if (x >= r.left && x <= right && y >= top && y <= r.bottom) {
+          const area = (right - r.left) * (r.bottom - top);
+          if (area < bestArea) {
+            bestArea = area;
+            next = entry.el;
+          }
         }
-        node = node.parentElement;
+      }
+      if (!next) {
+        let node: Element | null = target;
+        while (node && node !== outer) {
+          if (node instanceof HTMLElement && node.matches(CHAT_INNER_SCROLLER_SELECTOR) && isScrollableInner(node)) {
+            next = node;
+            break;
+          }
+          node = node.parentElement;
+        }
       }
     }
     if (hoveredEl !== next) {
@@ -295,8 +327,8 @@ export function installChatInnerScrollbars(outer: HTMLElement): () => void {
     : null;
   mo?.observe(outer, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class'] });
 
-  outer.addEventListener('pointerover', onPointerOver, { passive: true });
-  outer.addEventListener('pointermove', onPointerOver, { passive: true });
+  view.addEventListener('pointerover', onPointerOver, { passive: true });
+  view.addEventListener('pointermove', onPointerOver, { passive: true });
   outer.addEventListener('pointerleave', onOuterLeave, { passive: true });
   outer.addEventListener('scroll', onCaptureScroll, { capture: true, passive: true });
   view.addEventListener('blur', onOuterLeave);
@@ -310,8 +342,8 @@ export function installChatInnerScrollbars(outer: HTMLElement): () => void {
     if (rafId !== 0) view.cancelAnimationFrame(rafId);
     ro?.disconnect();
     mo?.disconnect();
-    outer.removeEventListener('pointerover', onPointerOver);
-    outer.removeEventListener('pointermove', onPointerOver);
+    view.removeEventListener('pointerover', onPointerOver);
+    view.removeEventListener('pointermove', onPointerOver);
     outer.removeEventListener('pointerleave', onOuterLeave);
     outer.removeEventListener('scroll', onCaptureScroll, true);
     view.removeEventListener('blur', onOuterLeave);
