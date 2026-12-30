@@ -153,9 +153,10 @@ export interface Decode1xFileOptions extends Decode1xOptions {
 interface OpenTurnState {
   readonly turnId: number;
   readonly trigger: 'normal' | 'notify' | 'continue';
-  readonly promptIds: readonly string[];
+  promptIds: readonly string[];
   step: number;
   stepOpen: boolean;
+  hasUserAppend: boolean;
 }
 
 interface PendingPromptState {
@@ -371,7 +372,7 @@ function llmSettlementOf(stepEnd: StepEndRecord): LoopLlmSettlement {
   };
 }
 
-function rawToolOutcomeOf(message: ContextMessage): RawToolOutcome {
+function rawToolOutcomeOf(message: ContextMessage, cancelReason?: 'user_cancelled' | 'aborted'): RawToolOutcome {
   const output: string | readonly ContentPart[] = message.content.every((part) => part.type === 'text')
     ? message.content.map((part) => part.type === 'text' ? part.text : '').join('')
     : message.content;
@@ -381,6 +382,7 @@ function rawToolOutcomeOf(message: ContextMessage): RawToolOutcome {
     ...(message.note === undefined ? {} : { note: message.note }),
     ...(message.durationMs === undefined ? {} : { durationMs: message.durationMs }),
   };
+  if (cancelReason !== undefined) return { type: 'aborted', reason: cancelReason, ...fields, isError: true };
   if (message.isError === true) return { type: 'failed', error: { name: 'Error', message: 'Tool failed' }, ...fields, isError: true };
   return { type: 'succeeded', ...fields };
 }
@@ -434,6 +436,9 @@ function decode1xEntries(
   let openStep: OpenStepState | undefined;
   const clock = new WireTurnClock();
   const pendingToolNames = new Map<string, string>();
+  const toolCallTurnIds = new Map<string, number>();
+  const cancelledTurnReasons = new Map<number, 'user_cancelled' | 'aborted'>();
+  const cancelledToolResults = new Map<string, 'user_cancelled' | 'aborted'>();
 
   const emit = (event: CanonicalEvent, time: number): void => {
     frames.push({ seq: ++seq, time, event });
@@ -503,7 +508,7 @@ function decode1xEntries(
       openTurn = undefined;
     }
     if (openTurn === undefined) {
-      openTurn = { turnId, trigger, promptIds, step: 0, stepOpen: false };
+      openTurn = { turnId, trigger, promptIds, step: 0, stepOpen: false, hasUserAppend: false };
       emit({ type: 'turn.started', turnId, trigger, promptIds }, time);
       maxEmittedNextTurnId = Math.max(maxEmittedNextTurnId, turnId + 1);
     }
@@ -559,6 +564,7 @@ function decode1xEntries(
       context[openDraftIndex] = openDraft;
       pendingToolNames.set(call.id, call.name);
       if (openStep === undefined) return;
+      toolCallTurnIds.set(call.id, openStep.turnId);
       bufferOrEmit({
         type: 'tool.started',
         turnId: openStep.turnId,
@@ -608,6 +614,9 @@ function decode1xEntries(
       const toolMessage = withoutLlmTiming([message])[0]!;
       const toolCallId = toolMessage.role === 'tool' ? toolMessage.toolCallId : undefined;
       const wasPending = toolCallId !== undefined && pendingToolNames.delete(toolCallId);
+      if (toolCallId !== undefined) toolCallTurnIds.delete(toolCallId);
+      const cancelReason = toolCallId === undefined ? undefined : cancelledToolResults.get(toolCallId);
+      if (toolCallId !== undefined) cancelledToolResults.delete(toolCallId);
       const turnId = openStep?.turnId ?? openTurn?.turnId ?? 0;
       const step = openStep?.step ?? openTurn?.step ?? 0;
       const stamp = time ?? currentEventTime;
@@ -619,7 +628,7 @@ function decode1xEntries(
           step,
           toolCallId,
           detached: false,
-          outcome: rawToolOutcomeOf(message),
+          outcome: rawToolOutcomeOf(message, cancelReason),
         }, stamp);
       }
       bufferOrEmit({ type: 'message.appended', turnId, step, source: 'tool', message: toolMessage }, stamp);
@@ -649,6 +658,7 @@ function decode1xEntries(
           source = pendingPrompt.trigger === 'notify' ? 'notify' : 'normal';
           promptId = message.id ?? pendingPrompt.promptId;
           ensureTurn(turnId, pendingPrompt.trigger, promptId === undefined ? [] : [promptId], stamp);
+          if (openTurn !== undefined) openTurn.hasUserAppend = true;
           step = undefined;
           pendingPrompt = undefined;
         } else if (origin?.kind === 'task') {
@@ -710,17 +720,45 @@ function decode1xEntries(
         const prompt = record as WireRecord & Partial<TurnPromptRecord>;
         const trigger = prompt.trigger ?? 'normal';
         const turnId = assignedTurnId ?? prompt.turnId ?? clock.nextTurnId;
-        const promptIds = trigger !== 'continue' && prompt.promptId !== undefined ? [prompt.promptId] : [];
+        const explicitPromptIds = Array.isArray(prompt.promptIds)
+          ? prompt.promptIds.filter((id): id is string => typeof id === 'string')
+          : [];
+        const promptIds = trigger === 'continue'
+          ? []
+          : explicitPromptIds.length > 0
+            ? [...new Set(explicitPromptIds)]
+            : prompt.promptId !== undefined
+              ? [prompt.promptId]
+              : [];
         if (openStep !== undefined || openDraft !== undefined || stepFrameBuffer.length > 0) {
           closeStep(time, true);
         }
         requestingStep = undefined;
+        if (
+          openTurn !== undefined &&
+          openTurn.turnId === turnId &&
+          !openTurn.hasUserAppend &&
+          !openTurn.stepOpen &&
+          openStep === undefined &&
+          openDraft === undefined &&
+          promptIds.length > 0
+        ) {
+          openTurn.promptIds = promptIds;
+          const startedIndex = frames.findLastIndex((frame) => frame.event.type === 'turn.started' && frame.event.turnId === turnId);
+          const started = startedIndex >= 0 ? frames[startedIndex] : undefined;
+          if (started !== undefined && started.event.type === 'turn.started') {
+            frames[startedIndex] = { ...started, event: { ...started.event, promptIds } };
+          }
+        }
         ensureTurn(turnId, trigger, promptIds, time);
         pendingPrompt = { turnId, promptId: prompt.promptId, trigger };
         break;
       }
       case 'turn.cancel': {
         const cancel = record as WireRecord & Partial<TurnCancelRecord>;
+        if (cancel.target === 'active' && typeof cancel.turnId === 'number') {
+          cancelledTurnReasons.set(cancel.turnId, cancel.reason === 'aborted' ? 'aborted' : 'user_cancelled');
+        }
         if (cancel.turnId !== undefined && openTurn?.turnId === cancel.turnId && cancel.target === 'active') {
           ensureTurn(cancel.turnId, openTurn.trigger, openTurn.promptIds, time);
         }
@@ -772,6 +810,11 @@ function decode1xEntries(
       case 'context.append_loop_event': {
         const event = record['event'] as LoopRecordedEvent;
         if (!isObject(event)) break;
+        if (event.type === 'tool.result' && event.result.isError === true) {
+          const turnId = toolCallTurnIds.get(event.toolCallId) ?? openStep?.turnId;
+          const cancelReason = turnId === undefined ? undefined : cancelledTurnReasons.get(turnId);
+          if (cancelReason !== undefined) cancelledToolResults.set(event.toolCallId, cancelReason);
+        }
         if (event.type === 'step.begin') {
           closeStep(time, false);
           requestingStep = event;

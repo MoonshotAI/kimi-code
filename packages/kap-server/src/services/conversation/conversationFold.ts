@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { retryErrorFields } from '@moonshot-ai/agent-core-v2';
+import { retryErrorFields, toKimiErrorPayload, turnStartingBlockedError } from '@moonshot-ai/agent-core-v2';
 import type { CanonicalReplayFrame, StepObservedFrame } from '@moonshot-ai/agent-core-v2/wire/v1x';
 import { annotateBundledSkillParts, isSkillActivationPart, stripBundledSkillBlocks } from '@moonshot-ai/core/llm/origin';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
@@ -268,7 +268,7 @@ export function reduceConversationFrame(
         }
         return;
       }
-      finishToolCall(state, found, result.content, result.isError, result.note, time);
+      finishToolCall(state, found, result.content, result.isError, result.note, time, false);
       return;
     }
     case 'llm.ended':
@@ -333,17 +333,17 @@ export function reduceConversationFrame(
       const outcome = event.outcome;
       const reason = outcome.type === 'done' ? 'completed'
         : outcome.type === 'aborted' ? 'cancelled'
-        : outcome.type === 'blocked' ? 'blocked'
-        : 'failed';
-      const blockedError = outcome.type === 'blocked'
-        ? {
-            code: outcome.cause.reason === 'blocked' ? 'prompt.blocked' : 'internal',
-            message: outcome.cause.message ?? outcome.cause.reason,
-          }
-        : undefined;
-      const error = outcome.type === 'failed' ? (persistedTurnError ?? outcome.error)
-        : outcome.type === 'blocked' ? (persistedTurnError ?? blockedError)
-        : undefined;
+        : outcome.type === 'blocked'
+          ? (outcome.at === 'turn.starting' && outcome.cause.reason !== 'blocked' ? 'failed' : 'blocked')
+          : 'failed';
+      const liveError = outcome.type === 'failed'
+        ? (outcome.error === undefined ? undefined : toKimiErrorPayload(outcome.error))
+        : outcome.type === 'blocked'
+          ? (outcome.at === 'turn.starting'
+              ? toKimiErrorPayload(turnStartingBlockedError(outcome.cause))
+              : { code: 'internal', message: outcome.cause.message ?? outcome.cause.reason })
+          : undefined;
+      const error = persistedTurnError ?? liveError;
       const rawPromptIds = (event as { readonly promptIds?: unknown }).promptIds;
       const target = findTurnByNumber(state, event.turnId) ?? unnumberedOpenTurn(state);
       if (outcome.type === 'aborted' && !isUserCancelReason(outcome.reason) && !isCrashedReason(outcome.reason)) {
@@ -1314,9 +1314,10 @@ function finishToolCall(
   isError: boolean,
   note: string | undefined,
   time: number,
+  useProvisionalCancel = true,
 ): void {
   if (found.item.status === 'ended') return;
-  const cancelled = state.provisionalEnds[found.turn.turn_id]?.outcome === 'interrupted';
+  const cancelled = useProvisionalCancel && state.provisionalEnds[found.turn.turn_id]?.outcome === 'interrupted';
   endToolCall(found.item, output, !isError ? 'completed' : cancelled ? 'interrupted' : 'failed', note, time);
   refreshTool(state, found.item);
 }

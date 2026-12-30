@@ -177,6 +177,144 @@ describe('decode1x boundary invariants', () => {
     ]);
   });
 
+  function toolEndOutcomes(records: readonly WireRecord[]): Array<{ toolCallId: string; outcome: unknown }> {
+    return assertPlainFrames(records).frames.flatMap((frame) =>
+      frame.event.type === 'tool.ended'
+        ? [{ toolCallId: (frame.event as Extract<LoopEmitted, { type: 'tool.ended' }>).toolCallId, outcome: (frame.event as Extract<LoopEmitted, { type: 'tool.ended' }>).outcome }]
+        : [],
+    );
+  }
+
+  it.each([
+    ['Bash', 'Aborted before command started'],
+    ['AskUserQuestion', 'Tool "AskUserQuestion" was aborted'],
+    ['Task', 'The subagent was stopped before it finished by user.'],
+  ])('projects a %s error result recorded after turn.cancel as aborted with its original output', (name, output) => {
+    const outcomes = toolEndOutcomes([
+      { type: 'turn.prompt', agentId: 'main', turnId: 0, promptId: 'p0', trigger: 'normal', input: [{ type: 'text', text: 'run' }], time: 1 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.begin', uuid: 's1', turnId: '0', step: 1 }, time: 2 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.call', stepUuid: 's1', turnId: '0', step: 1, toolCallId: 'call_wait', callIndex: 0, name, args: {} }, time: 3 },
+      { type: 'turn.cancel', agentId: 'main', turnId: 0, target: 'active', reason: 'user_cancelled', time: 4 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.result', toolCallId: 'call_wait', result: { output, isError: true } }, time: 5 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.end', stepUuid: 's1', uuid: 's1', turnId: '0', step: 1, finishReason: 'interrupted' }, time: 6 },
+      { type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'cancelled', time: 7 },
+    ]);
+    expect(outcomes).toEqual([
+      { toolCallId: 'call_wait', outcome: { type: 'aborted', reason: 'user_cancelled', output, isError: true } },
+    ]);
+  });
+
+  it('normalizes a legacy turn.cancel reason of "user" to user_cancelled', () => {
+    const outcomes = toolEndOutcomes([
+      { type: 'turn.prompt', agentId: 'main', turnId: 0, promptId: 'p0', trigger: 'normal', input: [{ type: 'text', text: 'run' }], time: 1 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.begin', uuid: 's1', turnId: '0', step: 1 }, time: 2 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.call', stepUuid: 's1', turnId: '0', step: 1, toolCallId: 'call_legacy', callIndex: 0, name: 'Bash', args: {} }, time: 3 },
+      { type: 'turn.cancel', agentId: 'main', turnId: 0, target: 'active', reason: 'user', time: 4 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.result', toolCallId: 'call_legacy', result: { output: 'Aborted before command started', isError: true } }, time: 5 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.end', stepUuid: 's1', uuid: 's1', turnId: '0', step: 1, finishReason: 'interrupted' }, time: 6 },
+      { type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'cancelled', time: 7 },
+    ]);
+    expect(outcomes).toEqual([
+      { toolCallId: 'call_legacy', outcome: { type: 'aborted', reason: 'user_cancelled', output: 'Aborted before command started', isError: true } },
+    ]);
+  });
+
+  it('keeps a tool that failed in an earlier step of the same turn as failed when a later step is cancelled', () => {
+    const outcomes = toolEndOutcomes([
+      { type: 'turn.prompt', agentId: 'main', turnId: 0, promptId: 'p0', trigger: 'normal', input: [{ type: 'text', text: 'run' }], time: 1 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.begin', uuid: 's1', turnId: '0', step: 1 }, time: 2 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.call', stepUuid: 's1', turnId: '0', step: 1, toolCallId: 'call_fail', callIndex: 0, name: 'Bash', args: {} }, time: 3 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.result', toolCallId: 'call_fail', result: { output: 'exit code 1', isError: true } }, time: 4 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.end', stepUuid: 's1', uuid: 's1', turnId: '0', step: 1, finishReason: 'tool_calls' }, time: 5 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.begin', uuid: 's2', turnId: '0', step: 2 }, time: 6 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.call', stepUuid: 's2', turnId: '0', step: 2, toolCallId: 'call_stop', callIndex: 0, name: 'Task', args: {} }, time: 7 },
+      { type: 'turn.cancel', agentId: 'main', turnId: 0, target: 'active', reason: 'user_cancelled', time: 8 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.result', toolCallId: 'call_stop', result: { output: 'The subagent was stopped before it finished.', isError: true } }, time: 9 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.end', stepUuid: 's2', uuid: 's2', turnId: '0', step: 2, finishReason: 'interrupted' }, time: 10 },
+      { type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'cancelled', time: 11 },
+    ]);
+    expect(outcomes.map(({ toolCallId, outcome }) => [toolCallId, (outcome as { type: string }).type])).toEqual([
+      ['call_fail', 'failed'],
+      ['call_stop', 'aborted'],
+    ]);
+  });
+
+  it('judges out-of-order parallel tool results by their wire position relative to turn.cancel, not flush order', () => {
+    const outcomes = toolEndOutcomes([
+      { type: 'turn.prompt', agentId: 'main', turnId: 0, promptId: 'p0', trigger: 'normal', input: [{ type: 'text', text: 'run' }], time: 1 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.begin', uuid: 's1', turnId: '0', step: 1 }, time: 2 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.call', stepUuid: 's1', turnId: '0', step: 1, toolCallId: 'call_a', callIndex: 0, name: 'Task', args: {} }, time: 3 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.call', stepUuid: 's1', turnId: '0', step: 1, toolCallId: 'call_b', callIndex: 1, name: 'Bash', args: {} }, time: 4 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.result', toolCallId: 'call_b', result: { output: 'exit code 2', isError: true } }, time: 5 },
+      { type: 'turn.cancel', agentId: 'main', turnId: 0, target: 'active', reason: 'user_cancelled', time: 6 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.result', toolCallId: 'call_a', result: { output: 'The subagent was stopped before it finished by user.', isError: true } }, time: 7 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.end', stepUuid: 's1', uuid: 's1', turnId: '0', step: 1, finishReason: 'interrupted' }, time: 8 },
+      { type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'cancelled', time: 9 },
+    ]);
+    expect(outcomes.map(({ toolCallId, outcome }) => [toolCallId, (outcome as { type: string }).type])).toEqual([
+      ['call_a', 'aborted'],
+      ['call_b', 'failed'],
+    ]);
+  });
+
+  function bareUndoFixture(secondUndo = false): WireRecord[] {
+    const turn = (id: number, promptId: string, text: string, answer: string, start: number): WireRecord[] => [
+      { type: 'turn.prompt', agentId: 'main', turnId: id, promptId, trigger: 'normal', input: [{ type: 'text', text }], time: start },
+      { type: 'context.append_message', agentId: 'main', message: { role: 'user', id: promptId, origin: { kind: 'user' }, content: [{ type: 'text', text }], toolCalls: [] }, time: start + 1 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.begin', uuid: `s${id}`, turnId: String(id), step: 1 }, time: start + 2 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'content.part', stepUuid: `s${id}`, turnId: String(id), step: 1, part: { type: 'text', text: answer } }, time: start + 3 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.end', stepUuid: `s${id}`, uuid: `s${id}`, turnId: String(id), step: 1, finishReason: 'end_turn' }, time: start + 4 },
+      { type: 'turn.ended', agentId: 'main', turnId: id, reason: 'completed', time: start + 5 },
+    ];
+    return [
+      ...turn(0, 'p0', 'keep zero', 'answer zero', 1),
+      ...turn(1, 'p1', 'take back one', 'answer one', 10),
+      ...(secondUndo ? turn(2, 'p2', 'take back two', 'answer two', 20) : []),
+      { type: 'context.undo', agentId: 'main', count: 1, time: 30 },
+      ...(secondUndo ? [{ type: 'context.undo', agentId: 'main', count: 1, time: 31 } as WireRecord] : []),
+      ...turn(secondUndo ? 3 : 2, 'p3', 'after undo', 'after answer', 40),
+    ];
+  }
+
+  it('truncates unpaired legacy context.undo records on the restorable chain while keeping journal history intact', () => {
+    const records = bareUndoFixture();
+    expect(messageSequenceOf(assertPlainFrames(records))).toEqual([
+      'user:keep zero@0',
+      'assistant:answer zero@0',
+      'user:after undo@2',
+      'assistant:after answer@2',
+    ]);
+    const journal = decode1xRecords(records, { pruneHistory: false });
+    expect(messageSequenceOf(journal as Decoded1x)).toContain('user:take back one@1');
+  });
+
+  it('applies consecutive unpaired legacy context.undo records cumulatively', () => {
+    expect(messageSequenceOf(assertPlainFrames(bareUndoFixture(true)))).toEqual([
+      'user:keep zero@0',
+      'assistant:answer zero@0',
+      'user:after undo@3',
+      'assistant:after answer@3',
+    ]);
+  });
+
+  it('does not double-truncate paired agent.switched undo records', () => {
+    const records = bareUndoFixture();
+    const switchIndex = records.findIndex((record) => record.type === 'context.undo');
+    const paired: WireRecord[] = [
+      ...records.slice(0, switchIndex),
+      { type: 'agent.switched', agentId: 'main', branch: 'b1', reason: 'undo', base: { branch: 'main', line: 7 }, turns: 1, legacyUndoLine: switchIndex + 2, time: 30 },
+      { type: 'context.undo', agentId: 'main', count: 1, time: 30 },
+      { type: 'context.undone', agentId: 'main', turns: 1, fromTurnId: 1, time: 30 },
+      ...records.slice(switchIndex + 1),
+    ];
+    expect(messageSequenceOf(assertPlainFrames(paired))).toEqual([
+      'user:keep zero@0',
+      'assistant:answer zero@0',
+      'user:after undo@2',
+      'assistant:after answer@2',
+    ]);
+  });
+
   it('does not fabricate llm.ended for hook-blocked steps without LLM evidence', () => {
     const records: WireRecord[] = [
       { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.begin', uuid: 's1', turnId: '0', step: 1 }, time: 1 },

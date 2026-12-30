@@ -883,6 +883,7 @@ function dispatchCanonicalLoopPrintEvent(writer: PromptTurnWriter, event: LoopEm
       return;
     case 'llm.retry':
       writer.discardAssistant();
+      writer.flushAssistant();
       if (event.reason !== 'recovery') {
         writer.writeRetrying({ ...event, ...retryErrorFields(event.error) });
       }

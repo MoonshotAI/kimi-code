@@ -69,7 +69,8 @@ export class AgentConversationUndoService
   }
 
   sentPrompts(): readonly SentPrompt[] {
-    return projectSentPrompts(this.activeUndoChain());
+    const { chain, pairedLegacyUndoLines } = this.activeUndoChain();
+    return projectSentPrompts(chain, pairedLegacyUndoLines);
   }
 
   async undo(turns: number): Promise<number> {
@@ -157,11 +158,15 @@ export class AgentConversationUndoService
   private activeUndoChain() {
     const entries = this.wire.readHumanJournal();
     const tree = parseTree(entries, entries.at(-1)?.line ?? 0);
-    return activeChain(entries, tree);
+    return {
+      chain: activeChain(entries, tree),
+      pairedLegacyUndoLines: tree.pairedLegacyUndoLines,
+    };
   }
 
   private undoResult(turns: number): TurnUndoCutResult {
-    return cutTurnUndo(this.activeUndoChain(), turns);
+    const { chain, pairedLegacyUndoLines } = this.activeUndoChain();
+    return cutTurnUndo(chain, turns, pairedLegacyUndoLines);
   }
 
   private busyError(reason: 'loop' | 'compaction'): Error2 {
@@ -224,9 +229,12 @@ export class AgentConversationUndoService
   }
 }
 
-function projectSentPrompts(records: readonly WireLine[]): readonly SentPrompt[] {
+function projectSentPrompts(
+  records: readonly WireLine[],
+  pairedLegacyUndoLines: ReadonlySet<number> = new Set(),
+): readonly SentPrompt[] {
   const ended = (record: WireRecord): boolean => record.type === 'turn.ended';
-  const sent = projectTurnUndo(records).anchors.map(({ index, promptId }) => {
+  const sent = projectTurnUndo(records, pairedLegacyUndoLines).anchors.map(({ index, promptId }) => {
     const end = records.slice(index).find(({ record }) => ended(record))?.record;
     const failed = end?.['reason'] === 'failed';
     const message = asRecord(end?.['error'])?.['message'];

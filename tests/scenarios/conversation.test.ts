@@ -996,6 +996,17 @@ describe('conversation over KAP', () => {
     expect(await kap.turns(session.id)).toMatchObject(failed);
   });
 
+  test('reports HTTP 400 Bad Request when a failed model request carries no message, over REST and after a restart', async ({ kap, model }) => {
+    model.script(httpError(400, { message: '' }));
+    const session = await kap.createSession();
+    await kap.prompt(session.id, 'hello');
+    await kap.waitIdle(session.id);
+
+    const failed = [{ outcome: 'failed', error: { status_code: 400, message: 'HTTP 400 Bad Request' } }];
+    expect(await kap.turns(session.id)).toMatchObject(failed);
+    await kap.restart();
+    expect(await kap.turns(session.id)).toMatchObject(failed);
+  });
   test('continues an interrupted or failed turn and refuses when nothing is left to continue or a turn is running', async ({ kap, model }) => {
     model.script(
       held('interrupted-answer', say(['half-1 ', 'half-2']), 1),

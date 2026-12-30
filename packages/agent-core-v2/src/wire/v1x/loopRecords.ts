@@ -31,6 +31,7 @@ const turnPromptSchema = z.object({
   input: allowMissing(z.custom<readonly ContentPart[]>()),
   origin: allowMissing(z.custom<PromptOrigin>()),
   promptId: z.string().optional(),
+  promptIds: z.array(z.string()).optional(),
   turnId: z.number().optional(),
   trigger: z.enum(['normal', 'notify', 'continue']).optional(),
 });
@@ -43,6 +44,7 @@ export interface TurnPromptRecord {
   readonly agentId: string;
   readonly input: readonly ContentPart[];
   readonly promptId?: string;
+  readonly promptIds?: readonly string[];
   readonly turnId?: number;
   readonly trigger?: 'normal' | 'notify' | 'continue';
 }
