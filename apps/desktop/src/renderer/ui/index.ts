@@ -77,6 +77,7 @@ export {
   type UseOverlayScrollbar,
 } from './composables/useOverlayScrollbar';
 export { IconResolverKey, SIZE_PX, type IconSize } from './iconResolver';
+export { resolvePluginIcon, useFailedIconUrls } from './composables/usePluginIcons';
 
 export { default as MetricBadge } from './components/ui/MetricBadge.vue';
 export { focusMenuContainerItem, menuNavigationIndex } from './composables/menuNavigation';

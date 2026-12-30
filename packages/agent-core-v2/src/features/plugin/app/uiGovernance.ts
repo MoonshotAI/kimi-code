@@ -1211,6 +1211,28 @@ export class PluginUiGovernanceManager {
     );
   }
 
+  isPluginActiveInWorkspaceSync(
+    pluginId: string,
+    workspaceId?: string,
+    capability?: string,
+  ): boolean {
+    const id = normalizePluginId(pluginId.trim());
+    const entry = this.cachedGovernance?.plugins[id];
+    if (entry === undefined) return true;
+    if (capability !== undefined && entry.disabledCapabilities.includes(capability)) {
+      return false;
+    }
+    if (
+      entry.scopeMode === 'workspace' &&
+      workspaceId !== undefined &&
+      workspaceId.length > 0 &&
+      !(entry.enabledWorkspaceIds ?? []).includes(workspaceId)
+    ) {
+      return false;
+    }
+    return true;
+  }
+
   async isLocalProcessTrusted(
     pluginId: string,
     manifestUi: PluginUiManifest | undefined,
@@ -1720,6 +1742,11 @@ export interface IPluginUiGovernanceService {
     pluginId: string,
     manifestUi: PluginUiManifest | undefined,
   ): PluginUiPermissions;
+  isPluginActiveInWorkspaceSync?(
+    pluginId: string,
+    workspaceId?: string,
+    capability?: string,
+  ): boolean;
   hasActiveScope(
     pluginId: string,
     manifestUi: PluginUiManifest | undefined,
@@ -1834,6 +1861,14 @@ export class PluginUiGovernanceService extends Service implements IPluginUiGover
     manifestUi: PluginUiManifest | undefined,
   ): PluginUiPermissions {
     return this.manager.getEffectivePermissionsSync(pluginId, manifestUi);
+  }
+
+  isPluginActiveInWorkspaceSync(
+    pluginId: string,
+    workspaceId?: string,
+    capability?: string,
+  ): boolean {
+    return this.manager.isPluginActiveInWorkspaceSync(pluginId, workspaceId, capability);
   }
 
   hasActiveScope(

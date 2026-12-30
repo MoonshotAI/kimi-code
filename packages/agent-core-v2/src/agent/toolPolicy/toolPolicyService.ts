@@ -1,5 +1,5 @@
 import type { CollectionView } from '#/_base/di/collection';
-import { IInstantiationService } from '#/_base/di/instantiation';
+import { IInstantiationService, ref, type LiveRef } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
 import { ProfileError, ProfileErrors } from '#/agent/profile/profile';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
@@ -13,6 +13,7 @@ import { IConfigService } from '#/app/config/config';
 import { blockedErrorMessage, IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
+import { ISessionPluginModeService } from '#/features/plugin/agent/pluginModeService';
 import { SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
 import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -38,6 +39,8 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
     @AgentToolContribution private readonly contributions: CollectionView<AgentToolContribution>,
     @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
     @IAgentStateService private readonly states: IAgentStateService,
+    @ref(ISessionPluginModeService)
+    private readonly sessionPluginModesRef?: LiveRef<ISessionPluginModeService>,
   ) {
     super();
     this.globalPolicy = this.config.get<ToolsConfig | undefined>(TOOLS_SECTION);
@@ -108,12 +111,20 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
     );
   }
 
+  private effectiveWorkspaceDisabledTools(): readonly string[] | undefined {
+    const gateDisabled = this.toolPolicyGate.disabledTools;
+    const modeDisabled = this.sessionPluginModesRef?.current?.disabledToolPatterns() ?? [];
+    if (modeDisabled.length === 0) return gateDisabled;
+    if (gateDisabled.length === 0) return modeDisabled;
+    return [...gateDisabled, ...modeDisabled];
+  }
+
   isToolDenied(name: string, source: ToolSource = isMcpToolName(name) ? 'mcp' : 'builtin'): boolean {
     const deniedBy = (list: readonly string[] | undefined): boolean =>
       list !== undefined && !isToolActive({ disallowedTools: list }, name, source);
     return (
       deniedBy(this.managedPolicy?.policy?.tools?.disabled) ||
-      deniedBy(this.toolPolicyGate.disabledTools) ||
+      deniedBy(this.effectiveWorkspaceDisabledTools()) ||
       deniedBy(this.profile.data().disallowedTools) ||
       deniedBy(this.globalPolicy?.disabled) ||
       deniedBy(this.sessionToolPolicy.disabledTools())
@@ -124,7 +135,7 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
     const profile = this.profile.data();
     return JSON.stringify([
       this.managedPolicy?.policy?.tools?.disabled,
-      this.toolPolicyGate.disabledTools,
+      this.effectiveWorkspaceDisabledTools(),
       profile.activeToolNames,
       profile.disallowedTools,
       this.globalPolicy?.enabled,
@@ -140,7 +151,7 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
     const profile = this.profile.data();
     return isToolActiveComposed(
       {
-        workspaceDisabledTools: this.toolPolicyGate.disabledTools,
+        workspaceDisabledTools: this.effectiveWorkspaceDisabledTools(),
         profile: { disallowedTools: profile.disallowedTools },
         global: this.globalPolicy,
         sessionDisabledTools: this.sessionToolPolicy.disabledTools(),
@@ -160,7 +171,7 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
     if (!this.isToolSupported(name, source)) return false;
     return isToolActiveComposed(
       {
-        workspaceDisabledTools: this.toolPolicyGate.disabledTools,
+        workspaceDisabledTools: this.effectiveWorkspaceDisabledTools(),
         profile,
         global: this.globalPolicy,
         sessionDisabledTools: this.sessionToolPolicy.disabledTools(),

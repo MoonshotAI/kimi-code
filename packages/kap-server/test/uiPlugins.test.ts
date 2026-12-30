@@ -6,6 +6,7 @@ import path from 'node:path';
 import {
   extractZip,
   IAgentLoopService,
+  IAgentToolRegistryService,
   IExternalHooksRunnerService,
   IPluginRuntimeToolService,
   ISessionManager,
@@ -2439,6 +2440,234 @@ describe('KAP Extension v1 (per-plugin HMAC asset tokens, kimi-ui.css, baked hos
       expect(diagLog).toContain('protected host loopback port');
     } finally {
       await dynamicLocalApp.close();
+    }
+  });
+
+  it('serves declarative plugin modes via hidden /plugins/modes and /sessions/{id}/plugin-modes routes, broadcasts plugin.modes_changed, and gates mode-bound runtime tools per session', async () => {
+    await setUiPluginsFlag(true);
+
+    const pluginSrc = path.join(fixturesDir, 'super-modes-plugin');
+    await mkdir(path.join(pluginSrc, 'prompts'), { recursive: true });
+    await mkdir(path.join(pluginSrc, 'dist'), { recursive: true });
+    await writeFile(
+      path.join(pluginSrc, 'prompts', 'orchestrator.md'),
+      'Orchestrator mode instructions.',
+      'utf8',
+    );
+    await writeFile(
+      path.join(pluginSrc, 'dist', 'index.js'),
+      'export function activate() {}\n',
+      'utf8',
+    );
+    await writeFile(
+      path.join(pluginSrc, 'kimi.plugin.json'),
+      JSON.stringify({
+        id: 'super-modes-plugin',
+        name: 'Super Modes',
+        version: '0.1.0',
+        apiVersion: 1,
+        main: './dist/index.js',
+        modes: [
+          {
+            id: 'orchestrator',
+            title: 'Orchestrator',
+            description: 'Dispatch child sessions',
+            icon: 'git-branch',
+            slashCommand: 'orchestrate',
+            tools: ['gated_dispatch_tool'],
+            systemReminder: './prompts/orchestrator.md',
+          },
+        ],
+        permissions: {
+          scopes: ['tools:register'],
+        },
+      }),
+      'utf8',
+    );
+
+    const installRes = await fetch(`${baseUrl}/api/v1/plugins`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({
+        source: pluginSrc,
+        overwrite: true,
+        grant_permissions: true,
+      }),
+    });
+    expect(installRes.status).toBe(200);
+
+    const listPluginsRes = await fetch(`${baseUrl}/api/v1/plugins?installed_only=true`, {
+      headers: authHeaders(server),
+    });
+    const listPluginsBody = (
+      (await listPluginsRes.json()) as Envelope<{
+        plugins: Array<{
+          id: string;
+          ui?: Record<string, unknown>;
+        }>;
+      }>
+    ).data;
+    const installedPlugin = listPluginsBody.plugins.find((p) => p.id === 'super-modes-plugin');
+    expect(installedPlugin?.ui?.['modes']).toBeUndefined();
+
+    const listModesRes = await fetch(`${baseUrl}/api/v1/plugins/modes`, {
+      headers: authHeaders(server),
+    });
+    const listModesBody = (
+      (await listModesRes.json()) as Envelope<{
+        modes: Array<{
+          key: string;
+          plugin_id: string;
+          id: string;
+          title: string;
+          slash_command?: string;
+          tools?: string[];
+        }>;
+      }>
+    ).data;
+    expect(listModesBody.modes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          key: 'super-modes-plugin:orchestrator',
+          plugin_id: 'super-modes-plugin',
+          id: 'orchestrator',
+          title: 'Orchestrator',
+          slash_command: 'orchestrate',
+          tools: ['gated_dispatch_tool'],
+        }),
+      ]),
+    );
+
+    const wsRoot = path.join(fixturesDir, 'modes-session-ws');
+    await mkdir(wsRoot, { recursive: true });
+
+    const resA = await fetch(`${baseUrl}/api/v1/sessions`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ workspace_root: wsRoot, title: 'Session A' }),
+    });
+    const sessionA = ((await resA.json()) as Envelope<{ id: string }>).data;
+
+    const resB = await fetch(`${baseUrl}/api/v1/sessions`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({
+        workspace_root: wsRoot,
+        title: 'Session B',
+        metadata: { plugin_modes: ['super-modes-plugin:orchestrator'] },
+      }),
+    });
+    const sessionB = ((await resB.json()) as Envelope<{ id: string }>).data;
+
+    const runtimeTools = server.core.accessor.get(IPluginRuntimeToolService);
+    const disp1 = await runtimeTools.registerTool({
+      connectionId: 'test-conn-modes',
+      pluginId: 'super-modes-plugin',
+      name: 'gated_dispatch_tool',
+      description: 'Gated tool',
+      parameters: { type: 'object', properties: {} },
+      execute: async () => ({ output: 'gated-ok' }),
+    });
+    const disp2 = await runtimeTools.registerTool({
+      connectionId: 'test-conn-modes',
+      pluginId: 'super-modes-plugin',
+      name: 'always_on_tool',
+      description: 'Unbound tool',
+      parameters: { type: 'object', properties: {} },
+      execute: async () => ({ output: 'always-ok' }),
+    });
+
+    const modesWs = new WebSocket(`ws://${server.host}:${server.port}/api/v1/ws`, {
+      headers: { authorization: `Bearer ${bearerToken(server)}` },
+    });
+    await new Promise<void>((resolve, reject) => {
+      modesWs.once('open', () => resolve());
+      modesWs.once('error', reject);
+    });
+    const modesChangedFrames: Array<{ session_id: string; plugin_modes: string[] }> = [];
+    modesWs.on('message', (raw) => {
+      const text =
+        typeof raw === 'string'
+          ? raw
+          : Array.isArray(raw)
+            ? Buffer.concat(raw).toString('utf8')
+            : Buffer.from(raw instanceof ArrayBuffer ? new Uint8Array(raw) : raw).toString('utf8');
+      const parsed = JSON.parse(text) as {
+        type?: string;
+        session_id?: string;
+        plugin_modes?: string[];
+      };
+      if (parsed.type === 'plugin.modes_changed' && parsed.session_id && parsed.plugin_modes) {
+        modesChangedFrames.push({
+          session_id: parsed.session_id,
+          plugin_modes: parsed.plugin_modes,
+        });
+      }
+    });
+
+    try {
+      const handleA = server.core.accessor.get(ISessionManager).get(sessionA.id)!;
+      const handleB = server.core.accessor.get(ISessionManager).get(sessionB.id)!;
+      const mainA = await ensureMainAgent(handleA);
+      const mainB = await ensureMainAgent(handleB);
+
+      const getBModesRes = await fetch(
+        `${baseUrl}/api/v1/sessions/${encodeURIComponent(sessionB.id)}/plugin-modes`,
+        { headers: authHeaders(server) },
+      );
+      const getBModesBody = (
+        (await getBModesRes.json()) as Envelope<{ session_id: string; plugin_modes: string[] }>
+      ).data;
+      expect(getBModesBody.plugin_modes).toEqual(['super-modes-plugin:orchestrator']);
+
+      const regA = mainA.accessor.get(IAgentToolRegistryService);
+      const regB = mainB.accessor.get(IAgentToolRegistryService);
+
+      expect(regA.resolve('always_on_tool')).toBeDefined();
+      expect(regA.resolve('gated_dispatch_tool')).toBeUndefined();
+      expect(regB.resolve('always_on_tool')).toBeDefined();
+      expect(regB.resolve('gated_dispatch_tool')).toBeDefined();
+
+      const enableRes = await fetch(
+        `${baseUrl}/api/v1/sessions/${encodeURIComponent(sessionA.id)}/plugin-modes`,
+        {
+          method: 'PUT',
+          headers: authHeaders(server, { 'content-type': 'application/json' }),
+          body: JSON.stringify({
+            plugin_modes: ['super-modes-plugin:orchestrator'],
+          }),
+        },
+      );
+      const enableBody = (
+        (await enableRes.json()) as Envelope<{ session_id: string; plugin_modes: string[] }>
+      ).data;
+      expect(enableBody.plugin_modes).toEqual(['super-modes-plugin:orchestrator']);
+      expect(regA.resolve('gated_dispatch_tool')).toBeDefined();
+
+      const disableRes = await fetch(
+        `${baseUrl}/api/v1/sessions/${encodeURIComponent(sessionA.id)}/plugin-modes`,
+        {
+          method: 'PUT',
+          headers: authHeaders(server, { 'content-type': 'application/json' }),
+          body: JSON.stringify({ plugin_modes: [] }),
+        },
+      );
+      const disableBody = (
+        (await disableRes.json()) as Envelope<{ session_id: string; plugin_modes: string[] }>
+      ).data;
+      expect(disableBody.plugin_modes).toEqual([]);
+      expect(regA.resolve('gated_dispatch_tool')).toBeUndefined();
+
+      expect(modesChangedFrames).toEqual(
+        expect.arrayContaining([
+          { session_id: sessionA.id, plugin_modes: ['super-modes-plugin:orchestrator'] },
+          { session_id: sessionA.id, plugin_modes: [] },
+        ]),
+      );
+    } finally {
+      modesWs.close();
+      disp1.dispose();
+      disp2.dispose();
     }
   });
 });

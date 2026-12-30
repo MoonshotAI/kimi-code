@@ -42,6 +42,7 @@ export interface PersistSessionProfilePatch {
   towerMode?: boolean;
   towerBase?: string;
   pluginDevMode?: boolean;
+  pluginModes?: string[];
   goalObjective?: string;
   goalControl?: 'pause' | 'resume' | 'cancel';
   thinking?: string;

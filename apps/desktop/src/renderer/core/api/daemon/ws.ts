@@ -544,6 +544,18 @@ export class DaemonEventSocket {
       this.send({ type: 'pong' });
       return;
     }
+    if (rawType === 'plugin.modes_changed') {
+      const record = rawFrame as Record<string, unknown>;
+      const sessionId = typeof record['session_id'] === 'string' ? record['session_id'] : '';
+      const rawModes = record['plugin_modes'];
+      if (sessionId && Array.isArray(rawModes)) {
+        this.pluginBridgeHandlers?.onPluginModesChanged?.({
+          sessionId,
+          pluginModes: rawModes.filter((item): item is string => typeof item === 'string'),
+        });
+      }
+      return;
+    }
     if (
       rawType === 'event.plugin.changed' ||
       (rawType === 'invalidated' && (rawFrame as { readonly kind?: unknown }).kind === 'plugins')

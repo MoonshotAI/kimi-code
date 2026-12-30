@@ -3,11 +3,13 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { formatSkillSourceLabel, matchRanges, stripSkillPrefix, type SlashCommand, type SlashMatchRanges } from '../../core/lib';
 import { mentionIconSvg } from '../../editor/features/mention';
+import { Icon, Tooltip, useFailedIconUrls } from '../../ui';
 import ComposerMenuHints from './ComposerMenuHints.vue';
 import ComposerMenuSectionLabel from './ComposerMenuSectionLabel.vue';
 import { useComposerMenuScroll } from './menuScroll';
 
-const { t } = useI18n();
+const { t, te } = useI18n();
+const { hasValidIconUrl, markIconUrlFailed } = useFailedIconUrls();
 
 const props = withDefaults(defineProps<{
   items: SlashCommand[];
@@ -47,7 +49,7 @@ function shiftRanges(ranges: [number, number][] | undefined, offset: number): [n
 const skillIcon = mentionIconSvg('skill', '', '');
 
 function descText(item: SlashCommand): string {
-  return item.isSkill ? item.desc : t(item.desc);
+  return item.isSkill || !te(item.desc) ? item.desc : t(item.desc);
 }
 
 const segmented = computed(() =>
@@ -97,6 +99,25 @@ defineExpose({ el: menuEl });
           <span class="slash-name"><template v-for="(piece, pi) in entry.namePieces" :key="pi"><span v-if="piece.hit" class="slash-match">{{ piece.text }}</span><template v-else>{{ piece.text }}</template></template></span>
           <span class="slash-desc"><template v-for="(piece, pi) in entry.descPieces" :key="pi"><span v-if="piece.hit" class="slash-desc-match">{{ piece.text }}</span><template v-else>{{ piece.text }}</template></template></span>
           <span v-if="entry.dir" class="slash-dir">{{ entry.dir }}</span>
+          <Tooltip
+            v-else-if="entry.item.pluginIcon || entry.item.pluginIconDataUri"
+            :text="entry.item.pluginDisplayName ?? null"
+          >
+            <span
+              class="slash-plugin-icon"
+              :title="entry.item.pluginDisplayName"
+              data-slash-plugin-icon
+            >
+              <img
+                v-if="hasValidIconUrl(`slash:${entry.item.name}`, entry.item.pluginIconDataUri)"
+                :src="entry.item.pluginIconDataUri"
+                alt=""
+                class="slash-plugin-icon-img"
+                @error="markIconUrlFailed(`slash:${entry.item.name}`, entry.item.pluginIconDataUri)"
+              />
+              <Icon v-else :name="entry.item.pluginIcon ?? 'plugin'" size="sm" />
+            </span>
+          </Tooltip>
         </div>
       </template>
     </div>
@@ -242,6 +263,26 @@ defineExpose({ el: menuEl });
   color: var(--color-text-muted);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.slash-plugin-icon {
+  flex: none;
+  margin-left: auto;
+  align-self: center;
+  width: var(--p-ic-sm);
+  height: var(--p-ic-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-muted);
+  opacity: 0.85;
+}
+.slash-plugin-icon-img {
+  width: var(--p-ic-sm);
+  height: var(--p-ic-sm);
+  border-radius: 3px;
+  object-fit: contain;
+  display: block;
 }
 
 @media (max-width: 520px) {

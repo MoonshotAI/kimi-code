@@ -97,7 +97,7 @@ const SCOPE_USAGE_RULES: ReadonlyArray<{
   {
     scope: 'session:write',
     pattern:
-      /\b(?:ctx\.session\.(?:sendPrompt|runPrompt|ask|fillDraft|steer|cancel|rename|generateTitle|compact|undo)|ctx\.composer\.insertReference)\s*\(/,
+      /\b(?:ctx\.session\.(?:sendPrompt|runPrompt|ask|fillDraft|steer|cancel|rename|generateTitle|compact|undo|setMode)|ctx\.composer\.insertReference)\s*\(/,
   },
   {
     scope: 'session:interactions',
@@ -940,10 +940,11 @@ export interface StaticPluginValidationReport {
   readonly warnings: readonly string[];
 }
 
-const KNOWN_TOP_KEYS = ['$schema', 'id', 'name', 'displayName', 'icon', 'version', 'apiVersion', 'description', 'keywords', 'author', 'maintainers', 'repository', 'homepage', 'license', 'main', 'backend', 'trustLevel', 'activationEvents', 'pages', 'panels', 'sessionCards', 'selectionActions', 'marketplaces', 'settings', 'permissions', 'skills', 'rootSkillFallback', 'agents', 'sessionStart', 'mcpServers', 'hooks', 'commands', 'locales', 'interface', 'skillInstructions', 'systemPrompt', 'systemPromptPath'] as const;
+const KNOWN_TOP_KEYS = ['$schema', 'id', 'name', 'displayName', 'category', 'icon', 'version', 'apiVersion', 'description', 'keywords', 'author', 'maintainers', 'repository', 'homepage', 'license', 'main', 'backend', 'trustLevel', 'activationEvents', 'pages', 'panels', 'sessionCards', 'selectionActions', 'marketplaces', 'modes', 'settings', 'permissions', 'skills', 'rootSkillFallback', 'agents', 'sessionStart', 'mcpServers', 'hooks', 'commands', 'locales', 'interface', 'skillInstructions', 'systemPrompt', 'systemPromptPath'] as const;
 const KNOWN_SUB_KEYS = {
   pages: ['id', 'title', 'icon', 'url'], panels: ['id', 'title', 'icon', 'url', 'expandable', 'keepAlive'],
   sessionCards: ['id', 'title', 'url', 'order', 'collapsed'], selectionActions: ['id', 'title', 'icon'], marketplaces: ['id', 'title', 'url', 'page'],
+  modes: ['id', 'title', 'description', 'icon', 'slashCommand', 'tools', 'systemReminder'],
   settings: ['key', 'title', 'description', 'type', 'default', 'options'], options: ['label', 'value'],
   permissions: ['network', 'sandbox', 'scopes', 'kap'], author: ['name', 'email', 'url'], backend: ['entry', 'env'],
   sessionStart: ['skill'], hooks: ['event', 'matcher', 'command', 'timeout'], override: ['displayName', 'description', 'iconUrl'],
@@ -978,7 +979,7 @@ function collectManifestWarnings(rawObj: Record<string, unknown>): string[] {
   };
   const scanArr = (list: unknown, known: readonly string[], prefix: string) => { if (Array.isArray(list)) list.forEach((it, idx) => scanObj(it, known, `${prefix}[${idx}]`)); };
   scanObj(rawObj, KNOWN_TOP_KEYS, '', REMOVED_MANIFEST_TOP_KEYS);
-  for (const k of ['pages', 'panels', 'sessionCards', 'selectionActions', 'marketplaces', 'hooks'] as const) scanArr(rawObj[k], KNOWN_SUB_KEYS[k], k);
+  for (const k of ['pages', 'panels', 'sessionCards', 'selectionActions', 'marketplaces', 'modes', 'hooks'] as const) scanArr(rawObj[k], KNOWN_SUB_KEYS[k], k);
   if (Array.isArray(rawObj['settings'])) rawObj['settings'].forEach((s, i) => { scanObj(s, KNOWN_SUB_KEYS.settings, `settings[${i}]`); if (isPlainRecord(s)) scanArr(s['options'], KNOWN_SUB_KEYS.options, `settings[${i}].options`); });
   scanObj(rawObj['permissions'], KNOWN_SUB_KEYS.permissions, 'permissions', REMOVED_PERMISSION_KEYS);
   for (const k of ['author', 'backend', 'sessionStart', 'interface'] as const) scanObj(rawObj[k], KNOWN_SUB_KEYS[k], k);
@@ -995,6 +996,7 @@ function collectManifestWarnings(rawObj: Record<string, unknown>): string[] {
   if (Array.isArray(rawObj['pages'])) rawObj['pages'].forEach((p, i) => { if (isPlainRecord(p)) checkIcon(p['icon'], `pages[${i}].icon`, false); });
   if (Array.isArray(rawObj['panels'])) rawObj['panels'].forEach((p, i) => { if (isPlainRecord(p)) checkIcon(p['icon'], `panels[${i}].icon`, false); });
   if (Array.isArray(rawObj['selectionActions'])) rawObj['selectionActions'].forEach((a, i) => { if (isPlainRecord(a)) checkIcon(a['icon'], `selectionActions[${i}].icon`, false); });
+  if (Array.isArray(rawObj['modes'])) rawObj['modes'].forEach((m, i) => { if (isPlainRecord(m)) checkIcon(m['icon'], `modes[${i}].icon`, false); });
   if (Array.isArray(rawObj['activationEvents'])) {
     rawObj['activationEvents'].forEach((it, i) => { const t = typeof it === 'string' ? it.trim() : ''; if (t && !isKnownPluginActivationEvent(t)) warnings.push(`Unknown activation event "${t}" at "activationEvents[${i}]" (supported events: "onStartup", "onSessionOpen", "onToolCall", "onToolCall:<toolName>").`); });
     if (rawObj['activationEvents'].length > 0 && (typeof rawObj['main'] !== 'string' || !rawObj['main'].trim())) warnings.push('Manifest declares "activationEvents" without a "main" entry module.');

@@ -5,7 +5,8 @@ export type { AddMenuItemId } from './ComposerAddMenuRow.vue';
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, toRef, watch } from 'vue';
 import { storeToRefs } from 'pinia';
-import { useIsMobile } from '../../client/composables';
+import { useIsMobile, useSessionModes } from '../../client/composables';
+import { useUiPlugins } from '../../client/plugins';
 import { configStore } from '../../client/stores';
 import { trackMenuSurface } from '../../ui';
 import BottomSheet from '../dialogs/BottomSheet.vue';
@@ -29,6 +30,8 @@ const emit = defineEmits<{
 
 const isMobile = useIsMobile();
 const { experimentalFlags } = storeToRefs(configStore());
+const { pluginModes } = useSessionModes();
+const { modes: availablePluginModes } = useUiPlugins();
 const open = toRef(props, 'open');
 const addMenuRef = ref<HTMLElement | null>(null);
 const addSheetRef = ref<HTMLElement | null>(null);
@@ -58,6 +61,19 @@ const addItems = computed(() => {
   }
   if (experimentalFlags.value['ui_plugins'] === true) {
     items.push({ id: 'plugin-dev', icon: 'plugin', nameKey: 'status.pluginDevLabel', descKey: 'composer.addPluginDevDesc' });
+    for (const mode of availablePluginModes.value) {
+      items.push({
+        id: `plugin-mode:${mode.key}`,
+        icon: mode.icon,
+        ...(mode.iconDataUri !== undefined ? { iconDataUri: mode.iconDataUri } : {}),
+        pluginIcon: mode.pluginIcon,
+        ...(mode.pluginIconDataUri !== undefined ? { pluginIconDataUri: mode.pluginIconDataUri } : {}),
+        pluginDisplayName: mode.pluginDisplayName,
+        nameText: mode.title,
+        ...(mode.description !== undefined ? { descText: mode.description } : {}),
+        active: pluginModes.value.includes(mode.key),
+      });
+    }
   }
   return items;
 });

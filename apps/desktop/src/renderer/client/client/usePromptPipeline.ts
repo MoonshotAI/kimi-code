@@ -41,7 +41,7 @@ import { submitWithNetworkRetry } from './submitRetry';
 import type { ChatGateVerdict } from '../lib/chatGate';
 import { consumeSessionIntent, track, type SessionCreatedSource } from '../contracts';
 import { useNewSessionEnvironment } from '../composables/useNewSessionEnvironment';
-import { markPluginDevPending, modeStore } from '../stores/mode';
+import { markPluginDevPending, markPluginModesPending, modeStore } from '../stores/mode';
 import { modelsStore } from '../stores/models';
 import { permissionsStore } from '../stores/permissions';
 import { movedQueue, promptStore } from '../stores/prompt';
@@ -432,6 +432,10 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     permissionsStore().materializeDraft(sid, draftPermission);
     const { swarmMode, towerMode, towerBase } = draftModes;
     const pluginDevMode = draftModes.pluginDevMode === true;
+    const draftPluginModes =
+      Array.isArray(draftModes.pluginModes) && draftModes.pluginModes.length > 0
+        ? [...draftModes.pluginModes]
+        : undefined;
     if (draftModes.planMode) {
       modeStore().planArmedBySession = { ...modeStore().planArmedBySession, [sid]: true };
       modeStore().savePlanModeToStorage();
@@ -451,6 +455,11 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       modeStore().savePluginDevModeToStorage();
       markPluginDevPending({ pendingPluginDevBySession: modeStore().pendingPluginDevBySession }, sid);
     }
+    if (draftPluginModes !== undefined) {
+      modeStore().pluginModesBySession = { ...modeStore().pluginModesBySession, [sid]: draftPluginModes };
+      modeStore().savePluginModesToStorage();
+      markPluginModesPending({ pendingPluginModesBySession: modeStore().pendingPluginModesBySession }, sid);
+    }
     const draftSettings: PersistSessionProfilePatch = {
       thinking: draftThinkingWrite,
       permissionMode: draftPermission,
@@ -458,6 +467,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       towerMode: towerMode || undefined,
       towerBase: towerMode ? towerBase : undefined,
       pluginDevMode: pluginDevMode || undefined,
+      pluginModes: draftPluginModes,
     };
     if (Object.values(draftSettings).some((value) => value !== undefined)) {
       if (draftThinkingWrite === undefined) void persistSessionProfile(draftSettings, sid);
@@ -476,6 +486,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     modeStore().draftModes.towerMode = false;
     modeStore().draftModes.towerBase = undefined;
     delete modeStore().draftModes.pluginDevMode;
+    delete modeStore().draftModes.pluginModes;
     modeStore().draftModes.goalMode = false;
     return sid;
   }

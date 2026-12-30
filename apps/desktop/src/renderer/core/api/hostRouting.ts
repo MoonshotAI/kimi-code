@@ -50,6 +50,8 @@ const ROUTES = {
   restoreSessions: 'custom',
   listImportableSessions: 'local',
   importSessions: 'local',
+  getSessionPluginModes: 'session',
+  setSessionPluginModes: 'session',
   getAgentTurns: 'session',
   exportSession: 'session',
   submitPrompt: 'session',

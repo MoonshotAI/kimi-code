@@ -6,6 +6,7 @@ import type { McpServerConfig } from '#/mcpCore/config-schema';
 
 import type { PluginMarketplace } from './marketplace';
 import type {
+  EnabledPluginMode,
   EnabledPluginSessionStart,
   EnabledPluginSystemPrompt,
   ExportedPluginPackage,
@@ -112,6 +113,8 @@ export interface IPluginService {
   managedPluginAgentRoots(): Promise<readonly PluginAgentRoot[]>;
   enabledSessionStarts(): Promise<readonly EnabledPluginSessionStart[]>;
   enabledSystemPrompts(): Promise<readonly EnabledPluginSystemPrompt[]>;
+  enabledModes?(): Promise<readonly EnabledPluginMode[]>;
+  enabledModesSync?(): readonly EnabledPluginMode[];
   enabledMcpServers(): Promise<Record<string, McpServerConfig>>;
   enabledManagedMcpServers(): Promise<Record<string, McpServerConfig>>;
   mcpServerEntries(): Promise<readonly PluginMcpServerEntry[]>;

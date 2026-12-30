@@ -1,19 +1,36 @@
 <script lang="ts">
 import type { IconName } from '../../ui/icons/icons';
 
-export type AddMenuItemId = 'files' | 'screenshot' | 'slash' | 'mention' | 'goal' | 'plan' | 'swarm' | 'tower' | 'plugin-dev';
+export type AddMenuItemId =
+  | 'files'
+  | 'screenshot'
+  | 'slash'
+  | 'mention'
+  | 'goal'
+  | 'plan'
+  | 'swarm'
+  | 'tower'
+  | 'plugin-dev'
+  | `plugin-mode:${string}`;
 
 export interface AddMenuItem {
   id: AddMenuItemId;
   icon: IconName;
-  nameKey: string;
+  iconDataUri?: string;
+  pluginIcon?: IconName;
+  pluginIconDataUri?: string;
+  pluginDisplayName?: string;
+  nameKey?: string;
+  nameText?: string;
   descKey?: string;
+  descText?: string;
+  active?: boolean;
 }
 </script>
 
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
-import { Icon, Kbd } from '../../ui';
+import { Icon, Kbd, Tooltip, useFailedIconUrls } from '../../ui';
 import ComposerScreenshotShortcut from './ComposerScreenshotShortcut.vue';
 
 defineProps<{
@@ -28,6 +45,7 @@ defineProps<{
 const emit = defineEmits<{ configureShortcut: [] }>();
 
 const { t } = useI18n();
+const { hasValidIconUrl, markIconUrlFailed } = useFailedIconUrls();
 </script>
 
 <template>
@@ -39,9 +57,37 @@ const { t } = useI18n();
       @mousedown="keepFocus && $event.preventDefault()"
       @click="pick()"
     >
-      <span class="am-icon"><Icon :name="item.icon" size="sm" /></span>
-      <span class="am-name">{{ t(item.nameKey) }}</span>
-      <span v-if="item.descKey" class="am-desc">{{ t(item.descKey) }}</span>
+      <span class="am-icon">
+        <img
+          v-if="hasValidIconUrl(`lead:${item.id}`, item.iconDataUri)"
+          :src="item.iconDataUri"
+          alt=""
+          class="am-icon-img"
+          @error="markIconUrlFailed(`lead:${item.id}`, item.iconDataUri)"
+        />
+        <Icon v-else :name="item.icon" size="sm" />
+      </span>
+      <span class="am-name">{{ item.nameText ?? (item.nameKey ? t(item.nameKey) : '') }}</span>
+      <span v-if="item.descText || item.descKey" class="am-desc">{{ item.descText ?? (item.descKey ? t(item.descKey) : '') }}</span>
+      <span v-if="item.pluginIcon || item.pluginIconDataUri || item.active" class="am-tail">
+        <Tooltip v-if="item.pluginIcon || item.pluginIconDataUri" :text="item.pluginDisplayName ?? null">
+          <span
+            class="am-plugin-icon"
+            :title="item.pluginDisplayName"
+            data-plugin-brand-icon
+          >
+            <img
+              v-if="hasValidIconUrl(`brand:${item.id}`, item.pluginIconDataUri)"
+              :src="item.pluginIconDataUri"
+              alt=""
+              class="am-plugin-icon-img"
+              @error="markIconUrlFailed(`brand:${item.id}`, item.pluginIconDataUri)"
+            />
+            <Icon v-else :name="item.pluginIcon ?? 'plugin'" size="sm" />
+          </span>
+        </Tooltip>
+        <span v-if="item.active" class="am-check"><Icon name="check" size="sm" /></span>
+      </span>
     </button>
     <ComposerScreenshotShortcut
       v-if="item.id === 'screenshot' && canConfigureShortcut"
@@ -96,6 +142,42 @@ const { t } = useI18n();
   justify-content: center;
   color: var(--color-text-muted);
   transition: color var(--duration-base) var(--ease-out);
+}
+.am-icon-img {
+  width: var(--p-ic-sm);
+  height: var(--p-ic-sm);
+  object-fit: contain;
+  display: block;
+}
+.am-tail {
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+.am-plugin-icon {
+  flex: none;
+  width: var(--p-ic-sm);
+  height: var(--p-ic-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-muted);
+  opacity: 0.85;
+}
+.am-plugin-icon-img {
+  width: var(--p-ic-sm);
+  height: var(--p-ic-sm);
+  border-radius: 3px;
+  object-fit: contain;
+  display: block;
+}
+.am-check {
+  flex: none;
+  color: var(--color-accent);
+  display: inline-flex;
+  align-items: center;
 }
 .am-name {
   flex: none;

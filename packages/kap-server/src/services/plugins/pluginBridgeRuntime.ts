@@ -2008,6 +2008,15 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         }
         return rpc('session.respondQuestion', { ...input });
       },
+      setMode(modeIdOrOpts, maybeActive) {
+        if (typeof modeIdOrOpts === 'object' && modeIdOrOpts !== null) {
+          return rpc('session.setMode', { ...modeIdOrOpts });
+        }
+        return rpc('session.setMode', {
+          modeId: typeof modeIdOrOpts === 'string' ? modeIdOrOpts : String(modeIdOrOpts ?? ''),
+          active: Boolean(maybeActive),
+        });
+      },
     },
     workspace: {
       getCurrent() {

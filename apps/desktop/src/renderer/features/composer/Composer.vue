@@ -87,7 +87,7 @@ const props = defineProps<{
 const isSideChat = computed(() => props.variant === 'side-chat');
 const composerStatusNote = computed(() => props.sessionSubmitBlockedReason ?? props.statusNote);
 
-const { t, locale } = useI18n();
+const { t, te, locale } = useI18n();
 const { goal, activationBadges } = useConversationViews();
 const { activity, inFlight, working, isStartingFirstPrompt: starting } = useSessionActivity();
 const { activeSessionEnvironment, activeSessionId: sessionId } = useActiveSession();
@@ -101,7 +101,7 @@ const {
   handlePromptPredictionSubmit,
 } = usePromptPrediction();
 const { queued } = useQueuedPrompts();
-const { planMode, planArmed, swarmMode, towerMode, goalMode, togglePlanMode, toggleSwarmMode, toggleTowerMode, toggleGoalMode } = useSessionModes();
+const { planMode, planArmed, swarmMode, towerMode, goalMode, togglePlanMode, toggleSwarmMode, toggleTowerMode, toggleGoalMode, togglePluginMode } = useSessionModes();
 const { skills, skillsLoaded } = useActiveSkills();
 const { status } = useConversationStatus();
 const { experimentalFlags } = storeToRefs(configStore());
@@ -736,7 +736,7 @@ const {
   historyPush: (entry) => history.push(entry),
   clearDraft,
   towerEnabled: () => towerEnabled.value,
-  resolveDesc: (item) => (item.isSkill ? item.desc : t(item.desc)),
+  resolveDesc: (item) => (item.isSkill || !te(item.desc) ? item.desc : t(item.desc)),
 });
 
 const menuAriaControls = computed(() => {
@@ -1495,7 +1495,7 @@ function onAddPluginDevMode(): void {
   if (!pluginDevOn.value) togglePluginDevMode();
 }
 
-const addActions: Record<AddMenuItemId, () => void> = {
+const addActions: Record<Exclude<AddMenuItemId, `plugin-mode:${string}`>, () => void> = {
   files: onAddFiles,
   screenshot: onAddScreenshot,
   slash: onAddSlashMenu,
@@ -1507,7 +1507,17 @@ const addActions: Record<AddMenuItemId, () => void> = {
   'plugin-dev': onAddPluginDevMode,
 };
 
+function isPluginModeAddId(id: AddMenuItemId): id is `plugin-mode:${string}` {
+  return id.startsWith('plugin-mode:');
+}
+
 function pickAddItem(id: AddMenuItemId): void {
+  if (isPluginModeAddId(id)) {
+    closeAddMenu();
+    togglePluginMode(id.slice('plugin-mode:'.length));
+    focus();
+    return;
+  }
   addActions[id]();
   if (isMobile.value && id === 'files') return;
   focus();

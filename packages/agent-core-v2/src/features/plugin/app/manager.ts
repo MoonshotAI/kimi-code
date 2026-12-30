@@ -62,6 +62,7 @@ import {
   type PluginBackendInfo,
   type PluginBackendRuntimeEntry,
   normalizePluginId,
+  type EnabledPluginMode,
   type EnabledPluginSessionStart,
   type EnabledPluginSystemPrompt,
   type PluginCapabilities,
@@ -866,6 +867,40 @@ export class PluginManager {
       const content = record.manifest?.systemPrompt;
       if (content === undefined) continue;
       out.push({ pluginId: record.id, content });
+    }
+    return out;
+  }
+
+  enabledModes(): readonly EnabledPluginMode[] {
+    const out: EnabledPluginMode[] = [];
+    for (const record of this.activeRecords().values()) {
+      if (!record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
+      if (!isPluginApiVersionSupported(record.manifest.apiVersion)) continue;
+      const modes = record.manifest.modes;
+      if (modes === undefined || modes.length === 0) continue;
+      const mcpServerMap: Record<string, string> = {};
+      const mcpRuntimeServerNames: string[] = [];
+      for (const serverName of Object.keys(record.manifest.mcpServers ?? {})) {
+        const runtimeName = pluginMcpRuntimeName(record.id, serverName);
+        mcpServerMap[serverName] = runtimeName;
+        mcpRuntimeServerNames.push(runtimeName);
+      }
+      for (const mode of modes) {
+        out.push({
+          key: `${record.id}:${mode.id}`,
+          pluginId: record.id,
+          id: mode.id,
+          title: mode.title,
+          ...(mode.description !== undefined ? { description: mode.description } : {}),
+          ...(mode.icon !== undefined ? { icon: mode.icon } : {}),
+          ...(mode.slashCommand !== undefined ? { slashCommand: mode.slashCommand } : {}),
+          tools: mode.tools ?? [],
+          ...(mode.systemReminder !== undefined ? { systemReminder: mode.systemReminder } : {}),
+          mcpServerMap,
+          mcpRuntimeServerNames,
+          ...(record.managed === true ? { managed: true } : {}),
+        });
+      }
     }
     return out;
   }
@@ -2190,6 +2225,14 @@ function serializeInterfaceLocales(
           ? { ...(dict['marketplaces'] as Record<string, unknown>), ...entry.ui.marketplaces }
           : { ...entry.ui.marketplaces };
     }
+    if (entry.ui?.modes !== undefined) {
+      dict['modes'] =
+        typeof dict['modes'] === 'object' &&
+        dict['modes'] !== null &&
+        !Array.isArray(dict['modes'])
+          ? { ...(dict['modes'] as Record<string, unknown>), ...entry.ui.modes }
+          : { ...entry.ui.modes };
+    }
     if (entry.ui?.settings !== undefined) {
       dict['settings'] =
         typeof dict['settings'] === 'object' &&
@@ -2373,6 +2416,19 @@ function localizeUiManifest(
       : {}),
     ...(ui.marketplaces !== undefined
       ? { marketplaces: retitle(ui.marketplaces, overrides?.marketplaces) }
+      : {}),
+    ...(ui.modes !== undefined && overrides?.modes !== undefined
+      ? {
+          modes: ui.modes.map((mode) => {
+            const override = overrides.modes![mode.id];
+            if (override === undefined) return mode;
+            return {
+              ...mode,
+              ...(override.title !== undefined ? { title: override.title } : {}),
+              ...(override.description !== undefined ? { description: override.description } : {}),
+            };
+          }),
+        }
       : {}),
     ...(ui.settings !== undefined && settingOverrides !== undefined
       ? {

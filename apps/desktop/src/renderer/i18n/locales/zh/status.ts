@@ -26,6 +26,7 @@ export default {
   pluginDevLabel: '插件开发',
   pluginDevDismiss: '关闭插件开发',
   pluginDevTooltip: '按需挂载插件骨架生成、静态校验、热重载与诊断日志工具',
+  pluginModeDismiss: '退出 {title}',
   modeOff: '未启用',
   goalPlaceholder: '让智能体完成什么目标？',
   planPlaceholder: '让智能体先规划什么？',

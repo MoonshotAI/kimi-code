@@ -44,6 +44,7 @@ import {
     type SetPluginMcpServerEnabledInput,
 } from './plugin';
 import {
+  type EnabledPluginMode,
   type EnabledPluginSessionStart,
   type EnabledPluginSystemPrompt,
   type ExportedPluginPackage,
@@ -585,6 +586,14 @@ export class PluginService extends Service implements IPluginService {
 
   enabledSystemPrompts(): Promise<readonly EnabledPluginSystemPrompt[]> {
     return this.runConsumptionRead([], async () => this.manager.enabledSystemPrompts());
+  }
+
+  enabledModes(): Promise<readonly EnabledPluginMode[]> {
+    return this.runConsumptionRead([], async () => this.manager.enabledModes());
+  }
+
+  enabledModesSync(): readonly EnabledPluginMode[] {
+    return this.manager.enabledModes();
   }
 
   enabledMcpServers(): Promise<Record<string, McpServerConfig>> {

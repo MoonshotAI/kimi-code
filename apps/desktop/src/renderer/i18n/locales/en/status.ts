@@ -26,6 +26,7 @@ export default {
   pluginDevLabel: 'Plugin Dev',
   pluginDevDismiss: 'Turn off Plugin Dev',
   pluginDevTooltip: 'Mounts extension scaffold, validation, reload, and diagnostics tools',
+  pluginModeDismiss: 'Turn off {title}',
   modeOff: 'Off',
   goalPlaceholder: 'What should the agent achieve?',
   planPlaceholder: 'What should the agent plan for?',
