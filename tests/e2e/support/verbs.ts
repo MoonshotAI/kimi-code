@@ -767,6 +767,12 @@ export interface ApproveOptions {
   readonly for: 'session';
 }
 
+export type SwitchChoice = 'compact' | 'continue' | 'cancel';
+
+export interface SwitchOptions<Choice extends SwitchChoice = SwitchChoice> {
+  readonly asks: { readonly says: string; readonly choose: Choice };
+}
+
 export type PermissionMode = 'manual' | 'yolo' | 'auto';
 
 export type WindowSize = 'normal' | 'narrow' | 'tall' | 'small';
@@ -1026,12 +1032,12 @@ interface VerbSignatures {
   reload(): Promise<void>;
   init(): Promise<void>;
   useSkill(name: string, args?: string): Promise<void>;
-  switchModel(name: string): Promise<void>;
+  switchModel(name: string, options?: SwitchOptions): Promise<void>;
   switchModelDuringTurn(name: string): Promise<void>;
   switchModelForSession(name: string): Promise<void>;
   editGlobalInstructions(previous: string, draft: string, action: 'save' | 'discard'): Promise<void>;
   setSubagentModel(name: string): Promise<void>;
-  setThinkingEffort(effort: string): Promise<void>;
+  setThinkingEffort(effort: string, options?: SwitchOptions<'continue' | 'cancel'>): Promise<void>;
   installPlugin(name: string, options?: InstallPluginOptions): Promise<void>;
   setPluginEnabled(name: string, enabled: boolean): Promise<void>;
   uninstallPlugin(name: string): Promise<void>;
@@ -1229,7 +1235,13 @@ export interface FeedbackOptions {
 
 export type ReplyRating = 'up' | 'down' | 'none';
 
-export type ReplyFeedbackReason = 'incorrect' | 'missed_instructions' | 'off_topic' | 'lost_context' | 'slow' | 'other';
+export type ReplyFeedbackReason =
+  | 'incorrect_or_incomplete'
+  | 'says_one_thing_does_another'
+  | 'hallucination'
+  | 'reckless_overreach'
+  | 'didnt_answer_my_question'
+  | 'troubleshooting_misses_the_point';
 
 export interface ReplyFeedback {
   readonly reasons: readonly ReplyFeedbackReason[];

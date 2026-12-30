@@ -115,6 +115,12 @@ test('plans in an editor that only serves project files, without asking it for t
   expect(toolUpdates(session.updates()).filter((update) => update.status === 'completed' || update.status === 'failed').map((update) => update.status))
     .toEqual(['completed', 'completed']);
   expect(asked.filter((path) => path.startsWith(join(testHome.dataDir, 'sessions')))).toEqual([]);
+
+  const reloadedCalls = toolUpdates(await reopened(editor, session, testHome.workspace)).filter((u) => u.sessionUpdate === 'tool_call');
+  expect(reloadedCalls[1]?.content?.[0]).toMatchObject({
+    type: 'content',
+    content: { type: 'text', text: expect.stringContaining('Plan saved to:') },
+  });
 });
 
 test('reads a file outside the project from disk when the editor cannot find it, and reports a refused write', T, async ({ openEditor, model, testHome }) => {

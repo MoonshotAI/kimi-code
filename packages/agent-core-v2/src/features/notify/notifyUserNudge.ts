@@ -1,12 +1,13 @@
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import type { Message } from '@moonshot-ai/core/llm/message';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 
 import { NOTIFY_USER_TOOL_NAME } from './tools/notify-user/notify-user';
 
 export const NOTIFY_USER_NUDGE_VARIANT = 'notify_user_nudge';
 export const NOTIFY_USER_NUDGE_THRESHOLD = 8;
 
-function startsNewTurn(message: ContextMessage): boolean {
-  const origin = message.origin;
+function startsNewTurn(message: Message): boolean {
+  const origin = message.attributes?.origin as PromptOrigin | undefined;
   if (origin === undefined) return false;
   switch (origin.kind) {
     case 'user':
@@ -26,13 +27,14 @@ function startsNewTurn(message: ContextMessage): boolean {
 }
 
 function isToolCallRound(
-  message: ContextMessage,
-): message is Extract<ContextMessage, { readonly role: 'assistant' }> {
+  message: Message,
+): message is Extract<Message, { readonly role: 'assistant' }> {
   return message.role === 'assistant' && message.toolCalls.length > 0;
 }
 
-function isNudge(message: ContextMessage): boolean {
-  return message.origin?.kind === 'injection' && message.origin.variant === NOTIFY_USER_NUDGE_VARIANT;
+function isNudge(message: Message): boolean {
+  const origin = message.attributes?.origin as PromptOrigin | undefined;
+  return origin?.kind === 'injection' && origin.variant === NOTIFY_USER_NUDGE_VARIANT;
 }
 
 export interface NotifyStreak {
@@ -40,7 +42,7 @@ export interface NotifyStreak {
   readonly nudges: number;
 }
 
-export function notifyStreak(history: readonly ContextMessage[]): NotifyStreak {
+export function notifyStreak(history: readonly Message[]): NotifyStreak {
   let rounds = 0;
   let nudges = 0;
   for (let index = history.length - 1; index >= 0; index -= 1) {
@@ -55,7 +57,7 @@ export function notifyStreak(history: readonly ContextMessage[]): NotifyStreak {
 }
 
 export function notifyStreakBefore(
-  history: readonly ContextMessage[],
+  history: readonly Message[],
   toolCallId: string,
 ): NotifyStreak {
   const index = history.findLastIndex(
@@ -66,7 +68,7 @@ export function notifyStreakBefore(
 }
 
 export function toolCallRoundsSincePosition(
-  history: readonly ContextMessage[],
+  history: readonly Message[],
   position: number,
 ): number {
   return history.slice(position + 1).filter(isToolCallRound).length;

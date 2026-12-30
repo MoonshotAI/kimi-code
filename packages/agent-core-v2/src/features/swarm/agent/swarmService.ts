@@ -1,6 +1,6 @@
 import { ref, type LiveRef } from '#/_base/di/instantiation';
 import { Service } from '#/_base/di/service';
-import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
+import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';
@@ -31,11 +31,11 @@ export class AgentSwarmService extends Service implements IAgentSwarmService {
     super();
     this.agentState.contributeState(swarmKey);
     this._register(
-      onCoreTurnLifecycle(eventBus, {
-        onEnded: () => {
-          if (!this.shouldAutoExit) return;
-          this.exit();
-        },
+      onLoopEvent(eventBus, 'turn.ended', (_event, envelope) => {
+        const view = envelope.turn;
+        if (view === undefined || view.startBlocked || !view.gatePassed) return;
+        if (!this.shouldAutoExit) return;
+        this.exit();
       }),
     );
     this._register(loop.addLoopHook({

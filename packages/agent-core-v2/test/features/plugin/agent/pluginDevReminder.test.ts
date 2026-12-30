@@ -66,7 +66,7 @@ describe('AgentPluginDevService reminder cadence and Node execution architecture
     } as unknown as IAgentToolRegistryService);
     ix.set(IAgentLoopService, {
       _serviceBrand: undefined,
-      history: () => history,
+      messages: () => history,
       addActiveTool: () => {},
       removeActiveTool: () => {},
       addLoopHook: () => toDisposable(() => {}),

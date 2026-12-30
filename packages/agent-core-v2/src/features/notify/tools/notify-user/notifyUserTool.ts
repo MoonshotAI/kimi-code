@@ -73,7 +73,7 @@ export class NotifyUserTool implements INotifyUserTool {
   ): ToolReturn {
     const { args, call, context } = ctx;
     const displayed = notifyUserAvailable(this.flags, this.bootstrap);
-    const streak = notifyStreakBefore(this.context.history(), call.id);
+    const streak = notifyStreakBefore(this.context.messages(), call.id);
     this.telemetry.track2('notify_user_sent', {
       turn_id: context.turnId,
       rounds_since_notify: streak.rounds,

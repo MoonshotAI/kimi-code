@@ -181,7 +181,7 @@ describe('hooks over KAP', () => {
     expect(JSON.stringify(model.requests('main'))).not.toContain(STOPPED_TEXT);
   });
 
-  gateTest('retracts a prompt aborted during UserPromptSubmit, reuses turn number zero, and keeps numbering across steer and restart', async ({ kap, model }) => {
+  gateTest('aborts a prompt during UserPromptSubmit without calling the model, advances the turn counter, and keeps numbering across steer and restart', async ({ kap, model }) => {
     model.script(
       held('survivor-stream', say(['survivor part one ', 'survivor part two']), 1),
       say('survivor steered reply'),
@@ -213,8 +213,8 @@ describe('hooks over KAP', () => {
 
     const turns = await kap.turns(session.id);
     expect(turns.map((turn) => [turn.ordinal, turn['turn_number']])).toEqual([
-      [0, 0],
-      [1, 1],
+      [0, 1],
+      [1, 2],
     ]);
     expect(turns.at(-1)).toMatchObject({ outcome: 'completed' });
     const requests = model.requests('main');

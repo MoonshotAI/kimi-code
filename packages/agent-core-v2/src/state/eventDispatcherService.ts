@@ -9,7 +9,6 @@ import { type CollectionView } from '#/_base/di/collection';
 import { AgentSpaceImpl, type AgentSpaceHost } from '#/agent/agentContext/agentSpace';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { withLegacyUndoCheckpoints } from '#/agent/undo/turnUndo';
 import {
   event2FromRecord,
   type AgentDomainTrait,
@@ -19,7 +18,7 @@ import {
 import { IEventBus } from '#/app/event/eventBus';
 import { IWireService } from '#/wire/wire';
 import { WireError, WireErrors } from '#/wire/errors';
-import { ContextAppendMessage } from '#/agent/contextMemory/contextEvents';
+import { ContextAppendMessage } from '#/agent/contextMemory/contextFoldEvents';
 import { isHumanRecordType } from '#/wire/human';
 import { AGENT_SWITCHED_TYPE } from '#/wire/tree/index';
 import type { WireRecord } from '#/wire/record';
@@ -58,6 +57,7 @@ const UNREPORTED_WIRE_RECORD_TYPES: ReadonlySet<string> = new Set([
   'staleGuard.cleared',
   AGENT_SWITCHED_TYPE,
   'context.undone',
+  'tools.settled',
 ]);
 
 export class CycleError extends StateError {
@@ -69,10 +69,6 @@ export class CycleError extends StateError {
     );
     this.name = 'CycleError';
   }
-}
-
-interface StateMeta {
-  checkpoints: unknown[];
 }
 
 interface QueuedEvent {
@@ -90,7 +86,6 @@ type AttachmentApplier = (
 interface Attachment {
   readonly id: string;
   readonly appliers: ReadonlyMap<Event2Class<any, any>, AttachmentApplier>;
-  readonly meta: StateMeta;
   readonly undoable: boolean;
   readonly initial: unknown;
   readonly getState: () => any;
@@ -110,47 +105,14 @@ interface ResolvedRecord {
 }
 
 class FoldContextImpl implements FoldContext {
-  pendingCheckpoint = false;
-  checkpointSnapshot: unknown;
-  pendingClear = false;
-  pendingUndo: number | undefined;
-
   constructor(
     private readonly owner: EventDispatcherService,
     readonly silent: boolean,
-    private readonly readCurrent: () => unknown,
   ) {}
-
-  checkpoint(): void {
-    if (!this.silent) return;
-    this.pendingCheckpoint = true;
-    this.checkpointSnapshot = this.readCurrent();
-  }
-
-  clearCheckpoints(): void {
-    if (!this.silent) return;
-    this.pendingClear = true;
-  }
-
-  undoToCheckpoint(count: number): void {
-    if (!this.silent) return;
-    this.pendingUndo = count;
-  }
 
   emit(event: Event2<any>): void {
     if (this.silent) return;
     this.owner.enqueue(event);
-  }
-}
-
-function sanitizePendingUndo(ctx: FoldContextImpl, meta: StateMeta): void {
-  if (
-    ctx.pendingUndo !== undefined &&
-    (!Number.isSafeInteger(ctx.pendingUndo) ||
-      ctx.pendingUndo <= 0 ||
-      meta.checkpoints.length < ctx.pendingUndo)
-  ) {
-    ctx.pendingUndo = undefined;
   }
 }
 
@@ -176,34 +138,11 @@ class ReplayBatch {
       };
       this.slots.set(attachment, slot);
     }
-    const active = slot;
-    const ctx = new FoldContextImpl(this.owner, true, (): unknown =>
-      isDraft(active.draft) ? current(active.draft) : active.draft,
-    );
+    const ctx = new FoldContextImpl(this.owner, true);
     const result = applier(slot.draft, event, ctx);
     const replaced = result === nothing ? undefined : result;
-    sanitizePendingUndo(ctx, attachment.meta);
-    if (ctx.pendingUndo !== undefined) {
-      if (replaced !== undefined && replaced !== slot.draft) {
-        throw new BugIndicatingError(
-          `Fold of event '${event.type}' on '${attachment.id}' both replaces state and undoes to a checkpoint`,
-        );
-      }
-      const meta = attachment.meta;
-      const targetIndex = meta.checkpoints.length - ctx.pendingUndo;
-      const snapshot = meta.checkpoints[targetIndex]!;
-      meta.checkpoints.length = targetIndex;
-      this.resetDraft(slot, snapshot);
-      return;
-    }
     if (replaced !== undefined && replaced !== slot.draft) {
       this.replaceDraft(slot, replaced);
-    }
-    if (ctx.pendingClear) {
-      attachment.meta.checkpoints.length = 0;
-    }
-    if (ctx.pendingCheckpoint) {
-      attachment.meta.checkpoints.push(ctx.checkpointSnapshot);
     }
   }
 
@@ -346,8 +285,7 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     }
     const attachment: Attachment = {
       id: key.name,
-      appliers: withLegacyUndoCheckpoints(key.replayable.undoable, key.replayable.folds),
-      meta: { checkpoints: [] },
+      appliers: key.replayable.folds,
       undoable: key.replayable.undoable,
       initial: key.initial(),
       getState: () => this.agentState.get(key),
@@ -379,8 +317,7 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     for (const cls of participant.events) base.set(cls, participant.transition);
     const attachment: Attachment = {
       id: participant.id,
-      appliers: withLegacyUndoCheckpoints(participant.undoable, base),
-      meta: { checkpoints: [] },
+      appliers: base,
       undoable: participant.undoable,
       initial: participant.getState(),
       getState: () => participant.getState(),
@@ -541,11 +478,9 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
         return windowResult.replaced ? windowResult.replacement : undefined;
       });
     }
-    const appliers = withLegacyUndoCheckpoints(definition.undoable, base);
     const attachment: Attachment = {
       id: definition.id,
-      appliers,
-      meta: { checkpoints: [] },
+      appliers: base,
       undoable: definition.undoable,
       initial: model._state(),
       getState: () => model._state(),
@@ -689,7 +624,7 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     applier: AttachmentApplier,
     event: Event2<any>,
   ): PreparedAttachment {
-    const ctx = new FoldContextImpl(this, false, () => attachment.getState());
+    const ctx = new FoldContextImpl(this, false);
     const next: unknown = produce(
       attachment.getState(),
       (draft: any) => applier(draft, event, ctx),
@@ -937,20 +872,13 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     for (const [key, attachment] of this.stateAttachments) {
       if (!initial || this.preRestoreProjectedKeys.has(key)) {
         attachment.commit(attachment.initial);
-        attachment.meta.checkpoints.length = 0;
       }
     }
     for (const attachment of this.participantAttachments.values()) {
       if (initial && !this.preRestoreProjectedAttachments.has(attachment)) continue;
       attachment.commit(attachment.initial);
-      attachment.meta.checkpoints.length = 0;
     }
-    if (!initial) {
-      for (const attachment of this.stateAttachments.values()) {
-        attachment.meta.checkpoints.length = 0;
-      }
-      return;
-    }
+    if (!initial) return;
     this.preRestoreProjectedKeys.clear();
     this.preRestoreProjectedAttachments.clear();
   }

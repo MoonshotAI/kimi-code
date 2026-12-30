@@ -46,7 +46,8 @@ import type {
   SessionHandle,
   SessionSummary,
 } from '@moonshot-ai/klient';
-import { ErrorCodes, isError2, type ContextMessage, type IEventBus, type ISessionMediaStore, type SentPrompt, type TodoItem, type VisibilityClientKind } from '@moonshot-ai/agent-core-v2';
+import { ErrorCodes, isError2, type IEventBus, type ISessionMediaStore, type SentPrompt, type TodoItem, type VisibilityClientKind } from '@moonshot-ai/agent-core-v2';
+import type { AcpHistoryMessage } from './replay';
 import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { RPCError } from '@moonshot-ai/klient';
 
@@ -101,7 +102,7 @@ export interface AcpServerOptions {
   readonly resolvePolicyWarnings?: (sessionId: string) => readonly string[];
   readonly resolveTodos?: (sessionId: string) => readonly TodoItem[];
   readonly resolveMainAgentBus: (sessionId: string) => IEventBus | undefined;
-  readonly resolveTranscript?: (sessionId: string) => Promise<readonly ContextMessage[] | undefined>;
+  readonly resolveTranscript?: (sessionId: string) => Promise<readonly AcpHistoryMessage[] | undefined>;
   readonly closeOutdatedSession?: (sessionId: string) => Promise<void>;
   readonly slashCommands?: SlashCommandsResolver;
   readonly agentProfile?: string;

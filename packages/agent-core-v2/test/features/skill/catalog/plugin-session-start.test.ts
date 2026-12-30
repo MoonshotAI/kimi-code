@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { appendContext } from '../../../agent/contextMemory/stubs';
 
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { runWillBeginStepHooks, type StubLoop } from '../../../agent/loop/stubs';
 import type { LogContext, LogPayload } from '#/_base/log/log';
@@ -92,14 +92,17 @@ async function injectDynamic(ctx: TestAgentContext): Promise<void> {
 }
 
 function lastReminder(ctx: TestAgentContext): string {
-  const last = ctx.context.history().findLast((message) => message.role === 'user');
+  const last = ctx.context.messages().findLast((message) => message.role === 'user');
   return last?.content.map((part) => (part.type === 'text' ? part.text : '')).join('') ?? '';
 }
 
 function pluginSessionStartMessages(ctx: TestAgentContext) {
-  return ctx.context.history().filter(
+  return ctx.context.messages().filter(
     (message) =>
-      message.origin?.kind === 'injection' && message.origin.variant === 'plugin_session_start',
+      {
+      const origin = message.attributes?.origin;
+      return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === 'plugin_session_start';
+    },
   );
 }
 
@@ -124,7 +127,7 @@ describe('plugin session-start dynamic injection', () => {
     expect(text).toContain('TodoList');
     expect(text).toContain('body of skill');
     expect(text).toContain('</plugin_session_start>');
-    expect(ctx.context.history().at(-1)?.origin).toEqual({
+    expect(ctx.context.messages().at(-1)?.attributes?.origin).toEqual({
       kind: 'injection',
       variant: 'plugin_session_start',
     });
@@ -240,7 +243,7 @@ describe('plugin session-start dynamic injection', () => {
 
     await injectDynamic(ctx);
 
-    expect(ctx.context.history()).toEqual([]);
+    expect(ctx.context.messages()).toEqual([]);
   });
 
   it('resolves sessionStart skills by plugin identity when names collide', async () => {

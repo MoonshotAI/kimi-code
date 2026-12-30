@@ -7,6 +7,7 @@ scenario(
   {
     onlyOn: ['desktop', 'web'],
     reason: 'The window can stay open while the user restarts a separate kimi web service.',
+    outsideGit: 'The pending edit is where the scenario checks what the reconnected window sent.',
     serverToken: 'typed',
     workspace: { 'north/order.txt': 'Unrelated order.\n', 'south/order.txt': 'Reserved: 17\n' },
   },

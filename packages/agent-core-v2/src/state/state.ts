@@ -13,9 +13,6 @@ export type { StateKey } from '#/_base/state/stateRegistry';
 
 export interface FoldContext {
   readonly silent: boolean;
-  checkpoint(): void;
-  clearCheckpoints(): void;
-  undoToCheckpoint(count: number): void;
   emit(event: Event2): void;
 }
 

@@ -1,3 +1,4 @@
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
@@ -234,8 +235,11 @@ describe('plugin_instructions reminder', () => {
     await openAgent();
     const childLoop = await runSubagentReminderTurn(ctx!, model());
     expect(
-      childLoop.history().filter(
-        (message) => message.origin?.kind === 'injection' && message.origin.variant === 'plugin_instructions',
+      childLoop.messages().filter(
+        (message) => {
+          const origin = message.attributes?.origin;
+          return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === 'plugin_instructions';
+        },
       ),
     ).toHaveLength(0);
   });
