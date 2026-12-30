@@ -79,6 +79,8 @@ export interface FakeModel {
   callId(requestIndex: number, callIndex: number): string;
   uploads(): readonly FileUpload[];
   holdUploads(): void;
+  goOffline(): Promise<void>;
+  goOnline(): Promise<void>;
   promptCache(): readonly PromptCacheEntry[];
   expectCacheBreak(reason: string, options?: CacheBreakOptions): void;
   allowCacheBreak(request: number, reason: string): void;
@@ -149,10 +151,14 @@ export class FakeModelImpl implements FakeModel {
   }
 
   get origin(): string {
+    return this.listening().origin;
+  }
+
+  private listening(): HttpEndpoint {
     if (this.endpoint === undefined) {
       throw new TestkitError('The fake model is not listening; call listen() or create it with startFakeModel()');
     }
-    return this.endpoint.origin;
+    return this.endpoint;
   }
 
   get baseUrl(): string {
@@ -260,6 +266,14 @@ export class FakeModelImpl implements FakeModel {
 
   holdUploads(): void {
     this.uploadsHeld = true;
+  }
+
+  async goOffline(): Promise<void> {
+    await this.listening().offline();
+  }
+
+  async goOnline(): Promise<void> {
+    await this.listening().online();
   }
 
   promptCache(): readonly PromptCacheEntry[] {
