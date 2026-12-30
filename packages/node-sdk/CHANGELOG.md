@@ -1,5 +1,55 @@
 # @moonshot-ai/kimi-code-sdk
 
+## 0.28.0
+
+### Minor Changes
+
+- [#6908](https://github.com/MoonshotAI/kimi-code/pull/6908) [`de9c1c0`](https://github.com/MoonshotAI/kimi-code/commit/de9c1c0a9ba3b12ac467cea7b4d662dbe41204ce) Thanks [@sailist](https://github.com/sailist)! - Add cooperative session takeover negotiation with blocker reasons, optional background-task shutdown, and structured takeover results instead of forced lock eviction.
+
+### Patch Changes
+
+- [#6949](https://github.com/MoonshotAI/kimi-code/pull/6949) [`06ec49c`](https://github.com/MoonshotAI/kimi-code/commit/06ec49c9516ae162d5246cadb246c3825204d707) Thanks [@liruifengv](https://github.com/liruifengv)! - Move post-login model configuration and recovery into the harness while sharing the existing OAuth grant and device identity.
+
+- [#6958](https://github.com/MoonshotAI/kimi-code/pull/6958) [`a405ba7`](https://github.com/MoonshotAI/kimi-code/commit/a405ba7895238502526935c0b6d1fdc37e8a7288) Thanks [@liruifengv](https://github.com/liruifengv)! - Move managed model discovery, registry updates, provider credentials and alias merging from account to the harness provider catalog.
+
+- [#6964](https://github.com/MoonshotAI/kimi-code/pull/6964) [`0b940fa`](https://github.com/MoonshotAI/kimi-code/commit/0b940fae04ba8a6c7e8db824388ccd34ebfac269) Thanks [@liruifengv](https://github.com/liruifengv)! - Centralize service region selection, local inference, endpoint profiles and region cache handling in the harness for shared use across hosts.
+
+- [#6949](https://github.com/MoonshotAI/kimi-code/pull/6949) [`06ec49c`](https://github.com/MoonshotAI/kimi-code/commit/06ec49c9516ae162d5246cadb246c3825204d707) Thanks [@liruifengv](https://github.com/liruifengv)! - Move workspace model updates and sign-out cleanup into the harness while keeping credential changes and guarded writes in the same queue.
+
+- [#7011](https://github.com/MoonshotAI/kimi-code/pull/7011) [`b13492f`](https://github.com/MoonshotAI/kimi-code/commit/b13492fa6b2657d071689b391a25fa94dc8a1f00) Thanks [@RealKai42](https://github.com/RealKai42)! - Accept a UTF-8 byte order mark when reading and updating config files.
+
+- [#7416](https://github.com/MoonshotAI/kimi-code/pull/7416) [`507981a`](https://github.com/MoonshotAI/kimi-code/commit/507981a18d89a346a4f2f24942d9041738528f90) Thanks [@liruifengv](https://github.com/liruifengv)! - Add optional `fold` to model aliases and include `fold` (default `false`) in model catalog items.
+
+- [#6895](https://github.com/MoonshotAI/kimi-code/pull/6895) [`7782ced`](https://github.com/MoonshotAI/kimi-code/commit/7782ced9a34e67de6e842028925d69a35e54d2ea) Thanks [@RealKai42](https://github.com/RealKai42)! - Throw `KimiError` with its error code when a request that changes the goal, model, mode, or context of a session is refused, instead of the internal error type.
+
+- [#6216](https://github.com/MoonshotAI/kimi-code/pull/6216) [`424c7f7`](https://github.com/MoonshotAI/kimi-code/commit/424c7f78a62013223852d304081a4524f7953430) Thanks [@KevinWang15](https://github.com/KevinWang15)! - Include the OpenAI decoder fix that prevents duplicate reasoning text when providers return multiple reasoning fields.
+
+- [#7360](https://github.com/MoonshotAI/kimi-code/pull/7360) [`fb475a2`](https://github.com/MoonshotAI/kimi-code/commit/fb475a228d6f83b333fd29678214f2ecd5136bb2) Thanks [@sailist](https://github.com/sailist)! - Pass through native core finish reasons on legacy step completion events and read turn outcome helpers from the wire layer, keeping published SDK event structures compatible.
+
+- [#6909](https://github.com/MoonshotAI/kimi-code/pull/6909) [`ee50c0f`](https://github.com/MoonshotAI/kimi-code/commit/ee50c0ff920dc1a23916f9290bac5241eb5baac0) Thanks [@sailist](https://github.com/sailist)! - Introduce fold-based state reminders with `registerState`, step-boundary hook `order` and `StepStartingEvent.append` for in-step reminder delivery, and `turn.ending` / `Loop.setTools` primitives. Deliver available subagent types through the fold-driven `subagent_roles` `<system-reminder>` instead of the frozen `Agent` tool description, omit per-role tool listings, and retire the `subagents_change` delta notifier while keeping persisted snapshots replayable.
+
+- [#7152](https://github.com/MoonshotAI/kimi-code/pull/7152) [`f4766fb`](https://github.com/MoonshotAI/kimi-code/commit/f4766fbc9585b6fb0117f126ee38796d5ea10211) Thanks [@RealKai42](https://github.com/RealKai42)! - Store inline `data:` images and videos passed to `Session.prompt`, `Session.steer`, `Session.swarm`, and `Session.promptWithSkills` as session media attachments so session journals record `kimi-file://` references instead of base64 payloads. Add `Session.readAttachment(fileId)` to read back stored attachment bytes and metadata, and re-export `mediaExtensionForMime` from the lite entry.
+
+- [#6951](https://github.com/MoonshotAI/kimi-code/pull/6951) [`60e0daf`](https://github.com/MoonshotAI/kimi-code/commit/60e0daf1a29a7a47c5af131db907b5dcda6a5f87) Thanks [@RealKai42](https://github.com/RealKai42)! - Reopen a session after a takeover request closes its read-only copy, so later calls no longer fail with `session.not_found`.
+
+- [#6910](https://github.com/MoonshotAI/kimi-code/pull/6910) [`1ce1359`](https://github.com/MoonshotAI/kimi-code/commit/1ce1359e963be06bd8e2e2f4c8264fffeaf3c7c8) Thanks [@liruifengv](https://github.com/liruifengv)! - Rename `KimiAuthFacade.getTelemetryIdentity` to `resolveIdentity` and return `KimiTokenIdentity | null`.
+
+- [#7152](https://github.com/MoonshotAI/kimi-code/pull/7152) [`f4766fb`](https://github.com/MoonshotAI/kimi-code/commit/f4766fbc9585b6fb0117f126ee38796d5ea10211) Thanks [@RealKai42](https://github.com/RealKai42)! - Read full session journals incrementally during unbounded replay so journals larger than the maximum string length no longer fail to load.
+
+- [#6995](https://github.com/MoonshotAI/kimi-code/pull/6995) [`338f503`](https://github.com/MoonshotAI/kimi-code/commit/338f503b2ac7b41114f2e1f663775d4c0460c668) Thanks [@RealKai42](https://github.com/RealKai42)! - Report the directories that belong only to a session as `sessionAdditionalDirs`, warn with `additional-dirs-missing` about saved ones that no longer exist, and return only project directories from the workspace additional directory query.
+
+- [#6844](https://github.com/MoonshotAI/kimi-code/pull/6844) [`147e744`](https://github.com/MoonshotAI/kimi-code/commit/147e744c0c5d471303087dfcbbc47cb427f68cf3) Thanks [@sailist](https://github.com/sailist)! - `/init` now submits the AGENTS.md generation prompt directly to the main agent as a regular user turn instead of spawning a session-init subagent. The full prompt is echoed as a normal user message (live, on replay, and across session views) and can be undone like a typed prompt. `session.init()` resolves once the prompt is admitted; generation progress and completion are reported on the main agent's turn event stream, and cancelling the session cancels the `/init` turn through the normal turn cancellation path.
+
+- [#7035](https://github.com/MoonshotAI/kimi-code/pull/7035) [`2a5b027`](https://github.com/MoonshotAI/kimi-code/commit/2a5b02784e0e8629d36b47ffbc0682e413797a90) Thanks [@liruifengv](https://github.com/liruifengv)! - Add one engine shutdown sequence and use it from the server, the ACP server and the SDK. The SDK now also waits for pending session metadata writes and releases held session locks on close, and the ACP server waits for MCP OAuth flows to stop before the engine is disposed.
+
+- [#6895](https://github.com/MoonshotAI/kimi-code/pull/6895) [`7782ced`](https://github.com/MoonshotAI/kimi-code/commit/7782ced9a34e67de6e842028925d69a35e54d2ea) Thanks [@RealKai42](https://github.com/RealKai42)! - Add `configureDiagnosticLogs` so that a host can turn on the diagnostic log file.
+
+- [#7417](https://github.com/MoonshotAI/kimi-code/pull/7417) [`c2b1be2`](https://github.com/MoonshotAI/kimi-code/commit/c2b1be22914fd048968825fda0b0be2ba06328e2) Thanks [@liruifengv](https://github.com/liruifengv)! - Include separate project and session path lists in warnings about unavailable additional directories.
+
+- [#6895](https://github.com/MoonshotAI/kimi-code/pull/6895) [`7782ced`](https://github.com/MoonshotAI/kimi-code/commit/7782ced9a34e67de6e842028925d69a35e54d2ea) Thanks [@RealKai42](https://github.com/RealKai42)! - Start a new session with the agent named in `agentProfile`, and accept `agentFiles` when creating the harness. The per-session `agentFiles` option, which was never applied, is removed.
+
+- [#7328](https://github.com/MoonshotAI/kimi-code/pull/7328) [`41809c2`](https://github.com/MoonshotAI/kimi-code/commit/41809c288684c0936d03cdaeea44fd64834c76ab) Thanks [@RealKai42](https://github.com/RealKai42)! - In VS Code, picking a chat that is already open from History shows the whole conversation. It used to fail with "Session history is unavailable" or leave out the latest turns. A chat that is still answering can be opened in another panel once the answer is complete.
+
 ## 0.27.0
 
 ### Minor Changes
