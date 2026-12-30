@@ -5,6 +5,7 @@ import { deferred, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import { bash, batch, held, httpError, reply, say, streamError } from '@moonshot-ai/testkit/model';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import {
   CoreLoopEvent,
   IAgentFullCompactionService,
@@ -404,11 +405,13 @@ it('a message the prompt hook refuses ends once and leaves nothing behind', asyn
     triggerBlock: async () => undefined,
     fireAndForgetTrigger: async () => [],
   }));
-  submit('refused');
+  const put = vi.spyOn(session.get(ISessionMediaStore), 'put');
+  submit('refused', { content: [text('a'.repeat(25_000) + 'refused' + 'b'.repeat(25_000))] });
   submit('kept');
   model().script(held('answer', say('Fine.')));
   await model().hold('answer').reached();
   expect(asked()).toEqual([['kept']]);
+  expect(put).not.toHaveBeenCalled();
   expect(loop().cancel({ turnId: loop().snapshot().activeTurnId! - 1 })).toBe(false);
   model().hold('answer').release();
   await loop().settled();
@@ -455,6 +458,84 @@ it('a notice taken back before the model saw it is never sent, and one the model
   expect(asked()).toEqual([['active'], ['second notice']]);
   expect(heard).toEqual(['first notice taken back', 'second notice seen']);
   expect(told('aborted')).toMatchObject([{ promptId: 'first notice' }]);
+});
+
+it('saves long input in full and commits a Unicode-safe excerpt that survives resume', async () => {
+  await open();
+  model().script(say('Done.'));
+  const head = '先'.repeat(1_999);
+  const tail = '后'.repeat(1_999);
+  const input = head + '🚀' + 'x'.repeat(45_999) + '🚀' + tail;
+  await session.rpc.prompt({ input: [text(input), text('compare these')] });
+  await loop().settled();
+
+  const excerpt = asked()[0]![0]!;
+  const path = excerpt.match(/kimi-file:\/\/f_\w+/)?.[0];
+  expect(path).toBeDefined();
+  expect(excerpt).toContain(`${head}\n[User input excerpt. 46003 characters omitted. Use Read on ${path} for the full text.]\n${tail}`);
+  expect(excerpt).toContain('compare these');
+  await reopen();
+  expect(session.context.history()[0]?.content).toMatchObject([text(expect.stringContaining(path!)), text('compare these')]);
+  const saved = await session.get(ISessionMediaStore).get(path!);
+  expect(Buffer.from(saved!.bytes).toString()).toBe(input);
+});
+
+it('applies the same long input limit to queued and steered prompts, excluding skills and notifications', async () => {
+  await open();
+  const inline = 'a'.repeat(50_000);
+  const long = inline + 'b';
+  const skill = { ...review, text: long };
+  model().script(held('answer', say('First.')), say('Steered.'), say('Queued.'), say('Notice.'));
+  submit('active', { content: [text(inline)] });
+  await model().hold('answer').reached();
+  submit('queued', { content: [skill, text(long)], origin: withSkill });
+  await session.rpc.steer({ input: [text(long)] });
+  model().hold('answer').release();
+  await loop().settled();
+  submit('notice', { content: [text(long)], origin: { kind: 'injection', variant: 'tower_inbox_wake' } });
+  await loop().settled();
+
+  const requests = asked();
+  expect(requests[0]).toEqual([inline]);
+  expect(requests[1]?.at(-1)).toContain('Use Read on kimi-file://');
+  expect(requests[2]?.[0]).toContain(long);
+  expect(requests[2]?.[0]).toContain('Use Read on kimi-file://');
+  expect(requests[3]).toEqual([long]);
+});
+
+it('rejects long input if the attachment cannot be saved and never replays it', async () => {
+  await open();
+  const put = vi.spyOn(session.get(ISessionMediaStore), 'put').mockRejectedValueOnce(new Error('disk full'));
+  model().script(say('Sent.'));
+  submit('failed', { content: [text('x'.repeat(50_001))] });
+  await loop().settled();
+  expect(ended).toEqual(['failed']);
+  expect((await session.persistedWireRecords()).filter(({ type }) => type === 'turn.ended')).toMatchObject([
+    { reason: 'failed', promptIds: ['failed'], error: { message: 'Input not sent. Could not save the message.' } },
+  ]);
+  expect(asked()).toEqual([]);
+  expect(session.context.history()).toEqual([]);
+  submit('retry');
+  await loop().settled();
+  expect(asked()).toEqual([['retry']]);
+  expect(put).toHaveBeenCalledOnce();
+});
+
+it('does not replay a steered long input after a failed attachment write', async () => {
+  await open();
+  const put = vi.spyOn(session.get(ISessionMediaStore), 'put').mockRejectedValueOnce(new Error('disk full'));
+  model().script(held('answer', say('First.')), say('Retry.'));
+  submit('active');
+  await model().hold('answer').reached();
+  const { prompt_id } = await session.rpc.steer({ input: [text('x'.repeat(50_001))] });
+  model().hold('answer').release();
+  await loop().settled();
+  expect(asked()).toHaveLength(1);
+  expect(loop().promptSnapshot(prompt_id)?.state).toBe('cancelled');
+  submit('retry');
+  await loop().settled();
+  expect(asked().at(-1)?.at(-1)).toBe('retry');
+  expect(put).toHaveBeenCalledOnce();
 });
 
 it('images are checked against what the model accepts, also in messages sent into the running turn', async () => {

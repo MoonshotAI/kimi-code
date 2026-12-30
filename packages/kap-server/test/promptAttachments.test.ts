@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { getLiveSessionById, ISessionContext } from '@moonshot-ai/agent-core-v2';
 import { dataUrl, mp4Video, solidPng, startHttpFixture } from '@moonshot-ai/testkit/fixtures';
 import type { KapContentPart } from '@moonshot-ai/testkit/kap';
-import { say, type FakeModel } from '@moonshot-ai/testkit/model';
+import { call, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import { kapFixtures, type KapFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, onTestFinished, test as base } from 'vitest';
 
@@ -37,6 +37,25 @@ async function mediaSent(model: FakeModel, request: number, text: string): Promi
     return upload === undefined ? url : dataUrl(upload.fileContentType ?? '', await upload.fileBytes());
   }));
 }
+
+test('sends a long input excerpt and lets Read recover the omitted text after restart', async ({ kap, model }) => {
+  const input = 'x'.repeat(25_000) + '\nonly in the original\n' + 'y'.repeat(25_000);
+  model.script(say('Saved.'));
+  const session = await kap.createSession();
+  const submitted = await kap.prompt(session.id, input);
+  await kap.waitIdle(session.id);
+  expect(submitted['content']).toEqual([{ type: 'text', text: input }]);
+  const excerpt = model.request(0).texts('user')[0]!;
+  expect(excerpt).not.toContain('only in the original');
+  const path = excerpt.match(/kimi-file:\/\/f_\w+/)?.[0];
+  expect(path).toBeDefined();
+
+  await kap.restart();
+  model.script(call('Read', { path, line_offset: 2, n_lines: 1 }), say('Read it.'));
+  await kap.prompt(session.id, 'Read line 2.', { permissionMode: 'yolo' });
+  await kap.waitIdle(session.id);
+  expect(model.request(2).texts('tool').join('')).toContain('only in the original');
+});
 
 test('sends linked, inline and re-sent media to the model and shows them again after a restart', async ({ kap, model }) => {
   const photo = solidPng(4, 4);
