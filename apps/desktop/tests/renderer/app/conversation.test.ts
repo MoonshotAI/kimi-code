@@ -531,7 +531,7 @@ describe('a returning user with one project', () => {
       conversation()
         .queryAllByRole('button', { name: 'tide.txt' })
         .filter((row) => row.closest('[inert]:not([inert="false"])') === null);
-    const summary = () => conversation().queryByRole('button', { name: /Read 2 files/ });
+    const summary = () => conversation().queryByRole('button', { name: /Read 1 file/ });
     const folded = () => conversation().queryByRole('button', { name: /^(Work details|Worked )/ });
 
     running().model.script(read('tide.txt'), read('tide.txt'), say('The tide is high.'));
