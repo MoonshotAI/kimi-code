@@ -935,17 +935,19 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
       resetDiffState();
       if (existing) filesStore().clearFileDiff();
     }
-    if (options?.scope !== undefined) {
-      const sessionId = client.activeSessionId.value;
-      if (sessionId !== null) {
-        const resolvedRoot = root ?? sessionsStore().sessions.find((s) => s.id === sessionId)?.cwd;
-        changesStore().setScope(changesViewKey(sessionId, resolvedRoot), options.scope, {
+    const sessionId = client.activeSessionId.value;
+    if (sessionId !== null && (options?.scope !== undefined || options?.path !== undefined)) {
+      const resolvedRoot = root ?? sessionsStore().sessions.find((s) => s.id === sessionId)?.cwd;
+      const key = changesViewKey(sessionId, resolvedRoot);
+      if (options.scope !== undefined) {
+        changesStore().setScope(key, options.scope, {
           turnNumber: options.turnNumber ?? undefined,
           turnNumbers: options.turnNumbers,
           commitSha: options.commitSha ?? undefined,
           baseRef: options.baseRef ?? undefined,
         });
       }
+      if (options.path !== undefined) changesStore().panelStateOf(key).revealPath = options.path;
     }
     openTab('diff', root === undefined ? {} : { root } satisfies DiffTabPayload);
   }

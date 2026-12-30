@@ -12,6 +12,7 @@ import {
 import { destroyPanelSessionSnapshot, panelDraftContextKey, forkPanelBrowserTabs, usePanelTabs } from '../../../src/renderer/client/composables';
 import { sideChatDrafts } from '../../../src/renderer/client/client/sideChatDrafts';
 import { initClientApi } from '../../../src/renderer/client/client/api';
+import { changesStore, changesViewKey } from '../../../src/renderer/client/stores/changes';
 import { filesStore } from '../../../src/renderer/client/stores/files';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { showOnlyWorkspace } from '../../../src/renderer/client/testing/workspaceViews';
@@ -551,6 +552,20 @@ describe('usePanelTabs diff tab', () => {
     expect(panel.detailDiffMode.value).toBe('list');
     expect(clearFileDiff).toHaveBeenCalled();
     expect(fileActions.loadGitStatus).toHaveBeenCalledWith('session-1', { root: '/b' });
+  });
+
+  it('opens the diff tab on a turn with the file to reveal recorded for that view', () => {
+    const client = createClient();
+    const panel = createPanel(client);
+    const key = changesViewKey('session-1', '/a');
+    changesStore().$resetSession('session-1');
+
+    panel.openDiffDetail('/a', { scope: 'turn', turnNumber: 8, turnNumbers: [7, 8], path: '/a/src/x.ts' });
+
+    expect(panel.activeTab.value?.type).toBe('diff');
+    expect(changesStore().viewOf(key)).toMatchObject({ scope: 'turn', turnNumber: 8, turnNumbers: [7, 8] });
+    expect(changesStore().panelStateOf(key).revealPath).toBe('/a/src/x.ts');
+    expect(changesStore().panelStateOf(changesViewKey('session-1', '/b')).revealPath).toBeNull();
   });
 });
 

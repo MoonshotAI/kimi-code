@@ -10,6 +10,7 @@ export interface OpenChangesPanelOptions {
   turnNumbers?: readonly number[];
   commitSha?: string | null;
   baseRef?: string | null;
+  path?: string;
 }
 
 export interface PanelApi {
