@@ -33,7 +33,7 @@ export const indicators = {
 const casesPerFile = { background: 3, instrument: 8 };
 
 const reference = 'fba05fe11870560d3235453eb4bd5e4d0d66ae06';
-const packagedReference = 'kimi-code-desktop@1.8.1';
+const packagedReference = 'kimi-code-desktop@1.9.0';
 const windowsReference = '885e1d565921212b10caebe41b8043c803e9d0e0';
 const submitReference = '39d41cb5d02ed2e7d9297ba7da98bd97865019dd';
 const windowsCostReference = '2d85444334677e82ecf5dd7ae6a216e0bf38fa53';

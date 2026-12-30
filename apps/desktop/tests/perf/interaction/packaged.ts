@@ -49,9 +49,12 @@ export async function embeddedServer({ page }: PackagedApp, workspace: string) {
   // The address names the server too, but after a slow launch it no longer does.
   const origin = await page.evaluate(() => sessionStorage.getItem('kimi-desktop-server-origin'));
   if (!origin) throw new Error('The window does not name its server');
+  const health = `${origin}/api/v1/healthz`;
+  // Since 1.9.0 the server is a process of its own, and the window can be ready a moment before it.
+  await until('the server of the window', () => page.evaluate(url => fetch(url).then(response => response.ok, () => false), health), { timeoutMs: TIMEOUTS.server });
   const [request] = await Promise.all([
-    page.waitForRequest(item => item.url() === `${origin}/api/v1/healthz`),
-    page.evaluate(url => fetch(url).then(response => response.text()), `${origin}/api/v1/healthz`),
+    page.waitForRequest(item => item.url() === health),
+    page.evaluate(url => fetch(url).then(response => response.text()), health),
   ]);
   const { authorization = '' } = await request.allHeaders();
   const token = authorization.replace(/^Bearer /, '');
