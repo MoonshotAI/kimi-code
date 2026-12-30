@@ -35,6 +35,7 @@ import {
   type FakeModel,
   type Lane,
   type RequestFacts,
+  FAKE_PROVIDER_DEFAULTS,
 } from '@moonshot-ai/testkit/model';
 import { kapFixtures, type KapFixtures } from '@moonshot-ai/testkit/vitest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, test as base, vi } from 'vitest';
@@ -5764,60 +5765,59 @@ kapTest('streams live conversation deltas from core loop events across backoff a
   const streamFrames = socket.frames.filter((frame) =>
     frame['session_id'] === id && (frame.type.startsWith('turn.') || frame.type.startsWith('item.')),
   );
-  const reasoningFrame = streamFrames.find((frame) => frame.type === 'item.started' && (frame['item'] as KapItem).type === 'reasoning');
-  if (reasoningFrame === undefined) throw new Error('expected a streamed reasoning item before the retry');
-  const reasoningId = (reasoningFrame['item'] as KapItem).item_id;
-  const normalizeItemId = (value: unknown): string => value === reasoningId ? '<partial-reasoning>' : String(value);
+  const names = new Map(streamFrames.filter((frame) => frame.type === 'item.started' || frame.type === 'item.ended').map((frame) => {
+    const { item_id, type } = frame['item'] as KapItem;
+    return [item_id, type === 'reasoning' || type === 'assistant_message' ? type : item_id];
+  }));
+  const nameOf = (id: unknown): string => names.get(String(id)) ?? String(id);
+  const lineOf = (frame: KapFrame): unknown => {
+    if (frame.type === 'item.started') return `item.started:${nameOf((frame['item'] as KapItem).item_id)}`;
+    if (frame.type === 'item.ended') {
+      const item = frame['item'] as KapItem;
+      if (item.type === 'assistant_message') return `item.ended:assistant_message:${String(item['text'])}`;
+      return `item.ended:${item.type === 'user_message' ? item.type : nameOf(item.item_id)}`;
+    }
+    if (frame.type === 'item.removed') return `item.removed:${nameOf(frame['item_id'])}`;
+    if (frame.type === 'item.delta') return `item.delta:${nameOf(frame['item_id'])}:${String(frame['field'])}`;
+    if (frame.type === 'turn.updated') {
+      const step = frame['step'] as { outcome?: string } | undefined;
+      const retry = frame['retry'] as { attempt?: number } | undefined;
+      return { type: 'turn.updated', step: step?.outcome, retry: retry?.attempt };
+    }
+    return frame.type;
+  };
+  // The model decides how many deltas a reply takes, so deltas of one item in a row count once.
   const summarize = (frames: readonly KapFrame[]): unknown[] =>
-    frames.map((frame) => {
-      if (frame.type === 'item.started' || frame.type === 'item.ended') {
-        const item = frame['item'] as KapItem;
-        if (item.type === 'reasoning' && item.item_id === reasoningId) return `${frame.type}:<partial-reasoning>`;
-        if (item.type === 'assistant_message') return `${frame.type}:assistant_message:${String(item['text'])}`;
-        if (item.type === 'tool_call') return `${frame.type}:${item.item_id}`;
-        return `${frame.type}:${item.type}`;
-      }
-      if (frame.type === 'item.removed') return `item.removed:${normalizeItemId(frame['item_id'])}`;
-      if (frame.type === 'item.delta') return `item.delta:${normalizeItemId(frame['item_id'])}:${String(frame['field'])}`;
-      if (frame.type === 'turn.updated') {
-        const step = frame['step'] as { outcome?: string } | undefined;
-        const retry = frame['retry'] as { attempt?: number } | undefined;
-        return { type: 'turn.updated', step: step?.outcome, retry: retry?.attempt };
-      }
-      return frame.type;
-    });
+    frames.map(lineOf).filter((line, index, lines) => line !== lines[index - 1]);
 
   const secondTurnIndex = streamFrames.findIndex((frame) =>
     frame.type === 'turn.started' && (frame['turn'] as { ordinal?: number }).ordinal === 1,
   );
+  const answered = (text: string) => [
+    'item.started:reasoning',
+    'item.delta:reasoning:text',
+    'item.started:assistant_message',
+    'item.delta:assistant_message:text',
+    'item.ended:reasoning',
+    `item.ended:assistant_message:${text}`,
+    'item.updated',
+    { type: 'turn.updated', step: 'completed', retry: undefined },
+    'turn.ended',
+  ];
   expect(summarize(streamFrames.slice(0, secondTurnIndex))).toEqual([
     'turn.started',
     'item.ended:user_message',
-    'item.started:<partial-reasoning>',
-    'item.delta:<partial-reasoning>:text',
+    'item.started:reasoning',
+    'item.delta:reasoning:text',
     'item.started:call_partial_retry',
     'item.delta:call_partial_retry:input_text',
-    'item.delta:call_partial_retry:input_text',
-    'item.delta:call_partial_retry:input_text',
-    'item.removed:<partial-reasoning>',
+    'item.removed:reasoning',
     'item.removed:call_partial_retry',
     { type: 'turn.updated', step: undefined, retry: 1 },
     { type: 'turn.updated', step: undefined, retry: undefined },
-    'item.started:assistant_message:recovered after backoff',
-    'item.ended:assistant_message:recovered after backoff',
-    'item.updated',
-    { type: 'turn.updated', step: 'completed', retry: undefined },
-    'turn.ended',
+    ...answered('recovered after backoff'),
   ]);
-  expect(summarize(streamFrames.slice(secondTurnIndex))).toEqual([
-    'turn.started',
-    'item.ended:user_message',
-    'item.started:assistant_message:recovered after structure recovery',
-    'item.ended:assistant_message:recovered after structure recovery',
-    'item.updated',
-    { type: 'turn.updated', step: 'completed', retry: undefined },
-    'turn.ended',
-  ]);
+  expect(summarize(streamFrames.slice(secondTurnIndex))).toEqual(['turn.started', 'item.ended:user_message', ...answered('recovered after structure recovery')]);
 
   const restTurns = await kap.turns(id);
   expect(socket.turns(id)).toEqual(restTurns);
@@ -5949,7 +5949,7 @@ kapTest('a session whose saved model was removed opens with history and a model 
   model.script(say('after fallback'));
   await kap.prompt(session.id, 'after fallback', { model: 'testkit' });
   await kap.waitIdle(session.id);
-  expect(JSON.parse(model.requests().at(-1)!.rawBody).model).toBe('testkit-model');
+  expect(JSON.parse(model.requests().at(-1)!.rawBody).model).toBe(FAKE_PROVIDER_DEFAULTS.modelName);
 });
 
 kapTest('pushes missing_model to a connected client when the saved model is removed from the config', { timeout: 30_000 }, async ({ kap, model }) => {
@@ -6344,7 +6344,7 @@ slowEnvironmentTest('offers the MCP tools of the project in the first request of
   await kap.prompt(sessionId, 'hi');
   await kap.waitIdle(sessionId);
 
-  expect(model.requests()[0]!.tools).toContain('mcp__slow__echo');
+  expect(model.requests()[0]!.texts('user').join('\n'), 'the first request tells the model that it can load the tool').toContain('mcp__slow__echo');
 });
 
 const remoteAccountHome = mkdtempSync(join(tmpdir(), 'kimi-remote-account-'));

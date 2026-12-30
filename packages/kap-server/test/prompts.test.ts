@@ -413,8 +413,7 @@ describe('server-v2 /api/v1 prompts', () => {
       expect(queueInputs).toContain('p_second');
       const requests = model.requests('main');
       expect(requests.map((request) => request.userTextsSinceReply.at(-1))).toEqual(['First prompt', 'Second prompt']);
-      const firstBody = requests[0]?.body as { tools?: { function?: { name?: string } }[] } | undefined;
-      expect((firstBody?.tools ?? []).some((tool) => tool.function?.name === 'mcp__slow__lookup')).toBe(true);
+      expect(requests[0]?.texts('user').join('\n'), 'the first request tells the model that it can load the tool').toContain('mcp__slow__lookup');
       model.verify();
     } finally {
       releaseMcp();
