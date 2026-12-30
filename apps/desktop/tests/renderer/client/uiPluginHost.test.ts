@@ -33,6 +33,7 @@ import {
   configureUiPluginHostDelegates,
   dispatchPluginDeepLink,
   ensurePluginSessionCardFrame,
+  getPluginBrowserAudioConsent,
   openPluginPage,
   registerHostIframeWindow,
   registerSessionCardIframeWindow,
@@ -47,6 +48,7 @@ import {
   runPluginSlashCommand,
   searchPluginMentionSource,
   setActivePluginHostTarget,
+  setPluginBrowserAudioConsent,
   setSessionInfoPanelOpen,
   startUiPluginHost,
   syncUiPluginFromDevToolOutput,
@@ -3288,11 +3290,40 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
 
     const openBrowserCalls: Array<Record<string, unknown>> = [];
     const openExternalCalls: string[] = [];
+    const audioConfirmPrompts: Array<Record<string, unknown>> = [];
+    const mutedPlugins: string[] = [];
+    const simulatedOpenTabKeys = new Set<string>();
+    const simulatedUserMutedKeys = new Set<string>();
+    let simulatedPluginTabCount = 0;
+    let nextAudioConfirmDecision = false;
     let simulateWebFallback = false;
 
     configureUiPluginHostDelegates({
+      countPluginBrowserTabs: () => ({
+        count: simulatedPluginTabCount,
+        hasTabKey: (key) => simulatedOpenTabKeys.has(key),
+        isTabUserMuted: (key) => simulatedUserMutedKeys.has(key),
+      }),
+      confirmPluginBrowserAudio: async (input) => {
+        audioConfirmPrompts.push({ ...input });
+        return nextAudioConfirmDecision;
+      },
+      mutePluginBrowserTabs: (pid) => {
+        mutedPlugins.push(pid);
+      },
       openBrowser: async (input) => {
         openBrowserCalls.push({ ...input });
+        if (input.pluginTabKey) {
+          if (!simulatedOpenTabKeys.has(input.pluginTabKey)) {
+            simulatedOpenTabKeys.add(input.pluginTabKey);
+            simulatedPluginTabCount += 1;
+          }
+          if (input.clearUserMuteOverride) {
+            simulatedUserMutedKeys.delete(input.pluginTabKey);
+          }
+        } else if (!simulateWebFallback) {
+          simulatedPluginTabCount += 1;
+        }
         return simulateWebFallback ? { fallbackExternal: true } : { fallbackExternal: false };
       },
       openExternal: async (url) => {
@@ -3372,44 +3403,133 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
         }),
       ).toBe(false);
 
+      nextAudioConfirmDecision = false;
       await studioCtx.ui.openBrowser('http://127.0.0.1:49750/s/tok1', {
         tabKey: 'studio',
         title: 'Studio Workbench',
         muted: false,
       });
-      expect(openBrowserCalls).toEqual([
+      expect(audioConfirmPrompts).toEqual([
         {
+          pluginId: 'studio-plugin',
+          pluginDisplayName: 'Studio Plugin',
+          origin: 'http://127.0.0.1:49750',
           url: 'http://127.0.0.1:49750/s/tok1',
+          remuteOverride: false,
+        },
+      ]);
+      expect(getPluginBrowserAudioConsent('studio-plugin')).toBe('denied');
+      expect(openBrowserCalls[0]).toEqual({
+        url: 'http://127.0.0.1:49750/s/tok1',
+        pluginId: 'studio-plugin',
+        tabKey: 'studio',
+        pluginTabKey: 'studio-plugin:studio',
+        title: 'Studio Workbench',
+        activate: true,
+        muted: true,
+      });
+
+      await studioCtx.ui.openBrowser('http://127.0.0.1:49750/s/tok1/retry', {
+        tabKey: 'studio',
+        muted: false,
+      });
+      expect(audioConfirmPrompts).toHaveLength(1);
+      expect(openBrowserCalls[1]).toMatchObject({
+        url: 'http://127.0.0.1:49750/s/tok1/retry',
+        activate: true,
+        muted: true,
+      });
+
+      vi.useFakeTimers();
+      try {
+        vi.advanceTimersByTime(31_000);
+        nextAudioConfirmDecision = true;
+        await studioCtx.ui.openBrowser('http://127.0.0.1:49750/s/tok2', {
+          tabKey: 'studio',
+          title: 'Studio Workbench',
+          requestAudio: true,
+        });
+        expect(audioConfirmPrompts).toHaveLength(2);
+        expect(getPluginBrowserAudioConsent('studio-plugin')).toBe('granted');
+        expect(openBrowserCalls[2]).toEqual({
+          url: 'http://127.0.0.1:49750/s/tok2',
           pluginId: 'studio-plugin',
           tabKey: 'studio',
           pluginTabKey: 'studio-plugin:studio',
           title: 'Studio Workbench',
           activate: true,
           muted: false,
-        },
-      ]);
-      expect(openExternalCalls).toEqual([]);
+          clearUserMuteOverride: true,
+        });
 
-      await studioCtx.ui.openBrowser('http://localhost:49750/s/tok1/preview/1', {
-        tabKey: 'studio',
-        activate: false,
-        muted: true,
-      });
-      expect(openBrowserCalls[1]).toEqual({
-        url: 'http://localhost:49750/s/tok1/preview/1',
-        pluginId: 'studio-plugin',
-        tabKey: 'studio',
-        pluginTabKey: 'studio-plugin:studio',
-        activate: false,
-        muted: true,
-      });
+        await studioCtx.ui.openBrowser('http://localhost:49750/s/tok2/bg', {
+          tabKey: 'studio',
+          activate: false,
+          muted: false,
+        });
+        expect(audioConfirmPrompts).toHaveLength(2);
+        expect(openBrowserCalls[3]).toEqual({
+          url: 'http://localhost:49750/s/tok2/bg',
+          pluginId: 'studio-plugin',
+          tabKey: 'studio',
+          pluginTabKey: 'studio-plugin:studio',
+          activate: false,
+          muted: true,
+        });
 
-      simulateWebFallback = true;
-      await studioCtx.ui.openBrowser('https://docs.example.com/guide', {
-        tabKey: 'docs',
-        muted: false,
-      });
-      expect(openExternalCalls).toEqual(['https://docs.example.com/guide']);
+        simulatedUserMutedKeys.add('studio-plugin:studio');
+        nextAudioConfirmDecision = false;
+        await studioCtx.ui.openBrowser('http://127.0.0.1:49750/s/tok2/after-user-mute', {
+          tabKey: 'studio',
+          muted: false,
+        });
+        expect(audioConfirmPrompts).toHaveLength(3);
+        expect(audioConfirmPrompts[2]).toMatchObject({
+          pluginId: 'studio-plugin',
+          remuteOverride: true,
+        });
+        expect(openBrowserCalls[4]).toMatchObject({
+          url: 'http://127.0.0.1:49750/s/tok2/after-user-mute',
+          muted: true,
+        });
+
+        vi.advanceTimersByTime(11_000);
+        setPluginBrowserAudioConsent('studio-plugin', 'revoked');
+        expect(mutedPlugins).toEqual(['studio-plugin']);
+        await studioCtx.ui.openBrowser('http://127.0.0.1:49750/s/tok3', {
+          tabKey: 'studio',
+          muted: false,
+        });
+        expect(audioConfirmPrompts).toHaveLength(3);
+        expect(openBrowserCalls[5]).toMatchObject({
+          url: 'http://127.0.0.1:49750/s/tok3',
+          muted: true,
+        });
+
+        await studioCtx.ui.openBrowser('http://127.0.0.1:49750/tab-2', { tabKey: 'tab-2' });
+        await studioCtx.ui.openBrowser('http://127.0.0.1:49750/tab-3', { tabKey: 'tab-3' });
+        expect(simulatedPluginTabCount).toBe(3);
+
+        await expect(
+          studioCtx.ui.openBrowser('http://127.0.0.1:49750/tab-4', { tabKey: 'tab-4' }),
+        ).rejects.toThrow(/already has 3 open built-in browser tabs/);
+
+        await studioCtx.ui.openBrowser('http://127.0.0.1:49750/tab-2-reused', { tabKey: 'tab-2' });
+        expect(simulatedPluginTabCount).toBe(3);
+
+        await expect(
+          studioCtx.ui.openBrowser('http://127.0.0.1:49750/rate-exceeded', { tabKey: 'tab-2' }),
+        ).rejects.toThrow(/rate limit/);
+
+        vi.advanceTimersByTime(11_000);
+        simulateWebFallback = true;
+        await studioCtx.ui.openBrowser('https://docs.example.com/guide', {
+          tabKey: 'studio',
+        });
+        expect(openExternalCalls).toEqual(['https://docs.example.com/guide']);
+      } finally {
+        vi.useRealTimers();
+      }
     } finally {
       channel.port1.close();
       channel.port2.close();

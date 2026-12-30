@@ -10,6 +10,7 @@ import { asBrowserBounds, EMPTY_BROWSER_STATE, type BrowserBounds, type BrowserS
 import { browserDeviceViewBounds, type BrowserDeviceModeRequest } from '../../../shared/browser-device';
 import { createBrowserFocusRequest } from '../../lib/browserFocusRequest';
 import { registerBrowserOverlayMenu } from '../../lib/browserOverlayMenu';
+import { markBrowserTabUserMuted } from '../../lib/browserUserMuteState';
 import { getNativeBrowserBridge } from '../../lib/nativeBrowser';
 import { hasBrowserSeeThrough, setBrowserSeeThrough } from '../../lib/browserSeeThrough';
 import type { BrowserSettingsSection } from '../../../shared/browser-data';
@@ -353,13 +354,14 @@ const muteToggleLabel = computed(() =>
 async function toggleMute(): Promise<void> {
   if (bridge === null || state.value.url === '') return;
   localError.value = null;
+  const nextAction = isMuted.value ? 'unmute' : 'mute';
   try {
-    adoptState(
-      await bridge.browserTabCommand({
-        browserId: props.browserId,
-        action: isMuted.value ? 'unmute' : 'mute',
-      }),
-    );
+    const nextState = await bridge.browserTabCommand({
+      browserId: props.browserId,
+      action: nextAction,
+    });
+    markBrowserTabUserMuted(props.browserId, nextAction === 'mute');
+    adoptState(nextState);
   } catch (error) {
     localError.value = error instanceof Error ? error.message : String(error);
   }

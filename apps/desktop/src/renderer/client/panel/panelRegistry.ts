@@ -71,6 +71,7 @@ export interface BrowserTabPayload {
   browserId: string;
   customTitle?: string;
   pluginTabKey?: string;
+  pluginOwnerId?: string;
   controlled?: { leaseId: string; turnId: string; status: 'running' | 'paused' | 'unknown'; controller?: BrowserTabController };
   title?: string;
   favicon?: string;

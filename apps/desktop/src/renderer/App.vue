@@ -1072,6 +1072,33 @@ onMounted(() => {
       openPluginDetails: (pluginId) => {
         openPluginSettings(pluginId);
       },
+      countPluginBrowserTabs: (pluginId) =>
+        panelTabsRef.value?.countPluginBrowserTabs(pluginId) ?? {
+          count: 0,
+          hasTabKey: () => false,
+          isTabUserMuted: () => false,
+        },
+      mutePluginBrowserTabs: async (pluginId) => {
+        await panelTabsRef.value?.mutePluginBrowserTabs(pluginId);
+      },
+      confirmPluginBrowserAudio: async ({ pluginDisplayName, origin, remuteOverride }) =>
+        confirm({
+          title: t('settings.plugins.browserAudioConfirmTitle', { name: pluginDisplayName }),
+          message: t(
+            remuteOverride
+              ? 'settings.plugins.browserAudioRemuteConfirmMessage'
+              : 'settings.plugins.browserAudioConfirmMessage',
+            { name: pluginDisplayName, origin },
+          ),
+          confirmLabel: t('settings.plugins.browserAudioAllowAction'),
+          cancelLabel: t(
+            remuteOverride
+              ? 'settings.plugins.browserAudioKeepMutedAction'
+              : 'settings.plugins.browserAudioOpenMutedAction',
+          ),
+          variant: 'primary',
+          initialFocus: 'cancel',
+        }),
       openBrowser: async (input) => {
         if (!canUseNativeBrowser() || isMobile.value) {
           return { fallbackExternal: true };
@@ -1087,10 +1114,12 @@ onMounted(() => {
           return { fallbackExternal: true };
         }
         await panelTabsRef.value.openBrowserUrl(input.url, {
+          pluginOwnerId: input.pluginId,
           pluginTabKey: input.pluginTabKey,
           customTitle: input.title,
           activate: input.activate,
           muted: input.muted,
+          clearUserMuteOverride: input.clearUserMuteOverride,
         });
         return { fallbackExternal: false };
       },

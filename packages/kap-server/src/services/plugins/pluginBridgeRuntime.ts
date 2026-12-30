@@ -1714,6 +1714,7 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         if (typeof rest.title === 'string' && rest.title.trim()) payload.title = rest.title.trim().slice(0, 512);
         if (typeof rest.activate === 'boolean') payload.activate = rest.activate;
         if (typeof rest.muted === 'boolean') payload.muted = rest.muted;
+        if (typeof rest.requestAudio === 'boolean') payload.requestAudio = rest.requestAudio;
         return rpc('ui.openBrowser', payload, rOpts).then(() => undefined);
       },
       registerSessionCard(def) {

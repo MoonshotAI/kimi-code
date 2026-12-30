@@ -6,6 +6,11 @@ import type { Translator } from '../core/contracts';
 import { registerBrowserOverlayDialog } from '../lib/browserOverlayDialog';
 import { clonedBrowserTabPayload } from '../lib/browserTabClone';
 import type { BrowserTabAction } from '../lib/browserTabMenu';
+import {
+  clearBrowserTabUserMuted,
+  isBrowserTabUserMuted,
+  markBrowserTabUserMuted,
+} from '../lib/browserUserMuteState';
 import { getNativeBrowserBridge } from '../lib/nativeBrowser';
 
 export interface BrowserPanelHandle {
@@ -15,10 +20,12 @@ export interface BrowserPanelHandle {
 }
 
 export interface OpenBrowserUrlOptions {
+  pluginOwnerId?: string;
   pluginTabKey?: string;
   customTitle?: string;
   activate?: boolean;
   muted?: boolean;
+  clearUserMuteOverride?: boolean;
 }
 
 export function usePanelBrowserTabs(options: {
@@ -46,8 +53,14 @@ export function usePanelBrowserTabs(options: {
       })),
   );
   const browserStates = ref<Record<string, BrowserState>>({});
-  watch(browserBindings, bindings => {
+  watch(browserBindings, (bindings, prevBindings) => {
     const ids = new Set(bindings.map(binding => binding.tabId));
+    const liveBrowserIds = new Set(bindings.map(binding => binding.browserId));
+    for (const prev of prevBindings) {
+      if (!liveBrowserIds.has(prev.browserId)) {
+        clearBrowserTabUserMuted(prev.browserId);
+      }
+    }
     browserStates.value = Object.fromEntries(Object.entries(browserStates.value).filter(([id]) => ids.has(id)));
   });
   function onBrowserStateChange(tabId: string, state: BrowserState): void {
@@ -66,6 +79,7 @@ export function usePanelBrowserTabs(options: {
   onUnmounted(() => renameDialog.dispose());
 
   async function openBrowserUrl(url: string, openOptions?: OpenBrowserUrlOptions): Promise<void> {
+    const pluginOwnerId = openOptions?.pluginOwnerId?.trim() || undefined;
     const pluginTabKey = openOptions?.pluginTabKey?.trim() || undefined;
     const hasCustomTitle = openOptions?.customTitle !== undefined;
     const customTitle = openOptions?.customTitle?.trim().slice(0, 512) || undefined;
@@ -80,11 +94,18 @@ export function usePanelBrowserTabs(options: {
 
     if (tab && tab.payload !== undefined) {
       const prevPayload = tab.payload as BrowserTabPayload;
-      if (hasCustomTitle && prevPayload.customTitle !== customTitle) {
-        const nextPayload: BrowserTabPayload = { ...prevPayload, customTitle };
+      const needsPayloadUpdate =
+        (hasCustomTitle && prevPayload.customTitle !== customTitle) ||
+        (pluginOwnerId !== undefined && prevPayload.pluginOwnerId !== pluginOwnerId);
+      if (needsPayloadUpdate) {
+        const nextPayload: BrowserTabPayload = {
+          ...prevPayload,
+          ...(hasCustomTitle ? { customTitle } : {}),
+          ...(pluginOwnerId !== undefined ? { pluginOwnerId } : {}),
+        };
         if (typeof panel.updateTabPayload === 'function') {
           panel.updateTabPayload(tab.id, nextPayload);
-        } else {
+        } else if (hasCustomTitle) {
           panel.renameBrowserTab(tab.id, customTitle ?? '');
         }
       }
@@ -96,6 +117,7 @@ export function usePanelBrowserTabs(options: {
         browserId: createBrowserId(),
         ...(customTitle !== undefined ? { customTitle } : {}),
         ...(pluginTabKey !== undefined ? { pluginTabKey } : {}),
+        ...(pluginOwnerId !== undefined ? { pluginOwnerId } : {}),
       };
       tab = shouldActivate
         ? panel.openTab('browser', payload)
@@ -103,11 +125,21 @@ export function usePanelBrowserTabs(options: {
     }
 
     const browserId = (tab.payload as BrowserTabPayload).browserId;
+    if (openOptions?.clearUserMuteOverride) {
+      markBrowserTabUserMuted(browserId, false);
+    }
+    const effectiveMuted = !shouldActivate
+      ? true
+      : openOptions?.muted === false &&
+          isBrowserTabUserMuted(browserId) &&
+          openOptions?.clearUserMuteOverride !== true
+        ? true
+        : openOptions?.muted;
     await nextTick();
-    if (typeof openOptions?.muted === 'boolean') {
+    if (typeof effectiveMuted === 'boolean') {
       const state = await getNativeBrowserBridge()?.browserTabCommand({
         browserId,
-        action: openOptions.muted ? 'mute' : 'unmute',
+        action: effectiveMuted ? 'mute' : 'unmute',
       });
       if (state && panel.panelTabs.value.some((candidate) => candidate.id === tab!.id)) {
         browserStates.value[tab.id] = state;
@@ -118,6 +150,53 @@ export function usePanelBrowserTabs(options: {
       await handle.navigateTo(url);
     } else {
       await getNativeBrowserBridge()?.browserNavigate(browserId, url);
+    }
+  }
+
+  function countPluginBrowserTabs(pluginId: string): {
+    count: number;
+    hasTabKey: (pluginTabKey: string) => boolean;
+    isTabUserMuted: (pluginTabKey: string) => boolean;
+  } {
+    const owned = panel.panelTabs.value.filter((tab) => {
+      if (tab.type !== 'browser' || tab.payload === undefined) return false;
+      const p = tab.payload as BrowserTabPayload;
+      return p.pluginOwnerId === pluginId || p.pluginTabKey?.startsWith(`${pluginId}:`) === true;
+    });
+    return {
+      count: owned.length,
+      hasTabKey: (targetKey: string) =>
+        panel.panelTabs.value.some(
+          (tab) =>
+            tab.type === 'browser' &&
+            (tab.payload as BrowserTabPayload | undefined)?.pluginTabKey === targetKey,
+        ),
+      isTabUserMuted: (targetKey: string) => {
+        const hit = panel.panelTabs.value.find(
+          (tab) =>
+            tab.type === 'browser' &&
+            (tab.payload as BrowserTabPayload | undefined)?.pluginTabKey === targetKey,
+        );
+        const bid = (hit?.payload as BrowserTabPayload | undefined)?.browserId;
+        return bid ? isBrowserTabUserMuted(bid) : false;
+      },
+    };
+  }
+
+  async function mutePluginBrowserTabs(pluginId: string): Promise<void> {
+    const bridge = getNativeBrowserBridge();
+    if (!bridge) return;
+    const owned = panel.panelTabs.value.filter((tab) => {
+      if (tab.type !== 'browser' || tab.payload === undefined) return false;
+      const p = tab.payload as BrowserTabPayload;
+      return p.pluginOwnerId === pluginId || p.pluginTabKey?.startsWith(`${pluginId}:`) === true;
+    });
+    for (const tab of owned) {
+      const bid = (tab.payload as BrowserTabPayload).browserId;
+      const state = await bridge.browserTabCommand({ browserId: bid, action: 'mute' }).catch(() => undefined);
+      if (state && panel.panelTabs.value.some((candidate) => candidate.id === tab.id)) {
+        browserStates.value[tab.id] = state;
+      }
     }
   }
 
@@ -168,6 +247,9 @@ export function usePanelBrowserTabs(options: {
       return;
     }
     if (action === 'copy-url' || action === 'open-external' || action === 'mute' || action === 'unmute') {
+      if (action === 'mute' || action === 'unmute') {
+        markBrowserTabUserMuted(payload.browserId, action === 'mute');
+      }
       const state = await getNativeBrowserBridge()?.browserTabCommand({ browserId: payload.browserId, action });
       if (state && panel.panelTabs.value.some(tab => tab.id === tabId)) browserStates.value[tabId] = state;
       return;
@@ -211,6 +293,8 @@ export function usePanelBrowserTabs(options: {
     browserStates,
     onBrowserStateChange,
     openBrowserUrl,
+    countPluginBrowserTabs,
+    mutePluginBrowserTabs,
     openBrowserTab,
     onBrowserTabAction,
     browserShortcut,

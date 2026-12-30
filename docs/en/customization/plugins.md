@@ -555,10 +555,11 @@ Supported `options` fields:
 
 | Field | Description |
 | --- | --- |
-| `tabKey` | Stable reuse key scoped to the plugin; passing the same `tabKey` reuses and navigates the existing built-in browser tab instead of opening duplicates |
+| `tabKey` | Stable reuse key scoped to the plugin; passing the same `tabKey` reuses and navigates the existing built-in browser tab instead of opening duplicates (capped at 3 concurrent built-in browser tabs per plugin) |
 | `title` | Custom tab title |
-| `activate` | Whether to focus and switch to the built-in browser tab immediately (defaults to `true`) |
-| `muted` | Per-tab audio mute override; pass `false` to allow audio playback in that tab, `true` to mute it, or omit to keep the host default (users can also toggle sound from the built-in browser toolbar button at any time) |
+| `activate` | Whether to focus and switch to the built-in browser tab immediately (defaults to `true`); when `false`, background tabs are always kept muted |
+| `muted` / `requestAudio` | Page audio control; passing `muted: false` (or `requestAudio: true`) on a foreground tab prompts the user with a native confirmation dialog (`Allow sound` vs `Open muted`, revocable anytime in plugin settings, and never silently overrides a tab muted manually by the user) |
+
 ## Security Model
 
 Plugins have a limited loading scope. The following operations do not occur during installation or session startup:
