@@ -268,11 +268,9 @@ export const systemBridge: SystemBridge = {
     }
     return info;
   },
-  isScreenshotSupported: () => process.argv.includes('--kimi-screenshot-capture') && (
-    process.platform !== 'linux'
+  isScreenshotSupported: () => process.platform !== 'linux'
     || process.env['XDG_SESSION_TYPE']?.toLowerCase() === 'x11'
-    || process.env['WAYLAND_DISPLAY'] === undefined
-  ),
+    || process.env['WAYLAND_DISPLAY'] === undefined,
   captureScreenshot: async () => {
     const result = asScreenshotCaptureResult(await ipcRenderer.invoke('kimi:screenshot-capture'));
     return result ?? { status: 'error', reason: 'invalid screenshot-capture response' };

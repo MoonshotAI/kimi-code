@@ -1434,22 +1434,3 @@ it('advertises session links only when the main process passes the session link 
     expect(registered.api.sessionLinksSupported).toBe(true);
   } finally { process.argv = previous; }
 });
-
-it('advertises screenshot capture only when the main process passes the screenshot capture flag', async () => {
-  const previous = [...process.argv];
-  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
-  try {
-    Object.defineProperty(process, 'platform', { value: 'darwin' });
-    process.argv = previous.filter(value => value !== '--kimi-screenshot-capture');
-    vi.resetModules();
-    const unsupported = await import('../../../src/main/ipc/preload');
-    expect(unsupported.api.isScreenshotSupported()).toBe(false);
-    vi.resetModules();
-    process.argv.push('--kimi-screenshot-capture');
-    const supported = await import('../../../src/main/ipc/preload');
-    expect(supported.api.isScreenshotSupported()).toBe(true);
-  } finally {
-    process.argv = previous;
-    Object.defineProperty(process, 'platform', platform);
-  }
-});

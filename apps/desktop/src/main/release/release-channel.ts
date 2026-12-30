@@ -40,10 +40,6 @@ export function isPrPreviewChannelEnabled(version: string, isPackaged: boolean):
   return !isPackaged || isCanaryVersion(version) || isPreviewVersion(version);
 }
 
-export function isScreenshotCaptureSupported(isPackaged: boolean): boolean {
-  return isPackaged || process.env['KIMI_SCREENSHOT_FAKE_FRAME'] === '1';
-}
-
-export function isScreenshotShortcutEnabled(version: string): boolean {
-  return !isCanaryVersion(version) && !isPreviewVersion(version);
+export function isScreenshotShortcutEnabled(version: string, isPackaged: boolean): boolean {
+  return isPackaged && !isCanaryVersion(version) && !isPreviewVersion(version);
 }

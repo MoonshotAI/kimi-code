@@ -56,7 +56,7 @@ import { attachBrowserWindow, isBrowserOcclusionCapturingFocus } from '../browse
 import { attachBrowserAutomationWindow } from '../browser/browser-automation';
 import { attachBrowserOverlayWindow } from '../browser/browser-overlay';
 import { attachBrowserToastWindow } from '../browser/browser-toast';
-import { isPreviewVersion, isScreenshotCaptureSupported, windowsAppId } from '../release/release-channel';
+import { isPreviewVersion, windowsAppId } from '../release/release-channel';
 import { WindowViewStack, windowViewStack } from './window-view-stack';
 
 export * from './window-registry';
@@ -562,11 +562,7 @@ export function createWindow(): void {
     ...titleBarWindowOptions(process.platform, nativeTheme.shouldUseDarkColors, linuxNativeTitleBar),
   }, {
     preload: join(__dirname, 'preload.cjs'),
-    additionalArguments: [
-      '--kimi-native-overlay-host',
-      ...(deepLinkSchemeAvailable() ? ['--kimi-session-links'] : []),
-      ...(isScreenshotCaptureSupported(app.isPackaged) ? ['--kimi-screenshot-capture'] : []),
-    ],
+    additionalArguments: ['--kimi-native-overlay-host', ...(deepLinkSchemeAvailable() ? ['--kimi-session-links'] : [])],
     contextIsolation: true,
     nodeIntegration: false,
     sandbox: true,
