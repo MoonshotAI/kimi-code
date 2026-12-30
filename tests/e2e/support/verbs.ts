@@ -322,7 +322,7 @@ export const VERBS = {
   expectStopped: { on: ['tui', 'desktop', 'web'], absentBecause: NO_STOP_MARK_OVER_ACP, checksInterface: true },
   waitIdle: { on: SURFACES, checksInterface: false },
   expectContextUsage: { on: SURFACES, checksInterface: true },
-  expectRetrying: { on: ['tui', 'web', 'acp'], absentBecause: 'Desktop shows the attempt for only about two seconds and has no page sampler that records it, so a test process that stalls that long after sending would miss it and go red; Web reads it from its page samples, the terminal from its output and the editor from its notifications.', checksInterface: true },
+  expectRetrying: { on: SURFACES, checksInterface: true },
   waitForUsageUpdates: { on: ['acp'], absentBecause: 'This action waits for usage updates delivered to an ACP editor.', checksInterface: false },
   listEditorTasks: { on: ['acp'], absentBecause: 'Only the editor receives the /tasks list as an ACP prompt reply.', checksInterface: true },
   expectTool: { on: SURFACES, checksInterface: true },
@@ -769,6 +769,10 @@ export interface ApproveOptions {
 
 export type SwitchChoice = 'compact' | 'continue' | 'cancel';
 
+export interface RetryingOptions {
+  readonly still?: boolean;
+}
+
 export interface SwitchOptions<Choice extends SwitchChoice = SwitchChoice> {
   readonly asks: { readonly says: string; readonly choose: Choice };
 }
@@ -933,7 +937,7 @@ interface VerbSignatures {
   waitIdle(): Promise<void>;
   waitForUsageUpdates(count: number): Promise<void>;
   expectContextUsage(tokens: number): Promise<void>;
-  expectRetrying(attempt: number): Promise<void>;
+  expectRetrying(attempt: number, options?: RetryingOptions): Promise<void>;
   listEditorTasks(expected: readonly EditorTask[]): Promise<void>;
   expectTool(expectation: ToolExpectation): Promise<void>;
   expectReply(text: string): Promise<void>;

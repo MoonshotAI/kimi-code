@@ -31,6 +31,7 @@ import {
   PERMISSION_MODE_NAMES,
   PLAN_REVIEW_PENDING,
   QUESTION_PENDING,
+  type RetryingOptions,
   UnexpectedTranscriptText,
   waitOutcome,
   wantedOutput,
@@ -898,6 +899,7 @@ function goalState(screen: Screen): GoalState {
 
 const DEFAULT_WINDOW = FAKE_PROVIDER_DEFAULTS.maxContextSize;
 const TUI_RETRYING = /Retrying \((\d+)\/\d+\)/;
+const STILL_RETRYING_MS = 1_000;
 const TUI_RETRYING_ALL = /Retrying \((\d+)\/\d+\)/g;
 const RETRY_TAIL = 32;
 const VT_CONTROL = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
@@ -3762,7 +3764,22 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     this.queued = this.queued.filter((message) => message.text !== text);
   }
 
-  async expectRetrying(attempt: number): Promise<void> {
+  private async expectStillRetrying(attempt: number): Promise<void> {
+    let since: number | undefined;
+    const outcome = await this.wait(`the CLI to keep saying that it is making attempt ${attempt}`, (screen) => {
+      if (!screen.viewport.some((row) => TUI_RETRYING.exec(row)?.[1] === String(attempt))) {
+        if (since !== undefined) return 'gone' as const;
+        return this.turnOver(screen) ? ('over' as const) : undefined;
+      }
+      since ??= performance.now();
+      return performance.now() - since >= STILL_RETRYING_MS ? ('shown' as const) : undefined;
+    });
+    if (outcome === 'shown') return;
+    throw this.failure(`expectRetrying() wanted the CLI to keep saying that it is making attempt ${attempt}, but ${outcome === 'gone' ? 'the notice went away' : 'the turn ended without it'}.`, await this.read());
+  }
+
+  async expectRetrying(attempt: number, options: RetryingOptions = {}): Promise<void> {
+    if (options.still === true) return this.expectStillRetrying(attempt);
     const shown = (): boolean => this.retryNotices.some((notice) => TUI_RETRYING.exec(notice)?.[1] === String(attempt));
     const outcome = await this.wait(`the CLI to say it is making attempt ${attempt}`, (screen) => {
       for (const row of screen.viewport) {
