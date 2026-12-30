@@ -90,7 +90,7 @@ export class TowerMergeOp implements AgentCoreTool<TowerMergeInput> {
         after.missions.every(
           (mission) => mission.status === 'merged' || mission.status === 'abandoned',
         );
-      const cleanupLines = allClosed ? await closedWaveTeardownLines(store, this.tasks) : [];
+      const cleanupLines = await closedWaveTeardownLines(store, this.tasks);
       const teardownHint =
         'Every mission is now merged or abandoned — clean closed worktrees are cleaned automatically; remaining worktrees are ready for tower.teardown() (branches and .tower/comms/ are kept; dirty worktrees are protected).';
       if (status === 'noop') {
@@ -98,7 +98,7 @@ export class TowerMergeOp implements AgentCoreTool<TowerMergeInput> {
           `${args.branch} is a read-only survey with a zero-diff branch — mission marked merged, no git merge needed.`,
           allClosed
             ? [teardownHint, ...cleanupLines].join('\n')
-            : 'Continue with the remaining missions in Dependency Flow order.',
+            : ['Continue with the remaining missions in Dependency Flow order.', ...cleanupLines].join('\n'),
         ].join('\n'));
       }
       const lines = [
@@ -117,7 +117,10 @@ export class TowerMergeOp implements AgentCoreTool<TowerMergeInput> {
       } else if (allClosed) {
         lines.push(`The mission is now marked merged. ${teardownHint}`, ...cleanupLines);
       } else {
-        lines.push('The mission is now marked merged. Continue with the remaining missions in Dependency Flow order.');
+        lines.push(
+          'The mission is now marked merged. Continue with the remaining missions in Dependency Flow order.',
+          ...cleanupLines,
+        );
       }
       return textToolReturn(lines.join('\n'));
     });

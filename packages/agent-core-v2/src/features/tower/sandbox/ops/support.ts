@@ -66,28 +66,44 @@ export async function closedWaveTeardownLines(
 ): Promise<readonly string[]> {
   try {
     const state = await store.load();
-    if (
-      state.missions.length === 0 ||
-      state.missions.some((m) => m.status !== 'merged' && m.status !== 'abandoned')
-    ) {
-      return [];
-    }
-    const summary = await store.teardownClosedWave({ liveAgentIds: runningTowerAgentIds(tasks) });
+    const openMissions = state.missions.filter(
+      (m) => m.status !== 'merged' && m.status !== 'abandoned',
+    );
+    const allClosed = state.missions.length > 0 && openMissions.length === 0;
+    const liveAgentIds = runningTowerAgentIds(tasks);
+    const hasUnattendedOpenMission = openMissions.some(
+      (mission) =>
+        mission.status === 'blocked' ||
+        state.roster.agents.some(
+          (agent) =>
+            agent.kind === 'worker' &&
+            (agent.missionId === mission.id || agent.worktree === mission.worktree) &&
+            agent.diedAt !== undefined,
+        ),
+    );
+    const unattendedOpen = openMissions.length > 0 && liveAgentIds.size === 0 && hasUnattendedOpenMission;
+    if (!allClosed && !unattendedOpen) return [];
+
+    const summary = await store.teardownClosedWave({ liveAgentIds });
     const counts: string[] = [];
     if (summary.removed.length > 0) counts.push(`removed ${String(summary.removed.length)} worktree(s)`);
     if (summary.kept.length > 0) counts.push(`kept ${String(summary.kept.length)}`);
     if (summary.failed.length > 0) counts.push(`failed to remove ${String(summary.failed.length)}`);
+    const scope = allClosed
+      ? 'Wave complete'
+      : 'Closed worktrees only (remaining missions open without running agents)';
+    const keepNote = allClosed
+      ? 'branches and .tower/comms/ kept'
+      : 'open mission worktrees, branches and .tower/comms/ kept';
     const header =
       counts.length === 0
-        ? 'Wave complete — closed worktrees are already cleaned up (branches and .tower/comms/ kept).'
-        : `Wave complete — auto worktree cleanup: ${counts.join(', ')} (branches and .tower/comms/ kept).`;
+        ? `${scope} — closed worktrees already cleaned up (${keepNote}).`
+        : `${scope} — auto worktree cleanup: ${counts.join(', ')} (${keepNote}).`;
     const details = [
       ...summary.kept.map((item) => `kept ${item.worktree}: ${item.reason}`),
       ...summary.failed.map((item) => `failed ${item.worktree}: ${item.reason}`),
     ];
-    const shown = details
-      .slice(0, WAVE_TEARDOWN_DETAIL_LIMIT)
-      .map((line) => `- ${line}`);
+    const shown = details.slice(0, WAVE_TEARDOWN_DETAIL_LIMIT).map((line) => `- ${line}`);
     if (details.length > WAVE_TEARDOWN_DETAIL_LIMIT) {
       shown.push(
         `- …and ${String(details.length - WAVE_TEARDOWN_DETAIL_LIMIT)} more (all reasons in .tower/comms/log/activity.log; tower.teardown({ dry_run: true }) lists mission worktrees only)`,
@@ -96,7 +112,7 @@ export async function closedWaveTeardownLines(
     return [header, ...shown];
   } catch (error) {
     return [
-      `Wave complete — auto worktree cleanup warning (merge/mission status already saved): ${
+      `Auto worktree cleanup warning (merge/mission status already saved): ${
         error instanceof Error ? error.message : String(error)
       }. Run tower.teardown() manually to finish cleanup.`,
     ];

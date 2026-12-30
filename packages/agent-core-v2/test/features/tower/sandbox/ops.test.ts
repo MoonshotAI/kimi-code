@@ -2558,6 +2558,100 @@ describe('TowerMergeOp', () => {
       spy.mockRestore();
     }
   });
+
+  it('cleans closed clean worktrees when only a dead-worker open mission remains and no agents run', async () => {
+    await initViaTool();
+    await run(ix.createInstance(TowerPlanOp), {
+      missions: [
+        { title: 'Healthy merged', scope: ['src/ok/**'] },
+        { title: 'Crashed task', scope: ['src/crash/**'] },
+      ],
+    });
+    const store = new TowerStore(repo);
+    const state = await store.load();
+    const [m1, m2] = state.missions;
+    await store.addWorktree(m1!.worktree, m1!.branch, state.base);
+    await store.addWorktree(m2!.worktree, m2!.branch, state.base);
+    const wt1 = join(repo, '.tower/worktrees', m1!.worktree);
+    const wt2 = join(repo, '.tower/worktrees', m2!.worktree);
+    await commitFile(wt1, 'src/ok/a.ts', 'export const ok = 1;\n', 'ok work');
+    await commitFile(wt2, 'src/crash/b.ts', 'export const crash = 1;\n', 'crash work');
+    await store.updateMission('tower', m2!.id, { status: 'active' }, { silent: true });
+    await store.registerAgent({
+      name: 'w-crash',
+      kind: 'worker',
+      agentId: 'agent-crash',
+      missionId: m2!.id,
+      worktree: m2!.worktree,
+      spawnedAt: new Date().toISOString(),
+    });
+    await store.markAgentDied('agent-crash', 'failed', 'provider crash');
+    await store.updateMission('tower', m1!.id, { status: 'completed' }, { silent: true });
+    await store.submitReview('tower', {
+      target: m1!.branch,
+      status: 'clean',
+      merge: 'merge',
+      findings: 'none',
+      decision: 'ok',
+    });
+
+    const merged = await run(ix.createInstance(TowerMergeOp), { branch: m1!.branch });
+
+    expect(merged.isError).toBeFalsy();
+    expect(merged.output).toContain('auto worktree cleanup');
+    await expect(stat(wt1)).rejects.toThrow();
+    expect((await stat(wt2)).isDirectory()).toBe(true);
+    expect((await store.load()).missions.find((m) => m.id === m2!.id)?.status).toBe('active');
+  });
+
+  it('keeps mid-wave worktrees when remaining open mission has no dead worker even if closed one did', async () => {
+    await initViaTool();
+    await run(ix.createInstance(TowerPlanOp), {
+      missions: [
+        { title: 'First merged', scope: ['src/first/**'] },
+        { title: 'Still healthy', scope: ['src/live/**'] },
+      ],
+    });
+    const store = new TowerStore(repo);
+    const state = await store.load();
+    const [m1, m2] = state.missions;
+    await store.addWorktree(m1!.worktree, m1!.branch, state.base);
+    await store.addWorktree(m2!.worktree, m2!.branch, state.base);
+    const wt1 = join(repo, '.tower/worktrees', m1!.worktree);
+    await commitFile(wt1, 'src/first/a.ts', 'export const first = 1;\n', 'first work');
+    await store.registerAgent({
+      name: 'w-old',
+      kind: 'worker',
+      agentId: 'agent-old',
+      missionId: m1!.id,
+      worktree: m1!.worktree,
+      spawnedAt: new Date().toISOString(),
+    });
+    await store.markAgentDied('agent-old', 'failed', 'transient error retried by previous worker');
+    await store.registerAgent({
+      name: 'w-live',
+      kind: 'worker',
+      agentId: 'agent-live',
+      missionId: m2!.id,
+      worktree: m2!.worktree,
+      spawnedAt: new Date().toISOString(),
+    });
+    await store.updateMission('tower', m2!.id, { status: 'active' }, { silent: true });
+    await store.updateMission('tower', m1!.id, { status: 'completed' }, { silent: true });
+    await store.submitReview('tower', {
+      target: m1!.branch,
+      status: 'clean',
+      merge: 'merge',
+      findings: 'none',
+      decision: 'ok',
+    });
+
+    const merged = await run(ix.createInstance(TowerMergeOp), { branch: m1!.branch });
+
+    expect(merged.isError).toBeFalsy();
+    expect(merged.output).not.toContain('auto worktree cleanup');
+    expect((await stat(wt1)).isDirectory()).toBe(true);
+  });
 });
 
 describe('TowerRebaseOp', () => {
