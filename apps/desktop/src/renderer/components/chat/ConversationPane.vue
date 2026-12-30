@@ -19,7 +19,7 @@ import { Composer } from '../../features';
 import { WorkspaceTrustDialog } from '../../features';
 import ChatDock from './ChatDock.vue';
 import SessionInfoPanel from './SessionInfoPanel.vue';
-import SessionInfoLayoutMenu from './SessionInfoLayoutMenu.vue';
+import SessionInfoLayoutDialog from './SessionInfoLayoutDialog.vue';
 import { useSessionInfoLayout, useSessionInfoMotion } from '../../composables/useSessionInfoLayout';
 import { toHtmlEl, useTranscriptScrollBinding } from '../../composables/useTranscriptScroll';
 import { useTranscriptStabilityProbe } from '../../composables/useTranscriptStabilityProbe';
@@ -234,12 +234,12 @@ const {
   rightPanelOpen,
   eligible: sessionInfoEligible,
 });
-const sessionInfoLayoutMenuRef = ref<InstanceType<typeof SessionInfoLayoutMenu> | null>(null);
+const sessionInfoLayoutDialogRef = ref<InstanceType<typeof SessionInfoLayoutDialog> | null>(null);
 
 async function onCustomizeSessionInfo(anchor?: HTMLElement, returnFocus?: HTMLElement): Promise<void> {
   if (!sessionInfoVisible.value) toggleSessionInfo();
   await nextTick();
-  sessionInfoLayoutMenuRef.value?.openMenu({ anchor, returnFocus });
+  sessionInfoLayoutDialogRef.value?.openDialog({ anchor, returnFocus });
 }
 
 function onRejectTrust(): void {
@@ -1256,7 +1256,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
       </Transition>
     </div>
 
-    <SessionInfoLayoutMenu ref="sessionInfoLayoutMenuRef" />
+    <SessionInfoLayoutDialog ref="sessionInfoLayoutDialogRef" />
 
     <WorkspaceTrustDialog
       :open="showTrustDialog"

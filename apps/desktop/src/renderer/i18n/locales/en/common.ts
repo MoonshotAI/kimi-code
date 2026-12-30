@@ -2,6 +2,7 @@ export default {
   confirm: 'Confirm',
   cancel: 'Cancel',
   close: 'Close',
+  done: 'Done',
   clearSearch: 'Clear search',
   search: 'Search',
   noMatches: 'No matches',

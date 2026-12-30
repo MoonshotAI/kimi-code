@@ -32,7 +32,7 @@ import { IconResolverKey } from '../../src/renderer/ui';
 import { getIcon, type IconName } from '../../src/renderer/ui/icons/icons';
 import ChatHeader from '../../src/renderer/components/chat/ChatHeader.vue';
 import SessionInfoPanel from '../../src/renderer/components/chat/SessionInfoPanel.vue';
-import SessionInfoLayoutMenu from '../../src/renderer/components/chat/SessionInfoLayoutMenu.vue';
+import SessionInfoLayoutDialog from '../../src/renderer/components/chat/SessionInfoLayoutDialog.vue';
 import conversationPaneSource from '../../src/renderer/components/chat/ConversationPane.vue?raw';
 import sessionInfoPanelSource from '../../src/renderer/components/chat/SessionInfoPanel.vue?raw';
 
@@ -182,12 +182,12 @@ function mountIntegratedPanel(sessionId = 's1'): HTMLElement {
   document.body.append(host);
   const Root = defineComponent({
     setup() {
-      const layoutMenuRef = ref<InstanceType<typeof SessionInfoLayoutMenu> | null>(null);
+      const layoutDialogRef = ref<InstanceType<typeof SessionInfoLayoutDialog> | null>(null);
       return () => h('div', [
         h(ChatHeader, {
           sessionInfoEnabled: true,
           onCustomizeSessionInfo: (anchor?: HTMLElement, returnFocus?: HTMLElement) => {
-            void layoutMenuRef.value?.openMenu({ anchor, returnFocus });
+            void layoutDialogRef.value?.openDialog({ anchor, returnFocus });
           },
         }),
         h(SessionInfoPanel, {
@@ -199,7 +199,7 @@ function mountIntegratedPanel(sessionId = 's1'): HTMLElement {
           tabs: PANEL_TABS,
           available: AVAILABLE_TABS,
         }),
-        h(SessionInfoLayoutMenu, { ref: layoutMenuRef }),
+        h(SessionInfoLayoutDialog, { ref: layoutDialogRef }),
       ]);
     },
   });
@@ -211,12 +211,12 @@ function mountIntegratedPanel(sessionId = 's1'): HTMLElement {
   return host;
 }
 
-function menuEl(): HTMLElement | null {
-  return document.querySelector<HTMLElement>('[data-testid="session-info-layout-menu"]');
+function dialogEl(): HTMLElement | null {
+  return document.querySelector<HTMLElement>('.ui-dialog.sil-dialog');
 }
 
 function rowEl(key: string): HTMLElement {
-  const row = menuEl()?.querySelector<HTMLElement>(`[data-session-info-key="${key}"]`);
+  const row = dialogEl()?.querySelector<HTMLElement>(`[data-session-info-key="${key}"]`);
   if (!row) throw new Error(`Expected layout menu row ${key}`);
   return row;
 }
@@ -255,15 +255,15 @@ async function openFromKebab(): Promise<HTMLElement> {
   expect(trigger).not.toBeNull();
   expect(trigger!.textContent).toContain('自定义侧栏…');
   trigger!.click();
-  await vi.waitFor(() => expect(menuEl()).not.toBeNull());
-  return menuEl()!;
+  await vi.waitFor(() => expect(dialogEl()).not.toBeNull());
+  return dialogEl()!;
 }
 
 async function openFromContextMenu(): Promise<HTMLElement> {
   document.querySelector<HTMLButtonElement>('.ch-session-info')!
     .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
-  await vi.waitFor(() => expect(menuEl()).not.toBeNull());
-  return menuEl()!;
+  await vi.waitFor(() => expect(dialogEl()).not.toBeNull());
+  return dialogEl()!;
 }
 
 describe('session info layout order and storage rules', () => {
@@ -386,7 +386,7 @@ describe('session info layout menu and panel behavior', () => {
       ]);
     });
     expect(conversationPaneSource).toContain('@customize-session-info="onCustomizeSessionInfo"');
-    expect(conversationPaneSource).toContain('<SessionInfoLayoutMenu ref="sessionInfoLayoutMenuRef"');
+    expect(conversationPaneSource).toContain('<SessionInfoLayoutDialog ref="sessionInfoLayoutDialogRef"');
 
     const menu = await openFromContextMenu();
     const keys = Array.from(menu.querySelectorAll('.sil-row')).map(node =>
@@ -416,7 +416,7 @@ describe('session info layout menu and panel behavior', () => {
     expect(panelItemKeys(root)).toEqual([]);
 
     await openFromContextMenu();
-    const keys = Array.from(menuEl()!.querySelectorAll('.sil-row')).map(node =>
+    const keys = Array.from(dialogEl()!.querySelectorAll('.sil-row')).map(node =>
       node.getAttribute('data-session-info-key'),
     );
     expect(keys).toEqual(['folders', 'context', 'opened-tabs', 'available-tabs']);
@@ -436,15 +436,15 @@ describe('session info layout menu and panel behavior', () => {
     await vi.waitFor(() => expect(root.querySelectorAll('.sipc-section')).toHaveLength(2));
 
     const menu = await openFromKebab();
-    expect(menuEl()).toBe(menu);
+    expect(dialogEl()).toBe(menu);
     await vi.waitFor(() => expect(document.querySelector('[data-session-info-layout-trigger]')).toBeNull());
 
     clickMove('folders', 'down');
     await nextTick();
-    expect(menuEl()).not.toBeNull();
+    expect(dialogEl()).not.toBeNull();
     clickMove('folders', 'down');
     await nextTick();
-    expect(menuEl()).not.toBeNull();
+    expect(dialogEl()).not.toBeNull();
 
     const expected = [
       'context',
@@ -472,7 +472,7 @@ describe('session info layout menu and panel behavior', () => {
     rowSwitch('available-tabs').click();
     rowSwitch('card:ship-check:checks').click();
     await nextTick();
-    expect(menuEl()).not.toBeNull();
+    expect(dialogEl()).not.toBeNull();
     expect(panelItemKeys(root)).toEqual(['folders', 'context', 'card:sched-demo:tasks', 'opened-tabs']);
     expect(rowSwitch('available-tabs').getAttribute('aria-checked')).toBe('false');
     expect(rowSwitch('card:ship-check:checks').getAttribute('aria-checked')).toBe('false');
@@ -493,7 +493,7 @@ describe('session info layout menu and panel behavior', () => {
     rowEl('folders').querySelector<HTMLButtonElement>('.sil-row-main')!.click();
     await nextTick();
     expect(root.querySelector('.si-folders')).toBeNull();
-    expect(menuEl()).not.toBeNull();
+    expect(dialogEl()).not.toBeNull();
 
     rowEl('folders').querySelector<HTMLButtonElement>('.sil-row-main')!.click();
     await nextTick();
@@ -535,7 +535,7 @@ describe('session info layout menu and panel behavior', () => {
     expect(panelItemKeys(root)).toEqual(['folders', 'opened-tabs', 'available-tabs']);
     const savedHidden = JSON.parse(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout) ?? '{}') as { hidden?: string[] };
     expect(savedHidden.hidden).toEqual(['context']);
-    expect(menuEl()).not.toBeNull();
+    expect(dialogEl()).not.toBeNull();
 
     cleanLayout();
     await nextTick();
@@ -549,7 +549,7 @@ describe('session info layout menu and panel behavior', () => {
     expect(panelItemKeys(root)).toEqual(['folders', 'context', 'opened-tabs', 'available-tabs']);
     const savedAfterShow = JSON.parse(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout) ?? '{}') as { hidden?: string[] };
     expect(savedAfterShow.hidden ?? []).not.toContain('context');
-    expect(menuEl()).not.toBeNull();
+    expect(dialogEl()).not.toBeNull();
   });
 
   it('restores default order and all hidden items including context on reset', async () => {
@@ -573,7 +573,7 @@ describe('session info layout menu and panel behavior', () => {
     const resetBtn = document.querySelector<HTMLButtonElement>('[data-testid="session-info-reset-layout"]')!;
     resetBtn.click();
     await nextTick();
-    expect(menuEl()).not.toBeNull();
+    expect(dialogEl()).not.toBeNull();
     expect(panelItemKeys(root)).toEqual([
       'folders',
       'context',
@@ -605,18 +605,25 @@ describe('session info layout menu and panel behavior', () => {
     await nextTick();
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    await vi.waitFor(() => expect(menuEl()).toBeNull());
+    await vi.waitFor(() => expect(dialogEl()).toBeNull());
     expect(document.activeElement).toBe(sessionInfoBtn);
     expect(panelItemKeys(root)).toEqual(['opened-tabs', 'folders', 'context']);
 
     await openFromKebab();
     expect(rowSwitch('available-tabs').getAttribute('aria-checked')).toBe('false');
-    const keysInMenu = Array.from(menuEl()!.querySelectorAll('.sil-row'))
+    const keysInMenu = Array.from(dialogEl()!.querySelectorAll('.sil-row'))
       .map(node => node.getAttribute('data-session-info-key'));
     expect(keysInMenu.indexOf('opened-tabs')).toBeLessThan(keysInMenu.indexOf('folders'));
 
-    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    await vi.waitFor(() => expect(menuEl()).toBeNull());
+    const overlay = document.querySelector<HTMLElement>('.ui-dialog__overlay')!;
+    overlay.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(dialogEl()).toBeNull());
+    await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector<HTMLButtonElement>('.ch-act-more')));
+
+    await openFromContextMenu();
+    document.querySelector<HTMLButtonElement>('[data-testid="session-info-layout-done"]')!.click();
+    await vi.waitFor(() => expect(dialogEl()).toBeNull());
+    await vi.waitFor(() => expect(document.activeElement).toBe(sessionInfoBtn));
   });
 
   it('renders only real adjacent visible blocks so generic sibling rules draw single hairlines', async () => {
@@ -808,7 +815,7 @@ describe('session info layout drag interactions', () => {
   }
 
   function menuRowKeys(): string[] {
-    return Array.from(menuEl()!.querySelectorAll('.sil-row')).map(n => n.getAttribute('data-session-info-key') ?? '');
+    return Array.from(dialogEl()!.querySelectorAll('.sil-row')).map(n => n.getAttribute('data-session-info-key') ?? '');
   }
 
   it('requires moving past 4px and ignores plain grip clicks without touching storage or visibility', async () => {
@@ -830,7 +837,7 @@ describe('session info layout drag interactions', () => {
     await nextTick();
     expect(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout)).toBeNull();
     expect(rowSwitch('folders').getAttribute('aria-checked')).toBe('true');
-    expect(menuEl()).not.toBeNull();
+    expect(dialogEl()).not.toBeNull();
   });
 
   it('commits drop once on release with hidden rows in order and reorders panel without rebuilding other cards', async () => {
@@ -871,13 +878,13 @@ describe('session info layout drag interactions', () => {
     expect(saved.hidden).not.toContain('context');
     expect(panelItemKeys(root)).toEqual(['opened-tabs', 'folders', 'context', 'card:ship-check:checks', 'available-tabs']);
     expect(menuRowKeys()).toEqual(saved.order);
-    expect(menuEl()).not.toBeNull();
+    expect(dialogEl()).not.toBeNull();
     expect(document.querySelector('[data-testid="session-info-drag-ghost"]')).toBeNull();
     expect(document.querySelector('[data-testid="session-info-drop-indicator"]')).toBeNull();
     expect(root.querySelector('[data-plugin-card="ship-check:checks"]')).toBe(otherCardBefore);
   });
 
-  it('skips storage writes for in-place drops and cancels on Escape without closing popover', async () => {
+  it('skips storage writes for in-place drops and cancels drag on Escape without closing the dialog', async () => {
     const root = mountIntegratedPanel();
     await vi.waitFor(() => expect(panelItemKeys(root)).toEqual(['folders', 'context', 'opened-tabs', 'available-tabs']));
     await openFromContextMenu();
@@ -900,17 +907,17 @@ describe('session info layout drag interactions', () => {
     await nextTick();
     expect(document.querySelector('[data-testid="session-info-drag-ghost"]')).toBeNull();
     expect(document.querySelector('[data-testid="session-info-drop-indicator"]')).toBeNull();
-    expect(menuEl()!.querySelector('.is-drag-source')).toBeNull();
+    expect(dialogEl()!.querySelector('.is-drag-source')).toBeNull();
     expect(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout)).toBeNull();
     expect(menuRowKeys()).toEqual(['folders', 'context', 'opened-tabs', 'available-tabs']);
     expect(panelItemKeys(root)).toEqual(['folders', 'context', 'opened-tabs', 'available-tabs']);
-    expect(menuEl()).not.toBeNull();
+    expect(dialogEl()).not.toBeNull();
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    await vi.waitFor(() => expect(menuEl()).toBeNull());
+    await vi.waitFor(() => expect(dialogEl()).toBeNull());
   });
 
-  it('cancels drops outside list bounds and blocks outside mousedown from closing popover mid-drag', async () => {
+  it('cancels drops released over the dialog overlay without closing the dialog', async () => {
     const root = mountIntegratedPanel();
     await vi.waitFor(() => expect(panelItemKeys(root)).toEqual(['folders', 'context', 'opened-tabs', 'available-tabs']));
     await openFromContextMenu();
@@ -924,16 +931,17 @@ describe('session info layout drag interactions', () => {
     moveTo(start.x, 70);
     await nextTick();
     expect(document.querySelector('[data-testid="session-info-drop-indicator"]')).toBeNull();
-    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    const overlay = document.querySelector<HTMLElement>('.ui-dialog__overlay')!;
+    overlay.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
     await nextTick();
-    expect(menuEl()).not.toBeNull();
+    expect(dialogEl()).not.toBeNull();
 
     upAt(start.x, 70);
     await nextTick();
     expect(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout)).toBeNull();
     expect(menuRowKeys()).toEqual(['folders', 'context', 'opened-tabs', 'available-tabs']);
     expect(panelItemKeys(root)).toEqual(['folders', 'context', 'opened-tabs', 'available-tabs']);
-    expect(menuEl()).not.toBeNull();
+    expect(dialogEl()).not.toBeNull();
   });
 
   it('drags a hidden row to a new position and unhides it there', async () => {
@@ -961,7 +969,7 @@ describe('session info layout drag interactions', () => {
     rowSwitch('available-tabs').click();
     await nextTick();
     expect(panelItemKeys(root)).toEqual(['available-tabs', 'folders', 'context', 'opened-tabs']);
-    expect(menuEl()).not.toBeNull();
+    expect(dialogEl()).not.toBeNull();
   });
 
   it('moves rows with ArrowUp and ArrowDown on focused drag handles', async () => {
@@ -975,7 +983,7 @@ describe('session info layout drag interactions', () => {
     expect(menuRowKeys()).toEqual(['folders', 'context', 'available-tabs', 'opened-tabs']);
     expect(document.activeElement?.classList.contains('sil-grip')).toBe(true);
     expect(document.activeElement?.closest('.sil-row')?.getAttribute('data-session-info-key')).toBe('available-tabs');
-    expect(menuEl()).not.toBeNull();
+    expect(dialogEl()).not.toBeNull();
 
     grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
     await nextTick();
@@ -1014,7 +1022,7 @@ describe('session info layout drag interactions', () => {
     upAt(900, 104);
     await nextTick();
     expect(menuRowKeys()[0]).toBe('opened-tabs');
-    expect(menuEl()).not.toBeNull();
+    expect(dialogEl()).not.toBeNull();
   });
 
   it('auto-scrolls an overflowing list near its edge during drag and still cancels cleanly on Escape', async () => {
@@ -1031,7 +1039,7 @@ describe('session info layout drag interactions', () => {
     await nextTick();
     expect(document.querySelector('[data-testid="session-info-drag-ghost"]')).toBeNull();
     expect(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout)).toBeNull();
-    expect(menuEl()).not.toBeNull();
+    expect(dialogEl()).not.toBeNull();
   });
 });
 

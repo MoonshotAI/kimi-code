@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, IconButton, Menu, MenuItem, Switch } from '../../ui';
+import { Button, Dialog, Icon, IconButton, Switch } from '../../ui';
+import { SettingsRow, SettingsSection } from '../../features/settings/ui';
 import { useSessionInfoItemLayout } from '../../core/composables/useSessionInfoItemLayout';
 import {
   resolveDropIndex,
@@ -10,9 +11,8 @@ import {
 } from '../../core/lib/sessionInfoLayout';
 import { useUiPlugins } from '../../client/plugins';
 import { usePointerDragSession, type PointerDragStart } from '../../client/composables/usePointerDragSession';
-import { useAnchoredMenu } from '../../features';
 
-interface LayoutMenuRow {
+interface LayoutDialogRow {
   key: string;
   label: string;
   shown: boolean;
@@ -20,7 +20,7 @@ interface LayoutMenuRow {
   canMoveDown: boolean;
 }
 
-interface OpenMenuOptions {
+interface OpenDialogOptions {
   anchor?: HTMLElement;
   returnFocus?: HTMLElement;
 }
@@ -32,15 +32,12 @@ const { t } = useI18n();
 const { sessionCards } = useUiPlugins();
 const itemLayout = useSessionInfoItemLayout();
 
-const menuRef = ref<InstanceType<typeof Menu> | null>(null);
+const open = ref(false);
 const listRef = ref<HTMLElement | null>(null);
-const anchored = useAnchoredMenu(menuRef);
-const { open, menuStyle } = anchored;
 
 const cardKeys = computed(() => sessionCards.value.map(card => card.key));
 const orderedKeys = itemLayout.orderedKeys(cardKeys);
 const cardTitleByKey = computed(() => new Map(sessionCards.value.map(card => [card.key, card.title])));
-let returnFocusEl: HTMLElement | undefined;
 
 const draggingKey = ref<string | null>(null);
 const dropIndicatorTop = ref<number | null>(null);
@@ -71,15 +68,11 @@ function rowLabel(key: string): string {
   return cardTitleByKey.value.get(cardKey) ?? cardKey;
 }
 
-function rowShown(key: string): boolean {
-  return !itemLayout.isItemHidden(key);
-}
-
-const rows = computed<LayoutMenuRow[]>(() =>
+const rows = computed<LayoutDialogRow[]>(() =>
   orderedKeys.value.map((key, index) => ({
     key,
     label: rowLabel(key),
-    shown: rowShown(key),
+    shown: !itemLayout.isItemHidden(key),
     canMoveUp: index > 0,
     canMoveDown: index < orderedKeys.value.length - 1,
   })),
@@ -90,13 +83,13 @@ function setRowShown(key: string, shown: boolean): void {
 }
 
 function toggleRow(key: string): void {
-  setRowShown(key, !rowShown(key));
+  setRowShown(key, itemLayout.isItemHidden(key));
 }
 
 function rowElementForKey(key: string, selector = ''): HTMLElement | null {
-  const el = menuRef.value?.el;
-  if (!el) return null;
-  const row = Array.from(el.querySelectorAll<HTMLElement>('.sil-row')).find(
+  const list = listRef.value;
+  if (!list) return null;
+  const row = Array.from(list.querySelectorAll<HTMLElement>('.sil-row')).find(
     element => element.dataset.sessionInfoKey === key,
   );
   if (!row) return null;
@@ -264,77 +257,13 @@ async function onGripKeydown(event: KeyboardEvent, key: string): Promise<void> {
   rowElementForKey(key, '.sil-grip')?.focus();
 }
 
-function isDragActiveOrPending(): boolean {
-  return dragSession.active.value || dragSession.pending();
-}
-
-function onDocKeydownCapture(event: KeyboardEvent): void {
-  if (!open.value || event.key !== 'Escape' || event.isComposing) return;
-  if (isDragActiveOrPending()) return;
-  event.preventDefault();
-  event.stopPropagation();
-  closeMenu({ refocus: true });
-}
-
-function onDocMouseDownCapture(event: MouseEvent): void {
-  if (!open.value || !isDragActiveOrPending()) return;
-  if (menuRef.value?.el?.contains(event.target as Node)) return;
-  event.stopPropagation();
-}
-
-watch(open, (isOpen) => {
-  if (isOpen) {
-    document.addEventListener('keydown', onDocKeydownCapture, true);
-    document.addEventListener('mousedown', onDocMouseDownCapture, true);
-  } else {
-    document.removeEventListener('keydown', onDocKeydownCapture, true);
-    document.removeEventListener('mousedown', onDocMouseDownCapture, true);
-  }
-});
-
-onScopeDispose(() => {
-  stopAutoScroll();
-  dragSession.cancel();
-  document.removeEventListener('keydown', onDocKeydownCapture, true);
-  document.removeEventListener('mousedown', onDocMouseDownCapture, true);
-});
-
-async function openMenu(options?: OpenMenuOptions): Promise<void> {
-  const anchor = options?.anchor?.isConnected
-    ? options.anchor
-    : document.querySelector<HTMLElement>('.ch-session-info');
-  returnFocusEl =
-    options?.returnFocus ??
-    options?.anchor ??
-    (document.activeElement instanceof HTMLElement ? document.activeElement : undefined);
-  const rect = anchor?.getBoundingClientRect();
-  const sidebarEl = document.querySelector<HTMLElement>('aside.session-info');
-  const sidebarRect = sidebarEl?.getBoundingClientRect();
-  const alignRightTo = sidebarRect ? sidebarRect.left - 8 : rect ? rect.right : undefined;
-  const x = rect ? rect.left : Math.max(8, window.innerWidth - 300);
-  const y = sidebarRect ? sidebarRect.top + 8 : rect ? rect.bottom + 8 : 56;
-  await anchored.place(x, y, {
-    alignRightTo,
-    flipAboveGap: rect ? rect.height + 8 : 0,
-  });
-  await nextTick();
-  if (open.value) menuRef.value?.el?.focus();
-}
-
-function closeMenu(options?: { refocus?: boolean }): void {
-  dragSession.cancel();
-  const target = returnFocusEl;
-  anchored.close();
-  if (options?.refocus && target?.isConnected) target.focus();
-}
-
-function onMenuKeydown(event: KeyboardEvent): void {
+function onListKeydown(event: KeyboardEvent): void {
   if (event.isComposing || event.defaultPrevented) return;
   if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
   if (event.target instanceof HTMLElement && event.target.closest('.sil-grip')) return;
-  const el = menuRef.value?.el;
-  if (!el) return;
-  const rowEls = Array.from(el.querySelectorAll<HTMLElement>('.sil-row'));
+  const list = listRef.value;
+  if (!list) return;
+  const rowEls = Array.from(list.querySelectorAll<HTMLElement>('.sil-row'));
   const currentIndex = rowEls.findIndex(row => row.contains(document.activeElement));
   if (currentIndex < 0) return;
   const nextIndex = Math.min(
@@ -346,36 +275,73 @@ function onMenuKeydown(event: KeyboardEvent): void {
   rowEls[nextIndex]?.querySelector<HTMLButtonElement>('.sil-row-main')?.focus();
 }
 
-defineExpose({ openMenu, closeMenu, isOpen: open });
+function closeDialog(): void {
+  stopAutoScroll();
+  dragSession.cancel();
+  open.value = false;
+}
+
+function onDialogOpenChange(next: boolean): void {
+  if (next) {
+    open.value = true;
+    return;
+  }
+  closeDialog();
+}
+
+async function openDialog(options?: OpenDialogOptions): Promise<void> {
+  const trigger =
+    options?.returnFocus?.isConnected ? options.returnFocus
+      : options?.anchor?.isConnected ? options.anchor
+        : document.querySelector<HTMLElement>('.ch-session-info');
+  // Focus the trigger before opening so Dialog records it as previouslyFocused
+  // and restores focus there on close (Esc, overlay, close button, Done).
+  trigger?.focus();
+  open.value = true;
+  await nextTick();
+}
+
+watch(open, (isOpen) => {
+  if (isOpen) return;
+  stopAutoScroll();
+  dragSession.cancel();
+});
+
+onScopeDispose(() => {
+  stopAutoScroll();
+  dragSession.cancel();
+});
+
+defineExpose({ openDialog, closeDialog, isOpen: open });
 </script>
 
 <template>
-  <Teleport to="body">
-    <Transition name="ui-menu-pop">
-      <Menu
-        v-if="open"
-        ref="menuRef"
-        class="ui-menu-floating sil-menu"
-        :class="{ 'is-dragging': draggingKey !== null }"
-        role="dialog"
-        :register="false"
-        :aria-label="t('header.sessionInfoLayoutTitle')"
-        :style="menuStyle"
-        tabindex="-1"
-        data-testid="session-info-layout-menu"
-        @click.stop
-        @contextmenu.prevent.stop
-        @keydown="onMenuKeydown"
-      >
-        <div class="sil-header">{{ t('header.sessionInfoLayoutTitle') }}</div>
-        <div ref="listRef" class="sil-list" :class="{ 'is-dragging': draggingKey !== null }">
-          <div
-            v-for="row in rows"
-            :key="row.key"
-            class="sil-row"
-            :class="{ 'is-hidden-item': !row.shown, 'is-drag-source': draggingKey === row.key }"
-            :data-session-info-key="row.key"
-          >
+  <Dialog
+    :open="open"
+    :title="t('header.sessionInfoLayoutTitle')"
+    :description="t('header.sessionInfoLayoutDesc')"
+    size="md"
+    panel-class="sil-dialog"
+    initial-focus="[data-testid='session-info-layout-done']"
+    @update:open="onDialogOpenChange"
+  >
+    <div
+      ref="listRef"
+      class="sil-list"
+      :class="{ 'is-dragging': draggingKey !== null }"
+      data-testid="session-info-layout-list"
+      @keydown="onListKeydown"
+    >
+      <SettingsSection>
+        <SettingsRow
+          v-for="row in rows"
+          :key="row.key"
+          lines="one"
+          class="sil-row"
+          :class="{ 'is-hidden-item': !row.shown, 'is-drag-source': draggingKey === row.key }"
+          :data-session-info-key="row.key"
+        >
+          <template #lead>
             <button
               type="button"
               class="sil-grip"
@@ -387,65 +353,78 @@ defineExpose({ openMenu, closeMenu, isOpen: open });
             >
               <Icon name="grip" size="sm" />
             </button>
-            <button
-              type="button"
-              class="sil-row-main"
-              :aria-pressed="row.shown"
-              :aria-label="row.label"
-              @click="toggleRow(row.key)"
+          </template>
+          <button
+            type="button"
+            class="sil-row-main"
+            :aria-pressed="row.shown"
+            :aria-label="row.label"
+            @click="toggleRow(row.key)"
+          >
+            <span class="sil-row-name">{{ row.label }}</span>
+          </button>
+          <template #trail>
+            <IconButton
+              size="sm"
+              class="sil-move-btn sil-move-up"
+              :label="t('header.sessionInfoMoveUp')"
+              :tooltip="t('header.sessionInfoMoveUp')"
+              :disabled="!row.canMoveUp"
+              @click.stop="moveRow(row.key, 'up')"
             >
-              <span class="sil-row-name">{{ row.label }}</span>
-            </button>
-            <div class="sil-row-actions">
-              <IconButton
-                size="sm"
-                class="sil-move-btn sil-move-up"
-                :label="t('header.sessionInfoMoveUp')"
-                :tooltip="t('header.sessionInfoMoveUp')"
-                :disabled="!row.canMoveUp"
-                @click.stop="moveRow(row.key, 'up')"
-              >
-                <Icon name="arrow-up" size="sm" />
-              </IconButton>
-              <IconButton
-                size="sm"
-                class="sil-move-btn sil-move-down"
-                :label="t('header.sessionInfoMoveDown')"
-                :tooltip="t('header.sessionInfoMoveDown')"
-                :disabled="!row.canMoveDown"
-                @click.stop="moveRow(row.key, 'down')"
-              >
-                <Icon name="arrow-down" size="sm" />
-              </IconButton>
-              <Switch
-                class="sil-row-switch"
-                :model-value="row.shown"
-                :label="row.label"
-                @update:model-value="setRowShown(row.key, $event)"
-                @click.stop
-              />
-            </div>
-          </div>
-          <div
-            v-if="draggingKey !== null && dropIndicatorTop !== null"
-            class="sil-drop-indicator"
-            :style="{ top: `${dropIndicatorTop}px` }"
-            data-testid="session-info-drop-indicator"
-            aria-hidden="true"
-          />
-        </div>
-        <MenuItem separator />
-        <MenuItem
-          class="sil-reset-item"
+              <Icon name="arrow-up" size="sm" />
+            </IconButton>
+            <IconButton
+              size="sm"
+              class="sil-move-btn sil-move-down"
+              :label="t('header.sessionInfoMoveDown')"
+              :tooltip="t('header.sessionInfoMoveDown')"
+              :disabled="!row.canMoveDown"
+              @click.stop="moveRow(row.key, 'down')"
+            >
+              <Icon name="arrow-down" size="sm" />
+            </IconButton>
+            <Switch
+              class="sil-row-switch"
+              :model-value="row.shown"
+              :label="row.label"
+              @update:model-value="setRowShown(row.key, $event)"
+              @click.stop
+            />
+          </template>
+        </SettingsRow>
+      </SettingsSection>
+      <div
+        v-if="draggingKey !== null && dropIndicatorTop !== null"
+        class="sil-drop-indicator"
+        :style="{ top: `${dropIndicatorTop}px` }"
+        data-testid="session-info-drop-indicator"
+        aria-hidden="true"
+      />
+    </div>
+
+    <template #foot>
+      <div class="sil-foot">
+        <Button
+          class="sil-reset-btn"
+          variant="secondary"
+          icon="undo"
           data-testid="session-info-reset-layout"
           @click="resetLayout"
         >
-          <Icon name="undo" size="sm" />
-          <span>{{ t('header.sessionInfoResetLayout') }}</span>
-        </MenuItem>
-      </Menu>
-    </Transition>
-  </Teleport>
+          {{ t('header.sessionInfoResetLayout') }}
+        </Button>
+        <Button
+          variant="primary"
+          data-testid="session-info-layout-done"
+          @click="closeDialog"
+        >
+          {{ t('common.done') }}
+        </Button>
+      </div>
+    </template>
+  </Dialog>
+
   <Teleport to="body">
     <div
       v-if="draggingKey !== null && ghostPoint !== null"
@@ -461,55 +440,28 @@ defineExpose({ openMenu, closeMenu, isOpen: open });
 </template>
 
 <style scoped>
-.sil-menu.ui-menu {
-  width: 284px;
-  box-sizing: border-box;
-  max-height: calc(100vh - 32px);
-  padding: var(--menu-pad);
-  user-select: none;
-}
-.sil-menu:focus { outline: none; }
-.sil-header {
-  flex: none;
-  padding: var(--space-1-5) var(--space-2) var(--space-1);
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  line-height: 18px;
-}
 .sil-list {
   position: relative;
-  flex: 0 1 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-height: 0;
-  max-height: 336px;
+  max-height: min(420px, calc(100vh - 280px));
   overflow-y: auto;
+  user-select: none;
 }
 .sil-list.is-dragging { cursor: grabbing; }
-.sil-row {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 34px;
-  padding: 1px var(--space-1-5) 1px var(--space-1);
-  border-radius: var(--radius-menu-item);
-}
-.sil-row:hover { background: var(--color-hover); }
+.sil-row { gap: var(--space-3); }
 .sil-row.is-drag-source { opacity: 0.35; }
 .sil-grip {
   flex: none;
   width: 20px;
-  height: 28px;
+  height: 24px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  margin-left: calc(-1 * var(--space-1));
   padding: 0;
   border: 0;
   border-radius: var(--radius-xs);
   background: transparent;
-  color: var(--color-text-muted);
+  color: var(--color-text-faint);
   cursor: grab;
   touch-action: none;
 }
@@ -520,23 +472,23 @@ defineExpose({ openMenu, closeMenu, isOpen: open });
 .sil-grip.is-dragging { cursor: grabbing; }
 .sil-row.is-hidden-item .sil-grip { color: var(--color-text-faint); opacity: 0.6; }
 .sil-row-main {
-  flex: 1;
-  min-width: 0;
   display: flex;
   align-items: center;
-  padding: 5px var(--space-1) 5px var(--space-1-5);
+  min-width: 0;
+  width: 100%;
+  padding: 0;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--color-text);
   font-family: var(--font-ui);
-  font-size: var(--text-sm);
-  line-height: 20px;
+  font-size: var(--text-base);
+  line-height: var(--leading-settings-body);
   text-align: left;
   cursor: pointer;
 }
 .sil-row-main:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
-.sil-row.is-hidden-item .sil-row-name { color: var(--color-text-muted); }
+.sil-row.is-hidden-item .sil-row-name { color: var(--color-text-quaternary); }
 .sil-row-name {
   flex: 1;
   min-width: 0;
@@ -544,20 +496,19 @@ defineExpose({ openMenu, closeMenu, isOpen: open });
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.sil-row-actions {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
 .sil-move-btn :deep(svg) { width: 14px; height: 14px; }
 .sil-row-switch { margin-left: var(--space-1); }
-.sil-menu :deep(.ui-menu-sep) { flex: none; }
-.sil-menu .sil-reset-item { flex: none; }
+.sil-foot {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: var(--space-2);
+}
+.sil-reset-btn { margin-inline-end: auto; }
 .sil-drop-indicator {
   position: absolute;
-  left: var(--space-2);
-  right: var(--space-2);
+  left: 0;
+  right: 0;
   z-index: 3;
   height: 2px;
   border-radius: var(--radius-full);
@@ -568,7 +519,7 @@ defineExpose({ openMenu, closeMenu, isOpen: open });
   position: fixed;
   top: 0;
   left: 0;
-  z-index: var(--z-max, 2000);
+  z-index: calc(var(--z-max, 2000) + 20);
   max-width: 224px;
   display: flex;
   align-items: center;
