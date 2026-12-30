@@ -14,6 +14,7 @@ import { GutterContainer } from '#/tui/components/chrome/gutter-container';
 import { StickyUserMessageComponent } from '#/tui/components/messages/sticky-user-message';
 import { TranscriptView } from '#/tui/components/messages/transcript-view';
 import type { WheelScrollLines } from '#/tui/config';
+import { DEFAULT_LOCALE, setLocale } from '#/tui/i18n';
 import { createTUIState, type KimiTUIOptions } from '#/tui/kimi-tui';
 import { mountFooter } from '#/tui/tui-state';
 import type { AppState } from '#/tui/types';
@@ -337,6 +338,39 @@ describe('createTUIState', () => {
     }
   });
 
+  it('labels the fullscreen search bar in Chinese', async () => {
+    setLocale('zh');
+    const state = createTUIState({
+      initialAppState: { ...fakeInitialAppState(), tuiMode: 'fullscreen' },
+      startup: { continueLast: false, yolo: false, auto: false, plan: false },
+    });
+    const vt = new VirtualTerminal(100, 12);
+    (state.ui as { terminal: Terminal }).terminal = vt;
+    onTestFinished(() => {
+      state.ui.stop();
+      setLocale(DEFAULT_LOCALE);
+    });
+    const screen = async () => {
+      await vt.waitForRender();
+      return vt.getViewport().join('\n');
+    };
+    state.transcriptContainer.addChild(new Text('needle line', 0, 0));
+    mountFooter(state);
+    state.editorContainer.addChild(state.editor);
+    state.ui.setFocus(state.editor);
+    state.ui.start();
+    await vt.waitForRender();
+
+    vt.sendInput('\u0006');
+    expect(await screen()).toContain('搜索对话内容');
+
+    vt.sendInput('needle');
+    expect(await screen()).toMatch(/↑ 上一个.*↓ 下一个/);
+
+    vt.sendInput('zzz');
+    expect(await screen()).toContain('没有匹配项');
+  });
+
   it('lets fullscreen screen-takeover viewers receive Ctrl+F and opens search on Caps Lock Ctrl+F', async () => {
     const state = createTUIState({
       initialAppState: { ...fakeInitialAppState(), tuiMode: 'fullscreen' },
@@ -388,6 +422,52 @@ describe('createTUIState', () => {
       vt.sendInput('\u0006');
       await vt.waitForRender();
       expect(vt.getViewport().some((line) => line.includes('Find in transcript'))).toBe(true);
+    } finally {
+      state.ui.stop();
+    }
+  });
+
+  it('routes typing to the viewer while a fullscreen screen takeover lasts, and to the editor again once it ends', async () => {
+    const state = createTUIState({
+      initialAppState: { ...fakeInitialAppState(), tuiMode: 'fullscreen' },
+      startup: { continueLast: false, yolo: false, auto: false, plan: false },
+    });
+    const vt = new VirtualTerminal(100, 12);
+    (state.ui as { terminal: Terminal }).terminal = vt;
+    state.transcriptContainer.addChild(new Text('needle line', 0, 0));
+    mountFooter(state);
+    state.editorContainer.addChild(state.editor);
+    state.ui.setFocus(state.editor);
+    state.ui.start();
+
+    try {
+      await vt.waitForRender();
+      vt.sendInput('ab');
+      await vt.waitForRender();
+
+      const viewerInputs: string[] = [];
+      const viewer = {
+        handleInput: (data: string) => {
+          viewerInputs.push(data);
+        },
+        render: () => ['takeover viewer'],
+        invalidate: () => {},
+      };
+      const takeover = beginScreenTakeover(state.ui, viewer);
+      state.ui.setFocus(viewer);
+      await vt.waitForRender();
+      vt.sendInput('v');
+      await vt.waitForRender();
+
+      endScreenTakeover(state.ui, takeover);
+      state.ui.setFocus(state.editor);
+      await vt.waitForRender();
+      vt.sendInput('cd');
+      await vt.waitForRender();
+
+      expect(viewerInputs).toEqual(['v']);
+      expect(state.editor.getText()).toBe('abcd');
+      expect(vt.getViewport().some((line) => line.includes('> abcd'))).toBe(true);
     } finally {
       state.ui.stop();
     }

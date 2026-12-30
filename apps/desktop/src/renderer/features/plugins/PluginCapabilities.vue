@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Skeleton } from '../../ui';
+import { Button, Icon, Skeleton } from '../../ui';
 import type { AppPluginCapabilities } from '../../core/api';
 import {
   isMcpAuthAuthorized,
@@ -14,8 +14,10 @@ import {
 import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
 import ExtensionRow from './ExtensionRow.vue';
 import McpAuthActions from './McpAuthActions.vue';
+import McpAuthLinkButton from './McpAuthLinkButton.vue';
 import McpAuthStatusBadge from './McpAuthStatusBadge.vue';
 import RowMenu, { type RowMenuItem } from './RowMenu.vue';
+import StatusBadge from './StatusBadge.vue';
 
 type McpServer = AppPluginCapabilities['mcpServers'][number];
 
@@ -26,6 +28,8 @@ const props = withDefaults(defineProps<{
   pluginId?: string;
   authorization?: Readonly<Record<string, McpAuthorizationViewState>>;
   authorizationError?: string;
+  hooksStatus?: { tone: 'success' | 'muted' | 'danger'; text: string };
+  hooksHint?: { kind: 'market' | 'active' | 'disabled' | 'untrusted'; text: string };
 }>(), {
   capabilities: undefined,
   loading: false,
@@ -33,6 +37,8 @@ const props = withDefaults(defineProps<{
   pluginId: undefined,
   authorization: () => ({}),
   authorizationError: undefined,
+  hooksStatus: undefined,
+  hooksHint: undefined,
 });
 
 const emit = defineEmits<{
@@ -41,17 +47,22 @@ const emit = defineEmits<{
   reset: [target: McpAuthorizationTarget];
   retry: [];
   retryCapabilities: [];
+  authorizeLocalProcess: [];
 }>();
 
 const { t } = useI18n();
+const hasBackend = computed(() => props.capabilities?.backend !== undefined);
 const hasMcpServers = computed(() => (props.capabilities?.mcpServers.length ?? 0) > 0);
 const hasSkills = computed(() => (props.capabilities?.skills.length ?? 0) > 0);
+const hasHooks = computed(() => (props.capabilities?.hooks?.length ?? 0) > 0);
 const visible = computed(() =>
   props.loading ||
   props.error !== undefined ||
   props.authorizationError !== undefined ||
+  hasBackend.value ||
   hasMcpServers.value ||
-  hasSkills.value,
+  hasSkills.value ||
+  hasHooks.value,
 );
 
 function authState(server: McpServer): McpAuthorizationViewState | undefined {
@@ -62,6 +73,11 @@ function authState(server: McpServer): McpAuthorizationViewState | undefined {
 function authVisible(server: McpServer): boolean {
   if (props.pluginId === undefined) return false;
   return isMcpAuthVisible(authState(server));
+}
+
+function waitingAuthUrl(server: McpServer): string | undefined {
+  const state = authState(server);
+  return state?.phase === 'waiting' ? state.authorizationUrl : undefined;
 }
 
 function authMenuItems(server: McpServer): RowMenuItem[] {
@@ -138,6 +154,21 @@ function confirmReset(): void {
       </Button>
     </div>
     <template v-else>
+      <section v-if="hasBackend && capabilities?.backend" class="plugin-capabilities__group">
+        <h5 class="plugin-capabilities__group-title">{{ t('settings.plugins.backend') }}</h5>
+        <ul class="plugin-capabilities__list">
+          <ExtensionRow
+            as="li"
+            variant="static"
+            icon="terminal"
+            :title="capabilities.backend.entry"
+            :description="t('settings.plugins.backendDesc')"
+            :clickable="false"
+            :hoverable="false"
+            wrap-title
+          />
+        </ul>
+      </section>
       <section v-if="hasMcpServers" class="plugin-capabilities__group">
         <h5 class="plugin-capabilities__group-title">{{ t('settings.plugins.mcp') }}</h5>
         <ul class="plugin-capabilities__list">
@@ -161,7 +192,10 @@ function confirmReset(): void {
               />
             </template>
             <template v-if="isMcpAuthInProgress(authState(server))" #detail>
-              <McpAuthStatusBadge :state="authState(server)!" />
+              <span class="plugin-capabilities__auth-progress">
+                <McpAuthStatusBadge :state="authState(server)!" />
+                <McpAuthLinkButton v-if="waitingAuthUrl(server)" :url="waitingAuthUrl(server)!" />
+              </span>
             </template>
             <template v-if="authVisible(server)" #actions>
               <RowMenu
@@ -173,7 +207,6 @@ function confirmReset(): void {
               <McpAuthActions
                 v-if="!isMcpAuthAuthorized(authState(server))"
                 :action-label="authState(server)?.phase === 'idle' ? t('plugins.authorize') : undefined"
-                :authorization-url="authState(server)?.phase === 'waiting' ? authState(server)?.authorizationUrl : undefined"
                 @action="authorize(server)"
               />
             </template>
@@ -195,6 +228,59 @@ function confirmReset(): void {
             :hoverable="false"
             wrap-title
           />
+        </ul>
+      </section>
+      <section v-if="hasHooks" class="plugin-capabilities__group" data-testid="plugin-hooks-group">
+        <div class="plugin-capabilities__hooks-header">
+          <div class="plugin-capabilities__hooks-heading">
+            <h5 class="plugin-capabilities__group-title">{{ t('settings.plugins.hooks') }}</h5>
+            <span class="ext-tag">{{ t('settings.plugins.hooksLocalTag') }}</span>
+          </div>
+          <StatusBadge v-if="hooksStatus" :tone="hooksStatus.tone" :text="hooksStatus.text" />
+        </div>
+        <p
+          v-if="hooksHint"
+          class="plugin-capabilities__hooks-hint"
+          :class="{ 'plugin-capabilities__hooks-hint--warning': hooksHint.kind === 'untrusted' }"
+        >
+          <Icon
+            :name="hooksHint.kind === 'untrusted' ? 'alert-triangle' : 'info'"
+            size="sm"
+            class="plugin-capabilities__hooks-hint-icon"
+          />
+          <span>{{ hooksHint.text }}</span>
+          <Button
+            v-if="hooksHint.kind === 'untrusted'"
+            size="xs"
+            variant="secondary"
+            data-testid="plugin-hooks-authorize-btn"
+            @click="emit('authorizeLocalProcess')"
+          >
+            {{ t('settings.plugins.authorizePermissions') }}
+          </Button>
+        </p>
+        <ul class="plugin-capabilities__list">
+          <ExtensionRow
+            v-for="(hook, index) in capabilities?.hooks"
+            :key="`${hook.event}:${hook.matcher ?? ''}:${hook.command}:${index}`"
+            as="li"
+            variant="static"
+            icon="hook"
+            :title="hook.event"
+            :clickable="false"
+            :hoverable="false"
+            wrap-title
+          >
+            <template #badge>
+              <span v-if="hook.matcher" class="plugin-capabilities__hook-matcher">{{ hook.matcher }}</span>
+              <span class="plugin-capabilities__hook-timeout">
+                {{ t('settings.plugins.hooksTimeout', { seconds: hook.timeout ?? 30 }) }}
+              </span>
+            </template>
+            <template #detail>
+              <span class="plugin-capabilities__hook-command" :title="hook.command">{{ hook.command }}</span>
+            </template>
+          </ExtensionRow>
         </ul>
       </section>
     </template>
@@ -237,10 +323,89 @@ function confirmReset(): void {
 }
 
 .plugin-capabilities__group-title {
+  margin: 0;
   color: var(--color-text);
   font-size: var(--text-base);
   font-weight: var(--weight-medium);
   line-height: 20px;
+}
+
+.plugin-capabilities__auth-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.plugin-capabilities__hooks-header,
+.plugin-capabilities__hooks-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.plugin-capabilities__hooks-header {
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 20px;
+}
+
+.plugin-capabilities__hooks-hint {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: 18px;
+}
+
+.plugin-capabilities__hooks-hint--warning {
+  color: var(--color-warning);
+}
+
+.plugin-capabilities__hooks-hint-icon {
+  flex: none;
+  color: var(--color-text-faint);
+}
+
+.plugin-capabilities__hooks-hint--warning .plugin-capabilities__hooks-hint-icon {
+  color: var(--color-warning);
+}
+
+.plugin-capabilities__hook-timeout {
+  flex: none;
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.plugin-capabilities__hook-matcher {
+  flex: none;
+  padding: 0 5px;
+  border-radius: var(--radius-xs);
+  background: var(--color-fill-1);
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.plugin-capabilities__hook-command {
+  display: block;
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .plugin-capabilities__list {

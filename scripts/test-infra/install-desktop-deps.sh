@@ -19,8 +19,10 @@ within_limit() {
 }
 
 packages=(xvfb libgtk-3-0t64 libgbm1 libasound2t64)
+# The font is the only package the runner image lacks. Noto CJK is 61 MB, more
+# than a slow mirror delivers within the limit above; this one is 2 MB.
 if ! has_workspace_glyph; then
-  packages+=(fontconfig fonts-noto-cjk)
+  packages+=(fontconfig fonts-droid-fallback)
 fi
 for package in "${packages[@]}"; do
   if [[ $(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null) != installed ]]; then

@@ -79,7 +79,7 @@ vi.mock('../../../src/main/app/ui-state', async (importOriginal) => ({
 }));
 vi.mock('../../../src/main/app/protocol', () => ({
   registerAppSchemes: vi.fn(),
-  registerRendererProtocol: vi.fn(),
+  serveFirstPageFromDisk: vi.fn(),
 }));
 vi.mock('../../../src/main/server/connect', () => ({
   connect: mocks.connect,
@@ -797,7 +797,7 @@ describe('app startup telemetry', () => {
     expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('startup_timing', {
       phase: 'main_ready',
       duration_ms: expect.any(Number),
-      engine_process: 'inline',
+      engine_process: 'utility',
     });
   });
 
@@ -892,15 +892,19 @@ describe('app startup telemetry', () => {
     expect(mocks.powerMonitor.off).toHaveBeenCalledWith('unlock-screen', mocks.recoverServerHosts);
   });
 
-  it('wires the buttons on the startup and failure screens to their actions', () => {
+  it('wires the buttons on the startup and failure screens to their actions', async () => {
     main();
     expect(mocks.setScreenActionHandler).toHaveBeenCalledWith(runScreenAction);
     const win = {} as never;
+    const { reloadMainWindow } = await import('../../../src/main/window/main-window');
+    vi.mocked(reloadMainWindow).mockClear();
 
     runScreenAction('retry-connection', win);
     expect(mocks.showStartupScreen).toHaveBeenCalledWith(win);
     expect(mocks.connect).toHaveBeenCalledWith(win);
     expect(mocks.showStartupScreen.mock.invocationCallOrder[0]).toBeLessThan(mocks.connect.mock.invocationCallOrder[0]!);
+    runScreenAction('reload-renderer', win);
+    expect(reloadMainWindow).toHaveBeenCalledOnce();
     runScreenAction('export-diagnostics', win);
     expect(mocks.exportDiagnostics).toHaveBeenCalledWith('en');
     runScreenAction('open-logs-folder', win);

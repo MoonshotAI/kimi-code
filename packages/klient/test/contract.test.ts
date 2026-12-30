@@ -1,13 +1,22 @@
 import { describe, expect, it } from 'vitest';
 
+import { configContract } from '../src/contract/global/config.js';
+import { globalEvents } from '../src/contract/global/events.js';
 import { pluginManifestSchema } from '../src/contract/global/plugins.js';
 import { mcpServerAuthFlowHandleSchema } from '../src/contract/global/mcpManagement.js';
+import { approvalRequestSchema } from '../src/contract/session/approval.js';
+import {
+  interactionResolutionSchema,
+  interactionSchema,
+  sessionInteractionContract,
+} from '../src/contract/session/interaction.js';
 import { createSessionOptionsSchema } from '../src/contract/session/lifecycle.js';
 import {
   sessionMetaPatchSchema,
   sessionMetaSchema,
   sessionMetadataChangedEventSchema,
 } from '../src/contract/session/metadata.js';
+import { toolCallStartedEventSchema, toolResultEventSchema } from '../src/contract/agent/events.js';
 import { promptPayloadSchema } from '../src/contract/agent/schemas.js';
 
 type McpTimeoutField = 'startupTimeoutMs' | 'toolTimeoutMs';
@@ -162,5 +171,28 @@ describe('clientKind and visibility contract validation', () => {
     });
     expect(parsed.success).toBe(true);
     expect(parsed.data).toEqual({ title: 'renamed' });
+  });
+});
+
+describe('payloads that leave out a field whose value may be undefined', () => {
+  const toolCall = { turnId: 1, toolCallId: 'c1' };
+
+  it.each([
+    ['config.changed', globalEvents['config.changed'].schema, { domain: 'models', source: 'reload' }],
+    ['tool.call.started', toolCallStartedEventSchema, { type: 'tool.call.started', origin: 'loop', ...toolCall, name: 'Read' }],
+    ['tool.result', toolResultEventSchema, { type: 'tool.result', origin: 'loop', ...toolCall }],
+    ['approval request', approvalRequestSchema, { toolName: 'Bash', action: 'run' }],
+    ['pending interaction', interactionSchema, { id: 'i1', kind: 'question', tags: {}, createdAt: 1 }],
+    ['resolved interaction', interactionResolutionSchema, { id: 'i1' }],
+  ])('reads %s without adding the field', (_name, schema, payload) => {
+    expect(schema.parse(payload)).toStrictEqual(payload);
+  });
+
+  it.each([
+    ['config.set', configContract.set.input],
+    ['config.replace', configContract.replace.input],
+    ['interaction.respond', sessionInteractionContract.respond.input],
+  ])('accepts a %s call without its value', (_name, input) => {
+    expect(input.safeParse(['id']).success).toBe(true);
   });
 });

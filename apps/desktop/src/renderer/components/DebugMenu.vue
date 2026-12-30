@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import type { ServerExperimentalFeature } from '../core/api/types';
 import { isMacosDesktop } from '../core/lib';
 import { Icon, IconButton, Menu, MenuItem, Spinner, Tooltip } from '../ui';
 import {
   useCanaryChannel,
   useConfirmDialog,
+  usePlugins,
   useUpdateStatus,
 } from '../client/composables';
+import { configStore } from '../client/stores';
 import {
   formatRuntimeEnvironmentOverrides,
   useRuntimeEnvironment,
@@ -15,7 +18,7 @@ import {
 import { usePrPreview, type PrPreviewRollbackNotice } from '../composables/usePrPreview';
 import RuntimeEnvironmentDialog from './settings/RuntimeEnvironmentDialog.vue';
 
-const { t } = useI18n();
+const { t, te } = useI18n();
 const { confirm } = useConfirmDialog();
 const canary = useCanaryChannel();
 const prPreview = usePrPreview();
@@ -178,8 +181,39 @@ const hasSavedTestOverrides = computed(
   () => Object.keys(runtimeEnv.overrides.value).length > 0 && runtimeEnv.loadError.value === null,
 );
 
-const activeUpdate = computed(() => (prPreview.active.value === null ? null : prPreview.update.value));
-const updatingInBackground = computed(() => prPreview.busy.value && !prPreview.modalOpen.value);
+const canaryFeatures = computed(() =>
+  configStore().experimentalFeatures.filter((feature) => feature.stage === 'canary'),
+);
+const togglingCanaryFeatureId = ref<string | null>(null);
+
+function canaryFeatureTitle(feature: ServerExperimentalFeature): string {
+  const key = `settings.canaryFeatureTitles.${feature.id}`;
+  return te(key) ? t(key) : feature.title;
+}
+
+function canaryFeatureSubline(feature: ServerExperimentalFeature): string {
+  if (feature.source === 'env') {
+    return t('settings.canaryFeatureSubLockedByEnv', { env: feature.env });
+  }
+  return feature.enabled ? t('settings.canaryFeatureSubOn') : t('settings.canaryFeatureSubOff');
+}
+
+async function onToggleCanaryFeature(feature: ServerExperimentalFeature): Promise<void> {
+  if (feature.source === 'env' || togglingCanaryFeatureId.value !== null) return;
+  togglingCanaryFeatureId.value = feature.id;
+  try {
+    if (await configStore().setExperimentalFlag(feature.id, !feature.enabled)) {
+      if (feature.id === 'ui_plugins') {
+        void usePlugins().refresh(true).catch(() => {});
+      }
+    }
+  } finally {
+    togglingCanaryFeatureId.value = null;
+  }
+}
+
+const activeUpdate = computed(() => (prPreview.extraWindow.value || prPreview.active.value === null ? null : prPreview.update.value));
+const updatingInBackground = computed(() => !prPreview.extraWindow.value && prPreview.busy.value && !prPreview.modalOpen.value);
 
 const prStatusBadge = computed(() => {
   if (updatingInBackground.value) {
@@ -194,6 +228,8 @@ const prStatusBadge = computed(() => {
   return '';
 });
 
+const prPreviewOnlyChannel = computed(() => !canary.enabled.value && prPreview.available.value);
+
 const pillLabel = computed(() => {
   const activePr = prPreview.active.value;
   if (activePr !== null) {
@@ -206,12 +242,14 @@ const pillLabel = computed(() => {
     }
     return parts.join(' · ');
   }
+  if (prPreviewOnlyChannel.value) return t('settings.prPreviewTitle');
   return runtimeEnv.appliedEnabled.value ? t('settings.runtimeEnvironmentPillLabel') : branchLabel;
 });
 
 const pillTooltip = computed(() => {
   const activePr = prPreview.active.value;
-  const parts: string[] = [activePr !== null ? `PR #${activePr.pr} (${activePr.branch})` : branchLabel];
+  const idleLabel = prPreviewOnlyChannel.value ? t('settings.prPreviewTitle') : branchLabel;
+  const parts: string[] = [activePr !== null ? `PR #${activePr.pr} (${activePr.branch})` : idleLabel];
   if (activePr !== null && activeUpdate.value !== null) {
     parts.push(
       activeUpdate.value.phase === 'ready'
@@ -363,7 +401,7 @@ watch(
 
 <template>
   <span
-    v-if="canary.enabled.value"
+    v-if="canary.enabled.value || prPreview.available.value"
     class="dbg"
     :class="{
       'dbg--macos': isMacosDesktop,
@@ -388,7 +426,7 @@ watch(
           name="clock"
           size="sm"
         />
-        <Icon v-else-if="prPreview.active.value !== null" class="dbg-pill-icon" name="git-pull-request" size="sm" />
+        <Icon v-else-if="prPreview.active.value !== null || prPreviewOnlyChannel" class="dbg-pill-icon" name="git-pull-request" size="sm" />
         <Icon v-else class="dbg-pill-icon" name="flask" size="sm" />
         <span v-if="prPreview.active.value !== null" class="dbg-pill-text"><span class="dbg-pill-pr-prefix">PR </span>#{{ prPreview.active.value.pr }}<template v-if="prStatusBadge !== ''"> · {{ prStatusBadge }}</template><template v-if="runtimeEnv.appliedEnabled.value"> · {{ t('settings.runtimeEnvironmentPillLabel') }}</template></span>
         <span v-else class="dbg-pill-text">{{ pillLabel }}</span>
@@ -421,7 +459,8 @@ watch(
                 : t('settings.prPreviewMenuOutdated', { sha: activeUpdate.latestShortSha })
             }}
           </span>
-          <span v-if="prPreview.hostVersion.value !== ''" class="dbg-build-line dbg-build-time">
+          <span v-if="prPreview.extraWindow.value && buildInfo.version !== ''" class="dbg-build-line dbg-build-time">v{{ buildInfo.version }}</span>
+          <span v-else-if="!prPreview.extraWindow.value && prPreview.hostVersion.value !== ''" class="dbg-build-line dbg-build-time">
             {{ t('settings.prPreviewHostLabel', { version: prPreview.hostVersion.value }) }}
           </span>
         </button>
@@ -431,7 +470,7 @@ watch(
           <span v-if="buildInfo.built !== ''" class="dbg-build-line dbg-build-time">{{ buildInfo.built }}</span>
         </button>
 
-        <template v-if="runtimeEnv.available.value">
+        <template v-if="runtimeEnv.available.value && !prPreview.extraWindow.value">
           <MenuItem separator />
           <MenuItem
             role="menuitemradio"
@@ -468,6 +507,26 @@ watch(
           </MenuItem>
         </template>
 
+        <template v-if="canary.enabled.value && canaryFeatures.length > 0 && !prPreview.extraWindow.value">
+          <MenuItem separator />
+          <div class="dbg-section-label">{{ t('settings.canaryFeaturesGroup') }}</div>
+          <MenuItem
+            v-for="feature in canaryFeatures"
+            :key="feature.id"
+            role="menuitemcheckbox"
+            :selected="feature.enabled"
+            :disabled="feature.source === 'env' || togglingCanaryFeatureId === feature.id"
+            :description="canaryFeatureSubline(feature)"
+            :data-testid="`debug-menu-canary-feature-${feature.id}`"
+            @click="onToggleCanaryFeature(feature)"
+          >
+            <template #icon>
+              <Icon name="flask" size="sm" />
+            </template>
+            {{ canaryFeatureTitle(feature) }}
+          </MenuItem>
+        </template>
+
         <MenuItem separator />
         <MenuItem
           v-if="activeUpdate?.phase === 'ready' && prPreview.active.value !== null"
@@ -482,15 +541,19 @@ watch(
           <Icon name="git-pull-request" size="sm" />
           <span>{{ t('settings.prPreviewTitle') }}</span>
         </MenuItem>
-        <MenuItem v-if="prPreview.active.value !== null" role="menuitem" @click="onExitPrPreview">
+        <MenuItem v-if="prPreview.active.value !== null && !prPreview.extraWindow.value" role="menuitem" @click="onExitPrPreview">
           <Icon name="undo" size="sm" />
           <span>{{ t('settings.prPreviewExitBtn') }}</span>
         </MenuItem>
-        <MenuItem v-if="prPreview.active.value === null" role="menuitem" :disabled="checking" @click="onCheck">
+        <MenuItem v-if="prPreview.extraWindow.value" role="menuitem" @click="onExitPrPreview">
+          <Icon name="close" size="sm" />
+          <span>{{ t('settings.prPreviewCloseWindowBtn') }}</span>
+        </MenuItem>
+        <MenuItem v-if="canary.enabled.value && prPreview.active.value === null" role="menuitem" :disabled="checking" @click="onCheck">
           <Icon name="download" size="sm" />
           <span>{{ t('settings.canaryUpdate') }}</span>
         </MenuItem>
-        <MenuItem v-if="canary.isRealCanaryBuild.value" role="menuitem" @click="onImportStable">
+        <MenuItem v-if="canary.isRealCanaryBuild.value && !prPreview.extraWindow.value" role="menuitem" @click="onImportStable">
           <Icon name="download" size="sm" />
           <span>{{ t('settings.canaryImportStable') }}</span>
         </MenuItem>
@@ -639,6 +702,13 @@ watch(
 .dbg-env-check {
   margin-left: auto;
   color: var(--color-text);
+}
+
+.dbg-section-label {
+  padding: var(--space-1) var(--menu-item-padding-inline) 2px;
+  font: var(--weight-medium) 11px / var(--leading-tight) var(--font-ui);
+  color: var(--color-text-faint);
+  user-select: none;
 }
 
 .dbg-build {

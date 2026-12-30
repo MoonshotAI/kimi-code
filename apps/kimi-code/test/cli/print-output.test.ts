@@ -91,7 +91,11 @@ test('kimi -p writes the auto review outage warning to stderr without polluting 
 test('kimi -p emits ordered JSON records for retries, assistant tool calls, results and the resume hint', { timeout: 90_000 }, async ({ model, testHome }) => {
   model.script(
     httpError(503, { message: 'temporarily unavailable' }),
-    think('private reasoning', batch(say('Running command'), bash('echo tool-output', { id: 'json-tool', argumentChunks: 3 }))),
+    think('private reasoning', batch(
+      say('Running command'),
+      bash('echo tool-output', { id: 'json-tool', argumentChunks: 3 }),
+      bash('echo extra-result', { id: 'second-tool', argumentChunks: 2 }),
+    )),
     say('Recovered answer'),
   );
   await model.listen();
@@ -111,18 +115,27 @@ test('kimi -p emits ordered JSON records for retries, assistant tool calls, resu
     },
     {
       role: 'assistant', content: 'Running command',
-      tool_calls: [{ type: 'function', id: 'json-tool', function: { name: 'Bash', arguments: JSON.stringify({ command: 'echo tool-output' }) } }],
+      tool_calls: [
+        { type: 'function', id: 'json-tool', function: { name: 'Bash', arguments: JSON.stringify({ command: 'echo tool-output' }) } },
+        { type: 'function', id: 'second-tool', function: { name: 'Bash', arguments: JSON.stringify({ command: 'echo extra-result' }) } },
+      ],
     },
-    { role: 'tool', tool_call_id: 'json-tool', content: expect.stringContaining('tool-output') },
+    { role: 'tool' },
+    { role: 'tool' },
     { role: 'assistant', content: 'Recovered answer' },
     { role: 'meta', type: 'session.resume_hint', session_id: expect.any(String) },
   ]);
+  const results = output.filter((row) => row['role'] === 'tool');
+  expect(results).toContainEqual(expect.objectContaining({ tool_call_id: 'json-tool', content: expect.stringContaining('tool-output') }));
+  expect(results).toContainEqual(expect.objectContaining({ tool_call_id: 'second-tool', content: expect.stringContaining('extra-result') }));
   expect(output.at(-1)).toMatchObject({ command: `kimi -r ${String(output.at(-1)!['session_id'])}` });
   expect(cli.stdoutTail()).not.toContain('private reasoning');
   expect(cli.stderrTail()).not.toContain('To resume this session:');
   expect(model.requests('main')).toHaveLength(3);
   expect(model.requests('main')[0]!.view.messages).toEqual(model.requests('main')[1]!.view.messages);
-  expect(model.requests('main')[2]!.texts('tool').join('\n')).toContain('tool-output');
+  const toolOutput = model.requests('main')[2]!.texts('tool').join('\n');
+  expect(toolOutput).toContain('tool-output');
+  expect(toolOutput).toContain('extra-result');
 });
 
 test('kimi -p exits with an error and no resume hint when the provider rejects authentication', { timeout: 90_000 }, async ({ model, testHome }) => {

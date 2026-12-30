@@ -363,6 +363,8 @@ export interface DesktopEventPayloads {
   extension_manage_custom_add_finished: RendererEventPayloads['extension_manage_custom_add_finished'];
   extension_manage_oauth_finished: RendererEventPayloads['extension_manage_oauth_finished'];
   extension_manage_item_action: RendererEventPayloads['extension_manage_item_action'];
+  extension_manage_mcp_test_finished: RendererEventPayloads['extension_manage_mcp_test_finished'];
+  extension_manage_overwrite_dialog: RendererEventPayloads['extension_manage_overwrite_dialog'];
   feedback_submit_result: RendererEventPayloads['feedback_submit_result'];
   feedback_attachment_upload: RendererEventPayloads['feedback_attachment_upload'];
   global_feedback_dialog: RendererEventPayloads['global_feedback_dialog'];

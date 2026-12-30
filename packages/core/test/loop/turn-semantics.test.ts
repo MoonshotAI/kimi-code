@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { createLoopHookRegistry } from '#/hook/loop/registry';
-import { createUserMessage, extractText, type ToolCall } from '#/llm/message';
+import { createAssistantMessage, createUserMessage, extractText, type ToolCall } from '#/llm/message';
+import { emptyUsage } from '#/llm/usage';
 import {
   createLoop,
   createMaxStepsExceededError,
@@ -131,9 +132,9 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
       promptIds: ['p1'],
       origin: { kind: 'skill_activation' },
       requestId: 'req-2',
-      stopReason: 'completed',
       continuation: 'none',
     });
+    expect(ended).not.toHaveProperty('stopReason');
     expect(ended.durationMs).toBeGreaterThanOrEqual(0);
     expect(events.some((event) => event.type === 'message.appended' && event.source === 'normal' && event.step !== undefined)).toBe(false);
     expect(JSON.stringify(events)).not.toContain('turn.rejected');
@@ -442,16 +443,17 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
     await entered.promise;
     loop.remind(createUserMessage('late reminder'));
 
-    expect(loop.cancel('p_first', { includeStarting: true })).toEqual({
+    expect(loop.cancel('p_first')).toEqual({
       type: 'prompt.canceled',
       promptId: 'p_first',
-      canceled: true,
-      startingTurnId: 0,
+      canceled: false,
     });
+    loop.abort();
     release.resolve();
     await loop.waitForIdle();
 
     expect(labels(events)).toEqual([
+      'prompt.canceled:p_first:none',
       'prompt.canceled:p_first:0',
       'turn.started:normal',
       'message.appended:normal:turn',
@@ -523,13 +525,9 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
     const events: LoopEmitted[] = [];
     loop.subscribe((event) => events.push(event));
 
-    loop.submit(createUserMessage('cancel active', { promptId: 'p_active' }));
+    loop.submit(createUserMessage('cancel active', { promptId: 'p_active', origin: { kind: 'user' } }));
     await appendEntered.promise;
-    expect(loop.cancel('p_active', { includeStarting: true })).toEqual({
-      type: 'prompt.canceled',
-      promptId: 'p_active',
-      canceled: true,
-    });
+    loop.abort();
     appendRelease.resolve();
     await loop.waitForIdle();
 
@@ -1237,5 +1235,383 @@ describe('requester and profile snapshot frozen at construction', () => {
     expect(seenA).toEqual(['initial sys']);
     expect(seenB).toEqual([]);
     await loop.close();
+  });
+});
+
+describe('announced pre-append cancellation', () => {
+  it.each([
+    { kind: 'normal' as const, origin: { kind: 'user' as const }, canceled: true, notifyRestored: 0 },
+    { kind: 'notify' as const, origin: { kind: 'task' as const }, canceled: false, notifyRestored: 1 },
+  ])('handles uncommitted $kind input on user cancel (canceled=$canceled)', async ({ kind, origin, canceled, notifyRestored }) => {
+    const entered = deferred();
+    const release = deferred();
+    const loop = createLoop({
+      requester: fullRequester(() => done('unused')),
+      executor: new ToolExecutor([]),
+      hook: {
+        'message.appending': async () => {
+          entered.resolve();
+          await release.promise;
+        },
+      },
+    });
+    const events: LoopEmitted[] = [];
+    loop.subscribe((event) => events.push(event));
+    try {
+      const message = createUserMessage(`${kind} input`, { promptId: `p_${kind}`, origin });
+      if (kind === 'normal') loop.submit(message);
+      else loop.notify(message);
+      await entered.promise;
+      loop.abort();
+      release.resolve();
+      await loop.waitForIdle();
+
+      expect(events.filter((event) => event.type === 'turn.started')).toMatchObject([{ turnId: 0, trigger: kind }]);
+      expect(events.filter((event) => event.type === 'prompt.canceled')).toEqual(
+        canceled ? [{ type: 'prompt.canceled', promptId: `p_${kind}`, canceled: true }] : [],
+      );
+      expect(events.filter((event) => event.type === 'turn.ended')).toMatchObject([{ turnId: 0, outcome: { type: 'aborted' } }]);
+      expect(loop.state.inbox.normal).toEqual([]);
+      expect(loop.state.inbox.notify.map((item) => item.attributes?.promptId)).toHaveLength(notifyRestored);
+    } finally {
+      release.resolve();
+      await loop.close();
+    }
+  });
+});
+
+describe('continue turn crash recovery', () => {
+  it('keeps the announced continue envelope payload without recording the historical prompt as an unconsumed trigger', async () => {
+    const entered = deferred();
+    const release = deferred();
+    let turn = 0;
+    const loop = createLoop({
+      requester: fullRequester(() => done(`reply ${turn}`)),
+      executor: new ToolExecutor([]),
+      hook: {
+        'step.starting': async (event) => {
+          if (event.turnId !== 1) return;
+          entered.resolve();
+          await release.promise;
+        },
+      },
+    });
+    const events: LoopEmitted[] = [];
+    loop.subscribe((event) => events.push(event));
+    try {
+      await loop.runTurn(createUserMessage('original question', { promptId: 'p_orig', origin: { kind: 'user' } }));
+      turn = 1;
+      loop.continue({ force: true });
+      await entered.promise;
+
+      const started = events.findLast((event) => event.type === 'turn.started');
+      expect(started).toMatchObject({
+        turnId: 1,
+        trigger: 'continue',
+        promptId: 'p_orig',
+        promptIds: ['p_orig'],
+        origin: { kind: 'user' },
+      });
+      expect(extractText(started!.message!)).toBe('original question');
+
+      const folded = fold(events);
+      expect(folded.unfinished).toMatchObject({ turnId: 1, trigger: 'continue' });
+      expect(folded.unfinished?.message).toBeUndefined();
+
+      const recovered = createLoop({
+        requester: fullRequester(() => done('recovered')),
+        executor: new ToolExecutor([]),
+        input: { messages: folded.messages, nextTurnId: folded.nextTurnId, unfinished: folded.unfinished },
+      });
+      try {
+        expect(recovered.state.inbox.normal).toEqual([]);
+        expect(recovered.state.inbox.notify).toEqual([]);
+      } finally {
+        await recovered.close();
+      }
+    } finally {
+      release.resolve();
+      await loop.close();
+    }
+  });
+});
+
+describe('step facts and settlement envelopes', () => {
+  it('emits slimmed Loop llm.ended in LoopRecord without message or headers echoes', async () => {
+    const usage = { ...emptyUsage(), inputOther: 10, output: 5 };
+    let calls = 0;
+    const loop = createLoop({
+      requester: fullRequester(() => {
+        calls += 1;
+        if (calls === 1) {
+          return {
+            type: 'done',
+            message: createAssistantMessage([{ type: 'text', text: 'hello' }], [], {
+              usage,
+              headers: { 'x-secret': 'omit-me' },
+              finish: { finishReason: 'completed', rawFinishReason: 'stop' },
+              messageId: 'msg-1',
+            }),
+            usage,
+            requestId: 'req-done',
+            headers: { 'x-secret': 'omit-me' },
+            finish: { finishReason: 'completed', rawFinishReason: 'stop' },
+            messageId: 'msg-1',
+          };
+        }
+        return {
+          type: 'failed',
+          error: { kind: 'provider', message: 'boom', retryable: false },
+          requestId: 'req-failed',
+          message: createAssistantMessage([{ type: 'text', text: 'partial' }], [], { usage }),
+          headers: { 'x-secret': 'omit-me' },
+        };
+      }),
+      executor: new ToolExecutor([]),
+    });
+    const events: LoopEmitted[] = [];
+    loop.subscribe((event) => events.push(event));
+    try {
+      await loop.runTurn(createUserMessage('done step'));
+      await expect(loop.runTurn(createUserMessage('failed step'))).resolves.toMatchObject({ type: 'failed' });
+      const ended = events.filter((event) => event.type === 'llm.ended');
+      expect(ended[0]?.outcome).toMatchObject({
+        type: 'done',
+        usage: { inputOther: 10, output: 5 },
+        requestId: 'req-done',
+        finish: { finishReason: 'completed' },
+        messageId: 'msg-1',
+      });
+      expect(ended[1]?.outcome).toMatchObject({
+        type: 'failed',
+        error: { kind: 'provider', message: 'boom' },
+        requestId: 'req-failed',
+      });
+      for (const event of ended) {
+        expect(event.outcome).not.toHaveProperty('message');
+        expect(event.outcome).not.toHaveProperty('headers');
+        const record = toLoopRecord(event);
+        expect(record).toBeDefined();
+        expect(record).not.toHaveProperty('message');
+        expect(JSON.stringify(record)).not.toContain('omit-me');
+      }
+    } finally {
+      await loop.close();
+    }
+  });
+
+  it('passes step llm settlement and model-ordered RawToolOutcome tools to step hooks', async () => {
+    const releaseSlow = deferred();
+    const calls: ToolCall[] = [
+      { type: 'function', id: 'c_slow', name: 'slow', arguments: '{}' },
+      { type: 'function', id: 'c_fast', name: 'fast', arguments: '{}' },
+      { type: 'function', id: 'c_syn', name: 'syn', arguments: '{}' },
+    ];
+    const tools = new ToolExecutor<LoopToolContext>([
+      {
+        name: 'slow',
+        description: 'slow',
+        parameters: { type: 'object' },
+        execute: async (ctx) => {
+          await releaseSlow.promise;
+          ctx.set({ isError: true });
+          return { content: [{ type: 'text', text: 'slow soft error' }] };
+        },
+      },
+      {
+        name: 'fast',
+        description: 'fast',
+        parameters: { type: 'object' },
+        execute: async () => ({ content: [{ type: 'text', text: 'fast ok' }] }),
+      },
+      {
+        name: 'syn',
+        description: 'syn',
+        parameters: { type: 'object' },
+        prepare: () => ({ type: 'synthetic', prepared: undefined, result: { content: [{ type: 'text', text: 'syn ok' }] } }),
+      },
+    ]);
+    const seen: { point: string; llm: unknown; toolIds: string[]; outcomes: unknown[] }[] = [];
+    let requests = 0;
+    const loop = createLoop({
+      requester: fullRequester(() => (++requests === 1
+        ? done('', { toolCalls: calls, requestId: 'req-step', finish: { finishReason: 'tool_calls', rawFinishReason: 'tool_calls' } })
+        : done('done'))),
+      executor: tools,
+      hook: {
+        'step.stopping': (event) => {
+          if (event.step !== 1) return undefined;
+          seen.push({
+            point: 'step.stopping',
+            llm: event.llm,
+            toolIds: event.tools.map((tool) => tool.toolCall.id),
+            outcomes: event.tools.map((tool) => tool.outcome),
+          });
+          queueMicrotask(() => releaseSlow.resolve());
+          return undefined;
+        },
+        'step.continuing': (event) => {
+          seen.push({
+            point: 'step.continuing',
+            llm: event.llm,
+            toolIds: event.tools.map((tool) => tool.toolCall.id),
+            outcomes: event.tools.map((tool) => tool.outcome),
+          });
+          return undefined;
+        },
+      },
+    });
+    try {
+      const running = loop.runTurn(createUserMessage('parallel tools'));
+      setTimeout(() => releaseSlow.resolve(), 20);
+      await running;
+      expect(seen.length).toBeGreaterThanOrEqual(2);
+      for (const entry of seen) {
+        expect(entry.llm).toMatchObject({ type: 'done', requestId: 'req-step', finish: { finishReason: 'tool_calls' } });
+        expect(entry.toolIds).toEqual(['c_slow', 'c_fast', 'c_syn']);
+        expect(entry.outcomes[0]).toMatchObject({ type: 'succeeded', output: 'slow soft error', isError: true });
+        expect(entry.outcomes[1]).toMatchObject({ type: 'succeeded', output: 'fast ok', synthetic: false });
+        expect(entry.outcomes[2]).toMatchObject({ type: 'succeeded', output: 'syn ok', synthetic: true });
+      }
+    } finally {
+      releaseSlow.resolve();
+      await loop.close();
+    }
+  });
+});
+
+describe('starting-window targeted cancel and non-user notify preservation', () => {
+  it('cancelStarting withdraws an unannounced notify head with any reason and retracts without re-queueing', async () => {
+    const entered = deferred();
+    const release = deferred();
+    let requests = 0;
+    const loop = createLoop({
+      requester: fullRequester(() => {
+        requests += 1;
+        return done('unexpected');
+      }),
+      executor: new ToolExecutor([]),
+      hook: {
+        'turn.starting': async () => {
+          entered.resolve();
+          await release.promise;
+        },
+      },
+    });
+    const events: LoopEmitted[] = [];
+    loop.subscribe((event) => events.push(event));
+    try {
+      loop.notify(createUserMessage('task done', {
+        promptId: 'n_task',
+        origin: { kind: 'task' },
+      }));
+      await entered.promise;
+      expect(loop.cancelStarting('n_task', 'Timed out')).toEqual({
+        type: 'prompt.canceled',
+        promptId: 'n_task',
+        canceled: true,
+        startingTurnId: 0,
+      });
+      release.resolve();
+      await loop.waitForIdle();
+
+      expect(labels(events)).toEqual(['prompt.canceled:n_task:0']);
+      expect(loop.state.inbox.notify).toEqual([]);
+      expect(loop.state.inbox.normal).toEqual([]);
+      expect(loop.state.nextTurnId).toBe(0);
+      expect(requests).toBe(0);
+    } finally {
+      release.resolve();
+      await loop.close();
+    }
+  });
+
+  it('user abort during an unannounced notify turn keeps the notification without prompt.canceled and delivers it on next wake', async () => {
+    const entered = deferred();
+    const release = deferred();
+    const seen: string[][] = [];
+    const loop = createLoop({
+      requester: fullRequester((request) => {
+        seen.push(request.content.messages.map((message) => extractText(message)));
+        return done('ok');
+      }),
+      executor: new ToolExecutor([]),
+      hook: {
+        'turn.starting': async (event) => {
+          if (event.trigger !== 'notify') return;
+          entered.resolve();
+          await release.promise;
+        },
+      },
+    });
+    const events: LoopEmitted[] = [];
+    loop.subscribe((event) => events.push(event));
+    try {
+      loop.notify(createUserMessage('task done', {
+        promptId: 'n_task',
+        origin: { kind: 'task' },
+      }));
+      await entered.promise;
+      loop.abort();
+      release.resolve();
+      await loop.waitForIdle();
+
+      expect(labels(events)).toEqual([]);
+      expect(loop.state.inbox.notify.map((message) => message.attributes?.promptId)).toEqual(['n_task']);
+      expect(loop.state.held).toBe(true);
+      expect(seen).toEqual([]);
+
+      loop.submit(createUserMessage('wake up', { promptId: 'p_wake' }));
+      await loop.waitForIdle();
+      expect(seen).toEqual([['wake up', 'task done']]);
+      expect(loop.state.inbox.notify).toEqual([]);
+    } finally {
+      release.resolve();
+      await loop.close();
+    }
+  });
+
+  it('user abort during turn.starting still withdraws a normal skill_activation head instead of parking it in inbox.normal', async () => {
+    const entered = deferred();
+    const release = deferred();
+    const seen: string[][] = [];
+    const loop = createLoop({
+      requester: fullRequester((request) => {
+        seen.push(request.content.messages.map((message) => extractText(message)));
+        return done('ok');
+      }),
+      executor: new ToolExecutor([]),
+      hook: {
+        'turn.starting': async (event) => {
+          if (event.trigger !== 'normal') return;
+          entered.resolve();
+          await release.promise;
+        },
+      },
+    });
+    const events: LoopEmitted[] = [];
+    loop.subscribe((event) => events.push(event));
+    try {
+      loop.submit(createUserMessage('/review', {
+        promptId: 's_slash',
+        origin: { kind: 'skill_activation' },
+      }));
+      await entered.promise;
+      loop.abort();
+      release.resolve();
+      await loop.waitForIdle();
+
+      expect(labels(events)).toEqual(['prompt.canceled:s_slash:0']);
+      expect(loop.state.inbox.normal).toEqual([]);
+      expect(loop.state.inbox.notify).toEqual([]);
+      expect(seen).toEqual([]);
+
+      loop.submit(createUserMessage('next question', { promptId: 'p_next' }));
+      await loop.waitForIdle();
+      expect(seen).toEqual([['next question']]);
+    } finally {
+      release.resolve();
+      await loop.close();
+    }
   });
 });

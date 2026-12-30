@@ -7,6 +7,8 @@ import type { ToolCall } from '../../../core/client/types';
 import { toolLabel } from '../../lib/toolMeta';
 import {
   answerFor,
+  clipAskSummary,
+  formatAskQuestionSummary,
   parseAskBackground,
   parseAskInput,
   parseAskOutput,
@@ -20,13 +22,6 @@ import AskAnswerReceipt from '../AskAnswerReceipt.vue';
 const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean }>(), { mobile: false });
 
 const { t, locale } = useI18n();
-
-const SUMMARY_MAX = 80;
-
-function clip(s: string, max = SUMMARY_MAX): string {
-  const trimmed = s.trim();
-  return trimmed.length > max ? trimmed.slice(0, max - 1) + '…' : trimmed;
-}
 
 const questions = computed(() => parseAskInput(props.tool.arg));
 const output = computed(() => parseAskOutput(props.tool.output));
@@ -86,15 +81,12 @@ const answerRows = computed(() =>
   })),
 );
 
-const questionSummary = computed(() => {
-  const first = questions.value[0]?.question ?? '';
-  const base = clip(first);
-  if (questions.value.length <= 1) return base;
-  return `${base}  ${t('tools.ask.more', { count: questions.value.length - 1 })}`;
-});
+const questionSummary = computed(() =>
+  formatAskQuestionSummary(questions.value, (count) => t('tools.ask.more', { count })),
+);
 
 const summary = computed(() => {
-  if (!recognized.value) return backgroundLaunch.value ? questionSummary.value : clip(props.tool.output?.[0] ?? '');
+  if (!recognized.value) return backgroundLaunch.value ? questionSummary.value : clipAskSummary(props.tool.output?.[0] ?? '');
   if (isDismissed.value) return t('tools.ask.dismissed');
   return questionSummary.value;
 });

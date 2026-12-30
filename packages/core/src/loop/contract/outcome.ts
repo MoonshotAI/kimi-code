@@ -1,4 +1,6 @@
-import type { ToolMessage } from '#/llm/message';
+import type { ContentPart, ToolMessage } from '#/llm/message';
+import type { FinishInfo, LlmErrorMessage, LlmOutcome, LlmTiming } from '#/llm/response';
+import type { TokenUsage } from '#/llm/usage';
 
 export interface Cause {
   readonly by?: string;
@@ -52,7 +54,7 @@ export class LoopError extends Error {
 export function createMaxStepsExceededError(maxSteps: number): LoopError {
   return new LoopError(
     'loop.max_steps_exceeded',
-    `Turn exceeded maxSteps=${maxSteps}. If max_steps_per_turn is too small, raise it in config.toml (loop_control.max_steps_per_turn), or run "/update-config" to update it, then "/reload".`,
+    `Turn exceeded maxSteps=${maxSteps}. Raise loop_control.max_steps_per_turn in config.toml (takes effect without /reload for subsequent turns) or run "/update-config" to update it.`,
     { details: { maxSteps }, retryable: false },
   );
 }
@@ -111,7 +113,79 @@ export type ToolCallOutcome = ToolCallOutcomeStop & (
   | { readonly type: 'blocked'; readonly message: ToolMessage; readonly cause: Cause }
 );
 
+interface RawToolOutcomeFields extends ToolCallOutcomeStop {
+  readonly output: string | readonly ContentPart[];
+  readonly isError?: boolean;
+  readonly note?: string;
+  readonly durationMs?: number;
+  readonly synthetic?: boolean;
+}
+
+export type RawToolOutcome = RawToolOutcomeFields & (
+  | { readonly type: 'succeeded' }
+  | { readonly type: 'failed'; readonly error: unknown }
+  | { readonly type: 'aborted'; readonly reason?: unknown }
+  | { readonly type: 'blocked'; readonly cause: Cause }
+);
+
 export type AsyncToolOutcome =
   | { readonly type: 'succeeded' }
   | { readonly type: 'failed'; readonly error: unknown }
   | { readonly type: 'aborted'; readonly reason?: unknown };
+
+export type LoopLlmSettlement =
+  | {
+      readonly type: 'done';
+      readonly usage: TokenUsage;
+      readonly requestId?: string;
+      readonly timing?: LlmTiming;
+      readonly finish?: FinishInfo;
+      readonly messageId?: string;
+    }
+  | {
+      readonly type: 'failed';
+      readonly error: LlmErrorMessage;
+      readonly requestId?: string;
+      readonly timing?: LlmTiming;
+      readonly usage?: TokenUsage;
+      readonly finish?: FinishInfo;
+    }
+  | {
+      readonly type: 'aborted';
+      readonly reason?: unknown;
+      readonly requestId?: string;
+      readonly timing?: LlmTiming;
+      readonly usage?: TokenUsage;
+      readonly finish?: undefined;
+    };
+
+export function llmSettlementOf(outcome: LlmOutcome): LoopLlmSettlement {
+  switch (outcome.type) {
+    case 'done':
+      return {
+        type: 'done',
+        usage: outcome.usage,
+        requestId: outcome.requestId,
+        timing: outcome.timing,
+        finish: outcome.finish,
+        messageId: outcome.messageId,
+      };
+    case 'failed':
+      return {
+        type: 'failed',
+        error: outcome.error,
+        requestId: outcome.requestId,
+        timing: outcome.timing,
+        usage: outcome.usage,
+        finish: outcome.finish,
+      };
+    case 'aborted':
+      return {
+        type: 'aborted',
+        reason: outcome.reason,
+        requestId: outcome.requestId,
+        timing: outcome.timing,
+        usage: outcome.usage,
+      };
+  }
+}

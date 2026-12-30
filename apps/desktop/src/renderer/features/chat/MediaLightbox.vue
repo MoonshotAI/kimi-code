@@ -1,14 +1,9 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import AuthMedia from './AuthMedia.vue';
 import { Icon, IconButton, Menu, MenuItem, Tooltip, openDialogCount } from '../../ui';
-import { openImagePreview, type ImagePreviewHandle } from '../../client/lib';
-import { getClientApi } from '../../client/client';
-import { OpenWithDefaultAppKey, RevealInFolderKey } from '../../client/contracts';
-import { useWorkspaceViews } from '../../client/composables';
-import { useWarningsStore } from '../../client/stores';
-import { copyTextToClipboard } from '../../core/lib';
+import { useMediaPreview } from '../../client/composables';
 import type { ToolMedia } from '../../core/client/types';
 
 const props = defineProps<{
@@ -20,39 +15,24 @@ const props = defineProps<{
 const emit = defineEmits<{ close: [] }>();
 
 const { t } = useI18n();
-const warningsStore = useWarningsStore();
-const revealInFolder = inject(RevealInFolderKey, undefined);
-const openWithDefaultApp = inject(OpenWithDefaultAppKey, undefined);
-const { isLocalWorkspace: localWorkspace } = useWorkspaceViews();
-
-const isImage = computed(() => props.media.kind === 'image');
-
-const candidates: ToolMedia[] = (() => {
-  if (!isImage.value) return [props.media];
-  const images = (props.images ?? []).filter((item) => item.kind === 'image');
-  return images.length > 0 ? images : [props.media];
-})();
-const matchedIndex = (() => {
-  if (props.index !== undefined && props.index >= 0 && props.index < candidates.length) {
-    return props.index;
-  }
-  const byRef = candidates.indexOf(props.media);
-  if (byRef !== -1) return byRef;
-  const m = props.media;
-  if (m.fileId) {
-    const byFile = candidates.findIndex((item) => item.fileId === m.fileId && item.sessionId === m.sessionId);
-    if (byFile !== -1) return byFile;
-  }
-  if (m.url) {
-    const byUrl = candidates.findIndex((item) => item.url === m.url);
-    if (byUrl !== -1) return byUrl;
-  }
-  return -1;
-})();
-const gallery: ToolMedia[] = matchedIndex === -1 ? [props.media] : candidates;
-const initialIndex = Math.max(0, matchedIndex);
-const currentIndex = ref(initialIndex);
-const currentMedia = computed(() => gallery[currentIndex.value] ?? props.media);
+const {
+  isImage,
+  imageOpened,
+  zoomPercent,
+  zoomIn,
+  zoomOut,
+  resetZoom,
+  canReveal,
+  canOpenDefault,
+  hasPath,
+  openImages,
+  closeImages,
+  copyImage,
+  copyPath,
+  saveAs,
+  reveal,
+  openDefault,
+} = useMediaPreview({ props, t, openMenu, closeMenu, onClose: () => emit('close') });
 
 const caption = computed(() => props.media.path ?? props.media.name ?? null);
 
@@ -64,9 +44,7 @@ const dialogLabel = computed(
 
 const overlayRef = ref<HTMLElement | null>(null);
 const closeRef = ref<HTMLButtonElement | null>(null);
-const imageOpened = ref(false);
 let previouslyFocused: HTMLElement | null = null;
-let previewHandle: ImagePreviewHandle | null = null;
 
 const menuPos = ref<{ x: number; y: number } | null>(null);
 const menuBoxRef = ref<HTMLElement | null>(null);
@@ -77,10 +55,6 @@ const menuStyle = computed(() => {
   const y = Math.min(menuPos.value.y, window.innerHeight - 180);
   return { left: `${Math.max(8, x)}px`, top: `${Math.max(8, y)}px` };
 });
-
-const canReveal = computed(() => typeof revealInFolder === 'function' && localWorkspace.value && !!currentMedia.value.path);
-const canOpenDefault = computed(() => typeof openWithDefaultApp === 'function' && localWorkspace.value && !!currentMedia.value.path);
-const hasPath = computed(() => !!currentMedia.value.path);
 
 function openMenu(pos: { x: number; y: number }): void {
   focusBeforeMenu = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -115,111 +89,6 @@ function onMenuKeydown(e: KeyboardEvent): void {
   const forward = e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey);
   const next = forward ? (index + 1) % items.length : (index - 1 + items.length) % items.length;
   items[next]?.focus();
-}
-
-async function currentBlob(): Promise<Blob> {
-  const media = currentMedia.value;
-  const src = previewHandle?.currentSrc();
-  if (src) {
-    const res = await fetch(src).catch(() => null);
-    if (res?.ok) return res.blob();
-  }
-  if (media.fileId) {
-    const api = getClientApi();
-    return media.sessionId ? api.getSessionMediaBlob(media.sessionId, media.fileId) : api.getFileBlob(media.fileId);
-  }
-  const res = await fetch(media.url);
-  if (!res.ok) throw new Error(`fetch failed: ${res.status}`);
-  return res.blob();
-}
-
-const IMAGE_EXT: Record<string, string> = { jpeg: 'jpg', 'svg+xml': 'svg', 'vnd.microsoft.icon': 'ico', 'x-icon': 'ico' };
-
-function imageSubtype(mime?: string): string | null {
-  return /^image\/([a-z0-9.+-]+)$/i.exec(mime ?? '')?.[1]?.toLowerCase() ?? null;
-}
-
-function fileNameFor(media: ToolMedia, index: number, blobType?: string): string {
-  const rawBase = media.path?.split(/[\\/]+/).pop() ?? media.name;
-  const subtype = imageSubtype(blobType) ?? imageSubtype(media.mimeType);
-  const base = rawBase?.replace(/\.[a-z0-9]+$/i, '');
-  if (base) return subtype ? `${base}.${IMAGE_EXT[subtype] ?? subtype}` : rawBase!;
-  return `image-${index + 1}.${subtype ? (IMAGE_EXT[subtype] ?? subtype) : 'png'}`;
-}
-
-async function copyImage(): Promise<void> {
-  closeMenu();
-  try {
-    const blob = await currentBlob();
-    try {
-      await navigator.clipboard.write([new ClipboardItem({ [blob.type || 'image/png']: blob })]);
-    } catch {
-      const bitmap = await createImageBitmap(blob);
-      try {
-        const canvas = document.createElement('canvas');
-        canvas.width = bitmap.width;
-        canvas.height = bitmap.height;
-        canvas.getContext('2d')?.drawImage(bitmap, 0, 0);
-        const png = await new Promise<Blob>((resolve, reject) =>
-          canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('toBlob failed'))), 'image/png'),
-        );
-        await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
-      } finally {
-        bitmap.close();
-      }
-    }
-  } catch {
-    warningsStore.pushWarning({ severity: 'error', title: t('mediaPreview.copyFailed') });
-  }
-}
-
-async function copyPath(): Promise<void> {
-  closeMenu();
-  const path = currentMedia.value.path;
-  if (!path) return;
-  const ok = await copyTextToClipboard(path);
-  if (!ok) warningsStore.pushWarning({ severity: 'error', title: t('mediaPreview.copyFailed') });
-}
-
-async function saveAs(): Promise<void> {
-  closeMenu();
-  const media = currentMedia.value;
-  const index = currentIndex.value;
-  try {
-    const blob = await currentBlob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileNameFor(media, index, blob.type);
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
-  } catch {
-    warningsStore.pushWarning({ severity: 'error', title: t('mediaPreview.saveFailed') });
-  }
-}
-
-async function reveal(): Promise<void> {
-  closeMenu();
-  const path = currentMedia.value.path;
-  if (!path || typeof revealInFolder !== 'function') return;
-  try {
-    const ok = await revealInFolder(path);
-    if (!ok) warningsStore.pushWarning({ severity: 'error', title: t('mediaPreview.revealFailed') });
-  } catch {
-    warningsStore.pushWarning({ severity: 'error', title: t('mediaPreview.revealFailed') });
-  }
-}
-
-async function openDefault(): Promise<void> {
-  closeMenu();
-  const path = currentMedia.value.path;
-  if (!path || typeof openWithDefaultApp !== 'function') return;
-  try {
-    const ok = await openWithDefaultApp(path);
-    if (!ok) warningsStore.pushWarning({ severity: 'error', title: t('mediaPreview.openFailed') });
-  } catch {
-    warningsStore.pushWarning({ severity: 'error', title: t('mediaPreview.openFailed') });
-  }
 }
 
 const FOCUSABLE = 'button:not([disabled]), video[controls], [tabindex]:not([tabindex="-1"])';
@@ -270,22 +139,7 @@ function detachMenuListeners(): void {
 
 onMounted(() => {
   if (isImage.value) {
-    previewHandle = openImagePreview({
-      api: getClientApi(),
-      images: gallery,
-      index: initialIndex,
-      thumbImg: props.originImg ?? null,
-      labels: { prev: t('mediaPreview.prevImage'), next: t('mediaPreview.nextImage') },
-      onOpen: () => {
-        imageOpened.value = true;
-      },
-      onClose: () => emit('close'),
-      onSlideChange: (index) => {
-        currentIndex.value = index;
-        closeMenu();
-      },
-      onImageContextMenu: openMenu,
-    });
+    openImages();
     return;
   }
   openDialogCount.value += 1;
@@ -296,11 +150,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   detachMenuListeners();
-  if (previewHandle) {
-    previewHandle.close();
-    previewHandle = null;
-    return;
-  }
+  if (closeImages()) return;
   openDialogCount.value = Math.max(0, openDialogCount.value - 1);
   window.removeEventListener('keydown', onKeydown);
   previouslyFocused?.focus();
@@ -344,6 +194,22 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <div v-else-if="imageOpened" class="media-lightbox-toolbar">
+      <IconButton :label="t('mediaPreview.zoomOut')" :tooltip="t('mediaPreview.zoomOut')" @click="zoomOut">
+        <Icon name="minus" size="md" />
+      </IconButton>
+      <Tooltip :text="t('mediaPreview.zoomFit')">
+        <button
+          type="button"
+          class="media-lightbox-zoom-fit"
+          :aria-label="t('mediaPreview.zoomFit')"
+          @click="resetZoom"
+        >
+          {{ zoomPercent }}%
+        </button>
+      </Tooltip>
+      <IconButton :label="t('mediaPreview.zoomIn')" :tooltip="t('mediaPreview.zoomIn')" @click="zoomIn">
+        <Icon name="plus" size="md" />
+      </IconButton>
       <IconButton :label="t('mediaPreview.copyImage')" :tooltip="t('mediaPreview.copyImage')" @click="copyImage">
         <Icon name="copy" size="md" />
       </IconButton>
@@ -462,6 +328,27 @@ onBeforeUnmount(() => {
   background: var(--color-surface-raised);
   box-shadow: var(--shadow-sm);
   -webkit-app-region: no-drag;
+}
+.media-lightbox-zoom-fit {
+  height: 32px;
+  min-width: 52px;
+  padding: 0 var(--space-2);
+  border: var(--p-hairline) solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: var(--motion-hover);
+}
+.media-lightbox-zoom-fit:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.media-lightbox-zoom-fit:focus-visible {
+  outline: none;
+  box-shadow: var(--p-focus-ring);
 }
 .media-preview-menu {
   z-index: var(--z-modal-dropdown);

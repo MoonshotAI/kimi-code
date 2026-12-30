@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createCodeScrollbars } from './codeScrollbars';
+import { createCodeScrollbars, resolveCodeBlockViewport } from './codeScrollbars';
 
 class FakeResizeObserver {
   static instances: FakeResizeObserver[] = [];
@@ -292,6 +292,57 @@ describe('code block overlay chrome', () => {
     expect(thumb.style.transform).toBe(fallbackOffset);
   });
 
+  it('carries cached scrollLeft and scrollTop when fallback resets to 0 on detach or hide', async () => {
+    const { block, code } = mountCodeBlock();
+    const editor = document.createElement('div');
+    editor.className = 'code-editor-container';
+    editor.setAttribute('data-markstream-host-hidden', 'true');
+    const diffs = block.querySelector('diffs-container')!;
+    editor.append(diffs);
+    const fallback = document.createElement('pre');
+    fallback.className = 'code-pre-fallback';
+    let fallbackLeft = 0;
+    let fallbackTop = 0;
+    let fallbackHidden = false;
+    Object.defineProperties(fallback, {
+      clientWidth: { value: 400 },
+      clientHeight: { value: 200 },
+      scrollWidth: { value: 900 },
+      scrollHeight: { value: 700 },
+      scrollLeft: {
+        get: () => (fallback.isConnected && !fallbackHidden ? fallbackLeft : 0),
+        set: (value: number) => {
+          fallbackLeft = value;
+        },
+      },
+      scrollTop: {
+        get: () => (fallback.isConnected && !fallbackHidden ? fallbackTop : 0),
+        set: (value: number) => {
+          fallbackTop = value;
+        },
+      },
+    });
+    fallback.getBoundingClientRect = code.getBoundingClientRect;
+    block.append(editor, fallback);
+    scrollbars.sync();
+    runFrames();
+
+    fallback.scrollLeft = 240;
+    fallback.scrollTop = 90;
+    fallback.dispatchEvent(new Event('scroll'));
+    runFrames();
+
+    fallbackHidden = true;
+    editor.removeAttribute('data-markstream-host-hidden');
+    fallback.remove();
+    await Promise.resolve();
+    runFrames();
+
+    expect(code.classList.contains('md-code-scroll-viewport')).toBe(true);
+    expect(code.scrollLeft).toBe(240);
+    expect(code.scrollTop).toBe(90);
+  });
+
   it('keeps code block overlay styles and tokens free of edge mask compositing', () => {
     const styles = readFileSync(resolve(__dirname, '../codeScrollbars.css'), 'utf8');
     const tokens = readFileSync(resolve(__dirname, '../../ui/markdown-tokens.css'), 'utf8');
@@ -301,5 +352,68 @@ describe('code block overlay chrome', () => {
     expect(tokens).not.toContain('--markdown-edge-');
     expect(tokens).not.toContain('--markdown-code-edge-');
     expect(tokens).not.toContain('--markdown-z-edges');
+  });
+
+  it('resolves the code block viewport without triggering getComputedStyle', () => {
+    const { block, code } = mountCodeBlock();
+    const editor = document.createElement('div');
+    editor.className = 'code-editor-container';
+    editor.append(block.querySelector('diffs-container')!);
+    const fallback = document.createElement('pre');
+    fallback.className = 'code-pre-fallback';
+    block.append(editor, fallback);
+
+    const spy = vi.spyOn(window, 'getComputedStyle');
+    expect(resolveCodeBlockViewport(block)).toBe(code);
+    editor.setAttribute('data-markstream-host-hidden', 'true');
+    expect(resolveCodeBlockViewport(block)).toBe(fallback);
+    editor.removeAttribute('data-markstream-host-hidden');
+    editor.style.visibility = 'hidden';
+    expect(resolveCodeBlockViewport(block)).toBe(fallback);
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  it('batches DOM reads before DOM writes across multiple scroll containers in one animation frame', () => {
+    const first = mountCodeBlock();
+    const second = mountCodeBlock();
+    const ops: string[] = [];
+
+    for (const [label, { block, code }] of [['a', first], ['b', second]] as const) {
+      const origRect = code.getBoundingClientRect.bind(code);
+      code.getBoundingClientRect = () => {
+        ops.push(`read:${label}`);
+        return origRect();
+      };
+      const origBlockRect = block.getBoundingClientRect.bind(block);
+      block.getBoundingClientRect = () => {
+        ops.push(`read:${label}`);
+        return origBlockRect();
+      };
+    }
+
+    scrollbars.sync();
+    for (const [label, { block }] of [['a', first], ['b', second]] as const) {
+      for (const track of block.querySelectorAll<HTMLElement>(':scope > .md-code-scrollbar')) {
+        const styleProto = track.style;
+        const origLeft = Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype, 'left');
+        if (origLeft?.set) {
+          Object.defineProperty(styleProto, 'left', {
+            configurable: true,
+            get: () => origLeft.get?.call(styleProto),
+            set: (val: string) => {
+              ops.push(`write:${label}`);
+              origLeft.set!.call(styleProto, val);
+            },
+          });
+        }
+      }
+    }
+
+    runFrames();
+    const lastRead = Math.max(ops.lastIndexOf('read:a'), ops.lastIndexOf('read:b'));
+    const firstWrite = ops.findIndex((op) => op.startsWith('write:'));
+    expect(lastRead).toBeGreaterThanOrEqual(0);
+    expect(firstWrite).toBeGreaterThan(lastRead);
   });
 });

@@ -1,7 +1,11 @@
 import { ref, watch } from 'vue';
 import { useKimiI18n } from '../../../i18n';
 import type { McpAuthorizationTarget, McpAuthorizationViewState, useMcpAuthorization } from './useMcpAuthorization';
-import { showMcpAuthFailedToast, showMcpResetFailedToast } from './mcpAuthPresentation';
+import {
+  showMcpAuthFailedToast,
+  showMcpResetFailedToast,
+  type McpAuthErrorKind,
+} from './mcpAuthPresentation';
 import { showSuccessToast } from '../plugins/retryToast';
 
 export type McpAuthOutcome = 'ok' | 'error' | 'cancelled';
@@ -12,8 +16,8 @@ export function classifyMcpAuthOutcome(
 ): McpAuthOutcome | undefined {
   if (state === undefined) return undefined;
   if (state.status === 'oauth-authorized' && state.phase === 'idle' && state.error === undefined) return 'ok';
+  if (state.error !== undefined) return state.phase === 'idle' ? 'error' : undefined;
   if (requireIdle && state.phase !== 'idle') return undefined;
-  if (state.error !== undefined) return 'error';
   if (state.cancelled === true) return 'cancelled';
   return undefined;
 }
@@ -25,18 +29,24 @@ export function notifyMcpAuthOutcome(
   outcome: McpAuthOutcome,
   name: string,
   error?: string,
+  errorKind?: McpAuthErrorKind,
 ): void {
   if (outcome === 'ok') {
     showSuccessToast(t('plugins.authorizedToast', { name }));
     return;
   }
-  if (outcome === 'error') showMcpAuthFailedToast(t, error);
+  if (outcome === 'error') showMcpAuthFailedToast(t, error, errorKind);
 }
 
 export function useMcpAuthFlow(options: {
   authorization: Pick<ReturnType<typeof useMcpAuthorization>, 'states' | 'authorize' | 'cancel' | 'reset'>;
   requireIdle?: boolean;
-  onSettled: (result: { target: McpAuthorizationTarget; outcome: McpAuthOutcome; error: string | undefined }) => void;
+  onSettled: (result: {
+    target: McpAuthorizationTarget;
+    outcome: McpAuthOutcome;
+    error: string | undefined;
+    errorKind: McpAuthErrorKind | undefined;
+  }) => void;
 }) {
   const { states, authorize, cancel, reset } = options.authorization;
   const requireIdle = options.requireIdle ?? true;
@@ -50,14 +60,16 @@ export function useMcpAuthFlow(options: {
     const outcome = classifyMcpAuthOutcome(state, requireIdle);
     if (outcome === undefined) return;
     pending.value = undefined;
-    options.onSettled({ target, outcome, error: state?.error });
+    options.onSettled({ target, outcome, error: state?.error, errorKind: state?.errorKind });
   }
 
   watch(
     () => {
       const key = pending.value?.runtimeName;
       const state = key === undefined ? undefined : states[key];
-      return state === undefined ? '' : `${state.status ?? ''}:${state.phase}:${state.error ?? ''}:${state.cancelled === true}`;
+      return state === undefined
+        ? ''
+        : `${state.status ?? ''}:${state.phase}:${state.error ?? ''}:${state.errorKind ?? ''}:${state.cancelled === true}`;
     },
     settle,
   );
@@ -74,11 +86,19 @@ export function useMcpAuthFlow(options: {
     settle();
   }
 
+  async function cancelWithToast(runtimeName: string): Promise<void> {
+    await cancel(runtimeName);
+    const state = states[runtimeName];
+    if (state?.phase === 'waiting' && state.error !== undefined) {
+      showMcpResetFailedToast(t, state.error);
+    }
+  }
+
   async function resetWithToast(target: McpAuthorizationTarget): Promise<void> {
     await reset(target);
     const error = states[target.runtimeName]?.error;
     if (error !== undefined) showMcpResetFailedToast(t, error);
   }
 
-  return { start, cancel, resetWithToast };
+  return { start, cancel: cancelWithToast, resetWithToast };
 }

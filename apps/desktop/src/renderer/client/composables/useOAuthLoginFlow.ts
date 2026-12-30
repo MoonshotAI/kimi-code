@@ -1,5 +1,6 @@
 
-import { getCurrentScope, onScopeDispose, ref } from 'vue';
+import { computed, getCurrentScope, onScopeDispose, ref, type Ref } from 'vue';
+import { useI18n } from 'vue-i18n';
 
 import { track } from '../contracts';
 import type { OAuthAutoOpenDriver } from '../lib/oauthAutoOpen';
@@ -284,4 +285,31 @@ export function useOAuthLoginFlow(options: UseOAuthLoginFlowOptions) {
   }
 
   return { step, pollError, flow, secondsLeft, autoOpenBlocked, errorMessage, startFlow, cancelFlow, pollNow };
+}
+
+export function useOAuthFailureState(
+  step: Ref<OAuthLoginStep>,
+  pollError: Ref<boolean>,
+  errorMessage: Ref<string | null>,
+  remoteHost = false,
+) {
+  const { t } = useI18n();
+  return computed(() => {
+    if (step.value === 'denied' || step.value === 'expired') {
+      return {
+        status: 'expired' as const,
+        toneClass: 'err',
+        title: step.value === 'denied' ? t('login.deniedTitle') : t('login.expiredTitle'),
+        hint: t('login.expiredHint'),
+      };
+    }
+    return {
+      status: 'error' as const,
+      toneClass: 'warn',
+      title: pollError.value ? t('login.pollErrorTitle') : t('login.failedTitle'),
+      hint: pollError.value
+        ? t(remoteHost ? 'login.hostPollErrorHint' : 'login.pollErrorHint')
+        : (errorMessage.value ?? t(remoteHost ? 'login.hostErrorHint' : 'login.errorHint')),
+    };
+  });
 }

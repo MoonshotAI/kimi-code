@@ -27,9 +27,11 @@ export type {
   TurnStepRetryingEvent,
   TurnStepInterruptedEvent,
   TurnStepStreamResetEvent,
-  TurnEndReason,
 } from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
-export type { TurnEndedEvent } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import type { TurnEndedEvent } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+
+export type { TurnEndedEvent };
+export type TurnEndReason = TurnEndedEvent['reason'];
 
 export type {
   AssistantDeltaEvent,

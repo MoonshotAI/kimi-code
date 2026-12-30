@@ -1,6 +1,5 @@
 import type { Message, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { IWireService } from '#/wire/wire';
-import { contextFromHistoryEntry } from '#/agent/loop/history';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { AgentTaskService } from './taskService';
 import { TERMINAL_STATUSES } from './types';
@@ -22,7 +21,7 @@ export async function restoreTaskCompletions(options: {
     if (origin?.kind === 'task') delivered.add(`${origin.taskId}\0${origin.status}\0${origin.notificationId}`);
   };
   for (const entry of [...options.messages, ...options.pending ?? []]) {
-    recordDelivery(contextFromHistoryEntry(entry).origin);
+    recordDelivery(entry.attributes?.origin as PromptOrigin | undefined);
   }
   for (const { record } of options.wire.readHumanJournal()) {
     if (record.type !== 'context.append_message') continue;

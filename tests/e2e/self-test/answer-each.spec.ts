@@ -4,7 +4,6 @@ import { expect, selfTest } from '../support/scenario';
 
 const TARGET = 'Where should it go?';
 const PACE = 'How should it roll out?';
-const FORMS = { 'bare-editor': 'An editor without forms gets a permission request, which carries a single question.' };
 const ASK = askUserQuestion({
   questions: [
     { question: TARGET, header: 'Target', options: [{ label: 'Staging' }, { label: 'Production' }] },
@@ -15,7 +14,6 @@ const ASK = askUserQuestion({
 selfTest('answerEach', {
   positive: {
     'picks one option for each question and submits them together': {
-      exceptVariants: FORMS,
       run: async ({ product, model }) => {
         model.script(ASK, say('Noted both.'));
         await product.send('Plan the release.');
@@ -28,7 +26,6 @@ selfTest('answerEach', {
   },
   negative: {
     'fails when a question does not offer the option': {
-      exceptVariants: FORMS,
       run: async ({ product, model }) => {
         model.script(ASK, say('I will decide later.'));
         await product.send('Plan the release.');
@@ -39,7 +36,6 @@ selfTest('answerEach', {
       },
     },
     'fails when the model asked more questions than there are answers': {
-      exceptVariants: FORMS,
       run: async ({ product, model }) => {
         const third = { question: 'Who should approve it?', header: 'Review', options: [{ label: 'The author' }, { label: 'The whole team' }] };
         model.script(

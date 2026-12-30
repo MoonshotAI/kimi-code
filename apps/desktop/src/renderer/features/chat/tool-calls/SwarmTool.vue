@@ -9,6 +9,15 @@ import { toolLabel } from '../../lib/toolMeta';
 import { parseSwarmResult } from '../../../core/lib';
 import { buildSwarmCardRows, type SwarmCardRow } from '../../../core/client';
 import { Icon, ScrollArea, Spinner, Tooltip } from '../../../ui';
+import {
+  canExpandSwarmRow,
+  parseSwarmInput,
+  SWARM_ROW_STATUS_KEYS,
+  swarmHeaderMeta,
+  swarmRowPanelTarget,
+  swarmRowStatus,
+  type SwarmRowStatus,
+} from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 
@@ -18,29 +27,10 @@ const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean }>(), 
 
 const panelApi = inject(panelApiKey, undefined);
 
-interface SwarmInput {
-  description?: string;
-  itemCount?: number;
-}
-
-function parseInput(arg: string): SwarmInput {
-  if (!arg) return {};
-  try {
-    const obj = JSON.parse(arg) as Record<string, unknown>;
-    const items = Array.isArray(obj['items']) ? obj['items'] : undefined;
-    return {
-      description: typeof obj['description'] === 'string' ? obj['description'] : undefined,
-      itemCount: items?.length,
-    };
-  } catch {
-    return {};
-  }
-}
-
 const resolveSwarmMembers =
   inject(ResolveSwarmMembersKey, undefined);
 
-const input = computed(() => parseInput(props.tool.arg));
+const input = computed(() => parseSwarmInput(props.tool.arg));
 const label = computed(() => toolLabel(t, props.tool.name));
 const description = computed(() => input.value.description ?? '');
 const members = computed(() => resolveSwarmMembers?.(props.tool.id) ?? []);
@@ -48,30 +38,7 @@ const result = computed(() => parseSwarmResult(props.tool.output));
 
 const modelDisplay = inject(ModelDisplayKey, undefined);
 const subagentEffort = inject(SubagentEffortKey, undefined);
-const swarmModelLabel = computed(() => {
-  let label: string | undefined;
-  for (const member of members.value) {
-    const display = modelDisplay?.(member.model);
-    const effort = subagentEffort?.(member.thinkingEffort);
-    const parts = [display, effort].filter((part) => part !== undefined);
-    if (parts.length === 0) continue;
-    const current = parts.join(' · ');
-    if (label === undefined) {
-      label = current;
-    } else if (label !== current) {
-      return undefined;
-    }
-  }
-  return label;
-});
-const swarmAgentType = computed(() => {
-  const list = members.value;
-  if (list.length === 0) return undefined;
-  const first = list[0]?.subagentType;
-  if (first === undefined) return undefined;
-  return list.every((member) => member.subagentType === first) ? first : undefined;
-});
-const headerMeta = computed(() => [swarmAgentType.value, swarmModelLabel.value].filter(Boolean).join(' · '));
+const headerMeta = computed(() => swarmHeaderMeta(members.value, modelDisplay, subagentEffort));
 
 const status = computed<'running' | 'ok' | 'error'>(() => props.tool.status as 'running' | 'ok' | 'error');
 const aggregateStatus = computed<'running' | 'ok' | 'error'>(() => {
@@ -113,17 +80,8 @@ const fallbackOutput = computed(() => {
 
 const openRows = useHistoryState<string[]>(`tool:${props.tool.id}:openRows`, []);
 
-function panelTarget(row: SwarmCardRow): string | undefined {
-  if (row.agentId !== undefined) return row.agentId;
-  const live = row.phase === 'queued' || row.phase === 'working' || row.phase === 'suspended';
-  return live ? row.taskId : undefined;
-}
-
-function canExpand(row: SwarmCardRow): boolean {
-  if (panelTarget(row) !== undefined) return false;
-  if (row.phase !== 'completed' && row.phase !== 'cancelled' && row.phase !== 'failed') return false;
-  return row.detail.length > 0;
-}
+const panelTarget = swarmRowPanelTarget;
+const canExpand = canExpandSwarmRow;
 
 function isRowOpen(id: string): boolean {
   return openRows.value.includes(id);
@@ -212,30 +170,13 @@ watch(
 );
 onBeforeUnmount(() => detachMembersScroll?.());
 
-type RowStatus = 'running' | 'queued' | 'suspended' | 'error' | 'cancelled' | 'finished';
+const rowStatus = swarmRowStatus;
 
-const ROW_STATUS_KEYS: Record<RowStatus, string> = {
-  running: 'tools.swarm.phaseWorking',
-  queued: 'tools.swarm.phaseQueued',
-  suspended: 'tools.swarm.phaseSuspended',
-  error: 'tools.swarm.phaseFailed',
-  cancelled: 'tools.swarm.phaseCancelled',
-  finished: 'tools.swarm.phaseCompleted',
-};
-
-function rowStatus(row: SwarmCardRow): RowStatus {
-  if (row.phase === 'queued' || row.phase === 'suspended') return row.phase;
-  if (row.phase === 'failed') return 'error';
-  if (row.phase === 'cancelled') return 'cancelled';
-  if (row.phase === 'completed') return 'finished';
-  return 'running';
+function statusLabel(status: SwarmRowStatus): string {
+  return t(SWARM_ROW_STATUS_KEYS[status]);
 }
 
-function statusLabel(status: RowStatus): string {
-  return t(ROW_STATUS_KEYS[status]);
-}
-
-const ROW_STATUS_ICONS: Record<Exclude<RowStatus, 'running'>, string> = {
+const ROW_STATUS_ICONS: Record<Exclude<SwarmRowStatus, 'running'>, string> = {
   queued: 'clock',
   suspended: 'pause',
   error: 'alert-triangle',
@@ -243,7 +184,7 @@ const ROW_STATUS_ICONS: Record<Exclude<RowStatus, 'running'>, string> = {
   finished: 'circle-check',
 };
 
-function statusIcon(status: RowStatus): string | undefined {
+function statusIcon(status: SwarmRowStatus): string | undefined {
   return status === 'running' ? undefined : ROW_STATUS_ICONS[status];
 }
 </script>

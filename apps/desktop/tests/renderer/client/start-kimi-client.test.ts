@@ -2,6 +2,7 @@
 
 import { afterEach, expect, it, vi } from 'vitest';
 import { STORAGE_KEYS } from '../../../src/renderer/core/lib';
+import './clientModulesLoaded';
 
 const cleanups: (() => void)[] = [];
 

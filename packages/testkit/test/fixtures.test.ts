@@ -1,15 +1,16 @@
-import { execFileSync, execSync, spawn, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, execSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
 import { existsSync, realpathSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, symlink, writeFile } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { PassThrough, type Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import { crc32, inflateSync } from 'node:zlib';
 
 import { auth, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
@@ -40,6 +41,7 @@ import {
   osHomeEnv,
   PRODUCT_RECORD_MAX_BYTES,
   productRecords,
+  REMOVE_RETRY_BUDGET_MS,
   removeDirectory,
   shortPathOf,
   UNUSUAL_PATH_PART,
@@ -52,18 +54,19 @@ import { BROKEN_DATA_URLS, dataUrl, mp4Header, ONE_PIXEL_PNG_BASE64, solidPng } 
 import { installNetworkGuard, isLoopback, tcpTargetOf } from '#/fixtures/network';
 import { createNormalizer, FIXED_TIME, normalize, slashPathOf } from '#/fixtures/normalize';
 import { killProcessTree, nodeShellCommand, readNetworkViolations, TestProcess, type StartTestProcessOptions } from '#/fixtures/process';
-import { childProcessTree, listProcesses, processesLeftBehind, processTree, stopProcesses, trackProcesses, type ProcessEntry } from '#/fixtures/process-tree';
+import { childProcessTree, listProcesses, processesLeftBehind, processTree, queryFailure, stopProcesses, trackProcesses, type ProcessEntry } from '#/fixtures/process-tree';
 import { powerShellBrowserStandIn } from '#/fixtures/powershell-browser-stand-in';
 import { programStandIn } from '#/fixtures/program-stand-in';
 import { repoPath } from '#/fixtures/repo';
 import { contentDigest, directoryChanges, snapshotDirectory } from '#/fixtures/snapshot';
 import { systemBrowserEnv } from '#/fixtures/system-browser';
-import { TIMEOUTS } from '#/fixtures/timeouts';
+import { TIMEOUTS, timeoutsFor } from '#/fixtures/timeouts';
 import { deferred, gate, until, waitForEvent } from '#/fixtures/wait';
 import { zipArchive, zipDirectory } from '#/fixtures/zip';
 import { fakeModelConfig } from '#/model/provider-config';
 import { warmModuleGraph } from '#/vitest/global-setup';
 import { useKimiServices } from '#/vitest/index';
+import { useFileWatching } from '#/vitest/preset';
 import { holdTimeout, nextTimeout } from '#/vitest/timers';
 
 const BLOCKED_CONNECTION = `await new Promise((resolve) => {
@@ -74,6 +77,25 @@ async function startScript(home: TestHome, source: string, options: Partial<Star
   const entry = join(home.root, `probe-${Math.random().toString(36).slice(2)}.mjs`);
   await writeFile(entry, `import { connect } from 'node:net';\n${source}\n`);
   return TestProcess.start({ label: 'probe', command: { entry }, cwd: home.workspace, env: testEnv(), logDir: home.root, ...options });
+}
+
+const EVERYONE = '*S-1-1-0';
+
+async function refuseToRemove(folder: string, link: string): Promise<() => Promise<void>> {
+  if (process.platform !== 'win32') {
+    await chmod(folder, 0o555);
+    return () => chmod(folder, 0o755);
+  }
+  const icacls = (...args: readonly string[]): void => {
+    execFileSync('icacls', args, { windowsHide: true, stdio: 'pipe' });
+  };
+  icacls(folder, '/deny', `${EVERYONE}:(DC)`);
+  icacls(link, '/deny', `${EVERYONE}:(DE)`, '/L');
+  return () => {
+    icacls(folder, '/remove:d', EVERYONE);
+    icacls(link, '/remove:d', EVERYONE, '/L');
+    return Promise.resolve();
+  };
 }
 
 const CAN_HOLD_A_PATH = process.platform === 'darwin' || process.platform === 'win32';
@@ -109,6 +131,25 @@ async function holdPathDeepIn(home: TestHome): Promise<HeldPath> {
     },
   };
 }
+
+describe('timeoutsFor', () => {
+  it('doubles every limit on Windows and leaves the other platforms alone', () => {
+    expect(timeoutsFor('linux')).toEqual({ wait: 10_000, request: 10_000, frame: 10_000, server: 30_000 });
+    expect(timeoutsFor('darwin')).toEqual(timeoutsFor('linux'));
+    expect(timeoutsFor('win32')).toEqual({ wait: 20_000, request: 20_000, frame: 20_000, server: 60_000 });
+  });
+
+  it('gives Windows the limits of the other platforms when TESTKIT_TIMEOUT_FACTOR is 1', () => {
+    expect(timeoutsFor('win32', '1')).toEqual(timeoutsFor('linux'));
+    expect(timeoutsFor('linux', '1')).toEqual(timeoutsFor('linux'));
+    expect(timeoutsFor('win32', '')).toEqual(timeoutsFor('win32'));
+  });
+
+  it('rejects any other factor, so the switch cannot lengthen a limit', () => {
+    expect(() => timeoutsFor('win32', '3')).toThrow('TESTKIT_TIMEOUT_FACTOR is "3"; set it to 1');
+    expect(() => timeoutsFor('linux', '2')).toThrow('TESTKIT_TIMEOUT_FACTOR is "2"; set it to 1');
+  });
+});
 
 describe('bashPathOf', () => {
   it('spells a Windows path the way Git Bash prints the working directory', () => {
@@ -409,6 +450,7 @@ describe('child process environment', () => {
       expect(existsSync(repoPath('apps', 'kimi-code', 'src', 'main.ts'))).toBe(true);
       expect(kimiServiceStubs()).toEqual([
         { method: 'POST', url: `${KIMI_SERVICE_URL}/client_configs`, status: 404 },
+        { method: 'POST', url: `${KIMI_SERVICE_URL}/client_configs/batch`, status: 404 },
         { method: 'POST', url: `${KIMI_SERVICE_URL}/resource_configs`, status: 404 },
       ]);
     } finally {
@@ -505,6 +547,23 @@ describe('process tree', () => {
     const self = (await listProcesses()).find((entry) => entry.pid === process.pid);
     expect(self).toMatchObject({ parent: process.ppid });
     expect(self?.command).not.toBe('');
+  });
+
+  it('says whether a failed process listing ran out of time or what it reported, without the encoded command', async () => {
+    const failing = async (code: string, timeout: number): Promise<string> => {
+      const failure: unknown = await promisify(execFile)(process.execPath, ['-e', code], { timeout }).catch((error: unknown) => error);
+      return queryFailure(failure, timeout);
+    };
+    const progress = '#< CLIXML\r\n<Objs Version="1.1.0.1"><Obj S="progress" RefId="0"><AV>Preparing modules for first use.</AV></Obj>';
+    const reported = `${progress}<S S="Error">Get-CimInstance : Access is denied. _x000D__x000A_</S><S S="Error">At line:1_x000D__x000A_</S></Objs>`;
+    expect(await failing('setInterval(() => {}, 60_000)', 300)).toBe('no answer within 300 ms');
+    expect(await failing(`process.stderr.write(${JSON.stringify(reported)}); process.exitCode = 1`, 10_000)).toBe('it ended with 1: Get-CimInstance : Access is denied. At line:1');
+    expect(await failing(`process.stderr.write(${JSON.stringify(`${progress}</Objs>`)}); process.exitCode = 1`, 10_000)).toBe('it ended with 1 and reported no error');
+    expect(await failing("process.stderr.write('out of memory'); process.exitCode = 3", 10_000)).toBe('it ended with 3: out of memory');
+  }, 30_000);
+
+  it.runIf(process.platform === 'win32')('names the time it gave PowerShell when that was too short', async () => {
+    await expect(listProcesses(1)).rejects.toThrow(/^PowerShell could not list the Windows processes: no answer within 1 ms$/);
   });
 
   it('takes the tree of a process only when this test process started it, and says so when it did not', async () => {
@@ -610,7 +669,41 @@ describe('programStandIn', () => {
 });
 
 describe('powerShellBrowserStandIn', () => {
-  it.runIf(process.platform === 'win32')('records what an encoded Start-Process would open instead of opening it, and hands every other command to Windows PowerShell', async () => {
+  it.runIf(process.platform === 'win32')('records the address the product opens in the browser', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'browser-stand-in-'));
+    const log = join(directory, 'opened.txt');
+    const source = kimiCliCommand('source');
+    const env = {
+      ...process.env,
+      ...source.env,
+      ...systemBrowserEnv(log),
+      PATH: [await powerShellBrowserStandIn(), process.env['PATH']].join(delimiter),
+    };
+    const url = "http://127.0.0.1:9/device?user_code=TESTKIT-1&note=it's 登录 页";
+    const openUrl = pathToFileURL(repoPath('apps', 'kimi-code', 'src', 'utils', 'open-url.ts')).href;
+    const script = `import { openUrl } from ${JSON.stringify(openUrl)}; openUrl(${JSON.stringify(url)}, (error) => { throw error; });`;
+
+    execFileSync(process.execPath, [...(source.imports ?? []).flatMap((module) => ['--import', module]), '--input-type=module', '--eval', script], { cwd: directory, env, windowsHide: true });
+
+    expect(await readFile(log, 'utf8')).toBe(`${url}\n`);
+  }, 60_000);
+
+  it.runIf(process.platform === 'win32').each([
+    'Start-Process -FilePath $target',
+    'Start-Process -FilePath $env:TESTKIT_UNSET_ADDRESS',
+  ])('refuses a command whose address it cannot tell, and records the command: %s', async (script) => {
+    const powershell = join(await powerShellBrowserStandIn(), 'powershell.exe');
+    const log = join(await mkdtemp(join(tmpdir(), 'browser-stand-in-')), 'opened.txt');
+    const refused = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
+      env: { ...process.env, ...systemBrowserEnv(log) },
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    const problem = `The testkit PowerShell stand-in cannot tell what this command opens: ${script}`;
+    expect({ status: refused.status, stderr: refused.stderr.trim(), log: await readFile(log, 'utf8') }).toEqual({ status: 1, stderr: problem, log: `${problem}\n` });
+  }, 60_000);
+
+  it.runIf(process.platform === 'win32')('records the quoted address of an encoded Start-Process instead of opening it, and hands every other command to Windows PowerShell', async () => {
     const powershell = join(await powerShellBrowserStandIn(), 'powershell.exe');
     const log = join(await mkdtemp(join(tmpdir(), 'browser-stand-in-')), 'opened.txt');
     const env = { ...process.env, ...systemBrowserEnv(log) };
@@ -861,6 +954,22 @@ describe('useIsolatedTestProcess', () => {
     }
   });
 
+  it('checks manually scripted models in the test that used them without obscuring earlier failures', async () => {
+    const { code, report, stderr } = await runFixtureFile('manual-model.test.ts');
+    expect(code, stderr).toBe(1);
+    expect(report.testResults[0]?.message).toContain('suite reply');
+    const failed = (message: string) => ({ status: 'failed', failureMessages: [expect.stringContaining(message)] });
+    expect(report.testResults[0]?.assertionResults).toMatchObject([
+      failed('unread server reply'),
+      failed('late reply'),
+      failed('shared reply'),
+      failed('original failure'),
+      { status: 'passed' },
+      { status: 'passed' },
+      failed('reply after reload'),
+    ]);
+  });
+
   it('reports undeclared failures, including those emitted during teardown', async () => {
     const { code, report, stderr } = await runFixtureFile('reported-failures.test.ts');
     expect(code, stderr).toBe(1);
@@ -902,10 +1011,24 @@ describe('useIsolatedTestProcess', () => {
   });
 
   it('keeps product and git settings of the machine out of the test', () => {
-    expect(Object.keys(process.env).filter((key) => key.startsWith('KIMI_') && !(key in TEST_ENV_DEFAULTS))).toEqual([]);
+    expect(Object.keys(process.env).filter((key) => key.startsWith('KIMI_') && !(key in TEST_ENV_DEFAULTS))).toEqual(process.platform === 'darwin' ? ['KIMI_CODE_WATCH'] : []);
     expect(process.env['KIMI_CODE_HOME']).toBeUndefined();
     expect(process.env['GIT_CONFIG_NOSYSTEM']).toBe('1');
     for (const [key, value] of Object.entries(TEST_ENV_DEFAULTS)) expect(process.env[key]).toBe(value);
+  });
+});
+
+describe('file watching', () => {
+  it('is off by default on macOS only', () => {
+    expect(process.env['KIMI_CODE_WATCH']).toBe(process.platform === 'darwin' ? '0' : undefined);
+  });
+
+  describe('with useFileWatching', () => {
+    useFileWatching();
+
+    it.each(['first', 'second'])('is on for the %s test', () => {
+      expect(process.env['KIMI_CODE_WATCH']).toBeUndefined();
+    });
   });
 });
 
@@ -1220,6 +1343,59 @@ describe('removeDirectory', () => {
       await home.remove();
     }
   }, 20_000);
+});
+
+describe('linkDirectory', () => {
+  async function repositoryLinkedInto(home: TestHome): Promise<{ readonly repository: TestHome; readonly source: string; readonly app: string; readonly link: string }> {
+    const repository = await createTestHome('linked-repository');
+    const source = join(repository.workspace, 'native');
+    await mkdir(join(source, 'src'), { recursive: true });
+    await writeFile(join(source, 'main.c'), 'not committed\n');
+    await writeFile(join(source, 'src', 'part.c'), 'not committed either\n');
+    const app = join(home.root, 'app');
+    await mkdir(app);
+    const link = join(app, 'native');
+    await home.linkDirectory(source, link);
+    return { repository, source, app, link };
+  }
+
+  it('reads through to the folder it points at, and removing the test home leaves that folder whole', async () => {
+    const home = await createTestHome('links');
+    const { repository, source, link } = await repositoryLinkedInto(home);
+    try {
+      const before = await snapshotDirectory(source);
+      expect(await readFile(join(link, 'main.c'), 'utf8')).toBe('not committed\n');
+
+      await home.remove();
+
+      expect(existsSync(home.root)).toBe(false);
+      expect(directoryChanges(before, await snapshotDirectory(source))).toEqual([]);
+    } finally {
+      await home.remove();
+      await repository.remove();
+    }
+  });
+
+  it('stops without touching the folder a link points at when the system refuses to remove the link', async () => {
+    const home = await createTestHome('refused-links');
+    const { repository, source, app, link } = await repositoryLinkedInto(home);
+    const release = await refuseToRemove(app, link);
+    try {
+      const before = await snapshotDirectory(source);
+      const refusals: (string | undefined)[] = [];
+
+      await expect(home.remove((error) => refusals.push(error.syscall))).rejects.toThrow(/EPERM|EACCES/u);
+
+      expect(directoryChanges(before, await snapshotDirectory(source))).toEqual([]);
+      expect(existsSync(join(link, 'main.c'))).toBe(true);
+      expect(refusals).toEqual(['unlink']);
+      await expect(rmdir(link)).rejects.toThrow(/EPERM|EACCES|ENOTDIR/u);
+    } finally {
+      await release();
+      await home.remove();
+      await repository.remove();
+    }
+  }, REMOVE_RETRY_BUDGET_MS * 3);
 });
 
 describe('snapshotDirectory', () => {
@@ -2136,6 +2312,118 @@ describe('expectGolden', () => {
     expect(jsonDifferences({ a: [1, { b: 2 }] }, { a: [1, { b: 2 }] })).toEqual([]);
     expect(jsonDifferences([1], { 0: 1 })).toEqual([{ pointer: '', expected: [1], actual: { 0: 1 } }]);
   });
+});
+
+it('serves a receipt and counts the unfinished archive only when the client disconnects', async () => {
+  const site = await startBrowserSite();
+  try {
+    const receipt = await fetch(`${site.origin}/receipt.csv`);
+    expect(receipt.headers.get('content-disposition')).toBe('attachment; filename="receipt.csv"');
+    expect(await receipt.text()).toBe('batch,items\nDecember,17\n');
+
+    const archive = await fetch(`${site.origin}/archive.bin`);
+    expect(archive.headers.get('content-disposition')).toBe('attachment; filename="archive.bin"');
+    expect(archive.headers.has('content-length')).toBe(false);
+    expect(site.interruptedArchiveBytes).toBeUndefined();
+    const interrupted = site.waitForArchiveInterruption();
+    await archive.body!.cancel();
+    const bytes = await interrupted;
+    expect(site.interruptedArchiveBytes).toBeGreaterThan(0);
+    expect(bytes).toBe(site.interruptedArchiveBytes);
+    await expect(site.waitForArchiveInterruption()).resolves.toBe(bytes);
+    const next = await fetch(`${site.origin}/archive.bin`);
+    expect(site.interruptedArchiveBytes).toBeUndefined();
+    await expect(site.waitForArchiveInterruption()).rejects.toThrow('single /archive.bin request');
+    await next.body!.cancel();
+  } finally {
+    await site.close();
+  }
+});
+
+async function readArchive(response: Response) {
+  const reader = response.body!.getReader();
+  let received = 0;
+  while (received < 101 * 1_024 ** 2) {
+    const chunk = await reader.read();
+    if (chunk.done) throw new Error('The server ended the archive response');
+    received += chunk.value.byteLength;
+  }
+  return reader;
+}
+
+it('allows a prompt disconnect after a slow archive transfer crosses the original five-second deadline', async () => {
+  const site = await startBrowserSite();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  try {
+    const interrupted = site.waitForArchiveInterruption();
+    const response = await fetch(`${site.origin}/archive.bin`);
+    vi.advanceTimersByTime(4_430);
+    const reader = await readArchive(response);
+    vi.advanceTimersByTime(806);
+    expect(site.interruptedArchiveBytes).toBeUndefined();
+    await reader.cancel();
+    await expect(interrupted).resolves.toBe(101 * 1_024 ** 2);
+  } finally {
+    vi.useRealTimers();
+    await site.close();
+  }
+});
+
+it.each([
+  { sendMs: 1_000, remainingMs: 5_000 },
+  { sendMs: 8_000, remainingMs: 2_000 },
+])('gives the client $remainingMs ms to disconnect after a $sendMs ms archive transfer', async ({ sendMs, remainingMs }) => {
+  const site = await startBrowserSite();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  try {
+    let settled = false;
+    const interrupted = site.waitForArchiveInterruption().finally(() => { settled = true; });
+    const rejected = expect(interrupted).rejects.toThrow('disconnect from /archive.bin');
+    const response = await fetch(`${site.origin}/archive.bin`);
+    vi.advanceTimersByTime(sendMs);
+    const reader = await readArchive(response);
+    await vi.advanceTimersByTimeAsync(remainingMs - 1);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await rejected;
+    expect(site.interruptedArchiveBytes).toBeUndefined();
+    await reader.cancel();
+  } finally {
+    vi.useRealTimers();
+    await site.close();
+  }
+});
+
+it('distinguishes a missing archive request from a transfer still open at the deadline', async () => {
+  const site = await startBrowserSite();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  try {
+    const missing = expect(site.waitForArchiveInterruption()).rejects.toThrow('request /archive.bin');
+    await vi.advanceTimersByTimeAsync(5_000);
+    await missing;
+    const stalled = expect(site.waitForArchiveInterruption()).rejects.toThrow(/last chunk of \/archive\.bin \(wrote [1-9]\d* bytes\)/);
+    await vi.advanceTimersByTimeAsync(4_000);
+    const archive = await fetch(`${site.origin}/archive.bin`);
+    await vi.advanceTimersByTimeAsync(6_000);
+    await stalled;
+    expect(site.interruptedArchiveBytes).toBeUndefined();
+    await archive.body!.cancel();
+    await expect(site.waitForArchiveInterruption()).resolves.toBeGreaterThan(0);
+  } finally {
+    vi.useRealTimers();
+    await site.close();
+  }
+});
+
+it('does not count closing the site as the browser interrupting the archive', async () => {
+  const site = await startBrowserSite();
+  const pending = expect(site.waitForArchiveInterruption()).rejects.toThrow('Browser site closed');
+  try {
+    await fetch(`${site.origin}/archive.bin`);
+  } finally {
+    await Promise.all([pending, site.close()]);
+  }
+  expect(site.interruptedArchiveBytes).toBeUndefined();
 });
 
 it('records saves and uploaded file names only after the browser site receives their POSTs', async () => {

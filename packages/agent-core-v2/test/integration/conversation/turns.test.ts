@@ -1,17 +1,22 @@
 import { Readable } from 'node:stream';
 
+import type { ToolMessage } from '@moonshot-ai/core/llm/message';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
+import type { ToolResult } from '@moonshot-ai/core/tool/types';
 import { deferred, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
-import { agent, bash, batch, call, finishWith, held, say, think, updateGoal, withUsage, write, type Step } from '@moonshot-ai/testkit/model';
+import { agent, bash, batch, call, edit, finishWith, held, say, think, updateGoal, withUsage, write, type Step } from '@moonshot-ai/testkit/model';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import {
-  IAgentLifecycleService, IAgentLoopService, IConfigService, IEventBus, IFileService, IFileSystemStorageService, ISessionMetadata, subscribeLegacyTurnEvents,
+  CoreLoopEvent, IAgentEnvironmentService, IAgentLifecycleService, IAgentLoopService, IAgentToolExecutorService, IConfigService, IEventBus, IFileService, IFileSystemStorageService, ISessionMetadata, subscribeLegacyTurnEvents,
   type ProjectedTurnEvent, type PromptOrigin,
 } from '#/index';
+import { FILE_MUTATION_NOTE } from '#/agent/tools/fileMutation';
 
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
+import { createMapFs, stubPlanEnvironment } from '../../features/plan/stubs';
 import {
-  configServices, createCommandRunner, execEnvServices, externalHookServices, openTestAgent, permissionModeServices, telemetryServices, useTestkitModel,
+  agentService, configServices, createCommandRunner, execEnvServices, externalHookServices, openTestAgent, permissionModeServices, telemetryServices, useTestkitModel,
   type TestAgentContext, type TestAgentInput,
 } from '../../harness';
 
@@ -89,7 +94,7 @@ it('a conversation goes on where it stopped after the session is opened again', 
   expect(events('assistant.delta').map(({ delta }) => delta)).toEqual(['Hello', ' there.']);
   const [step] = events('turn.step.started');
   expect(events('turn.step.completed')).toMatchObject([{
-    turnId: 0, step: 1, stepId: step!.stepId, finishReason: 'end_turn', usage: { inputOther: 20, output: 5 },
+    turnId: 0, step: 1, stepId: step!.stepId, finishReason: 'completed', usage: { inputOther: 20, output: 5 },
     llmFirstTokenLatencyMs: expect.any(Number), llmStreamDurationMs: expect.any(Number),
   }]);
   const by = { provider: 'openai', model: 'mock-model' };
@@ -112,6 +117,94 @@ it('a conversation goes on where it stopped after the session is opened again', 
   const { type: _, time: __, ...ending } = JSON.parse(JSON.stringify(third)) as Told<'turn.ended'>;
   expect(await saved('turn.ended')).toMatchObject([{ turnId: 0, reason: 'completed', requestId: 'req-1' }, { turnId: 1 }, ending]);
   expect((await savedSteps())[0]).toMatchObject({ ...by, provider: 'test-provider', protocol: 'openai', step: 1, turnId: '0', requestId: 'req-1', finishReason: 'end_turn', usage: { inputOther: 20, output: 5 } });
+});
+
+it('file mutation notes reach the model, match the saved tool result, and survive reopening', async () => {
+  const files = new Map([['/work/notes.md', 'alpha\n']]);
+  await open(agentService(IAgentEnvironmentService, stubPlanEnvironment({ fs: createMapFs(files), tempDir: '/work/tmp' })));
+  const coreEvents: LoopEmitted[] = [];
+  const settledResults = new Map<string, ToolResult>();
+  const subscription = session.get(IEventBus).subscribe(CoreLoopEvent, ({ event }) => {
+    coreEvents.push(event);
+    if (event.type !== 'tool.ended' || event.taskId === undefined) return;
+    const result = session.get(IAgentToolExecutorService).handler(event.taskId)?.snapshot().result;
+    if (result !== undefined) settledResults.set(event.toolCallId, result);
+  });
+  try {
+    expect(await ask(
+      'Update the notes.',
+      write({ path: '/work/draft.md', content: 'one\n' }, { id: 'write_note' }),
+      edit({ path: '/work/notes.md', old_string: 'alpha', new_string: 'beta' }, { id: 'edit_note' }),
+      say('Done.'),
+    )).toMatchObject({ reason: 'completed' });
+    expect(files.get('/work/draft.md')).toBe('one\n');
+    expect(files.get('/work/notes.md')).toBe('beta\n');
+
+    const toolMessages = new Map<string, ToolMessage>();
+    for (const event of coreEvents) {
+      if (event.type !== 'message.appended' || event.source !== 'tool' || event.message?.role !== 'tool') continue;
+      toolMessages.set(event.message.toolCallId, event.message);
+    }
+    const endedResults = new Map(
+      coreEvents.flatMap((event) => {
+        if (event.type !== 'tool.ended') return [];
+        const { output, isError, note, durationMs } = event.outcome;
+        return [[event.toolCallId, { output, isError, note, durationMs }] as const];
+      }),
+    );
+    const wireResults = new Map(
+      (await saved('context.append_loop_event')).flatMap(({ event }) => {
+        const recorded = event as { type: string; toolCallId: string; result: { output: unknown; note?: string; durationMs?: number } };
+        return recorded.type === 'tool.result' ? [[recorded.toolCallId, recorded.result] as const] : [];
+      }),
+    );
+
+    for (const id of ['write_note', 'edit_note']) {
+      const settled = settledResults.get(id)!;
+      expect(settled.note).toBe(FILE_MUTATION_NOTE);
+      expect(JSON.stringify(settled.content)).not.toContain(FILE_MUTATION_NOTE);
+      const message = toolMessages.get(id)!;
+      expect(message.attributes?.note).toBe(FILE_MUTATION_NOTE);
+      expect(message.content).toEqual(settled.content);
+      expect(JSON.stringify(message.content)).not.toContain(FILE_MUTATION_NOTE);
+      expect(endedResults.get(id)).toMatchObject({ note: FILE_MUTATION_NOTE, durationMs: expect.any(Number) });
+      expect(message.attributes?.durationMs).toBe(endedResults.get(id)?.durationMs);
+      expect(JSON.stringify(endedResults.get(id)?.output)).not.toContain(FILE_MUTATION_NOTE);
+      expect(wireResults.get(id)).toEqual(JSON.parse(JSON.stringify(endedResults.get(id))));
+    }
+
+    const nextRequest = model().requests('main').at(-1)!;
+    const modelToolMessages = nextRequest.view.messages.filter((message) => message.role === 'tool');
+    expect(modelToolMessages).toHaveLength(2);
+    for (const message of modelToolMessages) {
+      expect(message.text).toContain(FILE_MUTATION_NOTE);
+      expect(message.parts.at(-1)).toEqual({ type: 'text', text: FILE_MUTATION_NOTE });
+    }
+    const providerBody = nextRequest.body as { messages?: readonly Record<string, unknown>[] };
+    const providerToolMessages = (providerBody.messages ?? []).filter((message) => message['role'] === 'tool');
+    expect(providerToolMessages).toHaveLength(2);
+    for (const message of providerToolMessages) {
+      expect(message).not.toHaveProperty('attributes');
+      expect(JSON.stringify(message)).toContain(FILE_MUTATION_NOTE);
+    }
+    expect(JSON.stringify(providerBody.messages)).not.toContain('"attributes"');
+    expect(JSON.stringify(providerBody.messages)).not.toContain('"note":');
+
+    const liveHistory = loop().history();
+    const liveToolEntries = liveHistory.filter((message) => message.role === 'tool');
+    expect(liveToolEntries).toHaveLength(2);
+    for (const entry of liveToolEntries) {
+      if (entry.role !== 'tool') continue;
+      expect(entry.note).toBe(FILE_MUTATION_NOTE);
+      expect(JSON.stringify(entry.content)).not.toContain(FILE_MUTATION_NOTE);
+      expect(entry.durationMs).toBe(wireResults.get(entry.toolCallId)?.durationMs);
+    }
+
+    await reopen();
+    expect(loop().history()).toEqual(liveHistory);
+  } finally {
+    subscription.dispose();
+  }
 });
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
@@ -177,14 +270,20 @@ it('a turn says why it ended: blocked by the provider, cut off at the limit, wit
   expect(await ask('Two', finishWith({ raw: 'length' }, say('A long ans')))).toMatchObject({ reason: 'completed' });
   expect(await ask('Three', finishWith({ raw: 'tool_calls' }, say('Let me check.')))).toMatchObject({ reason: 'completed' });
   expect(await ask('Four', say('Sure.'))).toMatchObject({ reason: 'completed' });
-  const finishes = [
+  const liveFinishes = [
+    { finishReason: 'filtered', providerFinishReason: 'filtered', rawFinishReason: 'content_filter' },
+    { finishReason: 'truncated', providerFinishReason: 'truncated', rawFinishReason: 'length' },
+    { finishReason: 'tool_calls', providerFinishReason: 'tool_calls', rawFinishReason: 'tool_calls' },
+    { finishReason: 'completed', providerFinishReason: 'completed', rawFinishReason: 'stop' },
+  ];
+  const savedFinishes = [
     { finishReason: 'filtered', providerFinishReason: 'filtered', rawFinishReason: 'content_filter' },
     { finishReason: 'max_tokens', providerFinishReason: 'truncated', rawFinishReason: 'length' },
     { finishReason: 'other', providerFinishReason: 'tool_calls', rawFinishReason: 'tool_calls' },
     { finishReason: 'end_turn', providerFinishReason: 'completed', rawFinishReason: 'stop' },
   ];
-  expect(events('turn.step.completed')).toMatchObject(finishes);
-  expect(await savedSteps()).toMatchObject(finishes);
+  expect(events('turn.step.completed')).toMatchObject(liveFinishes);
+  expect(await savedSteps()).toMatchObject(savedFinishes);
   expect(conversation()).toEqual(['user: One', 'assistant: I must not', 'user: Two', 'assistant: A long ans', 'user: Three', 'assistant: Let me check.', 'user: Four']);
 
   model().lane('subagent').script(bash('ls'), finishWith('truncated', say('There are')));
@@ -198,6 +297,22 @@ it('a turn says why it ended: blocked by the provider, cut off at the limit, wit
   const { interruptReason: _, ...ending } = blocked;
   const ends = await saved('turn.ended');
   expect([ends[0], ends.at(-1)]).toMatchObject([ending, repeated]);
+});
+
+it('reopening a conversation keeps the parent reply after a subagent hits its output limit', async () => {
+  await open();
+  model().lane('subagent').script(finishWith('truncated', say('There are')));
+  const reply = 'The file count is incomplete.';
+  const turn = await ask('Count the files.', agent({ description: 'Count', prompt: 'Count the files.' }), say(reply));
+  expect(turn.reason).toBe('completed');
+  expect(model().requests('main').at(-1)!.texts('tool')).toEqual([expect.stringContaining('reason=max_tokens')]);
+
+  await reopen();
+  const question = 'What did you find?';
+  await ask(question, say('I could not finish the count.'));
+  const followUp = model().requests('main').at(-1)!;
+  expect(followUp.texts('user')).toContain(question);
+  expect(followUp.texts('assistant').filter(Boolean)).toEqual([reply]);
 });
 
 it('the client is told what started each turn', async () => {
@@ -250,7 +365,7 @@ it('the client is told what started each turn', async () => {
   ]);
   expect(events('turn.started')[0]).not.toHaveProperty('promptAttachments');
   expect(events('turn.started')[2]).not.toHaveProperty('prompt');
-  expect(events('turn.step.completed').map(({ turnId, step, finishReason }) => [turnId, step, finishReason])).toEqual([[3, 1, 'end_turn'], [4, 1, 'tool_use'], [5, 1, 'end_turn']]);
+  expect(events('turn.step.completed').map(({ turnId, step, finishReason }) => [turnId, step, finishReason])).toEqual([[3, 1, 'completed'], [4, 1, 'tool_calls'], [5, 1, 'completed']]);
   expect(events('turn.ended').at(-1)).toMatchObject({ turnId: 5, reason: 'completed', continuation: 'none' });
   expect(events('turn.ended').map(({ stopReason }) => stopReason)).toEqual([undefined, undefined, undefined]);
 });

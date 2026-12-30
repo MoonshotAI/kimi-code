@@ -35,12 +35,3 @@ See https://github.com/MoonshotAI/kimi-code/blob/main/CONTRIBUTING.md for more.
 ## 核心设计
 
 <!-- 可选。关键的算法逻辑、流程或结构，用中文的 Mermaid 图说明。 -->
-
-## 检查清单
-
-- [ ] 我已阅读 [CONTRIBUTING](https://github.com/MoonshotAI/kimi-code/blob/main/CONTRIBUTING.md)。
-- [ ] 已关联 issue（外部 PR 的 issue 需要维护者的 `/approve`）。
-- [ ] 已按 `tests/AGENTS.md` 加上测试，或者这个 PR 不需要测试。
-- [ ] 删除的行为和改变的默认值都写进了 changeset，并且用户有办法恢复，或者维护者在这个 PR 中明确同意。
-- [ ] 已按 `contributing/skills/gen-changesets/SKILL.md` 添加 changeset，或者不需要。
-- [ ] 已按 `contributing/skills/gen-docs/SKILL.md` 更新文档，或者不需要。

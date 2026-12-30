@@ -1,15 +1,19 @@
 const groups = {
-  daily: ['stream', 'terminal', 'continuation', 'worktree'],
+  daily: ['stream', 'terminal', 'continuation', 'worktree', 'coding', 'first', 'handoff', 'submit'],
   web: ['history', 'reading', 'background', 'recovery', 'instrument'],
-  desktop: ['history', 'stream', 'reading', 'background', 'recovery', 'continuation', 'worktree'],
+  desktop: ['history', 'stream', 'reading', 'background', 'recovery', 'continuation', 'worktree', 'coding', 'first', 'handoff', 'submit'],
   sessions: ['long', 'editor'],
-  windows: ['cost', 'stream', 'continuation'],
+  windows: ['cost', 'stream', 'continuation', 'first', 'handoff', 'submit'],
   macos: ['terminal', 'history', 'worktree'],
 };
 
 const worktreeLimits = { echo: 500, dispatch: 1000 };
 
 export const indicators = {
+  submit: ['text', 'preview', 'image_echo', 'image_dispatch', 'image_total', 'input', 'echo', 'dispatch', 'total', 'settled', 'off', 'after_image'],
+  handoff: ['open', 'start_typing', 'input', 'tree', 'preview', 'next', 'back', 'restore', 'continue_typing', 'resume'],
+  first: ['echo', 'editable', 'draft', 'dispatch'],
+  coding: ['compose', 'mention', 'sent', 'dispatch', 'review', 'approve', 'changes', 'diff', 'resume', 'total'],
   continuation: ['echo', 'dispatch'],
   worktree: Object.keys(worktreeLimits),
   stream: ['ready', 'sent', 'dispatch', 'first', 'feedback', 'output', 'stop', 'abort', 'resume', 'draft_dispatch'],
@@ -24,7 +28,12 @@ export const indicators = {
   output: ['panel', 'feedback'],
 };
 
-const casesPerFile = { background: 3, instrument: 3 };
+const casesPerFile = { background: 3, instrument: 8 };
+
+const reference = 'fba05fe11870560d3235453eb4bd5e4d0d66ae06';
+const windowsReference = '885e1d565921212b10caebe41b8043c803e9d0e0';
+const submitReference = '39d41cb5d02ed2e7d9297ba7da98bd97865019dd';
+const windowsCostReference = '2d85444334677e82ecf5dd7ae6a216e0bf38fa53';
 
 const weekly = ['web', 'desktop', 'sessions', 'windows', 'web', 'macos', 'sessions'];
 
@@ -36,6 +45,9 @@ export function interactionJobs(day, selection = 'scheduled') {
     return {
       name, os: name === 'windows' ? 'windows-latest' : name === 'macos' ? 'macos-15' : 'ubuntu-latest',
       browser: name !== 'sessions', desktop: name === 'desktop',
+      reference: name === 'windows' ? windowsReference : reference,
+      ...(groups[name].includes('submit') && { submitReference }),
+      ...(name === 'windows' && { costReference: windowsCostReference }),
       files: groups[name].join(' '),
     };
   });
@@ -55,7 +67,7 @@ function validBudget(profile, timing, over, stalls, limit) {
 }
 
 export function checkMeasurements(profile, commit, results, metrics, platform = process.platform) {
-  const [{ files }] = interactionJobs(0, profile);
+  const [{ files, costReference }] = interactionJobs(0, profile);
   if (!commit || results.suite !== 'perf' || results.platform !== platform || results.status !== 'passed') throw new Error('Missing or unsuccessful performance results');
   if (metrics.problems.length) throw new Error(metrics.problems.join('\n'));
   const expected = files.split(' ');
@@ -66,6 +78,7 @@ export function checkMeasurements(profile, commit, results, metrics, platform = 
   }
   const cases = expected.filter(name => name !== 'instrument').flatMap(name => name === 'background' ? ['agents', 'output', 'command'] : [name]);
   const lines = [];
+  const buildsBySurface = new Map();
   for (const name of cases) {
     const prefix = `interaction.${name}.`;
     const matches = metrics.documents.filter(doc => doc.source === 'perf' && doc.platform === platform && doc.commit === commit &&
@@ -77,10 +90,36 @@ export function checkMeasurements(profile, commit, results, metrics, platform = 
     const rows = matches[0].metrics;
     if (name === 'worktree' && rows.length !== 3 * indicators.worktree.length) problems.push(name);
     if (name === 'cost') {
-      const types = new Set(rows.filter(item => item.name === 'interaction.cost.bytes' && item.value > 0 && item.baseline > 0).map(item => item.labels.type));
+      const types = new Set(rows.filter(item =>
+        item.name === 'interaction.cost.bytes' && item.unit === 'bytes' && item.kind === 'count' &&
+        Number.isSafeInteger(item.value) && item.value > 0 && Number.isSafeInteger(item.baseline) && item.baseline > 0 &&
+        item.labels.profile === profile && item.labels.costReference === costReference
+      ).map(item => item.labels.type));
       if (rows.length !== 5 || !['kimi', 'openai', 'openai_responses', 'anthropic', 'google-genai'].every(type => types.has(type))) problems.push(name);
-      lines.push(`${types.size} providers compared on ${platform}`);
+      lines.push(`${types.size} providers compared on ${platform} against ${costReference}`);
       continue;
+    }
+    const surface = ['terminal', 'editor', 'long'].includes(name) ? name : profile === 'desktop' ? 'desktop' : 'web';
+    const previous = buildsBySurface.get(surface);
+    const candidate = previous?.candidate ?? rows[0].labels.candidate;
+    const reference = name === 'submit' ? rows[0].labels.reference : previous?.reference ?? rows[0].labels.reference;
+    if (name !== 'submit') buildsBySurface.set(surface, { candidate, reference });
+    if (rows.some(({ labels }) => labels.surface !== surface || labels.candidate !== candidate ||
+      (name !== 'worktree' && labels.reference !== reference))) {
+      problems.push(name);
+    }
+    if (name === 'submit') {
+      if (rows.some(({ labels }) => labels.submitReference !== submitReference)) problems.push('submit reference');
+      for (const key of ['main_bytes', 'prediction_bytes', 'uploaded_bytes']) {
+        const items = rows.filter(item => item.name === prefix + key);
+        const field = items[0];
+        if (items.length !== 1 || field.kind !== 'count' || field.unit !== 'bytes' || field.labels.mode !== 'compare' ||
+            field.labels.profile !== profile || field.labels.pairs !== '4' ||
+            !Number.isFinite(field.value) || !Number.isFinite(field.baseline) || field.value <= 0 || field.baseline <= 0 ||
+            (key === 'uploaded_bytes' ? field.value !== field.baseline : field.value - field.baseline > 1024)) {
+          problems.push(prefix + key);
+        }
+      }
     }
     for (const indicator of indicators[name]) {
       const metric = prefix + indicator;
@@ -162,7 +201,7 @@ export function interactionSummary(metrics, problems = []) {
     rows.set(profile, row);
   }
   if (!rows.size) return [];
-  const lines = ['### 交互性能', '', '版本对照在同机比较四对。至少三对同时越过两条线才提示疑似回归。工作树恢复按候选四次的耗时预算单列。达到一秒的操作另列，启动和加载也可能超过一秒。缺报见本页数据问题。', ''];
+  const lines = ['### 交互性能', '', '版本对照在同机比较四对。至少三对同时越过两条线才提示疑似回归。工作树恢复按候选四次的耗时预算单列。达到一秒的操作另列，启动、加载和整段任务也可能超过一秒。缺报见本页数据问题。', ''];
   for (const [profile, row] of rows) {
     const incomplete = problems.some(problem => problem.startsWith(`交互性能 ${profile} `));
     const status = incomplete ? '证据不完整' : '无';

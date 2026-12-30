@@ -24,8 +24,6 @@ const props = withDefaults(
     flatLoadingMore?: boolean;
     activeWorkspaceId?: string | null;
     activeId?: string;
-    attentionBySession?: Record<string, number>;
-    unreadBySession?: Record<string, boolean>;
     fixedWorkspaceId?: string | null;
     showSearch?: boolean;
     showModeSwitch?: boolean;
@@ -40,8 +38,6 @@ const props = withDefaults(
     flatLoadingMore: false,
     activeWorkspaceId: null,
     activeId: '',
-    attentionBySession: () => ({}),
-    unreadBySession: () => ({}),
     fixedWorkspaceId: null,
     showSearch: true,
     showModeSwitch: true,
@@ -224,7 +220,20 @@ function togglePinFromSheet(): void {
   closeSessionSheet();
 }
 
-const sheetUnread = computed(() => sheetSession.value !== null && (props.unreadBySession[sheetSession.value.id] ?? false));
+const sheetUnread = computed(() => {
+  const current = sheetSession.value;
+  if (current === null) return false;
+  const id = current.id;
+  const listed =
+    props.pinnedSessions.find((s) => s.id === id) ??
+    props.flatSessions.find((s) => s.id === id);
+  if (listed !== undefined) return listed.unread;
+  for (const group of props.groups) {
+    const found = group.sessions.find((s) => s.id === id);
+    if (found !== undefined) return found.unread;
+  }
+  return current.unread;
+});
 
 function toggleUnreadFromSheet(): void {
   const s = sheetSession.value;
@@ -309,8 +318,6 @@ function deleteFromSheet(id: string): void {
               :display-limit="displayLimitFor(item.group)"
               :active-id="activeId"
               :collapsed="isCollapsed(item.group.workspace.id)"
-              :attention-by-session="attentionBySession"
-              :unread-by-session="unreadBySession"
               @toggle="toggleCollapse(item.group.workspace.id)"
               @create-in-workspace="(id) => emit('createInWorkspace', id)"
               @menu-project="(id) => emit('menuProject', id)"
@@ -324,8 +331,6 @@ function deleteFromSheet(id: string): void {
                 :session="item.session"
                 :active="item.session.id === activeId"
                 :show-project="true"
-                :attention-count="attentionBySession[item.session.id] ?? 0"
-                :unread="unreadBySession[item.session.id] ?? false"
                 @select="(id) => emit('select', id)"
                 @menu="openSessionSheet"
               />
@@ -346,8 +351,6 @@ function deleteFromSheet(id: string): void {
           :display-limit="displayLimitFor(group)"
           :active-id="activeId"
           :collapsed="isCollapsed(group.workspace.id)"
-          :attention-by-session="attentionBySession"
-          :unread-by-session="unreadBySession"
           @toggle="toggleCollapse(group.workspace.id)"
           @create-in-workspace="(id) => emit('createInWorkspace', id)"
           @menu-project="(id) => emit('menuProject', id)"
@@ -375,8 +378,6 @@ function deleteFromSheet(id: string): void {
             :session="s"
             :active="s.id === activeId"
             :show-project="!isFixedProject"
-            :attention-count="attentionBySession[s.id] ?? 0"
-            :unread="unreadBySession[s.id] ?? false"
             @select="(id) => emit('select', id)"
             @menu="openSessionSheet"
           />

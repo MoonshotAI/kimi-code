@@ -1,6 +1,6 @@
 ---
 name: create-kimi-plugin
-description: "Create or iteratively update a Kimi Code extension plugin using the flat top-level kimi.plugin.json (apiVersion 1 + main) + activate(ctx) ES module + native minimalist .kc-* UI (borderless hairline rows, restrained monochrome icons, and breadcrumb drill-down details) + unified mount(el) pages, panels, and sessionCards + background execution & local Node.js bridges (stdio mcpServers + ctx.mcp.callTool and top-level hooks). Use whenever the user asks to create, scaffold, customize, reload, or update a Kimi Code plugin or UI extension."
+description: "Create or iteratively update a Kimi Code extension plugin using the flat top-level kimi.plugin.json (apiVersion 1 + main) + activate(ctx) ES module + native minimalist .kc-* UI (borderless hairline rows, restrained monochrome icons, and breadcrumb drill-down details) + unified mount(el) pages, panels, and sessionCards + background execution & local Node.js bridges (private top-level backend + ctx.backend.call, Agent-facing mcpServers + ctx.mcp.callTool, and top-level hooks). Use whenever the user asks to create, scaffold, customize, reload, or update a Kimi Code plugin or UI extension."
 ---
 
 # Create & Update Kimi Code Extensions (`create-kimi-plugin`)
@@ -115,29 +115,55 @@ Place `kimi.plugin.json` at the root of the plugin directory. All UI slots and p
 - **No Duplicate Top-Level Runtime Declarations**: Do **not** declare top-level `tools`, `mentions`, `chatRenderers`, `agentProfiles`, or object-array `commands` in `kimi.plugin.json`. Register runtime tools, slash commands, and `@` mentions in `activate(ctx)` via `permissions.scopes`. Top-level `commands` (`string | string[]`) is reserved exclusively for static Markdown command directories (`"./commands"`), and subagents are contributed exclusively via static `agents/*.md` files inside the plugin package.
 - **Two-Tier Extension Trust**:
   - `trustLevel: "sandbox"` (automatic default for pure `main` / HTTP or SSE MCP extensions): Runs inside an isolated opaque-origin `<iframe sandbox="allow-scripts">` without `allow-same-origin` or `allow-popups` and with zero access to host tokens.
-  - `trustLevel: "local-process"` (automatically assigned whenever `mcpServers` with `stdio` transport or top-level `hooks` are declared): Authorizes the host backend to spawn those declared local child processes (never turns `dist/index.js` into a Node.js runtime) and requires explicit user checkbox confirmation before any local process spawns.
+  - `trustLevel: "local-process"` (automatically assigned whenever top-level `"backend"`, `mcpServers` with `stdio` transport, or top-level `hooks` are declared): Authorizes the host backend to spawn those declared local child processes (never turns `dist/index.js` into a Node.js runtime) and requires explicit user checkbox confirmation before any local process spawns.
 
 ### Background & Local Node.js Execution Model (3 Tiers)
 
-Kimi Code never executes plugin JavaScript directly inside the host `kap-server` main Node.js process. Instead, it provides **three native background & local Node.js execution tiers** — pick the tier that matches what your plugin needs:
+Kimi Code never executes plugin JavaScript directly inside the host `kap-server` main Node.js process. Choose the exact boundary that matches who calls the capability:
+- **Expose external tools to the AI Agent**: Declare standard `mcpServers` (`command`/`args`/`env` or `url`) or register runtime sandbox tools with `ctx.tools.register`.
+- **Call local Node.js / CLI / SQLite / host files privately from the plugin UI (zero LLM tool schema overhead)**: Declare top-level `"backend": "./backend/index.mjs"` (or `{ "entry": "./backend/index.mjs", "env": { ... } }`) and invoke `await ctx.backend.call(method, args, { signal?, timeoutMs? })`.
 
 1. **Tier 1 — Pure Web Sandbox Persistent Background (`"main"` eager background wake-up, no Node.js APIs)**:
    - `"main": "./dist/index.js"` runs inside an isolated opaque-origin `<iframe sandbox="allow-scripts">` browser environment with the `ctx.*` SDK (`ctx.fs` is physically confined to `~/.kimi-code/plugin-data/<plugin-id>/`; there is **no** `node:fs`, `child_process`, or Node.js built-in module access in `dist/index.js`).
-   - **Automatic background boot without opening UI**: As soon as a plugin declares and the user approves **any** of `"tools:register"`, `"hooks:register"`, `"commands:register"`, or `"mentions:register"` in `permissions.scopes`, the client automatically boots the hidden background sandbox on startup and runs `activate(ctx)` — the user does **not** need to open any plugin page or panel first.
+   - **Automatic background boot without opening UI**: As soon as a plugin declares `"activationEvents"` (`"onStartup"`, `"onSessionOpen"`, `"onToolCall"`, or `"onToolCall:<toolName>"`), or declares and the user approves **any** of `"tools:register"`, `"hooks:register"`, `"commands:register"`, `"mentions:register"`, or `"providers:register"` in `permissions.scopes` — or declares top-level `"marketplaces"` together with `"main"` and an approved `"plugins:manage"` scope — the client automatically boots the hidden background sandbox when that activation condition occurs and runs `activate(ctx)` — the user does **not** need to open any plugin page or panel first or register a dummy slash command.
 
-2. **Tier 2 — Managed Local Node.js Persistent Background Process (`mcpServers` `stdio` mode + `ctx.mcp.callTool`)**:
-   - Declare a `stdio` MCP server at the top level of `kimi.plugin.json`:
+2. **Tier 2A — Private Local Node.js Backend (Top-Level `"backend"` + `ctx.backend.call`, Never Exposed to LLM Tool Tables)**:
+   - Declare `"backend"` at the top level of `kimi.plugin.json` as a relative `.js` / `.mjs` / `.cjs` module path inside the plugin root (no `..` traversal or out-of-root symlinks) or `{ "entry", "env"? }`:
      ```json
-     "mcpServers": {
-       "metrics": {
-         "command": "node",
-         "args": ["./server/mcp.mjs"]
-       }
+     "backend": "./backend/index.mjs"
+     ```
+     or
+     ```json
+     "backend": {
+       "entry": "./backend/index.mjs",
+       "env": { "CUSTOM_FLAG": "1" }
      }
      ```
-   - **Host-managed lifecycle & bundled Node runtime**: `kap-server` spawns and manages the server as an independent Node.js child process (stopping or restarting it automatically on plugin reload, disable, or uninstall — zero port allocation or daemon management by the user). On Desktop and native builds, `"command": "node"` automatically falls back to the bundled Node runtime (`KIMI_BUNDLED_NODE_PATH` / Electron `ELECTRON_RUN_AS_NODE=1` / native CLI Node runner), sets `cwd` to `KIMI_PLUGIN_ROOT`, pre-creates `KIMI_PLUGIN_DATA_DIR` (`~/.kimi-code/plugin-data/<plugin-id>`), and injects `KIMI_CODE_HOME`, `KIMI_PLUGIN_ROOT`, `KIMI_PLUGIN_DATA_DIR`, `KIMI_CODE_BASE_URL`, `KIMI_CODE_OAUTH_HOST`, and `KIMI_MSH_*` host identity environment variables.
-   - **Standard UI-to-Node RPC bridge (`ctx.mcp.callTool`)**: Call `await ctx.mcp.callTool('<serverName>', '<toolName>', args)` directly from `dist/index.js` (`<serverName>` is the plugin's own `"mcpServers"` key, e.g. `'metrics'`) to perform structured RPC with the local Node.js process — reading or writing arbitrary host files, querying SQLite databases, or executing local commands — without declaring `permissions.network`.
-   - **Anti-Pattern Strictly Forbidden**: **NEVER** instruct a developer or user to manually start a `127.0.0.1:<port>` / `localhost:<port>` local HTTP server and connect to it with `fetch()` just to call local Node.js from a UI plugin. Always declare a top-level `stdio` `mcpServers` entry and bridge via `await ctx.mcp.callTool('<serverName>', '<toolName>', args)`.
+   - Export plain async methods from `./backend/index.mjs` (`export default { async foo(args, ctx) {} }`, `export default { methods: { foo(args, ctx) {} } }`, or named `export async function foo(args, ctx) {}`; `then` and `_`-prefixed helpers are ignored — zero MCP `tools` / `inputSchema` boilerplate!):
+     ```js
+     export default {
+       async compilePdf(args, ctx) {
+         return {
+           texFile: args.texFile,
+           caller: ctx.caller,
+           pluginId: ctx.pluginId,
+           pluginRoot: ctx.pluginRoot,
+           sessionId: ctx.sessionId ?? null,
+           cwd: ctx.cwd ?? null,
+           workspaceRoot: ctx.workspaceRoot ?? null
+         };
+       }
+     };
+     ```
+   - Call from `dist/index.js`:
+     ```js
+     const res = await ctx.backend.call('compilePdf', { texFile: 'main.tex' }, { signal, timeoutMs });
+     ```
+   - **Host-managed pooled single process & `\n`-only NDJSON framing**: Kimi Code hosts `"backend"` using its built-in Node runtime (`KIMI_BUNDLED_NODE_PATH` / Electron `ELECTRON_RUN_AS_NODE=1` / native CLI `__plugin_run_node` / `process.execPath`, requiring zero `node` on the user's `PATH`), decodes UTF-8 strictly via `StringDecoder('utf8')` splitting only on `\n` (never `node:readline`, immune to `U+2028` / `U+2029` line-splitting), pools at most **1** child process per plugin (lazy-spawned on first call, multiplexed concurrently by request ID with `AbortSignal` cancellation and 120s default timeout, and recycled automatically on hot reload, disable, governance change, or uninstall), sets `cwd` to `KIMI_PLUGIN_ROOT`, pre-creates `KIMI_PLUGIN_DATA_DIR`, and injects `KIMI_CODE_HOME`, `KIMI_PLUGIN_ROOT`, `KIMI_PLUGIN_DATA_DIR`, `KIMI_CODE_BASE_URL`, `KIMI_CODE_OAUTH_HOST`, and `KIMI_MSH_*`.
+   - **Anti-Pattern Strictly Forbidden**: **NEVER** instruct a developer or user to manually start a `127.0.0.1:<port>` / `localhost:<port>` local HTTP server and connect to it with `fetch()` just to call local Node.js from a UI plugin. Always declare top-level `"backend": "./backend/index.mjs"` and call `await ctx.backend.call(method, args)`.
+
+   **Tier 2B — Agent-Facing Managed MCP Servers (`mcpServers` + `ctx.mcp.callTool`)**:
+   - Declare standard `mcpServers` (`command`/`args`/`env` or `url`) when tools should be exposed to AI Agent sessions (and optionally invoked from the UI via `ctx.mcp.callTool('<serverName>', '<toolName>', args)`). Custom `stdio` MCP servers should split UTF-8 frames strictly on `\n` rather than `node:readline`.
 
 3. **Tier 3 — Local Node.js Event Scripts (Top-Level `"hooks"`)**:
    - Declare top-level `"hooks"` in `kimi.plugin.json` (`[{ "event", "matcher"?, "command", "timeout"? }]`) so the backend spawns a local script per lifecycle or tool event (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, etc.; `cwd` defaults to `KIMI_PLUGIN_ROOT` with `KIMI_CODE_HOME` and `KIMI_PLUGIN_ROOT` injected in `env`; `timeout` is `1`–`600` seconds, default `30`s; receives event JSON on `stdin`, exit code `0` allows or returns structured JSON on `stdout`, exit code `2` blocks with `stderr` as reason):
@@ -152,36 +178,71 @@ Kimi Code never executes plugin JavaScript directly inside the host `kap-server`
      ```
    - **Top-level `"hooks"` vs. sandbox `ctx.hooks.on(...)`**:
      - Use **top-level `"hooks"`** (`trustLevel: "local-process"`, default `30`s / max `600`s timeout) when the hook needs local Node.js / OS filesystem or git inspection, or must run headlessly in CLI/TUI when no UI window is open.
-     - Use **`ctx.hooks.on(event, matcher?, fn)`** (`trustLevel: "sandbox"`, `"hooks:register"` scope, strict `3s` / `3000ms` timeout) for fast in-memory JavaScript policy checks or hooks that interact with live UI sandbox state without requiring local-process approval.
+     - Use **`ctx.hooks.on(event, matcher?, fn)`** (`trustLevel: "sandbox"`, `"hooks:register"` scope, strict `4s` / `4000ms` timeout) for fast in-memory JavaScript policy checks or hooks that interact with live UI sandbox state without requiring local-process approval.
 
 - **Security Boundary (`trustLevel: "local-process"` Exact Meaning)**:
-  - Declaring Tier 2 (`stdio` `mcpServers`) or Tier 3 (top-level `"hooks"`) automatically sets `trustLevel: "local-process"`.
-  - This flag **only** grants host permission to spawn those controlled local child processes; `"main": "./dist/index.js"` still runs strictly inside `<iframe sandbox="allow-scripts">` without Node.js globals and communicates with Tier 2 processes via `ctx.mcp.callTool`.
-  - On first enable/install, the user must explicitly check the confirmation box allowing the plugin to spawn local processes (`localProcessTrusted: true`) before any `stdio` MCP server or top-level hook can start.
+  - Declaring Tier 2 (`"backend"` or `stdio` `mcpServers`) or Tier 3 (top-level `"hooks"`) automatically sets `trustLevel: "local-process"`.
+  - This flag **only** grants host permission to spawn those controlled local child processes; `"main": "./dist/index.js"` still runs strictly inside `<iframe sandbox="allow-scripts">` without Node.js globals and communicates with Tier 2 processes via `ctx.backend.call` or `ctx.mcp.callTool`.
+  - On first enable/install, the user must explicitly check the confirmation box allowing the plugin to spawn local processes (`localProcessTrusted: true`) before any local `"backend"`, `stdio` MCP server, or top-level hook can start.
 - **`permissions.network`**: Outbound HTTP(S) / WS(S) origin allowlist for `ctx.net.fetch` (or global `fetch`). Supports origins (`https://board.example.com` or `https://board.example.com/*`), multi-label HTTPS subdomain wildcards (`https://*.studio.example.com`), and `http://localhost:<port>` / `http://127.0.0.1:<port>`.
 - **`permissions.sandbox`**: Subset of `"clipboardRead" | "clipboardWrite" | "downloads" | "media" | "openExternal"`.
 - **`permissions.scopes`** (confirmed at install time; no runtime dynamic permission requests):
-  - `"session:read"`: Read session metadata, turns, pending interactions, and stream session events (`ctx.session.getCurrent / get / listTurns / onEvent / listInteractions`).
+  - `"session:read"`: Read session metadata (including `modes`, `worktree`, `todos`, and main + subagent `pendingInteractions`), turns, pending interactions, and stream session events (`ctx.session.getCurrent / get / listTurns / onEvent / listInteractions`, including `todos.updated`, `modes.updated`, and `turn.start` with `{ turnId, userText }`).
   - `"session:write"`: Fill drafts, send or run prompts, steer, cancel, rename, generate titles, compact, or undo turns (`ctx.session.fillDraft / sendPrompt / runPrompt / steer / cancel / rename / generateTitle / compact / undo`).
   - `"session:interactions"`: View and respond to tool approvals and questions in sessions (`ctx.session.listInteractions / respondApproval / respondQuestion`). Declare it only for approval desks.
   - `"workspace:read"`: Read current project name, Git branch, pull request number, and session summaries (`ctx.workspace.getCurrent / listSessions`). **Never** grants background access to project source files; for single-file user imports, call `ctx.ui.pickFile({ accept? })`.
+  - `"workspace:files"`: Read-only workspace file listing and UTF-8 text reading inside the open workspace or active session worktree (`ctx.workspace.listFiles / readText`), guarded by `realpath` boundary checks, sensitive-file guards (`.env`, private keys, credentials), and user deny rules.
+  - `"workspace:git"`: Read-only structured Git status (`branch`, `headSha`, `entries: [{ path, status, staged }]`) inside the open workspace or active session worktree (`ctx.workspace.getGitStatus`).
   - `"workspace:sessions"`: Create visible or hidden background sessions (`ctx.workspace.createSession({ hidden?, model?, tools? })`), fork, archive, restore, or delete sessions (`ctx.session.fork`, `ctx.workspace.forkSession / archiveSession / restoreSession / deleteSession`), switch active sessions, or clean up merged clean worktrees (`ctx.workspace.removeMergedWorktree`).
   - `"workspace:all"`: List all workspaces and access non-active workspaces (`ctx.workspace.listWorkspaces`).
-  - `"tools:register"`: Register runtime tools (`ctx.tools.register`) with dynamic `title(args)` presentation in the chat stream.
-  - `"hooks:register"`: Subscribe to lifecycle hooks (`ctx.hooks.on`).
+  - `"tools:register"`: Register runtime tools (`ctx.tools.register`) with dynamic `title(args)` presentation in the chat stream. Pass `disclosure: 'inline'` (default `'deferred'`) so tools registered before session start enter the first-turn inline tool baseline directly, callable without `select_tools` even on models without `dynamically_loaded_tools`.
+  - `"hooks:register"`: Subscribe to lifecycle hooks (`ctx.hooks.on`, including `{ appendToolOutput }` on `PostToolUse`—appended after the full tool result without dropping content beyond the 2,000-character hook preview, subject to the engine's overall 50,000-character tool output cap—and bounded-await `{ additionalContext }` injection on `PostToolBatch`).
   - `"commands:register"`: Register runtime slash commands (`ctx.commands.register`).
   - `"mentions:register"`: Register `@` mention data sources (`ctx.composer.registerMention`).
-  - `"plugins:manage"`: Query installed plugins, listen for changes, open details, reload, or trigger guarded `.zip` / directory installation (`ctx.plugins`).
-- **`marketplaces`** (optional, requires `"plugins:manage"`): Add team plugin sources to the host **Extensions > Marketplace** tab instead of drawing your own catalog or installed list. Each item is `{ "id", "title", "url" }`; `url` is an `http://` or `https://` JSON index without credentials:
+  - `"providers:register"`: Register or update in-memory dynamic model providers (`await ctx.providers.register(input)` -> `{ dispose() }` and `await ctx.providers.unregister(providerId)`) without writing to `config.toml`; registered models appear in the native model selector as `${provider.id}/${model.id}` and disappear automatically on disable, reload, or uninstall. Cannot override built-in `'kimi'` or static `config.toml` providers. Supports three `transport` kinds plus per-effort wire model folding (`supportEfforts` + `effortWireModels`):
+    - `transport: { kind: 'http', protocol: 'openai' | 'openai_responses' | 'anthropic' | 'google-genai', baseUrl, apiKey?, headers? }` — `baseUrl` (and any HTTP redirects) must match an approved origin in `permissions.network`.
+    - `transport: { kind: 'acp', command, args?, cwd?, env?, scrubEnv? }` — runs turns through Kimi Code's built-in ACP v1 runner (streaming thinking/text/tool cards into `wire.jsonl`, bridging `session/request_permission` and `session/cancel`); requires approved `trustLevel: "local-process"` (`"backend"`, `stdio` `mcpServers`, `"hooks"`, or top-level `"trustLevel": "local-process"`).
+    - `transport: { kind: 'backend', method, params? }` — streams turns directly through the plugin's declared top-level `"backend"` method `async method(turnReq, ctx, control)` (`turnReq` supplies `{ sessionId, turnId, providerId, modelId, wireModel, effort, cwd, workspaceRoot, permissionMode, resetSession, priorContextText, prompt, params }`, and `control` provides `{ signal, emit, requestApproval, requestQuestion }`); requires top-level `"backend"` and approved `trustLevel: "local-process"`.
+    ```js
+    const handle = await ctx.providers.register({
+      id: 'custom-llm-gateway',
+      name: 'Custom LLM Gateway',
+      transport: {
+        kind: 'acp',
+        command: 'sample-acp-agent',
+        args: ['--acp'],
+        scrubEnv: ['SAMPLE_AGENT_*']
+      },
+      models: [
+        {
+          id: 'model-pro',
+          name: 'Model Pro',
+          maxContextSize: 1048576,
+          capabilities: ['thinking', 'image_in'],
+          supportEfforts: ['low', 'medium', 'high', 'xhigh'],
+          defaultEffort: 'high',
+          effortWireModels: {
+            low: 'model-pro-low',
+            medium: 'model-pro-medium',
+            high: 'model-pro-high',
+            xhigh: 'model-pro-xhigh'
+          }
+        }
+      ]
+    });
+    ctx.subscriptions.push(handle);
+    ```
+  - `"plugins:manage"`: Query installed plugins, listen for changes, open details, reload, export sanitized `.zip` plugin packages, register custom marketplace tab views, or trigger guarded `.zip` / directory installation (`ctx.plugins`, `ctx.ui.registerMarketplacePage`).
+- **`marketplaces`** (optional, requires `"plugins:manage"`): Add team plugin sources as top-level tabs inside **Extensions** (alongside **Marketplace** and **Installed**). Each item is `{ "id", "title", "url", "page"? }`; `url` is an `http://` or `https://` JSON index without credentials:
 
   ```json
   "marketplaces": [
-    { "id": "team-catalog", "title": "Team Marketplace", "url": "https://catalog.example.com/marketplace.json" }
+    { "id": "team-catalog", "title": "Team Hub", "url": "https://catalog.example.com/marketplace.json" }
   ],
   "permissions": { "scopes": ["plugins:manage"] }
   ```
 
-  The host fetches each index only while the plugin is enabled and the user has approved `"plugins:manage"`. The index is `{ "plugins": [...] }`, `{ "entries": [...] }`, or a top-level array; each item needs `id` (or legacy `name`), a remote install source (`zipUrl`, `installSource`, or `source`; `./relative.zip` paths resolve against the index URL), and optionally `name` (or `displayName`), `description`, `version`, `iconUrl`, `homepage`, and `locale.<tag>.name` (or `locale.<tag>.displayName`). Local paths, `file://`, UNC paths, and URLs with credentials are dropped. Each source becomes a category pill next to **All**, **Official**, and **Curated**; installed items show the native installed mark, and a higher remote SemVer shows **Update**. `plugin_validate` reports an error when `marketplaces` is declared without `"plugins:manage"`.
+  The host fetches each index only while the plugin is enabled and the user has approved `"plugins:manage"`. The index is `{ "plugins": [...] }`, `{ "entries": [...] }`, or a top-level array; each item needs `id` (or legacy `name`), a remote install source (`zipUrl`, `installSource`, or `source`; `./relative.zip` paths resolve against the index URL), and optionally `name` (or `displayName`), `description`, `version`, `iconUrl`, `homepage`, `shareUrl`, and `locale.<tag>.name` (or `locale.<tag>.displayName`). Local paths, `file://`, UNC paths, and URLs with credentials are dropped. Keeping `url` lets **Extensions > Installed** automatically backfill remote icons, SemVer **Update** badges, and share links. By default, switching to the `<Team Hub>` top-level tab renders the native `PluginMarketplace` list; to progressively replace that tab's body with a custom sandbox UI (for batch updates, one-click local package contribution, or custom filters) without adding a duplicate left-rail icon or breaking older strict manifest parsers, call `ctx.ui.registerMarketplacePage('team-catalog', { mount(el) { ... } })` in `activate(ctx)` (or optionally bind `"page": "<pageId>"` on the marketplace entry, which hides `<pageId>` from the left sidebar rail). `plugin_validate` reports an error when `marketplaces` is declared without `"plugins:manage"`.
 - **Secrets & Diagnostics**:
   - Declare `"type": "secret"` in top-level `settings`; values are encrypted in `ui-secrets.json`, resolved in memory via `await ctx.settings.get()`, and destroyed automatically on uninstall.
   - All sandbox runtime errors, crashes, blocked network calls, and denied permission checks are appended automatically to `~/.kimi-code/plugin-data/<plugin-id>/diagnostics.log`.
@@ -280,16 +341,21 @@ All three UI locations (`pages`, `panels`, `sessionCards`) share **one unified m
   - **Zero `iframe` overhead when collapsed**: Collapsed cards mount **0** `iframe` elements; the transparent borderless sandbox `iframe` mounts lazily only when expanded.
   - **`ResizeObserver` auto-fit capped at `260px`**: The sandbox automatically measures `el` via `ResizeObserver` and resizes the host `iframe` seamlessly (`Math.min(contentHeight, 260)`), hiding internal scrollbars below `260px` to prevent double scrollbars.
   - **`card.setSummary(text, tone?)`**: Updates the host header's right-aligned summary text and `6px` status dot (`"neutral" | "info" | "success" | "warning" | "danger"`).
-- **User-Triggered Single-File Picker (Zero Permanent File Permission)**:
-  `const picked = await ctx.ui.pickFile({ accept: '.json,.md' })` -> `{ name, size, type, text, bytes } | null`.
+- **Position ④ Custom Marketplace Top-Level Tab View (Progressive Enhancement)**:
+  `ctx.ui.registerMarketplacePage(marketplaceId, { mount(el) { ...; return cleanup; } })` (or `{ id: marketplaceId, mount, url?, html? }`, requires an approved `"plugins:manage"` scope and a matching `id` in the plugin's own `manifest.marketplaces`). Replaces the default catalog grid inside **Extensions > `<Marketplace Title>`** while keeping the native top tab bar, refresh button, and `url`-backed icon/update metadata on **Installed**, without adding a duplicate icon to the left sidebar rail.
+- **User-Triggered Single-File Picker & Symmetric Save Dialog (Zero Permanent File Permission)**:
+  - `const picked = await ctx.ui.pickFile({ accept: '.json,.md' })` -> `{ name, size, type, text, bytes } | null`.
+  - `const result = await ctx.ui.saveFile({ fileName: 'export.png', data: bytesOrBlobOrString, mimeType: 'image/png' })` -> `{ saved: true, fileName } | { saved: false }` (requires active plugin view or user interaction; zero permanent `"downloads"` sandbox permission needed).
 - **Two Unified Storage Objects (`scope?: "global" | "workspace"`, default `"global"`)**:
   - `ctx.storage`: `get(key, { scope? })`, `set(key, value, { scope? })`, `delete(key, { scope? })`, `keys({ scope? })` (5 MB JSON KV quota per plugin).
   - `ctx.fs`: `readText(path, { scope? })`, `writeText(path, text, { scope? })`, `readBytes(path, { scope? })`, `writeBytes(path, bytes, { scope? })`, `list(dir?, { scope? })`, `delete(path, { recursive?, scope? })` (200 MB quota, physically confined to `~/.kimi-code/plugin-data/<plugin-id>/global/` and `workspaces/<workspace-id>/`).
 - **Session & Agent Capabilities — Standard APIs (`ctx.workspace` + `ctx.session`)**:
   Every interaction with conversations and the Agent goes through these two objects:
   - `ctx.workspace.getCurrent()` / `listSessions()` (`"workspace:read"`): current project, branch, and session summaries.
+  - `ctx.workspace.listFiles(opts?)` / `readText(relativePath, opts?)` (`"workspace:files"`): read-only workspace directory listing and UTF-8 text reading without upgrading to `local-process`.
+  - `ctx.workspace.getGitStatus(opts?)` (`"workspace:git"`): read-only Git branch, HEAD SHA, and changed file entries.
   - `ctx.workspace.createSession({ hidden?, model?, tools? })` / `openSession(...)` / `activateSession(...)` (`"workspace:sessions"`): open a visible or hidden session for the Agent.
-  - `ctx.session.getCurrent()` / `get(id)` / `listTurns({ sessionId })` / `onEvent(id, cb)` (`"session:read"`): read turns and follow `turn.start` / `turn.end` events.
+  - `ctx.session.getCurrent()` / `get(id)` / `listTurns({ sessionId })` / `onEvent(id, cb)` (`"session:read"`): read structured session state (`modes`, `worktree`, `todos`, `pendingInteractions`), turns, and follow `turn.start` / `turn.end` / `todos.updated` / `modes.updated` events.
   - `ctx.session.fillDraft(...)` / `sendPrompt(id, text)` / `steer(...)` / `cancel(...)` (`"session:write"`): hand work to the Agent and steer it.
 - **Lightweight Background LLM Tasks**: Use Layer 2 (`ctx.session.runPrompt`) from the 4-Layer Session & Agent Guide above.
 - **Proactive Native Reference Pill Insertion (`ctx.composer.insertReference`, reuses `"session:write"`)**:
@@ -311,11 +377,14 @@ All three UI locations (`pages`, `panels`, `sessionCards`) share **one unified m
     });
     ```
     Inserts a native `kimi-code://plugins/<pluginId>/<mentionId>/<itemId>` mention pill that expands automatically through `resolve(itemId)` when the user sends the message.
+  - **Form ③ Binary Image Attachments**: Pass `image` (`Blob | Uint8Array | ArrayBuffer | dataUrl` or `{ name?, mimeType, data }`) or `attachments: [{ name?, mimeType, data }]` (`<= 10 MB`) to attach canvas exports or cropped screenshots directly into the composer attachment bar (optionally alongside `content` or `mentionId`) without `local-process` temporary files.
 - **Environment, Runtime & Guarded Plugin Catalog APIs**:
   - `ctx.env.get()` / `ctx.env.onChange(cb)`, `ctx.onDeepLink(cb)`, `ctx.openExternal(url)`, `ctx.clipboard.{readText, writeText}`.
   - `ctx.settings.{get, set, onChange}`, `ctx.permissions.contains(query)`.
-  - `ctx.tools.register({ name, description, parameters, title?(args), execute(args, context) })`, `ctx.hooks.on`, `ctx.commands.register`, `ctx.composer.{registerMention, insertReference}`, `ctx.mcp.callTool`.
-  - `ctx.plugins.{list, onChange, install, reload, openDetails}` (requires `"plugins:manage"`, forces the native 360px host permission confirmation dialog on every install/upgrade).
+  - `ctx.tools.register({ name, description, parameters, disclosure?: 'inline' | 'deferred', title?(args), execute(args, context) })` (`disclosure` defaults to `'deferred'`; `'inline'` enters the first-turn inline tool baseline when registered before session start), `ctx.hooks.on`, `ctx.commands.register`, `ctx.composer.{registerMention, insertReference}`, `ctx.providers.{register, unregister}`, `ctx.backend.call(method, args?, { signal?, timeoutMs? })`, `ctx.mcp.callTool`.
+  - `ctx.plugins.{list, onChange, install, reload, openDetails, exportPackage}` (requires `"plugins:manage"`):
+    - `ctx.plugins.install({ source })`: Prompts with the native host confirmation dialog on first-time installs, upgrades that request new permissions / `local-process` trust / added MCP servers or hooks, or upgrades that overwrite `locallyModified: true` (or ahead local versions); already-installed plugins with zero new permissions and no local divergence upgrade smoothly in place without a redundant confirmation modal.
+    - `ctx.plugins.exportPackage(pluginId, { save? })` (or `{ pluginId, save? }`): Packages the target installed plugin's code root into a sanitized `.zip` archive (`{ pluginId, version, fileName, zipBase64, sizeBytes, saved? }`, `20 MB` cap), automatically excluding `.git`, `node_modules`, `.DS_Store`, `.env` / `.env.*` (keeping `.env.example`), and out-of-root symlinks while never reading `~/.kimi-code/plugin-data/<id>` or `ui-secrets.json`. Passing `{ save: true }` opens the native Save As flow immediately.
 - **Create & Update Dual Workflows in `Plugin Dev` Mode**:
   When **Plugin Dev** mode is active (via the composer `+` menu or `/plugin-dev`), four dedicated host tools are mounted on demand:
   1. `plugin_scaffold`: Generate a zero-comment, flat-manifest, minimalist `.kc-*` extension skeleton.
@@ -1124,9 +1193,9 @@ export async function activate(ctx) {
 
 ---
 
-### Template 3: `kimi-code-ops-lens` — Local-Process Hybrid Extension (`stdio` MCP + `ctx.mcp.callTool` + Top-Level & Sandbox Hooks)
+### Template 3: `kimi-code-ops-lens` — Local-Process Hybrid Extension (`"backend"` + `ctx.backend.call` + Top-Level & Sandbox Hooks)
 
-Use this template only when the extension genuinely requires a local Node.js / SQLite process or local hook script (`trustLevel: "local-process"`). Never ask users to manually start a `127.0.0.1:<port>` HTTP server; bridge `dist/index.js` to the managed `stdio` MCP server via `ctx.mcp.callTool`.
+Use this template only when the extension UI genuinely requires a private local Node.js / SQLite / CLI process or local hook script (`trustLevel: "local-process"`). Never ask users to manually start a `127.0.0.1:<port>` HTTP server; declare top-level `"backend": "./backend/index.mjs"` and call `await ctx.backend.call(method, args)` from `dist/index.js` (or declare `mcpServers` when tools should be exposed to the AI Agent).
 
 `kimi-code-ops-lens/kimi.plugin.json`:
 ```json
@@ -1135,14 +1204,9 @@ Use this template only when the extension genuinely requires a local Node.js / S
   "name": "Ops Lens",
   "version": "1.0.0",
   "apiVersion": 1,
-  "description": "Local SQLite metrics MCP server with split panel and lifecycle hooks",
+  "description": "Local Node.js metrics backend with split panel and lifecycle hooks",
   "main": "./dist/index.js",
-  "mcpServers": {
-    "metrics": {
-      "command": "node",
-      "args": ["./server/mcp.mjs"]
-    }
-  },
+  "backend": "./backend/index.mjs",
   "hooks": [
     {
       "event": "SessionStart",
@@ -1155,6 +1219,21 @@ Use this template only when the extension genuinely requires a local Node.js / S
     "scopes": ["hooks:register"]
   }
 }
+```
+
+`kimi-code-ops-lens/backend/index.mjs`:
+```js
+export default {
+  async pingMetrics(_args, ctx) {
+    return {
+      ok: true,
+      caller: ctx.caller,
+      pluginRoot: ctx.pluginRoot,
+      sessionId: ctx.sessionId ?? null,
+      cwd: ctx.cwd ?? null
+    };
+  }
+};
 ```
 
 `kimi-code-ops-lens/dist/index.js`:
@@ -1193,13 +1272,13 @@ export async function activate(ctx) {
         row.className = 'kc-group-row';
         const out = document.createElement('code');
         out.style.fontSize = '12px';
-        out.textContent = 'Click Refresh to query local MCP backend.';
+        out.textContent = 'Click Refresh to query local Node.js backend.';
         row.append(out);
         group.append(row);
 
         btn.addEventListener('click', async () => {
-          const res = await ctx.mcp.callTool('metrics', 'ping_metrics', {});
-          out.textContent = JSON.stringify(res.content);
+          const res = await ctx.backend.call('pingMetrics', {});
+          out.textContent = JSON.stringify(res);
         });
         wrap.append(header, group);
         el.replaceChildren(wrap);

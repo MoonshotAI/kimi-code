@@ -95,6 +95,7 @@
                   "model": "testkit-model",
                   "protocol": "openai",
                   "provider": "testkit",
+                  "thinking_effort": "off",
                   "timing": {
                     "client_blocked_ms": 0,
                     "client_consume_ms": 0,
@@ -210,6 +211,7 @@
                   "model": "testkit-model",
                   "protocol": "openai",
                   "provider": "testkit",
+                  "thinking_effort": "off",
                   "timing": {
                     "client_blocked_ms": 0,
                     "client_consume_ms": 0,
@@ -425,6 +427,7 @@
                   "model": "testkit-model",
                   "protocol": "openai",
                   "provider": "testkit",
+                  "thinking_effort": "off",
                   "timing": {
                     "client_blocked_ms": 0,
                     "client_consume_ms": 0,
@@ -540,6 +543,7 @@
                   "model": "testkit-model",
                   "protocol": "openai",
                   "provider": "testkit",
+                  "thinking_effort": "off",
                   "timing": {
                     "client_blocked_ms": 0,
                     "client_consume_ms": 0,

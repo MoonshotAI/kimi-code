@@ -49,6 +49,12 @@ function mount(target: ToolCall, locale: 'en' | 'zh' = 'en', history?: Map<strin
   return host;
 }
 
+it('shows the Bash command supplied as CommandLine', () => {
+  const panel = mount(tool('', { arg: JSON.stringify({ CommandLine: 'git status' }) }));
+  expect(panel.textContent).toContain('git status');
+  expect(panel.textContent).not.toContain('CommandLine');
+});
+
 async function copyFrom(panel: Element): Promise<string[]> {
   const writes: string[] = [];
   const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard');

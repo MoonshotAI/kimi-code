@@ -3,6 +3,8 @@ import { dirname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
+import { nodeResult } from './unit-coverage-node.mjs';
+
 const SOURCE = 'unit-coverage';
 const PACKAGE = /^(apps\/vis\/[^/]+|apps\/[^/]+|packages\/[^/]+)\//;
 
@@ -86,7 +88,7 @@ function packageTotals(files) {
   return [...packages].toSorted(([left], [right]) => left.localeCompare(right));
 }
 
-export function coverageReport({ summary, root, tests, commit }) {
+export function coverageReport({ summary, root, tests, piTui, commit }) {
   const files = coverageFiles(summary, root);
   const packages = packageTotals(files);
   const never = files.filter(entry => entry.lines.covered === 0);
@@ -102,20 +104,34 @@ export function coverageReport({ summary, root, tests, commit }) {
       metric('unit.coverage.never_executed_files', totals.never, 'files', 'count', { package: name }),
     ]),
   ];
-  return { document: { schema: 1, source: SOURCE, commit, platform: 'linux', metrics }, packages, never, lines, covered };
+  if (piTui) {
+    metrics.push(metric('unit.coverage.pi_tui.complete', Number(piTui.ran !== undefined), 'runs', 'count'));
+    if (piTui.commandFailed !== undefined) metrics.push(metric('unit.coverage.pi_tui.command_failed', Number(piTui.commandFailed), 'runs', 'count'));
+    if (piTui.ran !== undefined) {
+      metrics.push(metric('unit.coverage.pi_tui.ran', piTui.ran, 'tests', 'count'));
+      metrics.push(metric('unit.coverage.pi_tui.failed', piTui.failed, 'tests', 'count'));
+    }
+  }
+  return { document: { schema: 1, source: SOURCE, commit, platform: 'linux', metrics }, packages, never, lines, covered, piTui };
 }
 
 function percent(covered, total) {
   return total === 0 ? '—' : `${((covered / total) * 100).toFixed(1)}%`;
 }
 
-export function coverageMarkdown({ packages, never, lines, covered }, tests) {
+export function coverageMarkdown({ packages, never, lines, covered, piTui }, tests) {
   const out = [
     '## 单测覆盖率（v8，按行）',
     '',
     `全部：${percent(covered, lines)}（${covered}/${lines} 行）；一行都没执行过的文件 ${never.length} 个。只看缺口和趋势，不设目标，也不挡 PR。`,
   ];
-  if (tests !== undefined) out.push('', `这次覆盖率运行跑了 ${tests.ran} 条测试，${tests.failed} 条没通过（插桩会让计时敏感的测试变慢；单测是否通过以 CI 为准，这里只记数）。`);
+  if (tests !== undefined) out.push('', `Vitest 插桩跑了 ${tests.ran} 条测试，${tests.failed} 条没通过。插桩可能影响计时，单测是否通过以 CI 为准。`);
+  if (piTui) {
+    out.push('', piTui.ran === undefined
+      ? `pi-tui 插桩${piTui.commandFailed ? '命令失败，' : ''}测试计数不完整，见 Node 测试步骤。`
+      : `pi-tui 插桩记录了 ${piTui.ran} 条叶子用例结果，${piTui.failed} 条没通过。未纳入 Vitest 同机对照。`);
+    for (const failure of piTui.failures ?? []) out.push(`- \`${failure.replace(/[`<>\r\n]/g, ' ')}\``);
+  }
   out.push('', '| 包 | 行覆盖率 | 文件 | 一行都没执行过的文件 |', '|---|---|---|---|', ...packages.map(([name, totals]) => `| \`${name}\` | ${percent(totals.covered, totals.lines)} | ${totals.files} | ${totals.never} |`));
   return `${out.join('\n')}\n`;
 }
@@ -139,6 +155,8 @@ function main() {
       'list-out': { type: 'string' },
       detail: { type: 'string' },
       'node-lcov': { type: 'string', multiple: true, default: [] },
+      'node-tests': { type: 'string' },
+      'node-outcome': { type: 'string' },
       'uncovered-out': { type: 'string' },
     },
   });
@@ -161,8 +179,12 @@ function main() {
   const raw = values.tests !== undefined && existsSync(values.tests) ? JSON.parse(readFileSync(values.tests, 'utf8')) : undefined;
   const tests = testCounts(raw);
   if (!tests || !tests.ran) console.log('::warning::单测覆盖率没有可核对的单测执行结果。');
-  else if (tests.failed) console.log(`::warning::覆盖率运行中有 ${tests.failed} 条单测失败，计入报告并保留首错。`);
-  const report = coverageReport({ summary, root: resolve(values.root), tests, commit: process.env.GITHUB_SHA ?? '' });
+  else if (tests.failed) console.log(`::warning::Vitest 覆盖率运行中有 ${tests.failed} 条单测失败，计入报告并保留首错。`);
+  const piTui = values['node-tests'] || values['node-outcome'] || values['node-lcov'].length
+    ? nodeResult(values['node-tests'], values['node-outcome']) : undefined;
+  if (piTui && piTui.ran === undefined) console.log('::warning::pi-tui 插桩结果不完整，请核对 Node 测试步骤。');
+  else if (piTui?.failed) console.log(`::warning::pi-tui 插桩有 ${piTui.failed} 条测试失败，未纳入 Vitest 同机对照。`);
+  const report = coverageReport({ summary, root: resolve(values.root), tests, piTui, commit: process.env.GITHUB_SHA ?? '' });
   for (const [path, content] of [
     [values['metrics-out'], `${JSON.stringify(report.document)}\n`],
     [values['list-out'], neverExecutedList(report.never)],
@@ -175,7 +197,7 @@ function main() {
     const label = [relative(values.root, file.name), test.fullName].join(' › ').replaceAll(/[`<>\r\n]/g, ' ');
     return `- \`${label}\``;
   }));
-  const markdown = coverageMarkdown(report, tests) + (failed.length ? ['','### 插桩运行首错','', ...failed, ''].join('\n') : '');
+  const markdown = coverageMarkdown(report, tests) + (failed.length ? ['','### Vitest 插桩运行首错','', ...failed, ''].join('\n') : '');
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, markdown);
   console.log(markdown);
   if (uncovered !== undefined) console.log(`::group::没有单测执行到的行（文件、总行数、没执行的行数、行号）\n${uncovered}::endgroup::`);

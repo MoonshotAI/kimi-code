@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { globSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { posix } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -9,6 +10,51 @@ import { contrastRatio } from '../../apps/kimi-code/src/tui/theme/color-mix.ts';
 
 const root = new URL('../../', import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), 'utf8');
+const docs = new URL('docs/', root);
+const { createMarkdownRenderer } = await import(pathToFileURL(createRequire(new URL('package.json', docs)).resolve('vitepress')).href);
+const markdown = await createMarkdownRenderer(fileURLToPath(docs));
+const parsePage = (page, source) => markdown.parse(source, { path: fileURLToPath(new URL(page, docs)), relativePath: page });
+
+function anchorsAndLinks(page, source) {
+  const ids = new Set();
+  const links = [];
+  let line = 1;
+  const visit = (tokens) => {
+    for (const token of tokens) {
+      if (token.map) line = token.map[0] + 1;
+      const id = token.attrGet('id');
+      if (id) ids.add(id);
+      if (token.type.startsWith('html_')) for (const [, value] of token.content.matchAll(/\bid="([^"]+)"/g)) ids.add(value);
+      if (token.type === 'link_open') links.push({ href: decodeURIComponent(token.attrGet('href')), line });
+      if (token.children) visit(token.children);
+    }
+  };
+  visit(parsePage(page, source));
+  return { ids, links };
+}
+
+function linkProblems(sources) {
+  const pages = new Map([...sources].map(([page, source]) => [page, anchorsAndLinks(page, source)]));
+  const letters = (text) => text.replaceAll(/[^\p{L}\p{N}]/gu, '').toLowerCase();
+  const problems = [];
+  for (const [page, { links }] of pages) {
+    for (const { href, line } of links) {
+      if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(href)) continue;
+      const [path, anchor] = href.split('#');
+      const joined = path.startsWith('/') ? path.slice(1) : posix.join(posix.dirname(page), path);
+      const target = path === '' ? page : joined.replace(/\/$/, '/index').replace(/(?:\.html|\.md)?$/, '.md');
+      const where = `docs/${page}:${line}: link to ${href}`;
+      if (!pages.has(target)) {
+        problems.push(`${where}: docs/${target} does not exist. Fix the path or link to another page.`);
+      } else if (anchor && !pages.get(target).ids.has(anchor)) {
+        const closest = [...pages.get(target).ids].find((id) => letters(id) === letters(anchor));
+        const fix = closest ? `Use #${closest}, the id VitePress gives that heading.` : 'Find the section on that page and use the id VitePress gives its heading.';
+        problems.push(`${where}: docs/${target} has no anchor #${anchor}. ${fix}`);
+      }
+    }
+  }
+  return problems;
+}
 
 await test('every published Markdown page has a counterpart at the same path in both locales', () => {
   const pages = (locale) => globSync('**/*.md', { cwd: new URL(`docs/${locale}/`, root) }).toSorted();
@@ -74,18 +120,31 @@ await test('localized CLI changelogs publish the same versions, dates, sections 
   assert.deepEqual(structure('zh'), structure('en'));
 });
 
-await test('localized documentation keeps the same rendered heading hierarchy', async () => {
-  const docs = new URL('docs/', root);
-  const vitepress = createRequire(new URL('package.json', docs)).resolve('vitepress');
-  const { createMarkdownRenderer } = await import(pathToFileURL(vitepress).href);
-  const markdown = await createMarkdownRenderer(fileURLToPath(docs));
+await test('localized documentation keeps the same rendered heading hierarchy', () => {
   function headings(path) {
     const source = read('docs/' + path).replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '');
-    return markdown.parse(source, { path: fileURLToPath(new URL(path, docs)), relativePath: path })
+    return parsePage(path, source)
       .filter((token) => token.type === 'heading_open')
       .map((token) => token.tag);
   }
   for (const page of globSync('**/*.md', { cwd: new URL('en/', docs) })) {
     assert.deepEqual(headings('zh/' + page), headings('en/' + page), page);
   }
+});
+
+await test('every link between documentation pages reaches an existing page and anchor', () => {
+  const pages = globSync('{en,zh}/**/*.md', { cwd: docs }).map((page) => page.replaceAll('\\', '/')).toSorted();
+  assert.deepEqual(linkProblems(new Map(pages.map((page) => [page, read(`docs/${page}`)]))), []);
+});
+
+await test('a broken anchor or page is reported with the line and the fix', () => {
+  const problems = linkProblems(new Map([
+    ['zh/a.md', '# 甲\n\n见 [配置](./b.md#tuitoml)、[配置](./b.md#tui-toml) 和 [开关](./b.md#gone)。\n\n[丙](./c.md)\n'],
+    ['zh/b.md', '# 乙\n\n## `tui.toml`\n'],
+  ]));
+  assert.deepEqual(problems, [
+    'docs/zh/a.md:3: link to ./b.md#tuitoml: docs/zh/b.md has no anchor #tuitoml. Use #tui-toml, the id VitePress gives that heading.',
+    'docs/zh/a.md:3: link to ./b.md#gone: docs/zh/b.md has no anchor #gone. Find the section on that page and use the id VitePress gives its heading.',
+    'docs/zh/a.md:5: link to ./c.md: docs/zh/c.md does not exist. Fix the path or link to another page.',
+  ]);
 });

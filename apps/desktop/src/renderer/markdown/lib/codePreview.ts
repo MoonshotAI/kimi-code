@@ -1,9 +1,13 @@
 import { getMarkdown } from 'markstream-vue';
 
+export function isMarkdownFence(info: string): boolean {
+  return /^(?:markdown|md)(?:\s|$)/i.test(info.trim());
+}
+
 export function markdownFenceSources(text: string): string[] {
   if (!/(?:`{3,}|~{3,})[ \t]*(?:markdown|md)\b/i.test(text)) return [];
   return getMarkdown('markdown-code-preview').parse(text, {})
-    .filter(token => token.type === 'fence' && /^(?:markdown|md)(?:\s|$)/i.test(token.info.trim()))
+    .filter(token => token.type === 'fence' && isMarkdownFence(token.info))
     .map(token => token.content);
 }
 

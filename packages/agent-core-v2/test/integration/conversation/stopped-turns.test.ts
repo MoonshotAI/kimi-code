@@ -2,6 +2,8 @@ import { deferred, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import { bash, batch, call, createGoal, held, httpError, reply, say, think, thinkSigned, withUsage, type ReplyStep, type Step } from '@moonshot-ai/testkit/model';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { abortError } from '#/_base/utils/abort';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentLoopService, IEventBus, interactions, subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/index';
 
 import {
@@ -107,6 +109,50 @@ it('stopping an answer keeps what was written, and tells the model once that it 
   expect(received()).toEqual([...first, 'assistant: Done.', 'user: Instead of the third']);
 });
 
+it('stopping during the turn.ending hook still clears the request id and reply model', async () => {
+  await open();
+  const ending = deferred();
+  const release = deferred();
+  const hook = loop().addLoopHook({
+    id: 'test-hold-turn-ending',
+    point: 'turn.ending',
+    hook: async () => {
+      ending.resolve();
+      await release.promise;
+    },
+  });
+  try {
+    const { ended } = await send('Wrap up', { ...say('All done.'), headers: { 'x-trace-id': 'req-ending' } });
+    await ending.promise;
+    expect(loop().snapshot().activeRequestId).toBe('req-ending');
+    expect(await session.rpc.cancel({})).toBe(true);
+    release.resolve();
+    await ended;
+  } finally {
+    release.resolve();
+    hook.dispose();
+  }
+
+  expect(events('turn.ended')).toEqual([
+    expect.objectContaining({
+      type: 'turn.ended',
+      turnId: 0,
+      reason: 'cancelled',
+      interruptReason: 'user_cancelled',
+      requestId: undefined,
+      replyModel: undefined,
+    }),
+  ]);
+  const saved = (await session.persistedWireRecords()).filter(({ type }) => type === 'turn.ended');
+  expect(saved).toHaveLength(1);
+  expect(saved[0]).toMatchObject({ turnId: 0, reason: 'cancelled' });
+  expect(saved[0]).not.toHaveProperty('requestId');
+  expect(saved[0]).not.toHaveProperty('replyModel');
+
+  await ask('Next', say('Carry on.'));
+  expect(events('turn.ended').at(-1)).toMatchObject({ turnId: 1, reason: 'completed' });
+});
+
 it('of a stopped answer, only text and the thinking that the model signed before it are kept', async () => {
   await open();
   await askAndStop('Think', [think('pondering'), say('never shown')], { at: 'thinking.delta' });
@@ -181,7 +227,7 @@ it('stopping twice while a command does not exit ends the turn once, with one re
   await ended;
   expect(await stops()).toHaveLength(1);
   expect(events('turn.step.completed', 'turn.step.interrupted', 'turn.ended')).toMatchObject([
-    { type: 'turn.step.completed', step: 1, finishReason: 'tool_use' },
+    { type: 'turn.step.completed', step: 1, finishReason: 'tool_calls' },
     { type: 'turn.step.interrupted', step: 2, reason: 'aborted' },
     { type: 'turn.ended', reason: 'cancelled', interruptReason: 'user_cancelled' },
   ]);
@@ -266,7 +312,7 @@ it.each<[string, Waiting]>([
   expect(commands).toHaveLength(before);
 });
 
-it('a stop does not end background commands: the model waits, and goes on by itself when another one finishes', async () => {
+it('a stop does not end background commands: they keep running, and the model goes on by itself each time one finishes', async () => {
   const exits = new Map(['build', 'serve'].map((name) => [name, deferred<number>()]));
   const runner = createCommandRunner('');
   await open(execEnvServices({
@@ -284,20 +330,22 @@ it('a stop does not end background commands: the model waits, and goes on by its
   const running = async () => (await session.rpc.getTasks({ activeOnly: true })).length;
   const finished = (name: string) => expect.stringMatching(new RegExp(`^user: <notification [^]*${name} completed`));
   model().script(batch(inBackground('build'), inBackground('serve')));
-  await askAndStop('First', [say('Both are'), say(' running')], {
-    stop: async () => {
-      exits.get('build')!.resolve(0);
-      await expect.poll(running, POLL).toBe(1);
-      await session.rpc.cancel({});
-    },
-  });
+  await askAndStop('First', [say('Both are'), say(' running')]);
   await loop().settled();
   expect(model().requests('main')).toHaveLength(2);
   expect(events('turn.ended')).toMatchObject([{ reason: 'cancelled', continuation: 'background' }]);
+  expect(await running()).toBe(2);
+
+  model().script(say('The build is done.'));
+  exits.get('build')!.resolve(0);
+  await expect.poll(() => received().slice(-3), POLL).toEqual(['assistant: Both are', STOPPED, finished('build')]);
+  await loop().settled();
+  expect(await running()).toBe(1);
+  expect(events('turn.ended').at(-1)).toMatchObject({ reason: 'completed', continuation: 'background' });
 
   model().script(say('Both are done.'));
   exits.get('serve')!.resolve(0);
-  await expect.poll(() => received().slice(-4), POLL).toEqual(['assistant: Both are', STOPPED, finished('build'), finished('serve')]);
+  await expect.poll(() => received().slice(-2), POLL).toEqual(['assistant: The build is done.', finished('serve')]);
   await loop().settled();
   expect(events('turn.ended').at(-1)).toMatchObject({ reason: 'completed', continuation: 'none' });
 });
@@ -369,4 +417,142 @@ it('a late answer to a stopped turn does not reach the next one, and a withdrawn
   await loop().settled();
   expect(received()).toEqual(['user: Old', STOPPED, 'user: New', 'assistant: In time.', 'user: Last']);
   expect(await stops()).toMatchObject([{ turnId: 0, target: 'active' }, { turnId: 2, target: 'queued' }]);
+});
+
+it('stopping a notify-headed turn during turn.starting parks the notification without dropping it and delivers it on the next prompt', async () => {
+  await open();
+  const entered = deferred();
+  const release = deferred();
+  const drops: string[] = [];
+  const hook = loop().addLoopHook({
+    id: 'hold-notify-starting',
+    point: 'turn.starting',
+    hook: async (event) => {
+      if (event.trigger !== 'notify') return;
+      entered.resolve();
+      await release.promise;
+    },
+  });
+  try {
+    const taskOrigin: PromptOrigin = {
+      kind: 'task',
+      taskId: 'bash-probe',
+      status: 'completed',
+      notificationId: 'task:bash-probe:completed',
+    };
+    const handle = loop().notify({
+      message: {
+        id: 'n_task',
+        role: 'user',
+        content: [{ type: 'text', text: 'background task finished payload' }],
+        origin: taskOrigin,
+      },
+      onDrop: () => drops.push('n_task'),
+    });
+    await entered.promise;
+    expect(await session.rpc.cancel({})).toBe(true);
+    release.resolve();
+    await loop().settled();
+
+    expect(drops).toEqual([]);
+    expect(handle.dropped).toBe(false);
+    expect(loop().loop.state.inbox.notify.map((message) => message.attributes?.promptId)).toEqual(['n_task']);
+    expect(loop().loop.state.held).toBe(true);
+    expect(model().requests('main')).toHaveLength(0);
+
+    await send('Next question', say('Got it.'));
+    await loop().settled();
+    expect(model().requests('main').at(-1)?.userTextsSinceReply).toEqual([
+      'Next question',
+      'background task finished payload',
+    ]);
+    expect(drops).toEqual([]);
+    expect(loop().loop.state.inbox.notify).toEqual([]);
+  } finally {
+    release.resolve();
+    hook.dispose();
+  }
+});
+
+it('targeted cancel with a non-user reason during turn.starting withdraws the prompt without re-queueing or hanging', async () => {
+  await open();
+  const entered = deferred();
+  const release = deferred();
+  const hook = loop().addLoopHook({
+    id: 'hold-goal-starting',
+    point: 'turn.starting',
+    hook: async (event) => {
+      if (!event.pending.some((item) => item.message.role === 'user' && item.message.attributes?.promptId === 'p_goal')) return;
+      entered.resolve();
+      await release.promise;
+    },
+  });
+  try {
+    const goalOrigin: PromptOrigin = { kind: 'system_trigger', name: 'goal_continuation' };
+    loop().submit({
+      role: 'user',
+      content: [{ type: 'text', text: 'Continue working towards the goal.' }],
+      attributes: { promptId: 'p_goal', origin: goalOrigin },
+    });
+    await entered.promise;
+    expect(loop().cancel({ promptId: 'p_goal' }, abortError('Goal continuation cancelled'))).toBe(true);
+    release.resolve();
+    await loop().settled();
+
+    expect(loop().promptSnapshot('p_goal')?.state).toBe('cancelled');
+    expect(loop().snapshot().queue).toEqual([]);
+    expect(model().requests('main')).toHaveLength(0);
+
+    await send('After clear', say('Done.'));
+    await loop().settled();
+    expect(model().requests('main').at(-1)?.userTextsSinceReply).toEqual(['After clear']);
+  } finally {
+    release.resolve();
+    hook.dispose();
+  }
+});
+
+it('targeted cancel of a swept-in notify during turn.starting withdraws it without throwing prompt.not_found', async () => {
+  await open();
+  const entered = deferred();
+  const release = deferred();
+  const drops: string[] = [];
+  const hook = loop().addLoopHook({
+    id: 'hold-swept-starting',
+    point: 'turn.starting',
+    hook: async (event) => {
+      if (!event.pending.some((item) => item.message.role === 'user' && item.message.attributes?.promptId === 'user prompt A')) return;
+      entered.resolve();
+      await release.promise;
+    },
+  });
+  const gate = loop().acquireGate()!;
+  try {
+    const { ended } = await send('user prompt A', say('reply A'));
+    loop().notify({
+      message: {
+        id: 'n_tower',
+        role: 'user',
+        content: [{ type: 'text', text: 'tower inbox wake payload' }],
+        origin: { kind: 'injection', variant: 'tower_inbox_wake' },
+      },
+      onDrop: () => drops.push('n_tower'),
+    });
+    gate.dispose();
+    await entered.promise;
+
+    expect(loop().cancel({ promptId: 'n_tower' })).toBe(true);
+    release.resolve();
+    await ended;
+    await loop().settled();
+
+    expect(drops).toEqual(['n_tower']);
+    expect(model().requests('main')).toHaveLength(1);
+    expect(model().requests('main')[0]?.userTextsSinceReply).toEqual(['user prompt A']);
+    expect(loop().snapshot().queue).toEqual([]);
+  } finally {
+    gate.dispose();
+    release.resolve();
+    hook.dispose();
+  }
 });

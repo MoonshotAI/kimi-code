@@ -25,8 +25,9 @@ scenario(
     await product.expectReply('Send crate A14 to the Cedar desk.');
     const [first, loaded] = model.requests('main');
     expect(first?.tools, '宿主向模型提供技能调用工具').toContain('Skill');
-    expect(first?.view.system, '第一次请求列出项目版技能').toContain('Prepare the local handoff.');
-    expect(first?.view.system, '技能清单没有提前泄漏正文').not.toContain('Cedar desk');
+    const listed = first?.remindersSinceReply.join('\n');
+    expect(listed, '第一次请求列出项目版技能').toContain('Prepare the local handoff.');
+    expect(listed, '技能清单没有提前泄漏正文').not.toContain('Cedar desk');
     expect(loaded?.texts('tool').at(-1), '模型收到指定技能已加载的回执').toContain('Skill "handoff" loaded');
     expect(loaded?.userTextsSinceReply.join('\n'), '按名调用优先读取项目副本且展开实参').toContain('Send crate A14 to the Cedar desk.');
     expect(loaded?.userTextsSinceReply.join('\n'), '首次调用没有混入额外目录中的正文').not.toContain('Linden desk');
@@ -52,8 +53,9 @@ scenario(
     await product.expectReply('Ready for another delivery.');
     const fresh = model.requests('main');
     expect(fresh, '只用新会话的首个请求核对当前清单').toHaveLength(6);
-    expect(fresh[5]?.view.system, '新会话列出同名团队版').toContain('Prepare the team handoff.');
-    expect(fresh[5]?.view.system, '新会话不再列出本地版').not.toContain('Prepare the local handoff.');
+    const relisted = fresh[5]?.remindersSinceReply.join('\n');
+    expect(relisted, '新会话列出同名团队版').toContain('Prepare the team handoff.');
+    expect(relisted, '新会话不再列出本地版').not.toContain('Prepare the local handoff.');
     await product.useSkill('handoff');
     await product.waitIdle();
     await product.expectReply('The delivery checklist is open.');

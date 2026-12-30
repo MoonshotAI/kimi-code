@@ -592,7 +592,7 @@ describe('LLMRequester service migration coverage', () => {
         requestCore(llmRequester, { onEvent: (event) => events.push(event) }, onPart),
       );
 
-      expect(events.find((event) => event.type === 'llm.requested')).toHaveProperty('maxTokens', 384_000);
+      expect(events.find((event) => event.type === 'llm.requested')).toHaveProperty('maxOutputTokens', 384_000);
       expect((model().request(0).body as { max_tokens: number }).max_tokens).toBe(131_072);
       expect(parts).toContainEqual({ type: 'text', text: 'timed' });
       expect(finish).toMatchObject({

@@ -88,8 +88,8 @@ describe('AgentTaskService — foreground persistence', () => {
     await tick();
     expect(existsSync(persistence.taskOutputFile(taskId))).toBe(true);
 
+    model().lane('main').unscripted({ reply: say('notification drain ack') });
     expect(background.detach(taskId)?.detached).toBe(true);
-    model().script(say('notification drain ack'));
 
     controlled.write('after-detach\n');
     controlled.resolve('');

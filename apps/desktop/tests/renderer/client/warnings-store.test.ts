@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DaemonApiError, DaemonNetworkError } from '../../../src/renderer/core/api';
-import type { KimiWebApi } from '../../../src/renderer/core/api';
+import type { AppSessionWarning, KimiWebApi } from '../../../src/renderer/core/api';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
@@ -109,6 +110,140 @@ describe('useWarningActions refreshSessionWarnings', () => {
     setKimiClientDeps({
       t: (key) => key,
     });
+  });
+
+  const path = '/tmp/研究, 归档 @{draft}';
+
+  function missing(project: string[], session: string[]): AppSessionWarning {
+    return {
+      code: 'additional-dirs-missing',
+      severity: 'warning',
+      message: 'Skipped unavailable directories',
+      details: { project_paths: project, session_paths: session },
+    };
+  }
+
+  function refresh(list: AppSessionWarning[], sessionId = 's1') {
+    const response = Promise.resolve(list);
+    getSessionWarnings.mockReturnValueOnce(response);
+    useWarningActions().refreshSessionWarnings(sessionId);
+    return response;
+  }
+
+  function useLocale(locale: string) {
+    const i18n = createKimiI18n({ locale });
+    setKimiClientDeps({ t: (key, params) => i18n.global.t(key, params ?? {}) });
+  }
+
+  it.each([
+    ['zh', '附加目录', '会话', '重试', '重新加载项目'],
+    ['en', 'additional directory', 'session', 'retry', 'reload the project'],
+  ])('shows a single path inline with localized %s recovery steps for its source', async (locale, title, session, retry, reload) => {
+    useLocale(locale);
+    await refresh([missing([], [path])]);
+    await refresh([missing([path], [])]);
+    const [fromSession, fromProject] = warningsStore().warnings;
+    for (const notice of [fromSession, fromProject]) {
+      expect(notice.title).toContain(title);
+      expect(`${notice.title} ${notice.message}`).toContain(path);
+      expect(notice.copyLink?.url).toBe(path);
+    }
+    expect(fromSession.message).toContain(session);
+    expect(fromSession.message).toContain(retry);
+    expect(fromProject.message).toContain('local.toml');
+    expect(fromProject.message?.toLowerCase()).toContain(reload);
+  });
+
+  it('groups full paths by source and lists shared paths only once', async () => {
+    useLocale('zh');
+    await refresh([missing(['/project', path, path], [path, '/session'])]);
+    const [notice] = warningsStore().warnings;
+    expect(notice.message).toContain('重新加载项目');
+    expect(notice.message).toContain('恢复会话');
+    expect(notice.details).toEqual([
+      { label: expect.stringContaining('local.toml'), value: '/project' },
+      { label: expect.stringContaining('会话'), value: '/session' },
+      { label: expect.stringMatching(/项目.*会话/), value: path },
+    ]);
+  });
+
+  it('keeps the supplied message for unknown codes and incomplete directory details', async () => {
+    useLocale('zh');
+    await refresh([
+      { ...missing([path], []), code: 'other', message: 'other warning' },
+      { ...missing([path], []), details: { project_paths: [path] } as AppSessionWarning['details'] },
+    ]);
+    await refresh([missing([], ['/session'])]);
+    expect(warningsStore().warnings.map((w) => w.title)).toEqual([
+      '提示: other warning', '提示: Skipped unavailable directories', expect.stringContaining('附加目录'),
+    ]);
+  });
+
+  it('dedupes by source and path set across language changes, then reports changes and recurrence', async () => {
+    const store = warningsStore();
+    const other: AppSessionWarning = { code: 'other', message: 'other warning', severity: 'info' };
+    const dirs = missing([path, '/repo'], []);
+    useLocale('zh');
+    await refresh([dirs, other]);
+    store.dismissWarning(store.warnings[0]);
+    useLocale('en');
+    await refresh([{ ...missing(['/repo', path, path], []), message: 'different summary' }]);
+    expect(store.warnings).toHaveLength(1);
+    await refresh([missing(['/repo'], [path])]);
+    expect(store.warnings[1].message).toContain('resume the session');
+    await refresh([dirs]);
+    await refresh([]);
+    await refresh([dirs, other]);
+    expect(store.warnings.map((w) => w.severity)).toEqual(['info', 'warning', 'warning', 'warning']);
+  });
+
+  it('keeps the latest path when directory warnings arrive out of order', async () => {
+    const older = Promise.withResolvers<AppSessionWarning[]>();
+    getSessionWarnings.mockReturnValueOnce(older.promise);
+    useWarningActions().refreshSessionWarnings('s1');
+    await refresh([missing([path], [])]);
+    older.resolve([missing(['/older'], [])]);
+    await older.promise;
+    expect(warningsStore().warnings.map((notice) => notice.copyLink?.url)).toEqual([path]);
+  });
+
+  it('keeps the last directory snapshot across aborted, failed and stale empty reads', async () => {
+    const dirs = missing([], [path]);
+    await refresh([dirs]);
+    const older = Promise.withResolvers<AppSessionWarning[]>();
+    getSessionWarnings.mockReturnValueOnce(older.promise).mockRejectedValueOnce(new Error('offline'));
+    const { refreshSessionWarnings } = useWarningActions();
+    refreshSessionWarnings('s1');
+    refreshSessionWarnings('s1');
+    older.resolve([]);
+    await older.promise;
+    const controller = new AbortController();
+    getSessionWarnings.mockResolvedValueOnce([]);
+    refreshSessionWarnings('s1', { signal: controller.signal });
+    controller.abort();
+    await Promise.resolve();
+    await refresh([{ ...dirs, message: 'new summary' }]);
+    expect(warningsStore().warnings).toHaveLength(1);
+  });
+
+  it('forgets pending and shown warnings only for the cleared session', async () => {
+    const store = warningsStore();
+    sessionsStore().setSessions([...sessionsStore().sessions, { ...sessionsStore().sessions[0], id: 's2' }]);
+    const dirs = missing([], [path]);
+    await refresh([dirs]);
+    await refresh([dirs], 's2');
+    expect(store.warnings).toHaveLength(2);
+    const pending = Promise.withResolvers<AppSessionWarning[]>();
+    getSessionWarnings.mockReturnValueOnce(pending.promise);
+    useWarningActions().refreshSessionWarnings('s1');
+    store.forgetSessionWarnings('s1');
+    pending.resolve([dirs]);
+    await pending.promise;
+    expect(store.warnings).toHaveLength(2);
+    await refresh([dirs], 's2');
+    expect(store.warnings).toHaveLength(2);
+    await refresh([dirs]);
+    expect(store.warnings).toHaveLength(3);
   });
 
   it('skips an already cancelled read', () => {
