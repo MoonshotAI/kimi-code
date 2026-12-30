@@ -5911,8 +5911,8 @@ kapTest('streams live conversation deltas from core loop events across backoff a
       if (frame.type === 'item.delta') return `item.delta:${normalizeItemId(frame['item_id'])}:${String(frame['field'])}`;
       if (frame.type === 'turn.updated') {
         const step = frame['step'] as { outcome?: string } | undefined;
-        const retry = frame['retry'] as { attempt?: number } | undefined;
-        return { type: 'turn.updated', step: step?.outcome, retry: retry?.attempt };
+        const retry = frame['retry'] as { attempt?: number; delay_ms?: number } | undefined;
+        return { type: 'turn.updated', step: step?.outcome, retry: retry === undefined ? undefined : `${retry.attempt}:${retry.delay_ms === 0 ? 'sent' : 'waiting'}` };
       }
       return frame.type;
     });
@@ -5931,7 +5931,8 @@ kapTest('streams live conversation deltas from core loop events across backoff a
     'item.delta:call_partial_retry:input_text',
     'item.removed:<partial-reasoning>',
     'item.removed:call_partial_retry',
-    { type: 'turn.updated', step: undefined, retry: 1 },
+    { type: 'turn.updated', step: undefined, retry: '1:waiting' },
+    { type: 'turn.updated', step: undefined, retry: '1:sent' },
     { type: 'turn.updated', step: undefined, retry: undefined },
     'item.started:assistant_message:recovered after backoff',
     'item.ended:assistant_message:recovered after backoff',
