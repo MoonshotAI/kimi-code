@@ -505,6 +505,35 @@ plugin hooks 复用与全局 hooks 相同的机制。事件列表、stdin JSON �
 
 仅安装 plugin 本身不会运行其 hooks；它们只在 plugin 启用期间、匹配的事件触发时运行。
 
+## 桌面端与 Web 端会话卡片（`sessionCards`）
+
+开启实验特性 `ui_plugins` 后，plugin 可在 `kimi.plugin.json` 声明 `sessionCards` 并在 `main` 模块中调用 `ctx.ui.registerSessionCard({ id, title?, actions?, mount })`。宿主以与原生分组一致的 `32px` 标题栏渲染卡片（在标题栏右键或按 `ContextMenu` / `Shift+F10` 打开插件管理菜单）：
+
+- **单色标题栏按钮（最多 2 个）**：通过 `actions` 或 `ctx.ui.sessionCard.setActions(actions)` / `card.setActions(actions)` 配置，图标支持宿主内置名（如 `refresh`、`plus`、`external-link`、`settings`、`search`、`copy`、`check`、`filter`、`trash`、`play`、`stop`）或插件包内相对路径 `./*.svg`（通过 CSS `mask-image` + `currentColor` 强制单色渲染，禁止外链与位图）。
+- **全宽悬浮列表项（`.kc-list-item`）**：卡片容器默认留有 `padding: 0 8px` 以保持 `16px` 文本对齐，内置 `.kc-list-item`（搭配 `.kc-list-item-icon`、`.kc-list-item-label`、`.kc-list-item-meta`、`.kc-list-item-action`）自动向左右外扩 `8px` 渲染圆角悬浮背景。
+
+```js
+export function activate(ctx) {
+  ctx.subscriptions.push(
+    ctx.ui.registerSessionCard({
+      id: 'pulls',
+      title: 'Pull Requests',
+      mount(el, card) {
+        card.setSummary('2 open', 'info');
+        void ctx.ui.sessionCard.setActions([
+          { id: 'sync', icon: './icons/sync.svg', title: 'Sync', onClick: () => card.setSummary('Synced', 'success') },
+          { id: 'open', icon: 'external-link', title: 'Open board', onClick: () => ctx.openExternal('https://example.com/pulls') },
+        ]);
+        el.innerHTML = `<button type="button" class="kc-list-item">
+          <span class="kc-list-item-label">PR #128 · Align session card header</span>
+          <span class="kc-list-item-meta">Open</span>
+        </button>`;
+      },
+    }),
+  );
+}
+```
+
 ## 安全模型
 
 Plugin 的加载范围有限，安装和运行时的安全边界如下：

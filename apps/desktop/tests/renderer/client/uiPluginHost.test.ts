@@ -3147,4 +3147,110 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
       channel.port2.close();
     }
   });
+
+  it('validates, deduplicates, caps at 2, and routes SessionCard header actions via single headerActions state', async () => {
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const prevMessageChannel = (globalThis as { MessageChannel?: unknown }).MessageChannel;
+    const windowListeners = new Set<(ev: unknown) => void>();
+    (globalThis as { window?: unknown }).window = {
+      location: { pathname: '/', search: '', origin: 'http://127.0.0.1:4173' },
+      addEventListener: (t: string, fn: (ev: unknown) => void) => { if (t === 'message') windowListeners.add(fn); },
+      removeEventListener: (t: string, fn: (ev: unknown) => void) => { if (t === 'message') windowListeners.delete(fn); },
+    };
+    (globalThis as { MessageChannel?: unknown }).MessageChannel = class {
+      raw = new MessageChannel();
+      port1 = adaptNodePortForBrowserBridge(this.raw.port1);
+      port2 = adaptNodePortForBrowserBridge(this.raw.port2);
+    };
+    const fakeCardWindow = {
+      initPayload: null as Record<string, unknown> | null,
+      transferredPort: null as PluginMessagePortLike | null,
+      postMessage(payload: Record<string, unknown>, _origin: string, ports?: PluginMessagePortLike[]) {
+        this.initPayload = payload;
+        this.transferredPort = ports?.[0] ?? null;
+      },
+    };
+    const primaryChannel = new MessageChannel();
+    const stopHost = startUiPluginHost();
+    try {
+      const uiPlugins = useUiPlugins();
+      const { createKimiBridge } = await loadPluginBridgeModule();
+      const cardPlugin: AppPluginSummary = {
+        ...installedPluginSummary,
+        id: 'card-actions-ext',
+        assetToken: 'asset-tok-card-actions',
+        ui: { apiVersion: 1, icon: './manifest-icon.png', main: './dist/index.js', entryPath: 'dist/index.js', permissions: {}, sessionCards: [{ id: 'prs', title: 'Pull Requests', order: 1, collapsed: true }] },
+      };
+      usePlugins().state.installed = [cardPlugin];
+      attachUiPluginPort(
+        { pluginId: 'card-actions-ext', displayName: 'Card Actions Ext', icon: './manifest-icon.png', assetToken: 'asset-tok-card-actions', manifest: cardPlugin.ui, effectivePermissions: {} },
+        adaptNodePortForBrowserBridge(primaryChannel.port1),
+      );
+      const primaryCtx = createKimiBridge(adaptNodePortForBrowserBridge(primaryChannel.port2), { pluginId: 'card-actions-ext', version: '0.1.0' });
+      const clicks: string[] = [];
+      primaryCtx.ui.registerSessionCard({
+        id: 'prs',
+        title: 'Pull Requests',
+        actions: [
+          { id: 'bad-png', icon: './icons/solid.png', title: 'Bitmap' },
+          { id: 'bad-ext', icon: 'https://example.com/icon.svg', title: 'External' },
+          { id: 'bad-trav', icon: './../evil.svg', title: 'Traversal' },
+          { id: 'empty', icon: '', title: 'Empty' },
+          { id: 'sync', icon: './icons/sync.svg', title: 'Sync PRs', onClick: () => clicks.push('primary:sync') },
+          { id: 'sync', icon: 'refresh', title: 'Duplicate ID', onClick: () => clicks.push('dup') },
+          { id: 'open', icon: 'external-link', title: 'Open Board', onClick: () => clicks.push('primary:open') },
+          { id: 'third', icon: 'plus', title: 'Overflow', onClick: () => clicks.push('third') },
+        ],
+      });
+
+      const getCard = () => uiPlugins.sessionCards.value.find((c) => c.key === 'card-actions-ext:prs');
+      await vi.waitFor(() => expect(getCard()?.headerActions).toHaveLength(2));
+      expect(getCard()!.headerActions![0]!.iconUrl).toContain('card-actions-ext/icons/sync.svg');
+      expect(getCard()!.headerActions![1]!.iconName).toBe('external-link');
+      await triggerPluginSessionCardAction('card-actions-ext', getCard()!.headerActions![0]!.targetId);
+      expect(clicks).toEqual(['primary:sync']);
+
+      const frameUrl = ensurePluginSessionCardFrame('card-actions-ext:prs')!;
+      const nonce = new URL(frameUrl, 'http://127.0.0.1:4173').searchParams.get('nonce')!;
+      registerSessionCardIframeWindow('card-actions-ext:prs', fakeCardWindow as unknown as Window);
+      for (const fn of windowListeners) {
+        fn({ data: { type: 'kimi.plugin.card.ready', pluginId: 'card-actions-ext', cardId: 'prs', nonce }, source: fakeCardWindow });
+      }
+      const frameCtx = createKimiBridge(
+        fakeCardWindow.transferredPort! as unknown as WorkerMessagePort,
+        fakeCardWindow.initPayload!,
+        { innerHTML: '', replaceChildren() { this.innerHTML = ''; } },
+      );
+      frameCtx.ui.registerSessionCard({
+        id: 'prs',
+        mount() {
+          void frameCtx.ui.sessionCard.setActions([
+            { id: 'sync', icon: 'refresh-cw', title: 'Frame Sync', onClick: () => clicks.push('frame:sync') },
+          ]);
+        },
+      });
+      await (frameCtx as unknown as { __awaitPendingCardMounts: () => Promise<void> }).__awaitPendingCardMounts();
+      await vi.waitFor(() => expect(getCard()?.headerActions?.[0]?.title).toBe('Frame Sync'));
+      expect(getCard()!.headerActions![0]!.iconName).toBe('refresh');
+      await triggerPluginSessionCardAction('card-actions-ext', getCard()!.headerActions![0]!.targetId);
+      expect(clicks).toEqual(['primary:sync', 'frame:sync']);
+
+      await frameCtx.ui.sessionCard.setActions([
+        { id: 'sync', icon: 'refresh', title: 'Busy', loading: true, onClick: () => clicks.push('blocked') },
+      ]);
+      await vi.waitFor(() => expect(getCard()?.headerActions?.[0]?.loading).toBe(true));
+      await triggerPluginSessionCardAction('card-actions-ext', getCard()!.headerActions![0]!.targetId);
+      expect(clicks).toEqual(['primary:sync', 'frame:sync']);
+
+      teardownPluginSessionCardFrame('card-actions-ext:prs');
+      expect(getCard()?.headerActions).toBeUndefined();
+    } finally {
+      stopHost();
+      (globalThis as { window?: unknown }).window = prevWindow;
+      (globalThis as { MessageChannel?: unknown }).MessageChannel = prevMessageChannel;
+      primaryChannel.port1.close();
+      primaryChannel.port2.close();
+      fakeCardWindow.transferredPort?.close?.();
+    }
+  });
 });

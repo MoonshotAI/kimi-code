@@ -1670,12 +1670,43 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
       closePanel(id) {
         return rpc('ui.closePanel', { ...(typeof id === 'string' && id ? { id } : {}) }).then(() => undefined);
       },
+      sessionCard: {
+        setActions(cardIdOrActions, maybeActions) {
+          const id = typeof cardIdOrActions === 'string' ? cardIdOrActions : (targetCardId || sessionCardHandles.keys().next().value || '');
+          const handle = sessionCardHandles.get(id);
+          return handle ? handle.setActions(typeof cardIdOrActions === 'string' ? maybeActions : cardIdOrActions) : Promise.resolve();
+        },
+      },
       registerSessionCard(def) {
         const cardId = String(def?.id ?? '');
         if (viewMode === 'page' || (viewMode === 'sessionCard' && cardId !== targetCardId)) {
-          return { setSummary() {}, setTitle: () => Promise.resolve(), update() {}, dispose() {} };
+          return { setSummary() {}, setActions: () => Promise.resolve(), setTitle: () => Promise.resolve(), update() {}, dispose() {} };
         }
-        const hasMount = typeof (def.mount ?? def.render) === 'function', cardPrefix = cardId + ':';
+        const hasMount = typeof (def.mount ?? def.render) === 'function', cardPrefix = cardId + ':', headerPrefix = 'header:' + cardId + ':';
+        const serializeHeaderActions = (rawList) => {
+          for (const key of Array.from(sessionCardActions.keys())) {
+            if (key.startsWith(headerPrefix)) sessionCardActions.delete(key);
+          }
+          if (!Array.isArray(rawList)) return [];
+          const seenIds = new Set();
+          return rawList.flatMap((action, index) => {
+            if (!action || typeof action !== 'object') return [];
+            const actionId = typeof action.id === 'string' && action.id.trim() ? action.id.trim() : 'header_action_' + index;
+            if (seenIds.has(actionId)) return [];
+            seenIds.add(actionId);
+            const targetKey = headerPrefix + actionId;
+            if (typeof action.onClick === 'function') sessionCardActions.set(targetKey, action.onClick);
+            return [{
+              id: actionId,
+              icon: typeof action.icon === 'string' ? action.icon.trim() : '',
+              title: typeof action.title === 'string' ? action.title.trim() : '',
+              ...(action.disabled === true ? { disabled: true } : {}),
+              ...(action.loading === true ? { loading: true } : {}),
+              targetId: targetKey,
+            }];
+          });
+        };
+        const initialHeaderActions = Array.isArray(def?.actions) ? serializeHeaderActions(def.actions) : undefined;
         sessionCards.set(cardId, def);
         void rpc('ui.registerSessionCard', {
           id: cardId,
@@ -1684,6 +1715,7 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
           ...(typeof def.collapsed === 'boolean' ? { collapsed: def.collapsed } : {}),
           ...(typeof def.url === 'string' ? { url: def.url } : {}),
           ...(typeof def.html === 'string' ? { html: def.html } : {}),
+          ...(initialHeaderActions !== undefined ? { actions: initialHeaderActions } : {}),
           hasMount,
         }).catch(() => {});
         const cardHandle = attachSetTitle({
@@ -1693,6 +1725,12 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
               text: text === undefined || text === null ? '' : String(text),
               ...(typeof tone === 'string' ? { tone } : {}),
             }).catch(() => {});
+          },
+          setActions(nextActions) {
+            return rpc('ui.setSessionCardActions', {
+              id: cardId,
+              actions: serializeHeaderActions(Array.isArray(nextActions) ? nextActions : []),
+            }).then(() => undefined, () => undefined);
           },
           update(data) {
             for (const key of Array.from(sessionCardActions.keys())) {
@@ -1766,6 +1804,9 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
           dispose() {
             sessionCards.delete(cardId);
             sessionCardHandles.delete(cardId);
+            for (const key of Array.from(sessionCardActions.keys())) {
+              if (key.startsWith(headerPrefix)) sessionCardActions.delete(key);
+            }
             if (viewMode === 'sessionCard') {
               unmountRegisteredView('sessionCard', cardId);
               return;
