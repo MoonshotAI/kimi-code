@@ -392,12 +392,12 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
               ),
             );
           }
-          if ((args as { readonly run_in_background?: unknown }).run_in_background === true) return undefined;
+          if ((args as { readonly run_in_background?: unknown }).run_in_background !== false) return undefined;
           return rejectToolCall(
             context,
             denyToolExecution(
               this.toolApproval.formatDenyMessage(
-                `Resuming tower agent "${resolved.entry.name}" in the foreground would freeze the tower until it finishes — pass run_in_background=true instead; its completion (and any inbox traffic) will wake you.`,
+                `Resuming tower agent "${resolved.entry.name}" in the foreground (run_in_background=false) would freeze the tower until it finishes — omit run_in_background or pass run_in_background=true instead; its completion (and any inbox traffic) will wake you.`,
               ),
             ),
           );

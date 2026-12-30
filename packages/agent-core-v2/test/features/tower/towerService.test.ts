@@ -4839,7 +4839,7 @@ describe('AgentTowerService', () => {
       await tower.enter();
 
       const decision = await fire(
-        agentHookContext({ resume: 'agent-w1', prompt: 'keep going', description: 'resume w1' }),
+        agentHookContext({ resume: 'agent-w1', run_in_background: false, prompt: 'keep going', description: 'resume w1' }),
       );
 
       expect(vetoOf(decision)?.isError).toBe(true);
@@ -4853,12 +4853,29 @@ describe('AgentTowerService', () => {
       await tower.enter();
 
       const decision = await fire(
-        agentHookContext({ resume: '  agent-w1\n', prompt: 'keep going', description: 'resume w1' }),
+        agentHookContext({ resume: '  agent-w1\n', run_in_background: false, prompt: 'keep going', description: 'resume w1' }),
       );
 
       expect(vetoOf(decision)?.isError).toBe(true);
       expect(vetoOf(decision)?.output).toContain('run_in_background');
       expect(permissionGateRan).toBe(false);
+    });
+
+    it('allows resuming a roster agent when run_in_background is omitted (background default)', async () => {
+      const tower = ix.get(IAgentTowerService);
+      await tower.enter();
+
+      const decision = await fire(
+        agentHookContext({
+          resume: 'agent-w1',
+          prompt: 'keep going',
+          description: 'resume w1',
+        }),
+      );
+
+      expect(decision).toBeUndefined();
+      expect(permissionGateRan).toBe(true);
+      expect(formatDenyMessage).not.toHaveBeenCalled();
     });
 
     it('allows resuming a roster agent with run_in_background=true', async () => {
@@ -4933,7 +4950,7 @@ describe('AgentTowerService', () => {
       await tower.enter();
 
       const decision = await fire(
-        agentHookContext({ resume: 'agent-w1', prompt: 'keep going', description: 'resume w1' }),
+        agentHookContext({ resume: 'agent-w1', run_in_background: false, prompt: 'keep going', description: 'resume w1' }),
       );
 
       expect(vetoOf(decision)?.isError).toBe(true);

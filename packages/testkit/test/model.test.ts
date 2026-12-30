@@ -677,7 +677,7 @@ describe('requests', () => {
     expect(argsOf(updateGoal('complete'))).toEqual({ status: 'complete' });
     expect(agent({ prompt: 'look', description: 'scout' }, { text: 'Delegating' }).parts).toEqual([
       { type: 'text', text: 'Delegating' },
-      { type: 'call', call: { name: 'Agent', args: { prompt: 'look', description: 'scout' } } },
+      { type: 'call', call: { name: 'Agent', args: { run_in_background: false, prompt: 'look', description: 'scout' } } },
     ]);
   });
 

@@ -385,7 +385,7 @@ describe('Session.prompt events', () => {
     try {
       await configureFakeProvider(harness);
       replies().script(
-        call('Agent', { description: 'write instructions', prompt: childPrompt }, { id: 'call_agent' }),
+        call('Agent', { description: 'write instructions', prompt: childPrompt, run_in_background: false }, { id: 'call_agent' }),
         say('AGENTS.md written.'),
         say('Delegated.'),
       );
@@ -987,7 +987,7 @@ describe('Session.prompt events', () => {
       await runPrompt(source, 'kept prompt', 'kept answer');
       await source.setPermission('yolo');
       replies().script(
-        call('Agent', { description: 'write instructions', prompt: 'Write AGENTS.md.' }, { id: 'call_agent' }),
+        call('Agent', { description: 'write instructions', prompt: 'Write AGENTS.md.', run_in_background: false }, { id: 'call_agent' }),
         say('AGENTS.md written.'),
         say('future answer'),
       );

@@ -206,7 +206,7 @@ it('the model is told to stop guessing after repeated failures, until the tools 
 
   await ask(select('ghost'), select('ghost'));
   model().lane('subagent').script(select('ghost'), say('Nothing found.'));
-  await ask(call('Agent', { description: 'look around', prompt: 'Look around.' }));
+  await ask(call('Agent', { description: 'look around', prompt: 'Look around.', run_in_background: false }));
   expect(model().requests('subagent').at(-1)!.texts('tool')).toEqual([failed(nothingLike('ghost', 'Select only exact names from the current announcements.'))]);
   expect(await ask(select('ghost'))).toEqual([failed(listed('ghost'), failedBefore('ghost', 3), inRow(3))]);
 });

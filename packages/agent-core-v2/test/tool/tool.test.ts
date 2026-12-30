@@ -523,7 +523,7 @@ function agentHandler(ctx: TestAgentContext, args: SubagentToolInput, inputSigna
     type: 'function',
     id: 'call_agent_timeout',
     name: 'Agent',
-    arguments: JSON.stringify(args),
+    arguments: JSON.stringify({ run_in_background: false, ...args }),
   }, { origin: 'loop', turnId: 0 });
   if (inputSignal?.aborted === true) void handler.stop(inputSignal.reason);
   else inputSignal?.addEventListener('abort', () => {
@@ -704,7 +704,8 @@ describe('Agent tool description', () => {
 
     expect(description).toContain('Launch a subagent to handle a task in its own context.');
     expect(description).not.toContain('Agent type descriptions in the latest system reminder guide selection');
-    expect(description).toContain('With `run_in_background=true`');
+    expect(description).toContain('run_in_background=true');
+    expect(description).toContain('run_in_background=false');
     expect(description).not.toContain('Available agent types');
     expect(description).not.toContain('Tools:');
     expect(description).not.toContain('ReadMediaFile');
@@ -2045,7 +2046,7 @@ describe('Agent tool execution contract', () => {
       resume: ' agent-existing ',
     });
 
-    expect(preparation?.prepared.description).toBe('Launching explore agent: Continue work');
+    expect(preparation?.prepared.description).toBe('Launching background explore agent: Continue work');
     expect(lifecycle.list).toHaveBeenCalled();
   });
 
@@ -2067,7 +2068,7 @@ describe('Agent tool execution contract', () => {
       resume: 'agent-existing',
     });
 
-    expect(preparation?.prepared.description).toBe('Launching explore agent: Continue work');
+    expect(preparation?.prepared.description).toBe('Launching background explore agent: Continue work');
     expect(preparation?.prepared.matchesRule?.('explore')).toBe(true);
     expect(preparation?.prepared.matchesRule?.('coder')).toBe(false);
     expect(lifecycle.create).not.toHaveBeenCalled();
@@ -2086,7 +2087,7 @@ describe('Agent tool execution contract', () => {
       resume: 'agent-existing',
     });
 
-    expect(preparation?.prepared.description).toBe('Launching subagent agent: Continue work');
+    expect(preparation?.prepared.description).toBe('Launching background subagent agent: Continue work');
   });
 
   it('returns an error when resuming with a subagent type', async () => {
@@ -2106,6 +2107,28 @@ describe('Agent tool execution contract', () => {
       output: 'Cannot set subagent_type when resuming an existing agent. Resume by agent id only.',
     });
     expect(lifecycle.run).not.toHaveBeenCalled();
+  });
+
+  it('runs in background by default when run_in_background is omitted', async () => {
+    const lifecycle = createAgentLifecycleStub({
+      createAgentIds: ['agent-child'],
+      runCompletion: async () => ({ summary: 'child result' }),
+    });
+    const context = await createAgentToolContext(lifecycle);
+
+    const response = await context.get(IAgentToolExecutorService).executor.execute({
+      type: 'function',
+      id: 'call_agent_default_bg',
+      name: 'Agent',
+      arguments: JSON.stringify({ prompt: 'Investigate', description: 'Find cause', subagent_type: 'explore' }),
+    }, { origin: 'loop', turnId: 0 });
+
+    const output = response.content.every((part) => part.type === 'text')
+      ? response.content.map((part) => part.type === 'text' ? part.text : '').join('')
+      : '';
+    expect(output).toContain('status: running');
+    expect(output).toContain('task_id: ');
+    expect(output).not.toContain('child result');
   });
 
   it('spawns a foreground subagent and returns its summary', async () => {

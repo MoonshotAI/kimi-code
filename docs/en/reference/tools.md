@@ -103,14 +103,14 @@ Collaboration tools handle inter-Agent coordination, user interaction, and Skill
 | `description` | Required | A 3–5 word short summary |
 | `subagent_type` | Optional | Agent profile; defaults to `coder` |
 | `resume` | Optional | ID of an existing Agent to resume; mutually exclusive with `subagent_type` |
-| `run_in_background` | Optional | Defaults to false |
+| `run_in_background` | Optional | Defaults to true |
 | `model` | Optional | A [subagent model pool](../configuration/config-files.md#subagent-model-pool) alias announced via system reminder; rejected without a configured pool or when resuming |
 
 Without `model`, the subagent binds the pool's only candidate; when the pool has two or more candidates, `model` is required. Without a configured pool, subagents always inherit the caller's model.
 
 Agent tasks time out after 2 hours by default. Configure the limit with `[subagent] timeout_ms` in `config.toml` or the `KIMI_SUBAGENT_TIMEOUT_MS` environment variable. A value of `0` means no timeout. Print mode started with `kimi -p` defaults to no timeout.
 
-In foreground mode, the parent Agent waits for the sub-Agent to complete before continuing. In background mode, a task ID is returned immediately and the result is automatically delivered back to the main Agent via a synthetic User message when done. If a subagent is stopped, times out, or fails before it finishes, the parent Agent still receives the text the subagent wrote during that run, marked as incomplete.
+By default (`run_in_background=true`), the call runs in background mode: a task ID is returned immediately and the result is automatically delivered back to the main Agent via a synthetic User message when done. With `run_in_background=false`, the call runs in foreground mode and the parent Agent waits for the sub-Agent to complete before continuing. If a subagent is stopped, times out, or fails before it finishes, the parent Agent still receives the text the subagent wrote during that run, marked as incomplete.
 
 When several foreground `Agent` calls run in the same step, the TUI groups them and shows each subagent's running, waiting, completed, or failed status with elapsed time. See [Agent & Sub-Agents](../customization/agents.md) for details.
 

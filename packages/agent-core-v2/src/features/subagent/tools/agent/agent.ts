@@ -45,7 +45,7 @@ export const SubagentToolInputSchema = z.preprocess(
       .boolean()
       .optional()
       .describe(
-        'If true, return immediately without waiting for completion. Prefer false unless the task can run independently and there is a clear benefit to not waiting.',
+        'Defaults to true: run detached and return a task_id immediately, with completion delivered via automatic notification. Pass false to wait in the foreground and get the result inline only when your next step genuinely needs it.',
       ),
     model: z
       .string()

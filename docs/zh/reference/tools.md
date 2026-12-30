@@ -103,14 +103,14 @@ Plan 模式是一种受约束的工作状态，只能由用户打开（`Shift-Ta
 | `description` | 必填 | 3–5 个词的简短说明 |
 | `subagent_type` | 可选 | subagent 类型，默认 `coder` |
 | `resume` | 可选 | 要恢复的已有 Agent ID，与 `subagent_type` 互斥 |
-| `run_in_background` | 可选 | 默认 false |
+| `run_in_background` | 可选 | 默认 true |
 | `model` | 可选 | 通过系统提醒告知的 [subagent 模型池](../configuration/config-files.md#subagent-模型池) 别名；未配置模型池或 `resume` 时传入会报错 |
 
 未传入 `model` 时，subagent 自动绑定池中唯一的候选；候选有 2 个及以上时必须传入 `model`。未配置模型池时，subagent 一律继承调用方模型。
 
 Agent 任务默认 2 小时超时，可通过 `config.toml` 的 `[subagent] timeout_ms` 或 `KIMI_SUBAGENT_TIMEOUT_MS` 环境变量配置。设为 `0` 表示不限制时间。使用 `kimi -p` 启动的 print 模式默认不限制时间。
 
-前台模式下，父 Agent 等待 subagent 完成再继续。后台模式立即返回任务 ID，完成时通过合成 User 消息自动回到 main agent。subagent 在完成前被停止、超时或失败时，父 Agent 仍会收到它在这次运行中已写出的文字，并标注为未完成。
+默认（`run_in_background=true`）以后台模式运行：立即返回任务 ID，完成时通过合成 User 消息自动回到 main agent。传 `run_in_background=false` 时以前台模式运行，父 Agent 等待 subagent 完成再继续。subagent 在完成前被停止、超时或失败时，父 Agent 仍会收到它在这次运行中已写出的文字，并标注为未完成。
 
 多个前台 `Agent` 调用在同一步运行时，TUI 会合并展示，并为每个 subagent 显示运行、等待、完成或失败状态以及已耗时长。subagent 体系细节见 [Agent 与 subagent](../customization/agents.md)。
 

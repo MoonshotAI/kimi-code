@@ -556,7 +556,7 @@ describe('subagent task reminders and btw request parity', () => {
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
     profile.update({ activeToolNames: contributedToolNames() });
     ctx.get(IAgentPermissionModeService).setMode('yolo');
-    model().script(call('Agent', { description: 'trace parser loop', prompt: STOPPED_CHILD_PROMPT }, { id: 'call_agent' }));
+    model().script(call('Agent', { description: 'trace parser loop', prompt: STOPPED_CHILD_PROMPT, run_in_background: false }, { id: 'call_agent' }));
     model().lane('subagent').script(held('child-finding', reply(say(STOPPED_CHILD_FINDING), say(' unfinished')), 1));
 
     const loop = ctx.get(IAgentLoopService);

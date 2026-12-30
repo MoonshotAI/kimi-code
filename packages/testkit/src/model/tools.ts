@@ -148,7 +148,7 @@ export function grep(args: string | GrepArgs, options?: CallOptions): ReplyStep 
 }
 
 export function agent(args: AgentArgs, options?: CallOptions): ReplyStep {
-  return call('Agent', { ...args }, options);
+  return call('Agent', { run_in_background: false, ...args }, options);
 }
 
 export function taskOutput(args: string | TaskOutputArgs, options?: CallOptions): ReplyStep {
