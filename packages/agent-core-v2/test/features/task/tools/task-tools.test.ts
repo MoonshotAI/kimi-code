@@ -44,7 +44,7 @@ import {
 import type { AgentTaskFields } from '#/features/task/agent/handler';
 import type { AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { ToolUpdated } from '#/agent/toolExecutor/toolExecutorEvents';
 import { IEventBus } from '#/app/event/eventBus';
@@ -1346,7 +1346,7 @@ describe('TaskOutputTool (harness)', () => {
             if (text === undefined) return;
             steerIndex += 1;
             const notified = createControlledPromise<void>();
-            const subscription = onCoreLoopEvent(ctx.get(IEventBus), 'prompt.steered', () => {
+            const subscription = onLoopEvent(ctx.get(IEventBus), 'prompt.steered', () => {
               notified.resolve();
             });
             const steering = ctx.rpc.steer({ input: [{ type: 'text', text }] });

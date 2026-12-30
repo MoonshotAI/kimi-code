@@ -40,7 +40,7 @@ import { kapFixtures, type KapFixtures } from '@moonshot-ai/testkit/vitest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, test as base, vi } from 'vitest';
 
 import {
-  CoreLoopEvent,
+  AgentLoopEvent,
   Error2,
   ErrorCodes,
   interactions,
@@ -151,8 +151,8 @@ interface PageWire {
 
 function goalContinuationStarts(events: readonly Event2<any>[]): readonly Event2<any>[] {
   return events.filter((event) => {
-    if (event.type !== CoreLoopEvent.type) return false;
-    const inner = (event as CoreLoopEvent).event;
+    if (event.type !== AgentLoopEvent.type) return false;
+    const inner = (event as AgentLoopEvent).event;
     if (inner.type !== 'turn.started') return false;
     const origin = inner.message?.attributes?.origin as PromptOrigin | undefined;
     return origin?.kind === 'system_trigger' && origin.name === 'goal_continuation';
@@ -2108,7 +2108,7 @@ describe('server-v2 /api/v1/sessions', () => {
     const rig = await createBlockedGoalRig();
     try {
       rig.eventBus.publish(
-        new CoreLoopEvent({
+        new AgentLoopEvent({
           agentId: 'main',
           event: { type: 'step.started', turnId: 999, step: 1, stepId: 'step-999' },
         }),
@@ -5743,7 +5743,7 @@ kapTest('streams live conversation deltas from core loop events across backoff a
   await socket.subscribe(id);
   const live = await ensureMainAgent((await resumeSessionById(kap.server.core.accessor, id))!);
   const retryReasons: string[] = [];
-  const subscription = live.accessor.get(IEventBus).subscribe(CoreLoopEvent, (envelope) => {
+  const subscription = live.accessor.get(IEventBus).subscribe(AgentLoopEvent, (envelope) => {
     if (envelope.event.type === 'llm.retry') retryReasons.push(envelope.event.reason);
   });
 

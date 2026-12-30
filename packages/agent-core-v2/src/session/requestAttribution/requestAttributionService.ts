@@ -1,8 +1,9 @@
 import { Service } from '#/_base/di/service';
-import type { RequestModel, TurnModelStep } from '#/agent/loop/turnOps';
+import type { RequestModel, TurnModelStep, TurnReplyModel } from '#/agent/loop/turnOps';
 
 import {
   type AgentRequestAttribution,
+  type TurnAttributionSummary,
   ISessionRequestAttributionService,
 } from './requestAttribution';
 
@@ -25,6 +26,7 @@ export class SessionRequestAttributionService
     steps: Map<number, ObservedStep>;
     parentStep?: ObservedStep;
     currentStep?: ObservedStep;
+    replyModel?: { readonly requestId?: string; readonly model: TurnReplyModel };
   }>();
 
   of(agentId: string): AgentRequestAttribution {
@@ -97,6 +99,37 @@ export class SessionRequestAttributionService
     if (turn?.turnId !== turnId) return undefined;
     const observed = turn.steps.get(step);
     return observed === undefined ? undefined : { ...observed.request, providerName: observed.providerName, thinkingEffort: observed.thinkingEffort };
+  }
+
+  noteReplyModel(agentId: string, turnId: number, replyModel: { readonly requestId?: string; readonly model: TurnReplyModel } | undefined): void {
+    if (replyModel === undefined) {
+      const existing = this.modelTurns.get(agentId);
+      if (existing?.turnId === turnId) existing.replyModel = undefined;
+      return;
+    }
+    let turn = this.modelTurns.get(agentId);
+    if (turn?.turnId !== turnId) {
+      turn = { turnId, steps: new Map() };
+      this.modelTurns.set(agentId, turn);
+    }
+    turn.replyModel = replyModel;
+  }
+
+  turnSummary(agentId: string, turnId: number, requestId?: string): TurnAttributionSummary | undefined {
+    const turn = this.modelTurns.get(agentId);
+    if (turn?.turnId !== turnId) return undefined;
+    const modelSteps = turn.steps.size === 0
+      ? undefined
+      : Array.from(turn.steps.values()).flatMap((step) => [step.request, ...step.subagents]);
+    const replyModel = modelSteps !== undefined && turn.replyModel !== undefined && turn.replyModel.requestId === requestId
+      ? turn.replyModel.model
+      : undefined;
+    if (requestId === undefined && replyModel === undefined && modelSteps === undefined) return undefined;
+    return {
+      ...(requestId === undefined ? {} : { requestId }),
+      ...(replyModel === undefined ? {} : { replyModel }),
+      ...(modelSteps === undefined ? {} : { modelSteps }),
+    };
   }
 
   finishModelSteps(agentId: string, turnId: number): TurnModelStep[] | undefined {

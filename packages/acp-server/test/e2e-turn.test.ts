@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { RequestError, type NewSessionResponse, type RequestPermissionRequest } from '@agentclientprotocol/sdk';
-import { CoreLoopEvent, getLiveSessionById, IAgentLifecycleService, IAgentLoopService, IEventBus, type Interaction } from '@moonshot-ai/agent-core-v2';
+import { AgentLoopEvent, getLiveSessionById, IAgentLifecycleService, IAgentLoopService, IEventBus, type Interaction } from '@moonshot-ai/agent-core-v2';
 import { PromptSubmitted } from '@moonshot-ai/agent-core-v2/agent/prompt/promptEvents';
 import { ToolUpdated } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import {
@@ -1057,8 +1057,8 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
 
     const session = getLiveSessionById(c.server.core.accessor, created.sessionId)!;
     const bus = session.accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IEventBus);
-    const emit = (event: CoreLoopEvent['event']): void => {
-      bus.publish(new CoreLoopEvent({ agentId: 'main', event }));
+    const emit = (event: AgentLoopEvent['event']): void => {
+      bus.publish(new AgentLoopEvent({ agentId: 'main', event }));
     };
 
     emit({ type: 'llm.delta.part', turnId: 0, step: 1, block: 0, part: { type: 'text', text: 'Hello ' } });

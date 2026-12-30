@@ -13,8 +13,7 @@ import type {
   ToolCallLocation,
 } from '@agentclientprotocol/sdk';
 import { RequestError } from '@agentclientprotocol/sdk';
-import { HookResult, McpServerStatusChanged, onCoreLoopEvent, promptDisplayTextFromContentParts, toKimiErrorPayload, type ContextMessage, type IEventBus, type ISessionMediaStore, type PermissionMode, type SentPrompt, type TodoItem } from '@moonshot-ai/agent-core-v2';
-import type { TurnEndedPayload } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import { HookResult, McpServerStatusChanged, onLoopEvent, promptDisplayTextFromContentParts, type ContextMessage, type IEventBus, type ISessionMediaStore, type PermissionMode, type SentPrompt, type TodoItem } from '@moonshot-ai/agent-core-v2';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { toCoreMessage } from '@moonshot-ai/agent-core-v2/human/message';
 import { toLlmMessage } from '@moonshot-ai/agent-core-v2/wire/message';
@@ -52,7 +51,6 @@ import { buildSessionConfigOptions } from './config-options';
 import { acpBlocksToContentParts, displayBlockToDiff, imageUrls, materializePromptImageParts, unreadableAttachments } from './convert';
 import {
   acpToolCallId,
-  answerForCoreTurnOutcome,
   answerForTurnEnd,
   assistantDeltaToSessionUpdate,
   availableCommandsUpdateNotification,
@@ -407,19 +405,19 @@ export class AcpSession {
         this.noteMcpServer(server);
         this.reportWarnings();
       }),
-      onCoreLoopEvent(bus, 'llm.delta.part', (event) => {
+      onLoopEvent(bus, 'llm.delta.part', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
           this.onStreamPart(event);
         });
       }),
-      onCoreLoopEvent(bus, 'llm.retry', (event) => {
+      onLoopEvent(bus, 'llm.retry', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
           this.dropUnfinishedCalls(event.turnId);
           const key = `${event.turnId}:${event.step}`;
           this.streamAttempts.set(key, (this.streamAttempts.get(key) ?? 0) + 1);
         });
       }),
-      onCoreLoopEvent(bus, 'llm.ended', ({ turnId, outcome }) => {
+      onLoopEvent(bus, 'llm.ended', ({ turnId, outcome }) => {
         const truncated = outcome.type === 'done' && outcome.finish?.finishReason === 'truncated';
         if (truncated) this.truncatedTurnId = turnId;
         else if (this.truncatedTurnId === turnId) this.truncatedTurnId = undefined;
@@ -428,32 +426,32 @@ export class AcpSession {
           this.closeDroppedCalls(turnId);
         });
       }),
-      onCoreLoopEvent(bus, 'step.started', () => {
+      onLoopEvent(bus, 'step.started', () => {
         this.finishedCalls.clear();
       }),
-      onCoreLoopEvent(bus, 'step.ended', (event) => {
+      onLoopEvent(bus, 'step.ended', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
           this.streamAttempts.delete(`${event.turnId}:${event.step}`);
         });
       }),
-      onCoreLoopEvent(bus, 'turn.ended', (event) => {
+      onLoopEvent(bus, 'turn.ended', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
           for (const key of this.streamAttempts.keys()) {
             if (key.startsWith(`${event.turnId}:`)) this.streamAttempts.delete(key);
           }
         });
       }),
-      onCoreLoopEvent(bus, 'turn.started', (event) => {
+      onLoopEvent(bus, 'turn.started', (event) => {
         if (this.continueHandedOffTurn(event.turnId)) return;
         if (event.trigger === 'notify' && event.message?.content.length === 0) {
           this.agentStartedTurnIds.add(event.turnId);
         }
         this.bindCoreTurnPromptIds(event.turnId, coreEventPromptIds(event));
       }),
-      onCoreLoopEvent(bus, 'turn.resumed', (event) => {
+      onLoopEvent(bus, 'turn.resumed', (event) => {
         this.bindCoreTurnPromptIds(event.turnId, coreEventPromptIds(event));
       }),
-      onCoreLoopEvent(bus, 'message.appended', (event) => {
+      onLoopEvent(bus, 'message.appended', (event) => {
         if (event.source !== 'notify' || event.message === undefined) return;
         const { promptId } = event;
         if (promptId === undefined) return;
@@ -461,12 +459,10 @@ export class AcpSession {
         if (driver === undefined || driver.settled || !driver.steeredPromptIds.has(promptId)) return;
         this.attachSteeredTurn(driver, event.turnId, promptId);
       }),
-      onCoreLoopEvent(bus, 'turn.ended', (event, envelope) => {
-        if (envelope.committed === undefined && event.outcome.type !== 'done') this.closeUnfinishedCalls(event.turnId);
+      onLoopEvent(bus, 'turn.ended', (event) => {
         if (continuesInNextTurn(event) && this.driver !== undefined) this.driver.handedOffTurnId = event.turnId;
-        this.handleCoreTurnEnded(event, envelope.committed);
       }),
-      onCoreLoopEvent(bus, 'prompt.canceled', (event) => {
+      onLoopEvent(bus, 'prompt.canceled', (event) => {
         if (!event.canceled) return;
         const driver = this.driver;
         if (driver === undefined || driver.settled) return;
@@ -1136,28 +1132,6 @@ export class AcpSession {
     if (driver.turnId !== undefined || driver.awaitingSteer === true || !promptIds.includes(driver.promptId)) return;
     const nextSteered = driver.pendingSteeredTurnIds.values().next().value;
     this.assignDriverTurn(driver, nextSteered ?? turnId);
-  }
-
-  private handleCoreTurnEnded(event: Extract<LoopEmitted, { type: 'turn.ended' }>, committed: TurnEndedPayload | undefined): void {
-    if (committed !== undefined) return;
-    this.agentStartedTurnIds.delete(event.turnId);
-    const driver = this.driver;
-    if (driver === undefined || driver.settled) return;
-    const ids = coreEventPromptIds(event);
-    const steered = ids.filter((id) => driver.steeredPromptIds.has(id));
-    if (driver.turnId !== event.turnId && !ids.includes(driver.promptId) && steered.length === 0) return;
-    for (const id of steered) driver.steeredPromptIds.delete(id);
-    if (driver.turnId !== event.turnId && !ids.includes(driver.promptId)) {
-      this.settleAbandonedSteerDriver(driver);
-      return;
-    }
-    const error = event.outcome.type === 'failed' && event.outcome.error !== undefined
-      ? toKimiErrorPayload(event.outcome.error)
-      : undefined;
-    const answer: TurnEndAnswer = driver.cancelRequested === true
-      ? { stopReason: 'cancelled' }
-      : answerForCoreTurnOutcome(event.outcome, error);
-    this.finishDriverTurn(driver, answer, error);
   }
 
   private attachSteeredTurn(driver: TurnDriver, turnId: number, promptId: string): void {

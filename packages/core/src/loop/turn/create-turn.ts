@@ -201,14 +201,26 @@ class ActorTurn implements Turn {
   }
 
   abort(reason?: unknown, options?: { readonly force?: boolean }): void {
-    if (this.doneSettled || ((this.closing || this.finished) && options?.force !== true)) return;
+    if (this.doneSettled) return;
+    if (this.closing || this.finished) {
+      if (options?.force === true) {
+        this.forceCloseRequested = true;
+        this.bypassCloseWait?.();
+        return;
+      }
+      this.actor.act((ctrl) => {
+        if (this.doneSettled || this.state.outcome?.type === 'aborted') return;
+        this.setOutcome(ctrl, { type: 'aborted', reason });
+        this.scope.abort(reason);
+      });
+      return;
+    }
     this.actor.act((ctrl) => {
       if (this.doneSettled) return;
       if (options?.force === true) {
         this.forceCloseRequested = true;
         this.bypassCloseWait?.();
       }
-      if (this.closing || this.finished) return;
       if (!this.started) {
         this.started = true;
         this.abortFrom = 'created';
@@ -1010,8 +1022,11 @@ class ActorTurn implements Turn {
     } catch (error) {
       outcome = { type: 'failed', error };
     }
+    const settledOutcome = this.state.outcome?.type === 'aborted' && outcome.type !== 'aborted'
+      ? this.state.outcome
+      : outcome;
     const stopReason = this.state.promptOnly ? 'prompt_only' : this.stopReason;
-    const requestId = this.state.promptOnly || outcome.type === 'aborted' ? undefined : this.requestId;
+    const requestId = this.state.promptOnly || settledOutcome.type === 'aborted' ? undefined : this.requestId;
     this.runtime.transition(() => {
       this.closingInput = undefined;
       this.doneSettled = true;
@@ -1019,7 +1034,7 @@ class ActorTurn implements Turn {
       this.emit({
         type: 'turn.ended',
         turnId: this.id,
-        outcome,
+        outcome: settledOutcome,
         promptIds: this.state.initialPending.flatMap((item) =>
           item.kind !== 'remind' && item.message.attributes?.promptId !== undefined
             ? [item.message.attributes.promptId]
@@ -1028,7 +1043,7 @@ class ActorTurn implements Turn {
         ...(stopReason === undefined ? {} : { stopReason }),
         requestId,
       });
-      this.resolveDone(outcome);
+      this.resolveDone(settledOutcome);
       proc.defer(() => {
         void this.actor.close();
       });

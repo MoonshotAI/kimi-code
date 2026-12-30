@@ -19,8 +19,9 @@ import {
 } from '@moonshot-ai/agent-core-v2/human/interaction/interaction';
 import { interactions } from '@moonshot-ai/agent-core-v2/human/interaction/facade';
 import { IAgentLoopService, type LoopNotifyMessage, type PromptPayload } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
-import { CoreLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
+import { AgentLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
 import { subscribeLegacyTurnEvents } from '@moonshot-ai/agent-core-v2/agent/loop/legacyTurnEventProjector';
+import { ISessionRequestAttributionService } from '@moonshot-ai/agent-core-v2/session/requestAttribution/requestAttribution';
 import type { LlmRequestContent, LlmRequestModel, LlmRequestProfile } from '@moonshot-ai/core/llm/request';
 import type { InitializedLlmRequestPart } from '@moonshot-ai/core/llm/requester';
 import { streamLlmRequest } from '@moonshot-ai/core/llm/stream';
@@ -506,16 +507,18 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
       const agent = resolved.handle as IAgentScopeHandle;
       const bus = agent.accessor.get(IEventBus);
       const loop = agent.accessor.get(IAgentLoopService) as IAgentLoopService | undefined;
+      const attribution = agent.accessor.get(ISessionRequestAttributionService) as ISessionRequestAttributionService | undefined;
       const legacy = subscribeLegacyTurnEvents(bus, {
         agentId: agent.id,
         isTurnEnding: () => loop?.snapshot().turn?.ending === true,
         snapshot: () => loop?.snapshot(),
+        turnSummary: (turnId, requestId) => attribution?.turnSummary(agent.id, turnId, requestId),
         onEvent: (event) => {
           handler(wireClone(event));
         },
       });
       const subscription = bus.subscribe((event) => {
-        if (event.type === CoreLoopEvent.type) return;
+        if (event.type === AgentLoopEvent.type) return;
         handler(wireClone(projectAgentEvent(event)));
       });
       return {

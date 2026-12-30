@@ -3,7 +3,7 @@ import {
   IAgentTodoService,
   IEventBus,
   MAIN_AGENT_ID,
-  onCoreLoopEvent,
+  onLoopEvent,
   type IAgentLifecycleService,
   type IAgentScopeHandle,
   type IDisposable,
@@ -152,13 +152,13 @@ class AgentWatch implements IDisposable {
     if (bus !== undefined) {
       for (const type of TURN_EVENT_TYPES) {
         this.subscriptions.push(
-          onCoreLoopEvent(bus, type, () => {
+          onLoopEvent(bus, type, () => {
             this.schedule();
           }),
         );
       }
       this.subscriptions.push(
-        onCoreLoopEvent(bus, 'prompt.canceled', (event) => {
+        onLoopEvent(bus, 'prompt.canceled', (event) => {
           if (event.canceled) {
             this.canceledPromptIds.add(event.promptId);
             this.schedule();

@@ -34,7 +34,7 @@ import {
 import type { AssistantMessage, Message, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
-import { contextFromHistoryEntry, EMPTY_LOOP_PROMPT } from './history';
+import { contextFromHistoryEntry, EMPTY_LOOP_PROMPT } from '#/wire/v1x/messageCodec';
 import { AgentErrorEvent } from '#/features/mcp/agent/mcpEvents';
 import type { TurnEndedCommit } from './journal';
 import { turnInterruptReason, type TurnReplyModel } from './turnOps';
@@ -91,10 +91,12 @@ export interface TurnProjectionOptions {
   readonly logger: ILogService;
   readonly prompts: AgentPromptProjection;
   readonly recordStreamPart: (turnId: number, step: number, block: number) => void;
+  readonly noteReplyModel?: (turnId: number, replyModel: { readonly requestId?: string; readonly model: TurnReplyModel } | undefined) => void;
 }
 
 export class AgentTurnProjection {
   private active: ActiveTurn | undefined;
+  private endingTurn: ActiveTurn | undefined;
   private lastResultValue: TurnResult | undefined;
   private activeRequestId: string | undefined;
   private turnWatch: { timer: NodeJS.Timeout; signature: string; since: number; lastWarnAt: number } | undefined;
@@ -201,6 +203,16 @@ export class AgentTurnProjection {
     turn.current = step;
     EventEmitter.setMaxListeners(MAX_STEP_SIGNAL_LISTENERS, turn.controller.signal);
     return undefined;
+  }
+
+  beginTurnEnded(turnId: number): void {
+    const turn = this.active;
+    if (turn === undefined || turn.id !== turnId) return;
+    this.endingTurn = turn;
+    this.active = undefined;
+    this.activeRequestId = undefined;
+    this.options.prompts.endActive(turn.prompt);
+    this.disarmTurnWatch();
   }
 
   project(event: LoopEmitted, loop: Loop): void {
@@ -353,6 +365,7 @@ export class AgentTurnProjection {
         step.rawFinishReason = attributes?.finish?.rawFinishReason ?? step.rawFinishReason;
         const requestId = this.activeRequestId;
         turn.replyModel = attributes?.model === undefined ? undefined : { requestId, model: attributes.model };
+        this.options.noteReplyModel?.(turn.id, turn.replyModel);
         const toolCalls = step.entry.toolCalls;
         if (toolCalls.length > 0) {
           step.pendingToolIds = new Set(toolCalls.map((call) => call.id));
@@ -386,8 +399,13 @@ export class AgentTurnProjection {
         return;
       }
       case 'turn.ended': {
-        const turn = this.active;
-        if (turn !== undefined && turn.id === event.turnId) return this.finishTurn(turn, event);
+        const turn = this.endingTurn?.id === event.turnId
+          ? this.endingTurn
+          : this.active?.id === event.turnId ? this.active : undefined;
+        if (turn !== undefined) {
+          this.endingTurn = undefined;
+          return this.finishTurn(turn, event);
+        }
         if (!isTurnStartingBlocked(event.outcome)) return;
         return this.endBlockedTurn(event, event.outcome);
       }
@@ -415,10 +433,6 @@ export class AgentTurnProjection {
     else this.options.prompts.gateRejected(event.turnId, blocked ? 'blocked' : 'failed', event.promptIds);
     if (!blocked) this.options.logger.warn('prompt gate failed', { error: outcome.cause });
     await turnEnded;
-  }
-
-  commitsTurnEnded(event: TurnEndedEvent): boolean {
-    return this.isActive(event.turnId) || isTurnStartingBlocked(event.outcome);
   }
 
   private activate(pending: PendingTurn, turnId: number): void {
@@ -467,7 +481,6 @@ export class AgentTurnProjection {
   }
 
   private async finishTurn(turn: ActiveTurn, event: TurnEndedEvent): Promise<void> {
-    if (this.active !== turn) return;
     const outcome = event.outcome;
     if (outcome.type === 'aborted' || turn.controller.signal.aborted) {
       const reason = (turn.controller.signal.aborted ? turn.controller.signal.reason : undefined)
@@ -500,11 +513,12 @@ export class AgentTurnProjection {
   }
 
   private async endTurn(turn: ActiveTurn, result: TurnResult, event: TurnEndedEvent): Promise<void> {
-    if (this.active !== turn) return;
     this.lastResultValue = result;
-    this.active = undefined;
-    this.options.prompts.endActive(turn.prompt);
-    this.disarmTurnWatch();
+    if (this.active === turn) {
+      this.active = undefined;
+      this.options.prompts.endActive(turn.prompt);
+      this.disarmTurnWatch();
+    }
     const durationMs = event.durationMs ?? 0;
     const error = result.type === 'failed' ? toKimiErrorPayload(result.error) : undefined;
     const requestId = result.type === 'cancelled' ? undefined : event.requestId;
@@ -594,7 +608,8 @@ export class AgentTurnProjection {
   }
 
   close(reason: unknown): void {
-    const active = this.active;
+    const active = this.active ?? this.endingTurn;
+    this.endingTurn = undefined;
     active?.controller.abort(reason);
     active?.steerController.abort(reason);
     this.disarmTurnWatch();

@@ -19,7 +19,8 @@ import {
   IProjectInstanceManager,
   ISessionManager,
   MAX_IMAGE_DECODE_BYTES,
-  CoreLoopEvent,
+  AgentLoopEvent,
+  subscribeLegacyTurnEvents,
   Error2,
   ErrorCodes,
   closeSessionById,
@@ -680,8 +681,12 @@ describe('server-v2 /api/v1 prompts', () => {
     const main = session!.accessor.get(IAgentLifecycleService).handleOf('main')!;
     const ended: { reason?: string; error?: { code?: string; message?: string } }[] = [];
     const completed: { reason?: string }[] = [];
-    const subscription = main.accessor.get(IEventBus).subscribe((event) => {
-      if (event instanceof CoreLoopEvent && event.committed !== undefined) ended.push(event.committed);
+    const bus = main.accessor.get(IEventBus);
+    const subscription = subscribeLegacyTurnEvents(bus, {
+      agentId: 'main',
+      onEvent: (event) => { if (event.type === 'turn.ended') ended.push(event); },
+    });
+    const promptSub = bus.subscribe((event) => {
       if (event.type === 'prompt.completed') completed.push(event as (typeof completed)[number]);
     });
     const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
@@ -694,6 +699,7 @@ describe('server-v2 /api/v1 prompts', () => {
       expect(completed).toContainEqual(expect.objectContaining({ reason: 'failed' }));
     });
     subscription.dispose();
+    promptSub.dispose();
     expect(ended[0]).toMatchObject({
       reason: 'failed',
       error: { code: 'model.not_configured', message: 'Model not set' },
@@ -711,8 +717,12 @@ describe('server-v2 /api/v1 prompts', () => {
     const main = session!.accessor.get(IAgentLifecycleService).handleOf('main')!;
     const ended: { reason?: string; error?: { code?: string; message?: string } }[] = [];
     const completed: { reason?: string }[] = [];
-    const subscription = main.accessor.get(IEventBus).subscribe((event) => {
-      if (event instanceof CoreLoopEvent && event.committed !== undefined) ended.push(event.committed);
+    const bus = main.accessor.get(IEventBus);
+    const subscription = subscribeLegacyTurnEvents(bus, {
+      agentId: 'main',
+      onEvent: (event) => { if (event.type === 'turn.ended') ended.push(event); },
+    });
+    const promptSub = bus.subscribe((event) => {
       if (event.type === 'prompt.completed') completed.push(event as (typeof completed)[number]);
     });
     const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
@@ -728,6 +738,7 @@ describe('server-v2 /api/v1 prompts', () => {
       { timeout: 15000 },
     );
     subscription.dispose();
+    promptSub.dispose();
     expect(ended[0]?.reason).toBe('failed');
     expect(ended[0]?.error?.message).toContain('stub');
   });
@@ -1380,7 +1391,7 @@ describe('server-v2 /api/v1 prompts', () => {
         return { dispose: vi.fn() };
       },
     };
-    const core = (event: LoopEmitted) => new CoreLoopEvent({ agentId: 'main', event });
+    const core = (event: LoopEmitted) => new AgentLoopEvent({ agentId: 'main', event });
     const turnEnded = (turnId: number, promptIds: string[]): LoopEmitted => ({
       type: 'turn.ended',
       turnId,

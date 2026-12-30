@@ -10,7 +10,7 @@ import {
   type WireRecord,
 } from '@moonshot-ai/agent-core-v2';
 import { fromCoreMessage } from '@moonshot-ai/agent-core-v2/human/message';
-import { fromPersistentWireRecord } from '@moonshot-ai/agent-core-v2/wire/wireService';
+import { fromPersistentWireRecord } from '@moonshot-ai/agent-core-v2/wire/v1x/messageCodec';
 
 import { SurveyTurnCounter } from '@moonshot-ai/kimi-code-product/session-rating/node';
 

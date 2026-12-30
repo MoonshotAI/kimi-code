@@ -19,7 +19,7 @@ import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { registerAppendLogStore } from '../../persistence/appendLog';
 import { createReminderStub } from '../reminder/stubs';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { TurnEnded } from '#/agent/loop/turnOps';
 import type { KimiErrorPayload } from '#/_base/errors/serialize';
@@ -3209,7 +3209,7 @@ describe('AgentTowerService', () => {
         const turn = loop.startTurn();
         publishAsMain(
           ix,
-          new CoreLoopEvent({
+          new AgentLoopEvent({
             agentId: 'main',
             event: {
               type: 'turn.started', promptIds: [],
@@ -3225,14 +3225,14 @@ describe('AgentTowerService', () => {
         );
         publishAsMain(
           ix,
-          new CoreLoopEvent({
+          new AgentLoopEvent({
             agentId: 'main',
             event: { type: 'step.started', turnId: turn.id, step: 1, stepId: `step-${String(turn.id)}` },
           }),
         );
         publishAsMain(
           ix,
-          new CoreLoopEvent({
+          new AgentLoopEvent({
             agentId: 'main',
             event: { type: 'turn.ended', promptIds: [], turnId: turn.id, outcome: { type: 'done' } },
           }),
@@ -3320,7 +3320,7 @@ describe('AgentTowerService', () => {
           const drained = drainWakeMessages();
           expect(drained).toHaveLength(1);
 
-          publishAsMain(ix, new CoreLoopEvent({
+          publishAsMain(ix, new AgentLoopEvent({
             agentId: 'main',
             event: {
               type: 'turn.started', promptIds: [],
@@ -3329,12 +3329,12 @@ describe('AgentTowerService', () => {
               message: { role: 'user', content: [{ type: 'text', text: 'wake' }], attributes: { origin: wakeOrigin } },
             },
           }));
-          publishAsMain(ix, new CoreLoopEvent({
+          publishAsMain(ix, new AgentLoopEvent({
             agentId: 'main',
             event: { type: 'step.started', turnId: 100 + index, step: 1, stepId: `step-prog-${String(index)}` },
           }));
           tower.noteProgress();
-          publishAsMain(ix, new CoreLoopEvent({
+          publishAsMain(ix, new AgentLoopEvent({
             agentId: 'main',
             event: { type: 'turn.ended', promptIds: [], turnId: 100 + index, outcome: { type: 'done' } },
           }));
@@ -3375,7 +3375,7 @@ describe('AgentTowerService', () => {
 
         const wakeOrigin = { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as const;
         for (let index = 0; index < TOWER_AUTO_WAKE_LIMIT; index += 1) {
-          publishAsMain(ix, new CoreLoopEvent({
+          publishAsMain(ix, new AgentLoopEvent({
             agentId: 'main',
             event: {
               type: 'turn.started', promptIds: [],
@@ -3384,11 +3384,11 @@ describe('AgentTowerService', () => {
               message: { role: 'user', content: [{ type: 'text', text: 'wake' }], attributes: { origin: wakeOrigin } },
             },
           }));
-          publishAsMain(ix, new CoreLoopEvent({
+          publishAsMain(ix, new AgentLoopEvent({
             agentId: 'main',
             event: { type: 'step.started', turnId: 200 + index, step: 1, stepId: `step-cool-${String(index)}` },
           }));
-          publishAsMain(ix, new CoreLoopEvent({
+          publishAsMain(ix, new AgentLoopEvent({
             agentId: 'main',
             event: { type: 'turn.ended', promptIds: [], turnId: 200 + index, outcome: { type: 'done' } },
           }));
@@ -3468,7 +3468,7 @@ describe('AgentTowerService', () => {
     function failWakeTurn(turnId: number, error: Record<string, unknown>): void {
       const payload = { requestId: `req-${String(turnId)}`, retryAfterMs: null, headers: null, retryable: true, ...error };
       publishCoreTurnStarted(turnId, wakeOrigin);
-      publishAsMain(ix, new CoreLoopEvent({
+      publishAsMain(ix, new AgentLoopEvent({
         agentId: 'main',
         event: {
           type: 'turn.ended', promptIds: [],
@@ -3650,7 +3650,7 @@ describe('AgentTowerService', () => {
         expect(loop.queue.hasPendingRequests()).toBe(true);
 
         const failedAt = Date.now();
-        publishAsMain(ix, new CoreLoopEvent({
+        publishAsMain(ix, new AgentLoopEvent({
           agentId: 'main',
           event: {
             type: 'turn.ended', promptIds: [],
@@ -4615,7 +4615,7 @@ describe('AgentTowerService', () => {
     function publishCoreTurnStarted(turnId: number, origin: PromptSubmitted['origin']): void {
       publishAsMain(
         ix,
-        new CoreLoopEvent({
+        new AgentLoopEvent({
           agentId: 'main',
           event: {
             type: 'turn.started', promptIds: [],
@@ -4631,7 +4631,7 @@ describe('AgentTowerService', () => {
       );
       publishAsMain(
         ix,
-        new CoreLoopEvent({
+        new AgentLoopEvent({
           agentId: 'main',
           event: { type: 'step.started', turnId, step: 1, stepId: `step-${String(turnId)}` },
         }),
@@ -4712,7 +4712,7 @@ describe('AgentTowerService', () => {
       publishCoreTurnStarted(wakeTurn.id, { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT });
       publishAsMain(
         ix,
-        new CoreLoopEvent({
+        new AgentLoopEvent({
           agentId: 'main',
           event: { type: 'turn.ended', promptIds: [], turnId: wakeTurn.id, outcome: { type: 'done' } },
         }),

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import type { ClientCapabilities, SessionNotification } from '@agentclientprotocol/sdk';
 import {
-  CoreLoopEvent,
+  AgentLoopEvent,
   getLiveSessionById,
   IAgentLifecycleService,
   IAgentLoopService,
@@ -301,7 +301,7 @@ test('drops late output and accepts a new prompt when a notification is aborted 
   await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
     const live = getLiveSessionById(client.server.core.accessor, sessionId)!;
     const bus = live.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!.accessor.get(IEventBus);
-    const emit = (event: CoreLoopEvent['event']) => bus.publish(new CoreLoopEvent({ agentId: MAIN_AGENT_ID, event }));
+    const emit = (event: AgentLoopEvent['event']) => bus.publish(new AgentLoopEvent({ agentId: MAIN_AGENT_ID, event }));
     const turnId = 42;
     emit({ type: 'turn.started', turnId, trigger: 'notify', promptIds: ['wake'], message: { role: 'user', content: [] } });
     emit({ type: 'turn.ended', turnId, promptIds: ['wake'], outcome: { type: 'aborted' } });
@@ -940,7 +940,7 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
       undefined,
       () => ({
         subscribe: (event: unknown, listener: (envelope: { event: unknown }) => void) => {
-          if (event === CoreLoopEvent) busListeners.push(listener);
+          if (event === AgentLoopEvent) busListeners.push(listener);
           return unsubscribed;
         },
       }) as unknown as ReturnType<SessionArgs[6]>,
@@ -1077,7 +1077,7 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
       undefined,
       () => ({
         subscribe: (event: unknown, listener: (envelope: { event: unknown }) => void) => {
-          if (event === CoreLoopEvent) busListeners.push(listener);
+          if (event === AgentLoopEvent) busListeners.push(listener);
           return unsubscribed;
         },
       }) as unknown as ReturnType<SessionArgs[6]>,
@@ -1215,7 +1215,7 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
         undefined,
         () => ({
           subscribe: (event: unknown, listener: (envelope: { event: unknown }) => void) => {
-            if (event === CoreLoopEvent) busListeners.push(listener);
+            if (event === AgentLoopEvent) busListeners.push(listener);
             return unsubscribed;
           },
         }) as unknown as ReturnType<SessionArgs[6]>,
@@ -1349,7 +1349,7 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
         undefined,
         () => ({
           subscribe: (event: unknown, listener: (envelope: { event: unknown }) => void) => {
-            if (event === CoreLoopEvent) busListeners.push(listener);
+            if (event === AgentLoopEvent) busListeners.push(listener);
             return unsubscribed;
           },
         }) as unknown as ReturnType<SessionArgs[6]>,

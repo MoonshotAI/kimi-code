@@ -16,7 +16,7 @@ import type { LoopHooks } from '@moonshot-ai/core/loop/contract/hook';
 import { createPolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
 import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
 import type { Message, UserMessage } from '@moonshot-ai/core/llm/message';
-import { contextFromHistoryEntry } from '#/agent/loop/history';
+import { contextFromHistoryEntry } from '#/wire/v1x/messageCodec';
 import { UNKNOWN_CAPABILITY, type ModelCapability } from '#/features/providerCatalog/catalog/capability';
 
 export type TestPromptWaitMode = 'launched' | 'launched-or-completed' | 'completed' | 'settled';

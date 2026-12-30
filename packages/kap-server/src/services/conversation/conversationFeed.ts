@@ -16,7 +16,7 @@ import {
   PromptCompleted,
   retryErrorFields,
   SubagentSpawned,
-  onCoreLoopEvent,
+  onLoopEvent,
   type DurableAgentRuntimeParticipant,
   type IAgentScopeHandle,
   type IDisposable,
@@ -308,16 +308,16 @@ export class ConversationFeed implements IDisposable {
   private async start(): Promise<void> {
     const bus = this.handle.accessor.get(IEventBus);
     this.disposables.push(
-      onCoreLoopEvent(bus, 'llm.delta.part', (event) => {
+      onLoopEvent(bus, 'llm.delta.part', (event) => {
         this.onStreamPart(event.turnId, event.block, event.part);
       }),
       bus.subscribe(ToolUpdated, (event) => {
         this.onToolUpdated(event);
       }),
-      onCoreLoopEvent(bus, 'llm.retry', (event) => {
+      onLoopEvent(bus, 'llm.retry', (event) => {
         this.onLlmRetry(event);
       }),
-      onCoreLoopEvent(bus, 'llm.requested', (event) => {
+      onLoopEvent(bus, 'llm.requested', (event) => {
         if (this.beforeReplay !== undefined || !this.started) return;
         const cleared = clearConversationRetry(this.state, event.turnId);
         if (cleared !== this.state) this.commit(cleared);

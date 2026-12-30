@@ -122,7 +122,7 @@ import {
   type TurnResult,
 } from './loop';
 import { TurnCancel, turnKey } from './turnOps';
-import { EMPTY_LOOP_PROMPT } from './history';
+import { EMPTY_LOOP_PROMPT } from '#/wire/v1x/messageCodec';
 import {
   createLoop,
   createMaxStepsHook,
@@ -140,7 +140,8 @@ import {
   type TurnStartingEvent,
 } from '@moonshot-ai/core/loop/index';
 import { createLoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
-import { CoreLoopEvent } from './coreLoopEvent';
+import { AgentLoopEvent } from './agentLoopEvent';
+import { decode1xRecords, decodeLoopState1x, type Decoded1x, type DecodedLoopState1x } from '#/wire/v1x/index';
 import { LoopJournal } from './journal';
 import { AgentPromptProjection } from './promptProjection';
 import { AgentTurnProjection } from './turnProjection';
@@ -253,9 +254,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       if (REQUEST_CONFIG_SECTIONS.has(domain)) this.syncRequester();
     }));
     this._register(this.providerCatalog.onChanged(() => this.syncRequester()));
-    this.journal = new LoopJournal(wire, scopeContext.agentId, dispatcher, { events: eventBus, attribution });
+    this.journal = new LoopJournal(wire, scopeContext.agentId, dispatcher, { attribution });
     this._register(this.journal);
-    const snapshot = this.journal.snapshot();
+    const restored = this.restoreWire();
     this.prompts = new AgentPromptProjection(
       dispatcher,
       scopeContext.agentId,
@@ -270,6 +271,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       logger,
       prompts: this.prompts,
       recordStreamPart: (turnId, step, block) => this.journal.recordStreamPart(turnId, step, block),
+      noteReplyModel: (turnId, replyModel) => attribution.noteReplyModel(this.scopeContext.agentId, turnId, replyModel),
     });
     this.loopHooks.addLoopHook(createMaxStepsHook(
       () => this.config.get<LoopControl>(LOOP_CONTROL_SECTION)?.maxStepsPerTurn,
@@ -303,7 +305,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       },
       () => this.syncRequester(),
     );
-    this.profileAdapter.restore(snapshot);
+    this.profileAdapter.restore(restored.decoded);
     const loop = createLoop({
       llmObserver: this.observer,
       shouldQueueTaskNotification: (taskId) => !this.suppressedTaskNotifications.has(taskId),
@@ -329,7 +331,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         remind: (message) => this.remind(message),
       }),
       hook: this.loopHooks.hook,
-      input: snapshot.input,
+      input: restored.input,
     });
     this.loop = loop;
     const structurePolicy = {
@@ -354,9 +356,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     loop.policy.addResolver(createSubagentRestrictionResolver());
     this.startupGate = loop.acquireGate();
     loop.subscribe((event) => {
-      if (event.type !== 'turn.ended' || !this.turns.commitsTurnEnded(event)) {
-        this.publishCoreEvent(event);
-      }
+      if (event.type === 'turn.ended') this.turns.beginTurnEnded(event.turnId);
+      this.publishLoopEvent(event);
       this.notifications.project(event);
       this.turns.project(event, loop);
       this.projectTaskEvent(event);
@@ -370,7 +371,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.states.contributeState(turnKey);
     this.states.contributeState(loopDisposingKey);
     this._register(this.dispatcher.afterRestore('loop.profile', async () => {
-      this.profileAdapter.restore(this.journal.snapshot());
+      this.profileAdapter.restore(this.restoreWire().decoded);
       await this.profileAdapter.afterRestore();
     }));
     this._register(this.catalog.onDidChange(() => {
@@ -400,17 +401,15 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   }
 
   get hasPersistedState(): boolean {
-    const snapshot = this.journal.snapshot();
-    const inbox = snapshot.input.inbox;
-    return (
-      snapshot.profileBound ||
-      (snapshot.input.messages?.length ?? 0) > 0 ||
-      (inbox?.normal?.length ?? 0) > 0 ||
-      (inbox?.notify?.length ?? 0) > 0 ||
-      (inbox?.remind?.length ?? 0) > 0 ||
-      (snapshot.input.nextTurnId ?? 0) > 0 ||
-      snapshot.input.unfinished !== undefined
-    );
+    const restored = this.restoreWire();
+    return restored.profileBound || restored.input.messages.length > 0 || restored.input.nextTurnId > 0;
+  }
+
+  private restoreWire(): DecodedLoopState1x & { readonly decoded: Decoded1x } {
+    const decoded = decode1xRecords(this.wire.readLoopChain().map(({ record }) => record));
+    const state = decodeLoopState1x(decoded);
+    this.journal.syncRestoredTools(state.input.profile?.tools);
+    return { ...state, decoded };
   }
 
   beforeStart(id: string, task: () => Promise<void> | void): IDisposable {
@@ -749,8 +748,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     let completions: readonly UserMessage[] = [];
     for (let attempt = 0; ; attempt += 1) {
       try {
-        const snapshot = this.journal.snapshot();
-        this.profileAdapter.restore(snapshot);
+        this.profileAdapter.restore(this.restoreWire().decoded);
         const taskHistory = this.instantiation.invokeFunction((accessor) => accessor.get(IAgentTaskHistoryService));
         await taskHistory.reconcile();
         completions = await this.restorePendingTaskCompletions(seededMessages);
@@ -817,15 +815,15 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     if (this.disposing) return;
     const loop = this.loop;
     if (!this.released) {
-      const snapshot = this.journal.snapshot();
-      this.profileAdapter.restore(snapshot);
+      const restored = this.restoreWire();
+      this.profileAdapter.restore(restored.decoded);
       await loop.reset(async () => ({
-        ...snapshot.input,
+        ...restored.input,
         profile: {
           systemPrompt: this.getSystemPrompt(),
-          ...(snapshot.input.profile?.tools === undefined ? {} : { tools: [...snapshot.input.profile.tools] }),
+          ...(restored.input.profile?.tools === undefined ? {} : { tools: [...restored.input.profile.tools] }),
         },
-        messages: seededMessages === undefined ? snapshot.input.messages : [...seededMessages],
+        messages: seededMessages === undefined ? restored.input.messages : [...seededMessages],
       }));
       await this.ready();
       this.requesterExecution.recoveries.clear();
@@ -841,13 +839,13 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const lease = this.runGate.acquire();
     try {
       await loop.reset(async () => {
-        const snapshot = this.journal.snapshot();
-        this.profileAdapter.restore(snapshot);
+        const restored = this.restoreWire();
+        this.profileAdapter.restore(restored.decoded);
         return {
-          ...snapshot.input,
+          ...restored.input,
           profile: { systemPrompt: this.getSystemPrompt(), tools: baselineTools },
-          messages: seededMessages === undefined ? snapshot.input.messages : [...seededMessages],
-          nextTurnId: Math.max(snapshot.input.nextTurnId ?? 0, minimumNextTurnId),
+          messages: seededMessages === undefined ? restored.input.messages : [...seededMessages],
+          nextTurnId: Math.max(restored.input.nextTurnId, minimumNextTurnId),
           historyRevision,
         };
       });
@@ -929,9 +927,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return closing;
   }
 
-  private publishCoreEvent(enriched: LoopEmitted): void {
+  private publishLoopEvent(enriched: LoopEmitted): void {
     if (!this.sessionBus.isAgentActive(this.scopeContext.agentContext)) return;
-    this.eventBus.publish(new CoreLoopEvent({ agentId: this.scopeContext.agentId, event: enriched }));
+    this.eventBus.publish(new AgentLoopEvent({ agentId: this.scopeContext.agentId, event: enriched }));
   }
 
   submit(input: UserMessage): LoopSubmitResult {

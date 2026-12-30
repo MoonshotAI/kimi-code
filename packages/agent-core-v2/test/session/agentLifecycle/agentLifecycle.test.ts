@@ -48,8 +48,8 @@ import { AgentEnvironmentService, IAgentEnvironmentOverlay, IAgentEnvironmentSer
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { AgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBindingService';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
-import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
-import { contextFromHistoryEntry } from '#/agent/loop/history';
+import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
+import { contextFromHistoryEntry } from '#/wire/v1x/messageCodec';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { AgentMcpService } from '#/features/mcp/agent/mcpService';
 import { IAgentMediaToolsRegistrar } from '#/agent/media/mediaTools';
@@ -92,8 +92,10 @@ import { ICronCreateTool } from '#/features/cron/tools/cron-create/cron-create';
 import { ICronDeleteTool } from '#/features/cron/tools/cron-delete/cron-delete';
 import { ICronListTool } from '#/features/cron/tools/cron-list/cron-list';
 import {
+    attachInteractionAgent,
     cancelInteractionsForTurn,
     detachInteractionAgent,
+    purgeInteractionSession,
 } from '#/features/interaction/interactionWiring';
 import { ISessionNotify } from '#/features/notify/sessionNotify';
 import { UNKNOWN_CAPABILITY } from '#/features/providerCatalog/catalog/capability';
@@ -730,7 +732,7 @@ describe('AgentLifecycleService', () => {
     const bus = ix.get(ISessionEventBus);
     const main = await svc.create({ agentId: 'main' });
     const seen: string[] = [];
-    disposables.add(bus.subscribe(CoreLoopEvent, () => seen.push('delivered')));
+    disposables.add(bus.subscribe(AgentLoopEvent, () => seen.push('delivered')));
     const agentScope = ix.children.find((child) => child.debugLabel === 'main');
     expect(agentScope).toBeDefined();
     let releaseDrain!: () => void;
@@ -752,13 +754,13 @@ describe('AgentLifecycleService', () => {
     try {
       const removal = svc.remove(main);
       await entered;
-      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.resumed', trigger: 'continue', promptIds: [], turnId: 1, step: 1 } }), main);
+      bus.publish(new AgentLoopEvent({ agentId: 'main', event: { type: 'turn.resumed', trigger: 'continue', promptIds: [], turnId: 1, step: 1 } }), main);
       expect(seen).toEqual(['delivered']);
       releaseDrain();
       await removal;
       expect(() =>
-        bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.resumed', trigger: 'continue', promptIds: [], turnId: 2, step: 1 } }), main),
-      ).toThrow("Agent event 'core.loop.event' has no active lifecycle context");
+        bus.publish(new AgentLoopEvent({ agentId: 'main', event: { type: 'turn.resumed', trigger: 'continue', promptIds: [], turnId: 2, step: 1 } }), main),
+      ).toThrow("Agent event 'agent.loop.event' has no active lifecycle context");
       expect(unhandled).toEqual([]);
     } finally {
       process.off('unhandledRejection', onUnhandled);
@@ -789,7 +791,7 @@ describe('AgentLifecycleService', () => {
 
   function publishDisposed(eventBus: ISessionEventBus, scope: IAgentScopeContext): void {
     eventBus.publish(
-      new CoreLoopEvent({ agentId: scope.agentId, event: { type: 'turn.resumed', trigger: 'continue', promptIds: [], turnId: 1, step: 1 } }),
+      new AgentLoopEvent({ agentId: scope.agentId, event: { type: 'turn.resumed', trigger: 'continue', promptIds: [], turnId: 1, step: 1 } }),
       scope.agentContext,
     );
   }
@@ -798,7 +800,7 @@ describe('AgentLifecycleService', () => {
     const svc = ix.get(IAgentLifecycleService);
     const bus = ix.get(ISessionEventBus);
     const seen: string[] = [];
-    disposables.add(bus.subscribe(CoreLoopEvent, () => seen.push('delivered')));
+    disposables.add(bus.subscribe(AgentLoopEvent, () => seen.push('delivered')));
 
     contributeDisposeBeacon(publishDisposed);
 
@@ -825,7 +827,7 @@ describe('AgentLifecycleService', () => {
     const svc = ix.get(IAgentLifecycleService);
     const bus = ix.get(ISessionEventBus);
     const seen: string[] = [];
-    disposables.add(bus.subscribe(CoreLoopEvent, () => seen.push('delivered')));
+    disposables.add(bus.subscribe(AgentLoopEvent, () => seen.push('delivered')));
 
     class GatedBeacon {
       constructor(
@@ -869,7 +871,7 @@ describe('AgentLifecycleService', () => {
     const svc = ix.get(IAgentLifecycleService);
     const bus = ix.get(ISessionEventBus);
     const seen: string[] = [];
-    disposables.add(bus.subscribe(CoreLoopEvent, () => seen.push('delivered')));
+    disposables.add(bus.subscribe(AgentLoopEvent, () => seen.push('delivered')));
 
     contributeDisposeBeacon(async (eventBus, scope) => {
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -2156,5 +2158,86 @@ describe('AgentLifecycleService', () => {
     interactions.respond(other.id, { decision: 'approved' });
     interactions.purgeSession('sess_test');
     interactions.purgeSession('sess_other');
+  });
+
+  it('cancels pending interactions on TurnEnded dispatch and disposes the listener on re-attach and detach', () => {
+    const listeners = new Set<(event: { readonly turnId: number }) => void>();
+    const dispatcher = {
+      onDidDispatch: (_cls: unknown, listener: (event: { readonly turnId: number }) => void) => {
+        listeners.add(listener);
+        return toDisposable(() => {
+          listeners.delete(listener);
+        });
+      },
+      dispatch: async () => {},
+    } as unknown as IEventDispatcher;
+
+    try {
+      attachInteractionAgent('main', 'sess_dispatch', dispatcher);
+      attachInteractionAgent('main', 'sess_dispatch', dispatcher);
+      expect(listeners.size).toBe(1);
+
+      const own = interactions.enqueue({
+        kind: 'approval',
+        payload: {},
+        tags: { agentId: 'main', sessionId: 'sess_dispatch', turnId: 7 },
+      });
+      const other = interactions.enqueue({
+        kind: 'approval',
+        payload: {},
+        tags: { agentId: 'main', sessionId: 'sess_dispatch_other', turnId: 7 },
+      });
+      for (const listener of [...listeners]) listener({ turnId: 7 });
+      expect(interactions.findOne({ id: own.id })).toMatchObject({
+        resolved: true,
+        response: { cancelled: true, reason: 'turn_ended' },
+      });
+      expect(interactions.findOne({ id: other.id, resolved: false })).toBeDefined();
+
+      detachInteractionAgent('main', 'sess_dispatch');
+      expect(listeners.size).toBe(0);
+      interactions.respond(other.id, { decision: 'approved' });
+    } finally {
+      detachInteractionAgent('main', 'sess_dispatch');
+      interactions.purgeSession('sess_dispatch');
+      interactions.purgeSession('sess_dispatch_other');
+    }
+  });
+
+  it('purges TurnEnded interaction subscriptions when purgeInteractionSession runs without per-agent detach', () => {
+    const listeners = new Set<(event: { readonly turnId: number }) => void>();
+    const dispatcher = {
+      onDidDispatch: (_cls: unknown, listener: (event: { readonly turnId: number }) => void) => {
+        listeners.add(listener);
+        return toDisposable(() => {
+          listeners.delete(listener);
+        });
+      },
+      dispatch: async () => {},
+    } as unknown as IEventDispatcher;
+
+    try {
+      attachInteractionAgent('main', 'sess_purge_a', dispatcher);
+      attachInteractionAgent('sub_1', 'sess_purge_a', dispatcher);
+      attachInteractionAgent('main', 'sess_purge_b', dispatcher);
+      expect(listeners.size).toBe(3);
+
+      purgeInteractionSession('sess_purge_a');
+      expect(listeners.size).toBe(1);
+
+      const other = interactions.enqueue({
+        kind: 'approval',
+        payload: {},
+        tags: { agentId: 'main', sessionId: 'sess_purge_b', turnId: 9 },
+      });
+      for (const listener of [...listeners]) listener({ turnId: 9 });
+      expect(interactions.findOne({ id: other.id })).toMatchObject({
+        resolved: true,
+        response: { cancelled: true, reason: 'turn_ended' },
+      });
+    } finally {
+      purgeInteractionSession('sess_purge_a');
+      purgeInteractionSession('sess_purge_b');
+    }
   });
 });

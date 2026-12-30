@@ -6,7 +6,7 @@ import { bash, batch, held, httpError, reply, say, streamError } from '@moonshot
 import { afterEach, expect, it, vi } from 'vitest';
 
 import {
-  CoreLoopEvent,
+  AgentLoopEvent,
   IAgentFullCompactionService,
   IAgentLoopService,
   IAgentToolExecutorService,
@@ -35,7 +35,7 @@ let session: TestAgentContext;
 let ended: unknown[];
 
 async function close(): Promise<void> {
-  const ends = session.allEvents.filter(({ event }) => event === 'core.loop.event').flatMap(({ args }) => {
+  const ends = session.allEvents.filter(({ event }) => event === 'agent.loop.event').flatMap(({ args }) => {
     const { event } = args as { event: { type: string; turnId: number } };
     return event.type === 'turn.ended' ? [event.turnId] : [];
   });
@@ -282,7 +282,7 @@ it.each(['user steer', 'background notify'] as const)('%s during a tool call pas
   const bus = session.get(IEventBus);
   const coreEvents: Array<{ type: string; promptId?: string }> = [];
   const steered: PromptSteered[] = [];
-  const subscription = bus.subscribe(CoreLoopEvent, ({ event }) => {
+  const subscription = bus.subscribe(AgentLoopEvent, ({ event }) => {
     if (event.type === 'prompt.notified') coreEvents.push({ type: event.type, promptId: event.message.attributes?.promptId });
     else if (event.type === 'prompt.steered') coreEvents.push({ type: event.type, promptId: event.promptIds[0] });
   });
@@ -586,7 +586,7 @@ it('a background command finishing during a running turn passes core prompt.noti
   const noticeId = `task:${task!.taskId}:completed`;
 
   const coreEvents: Array<{ type: string; promptId?: string }> = [];
-  const subscription = session.get(IEventBus).subscribe(CoreLoopEvent, ({ event }) => {
+  const subscription = session.get(IEventBus).subscribe(AgentLoopEvent, ({ event }) => {
     if (event.type === 'prompt.notified') coreEvents.push({ type: event.type, promptId: event.message.attributes?.promptId });
     else if (event.type === 'prompt.steered') coreEvents.push({ type: event.type, promptId: event.promptIds[0] });
   });

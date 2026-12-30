@@ -591,12 +591,13 @@ export class SessionEventBroadcaster {
     frame: TaskEventMessage | AgentFeedMessage,
   ): void {
     const ended = frame.type === 'agent' && frame.status === 'ended';
+    const quiesced = frame.type === 'agent' && (frame.status === 'idle' || frame.status === 'ended');
     let checkEvict = false;
     for (const [target, agents] of state.targets) {
       const subscription = agents.get(agentId);
       if (subscription === undefined) continue;
+      if (quiesced) subscription.conversation?.feed.flushPending();
       if (ended) {
-        subscription.conversation?.feed.flushPending();
         releaseConversation(subscription);
         if (agentId !== MAIN_AGENT_ID) {
           agents.delete(agentId);
