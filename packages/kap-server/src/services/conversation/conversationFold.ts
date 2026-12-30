@@ -298,7 +298,7 @@ export function reduceConversationFrame(
       return;
     case 'llm.requested': {
       const turn = findTurnByNumber(state, event.turnId) ?? unnumberedOpenTurn(state);
-      if (turn?.retry !== undefined) turn.retry = { ...turn.retry, delay_ms: 0 };
+      if (turn?.retry !== undefined) turn.retry = turn.retry.next_attempt === event.attempt ? { ...turn.retry, delay_ms: 0 } : undefined;
       return;
     }
     case 'llm.delta.part': {

@@ -1542,7 +1542,7 @@ const retryAttempt = (
 
 const beginAttempt = (
   h: FeedHarness,
-  options: { turnId?: number; step?: number } = {},
+  options: { turnId?: number; step?: number; attempt?: number } = {},
 ): void => {
   const turnId = options.turnId ?? 0;
   const step = options.step ?? 1;
@@ -1555,7 +1555,7 @@ const beginAttempt = (
     systemPromptHash: 'system',
     toolsHash: 'tools',
     messageCount: 1,
-    attempt: 2,
+    attempt: options.attempt ?? 2,
   });
 };
 
@@ -2066,11 +2066,26 @@ describe('conversation feed', () => {
 
     retryAttempt(h, { reason: 'backoff', failedAttempt: 2, delayMs: 1_000 });
     expect(await shown()).toEqual({ next: 3, wait: 1_000 });
-    beginAttempt(h);
+    beginAttempt(h, { attempt: 3 });
     expect(await shown()).toEqual({ next: 3, wait: 0 });
 
     streamPart(h, part, { block: 0 });
     expect(await shown()).toBeUndefined();
+    h.dispatcher.dispose();
+  });
+
+  it('stops saying that it retries when a new request takes over, such as the one after a compaction', async () => {
+    const h = feedHarness([]);
+    await runningTurn(h);
+    retryAttempt(h, { reason: 'backoff' });
+    beginAttempt(h);
+    await flushed();
+    expect((await h.feed.page(undefined, 20)).turns[0]?.retry).toBeDefined();
+
+    beginAttempt(h, { attempt: 1 });
+    await flushed();
+    expect((await h.feed.page(undefined, 20)).turns[0]?.retry).toBeUndefined();
+    expect(frameSummary(h.events).at(-1)).toEqual({ type: 'turn.updated', step: undefined, retry: undefined });
     h.dispatcher.dispose();
   });
 
