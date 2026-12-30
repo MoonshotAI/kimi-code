@@ -40,9 +40,9 @@ import MobileAppShell from './components/mobile/MobileAppShell.vue';
 import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue';
 import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
 import { GlobalLoading } from './features';
-import { getDraftPromotion, turnFileContentFetcher } from './client/client';
+import { getDraftPromotion } from './client/client';
 import { approvalsStore, sessionShellStore, sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore, uiPreferencesStore, sessionListStore, configStore, modeStore, agentStatesStore } from './client/stores';
-import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from './client/contracts';
+import { InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from './client/contracts';
 import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from './core/contracts';
 import {
   dispatchPluginDeepLink,
@@ -65,7 +65,7 @@ import { usePageTitle } from './client/composables';
 import { useSidebarLayout } from './client/composables';
 import { useFilePreview } from './client/composables';
 import { usePanelTabs } from './client/composables';
-import { panelApiKey, parseCrashRecoveryQuery, stripCrashRecoveryQuery, type PanelApi, type BrowserTabPayload, type BtwTabPayload, type CompactionTabPayload, type FileTabPayload, type PanelLauncherType, type PluginTabPayload, type TermTabPayload, type TurnDiffTabPayload, DRAFT_CONTEXT_KEY_PREFIX } from './client/panel';
+import { panelApiKey, parseCrashRecoveryQuery, stripCrashRecoveryQuery, type PanelApi, type BrowserTabPayload, type BtwTabPayload, type CompactionTabPayload, type FileTabPayload, type PanelLauncherType, type PluginTabPayload, type TermTabPayload, DRAFT_CONTEXT_KEY_PREFIX } from './client/panel';
 import { panelLauncherItems } from './lib/panelLauncher';
 import { useIsMobile } from './client/composables';
 import { createAppViewportVarsWriter } from './client/lib';
@@ -248,7 +248,6 @@ provide(ModelDisplayKey, (alias: string | undefined): string | undefined =>
 );
 const { t, locale } = useI18n();
 onUnmounted(observeDesktopFailureToasts(pushWarning, t));
-provide(FetchTurnFileContentKey, turnFileContentFetcher(() => activeSessionId.value || undefined));
 provide(SubagentEffortKey, (effort: string | undefined): string | undefined =>
   subagentEffortSuffix(effort),
 );
@@ -897,10 +896,6 @@ provide(panelApiKey, {
     closeDockWorkPanel();
     panel.openAgentPanel(id);
   },
-  openTurnDiff: (payload) => {
-    closeDockWorkPanel();
-    panel.openTurnDiff(payload);
-  },
   openCompaction: (target) => {
     closeDockWorkPanel();
     panel.openCompactionPanel(target);
@@ -1513,7 +1508,6 @@ const activeQuotePath = computed(() => {
     const sid = activeSessionId.value;
     return sid ? (filesStore().filePreviewTargetOf(sid)?.path ?? undefined) : undefined;
   }
-  if (active?.type === 'turn-diff') return (active.payload as TurnDiffTabPayload).change.path;
   return undefined;
 });
 const {

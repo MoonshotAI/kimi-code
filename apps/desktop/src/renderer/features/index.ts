@@ -69,7 +69,6 @@ export { default as StatusGlyph, type StatusGlyphStatus } from './chat/StatusGly
 export { default as ThinkingBlock } from './chat/ThinkingBlock.vue';
 export { default as CompactionPanel } from './chat/CompactionPanel.vue';
 export { default as ToolCall } from './chat/ToolCall.vue';
-export { default as TurnDiffPanel } from './chat/TurnDiffPanel.vue';
 export { default as TurnFilesSummary } from './chat/TurnFilesSummary.vue';
 export { default as TurnFold } from './chat/TurnFold.vue';
 export { default as WorkingIndicator } from './chat/WorkingIndicator.vue';

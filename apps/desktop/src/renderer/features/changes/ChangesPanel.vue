@@ -430,10 +430,14 @@ function onUserScroll(event: Event): void {
   smoothScroll.stop();
 }
 
-function scrollToFile(path: string): void {
+function cardOf(path: string): HTMLElement | undefined {
   const list = listEl.value;
-  if (!list) return;
-  const target = [...list.querySelectorAll<HTMLElement>('.cfc[data-path]')].find((el) => el.dataset.path === path);
+  if (!list) return undefined;
+  return [...list.querySelectorAll<HTMLElement>('.cfc[data-path]')].find((el) => el.dataset.path === path);
+}
+
+function scrollToFile(path: string): void {
+  const target = cardOf(path);
   if (!target) return;
   currentPath.value = path;
   followScroll = false;
@@ -1019,20 +1023,56 @@ const expandedDiffs = computed(() =>
   files.value.filter((file) => !store.isFileCollapsed(viewKey.value, file.path)).map((file) => store.diffOf(diffKeyOf(file.path))),
 );
 
+function diffsIdle(): boolean {
+  return expandedDiffs.value.every((diff) => !diff?.loading && !diff?.refreshing);
+}
+
 function diffsSettled(): Promise<void> {
-  const settled = (): boolean => expandedDiffs.value.every((diff) => !diff?.loading && !diff?.refreshing);
   return new Promise((resolve) => {
-    if (settled()) {
+    if (diffsIdle()) {
       resolve();
       return;
     }
-    const stop = watch(settled, (done) => {
+    const stop = watch(diffsIdle, (done) => {
       if (!done) return;
       stop();
       resolve();
     });
   });
 }
+
+let heldPath: string | null = null;
+
+function holdRevealedFile(): void {
+  const path = heldPath;
+  if (path === null) return;
+  if (followScroll || currentPath.value !== path) {
+    heldPath = null;
+    return;
+  }
+  const list = listEl.value;
+  const target = cardOf(path);
+  if (list && target && !smoothScroll.isRunning()) list.scrollTop = target.offsetTop - CARD_GAP;
+  if (diffsIdle()) heldPath = null;
+}
+
+function revealRequestedFile(): void {
+  const wanted = panelState.value.revealPath;
+  const current = view.value;
+  if (wanted === null || !current || current.loading || current.refreshing) return;
+  panelState.value.revealPath = null;
+  const file = files.value.find((f) => (f.sourcePath ?? f.path) === wanted || f.path === wanted);
+  if (!file || !cardOf(file.path)) return;
+  scrollToFile(file.path);
+  heldPath = diffsIdle() ? null : file.path;
+}
+
+watch(
+  () => [panelState.value.revealPath, view.value?.loading, view.value?.refreshing] as const,
+  revealRequestedFile,
+  { flush: 'post' },
+);
+watch(expandedDiffs, holdRevealedFile, { flush: 'post' });
 
 const refreshRequested = ref(false);
 const refreshed = ref(false);
@@ -1196,6 +1236,7 @@ onMounted(() => {
     restoreScroll(panelEl.value, panelState.value.scrollMarks);
     followScroll = currentPath.value === null;
     measureViewportFromDom();
+    revealRequestedFile();
   });
 });
 onActivated(() => {

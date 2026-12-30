@@ -1990,10 +1990,8 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           v-if="!inspector && turnFileChangesById.get(turn.id)"
           data-block-key="files"
           :changes="turnFileChangesById.get(turn.id)!.changes"
-          :turn-id="turn.id"
           :daemon-turn-id="turnFileChangesById.get(turn.id)!.daemonTurnId"
           :expected="turnFileChangesById.get(turn.id)!.expected"
-          :session-id="turn.sessionId"
           :cwd="props.cwd"
           :interactive="turnFilesInteractive"
         />

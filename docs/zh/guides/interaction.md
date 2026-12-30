@@ -12,7 +12,7 @@ Kimi Code CLI 以交互式 TUI 运行，核心由输入框、对话视图和状�
 
 主 Agent 正常完成回合后，Kimi Code CLI 可以在空输入框中显示下一条提示词建议。建议通过旁路请求生成，不会自动提交。
 
-提示词预测在 TUI、桌面端和 Web UI 中默认开启。按 `Tab` 或 `→` 填入完整建议，编辑后按 `Enter` 提交。输入其他内容时建议暂时隐藏，清空输入后重新显示，可再次填入；开始新回合或切换会话会清除建议。已取消、失败或阻塞的回合不会生成建议。如需关闭，在 `config.toml` 的 `[prompt_prediction]` 下设置 `enabled = false`（见 [`prompt_prediction` 配置](../configuration/config-files.md#prompt-prediction)），或在桌面端 / Web UI 的 **设置 > 智能体与会话 > 输入框** 中关闭**提示词预测**。
+提示词预测在 TUI、桌面端和 Web UI 中默认开启。按 `Tab` 或 `→` 填入完整建议，编辑后按 `Enter` 提交。输入其他内容时建议暂时隐藏，清空输入后重新显示，可再次填入；开始新回合或切换会话会清除建议。已取消、失败或阻塞的回合不会生成建议。如需关闭，在 `config.toml` 的 `[prompt_prediction]` 下设置 `enabled = false`（见 [`prompt_prediction` 配置](../configuration/config-files.md#prompt-prediction)），或在桌面端 / Web UI 的 **设置 > 智能体与会话 > 输入框** 中关闭**提示词预测**。通过 ACP（`kimi acp`）或在 VS Code 扩展中使用时默认不发起预测；如需开启，可在 `[prompt_prediction]` 下显式设置 `enabled = true`。
 
 ## 粘贴图片与视频
 
@@ -65,18 +65,39 @@ Kimi Code CLI 支持在输入框中直接粘贴图片和视频，让 AI 结合�
 
 ## 审批流程
 
-Agent 调用会产生副作用的工具（修改文件、执行命令等）时，TUI 会弹出审批面板让你确认。
+Agent 要执行命令、修改文件或进行其他有副作用的操作时，TUI 会弹出审批面板让你确认。哪些操作需要确认，由[权限模式](#三种权限模式)决定。
 
 - **确认**：方向键选择后 `Enter`，或按 `1`/`2`/`3` 数字键直接选择
 - **拒绝**：`Esc`、`Ctrl+C`、`Ctrl+D`
 - **会话内放行**：选“Approve for this session”，本次会话内同类调用不再询问
 - **永久规则**：在[配置文件](../configuration/config-files.md#permission)预置 allow / deny 规则
 
-“Ask When Needed”模式下的普通工具调用、计划模式下对计划文件的写入，不触发审批。
+以下操作不触发审批：“Ask When Needed”模式下的普通工具调用、Always Ask 模式下在 Git 仓库里修改文件（Windows 除外）、计划模式下对计划文件的写入。
 
 ### 三种权限模式
 
-**Always Ask 模式**原称 Manual，是默认模式：只读操作自动放行，修改文件或执行其他命令等操作则会逐一向你确认，适合需要全程掌控每个改动的场景。
+**Always Ask 模式**原称 Manual，是默认模式：只读操作和在 Git 仓库里修改文件自动放行，执行其他命令、调用 MCP 工具、修改其他位置的文件则会逐一向你确认。
+
+::: warning Git 仓库里的文件修改会自动放行
+工作目录位于 Git 仓库里时，Agent 用 `Write` 和 `Edit` 修改工作目录（以及用 `/add-dir` 添加的目录）里的文件不会询问。工作目录里没被 Git 忽略的改动，可以用 `git status` 和 `git diff` 查看。以下情况仍会询问：
+
+- 在 Windows 上修改任何文件
+- 工作目录不在 Git 仓库里
+- 文件在工作目录之外
+- 文件在 `.git` 里，例如 Git 钩子
+
+如需逐次确认每个改动，在[配置文件](../configuration/config-files.md#permission)中添加 `ask` 规则：
+
+```toml
+[[permission.rules]]
+decision = "ask"
+pattern = "Write"
+
+[[permission.rules]]
+decision = "ask"
+pattern = "Edit"
+```
+:::
 
 ::: warning 只读 Shell 命令会自动放行
 Always Ask 模式也会直接运行 `ls`、`cat`、`rg`、`find`、`git status` 这类能静态确认只读的 Shell 命令，不再逐次询问。如需继续逐次确认这些命令，可以在[配置文件](../configuration/config-files.md#permission)中为它们添加 `ask` 规则。

@@ -12,6 +12,7 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import type { TurnEndedPayload, TurnModelState } from '#/agent/loop/turnOps';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import type { ClientKind } from '#/app/clientKind/clientKind';
 import { IEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import { IConfigService, type ConfigChangedEvent } from '#/app/config/config';
@@ -80,10 +81,16 @@ function structured(message: string | null): string {
 interface HarnessOptions {
   readonly enabled?: boolean;
   readonly nonInteractive?: boolean;
+  readonly clientKind?: ClientKind;
+  readonly managedEnabled?: boolean;
+  readonly memoryEnabled?: boolean;
 }
 
 function createHarness(options: HarnessOptions = {}) {
-  let enabled = options.enabled ?? true;
+  let enabled = options.enabled;
+  const managedEnabled = options.managedEnabled;
+  const memoryEnabled = options.memoryEnabled;
+  const resolveEnabled = (): boolean => managedEnabled ?? memoryEnabled ?? enabled ?? true;
   let lastEnded: TurnModelState['lastEnded'];
   let contextSnapshot: readonly ContextMessage[] = [
     { role: 'user', content: [{ type: 'text', text: 'hello' }] },
@@ -161,11 +168,24 @@ function createHarness(options: HarnessOptions = {}) {
     onDidChange: activityEmitter.event,
   } as unknown as ISessionActivityView;
   const config = {
-    get: (domain: string) => (domain === PROMPT_PREDICTION_SECTION ? { enabled } : undefined),
+    get: (domain: string) => (domain === PROMPT_PREDICTION_SECTION ? { enabled: resolveEnabled() } : undefined),
+    inspect: (domain: string) => domain === PROMPT_PREDICTION_SECTION
+      ? {
+          value: { enabled: resolveEnabled() },
+          defaultValue: { enabled: true },
+          envValue: undefined,
+          userValue: enabled === undefined ? undefined : { enabled },
+          memoryValue: memoryEnabled === undefined ? undefined : { enabled: memoryEnabled },
+          managedValue: managedEnabled === undefined ? undefined : { enabled: managedEnabled },
+        }
+      : {},
     onDidChangeConfiguration: configEmitter.event,
   } as unknown as IConfigService;
   const log = { info: vi.fn() } as unknown as ILogService;
-  const bootstrap = { args: { nonInteractive: options.nonInteractive === true } } as unknown as IBootstrapService;
+  const bootstrap = {
+    clientKind: options.clientKind,
+    args: { nonInteractive: options.nonInteractive === true },
+  } as unknown as IBootstrapService;
   const ix = new InstantiationService(new ServiceCollection());
   ix.provide(IAgentLifecycleService, lifecycle);
   ix.provide(ISessionActivityView, activity);
@@ -230,7 +250,7 @@ function createHarness(options: HarnessOptions = {}) {
       activityEmitter.fire({ state: activityState, cause });
     },
     setEnabled: (value: boolean) => {
-      const previousValue = { enabled };
+      const previousValue = { enabled: resolveEnabled() };
       enabled = value;
       configEmitter.fire({ domain: PROMPT_PREDICTION_SECTION, source: 'set', value: { enabled }, previousValue });
     },
@@ -338,6 +358,68 @@ describe('SessionPromptPredictionService', () => {
       nonInteractive.disposeBus();
       await disabled.dispose();
       disabled.disposeBus();
+    }
+  });
+
+  it('defaults off outside TUI, desktop, and web hosts unless explicitly enabled', async () => {
+    const offByDefault = [
+      createHarness({ clientKind: 'acp' }),
+      createHarness({ clientKind: 'vscode' }),
+      createHarness({ clientKind: 'acp', enabled: false }),
+      createHarness({ clientKind: 'vscode', enabled: false }),
+    ];
+    const onHosts = [
+      createHarness({ clientKind: 'acp', enabled: true }),
+      createHarness({ clientKind: 'vscode', enabled: true }),
+      createHarness({ clientKind: 'vscode', managedEnabled: true }),
+      createHarness({ clientKind: 'acp', memoryEnabled: true }),
+      createHarness({ clientKind: 'cli' }),
+      createHarness({ clientKind: 'cli/web' }),
+      createHarness({ clientKind: 'cli/rc' }),
+      createHarness({ clientKind: 'desktop' }),
+      createHarness({ clientKind: 'desktop/rc' }),
+      createHarness(),
+    ];
+    const all = [...offByDefault, ...onHosts];
+    try {
+      for (const h of offByDefault) {
+        h.endTurn(0);
+        await expect(h.service.predict({ predictionId: 'default-off' })).resolves.toBeNull();
+        expect(h.generatedRequests()).toHaveLength(0);
+      }
+
+      const acp = offByDefault[0]!;
+      acp.setEnabled(true);
+      acp.endTurn(1);
+      await expect(acp.service.predict({ predictionId: 'acp-opt-in' })).resolves.toBe('inspect the failing test');
+      expect(acp.generatedRequests()).toHaveLength(1);
+      acp.setEnabled(false);
+      await expect(acp.service.predict({ predictionId: 'acp-opt-in-revoked' })).resolves.toBeNull();
+      acp.endTurn(2);
+      await expect(acp.service.predict({ predictionId: 'acp-opt-out-again' })).resolves.toBeNull();
+      expect(acp.generatedRequests()).toHaveLength(1);
+
+      const vscode = offByDefault[1]!;
+      vscode.setEnabled(true);
+      vscode.endTurn(1);
+      await expect(vscode.service.predict({ predictionId: 'vscode-opt-in' })).resolves.toBe('inspect the failing test');
+      expect(vscode.generatedRequests()).toHaveLength(1);
+      vscode.setEnabled(false);
+      await expect(vscode.service.predict({ predictionId: 'vscode-opt-in-revoked' })).resolves.toBeNull();
+      vscode.endTurn(2);
+      await expect(vscode.service.predict({ predictionId: 'vscode-opt-out-again' })).resolves.toBeNull();
+      expect(vscode.generatedRequests()).toHaveLength(1);
+
+      for (const h of onHosts) {
+        h.endTurn(0);
+        await expect(h.service.predict({ predictionId: 'enabled' })).resolves.toBe('inspect the failing test');
+        expect(h.generatedRequests()).toHaveLength(1);
+      }
+    } finally {
+      for (const h of all) {
+        await h.dispose();
+        h.disposeBus();
+      }
     }
   });
 

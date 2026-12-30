@@ -75,6 +75,7 @@ export interface ChangesScrollMark {
 
 export interface ChangesPanelState {
   currentPath: string | null;
+  revealPath: string | null;
   treeOverlayOpen: boolean;
   treeFilter: string;
   collapsedDirs: ReadonlySet<string>;
@@ -164,6 +165,7 @@ function createViewState(): ChangesViewState {
 function createPanelState(): ChangesPanelState {
   return {
     currentPath: null,
+    revealPath: null,
     treeOverlayOpen: false,
     treeFilter: '',
     collapsedDirs: new Set(),

@@ -5,7 +5,7 @@ import { createKimiI18n } from '../../src/renderer/i18n';
 import { buildWholeFileDiffLines, type ChatTurn, type QueuedPromptView } from '../../src/renderer/core/client';
 import { draftStorageKey } from '../../src/renderer/core/lib';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
-import { FetchTurnFileContentKey, ModelDisplayKey, SubagentEffortKey } from '../../src/renderer/client/contracts';
+import { ModelDisplayKey, SubagentEffortKey } from '../../src/renderer/client/contracts';
 import { panelApiKey } from '../../src/renderer/client/panel';
 import { usePanelTabs } from '../../src/renderer/client/composables';
 import { sessionsStore, workspacesStore } from '../../src/renderer/client/stores';
@@ -338,7 +338,6 @@ afterEach(() => {
 function mountShell(options: {
   withPanelTabs?: boolean;
   queued?: QueuedPromptView[];
-  fetchContent?: (turnId: number, path: string, phase: 'start' | 'end', sessionId?: string) => Promise<{ version: number; content: string }>;
 }) {
   host = document.createElement('div');
   document.body.append(host);
@@ -395,7 +394,6 @@ function mountShell(options: {
   app.provide(panelApiKey, undefined);
   app.provide(ModelDisplayKey, (alias: string | undefined) => alias);
   app.provide(SubagentEffortKey, () => undefined);
-  if (options.fetchContent) app.provide(FetchTurnFileContentKey, options.fetchContent);
   app.mount(host);
   return { panel, host, motion };
 }
@@ -634,68 +632,5 @@ describe('session switch panel transitions', () => {
     expect(appSource).toMatch(/\.app\.layout-moving:not\(\.mobile\) :deep\(\.chat-header\),\s*\.app\.layout-moving:not\(\.mobile\) :deep\(\.session-admin \.sa-head\)\s*\{\s*transition: padding-left var\(--motion-layout\), padding-right var\(--motion-layout\);\s*\}/);
     expect(appSource).not.toMatch(/\.app:not\(\.mobile\) :deep\(\.chat-header\)\s*\{\s*transition/);
     expect(chatHeaderSource).not.toMatch(/\.chat-header\)\s*\{\s*transition/);
-  });
-
-  it('does not evict cached agent panels when browsing more than six turn diffs', async () => {
-    const fetchContent = vi.fn(async (_turnId: number, path: string, phase: 'start' | 'end') => ({
-      version: 1,
-      content: phase === 'start' ? '' : `${path}\n`,
-    }));
-    const { panel, host } = mountShell({ withPanelTabs: true, fetchContent });
-    panel.openAgentPanel('agent-1');
-    const agentTabId = panel.activeTabId.value!;
-    await nextTick();
-    const agentButton = host.querySelector<HTMLButtonElement>('.test-agent-panel')!;
-    agentButton.click();
-    await nextTick();
-    expect(agentButton.getAttribute('data-expanded')).toBe('true');
-    expect(mocks.agentMounts).toBe(1);
-
-    for (let index = 0; index < 7; index += 1) {
-      panel.openTurnDiff({
-        turnId: 'turn-1',
-        daemonTurnId: 1,
-        sessionId: 'session-a',
-        cwd: '/repo',
-        change: { path: `src/file-${index}.ts`, added: 1, removed: 0 },
-      });
-      await vi.waitFor(() => expect(host.querySelector('.row-add .hl-text')?.textContent).toBe(`src/file-${index}.ts`));
-    }
-
-    panel.activateTab(agentTabId);
-    await nextTick();
-    expect(host.querySelector('.test-agent-panel')?.getAttribute('data-expanded')).toBe('true');
-    expect(mocks.agentMounts).toBe(1);
-  });
-
-  it('keeps the rendered turn diff and its header actions when switching away and back', async () => {
-    const fetchContent = vi.fn(async (_turnId: number, _path: string, phase: 'start' | 'end') => ({
-      version: 1,
-      content: phase === 'start' ? 'export const a = 1;\n' : 'export const a = 2;\n',
-    }));
-    const { panel, host } = mountShell({ withPanelTabs: true, fetchContent });
-    panel.openTurnDiff({
-      turnId: 'turn-1',
-      daemonTurnId: 1,
-      sessionId: 'session-a',
-      cwd: '/repo',
-      change: { path: 'src/index.ts', added: 1, removed: 1 },
-    });
-    await vi.waitFor(() => expect(host.querySelector('.row-add .hl-text')?.textContent).toBe('export const a = 2;'));
-    const wrapButton = host.querySelector<HTMLButtonElement>('[aria-label="Enable word wrap"]')!;
-    wrapButton.click();
-    await nextTick();
-    expect(wrapButton.getAttribute('aria-pressed')).toBe('true');
-    expect(fetchContent).toHaveBeenCalledTimes(2);
-
-    activeSessionId.value = 'session-b';
-    await nextTick();
-    activeSessionId.value = 'session-a';
-    await nextTick();
-
-    expect(host.textContent).not.toContain('Loading this turn’s changes…');
-    expect(host.querySelector('.row-add .hl-text')?.textContent).toBe('export const a = 2;');
-    expect(host.querySelector('[aria-label="Disable word wrap"]')?.getAttribute('aria-pressed')).toBe('true');
-    expect(fetchContent).toHaveBeenCalledTimes(2);
   });
 });

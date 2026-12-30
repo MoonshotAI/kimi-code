@@ -2,7 +2,7 @@
 
 Built-in tools are the tool set provided by Kimi Code CLI alongside its core engine — no MCP server installation required. The Agent automatically selects and calls these tools based on the task at hand during each conversation; users can inspect the details of each tool call through the approval interface.
 
-Compared to MCP tools, built-in tools are managed directly by the runtime, their lifecycle is bound to the session, and no external process is required. Both follow the same unified approval mechanism: **read-only tools** (such as `Read`, `Grep`, `Glob`) are automatically allowed by default, while **write and execution tools** (such as `Write`, `Edit`, `Bash`) require user approval by default. In Ask When Needed mode, approval for regular tool calls is skipped; Plan mode exit approval is not affected.
+Compared to MCP tools, built-in tools are managed directly by the runtime, their lifecycle is bound to the session, and no external process is required. Both follow the same unified approval mechanism: **read-only tools** (such as `Read`, `Grep`, `Glob`) are automatically allowed by default, while **write and execution tools** (such as `Write`, `Edit`, `Bash`) require user approval by default. `Write` and `Edit` inside a Git repository are also allowed automatically, except on Windows; see [the three permission modes](../guides/interaction.md#the-three-permission-modes). In Ask When Needed mode, approval for regular tool calls is skipped; Plan mode exit approval is not affected.
 
 ## File Tools
 
@@ -11,8 +11,8 @@ File tools handle reading, writing, and searching the local filesystem — the f
 | Tool | Default Approval | Description |
 | --- | --- | --- |
 | `Read` | Auto-allow | Read a text, image, or video file |
-| `Write` | Requires approval | Create or overwrite a file |
-| `Edit` | Requires approval | Precise string replacement |
+| `Write` | Requires approval, except in a Git repository | Create or overwrite a file |
+| `Edit` | Requires approval, except in a Git repository | Precise string replacement |
 | `Grep` | Auto-allow | Full-text search powered by ripgrep |
 | `Glob` | Auto-allow | Find files by glob pattern |
 
@@ -40,7 +40,7 @@ Sessions created before media reading moved into `Read` keep the separate **`Rea
 
 | Tool | Default Approval | Description |
 | --- | --- | --- |
-| `Bash` | Requires approval | Execute a shell command |
+| `Bash` | Requires approval, except for read-only commands | Execute a shell command |
 
 **`Bash`** is the most permission-demanding tool and also the most general-purpose. Parameters:
 

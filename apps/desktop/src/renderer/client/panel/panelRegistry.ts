@@ -1,12 +1,11 @@
 
 import type { Translator } from '../../core/contracts';
-import type { FilePreviewRequest, TurnFileChange } from '../../core/client';
+import type { FilePreviewRequest } from '../../core/client';
 
 export type PanelTabType =
   | 'file'
   | 'files'
   | 'diff'
-  | 'turn-diff'
   | 'compaction'
   | 'agent'
   | 'btw'
@@ -42,14 +41,6 @@ export interface AgentTabPayload {
   sessionId: string;
   subagentId: string;
   shellTask?: boolean;
-}
-
-export interface TurnDiffTabPayload {
-  turnId: string;
-  daemonTurnId?: number;
-  sessionId?: string;
-  cwd?: string;
-  change: TurnFileChange;
 }
 
 export interface CompactionTabPayload {
@@ -132,14 +123,6 @@ export const panelRegistry: Record<PanelTabType, PanelTabDef> = {
     title: (_payload, t) => t('panel.tabs.agent'),
     icon: 'robot',
     i18nKey: 'panel.tabs.agent',
-    restorable: true,
-  },
-  'turn-diff': {
-    type: 'turn-diff',
-    policy: 'singleton',
-    title: (_payload, t) => t('panel.tabs.turnDiff'),
-    icon: 'file-edit',
-    i18nKey: 'panel.tabs.turnDiff',
     restorable: true,
   },
   compaction: {

@@ -10,7 +10,6 @@ import type {
   CompactionTabPayload,
   DiffTabPayload,
   FileTabPayload,
-  TurnDiffTabPayload,
 } from '../../client/panel';
 import type { PromptAttachment, SideChatTurnError } from '../../client/client';
 import type { SelectionActionPayload } from '../../client/lib';
@@ -179,16 +178,6 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
             `${resolveLocalPath(root ?? panelRoot, payload.path)}:${diffCommentPlace(payload)}`,
           );
         },
-      };
-    }
-    case 'turn-diff': {
-      const payload = tab.payload as TurnDiffTabPayload;
-      return {
-        change: payload.change,
-        daemonTurnId: payload.daemonTurnId,
-        sessionId: payload.sessionId,
-        cwd: payload.cwd ?? client.status.value.cwd,
-        onOpenFile: (path: string) => panel.openFilePreview({ path }),
       };
     }
     case 'compaction': {

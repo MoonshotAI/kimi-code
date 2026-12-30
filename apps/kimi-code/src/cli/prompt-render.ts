@@ -138,6 +138,7 @@ export class PromptJsonWriter implements PromptTurnWriter {
   private assistantText = '';
   private readonly toolCalls: PromptJsonToolCall[] = [];
   private readonly writtenCallIds = new Set<string>();
+  private replyEnded = false;
   private readonly linesAfterReply: PromptJsonLine[] = [];
 
   constructor(private readonly stdout: PromptOutput) {}
@@ -147,7 +148,8 @@ export class PromptJsonWriter implements PromptTurnWriter {
   }
 
   writeHookResult(event: HookResultEventLike): void {
-    this.writeAfterReply({
+    if (this.replyEnded) this.flushAssistant();
+    this.writeJsonLine({
       role: 'assistant',
       content: formatHookResultPlain(event),
     });
@@ -157,6 +159,7 @@ export class PromptJsonWriter implements PromptTurnWriter {
 
   writeToolCall(toolCallId: string, name: string, args: unknown): void {
     if (this.writtenCallIds.has(toolCallId)) return;
+    this.replyEnded = true;
     const existing = this.toolCalls.find((toolCall) => toolCall.id === toolCallId);
     if (existing !== undefined) {
       existing.function.name = name;
@@ -188,7 +191,7 @@ export class PromptJsonWriter implements PromptTurnWriter {
   }
 
   writeToolResult(toolCallId: string, output: unknown): void {
-    if (this.toolCalls.some((toolCall) => toolCall.id === toolCallId)) this.flushAssistant();
+    if (this.replyEnded) this.flushAssistant();
     this.writeAfterReply({
       role: 'tool',
       tool_call_id: toolCallId,
@@ -226,6 +229,7 @@ export class PromptJsonWriter implements PromptTurnWriter {
   discardAssistant(): void {
     this.assistantText = '';
     this.toolCalls.length = 0;
+    this.replyEnded = false;
     for (const line of this.linesAfterReply.splice(0)) this.writeJsonLine(line);
   }
 

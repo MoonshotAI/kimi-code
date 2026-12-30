@@ -68,7 +68,7 @@ export {
   registerToastSurface,
   trackToastSurface,
 } from './composables/tooltipStack';
-export { ensurePointerTracking, isSyntheticPointerMove } from './composables/pointerMovement';
+export { ensurePointerTracking, isPointerAtRest, isSyntheticPointerMove } from './composables/pointerMovement';
 export { isImeKeyEvent, resetImeComposition } from './composables/imeComposition';
 export {
   dragOverlayScrollbarThumb,
