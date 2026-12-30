@@ -2,8 +2,6 @@
   overscroll-behavior-y: auto;
   overscroll-behavior-x: contain;
   scroll-padding-block: var(--space-3);
-  scrollbar-width: thin;
-  scrollbar-color: var(--color-line) transparent;
 }
 .scroll-fade-region:focus-visible {
   outline: 1.5px solid var(--color-text-faint);

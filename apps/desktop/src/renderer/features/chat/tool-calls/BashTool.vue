@@ -200,10 +200,6 @@ watch(
   max-height: calc(6 * var(--tool-panel-line-height));
   overflow: auto;
   overscroll-behavior: auto;
-  scrollbar-width: none;
-}
-.bash-cmd::-webkit-scrollbar {
-  display: none;
 }
 .bash-boxes :deep(.md-code-scrollbar--horizontal) {
   display: none !important;

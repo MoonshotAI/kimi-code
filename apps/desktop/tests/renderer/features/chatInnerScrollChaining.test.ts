@@ -6,8 +6,12 @@ import { describe, expect, it } from 'vitest';
 const here = dirname(fileURLToPath(import.meta.url));
 const rendererRoot = resolve(here, '../../../src/renderer');
 
+function sourceOf(relativePath: string): string {
+  return readFileSync(resolve(rendererRoot, relativePath), 'utf8');
+}
+
 function stylesOf(relativePath: string): string {
-  const source = readFileSync(resolve(rendererRoot, relativePath), 'utf8');
+  const source = sourceOf(relativePath);
   return Array.from(source.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g), (match) => match[1]).join('\n');
 }
 
@@ -28,7 +32,7 @@ function verticalOverscroll(body: string): string | undefined {
 }
 
 const cases: Array<{ name: string; css: () => string; selector: string }> = [
-  { name: 'tool group / thinking scroll region', css: () => readFileSync(resolve(rendererRoot, 'features/chat/scrollFade.css'), 'utf8'), selector: '.scroll-fade-region' },
+  { name: 'tool group / thinking scroll region', css: () => sourceOf('features/chat/scrollFade.css'), selector: '.scroll-fade-region' },
   { name: 'ToolPanel body', css: () => stylesOf('features/chat/tool-calls/ToolPanel.vue'), selector: '.tp-body.scroll' },
   { name: 'OutputPanel body', css: () => stylesOf('features/chat/tool-calls/OutputPanel.vue'), selector: '.op' },
   { name: 'HighlightedCode body', css: () => stylesOf('features/HighlightedCode.vue'), selector: '.hl-code' },
@@ -47,7 +51,42 @@ describe('chat stream inner scroll chaining', () => {
   }
 
   it('passes overscroll="auto" for chat-stream ScrollArea instances', () => {
-    const swarm = readFileSync(resolve(rendererRoot, 'features/chat/tool-calls/SwarmTool.vue'), 'utf8');
+    const swarm = sourceOf('features/chat/tool-calls/SwarmTool.vue');
     expect(swarm).toMatch(/<ScrollArea[^>]*\boverscroll="auto"/);
+  });
+});
+
+describe('chat stream unified hover thin scrollbars', () => {
+  const sharedCss = sourceOf('features/chat/chatInnerScrollbars.css');
+
+  it('hides native scrollbars on inner chat scroll regions so overlay thumbs never double', () => {
+    expect(declValue(ruleBody(sharedCss, '.chat-scroll :is(.scroll-fade-region, .tp-body.scroll, .op, .bash-cmd, .hl-code, .cp-list, .bsrc-list)'), 'scrollbar-width')).toBe('none');
+    expect(declValue(ruleBody(sourceOf('features/chat/scrollFade.css'), '.scroll-fade-region'), 'scrollbar-width')).toBeUndefined();
+    expect(declValue(ruleBody(stylesOf('features/chat/tool-calls/BashTool.vue'), '.bash-cmd'), 'scrollbar-width')).toBeUndefined();
+  });
+
+  it('installs and disposes the overlay scrollbar manager in ConversationPane', () => {
+    const pane = sourceOf('components/chat/ConversationPane.vue');
+    expect(pane).toContain("import { installChatInnerScrollbars } from '../../features/chat/chatInnerScrollbars';");
+    expect(pane).toContain('watch(panesRef, (el) => {');
+    expect(pane).toContain('installChatInnerScrollbars(el)');
+    expect(pane).toContain('disposeInnerScrollbars?.();');
+  });
+
+  it('styles custom overlay thumbs with outer chat width, border inset and color tokens', () => {
+    const thumbBody = ruleBody(sharedCss, '.chat-inner-sb-thumb');
+    expect(declValue(thumbBody, 'width')).toBe('var(--space-2)');
+    expect(declValue(thumbBody, 'border')).toBe('var(--space-05) solid transparent');
+    expect(declValue(thumbBody, 'background-clip')).toBe('padding-box');
+    expect(declValue(thumbBody, 'background-color')).toBe('var(--color-chat-scrollbar)');
+    const trackVisible = ruleBody(sharedCss, '.chat-inner-sb-track.is-visible');
+    expect(declValue(trackVisible, 'opacity')).toBe('1');
+    expect(declValue(trackVisible, 'pointer-events')).toBe('auto');
+  });
+
+  it('aligns chat markdown overlay scrollbars and ScrollArea thumbs to outer chat colors', () => {
+    expect(sharedCss).toContain('background-color: var(--color-chat-scrollbar);');
+    expect(sharedCss).toContain('opacity: 0;\n  pointer-events: none;');
+    expect(sharedCss).toContain('div.ui-scroll-area .ui-scroll-area__bar .ui-scroll-area__thumb');
   });
 });

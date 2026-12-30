@@ -1,0 +1,204 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { installChatInnerScrollbars } from '../../../src/renderer/features/chat/chatInnerScrollbars';
+
+function pe(type: string, init: MouseEventInit & { pointerId?: number } = {}): PointerEvent {
+  const ev = new MouseEvent(type, init);
+  Object.defineProperty(ev, 'pointerId', { value: init.pointerId ?? 1 });
+  return ev as PointerEvent;
+}
+
+function rectOf(left: number, top: number, width: number, height: number): DOMRect {
+  return { left, top, right: left + width, bottom: top + height, width, height, x: left, y: top, toJSON: () => ({}) } as DOMRect;
+}
+
+let rafMap: Map<number, FrameRequestCallback>;
+let rafSeq: number;
+let disposers: Array<() => void>;
+
+function flushRaf(): void {
+  const cbs = [...rafMap.values()];
+  rafMap.clear();
+  for (const cb of cbs) cb(0);
+}
+
+interface InnerFixture {
+  el: HTMLElement;
+  child: HTMLElement;
+  state: { sh: number; ch: number };
+}
+
+function makeOuterWithInner(innerClass = 'tp-body scroll', sh = 1000, ch = 200): { outer: HTMLElement; inner: InnerFixture } {
+  const outer = document.createElement('div');
+  outer.className = 'panes chat-scroll';
+  outer.getBoundingClientRect = () => rectOf(0, 0, 800, 700);
+  const innerEl = document.createElement('div');
+  innerEl.className = innerClass;
+  innerEl.style.overflowY = 'auto';
+  const state = { sh, ch };
+  Object.defineProperty(innerEl, 'scrollHeight', { get: () => state.sh, configurable: true });
+  Object.defineProperty(innerEl, 'clientHeight', { get: () => state.ch, configurable: true });
+  innerEl.getBoundingClientRect = () => rectOf(40, 100, 300, 200);
+  const child = document.createElement('div');
+  innerEl.appendChild(child);
+  outer.appendChild(innerEl);
+  document.body.appendChild(outer);
+  return { outer, inner: { el: innerEl, child, state } };
+}
+
+function findTrack(): HTMLElement | null {
+  return document.body.querySelector<HTMLElement>('.chat-inner-sb-track');
+}
+
+function setup(innerClass = 'tp-body scroll', sh = 1000, ch = 200) {
+  const { outer, inner } = makeOuterWithInner(innerClass, sh, ch);
+  const dispose = installChatInnerScrollbars(outer);
+  disposers.push(() => { dispose(); outer.remove(); });
+  flushRaf();
+  return { outer, inner, dispose };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  rafMap = new Map();
+  rafSeq = 1;
+  disposers = [];
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+    const id = rafSeq++;
+    rafMap.set(id, cb);
+    return id;
+  });
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+    rafMap.delete(id);
+  });
+});
+
+afterEach(() => {
+  for (const d of disposers) d();
+  document.body.innerHTML = '';
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe('chatInnerScrollbars overlay manager', () => {
+  it('hides thumbs for non-overflowing containers and reveals on hover with computed thumb geometry', () => {
+    const nonOver = setup('tp-body scroll', 200, 200);
+    nonOver.inner.child.dispatchEvent(pe('pointerover', { bubbles: true }));
+    flushRaf();
+    expect(findTrack()!.classList.contains('is-visible')).toBe(false);
+    nonOver.dispose();
+
+    const { inner } = setup('tp-body scroll', 1000, 200);
+    const track = findTrack()!;
+    expect(track.classList.contains('is-visible')).toBe(false);
+    inner.child.dispatchEvent(pe('pointerover', { bubbles: true }));
+    flushRaf();
+    expect(track.classList.contains('is-visible')).toBe(true);
+    expect(track.style.left).toBe(`${40 + 300 - 8}px`);
+    expect(track.style.top).toBe('100px');
+    expect(track.style.height).toBe('200px');
+    const thumb = track.firstElementChild as HTMLElement;
+    const thumbH = parseFloat(thumb.style.height);
+    expect(thumbH).toBeGreaterThanOrEqual(24);
+    expect(thumbH).toBeLessThan(200);
+  });
+
+  it('hides on outer pointerleave when not scrolling and reveals during scroll then hides after 900ms idle', () => {
+    const { outer, inner } = setup();
+    const track = findTrack()!;
+    inner.child.dispatchEvent(pe('pointerover', { bubbles: true }));
+    flushRaf();
+    expect(track.classList.contains('is-visible')).toBe(true);
+    outer.dispatchEvent(pe('pointerleave', { bubbles: false }));
+    flushRaf();
+    expect(track.classList.contains('is-visible')).toBe(false);
+
+    inner.el.scrollTop = 40;
+    inner.el.dispatchEvent(new Event('scroll'));
+    flushRaf();
+    expect(track.classList.contains('is-visible')).toBe(true);
+    vi.advanceTimersByTime(899);
+    flushRaf();
+    expect(track.classList.contains('is-visible')).toBe(true);
+    vi.advanceTimersByTime(5);
+    flushRaf();
+    expect(track.classList.contains('is-visible')).toBe(false);
+  });
+
+  it('forwards wheel on the overlay track to the inner scroller and prevents page scroll', () => {
+    const { inner } = setup();
+    inner.el.scrollTop = 10;
+    const track = findTrack()!;
+    track.dispatchEvent(pe('pointerenter', { bubbles: false }));
+    flushRaf();
+    expect(track.classList.contains('is-visible')).toBe(true);
+    const wheel = new WheelEvent('wheel', { deltaY: 50, bubbles: true, cancelable: true });
+    track.dispatchEvent(wheel);
+    expect(inner.el.scrollTop).toBe(60);
+    expect(wheel.defaultPrevented).toBe(true);
+  });
+
+  it('supports dragging the thumb to move inner scrollTop and stops pointerdown bubbling', () => {
+    const { outer, inner } = setup('tp-body scroll', 1000, 200);
+    const track = findTrack()!;
+    track.getBoundingClientRect = () => rectOf(332, 100, 8, 200);
+    const outerPointerDown = vi.fn();
+    outer.addEventListener('pointerdown', outerPointerDown);
+    track.setPointerCapture = vi.fn();
+
+    const thumb = track.firstElementChild as HTMLElement;
+    thumb.dispatchEvent(pe('pointerdown', { pointerId: 7, button: 0, clientY: 120, bubbles: true, cancelable: true }));
+    expect(outerPointerDown).not.toHaveBeenCalled();
+    expect(track.classList.contains('is-dragging')).toBe(true);
+
+    const before = inner.el.scrollTop;
+    track.dispatchEvent(pe('pointermove', { pointerId: 7, clientY: 170, bubbles: true }));
+    expect(inner.el.scrollTop).toBeGreaterThan(before);
+
+    track.dispatchEvent(pe('pointerup', { pointerId: 7, clientY: 170, bubbles: true }));
+    expect(track.classList.contains('is-dragging')).toBe(false);
+  });
+
+  it('does not attach overlay tracks to containers already owned by markdown custom scrollbars', () => {
+    const { inner } = setup('tp-body scroll md-code-scroll-host');
+    inner.child.dispatchEvent(pe('pointerover', { bubbles: true }));
+    flushRaf();
+    expect(document.querySelector('.chat-inner-sb-track')).toBeNull();
+  });
+
+  it('routes hover to nearest scrollable inner scroller, skipping non-scrollable overflow-visible children like .hl-code', () => {
+    const { inner } = setup('tp-body scroll', 1000, 200);
+    const hl = document.createElement('div');
+    hl.className = 'hl-code';
+    hl.style.overflowY = 'visible';
+    Object.defineProperty(hl, 'scrollHeight', { get: () => 1000, configurable: true });
+    Object.defineProperty(hl, 'clientHeight', { get: () => 200, configurable: true });
+    hl.getBoundingClientRect = () => rectOf(50, 100, 280, 200);
+    const innerText = document.createElement('span');
+    hl.appendChild(innerText);
+    inner.el.appendChild(hl);
+
+    innerText.dispatchEvent(pe('pointerover', { bubbles: true }));
+    flushRaf();
+    const tracks = [...document.querySelectorAll<HTMLElement>('.chat-inner-sb-track')];
+    const visibleTracks = tracks.filter(t => t.classList.contains('is-visible'));
+    expect(visibleTracks).toHaveLength(1);
+    expect(visibleTracks[0].style.left).toBe(`${40 + 300 - 8}px`);
+  });
+
+  it('removes all overlay DOM and listeners on dispose', () => {
+    const { outer, inner, dispose } = setup();
+    inner.child.dispatchEvent(pe('pointerover', { bubbles: true }));
+    flushRaf();
+    expect(document.querySelector('.chat-inner-sb-layer')).not.toBeNull();
+    dispose();
+    expect(document.querySelector('.chat-inner-sb-layer')).toBeNull();
+    inner.el.dispatchEvent(new Event('scroll'));
+    inner.child.dispatchEvent(pe('pointerover', { bubbles: true }));
+    flushRaf();
+    expect(document.querySelector('.chat-inner-sb-layer')).toBeNull();
+    outer.remove();
+  });
+});

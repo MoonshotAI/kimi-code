@@ -12,6 +12,8 @@ import { hostsStore, configStore, sessionShellStore, promptStore } from '../../c
 import { ErrorBoundary } from '../../features';
 import { firstPromptsFor, settleFirstPrompt } from '../../client/lib/firstPromptDrafts';
 import { useMainConversation } from '../../client/composables/useMainConversation';
+import '../../features/chat/chatInnerScrollbars.css';
+import { installChatInnerScrollbars } from '../../features/chat/chatInnerScrollbars';
 import { findPromptTurn } from '../../core/conversation';
 import ChatHeader from './ChatHeader.vue';
 import ViewToggles from './ViewToggles.vue';
@@ -646,6 +648,11 @@ const {
   keyScrollBlocked: (event) => isImeKeyEvent(event) || anyOverlayOpen.value || composerPopupOpen(),
 });
 useTranscriptStabilityProbe(panesRef);
+let disposeInnerScrollbars: (() => void) | null = null;
+watch(panesRef, (el) => {
+  disposeInnerScrollbars?.();
+  disposeInnerScrollbars = el ? installChatInnerScrollbars(el) : null;
+});
 type ComposerHandle = {
   loadForEdit: (value: string, snapshot?: ComposerDocumentSnapshot) => boolean | void;
   fillDraft?: (value: string, mode?: 'replace' | 'append') => boolean | void;
@@ -912,6 +919,8 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  disposeInnerScrollbars?.();
+  disposeInnerScrollbars = null;
   document.removeEventListener('selectionchange', onTranscriptSelectionChange);
   if (typeof document !== 'undefined') {
     document.removeEventListener('keydown', onKeyDown);
