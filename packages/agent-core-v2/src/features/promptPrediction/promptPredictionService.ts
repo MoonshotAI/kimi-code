@@ -12,6 +12,7 @@ import { turnKey } from '#/agent/loop/turnOps';
 import { errorFromLlmMessage } from '#/features/providerCatalog/catalog/errors';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import type { ClientKind } from '#/app/clientKind/clientKind';
 import { IConfigService } from '#/app/config/config';
 import { IEventBus } from '#/app/event/eventBus';
 import type { PredictionGeneratedEvent } from '#/app/telemetry/events';
@@ -80,6 +81,14 @@ interface PredictionScope {
   readonly telemetry: ITelemetryService;
 }
 
+const PROMPT_PREDICTION_DEFAULT_CLIENT_KINDS: ReadonlySet<ClientKind> = new Set([
+  'cli',
+  'cli/web',
+  'cli/rc',
+  'desktop',
+  'desktop/rc',
+]);
+
 export const sessionPromptPredictionService = Object.assign(
   (fiber: Fiber): ISessionPromptPredictionService => {
     const agents = fiber.get(IAgentLifecycleService);
@@ -89,6 +98,17 @@ export const sessionPromptPredictionService = Object.assign(
     const bootstrap = fiber.get(IBootstrapService);
 
     function isEnabled(): boolean {
+      if (
+        bootstrap.clientKind !== undefined &&
+        !PROMPT_PREDICTION_DEFAULT_CLIENT_KINDS.has(bootstrap.clientKind)
+      ) {
+        const { managedValue, memoryValue, envValue, userValue } =
+          config.inspect<PromptPredictionConfig>(PROMPT_PREDICTION_SECTION);
+        for (const layer of [managedValue, memoryValue, envValue, userValue]) {
+          if (layer?.enabled !== undefined) return layer.enabled;
+        }
+        return false;
+      }
       return config.get<PromptPredictionConfig>(PROMPT_PREDICTION_SECTION)?.enabled === true;
     }
 

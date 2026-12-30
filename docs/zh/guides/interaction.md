@@ -12,7 +12,7 @@ Kimi Code CLI 以交互式 TUI 运行，核心由输入框、对话视图和状�
 
 主 Agent 正常完成轮次后，Kimi Code CLI 可以在空输入框中显示下一条提示词建议。建议通过旁路请求生成，不会自动提交。
 
-提示词预测在 TUI、桌面端和 Web UI 中默认开启。按 `Tab` 或 `→` 填入完整建议，编辑后按 `Enter` 提交。输入其他内容时建议暂时隐藏，清空输入后重新显示，可再次填入；开始新轮次或切换会话会清除建议。已取消、失败或阻塞的轮次不会生成建议。如需关闭，在 `config.toml` 的 `[prompt_prediction]` 下设置 `enabled = false`（见 [`prompt_prediction` 配置](../configuration/config-files.md#prompt-prediction)），或在桌面端 / Web UI 的 **设置 > 智能体与会话 > 输入框** 中关闭**提示词预测**。
+提示词预测在 TUI、桌面端和 Web UI 中默认开启。按 `Tab` 或 `→` 填入完整建议，编辑后按 `Enter` 提交。输入其他内容时建议暂时隐藏，清空输入后重新显示，可再次填入；开始新轮次或切换会话会清除建议。已取消、失败或阻塞的轮次不会生成建议。如需关闭，在 `config.toml` 的 `[prompt_prediction]` 下设置 `enabled = false`（见 [`prompt_prediction` 配置](../configuration/config-files.md#prompt-prediction)），或在桌面端 / Web UI 的 **设置 > 智能体与会话 > 输入框** 中关闭**提示词预测**。通过 ACP（`kimi acp`）或在 VS Code 扩展中使用时默认不发起预测；如需开启，可在 `[prompt_prediction]` 下显式设置 `enabled = true`。
 
 ## 粘贴图片与视频
 
