@@ -23,7 +23,7 @@ const DEVICE_CODE_LIFETIME_SECONDS = 600;
 const TOKEN_LIFETIME_SECONDS = 3600;
 const SIGNED_IN_ACCESS_TOKEN = 'testkit-access-token';
 const SIGNED_IN_REFRESH_TOKEN = 'testkit-refresh-token';
-/** Not the model the other scenarios run on, so that a test can tell whether the account's model answered. */
+/** Not the default model of the tests, so that a test can tell whether the model of the account answered. */
 const ACCOUNT_MODEL = kimiModel('k3.2-flash');
 const ACCOUNT_MODELS = [ACCOUNT_MODEL];
 const ACCOUNT_NICKNAME = 'Testkit User';

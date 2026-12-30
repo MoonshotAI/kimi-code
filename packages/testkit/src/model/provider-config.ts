@@ -1,6 +1,6 @@
 import type { KimiConfig } from '#/fixtures/config';
 import type { FakeModel } from '#/model/fake-model';
-import { kimiModelOptions } from '#/model/kimi-models';
+import { KIMI_MODELS, kimiModelOptions } from '#/model/kimi-models';
 
 export type FakeProviderType = 'kimi' | 'openai' | 'openai_responses' | 'anthropic' | 'google-genai';
 
@@ -35,8 +35,10 @@ export const PLAIN_MODEL = { modelName: 'testkit-model', maxContextSize: 262_144
 function modelOptionsOf(options: FakeProviderOptions): FakeProviderOptions & { readonly modelName: string } {
   const kimi = (options.type ?? FAKE_PROVIDER_DEFAULTS.type) === 'kimi';
   if (!kimi) return { ...PLAIN_MODEL, ...withoutUndefined(options) };
-  if (options.modelName === undefined || options.modelName === DEFAULT_KIMI_MODEL.modelName) return { ...DEFAULT_KIMI_MODEL, ...withoutUndefined(options) };
-  return { maxContextSize: PLAIN_MODEL.maxContextSize, ...withoutUndefined(options), modelName: options.modelName };
+  const { modelName = DEFAULT_KIMI_MODEL.modelName } = options;
+  const known = KIMI_MODELS.find(({ id }) => id === modelName);
+  const defaults = known === undefined ? { maxContextSize: PLAIN_MODEL.maxContextSize } : kimiModelOptions(known.id);
+  return { ...defaults, ...withoutUndefined(options), modelName };
 }
 
 function withoutUndefined(options: FakeProviderOptions): FakeProviderOptions {
