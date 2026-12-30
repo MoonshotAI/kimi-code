@@ -190,6 +190,22 @@ describe('LLMRequester service migration coverage', () => {
       expect((model().request(0).body as { thinking: unknown }).thinking).toEqual({ type: 'enabled', effort: 'high', keep: 'all' });
     });
 
+    it('sends no effort to a thinking model that offers no levels, such as K2.7 Code Highspeed', async () => {
+      await ctx.dispose();
+      ctx = await openTestAgent({ model: model() });
+      model().script(say('ok'));
+      llmRequester = ctx.get(IAgentLoopService);
+      ctx.configure({
+        provider: { type: 'kimi', apiKey: 'test-key', baseUrl: 'https://api.kimi.com/coding/v1', model: 'kimi-for-coding-highspeed' },
+        modelCapabilities: { image_in: false, video_in: false, audio_in: false, thinking: true, tool_use: true, maxContextSize: 262_144 },
+      });
+      ctx.get(IAgentLoopService).update({ thinkingLevel: 'high' });
+
+      await requestCore(llmRequester);
+
+      expect((model().request(0).body as { thinking: unknown }).thinking).toEqual({ type: 'enabled', keep: 'all' });
+    });
+
     it('sends the env-forced Kimi effort to the provider', async () => {
       await ctx.dispose();
       vi.stubEnv('KIMI_MODEL_THINKING_EFFORT', 'max');

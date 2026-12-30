@@ -298,6 +298,7 @@ export const FLASH_PROVIDER = { ...MOCK_PROVIDER, model: 'k3.2-flash' } as const
 
 const CATALOGUED_MODELS = new Map([
   [MOCK_PROVIDER.model as string, kimiModelOptions('k3.1-pro')],
+  ['k3.1-pro', kimiModelOptions('k3.1-pro')],
   [FLASH_PROVIDER.model, kimiModelOptions('k3.2-flash')],
 ]);
 
