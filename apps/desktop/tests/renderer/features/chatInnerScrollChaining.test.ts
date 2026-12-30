@@ -115,10 +115,16 @@ describe('chat stream unified hover thin scrollbars', () => {
     expect(tpGlobalCss).not.toContain('.tool-line:focus-within .tp-hover-actions');
 
     const btnCss = stylesOf('features/chat/tool-calls/ToolPanelHoverActions.vue');
-    expect(declValue(ruleBody(btnCss, '.tp-hover-actions'), 'background')).toBeUndefined();
-    expect(declValue(ruleBody(btnCss, '.tp-hover-actions'), 'padding-left')).toBeUndefined();
-    expect(btnCss).toContain('.ui-icon-button.ui-icon-button.is-pressed');
-    expect(btnCss).toContain('background-color: transparent;');
+    const wrapRule = ruleBody(btnCss, '.tp-hover-actions');
+    expect(declValue(wrapRule, 'background')).toBeUndefined();
+    expect(declValue(wrapRule, 'background-color')).toBeUndefined();
+    expect(declValue(wrapRule, 'padding-left')).toBeUndefined();
+    expect(declValue(wrapRule, 'top')).toContain('var(--tool-panel-line-height) / 2 - 11px');
+    expect(ruleBody(btnCss, '.tp-hover-actions :deep(.ui-icon-button.ui-icon-button)')).toContain('background-color: var(--color-bg);');
+    expect(ruleBody(btnCss, '.tp-hover-actions :deep(.ui-icon-button.ui-icon-button.is-pressed)')).toContain('background-color: var(--color-bg);');
     expect(btnCss).toContain('background-color: var(--color-fill-2);');
+    expect(sourceOf('features/chat/tool-calls/ToolPanelHoverActions.vue').match(/tooltip-placement="bottom"/g)).toHaveLength(2);
+    expect(sourceOf('features/chat/tool-calls/BashTool.vue')).toContain('--tp-actions-top: calc(var(--tool-panel-line-height) / 2 - 11px);');
+    expect(sourceOf('features/chat/tool-calls/toolPanel.css')).not.toContain('mask-image');
   });
 });

@@ -172,6 +172,32 @@ describe('TooltipBubble text updates', () => {
   });
 });
 
+describe('IconButton tooltip placement', () => {
+  it('places the bubble below the button when tooltipPlacement is bottom', async () => {
+    app?.unmount();
+    app = undefined;
+    target.remove();
+    const Root = defineComponent({
+      setup: () => () => h(IconButton, { label: TEXT, tooltip: TEXT, tooltipPlacement: 'bottom' }),
+    });
+    app = createApp(Root);
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(IconResolverKey, (name) =>
+      defineComponent({ setup: () => () => h('svg', { class: 'stub-icon', 'data-icon': name }) }),
+    );
+    app.mount(appHost);
+    await nextTick();
+    const button = appHost.querySelector<HTMLButtonElement>('button.ui-icon-button');
+    if (!button) throw new Error('icon button not mounted');
+    button.getBoundingClientRect = () =>
+      ({ left: 960, top: 40, width: 22, height: 22, right: 982, bottom: 62, x: 960, y: 40 }) as DOMRect;
+    target = button;
+    await show();
+
+    expect(bubble().style.top).toBe('68px');
+  });
+});
+
 describe('IconButton shortcut keys', () => {
   it('forwards the keys prop to its tooltip as key caps', async () => {
     vi.stubGlobal('navigator', { platform: 'MacIntel' });
