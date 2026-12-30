@@ -56,7 +56,7 @@ function deactivateAll(): void {
 }
 
 function activate(action: GlobalShortcutAction, binding: string): GlobalShortcutResult {
-  if (action === 'captureScreenshot' && !isScreenshotShortcutEnabled(app.getVersion())) {
+  if (action === 'captureScreenshot' && !isScreenshotShortcutEnabled(app.getVersion(), app.isPackaged)) {
     log.warn(`[kimi-desktop] screenshot global shortcut is disabled on this build (${app.getVersion()})`);
     return { ok: false, reason: 'channel-disabled' };
   }
