@@ -72,6 +72,17 @@ function mountPanel(flags: { running: boolean; sending: boolean }, onSend = vi.f
   return { state: state as any, app };
 }
 
+it('inserts a quote into the side chat composer draft without sending it', () => {
+  const onSend = vi.fn(async () => true);
+  const insertQuote = vi.fn();
+  const { state, app } = mountPanel({ running: false, sending: false }, onSend);
+  state.composerRef.value = { insertQuote };
+  expect(state.insertQuote('selected text', 'src/a.ts:L1')).toBe(true);
+  expect(insertQuote).toHaveBeenCalledExactlyOnceWith('selected text', undefined, 'src/a.ts:L1');
+  expect(onSend).not.toHaveBeenCalled();
+  app.unmount();
+});
+
 it('follows to the bottom once when the user sends a message and leaves a later scroll-up alone', async () => {
   const { state, app } = mountPanel({ running: false, sending: false });
   panelScroll.follow.mockClear();

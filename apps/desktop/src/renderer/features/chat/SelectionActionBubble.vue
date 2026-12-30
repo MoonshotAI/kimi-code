@@ -357,6 +357,10 @@ const enterHintKeys = computed(composerSendHintKeys);
           <Icon name="plus" size="sm" />
           {{ t('selection.addToChat') }}
         </MenuItem>
+        <MenuItem :size="isTouch ? 'lg' : 'md'" @click="emitAction('side-chat')">
+          <Icon name="side-chat" size="sm" />
+          {{ t('selection.addToSideChat') }}
+        </MenuItem>
       </template>
       <div v-else ref="commentRowRef" class="sab-comment">
         <textarea

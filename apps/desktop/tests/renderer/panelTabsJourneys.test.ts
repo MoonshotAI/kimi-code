@@ -8,6 +8,7 @@ import { initClientApi, resetClientApi } from '../../src/renderer/client/client'
 import { __resetPluginsForTests, usePanelTabs, usePlugins } from '../../src/renderer/client/composables';
 import { setDebugModeEnabled } from '../../src/renderer/client/lib/trace';
 import type { BrowserTabPayload, PanelLauncherType, TermTabPayload } from '../../src/renderer/client/panel';
+import { insertSideChatQuote } from '../../src/renderer/composables/insertSideChatQuote';
 import { __resetUiPluginHostForTests, attachUiPluginPort } from '../../src/renderer/client/plugins';
 import { warningsStore } from '../../src/renderer/client/stores';
 import { checkOperationFailures, createFakeKimiWebApi, showOnlyWorkspace } from '../../src/renderer/client/testing';
@@ -25,6 +26,7 @@ const native = vi.hoisted(() => ({
   browser: null as unknown,
   pages: new Map<string, unknown>(),
 }));
+const sideChatDrafts = vi.hoisted(() => new Map<string, string>());
 
 vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/renderer/client/composables')>()),
@@ -88,9 +90,18 @@ vi.mock('../../src/renderer/components/panel/panelComponents', async () => {
       inspector: page('inspector page'),
       btw: defineComponent({
         inheritAttrs: false,
-        setup(_props, { expose }) {
+        props: ['agentId'],
+        setup(props, { expose }) {
           const input = ref<HTMLInputElement | null>(null);
-          expose({ focusInput: () => input.value?.focus() });
+          expose({
+            focusInput: () => input.value?.focus(),
+            insertQuote: (quote: string) => {
+              if (!input.value) return false;
+              sideChatDrafts.set(props.agentId as string, quote);
+              input.value.value = quote;
+              return true;
+            },
+          });
           return () => h('input', { 'ref': input, 'aria-label': 'Side chat question' });
         },
       }),
@@ -147,7 +158,7 @@ let shells: ReturnType<typeof terminals>;
 let host: ReturnType<typeof browserHost>;
 let client: ReturnType<typeof kimiClient>;
 let sideChats: Map<string, { running?: boolean; sending?: boolean; turns?: unknown[] }>;
-let view: { openLauncherTab: (type: PanelLauncherType) => Promise<void>; openBrowserUrl: (url: string) => Promise<void>; browserShortcut: (action: 'reload' | 'new-tab' | 'focus-address') => Promise<boolean> };
+let view: { openLauncherTab: (type: PanelLauncherType) => Promise<void>; openBrowserUrl: (url: string) => Promise<void>; browserShortcut: (action: 'reload' | 'new-tab' | 'focus-address') => Promise<boolean>; insertSideChatQuote: (quote: string, source?: string) => boolean };
 let expectFailure: ReturnType<typeof checkOperationFailures>;
 let onOpenTerm: ReturnType<typeof vi.fn<() => Promise<unknown>>>;
 
@@ -279,6 +290,7 @@ const menuLabels = () => within(inPageMenu()).getAllByRole('menuitem').map(item 
 
 beforeEach(() => {
   localStorage.clear();
+  sideChatDrafts.clear();
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
   vi.stubGlobal('CSS', { escape: (id: string) => id });
@@ -789,6 +801,31 @@ describe('the new tab button', () => {
     expect(tabNames()).toEqual(['a.ts', 'Side Chat']);
     expect(selected()).toEqual(['a.ts']);
     expect(focused()).toBe('Message');
+  });
+});
+
+describe('inserting a side chat quote', () => {
+  it('lands in the newly activated side chat rather than the previously displayed one', async () => {
+    await mount();
+    panel.openTab('btw', { parentId: 'session-a', agentId: 'side-1', seq: 1 });
+    panel.openTab('btw', { parentId: 'session-a', agentId: 'side-2', seq: 2 });
+    panel.activateTab(panel.panelTabs.value[0]!.id);
+    await settle();
+
+    await insertSideChatQuote({
+      quote: 'Milestone timeline',
+      source: 'roadmap.md:L4',
+      activeSessionId: client.activeSessionId,
+      panel,
+      insertQuote: (quote, source) => view.insertSideChatQuote(quote, source),
+      onRequiresSession: vi.fn(),
+    });
+    await settle();
+
+    expect(panel.panelTabs.value.find(tab => tab.id === panel.activeTabId.value)?.id).toBe(panel.panelTabs.value[1]!.id);
+    expect(sideChatDrafts.get('side-2')).toBe('Milestone timeline');
+    expect(sideChatDrafts.get('side-1')).toBeUndefined();
+    expect((screen.getByRole('textbox', { name: 'Side chat question' }) as HTMLInputElement).value).toBe('Milestone timeline');
   });
 });
 
