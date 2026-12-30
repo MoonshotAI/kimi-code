@@ -24,7 +24,7 @@ scenario(
     const report = await model.hold('reported').reached();
     expect(report.userTextsSinceReply.join('\n'), '回复写完以后，模型收到后台命令做完的通知').toContain('type="task.completed"');
     model.hold('reported').release();
-    await expect.poll(() => report.state, { timeout: 30_000 }).toBe('finished');
+    await expect.poll(() => report.state, { message: '模型汇报完构建结果', timeout: 30_000 }).toBe('finished');
     await product.waitIdle();
     await product.expectTranscript(reply.join(''));
     await product.expectTranscript(done);
