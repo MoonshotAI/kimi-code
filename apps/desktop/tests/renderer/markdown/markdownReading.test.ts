@@ -135,6 +135,18 @@ async function write(text: string, options: Parameters<typeof show>[1] = {}) {
   return shown;
 }
 
+it('shows a picture written as HTML when its file is read after the text arrived but before the reply ends', async () => {
+  const file = deferred<string>();
+  const url = 'data:image/png;base64,Zm9v';
+  await write('<img src="chart.png" alt="Chart">\n\nMore to come', { resolveImage: () => file.promise });
+  expect(document.body.textContent).toContain('More to come');
+
+  file.resolve(url);
+  await vi.runAllTimersAsync();
+
+  expect(document.querySelector('img[alt="Chart"]')?.getAttribute('src')).toBe(url);
+});
+
 describe('links in a reply that is still being written', () => {
   const inProject = (path: string) => (path === 'src/main.ts' ? { path: '/work/app/src/main.ts', assumed: false } : null);
 

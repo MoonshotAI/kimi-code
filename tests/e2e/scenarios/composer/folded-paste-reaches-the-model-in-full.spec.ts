@@ -7,7 +7,6 @@ scenario(
   {
     onlyOn: ['tui'],
     reason: 'The placeholder in the input text is how the terminal UI folds a paste; Desktop and Web fold it from a browser paste event into a block of their own, and an ACP editor keeps its own input.',
-    exceptPlatforms: { win32: 'The driver cannot read where the hidden terminal cursor stands in the Windows console.' },
   },
   async ({ product, model }) => {
     const parts = Array.from({ length: 12 }, (_, index) => `part ${index + 1}, bin ${(index + 1) * 7}`).join('\n');

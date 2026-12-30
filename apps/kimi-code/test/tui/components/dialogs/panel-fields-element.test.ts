@@ -12,7 +12,7 @@ import { QuestionDialogComponent } from '#/tui/components/dialogs/question-dialo
 import { WorktreeFormComponent } from '#/tui/components/dialogs/worktree-form';
 import { setEditorSlot, type TUIState } from '#/tui/tui-state';
 
-import { settle, showOnDomHost, type Screen, type Shown } from '../../../helpers/element-parity';
+import { renderFrameNow, showOnDomHost, type Screen, type Shown } from '../../../helpers/element-parity';
 
 const copies = vi.hoisted(() => [] as string[]);
 
@@ -166,14 +166,13 @@ async function openField(
   activeScreens.push(screen);
   const send = async (...keys: readonly string[]): Promise<void> => {
     for (const data of keys) screen.vt.sendInput(data);
-    await settle(screen);
+    await renderFrameNow(screen);
   };
   const panel = make(done, screen.state);
   setEditorSlot(screen.state, panel);
   screen.state.ui.setFocus(panel);
   screen.state.ui.setShowHardwareCursor(true);
   screen.state.ui.requestRender(true);
-  if (typedAtOnce === undefined) await settle(screen);
   await send(...[open, typedAtOnce].filter((data) => data !== undefined));
   const { document } = screen.state.ui as TuiDomScreen;
   const control = document.activeElement;
@@ -247,7 +246,7 @@ describe('the fields of the panels on TuiDomScreen', () => {
     for (const [key, from, to] of CARET_KEYS) {
       control.setSelectionRange(6, 6);
       vt.sendInput(key);
-      await vt.waitForRender();
+      await renderFrameNow(screen);
       const shown = `${JSON.stringify(key)}\n${vt.getViewport().join('\n')}`;
       expect(vt.getViewport(), shown).toEqual(text);
       expect(vt.getCursorPosition()?.x, shown).toBe(start + to);
@@ -346,10 +345,10 @@ describe('the fields of the panels on TuiDomScreen', () => {
       const resized = await openField(field);
       await resized.send('zz');
       resized.screen.vt.resize(size.width, size.height);
-      await settle(resized.screen);
+      await renderFrameNow(resized.screen);
       expect(rowAtCursor(resized.screen), resized.screen.vt.getViewport().join('\n')).toContain(shown);
       resized.screen.vt.resize(92, 32);
-      await settle(resized.screen);
+      await renderFrameNow(resized.screen);
       expect(rowAtCursor(resized.screen)).toContain(shown);
     });
   });

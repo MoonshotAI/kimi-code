@@ -1,7 +1,7 @@
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { MessageChannel } from 'node:worker_threads';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { Emitter } from '@moonshot-ai/agent-core-v2/_base/event';
 
 import type { EngineHost } from '../../../src/engine/engine-host';
@@ -49,6 +49,12 @@ class FakeUtilityProcess extends EventEmitter {
 
   constructor() {
     super();
+    const bridgeClosed = once(this.channel.port2, 'close');
+    onTestFinished(async () => {
+      this.exit(0);
+      await bridgeClosed;
+      if (this.stderr.listenerCount('data') > 0) throw new Error('The fake utility process still has stderr readers after exit');
+    });
     this.channel.port1.on('message', (message) => this.emit('message', message));
     setImmediate(() => this.emit('spawn'));
   }
@@ -60,6 +66,8 @@ class FakeUtilityProcess extends EventEmitter {
   exit(code: number): void {
     if (this.pid === undefined) return;
     this.pid = undefined;
+    this.stdout.end();
+    this.stderr.end();
     this.channel.port1.close();
     this.emit('exit', code);
   }
@@ -114,7 +122,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  child.exit(0);
   vi.useRealTimers();
 });
 
@@ -129,7 +136,7 @@ describe('startUtilityEngine', () => {
     const [entry, args, forkOptions] = forkMock.mock.calls[0]!;
     expect(entry).toMatch(/engine\.cjs$/);
     expect(args).toEqual([]);
-    expect(forkOptions).toMatchObject({ serviceName: ENGINE_SERVICE_NAME, stdio: ['ignore', 'inherit', 'pipe'] });
+    expect(forkOptions).toMatchObject({ serviceName: ENGINE_SERVICE_NAME, stdio: ['ignore', 'ignore', 'pipe'] });
     expect(start).toHaveBeenCalledWith(
       { info: HOST_INFO, authSecret: 'launch-secret', webAssetsDir: '/app/desktop-dist', corsOrigins: ['app://renderer'], browserControlEnabled: true, keptBrowserSessions: ['session-kept'], port: 0, parentPid: process.pid, preloads: [] },
       expect.anything(),

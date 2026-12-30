@@ -22,6 +22,15 @@ Kimi Code CLI is a fully interactive TUI application. For the best visual experi
 
 ### Install script (recommended)
 
+On macOS and Linux, the script supports x64 and arm64 (two common 64-bit processor types). On older systems, check the following before running it.
+
+- **macOS 13.5 or later**. Run `sw_vers -productVersion` to check the system version.
+- **Linux**. You need glibc (a core system library) version 2.28 or later. Run `getconf GNU_LIBC_VERSION` to check. The script does not support systems that use musl (an alternative to glibc), such as Alpine Linux.
+
+If your system falls short of these requirements, skip the script. It can replace your current `kimi` or rename the old Python launcher and report success even if the new CLI cannot start.
+
+Reinstalling can overwrite the installer’s `.bak` file. If you need a rollback copy, save the old backup elsewhere before reinstalling and the new one **before running `kimi`**. In some versions, including 2.11.0 and 2.11.1, even `kimi --version` can delete it.
+
 ::: code-group
 
 ```sh [macOS / Linux]
@@ -38,7 +47,7 @@ The script automatically downloads the latest release, verifies the checksum, an
 
 ### npm installation
 
-Requires Node.js 22.19.0 or later:
+The npm package requires Node.js 24.15.0 or later. On Windows, we recommend the latest Node.js 24.x LTS release (at least 24.16.0) to avoid a crash in 24.15.0. Check your version before installing.
 
 ```sh
 node --version
@@ -56,7 +65,7 @@ pnpm add -g @moonshot-ai/kimi-code
 
 :::
 
-If you previously installed the Python CLI, run `kimi --version` first. If you see an old version, a retirement notice or a missing command, [repair the npm command](#check-the-npm-command).
+On macOS or Linux, if npm reports success but `kimi --version` shows an older version, a retirement notice, `command not found`, or `No such file or directory`, [check the npm command](#check-the-npm-command) without reinstalling.
 
 ## First launch
 
@@ -81,7 +90,7 @@ kimi -c
 
 On first launch you need to configure an API source. In the interactive UI, enter `/login` to begin the login flow:
 
-```
+```text
 /login
 ```
 
@@ -115,7 +124,7 @@ Add a function in src/utils that converts any string to kebab-case, and add a un
 Kimi Code CLI plans the steps, modifies the code, runs the tests, and tells you what it did at each step.
 
 ::: tip Not sure what to do? Type `/help`
-Type `/help` at any time to open the built-in command and keyboard shortcut panel. Use `↑`/`↓` to browse and `Esc` to close. To exit, type `/exit`, press `Ctrl-C` twice, or press `Ctrl-D` with the input box empty.
+Type `/help` at any time to open the built-in command and keyboard shortcut panel. Use `↑`/`↓` to browse and `Esc` to close. To exit, type `/exit`, press `Ctrl+C` twice, or press `Ctrl+D` with the input box empty.
 :::
 
 ## Common commands and keyboard shortcuts
@@ -137,10 +146,10 @@ For a first-time user, the following is all you need to know:
 | Shortcut | Description |
 | --- | --- |
 | `Esc` | Interrupt streaming output / close a popup |
-| `Ctrl-C` | Interrupt output; press twice while idle to exit |
-| `Shift-Tab` | Toggle Plan mode |
-| `Ctrl-S` | Inject a message mid-stream without waiting for the current response to finish |
-| `Ctrl-O` | Collapse / expand tool output and compaction summaries |
+| `Ctrl+C` | Interrupt output; press twice while idle to exit |
+| `Shift+Tab` | Toggle Plan mode |
+| `Ctrl+S` | Inject a message mid-stream without waiting for the current response to finish |
+| `Ctrl+O` | Collapse / expand tool output and compaction summaries |
 
 For the full list, type `/help` or visit [Slash commands reference](../reference/slash-commands.md) and [Keyboard shortcuts](../reference/keyboard.md).
 
@@ -150,7 +159,9 @@ Kimi Code CLI stores its local data under `~/.kimi-code/` by default — config 
 
 ## Upgrade and uninstall
 
-After installation, verify that the executable is ready:
+[Save any installer backup you need](#install-script-recommended) before checking the version, reinstalling, or switching back to an older release.
+
+Check the installed version.
 
 ```sh
 kimi --version
@@ -172,7 +183,7 @@ npm uninstall -g @moonshot-ai/kimi-code
 
 ### Check the npm command
 
-npm may have skipped migration, or your shell may remember an old path. You can fix this without reinstalling.
+npm may have skipped the script that migrates the Python launcher. Even after a successful migration, Bash may remember the old path.
 
 In Bash or Zsh on macOS or Linux, paste both lines together. This runs the [path check](../reference/kimi-command.md#kimi-doctor) directly from the npm package. It saves a single standard user-wide Python launcher as `kimi-legacy` only if the npm installation is next and the backup name is free. It then prints the new version.
 
@@ -181,7 +192,9 @@ hash -r && node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs" doctor pat
   "$(command -v kimi)" "$(command -v kimi-legacy)" && hash -r && kimi --version
 ```
 
-For conflicts, use `type -a kimi kimi-legacy` to check for aliases, functions and other executables. Leave any active Python virtual environment and try again. To start the npm version immediately, including versions without `doctor path`, run `node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs"`.
+For conflicts, use `type -a kimi kimi-legacy` to check for aliases, functions and other executables. Leave any active Python virtual environment and try again.
+
+If your shell finds a native installation such as `~/.kimi-code/bin/kimi` first, the check leaves it in place. To start the npm version immediately, run `node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs"`. This also works with older versions that lack `doctor path`.
 
 ## Next steps
 

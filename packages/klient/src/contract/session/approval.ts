@@ -4,7 +4,7 @@ import type {
 } from '@moonshot-ai/kap-server/contract';
 import { z } from 'zod';
 
-import { noResult } from '../helpers.js';
+import { allowMissing, noResult } from '../helpers.js';
 import type { ServiceContract } from '../types.js';
 
 export const approvalRequestSchema = z.object({
@@ -15,7 +15,7 @@ export const approvalRequestSchema = z.object({
   toolCallId: z.string().optional(),
   toolName: z.string(),
   action: z.string(),
-  display: z.unknown(),
+  display: allowMissing(z.unknown()),
   approvalDetail: z.object({
     outcome: z.enum(['escalated', 'failed']),
     risk: z.enum(['low', 'medium', 'high']).optional(),

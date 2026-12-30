@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { setLocale } from '@/tui/i18n';
+
 import { startLiveTui, type LiveTui } from '../helpers/live-tui';
 
 beforeEach(() => {
@@ -8,6 +10,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  setLocale('en');
 });
 
 const step = (number: number) => ({ type: 'turn.step.started', turnId: 1, step: number }) as const;
@@ -248,6 +251,30 @@ describe('output of a hook', () => {
   });
 });
 
+describe('a wait for background tasks', () => {
+  const waiting = (elapsedS: number) =>
+    ({
+      type: 'tool.updated', origin: 'loop', turnId: 1, toolCallId: 'w1', taskId: 'task-w1', status: 'running', detached: false,
+      fields: {
+        status: `Waiting ${String(elapsedS)}s / 10m · 2 background tasks still running`,
+        statusReplace: true,
+        wait: { elapsedS, timeoutS: 600, runningCount: 2 },
+      },
+    }) as const;
+
+  it.each([
+    ['en', 'Waiting 20s / 10m · 2 background tasks still running'],
+    ['zh', '已等待 20s / 10m 00s · 2 个后台任务仍在运行'],
+  ] as const)('shows in %s how long it has lasted so far', async (language, line) => {
+    const live = await startTurn();
+    live.tui.applyLanguage(language);
+    live.emit(call('w1', 'WaitFor', { timeout: 600 }), waiting(10), waiting(20));
+
+    expect(live.screen().split('\n').map((row) => row.trim())).toContain(line);
+    expect(live.screen()).not.toContain('10s /');
+  });
+});
+
 describe('commands the user can move to the background', () => {
   const hint = 'Press Ctrl+B to run in background';
   const progress = (id: string, detail: Record<string, unknown> = {}) =>
@@ -315,6 +342,28 @@ describe('commands the user can move to the background', () => {
 
     expect(live.screen()).toContain('sleep 30');
     expect(live.screen()).not.toContain(hint);
+  });
+
+  it.each([
+    ['regular', ' ● Ran a command · $ sleep 30'],
+    ['fullscreen', '   $ sleep 30'],
+  ] as const)('leave a finished call behind in the %s layout, also when the command outlives the turn', async (layout, shown) => {
+    const live = await startLiveTui({}, { toolCallDensity: 'compact', thinking: 'grouped' }, layout);
+    live.emit({ type: 'turn.started', turnId: 1, origin: { kind: 'user' } }, step(1), call('b1', 'Bash', { command: 'sleep 30' }), progress('b1'));
+    await settle();
+    expect(live.screen()).toContain('Running');
+
+    live.emit(progress('b1', { detached: true }));
+    await settle(1_000);
+    expect(live.screen()).not.toContain('Running');
+
+    live.emit({ type: 'turn.ended', turnId: 1, reason: 'completed', continuation: 'none' });
+    await settle(1_000);
+    expect(live.screen()).toBe(shown);
+
+    live.emit(result('b1', 'done'));
+    await settle(1_000);
+    expect(live.screen()).toBe(shown);
   });
 
   it('do not offer it any more once the turn was stopped', async () => {

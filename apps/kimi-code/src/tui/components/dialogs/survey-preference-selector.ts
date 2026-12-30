@@ -1,15 +1,19 @@
+import { t } from '#/tui/i18n';
 import { ChoicePickerComponent, type ChoiceOption } from './choice-picker';
 
-const SURVEY_PREFERENCE_OPTIONS: readonly ChoiceOption[] = [
+const surveyPreferenceOptions = (): readonly ChoiceOption[] => [
   {
     value: 'on',
-    label: 'On',
-    description: 'Show the occasional rating prompt above the editor.',
+    label: t({ en: 'On', zh: '开启' }),
+    description: t({
+      en: 'Show the occasional rating prompt above the editor.',
+      zh: '偶尔在输入框上方显示评分提示。',
+    }),
   },
   {
     value: 'off',
-    label: 'Off',
-    description: 'Never show the rating prompt.',
+    label: t({ en: 'Off', zh: '关闭' }),
+    description: t({ en: 'Never show the rating prompt.', zh: '不再显示评分提示。' }),
   },
 ];
 
@@ -22,8 +26,8 @@ export interface SurveyPreferenceSelectorOptions {
 export class SurveyPreferenceSelectorComponent extends ChoicePickerComponent {
   constructor(opts: SurveyPreferenceSelectorOptions) {
     super({
-      title: 'Feedback survey',
-      options: [...SURVEY_PREFERENCE_OPTIONS],
+      title: t({ en: 'Feedback survey', zh: '反馈问卷' }),
+      options: surveyPreferenceOptions(),
       currentValue: opts.currentValue ? 'on' : 'off',
       onSelect: (value) => {
         opts.onSelect(value === 'on');

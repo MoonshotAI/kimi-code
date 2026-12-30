@@ -19,6 +19,7 @@ export interface IProjectDirs {
   readonly ready: Promise<void>;
   readonly primary: string;
   readonly additionalDirs: readonly string[];
+  readonly skippedDirs: readonly string[];
   readonly primaryByWorkspace: Readonly<Record<string, string>>;
   readonly onDidChange: Event<void>;
   addDir(input: ProjectAddDirInput): Promise<ProjectAdditionalDirsResult>;

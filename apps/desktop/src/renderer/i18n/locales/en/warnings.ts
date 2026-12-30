@@ -4,6 +4,17 @@ export default {
   noteLabel: 'Note',
   agentWarningFallback: 'agent warning',
   configWarningTitle: 'Configuration warning',
+  missingDirs: {
+    title: 'Skipped unavailable additional directories',
+    singleTitle: 'Skipped unavailable additional directory: {path}',
+    projectMessage: 'Still listed in local.toml. Reload the project after restoring access',
+    sessionMessage: 'Still saved with this session. Kimi will retry when you resume it',
+    mixedMessage: 'Still listed in local.toml and this session. Restore access, then reload the project and resume the session',
+    project: 'Project (local.toml)',
+    session: 'Current session',
+    both: 'Project and session',
+    copyPath: 'Copy path',
+  },
   unhandledEvent: 'Unhandled event: {type}',
   agentError: {
     title: 'Model request failed',

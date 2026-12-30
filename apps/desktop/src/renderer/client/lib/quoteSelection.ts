@@ -132,22 +132,67 @@ function unselectable(el: Element | null, stop: Node): boolean {
   return false;
 }
 
+export type SelectionTextExtractor = (range: Range) => string | null;
+
+const selectionTextExtractors = new WeakMap<Element, SelectionTextExtractor>();
+
+export function registerSelectionTextExtractor(el: Element, extractor: SelectionTextExtractor): () => void {
+  selectionTextExtractors.set(el, extractor);
+  return () => {
+    if (selectionTextExtractors.get(el) === extractor) selectionTextExtractors.delete(el);
+  };
+}
+
+function extractRegisteredSelectionText(range: Range, container: Element | null): string | null {
+  const toElement = (node: Node | null | undefined): Element | null =>
+    node !== null && node !== undefined && typeof Element !== 'undefined' && node instanceof Element
+      ? node
+      : (node?.parentElement ?? null);
+  let cur: Element | null = toElement(range.commonAncestorContainer);
+  while (cur !== null) {
+    const extractor = selectionTextExtractors.get(cur);
+    if (extractor !== undefined) {
+      const extracted = extractor(range);
+      if (extracted !== null) return extracted;
+    }
+    if (cur === container) break;
+    cur = cur.parentElement ?? null;
+  }
+  if (
+    container !== null &&
+    typeof (container as Partial<Record<'querySelectorAll', unknown>>).querySelectorAll === 'function' &&
+    typeof range.intersectsNode === 'function'
+  ) {
+    const candidates = container.querySelectorAll('[data-virtual-selection]');
+    if (candidates.length === 1) {
+      const target = candidates[0]!;
+      const extractor = selectionTextExtractors.get(target);
+      if (extractor !== undefined && range.intersectsNode(target)) {
+        const extracted = extractor(range);
+        if (extracted !== null) return extracted;
+      }
+    }
+  }
+  return null;
+}
+
 export function selectionQuoteAnchor(sel: Selection | null, containerSelector = TRANSCRIPT_QUOTE_CONTAINER): SelectionQuoteAnchor | null {
   if (sel === null || sel.isCollapsed || sel.rangeCount !== 1) return null;
-  const raw = sel.toString();
-  if (raw.trim().length === 0) return null;
-  const quote = raw.replace(/^\n+|\n+$/g, '');
   let range = sel.getRangeAt(0);
   const toElement = (node: Node | null): Element | null =>
     typeof Element !== 'undefined' && node instanceof Element ? node : (node?.parentElement ?? null);
   const start = toElement(range.startContainer);
   const end = toElement(range.endContainer);
-  if (sharedQuoteContainer(start, end, containerSelector) === null) {
-    const container = sharedQuoteContainer(start, start, containerSelector);
+  let container = sharedQuoteContainer(start, end, containerSelector);
+  if (container === null) {
+    container = sharedQuoteContainer(start, start, containerSelector);
     if (container === null || !endsAtContainerBoundary(range, container)) return null;
     range = range.cloneRange();
     range.setEnd(container, container.childNodes.length);
   }
+  const raw = extractRegisteredSelectionText(range, container) ?? sel.toString();
+  if (raw.trim().length === 0) return null;
+  const quote = raw.replace(/^\n+|\n+$/g, '');
   const rect = range.getBoundingClientRect();
   return { x: rect.left + rect.width / 2, y: rect.top, bottom: rect.bottom, quote };
 }

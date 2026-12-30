@@ -32,6 +32,10 @@ export class StubConfigService implements IConfigService {
     }
   }
 
+  registerSectionFallback() {
+    return { refresh() {}, dispose() {} };
+  }
+
   get<T = unknown>(domain: string): T {
     return this._values.get(domain) as T;
   }

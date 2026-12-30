@@ -17,10 +17,7 @@ function compactAttributes<T extends object>(attributes: T): T | undefined {
   return entries.length === 0 ? undefined : (Object.fromEntries(entries) as T);
 }
 
-function historyEntryFromContextWithOptions(
-  entry: ContextMessage,
-  preserveToolNotes: boolean,
-): Message {
+function historyEntryFromContextPreservingToolNotes(entry: ContextMessage): Message {
   const base: MessageAttributes = {
     origin: entry.origin,
     partial: entry.partial === true ? true : undefined,
@@ -69,13 +66,9 @@ function historyEntryFromContextWithOptions(
         ...base,
         isError: entry.isError === true ? true : undefined,
       });
-      let content = entry.content;
-      if (preserveToolNotes && entry.note !== undefined) {
-        content = [...content, { type: 'text', text: entry.note }];
-      }
       return {
         role: 'tool',
-        content,
+        content: entry.content,
         toolCallId: entry.toolCallId,
         ...(attributes === undefined ? {} : { attributes }),
       };
@@ -83,14 +76,27 @@ function historyEntryFromContextWithOptions(
   }
 }
 
-export function historyEntryFromContext(entry: ContextMessage): Message {
-  return historyEntryFromContextWithOptions(entry, false);
-}
-
 export function historyFromContextPreservingToolNotes(
   messages: readonly ContextMessage[],
 ): Message[] {
-  return messages.map((entry) => historyEntryFromContextWithOptions(entry, true));
+  return messages.map(historyEntryFromContextPreservingToolNotes);
+}
+
+export function projectionInputFromContext(messages: readonly ContextMessage[]): Message[] {
+  return messages.map((entry) => {
+    const partial = entry.partial === true ? { partial: true as const } : {};
+    const note = entry.note === undefined ? {} : { note: entry.note };
+    const durationMs = entry.durationMs === undefined ? {} : { durationMs: entry.durationMs };
+    if (entry.role === 'tool') {
+      if (entry.partial !== true && entry.note === undefined && entry.durationMs === undefined && entry.isError !== true) {
+        return entry;
+      }
+      const isError = entry.isError === true ? { isError: true as const } : {};
+      return { ...entry, attributes: { ...entry.attributes, ...partial, ...note, ...durationMs, ...isError } };
+    }
+    if (entry.partial !== true && entry.note === undefined && entry.durationMs === undefined) return entry;
+    return { ...entry, attributes: { ...entry.attributes, ...partial, ...note, ...durationMs } };
+  });
 }
 
 export function contextFromHistoryEntry(
@@ -113,16 +119,7 @@ export function contextFromHistoryEntry(
     ? toolCallDisplays
     : undefined;
   const note = attributes?.note ?? legacy.note;
-  let content = entry.content;
-  if (entry.role === 'tool' && note !== undefined) {
-    const last = content.at(-1);
-    if (last?.type === 'text' && last.text === note) {
-      content = content.slice(0, -1);
-    } else if (note.length > 0 && last?.type === 'text' && last.text.endsWith(`\n${note}`)) {
-      const text = last.text.slice(0, -(note.length + 1));
-      content = text.length === 0 ? content.slice(0, -1) : [...content.slice(0, -1), { ...last, text }];
-    }
-  }
+  const content = entry.content;
   const { attributes: _attributes, ...coreMessage } = entry;
   return Object.fromEntries(
     Object.entries({

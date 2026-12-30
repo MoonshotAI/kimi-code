@@ -6,16 +6,6 @@ import type { ContentPart, MediaPart, TextPart } from '@moonshot-ai/core/llm/mes
 import { mediaFileIdOf, mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 
-export type TurnEndReason = 'completed' | 'cancelled' | 'failed' | 'blocked';
-
-export type TurnInterruptReason =
-  | 'user_cancelled'
-  | 'aborted'
-  | 'max_steps'
-  | 'error'
-  | 'filtered'
-  | 'blocked';
-
 export interface TurnPromptAttachmentFile {
   readonly kind: 'file';
   readonly name: string;

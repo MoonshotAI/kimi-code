@@ -15,6 +15,7 @@ import {
 } from '@moonshot-ai/pi-tui';
 
 import type { SubmitKey } from '#/tui/config';
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import { createEditorTheme } from '#/tui/theme/pi-tui-theme';
 import { printableChar } from '#/tui/utils/printable-key';
@@ -22,9 +23,12 @@ import { printableChar } from '#/tui/utils/printable-key';
 import { CompletionList, type CompletionMenuEditor } from './completion-menu';
 import { extractAtPrefix } from './file-mention-provider';
 import { findInlineSkillTokens } from '../../utils/inline-skill-tokens';
+import { injectPromptSymbol, PROMPT_PADDING_X, stripNonVisibleSequences, wrapWithSideBorders } from './prompt-frame';
 import { PromptHistory } from './prompt-history';
 import type { PromptHandover, PromptInput } from './prompt-input';
 import { WrappingSelectList } from './wrapping-select-list';
+
+export { injectPromptSymbol, wrapWithSideBorders } from './prompt-frame';
 
 const ANSI_NON_VISIBLE = /\u001B\[[0-9;]*m|\u001B_[^\u0007\u001B]*(?:\u0007|\u001B\\)/g;
 
@@ -97,10 +101,6 @@ function mapVisibleIdxToRaw(line: string, visibleIdx: number): number {
     }
   }
   return i;
-}
-
-function stripNonVisibleSequences(s: string): string {
-  return s.replace(ANSI_NON_VISIBLE, '');
 }
 
 export function alternateSubmitKey(data: string): Exclude<SubmitKey, 'enter'> | undefined {
@@ -210,7 +210,7 @@ export class CustomEditor extends Editor implements CompletionMenuEditor, Prompt
   constructor(tui: TUI, options: CustomEditorOptions = {}) {
     const theme = createEditorTheme();
     super(tui, theme, {
-      paddingX: 4,
+      paddingX: PROMPT_PADDING_X,
       disablePasteBurst: options.disablePasteBurst,
       inlineSlashTrigger: true,
     });
@@ -431,7 +431,9 @@ export class CustomEditor extends Editor implements CompletionMenuEditor, Prompt
       (s: string) => this.borderColor(s),
       {
         connectedAbove: this.connectedAbove && !this.borderHighlighted,
-        label: isBash ? ` ${currentTheme.boldFg('shellMode', '! shell mode')} ` : undefined,
+        label: isBash
+          ? ` ${currentTheme.boldFg('shellMode', t({ en: '! shell mode', zh: '! Shell 模式' }))} `
+          : undefined,
       },
     );
     return inactive ? framed.map((line) => currentTheme.fade(line)) : framed;
@@ -452,6 +454,10 @@ export class CustomEditor extends Editor implements CompletionMenuEditor, Prompt
     const currentLine = this.getLines()[0] ?? '';
     if (col !== currentLine.length) return undefined;
     return trailingSpace.length > 0 ? hint : ` ${hint}`;
+  }
+
+  typeKey(data: string): void {
+    this.handleInput(data);
   }
 
   override handleInput(data: string): void {
@@ -827,55 +833,4 @@ function injectPromptPrediction(line: string, prediction: string, width: number)
     currentTheme.fg('textMuted', trimmed),
     visibleWidth(trimmed),
   );
-}
-
-export function injectPromptSymbol(
-  line: string,
-  symbol = '>',
-  paint?: (s: string) => string,
-): string | undefined {
-  if (line.length < 4) return undefined;
-  for (let i = 0; i < 4; i++) {
-    if (line[i] !== ' ') return undefined;
-  }
-  const rendered = paint ? paint(symbol) : symbol;
-  return '  ' + rendered + ' ' + line.slice(4);
-}
-
-export function wrapWithSideBorders(
-  lines: string[],
-  paint: (s: string) => string,
-  options: { readonly connectedAbove?: boolean; readonly label?: string } = {},
-): string[] {
-  let seenTop = false;
-  return lines.map((line) => {
-    const plain = stripNonVisibleSequences(line);
-    if (plain.length > 0 && plain[0] === '─') {
-      const isTop = !seenTop;
-      const leftCorner = seenTop ? '╰' : options.connectedAbove === true ? '├' : '╭';
-      const rightCorner = seenTop ? '╯' : options.connectedAbove === true ? '┤' : '╮';
-      seenTop = true;
-      if (plain.length === 1) return paint(leftCorner);
-      const middle = plain.slice(1, -1);
-      if (isTop && options.label !== undefined && /^─+$/.test(middle)) {
-        const labelWidth = visibleWidth(options.label);
-        if (labelWidth <= middle.length) {
-          return (
-            paint(leftCorner) +
-            options.label +
-            paint('─'.repeat(middle.length - labelWidth)) +
-            paint(rightCorner)
-          );
-        }
-      }
-      return paint(leftCorner + middle + rightCorner);
-    }
-    if (line.length === 0) return line;
-    const firstCh = line[0];
-    const lastCh = line.at(-1);
-    const head = firstCh === ' ' ? paint('│') : (firstCh ?? '');
-    const tail = line.length > 1 && lastCh === ' ' ? paint('│') : (lastCh ?? '');
-    if (line.length === 1) return head;
-    return head + line.slice(1, -1) + tail;
-  });
 }

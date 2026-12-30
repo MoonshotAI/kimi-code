@@ -1,3 +1,4 @@
+import { visibleWidth } from '@moonshot-ai/pi-tui';
 import {
   Box,
   Span,
@@ -8,13 +9,14 @@ import {
   type ThemeColor,
 } from '@moonshot-ai/pi-tui/dom';
 
+import { t, type LocalizedText } from '#/tui/i18n';
 import type { ColorToken } from '#/tui/theme';
 
 import { showText, UNFOCUSED_OPACITY } from '../dialogs/dialog-elements';
 import type { InputMode } from './prompt-input';
 import type { TextRange } from './prompt-text';
 
-const SHELL_LABEL = ' ! shell mode ';
+const SHELL_LABEL: LocalizedText = { en: ' ! shell mode ', zh: ' ! Shell 模式 ' };
 const MIN_VISIBLE_LINES = 5;
 const SCREEN_SHARE = 0.3;
 
@@ -47,18 +49,21 @@ export class ComposerView {
   readonly root = new Box();
   readonly textArea = new TextArea();
   private readonly frame = new Box();
-  private readonly symbol = overlay({ left: 0, width: 3 });
+  private readonly symbol = overlay({ left: 0, width: 3, pointerEvents: 'none' });
   private readonly shellLabel = overlay({ left: 1 });
-  private readonly connectors = [overlay({ left: 0 }, '├'), overlay({ right: 0 }, '┤')] as const;
+  private readonly shellLabelText = new Span();
+  private readonly connectors = [
+    overlay({ left: 0, pointerEvents: 'none' }, '├'),
+    overlay({ right: 0, pointerEvents: 'none' }, '┤'),
+  ] as const;
 
   constructor() {
     this.root.style.userSelect = 'contain';
     this.frame.style.borderStyle = 'rounded';
     Object.assign(this.textArea.style, { paddingLeft: 3, paddingRight: 1 });
     this.textArea.autoFocus = true;
-    const label = new Span(SHELL_LABEL);
-    Object.assign(label.style, { color: COMPOSER_COLORS.shellMode, bold: true });
-    this.shellLabel.append(label);
+    Object.assign(this.shellLabelText.style, { color: COMPOSER_COLORS.shellMode, bold: true });
+    this.shellLabel.append(this.shellLabelText);
     this.frame.append(this.symbol, this.textArea);
     this.root.append(this.frame, this.shellLabel, ...this.connectors);
   }
@@ -74,7 +79,8 @@ export class ComposerView {
     showText(this.symbol, shell ? ' ! ' : ' > ');
     this.symbol.style.color = shell ? border : undefined;
     const { width } = this.root.getBoundingClientRect();
-    this.shellLabel.hidden = !shell || width < SHELL_LABEL.length + 2;
+    showText(this.shellLabelText, t(SHELL_LABEL));
+    this.shellLabel.hidden = !shell || width < visibleWidth(t(SHELL_LABEL)) + 2;
     for (const connector of this.connectors) {
       connector.hidden = !connectedAbove || highlighted;
       connector.style.color = border;
@@ -127,7 +133,12 @@ export class ComposerView {
 }
 
 function overlay(
-  place: { readonly left?: number; readonly right?: number; readonly width?: number },
+  style: {
+    readonly left?: number;
+    readonly right?: number;
+    readonly width?: number;
+    readonly pointerEvents?: 'none';
+  },
   text = '',
 ): TextBlock {
   const block = new TextBlock(text);
@@ -136,7 +147,7 @@ function overlay(
     top: 0,
     userSelect: 'none',
     textWrap: 'nowrap',
-    ...place,
+    ...style,
   });
   return block;
 }

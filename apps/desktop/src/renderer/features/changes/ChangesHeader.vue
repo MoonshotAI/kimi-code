@@ -5,7 +5,7 @@ import type { GitStatusEntry } from '../../core/api';
 import type { ChangesPanelScope } from '../../client/stores';
 import { Badge, Icon, Tooltip } from '../../ui';
 import FileTreeRootSelect from '../FileTreeRootSelect.vue';
-import type { ChangeFileSummary } from '../../client/composables';
+import { useIsMobile, type ChangeFileSummary } from '../../client/composables';
 
 const props = defineProps<{
   scope: ChangesPanelScope;
@@ -29,6 +29,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const isMobile = useIsMobile();
 
 const scopeLabel = computed(() => {
   if (props.scope === 'commit') {
@@ -119,7 +120,7 @@ const prStateLabel = computed(() => {
 </script>
 
 <template>
-  <div class="chdr">
+  <div class="chdr" :class="{ 'is-mobile': isMobile }">
     <div class="chdr-main">
       <FileTreeRootSelect
         v-if="roots.length > 1 && (root ?? cwd)"
@@ -148,7 +149,8 @@ const prStateLabel = computed(() => {
         aria-haspopup="menu"
         @click="emit('openBaseMenu', $event)"
       >
-        {{ t('diff.vs') }} <span>{{ effectiveBase }}</span>
+        <span class="chdr-base-label">{{ t('diff.vs') }}</span>
+        <span class="chdr-base-ref">{{ effectiveBase }}</span>
         <Icon name="chevron-down" size="sm" />
       </button>
     </div>
@@ -168,7 +170,7 @@ const prStateLabel = computed(() => {
         <span class="chdr-branch">
           <Icon name="git-merge" size="sm" />
           <span class="chdr-bn chdr-sha">{{ gitStatus.head }}</span>
-          <Badge size="sm" variant="neutral">{{ t('diff.detached') }}</Badge>
+          <Badge size="sm">{{ t('diff.detached') }}</Badge>
         </span>
       </Tooltip>
       <Tooltip v-else :text="branchTip">
@@ -177,7 +179,7 @@ const prStateLabel = computed(() => {
           <span class="chdr-bn">{{ gitStatus.branch }}</span>
           <span v-if="gitStatus.ahead > 0" class="chdr-ahead"><Icon name="arrow-up" size="sm" />{{ gitStatus.ahead }}</span>
           <span v-if="gitStatus.behind > 0" class="chdr-behind"><Icon name="arrow-down" size="sm" />{{ gitStatus.behind }}</span>
-          <Badge v-if="!gitStatus.upstream" size="sm" variant="neutral">{{ t('diff.localOnly') }}</Badge>
+          <Badge v-if="!gitStatus.upstream" size="sm">{{ t('diff.localOnly') }}</Badge>
           <Icon v-else-if="gitStatus.ahead === 0 && gitStatus.behind === 0" class="chdr-ok" name="check" size="sm" />
         </span>
       </Tooltip>
@@ -219,8 +221,23 @@ const prStateLabel = computed(() => {
   align-items: center;
   gap: 8px;
   min-width: 0;
+  max-width: 100%;
 }
-.chdr-root {
+.chdr-main {
+  flex-wrap: wrap;
+}
+.chdr-meta {
+  flex-wrap: wrap;
+}
+.chdr.is-mobile {
+  justify-content: flex-start;
+}
+.chdr.is-mobile .chdr-main {
+  display: contents;
+}
+.chdr-main .chdr-root {
+  flex: 0 1 auto;
+  min-width: 0;
   padding: 0;
   max-width: 150px;
 }
@@ -240,10 +257,19 @@ const prStateLabel = computed(() => {
   cursor: pointer;
   white-space: nowrap;
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  flex: 0 1 auto;
 }
 .chdr-scope:hover,
 .chdr-base:hover {
   background: var(--color-hover);
+}
+.chdr-scope b,
+.chdr-base-label,
+.chdr-scope > svg,
+.chdr-base > svg {
+  flex: none;
 }
 .chdr-scope b {
   font-weight: var(--weight-medium);
@@ -253,16 +279,27 @@ const prStateLabel = computed(() => {
   color: var(--color-text-muted);
   font-size: var(--text-xs);
 }
-.chdr-base span {
-  color: var(--color-text);
+.chdr-fc {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 0 1 auto;
+}
+.chdr-base-ref {
+  color: var(--color-text);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .chdr-tot {
   display: inline-flex;
   gap: 5px;
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
+  flex: none;
+  white-space: nowrap;
 }
 .chdr-add { color: var(--color-diff-add-fg); }
 .chdr-del { color: var(--color-diff-del-fg); }

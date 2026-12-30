@@ -9,8 +9,8 @@ import { showFileContextMenu } from '../../chat/fileContextMenu';
 import { shortenHomePath } from '../../worktree/sessionDirectoryDisplay';
 import EnableSwitch from '../EnableSwitch.vue';
 import ItemIcon from '../ItemIcon.vue';
+import OverrideInfoIcon from '../OverrideInfoIcon.vue';
 import RowMenu from '../RowMenu.vue';
-import StatusBadge from '../StatusBadge.vue';
 import SkillFilePreview from './SkillFilePreview.vue';
 import SkillFileTree from './SkillFileTree.vue';
 import '../pluginsRow.css';
@@ -18,12 +18,14 @@ import '../pluginsRow.css';
 const props = withDefaults(defineProps<{
   skill: AppSkillEntry;
   projectName?: string;
+  overrideHint?: string;
   busy?: boolean;
   canManagePlugin?: boolean;
   listFiles: (entry: AppSkillEntry) => Promise<AppSkillFileEntry[]>;
   readFile: (entry: AppSkillEntry, file: string) => Promise<AppSkillFileContent>;
 }>(), {
   projectName: undefined,
+  overrideHint: undefined,
   busy: false,
   canManagePlugin: true,
 });
@@ -92,7 +94,7 @@ const {
         <div class="skill-details__name-line">
           <h4 class="skill-details__name">{{ skill.name }}</h4>
           <span class="ext-tag">{{ sourceTag }}</span>
-          <StatusBadge v-if="skill.overriddenBy" tone="muted" :text="t('plugins.skills.overridden')" />
+          <OverrideInfoIcon v-if="overrideHint" :text="overrideHint" />
         </div>
         <p v-if="skill.description" class="skill-details__description">{{ skill.description }}</p>
         <p v-if="skill.source === 'plugin'" class="skill-details__note">
@@ -102,18 +104,12 @@ const {
       <div v-if="skill.toggleable || menuItems.length > 0" class="skill-details__actions" @click.stop>
         <RowMenu :items="menuItems" @select="onMenuSelect" />
         <EnableSwitch
-          v-if="skill.toggleable && !skill.overriddenBy"
+          v-if="skill.toggleable"
           :model-value="skill.enabled"
           :disabled="busy"
           :label="t('plugins.skills.enableSkill')"
           :tooltip="t(skill.enabled ? 'plugins.clickToDisable' : 'plugins.clickToEnable')"
           @update:model-value="emit('toggle', $event)"
-        />
-        <EnableSwitch
-          v-else-if="skill.toggleable"
-          :model-value="false"
-          disabled
-          :label="t('plugins.skills.enableSkill')"
         />
       </div>
     </div>

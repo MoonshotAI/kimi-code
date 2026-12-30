@@ -20,11 +20,25 @@ export interface Hold {
   cut(): void;
 }
 
+interface TimedOutWait {
+  readonly name: string;
+  readonly waitStartedAt: number;
+  readonly timeoutMs: number;
+  readonly timedOutAt: number;
+}
+
+export interface HoldTimeout extends TimedOutWait {
+  readonly beforeUnit?: number;
+  readonly requestIndex?: number;
+  readonly reachedAt?: number;
+}
+
 interface HoldState {
   readonly name: string;
   claimedBy?: string;
   beforeUnit?: number;
   request?: ModelRequest;
+  reachedAt?: number;
   outcome?: HoldOutcome;
   automatic: boolean;
   readonly reachedListeners: Set<(request: ModelRequest) => void>;
@@ -33,8 +47,18 @@ interface HoldState {
 
 export class HoldRegistry {
   private readonly states = new Map<string, HoldState>();
+  private readonly timeouts = new WeakMap<Error, TimedOutWait>();
 
   constructor(private readonly closing: AbortSignal) {}
+
+  timeout(error: unknown, requests: readonly ModelRequest[]): HoldTimeout | undefined {
+    const wait = error instanceof Error ? this.timeouts.get(error) : undefined;
+    if (!wait) return undefined;
+    const state = this.states.get(wait.name);
+    const matches = requests.filter(request => request.step?.hold?.name === wait.name);
+    if (!state || matches.length > 1 || (state.request && state.request !== matches[0])) return undefined;
+    return { ...wait, beforeUnit: state.beforeUnit, requestIndex: matches[0]?.index, reachedAt: state.reachedAt };
+  }
 
   handle(name: string): Hold {
     const state = this.state(name);
@@ -78,6 +102,7 @@ export class HoldRegistry {
   arrive(name: string, request: ModelRequest, gone: AbortSignal): Promise<HoldResult> {
     const state = this.state(name);
     state.request = request;
+    state.reachedAt = performance.now();
     for (const notify of state.reachedListeners) notify(request);
     if (state.outcome !== undefined) return Promise.resolve(state.outcome);
     if (this.closing.aborted || gone.aborted) return Promise.resolve({ type: 'stopped' });
@@ -114,13 +139,18 @@ export class HoldRegistry {
 
   private reached(state: HoldState, timeoutMs: number): Promise<ModelRequest> {
     if (state.request !== undefined) return Promise.resolve(state.request);
+    const waitStartedAt = performance.now();
     return waitForModelEvent<ModelRequest>(
       this.closing,
       (settle) => {
         state.reachedListeners.add(settle);
         return () => state.reachedListeners.delete(settle);
       },
-      { timeoutMs, describe: () => `a request to reach hold ${JSON.stringify(state.name)}` },
+      {
+        timeoutMs,
+        describe: () => `a request to reach hold ${JSON.stringify(state.name)}`,
+        onTimeout: error => this.timeouts.set(error, { name: state.name, waitStartedAt, timeoutMs, timedOutAt: performance.now() }),
+      },
     );
   }
 

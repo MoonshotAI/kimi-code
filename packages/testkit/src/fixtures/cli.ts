@@ -18,7 +18,7 @@ export const CLI_ENTRY_ENV = 'TESTKIT_CLI_ENTRY';
 export type KimiCliBuild = 'source' | 'dist';
 
 export function kimiServiceStubs(): FetchStub[] {
-  return ['client_configs', 'resource_configs'].map((name) => ({ method: 'POST', url: `${KIMI_SERVICE_URL}/${name}`, status: 404 }));
+  return ['client_configs', 'client_configs/batch', 'resource_configs'].map((name) => ({ method: 'POST', url: `${KIMI_SERVICE_URL}/${name}`, status: 404 }));
 }
 
 export function kimiCliBuild(value: string | undefined = process.env[CLI_BUILD_ENV]): KimiCliBuild {

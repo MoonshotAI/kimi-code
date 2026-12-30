@@ -1,9 +1,18 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue';
+import { resolveRovingIndex } from '../../composables/menuNavigation';
+import Icon from './Icon.vue';
+
+type RadioCardOption = {
+  value: string;
+  label: string;
+  description?: string;
+  disabled?: boolean;
+};
 
 const props = defineProps<{
   modelValue: string;
-  options: { value: string; label: string; description?: string }[];
+  options: RadioCardOption[];
   ariaLabel?: string;
   disabled?: boolean;
 }>();
@@ -11,41 +20,44 @@ const props = defineProps<{
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
 
 defineSlots<{
-  'description-addon'?: (props: { option: { value: string; label: string; description?: string } }) => unknown;
-  detail?: (props: { option: { value: string; label: string; description?: string }; selected: boolean }) => unknown;
+  'description-addon'?: (props: { option: RadioCardOption }) => unknown;
+  detail?: (props: { option: RadioCardOption; selected: boolean }) => unknown;
 }>();
 
 const root = ref<HTMLElement>();
 
-function tabIndexOf(value: string, index: number): number {
-  const hasSelection = props.options.some((option) => option.value === props.modelValue);
-  if (hasSelection) return value === props.modelValue ? 0 : -1;
-  return index === 0 ? 0 : -1;
+function isOptionDisabled(option: RadioCardOption): boolean {
+  return props.disabled === true || option.disabled === true;
 }
 
-function select(value: string): void {
-  if (props.disabled || value === props.modelValue) return;
-  emit('update:modelValue', value);
+function tabIndexOf(option: RadioCardOption): number {
+  if (isOptionDisabled(option)) return -1;
+  const selected = props.options.find((item) => item.value === props.modelValue && !isOptionDisabled(item));
+  if (selected !== undefined) return option.value === selected.value ? 0 : -1;
+  const first = props.options.find((item) => !isOptionDisabled(item));
+  return option.value === first?.value ? 0 : -1;
 }
 
-function onCardClick(event: MouseEvent, value: string): void {
+function select(option: RadioCardOption): void {
+  if (isOptionDisabled(option) || option.value === props.modelValue) return;
+  emit('update:modelValue', option.value);
+}
+
+function onCardClick(event: MouseEvent, option: RadioCardOption): void {
   if (event.target instanceof Element && event.target.closest('.ui-radio-card__detail')) return;
-  select(value);
+  select(option);
 }
 
 function onKeydown(event: KeyboardEvent, index: number): void {
-  const count = props.options.length;
-  if (count === 0) return;
-  let next: number;
-  if (event.key === 'ArrowDown' || event.key === 'ArrowRight') next = (index + 1) % count;
-  else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') next = (index - 1 + count) % count;
-  else if (event.key === 'Home') next = 0;
-  else if (event.key === 'End') next = count - 1;
-  else return;
+  const next = resolveRovingIndex(event.key, index, props.options.length, (i) => {
+    const option = props.options[i];
+    return option === undefined || isOptionDisabled(option);
+  });
+  if (next === null) return;
   event.preventDefault();
   const option = props.options[next];
   if (option === undefined) return;
-  select(option.value);
+  select(option);
   void nextTick(() => root.value?.querySelectorAll<HTMLElement>('.ui-radio-card__radio')[next]?.focus());
 }
 </script>
@@ -56,8 +68,8 @@ function onKeydown(event: KeyboardEvent, index: number): void {
       v-for="(option, index) in options"
       :key="option.value"
       class="ui-radio-card"
-      :class="{ 'is-on': option.value === modelValue }"
-      @click="onCardClick($event, option.value)"
+      :class="{ 'is-on': option.value === modelValue, 'is-disabled': isOptionDisabled(option) }"
+      @click="onCardClick($event, option)"
     >
       <div class="ui-radio-card__main">
         <button
@@ -65,19 +77,21 @@ function onKeydown(event: KeyboardEvent, index: number): void {
           type="button"
           role="radio"
           :aria-checked="option.value === modelValue"
-          :tabindex="tabIndexOf(option.value, index)"
-          :disabled="disabled"
+          :tabindex="tabIndexOf(option)"
+          :disabled="isOptionDisabled(option)"
           @keydown="onKeydown($event, index)"
         >
-          <span class="ui-radio-card__dot" aria-hidden="true" />
+          <span class="ui-radio-card__dot" aria-hidden="true">
+            <Icon name="check" />
+          </span>
           <span class="ui-radio-card__text">
             <span class="ui-radio-card__label">{{ option.label }}</span>
-            <span v-if="option.description" class="ui-radio-card__description">{{ option.description }}</span>
+            <span v-if="option.description || $slots['description-addon']" class="ui-radio-card__desc-line">
+              <span v-if="option.description" class="ui-radio-card__description">{{ option.description }}</span>
+              <slot name="description-addon" :option="option" />
+            </span>
           </span>
         </button>
-        <div v-if="$slots['description-addon']" class="ui-radio-card__description-addon">
-          <slot name="description-addon" :option="option" />
-        </div>
       </div>
       <div
         v-if="$slots.detail && option.value === modelValue"
@@ -93,47 +107,34 @@ function onKeydown(event: KeyboardEvent, index: number): void {
 .ui-radio-cards {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  overflow: hidden;
+  border: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
+  border-radius: var(--radius-lg);
 }
 .ui-radio-cards.is-disabled { opacity: 0.5; }
 .ui-radio-card {
-  border: var(--p-hairline) solid var(--color-line-strong);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface-raised);
   cursor: pointer;
-  transition: var(--motion-field);
+  transition: background var(--duration-fast) var(--ease-out);
 }
-.ui-radio-card:hover:not(.is-on) { background: var(--color-hover); }
-.ui-radio-cards.is-disabled .ui-radio-card { cursor: not-allowed; }
-.ui-radio-card.is-on {
-  border-color: var(--color-accent);
-  box-shadow: inset 0 0 0 0.5px var(--color-accent);
-  cursor: default;
+.ui-radio-card + .ui-radio-card {
+  border-top: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
 }
+.ui-radio-card:hover:not(.is-disabled) { background: var(--color-hover); }
+.ui-radio-card.is-on { cursor: default; }
+.ui-radio-card.is-disabled { cursor: not-allowed; }
+.ui-radio-cards:not(.is-disabled) .ui-radio-card.is-disabled { opacity: 0.5; }
 .ui-radio-card:has(.ui-radio-card__radio:focus-visible) {
-  box-shadow: var(--p-focus-ring);
-}
-.ui-radio-card.is-on:has(.ui-radio-card__radio:focus-visible) {
-  box-shadow: inset 0 0 0 0.5px var(--color-accent), var(--p-focus-ring);
+  box-shadow: inset var(--p-focus-ring);
 }
 .ui-radio-card__main {
   position: relative;
 }
-.ui-radio-card__main:has(.ui-radio-card__description-addon:not(:empty)) .ui-radio-card__radio {
-  padding-right: var(--space-8);
-}
-.ui-radio-card__description-addon {
-  position: absolute;
-  right: var(--space-2);
-  bottom: var(--space-2);
-  display: flex;
-}
 .ui-radio-card__radio {
   display: flex;
   align-items: flex-start;
-  gap: var(--space-3);
+  gap: 10px;
   width: 100%;
-  padding: var(--space-3);
+  padding: var(--space-3) 14px;
   border: none;
   background: transparent;
   color: inherit;
@@ -144,16 +145,26 @@ function onKeydown(event: KeyboardEvent, index: number): void {
 .ui-radio-card__radio:focus-visible { outline: none; }
 .ui-radio-card__dot {
   box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
   width: 16px;
   height: 16px;
-  margin-top: 1px;
-  border: 1px solid var(--color-line-strong);
+  margin-top: 2px;
+  border: 1.2px solid var(--color-fill-4);
   border-radius: var(--radius-full);
-  background: var(--color-surface-raised);
-  transition: border var(--duration-base) var(--ease-out);
+  background: transparent;
+  color: transparent;
+  transition: background var(--duration-base) var(--ease-out),
+    border-color var(--duration-base) var(--ease-out);
 }
-.ui-radio-card.is-on .ui-radio-card__dot { border: 5px solid var(--color-accent); background: var(--color-text-on-accent); }
+.ui-radio-card__dot :deep(svg) { width: 11px; height: 11px; }
+.ui-radio-card.is-on .ui-radio-card__dot {
+  border-color: transparent;
+  background: var(--color-accent);
+  color: var(--color-text-on-accent);
+}
 .ui-radio-card__text {
   display: flex;
   flex-direction: column;
@@ -162,20 +173,26 @@ function onKeydown(event: KeyboardEvent, index: number): void {
 }
 .ui-radio-card__label {
   font-family: var(--font-ui);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-option-label);
-  line-height: var(--leading-tight);
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  line-height: 20px;
   color: var(--color-text);
+}
+.ui-radio-card__desc-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
 }
 .ui-radio-card__description {
   font-family: var(--font-ui);
   font-size: var(--text-xs);
-  line-height: var(--leading-tight);
-  color: var(--color-text-muted);
+  line-height: 18px;
+  color: var(--color-text-faint);
 }
 .ui-radio-card__detail:empty { display: none; }
 .ui-radio-card__detail {
-  padding: 0 var(--space-3) var(--space-3) calc(var(--space-3) + 16px + var(--space-3));
+  padding: var(--space-2) 14px var(--space-3) 40px;
   cursor: default;
 }
 </style>

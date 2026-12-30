@@ -46,7 +46,7 @@ const PROFILES: readonly Profile[] = [
         KIMI_CODE_EXPERIMENTAL_SESSION_MENTIONS: '1',
         KIMI_CODE_EXPERIMENTAL_SIDEBAR_MULTI_TAB: '1',
         KIMI_CODE_EXPERIMENTAL_TOWER: '1',
-      },
+        },
     },
     roleMetadata: true,
     takesEffect: (first) => expect(first.tools).toEqual(expect.arrayContaining(['NotifyUser', 'TaskOutput'])),

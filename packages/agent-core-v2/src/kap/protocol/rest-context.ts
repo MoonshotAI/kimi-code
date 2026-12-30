@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { allowMissing } from './primitives';
+
 export const contextGroupSchema = z.object({
   role: z.string().min(1),
   count: z.number().int().nonnegative(),
@@ -58,6 +60,6 @@ export type ContextItemPart = z.infer<typeof contextItemPartSchema>;
 
 export const contextItemDetailSchema = contextItemSummarySchema.omit({ preview: true }).extend({
   parts: z.array(contextItemPartSchema),
-  raw: z.unknown(),
+  raw: allowMissing(z.unknown()),
 });
 export type ContextItemDetail = z.infer<typeof contextItemDetailSchema>;

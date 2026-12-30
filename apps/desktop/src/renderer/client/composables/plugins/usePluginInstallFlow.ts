@@ -32,7 +32,7 @@ import {
 import { showRetryToast, showSuccessToast } from './retryToast';
 import { buildPluginOverwriteComparison, formatPluginVersion } from './pluginPresentation';
 
-export type PluginPermissionDialogMode = 'install' | 'approve' | 'enable' | 'reinstall';
+export type PluginPermissionDialogMode = 'install' | 'approve' | 'enable';
 
 export interface PluginPermissionDialogState {
   open: boolean;

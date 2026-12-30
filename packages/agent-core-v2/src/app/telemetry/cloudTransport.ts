@@ -55,6 +55,7 @@ const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
 export class CloudTransport {
+  private retrying = true;
   private readonly storage: IFileSystemStorageService;
   private readonly deviceId: string;
   private readonly endpoint: string | undefined;
@@ -81,6 +82,10 @@ export class CloudTransport {
 
   private currentEndpoint(): string | undefined {
     return this.endpoint ?? this.resolveEndpoint();
+  }
+
+  stopRetrying(): void {
+    this.retrying = false;
   }
 
   async send(events: readonly EnrichedCloudEvent[], signal?: AbortSignal): Promise<void> {
@@ -132,7 +137,7 @@ export class CloudTransport {
           if (!(error instanceof TransientCloudError)) {
             break;
           }
-          const backoff = this.retryBackoffsMs[attempt];
+          const backoff = this.retrying ? this.retryBackoffsMs[attempt] : undefined;
           if (backoff === undefined) break;
           await this.sleepImpl(backoff, signal);
         }

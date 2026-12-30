@@ -84,7 +84,7 @@ export async function reopenSessionById(
   const locks = accessor.get(ISessionLockService);
   const lease = leaseUnlessOccupied(locks, sessionId);
   try {
-    await closeSessionById(accessor, sessionId);
+    await accessor.get(ISessionManager).close(sessionId, { keepLeftovers: true });
     return await resumeSessionById(accessor, sessionId);
   } finally {
     if (getLiveSessionById(accessor, sessionId) === undefined) locks.release(sessionId);

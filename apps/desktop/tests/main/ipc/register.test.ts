@@ -304,6 +304,7 @@ vi.mock('../../../src/main/system/open-in', () => ({
   listAvailableOpenInApps: mocks.listAvailableOpenInApps,
   openInApp: mocks.openInApp,
   openRemoteInApp: mocks.openRemoteInApp,
+  pathOrAliasExists: () => false,
 }));
 vi.mock('../../../src/main/release/updater', () => ({
   getUpdateAutoDownload: vi.fn(() => false),
@@ -412,6 +413,7 @@ const prPreviewMocks = vi.hoisted(() => ({
     update: null,
   })),
   startPrPreview: vi.fn(async () => ({ status: 'cancelled' as const })),
+  openPrPreviewWindow: vi.fn(async () => ({ status: 'cancelled' as const })),
   cancelPrPreviewDownload: vi.fn(),
   exitPrPreview: vi.fn(async () => ({ status: 'relaunching' as const })),
   dismissPrPreviewRollbackNotice: vi.fn(),
@@ -567,6 +569,38 @@ describe('theme', () => {
     listener(IPC.theme)({}, 'dark');
     listener(IPC.theme)({}, 'sepia');
     expect(mocks.setColorScheme.mock.calls).toEqual([['dark']]);
+  });
+});
+
+describe('renderer track bridge', () => {
+  it('forwards partial worktree_manage_viewed telemetry and drops invalid buckets', () => {
+    listener(IPC.track)({}, 'worktree_manage_viewed', {
+      project_count: 1,
+      worktree_count: 3,
+      total_size_bucket: 'unknown',
+      total_size_partial: true,
+      disk_reminder_shown: true,
+    });
+    listener(IPC.track)({}, 'worktree_manage_viewed', {
+      project_count: 1,
+      worktree_count: 3,
+      total_size_bucket: '5120mb',
+      total_size_partial: true,
+      disk_reminder_shown: true,
+    });
+
+    expect(mocks.trackDesktopEvent.mock.calls).toEqual([
+      [
+        'worktree_manage_viewed',
+        {
+          project_count: 1,
+          worktree_count: 3,
+          total_size_bucket: 'unknown',
+          total_size_partial: true,
+          disk_reminder_shown: true,
+        },
+      ],
+    ]);
   });
 });
 
@@ -1575,6 +1609,13 @@ describe('prPreview and runtimeEnvironment IPC sender guards', () => {
     expect(await handler(IPC.prPreviewStart)({ sender: {} }, '5970')).toEqual({ status: 'unavailable' });
     expect(prPreviewMocks.startPrPreview).not.toHaveBeenCalled();
 
+    expect(await handler(IPC.prPreviewOpenWindow)({ sender: {} }, '5970')).toEqual({ status: 'unavailable' });
+    expect(prPreviewMocks.openPrPreviewWindow).not.toHaveBeenCalled();
+    expect(await handler(IPC.prPreviewOpenWindow)({ sender: mainWebContents }, 999)).toMatchObject({ status: 'error', code: 'invalid-pr' });
+    await handler(IPC.prPreviewOpenWindow)({ sender: mainWebContents }, '5970');
+    expect(prPreviewMocks.openPrPreviewWindow).toHaveBeenCalledOnce();
+    expect(mocks.shouldBlockRelaunch).not.toHaveBeenCalled();
+
     expect(await handler(IPC.prPreviewStart)({ sender: mainWebContents }, 999)).toMatchObject({ status: 'error', code: 'invalid-pr' });
     await handler(IPC.prPreviewStart)({ sender: mainWebContents }, '5970');
     expect(prPreviewMocks.startPrPreview).toHaveBeenCalledOnce();
@@ -1596,6 +1637,33 @@ describe('prPreview and runtimeEnvironment IPC sender guards', () => {
     expect(await handler(IPC.runtimeEnvironmentSave)({ sender: mainWebContents }, { enabled: false, rawJson })).toMatchObject({ status: 'saved' });
     expect(await handler(IPC.runtimeEnvironmentSave)({ sender: mainWebContents }, { enabled: true, rawJson })).toMatchObject({ status: 'relaunching' });
     expect(mocks.shouldBlockRelaunch).toHaveBeenCalledTimes(3);
+  });
+
+  it('allows main-window PR preview IPC in packaged Preview builds while keeping stable and foreign senders blocked', async () => {
+    const { app } = await import('electron');
+    Object.defineProperty(app, 'isPackaged', { value: true, configurable: true });
+    vi.mocked(app.getVersion).mockReturnValue('1.9.0-preview.123.1.g12345678');
+    try {
+      const mainWebContents = {};
+      mocks.getMainWindow.mockReturnValue({ isDestroyed: () => false, webContents: mainWebContents });
+
+      expect(await handler(IPC.prPreviewStart)({ sender: mainWebContents }, '5970')).toEqual({ status: 'cancelled' });
+      expect(prPreviewMocks.startPrPreview).toHaveBeenCalledTimes(1);
+      expect(await handler(IPC.prPreviewOpenWindow)({ sender: mainWebContents }, '5970')).toEqual({ status: 'cancelled' });
+      expect(prPreviewMocks.openPrPreviewWindow).toHaveBeenCalledTimes(1);
+
+      expect(await handler(IPC.prPreviewStart)({ sender: {} }, '5970')).toEqual({ status: 'unavailable' });
+      expect(prPreviewMocks.startPrPreview).toHaveBeenCalledTimes(1);
+
+      vi.mocked(app.getVersion).mockReturnValue('1.9.0');
+      expect(await handler(IPC.prPreviewStart)({ sender: mainWebContents }, '5970')).toEqual({ status: 'unavailable' });
+      expect(await handler(IPC.prPreviewOpenWindow)({ sender: mainWebContents }, '5970')).toEqual({ status: 'unavailable' });
+      expect(prPreviewMocks.startPrPreview).toHaveBeenCalledTimes(1);
+      expect(prPreviewMocks.openPrPreviewWindow).toHaveBeenCalledTimes(1);
+    } finally {
+      Reflect.deleteProperty(app, 'isPackaged');
+      vi.mocked(app.getVersion).mockReturnValue('0.0.0-canary');
+    }
   });
 
   it('registers the host-menu PR preview exit handler against the active bundle relaunch guard', async () => {

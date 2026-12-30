@@ -1,33 +1,58 @@
 import type { PluginSummary } from '@moonshot-ai/kimi-code-sdk';
 
+import { t, type LocalizedText } from '#/tui/i18n';
+
 type PluginSourceSummary = Partial<PluginSummary> &
   Pick<PluginSummary, 'source' | 'originalSource' | 'github'>;
 
-export const OFFICIAL_BADGE = 'official';
-export const CURATED_BADGE = 'curated';
-export const THIRD_PARTY_BADGE = 'third-party';
-export const MANAGED_BADGE = 'managed';
-
 export type PluginTrustLabel = 'official' | 'curated' | 'third-party' | 'managed';
+
+export const PLUGIN_TRUST_NAMES: Readonly<Record<PluginTrustLabel, LocalizedText>> = {
+  official: { en: 'official', zh: '官方' },
+  curated: { en: 'curated', zh: '精选' },
+  'third-party': { en: 'third-party', zh: '第三方' },
+  managed: { en: 'managed', zh: '由组织管理' },
+};
 
 const CODE_CDN_HOSTS = new Set(['code.kimi.com', 'code.kimi.ai']);
 const CONTENT_CDN_HOSTS = new Set(['cdn.kimi.com', 'cdn.kimi.ai']);
 
-export function formatPluginSourceLabel(plugin: PluginSourceSummary): string {
-  if (plugin.managed === true) return 'organization-managed';
-  if (plugin.source === 'github' && plugin.github !== undefined) {
-    return `github ${plugin.github.owner}/${plugin.github.repo}@${plugin.github.ref.value}`;
+export function pluginSourceKindName(source: PluginSummary['source']): string {
+  switch (source) {
+    case 'local-path':
+      return t({ en: 'local-path', zh: '本地路径' });
+    case 'zip-url':
+      return t({ en: 'zip-url', zh: 'ZIP 链接' });
+    case 'github':
+    case 'git':
+      return source;
   }
-  if (plugin.source === 'git') {
-    return plugin.originalSource === undefined
-      ? 'git'
-      : `git ${formatGitRepoLabel(plugin.originalSource)}`;
+}
+
+export function describePluginSource(plugin: PluginSourceSummary): {
+  readonly name: string;
+  readonly viaHost: boolean;
+} {
+  if (plugin.managed === true) {
+    return { name: t({ en: 'organization-managed', zh: '组织提供' }), viaHost: false };
+  }
+  if (plugin.source === 'github' && plugin.github !== undefined) {
+    const { owner, repo, ref } = plugin.github;
+    return { name: `github ${owner}/${repo}@${ref.value}`, viaHost: false };
+  }
+  if (plugin.source === 'git' && plugin.originalSource !== undefined) {
+    return { name: `git ${formatGitRepoLabel(plugin.originalSource)}`, viaHost: false };
   }
   if (plugin.source === 'zip-url' && plugin.originalSource !== undefined) {
     const host = hostFromUrl(plugin.originalSource);
-    if (host !== undefined) return `via ${host}`;
+    if (host !== undefined) return { name: host, viaHost: true };
   }
-  return plugin.source;
+  return { name: pluginSourceKindName(plugin.source), viaHost: false };
+}
+
+export function formatPluginSourceLabel(plugin: PluginSourceSummary): string {
+  const { name, viaHost } = describePluginSource(plugin);
+  return viaHost ? t({ en: `via ${name}`, zh: `来自 ${name}` }) : name;
 }
 
 export function pluginTrustLabel(plugin: PluginSourceSummary): PluginTrustLabel {

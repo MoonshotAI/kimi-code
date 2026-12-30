@@ -21,9 +21,10 @@ const prPreview = usePrPreview();
 const prInputRef = ref<InstanceType<typeof Input> | null>(null);
 const prInput = ref('');
 const errorMessage = ref<string | null>(null);
+const successMessage = ref<string | null>(null);
 const exiting = ref(false);
 
-const activeUpdate = computed(() => (prPreview.active.value === null ? null : prPreview.update.value));
+const activeUpdate = computed(() => (prPreview.extraWindow.value || prPreview.active.value === null ? null : prPreview.update.value));
 const canUpdateCurrentInPlace = computed(
   () => prInput.value.trim() === '' && activeUpdate.value?.phase === 'ready' && prPreview.active.value !== null,
 );
@@ -33,6 +34,7 @@ watch(
   (isOpen) => {
     if (!isOpen) return;
     errorMessage.value = null;
+    successMessage.value = null;
     void prPreview.refreshState().then(() => prPreview.checkUpdate());
   },
   { immediate: true },
@@ -53,6 +55,7 @@ watch(
 
 watch(prInput, () => {
   errorMessage.value = null;
+  successMessage.value = null;
 });
 
 function formatBytes(bytes: number): string {
@@ -123,16 +126,32 @@ const progressText = computed<string>(() => {
 });
 
 async function submitPreview(): Promise<void> {
+  if (prPreview.extraWindow.value) return openExtraWindow();
   if (prPreview.busy.value) return;
   const typed = prInput.value.trim();
   const value = typed !== '' ? typed : canUpdateCurrentInPlace.value ? String(prPreview.active.value!.pr) : '';
   if (value === '') return;
   errorMessage.value = null;
+  successMessage.value = null;
   const result = await prPreview.start(value);
   if (result.status === 'error') {
     errorMessage.value = formatFailure(result.code, result.message, result.detail);
   } else if (result.status === 'relaunching') {
     emit('update:open', false);
+  }
+}
+
+async function openExtraWindow(): Promise<void> {
+  if (prPreview.busy.value) return;
+  const value = prInput.value.trim();
+  if (value === '') return;
+  errorMessage.value = null;
+  successMessage.value = null;
+  const result = await prPreview.openWindow(value);
+  if (result.status === 'error') {
+    errorMessage.value = formatFailure(result.code, result.message, result.detail);
+  } else if (result.status === 'opened') {
+    successMessage.value = t('settings.prPreviewOpenWindowSuccess', { pr: result.info.pr, sha: result.info.shortSha });
   }
 }
 
@@ -215,6 +234,10 @@ function openPullInBrowser(prNumber: number): void {
         {{ errorMessage }}
       </p>
 
+      <p v-if="successMessage !== null" class="prp-success" role="status">
+        {{ successMessage }}
+      </p>
+
       <div class="prp-actions">
         <Button
           v-if="prPreview.active.value !== null"
@@ -224,26 +247,37 @@ function openPullInBrowser(prNumber: number): void {
           :disabled="prPreview.busy.value"
           @click="onExitPreview"
         >
-          {{ t('settings.prPreviewExitBtn') }}
+          {{ prPreview.extraWindow.value ? t('settings.prPreviewCloseWindowBtn') : t('settings.prPreviewExitBtn') }}
         </Button>
-        <Button
-          v-if="prPreview.busy.value"
-          class="prp-submit"
-          variant="secondary"
-          type="button"
-          @click="prPreview.cancel()"
-        >
-          {{ t('settings.prPreviewCancelBtn') }}
-        </Button>
-        <Button
-          v-else
-          class="prp-submit"
-          variant="primary"
-          type="submit"
-          :disabled="prInput.trim() === '' && !canUpdateCurrentInPlace"
-        >
-          {{ canUpdateCurrentInPlace ? t('settings.prPreviewModalUpdateBtn') : t('settings.prPreviewApplyBtn') }}
-        </Button>
+        <div class="prp-submit-group">
+          <Button
+            :variant="prPreview.extraWindow.value && !prPreview.busy.value ? 'primary' : 'secondary'"
+            type="button"
+            :title="t('settings.prPreviewOpenWindowTip')"
+            :disabled="prPreview.busy.value || prInput.trim() === ''"
+            @click="openExtraWindow"
+          >
+            {{ t('settings.prPreviewOpenWindowBtn') }}
+          </Button>
+          <Button
+            v-if="prPreview.busy.value"
+            class="prp-submit"
+            variant="secondary"
+            type="button"
+            @click="prPreview.cancel()"
+          >
+            {{ t('settings.prPreviewCancelBtn') }}
+          </Button>
+          <Button
+            v-else-if="!prPreview.extraWindow.value"
+            class="prp-submit"
+            variant="primary"
+            type="submit"
+            :disabled="prInput.trim() === '' && !canUpdateCurrentInPlace"
+          >
+            {{ canUpdateCurrentInPlace ? t('settings.prPreviewModalUpdateBtn') : t('settings.prPreviewApplyBtn') }}
+          </Button>
+        </div>
       </div>
     </form>
   </Dialog>
@@ -329,6 +363,14 @@ function openPullInBrowser(prNumber: number): void {
   line-height: var(--leading-normal);
 }
 
+.prp-success {
+  margin: 0;
+  color: var(--color-success);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+}
+
 .prp-actions {
   display: flex;
   align-items: center;
@@ -336,7 +378,10 @@ function openPullInBrowser(prNumber: number): void {
   padding-top: var(--space-1);
 }
 
-.prp-submit {
+.prp-submit-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
   margin-inline-start: auto;
 }
 </style>

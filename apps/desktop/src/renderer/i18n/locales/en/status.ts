@@ -50,6 +50,7 @@ export default {
   cacheNote:
     'Note: Switching models or thinking effort invalidates the existing prompt cache. Start a new chat to avoid extra token costs.',
   recentModels: 'Recently used',
+  moreModels: 'More models',
   searchModels: 'Search models',
   searchResults: 'Search results',
   noMatchingModels: 'No matching models',

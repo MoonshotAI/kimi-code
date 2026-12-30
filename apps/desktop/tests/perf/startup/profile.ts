@@ -124,7 +124,7 @@ export async function seedProfile(app: string, profile: Profile, sessions: numbe
   await model.listen();
   let desktop: ReturnType<typeof launchDesktop> | undefined;
   try {
-    await writeKimiConfig(profile.home, { ...fakeModelConfig(model), defaultPermissionMode: 'yolo' });
+    await writeKimiConfig(profile.home, { ...fakeModelConfig(model), defaultPermissionMode: 'yolo', promptPrediction: { enabled: false } });
     await writeFile(join(profile.home, 'ui-preferences.json'), JSON.stringify({ version: 1, revision: 1, values: { 'onboarding.completed': true } }));
     await writeFile(join(profile.userData, 'ui-state.json'), JSON.stringify({ firstLaunchReported: true, onboarded: true }));
     const run = launchDesktop(app, profile);

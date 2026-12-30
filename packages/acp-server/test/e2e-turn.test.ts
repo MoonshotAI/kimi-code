@@ -107,10 +107,10 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     homeDir = await mkdtemp(join(tmpdir(), 'acp-e2e-turn-'));
     model = createFakeModel();
     await model.listen();
-    await writeKimiConfig(homeDir, {
+    await writeKimiConfig(homeDir,{ ...{
       ...fakeModelConfig(model, { type: protocol, capabilities: imageInput ? ['image_in'] : undefined }),
       ...defaults,
-    });
+    }, promptPrediction: { enabled: false } });
     client = await createTestClient({ homeDir });
     await client.send('initialize', { protocolVersion: 1, clientCapabilities });
     if (clientCapabilities['terminal'] === true) installTerminalClient(client);
@@ -406,7 +406,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     }
   }, 30_000);
 
-  it('rejects invalid _session/steering params and unknown sessions with invalidParams', async () => {
+  it('rejects invalid _session/steering params with invalidParams and unknown sessions with resourceNotFound', async () => {
     const c = await boot();
     const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as { sessionId: string };
 
@@ -415,7 +415,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     ).rejects.toThrow(/-32602/);
     await expect(
       c.send('_session/steering', { sessionId: 'session_missing', prompt: [{ type: 'text', text: 'hi' }] }),
-    ).rejects.toThrow(/-32602/);
+    ).rejects.toThrow(/-32002/);
   }, 30_000);
 
   it('replays a file tool card at the session directory, even when the editor loads the session through a link to it', async () => {
@@ -689,7 +689,8 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     };
     expect(elicitation.mode).toBe('form');
     expect(elicitation.toolCallId).toContain('call_q');
-    expect(elicitation.requestedSchema?.required).toEqual(['q0', 'q1']);
+    expect(elicitation.requestedSchema?.required).toBeUndefined();
+    expect(Object.keys(elicitation.requestedSchema?.properties ?? {})).toEqual(['q0', 'q0_other', 'q1', 'q1_other']);
     expect(elicitation.requestedSchema?.properties?.['q0']?.type).toBe('string');
     expect(elicitation.requestedSchema?.properties?.['q1']?.type).toBe('array');
 
@@ -971,7 +972,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     expect(replayedUpdates).toHaveLength(1);
     expect(replayedUpdates[0]?.content).toEqual(
       expect.arrayContaining([
-        { type: 'content', content: { type: 'text', text: '[image_url]' } },
+        { type: 'content', content: { type: 'image', mimeType: 'image/png', data: solidPngBase64(1, 1) } },
       ]),
     );
     expect(JSON.stringify(replayedUpdates)).not.toContain('"source"');
@@ -1122,11 +1123,12 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
 
     const step1 = updates.filter((u) => u.toolCallId === '0:call_step1');
     expect(step1[0]).toMatchObject({ sessionUpdate: 'tool_call', status: 'pending', title: 'Bash' });
-    expect(step1.at(-1)).toMatchObject({
+    expect(step1.at(-2)).toMatchObject({
       sessionUpdate: 'tool_call_update',
       status: 'in_progress',
       content: [{ type: 'content', content: { type: 'text', text: '{"command":"echo hi"}' } }],
     });
+    expect(step1.at(-1)).toEqual({ sessionUpdate: 'tool_call_update', toolCallId: '0:call_step1', status: 'failed' });
     expect(updates.filter((u) => u.toolCallId === '0:call_step2')).toHaveLength(1);
   }, 30_000);
 
@@ -1460,7 +1462,7 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
     homeDir = await mkdtemp(join(tmpdir(), 'acp-builtin-'));
     model = createFakeModel();
     await model.listen();
-    await writeKimiConfig(homeDir, fakeModelConfig(model, { type: 'openai' }));
+    await writeKimiConfig(homeDir,{ ...fakeModelConfig(model, { type: 'openai' }), promptPrediction: { enabled: false } });
     client = await createTestClient({ homeDir });
     await client.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
     return client;
@@ -1525,7 +1527,7 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
 
     const { chunk, stopReason } = await runSlash(c, sessionId, '/help');
     expect(stopReason).toBe('end_turn');
-    for (const name of ['compact', 'status', 'usage', 'mcp', 'tasks', 'help']) {
+    for (const name of ['compact', 'undo', 'status', 'usage', 'mcp', 'tasks', 'help']) {
       expect(chunk).toContain(`/${name}`);
     }
     expect(model!.requests().length).toBe(0);
@@ -1714,7 +1716,7 @@ describe('acp-server terminal reverse-RPC (clientCapabilities.terminal)', () => 
     homeDir = await mkdtemp(join(tmpdir(), 'acp-terminal-'));
     model = createFakeModel();
     await model.listen();
-    await writeKimiConfig(homeDir, { ...fakeModelConfig(model, { type: 'openai' }), ...defaults });
+    await writeKimiConfig(homeDir,{ ...{ ...fakeModelConfig(model, { type: 'openai' }), ...defaults }, promptPrediction: { enabled: false } });
     client = await createTestClient({ homeDir });
     await client.send('initialize', { protocolVersion: 1, clientCapabilities });
     return client;

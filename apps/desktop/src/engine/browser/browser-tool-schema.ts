@@ -153,7 +153,7 @@ function operationsUsing(field: string): { requiredIn: BrowserOperation[]; choic
   return { requiredIn, choiceIn, optionalIn };
 }
 
-function describeUsage(field: string): string {
+function describeUsage(field: string, branches: SchemaNode[]): string {
   const { requiredIn, choiceIn, optionalIn } = operationsUsing(field);
   const sentences: string[] = [];
   if (requiredIn.length > BROWSER_OPERATIONS.length / 2) {
@@ -165,6 +165,25 @@ function describeUsage(field: string): string {
     sentences.push(`Supply exactly one of ${[...new Set(BROWSER_OPERATION_PARAMETERS[operation].alternatives.flat())].join(', ')} for ${operation}.`);
   }
   if (optionalIn.length > 0) sentences.push(`Optional for ${optionalIn.join(', ')}.`);
+  for (const operation of BROWSER_OPERATIONS) {
+    const { alternatives, optional } = BROWSER_OPERATION_PARAMETERS[operation];
+    if (alternatives.length < 2 || alternatives.every(fields => fields.length > 0) || !optional.includes(field)) continue;
+    const own = branches.filter(branch => properties(branch)['operation']?.['const'] === operation);
+    const accepts = (branch: SchemaNode, key: string): boolean => {
+      const property = properties(branch)[key];
+      return property !== undefined && !('not' in property);
+    };
+    const target = own.filter(branch => accepts(branch, field));
+    const conflicts = [...new Set(own.flatMap(branch => Object.keys(properties(branch))))]
+      .filter(key => !['protocol', 'operation', field].includes(key) && target.every(branch => !accepts(branch, key)));
+    if (conflicts.length === 0) continue;
+    const list = conflicts.length > 1 ? `${conflicts.slice(0, -1).join(', ')} or ${conflicts.at(-1)}` : conflicts[0];
+    if (alternatives.some(fields => fields.includes(field))) {
+      sentences.push(`On ${operation}, pass ${field} from nextCursor without ${list}.`);
+    } else {
+      sentences.push(`On ${operation}, omit ${field} when passing ${list}.`);
+    }
+  }
   return sentences.join(' ');
 }
 
@@ -202,7 +221,7 @@ function buildBrowserRunToolSchema(): BrowserRunToolSchema {
     const notes = [
       node['description'],
       describeRanges(branches, field),
-      describeUsage(field),
+      describeUsage(field, branches),
     ].filter((note): note is string => typeof note === 'string' && note.length > 0);
     node['description'] = notes.join(' ');
   }

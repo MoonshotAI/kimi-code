@@ -1,3 +1,4 @@
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 
 const CSI_PATTERN = /\u001B\[[0-9:;<=>?]*[ -/]*[@-~]/g;
@@ -29,11 +30,11 @@ export function formatBashOutputForDisplay(stdout: string, stderr: string, isErr
     if (cleanStderr.length > 0) {
       parts.push(isError ? currentTheme.fg('error', cleanStderr) : dim(cleanStderr));
     }
-    return parts.length > 0 ? parts.join('\n') : dim('(no output)');
+    return parts.length > 0 ? parts.join('\n') : dim(t({ en: '(no output)', zh: '（无输出）' }));
   } catch {
     const plain = [sanitizeShellOutput(String(stdout ?? '')), sanitizeShellOutput(String(stderr ?? ''))]
       .filter((s) => s.length > 0)
       .join('\n');
-    return plain.length > 0 ? plain : '(no output)';
+    return plain.length > 0 ? plain : t({ en: '(no output)', zh: '（无输出）' });
   }
 }

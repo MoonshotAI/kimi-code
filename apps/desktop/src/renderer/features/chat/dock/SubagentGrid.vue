@@ -222,13 +222,36 @@ const emit = defineEmits<TaskListEmits>();
 .sg-cancel:hover:not(:disabled) {
   color: var(--color-danger);
 }
-@media (hover: none) {
+@media (hover: none), (max-width: 640px) {
+  .sg-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sg-name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    line-height: var(--leading-caption);
+  }
+  .sg-time {
+    flex: none;
+  }
   .sg-cancel {
-    top: 0;
-    right: 0;
+    top: var(--space-2);
+    right: var(--space-2);
     width: var(--touch-target-min);
     height: var(--touch-target-min);
+    border-radius: var(--radius-md);
+    background: var(--color-hover);
     opacity: 1;
+  }
+  .sg-cancel :deep(svg) {
+    width: var(--p-ic-dock);
+    height: var(--p-ic-dock);
+  }
+  .sg-card:has(.sg-cancel) .sg-top {
+    padding-right: calc(var(--touch-target-min) + var(--space-2));
   }
 }
 </style>

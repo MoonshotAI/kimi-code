@@ -197,7 +197,7 @@ describe('filtering in the session management page', () => {
     expect(document.activeElement).toBe(search);
     typeInto(search, ' DO ');
     await settle();
-    expect(within(menu).getAllByRole('button').map((item) => item.textContent!.trim())).toEqual(['Select all', 'docs']);
+    expect([...menu.querySelectorAll('.ui-menu-item')].map((item) => item.textContent!.trim())).toEqual(['Select all', 'docs']);
     typeInto(search, 'nothing');
     await settle();
     expect(within(menu).getByText('No matching projects')).toBeTruthy();

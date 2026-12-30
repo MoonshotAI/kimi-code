@@ -154,6 +154,7 @@ function fakeSession(overrides: Record<string, unknown>) {
       return () => listeners.delete(listener);
     },
     prompt: async () => {},
+    predictNextPrompt: async () => null,
     getStatus: async () => ({
       model: 'k2',
       thinkingEffort: 'off',
@@ -188,7 +189,7 @@ function fakeSession(overrides: Record<string, unknown>) {
 
 function fakeHarness(session: unknown, experimental: readonly string[]) {
   return {
-    getConfig: async () => ({ models: { k2: { model: 'moonshot-v1', maxContextSize: 100 } } }),
+    getConfig: async () => ({ models: { k2: { model: 'moonshot-v1', maxContextSize: 100 } }, promptPrediction: { enabled: false } }),
     resolveSessionEnvironment: async () => ({ environmentId: 'local', cwd: undefined }),
     resolveWorkLocation: async (cwd: string) => ({ cwd, projectRoot: cwd, isGitRepo: true }),
     getWorkspaceAdditionalDirs: async () => [],
@@ -1255,6 +1256,7 @@ export const SCENARIOS: readonly Scenario[] = [
         kind: 'assistant',
         renderMode: 'plain',
         content: '✓ Goal complete\nWorked 2 turns',
+        goalData: { kind: 'completion' },
       });
       await screen.submit('/goal');
       await screen.checkpoint('markers and status');

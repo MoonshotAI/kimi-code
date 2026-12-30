@@ -1,4 +1,4 @@
-import type { SessionConfigOption, SessionConfigSelectOption } from '@agentclientprotocol/sdk';
+import type { SessionConfigOption, SessionConfigSelectOption, SessionMode } from '@agentclientprotocol/sdk';
 
 import { ACP_MODES, type AcpModeId } from './modes';
 import type { AcpModelEntry } from './model-catalog';
@@ -54,8 +54,8 @@ function thinkingOptionName(value: string): string {
   return `Thinking ${value.charAt(0).toUpperCase()}${value.slice(1)}`;
 }
 
-export function buildModeOption(currentModeId: AcpModeId): SessionConfigOption {
-  const options: SessionConfigSelectOption[] = ACP_MODES.map((mode) => ({
+export function buildModeOption(currentModeId: AcpModeId, modes: readonly SessionMode[] = ACP_MODES): SessionConfigOption {
+  const options: SessionConfigSelectOption[] = modes.map((mode) => ({
     value: mode.id,
     name: mode.name,
     description: mode.description,
@@ -75,6 +75,7 @@ export function buildSessionConfigOptions(
   currentBaseModelId: string,
   currentThinkingLevel: string,
   currentModeId: AcpModeId,
+  modes: readonly SessionMode[] = ACP_MODES,
 ): SessionConfigOption[] {
   const currentModelEntry = models.find((m) => m.id === currentBaseModelId);
   const showThinking = currentModelEntry?.thinkingSupported === true;
@@ -84,6 +85,6 @@ export function buildSessionConfigOptions(
     const level = alwaysThinking && currentThinkingLevel === 'off' ? 'on' : currentThinkingLevel;
     out.push(buildThinkingOption(level, alwaysThinking, currentModelEntry?.supportEfforts));
   }
-  out.push(buildModeOption(currentModeId));
+  out.push(buildModeOption(currentModeId, modes));
   return out;
 }

@@ -15,7 +15,7 @@ export const experimentalFeatureStateSchema = z.object({
   id: z.string(),
   title: z.string(),
   description: z.string(),
-  stage: z.enum(['experimental', 'beta', 'ga']),
+  stage: z.enum(['experimental', 'beta', 'canary', 'ga']),
   effectTiming: z.enum(['immediate', 'next-session', 'restart']),
   env: z.string(),
   enabled: z.boolean(),
