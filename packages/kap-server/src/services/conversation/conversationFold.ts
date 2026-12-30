@@ -268,7 +268,7 @@ export function reduceConversationFrame(
         }
         return;
       }
-      finishToolCall(state, found, result.content, result.isError, result.note, time);
+      finishToolCall(state, found, result.content, result.isError, result.note, time, false);
       return;
     }
     case 'llm.ended':
@@ -1314,9 +1314,10 @@ function finishToolCall(
   isError: boolean,
   note: string | undefined,
   time: number,
+  useProvisionalCancel = true,
 ): void {
   if (found.item.status === 'ended') return;
-  const cancelled = state.provisionalEnds[found.turn.turn_id]?.outcome === 'interrupted';
+  const cancelled = useProvisionalCancel && state.provisionalEnds[found.turn.turn_id]?.outcome === 'interrupted';
   endToolCall(found.item, output, !isError ? 'completed' : cancelled ? 'interrupted' : 'failed', note, time);
   refreshTool(state, found.item);
 }
