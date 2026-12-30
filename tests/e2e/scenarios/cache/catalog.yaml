@@ -453,6 +453,9 @@ entries:
       - kind: kap
         test: tests/scenarios/prompt-cache.test.ts
         case: keeps every main request and every request of a subagent on the prompt cache prefix through a retry, compaction, a restart, an automatic compaction and a subagent
+      - kind: engine
+        test: packages/agent-core-v2/test/integration/conversation/subagent-restriction.test.ts
+        case: applies subagent restrictions uniformly to task subagents on restricted models across steps
 
   - id: D8
     operation: A background task finishes while the editor waits between prompts
@@ -467,6 +470,9 @@ entries:
     coverage:
       - kind: explicit
         test: tests/e2e/scenarios/cache/side-question-keeps-the-prefix.spec.ts
+      - kind: engine
+        test: packages/agent-core-v2/test/integration/conversation/subagent-restriction.test.ts
+        case: keeps /btw side-question requests on the main conversation prefix for restricted and unrestricted models
 
   - id: D10
     operation: The model service rejects a request because of its message structure, and the product retries it with a strictly repaired history
@@ -566,6 +572,12 @@ entries:
       - kind: engine
         test: packages/agent-core-v2/test/integration/conversation/subagent-restriction.test.ts
         case: keeps each model request prefix identical across turns and when switching between models and back
+      - kind: engine
+        test: packages/agent-core-v2/test/integration/conversation/subagent-restriction.test.ts
+        case: keeps /btw side-question requests on the main conversation prefix for restricted and unrestricted models
+      - kind: engine
+        test: packages/agent-core-v2/test/integration/conversation/subagent-restriction.test.ts
+        case: applies subagent restrictions uniformly to task subagents on restricted models across steps
 
   - id: F1
     operation: Two clients follow the same session
@@ -628,7 +640,7 @@ sources:
   - kind: resolver
     name: subagent-restriction
     affects: request
-    entries: [E10]
+    entries: [D7, D9, E10]
 
   - kind: resolver
     name: tool-select
