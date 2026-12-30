@@ -38,6 +38,11 @@ export interface TerminalProcessOptions {
   readonly rows: number;
 }
 
+export type ShellOptions = Pick<TerminalProcessOptions, 'label' | 'cwd' | 'env' | 'logDir' | 'fetchStubs' | 'columns' | 'rows'> & {
+  readonly shell: string;
+  readonly line: string;
+};
+
 export interface TerminalExit {
   readonly code: number;
   readonly signal: number | undefined;
@@ -101,6 +106,13 @@ export class TerminalProcess {
     return new TerminalProcess(pty, options.label, networkLog, new VirtualTerminal(options.columns, options.rows));
   }
 
+  static async startShell({ shell, line, label, cwd, env, logDir, fetchStubs, columns, rows }: ShellOptions): Promise<TerminalProcess> {
+    const { spawn } = await loadNodePty();
+    const networkLog = join(logDir, `network-${randomUUID()}.log`);
+    const pty = spawn(shell, ['-c', line], { name: 'xterm-256color', cols: columns, rows, cwd, env: { ...env, ...networkGuardEnv(networkLog, fetchStubs) } });
+    return new TerminalProcess(pty, label, networkLog, new VirtualTerminal(columns, rows));
+  }
+
   get pid(): number {
     return this.pty.pid;
   }
@@ -126,6 +138,11 @@ export class TerminalProcess {
     );
     if ('exited' in outcome) throw new Error(`${this.label} exited before printing ${description}.\n${this.describe()}`);
     return outcome.line;
+  }
+
+  async rows(): Promise<readonly string[]> {
+    await this.screen.flush();
+    return this.screen.getScrollBuffer().map((row) => row.trimEnd());
   }
 
   interrupt(): void {

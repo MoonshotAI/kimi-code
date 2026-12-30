@@ -344,9 +344,10 @@ export function toolSummary(t: Translator, name: string, arg: string, full = fal
   if (computerUseTool) return computerUseToolSummary(t, computerUseTool, arg, full);
   const c = (s: string, max = SUMMARY_MAX): string => (full ? s.trim() : clip(s, max));
   try {
-    const d = parseToolArg(arg);
+    const parsed = parseToolArg(arg);
+    const d = parsed ?? parsePartialArg(arg);
     if (!full && isEmptyArg(arg, d)) return '';
-    const fallback = () => c(arg.replace(/^·\s*/, ''));
+    const fallback = () => (parsed === null && arg.trimStart().startsWith('{') ? '' : c(arg.replace(/^·\s*/, '')));
     if (!d) return fallback();
 
     switch (normalizeToolName(name)) {

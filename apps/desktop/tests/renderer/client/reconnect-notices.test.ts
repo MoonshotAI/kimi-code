@@ -6,6 +6,7 @@ import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/cl
 import { setEventConn } from '../../../src/renderer/client/stores/connection';
 import { warningsStore } from '../../../src/renderer/client/stores/warnings';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
+import './clientModulesLoaded';
 
 afterEach(() => {
   setEventConn(null);

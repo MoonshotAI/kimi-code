@@ -8,7 +8,9 @@ import type { PluginMarketplace } from './marketplace';
 import type {
   EnabledPluginSessionStart,
   EnabledPluginSystemPrompt,
+  ExportedPluginPackage,
   PluginAgentRoot,
+  PluginBackendRuntimeEntry,
   PluginCapabilities,
   PluginCommandDef,
   PluginInfo,
@@ -67,6 +69,11 @@ export interface ListPluginsInput {
 export interface GetPluginInfoInput {
   readonly id: string;
   readonly locale?: string;
+  readonly refreshLocalModifications?: boolean;
+}
+
+export interface ExportPluginPackageInput {
+  readonly id: string;
 }
 
 export type PreviewPluginInput =
@@ -95,6 +102,7 @@ export interface IPluginService {
   withMcpServersSuspended<T>(id: string, task: () => Promise<T>): Promise<T>;
   reconcileAvailability(marketplace: PluginMarketplace): Promise<void>;
   getPluginInfo(input: GetPluginInfoInput): Promise<PluginInfo>;
+  exportPluginPackage?(input: ExportPluginPackageInput): Promise<ExportedPluginPackage>;
   previewPlugin(input: PreviewPluginInput): Promise<PluginCapabilities>;
   listPluginCommands(): Promise<readonly PluginCommandDef[]>;
   checkUpdates(): Promise<readonly PluginUpdateStatus[]>;
@@ -107,6 +115,7 @@ export interface IPluginService {
   enabledMcpServers(): Promise<Record<string, McpServerConfig>>;
   enabledManagedMcpServers(): Promise<Record<string, McpServerConfig>>;
   mcpServerEntries(): Promise<readonly PluginMcpServerEntry[]>;
+  backendEntry?(pluginId: string): Promise<PluginBackendRuntimeEntry | undefined>;
   enabledHooks(): Promise<readonly HookDef[]>;
   enabledManagedHooks(): Promise<readonly HookDef[]>;
   hasLoadedSnapshot(): boolean;

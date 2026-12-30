@@ -4,9 +4,9 @@ import type { ConfigChangedEvent, ConfigDiagnostic } from '@moonshot-ai/agent-co
 import type { ModelsChangedEvent } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/model/model';
 import type { ProvidersChangedEvent } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/provider/provider';
 import type { ReloadSummary } from '@moonshot-ai/agent-core-v2/features/plugin/app/types';
-import type { IProviderDiscoveryService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/discovery';
+import type { IProviderDiscoveryService, RetiredModel } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/discovery';
 
-import { stringDeltaSchema } from '../helpers.js';
+import { allowMissing, stringDeltaSchema } from '../helpers.js';
 import { configDiagnosticSchema } from './config.js';
 import { refreshProviderModelsResponseSchema } from './providerDiscovery.js';
 import type { EventRegistration } from '../types.js';
@@ -40,6 +40,7 @@ export interface KlientEventPayloads {
   'config.diagnosticsChanged': readonly ConfigDiagnostic[];
   'kosong.providers.changed': ProvidersChangedEvent;
   'kosong.models.changed': ModelsChangedEvent;
+  'kosong.model.retired': RetiredModel;
   'plugins.reloaded': ReloadSummary;
   'session.archived': SessionArchivedPayload;
   'session.restored': SessionRestoredPayload;
@@ -52,8 +53,8 @@ export type KlientEventName = keyof KlientEventPayloads;
 const configChangedSchema = z.object({
   domain: z.string(),
   source: z.enum(['load', 'reload', 'set']),
-  value: z.unknown(),
-  previousValue: z.unknown(),
+  value: allowMissing(z.unknown()),
+  previousValue: allowMissing(z.unknown()),
 });
 
 const reloadSummarySchema = z.object({
@@ -105,6 +106,12 @@ export const globalEvents = {
     service: 'modelService',
     event: 'onDidChangeModels',
     schema: stringDeltaSchema,
+  },
+  'kosong.model.retired': {
+    kind: 'emitter',
+    service: 'providerDiscovery',
+    event: 'onDidRetireModel',
+    schema: z.object({ from: z.string(), to: z.string(), fromDisplayName: z.string() }),
   },
   'plugins.reloaded': {
     kind: 'emitter',

@@ -10,7 +10,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 
-import type { EnrichedTelemetryEvent, TelemetryPrimitive } from './types';
+import type { EnrichedTelemetryEvent, TelemetryPrimitive, TelemetrySendOptions } from './types';
 import { isTelemetryPrimitive } from './types';
 
 export const SERVER_EVENT_PREFIX = 'kfc_';
@@ -66,13 +66,13 @@ export class AsyncTransport {
     return trimmed === undefined || trimmed.length === 0 ? undefined : trimmed;
   }
 
-  async send(events: readonly EnrichedTelemetryEvent[], signal?: AbortSignal): Promise<void> {
+  async send(events: readonly EnrichedTelemetryEvent[], options: TelemetrySendOptions = {}): Promise<void> {
     const groups = groupByUserId(events, this.deviceId);
     for (const [index, group] of groups.entries()) {
       try {
-        await this.sendGroup(group, signal);
+        await this.sendGroup(group, options);
       } catch (error) {
-        if (isSendAborted(error, signal)) this.saveToDisk(groups.slice(index).flat());
+        if (isSendAborted(error, options.signal)) this.saveToDisk(groups.slice(index).flat());
         throw error;
       }
     }
@@ -80,7 +80,7 @@ export class AsyncTransport {
 
   private async sendGroup(
     events: readonly EnrichedTelemetryEvent[],
-    signal?: AbortSignal,
+    { signal, retry = true }: TelemetrySendOptions,
   ): Promise<void> {
     if (events.length === 0) return;
     const endpoint = this.resolvedEndpoint();
@@ -104,7 +104,7 @@ export class AsyncTransport {
           if (!(error instanceof TransientTelemetryError)) {
             break;
           }
-          const backoff = this.retryBackoffsMs[attempt];
+          const backoff = retry ? this.retryBackoffsMs[attempt] : undefined;
           if (backoff === undefined) break;
           await this.sleepImpl(backoff, signal);
         }

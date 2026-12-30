@@ -71,8 +71,13 @@ function onEditorKeydown(e: KeyboardEvent): void {
   cancel();
 }
 
+const coarsePointer =
+  typeof window !== 'undefined' &&
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(pointer: coarse)').matches;
+
 function onKeydown(e: KeyboardEvent): void {
-  if (isImeKeyEvent(e)) return;
+  if (isImeKeyEvent(e) || coarsePointer) return;
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
     void save();
@@ -145,6 +150,17 @@ function onKeydown(e: KeyboardEvent): void {
   display: flex;
   gap: var(--space-1-5);
   margin-left: auto;
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .goal-editor-footer {
+    flex-wrap: wrap;
+  }
+  .goal-editor-error {
+    flex-basis: 100%;
+  }
+  .goal-editor-actions :deep(.ui-button) {
+    min-height: var(--touch-target-min);
+  }
 }
 .goal-criterion {
   padding-top: var(--space-2);

@@ -18,7 +18,7 @@ TOML field names always use snake_case, for example `default_model` and `max_con
 
 ### When a section is invalid
 
-If a section fails validation, for example `rules` under `[permission]` is a string instead of a list of rules, Kimi Code ignores what that whole section now says and keeps running. Which values apply depends on when the section broke: if it was already invalid at startup, the section uses its defaults; if you break a section that was valid while Kimi Code is running, it keeps using the last valid version of that section until you fix the file. After a restart, a section that is still invalid uses its defaults. A warning names the section and the key at fault, such as `Ignored invalid config section [permission]: rules[0]: Invalid input: expected object, received string`. The terminal UI prints it in the conversation at startup and when you break the file while it is running; the desktop app and the web UI show it as a notice that stays until you close it.
+If a section fails validation, for example `rules` under `[permission]` is a string instead of a list of rules, Kimi Code ignores what that whole section now says and keeps running. Which values apply depends on when the section broke: if it was already invalid at startup, the section uses its defaults; if you break a section that was valid while Kimi Code is running, it keeps using the last valid version of that section until you fix the file. After a restart, a section that is still invalid uses its defaults. A warning names the section and the key at fault, such as `Ignored invalid config section [permission]: rules[0]: Invalid input: expected object, received string`. The terminal UI prints it in the conversation at startup and when you break the file while it is running; the desktop app and the web UI show it as a notice that stays until you close it; with `kimi acp`, your editor shows it in each session.
 
 ## Complete example
 
@@ -115,6 +115,7 @@ Fields in the config file fall into two categories: **top-level scalars** that d
 | [`thinking`](#thinking) | `table` | — | Default parameters for Thinking mode |
 | [`loop_control`](#loop-control) | `table` | — | Agent loop control parameters |
 | [`auto_review`](#auto-review) | `table` | — | Experimental LLM review in Ask When Needed and Never Ask modes |
+| [`prompt_prediction`](#prompt-prediction) | `table` | `{ enabled: true }` | Next-prompt suggestions shown as an input-box placeholder |
 | [`task`](#task) | `table` | — | Background task and Tower agent runtime parameters; `background` is the legacy section name |
 | [`tools`](#tools) | `table` | — | Global tool switch |
 | [`skills`](#skills) | `table` | — | Disable Skills by name or path |
@@ -193,6 +194,7 @@ Each entry in the `models` table defines a model alias (the name used in `defaul
 | `support_efforts` | `array<string>` | No | Thinking effort levels the model accepts; unsupported values fall back to `default_effort`, out-of-list values fail; managed refreshes may rewrite it (pin via overrides) |
 | `default_effort` | `string` | No | Default thinking effort for the model; managed and open-platform refreshes may rewrite it. Pin via [model overrides](#model-overrides) |
 | `off_effort` | `string` | No | Effort value sent on the wire to disable thinking (e.g. `none` for xai grok); the only way to actually stop reasoning on models that reason by default |
+| `fold` | `boolean` | No | When `true`, groups the model under the More models entry in the model selector and keeps it searchable; defaults to `false`, managed refreshes rewrite it |
 | `upgrade` | `object` | No | Custom-registry upgrade declaration (`model`, `migration_markdown`, and optional `retirement_at`); managed refreshes rewrite it |
 | `base_url` | `string` | No | Per-model endpoint override (written by catalog imports); takes precedence over the provider's `base_url`, only effective together with `protocol` |
 | `display_name` | `string` | No | Name shown in the UI; falls back to `model` when unset |
@@ -400,9 +402,11 @@ The official Anthropic SDK rejects non-streaming requests expected to run longer
 | --- | --- | --- | --- |
 | `max_steps_per_turn` | `integer` | — | Maximum steps per turn; unset or `0` means unlimited |
 | `max_attempts_per_step` | `integer` | `10` | Maximum total attempts for a failing step, including the initial attempt |
-| `reserved_context_size` | `integer` | — | Number of tokens reserved for model output; automatic compaction is triggered when the remaining context window falls below this value |
+| `reserved_context_size` | `integer` | — | Tokens reserved for model output. Applies only to positive values smaller than the window |
 | `compaction_trigger_ratio` | `number` | `0.85` | Context usage ratio that triggers automatic compaction; accepts values from `0.5` to `0.99` inclusive |
 | `compaction_max_attempts` | `integer` | `5` | Maximum total attempts for a failing compaction request, including the initial attempt |
+
+By default, automatic compaction starts when context usage reaches 85% of the window. If you also set `reserved_context_size`, compaction starts when usage reaches the ratio or the remaining space falls to the reserve, whichever happens first. To keep the previous 50,000-token reserve, set `reserved_context_size = 50000` under `[loop_control]`.
 
 `max_steps_per_turn` can be overridden by the `KIMI_LOOP_MAX_STEPS_PER_TURN` environment variable, `max_attempts_per_step` by `KIMI_LOOP_MAX_ATTEMPTS_PER_STEP`, and `compaction_trigger_ratio` by `KIMI_LOOP_COMPACTION_TRIGGER_RATIO`; all take higher priority than the config file. The former `KIMI_LOOP_MAX_RETRIES_PER_STEP` variable is deprecated but still honored (with a startup warning) when the new one is unset.
 
@@ -418,6 +422,8 @@ Retries only apply to transient failures: connection errors, timeouts, HTTP 429 
 | `effort` | `string` | — | Thinking effort for review requests; must be an effort the review model supports, or a configuration error is reported |
 | `timeout_ms` | `integer` | `30000` | Review deadline in milliseconds, from `1000` to `120000` |
 
+When no explicit permission rule applies, [trusted read-only MCP tools](../customization/mcp.md#trusting-read-only-tools) skip model review. The built-in desktop browser also skips review for device profiles, browser and tab state, and page text, element, and visual snapshots. Navigation, clicks, typing, uploads, browsing history, and download records still go through review.
+
 Only `Bash` and MCP tool calls that no explicit rule approves and static analysis cannot prove safe are reviewed, including unmatched dangerous commands and ordinary write commands; other built-in tools such as `Edit` and `Write` skip review and keep the current permission mode's static result. Calls approved by your `allow` rules, approved for this session, allowed by organization-managed policy, or statically proven read-only `Bash` commands run directly without built-in guard prompts or review. Organization-managed `ask` rules always prompt you directly and are never delegated to the reviewer. Your explicit `ask` rules also prompt you directly in Ask When Needed mode (even for dangerous commands); in Never Ask mode they are delegated to the reviewer instead. A reviewer `allow` lets the call run, and a reviewer `deny` rejects the call without running in both Ask When Needed and Never Ask modes so the main agent can continue. A reviewer `escalate` (when user intent or action scope is ambiguous), a configuration or authentication error, or a review model blocked by [managed policy](./managed-policy.md) asks for your confirmation in Ask When Needed mode; in Never Ask mode the tool returns an error without running so the main agent can choose a safer alternative or ask in its reply. If the review times out, Kimi Code silently falls back to each mode's normal permission handling (for example, `kimi -p` runs the call as usual); if the reviewer is temporarily unavailable due to rate limits, service errors, invalid output, or a request that exceeds the model window, Kimi Code shows a warning and falls back to each mode's normal permission handling.
 
 The reviewer receives the current organization-managed instructions in its system prompt, the current working directory, the current AGENTS.md snapshot, the user and parent instructions still in context after compaction (each user instruction carries up to the last 2,000 characters of the agent reply it answers), compaction summaries (used only to retain explicit boundaries, never to grant authorization), completed prior tool calls (including whether you approved them; `Edit` `old_string` values are capped at 3,000 characters while `new_string` is kept in full), and the pending tool's complete arguments and target Git working-tree status (probed only within the workspace and approved additional directories). Tool output text and media are not sent. A request that exceeds the model window fails that review.
@@ -428,6 +434,19 @@ Review requests resolve thinking effort independently of the main loop and globa
 [auto_review]
 model = "kimi-code/kimi-for-coding-highspeed"
 timeout_ms = 30000
+```
+
+## `prompt_prediction`
+
+`prompt_prediction` controls next-prompt suggestions after a main agent turn completes normally (shown as a placeholder in an empty input box). It is enabled by default. In the TUI press `Tab` or `→` to insert a suggestion; in the desktop app and web UI you can also toggle it under **Settings > Agent & Sessions > Composer** (same setting, applied immediately). Non-interactive mode (`kimi -p`) and cancelled, failed, or blocked turns do not produce suggestions.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `enabled` | `boolean` | `true` | Whether to predict the next prompt once a turn finishes and the session is idle; set to `false` to turn it off |
+
+```toml
+[prompt_prediction]
+enabled = false
 ```
 
 ## `token_counting`
@@ -523,7 +542,7 @@ Customizes how the agent identifies itself. Leave it unset and nothing changes.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `name` | `string` | — | Display name the agent calls itself in the system prompt (fills the `${product_name}` slot, including in your own `SYSTEM.md` and agent files) |
+| `name` | `string` | — | Display name the agent calls itself in the built-in system prompt (fills `${product_name}` in the built-in template; custom `SYSTEM.md` and agent files do not expand `${product_name}`) |
 | `slug` | `string` | derived from `name` | Machine identifier in protocol fields (`User-Agent` product token, MCP client name); derived from `name` when omitted: lowercased, non-alphanumeric runs folded to `-` |
 
 ```toml
@@ -650,7 +669,6 @@ tower = true
 
 [experimental.desktop]
 beta = false
-context_inspector = true
 notify_user = true
 ```
 
@@ -688,6 +706,8 @@ If the user `config.toml` cannot be read, parsed, or validated, sessions continu
 Project rules are read from `.kimi-code/local.toml` only in the local environment when the workspace is trusted, with an omitted `scope` defaulting to `project`. Remote project rules are not supported. Project rule changes take effect in a new session and are not hot-reloaded.
 
 You can also set `dangerous_command_guard = false` under `[permission]` to turn off every built-in guard confirmation policy entirely: dangerous commands, access to sensitive files such as `.env` or `id_rsa`, and access to git control paths no longer ask for confirmation in Always Ask and Ask When Needed mode (these policies are never active in Never Ask mode); the default is `true`. An environment variable `KIMI_CODE_DANGEROUS_COMMAND_GUARD=false` overrides the file setting. With all built-in guards off, only `ask` rules you configured yourself can still prompt in Ask When Needed mode; in Always Ask mode, tools that are not auto-approved continue to prompt as before. The hard block that stops `Read`/`Write`/`Edit` from touching secret files stays in effect. Use this switch only for environments that already gate commands outside the agent.
+
+To turn on the sensitive-file confirmation policy, set `sensitive_file_guard = true` under `[permission]` (default `false`, overridden by `KIMI_CODE_SENSITIVE_FILE_GUARD`). When enabled (and `dangerous_command_guard` is not `false`), direct file tools and Bash commands with literal sensitive operands or redirection targets (such as `cat .env` or `echo TOKEN=x > ~/.ssh/id_rsa`) ask for confirmation in Always Ask and Ask When Needed mode; explicit `allow` rules still take precedence. By default (or when set to `false`), these sensitive-file prompts are disabled while dangerous-command and git-control-path guards stay active, and the hard block that stops `Read`/`Write`/`Edit` from touching secret files stays in effect.
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -765,7 +785,7 @@ If the environment section is invalid, implicit session creation uses the last v
 | --- | --- | --- | --- |
 | `type` | `string` | Yes | `"ssh"` |
 | `host` | `string` | Yes | SSH host; spawned through the system `ssh`, so `~/.ssh/config` (user, port, key, `ProxyJump`, `ControlMaster`) applies |
-| `remoteBin` | `string` | No | Path to `kimi` on the target; defaults to `~/.kimi-code/bin/kimi` on POSIX and `~/.kimi-code/bin/kimi.exe` on Windows. Supports absolute paths with spaces, `~/` paths under the target account's home, or bare names on the target's `PATH`, such as `kimi` |
+| `remoteBin` | `string` | No | Path to `kimi` on the target. Supports absolute paths with spaces, `~/` paths under the target account's home, or bare names on the target's `PATH`, such as `kimi`. When unset on POSIX, checks `~/.kimi-code/bin/kimi`, `command -v kimi`, and common install directories in one SSH pass and caches the working path. On Windows it defaults to `~/.kimi-code/bin/kimi.exe` |
 | `defaultCwd` | `string` | No | Working-directory prefill when binding a session; not validated locally |
 
 ### Docker entries
@@ -816,6 +836,17 @@ remoteBin = "/root/.kimi-code/bin/kimi"
 defaultCwd = "/workspace"
 ```
 
+## When configuration changes take effect
+
+Different settings take effect at different times. With file watching enabled (the default: `[watch] enabled = true` and `KIMI_CODE_WATCH` not set to `false`), automatically detected changes apply without running `/reload`; when watching is disabled, run `/reload` after editing files externally. In all cases, the session's frozen top-level tool list and system prompt prefix are never rewritten in place; runtime tool and content changes are surfaced through reminders and on-demand `select_tools` loading.
+
+| Tier | Settings | How it applies |
+| --- | --- | --- |
+| On save (reconciled immediately) | `[[hooks]]`, `mcp.json` and plugin MCP toggles, `AGENTS.md`, skill directories, subagent `.md` files, `[permission]`, `default_permission_mode`, `[tools]`, `[watch]` | Applies automatically on save when watching is enabled. Hooks use the new index on the next trigger; MCP servers connect/disconnect automatically and announce tool changes on the next step; `AGENTS.md`, skill, and subagent changes notify the model on the next step (newly spawned subagents use the latest definitions); once a capability such as KimiCU finishes installing, its previously failed plugin MCP servers reconnect automatically |
+| Next step or next operation | `[mcp]` (timeouts and retry delays), `[loop_control]`, `[autoReview]`, `[token_counting]`, `[task]`, `[read]`, `[image]`, `[skills]`, `[subagent]`, `[swarm]` | Read at the next step's compaction check, the next connect/reconnect attempt, review, file read, image processing, or subagent dispatch |
+| New session (or explicit switch) only | `default_model`, `[providers]`, `[models]`, `[secondary_model]`, `[thinking]`, `defaultCwd`, plugin `sessionStart` hooks, and experimental flags scoped to new sessions | Used by newly created sessions. Existing sessions keep the model and working directory bound at startup; switch models explicitly with `/model`. Plugin `sessionStart` hooks run only in a new session |
+| Process restart required | `[database]`, `[services]`, runtime bindings in `[environments]`, and experimental flags that require a restart | Initialized when the process starts; exit and relaunch Kimi Code CLI after editing |
+
 ## `tui.toml`
 
 Alongside `config.toml`, the CLI keeps terminal-UI and client preferences in a companion `tui.toml` in the same directory (`~/.kimi-code/tui.toml`, or `$KIMI_CODE_HOME/tui.toml` when overridden). It is created with defaults on first run, and the interactive commands `/config`, `/theme`, and `/editor` write to it for you, so you rarely need to edit it by hand. If the file is malformed, the CLI falls back to defaults and shows a notice instead of failing to start.
@@ -823,8 +854,9 @@ Alongside `config.toml`, the CLI keeps terminal-UI and client preferences in a c
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `theme` | `string` | `auto` | Color theme: `auto`, `dark`, `light`, or the name of a [custom theme](../customization/themes.md) |
+| `language` | `string` | `en` | Language of the terminal UI: `en` (English) or `zh` (Simplified Chinese) |
 | `tui_mode` | `string` | `fullscreen` | UI layout: `regular` renders into the terminal scrollback; `fullscreen` makes parts of the UI mouse-interactive for a smoother experience |
-| `copy_on_select` | `boolean` | `true` | Fullscreen mode only: copy text as soon as you select it; you can also press `Ctrl-C` to copy |
+| `copy_on_select` | `boolean` | `true` | Fullscreen mode only: copy text as soon as you select it; you can also press `Ctrl+C` to copy |
 | `wheel_scroll_lines` | `"auto" \| integer` | `"auto"` | Fullscreen mode only: lines scrolled per mouse-wheel event (`"auto"` or a positive integer); `"auto"` speeds up automatically when scrolling fast |
 | `render_latex` | `boolean` | `true` | Render LaTeX math expressions in Markdown messages as Unicode text; `false` keeps the raw source |
 | `disable_paste_burst` | `boolean` | `false` | Disable the non-bracketed paste-burst fallback that keeps rapid multi-line pastes from submitting line by line |
@@ -850,6 +882,7 @@ Model, cwd, git branch, permission mode, plan mode, context usage, session id, v
 ```toml
 # ~/.kimi-code/tui.toml
 theme = "auto" # "auto" | "dark" | "light" | custom theme name
+# language = "en" # "en" | "zh"
 # tui_mode = "fullscreen" # "fullscreen" | "regular"
 copy_on_select = true # fullscreen only: false copies only when you press Ctrl-C
 # wheel_scroll_lines = "auto" # fullscreen only: "auto" or lines per wheel event (e.g. 1, 2, 3, 5, 10)
@@ -878,7 +911,7 @@ thinking = "grouped" # "grouped" | "ungrouped"
 # command = "~/.kimi-code/statusline.sh"
 ```
 
-Changes apply on the next start, or immediately with `/reload-tui` (which reloads only `tui.toml`); `/reload` reloads both `config.toml` and `tui.toml`.
+Changes apply on the next start, or immediately with `/reload-tui` (which reloads only `tui.toml`). `/reload` reloads `config.toml` and the session without applying `tui.toml`.
 
 ## Project-local configuration
 
@@ -898,6 +931,8 @@ The `[workspace]` table groups project-level workspace settings:
 [workspace]
 additional_dir = ["/absolute/path/to/shared"]
 ```
+
+If a path is missing or no longer points to a directory, Kimi Code skips it and shows a warning. You can still open the session and use the other directories. The path stays in `local.toml`. Reload the project after restoring the directory. Before importing the list manually, fix any invalid paths.
 
 Because directories are stored as absolute paths, which are specific to your machine, we recommend adding `.kimi-code/local.toml` to your project's `.gitignore` so it is not committed.
 

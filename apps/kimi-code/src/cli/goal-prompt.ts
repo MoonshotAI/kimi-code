@@ -1,6 +1,6 @@
 import type { GoalSnapshot } from '@moonshot-ai/kimi-code-sdk';
 
-import { parseGoalCommand } from '#/tui/commands/index';
+import { parseGoalCommand } from '#/utils/goal-command';
 
 export interface HeadlessGoalCreate {
   readonly objective: string;

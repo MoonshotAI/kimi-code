@@ -55,6 +55,20 @@ await test('every Web shard includes the HTTP smoke project in the nightly repor
   assert.ok(!reportPlan({ macos: false }).some(report => report.platform === 'darwin'));
 });
 
+await test('kimi -p runs on Linux, Windows and macOS, with and without the self-tests', () => {
+  for (const selfTests of [true, false]) {
+    const platforms = reportPlan({ selfTests }).filter(report => report.projects.includes('print')).map(report => report.platform);
+    assert.deepEqual(new Set(platforms), new Set(['darwin', 'linux', 'win32']));
+  }
+});
+
+await test('the WebKit smoke set is part of the nightly report plan and of no other', () => {
+  assert.deepEqual(reportPlan().filter(report => report.projects.includes('web-webkit')).map(({ source, platform, projects }) => ({ source, platform, projects })), [
+    { source: 'e2e-results-webkit', platform: 'linux', projects: ['web-webkit'] },
+  ]);
+  assert.ok(!reportPlan({ selfTests: false }).some(report => report.projects.includes('web-webkit')));
+});
+
 await test('gives a scenario its line, intent, features and journeys, and the projects it runs on', () => {
   const catalog = catalogOf(listed([{ type: 'defined at', description: 'scenarios/approval/new-session-asks-again.spec.ts:5' }]));
   assert.deepEqual(catalog.problems, []);

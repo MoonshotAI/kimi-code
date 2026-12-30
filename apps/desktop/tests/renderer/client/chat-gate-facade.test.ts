@@ -62,7 +62,16 @@ async function freshFacade() {
   const { warningsStore } = await import('../../../src/renderer/client/stores/warnings');
   const { DaemonApiError, DaemonNetworkError } = await import('../../../src/renderer/core/api');
   return {
-    hooks: await import('../../../src/renderer/client/composables'),
+    hooks: {
+      ...(await import('../../../src/renderer/client/composables/useModelProvider')),
+      ...(await import('../../../src/renderer/client/composables/useManagedAccount')),
+      ...(await import('../../../src/renderer/client/composables/useModelSwitching')),
+      ...(await import('../../../src/renderer/client/composables/usePromptPipeline')),
+      ...(await import('../../../src/renderer/client/composables/useSessionActivity')),
+      ...(await import('../../../src/renderer/client/composables/useSessionSelection')),
+      ...(await import('../../../src/renderer/client/composables/useSideChat')),
+      ...(await import('../../../src/renderer/client/composables/useWorkspaceBoot')),
+    },
     auth: authStore(),
     models: modelsStore(),
     sessions: sessionsStore(),

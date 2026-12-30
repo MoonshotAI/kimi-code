@@ -9,12 +9,15 @@ export function buildLineSegments(
   tokens: readonly { content: string; color?: string }[] | null | undefined,
   marks: readonly (readonly [number, number])[] | undefined,
 ): DiffTextSegment[] {
-  const source = tokens && tokens.length > 0
-    ? tokens.map((token) => ({ content: token.content, color: token.color }))
-    : [{ content: text, color: undefined }];
+  const hasTokens = tokens !== null && tokens !== undefined && tokens.length > 0;
   if (!marks || marks.length === 0) {
-    return source.map((seg) => ({ text: seg.content, color: seg.color, marked: false }));
+    if (!hasTokens) return [{ text, color: undefined, marked: false }];
+    return tokens.map((token) => ({ text: token.content, color: token.color, marked: false }));
   }
+
+  const source = hasTokens
+    ? tokens
+    : [{ content: text, color: undefined }];
 
   const out: DiffTextSegment[] = [];
   let offset = 0;

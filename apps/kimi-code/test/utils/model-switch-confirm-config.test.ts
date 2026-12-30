@@ -1,7 +1,19 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { setLocale } from '#/tui/i18n';
+import {
+  EFFORT_SWITCH_CONFIG_NAME,
+  needsEffortSwitchConfigRefresh,
+  peekEffortSwitchConfig,
+  resetEffortSwitchConfigCache,
+} from '#/utils/effort-switch-config';
 import {
   matchModelSwitchRule,
+  MODEL_SWITCH_CONFIRM_CONFIG_NAME,
   needsModelSwitchConfirmConfigRefresh,
   peekModelSwitchConfirmConfig,
   refreshModelSwitchConfirmConfig,
@@ -11,6 +23,13 @@ import {
   type ModelSwitchConfirmConfig,
   type ModelSwitchRule,
 } from '#/utils/model-switch-confirm-config';
+import { currentKimiRegion, resetKimiRegionCache } from '#/utils/region';
+import { refreshClientConfigs, resetSwitchConfirmConfigs } from '#/utils/switch-confirm-configs';
+
+const EFFORT_CLOUD_CONFIG = {
+  descriptions: { enable: false, items: {} },
+  confirm: { enable: true, rules: [{ session_type: 'old', from: 'low', to: 'high' }] },
+};
 
 const CLOUD_CONFIG = {
   enable: true,
@@ -31,6 +50,8 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 afterEach(() => {
   resetModelSwitchConfirmConfigCache();
+  resetEffortSwitchConfigCache();
+  setLocale('en');
 });
 
 describe('refreshModelSwitchConfirmConfig', () => {
@@ -219,6 +240,51 @@ describe('refreshModelSwitchConfirmConfig', () => {
     expect(needsModelSwitchConfirmConfigRefresh()).toBe(false);
   });
 
+  it('still needs a refresh after the caller aborts the request', async () => {
+    const controller = new AbortController();
+    const fetchImpl = vi.fn(async () => {
+      controller.abort();
+      return jsonResponse(ENVELOPE);
+    });
+
+    await refreshModelSwitchConfirmConfig({
+      signal: controller.signal,
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+
+    expect(peekModelSwitchConfirmConfig()).toBeUndefined();
+    expect(needsModelSwitchConfirmConfigRefresh()).toBe(true);
+  });
+
+  it('keeps a sibling config from the same batch when one config is refreshed with a new token', async () => {
+    const resolvers: ((response: Response) => void)[] = [];
+    const fetchImpl = vi.fn(
+      () => new Promise<Response>((resolve) => { resolvers.push(resolve); }),
+    );
+
+    const batch = refreshClientConfigs([MODEL_SWITCH_CONFIRM_CONFIG_NAME, EFFORT_SWITCH_CONFIG_NAME], {
+      accessToken: 'old-token',
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+    const single = refreshModelSwitchConfirmConfig({
+      accessToken: 'new-token',
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+
+    resolvers[1]!(jsonResponse(ENVELOPE));
+    await single;
+    resolvers[0]!(jsonResponse({
+      model_switch_confirm: { enable: false, rules: [] },
+      effort_switch_confirm: EFFORT_CLOUD_CONFIG,
+    }));
+    await batch;
+
+    expect(peekModelSwitchConfirmConfig()).toEqual(CLOUD_CONFIG);
+    expect(peekEffortSwitchConfig()).toEqual(EFFORT_CLOUD_CONFIG);
+    expect(needsEffortSwitchConfigRefresh()).toBe(false);
+  });
+
   it('separates auth contexts and prevents an older request from replacing newer rules', async () => {
     const resolvers: ((response: Response) => void)[] = [];
     const fetchImpl = vi.fn(
@@ -238,6 +304,144 @@ describe('refreshModelSwitchConfirmConfig', () => {
     await first;
 
     expect(peekModelSwitchConfirmConfig()).toEqual(CLOUD_CONFIG);
+  });
+
+  it('completes a concurrent unaborted refresh when an earlier caller sharing the request aborts', async () => {
+    let release!: (response: Response) => void;
+    const fetchImpl = vi.fn(
+      (_input: unknown, init?: RequestInit) =>
+        new Promise<Response>((resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('aborted', 'AbortError'));
+          });
+          release = resolve;
+        }),
+    );
+    const controller = new AbortController();
+
+    const first = refreshModelSwitchConfirmConfig({
+      signal: controller.signal,
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+    const second = refreshModelSwitchConfirmConfig({
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+    controller.abort();
+    await expect(first).resolves.toBeUndefined();
+
+    release(jsonResponse(ENVELOPE));
+    await expect(second).resolves.toEqual(CLOUD_CONFIG);
+    expect(peekModelSwitchConfirmConfig()).toEqual(CLOUD_CONFIG);
+    expect(needsModelSwitchConfirmConfigRefresh()).toBe(false);
+  });
+
+  it('needs a refresh again after the active region switches', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'model-switch-region-'));
+    try {
+      vi.stubEnv('KIMI_CODE_HOME', home);
+      vi.stubEnv('KIMI_CODE_OAUTH_HOST', undefined);
+      vi.stubEnv('KIMI_OAUTH_HOST', undefined);
+      vi.stubEnv('KIMI_CODE_REGION_MARKER', undefined);
+      writeFileSync(join(home, 'region'), 'mainland-cn\n');
+      resetKimiRegionCache();
+      resetSwitchConfirmConfigs();
+
+      expect(currentKimiRegion()).toBe('mainland-cn');
+      const missing = vi.fn(async () => jsonResponse({ name: 'survey_popup', config: CLOUD_CONFIG }));
+      await refreshModelSwitchConfirmConfig({ fetchImpl: missing as typeof fetch });
+      expect(needsModelSwitchConfirmConfigRefresh()).toBe(false);
+
+      writeFileSync(join(home, 'region'), 'global\n');
+      resetKimiRegionCache();
+      expect(currentKimiRegion()).toBe('global');
+      expect(needsModelSwitchConfirmConfigRefresh()).toBe(true);
+
+      const midSwitch = vi.fn(async () => {
+        writeFileSync(join(home, 'region'), 'mainland-cn\n');
+        resetKimiRegionCache();
+        return jsonResponse({ name: 'survey_popup', config: CLOUD_CONFIG });
+      });
+      writeFileSync(join(home, 'region'), 'global\n');
+      resetKimiRegionCache();
+      await refreshModelSwitchConfirmConfig({ fetchImpl: midSwitch as typeof fetch });
+      writeFileSync(join(home, 'region'), 'global\n');
+      resetKimiRegionCache();
+      expect(needsModelSwitchConfirmConfigRefresh()).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+      resetKimiRegionCache();
+      resetSwitchConfirmConfigs();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('resetSwitchConfirmConfigs clears both model and effort switch confirm states', async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        model_switch_confirm: CLOUD_CONFIG,
+        effort_switch_confirm: EFFORT_CLOUD_CONFIG,
+      }),
+    );
+
+    await refreshClientConfigs([MODEL_SWITCH_CONFIRM_CONFIG_NAME, EFFORT_SWITCH_CONFIG_NAME], {
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+    expect(peekModelSwitchConfirmConfig()).toEqual(CLOUD_CONFIG);
+    expect(peekEffortSwitchConfig()).toEqual(EFFORT_CLOUD_CONFIG);
+    expect(needsModelSwitchConfirmConfigRefresh()).toBe(false);
+    expect(needsEffortSwitchConfigRefresh()).toBe(false);
+
+    resetSwitchConfirmConfigs();
+    expect(peekModelSwitchConfirmConfig()).toBeUndefined();
+    expect(peekEffortSwitchConfig()).toBeUndefined();
+    expect(needsModelSwitchConfirmConfigRefresh()).toBe(true);
+    expect(needsEffortSwitchConfigRefresh()).toBe(true);
+
+    const failing = vi.fn(async () => jsonResponse('no', 503));
+    await refreshClientConfigs([MODEL_SWITCH_CONFIRM_CONFIG_NAME, EFFORT_SWITCH_CONFIG_NAME], {
+      fetchImpl: failing as typeof fetch,
+    });
+    expect(needsModelSwitchConfirmConfigRefresh()).toBe(false);
+    expect(needsEffortSwitchConfigRefresh()).toBe(false);
+
+    resetSwitchConfirmConfigs();
+    expect(needsModelSwitchConfirmConfigRefresh()).toBe(true);
+    expect(needsEffortSwitchConfigRefresh()).toBe(true);
+  });
+
+  it('requests a refresh again once a previously loaded memory cache entry expires after 24 hours', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+      const fetchImpl = vi.fn(async () => jsonResponse(ENVELOPE));
+
+      await refreshModelSwitchConfirmConfig({ fetchImpl: fetchImpl as typeof fetch });
+      expect(peekModelSwitchConfirmConfig()).toEqual(CLOUD_CONFIG);
+      expect(needsModelSwitchConfirmConfigRefresh()).toBe(false);
+
+      vi.advanceTimersByTime(25 * 60 * 60 * 1000);
+      expect(peekModelSwitchConfirmConfig()).toBeUndefined();
+      expect(needsModelSwitchConfirmConfigRefresh()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps needing a refresh if resetSwitchConfirmConfigs runs while an earlier refresh is in flight', async () => {
+    let release!: (response: Response) => void;
+    const fetchImpl = vi.fn(
+      () => new Promise<Response>((resolve) => { release = resolve; }),
+    );
+
+    const pending = refreshModelSwitchConfirmConfig({ fetchImpl: fetchImpl as typeof fetch });
+    resetSwitchConfirmConfigs();
+    release(jsonResponse(ENVELOPE));
+    await pending;
+
+    expect(peekModelSwitchConfirmConfig()).toBeUndefined();
+    expect(needsModelSwitchConfirmConfigRefresh()).toBe(true);
   });
 });
 
@@ -403,6 +607,13 @@ describe('resolveModelSwitchHint', () => {
 
   it('always reads the en arm, even when zh is provided', () => {
     expect(resolveModelSwitchHint(rule)).toBe('Cache lost.');
+  });
+
+  it('reads the zh arm in Chinese and falls back to the en arm', () => {
+    setLocale('zh');
+    expect(resolveModelSwitchHint(rule)).toBe('缓存失效。');
+    expect(resolveModelSwitchHint({ ...rule, hint: { en: 'Cache lost.' } })).toBe('Cache lost.');
+    expect(resolveModelSwitchHint({ ...rule, hint: undefined })).toBeUndefined();
   });
 
   it('returns undefined when the rule does not override the hint', () => {

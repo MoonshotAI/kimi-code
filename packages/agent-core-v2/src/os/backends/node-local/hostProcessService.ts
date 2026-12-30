@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { mkdir, open, stat } from 'node:fs/promises';
-import { dirname, isAbsolute } from 'node:path';
+import { dirname, isAbsolute, resolve } from 'node:path';
 import { Readable, type Writable } from 'node:stream';
 
 import spawn from 'cross-spawn';
@@ -119,6 +119,25 @@ function spawnFailedError(
       cause: error,
     },
   );
+}
+
+// Keeps the text on one line, so that the shell counts the lines of a command from its first one.
+function quotedOnOneLine(value: string): string {
+  // Git Bash on Windows can collapse a doubled backslash before Bash interprets the
+  // ANSI-C string. Use the three-digit octal escape so a following digit stays literal.
+  const escaped = value.replaceAll('\\', '\\134').replaceAll("'", "\\'").replaceAll('\n', '\\n').replaceAll('\r', '\\r');
+  return `$'${escaped}'`;
+}
+
+// On Windows a child that inherits a file descriptor gets no hidden console of its own and shares
+// the terminal Kimi draws on. So the shell opens the output file itself. `eval` reads the command
+// only after that, so the shell's own message about a syntax error reaches the file too.
+function redirectedByShell(args: readonly string[], outputFile: string): string[] | undefined {
+  const [flag, command, ...rest] = args;
+  if (flag !== '-c' || command === undefined) return undefined;
+  // Bash maps a leading slash to its own root. Use the same file Node opened in the host.
+  const target = quotedOnOneLine(resolve(outputFile).replaceAll('\\', '/'));
+  return [flag, `exec >| ${target} 2>&1 || exit; eval -- ${quotedOnOneLine(command)}`, ...rest];
 }
 
 class HostProcess implements IHostProcess {
@@ -288,7 +307,13 @@ export class HostProcessService implements IHostProcessService {
       }
       const directory = dirname(options.outputFile);
       await mkdir(directory, { recursive: true, mode: 0o700 });
+      const redirected = shell === undefined ? undefined : redirectedByShell(args, options.outputFile);
       const fileHandle = await open(options.outputFile, 'w', 0o600);
+      if (redirected !== undefined) {
+        await fileHandle.close();
+        child = spawnImpl(command, redirected, { ...buildSpawnOptions(spawnOptions), stdio: ['pipe', 'ignore', 'ignore'] });
+        return await waitForSpawn(child, options.mergeStderr ?? false, shell, options.outputFile);
+      }
       let spawned: Promise<IHostProcess>;
       try {
         child = spawnImpl(command, [...args], buildSpawnOptions(spawnOptions, fileHandle.fd));

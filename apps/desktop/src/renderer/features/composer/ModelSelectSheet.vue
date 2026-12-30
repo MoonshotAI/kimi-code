@@ -14,7 +14,7 @@ import { SEARCH_MENU_MAX_ITEMS } from './modelMenuLayout';
 import { highlightSearchText, modelCapabilityText, modelRetirement, modelRetirementNotice, supportsThinkingSubmenu, trackRowElement, type ModelSelectMenuEmits } from './modelMenuShared';
 import { useModelMenuScrollbar } from './useModelMenuScrollbar';
 
-type SheetPage = 'main' | 'provider' | 'effort' | 'detail';
+type SheetPage = 'main' | 'provider' | 'effort' | 'detail' | 'folded';
 
 interface NavItem {
   key: string;
@@ -64,7 +64,11 @@ let pendingRevealModelId: string | undefined;
 let heightMedia: MediaQueryList | undefined;
 
 const menu = computed(() => props.payload);
-const recentModels = computed(() => menu.value.recentModels.slice(0, MOBILE_RECENT_MODELS_MENU_LIMIT));
+const recentModels = computed(() =>
+  menu.value.recentModels.filter((model) => model.fold !== true).slice(0, MOBILE_RECENT_MODELS_MENU_LIMIT),
+);
+const visibleProviderModels = computed(() => menu.value.providerModels.filter((model) => model.fold !== true));
+const foldedProviderModels = computed(() => menu.value.providerModels.filter((model) => model.fold === true));
 const searching = computed(() => query.value.trim().length > 0);
 const fluidBody = computed(() => searching.value || searchFocused.value || isShortViewport.value);
 const activeScrollEl = computed(() =>
@@ -133,7 +137,7 @@ const modelSections = computed(() => [
     label: menu.value.activeProviderLabel,
     showLabel: menu.value.providerModels.length > 0 || Boolean(menu.value.activeProvider),
     scrollClass: 'mqs-provider-scroll',
-    models: menu.value.providerModels,
+    models: visibleProviderModels.value,
     showProvider: false,
     dividerAfter: false,
     scrollbar: listScrollbar,
@@ -150,6 +154,7 @@ const detailRetirementNotice = computed(() => {
 });
 
 const sheetTitle = computed(() => {
+  if (page.value === 'folded') return t('status.moreModels');
   if (page.value === 'provider') return t('status.switchProvider');
   if (page.value === 'effort') return t('status.statusThinking');
   if (page.value === 'detail') return detailModel.value?.displayName ?? detailModel.value?.model ?? '';
@@ -157,6 +162,12 @@ const sheetTitle = computed(() => {
 });
 
 const navItems = computed<NavItem[]>(() => {
+  if (page.value === 'folded') {
+    return foldedProviderModels.value.map((model) => ({
+      key: `folded:${model.id}`,
+      run: () => chooseFoldedModel(model),
+    }));
+  }
   if (page.value === 'provider') {
     return menu.value.providers.map((provider) => ({
       key: `subprovider:${provider.id}`,
@@ -187,10 +198,13 @@ const navItems = computed<NavItem[]>(() => {
   for (const model of recentModels.value) {
     items.push({ key: `recent:${model.id}`, run: () => onModelRowClick(model, false) });
   }
-  for (const model of menu.value.providerModels) {
+  for (const model of visibleProviderModels.value) {
     items.push({ key: `provider:${model.id}`, run: () => onModelRowClick(model, false) });
   }
   if (!searchFocused.value) {
+    if (foldedProviderModels.value.length > 0) {
+      items.push({ key: 'action:fold', expand: true, run: () => { page.value = 'folded'; } });
+    }
     if (menu.value.providers.length > 0) {
       items.push({ key: 'action:provider', expand: true, run: () => { page.value = 'provider'; } });
     }
@@ -236,7 +250,9 @@ function syncActiveKey(): void {
         ? `effort:${currentEffortValue.value}`
         : page.value === 'main' && !searching.value
           ? `provider:${menu.value.currentModelId}`
-          : undefined;
+          : page.value === 'folded'
+            ? `folded:${menu.value.currentModelId}`
+            : undefined;
   const matched = preferred === undefined ? undefined : items.find((item) => item.key === preferred);
   activeKey.value = (matched ?? items[0])?.key ?? '';
 }
@@ -312,6 +328,12 @@ function chooseProvider(providerId: string): void {
   emit('action', { type: 'select-provider', providerId });
 }
 
+function chooseFoldedModel(model: AppModel): void {
+  suppressRowClick = false;
+  activeKey.value = `folded:${model.id}`;
+  emit('action', { type: 'select-model', modelId: model.id });
+}
+
 function chooseEffort(segment: string): void {
   suppressRowClick = false;
   activeKey.value = `effort:${segment}`;
@@ -331,7 +353,7 @@ function stageModel(model: AppModel, effort: string | undefined, fromSearch: boo
   detailModel.value = undefined;
   detailFromSearch.value = false;
   searchInputEl.value?.blur();
-  activeKey.value = `provider:${model.id}`;
+  activeKey.value = model.fold === true ? 'action:fold' : `provider:${model.id}`;
   if (page.value !== 'main') {
     page.value = 'main';
   } else {
@@ -627,6 +649,20 @@ onUnmounted(() => {
                 <div class="mqs-divider" />
               </div>
             </template>
+            <div v-if="foldedProviderModels.length > 0" class="mqs-list">
+              <div v-if="visibleProviderModels.length > 0" class="mqs-divider" />
+              <button
+                :ref="setRowElement('action:fold')"
+                type="button"
+                class="mqs-row"
+                :class="{ 'is-active': activeKey === 'action:fold' }"
+                data-row-key="action:fold"
+                @click="page = 'folded'"
+              >
+                <span class="mqs-action-label">{{ t('status.moreModels') }}</span>
+                <Icon name="chevron-right" size="md" class="mqs-trailing" />
+              </button>
+            </div>
           </template>
         </div>
 
@@ -664,6 +700,35 @@ onUnmounted(() => {
           </div>
         </div>
       </template>
+
+      <div
+        v-else-if="page === 'folded'"
+        ref="listScrollEl"
+        class="mqs-scroll"
+        :style="{ maskImage: listScrollbar.maskImage.value }"
+        @scroll="listScrollbar.onScroll"
+        @mouseenter="listScrollbar.onListMouseEnter"
+        @mouseleave="listScrollbar.onListMouseLeave"
+      >
+        <div class="mqs-list" role="radiogroup" :aria-label="t('status.moreModels')">
+          <button
+            v-for="model in foldedProviderModels"
+            :key="model.id"
+            :ref="setRowElement(`folded:${model.id}`)"
+            type="button"
+            class="mqs-row"
+            :class="{ 'is-active': activeKey === `folded:${model.id}` }"
+            role="radio"
+            :aria-checked="model.id === menu.currentModelId"
+            :data-row-key="`folded:${model.id}`"
+            @click="chooseFoldedModel(model)"
+          >
+            <span class="mqs-name">{{ model.displayName ?? model.model }}</span>
+            <span v-if="isRetiring(model)" class="mqs-retiring">{{ t('model.retiringBadge') }}</span>
+            <Icon v-if="model.id === menu.currentModelId" name="check" class="mqs-check" />
+          </button>
+        </div>
+      </div>
 
       <div
         v-else-if="page === 'provider'"

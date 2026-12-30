@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { kimiOpenAIProtocol } from '#/llm/builtin/provider/kimi/protocol';
 import { openAIProtocol } from '#/llm/builtin/protocol/openai/index';
-import { createAssistantMessage } from '#/llm/message';
+import { createAssistantMessage, stripPrefixBoundSignatures, type Message } from '#/llm/message';
 import type { LlmModelSpec, LlmRequestModel, ModelThinkingMetadata } from '#/llm/request';
 import {
   defaultThinkingEffortForModel,
@@ -177,5 +177,88 @@ describe('thinking protocol encoding', () => {
         { supportEfforts: ['low', 'high'], alwaysThinking: true },
       ),
     }))).toThrow(/always reasons/);
+  });
+
+  it('degrades stripped OpenAI reasoning_details entries to plain reasoning text without orphan indexed summaries', () => {
+    const stripped: Message = stripPrefixBoundSignatures({
+      role: 'assistant',
+      content: [
+        { type: 'think', think: 'Summary thought.', detailsIndex: 0, reasoningKey: 'reasoning_details' },
+        { type: 'think', think: '', encrypted: 'enc_only', detailsIndex: 1, reasoningKey: 'reasoning_details' },
+        { type: 'text', text: 'Answer.' },
+      ],
+      toolCalls: [],
+    });
+
+    const encoded = openAIProtocol.encode(
+      testModule({
+        messages: [
+          { role: 'user', content: [{ type: 'text', text: 'Summary' }] },
+          stripped,
+          { role: 'user', content: [{ type: 'text', text: 'Follow up' }] },
+        ],
+      }),
+    );
+
+    const assistant = encoded.params.messages[1] as unknown as Record<string, unknown>;
+    expect(assistant['reasoning_details']).toBeUndefined();
+    expect(assistant['reasoning_content']).toBe('Summary thought.');
+    expect(assistant['content']).toBe('Answer.');
+  });
+
+  it('strips thought_signature from OpenAI passthrough blocks and drops blank signature carriers', () => {
+    const key = 'https://relay.example.com/v1#gemini-3-pro';
+    const stripped: Message = stripPrefixBoundSignatures({
+      role: 'assistant',
+      content: [
+        {
+          type: 'text',
+          text: '',
+          passthrough: { [key]: { extra_content: { google: { thought_signature: 'sig-blank' } } } },
+        },
+        {
+          type: 'text',
+          text: 'Calling weather.',
+          passthrough: {
+            [key]: {
+              extra_content: { google: { thought_signature: 'sig-text' } },
+              x_vendor: { tag: 'keep' },
+            },
+          },
+        },
+      ],
+      toolCalls: [
+        {
+          type: 'function',
+          id: 'call_1',
+          name: 'weather',
+          arguments: '{"city":"Paris"}',
+          extras: { thought_signature_b64: 'sig-extras' },
+          passthrough: {
+            [key]: {
+              extra_content: { google: { thought_signature: 'sig-tool' } },
+              x_vendor: { source: 'call' },
+            },
+          },
+        },
+      ],
+    });
+
+    expect(stripped.content).toEqual([
+      {
+        type: 'text',
+        text: 'Calling weather.',
+        passthrough: { [key]: { x_vendor: { tag: 'keep' } } },
+      },
+    ]);
+    expect(stripped.toolCalls).toEqual([
+      {
+        type: 'function',
+        id: 'call_1',
+        name: 'weather',
+        arguments: '{"city":"Paris"}',
+        passthrough: { [key]: { x_vendor: { source: 'call' } } },
+      },
+    ]);
   });
 });

@@ -14,6 +14,7 @@ import { createToolCallIdNormalizer } from '#/llm/protocol/rules/tool-call-ids';
 import type { LlmModelSpec, LlmRequest } from '#/llm/request';
 import { normalizeCompletedToolCall } from '#/llm/tool-arguments';
 import {
+  llmOutcomeRequestId,
   llmStatusErrorMessage,
   NO_FINISH,
   type FinishInfo,
@@ -192,11 +193,13 @@ export async function runAttempt(
         };
         onEvent?.(event);
         return;
-      case 'llm.delta.response_header':
+      case 'llm.delta.response_header': {
         headers = event.headers;
-        requestId = request.protocol.base.requestId?.(event.headers);
+        const headerRequestId = request.protocol.base.requestId?.(event.headers);
+        if (headerRequestId !== undefined && headerRequestId.length > 0) requestId = headerRequestId;
         onEvent?.(event);
         return;
+      }
       case 'llm.delta.part': {
         const normalized = toolCallIds.normalizePart(event.part);
         const accumulated = inner.push(normalized);
@@ -232,11 +235,10 @@ export async function runAttempt(
 
   const assistantMessage = (
     message: AssistantMessage,
-    source: 'llm' | 'salvaged',
     settledUsage?: TokenUsage,
   ): AssistantMessage =>
     createAssistantMessage(message.content, message.toolCalls, {
-      source,
+      source: 'llm',
       model: { provider: request.model.spec.provider, model: request.model.spec.name },
       usage: settledUsage ?? completeTokenUsage(request, message, usage),
       headers,
@@ -249,10 +251,10 @@ export async function runAttempt(
     message: AssistantMessage,
   ): LlmOutcome => {
     const usable = usableOutputOf(message);
-    return {
+    const outcome: Extract<LlmOutcome, { type: 'failed' }> = {
       type: 'failed',
       ...failure,
-      message: usable === null ? undefined : assistantMessage(usable, 'salvaged'),
+      message: usable === null ? undefined : assistantMessage(usable),
       ...extras(),
       diagnostics: request.protocol.base.diagnoseError?.({
         error: failure.error,
@@ -260,13 +262,14 @@ export async function runAttempt(
         headers,
       }),
     };
+    return { ...outcome, requestId: llmOutcomeRequestId(outcome) };
   };
 
   const aborted = (): LlmOutcome => {
     const usable = usableOutputOf(finishMessage());
     return {
       type: 'aborted',
-      message: usable === null ? null : assistantMessage(usable, 'salvaged'),
+      message: usable === null ? null : assistantMessage(usable),
       reason:
         failure?.error.kind === 'abort'
           ? failure.error
@@ -335,6 +338,6 @@ export async function runAttempt(
     }, message);
   }
   const completedUsage = completeTokenUsage(request, message, usage);
-  const doneMessage = assistantMessage(message, 'llm', completedUsage) as SettledAssistantMessage;
+  const doneMessage = assistantMessage(message, completedUsage) as SettledAssistantMessage;
   return { type: 'done', message: doneMessage, ...extras(), usage: completedUsage };
 }

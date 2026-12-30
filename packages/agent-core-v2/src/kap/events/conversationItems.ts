@@ -244,6 +244,7 @@ export function requestDebug(end: StepEndEvent): RequestDebug {
     protocol: end.protocol,
     model: end.model,
     request_id: end.requestId,
+    thinking_effort: end.thinkingEffort,
   };
 }
 

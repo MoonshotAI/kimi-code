@@ -4,7 +4,9 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { GoalCompletionMessageComponent } from '#/tui/components/messages/goal-panel';
 import { appendGoalQueueItem } from '#/tui/goal-queue-store';
+import { setLocale } from '#/tui/i18n';
 import { openUrl } from '#/utils/open-url';
 
 import { startLiveTui, type LiveTui } from '../helpers/live-tui';
@@ -17,6 +19,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  setLocale('en');
 });
 
 function occurrences(live: LiveTui, text: string): number {
@@ -81,6 +84,16 @@ describe('MCP server status', () => {
 
     report(live, 'docs', 'connected', { toolCount: 2 });
     expect(live.screen()).toBe(before);
+  });
+
+  it('translates the summary when the language changes', async () => {
+    const live = await startLiveTui();
+    report(live, 'docs', 'connected', { toolCount: 1 });
+    report(live, 'search', 'failed', { error: 'refused' });
+
+    live.tui.applyLanguage('zh');
+
+    expect(live.state.appState.mcpServersSummary).toBe('失败 1 个，已连接 1 个');
   });
 
   it('says so when the servers cannot be listed', async () => {
@@ -172,6 +185,26 @@ describe('context and mode shown in the footer', () => {
 
     expect(live.state.appState).toMatchObject({ ...reported, planMode: false });
   });
+
+  it('shows the usage of the answer that just ended, from the first turn of a new session on', async () => {
+    let measured = { contextTokens: 0, maxContextTokens: 256_000, contextUsage: 0 };
+    const live = await startLiveTui({
+      getStatus: async () => ({ model: 'k2', thinkingEffort: 'off', permission: 'manual', planMode: false, ...measured }),
+    });
+    const turn = async (id: number, estimate: number, reported: number): Promise<void> => {
+      live.emit({ type: 'turn.started', turnId: id, origin: { kind: 'user' } });
+      status(live, { contextTokens: estimate, maxContextTokens: 256_000 });
+      measured = { contextTokens: reported, maxContextTokens: 256_000, contextUsage: reported / 256_000 };
+      live.emit({ type: 'turn.ended', turnId: id, reason: 'completed', continuation: 'none' });
+      await vi.waitFor(() => expect(live.state.appState.contextTokens).toBe(reported));
+      expect(live.state.appState.contextUsage).toBe(reported / 256_000);
+    };
+
+    await turn(1, 21_800, 14_151);
+    await turn(2, 14_151, 60_001);
+    await turn(3, 60_001, 120_002);
+    expect(live.statusLine()).toContain('context: 47% (117k/250k)');
+  });
 });
 
 describe('problems reported by the engine', () => {
@@ -247,6 +280,19 @@ describe('goal progress', () => {
     expect(occurrences(live, 'Goal complete')).toBe(1);
     expect(live.screen()).toContain('Worked 2 turns over 1m05s');
     expect(live.state.appState.goal).toBeNull();
+  });
+
+  it('draws a completed goal as a completion card in Chinese', async () => {
+    setLocale('zh');
+    const live = await startLiveTui();
+
+    live.emit(update({ ...goal, status: 'complete' }, { kind: 'completion', status: 'complete' }));
+
+    expect(
+      live.state.transcriptContainer.children.filter(
+        (child) => child instanceof GoalCompletionMessageComponent,
+      ),
+    ).toHaveLength(1);
   });
 
   const blocked = update({ ...goal, status: 'blocked' }, { kind: 'lifecycle', status: 'blocked', actor: 'model', reason: 'Needs a license key' });

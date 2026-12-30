@@ -11,10 +11,11 @@ import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeK
 const SID = 's1';
 const predictNextPrompt = vi.fn(async () => 'next step');
 
-function completedTurn(ordinal: number): ConversationTurnHeader {
+function completedTurn(ordinal: number, turnNumber?: number): ConversationTurnHeader {
   return {
     turn_id: `t${ordinal}`,
     ordinal,
+    ...(turnNumber === undefined ? {} : { turn_number: turnNumber }),
     kind: 'agent',
     status: 'ended',
     outcome: 'completed',
@@ -29,7 +30,7 @@ let stopObserving: (() => void) | undefined;
 beforeEach(() => {
   vi.stubGlobal('document', { visibilityState: 'visible', hasFocus: () => true });
   initClientApi(createFakeKimiWebApi({ predictNextPrompt }));
-  configStore().experimentalFlags = { prompt_prediction: true };
+  configStore().config = { providers: {}, promptPrediction: { enabled: true } } as never;
   sessionsStore().setActiveSessionId(SID);
 });
 
@@ -37,9 +38,9 @@ afterEach(() => {
   stopObserving?.();
   stopObserving = undefined;
   const { handlePredictionTurnsRemoved } = usePromptPrediction();
-  handlePredictionTurnsRemoved(SID, ['t0']);
+  handlePredictionTurnsRemoved(SID, ['t0', 't1']);
   useSessionModes().setPlanMode(false);
-  configStore().experimentalFlags = {};
+  configStore().resetConfig();
   sessionsStore().setActiveSessionId(undefined);
   resetClientApi();
   vi.unstubAllGlobals();
@@ -58,10 +59,43 @@ describe('usePromptPrediction', () => {
     reducePredictionTurnEnded(SID, completedTurn(0));
 
     await vi.waitFor(() => expect(promptPrediction.value?.text).toBe('next step'));
-    expect(predictNextPrompt).toHaveBeenCalledWith(SID, { predictionId: expect.any(String), expectedTurnId: 0 });
+    expect(predictNextPrompt).toHaveBeenCalledWith(SID, { predictionId: expect.any(String) });
     expect(promptPredictionHasTurn.value).toBe(true);
 
     useSessionModes().setPlanMode(true);
     expect(promptPrediction.value).toBeNull();
+  });
+
+  it('defaults to enabled without config and respects promptPrediction.enabled = false', async () => {
+    const { promptPrediction, reducePredictionTurnEnded, observePromptPrediction } = usePromptPrediction();
+    stopObserving = observePromptPrediction();
+
+    configStore().config = { providers: {} } as never;
+    reducePredictionTurnEnded(SID, completedTurn(0));
+    await vi.waitFor(() => expect(promptPrediction.value?.text).toBe('next step'));
+
+    configStore().config = { providers: {}, promptPrediction: { enabled: false } } as never;
+    await vi.waitFor(() => expect(promptPrediction.value).toBeNull());
+    predictNextPrompt.mockClear();
+    reducePredictionTurnEnded(SID, completedTurn(1));
+    expect(predictNextPrompt).not.toHaveBeenCalled();
+    expect(promptPrediction.value).toBeNull();
+  });
+
+  it('still predicts when the UI ordinal diverges from the engine turn number', async () => {
+    const { promptPrediction, reducePredictionTurnEnded, handlePredictionTurnStarted, observePromptPrediction } = usePromptPrediction();
+    stopObserving = observePromptPrediction();
+
+    reducePredictionTurnEnded(SID, completedTurn(0, 185));
+    await vi.waitFor(() => expect(promptPrediction.value?.text).toBe('next step'));
+    expect(predictNextPrompt).toHaveBeenCalledWith(SID, { predictionId: expect.any(String) });
+    expect(promptPrediction.value?.turnId).toBe(185);
+
+    handlePredictionTurnStarted(SID);
+    expect(promptPrediction.value).toBeNull();
+
+    reducePredictionTurnEnded(SID, completedTurn(1, 0));
+    await vi.waitFor(() => expect(promptPrediction.value?.turnId).toBe(0));
+    expect(predictNextPrompt).toHaveBeenCalledTimes(2);
   });
 });

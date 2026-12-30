@@ -1,12 +1,13 @@
 import { computeDiffLines } from '#/tui/components/media/diff-preview';
 import { OUTCOME_MAX_LINES } from '#/tui/constant/rendering';
+import { t } from '#/tui/i18n';
 import type { ToolCallBlockData, ToolResultBlockData } from '#/tui/types';
 
 import { goalStatusChip } from './goal';
 import { parseGlobOutput, parseGrepOutput, searchNoticeOnly } from './grep-output';
 import { parseReadMediaOutput, readMediaChip } from './media';
 import { nonEmptyLines } from './outcome';
-import { isSpilledToolOutput, strArg, stripSpillPointer } from './types';
+import { formatBytes, isSpilledToolOutput, strArg, stripSpillPointer } from './types';
 import { waitForChip } from './wait-for';
 
 export type ChipProvider = (toolCall: ToolCallBlockData, result: ToolResultBlockData) => string;
@@ -22,10 +23,15 @@ function pluralize(n: number, singular: string, plural?: string, partial = false
   return `${String(n)}${partial ? '+' : ''} ${n === 1 ? singular : (plural ?? `${singular}s`)}`;
 }
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${String(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+function lineCount(n: number): string {
+  return t({ en: pluralize(n, 'line'), zh: `${String(n)} 行` });
+}
+
+function fileCount(n: number, partial: boolean): string {
+  return t({
+    en: pluralize(n, 'file', undefined, partial),
+    zh: `${String(n)}${partial ? '+' : ''} 个文件`,
+  });
 }
 
 export interface EditStats {
@@ -66,7 +72,7 @@ export function formatEditChip(stats: EditStats): string {
 }
 
 export function formatWriteChip(stats: WriteStats): string {
-  return pluralize(stats.lines, 'line');
+  return lineCount(stats.lines);
 }
 
 const editChip: ChipProvider = (toolCall) => {
@@ -80,32 +86,40 @@ const writeChip: ChipProvider = (toolCall) => formatWriteChip(computeWriteStats(
 const readChip: ChipProvider = (toolCall, result) =>
   parseReadMediaOutput(result.output) !== null
     ? readMediaChip(toolCall, result)
-    : pluralize(nonEmptyLines(result.output).length, 'line');
+    : lineCount(nonEmptyLines(result.output).length);
 
 const bashChip: ChipProvider = (_toolCall, result) => {
   if (result.is_error === true) return '';
   const lines = nonEmptyLines(result.output).length;
-  return lines <= OUTCOME_MAX_LINES ? '' : pluralize(lines - 1, 'more line');
+  if (lines <= OUTCOME_MAX_LINES) return '';
+  return t({ en: pluralize(lines - 1, 'more line'), zh: `还有 ${String(lines - 1)} 行` });
 };
 
 const grepChip: ChipProvider = (toolCall, result) => {
   if (searchNoticeOnly(toolCall, result.output)) return '';
   const stats = parseGrepOutput(toolCall, result.output);
-  if (stats.files === 0) return 'no matches';
-  if (stats.mode === 'files_with_matches') return pluralize(stats.files, 'file', undefined, stats.partial);
-  if (stats.matches === null) return pluralize(stats.files, 'file', undefined, stats.partial);
-  const matches = pluralize(stats.matches, 'match', 'matches', stats.partial);
+  if (stats.files === 0) return t({ en: 'no matches', zh: '没有匹配项' });
+  if (stats.mode === 'files_with_matches') return fileCount(stats.files, stats.partial);
+  if (stats.matches === null) return fileCount(stats.files, stats.partial);
+  const matches = t({
+    en: pluralize(stats.matches, 'match', 'matches', stats.partial),
+    zh: `${String(stats.matches)}${stats.partial ? '+' : ''} 处匹配`,
+  });
   if (stats.filesPartial) return matches;
-  return stats.files === 1
-    ? `${matches} in 1 file`
-    : `${matches} across ${pluralize(stats.files, 'file', undefined, stats.partial)}`;
+  return t({
+    en:
+      stats.files === 1
+        ? `${matches} in 1 file`
+        : `${matches} across ${pluralize(stats.files, 'file', undefined, stats.partial)}`,
+    zh: `${String(stats.files)}${stats.partial ? '+' : ''} 个文件中有 ${matches}`,
+  });
 };
 
 const globChip: ChipProvider = (toolCall, result) => {
   if (searchNoticeOnly(toolCall, result.output)) return '';
   const { entries, partial } = parseGlobOutput(result.output);
-  if (entries.length === 0) return 'no files';
-  return pluralize(entries.length, 'file', undefined, partial);
+  if (entries.length === 0) return t({ en: 'no files', zh: '没有文件' });
+  return fileCount(entries.length, partial);
 };
 
 const fetchChip: ChipProvider = (_toolCall, result) =>
@@ -117,8 +131,12 @@ const webSearchChip: ChipProvider = (_toolCall, result) => {
   for (const line of lines) {
     if (/^\s*(\d+\.|[-*])\s+/.test(line)) count++;
   }
-  if (count === 0) return lines.length === 0 ? 'no results' : 'web result';
-  return pluralize(count, 'result');
+  if (count === 0) {
+    return lines.length === 0
+      ? t({ en: 'no results', zh: '没有结果' })
+      : t({ en: 'web result', zh: '有结果' });
+  }
+  return t({ en: pluralize(count, 'result'), zh: `${String(count)} 个结果` });
 };
 
 const goalStatusOutputChip: ChipProvider = (_toolCall, result) =>

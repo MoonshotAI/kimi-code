@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { OAuthUnauthorizedError } from '@moonshot-ai/kimi-code-account';
+import { OAuthUnauthorizedError, RetryableRefreshError } from '@moonshot-ai/kimi-code-account';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -541,11 +541,29 @@ describe('loadPluginMarketplace', () => {
     }
   });
 
-  it('does not hide OAuth refresh failures as anonymous access', async () => {
+  it('browses the default marketplace anonymously when the stored login was rejected', async () => {
     const fetchImpl = catalogFetch([catalogEntry()]);
-    const failure = new OAuthUnauthorizedError(
-      'Stored token for "kimi-code" was rejected; re-login required.',
-    );
+
+    const marketplace = await loadPluginMarketplace({
+      workDir: '/tmp/work',
+      fetchImpl,
+      getAccessToken: async () => {
+        throw new OAuthUnauthorizedError(
+          'Stored token for "kimi-code" was rejected; re-login required.',
+          { reason: 'revoked' },
+        );
+      },
+    });
+
+    expect(marketplace.plugins).toHaveLength(1);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const init = vi.mocked(fetchImpl).mock.calls[0]?.[1];
+    expect(new Headers(init?.headers).get('Authorization')).toBeNull();
+  });
+
+  it('does not hide a failed token refresh as anonymous access', async () => {
+    const fetchImpl = catalogFetch([catalogEntry()]);
+    const failure = new RetryableRefreshError('Token refresh failed (HTTP 502).');
 
     await expect(
       loadPluginMarketplace({

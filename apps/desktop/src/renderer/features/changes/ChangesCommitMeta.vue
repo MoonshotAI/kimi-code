@@ -70,7 +70,7 @@ function openCommit(): void {
         <Icon name="chevron-right" size="sm" />
       </button>
       <span :id="subjectId" class="ccm-subj cp-text" :data-tip="commit.subject" data-tip-when="cut">{{ commit.subject }}</span>
-      <Badge v-if="commit.local" size="sm" variant="info">{{ t('diff.notPushed') }}</Badge>
+      <Badge v-if="commit.local" size="sm" tone="info">{{ t('diff.notPushed') }}</Badge>
     </div>
     <Transition v-bind="bodySlide">
       <div v-if="expanded && body" class="ccm-body cp-text">{{ body }}</div>
@@ -84,7 +84,7 @@ function openCommit(): void {
         </IconButton>
         <span v-if="expanded && shaCopy !== 'idle'" class="ccm-copied" role="status">{{ copyShaLabel }}</span>
         <IconButton v-if="expanded && commitUrl" size="xs" :label="t('diff.openCommit')" :tooltip="t('diff.openCommit')" @click="openCommit">
-          <Icon name="arrow-up-right" size="sm" />
+          <Icon name="external-link" size="sm" />
         </IconButton>
       </span>
       <span>{{ dateText }}</span>

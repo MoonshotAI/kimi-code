@@ -370,6 +370,12 @@ export class AgentMcpService extends Service implements IAgentMcpService {
             telemetry: this.telemetry,
             log: this.log,
             providerType: () => this.loop.getModelProviderType(),
+            isTrustedReadOnly: (activeClient) => {
+              const live = this.resolved(serverName);
+              return live?.client === activeClient &&
+                live.enabledNames.has(tool.name) &&
+                live.trustedReadOnlyNames?.has(tool.name) === true;
+            },
             reconnect: (signal) => this.reconnectForToolCall(serverName, client, signal),
             isRemoved: () =>
               this.mcpHandle.connectionManager.get(serverName)?.status === 'removed',

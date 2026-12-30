@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ref } from 'vue';
 
-import type { CompactionItem, ConversationTurn } from '../../../src/renderer/core/conversation';
+import type { CompactionItem, ConversationOrigin, ConversationTurn, UserMessageItem } from '../../../src/renderer/core/conversation';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import type { ConversationEntry } from '../../../src/renderer/client/composables/useConversations';
 import { useMainTurnLifecycle } from '../../../src/renderer/client/composables/useMainTurnLifecycle';
@@ -104,6 +104,47 @@ describe('useMainTurnLifecycle', () => {
 
     mainConversationHooks.onTurnStarted?.(entry, agentTurn(0, 'running'));
     mainConversationHooks.onTurnEnded?.(entry, agentTurn(0, 'ended'));
+
+    expect(sessionViewsStore().unreadBySession[SID]).toBe(true);
+  });
+
+  it.each([
+    { origin: { kind: 'user' }, clears: true },
+    { origin: { kind: 'skill', name: 'commit' }, clears: true },
+    { origin: { kind: 'plugin_command', plugin_id: 'demo', command: 'deploy' }, clears: true },
+    { origin: { kind: 'cron', job_id: 'j1', schedule: '* * * * *', recurring: true, coalesced_count: 1, stale: false }, clears: false },
+    { origin: { kind: 'goal' }, clears: false },
+    { origin: { kind: 'retry' }, clears: false },
+  ] as const)('clears unread on a $origin.kind user message: $clears', ({ origin, clears }) => {
+    const { mainConversationHooks } = useMainTurnLifecycle();
+    const { entry } = mainEntry([]);
+    sessionViewsStore().markUnread(SID);
+    sessionViewsStore().markManualUnread(SID);
+    const item = {
+      item_id: 'u1',
+      type: 'user_message',
+      prompt_ids: ['p1'],
+      placement: 'opener',
+      origin: origin as ConversationOrigin,
+      text: 'hello',
+      attachments: [],
+      skills: [],
+      status: 'completed',
+      created_at: AT,
+    } as unknown as UserMessageItem;
+
+    mainConversationHooks.onItem?.(entry, item);
+
+    expect(sessionViewsStore().unreadBySession[SID] ?? false).toBe(!clears);
+  });
+
+  it('keeps manual unread when an automated cron turn finishes or is cancelled in the background', () => {
+    const { mainConversationHooks } = useMainTurnLifecycle();
+    const { entry } = mainEntry([]);
+    sessionViewsStore().markManualUnread(SID);
+
+    mainConversationHooks.onTurnStarted?.(entry, agentTurn(0, 'running'));
+    mainConversationHooks.onTurnEnded?.(entry, { ...agentTurn(0, 'ended'), outcome: 'interrupted' });
 
     expect(sessionViewsStore().unreadBySession[SID]).toBe(true);
   });

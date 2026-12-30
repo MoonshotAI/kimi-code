@@ -2,6 +2,7 @@
   --pswp-root-z-index: var(--z-modal);
   --pswp-bg: var(--color-scrim-strong);
   -webkit-app-region: no-drag;
+  overscroll-behavior: none;
 }
 .media-preview-caption {
   position: absolute;

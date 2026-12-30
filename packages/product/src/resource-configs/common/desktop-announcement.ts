@@ -30,7 +30,7 @@ export interface DesktopAnnouncement {
   buttons: DesktopAnnouncementButton[];
 }
 
-const webUrlSchema = z.url({ protocol: /^https?$/ });
+const webUrlSchema = z.url({ protocol: /^(?:http|https)$/ });
 
 const textSchema = z
   .object({ zh: z.string().trim().optional(), en: z.string().trim().optional() })

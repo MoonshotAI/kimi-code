@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { argFallbackText, parseArgRecord } from '../../../src/renderer/features/chat/tool-calls/toolArgs';
+import { argFallbackText, parseArgRecord, parseSwarmInput } from '../../../src/renderer/features/chat/tool-calls/toolArgs';
 
 describe('argFallbackText', () => {
   it('hides empty and partial JSON arguments', () => {
@@ -36,5 +36,18 @@ describe('parseArgRecord', () => {
 
   it('returns null when no complete fields can be recovered', () => {
     expect(parseArgRecord('{broken')).toBeNull();
+  });
+});
+
+describe('parseSwarmInput', () => {
+  it('reads the description while the items array is still streaming', () => {
+    expect(parseSwarmInput('{"description":"并行审计各子系统","items":["renderer","dae').description).toBe('并行审计各子系统');
+  });
+
+  it('reads the item count once the array closes while the prompt template is still streaming', () => {
+    expect(parseSwarmInput('{"description":"并行审计各子系统","items":["renderer","daemon"],"prompt_template":"审计')).toEqual({
+      description: '并行审计各子系统',
+      itemCount: 2,
+    });
   });
 });

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { changesetProblems, main } from './changesets.mjs';
+import { changesetProblems, main, MAX_PRODUCT_WORDS, longProductEntries } from './changesets.mjs';
 
 const config = { ignore: ['@moonshot-ai/app-components', '@moonshot-ai/app-ui'] };
 
@@ -40,6 +40,30 @@ await test('changesetProblems rejects malformed frontmatter and bump levels', ()
   }
 });
 
-await test('repository changesets only reference non-ignored packages', () => {
+await test('longProductEntries reports product entries over the limit, and skips library entries and listed older ones', () => {
+  const entry = (file, name, words) => ({ file, text: `---\n"${name}": patch\n---\n\n${Array(words).fill('word').join(' ')}\n` });
+  for (const name of ['@moonshot-ai/kimi-code', 'kimi-code-app', 'kimi-code']) {
+    assert.deepEqual(longProductEntries([entry('a.md', name, MAX_PRODUCT_WORDS)]), [], name);
+    assert.deepEqual(longProductEntries([entry('a.md', name, MAX_PRODUCT_WORDS + 1)]), ['a.md: 41 words'], name);
+  }
+  assert.deepEqual(longProductEntries([entry('library.md', '@moonshot-ai/agent-core-v2', 50), entry('older.md', 'kimi-code-app', 50)], ['older.md']), []);
+});
+
+await test('changesetProblems rejects entries written in Chinese', () => {
+  const entry = (body) => ({ file: '.changeset/chinese.md', text: `---\n"@moonshot-ai/kimi-code": patch\n---\n\n${body}\n` });
+  for (const body of ['修复前台 Shell 命令输出重复且加载状态不消失的问题。', '修复登录失败。', 'Fix login. 修复登录失败的问题。']) {
+    const problems = changesetProblems(config, [entry(body)]);
+    assert.equal(problems.length, 1, body);
+    assert.match(problems[0], /the entry is in Chinese\..*write it in English/, body);
+  }
+});
+
+await test('changesetProblems accepts Chinese interface names in an English entry', () => {
+  for (const body of ['Add a Chinese interface. Pick 简体中文 under `Language` in `/settings` to switch.', 'Rename "必要时询问" and `完全自动` in the menu.']) {
+    assert.deepEqual(changesetProblems(config, [{ file: '.changeset/names.md', text: `---\n"kimi-code-app": patch\n---\n\n${body}\n` }]), [], body);
+  }
+});
+
+await test('repository changesets pass the check', () => {
   assert.equal(main([]), 0);
 });

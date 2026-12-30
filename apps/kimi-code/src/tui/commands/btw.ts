@@ -1,3 +1,4 @@
+import { t } from '#/tui/i18n';
 import { LLM_NOT_SET_MESSAGE } from '../constant/kimi-tui';
 import { formatErrorMessage } from '../utils/event-payload';
 import { hasUnavailableSessionModel } from '../utils/model-switch';
@@ -12,7 +13,7 @@ export async function handleBtwCommand(
   const prompt = args.trim();
   const session = host.session;
   if (host.state.appState.model.trim().length === 0 || session === undefined) {
-    host.showError(LLM_NOT_SET_MESSAGE);
+    host.showError(t(LLM_NOT_SET_MESSAGE));
     return;
   }
   if (hasUnavailableSessionModel(host)) return;
@@ -26,6 +27,11 @@ export async function handleBtwCommand(
       activations.length > 0 ? activations : undefined,
     );
   } catch (error) {
-    host.showError(`Failed to start /btw: ${formatErrorMessage(error)}`);
+    host.showError(
+      t({
+        en: `Failed to start /btw: ${formatErrorMessage(error)}`,
+        zh: `启动 /btw 失败：${formatErrorMessage(error)}`,
+      }),
+    );
   }
 }

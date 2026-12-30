@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   isPackaged: vi.fn(() => true),
   desktopServerSecret: vi.fn(() => 'launch-secret'),
   setEmbeddedServerOrigin: vi.fn(),
+  setEmbeddedServerStarting: vi.fn(),
   setServerRegionSource: vi.fn(),
   restoreRemoteControlOnStartup: vi.fn((): Promise<void> => Promise.resolve()),
   continueSessionsAfterRestart: vi.fn((): Promise<void> => Promise.resolve()),
@@ -68,6 +69,7 @@ vi.mock('../../../src/main/server/loopback-port', () => ({
 vi.mock('../../../src/main/server/server-auth', () => ({
   desktopServerSecret: mocks.desktopServerSecret,
   setEmbeddedServerOrigin: mocks.setEmbeddedServerOrigin,
+  setEmbeddedServerStarting: mocks.setEmbeddedServerStarting,
 }));
 vi.mock('../../../src/main/server/region', () => ({
   setServerRegionSource: mocks.setServerRegionSource,
@@ -127,7 +129,7 @@ function fakeHandle(origin = 'http://127.0.0.1:54321'): DesktopServerHandle {
   return {
     origin,
     port: Number(origin.split(':').at(-1)),
-    engineProcess: 'inline',
+    engineProcess: 'utility',
     onDidRestart: () => ({ dispose: () => {} }),
     onDidFail: () => ({ dispose: () => {} }),
     recoverHosts: vi.fn(),
@@ -215,7 +217,7 @@ describe('connect', () => {
       ok: true,
       duration_ms: expect.any(Number),
     });
-    expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('startup_connect_result', { ok: true, engine_process: 'inline' });
+    expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('startup_connect_result', { ok: true, engine_process: 'utility' });
     expect(win.webContents.listenerCount('did-finish-load')).toBe(0);
   });
 
@@ -233,7 +235,7 @@ describe('connect', () => {
     await connect(win as unknown as MainWindow);
 
     expect(mocks.errorHtml).not.toHaveBeenCalled();
-    expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('startup_connect_result', { ok: true, engine_process: 'inline' });
+    expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('startup_connect_result', { ok: true, engine_process: 'utility' });
   });
 
   it('keeps handling an aborted startup page as a failure before the renderer finishes loading', async () => {
@@ -250,7 +252,7 @@ describe('connect', () => {
       failure_phase: 'handshake',
       retry_count: 1,
       error_class: 'Error',
-      engine_process: 'inline',
+      engine_process: 'utility',
     });
     expect(win.webContents.listenerCount('did-finish-load')).toBe(0);
   });
@@ -508,7 +510,7 @@ describe('connect', () => {
       failure_phase: 'spawn',
       retry_count: 1,
       error_class: 'Error',
-      engine_process: 'inline',
+      engine_process: 'utility',
     });
     expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('startup_failure_screen_shown', {});
   });
@@ -595,7 +597,7 @@ describe('web assets wait', () => {
         failure_phase: 'timeout',
         retry_count: 1,
         error_class: 'WebAssetsWaitTimeout',
-      engine_process: 'inline',
+      engine_process: 'utility',
       });
       expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('startup_failure_screen_shown', {});
     } finally {
@@ -817,7 +819,7 @@ describe('connect with a reserved port', () => {
     await vi.waitFor(() => expect(reachable).toBe(true));
     expect(win.loadURL).toHaveBeenCalledOnce();
     expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('embedded_renderer_load_result', { ok: true, duration_ms: expect.any(Number) });
-    expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('startup_connect_result', { ok: true, engine_process: 'inline' });
+    expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('startup_connect_result', { ok: true, engine_process: 'utility' });
   });
 
   it('starts on another port and reloads the renderer when the reserved port was taken meanwhile', async () => {
@@ -993,11 +995,11 @@ describe('startup_connect_result', () => {
       .filter((call) => call[0] === 'startup_connect_result')
       .map((call) => call[1]);
     expect(results).toEqual([
-      { ok: false, failure_phase: 'spawn', retry_count: 1, error_class: 'Error', engine_process: 'inline' },
-      { ok: false, failure_phase: 'spawn', retry_count: 2, error_class: 'Error', engine_process: 'inline' },
-      { ok: true, engine_process: 'inline' },
-      { ok: false, failure_phase: 'handshake', retry_count: 1, error_class: 'Error', engine_process: 'inline' },
-      { ok: true, engine_process: 'inline' },
+      { ok: false, failure_phase: 'spawn', retry_count: 1, error_class: 'Error', engine_process: 'utility' },
+      { ok: false, failure_phase: 'spawn', retry_count: 2, error_class: 'Error', engine_process: 'utility' },
+      { ok: true, engine_process: 'utility' },
+      { ok: false, failure_phase: 'handshake', retry_count: 1, error_class: 'Error', engine_process: 'utility' },
+      { ok: true, engine_process: 'utility' },
     ]);
   });
 
@@ -1014,7 +1016,7 @@ describe('startup_connect_result', () => {
       failure_phase: 'handshake',
       retry_count: 1,
       error_class: 'Error',
-      engine_process: 'inline',
+      engine_process: 'utility',
     });
   });
 

@@ -110,7 +110,7 @@ const WIN_BROWSER_FILE_EXTS: ReadonlySet<string> = new Set([
 const MARKDOWN_FILE_EXTS: ReadonlySet<string> = new Set(['.md', '.markdown', '.mdx']);
 const EDITOR_IDS: ReadonlySet<string> = new Set(['typora', 'vscode', 'vscode-insiders', 'cursor', 'zed', 'xcode']);
 
-function defaultExists(path: string): boolean {
+export function pathOrAliasExists(path: string): boolean {
   if (existsSync(path)) return true;
   try {
     lstatSync(path);
@@ -180,7 +180,7 @@ export async function listAvailableOpenInApps(deps: OpenInDetectDeps = {}): Prom
   const platform = deps.platform ?? process.platform;
   if (platform === 'win32') {
     const env = deps.env ?? process.env;
-    const exists = deps.exists ?? defaultExists;
+    const exists = deps.exists ?? pathOrAliasExists;
     const queryReg = deps.queryReg ?? queryRegValue;
     const detect = async (specs: readonly WindowsAppSpec[], preferred: boolean) => {
       const results = await Promise.all(
@@ -193,9 +193,12 @@ export async function listAvailableOpenInApps(deps: OpenInDetectDeps = {}): Prom
       );
       return results.filter((info): info is OpenInAppInfo => info !== null);
     };
-    const base = await detect(WINDOWS_APP_SPECS, false);
+    const [base, typora] = await Promise.all([
+      detect(WINDOWS_APP_SPECS, false),
+      detect([WINDOWS_TYPORA_SPEC], false),
+    ]);
     const ext = fileExtension(deps.filePath);
-    const markdownApps = MARKDOWN_FILE_EXTS.has(ext) ? await detect([WINDOWS_TYPORA_SPEC], false) : [];
+    const markdownApps = MARKDOWN_FILE_EXTS.has(ext) ? typora : [];
     if (!WIN_BROWSER_FILE_EXTS.has(ext)) return [...markdownApps, ...base];
     const browsers = await detect(WINDOWS_BROWSER_SPECS, true);
     return [...browsers, ...markdownApps, ...dropEditorsForPdf(ext, base)];
@@ -768,7 +771,7 @@ async function openInAppWindows(
   }
   const command = await spec.resolve(
     deps.env ?? process.env,
-    deps.exists ?? defaultExists,
+    deps.exists ?? pathOrAliasExists,
     deps.queryReg ?? queryRegValue,
   );
   if (command === null) return { ok: false, error: `${spec.label} is not installed` };

@@ -360,11 +360,11 @@ it('a subagent is pointed to the instructions on its own', async () => {
 });
 
 it.each([
-  ['saved today', (record: Record<string, unknown>) => record],
+  ['saved today', (record: Record<string, unknown>) => record, [[], [of('app')]]],
   ['saved before sessions listed their instructions', ({ agentsMdPaths: _paths, ...record }: Record<string, unknown>) => (
     'agentsMdFiles' in record ? { ...record, agentsMdFiles: null, agentsMdHash: null } : record
-  )],
-])('a reopened session %s knows which instructions it started with', async (_, older) => {
+  ), [['AGENTS.md'], [of('app')]]],
+])('a reopened session %s knows which instructions it started with', async (_, older, expected) => {
   await packages('app');
   await open();
   expect(await play()).toEqual([]);
@@ -372,5 +372,5 @@ it.each([
   await session.dispose();
   session = await openTestAgent(...services(), permissionModeServices('yolo'), { persistence: new InMemoryWireRecordPersistence(records), autoConfigure: false });
   await session.restorePersisted();
-  expect(await play(read(at('index.ts')), read(inside('app')))).toEqual([[], [of('app')]]);
+  expect(await play(read(at('index.ts')), read(inside('app')))).toEqual(expected);
 });

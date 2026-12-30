@@ -5,14 +5,9 @@ import { Badge, Icon, Input } from '../../ui';
 import type { ModelContextSnapshot, ModelContextTool } from '../../core/conversation';
 import { formatTokens } from '../../core/lib';
 import { useHistoryState } from './historyState';
+import { promptSystemPreview, promptToolsPreview, splitPromptSections, type PromptSection } from './sessionContextPreludeFormat';
 import ToolDisclosure from './tool-calls/ToolDisclosure.vue';
 import ToolPanel from './tool-calls/ToolPanel.vue';
-
-interface PromptSection {
-  readonly index: number;
-  readonly title?: string;
-  readonly text: string;
-}
 
 const props = defineProps<{
   snapshot: ModelContextSnapshot;
@@ -29,42 +24,16 @@ const toolQuery = ref('');
 const systemPrompt = computed(() => props.snapshot.system_prompt ?? '');
 const tools = computed<readonly ModelContextTool[]>(() => props.snapshot.tools ?? []);
 
-const sections = computed<PromptSection[]>(() => {
-  const result: PromptSection[] = [];
-  let title: string | undefined;
-  let lines: string[] = [];
-  let fenced = false;
-  const push = (): void => {
-    const text = lines.join('\n').trim();
-    if (title !== undefined || text.length > 0) result.push({ index: result.length, title, text });
-  };
-  for (const line of systemPrompt.value.split('\n')) {
-    if (line.trimStart().startsWith('```')) fenced = !fenced;
-    if (!fenced && line.startsWith('# ')) {
-      push();
-      title = line.slice(2).trim();
-      lines = [];
-    } else {
-      lines.push(line);
-    }
-  }
-  push();
-  return result;
-});
+const sections = computed<PromptSection[]>(() => splitPromptSections(systemPrompt.value));
 
 const allSectionsOpen = computed(() => sections.value.length > 0 && openSections.value.size >= sections.value.length);
 const sectionsLabel = computed(() => t('inspector.debug.sectionsCount', { n: sections.value.length }));
 const systemSize = computed(() => charsLabel(systemPrompt.value.length));
-const systemPreview = computed(() =>
-  sections.value.flatMap((section) => (section.title === undefined ? [] : [section.title])).slice(0, 5).join(' · '),
-);
+const systemPreview = computed(() => promptSystemPreview(sections.value));
 
 const toolsText = computed(() => JSON.stringify(tools.value, null, 2));
 const toolsSize = computed(() => charsLabel(toolsText.value.length));
-const toolsPreview = computed(() => {
-  const names = tools.value.slice(0, 6).map((tool) => tool.name);
-  return tools.value.length > 6 ? `${names.join(', ')}, +${tools.value.length - 6}` : names.join(', ');
-});
+const toolsPreview = computed(() => promptToolsPreview(tools.value));
 const filteredTools = computed(() => {
   const needle = toolQuery.value.trim().toLowerCase();
   if (needle.length === 0) return tools.value;
@@ -107,7 +76,7 @@ function toggleTool(name: string): void {
         <Icon name="sliders" size="sm" />
       </template>
       <span class="tl-name">{{ t('inspector.debug.systemPrompt') }}</span>
-      <Badge size="sm" variant="neutral">{{ sectionsLabel }}</Badge>
+      <Badge size="sm">{{ sectionsLabel }}</Badge>
       <span v-if="systemPreview" class="tl-dim">{{ systemPreview }}</span>
       <template #trailing>
         <span class="tl-chip">{{ systemSize }}</span>
@@ -138,7 +107,7 @@ function toggleTool(name: string): void {
         <Icon name="tool" size="sm" />
       </template>
       <span class="tl-name">{{ t('inspector.debug.toolDefinitions') }}</span>
-      <Badge size="sm" variant="neutral">{{ tools.length }}</Badge>
+      <Badge size="sm">{{ tools.length }}</Badge>
       <span class="tl-dim">{{ toolsPreview }}</span>
       <template #trailing>
         <span class="tl-chip">{{ toolsSize }}</span>
@@ -147,7 +116,7 @@ function toggleTool(name: string): void {
         <ToolPanel :title="t('inspector.debug.toolDefinitions')" :meta="`${tools.length} · ${toolsSize}`" :copy-text="toolsText" compact>
           <div class="cp-tools">
             <div @click.stop>
-              <Input v-model="toolQuery" size="xs" type="search" :placeholder="t('inspector.debug.filterToolsPlaceholder')" />
+              <Input v-model="toolQuery" size="xs" type="search" clearable :placeholder="t('inspector.debug.filterToolsPlaceholder')" />
             </div>
             <div v-if="filteredTools.length === 0" class="cp-empty">{{ t('inspector.debug.noMatchingTools') }}</div>
             <div v-else class="cp-list">

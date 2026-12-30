@@ -23,6 +23,7 @@ export interface FakeMcpReply {
 export interface FakeMcpTool {
   readonly name: string;
   readonly description?: string;
+  readonly annotations?: { readonly readOnlyHint?: boolean };
   readonly inputSchema?: Readonly<Record<string, unknown>>;
   readonly reply?: string | FakeMcpReply;
   readonly delayMs?: number;
@@ -61,6 +62,7 @@ export function serveFakeMcpCatalog<Tool extends FakeMcpTool>(mcp: McpServer, se
       tools: tools.slice(start, end).map((tool) => ({
         name: tool.name,
         description: tool.description,
+        annotations: tool.annotations,
         inputSchema: { type: 'object' as const, properties: {}, ...tool.inputSchema },
       })),
       ...(end < tools.length ? { nextCursor: `from-${end}` } : {}),

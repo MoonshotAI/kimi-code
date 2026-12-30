@@ -44,7 +44,7 @@ watch(
       <span v-if="item.state" class="manage-delete-list__state">
         <Spinner v-if="item.state === 'deleting'" size="xs" />
         <Icon v-else-if="item.state === 'deleted'" name="check" size="sm" />
-        <Icon v-else-if="item.state === 'failed'" name="alert-triangle" size="sm" />
+        <Icon v-else-if="item.state === 'failed'" name="exclamation" size="md" />
         <span>{{ item.stateText }}</span>
       </span>
     </li>

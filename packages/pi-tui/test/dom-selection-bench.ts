@@ -79,7 +79,7 @@ function main(): void {
 	for (let index = 0; index < MESSAGES; index++) view.append(message(next));
 	document.root.append(view);
 	const buffer = new CellBuffer(COLUMNS, ROWS);
-	const model = new ElementSelectionModel(document, () => buffer);
+	const model = new ElementSelectionModel(document, () => buffer, () => false);
 	const frame = () => {
 		layoutDocument(document, COLUMNS, ROWS);
 		buffer.clear();

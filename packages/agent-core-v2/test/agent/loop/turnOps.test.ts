@@ -1,19 +1,24 @@
 import { produce } from 'immer';
 import { describe, expect, it } from 'vitest';
 
+import { abortError, userCancellationReason } from '#/_base/utils/abort';
 import {
   ContextAppendLoopEvent,
   ContextApplyCompaction,
   ContextClear,
   ContextUndo,
 } from '#/agent/contextMemory/contextEvents';
+import { createMaxStepsExceededError, type TurnResult } from '#/agent/loop/loop';
 import type { Event2, Event2Class } from '#/app/event/event2';
+import { ErrorCodes, Error2 } from '#/errors';
 import type { FoldContext } from '#/state/state';
 import {
   TurnCancel,
   TurnEnded,
+  turnInterruptReason,
   turnKey,
   TurnPrompt,
+  type TurnInterruptReason,
   type TurnModelState,
 } from '#/agent/loop/turnOps';
 
@@ -192,5 +197,26 @@ describe('TurnEnded serialization', () => {
       reason: 'completed',
       time: 7,
     });
+  });
+});
+
+describe('turnInterruptReason', () => {
+  type InterruptibleTurnResult = Extract<TurnResult, { readonly type: 'cancelled' | 'failed' | 'blocked' }>;
+
+  it.each<[string, InterruptibleTurnResult, TurnInterruptReason]>([
+    ['user cancellation', { type: 'cancelled', steps: 1, reason: userCancellationReason() }, 'user_cancelled'],
+    ['non-user abort error', { type: 'cancelled', steps: 1, reason: abortError('Steered') }, 'aborted'],
+    ['cancelled without reason', { type: 'cancelled', steps: 0, reason: undefined }, 'aborted'],
+    ['blocked result', { type: 'blocked', steps: 0, error: new Error2(ErrorCodes.PROMPT_BLOCKED, 'no') }, 'blocked'],
+    ['blocked result with internal error', { type: 'blocked', steps: 0, error: createMaxStepsExceededError(5) }, 'blocked'],
+    ['max steps exceeded', { type: 'failed', steps: 5, error: createMaxStepsExceededError(5) }, 'max_steps'],
+    ['provider filtered Error2', { type: 'failed', steps: 2, error: new Error2(ErrorCodes.PROVIDER_FILTERED, 'filtered') }, 'filtered'],
+    ['generic Error2', { type: 'failed', steps: 2, error: new Error2(ErrorCodes.INTERNAL, 'boom') }, 'error'],
+    ['plain Error', { type: 'failed', steps: 2, error: new Error('boom') }, 'error'],
+    ['non-Error failure', { type: 'failed', steps: 2, error: 'boom' }, 'error'],
+    ['missing error', { type: 'failed', steps: 2, error: undefined }, 'error'],
+    ['non-Error2 coded object', { type: 'failed', steps: 2, error: { code: ErrorCodes.PROVIDER_FILTERED, message: 'filtered' } }, 'error'],
+  ])('maps %s to %s', (_label, result, expected) => {
+    expect(turnInterruptReason(result)).toBe(expected);
   });
 });
