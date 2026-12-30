@@ -68,6 +68,7 @@
 | `stopped-turns-keep-the-prefix-across-a-restart` | D5 | 模型写到一半停一次、命令跑到一半停一次，之后重启，前缀不变；「上一回合被中断」的提醒和被停掉的命令结果在重启之后也被比较 | 补 #5838 的重建覆盖率摘要列出的缺口 |
 | `retry-after-a-finished-turn-keeps-the-prefix` | D6 | 回合结束后模型服务失败一次、产品重试，前缀不变 | #5526 |
 | `subagent-requests-extend-each-other` | D7 | 子 agent 的每一步延续它自己的上一次请求，主 agent 前后也延续 | #5553 |
+| `next-prompt-prediction-keeps-the-prefix` | D11 | 「预测下一句」按产品默认打开：每个回合只多发一次预测，它和主请求用同一套系统提示词、工具和历史；用户等建议出来或抢先发下一条，主对话都接着原来的前缀，没采纳的建议不进历史 | #7504 默认打开后，其他场景都关着它 |
 | `side-question-keeps-the-prefix` | D9 | `/btw` 问个旁支问题再回来，主对话前缀不变，旁支请求复用这个前缀 | #5578 |
 | `agents-md-written-mid-session-keeps-the-prefix` | E1 | 关闭监听后新增项目 `AGENTS.md`，下一轮请求把全文交给模型；再改它，重启后的首次请求提醒一次，后续不重复，四轮仍延续原前缀 | #6616（补 #5573 的恢复检查） |
 | `files-changed-outside-the-product-keep-the-prefix` | E2 | 两个回合之间用户在产品外改、加文件，前缀不变 | #5526 |

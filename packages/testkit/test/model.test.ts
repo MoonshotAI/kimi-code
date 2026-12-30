@@ -10,6 +10,7 @@ import { FakeModelClosedError, FakeModelVerificationError, TestkitError } from '
 import { deferred } from '#/fixtures/wait';
 import { requestCost } from '#/model/cost';
 import { createFakeModel, type FakeModel } from '#/model/fake-model';
+import { predictionLane, suggest } from '#/model/prediction';
 import {
   after,
   batch,
@@ -467,6 +468,18 @@ describe('routing', () => {
     expect(contentOf(await collect(clientOf(model)))).toBe('main');
     expect(() => model.route('main', () => true)).toThrow(/already exists/);
     expect(() => model.lane('nope')).toThrow(/Unknown lane "nope"/);
+  });
+
+  it('takes next-prompt predictions off the main lane', async () => {
+    const model = fakeModel();
+    predictionLane(model).script(suggest('run the tests'));
+    model.script(say('main'));
+    const format = (name: string) => ({ type: 'json_schema' as const, json_schema: { name, schema: { type: 'object' } } });
+    const ask = (name: string) => clientOf(model).chat.completions.create({ model: 'testkit-model', messages: [{ role: 'user', content: 'hi' }], tools: TOOLS, response_format: format(name) });
+    expect((await ask('next_prompt_prediction')).choices[0]?.message.content).toBe('{"show":"yes","message":"run the tests"}');
+    expect((await ask('another_schema')).choices[0]?.message.content).toBe('main');
+    expect(model.requests().map((request) => request.lane)).toEqual(['prediction', 'main']);
+    model.allowCacheBreak(1, 'Another schema');
   });
 
   it('lets a step be computed from the request and its position in the lane', async () => {
