@@ -5833,6 +5833,11 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     return box;
   }
 
+  private async contentTop(): Promise<number> {
+    const content = this.scroller().locator(':scope > *').filter({ has: this.conversation() }).first();
+    return (await content.boundingBox({ timeout: TIMEOUTS.wait }).catch(() => null))?.y ?? -Infinity;
+  }
+
   private async readView(): Promise<ConversationView | undefined> {
     const rows = this.conversation().locator(`:scope > ${ROW}`);
     const count = await rows.count();
@@ -5875,7 +5880,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     for (;;) {
       const top = (await this.scrollerBox(verb)).y;
       if (view.first === undefined) return;
-      if (view.earlier === 'none' && view.first.position === 1 && (view.first.top >= top || (await this.scroller().evaluate((element) => element.scrollTop <= 0)))) return;
+      if (view.earlier === 'none' && view.first.position === 1 && (view.first.top >= top || (await this.contentTop()) >= top)) return;
       const button = view.earlier === 'button' ? await this.earlierButton().boundingBox({ timeout: TIMEOUTS.wait }).catch(() => null) : null;
       if (button !== null && button.y >= top) await (await reach(this.earlierButton())).click({ timeout: TIMEOUTS.wait }).catch(() => undefined);
       else await this.wheel(verb, -1);

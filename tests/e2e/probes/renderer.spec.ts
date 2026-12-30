@@ -142,7 +142,7 @@ test('tool titles and output cannot supply a missing reply or join two replies',
 test('a failed tool or a different path with the same basename cannot prove a successful read', async ({ page }) => {
   const driver = renderer(page);
   const file = (path: string) => `<span>Read</span><button data-file-path="${path}">note.txt</button>`;
-  const failed = row(file('a/note.txt') + '<span role="status" aria-label="error">Failed</span>');
+  const failed = row(file('a/note.txt') + '<span role="status" aria-label="Failed"></span>');
   await page.setContent(conversation(['check', failed + row(file('b/note.txt'))]));
   const target = { name: 'Read', target: 'a/note.txt' } as const;
   await expect(driver.expectTool({ ...target, status: 'done' })).rejects.toThrow('did not find Read on "a/note.txt" with status done');

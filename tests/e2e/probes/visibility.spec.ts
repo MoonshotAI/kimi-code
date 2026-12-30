@@ -99,7 +99,7 @@ test('a reply with a code block is read as a reply, and a card with a status is 
   await page.setContent(conversation(`${code}<span role="status" aria-live="polite"></span>`));
   await driver.expectReply('make publish');
   await expect(driver.expectAbsent('make publish')).rejects.toThrow('found "make publish" in 1 reply block');
-  for (const status of ['<span role="status" aria-label="running"></span>', '<span role="status" aria-live="polite" aria-label="running"></span>', '<span role="status" aria-live="polite">Failed</span>']) {
+  for (const status of ['<span role="status" aria-label="Running"></span>', '<span role="status" aria-live="polite" aria-label="Running"></span>', '<span role="status" aria-live="polite">Failed</span>']) {
     await page.setContent(conversation(`${code}${status}`));
     await driver.expectAbsent('make publish');
   }
