@@ -337,7 +337,7 @@ defineExpose({ openDialog, closeDialog, isOpen: open });
           v-for="row in rows"
           :key="row.key"
           lines="one"
-          class="sil-row"
+          class="sil-row settings-row-hover"
           :class="{ 'is-hidden-item': !row.shown, 'is-drag-source': draggingKey === row.key }"
           :data-session-info-key="row.key"
         >
@@ -441,22 +441,43 @@ defineExpose({ openDialog, closeDialog, isOpen: open });
 
 <style scoped>
 .sil-list {
+  --sil-grip-w: 18px;
+  --sil-row-gap: calc(10px * var(--ui-density));
+  --sil-row-pad-x: var(--space-1);
   position: relative;
   max-height: min(420px, calc(100vh - 280px));
+  margin-inline: calc(-1 * var(--space-2));
+  padding-inline: var(--space-2);
+  overflow-x: hidden;
   overflow-y: auto;
   user-select: none;
 }
 .sil-list.is-dragging { cursor: grabbing; }
-.sil-row { gap: var(--space-3); }
+.sil-row {
+  position: relative;
+  gap: var(--space-3);
+  padding-inline: var(--sil-row-pad-x);
+}
 .sil-row.is-drag-source { opacity: 0.35; }
+.sil-list :deep(.settings-section__list > .sil-row + .sil-row) { border-top: 0; }
+.sil-row + .sil-row::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: calc(var(--sil-row-pad-x) + var(--sil-grip-w) + var(--sil-row-gap));
+  right: var(--sil-row-pad-x);
+  z-index: 1;
+  height: var(--p-hairline);
+  background: var(--color-separator);
+  pointer-events: none;
+}
 .sil-grip {
   flex: none;
-  width: 20px;
+  width: var(--sil-grip-w);
   height: 24px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  margin-left: calc(-1 * var(--space-1));
   padding: 0;
   border: 0;
   border-radius: var(--radius-xs);
@@ -497,7 +518,6 @@ defineExpose({ openDialog, closeDialog, isOpen: open });
   white-space: nowrap;
 }
 .sil-move-btn :deep(svg) { width: 14px; height: 14px; }
-.sil-row-switch { margin-left: var(--space-1); }
 .sil-foot {
   display: flex;
   align-items: center;
@@ -507,8 +527,8 @@ defineExpose({ openDialog, closeDialog, isOpen: open });
 .sil-reset-btn { margin-inline-end: auto; }
 .sil-drop-indicator {
   position: absolute;
-  left: 0;
-  right: 0;
+  left: calc(var(--sil-row-pad-x) + var(--sil-grip-w) + var(--sil-row-gap));
+  right: var(--sil-row-pad-x);
   z-index: 3;
   height: 2px;
   border-radius: var(--radius-full);
@@ -536,4 +556,47 @@ defineExpose({ openDialog, closeDialog, isOpen: open });
 }
 .sil-drag-ghost :deep(svg) { flex: none; width: 14px; height: 14px; color: var(--color-text-faint); }
 .sil-drag-ghost-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+</style>
+
+<style>
+.ui-dialog.sil-dialog {
+  --dialog-pad-x: var(--space-6);
+  border-color: var(--color-separator);
+  --space-05: calc(2px * var(--ui-density));
+  --space-1: calc(4px * var(--ui-density));
+  --space-1-5: calc(6px * var(--ui-density));
+  --space-2: calc(8px * var(--ui-density));
+  --space-3: calc(12px * var(--ui-density));
+  --space-4: calc(16px * var(--ui-density));
+  --space-5: calc(20px * var(--ui-density));
+  --space-6: calc(24px * var(--ui-density));
+  --space-8: calc(32px * var(--ui-density));
+  --space-10: calc(40px * var(--ui-density));
+  --space-12: calc(48px * var(--ui-density));
+}
+.ui-dialog.sil-dialog .ui-dialog__head {
+  padding: var(--space-5) var(--space-6) 0;
+}
+.ui-dialog.sil-dialog .ui-dialog__title {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-medium);
+  line-height: var(--space-6);
+}
+.ui-dialog.sil-dialog .ui-dialog__desc {
+  margin-top: var(--space-05);
+  font-size: var(--text-xs);
+  line-height: var(--leading-settings-caption);
+  color: var(--color-text-faint);
+}
+.ui-dialog.sil-dialog .ui-dialog__body {
+  padding: var(--space-3) var(--space-6) var(--space-4);
+}
+.ui-dialog.sil-dialog .ui-dialog__foot {
+  padding: var(--space-3) var(--space-6) var(--space-5);
+}
+.ui-dialog.sil-dialog .ui-button--md {
+  height: calc(32px * var(--ui-density));
+  padding: 0 calc(10px * var(--ui-density));
+  line-height: var(--leading-settings-body);
+}
 </style>
