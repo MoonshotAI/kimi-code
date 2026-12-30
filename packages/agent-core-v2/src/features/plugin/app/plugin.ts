@@ -19,12 +19,14 @@ import type {
   PluginReloadEvent,
   PluginSummary,
   PluginUpdateStatus,
+  PluginUpdateTarget,
   ReloadSummary,
 } from './types';
 
 export type InstallPluginInput =
   | {
       readonly source: string;
+      readonly updateTarget?: PluginUpdateTarget;
       readonly grantPermissions?: boolean;
       readonly trustLocalProcess?: boolean;
       readonly rejectIfInstalled?: boolean;
@@ -53,6 +55,7 @@ export interface SetPluginMcpServerEnabledInput {
 
 export interface ReloadInstalledPluginInput {
   readonly id: string;
+  readonly restoreIfBroken?: boolean;
   readonly grantPermissions?: boolean;
   readonly trustLocalProcess?: boolean;
 }
@@ -105,6 +108,7 @@ export interface IPluginService {
   exportPluginPackage?(input: ExportPluginPackageInput): Promise<ExportedPluginPackage>;
   previewPlugin(input: PreviewPluginInput): Promise<PluginCapabilities>;
   listPluginCommands(): Promise<readonly PluginCommandDef[]>;
+  checkPluginUpdate(id: string): Promise<{ version?: string }>;
   checkUpdates(): Promise<readonly PluginUpdateStatus[]>;
   pluginSkillRoots(): Promise<readonly SkillRoot[]>;
   managedPluginSkillRoots(): Promise<readonly SkillRoot[]>;

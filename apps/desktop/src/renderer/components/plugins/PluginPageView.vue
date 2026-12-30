@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, IconButton, RefreshIconButton } from '../../ui';
+import { Icon, IconButton } from '../../ui';
 import { PluginQuickActionsMenu, PluginSandboxStatusGate } from '../../features';
 import { usePlugins } from '../../client/composables';
 import {
@@ -83,7 +83,6 @@ const activePluginSummary = computed(() => {
   return shelfState.installed.find((p) => p.id === pid);
 });
 
-const canReloadPlugin = computed(() => Boolean(activePluginSummary.value));
 const approvalPending = ref(false);
 const isPermissionDialogOpenForActive = computed<boolean>(() => {
   const pid = activePage.value?.pluginId;
@@ -175,15 +174,6 @@ defineExpose({ hostSlotEl, activePage });
         <h2 class="ppv-title">{{ activePage?.title }}</h2>
       </div>
       <div class="ppv-actions">
-        <RefreshIconButton
-          v-if="canReloadPlugin && !activePage?.needsPermissionApproval"
-          size="sm"
-          :label="t('settings.plugins.reloadPlugin')"
-          :tooltip="t('settings.plugins.reloadPlugin')"
-          :loading="reloadBusy"
-          data-testid="plugin-page-reload-btn"
-          @click="onReload"
-        />
         <IconButton
           v-if="activePage"
           size="sm"

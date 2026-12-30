@@ -152,6 +152,41 @@ describe('DaemonKimiWebApi plugins', () => {
     expect(result.id).toBe('kimi-cu');
   });
 
+  it('checks a custom plugin and sends its update target with the overwrite and permission decisions', async () => {
+    const source = 'https://example.com/demo.zip';
+    const plugin = { ...wirePlugin, id: 'demo', origin: 'custom', original_source: source, can_check_updates: true };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(envelope({ plugins: [plugin] }))
+      .mockResolvedValueOnce(envelope({ version: '1.0.0' }))
+      .mockResolvedValueOnce(envelope({ ...plugin, version: '1.0.0' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const api = makeApi();
+    const [installed] = await api.listPlugins();
+    expect(installed).toMatchObject({ originalSource: source, canCheckUpdates: true });
+    expect(await api.checkPluginUpdate(plugin.id)).toEqual({ version: '1.0.0' });
+    expect(fetchMock.mock.calls[1]).toMatchObject([
+      'http://test.local/api/v1/plugins/demo/check-update',
+      { method: 'POST' },
+    ]);
+
+    const updated = await api.installPlugin({
+      source,
+      updateTarget: { id: plugin.id, version: '1.0.0' },
+      grantPermissions: true,
+      trustLocalProcess: false,
+    }, { overwrite: true });
+    const [, init] = fetchMock.mock.calls[2] as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual({
+      source,
+      update_target: { id: 'demo', version: '1.0.0' },
+      grant_permissions: true,
+      trust_local_process: false,
+      overwrite: true,
+    });
+    expect(updated).toMatchObject({ id: 'demo', version: '1.0.0', canCheckUpdates: true });
+  });
+
   it('installPlugin POSTs snake_case marketplace identity, expected version and digest with an archive timeout', async () => {
     const fetchMock = vi.fn().mockResolvedValue(envelope(wirePlugin));
     vi.stubGlobal('fetch', fetchMock);

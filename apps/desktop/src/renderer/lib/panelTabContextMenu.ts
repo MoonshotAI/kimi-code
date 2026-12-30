@@ -14,7 +14,8 @@ export interface PanelTabContextItem {
 export interface PanelTabPluginContextOptions {
   pluginId: string;
   hasPendingPermissions?: boolean;
-  canReload?: boolean;
+  sourceAction?: 'reload' | 'check';
+  checkingUpdate?: boolean;
   canOpenDebugWindow?: boolean;
   canDisable?: boolean;
 }
@@ -55,11 +56,13 @@ export function panelTabContextItems(
       icon: 'settings',
       label: t('settings.plugins.pluginSettingsAndPermissions'),
     });
-    if (options.plugin.canReload !== false) {
+    if (options.plugin.sourceAction) {
+      const check = options.plugin.sourceAction === 'check';
       items.push({
-        id: 'plugin:reload',
+        id: `plugin:${options.plugin.sourceAction}`,
         icon: 'refresh',
-        label: t('settings.plugins.reloadPluginAction'),
+        label: t(check ? 'plugins.checkUpdate' : 'settings.plugins.reloadPluginAction'),
+        disabled: options.plugin.checkingUpdate,
       });
     }
     if (options.plugin.canOpenDebugWindow !== false) {

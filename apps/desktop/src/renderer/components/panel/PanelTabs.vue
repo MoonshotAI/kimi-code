@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, IconButton, RefreshIconButton } from '../../ui';
+import { Button, Icon, IconButton } from '../../ui';
 import { useConfirmDialog, useFileDiffs, useIsMobile, useIsWideMobile, usePlugins, useWorkspaceViews, useConversationStatus, useSideChat, useMainTranscript, useActiveSession } from '../../client/composables';
 import {
   isPluginPanelKeptAlive,
@@ -413,10 +413,6 @@ const activePluginSummary = computed(() => {
   return pluginsShelfState.installed.find((p) => p.id === pid);
 });
 
-const activePluginIsLocalPath = computed<boolean>(() => {
-  return Boolean(activePluginSummary.value) && activePluginEntry.value?.needsPermissionApproval !== true;
-});
-
 const activePluginReloadBusy = computed<boolean>(() => {
   const pid = activePluginEntry.value?.pluginId;
   if (!pid) return false;
@@ -636,19 +632,7 @@ watch(
         @browser-tab-action="onBrowserTabAction"
         @toggle-expanded="panel.toggleExpanded()"
         @hide="panel.hidePanel()"
-      >
-        <template #tail-leading>
-          <RefreshIconButton
-            v-if="activePluginEntry && activePluginIsLocalPath && !activePluginEntry.needsPermissionApproval"
-            size="sm"
-            :label="t('settings.plugins.reloadPlugin')"
-            :tooltip="t('settings.plugins.reloadPlugin')"
-            :loading="activePluginReloadBusy"
-            data-testid="plugin-panel-reload-btn"
-            @click="onReloadActivePluginPanel"
-          />
-        </template>
-      </PanelTabBar>
+      />
       <div ref="terminalArea" class="pt-body">
         <PanelBrowserTab
           v-for="binding in browserBindings"

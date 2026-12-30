@@ -4151,6 +4151,9 @@
           "asset_token": {
             "type": "string"
           },
+          "can_check_updates": {
+            "type": "boolean"
+          },
           "catalog_id": {
             "type": "string"
           },
@@ -15330,7 +15333,7 @@
         ]
       },
       "post": {
-        "description": "Install a custom plugin or a marketplace entry at an expected version. Installs fail with `40947` (details name the installed and incoming plugins) when they would replace an existing plugin — any same-ID plugin for custom `source` installs, or a same-ID custom plugin for marketplace installs — unless `overwrite` is true. Updating or reinstalling a marketplace plugin from the marketplace never conflicts.",
+        "description": "Install a custom plugin or a marketplace entry at an expected version. For source updates, `update_target` requires the original source and matching plugin ID and version. Installs fail with `40947` (details name the installed and incoming plugins) when they would replace an existing plugin — any same-ID plugin for custom `source` installs, or a same-ID custom plugin for marketplace installs — unless `overwrite` is true. Updating or reinstalling a marketplace plugin from the marketplace never conflicts.",
         "operationId": "installPlugin",
         "requestBody": {
           "content": {
@@ -15352,6 +15355,24 @@
                       },
                       "trust_local_process": {
                         "type": "boolean"
+                      },
+                      "update_target": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "version": {
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "version"
+                        ],
+                        "type": "object"
                       }
                     },
                     "required": [
@@ -16047,6 +16068,80 @@
                           "required": [
                             "result"
                           ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorPluginNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/{plugin_id}/check-update": {
+      "post": {
+        "description": "Check the original source of an installed plugin for a newer manifest version",
+        "operationId": "checkPluginUpdate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "version": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
                           "type": "object"
                         },
                         "details": {},
@@ -18502,6 +18597,9 @@
                             },
                             "backend": {
                               "$ref": "#/components/schemas/GetPluginsResponseOkBackend"
+                            },
+                            "can_check_updates": {
+                              "type": "boolean"
                             },
                             "catalog_id": {
                               "type": "string"

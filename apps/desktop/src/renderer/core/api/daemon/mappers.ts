@@ -1046,6 +1046,7 @@ export function toAppPluginSummary(wire: WirePluginSummary): AppPluginSummary {
     managed: wire.managed,
     source: wire.source,
     originalSource: wire.original_source,
+    canCheckUpdates: wire.can_check_updates,
     origin: wire.origin,
     installedAt: wire.installed_at,
     ...(wire.updated_at !== undefined ? { updatedAt: wire.updated_at } : {}),

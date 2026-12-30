@@ -206,6 +206,20 @@ describe('Git repository and monorepo subdirectory plugin sources', () => {
     };
   }
 
+  it('restores a broken GitLab subdirectory from its original branch even at the same version', async () => {
+    const repo = await setupMonorepoGitFixture();
+    const manager = new PluginManager({ kimiHomeDir: homeDir });
+    await manager.load();
+    const source = `${repo.httpBaseUrl}/acme/team/plugins/-/tree/main/packages/acme-board`;
+    const { root, id } = await manager.install(source);
+    await writeFile(path.join(root, 'kimi.plugin.json'), '{ invalid');
+    await manager.reload();
+    expect(manager.get(id)?.state).toBe('error');
+    const { record } = await manager.reloadInstalled(id, true);
+    expect(record).toMatchObject({ id, state: 'ok', originalSource: source, manifest: { version: '1.0.0' } });
+    expect(record.skills?.map((skill) => skill.name)).toEqual(['board-skill']);
+  });
+
   it('installs, inspects, checks updates, and upgrades GitLab multi-group and #ref:subpath sources', async () => {
     const repo = await setupMonorepoGitFixture();
     const manager = new PluginManager({ kimiHomeDir: homeDir });
@@ -266,6 +280,9 @@ describe('Git repository and monorepo subdirectory plugin sources', () => {
     });
     expect(mainPreviewAfter.skills.map((skill) => skill.name)).toEqual(['board-updated-skill']);
 
+    expect(manager.summaries().filter((plugin) => plugin.canCheckUpdates).map((plugin) => plugin.id))
+      .toEqual(['acme-board']);
+    await expect(manager.checkPluginUpdate('acme-board')).resolves.toEqual({ version: '1.1.0' });
     await expect(manager.checkUpdates()).resolves.toEqual([
       {
         id: 'acme-board',
@@ -294,6 +311,7 @@ describe('Git repository and monorepo subdirectory plugin sources', () => {
     const shortShaInstalled = await manager.install(shortShaUrl);
     expect(shortShaInstalled.manifest?.version).toBe('1.0.0');
     expect(shortShaInstalled.git?.installedSha).toBe(repo.initialMainSha);
+    await expect(manager.checkPluginUpdate('acme-board')).rejects.toMatchObject({ code: 'validation.failed' });
   });
 
   it('rejects symlinks escaping the copied plugin root even when target stays inside the Git repository checkout', async () => {

@@ -178,6 +178,7 @@ function buildInstalledPlugin(overrides?: Partial<AppPluginSummary>): AppPluginS
     commandCount: 0,
     hasErrors: false,
     source: 'local-path',
+    originalSource: '/workspace/usage-board',
     origin: 'custom',
     installedAt: '2026-12-01T00:00:00.000Z',
     uiGovernance: {

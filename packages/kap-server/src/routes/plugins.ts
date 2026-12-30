@@ -49,6 +49,7 @@ import { withClientDisconnectSignal } from '../lib/clientDisconnect';
 import { defineRoute, httpErrorSchema } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
+  checkPluginUpdateResponseSchema,
   installPluginRequestSchema,
   listPluginsQuerySchema,
   listPluginsResponseSchema,
@@ -201,7 +202,7 @@ async function removePluginAction(ctx: PluginActionCtx): Promise<void> {
 
 async function reloadPluginAction(ctx: PluginActionCtx): Promise<void> {
   if (ctx.plugins.reloadPlugin) {
-    await ctx.plugins.reloadPlugin({ id: ctx.id });
+    await ctx.plugins.reloadPlugin({ id: ctx.id, restoreIfBroken: true });
   } else {
     await ctx.plugins.reloadPlugins();
   }
@@ -383,6 +384,7 @@ function toPluginSummaryWire(
     updated_at: summary.updatedAt,
     locally_modified: summary.locallyModified === true ? true : undefined,
     original_source: summary.originalSource,
+    can_check_updates: summary.canCheckUpdates,
     github:
       summary.github === undefined
         ? undefined
@@ -1764,6 +1766,35 @@ export function registerPluginsRoutes(
     previewRoute.handler as Parameters<PluginsRouteHost['post']>[2],
   );
 
+  const checkUpdateRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/plugins/{plugin_id}/check-update',
+      params: scopedPluginIdParamSchema,
+      success: { data: checkPluginUpdateResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.PLUGIN_NOT_FOUND]: {},
+      },
+      description: 'Check the original source of an installed plugin for a newer manifest version',
+      tags: ['plugins'],
+      operationId: 'checkPluginUpdate',
+    },
+    async (req, reply) => {
+      try {
+        const update = await getPluginService().checkPluginUpdate(req.params.plugin_id);
+        reply.send(okEnvelope(update, req.id));
+      } catch (error) {
+        reply.send(mapPluginError(error, req.id));
+      }
+    },
+  );
+  app.post(
+    checkUpdateRoute.path,
+    checkUpdateRoute.options,
+    checkUpdateRoute.handler as Parameters<PluginsRouteHost['post']>[2],
+  );
+
   const installRoute = defineRoute(
     {
       method: 'POST',
@@ -1778,7 +1809,7 @@ export function registerPluginsRoutes(
         [ErrorCode.PLUGIN_ALREADY_INSTALLED]: { detailsSchema: pluginAlreadyInstalledDetailsSchema },
       },
       description:
-        'Install a custom plugin or a marketplace entry at an expected version. Installs fail with `40947` (details name the installed and incoming plugins) when they would replace an existing plugin — any same-ID plugin for custom `source` installs, or a same-ID custom plugin for marketplace installs — unless `overwrite` is true. Updating or reinstalling a marketplace plugin from the marketplace never conflicts.',
+        'Install a custom plugin or a marketplace entry at an expected version. For source updates, `update_target` requires the original source and matching plugin ID and version. Installs fail with `40947` (details name the installed and incoming plugins) when they would replace an existing plugin — any same-ID plugin for custom `source` installs, or a same-ID custom plugin for marketplace installs — unless `overwrite` is true. Updating or reinstalling a marketplace plugin from the marketplace never conflicts.',
       tags: ['plugins'],
       operationId: 'installPlugin',
     },
@@ -1789,6 +1820,7 @@ export function registerPluginsRoutes(
           'source' in req.body
             ? {
                 source: req.body.source,
+                updateTarget: req.body.update_target,
                 rejectIfInstalled: req.body.overwrite !== true,
                 grantPermissions: req.body.grant_permissions,
                 trustLocalProcess: req.body.trust_local_process,

@@ -177,6 +177,7 @@ export const pluginSummarySchema = z.object({
   updated_at: z.string().optional(),
   locally_modified: z.boolean().optional(),
   original_source: z.string().optional(),
+  can_check_updates: z.boolean().optional(),
   github: pluginGithubMetadataSchema.optional(),
   static_agents: z.array(pluginStaticAgentInfoSchema).optional(),
   icon: z.string().optional(),
@@ -305,10 +306,16 @@ export const listPluginsResponseSchema = z.object({
 });
 export type ListPluginsResponse = z.infer<typeof listPluginsResponseSchema>;
 
+export const checkPluginUpdateResponseSchema = z.object({
+  version: z.string().min(1).optional(),
+});
+export type CheckPluginUpdateResponse = z.infer<typeof checkPluginUpdateResponseSchema>;
+
 export const installPluginRequestSchema = z.union([
   z
     .object({
       source: z.string().min(1),
+      update_target: z.object({ id: z.string().min(1), version: z.string().min(1) }).strict().optional(),
       overwrite: z.boolean().optional(),
       grant_permissions: z.boolean().optional(),
       trust_local_process: z.boolean().optional(),

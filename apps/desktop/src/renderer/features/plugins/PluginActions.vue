@@ -12,7 +12,11 @@ import {
 } from '../../ui';
 import {
   reportExtensionToggleResult,
+  pluginSourceAction,
+  checkingPluginUpdate,
+  checkPluginSourceUpdate,
   canReinstallBrokenPlugin,
+  canRestorePlugin,
   isCapabilityRepairNeeded,
   pluginRowShowsInstall,
   usePlugins,
@@ -87,29 +91,22 @@ const repairNeeded = computed(() => isCapabilityRepairNeeded(props.row));
 const rowBusy = computed(() =>
   installBusy.value ||
   reloadBusy.value ||
+  checkingUpdate.value ||
   removeBusy.value ||
   toggleBusy.value ||
   governanceBusy.value ||
   running.value,
 );
-const isLocalPathPlugin = computed(() =>
-  !managed.value &&
-  props.row.installedPlugin?.source === 'local-path' &&
-  Boolean(props.row.installedPlugin.originalSource),
+const sourceAction = computed(() => pluginSourceAction(state, props.row.installedPlugin));
+const showReload = computed(() =>
+  !props.row.catalogEntry && !props.row.customMarketplaceId && !props.row.capabilityRequired &&
+  canRestorePlugin(state, props.row.installedPlugin),
 );
-const canManageUiRuntime = computed(() =>
-  props.row.installedPlugin !== undefined &&
-  !managed.value &&
-  !props.row.capabilityRequired,
+const checkingUpdate = computed(() =>
+  props.row.installedPlugin !== undefined && checkingPluginUpdate(props.row.installedPlugin.id),
 );
-const canMenuReload = computed(() =>
-  canManageUiRuntime.value && (state.uiPluginsEnabled || isLocalPathPlugin.value),
-);
-const canOpenDebugWindow = computed(() => canManageUiRuntime.value && state.uiPluginsEnabled);
-const showInlineReload = computed(() =>
-  canManageUiRuntime.value &&
-  props.surface !== 'marketplace' &&
-  (isLocalPathPlugin.value || props.row.installedPlugin?.locallyModified === true),
+const canOpenDebugWindow = computed(() =>
+  props.row.installedPlugin !== undefined && !managed.value && !props.row.capabilityRequired && state.uiPluginsEnabled,
 );
 const needsLocalProcessTrust = computed(() =>
   isPluginLocalProcessUntrusted(props.row.installedPlugin),
@@ -220,6 +217,11 @@ const marketplaceInstalling = computed(() =>
   props.surface === 'marketplace' &&
   (installing.value || creditProbePending.value || permissionProbePending.value),
 );
+const progressLabel = computed(() => {
+  if (checkingUpdate.value) return t('plugins.checkingUpdate');
+  if (reloadBusy.value) return t('settings.plugins.reloadingPlugin');
+  return t('settings.plugins.installing');
+});
 const canUninstall = computed(() => props.row.installedPlugin !== undefined && !managed.value);
 const showViewDetailsItem = computed(() =>
   props.surface === 'marketplace' ||
@@ -304,11 +306,12 @@ async function confirmPermissionDialog(payload?: { trustLocalProcess: boolean })
   }
 }
 
-async function requestReload(): Promise<void> {
-  const id = props.row.installedPlugin?.id;
-  if (!id || rowBusy.value) return;
+async function requestSourceAction(): Promise<void> {
+  const plugin = props.row.installedPlugin;
+  if (!plugin || rowBusy.value) return;
   close();
-  await reloadPluginSandbox(id);
+  if (sourceAction.value === 'check') await checkPluginSourceUpdate(state, plugin, t);
+  else if (sourceAction.value === 'reload') await reloadPluginSandbox(plugin.id);
 }
 
 async function requestOpenDebugWindow(): Promise<void> {
@@ -411,10 +414,10 @@ async function removePlugin(): Promise<void> {
 <template>
   <div class="plugin-actions" :class="`plugin-actions--${surface}`" @click.stop>
     <span
-      v-if="marketplaceInstalling"
+      v-if="marketplaceInstalling || checkingUpdate || reloadBusy"
       class="plugin-actions__installing"
       role="status"
-      :aria-label="t('settings.plugins.installing')"
+      :aria-label="progressLabel"
     >
       <Spinner size="sm" />
     </span>
@@ -430,35 +433,6 @@ async function removePlugin(): Promise<void> {
       {{ '' }}
     </Button>
     <template v-else>
-      <template v-if="row.installedPlugin">
-        <span
-          v-if="showInlineReload"
-          :class="surface === 'detail' ? 'plugin-actions__item plugin-actions__slot' : 'ext-reveal'"
-        >
-          <Button
-            v-if="surface === 'detail'"
-            size="xs"
-            variant="secondary"
-            :loading="reloadBusy"
-            :disabled="rowBusy"
-            data-testid="plugin-reload-btn"
-            @click="requestReload"
-          >
-            {{ reloadBusy ? t('settings.plugins.reloadingPlugin') : t('settings.plugins.reloadPlugin') }}
-          </Button>
-          <IconButton
-            v-else
-            size="sm"
-            :label="t('settings.plugins.reloadPlugin')"
-            :tooltip="t('settings.plugins.reloadPlugin')"
-            :disabled="rowBusy"
-            data-testid="plugin-reload-btn"
-            @click="requestReload"
-          >
-            <Icon name="refresh" size="md" />
-          </IconButton>
-        </span>
-      </template>
       <span
         v-if="showMoreActions"
         :class="surface === 'detail' ? 'plugin-actions__item' : 'ext-reveal'"
@@ -530,7 +504,17 @@ async function removePlugin(): Promise<void> {
           aria-hidden="true"
         />
         <Button
-          v-if="showInstall && surface !== 'detail'"
+          v-if="showReload"
+          size="xs"
+          variant="secondary"
+          class="plugin-actions__item"
+          :disabled="rowBusy"
+          @click="plugins.restorePlugin(row.installedPlugin, t)"
+        >
+          {{ t('settings.plugins.reloadPlugin') }}
+        </Button>
+        <Button
+          v-else-if="showInstall && surface !== 'detail'"
           size="xs"
           variant="secondary"
           class="plugin-actions__item"
@@ -639,13 +623,13 @@ async function removePlugin(): Promise<void> {
           <template v-if="canUninstall">
             <MenuItem v-if="showViewDetailsItem || row.shareLink" separator />
             <MenuItem
-              v-if="canMenuReload"
+              v-if="sourceAction"
               :disabled="rowBusy"
-              data-testid="plugin-menu-reload"
-              @click="requestReload"
+              :data-testid="`plugin-menu-${sourceAction}`"
+              @click="requestSourceAction"
             >
               <Icon name="refresh" size="sm" />
-              {{ t('settings.plugins.reloadPlugin') }}
+              {{ t(sourceAction === 'check' ? 'plugins.checkUpdate' : 'settings.plugins.reloadPlugin') }}
             </MenuItem>
             <MenuItem
               v-if="canOpenDebugWindow"
@@ -656,7 +640,7 @@ async function removePlugin(): Promise<void> {
               <Icon name="terminal" size="sm" />
               {{ t('settings.plugins.openDebugWindow') }}
             </MenuItem>
-            <MenuItem v-if="canMenuReload || canOpenDebugWindow" separator />
+            <MenuItem v-if="sourceAction || canOpenDebugWindow" separator />
             <MenuItem danger :disabled="rowBusy" @click="requestRemove">
               <Icon name="trash" size="sm" />
               {{ t('plugins.uninstallPlugin') }}

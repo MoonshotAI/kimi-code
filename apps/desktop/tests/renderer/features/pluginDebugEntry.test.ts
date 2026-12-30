@@ -229,7 +229,7 @@ describe('Plugin debug window entry points', () => {
     expect(managedEl.querySelector('[data-testid="plugin-details-debug-window-btn"]')).toBeNull();
   });
 
-  it('exposes Reload in overflow menu for all installed unmanaged plugins and inline Reload when locallyModified is true', async () => {
+  it('offers an update check for a locally modified Git install', async () => {
     const gitRow = makeInstalledRow({
       installedPlugin: {
         id: 'git-plugin',
@@ -246,6 +246,8 @@ describe('Plugin debug window entry points', () => {
         source: 'git',
         origin: 'custom',
         originalSource: 'https://example.com/repo.git',
+        canCheckUpdates: true,
+        locallyModified: true,
         installedAt: '2026-12-01T00:00:00.000Z',
       },
       displayName: 'Git Plugin',
@@ -254,44 +256,10 @@ describe('Plugin debug window entry points', () => {
     const el = mountComponent(() => h(PluginActions, { row: gitRow }));
     await nextTick();
 
-    expect(el.querySelector('[data-testid="plugin-reload-btn"]')).toBeNull();
-
-    const moreBtn = el.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
-    moreBtn?.click();
+    el.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!.click();
     await nextTick();
-
     const menuLabels = [...document.body.querySelectorAll<HTMLElement>('.plugin-actions__menu .ui-menu-item')]
       .map((item) => item.textContent?.trim());
-    expect(menuLabels).toEqual(['查看详情', '重载', '调试窗口', '卸载插件']);
-
-    const reloadMenuItem = document.body.querySelector<HTMLButtonElement>(
-      '[data-testid="plugin-menu-reload"]',
-    );
-    expect(reloadMenuItem).not.toBeNull();
-    reloadMenuItem?.click();
-    await nextTick();
-    expect(fakes.reloadPluginSandbox).toHaveBeenCalledExactlyOnceWith('git-plugin');
-
-    app?.unmount();
-    host?.remove();
-    vi.clearAllMocks();
-
-    const modifiedGitRow = makeInstalledRow({
-      installedPlugin: {
-        ...gitRow.installedPlugin!,
-        locallyModified: true,
-      },
-      displayName: 'Git Plugin',
-    });
-    const modifiedEl = mountComponent(() => h(PluginActions, { row: modifiedGitRow }));
-    await nextTick();
-
-    const inlineReloadBtn = modifiedEl.querySelector<HTMLButtonElement>(
-      '[data-testid="plugin-reload-btn"]',
-    );
-    expect(inlineReloadBtn).not.toBeNull();
-    inlineReloadBtn?.click();
-    await nextTick();
-    expect(fakes.reloadPluginSandbox).toHaveBeenCalledExactlyOnceWith('git-plugin');
+    expect(menuLabels).toEqual(['查看详情', '检查更新', '调试窗口', '卸载插件']);
   });
 });

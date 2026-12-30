@@ -87,6 +87,7 @@ const ROUTES = {
   listPluginsState: 'local',
   getPluginInfo: 'local',
   previewPlugin: 'local',
+  checkPluginUpdate: 'local',
   listPluginMarketplace: 'local',
   listCustomPluginMarketplaces: 'local',
   installPlugin: 'local',

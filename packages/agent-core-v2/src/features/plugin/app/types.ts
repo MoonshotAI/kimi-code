@@ -291,6 +291,7 @@ export interface PluginSummary {
   readonly updatedAt?: string;
   readonly locallyModified?: boolean;
   readonly originalSource?: string;
+  readonly canCheckUpdates?: boolean;
   readonly github?: PluginGithubMetadata;
   readonly staticAgents?: readonly PluginStaticAgentInfo[];
   readonly icon?: string;
@@ -334,6 +335,11 @@ export interface PluginMutation {
 
 export interface PluginMutationSummary extends ReloadSummary {
   readonly mutation: PluginMutation;
+}
+
+export interface PluginUpdateTarget {
+  readonly id: string;
+  readonly version: string;
 }
 
 export interface PluginUpdateStatus {

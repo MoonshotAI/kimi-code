@@ -1787,6 +1787,7 @@ export type AppPluginInstallInput =
   | string
   | {
       source: string;
+      updateTarget?: { id: string; version: string };
       grantPermissions?: boolean;
       trustLocalProcess?: boolean;
     }
@@ -1937,6 +1938,7 @@ export interface AppPluginSummary {
   managed?: boolean;
   source: AppPluginSource;
   originalSource?: string;
+  canCheckUpdates?: boolean;
   origin: AppPluginOrigin;
   installedAt: string;
   updatedAt?: string;
@@ -2390,6 +2392,7 @@ export interface KimiWebApi {
   listPluginsState(options?: { installedOnly?: boolean; locale?: string }): Promise<AppPluginListState>;
   getPluginInfo(pluginId: string, locale?: string): Promise<AppPluginCapabilities>;
   previewPlugin(input: AppPluginPreviewInput): Promise<AppPluginCapabilities>;
+  checkPluginUpdate(pluginId: string): Promise<{ version?: string }>;
   listPluginMarketplace(): Promise<AppPluginMarketplaceEntry[]>;
   listCustomPluginMarketplaces?(locale?: string): Promise<AppCustomPluginMarketplace[]>;
   installPlugin(input: AppPluginInstallInput, options?: { overwrite?: boolean }): Promise<AppPluginSummary>;

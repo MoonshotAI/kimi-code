@@ -41,6 +41,7 @@ function pluginServiceStub(commands: readonly PluginCommandDef[]): IPluginServic
     },
     previewPlugin: async () => ({ skills: [], mcpServers: [] }),
     listPluginCommands: async () => commands,
+    checkPluginUpdate: async () => ({}),
     checkUpdates: async () => [],
     pluginSkillRoots: async () => [],
     managedPluginSkillRoots: async () => [],

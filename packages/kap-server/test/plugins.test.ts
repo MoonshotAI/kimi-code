@@ -1152,6 +1152,48 @@ describe('server-v2 /api/v1 plugins', () => {
     expect(archiveRequests()).toEqual([]);
   });
 
+  it.each(['local', 'zip'])('restores a broken %s plugin from its original source on explicit reload', async (kind) => {
+    const id = 'restore-demo';
+    const source = kind === 'local'
+      ? await makePluginDir(id, '1.0.0')
+      : publishArchive(cdn, `${id}.zip`, makeZip(id, '1.0.0')).url;
+    expect((await call('POST', '/api/v1/plugins', { source })).body.code).toBe(0);
+    await writeFile(join(home!, 'plugins', 'managed', id, 'kimi.plugin.json'), '{ broken');
+    expect((await call('POST', '/api/v1/plugins:reload')).body.code).toBe(0);
+    const info = async () => (await call('GET', `/api/v1/plugins/${id}`)).body.data;
+    expect(await info()).toMatchObject({ id, state: 'error' });
+    expect((await call('POST', `/api/v1/plugins/${id}:reload`, {})).body.code).toBe(0);
+    expect(await info()).toMatchObject({ id, state: 'ok', version: '1.0.0' });
+    expect((await call('POST', `/api/v1/plugins/${id}:remove`)).body.code).toBe(0);
+  });
+
+  it('checks a custom ZIP for a newer version and installs only the confirmed update target', async () => {
+    const id = 'zip-update';
+    const publish = (version: string) => publishArchive(cdn, `${id}.zip`, makeZip(id, version)).url;
+    const source = publish('1.0.0');
+    const check = () => call('POST', `/api/v1/plugins/${id}/check-update`);
+    const installed = await call('POST', '/api/v1/plugins', { source });
+    expect(installed.body).toMatchObject({ code: 0, data: { id, version: '1.0.0', can_check_updates: true } });
+    const current = await check();
+    expect(current.body.code).toBe(0);
+    expect(current.body.data).toEqual({});
+
+    publish('2.0.0');
+    const available = await check();
+    expect(available.body.code).toBe(0);
+    expect(available.body.data).toEqual({ version: '2.0.0' });
+    const update = { source, update_target: { id, version: '2.0.0' } };
+    expect((await call('POST', '/api/v1/plugins', update)).body.code).toBe(40947);
+    const updated = await call('POST', '/api/v1/plugins', { ...update, overwrite: true });
+    expect(updated.body).toMatchObject({ code: 0, data: { id, version: '2.0.0' } });
+
+    publish('3.0.0');
+    expect((await call('POST', '/api/v1/plugins', { ...update, overwrite: true })).body.code).toBe(40001);
+    expect((await call('GET', `/api/v1/plugins/${id}`)).body.data).toMatchObject({ version: '2.0.0' });
+    expect((await call('POST', `/api/v1/plugins/${id}:remove`)).body.code).toBe(0);
+    expect((await check()).body.code).toBe(40419);
+  });
+
   it('rejects a custom install with a duplicate plugin id unless overwrite is true', async () => {
     const first = await makePluginDir('dup-plugin', '1.0.0');
     const second = await makePluginDir('dup-plugin', '2.0.0');

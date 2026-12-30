@@ -921,6 +921,98 @@ describe('PluginService (plugin boundary)', () => {
     }
   });
 
+  it('allows disabling a plugin during a ZIP update check and installs the confirmed version', async () => {
+    const home = await makeHome();
+    const first = await makePluginDir('demo', { version: '1.9.0' });
+    const next = await makePluginDir('demo', { version: '1.10.0' });
+    createdDirs.push(first, next);
+    const services = createKimiServices();
+    vi.stubGlobal('fetch', services.fetch);
+    const host = makeHost(home);
+    try {
+      const svc = host.app.accessor.get(IPluginService);
+      const { url: source } = services.pluginArchive('demo.zip', await zipDirectory(first));
+      const { id } = await svc.installPlugin({ source });
+      expect(await svc.listPlugins()).toMatchObject([{ id, canCheckUpdates: true }]);
+
+      services.pluginArchive('demo.zip', await zipDirectory(next));
+      const gate = services.holdNext('plugin-archive');
+      const check = svc.checkPluginUpdate(id);
+      await gate.reached();
+      await svc.setPluginEnabled({ id, enabled: false });
+      gate.release();
+      await expect(check).resolves.toEqual({ version: '1.10.0' });
+
+      const updateTarget = { id, version: '1.10.0' };
+      await expect(svc.installPlugin({ source, updateTarget })).resolves.toMatchObject({
+        ...updateTarget, enabled: false, originalSource: source, canCheckUpdates: true,
+      });
+      await expect(svc.checkPluginUpdate(id)).resolves.toEqual({});
+      services.verify();
+    } finally {
+      await services.close();
+      host.dispose();
+    }
+  });
+
+  it.each([
+    { change: 'source', name: 'demo', version: '2.0.0', code: 'validation.failed' },
+    { change: 'plugin ID', name: 'other', version: '2.0.0', code: 'plugin.load_failed' },
+    { change: 'remote version', name: 'demo', version: '2.0.1', code: 'validation.failed' },
+    { change: 'installed version', name: 'demo', version: '2.0.0', code: 'validation.failed' },
+  ])('preserves the installed plugin if the $change changes before update', async ({ change, name, version, code }) => {
+    const home = await makeHome();
+    const installedVersion = change === 'installed version' ? '3.0.0' : '1.0.0';
+    const installed = await makePluginDir('demo', { version: installedVersion });
+    const remote = await makePluginDir(name, { version });
+    createdDirs.push(installed, remote);
+    const services = createKimiServices();
+    vi.stubGlobal('fetch', services.fetch);
+    const host = makeHost(home);
+    try {
+      const svc = host.app.accessor.get(IPluginService);
+      const { url } = services.pluginArchive('demo.zip', await zipDirectory(installed));
+      const { id } = await svc.installPlugin({ source: url });
+      const source = change === 'source' ? `${url}?other` : url;
+      if (change !== 'source') services.pluginArchive('demo.zip', await zipDirectory(remote));
+      await expect(svc.installPlugin({ source, updateTarget: { id, version: '2.0.0' } }))
+        .rejects.toMatchObject({ code });
+      await svc.reloadPlugins();
+      expect(await svc.listPlugins()).toMatchObject([{ id, version: installedVersion, originalSource: url }]);
+      services.verify();
+    } finally {
+      await services.close();
+      host.dispose();
+    }
+  });
+
+  it.each([
+    { version: '1.0.1', result: { version: '1.0.1' } },
+    { version: '1.0.0', result: {} },
+    { version: '1.0.0-rc.1', result: {} },
+  ])('compares the manifest version $version when GitHub publishes a new tag', async ({ version, result }) => {
+    const home = await makeHome();
+    const id = 'demo';
+    const installed = await makePluginDir(id, { version: '1.0.0' });
+    const remote = await makePluginDir(id, { version });
+    createdDirs.push(installed, remote);
+    await writeInstalledFile(home, JSON.stringify(githubInstalledFile(id, installed)));
+    const github = createGitHubSource({
+      repository: 'example/demo', releaseTag: 'v2.0.0', commits: ['2'.repeat(40)],
+      archive: await zipDirectory(remote),
+    });
+    vi.stubGlobal('fetch', github.fetch);
+    const host = makeHost(home);
+    try {
+      const svc = host.app.accessor.get(IPluginService);
+      expect(await svc.getPluginInfo({ id })).toMatchObject({ canCheckUpdates: true });
+      await expect(svc.checkPluginUpdate(id)).resolves.toEqual(result);
+      github.verify();
+    } finally {
+      host.dispose();
+    }
+  });
+
   it('does not block consumption reads while an update check is pending', async () => {
     const home = await makeHome();
     const pluginRoot = await makePluginDir('github-demo', { skills: './skills/' });

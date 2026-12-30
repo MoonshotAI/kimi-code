@@ -1,4 +1,5 @@
 export * from './usePlugins';
+export { canRestorePlugin, pluginSourceAction, checkingPluginUpdate, checkPluginSourceUpdate } from './pluginSourceUpdates';
 export * from './useExtensionsNavigation';
 export * from './useExtensionList';
 export * from './useSectionExpansion';

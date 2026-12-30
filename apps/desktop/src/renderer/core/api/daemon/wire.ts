@@ -69,6 +69,7 @@ import type {
   oauthRegionResultSchema,
   oauthWorkspaceSwitchResponseSchema,
   pingMessageSchema,
+  checkPluginUpdateResponseSchema,
   listPluginsResponseSchema,
   pluginBackendCallResponseSchema,
   pluginBackendInfoSchema,
@@ -429,6 +430,8 @@ export type WireSkillFileContent = z.infer<typeof skillFileContentSchema>;
 export type WirePluginSummary = z.infer<typeof pluginSummarySchema>;
 
 export type WireListPluginsResponse = z.infer<typeof listPluginsResponseSchema>;
+
+export type WireCheckPluginUpdateResponse = z.infer<typeof checkPluginUpdateResponseSchema>;
 
 export type WirePluginInfo = z.infer<typeof pluginInfoSchema>;
 
