@@ -39,7 +39,7 @@ test('sends the cloud built-in instructions ahead of the local runtime context f
 
   const subagentSystem = model.requests('subagent')[0]!.view.system;
   expect(subagentSystem).not.toContain(CLOUD_INSTRUCTIONS);
-  expect(subagentSystem).toContain('# Tool use');
+  expect(subagentSystem).toMatch(/^You are a subagent of Kimi Code;/);
 });
 
 test('delivers environment snapshot to subagent model requests without putting it in the system prompt', async ({ agent, model }) => {

@@ -3,10 +3,12 @@ import {
   type AgentProfile,
 } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import {
+  renderPromptTemplateResult,
   renderSystemPromptResult,
-  SUBAGENT_HANDOFF_ROLE,
 } from '#/app/agentProfileCatalog/profile-shared';
 import { TOWER_MAIN_EXECUTION_TOOL_NAMES } from '#/features/tower/tower';
+
+import SUBAGENT_PROMPT from './subagent.md?raw';
 
 export const DEFAULT_SUBAGENT_PROFILE_NAME = 'subagent';
 
@@ -69,8 +71,7 @@ export const DEFAULT_SUBAGENT_PROFILE: AgentProfile = {
   name: DEFAULT_SUBAGENT_PROFILE_NAME,
   description: 'Default subagent',
   tools: DEFAULT_SUBAGENT_TOOLS,
-  renderSystemPrompt: (context) =>
-    renderSystemPromptResult(SUBAGENT_HANDOFF_ROLE, context),
+  renderSystemPrompt: (context) => renderPromptTemplateResult(SUBAGENT_PROMPT.trim(), context),
 };
 
 export const BUILTIN_AGENT_PROFILES: readonly AgentProfile[] = [

@@ -42,6 +42,7 @@ function canDelegate(profile: Pick<AgentProfile, 'tools' | 'disallowedTools'>): 
 }
 
 const DEFAULT_SUBAGENT_NAME = 'subagent';
+const LEGACY_DEFAULT_SUBAGENT_NAME = 'coder';
 
 export interface SubagentDelegationCatalog {
   getDefault(): Pick<AgentProfile, 'subagents'>;
@@ -74,9 +75,12 @@ export function delegatableSubagentAllowlist(
   caller: SubagentDelegationCaller,
 ): readonly string[] | undefined {
   if (caller.subagents !== undefined) {
-    return caller.subagents.length === 1 && caller.subagents[0] === '*'
-      ? undefined
-      : caller.subagents;
+    if (caller.subagents.length === 1 && caller.subagents[0] === '*') return undefined;
+    return caller.subagents.map((name) =>
+      name === LEGACY_DEFAULT_SUBAGENT_NAME && catalog.get(name) === undefined
+        ? DEFAULT_SUBAGENT_NAME
+        : name,
+    );
   }
   const defaultSubagents = catalog.getDefault().subagents;
   if (defaultSubagents === undefined) {

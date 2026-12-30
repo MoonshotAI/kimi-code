@@ -6,7 +6,7 @@ subagent 接受 main agent 给出的任务描述，在自己的独立上下文�
 
 ## 内置默认 subagent
 
-main agent 在派发子任务而未指定自定义 `subagent_type` 时，Kimi Code CLI 统一使用内置默认 subagent（`subagent`）。
+main agent 在派发子任务而未指定自定义 `subagent_type` 时，Kimi Code CLI 统一使用内置默认 subagent（`subagent`）。显式传入 `subagent_type: "coder"` 时，若未定义同名自定义 `coder`，同样运行默认 subagent。默认 subagent 使用独立的精简系统提示词，不拼接 main agent 的系统提示词。
 
 默认 subagent 与 main agent 共享除主代理专属控制工具（子代理委派、向用户提问、Plan 审批、Goal 生命周期控制与 Tower 编排）之外的工具集，可以读写文件、在后台执行 Shell 命令、维护待办列表以及调用 Agent Skills。
 

@@ -30,15 +30,16 @@ describe('builtin agent profiles', () => {
     }
   });
 
-  it('renders the default subagent prompt with coding and handoff instructions without dynamic runtime sections', () => {
+  it('renders a standalone default subagent prompt without main-agent or dynamic runtime sections', () => {
     const context = { cwd: '/work', agentsMd: 'SENTINEL_AGENTS_BODY' };
     const subagentPrompt = DEFAULT_SUBAGENT_PROFILE.renderSystemPrompt(context).text;
 
     expect(DEFAULT_SUBAGENT_PROFILE.name).toBe('subagent');
-    expect(subagentPrompt).toContain('# Coding');
-    expect(subagentPrompt).toContain('Before you call a change done');
+    expect(subagentPrompt).toMatch(/^You are a subagent of Kimi Code;/);
+    expect(subagentPrompt).toContain('git status');
+    expect(subagentPrompt).not.toContain('# Coding');
+    expect(subagentPrompt).not.toContain('# Communicating with the user');
     expect(subagentPrompt).not.toContain('# Project information');
     expect(subagentPrompt).not.toContain('SENTINEL_AGENTS_BODY');
-    expect(subagentPrompt.split('You are a subagent;')).toHaveLength(2);
   });
 });

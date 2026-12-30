@@ -6,7 +6,7 @@ A sub-agent receives a task description from the main Agent, works in its own is
 
 ## Built-in Default Sub-Agent
 
-Kimi Code CLI provides a single built-in default sub-agent (`subagent`) when the main Agent delegates work without specifying a custom `subagent_type`.
+Kimi Code CLI provides a single built-in default sub-agent (`subagent`) when the main Agent delegates work without specifying a custom `subagent_type`. Passing `subagent_type: "coder"` also runs the default sub-agent unless you define a custom `coder` agent. It uses its own short system prompt rather than the main Agent's.
 
 The default sub-agent shares the main Agent's tool set except for main-agent orchestration and interactive control tools (sub-agent delegation, asking the user questions, Plan mode review, Goal lifecycle controls, and Tower orchestration). It can read and edit files, run shell commands in the background, maintain todo lists, and invoke Agent Skills.
 

@@ -194,7 +194,8 @@ describe('model system prompt', () => {
       .accessor.get(IAgentLoopService)
       .getSystemPrompt();
 
-    expect(childPrompt).toMatch(/^You are Kimi Code CLI, an interactive general AI agent/);
+    expect(childPrompt).toMatch(/^You are a subagent of Kimi Code;/);
+    expect(childPrompt).not.toContain(CLOUD);
   });
 
   it('keeps the bound system prompt on a model switch', async () => {

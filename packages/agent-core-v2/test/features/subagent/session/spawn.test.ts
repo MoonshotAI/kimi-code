@@ -385,6 +385,31 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     expect(explicitDefaultPlan).toEqual(omittedPlan);
   });
 
+  it('falls back to the builtin default subagent for legacy "coder" unless a custom coder exists', async () => {
+    const svc = service();
+
+    const customCoderPlan = await svc.planSpawn({ callerAgentId: CALLER_ID, profileName: 'coder' });
+    expect(customCoderPlan.profileName).toBe('coder');
+    expect(customCoderPlan.profile).toBe(profiles[0]);
+
+    profiles = [
+      {
+        name: 'agent',
+        description: 'Default',
+        renderSystemPrompt: (ctx) => ({ text: 'agent', environment: { cwd: ctx.cwd ?? '' } }),
+      },
+    ];
+    const legacyPlan = await svc.planSpawn({ callerAgentId: CALLER_ID, profileName: 'coder' });
+    expect(legacyPlan).toEqual(await svc.planSpawn({ callerAgentId: CALLER_ID }));
+
+    callerData = { ...callerData, subagents: ['coder'] };
+    const allowlistedLegacyPlan = await svc.planSpawn({
+      callerAgentId: CALLER_ID,
+      profileName: 'coder',
+    });
+    expect(allowlistedLegacyPlan).toEqual(legacyPlan);
+  });
+
   it('rejects a subagent type outside the caller allowlist', async () => {
     callerData = { ...callerData, subagents: ['explore'] };
     const svc = service();

@@ -101,10 +101,12 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
     const loop = caller.accessor.get(IAgentLoopService);
     const own = loop.data();
     const snapshot = loop.bindingSnapshot?.() ?? own;
-    const requestedName =
+    const rawName =
       input.profileName !== undefined && input.profileName.length > 0
         ? input.profileName
         : undefined;
+    const requestedName =
+      rawName === 'coder' && this.catalog.get(rawName) === undefined ? undefined : rawName;
     const allowlist = delegatableSubagentAllowlist(this.catalog, {
       isMain: caller.id === MAIN_AGENT_ID,
       profileName: snapshot.profileName,
