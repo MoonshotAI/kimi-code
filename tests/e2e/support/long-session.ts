@@ -4,6 +4,8 @@ import { join } from 'node:path';
 
 import { installSession, photoPng, type TestHome } from '@moonshot-ai/testkit/fixtures';
 
+import type { ShownTurn } from './shown-turns';
+
 const REPOSITORY = join(import.meta.dirname, '../../..');
 const SOURCES = 'packages/agent-core-v2/src';
 const RECORDINGS = join(REPOSITORY, 'packages/testkit/test/recordings/kimi-2026-12-30.json');
@@ -16,10 +18,10 @@ const MODEL = 'k3.1-pro';
 export interface LongSession {
   readonly id: string;
   readonly title: string;
-  readonly prompts: readonly string[];
+  /** Each prompt with the last line of its answer. */
+  readonly turns: readonly ShownTurn[];
   readonly pictures: readonly string[];
   readonly files: readonly string[];
-  readonly lastAnswer: string;
   /** Bytes of text the conversation holds, about four for a token. */
   readonly textBytes: number;
 }
@@ -95,7 +97,7 @@ export async function installLongSession(home: TestHome): Promise<LongSession> {
     writeFile(join(dir, 'media', `${fileId}.png`), bytes),
     writeFile(join(dir, 'media', 'meta', `${fileId}.json`), JSON.stringify({ version: 1, key: `${fileId}.png`, name, mediaType: 'image/png' })),
   ]));
-  return { id, title, prompts, pictures: pictures.map(({ name }) => name), files: sources.map(({ path }) => path), lastAnswer: closingLine(TURNS), textBytes };
+  return { id, title, turns: prompts.map((prompt, index) => ({ prompt, reply: closingLine(index + 1) })), pictures: pictures.map(({ name }) => name), files: sources.map(({ path }) => path), textBytes };
 }
 
 interface SourceFile {

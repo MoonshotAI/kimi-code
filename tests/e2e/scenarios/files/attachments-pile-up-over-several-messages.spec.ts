@@ -1,4 +1,4 @@
-import { kimiModelOptions, say, type FakeModel, type ModelRequest } from '@moonshot-ai/testkit/model';
+import { say, type FakeModel, type ModelRequest } from '@moonshot-ai/testkit/model';
 
 import { expect, mp4Video, scenario, solidPng } from '../../support/scenario';
 
@@ -21,7 +21,6 @@ scenario(
   {
     onlyOn: ['desktop', 'web'],
     reason: 'Only Desktop and Web let the user put several files into one message.',
-    provider: kimiModelOptions('k3.1-pro'),
     workspace: Object.fromEntries(
       MESSAGES.flatMap((message) => [[message.video, mp4Video(200)] as const, ...message.pictures.map(({ name, colour }) => [name, solidPng(1440, 900, colour)] as const)]),
     ),

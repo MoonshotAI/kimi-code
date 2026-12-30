@@ -7,6 +7,12 @@ const NO_SWITCH_WHILE_BUSY = {
   tui: 'The terminal UI refuses to switch sessions while a turn runs; the negative case covers it.',
   acp: 'An ACP editor sends session/load only for an idle session; the negative case covers it.',
 };
+const TURNS = [
+  { prompt: 'Ask the first question.', reply: 'The first answer.' },
+  { prompt: 'Ask the second question.', reply: 'The second answer.' },
+  { prompt: 'Ask the third question.', reply: 'The third answer.' },
+] as const;
+const [FIRST, SECOND, THIRD] = TURNS;
 const LONG_ANSWER = Array.from({ length: 80 }, (_, index) => `Paragraph number ${index + 1}.`).join('\n\n');
 
 selfTest('openSession', {
@@ -69,6 +75,18 @@ selfTest('openSession', {
         expect(last?.texts('user').some((text) => text.includes('Ask the first question.') || text.includes('Follow up in the first session.'))).toBe(false);
       },
     },
+    'finds every turn of a conversation, each at its place': {
+      run: async ({ product, model }) => {
+        model.script(...TURNS.map(({ reply }) => say(reply)));
+        for (const { prompt } of TURNS) {
+          await product.send(prompt);
+          await product.waitIdle();
+        }
+        await product.newSession();
+        await product.openSession(FIRST.prompt, TURNS);
+        await product.expectReply(THIRD.reply);
+      },
+    },
     'leaves a session whose turn still runs, and comes back to it once the turn ended': selfTestCase({ except: NO_SWITCH_WHILE_BUSY }, async ({ product, model }) => {
       model.script(say('The earlier answer.'), held('busy', say('Finished in the later session.'), 1));
       await product.send('Ask the earlier question.');
@@ -97,6 +115,32 @@ selfTest('openSession', {
       await product.waitIdle();
       await product.expectReply('Finished in the later session.');
     }),
+    'fails when the conversation is not the one that was sent': {
+      run: async ({ product, model }) => {
+        model.script(...TURNS.map(({ reply }) => say(reply)), say('The later answer.'));
+        for (const { prompt } of TURNS) {
+          await product.send(prompt);
+          await product.waitIdle();
+        }
+        await product.newSession();
+        await product.send('Ask the later question.');
+        await product.waitIdle();
+        const wrong = {
+          'a turn is missing': [FIRST, SECOND, { prompt: 'Ask one more question.', reply: 'One more answer.' }, THIRD],
+          'a turn is new': [FIRST, THIRD],
+          'the last turn is new': [FIRST, SECOND],
+          'a prompt changed': [FIRST, { ...SECOND, prompt: 'Ask another question.' }, THIRD],
+          'an answer changed': [FIRST, { ...SECOND, reply: 'Another answer.' }, THIRD],
+          'two turns changed places': [FIRST, THIRD, SECOND],
+          'two answers changed places': [FIRST, { ...SECOND, reply: THIRD.reply }, { ...THIRD, reply: SECOND.reply }],
+        };
+        for (const [name, turns] of Object.entries(wrong)) {
+          await expect(product.openSession(FIRST.prompt, turns), name).rejects.toThrow(/turn \d should be .+; 3 turns are shown, and \d should be/);
+          await product.openSession('Ask the later question.');
+        }
+        await product.expectReply('The later answer.');
+      },
+    },
     'fails for a title that no session has': {
       run: async ({ product, model }) => {
         model.script(say('The only answer.'));

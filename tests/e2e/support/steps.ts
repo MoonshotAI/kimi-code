@@ -291,7 +291,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   expectNotice: (text) => `检查有一条提示写着${quote(text)}`,
   exit: () => '用户退出，回到原来的 shell',
   expectTerminalRestored: () => '检查终端回到了正常的输入模式',
-  openSession: (title) => `用户回到之前标题为${quote(title)}的会话`,
+  openSession: (title, turns) => `用户回到之前标题为${quote(title)}的会话${turns === undefined ? '' : `，以前的 ${turns.length} 轮问答一句不少，顺序不变`}`,
   openBrokenSession: (title, problem) => `用户点开这个版本读不了的会话${quote(title)}，产品告诉用户${quote(problem)}`,
   searchSession: (query, title, open) => `用户搜索${quote(query)}，${open === 'keyboard' ? '用键盘' : ''}打开标题为${quote(title)}的会话`,
   reload: () => '用户重新加载会话（/reload）',
