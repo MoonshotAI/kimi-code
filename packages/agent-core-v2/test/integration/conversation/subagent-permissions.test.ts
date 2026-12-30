@@ -95,7 +95,7 @@ async function treated(model: FakeModel, workspace: string, mode: Mode, by: 'mai
   if (by === 'main') {
     model.script(...steps);
   } else {
-    model.script(subagent({ prompt: 'Do the work.', description: 'work', subagent_type: 'coder' }), say('It is done.'));
+    model.script(subagent({ prompt: 'Do the work.', description: 'work' }), say('It is done.'));
     model.lane('subagent').script(...steps);
   }
   const loop = main.get(IAgentLoopService);
