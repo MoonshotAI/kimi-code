@@ -27,7 +27,7 @@ import { IImageLimitsService } from '#/agent/media/imageLimits';
 import { mcpResultToToolResultData } from '#/features/mcp/agent/output';
 import type { ImageUploader, VideoUploader } from '#/features/providerCatalog/catalog/model/media';
 import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
-import type { LlmFiles, LlmCredentialProvider, LlmRequest } from '@moonshot-ai/core/llm/request';
+import { MediaUploadFailedError, type LlmFiles, type LlmCredentialProvider, type LlmRequest, type LlmRequestAttributes } from '@moonshot-ai/core/llm/request';
 import type { InitializedLlmRequester } from '@moonshot-ai/core/llm/requester';
 import { streamLlmRequest } from '@moonshot-ai/core/llm/stream';
 import { AgentMediaResolverService, mediaResolvedKey } from '#/agent/media/mediaResolverService';
@@ -616,7 +616,7 @@ describe('AgentMediaResolverService video strategy', () => {
     const failed = await resolveMedia(res, [message], req);
     expect(firstPart(failed)).toEqual({
       type: 'text',
-      text: `<video path="${canonical}"></video>`,
+      text: `[video omitted: uploading it to the model service failed, so you cannot see the video.]\n<video path="${canonical}"></video>`,
     });
 
     const retried = await resolveMedia(res, [message], req);
@@ -626,6 +626,97 @@ describe('AgentMediaResolverService video strategy', () => {
       { type: 'text', text: '</video>' },
     ]);
     expect(upload).toHaveBeenCalledTimes(2);
+  });
+
+  describe('when the upload does not go through', () => {
+    const FAILURES = {
+      'the service cannot read the file': new MediaUploadFailedError('Kimi file upload failed: parsing failed'),
+      'the file is empty': Object.assign(new Error('Empty files cannot be uploaded.'), { status: 400 }),
+      'the file is too large': Object.assign(new Error('Request Entity Too Large'), { status: 413 }),
+      'the service is out of order': Object.assign(new Error('Internal error'), { status: 500 }),
+      'too many requests were sent': Object.assign(new Error('Rate limited'), { status: 429 }),
+      'the connection is lost': new Error('socket closed'),
+    };
+    const files = new Map([[FILE_ID, { name: 'clip.mp4', bytes: VIDEO_BYTES }]]);
+    const message = videoMessage(buildDaemonFileUrl(FILE_ID));
+    const failing = (error: Error) =>
+      vi.fn(async (): Promise<VideoURLPart> => {
+        throw error;
+      });
+    const resolveIn = (res: IAgentMediaResolverService, req: TestMediaResolution, attributes: LlmRequestAttributes) =>
+      res.resolve([message], req.requester.request({ content: { messages: [] }, attributes }));
+
+    it.each(['the service cannot read the file', 'the file is empty', 'the file is too large'] as const)(
+      'tells the user and the model once that a video was refused, and never sends it again, when %s',
+      async (reason) => {
+        const canonical = await plantCanonical(FILE_ID, '.mp4', VIDEO_BYTES);
+        const blobs = blobStore();
+        const events: Event2[] = [];
+        const upload = failing(FAILURES[reason]);
+        const req = requester({ uploadVideo: upload });
+        const open = () => resolver(files, sessionDir, undefined, events, LOCAL_ENVIRONMENT_ID, blobs);
+
+        const res = open();
+        const first = await resolveIn(res, req, { kind: 'loop', turnId: 0 });
+        const next = await resolveIn(res, req, { kind: 'loop', turnId: 1 });
+        const reopened = await resolveIn(open(), req, { kind: 'loop', turnId: 2 });
+
+        expect(firstPart(first)).toEqual({
+          type: 'text',
+          text: expect.stringMatching(/^\[video omitted: the model service did not accept this file, so you cannot see the video\./),
+        });
+        expect(firstPart(first)).toMatchObject({ text: expect.stringContaining(`<video path="${canonical}"></video>`) });
+        expect(next).toEqual(first);
+        expect(reopened).toEqual(first);
+        expect(upload).toHaveBeenCalledTimes(1);
+        expect(events).toEqual([
+          expect.objectContaining({ type: 'warning', code: 'media-upload-refused', message: expect.stringContaining('clip.mp4') }),
+        ]);
+      },
+    );
+
+    it.each(['the service is out of order', 'too many requests were sent', 'the connection is lost'] as const)(
+      'warns once in each turn and sends the video again with the next request when %s',
+      async (reason) => {
+        const events: Event2[] = [];
+        const upload = failing(FAILURES[reason]);
+        const req = requester({ uploadVideo: upload });
+        const res = resolver(files, sessionDir, undefined, events);
+
+        await resolveIn(res, req, { kind: 'loop', turnId: 0, step: 0 });
+        await resolveIn(res, req, { kind: 'loop', turnId: 0, step: 1 });
+        expect(events).toEqual([
+          expect.objectContaining({ type: 'warning', code: 'media-upload-failed', message: expect.stringContaining('clip.mp4') }),
+        ]);
+        await resolveIn(res, req, { kind: 'loop', turnId: 1, step: 0 });
+        expect(events).toHaveLength(2);
+
+        upload.mockResolvedValue(msPart('prov-1'));
+        const out = await resolveIn(res, req, { kind: 'loop', turnId: 1, step: 1 });
+        expect(out[0]!.content).toContainEqual(msPart('prov-1'));
+        expect(upload).toHaveBeenCalledTimes(4);
+        expect(events).toHaveLength(2);
+      },
+    );
+
+    it('sends the bytes in the request when the service cannot read the upload and the protocol takes them, but not a file that is too large', async () => {
+      const events: Event2[] = [];
+      const inline = await resolveMedia(
+        resolver(files, sessionDir, undefined, events),
+        [message],
+        requester({ protocol: 'anthropic', uploadVideo: failing(FAILURES['the service cannot read the file']) }),
+      );
+      expect(firstPart(inline)).toMatchObject({ type: 'video_url', videoUrl: { url: expect.stringMatching(/^data:video\/mp4;base64,/) } });
+      expect(events).toEqual([]);
+
+      const large = await resolveMedia(
+        resolver(files, sessionDir, undefined, events),
+        [message],
+        requester({ protocol: 'anthropic', uploadVideo: failing(FAILURES['the file is too large']) }),
+      );
+      expect(firstPart(large)).toMatchObject({ type: 'text', text: expect.stringContaining('did not accept this file') });
+      expect(events).toHaveLength(1);
+    });
   });
 
   it('emits an unavailable placeholder when a stale reference has no canonical copy', async () => {

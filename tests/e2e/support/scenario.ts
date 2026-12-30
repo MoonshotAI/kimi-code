@@ -54,7 +54,7 @@ import {
   watchDisk,
   type DiskWatch,
 } from '@moonshot-ai/testkit/fixtures';
-import { fakeModelConfig, historyFeatures, startFakeModel, type BuiltInLaneName, type FakeModel, type FakeProviderOptions, type RequestFacts } from '@moonshot-ai/testkit/model';
+import { fakeModelConfig, historyFeatures, startFakeModel, type BuiltInLaneName, type FakeModel, type FakeProviderOptions, type FileHandlers, type RequestFacts } from '@moonshot-ai/testkit/model';
 import { OFFICIAL_CONFIGS, startKimiServices, type KimiServices, type KimiServicesOptions, type ManagedModel } from '@moonshot-ai/testkit/services';
 import { expect, test as base, type TestInfo } from '@playwright/test';
 
@@ -196,6 +196,8 @@ export interface ScenarioOptions {
   readonly homeFiles?: Readonly<Record<string, string>>;
   readonly releasedSession?: true | string;
   readonly newerReleaseSession?: string;
+  /** How the model service answers when the product sends it a file. Without it, the service takes every file that the real one takes. */
+  readonly fileService?: () => FileHandlers;
   readonly kimiCliSession?: KimiCliSession;
   readonly outsideFiles?: Readonly<Record<string, string>>;
   readonly git?: ScenarioGit;
@@ -1096,7 +1098,7 @@ class ScenarioSession {
     if (options.git !== undefined && options.outsideGit !== undefined) throw new Error('A scenario outside a git repository has no use for the git option.');
     this.gitWorkspace = options.outsideGit === undefined;
     if (this.gitWorkspace) await createGitRepository(home.workspace, { branches: options.git?.branches });
-    const model = await startFakeModel({ requirePromptCacheKey: true, checkFileReferences: true, spacedArguments: true, serviceStreams: true, roleOf: compactionRoleOf, reportCachedTokens: options.reportCachedTokens });
+    const model = await startFakeModel({ requirePromptCacheKey: true, checkFileReferences: true, spacedArguments: true, serviceStreams: true, roleOf: compactionRoleOf, reportCachedTokens: options.reportCachedTokens, files: options.fileService?.() });
     this.model = model;
     const kimi = options.kimiAccount === undefined ? undefined : await startKimiServices({ accessToken: SIGNED_IN_TOKEN, model, configs: OFFICIAL_CONFIGS, managedModels: options.accountModels, ...options.accountWeb });
     this.kimi = kimi;

@@ -185,6 +185,7 @@
     {"file": "files/another-project-root-sends-the-previewed-file.spec.ts", "features": ["71", "82", "83", "88"]},
     {"file": "files/attached-image-comes-back-when-the-message-is-undone.spec.ts", "features": ["21", "61", "A12", "K077", "K128"]},
     {"file": "files/sent-attachment-opens-again.spec.ts", "features": ["21", "K077"]},
+    {"file": "files/video-that-does-not-arrive-is-reported.spec.ts", "features": ["21", "38", "K077"]},
     {"file": "files/windows-pastes-an-image-and-reopens-it.spec.ts", "features": ["T49"]},
     {"file": "files/agent-reads-an-image-with-read.spec.ts", "features": ["L01", "L14"]},
     {"file": "files/attached-file-is-the-one-the-model-opens.spec.ts", "features": ["21", "38", "A02", "A12", "K032", "K046", "K077", "L01"]},

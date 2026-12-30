@@ -12,6 +12,12 @@ export function isMediaUploadAuthError(error: unknown): boolean {
   return status === 401 || status === 403;
 }
 
+/** The service turned the file itself down: 400 for an empty one, 413 for one that is too large. Sending it again cannot help. */
+export function isMediaUploadRejectedError(error: unknown): boolean {
+  const status = errorStatusCode(error);
+  return status === 400 || status === 413;
+}
+
 export function isVideoUploadUnsupportedError(error: unknown): error is VideoUploadUnsupportedError {
   return error instanceof VideoUploadUnsupportedError;
 }

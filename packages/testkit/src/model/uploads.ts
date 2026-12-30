@@ -8,7 +8,8 @@ export type FileReply =
   | { readonly disconnect: true };
 
 export interface FileHandlers {
-  upload?(upload: UploadFacts): FileReply;
+  /** Without a reply, the file is taken or refused as the real service would. */
+  upload?(upload: UploadFacts): FileReply | undefined;
   read?(id: string): FileReply;
 }
 
