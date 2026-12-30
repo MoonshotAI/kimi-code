@@ -4,7 +4,7 @@ import { expect, scenario } from '../../support/scenario';
 
 scenario(
   'keeps every request on one prompt cache prefix through tool calls, an approval and a restart',
-  { workspace: { 'notes.txt': 'launch on friday\n' } },
+  { provider: { modelName: 'k3.1-pro' }, workspace: { 'notes.txt': 'launch on friday\n' } },
   async ({ product, model, workspace }) => {
     model.script(read('notes.txt'), say('The notes say launch on friday.'));
     await product.send('Read notes.txt and tell me what it says.');
