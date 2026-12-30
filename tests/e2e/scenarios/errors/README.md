@@ -11,9 +11,7 @@
 | `reconnect-keeps-the-draft-and-reads-the-current-file` | Desktop 和 Web 断线后保留未发送草稿。外部修改同名文件之一，恢复后手动提交，模型读到新内容，批准前不落盘。重启后核对两次读取、一次编辑和两份文件 | #6424 | 契约。造景：独立服务在同一端口重启，窗口始终打开。断线期间的修改来自用户 |
 | `reopened-retry-keeps-only-the-successful-answer` | 流中断后自动重试成功，重开会话并追问，界面和模型历史都只留成功答复，原问题和追问各一份 | 延伸 #5460 的流式重试 | 先在界面确认半截草稿出现，再断流。主动停止时保留半截的行为由 turn 单独验证。ACP 缺少已传文本的重置信号。 |
 | `retryable-error-retries-and-completes` | 503 这类暂时性错误自动重试，第二次请求和第一次一样，回合完成 | #5373 | 契约：503 会重试。造景：`retryAfterSeconds: 1` 只为快 |
-| `short-network-loss-does-not-end-the-task` | 任务做到一半断网，网络回来后自己接着做完，已经执行过的命令不再执行 | 修 bug：2.6.0（#4630）起断网几秒就让任务失败 | 契约：命令只留下一行输出，恢复后只请求一次。造景：假服务真的停止监听，再在同一端口回来，产品收到的是真实的「连接被拒绝」。Desktop 排除是驱动的限制，对话页和 Web 是同一份 |
-| `stop-while-waiting-for-the-network` | 断网时界面写明正在第几次重试，用户能停下，网络回来后下一条消息正常 | 同上 | 契约：停下之后不再替用户重发。Desktop 排除是驱动的限制，对话页和 Web 是同一份 |
-| `model-address-that-never-answered-fails-at-once` | 地址从来没通过时立即失败并写明连不上哪里，不让填错地址的人干等；地址通了之后下一条消息正常 | 守 #4630 的本意 | 契约：不重试。提示的措辞是现状，改了就同步改 |
+| `stop-while-waiting-for-the-network` | 断网时界面写明正在第几次重试，用户能停下，网络回来后下一条消息正常 | 断网后最多要等约两分钟，看得见进度、停得下来由各面自己实现 | 契约：停下之后不再替用户重发。恢复后接着做和地址从没通过时立即失败在引擎里，由 `packages/agent-core-v2/test/integration/conversation/network-loss.test.ts` 守着。造景：假服务真的停止监听，再在同一端口回来。Desktop 排除是驱动的限制，对话页和 Web 是同一份 |
 | `rejected-key-fails-without-retrying` | key 被拒（401）时立即失败，不重试 | #5623，迁自旧 Desktop journey | 契约：只发一次请求 |
 | `empty-replies-are-retried` | 模型回了空内容、只有思考，或思考时用完了输出额度，产品各自动重问一次，最后给出答复；重启后历史里没有这些半截内容 | 延伸 #5373 的自动重试 | 契约：重问带着同一个问题，没有正文的回复不进历史。造景：三种空回复排在同一回合 |
 | `output-cut-near-the-window-compacts-and-answers` | 上下文快满时模型还没写出正文就用完额度，产品先压缩再回答，不停在失败上 | 修 bug #6707 | 契约：压缩一次，原问题保留一次。造景：模型报告的用量离窗口上限 100 个 token |
