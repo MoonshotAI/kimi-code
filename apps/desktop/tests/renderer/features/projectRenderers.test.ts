@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
 import { createApp, defineComponent, h, nextTick, provide, reactive, ref, type Component } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -282,6 +283,18 @@ describe('messages in the project chat', () => {
       'You stopped it at step 3 of 5. Its changes are on checkout-tests.',
       'The test database didn’t start after three tries.',
     ]);
+    const branchCode = host.querySelector('.pm-body code')!;
+    expect(branchCode.textContent).toBe('checkout-tests');
+    const sfc = readFileSync('src/renderer/features/chat/ProjectMessageTurn.vue', 'utf8');
+    const style = document.createElement('style');
+    style.textContent = sfc.match(/<style scoped>([\s\S]*?)<\/style>/)![1];
+    document.head.append(style);
+    try {
+      expect(getComputedStyle(branchCode).fontFamily).toBe('var(--font-mono)');
+      expect(getComputedStyle(branchCode.closest('p')!).fontFamily).not.toBe('var(--font-mono)');
+    } finally {
+      style.remove();
+    }
   });
 
   it('reads reports of older conversations that carry only the headline', () => {

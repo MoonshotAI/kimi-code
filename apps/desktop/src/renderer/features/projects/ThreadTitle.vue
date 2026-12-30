@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import InlineRenameInput from '../../components/projects/InlineRenameInput.vue';
 import type { AppProjectRole, AppProjectThread } from '../../core/api';
 import { Icon, IconButton } from '../../ui';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
@@ -24,8 +25,9 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const role = computed(() => threadRole(props.thread, props.roles));
 const renaming = ref(false);
+const renameDraft = ref('');
 const pickRef = ref<HTMLButtonElement>();
-const inputRef = ref<HTMLInputElement>();
+const inputRef = ref<InstanceType<typeof InlineRenameInput>>();
 const switcherRef = ref<InstanceType<typeof ThreadSwitcher> | null>(null);
 const { open: switching, menuStyle: switcherStyle, toggleAnchored, close: closeMenu } = useAnchoredMenu(switcherRef);
 const menuRef = ref<InstanceType<typeof ThreadMenu>>();
@@ -47,6 +49,7 @@ function pick(threadId: string): void {
 }
 
 async function startRename(): Promise<void> {
+  renameDraft.value = props.thread.title;
   renaming.value = true;
   await nextTick();
   inputRef.value?.focus();
@@ -55,17 +58,9 @@ async function startRename(): Promise<void> {
 
 function finishRename(save: boolean): void {
   if (!renaming.value) return;
-  const title = inputRef.value?.value.trim() ?? '';
+  const title = renameDraft.value.trim();
   renaming.value = false;
   if (save && title !== '' && title !== props.thread.title) emit('rename', title);
-}
-
-function onRenameKeydown(event: KeyboardEvent): void {
-  if (event.isComposing) return;
-  if (event.key !== 'Enter' && event.key !== 'Escape') return;
-  event.preventDefault();
-  event.stopPropagation();
-  finishRename(event.key === 'Enter');
 }
 
 function onAct(action: ThreadMenuAction, thread: AppProjectThread): void {
@@ -76,14 +71,15 @@ function onAct(action: ThreadMenuAction, thread: AppProjectThread): void {
 
 <template>
   <div class="thread-title">
-    <input
+    <InlineRenameInput
       v-if="renaming"
       ref="inputRef"
+      v-model="renameDraft"
       class="thread-title-input"
-      :value="thread.title"
-      :aria-label="t('projects.thread.renameLabel')"
-      maxlength="120"
-      @keydown="onRenameKeydown"
+      :label="t('projects.thread.renameLabel')"
+      :maxlength="120"
+      @submit="finishRename(true)"
+      @cancel="finishRename(false)"
       @blur="finishRename(true)"
     />
     <template v-else>
@@ -143,18 +139,4 @@ function onAct(action: ThreadMenuAction, thread: AppProjectThread): void {
 .thread-title-pick:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -1px; }
 .thread-title-pick > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thread-title-chevron { flex: none; width: 12px; height: 12px; color: var(--color-text-muted); }
-.thread-title-input {
-  width: 260px;
-  max-width: 100%;
-  height: 26px;
-  padding: 0 6px;
-  border: var(--p-hairline) solid var(--color-accent);
-  border-radius: var(--radius-xs);
-  outline: 0;
-  background: var(--color-bg);
-  box-shadow: 0 0 0 3px var(--color-accent-soft);
-  color: var(--color-text);
-  font: inherit;
-  font-weight: var(--weight-medium);
-}
 </style>
