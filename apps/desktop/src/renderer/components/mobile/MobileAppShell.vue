@@ -886,7 +886,7 @@ defineExpose({ openAddProject });
   top: 0;
   bottom: 0;
   right: 0;
-  width: 64px;
+  width: var(--duo-rail-w, 64px);
   z-index: 11;
   pointer-events: auto;
   background: var(--color-bg);
@@ -1000,7 +1000,7 @@ defineExpose({ openAddProject });
   top: 0;
   bottom: 0;
   left: 0;
-  width: 280px;
+  width: var(--duo-side-w, 280px);
   right: auto;
   border-right: var(--p-hairline) solid var(--color-line);
 }
@@ -1014,12 +1014,12 @@ defineExpose({ openAddProject });
   display: none;
 }
 .ms-chrome--wide .ms-chat-head {
-  left: 280px;
-  right: 64px;
+  left: var(--duo-side-w, 280px);
+  right: var(--duo-rail-w, 64px);
 }
 .ms-chrome--wide .ms-cover {
-  left: 280px;
-  right: 64px;
+  left: var(--duo-side-w, 280px);
+  right: var(--duo-rail-w, 64px);
 }
 .ms-chrome--wide .ms-rail-avatar {
   margin-bottom: var(--space-1);
@@ -1053,11 +1053,19 @@ body.m-disable-zoom {
 }
 
 body.m-duo-wide {
+  --duo-side-w: 280px;
+  --duo-rail-w: 64px;
   --safe-bottom: min(env(safe-area-inset-bottom, 0px), 20px);
 }
+@media (max-width: 760px) {
+  body.m-duo-wide {
+    --duo-side-w: 224px;
+    --duo-rail-w: 56px;
+  }
+}
 body.m-duo-wide .app.mobile > .con {
-  left: 280px;
-  right: 64px;
+  left: var(--duo-side-w, 280px);
+  right: var(--duo-rail-w, 64px);
 }
 body.m-duo-wide .app.mobile :is(.con.mobile, .global-preview.mobile) .composer {
   padding-bottom: var(--safe-bottom, 0px);
@@ -1369,8 +1377,8 @@ body.m-duo-wide .global-preview.mobile {
   position: fixed;
   top: 0;
   bottom: 0;
-  left: 280px;
-  right: 64px;
+  left: var(--duo-side-w, 280px);
+  right: var(--duo-rail-w, 64px);
   width: auto;
   padding-top: var(--safe-top, 0px);
   border-top: none;

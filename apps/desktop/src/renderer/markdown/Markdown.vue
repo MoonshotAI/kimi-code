@@ -13,7 +13,7 @@ import { MarkdownRender, enableKatex, enableMermaid, languageMap } from 'markstr
 import { ensureMarkdownWorkers } from './lib/markdownWorkers';
 import { useIsDark } from '../core/composables';
 import { HistoryStateKey, OpenFileLinkKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, PinScrollKey, ResolveImageKey } from '../core/contracts';
-import { fileUrlPath, hasDesktopBridge, isAbsoluteLocalPath, isHomePathInput, retainImageObjectUrl } from '../core/lib';
+import { fileUrlPath, isAbsoluteLocalPath, isCurrentMobileLayout, isHomePathInput, retainImageObjectUrl } from '../core/lib';
 import { classifyMentionHref, decodeSessionMention, decodeSkillMention, mentionActionLine, mentionActionPath, mentionActionSuffix, unescapeLinkDest, unescapeRenderedLinkText } from '../editor/model';
 import { mentionHrefToPath, mentionIconSvg, truncateMentionName } from '../editor/features/mention';
 import { collectFilePathAliases, findFilePathLinks, isRelativeLinkCandidate, type FilePathResolution } from './lib/filePathLinks';
@@ -916,14 +916,7 @@ function codeBlockToggleLabels(): CodeBlockToggleLabels {
   };
 }
 
-const isMobileDevice = (() => {
-  if (typeof navigator === 'undefined' || hasDesktopBridge()) return false;
-  const ua = navigator.userAgent ?? '';
-  if (/iPad/i.test(ua)) return false;
-  if (/Macintosh/i.test(ua) && (navigator.maxTouchPoints ?? 0) > 1) return false;
-  if (/iPhone|iPod/i.test(ua)) return true;
-  return /Android/i.test(ua) && /Mobile/i.test(ua);
-})();
+const isMobileDevice = isCurrentMobileLayout();
 const defaultWrapApplied = new WeakSet<Element>();
 
 function processCodeBlockToggles(): void {
