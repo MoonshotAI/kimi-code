@@ -997,7 +997,7 @@ describe('runAgentTurn engine lifecycle', () => {
       const turnOrigins: string[] = [];
       const subscription = child.accessor.get(IEventBus).subscribe(AgentLoopEvent, (envelope) => {
         if (envelope.event.type !== 'turn.started') return;
-        const origin = envelope.turn?.origin;
+        const origin = envelope.event.origin;
         turnOrigins.push(origin?.kind ?? 'unknown');
       });
       try {

@@ -428,7 +428,6 @@ class LoopActor implements Loop {
   private readonly projection = loopProjection();
   private readonly actor: Actor<LoopActorState, LoopEmitted>;
   private mailbox: LoopMailbox;
-  private lastTurn: LoopTurn | undefined;
   private readonly toolContext?: CreateLoopOptions['toolContext'];
   private readonly llmObserver?: LoopLlmRunObserver;
   private readonly completionFactory?: CreateLoopOptions['completionMessage'];
@@ -566,7 +565,6 @@ class LoopActor implements Loop {
               this.releasePromptOwnership(live, live.pending, []);
             }
             const continuation = this.postTurnContinuation(live, outcome);
-            this.lastTurn = this.turnSnapshot(live);
             this.record({
               ...event,
               outcome,
@@ -627,10 +625,6 @@ class LoopActor implements Loop {
 
   private turnSnapshot(turn: RunningTurn): LoopTurn {
     const state = turn.machine.state;
-    const startBlocked = turn.startBlocked;
-    const gatePassed = !turn.starting && !startBlocked && (
-      state.kind === 'resume' || turn.inputsAppended || turn.stepStarted || state.promptOnly
-    );
     const opening = turn.opening;
     const promptIds = [...turn.ownedPromptIds];
     const headPromptId = opening?.attributes?.promptId ?? promptIds[0];
@@ -643,9 +637,6 @@ class LoopActor implements Loop {
       bypassMaxSteps: state.bypassMaxSteps,
       promptOnly: state.promptOnly,
       pending: turn.pending.map(toQueuedItem),
-      starting: turn.starting,
-      startBlocked,
-      gatePassed,
       promptIds,
       ...(headPromptId === undefined ? {} : { headPromptId }),
       ...(origin === undefined ? {} : { origin }),
@@ -666,15 +657,11 @@ class LoopActor implements Loop {
           bypassMaxSteps: false,
           promptOnly: false,
           pending: [],
-          starting: false,
-          startBlocked: false,
-          gatePassed: false,
           promptIds: [],
         };
     return {
       status: this.phase === 'running' ? 'running' : unfinished !== undefined ? 'interrupted' : 'idle',
       held: this.held,
-      ...(this.lastTurn === undefined ? {} : { lastTurn: this.lastTurn }),
       resetting: this.resetting,
       hold: this.activeHold?.kind,
       gated: this.gates.size > 0,
@@ -856,7 +843,7 @@ class LoopActor implements Loop {
         step: input.step,
         trigger: input.trigger,
         ...(origin === undefined ? {} : { origin }),
-        promptIds: [],
+        promptIds: [...ownedPromptIds],
       });
     } else {
       this.record({
@@ -1221,7 +1208,6 @@ class LoopActor implements Loop {
           ...(unfinished === undefined ? {} : { unfinished: { ...unfinished } }),
         };
         this.revision = revision;
-        this.lastTurn = undefined;
         this.mailbox = new LoopMailbox({ normal, notify, remind }, (event) => this.recordMailboxEvent(event), () => this.scheduleQueueChanged());
         this.scheduleQueueChanged();
         this.toolBatch = undefined;

@@ -3105,6 +3105,53 @@ describe('SessionEventBroadcaster', () => {
 
       expect(statuses().slice(attached)).toEqual(['idle', 'idle']);
     });
+
+    it('pushes running on turn.starting before step.started and settles to idle on turn.ended', async () => {
+      const lc = new FakeLifecycle();
+      const main = lc.addAgent('main');
+      withAgentState(main);
+      let running = false;
+      const stateListeners = new Set<() => void>();
+      Object.assign(main.accessor.get(IAgentLoopService) as Record<string, unknown>, {
+        snapshot: () => ({ state: running ? 'running' : 'idle' }),
+        loop: {
+          onDidChangeState: (listener: () => void) => {
+            stateListeners.add(listener);
+            return () => stateListeners.delete(listener);
+          },
+        },
+      });
+      sessions.set('s1', lc);
+      bc = makeBroadcasterForAgents();
+
+      const view = collectingTarget();
+      await bc.subscribe('s1', view.target, ['main']);
+      const agentFrames = (): StateFrame[] =>
+        stateFramesOf(view).filter((frame) => frame.type === 'agent' && frame.agent_id === 'main');
+      expect(agentFrames().map((frame) => frame['status'])).toEqual(['idle']);
+
+      running = true;
+      for (const listener of stateListeners) listener();
+      main.bus.emit(agentEvent('agent.loop.event', {
+        agentId: 'main',
+        event: { type: 'turn.starting', turnId: 1, trigger: 'normal', promptIds: ['p1'] },
+      }));
+      await settle();
+      expect(agentFrames().map((frame) => frame['status'])).toEqual(['idle', 'running']);
+
+      main.bus.emit(turnBoundaryEvent('main', 'started', 1));
+      await settle();
+      expect(agentFrames().map((frame) => frame['status'])).toEqual(['idle', 'running']);
+
+      running = false;
+      main.bus.emit(turnBoundaryEvent('main', 'ended', 1));
+      await settle();
+      expect(agentFrames().map((frame) => frame['status'])).toEqual(['idle', 'running', 'idle']);
+
+      const [initial, started, ended] = agentFrames();
+      expect(Object.keys(started!).toSorted()).toEqual(Object.keys(initial!).toSorted());
+      expect(Object.keys(ended!).toSorted()).toEqual(Object.keys(initial!).toSorted());
+    });
   });
 });
 

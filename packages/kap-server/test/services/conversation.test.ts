@@ -22,8 +22,9 @@ import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/features/task/age
 import { ToolUpdated } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import { EventBusService } from '@moonshot-ai/agent-core-v2/app/event/eventBusService';
 import { createUserMessage, type ContentPart, type StreamedMessagePart } from '@moonshot-ai/core/llm/message';
-import { createLoop, type LoopEmitted } from '@moonshot-ai/core/loop/index';
+import { createLoop, loopProjection, toLoopRecord, type LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
+import { deferred, done, fullRequester } from '../../../core/test/loop/helpers';
 import { decode1xRecords, type CanonicalReplayFrame } from '@moonshot-ai/agent-core-v2/wire/v1x';
 import { isCrashedTurnEnd, isInterruptedOnResumeContent } from '../../src/services/conversation/canonicalFrames';
 import type { WireRecord } from '@moonshot-ai/agent-core-v2/wire/record';
@@ -1002,6 +1003,60 @@ describe('conversation fold', () => {
     expect(items[3]).not.toHaveProperty('output', expect.anything());
   });
 
+  it('keeps the promptId to turnNumber mapping for a real Core crash-recovered user turn', async () => {
+    const crashEntered = deferred();
+    const crashGate = deferred();
+    const first = createLoop({
+      requester: fullRequester(async () => {
+        crashEntered.resolve();
+        await crashGate.promise;
+        return done('unused');
+      }),
+      executor: new ToolExecutor([]),
+    });
+    const firstEvents: LoopEmitted[] = [];
+    first.subscribe((event) => firstEvents.push(event));
+    first.submit(createUserMessage('crash me', { promptId: 'p-resume-fold', origin: { kind: 'user' } }));
+    await crashEntered.promise;
+    const projection = loopProjection();
+    const crashed = firstEvents.reduce((state, event, seq) => {
+      const rec = toLoopRecord(event);
+      return rec === undefined ? state : projection.reduce(state, { seq, time: 0, event: rec });
+    }, projection.initial());
+    expect(crashed.unfinished).toBeDefined();
+    crashGate.resolve();
+    await first.close();
+
+    const recovered = createLoop({
+      requester: fullRequester(() => done('resumed reply')),
+      executor: new ToolExecutor([]),
+      input: { messages: crashed.messages, nextTurnId: crashed.nextTurnId, unfinished: crashed.unfinished },
+    });
+    let resumed: Extract<LoopEmitted, { type: 'turn.resumed' }> | undefined;
+    let stepStarted: Extract<LoopEmitted, { type: 'step.started' }> | undefined;
+    recovered.subscribe((event) => {
+      if (event.type === 'turn.resumed') resumed = event;
+      if (event.type === 'step.started') stepStarted = event;
+    });
+    recovered.resume();
+    await recovered.waitForIdle();
+    await recovered.close();
+
+    expect(resumed).toBeDefined();
+    const state = createConversationState('main');
+    reduceConversationFrame(state, { seq: 0, event: resumed!, time: 100 });
+    expect(state.latestPromptId).toBe('p-resume-fold');
+    expect(state.promptTurnNumbers.get('p-resume-fold')).toBe(0);
+
+    const h = feedHarness([]);
+    await h.feed.ready;
+    h.bus.publish(new AgentLoopEvent({ agentId: 'main', event: resumed! }, 100), h.agentContext);
+    h.bus.publish(new AgentLoopEvent({ agentId: 'main', event: stepStarted! }, 101), h.agentContext);
+    const page = await h.feed.page(undefined, 20);
+    expect(page.turns[0]).toMatchObject({ turn_number: 0, status: 'running' });
+    h.dispatcher.dispose();
+  });
+
   it('keeps tool errors failed when the step failed instead of being stopped', () => {
     const state = fold([
       turnPrompt(0, 'p1'),
@@ -1388,8 +1443,17 @@ function feedHarness(records: readonly WireRecord[], blobs: IAgentBlobService = 
             : reason === 'failed' ? { type: 'failed', error: event['error'] }
             : reason === 'blocked' ? { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked' }, error: event['error'] }
             : { type: 'done' };
-          const envelope = new AgentLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId, outcome: outcome as never, durationMs: event['durationMs'] as number | undefined, continuation: event['continuation'] as never } }, currentTime);
-          Object.assign(envelope, { turn: { id: turnId, promptIds: Array.isArray(event['promptIds']) ? event['promptIds'] : [] } });
+          const envelope = new AgentLoopEvent({
+            agentId: 'main',
+            event: {
+              type: 'turn.ended',
+              turnId,
+              outcome: outcome as never,
+              promptIds: Array.isArray(event['promptIds']) ? event['promptIds'] : [],
+              durationMs: event['durationMs'] as number | undefined,
+              continuation: event['continuation'] as never,
+            },
+          }, currentTime);
           publish(envelope);
           return;
         }

@@ -8,9 +8,9 @@ import { userCancellationReason } from '#/_base/utils/abort';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IAgentTodoService } from '#/features/todo/todoService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
-import { onLoopEvent, onLoopTurnStarted, turnStartFromFacts } from '#/agent/loop/agentLoopEvent';
+import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService, type LoopNotifyHandle } from '#/agent/loop/loop';
-import { isRecordedTurnEndedEnvelope, turnEndedFactsOf, type TurnEndedFacts } from '#/agent/loop/outcome';
+import { turnEndedFactsOf, type TurnEndedFacts } from '#/agent/loop/outcome';
 import { IWireService } from '#/wire/wire';
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { WarningIssued } from '#/agent/profile/profileOps';
@@ -241,25 +241,67 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
         }),
       );
     }
-    this._register(
-      onLoopTurnStarted(eventBus, (view, envelope) => {
-        if (this.agentCtx.agentId !== 'main') return;
-        if (!this.isActive) return;
-        if (envelope.agentId !== this.agentCtx.agentId) return;
-        const started = turnStartFromFacts(view);
-        if (started.origin.kind !== 'injection' || started.origin.variant !== TOWER_INBOX_WAKE_VARIANT) {
-          return;
+    const pendingWakeTurnIds = new Set<number>();
+    const promptOnlyTurnIds = new Set<number>();
+    const committedTurnIds = new Set<number>();
+    const bindWakeTurn = (turnId: number, origin: PromptOrigin | undefined): void => {
+      if (this.agentCtx.agentId !== 'main' || !this.isActive) return;
+      if (origin?.kind !== 'injection' || origin.variant !== TOWER_INBOX_WAKE_VARIANT) return;
+      if (!pendingWakeTurnIds.has(turnId)) return;
+      this.wakeTurnId = turnId;
+    };
+    const commitTurn = (turnId: number, agentId: string): void => {
+      if (agentId !== this.agentCtx.agentId) return;
+      committedTurnIds.add(turnId);
+      if (!pendingWakeTurnIds.delete(turnId)) return;
+      if (this.agentCtx.agentId !== 'main' || !this.isActive) return;
+      this.wakeTurnId = turnId;
+      this.wakeTurnBatch = this.inboxWakeLastNotified;
+      this.consecutiveAutoWakes += 1;
+    };
+    this._register(onLoopEvent(eventBus, 'turn.started', (event, envelope) => {
+      if (envelope.agentId !== this.agentCtx.agentId || event.startBlocked === true) return;
+      if (event.promptOnly === true) promptOnlyTurnIds.add(event.turnId);
+      const origin = event.origin as PromptOrigin | undefined;
+      if (origin?.kind === 'injection' && origin.variant === TOWER_INBOX_WAKE_VARIANT) {
+        pendingWakeTurnIds.add(event.turnId);
+      }
+      bindWakeTurn(event.turnId, origin);
+    }));
+    this._register(onLoopEvent(eventBus, 'step.started', (event, envelope) => {
+      commitTurn(event.turnId, envelope.agentId);
+    }));
+    this._register(onLoopEvent(eventBus, 'turn.resumed', (event, envelope) => {
+      if (envelope.agentId === this.agentCtx.agentId) {
+        const origin = event.origin as PromptOrigin | undefined;
+        if (origin?.kind === 'injection' && origin.variant === TOWER_INBOX_WAKE_VARIANT) {
+          pendingWakeTurnIds.add(event.turnId);
+          bindWakeTurn(event.turnId, origin);
         }
-        this.wakeTurnId = view.id;
-        this.wakeTurnBatch = this.inboxWakeLastNotified;
-        this.consecutiveAutoWakes += 1;
-      }),
-    );
+      }
+      commitTurn(event.turnId, envelope.agentId);
+    }));
+    this._register(onLoopEvent(eventBus, 'message.appended', (event, envelope) => {
+      if (event.blocked === true || (event.source !== 'normal' && event.source !== 'notify')) return;
+      if (envelope.agentId === this.agentCtx.agentId && pendingWakeTurnIds.has(event.turnId)) {
+        const origin = event.message.role === 'user' ? (event.message.attributes?.origin as PromptOrigin | undefined) : undefined;
+        bindWakeTurn(event.turnId, origin);
+      }
+      if (promptOnlyTurnIds.has(event.turnId)) commitTurn(event.turnId, envelope.agentId);
+    }));
     this._register(
       onLoopEvent(eventBus, 'turn.ended', (event, envelope) => {
         if (this.agentCtx.agentId !== 'main') return;
         if (envelope.agentId !== this.agentCtx.agentId) return;
-        if (!isRecordedTurnEndedEnvelope(event, envelope.turn)) return;
+        promptOnlyTurnIds.delete(event.turnId);
+        pendingWakeTurnIds.delete(event.turnId);
+        if (!committedTurnIds.delete(event.turnId)) {
+          if (event.turnId === this.wakeTurnId) {
+            this.wakeTurnId = undefined;
+            this.wakeTurnBatch = undefined;
+          }
+          return;
+        }
         const ended = turnEndedFactsOf(event);
         if (ended.turnId === this.wakeTurnId) {
           this.wakeTurnId = undefined;

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 
 import {
+  AgentLoopEvent,
   bootstrap,
   drainQueryStoreDisposals,
   drainSessionIndexMirror,
@@ -11,12 +12,14 @@ import {
   IAgentLoopService,
   IAppendLogStore,
   IConfigService,
+  IEventBus,
   ISessionManager,
   logSeed,
   resolveLoggingConfig,
   MAIN_AGENT_ID,
   type IAgentScopeHandle,
   type ISessionScopeHandle,
+  type PromptOrigin,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
 import { createFakeModel, say, type FakeModel } from '@moonshot-ai/testkit/model';
@@ -170,5 +173,143 @@ describe('session rating host history', () => {
     await completeTurn(agent);
     show(rating, session.id);
     expect(records.map((record) => record['user_turn_count'])).toEqual([3]);
+  });
+
+  it('ignores turns cancelled in turn.starting or blocked before step.started', async () => {
+    const rating = startHost();
+    const manager = core.accessor.get(ISessionManager);
+    const session = await manager.create({ workDir: home });
+    const agent = await mainAgent(session);
+    const loop = agent.accessor.get(IAgentLoopService);
+    await loop.ready();
+
+    let releaseStarting!: () => void;
+    let markStartingEntered!: () => void;
+    const startingEntered = new Promise<void>((resolve) => { markStartingEntered = resolve; });
+    const startingGate = new Promise<void>((resolve) => { releaseStarting = resolve; });
+    const holdStarting = loop.addLoopHook({
+      id: 'rating-hold-starting',
+      point: 'turn.starting',
+      hook: async () => {
+        markStartingEntered();
+        await startingGate;
+      },
+    });
+    loop.submit({ role: 'user', content: [{ type: 'text', text: 'cancel me while starting' }] });
+    await startingEntered;
+    loop.cancel();
+    releaseStarting();
+    await loop.settled();
+    holdStarting.dispose();
+
+    const blockStarting = loop.addLoopHook({
+      id: 'rating-block-starting',
+      point: 'turn.starting',
+      hook: () => ({ type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked' } }),
+    });
+    loop.submit({ role: 'user', content: [{ type: 'text', text: 'blocked at turn.starting' }] });
+    await loop.settled();
+    blockStarting.dispose();
+
+    const blockStep = loop.addLoopHook({
+      id: 'rating-block-step',
+      point: 'step.starting',
+      hook: () => ({ blocked: { by: 'hook', reason: 'blocked' } }),
+    });
+    loop.submit({ role: 'user', content: [{ type: 'text', text: 'blocked at step.starting' }] });
+    await loop.settled();
+    blockStep.dispose();
+
+    now += 2000;
+    expect(rating.evaluate(session.id)).toBeUndefined();
+    expect(model.requests()).toHaveLength(0);
+
+    await completeTurn(agent);
+    show(rating, session.id);
+    expect(records.map((record) => record['user_turn_count'])).toEqual([1]);
+  });
+
+  it('skips turn-started for continue turns while still observing their turn-ended', async () => {
+    const rating = startHost();
+    const manager = core.accessor.get(ISessionManager);
+    const session = await manager.create({ workDir: home });
+    const agent = await mainAgent(session);
+    const loop = agent.accessor.get(IAgentLoopService);
+    await loop.ready();
+
+    model.script(say('first reply'));
+    loop.submit({ role: 'user', content: [{ type: 'text', text: 'first question' }] });
+    await loop.settled();
+
+    now = 1_500;
+    model.script(say('continued reply'));
+    loop.loop.continue({ force: true });
+    await loop.settled();
+
+    now = 2_100;
+    model.script(say('injection reply'));
+    loop.notify({
+      message: {
+        role: 'user',
+        content: [{ type: 'text', text: 'background note' }],
+        attributes: { origin: { kind: 'injection', variant: 'tower_inbox' } as PromptOrigin },
+      },
+    });
+    await loop.settled();
+
+    now += 2000;
+    show(rating, session.id);
+    expect(records.map((record) => record['user_turn_count'])).toEqual([1]);
+
+    await completeTurn(agent);
+    show(rating, session.id);
+    expect(records.map((record) => record['user_turn_count'])).toEqual([1, 2]);
+  });
+
+  it('commits resumed turns once and skips turn-started when a resumed turn has continue trigger', async () => {
+    const rating = startHost();
+    const manager = core.accessor.get(ISessionManager);
+    const session = await manager.create({ workDir: home });
+    const agent = await mainAgent(session);
+    await agent.accessor.get(IAgentLoopService).ready();
+    const bus = agent.accessor.get(IEventBus);
+    const origin: PromptOrigin = { kind: 'user' };
+    const emit = (event: AgentLoopEvent['event']): void => {
+      bus.publish(new AgentLoopEvent({ agentId: MAIN_AGENT_ID, event }));
+    };
+
+    emit({ type: 'turn.resumed', turnId: 1, step: 1, trigger: 'normal', origin, promptIds: ['p1'] });
+    emit({ type: 'step.started', turnId: 1, step: 1, stepId: 's1' });
+    emit({ type: 'turn.ended', turnId: 1, outcome: { type: 'done' }, promptIds: ['p1'] });
+    now += 2000;
+    show(rating, session.id);
+    expect(records.map((record) => record['user_turn_count'])).toEqual([1]);
+
+    emit({ type: 'turn.resumed', turnId: 2, step: 1, trigger: 'continue', promptIds: [] });
+    emit({ type: 'turn.ended', turnId: 2, outcome: { type: 'done' }, promptIds: [] });
+
+    emit({ type: 'turn.starting', turnId: 3, trigger: 'normal', origin, promptIds: ['p3'] });
+    emit({ type: 'turn.started', turnId: 3, trigger: 'normal', startBlocked: true, origin, promptIds: ['p3'] });
+    emit({
+      type: 'turn.ended',
+      turnId: 3,
+      outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
+      promptIds: ['p3'],
+    });
+    emit({ type: 'turn.starting', turnId: 4, trigger: 'normal', origin, promptIds: ['p4'] });
+    emit({ type: 'turn.started', turnId: 4, trigger: 'normal', origin, promptIds: ['p4'] });
+    emit({ type: 'step.started', turnId: 4, step: 1, stepId: 's4', startBlocked: true });
+    emit({
+      type: 'turn.ended',
+      turnId: 4,
+      outcome: { type: 'blocked', at: 'step.starting', cause: { by: 'hook', reason: 'blocked' } },
+      promptIds: ['p4'],
+    });
+    now += 2000;
+    expect(rating.evaluate(session.id)).toBeUndefined();
+
+    await completeTurn(agent);
+    show(rating, session.id);
+    expect(records.map((record) => record['user_turn_count'])).toEqual([1, 2]);
   });
 });

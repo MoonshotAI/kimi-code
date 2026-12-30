@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { access, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { ClientCapabilities, SessionNotification } from '@agentclientprotocol/sdk';
@@ -11,8 +11,8 @@ import {
   MAIN_AGENT_ID,
   MAX_IMAGE_EDGE_PX,
 } from '@moonshot-ai/agent-core-v2';
-import { deferred, mergeKimiConfig, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
-import { agent, batch, call, createGoal, exitPlanMode, fakeModelConfig, finishWith, held, httpError, read, say, updateGoal, write, writePlan, type ReplyStep } from '@moonshot-ai/testkit/model';
+import { deferred, mergeKimiConfig, nodeShellCommand, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
+import { agent, bash, batch, call, createGoal, exitPlanMode, fakeModelConfig, finishWith, held, httpError, read, say, updateGoal, write, writePlan, type ReplyStep } from '@moonshot-ai/testkit/model';
 import {
   homeFixtures,
   modelFixtures,
@@ -20,7 +20,10 @@ import {
   type HomeFixtures,
   type ModelFixtures,
 } from '@moonshot-ai/testkit/vitest';
-import type { LoopTurn } from '@moonshot-ai/core/loop/index';
+import { createLoop, loopProjection, toLoopRecord, type LoopEmitted as CoreLoopEmitted, type LoopEmitted, type TurnOutcome } from '@moonshot-ai/core/loop/index';
+import { createUserMessage } from '@moonshot-ai/core/llm/message';
+import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
+import { deferred as coreDeferred, done as coreDone, fullRequester } from '../../core/test/loop/helpers';
 import { describe, expect, test as base, vi } from 'vitest';
 
 import { retryingToSessionUpdate } from '../src/events-map';
@@ -34,33 +37,31 @@ function emitAgentEvent(
   name: string,
   payload: unknown,
 ): void {
-  const loop = (event: Record<string, unknown>, turn?: LoopTurn): void => {
+  const loop = (event: LoopEmitted): void => {
     listeners.get('agent.loop.event')?.({
       type: 'agent.loop.event',
       agentId: 'main',
       time: Date.now(),
       event,
-      ...(turn === undefined ? {} : { turn }),
     });
   };
   if (name === 'turn.started') {
     const { turnId, origin, promptId } = payload as { turnId: number; origin?: { kind: string }; promptId?: string };
     const promptIds = promptId === undefined ? [] : [promptId];
-    const turn: LoopTurn = {
-      id: turnId, kind: 'prompt', trigger: 'normal', step: 0, bypassMaxSteps: false, promptOnly: false,
-      pending: [], starting: false, startBlocked: false, gatePassed: true, promptIds,
-      ...(promptId === undefined ? {} : { headPromptId: promptId }),
-      ...(origin === undefined ? {} : { origin: origin as LoopTurn['origin'] }),
-    };
-    loop({ type: 'turn.started', turnId, trigger: 'normal', promptIds }, turn);
-    if (origin !== undefined && origin.kind !== 'user') {
-      loop({
-        type: 'message.appended',
-        turnId,
-        source: 'normal',
-        message: { role: 'user', content: [{ type: 'text', text: 'agent turn' }], attributes: { origin } },
-      });
-    }
+    const originField = origin === undefined ? {} : { origin };
+    loop({ type: 'turn.starting', turnId, trigger: 'normal', ...originField, promptIds });
+    loop({ type: 'turn.started', turnId, trigger: 'normal', ...originField, promptIds });
+    loop({
+      type: 'message.appended',
+      turnId,
+      source: 'normal',
+      ...(promptId === undefined ? {} : { promptId }),
+      message: {
+        role: 'user',
+        content: [{ type: 'text', text: origin !== undefined && origin.kind !== 'user' ? 'agent turn' : 'prompt' }],
+        attributes: { ...(promptId === undefined ? {} : { promptId }), ...originField },
+      },
+    });
     return;
   }
   if (name === 'turn.ended') {
@@ -70,22 +71,18 @@ function emitAgentEvent(
       error?: { code: string; message: string };
       continuation?: 'turn' | 'background' | 'none';
     };
-    const outcome = reason === 'completed'
+    const outcome: TurnOutcome = reason === 'completed'
       ? { type: 'done' }
       : reason === 'cancelled'
         ? { type: 'aborted', reason: 'user' }
         : reason === 'blocked'
           ? { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked', message: error?.message } }
           : { type: 'failed', error: Object.assign(new Error(error?.message ?? 'failed'), { code: error?.code ?? 'internal' }) };
-    const turn: LoopTurn = {
-      id: turnId, kind: 'prompt', trigger: 'normal', step: 1, bypassMaxSteps: false, promptOnly: false,
-      pending: [], starting: false, startBlocked: reason === 'blocked', gatePassed: reason !== 'blocked', promptIds: [],
-    };
-    loop({ type: 'turn.ended', turnId, outcome, promptIds: [], ...(continuation === undefined ? {} : { continuation }) }, turn);
+    loop({ type: 'turn.ended', turnId, outcome, promptIds: [], ...(continuation === undefined ? {} : { continuation }) });
     return;
   }
   if (name === 'prompt.canceled') {
-    loop({ type: 'prompt.canceled', ...(payload as Record<string, unknown>) });
+    loop({ type: 'prompt.canceled', ...(payload as { promptId: string; canceled: boolean }) });
     return;
   }
   listeners.get(name)?.(payload);
@@ -723,6 +720,221 @@ test('emits usage updates for every queued autonomous turn behind a slow prompt 
     } finally {
       hook.dispose();
     }
+  });
+});
+
+describe('turn.starting hook suspension', () => {
+  function mainLoop(client: TestClient, sessionId: string): IAgentLoopService {
+    return getLiveSessionById(client.server.core.accessor, sessionId)!
+      .accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!.accessor.get(IAgentLoopService);
+  }
+
+  function gatedPromptHook(hold: string, checking: string): string {
+    return nodeShellCommand(`
+      const { existsSync, writeFileSync } = require('node:fs');
+      if (existsSync(${JSON.stringify(hold)})) {
+        writeFileSync(${JSON.stringify(checking)}, '');
+        setInterval(() => { if (!existsSync(${JSON.stringify(hold)})) process.exit(0); }, 20);
+      }
+    `);
+  }
+
+  test('cancels a handed-off continuation turn while its UserPromptSubmit hook is still running', { timeout: 30_000 }, async ({ model, testHome }) => {
+    const [hold, checking] = [join(testHome.workspace, 'hold-hook'), join(testHome.workspace, 'hook-checking')];
+    model.script(held('first', call('Bash', { command: 'true' }, { id: 'probe' })));
+    await inAcpSession(
+      { model, testHome },
+      { defaultPermissionMode: 'yolo', hooks: [{ event: 'UserPromptSubmit', command: gatedPromptHook(hold, checking) }] },
+      async (client, sessionId) => {
+        const loop = mainLoop(client, sessionId);
+        const answer = promptAnswer(client, sessionId, 'Describe the parser.');
+        await model.hold('first').reached();
+
+        await writeFile(hold, '');
+        const continuation = loop.submit({
+          role: 'user',
+          content: [{ type: 'text', text: 'Continue with the follow-up.' }],
+          attributes: { origin: { kind: 'user' } },
+        });
+        loop.notify({
+          role: 'user',
+          content: [{ type: 'text', text: 'Background task finished.' }],
+          attributes: { origin: { kind: 'task' }, promptOnly: true },
+        });
+        model.hold('first').release();
+        await vi.waitFor(() => access(checking));
+
+        client.notify('session/cancel', { sessionId });
+
+        expect(await answer).toEqual({ result: { stopReason: 'cancelled' } });
+        await vi.waitFor(() => { expect(loop.snapshot().state).toBe('idle'); }, { timeout: 5_000 });
+        expect(loop.promptSnapshot(continuation.id)?.state).toBe('cancelled');
+        expect(model.requests('main')).toHaveLength(1);
+
+        await rm(hold);
+        model.script(say('Ready.'));
+        expect(await promptAnswer(client, sessionId, 'Are you there?')).toEqual({ result: { stopReason: 'end_turn' } });
+        expect(model.requests('main')).toHaveLength(2);
+        expect(agentText(client, sessionId)).toBe('Ready.');
+      },
+    );
+  });
+
+  test('cancels a Stop-hook agent turn while a turn.starting hook is still running', { timeout: 30_000 }, async ({ model, testHome }) => {
+    const decision = JSON.stringify({ hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: 'Keep going.' } });
+    const stopHook = `node -e "console.log(JSON.stringify(${decision.replaceAll('"', "'")}))"`;
+    model.script(say('First answer.'));
+    await inAcpSession({ model, testHome }, { hooks: [{ event: 'Stop', command: stopHook }] }, async (client, sessionId) => {
+      const loop = mainLoop(client, sessionId);
+      const entered = deferred();
+      const aborted = deferred();
+      const hook = loop.addLoopHook({
+        id: 'test-hold-continuation',
+        point: 'turn.starting',
+        hook: async (event, signal) => {
+          if (event.trigger !== 'notify') return undefined;
+          entered.resolve();
+          signal.addEventListener('abort', () => aborted.resolve(), { once: true });
+          await aborted.promise;
+          return undefined;
+        },
+      });
+      try {
+        const answer = promptAnswer(client, sessionId, 'Describe the parser.');
+        await entered.promise;
+
+        client.notify('session/cancel', { sessionId });
+
+        await vi.waitFor(() => { expect(aborted.settled).toBe(true); }, { timeout: 5_000 });
+        await vi.waitFor(() => { expect(loop.snapshot().state).toBe('idle'); }, { timeout: 5_000 });
+        expect(await answer).toEqual({ result: { stopReason: 'end_turn' } });
+        expect(model.requests('main')).toHaveLength(1);
+        expect(agentText(client, sessionId)).toBe('First answer.');
+      } finally {
+        aborted.resolve();
+        hook.dispose();
+      }
+    });
+  });
+
+  test('cancels a normal prompt while its UserPromptSubmit hook is still running', { timeout: 30_000 }, async ({ model, testHome }) => {
+    const [hold, checking] = [join(testHome.workspace, 'hold-hook'), join(testHome.workspace, 'hook-checking')];
+    await inAcpSession(
+      { model, testHome },
+      { hooks: [{ event: 'UserPromptSubmit', command: gatedPromptHook(hold, checking) }] },
+      async (client, sessionId) => {
+        const loop = mainLoop(client, sessionId);
+        await writeFile(hold, '');
+        const answer = promptAnswer(client, sessionId, 'Never reach the model.');
+        await vi.waitFor(() => access(checking));
+
+        client.notify('session/cancel', { sessionId });
+
+        expect(await answer).toEqual({ result: { stopReason: 'cancelled' } });
+        await vi.waitFor(() => { expect(loop.snapshot().state).toBe('idle'); }, { timeout: 5_000 });
+        expect(model.requests('main')).toHaveLength(0);
+
+        await rm(hold);
+        model.script(say('After cancel.'));
+        expect(await promptAnswer(client, sessionId, 'Hello.')).toEqual({ result: { stopReason: 'end_turn' } });
+        expect(agentText(client, sessionId)).toBe('After cancel.');
+      },
+    );
+  });
+
+  test('cancels an agent-started turn while a turn.starting hook is still running', { timeout: 30_000 }, async ({ model, testHome }) => {
+    await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+      const loop = mainLoop(client, sessionId);
+      const entered = deferred();
+      const aborted = deferred();
+      const hook = loop.addLoopHook({
+        id: 'test-hold-agent-turn',
+        point: 'turn.starting',
+        hook: async (_event, signal) => {
+          entered.resolve();
+          signal.addEventListener('abort', () => aborted.resolve(), { once: true });
+          await aborted.promise;
+          return undefined;
+        },
+      });
+      try {
+        loop.submit({
+          role: 'user',
+          content: [{ type: 'text', text: 'Run the autonomous check.' }],
+          attributes: { origin: { kind: 'system_trigger' } },
+        });
+        await entered.promise;
+
+        client.notify('session/cancel', { sessionId });
+
+        await vi.waitFor(() => { expect(aborted.settled).toBe(true); }, { timeout: 5_000 });
+        await vi.waitFor(() => { expect(loop.snapshot().state).toBe('idle'); }, { timeout: 5_000 });
+        expect(model.requests('main')).toHaveLength(0);
+
+        model.script(say('After cancel.'));
+        expect(await promptAnswer(client, sessionId, 'Hello.')).toEqual({ result: { stopReason: 'end_turn' } });
+        expect(agentText(client, sessionId)).toBe('After cancel.');
+      } finally {
+        aborted.resolve();
+        hook.dispose();
+      }
+    });
+  });
+
+  test('cancels a background task notification turn while a turn.starting hook is still running', { timeout: 30_000 }, async ({ model, testHome }) => {
+    const done = join(testHome.workspace, 'done');
+    model.script(
+      bash({ command: `until [ -e '${done}' ]; do sleep 0.05; done`, run_in_background: true, description: 'Wait' }),
+      say('Started.'),
+    );
+    await inAcpSession({ model, testHome }, { defaultPermissionMode: 'yolo' }, async (client, sessionId) => {
+      const loop = mainLoop(client, sessionId);
+      const entered = deferred();
+      const aborted = deferred();
+      const hook = loop.addLoopHook({
+        id: 'test-hold-task-turn',
+        point: 'turn.starting',
+        hook: async (event, signal) => {
+          if (!event.pending.some((item) => item.message.attributes?.origin?.kind === 'task')) return undefined;
+          entered.resolve();
+          signal.addEventListener('abort', () => aborted.resolve(), { once: true });
+          await aborted.promise;
+          return undefined;
+        },
+      });
+      try {
+        expect(await promptAnswer(client, sessionId, 'Wait in the background.')).toEqual({ result: { stopReason: 'end_turn' } });
+        await writeFile(done, '');
+        await entered.promise;
+
+        client.notify('session/cancel', { sessionId });
+
+        await vi.waitFor(() => { expect(aborted.settled).toBe(true); }, { timeout: 5_000 });
+        await vi.waitFor(() => { expect(loop.snapshot().state).toBe('idle'); }, { timeout: 5_000 });
+        expect(model.requests('main')).toHaveLength(2);
+        expect(agentText(client, sessionId)).toBe('Started.');
+      } finally {
+        aborted.resolve();
+        hook.dispose();
+      }
+    });
+  });
+
+  test('answers a prompt whose step.starting hook blocks as a refusal without calling the model', { timeout: 30_000 }, async ({ model, testHome }) => {
+    await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+      const loop = mainLoop(client, sessionId);
+      const hook = loop.addLoopHook({
+        id: 'test-block-step',
+        point: 'step.starting',
+        hook: () => ({ blocked: { by: 'step' as const, reason: 'blocked', message: 'No steps allowed.' } }),
+      });
+      try {
+        expect(await promptAnswer(client, sessionId, 'Try to run a step.')).toEqual({ result: { stopReason: 'refusal' } });
+        expect(model.requests('main')).toHaveLength(0);
+      } finally {
+        hook.dispose();
+      }
+    });
   });
 });
 
@@ -1600,13 +1812,190 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
     await vi.waitFor(() => expect(launchResolvers).toHaveLength(1));
     launchResolvers[0]!({ submitted: true });
     const promptId = sentPromptId!;
-    const turn: LoopTurn = {
-      id: 8, kind: 'prompt', trigger: 'normal', step: 0, bypassMaxSteps: false, promptOnly: false,
-      pending: [], starting: true, startBlocked: false, gatePassed: false, promptIds: [promptId], headPromptId: promptId,
-      origin: { kind: 'user' },
+    const emit = (event: LoopEmitted): void => {
+      agentListeners.get('agent.loop.event')?.({ type: 'agent.loop.event', agentId: 'main', time: Date.now(), event });
     };
-    agentListeners.get('agent.loop.event')?.({ type: 'agent.loop.event', agentId: 'main', time: Date.now(), event: { type: 'turn.started', turnId: 8, trigger: 'normal', promptIds: [promptId] }, turn });
-    agentListeners.get('agent.loop.event')?.({ type: 'agent.loop.event', agentId: 'main', time: Date.now(), event: { type: 'turn.ended', turnId: 8, outcome: { type: 'aborted', reason: 'user' } }, turn });
+    emit({ type: 'turn.starting', turnId: 8, trigger: 'normal', origin: { kind: 'user' }, promptIds: [promptId] });
+    emit({ type: 'turn.started', turnId: 8, trigger: 'normal', origin: { kind: 'user' }, promptIds: [promptId] });
+    emit({ type: 'turn.ended', turnId: 8, outcome: { type: 'aborted', reason: 'user' }, promptIds: [promptId] });
     await expect(answer).resolves.toEqual({ stopReason: 'cancelled' });
+  });
+});
+
+describe('stream-only turn tracking', () => {
+  type SessionArgs = ConstructorParameters<typeof AcpSession>;
+
+  async function streamSession() {
+    const agentListeners = new Map<string, (event: unknown) => void>();
+    const unsubscribed = { dispose: () => {} };
+    const launchResolvers: Array<(launched: unknown) => void> = [];
+    const cancels: unknown[] = [];
+    let sentPromptId: string | undefined;
+    const agent = {
+      events: {
+        on: (name: string, listener: (event: unknown) => void) => {
+          agentListeners.set(name, listener);
+          return unsubscribed;
+        },
+      },
+      prompt: (input: { promptId?: string }) => {
+        sentPromptId = input.promptId;
+        return new Promise<unknown>((resolve) => launchResolvers.push(resolve));
+      },
+      cancel: async (target?: unknown) => {
+        cancels.push(target);
+      },
+      getModel: async () => 'k2',
+      getThinking: async () => 'off',
+    };
+    const handle = {
+      agent: () => agent,
+      events: { on: () => unsubscribed },
+      interactions: { list: async () => [] },
+      skills: { list: async () => [] },
+    };
+    const session = new AcpSession(
+      { sessionUpdate: async () => {} } as unknown as SessionArgs[0],
+      { session: () => handle, events: { on: () => unsubscribed }, global: { kosong: { listModels: async () => [{ model: 'k2' }] } } } as unknown as SessionArgs[1],
+      'session-stream-tracking',
+      { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
+      false,
+      undefined,
+      () => ({ subscribe: () => unsubscribed }) as unknown as ReturnType<SessionArgs[6]>,
+    );
+    await session.init();
+    const emit = (event: LoopEmitted): void => {
+      agentListeners.get('agent.loop.event')?.({ type: 'agent.loop.event', agentId: 'main', time: Date.now(), event });
+    };
+    const startPrompt = async (turnId: number) => {
+      const answer = session.prompt([{ type: 'text', text: 'Track this turn' }]);
+      await vi.waitFor(() => expect(launchResolvers).toHaveLength(1));
+      launchResolvers.shift()!({ submitted: true });
+      const promptId = sentPromptId!;
+      emit({ type: 'turn.starting', turnId, trigger: 'normal', origin: { kind: 'user' }, promptIds: [promptId] });
+      return { answer, promptId };
+    };
+    return { session, cancels, emit, startPrompt };
+  }
+
+  test('binds a handed-off continuation at turn.starting so cancel aborts it and settles cancelled', async () => {
+    const h = await streamSession();
+    const { answer, promptId } = await h.startPrompt(8);
+    h.emit({ type: 'turn.started', turnId: 8, trigger: 'normal', origin: { kind: 'user' }, promptIds: [promptId] });
+    h.emit({ type: 'message.appended', turnId: 8, source: 'normal', promptId, message: { role: 'user', content: [{ type: 'text', text: 'Track this turn' }] } });
+    h.emit({ type: 'turn.ended', turnId: 8, outcome: { type: 'done', cause: { by: 'loop', reason: 'notify' } }, promptIds: [promptId], continuation: 'turn' });
+
+    h.emit({ type: 'turn.starting', turnId: 9, trigger: 'notify', origin: { kind: 'system_trigger' }, promptIds: ['notify-prompt'] });
+    h.session.cancel();
+    expect(h.cancels).toEqual([{ turnId: 9 }]);
+
+    h.emit({ type: 'turn.started', turnId: 9, trigger: 'notify', origin: { kind: 'system_trigger' }, promptIds: ['notify-prompt'] });
+    h.emit({ type: 'turn.ended', turnId: 9, outcome: { type: 'aborted', reason: 'user' }, promptIds: ['notify-prompt'] });
+    await expect(answer).resolves.toEqual({ stopReason: 'cancelled' });
+  });
+
+  test('tracks an agent-started turn from turn.starting so cancel aborts it before the hook finishes', async () => {
+    const h = await streamSession();
+    h.emit({ type: 'turn.starting', turnId: 3, trigger: 'normal', origin: { kind: 'cron_job' }, promptIds: ['cron-prompt'] });
+    h.session.cancel();
+    expect(h.cancels).toEqual([{ turnId: 3 }]);
+    h.emit({ type: 'turn.started', turnId: 3, trigger: 'normal', origin: { kind: 'cron_job' }, promptIds: ['cron-prompt'] });
+    h.emit({ type: 'turn.ended', turnId: 3, outcome: { type: 'aborted', reason: 'user' }, promptIds: ['cron-prompt'] });
+
+    const { answer, promptId } = await h.startPrompt(4);
+    h.emit({ type: 'turn.started', turnId: 4, trigger: 'normal', origin: { kind: 'user' }, promptIds: [promptId] });
+    h.emit({ type: 'turn.ended', turnId: 4, outcome: { type: 'aborted', reason: 'user' }, promptIds: [promptId] });
+    await expect(answer).resolves.toEqual({ stopReason: 'cancelled' });
+  });
+
+  test('settles as cancelled rather than refusal when a turn.starting hook block races with cancel', async () => {
+    const h = await streamSession();
+    const { answer, promptId } = await h.startPrompt(8);
+    h.emit({ type: 'turn.started', turnId: 8, trigger: 'normal', startBlocked: true, origin: { kind: 'user' }, promptIds: [promptId] });
+    h.session.cancel();
+    h.emit({
+      type: 'turn.ended',
+      turnId: 8,
+      outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked', message: 'Policy.' } },
+      promptIds: [promptId],
+    });
+    await expect(answer).resolves.toEqual({ stopReason: 'cancelled' });
+  });
+
+  test('settles as cancelled rather than refusal when a step.starting hook block races with cancel', async () => {
+    const h = await streamSession();
+    const { answer, promptId } = await h.startPrompt(8);
+    h.emit({ type: 'turn.started', turnId: 8, trigger: 'normal', origin: { kind: 'user' }, promptIds: [promptId] });
+    h.emit({ type: 'message.appended', turnId: 8, source: 'normal', promptId, message: { role: 'user', content: [{ type: 'text', text: 'Track this turn' }] } });
+    h.emit({ type: 'step.starting', turnId: 8, step: 1, stepId: 'step-1' });
+    h.emit({ type: 'step.started', turnId: 8, step: 1, stepId: 'step-1', startBlocked: true });
+    h.session.cancel();
+    h.emit({
+      type: 'turn.ended',
+      turnId: 8,
+      outcome: { type: 'blocked', at: 'step.starting', cause: { by: 'step', reason: 'blocked', message: 'Policy.' } },
+      promptIds: [promptId],
+    });
+    await expect(answer).resolves.toEqual({ stopReason: 'cancelled' });
+  });
+
+  test('treats turn.resumed as committed', async () => {
+    const h = await streamSession();
+    const { answer, promptId } = await h.startPrompt(8);
+    h.emit({ type: 'turn.resumed', turnId: 8, step: 1, trigger: 'normal', origin: { kind: 'user' }, promptIds: [promptId] });
+    h.emit({ type: 'turn.ended', turnId: 8, outcome: { type: 'done' }, promptIds: [promptId] });
+    await expect(answer).resolves.toEqual({ stopReason: 'end_turn' });
+  });
+
+  test('binds an unbound driver from the promptIds of a real Core crash-recovered turn.resumed', async () => {
+    const h = await streamSession();
+    const { answer, promptId } = await h.startPrompt(8);
+
+    const crashEntered = coreDeferred();
+    const crashGate = coreDeferred();
+    const first = createLoop({
+      requester: fullRequester(async () => {
+        crashEntered.resolve();
+        await crashGate.promise;
+        return coreDone('unused');
+      }),
+      executor: new ToolExecutor([]),
+    });
+    const firstEvents: CoreLoopEmitted[] = [];
+    first.subscribe((event) => firstEvents.push(event));
+    first.submit(createUserMessage('recover me', { promptId, origin: { kind: 'user' } }));
+    await crashEntered.promise;
+    const projection = loopProjection();
+    const crashed = firstEvents.reduce((state, event, seq) => {
+      const rec = toLoopRecord(event);
+      return rec === undefined ? state : projection.reduce(state, { seq, time: 0, event: rec });
+    }, projection.initial());
+    crashGate.resolve();
+    await first.close();
+
+    const recovered = createLoop({
+      requester: fullRequester(() => coreDone('resumed')),
+      executor: new ToolExecutor([]),
+      input: {
+        messages: crashed.messages,
+        nextTurnId: 9,
+        unfinished: { turnId: 8, trigger: 'normal', step: 1, stepUnfinished: true, appended: true },
+      },
+    });
+    let resumed: Extract<CoreLoopEmitted, { type: 'turn.resumed' }> | undefined;
+    recovered.subscribe((event) => {
+      if (event.type === 'turn.resumed') resumed = event;
+    });
+    recovered.resume();
+    await recovered.waitForIdle();
+    await recovered.close();
+
+    expect(resumed).toBeDefined();
+    (h.session as unknown as { driver: { turnId?: number } }).driver.turnId = undefined;
+    h.emit(resumed!);
+    expect((h.session as unknown as { driver: { turnId?: number } }).driver.turnId).toBe(8);
+
+    h.emit({ type: 'turn.ended', turnId: 8, outcome: { type: 'done' }, promptIds: resumed!.promptIds });
+    await expect(answer).resolves.toEqual({ stopReason: 'end_turn' });
   });
 });

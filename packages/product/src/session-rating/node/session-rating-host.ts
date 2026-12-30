@@ -2,6 +2,7 @@ import { join } from 'node:path';
 
 import {
   agentContextOf,
+  AgentLoopEvent,
   grandTotal,
   IAgentFullCompactionService,
   IAgentLifecycleService,
@@ -17,17 +18,17 @@ import {
   ISessionTokenCountingService,
   ISessionUsageService,
   ITelemetryService,
+  isTurnStartingBlocked,
   MAIN_AGENT_ID,
   CompactionCompleted,
   ISessionRequestAttributionService,
-  onLoopEvent,
-  onLoopTurnStarted,
-  turnStartFromFacts,
   SubagentSpawned,
+  USER_PROMPT_ORIGIN,
   type AgentMeta,
   type IAgentScopeHandle,
   type IDisposable,
   type ISessionScopeHandle,
+  type PromptOrigin,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
 import {
@@ -113,6 +114,11 @@ interface MountedSession {
   readonly disposables: IDisposable[];
   readonly ready: () => Promise<void>;
   recover: boolean;
+}
+
+interface RatingTurnStart {
+  readonly trigger: Extract<AgentLoopEvent['event'], { type: 'turn.starting' }>['trigger'];
+  readonly origin?: PromptOrigin;
 }
 
 export class SessionRatingHost implements IDisposable {
@@ -232,23 +238,58 @@ export class SessionRatingHost implements IDisposable {
     const attach = (agent: IAgentScopeHandle): void => {
       mainAgentEvents?.dispose();
       mainAgent = agent;
+      const loopService = agent.accessor.get(IAgentLoopService);
       try {
-        surveyBaseline = readSurveyTurnBaseline(agent.accessor.get(IAgentLoopService).restoredJournalRecords());
+        surveyBaseline = readSurveyTurnBaseline(loopService.restoredJournalRecords());
       } catch (error) {
         surveyBaseline = undefined;
         this.options.log?.('session rating history unavailable', { error: String(error) });
       }
       const bus = agent.accessor.get(IEventBus);
       const attribution = agent.accessor.get(ISessionRequestAttributionService);
+      const turnStarts = new Map<number, RatingTurnStart>();
+      const liveTurn = loopService.loop.state.turn;
+      if (liveTurn !== undefined) {
+        turnStarts.set(liveTurn.id, { trigger: liveTurn.trigger, origin: liveTurn.origin as PromptOrigin | undefined });
+      }
+      const committedTurnIds = new Set<number>();
+      const promptOnlyTurnIds = new Set<number>();
+      const commitTurn = (turnId: number): void => {
+        if (committedTurnIds.has(turnId)) return;
+        committedTurnIds.add(turnId);
+        const start = turnStarts.get(turnId);
+        if (start?.trigger === 'continue') return;
+        mount.observe({ kind: 'turn-started', origin: start?.origin ?? USER_PROMPT_ORIGIN });
+      };
       const subscriptions = [
-        onLoopTurnStarted(bus, (view) => {
-          if (view.trigger === 'continue') return;
-          const started = turnStartFromFacts(view);
-          mount.observe({ kind: 'turn-started', origin: started.origin });
-        }),
-        onLoopEvent(bus, 'turn.ended', (event, envelope) => {
-          if (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') return;
-          if (envelope.turn !== undefined && (envelope.turn.startBlocked || !envelope.turn.gatePassed)) return;
+        bus.subscribe(AgentLoopEvent, (envelope) => {
+          const { event } = envelope;
+          if (event.type === 'turn.starting' || event.type === 'turn.started' || event.type === 'turn.resumed') {
+            turnStarts.set(event.turnId, {
+              trigger: event.trigger,
+              origin: (event.origin as PromptOrigin | undefined) ?? turnStarts.get(event.turnId)?.origin,
+            });
+            if (event.type === 'turn.started' && event.promptOnly === true && event.startBlocked !== true) {
+              promptOnlyTurnIds.add(event.turnId);
+            }
+            if (event.type === 'turn.resumed') commitTurn(event.turnId);
+            return;
+          }
+          if (event.type === 'step.started') {
+            if (event.startBlocked !== true) commitTurn(event.turnId);
+            return;
+          }
+          if (event.type === 'message.appended') {
+            if (event.blocked !== true && (event.source === 'normal' || event.source === 'notify') && promptOnlyTurnIds.has(event.turnId)) {
+              commitTurn(event.turnId);
+            }
+            return;
+          }
+          if (event.type !== 'turn.ended') return;
+          promptOnlyTurnIds.delete(event.turnId);
+          const committed = committedTurnIds.delete(event.turnId);
+          turnStarts.delete(event.turnId);
+          if (!committed || isTurnStartingBlocked(event.outcome)) return;
           const requestId = event.outcome.type === 'aborted' ? undefined : attribution.turnSummary(envelope.agentId, event.turnId)?.requestId;
           mount.observe({ kind: 'turn-ended', requestId });
         }),

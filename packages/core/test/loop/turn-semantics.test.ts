@@ -724,7 +724,7 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
       turnId: 0,
       step: 0,
       trigger: 'normal',
-      promptIds: [],
+      promptIds: ['p_crash_2'],
     });
     expect(recoveryEvents.find((event) => event.type === 'turn.ended')).toMatchObject({
       turnId: 0,

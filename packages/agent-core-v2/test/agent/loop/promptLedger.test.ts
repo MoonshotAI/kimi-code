@@ -251,10 +251,13 @@ describe('AgentLoopService prompt ledger', () => {
     const bus = ctx.get(IEventBus);
     await loop.ready();
     const mismatches: Array<{ eventType: string; eventTurnId: number; turnId: number }> = [];
+    let activeTurnId: number | undefined;
     const sub = bus.subscribe(AgentLoopEvent, (envelope) => {
       const event = envelope.event;
-      if ('turnId' in event && envelope.turn !== undefined && envelope.turn.id !== event.turnId) {
-        mismatches.push({ eventType: event.type, eventTurnId: event.turnId, turnId: envelope.turn.id });
+      if (event.type === 'turn.starting' || event.type === 'turn.resumed') activeTurnId = event.turnId;
+      else if (event.type === 'turn.ended') activeTurnId = undefined;
+      else if ('turnId' in event && activeTurnId !== undefined && activeTurnId !== event.turnId) {
+        mismatches.push({ eventType: event.type, eventTurnId: event.turnId, turnId: activeTurnId });
       }
     });
     try {

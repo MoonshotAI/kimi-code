@@ -303,6 +303,7 @@ function makeFakeHarness(toolUpdates = false) {
         })),
         cancel: vi.fn(() => false),
         settled: vi.fn(async () => {}),
+        promptSnapshot: vi.fn(() => undefined),
         loop: { tryAcquireHold: vi.fn(() => ({ dispose: vi.fn() })) },
         tryAcquireHold: vi.fn(() => ({ dispose: vi.fn() })),
       },
@@ -1478,6 +1479,142 @@ describe('runV2Print', () => {
     );
   });
 
+  it('rejects with the hook-blocked message for the full turn.starting block frame sequence', async () => {
+    const stdout = writer();
+    const stderr = writer();
+    const { app, agentServices, emitCoreEvent } = makeFakeHarness();
+
+    const promptService = agentServices.get(IAgentLoopService) as {
+      submit: ReturnType<typeof vi.fn>;
+    };
+    promptService.submit.mockImplementationOnce((input?: { attributes?: { promptId?: string } }) => {
+      const promptId = input?.attributes?.promptId ?? 'p1';
+      queueMicrotask(() => {
+        emitCoreEvent({ type: 'turn.starting', turnId: 0, trigger: 'normal', origin: { kind: 'user' }, promptIds: [promptId] });
+        emitCoreEvent({ type: 'turn.started', turnId: 0, trigger: 'normal', startBlocked: true, origin: { kind: 'user' }, promptIds: [promptId] });
+        emitCoreEvent({
+          type: 'message.appended',
+          turnId: 0,
+          source: 'normal',
+          promptId,
+          blocked: true,
+          message: { role: 'user', content: [], attributes: { promptId, origin: { kind: 'user' }, blocked: true } },
+        });
+        emitCoreEvent({
+          type: 'turn.ended',
+          turnId: 0,
+          outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
+          promptIds: [promptId],
+        });
+      });
+      return { id: promptId, acceptedAs: 'turn' as const };
+    });
+
+    mocks.bootstrap.mockReturnValue({ app });
+    mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+
+    await expect(
+      runV2Print(opts({ outputFormat: 'stream-json' }) as never, '1.2.3-test', { stdout, stderr }),
+    ).rejects.toThrow('Prompt hook blocked the request.');
+    const lines = stdout.text().split('\n').filter((line) => line.length > 0);
+    for (const line of lines) expect(() => JSON.parse(line)).not.toThrow();
+  });
+
+  it('settles as cancelled when startup ESC pairs turn.started with an un-committed turn.ended', async () => {
+    const stdout = writer();
+    const stderr = writer();
+    const { app, agentServices, emitCoreEvent } = makeFakeHarness();
+
+    const promptService = agentServices.get(IAgentLoopService) as {
+      submit: ReturnType<typeof vi.fn>;
+      promptSnapshot: ReturnType<typeof vi.fn>;
+    };
+    promptService.promptSnapshot = vi.fn(() => ({ state: 'cancelled' }));
+    promptService.submit.mockImplementationOnce((input?: { attributes?: { promptId?: string } }) => {
+      const promptId = input?.attributes?.promptId ?? 'p1';
+      queueMicrotask(() => {
+        emitCoreEvent({ type: 'turn.starting', turnId: 0, trigger: 'normal', origin: { kind: 'user' }, promptIds: [promptId] });
+        emitCoreEvent({ type: 'prompt.canceled', promptId, canceled: true });
+        emitCoreEvent({ type: 'turn.started', turnId: 0, trigger: 'normal', origin: { kind: 'user' }, promptIds: [promptId] });
+        emitCoreEvent({
+          type: 'turn.ended',
+          turnId: 0,
+          outcome: { type: 'aborted', reason: new Error('aborted') },
+          promptIds: [],
+          continuation: 'none',
+        });
+      });
+      return { id: promptId, acceptedAs: 'turn' as const };
+    });
+
+    mocks.bootstrap.mockReturnValue({ app });
+    mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+
+    await expect(runV2Print(opts() as never, '1.2.3-test', { stdout, stderr })).rejects.toThrow(
+      'Prompt turn ended with reason: cancelled',
+    );
+    expect(app.dispose).toHaveBeenCalledOnce();
+  });
+
+  it('unbinds a prompt still pending after an un-committed turn ends and waits for its next turn', async () => {
+    const stdout = writer();
+    const stderr = writer();
+    const { app, agentServices, emitCoreEvent } = makeFakeHarness();
+
+    const promptService = agentServices.get(IAgentLoopService) as {
+      submit: ReturnType<typeof vi.fn>;
+      promptSnapshot: ReturnType<typeof vi.fn>;
+    };
+    promptService.promptSnapshot = vi.fn(() => ({ state: 'pending' }));
+    promptService.submit.mockImplementationOnce((input?: { attributes?: { promptId?: string } }) => {
+      const promptId = input?.attributes?.promptId ?? 'p1';
+      queueMicrotask(() => {
+        emitCoreEvent({ type: 'turn.starting', turnId: 0, trigger: 'normal', origin: { kind: 'user' }, promptIds: [promptId] });
+        emitCoreEvent({ type: 'turn.started', turnId: 0, trigger: 'normal', origin: { kind: 'user' }, promptIds: [promptId] });
+        emitCoreEvent({
+          type: 'turn.ended',
+          turnId: 0,
+          outcome: { type: 'aborted', reason: new Error('aborted') },
+          promptIds: [],
+          continuation: 'turn',
+        });
+        queueMicrotask(() => {
+          emitCoreEvent({ type: 'turn.starting', turnId: 1, trigger: 'normal', origin: { kind: 'user' }, promptIds: [promptId] });
+          emitCoreEvent({ type: 'turn.started', turnId: 1, trigger: 'normal', origin: { kind: 'user' }, promptIds: [promptId] });
+          emitCoreEvent({
+            type: 'message.appended',
+            turnId: 1,
+            source: 'normal',
+            promptId,
+            message: { role: 'user', content: [{ type: 'text', text: 'say hello' }], attributes: { promptId, origin: { kind: 'user' } } },
+          });
+          emitCoreEvent({ type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' });
+          emitCoreEvent({
+            type: 'llm.delta.part',
+            turnId: 1,
+            step: 1,
+            block: 0,
+            part: { type: 'text', text: 'after requeue' },
+          });
+          emitCoreEvent({
+            type: 'turn.ended',
+            turnId: 1,
+            outcome: { type: 'done' },
+            promptIds: [promptId],
+            continuation: 'none',
+          });
+        });
+      });
+      return { id: promptId, acceptedAs: 'turn' as const };
+    });
+
+    mocks.bootstrap.mockReturnValue({ app });
+    mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+
+    await runV2Print(opts() as never, '1.2.3-test', { stdout, stderr });
+    expect(stdout.text()).toContain('after requeue');
+  });
+
   it('does not let a wire flush failure mask the turn outcome', async () => {
     const stdout = writer();
     const stderr = writer();
@@ -1639,11 +1776,14 @@ describe('runV2Print', () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
     const onTermination = handlers.get(signal)!;
-    emitCoreEvent({ type: 'turn.started', turnId: 1, trigger: 'normal', promptIds: [submittedPromptId] });
+    emitCoreEvent({ type: 'turn.starting', turnId: 1, trigger: 'normal', origin: { kind: 'user' }, promptIds: [submittedPromptId] });
+    emitCoreEvent({ type: 'turn.started', turnId: 1, trigger: 'normal', origin: { kind: 'user' }, promptIds: [submittedPromptId] });
+    emitCoreEvent({ type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' });
     emitCoreEvent({
       type: 'turn.ended',
       turnId: 1,
       outcome: { type: 'aborted', reason: new Error('aborted') },
+      promptIds: [submittedPromptId],
       continuation: 'none',
     });
     const terminationRun = onTermination();

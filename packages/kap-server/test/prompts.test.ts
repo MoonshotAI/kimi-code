@@ -1510,6 +1510,28 @@ describe('server-v2 /api/v1 prompts', () => {
     rejectedTracker.dispose();
     handlers[6]!(core(turnEnded(6, ['msg_5'])));
     expect(rejected).not.toHaveBeenCalled();
+
+    const requeued = vi.fn();
+    const requeuedTracker = watchPromptSettlements(events as never);
+    requeuedTracker.settle('msg_requeued', requeued);
+    handlers[7]!(core({ type: 'turn.starting', turnId: 7, trigger: 'normal', promptIds: ['msg_requeued'] }));
+    handlers[7]!(core({
+      type: 'turn.ended',
+      turnId: 7,
+      outcome: { type: 'aborted', reason: 'user_cancelled' },
+      promptIds: [],
+      continuation: 'none',
+    }));
+    expect(requeued).not.toHaveBeenCalled();
+    handlers[7]!(core({ type: 'turn.starting', turnId: 8, trigger: 'normal', promptIds: ['msg_requeued'] }));
+    handlers[7]!(core({
+      type: 'turn.ended',
+      turnId: 8,
+      outcome: { type: 'done' },
+      promptIds: ['msg_requeued'],
+      continuation: 'none',
+    }));
+    expect(requeued).toHaveBeenCalledTimes(1);
   });
 
   it('seeds boundTurnId from promptSnapshot when turn.started preceded subscription', async () => {
@@ -1553,23 +1575,83 @@ describe('server-v2 /api/v1 prompts', () => {
         type: 'turn.ended',
         turnId: 3,
         outcome: { type: 'aborted', reason: 'user_cancelled' },
+        promptIds: [],
         continuation: 'none',
-      },
-      turn: {
-        id: 3,
-        kind: 'prompt',
-        trigger: 'normal',
-        step: 0,
-        bypassMaxSteps: false,
-        promptOnly: false,
-        pending: [],
-        starting: false,
-        startBlocked: false,
-        gatePassed: false,
-        promptIds: ['p_abort'],
       },
     }));
     await expect(statusPromise).resolves.toBe('queued');
+  });
+
+  it('tracks waitForLegacyPromptStatus from turn.starting through cancel, hook block, and commit', async () => {
+    const handlers: Array<(event: unknown) => void> = [];
+    const events = {
+      subscribe: (handler: (event: unknown) => void) => {
+        handlers.push(handler);
+        return { dispose: vi.fn() };
+      },
+    };
+    const loop = { promptSnapshot: () => undefined };
+    const emit = (event: LoopEmitted): void => {
+      const envelope = new AgentLoopEvent({ agentId: 'main', event });
+      for (const handler of handlers) handler(envelope);
+    };
+
+    const cancelled = waitForLegacyPromptStatus(loop as never, events as never, 'p_starting_cancel', 'turn');
+    emit({ type: 'turn.starting', turnId: 10, trigger: 'normal', promptIds: ['p_starting_cancel'] });
+    emit({ type: 'turn.started', turnId: 10, trigger: 'normal', promptIds: ['p_starting_cancel'] });
+    emit({
+      type: 'turn.ended',
+      turnId: 10,
+      outcome: { type: 'aborted', reason: 'user_cancelled' },
+      promptIds: [],
+      continuation: 'none',
+    });
+    await expect(cancelled).resolves.toBe('queued');
+
+    for (const [reason, expected] of [['blocked', 'blocked'], ['crashed', 'failed']] as const) {
+      const blocked = waitForLegacyPromptStatus(loop as never, events as never, `p_hook_${reason}`, 'turn');
+      emit({ type: 'turn.starting', turnId: 11, trigger: 'normal', promptIds: [`p_hook_${reason}`] });
+      emit({
+        type: 'turn.started',
+        turnId: 11,
+        trigger: 'normal',
+        startBlocked: true,
+        promptIds: [`p_hook_${reason}`],
+      });
+      emit({
+        type: 'message.appended',
+        turnId: 11,
+        source: 'normal',
+        promptId: `p_hook_${reason}`,
+        blocked: true,
+        message: { role: 'user', content: [] },
+      });
+      emit({
+        type: 'turn.ended',
+        turnId: 11,
+        outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason } },
+        promptIds: [`p_hook_${reason}`],
+        continuation: 'none',
+      });
+      await expect(blocked).resolves.toBe(expected);
+    }
+
+    const appended = waitForLegacyPromptStatus(loop as never, events as never, 'p_committed', 'turn');
+    emit({ type: 'turn.starting', turnId: 12, trigger: 'normal', promptIds: ['p_committed'] });
+    emit({ type: 'turn.started', turnId: 12, trigger: 'normal', promptIds: ['p_committed'] });
+    emit({
+      type: 'message.appended',
+      turnId: 12,
+      source: 'normal',
+      promptId: 'p_committed',
+      message: { role: 'user', content: [{ type: 'text', text: 'hi' }] },
+    });
+    await expect(appended).resolves.toBe('running');
+
+    const stepped = waitForLegacyPromptStatus(loop as never, events as never, 'p_stepped', 'turn');
+    emit({ type: 'turn.starting', turnId: 13, trigger: 'normal', promptIds: ['p_stepped'] });
+    emit({ type: 'step.started', turnId: 13, step: 1, stepId: 'step-13' });
+    await expect(stepped).resolves.toBe('running');
   });
 
   it('resolves waitForLegacyPromptStatus from prompt.completed without seeing turn.started', async () => {

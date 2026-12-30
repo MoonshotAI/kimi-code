@@ -4,7 +4,6 @@ import type { ThinkingEffort } from '@moonshot-ai/core/llm/request';
 import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { turnEndedFactsOf } from '#/agent/loop/outcome';
 import { apiRequestId } from '#/agent/loop/requestObservation';
-import type { LoopTurn } from '@moonshot-ai/core/loop/index';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IEventBus } from '#/app/event/eventBus';
 import { IPluginService } from '#/features/plugin/app/plugin';
@@ -18,6 +17,8 @@ interface ActiveTurnTelemetry {
   readonly mode: 'agent' | 'plan' | undefined;
   readonly providerType: string | undefined;
   readonly protocol: string | undefined;
+  readonly promptOnly: boolean;
+  readonly startBlocked: boolean;
   started: boolean;
   steps: number;
 }
@@ -38,7 +39,7 @@ export class TurnTelemetrySubscriber extends Disposable {
     super();
     this.agentId = scopeContext.agentId;
     this._register(bus.subscribe(AgentLoopEvent, (envelope) => {
-      if (envelope.agentId === this.agentId) this.onLoopEvent(envelope.event, envelope.turn);
+      if (envelope.agentId === this.agentId) this.onLoopEvent(envelope.event);
     }));
   }
 
@@ -46,19 +47,18 @@ export class TurnTelemetrySubscriber extends Disposable {
     this.telemetry.setContext({ request_id: undefined });
   }
 
-  private activate(turnId: number): ActiveTurnTelemetry {
+  private activate(turnId: number, promptOnly = false, startBlocked = false): ActiveTurnTelemetry {
     if (this.active?.turnId === turnId) return this.active;
     const { mode, provider_type, protocol } = this.telemetry.getContext();
-    this.active = { turnId, mode, providerType: provider_type, protocol, started: false, steps: 0 };
+    this.active = { turnId, mode, providerType: provider_type, protocol, promptOnly, startBlocked, started: false, steps: 0 };
     this.telemetry.setContext({ turn_id: turnId });
     this.telemetry.setContext({ thinking_effort: this.getThinkingEffort() });
     return this.active;
   }
 
-  private ensureStarted(turnId: number, turn: LoopTurn | undefined): void {
+  private ensureStarted(turnId: number): void {
     const current = this.active;
-    if (current === undefined || current.turnId !== turnId || current.started) return;
-    if (turn?.id !== turnId || !turn.gatePassed) return;
+    if (current === undefined || current.turnId !== turnId || current.started || current.startBlocked) return;
     current.started = true;
     const started: TurnStartedEvent = {
       turn_id: current.turnId,
@@ -70,18 +70,17 @@ export class TurnTelemetrySubscriber extends Disposable {
     this.telemetry.track2('turn_started', started);
   }
 
-  private onLoopEvent(event: AgentLoopEvent['event'], turn: LoopTurn | undefined): void {
+  private onLoopEvent(event: AgentLoopEvent['event']): void {
     if (event.type === 'turn.started') {
-      this.activate(event.turnId);
-      this.ensureStarted(event.turnId, turn);
+      this.activate(event.turnId, event.promptOnly === true, event.startBlocked === true);
       return;
     } else if (event.type === 'turn.resumed') {
       this.activate(event.turnId);
-      this.ensureStarted(event.turnId, turn);
+      this.ensureStarted(event.turnId);
       return;
     } else if (event.type === 'step.started') {
       if (this.active === undefined) this.activate(event.turnId);
-      this.ensureStarted(event.turnId, turn);
+      this.ensureStarted(event.turnId);
       return;
     } else if (event.type === 'llm.requested') {
       this.telemetry.setContext({ request_id: undefined });
@@ -95,18 +94,19 @@ export class TurnTelemetrySubscriber extends Disposable {
       this.telemetry.setContext({ request_id: outcome.requestId ?? errorRequestId ?? this.attribution.of(this.agentId).activeRequestId });
       return;
     } else if (event.type === 'message.appended') {
-      if (event.source === 'normal' || event.source === 'notify') this.ensureStarted(event.turnId, turn);
+      if (event.blocked !== true && (event.source === 'normal' || event.source === 'notify')) {
+        this.ensureStarted(event.turnId);
+      }
       return;
     } else if (event.type === 'turn.ended') {
       const current = this.active;
       if (current === undefined || current.turnId !== event.turnId) return;
-      if (turn?.id !== event.turnId || !turn.gatePassed) {
+      if (!current.started) {
         this.active = undefined;
         this.telemetry.setContext({ turn_id: undefined, request_id: undefined, thinking_effort: undefined });
         return;
       }
-      current.steps = turn.promptOnly ? 0 : (this.getActiveSteps() ?? current.steps);
-      this.ensureStarted(event.turnId, turn);
+      current.steps = current.promptOnly ? 0 : (this.getActiveSteps() ?? current.steps);
       this.active = undefined;
       const facts = turnEndedFactsOf(event, this.attribution.turnSummary(this.agentId, event.turnId)?.requestId);
       if (facts.interruptReason !== undefined) {

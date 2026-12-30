@@ -33,7 +33,11 @@ describe('AgentTodoService telemetry', () => {
     const bus = ctx.get(IEventBus);
     bus.publish(new AgentLoopEvent({
       agentId: 'main',
-      event: { type: 'turn.started', turnId: 1, trigger: 'notify', promptOnly: true, promptIds: [] },
+      event: { type: 'turn.started', turnId: 1, trigger: 'normal', promptIds: [] },
+    }));
+    bus.publish(new AgentLoopEvent({
+      agentId: 'main',
+      event: { type: 'step.started', turnId: 1, step: 1, stepId: 's1' },
     }));
     bus.publish(new AgentLoopEvent({
       agentId: 'main',

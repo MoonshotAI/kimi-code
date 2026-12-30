@@ -22,7 +22,6 @@ import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { stubTurnFacts } from '../../agent/loop/turnFactsStub';
 import { PromptSubmitted } from '#/agent/prompt/promptEvents';
 import { isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
 import { runWillBeginStepHooks, stubLoopWithHooks, type StubLoop } from '../../agent/loop/stubs';
@@ -158,18 +157,18 @@ function publishAsMain(ix: TestInstantiationService, event: Parameters<IEventBus
   ix.get(IEventBus).publish(event, mainAgentContext);
 }
 
-function endedTurnView(turnId: number): AgentLoopEvent['turn'] {
-  return {
-    ...stubTurnFacts({ type: 'turn.started', turnId, trigger: 'normal', promptIds: [] })!,
-    gatePassed: true,
-  };
+function endedTurnView(ix: TestInstantiationService, turnId: number): void {
+  publishAsMain(ix, new AgentLoopEvent({
+    agentId: 'main',
+    event: { type: 'step.started', turnId, step: 1, stepId: `step-${String(turnId)}` },
+  }));
 }
 
 function dispatchTowerTurnEnded(ix: TestInstantiationService, turnId: number): Promise<void> {
+  endedTurnView(ix, turnId);
   publishAsMain(ix, new AgentLoopEvent({
     agentId: 'main',
     event: { type: 'turn.ended', turnId, outcome: { type: 'done' } },
-    turn: endedTurnView(turnId),
   }));
   return Promise.resolve();
 }
@@ -3423,7 +3422,6 @@ describe('AgentTowerService', () => {
             error: payload,
           },
         },
-        turn: endedTurnView(turnId),
       }));
     }
 
@@ -3602,7 +3600,6 @@ describe('AgentTowerService', () => {
             turnId: 904,
             outcome: { type: 'failed', error: { kind: 'overloaded', message: '529 Overloaded', statusCode: 529 } },
           },
-          turn: endedTurnView(904),
         }));
         await Promise.resolve();
         expect(loop.queue.hasPendingRequests()).toBe(false);
@@ -4567,18 +4564,15 @@ describe('AgentTowerService', () => {
         content: [{ type: 'text' as const, text: 'wake' }],
         attributes: { promptId, origin },
       };
-      const started: LoopEmitted = { type: 'turn.started', promptIds: [promptId], turnId, trigger: 'notify' };
-      const baseTurn = stubTurnFacts(started, message)!;
-      const activeTurn = { ...baseTurn, gatePassed: true, step: 1 };
+      const started: LoopEmitted = { type: 'turn.started', promptIds: [promptId], turnId, trigger: 'notify', origin };
       publishAsMain(ix, new AgentLoopEvent({ agentId: 'main', event: { type: 'prompt.notified', message } }));
-      publishAsMain(ix, new AgentLoopEvent({ agentId: 'main', event: started, turn: baseTurn }));
-      publishAsMain(ix, new AgentLoopEvent({ agentId: 'main', event: { type: 'message.appended', turnId, source: 'notify', promptId, message }, turn: activeTurn }));
+      publishAsMain(ix, new AgentLoopEvent({ agentId: 'main', event: started }));
+      publishAsMain(ix, new AgentLoopEvent({ agentId: 'main', event: { type: 'message.appended', turnId, source: 'notify', promptId, message } }));
       publishAsMain(
         ix,
         new AgentLoopEvent({
           agentId: 'main',
           event: { type: 'step.started', turnId, step: 1, stepId: `step-${String(turnId)}` },
-          turn: activeTurn,
         }),
       );
     }
@@ -4660,7 +4654,6 @@ describe('AgentTowerService', () => {
         new AgentLoopEvent({
           agentId: 'main',
           event: { type: 'turn.ended', turnId: wakeTurn.id, outcome: { type: 'done' } },
-          turn: endedTurnView(wakeTurn.id),
         }),
       );
       await dispatchTowerTurnEnded(ix, wakeTurn.id);

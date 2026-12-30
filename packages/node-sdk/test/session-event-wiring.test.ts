@@ -13,7 +13,6 @@ import {
   ISessionUsageService,
   MAIN_AGENT_ID,
   makeAgentScopeContext,
-  type AgentLoopEvent,
   type ISessionScopeHandle,
 } from '@moonshot-ai/agent-core-v2';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
@@ -426,48 +425,47 @@ describe('SessionEventWiring status snapshot fold', () => {
     });
     const { sink, events } = collectingSink();
     const wiring = new SessionEventWiring(makeSession([sub]), sink);
-    const turns = new Map<number, NonNullable<AgentLoopEvent['turn']>>();
     const emitCore = (event: Record<string, unknown>, time = 100): void => {
-      if (event['type'] === 'turn.started') {
-        const promptIds = event['promptIds'] as string[];
-        turns.set(event['turnId'] as number, {
-          id: event['turnId'] as number, kind: 'prompt', trigger: event['trigger'] as 'normal',
-          step: 0, bypassMaxSteps: false, promptOnly: false, pending: [], starting: false,
-          startBlocked: false, gatePassed: false, promptIds, headPromptId: promptIds[0],
-        });
-      } else if (event['type'] === 'turn.ended') {
-        const turn = turns.get(event['turnId'] as number);
-        const outcome = event['outcome'] as { type?: string; at?: string } | undefined;
-        if (turn !== undefined && outcome?.type === 'blocked' && outcome.at === 'turn.starting') {
-          turns.set(turn.id, { ...turn, startBlocked: true, gatePassed: false });
-        }
-      } else if (event['type'] === 'message.appended' && event['source'] === 'normal') {
-        const turn = turns.get(event['turnId'] as number);
-        const message = event['message'] as NonNullable<AgentLoopEvent['turn']>['message'];
-        if (turn !== undefined && message !== undefined) {
-          turns.set(turn.id, { ...turn, message, origin: message.attributes?.origin, headPromptId: message.attributes?.promptId ?? turn.headPromptId });
-        }
-      }
-      const turn = typeof event['turnId'] === 'number' ? turns.get(event['turnId']) : undefined;
       sub.bus.emit({
         type: 'agent.loop.event',
         agentId: 'agent-1',
         time,
         event,
-        ...(turn === undefined ? {} : { turn }),
       });
     };
     try {
       emitCore({
+        type: 'turn.starting',
+        turnId: 5,
+        trigger: 'normal',
+        origin: { kind: 'user' },
+        promptIds: ['blocked-prompt'],
+      });
+      emitCore({
         type: 'turn.started',
         turnId: 5,
         trigger: 'normal',
+        startBlocked: true,
+        origin: { kind: 'user' },
         promptIds: ['blocked-prompt'],
+      });
+      emitCore({
+        type: 'message.appended',
+        turnId: 5,
+        source: 'normal',
+        promptId: 'blocked-prompt',
+        blocked: true,
+        message: {
+          role: 'user',
+          content: [],
+          attributes: { promptId: 'blocked-prompt', origin: { kind: 'user' }, blocked: true },
+        },
       });
       emitCore({
         type: 'turn.ended',
         turnId: 5,
         outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked', message: 'Policy gate' } },
+        promptIds: ['blocked-prompt'],
         durationMs: 0,
         continuation: 'none',
       });
@@ -485,10 +483,18 @@ describe('SessionEventWiring status snapshot fold', () => {
       events.length = 0;
 
       emitCore({
+        type: 'turn.starting',
+        promptIds: ['prompt-1'],
+        turnId: 1,
+        trigger: 'normal',
+        origin: { kind: 'user' },
+      });
+      emitCore({
         type: 'turn.started',
         promptIds: ['prompt-1'],
         turnId: 1,
         trigger: 'normal',
+        origin: { kind: 'user' },
       });
       expect(events).toEqual([]);
       emitCore({
@@ -552,6 +558,7 @@ describe('SessionEventWiring status snapshot fold', () => {
         type: 'turn.ended',
         turnId: 1,
         outcome: { type: 'done' },
+        promptIds: ['prompt-1'],
         durationMs: 42,
         continuation: 'none',
       }, 108);

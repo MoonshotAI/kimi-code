@@ -520,7 +520,6 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
             agentId: loopEvent.agentId,
             time: loopEvent.time,
             event: loopEvent.event,
-            ...(loopEvent.turn === undefined ? {} : { turn: loopEvent.turn }),
           }));
           return;
         }

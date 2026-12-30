@@ -36,7 +36,6 @@ import {
 import { DEFAULT_COMPACTION_CONFIG } from '#/features/compaction/strategy';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
-import { stubTurnFacts } from '../../agent/loop/turnFactsStub';
 import { IEventBus } from '#/app/event/eventBus';
 import { IAgentStateService } from '#/agent/state/agentState';
 import {
@@ -2193,25 +2192,14 @@ describe('FullCompaction', () => {
     async ({ agent: ctx }) => {
       const states = ctx.get(IAgentStateService);
       const bus = ctx.get(IEventBus);
-      const endedTurns = new Map<number, ReturnType<typeof stubTurnFacts>>();
       const emit = (event: LoopEmitted): void => {
-        if (event.type === 'turn.started') {
-          endedTurns.set(event.turnId, stubTurnFacts(event));
-        } else if (event.type === 'turn.ended') {
-          const prior = endedTurns.get(event.turnId);
-          if (prior !== undefined) {
-            const startBlocked = event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting';
-            endedTurns.set(event.turnId, { ...prior, startBlocked, gatePassed: !startBlocked && event.outcome.type !== 'aborted' });
-          }
-        }
-        const turn = 'turnId' in event ? endedTurns.get(event.turnId) : undefined;
-        bus.publish(new AgentLoopEvent({ agentId: 'main', event, ...(turn === undefined ? {} : { turn }) }));
+        bus.publish(new AgentLoopEvent({ agentId: 'main', event }));
       };
       states.set(fullCompactionLastCompactedTokenCountKey, 123);
       states.set(fullCompactionConsecutiveOverflowCompactionsKey, 1);
       states.set(fullCompactionActiveTurnIdKey, 7);
 
-      emit({ type: 'turn.started', promptIds: [], turnId: 0, trigger: 'normal' });
+      emit({ type: 'turn.started', promptIds: [], turnId: 0, trigger: 'normal', startBlocked: true });
       emit({
         type: 'turn.ended',
         turnId: 0,
@@ -2223,7 +2211,14 @@ describe('FullCompaction', () => {
       expect(states.get(fullCompactionConsecutiveOverflowCompactionsKey)).toBe(1);
       expect(states.get(fullCompactionActiveTurnIdKey)).toBe(7);
 
-      emit({ type: 'turn.started', promptIds: [], turnId: 2, trigger: 'notify', promptOnly: true });
+      emit({ type: 'turn.started', promptIds: ['n2'], turnId: 2, trigger: 'notify', promptOnly: true });
+      emit({
+        type: 'message.appended',
+        turnId: 2,
+        source: 'notify',
+        promptId: 'n2',
+        message: { role: 'user', content: [{ type: 'text', text: 'note' }], attributes: { promptId: 'n2' } },
+      });
       expect(states.get(fullCompactionLastCompactedTokenCountKey)).toBeNull();
       expect(states.get(fullCompactionConsecutiveOverflowCompactionsKey)).toBe(0);
       expect(states.get(fullCompactionActiveTurnIdKey)).toBe(7);

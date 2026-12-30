@@ -142,16 +142,34 @@ export const sessionPromptPredictionService = Object.assign(
         return;
       }
       const subscriptions = new DisposableStore();
-      subscriptions.add(onLoopEvent(bus, 'turn.started', (_event, envelope) => {
+      const committedTurnIds = new Set<number>();
+      const markCommitted = (turnId: number): void => {
+        committedTurnIds.add(turnId);
+      };
+      subscriptions.add(onLoopEvent(bus, 'turn.starting', (_event, envelope) => {
         if (envelope.agentId !== MAIN_AGENT_ID) return;
         invalidate('activity_turn_started');
       }));
-      subscriptions.add(onLoopEvent(bus, 'turn.resumed', (_event, envelope) => {
+      subscriptions.add(onLoopEvent(bus, 'turn.started', (event, envelope) => {
         if (envelope.agentId !== MAIN_AGENT_ID) return;
         invalidate('activity_turn_started');
+      }));
+      subscriptions.add(onLoopEvent(bus, 'step.started', (event, envelope) => {
+        if (envelope.agentId === MAIN_AGENT_ID) markCommitted(event.turnId);
+      }));
+      subscriptions.add(onLoopEvent(bus, 'turn.resumed', (event, envelope) => {
+        if (envelope.agentId !== MAIN_AGENT_ID) return;
+        markCommitted(event.turnId);
+        invalidate('activity_turn_started');
+      }));
+      subscriptions.add(onLoopEvent(bus, 'message.appended', (event, envelope) => {
+        if (envelope.agentId !== MAIN_AGENT_ID) return;
+        if (event.blocked === true || (event.source !== 'normal' && event.source !== 'notify')) return;
+        markCommitted(event.turnId);
       }));
       subscriptions.add(onLoopEvent(bus, 'turn.ended', (event, envelope) => {
         if (envelope.agentId !== MAIN_AGENT_ID) return;
+        if (!committedTurnIds.delete(event.turnId)) return;
         onTurnEnded(event, envelope);
       }));
       subscriptions.add(bus.subscribe(ContextUndone, () => invalidate('session')));
@@ -328,7 +346,6 @@ export const sessionPromptPredictionService = Object.assign(
       if (!isEnabled()) return;
       if (bootstrap.args.nonInteractive === true) return;
       if (event.outcome.type !== 'done') return;
-      if (envelope.turn !== undefined && (envelope.turn.startBlocked || !envelope.turn.gatePassed)) return;
       if (event.continuation === 'turn') return;
       const scope = resolveScope();
       if (scope === undefined || !idle(scope.loop.snapshot(), activity.state())) return;
