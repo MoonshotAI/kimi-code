@@ -7,7 +7,6 @@ import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 
 import '#/index';
 import type { Scope, ScopeSeed } from '#/_base/di/scope';
-import { Emitter } from '#/_base/event';
 import { logSeed } from '#/_base/log/logConfig';
 import { drainLogCloses } from '#/_base/log/logService';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -77,12 +76,7 @@ describe('business system prompt session snapshot lifecycle', () => {
   function startApp(captureForNewSession: () => Promise<string | undefined>) {
     const businessSystemPrompt: IBusinessSystemPromptService = {
       _serviceBrand: undefined,
-      startupReady: Promise.resolve(),
-      onDidChangeBrowserPolicy: new Emitter<void>().event,
-      browserPolicy: () => undefined,
       captureForNewSession: vi.fn(captureForNewSession),
-      refreshInBackground: () => {},
-      clear: () => {},
     };
     const seeds: ScopeSeed = [
       [IBusinessSystemPromptService, businessSystemPrompt],

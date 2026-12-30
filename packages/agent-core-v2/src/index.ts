@@ -577,6 +577,8 @@ export * from '#/features/auth/authService';
 export * from '#/app/businessSystemPrompt/businessSystemPrompt';
 export * from '#/app/businessSystemPrompt/businessSystemPromptService';
 export * from '#/app/browserPolicy/browserPolicy';
+export * from '#/app/browserPolicy/cloudBrowserPolicy';
+export * from '#/app/browserPolicy/cloudBrowserPolicyService';
 export * from '#/app/browserPolicy/configSection';
 export * from '#/features/feedback/feedback';
 export * from '#/features/serviceRegion/serviceRegion';

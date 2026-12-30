@@ -1,12 +1,12 @@
-import type { IDisposable } from '@moonshot-ai/agent-core-v2/_base/di/lifecycle';
-import type { Scope } from '@moonshot-ai/agent-core-v2/_base/di/scope';
-import type { CloudBrowserPolicy } from '@moonshot-ai/agent-core-v2/app/browserPolicy/browserPolicy';
 import {
   BROWSER_SECTION,
   type BrowserConfig,
-} from '@moonshot-ai/agent-core-v2/app/browserPolicy/configSection';
-import { IBusinessSystemPromptService } from '@moonshot-ai/agent-core-v2/app/businessSystemPrompt/businessSystemPrompt';
-import { IConfigService } from '@moonshot-ai/agent-core-v2/app/config/config';
+  type CloudBrowserPolicy,
+  ICloudBrowserPolicyService,
+  IConfigService,
+  type IDisposable,
+  type Scope,
+} from '@moonshot-ai/agent-core-v2';
 
 export interface CoreBrowserPolicyInputs {
   readonly config?: BrowserConfig;
@@ -24,17 +24,17 @@ export function observeCoreBrowserPolicy(
   onChange: (inputs: CoreBrowserPolicyInputs) => void,
 ): IDisposable {
   const config = core.accessor.get(IConfigService);
-  let business: IBusinessSystemPromptService | undefined;
+  let cloudPolicy: ICloudBrowserPolicyService | undefined;
   try {
-    business = core.accessor.get(IBusinessSystemPromptService);
+    cloudPolicy = core.accessor.get(ICloudBrowserPolicyService);
   } catch {
-    business = undefined;
+    cloudPolicy = undefined;
   }
   const sync = (): void => {
     onChange({
       config: config.get<BrowserConfig | undefined>(BROWSER_SECTION),
       managed: config.inspect<BrowserConfig | undefined>(BROWSER_SECTION).managedValue,
-      cloud: business?.browserPolicy(),
+      cloud: cloudPolicy?.browserPolicy(),
     });
   };
   sync();
@@ -42,7 +42,7 @@ export function observeCoreBrowserPolicy(
     config.onDidSectionChange((event) => {
       if (event.domain === BROWSER_SECTION) sync();
     }),
-    ...(business === undefined ? [] : [business.onDidChangeBrowserPolicy(sync)]),
+    ...(cloudPolicy === undefined ? [] : [cloudPolicy.onDidChange(sync)]),
   ];
   return {
     dispose: () => {
