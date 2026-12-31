@@ -65,7 +65,7 @@ export class AgentPluginCommandService implements IAgentPluginCommandService {
       }),
     );
     await this.loop.ready();
-    this.loop.submit({
+    await this.loop.submit({
       role: 'user',
       content: [{ type: 'text', text: expanded }],
       attributes: { origin },

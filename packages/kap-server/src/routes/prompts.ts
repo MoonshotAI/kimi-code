@@ -286,8 +286,15 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope, _conver
       attempt.succeed(response);
       reply.send(okEnvelope(response, req.id));
     } catch (error) {
-      if (intake?.signal.aborted === true) {
+      if (intake?.signal.aborted === true || (error instanceof Error && error.name === 'AbortError')) {
         const response = projectAbortedSubmission(attempt.id, body, legacy);
+        attempt.succeed(response);
+        reply.send(okEnvelope(response, req.id));
+        return;
+      }
+      if (legacy && isError2(error) && error.code === ErrorCodes.PROMPT_BLOCKED) {
+        attempt.enqueued();
+        const response = { ...projectAbortedSubmission(attempt.id, body, true), status: 'blocked' as const };
         attempt.succeed(response);
         reply.send(okEnvelope(response, req.id));
         return;
@@ -305,6 +312,7 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope, _conver
     [ErrorCode.SESSION_NOT_FOUND]: {},
     [ErrorCode.FILE_NOT_FOUND]: {},
     [ErrorCode.PROMPT_ID_CONFLICT]: {},
+    [ErrorCode.PROMPT_BLOCKED]: {},
     [ErrorCode.AUTH_MODEL_NOT_RESOLVED]: {},
     [ErrorCode.ENVIRONMENT_NOT_FOUND]: {},
     [ErrorCode.ENVIRONMENT_UNAVAILABLE]: {},
@@ -888,7 +896,9 @@ async function performPromptSubmission(
       const steer = (directSteer || body.delivery === 'steer') && resolved.prompt.loop.state.status === 'running';
       let submitted: { readonly id: string; readonly acceptedAs: 'turn' | 'steer' | 'queue' };
       try {
-        submitted = steer ? resolved.prompt.sendNow(entry) : resolved.prompt.submit(entry);
+        submitted = steer
+          ? await resolved.prompt.sendNow(entry, { signal: control.signal })
+          : await resolved.prompt.submit(entry, { signal: control.signal });
       } catch (error) {
         settlement.dispose();
         throw error;

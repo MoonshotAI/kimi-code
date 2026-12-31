@@ -1,5 +1,4 @@
 export {
-  isTurnStartingBlocked,
   stepStopReason,
   turnStartingBlockedError,
   turnOutcomeReason,

@@ -319,7 +319,7 @@ it('the client is told what started each turn', async () => {
   const report = { name: 'report.pdf', mediaType: 'application/pdf', size: 42, path: '/data/report.pdf' };
   model().lane('subagent').script(say('Three.'));
   model().script(agent({ description: 'Count', prompt: 'Count the files.' }), say('Done.'));
-  loop().submit({
+  void loop().submit({
     role: 'user',
     content: [
       text('Look at'), text(' these'), image(url, { id: file.id, name: 'photo.png' }), image(url), image(url, { id: 'another' }),
@@ -337,12 +337,12 @@ it('the client is told what started each turn', async () => {
   }]);
   const skill = { kind: 'skill_activation', activationId: 'check-1', skillName: 'check', trigger: 'user-slash', attachments: [report] } as PromptOrigin;
   model().script(say('Checked.'));
-  loop().submit({ role: 'user', content: [text('Check it.')], attributes: { origin: skill } });
+  void loop().submit({ role: 'user', content: [text('Check it.')], attributes: { origin: skill } });
   await loop().settled();
   expect(events('turn.started')[1]).toMatchObject({ prompt: 'Check it.', origin: { kind: 'skill_activation', skillName: 'check' }, promptAttachments: [{ kind: 'file', ...report }] });
   const withSkill = { kind: 'user', skillActivations: [{ activationId: 'check-2', skillName: 'check' }] } as PromptOrigin;
   model().script(say('Checked again.'));
-  loop().submit({ role: 'user', content: [text('How to check.'), text('Check this.')], attributes: { origin: withSkill } });
+  void loop().submit({ role: 'user', content: [text('How to check.'), text('Check this.')], attributes: { origin: withSkill } });
   await loop().settled();
   expect(conversation().at(-1)).toBe('user: How to check.Check this.');
   expect(events('turn.started')[2]!.prompt).toBe('Check this.');
@@ -388,7 +388,7 @@ it('an interrupted turn goes on without a new message when the user asks to cont
   expect(conversation()).toEqual(['user: Write it.', 'assistant: Half of', expect.stringContaining('interrupted by the user'), 'user: Go on.']);
   expect(client('prompt.submitted')).toHaveLength(known);
   expect(loop().snapshot().activePromptId).toBeUndefined();
-  send('Shorter.');
+  void send('Shorter.');
   await loop().steer(['Shorter.']);
   await loop().settled();
   expect(client('prompt.steered')).toMatchObject([{ promptIds: ['Shorter.'] }]);
@@ -412,13 +412,13 @@ it('an interrupted turn goes on without a new message when the user asks to cont
   expect(events('turn.ended').at(-1)).toMatchObject({ turnId: 3, reason: 'cancelled', interruptReason: 'user_cancelled' });
 
   model().script(say('Short answer.'), held('continuing', say('resumed.')), say('Done.'));
-  send('Base.');
+  void send('Base.');
   await loop().settled();
   told.length = 0;
   loop().continueTurn();
   await model().hold('continuing').reached();
   expect(loop().snapshot().activePromptId).toBeUndefined();
-  send('Background note.');
+  void send('Background note.');
   await loop().steer(['Background note.']);
   expect(loop().snapshot().activePromptId).toBeUndefined();
   expect(client('prompt.steered').at(-1)).toMatchObject({ promptIds: ['Background note.'] });
@@ -506,9 +506,9 @@ it('the model hears that a command of the user moved to the background, and stop
   expect(conversation()).toEqual(expect.arrayContaining([expect.stringContaining('make'), expect.stringContaining('moved to the background')]));
 
   model().script(call('TaskOutput', { timeout: 600 }), say('Not yet.'), say('It is built.'));
-  send('Tell me when it is built.');
+  void send('Tell me when it is built.');
   await expect.poll(() => client('tool.call.started').at(-1)?.['name'], WAIT).toBe('TaskOutput');
-  send('How far is it?');
+  void send('How far is it?');
   await loop().steer(['How far is it?']);
   await expect.poll(() => conversation().at(-1), WAIT).toBe('user: How far is it?');
   await loop().settled();
@@ -523,7 +523,7 @@ it('taking a message back does not cut short what the model waits for later in t
   const { commands: [build, lint], services } = longCommands(2);
   await open(services);
   model().script(bash({ command: 'build', run_in_background: true, description: 'Build' }), bash('lint'), call('TaskOutput', { timeout: 600 }), say('Both passed.'));
-  send('Build and lint it.');
+  void send('Build and lint it.');
   await lint!.running.promise;
   await loop().notifyClient({ role: 'user', content: [text('Hurry.')], attributes: { promptId: 'Hurry.', origin: { kind: 'user' } } });
   expect(loop().cancel({ promptId: 'Hurry.' })).toBe(true);
@@ -551,40 +551,44 @@ it('a message can be taken back until it has been answered', async () => {
     fireAndForgetTrigger: async () => [],
   }));
   expect(loop().cancel()).toBe(false);
-  send('while a script checks it');
+  const checkingSend = send('while a script checks it');
+  const stoppedCheck = expect(checkingSend).rejects.toMatchObject({ name: 'AbortError' });
   await checking.promise;
   expect(loop().cancel()).toBe(true);
   checked.resolve();
+  await stoppedCheck;
   await loop().settled();
   expect([told, model().requests()]).toEqual([[], []]);
   expect(loop().snapshot()).toMatchObject({ state: 'idle', queue: [], hasPendingRequests: false });
 
   model().script(bash('sleep'), say('Answered.'));
-  send('first');
+  void send('first');
   await command!.running.promise;
-  send('while it waits');
+  const waitingSend = send('while it waits');
+  const stoppedWaiting = expect(waitingSend).rejects.toMatchObject({ name: 'AbortError' });
   expect(loop().cancel({ promptId: 'while it waits' })).toBe(true);
+  await stoppedWaiting;
   await loop().notifyClient({ role: 'user', content: [text('after it was sent into the turn')], attributes: { promptId: 'sent', origin: { kind: 'user' } } });
   expect(tracked('input_steer')).toMatchObject([{ parts: 1 }]);
   expect(loop().cancel({ promptId: 'sent' })).toBe(true);
   command!.finished.resolve(0);
   await loop().settled();
-  expect(events('turn.ended')).toMatchObject([{ turnId: 1, reason: 'completed' }]);
+  expect(events('turn.ended')).toMatchObject([{ turnId: 0, reason: 'completed' }]);
   expect(conversation()).toEqual(['user: first', 'assistant: ', expect.stringContaining('the command ran')]);
-  send('refused');
+  await expect(send('refused')).rejects.toMatchObject({ code: 'prompt.blocked' });
   await loop().settled();
-  expect(client('prompt.completed').at(-1)).toMatchObject({ promptId: 'refused', reason: 'blocked' });
+  expect(client('prompt.completed').filter((item) => item['promptId'] === 'refused')).toEqual([]);
   await session.get(ISessionMetadata).update({});
   expect(await session.get(ISessionMetadata).read()).toMatchObject({ title: 'first', lastPrompt: 'first' });
 
   model().script(held('cut short', say('Never read.')), held('the answer', say('Never read.')), say('Answered as well.'));
-  send('second');
+  void send('second');
   await model().hold('cut short').reached();
   expect(loop().cancel({ turnId: 0 })).toBe(false);
-  send('seen by the model');
+  await send('seen by the model');
   await loop().steer(['seen by the model']);
   await model().hold('the answer').reached();
-  send('third');
+  void send('third');
   expect(loop().cancel({ promptId: 'seen by the model' })).toBe(true);
   expect(loop().cancel()).toBe(true);
   await loop().settled();
@@ -592,7 +596,7 @@ it('a message can be taken back until it has been answered', async () => {
   expect(conversation().at(-1)).toBe('user: third');
   await expect(loop().steer(['third'])).rejects.toMatchObject({ code: 'prompt.not_found' });
   for (const promptId of ['seen by the model', 'unknown']) expect(() => loop().cancel({ promptId })).toThrow(expect.objectContaining({ code: 'prompt.not_found' }));
-  expect(client('prompt.aborted').map(({ promptId }) => promptId)).toEqual(['while a script checks it', 'while it waits', 'sent', 'seen by the model']);
+  expect(client('prompt.aborted').map(({ promptId }) => promptId)).toEqual(['sent', 'seen by the model']);
   expect((await saved('turn.prompt')).map(({ promptId }) => promptId)).toEqual(['first', 'second', 'seen by the model', 'third']);
   expect(await saved('turn.cancel')).toMatchObject([{ target: 'active', reason: 'user_cancelled' }]);
 });

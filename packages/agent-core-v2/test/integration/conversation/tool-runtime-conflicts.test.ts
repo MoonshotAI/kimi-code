@@ -224,7 +224,7 @@ describe('btw read-only veto x ! shell-command approval and writes', () => {
       write({ path: target, content: 'nope' }, { id: 'call_btw_write' }),
       say('read-only answer'),
     );
-    const prompt = btwLoop.submit({
+    const prompt = await btwLoop.submit({
       role: 'user',
       content: [{ type: 'text', text: 'answer a side question by writing a file' }],
     });

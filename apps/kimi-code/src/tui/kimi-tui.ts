@@ -157,9 +157,11 @@ import {
   MAX_AUTO_TITLE_ATTEMPTS,
   NO_ACTIVE_SESSION_MESSAGE,
   PRODUCT_NAME,
+  PROMPT_HOOK_BLOCKED_TURN_STOPPED_NOTICE,
   SESSION_LIST_PAGE_SIZE,
   SESSIONLESS_STARTUP_NOTICE,
   SHUTTING_DOWN_HINT,
+  TURN_INTERRUPTED_BY_USER_NOTICE,
 } from './constant/kimi-tui';
 import { MEDIA_INGESTION_SUBMIT_WAIT_MS } from './constant/media';
 import {
@@ -2213,6 +2215,7 @@ export class KimiTUI {
         this.staging.defer(stagingLease);
         return;
       }
+      if (this.handlePreAdmissionRejection(error, promptId, [entry])) return;
       if (this.session === session && stagingLease !== undefined && stagingLease.turnId === undefined) {
         this.staging.defer(stagingLease);
         for (const id of stagingLease.mediaAttachmentIds) this.staging.releaseRecalled([id]);
@@ -2478,6 +2481,33 @@ export class KimiTUI {
     });
   }
 
+  private handlePreAdmissionRejection(
+    error: unknown,
+    promptId: string | undefined,
+    entries: readonly TranscriptEntry[],
+  ): boolean {
+    const blocked = isPromptBlockedRejection(error);
+    const aborted = error instanceof Error && error.name === 'AbortError';
+    if (!blocked && !aborted) return false;
+    if (promptId !== undefined && this.promptBeforeTurn?.promptId === promptId) {
+      this.promptBeforeTurn = undefined;
+    }
+    if (promptId !== undefined && this.latestPromptEntries?.promptId === promptId) {
+      this.latestPromptEntries = undefined;
+    }
+    this.removeTranscriptEntries(entries);
+    if (this.streamingUI.getTurnContext().turnId === undefined) {
+      this.streamingUI.timeline.turnEnded();
+      this.streamingUI.setTurnId(undefined);
+      this.programStatus.failRequest(blocked ? formatErrorMessage(error) : t(TURN_INTERRUPTED_BY_USER_NOTICE));
+      this.setAppState({ streamingPhase: 'idle' });
+      this.resetLivePane();
+    }
+    if (blocked) this.showStatus(t(PROMPT_HOOK_BLOCKED_TURN_STOPPED_NOTICE), 'error');
+    if (aborted) this.showStatus(t(TURN_INTERRUPTED_BY_USER_NOTICE), 'error');
+    return true;
+  }
+
   failSessionRequest(message: string): void {
     this.streamingUI.timeline.turnEnded();
     this.streamingUI.setTurnId(undefined);
@@ -2691,6 +2721,7 @@ export class KimiTUI {
       this.staging.trackDispatch(stagingLease, request, (error) => {
         this.releaseSteerEntries([entry]);
         if (recoverFromConflict(error)) return;
+        if (this.handlePreAdmissionRejection(error, submissionId, [entry])) return;
         if (this.session === session) {
           this.failSessionRequest(
             t({
@@ -2711,7 +2742,10 @@ export class KimiTUI {
     );
     this.staging.trackDispatch(stagingLease, request, (error) => {
       if (recoverFromConflict(error)) return;
+      if (this.handlePreAdmissionRejection(error, promptId, [entry])) return;
       if (this.session === session) {
+        if (this.promptBeforeTurn?.promptId === promptId) this.promptBeforeTurn = undefined;
+        this.removeTranscriptEntries([entry]);
         this.failSessionRequest(
           t({
             en: `Failed to send: ${formatErrorMessage(error)}`,
@@ -3349,6 +3383,10 @@ export class KimiTUI {
       });
       if (recovered) {
         this.staging.defer(stagingLease);
+        return;
+      }
+      if (this.handlePreAdmissionRejection(error, steerPromptId, steeredEntries)) {
+        onSettled?.('failed');
         return;
       }
       const message = t({
@@ -6222,4 +6260,13 @@ function toSteerInputItem(message: QueuedPromptMessage): SteerInputItem {
     mediaSnapshots: message.mediaSnapshots,
     inlineSkillActivations: message.inlineSkillActivations,
   };
+}
+
+const PROMPT_BLOCKED_CODE = 'prompt.blocked';
+
+function isPromptBlockedRejection(error: unknown): boolean {
+  const direct = (error as { readonly code?: unknown } | null | undefined)?.code;
+  if (direct === PROMPT_BLOCKED_CODE) return true;
+  const details = (error as { readonly details?: { readonly code?: unknown } } | null | undefined)?.details;
+  return details?.code === PROMPT_BLOCKED_CODE;
 }

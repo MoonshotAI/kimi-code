@@ -17,16 +17,16 @@ const BLOCK_ONCE_HOOK = [
   `console.log(${JSON.stringify(BLOCK_PAYLOAD)});`,
   '}',
 ].join('');
-const NO_BLOCKED_USER_MESSAGE = 'Blocked prompts render without a user message until the interaction commit lands, so send() cannot see the prompt arrive and undo() cannot pick it';
+const PRE_ADMISSION_BLOCK = 'UserPromptSubmit hooks run before enqueue (refact-606): a blocked prompt is rejected without recording a user message or turn, so there is no recorded prompt to undo; send() and undo() cannot drive this flow';
 
 scenario(
   'undoes a hook-blocked prompt without touching the turn before it and completes when the prompt is submitted again',
   {
     except: {
       acp: '/undo over ACP cannot put the text of a message back into the input box',
-      tui: `${NO_BLOCKED_USER_MESSAGE}; turnOver() also does not recognize a hook-blocked turn`,
-      desktop: NO_BLOCKED_USER_MESSAGE,
-      web: NO_BLOCKED_USER_MESSAGE,
+      tui: PRE_ADMISSION_BLOCK,
+      desktop: PRE_ADMISSION_BLOCK,
+      web: PRE_ADMISSION_BLOCK,
     },
     workspace: { 'app.log': 'ready\n' },
     config: { hooks: [{ event: 'UserPromptSubmit', command: `node -e ${JSON.stringify(BLOCK_ONCE_HOOK)}` }] },

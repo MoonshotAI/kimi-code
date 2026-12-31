@@ -827,10 +827,12 @@ function launchContinuationTurn(context: GoalOperationContext, goalId: string, s
   const pending: PendingContinuation = { promptId, goalId };
   context.effects.pendingContinuation = pending;
   try {
-    loop.submit({
+    void loop.submit({
       role: 'user',
       content: message.content,
       attributes: { promptId, origin: message.origin },
+    }).catch(() => {
+      if (context.effects.pendingContinuation === pending) context.effects.pendingContinuation = undefined;
     });
   } catch (error) {
     if (context.effects.pendingContinuation === pending) context.effects.pendingContinuation = undefined;
@@ -1348,7 +1350,7 @@ const goalEffects = fromCallback(({
     const bus = input.runtime.get(IEventBus);
     const context = goalOperationContext(input.runtime);
     const launchTurn = (view: LoopTurn | undefined, inputsCommitted = false): void => {
-      if (view === undefined || view.startBlocked || (!view.gatePassed && !inputsCommitted)) return;
+      if (view === undefined || (!view.gatePassed && !inputsCommitted)) return;
       const started = turnStartFromFacts(view);
       handlers.turnStarted(view.id, started.origin, started.promptId);
     };

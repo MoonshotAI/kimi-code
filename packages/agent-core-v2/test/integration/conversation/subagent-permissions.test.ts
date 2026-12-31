@@ -99,7 +99,7 @@ async function treated(model: FakeModel, workspace: string, mode: Mode, by: 'mai
     model.lane('subagent').script(...steps);
   }
   const loop = main.get(IAgentLoopService);
-  loop.submit({ role: 'user', content: [{ type: 'text', text: 'Do the work.' }] });
+  void loop.submit({ role: 'user', content: [{ type: 'text', text: 'Do the work.' }] });
   await loop.settled();
   stopAnswering();
 

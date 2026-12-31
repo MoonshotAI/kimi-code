@@ -6,7 +6,6 @@ import {
   isSessionOccupiedError,
   WORKTREE_UNSUPPORTED_CODE,
   type AppMessage,
-  type AppQueuedInput,
   type AppSession,
   type AppWorkspace,
   type AppWorktreeHeldPrompt,
@@ -654,10 +653,6 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     return (promptStore().queueBySession[sid] ?? []).some((entry) => entry.promptId === promptId);
   }
 
-  function queuedSteerOf(sid: string, promptId: string): AppQueuedInput['steer'] {
-    return (promptStore().queueBySession[sid] ?? []).find((entry) => entry.promptId === promptId)?.steer;
-  }
-
   async function submitPromptInternal(
     sid: string,
     prompt: PromptEnvelope,
@@ -801,11 +796,6 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
         outcome = accept('queued');
         return outcome;
       }
-      const steerPlaced = promptStore().optimisticMessagesBySession[sid]?.find((message) => message.id === tempId)?.metadata?.['kimiWeb.steerPlaced'] === true;
-      if (result.acceptedAs === 'queue' && steerPlaced) {
-        outcome = accept('queued');
-        return outcome;
-      }
       if (result.acceptedAs === 'queue') {
         const shown = (promptStore().optimisticMessagesBySession[sid] ?? []).some(
           (message) => message.id === tempId && message.metadata?.['kimiWeb.queued'] !== true,
@@ -834,9 +824,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       }
       if (reconcile && queuedOnServer(sid, promptId)) {
         noteAnswered();
-        if (queuedSteerOf(sid, promptId) === undefined) {
-          promptStore().patchOptimisticMessage(sid, tempId, { 'kimiWeb.queued': true, ...markDelivery(false) });
-        }
+        promptStore().patchOptimisticMessage(sid, tempId, { 'kimiWeb.queued': true, ...markDelivery(false) });
         outcome = accept('queued');
         return outcome;
       }
@@ -974,9 +962,6 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     try {
       const result = await getClientApi().steerPrompts(sid, [input.promptId]);
       if (result.steered && result.promptIds.includes(input.promptId)) {
-        const steer = queuedSteerOf(sid, input.promptId);
-        if (steer === 'refused') promptStore().removeOptimisticMessage(sid, tempId);
-        if (steer !== undefined) return 'ok';
         promptStore().patchOptimisticMessage(sid, tempId, { 'kimiWeb.queued': true });
         promptStore().dropQueueEntry(sid, input.promptId);
         return 'ok';

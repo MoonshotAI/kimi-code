@@ -185,22 +185,26 @@ describe('loop journal restore', () => {
     expect(historical.at(-1)).toMatchObject({ turnId: 2 });
   });
 
-  it('writes neither the prompt nor its content for a turn blocked at turn start', () => {
+  it('persists the prompt and its content when a turn blocks at step.starting after appending inputs', () => {
     const records: WireRecord[] = [];
     const journal = new LoopJournal(memoryWire(records), 'main');
-    const cause = { by: 'prompt', reason: 'blocked', message: 'no secrets' };
-    journal.append({ type: 'prompt.submitted', message: prompt('p_block', 'secret text') });
-    journal.append({ type: 'turn.started', promptIds: ['p_block'], turnId: 0, trigger: 'normal' });
+    const message = prompt('p_step_block', 'kept text');
+    journal.append({ type: 'prompt.submitted', message });
+    journal.append({ type: 'turn.started', promptIds: ['p_step_block'], turnId: 0, trigger: 'normal' });
+    journal.append({ type: 'message.appended', turnId: 0, source: 'normal', promptId: 'p_step_block', message });
+    journal.append({ type: 'step.started', turnId: 0, step: 1, stepId: 's1' });
+    journal.append({ type: 'step.ended', turnId: 0, step: 1, outcome: { type: 'blocked', at: 'step.starting', cause: { by: 'guard', reason: 'blocked' } } });
     journal.append({
       type: 'turn.ended',
       turnId: 0,
-      outcome: { type: 'blocked', at: 'turn.starting', cause },
+      outcome: { type: 'blocked', at: 'step.starting', cause: { by: 'guard', reason: 'blocked' } },
       continuation: 'none',
     });
 
-    expect(records.filter((record) => record.type === 'turn.prompt' || record.type === 'context.append_message')).toEqual([]);
-    expect(JSON.stringify(records)).not.toContain('secret text');
-    expect(restore1x(records).input.messages).toEqual([]);
+    expect(records.some((record) => record.type === 'turn.prompt')).toBe(true);
+    expect(records.some((record) => record.type === 'context.append_message')).toBe(true);
+    expect(JSON.stringify(records)).toContain('kept text');
+    expect(restore1x(records).input.messages).toHaveLength(1);
   });
 
   it('writes no records in standalone mode for an unrecorded turn aborted during turn start', () => {
@@ -216,33 +220,6 @@ describe('loop journal restore', () => {
     });
 
     expect(records).toEqual([]);
-  });
-
-  it('omits TurnEnded.promptIds for a start-blocked notify head and reports only the normal head when mixed', () => {
-    const records: WireRecord[] = [];
-    const journal = new LoopJournal(memoryWire(records), 'main');
-    const cause = { by: 'prompt', reason: 'blocked', message: 'denied' } as const;
-    journal.append({ type: 'prompt.notified', message: prompt('n_block') });
-    journal.append({ type: 'turn.started', promptIds: ['n_block'], turnId: 0, trigger: 'notify' });
-    journal.append({
-      type: 'turn.ended',
-      turnId: 0,
-      outcome: { type: 'blocked', at: 'turn.starting', cause },
-      continuation: 'none',
-    });
-    journal.append({ type: 'turn.started', promptIds: ['p_head', 'n_piggyback'], turnId: 1, trigger: 'normal' });
-    journal.append({
-      type: 'turn.ended',
-      turnId: 1,
-      outcome: { type: 'blocked', at: 'turn.starting', cause },
-      continuation: 'none',
-    });
-
-    const ended = records.filter((record) => record.type === 'turn.ended');
-    expect(ended).toHaveLength(2);
-    expect(ended[0]).toMatchObject({ turnId: 0, reason: 'blocked' });
-    expect(ended[0]).not.toHaveProperty('promptIds');
-    expect(ended[1]).toMatchObject({ turnId: 1, reason: 'blocked', promptIds: ['p_head'] });
   });
 
   it('persists a single step.begin/end pair with the step.started id across retries', () => {
@@ -756,7 +733,7 @@ describe('loop journal terminal records', () => {
     journal.append({
       type: 'turn.ended',
       turnId: 2,
-      outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
+      outcome: { type: 'blocked', at: 'step.starting', cause: { by: 'prompt', reason: 'blocked' } },
       continuation: 'none',
     });
 
@@ -786,9 +763,9 @@ describe('loop journal terminal records', () => {
           retryable: false,
         },
       },
-      { turnId: 2, reason: 'blocked', error: { code: 'prompt.blocked' }, promptIds: [] },
+      { turnId: 2, reason: 'blocked' },
     ]);
-    expect(records.filter((record) => record.type === 'turn.prompt').map((record) => record['turnId'])).not.toContain(2);
+    expect(records.filter((record) => record.type === 'turn.prompt').map((record) => record['turnId'])).toContain(2);
   });
 
   it('writes resolved thinking effort into step.end and keeps it through wire serialization and event schema parsing', () => {

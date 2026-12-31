@@ -5,50 +5,43 @@ import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { PromptAborted, PromptCompleted, PromptQueued, PromptSubmitted } from '#/agent/prompt/promptEvents';
 import { IEventBus } from '#/app/event/eventBus';
+import { Error2, ErrorCodes } from '#/errors';
 import { permissionModeServices, testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness';
 
 const ledgerTest = base.extend<TestkitAgentFixtures>(testkitAgentFixtures(permissionModeServices('yolo')));
 
 describe('AgentLoopService prompt ledger', () => {
-  ledgerTest('retains start-blocked prompt content, createdAt and turnId after later turns overwrite lastTurn', async ({ agent: ctx, model }) => {
+  ledgerTest('rejects a pre-enqueue blocked prompt without recording a prompt snapshot or consuming a turnId', async ({ agent: ctx, model }) => {
     ctx.configure({});
     const loop = ctx.get(IAgentLoopService);
     await loop.ready();
     let blockFirst = true;
-    const hook = loop.addLoopHook({
-      id: 'block-first-prompt',
-      point: 'turn.starting',
-      hook: () => {
-        if (!blockFirst) return undefined;
+    const gate = loop.registerPromptGate({
+      applies: () => blockFirst,
+      run: async () => {
         blockFirst = false;
-        return { type: 'blocked', cause: { by: 'guard', reason: 'blocked', message: 'denied by hook' } };
+        throw new Error2(ErrorCodes.PROMPT_BLOCKED, 'denied by hook');
       },
     });
     try {
       const createdAt = '2026-12-28T04:00:00.000Z';
-      const first = loop.submit({
+      await expect(loop.submit({
         role: 'user',
         content: [{ type: 'text', text: 'blocked original text' }],
         attributes: { promptId: 'p_blocked', origin: { kind: 'user' }, createdAt },
-      });
+      })).rejects.toMatchObject({ code: ErrorCodes.PROMPT_BLOCKED, message: 'denied by hook' });
       await loop.settled();
-      await ctx.untilTurnEnd();
-      expect(first.id).toBe('p_blocked');
+      expect(loop.promptSnapshot('p_blocked')).toBeUndefined();
+      expect(loop.loop.state.nextTurnId).toBe(0);
 
       model.script(say('second turn done'));
-      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'second turn' }] });
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'second turn' }], promptId: 'p_second' });
       await ctx.untilTurnEnd();
 
-      const snapshot = loop.promptSnapshot('p_blocked');
-      expect(snapshot).toMatchObject({
-        id: 'p_blocked',
-        state: 'blocked',
-        turnId: 0,
-        createdAt,
-        message: { role: 'user', content: [{ type: 'text', text: 'blocked original text' }] },
-      });
+      expect(loop.promptSnapshot('p_blocked')).toBeUndefined();
+      expect(loop.promptSnapshot('p_second')).toMatchObject({ id: 'p_second', state: 'completed', turnId: 0 });
     } finally {
-      hook.dispose();
+      gate.dispose();
     }
   });
 
@@ -98,7 +91,7 @@ describe('AgentLoopService prompt ledger', () => {
       },
     });
     try {
-      const first = loop.submit({
+      const first = await loop.submit({
         role: 'user',
         content: [{ type: 'text', text: 'blocked append' }],
         attributes: { promptId: 'p_dropped', origin: { kind: 'user' } },
@@ -149,10 +142,10 @@ describe('AgentLoopService prompt ledger', () => {
         });
       });
       model.script(say('held reply'));
-      loop.submit({ role: 'user', content: [{ type: 'text', text: 'held' }], attributes: { promptId: 'p_hold', origin: { kind: 'user' } } });
+      await loop.submit({ role: 'user', content: [{ type: 'text', text: 'held' }], attributes: { promptId: 'p_hold', origin: { kind: 'user' } } });
       await entered;
       const createdAt = '2026-12-28T05:00:00.000Z';
-      loop.submit({
+      await loop.submit({
         role: 'user',
         content: [{ type: 'text', text: 'queued to cancel' }],
         attributes: { promptId: 'p_cancel_q', userMessageId: 'um_q', origin: { kind: 'user' }, createdAt },
@@ -168,24 +161,16 @@ describe('AgentLoopService prompt ledger', () => {
       releaseHook?.();
       await loop.settled();
 
-      // Restored start-blocked notify must stay pending with turnId undefined.
-      const blockHook = loop.addLoopHook({
-        id: 'block-notify-p2-3',
-        point: 'turn.starting',
-        hook: (event) => event.trigger === 'notify'
-          ? { type: 'blocked', cause: { by: 'guard', reason: 'blocked' } }
-          : undefined,
-      });
+      model.script(say('notify reply'));
       const note = loop.notify({
         role: 'user',
-        content: [{ type: 'text', text: 'blocked notify' }],
-        attributes: { promptId: 'n_blocked', origin: { kind: 'task' } },
+        content: [{ type: 'text', text: 'notify note' }],
+        attributes: { promptId: 'n_ok', origin: { kind: 'task' } },
       });
       await loop.settled();
-      blockHook.dispose();
       const noteSnap = loop.promptSnapshot(note.id);
-      expect(noteSnap?.state).toBe('pending');
-      expect(noteSnap?.turnId).toBeUndefined();
+      expect(noteSnap?.state).toBe('completed');
+      expect(typeof noteSnap?.turnId).toBe('number');
 
       // After reset, historical message from loop.state.messages must not report pending.
       await loop.loop.reset(async () => ({
@@ -223,7 +208,7 @@ describe('AgentLoopService prompt ledger', () => {
     });
     try {
       model.script(say('ok'));
-      loop.submit({ role: 'user', content: [{ type: 'text', text: 'no dup' }], attributes: { promptId: 'p_no_dup', origin: { kind: 'user' } } });
+      await loop.submit({ role: 'user', content: [{ type: 'text', text: 'no dup' }], attributes: { promptId: 'p_no_dup', origin: { kind: 'user' } } });
       await entered;
       const snap = loop.snapshot();
       expect(snap.activePromptId).toBe('p_no_dup');

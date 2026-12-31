@@ -163,7 +163,7 @@ describe('onLoopTurnStarted lifecycle', () => {
     });
   });
 
-  it('starts promptOnly and resumed turns immediately and never fires for gate-blocked turns', () => {
+  it('starts promptOnly and resumed turns immediately and never fires for turns dropped before appending inputs', () => {
     const { ix, history, starts, emit } = setup();
     try {
       const note = createUserMessage([{ type: 'text', text: 'background done' }], {
@@ -175,11 +175,11 @@ describe('onLoopTurnStarted lifecycle', () => {
       emit({ type: 'message.appended', turnId: 0, source: 'notify', promptId: 'n1', message: note });
       emit({ type: 'turn.ended', turnId: 0, outcome: { type: 'done', cause: { by: 'loop', reason: 'prompt_only' } } });
 
-      emit({ type: 'turn.started', turnId: 1, trigger: 'normal', promptIds: ['blocked-p'] });
+      emit({ type: 'turn.started', turnId: 1, trigger: 'normal', promptIds: ['dropped-p'] });
       emit({
         type: 'turn.ended',
         turnId: 1,
-        outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked', message: 'denied' } },
+        outcome: { type: 'aborted', reason: 'user_cancelled' },
       });
       expect(starts).toHaveLength(1);
 

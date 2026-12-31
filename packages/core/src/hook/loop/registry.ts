@@ -9,7 +9,6 @@ import {
   isStepStartingDecision,
   isStepStoppingVerdict,
   isToolBatchStartingDecision,
-  isTurnStartingVerdict,
 } from '#/hook/loop/run';
 import {
   createHookRegistry,
@@ -84,8 +83,15 @@ async function runFirst<D extends { readonly cause: Cause }>(
 }
 
 const chains: HookChains<LoopHooks> = {
-  'turn.starting': (items, [event, signal], control) =>
-    runFirst(items, [event, signal], control, isTurnStartingVerdict, (cause) => ({ type: 'blocked' as const, cause })),
+  'turn.starting': async (items, [event, signal], control) => {
+    for (const item of items) {
+      try {
+        await control.invoke(item, [event, signal]);
+      } catch (error) {
+        control.fail(item, error);
+      }
+    }
+  },
   'turn.ending': async (items, [event, signal], control) => {
     for (const item of items) {
       try {

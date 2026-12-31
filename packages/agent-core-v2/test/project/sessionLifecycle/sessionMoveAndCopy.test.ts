@@ -99,7 +99,7 @@ describe('moving and copying a session', () => {
   async function ask(session: ISessionScopeHandle, text: string, ...steps: ScriptedStep[]): Promise<void> {
     model.script(...steps);
     const loop = agentOf(session).accessor.get(IAgentLoopService);
-    loop.submit({ role: 'user', content: [{ type: 'text', text }] });
+    void loop.submit({ role: 'user', content: [{ type: 'text', text }] });
     await loop.settled();
   }
 

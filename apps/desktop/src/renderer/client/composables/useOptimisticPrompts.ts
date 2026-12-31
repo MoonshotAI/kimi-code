@@ -141,9 +141,8 @@ export function useOptimisticPrompts() {
     if (missed.length === 0) return;
     const inFlight = promptStore().inFlightBySession[sid] === true;
     const busy = mainTurnRunning(sid) || mainCompacting(sid) || promptStore().pendingCompactionBySession[sid] !== undefined;
-    const recordedRunning = mainTurnsOf(sid).findLast((turn) => turn.kind === 'agent')?.status === 'running';
     for (const message of missed) {
-      const ran = message.metadata?.['kimiWeb.steerPlaced'] === true ? !recordedRunning : !inFlight && !busy;
+      const ran = !inFlight && !busy;
       promptStore().patchOptimisticMessage(sid, message.id, {
         'kimiWeb.updatesMissed': undefined,
         ...(ran ? { 'kimiWeb.agentRan': true } : {}),

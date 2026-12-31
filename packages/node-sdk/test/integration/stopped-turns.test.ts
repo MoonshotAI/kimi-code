@@ -409,10 +409,12 @@ it('a late answer to a stopped turn does not reach the next one, and a withdrawn
   expect(events('turn.step.completed')).toMatchObject([{ turnId: 1, step: 1, llmFirstTokenLatencyMs: expect.any(Number) }]);
 
   answersOfHook = [() => { checking.resolve(); return checked.promise; }];
-  await session.rpc.prompt({ input: [{ type: 'text', text: 'Too soon' }], promptId: 'Too soon' });
+  const tooSoon = session.rpc.prompt({ input: [{ type: 'text', text: 'Too soon' }], promptId: 'Too soon' });
+  const stoppedTooSoon = expect(tooSoon).rejects.toMatchObject({ name: 'AbortError' });
   await checking.promise;
   await session.rpc.cancel({});
   checked.resolve();
+  await stoppedTooSoon;
   await loop().settled();
   await send('Last', say('Done.'));
   await loop().settled();
@@ -489,7 +491,7 @@ it('targeted cancel with a non-user reason during turn.starting withdraws the pr
   });
   try {
     const goalOrigin: PromptOrigin = { kind: 'system_trigger', name: 'goal_continuation' };
-    loop().submit({
+    void loop().submit({
       role: 'user',
       content: [{ type: 'text', text: 'Continue working towards the goal.' }],
       attributes: { promptId: 'p_goal', origin: goalOrigin },
@@ -556,7 +558,7 @@ it('targeted cancel of a swept-in notify during turn.starting withdraws it witho
   }
 });
 
-it('reports AgentErrorEvent for a mid-turn step.starting block but not for a turn.starting gate failure', async () => {
+it('reports AgentErrorEvent for a mid-turn step.starting block while an observational turn.starting failure proceeds cleanly', async () => {
   await open();
   const agentErrors: unknown[] = [];
   const endedReasons: string[] = [];
@@ -589,10 +591,13 @@ it('reports AgentErrorEvent for a mid-turn step.starting block but not for a tur
     },
   });
   try {
-    await session.rpc.prompt({ input: [{ type: 'text', text: 'gate-fail' }], promptId: 'p-gate-fail' });
+    const requestsBefore = model().requests('main').length;
+    await ask('gate-fail', say('Proceeded.'));
     await loop().settled();
-    expect(endedReasons.length).toBeGreaterThan(0);
-    expect(endedReasons.every((reason) => reason === 'failed')).toBe(true);
+    const lastRequest = model().requests('main').at(-1)!;
+    expect(model().requests('main').length).toBe(requestsBefore + 1);
+    expect(endedReasons).toEqual(['completed']);
+    expect(JSON.stringify(lastRequest.view.messages)).toContain('gate exploded');
     expect(agentErrors).toEqual([]);
   } finally {
     turnGate.dispose();

@@ -74,7 +74,7 @@ const conversation = async (session: ISessionScopeHandle | undefined) => (await 
 
 async function ask(session: ISessionScopeHandle | undefined, text: string): Promise<void> {
   const loop = await conversation(session);
-  loop.submit({ role: 'user', content: [{ type: 'text', text }] });
+  void loop.submit({ role: 'user', content: [{ type: 'text', text }] });
   await loop.settled();
 }
 

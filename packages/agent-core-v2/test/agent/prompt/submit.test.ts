@@ -13,7 +13,7 @@ describe('prompt submit', () => {
     await ctx.restorePersisted();
 
     const loop = ctx.get(IAgentLoopService);
-    const { id, acceptedAs } = loop.submit({
+    const { id, acceptedAs } = await loop.submit({
       role: 'user',
       content: [{ type: 'text', text: 'hello' }],
       attributes: { promptId: 'submit-plain', origin: { kind: 'user' } },
@@ -31,7 +31,7 @@ describe('prompt submit', () => {
     await ctx.restorePersisted();
 
     const loop = ctx.get(IAgentLoopService);
-    const first = loop.submit({
+    const first = await loop.submit({
       role: 'user',
       content: [{ type: 'text', text: 'first prompt' }],
       attributes: { promptId: 'submit-first', origin: { kind: 'user' } },
@@ -39,7 +39,7 @@ describe('prompt submit', () => {
     expect(first.acceptedAs).toBe('turn');
     await model.hold('submit-first').reached();
 
-    const second = loop.submit({
+    const second = await loop.submit({
       role: 'user',
       content: [{ type: 'text', text: 'second prompt' }],
       attributes: { promptId: 'submit-second', origin: { kind: 'user' } },
@@ -62,7 +62,7 @@ describe('prompt submit', () => {
     await ctx.restorePersisted();
 
     const loop = ctx.get(IAgentLoopService);
-    const { id } = loop.submit({
+    const { id } = await loop.submit({
       role: 'user',
       content: [{ type: 'text', text: 'hello named' }],
       attributes: { promptId: 'prompt-named', origin: { kind: 'user' } },

@@ -3,7 +3,7 @@ import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiatio
 export interface ISessionInitService {
   readonly _serviceBrand: undefined;
 
-  generateAgentsMd(): void;
+  generateAgentsMd(): Promise<void>;
 }
 
 export const ISessionInitService: ServiceIdentifier<ISessionInitService> =

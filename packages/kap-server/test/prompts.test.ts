@@ -577,7 +577,7 @@ describe('server-v2 /api/v1 prompts', () => {
       await loop.settled();
       const quiescence = loop.loop.tryAcquireHold('quiescence');
       expect(quiescence).toBeDefined();
-      loop.submit({
+      void loop.submit({
         role: 'user',
         content: [{ type: 'text', text: 'goal continuation' }],
         attributes: {
@@ -890,32 +890,35 @@ describe('server-v2 /api/v1 prompts', () => {
   it.each([
     ['blocked', 'blocked'],
     ['failed', 'prompt_hook_failed'],
-  ] as const)('reports an idle submission whose prompt gate ends it without a turn as %s', async (status, reason) => {
+  ] as const)('reports an idle submission rejected by the pre-enqueue gate as %s', async (status, reason) => {
     const id = await createSession(home as string);
     await createMainAgent(id);
     const loop = getLiveSessionById(server!.core.accessor, id)!
       .accessor.get(IAgentLifecycleService)
       .handleOf('main')!
       .accessor.get(IAgentLoopService);
-    const hook = loop.addLoopHook({
-      id: 'prompts-test-gate',
-      point: 'turn.starting',
-      hook: () => ({ type: 'blocked' as const, cause: { by: 'prompt', reason } }),
+    const gate = loop.registerPromptGate({
+      applies: () => true,
+      run: async () => {
+        throw new Error2(status === 'blocked' ? ErrorCodes.PROMPT_BLOCKED : ErrorCodes.INTERNAL, reason);
+      },
     });
     try {
       const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
         content: [{ type: 'text', text: 'hello' }],
       });
-      expect(submitted.body.code).toBe(0);
-      expect(submitted.body.data.status).toBe(status);
-      expect('turn_id' in submitted.body.data).toBe(false);
-      expect('accepted_as' in submitted.body.data).toBe(false);
+      const expectedCode = status === 'blocked' ? 0 : 50001;
+      const expectedStatus = status === 'blocked' ? 'blocked' : undefined;
+      expect(submitted.body.code).toBe(expectedCode);
+      const data = submitted.body.data as PromptItemWire | null;
+      expect(data?.status).toBe(expectedStatus);
+      expect(data !== null && ('turn_id' in data || 'accepted_as' in data)).toBe(false);
     } finally {
-      hook.dispose();
+      gate.dispose();
     }
   });
 
-  it('returns an immediate PUT receipt without turn_id or running/blocked status before prompt hooks finish', async () => {
+  it('waits for the pre-enqueue gate before returning a PUT receipt and maps blocked gates to 40303', async () => {
     const id = await createSession(home as string);
     await createMainAgent(id);
     const loop = getLiveSessionById(server!.core.accessor, id)!
@@ -927,94 +930,113 @@ describe('server-v2 /api/v1 prompts', () => {
     const gate = new Promise<void>((resolve) => {
       releaseHook = resolve;
     });
-    const hook = loop.addLoopHook({
-      id: 'prompts-test-put-immediate-ack',
-      point: 'turn.starting',
-      hook: async () => {
+    let markEntered!: () => void;
+    const entered = new Promise<void>((resolve) => { markEntered = resolve; });
+    const registration = loop.registerPromptGate({
+      applies: () => true,
+      run: async (message) => {
+        markEntered();
         await gate;
         hookFinished = true;
+        return message;
       },
     });
     try {
-      const submitted = await call<{
+      let settled = false;
+      const pending = call<{
         prompt_id: string;
         user_message_id: string;
         status?: string;
         accepted_as: string;
         submitted: boolean;
         turn_id?: string;
-      }>('PUT', `/api/v1/sessions/${id}/prompts/p_ut_immediate_ack`, {
+      }>('PUT', `/api/v1/sessions/${id}/prompts/p_ut_gated_ack`, {
         content: [{ type: 'text', text: 'hello from put' }],
-      });
+      }).then((res) => { settled = true; return res; });
+      await entered;
+      await Promise.resolve();
+      expect(hookFinished).toBe(false);
+      expect(settled).toBe(false);
+      releaseHook();
+      const submitted = await pending;
       expect(submitted.body.code).toBe(0);
-      expect(submitted.body.data.prompt_id).toBe('p_ut_immediate_ack');
-      expect(submitted.body.data.user_message_id).toBe('p_ut_immediate_ack');
+      expect(submitted.body.data.prompt_id).toBe('p_ut_gated_ack');
+      expect(submitted.body.data.user_message_id).toBe('p_ut_gated_ack');
       expect(submitted.body.data.accepted_as).toBe('turn');
       expect(submitted.body.data.submitted).toBe(true);
       expect(submitted.body.data.turn_id).toBeUndefined();
       expect(submitted.body.data.status).not.toBe('running');
       expect(submitted.body.data.status).not.toBe('blocked');
-      expect(hookFinished).toBe(false);
+      expect(hookFinished).toBe(true);
     } finally {
       releaseHook();
-      hook.dispose();
+      registration.dispose();
+    }
+
+    const blocking = loop.registerPromptGate({
+      applies: () => true,
+      run: async () => { throw new Error2(ErrorCodes.PROMPT_BLOCKED, 'denied by hook'); },
+    });
+    try {
+      const blocked = await call<unknown>('PUT', `/api/v1/sessions/${id}/prompts/p_ut_blocked`, {
+        content: [{ type: 'text', text: 'blocked from put' }],
+      });
+      expect(blocked.status).toBe(200);
+      expect(blocked.body.code).toBe(40303);
+      expect(blocked.body.msg).toBe('denied by hook');
+    } finally {
+      blocking.dispose();
     }
   });
 
   it.each([
-    { expectedStatus: 'running', blockReason: undefined },
-    { expectedStatus: 'blocked', blockReason: 'blocked' },
-    { expectedStatus: 'failed', blockReason: 'crashed' },
-  ] as const)('waits past 30s for a pre-launch hook before resolving legacy status $expectedStatus', async ({ expectedStatus, blockReason }) => {
+    { outcome: 'running', code: 0, status: 'running' },
+    { outcome: 'blocked', code: 0, status: 'blocked' },
+    { outcome: 'failed', code: 50001, status: undefined },
+  ] as const)('waits past 30s for a slow pre-enqueue hook before resolving legacy POST outcome $outcome', async ({ outcome, code, status }) => {
     const id = await createSession(home as string);
     await createMainAgent(id);
-    const handle = getLiveSessionById(server!.core.accessor, id)!
+    const loop = getLiveSessionById(server!.core.accessor, id)!
       .accessor.get(IAgentLifecycleService)
-      .handleOf('main')!;
-    const loop = handle.accessor.get(IAgentLoopService);
-    const events = handle.accessor.get(IEventBus);
+      .handleOf('main')!
+      .accessor.get(IAgentLoopService);
     let releaseHook!: () => void;
     const gate = new Promise<void>((resolve) => { releaseHook = resolve; });
     let hookStarted = false;
-    const hook = loop.addLoopHook({
-      id: 'prompts-test-legacy-slow-hook',
-      point: 'turn.starting',
-      hook: async () => {
+    const registration = loop.registerPromptGate({
+      applies: () => true,
+      run: async (message) => {
         hookStarted = true;
         await gate;
-        if (blockReason === undefined) return undefined;
-        return { type: 'blocked' as const, cause: { by: 'prompt', reason: blockReason } };
+        if (outcome === 'blocked') throw new Error2(ErrorCodes.PROMPT_BLOCKED, 'blocked');
+        if (outcome === 'failed') throw new Error2(ErrorCodes.INTERNAL, 'crashed');
+        return message;
       },
     });
-    const promptId = `p_legacy_slow_${expectedStatus}`;
     try {
-      const submitted = loop.submit({
-        role: 'user',
-        content: [{ type: 'text', text: `slow hook ${expectedStatus}` }],
-        attributes: { promptId, origin: { kind: 'user' } },
+      const pending = call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
+        content: [{ type: 'text', text: `slow hook ${outcome}` }],
+        prompt_id: `p_legacy_slow_${outcome}`,
       });
-      expect(submitted).toBeDefined();
+      let answered: { readonly code: number } | undefined;
+      const tracked = pending.then((res) => { answered = res.body; return res; });
+      await expect.poll(() => hookStarted, { timeout: 5_000 }).toBe(true);
 
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      const statusPromise = waitForLegacyPromptStatus(loop, events, promptId, 'turn');
-      let resolvedStatus: string | undefined;
-      void statusPromise.then((status) => { resolvedStatus = status; });
-
-      for (let attempt = 0; attempt < 50 && !hookStarted; attempt += 1) {
-        await vi.advanceTimersByTimeAsync(10);
-      }
-      expect(hookStarted).toBe(true);
-
       await vi.advanceTimersByTimeAsync(35_000);
-      expect(resolvedStatus).toBeUndefined();
+      expect(answered).toBeUndefined();
       vi.useRealTimers();
 
       releaseHook();
-      await expect(statusPromise).resolves.toBe(expectedStatus);
+      const response = await tracked;
+      expect(response.body.code).toBe(code);
+      const data = response.body.data as PromptItemWire | null;
+      expect(data?.status).toBe(status);
+      expect(data !== null && 'turn_id' in data).toBe(false);
     } finally {
       vi.useRealTimers();
       releaseHook();
-      hook.dispose();
+      registration.dispose();
     }
   });
 
@@ -1054,6 +1076,7 @@ describe('server-v2 /api/v1 prompts', () => {
       });
       await vi.waitFor(() => expect(sendNow).toHaveBeenCalledWith(
         expect.objectContaining({ content: [{ type: 'text', text: 'direct steer message' }] }),
+        expect.objectContaining({ signal: undefined }),
       ));
       releaseGate();
       const steered = await pending;
@@ -1461,7 +1484,7 @@ describe('server-v2 /api/v1 prompts', () => {
     handlers[1]!(core({
       type: 'turn.ended',
       turnId: 2,
-      outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
+      outcome: { type: 'blocked', at: 'step.starting', cause: { by: 'prompt', reason: 'blocked' } },
     }));
     blockedTracker.settle('msg_blocked', blockedDiscard);
     expect(blockedDiscard).toHaveBeenCalledTimes(1);
@@ -1529,7 +1552,7 @@ describe('server-v2 /api/v1 prompts', () => {
       event: {
         type: 'turn.ended',
         turnId: 1,
-        outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
+        outcome: { type: 'blocked', at: 'step.starting', cause: { by: 'prompt', reason: 'blocked' } },
       },
     }));
     await expect(statusPromise).resolves.toBe('blocked');
@@ -1564,7 +1587,6 @@ describe('server-v2 /api/v1 prompts', () => {
         promptOnly: false,
         pending: [],
         starting: false,
-        startBlocked: false,
         gatePassed: false,
         promptIds: ['p_abort'],
       },

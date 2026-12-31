@@ -141,7 +141,7 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
           binding: { profile: 'coder', model: loop.getModel() },
         });
         const childLoop = lifecycle.handleOf(child.agentId)!.accessor.get(IAgentLoopService);
-        const { id } = childLoop.submit({
+        const { id } = await childLoop.submit({
           role: 'user',
           content: [{ type: 'text', text: 'inspect' }],
           attributes: { origin: { kind: 'user' } },

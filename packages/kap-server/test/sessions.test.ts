@@ -5296,7 +5296,7 @@ describe('POST /api/v1/sessions/{id}:wait and live turns buffer flush', () => {
       const forking = post<SessionWire>(`/api/v1/sessions/${sid}:fork`, {});
       await forkEntered.promise;
 
-      const { id: queuedPromptId } = loop.submit({
+      const { id: queuedPromptId } = await loop.submit({
         role: 'user',
         content: [{ type: 'text', text: 'second question' }],
         attributes: { promptId: 'p-fork-queued', origin: { kind: 'user' } },
@@ -5695,13 +5695,13 @@ kapTest(':wait keeps waiting for received prompts that have not started, wakes o
     expect(settled.session.activity).toBe('idle');
     expect(model.requests('main')).toHaveLength(1);
 
-    loop.submit({
+    void loop.submit({
       role: 'user',
       content: [{ type: 'text', text: 'From another client.' }],
       attributes: { promptId: 'other-client', origin: { kind: 'user' } },
     });
     await vi.waitFor(() => expect(entries).toHaveLength(2));
-    loop.submit({
+    void loop.submit({
       role: 'user',
       content: [{ type: 'text', text: 'Queued behind it.' }],
       attributes: { promptId: 'queued-behind', origin: { kind: 'user' } },

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { retryErrorFields, toKimiErrorPayload, turnStartingBlockedError } from '@moonshot-ai/agent-core-v2';
+import { retryErrorFields, toKimiErrorPayload } from '@moonshot-ai/agent-core-v2';
 import type { CanonicalReplayFrame, StepObservedFrame } from '@moonshot-ai/agent-core-v2/wire/v1x';
 import { annotateBundledSkillParts, isSkillActivationPart, stripBundledSkillBlocks } from '@moonshot-ai/core/llm/origin';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
@@ -339,14 +339,12 @@ export function reduceConversationFrame(
       const reason = outcome.type === 'done' ? 'completed'
         : outcome.type === 'aborted' ? 'cancelled'
         : outcome.type === 'blocked'
-          ? (outcome.at === 'turn.starting' && outcome.cause.reason !== 'blocked' ? 'failed' : 'blocked')
+          ? 'blocked'
           : 'failed';
       const liveError = outcome.type === 'failed'
         ? (outcome.error === undefined ? undefined : toKimiErrorPayload(outcome.error))
         : outcome.type === 'blocked'
-          ? (outcome.at === 'turn.starting'
-              ? toKimiErrorPayload(turnStartingBlockedError(outcome.cause))
-              : { code: 'internal', message: outcome.cause.message ?? outcome.cause.reason })
+          ? { code: 'internal', message: outcome.cause.message ?? outcome.cause.reason }
           : undefined;
       const error = persistedTurnError ?? liveError;
       const rawPromptIds = (event as { readonly promptIds?: unknown }).promptIds;

@@ -88,7 +88,7 @@ function pendingTurn(
           : value.type === 'failed'
             ? { type: 'failed' as const, error: value.error }
             : value.type === 'blocked'
-              ? { type: 'blocked' as const, at: 'turn.starting' as const, cause: { reason: 'blocked' } }
+              ? { type: 'blocked' as const, at: 'step.starting' as const, cause: { reason: 'blocked' } }
               : { type: 'aborted' as const, reason: value.reason };
         events.emit(turnEnded(id, 'none', outcome));
       }
@@ -1156,7 +1156,7 @@ describe('runAgentTurn engine lifecycle', () => {
     });
   });
 
-  it('rejects a reused subagent prompt that is blocked before launch', async (context) => {
+  it('rejects a reused subagent prompt that a step hook blocks before any model request', async (context) => {
     await withEngine(context, async ({ model, main }) => {
       const child = await createChild(main);
       const loop = child.accessor.get(IAgentLoopService);
@@ -1169,21 +1169,21 @@ describe('runAgentTurn engine lifecycle', () => {
 
       const hook = loop.addLoopHook({
         id: 'block-reused-subagent-second-prompt',
-        point: 'turn.starting',
+        point: 'step.starting',
         hook: (event) => {
-          const hit = event.pending.some(
-            (item) =>
-              item.kind === 'normal' &&
-              item.message.content.some((part) => part.type === 'text' && part.text.includes('second question')),
+          const hit = event.messages.some(
+            (message) =>
+              message.role === 'user' &&
+              message.content.some((part) => part.type === 'text' && part.text.includes('second question')),
           );
-          return hit ? { type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked' } } : undefined;
+          return hit ? { blocked: { by: 'prompt', reason: 'blocked', message: 'second blocked' } } : undefined;
         },
       });
       try {
         const second = await runAgentTurn(child, { kind: 'prompt', prompt: 'second question' }, {
           signal: new AbortController().signal,
         });
-        await expect(second.completion).rejects.toThrow('Agent turn could not be started');
+        await expect(second.completion).rejects.toThrow('second blocked');
         expect(model.requests('subagent')).toHaveLength(1);
       } finally {
         hook.dispose();

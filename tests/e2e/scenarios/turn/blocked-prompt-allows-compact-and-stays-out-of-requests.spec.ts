@@ -13,9 +13,9 @@ scenario(
   'allows manual compaction after a hook blocks a prompt and keeps the blocked prompt and its reason out of later requests',
   {
     except: {
-      tui: 'Blocked prompts render without a user message until the interaction commit lands, so send() cannot see the prompt arrive; turnOver() also does not recognize a hook-blocked turn',
-      desktop: 'Blocked prompts render without a user message until the interaction commit lands, so send() cannot see the prompt arrive',
-      web: 'Blocked prompts render without a user message until the interaction commit lands, so send() cannot see the prompt arrive',
+      tui: 'Blocked prompts are rejected before enqueue without recording a user message or turn, so waitIdle() / turnOver() do not see a turn for them',
+      desktop: 'Blocked prompts are rejected before enqueue and the local message is withdrawn, so send() cannot see it arrive',
+      web: 'Blocked prompts are rejected before enqueue and the local message is withdrawn, so send() cannot see it arrive',
     },
     workspace: { 'app.log': 'ready\n' },
     config: { hooks: [{ event: 'UserPromptSubmit', command: `node -e ${JSON.stringify(BLOCK_HOOK)}` }] },

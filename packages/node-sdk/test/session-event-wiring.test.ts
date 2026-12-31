@@ -433,14 +433,8 @@ describe('SessionEventWiring status snapshot fold', () => {
         turns.set(event['turnId'] as number, {
           id: event['turnId'] as number, kind: 'prompt', trigger: event['trigger'] as 'normal',
           step: 0, bypassMaxSteps: false, promptOnly: false, pending: [], starting: false,
-          startBlocked: false, gatePassed: false, promptIds, headPromptId: promptIds[0],
+          gatePassed: false, promptIds, headPromptId: promptIds[0],
         });
-      } else if (event['type'] === 'turn.ended') {
-        const turn = turns.get(event['turnId'] as number);
-        const outcome = event['outcome'] as { type?: string; at?: string } | undefined;
-        if (turn !== undefined && outcome?.type === 'blocked' && outcome.at === 'turn.starting') {
-          turns.set(turn.id, { ...turn, startBlocked: true, gatePassed: false });
-        }
       } else if (event['type'] === 'message.appended' && event['source'] === 'normal') {
         const turn = turns.get(event['turnId'] as number);
         const message = event['message'] as NonNullable<AgentLoopEvent['turn']>['message'];
@@ -465,22 +459,31 @@ describe('SessionEventWiring status snapshot fold', () => {
         promptIds: ['blocked-prompt'],
       });
       emitCore({
+        type: 'message.appended',
+        turnId: 5,
+        source: 'normal',
+        promptId: 'blocked-prompt',
+        message: {
+          role: 'user',
+          content: [{ type: 'text', text: 'Policy gate' }],
+          attributes: { promptId: 'blocked-prompt', origin: { kind: 'user' } },
+        },
+      });
+      emitCore({
         type: 'turn.ended',
         turnId: 5,
-        outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked', message: 'Policy gate' } },
+        outcome: { type: 'blocked', at: 'step.starting', cause: { by: 'hook', reason: 'blocked', message: 'Policy gate' } },
         durationMs: 0,
         continuation: 'none',
       });
-      expect(events.map((event) => event.type)).toEqual(['turn.started', 'turn.ended']);
-      expect(events[0]).toMatchObject({ type: 'turn.started', turnId: 5, promptId: 'blocked-prompt', origin: { kind: 'user' } });
-      expect(events[0]).not.toHaveProperty('prompt');
-      expect(events[1]).toMatchObject({
+      expect(events.map((event) => event.type)).toEqual(['turn.prompt', 'turn.started', 'turn.ended']);
+      expect(events[1]).toMatchObject({ type: 'turn.started', turnId: 5, promptId: 'blocked-prompt', origin: { kind: 'user' } });
+      expect(events[2]).toMatchObject({
         type: 'turn.ended',
         turnId: 5,
-        reason: 'blocked',
-        error: { code: 'prompt.blocked', message: 'Policy gate' },
+        reason: 'failed',
+        error: { code: 'internal', message: 'Policy gate' },
         continuation: 'none',
-        promptIds: ['blocked-prompt'],
       });
       events.length = 0;
 

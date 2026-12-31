@@ -397,7 +397,7 @@ type RpcPromise<T> = Promise<T> & {
 };
 
 interface AgentRpcPassthroughAPI {
-  prompt: (payload: PromptPayload) => LoopSubmitResult;
+  prompt: (payload: PromptPayload) => Promisable<LoopSubmitResult>;
   promptWithSkills: (payload: PromptWithSkillsInput) => Promisable<PromptWithSkillsResult>;
   steer: (payload: { readonly input: PromptPayload['input'] }) => Promisable<SteerResult>;
   cancel: (payload: CancelPayload) => void;
@@ -815,7 +815,11 @@ function resolveExternalHooksRunner(
     ? noopHookRunner
     : isRunnerLike(hookRunner)
       ? hookRunner
-      : { ...noopHookRunner, ...hookRunner };
+      : {
+          ...noopHookRunner,
+          hasHooksFor: hookRunner.hasHooksFor ?? ((event) => event === 'UserPromptSubmit'),
+          ...hookRunner,
+        };
 }
 
 function isRunnerLike(
@@ -834,6 +838,7 @@ function isRunnerLike(
 const noopHookRunner: IExternalHooksRunnerService = {
   _serviceBrand: undefined,
   ready: Promise.resolve(),
+  hooksLoaded: true,
   settled: async () => {},
   onDidReload: Event.None as Event<void>,
   onDidHookError: Event.None as IExternalHooksRunnerService['onDidHookError'],
@@ -2782,7 +2787,7 @@ export class AgentTestContext {
 
   private createRpcPassthroughAdapters(): AgentRpcPassthroughAPI {
     return {
-      prompt: (payload) =>
+      prompt: async (payload) =>
         this.get(IAgentLoopService).submit({
           role: 'user',
           content: [...payload.input],

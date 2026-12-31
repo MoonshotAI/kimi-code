@@ -194,12 +194,14 @@ test('the session list shows a session at work and how its last turn ended', asy
   expect(news(session).slice(-2)).toEqual(['turn', 'idle, cancelled']);
   await keeps('talk', 'cancelled at 4');
 
-  await ask(session, 'Something forbidden.');
+  await expect(send(session, 'Something forbidden.')).rejects.toMatchObject({ code: 'prompt.blocked' });
   expect(status(session)).toBe('idle, cancelled');
-  await send(session, 'Something slowly checked.');
+  const checking = send(session, 'Something slowly checked.');
+  const checked = expect(checking).rejects.toMatchObject({ name: 'AbortError' });
   await expect.poll(() => existsSync(join(testHome.root, 'checking')), WAIT).toBe(true);
-  expect(status(session)).toBe('background, cancelled');
+  expect(status(session)).toBe('idle, cancelled');
   await stop(session);
+  await checked;
   expect(status(session)).toBe('idle, cancelled');
   expect(news(session).join()).not.toContain('turn');
   await keeps('talk', 'cancelled at 4');
@@ -305,7 +307,7 @@ test('the session list shows a session as busy while commands, subagents and sid
 
   const aside = session.accessor.get(ISessionBtwService);
   const side = await aside.start();
-  session.accessor.get(IAgentLifecycleService).handleOf(side)!.accessor.get(IAgentLoopService).submit({ role: 'user', content: [{ type: 'text', text: 'What time is it?' }] });
+  void session.accessor.get(IAgentLifecycleService).handleOf(side)!.accessor.get(IAgentLoopService).submit({ role: 'user', content: [{ type: 'text', text: 'What time is it?' }] });
   await model.hold('side answer').reached();
   expect(status(session)).toBe('background, completed');
   await aside.close(side);
@@ -415,9 +417,9 @@ test('a reopened session is listed with how its last turn ended, without countin
   await ask(killed!, 'Do it.');
   await ask(killed!, 'Do more.');
   await ask(refused!, 'Do it.');
-  await ask(refused!, 'Something forbidden.');
+  await expect(send(refused!, 'Something forbidden.')).rejects.toMatchObject({ code: 'prompt.blocked' });
   expect(status(refused!)).toBe('idle, completed');
-  await ask(onlyRefused!, 'Something forbidden.');
+  await expect(send(onlyRefused!, 'Something forbidden.')).rejects.toMatchObject({ code: 'prompt.blocked' });
   expect(status(onlyRefused!)).toBe('idle');
   await quit();
 

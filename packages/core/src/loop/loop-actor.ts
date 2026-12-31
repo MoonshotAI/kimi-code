@@ -378,7 +378,6 @@ type LoopActorState =
       readonly machine: Turn;
       pending: TurnMessage[];
       starting: boolean;
-      startBlocked: boolean;
       inputsAppended: boolean;
       stepStarted: boolean;
       opening?: UserMessage;
@@ -553,7 +552,7 @@ class LoopActor implements Loop {
             const outcome: TurnOutcome = event.outcome.type !== 'aborted' && stateOutcome?.type === 'aborted'
               ? stateOutcome
               : event.outcome;
-            if (this.open() && live.pending.length > 0 && !live.startBlocked) {
+            if (this.open() && live.pending.length > 0) {
               this.releasePromptOwnership(live, live.pending, []);
             }
             const continuation = this.postTurnContinuation(live, outcome);
@@ -617,8 +616,7 @@ class LoopActor implements Loop {
 
   private turnSnapshot(turn: RunningTurn): LoopTurn {
     const state = turn.machine.state;
-    const startBlocked = turn.startBlocked;
-    const gatePassed = !turn.starting && !startBlocked && (
+    const gatePassed = !turn.starting && (
       state.kind === 'resume' || turn.inputsAppended || turn.stepStarted || state.promptOnly
     );
     const opening = turn.opening;
@@ -634,7 +632,6 @@ class LoopActor implements Loop {
       promptOnly: state.promptOnly,
       pending: turn.pending.map(toQueuedItem),
       starting: turn.starting,
-      startBlocked,
       gatePassed,
       promptIds,
       ...(headPromptId === undefined ? {} : { headPromptId }),
@@ -657,7 +654,6 @@ class LoopActor implements Loop {
           promptOnly: false,
           pending: [],
           starting: false,
-          startBlocked: false,
           gatePassed: false,
           promptIds: [],
         };
@@ -825,7 +821,6 @@ class LoopActor implements Loop {
       machine,
       pending: [...input.initialPending],
       starting: !isResume,
-      startBlocked: false,
       inputsAppended: false,
       stepStarted: false,
       ...(opening === undefined ? {} : { opening }),
@@ -1442,15 +1437,6 @@ class LoopActor implements Loop {
     }
   }
 
-  private settleBlockedTurn(turn: RunningTurn): void {
-    const pending = turn.pending;
-    const restored = pending.filter((item) => item.kind !== 'normal');
-    turn.pending = pending.filter((item) => item.kind === 'normal');
-    this.releasePromptOwnership(turn, restored);
-    this.mailbox.restore(restored);
-    this.held = turn.pending.length === 0;
-  }
-
   private requestAbort(turn: RunningTurn | undefined, reason: unknown, continueAfterAbort: boolean, withdrewTarget = false): void {
     if (turn === undefined) {
       if (this.phase === 'idle') {
@@ -1476,7 +1462,7 @@ class LoopActor implements Loop {
   private async ownerStarting(
     state: TurnState,
     ctx: TurnHookContext,
-  ): Promise<Extract<TurnOutcome, { type: 'done' | 'blocked' }> | void> {
+  ): Promise<Extract<TurnOutcome, { type: 'done' }> | void> {
     const turn = this.turn;
     if (turn === undefined || turn.machine.id !== state.id) throw new Error('turn is no longer active');
     if (state.kind === 'resume') {
@@ -1497,13 +1483,10 @@ class LoopActor implements Loop {
     if (this.turn !== turn || ctx.signal.aborted) return;
     this.transition(() => {
       turn.starting = false;
-      turn.startBlocked = run.blocked !== undefined;
       const reports = hookFailureReports('turn.starting', run.failures);
       turn.pending.push(...reports.map(({ message }) => ({ kind: 'notify' as const, message })));
       this.report('turn.starting', turn, state.step, reports, false);
-      if (run.blocked !== undefined) this.settleBlockedTurn(turn);
     });
-    if (run.blocked !== undefined) return { type: 'blocked', at: 'turn.starting', cause: run.blocked };
   }
 
   private async ownerRequesting(

@@ -310,13 +310,10 @@ function turnOutcomeOf(record: TurnEndedRecord): TurnOutcome {
       return { type: 'failed', error: record.error === undefined ? { name: 'Error', message: 'Turn failed' } : plainErrorData(record.error) };
     case 'blocked':
       return {
-        type: 'blocked',
-        at: 'turn.starting',
-        cause: {
-          by: 'hook',
-          reason: 'blocked',
-          ...(record.error?.message === undefined ? {} : { message: record.error.message }),
-        },
+        type: 'failed',
+        error: record.error === undefined
+          ? { code: 'prompt.blocked', name: 'Error2', message: 'Blocked by UserPromptSubmit hook' }
+          : plainErrorData(record.error),
       };
     default:
       return { type: 'failed', error: record.error === undefined ? { name: 'Error', message: 'Turn failed' } : plainErrorData(record.error) };

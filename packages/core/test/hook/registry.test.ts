@@ -17,7 +17,6 @@ import type {
   ToolBatchStartingDecision,
   ToolBatchStartingEvent,
   TurnStartingEvent,
-  TurnStartingVerdict,
 } from '#/loop/contract/hook';
 import { textToolContent } from '#/tool/tool-executor';
 import type {
@@ -337,7 +336,7 @@ describe('read-only hook point contracts', () => {
         expectTypeOf(event).toEqualTypeOf<Readonly<TurnStartingEvent>>();
         // @ts-expect-error turn.starting event is readonly
         event.turnId = 99;
-        return { type: 'blocked', cause: { reason: 'no' } } satisfies TurnStartingVerdict;
+        return undefined;
       },
     });
     registry.addLoopHook({

@@ -51,6 +51,7 @@ export interface IExternalHooksRunnerService {
     args?: ExternalHooksRunnerTriggerArgs,
   ): Promise<HookBlockDecision | undefined>;
   fireAndForgetTrigger(event: string, args?: ExternalHooksRunnerTriggerArgs): Promise<HookResult[]>;
+  readonly hooksLoaded?: boolean;
   hasHooksFor(event: string): boolean;
   registerRuntimeHook?(input: RuntimeJsHookRegistrationInput): Promise<IDisposable>;
   unregisterRuntimeHook?(id: string, connectionId?: string): boolean;

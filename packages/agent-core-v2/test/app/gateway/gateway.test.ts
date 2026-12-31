@@ -52,11 +52,11 @@ describe('RestGateway', () => {
     ix = disposables.add(new TestInstantiationService());
     promptCalls = [];
     turnService = stubLoopWithHooks({ hasActiveTurn: true });
-    turnService.submit = ((input: UserMessage | PromptPayload) => {
+    turnService.submit = (async (input: UserMessage | PromptPayload) => {
       if ('input' in input) throw new Error('unused in this suite');
       const { attributes: _attributes, ...coreMessage } = input;
       promptCalls.push({ ...coreMessage, origin: input.attributes?.origin as PromptOrigin | undefined });
-      return { id: 'p' };
+      return { id: 'p', acceptedAs: 'turn' as const };
     }) as StubLoop['submit'];
 
     const agentHandle: IAgentScopeHandle = {

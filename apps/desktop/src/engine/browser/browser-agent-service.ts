@@ -137,7 +137,7 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
       this._register(onLoopTurnStarted(eventBus, view => onMainStarted(view.id)));
       this._register(onLoopEvent(eventBus, 'turn.ended', (event, envelope) => {
         const view = envelope.turn;
-        if (view === undefined || view.startBlocked || !view.gatePassed) return;
+        if (view === undefined || !view.gatePassed) return;
         this.mainTurns.finish(event.turnId);
       }));
       this._register({ dispose: () => this.mainTurns.finish() });
@@ -162,7 +162,7 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
       this._register(onLoopTurnStarted(eventBus, () => stateChanged.fire()));
       this._register(onLoopEvent(eventBus, 'turn.ended', (event, envelope) => {
         const view = envelope.turn;
-        if (view === undefined || view.startBlocked || !view.gatePassed) return;
+        if (view === undefined || !view.gatePassed) return;
         stateChanged.fire();
         host.finishSubagentTurn(sessionId, { agentId, generation, turnId: event.turnId });
       }));

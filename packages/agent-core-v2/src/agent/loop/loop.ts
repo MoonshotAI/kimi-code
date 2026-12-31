@@ -133,12 +133,13 @@ export interface LoopSuspensionBarrier {
   settled(): Promise<void>;
 }
 
-export interface LoopSteerCheck {
+export interface LoopPromptGate {
   applies(message: UserMessage): boolean;
-  allows(message: UserMessage): Promise<boolean>;
+  run(
+    message: UserMessage,
+    options: { readonly isSteer: boolean; readonly signal: AbortSignal },
+  ): Promise<UserMessage>;
 }
-
-export type QueuedSteerState = 'checking' | 'refused';
 
 export interface LoopCancelTarget {
   readonly turnId?: number;
@@ -292,7 +293,7 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   initializeHistory(messages: readonly Message[]): Promise<void>;
 
-  submit(input: UserMessage): LoopSubmitResult;
+  submit(input: UserMessage, options?: { readonly signal?: AbortSignal }): Promise<LoopSubmitResult>;
 
   steer(promptIds: readonly string[]): Promise<void>;
 
@@ -302,11 +303,7 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   registerSuspensionBarrier(barrier: LoopSuspensionBarrier): IDisposable;
 
-  registerSteerCheck(check: LoopSteerCheck): IDisposable;
-
-  readonly onDidChangeQueuedSteers: Event<void>;
-
-  queuedSteerState(promptId: string): QueuedSteerState | undefined;
+  registerPromptGate(gate: LoopPromptGate): IDisposable;
 
   cancel(target?: LoopCancelTarget, reason?: unknown, options?: LoopCancelOptions): boolean;
 
@@ -339,7 +336,7 @@ export interface IAgentLoopService extends EffectiveProfileReader {
   notifyClient(input: LoopNotifyMessage): Promise<SteerResult>;
   notify(input: LoopNotifyMessage): LoopSubmitResult;
   notify(note?: LoopNotify): LoopNotifyHandle;
-  sendNow(input: LoopNotifyMessage): LoopSubmitResult;
+  sendNow(input: LoopNotifyMessage, options?: { readonly signal?: AbortSignal }): Promise<LoopSubmitResult>;
   sendNow(promptIds: readonly string[]): Promise<void>;
 
   remind(...messages: readonly Message[]): void;

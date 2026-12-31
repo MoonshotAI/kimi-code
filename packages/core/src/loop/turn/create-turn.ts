@@ -265,7 +265,7 @@ class ActorTurn implements Turn {
   private async execute(proc: TurnProcess): Promise<void> {
     try {
       this.setPhase(proc, 'starting');
-      const starting = await proc.step(() => this.invokeOwner<Extract<TurnOutcome, { type: 'done' | 'blocked' }>>(
+      const starting = await proc.step(() => this.invokeOwner<Extract<TurnOutcome, { type: 'done' }>>(
         'starting',
         this.state,
         this.scope.signal,
@@ -273,14 +273,13 @@ class ActorTurn implements Turn {
       if (!this.running()) return;
 
       if (starting.decision !== undefined) {
-        const blocked = starting.decision.type === 'blocked' ? starting.decision.cause : undefined;
-        await this.runInputs(proc, blocked);
+        await this.runInputs(proc);
         if (!this.running()) return;
         this.setOutcome(proc, starting.decision);
         return;
       }
 
-      await this.runInputs(proc, undefined);
+      await this.runInputs(proc);
       if (!this.running()) return;
 
       if (this.state.promptOnly) {
@@ -370,19 +369,18 @@ class ActorTurn implements Turn {
 
   private async runInputs(
     proc: TurnProcess,
-    blocked: Cause | undefined,
     step?: TurnStep,
   ): Promise<void> {
     while (this.running()) {
       const item = this.runtime.peekInput(this.id);
       if (item === undefined) return;
-      if (!(await this.appendInput(proc, item, blocked, step))) return;
+      if (!(await this.appendInput(proc, item, step))) return;
     }
   }
 
   private async runStepInputs(proc: TurnProcess, step: TurnStep): Promise<boolean> {
     if (this.runtime.peekInput(this.id) === undefined) return true;
-    await this.runInputs(proc, undefined, step);
+    await this.runInputs(proc, step);
     return this.accepts(step);
   }
 
@@ -393,14 +391,13 @@ class ActorTurn implements Turn {
   private async appendInput(
     proc: TurnProcess,
     item: TurnMessage,
-    blocked: Cause | undefined,
     step?: TurnStep,
   ): Promise<boolean> {
     if (!this.acceptsInput(step)) return false;
     const resumePhase = this.phase;
     this.setPhase(proc, 'appending');
 
-    const effectiveBlocked = blocked ?? item.blocked;
+    const effectiveBlocked = item.blocked;
     let message = item.message;
     let decisionBlocked: Cause | undefined;
     let failures: HookFailure[] = [];

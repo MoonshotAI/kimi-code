@@ -126,16 +126,16 @@ it('messages sent while the model is working are answered one by one, in the ord
   const command = heldCommand();
   await open(command.services);
   model().script(bash('sleep', { text: 'On it.' }), say('One.'), say('Two.'), say('Three.'), say('Four.'));
-  submit('first');
+  void submit('first');
   await command.started;
   expect(told('submitted')).toMatchObject([{ promptId: 'first', userMessageId: 'first', status: 'running', content: [text('first')], origin: { kind: 'user' } }]);
   expect(told('queued')).toEqual([]);
 
-  submit('second', { origin: user({ clientMetadata: [{ draft: 2 }] }) });
-  submit('dropped');
-  submit('third', { content: [review, text('third')], origin: withSkill });
+  void submit('second', { origin: user({ clientMetadata: [{ draft: 2 }] }) });
+  void submit('dropped');
+  void submit('third', { content: [review, text('third')], origin: withSkill });
   const notice = { kind: 'task', taskId: 'task-1', status: 'completed', notificationId: 'task:task-1:completed' } as const;
-  submit('fourth', { origin: notice });
+  void submit('fourth', { origin: notice });
   expect(waiting()).toEqual(['second', 'dropped', 'third', 'fourth']);
   expect(loop().snapshot()).toMatchObject({
     activePromptId: 'first',
@@ -172,12 +172,12 @@ it('messages sent into the running turn reach the model next, ahead of the waiti
   const command = heldCommand();
   await open(command.services);
   model().script(bash('sleep'), say('All three.'), say('And the last.'));
-  submit('active');
+  void submit('active');
   await command.started;
   const attachments = [{ name: 'a.txt', mediaType: 'text/plain', size: 1, path: '/data/a.txt' }];
-  submit('one', { content: [text('same words')], origin: user({ clientMetadata: [{ draft: 1 }] }) });
-  submit('two', { content: [review, text('same words')], origin: { ...withSkill, attachments } as PromptOrigin });
-  submit('last');
+  void submit('one', { content: [text('same words')], origin: user({ clientMetadata: [{ draft: 1 }] }) });
+  void submit('two', { content: [review, text('same words')], origin: { ...withSkill, attachments } as PromptOrigin });
+  void submit('last');
 
   await loop().steer(['two', 'one']);
   const direct = await session.rpc.steer({ input: [text('directly')] });
@@ -219,15 +219,15 @@ it('a message that is no longer waiting cannot be sent into the running turn, an
   const command = heldCommand();
   await open(command.services);
   model().script(bash('sleep'), say('One.'), say('A.'), say('B.'));
-  submit('active');
+  void submit('active');
   await command.started;
-  submit('a');
-  submit('b');
+  void submit('a');
+  void submit('b');
 
   await expect(loop().steer(['a', 'missing'])).rejects.toMatchObject({ code: 'prompt.not_found' });
   await expect(loop().steer([])).rejects.toMatchObject({ code: 'request.invalid' });
   expect(waiting()).toEqual(['a', 'b']);
-  submit('withdrawn');
+  void submit('withdrawn');
   const steering = loop().steer(['withdrawn', 'b']);
   expect(loop().cancel({ promptId: 'withdrawn' })).toBe(true);
   await expect(steering).rejects.toMatchObject({ code: 'prompt.not_found' });
@@ -253,14 +253,14 @@ it('a message sent into the running turn cuts the answer short, but not a tool c
     else if (outcome.type === 'done' && outcome.cause?.reason === 'steered') interrupted.push('steered');
   });
   model().script(held('answer', reply(say('So far'), say(' and the rest')), 1), held('call', bash('git status'), 1), say('Done.'));
-  submit('active');
+  void submit('active');
   await answering.promise;
   await session.rpc.steer({ input: [text('change of plan')] });
   await calling.promise;
   expect(asked()[1]).toEqual(['change of plan']);
   expect(model().request(1).texts('assistant')).toEqual(['So far']);
 
-  const { id, acceptedAs } = loop().sendNow({ role: 'user', content: [text('and one more')], attributes: {} });
+  const { id, acceptedAs } = await loop().sendNow({ role: 'user', content: [text('and one more')], attributes: {} });
   expect(acceptedAs).toBe('steer');
   expect(told('steered').at(-1)).toMatchObject({ promptIds: [id] });
   model().hold('call').release();
@@ -291,7 +291,7 @@ it.each(['user steer', 'background notify'] as const)('%s during a tool call pas
     },
   });
   model().script(bash('sleep'), say('Done.'));
-  submit('active');
+  void submit('active');
   await command.started;
   expect(loop().snapshot().turn).toMatchObject({ step: 1, phase: 'tool_call' });
   expect(steerSignal?.aborted).toBe(false);
@@ -302,7 +302,7 @@ it.each(['user steer', 'background notify'] as const)('%s during a tool call pas
     ? user()
     : { kind: 'task', taskId: 'task-1', status: 'completed', notificationId: 'task:task-1:completed' };
   const input = { role: 'user' as const, content, attributes: { promptId: 'incoming', origin } };
-  const { id } = kind === 'user steer' ? loop().sendNow(input) : loop().notify(input);
+  const { id } = kind === 'user steer' ? await loop().sendNow(input) : loop().notify(input);
 
   expect(id).toBe('incoming');
   expect(coreEvents).toEqual([{ type: 'prompt.notified', promptId: id }]);
@@ -323,10 +323,10 @@ it('stopping the turn keeps the messages the model has not seen yet', async () =
   const command = heldCommand();
   await open(command.services);
   model().script(bash('sleep'), held('both', say('Both.')), say('Later.'));
-  submit('active');
+  void submit('active');
   await command.started;
-  submit('one');
-  submit('two');
+  void submit('one');
+  void submit('two');
   await loop().steer(['one', 'two']);
   expect(loop().cancel()).toBe(true);
   expect(loop().cancel()).toBe(true);
@@ -335,7 +335,7 @@ it('stopping the turn keeps the messages the model has not seen yet', async () =
   expect(asked()[1]).toEqual([expect.stringContaining('interrupted by the user'), 'one', 'two']);
   expect(told('aborted')).toMatchObject([{ promptId: 'active' }]);
 
-  submit('later');
+  void submit('later');
   expect(loop().cancel()).toBe(true);
   await loop().settled();
   expect(asked()[2]?.at(-1)).toBe('later');
@@ -343,10 +343,10 @@ it('stopping the turn keeps the messages the model has not seen yet', async () =
   expect(told('completed').at(-1)).toMatchObject({ promptId: 'later', reason: 'completed' });
 
   model().script(held('long', say('Never finished.')));
-  submit('long one');
+  void submit('long one');
   await model().hold('long').reached();
   expect(() => loop().cancel({ promptId: 'later' })).toThrow(expect.objectContaining({ code: 'prompt.not_found' }));
-  submit('a waiting skill', { origin: { kind: 'skill_activation', activationId: '1', skillName: 'review', trigger: 'user-slash' } });
+  void submit('a waiting skill', { origin: { kind: 'skill_activation', activationId: '1', skillName: 'review', trigger: 'user-slash' } });
   expect(loop().cancel()).toBe(true);
   await loop().settled();
   expect(told('aborted').slice(-2)).toMatchObject([{ promptId: 'a waiting skill' }, { promptId: 'long one' }]);
@@ -374,19 +374,21 @@ it('a message the prompt hook refuses never reaches the model', async () => {
     triggerBlock: async () => undefined,
     fireAndForgetTrigger: async () => [],
   }));
-  submit('refused', { content: [text('<system>Image compressed to fit model limits: 800x600</system>look at this')] });
+  await expect(submit('refused', { content: [text('<system>Image compressed to fit model limits: 800x600</system>look at this')] })).rejects.toMatchObject({ code: 'prompt.blocked' });
   await loop().settled();
-  const direct = await session.rpc.steer({ input: [text('refused too')] });
-  expect(direct).toMatchObject({ prompt_id: expect.any(String), steered: false });
+  await expect(session.rpc.steer({ input: [text('refused too')] })).rejects.toMatchObject({ code: 'prompt.blocked' });
   await loop().settled();
-  expect(told('completed').map(({ promptId, reason }) => [promptId, reason])).toEqual([['refused', 'blocked'], [direct.prompt_id, 'blocked']]);
+  expect(told('completed')).toEqual([]);
+  expect(told('queued')).toEqual([]);
+  expect(ended).toEqual([]);
 
   model().script(say('Done.'));
-  submit('checked', { content: [review, text('checked')], origin: withSkill });
+  const pendingChecked = submit('checked', { content: [review, text('checked')], origin: withSkill });
   await checking.promise;
-  expect(waiting()).toEqual(['checked']);
+  expect(waiting()).toEqual([]);
   expect(loop().snapshot().activePromptId).toBeUndefined();
   checked.resolve();
+  await expect(pendingChecked).resolves.toMatchObject({ id: 'checked', acceptedAs: 'turn' });
   await loop().settled();
   expect(waiting()).toEqual([]);
   expect(asked()).toHaveLength(1);
@@ -400,31 +402,33 @@ it('a message the prompt hook refuses ends once and leaves nothing behind', asyn
     triggerBlock: async () => undefined,
     fireAndForgetTrigger: async () => [],
   }));
-  submit('refused');
-  submit('kept');
+  await expect(submit('refused')).rejects.toMatchObject({ code: 'prompt.blocked' });
+  const kept = submit('kept');
   model().script(held('answer', say('Fine.')));
   await model().hold('answer').reached();
+  await expect(kept).resolves.toMatchObject({ id: 'kept', acceptedAs: 'turn' });
   expect(asked()).toEqual([['kept']]);
-  expect(loop().cancel({ turnId: loop().snapshot().activeTurnId! - 1 })).toBe(false);
+  expect(loop().snapshot().activeTurnId).toBe(0);
+  expect(loop().cancel({ turnId: 7 })).toBe(false);
   model().hold('answer').release();
   await loop().settled();
-  expect(told('completed').map(({ promptId, reason }) => [promptId, reason])).toEqual([['refused', 'blocked'], ['kept', 'completed']]);
+  expect(told('completed').map(({ promptId, reason }) => [promptId, reason])).toEqual([['kept', 'completed']]);
   expect(told('aborted')).toEqual([]);
   for (const promptId of ['refused', 'kept']) expect(() => loop().cancel({ promptId })).toThrow(expect.objectContaining({ code: 'prompt.not_found' }));
   const records = await session.persistedWireRecords();
-  expect(records.filter(({ type }) => type === 'turn.ended')).toMatchObject([{ reason: 'blocked', promptIds: ['refused'], error: { message: 'Not now.' } }, { turnId: 1, reason: 'completed' }]);
-  expect(records.filter(({ type }) => type === 'turn.prompt')).toMatchObject([{ turnId: 1, promptId: 'kept' }]);
+  expect(records.filter(({ type }) => type === 'turn.ended')).toMatchObject([{ turnId: 0, reason: 'completed' }]);
+  expect(records.filter(({ type }) => type === 'turn.prompt')).toMatchObject([{ turnId: 0, promptId: 'kept' }]);
 
-  submit('refused again');
+  await expect(submit('refused again')).rejects.toMatchObject({ code: 'prompt.blocked' });
   await loop().settled();
-  expect(ended).toEqual(['blocked', 'completed', 'blocked']);
+  expect(ended).toEqual(['completed']);
 
   await reopen();
   expect((await session.rpc.getContext({})).history.filter(({ role }) => role === 'user')).toMatchObject([{ id: 'kept' }]);
   model().script(say('Still here.'));
-  submit('after');
+  void submit('after');
   await loop().settled();
-  expect((await session.persistedWireRecords()).filter(({ type }) => type === 'turn.prompt').at(-1)).toMatchObject({ turnId: 3, promptId: 'after' });
+  expect((await session.persistedWireRecords()).filter(({ type }) => type === 'turn.prompt').at(-1)).toMatchObject({ turnId: 1, promptId: 'after' });
 });
 
 // Tower mode takes back its inbox notice this way when the user leaves the mode while the model is busy.
@@ -437,7 +441,7 @@ it('a notice taken back before the model saw it is never sent, and one the model
     onDrop: () => heard.push(`${id} taken back`),
   });
   model().script(held('answer', say('Answer.')), say('Read it.'));
-  submit('active');
+  void submit('active');
   await model().hold('answer').reached();
   const [first, second] = [notice('first notice'), notice('second notice')];
   first.drop();
@@ -462,9 +466,9 @@ it('images are checked against what the model accepts, also in messages sent int
   const data = (type: string, bytes: Buffer) => image(`data:${type};base64,${bytes.toString('base64')}`);
   const heic = Buffer.from([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63]);
   model().script(bash('sleep'), say('Seen.'));
-  submit('active', { content: [data('image/heic', heic), data('image/x-icon', Buffer.from([1, 2, 3]))] });
+  void submit('active', { content: [data('image/heic', heic), data('image/x-icon', Buffer.from([1, 2, 3]))] });
   await command.started;
-  submit('steered', { content: [data('image/x-icon', Buffer.from([4, 5, 6])), image(`kimi-file://${file.id}`)] });
+  void submit('steered', { content: [data('image/x-icon', Buffer.from([4, 5, 6])), image(`kimi-file://${file.id}`)] });
   await loop().steer(['steered']);
   command.finish();
   await loop().settled();
@@ -486,10 +490,10 @@ it('images are checked against what the model accepts, also in messages sent int
     return readFile(id);
   });
   model().script(held('answer', say('One.')), held('next answer', say('Two.')), say('Seen that too.'));
-  submit('running');
+  void submit('running');
   await model().hold('answer').reached();
-  submit('next');
-  submit('late', { content: [image(`kimi-file://${file.id}`)] });
+  void submit('next');
+  void submit('late', { content: [image(`kimi-file://${file.id}`)] });
   const steering = loop().steer(['late']);
   await reading.promise;
   model().hold('answer').release();
@@ -510,15 +514,15 @@ it('each finished background command is reported to the model once, and no messa
   const commands = backgroundCommands();
   await open(commands.services);
   model().script(batch(inBackground('build'), inBackground('lint'), inBackground('serve'), inBackground('docs')), say('Started.'));
-  submit('start');
+  void submit('start');
   await loop().settled();
   expect(session.allEvents.filter(({ type, event }) => type !== '[wire]' && event === 'task.started').map(({ args }) => args)).toMatchObject(['build', 'lint', 'serve', 'docs'].map((description) => ({ info: { description, status: 'running' } })));
 
   model().script(held('answer', say('Answer.')), say('The build failed.'));
-  submit('active');
+  void submit('active');
   await model().hold('answer').reached();
-  submit('a');
-  submit('b');
+  void submit('a');
+  void submit('b');
   commands.finish('build', 1);
   await expect.poll(async () => (await session.rpc.getTasks({ activeOnly: true })).length, WAIT).toBe(3);
   model().hold('answer').release();
@@ -544,15 +548,15 @@ it('each finished background command is reported to the model once, and no messa
   expect(heardOf()).toEqual(['serve failed']);
 
   model().script(inBackground('watch', 1), say('Watching.'), say('It took too long.'));
-  submit('watch it');
+  void submit('watch it');
   await expect.poll(() => model().requests('main').length, WAIT).toBe(9);
   await loop().settled();
   expect(heardOf()).toEqual(['serve failed', 'watch timed out']);
 
   model().script(held('stopped answer', say('Never finished.')), held('next answer', say('Never finished either.')), say('Docs are built.'));
-  submit('stop here');
+  void submit('stop here');
   await model().hold('stopped answer').reached();
-  submit('next');
+  void submit('next');
   expect(loop().cancel()).toBe(true);
   await model().hold('next answer').reached();
   const reports = () => told('submitted').filter(({ promptId }) => promptId?.startsWith('task:')).length;
@@ -562,7 +566,7 @@ it('each finished background command is reported to the model once, and no messa
   expect(loop().cancel()).toBe(true);
   await loop().settled();
   expect(model().requests('main')).toHaveLength(11);
-  submit('and the docs?');
+  void submit('and the docs?');
   await loop().settled();
   expect(heardOf()).toEqual(['serve failed', 'watch timed out', 'docs completed']);
   expect(session.allEvents.filter(({ type, event }) => type !== '[wire]' && event === 'task.terminated').map(({ args }) => args)).toMatchObject([
@@ -575,7 +579,7 @@ it('a background command finishing during a running turn passes core prompt.noti
   const commands = backgroundCommands();
   await open(commands.services);
   model().script(inBackground('build'), say('Started.'));
-  submit('start');
+  void submit('start');
   await loop().settled();
   const [task] = await session.rpc.getTasks({ activeOnly: true });
   const noticeId = `task:${task!.taskId}:completed`;
@@ -586,7 +590,7 @@ it('a background command finishing during a running turn passes core prompt.noti
     else if (event.type === 'prompt.steered') coreEvents.push({ type: event.type, promptId: event.promptIds[0] });
   });
   model().script(held('answer', say('Working.')), say('The build is done.'));
-  submit('active');
+  void submit('active');
   await model().hold('answer').reached();
   expect(loop().snapshot().turn?.step).toBe(1);
 
@@ -612,14 +616,14 @@ it('a command that ends during a summary is reported after the messages sent mea
   const commands = backgroundCommands();
   await open(commands.services);
   model().script(batch(inBackground('lint'), inBackground('docs')), say('Started.'));
-  submit('start');
+  void submit('start');
   await loop().settled();
 
   model().lane('compaction').script(held('summary', say('They started two commands.')));
   model().script(say('Lint passed.'), say('Hello.'));
   await session.rpc.beginCompaction({});
   await model().hold('summary').reached();
-  submit('hi');
+  void submit('hi');
   commands.finish('lint');
   await expect.poll(async () => (await session.rpc.getTasks({ activeOnly: true })).length, WAIT).toBe(1);
   model().hold('summary').release();
@@ -628,9 +632,9 @@ it('a command that ends during a summary is reported after the messages sent mea
   expect(asked().at(-1)).toEqual([expect.stringContaining('lint completed')]);
 
   model().script(held('answer', say('Answer.')), say('The docs are done too.'));
-  submit('running');
+  void submit('running');
   await model().hold('answer').reached();
-  submit('next');
+  void submit('next');
   const reports = () => told('submitted').filter(({ promptId }) => promptId?.startsWith('task:')).length;
   const reported = reports();
   commands.finish('docs');
@@ -644,18 +648,19 @@ it('messages sent while the last one is taken back or the conversation is summar
   await open();
   for (const name of ['one', 'two', 'three']) {
     model().script(say(`Answer to ${name}.`));
-    submit(name);
+    void submit(name);
     await loop().settled();
   }
   await session.rpc.createGoal({ objective: 'ship' });
   await session.rpc.cancelGoal({});
   await loop().settled();
 
+  let withdrawnSubmission: Promise<{ readonly acceptedAs: string }> | undefined;
   const watching = session.get(IEventBus).subscribe(({ type }) => {
     if (type !== 'context.undone') return;
     watching.dispose();
-    expect(submit('withdrawn').acceptedAs).toBe('queue');
-    submit('instead of three');
+    withdrawnSubmission = submit('withdrawn');
+    void submit('instead of three');
     expect(loop().snapshot()).toMatchObject({ state: 'idle', paused: true, hasPendingRequests: true });
     expect(loop().cancel({ promptId: 'withdrawn' })).toBe(true);
   });
@@ -663,8 +668,9 @@ it('messages sent while the last one is taken back or the conversation is summar
   model().script(say('Halfway.'), say('Instead.'));
   const undone = session.rpc.undoHistory({ count: 1 });
   for (let i = 0; i < 100 && !loop().snapshot().paused; i++) await Promise.resolve();
-  expect(submit('sent halfway').acceptedAs).toBe('queue');
+  expect((await submit('sent halfway')).acceptedAs).toBe('queue');
   await undone;
+  await expect(withdrawnSubmission).resolves.toMatchObject({ acceptedAs: 'queue' });
   await loop().settled();
   expect(asked().slice(-2)).toEqual([[expect.stringContaining('cancelled the current goal'), 'sent halfway'], ['instead of three']]);
 
@@ -673,7 +679,7 @@ it('messages sent while the last one is taken back or the conversation is summar
   await session.rpc.beginCompaction({});
   await model().hold('summary').reached();
   expect(loop().snapshot()).toMatchObject({ state: 'idle', hasPendingRequests: true });
-  for (const name of ['a', 'b', 'c']) expect(submit(name).acceptedAs).toBe('queue');
+  for (const name of ['a', 'b', 'c']) expect((await submit(name)).acceptedAs).toBe('queue');
   await expect(loop().steer(['a'])).rejects.toMatchObject({ code: 'prompt.not_found' });
   expect(loop().cancel({ promptId: 'b' })).toBe(true);
   expect(waiting()).toEqual(['a', 'c']);
@@ -683,13 +689,13 @@ it('messages sent while the last one is taken back or the conversation is summar
   expect(asked().at(-2)!.at(-1)).toBe('a');
   expect(asked().at(-1)).toEqual(['c']);
 
-  submit('busy');
+  void submit('busy');
   await model().hold('busy').reached();
   model().expectCacheBreak('the message nobody answered is kept out of the summary', { at: 'history' });
   expect(session.get(IAgentFullCompactionService).submitManual()).toMatchObject({ acceptedAs: 'queue' });
   expect(loop().cancel()).toBe(true);
   await model().hold('second summary').reached();
-  submit('d');
+  void submit('d');
   expect(loop().cancel()).toBe(true);
   await expect.poll(() => asked().at(-1)?.at(-1), WAIT).toBe('d');
   await loop().settled();
@@ -702,7 +708,7 @@ it('when clients hear that a message is done, its approval and swarm mode are ov
   await open(permissionModeServices('manual'));
   await session.rpc.enterSwarm({ trigger: 'task' });
   model().script(bash('make'));
-  submit('ask me');
+  void submit('ask me');
   await session.untilApprovalRequest();
   const aborted: string[] = [];
   session.get(IEventBus).subscribe(PromptAborted, () => aborted.push('prompt.aborted'));
@@ -719,7 +725,7 @@ it('when the conversation is too long and cannot be summarized, the user hears w
   model().script(streamError(say('Half an answer')), httpError(400, { message: 'Context length exceeded' }), say('It fits now.'));
   model().lane('compaction').script(httpError(400, { message: 'No summary yet.' }), httpError(400, { message: 'No summary today.' }), say('They asked twice.'));
   const messages = ['question', 'too long', 'still too long', 'and now'];
-  for (const promptId of messages) submit(promptId);
+  for (const promptId of messages) void submit(promptId);
   await loop().settled();
   expect(told('completed').map(({ promptId }) => promptId)).toEqual(messages);
   expect(ended).toEqual(['failed', 'failed', 'failed', 'completed']);

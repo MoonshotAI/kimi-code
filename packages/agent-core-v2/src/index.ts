@@ -672,7 +672,6 @@ export {
   type TurnPromptAttachmentFile,
 } from '#/agent/loop/turnPromptSummary';
 export {
-  isTurnStartingBlocked,
   turnOutcomeReason,
   turnStartingBlockedError,
   type TurnEndReason,

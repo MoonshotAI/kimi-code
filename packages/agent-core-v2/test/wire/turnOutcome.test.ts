@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import type { Cause, TurnOutcome } from '@moonshot-ai/core/loop/index';
 import { ErrorCodes, Error2, toKimiErrorPayload } from '#/errors';
 import {
-  isTurnStartingBlocked,
   turnOutcomeReason,
   turnStartingBlockedError,
 } from '#/wire/turnOutcome';
@@ -16,35 +15,19 @@ describe('turnOutcomeReason', () => {
     [{ type: 'aborted', reason: new Error('stop') }, 'cancelled'],
     [{ type: 'failed' }, 'failed'],
     [{ type: 'failed', error: new Error('boom') }, 'failed'],
-    [{ type: 'blocked', at: 'turn.starting', cause: { by: 'gate', reason: 'blocked' } }, 'blocked'],
     [{ type: 'blocked', at: 'step.starting', cause: { by: 'step', reason: 'step_hook_failed' } }, 'blocked'],
   ])('maps %j to %s', (outcome, expected) => {
     expect(turnOutcomeReason(outcome)).toBe(expected);
   });
 
-  it('returns blocked for a turn.starting hook failure while toKimiErrorPayload uses internal', () => {
+  it('returns blocked for a step.starting hook failure while toKimiErrorPayload uses internal', () => {
     const outcome: TurnOutcome = {
       type: 'blocked',
-      at: 'turn.starting',
+      at: 'step.starting',
       cause: { by: 'hook', reason: 'hook_failed', message: 'hook crashed' },
     };
     expect(turnOutcomeReason(outcome)).toBe('blocked');
     expect(toKimiErrorPayload(turnStartingBlockedError(outcome.cause)).code).toBe('internal');
-  });
-});
-
-describe('isTurnStartingBlocked', () => {
-  it.each<[TurnOutcome, boolean]>([
-    [{ type: 'blocked', at: 'turn.starting', cause: { by: 'gate', reason: 'blocked' } }, true],
-    [{ type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'hook_failed' } }, true],
-    [{ type: 'blocked', at: 'step.starting', cause: { by: 'step', reason: 'blocked' } }, false],
-    [{ type: 'blocked', at: 'step.stopping', cause: { by: 'step', reason: 'blocked' } }, false],
-    [{ type: 'blocked', at: 'step.continuing', cause: { by: 'step', reason: 'blocked' } }, false],
-    [{ type: 'done' }, false],
-    [{ type: 'failed', error: new Error('boom') }, false],
-    [{ type: 'aborted' }, false],
-  ])('classifies %j as turn.starting blocked=%s', (outcome, expected) => {
-    expect(isTurnStartingBlocked(outcome)).toBe(expected);
   });
 });
 

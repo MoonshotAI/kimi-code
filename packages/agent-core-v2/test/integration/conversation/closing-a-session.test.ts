@@ -68,10 +68,10 @@ test('closing a session or quitting stops what it is doing, and it only goes on 
   const { loop, answering, send, told } = await conversation(await create());
   const serve = nodeShellCommand('setInterval(() => {}, 1_000)');
   model.script(bash({ command: serve, description: 'Serve', run_in_background: true }), held('answer', reply(say('It runs'), say(' on port 80.')), 1));
-  send('Serve it.');
+  void send('Serve it.');
   await answering;
-  send('Is it up?');
-  send('And now?');
+  void send('Is it up?');
+  void send('And now?');
 
   await Promise.all([sessions.close(ID), sessions.close(ID)]);
   expect(sessions.get(ID)).toBeUndefined();
@@ -89,22 +89,22 @@ test('closing a session or quitting stops what it is doing, and it only goes on 
   await again.settled();
   expect(model.requests('main')).toHaveLength(2);
   model.script(say('Not any more.'));
-  ask('Still there?');
+  void ask('Still there?');
   await again.settled();
   expect(sent(model).at(-1)).toEqual(['Serve it.', 'It runs', 'Still there?']);
   expect(model.requests('main').at(-1)!.texts('user').filter((text) => text.includes('Serve killed.'))).toHaveLength(1);
 
   model.script(held('second answer', say('Never finished.')));
-  ask('Start over.');
+  void ask('Start over.');
   await model.hold('second answer').reached();
   await goals.createGoal({ objective: 'ship' });
   await goals.cancelGoal();
-  ask('Never sent.');
+  void ask('Never sent.');
   await quit();
   await expect.poll(() => model.requests('main').at(-1)!.state, WAIT).toBe('aborted');
   const { loop: next, send: tell } = await conversation(await (await start(testHome, model)).sessions.resume(ID));
   model.script(say('Hello again.'));
-  tell('Back.');
+  void tell('Back.');
   await next.settled();
   expect(sent(model).at(-1)!.slice(-3)).toEqual(['Not any more.', 'Start over.', 'Back.']);
   expect(model.requests('main').at(-1)!.texts('user').filter((text) => text.includes('cancelled the current goal'))).toHaveLength(1);
@@ -124,10 +124,11 @@ test('the first messages wait until the MCP servers have connected, and a sessio
   const { loop, send, told } = await conversation(await create());
   const closed = await conversation(await create('session_2'));
   const archived = await conversation(await create('session_3'));
-  expect(['taken back', 'first', 'second'].map((text) => send(text).acceptedAs)).toEqual(['queue', 'queue', 'queue']);
+  const queued = await Promise.all(['taken back', 'first', 'second'].map((text) => send(text)));
+  expect(queued.map((result) => result.acceptedAs)).toEqual(['queue', 'queue', 'queue']);
   expect(loop.cancel()).toBe(true);
-  closed.send('never sent');
-  archived.send('never sent either');
+  await closed.send('never sent');
+  await archived.send('never sent either');
   const closing = Promise.all([sessions.close('session_2'), sessions.archive('session_3')]);
   await expect.poll(() => [closed, archived].flatMap((one) => one.told('prompt.aborted')).length, WAIT).toBe(2);
   expect(() => closed.send('too late')).toThrow('Agent loop disposed');
@@ -146,9 +147,9 @@ test('a fork takes what was said so far, and the session it came from answers al
   const { loop, send } = await conversation(await create());
   const fork = (newSessionId: string) => sessions.fork({ sourceSessionId: ID, newSessionId });
   model.script(held('one', say('One.')), say('Two.'), say('Three.'));
-  send('one');
+  void send('one');
   await model.hold('one').reached();
-  send('two');
+  void send('two');
   await fork('while_answering');
   expect(loop.snapshot()).toMatchObject({ state: 'running', queue: [{ attributes: { promptId: 'two' } }] });
   model.hold('one').release();
@@ -156,13 +157,13 @@ test('a fork takes what was said so far, and the session it came from answers al
 
   const forking = fork('while_idle');
   await expect.poll(() => loop.snapshot().paused, { ...WAIT, interval: 0 }).toBe(true);
-  expect(send('three').acceptedAs).toBe('queue');
+  expect((await send('three')).acceptedAs).toBe('queue');
   await forking;
   await loop.settled();
   for (const id of ['while_answering', 'while_idle']) {
     const copy = await conversation(await sessions.resume(id));
     model.script(say('Copied.'));
-    copy.send(id);
+    void copy.send(id);
     await copy.loop.settled();
   }
   expect(sent(model)).toEqual([

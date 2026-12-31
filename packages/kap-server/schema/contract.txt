@@ -3429,6 +3429,7 @@ POST /api/v1/sessions/{session_id}/prompts response 200<code=0>.request_id: stri
 POST /api/v1/sessions/{session_id}/prompts response 200<code=0>: object closed
 POST /api/v1/sessions/{session_id}/prompts response 200<code=40001>: shape d4845858
 POST /api/v1/sessions/{session_id}/prompts response 200<code=40113>: shape ffc7e294
+POST /api/v1/sessions/{session_id}/prompts response 200<code=40303>: shape b4c812f4
 POST /api/v1/sessions/{session_id}/prompts response 200<code=40401>: shape 2bda561c
 POST /api/v1/sessions/{session_id}/prompts response 200<code=40407>: shape b7b0ee06
 POST /api/v1/sessions/{session_id}/prompts response 200<code=40415>: shape eb0e2a5b
@@ -3583,6 +3584,7 @@ POST /api/v1/sessions/{session_id}/steer response 200<code=0>.request_id: string
 POST /api/v1/sessions/{session_id}/steer response 200<code=0>: object closed
 POST /api/v1/sessions/{session_id}/steer response 200<code=40001>: shape d4845858
 POST /api/v1/sessions/{session_id}/steer response 200<code=40113>: shape ffc7e294
+POST /api/v1/sessions/{session_id}/steer response 200<code=40303>: shape b4c812f4
 POST /api/v1/sessions/{session_id}/steer response 200<code=40401>: shape 2bda561c
 POST /api/v1/sessions/{session_id}/steer response 200<code=40407>: shape b7b0ee06
 POST /api/v1/sessions/{session_id}/steer response 200<code=40415>: shape eb0e2a5b
@@ -4861,6 +4863,7 @@ PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.reque
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>: object closed
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=40001>: shape d4845858
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=40113>: shape ffc7e294
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=40303>: shape b4c812f4
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=40401>: shape 2bda561c
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=40407>: shape b7b0ee06
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=40415>: shape eb0e2a5b
@@ -6445,6 +6448,11 @@ shape b2ce4116.data: enum null nullable
 shape b2ce4116.details: any optional
 shape b2ce4116.msg: string
 shape b2ce4116.request_id: string
+shape b4c812f4.code: enum 40303
+shape b4c812f4.data: enum null nullable
+shape b4c812f4.details: any optional
+shape b4c812f4.msg: string
+shape b4c812f4.request_id: string
 shape b5b46253.default: anyOf optional
 shape b5b46253.default<#0>: string
 shape b5b46253.default<#1>: number

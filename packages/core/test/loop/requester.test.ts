@@ -924,11 +924,6 @@ describe('loop terminal outcome convergence', () => {
     const doneOutcome: TurnOutcome = { type: 'done' };
     const aborted: TurnOutcome = { type: 'aborted', reason: 'user' };
     const failed: TurnOutcome = { type: 'failed', error: new Error('boom') };
-    const gateBlocked: TurnOutcome = {
-      type: 'blocked',
-      at: 'turn.starting',
-      cause: { by: 'prompt', reason: 'blocked' },
-    };
     const stepBlocked: TurnOutcome = {
       type: 'blocked',
       at: 'step.starting',
@@ -948,7 +943,6 @@ describe('loop terminal outcome convergence', () => {
     expect(convergeTurnOutcome(doneOutcome)).toBe(doneOutcome);
     expect(convergeTurnOutcome(aborted, { filtered: true })).toBe(aborted);
     expect(convergeTurnOutcome(failed, { filtered: true })).toBe(failed);
-    expect(convergeTurnOutcome(gateBlocked)).toBe(gateBlocked);
     expect(convergeTurnOutcome(stepBlocked)).toBe(stepBlocked);
     expect(convergeTurnOutcome(doneOutcome, { filtered: true })).toEqual({
       type: 'failed',

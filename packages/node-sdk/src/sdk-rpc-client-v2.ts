@@ -2883,7 +2883,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   override async generateAgentsMd(input: SessionIdRpcInput): Promise<void> {
     const session = this.requireLiveSession(input.sessionId);
     await this.materializeMainAgent(session);
-    session.accessor.get(ISessionInitService).generateAgentsMd();
+    await session.accessor.get(ISessionInitService).generateAgentsMd();
   }
 
   /**

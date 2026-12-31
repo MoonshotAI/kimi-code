@@ -650,19 +650,15 @@ describe('shouldRecordPrintTurnEnding', () => {
     promptIds: ['p2'],
   };
 
-  it('ignores un-gated pre-gate turn.ended events while recording startBlocked and gatePassed endings', () => {
+  it('ignores un-gated pre-gate turn.ended events while recording gatePassed endings', () => {
     const endedEvent = { type: 'turn.ended' as const, turnId: 2, outcome: { type: 'aborted' as const, reason: 'user_cancelled' } };
     expect(shouldRecordPrintTurnEnding({
       event: endedEvent,
-      turn: { ...baseTurn, startBlocked: false, gatePassed: false },
+      turn: { ...baseTurn, gatePassed: false },
     })).toBe(false);
     expect(shouldRecordPrintTurnEnding({
       event: endedEvent,
-      turn: { ...baseTurn, startBlocked: true, gatePassed: false },
-    })).toBe(true);
-    expect(shouldRecordPrintTurnEnding({
-      event: endedEvent,
-      turn: { ...baseTurn, startBlocked: false, gatePassed: true },
+      turn: { ...baseTurn, gatePassed: true },
     })).toBe(true);
     expect(shouldRecordPrintTurnEnding({ event: endedEvent })).toBe(true);
   });

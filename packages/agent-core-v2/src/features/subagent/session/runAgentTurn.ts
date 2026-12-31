@@ -95,7 +95,6 @@ export async function runAgentTurn(
       if (
         envelope.turn !== undefined &&
         !envelope.turn.gatePassed &&
-        !envelope.turn.startBlocked &&
         !envelope.turn.promptIds.includes(id)
       ) {
         boundTurnId = undefined;
@@ -111,7 +110,7 @@ export async function runAgentTurn(
   try {
     await loop.ready();
     options.signal.throwIfAborted();
-    loop.submit({
+    await loop.submit({
       role: 'user',
       content: [{ type: 'text', text: request.prompt }],
       attributes: { promptId: id, origin: AGENT_RUN_PROMPT_ORIGIN },

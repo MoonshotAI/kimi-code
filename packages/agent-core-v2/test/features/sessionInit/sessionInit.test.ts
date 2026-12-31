@@ -19,7 +19,7 @@ describe('SessionInitService', () => {
   beforeEach(() => {
     disposables = new DisposableStore();
     ix = disposables.add(new TestInstantiationService());
-    submit = vi.fn(() => ({ id: 'prompt-1', acceptedAs: 'turn' }));
+    submit = vi.fn(async () => ({ id: 'prompt-1', acceptedAs: 'turn' as const }));
     modelAlias = 'mock-model';
     const loop = { data: () => ({ modelAlias }), submit };
     const main = {
@@ -35,8 +35,8 @@ describe('SessionInitService', () => {
 
   afterEach(() => disposables.dispose());
 
-  it('submits the /init prompt to the main agent as a regular user message', () => {
-    ix.get(ISessionInitService).generateAgentsMd();
+  it('submits the /init prompt to the main agent as a regular user message', async () => {
+    await ix.get(ISessionInitService).generateAgentsMd();
 
     expect(submit).toHaveBeenCalledTimes(1);
     const [message] = submit.mock.calls[0] as [
@@ -52,7 +52,7 @@ describe('SessionInitService', () => {
   it('rejects with SESSION_INIT_FAILED when the main agent has no model bound', () => {
     modelAlias = undefined;
 
-    const error = captureError(() => ix.get(ISessionInitService).generateAgentsMd());
+    const error = captureError(() => { void ix.get(ISessionInitService).generateAgentsMd(); });
 
     expect(error).toBeInstanceOf(Error2);
     expect((error as Error2).code).toBe(ErrorCodes.SESSION_INIT_FAILED);
@@ -62,7 +62,7 @@ describe('SessionInitService', () => {
   it('rejects with AGENT_NOT_FOUND when the main agent is missing', () => {
     handleOf.mockReturnValue(undefined);
 
-    const error = captureError(() => ix.get(ISessionInitService).generateAgentsMd());
+    const error = captureError(() => { void ix.get(ISessionInitService).generateAgentsMd(); });
 
     expect(error).toBeInstanceOf(Error2);
     expect((error as Error2).code).toBe(ErrorCodes.AGENT_NOT_FOUND);

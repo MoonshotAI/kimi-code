@@ -694,9 +694,9 @@ describe('hook failure policies', () => {
   });
 });
 
-describe('blocked turn scheduling', () => {
-  it('continues queued user prompts after a queued user prompt is blocked at turn.starting', async () => {
-    const model = scriptedModel(say('first reply'), say('third reply'));
+describe('turn.starting observational scheduling', () => {
+  it('continues queued user prompts in order even when turn.starting returns blocked', async () => {
+    const model = scriptedModel(say('first reply'), say('second reply'), say('third reply'));
     const loop = createLoop({
       requester: testkitRequester(model),
       executor: successfulExecutor([]),
@@ -705,7 +705,7 @@ describe('blocked turn scheduling', () => {
           point: 'turn.starting',
           hook: (event) => {
             const blocked = event.pending.some((item) => extractText(item.message) === 'block me');
-            return blocked ? { type: 'blocked' as const, cause: { by: 'prompt' as const, reason: 'blocked' as const } } : undefined;
+            return (blocked ? { type: 'blocked' as const, cause: { by: 'prompt' as const, reason: 'blocked' as const } } : undefined) as unknown as void;
           },
         },
       ],
@@ -722,12 +722,12 @@ describe('blocked turn scheduling', () => {
     expect(loop.state.status).toBe('idle');
     expect(loop.state.held).toBe(false);
     expect(loop.state.inbox.normal).toEqual([]);
-    expect(model.requests()).toHaveLength(2);
+    expect(model.requests()).toHaveLength(3);
     await loop.close();
   });
 
-  it('keeps a blocked notify-only turn held so the restored notification does not spin', async () => {
-    const model = scriptedModel(say('seed reply'));
+  it('runs a notify-only turn normally even when turn.starting returns blocked', async () => {
+    const model = scriptedModel(say('seed reply'), say('notify reply'));
     const loop = createLoop({
       requester: testkitRequester(model),
       executor: successfulExecutor([]),
@@ -736,7 +736,7 @@ describe('blocked turn scheduling', () => {
           point: 'turn.starting',
           hook: (event) => {
             const notifyOnly = event.pending.length > 0 && event.pending.every((item) => item.kind === 'notify');
-            return notifyOnly ? { type: 'blocked' as const, cause: { by: 'prompt' as const, reason: 'blocked' as const } } : undefined;
+            return (notifyOnly ? { type: 'blocked' as const, cause: { by: 'prompt' as const, reason: 'blocked' as const } } : undefined) as unknown as void;
           },
         },
         {
@@ -751,8 +751,8 @@ describe('blocked turn scheduling', () => {
     await once(loop, (event) => event.type === 'turn.ended' && event.turnId === 1);
 
     expect(loop.state.status).toBe('idle');
-    expect(loop.state.held).toBe(true);
-    expect(model.requests()).toHaveLength(1);
+    expect(loop.state.held).toBe(false);
+    expect(model.requests()).toHaveLength(2);
     await loop.close();
   });
 });

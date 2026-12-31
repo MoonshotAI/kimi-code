@@ -118,7 +118,7 @@ describe('additional directories of a session', () => {
   async function ask(session: ISessionScopeHandle, text: string): Promise<void> {
     model.script(say('Done.'));
     const loop = session.accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IAgentLoopService);
-    loop.submit({ role: 'user', content: [{ type: 'text', text }] });
+    void loop.submit({ role: 'user', content: [{ type: 'text', text }] });
     await loop.settled();
   }
 

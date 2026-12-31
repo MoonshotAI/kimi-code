@@ -9,7 +9,6 @@ export function stubTurnFacts(
   if (!('turnId' in event)) return undefined;
   if (event.type === 'turn.started' || event.type === 'turn.resumed') {
     const trigger = triggerOverride ?? event.trigger;
-    const startBlocked = false;
     const promptOnly = event.type === 'turn.started' && event.promptOnly === true;
     const promptIds = event.type === 'turn.resumed'
       ? (message?.attributes?.promptId === undefined ? [] : [message.attributes.promptId])
@@ -23,8 +22,7 @@ export function stubTurnFacts(
       promptOnly,
       pending: [],
       starting: false,
-      startBlocked,
-      gatePassed: !startBlocked && (event.type === 'turn.resumed' || promptOnly),
+      gatePassed: event.type === 'turn.resumed' || promptOnly,
       promptIds,
       headPromptId: message?.attributes?.promptId ?? promptIds[0],
       ...(trigger === 'continue' || message?.attributes?.origin === undefined ? {} : { origin: message.attributes.origin }),

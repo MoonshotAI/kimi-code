@@ -161,12 +161,12 @@ function buildTurnHandle(loop: IAgentLoopService, promptId: string, turnId: numb
   };
 }
 
-export function submitPromptTurn(
+export async function submitPromptTurn(
   loop: IAgentLoopService,
   input: UserMessage,
-): { readonly turn: TestTurnHandle } {
+): Promise<{ readonly turn: TestTurnHandle }> {
   void loop.ready();
-  const { id } = loop.submit(input);
+  const { id } = await loop.submit(input);
   const launched = waitForPrompt(loop, id, 'launched');
   const completed = waitForPrompt(loop, id, 'completed');
   let turnId: number | undefined;
@@ -337,9 +337,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     canDispatchImmediately: () => !hasPending() && active === undefined,
     moveQueued: () => false,
     registerSuspensionBarrier: () => toDisposable(() => {}),
-    registerSteerCheck: () => toDisposable(() => {}),
-    onDidChangeQueuedSteers: () => toDisposable(() => {}),
-    queuedSteerState: () => undefined,
+    registerPromptGate: () => toDisposable(() => {}),
     acquireGate: () => ({ dispose: () => {} }),
     hasPersistedState: false,
     baselineTools: () => [],
@@ -388,7 +386,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
       releaseActiveResult = undefined;
       release?.(result);
     },
-    submit: ((input: UserMessage) => admit(input, 'normal')) as StubLoop['submit'],
+    submit: (input: UserMessage) => Promise.resolve(admit(input, 'normal')),
     steer: async () => {},
     remind(...entries: readonly Message[]): void {
       for (const entry of entries) {
@@ -467,7 +465,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
       get state(): Pick<LoopState, 'status' | 'turn' | 'inbox' | 'hasPendingWork'> {
         return {
           status: active ? 'running' : 'idle',
-          turn: active && { id: active.id, kind: 'prompt', trigger: 'normal', step: 1, bypassMaxSteps: false, promptOnly: false, pending: [], starting: false, startBlocked: false, gatePassed: true, promptIds: [] },
+          turn: active && { id: active.id, kind: 'prompt', trigger: 'normal', step: 1, bypassMaxSteps: false, promptOnly: false, pending: [], starting: false, gatePassed: true, promptIds: [] },
           inbox: {
             normal: pending.flatMap((entry) => entry.normal ? [entry.normal] : []),
             notify: pending.flatMap((entry) => entry.notify ? [entry.notify] : []),

@@ -137,7 +137,7 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
       content,
       attributes: { promptId: input.promptId, origin },
     };
-    const { id, acceptedAs } = running ? this.loop.sendNow(submission) : this.loop.submit(submission);
+    const { id, acceptedAs } = running ? await this.loop.sendNow(submission) : await this.loop.submit(submission);
     this.recordPromptVisibility();
     const snapshot = this.loop.promptSnapshot(id);
     return {
@@ -191,7 +191,9 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
         } as PromptOrigin,
       },
     };
-    const { id, acceptedAs } = steerable ? this.loop.sendNow(submission) : this.loop.submit(submission);
+    const { id, acceptedAs } = steerable
+      ? await this.loop.sendNow(submission, { signal })
+      : await this.loop.submit(submission, { signal });
     this.recordPromptVisibility();
     return {
       id,

@@ -77,29 +77,31 @@ describe('loop turn.ended.durationMs', () => {
     }
   });
 
-  it('counts turn.starting hook time when the turn is blocked before any step', async () => {
+  it('counts turn.starting hook time and proceeds even when the hook returns a blocked verdict', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(1_000_000);
     const cause: Cause = { by: 'prompt', reason: 'blocked', message: 'gate closed' };
     const loop = createLoop({
       requester: fullRequester(() => {
-        throw new Error('blocked turn must not request a model');
+        vi.advanceTimersByTime(35);
+        return done('reply', { requestId: 'req-1' });
       }),
       executor: new ToolExecutor([]),
       hook: {
         'turn.starting': () => {
           vi.advanceTimersByTime(25);
-          return { type: 'blocked', cause };
+          return { type: 'blocked', cause } as unknown as void;
         },
       },
     });
     const events = recordEvents(loop);
     try {
-      await expect(loop.runTurn(createUserMessage('hi'))).resolves.toMatchObject({ type: 'blocked', cause });
+      await expect(loop.runTurn(createUserMessage('hi'))).resolves.toMatchObject({ type: 'done' });
       const ended = turnEnded(events);
-      expect(ended.outcome).toMatchObject({ type: 'blocked', cause });
-      expect(ended.durationMs).toBeGreaterThanOrEqual(25);
-      for (const field of ['requestId', 'stopReason', 'promptId', 'promptIds', 'origin']) expect(ended).not.toHaveProperty(field);
+      expect(ended.outcome).toMatchObject({ type: 'done' });
+      expect(ended.durationMs).toBeGreaterThanOrEqual(60);
+      expect(ended).not.toHaveProperty('requestId');
+      expect(events.find((event) => event.type === 'llm.ended')).toMatchObject({ outcome: { requestId: 'req-1' } });
     } finally {
       await loop.close();
     }

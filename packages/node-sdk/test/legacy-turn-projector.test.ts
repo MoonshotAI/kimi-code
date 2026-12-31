@@ -432,7 +432,6 @@ describe('subscribeLegacyTurnEvents', () => {
       promptOnly: false,
       pending: [],
       starting: false,
-      startBlocked: false,
       gatePassed: true,
       promptIds: [],
     });
@@ -487,7 +486,6 @@ describe('subscribeLegacyTurnEvents', () => {
       promptOnly: false,
       pending: [],
       starting: true,
-      startBlocked: false,
       gatePassed: false,
       promptIds: ['p12'],
     };
@@ -504,7 +502,7 @@ describe('subscribeLegacyTurnEvents', () => {
     }
   });
 
-  it('omits origin on startBlocked turns and uses turn.promptIds ownership for promptId', () => {
+  it('emits no v1 events when task or plugin turns abort before passing the gate', () => {
     const projector = setupProjector();
     const notifyStarting: LoopTurn = {
       id: 13,
@@ -515,16 +513,14 @@ describe('subscribeLegacyTurnEvents', () => {
       promptOnly: false,
       pending: [],
       starting: true,
-      startBlocked: false,
       gatePassed: false,
       promptIds: ['task-note-13'],
       headPromptId: 'task-note-13',
       origin: { kind: 'task' },
     };
-    const notifyBlocked: LoopTurn = {
+    const notifyAborted: LoopTurn = {
       ...notifyStarting,
       starting: false,
-      startBlocked: true,
       promptIds: [],
       headPromptId: undefined,
     };
@@ -537,41 +533,32 @@ describe('subscribeLegacyTurnEvents', () => {
       promptOnly: false,
       pending: [],
       starting: true,
-      startBlocked: false,
       gatePassed: false,
       promptIds: ['p-plugin-14'],
       headPromptId: 'p-plugin-14',
       origin: { kind: 'plugin_command' },
     };
-    const pluginBlocked: LoopTurn = {
+    const pluginAborted: LoopTurn = {
       ...pluginStarting,
       starting: false,
-      startBlocked: true,
     };
 
     try {
       projector.emit({ type: 'turn.started', turnId: 13, trigger: 'notify', promptIds: ['task-note-13'] }, 100, notifyStarting);
       projector.emit(
-        { type: 'turn.ended', turnId: 13, outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked', message: 'wait' } } },
+        { type: 'turn.ended', turnId: 13, outcome: { type: 'aborted', reason: 'user_cancelled' } },
         110,
-        notifyBlocked,
+        notifyAborted,
       );
 
       projector.emit({ type: 'turn.started', turnId: 14, trigger: 'normal', promptIds: ['p-plugin-14'] }, 200, pluginStarting);
       projector.emit(
-        { type: 'turn.ended', turnId: 14, outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'error', message: 'hook boom' } } },
+        { type: 'turn.ended', turnId: 14, outcome: { type: 'aborted', reason: 'user_cancelled' } },
         210,
-        pluginBlocked,
+        pluginAborted,
       );
 
-      const started13 = projector.events.find((event) => event.type === 'turn.started' && event.turnId === 13);
-      expect(started13).toBeDefined();
-      expect(started13).toMatchObject({ origin: { kind: 'user' } });
-      expect(started13).not.toHaveProperty('promptId');
-
-      const started14 = projector.events.find((event) => event.type === 'turn.started' && event.turnId === 14);
-      expect(started14).toMatchObject({ type: 'turn.started', turnId: 14, promptId: 'p-plugin-14' });
-      expect(started14).toMatchObject({ origin: { kind: 'user' } });
+      expect(projector.events).toEqual([]);
     } finally {
       projector.dispose();
     }

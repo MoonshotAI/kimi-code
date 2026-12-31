@@ -19,7 +19,7 @@ export class SessionInitService extends Disposable implements ISessionInitServic
     super();
   }
 
-  generateAgentsMd(): void {
+  generateAgentsMd(): Promise<void> {
     const main = this.agentLifecycle.handleOf(MAIN_AGENT_ID);
     if (main === undefined) {
       throw new Error2(ErrorCodes.AGENT_NOT_FOUND, 'Main agent was not found');
@@ -28,10 +28,10 @@ export class SessionInitService extends Disposable implements ISessionInitServic
     if (loop.data().modelAlias === undefined) {
       throw new Error2(ErrorCodes.SESSION_INIT_FAILED, 'Main agent has no model bound');
     }
-    loop.submit({
+    return loop.submit({
       role: 'user',
       content: [{ type: 'text', text: DEFAULT_INIT_PROMPT }],
       attributes: { promptId: newMessageId() },
-    });
+    }).then(() => undefined);
   }
 }

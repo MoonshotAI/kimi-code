@@ -48,7 +48,6 @@ describe('core turn lifecycle facts', () => {
       kind: 'prompt',
       trigger: 'normal',
       starting: true,
-      startBlocked: false,
       gatePassed: false,
       promptIds: ['p_start'],
       headPromptId: 'p_start',
@@ -79,7 +78,6 @@ describe('core turn lifecycle facts', () => {
       trigger: 'normal',
       starting: false,
       promptOnly: false,
-      startBlocked: false,
       gatePassed: true,
       promptIds: ['p_normal'],
       headPromptId: 'p_normal',
@@ -115,12 +113,12 @@ describe('core turn lifecycle facts', () => {
     await loop.close();
   });
 
-  it('marks start-blocked normal turns as gatePassed=false with the blocked promptId', async () => {
+  it('ignores blocked verdicts from turn.starting and passes the gate with the appended promptId', async () => {
     const loop = createLoop({
-      requester: fullRequester(() => done('unreachable')),
+      requester: fullRequester(() => done('ok')),
       executor: new ToolExecutor([]),
       hook: {
-        'turn.starting': () => ({ type: 'blocked', cause: { by: 'guard', reason: 'blocked' } }),
+        'turn.starting': () => ({ type: 'blocked', cause: { by: 'guard', reason: 'blocked' } }) as unknown as void,
       },
     });
     const { turnAtEnd } = observeTurnFacts(loop);
@@ -130,46 +128,44 @@ describe('core turn lifecycle facts', () => {
     expect(turnAtEnd.get(0)).toMatchObject({
       id: 0,
       trigger: 'normal',
-      startBlocked: true,
-      gatePassed: false,
+      gatePassed: true,
       promptIds: ['p_block'],
     });
+    expect(turnAtEnd.get(0)).not.toHaveProperty('startBlocked');
     await loop.close();
   });
 
-  it('strips restored notify promptIds from lastTurn for start-blocked notify turns and piggybacked notifies', async () => {
+  it('does not expose startBlocked on completed notify turns with piggybacked notifies', async () => {
     const loop = createLoop({
-      requester: fullRequester(() => done('unreachable')),
+      requester: fullRequester(() => done('ok')),
       executor: new ToolExecutor([]),
       hook: {
-        'turn.starting': () => ({ type: 'blocked', cause: { by: 'guard', reason: 'blocked' } }),
+        'turn.starting': () => ({ type: 'blocked', cause: { by: 'guard', reason: 'blocked' } }) as unknown as void,
       },
     });
     const { turnAtEnd } = observeTurnFacts(loop);
-    loop.notify(createUserMessage('blocked notify', { promptId: 'n_block', origin: { kind: 'task' } }));
+    loop.notify(createUserMessage('notify input', { promptId: 'n_block', origin: { kind: 'task' } }));
     await loop.waitForIdle();
 
     expect(turnAtEnd.get(0)).toMatchObject({
       id: 0,
       trigger: 'notify',
-      startBlocked: true,
-      gatePassed: false,
-      promptIds: [],
+      gatePassed: true,
+      promptIds: ['n_block'],
     });
-    expect(loop.state.inbox.notify.map((message) => message.attributes?.promptId)).toEqual(['n_block']);
-    expect(loop.state.held).toBe(true);
+    expect(turnAtEnd.get(0)).not.toHaveProperty('startBlocked');
+    expect(loop.state.inbox.notify).toEqual([]);
 
-    loop.submit(createUserMessage('blocked normal', { promptId: 'p_head', origin: { kind: 'user' } }));
+    loop.submit(createUserMessage('normal', { promptId: 'p_head', origin: { kind: 'user' } }));
     await loop.waitForIdle();
     expect(turnAtEnd.get(1)).toMatchObject({
       id: 1,
       trigger: 'normal',
-      startBlocked: true,
-      gatePassed: false,
+      gatePassed: true,
       promptIds: ['p_head'],
       headPromptId: 'p_head',
     });
-    expect(loop.state.inbox.notify.map((message) => message.attributes?.promptId)).toEqual(['n_block']);
+    expect(turnAtEnd.get(1)).not.toHaveProperty('startBlocked');
     await loop.close();
   });
 

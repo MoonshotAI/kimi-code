@@ -778,12 +778,7 @@ describe('decode1x P4-d canonical frame fidelity', () => {
     ];
     const decoded = assertPlainFrames(records);
     const ended = decoded.frames.find((frame) => frame.event.type === 'turn.ended')?.event as Extract<LoopEmitted, { type: 'turn.ended' }>;
-    expect(ended.outcome).toEqual({
-      type: 'blocked',
-      at: 'turn.starting',
-      cause: { by: 'hook', reason: 'blocked', message: 'denied by hook' },
-    });
-    expect('error' in ended.outcome).toBe(false);
+    expect(ended.outcome).toEqual({ type: 'failed', error: persistedError });
     expect(decoded.turnErrors[0]).toEqual(persistedError);
     expect(Object.getPrototypeOf(decoded.turnErrors[0])).toBe(Object.prototype);
     const cancelled = decoded.frames.find((frame) => frame.event.type === 'compaction.cancelled')?.event;

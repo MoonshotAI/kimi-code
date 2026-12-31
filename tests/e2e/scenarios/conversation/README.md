@@ -35,7 +35,7 @@
 | `side-question-during-a-reply-leaves-it-running` | 回答写到一半，用户用 `/btw` 问旁路问题：不用等主回答写完就得到答案，关掉旁路后主回答接着写完；问答不进主对话，重启后也是 | #5981，补「回答进行中」这一段 | 契约：旁路问题不等、不打断进行中的回合。引擎里怎么分出旁路对话由 `btw.test.ts` 守。ACP 排除：没有旁路问题 |
 | `undo-puts-the-prompt-back` | 撤销把提示退回输入框，下一次请求不带被撤销的回合 | #5530 | 契约：被撤销的回复不进下一次请求。撤销不回滚文件是现状，产品加了回滚就改。缓存断点声明的规矩见 `tests/e2e/scenarios/cache/README.md`。ACP 排除是协议如此 |
 | `undo-an-earlier-prompt-withdraws-every-later-turn` | 用户在列表里选较早的一条撤回（TUI），或点那条消息下的撤回（Desktop、Web），那一条退回输入框，之后的回合全部离开对话，重发和重启后都不再出现；显示的上下文用量也回到那一条之前 | #615、#5079 | 契约：模型只收到所选提示之前的回合。ACP 排除是协议如此。缓存断点声明同 `undo-puts-the-prompt-back` |
-| `undo-a-blocked-prompt-and-resubmit` | 一轮正常对话后提示被 `UserPromptSubmit` hook 拦截：显示拦截原因；撤销该被拦提示，提示退回输入框，之前的真实回合不受影响，原样重发正常完成 | #5831（守 #5241 / #5518）；refact-533 过渡期暂停 | 契约：被拦提示可以撤销，撤销不误删它之前的真实回合，拦截原因不进任何请求。refact-533 过渡期被拦提示不显示用户消息，`send()`/`undo()` 无从驱动，四个面全部排除；被拦提示的交互提交恢复用户消息后解除排除。ACP 排除是协议无撤销 |
+| `undo-a-blocked-prompt-and-resubmit` | 一轮正常对话后提示被 `UserPromptSubmit` hook 拦截：显示拦截原因；撤销该被拦提示，提示退回输入框，之前的真实回合不受影响，原样重发正常完成 | #5831（守 #5241 / #5518）；refact-533 过渡期暂停 | 契约：被拦提示可以撤销，撤销不误删它之前的真实回合，拦截原因不进任何请求。入队前 hook（refact-606）后被拦提示不入队不落盘、不存在可撤销的记录，四个面均排除（ACP 因协议无撤销）；入队前契约下该前提已不成立 |
 | `recalls-earlier-prompts-after-restart` | 上键按从新到旧调回之前的提示，重启后也能 | #5530 | 契约：顺序从新到旧。只在 Desktop、Web 上跑：TUI 的历史里记着重启用的 `/exit`（现状），重启后的顺序由 [TUI 启动测试](../../../../apps/kimi-code/test/tui/kimi-tui-startup.test.ts)覆盖；ACP 的输入归编辑器 |
 | `recalls-the-prompt-that-started-the-conversation` | 新对话的第一条提示也进输入历史，回复之后在空输入框里按上键能调回它 | 修 bug #5600（Desktop、Web 上新对话的第一条提示在会话建立之前发出，没有记进输入历史） | 契约。ACP 排除：输入框和输入历史归编辑器 |
 | `unsent-prompt-stays-with-its-session` | 没发出去的提示留在写它的会话里：切到别的会话输入框是空的，切回来和重启后都还在，发出去只进这个会话 | #5079 | 契约。草稿用撤回造出来，不需要额外的输入动作。重启后打开的是最近活动的会话，所以先切回去再查。TUI 只有一个输入框，ACP 的输入在编辑器里 |

@@ -247,8 +247,7 @@ export class SessionRatingHost implements IDisposable {
           mount.observe({ kind: 'turn-started', origin: started.origin });
         }),
         onLoopEvent(bus, 'turn.ended', (event, envelope) => {
-          if (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') return;
-          if (envelope.turn !== undefined && (envelope.turn.startBlocked || !envelope.turn.gatePassed)) return;
+          if (envelope.turn !== undefined && !envelope.turn.gatePassed) return;
           const requestId = event.outcome.type === 'aborted' ? undefined : attribution.turnSummary(envelope.agentId, event.turnId)?.requestId;
           mount.observe({ kind: 'turn-ended', requestId });
         }),

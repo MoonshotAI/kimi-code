@@ -71,7 +71,7 @@ export type TurnOutcome =
   | { readonly type: 'done'; readonly cause?: Cause }
   | { readonly type: 'failed'; readonly error?: unknown }
   | { readonly type: 'aborted'; readonly reason?: unknown }
-  | { readonly type: 'blocked'; readonly at: 'turn.starting' | 'step.starting' | StepEndingPoint; readonly cause: Cause };
+  | { readonly type: 'blocked'; readonly at: 'step.starting' | StepEndingPoint; readonly cause: Cause };
 
 export type TerminalTurnOutcome = Extract<TurnOutcome, { type: 'failed' | 'aborted' }>;
 

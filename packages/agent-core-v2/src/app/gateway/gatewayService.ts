@@ -45,7 +45,7 @@ export class RestGateway implements IRestGateway {
   ): Promise<PromptSubmissionAck> {
     const loop = this.agent(sessionId, agentId).accessor.get(IAgentLoopService);
     await loop.ready();
-    const { id, acceptedAs } = loop.submit({
+    const { id, acceptedAs } = await loop.submit({
       role: 'user',
       content: [{ type: 'text', text: input }],
       attributes: { origin: { kind: 'user' } },

@@ -182,13 +182,6 @@ class AgentWatch implements IDisposable {
       );
     }
     const loopService = optionalService(handle, IAgentLoopService);
-    if (typeof loopService?.onDidChangeQueuedSteers === 'function') {
-      this.subscriptions.push(
-        loopService.onDidChangeQueuedSteers(() => {
-          this.schedule();
-        }),
-      );
-    }
     const loop = loopService?.loop;
     if (loop !== undefined && typeof loop.onDidChangeQueue === 'function') {
       this.subscriptions.push({

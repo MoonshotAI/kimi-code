@@ -135,7 +135,7 @@ test('keeps /btw side-question requests on the main conversation prefix for rest
     expect(btwHandle).toBeDefined();
     const btwLoop = btwHandle!.accessor.get(IAgentLoopService);
     model.lane('subagent').script(say(`${alias} side reply`));
-    const prompt = btwLoop.submit({
+    const prompt = await btwLoop.submit({
       role: 'user',
       content: [{ type: 'text', text: `side question ${index}` }],
     });

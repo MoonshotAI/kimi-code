@@ -19,7 +19,6 @@ export type {
   TurnTrigger,
 } from '@moonshot-ai/core/loop/index';
 export {
-  isTurnStartingBlocked,
   turnOutcomeReason,
   turnStartingBlockedError,
   type TurnEndReason,

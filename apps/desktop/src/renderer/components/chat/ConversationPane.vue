@@ -815,14 +815,6 @@ const turnFailed = computed<boolean>(
     turns.value.length > 0,
 );
 
-const emptyTurnBlocked = computed<boolean>(
-  () =>
-    turnEnd.value?.outcome === 'failed' &&
-    turnEnd.value.end_reason === 'blocked' &&
-    !props.working &&
-    !turnActive.value,
-);
-
 async function handleResumeTurn(): Promise<void> {
   if (!gateSubmit()) return;
   followAfterUserAction();
@@ -1093,7 +1085,6 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
               <HostNotice class="empty-host-notice" :host-id="activeHostId" />
               <KimiMascotPeek ref="mascotRef" class="ws-mascot" />
             </div>
-            <TurnFailedCard v-if="emptyTurnBlocked && !starting" class="empty-turn-failed" :error="turnError" />
             <Composer
               ref="emptyComposerRef"
               :interrupt-armed="escInterruptArmed"
@@ -1517,14 +1508,6 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
   width: min(304px, 62vw);
 }
 .empty-composer { padding-top: 0; }
-.empty-turn-failed {
-  margin: 0 var(--dock-inline-right, 16px) var(--space-2) var(--dock-inline-left, 16px);
-}
-@media (max-width: 640px) {
-  .empty-turn-failed {
-    margin-inline: var(--dock-inline-left, max(12px, var(--safe-left))) var(--dock-inline-right, max(12px, var(--safe-right)));
-  }
-}
 .empty-host-notice {
   flex: 0 1 auto;
   min-width: 0;

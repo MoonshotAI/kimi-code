@@ -12,7 +12,7 @@ import { mergeUsagePatch, toPublicUsage, type TokenUsage } from '@moonshot-ai/co
 import type { Loop, LoopEmitted, StepStartingEvent, TurnOutcome } from '@moonshot-ai/core/loop/index';
 
 import type { AgentActivityTurnSnapshot, LoopRunResult, LoopSnapshot, TurnResult } from './loop';
-import { isTurnStartingBlocked, stepStopReason } from './outcome';
+import { stepStopReason } from './outcome';
 
 const MAX_STEP_SIGNAL_LISTENERS = 64;
 
@@ -47,7 +47,6 @@ export interface ActiveTurnRuntime {
 export type TurnRuntimeTransition =
   | { readonly kind: 'settled'; readonly turn: ActiveTurnRuntime; readonly result: TurnResult }
   | { readonly kind: 'dropped'; readonly turnId: number }
-  | { readonly kind: 'blocked'; readonly outcome: Extract<TurnOutcome, { type: 'blocked' }> }
   | undefined;
 
 export interface TurnRuntimeOptions {
@@ -292,10 +291,6 @@ export class AgentTurnRuntime {
       if (turn !== undefined) {
         this.endingTurn = undefined;
         const outcome = event.outcome;
-        if (isTurnStartingBlocked(outcome)) {
-          this.clearActive();
-          return { kind: 'blocked', outcome };
-        }
         if (!this.options.isGatePassed(event.turnId)) {
           this.clearActive();
           return { kind: 'dropped', turnId: event.turnId };
@@ -305,7 +300,6 @@ export class AgentTurnRuntime {
         this.clearActive();
         return { kind: 'settled', turn, result };
       }
-      if (isTurnStartingBlocked(event.outcome)) return { kind: 'blocked', outcome: event.outcome };
       return undefined;
     }
     return undefined;

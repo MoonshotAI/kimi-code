@@ -309,7 +309,7 @@ describe('progressive tool disclosure end-to-end', () => {
       agent.configure({ modelCapabilities: DISCLOSURE_CAPABILITIES });
 
       const loop = agent.get(IAgentLoopService);
-      const { id } = loop.submit({
+      const { id } = await loop.submit({
         role: 'user',
         content: [{ type: 'text', text: 'use the server tool' }],
       });

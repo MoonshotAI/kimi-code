@@ -328,7 +328,7 @@ export const sessionPromptPredictionService = Object.assign(
       if (!isEnabled()) return;
       if (bootstrap.args.nonInteractive === true) return;
       if (event.outcome.type !== 'done') return;
-      if (envelope.turn !== undefined && (envelope.turn.startBlocked || !envelope.turn.gatePassed)) return;
+      if (envelope.turn !== undefined && !envelope.turn.gatePassed) return;
       if (event.continuation === 'turn') return;
       const scope = resolveScope();
       if (scope === undefined || !idle(scope.loop.snapshot(), activity.state())) return;

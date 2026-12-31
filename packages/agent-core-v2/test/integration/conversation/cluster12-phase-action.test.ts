@@ -119,10 +119,9 @@ describe('Cluster 1 — turn.starting & message.appending phase × action', () =
         },
       } as HookRegistration<LoopHooks>);
       try {
-        if (verdict === 'block') model.script(say('Answer follow-up.'));
-        else model.script(say('Answer one.'), say('Answer two.'));
+        model.script(say('Answer one.'), say('Answer two.'));
         if (verdict === 'block') {
-          // Hold turn.starting for p0 only until entered, then let it block; p1 is submitted after Turn 0 ends so it is a true next turn.
+          // Hold turn.starting for p0 until entered, then release with an ignored blocked verdict; p1 follows as a true next turn.
           const ended0 = ctx.untilTurnEnd();
           void ctx.rpc.prompt({ input: text('gated prompt'), promptId: 'p0' });
           await entered.promise;
@@ -150,7 +149,7 @@ describe('Cluster 1 — turn.starting & message.appending phase × action', () =
         const outcomeObserved = verdict === 'rewrite'
           ? firstRequest.userTextsSinceReply.includes('rewritten prompt') && !firstRequest.userTextsSinceReply.includes('gated prompt')
           : verdict === 'block'
-            ? !firstRequest.userTextsSinceReply.includes('gated prompt')
+            ? firstRequest.userTextsSinceReply.includes('gated prompt') && followUpRequests.at(-1)!.userTextsSinceReply.includes('queued follow-up')
             : firstRequest.rawBody.includes('[hook failed] turn.starting: matrix hook boom');
         expect(outcomeObserved).toBe(true);
         expect(loop.snapshot().queue).toEqual([]);

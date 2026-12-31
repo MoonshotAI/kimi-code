@@ -15,7 +15,7 @@ import type {
 import { RequestError } from '@agentclientprotocol/sdk';
 import { HookResult, McpServerStatusChanged, promptDisplayTextFromContentParts, toKimiErrorPayload, type IEventBus, type ISessionMediaStore, type PermissionMode, type SentPrompt, type TodoItem } from '@moonshot-ai/agent-core-v2';
 import type { LoopEmitted, TurnOutcome } from '@moonshot-ai/core/loop/index';
-import { retryErrorFields, turnOutcomeReason, turnStartingBlockedError, type LoopTurn, type TurnEndReason } from '@moonshot-ai/kimi-code-sdk/v2-host';
+import { retryErrorFields, turnOutcomeReason, type LoopTurn, type TurnEndReason } from '@moonshot-ai/kimi-code-sdk/v2-host';
 import {
   RPCError,
   type AgentEventPayloads,
@@ -106,7 +106,7 @@ function turnEndErrorOf(outcome: TurnOutcome): TurnEndError | undefined {
     return toKimiErrorPayload(outcome.error ?? new Error('Turn failed'));
   }
   if (outcome.type === 'blocked') {
-    return toKimiErrorPayload(turnStartingBlockedError(outcome.cause));
+    return { code: 'internal', message: outcome.cause.message ?? outcome.cause.reason };
   }
   return undefined;
 }
@@ -137,6 +137,14 @@ function isBlankText(block: ContentBlock): boolean {
 const CONTENT_REJECTION = /\brequest was rejected because it was considered high risk\b/i;
 const MISSING_MODEL_FAILURE = /Model (not set|".*" is not configured)/;
 const TURN_AGENT_BUSY_CODE = 'turn.agent_busy';
+const PROMPT_BLOCKED_CODE = 'prompt.blocked';
+
+function promptBlockedErrorCode(error: unknown): string | undefined {
+  const direct = (error as { readonly code?: unknown } | null | undefined)?.code;
+  if (direct === PROMPT_BLOCKED_CODE) return PROMPT_BLOCKED_CODE;
+  const details = (error as { readonly details?: { readonly code?: unknown } } | null | undefined)?.details;
+  return details?.code === PROMPT_BLOCKED_CODE ? PROMPT_BLOCKED_CODE : undefined;
+}
 const SESSION_OCCUPIED_CODE = 'session.occupied';
 const SESSION_FORK_BUSY_CODE = 'session.fork_active_turn';
 const SESSION_STALE_CODE = 'session.stale';
@@ -200,6 +208,9 @@ export function mapPromptLaunchError(error: unknown, sessionId: string): Request
       { code },
       SESSION_STALE_MESSAGE,
     );
+  }
+  if (promptBlockedErrorCode(error) === PROMPT_BLOCKED_CODE) {
+    return RequestError.invalidRequest({ code: PROMPT_BLOCKED_CODE }, message);
   }
   log.error('acp: prompt launch failed', {
     sessionId,
@@ -1038,6 +1049,10 @@ export class AcpSession {
             this.finishDriverTurn(driver, { stopReason: 'cancelled' }, undefined);
             return;
           }
+          if (promptBlockedErrorCode(error) === PROMPT_BLOCKED_CODE) {
+            this.finishDriverTurn(driver, { stopReason: 'refusal' }, toKimiErrorPayload(error));
+            return;
+          }
           this.settleDriver(driver, () => { reject(mapPromptLaunchError(error, this.sessionId)); });
         },
       );
@@ -1267,8 +1282,7 @@ export class AcpSession {
           !driver.settled &&
           driver.turnId === event.turnId &&
           turn !== undefined &&
-          !turn.gatePassed &&
-          !turn.startBlocked
+          !turn.gatePassed
         ) {
           if (turn.promptIds.includes(driver.promptId)) {
             this.finishDriverTurn(driver, { stopReason: 'cancelled' }, undefined);

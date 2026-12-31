@@ -522,7 +522,8 @@ it('a message stopped by a hook leaves the goal as it was', async () => {
     fireAndForgetTrigger: async () => [],
   }));
   await goals().createGoal({ objective: 'work' });
-  await ask();
+  await expect(send()).rejects.toMatchObject({ code: 'prompt.blocked' });
+  await settled();
   expect(model().requests('main')).toHaveLength(0);
   expect(goal()).toMatchObject({ status: 'active', turnsUsed: 0 });
   await ask(updateGoal('complete'), say('Done.'));

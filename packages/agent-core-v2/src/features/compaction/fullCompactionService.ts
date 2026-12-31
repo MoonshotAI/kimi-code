@@ -237,7 +237,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     this._register(onLoopTurnStarted(this.eventBus, (turn) => this.resetForTurnOnce(turn.id)));
     this._register(onLoopEvent(this.eventBus, 'turn.ended', (_event, envelope) => {
       const view = envelope.turn;
-      if (view === undefined || view.startBlocked || !view.gatePassed) return;
+      if (view === undefined || !view.gatePassed) return;
       this.activeTurnId = undefined;
       this.resetTurnId = undefined;
     }));

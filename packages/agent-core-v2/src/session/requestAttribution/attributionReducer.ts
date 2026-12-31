@@ -74,7 +74,6 @@ interface OpenTurn {
   readonly turnId: number;
   trigger: CoreTurnTrigger;
   promptOnly: boolean;
-  startBlocked: boolean;
   readonly steps: Map<number, ObservedStep>;
   currentStep?: ObservedStep;
   parentStep?: ObservedStep;
@@ -126,7 +125,6 @@ function openTurnOf(state: AttributionState, agentId: string, turnId: number): O
     turnId,
     trigger: 'normal',
     promptOnly: false,
-    startBlocked: false,
     steps: new Map(),
   };
   state.openTurns.set(agentId, created);
@@ -204,7 +202,6 @@ export function reduceAttribution(
     const turn = openTurnOf(state, agentId, event.turnId);
     turn.trigger = event.trigger;
     turn.promptOnly = event.type === 'turn.started' && event.promptOnly === true;
-    turn.startBlocked = false;
     return;
   } else if (event.type === 'step.started') {
     const meta = agentMeta(state, agentId);
@@ -313,9 +310,7 @@ export function reduceAttribution(
     const existing = state.openTurns.get(agentId);
     const turn = existing !== undefined && existing.turnId === event.turnId ? existing : undefined;
     const aborted = event.outcome.type === 'aborted';
-    const startBlocked = event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting';
-    if (turn !== undefined && startBlocked) turn.startBlocked = true;
-    const summary = summarizeTurn(turn, aborted, turn?.promptOnly === true, startBlocked);
+    const summary = summarizeTurn(turn, aborted, turn?.promptOnly === true);
     const byTurn = settledByTurn(state, agentId);
     if (!byTurn.has(event.turnId)) {
       byTurn.set(event.turnId, {
@@ -397,10 +392,9 @@ export function summarizeTurn(
   turn: OpenTurn | undefined,
   aborted: boolean,
   promptOnly: boolean,
-  startBlocked: boolean,
 ): TurnSummary {
   if (turn === undefined) return {};
-  const suppressTerminal = aborted || promptOnly || startBlocked;
+  const suppressTerminal = aborted || promptOnly;
   const requestId = suppressTerminal ? undefined : turn.maxStepWithLlmEnded?.requestId;
   const modelSteps = expandModelSteps(turn);
   const replyModel = !suppressTerminal &&
@@ -439,7 +433,7 @@ export function turnSummaryOf(state: AttributionState, agentId: string, turnId: 
   }
   const open = state.openTurns.get(agentId);
   if (open === undefined || open.turnId !== turnId) return undefined;
-  const summary = summarizeTurn(open, false, open.promptOnly, open.startBlocked);
+  const summary = summarizeTurn(open, false, open.promptOnly);
   if (summary.requestId === undefined && summary.replyModel === undefined && summary.modelSteps === undefined) {
     return undefined;
   }

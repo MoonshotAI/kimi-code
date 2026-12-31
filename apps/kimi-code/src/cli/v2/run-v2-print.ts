@@ -683,19 +683,10 @@ async function runNativeTurn(
         event.turnId === turnId &&
         envelope.turn !== undefined &&
         !envelope.turn.gatePassed &&
-        !envelope.turn.startBlocked &&
         !envelope.turn.promptIds.includes(promptId) &&
         loop.promptSnapshot(promptId)?.state === 'pending'
       ) {
         turnId = undefined;
-        return;
-      }
-      if (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') {
-        failTurnOutcome(new Error(
-          event.outcome.cause.reason === 'blocked'
-            ? 'Prompt hook blocked the request.'
-            : 'Prompt turn could not be started',
-        ));
         return;
       }
       if (!sawOutputStep && (event.outcome.type === 'blocked' || event.outcome.type === 'failed')) {
@@ -727,11 +718,21 @@ async function runNativeTurn(
   });
   try {
     await loop.ready();
-    loop.submit({
-      role: 'user',
-      content: [{ type: 'text', text: prompt }],
-      attributes: { promptId, origin: { kind: 'user' } },
-    });
+    try {
+      await loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: prompt }],
+        attributes: { promptId, origin: { kind: 'user' } },
+      });
+    } catch (error) {
+      if (isError2(error) && error.code === ErrorCodes.PROMPT_BLOCKED) {
+        failTurnOutcome(new Error('Prompt hook blocked the request.'));
+      } else if (error instanceof Error && error.name === 'AbortError') {
+        finishTurnOutcome({ type: 'cancelled', steps: 0, reason: error });
+      } else {
+        failTurnOutcome(error instanceof Error ? error : new Error(String(error)));
+      }
+    }
     const result = await turnOutcome;
 
     writer.flushAssistant();
@@ -1012,7 +1013,7 @@ export function shouldRecordPrintTurnEnding(
   envelope: Pick<AgentLoopEvent, 'event' | 'turn'>,
 ): envelope is Pick<AgentLoopEvent, 'turn'> & { readonly event: Extract<LoopEmitted, { type: 'turn.ended' }> } {
   if (envelope.event.type !== 'turn.ended') return false;
-  return envelope.turn === undefined || envelope.turn.startBlocked || envelope.turn.gatePassed;
+  return envelope.turn === undefined || envelope.turn.gatePassed;
 }
 
 export interface PrintTurnEndings {

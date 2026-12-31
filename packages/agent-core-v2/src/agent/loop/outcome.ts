@@ -23,16 +23,12 @@ export interface TurnEndedFacts {
   readonly requestId?: string;
 }
 
-export function isTurnStartingBlocked(outcome: TurnOutcome): outcome is Extract<TurnOutcome, { type: 'blocked' }> {
-  return outcome.type === 'blocked' && outcome.at === 'turn.starting';
-}
-
 export function isRecordedTurnEndedEnvelope(
   event: Extract<LoopEmitted, { type: 'turn.ended' }>,
   turn: LoopTurn | undefined,
 ): boolean {
   if (turn?.id !== event.turnId) return false;
-  return isTurnStartingBlocked(event.outcome) || turn.gatePassed;
+  return turn.gatePassed;
 }
 
 export function stepStopReason(outcome: StepOutcome): string | undefined {
@@ -91,16 +87,6 @@ export function turnEndedFactsOf(
     };
   }
   if (outcome.type === 'blocked') {
-    if (outcome.at === 'turn.starting') {
-      const blocked = outcome.cause.reason === 'blocked';
-      return {
-        turnId: event.turnId,
-        reason: blocked ? 'blocked' : 'failed',
-        error: toKimiErrorPayload(turnStartingBlockedError(outcome.cause)),
-        interruptReason: blocked ? 'blocked' : 'error',
-        ...timing,
-      };
-    }
     const failure = new Error2(CoreErrors.codes.INTERNAL, outcome.cause.message ?? outcome.cause.reason);
     return {
       turnId: event.turnId,

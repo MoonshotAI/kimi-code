@@ -1373,7 +1373,7 @@ export async function runHarnessTurn(turnReq, ctx, control) {
     const lifecycle = liveHandle!.accessor.get(IAgentLifecycleService);
     await lifecycle.create({ agentId: 'sub_worker', binding: { profile: DEFAULT_AGENT_PROFILE_NAME, model: 'custom-backend-harness/harness-pro' } });
     const subLoop = lifecycle.handleOf('sub_worker')!.accessor.get(IAgentLoopService);
-    subLoop.submit({ role: 'user', content: [{ type: 'text', text: 'Subagent isolated turn' }] });
+    void subLoop.submit({ role: 'user', content: [{ type: 'text', text: 'Subagent isolated turn' }] });
     await subLoop.settled();
 
     const traces = (await readFile(backendTraceFile, 'utf8'))

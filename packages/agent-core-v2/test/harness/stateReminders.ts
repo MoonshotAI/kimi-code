@@ -59,7 +59,7 @@ export async function runSubagentReminderTurn(
   }
   const loop = lifecycle.handleOf(agentId)!.accessor.get(IAgentLoopService);
   model.lane('subagent').script(say('child ok'));
-  const { id } = loop.submit({
+  const { id } = await loop.submit({
     role: 'user',
     content: [{ type: 'text', text: 'inspect workspace' }],
     attributes: { origin: { kind: 'user' } },

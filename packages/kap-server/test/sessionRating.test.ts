@@ -106,7 +106,7 @@ class RatingClient {
     const withId = { ...message, attributes: { ...message.attributes, promptId } };
     const turn: AgentLoopEvent['turn'] = {
       id: turnId, kind: 'prompt', trigger: 'normal', step: 1, bypassMaxSteps: false, promptOnly: false,
-      pending: [], starting: false, startBlocked: false, gatePassed: true,
+      pending: [], starting: false, gatePassed: true,
       promptIds: [promptId], headPromptId: promptId, origin, message: withId,
     };
     const emit = (event: AgentLoopEvent['event'], time?: number) => {

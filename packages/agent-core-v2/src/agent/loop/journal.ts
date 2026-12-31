@@ -10,10 +10,8 @@ import { dehydrateLoopJournalRecord } from '#/wire/dehydrate';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
 import type { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import {
-  isTurnStartingBlocked,
   stepStopReason,
   turnOutcomeReason,
-  turnStartingBlockedError,
 } from '#/agent/loop/outcome';
 import { stepFinishReason } from '#/wire/stepFinishReason';
 import { ContextAppendMessage, ContextClear } from '#/agent/contextMemory/contextFoldEvents';
@@ -76,9 +74,7 @@ function origin(entry: UserMessage): PromptOrigin {
 }
 
 function standaloneTurnError(outcome: TurnOutcome): KimiErrorPayload | undefined {
-  if (outcome.type === 'failed') return outcome.error === undefined ? undefined : toKimiErrorPayload(outcome.error);
-  if (!isTurnStartingBlocked(outcome)) return undefined;
-  return toKimiErrorPayload(turnStartingBlockedError(outcome.cause));
+  return outcome.type === 'failed' && outcome.error !== undefined ? toKimiErrorPayload(outcome.error) : undefined;
 }
 
 function toolArguments(
@@ -137,11 +133,10 @@ export class LoopJournal implements IDisposable {
     durationMs: number,
     requestId: string | undefined,
   ): Promise<void> {
-    if (!isTurnStartingBlocked(event.outcome)) this.writeTurnPrompt();
-    const promptIds = this.unrecordedPromptIds(event);
+    this.writeTurnPrompt();
     this.turn = undefined;
     if (this.dispatcher === undefined) {
-      this.writeStandaloneTurnEnded(event, promptIds);
+      this.writeStandaloneTurnEnded(event);
       return this.wire.settled();
     }
     const summary = this.commit?.attribution.turnSummary(this.agentId, event.turnId);
@@ -163,7 +158,6 @@ export class LoopJournal implements IDisposable {
     if (replyModel !== undefined) record['replyModel'] = replyModel;
     if (modelSteps !== undefined) record['modelSteps'] = modelSteps;
     if (event.continuation !== undefined) record['continuation'] = event.continuation;
-    if (promptIds !== undefined) record['promptIds'] = promptIds;
     this.write(record);
     return this.wire.settled();
   }
@@ -370,10 +364,9 @@ export class LoopJournal implements IDisposable {
           this.turn = undefined;
           return;
         }
-        if (!isTurnStartingBlocked(event.outcome)) this.writeTurnPrompt();
-        const promptIds = this.unrecordedPromptIds(event);
+        this.writeTurnPrompt();
         this.turn = undefined;
-        this.writeStandaloneTurnEnded(event, promptIds);
+        this.writeStandaloneTurnEnded(event);
         return;
       }
       case 'context.settled':
@@ -503,32 +496,22 @@ export class LoopJournal implements IDisposable {
     turn.recorded = true;
   }
 
-  private unrecordedPromptIds(event: Extract<LoopEmitted, { type: 'turn.ended' }>): readonly string[] | undefined {
-    const turn = this.turn;
-    if (turn === undefined || turn.recorded || turn.trigger !== 'normal' || !isTurnStartingBlocked(event.outcome)) return undefined;
-    return turn.promptIds.slice(0, 1);
-  }
-
   private turnId = 0;
   private lastStopReason: string | undefined;
 
   private writeStandaloneTurnEnded(
     event: Extract<LoopEmitted, { type: 'turn.ended' }>,
-    promptIds: readonly string[] | undefined,
   ): void {
     const record: WireRecord = {
       type: 'turn.ended',
       agentId: this.agentId,
       turnId: event.turnId,
-      reason: isTurnStartingBlocked(event.outcome) && event.outcome.cause.reason !== 'blocked'
-        ? 'failed'
-        : turnOutcomeReason(event.outcome),
+      reason: turnOutcomeReason(event.outcome),
       error: standaloneTurnError(event.outcome),
       durationMs: event.durationMs,
       stopReason: this.lastStopReason,
       requestId: this.commit?.attribution.turnSummary(this.agentId, event.turnId)?.requestId,
       continuation: event.continuation,
-      ...(promptIds === undefined ? {} : { promptIds }),
     };
     this.write(record['requestId'] === undefined
       ? Object.fromEntries(Object.entries(record).filter(([key]) => key !== 'requestId')) as WireRecord

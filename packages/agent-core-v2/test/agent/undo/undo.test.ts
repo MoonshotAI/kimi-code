@@ -216,11 +216,11 @@ describe('AgentConversationUndoService', () => {
       },
     });
     model().script(say('system result'));
-    const turn = submitPromptTurn(loop, {
+    const { turn } = await submitPromptTurn(loop, {
       role: 'user',
       content: [{ type: 'text', text: 'system work' }],
       attributes: { origin: { kind: 'system_trigger', name: 'test' } as PromptOrigin },
-    }).turn;
+    });
     await didStart;
     const history = ctx.context.messages();
 
@@ -521,7 +521,7 @@ describe('AgentConversationUndoService', () => {
         },
       });
       const runTurn = async (count: number) => {
-        const { turn } = submitPromptTurn(ctx.get(IAgentLoopService), {
+        const { turn } = await submitPromptTurn(ctx.get(IAgentLoopService), {
           role: 'user',
           content: [
             { type: 'text', text: 'describe the images' },
@@ -565,7 +565,7 @@ describe('AgentConversationUndoService', () => {
       text: string,
     ): Promise<number | undefined> => {
       model().script(say(`answer to ${text}`));
-      const { turn } = submitPromptTurn(target.get(IAgentLoopService), {
+      const { turn } = await submitPromptTurn(target.get(IAgentLoopService), {
         role: 'user',
         content: [{ type: 'text', text }],
         attributes: { origin: { kind: 'user' } },
@@ -621,15 +621,15 @@ describe('AgentConversationUndoService', () => {
     const loop = ctx.get(IAgentLoopService);
 
     model().script(say('a1'));
-    const userTurn = submitPromptTurn(loop, {
+    const { turn: userTurn } = await submitPromptTurn(loop, {
       role: 'user',
       content: [{ type: 'text', text: 'u1' }],
       attributes: { origin: { kind: 'user' } },
-    }).turn;
+    });
     await expect(userTurn.result).resolves.toMatchObject({ type: 'completed' });
 
     model().script(say('cron done'));
-    const cronTurn = submitPromptTurn(loop, {
+    const { turn: cronTurn } = await submitPromptTurn(loop, {
       role: 'user',
       content: [{ type: 'text', text: 'cron work' }],
       attributes: { origin: {
@@ -640,7 +640,7 @@ describe('AgentConversationUndoService', () => {
         coalescedCount: 0,
         stale: false,
       } as PromptOrigin },
-    }).turn;
+    });
     await expect(cronTurn.result).resolves.toMatchObject({ type: 'completed' });
 
     let fromTurnId: number | undefined;

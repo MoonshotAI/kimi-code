@@ -191,15 +191,18 @@ it('a script reads each message first: it can refuse it or add to it, and a fail
     hook('UserPromptSubmit', `print('Half a note.'); hang();`, 'Slow'),
     hook('TurnStarted'), hook('Stop'), hook('StopFailure'), hook('Interrupt'),
   ]);
-  await ask('My password is moon.');
-  await ask('silently');
+  await expect(send('My password is moon.')).rejects.toMatchObject({ code: 'prompt.blocked' });
+  await expect(send('silently')).rejects.toMatchObject({ code: 'prompt.blocked' });
+  await settled();
   expect(model().requests()).toHaveLength(0);
   await ask('Which branch?', say('main.'));
   await ask('Thanks.', say('Sure.'));
   await notes(10);
-  await send('Slow question.');
+  const slow = send('Slow question.');
+  const stoppedSlow = expect(slow).rejects.toMatchObject({ name: 'AbortError' });
   await atWork(10);
   await session.rpc.cancel({});
+  await stoppedSlow;
   await settled();
   await ask('Never mind.', say('Fine.'));
 
@@ -270,8 +273,9 @@ it('a Stop script can ask for one more turn, and only an answer nobody interrupt
     submitted(text('Filter.')), turn(4, 'Filter.'),
     submitted(text('Stop me.')), turn(5, 'Stop me.'), { ...told('Interrupt', title), turn_id: 5, reason: 'cancelled' },
     submitted(text('One?')), turn(6, 'One?'),
+    submitted(text('Two?'), image),
     { ...told('UserPromptQueued', title), prompt_id: two!.id, prompt: [text('Two?'), image], queue_length: 1 },
-    submitted(text('Two?'), image), turn(7, 'Two?'), stop(7, 1, 'Two.'),
+    turn(7, 'Two?'), stop(7, 1, 'Two.'),
   ]);
 });
 
@@ -380,8 +384,12 @@ it('a rule just saved already applies to the next message, the next command and 
     await use(rules);
   };
   await save(hook('UserPromptSubmit', `refuse('Remove the password first.');`, 'password'));
-  await send('My password is moon.');
+  const pending = send('My password is moon.');
+  const blocked = expect(pending).rejects.toMatchObject({ code: 'prompt.blocked', message: 'Remove the password first.' });
+  await vi.waitFor(() => { expect(read).toHaveBeenCalled(); }, WAIT);
+  expect(model().requests()).toHaveLength(0);
   loading.resolve();
+  await blocked;
   await settled();
   expect(model().requests()).toHaveLength(0);
 

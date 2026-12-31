@@ -282,7 +282,7 @@ export function defineKlientConformance(
           .create({ agentId: 'main' });
         const mainHandle = parentHandle.accessor.get(IAgentLifecycleService).handleOf(main.agentId)!;
         const loop = mainHandle.accessor.get(IAgentLoopService);
-        loop.submit({
+        void loop.submit({
           role: 'user',
           content: [{ type: 'text', text: 'fork through this turn' }],
           attributes: { origin: { kind: 'user' } },

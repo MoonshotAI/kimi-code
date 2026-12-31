@@ -44,20 +44,17 @@ describe('turnEndedFactsOf', () => {
     });
   });
 
-  it('maps turn.starting hook blocks to blocked with prompt.blocked and no requestId', () => {
+  it('maps step.starting hook blocks to failed with internal error and keeps requestId', () => {
     expect(turnEndedFactsOf(
-      { type: 'turn.ended', turnId: 6, outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked', message: 'no' } } },
-      'req_ignored',
+      { type: 'turn.ended', turnId: 6, outcome: { type: 'blocked', at: 'step.starting', cause: { by: 'hook', reason: 'blocked', message: 'no' } } },
+      'req_6',
     )).toMatchObject({
       turnId: 6,
-      reason: 'blocked',
-      interruptReason: 'blocked',
-      error: { code: ErrorCodes.PROMPT_BLOCKED, message: 'no' },
+      reason: 'failed',
+      interruptReason: 'error',
+      requestId: 'req_6',
+      error: { code: ErrorCodes.INTERNAL, message: 'no' },
     });
-    expect('requestId' in turnEndedFactsOf(
-      { type: 'turn.ended', turnId: 6, outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked' } } },
-      'req_ignored',
-    )).toBe(false);
   });
 });
 
@@ -92,18 +89,13 @@ describe('isRecordedTurnEndedEnvelope', () => {
     promptOnly: false,
     pending: [],
     starting: false,
-    startBlocked: false,
     gatePassed: true,
     promptIds: [],
     ...overrides,
   });
 
-  it('accepts gate-passed and turn.starting-blocked turns and drops unstarted turns', () => {
+  it('accepts gate-passed turns and drops unstarted turns', () => {
     expect(isRecordedTurnEndedEnvelope({ type: 'turn.ended', turnId: 2, outcome: { type: 'done' } }, turnView())).toBe(true);
-    expect(isRecordedTurnEndedEnvelope(
-      { type: 'turn.ended', turnId: 2, outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked' } } },
-      turnView({ starting: true, startBlocked: true, gatePassed: false }),
-    )).toBe(true);
     expect(isRecordedTurnEndedEnvelope(
       { type: 'turn.ended', turnId: 2, outcome: { type: 'aborted', reason: userCancellationReason() } },
       turnView({ starting: true, gatePassed: false }),

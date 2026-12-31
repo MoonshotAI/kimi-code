@@ -13,7 +13,6 @@ import {
   type TurnAttributionSummary,
 } from '@moonshot-ai/agent-core-v2';
 import { isUserPromptSubmitHookPart } from '@moonshot-ai/agent-core-v2/agent/contextMemory/hookParts';
-import { isTurnStartingBlocked, turnStartingBlockedError } from '@moonshot-ai/agent-core-v2/agent/loop/outcome';
 import { abortError, isUserCancellation } from '@moonshot-ai/agent-core-v2/_base/utils/abort';
 import { toErrorMessage } from '@moonshot-ai/agent-core-v2/_base/errors/errorMessage';
 import {
@@ -453,8 +452,7 @@ export function subscribeLegacyTurnEvents(
       }
       case 'turn.ended': {
         if (pendingTurnId === event.turnId && activeTurnId === undefined) {
-          const blockedAtStart = isTurnStartingBlocked(event.outcome);
-          if (!blockedAtStart && envelope.turn?.gatePassed !== true) {
+          if (envelope.turn?.gatePassed !== true) {
             pendingTurnId = undefined;
             turnMessage = undefined;
             turnTrigger = undefined;
@@ -463,17 +461,9 @@ export function subscribeLegacyTurnEvents(
             promptOnlyPending = false;
             return;
           }
-          if (promptOnlyPending || !blockedAtStart) {
-            const trigger = turnTrigger ?? 'normal';
-            emitPrompt(envelope, event.turnId, trigger, trigger === 'continue' ? undefined : turnMessage);
-          }
-          emitStart(
-            envelope,
-            event.turnId,
-            promptOnlyPending || !blockedAtStart ? turnMessage : undefined,
-            blockedAtStart ? undefined : turnOrigin,
-            blockedAtStart ? (envelope.turn !== undefined ? envelope.turn.promptIds[0] : turnPromptId) : turnPromptId,
-          );
+          const trigger = turnTrigger ?? 'normal';
+          emitPrompt(envelope, event.turnId, trigger, trigger === 'continue' ? undefined : turnMessage);
+          emitStart(envelope, event.turnId, turnMessage, turnOrigin, turnPromptId);
         }
         if (pendingTurnId === event.turnId) {
           pendingTurnId = undefined;
@@ -593,17 +583,6 @@ function fallbackTurnEnded(
       ...shared,
       reason: 'completed',
       ...(stopReason === undefined ? {} : { stopReason }),
-    };
-  }
-  if (outcome.type === 'blocked' && outcome.at === 'turn.starting') {
-    const blocked = outcome.cause.reason === 'blocked';
-    const failure = turnStartingBlockedError(outcome.cause);
-    return {
-      ...shared,
-      reason: blocked ? 'blocked' : 'failed',
-      error: toKimiErrorPayload(failure) as TurnErrorPayload,
-      interruptReason: blocked ? 'blocked' : turnInterruptReasonOf(failure),
-      promptIds: [...promptIds],
     };
   }
   const failure = outcome.type === 'failed'

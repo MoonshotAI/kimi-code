@@ -144,7 +144,7 @@ it('telemetry tells how each turn left the todo list', async () => {
   await ask(session, httpError(400, { message: 'Bad request.' }));
 
   blockNext = true;
-  await prompt(session);
+  await expect(prompt(session)).rejects.toMatchObject({ code: 'prompt.blocked' });
   model().script(held('after the blocked prompt', todoList([])), say('Cleared.'));
   await prompt(session);
   await model().hold('after the blocked prompt').reached();

@@ -44,7 +44,7 @@ test('only the explicitly trusted tool skips review when reading mcp.json from d
   const loop = agent.get(IAgentLoopService);
   model.script(call('mcp__docs__lookup', {}), call('mcp__docs__write', {}), say('Done.'));
   model.lane('side').script(say(JSON.stringify({ decision: 'deny', risk: 'high', reason: 'Blocked write.' })));
-  loop.submit({ role: 'user', content: [{ type: 'text', text: 'Look up the document.' }] });
+  void loop.submit({ role: 'user', content: [{ type: 'text', text: 'Look up the document.' }] });
   await loop.settled();
   expect(model.requests('side')).toHaveLength(1);
   expect(model.requests('main').at(-1)!.texts('tool')).toEqual([

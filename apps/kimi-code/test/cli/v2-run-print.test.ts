@@ -1449,26 +1449,15 @@ describe('runV2Print', () => {
     expect(disposeOrder).toBeGreaterThan(flushOrder!);
   });
 
-  it('rejects with the hook-blocked message when the turn is blocked at turn.starting after turn.started', async () => {
+  it('rejects with the hook-blocked message when the pre-enqueue hook blocks the prompt', async () => {
     const stdout = writer();
     const stderr = writer();
-    const { app, agentServices, emitCoreEvent } = makeFakeHarness();
+    const { app, agentServices } = makeFakeHarness();
 
     const promptService = agentServices.get(IAgentLoopService) as {
       submit: ReturnType<typeof vi.fn>;
     };
-    promptService.submit.mockImplementationOnce((input?: { attributes?: { promptId?: string } }) => {
-      const promptId = input?.attributes?.promptId ?? 'p1';
-      queueMicrotask(() => {
-        emitCoreEvent({ type: 'turn.started', turnId: 0, trigger: 'normal', promptIds: [promptId] });
-        emitCoreEvent({
-          type: 'turn.ended',
-          turnId: 0,
-          outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
-        });
-      });
-      return { id: promptId, acceptedAs: 'turn' as const };
-    });
+    promptService.submit.mockRejectedValueOnce(new Error2(ErrorCodes.PROMPT_BLOCKED, 'blocked by policy'));
 
     mocks.bootstrap.mockReturnValue({ app });
     mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });

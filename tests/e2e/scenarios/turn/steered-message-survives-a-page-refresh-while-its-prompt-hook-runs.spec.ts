@@ -12,7 +12,7 @@ if (JSON.parse(fs.readFileSync(0, 'utf8')).is_steer) {
 `;
 
 scenario(
-  'keeps a steered message in the conversation when the page is refreshed while its UserPromptSubmit hook runs',
+  'keeps a steered message out of the model while its UserPromptSubmit hook runs across a page refresh, and delivers and records it once the hook lets it through',
   {
     onlyOn: ['web'],
     reason: 'Only Web can reload the page while the same server keeps generating the response.',
@@ -29,12 +29,14 @@ scenario(
     await product.expectReply('Listing');
     await product.steer(steer);
     await product.reloadPage();
-    await product.expectTranscript(steer);
+    await product.expectTranscript(steer, 0);
     expect(model.requests('main'), '脚本放行之前，插话没有送给模型').toHaveLength(1);
 
     await workspace.write('gate', 'open\n');
     await product.waitIdle();
     await product.expectReply(answer);
+    await product.expectTranscript(steer);
+    await product.reloadPage();
     await product.expectTranscript(steer);
     const requests = model.requests('main');
     expect(requests.map((request) => request.state), '放行后插话中断正在输出的请求').toEqual(['aborted', 'finished']);

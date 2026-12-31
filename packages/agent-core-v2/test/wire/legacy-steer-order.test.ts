@@ -221,7 +221,7 @@ describe('legacy steer normalization ordering invariants', () => {
     ];
     expect(frameSummary(records).filter((f) => f['type'] === 'turn.ended')).toEqual([
       { type: 'turn.ended', turnId: 1, reason: 'done' },
-      { type: 'turn.ended', turnId: 2, reason: reason === 'cancelled' ? 'aborted' : reason },
+      { type: 'turn.ended', turnId: 2, reason: reason === 'cancelled' ? 'aborted' : reason === 'blocked' ? 'failed' : reason },
     ]);
   });
 

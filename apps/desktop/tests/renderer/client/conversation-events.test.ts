@@ -1060,92 +1060,42 @@ describe('conversation events in the client', () => {
     expect(h.hooks.useSessionActivity().working.value).toBe(false);
   });
 
-  describe('a steered message whose prompt script runs', () => {
-    const steer = (state?: 'checking' | 'refused') => ({ ...queuedInput('q1', 'steer'), ...(state === undefined ? {} : { steer: state }) });
+  describe('queued messages waiting to be steered', () => {
     const lined = (h: Awaited<ReturnType<typeof boot>>) => h.hooks.useQueuedPrompts().queued.value.map(({ id }) => id);
-    const checking = async () => {
+
+    it('keeps an admitted queued prompt in the queue and reconciles a direct steer item exactly once', async () => {
       const h = await boot();
       h.connected(true);
       h.startTurn('s1', 0, 'first', 'first');
-      h.queue('s1', [steer('checking')]);
-      expect(userTexts(h)).toEqual(['first', 'steer']);
-      return h;
-    };
-    const page = (h: Awaited<ReturnType<typeof boot>>, outcome?: ConversationOutcome) =>
-      h.frame('s1', { type: 'turns', turns: [h.header(0, outcome, 't0', { items: [opener('first', 'first')] })], has_more: false });
-
-    it('stays on screen of a page that did not send it, once, from the moment it is let in until the transcript has it', async () => {
-      const h = await checking();
-      h.queue('s1', []);
-      h.agentStatus('s1', 'running');
-      expect(userTexts(h)).toEqual(['first', 'steer']);
-
-      h.frame('s1', { type: 'item.ended', turn_id: 't0', item: { ...opener('q1', 'steer'), placement: 'steer' } });
-      expect(userTexts(h)).toEqual(['first', 'steer']);
-      h.endTurn('s1', 0);
-      expect(userTexts(h)).toEqual(['first', 'steer']);
-    });
-
-    it('stays on screen of a page that did not send it when the turn ends before the message starts the next one', async () => {
-      const h = await checking();
-      h.queue('s1', []);
-      h.endTurn('s1', 0, 'cancelled');
-      expect(userTexts(h)).toEqual(['first', 'steer']);
-
-      h.startTurn('s1', 1, 'q1', 'steer');
-      expect(userTexts(h)).toEqual(['first', 'steer']);
-    });
-
-    it('leaves a page that did not send it when somebody takes it back', async () => {
-      const h = await checking();
-      h.queue('s1', [], ['q1']);
-      expect(userTexts(h)).toEqual(['first']);
-    });
-
-    const steps = {
-      state: (h: Awaited<ReturnType<typeof boot>>) => h.agentStatus('s1', 'idle'),
-      queue: (h: Awaited<ReturnType<typeof boot>>) => h.queue('s1', []),
-      page: (h: Awaited<ReturnType<typeof boot>>) => page(h, 'cancelled'),
-    };
-    it.each([
-      ['state', 'queue', 'page'],
-      ['state', 'page', 'queue'],
-      ['page', 'state', 'queue'],
-    ] as const)('leaves the screen after a reconnect when the server no longer knows it (%s, %s, %s)', async (...order) => {
-      const h = await checking();
-      reconnect(h);
-      for (const step of order) steps[step](h);
-
-      expect(userTexts(h)).toEqual(['first']);
-      expect(lined(h)).toEqual([]);
-    });
-
-    it('stays on screen after a reconnect while the turn that takes it still runs', async () => {
-      const h = await checking();
-      reconnect(h);
-      h.agentStatus('s1', 'running');
-      h.queue('s1', []);
-      page(h);
-      expect(userTexts(h)).toEqual(['first', 'steer']);
-
-      h.endTurn('s1', 0);
-      h.startTurn('s1', 1, 'q1', 'steer');
-      expect(userTexts(h)).toEqual(['first', 'steer']);
-    });
-
-    it('is shown once after a reconnect while the script still runs, and in the queue when the server only has it waiting', async () => {
-      const h = await checking();
-      reconnect(h);
-      h.agentStatus('s1', 'running');
-      h.queue('s1', [steer('checking')]);
-      page(h);
-      expect(userTexts(h)).toEqual(['first', 'steer']);
-      expect(lined(h)).toEqual([]);
-
-      reconnect(h);
-      h.queue('s1', [steer()]);
+      h.queue('s1', [queuedInput('q1', 'waiting')]);
       expect(userTexts(h)).toEqual(['first']);
       expect(lined(h)).toEqual(['q1']);
+
+      h.queue('s1', [queuedInput('q1', 'waiting')]);
+      h.submitPrompt.mockImplementationOnce(async (_sid, input) => ({ promptId: input.promptId!, userMessageId: input.promptId!, acceptedAs: 'steer' }));
+      await expect(h.hooks.usePromptPipeline().steerPrompt(h.hooks.usePromptPipeline().createPromptEnvelope({ text: 'steer' }))).resolves.toBe('ok');
+      const steerId = h.sentPromptId(0);
+      expect(userTexts(h)).toEqual(['first', 'steer']);
+
+      h.frame('s1', { type: 'item.ended', turn_id: 't0', item: { ...opener(steerId, 'steer'), placement: 'steer' } });
+      const { promptStore } = await import('../../../src/renderer/client/stores/prompt');
+      expect(promptStore().optimisticMessagesBySession['s1']?.filter((m) => m.metadata?.['kimiWeb.promptId'] === steerId) ?? []).toEqual([]);
+      expect(userTexts(h).filter((t) => t === 'steer')).toHaveLength(1);
+    });
+
+    it('lists legacy checking/refused queue entries in the queue without putting them into the conversation', async () => {
+      const h = await boot();
+      h.connected(true);
+      h.startTurn('s1', 0, 'first', 'first');
+      for (const steer of ['checking', 'refused'] as const) {
+        h.queue('s1', [{ ...queuedInput('q1', 'steer'), steer }]);
+        expect(userTexts(h)).toEqual(['first']);
+        expect(lined(h)).toEqual(['q1']);
+      }
+
+      h.queue('s1', [], ['q1']);
+      expect(userTexts(h)).toEqual(['first']);
+      expect(lined(h)).toEqual([]);
     });
   });
 

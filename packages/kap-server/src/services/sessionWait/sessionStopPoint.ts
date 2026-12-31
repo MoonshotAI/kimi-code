@@ -179,12 +179,11 @@ class MainAgentWork {
           if (id !== undefined) stillLive.add(id);
         }
       }
-      const preserveNotify = view?.startBlocked === true && view.trigger === 'notify';
       for (const promptId of view?.promptIds ?? []) {
-        if (!preserveNotify && !stillLive.has(promptId)) this.received.delete(promptId);
+        if (!stillLive.has(promptId)) this.received.delete(promptId);
       }
       for (const promptId of this.turnPromptIds.get(event.turnId) ?? []) {
-        if (!preserveNotify && !stillLive.has(promptId)) this.received.delete(promptId);
+        if (!stillLive.has(promptId)) this.received.delete(promptId);
       }
       this.turnPromptIds.delete(event.turnId);
       if (this.activeTurnId === event.turnId) this.activeTurnId = undefined;

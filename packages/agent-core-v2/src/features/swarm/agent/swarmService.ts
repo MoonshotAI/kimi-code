@@ -33,7 +33,7 @@ export class AgentSwarmService extends Service implements IAgentSwarmService {
     this._register(
       onLoopEvent(eventBus, 'turn.ended', (_event, envelope) => {
         const view = envelope.turn;
-        if (view === undefined || view.startBlocked || !view.gatePassed) return;
+        if (view === undefined || !view.gatePassed) return;
         if (!this.shouldAutoExit) return;
         this.exit();
       }),

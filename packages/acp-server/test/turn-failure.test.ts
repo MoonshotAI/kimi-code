@@ -48,7 +48,7 @@ function emitAgentEvent(
     const promptIds = promptId === undefined ? [] : [promptId];
     const turn: LoopTurn = {
       id: turnId, kind: 'prompt', trigger: 'normal', step: 0, bypassMaxSteps: false, promptOnly: false,
-      pending: [], starting: false, startBlocked: false, gatePassed: true, promptIds,
+      pending: [], starting: false, gatePassed: true, promptIds,
       ...(promptId === undefined ? {} : { headPromptId: promptId }),
       ...(origin === undefined ? {} : { origin: origin as LoopTurn['origin'] }),
     };
@@ -75,11 +75,11 @@ function emitAgentEvent(
       : reason === 'cancelled'
         ? { type: 'aborted', reason: 'user' }
         : reason === 'blocked'
-          ? { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked', message: error?.message } }
+          ? { type: 'blocked', at: 'step.starting', cause: { by: 'hook', reason: 'blocked', message: error?.message } }
           : { type: 'failed', error: Object.assign(new Error(error?.message ?? 'failed'), { code: error?.code ?? 'internal' }) };
     const turn: LoopTurn = {
       id: turnId, kind: 'prompt', trigger: 'normal', step: 1, bypassMaxSteps: false, promptOnly: false,
-      pending: [], starting: false, startBlocked: reason === 'blocked', gatePassed: reason !== 'blocked', promptIds: [],
+      pending: [], starting: false, gatePassed: true, promptIds: [],
     };
     loop({ type: 'turn.ended', turnId, outcome, promptIds: [], ...(continuation === undefined ? {} : { continuation }) }, turn);
     return;
@@ -707,7 +707,7 @@ test('emits usage updates for every queued autonomous turn behind a slow prompt 
         expect(loop.snapshot()).toMatchObject({ state: 'idle', hasPendingRequests: false });
       });
       for (const text of ['Run the first goal step.', 'Run the second goal step.']) {
-        loop.submit({
+        void loop.submit({
           role: 'user',
           content: [{ type: 'text', text }],
           attributes: { origin: { kind: 'system_trigger' } },
@@ -1602,7 +1602,7 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
     const promptId = sentPromptId!;
     const turn: LoopTurn = {
       id: 8, kind: 'prompt', trigger: 'normal', step: 0, bypassMaxSteps: false, promptOnly: false,
-      pending: [], starting: true, startBlocked: false, gatePassed: false, promptIds: [promptId], headPromptId: promptId,
+      pending: [], starting: true, gatePassed: false, promptIds: [promptId], headPromptId: promptId,
       origin: { kind: 'user' },
     };
     agentListeners.get('agent.loop.event')?.({ type: 'agent.loop.event', agentId: 'main', time: Date.now(), event: { type: 'turn.started', turnId: 8, trigger: 'normal', promptIds: [promptId] }, turn });

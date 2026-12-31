@@ -67,12 +67,12 @@ describe('memory dispatcher specifics', () => {
       const turns: Record<number, NonNullable<AgentLoopEvent['turn']>> = {
         3: {
           id: 3, kind: 'resume', trigger: 'normal', step: 2, bypassMaxSteps: false, promptOnly: false,
-          pending: [], starting: false, startBlocked: false, gatePassed: true,
+          pending: [], starting: false, gatePassed: true,
           promptIds: ['p-resume'], headPromptId: 'p-resume', origin: resumed.attributes.origin, message: resumed,
         },
         4: {
           id: 4, kind: 'prompt', trigger: 'normal', step: 0, bypassMaxSteps: false, promptOnly: false,
-          pending: [], starting: false, startBlocked: true, gatePassed: false,
+          pending: [], starting: false, gatePassed: false,
           promptIds: ['p-block'], headPromptId: 'p-block',
         },
       };
@@ -86,7 +86,7 @@ describe('memory dispatcher specifics', () => {
       emit({
         type: 'turn.ended',
         turnId: 4,
-        outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked', message: 'no' } },
+        outcome: { type: 'aborted', reason: 'user_cancelled' },
       });
       await vi.waitFor(() => {
         expect(events.some((event) => event['type'] === 'turn.started' || event['type'] === 'turn.ended')).toBe(false);
@@ -99,8 +99,8 @@ describe('memory dispatcher specifics', () => {
         });
         expect(loopEvents[3]).toMatchObject({
           agentId: 'main',
-          event: { type: 'turn.ended', turnId: 4, outcome: { type: 'blocked' } },
-          turn: { id: 4, startBlocked: true, promptIds: ['p-block'] },
+          event: { type: 'turn.ended', turnId: 4, outcome: { type: 'aborted' } },
+          turn: { id: 4, gatePassed: false, promptIds: ['p-block'] },
         });
       });
     } finally {

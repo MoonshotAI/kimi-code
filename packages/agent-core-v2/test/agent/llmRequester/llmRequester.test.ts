@@ -295,7 +295,7 @@ describe('LLMRequester service migration coverage', () => {
         .handleOf(childContext.agentId)!
         .accessor.get(IAgentLoopService);
       const runChildTurn = async (text: string): Promise<void> => {
-        const { id } = childLoop.submit({
+        const { id } = await childLoop.submit({
           role: 'user',
           content: [{ type: 'text', text }],
           attributes: { origin: { kind: 'user' } },

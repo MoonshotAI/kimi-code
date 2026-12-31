@@ -59,8 +59,6 @@ export interface TurnEndingEvent {
   append(message: Message): void;
 }
 
-export type TurnStartingVerdict = { readonly type: 'blocked'; readonly cause: Cause };
-
 export type MessageAppendingDecision = { readonly message?: Message; readonly blocked?: Cause };
 
 export type StepStartingDecision = { readonly blocked?: Cause };
@@ -77,7 +75,7 @@ export type StepContinuingVerdict = { readonly type: 'done' | 'blocked'; readonl
 type Hook<E, D> = (event: Readonly<E>, signal: AbortSignal) => Promise<void | D> | void | D;
 
 export interface LoopHooks {
-  readonly 'turn.starting': Hook<TurnStartingEvent, TurnStartingVerdict>;
+  readonly 'turn.starting': Hook<TurnStartingEvent, void>;
   readonly 'turn.ending': Hook<TurnEndingEvent, void>;
   readonly 'message.appending': Hook<MessageAppendingEvent, MessageAppendingDecision>;
   readonly 'step.starting': Hook<StepStartingEvent, StepStartingDecision>;

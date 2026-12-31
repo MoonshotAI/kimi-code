@@ -2,6 +2,8 @@ import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { bash, batch, call, held, httpError, say, type ScriptedStep } from '@moonshot-ai/testkit/model';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { IAgentLoopService } from '#/index';
+
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import {
   createCommandRunner,
@@ -214,12 +216,13 @@ it('swarm mode started for one task ends with it, and otherwise lasts until the 
   const on = () => session.rpc.getSwarmMode({});
 
   await session.rpc.enterSwarm({ trigger: 'task' });
-  await send();
+  await expect(send()).rejects.toMatchObject({ code: 'prompt.blocked' });
   const cancelled = send();
   await checking.promise;
   await session.rpc.cancel({});
   checked.resolve();
-  await cancelled;
+  await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
+  await session.get(IAgentLoopService).settled();
   await send(held('at work', say('Done.')));
   await model().hold('at work').reached();
   expect(await on()).toBe(true);

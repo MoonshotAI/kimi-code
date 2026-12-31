@@ -1617,6 +1617,38 @@
         ],
         "type": "object"
       },
+      "ErrorPromptBlocked": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40303
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
       "ErrorPromptIdConflict": {
         "additionalProperties": false,
         "properties": {
@@ -20647,6 +20679,9 @@
                       "$ref": "#/components/schemas/ErrorAuthModelNotResolved"
                     },
                     {
+                      "$ref": "#/components/schemas/ErrorPromptBlocked"
+                    },
+                    {
                       "$ref": "#/components/schemas/ErrorSessionNotFound"
                     },
                     {
@@ -20896,6 +20931,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorAuthModelNotResolved"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorPromptBlocked"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorSessionNotFound"
@@ -21607,6 +21645,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorAuthModelNotResolved"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorPromptBlocked"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorSessionNotFound"

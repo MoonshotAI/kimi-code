@@ -191,7 +191,7 @@ describe('subagent task reminders and btw request parity', () => {
     const lane = agent.id === 'main' ? model() : model().lane('subagent');
     lane.script(say(CHILD_FINAL_TEXT));
     const loop = agent.accessor.get(IAgentLoopService);
-    const { id } = loop.submit({
+    const { id } = await loop.submit({
       role: 'user',
       content: [{ type: 'text', text }],
       attributes: { origin: { kind: 'user' } },
@@ -444,7 +444,7 @@ describe('subagent task reminders and btw request parity', () => {
           expect(child.accessor.get(IAgentToolRegistryService).resolve('mcp__srv__echo')).toBeDefined();
 
           model.lane('subagent').script(say('child'));
-          const prompt = childLoop.submit({ role: 'user', content: [{ type: 'text', text: 'side question' }] });
+          const prompt = await childLoop.submit({ role: 'user', content: [{ type: 'text', text: 'side question' }] });
           expect((await waitForPrompt(childLoop, prompt.id, 'settled')).state).toBe('completed');
 
           model.script(say('first'));
@@ -527,7 +527,7 @@ describe('subagent task reminders and btw request parity', () => {
     );
 
     const loop = ctx.get(IAgentLoopService);
-    const { id } = loop.submit({
+    const { id } = await loop.submit({
       role: 'user',
       content: [{ type: 'text', text: 'investigate the parser loop in the background' }],
       attributes: { origin: { kind: 'user' } },
@@ -567,7 +567,7 @@ describe('subagent task reminders and btw request parity', () => {
     model().lane('subagent').script(held('child-finding', reply(say(STOPPED_CHILD_FINDING), say(' unfinished')), 1));
 
     const loop = ctx.get(IAgentLoopService);
-    const { id } = loop.submit({
+    const { id } = await loop.submit({
       role: 'user',
       content: [{ type: 'text', text: 'investigate the parser loop' }],
       attributes: { origin: { kind: 'user' } },
@@ -612,7 +612,7 @@ describe('btw inherited tool results', () => {
         const childId = await agent.get(ISessionBtwService).start();
         const childLoop = agent.get(IAgentLifecycleService).handleOf(childId)!.accessor.get(IAgentLoopService);
         model.lane('subagent').script(say('child'));
-        const prompt = childLoop.submit({ role: 'user', content: [{ type: 'text', text: 'side question' }] });
+        const prompt = await childLoop.submit({ role: 'user', content: [{ type: 'text', text: 'side question' }] });
         expect((await waitForPrompt(childLoop, prompt.id, 'completed')).state).toBe('completed');
 
         const sentByMain = sentToolMessages(model.requests('main').at(-1)!);

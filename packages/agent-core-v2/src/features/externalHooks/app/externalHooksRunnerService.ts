@@ -44,6 +44,7 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
   declare readonly _serviceBrand: undefined;
 
   private byEvent = new Map<string, HookDef[]>();
+  hooksLoaded = false;
   private readonly runtimeHooks = new Map<
     string,
     RuntimeJsHookRegistrationInput & { readonly seq: number }
@@ -498,6 +499,7 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
     const managedLayer = [...managedHooks, ...managedPluginHooks];
     if (policy?.allowManagedOnly === true) {
       this.byEvent = indexHooks(managedLayer);
+      this.hooksLoaded = true;
       this._onDidReload.fire();
       return;
     }
@@ -507,6 +509,7 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
       (hook) => !disabled.has(hook.event),
     );
     this.byEvent = indexHooks([...managedLayer, ...userAndPlugin]);
+    this.hooksLoaded = true;
     this._onDidReload.fire();
   }
 }

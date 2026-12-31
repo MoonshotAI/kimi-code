@@ -729,8 +729,8 @@ describe('messages kept in this window', () => {
   });
 });
 
-describe('a message that a prompt script checks before it is steered', () => {
-  const list = (steer?: 'checking' | 'refused', promptId = 'q1') => promptStore().setQueue(SID, [queued(promptId, steer === undefined ? {} : { steer })]);
+describe('a steered message that waits on the server prompt hook before admission', () => {
+  const list = (promptId = 'q1', steer?: 'checking' | 'refused') => promptStore().setQueue(SID, [queued(promptId, steer === undefined ? {} : { steer })]);
   const places = () => {
     const { pendingTranscriptOptimisticMessages, pendingQueueOptimisticMessages } = useOptimisticPrompts();
     return {
@@ -742,75 +742,57 @@ describe('a message that a prompt script checks before it is steered', () => {
       }).map(({ id }) => id),
     };
   };
-  const steer = async () => {
-    const answer = Promise.withResolvers<{ promptId: string; userMessageId: string; acceptedAs: 'queue' }>();
+  const steer = () => {
+    const answer = Promise.withResolvers<{ promptId: string; userMessageId: string; acceptedAs: 'turn' | 'queue' | 'steer' }>();
     const { api, pipeline, prompt } = rig({ api: { submitPrompt: vi.fn(() => answer.promise) } });
     const sending = pipeline.steerPrompt(prompt('hello'));
-    await settle();
-    const id = sent(api)[0]!.promptId!;
-    return { id, accept: async () => { answer.resolve({ promptId: id, userMessageId: id, acceptedAs: 'queue' }); expect(await sending).toBe('queued'); } };
+    return { answer, sending, id: () => sent(api)[0]!.promptId! };
   };
-  const talk = (id: string) => ({ transcript: [[id, 'accepted']], queue: [] });
-  const wait = (id: string) => ({ transcript: [], queue: [id] });
 
-  it.each(['before', 'after'])('stays in the conversation while the script runs and once it is let in, when the list comes %s the answer', async (order) => {
-    const { id, accept } = await steer();
-    if (order === 'after') await accept();
-    expect(places()).toMatchObject({ transcript: [[id, order === 'after' ? undefined : 'sending']], queue: [] });
-    list('checking', id);
-    expect(places()).toEqual(talk(id));
-    if (order === 'before') await accept();
-    expect(places()).toEqual(talk(id));
+  it('stays in the sender conversation while the hook runs and once the server steers it in', async () => {
+    const { answer, sending, id } = steer();
+    await settle();
+    expect(places()).toEqual({ transcript: [[id(), 'sending']], queue: [] });
 
-    promptStore().setQueue(SID, []);
-    expect(places()).toEqual(talk(id));
+    answer.resolve({ promptId: id(), userMessageId: id(), acceptedAs: 'steer' });
+    expect(await sending).toBe('ok');
+    expect(places()).toEqual({ transcript: [[id(), 'accepted']], queue: [] });
   });
 
-  it('stays in the conversation when the script is done before the answer comes', async () => {
-    const { id, accept } = await steer();
-    list('checking', id);
-    promptStore().setQueue(SID, []);
-    await accept();
+  it('withdraws the steered message when the hook blocks it before admission', async () => {
+    const { answer, sending, id } = steer();
+    await settle();
 
-    expect(places()).toEqual(talk(id));
+    answer.reject(apiError(40303));
+    expect(await sending).toBe('rejected');
+    expect(id()).toBeTruthy();
+    expect(places()).toEqual({ transcript: [], queue: [] });
+    expect(reported()).toEqual(['steer']);
   });
 
-  it.each(['before', 'after'])('moves to the queue when the script refuses it %s the answer', async (order) => {
-    const { id, accept } = await steer();
-    list('checking', id);
-    if (order === 'after') await accept();
-    list('refused', id);
-    if (order === 'before') await accept();
+  it('moves to the queue when the hook lets it through while idle or held', async () => {
+    const { answer, sending, id } = steer();
+    await settle();
 
-    expect(places()).toEqual(wait(id));
+    answer.resolve({ promptId: id(), userMessageId: id(), acceptedAs: 'queue' });
+    expect(await sending).toBe('queued');
+    list(id());
+    expect(places()).toEqual({ transcript: [], queue: [id()] });
   });
 
-  it('waits in the queue, as before, when the server does not say that a script runs', async () => {
-    const { id, accept } = await steer();
-    await accept();
-    list(undefined, id);
-
-    expect(places()).toEqual(wait(id));
+  it('lists legacy checking/refused queue frames as queued without fabricating transcript bubbles', () => {
+    list('q1', 'checking');
+    expect(places()).toEqual({ transcript: [], queue: ['q1'] });
+    list('q1', 'refused');
+    expect(places()).toEqual({ transcript: [], queue: ['q1'] });
   });
 
-  it('is shown in the conversation of a page that did not send it, for as long as the script runs', () => {
-    list('checking');
-    expect(places()).toEqual(talk('q1'));
-    list('refused');
-    expect(places()).toEqual(wait('q1'));
-  });
-
-  it('goes back to the queue when a message steered from there is refused, also for the second time', async () => {
+  it('promotes an admitted queued message to steer directly, twice in a row', async () => {
     const { pipeline } = rig();
     list();
     expect(await pipeline.steerQueued('q1')).toBe('ok');
-    list('checking');
-    expect(places()).toEqual(talk('q1'));
-    list('refused');
-    expect(places()).toEqual(wait('q1'));
-
+    list();
     expect(await pipeline.steerQueued('q1')).toBe('ok');
-    expect(places()).toEqual(wait('q1'));
   });
 });
 

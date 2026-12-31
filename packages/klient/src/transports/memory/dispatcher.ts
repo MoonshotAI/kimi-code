@@ -309,7 +309,7 @@ function agentLoopServiceView(agent: IAgentScopeHandle): Record<string, unknown>
       if (input.rejectIfBusy === true && !loop.canDispatchImmediately()) {
         throw new Error2(ErrorCodes.TURN_AGENT_BUSY, 'another turn is already in progress');
       }
-      const result = loop.submit({
+      const result = await loop.submit({
         role: 'user',
         content: input.input.map(toCorePart),
         attributes: {
@@ -611,6 +611,9 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
         }
         if (error instanceof Error2 && error.code === ErrorCodes.PROMPT_ID_CONFLICT) {
           throw new RPCError(PROMPT_ID_CONFLICT, error.message, error.details);
+        }
+        if (error instanceof Error2 && error.code === ErrorCodes.PROMPT_BLOCKED) {
+          throw new RPCError(REQUEST_INVALID, error.message, { code: error.code });
         }
         if (service === 'agentLoopService' && method === 'submit' && error instanceof Error2 && error.code === ErrorCodes.TURN_AGENT_BUSY) {
           throw new RPCError(REQUEST_INVALID, error.message, { code: error.code });

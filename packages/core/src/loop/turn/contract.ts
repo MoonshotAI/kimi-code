@@ -46,7 +46,7 @@ export interface TurnHooks {
   readonly starting: (
     turn: TurnState,
     ctx: TurnHookContext,
-  ) => Promise<Extract<TurnOutcome, { type: 'done' | 'blocked' }> | void>;
+  ) => Promise<Extract<TurnOutcome, { type: 'done' }> | void>;
   readonly requesting: (
     turn: TurnState,
     ctx: TurnHookContext,

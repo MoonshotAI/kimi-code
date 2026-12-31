@@ -73,7 +73,7 @@ export class SessionOutcomeMirror extends Disposable implements ISessionOutcomeM
     subscription.add(
       onLoopEvent(bus, 'turn.ended', (event, envelope) => {
         const view = envelope.turn;
-        if (view === undefined || view.startBlocked || !view.gatePassed) return;
+        if (view === undefined || !view.gatePassed) return;
         const { outcome } = event;
         if (outcome.type === 'done') {
           this.write('completed', { turnId: event.turnId });

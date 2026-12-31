@@ -2189,7 +2189,7 @@ describe('FullCompaction', () => {
   );
 
   testkitTest(
-    'resets on promptOnly core turns and ignores gate-blocked or unannounced-cancelled core turns',
+    'resets on promptOnly core turns and ignores unannounced-cancelled core turns',
     async ({ agent: ctx }) => {
       const states = ctx.get(IAgentStateService);
       const bus = ctx.get(IEventBus);
@@ -2200,8 +2200,7 @@ describe('FullCompaction', () => {
         } else if (event.type === 'turn.ended') {
           const prior = endedTurns.get(event.turnId);
           if (prior !== undefined) {
-            const startBlocked = event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting';
-            endedTurns.set(event.turnId, { ...prior, startBlocked, gatePassed: !startBlocked && event.outcome.type !== 'aborted' });
+            endedTurns.set(event.turnId, { ...prior, gatePassed: event.outcome.type !== 'aborted' });
           }
         }
         const turn = 'turnId' in event ? endedTurns.get(event.turnId) : undefined;
@@ -2215,7 +2214,7 @@ describe('FullCompaction', () => {
       emit({
         type: 'turn.ended',
         turnId: 0,
-        outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'gate', reason: 'blocked' } },
+        outcome: { type: 'aborted', reason: 'user_cancelled' },
       });
       emit({ type: 'turn.ended', turnId: 1, outcome: { type: 'aborted' } });
 
@@ -3036,7 +3035,7 @@ describe('FullCompaction', () => {
       const blocked = ctx.once('compaction.blocked');
       const continuationEnded = ctx.untilTurnEnd();
       const goalContinuation: SystemTriggerOrigin = { kind: 'system_trigger', name: 'goal_continuation' };
-      ctx.get(IAgentLoopService).submit({
+      void ctx.get(IAgentLoopService).submit({
         role: 'user',
         content: [{ type: 'text', text: 'Continue toward the active goal.' }],
         attributes: { origin: goalContinuation },

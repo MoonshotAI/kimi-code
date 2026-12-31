@@ -127,7 +127,8 @@ it('each turn reports what it changed in the files, compared with how it found t
   await put('notes.txt', 'alpha\ndelta\nby the user\n');
   await turn();
   block = true;
-  await send();
+  model().script();
+  await expect(session.rpc.prompt({ input: [{ type: 'text', text: 'Next.' }] })).rejects.toMatchObject({ code: 'prompt.blocked' });
   await session.get(IAgentLoopService).settled();
   session.newEvents();
   block = false;
@@ -139,8 +140,8 @@ it('each turn reports what it changed in the files, compared with how it found t
   model().lane('subagent').script(create('collected.txt', 'one\n'), say('Collected.'));
   await turn(subagent({ description: 'Collect', prompt: 'Collect the notes.' }), replace('notes.txt', 'by the user', 'by the model'));
   const last = [added('collected.txt', 1), modified('notes.txt', 1, 1)];
-  expect(await history().changes(3)).toEqual(last);
-  expect(await recorded(0, 1, 2, 3, 99)).toEqual([true, false, false, true, false]);
+  expect(await history().changes(2)).toEqual(last);
+  expect(await recorded(0, 1, 2, 3, 99)).toEqual([true, false, true, false, false]);
 
   const leftover = join(dirname((await backups())[0]!), 'leftover@v1');
   await writeFile(leftover, 'from a crash');
@@ -148,11 +149,11 @@ it('each turn reports what it changed in the files, compared with how it found t
   session = await live.resumeFromWire();
   await live.dispose();
   expect(await history().changes(0)).toEqual(first);
-  expect(await history().changes(3)).toEqual(last);
-  expect(await contents(3, 'notes.txt')).toEqual(['alpha\ndelta\nby the user\n', 'alpha\ndelta\nby the model\n']);
+  expect(await history().changes(2)).toEqual(last);
+  expect(await contents(2, 'notes.txt')).toEqual(['alpha\ndelta\nby the user\n', 'alpha\ndelta\nby the model\n']);
   await turn(replace('notes.txt', 'alpha', 'first'));
-  expect(await history().changes(4)).toEqual([modified('notes.txt', 1, 1)]);
-  expect(await recorded(0, 3, 4)).toEqual([true, true, true]);
+  expect(await history().changes(3)).toEqual([modified('notes.txt', 1, 1)]);
+  expect(await recorded(0, 2, 3)).toEqual([true, true, true]);
   expect(await backups()).not.toContain(leftover);
 });
 

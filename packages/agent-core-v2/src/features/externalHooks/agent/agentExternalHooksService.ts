@@ -1,7 +1,7 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { IInstantiationService, type LiveRef, ref } from '#/_base/di/instantiation';
 import { Service } from '#/_base/di/service';
-import { abortable } from '#/_base/utils/abort';
+import { abortError, abortable } from '#/_base/utils/abort';
 import { isPlainRecord } from '#/_base/utils/canonical-args';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -20,7 +20,7 @@ import type { StepStoppingEvent } from '@moonshot-ai/core/loop/index';
 import { isRecordedTurnEndedEnvelope, turnEndedFactsOf, type TurnEndedFacts } from '#/agent/loop/outcome';
 import type { FinishReason } from '@moonshot-ai/core/llm/response';
 import { emptyUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
-import { PromptAborted, PromptCompleted, PromptQueued } from '#/agent/prompt/promptEvents';
+import { PromptQueued } from '#/agent/prompt/promptEvents';
 import type { AgentTaskInfo } from '#/features/task/agent/task';
 import { taskKey, TaskStarted } from '#/features/task/agent/taskOps';
 import {
@@ -43,7 +43,7 @@ import {
   type AgentToolResultData,
   type ToolDidExecuteContext,
 } from '#/agent/toolExecutor/toolResult';
-import { toKimiErrorPayload } from '#/errors';
+import { Error2, ErrorCodes, toKimiErrorPayload } from '#/errors';
 import { fromCorePart } from '#human/message';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
@@ -97,11 +97,6 @@ interface StepFacts {
   readonly usage: TokenUsage;
 }
 
-interface SteeredPromptCheck {
-  readonly controller: AbortController;
-  readonly block: Promise<RenderedHookResult | undefined>;
-}
-
 const POST_TOOL_BATCH_TIMEOUT_MS = 5_000;
 
 export class AgentExternalHooksService extends Service implements IAgentExternalHooksService {
@@ -109,8 +104,6 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
 
   private readonly stepFactsByTurn = new Map<number, StepFacts>();
   private readonly stopHookContinuationTurnIds = new Set<number>();
-  private readonly userPromptHookParts = new Map<string | undefined, readonly ContentPart[]>();
-  private readonly steeredPrompts = new Map<string | undefined, SteeredPromptCheck>();
   private readonly stopHookAbortController = new AbortController();
   private stopHookQueue: Promise<void> = Promise.resolve();
   private deferredStop?: {
@@ -141,9 +134,6 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         this.stopHookAbortController.abort();
         this.stepFactsByTurn.clear();
         this.stopHookContinuationTurnIds.clear();
-        this.userPromptHookParts.clear();
-        for (const { controller } of this.steeredPrompts.values()) controller.abort();
-        this.steeredPrompts.clear();
         this.deferredStop = undefined;
       },
     });
@@ -293,44 +283,20 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
   }
 
   private registerPromptHooks(loop: IAgentLoopService): void {
-    this._register(loop.addLoopHook({
-      id: 'externalHooksUserPromptSubmit',
-      point: 'turn.starting',
-      hook: async (event, signal) => {
-        const message = event.pending.find((item) => item.kind === 'normal')?.message;
-        if (message === undefined || !isUserPrompt(message) || signal.aborted) return undefined;
-        const steered = this.steeredPrompts.get(message.attributes?.promptId);
-        const block = await (steered === undefined
-          ? this.runUserPromptSubmit(message, false, signal)
-          : abortable(steered.block, signal).catch(() => undefined));
-        if (signal.aborted || block === undefined) return undefined;
-        return {
-          type: 'blocked' as const,
-          cause: { by: 'prompt', reason: 'blocked', message: block.message, details: { hookEvent: block.event } },
-        };
+    this._register(loop.registerPromptGate({
+      applies: (message) =>
+        isUserPrompt(message) &&
+        (this.runner.hooksLoaded !== true || this.runner.hasHooksFor('UserPromptSubmit')),
+      run: async (message, { isSteer, signal }) => {
+        const outcome = await abortable(this.runUserPromptSubmit(message, isSteer, signal), signal);
+        if (signal.aborted) throw signal.reason ?? abortError('Prompt submission aborted');
+        if (outcome.block !== undefined) {
+          throw new Error2(ErrorCodes.PROMPT_BLOCKED, outcome.block.message);
+        }
+        if (outcome.parts === undefined) return message;
+        return { ...message, content: [...outcome.parts, ...message.content] };
       },
     }));
-    this._register(loop.registerSteerCheck({
-      applies: (message) => isUserPrompt(message) && this.runner.hasHooksFor('UserPromptSubmit'),
-      allows: async (message) => {
-        const { block, controller } = this.checkSteeredPrompt(message);
-        return (await block) === undefined && !controller.signal.aborted;
-      },
-    }));
-    this._register(loop.addLoopHook({
-      id: 'externalHooksUserPromptSubmitParts',
-      point: 'message.appending',
-      hook: (event) => {
-        if (event.item.kind !== 'normal' && event.item.kind !== 'notify') return undefined;
-        const { message } = event.item;
-        const parts = this.userPromptHookParts.get(message.attributes?.promptId);
-        if (parts === undefined) return undefined;
-        this.userPromptHookParts.delete(message.attributes?.promptId);
-        return { message: { ...message, content: [...parts, ...message.content] } };
-      },
-    }));
-    this._register(this.eventBus.subscribe(PromptCompleted, (event) => this.forgetPrompt(event.promptId)));
-    this._register(this.eventBus.subscribe(PromptAborted, (event) => this.forgetPrompt(event.promptId)));
     this._register(
       this.eventBus.subscribe(PromptQueued, (e) => {
         this.fireAndForget(
@@ -350,7 +316,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     message: UserMessage,
     isSteer: boolean,
     signal: AbortSignal,
-  ): Promise<RenderedHookResult | undefined> {
+  ): Promise<{ readonly block?: RenderedHookResult; readonly parts?: readonly ContentPart[] }> {
     const input = message.content;
     const results = await this.runner.trigger('UserPromptSubmit', {
       matcherValue: input,
@@ -362,7 +328,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         isSteer,
       }),
     });
-    if (signal.aborted) return undefined;
+    if (signal.aborted) return {};
 
     const block = renderUserPromptHookBlockResult(results);
     if (block !== undefined) {
@@ -374,12 +340,11 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
           blocked: true,
         }),
       );
-      return block;
+      return { block };
     }
 
     const append = renderUserPromptHookResult(results);
-    if (append === undefined) return undefined;
-    this.userPromptHookParts.set(message.attributes?.promptId, append.parts);
+    if (append === undefined) return {};
     for (const text of append.messages) {
       void this.dispatcher.dispatch(
         new HookResult({
@@ -389,23 +354,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         }),
       );
     }
-    return undefined;
-  }
-
-  private checkSteeredPrompt(message: UserMessage): SteeredPromptCheck {
-    const promptId = message.attributes?.promptId;
-    const existing = this.steeredPrompts.get(promptId);
-    if (existing !== undefined) return existing;
-    const controller = new AbortController();
-    const check = { controller, block: this.runUserPromptSubmit(message, true, controller.signal) };
-    this.steeredPrompts.set(promptId, check);
-    return check;
-  }
-
-  private forgetPrompt(promptId: string): void {
-    this.userPromptHookParts.delete(promptId);
-    this.steeredPrompts.get(promptId)?.controller.abort();
-    this.steeredPrompts.delete(promptId);
+    return { parts: append.parts };
   }
 
   private registerTurnHooks(): void {

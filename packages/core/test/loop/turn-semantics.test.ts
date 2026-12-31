@@ -237,7 +237,7 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
     await loop.close();
   });
 
-  it('closes a blocked prompt without an empty append, returns reminders and notify to the mailbox, and ends blocked', async () => {
+  it('ignores turn.starting blocked verdicts and reports hook failures without blocking the turn', async () => {
     const cause = { by: 'guard', reason: 'blocked', message: 'denied by test' };
     const seen: string[][] = [];
     const appending: string[] = [];
@@ -245,6 +245,7 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
     registry.addLoopHook({
       point: 'turn.starting',
       id: 'noisy-start',
+      onFailure: 'block',
       hook: (event) => {
         if (event.pending.some((item) => item.kind === 'normal' && extractText(item.message).includes('BLOCK'))) {
           throw new Error('starting hook warn');
@@ -258,7 +259,7 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
         const blocked = event.pending.some(
           (item) => item.kind === 'normal' && extractText(item.message).includes('BLOCK'),
         );
-        return blocked ? { type: 'blocked' as const, cause } : undefined;
+        return (blocked ? { type: 'blocked' as const, cause } : undefined) as unknown as void;
       },
     });
     registry.addLoopHook({
@@ -271,7 +272,7 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
     const loop = createLoop({
       requester: fullRequester((request) => {
         seen.push(request.content.messages.map((message) => extractText(message)));
-        return done('after block');
+        return done('after start');
       }),
       executor: new ToolExecutor([]),
       hook: registry.hook,
@@ -279,52 +280,31 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
     const events: LoopEmitted[] = [];
     loop.subscribe((event) => events.push(event));
 
-    loop.remind(createUserMessage('blocked reminder'));
+    loop.remind(createUserMessage('start reminder'));
     loop.submit(createUserMessage('please BLOCK me', { promptId: 'p_block', origin: { kind: 'user' } }));
     await loop.waitForIdle();
 
     expect(labels(events)).toEqual([
       'turn.started:normal',
-      'turn.ended:blocked',
-      'turn.started:notify',
-      'message.appended:notify:turn',
+      'message.appended:normal:turn',
       'message.appended:remind:turn',
+      'message.appended:notify:turn',
       'step.started:1',
       'message.appended:llm:1',
       'step.ended:1:done',
       'turn.ended:done',
     ]);
-
-    const blockedStart = events.find((event): event is Extract<LoopEmitted, { type: 'turn.started' }> => event.type === 'turn.started' && event.turnId === 0)!;
-    expect(blockedStart).toMatchObject({ promptIds: ['p_block'] });
-    expect(blockedStart).not.toHaveProperty('startBlocked');
-    expect(blockedStart).not.toHaveProperty('message');
-    expect(events.some((event) => event.type === 'message.appended' && event.source === 'normal')).toBe(false);
-    expect(appending).not.toContain('please BLOCK me');
-
-    const blockedEnd = events.find((event): event is Extract<LoopEmitted, { type: 'turn.ended' }> => event.type === 'turn.ended' && event.turnId === 0)!;
-    expect(blockedEnd).toMatchObject({
-      outcome: { type: 'blocked', at: 'turn.starting', cause },
-      continuation: 'turn',
-    });
-    for (const field of ['promptId', 'promptIds', 'origin']) expect(blockedEnd).not.toHaveProperty(field);
-    const records = events.flatMap((event) => toLoopRecord(event) ?? []);
-    expect(JSON.stringify(records)).not.toContain('please BLOCK me');
-    expect(seen).toEqual([[expect.stringContaining('starting hook warn'), 'blocked reminder']]);
-    expect(loop.state.messages.map((message) => extractText(message))).toEqual([
-      expect.stringContaining('starting hook warn'),
-      'blocked reminder',
-      'after block',
-    ]);
+    expect(appending).toContain('please BLOCK me');
+    expect(events.some((event) => event.type === 'hook.failed' && event.point === 'turn.starting')).toBe(true);
+    expect(seen).toEqual([['please BLOCK me', 'start reminder', expect.stringContaining('starting hook warn')]]);
     expect(loop.state.inbox.normal).toEqual([]);
     expect(loop.state.inbox.notify).toEqual([]);
-    expect(loop.state.nextTurnId).toBe(2);
+    expect(loop.state.nextTurnId).toBe(1);
     expect(fold(events).messages).toEqual(loop.state.messages);
     await loop.close();
   });
 
-  it('returns a blocked notify-only trigger and its reminders to the mailbox and retries on next wake', async () => {
-    let blockNotify = true;
+  it('runs a notify-only trigger and its reminders normally even when turn.starting returns blocked', async () => {
     const seen: string[][] = [];
     const loop = createLoop({
       requester: fullRequester((request) => {
@@ -334,8 +314,8 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
       executor: new ToolExecutor([]),
       hook: {
         'turn.starting': (event) => {
-          if (blockNotify && event.trigger === 'notify') {
-            return { type: 'blocked' as const, cause: { by: 'guard', reason: 'blocked' } };
+          if (event.trigger === 'notify') {
+            return { type: 'blocked' as const, cause: { by: 'guard', reason: 'blocked' } } as unknown as void;
           }
           return undefined;
         },
@@ -350,19 +330,14 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
 
     expect(labels(events)).toEqual([
       'turn.started:notify',
-      'turn.ended:blocked',
+      'message.appended:notify:turn',
+      'message.appended:remind:turn',
+      'step.started:1',
+      'message.appended:llm:1',
+      'step.ended:1:done',
+      'turn.ended:done',
     ]);
-    expect(loop.state.inbox.notify.map((message) => message.attributes?.promptId)).toEqual(['n_block']);
-    expect(loop.state.inbox.remind.map((message) => extractText(message))).toEqual(['notify reminder']);
-    expect(loop.state.messages).toEqual([]);
-    expect(loop.state.held).toBe(true);
-    expect(loop.state.nextTurnId).toBe(1);
-
-    blockNotify = false;
-    events.length = 0;
-    loop.submit(createUserMessage('wake up', { promptId: 'p_wake' }));
-    await loop.waitForIdle();
-    expect(seen).toEqual([['wake up', 'notify-only input', 'notify reminder']]);
+    expect(seen).toEqual([['notify-only input', 'notify reminder']]);
     expect(loop.state.inbox.notify).toEqual([]);
     await loop.close();
   });
@@ -901,29 +876,29 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
     expect(events.at(-1)?.type).toBe('turn.ended');
   });
 
-  it('never carries blocked on turn.started even when turn.starting blocks', async () => {
+  it('completes turns normally even when turn.starting returns a blocked verdict', async () => {
     const cause = { by: 'guard', reason: 'blocked', message: 'not allowed' };
     let shouldBlock = true;
     const loop = createLoop({
       requester: fullRequester(() => done('ok')),
       executor: new ToolExecutor([]),
       hook: {
-        'turn.starting': () => (shouldBlock ? { type: 'blocked' as const, cause } : undefined),
+        'turn.starting': () => (shouldBlock ? { type: 'blocked' as const, cause } : undefined) as unknown as void,
       },
     });
     const events: LoopEmitted[] = [];
     loop.subscribe((event) => events.push(event));
 
-    await loop.runTurn(createUserMessage('blocked prompt', { promptId: 'p_blocked' }));
+    await expect(loop.runTurn(createUserMessage('first prompt', { promptId: 'p_blocked' }))).resolves.toMatchObject({ type: 'done' });
     shouldBlock = false;
-    await loop.runTurn(createUserMessage('allowed prompt', { promptId: 'p_allowed' }));
+    await expect(loop.runTurn(createUserMessage('second prompt', { promptId: 'p_allowed' }))).resolves.toMatchObject({ type: 'done' });
 
     const starts = events.filter((event): event is Extract<LoopEmitted, { type: 'turn.started' }> => event.type === 'turn.started');
     expect(starts).toHaveLength(2);
     expect(starts[0]).not.toHaveProperty('startBlocked');
     expect(starts[1]).not.toHaveProperty('startBlocked');
     expect(events.find((event) => event.type === 'turn.ended')).toMatchObject({
-      outcome: { type: 'blocked', at: 'turn.starting', cause },
+      outcome: { type: 'done' },
     });
     await loop.close();
   });

@@ -108,7 +108,7 @@ async function completeTurn(agent: IAgentScopeHandle): Promise<void> {
   model.script(say('rating reply'));
   const loop = agent.accessor.get(IAgentLoopService);
   await loop.ready();
-  loop.submit({ role: 'user', content: [{ type: 'text', text: 'rate this turn' }] });
+  void loop.submit({ role: 'user', content: [{ type: 'text', text: 'rate this turn' }] });
   await loop.settled();
   await setImmediate();
   now += 2000;

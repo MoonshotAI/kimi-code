@@ -15,14 +15,9 @@ import type {
   ToolBatchStartingEvent,
   TurnEndingEvent,
   TurnStartingEvent,
-  TurnStartingVerdict,
 } from '#/loop/contract/hook';
 import type { Cause, StepEndingPoint, StepOutcome } from '#/loop/contract/outcome';
 import { isCause, isHookToolResult, isMessage, isObject } from '#/loop/guards';
-
-export function isTurnStartingVerdict(value: unknown): value is TurnStartingVerdict {
-  return isObject(value) && value['type'] === 'blocked' && isCause(value['cause']);
-}
 
 export function isMessageAppendingDecision(value: unknown): value is MessageAppendingDecision {
   return (
@@ -94,8 +89,7 @@ async function runItem<D>(
 }
 
 export interface TurnStartingRun {
-  blocked?: Cause;
-  failures: HookFailure[];
+  readonly failures: readonly HookFailure[];
 }
 
 export async function runTurnStarting(
@@ -105,9 +99,13 @@ export async function runTurnStarting(
 ): Promise<TurnStartingRun> {
   const hook = hooks['turn.starting'];
   if (hook === undefined) return { failures: [] };
-  const run = await runItem('turn.starting', hook, [event, signal], isTurnStartingVerdict);
-  const blocked = run.decision?.cause ?? run.blocked;
-  return blocked === undefined ? { failures: run.failures } : { blocked, failures: run.failures };
+  try {
+    const execution = invokeHookChain(hook, [event, signal]);
+    await execution.result;
+    return { failures: execution.failures };
+  } catch (error) {
+    return { failures: [{ error, paused: false, blocking: false }] };
+  }
 }
 
 export interface TurnEndingRun {

@@ -57,19 +57,19 @@ describe('SessionActivityView and SessionOutcomeMirror (testkit engine)', () => 
       await expect(mirrored()).resolves.toBeUndefined();
 
       const gate = loop.addLoopHook({
-        id: 'test-gate-block',
-        point: 'turn.starting',
-        hook: () => ({ type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked' } }),
+        id: 'test-step-block',
+        point: 'step.starting',
+        hook: () => ({ blocked: { by: 'prompt', reason: 'blocked' } }),
       });
       try {
-        loop.submit({ role: 'user', content: [{ type: 'text', text: 'blocked by gate' }], attributes: { promptId: 'blocked-prompt', origin: { kind: 'user' } } });
-        await expect(waitForPrompt(loop, 'blocked-prompt', 'settled')).resolves.toMatchObject({ state: 'blocked' });
+        await loop.submit({ role: 'user', content: [{ type: 'text', text: 'blocked at step' }], attributes: { promptId: 'blocked-prompt', origin: { kind: 'user' } } });
+        await expect(waitForPrompt(loop, 'blocked-prompt', 'settled')).resolves.toMatchObject({ state: 'failed' });
       } finally {
         gate.dispose();
       }
       await agent.untilTurnEnd();
-      expect(activity.state()).toMatchObject({ busy: false, mainTurnActive: false, lastTurnReason: 'cancelled' });
-      await expect(mirrored()).resolves.toBeUndefined();
+      expect(activity.state()).toMatchObject({ busy: false, mainTurnActive: false, lastTurnReason: 'failed' });
+      await expect(mirrored()).resolves.toBe('failed');
 
       model.script(finishWith('filtered', say('blocked content')));
       await agent.rpc.prompt({ input: [{ type: 'text', text: 'filtered' }] });
@@ -80,7 +80,7 @@ describe('SessionActivityView and SessionOutcomeMirror (testkit engine)', () => 
       model.script(held('steer-hold', say('Streaming before steer.'), 1), say('Answer after steer.'));
       await agent.rpc.prompt({ input: [{ type: 'text', text: 'steer target' }] });
       await model.hold('steer-hold').reached();
-      const steered = loop.sendNow({ role: 'user', content: [{ type: 'text', text: 'steer follow-up' }] });
+      const steered = await loop.sendNow({ role: 'user', content: [{ type: 'text', text: 'steer follow-up' }] });
       await expect(waitForPrompt(loop, steered.id, 'settled')).resolves.toMatchObject({ state: 'completed' });
       await loop.settled();
       expect(activity.state()).toMatchObject({ busy: false, mainTurnActive: false, lastTurnReason: 'completed' });

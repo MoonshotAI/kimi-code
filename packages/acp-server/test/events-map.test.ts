@@ -9,9 +9,8 @@ describe('answerForCoreTurnOutcome', () => {
     [{ type: 'done', cause: { by: 'afterStep', reason: 'max_tokens' } }, { stopReason: 'end_turn' }],
     [{ type: 'aborted' }, { stopReason: 'cancelled' }],
     [{ type: 'aborted', reason: new Error('stop') }, { stopReason: 'cancelled' }],
-    [{ type: 'blocked', at: 'turn.starting', cause: { by: 'gate', reason: 'blocked' } }, { stopReason: 'refusal' }],
     [
-      { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'hook_failed', message: 'Hook exited 2' } },
+      { type: 'blocked', at: 'step.starting', cause: { by: 'hook', reason: 'hook_failed', message: 'Hook exited 2' } },
       { stopReason: 'refusal' },
     ],
     [{ type: 'blocked', at: 'step.starting', cause: { by: 'step', reason: 'step_hook_failed' } }, { stopReason: 'refusal' }],
