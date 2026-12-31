@@ -4,6 +4,7 @@ import { v4 as randomUUID } from 'uuid';
 import { isDaemonApiError, isDaemonNetworkError, type AppUiPreferences } from '../../core/api';
 import {
   legacyUiPreferenceValues,
+  MAX_UI_PREFERENCE_OPS_PER_BATCH,
   UI_PREFERENCES_IMPORT_VERSION,
   uiPreferences,
   V2_UI_PREFERENCE_KEYS,
@@ -113,32 +114,41 @@ export const useUiPreferencesStore = defineStore('kimi.uiPreferences', () => {
     await flushing;
     await loading;
     if (uiPreferences.mode !== 'server' || !uiPreferences.hasQueued()) return;
-    const ops = uiPreferences.takeQueued();
-    flushing = send(ops).finally(() => {
+    flushing = drain().finally(() => {
       flushing = undefined;
     });
     await flushing;
   }
 
-  async function send(ops: ReturnType<typeof uiPreferences.takeQueued>): Promise<void> {
+  async function drain(): Promise<void> {
+    let needsRefresh = false;
+    while (uiPreferences.mode === 'server' && uiPreferences.hasQueued()) {
+      const ops = uiPreferences.takeQueued(MAX_UI_PREFERENCE_OPS_PER_BATCH);
+      const outcome = await sendBatch(ops);
+      if (outcome === 'refresh') needsRefresh = true;
+      if (outcome === 'stop') return;
+    }
+    if (needsRefresh) void refresh();
+  }
+
+  async function sendBatch(ops: ReturnType<typeof uiPreferences.takeQueued>): Promise<'ok' | 'refresh' | 'stop'> {
     try {
       const result = await getClientApi().patchUiPreferences(ops, clientId);
-      if (uiPreferences.settle(ops, result)) void refresh();
+      return uiPreferences.settle(ops, result) ? 'refresh' : 'ok';
     } catch (error) {
       if (isUnreachable(error)) {
         uiPreferences.requeue(ops);
-        return;
+        return 'stop';
       }
       uiPreferences.settle(ops, undefined);
       if (isNotFound(error)) {
         uiPreferences.fallBackToLocal();
-        return;
+        return 'stop';
       }
       uiPreferencesHooks?.pushOperationFailure('saveUiPreferences', error);
       void refresh();
-      return;
+      return 'stop';
     }
-    if (uiPreferences.hasQueued()) scheduleFlush();
   }
 
   return {
