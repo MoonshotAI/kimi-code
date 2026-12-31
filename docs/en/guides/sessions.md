@@ -83,6 +83,8 @@ You can pass a hint to tell the model what to prioritize when compressing:
 
 Typing `/compact` while the agent is busy schedules it to run right after the current turn finishes, before queued messages. While a compaction is already scheduled, repeating `/compact` keeps the same reservation and a new instruction updates it; once compaction starts, another `/compact` is refused until it finishes. If the context was auto-compacted after the request, a `/compact` without an instruction is skipped, while one with an instruction still runs.
 
+External agents manage their own context and decide when to compact automatically. `/compact` asks the external agent to compact its session when supported. Otherwise, Kimi Code requests a summary in a separate session. If compaction fails or you cancel it, Kimi Code keeps your history.
+
 ## Forking a session
 
 To explore a new direction without disrupting the current conversation, use `/fork`:

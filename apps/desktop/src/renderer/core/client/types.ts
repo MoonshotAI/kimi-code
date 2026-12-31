@@ -321,6 +321,7 @@ export interface ConversationStatus {
   modelId: string;
   ctxUsed: number;
   ctxMax: number;
+  nativeContext?: boolean;
   permission?: 'manual' | 'auto' | 'yolo';
   branch: string;
   cwd: string;

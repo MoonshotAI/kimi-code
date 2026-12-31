@@ -12,6 +12,7 @@ afterEach(() => {
   sessionsStore().setActiveSessionId(undefined);
   filesStore().clearSessionGitStatus('s1');
   modelsStore().models = [];
+  modelsStore().providers = [];
   showOnlyWorkspace(null);
 });
 
@@ -38,6 +39,27 @@ describe('useConversationStatus', () => {
     expect(gitInfo.value).toEqual({ branch: 'main', ahead: 1, behind: 0 });
     expect(changes.value).toEqual([{ path: 'a.ts', status: 'A' }, { path: 'b.ts', status: 'M' }]);
     expect(status.value).toMatchObject({ branch: 'main', isGitRepo: true });
+    expect(status.value.nativeContext).toBeUndefined();
+  });
+
+  it('sets nativeContext to true when the active model belongs to a plugin agent provider', () => {
+    showOnlyWorkspace('ws');
+    modelsStore().providers = [
+      { id: 'recode-agent', displayName: 'Recode', type: 'agent', hasApiKey: false, status: 'connected', models: ['recode-agent/sonnet'] },
+      { id: 'openai', displayName: 'OpenAI', type: 'openai', hasApiKey: true, status: 'connected', models: ['openai/gpt'] },
+    ];
+    modelsStore().models = [
+      { id: 'recode-agent/sonnet', provider: 'recode-agent', model: 'sonnet', displayName: 'Claude Sonnet', maxContextSize: 200_000 },
+      { id: 'openai/gpt', provider: 'openai', model: 'gpt', displayName: 'GPT', maxContextSize: 128_000 },
+    ];
+    sessionsStore().setSessions([appSession({ id: 's1', workspaceId: 'ws', model: 'recode-agent/sonnet', cwd: '/repo/app' })]);
+    sessionsStore().setActiveSessionId('s1');
+
+    const { status } = useConversationStatus();
+    expect(status.value.nativeContext).toBe(true);
+
+    sessionsStore().setSessions([appSession({ id: 's1', workspaceId: 'ws', model: 'openai/gpt', cwd: '/repo/app' })]);
+    expect(status.value.nativeContext).toBeUndefined();
   });
 
   it('follows the user from one session to another', () => {

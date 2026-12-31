@@ -1062,6 +1062,22 @@ describe('SessionInfoPanel', () => {
     expect(btn().disabled).toBe(true);
   });
 
+  it('shows only the reported external window and marks unknown usage', async () => {
+    const props = reactive({ nativeContext: true, ctxUsed: 0, ctxMax: 0 });
+    const state: SessionContextInfoState = {
+      status: 'ready',
+      value: { session_id: 's1', agent_id: 'main', captured_at: 1, tokens: { used: 7000, max: 8192 }, groups: [] },
+    };
+    const el = mount({ render: () => h(SessionInfoContext, { ...props, state }) }, {});
+    expect(el.textContent).toContain('上下文用量未知');
+    props.ctxUsed = 250;
+    props.ctxMax = 500;
+    await nextTick();
+    expect(el.textContent).toContain('250 / 500');
+    expect(el.textContent).not.toContain('上下文用量未知');
+    expect(el.querySelector('.ctx-composition')).toBeNull();
+  });
+
   it('computes free space and autocompact buffer across reserved size, custom trigger ratio, and over-threshold usage', async () => {
     const cap256k = resolveContextWindowCapacity(
       {

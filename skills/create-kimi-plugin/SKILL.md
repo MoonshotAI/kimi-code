@@ -153,11 +153,12 @@ Kimi Code never executes plugin JavaScript directly inside the host `kap-server`
 
 1. **Tier 1 — Pure Web Sandbox Persistent Background (`"main"` eager background wake-up, no Node.js APIs)**:
    - `"main": "./dist/index.js"` runs inside an isolated opaque-origin `<iframe sandbox="allow-scripts">` browser environment with the `ctx.*` SDK (`ctx.fs` is physically confined to `~/.kimi-code/plugin-data/<plugin-id>/`; there is **no** `node:fs`, `child_process`, or Node.js built-in module access in `dist/index.js`).
-   - **Automatic background boot without opening UI**: As soon as a plugin declares `"activationEvents"` (`"onStartup"`, `"onSessionOpen"`, `"onToolCall"`, or `"onToolCall:<toolName>"`), or declares and the user approves **any** of `"tools:register"`, `"hooks:register"`, `"commands:register"`, `"mentions:register"`, or `"providers:register"` in `permissions.scopes` — or declares top-level `"marketplaces"` together with `"main"` and an approved `"plugins:manage"` scope — the client automatically boots the hidden background sandbox when that activation condition occurs and runs `activate(ctx)`.
+   - **Automatic background boot without opening UI**: As soon as a plugin declares `"activationEvents"` (`"onStartup"`, `"onSessionOpen"`, `"onToolCall"`, or `"onToolCall:<toolName>"`), or declares and the user approves **any** of `"tools:register"`, `"hooks:register"`, `"commands:register"`, or `"mentions:register"` in `permissions.scopes` — or declares top-level `"marketplaces"` together with `"main"` and an approved `"plugins:manage"` scope — the client automatically boots the hidden background sandbox when that activation condition occurs and runs `activate(ctx)`.
 
-2. **Tier 2A — Private Local Node.js Backend (Top-Level `"backend"` + `ctx.backend.call`, Never Exposed to LLM Tool Tables)**:
+2. **Tier 2A — Private Local Node.js Backend & Dual-Track External Agent Host (`"backend"` + `activate(host)` / `ctx.backend.call`)**:
    - Declare `"backend"` at the top level of `kimi.plugin.json` as a relative `.js` / `.mjs` / `.cjs` module path inside the plugin root (`"backend": "./backend/index.mjs"` or `{ "entry": "./backend/index.mjs", "env": { "CUSTOM_FLAG": "1" } }`).
-   - Export plain async methods from `./backend/index.mjs`:
+   - **Auto-boot `activate(host)`**: When `ui_plugins` is enabled and an enabled plugin declares top-level `"backend"`, has `localProcessTrusted === true`, and has an approved `"providers:register"` scope (or `"onStartup"` in `activationEvents`), the server automatically spawns the single pooled Node process on startup, enable, reload, or governance approval and calls `export async function activate(host)`.
+   - Export plain async RPC methods from `./backend/index.mjs` (`activate`, `then`, and `_`-prefixed helpers are excluded from UI RPCs):
      ```js
      export default {
        async compilePdf(args, ctx) {
@@ -199,7 +200,42 @@ Kimi Code never executes plugin JavaScript directly inside the host `kap-server`
   - `"hooks:register"`: `ctx.hooks.on`.
   - `"commands:register"`: `ctx.commands.register`.
   - `"mentions:register"`: `ctx.composer.registerMention`.
-  - `"providers:register"`: `ctx.providers.register / unregister` (`http`, `acp`, or `backend` transport with `supportEfforts` and `effortWireModels`).
+  - `"providers:register"`: Register external AI Agents from the plugin's local Node `"backend"` `activate(host)` entrypoint via dual-track APIs — `await host.agents.registerAcp(spec)` (host-managed standard ACP child process) or `await host.agents.register(spec)` (custom session controller with idempotent `{ type: 'tool', id }` snapshots and opaque `persistence` tokens) — plus `await host.agents.unregister(id)` (requires top-level `"backend"` and approved `trustLevel: "local-process"`). Models register in memory as `${spec.id}/${model.id}` under `provider.type = "agent"`, broadcast `ModelCatalogChanged` live, and clean up on disable/uninstall/exit. See [`references/kimi-plugin.d.ts`](references/kimi-plugin.d.ts) for full `PluginNodeHost` types.
+    - **Track 1 — Standard ACP Agent (`host.agents.registerAcp`)**:
+      ```js
+      export async function activate(host) {
+        await host.agents.registerAcp({
+          id: 'acme-acp',
+          name: 'Acme ACP',
+          models: [{ id: 'pro', name: 'Acme Pro', maxContextSize: 200_000, capabilities: ['thinking', 'image_in'] }],
+          command: 'acme-agent',
+          args: ['acp']
+        });
+      }
+      ```
+    - **Track 2 — Custom Protocol Controller (`host.agents.register`)**:
+      ```js
+      export async function activate(host) {
+        await host.agents.register({
+          id: 'acme-custom',
+          name: 'Acme Custom',
+          models: [{ id: 'sonnet', name: 'Acme Sonnet', maxContextSize: 200_000 }],
+          openSession(session) {
+            let threadId = session.persistence;
+            return {
+              async send(turn) {
+                if (turn.resetSession) threadId = undefined;
+                session.emit({ type: 'tool', id: 'tc_1', name: 'Bash', title: 'Run tests', kind: 'execute', input: { command: 'pnpm test' }, status: 'in_progress' });
+                session.emit({ type: 'tool', id: 'tc_1', outputText: 'All tests passed', status: 'completed' });
+                session.emit({ type: 'text', text: 'Verification finished.' });
+                threadId ??= 'thread_01';
+                return { persistence: threadId, stopReason: 'end_turn' };
+              }
+            };
+          }
+        });
+      }
+      ```
   - `"plugins:manage"`: `ctx.plugins.{list, onChange, install, reload, openDetails, exportPackage}` and `ctx.ui.registerMarketplacePage`.
 - **`marketplaces`** (optional, requires `"plugins:manage"`): `{ "id", "title", "url", "page"? }`. Add team plugin catalogs as top-level tabs inside **Extensions**, optionally enhanced via `ctx.ui.registerMarketplacePage(marketplaceId, { mount(el) { ... } })`.
 - **Secrets & Diagnostics**: Declare `"type": "secret"` in `settings` (encrypted in `ui-secrets.json`, read via `await ctx.settings.get()`, wiped on uninstall). Runtime errors and blocked calls append to `~/.kimi-code/plugin-data/<plugin-id>/diagnostics.log`.

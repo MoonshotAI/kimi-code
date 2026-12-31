@@ -378,7 +378,7 @@ function readAgentContextSources(agent: IAgentScopeHandle) {
   const estimatedTotal = [systemTokens, ...toolTokens, ...outlines.map((outline) => outline.tokens)]
     .reduce((sum, tokens) => sum + tokens, 0);
   const measuredTotal =
-    tokenCounting.latestMeasured(agentContextOf(agent)) > 0 ? legacyStatus?.contextTokens : undefined;
+    loop.nativeContext || tokenCounting.latestMeasured(agentContextOf(agent)) > 0 ? legacyStatus?.contextTokens : undefined;
   const used = measuredTotal ?? estimatedTotal;
   const scale = estimatedTotal > 0 ? used / estimatedTotal : 0;
   const allocate = (estimate: number): number => Math.round(estimate * scale);

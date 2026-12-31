@@ -118,10 +118,13 @@ export interface IPluginService {
   backendEntry?(pluginId: string): Promise<PluginBackendRuntimeEntry | undefined>;
   enabledHooks(): Promise<readonly HookDef[]>;
   enabledManagedHooks(): Promise<readonly HookDef[]>;
+  setRuntimeDiagnostics?(pluginId: string, items: readonly import('./types').PluginDiagnostic[]): void;
+  getRuntimeDiagnostics?(pluginId: string): readonly import('./types').PluginDiagnostic[];
   hasLoadedSnapshot(): boolean;
   enabledPluginIds(): readonly string[] | undefined;
   readonly onDidReload: Event<PluginReloadEvent>;
   readonly onDidMutate: Event<PluginMutationSummary>;
+  readonly onDidChangeDiagnostics?: Event<{ readonly pluginId: string }>;
 }
 
 export const IPluginService: ServiceIdentifier<IPluginService> =

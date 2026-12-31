@@ -51,6 +51,7 @@ import {
   type PluginBackendRuntimeEntry,
   type PluginCapabilities,
   type PluginCommandDef,
+  type PluginDiagnostic,
   type PluginInfo,
   type PluginMcpServerEntry,
   type PluginMutation,
@@ -113,11 +114,17 @@ export class PluginService extends Service implements IPluginService {
   private loadError: Error | undefined;
   private mutationQueue: Promise<void> = Promise.resolve();
   private readonly mcpSuspensions = new Map<string, number>();
+  private readonly runtimeDiagnostics = new Map<string, readonly PluginDiagnostic[]>();
   private readonly onDidReloadEmitter = this._register(new AsyncEmitter<PluginReloadEvent>());
   private readonly onDidMutateEmitter = this._register(new Emitter<PluginMutationSummary>());
+  private readonly onDidChangeDiagnosticsEmitter = this._register(
+    new Emitter<{ readonly pluginId: string }>(),
+  );
 
   readonly onDidReload: Event<PluginReloadEvent> = this.onDidReloadEmitter.event;
   readonly onDidMutate: Event<PluginMutationSummary> = this.onDidMutateEmitter.event;
+  readonly onDidChangeDiagnostics: Event<{ readonly pluginId: string }> =
+    this.onDidChangeDiagnosticsEmitter.event;
 
   constructor(
     @IBootstrapService bootstrap: IBootstrapService,
@@ -245,8 +252,48 @@ export class PluginService extends Service implements IPluginService {
   listPlugins(input?: ListPluginsInput): Promise<readonly PluginSummary[]> {
     return this.runManagementRead(async () => {
       await this.manager.refreshLocalModificationStates();
-      return this.manager.summaries(input?.locale);
+      return this.manager.summaries(input?.locale).map((summary) => this.withRuntimeDiagnostics(summary));
     });
+  }
+
+  setRuntimeDiagnostics(pluginId: string, items: readonly PluginDiagnostic[]): void {
+    const id = normalizePluginId(pluginId.trim());
+    if (!id) return;
+    const normalized: PluginDiagnostic[] = [];
+    for (const item of items) {
+      if (
+        item &&
+        (item.severity === 'info' || item.severity === 'warn' || item.severity === 'error') &&
+        typeof item.message === 'string' &&
+        item.message.trim().length > 0
+      ) {
+        normalized.push({ severity: item.severity, message: item.message.trim().slice(0, 2048) });
+        if (normalized.length >= 32) break;
+      }
+    }
+    const prev = this.runtimeDiagnostics.get(id) ?? [];
+    if (JSON.stringify(prev) === JSON.stringify(normalized)) return;
+    if (normalized.length === 0) {
+      this.runtimeDiagnostics.delete(id);
+    } else {
+      this.runtimeDiagnostics.set(id, normalized);
+    }
+    this.onDidChangeDiagnosticsEmitter.fire({ pluginId: id });
+  }
+
+  getRuntimeDiagnostics(pluginId: string): readonly PluginDiagnostic[] {
+    return this.runtimeDiagnostics.get(normalizePluginId(pluginId.trim())) ?? [];
+  }
+
+  private withRuntimeDiagnostics<T extends PluginSummary>(item: T): T {
+    const runtime = this.runtimeDiagnostics.get(item.id);
+    if (!runtime || runtime.length === 0) return item;
+    const merged = [...(item.diagnostics ?? []), ...runtime];
+    return {
+      ...item,
+      diagnostics: merged,
+      hasErrors: item.hasErrors || runtime.some((d) => d.severity === 'error'),
+    };
   }
 
   pluginOrigin(id: string): 'marketplace' | 'custom' | undefined {
@@ -391,6 +438,7 @@ export class PluginService extends Service implements IPluginService {
   setPluginEnabled(input: SetPluginEnabledInput): Promise<void> {
     return this.runNotifiedMutation(async () => {
       const id = normalizePluginId(input.id);
+      if (!input.enabled) this.runtimeDiagnostics.delete(id);
       await this.manager.setEnabled(id, input.enabled);
       const notification = await this.reloadAndNotify({
         mutation: { kind: input.enabled ? 'enable' : 'disable', id },
@@ -421,6 +469,7 @@ export class PluginService extends Service implements IPluginService {
     const id = normalizePluginId(input.id);
     let removedServers: readonly PluginMcpServerEntry[] = [];
     await this.runNotifiedMutation(async () => {
+      this.runtimeDiagnostics.delete(id);
       removedServers = this.manager.mcpServerEntries().filter((entry) => entry.pluginId === id);
       await this.manager.remove(input.id);
       await this.activeGovernance.removePlugin(id, { deleteData: input.deleteData });
@@ -526,7 +575,7 @@ export class PluginService extends Service implements IPluginService {
           { details: { id: input.id } },
         );
       }
-      return info;
+      return this.withRuntimeDiagnostics(info);
     });
   }
 

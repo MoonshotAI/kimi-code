@@ -1,10 +1,6 @@
 import type { LlmEndpoint, LlmModelSpec } from '@moonshot-ai/core/llm/request';
 import type { Protocol, ProtocolProviderOptions } from '#/features/providerCatalog/catalog/protocol/protocol';
-import type {
-  AcpProviderTransportConfig,
-  BackendProviderTransportConfig,
-  ProviderConfig,
-} from '../provider/provider';
+import type { ProviderConfig } from '../provider/provider';
 
 import type { ModelRecord, ModelUpgrade } from './model';
 import { effectiveModelConfig } from './model-auth';
@@ -23,9 +19,8 @@ export interface Model {
   readonly providerOptions?: ProtocolProviderOptions;
   readonly rawModelId?: string;
   readonly effortWireModels?: Readonly<Partial<Record<string, string>>>;
-  readonly acpTransport?: AcpProviderTransportConfig;
-  readonly backendTransport?: BackendProviderTransportConfig;
   readonly ownerPluginId?: string;
+  readonly nativeContext?: boolean;
 }
 
 export interface ModelCatalogItem {

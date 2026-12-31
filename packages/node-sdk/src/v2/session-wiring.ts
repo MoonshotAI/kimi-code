@@ -332,6 +332,8 @@ export function readStatusModelContext(agent: IAgentScopeHandle): {
 } {
   const profile = agent.accessor.get(IAgentLoopService);
   const modelAlias = profile.getModel();
+  const native = profile.nativeContext;
+  if (native) return { modelAlias, maxContextTokens: native.usage?.maxTokens ?? 0 };
   let modelSpec;
   try {
     modelSpec = modelAlias === '' ? undefined : profile.resolveModelContext().model;

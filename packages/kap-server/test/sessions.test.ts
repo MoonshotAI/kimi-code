@@ -4589,6 +4589,21 @@ describe('server-v2 /api/v1/sessions status context window', () => {
     return { status: res.status, body: (await res.json()) as Envelope<T> };
   }
 
+  it('projects the native window and live compaction without guessing missing usage', async () => {
+    const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd: home as string } });
+    const session = getLiveSessionById((server as RunningServer).core.accessor, created.body.data.id)!;
+    const agent = await ensureMainAgent(session);
+    const loop = agent.accessor.get(IAgentLoopService);
+    const context = vi.spyOn(loop, 'nativeContext', 'get');
+    context.mockReturnValue({ compact: async () => false });
+    expect(readContextState(agent)).toEqual({ context_tokens: 0, max_context_tokens: undefined });
+    const startedAt = Date.now();
+    context.mockReturnValue({ compact: async () => true, usage: { usedTokens: 640, maxTokens: 8192 }, compactingSince: startedAt });
+    expect(readContextState(agent)).toEqual({ context_tokens: 640, max_context_tokens: 8192 });
+    expect(readAgentState(agent, true)).toMatchObject({ compacting: true, compacting_started_at: new Date(startedAt).toISOString() });
+    context.mockRestore();
+  });
+
   it('reports the default model context window before any model is bound', async () => {
     const cwd = home as string;
     const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });

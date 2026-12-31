@@ -888,7 +888,11 @@ async function performPromptSubmission(
       const steer = (directSteer || body.delivery === 'steer') && resolved.prompt.loop.state.status === 'running';
       let submitted: { readonly id: string; readonly acceptedAs: 'turn' | 'steer' | 'queue' };
       try {
-        submitted = steer ? resolved.prompt.sendNow(entry) : resolved.prompt.submit(entry);
+        submitted = steer
+          ? resolved.prompt.steerNow
+            ? await resolved.prompt.steerNow(entry)
+            : resolved.prompt.sendNow(entry)
+          : resolved.prompt.submit(entry);
       } catch (error) {
         settlement.dispose();
         throw error;

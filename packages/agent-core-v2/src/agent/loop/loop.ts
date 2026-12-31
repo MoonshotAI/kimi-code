@@ -123,6 +123,7 @@ export type TurnResult = LoopRunResult;
 export interface LoopSubmitResult {
   readonly id: string;
   readonly acceptedAs: 'turn' | 'steer' | 'queue';
+  readonly steered?: boolean;
 }
 
 export interface LoopSuspensionBarrier {
@@ -224,8 +225,16 @@ export interface IAgentLoopSeed {
 
 export const IAgentLoopSeed = createDecorator<IAgentLoopSeed>('agentLoopSeed');
 
+export interface NativeContext {
+  readonly usage?: { readonly usedTokens: number; readonly maxTokens: number };
+  readonly compactingSince?: number;
+  readonly lastAutoCompaction?: symbol;
+  compact(messages: readonly Message[], signal: AbortSignal, instruction?: string): Promise<boolean>;
+}
+
 export interface IAgentLoopService extends EffectiveProfileReader {
   readonly _serviceBrand: undefined;
+  readonly nativeContext?: NativeContext;
 
   readonly requester: FullLoopLlmRequester;
 
@@ -339,6 +348,7 @@ export interface IAgentLoopService extends EffectiveProfileReader {
   notifyClient(input: LoopNotifyMessage): Promise<SteerResult>;
   notify(input: LoopNotifyMessage): LoopSubmitResult;
   notify(note?: LoopNotify): LoopNotifyHandle;
+  steerNow?(input: LoopNotifyMessage): Promise<LoopSubmitResult>;
   sendNow(input: LoopNotifyMessage): LoopSubmitResult;
   sendNow(promptIds: readonly string[]): Promise<void>;
 

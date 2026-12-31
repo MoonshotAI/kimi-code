@@ -81,6 +81,7 @@ const REMOVED_RUNTIME_API_PATTERNS: ReadonlyArray<{
   { pattern: /\bctx\.llm\.completeFast\s*\(/, label: 'ctx.llm.completeFast()' },
   { pattern: /\bctx\.agents\.registerProfile\s*\(/, label: 'ctx.agents.registerProfile()' },
   { pattern: /\bctx\.permissions\.request\s*\(/, label: 'ctx.permissions.request()' },
+  { pattern: /\bctx\.providers\.(?:register|unregister)\s*\(/, label: 'ctx.providers.register()' },
   { pattern: /\bctx\.workspaceStorage\b/, label: 'ctx.workspaceStorage' },
   { pattern: /\bctx\.workspaceFs\b/, label: 'ctx.workspaceFs' },
 ];
@@ -135,7 +136,7 @@ const SCOPE_USAGE_RULES: ReadonlyArray<{
   },
   {
     scope: 'providers:register',
-    pattern: /\bctx\.providers\.(?:register|unregister)\s*\(/,
+    pattern: /\bhost\.agents\.(?:register|registerAcp|unregister)\s*\(/,
   },
   {
     scope: 'plugins:manage',
@@ -195,7 +196,7 @@ const PLUGIN_DEV_FULL_REMINDER = [
 ].join('\n');
 
 const PLUGIN_DEV_SPARSE_REMINDER =
-  'Plugin Dev mode remains active. Use `plugin_read_diagnostics` first (`[permission-unapproved]`, `[permission-undeclared]`, `[network-blocked]`, `[runtime-error]` — never search Kimi Code host source code), `plugin_validate` before reloading, and `plugin_install_or_reload({ pluginId })` for in-place hot reload of installed plugins (or `{ pluginDir }` for external dev directories). Architecture anchor: `"main"` runs in a Web `<iframe sandbox="allow-scripts">` (auto-booted in background when `activationEvents` or `tools:register` / `hooks:register` / `commands:register` / `mentions:register` / `providers:register` is approved); to expose tools to the AI Agent use `mcpServers` or `ctx.tools.register`, to register dynamic in-memory model providers (`http`, `acp`, or streaming `backend` with `effortWireModels`) use `ctx.providers.register`, and when the plugin UI needs private local Node.js / CLI / host file execution declare top-level `"backend": "./backend/index.mjs"` + `ctx.backend.call(method, args)` (where `method(args, ctx)` reads trusted `ctx.caller / ctx.pluginRoot / ctx.sessionId / ctx.cwd`) or top-level `hooks` (`trustLevel: "local-process"`) — never self-host a `127.0.0.1` HTTP server.';
+  'Plugin Dev mode remains active. Use `plugin_read_diagnostics` first (`[permission-unapproved]`, `[permission-undeclared]`, `[network-blocked]`, `[runtime-error]` — never search Kimi Code host source code), `plugin_validate` before reloading, and `plugin_install_or_reload({ pluginId })` for in-place hot reload of installed plugins (or `{ pluginDir }` for external dev directories). Architecture anchor: `"main"` runs in a Web `<iframe sandbox="allow-scripts">` (auto-booted in background when `activationEvents` or `tools:register` / `hooks:register` / `commands:register` / `mentions:register` is approved); to expose tools to the AI Agent use `mcpServers` or `ctx.tools.register`, to integrate external AI Agents declare top-level `"backend": "./backend/index.mjs"` + `"providers:register"` scope and export `activate(host)` calling `await host.agents.registerAcp(spec)` or `await host.agents.register({ id, name, models, openSession })` (`provider.type = "agent"`), and when the plugin UI needs private local Node.js / CLI / host file execution declare top-level `"backend": "./backend/index.mjs"` + `ctx.backend.call(method, args)` (where `method(args, ctx)` reads trusted `ctx.caller / ctx.pluginRoot / ctx.sessionId / ctx.cwd`) or top-level `hooks` (`trustLevel: "local-process"`) — never self-host a `127.0.0.1` HTTP server.';
 
 const PLUGIN_DEV_EXIT_REMINDER =
   'Plugin Dev mode is now off, and the `plugin_scaffold`, `plugin_validate`, `plugin_install_or_reload`, and `plugin_read_diagnostics` tools have been unmounted.';

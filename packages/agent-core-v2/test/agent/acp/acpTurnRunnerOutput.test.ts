@@ -12,6 +12,8 @@ import { AgentLoopService } from '#/agent/loop/loopService';
 import type { RequestConfigSnapshot } from '#/agent/loop/requesterContract';
 import { ToolUpdated } from '#/agent/toolExecutor/toolExecutorEvents';
 import { EventBusService } from '#/app/event/eventBusService';
+import { IPluginBackendService, openStandaloneAcpSessionHandle } from '#/features/plugin/app/pluginBackendService';
+import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 
 const FAKE_ACP_SCRIPT = `
 import { createInterface } from 'node:readline';
@@ -90,23 +92,41 @@ describe('AcpTurnRunnerService external tool streaming', () => {
     await writeFile(scriptPath, FAKE_ACP_SCRIPT, 'utf8');
     await writeFile(probePath, 'ok', 'utf8');
     const bus = new EventBusService();
+    const store = { get: async () => undefined, set: async () => {}, delete: async () => {} };
+    const backendSvc = {
+      openAgentSession: async (input: Parameters<typeof openStandaloneAcpSessionHandle>[1]) =>
+        openStandaloneAcpSessionHandle(
+          { id: 'fake-acp-provider', models: [{ id: 'fake-acp' }], command: process.execPath, args: [scriptPath] },
+          input,
+        ),
+    };
     const runner = new AcpTurnRunnerService(
       { agentId: 'main' } as never,
-      { cwd: dir, sessionId: 's1' } as never,
+      { cwd: dir, sessionId: 's1', scope: () => 'external' } as never,
       { workDir: dir } as never,
-      { mode: 'yolo' } as never,
+      { mode: 'auto' } as never,
       { dispatch: async () => {} } as never,
       bus,
-      { clientKind: 'cli', getEnv: () => undefined } as never,
-      { invokeFunction: (fn: (acc: never) => unknown) => fn({ get: () => { throw new Error('no plugin backend'); } } as never) } as never,
+      { args: {}, clientKind: 'cli', getEnv: () => undefined } as never,
+      {
+        invokeFunction: (fn: (acc: { get: (tok: unknown) => unknown }) => unknown) =>
+          fn({
+            get: (tok: unknown) => {
+              if (tok === IAtomicDocumentStore) return store;
+              if (tok === IPluginBackendService) return backendSvc;
+              throw new Error(`unexpected token ${String(tok)}`);
+            },
+          }),
+      } as never,
     );
     const model = {
       id: 'fake-acp',
       providerName: 'fake-acp-provider',
+      providerType: 'agent',
+      ownerPluginId: 'demo',
       protocol: 'acp',
       endpoint: 'stdio://fake',
       spec: { name: 'fake-acp', maxContextSize: 100_000, maxInputSize: 100_000 },
-      acpTransport: { command: process.execPath, args: [scriptPath] },
     } as unknown as Model;
     const config = {
       params: { model: {} },

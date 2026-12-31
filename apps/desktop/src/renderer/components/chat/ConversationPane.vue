@@ -1229,6 +1229,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
         :mode="sessionInfoMode"
         :ctx-used="status.ctxUsed"
         :ctx-max="status.ctxMax"
+        :native-context="status.nativeContext"
         :loop-control="config?.loopControl"
         :model-id="status.modelId"
         :running="activity !== 'idle'"

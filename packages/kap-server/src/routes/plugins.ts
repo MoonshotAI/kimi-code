@@ -87,7 +87,6 @@ import {
   pluginNetFetchRequestSchema,
   pluginNetFetchResponseSchema,
   pluginPackageExportResponseSchema,
-  pluginProviderIdParamSchema,
   pluginSummarySchema,
   pluginUiGovernanceWireSchema,
   pluginWorkspaceGitStatusRequestSchema,
@@ -99,11 +98,8 @@ import {
   pluginWorktreeCheckMergedRequestSchema,
   pluginWorktreeCheckMergedResponseSchema,
   previewPluginRequestSchema,
-  registerPluginProviderRequestSchema,
-  registerPluginProviderResponseSchema,
   resolvedPluginSettingsResponseSchema,
   scopedPluginIdParamSchema,
-  unregisterPluginProviderResponseSchema,
   updatePluginGovernanceRequestSchema,
   updatePluginSettingsRequestSchema,
   type PluginCapabilitiesWire,
@@ -124,10 +120,6 @@ import {
   readCappedBodyBuffer,
 } from '../services/plugins/customMarketplaces';
 import type { PluginMcpDirectCaller } from '../services/plugins/pluginMcpCaller';
-import {
-  registerPluginRuntimeProvider,
-  unregisterPluginRuntimeProvider,
-} from '../services/plugins/pluginProviderOps';
 import { type ActionTable, dispatchAction } from './action-dispatch';
 import { parseActionSuffix } from './action-suffix';
 import { derivePluginAssetToken } from './pluginAssets';
@@ -850,9 +842,11 @@ export function registerPluginsRoutes(
     },
     async (req, reply) => {
       try {
-        const info = await core.accessor
-          .get(IPluginService)
-          .getPluginInfo({ id: req.params.plugin_id, refreshLocalModifications: false });
+        const pluginSvc = core.accessor.get(IPluginService);
+        const info = await pluginSvc.getPluginInfo({
+          id: req.params.plugin_id,
+          refreshLocalModifications: false,
+        });
         const snap = await core.accessor
           .get(IPluginUiGovernanceService)
           .updateGovernance(
@@ -868,6 +862,7 @@ export function registerPluginsRoutes(
             },
             info.trustLevel,
           );
+        await pluginSvc.reloadPlugins();
         reply.send(okEnvelope(toUiGovernanceWire(snap), req.id));
       } catch (error) {
         reply.send(mapPluginError(error, req.id));
@@ -1554,73 +1549,6 @@ export function registerPluginsRoutes(
     callPluginBackendRoute.path,
     callPluginBackendRoute.options,
     callPluginBackendRoute.handler as Parameters<PluginsRouteHost['post']>[2],
-  );
-
-  const registerPluginProviderRoute = defineRoute(
-    {
-      method: 'POST',
-      path: '/plugins/{plugin_id}/providers',
-      params: scopedPluginIdParamSchema,
-      body: registerPluginProviderRequestSchema,
-      success: { data: registerPluginProviderResponseSchema },
-      errors: {
-        [ErrorCode.VALIDATION_FAILED]: {},
-        [ErrorCode.PLUGIN_NOT_FOUND]: {},
-      },
-      description:
-        'Register or update an in-memory dynamic model provider owned by an enabled plugin (ctx.providers.register)',
-      tags: ['plugins'],
-      operationId: 'registerPluginProvider',
-      hide: true,
-    },
-    async (req, reply) => {
-      try {
-        const data = await registerPluginRuntimeProvider(core, req.params.plugin_id, req.body);
-        reply.send(okEnvelope(data, req.id));
-      } catch (error) {
-        reply.send(mapPluginError(error, req.id));
-      }
-    },
-  );
-  app.post(
-    registerPluginProviderRoute.path,
-    registerPluginProviderRoute.options,
-    registerPluginProviderRoute.handler as Parameters<PluginsRouteHost['post']>[2],
-  );
-
-  const unregisterPluginProviderRoute = defineRoute(
-    {
-      method: 'DELETE',
-      path: '/plugins/{plugin_id}/providers/{provider_id}',
-      params: pluginProviderIdParamSchema,
-      success: { data: unregisterPluginProviderResponseSchema },
-      errors: {
-        [ErrorCode.VALIDATION_FAILED]: {},
-        [ErrorCode.PLUGIN_NOT_FOUND]: {},
-      },
-      description:
-        'Unregister an in-memory dynamic model provider owned by an enabled plugin (ctx.providers.unregister)',
-      tags: ['plugins'],
-      operationId: 'unregisterPluginProvider',
-      hide: true,
-    },
-    async (req, reply) => {
-      try {
-        const data = await unregisterPluginRuntimeProvider(
-          core,
-          req.params.plugin_id,
-          req.params.provider_id,
-        );
-        reply.send(okEnvelope(data, req.id));
-      } catch (error) {
-        reply.send(mapPluginError(error, req.id));
-      }
-    },
-  );
-  app.delete(
-    unregisterPluginProviderRoute.path,
-    unregisterPluginProviderRoute.options,
-    unregisterPluginProviderRoute.handler as Parameters<PluginsRouteHost['delete']>[2],
   );
 
   const netFetchRoute = defineRoute(

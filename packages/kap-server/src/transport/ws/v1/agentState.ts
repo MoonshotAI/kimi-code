@@ -64,12 +64,12 @@ export function readAgentState(handle: IAgentScopeHandle | undefined, running: b
     ...(uiPluginsEnabled || pluginDevActive ? { plugin_dev_mode: pluginDevActive } : {}),
   };
   const compaction = optionalService(handle, IAgentFullCompactionService);
-  const compacting = compaction?.compacting ?? null;
+  const compacting = compaction?.compacting?.startedAt ?? profile?.nativeContext?.compactingSince ?? null;
   const pendingManual = compaction?.pendingManual ?? null;
   return {
     status: running ? 'running' : 'idle',
     compacting: compacting !== null,
-    ...(compacting === null ? {} : { compacting_started_at: new Date(compacting.startedAt).toISOString() }),
+    ...(compacting === null ? {} : { compacting_started_at: new Date(compacting).toISOString() }),
     ...(pendingManual === null
       ? {}
       : {

@@ -13,6 +13,7 @@ const props = withDefaults(defineProps<{
   state?: SessionContextInfoState;
   ctxUsed?: number;
   ctxMax?: number;
+  nativeContext?: boolean;
   loopControl?: unknown;
   canCompact?: boolean;
   compactPhase?: CompactPhase;
@@ -34,7 +35,7 @@ const loading = computed(() => props.state?.status === 'loading');
 const error = computed(() => props.state?.status === 'error' ? props.state.message : '');
 
 const usageParts = computed(() =>
-  resolveContextUsageParts(snapshot.value, props.ctxUsed, props.ctxMax, props.loopControl, {
+  props.nativeContext ? null : resolveContextUsageParts(snapshot.value, props.ctxUsed, props.ctxMax, props.loopControl, {
     used: (n) => t('inspector.usedAmount', { n }),
     usedShare: (pct) => t('inspector.usedShare', { pct }),
     total: (n) => t('inspector.totalAmount', { n }),
@@ -58,6 +59,7 @@ const usageParts = computed(() =>
       :snapshot="snapshot"
       :ctx-used="ctxUsed"
       :ctx-max="ctxMax"
+      :native-context="nativeContext"
       :loop-control="loopControl"
       :loading="loading"
       :error="error"

@@ -25,7 +25,6 @@ import type {
   AppPluginUiManifest,
   AppPluginUiPermissions,
   AppQuestionRequest,
-  AppRegisterPluginProviderInput,
   AppSessionInteractions,
   ApprovalDecision,
   GitStatusEntry,
@@ -599,7 +598,6 @@ interface PluginSandboxInstance {
   hooks: Map<string, RegisteredHookInternal>;
   commands: Map<string, RegisteredCommandInternal>;
   mentionSources: Map<string, RegisteredMentionSourceInternal>;
-  providers: Set<string>;
 }
 
 function hasSandboxPermission(
@@ -1464,8 +1462,7 @@ function hasEagerBackgroundScopes(perms: AppPluginUiPermissions | undefined): bo
     hasScopePermission(perms, 'commands:register') ||
     hasScopePermission(perms, 'mentions:register') ||
     hasScopePermission(perms, 'tools:register') ||
-    hasScopePermission(perms, 'hooks:register') ||
-    hasScopePermission(perms, 'providers:register')
+    hasScopePermission(perms, 'hooks:register')
   );
 }
 
@@ -5070,80 +5067,6 @@ async function handleRpcRequest(
       }
       return null;
     }
-    case 'providers.register': {
-      assertScopePermission(instance, 'providers:register', method);
-      if (instance.disabledCapabilities.has('providers:register')) {
-        const msg = `Plugin "${pluginId}" capability "providers:register" is disabled`;
-        recordPluginDiagnostic(pluginId, 'permission-denied', msg, method);
-        const err = new Error(msg);
-        (err as Error & { code?: string }).code = 'PERMISSION_DENIED';
-        throw err;
-      }
-      const rawProvider = params['provider'];
-      if (!rawProvider || typeof rawProvider !== 'object' || Array.isArray(rawProvider)) {
-        throw new Error('providers.register requires a provider object');
-      }
-      const providerInput = rawProvider as AppRegisterPluginProviderInput;
-      const transport = providerInput.transport;
-      if (!transport || typeof transport !== 'object') {
-        throw new Error('providers.register requires a transport configuration');
-      }
-      if (transport.kind === 'http') {
-        const baseUrl = typeof transport.baseUrl === 'string' ? transport.baseUrl.trim() : '';
-        if (!baseUrl || !isUrlAllowedByPluginNetwork(baseUrl, instance.effectivePermissions.network)) {
-          const msg = `HTTP provider baseUrl "${baseUrl}" is not allowed by approved permissions.network`;
-          recordPluginDiagnostic(pluginId, 'network-denied', msg, method);
-          const err = new Error(msg);
-          (err as Error & { code?: string }).code = 'NETWORK_BLOCKED';
-          throw err;
-        }
-      } else if (transport.kind === 'acp' || transport.kind === 'backend') {
-        const installedSummary = shelfState.installed.find((item) => item.id === pluginId);
-        if (transport.kind === 'backend' && installedSummary && !installedSummary.hasBackend) {
-          const msg = `Plugin "${pluginId}" must declare a top-level "backend" in kimi.plugin.json for backend providers`;
-          recordPluginDiagnostic(pluginId, 'permission-denied', msg, method);
-          const err = new Error(msg);
-          (err as Error & { code?: string }).code = 'PERMISSION_DENIED';
-          throw err;
-        }
-        const declaredTrust = installedSummary?.trustLevel ?? instance.manifest.trustLevel ?? 'sandbox';
-        const localTrusted =
-          declaredTrust === 'local-process' &&
-          (installedSummary === undefined ||
-            installedSummary.uiGovernance === undefined ||
-            installedSummary.uiGovernance.localProcessTrusted);
-        if (!localTrusted) {
-          const msg = `Plugin "${pluginId}" is not trusted for local child-process execution required by ${transport.kind} provider`;
-          recordPluginDiagnostic(pluginId, 'permission-denied', msg, method);
-          const err = new Error(msg);
-          (err as Error & { code?: string }).code = 'PERMISSION_DENIED';
-          throw err;
-        }
-      }
-      if (typeof api.registerPluginProvider !== 'function') {
-        throw new Error('Dynamic plugin provider registration is unavailable on this host');
-      }
-      const result = await api.registerPluginProvider(pluginId, providerInput);
-      instance.providers.add(result.providerId);
-      refreshClientModelCatalogQuietly(api);
-      bumpRegistry();
-      return result;
-    }
-    case 'providers.unregister': {
-      assertScopePermission(instance, 'providers:register', method);
-      const providerId =
-        typeof params['providerId'] === 'string' ? params['providerId'].trim() : '';
-      if (!providerId) {
-        throw new Error('providers.unregister requires a non-empty providerId');
-      }
-      instance.providers.delete(providerId);
-      if (typeof api.unregisterPluginProvider === 'function') {
-        await api.unregisterPluginProvider(pluginId, providerId);
-      }
-      refreshClientModelCatalogQuietly(api);
-      bumpRegistry();
-      return { ok: true };
-    }
     case 'plugins.list': {
       assertScopePermission(instance, 'plugins:manage', method);
       const installed = await loadInstalledPluginsForManage(api);
@@ -5720,23 +5643,6 @@ export function teardownUiPlugin(
     void conn?.unregisterPluginHook?.({ hookId: hook.hookId }).catch(() => {});
   }
 
-  if (instance.providers.size > 0 && !options?.suppressRouteSync) {
-    try {
-      const api = getClientApi();
-      const ids = Array.from(instance.providers);
-      instance.providers.clear();
-      if (typeof api.unregisterPluginProvider === 'function') {
-        void Promise.allSettled(
-          ids.map((providerId) => api.unregisterPluginProvider!(pluginId, providerId)),
-        ).then(() => {
-          refreshClientModelCatalogQuietly(api);
-        });
-      }
-    } catch {}
-  } else {
-    instance.providers.clear();
-  }
-
   for (const key of Array.from(mentionItemSourceByKey.keys())) {
     if (key.startsWith(`${pluginId}\0`)) {
       mentionItemSourceByKey.delete(key);
@@ -5853,31 +5759,9 @@ function createSandboxInstanceRecord(init: {
     hooks: new Map(),
     commands: new Map(),
     mentionSources: new Map(),
-    providers: new Set(),
   };
   seedStaticContributions(instance);
   return instance;
-}
-
-function refreshClientModelCatalogQuietly(api: KimiWebApi): void {
-  try {
-    void api
-      .listModels()
-      .then((list) => {
-        modelsStore().setModels(list);
-      })
-      .catch(() => {});
-  } catch {}
-  try {
-    if (typeof api.listProviders === 'function') {
-      void api
-        .listProviders()
-        .then((list) => {
-          modelsStore().setProviders(list);
-        })
-        .catch(() => {});
-    }
-  } catch {}
 }
 
 export function registerUiPluginMetadata(

@@ -16,11 +16,17 @@ const error = computed(() => pluginErrorMessage(
   props.row.capability?.install.error,
   t,
 ));
+
+const diagnostics = computed(() =>
+  props.row.installedPlugin?.state === 'ok'
+    ? (props.row.installedPlugin.diagnostics ?? [])
+    : [],
+);
 </script>
 
 <template>
   <div
-    v-if="row.capabilityUnavailable || row.cloudOnly || error"
+    v-if="row.capabilityUnavailable || row.cloudOnly || error || diagnostics.length > 0"
     class="plugin-status"
   >
     <p v-if="row.capabilityUnavailable" class="plugin-status__notice">
@@ -30,6 +36,18 @@ const error = computed(() => pluginErrorMessage(
       {{ t('settings.plugins.cloudOnly') }}
     </p>
     <p v-if="error" class="plugin-status__error" role="alert">{{ error }}</p>
+    <p
+      v-for="(diag, idx) in diagnostics"
+      :key="`${diag.severity}:${idx}:${diag.message}`"
+      :class="[
+        'plugin-status__diagnostic',
+        `plugin-status__diagnostic--${diag.severity}`,
+      ]"
+      :role="diag.severity === 'error' ? 'alert' : 'status'"
+      data-testid="plugin-diagnostic-item"
+    >
+      {{ diag.message }}
+    </p>
   </div>
 </template>
 
@@ -43,16 +61,23 @@ const error = computed(() => pluginErrorMessage(
 }
 
 .plugin-status__error,
-.plugin-status__notice {
+.plugin-status__notice,
+.plugin-status__diagnostic {
   margin: 0;
   line-height: var(--leading-relaxed);
 }
 
-.plugin-status__error {
+.plugin-status__error,
+.plugin-status__diagnostic--error {
   color: var(--color-danger);
 }
 
-.plugin-status__notice {
+.plugin-status__diagnostic--warn {
+  color: var(--color-warning);
+}
+
+.plugin-status__notice,
+.plugin-status__diagnostic--info {
   color: var(--color-text-muted);
 }
 </style>

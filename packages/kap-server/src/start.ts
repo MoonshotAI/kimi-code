@@ -12,6 +12,7 @@ import {
   ISessionIndex,
   ISessionManager,
   ICapabilityService,
+  IPluginBackendService,
   IPluginService,
   IPluginUiGovernanceService,
   IEnvironmentService,
@@ -433,6 +434,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     sessionRating.dispose();
     configWarningSubscription.dispose();
     pluginChangeSubscription.dispose();
+    pluginDiagnosticsSubscription?.dispose();
     pluginGovernanceSubscription.dispose();
     capabilityInstallSubscription.dispose();
     authFailureLimiter?.dispose();
@@ -528,6 +530,9 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   const pluginMcpCaller = new PluginMcpDirectCaller(core);
   const pluginService = core.accessor.get(IPluginService);
   const pluginChangeSubscription = pluginService.onDidReload(() => {
+    core.accessor.get(IEventService).publish(new PluginChanged({ payload: {} }));
+  });
+  const pluginDiagnosticsSubscription = pluginService.onDidChangeDiagnostics?.(() => {
     core.accessor.get(IEventService).publish(new PluginChanged({ payload: {} }));
   });
   const pluginGovernanceSubscription = core.accessor
@@ -784,6 +789,16 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     }
     throw error;
   }
+
+  await core.accessor
+    .get(IPluginBackendService)
+    .reconcile()
+    .catch((error: unknown) => {
+      logger.warn(
+        { err: error instanceof Error ? error.message : String(error) },
+        'plugin backend startup reconcile failed',
+      );
+    });
 
   void modelCatalogRefreshScheduler.start().catch((error) => {
     logger.warn(

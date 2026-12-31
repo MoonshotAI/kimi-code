@@ -40,6 +40,12 @@ function createConversationStatus() {
     const matched =
       models.value.find((m) => m.id === rawModel) ??
       models.value.find((m) => m.model === rawModel);
+    const providerId =
+      matched?.provider ||
+      (rawModel !== '—' && rawModel.includes('/') ? rawModel.slice(0, rawModel.indexOf('/')) : '');
+    const matchedProvider = providerId
+      ? modelsStore().activeProviders.find((p) => p.id === providerId)
+      : undefined;
     const displayModel =
       matched?.displayName ||
       matched?.model ||
@@ -50,6 +56,7 @@ function createConversationStatus() {
       modelId: matched?.id ?? rawModel,
       ctxUsed: activeSession?.usage.contextTokens ?? 0,
       ctxMax: activeSession?.usage.contextLimit ?? 0,
+      nativeContext: matchedProvider?.type === 'agent' ? true : undefined,
       permission: activePermission.value,
       branch,
       cwd: activeSession?.cwd ?? '',

@@ -3,7 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { createLoop } from '@moonshot-ai/core/loop/index';
-import { AcpTurnRunnerService } from '@moonshot-ai/agent-core-v2/agent/acp/acpTurnRunnerService';
+import {
+  AcpTurnRunnerService,
+  IAtomicDocumentStore,
+  IPluginBackendService,
+  openStandaloneAcpSessionHandle,
+} from '@moonshot-ai/agent-core-v2';
 import { EventBusService } from '@moonshot-ai/agent-core-v2/app/event/eventBusService';
 import { writeKimiConfig, mergeKimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { call, createFakeModel, fakeModelConfig, held, say, type FakeModel } from '@moonshot-ai/testkit/model';
@@ -75,23 +80,39 @@ describe('ACP external tool streaming deltas', () => {
     await writeFile(scriptPath, FAKE_ACP_SCRIPT, 'utf8');
     await writeFile(probePath, 'ok', 'utf8');
 
+    const store = { get: async () => undefined, set: async () => {}, delete: async () => {} };
+    const backendSvc = {
+      openAgentSession: async (input: Parameters<typeof openStandaloneAcpSessionHandle>[1]) =>
+        openStandaloneAcpSessionHandle(
+          { id: 'fake-acp-provider', models: [{ id: 'fake-acp' }], command: process.execPath, args: [scriptPath] },
+          input,
+        ),
+    };
     const bus = new EventBusService();
     const runner = new AcpTurnRunnerService(
       { agentId: 'main' } as never,
-      { cwd: dir, sessionId: 's1' } as never,
+      { cwd: dir, sessionId: 's1', scope: () => 'external' } as never,
       { workDir: dir } as never,
-      { mode: 'yolo' } as never,
+      { mode: 'auto' } as never,
       { dispatch: async () => {} } as never,
       bus,
-      { clientKind: 'cli', getEnv: () => undefined } as never,
-      { invokeFunction: (fn: (ctx: { get: () => never }) => unknown) => fn({ get: () => { throw new Error('no plugin backend'); } }) } as never,
+      { args: {}, clientKind: 'cli', getEnv: () => undefined } as never,
+      {
+        invokeFunction: (fn: (ctx: { get: (tok: unknown) => unknown }) => unknown) =>
+          fn({
+            get: (tok: unknown) => {
+              if (tok === IAtomicDocumentStore) return store;
+              if (tok === IPluginBackendService) return backendSvc;
+              throw new Error(`unexpected token ${String(tok)}`);
+            },
+          }),
+      } as never,
     );
     cleanups.push(async () => { await runner.closeAll(); runner.dispose(); bus.dispose(); });
 
     const model = {
-      id: 'fake-acp', providerName: 'fake-acp-provider', protocol: 'acp', endpoint: 'stdio://fake',
+      id: 'fake-acp', providerName: 'fake-acp-provider', providerType: 'agent', ownerPluginId: 'demo', protocol: 'acp', endpoint: 'stdio://fake',
       spec: { name: 'fake-acp', maxContextSize: 100_000, maxInputSize: 100_000 },
-      acpTransport: { command: process.execPath, args: [scriptPath] },
     } as never;
     const config = {
       params: { model: {} },
