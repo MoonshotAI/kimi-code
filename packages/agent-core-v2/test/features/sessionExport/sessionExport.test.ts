@@ -1482,9 +1482,7 @@ function stubAgentLifecycle(agents: readonly IAgentScopeHandle[]): IAgentLifecyc
     registerOpeningHook: () => ({ dispose: () => {} }),
     onDidCreate: noopEvent,
     onDidCreateScope: noopEvent,
-    onAgentOpened: noopEvent,
     registerClosingHook: () => ({ dispose: () => {} }),
-    onAgentClosed: noopEvent,
     create: async () => stubAgentContext(agents[0]!.id, 1),
     fork: async () => stubAgentContext(agents[0]!.id, 1),
     get: (agentId: string) =>

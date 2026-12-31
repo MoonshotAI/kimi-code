@@ -27,15 +27,6 @@ export interface AgentOpeningHookEvent {
 
 export type AgentOpeningHook = (event: AgentOpeningHookEvent) => void;
 
-export interface AgentOpenedEvent {
-  readonly context: AgentContext;
-  readonly handle: IAgentScopeHandle;
-  readonly loop: Loop;
-  readonly meta: AgentMeta;
-  readonly source: AgentOpenSource;
-  readonly reopened: boolean;
-}
-
 export interface AgentClosingHookEvent extends AgentContext {
   readonly context: AgentContext;
   readonly handle?: IAgentScopeHandle;
@@ -44,11 +35,6 @@ export interface AgentClosingHookEvent extends AgentContext {
 }
 
 export type AgentClosingHook = (event: AgentClosingHookEvent) => void;
-
-export interface AgentClosedEvent extends AgentContext {
-  readonly context: AgentContext;
-  readonly reason: AgentCloseReason;
-}
 
 export const MAIN_AGENT_ID = 'main';
 
@@ -85,8 +71,6 @@ export interface IAgentLifecycleService {
 
   readonly onDidCreate: Event<AgentContext>;
   readonly onDidCreateScope: Event<AgentScopeCreatedEvent>;
-  readonly onAgentOpened: Event<AgentOpenedEvent>;
-  readonly onAgentClosed: Event<AgentClosedEvent>;
 
   create(opts?: CreateAgentOptions): Promise<AgentContext>;
 

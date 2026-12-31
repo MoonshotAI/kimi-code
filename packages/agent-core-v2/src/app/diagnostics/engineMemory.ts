@@ -9,6 +9,7 @@ import { SubagentCancelled, SubagentCompleted, SubagentFailed, SubagentStarted }
 import { SubagentSuspended } from '#/features/swarm/session/sessionSwarmService';
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import { AgentClosed } from '#/session/agentLifecycle/agentLifecycleEvents';
 import { IWireService } from '#/wire/wire';
 
 const LARGEST_AGENTS_PER_SESSION = 8;
@@ -95,8 +96,9 @@ function watchSession(handle: ISessionScopeHandle): SessionSample {
       const agent = agents.get(agentId);
       if (agent?.generation === generation) agent.state = 'closing';
     }));
-    subscriptions.add(lifecycle.onAgentClosed(({ agentId, generation }) => {
-      if (agents.get(agentId)?.generation === generation) agents.delete(agentId);
+    subscriptions.add(bus.subscribe(AgentClosed, (event) => {
+      const source = bus.sourceOf(event);
+      if (source !== undefined && agents.get(source.agentId)?.generation === source.generation) agents.delete(source.agentId);
     }));
     subscriptions.add(bus.subscribe(SubagentCompleted, retire));
     subscriptions.add(bus.subscribe(SubagentFailed, retire));

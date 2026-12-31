@@ -6,6 +6,7 @@ import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { EngineMemory } from '#/app/diagnostics/engineMemory';
 import { ISessionEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
+import { AgentClosed } from '#/session/agentLifecycle/agentLifecycleEvents';
 import { SubagentCompleted, SubagentStarted } from '#/features/subagent/session/mirrorAgentRun';
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { IAgentLifecycleService, type AgentScopeCreatedEvent } from '#/session/agentLifecycle/agentLifecycle';
@@ -14,10 +15,9 @@ import { IWireService } from '#/wire/wire';
 it('counts only the current agent generation and detaches its listeners when a session leaves', () => {
   const create = new Emitter<AgentScopeCreatedEvent>();
   const closing = new Emitter<AgentContext>();
-  const closed = new Emitter<AgentContext>();
   const sessionClosed = new Emitter<{ sessionId: string }>();
   const bus = new EventBusService();
-  const lifecycle = { list: () => [], onDidCreateScope: create.event, registerClosingHook: closing.event, onAgentClosed: closed.event };
+  const lifecycle = { list: () => [], onDidCreateScope: create.event, registerClosingHook: closing.event };
   const services = new Map<unknown, unknown>([[ISessionEventBus, bus], [IAgentLifecycleService, lifecycle]]);
   const session = { id: 'private-session', accessor: { get: (id: unknown) => services.get(id) } } as ISessionScopeHandle;
   const manager = { list: () => [session], onDidCloseSession: sessionClosed.event };
@@ -42,12 +42,12 @@ it('counts only the current agent generation and detaches its listeners when a s
     closing.fire(a);
     expect(memory.snapshot().closingScopes).toBe(1);
     join(2, true);
-    closed.fire(a);
+    bus.publish(new AgentClosed({ agentId: a.agentId, reason: 'remove' }), a);
     expect(memory.snapshot()).toMatchObject({ readOnlyScopes: 1, wireRecords: 20, closingScopes: 0,
       largest: [{ slot: expect.any(Number), wireRecords: 20, scopes: 1 }] });
     sessionClosed.fire({ sessionId: session.id });
     expect(memory.snapshot()).toMatchObject({ sessions: 0, wireRecords: 0, largest: [] });
-    expect([create.listenerCount, closing.listenerCount, closed.listenerCount]).toEqual([0, 0, 0]);
+    expect([create.listenerCount, closing.listenerCount]).toEqual([0, 0]);
     memory.dispose();
     expect(sessionClosed.listenerCount).toBe(0);
   } finally {
@@ -55,7 +55,6 @@ it('counts only the current agent generation and detaches its listeners when a s
     bus.dispose();
     create.dispose();
     closing.dispose();
-    closed.dispose();
     sessionClosed.dispose();
   }
 });
@@ -64,7 +63,7 @@ it('lists the agents of each session by the size of their journals', () => {
   const create = new Emitter<AgentScopeCreatedEvent>();
   const bus = new EventBusService();
   const log = { info: () => {} };
-  const lifecycle = { list: () => [], onDidCreateScope: create.event, registerClosingHook: () => ({ dispose: () => {} }), onAgentClosed: () => ({ dispose: () => {} }) };
+  const lifecycle = { list: () => [], onDidCreateScope: create.event, registerClosingHook: () => ({ dispose: () => {} }) };
   const services = new Map<unknown, unknown>([[ISessionEventBus, bus], [IAgentLifecycleService, lifecycle], [ILogService, log]]);
   const session = { id: 'private-session', accessor: { get: (id: unknown) => services.get(id) } } as ISessionScopeHandle;
   const memory = new EngineMemory({ list: () => [session] });

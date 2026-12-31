@@ -1,7 +1,9 @@
 import {
+  AgentClosed,
   IAgentLifecycleService,
   IAgentTaskService,
   IEventBus,
+  ISessionEventBus,
   type IDisposable,
 } from '@moonshot-ai/agent-core-v2';
 import { TaskStarted, TaskTerminatedNotice } from '@moonshot-ai/agent-core-v2/features/task/agent/taskOps';
@@ -17,12 +19,15 @@ export class SessionTaskFeed implements IDisposable {
 
   constructor(
     private readonly agents: IAgentLifecycleService,
+    sessionBus: ISessionEventBus | undefined,
     private readonly onChange: (agentId: string, info: AgentTaskInfo) => void,
   ) {
     for (const agent of agents.list()) this.watch(agent.agentId);
     this.lifecycleWatches = [
       agents.onDidCreate((agent) => this.watch(agent.agentId)),
-      agents.onAgentClosed((agent) => this.unwatch(agent.agentId)),
+      ...(sessionBus === undefined ? [] : [
+        sessionBus.subscribe(AgentClosed, (agent) => this.unwatch(agent.agentId)),
+      ]),
     ];
   }
 

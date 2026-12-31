@@ -246,20 +246,22 @@ test('agent open/close lifecycle wraps scope init, precedes the MCP barrier and 
   bus.subscribe((event) => {
     if (lifecycleNames.has(event.type)) busOrder.push(event.type);
   });
-  const watch = (target: typeof lifecycle) => {
+  const watch = (target: typeof lifecycle, sessionBus: typeof bus) => {
     target.registerOpeningHook((event) => {
       expect(target.handleOf(event.agentId)).toBeUndefined();
       timeline.push(`opening:${event.agentId}:${event.source}:${String(event.reopened)}`);
     });
-    target.onAgentOpened((event) => {
-      timeline.push(`opened:${event.context.agentId}`);
-      openedLoop = event.loop;
-      event.loop.subscribe((e) => loopTypes.push(e.type));
+    sessionBus.subscribe(AgentOpened, (event) => {
+      timeline.push(`opened:${event.agentId}`);
+      expect(sessionBus.sourceOf(event)).toBe(target.get(event.agentId));
+      const loop = target.handleOf(event.agentId)!.accessor.get(IAgentLoopService).loop;
+      openedLoop = loop;
+      loop.subscribe((e) => loopTypes.push(e.type));
     });
     target.registerClosingHook((event) => timeline.push(`closing:${event.agentId}:${event.reason}`));
-    target.onAgentClosed((event) => timeline.push(`closed:${event.agentId}:${event.reason}`));
+    sessionBus.subscribe(AgentClosed, (event) => timeline.push(`closed:${event.agentId}:${event.reason}`));
   };
-  watch(lifecycle);
+  watch(lifecycle, bus);
 
   await lifecycle.create({ agentId: 'main', binding: { profile: 'agent' } });
   expect(timeline).toEqual(['opening:main:startup:false', 'opened:main']);
@@ -303,7 +305,7 @@ test('agent open/close lifecycle wraps scope init, precedes the MCP barrier and 
   reopenedBus.subscribe((event) => {
     if (lifecycleNames.has(event.type)) busOrder.push(event.type);
   });
-  watch(reopenedLifecycle);
+  watch(reopenedLifecycle, reopenedBus);
 
   const handle = await ensureMainAgentHandle(reopenedSession!, { binding: { profile: 'agent' } });
   expect(handle).toBeDefined();

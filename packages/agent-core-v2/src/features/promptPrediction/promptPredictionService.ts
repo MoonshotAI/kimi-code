@@ -12,7 +12,8 @@ import { errorFromLlmMessage } from '#/features/providerCatalog/catalog/errors';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { ClientKind } from '#/app/clientKind/clientKind';
 import { IConfigService } from '#/app/config/config';
-import { IEventBus } from '#/app/event/eventBus';
+import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
+import { AgentClosed } from '#/session/agentLifecycle/agentLifecycleEvents';
 import type { PredictionGeneratedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentPlanService } from '#/features/plan/plan';
@@ -90,6 +91,7 @@ const PROMPT_PREDICTION_DEFAULT_CLIENT_KINDS: ReadonlySet<ClientKind> = new Set(
 export const sessionPromptPredictionService = Object.assign(
   (fiber: Fiber): ISessionPromptPredictionService => {
     const agents = fiber.get(IAgentLifecycleService);
+    const sessionBus = fiber.get(ISessionEventBus);
     const activity = fiber.get(ISessionActivityView);
     const config = fiber.get(IConfigService);
     const log = fiber.get(ILogService);
@@ -368,8 +370,8 @@ export const sessionPromptPredictionService = Object.assign(
       invalidate('agent_replaced');
       attachMainAgent(handle);
     }));
-    subscriptions.add(agents.onAgentClosed((agent) => {
-      if (agent.agentId !== MAIN_AGENT_ID) return;
+    subscriptions.add(sessionBus.subscribe(AgentClosed, (event) => {
+      if (event.agentId !== MAIN_AGENT_ID) return;
       invalidate('agent_closed');
       detachMainAgent();
     }));
@@ -409,6 +411,7 @@ export const sessionPromptPredictionService = Object.assign(
   {
     inject: [
       IAgentLifecycleService,
+      ISessionEventBus,
       ISessionActivityView,
       IConfigService,
       ILogService,

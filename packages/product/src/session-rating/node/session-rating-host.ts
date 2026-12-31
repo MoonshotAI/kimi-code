@@ -22,6 +22,8 @@ import {
   ISessionRequestAttributionService,
   onLoopEvent,
   onLoopTurnStarted,
+  AgentClosed,
+  ISessionEventBus,
   turnStartFromFacts,
   SubagentSpawned,
   type AgentMeta,
@@ -204,6 +206,7 @@ export class SessionRatingHost implements IDisposable {
     if (this.sessions.has(sessionId)) return;
     const telemetry = handle.accessor.get(ITelemetryService).withContext({});
     const agents = handle.accessor.get(IAgentLifecycleService);
+    const sessionBus = handle.accessor.get(ISessionEventBus);
     let mainAgent: IAgentScopeHandle | undefined;
     let surveyBaseline: SurveyTurnBaseline | undefined;
     let mainAgentEvents: IDisposable | undefined;
@@ -286,8 +289,8 @@ export class SessionRatingHost implements IDisposable {
       agents.onDidCreateScope(({ context, handle: agent }) => {
         if (context.agentId === MAIN_AGENT_ID) attach(agent);
       }),
-      agents.onAgentClosed((context) => {
-        if (context.agentId !== MAIN_AGENT_ID) return;
+      sessionBus.subscribe(AgentClosed, (event) => {
+        if (event.agentId !== MAIN_AGENT_ID) return;
         mainAgentEvents?.dispose();
         mainAgentEvents = undefined;
         mainAgent = undefined;

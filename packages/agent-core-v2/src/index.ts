@@ -92,7 +92,7 @@ export * from '#/features/files/tools/write/write';
 export * from '#/app/task/task';
 export { TaskService } from '#/app/task/taskService';
 import '#/app/event/fiberEventResolver';
-export { IEventBus } from '#/app/event/eventBus';
+export { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 export { IEventService } from '#/app/event/event';
 export * from '#/app/event/errors';
 export * from '#/app/event/event2';

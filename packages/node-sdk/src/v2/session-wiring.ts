@@ -27,12 +27,14 @@ import type { Event, ToolInputDisplay } from '../v1-dto';
 import { subscribeLegacyTurnEvents } from '#/v2/legacyTurnProjector';
 import {
   agentContextOf,
+  AgentClosed,
   AgentLoopEvent,
   INTERACTION_TAG_AGENT_ID,
   INTERACTION_TAG_SESSION_ID,
   IAgentLifecycleService,
   IAgentLoopService, ISessionRequestAttributionService,
   IEventBus,
+  ISessionEventBus,
   interactions,
   isInteractionCancellation,
   isMissingConfiguredModelError,
@@ -120,6 +122,7 @@ export class SessionEventWiring {
     private readonly sink: SessionEventSink,
   ) {
     const manager = session.accessor.get(IAgentLifecycleService);
+    const sessionBus = session.accessor.get(ISessionEventBus) as ISessionEventBus | undefined;
     this.disposables.push(
       toDisposable(
         interactions.onDidChangePending(() => {
@@ -141,10 +144,14 @@ export class SessionEventWiring {
         const handle = manager.handleOf(context.agentId);
         if (handle !== undefined) this.attachAgent(handle);
       }),
-      manager.onAgentClosed((context) => {
-        this.detachAgent(context.agentId);
-      }),
     );
+    if (sessionBus !== undefined) {
+      this.disposables.push(
+        sessionBus.subscribe(AgentClosed, (event) => {
+          this.detachAgent(event.agentId);
+        }),
+      );
+    }
     for (const agent of manager.list()) {
       const handle = manager.handleOf(agent.agentId);
       if (handle !== undefined) this.attachAgent(handle);

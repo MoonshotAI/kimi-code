@@ -57,6 +57,7 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { IEnvironmentService } from '#/app/environment/environment';
 import { AgentEventBusView, EventBusService } from '#/app/event/eventBusService';
+import { AgentClosed } from '#/session/agentLifecycle/agentLifecycleEvents';
 import { IFlagService } from '#/app/flag/flag';
 import { IManagedPolicyService } from '#/features/managedPolicy/managedPolicy';
 import { createMcpOAuthStore } from '#/features/mcp/app/mcpConfig/oauthStore';
@@ -876,7 +877,7 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
   let handles: Map<string, IAgentScopeHandle>;
   let closingAgents: Set<string>;
   let willClose: Emitter<AgentContext>;
-  let didClose: Emitter<AgentContext>;
+  let publishClosed: (context: AgentContext) => void;
   let removeAgent: Mock<(context: AgentContext) => Promise<void>>;
   let bus: EventBusService;
   let logs: ReturnType<typeof recordingLog>;
@@ -888,24 +889,24 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
     handles = new Map();
     closingAgents = new Set();
     willClose = disposables.add(new Emitter<AgentContext>());
-    didClose = disposables.add(new Emitter<AgentContext>());
     bus = disposables.add(new EventBusService());
     logs = recordingLog();
+    publishClosed = (context: AgentContext) => {
+      bus.publish(new AgentClosed({ agentId: context.agentId, reason: 'remove' }), context);
+    };
     removeAgent = vi.fn(async (context: AgentContext) => {
       closingAgents.add(context.agentId);
       willClose.fire(context);
       handles.delete(context.agentId);
       closingAgents.delete(context.agentId);
-      didClose.fire(context);
+      publishClosed(context);
     });
     ix.stub(IAgentLifecycleService, {
       _serviceBrand: undefined,
       registerOpeningHook: () => ({ dispose: () => {} }),
       onDidCreate: Event.None,
       onDidCreateScope: Event.None,
-      onAgentOpened: Event.None,
       registerClosingHook: willClose.event,
-      onAgentClosed: didClose.event,
       create: vi.fn(),
       fork: vi.fn(),
       get: (agentId: string) =>
@@ -1072,7 +1073,7 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
       willClose.fire(context);
       handles.delete(context.agentId);
       closingAgents.delete(context.agentId);
-      didClose.fire(context);
+      publishClosed(context);
       return context.agentId === 'agent-old'
         ? Promise.reject(new Error('stop failed'))
         : Promise.resolve();
@@ -1119,7 +1120,7 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
       willClose.fire(context);
       handles.delete(context.agentId);
       closingAgents.delete(context.agentId);
-      didClose.fire(context);
+      publishClosed(context);
       return Promise.resolve();
     });
     handles.set('agent-1', idleHandle('agent-1'));
@@ -1171,7 +1172,7 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
       await firstRemoval;
       handles.delete(context.agentId);
       closingAgents.delete(context.agentId);
-      didClose.fire(context);
+      publishClosed(context);
     });
     for (const agentId of ['agent-a', 'agent-b', 'agent-c']) handles.set(agentId, idleHandle(agentId));
 

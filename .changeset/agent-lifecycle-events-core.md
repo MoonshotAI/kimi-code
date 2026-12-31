@@ -2,4 +2,4 @@
 "@moonshot-ai/agent-core-v2": minor
 ---
 
-Add in-process agent lifecycle hooks (`registerOpeningHook`, `registerClosingHook`, synchronous) and subscription-only lifecycle events (`onAgentOpened`, `onAgentClosed`, plus `agent.opened` / `agent.closed` on the event bus); `agent.opened` fires once the agent's scope services are initialized and its in-process event exposes the loop instance.
+Add synchronous in-process agent lifecycle hooks (`registerOpeningHook`, `registerClosingHook`) and publish the subscription-only lifecycle events `agent.opened` / `agent.closed` on the session event bus (consumed the same way in-process and via `klient`; `agent.opened` fires after agent scope initialization, so subscribers can resolve the live agent context and its loop from the event's source). Also export `ISessionEventBus` from the package entry point.

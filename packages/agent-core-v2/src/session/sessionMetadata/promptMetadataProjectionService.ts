@@ -4,8 +4,9 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { ContextUndone } from '#/agent/undo/undoService';
 import { IEventService } from '#/app/event/event';
-import { IEventBus } from '#/app/event/eventBus';
+import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import { AgentClosed } from '#/session/agentLifecycle/agentLifecycleEvents';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 
 import { publishPromptMetadata } from './promptMetadata';
@@ -26,13 +27,14 @@ export class SessionPromptMetadataProjection
     @ISessionMetadata private readonly metadata: ISessionMetadata,
     @ISessionContext private readonly ctx: ISessionContext,
     @IEventService private readonly eventService: IEventService,
+    @ISessionEventBus sessionBus: ISessionEventBus,
   ) {
     super();
     this._register(this.agents.onDidCreate(({ agentId }) => {
       if (agentId !== MAIN_AGENT_ID) return;
       this.attachMain();
     }));
-    this._register(this.agents.onAgentClosed(({ agentId }) => {
+    this._register(sessionBus.subscribe(AgentClosed, ({ agentId }) => {
       if (agentId !== MAIN_AGENT_ID) return;
       this.detachMain();
     }));

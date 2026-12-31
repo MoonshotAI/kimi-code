@@ -1,6 +1,7 @@
 import { Disposable, DisposableStore } from '#/_base/di/lifecycle';
 import { isUserCancellation } from '#/_base/utils/abort';
-import { IEventBus } from '#/app/event/eventBus';
+import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
+import { AgentClosed } from '#/session/agentLifecycle/agentLifecycleEvents';
 import { onLoopEvent, onLoopTurnStarted } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { ContextUndone } from '#/agent/undo/undoService';
@@ -27,6 +28,7 @@ export class SessionOutcomeMirror extends Disposable implements ISessionOutcomeM
   constructor(
     @IAgentLifecycleService private readonly agents: IAgentLifecycleService,
     @ISessionMetadata private readonly metadata: ISessionMetadata,
+    @ISessionEventBus bus: ISessionEventBus,
   ) {
     super();
     this.metadataReady = this.metadata
@@ -39,8 +41,8 @@ export class SessionOutcomeMirror extends Disposable implements ISessionOutcomeM
     this._register(this.agents.onDidCreate((agent) => {
       if (agent.agentId === MAIN_AGENT_ID) this.attachMain();
     }));
-    this._register(this.agents.onAgentClosed((agent) => {
-      if (agent.agentId !== MAIN_AGENT_ID) return;
+    this._register(bus.subscribe(AgentClosed, (event) => {
+      if (event.agentId !== MAIN_AGENT_ID) return;
       this.mainSubscription?.dispose();
       this.mainSubscription = undefined;
     }));

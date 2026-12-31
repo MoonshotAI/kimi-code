@@ -2,6 +2,7 @@ import { Disposable } from '#/_base/di/lifecycle';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { ISessionEventBus } from '#/app/event/eventBus';
+import { AgentClosed } from '#/session/agentLifecycle/agentLifecycleEvents';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { SubagentSuspended } from '#/features/swarm/session/sessionSwarmService';
@@ -77,9 +78,9 @@ export class SessionSubagentScopeCacheService
       }),
     );
     this._register(
-      this.agentLifecycle.onAgentClosed((agent) => {
-        this.closing.delete(agent.agentId);
-        this.revive(agent.agentId);
+      bus.subscribe(AgentClosed, (event) => {
+        this.closing.delete(event.agentId);
+        this.revive(event.agentId);
       }),
     );
   }

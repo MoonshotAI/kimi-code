@@ -181,9 +181,7 @@ describe('SessionSubagentService planSpawn and spawn', () => {
       registerOpeningHook: () => ({ dispose: () => {} }),
       onDidCreate: Event.None,
       onDidCreateScope: Event.None,
-      onAgentOpened: Event.None,
       registerClosingHook: () => ({ dispose: () => {} }),
-      onAgentClosed: Event.None,
       create: createAgent,
       get: (agentId: string) => (agentId === CALLER_ID ? stubAgentContext(CALLER_ID, 1) : undefined),
       handleOf: (agentId: string) =>

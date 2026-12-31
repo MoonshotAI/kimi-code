@@ -942,7 +942,7 @@ describe('AgentLifecycleService', () => {
     const svc = ix.get(IAgentLifecycleService);
     const main = await svc.create({ agentId: 'main' });
     const closed: string[] = [];
-    disposables.add(svc.onAgentClosed((agent) => closed.push(agent.agentId)));
+    disposables.add(ix.get(ISessionEventBus).subscribe(AgentClosed, (event) => closed.push(event.agentId)));
     stopAllOnExit.mockRejectedValueOnce(new Error('stop failed'));
 
     await expect(svc.remove(main)).rejects.toThrow('stop failed');
@@ -972,7 +972,7 @@ describe('AgentLifecycleService', () => {
     const svc = ix.get(IAgentLifecycleService);
     const main = await svc.create({ agentId: 'main' });
     const disposed: string[] = [];
-    disposables.add(svc.onAgentClosed((agent) => disposed.push(agent.agentId)));
+    disposables.add(ix.get(ISessionEventBus).subscribe(AgentClosed, (event) => disposed.push(event.agentId)));
 
     const removal = svc.remove(main);
     await drainStarted;
@@ -989,7 +989,7 @@ describe('AgentLifecycleService', () => {
     const svc = ix.get(IAgentLifecycleService);
     const main = await svc.create({ agentId: 'main' });
     const disposed: string[] = [];
-    disposables.add(svc.onAgentClosed((agent) => disposed.push(agent.agentId)));
+    disposables.add(ix.get(ISessionEventBus).subscribe(AgentClosed, (event) => disposed.push(event.agentId)));
     const loop = svc.handleOf('main')!.accessor.get(IAgentLoopService);
     let releaseClose!: () => void;
     const closing = new Promise<void>((resolve) => {
@@ -1013,7 +1013,7 @@ describe('AgentLifecycleService', () => {
     const svc = ix.get(IAgentLifecycleService);
     const main = await svc.create({ agentId: 'main' });
     const order: string[] = [];
-    disposables.add(svc.onAgentClosed(() => order.push('scope disposed')));
+    disposables.add(ix.get(ISessionEventBus).subscribe(AgentClosed, () => order.push('scope disposed')));
     const loop = svc.handleOf('main')!.accessor.get(IAgentLoopService);
     let finishForcedCleanup!: () => void;
     const forcedCleanup = new Promise<void>((resolve) => {
@@ -2046,12 +2046,12 @@ describe('AgentLifecycleService', () => {
     ).toThrow('Agent "missing" does not exist');
   });
 
-  it('fires onDidCreate on create and onAgentClosed on remove', async () => {
+  it('fires onDidCreate on create and agent.closed on the event bus on remove', async () => {
     const svc = ix.get(IAgentLifecycleService);
     const created: string[] = [];
     const closed: string[] = [];
     disposables.add(svc.onDidCreate((agent) => created.push(agent.agentId)));
-    disposables.add(svc.onAgentClosed((agent) => closed.push(agent.agentId)));
+    disposables.add(ix.get(ISessionEventBus).subscribe(AgentClosed, (event) => closed.push(event.agentId)));
 
     const a = await svc.create({});
     expect(created).toEqual([a.agentId]);
@@ -2331,8 +2331,9 @@ describe('AgentLifecycleService', () => {
     await svc.remove(main);
   });
 
-  it('fires onAgentOpened with an initialized loop after restore and profile binding, before loop.ready()', async () => {
+  it('emits agent.opened on the bus with an initialized loop after restore and profile binding, before loop.ready()', async () => {
     const svc = ix.get(IAgentLifecycleService);
+    const bus = ix.get(ISessionEventBus);
     let releaseReady!: () => void;
     const timeline: string[] = [];
     const origSetProfile = loopSetProfile.getMockImplementation();
@@ -2341,12 +2342,17 @@ describe('AgentLifecycleService', () => {
       await origSetProfile?.(profile);
     });
     let openedLoop: unknown;
-    disposables.add(svc.onAgentOpened((event) => {
+    disposables.add(bus.subscribe(AgentOpened, (event) => {
+      const source = bus.sourceOf(event);
+      const handle = svc.handleOf(event.agentId)!;
+      const loop = handle.accessor.get(IAgentLoopService);
       timeline.push('opened');
-      openedLoop = event.loop;
-      expect(event.loop).toBeDefined();
-      expect(typeof event.loop.subscribe).toBe('function');
-      expect(event.handle.accessor.get(IEventDispatcher).restorePhase).toBe('ready');
+      openedLoop = loop.loop;
+      expect(source).toBeDefined();
+      expect(svc.get(event.agentId)).toBe(source);
+      expect(loop.loop).toBeDefined();
+      expect(typeof loop.loop.subscribe).toBe('function');
+      expect(handle.accessor.get(IEventDispatcher).restorePhase).toBe('ready');
       expect(loopSetProfile).toHaveBeenCalled();
       expect(loopReady).not.toHaveBeenCalled();
     }));
@@ -2370,14 +2376,14 @@ describe('AgentLifecycleService', () => {
     await svc.remove(main);
   });
 
-  it('resolves create() for a fresh main agent before the startup barrier settles, after onAgentOpened', async () => {
+  it('resolves create() for a fresh main agent before the startup barrier settles, after agent.opened', async () => {
     const svc = ix.get(IAgentLifecycleService);
     let releaseReady!: () => void;
     const timeline: string[] = [];
-    disposables.add(svc.onAgentOpened((event) => {
+    disposables.add(ix.get(ISessionEventBus).subscribe(AgentOpened, (event) => {
       timeline.push('opened');
       expect(loopReady).not.toHaveBeenCalled();
-      expect(event.loop).toBeDefined();
+      expect(svc.handleOf(event.agentId)!.accessor.get(IAgentLoopService).loop).toBeDefined();
     }));
     loopReady.mockImplementationOnce(() => {
       timeline.push('ready');
@@ -2392,7 +2398,7 @@ describe('AgentLifecycleService', () => {
     await svc.remove(main);
   });
 
-  it('waits for onAgentOpened and startup barrier before turns when initialProfile requires immediate start', async () => {
+  it('waits for agent.opened and startup barrier before turns when initialProfile requires immediate start', async () => {
     const svc = ix.get(IAgentLifecycleService);
     const timeline: string[] = [];
     let releaseReady!: () => void;
@@ -2400,10 +2406,10 @@ describe('AgentLifecycleService', () => {
       timeline.push('ready');
       return new Promise<void>((resolve) => { releaseReady = resolve; });
     });
-    disposables.add(svc.onAgentOpened((event) => {
+    disposables.add(ix.get(ISessionEventBus).subscribe(AgentOpened, (event) => {
       timeline.push('opened');
       expect(event.source).toBe('subagent');
-      expect(event.loop).toBeDefined();
+      expect(svc.handleOf(event.agentId)!.accessor.get(IAgentLoopService).loop).toBeDefined();
     }));
 
     let settled = false;
@@ -2433,8 +2439,8 @@ describe('AgentLifecycleService', () => {
     disposables.add(svc.registerOpeningHook(() => { order.push('h1'); throw new Error('opening hook failed'); }));
     disposables.add(svc.registerOpeningHook(() => order.push('h2')));
     disposables.add(svc.registerClosingHook((event) => order.push(`closing:${event.reason}`)));
-    disposables.add(svc.onAgentOpened(() => order.push('opened')));
-    disposables.add(svc.onAgentClosed((event) => { order.push(`closed:${event.reason}`); closed.push(`${event.agentId}:${event.reason}`); }));
+    disposables.add(ix.get(ISessionEventBus).subscribe(AgentOpened, () => order.push('opened')));
+    disposables.add(ix.get(ISessionEventBus).subscribe(AgentClosed, (event) => { order.push(`closed:${event.reason}`); closed.push(`${event.agentId}:${event.reason}`); }));
 
     await expect(svc.create({ agentId: 'main' })).rejects.toThrow('opening hook failed');
 
@@ -2458,7 +2464,7 @@ describe('AgentLifecycleService', () => {
     disposables.add(svc.registerOpeningHook(() => hooks.push('opening')));
     disposables.add(svc.registerClosingHook((event) => hooks.push(`closing:${event.reason}`)));
     const closed: string[] = [];
-    disposables.add(svc.onAgentClosed((event) => closed.push(`${event.agentId}:${event.reason}`)));
+    disposables.add(bus.subscribe(AgentClosed, (event) => closed.push(`${event.agentId}:${event.reason}`)));
     loopSetProfile.mockRejectedValueOnce(new Error('profile bind failed'));
 
     await expect(svc.create({
@@ -2480,7 +2486,7 @@ describe('AgentLifecycleService', () => {
     const sessionEvents: string[] = [];
     const closingReasons: string[] = [];
     disposables.add(svc.registerClosingHook((event) => closingReasons.push(event.reason)));
-    disposables.add(svc.onAgentClosed((event) => reasons.push(event.reason)));
+    disposables.add(bus.subscribe(AgentClosed, (event) => reasons.push(event.reason)));
     disposables.add(bus.subscribe((event) => {
       if (isLifecycleBusEvent(event.type)) {
         sessionEvents.push(`${event.type}:${event.type === AgentClosed.type ? (event as AgentClosed).reason : ''}`);
@@ -2562,7 +2568,7 @@ describe('AgentLifecycleService', () => {
     const detachedHook = vi.fn();
     svc.registerClosingHook(detachedHook).dispose();
     disposables.add(svc.registerClosingHook(() => hookOrder.push('third')));
-    disposables.add(svc.onAgentClosed((event) => closedReasons.push(event.reason)));
+    disposables.add(bus.subscribe(AgentClosed, (event) => closedReasons.push(event.reason)));
 
     await svc.remove(main, { reason: 'session_close' });
     expect(hookOrder).toEqual(['first', 'throwing', 'third']);

@@ -1,7 +1,9 @@
 import {
+  AgentClosed,
   IAgentLoopService,
   IAgentTodoService,
   IEventBus,
+  ISessionEventBus,
   MAIN_AGENT_ID,
   onLoopEvent,
   type IAgentLifecycleService,
@@ -57,6 +59,7 @@ export class SessionAgentFeed implements IDisposable {
   constructor(
     private readonly sessionId: string,
     private readonly agents: IAgentLifecycleService,
+    sessionBus: ISessionEventBus | undefined,
     private readonly send: AgentFeedSend,
     onDidPolicyChange: Event<void> = Event.None as Event<void>,
     private readonly contextIntervalMs = CONTEXT_FRAME_INTERVAL_MS,
@@ -71,9 +74,11 @@ export class SessionAgentFeed implements IDisposable {
       agents.registerClosingHook((agent) => {
         this.watches.get(agent.agentId)?.captureBeforeClose();
       }),
-      agents.onAgentClosed((agent) => {
-        this.close(agent.agentId, agent.agentId !== MAIN_AGENT_ID && this.isRegistered(agent.agentId));
-      }),
+      ...(sessionBus === undefined ? [] : [
+        sessionBus.subscribe(AgentClosed, (agent) => {
+          this.close(agent.agentId, agent.agentId !== MAIN_AGENT_ID && this.isRegistered(agent.agentId));
+        }),
+      ]),
       onDidPolicyChange(() => {
         this.refresh();
       }),

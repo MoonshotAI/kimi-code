@@ -70,11 +70,9 @@ import type { Loop } from '@moonshot-ai/core/loop/index';
 
 import { ManagedAgent } from './managedAgent';
 import {
-  type AgentClosedEvent,
   type AgentClosingHook,
   type AgentClosingHookEvent,
   type AgentListFilter,
-  type AgentOpenedEvent,
   type AgentOpeningHook,
   type AgentOpeningHookEvent,
   type AgentScopeCreatedEvent,
@@ -123,10 +121,9 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
   private nextLifecycleGeneration = 0;
   private readonly openingHooks = new Set<AgentOpeningHook>();
   private readonly closingHooks = new Set<AgentClosingHook>();
+  private readonly closedPublished = new WeakSet<AgentContext>();
   private readonly onDidCreateEmitter = this._register(new Emitter<AgentContext>());
   private readonly onDidCreateScopeEmitter = this._register(new Emitter<AgentScopeCreatedEvent>());
-  private readonly onAgentOpenedEmitter = this._register(new Emitter<AgentOpenedEvent>());
-  private readonly onAgentClosedEmitter = this._register(new Emitter<AgentClosedEvent>());
 
   registerOpeningHook(hook: AgentOpeningHook): IDisposable {
     this.openingHooks.add(hook);
@@ -158,17 +155,17 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     }
   }
 
+  private publishClosedEvent(agent: AgentContext, reason: AgentCloseReason): void {
+    if (this.closedPublished.has(agent)) return;
+    this.closedPublished.add(agent);
+    this.sessionEventBus()?.publish(new AgentClosed({ agentId: agent.agentId, reason }), agent);
+  }
+
   get onDidCreate() {
     return this.onDidCreateEmitter.event;
   }
   get onDidCreateScope() {
     return this.onDidCreateScopeEmitter.event;
-  }
-  get onAgentOpened() {
-    return this.onAgentOpenedEmitter.event;
-  }
-  get onAgentClosed() {
-    return this.onAgentClosedEmitter.event;
   }
 
   constructor(
@@ -187,11 +184,6 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     @IKosongConfigService private readonly kosongConfig: IKosongConfigService,
   ) {
     super();
-    this._register(
-      this.onAgentClosed((context) => {
-        detachInteractionAgent(context.agentId, this.ctx.sessionId);
-      }),
-    );
     this._register(
       toDisposable(() => {
         this.openingHooks.clear();
@@ -277,10 +269,6 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     this.fireClosingHooks(Object.freeze({ ...agent, context: agent, handle, loop, reason }));
   }
 
-  private announceClosedEvent(agent: AgentContext, reason: AgentCloseReason): void {
-    this.onAgentClosedEmitter.fire(Object.freeze({ ...agent, context: agent, reason }));
-  }
-
   private async buildAgentScope(
     agentId: string,
     opts: CreateAgentOptions,
@@ -311,7 +299,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     let managed: ManagedAgent | undefined;
     let finalizerArmed = false;
     let openingAnnounced = false;
-    let closedAnnounced = false;
+    let closingAnnounced = false;
     let stage = 'seal';
     let containerRef: InstantiationService | undefined;
     let createdHandle: IAgentScopeHandle | undefined;
@@ -326,9 +314,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       mode: 'agent',
     });
     const announceClosed = (reason: AgentCloseReason): void => {
-      if (closedAnnounced) return;
-      closedAnnounced = true;
-      eventBus?.publish(new AgentClosed({ agentId, reason }), agent);
+      this.publishClosedEvent(agent, reason);
     };
     try {
       if (this.sessionLocks.tryHold(this.ctx.sessionId)) {
@@ -497,14 +483,6 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
         forkedFrom: opts.forkedFrom,
         profile: boundProfile,
       }), agent);
-      this.onAgentOpenedEmitter.fire({
-        context: agent,
-        handle: agentScopeHandle,
-        loop: loop.loop,
-        meta,
-        source,
-        reopened,
-      });
       stage = 'start';
       if (shouldStartImmediately) {
         await loop.ready();
@@ -521,7 +499,8 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
         stage,
         error_type: error instanceof Error ? error.name : 'Unknown',
       });
-      if (openingAnnounced && !closedAnnounced) {
+      if (openingAnnounced && !closingAnnounced) {
+        closingAnnounced = true;
         this.announceClosing(agent, scopeHandle, loopService?.loop, 'open_failed');
       }
       if (managed !== undefined) {
@@ -543,7 +522,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       }
       if (openingAnnounced) announceClosed('open_failed');
       if (!finalizerArmed) eventBus?.deactivateAgent(agent);
-      if (openingAnnounced) this.announceClosedEvent(agent, 'open_failed');
+      if (openingAnnounced) detachInteractionAgent(agentId, this.ctx.sessionId);
       throw error;
     } finally {
       lease?.release();
@@ -699,7 +678,6 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
         forkedFrom,
         profile: loop.data().profileName ?? subagentProfileName(meta),
       }), agent);
-      this.onAgentOpenedEmitter.fire({ context: agent, handle: scopeHandle, loop: loop.loop, meta, source, reopened });
     } catch (error) {
       const managed = this.roster.get(agent.agentId);
       if (managed !== undefined && managed.context === agent) {
@@ -798,9 +776,9 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     } catch (error) {
       stopError ??= error instanceof Error ? error : new Error(String(error));
     }
+    this.publishClosedEvent(agent, reason);
     if (this.roster.get(agent.agentId) === managed) this.roster.delete(agent.agentId);
     detachInteractionAgent(agent.agentId, this.ctx.sessionId);
-    this.announceClosedEvent(agent, reason);
     if (stopError !== undefined) throw stopError;
   }
 

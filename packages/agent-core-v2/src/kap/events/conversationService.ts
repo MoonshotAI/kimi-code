@@ -1,6 +1,8 @@
 import { BTW_AGENT_LABEL } from '#/features/btw/btw';
 import { Error2, ErrorCodes } from '#/errors';
+import { AgentClosed } from '#/session/agentLifecycle/agentLifecycleEvents';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import { ISessionEventBus } from '#/app/event/eventBus';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { ISessionStateService } from '#/session/state/sessionState';
 import { agentContextOf } from '#/agent/scopeContext/scopeContext';
@@ -85,18 +87,23 @@ export class ConversationService implements IDisposable {
     if (existing?.session === session) return existing;
     if (existing !== undefined) this.drop(sessionId, existing.session);
     const agents = session.accessor.get(IAgentLifecycleService);
+    const sessionBus = session.accessor.get(ISessionEventBus) as ISessionEventBus | undefined;
     const entry: SessionFeeds = { session, feeds: new Map(), watches: [] };
     this.sessions.set(sessionId, entry);
     entry.watches.push(
       agents.onDidCreateScope(({ handle }) => {
         this.attach(sessionId, entry, handle);
       }),
-      agents.onAgentClosed(({ context }) => {
-        const closed = entry.feeds.get(context.agentId);
-        if (closed?.context !== context) return;
-        entry.feeds.delete(context.agentId);
-        closed.feed.dispose();
-      }),
+      ...(sessionBus === undefined ? [] : [
+        sessionBus.subscribe(AgentClosed, (event) => {
+          const context = sessionBus.sourceOf(event);
+          if (context === undefined) return;
+          const closed = entry.feeds.get(context.agentId);
+          if (closed?.context !== context) return;
+          entry.feeds.delete(context.agentId);
+          closed.feed.dispose();
+        }),
+      ]),
     );
     for (const agent of agents.list()) {
       const handle = agents.handleOf(agent.agentId);
