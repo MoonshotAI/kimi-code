@@ -229,7 +229,7 @@ import { workingLabel } from './utils/activity-label';
 import { approvalResultText } from './utils/approval-result-text';
 import { hasDispose } from './utils/component-capabilities';
 import { copyWithToast } from './utils/copy-selection';
-import { isDeadTerminalError } from './utils/dead-terminal';
+import { ignoreDeadTerminalErrorsDuringExit, isDeadTerminalError } from './utils/dead-terminal';
 import { formatErrorMessage } from './utils/event-payload';
 import { isGitBashMissingError } from './utils/git-bash-error';
 import { pickForegroundTasks } from './utils/foreground-task';
@@ -1543,6 +1543,7 @@ export class KimiTUI {
     this.reverseRpcDisposers.length = 0;
     this.disposeTerminalTracking();
     this.setShutdownHint(t(SHUTTING_DOWN_HINT));
+    let releaseExitGuard = (): void => {};
     try {
       await this.closeSession('shutting down');
       this.clearQueuedMessages();
@@ -1585,10 +1586,14 @@ export class KimiTUI {
       try {
         this.stopUiForExit();
       } catch {}
-      this.unregisterSignalHandlers();
+      releaseExitGuard = this.releaseSignalHandlersForExit();
     }
-    if (this.onExit) {
-      await this.onExit(exitCode);
+    try {
+      if (this.onExit) {
+        await this.onExit(exitCode);
+      }
+    } finally {
+      releaseExitGuard();
     }
   }
 
@@ -1605,10 +1610,11 @@ export class KimiTUI {
     } catch {
       restoreTerminalModes();
     }
-    this.unregisterSignalHandlers();
+    const releaseExitGuard = this.releaseSignalHandlersForExit();
     if (this.onExit) {
-      void this.onExit(130);
+      void this.onExit(130).finally(releaseExitGuard);
     } else {
+      releaseExitGuard();
       process.exit(130);
     }
   }
@@ -1675,6 +1681,11 @@ export class KimiTUI {
     const handlers = this.signalCleanupHandlers;
     this.signalCleanupHandlers = [];
     for (const cleanup of handlers) cleanup();
+  }
+
+  private releaseSignalHandlersForExit(): () => void {
+    this.unregisterSignalHandlers();
+    return ignoreDeadTerminalErrorsDuringExit([process.stdout, process.stderr]);
   }
 
   private emergencyTerminalExit(exitCode = 129): never {
