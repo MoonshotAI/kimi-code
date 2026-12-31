@@ -123,7 +123,6 @@
     "apps/desktop/tests/renderer/client/perf-tracking.test.ts": 1,
     "apps/desktop/tests/renderer/client/session-actions.test.ts": 1,
     "apps/desktop/tests/renderer/client/session-list-store.test.ts": 3,
-    "apps/desktop/tests/renderer/client/session-observation-integration.test.ts": 15,
     "apps/desktop/tests/renderer/client/session-work-reconnect.test.ts": 9,
     "apps/desktop/tests/renderer/client/sessionListDelete.test.ts": 4,
     "apps/desktop/tests/renderer/client/sessionRowRefresh.test.ts": 1,
