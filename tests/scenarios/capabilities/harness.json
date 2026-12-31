@@ -23,6 +23,10 @@
     {
       "id": "workspaces-and-context",
       "behavior": "A workspace is registered, renamed, trusted, untrusted and removed, bad roots and unknown workspaces are refused, and a session's context outline and a turn's file changes can be read."
+    },
+    {
+      "id": "workspace-files",
+      "behavior": "A folder is listed and completed without a session, by workspace, by plain directory and across roots, a session's files are inspected, read and created, and unknown workspaces, bad roots, escaping paths and unsupported actions are refused."
     }
   ],
   "divergences": {
