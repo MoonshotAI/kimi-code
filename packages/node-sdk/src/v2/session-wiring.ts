@@ -23,22 +23,21 @@
  *   The kernel's `respond` no-ops on an id that is no longer
  *   pending, so a late answer after a turn cancellation is safe.
  */
-import type { Event } from '@moonshot-ai/agent-core-v2/events';
-import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInputDisplay';
+import type { Event, ToolInputDisplay } from '../v1-dto';
+import { subscribeLegacyTurnEvents } from '#/v2/legacyTurnProjector';
 import {
   agentContextOf,
-  CoreLoopEvent,
+  AgentLoopEvent,
   INTERACTION_TAG_AGENT_ID,
   INTERACTION_TAG_SESSION_ID,
   IAgentLifecycleService,
-  IAgentLoopService,
+  IAgentLoopService, ISessionRequestAttributionService,
   IEventBus,
   interactions,
   isMissingConfiguredModelError,
   ISessionTokenCountingService,
   ISessionUsageService,
   MAIN_AGENT_ID,
-  subscribeLegacyTurnEvents,
   toDisposable,
   type Event2,
   type IAgentScopeHandle,
@@ -164,18 +163,19 @@ export class SessionEventWiring {
     const agentId = agent.id;
     const bus = agent.accessor.get(IEventBus);
     const loop = agent.accessor.get(IAgentLoopService) as IAgentLoopService | undefined;
+    const attribution = agent.accessor.get(ISessionRequestAttributionService) as ISessionRequestAttributionService | undefined;
     this.agentSubscriptions.set(agentId, [
       subscribeLegacyTurnEvents(bus, {
         agentId,
-        isTurnEnding: () => loop?.snapshot().turn?.ending === true,
         snapshot: () => loop?.snapshot(),
+        turnSummary: (turnId) => attribution?.turnSummary(agentId, turnId),
         onEvent: (event) => {
           const translated = translateDomainEvent(event, sessionId, agentId);
           if (translated !== undefined) this.sink.receiveEvent(translated);
         },
       }),
       bus.subscribe((event) => {
-        if (event instanceof CoreLoopEvent || event.type === CoreLoopEvent.type) return;
+        if (event instanceof AgentLoopEvent || event.type === AgentLoopEvent.type) return;
         const enriched =
           event.type === 'agent.status.updated' ? withStatusSnapshot(agent, event) : event;
         const translated = translateDomainEvent(enriched, sessionId, agentId);

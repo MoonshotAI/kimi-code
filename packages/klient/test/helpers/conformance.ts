@@ -18,7 +18,7 @@ import { ISessionSkillCatalog } from '@moonshot-ai/agent-core-v2/features/skill/
 import { IAgentLifecycleService } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/agentLifecycle';
 import { IWireService } from '@moonshot-ai/agent-core-v2/wire/wire';
 import { streamLlmRequest } from '@moonshot-ai/core/llm/stream';
-import { createModelCatalog } from '@moonshot-ai/testkit/services';
+import { createModelCatalog, startModelCatalog } from '@moonshot-ai/testkit/services';
 import { deferred, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import {
   askUserQuestion,
@@ -116,11 +116,9 @@ function recordAgentEvents(
   const seen: Array<Record<string, unknown>> = [];
   const subs = [
     agent.events.onError((error) => errors.push(error)),
-    agent.events.on('turn.started', (event) => seen.push({ ...event })),
-    agent.events.on('assistant.delta', (event) => seen.push({ ...event })),
-    agent.events.on('thinking.delta', (event) => seen.push({ ...event })),
-    agent.events.on('tool.call.delta', (event) => seen.push({ ...event })),
-    agent.events.on('turn.ended', (event) => seen.push({ ...event })),
+    agent.events.on('agent.loop.event', (envelope) => {
+      seen.push({ ...envelope.event, time: envelope.time } as Record<string, unknown>);
+    }),
   ];
   return {
     seen,
@@ -130,8 +128,24 @@ function recordAgentEvents(
   };
 }
 
-function deltasOf(seen: readonly Record<string, unknown>[], type: string): unknown[] {
-  return seen.filter((event) => event['type'] === type).map((event) => event['delta']);
+function partDeltasOf(seen: readonly Record<string, unknown>[], partType: 'text' | 'think'): unknown[] {
+  return seen
+    .filter((event) => event['type'] === 'llm.delta.part')
+    .map((event) => event['part'] as { type: string; text?: string; think?: string })
+    .filter((part) => part.type === partType)
+    .map((part) => (partType === 'text' ? part.text : part.think));
+}
+
+function toolArgumentDeltasOf(seen: readonly Record<string, unknown>[]): Array<Record<string, unknown>> {
+  return seen
+    .filter((event) => event['type'] === 'llm.delta.part')
+    .map((event) => event['part'] as Record<string, unknown>)
+    .filter((part) => part['type'] === 'function' || part['type'] === 'tool_call_part')
+    .map((part) => ({
+      ...part,
+      toolCallId: part['id'] ?? part['toolCallId'],
+      argumentsPart: part['arguments'] ?? part['argumentsPart'],
+    }));
 }
 
 function mainAgentLoop(target: KlientConformanceTarget, sessionId: string): IAgentLoopService {
@@ -144,7 +158,14 @@ async function settleTurnEvents(
   seen: readonly Record<string, unknown>[],
 ): Promise<void> {
   await loop.settled();
-  await waitFor(() => seen.some((event) => event['type'] === 'turn.ended'), 5_000);
+  await waitFor(() => seen.some((event) => event['type'] === 'turn.ended' || event['type'] === 'prompt.completed'), 5_000);
+}
+
+async function modelSections(config: Klient['global']['config']): Promise<Record<string, unknown>> {
+  const domains = ['providers', 'providerRegistries', 'models', 'defaultModel', 'defaultProvider', 'thinking'];
+  return Object.fromEntries(
+    await Promise.all(domains.map(async (domain) => [domain, (await config.inspect(domain)).userValue])),
+  );
 }
 
 export function defineKlientConformance(
@@ -544,12 +565,7 @@ export function defineKlientConformance(
 
     it('keeps a registry credential edited while the registry response is in flight', async () => {
       const { config, kosong } = target.klient.global;
-      const domains = ['providers', 'providerRegistries', 'models', 'defaultModel', 'defaultProvider', 'thinking'];
-      const before = Object.fromEntries(
-        await Promise.all(domains.map(async (domain) => [
-          domain, (await config.inspect(domain)).userValue,
-        ])),
-      );
+      const before = await modelSections(config);
       const catalog = createModelCatalog();
       const url = catalog.url;
       const baseUrl = 'https://owned.example.test/v1';
@@ -583,6 +599,48 @@ export function defineKlientConformance(
         expect(registries.userValue?.['owned']?.apiKey).toBe('second-example-key');
       } finally {
         resetModelsDevUpstreamForTest();
+        await catalog.close();
+        await config.replaceSections({ sections: before });
+      }
+    });
+
+    it('kosong.model.retired names the retired model and its declared replacement', async () => {
+      const { config, kosong } = target.klient.global;
+      const before = await modelSections(config);
+      const catalog = await startModelCatalog();
+      const baseUrl = 'https://retiring.example.test/v1';
+      catalog.providers({
+        retiring: { id: 'retiring', name: 'Retiring', type: 'openai', api: baseUrl, models: { next: { id: 'next' } } },
+      });
+      const retired: unknown[] = [];
+      const errors: Error[] = [];
+      const subscriptions = [
+        target.klient.events.on('kosong.model.retired', (event) => retired.push(event)),
+        target.klient.events.onError((error) => errors.push(error)),
+      ];
+      try {
+        await config.replaceSections({
+          sections: {
+            providerRegistries: { retiring: { url: catalog.url, apiKey: 'example-key' } },
+            providers: { retiring: { type: 'openai', baseUrl, registry: 'retiring' } },
+            models: {
+              'retiring/old': {
+                provider: 'retiring', model: 'old', maxContextSize: 1000, displayName: 'Old Model', upgrade: { model: 'retiring/next', migrationMarkdown: 'Use next' },
+              },
+              'retiring/next': { provider: 'retiring', model: 'next', maxContextSize: 1000 },
+            },
+            defaultModel: 'retiring/old',
+            defaultProvider: undefined,
+            thinking: undefined,
+          },
+        });
+        await kosong.refreshProviders({ scope: 'all' });
+        await vi.waitFor(() => {
+          expect(retired).toEqual([{ from: 'retiring/old', to: 'retiring/next', fromDisplayName: 'Old Model' }]);
+        }, { timeout: 5_000 });
+        expect(errors).toEqual([]);
+      } finally {
+        for (const subscription of subscriptions) subscription.dispose();
         await catalog.close();
         await config.replaceSections({ sections: before });
       }
@@ -1048,18 +1106,16 @@ export function defineKlientConformance(
         }
 
         expect(errors).toEqual([]);
-        expect(seen.some((event) => event['type'] === 'core.loop.event')).toBe(false);
         expect(seen.every((event) => !('agentId' in event))).toBe(true);
-        expect(seen[0]).toEqual({
+        expect(seen.find((event) => event['type'] === 'turn.started')).toMatchObject({
           type: 'turn.started',
           turnId: 0,
-          promptId: 'p-events',
-          prompt: 'stream events',
-          origin: { kind: 'user' },
+          trigger: 'normal',
+          promptIds: ['p-events'],
           time: expect.any(Number),
         });
-        expect(deltasOf(seen, 'thinking.delta')).toEqual(['plan ', 'steps']);
-        const toolDeltas = seen.filter((event) => event['type'] === 'tool.call.delta');
+        expect(partDeltasOf(seen, 'think')).toEqual(['plan ', 'steps']);
+        const toolDeltas = toolArgumentDeltasOf(seen);
         expect(toolDeltas.length).toBeGreaterThanOrEqual(2);
         expect(toolDeltas.every((event) => event['toolCallId'] === 'call_events_1')).toBe(true);
         expect(
@@ -1067,11 +1123,11 @@ export function defineKlientConformance(
             .map((event) => (typeof event['argumentsPart'] === 'string' ? event['argumentsPart'] : ''))
             .join(''),
         ).toContain('echo hi');
-        expect(deltasOf(seen, 'assistant.delta').join('')).toBe('done after tool');
+        expect(partDeltasOf(seen, 'text').join('')).toBe('done after tool');
         expect(seen.at(-1)).toMatchObject({
           type: 'turn.ended',
           turnId: 0,
-          reason: 'completed',
+          outcome: { type: 'done' },
           continuation: 'none',
           durationMs: expect.any(Number),
         });
@@ -1122,13 +1178,13 @@ export function defineKlientConformance(
 
         expect(errors).toEqual([]);
         expect(seen.some((event) => event['type'] === 'turn.started')).toBe(false);
-        expect(deltasOf(seen, 'thinking.delta')).toEqual(['mid-plan ', 'steps']);
-        const toolDeltas = seen.filter((event) => event['type'] === 'tool.call.delta');
+        expect(partDeltasOf(seen, 'think')).toEqual(['mid-plan ', 'steps']);
+        const toolDeltas = toolArgumentDeltasOf(seen);
         expect(toolDeltas.length).toBeGreaterThanOrEqual(2);
         expect(toolDeltas.every((event) => event['toolCallId'] === 'call_mid_todo')).toBe(true);
-        expect(deltasOf(seen, 'assistant.delta').join('')).toBe('mid-turn final reply');
+        expect(partDeltasOf(seen, 'text').join('')).toBe('mid-turn final reply');
         expect(seen.filter((event) => event['type'] === 'turn.ended')).toHaveLength(1);
-        expect(seen.at(-1)).toMatchObject({ type: 'turn.ended', turnId: 0, reason: 'completed' });
+        expect(seen.at(-1)).toMatchObject({ type: 'turn.ended', turnId: 0, outcome: { type: 'done' } });
         model.verify();
       } finally {
         await closeScriptedEventsSession(target, modelId, model, sessionId);
@@ -1273,7 +1329,9 @@ export function defineKlientConformance(
         leaving,
         session.events.on('interactions.changed', (list) => pending.push(list.map(({ kind }) => kind))),
         session.events.on('interactions.resolved', ({ id, response }) => resolved.push({ id, response })),
-        agent.events.on('turn.ended', () => ended.resolve()),
+        agent.events.on('agent.loop.event', (envelope) => {
+          if (envelope.event.type === 'turn.ended') ended.resolve();
+        }),
       ];
       const nextOf = async <T>(list: () => Promise<readonly T[]>): Promise<T> => {
         let items: readonly T[] = [];

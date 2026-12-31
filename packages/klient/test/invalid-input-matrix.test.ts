@@ -24,6 +24,7 @@ import type { KlientEvents } from '../src/core/events/hub.js';
 import { KlientValidationError } from '../src/core/validation.js';
 import { createKlient as createMemoryKlient } from '../src/transports/memory/index.js';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
+import { toKimiErrorPayload } from '@moonshot-ai/agent-core-v2/errors';
 import { removeDirectory, until, waitForEvent } from '@moonshot-ai/testkit/fixtures';
 
 function waitForPrompt<TPayloadMap extends object>(
@@ -59,6 +60,7 @@ const openModels: FakeModel[] = [];
 
 beforeAll(async () => {
   homeDir = await mkdtemp(join(tmpdir(), 'klient-matrix-home-'));
+  await writeFile(join(homeDir, 'config.toml'), '[prompt_prediction]\nenabled = false\n', 'utf8');
   workRoot = await mkdtemp(join(tmpdir(), 'klient-matrix-work-'));
   ({ app } = bootstrap({ homeDir, clientIdentity: TEST_CLIENT_IDENTITY }, [
     ...logSeed(resolveLoggingConfig({ homeDir, env: process.env })),
@@ -165,8 +167,17 @@ async function newCase(kind: ProviderKind, label: string): Promise<CaseContext> 
     (payload: Record<string, unknown>): void => {
       events.push({ name, payload });
     };
-  agent.events.on('turn.started', record('turn.started'));
-  agent.events.on('turn.ended', record('turn.ended'));
+  agent.events.on('agent.loop.event', ({ event }) => {
+    if (event.type === 'turn.started') record('turn.started')(event as unknown as Record<string, unknown>);
+    if (event.type === 'turn.ended') {
+      const { outcome } = event;
+      record('turn.ended')({
+        ...event,
+        reason: outcome.type === 'done' ? 'completed' : outcome.type === 'aborted' ? 'cancelled' : outcome.type,
+        ...(outcome.type === 'failed' ? { error: toKimiErrorPayload(outcome.error) } : {}),
+      } as unknown as Record<string, unknown>);
+    }
+  });
   agent.events.on('error', record('error'));
   agent.events.on('prompt.completed', record('prompt.completed'));
   agent.events.on('prompt.aborted', record('prompt.aborted'));
@@ -205,6 +216,13 @@ const AMBIENT_REMINDER_MARKERS = [
   'The current date is restated in a reminder whenever it changes',
   'Rely on this reminder over any earlier date statement',
   'Available agent types (pass via subagent_type',
+  'The applicable `AGENTS.md` instructions are',
+  'The `AGENTS.md` instructions above are current and supersede any earlier',
+  'Skills are reusable, composable capabilities',
+  'These skill listing supersedes any earlier',
+  'You are running on **',
+  'These organization instructions are current and supersede',
+  'These plugin instructions are current and supersede',
 ];
 
 function isAmbientReminderMessage(message: Record<string, unknown>): boolean {

@@ -53,7 +53,7 @@ const boxStyle = computed<Record<string, string>>(() => {
 function toToastProps(item: BrowserToastItem): ToastOptions {
   return {
     layout: item.layout,
-    variant: item.variant,
+    tone: item.variant,
     title: item.title,
     message: item.message,
     details: item.details,

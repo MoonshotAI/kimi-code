@@ -5,7 +5,6 @@ import { expect, selfTest, solidPng } from '../support/scenario';
 const sample = {
   workspace: { 'clip.png': solidPng(13, 8, [32, 150, 20, 255]) },
   windowsClipboard: 'clip.png',
-  provider: { capabilities: ['image_in'] },
 } as const;
 
 selfTest('pasteWindowsImage', {

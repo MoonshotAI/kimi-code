@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { setLocale } from '@/tui/i18n';
+
 import { startLiveTui, type LiveTui } from '../helpers/live-tui';
 
 beforeEach(() => {
@@ -8,6 +10,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  setLocale('en');
 });
 
 const step = (number: number) => ({ type: 'turn.step.started', turnId: 1, step: number }) as const;
@@ -216,6 +219,43 @@ describe('a tool call being written', () => {
   });
 });
 
+describe('a turn of a model that thinks before every step', () => {
+  /** k3.1-pro sends about 20 letters at a time and cuts arguments inside a value, as recorded on 2026-12-30. */
+  const pieces = (whole: string): string[] => whole.match(/[^]{1,20}/g) ?? [];
+
+  it('shows every thought, tool and reply once and in order', async () => {
+    const live = await startTurn();
+    const receive = async (events: readonly Record<string, unknown>[]): Promise<void> => {
+      for (const event of events) {
+        live.emit(event as Parameters<LiveTui['emit']>[0]);
+        await settle(20);
+      }
+      await settle();
+    };
+
+    await receive(pieces('Both configs may set the port, so read them together.').map(think));
+    await receive(pieces('I will read both configs first.').map(text));
+    for (const [id, path] of [['r1', 'config/server.json'], ['r2', 'config/client.json']] as const) {
+      await receive([argsDelta(id, '{', 'Read'), ...['"path": "', ...pieces(path), '"', '}'].map((part) => argsDelta(id, part))]);
+    }
+    await receive([call('r1', 'Read', { path: 'config/server.json' }), call('r2', 'Read', { path: 'config/client.json' })]);
+    await receive([result('r1', '1\t{ "port": 8080 }'), result('r2', '1\t{ "port": 3000 }')]);
+    await receive([step(2), ...pieces('The client still points at the old port.').map(think)]);
+    await receive(pieces('The client uses port 3000, the server 8080.').map(text));
+
+    const screen = live.screen();
+    const shown = [
+      'Both configs may set the port, so read them together.',
+      'I will read both configs first.',
+      'Read 2 files · 2 lines',
+      'The client still points at the old port.',
+      'The client uses port 3000, the server 8080.',
+    ];
+    expect(shown.map((part) => screen.split(part).length - 1), screen).toEqual(shown.map(() => 1));
+    expect(shown.map((part) => screen.indexOf(part))).toEqual(shown.map((part) => screen.indexOf(part)).toSorted((a, b) => a - b));
+  });
+});
+
 describe('a tool that reports its progress', () => {
   const progress = (status: string, statusReplace = false) =>
     ({ type: 'tool.updated', turnId: 1, toolCallId: 'd1', status: 'running', detached: false, fields: { status, statusReplace } }) as const;
@@ -245,6 +285,30 @@ describe('output of a hook', () => {
       /Checking the rules\.[^]*PostToolUse hook[^]*Formatting fixed\.[^]*Now the tests\.[^]*Stop hook blocked[^]*Run the tests first\./,
     );
     expect(live.tui.streamingUI.hasActiveThinkingComponent()).toBe(false);
+  });
+});
+
+describe('a wait for background tasks', () => {
+  const waiting = (elapsedS: number) =>
+    ({
+      type: 'tool.updated', origin: 'loop', turnId: 1, toolCallId: 'w1', taskId: 'task-w1', status: 'running', detached: false,
+      fields: {
+        status: `Waiting ${String(elapsedS)}s / 10m · 2 background tasks still running`,
+        statusReplace: true,
+        wait: { elapsedS, timeoutS: 600, runningCount: 2 },
+      },
+    }) as const;
+
+  it.each([
+    ['en', 'Waiting 20s / 10m · 2 background tasks still running'],
+    ['zh', '已等待 20s / 10m 00s · 2 个后台任务仍在运行'],
+  ] as const)('shows in %s how long it has lasted so far', async (language, line) => {
+    const live = await startTurn();
+    live.tui.applyLanguage(language);
+    live.emit(call('w1', 'WaitFor', { timeout: 600 }), waiting(10), waiting(20));
+
+    expect(live.screen().split('\n').map((row) => row.trim())).toContain(line);
+    expect(live.screen()).not.toContain('10s /');
   });
 });
 
@@ -315,6 +379,28 @@ describe('commands the user can move to the background', () => {
 
     expect(live.screen()).toContain('sleep 30');
     expect(live.screen()).not.toContain(hint);
+  });
+
+  it.each([
+    ['regular', ' ● Ran a command · $ sleep 30'],
+    ['fullscreen', '   $ sleep 30'],
+  ] as const)('leave a finished call behind in the %s layout, also when the command outlives the turn', async (layout, shown) => {
+    const live = await startLiveTui({}, { toolCallDensity: 'compact', thinking: 'grouped' }, layout);
+    live.emit({ type: 'turn.started', turnId: 1, origin: { kind: 'user' } }, step(1), call('b1', 'Bash', { command: 'sleep 30' }), progress('b1'));
+    await settle();
+    expect(live.screen()).toContain('Running');
+
+    live.emit(progress('b1', { detached: true }));
+    await settle(1_000);
+    expect(live.screen()).not.toContain('Running');
+
+    live.emit({ type: 'turn.ended', turnId: 1, reason: 'completed', continuation: 'none' });
+    await settle(1_000);
+    expect(live.screen()).toBe(shown);
+
+    live.emit(result('b1', 'done'));
+    await settle(1_000);
+    expect(live.screen()).toBe(shown);
   });
 
   it('do not offer it any more once the turn was stopped', async () => {

@@ -2,6 +2,8 @@ import { say } from '@moonshot-ai/testkit/model';
 
 import { expect, selfTest } from '../support/scenario';
 
+const FIRST_RECEIPT = 'Feedback submitted · ID 1';
+
 selfTest('rateReply', {
   positive: {
     'likes a reply, dislikes another with reasons, removes a rating and dislikes without details': {
@@ -16,11 +18,25 @@ selfTest('rateReply', {
         await product.expectReply('Second answer.');
         await product.signIn();
         await product.rateReply('First answer.', 'up');
-        await product.rateReply('Second answer.', 'down', { reasons: ['incorrect'], text: 'It missed a case.' });
+        await product.rateReply('Second answer.', 'down', { reasons: ['incorrect_or_incomplete'], text: 'It missed a case.' });
         await product.rateReply('First answer.', 'none');
         await product.rateReply('First answer.', 'down');
         const ratings = kimi.feedback().map((record) => (record.body['info'] as Record<string, unknown>)['rating']);
         expect(ratings).toEqual(['up', 'down', 'down']);
+      },
+    },
+    'finds the receipt of the rating when the receipt of an earlier feedback goes away before the new one shows': {
+      kimiAccount: true,
+      run: async ({ product, model, kimi }) => {
+        model.script(say('Here is the answer.'));
+        await product.send('Answer something.');
+        await product.waitIdle();
+        await product.expectReply('Here is the answer.');
+        await product.signIn();
+        await product.sendFeedback('The first feedback.');
+        await product.expectNotice(FIRST_RECEIPT);
+        await product.rateReply('Here is the answer.', 'down', { reasons: ['incorrect_or_incomplete'], closeEarlierReceipts: true });
+        expect(kimi.feedback()).toHaveLength(2);
       },
     },
   },
@@ -46,7 +62,7 @@ selfTest('rateReply', {
         await product.signIn();
         await expect(product.rateReply('Never said.', 'up')).rejects.toThrow(/^rateReply\("Never said\.", "up"\) found no such reply in the conversation\./);
         await expect(product.rateReply('Here it is.', 'none')).rejects.toThrow('found no rating on this reply to remove');
-        await expect(product.rateReply('Here it is.', 'up', { reasons: ['other'] })).rejects.toThrow("only for a 'down' rating");
+        await expect(product.rateReply('Here it is.', 'up', { reasons: ['hallucination'] })).rejects.toThrow("only for a 'down' rating");
         await product.rateReply('Here it is.', 'up');
         await expect(product.rateReply('Here it is.', 'down')).rejects.toThrow('already rated');
         expect(kimi.feedback()).toHaveLength(1);

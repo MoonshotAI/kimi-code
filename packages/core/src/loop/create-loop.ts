@@ -13,7 +13,7 @@ import type { LoopProfile } from './contract/profile';
 import type { FullLoopLlmRequester, LoopLlmRunObserver, LoopRequestRuntime } from './request';
 import type { LoopState } from './state';
 import type { WaitForTasks } from './tool/tasks';
-import type { ToolCompletionFactory } from './tool/outcome';
+import type { ToolCompletionFactory, ToolResultFields } from './tool/outcome';
 
 export interface LoopToolContext {
   readonly origin: 'loop';
@@ -26,7 +26,10 @@ export interface LoopToolContext {
 }
 
 export interface LoopToolExecutor {
-  execute(call: ToolCall, context: LoopToolContext): ToolExecutionHandler;
+  execute(
+    call: ToolCall,
+    context: LoopToolContext,
+  ): ToolExecutionHandler<ToolResultFields>;
 }
 
 export interface CreateLoopOptions {
@@ -198,7 +201,19 @@ export interface Loop {
    * Returns `undefined` once the loop is closed. Throws `TypeError` when
    * `promptId` is not a string.
    */
-  cancel(promptId: string, options?: { readonly includeStarting?: boolean }): LoopAck<'prompt.canceled'> | undefined;
+  cancel(promptId: string): LoopAck<'prompt.canceled'> | undefined;
+  /**
+   * Withdraws the pending input carrying `promptId` from an active turn still in
+   * `turn.starting`, emits `prompt.canceled`, and aborts the turn so it emits
+   * `turn.ended` (aborted) without `message.appended`, restoring any remaining
+   * non-withdrawn pending inputs to the inboxes. Turns past `turn.starting` and
+   * resume turns are left untouched.
+   *
+   * Returns `{ type: 'prompt.canceled', promptId, canceled: false }` without
+   * emitting an event when no starting turn holds `promptId`, and `undefined`
+   * once the loop is closed.
+   */
+  cancelStarting(promptId: string, reason?: unknown): LoopAck<'prompt.canceled'> | undefined;
   abort(reason?: unknown, options?: { readonly continue?: boolean }): void;
   abortTool(toolCallId: string, reason?: unknown): void;
   detachTool(toolCallId: string, text?: string, completion?: ToolCompletionFactory): void;

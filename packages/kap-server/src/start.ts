@@ -2,10 +2,12 @@ import {
   bootstrap,
   ConfigWarning,
   CapabilityChanged,
+  IAppendLogStore,
   IConfigService,
   IEventService,
   IFeatureManager,
   IFlagService,
+  ILogService,
   IProviderDiscoveryService,
   ISessionIndex,
   ISessionManager,
@@ -29,6 +31,7 @@ import {
   type Scope,
   type ScopeSeed,
   type ClientKind,
+  type ExperimentalSurface,
 } from '@moonshot-ai/agent-core-v2';
 import {
   createKimiDefaultHeaders,
@@ -36,6 +39,7 @@ import {
   type KimiHostIdentity,
 } from '@moonshot-ai/kimi-code-account';
 import type { ServiceClassRecipe } from '@moonshot-ai/agent-core-v2/_base/di/fiber';
+import { EngineMemory } from '@moonshot-ai/agent-core-v2/app/diagnostics/engineMemory';
 import { RemoteEnvironmentProviderFactory } from '@moonshot-ai/agent-core-v2/remote';
 import { createAsyncApiDocument } from './protocol/asyncapi';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -43,6 +47,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { installErrorHandler } from './error-handler';
 import { trackHttpConnections } from './httpConnections';
 import { createInstanceRegistry, type InstanceRegistration } from './instanceRegistry';
+import { documentRouteSchema } from './middleware/defineRoute';
 import { transformAsyncApiDocument, transformOpenApiDocument } from './openapi/transforms';
 import { registerRequestLogging } from './requestLogging';
 import { resolveRequestId } from './request-id';
@@ -67,7 +72,7 @@ import {
 import { extractWsBearerToken } from './transport/ws/bearerProtocol';
 import { SessionEventBroadcaster, toConfigWarningItems } from './transport/ws/v1/sessionEventBroadcaster';
 import { registerWsV1, WS_PATH as WS_PATH_V1 } from './transport/ws/v1/registerWsV1';
-import { startUnixRpcServer } from './transport/stdioRpc';
+import { startIpcRpcServer } from './transport/stdioRpc';
 import { getServerVersion } from './version';
 import { classify } from './security/bindClassify';
 import {
@@ -90,6 +95,7 @@ import { ModelCatalogRefreshScheduler } from './services/modelCatalog/modelCatal
 import { HostBridgeManager, hostSnapshots } from './services/hosts/hostBridgeManager';
 import { matchHostProxyPath, proxyHostWebSocket, registerHostProxyRoutes } from './services/hosts/hostProxy';
 import { DEFAULT_MANAGED_IDLE_EXIT_MS, ManagedIdleExit } from './services/managedIdleExit';
+import { EngineMemorySampler } from './services/engineMemorySampler';
 import { SessionIdleReaper, closeIdleSessions, resolveSessionIdleReclaimMs } from './services/sessionIdleReaper';
 import { heldPromptDispatcher } from './routes/heldPromptDispatcher';
 import { SessionWorktreeService } from './services/worktrees/sessionWorktreeService';
@@ -136,12 +142,14 @@ export interface ServerStartOptions {
   readonly seeds?: ScopeSeed;
   readonly features?: readonly ServiceClassRecipe[];
   readonly hostIdentity: ServerHostIdentity;
+  readonly surface?: ExperimentalSurface;
   readonly clientKind?: ClientKind;
   readonly skillDirs?: readonly string[];
   readonly webAssetsDir?: string;
   readonly serverVersion?: string;
   readonly telemetry?: boolean;
   readonly socketPath?: string;
+  readonly ipcPsk?: Buffer;
   readonly managedBy?: string;
   readonly managedIdleExitMs?: number;
   readonly feedbackProxy?: FeedbackProxyResolver;
@@ -162,6 +170,13 @@ const DEFAULT_HOST = '127.0.0.1';
 const DEFAULT_PORT = 58627;
 
 export async function startServer(opts: ServerStartOptions): Promise<RunningServer> {
+  if (
+    opts.socketPath !== undefined &&
+    (process.platform === 'win32' || opts.ipcPsk !== undefined) &&
+    opts.ipcPsk?.length !== 32
+  ) {
+    throw new Error('Private IPC requires a 32-byte key');
+  }
   const host = opts.host ?? DEFAULT_HOST;
   const port = opts.port ?? DEFAULT_PORT;
   const homeDir = resolveKimiHome(opts.homeDir);
@@ -243,7 +258,8 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
         displayName: opts.hostIdentity.displayName,
         replyRendering: opts.hostIdentity.replyRendering,
         uiCapabilities: [NOTIFY_USER_UI_CAPABILITY],
-        surface: opts.hostIdentity.platform === 'kimi_code_desktop' ? 'desktop' : 'web',
+        surface:
+          opts.surface ?? (opts.hostIdentity.platform === 'kimi_code_desktop' ? 'desktop' : 'web'),
         experimentalProfile,
         clientKind: opts.clientKind,
       },
@@ -402,8 +418,11 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   let rpcServer: { close(): Promise<void> } | undefined;
   let remoteEnvironmentProvider: { dispose(): Promise<void> } | undefined;
   prepareAppShutdown(core);
+  const appendLogStore = core.accessor.get(IAppendLogStore);
+  let memorySampler: EngineMemorySampler | undefined;
 
   const close = async (): Promise<void> => {
+    memorySampler?.dispose();
     await rpcServer?.close();
     configChangedPublisher.close();
     await pluginMcpCaller.close();
@@ -554,6 +573,10 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
           { name: 'remote-control', description: 'Remote Control tunnel' },
         ],
       },
+      transform: ({ schema, url }) => ({
+        schema: schema === undefined ? schema : documentRouteSchema(schema as Record<string, unknown>),
+        url,
+      }),
       transformObject: (documentObject) => {
         if (!('openapiObject' in documentObject)) {
           return documentObject.swaggerObject;
@@ -700,6 +723,26 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       feedbackProxy: opts.feedbackProxy,
       pluginAssetToken,
       pluginMcpCaller,
+      getProtectedLoopbackPorts: () => {
+        const ports = new Set<number>();
+        if (boundPort > 0) ports.add(boundPort);
+        const envObj = opts.env ?? process.env;
+        for (const envKey of ['KIMI_WEBBRIDGE_BASE_URL', 'KIMI_BROWSER_MCP_URL'] as const) {
+          const raw = envObj[envKey];
+          if (typeof raw === 'string' && raw.trim()) {
+            try {
+              const u = new URL(raw.trim());
+              const p = Number(u.port || (u.protocol === 'https:' ? '443' : '80'));
+              if (Number.isInteger(p) && p > 0 && p <= 65535) ports.add(p);
+            } catch {}
+          }
+        }
+        const rawMcpPort = Number(envObj['KIMI_BROWSER_MCP_PORT']);
+        if (Number.isInteger(rawMcpPort) && rawMcpPort > 0 && rawMcpPort <= 65535) {
+          ports.add(rawMcpPort);
+        }
+        return ports;
+      },
     });
 
     registerHostProxyRoutes(app, hostBridges, opts.clientKind);
@@ -721,7 +764,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
 
     if (opts.socketPath !== undefined) {
       await app.ready();
-      rpcServer = await startUnixRpcServer(opts.socketPath, { app, wssV1 });
+      rpcServer = await startIpcRpcServer(opts.socketPath, { app, wssV1 }, opts.ipcPsk);
       boundPort = 0;
     } else {
       await listenWithPortRetry({
@@ -750,6 +793,20 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   });
   sessionIdleReaper.start();
   managedIdleExit?.start();
+  const engineLog = core.accessor.get(ILogService);
+  if (engineLog.level === 'info' || engineLog.level === 'debug') {
+    try {
+      memorySampler = new EngineMemorySampler({
+        source: new EngineMemory(sessionManager),
+        append: () => appendLogStore.memoryStats?.(),
+        log: engineLog,
+      });
+      memorySampler.start();
+    } catch {
+      memorySampler?.dispose();
+      engineLog.warn('engine memory sampling unavailable');
+    }
+  }
 
   process.on('unhandledRejection', onUnhandledRejection);
   process.on('uncaughtException', onUncaughtException);

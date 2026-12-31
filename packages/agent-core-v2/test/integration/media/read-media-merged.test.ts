@@ -7,7 +7,7 @@ import { call, say } from '@moonshot-ai/testkit/model';
 import { expect, test as base } from 'vitest';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentReadMediaModeService } from '#/agent/media/readMediaMode';
+import { IAgentReadMediaModeService } from '#/features/media/readMediaMode';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import type { WireRecord } from '#/wire/record';
 import {
@@ -21,8 +21,8 @@ import {
 
 const completed = expect.objectContaining({
   type: '[rpc]',
-  event: 'core.loop.event',
-  args: expect.objectContaining({ committed: expect.objectContaining({ reason: 'completed' }) }),
+  event: 'agent.loop.event',
+  args: expect.objectContaining({ event: expect.objectContaining({ type: 'turn.ended', outcome: expect.objectContaining({ type: 'done' }) }) }),
 });
 
 const visionCapabilities = {

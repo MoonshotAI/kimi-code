@@ -87,5 +87,5 @@ it('compares equal work late in a long session and checks a short task afterward
       counters: after ? { rss_kib: after.rssKiB, cpu_seconds: after.cpuSeconds, remaining_processes: after.processes } : undefined,
       details: { samples, usage, before, after, late, steps: events.slice(-40) },
     };
-  }, { maxContextSize: 8_000_000 }));
+  }));
 }, 25 * 60_000);

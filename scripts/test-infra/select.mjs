@@ -7,6 +7,7 @@ const TEST_FILE = /\.(?:test|spec|integration|e2e|perf)\.[cm]?[jt]sx?$|\.snap$/;
 const RUNNER_CONFIG = /(^|\/)(?:vitest|playwright)(?:\.[\w-]+)*\.[cm]?[jt]s$/;
 const TEST_SCRIPT = /^scripts\/(?:test-infra\/|release-smoke\/|(?:checks\/)?(?:e2e-|vitest-|nightly-|unit-coverage-|select-vitest-|test-preset\.|test-doubles\.))/;
 const WORKFLOW = /^\.github\/workflows\/(?:ci|desktop-ci|test-infra|e2e|unit-tests|unit-coverage|mutation|release-artifacts)\.ya?ml$/;
+const COVERAGE_BATCH = '.github/actions/e2e-coverage-batch/';
 
 function testInput(path) {
   if (/\.mdx?$/i.test(path)) {
@@ -15,7 +16,7 @@ function testInput(path) {
   }
   return TEST_DIRECTORY.test(path) || TEST_FILE.test(path) || RUNNER_CONFIG.test(path)
     || TEST_SCRIPT.test(path) || WORKFLOW.test(path)
-    || path.startsWith('.github/actions/setup-windows-test-bash/') || path.startsWith('packages/testkit/');
+    || path.startsWith(COVERAGE_BATCH) || path.startsWith('.github/actions/setup-windows-test-bash/') || path.startsWith('packages/testkit/');
 }
 
 export function select(changed) {
@@ -23,7 +24,7 @@ export function select(changed) {
   if (!paths.length) return null;
   const matches = pattern => paths.some(path => pattern.test(path));
   const shared = matches(/^scripts\/vitest-ci-evidence\.mjs$|^scripts\/test-infra\/|^\.github\/workflows\/test-infra\./);
-  const drivers = shared || matches(/^tests\/e2e\/|^packages\/testkit\/src\/(?:model|fixtures)\/|^scripts\/(?:checks\/)?e2e-|^\.github\/workflows\/e2e\.|(?:^|\/)playwright\./);
+  const drivers = shared || paths.some(path => path.startsWith(COVERAGE_BATCH)) || matches(/^tests\/e2e\/|^packages\/testkit\/src\/(?:model|fixtures)\/|^scripts\/(?:checks\/)?e2e-|^\.github\/workflows\/e2e\.|(?:^|\/)playwright\./);
   const probes = shared || matches(/^tests\/e2e\/(?:probes\/|support\/|surfaces\/|playwright\.|self-test\/(?:expect-(?:sessions|tool|reply|transcript)|wait-idle)\.)|^packages\/testkit\/src\/fixtures\/(?:wait|timeouts)\./);
   const fixtures = shared || matches(/^apps\/kimi-code\/test\/(?:cli\/(?:run-shell|login)\.test|helpers\/process\.)/) || matches(/^packages\/testkit\/|^packages\/agent-core-v2\/test\/(?:session|wire|harness)\/|^apps\/kimi-code\/test\/tui\/(?:kimi-tui-startup|signal-handlers|helpers|components\/editor\/image-preview\.test\.ts$)/);
   const model = shared || matches(/^packages\/testkit\/|^packages\/agent-core-v2\/test\/integration\/conversation\/randomSequences\//);

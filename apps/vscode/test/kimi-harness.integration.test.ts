@@ -1127,6 +1127,11 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
 
     expect(runtime.id).toBe(sessionId);
     await expect(runtime.session.getContext()).resolves.toEqual({ history: [], tokenCount: 0 });
+
+    await rig.runtime.detachView("view-1");
+    const reopened = await openRuntimeSession(rig, sessionId);
+    expect(reopened.id).toBe(sessionId);
+    expect((await reopened.session.getContext()).history).toEqual([]);
   });
 
   it("applies the composer-submitted model before the turn starts", async () => {
@@ -1205,6 +1210,32 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
     expect(runtime.isBusy).toBe(false);
   });
 
+  it("stays busy while a message inserted into the running answer is worked on", async () => {
+    const rig = await createRuntimeRig();
+    rig.replies.script(
+      held("first-answer", say(["Looking ", "around"]), 1),
+      held("inserted-answer", say("Done")),
+    );
+    const ctx = streamChatContext(rig);
+    const first = chatHandlers[Methods.StreamChat]?.({ content: "Look around", model: MODEL_ALIAS, effort: "off" }, ctx);
+    await rig.provider.hold("first-answer").reached();
+
+    await chatHandlers[Methods.SteerChat]?.({ content: "Fix the build first" }, ctx);
+    await rig.provider.hold("inserted-answer").reached();
+    await first;
+
+    const progress = () =>
+      streamEvents(rig.broadcasts)
+        .map((event) => (event as { type: string }).type)
+        .filter((type) => ["TurnBegin", "TurnContinue", "StepInterrupted", "stream_complete"].includes(type));
+    expect(ctx.getSession()?.isBusy).toBe(true);
+    expect(progress()).toEqual(["TurnBegin", "stream_complete", "TurnContinue"]);
+
+    rig.provider.hold("inserted-answer").release();
+    await ctx.getSession()?.whenIdle();
+    expect(progress().at(-1)).toBe("stream_complete");
+  });
+
   it("stops a running init command without surfacing its late result", async () => {
     const rig = await createRuntimeRig();
     const blocked = scriptBlockedReply(rig);
@@ -1268,6 +1299,25 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
     await runSlash(runtime, "/afk");
     expect(runtime.legacyApprovalFlags).toEqual({ yolo: true, afk: false });
     await expect(runtime.session.getStatus()).resolves.toMatchObject({ permission: "yolo" });
+  });
+
+  it.each([
+    ["darwin", "Reads run automatically, as do file edits in a Git repository; everything else asks first."],
+    ["win32", "Reads run automatically; everything else asks first."],
+  ])("says what still runs without asking on %s when /yolo is turned off", async (system, description) => {
+    const rig = await createRuntimeRig();
+    const runtime = await openRuntimeSession(rig);
+    await runSlash(runtime, "/yolo");
+
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { ...platform, value: system });
+    try {
+      await runSlash(runtime, "/yolo");
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+    }
+
+    expect(JSON.stringify(streamEvents(rig.broadcasts))).toContain(`You only die once! ${description}`);
   });
 
   it("applies the global yolo setting when a closed VS Code session reopens", async () => {

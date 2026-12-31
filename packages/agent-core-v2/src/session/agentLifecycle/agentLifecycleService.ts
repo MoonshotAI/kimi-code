@@ -13,7 +13,7 @@ import {
   type IAgentScopeHandle
 } from '#/_base/di/scope';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { ISessionEventBus } from '#/app/event/eventBus';
+import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { IKosongConfigService } from '#/features/providerCatalog/config/kosongConfig';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionWorkdir } from '#/session/workdir/workdir';
@@ -25,14 +25,12 @@ import {
   makeAgentScopeContext,
 } from '#/agent/scopeContext/scopeContext';
 import { IEnvironmentService } from '#/app/environment/environment';
-import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopSeed, IAgentLoopService } from '#/agent/loop/loop';
 import {
   attachInteractionAgent,
-  cancelInteractionsForTurn,
   detachInteractionAgent,
+  purgeInteractionSession,
 } from '#/features/interaction/interactionWiring';
-import { interactions } from '#/human/interaction/facade';
 import {
   IAgentProfileService,
   ProfileError,
@@ -44,7 +42,6 @@ import { abortError, isAbortError } from '#/_base/utils/abort';
 import { timeoutOutcome } from '#/_base/utils/promise';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 
-import { historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import { closeTrailingOpenToolExchange } from '#/agent/contextMemory/openToolExchange';
 import { IAgentEnvironmentBindingSeed, IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { EnvironmentSetBinding } from '#/agent/environmentBinding/environmentBindingOps';
@@ -130,7 +127,6 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     @ISessionMetadata private readonly sessionMetadata: ISessionMetadata,
     @IBootstrapService private readonly bootstrap: IBootstrapService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
-    @ISessionEventBus bus: ISessionEventBus,
     @IAppendLogStore private readonly appendLogStore: IAppendLogStore,
     @ISessionLockService private readonly sessionLocks: ISessionLockService,
     @IBlobStore private readonly blobStore: IBlobStore,
@@ -140,20 +136,13 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
   ) {
     super();
     this._register(
-      onCoreTurnLifecycle(bus, {
-        onEnded: (event, envelope) => {
-          cancelInteractionsForTurn(envelope.agentId, this.ctx.sessionId, event.turnId);
-        },
-      }),
-    );
-    this._register(
       this.onDidClose((context) => {
         detachInteractionAgent(context.agentId, this.ctx.sessionId);
       }),
     );
     this._register({
       dispose: () => {
-        interactions.purgeSession(this.ctx.sessionId);
+        purgeInteractionSession(this.ctx.sessionId);
       },
     });
   }
@@ -363,7 +352,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       if (binding.current.environmentId.startsWith('acp:') && this.environments.current(binding.current.environmentId) === undefined) {
         binding.bind(this.workdir.environmentId, binding.current.cwd ?? this.workdir.cwd);
       }
-      attachInteractionAgent(agentId, this.ctx.sessionId, handle.accessor.get(IEventDispatcher));
+      attachInteractionAgent(agentId, this.ctx.sessionId, handle.accessor.get(IEventBus), handle.accessor.get(IEventDispatcher));
       stage = 'bootstrap';
       const shouldStartImmediately =
         loop.hasPersistedState || opts.initialProfile !== undefined || opts.initialTools !== undefined;
@@ -467,11 +456,11 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       if (override.thinking !== undefined) childLoop.setThinking(override.thinking);
     }
 
-    const sourceMessages = sourceLoop.history();
+    const sourceMessages = sourceLoop.previewRequestContent().messages;
     if (sourceMessages.length > 0) {
       await child.accessor
         .get(IAgentLoopService)
-        .initializeHistory(historyFromContextPreservingToolNotes(closeTrailingOpenToolExchange(sourceMessages)));
+        .initializeHistory(closeTrailingOpenToolExchange(sourceMessages));
     }
     return childContext;
   }
@@ -523,7 +512,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       this.rosterAdopt(scopeHandle);
       this.onDidCreateEmitter.fire(agent);
       this.onDidCreateScopeEmitter.fire({ context: agent, handle: scopeHandle });
-      attachInteractionAgent(agent.agentId, this.ctx.sessionId, handle.accessor.get(IEventDispatcher));
+      attachInteractionAgent(agent.agentId, this.ctx.sessionId, handle.accessor.get(IEventBus), handle.accessor.get(IEventDispatcher));
     } catch (error) {
       const managed = this.roster.get(agent.agentId);
       if (managed !== undefined && managed.context === agent) {

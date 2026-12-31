@@ -21,14 +21,13 @@ import {
   ContextAppendMessage,
   ContextApplyCompaction,
   ContextClear,
-  ContextUndo,
-} from '#/agent/contextMemory/contextEvents';
+} from '#/agent/contextMemory/contextFoldEvents';
 import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
-import { historyEntryFromContext } from '#/agent/loop/history';
-import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { createAssistantMessage } from '@moonshot-ai/core/llm/message';
+import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { ToolsUpdateStore } from '#/features/todo/todoOps';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import type { Event2Class } from '#/app/event/event2';
@@ -184,7 +183,7 @@ describe('v1 wire vocabulary', () => {
   it('keeps core loop retry and step-ended events live-only and replays safely', async () => {
     await dispatcher.restore();
     await dispatcher.dispatch(
-      new CoreLoopEvent({
+      new AgentLoopEvent({
         agentId: 'test-agent',
         event: {
           type: 'llm.retry',
@@ -207,7 +206,7 @@ describe('v1 wire vocabulary', () => {
       }),
     );
     await dispatcher.dispatch(
-      new CoreLoopEvent({
+      new AgentLoopEvent({
         agentId: 'test-agent',
         event: {
           type: 'step.ended',
@@ -275,13 +274,13 @@ describe('conversation-time checkpoint registration', () => {
     'goalForkNotice',
     'turn',
     'fullCompaction.wireRanges',
+    'toolSelect',
   ]);
   const CONTEXT_OWNER_STATE = 'contextMemory';
   const CONTEXT_EVENTS: readonly Event2Class[] = [
     ContextAppendMessage,
     ContextApplyCompaction,
     ContextClear,
-    ContextUndo,
   ];
 
   it('registers every context-reacting state as checkpointed or explicitly exempt', () => {
@@ -364,7 +363,7 @@ describe('AgentRecords persistence metadata', () => {
       type: 'metadata',
       protocol_version: WIRE_PROTOCOL_VERSION,
     });
-    expect(ctx.context.history()).toHaveLength(1);
+    expect(ctx.context.messages()).toHaveLength(1);
   });
 
   it('restores existing metadata records without rewriting them', async () => {
@@ -405,7 +404,7 @@ describe('AgentRecords persistence metadata', () => {
       if (record.type === 'context.append_message') break;
     }
     await restoreSeeded();
-    expect(ctx.context.history()).toHaveLength(2);
+    expect(ctx.context.messages()).toHaveLength(2);
   });
 
   it('rewrites migrated records to the current wire version after replay', async () => {
@@ -511,7 +510,7 @@ describe('AgentRecords persistence metadata', () => {
     );
 
     await restorePersisted();
-    expect(context.history()).toHaveLength(0);
+    expect(context.messages()).toHaveLength(0);
     expect(ctx.get(IAgentGoalService).getGoal().goal).toMatchObject({
       goalId: 'g1',
       objective: 'do work',
@@ -541,10 +540,10 @@ describe('AgentRecords persistence metadata', () => {
       'forked',
     ]);
     expect(ctx.get(IAgentGoalService).getGoal().goal).toBeNull();
-    expect(context.history()).toHaveLength(1);
+    expect(context.messages()).toHaveLength(1);
     context.flushReminders();
-    const reminder = context.history().at(-1);
-    expect(reminder?.origin).toEqual({
+    const reminder = context.messages().at(-1);
+    expect(reminder?.attributes?.origin).toEqual({
       kind: 'injection',
       variant: 'goal_fork_cleared',
     });
@@ -572,9 +571,9 @@ describe('AgentRecords persistence metadata', () => {
       goalId: 'fork-goal',
       objective: 'fork work',
     });
-    expect(context.history()).toHaveLength(1);
+    expect(context.messages()).toHaveLength(1);
     context.flushReminders();
-    expect(context.history().at(-1)?.origin).toEqual({
+    expect(context.messages().at(-1)?.attributes?.origin).toEqual({
       kind: 'injection',
       variant: 'goal_fork_cleared',
     });
@@ -587,7 +586,7 @@ describe('AgentRecords persistence metadata', () => {
     );
 
     await restorePersisted();
-    expect(context.history()).toHaveLength(0);
+    expect(context.messages()).toHaveLength(0);
   });
 
   it('keeps context size tracking live across runtime restore', async () => {
@@ -617,18 +616,17 @@ describe('AgentRecords persistence metadata', () => {
 
     context = ctx.get(IAgentLoopService);
     tokenCounting = ctx.tokenCounting;
-    expect(context.history()).toHaveLength(1);
+    expect(context.messages()).toHaveLength(1);
     const restored = tokenCounting.get();
     expect(restored.measured).toBe(0);
     expect(restored.size).toBe(restored.estimated);
     expect(restored.size).toBeGreaterThan(0);
 
-    context.remind(historyEntryFromContext({
-      role: 'assistant',
-      content: [{ type: 'text', text: 'restored answer' }],
-      toolCalls: [],
-      usage: { inputOther: 40, output: 2, inputCacheRead: 0, inputCacheCreation: 0 },
-    }));
+    context.remind(createAssistantMessage(
+      [{ type: 'text', text: 'restored answer' }],
+      [],
+      { usage: { inputOther: 40, output: 2, inputCacheRead: 0, inputCacheCreation: 0 } },
+    ));
     context.flushReminders();
     expect(tokenCounting.get()).toEqual({
       size: 42,

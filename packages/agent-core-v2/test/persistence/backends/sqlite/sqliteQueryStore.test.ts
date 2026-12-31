@@ -440,6 +440,7 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
         return realPrepare(sql);
       };
 
+      events.length = 0;
       await store.get(SESSION_COLLECTION, 'a');
       await store.get(SESSION_COLLECTION, 'a');
       expect(events).toHaveLength(1);

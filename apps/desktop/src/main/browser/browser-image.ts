@@ -1,5 +1,5 @@
 import type { NativeImage } from 'electron';
-import { IMAGE_BYTE_BUDGET } from '@moonshot-ai/agent-core-v2/agent/media/image-compress';
+import { IMAGE_BYTE_BUDGET } from '@moonshot-ai/agent-core-v2/features/media/image-compress';
 import { BrowserReadError } from './browser-read-cache';
 
 export function encodeBrowserImage(original: NativeImage, maxEdge: number): { data: Buffer; width: number; height: number } {

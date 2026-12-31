@@ -1,10 +1,11 @@
 import {
-  CoreLoopEvent,
+  AgentLoopEvent,
   IAgentLifecycleService,
   IAgentLoopService,
   IEventBus,
   interactions,
   PromptAborted,
+  PromptCompleted,
   PromptQueued,
   PromptSteered,
   PromptSubmitted,
@@ -13,14 +14,15 @@ import {
   type LoopSnapshot,
   type PromptState,
 } from '@moonshot-ai/agent-core-v2';
-import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
+import type { LoopEmitted, LoopTurn } from '@moonshot-ai/core/loop/index';
 
+import type { PendingInteraction } from '../../protocol/interaction';
 import { MAIN_AGENT_ID } from '../../transport/mainAgent';
 import { listPendingInteractions } from '../conversation/interactionWire';
 import { promptIntake } from '../promptIntake/promptIntake';
 
 export interface SessionStopPoint extends IDisposable {
-  reached(): boolean;
+  reached(pending?: readonly PendingInteraction[]): boolean;
 }
 
 export function watchSessionStopPoint(
@@ -28,18 +30,18 @@ export function watchSessionStopPoint(
   sessionId: string,
   onReached: () => void,
 ): SessionStopPoint {
-  const work = new MainAgentWork();
   const subscriptions: IDisposable[] = [];
   let disposed = false;
-  const reached = (): boolean =>
-    listPendingInteractions(sessionId).length > 0
+  const main = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
+  const loop = main?.accessor.get(IAgentLoopService);
+  const work = new MainAgentWork(loop);
+  const reached = (pending: readonly PendingInteraction[] = listPendingInteractions(sessionId)): boolean =>
+    pending.length > 0
     || (work.idle() && promptIntake.inFlight(sessionId, MAIN_AGENT_ID).length === 0);
   const check = (): void => {
     if (!disposed && reached()) onReached();
   };
-  const main = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
-  if (main !== undefined) {
-    const loop = main.accessor.get(IAgentLoopService);
+  if (main !== undefined && loop !== undefined) {
     work.seed(loop.snapshot());
     work.observeInFlight(promptIntake.inFlight(sessionId, MAIN_AGENT_ID));
     const bus = main.accessor.get(IEventBus);
@@ -54,11 +56,15 @@ export function watchSessionStopPoint(
         check();
       }),
       bus.subscribe(PromptSubmitted, (event) => {
-        work.receive(event.promptId);
+        work.receiveIfPending(event.promptId);
         check();
       }),
       bus.subscribe(PromptQueued, (event) => {
-        work.receive(event.promptId);
+        work.receiveIfPending(event.promptId);
+        check();
+      }),
+      bus.subscribe(PromptCompleted, (event) => {
+        work.settle(event.promptId);
         check();
       }),
       bus.subscribe(PromptSteered, (event) => {
@@ -69,8 +75,8 @@ export function watchSessionStopPoint(
         work.settle(event.promptId);
         check();
       }),
-      bus.subscribe(CoreLoopEvent, (envelope) => {
-        work.project(envelope.event);
+      bus.subscribe(AgentLoopEvent, (envelope) => {
+        work.project(envelope.event, envelope.turn);
         check();
       }),
     );
@@ -89,6 +95,8 @@ export function watchSessionStopPoint(
 }
 
 class MainAgentWork {
+  constructor(private readonly loop: IAgentLoopService | undefined) {}
+
   private readonly received = new Set<string>();
   private readonly turnPromptIds = new Map<number, Set<string>>();
   private activeTurnId: number | undefined;
@@ -99,6 +107,11 @@ class MainAgentWork {
   seed(snapshot: LoopSnapshot): void {
     this.turnActive = snapshot.state === 'running';
     this.activeTurnId = snapshot.activeTurnId;
+    if (snapshot.activeTurnId !== undefined) {
+      for (const promptId of this.loop?.loop.state.turn?.promptIds ?? []) {
+        this.attach(snapshot.activeTurnId, promptId);
+      }
+    }
     if (snapshot.activePromptId !== undefined) this.received.add(snapshot.activePromptId);
     for (const entry of snapshot.queue) {
       const promptId = entry.attributes?.promptId;
@@ -122,6 +135,11 @@ class MainAgentWork {
     this.received.add(promptId);
   }
 
+  receiveIfPending(promptId: string): void {
+    const state = this.loop?.promptSnapshot(promptId)?.state;
+    if (state === undefined || !isTerminal(state)) this.received.add(promptId);
+  }
+
   settle(promptId: string): void {
     this.received.delete(promptId);
   }
@@ -131,12 +149,11 @@ class MainAgentWork {
     for (const promptId of promptIds) this.attach(this.activeTurnId, promptId);
   }
 
-  project(event: LoopEmitted): void {
+  project(event: LoopEmitted, turn?: LoopTurn): void {
     if (event.type === 'turn.started' || event.type === 'turn.resumed') {
       this.turnActive = true;
       this.activeTurnId = event.turnId;
       for (const promptId of event.promptIds) this.attach(event.turnId, promptId);
-      if (event.promptId !== undefined) this.attach(event.turnId, event.promptId);
       return;
     }
     if (event.type === 'message.appended') {
@@ -144,8 +161,31 @@ class MainAgentWork {
       return;
     }
     if (event.type === 'turn.ended') {
-      for (const promptId of event.promptIds) this.received.delete(promptId);
-      for (const promptId of this.turnPromptIds.get(event.turnId) ?? []) this.received.delete(promptId);
+      const view = turn?.id === event.turnId ? turn : undefined;
+      const stillLive = new Set<string>();
+      const state = this.loop?.loop?.state;
+      if (state !== undefined) {
+        for (const entry of state.inbox?.normal ?? []) {
+          const id = entry.attributes?.promptId;
+          if (id !== undefined) stillLive.add(id);
+        }
+        for (const entry of state.inbox?.notify ?? []) {
+          const id = entry.attributes?.promptId;
+          if (id !== undefined) stillLive.add(id);
+        }
+        for (const item of state.turn?.pending ?? []) {
+          if (item.kind === 'remind') continue;
+          const id = item.message.attributes?.promptId;
+          if (id !== undefined) stillLive.add(id);
+        }
+      }
+      const preserveNotify = view?.startBlocked === true && view.trigger === 'notify';
+      for (const promptId of view?.promptIds ?? []) {
+        if (!preserveNotify && !stillLive.has(promptId)) this.received.delete(promptId);
+      }
+      for (const promptId of this.turnPromptIds.get(event.turnId) ?? []) {
+        if (!preserveNotify && !stillLive.has(promptId)) this.received.delete(promptId);
+      }
       this.turnPromptIds.delete(event.turnId);
       if (this.activeTurnId === event.turnId) this.activeTurnId = undefined;
       this.turnActive = event.continuation === 'turn';

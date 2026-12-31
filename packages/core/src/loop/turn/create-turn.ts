@@ -1,12 +1,12 @@
 import { v4 as randomUUID } from 'uuid';
 import { createActor, type Actor, type ActorControl, type ProcessControl } from '#/actor/index';
 import type { Message, UserMessage } from '#/llm/message';
-import type { LlmOutcome, LlmTiming } from '#/llm/response';
+import type { LlmOutcome } from '#/llm/response';
 import { withAbort, type AbortScope } from '#/utils/abort';
-import type { LlmMessageTiming } from '../contract/emitted';
 import type { QueuedItem } from '../contract/inbox';
 import {
   convergeTurnOutcome,
+  llmSettlementOf,
   STEERED,
   type Cause,
   type StepOutcome,
@@ -47,14 +47,6 @@ type CommittedInput = Pick<TurnMessage, 'kind' | 'blocked' | 'failure'> & { read
 
 interface OwnerRun<D> {
   readonly decision?: D;
-}
-
-function llmMessageTiming(timing: LlmTiming | undefined): LlmMessageTiming | undefined {
-  if (timing === undefined) return undefined;
-  return {
-    llmFirstTokenLatencyMs: timing.firstTokenLatencyMs,
-    llmStreamDurationMs: timing.streamDurationMs,
-  };
 }
 
 function toQueuedItem(item: TurnMessage): QueuedItem {
@@ -122,8 +114,6 @@ class ActorTurn implements Turn {
   private readonly requester: FullLoopLlmRequester | undefined;
   private readonly profile: LoopProfile;
   private readonly startedAt: number;
-  private stopReason: string | undefined;
-  private requestId: string | undefined;
   private toolsSettled = false;
   private filtered = false;
   private terminal: TerminalTurnOutcome | undefined;
@@ -209,14 +199,26 @@ class ActorTurn implements Turn {
   }
 
   abort(reason?: unknown, options?: { readonly force?: boolean }): void {
-    if (this.doneSettled || ((this.closing || this.finished) && options?.force !== true)) return;
+    if (this.doneSettled) return;
+    if (this.closing || this.finished) {
+      if (options?.force === true) {
+        this.forceCloseRequested = true;
+        this.bypassCloseWait?.();
+        return;
+      }
+      this.actor.act((ctrl) => {
+        if (this.doneSettled || this.state.outcome?.type === 'aborted') return;
+        this.setOutcome(ctrl, { type: 'aborted', reason });
+        this.scope.abort(reason);
+      });
+      return;
+    }
     this.actor.act((ctrl) => {
       if (this.doneSettled) return;
       if (options?.force === true) {
         this.forceCloseRequested = true;
         this.bypassCloseWait?.();
       }
-      if (this.closing || this.finished) return;
       if (!this.started) {
         this.started = true;
         this.abortFrom = 'created';
@@ -358,10 +360,7 @@ class ActorTurn implements Turn {
       source: message.kind,
       ...(promptId === undefined ? {} : { promptId }),
     };
-    if (message.blocked !== undefined) {
-      this.runtime.emit({ ...appended, blocked: message.blocked });
-      return;
-    }
+    if (message.blocked !== undefined) return;
     this.runtime.emit({ ...appended, message: message.message });
   }
 
@@ -439,9 +438,6 @@ class ActorTurn implements Turn {
     };
     this.setPhase(proc, 'stepStarting', number);
     this.currentStep = step;
-    this.runtime.transition(() => {
-      this.emit({ type: 'step.started', turnId: this.id, step: number, stepId: step.id });
-    });
     if (!this.accepts(step) || this.finishSteeredStep(proc, step)) return;
 
     const stepAppended: Message[] = [];
@@ -454,7 +450,9 @@ class ActorTurn implements Turn {
         hookFailureReports('step.starting', starting.failures),
         true,
       );
-      if (starting.blocked !== undefined) {
+      if (starting.blocked === undefined) {
+        this.ensureStepStarted(step);
+      } else {
         step.outcome = { type: 'blocked', at: 'step.starting', cause: starting.blocked };
         this.terminal ??= terminalFromHookFailures(starting.failures, step.scope.signal);
         this.setOutcome(proc, step.outcome);
@@ -661,10 +659,17 @@ class ActorTurn implements Turn {
     return true;
   }
 
+  private ensureStepStarted(step: TurnStep): void {
+    if (step.started === true) return;
+    step.started = true;
+    this.emit({ type: 'step.started', turnId: this.id, step: step.number, stepId: step.id });
+  }
+
   private finishSteeredStep(proc: TurnProcess, step: TurnStep): boolean {
     if (!step.steerRequested || this.state.outcome?.type === 'aborted') return false;
     step.outcome = { type: 'done', cause: STEERED };
     this.runtime.transition(() => {
+      this.ensureStepStarted(step);
       this.emit(this.endedStep(step));
     });
     this.currentStep = undefined;
@@ -702,7 +707,6 @@ class ActorTurn implements Turn {
 
   private requestProgress(step: TurnStep, event: LoopRequestProgress): void {
     if (!this.accepts(step) || this.phase !== 'requesting') return;
-    if (event.type === 'llm.delta.request_id') this.requestId = event.requestId;
     if (event.type === 'llm.delta.part' && (event.part.type === 'function' || event.part.type === 'tool_call_part')) {
       step.toolCallStreaming = true;
     }
@@ -713,19 +717,16 @@ class ActorTurn implements Turn {
     if (!this.current(step)) return;
     this.runtime.transition(() => {
       step.llm = outcome;
-      if (typeof outcome.requestId === 'string') this.requestId = outcome.requestId;
-      if (outcome.type === 'done' && outcome.message.toolCalls.length === 0) {
-        this.stopReason = outcome.finish?.finishReason ?? 'completed';
-      }
+      step.settlement = llmSettlementOf(outcome);
       const toolCalls = outcome.type === 'done' ? outcome.message.toolCalls : [];
       step.batch.calls.push(...toolCalls.map((toolCall, index) => ({ key: `${this.id}:${this.step}:${index}`, toolCall })));
-      this.emit({ type: 'llm.ended', ...this.point, outcome });
+      this.emit({ type: 'llm.ended', ...this.point, outcome: step.settlement });
       const message = outcome.message;
       if (message !== undefined && message !== null) {
         this.emit({
           type: 'message.appended',
           ...this.point,
-          source: outcome.type === 'failed' ? 'partial' : 'llm',
+          source: 'llm',
           message,
         });
       }
@@ -756,12 +757,16 @@ class ActorTurn implements Turn {
       if (result.failure !== undefined) {
         step.outcome = { type: 'failed', error: result.failure };
       }
-      for (const [index] of step.batch.calls.entries()) {
-        const outcome = result.outcomes[index];
-        if (outcome === undefined || outcome === null) continue;
+      for (const [index, call] of step.batch.calls.entries()) {
+        const entry = result.results[index];
+        if (entry === undefined || entry.outcome === null) continue;
+        const { outcome, raw } = entry;
         if (outcome.stopTurn === true) {
           step.stopTurn = true;
           step.stopTurnReason ??= outcome.stopTurnReason;
+        }
+        if (raw !== null) {
+          (step.tools ??= []).push({ toolCall: call.toolCall, outcome: raw });
         }
         this.emit({
           type: 'message.appended',
@@ -781,6 +786,8 @@ class ActorTurn implements Turn {
         step: step.number,
         draft,
         messages: this.runtime.read().messages,
+        llm: step.settlement,
+        tools: step.tools ?? [],
       };
       const ending = await runStepEndingHooks(this.runtime.extensions, input, this.scope.signal);
       if (!ending.stoppingDecided && isFilteredDraft(step, draft)) this.filtered = true;
@@ -800,8 +807,6 @@ class ActorTurn implements Turn {
       turnId: this.id,
       step: step.number,
       outcome: step.outcome ?? { type: 'aborted' },
-      timing: step.llm?.timing,
-      llmTiming: llmMessageTiming(step.llm?.timing),
     };
   }
 
@@ -809,10 +814,8 @@ class ActorTurn implements Turn {
     if (this.currentStep !== step) return;
     const outcome = step.outcome ?? { type: 'aborted' as const };
     step.outcome = outcome;
-    if (outcome.type === 'done' && outcome.cause?.reason === 'stop_turn') {
-      this.stopReason = outcome.cause.message ?? 'stop_turn';
-    }
     this.runtime.transition(() => {
+      this.ensureStepStarted(step);
       this.emit(this.endedStep(step));
     });
     this.currentStep = undefined;
@@ -1014,7 +1017,9 @@ class ActorTurn implements Turn {
     } catch (error) {
       outcome = { type: 'failed', error };
     }
-    const stopReason = this.state.promptOnly ? 'prompt_only' : this.stopReason;
+    const settledOutcome = this.state.outcome?.type === 'aborted' && outcome.type !== 'aborted'
+      ? this.state.outcome
+      : outcome;
     this.runtime.transition(() => {
       this.closingInput = undefined;
       this.doneSettled = true;
@@ -1022,16 +1027,10 @@ class ActorTurn implements Turn {
       this.emit({
         type: 'turn.ended',
         turnId: this.id,
-        outcome,
-        promptIds: this.state.initialPending.flatMap((item) =>
-          item.kind !== 'remind' && item.message.attributes?.promptId !== undefined
-            ? [item.message.attributes.promptId]
-            : []),
+        outcome: settledOutcome,
         durationMs: this.state.promptOnly ? 0 : Date.now() - this.startedAt,
-        ...(stopReason === undefined ? {} : { stopReason }),
-        requestId: this.requestId,
       });
-      this.resolveDone(outcome);
+      this.resolveDone(settledOutcome);
       proc.defer(() => {
         void this.actor.close();
       });

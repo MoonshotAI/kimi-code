@@ -319,23 +319,56 @@ describe('choosing the plugin to add', () => {
     expect(api.installPlugin).not.toHaveBeenCalled();
   });
 
-  it('frames the form only while a folder is held over it', async () => {
+  it('shows the drop overlay only while files are held over the form', async () => {
     render(AddPluginDialog, { open: true }, { plugins: [clientPinia] });
     await settle();
-    const framed = () => source().closest('form')!.classList.contains('pp-custom-form--drag');
-    const hold = async (type: 'dragover' | 'dragleave') => {
-      source().dispatchEvent(new Event(type, { bubbles: true, cancelable: true }));
+    const overlay = () => source().closest('form')!.querySelector('.ui-drop-overlay')!;
+    const active = () => overlay().classList.contains('ui-drop-overlay--active');
+    const hold = async (type: 'dragenter' | 'dragover' | 'dragleave', types: string[] = ['Files']) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.assign(event, { dataTransfer: { types } });
+      source().dispatchEvent(event);
       await settle();
     };
-    expect(framed()).toBe(false);
-    await hold('dragover');
-    expect(framed()).toBe(true);
+    expect(active()).toBe(false);
+    expect(overlay().textContent!.trim()).toBe(msg('settings.plugins.dropToInstall'));
+    await hold('dragenter', ['text/plain']);
+    expect(active()).toBe(false);
+    await hold('dragenter');
+    expect(active()).toBe(true);
     await hold('dragleave');
-    expect(framed()).toBe(false);
+    expect(active()).toBe(false);
     await hold('dragover');
+    expect(active()).toBe(true);
     await drop(dropped('notes', '/plugins/notes', true));
-    expect(framed()).toBe(false);
+    expect(active()).toBe(false);
     expect(source().value).toBe('/plugins/notes');
+  });
+
+  it('renders the folder picker as a 32px icon button with a matching tooltip', async () => {
+    render(AddPluginDialog, { open: true }, { plugins: [clientPinia] });
+    await settle();
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.classList.contains('ui-dialog--md')).toBe(true);
+    expect(dialog.style.width).toBe('');
+    expect(source().closest('.ui-input')!.classList.contains('ui-input--sm')).toBe(true);
+    const browse = screen.getByRole('button', { name: msg('settings.plugins.browseFolder') });
+    expect(browse.getAttribute('aria-label')).toBe('Choose folder');
+    expect(browse.classList.contains('ui-icon-button--md')).toBe(true);
+    expect(browse.querySelector('svg[data-icon="folder-jump"]')).not.toBeNull();
+    expect(browse.parentElement).toBe(source().closest('.pp-input-row'));
+
+    vi.useFakeTimers();
+    try {
+      document.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 10, clientY: 10 }));
+      browse.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 24, clientY: 18 }));
+      await vi.advanceTimersByTimeAsync(1000);
+      const tooltip = screen.getByRole('tooltip');
+      expect(textOf(tooltip)).toBe('Choose folder');
+      expect(tooltip.classList.contains('ui-tip__bubble--arrow')).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('shows why the install failed until the address changes', async () => {
@@ -346,6 +379,9 @@ describe('choosing the plugin to add', () => {
     typeInto(source(), '/plugins/empty');
     await settle();
     await press(msg('settings.plugins.install'));
+    source().dispatchEvent(new Event('dragover', { bubbles: true, cancelable: true }));
+    await settle();
+    expect(screen.getByRole('dialog').querySelector('.ui-drop-overlay')?.classList.contains('ui-drop-overlay--active')).toBe(false);
     await drop(dropped('board', '/plugins/board', true));
     expect(source().value).toBe('/plugins/empty');
     refuse(new Error('Plugin root does not exist: /plugins/empty'));
@@ -354,7 +390,14 @@ describe('choosing the plugin to add', () => {
     typeInto(source(), '/plugins/other');
     await settle();
     expect(screen.queryByRole('alert')).toBeNull();
-    screen.getByText(msg('settings.plugins.customInstallHint'));
+    screen.getByText('Supports Git repos (including subdirectories), zip links, or local folders; select or drag a folder');
+  });
+
+  it('explains the accepted plugin sources in Chinese without a trailing period', async () => {
+    render(AddPluginDialog, { open: true }, { locale: 'zh', plugins: [clientPinia] });
+    await settle();
+    expect(textOf(screen.getByRole('dialog').querySelector('.pp-custom-hint')!))
+      .toBe('支持 Git 仓库（含子目录）、zip 链接或本地目录；可选择或拖拽目录');
   });
 
   it('asks before replacing a plugin that the user changed, and only then', async () => {

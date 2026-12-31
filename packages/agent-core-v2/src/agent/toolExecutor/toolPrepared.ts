@@ -1,5 +1,6 @@
 import { textToolContent } from '@moonshot-ai/core/tool/tool-executor';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
+import { hasSettledToolResult } from '@moonshot-ai/core/loop/index';
 import type {
   AfterExecuteHookContext,
   ToolAbort,
@@ -15,6 +16,8 @@ import type { ToolAccesses, ToolResultSpill } from '#/tool/toolContract';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 import type { AgentToolResultData } from './toolResult';
 
+export const MCP_READ_ONLY_APPROVAL = Symbol('mcp-read-only');
+
 export interface AgentToolPrepared {
   interruptionResult?: (abort: ToolAbort) => AgentToolResultData | undefined;
   readonly accesses?: ToolAccesses | undefined;
@@ -22,6 +25,7 @@ export interface AgentToolPrepared {
   readonly display?: ToolInputDisplay | undefined;
   readonly description?: string | undefined;
   readonly approvalRule?: string | undefined;
+  readonly isTrustedMcpReadOnly?: (args: unknown) => boolean;
   readonly matchesRule?: ((ruleArgs: string, decision?: PermissionRuleDecision) => boolean) | undefined;
   readonly pathUnresolved?: boolean | undefined;
 }
@@ -42,6 +46,7 @@ export interface AgentToolExecutionMetadata {
   readonly display?: ToolInputDisplay | undefined;
   readonly description?: string | undefined;
   readonly approvalRule: string;
+  readonly isTrustedMcpReadOnly?: (args: unknown) => boolean;
   readonly matchesRule?: ((ruleArgs: string, decision?: PermissionRuleDecision) => boolean) | undefined;
   readonly pathUnresolved?: boolean | undefined;
 }
@@ -171,12 +176,7 @@ export function toolExecutionMetadata(
   return metadata;
 }
 
-export function hasSettledToolResult(result: ToolResult): boolean {
-  if (result.outcome.type === 'success') return true;
-  return result.outcome.type === 'failed' &&
-    result.outcome.error.phase === 'execute' &&
-    result.outcome.error.type !== 'unknown';
-}
+export { hasSettledToolResult, settledToolIsError, settledToolNote } from '@moonshot-ai/core/loop/index';
 
 export function isSyntheticToolResult(
   snapshot: ToolExecutionSnapshot<Record<string, unknown>> | undefined,
@@ -200,22 +200,6 @@ export function telemetryToolDurationMs(snapshot: ToolExecutionSnapshot<Record<s
   return snapshot.result?.durationMs ?? snapshot.timing.execute?.elapsedMs ?? 0;
 }
 
-export function settledToolNote(
-  snapshot: ToolExecutionSnapshot<Record<string, unknown>> | undefined,
-): string | undefined {
-  if (snapshot === undefined) return undefined;
-  const note = snapshot.fields['note'];
-  return typeof note === 'string' ? note : undefined;
-}
-
-export function settledToolIsError(
-  snapshot: ToolExecutionSnapshot<Record<string, unknown>> | undefined,
-): boolean | undefined {
-  if (snapshot === undefined) return undefined;
-  const isError = snapshot.fields['isError'];
-  return typeof isError === 'boolean' ? isError : undefined;
-}
-
 export function settledToolOpenFields(
   snapshot: ToolExecutionSnapshot<Record<string, unknown>> | undefined,
   result: ToolResult,
@@ -234,22 +218,6 @@ export function settledToolOpenFields(
     ...(typeof spill === 'object' && spill !== null ? { spill: spill as ToolResultSpill } : {}),
     ...(typeof truncated === 'boolean' ? { truncated } : {}),
   };
-}
-
-const RESULT_TOOL_FIELD_KEYS: ReadonlySet<string> = new Set([
-  'note',
-  'brief',
-  'isError',
-  'spill',
-  'truncated',
-]);
-
-export function progressToolFields(
-  fields: Readonly<Record<string, unknown>>,
-): Readonly<Record<string, unknown>> {
-  return Object.fromEntries(
-    Object.entries(fields).filter(([key, value]) => value !== undefined && !RESULT_TOOL_FIELD_KEYS.has(key)),
-  );
 }
 
 export function writeSettledOpenFields(

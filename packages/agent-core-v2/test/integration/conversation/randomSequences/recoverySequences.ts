@@ -2,10 +2,11 @@ import * as fc from 'fast-check';
 import { expect } from 'vitest';
 import { createFakeModel, FakeModelVerificationError, held, say, withUsage, type FakeModel } from '@moonshot-ai/testkit/model';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { decode1xRecords } from '#/wire/v1x/index';
 import { InMemoryWireRecordPersistence, MOCK_PROVIDER, testAgent, type TestAgentContext } from '../../../harness';
 import { sequenceSetup } from './grammar';
 import { onlyUndoReminder, receipts, recoveryNotes, recoveryPlanSeed, recoveryProblems, sampleRecoveryPoints, undoReminder, type RecoveryPoint, type RecoveryTrace } from './recovery';
-import { checkSeed, compactionRoleOf, OTHER_MODEL } from './runner';
+import { checkSeed, compactionRoleOf, sequenceModels } from './runner';
 
 const operations = ['undo', 'fork', 'steer'] as const;
 interface Branch {
@@ -120,8 +121,9 @@ async function exercise(point: RecoveryPoint, pressure: boolean, path: RecoveryT
     persistence: new InMemoryWireRecordPersistence(point.records),
   });
   const capabilities = { maxContextSize: pressure ? 12000 : 1000000 };
-  initial.configureRuntimeModel({ ...MOCK_PROVIDER, model: OTHER_MODEL }, capabilities, true);
-  initial.configure({ modelCapabilities: capabilities, preserveProfile: true });
+  const names = sequenceModels({ provider: 'kimi', images: false });
+  initial.configureRuntimeModel({ ...MOCK_PROVIDER, model: names.other }, capabilities, true);
+  initial.configure({ provider: { ...MOCK_PROVIDER, model: names.main }, modelCapabilities: capabilities, preserveProfile: true });
   const source: Branch = { agent: initial, model, expected: [] };
   branches.push(source);
   let current = source;
@@ -134,8 +136,10 @@ async function exercise(point: RecoveryPoint, pressure: boolean, path: RecoveryT
     await send(source);
     const summaries = model.requests('compaction');
     expect(summaries.length).toBeLessThanOrEqual(pressure ? 1 : 0);
-    const appended = (await initial.persistedWireRecords()).slice(before);
-    expect(appended.some((row) => row.type === 'prompt.completed')).toBe(true);
+    const persisted = await initial.persistedWireRecords();
+    const appended = persisted.slice(before);
+    expect(appended.some((row) => row.type === 'prompt.completed')).toBe(false);
+    expect(decode1xRecords(persisted).frames.some((frame) => frame.event.type === 'prompt.completed')).toBe(true);
     expect(appended.filter((row) => row.type === 'context.apply_compaction')).toHaveLength(summaries.length);
     if (summaries.length) {
       expect(summaries[0]!.state).toBe('finished');

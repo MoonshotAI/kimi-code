@@ -1,6 +1,7 @@
 import type { PluginSummary } from '@moonshot-ai/kimi-code-sdk';
 
 import { kimiCodePluginMarketplaceUrl } from '#/constant/app';
+import { t } from '#/tui/i18n';
 import {
   computeUpdateStatus,
   loadPluginMarketplace,
@@ -139,8 +140,12 @@ export class PluginUpdateNotifier {
       const state = await readPluginUpdateNoticeState(this.deps.stateFile);
       if (state.notified[pluginId] === status.latest) return;
       this.deps.notify(
-        `Update detected: ${installed.displayName} ${status.latest} is available. ` +
-          'Run /plugins to install the latest version from the Official Marketplace.',
+        t({
+          en:
+            `Update detected: ${installed.displayName} ${status.latest} is available. ` +
+            'Run /plugins to install the latest version from the Official Marketplace.',
+          zh: `${installed.displayName} 有新版本 ${status.latest}。运行 /plugins，从官方插件市场更新。`,
+        }),
       );
       await writePluginUpdateNoticeState(
         { ...state, notified: { ...state.notified, [pluginId]: status.latest } },

@@ -1,6 +1,6 @@
 {
   "name": "@moonshot-ai/kap-server",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "description": "Kimi Code server backed by the DI × Scope agent engine (agent-core-v2)",
   "type": "module",
@@ -20,6 +20,18 @@
     "./protocol/*": {
       "types": "./src/protocol/*.ts",
       "default": "./src/protocol/*.ts"
+    },
+    "./host-protocol": {
+      "types": "./src/services/hosts/hostProtocol.ts",
+      "default": "./src/services/hosts/hostProtocol.ts"
+    },
+    "./ipc-tls": {
+      "types": "./src/transport/ipcTls.ts",
+      "default": "./src/transport/ipcTls.ts"
+    },
+    "./protocol-version": {
+      "types": "./src/protocolVersion.ts",
+      "default": "./src/protocolVersion.ts"
     },
     "./ssh-options": {
       "types": "./src/services/hosts/sshOptions.ts",

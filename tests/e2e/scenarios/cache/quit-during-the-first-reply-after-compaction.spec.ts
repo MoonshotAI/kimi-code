@@ -4,12 +4,12 @@ import { expect, expectCompactionChain, expectSummary, scenario } from '../../su
 
 scenario(
   'keeps a compacted history when the user quits during the first reply after rejecting a write',
-  {},
+  { outsideGit: 'A write can be rejected only when it asks.' },
   async ({ product, model, workspace }) => {
     const correction = 'Keep the report in memory only.';
     const summary = 'The report is ready for review.';
     model.script(
-      withUsage({ input: 235_000, output: 25, cacheRead: 0 }, write({ path: 'report.txt', content: 'report' })),
+      withUsage({ input: 900_000, output: 25, cacheRead: 0 }, write({ path: 'report.txt', content: 'report' })),
       held('preview', say(['Previewing the report.', ' Report preview complete.']), 1),
       say('Kept in memory.'),
       say('No file saved.'),

@@ -11,9 +11,7 @@ import { pathRelativeTo } from '../../core/lib';
 const props = withDefaults(
   defineProps<{
     changes: TurnFileChange[];
-    turnId: string;
     daemonTurnId?: number;
-    sessionId?: string;
     cwd?: string;
     interactive?: boolean;
     expected?: number;
@@ -58,14 +56,14 @@ const canReviewInPanel = computed(
   () => interactive.value && !loading.value && props.changes.length > 0 && panelApi !== undefined,
 );
 
-function reviewChanges(): void {
+function openTurnChanges(path?: string): void {
   const ids = new Set<number>();
   for (const change of props.changes) {
     if (change.daemonTurnId !== undefined) ids.add(change.daemonTurnId);
   }
   if (reviewTurnNumber.value !== undefined) ids.add(reviewTurnNumber.value);
   const turnNumbers = [...ids].toSorted((a, b) => a - b);
-  panelApi?.openDiff({ scope: 'turn', turnNumber: reviewTurnNumber.value ?? null, turnNumbers });
+  panelApi?.openDiff({ scope: 'turn', turnNumber: reviewTurnNumber.value ?? null, turnNumbers, path });
 }
 
 const expanded = useHistoryState('files:expanded', false);
@@ -111,16 +109,6 @@ function rowStats(change: TurnFileChange): { added: number; removed: number } | 
   if (change.added === 0 && change.removed === 0) return null;
   return { added: change.added, removed: change.removed };
 }
-
-function openChange(change: TurnFileChange): void {
-  panelApi?.openTurnDiff({
-    turnId: props.turnId,
-    daemonTurnId: change.daemonTurnId ?? props.daemonTurnId,
-    sessionId: props.sessionId,
-    cwd: props.cwd,
-    change,
-  });
-}
 </script>
 
 <template>
@@ -144,7 +132,7 @@ function openChange(change: TurnFileChange): void {
           v-if="canReviewInPanel"
           type="button"
           class="tf-review"
-          @click.stop="reviewChanges"
+          @click.stop="openTurnChanges()"
         >{{ t('diff.reviewChanges') }}</button>
       </template>
 
@@ -162,7 +150,7 @@ function openChange(change: TurnFileChange): void {
             :aria-label="interactive ? displayPath(row.change.path) : undefined"
             :data-file-path="row.change.path"
             :data-file-deleted="row.change.status === 'deleted' ? '' : undefined"
-            @click="interactive && openChange(row.change)"
+            @click="interactive && openTurnChanges(row.change.path)"
           ><span class="tf-base">{{ row.base }}</span><span v-if="row.dir" class="tf-dir">{{ row.dir }}</span></component>
           <span v-if="row.stats" class="tf-stats">
             <span v-if="row.stats.added > 0" class="tf-add">+{{ row.stats.added }}</span>
@@ -212,13 +200,13 @@ function openChange(change: TurnFileChange): void {
   font-size: var(--text-sm);
   color: var(--color-text);
   min-width: 0;
+  margin-right: auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .tf-stats {
-  margin-left: auto;
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
@@ -238,7 +226,6 @@ function openChange(change: TurnFileChange): void {
 }
 .tf-review {
   flex: none;
-  margin-left: var(--space-2);
   height: 24px;
   padding: 0 8px;
   border: var(--p-hairline) solid var(--color-line);

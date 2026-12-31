@@ -6,18 +6,25 @@ import {
   checkPluginApiVersionCompatibility,
   computeUpdateStatus,
   ErrorCodes as DomainErrorCodes,
+  executePluginWorkspaceGitStatus,
+  executePluginWorkspaceListFiles,
+  executePluginWorkspaceReadText,
   IBootstrapService,
   ICapabilityService,
   IFlagService,
   IPluginMarketplaceService,
   IPluginService,
   IPluginUiGovernanceService,
+  isBlockedLoopbackTargetUrl,
   isError2,
   isMarketplaceNetworkError,
+  isPluginLoopbackHostname,
   isPluginNetworkFetchUrlAllowed,
   ManagedPolicyErrors,
   marketplaceEntryVisibleOnHost,
   normalizePluginId,
+  packPluginDirectoryToZip,
+  type PluginBackendInfo,
   type PluginCapabilities,
   pluginClientForIdentity,
   PluginErrors,
@@ -27,17 +34,20 @@ import {
   type PluginMarketplaceDistribution,
   type PluginMarketplaceLocale,
   type PluginMcpServerInfo,
+  type PluginPermissionScope,
   type PluginSkillInfo,
   type PluginSummary,
   type PluginUiGovernanceSnapshot,
   type PluginUiManifest,
   type PluginUiPermissions,
+  PluginWorkspaceSecurityError,
   type Scope,
   UI_PLUGINS_FLAG_ID,
 } from '@moonshot-ai/agent-core-v2';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
+import { withClientDisconnectSignal } from '../lib/clientDisconnect';
 import { defineRoute, httpErrorSchema } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
@@ -46,6 +56,9 @@ import {
   listPluginsResponseSchema,
   pluginActionRequestSchema,
   pluginAlreadyInstalledDetailsSchema,
+  pluginBackendCallRequestSchema,
+  pluginBackendCallResponseSchema,
+  type PluginBackendInfoWire,
   pluginCapabilitiesSchema,
   pluginDiagnosticReportRequestSchema,
   pluginDiagnosticReportResponseSchema,
@@ -73,13 +86,24 @@ import {
   pluginMcpToolCallResponseSchema,
   pluginNetFetchRequestSchema,
   pluginNetFetchResponseSchema,
+  pluginPackageExportResponseSchema,
+  pluginProviderIdParamSchema,
   pluginSummarySchema,
   pluginUiGovernanceWireSchema,
+  pluginWorkspaceGitStatusRequestSchema,
+  pluginWorkspaceGitStatusResponseSchema,
+  pluginWorkspaceListFilesRequestSchema,
+  pluginWorkspaceListFilesResponseSchema,
+  pluginWorkspaceReadTextRequestSchema,
+  pluginWorkspaceReadTextResponseSchema,
   pluginWorktreeCheckMergedRequestSchema,
   pluginWorktreeCheckMergedResponseSchema,
   previewPluginRequestSchema,
+  registerPluginProviderRequestSchema,
+  registerPluginProviderResponseSchema,
   resolvedPluginSettingsResponseSchema,
   scopedPluginIdParamSchema,
+  unregisterPluginProviderResponseSchema,
   updatePluginGovernanceRequestSchema,
   updatePluginSettingsRequestSchema,
   type PluginCapabilitiesWire,
@@ -95,10 +119,15 @@ import {
 } from '../protocol/rest-plugin';
 import {
   type CustomMarketplaceSource,
+  invokePluginBackend,
   loadCustomMarketplaces,
-  readCappedBodyText,
+  readCappedBodyBuffer,
 } from '../services/plugins/customMarketplaces';
 import type { PluginMcpDirectCaller } from '../services/plugins/pluginMcpCaller';
+import {
+  registerPluginRuntimeProvider,
+  unregisterPluginRuntimeProvider,
+} from '../services/plugins/pluginProviderOps';
 import { type ActionTable, dispatchAction } from './action-dispatch';
 import { parseActionSuffix } from './action-suffix';
 import { derivePluginAssetToken } from './pluginAssets';
@@ -113,7 +142,7 @@ interface PluginsReply {
 
 type PluginsBodyRouteMethod = (
   path: string,
-  options: { preHandler: unknown[]; schema?: Record<string, unknown> },
+  options: { preHandler: unknown[]; schema?: Record<string, unknown>; bodyLimit?: number },
   handler: (
     req: { id: string; body: unknown; params: unknown; query?: unknown },
     reply: PluginsReply,
@@ -134,12 +163,14 @@ interface PluginsRouteHost {
   post: PluginsBodyRouteMethod;
   put: PluginsBodyRouteMethod;
   delete: PluginsNoBodyRouteMethod;
+  addHook?(name: 'onClose', hook: () => Promise<void> | void): unknown;
 }
 
 export interface RegisterPluginsRoutesOptions {
   readonly serverVersion?: string;
   readonly assetToken?: string;
   readonly pluginMcpCaller?: PluginMcpDirectCaller;
+  readonly getProtectedLoopbackPorts?: () => ReadonlySet<number>;
 }
 
 const pluginActions: ActionTable<'enable' | 'disable' | 'remove' | 'reload', PluginActionExtra> = {
@@ -243,6 +274,9 @@ function toUiManifestWire(ui: PluginUiManifest | undefined): PluginUiManifestWir
     entry_path: ui.entryPath,
     display_name: ui.displayName,
     icon: ui.icon,
+    ...(ui.activationEvents !== undefined
+      ? { activation_events: [...ui.activationEvents] }
+      : {}),
     pages: ui.pages?.map((p) => ({
       id: p.id,
       title: p.title,
@@ -264,7 +298,17 @@ function toUiManifestWire(ui: PluginUiManifest | undefined): PluginUiManifestWir
       order: c.order,
       collapsed: c.collapsed,
     })),
-    marketplaces: ui.marketplaces?.map((m) => ({ id: m.id, title: m.title, url: m.url })),
+    selection_actions: ui.selectionActions?.map((a) => ({
+      id: a.id,
+      title: a.title,
+      icon: a.icon,
+    })),
+    marketplaces: ui.marketplaces?.map((m) => ({
+      id: m.id,
+      title: m.title,
+      url: m.url,
+      ...(m.page !== undefined ? { page: m.page } : {}),
+    })),
     permissions: ui.permissions === undefined ? undefined : toUiPermissionsWire(ui.permissions),
     settings: ui.settings?.map(toUiSettingWire),
     trust_level: ui.trustLevel,
@@ -333,6 +377,7 @@ function toPluginSummaryWire(
     enabled_mcp_server_count: summary.enabledMcpServerCount,
     hook_count: summary.hookCount,
     command_count: summary.commandCount,
+    ...(summary.hasBackend === true ? { has_backend: true } : {}),
     has_errors: summary.hasErrors,
     diagnostics: summary.diagnostics?.map((diagnostic) => ({
       severity: diagnostic.severity,
@@ -367,6 +412,9 @@ function toPluginSummaryWire(
     asset_token: perPluginToken,
     ui: toUiManifestWire(summary.ui),
     ui_governance: uiGovernance === undefined ? undefined : toUiGovernanceWire(uiGovernance),
+    ...(summary.interfaceLocales !== undefined
+      ? { interface_locales: summary.interfaceLocales }
+      : {}),
   };
 }
 
@@ -396,6 +444,14 @@ function toPluginMcpServerInfoWire(server: PluginMcpServerInfo): PluginMcpServer
   };
 }
 
+function toPluginBackendInfoWire(backend: PluginBackendInfo): PluginBackendInfoWire {
+  return {
+    entry: backend.entry,
+    enabled: backend.enabled,
+    ...(backend.envKeys !== undefined ? { env_keys: [...backend.envKeys] } : {}),
+  };
+}
+
 function toPluginCapabilitiesWire(capabilities: PluginCapabilities): PluginCapabilitiesWire {
   return {
     ...(capabilities.target !== undefined
@@ -407,11 +463,25 @@ function toPluginCapabilitiesWire(capabilities: PluginCapabilities): PluginCapab
             description: capabilities.target.description,
             icon: capabilities.target.icon,
             hook_count: capabilities.target.hookCount,
+            ...(capabilities.target.hasBackend === true ? { has_backend: true } : {}),
           },
         }
       : {}),
     skills: capabilities.skills.map(toPluginSkillInfoWire),
     mcp_servers: capabilities.mcpServers.map(toPluginMcpServerInfoWire),
+    ...(capabilities.hooks !== undefined
+      ? {
+          hooks: capabilities.hooks.map((h) => ({
+            event: h.event,
+            matcher: h.matcher,
+            command: h.command,
+            timeout: h.timeout,
+          })),
+        }
+      : {}),
+    ...(capabilities.backend !== undefined
+      ? { backend: toPluginBackendInfoWire(capabilities.backend) }
+      : {}),
     ...(capabilities.staticAgents !== undefined
       ? {
           static_agents: capabilities.staticAgents.map((a) => ({
@@ -438,6 +508,17 @@ function toPluginInfoWire(
     manifest_path: info.manifestPath,
     skills: info.skills.map(toPluginSkillInfoWire),
     mcp_servers: info.mcpServers.map(toPluginMcpServerInfoWire),
+    ...(info.hooks !== undefined
+      ? {
+          hooks: info.hooks.map((h) => ({
+            event: h.event,
+            matcher: h.matcher,
+            command: h.command,
+            timeout: h.timeout,
+          })),
+        }
+      : {}),
+    ...(info.backend !== undefined ? { backend: toPluginBackendInfoWire(info.backend) } : {}),
     shadowed_manifest_path: info.shadowedManifestPath,
     diagnostics: info.diagnostics.map((d) => ({ severity: d.severity, message: d.message })),
   };
@@ -528,6 +609,7 @@ export function registerPluginsRoutes(
   opts: RegisterPluginsRoutesOptions = {},
 ): void {
   const serverVersion = opts.serverVersion ?? '0.0.0';
+  const getPluginService = (): IPluginService => core.accessor.get(IPluginService);
 
   const wireCtx = (): SummaryWireContext => ({
     serverVersion,
@@ -574,7 +656,10 @@ export function registerPluginsRoutes(
       );
       const capabilities = core.accessor.get(ICapabilityService).describeCapabilities();
       const bootstrap = core.accessor.get(IBootstrapService);
-      const client = pluginClientForIdentity(bootstrap.clientIdentity.platform);
+      const client = pluginClientForIdentity(
+        bootstrap.clientIdentity.platform,
+        bootstrap.args.surface,
+      );
       const entries: PluginMarketplaceEntryWire[] = [];
       for (const entry of marketplace.plugins) {
         if (entry.id === 'kimi-webbridge') continue;
@@ -653,6 +738,7 @@ export function registerPluginsRoutes(
       description: 'List custom plugin marketplaces contributed by enabled UI plugins',
       tags: ['plugins'],
       operationId: 'listCustomPluginMarketplaces',
+      hide: true,
     },
     async (req, reply) => {
       const customMarketplaces = await fetchApprovedCustomMarketplaces(core, req.query.locale);
@@ -716,6 +802,7 @@ export function registerPluginsRoutes(
     {
       method: 'GET',
       path: '/plugins/{plugin_id}/governance',
+      hide: true,
       params: scopedPluginIdParamSchema,
       success: { data: pluginUiGovernanceWireSchema },
       errors: { [ErrorCode.PLUGIN_NOT_FOUND]: {} },
@@ -728,7 +815,7 @@ export function registerPluginsRoutes(
       try {
         const info = await core.accessor
           .get(IPluginService)
-          .getPluginInfo({ id: req.params.plugin_id });
+          .getPluginInfo({ id: req.params.plugin_id, refreshLocalModifications: false });
         const snap = await core.accessor
           .get(IPluginUiGovernanceService)
           .getSnapshot(info.id, info.manifest?.ui, info.trustLevel);
@@ -748,6 +835,7 @@ export function registerPluginsRoutes(
     {
       method: 'PUT',
       path: '/plugins/{plugin_id}/governance',
+      hide: true,
       params: scopedPluginIdParamSchema,
       body: updatePluginGovernanceRequestSchema,
       success: { data: pluginUiGovernanceWireSchema },
@@ -764,7 +852,7 @@ export function registerPluginsRoutes(
       try {
         const info = await core.accessor
           .get(IPluginService)
-          .getPluginInfo({ id: req.params.plugin_id });
+          .getPluginInfo({ id: req.params.plugin_id, refreshLocalModifications: false });
         const snap = await core.accessor
           .get(IPluginUiGovernanceService)
           .updateGovernance(
@@ -796,6 +884,7 @@ export function registerPluginsRoutes(
     {
       method: 'PUT',
       path: '/plugins/{plugin_id}/settings',
+      hide: true,
       params: scopedPluginIdParamSchema,
       body: updatePluginSettingsRequestSchema,
       success: { data: pluginUiGovernanceWireSchema },
@@ -812,7 +901,7 @@ export function registerPluginsRoutes(
       try {
         const info = await core.accessor
           .get(IPluginService)
-          .getPluginInfo({ id: req.params.plugin_id });
+          .getPluginInfo({ id: req.params.plugin_id, refreshLocalModifications: false });
         const snap = await core.accessor
           .get(IPluginUiGovernanceService)
           .updateSettings(info.id, info.manifest?.ui, req.body.values, info.trustLevel);
@@ -842,6 +931,7 @@ export function registerPluginsRoutes(
         'Resolve decrypted settings for an enabled UI plugin on behalf of the host bridge (requires ui_plugins enabled)',
       tags: ['plugins'],
       operationId: 'resolvePluginUiSettings',
+      hide: true,
     },
     async (req, reply) => {
       try {
@@ -857,7 +947,7 @@ export function registerPluginsRoutes(
         }
         const info = await core.accessor
           .get(IPluginService)
-          .getPluginInfo({ id: req.params.plugin_id });
+          .getPluginInfo({ id: req.params.plugin_id, refreshLocalModifications: false });
         if (!info.enabled || info.state !== 'ok') {
           reply.send(
             errEnvelope(
@@ -897,6 +987,7 @@ export function registerPluginsRoutes(
       description: 'List keys in the isolated global or workspace-scoped ext:<pluginId> KV store',
       tags: ['plugins'],
       operationId: 'listPluginKvKeys',
+      hide: true,
     },
     async (req, reply) => {
       try {
@@ -932,6 +1023,7 @@ export function registerPluginsRoutes(
       description: 'Get one key from the isolated ext:<pluginId> KV store (returns null if absent)',
       tags: ['plugins'],
       operationId: 'getPluginKvValue',
+      hide: true,
     },
     async (req, reply) => {
       try {
@@ -966,6 +1058,7 @@ export function registerPluginsRoutes(
       description: 'Set one key in the isolated ext:<pluginId> KV store (5 MB per-plugin quota)',
       tags: ['plugins'],
       operationId: 'setPluginKvValue',
+      hide: true,
     },
     async (req, reply) => {
       try {
@@ -999,6 +1092,7 @@ export function registerPluginsRoutes(
       description: 'Delete one key from the isolated ext:<pluginId> KV store',
       tags: ['plugins'],
       operationId: 'deletePluginKvValue',
+      hide: true,
     },
     async (req, reply) => {
       try {
@@ -1033,6 +1127,7 @@ export function registerPluginsRoutes(
       description: 'Read a file from the locked ~/.kimi-code/plugin-data/<pluginId>/ directory',
       tags: ['plugins'],
       operationId: 'pluginFsRead',
+      hide: true,
     },
     async (req, reply) => {
       try {
@@ -1074,6 +1169,7 @@ export function registerPluginsRoutes(
         'Write a file inside the locked ~/.kimi-code/plugin-data/<pluginId>/ directory (200 MB soft cap)',
       tags: ['plugins'],
       operationId: 'pluginFsWrite',
+      hide: true,
     },
     async (req, reply) => {
       try {
@@ -1126,6 +1222,7 @@ export function registerPluginsRoutes(
       description: 'List entries inside the locked ~/.kimi-code/plugin-data/<pluginId>/ directory',
       tags: ['plugins'],
       operationId: 'pluginFsList',
+      hide: true,
     },
     async (req, reply) => {
       try {
@@ -1159,6 +1256,7 @@ export function registerPluginsRoutes(
       description: 'Delete a file or directory inside ~/.kimi-code/plugin-data/<pluginId>/',
       tags: ['plugins'],
       operationId: 'pluginFsDelete',
+      hide: true,
     },
     async (req, reply) => {
       try {
@@ -1196,6 +1294,7 @@ export function registerPluginsRoutes(
         'Check whether a worktree path is clean and its HEAD commit is merged into its base branch',
       tags: ['plugins'],
       operationId: 'pluginWorktreeCheckMerged',
+      hide: true,
     },
     async (req, reply) => {
       await handlePluginWorktreeCheckMerged(core, req, reply);
@@ -1205,6 +1304,97 @@ export function registerPluginsRoutes(
     worktreeCheckMergedRoute.path,
     worktreeCheckMergedRoute.options,
     worktreeCheckMergedRoute.handler as Parameters<PluginsRouteHost['post']>[2],
+  );
+
+  const workspaceGitStatusRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/plugins/{plugin_id}/workspace::git-status',
+      params: scopedPluginIdParamSchema,
+      body: pluginWorkspaceGitStatusRequestSchema,
+      success: { data: pluginWorkspaceGitStatusResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.HOST_NOT_ALLOWED]: {},
+        [ErrorCode.PLUGIN_NOT_FOUND]: {},
+        [ErrorCode.FS_DIRECTORY_NOT_FOUND]: {},
+        [ErrorCode.FS_GIT_UNAVAILABLE]: {},
+      },
+      description:
+        'Read structured Git branch, HEAD SHA, and changed file entries inside the authorized workspace or session worktree (requires workspace:git)',
+      tags: ['plugins'],
+      operationId: 'pluginWorkspaceGitStatus',
+      hide: true,
+    },
+    async (req, reply) => {
+      await handlePluginWorkspaceGitStatus(core, req, reply);
+    },
+  );
+  app.post(
+    workspaceGitStatusRoute.path,
+    workspaceGitStatusRoute.options,
+    workspaceGitStatusRoute.handler as Parameters<PluginsRouteHost['post']>[2],
+  );
+
+  const workspaceListFilesRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/plugins/{plugin_id}/workspace::list-files',
+      params: scopedPluginIdParamSchema,
+      body: pluginWorkspaceListFilesRequestSchema,
+      success: { data: pluginWorkspaceListFilesResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.HOST_NOT_ALLOWED]: {},
+        [ErrorCode.PLUGIN_NOT_FOUND]: {},
+        [ErrorCode.FS_PATH_NOT_FOUND]: {},
+      },
+      description:
+        'List relative file paths inside the authorized workspace or session worktree while skipping .git, node_modules, sensitive files, and denied paths (requires workspace:files)',
+      tags: ['plugins'],
+      operationId: 'pluginWorkspaceListFiles',
+      hide: true,
+    },
+    async (req, reply) => {
+      await handlePluginWorkspaceListFiles(core, req, reply);
+    },
+  );
+  app.post(
+    workspaceListFilesRoute.path,
+    workspaceListFilesRoute.options,
+    workspaceListFilesRoute.handler as Parameters<PluginsRouteHost['post']>[2],
+  );
+
+  const workspaceReadTextRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/plugins/{plugin_id}/workspace::read-text',
+      params: scopedPluginIdParamSchema,
+      body: pluginWorkspaceReadTextRequestSchema,
+      success: { data: pluginWorkspaceReadTextResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.HOST_NOT_ALLOWED]: {},
+        [ErrorCode.PLUGIN_NOT_FOUND]: {},
+        [ErrorCode.FS_PATH_NOT_FOUND]: {},
+        [ErrorCode.FS_IS_DIRECTORY]: {},
+        [ErrorCode.FS_IS_BINARY]: {},
+        [ErrorCode.FILE_TOO_LARGE]: {},
+      },
+      description:
+        'Read a UTF-8 text file inside the authorized workspace or session worktree with realpath boundary and sensitive-file / deny-rule enforcement (requires workspace:files)',
+      tags: ['plugins'],
+      operationId: 'pluginWorkspaceReadText',
+      hide: true,
+    },
+    async (req, reply) => {
+      await handlePluginWorkspaceReadText(core, req, reply);
+    },
+  );
+  app.post(
+    workspaceReadTextRoute.path,
+    workspaceReadTextRoute.options,
+    workspaceReadTextRoute.handler as Parameters<PluginsRouteHost['post']>[2],
   );
 
   const reportDiagnosticRoute = defineRoute(
@@ -1222,6 +1412,7 @@ export function registerPluginsRoutes(
         'Append a sandbox runtime error or permission block event to ~/.kimi-code/plugin-data/<pluginId>/diagnostics.log',
       tags: ['plugins'],
       operationId: 'reportPluginDiagnostic',
+      hide: true,
     },
     async (req, reply) => {
       try {
@@ -1261,6 +1452,7 @@ export function registerPluginsRoutes(
         'Call a tool on an MCP server owned strictly by the specified enabled plugin (ctx.mcp.callTool)',
       tags: ['plugins'],
       operationId: 'callPluginMcpTool',
+      hide: true,
     },
     async (req, reply) => {
       const parsed = parseActionSuffix({
@@ -1311,6 +1503,126 @@ export function registerPluginsRoutes(
     callPluginMcpToolRoute.handler as Parameters<PluginsRouteHost['post']>[2],
   );
 
+  const callPluginBackendRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/plugins/{plugin_id}/backend::call',
+      params: scopedPluginIdParamSchema,
+      body: pluginBackendCallRequestSchema,
+      success: { data: pluginBackendCallResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.PLUGIN_NOT_FOUND]: {},
+      },
+      description:
+        'Call an exported async method on the specified enabled plugin private Node.js backend (ctx.backend.call)',
+      tags: ['plugins'],
+      operationId: 'callPluginBackend',
+      hide: true,
+    },
+    async (req, reply) => {
+      let disconnected = false;
+      try {
+        const hasArgs = Object.hasOwn(req.body, 'args') && req.body.args !== undefined;
+        const result = await runWithOptionalClientDisconnect(reply, (signal) => {
+          signal?.addEventListener(
+            'abort',
+            () => {
+              disconnected = true;
+            },
+            { once: true },
+          );
+          return invokePluginBackend(core, {
+            pluginId: req.params.plugin_id,
+            method: req.body.method,
+            ...(hasArgs ? { args: req.body.args, hasArgs: true } : {}),
+            ...(req.body.session_id !== undefined ? { sessionId: req.body.session_id } : {}),
+            ...(req.body.timeout_ms !== undefined ? { timeoutMs: req.body.timeout_ms } : {}),
+            ...(signal !== undefined ? { signal } : {}),
+          });
+        });
+        if (!disconnected) {
+          reply.send(okEnvelope({ result: result === undefined ? null : result }, req.id));
+        }
+      } catch (error) {
+        if (disconnected) return;
+        reply.send(mapPluginError(error, req.id));
+      }
+    },
+  );
+  app.post(
+    callPluginBackendRoute.path,
+    callPluginBackendRoute.options,
+    callPluginBackendRoute.handler as Parameters<PluginsRouteHost['post']>[2],
+  );
+
+  const registerPluginProviderRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/plugins/{plugin_id}/providers',
+      params: scopedPluginIdParamSchema,
+      body: registerPluginProviderRequestSchema,
+      success: { data: registerPluginProviderResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.PLUGIN_NOT_FOUND]: {},
+      },
+      description:
+        'Register or update an in-memory dynamic model provider owned by an enabled plugin (ctx.providers.register)',
+      tags: ['plugins'],
+      operationId: 'registerPluginProvider',
+      hide: true,
+    },
+    async (req, reply) => {
+      try {
+        const data = await registerPluginRuntimeProvider(core, req.params.plugin_id, req.body);
+        reply.send(okEnvelope(data, req.id));
+      } catch (error) {
+        reply.send(mapPluginError(error, req.id));
+      }
+    },
+  );
+  app.post(
+    registerPluginProviderRoute.path,
+    registerPluginProviderRoute.options,
+    registerPluginProviderRoute.handler as Parameters<PluginsRouteHost['post']>[2],
+  );
+
+  const unregisterPluginProviderRoute = defineRoute(
+    {
+      method: 'DELETE',
+      path: '/plugins/{plugin_id}/providers/{provider_id}',
+      params: pluginProviderIdParamSchema,
+      success: { data: unregisterPluginProviderResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.PLUGIN_NOT_FOUND]: {},
+      },
+      description:
+        'Unregister an in-memory dynamic model provider owned by an enabled plugin (ctx.providers.unregister)',
+      tags: ['plugins'],
+      operationId: 'unregisterPluginProvider',
+      hide: true,
+    },
+    async (req, reply) => {
+      try {
+        const data = await unregisterPluginRuntimeProvider(
+          core,
+          req.params.plugin_id,
+          req.params.provider_id,
+        );
+        reply.send(okEnvelope(data, req.id));
+      } catch (error) {
+        reply.send(mapPluginError(error, req.id));
+      }
+    },
+  );
+  app.delete(
+    unregisterPluginProviderRoute.path,
+    unregisterPluginProviderRoute.options,
+    unregisterPluginProviderRoute.handler as Parameters<PluginsRouteHost['delete']>[2],
+  );
+
   const netFetchRoute = defineRoute(
     {
       method: 'POST',
@@ -1336,15 +1648,75 @@ export function registerPluginsRoutes(
         'Proxy an outbound HTTP/HTTPS fetch on behalf of an enabled UI plugin strictly limited to its granted permissions.network origins',
       tags: ['plugins'],
       operationId: 'pluginNetFetch',
+      hide: true,
     },
     async (req, reply) => {
-      await handlePluginNetFetch(core, req, reply);
+      await handlePluginNetFetch(core, req, reply, opts.getProtectedLoopbackPorts);
     },
   );
   app.post(
     netFetchRoute.path,
-    netFetchRoute.options,
+    { ...netFetchRoute.options, bodyLimit: PLUGIN_NET_FETCH_ROUTE_BODY_LIMIT },
     netFetchRoute.handler as Parameters<PluginsRouteHost['post']>[2],
+  );
+
+  const exportPackageRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/plugins/{plugin_id}/package',
+      params: scopedPluginIdParamSchema,
+      success: { data: pluginPackageExportResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.PLUGIN_NOT_FOUND]: {},
+        [ErrorCode.FILE_TOO_LARGE]: {},
+      },
+      description:
+        'Export an installed plugin code directory as a sanitized .zip archive (20 MB cap, excludes secrets and plugin-data)',
+      tags: ['plugins'],
+      operationId: 'exportPluginPackage',
+      hide: true,
+    },
+    async (req, reply) => {
+      try {
+        const pluginService = getPluginService();
+        const exported =
+          typeof pluginService.exportPluginPackage === 'function'
+            ? await pluginService.exportPluginPackage({ id: req.params.plugin_id })
+            : await (async () => {
+                const info = await pluginService.getPluginInfo({ id: req.params.plugin_id });
+                const zipBuffer = await packPluginDirectoryToZip(info.root);
+                const version = info.version ?? '0.0.0';
+                const safeVersion = version.replace(/[^A-Za-z0-9._+-]/g, '_') || '0.0.0';
+                return {
+                  pluginId: info.id,
+                  version,
+                  fileName: `${info.id}-${safeVersion}.zip`,
+                  zipBase64: zipBuffer.toString('base64'),
+                  sizeBytes: zipBuffer.byteLength,
+                };
+              })();
+        reply.send(
+          okEnvelope(
+            {
+              plugin_id: exported.pluginId,
+              version: exported.version,
+              file_name: exported.fileName,
+              zip_base64: exported.zipBase64,
+              size_bytes: exported.sizeBytes,
+            },
+            req.id,
+          ),
+        );
+      } catch (error) {
+        reply.send(mapPluginError(error, req.id));
+      }
+    },
+  );
+  app.get(
+    exportPackageRoute.path,
+    exportPackageRoute.options,
+    exportPackageRoute.handler as Parameters<PluginsRouteHost['get']>[2],
   );
 
   const infoRoute = defineRoute(
@@ -1502,7 +1874,7 @@ export function registerPluginsRoutes(
     },
     async (req, reply) => {
       try {
-        await core.accessor.get(IPluginService).reloadPlugins();
+        await getPluginService().reloadPlugins();
         reply.send(okEnvelope({ ok: true as const }, req.id));
       } catch (error) {
         reply.send(mapPluginError(error, req.id));
@@ -1562,8 +1934,9 @@ async function resolveAuthorizedActivePlugin(
   core: Scope,
   reqId: string,
   rawPluginId: string,
-  requiredScope: 'workspace:sessions',
+  requiredScope: 'workspace:sessions' | 'workspace:files' | 'workspace:git',
   reply: PluginsReply,
+  workspaceId?: string,
 ): Promise<{ info: PluginInfo; governance: IPluginUiGovernanceService } | null> {
   if (!core.accessor.get(IFlagService).enabled(UI_PLUGINS_FLAG_ID)) {
     reply.send(
@@ -1579,7 +1952,7 @@ async function resolveAuthorizedActivePlugin(
   try {
     info = await core.accessor
       .get(IPluginService)
-      .getPluginInfo({ id: normalizePluginId(rawPluginId) });
+      .getPluginInfo({ id: normalizePluginId(rawPluginId), refreshLocalModifications: false });
   } catch (error) {
     reply.send(mapPluginError(error, reqId));
     return null;
@@ -1591,10 +1964,26 @@ async function resolveAuthorizedActivePlugin(
     return null;
   }
   const governance = core.accessor.get(IPluginUiGovernanceService);
-  const granted = await governance.hasActiveScope(info.id, info.manifest?.ui, requiredScope);
-  const grantedAll = granted
-    ? true
-    : await governance.hasActiveScope(info.id, info.manifest?.ui, 'workspace:all');
+  if (workspaceId !== undefined && workspaceId.trim().length > 0) {
+    const snap = await governance.getSnapshot(info.id, info.manifest?.ui, info.trustLevel);
+    if (snap.scopeMode === 'workspace' && !snap.enabledWorkspaceIds.includes(workspaceId.trim())) {
+      const msg = `Plugin "${info.id}" is not enabled in workspace "${workspaceId}"`;
+      await governance
+        .appendDiagnostic(info.id, { kind: 'permission-denied', message: msg })
+        .catch(() => undefined);
+      reply.send(errEnvelope(ErrorCode.HOST_NOT_ALLOWED, msg, reqId));
+      return null;
+    }
+  }
+  const granted = await governance.hasActiveScope(
+    info.id,
+    info.manifest?.ui,
+    requiredScope as PluginPermissionScope,
+  );
+  const grantedAll =
+    granted || requiredScope !== 'workspace:sessions'
+      ? granted
+      : await governance.hasActiveScope(info.id, info.manifest?.ui, 'workspace:all');
   if (!grantedAll) {
     const msg = `Plugin "${info.id}" lacks "${requiredScope}" permission`;
     await governance
@@ -1604,6 +1993,165 @@ async function resolveAuthorizedActivePlugin(
     return null;
   }
   return { info, governance };
+}
+
+async function sendPluginWorkspaceRouteError(
+  authorized: { info: PluginInfo; governance: IPluginUiGovernanceService },
+  error: unknown,
+  reqId: string,
+  reply: PluginsReply,
+): Promise<void> {
+  if (error instanceof PluginWorkspaceSecurityError) {
+    await authorized.governance
+      .appendDiagnostic(authorized.info.id, {
+        kind: 'permission-denied',
+        message: error.message,
+      })
+      .catch(() => undefined);
+    reply.send(errEnvelope(ErrorCode.HOST_NOT_ALLOWED, error.message, reqId));
+    return;
+  }
+  reply.send(mapPluginError(error, reqId));
+}
+
+async function handlePluginWorkspaceGitStatus(
+  core: Scope,
+  req: {
+    id: string;
+    params: { plugin_id: string };
+    body: { workspace_id?: string; session_id?: string; cwd?: string };
+  },
+  reply: PluginsReply,
+): Promise<void> {
+  const authorized = await resolveAuthorizedActivePlugin(
+    core,
+    req.id,
+    req.params.plugin_id,
+    'workspace:git',
+    reply,
+    req.body.workspace_id,
+  );
+  if (!authorized) return;
+
+  try {
+    const status = await executePluginWorkspaceGitStatus(core, {
+      ...(req.body.workspace_id !== undefined ? { workspaceId: req.body.workspace_id } : {}),
+      ...(req.body.session_id !== undefined ? { sessionId: req.body.session_id } : {}),
+      ...(req.body.cwd !== undefined ? { cwd: req.body.cwd } : {}),
+    });
+    reply.send(
+      okEnvelope(
+        {
+          cwd: status.cwd,
+          branch: status.branch,
+          head_sha: status.headSha,
+          ahead: status.ahead,
+          behind: status.behind,
+          detached: status.detached,
+          clean: status.clean,
+          ...(status.upstream !== undefined ? { upstream: status.upstream } : {}),
+          entries: status.entries.map((entry) => ({
+            path: entry.path,
+            status: entry.status,
+            staged: entry.staged,
+            ...(entry.indexStatus !== undefined ? { index_status: entry.indexStatus } : {}),
+            ...(entry.worktreeStatus !== undefined ? { worktree_status: entry.worktreeStatus } : {}),
+            ...(entry.renamedFrom !== undefined ? { renamed_from: entry.renamedFrom } : {}),
+          })),
+        },
+        req.id,
+      ),
+    );
+  } catch (error) {
+    await sendPluginWorkspaceRouteError(authorized, error, req.id, reply);
+  }
+}
+
+async function handlePluginWorkspaceListFiles(
+  core: Scope,
+  req: {
+    id: string;
+    params: { plugin_id: string };
+    body: {
+      workspace_id?: string;
+      session_id?: string;
+      sub_path?: string;
+      glob?: string;
+      max_entries?: number;
+      include_hidden?: boolean;
+    };
+  },
+  reply: PluginsReply,
+): Promise<void> {
+  const authorized = await resolveAuthorizedActivePlugin(
+    core,
+    req.id,
+    req.params.plugin_id,
+    'workspace:files',
+    reply,
+    req.body.workspace_id,
+  );
+  if (!authorized) return;
+
+  try {
+    const listed = await executePluginWorkspaceListFiles(core, {
+      ...(req.body.workspace_id !== undefined ? { workspaceId: req.body.workspace_id } : {}),
+      ...(req.body.session_id !== undefined ? { sessionId: req.body.session_id } : {}),
+      ...(req.body.sub_path !== undefined ? { subPath: req.body.sub_path } : {}),
+      ...(req.body.glob !== undefined ? { glob: req.body.glob } : {}),
+      ...(req.body.max_entries !== undefined ? { maxEntries: req.body.max_entries } : {}),
+      ...(req.body.include_hidden !== undefined ? { includeHidden: req.body.include_hidden } : {}),
+    });
+    reply.send(okEnvelope({ files: [...listed.files], truncated: listed.truncated }, req.id));
+  } catch (error) {
+    await sendPluginWorkspaceRouteError(authorized, error, req.id, reply);
+  }
+}
+
+async function handlePluginWorkspaceReadText(
+  core: Scope,
+  req: {
+    id: string;
+    params: { plugin_id: string };
+    body: {
+      workspace_id?: string;
+      session_id?: string;
+      path: string;
+      max_bytes?: number;
+    };
+  },
+  reply: PluginsReply,
+): Promise<void> {
+  const authorized = await resolveAuthorizedActivePlugin(
+    core,
+    req.id,
+    req.params.plugin_id,
+    'workspace:files',
+    reply,
+    req.body.workspace_id,
+  );
+  if (!authorized) return;
+
+  try {
+    const result = await executePluginWorkspaceReadText(core, {
+      ...(req.body.workspace_id !== undefined ? { workspaceId: req.body.workspace_id } : {}),
+      ...(req.body.session_id !== undefined ? { sessionId: req.body.session_id } : {}),
+      path: req.body.path,
+      ...(req.body.max_bytes !== undefined ? { maxBytes: req.body.max_bytes } : {}),
+    });
+    reply.send(
+      okEnvelope(
+        {
+          path: result.path,
+          content: result.content,
+          size_bytes: result.sizeBytes,
+        },
+        req.id,
+      ),
+    );
+  } catch (error) {
+    await sendPluginWorkspaceRouteError(authorized, error, req.id, reply);
+  }
 }
 
 async function handlePluginWorktreeCheckMerged(
@@ -1676,7 +2224,8 @@ async function handlePluginWorktreeCheckMerged(
 
 const PLUGIN_NET_FETCH_DEFAULT_TIMEOUT_MS = 30_000;
 const PLUGIN_NET_FETCH_MAX_TIMEOUT_MS = 60_000;
-const PLUGIN_NET_FETCH_MAX_BYTES = 5 * 1024 * 1024;
+const PLUGIN_NET_FETCH_MAX_BYTES = 25 * 1024 * 1024;
+const PLUGIN_NET_FETCH_ROUTE_BODY_LIMIT = 36 * 1024 * 1024;
 const PLUGIN_NET_FETCH_MAX_REDIRECTS = 5;
 
 const HOP_BY_HOP_REQUEST_HEADERS = new Set([
@@ -1729,54 +2278,114 @@ function stripHopByHopHeaders(
   return out;
 }
 
-async function handlePluginNetFetch(
-  core: Scope,
-  req: {
-    id: string;
-    params: { plugin_id: string };
-    body: {
-      url: string;
-      method?: string;
-      headers?: Record<string, string>;
-      body?: string;
-      timeout_ms?: number;
-      redirect?: 'follow' | 'manual' | 'error';
-    };
-  },
+function runWithOptionalClientDisconnect<T>(
   reply: PluginsReply,
-): Promise<void> {
+  run: (disconnectSignal?: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const raw = (reply as { raw?: { once?: unknown; off?: unknown; writableFinished?: boolean } }).raw;
+  if (raw && typeof raw.once === 'function' && typeof raw.off === 'function') {
+    return withClientDisconnectSignal(reply, (signal) => run(signal));
+  }
+  return run(undefined);
+}
+
+async function resolveEnabledUiPluginForHostRoute(
+  core: Scope,
+  reqId: string,
+  rawPluginId: string,
+  reply: PluginsReply,
+): Promise<{ info: PluginInfo; governance: IPluginUiGovernanceService } | null> {
   if (!core.accessor.get(IFlagService).enabled(UI_PLUGINS_FLAG_ID)) {
     reply.code?.(404);
     reply.send(
       errEnvelope(
         ErrorCode.PLUGIN_NOT_FOUND,
         'UI plugins experimental flag "ui_plugins" is disabled',
-        req.id,
+        reqId,
       ),
     );
-    return;
+    return null;
   }
 
   let info: PluginInfo;
   try {
     info = await core.accessor
       .get(IPluginService)
-      .getPluginInfo({ id: normalizePluginId(req.params.plugin_id) });
+      .getPluginInfo({ id: normalizePluginId(rawPluginId), refreshLocalModifications: false });
   } catch (error) {
     if (isError2(error) && error.code === PluginErrors.codes.PLUGIN_NOT_FOUND) {
       reply.code?.(404);
     }
-    reply.send(mapPluginError(error, req.id));
-    return;
+    reply.send(mapPluginError(error, reqId));
+    return null;
   }
 
   if (!info.enabled || info.state !== 'ok') {
     reply.code?.(403);
     reply.send(
-      errEnvelope(ErrorCode.HOST_NOT_ALLOWED, `Plugin "${info.id}" is not enabled`, req.id),
+      errEnvelope(ErrorCode.HOST_NOT_ALLOWED, `Plugin "${info.id}" is not enabled`, reqId),
     );
-    return;
+    return null;
   }
+
+  return { info, governance: core.accessor.get(IPluginUiGovernanceService) };
+}
+
+function collectRequestBlockedLoopbackPorts(
+  req: {
+    headers?: Record<string, unknown>;
+    raw?: { socket?: { localPort?: number } };
+  },
+  getProtectedLoopbackPorts?: () => ReadonlySet<number>,
+): Set<number> {
+  const blocked = new Set<number>(getProtectedLoopbackPorts?.() ?? []);
+  const socketPort = req.raw?.socket?.localPort;
+  if (typeof socketPort === 'number' && Number.isInteger(socketPort) && socketPort > 0 && socketPort <= 65535) {
+    blocked.add(socketPort);
+  }
+  const hostHeader = req.headers?.['host'];
+  if (typeof hostHeader === 'string' && hostHeader.trim()) {
+    try {
+      const parsedHost = new URL(`http://${hostHeader.trim()}`);
+      if (isPluginLoopbackHostname(parsedHost.hostname)) {
+        const headerPort = Number(parsedHost.port || '80');
+        if (Number.isInteger(headerPort) && headerPort > 0 && headerPort <= 65535) {
+          blocked.add(headerPort);
+        }
+      }
+    } catch {}
+  }
+  return blocked;
+}
+
+async function handlePluginNetFetch(
+  core: Scope,
+  req: {
+    id: string;
+    headers?: Record<string, unknown>;
+    raw?: { socket?: { localPort?: number } };
+    params: { plugin_id: string };
+    body: {
+      url: string;
+      method?: string;
+      headers?: Record<string, string>;
+      body?: string;
+      body_base64?: string;
+      timeout_ms?: number;
+      redirect?: 'follow' | 'manual' | 'error';
+    };
+  },
+  reply: PluginsReply,
+  getProtectedLoopbackPorts?: () => ReadonlySet<number>,
+): Promise<void> {
+  const resolved = await resolveEnabledUiPluginForHostRoute(
+    core,
+    req.id,
+    req.params.plugin_id,
+    reply,
+  );
+  if (!resolved) return;
+  const { info, governance } = resolved;
 
   let currentUrl: URL;
   try {
@@ -1798,7 +2407,6 @@ async function handlePluginNetFetch(
     return;
   }
 
-  const governance = core.accessor.get(IPluginUiGovernanceService);
   const rejectBlockedUrl = async (msg: string): Promise<void> => {
     await governance
       .appendDiagnostic(info.id, { kind: 'network-blocked', message: msg })
@@ -1806,11 +2414,18 @@ async function handlePluginNetFetch(
     reply.code?.(403);
     reply.send(errEnvelope(ErrorCode.HOST_NOT_ALLOWED, msg, req.id));
   };
+  const blockedLoopbackPorts = collectRequestBlockedLoopbackPorts(req, getProtectedLoopbackPorts);
+  if (isBlockedLoopbackTargetUrl(currentUrl.href, blockedLoopbackPorts)) {
+    await rejectBlockedUrl(
+      `URL "${currentUrl.href}" targets a protected host loopback port and is blocked for plugin "${info.id}"`,
+    );
+    return;
+  }
   const effectivePermissions = await governance.getEffectivePermissions(
     info.id,
     info.manifest?.ui,
   );
-  if (!isPluginNetworkFetchUrlAllowed(currentUrl.href, effectivePermissions)) {
+  if (!isPluginNetworkFetchUrlAllowed(currentUrl.href, effectivePermissions, { blockedLoopbackPorts })) {
     await rejectBlockedUrl(
       `URL "${currentUrl.href}" is not permitted by plugin "${info.id}" network permissions`,
     );
@@ -1822,137 +2437,179 @@ async function handlePluginNetFetch(
     PLUGIN_NET_FETCH_MAX_TIMEOUT_MS,
     Math.max(1, req.body.timeout_ms ?? PLUGIN_NET_FETCH_DEFAULT_TIMEOUT_MS),
   );
-  const signal = AbortSignal.timeout(timeoutMs);
   let currentMethod = (req.body.method ?? 'GET').toUpperCase();
-  let currentBody =
-    currentMethod === 'GET' || currentMethod === 'HEAD' ? undefined : req.body.body;
+  let currentBody: string | Uint8Array<ArrayBuffer> | undefined;
+  if (currentMethod !== 'GET' && currentMethod !== 'HEAD') {
+    if (req.body.body_base64 !== undefined) {
+      const decoded = Buffer.from(req.body.body_base64, 'base64');
+      if (decoded.byteLength > PLUGIN_NET_FETCH_MAX_BYTES) {
+        reply.code?.(413);
+        reply.send(
+          errEnvelope(
+            ErrorCode.FILE_TOO_LARGE,
+            'Plugin net:fetch request body exceeded 25 MB limit',
+            req.id,
+          ),
+        );
+        return;
+      }
+      const exactBytes = new Uint8Array(decoded.byteLength);
+      exactBytes.set(decoded);
+      currentBody = exactBytes;
+    } else {
+      currentBody = req.body.body;
+    }
+  }
   const outgoingHeaders = stripHopByHopHeaders(req.body.headers, HOP_BY_HOP_REQUEST_HEADERS);
 
-  try {
-    let upstream: Response | undefined;
-    for (let hop = 0; hop <= PLUGIN_NET_FETCH_MAX_REDIRECTS; hop += 1) {
-      upstream = await fetch(currentUrl.href, {
-        method: currentMethod,
-        headers: outgoingHeaders,
-        body: currentBody,
-        redirect: 'manual',
-        signal,
-      });
-      if (upstream.status >= 300 && upstream.status < 400) {
-        if (redirectMode === 'manual') {
-          break;
-        }
-        if (redirectMode === 'error' && upstream.status !== 304) {
-          await upstream.body?.cancel().catch(() => {});
-          reply.code?.(502);
-          reply.send(
-            errEnvelope(
-              ErrorCode.INTERNAL_ERROR,
-              'Redirect encountered while redirect mode is set to error',
-              req.id,
-            ),
-          );
-          return;
-        }
-        if (hop < PLUGIN_NET_FETCH_MAX_REDIRECTS) {
-          const location = upstream.headers.get('location');
-          if (location) {
+  await runWithOptionalClientDisconnect(reply, async (disconnectSignal) => {
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    const signal =
+      disconnectSignal !== undefined
+        ? AbortSignal.any([timeoutSignal, disconnectSignal])
+        : timeoutSignal;
+
+    try {
+      let upstream: Response | undefined;
+      let redirected = false;
+      for (let hop = 0; hop <= PLUGIN_NET_FETCH_MAX_REDIRECTS; hop += 1) {
+        upstream = await fetch(currentUrl.href, {
+          method: currentMethod,
+          headers: outgoingHeaders,
+          body: currentBody,
+          redirect: 'manual',
+          signal,
+        });
+        if (upstream.status >= 300 && upstream.status < 400) {
+          if (redirectMode === 'manual') {
+            break;
+          }
+          if (redirectMode === 'error' && upstream.status !== 304) {
             await upstream.body?.cancel().catch(() => {});
-            let nextUrl: URL;
-            try {
-              nextUrl = new URL(location, currentUrl.href);
-            } catch {
-              reply.code?.(400);
-              reply.send(
-                errEnvelope(ErrorCode.VALIDATION_FAILED, 'Invalid redirect target URL', req.id),
-              );
-              return;
+            reply.code?.(502);
+            reply.send(
+              errEnvelope(
+                ErrorCode.INTERNAL_ERROR,
+                'Redirect encountered while redirect mode is set to error',
+                req.id,
+              ),
+            );
+            return;
+          }
+          if (hop < PLUGIN_NET_FETCH_MAX_REDIRECTS) {
+            const location = upstream.headers.get('location');
+            if (location) {
+              await upstream.body?.cancel().catch(() => {});
+              let nextUrl: URL;
+              try {
+                nextUrl = new URL(location, currentUrl.href);
+              } catch {
+                reply.code?.(400);
+                reply.send(
+                  errEnvelope(ErrorCode.VALIDATION_FAILED, 'Invalid redirect target URL', req.id),
+                );
+                return;
+              }
+              if (isBlockedLoopbackTargetUrl(nextUrl.href, blockedLoopbackPorts)) {
+                await rejectBlockedUrl(
+                  `Redirect target "${nextUrl.href}" targets a protected host loopback port and is blocked for plugin "${info.id}"`,
+                );
+                return;
+              }
+              if (!isPluginNetworkFetchUrlAllowed(nextUrl.href, effectivePermissions, { blockedLoopbackPorts })) {
+                await rejectBlockedUrl(
+                  `Redirect target "${nextUrl.href}" is not permitted by plugin "${info.id}" network permissions`,
+                );
+                return;
+              }
+              if (
+                upstream.status === 303 ||
+                ((upstream.status === 301 || upstream.status === 302) && currentMethod === 'POST')
+              ) {
+                currentMethod = 'GET';
+                currentBody = undefined;
+                delete outgoingHeaders['content-type'];
+                delete outgoingHeaders['Content-Type'];
+              }
+              currentUrl = nextUrl;
+              redirected = true;
+              continue;
             }
-            if (!isPluginNetworkFetchUrlAllowed(nextUrl.href, effectivePermissions)) {
-              await rejectBlockedUrl(
-                `Redirect target "${nextUrl.href}" is not permitted by plugin "${info.id}" network permissions`,
-              );
-              return;
-            }
-            if (
-              upstream.status === 303 ||
-              ((upstream.status === 301 || upstream.status === 302) && currentMethod === 'POST')
-            ) {
-              currentMethod = 'GET';
-              currentBody = undefined;
-              delete outgoingHeaders['content-type'];
-              delete outgoingHeaders['Content-Type'];
-            }
-            currentUrl = nextUrl;
-            continue;
           }
         }
+        break;
       }
-      break;
-    }
 
-    if (!upstream) {
-      reply.send(errEnvelope(ErrorCode.INTERNAL_ERROR, 'Upstream fetch produced no response', req.id));
-      return;
-    }
+      if (!upstream) {
+        reply.send(
+          errEnvelope(ErrorCode.INTERNAL_ERROR, 'Upstream fetch produced no response', req.id),
+        );
+        return;
+      }
 
-    const bodyRead = await readCappedBodyText(upstream, PLUGIN_NET_FETCH_MAX_BYTES);
-    if (bodyRead.kind === 'too_large') {
-      reply.code?.(413);
+      const bodyRead = await readCappedBodyBuffer(upstream, PLUGIN_NET_FETCH_MAX_BYTES);
+      if (bodyRead.kind === 'too_large') {
+        reply.code?.(413);
+        reply.send(
+          errEnvelope(
+            ErrorCode.FILE_TOO_LARGE,
+            'Plugin net:fetch response exceeded 25 MB limit',
+            req.id,
+          ),
+        );
+        return;
+      }
+
+      const rawResHeaders: Record<string, string> = {};
+      upstream.headers.forEach((val, key) => {
+        if (key.toLowerCase() === 'set-cookie') return;
+        rawResHeaders[key] = val;
+      });
+      const setCookies =
+        typeof upstream.headers.getSetCookie === 'function' ? upstream.headers.getSetCookie() : [];
+      if (setCookies.length > 0) {
+        rawResHeaders['set-cookie'] = setCookies.join(', ');
+      } else {
+        const fallbackSetCookie = upstream.headers.get('set-cookie');
+        if (fallbackSetCookie) {
+          rawResHeaders['set-cookie'] = fallbackSetCookie;
+        }
+      }
+      const responseHeaders = stripHopByHopHeaders(rawResHeaders, HOP_BY_HOP_RESPONSE_HEADERS);
+
       reply.send(
-        errEnvelope(
-          ErrorCode.FILE_TOO_LARGE,
-          'Plugin net:fetch response exceeded 5 MB limit',
+        okEnvelope(
+          {
+            status: upstream.status,
+            status_text: upstream.statusText,
+            headers: responseHeaders,
+            body_text: bodyRead.buffer.toString('utf8'),
+            body_base64: bodyRead.buffer.toString('base64'),
+            redirected,
+          },
           req.id,
         ),
       );
-      return;
-    }
-
-    const rawResHeaders: Record<string, string> = {};
-    upstream.headers.forEach((val, key) => {
-      if (key.toLowerCase() === 'set-cookie') return;
-      rawResHeaders[key] = val;
-    });
-    const setCookies =
-      typeof upstream.headers.getSetCookie === 'function' ? upstream.headers.getSetCookie() : [];
-    if (setCookies.length > 0) {
-      rawResHeaders['set-cookie'] = setCookies.join(', ');
-    } else {
-      const fallbackSetCookie = upstream.headers.get('set-cookie');
-      if (fallbackSetCookie) {
-        rawResHeaders['set-cookie'] = fallbackSetCookie;
+    } catch (error) {
+      if (disconnectSignal?.aborted) {
+        return;
       }
+      reply.send(
+        errEnvelope(
+          ErrorCode.INTERNAL_ERROR,
+          error instanceof Error ? error.message : String(error),
+          req.id,
+        ),
+      );
     }
-    const responseHeaders = stripHopByHopHeaders(rawResHeaders, HOP_BY_HOP_RESPONSE_HEADERS);
-
-    reply.send(
-      okEnvelope(
-        {
-          status: upstream.status,
-          status_text: upstream.statusText,
-          headers: responseHeaders,
-          body_text: bodyRead.text,
-        },
-        req.id,
-      ),
-    );
-  } catch (error) {
-    reply.send(
-      errEnvelope(
-        ErrorCode.INTERNAL_ERROR,
-        error instanceof Error ? error.message : String(error),
-        req.id,
-      ),
-    );
-  }
+  });
 }
 
 async function loadInstalledUiPluginInfo(core: Scope, rawPluginId: string): Promise<PluginInfo> {
   if (!core.accessor.get(IFlagService).enabled(UI_PLUGINS_FLAG_ID)) {
     throw new Error('UI_PLUGINS_DISABLED');
   }
-  return core.accessor.get(IPluginService).getPluginInfo({ id: normalizePluginId(rawPluginId) });
+  return core.accessor.get(IPluginService).getPluginInfo({ id: normalizePluginId(rawPluginId), refreshLocalModifications: false });
 }
 
 async function assertUiPluginInstalledForStorage(core: Scope, rawPluginId: string): Promise<string> {
@@ -1976,6 +2633,11 @@ const PLUGIN_ERROR_MAP: Readonly<Record<string, ErrorCode>> = {
   [ManagedPolicyErrors.codes.MANAGED_POLICY_BLOCKED]: ErrorCode.VALIDATION_FAILED,
   [DomainErrorCodes.VALIDATION_FAILED]: ErrorCode.VALIDATION_FAILED,
   [DomainErrorCodes.FS_PATH_NOT_FOUND]: ErrorCode.FS_PATH_NOT_FOUND,
+  [DomainErrorCodes.FS_DIRECTORY_NOT_FOUND]: ErrorCode.FS_DIRECTORY_NOT_FOUND,
+  [DomainErrorCodes.FS_IS_DIRECTORY]: ErrorCode.FS_IS_DIRECTORY,
+  [DomainErrorCodes.FS_IS_BINARY]: ErrorCode.FS_IS_BINARY,
+  [DomainErrorCodes.FS_TOO_LARGE]: ErrorCode.FILE_TOO_LARGE,
+  [DomainErrorCodes.FS_GIT_UNAVAILABLE]: ErrorCode.FS_GIT_UNAVAILABLE,
   [DomainErrorCodes.MCP_SERVER_NOT_FOUND]: ErrorCode.MCP_SERVER_NOT_FOUND,
 };
 

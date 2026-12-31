@@ -1,3 +1,6 @@
+import { deviceUrl, readDeviceIdFromLocation, stripRcDevicePrefix } from './rcDevices';
+import { withRouteQuery } from './sessionRoute';
+
 export const PLUGIN_LINK_PREFIX = 'kimi-code://plugins/';
 export const CANARY_PLUGIN_LINK_PREFIX = 'kimi-code-canary://plugins/';
 
@@ -5,6 +8,7 @@ const VALID_PLUGIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const FORBIDDEN_ORIGIN_CHARS = /[\u0000-\u0020\u007F-\u009F;,'"`\\]/;
 const WILDCARD_ORIGIN_PATTERN =
   /^https:\/\/\*\.([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)(?::([1-9]\d{0,4}))?$/;
+const LOOPBACK_PORT_WILDCARD_PATTERN = /^(https?):\/\/(127\.0\.0\.1|localhost):\*$/i;
 const EXPLICIT_ZERO_PORT_PATTERN = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/?#]*:0\d*(?:[/?#]|$)/;
 
 export interface ParsedPluginDeepLink {
@@ -98,14 +102,23 @@ const WEB_CALLBACK_PREFIX = '/plugin-callback/';
 export function parseWebPluginCallbackLocation(
   loc: Pick<Location, 'pathname' | 'search'>,
 ): ParsedPluginDeepLink | null {
-  if (!loc.pathname.startsWith(WEB_CALLBACK_PREFIX)) return null;
-  const tail = loc.pathname.slice(WEB_CALLBACK_PREFIX.length);
+  const strippedPathname = stripRcDevicePrefix(loc.pathname);
+  if (!strippedPathname.startsWith(WEB_CALLBACK_PREFIX)) return null;
+  const tail = strippedPathname.slice(WEB_CALLBACK_PREFIX.length);
   if (tail.length === 0) return null;
   const slashIdx = tail.indexOf('/');
   const rawPluginId = slashIdx === -1 ? tail : tail.slice(0, slashIdx);
   const rawRest = slashIdx === -1 ? '' : tail.slice(slashIdx);
   const candidate = `${PLUGIN_LINK_PREFIX}${rawPluginId}${rawRest}${loc.search ?? ''}`;
   return parsePluginDeepLink(candidate);
+}
+
+export function resolveWebPluginCallbackReplaceUrl(
+  loc: Pick<Location, 'pathname' | 'search'>,
+): string {
+  const deviceId = readDeviceIdFromLocation(loc);
+  const basePath = deviceId !== undefined ? deviceUrl(deviceId) : '/';
+  return withRouteQuery(basePath, loc.search ?? '');
 }
 
 export function mayContainPluginLink(text: string): boolean {
@@ -131,6 +144,10 @@ export function normalizePluginOriginPattern(raw: string): string | null {
       : raw;
 
   if (candidate.includes('*')) {
+    const loopbackWildcard = LOOPBACK_PORT_WILDCARD_PATTERN.exec(candidate);
+    if (loopbackWildcard !== null) {
+      return `${loopbackWildcard[1]!.toLowerCase()}://${loopbackWildcard[2]!.toLowerCase()}:*`;
+    }
     const wildcard = WILDCARD_ORIGIN_PATTERN.exec(candidate);
     if (wildcard === null) return null;
     const baseDomain = wildcard[1]!.toLowerCase();
@@ -197,6 +214,10 @@ export function isOriginAllowedByPluginNetwork(
       : normalizedProtocol === 'https:'
         ? '443'
         : '80';
+  const candidatePortNum = Number(candidatePort);
+  if (!Number.isInteger(candidatePortNum) || candidatePortNum < 1 || candidatePortNum > 65535) {
+    return false;
+  }
   const normalizedCandidateOrigin =
     (normalizedProtocol === 'https:' && candidatePort === '443') ||
     (normalizedProtocol === 'http:' && candidatePort === '80')
@@ -207,6 +228,15 @@ export function isOriginAllowedByPluginNetwork(
     const normalizedPattern = normalizePluginOriginPattern(rawAllowed);
     if (normalizedPattern === null) continue;
     if (normalizedPattern.includes('*')) {
+      const loopbackWildcard = LOOPBACK_PORT_WILDCARD_PATTERN.exec(normalizedPattern);
+      if (loopbackWildcard !== null) {
+        const allowedProtocol = `${loopbackWildcard[1]!.toLowerCase()}:`;
+        const allowedHost = loopbackWildcard[2]!.toLowerCase();
+        if (normalizedProtocol === allowedProtocol && candidateHost === allowedHost) {
+          return true;
+        }
+        continue;
+      }
       const wildcard = WILDCARD_ORIGIN_PATTERN.exec(normalizedPattern);
       if (wildcard === null || normalizedProtocol !== 'https:') continue;
       const baseDomain = wildcard[1]!.toLowerCase();

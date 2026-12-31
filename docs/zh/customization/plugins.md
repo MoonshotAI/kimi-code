@@ -17,7 +17,7 @@ Plugins 把可复用的 Kimi Code CLI 能力打包成可安装单元：可以添
 
 | 按键 | 操作 |
 | --- | --- |
-| `Tab` / `Shift-Tab` | 在 Installed / Official / Curated / Custom 四个 tab 间切换 |
+| `Tab` / `Shift+Tab` | 在 Installed / Official / Curated / Custom 四个 tab 间切换 |
 | `↑` / `↓` | 在列表中逐项移动 |
 | `Space` | 启用或禁用选中的已安装 plugin（Installed tab） |
 | `D` | 移除选中的已安装 plugin（Installed tab） |
@@ -67,7 +67,7 @@ Git 检出全程以非交互模式运行（`GIT_TERMINAL_PROMPT=0` 且 SSH 开�
 
 ### 注意事项
 
-- 安装、启用/禁用、移除 plugin 后，当前会话不会更新，运行 `/reload` 或 `/new` 后生效。
+- 普通 plugin 安装、启用/禁用、移除或切换 MCP server 后，其 Hooks、MCP servers、Skills 和 Agent 在当前会话自动生效，无需 `/reload` 或 `/new`；仅 `sessionStart` 钩子在新会话运行。官方能力插件（Kimi Computer Use、Kimi Browser Extension）在本地服务安装就绪后也会自动重连此前失败的 MCP server，无需手动重载。
 - 本地安装会被拷贝到 `$KIMI_CODE_HOME/plugins/managed/<id>/`，CLI 始终从这份托管副本运行。安装后编辑原始源目录不会生效，需重新安装。在 Windows 上，如果更新时有会话正在使用该 plugin，新版本会放在旁边的 `<id>~…` 目录，旧目录在之后的更新或移除时清理。
 - 移除 plugin 只会删除安装记录，托管副本和原始源文件仍保留在磁盘上。
 - Plugin 目前按用户安装，对所有项目生效，暂不支持项目级安装范围。
@@ -107,7 +107,7 @@ Marketplace 条目还可以通过 `clients`（`desktop`、`cli` 或两者）和 
 
 1. 运行 `/plugins`，按 `Tab` 键选中 **Official** tab
 2. 找到要安装的插件，按 `Enter` 安装
-3. 安装完成后运行 `/reload` 或 `/new` 激活
+3. 安装完成后自动连接并在当前会话生效
 
 ::: info 说明
 Kimi Browser Extension 分两步安装：完成上述步骤后，还需要[安装浏览器扩展](#install-the-browser-extension)才能使用。
@@ -328,7 +328,7 @@ Plugin 通过 `systemPrompt` 和 `systemPromptPath` 两个字段向 Agent 的系
 }
 ```
 
-内置 Agent 提示词会自动包含已启用 plugin 的指令。自定义 `SYSTEM.md` 或 Agent 文件完全拥有自己的模板，应在希望出现 plugin 指令的位置加入 `${plugin_sections}`。如果自定义模板包含 `${base_prompt}`，且该有效默认提示词已经包含 plugin 块，则不要再重复加入 `${plugin_sections}`。变量完整列表见 [自定义 Agent 与 SYSTEM.md](./agents.md#用-systemmd-覆盖-main-agent-的系统提示词)。
+已启用 plugin 的指令以 `<system-reminder>` 消息下发给 main agent，独立于系统提示词模板。自定义 `SYSTEM.md` 和 Agent 文件模板只展开 `${base_prompt}`；`${plugin_sections}` 不是模板变量，会原样保留为字面文本，请勿再加入自定义提示词。支持的变量见 [自定义 Agent 与 SYSTEM.md](./agents.md#用-system-md-覆盖-main-agent-的系统提示词)。
 
 ### 大小限制
 
@@ -440,7 +440,7 @@ my-plugin/
     reviewer.md
 ```
 
-Plugin Agent 的优先级低于其他文件来源：同名时用户级、额外目录、项目级和 `--agent-file` 的 Agent 都会覆盖 plugin 提供的版本；替换内置 Agent 同样需要在 frontmatter 里显式写 `override: true`。安装、启用、禁用或移除 plugin 后，Agent 列表在新会话或 `/reload` 时刷新；v2 引擎的当前会话还会在 `/plugins reload` 后刷新。
+Plugin Agent 的优先级低于其他文件来源：同名时用户级、额外目录、项目级和 `--agent-file` 的 Agent 都会覆盖 plugin 提供的版本；替换内置 Agent 同样需要在 frontmatter 里显式写 `override: true`。安装、启用、禁用或移除 plugin 后，当前会话的 Agent 列表会自动刷新并在下一步提醒 main agent，新派发的 subagent 立即使用最新列表。
 
 ## Plugin 中的 MCP servers
 
@@ -473,14 +473,11 @@ HTTP server（远程服务）：
 
 对于 stdio servers，`command` 可以是 `PATH` 上的命令，也可以是 plugin 根目录内以 `./` 开头的路径。`cwd` 同理，必须以 `./` 开头并位于 plugin 根目录内，否则该 server 会被忽略。
 
-Plugin MCP servers 会在 `/reload` 后或新会话中启动。启用或禁用某个 server：
+启用或禁用某个 plugin MCP server 后会在当前会话自动生效，无需 `/reload`：
 
 ```sh
 /plugins mcp disable kimi-finance finance
-/reload
-
 /plugins mcp enable kimi-finance finance
-/reload
 ```
 
 ## 插件中的 Hooks
@@ -508,16 +505,70 @@ plugin hooks 复用与全局 hooks 相同的机制。事件列表、stdin JSON �
 
 仅安装 plugin 本身不会运行其 hooks；它们只在 plugin 启用期间、匹配的事件触发时运行。
 
+## 桌面端与 Web 端会话卡片（`sessionCards`）
+
+开启实验特性 `ui_plugins` 后，plugin 可在 `kimi.plugin.json` 声明 `sessionCards` 并在 `main` 模块中调用 `ctx.ui.registerSessionCard({ id, title?, actions?, mount })`。宿主以与原生分组一致的 `32px` 标题栏渲染卡片（在标题栏右键或按 `ContextMenu` / `Shift+F10` 打开插件管理菜单）：
+
+- **单色标题栏按钮（最多 2 个）**：通过 `actions` 或 `ctx.ui.sessionCard.setActions(actions)` / `card.setActions(actions)` 配置，图标支持宿主内置名（如 `refresh`、`plus`、`external-link`、`settings`、`search`、`copy`、`check`、`filter`、`trash`、`play`、`stop`）或插件包内相对路径 `./*.svg`（通过 CSS `mask-image` + `currentColor` 强制单色渲染，禁止外链与位图）。
+- **全宽悬浮列表项（`.kc-list-item`）**：卡片容器默认留有 `padding: 0 8px` 以保持 `16px` 文本对齐，内置 `.kc-list-item`（搭配 `.kc-list-item-icon`、`.kc-list-item-label`、`.kc-list-item-meta`、`.kc-list-item-action`）自动向左右外扩 `8px` 渲染圆角悬浮背景。
+
+```js
+export function activate(ctx) {
+  ctx.subscriptions.push(
+    ctx.ui.registerSessionCard({
+      id: 'pulls',
+      title: 'Pull Requests',
+      mount(el, card) {
+        card.setSummary('2 open', 'info');
+        void ctx.ui.sessionCard.setActions([
+          { id: 'sync', icon: './icons/sync.svg', title: 'Sync', onClick: () => card.setSummary('Synced', 'success') },
+          { id: 'open', icon: 'external-link', title: 'Open board', onClick: () => ctx.openExternal('https://example.com/pulls') },
+        ]);
+        el.innerHTML = `<button type="button" class="kc-list-item">
+          <span class="kc-list-item-label">PR #128 · Align session card header</span>
+          <span class="kc-list-item-meta">Open</span>
+        </button>`;
+      },
+    }),
+  );
+}
+```
+
+## 桌面端 UI 扩展网络白名单与内置浏览器
+
+开启实验特性 `ui_plugins` 后，带 `"main"` 前端入口的 UI 扩展可通过 `permissions.network` 声明允许访问的网络源，并在桌面端右侧内置浏览器分栏打开受控页面：
+
+- **本地回环动态端口通配**：除固定源（如 `https://studio.example.com`、`https://*.studio.example.com`、`http://127.0.0.1:8080`）外，`permissions.network` 支持声明 `http://127.0.0.1:*`、`http://localhost:*`（及对应的 `https://` 形式），用于连接端口动态分配的本机 Web 服务。`:*` 端口通配仅限 `127.0.0.1` 与 `localhost`（禁止用于公网域名），不会注入 `script-src`，且运行时继续拦截对宿主自身服务端口的请求。
+- **在内置浏览器打开页面（`ctx.ui.openBrowser`）**：调用 `await ctx.ui.openBrowser(url, options?)` 可在桌面端右侧分栏内置浏览器中打开已匹配 `permissions.network` 的 `http://` 或 `https://` 地址；在无内置浏览器的纯 Web 端会自动回退到新标签页打开。
+
+```js
+await ctx.ui.openBrowser('http://127.0.0.1:49750/projects/demo', {
+  tabKey: 'studio',
+  title: 'Local Studio',
+  activate: true,
+  muted: false
+});
+```
+
+可选参数 `options`：
+
+| 字段 | 说明 |
+| --- | --- |
+| `tabKey` | 同一 plugin 内的稳定复用键；再次传入相同 `tabKey` 时优先复用并更新已打开的内置浏览器标签页（单 plugin 最多同时保留 3 个内置浏览器标签页） |
+| `title` | 自定义标签页标题 |
+| `activate` | 是否立即切换到该内置浏览器标签页（默认 `true`）；传 `false` 在后台打开时始终强制保持静音 |
+| `muted` / `requestAudio` | 请求页面声音控制；传 `muted: false`（或 `requestAudio: true`）且位于前台时，宿主首次会弹出原生确认对话框由用户决定「允许开启声音」或「仅静音打开」（授权后可在插件详情权限区随时关闭撤销，用户手动将标签页静音后也不会被静默覆盖） |
+
 ## 安全模型
 
 Plugin 的加载范围有限，安装和运行时的安全边界如下：
 
 - 不会执行命令型 plugin tools 或旧式工具运行时
 - 所有路径在解析符号链接后仍必须位于 plugin 根目录内
-- 已启用 plugin 的 MCP servers 在 `/reload` 后或新会话中启动，可随时从 `/plugins` 禁用
+- 已启用 plugin 的 MCP servers 在当前会话自动连接（新会话同样生效），可随时从 `/plugins` 禁用
 - 损坏的 manifest 或不安全路径显示在 `/plugins info <id>` 的 diagnostics 中，不影响其他会话
 
-企业管理员还可以通过操作系统级受管目录下的 `plugins/<dir>/` 下发只读的组织受管插件：同名时遮蔽用户自装插件，用户无法禁用、卸载或覆盖其 MCP server，且可通过 `policy.toml [plugins]` 限制仅允许受管插件。详见[组织受管策略](../configuration/managed-policy.md#受管插件plugins)。
+企业管理员还可以通过操作系统级受管目录下的 `plugins/<dir>/` 下发只读的组织受管插件：同名时遮蔽用户自装插件，用户无法禁用、卸载或覆盖其 MCP server，且可通过 `policy.toml [plugins]` 限制仅允许受管插件。详见[组织受管策略](../configuration/managed-policy.md#受管插件-plugins)。
 
 ## 下一步
 

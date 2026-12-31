@@ -6,7 +6,7 @@ import { bash, call, held, say } from '@moonshot-ai/testkit/model';
 import { join } from 'pathe';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { HostProcessService, IAgentLoopService, IConfigService, IEventBus, subscribeLegacyTurnEvents } from '#/index';
+import { HostProcessService, IAgentLoopService, IConfigService, IEventBus, onLoopEvent, turnOutcomeReason } from '#/index';
 
 import { createCommandRunner, execEnvServices, openTestAgent, useTestkitModel, type TestAgentContext } from '../../harness';
 
@@ -87,9 +87,9 @@ async function open(hooks: readonly Hook[]): Promise<void> {
   );
   await session.rpc.setPermission({ mode: 'auto' });
   ended = [];
-  subscribeLegacyTurnEvents(session.get(IEventBus), {
-    agentId: 'main',
-    onEvent: (event) => { if (event.type === 'turn.ended') ended.push(event.reason === 'blocked' ? event.error?.message : event.reason); },
+  onLoopEvent(session.get(IEventBus), 'turn.ended', ({ outcome }) => {
+    const reason = turnOutcomeReason(outcome);
+    ended.push(outcome.type === 'blocked' ? (outcome.cause.message ?? reason) : reason);
   });
 }
 
@@ -191,6 +191,26 @@ it('when the reply ends before the script has answered, the message waits for th
   expect(asked()).toEqual([['Start.'], ['Thanks.']]);
   expect(ended).toEqual(['completed', 'No passwords.', 'completed']);
   expect((await submitted(3)).slice(1).toSorted()).toEqual([['My password is moon.', true], ['Thanks.', true]]);
+});
+
+it.each([
+  { verdict: 'allowed', hooks: () => [hook('UserPromptSubmit')], states: ['checking', undefined], texts: [['Start.'], ['Check this.']] },
+  { verdict: 'refused', hooks: () => [hook('UserPromptSubmit', `if (/Check/.test(said)) process.exitCode = 2;`)], states: ['checking', 'refused'], texts: [['Start.']] },
+])('people are told while a script checks a steered message, and when it is $verdict', async ({ hooks, states, texts }) => {
+  await open(hooks());
+  model().script(held('reply', say('Working on it.'), 1), ...(texts.length > 1 ? [say('Sure.')] : []));
+  await session.rpc.prompt(input('Start.'));
+  await model().hold('reply').reached();
+  waiting.set(1, deferred());
+  const { prompt_id } = await session.rpc.steer(input('Check this.'));
+  const seen = [loop().queuedSteerState(prompt_id)];
+  loop().onDidChangeQueuedSteers(() => { seen.push(loop().queuedSteerState(prompt_id)); });
+  waiting.get(1)!.resolve();
+  await vi.waitFor(() => { expect(seen).toEqual(states); }, WAIT);
+  model().hold('reply').release();
+  await loop().settled();
+
+  expect(asked()).toEqual(texts);
 });
 
 it('a message taken back while the script is still checking it is never sent', async () => {

@@ -34,12 +34,12 @@ export type FontChipOrigin = 'system' | 'bundled' | 'installed' | 'manual';
 
 export const FONT_CHIP_ORIGINS: Record<
   FontChipOrigin,
-  { key: string; variant: 'neutral' | 'info' | 'success' | 'warning' }
+  { key: string; tone: 'muted' | 'warning' }
 > = {
-  system: { key: 'settings.fontOriginSystemDefault', variant: 'neutral' },
-  bundled: { key: 'settings.fontOriginBuiltIn', variant: 'info' },
-  installed: { key: 'settings.fontOriginInstalled', variant: 'success' },
-  manual: { key: 'settings.fontOriginManual', variant: 'warning' },
+  system: { key: 'settings.fontOriginSystemDefault', tone: 'muted' },
+  bundled: { key: 'settings.fontOriginBuiltIn', tone: 'muted' },
+  installed: { key: 'settings.fontOriginInstalled', tone: 'muted' },
+  manual: { key: 'settings.fontOriginManual', tone: 'warning' },
 };
 
 export function fontChipOrigin(
@@ -51,6 +51,6 @@ export function fontChipOrigin(
   if (getBundledFont(family)) return 'bundled';
   const name = family.toLowerCase();
   if (localFamilies.some((candidate) => candidate.toLowerCase() === name)) return 'installed';
-  if (localState === 'idle' || localState === 'querying') return null;
+  if (localState !== 'ready') return null;
   return 'manual';
 }

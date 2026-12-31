@@ -23,7 +23,6 @@ import {
 	type CanvasHooks,
 	type CharStyle,
 	collapseSelectionSymbol,
-	dispatchEvent,
 	Element,
 	EMPTY_RECT,
 	hooksSymbol,
@@ -42,7 +41,7 @@ import {
 	scrollMetricsSymbol,
 	takeSelection,
 } from "./element.ts";
-import { type ElementEventMap, type ListenerOptions, TuiEvent, type TuiKeyboardEvent } from "./events.ts";
+import { type ElementEventMap, type eventMapSymbol, fireEvent, TuiEvent, type TuiKeyboardEvent } from "./events.ts";
 import { TAB_WIDTH, TEXT_ATTRIBUTES } from "./text.ts";
 
 const graphemeSegmenter = getGraphemeSegmenter();
@@ -78,7 +77,7 @@ export interface OpaqueRange {
 	getBoundingClientRect(): Rect;
 }
 
-export interface TextControlEventMap<TSelf = TextControl> extends ElementEventMap<TSelf> {
+export interface TextControlEventMap<TSelf extends Element = TextControl> extends ElementEventMap<TSelf> {
 	/** Sent after a key, a paste, a cut, undo() or redo() changed the text, not after code set it. Bubbles. */
 	input: TuiEvent<TSelf, TSelf>;
 	/**
@@ -262,7 +261,7 @@ class ControlRowCells implements ParsedLine {
 	set(x: number, char: string, fg: number, bg: number, attrs: number): void {
 		this.chars[x] = char;
 		this.fg[x] = fg;
-		this.bg[x] = bg;
+		this.bg[x] = bg === 0 ? TRANSPARENT : bg;
 		this.attrs[x] = attrs;
 		this.links[x] = "";
 		this.hrefs[x] = "";
@@ -771,6 +770,7 @@ function scrollLeftWithin(layout: ControlLayout, width: number, scrollLeft: numb
  */
 export abstract class TextControl extends Element {
 	declare readonly style: TextControlStyle;
+	declare readonly [eventMapSymbol]: TextControlEventMap<this>;
 	/** @internal */
 	readonly [scrollMetricsSymbol]: ScrollMetrics = {
 		contentWidth: 0,
@@ -1098,24 +1098,8 @@ export abstract class TextControl extends Element {
 		to.push(this.captureSnapshot());
 		const valueChanged = snapshot.value !== this.rawValue;
 		this.restoreSnapshot(snapshot);
-		if (valueChanged) dispatchEvent(this, new TuiEvent("input"), true);
+		if (valueChanged) fireEvent(this, new TuiEvent("input", { bubbles: true, cancelable: false }));
 		return true;
-	}
-
-	override addEventListener<K extends keyof TextControlEventMap<this>>(
-		type: K,
-		listener: (event: TextControlEventMap<this>[K]) => void,
-		options?: ListenerOptions,
-	): void {
-		super.addEventListener(type as keyof ElementEventMap<this>, listener as never, options);
-	}
-
-	override removeEventListener<K extends keyof TextControlEventMap<this>>(
-		type: K,
-		listener: (event: TextControlEventMap<this>[K]) => void,
-		options?: { readonly capture?: boolean },
-	): void {
-		super.removeEventListener(type as keyof ElementEventMap<this>, listener as never, options);
 	}
 
 	/** @internal */
@@ -1133,7 +1117,7 @@ export abstract class TextControl extends Element {
 		this.lastEditKind = null;
 		const previous = this.rawValue;
 		this.replaceText(this.selectionStart, this.selectionEnd, clean);
-		if (this.rawValue !== previous) dispatchEvent(this, new TuiEvent("input"), true);
+		if (this.rawValue !== previous) fireEvent(this, new TuiEvent("input", { bubbles: true, cancelable: false }));
 		return true;
 	}
 
@@ -1483,7 +1467,7 @@ export abstract class TextControl extends Element {
 		this.pendingCaretReveal = false;
 		this.currentScrollTop = clamped;
 		invalidateLayout(this)?.requestRender();
-		dispatchEvent(this, new TuiEvent("scroll"), false);
+		fireEvent(this, new TuiEvent("scroll", { bubbles: false, cancelable: false }));
 		return true;
 	}
 
@@ -1723,7 +1707,7 @@ export abstract class TextControl extends Element {
 	/** Makes an edit of the user's and tells the listeners. What undo and the next edit go by has to be set before. */
 	private commitEdit(start: number, end: number, replacement: string, marks = EMPTY_MARKS): void {
 		this.replaceText(start, end, replacement, marks);
-		dispatchEvent(this, new TuiEvent("input"), true);
+		fireEvent(this, new TuiEvent("input", { bubbles: true, cancelable: false }));
 	}
 
 	/** Replaces the text between two offsets with text that has `marks` in it, and places the caret after it. */
@@ -1878,7 +1862,9 @@ export abstract class TextControl extends Element {
 			return;
 		}
 		const layout = this.getLayout(this.wrapWidthFor(shown.width));
-		if (this.scrollToCaret({ ...shown, layout })) dispatchEvent(this, new TuiEvent("scroll"), false);
+		if (this.scrollToCaret({ ...shown, layout })) {
+			fireEvent(this, new TuiEvent("scroll", { bubbles: false, cancelable: false }));
+		}
 	}
 
 	/**

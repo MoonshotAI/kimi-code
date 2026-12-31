@@ -8,7 +8,7 @@ import {
   type AppProvider,
   type KimiWebApi,
 } from '../../../src/renderer/core/api';
-import { initClientApi, resetClientApi, startKimiClient } from '../../../src/renderer/client/client';
+import { initClientApi, onToast, resetClientApi, startKimiClient } from '../../../src/renderer/client/client';
 import { authStore, configStore, modelsStore, warningsStore } from '../../../src/renderer/client/stores';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing';
 import ProvidersPanel from '../../../src/renderer/features/settings/ProvidersPanel.vue';
@@ -19,6 +19,8 @@ import {
   getByText,
   isHidden,
   msg,
+  press,
+  queryAllByText,
   queryByRole,
   queryByText,
   render,
@@ -121,16 +123,37 @@ async function fill(input: HTMLInputElement, value: string): Promise<void> {
 }
 const modelIds = () => inputs(msg('providers.modelIdPlaceholder')).map((input) => input.value);
 const contexts = () => inputs(msg('providers.modelContextPlaceholder')).map((input) => input.value);
-const notices = () => warningsStore().warnings.map(({ severity, title, message }) => [severity, title, message]);
+let barToasts: [string, string | undefined, string | undefined][] = [];
+let stopToasts: (() => void) | undefined;
+const notices = () => [
+  ...warningsStore().warnings.map(({ severity, title, message }) => [severity, title, message]),
+  ...barToasts,
+];
 const listed = () => [...host.querySelectorAll('.pp-row')].slice(1).map(textOf);
 const listRow = (name: string, type: string, count: number) =>
-  `${name} ${type} ${msg('providers.modelCount', { count })}`;
-const scrolledTo = () => textOf(vi.mocked(Element.prototype.scrollIntoView).mock.contexts.at(-1) as Element);
+  `${name} ${type} ${msg('providers.modelCount', { count }, count)}`;
+const visibleForm = (): HTMLElement =>
+  [...host.querySelectorAll<HTMLElement>('.pf')].find((el) => !isHidden(el))!;
+const sourceSelect = () => getByRole(host, 'combobox', { name: msg('providers.fieldSource') });
 async function chooseType(name: string): Promise<void> {
-  getByRole(host, 'combobox').click();
+  getByRole(visibleForm(), 'combobox').click();
   await settle();
   getByRole(document.body, 'option', { name: msg(name) }).click();
   await settle();
+}
+async function chooseSource(label: string): Promise<void> {
+  sourceSelect().click();
+  await settle();
+  getByRole(document.body, 'option', { name: label }).click();
+  await settle(8);
+}
+async function sourceOptions(): Promise<string[]> {
+  sourceSelect().click();
+  await settle();
+  const labels = [...document.body.querySelectorAll('[role="option"]')].map(textOf);
+  press(sourceSelect(), 'Escape');
+  await settle();
+  return labels;
 }
 
 beforeEach(() => {
@@ -139,6 +162,12 @@ beforeEach(() => {
   models = {};
   listCatalogProviders.mockResolvedValue([]);
   warningsStore().resetWarnings();
+  barToasts = [];
+  stopToasts = onToast((event) => {
+    if (event.type !== 'show' || event.options === undefined) return;
+    const { tone = 'info', title, message } = event.options;
+    barToasts.push([tone === 'danger' ? 'error' : tone, title, message]);
+  });
   authStore().resetAuth();
   modelsStore().catalogProviders = [];
   modelsStore().catalogState = 'idle';
@@ -147,6 +176,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  stopToasts?.();
   cleanup();
   stopClient?.();
   resetClientApi();
@@ -159,17 +189,16 @@ describe('adding a model service by hand', () => {
     providers = [saved('My gateway')];
     await open();
     await click(msg('providers.addProvider'));
-    await click(msg('providers.chipManual'));
+    await chooseSource(msg('providers.chipManual'));
   });
 
   it('asks for each missing piece, keeps the form when the server refuses and lists the service once added', async () => {
     const save = async (error: string) => {
       await click(msg('providers.save'));
-      getByText(host, msg(`providers.error.${error}`));
+      expect(queryAllByText(host, msg(`providers.error.${error}`))).toHaveLength(1);
     };
     await save('nameRequired');
     await fill(field('providers.fieldId'), 'My gateway!');
-    getByText(host, 'My gateway-2');
     await save('apiKeyRequired');
     await fill(field('providers.fieldApiKey'), ' sk-1 ');
     await save('baseUrlRequired');
@@ -184,15 +213,16 @@ describe('adding a model service by hand', () => {
 
     addProvider.mockRejectedValueOnce(new Error('The key was rejected'));
     await click(msg('providers.save'));
-    getByText(host, 'The key was rejected');
-    expect(scrolledTo()).toBe('The key was rejected');
+    expect(notices()).toEqual([['error', 'The key was rejected', undefined]]);
+    barToasts = [];
     expect(field('providers.fieldApiKey').value).toBe(' sk-1 ');
-    expect(notices()).toEqual([]);
 
     await click(msg('providers.save'));
+    const addedId = addProvider.mock.calls.at(-1)?.[0].id;
+    expect(addedId).toMatch(/^My gateway-[\da-f]{8}$/);
     expect(addProvider.mock.calls.at(-1)).toEqual([
       {
-        id: 'My gateway-2',
+        id: addedId,
         displayName: 'My gateway!',
         type: 'openai',
         apiKey: 'sk-1',
@@ -204,23 +234,8 @@ describe('adding a model service by hand', () => {
     expect(listed()).toEqual([listRow('My gateway', 'openai', 0), listRow('My gateway!', 'openai', 1)]);
   });
 
-  it('keeps an ID the user typed when the name changes, and refuses one with a slash', async () => {
-    await fill(field('providers.fieldId'), 'Team');
-    await click(msg('providers.editProviderId'));
-    const id = [...host.querySelectorAll('input')].find((input) => !isHidden(input) && input.value === 'Team' && input.placeholder === '')!;
-    await fill(id, 'team/one');
-    await fill(field('providers.fieldId'), 'Team two');
-    expect(id.value).toBe('team/one');
-    await click(msg('providers.save'));
-    getByText(host, msg('providers.error.idInvalid'));
-    await fill(id, 'team-one');
-    await fill(field('providers.fieldApiKey'), 'sk-1');
-    await fill(field('providers.fieldBaseUrl'), 'https://gate.example.test');
-    await fill(inputs(msg('providers.modelIdPlaceholder'))[0]!, 'gate-1');
-    await fill(inputs(msg('providers.modelContextPlaceholder'))[0]!, '9');
-    await click(msg('providers.save'));
-    expect(addProvider.mock.calls.map(([input]) => [input.id, input.displayName])).toEqual([['team-one', 'Team two']]);
-  });
+
+
 
   it('drops the /v1 of the address for Anthropic and cannot list the models of Vertex AI', async () => {
     expect(button(msg('providers.fetchModels.button')).disabled).toBe(true);
@@ -300,8 +315,6 @@ describe('adding a model service by hand', () => {
 });
 
 describe('adding a well-known model service', () => {
-  const chips = () => [...host.querySelectorAll('.ap-chip')].map(textOf);
-
   it('offers the services in the directory, fills one in and imports it with only a key', async () => {
     listCatalogProviders.mockResolvedValue([
       catalogEntry('deepseek', 'DeepSeek'),
@@ -309,7 +322,7 @@ describe('adding a well-known model service', () => {
     ]);
     await open();
     await click(msg('providers.addProvider'));
-    expect(chips()).toEqual([
+    expect(await sourceOptions()).toEqual([
       'DeepSeek',
       'MiniMax Token Plan (minimax.io)',
       msg('providers.catalog.sourceCatalog'),
@@ -320,22 +333,21 @@ describe('adding a well-known model service', () => {
     expect(field('providers.fieldBaseUrl').value).toBe('https://deepseek.example.test/v1');
     expect(modelIds()).toEqual(['deepseek-large', 'deepseek-small']);
 
-    await click(msg('providers.chipManual'));
+    await chooseSource(msg('providers.chipManual'));
     expect(field('providers.fieldId').value).toBe('');
-    await click('MiniMax Token Plan (minimax.io)');
+    await chooseSource('MiniMax Token Plan (minimax.io)');
     expect(field('providers.fieldId').value).toBe('MiniMax Token Plan (minimax.io)');
     expect(modelIds()).toEqual(['minimax-coding-plan-large', 'minimax-coding-plan-small']);
-    getByText(host, 'MiniMax Token Plan');
     importCatalogProvider.mockRejectedValueOnce(new Error('No access to this plan'));
     await fill(field('providers.fieldApiKey'), 'sk-mm');
     await click(msg('providers.save'));
-    getByText(host, 'No access to this plan');
+    expect(notices()).toEqual([['error', 'No access to this plan', undefined]]);
+    barToasts = [];
     await click(msg('providers.save'));
     expect(importCatalogProvider.mock.calls.at(-1)).toEqual([
       {
         catalogId: 'minimax-coding-plan',
         apiKey: 'sk-mm',
-        id: 'MiniMax Token Plan',
         displayName: 'MiniMax Token Plan (minimax.io)',
       },
     ]);
@@ -346,21 +358,21 @@ describe('adding a well-known model service', () => {
 
   it('changes the name of a service that is added again only when the user typed one', async () => {
     listCatalogProviders.mockResolvedValue([catalogEntry('minimax-coding-plan', 'MiniMax Token Plan (minimax.io)')]);
-    providers = [saved('MiniMax Token Plan', { displayName: 'Work plan' })];
+    providers = [saved('minimax-coding-plan', { displayName: 'Work plan' })];
     await open();
     await click(msg('providers.addProvider'));
     await fill(field('providers.fieldApiKey'), 'sk-mm');
     await click(msg('providers.save'));
-    expect(importCatalogProvider.mock.calls).toEqual([
-      [{ catalogId: 'minimax-coding-plan', apiKey: 'sk-mm', id: 'MiniMax Token Plan' }],
-    ]);
-    for (const [name, sent] of [['Team plan', 'Team plan'], ['MiniMax Token Plan', '']] as const) {
+    expect(importCatalogProvider.mock.calls[0]?.[0]).toMatchObject({ catalogId: 'minimax-coding-plan', apiKey: 'sk-mm' });
+    expect(importCatalogProvider.mock.calls[0]?.[0].id).toMatch(/^minimax-coding-plan-[\da-f]{8}$/);
+    for (const [name, sent] of [['Team plan', 'Team plan'], ['MiniMax Token Plan', 'MiniMax Token Plan']] as const) {
       await click(msg('providers.addProvider'));
-      await click('MiniMax Token Plan (minimax.io)');
+      await chooseSource('MiniMax Token Plan (minimax.io)');
       await fill(field('providers.fieldId'), name);
       await fill(field('providers.fieldApiKey'), 'sk-mm');
       await click(msg('providers.save'));
-      expect(importCatalogProvider.mock.lastCall![0]).toMatchObject({ id: 'MiniMax Token Plan', displayName: sent });
+      expect(importCatalogProvider.mock.lastCall![0].id).toMatch(/^minimax-coding-plan-[\da-f]{8}$/);
+      expect(importCatalogProvider.mock.lastCall![0]).toMatchObject({ displayName: sent });
     }
   });
 
@@ -369,7 +381,7 @@ describe('adding a well-known model service', () => {
     listCatalogProviders.mockReturnValue(new Promise((resolve) => (arrive = resolve)));
     await open();
     await click(msg('providers.addProvider'));
-    await click(msg('providers.presets.minimaxIntl.name'));
+    await chooseSource(msg('providers.presets.minimaxIntl.name'));
     await fill(field('providers.fieldId'), 'Team plan');
     arrive([
       catalogEntry('kimi-for-coding', 'Kimi For Coding'),
@@ -379,11 +391,11 @@ describe('adding a well-known model service', () => {
     expect(modelIds()).toEqual(['minimax-coding-plan-large', 'minimax-coding-plan-small']);
     expect(field('providers.fieldId').value).toBe('Team plan');
     expect(field('providers.fieldBaseUrl').value).toBe('https://minimax-coding-plan.example.test/v1');
-    expect(textOf(getByRole(host, 'combobox'))).toBe(msg('providers.types.anthropic'));
+    expect(textOf(getByRole(visibleForm(), 'combobox'))).toBe(msg('providers.types.anthropic'));
     await fill(field('providers.fieldApiKey'), 'sk-mm');
     await click(msg('providers.save'));
     expect(importCatalogProvider.mock.calls).toEqual([
-      [{ catalogId: 'minimax-coding-plan', apiKey: 'sk-mm', id: 'MiniMax Token Plan', displayName: 'Team plan' }],
+      [{ catalogId: 'minimax-coding-plan', apiKey: 'sk-mm', displayName: 'Team plan' }],
     ]);
   });
 
@@ -392,12 +404,14 @@ describe('adding a well-known model service', () => {
     listCatalogProviders.mockReturnValue(new Promise((resolve) => (arrive = resolve)));
     await open();
     await click(msg('providers.addProvider'));
-    await click(msg('providers.presets.minimaxIntl.name'));
+    await chooseSource(msg('providers.presets.minimaxIntl.name'));
     expect(field('providers.fieldId').value).toBe(msg('providers.presets.minimaxIntl.name'));
     arrive([catalogEntry('minimax-coding-plan', 'MiniMax Token Plan (minimax.io)')]);
     await settle(8);
     expect(field('providers.fieldId').value).toBe('MiniMax Token Plan (minimax.io)');
-    getByText(host, 'MiniMax Token Plan');
+    await fill(field('providers.fieldApiKey'), 'sk-mm');
+    await click(msg('providers.save'));
+    expect(importCatalogProvider.mock.calls.at(-1)?.[0]).toMatchObject({ catalogId: 'minimax-coding-plan' });
   });
 
   it('leaves the form alone when the directory arrives after the user typed an address', async () => {
@@ -425,20 +439,12 @@ describe('adding a well-known model service', () => {
     await click(msg('providers.save'));
     expect(importCatalogProvider).not.toHaveBeenCalled();
     expect(addProvider.mock.calls).toEqual([
-      [expect.objectContaining({ id: 'Kimi For Coding', type: 'kimi', baseUrl: 'https://api.kimi.com/coding/v1' })],
+      [expect.objectContaining({ id: 'kimi-for-coding', type: 'kimi', baseUrl: 'https://api.kimi.com/coding/v1' })],
     ]);
   });
 
   it.each<[string, () => Promise<unknown>, object]>([
     ['type', () => chooseType('providers.types.openai_responses'), { type: 'openai_responses' }],
-    [
-      'ID',
-      async () => {
-        await click(msg('providers.editProviderId'));
-        await fill([...host.querySelectorAll('input')].filter((input) => input.value === 'DeepSeek')[1]!, 'deepseek-work');
-      },
-      { id: 'deepseek-work' },
-    ],
     [
       'context size of a model',
       () => fill(inputs(msg('providers.modelContextPlaceholder'))[0]!, '64000'),
@@ -457,7 +463,7 @@ describe('adding a well-known model service', () => {
     await change();
     await click(msg('providers.save'));
     expect(importCatalogProvider).not.toHaveBeenCalled();
-    expect(addProvider.mock.calls).toEqual([[expect.objectContaining({ id: 'DeepSeek', apiKey: 'sk-ds', ...sent })]]);
+    expect(addProvider.mock.calls).toEqual([[expect.objectContaining({ id: 'deepseek', apiKey: 'sk-ds', ...sent })]]);
   });
 
   it('sends the whole form once the user changed the address', async () => {
@@ -468,11 +474,12 @@ describe('adding a well-known model service', () => {
     await fill(field('providers.fieldBaseUrl'), 'https://proxy.example.test/v1');
     addProvider.mockRejectedValueOnce(new Error('Already exists'));
     await click(msg('providers.save'));
-    getByText(host, 'Already exists');
+    expect(notices()).toEqual([['error', 'Already exists', undefined]]);
+    barToasts = [];
     await click(msg('providers.save'));
     expect(importCatalogProvider).not.toHaveBeenCalled();
     expect(addProvider.mock.calls.at(-1)![0]).toMatchObject({
-      id: 'DeepSeek',
+      id: 'deepseek',
       type: 'openai',
       apiKey: 'sk-ds',
       baseUrl: 'https://proxy.example.test/v1',
@@ -488,15 +495,15 @@ describe('adding a well-known model service', () => {
     listCatalogProviders.mockRejectedValue(new DaemonApiError({ code: 50001, msg: 'offline', requestId: 'r1' }));
     await open();
     await click(msg('providers.addProvider'));
-    expect(chips()).toHaveLength(12);
+    expect(await sourceOptions()).toHaveLength(12);
     getByText(host, msg('providers.catalog.loadError'));
     listCatalogProviders.mockResolvedValue([catalogEntry('acme', 'Acme AI')]);
     await click(msg('providers.catalog.retry'));
-    expect(chips()).toEqual([msg('providers.catalog.sourceCatalog'), 'api.json', msg('providers.chipManual')]);
+    expect(await sourceOptions()).toEqual([msg('providers.catalog.sourceCatalog'), 'api.json', msg('providers.chipManual')]);
     expect(field('providers.fieldId').value).toBe('');
     expect(modelIds()).toEqual(['']);
 
-    await click(msg('providers.catalog.sourceCatalog'));
+    await chooseSource(msg('providers.catalog.sourceCatalog'));
     getByText(host, msg('providers.catalog.loadError'));
     await click(msg('providers.catalog.retry'));
     getByText(host, 'Acme AI');
@@ -506,9 +513,9 @@ describe('adding a well-known model service', () => {
     listCatalogProviders.mockRejectedValue(new DaemonApiError({ code: undefined, msg: 'Not Found', requestId: 'r1' }));
     await open();
     await click(msg('providers.addProvider'));
-    expect(chips()).not.toContain(msg('providers.catalog.sourceCatalog'));
-    expect(chips()).toContain(msg('providers.chipManual'));
-    await click(msg('settings.plugins.back'));
+    expect(await sourceOptions()).not.toContain(msg('providers.catalog.sourceCatalog'));
+    expect(await sourceOptions()).toContain(msg('providers.chipManual'));
+    await click(msg('settings.backTo', { page: msg('settings.tabs.providers') }));
     getByText(host, msg('providers.emptyCustom'));
     expect(addProvider).not.toHaveBeenCalled();
   });
@@ -528,37 +535,48 @@ describe('importing from the directory', () => {
     providers = [saved('acme', { displayName: 'My Acme' })];
     await open();
     await click(msg('providers.addProvider'));
-    await click(msg('providers.catalog.sourceCatalog'));
+    await chooseSource(msg('providers.catalog.sourceCatalog'));
   });
 
-  it('finds services by name or ID and says why some cannot be imported', async () => {
-    const names = () => [...host.querySelectorAll('.ap-entry')].map(textOf);
+  it('finds services by name or ID, highlights matches and groups the ones that cannot be imported', async () => {
+    const names = () => [...host.querySelectorAll('.ap-row')].map(textOf);
     expect(names()).toEqual([
-      `Acme AI openai ${msg('providers.modelCount', { count: 2 })}`,
-      `Kimi For Coding kimi ${msg('providers.modelCount', { count: 2 })}`,
-      `Closed Cloud openai ${msg('providers.catalog.rejectReason.proprietary-sdk')}`,
-      `Odd Cloud openai ${msg('providers.catalog.rejected')}`,
-      `Silent Cloud openai ${msg('providers.catalog.rejected')}`,
+      `Acme AI ${msg('providers.modelCount', { count: 2 })}`,
+      `Kimi For Coding ${msg('providers.modelCount', { count: 2 })}`,
+      `Closed Cloud ${msg('providers.catalog.rejectReason.proprietary-sdk')}`,
+      `Odd Cloud ${msg('providers.catalog.rejected')}`,
+      `Silent Cloud ${msg('providers.catalog.rejected')}`,
     ]);
+    const rejected = host.querySelector('.ap-rejected')!;
+    expect(textOf(rejected.querySelector('.ap-rejected-title'))).toBe(msg('providers.catalog.rejected'));
+    const rejectedRows = [...rejected.querySelectorAll<HTMLElement>('.ap-row')];
+    expect(rejectedRows.map(textOf)).toEqual([
+      `Closed Cloud ${msg('providers.catalog.rejectReason.proprietary-sdk')}`,
+      `Odd Cloud ${msg('providers.catalog.rejected')}`,
+      `Silent Cloud ${msg('providers.catalog.rejected')}`,
+    ]);
+    for (const el of rejectedRows) expect(el.getAttribute('role')).toBeNull();
+    rejectedRows[0]!.click();
+    await settle();
+    expect(queryByRole(host, 'button', { name: msg('providers.catalog.importAction') })).toBeNull();
+
     await fill(search(), ' ODD ');
     expect(names()).toHaveLength(1);
-    expect(getByRole(host, 'button', { name: containing('Odd Cloud') }).hasAttribute('disabled')).toBe(true);
+    expect(queryByRole(host, 'button', { name: containing('Odd Cloud') })).toBeNull();
     await fill(search(), 'cloud');
     expect(names()).toHaveLength(3);
+    expect([...host.querySelectorAll('.ap-match')].map(textOf)).toEqual(['Cloud', 'Cloud', 'Cloud']);
     await fill(search(), 'for-coding');
     expect(names()).toEqual([expect.stringContaining('Kimi For Coding')]);
     await fill(search(), 'nothing like it');
     getByText(host, msg('providers.catalog.empty'));
+    getByText(host, msg('providers.catalog.emptyHint'));
   });
 
-  it('warns before replacing a service with the same ID and asks for the address it needs', async () => {
+  it('gives a colliding directory import a fresh suffixed ID without warning and asks for the address it needs', async () => {
     row('Acme AI').click();
     await settle();
-    expect(queryByText(host, containing('already uses this ID'))).toBeNull();
-    await click(msg('providers.editProviderId'));
-    const id = [...host.querySelectorAll('input')].filter((input) => !isHidden(input) && input.value === 'Acme AI')[1]!;
-    await fill(id, 'acme');
-    getByText(host, msg('providers.catalog.overwriteWarning', { name: 'My Acme' }));
+    expect(host.querySelector('.inline-notice--warning')).toBeNull();
     await fill(field('providers.fieldApiKey'), 'sk-acme');
     expect(field('providers.fieldApiKey').type).toBe('password');
     await click(msg('providers.showApiKey'));
@@ -569,10 +587,10 @@ describe('importing from the directory', () => {
 
     await fill(field('providers.fieldBaseUrl'), 'https://acme.example.test');
     await click(msg('providers.catalog.importAction'));
-    expect(importCatalogProvider.mock.calls).toEqual([
-      [{ catalogId: 'acme', apiKey: 'sk-acme', baseUrl: 'https://acme.example.test' }],
-    ]);
-    expect(listed()).toEqual([listRow('acme', 'openai', 0)]);
+    const sent = importCatalogProvider.mock.calls[0]?.[0];
+    expect(sent).toMatchObject({ catalogId: 'acme', apiKey: 'sk-acme', baseUrl: 'https://acme.example.test' });
+    expect(sent?.id).toMatch(/^acme-[\da-f]{8}$/);
+    expect(listed()).toEqual([listRow('My Acme', 'openai', 0), listRow('Acme AI', 'openai', 0)]);
   });
 
   it('goes back to the list without importing', async () => {
@@ -580,12 +598,13 @@ describe('importing from the directory', () => {
     await settle();
     await click(msg('providers.catalog.importAction'));
     getByText(host, msg('providers.error.apiKeyRequired'));
-    row('Kimi For Coding kimi').click();
+    await click(msg('providers.addProvider'));
+    row('Kimi For Coding').click();
     await settle();
     expect(queryByText(host, msg('providers.error.apiKeyRequired'))).toBeNull();
     await click(msg('providers.catalog.importAction'));
     getByText(host, msg('providers.error.apiKeyRequired'));
-    await click(msg('providers.catalog.backToList'));
+    await click(msg('providers.addProvider'));
     expect(queryByRole(host, 'button', { name: msg('providers.catalog.importAction') })).toBeNull();
     row('Acme AI').click();
     await settle();
@@ -594,7 +613,7 @@ describe('importing from the directory', () => {
   });
 
   it('connects the Kimi coding plan to its own address', async () => {
-    row('Kimi For Coding kimi').click();
+    row('Kimi For Coding').click();
     await settle();
     expect(field('providers.fieldBaseUrl').value).toBe('https://api.kimi.com/coding/v1');
     await fill(field('providers.fieldApiKey'), 'sk-kimi');
@@ -614,7 +633,7 @@ describe('importing from the directory', () => {
     getByText(host, 'Plan expired');
     await click(msg('providers.catalog.importAction'));
     expect(addProvider.mock.calls.at(-1)![0]).toMatchObject({
-      id: 'Kimi For Coding',
+      id: 'kimi-for-coding',
       type: 'kimi',
       apiKey: 'sk-kimi',
       baseUrl: 'https://api.kimi.com/coding/v1',
@@ -638,7 +657,7 @@ describe('importing from the directory', () => {
     await click(msg('providers.catalog.importAction'));
     getByText(host, 'Config is read-only');
     expect(updateProvider.mock.calls[0]).toEqual([
-      'Acme AI',
+      expect.stringMatching(/^acme-[\da-f]{8}$/),
       { type: 'openai', models: [expect.objectContaining({ model: 'acme-small' })] },
     ]);
     expect(notices()).toEqual([]);
@@ -665,7 +684,7 @@ describe('changing a saved model service', () => {
     row('Alpha Cloud').click();
     await settle();
     expect(modelIds()).toEqual(['a1', 'a2']);
-    expect(queryByRole(host, 'button', { name: msg('providers.editProviderId') })).toBeNull();
+    expect(visibleForm().querySelector('.pid')).toBeNull();
     const key = field('providers.fieldApiKey');
     expect([key.value, key.type]).toEqual(['key-of-alpha', 'password']);
     await click(msg('providers.showApiKey'));
@@ -676,7 +695,8 @@ describe('changing a saved model service', () => {
     await fill(key, 'sk-new');
     updateProvider.mockRejectedValueOnce(new Error('Config is read-only'));
     await click(msg('providers.save'));
-    getByText(host, 'Config is read-only');
+    expect(notices()).toEqual([['error', 'Config is read-only', undefined]]);
+    barToasts = [];
     await click(msg('providers.save'));
     expect(updateProvider.mock.calls.at(-1)).toEqual([
       'alpha',
@@ -696,7 +716,7 @@ describe('changing a saved model service', () => {
   });
 
   it('leaves the service as it was on Cancel and on Back', async () => {
-    for (const leave of [msg('common.cancel'), msg('settings.plugins.back')]) {
+    for (const leave of [msg('common.cancel'), msg('settings.backTo', { page: msg('settings.tabs.providers') })]) {
       row('Alpha Cloud').click();
       await settle();
       expect(field('providers.fieldId').value).toBe('Alpha Cloud');
@@ -708,22 +728,28 @@ describe('changing a saved model service', () => {
   });
 
   it('asks before deleting, keeps the service when the server refuses and removes only that one', async () => {
+    const confirmDialog = () => getByRole(document.body, 'dialog', { name: msg('providers.deleteProvider') });
+    const pressConfirm = async (name: string) => {
+      (getByRole(confirmDialog(), 'button', { name }) as HTMLButtonElement).click();
+      await settle(8);
+    };
     row('Alpha Cloud').click();
     await settle();
     await click(msg('providers.deleteProvider'));
-    getByText(host, msg('providers.deleteConfirm', { id: 'Alpha Cloud', count: 2 }));
-    await click(msg('common.cancel'));
+    getByText(confirmDialog(), msg('providers.deleteConfirm', { id: 'Alpha Cloud', count: 2 }));
+    await pressConfirm(msg('common.cancel'));
+    expect(queryByRole(document.body, 'dialog', { name: msg('providers.deleteProvider') })).toBeNull();
     expect(deleteProvider).not.toHaveBeenCalled();
 
     deleteProvider.mockRejectedValueOnce(new DaemonApiError({ code: 40901, msg: 'In use by a running session', requestId: 'r1' }));
     await click(msg('providers.deleteProvider'));
-    await click(msg('providers.deleteConfirmYes'));
+    await pressConfirm(msg('providers.deleteConfirmYes'));
     expect(notices()).toEqual([['error', expect.any(String), expect.stringContaining('In use by a running session')]]);
-    expect(queryByText(host, msg('providers.deleteConfirm', { id: 'Alpha Cloud', count: 2 }))).toBeNull();
+    expect(queryByRole(document.body, 'dialog', { name: msg('providers.deleteProvider') })).toBeNull();
     expect(field('providers.fieldId').value).toBe('Alpha Cloud');
 
     await click(msg('providers.deleteProvider'));
-    await click(msg('providers.deleteConfirmYes'));
+    await pressConfirm(msg('providers.deleteConfirmYes'));
     expect(deleteProvider.mock.calls).toEqual([['alpha'], ['alpha']]);
     expect(queryByRole(host, 'button', { name: containing('Alpha Cloud') })).toBeNull();
     row('zeta');
@@ -758,7 +784,7 @@ it('asks for no models when the user leaves the service before its key arrived',
   getProvider.mockReturnValueOnce(new Promise((resolve) => { arrive = resolve; }));
   await click(msg('providers.fetchModels.button'));
   expect(getProvider.mock.calls.map(([id]) => id)).toEqual(['zeta', 'zeta']);
-  await click(msg('settings.plugins.back'));
+  await click(msg('settings.backTo', { page: msg('settings.tabs.providers') }));
   row('zeta');
   arrive({ ...saved('zeta'), apiKey: 'key-of-zeta' });
   await settle(8);
@@ -820,7 +846,7 @@ describe('the Kimi subscription', () => {
     authStore().managedUserInfo = { ...authStore().managedUserInfo!, nickname: '' };
     await settle();
     getByText(host, 'kim@example.test');
-    expect([...host.querySelectorAll('.mpv-chip')].map(textOf)).toEqual(['k3 1M', 'k2 256K', 'tiny 500', 'bare']);
+    expect([...host.querySelectorAll('.settings-model-chip')].map(textOf)).toEqual(['k3 1M', 'k2 256k', 'tiny 500', 'bare']);
 
     let finish = () => {};
     refreshOAuthProviderModels.mockImplementationOnce(async () => {
@@ -849,7 +875,7 @@ describe('the Kimi subscription', () => {
     expect(queryByText(host, msg('providers.managedBadge'))).toBeNull();
     await click(msg('providers.loginAction'));
     expect(login).toHaveBeenCalledOnce();
-    await click(msg('settings.plugins.back'));
+    await click(msg('settings.backTo', { page: msg('settings.tabs.providers') }));
     getByText(host, msg('providers.groupCustom'));
   });
 });

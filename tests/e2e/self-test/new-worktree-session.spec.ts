@@ -27,9 +27,10 @@ selfTest('newWorktreeSession', {
   },
   negative: {
     'fails when the workspace is not a Git repository': {
+      outsideGit: 'The case needs a workspace that is not a repository.',
       run: async ({ product, model, workspace }) => {
         await expect(product.newWorktreeSession()).rejects.toThrow(/cannot create a worktree here: .*not (?:inside )?a [Gg]it repository/);
-        await expect(workspace.worktrees()).rejects.toThrow('make the workspace a repository with the git option');
+        await expect(workspace.worktrees()).rejects.toThrow('drop the outsideGit option');
         model.script(say('The local answer.'));
         await product.send('Stay in the local folder.');
         await product.waitIdle();

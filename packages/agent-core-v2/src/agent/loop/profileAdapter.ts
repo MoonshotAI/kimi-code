@@ -29,10 +29,12 @@ import {
   type ResolvedAgentProfile,
   type SystemPromptContext,
 } from '#/agent/profile/profile';
-import type { LoopJournalSnapshot } from './journal';
+import { reduceProfileBindingFrames } from '#/agent/profile/profileReducer';
+import type { Decoded1x } from '#/wire/v1x/index';
 
 export class AgentLoopProfileAdapter implements EffectiveProfileReader {
   private state: { readonly profile?: ProfileBindingSnapshot; readonly bound: boolean } = { bound: false };
+  private initialModelBinding: Promise<void> | undefined;
   private activeToolNamesOverlay: readonly string[] | undefined;
 
   constructor(
@@ -42,7 +44,7 @@ export class AgentLoopProfileAdapter implements EffectiveProfileReader {
     private readonly discovery: IProviderDiscoveryService,
     private readonly catalog: ISessionAgentProfileCatalog,
     private readonly telemetry: ITelemetryService,
-    private readonly systemPromptChanged: (value: string) => void,
+    private readonly profileChanged: (systemPrompt: string, toolDescriptions?: ReadonlyMap<string, string>) => void,
     private readonly requesterInvalidated: () => void,
   ) {}
 
@@ -113,12 +115,14 @@ export class AgentLoopProfileAdapter implements EffectiveProfileReader {
   }
 
   async setProfile(profile: ProfileBindingSnapshot): Promise<void> {
+    const toolDescriptions = this.state.profile?.profileName === undefined ? profile.toolDescriptions : undefined;
     const event = new ProfileBind({
       agentId: this.scopeContext.agentId,
       modelAlias: profile.modelAlias,
       profileName: profile.profileName,
       thinkingEffort: profile.thinkingLevel,
       systemPrompt: profile.systemPrompt,
+      ...(toolDescriptions === undefined ? {} : { toolDescriptions: Object.fromEntries(toolDescriptions) }),
       environmentDisclosure: profile.environmentDisclosure,
       renderGeneration: profile.renderGeneration,
       agentsMdPaths: profile.agentsMdPaths,
@@ -128,7 +132,7 @@ export class AgentLoopProfileAdapter implements EffectiveProfileReader {
     });
     const dispatched = this.dispatcher.dispatch(event);
     this.state = { profile: reduceLoopProfileBind(this.state.profile, event), bound: true };
-    this.systemPromptChanged(this.getSystemPrompt());
+    this.profileChanged(this.getSystemPrompt(), toolDescriptions);
     this.requesterInvalidated();
     this.profile.afterConfigDispatch({
       modelAlias: profile.modelAlias,
@@ -179,7 +183,7 @@ export class AgentLoopProfileAdapter implements EffectiveProfileReader {
         profile: reduceLoopActiveTools(this.snapshot(), plan.tools instanceof ToolsSetActiveTools ? plan.tools.names : undefined),
       };
     }
-    this.systemPromptChanged(this.getSystemPrompt());
+    this.profileChanged(this.getSystemPrompt());
     this.requesterInvalidated();
     if (plan.config !== undefined) {
       const { activeToolNames: _activeToolNames, ...configChanged } = changed;
@@ -188,9 +192,16 @@ export class AgentLoopProfileAdapter implements EffectiveProfileReader {
   }
 
   async setModel(alias: string): Promise<ProfileSetModelResult> {
+    while (this.initialModelBinding !== undefined) await this.initialModelBinding;
     const result = this.profile.resolveModel(alias);
     if (this.state.profile?.profileName === undefined) {
-      await this.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: alias });
+      const binding = this.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: alias });
+      this.initialModelBinding = binding.catch(() => undefined);
+      try {
+        await binding;
+      } finally {
+        this.initialModelBinding = undefined;
+      }
       this.telemetry.track2('model_switch', { model: alias });
     } else if (this.state.profile.modelAlias !== alias) {
       this.update({ modelAlias: alias });
@@ -230,8 +241,9 @@ export class AgentLoopProfileAdapter implements EffectiveProfileReader {
     if (snapshot !== undefined) await this.setProfile(snapshot);
   }
 
-  restore(snapshot: LoopJournalSnapshot): void {
-    this.state = { profile: snapshot.profile, bound: snapshot.profileBound };
+  restore(decoded: Decoded1x): void {
+    const { profile, bound } = reduceProfileBindingFrames(decoded.frames);
+    this.state = { ...(profile === undefined ? {} : { profile }), bound };
     this.requesterInvalidated();
   }
 

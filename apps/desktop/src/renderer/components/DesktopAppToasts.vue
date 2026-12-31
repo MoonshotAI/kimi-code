@@ -26,6 +26,7 @@ const usesNativeToastSurface = computed(() => nativeBridge !== null && !isMobile
 function isNativeEligible(item: AppToastGroupItem): boolean {
   const { options } = item;
   if (options.body !== undefined) return false;
+  if (options.sourceIconUrl !== undefined || options.sourceIconName !== undefined) return false;
   if ((options.actions?.length ?? 0) > BROWSER_TOAST_MAX_ACTIONS) return false;
   if (options.copyLink !== undefined && options.copyLink.url.length > BROWSER_TOAST_MAX_COPY_URL) return false;
   return true;
@@ -49,12 +50,17 @@ const partitionedGroups = computed(() =>
   }),
 );
 
+function toBrowserToastItem({ key, options }: AppToastGroupItem) {
+  const { tone, ...rest } = options;
+  return normalizeBrowserToastItem(key, { ...rest, ...(tone === undefined ? {} : { variant: tone }) });
+}
+
 const nativeGroups = computed<BrowserToastGroup[]>(() =>
   partitionedGroups.value
     .filter((group) => group.nativeItems.length > 0)
     .map((group) => ({
       position: group.position,
-      items: group.nativeItems.map((item) => normalizeBrowserToastItem(item.key, item.options)),
+      items: group.nativeItems.map(toBrowserToastItem),
     })),
 );
 

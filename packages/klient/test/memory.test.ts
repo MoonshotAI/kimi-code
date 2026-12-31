@@ -5,16 +5,19 @@ import {
   IAgentLifecycleService,
   IEventBus,
   IProjectService,
+  resumeSessionById,
 } from '@moonshot-ai/agent-core-v2';
+import { AgentLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
-import { TurnPrompt } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import { ContextAppendMessage } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextFoldEvents';
 import { IConfigService } from '@moonshot-ai/agent-core-v2/app/config/config';
 import { ISessionEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
+import { EventBusService } from '@moonshot-ai/agent-core-v2/app/event/eventBusService';
 import { removeDirectory, startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
 
 import { defineKlientConformance } from './helpers/conformance.js';
 import { createKlient } from '../src/transports/memory/index.js';
-import { createMemoryDispatcher } from '../src/transports/memory/dispatcher.js';
+import { createMemoryDispatcher, wireClone } from '../src/transports/memory/dispatcher.js';
 import { RPCError } from '../src/core/errors.js';
 import { makeEngine } from './helpers/engine.js';
 
@@ -37,6 +40,76 @@ defineKlientConformance('memory', async () => {
 });
 
 describe('memory dispatcher specifics', () => {
+  it('passes canonical loop frames and core turn facts through without v1 turn projection', async () => {
+    const { homeDir, app } = await makeEngine();
+    const dispatcher = createMemoryDispatcher(app);
+    const created = await dispatcher.call({}, 'sessionManager', 'create', [{ workDir: process.cwd() }]) as { id: string };
+    const sessionId = created.id;
+    await resumeSessionById(app.accessor, sessionId);
+    const events: Array<Record<string, unknown>> = [];
+    const subscribeAgentSpy = vi.spyOn(EventBusService.prototype, 'subscribeAgent');
+    const sub = dispatcher.listen({ sessionId, agentId: 'main' }, { kind: 'stream', name: 'events' }, (event) => {
+      events.push(event as Record<string, unknown>);
+    });
+    try {
+      await vi.waitFor(() => {
+        const live = getLiveSessionById(app.accessor, sessionId);
+        expect(live?.accessor.get(IAgentLifecycleService).handleOf('main')).toBeDefined();
+        expect(subscribeAgentSpy.mock.calls.some(([agent, typeOrHandler]) => agent.agentId === 'main' && typeof typeOrHandler === 'function')).toBe(true);
+      });
+      const main = getLiveSessionById(app.accessor, sessionId)!.accessor.get(IAgentLifecycleService).handleOf('main')!;
+      const bus = main.accessor.get(IEventBus);
+      const resumed = {
+        role: 'user' as const,
+        content: [{ type: 'text' as const, text: 'resume me' }],
+        attributes: { promptId: 'p-resume', origin: { kind: 'system_trigger' as const, name: 'stop_hook' } },
+      };
+      const turns: Record<number, NonNullable<AgentLoopEvent['turn']>> = {
+        3: {
+          id: 3, kind: 'resume', trigger: 'normal', step: 2, bypassMaxSteps: false, promptOnly: false,
+          pending: [], starting: false, startBlocked: false, gatePassed: true,
+          promptIds: ['p-resume'], headPromptId: 'p-resume', origin: resumed.attributes.origin, message: resumed,
+        },
+        4: {
+          id: 4, kind: 'prompt', trigger: 'normal', step: 0, bypassMaxSteps: false, promptOnly: false,
+          pending: [], starting: false, startBlocked: true, gatePassed: false,
+          promptIds: ['p-block'], headPromptId: 'p-block',
+        },
+      };
+      const emit = (event: ConstructorParameters<typeof AgentLoopEvent>[0]['event']) => {
+        const turn = 'turnId' in event ? turns[event.turnId] : undefined;
+        bus.publish(new AgentLoopEvent({ agentId: 'main', event, ...(turn === undefined ? {} : { turn }) }));
+      };
+      emit({ type: 'turn.resumed', turnId: 3, step: 2, trigger: 'normal', promptIds: ['p-resume'] });
+      emit({ type: 'turn.ended', turnId: 3, outcome: { type: 'done' } });
+      emit({ type: 'turn.started', turnId: 4, trigger: 'normal', promptIds: ['p-block'] });
+      emit({
+        type: 'turn.ended',
+        turnId: 4,
+        outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked', message: 'no' } },
+      });
+      await vi.waitFor(() => {
+        expect(events.some((event) => event['type'] === 'turn.started' || event['type'] === 'turn.ended')).toBe(false);
+        const loopEvents = events.filter((event) => event['type'] === 'agent.loop.event');
+        expect(loopEvents).toHaveLength(4);
+        expect(loopEvents[0]).toMatchObject({
+          agentId: 'main',
+          event: { type: 'turn.resumed', turnId: 3 },
+          turn: { id: 3, headPromptId: 'p-resume', origin: { kind: 'system_trigger', name: 'stop_hook' } },
+        });
+        expect(loopEvents[3]).toMatchObject({
+          agentId: 'main',
+          event: { type: 'turn.ended', turnId: 4, outcome: { type: 'blocked' } },
+          turn: { id: 4, startBlocked: true, promptIds: ['p-block'] },
+        });
+      });
+    } finally {
+      subscribeAgentSpy.mockRestore();
+      sub.dispose();
+      app.dispose();
+      await removeDirectory(homeDir);
+    }
+  });
   it('rejects unknown services and methods with RPCError(40001)', async () => {
     const { homeDir, app } = await makeEngine();
     const dispatcher = createMemoryDispatcher(app);
@@ -76,6 +149,48 @@ describe('memory dispatcher specifics', () => {
     await removeDirectory(homeDir);
   });
 
+  it('hands over what a JSON round trip would give', () => {
+    const value = {
+      text: 'caf\u00e9 \ud83d\ude00 \ud800',
+      numbers: [1.5, -0, Number.NaN, Number.POSITIVE_INFINITY],
+      dropped: undefined,
+      method: () => 1,
+      gaps: [undefined, null, () => 1],
+      date: new Date(0),
+      keyed: { toJSON: (key: string) => `at ${key}` },
+      hidden: { toJSON: () => undefined },
+      bytes: new Uint8Array([1, 2]),
+      buffer: Buffer.from('ok'),
+      map: new Map([['a', 1]]),
+      error: Object.assign(new Error('no'), { code: 'x' }),
+      args: JSON.parse('{"__proto__":{"admin":true},"constructor":1}') as unknown,
+      bare: Object.assign(Object.create(null) as object, { a: 1 }),
+      instance: new (class { readonly own = 1; get inherited() { return 2; } })(),
+    };
+
+    const cloned = wireClone(value);
+
+    expect(cloned).toStrictEqual({
+      ...JSON.parse(JSON.stringify(value)),
+      error: { name: 'Error', code: 'x', message: 'no' },
+    });
+    expect(Object.is(cloned.numbers[1], 0)).toBe(true);
+    expect(wireClone(undefined)).toBeUndefined();
+    expect(() => wireClone({ id: 1n })).toThrow(TypeError);
+  });
+
+  it('hands over a history too long for one string', () => {
+    const image = 'A'.repeat(64 * 1024 * 1024);
+    const history = Array.from({ length: 9 }, (_, index) => ({ id: index, content: [{ type: 'image_url', imageUrl: { url: image } }] }));
+
+    const cloned = wireClone(history);
+    cloned[0]!.content.length = 0;
+
+    expect(cloned.map((message) => message.id)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(cloned[8]!.content[0]!.imageUrl.url).toHaveLength(image.length);
+    expect(history[0]!.content).toHaveLength(1);
+  });
+
   it('delivers wire-cloned payloads including observable turn prompts', async () => {
     const { homeDir, app } = await makeEngine();
     const klient = createKlient({ scope: app, validate: false });
@@ -100,20 +215,21 @@ describe('memory dispatcher specifics', () => {
         (event) => seen.push(event),
       );
       await new Promise<void>((resolve) => setImmediate(resolve));
-      main.accessor.get(IEventBus).publish(new TurnPrompt({
+      main.accessor.get(IEventBus).publish(new ContextAppendMessage({
         agentId: 'main',
-        turnId: 1,
-        input: [{ type: 'text', text: '<notification>internal only</notification>' }],
-        origin: { kind: 'task', taskId: 'task_1', status: 'completed', notificationId: 'task:task_1:completed' },
+        message: {
+          role: 'user',
+          content: [{ type: 'text', text: '<notification>internal only</notification>' }],
+          origin: { kind: 'task', taskId: 'task_1', status: 'completed', notificationId: 'task:task_1:completed' },
+        },
       }));
       await vi.waitFor(() => {
         expect(direct).toHaveLength(1);
       }, { timeout: 1000 });
       expect(seen).toHaveLength(1);
       expect(seen[0]).toMatchObject({
-        type: 'turn.prompt',
-        turnId: 1,
-        input: [{ type: 'text', text: '<notification>internal only</notification>' }],
+        type: 'context.append_message',
+        message: { content: [{ type: 'text', text: '<notification>internal only</notification>' }] },
       });
     } finally {
       await klient.close();

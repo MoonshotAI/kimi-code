@@ -4,7 +4,6 @@ import { Emitter, type Event } from '#/_base/event';
 import { defineState } from '#/state/state';
 import { userCancellationReason } from '#/_base/utils/abort';
 import { escapeXml } from '#/_base/utils/xml-escape';
-import { historyEntryFromContext } from '#/agent/loop/history';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { BASH_INTERRUPTED_BY_USER, isBashUserCancellation } from '#/agent/tools/os/bash/bash';
@@ -13,7 +12,7 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentTaskLifecycleBridge, type AgentTaskLifecycleBridge } from '#/features/task/agent/taskLifecycle';
-import type { ToolCall } from '@moonshot-ai/core/llm/message';
+import { createUserMessage, type ToolCall } from '@moonshot-ai/core/llm/message';
 import { isToolDetachAck } from '@moonshot-ai/core/tool/tool-executor';
 import { AgentEvent2 } from '#/app/event/event2';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -225,22 +224,19 @@ export class AgentShellCommandService extends Service implements IAgentShellComm
 
   private appendShellInput(command: string): void {
     const text = `<bash-input>\n${escapeXml(command)}\n</bash-input>`;
-    this.loop.remind(historyEntryFromContext({
-      role: 'user',
-      content: [{ type: 'text', text }],
-      origin: { kind: 'shell_command', phase: 'input' },
+    this.loop.remind(createUserMessage(text, {
+      origin: { kind: 'shell_command', phase: 'input' } as PromptOrigin,
     }));
   }
 
   private appendShellOutput(stdout: string, stderr: string, isError?: boolean): void {
     const text = `<bash-stdout>${escapeXml(stdout)}</bash-stdout><bash-stderr>${escapeXml(stderr)}</bash-stderr>`;
-    this.loop.remind(historyEntryFromContext({
-      role: 'user',
-      content: [{ type: 'text', text }],
-      origin:
+    this.loop.remind(createUserMessage(text, {
+      origin: (
         isError === true
           ? { kind: 'shell_command', phase: 'output', isError: true }
-          : { kind: 'shell_command', phase: 'output' },
+          : { kind: 'shell_command', phase: 'output' }
+      ) as PromptOrigin,
     }));
     this.loop.flushReminders();
   }
@@ -250,7 +246,7 @@ export class AgentShellCommandService extends Service implements IAgentShellComm
       message: {
         role: 'user',
         content: [{ type: 'text', text: output }],
-        origin: { kind: 'injection', variant: 'shell_command_backgrounded' } as PromptOrigin,
+        attributes: { origin: { kind: 'injection', variant: 'shell_command_backgrounded' } as PromptOrigin },
       },
     });
   }

@@ -149,32 +149,21 @@ describe('AgentProfileService.bind', () => {
     expect(svc.getSystemPrompt()).toContain('Kimi Code CLI');
   });
 
-  it('keeps VCS metadata and node_modules collapsed and omits .DS_Store in the bound system prompt directory listing', async () => {
+  it('keeps directory listing out of the bound system prompt', async () => {
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-bind-work-'));
     try {
-      await mkdir(join(workDir, '.git', 'objects'), { recursive: true });
-      await mkdir(join(workDir, 'node_modules', '.bin'), { recursive: true });
       await mkdir(join(workDir, 'src'), { recursive: true });
       await writeFile(join(workDir, 'src', 'index.ts'), 'export {};\n', 'utf-8');
-      await writeFile(join(workDir, 'src', '.DS_Store'), '', 'utf-8');
       await writeFile(join(workDir, 'package.json'), '{"name":"example-app"}\n', 'utf-8');
-      await writeFile(join(workDir, '.DS_Store'), '', 'utf-8');
 
       ctx = await openTestAgent(hostEnvironmentServices(homeDir), { cwd: workDir });
       const svc = ctx.get(IAgentLoopService);
       await svc.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
 
       const prompt = svc.getSystemPrompt();
-      expect(prompt).toContain('The directory listing of current working directory is:');
-      const listingMatch = /The directory listing of current working directory is:\n\n```\n([\s\S]*?)\n```/.exec(
-        prompt,
-      );
-      expect(listingMatch?.[1]).toBe(
-        ['├── .git/', '├── node_modules/', '├── src/', '│   └── index.ts', '└── package.json'].join('\n'),
-      );
-      expect(listingMatch?.[1]).not.toContain('objects/');
-      expect(listingMatch?.[1]).not.toContain('.bin/');
-      expect(listingMatch?.[1]).not.toContain('.DS_Store');
+      expect(prompt).not.toContain('The directory listing of current working directory is:');
+      expect(prompt).not.toContain('package.json');
+      expect(prompt).not.toContain(workDir);
     } finally {
       await rm(workDir, { recursive: true, force: true });
     }
@@ -455,10 +444,10 @@ describe('AgentProfileService.bind', () => {
     const svc = ctx.get(IAgentLoopService);
     svc.remind({ role: 'system', content: [{ type: 'text', text: 'before loop start' }] });
     svc.flushReminders();
-    expect(svc.history()).toHaveLength(0);
+    expect(svc.messages()).toHaveLength(0);
     await svc.ready();
     svc.flushReminders();
-    expect(svc.history()).toContainEqual(expect.objectContaining({
+    expect(svc.messages()).toContainEqual(expect.objectContaining({
       role: 'system',
       content: [{ type: 'text', text: 'before loop start' }],
     }));
@@ -483,14 +472,14 @@ describe('AgentProfileService.bind', () => {
     await ctx.get(IWireService).flush();
 
     const records = persistence.records.slice(start).filter(
-      (record) => record.type === 'profile.bind' && record['thinkingEffort'] === 'on',
+      (record) => record.type === 'profile.bind' && record['thinkingEffort'] === 'low',
     );
     expect(records).toHaveLength(1);
     expect(records[0]).toMatchObject({
       type: 'profile.bind',
       profileName: DEFAULT_AGENT_PROFILE_NAME,
       modelAlias: MOCK_MODEL,
-      thinkingEffort: 'on',
+      thinkingEffort: 'low',
       systemPrompt: expect.stringContaining('Kimi Code CLI'),
       activeToolNames: expect.arrayContaining(['Read', 'Write', 'Bash']),
       disallowedTools: [],
@@ -589,7 +578,7 @@ describe('AgentProfileService.bind', () => {
       const svc = ctx.get(IAgentLoopService);
       await ctx.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
       const bound = svc.getSystemPrompt();
-      expect(bound).toContain('v1 instructions');
+      expect(bound).not.toContain('v1 instructions');
 
       await writeFile(join(workDir, 'AGENTS.md'), 'v2 instructions', 'utf-8');
 
@@ -620,7 +609,7 @@ describe('AgentProfileService.bind', () => {
     const svc = ctx.get(IAgentLoopService);
     await ctx.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
     const before = svc.getSystemPrompt();
-    expect(before).toContain('v1 instructions');
+    expect(before).not.toContain('v1 instructions');
     await ctx.get(IWireService).flush();
     const configUpdates = () =>
       persistence.records.filter(
@@ -892,7 +881,7 @@ describe('AgentToolPolicyService tool denylist', () => {
 
     await initial.profile.setProfile(effective);
     await initial.profile.setModel(MOCK_MODEL);
-    initial.profile.setThinking('off');
+    initial.profile.setThinking('low');
     initial.profile.update({
       systemPrompt: 'persisted-effective-SP',
       environmentDisclosure: effective.environmentDisclosure,
@@ -931,7 +920,7 @@ describe('AgentToolPolicyService tool denylist', () => {
     expect(resumed.profile.data()).toMatchObject({
       modelAlias: MOCK_MODEL,
       profileName: 'deny-builtin',
-      thinkingLevel: 'off',
+      thinkingLevel: 'low',
       systemPrompt: 'persisted-effective-SP',
       activeToolNames: ['Grep'],
       disallowedTools: ['Bash'],
@@ -940,7 +929,7 @@ describe('AgentToolPolicyService tool denylist', () => {
     });
     expect(resumed.profile.resolveModelContext()).toMatchObject({
       modelAlias: MOCK_MODEL,
-      thinkingLevel: 'off',
+      thinkingLevel: 'low',
     });
     expect(resumed.defaultProfile.data()).toMatchObject(defaultSnapshot);
     expect(persistence.records.filter((record) => record.type === 'profile.bind')).toHaveLength(beforeOpen);
@@ -952,7 +941,7 @@ describe('AgentToolPolicyService tool denylist', () => {
     const forked = await lifecycle.fork(lifecycle.get('main')!);
     expect(lifecycle.handleOf(forked.agentId)!.accessor.get(IAgentLoopService).data()).toMatchObject({
       modelAlias: MOCK_MODEL,
-      thinkingLevel: 'off',
+      thinkingLevel: 'low',
       systemPrompt: 'persisted-effective-SP',
       activeToolNames: ['Grep'],
     });
@@ -964,7 +953,7 @@ describe('AgentToolPolicyService tool denylist', () => {
     await ctx.get(IAgentConversationUndoService).undo(1);
     expect(resumed.profile.data()).toMatchObject({
       modelAlias: MOCK_MODEL,
-      thinkingLevel: 'off',
+      thinkingLevel: 'low',
       systemPrompt: 'persisted-effective-SP',
       activeToolNames: ['Grep'],
     });
@@ -1277,7 +1266,7 @@ describe('AgentToolPolicyService.setSessionDisabledTools', () => {
     const { profile, toolPolicy } = profileServices(ctx);
     await ctx.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
     const before = profile.getSystemPrompt();
-    expect(before).toContain(skillMarker);
+    expect(before).not.toContain(skillMarker);
 
     await toolPolicy.setSessionDisabledTools(['Skill']);
 
@@ -1304,7 +1293,7 @@ describe('AgentToolPolicyService.setSessionDisabledTools', () => {
     await ctx.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
 
     expect(toolPolicy.isToolActive('Skill')).toBe(false);
-    expect(profile.getSystemPrompt()).toContain(skillMarker);
+    expect(profile.getSystemPrompt()).not.toContain(skillMarker);
   });
 
   it('keeps the skill listing frozen when global tool policy changes at runtime', async () => {
@@ -1324,7 +1313,7 @@ describe('AgentToolPolicyService.setSessionDisabledTools', () => {
     const { profile, toolPolicy } = profileServices(ctx);
     await ctx.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
     const before = profile.getSystemPrompt();
-    expect(before).toContain(skillMarker);
+    expect(before).not.toContain(skillMarker);
 
     await ctx
       .get(IConfigService)
@@ -1457,11 +1446,11 @@ describe('AgentToolPolicyService executor enforcement', () => {
     expect(svc.isToolDenied('UnregisteredTool')).toBe(true);
   });
 
-  it('applies the workspace gate in the prompt projection (skillActive)', async () => {
+  it('applies the workspace gate to tool policy without projecting skillActive into prompt context', async () => {
     registerAgentProfile({
       name: 'gate-skill-active',
       tools: ['Read', 'Skill'],
-      systemPrompt: (context) => `skill-active:${String(context.skillActive)}`,
+      systemPrompt: () => 'gate-skill-active prompt',
     });
     ctx = await openTestAgent(
       hostEnvironmentServices(homeDir),
@@ -1474,7 +1463,8 @@ describe('AgentToolPolicyService executor enforcement', () => {
     const profileService = ctx.get(IAgentLoopService);
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'gate-skill-active', model: MOCK_MODEL });
 
-    expect(profileService.data().systemPrompt).toBe('skill-active:false');
+    expect(ctx.get(IAgentToolPolicyService).isToolActive('Skill')).toBe(false);
+    expect(profileService.data().systemPrompt).toBe('gate-skill-active prompt');
   });
 
   it('does not reject select_tools, the policy-gated disclosure loading entry', async () => {
@@ -1800,8 +1790,6 @@ describe('change-notifier belief seeding', () => {
       hostEnvironmentServices(homeDir),
       agentService(IAgentChangeNotifierService, {
         _serviceBrand: undefined,
-        notifyAgentsMdChanges: async () => {},
-        notifyWorkspaceDirsChanges: async () => {},
         notifyAllChanges: async () => {},
         prepareForReload: () => ({
           restoreAfterFailure: async () => {},

@@ -7,7 +7,7 @@ import type {
   ResponseFormat,
 } from '#/llm/request';
 
-import { SyntaxRequestFormatError } from '../errors';
+import { InsufficientOutputBudgetError, SyntaxRequestFormatError } from '../errors';
 import type { PassContext } from '../pipeline';
 import type { LlmModule, Protocol } from '../protocol';
 
@@ -31,6 +31,7 @@ export function withProtocolCapabilities(
 export interface ModelLegality {
   readonly sampling: readonly (keyof LlmSampling)[];
   readonly responseFormats?: readonly ResponseFormat['type'][];
+  readonly minOutputTokens?: number;
   readonly clampMaxOutputTokens?: (maxOutputTokens: number, model: LlmModelSpec) => number;
   readonly clampToRemainingWindow?: boolean;
   readonly fillMaxOutputTokens?: (model: LlmModelSpec, usedTokens: number | undefined) => number | undefined;
@@ -66,10 +67,20 @@ function legalOutputCap(module: LlmModule, legality: ModelLegality): number | un
   const requested = explicit ?? legality.fillMaxOutputTokens?.(spec, usedTokens);
   if (requested === undefined) return undefined;
   const window = spec.maxContextSize;
-  const room =
-    legality.clampToRemainingWindow === false || window === undefined || window <= 0 || usedTokens === undefined
-      ? requested
-      : window - usedTokens;
-  const cap = Math.max(1, Math.min(requested, room));
+  const minimum = legality.minOutputTokens;
+  if (minimum !== undefined && requested < minimum) {
+    throw new SyntaxRequestFormatError(`The output token limit must be at least ${minimum}, got ${requested}.`);
+  }
+  let cap = requested;
+  if (legality.clampToRemainingWindow !== false && window !== undefined && window > 0 && usedTokens !== undefined) {
+    const room = window - usedTokens;
+    if (minimum !== undefined && room < minimum) {
+      throw new InsufficientOutputBudgetError(
+        `This request needs at least ${minimum} output tokens, but only ${room} tokens remain in the context window.`,
+        Math.min(window - minimum, spec.maxInputSize ?? window),
+      );
+    }
+    cap = Math.max(1, Math.min(requested, room));
+  }
   return legality.clampMaxOutputTokens?.(cap, spec) ?? cap;
 }

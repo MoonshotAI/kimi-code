@@ -15,6 +15,26 @@ export interface StoredPanelSnapshot {
 
 export type PanelStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>;
 const PREFIX = 'kimi-web.panel-tabs.v1:';
+export const CRASH_RECOVERY_QUERY_PARAM = 'kimi_crash_recovery';
+
+export function parseCrashRecoveryQuery(search: string): boolean {
+  try {
+    return new URLSearchParams(search).get(CRASH_RECOVERY_QUERY_PARAM) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function stripCrashRecoveryQuery(href: string): string | null {
+  try {
+    const url = new URL(href);
+    if (!url.searchParams.has(CRASH_RECOVERY_QUERY_PARAM)) return null;
+    url.searchParams.delete(CRASH_RECOVERY_QUERY_PARAM);
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
 const GLOBAL_STORAGE_LIMIT = 1024 * 1024;
 const SNAPSHOT_COUNT_LIMIT = 100;
 const destroyedListeners = new Set<(key: string) => void>();
@@ -143,7 +163,7 @@ function payloadOf(type: PanelTabType, value: unknown): Record<string, unknown> 
             ...(typeof value['expandable'] === 'boolean' ? { expandable: value['expandable'] } : {}),
           }
         : null;
-    case 'browser': return string('browserId') && /^[A-Za-z0-9:_-]{1,128}$/.test(value['browserId'] as string) ? { browserId: value['browserId'], ...(string('title') ? { title: (value['title'] as string).slice(0, 512) } : {}), ...(string('customTitle') ? { customTitle: (value['customTitle'] as string).slice(0, 512) } : {}) } : null;
+    case 'browser': return string('browserId') && /^[A-Za-z0-9:_-]{1,128}$/.test(value['browserId'] as string) ? { browserId: value['browserId'], ...(string('title') ? { title: (value['title'] as string).slice(0, 512) } : {}), ...(string('customTitle') ? { customTitle: (value['customTitle'] as string).slice(0, 512) } : {}), ...(string('pluginTabKey') ? { pluginTabKey: (value['pluginTabKey'] as string).slice(0, 256) } : {}), ...(string('pluginOwnerId') ? { pluginOwnerId: (value['pluginOwnerId'] as string).slice(0, 128) } : {}) } : null;
     case 'file':
       return string('path') && (value['content'] === undefined || string('content')) &&
         (value['line'] === undefined || Number.isSafeInteger(value['line'])) ? value : null;
@@ -151,15 +171,6 @@ function payloadOf(type: PanelTabType, value: unknown): Record<string, unknown> 
     case 'btw': return string('parentId') && string('agentId') && Number.isSafeInteger(value['seq']) && (value['seq'] as number) > 0 ? value : null;
     case 'compaction': return string('turnId') && (value['text'] === undefined || string('text')) ? value : null;
     case 'term': return { ...(string('title') ? { title: value['title'] } : {}), ...(string('cwd') ? { cwd: value['cwd'] } : {}) };
-    case 'turn-diff': {
-      const change = value['change'];
-      return string('turnId') && object(change) && typeof change['path'] === 'string' &&
-        typeof change['added'] === 'number' && Number.isFinite(change['added']) &&
-        typeof change['removed'] === 'number' && Number.isFinite(change['removed']) &&
-        (value['sessionId'] === undefined || string('sessionId')) &&
-        (value['cwd'] === undefined || string('cwd')) &&
-        (value['daemonTurnId'] === undefined || Number.isSafeInteger(value['daemonTurnId'])) ? value : null;
-    }
   }
 }
 

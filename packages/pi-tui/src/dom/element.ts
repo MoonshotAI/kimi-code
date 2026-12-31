@@ -3,14 +3,13 @@ import type { StyleColor } from "./color.ts";
 import type { StackSizing } from "../components/stack.ts";
 import type { ParsedLine } from "./ansi-line.ts";
 import type { DocumentHost } from "./document.ts";
+import type { ResizeObserver } from "./resize-observer.ts";
 import {
-	addListener,
-	dispatch,
 	type ElementEventMap,
-	type ListenerOptions,
-	type Listeners,
-	removeListener,
-	type TuiEvent,
+	type eventMapSymbol,
+	eventParentSymbol,
+	fireEvent,
+	TuiEventTarget,
 	TuiFocusEvent,
 } from "./events.ts";
 
@@ -93,10 +92,10 @@ export interface FlexItemStyle {
 	 *
 	 * "absolute" takes the element out of its parent's flow, so it takes no room there, and places it by its insets from
 	 * the parent's padding box. With both insets of an axis set, it stretches between them, unless it sets its size on
-	 * that axis, and then top or left places it. On an axis without insets, it goes at the start of the parent's content
-	 * box, or, across the parent's flexDirection, where the parent's alignItems puts it, with "stretch" at the start. It
-	 * can paint over the parent's border and outside the parent, unless the parent is a ScrollView, a Dialog or a
-	 * Popover, which clip it to their padding box, as overflow: auto does.
+	 * that axis, and then top or left places it. On an axis without insets, it goes where the parent's justifyContent
+	 * puts children along its flexDirection, or, across it, where the parent's alignItems puts it, with "stretch" at the
+	 * start. It can paint over the parent's border and outside the parent, unless the parent is a ScrollView, a Dialog
+	 * or a Popover, which clip it to their padding box, as overflow: auto does.
 	 *
 	 * Children paint in tree order, a later one over an earlier one, and the pointer hits a later one first.
 	 *
@@ -147,6 +146,19 @@ export interface BoxStyle extends FlexItemStyle {
 	 * sits where alignItems puts it, with "stretch" at the start.
 	 */
 	alignItems?: "stretch" | "start" | "center" | "end";
+	/**
+	 * Where the children in flow sit along flexDirection, as CSS justify-content does: "start", the default, packs them
+	 * at the start of the content box, and "end" at its end, so children that do not fit stick out past its start, where
+	 * the box cuts them off. Each line of a row that wraps is packed on its own. An absolutely positioned child without
+	 * an inset along flexDirection goes to the same end, as its static position does in CSS.
+	 *
+	 * Unlike CSS:
+	 * - A child shrinks below the size of its content to fit, down to its minimum size, so children stick out only when
+	 *   they cannot shrink further, as with flexShrink 0.
+	 * - In a ScrollView, children that do not fit start at its start, so all of them can be scrolled to, as with
+	 *   justify-content: safe end.
+	 */
+	justifyContent?: "start" | "end";
 	paddingTop?: number;
 	paddingRight?: number;
 	paddingBottom?: number;
@@ -173,6 +185,18 @@ export interface BoxStyle extends FlexItemStyle {
 	borderBottomColor?: StyleColor;
 	borderLeftColor?: StyleColor;
 	/**
+	 * The color under the box's border, padding and content, as CSS background-color is with its default
+	 * background-clip: border-box. The border and the children paint over it, and their cells without a background of
+	 * their own keep it. Unset, the box paints no background, as with CSS's transparent. An opaque color hides what was
+	 * painted under the box, and a color with an opacity, such as withAlpha() makes, mixes with it.
+	 *
+	 * Unlike CSS:
+	 * - A color with an opacity paints nothing until the terminal reported its background, as on a TextBlock.
+	 * - An opaque color also hides the lines of an AnsiComponentElement in the box, which a host paints before the
+	 *   elements.
+	 */
+	backgroundColor?: StyleColor;
+	/**
 	 * How much of what the box paints shows, from 0 to 1, as CSS opacity: the rest is what was under it. What the box
 	 * paints includes its descendants, and absolutely positioned ones that show outside it too. A terminal cannot blend,
 	 * so each cell's colors are mixed with the background under it, and until the terminal reported its background the
@@ -185,16 +209,79 @@ export interface BoxStyle extends FlexItemStyle {
 	 * A drag that leaves the box keeps its end on the part of the box that shows.
 	 */
 	userSelect?: UserSelect;
+	/**
+	 * The mouse pointer shape over the element. An element without a value takes the closest one set around it; over
+	 * text, links and text controls "auto" (the default) resolves as in a browser, and scroll bars keep the arrow. As
+	 * in Chromium's UA stylesheet, Input, TextArea and a Span with an href resolve "auto" by default rather than
+	 * inheriting an ancestor's cursor, and an explicit cursor on them overrides it. Shape names go to the terminal as
+	 * OSC 22, which terminals inside a multiplexer do not receive.
+	 */
+	cursor?: Cursor;
+	/** Whether the element takes pointer events; see PointerEvents. */
+	pointerEvents?: PointerEvents;
 }
 
 /**
+ * The mouse pointer shapes of CSS `cursor`, sent to the terminal as OSC 22 pointer-shape names. Terminals that do not
+ * support OSC 22 keep their own pointer, and nothing is sent inside tmux, screen or zellij.
+ */
+export type Cursor =
+	| "auto"
+	| "default"
+	| "none"
+	| "context-menu"
+	| "help"
+	| "pointer"
+	| "progress"
+	| "wait"
+	| "cell"
+	| "crosshair"
+	| "text"
+	| "vertical-text"
+	| "alias"
+	| "copy"
+	| "move"
+	| "no-drop"
+	| "not-allowed"
+	| "grab"
+	| "grabbing"
+	| "e-resize"
+	| "n-resize"
+	| "ne-resize"
+	| "nw-resize"
+	| "s-resize"
+	| "se-resize"
+	| "sw-resize"
+	| "w-resize"
+	| "ew-resize"
+	| "ns-resize"
+	| "nesw-resize"
+	| "nwse-resize"
+	| "col-resize"
+	| "row-resize"
+	| "all-scroll"
+	| "zoom-in"
+	| "zoom-out";
+
+export type ConcreteCursor = Exclude<Cursor, "auto">;
+
+/**
  * Whether text can be selected, or whether a box bounds a selection. An element without a value takes the closest one
- * set around it, as in CSS, where a box set to "contain" passes on "text".
- *
- * Unlike CSS, a press or a drag end on "none" text inside selectable text goes to the nearest text, because a terminal
- * draws markers, fences and borders as text.
+ * set around it, as in CSS, where a box set to "contain" passes on "text". As in Chromium, a press starts no selection
+ * when the element it goes to, the span under the pointer or else the element hit, is "none" by its own value or the
+ * one around it. A drag that ends on "none" ends at the nearest text.
  */
 export type UserSelect = "text" | "none" | "contain";
+
+/**
+ * "none" keeps the element from being the target of pointer events, as CSS pointer-events: none does: the pointer goes
+ * to what is under it, which takes the hover, the press, the click and the wheel, sets the pointer shape, decides
+ * whether a press starts a selection, and on a click opens the link it is in. An element without a value takes the
+ * closest one set around it, as in CSS, so a child set to "auto" takes the pointer again. A selection still takes in
+ * text set to "none", and a copy includes it, so a decoration inside selectable text, such as a list marker, sets
+ * userSelect "none" as well: a press on it then starts a selection in the text under it, and a copy leaves it out.
+ */
+export type PointerEvents = "auto" | "none";
 
 export interface Insets {
 	readonly top: number;
@@ -232,22 +319,47 @@ export function insetsOf(style: BoxStyle): Insets {
 /** How text looks. A span takes what its TextBlock and outer spans set, and overrides what it sets itself. */
 export interface CharStyle extends TextAttributes {
 	color?: StyleColor;
+	/** The background of the cells the text takes. Unset, they keep the one painted under them, as CSS's transparent. */
 	backgroundColor?: StyleColor;
 }
 
 export interface TextBlockStyle extends FlexItemStyle, CharStyle {
 	userSelect?: "text" | "none";
+	/** The pointer shape over the block and its spans, which override it. See BoxStyle.cursor. */
+	cursor?: Cursor;
+	/** Whether the block and its spans take pointer events; see PointerEvents. */
+	pointerEvents?: PointerEvents;
 	/**
 	 * "nowrap" keeps each line of the text on one row, cut at the right edge, as CSS text-wrap: nowrap does. A
 	 * ScrollView whose overflowX is "auto" scrolls to its end instead; see there.
 	 */
 	textWrap?: "wrap" | "nowrap";
-	/** "ellipsis" ends a row cut at the right edge with …, as CSS text-overflow: ellipsis does. */
+	/**
+	 * "ellipsis" ends a row cut at the right edge with …, as CSS text-overflow: ellipsis does. As in Chrome, the …
+	 * belongs to the text its row shows last: it takes the style of that text and the pointer events over it. It stands
+	 * for the rest of the row, which a selection that reaches it copies, and a search finds no match under it.
+	 */
 	textOverflow?: "clip" | "ellipsis";
+	/**
+	 * Shows at most this many rows of the text, as CSS line-clamp does. When more text follows the last row shown, that
+	 * row ends with an ellipsis, …, cut to leave room for it where it is too wide, and the text after it is neither
+	 * painted nor measured: the block is only as tall as the rows it shows, and as wide as them where its content sets
+	 * its width. The ellipsis follows the rules of the one of textOverflow, and belongs to the line break the row ends
+	 * at where the row keeps all its text, as in Chrome. It stands for all the text it hides, which a selection that
+	 * reaches it, or goes past the block, copies. Spans in the rows it hides get no pointer events.
+	 *
+	 * Unlike CSS, which sizes the block as if there were no ellipsis, the ellipsis counts toward the width the content
+	 * sets: a row that fits keeps its text whole, with the ellipsis after it.
+	 */
+	lineClamp?: number;
 }
 
 export interface SpanStyle extends CharStyle {
 	userSelect?: "text" | "none";
+	/** The pointer shape over this span, inherited by inner spans. See BoxStyle.cursor. */
+	cursor?: Cursor;
+	/** Whether the span and its inner spans take pointer events; see PointerEvents. */
+	pointerEvents?: PointerEvents;
 }
 
 export interface PaintContext {
@@ -269,11 +381,23 @@ export const NO_DIRTY_CHILD = 0x3fffffff;
 export const NO_CHILDREN: readonly Element[] = Object.freeze([]);
 
 export const collapseSelectionSymbol = Symbol("pi-tui.dom.collapseSelection");
+export const removingChildrenSymbol = Symbol("pi-tui.dom.removingChildren");
 
 /** Something with a selection of its own: a text control, or the text of the page outside them. */
 export interface SelectionHolder {
 	/** Leaves nothing selected, and in a text control the caret where the selection ended. */
 	[collapseSelectionSymbol](): void;
+	/**
+	 * Called right before the children of `parent` that `leaves` picks leave the document, while it still holds them, so
+	 * that what is selected in them can move to where they were, as a browser moves a range. Some may be put back right
+	 * away, as replaceChildren puts back the children passed to it again.
+	 */
+	[removingChildrenSymbol]?(parent: Element, leaves: (child: Element) => boolean): void;
+}
+
+/** Tells the selection of the document whose root is `root` that children of `parent` are about to leave it. */
+export function removingChildren(root: Element, parent: Element, leaves: (child: Element) => boolean): void {
+	root[layoutSymbol].extras?.selectionHolder?.[removingChildrenSymbol]?.(parent, leaves);
 }
 
 /**
@@ -325,7 +449,6 @@ export class LayoutExtras {
 	 * text from outside the box.
 	 */
 	copyPrefix: string | undefined = undefined;
-	listeners: Listeners | undefined = undefined;
 	/** On a document root: the elements shown in its top layer, the last shown on top. */
 	topLayer: Element[] | undefined = undefined;
 	/** On an element shown in the top layer: what had the focus before, which gets it back once the element is gone. */
@@ -341,6 +464,17 @@ export class LayoutExtras {
 	scrollRequests: Map<Element | null, ScrollAlignment> | undefined = undefined;
 	/** On a document root: the elements that scrolled while they were laid out, to be told once the frame ends. */
 	scrolledInLayout: Set<Element> | undefined = undefined;
+	scrolledViews: Set<ScrollView> | undefined = undefined;
+	resizeObservations: ResizeObservation[] | undefined = undefined;
+	pendingResizeChecks: Set<Element> | undefined = undefined;
+	resizeLeavers: WeakRef<Element>[] | undefined = undefined;
+}
+
+export interface ResizeObservation {
+	readonly link: { observer: ResizeObserver | undefined };
+	readonly order: number;
+	width: number | undefined;
+	height: number | undefined;
 }
 
 const HIDDEN = 1;
@@ -353,11 +487,13 @@ const FOCUSABLE = 64;
 const AUTO_FOCUS = 128;
 const SHRINKS = 256;
 const SIDEWAYS = 512;
+const OBSERVED = 1024;
+const OBSERVED_WITHIN = 2048;
 
 export class LayoutNode {
 	parent: Element | null = null;
 	children: readonly Element[] = NO_CHILDREN;
-	readonly style: ScrollStyle & CharStyle & Pick<TextBlockStyle, "textWrap" | "textOverflow"> = {};
+	readonly style: ScrollStyle & CharStyle & Pick<TextBlockStyle, "textWrap" | "textOverflow" | "lineClamp"> = {};
 	/** Relative to the parent's top left corner, as if the parent did not scroll; EMPTY_RECT while not laid out. */
 	rect: Rect = EMPTY_RECT;
 	/**
@@ -435,6 +571,22 @@ export class LayoutNode {
 
 	set sideways(sideways: boolean) {
 		this.flags = sideways ? this.flags | SIDEWAYS : this.flags & ~SIDEWAYS;
+	}
+
+	get mayBeObserved(): boolean {
+		return (this.flags & OBSERVED) !== 0;
+	}
+
+	set mayBeObserved(observed: boolean) {
+		this.flags = observed ? this.flags | OBSERVED : this.flags & ~OBSERVED;
+	}
+
+	get mayHoldObserved(): boolean {
+		return (this.flags & OBSERVED_WITHIN) !== 0;
+	}
+
+	set mayHoldObserved(mayHoldObserved: boolean) {
+		this.flags = mayHoldObserved ? this.flags | OBSERVED_WITHIN : this.flags & ~OBSERVED_WITHIN;
 	}
 
 	/** Whether the parent lays the element out among its other children. */
@@ -630,6 +782,27 @@ export function rootOf(element: Element): Element {
 	return top;
 }
 
+/** Whether user-select of `start` or its closest ancestor that sets it allows selecting text. */
+export function selectableWithin(start: Element | null): boolean {
+	for (let parent = start; parent; parent = parent.parent) {
+		const value = parent[layoutSymbol].style.userSelect;
+		if (value !== undefined) return value !== "none";
+	}
+	return true;
+}
+
+export function takesPointerBy(value: PointerEvents | undefined, inherited: boolean): boolean {
+	return value === undefined ? inherited : value !== "none";
+}
+
+export function takesPointer(element: Element): boolean {
+	for (let at: Element | null = element; at; at = at.parent) {
+		const value = at[layoutSymbol].style.pointerEvents;
+		if (value !== undefined) return value !== "none";
+	}
+	return true;
+}
+
 /** The elements shown in the top layer of the document whose root is `root`, the last one on top. */
 export function topLayerOf(root: Element): Element[] {
 	const extras = ensureExtras(root[layoutSymbol]);
@@ -707,12 +880,12 @@ export function giveFocus(element: Element): boolean {
 	extras.host?.onDomFocusChange?.(element);
 	extras.host?.requestRender();
 	if (previous !== null && rootOf(previous) === root) {
-		dispatchEvent(previous, new TuiFocusEvent("blur", element), false);
-		dispatchEvent(previous, new TuiFocusEvent("focusout", element), true);
+		fireEvent(previous, new TuiFocusEvent("blur", element));
+		fireEvent(previous, new TuiFocusEvent("focusout", element));
 	}
 	if (extras.activeElement === element) {
-		dispatchEvent(element, new TuiFocusEvent("focus", previous), false);
-		dispatchEvent(element, new TuiFocusEvent("focusin", previous), true);
+		fireEvent(element, new TuiFocusEvent("focus", previous));
+		fireEvent(element, new TuiFocusEvent("focusin", previous));
 	}
 	if (extras.activeElement !== element) return false;
 	element[hooksSymbol]?.tookFocus?.();
@@ -727,8 +900,8 @@ export function clearActiveElement(root: Element, fireEvents = false): void {
 	extras.host?.onDomFocusChange?.(null);
 	extras.host?.requestRender();
 	if (fireEvents) {
-		dispatchEvent(previous, new TuiFocusEvent("blur", null), false);
-		dispatchEvent(previous, new TuiFocusEvent("focusout", null), true);
+		fireEvent(previous, new TuiFocusEvent("blur", null));
+		fireEvent(previous, new TuiFocusEvent("focusout", null));
 	}
 }
 
@@ -855,11 +1028,6 @@ export function dropLostFocus(root: Element): void {
 	if (active !== null && !canFocusElement(active)) clearActiveElement(root, true);
 }
 
-/** Sends the event to the target and its ancestors; returns false when a listener cancelled it. */
-export function dispatchEvent(target: Element, event: TuiEvent<unknown, unknown>, bubbles: boolean): boolean {
-	return dispatch(target, event, bubbles, (element) => element[layoutSymbol].extras?.listeners);
-}
-
 /** Sends the element's scroll event when the frame ends, since a listener may not change the document during a layout. */
 export function reportScrollAfterFrame(element: Element): void {
 	const { extras } = rootOf(element)[layoutSymbol];
@@ -929,6 +1097,8 @@ const REPAINT_ONLY_STYLES: ReadonlySet<PropertyKey> = new Set([
 	"placeholderColor",
 	"ghostTextColor",
 	"userSelect",
+	"cursor",
+	"pointerEvents",
 ]);
 
 /** Styles that decide which of its children a box counts; see childKinds(). */
@@ -959,7 +1129,9 @@ const LONGHANDS: ReadonlyMap<PropertyKey, readonly PropertyKey[]> = new Map([
 function isStyleColor(value: unknown): value is StyleColor {
 	if (typeof value !== "object" || value === null) return false;
 	const kind = (value as { readonly kind?: unknown }).kind;
-	return kind === "theme" || kind === "alpha" || kind === "rgb" || kind === "indexed" || kind === "oklch";
+	return (
+		kind === "theme" || kind === "alpha" || kind === "mix" || kind === "rgb" || kind === "indexed" || kind === "oklch"
+	);
 }
 
 function sameStyleColor(color: StyleColor, other: StyleColor): boolean {
@@ -972,6 +1144,14 @@ function sameStyleColor(color: StyleColor, other: StyleColor): boolean {
 	if (color.kind === "oklch") {
 		const { l, c, h } = color;
 		return other.kind === "oklch" && Object.is(l, other.l) && Object.is(c, other.c) && Object.is(h, other.h);
+	}
+	if (color.kind === "mix") {
+		return (
+			other.kind === "mix" &&
+			Object.is(color.ratio, other.ratio) &&
+			sameStyleColor(color.a, other.a) &&
+			sameStyleColor(color.b, other.b)
+		);
 	}
 	return other.kind === "alpha" && Object.is(color.alpha, other.alpha) && sameStyleColor(color.color, other.color);
 }
@@ -1023,6 +1203,8 @@ export function detach(element: Element): DocumentHost | undefined {
 	const node = element[layoutSymbol];
 	const parent = node.parent;
 	if (!parent) return undefined;
+	const root = rootOf(parent);
+	removingChildren(root, parent, (child) => child === element);
 	const siblings = ensureChildArray(parent);
 	const index = siblings.lastIndexOf(element);
 	siblings.splice(index, 1);
@@ -1030,7 +1212,8 @@ export function detach(element: Element): DocumentHost | undefined {
 	node.rect = EMPTY_RECT;
 	recount(parent, childKinds(element, parent), 0);
 	const host = childrenChanged(parent, index);
-	leaveTopLayerIfRemoved(rootOf(parent));
+	leftWithObservations(element, root);
+	leaveTopLayerIfRemoved(root);
 	return host;
 }
 
@@ -1041,6 +1224,7 @@ export function insertChild(box: Box, element: Element, index: number): Document
 	else ensureChildArray(box).splice(index, 0, element);
 	element[layoutSymbol].parent = box;
 	markContainsPolled(box, element);
+	enteredWithObservations(element, box);
 	recount(box, 0, childKinds(element, box));
 	return childrenChanged(box, index);
 }
@@ -1061,9 +1245,60 @@ export function appendChildren(box: Box, elements: readonly Element[]): Document
 	for (const element of elements) {
 		element[layoutSymbol].parent = box;
 		markContainsPolled(box, element);
+		enteredWithObservations(element, box);
 		recount(box, 0, childKinds(element, box));
 	}
 	return childrenChanged(box, index);
+}
+
+export function queueResizeCheck(element: Element): void {
+	const extras = rootOf(element)[layoutSymbol].extras;
+	if (extras?.host === undefined) return;
+	extras.pendingResizeChecks ??= new Set();
+	extras.pendingResizeChecks.add(element);
+}
+
+export function forEachObserved(element: Element, visit: (observed: Element) => void): boolean {
+	const node = element[layoutSymbol];
+	let found = false;
+	if (node.mayBeObserved) {
+		visit(element);
+		found = true;
+	}
+	if (!node.mayHoldObserved) return found;
+	let within = false;
+	for (const child of node.children) {
+		const childNode = child[layoutSymbol];
+		if ((childNode.mayBeObserved || childNode.mayHoldObserved) && forEachObserved(child, visit)) within = true;
+	}
+	if (!within) node.mayHoldObserved = false;
+	return found || within;
+}
+
+export function markObservedWithin(parent: Element | null): void {
+	for (let ancestor = parent; ancestor && !ancestor[layoutSymbol].mayHoldObserved; ancestor = ancestor.parent) {
+		ancestor[layoutSymbol].mayHoldObserved = true;
+	}
+}
+
+export function enteredWithObservations(element: Element, parent: Element): void {
+	const node = element[layoutSymbol];
+	if (!node.mayBeObserved && !node.mayHoldObserved) return;
+	markObservedWithin(parent);
+	if (rootOf(parent)[layoutSymbol].extras?.host === undefined) return;
+	forEachObserved(element, queueResizeCheck);
+}
+
+export function leftWithObservations(element: Element, root: Element): void {
+	const node = element[layoutSymbol];
+	if (!node.mayBeObserved && !node.mayHoldObserved) return;
+	const extras = root[layoutSymbol].extras;
+	if (extras?.host === undefined) return;
+	forEachObserved(element, (observed) => {
+		extras.pendingResizeChecks?.delete(observed);
+		extras.resizeLeavers ??= [];
+		extras.resizeLeavers.push(new WeakRef(observed));
+	});
 }
 
 export function ensureChildArray(element: Element): Element[] {
@@ -1089,15 +1324,14 @@ function assertCanContain(box: Box, element: Element): void {
 	}
 }
 
-export abstract class Element {
+export abstract class Element extends TuiEventTarget {
+	declare readonly [eventMapSymbol]: ElementEventMap<this>;
 	/** @internal */
 	declare readonly [hooksSymbol]?: LayoutHooks;
 	/** @internal */
 	readonly [layoutSymbol] = new LayoutNode();
-	readonly style: FlexItemStyle & CharStyle & Pick<BoxStyle, "userSelect"> = notifyingStyle(
-		this,
-		this[layoutSymbol].style,
-	);
+	readonly style: FlexItemStyle & CharStyle & Pick<BoxStyle, "userSelect" | "cursor" | "pointerEvents"> =
+		notifyingStyle(this, this[layoutSymbol].style);
 
 	get parent(): Element | null {
 		return this[layoutSymbol].parent;
@@ -1197,23 +1431,9 @@ export abstract class Element {
 		return false;
 	}
 
-	addEventListener<K extends keyof ElementEventMap<this>>(
-		type: K,
-		listener: (event: ElementEventMap<this>[K]) => void,
-		options?: ListenerOptions,
-	): void {
-		const extras = ensureExtras(this[layoutSymbol]);
-		extras.listeners ??= [];
-		addListener(extras.listeners, type as string, listener, options);
-	}
-
-	removeEventListener<K extends keyof ElementEventMap<this>>(
-		type: K,
-		listener: (event: ElementEventMap<this>[K]) => void,
-		options?: { readonly capture?: boolean },
-	): void {
-		const listeners = this[layoutSymbol].extras?.listeners;
-		if (listeners) removeListener(listeners, type as string, listener, options?.capture ?? false);
+	/** @internal */
+	override [eventParentSymbol](): TuiEventTarget | null {
+		return this.parent;
 	}
 
 	/**
@@ -1314,15 +1534,18 @@ export class Box extends Element {
 	replaceChildren(...elements: Element[]): void {
 		for (const element of elements) assertCanContain(this, element);
 		const children = this[layoutSymbol].children;
+		const root = rootOf(this);
+		removingChildren(root, this, () => true);
 		for (const child of children) {
 			recount(this, childKinds(child, this), 0);
 			child[layoutSymbol].parent = null;
 			child[layoutSymbol].rect = EMPTY_RECT;
+			leftWithObservations(child, root);
 		}
 		if (children.length > 0) ensureChildArray(this).length = 0;
 		this.append(...elements);
 		childrenChanged(this, 0)?.requestRender();
-		leaveTopLayerIfRemoved(rootOf(this));
+		leaveTopLayerIfRemoved(root);
 	}
 }
 
@@ -1346,6 +1569,8 @@ export interface ScrollMetrics {
 	/** The scroll bar whose thumb the pointer drags: "x" the one across the view, "y" the one down its side. */
 	dragged: "x" | "y" | undefined;
 }
+
+const reportedScrollSymbol = Symbol("pi-tui.dom.reportedScroll");
 
 export interface ScrollStyle extends BoxStyle {
 	/**
@@ -1394,6 +1619,13 @@ export interface ScrollStyle extends BoxStyle {
 /**
  * A box that shows its children through a window it scrolls, as a browser box with overflow: auto does: up and down,
  * and sideways where its overflowX is "auto". The wheel scrolls it, and its scroll bar can be dragged.
+ *
+ * It sends a scroll event when a layout shows its content from another place than when it last sent one, whatever moved
+ * it: the wheel, its scroll bar, scrollIntoView(), setting scrollTop or scrollLeft, or content that shrank under it. As
+ * in a browser, the event comes before the frame is painted, and what its listeners change is laid out again and
+ * painted in that frame; a view that its listeners scroll again sends its next event in the next frame. The event does
+ * not bubble, and a capture listener on an ancestor gets it. Unlike a browser, which sends it before it lays the frame
+ * out, it comes once the frame is laid out, as the layout is what places a view that follows its content or shrank.
  */
 export class ScrollView extends Box {
 	declare readonly style: ScrollStyle;
@@ -1403,6 +1635,7 @@ export class ScrollView extends Box {
 		afterLayout: (contentHeight, viewportHeight) => {
 			this.layOutAcross();
 			this.afterLayout(contentHeight, viewportHeight - scrollbarRows(this));
+			reportScrollIfMoved(this);
 		},
 	};
 	/** @internal */
@@ -1413,6 +1646,8 @@ export class ScrollView extends Box {
 		viewportHeight: 0,
 		dragged: undefined,
 	};
+	/** @internal */
+	readonly [reportedScrollSymbol] = { top: 0, left: 0 };
 	private currentScrollLeft = 0;
 	private currentScrollTop = 0;
 
@@ -1511,6 +1746,16 @@ export class ScrollView extends Box {
 		metrics.viewportHeight = viewportHeight;
 		this.currentScrollTop = Math.max(0, Math.min(this.currentScrollTop, contentHeight - viewportHeight));
 	}
+}
+
+export function reportScrollIfMoved(view: ScrollView): void {
+	const reported = view[reportedScrollSymbol];
+	const { scrollTop, scrollLeft } = view;
+	if (scrollTop === reported.top && scrollLeft === reported.left) return;
+	reported.top = scrollTop;
+	reported.left = scrollLeft;
+	const { extras } = rootOf(view)[layoutSymbol];
+	if (extras?.host) (extras.scrolledViews ??= new Set()).add(view);
 }
 
 /**

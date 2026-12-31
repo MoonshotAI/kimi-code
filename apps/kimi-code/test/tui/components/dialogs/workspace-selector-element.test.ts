@@ -205,8 +205,7 @@ describe('WorkspaceSelectorComponent on the new host', () => {
     try {
       expect(await copyRows(screen, copies, 'Switch workspace', 'disabled')).toBe(
         [
-          'Switch workspace  (type to search)',
-          '↑↓ navigate · Enter select · Esc cancel',
+          'Switch workspace',
           '',
           'Alice\tPersonal workspace',
           'Acme Corp\tBusiness workspace',

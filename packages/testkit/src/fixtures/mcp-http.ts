@@ -91,6 +91,8 @@ export async function startFakeMcpHttpServer(options: FakeMcpHttpServerOptions):
     });
   });
 
+  http.keepAliveTimeout = 0;
+
   async function routeStreamableHttp(incoming: IncomingMessage, response: ServerResponse, request: FakeMcpHttpRequest): Promise<void> {
     const parsed = parseJson(request.body);
     const header = incoming.headers['mcp-session-id'];

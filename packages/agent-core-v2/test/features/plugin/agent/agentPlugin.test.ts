@@ -9,7 +9,7 @@ import { IAgentPluginService } from '#/features/plugin/agent/agentPlugin';
 import { AgentPluginService } from '#/features/plugin/agent/agentPluginService';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';
-import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IPluginService } from '#/features/plugin/app/plugin';
 import type {
   EnabledPluginSessionStart,
@@ -119,7 +119,7 @@ describe('AgentPluginService plugin session-start wiring', () => {
 
     await runInjectionBoundary(ctx);
     ctx.get(IEventBus).publish(
-      new CoreLoopEvent({
+      new AgentLoopEvent({
         agentId: 'main',
         event: {
           type: 'step.started',
@@ -379,7 +379,11 @@ describe('AgentPluginService plugin-change reminder', () => {
     const messages = findPluginChangeMessages(ctx);
     expect(messages).toHaveLength(1);
     expect(messageText(messages[0]!)).toContain('Plugin "demo" was enabled.');
-    expect(messageText(messages[0]!)).toContain('run /new or /reload to apply the change');
+    expect(messageText(messages[0]!)).toContain(
+      'Its hooks, MCP servers, skills, and agents are reconciled automatically in this session',
+    );
+    expect(messageText(messages[0]!)).toContain('Only plugin sessionStart hooks run in a new session.');
+    expect(messageText(messages[0]!)).not.toContain('/reload');
     mutateEmitter.dispose();
   });
 

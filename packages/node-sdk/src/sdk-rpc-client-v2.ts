@@ -131,14 +131,12 @@
 import { readdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
-import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
-import { buildDaemonFileUrl } from '@moonshot-ai/agent-core-v2/agent/media/mediaRef';
+import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/features/media/sessionMediaStore';
+import { buildDaemonFileUrl } from '@moonshot-ai/agent-core-v2/features/media/mediaRef';
 import { join } from 'node:path';
 
 import { workDirToPin } from '@moonshot-ai/agent-core-v2/session/workspaceContext/workspaceRoots';
-import { ContextClear } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
 import { IEventDispatcher } from '@moonshot-ai/agent-core-v2/state/eventDispatcher';
-import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
 import { agentTaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/handler';
 import type { PromptPredictionCancelReason } from '@moonshot-ai/agent-core-v2/features/promptPrediction/promptPrediction';
 import { AgentStatusUpdated } from '@moonshot-ai/agent-core-v2/features/usage/agent/usageEvents';
@@ -259,6 +257,9 @@ import {
   type ClientKind,
   IImageLimitsService,
   ISessionTakeoverService,
+  mediaExtensionForMime,
+  normalizeImageMime,
+  parseImageDataUrl,
   type SessionTakeoverMode,
   type SessionTakeoverResult,
   sessionWarnings,
@@ -379,6 +380,9 @@ import type {
   SuggestFilesStreamInput,
   TelemetryClient,
   Unsubscribe,
+  PromptInput,
+  PromptPart,
+  SessionAttachmentContent,
   UploadFileOptions,
   WorkspaceTrustInfo,
   WorkspaceTrustInfoOptions,
@@ -469,6 +473,10 @@ function promptSubmissionResult(result: {
     state: result.state,
     steered: result.steered === true,
   };
+}
+
+function mediaUrlOf(part: Exclude<PromptPart, { type: 'text' }>): string {
+  return part.type === 'image_url' ? part.imageUrl.url : part.videoUrl.url;
 }
 
 export class SDKRpcClientV2 extends SDKRpcClientBase {
@@ -756,6 +764,49 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       stream: () => Readable.from([input.data]),
     });
     return buildDaemonFileUrl(fileId);
+  }
+
+  override async readAttachment(input: { sessionId: string; fileId: string }): Promise<SessionAttachmentContent | undefined> {
+    const store = this.requireLiveSession(input.sessionId).accessor.get(ISessionMediaStore);
+    const file = await store.open(input.fileId);
+    if (file === undefined) return undefined;
+    const chunks: Buffer[] = [];
+    for await (const chunk of file.stream()) chunks.push(Buffer.from(chunk));
+    return { data: Buffer.concat(chunks), mimeType: file.mediaType, name: file.name };
+  }
+
+  private async materializeInlineMedia(sessionId: string, parts: PromptInput): Promise<PromptInput> {
+    if (!parts.some((part) => part.type !== 'text' && mediaUrlOf(part).startsWith('data:'))) {
+      return parts;
+    }
+    const out: PromptPart[] = [];
+    for (const part of parts) {
+      if (part.type === 'text') {
+        out.push(part);
+        continue;
+      }
+      const parsed = parseImageDataUrl(mediaUrlOf(part));
+      if (parsed === null) {
+        out.push(part);
+        continue;
+      }
+      const mimeType = normalizeImageMime(parsed.mimeType);
+      try {
+        const url = await this.attachFile({
+          sessionId,
+          data: Buffer.from(parsed.base64, 'base64'),
+          options: { name: `attachment${mediaExtensionForMime(mimeType) ?? ''}`, mimeType },
+        });
+        out.push(
+          part.type === 'image_url'
+            ? { ...part, imageUrl: { ...part.imageUrl, url } }
+            : { ...part, videoUrl: { ...part.videoUrl, url } },
+        );
+      } catch {
+        out.push(part);
+      }
+    }
+    return out;
   }
 
   override async deleteFile(fileId: string): Promise<void> {
@@ -1985,7 +2036,9 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     let wasLive = false;
     try {
       return await this.runSessionAccess(input.id, async () => {
-        wasLive = this.liveSession(input.id) !== undefined;
+        const live = this.liveSession(input.id);
+        wasLive = live !== undefined;
+        if (live !== undefined) await this.flushLiveAgents(live);
         const mainWireFold = this.startMainWireFold(input.id, input.replayTurnLimit);
         const handle = await resumeSessionById(this.engineAccessor, input.id, {
           additionalDirs: input.additionalDirs,
@@ -2002,6 +2055,13 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       if (!wasLive) await closeSessionById(this.engineAccessor, input.id).catch(() => {});
       throw restateEngineError(error);
     }
+  }
+
+  private async flushLiveAgents(session: ISessionScopeHandle): Promise<void> {
+    const agents = session.accessor.get(IAgentLifecycleService);
+    await Promise.all(agents.list().map(async ({ agentId }) => {
+      await agents.handleOf(agentId)?.accessor.get(IWireService).flush();
+    }));
   }
 
   /**
@@ -2045,12 +2105,11 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   }
 
   /**
-   * v1's reload: refuse while a turn runs, re-read config + plugins, close
-   * the live session, resume from disk. The v2 busy check reads each live
-   * agent's loop status (turn lane only — background tasks do not block,
-   * matching v1's `hasActiveTurn`). `forcePluginSessionStartReminder` has no
-   * v2 channel (the engine owns plugin session-start injection), so reload
-   * refreshes the durable guidance snapshot through the Agent service.
+   * Refuse while a turn or compaction runs, re-read config and workspace
+   * catalogs (dirs, instructions, skills, agent profiles), then close the
+   * live session and resume from disk. Plugin reloads and plugin session-start
+   * refreshes are left to `reloadPlugins`. The busy check reads each live
+   * agent's loop status (turn lane only — background tasks do not block).
    */
   override async reloadSession(input: ReloadSessionRpcInput): Promise<ResumedSessionSummary> {
     const sessionId = input.sessionId;
@@ -2090,20 +2149,14 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         .prepareForReload();
       try {
         await this.klient.global.config.reload();
-        await this.klient.global.plugins.reload();
         await reloadProgramForSession(this.engineAccessor, sessionId);
-        await this.refreshPluginSessionStarts(sessionId);
       } catch (error) {
         await reloadGuard?.restoreAfterFailure();
         throw error;
       }
-      if (live !== undefined) {
-        await closeSessionById(this.engineAccessor, sessionId);
-      }
-      const handle = await resumeSessionById(this.engineAccessor, sessionId);
+      const handle = await reopenSessionById(this.engineAccessor, sessionId);
       if (handle === undefined) throw SDKRpcClientV2.sessionNotFound(sessionId);
       const main = handle.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
-      await main?.accessor.get(IAgentPluginService).refreshSessionStart();
       await main
         ?.accessor.get(IAgentChangeNotifierService)
         .notifyAllChanges();
@@ -2629,8 +2682,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     const loop = agent.accessor.get(IAgentLoopService);
     const agentId = agentContextOf(agent).agentId;
     const dispatcher = agent.accessor.get(IEventDispatcher);
-    const clear = (): boolean => loop.history().length === 0 || loop.replaceHistory([], 'clear', () => {
-      void dispatcher.dispatch(new ContextClear({ agentId }));
+    const clear = (): boolean => loop.messages().length === 0 || loop.replaceHistory([], 'clear', () => {
       void dispatcher.dispatch(new AgentStatusUpdated({ agentId, contextTokens: 0 }));
     });
     if (clear()) return;
@@ -2683,7 +2735,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     );
     const loop = agent.accessor.get(IAgentLoopService);
     await loop.ready();
-    loop.remind(historyEntryFromContext(message));
+    loop.remind(message);
     loop.flushReminders();
     await agent.accessor.get(IEventDispatcher).dispatch(
       new AgentStatusUpdated({ agentId: agentContextOf(agent).agentId }),
@@ -2704,7 +2756,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     await this.withStaleReload(input.sessionId, async () => {
       const agent = await this.agentFacade(input.sessionId);
       await agent.prompt({
-        input: input.input,
+        input: await this.materializeInlineMedia(input.sessionId, input.input),
         promptId: input.promptId,
       });
     });
@@ -2722,7 +2774,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     return this.withStaleReload(input.sessionId, async () => {
       const agent = await this.agentFacade(input.sessionId);
       const result = await agent.promptWithSkills({
-        input: input.input,
+        input: await this.materializeInlineMedia(input.sessionId, input.input),
         skills: input.skills,
         steerIfActive: input.steerIfActive,
         promptId: input.promptId,
@@ -2740,7 +2792,10 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   override async steer(input: SessionPromptRpcInput): Promise<PromptSubmissionResult> {
     return this.withStaleReload(input.sessionId, async () => {
       const agent = await this.agentFacade(input.sessionId);
-      const result = await agent.steer({ input: input.input, promptId: input.promptId });
+      const result = await agent.steer({
+        input: await this.materializeInlineMedia(input.sessionId, input.input),
+        promptId: input.promptId,
+      });
       return promptSubmissionResult(result);
     });
   }
@@ -2888,12 +2943,12 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   override async predictNextPrompt(input: {
     sessionId: string;
     predictionId: string;
-    expectedTurnId: number;
+    expectedTurnId?: number;
   }): Promise<string | null> {
     this.requireLiveSession(input.sessionId);
     return this.klient.session(input.sessionId).predictNextPrompt({
       predictionId: input.predictionId,
-      expectedTurnId: input.expectedTurnId,
+      ...(input.expectedTurnId === undefined ? {} : { expectedTurnId: input.expectedTurnId }),
     });
   }
 

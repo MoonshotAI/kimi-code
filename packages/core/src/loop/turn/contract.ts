@@ -4,7 +4,7 @@ import type { LlmOutcome } from '#/llm/response';
 import type { LoopEmitted } from '../contract/emitted';
 import type { HookPoint, HookToolResult, LoopHooks } from '../contract/hook';
 import type { QueuedItem, TurnTrigger } from '../contract/inbox';
-import type { Cause, StepOutcome, ToolCallOutcome, TurnOutcome } from '../contract/outcome';
+import type { Cause, LoopLlmSettlement, RawToolOutcome, StepOutcome, ToolCallOutcome, TurnOutcome } from '../contract/outcome';
 import type { LoopProfile } from '../contract/profile';
 import type { HookFailure, HookFailureReport } from '#/hook/loop/failure';
 import type { StepEndingRun } from '#/hook/loop/run';
@@ -84,8 +84,13 @@ export interface TurnToolBatch extends TurnPoint {
   aborted?: { readonly reason: unknown };
 }
 
+export interface TurnToolCallResult {
+  readonly outcome: ToolCallOutcome | null;
+  readonly raw: RawToolOutcome | null;
+}
+
 export interface TurnToolBatchResult {
-  readonly outcomes: readonly (ToolCallOutcome | null)[];
+  readonly results: readonly TurnToolCallResult[];
   readonly failure?: unknown;
 }
 
@@ -145,9 +150,12 @@ export interface TurnStep {
   readonly number: number;
   readonly scope: { readonly signal: AbortSignal; abort(reason?: unknown): void };
   readonly batch: TurnToolBatch;
+  started?: boolean;
   steerRequested: boolean;
   toolCallStreaming: boolean;
   llm?: LlmOutcome;
+  settlement?: LoopLlmSettlement;
+  tools?: { toolCall: ToolCall; outcome: RawToolOutcome }[];
   ending?: Promise<StepEndingRun>;
   outcome?: StepOutcome;
   stopTurn?: boolean;

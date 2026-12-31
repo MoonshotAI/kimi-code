@@ -1,10 +1,10 @@
 import { createDecorator } from '#/_base/di/instantiation';
 import type { IDisposable } from '#/_base/di/lifecycle';
+import type { Event } from '#/_base/event';
 import { Error2, isError2, type Error2Options } from '#/_base/errors/errors';
-import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { AgentTaskInfo } from '#/features/task/agent/types';
 import type { FinishReason, LlmTiming } from '@moonshot-ai/core/llm/response';
-import type { ContentPart, Message, ToolCall, ToolDescription as Tool, UserMessage } from '@moonshot-ai/core/llm/message';
+import type { ContentPart, Message, ToolDescription as Tool, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import type { LlmRequestModel } from '@moonshot-ai/core/llm/request';
 import type { FullLoopLlmRequester } from '@moonshot-ai/core/loop/request';
@@ -20,12 +20,13 @@ import type {
   ApplyProfileOptions,
 } from '#/agent/profile/profile';
 import { LoopErrors } from './errors';
+import type { RecordedTurnEnd } from './outcome';
 import type { ToolCompletionFactory } from '@moonshot-ai/core/loop/tool/outcome';
-import type { ToolCallOutcome } from '@moonshot-ai/core/loop/contract/outcome';
 import type { LoopHooks } from '@moonshot-ai/core/loop/contract/hook';
 import type { ContextCheckpoint } from '@moonshot-ai/core/loop/contract/emitted';
 import type { LoopGate, LoopHold, LoopHoldKind, QuiesceAndCloseOptions } from '@moonshot-ai/core/loop/contract/hold';
 import type { Loop } from '@moonshot-ai/core/loop/create-loop';
+import type { CanonicalReplayFrame } from '#/wire/v1x/index';
 export interface AgentActivityRetrySnapshot {
   readonly failedAttempt: number;
   readonly nextAttempt: number;
@@ -85,26 +86,13 @@ export function createMaxStepsExceededError(maxSteps: number, message?: string):
   return new LoopError(
     LoopErrors.codes.LOOP_MAX_STEPS_EXCEEDED,
     message ??
-      `Turn exceeded maxSteps=${maxSteps}. If max_steps_per_turn is too small, raise it in config.toml (loop_control.max_steps_per_turn), or run "/update-config" to update it, then "/reload".`,
+      `Turn exceeded maxSteps=${maxSteps}. Raise loop_control.max_steps_per_turn in config.toml (takes effect without /reload for subsequent turns) or run "/update-config" to update it.`,
     { details: { maxSteps } },
   );
 }
 
 export function isMaxStepsExceededError(error: unknown): boolean {
   return isError2(error) && error.code === LoopErrors.codes.LOOP_MAX_STEPS_EXCEEDED;
-}
-
-export interface LoopStepTool {
-  readonly toolCall: ToolCall;
-  readonly outcome: ToolCallOutcome;
-  readonly result?: {
-    readonly output: string | readonly ContentPart[];
-    readonly isError?: boolean;
-    readonly note?: string;
-    readonly durationMs?: number;
-    readonly stopTurn?: boolean;
-    readonly stopTurnReason?: string;
-  };
 }
 
 export type LoopRunResult =
@@ -150,6 +138,8 @@ export interface LoopSteerCheck {
   allows(message: UserMessage): Promise<boolean>;
 }
 
+export type QueuedSteerState = 'checking' | 'refused';
+
 export interface LoopCancelTarget {
   readonly turnId?: number;
   readonly promptId?: string;
@@ -181,8 +171,9 @@ export interface PromptSnapshot {
   readonly userMessageId: string;
   readonly createdAt: string;
   readonly state: PromptState;
-  readonly message: ContextMessage;
+  readonly message: UserMessage;
   readonly turnId?: number;
+  readonly parentPromptId?: string;
   readonly result?: TurnResult;
 }
 
@@ -200,7 +191,7 @@ export interface SteerResult {
 }
 
 export interface LoopNotify {
-  readonly message?: ContextMessage;
+  readonly message?: UserMessage;
   readonly bypassMaxSteps?: boolean;
   readonly onConsume?: () => void;
   readonly onDrop?: () => void;
@@ -240,6 +231,8 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   readonly loop: Loop;
 
+  readonly onWillCancelActiveTurn: Event<{ readonly turnId: number; readonly reason: 'user_cancelled' | 'aborted' }>;
+
   resolveMaxOutputTokens(maxOutputSize?: number): LlmRequestModel['maxOutputTokens'];
 
   ready(): Promise<void>;
@@ -247,6 +240,14 @@ export interface IAgentLoopService extends EffectiveProfileReader {
   beforeStart(id: string, task: () => Promise<void> | void): IDisposable;
 
   readonly hasPersistedState: boolean;
+
+  restoredFrames(): readonly CanonicalReplayFrame[];
+
+  lastRecordedTurnOutcome(): RecordedTurnEnd | undefined;
+
+  restoredJournalRecords(): readonly unknown[];
+
+  restoredTurnError(turnId: number): unknown;
 
   baselineTools(): readonly Tool[];
 
@@ -274,7 +275,7 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   removeActiveTool(name: string): void;
 
-  history(): readonly ContextMessage[];
+  messages(): readonly Message[];
 
   rawHistory(): readonly Message[];
 
@@ -303,6 +304,10 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   registerSteerCheck(check: LoopSteerCheck): IDisposable;
 
+  readonly onDidChangeQueuedSteers: Event<void>;
+
+  queuedSteerState(promptId: string): QueuedSteerState | undefined;
+
   cancel(target?: LoopCancelTarget, reason?: unknown, options?: LoopCancelOptions): boolean;
 
   detachTool(task: LoopDetachedTask, text?: string): void;
@@ -314,8 +319,6 @@ export interface IAgentLoopService extends EffectiveProfileReader {
   addLoopHook(registration: HookRegistration<LoopHooks>): IDisposable;
 
   addLoopImplementer(registration: HookImplementerRegistration<LoopHooks>): IDisposable;
-
-  stepTools(): readonly LoopStepTool[];
 
   snapshot(): LoopSnapshot;
 

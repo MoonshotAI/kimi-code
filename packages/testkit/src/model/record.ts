@@ -7,6 +7,7 @@ import type {
   ScriptedStep,
   ViewRole,
 } from '#/model/types';
+import type { ResolvedUsage } from '#/model/protocols/codec';
 import { firstUserText, remindersSinceReply, textsOf, userTextsSinceReply } from '#/model/view';
 
 export interface RequestFacts {
@@ -20,6 +21,7 @@ export interface RequestFacts {
   readonly view: RequestView;
   readonly metadata?: ClientMetadata;
   readonly tools: readonly string[];
+  readonly loadedTools: readonly string[];
   readonly firstUserText: string;
   readonly userTextsSinceReply: readonly string[];
   readonly remindersSinceReply: readonly string[];
@@ -44,6 +46,7 @@ export function factsOf(incoming: IncomingFacts): RequestFacts {
     authorization: incoming.headers['authorization'],
     metadata: parseMetadata(incoming.headers['x-msh-client-metadata']),
     tools: incoming.view.tools.map((tool) => tool.name),
+    loadedTools: (incoming.view.loadedTools ?? []).map((tool) => tool.name),
     firstUserText: firstUserText(messages),
     userTextsSinceReply: userTextsSinceReply(messages),
     remindersSinceReply: remindersSinceReply(messages),
@@ -56,6 +59,7 @@ export class RecordedRequest implements ModelRequest {
   private currentState: RequestState = 'pending';
   private startedReplyAt: number | undefined;
   private endedAt: number | undefined;
+  private reportedUsage: ResolvedUsage | null = null;
 
   constructor(
     readonly index: number,
@@ -106,6 +110,10 @@ export class RecordedRequest implements ModelRequest {
     return this.facts.tools;
   }
 
+  get loadedTools(): readonly string[] {
+    return this.facts.loadedTools;
+  }
+
   get firstUserText(): string {
     return this.facts.firstUserText;
   }
@@ -132,6 +140,14 @@ export class RecordedRequest implements ModelRequest {
 
   get settledAt(): number | undefined {
     return this.endedAt;
+  }
+
+  get usage(): ResolvedUsage | null {
+    return this.reportedUsage;
+  }
+
+  reported(usage: ResolvedUsage | null): void {
+    this.reportedUsage = usage;
   }
 
   texts(role: ViewRole): readonly string[] {

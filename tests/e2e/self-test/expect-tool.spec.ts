@@ -96,6 +96,7 @@ selfTest('expectTool', {
       await product.expectTool({ name: 'TaskOutput', status: 'done', outcome: 'interrupted' });
     }),
     'finds a completed edit by name, target and status': {
+      outsideGit: 'An edit asks here on every system.',
       workspace: { 'b.txt': 'old\n' },
       run: async ({ product, model, workspace }) => {
         model.script(edit({ path: 'b.txt', old_string: 'old', new_string: 'new' }), say('Edited b.txt.'));
@@ -169,6 +170,7 @@ selfTest('expectTool', {
       },
     },
     'finds a write whose file a later step of the same turn changed again': {
+      outsideGit: 'An edit asks here on every system.',
       run: async ({ product, model, workspace }) => {
         model.script(write({ path: 'b.txt', content: 'one\n' }), bash('echo two >> b.txt'), say('Wrote b.txt twice.'));
         await product.send('Write one into b.txt, then append two with a shell command.');
@@ -198,6 +200,19 @@ selfTest('expectTool', {
         await product.waitIdle();
         await product.expectTool({ name: 'Bash', target: 'sleep 20', status: 'failed' });
         expect(model.requests('main')).toHaveLength(1);
+      },
+    },
+    'counts a stopped command in a group as stopped, not failed': {
+      run: async ({ product, model }) => {
+        model.script(bash(PRINT_READY), bash(PRINT_TWO_LINES_THEN_WAIT));
+        await product.send('Run a quick command, then a slow one.');
+        await product.approve();
+        await product.approve();
+        await product.expectTool({ name: 'Bash', target: PRINT_TWO_LINES_THEN_WAIT, status: 'running', output: 'ready' });
+        await product.stop();
+        await product.waitIdle();
+        await product.expectTool({ name: 'Bash', target: PRINT_TWO_LINES_THEN_WAIT, status: 'failed' });
+        await product.expectTool({ name: 'Bash', target: PRINT_READY, status: 'done' });
       },
     },
     'finds what a finished command printed, and finds the command again without asking for its output': {
@@ -416,6 +431,7 @@ selfTest('expectTool', {
       },
     },
     'fails when the tool failed but the scenario expects it done': {
+      outsideGit: 'An edit asks here on every system.',
       workspace: { 'b.txt': 'old\n' },
       run: async ({ product, model }) => {
         model.script(edit({ path: 'b.txt', old_string: 'missing', new_string: 'new' }), say('The edit failed.'));
@@ -428,6 +444,7 @@ selfTest('expectTool', {
       },
     },
     'fails when the target or the tool name is wrong': {
+      outsideGit: 'An edit asks here on every system.',
       workspace: { 'b.txt': 'old\n' },
       run: async ({ product, model, workspace }) => {
         model.script(edit({ path: 'b.txt', old_string: 'old', new_string: 'new' }), say('Edited b.txt.'));
@@ -508,6 +525,7 @@ selfTest('expectTool', {
       },
     },
     'fails when the tool was rejected but the scenario expects it done or failed': {
+      outsideGit: 'An edit asks here on every system.',
       workspace: { 'b.txt': 'old\n' },
       run: async ({ product, model }) => {
         model.script(edit({ path: 'b.txt', old_string: 'old', new_string: 'new' }), say('I left b.txt alone.'));

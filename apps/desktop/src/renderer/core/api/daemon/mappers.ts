@@ -17,6 +17,7 @@ import type {
   AppMcpParseResult,
   AppMcpServerLocator,
   AppModel,
+  AppPluginBackendInfo,
   AppPluginCapabilities,
   AppCustomPluginMarketplace,
   AppPluginMarketplaceEntry,
@@ -81,6 +82,7 @@ import type {
   WireMcpEntryContent,
   WireMcpParseResult,
   WireMcpServerLocator,
+  WirePluginBackendInfo,
   WirePluginCapabilities,
   WirePluginInfo,
   WireCustomPluginMarketplace,
@@ -277,6 +279,7 @@ export function toAppWorktree(wire: WireWorktree): AppWorktree {
     branch: wire.branch,
     origin: wire.origin,
     sizeBytes: wire.size_bytes,
+    sizeStatus: wire.size_status,
     sessions: (wire.sessions ?? []).map(toAppWorktreeSessionRef),
   };
 }
@@ -583,6 +586,7 @@ export function toAppQueuedInput(wire: WireQueuedInput): AppQueuedInput {
     ...(wire.skills === undefined ? {} : { skills: wire.skills }),
     ...(wire.client_metadata === undefined ? {} : { clientMetadata: wire.client_metadata }),
     createdAt: wire.created_at,
+    ...(wire.steer === undefined ? {} : { steer: wire.steer }),
   };
 }
 
@@ -730,6 +734,7 @@ export function toSessionTask(wire: WireTaskState): SessionTask {
     startedAt: wire.started_at,
     endedAt: wire.ended_at,
     resultSummary: wire.result_summary,
+    error: wire.error,
     stateReason: wire.state_reason,
     model: wire.model,
     thinkingEffort: wire.thinking,
@@ -916,6 +921,9 @@ export function toAppPluginUiManifest(
     ...(wire.entry_path !== undefined ? { entryPath: wire.entry_path } : {}),
     ...(wire.display_name !== undefined ? { displayName: wire.display_name } : {}),
     ...(wire.icon !== undefined ? { icon: wire.icon } : {}),
+    ...(wire.activation_events !== undefined
+      ? { activationEvents: [...wire.activation_events] }
+      : {}),
     ...(wire.pages !== undefined
       ? {
           pages: wire.pages.map((p) => ({
@@ -949,8 +957,24 @@ export function toAppPluginUiManifest(
           })),
         }
       : {}),
+    ...(wire.selection_actions !== undefined
+      ? {
+          selectionActions: wire.selection_actions.map((a) => ({
+            id: a.id,
+            title: a.title,
+            ...(a.icon !== undefined ? { icon: a.icon } : {}),
+          })),
+        }
+      : {}),
     ...(wire.marketplaces !== undefined
-      ? { marketplaces: wire.marketplaces.map((m) => ({ id: m.id, title: m.title, url: m.url })) }
+      ? {
+          marketplaces: wire.marketplaces.map((m) => ({
+            id: m.id,
+            title: m.title,
+            url: m.url,
+            ...(m.page !== undefined ? { page: m.page } : {}),
+          })),
+        }
       : {}),
     ...(wire.permissions !== undefined
       ? { permissions: toAppPluginUiPermissions(wire.permissions) }
@@ -1026,6 +1050,7 @@ export function toAppPluginSummary(wire: WirePluginSummary): AppPluginSummary {
     enabledMcpServerCount: wire.enabled_mcp_server_count,
     hookCount: wire.hook_count,
     commandCount: wire.command_count,
+    ...(wire.has_backend === true ? { hasBackend: true } : {}),
     hasErrors: wire.has_errors,
     diagnostics: wire.diagnostics,
     managed: wire.managed,
@@ -1053,6 +1078,9 @@ export function toAppPluginSummary(wire: WirePluginSummary): AppPluginSummary {
     ...(ui !== undefined ? { ui } : {}),
     ...(wire.ui_governance !== undefined
       ? { uiGovernance: toAppPluginUiGovernance(wire.ui_governance) }
+      : {}),
+    ...(wire.interface_locales !== undefined
+      ? { interfaceLocales: wire.interface_locales }
       : {}),
   };
 }
@@ -1083,6 +1111,14 @@ function toAppPluginMcpServerInfo(wire: WirePluginMcpServerInfo): AppPluginMcpSe
   };
 }
 
+function toAppPluginBackendInfo(wire: WirePluginBackendInfo): AppPluginBackendInfo {
+  return {
+    entry: wire.entry,
+    enabled: wire.enabled,
+    ...(wire.env_keys !== undefined ? { envKeys: wire.env_keys } : {}),
+  };
+}
+
 export function toAppPluginCapabilities(
   wire: WirePluginCapabilities | WirePluginInfo,
 ): AppPluginCapabilities {
@@ -1100,12 +1136,24 @@ export function toAppPluginCapabilities(
           ...(wire.target.description !== undefined ? { description: wire.target.description } : {}),
           ...(wire.target.icon !== undefined ? { icon: wire.target.icon } : {}),
           hookCount: wire.target.hook_count,
+          ...(wire.target.has_backend === true ? { hasBackend: true } : {}),
         }
       : undefined;
   return {
     ...(target !== undefined ? { target } : {}),
     skills: wire.skills.map(toAppPluginSkillInfo),
     mcpServers: wire.mcp_servers.map(toAppPluginMcpServerInfo),
+    ...(wire.hooks !== undefined
+      ? {
+          hooks: wire.hooks.map((h) => ({
+            event: h.event,
+            ...(h.matcher !== undefined ? { matcher: h.matcher } : {}),
+            command: h.command,
+            ...(h.timeout !== undefined ? { timeout: h.timeout } : {}),
+          })),
+        }
+      : {}),
+    ...(wire.backend !== undefined ? { backend: toAppPluginBackendInfo(wire.backend) } : {}),
     ...(wire.static_agents !== undefined
       ? {
           staticAgents: wire.static_agents.map((a) => ({
@@ -1390,6 +1438,7 @@ export function toAppModel(wire: WireModel): AppModel {
     capabilities: wire.capabilities,
     supportEfforts: wire.support_efforts,
     defaultEffort: wire.default_effort,
+    fold: wire.fold,
     upgrade:
       wire.upgrade === undefined
         ? undefined
@@ -1459,6 +1508,7 @@ export function toAppConfig(wire: WireConfig): AppConfig {
     defaultModel: wire.default_model,
     secondaryModel: wire.secondary_model as AppConfig['secondaryModel'],
     autoReview: isPlainAutoReview(wire['auto_review']),
+    promptPrediction: isPlainPromptPrediction(wire['prompt_prediction']),
     models: wire.models,
     thinking: wire.thinking as { enabled?: boolean; effort?: string } | undefined,
     planMode: wire.plan_mode,
@@ -1495,6 +1545,12 @@ function isPlainAutoReview(raw: unknown): AppConfig['autoReview'] {
     ...(effort === undefined ? {} : { effort }),
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
   };
+}
+
+function isPlainPromptPrediction(raw: unknown): AppConfig['promptPrediction'] {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined;
+  const enabled = (raw as Record<string, unknown>)['enabled'];
+  return typeof enabled === 'boolean' ? { enabled } : {};
 }
 
 export function wireEventSessionId(wire: WireEvent): string {

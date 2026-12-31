@@ -1,3 +1,4 @@
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { PassThrough, Readable, type Writable } from 'node:stream';
 
 import { createControlledPromise } from '@antfu/utils';
@@ -44,7 +45,7 @@ import {
 import type { AgentTaskFields } from '#/features/task/agent/handler';
 import type { AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { ToolUpdated } from '#/agent/toolExecutor/toolExecutorEvents';
 import { IEventBus } from '#/app/event/eventBus';
@@ -74,8 +75,11 @@ function outputString(result: { readonly output: string | readonly unknown[] }):
 }
 
 function taskNotifications(ctx: ReturnType<typeof createTestAgent>, taskId: string) {
-  return ctx.context.history().filter((message) =>
-    message.origin?.kind === 'task' && message.origin.taskId === taskId,
+  return ctx.context.messages().filter((message) =>
+    {
+                                         const origin = message.attributes?.origin;
+                                         return origin?.kind === 'task' && (origin as Extract<PromptOrigin, { kind: 'task' }>).taskId === taskId;
+                                       },
   );
 }
 
@@ -851,6 +855,42 @@ describe('TaskOutputTool', () => {
     expect(output).toContain('TAIL-MARKER');
   });
 
+  it.each([
+    { info: agentTaskInfo({ status: 'timed_out' }), partial: true },
+    { info: agentTaskInfo({ status: 'failed' }), partial: true },
+    { info: agentTaskInfo({ status: 'lost' }), partial: true },
+    { info: agentTaskInfo({ status: 'running', endedAt: null }), partial: false },
+    { info: agentTaskInfo({ status: 'completed' }), partial: false },
+    { info: processTask({ status: 'killed' }), partial: false },
+  ])('shows a partial output notice for a clipped $info.kind with status $info.status: $partial', async ({ info, partial }) => {
+    const tasks = new FakeTaskService();
+    const id = tasks.add(info, outputSnapshot('last line', { outputSizeBytes: 80_000, truncated: true }));
+    const result = await executeTool(taskOutputTool(tasks), context('clipped', { task_id: id }));
+    const output = outputString(result);
+    expect(output).toContain('bytes omitted');
+    expect(output.includes('[partial output]')).toBe(partial);
+    expect(output).toContain('last line');
+  });
+
+  it('keeps the warning when a subagent stops during a read and on the next context-only read', async () => {
+    const tasks = new FakeTaskService();
+    const text = '[partial output] Incomplete\n' + 'Checking files\n'.repeat(2400) + 'draft conclusion';
+    const taskId = tasks.add(agentTaskInfo({ status: 'running', endedAt: null }), outputSnapshot(text));
+    const read = tasks.readIncrementalOutput.bind(tasks);
+    vi.spyOn(tasks, 'readIncrementalOutput').mockImplementationOnce(async (id) => {
+      tasks.settle(id, 'killed');
+      return read(id);
+    });
+    const tool = taskOutputTool(tasks);
+    const first = outputString(await executeTool(tool, context('during_stop', { task_id: taskId })));
+    const next = outputString(await executeTool(tool, context('after_stop', { task_id: taskId })));
+    for (const output of [first, next]) {
+      expect(output).toContain('draft conclusion');
+      expect(output).toContain('[partial output]');
+    }
+    expect(next).toContain('[new_output] (no new output since last check)');
+  });
+
   it('reports empty incremental output without output_path for a silent task and falls back cleanly on read failure', async () => {
     const tasks = new FakeTaskService();
     const silent = tasks.add(processTask({ taskId: 'bash-silent01', status: 'completed', endedAt: 1_700_000_001_000, exitCode: 0 }));
@@ -1219,6 +1259,12 @@ describe('TaskOutputTool (harness)', () => {
       ctx.get(IEventBus).subscribe(ToolUpdated, (event) => {
         if (event.fields['wait'] !== undefined) waiting.resolve();
       });
+      const expectedWaitLines = ['output_status: interrupted'];
+      if (target === 'specific') {
+        const progress = 'Build warning: missing release notes';
+        controlled.write(progress + '\n');
+        expectedWaitLines.push(progress);
+      }
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Wait for the background work.' }] });
       await waiting;
       await ctx.rpc.steer({ input: [{ type: 'text', text: 'Handle this new request first.' }] });
@@ -1227,12 +1273,14 @@ describe('TaskOutputTool (harness)', () => {
         expect(model().requests()).toHaveLength(baselineRequests + 2);
       }, { timeout: 1_000 });
       const messages = model().requests()[baselineRequests + 1]!.view.messages;
-      expect(messages.filter((message) =>
+      const results = messages.filter((message) =>
         message.role === 'tool' && (message.callId === 'list-before-wait' || message.callId === 'wait-for-task')
-      )).toMatchObject([
+      );
+      expect(results).toMatchObject([
         { callId: 'list-before-wait', parts: [{ type: 'text', text: expect.stringContaining(taskId) }] },
-        { callId: 'wait-for-task', parts: [{ type: 'text', text: expect.stringContaining('output_status: interrupted') }] },
+        { callId: 'wait-for-task', parts: [{ type: 'text' }] },
       ]);
+      expect(results[1]!.text.split('\n')).toEqual(expect.arrayContaining(expectedWaitLines));
       expect(messages.at(-1)).toMatchObject({
         role: 'user',
         parts: [{ type: 'text', text: 'Handle this new request first.' }],
@@ -1302,7 +1350,7 @@ describe('TaskOutputTool (harness)', () => {
             if (text === undefined) return;
             steerIndex += 1;
             const notified = createControlledPromise<void>();
-            const subscription = onCoreLoopEvent(ctx.get(IEventBus), 'prompt.steered', () => {
+            const subscription = onLoopEvent(ctx.get(IEventBus), 'prompt.steered', () => {
               notified.resolve();
             });
             const steering = ctx.rpc.steer({ input: [{ type: 'text', text }] });
@@ -1408,14 +1456,17 @@ describe('TaskOutputTool (harness)', () => {
       await steered;
       await waitForTerminal(tasks, taskId);
       await vi.waitFor(() => {
-        const notifications = ctx.context.history().filter((message) =>
-          message.origin?.kind === 'task' && message.origin.taskId === taskId,
+        const notifications = ctx.context.messages().filter((message) =>
+          {
+                                                              const origin = message.attributes?.origin;
+                                                              return origin?.kind === 'task' && (origin as Extract<PromptOrigin, { kind: 'task' }>).taskId === taskId;
+                                                            },
         );
         expect(notifications).toHaveLength(1);
       });
       await ctx.get(IAgentLoopService).settled();
 
-      const history = ctx.context.history();
+      const history = ctx.context.messages();
       expect(taskNotifications(ctx, taskId)).toHaveLength(1);
       expect(await tasks.readOutput(taskId)).toBe('BACKGROUND-RESULT');
       expect(history.filter((message) => message.content.some((part) =>

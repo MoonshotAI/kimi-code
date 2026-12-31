@@ -8,14 +8,13 @@ import {
   type AgentActorContext,
   type AgentActorRestoreEvent,
 } from '#/agent/actorService/agentActorService';
-import { historyEntryFromContext } from '#/agent/loop/history';
 import { isCompactionSummaryMessage } from '#/agent/contextMemory/compactionHandoff';
-import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
+import { CompactionCompleted } from '#/features/compaction/compactionOps';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IEventBus } from '#/app/event/eventBus';
-import type { Message } from '@moonshot-ai/core/llm/message';
+import { createSystemMessage, createUserMessage, type Message } from '@moonshot-ai/core/llm/message';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
 import { wrapSystemReminder } from './systemReminder';
@@ -86,8 +85,8 @@ function actorContext(runtime: AgentActorContext<null>): ReminderActorContext {
   return runtime.getLogicState<ReminderActorContext>();
 }
 
-function appendContext(runtime: AgentActorContext<null>, message: ContextMessage): void {
-  runtime.get(IAgentLoopService).remind(historyEntryFromContext(message));
+function appendContext(runtime: AgentActorContext<null>, message: Message): void {
+  runtime.get(IAgentLoopService).remind(message);
 }
 
 function appendReminder(
@@ -95,16 +94,14 @@ function appendReminder(
   content: string,
   notification: ReminderNotification,
 ): void {
-  appendContext(runtime, {
-    role: 'user',
-    content: [{ type: 'text', text: wrapSystemReminder(content) }],
+  appendContext(runtime, createUserMessage(wrapSystemReminder(content), {
     origin: {
       kind: 'injection',
       variant: notification.variant,
       disclosure: notification.disclosure,
       ownerPromptId: notification.ownerPromptId,
-    },
-  });
+    } as PromptOrigin,
+  }));
 }
 
 function providerContext(
@@ -113,13 +110,14 @@ function providerContext(
   isNewTurn: boolean,
   signal?: AbortSignal,
 ): ContextInjectionContext {
-  const history = runtime.get(IAgentLoopService).history();
+  const history = runtime.get(IAgentLoopService).messages();
   const injectedPositions = findInjections(history, entry.variant);
   const lastInjectedAt = injectedPositions.at(-1) ?? null;
   const lastInjection = lastInjectedAt === null ? undefined : history[lastInjectedAt];
+  const lastOrigin = lastInjection?.attributes?.origin as PromptOrigin | undefined;
   const lastDisclosure =
-    lastInjection?.origin?.kind === 'injection'
-      ? lastInjection.origin.disclosure
+    lastOrigin?.kind === 'injection'
+      ? lastOrigin.disclosure
       : undefined;
   return {
     injectedPositions,
@@ -170,11 +168,7 @@ function appendResult(
   const resolved = result.content;
   if (typeof resolved === 'string') {
     if (resolved.trim().length === 0) return;
-    appendContext(runtime,{
-      role: 'user',
-      content: [{ type: 'text', text: wrapSystemReminder(resolved) }],
-      origin,
-    });
+    appendContext(runtime, createUserMessage(wrapSystemReminder(resolved), { origin }));
     return;
   }
   if (isRawInjectionMessage(resolved)) {
@@ -183,27 +177,18 @@ function appendResult(
       return;
     }
     if (message.role === 'system') {
-      appendContext(runtime,{
-        role: 'system',
-        content: [...message.content],
-        tools: message.tools === undefined ? undefined : [...message.tools],
-        origin,
-      });
+      appendContext(runtime, createSystemMessage(
+        [...message.content],
+        { origin },
+        message.tools === undefined ? undefined : [...message.tools],
+      ));
     } else {
-      appendContext(runtime,{
-        role: 'user',
-        content: [...message.content],
-        origin,
-      });
+      appendContext(runtime, createUserMessage([...message.content], { origin }));
     }
     return;
   }
   if (resolved.length === 0) return;
-  appendContext(runtime,{
-    role: 'user',
-    content: [...resolved],
-    origin,
-  });
+  appendContext(runtime, createUserMessage([...resolved], { origin }));
 }
 
 async function inject(
@@ -212,7 +197,7 @@ async function inject(
   signal: AbortSignal,
   afterCompaction = false,
 ): Promise<void> {
-  const history = afterCompaction ? runtime.get(IAgentLoopService).history() : [];
+  const history = afterCompaction ? runtime.get(IAgentLoopService).messages() : [];
   const entries = [...actorContext(runtime).entries].toSorted(
     (left, right) =>
       (REMINDER_VARIANT_PRIORITY.get(left.variant) ?? 0) -
@@ -233,7 +218,7 @@ function foldHistory<S>(fold: ReminderFold<S>, messages: readonly Message[]): S 
 function refoldAllStateEntries(context: ReminderActorContext): void {
   const loop = context.runtime.get(IAgentLoopService);
   for (const entry of context.stateEntries.values()) {
-    entry.state = foldHistory(entry.fold, loop.history());
+    entry.state = foldHistory(entry.fold, loop.messages());
   }
 }
 
@@ -250,16 +235,13 @@ function appendStateResult(
     return;
   }
   if (resolved.trim().length === 0) return;
-  const message: ContextMessage = {
-    role: 'user',
-    content: [{ type: 'text', text: wrapSystemReminder(resolved) }],
+  append(createUserMessage(wrapSystemReminder(resolved), {
     origin: {
       kind: 'injection',
       variant,
       disclosure,
-    },
-  };
-  append(historyEntryFromContext(message));
+    } as PromptOrigin,
+  }));
 }
 
 async function injectStateEntries(
@@ -302,7 +284,6 @@ const reminderEffects = fromCallback(({ input }: { input: { readonly runtime: Ag
 
   const unsubscribeLoop = loop.loop.subscribe((event) => {
     if (event.type === 'message.appended') {
-      if (event.blocked !== undefined) return;
       for (const entry of context.stateEntries.values()) {
         entry.state = entry.fold.reduce(entry.state, event.message);
       }
@@ -337,8 +318,8 @@ const reminderEffects = fromCallback(({ input }: { input: { readonly runtime: Ag
       await injectStateEntries(input.runtime, (message) => event.append(message), signal);
     },
   });
-  const splice = eventBus.subscribe(ContextSpliced, (event) => {
-    if (isCompactionSplice(event)) compactionRearmPending = true;
+  const splice = eventBus.subscribe(CompactionCompleted, () => {
+    compactionRearmPending = true;
   });
   return () => {
     unsubscribeLoop();
@@ -453,7 +434,7 @@ export class AgentReminderService extends AgentActorService<null> implements IAg
     };
     this.actor.send({ type: 'reminder.registerState', entry });
     if (this.actor.getLogicState<ReminderActorContext>().foldReady) {
-      entry.state = foldHistory(entry.fold, this.actor.get(IAgentLoopService).history());
+      entry.state = foldHistory(entry.fold, this.actor.get(IAgentLoopService).messages());
     }
     return toDisposable(() => {
       if (this.disposed) return;
@@ -468,13 +449,6 @@ export class AgentReminderService extends AgentActorService<null> implements IAg
   }
 }
 
-function isCompactionSplice(splice: {
-  readonly deleteCount: number;
-  readonly messages: readonly ContextMessage[];
-}): boolean {
-  return splice.deleteCount > 0 && splice.messages.some(isCompactionSummaryMessage);
-}
-
 function isRawInjectionMessage(
   content: Exclude<ContextInjectionContent, string>,
 ): content is { readonly message: ContextInjectionMessage } {
@@ -487,15 +461,16 @@ function isInjectionResult(
   return typeof content === 'object' && content !== null && !Array.isArray(content) && 'content' in content;
 }
 
-function findInjections(history: readonly ContextMessage[], variant: string): number[] {
+function findInjections(history: readonly Message[], variant: string): number[] {
   const positions: number[] = [];
   history.forEach((message, index) => {
-    if (message.origin?.kind === 'injection' && message.origin.variant === variant) positions.push(index);
+    const origin = message.attributes?.origin as PromptOrigin | undefined;
+    if (origin?.kind === 'injection' && origin.variant === variant) positions.push(index);
   });
   return positions;
 }
 
-function survivedLatestCompaction(history: readonly ContextMessage[], variant: string): boolean {
+function survivedLatestCompaction(history: readonly Message[], variant: string): boolean {
   const summaryIndex = history.findLastIndex(isCompactionSummaryMessage);
   if (summaryIndex < 0) return false;
   return findInjections(history, variant).some((index) => index > summaryIndex);

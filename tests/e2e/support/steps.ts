@@ -1,4 +1,4 @@
-import { changedLinesOf, PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type ChangesScope, type ComposerKey, type FileChange, type GitFileStatus, type GoalAction, type GoalState, type SessionBadge, type SessionMode, type SwarmMemberStatus, type WaitOutcome, type TaskStatus, type TodoStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
+import { changedLinesOf, PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type ChangesScope, type ClickBeforeTyping, type ComposerKey, type FileChange, type GitFileStatus, type GoalAction, type GoalState, type SessionBadge, type SessionMode, type SwarmMemberStatus, type SwitchChoice, type SwitchOptions, type WaitOutcome, type TaskStatus, type TodoStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
 
 const LONGEST_QUOTE = 60;
 
@@ -11,9 +11,11 @@ export const TOOL_STATUS_WORDS: Readonly<Record<ToolStatus, string>> = {
 
 const WAIT_OUTCOME_WORDS: { readonly [O in WaitOutcome]: string } = { finished: '等到了一个任务结束', interrupted: '被新输入打断', 'timed out': '超时' };
 
-const SESSION_BADGE_WORDS: { readonly [B in SessionBadge]: string } = { unread: '标着未读', approval: '标着待审批', question: '标着待回答', none: '没有任何标记' };
+const SESSION_BADGE_WORDS: { readonly [B in SessionBadge]: string } = { working: '显示正在工作', unread: '标着未读', approval: '标着待审批', question: '标着待回答', none: '没有任何标记' };
 
 const COMPOSER_KEY_WORDS: { readonly [K in ComposerKey]: string } = { left: '左键', right: '右键', up: '上键', down: '下键', backspace: '退格键' };
+
+const BEFORE_TYPING: { readonly [B in ClickBeforeTyping]: string } = { 'click the input': '点一下输入框', 'click the comment': '点一下评论标签', 'click the comment three times': '连点评论标签三次', 'nudge the comment': '按住评论标签时鼠标动了一下' };
 
 const GOAL_ACTION_STEPS: { readonly [A in GoalAction]: string } = { pause: '用户暂停目标', resume: '用户恢复目标', cancel: '用户取消目标并确认' };
 
@@ -46,6 +48,12 @@ function fileChangeWords(path: string, change: FileChange): string {
   return `${quote(path)}（${counts.join(' ')}）`;
 }
 
+const SWITCH_CHOICES: Record<SwitchChoice, string> = { compact: '压缩后继续', continue: '直接继续', cancel: '取消' };
+
+function answered(options: SwitchOptions | undefined): string {
+  return options === undefined ? '' : `，在确认框里选${quote(SWITCH_CHOICES[options.asks.choose])}`;
+}
+
 export function quote(text: string): string {
   return `「${text.length > LONGEST_QUOTE ? `${text.slice(0, LONGEST_QUOTE)}…` : text}」`;
 }
@@ -68,6 +76,12 @@ function toolCheck(expectation: ToolExpectation): string {
 }
 
 export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Actions[Name]>) => string } = {
+  typeCommand: (line) => `用户在命令行敲${quote(line)}`,
+  pressCtrlC: () => '用户在命令行按 Ctrl+C',
+  expectOnTerminal: (text) => `检查终端上有${quote(text)}`,
+  expectNotOnTerminal: (text) => `检查终端上没有${quote(text)}`,
+  expectStartedProcess: (text) => `检查命令启动的进程里有${quote(text)}，记下这些进程，命令结束后不能留下`,
+  expectExitCode: (code) => `等命令结束，检查退出码是 ${code}`,
   commentOnReply: (word, comment) => `用户在回答里选中${quote(word)}，写下评论${quote(comment)}并发送`,
   quoteReply: (word, text) => `用户在回答里选中${quote(word)}，引用并追问${quote(text)}`,
   cancelBusySend: () => `用户取消发送，检查被占用会话的输入框恢复原草稿`,
@@ -79,11 +93,11 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   pasteWindowsImage: (text) => `在 Windows 终端用 Alt+V 粘贴图片并发送${quote(text)}`,
   pasteImage: (path, text) => `用户从剪贴板粘贴图片${quote(path)}，发送${quote(text)}`,
   attach: (path, text) => `用户在输入框里用「Add → Files」附上${quote(path)}，接着写${quote(text)}发送`,
-  addAttachment: (path) => `用户在输入框里用「Add → Files」附上图片${quote(path)}，先不发送`,
+  addAttachment: (path) => `用户在输入框里用「Add → Files」附上${quote(path)}，先不发送`,
   removeAttachment: (path) => `用户把输入框上方的附件${quote(path)}删掉`,
   mention: (path, text) => `用户在输入框里用 @ 提到${quote(path)}，接着写${quote(text)}发送`,
   mentionBy: (typed, path, text) => `用户在输入框里只敲${quote(`@${typed}`)}，从菜单选中${quote(path)}，接着写${quote(text)}发送`,
-  editQueued: (text, addition) => `用户按上键取回排队的${quote(text)}，补上${quote(addition)}重新排队`,
+  editQueued: (text, addition) => `用户取回排队的${quote(text)}（终端按上键，桌面端和 Web 点那条消息），补上${quote(addition)}重新排队`,
   discardDraft: (draft) => `用户敲了${quote(draft)}又按 Ctrl+C 清掉`,
   interrupt: () => '用户按 Ctrl+C 停止回合',
   openSessionList: () => '用户打开会话列表',
@@ -96,8 +110,15 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   lookBack: () => '用户切回终端窗口',
   expectNotifications: (count) => (count === 0 ? '检查用户换窗口之后终端没有响铃' : `检查用户换窗口之后终端响铃 ${count} 次`),
   queue: (text) => `用户趁回合还在进行，把${quote(text)}排进队列`,
+  queueSkill: (name, args, entry, file) =>
+    `用户趁回合还在进行，${entry === 'typed' ? '手打命令' : ''}把技能${quote(name)}${args === undefined ? '' : `和参数${quote(args)}`}${file === undefined ? '' : `、再从加号菜单加上文件${quote(file)}`}排进队列`,
+  queueRefused: (command, notice) => `用户趁回合还在进行，打${quote(command)}按排队键；检查它没有进队列、还留在输入框里，并提示${quote(notice)}`,
+  sendSkillWithGoalArmed: (name, args) => `用户趁回合还在进行，在加号菜单里选了目标模式，再手打命令用技能${quote(name)}${args === undefined ? '' : `和参数${quote(args)}`}并按回车`,
   steer: (text) => `用户趁回合还在进行，插话${quote(text)}`,
+  steerImage: (path, text) => `用户趁回合还在进行，粘贴图片${quote(path)}，插话${quote(text)}`,
+  queueImage: (path, text) => `用户趁回合还在进行，加上图片${quote(path)}（终端粘贴，桌面端和 Web 用「Add → Files」），让${quote(text)}排队`,
   steerQueued: () => '用户把排队的那条消息改成插进当前回合（Ctrl+S）',
+  expectQueued: (text) => `检查${quote(text)}在排队区里，并且只有这一条，对话里没有它`,
   background: () => '用户把正在跑的命令转到后台',
   expectTask: ({ description, status, output }) => `检查后台任务：${quote(description)}${TASK_STATUS_WORDS[status]}${output === undefined ? '' : `，输出里有${quote(output)}`}`,
   openTask: (description) => `用户在任务列表里点开${quote(description)}，详情面板一直开着`,
@@ -109,6 +130,11 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   setSwarmMode: (state) => `用户${state === 'on' ? '打开' : '关掉'} Swarm 模式`,
   expectSwarm: (description, members) =>
     `检查 Swarm 卡片${quote(description)}：成员依次${members.map((status) => SWARM_MEMBER_WORDS[status]).join('、')}，完成计数 ${members.filter((status) => status === 'finished').length} / ${members.length}`,
+  expectPluginPages: (titles) => (titles.length === 0 ? '检查侧栏里没有插件的页面' : `检查侧栏里的插件页面是${titles.map(quote).join('、')}`),
+  expectInPluginPage: (text) => `检查打开的插件页面里显示${quote(text)}`,
+  openPluginPage: (title) => `用户在侧栏打开插件页面${quote(title)}`,
+  pressInPluginPage: (button) => `用户在插件页面里点${quote(button)}`,
+  expectUiExtensions: (state) => `检查 UI 扩展${state === 'on' ? '开着' : '关着，界面上也没有它的开关'}`,
   expectSubagentConversation: (description, { from, replies }) =>
     `用户从${from === 'dock' ? '后台子 agent 列表' : '对话里的子 agent 卡片'}打开${quote(description)}的对话，检查它的回复依次是${replies.map(quote).join('、')}`,
   expectComposerLayout: () => '检查后台任务条下方的插话提示和输入框的间距',
@@ -122,11 +148,12 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
       : `用户看 Changes 视图（没开着就按 Ctrl+Shift+G 打开），检查列出${Object.entries(files).map(([path, change]) => `${GIT_STATUS_WORDS[change.status]}${fileChangeWords(path, change)}`).join('、')}，逐个点开核对改动的行`,
   selectChangesScope: (scope) => `用户在 Changes 视图的范围菜单里选${CHANGES_SCOPE_WORDS[scope]}`,
   expandUnchangedLines: (path, lines) => `用户在 Changes 视图里点开${quote(path)}收起的 ${lines.length} 行未改动内容，检查这些行一次全部出现，其他收起的部分不动`,
+  expectUnchangedLines: (path, lines) => `检查 Changes 视图里${quote(path)}展开的未改动内容正好是这 ${lines.length} 行，不多也不少`,
   startChangesComment: (path, lines, text) =>
     typeof lines === 'string'
       ? `用户在 Changes 视图里给${quote(path)}的${quote(lines)}这一行写评论${quote(text)}，先不发送`
       : `用户在 Changes 视图里按住${quote(path)}的${quote(lines.from)}这一行的评论按钮，拖到${quote(lines.to)}，检查评论框写着行号范围，再写评论${quote(text)}，先不发送`,
-  sendChangesComment: (message) => `用户提交写好的评论，它进入输入框，再输入${quote(message)}一起发送`,
+  sendChangesComment: (message, before) => `用户提交写好的评论，它进入输入框，${before === undefined ? '再' : `${BEFORE_TYPING[before]}，再`}输入${quote(message)}一起发送`,
   compareChangesWith: (ref, answer) =>
     answer === 'found'
       ? `用户在 Changes 视图里把比较基准换成${quote(ref)}，检查菜单关上、基准换成它`
@@ -162,10 +189,14 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   stop: () => '用户停止回合',
   expectStopped: () => '检查最近一回合带着「已停止」的标记',
   waitIdle: () => '等回合结束',
+  expectRetrying: (attempt, options) => `检查界面${options?.still === true ? '一直' : ''}说正在第 ${attempt} 次请求模型`,
+  expectContextUsage: (tokens) => `检查界面上的上下文用量就是模型报的 ${tokens} 个 token，占比也对得上`,
   waitForUsageUpdates: (count) => `等 ACP 编辑器收到 ${count} 次用量更新`,
   listEditorTasks: (tasks) => `在编辑器输入 /tasks，检查当前后台任务${tasks.length === 0 ? '为空' : tasks.map((task) => quote(task.description)).join('、')}`,
   expectTool: toolCheck,
   expectReply: (text) => `检查回复里有${quote(text)}`,
+  expectThinkingTime: ({ running, atLeast, atMost }) => `检查最近一段思考${running === true ? '还在进行，已经' : '显示用了'} ${atLeast}${atMost === undefined ? ' 秒以上' : ` 到 ${atMost} 秒`}`,
+  expectReplyPicture: (alt) => `检查回复里的图片${quote(alt)}已经显示出来`,
   expectError: (text) => `检查回合失败了，错误里有${quote(text)}`,
   expectAbsent: (text) => `检查回复里没有${quote(text)}`,
   continue: () => '用户点「继续」，让失败的回合接着做',
@@ -205,6 +236,9 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   forkAfter: (reply) => `用户从回复${quote(reply)}处分叉，进入分叉出来的会话`,
   deleteSession: (title) => `用户删除会话${quote(title)}`,
   archiveSession: (title) => `用户归档会话${quote(title)}`,
+  undoArchive: () => '用户在归档提示上点撤销',
+  holdServerMessages: () => '网络变慢：服务端发给页面的消息先扣住',
+  releaseServerMessages: () => '网络恢复：扣住的消息按原顺序送到页面',
   restoreSession: (title) => `用户从归档里恢复会话${quote(title)}`,
   expectSessionTarget: (reply, sessionId, replyId) => `核对回答${quote(reply)}所属会话 ${sessionId}${replyId === undefined ? '' : ` 和回复标识 ${replyId}`}`,
   expectSessionBadge: (title, badge) => `检查侧栏里会话${quote(title)}${SESSION_BADGE_WORDS[badge]}`,
@@ -249,25 +283,27 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   addWorkspace: () => '用户把同一个文件夹重新加成项目',
   expectSessions: (titles) => `检查会话列表：${titles.map((title) => quote(title)).join('、')}`,
   startCompaction: () => '用户手动压缩上下文（/compact），压缩还在进行',
+  compactDuringTurn: (instruction) => `用户在回合进行中输入 /compact${instruction === undefined ? '' : `，附加要求${quote(instruction)}`}，产品显示本轮结束后压缩`,
   compact: (instruction) => (instruction === undefined ? '用户手动压缩上下文（/compact）' : `用户手动压缩上下文，附加要求${quote(instruction)}`),
-  resize: (size) => (size === 'narrow' ? '用户把窗口拉窄' : size === 'tall' ? '用户把窗口拉高' : '用户把窗口拉回原来的大小'),
+  resize: (size) => (size === 'narrow' ? '用户把窗口拉窄' : size === 'tall' ? '用户把窗口拉高' : size === 'small' ? '用户把窗口缩到小屏幕那么大' : '用户把窗口拉回原来的大小'),
   reloadPage: () => '用户刷新页面',
   expectTranscript: (text, expectedCount) => expectedCount === 0 ? `检查整段对话里没有${quote(text)}` : `检查整段对话里有${quote(text)}`,
   expectNotice: (text) => `检查有一条提示写着${quote(text)}`,
   exit: () => '用户退出，回到原来的 shell',
   expectTerminalRestored: () => '检查终端回到了正常的输入模式',
-  openSession: (title) => `用户回到之前标题为${quote(title)}的会话`,
+  openSession: (title, turns) => `用户回到之前标题为${quote(title)}的会话${turns === undefined ? '' : `，以前的 ${turns.length} 轮问答一句不少，顺序不变`}`,
   openBrokenSession: (title, problem) => `用户点开这个版本读不了的会话${quote(title)}，产品告诉用户${quote(problem)}`,
   searchSession: (query, title, open) => `用户搜索${quote(query)}，${open === 'keyboard' ? '用键盘' : ''}打开标题为${quote(title)}的会话`,
   reload: () => '用户重新加载会话（/reload）',
   init: () => '用户用 /init 生成 AGENTS.md',
-  useSkill: (name) => `用户使用技能${quote(name)}`,
+  useSkill: (name, args) => (args === undefined ? `用户使用技能${quote(name)}` : `用户使用技能${quote(name)}，参数${quote(args)}`),
   switchModelForSession: (name) => `用户只在本会话里把模型换成${quote(name)}`,
-  switchModel: (name) => `用户把模型换成${quote(name)}`,
+  switchModel: (name, options) => `用户把模型换成${quote(name)}${answered(options)}`,
+  switchModelDuringTurn: (name) => `用户在回合进行中把模型换成${quote(name)}`,
   editGlobalInstructions: (_, draft, action) => `用户在全局 AGENTS.md 中${action === 'save' ? '保存' : '放弃'}修改${quote(draft)}`,
   setSubagentModel: (name) => `用户在设置里把子 agent 的模型换成${quote(name)}`,
-  setThinkingEffort: (effort) => `用户把思考强度调成${quote(effort)}`,
-  installPlugin: (name, options) => `用户从插件市场安装插件${quote(name)}，被问到是否信任第三方来源时选信任${options?.asksToAuthorize === undefined ? '' : `，浏览器随后打开${quote(options.asksToAuthorize)}的授权页`}`,
+  setThinkingEffort: (effort, options) => `用户把思考强度调成${quote(effort)}${answered(options)}`,
+  installPlugin: (name, options) => `用户从插件市场安装插件${quote(name)}，被问到是否信任第三方来源时选信任${options?.grants === undefined ? '' : `，核对它要的 ${options.grants.length} 项权限后同意`}${options?.asksToAuthorize === undefined ? '' : `，浏览器随后打开${quote(options.asksToAuthorize)}的授权页`}`,
   setPluginEnabled: (name, enabled) => (enabled ? `用户在已安装的插件里重新打开${quote(name)}` : `用户在已安装的插件里关掉${quote(name)}`),
   uninstallPlugin: (name) => `用户卸载插件${quote(name)}，并在确认框里确认`,
   authorizeMcp: (server) => `产品请用户授权 MCP 服务${quote(server)}，用户在浏览器打开的授权页里点 Approve，产品连上了它`,
@@ -275,6 +311,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   connectPluginApp: (plugin, app) => `用户在插件${quote(plugin)}的详情里给应用${quote(app)}点 Connect，在浏览器里授权，产品显示已连接`,
   addDir: (path) => `用户用 /add-dir 把${quote(path)}加进本会话的工作区`,
   setBrowserControl: (state) => (state === 'off' ? '用户在设置里关掉「让 agent 控制内置浏览器」' : '用户在设置里打开「让 agent 控制内置浏览器」'),
+  setAgentDownloadLimit: (limit) => `用户在浏览器设置里把 agent 下载上限改为「${limit}」`,
   takeOverBrowser: () => '用户接管内置浏览器，等控制工具栏消失',
   answerUpload: (choice, file) => `用户核对上传文件${quote(file)}，${choice === 'allow' ? '允许上传一次' : '拒绝上传'}`,
   expectPageDialog: (message, answerer) => `检查内置浏览器弹出了写着${quote(message)}的网页对话框，${answerer === 'agent' ? '标着由 agent 回答' : '没有 agent 的标记，由用户回答'}`,
@@ -286,6 +323,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   setPlanMode: (state) => (state === 'on' ? '用户打开计划模式' : '用户关掉计划模式'),
   expectModes: (modes) => (modes.length === 0 ? '检查底栏没有显示任何模式' : `检查底栏显示的模式依次是${modes.map((mode) => MODE_WORDS[mode]).join('、')}`),
   btw: (question, reply) => `用户用 /btw 问旁路问题${quote(question)}，看到旁路回答${quote(reply)}后回到主对话`,
+  btwDuringTurn: (question, reply) => `用户在回合进行中用 /btw 问旁路问题${quote(question)}，看到旁路回答${quote(reply)}后回到主对话`,
   startGoal: (objective, by) => `用户${by === 'command' ? '在输入框里用 /goal ' : ''}开始一个目标${quote(objective)}`,
   controlGoal: (action, by) => `${GOAL_ACTION_STEPS[action]}${by === 'command' ? `，用输入框里的 /goal ${action}` : ''}`,
   expectGoal: (state) => GOAL_STATE_STEPS[state],
@@ -328,10 +366,10 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
     if (rating === 'up') return `用户给回复${quote(reply)}点赞`;
     if (feedback === undefined) return `用户给回复${quote(reply)}点踩，不填原因就关掉弹窗`;
     const text = feedback.text === undefined ? '' : `，写下${quote(feedback.text)}`;
-    return `用户给回复${quote(reply)}点踩，选原因 ${feedback.reasons.join('、')}${text}，${feedback.conversation === true ? '勾选附上这段对话' : '不附对话'}并提交`;
+    return `用户给回复${quote(reply)}点踩，选原因 ${feedback.reasons.join('、')}${text}，${feedback.conversation === true ? '勾选附上这段对话' : '不附对话'}${feedback.closeEarlierReceipts === true ? '，关掉先前反馈的回执' : ''}并提交`;
   },
   sendFeedback: (text, options) =>
-    `用户用 /feedback 提交反馈${quote(text)}，${options?.conversation === true ? '勾选附上这段对话' : '不附对话'}${options?.media === undefined || options.media.length === 0 ? '' : `，选上${options.media.map(quote).join('、')}`}${options?.diagnostics === true ? '，勾选附上诊断日志' : ''}`,
+    `用户用 /feedback 提交反馈${quote(text)}，${options?.conversation === true ? '勾选附上这段对话' : '不附对话'}${options?.media === undefined || options.media.length === 0 ? '' : `，选上${options.media.map(quote).join('、')}`}${options?.diagnostics === true ? '，勾选附上诊断日志' : ''}${options?.closeEarlierReceipts === true ? '，提交前关掉先前反馈的回执' : ''}`,
 };
 
 export const DISK_TITLES = {
@@ -340,6 +378,7 @@ export const DISK_TITLES = {
   write: (path: string, content: string): string => `用户在磁盘上把${quote(path)}写成${quote(content.replaceAll('\n', String.raw`\n`))}`,
   file: (path: string, content: string): string => `检查磁盘：${quote(path)}的内容是${quote(content.replaceAll('\n', String.raw`\n`))}`,
   missing: (path: string): string => `检查磁盘：${quote(path)}不存在`,
+  exited: (path: string): string => `检查进程：命令记在${quote(path)}里的进程已经退出`,
 };
 
 export const CLOCK_TITLE = (time: string): string => `本机的时间变成${quote(time)}`;

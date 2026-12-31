@@ -1,5 +1,5 @@
 import { TIMEOUTS, waitForEvent } from '@moonshot-ai/testkit/fixtures';
-import { call, type FakeModel, type ModelRequest, type ReplyStep, type Step, type StepFactory } from '@moonshot-ai/testkit/model';
+import { call, selectTools, type FakeModel, type ModelRequest, type ReplyStep, type Step, type StepFactory } from '@moonshot-ai/testkit/model';
 
 import { BrowserRun } from './browser-context';
 
@@ -127,6 +127,7 @@ export function browserDialog(request: ModelRequest, kind = 'file'): BrowserPara
 
 export function openBrowserPage(url: string): Step[] {
   return [
+    selectTools(BROWSER_TOOL),
     browse('browser.create_tab', { url }),
     browse('browser.switch_tab', browserTab),
     browse('tab.wait_for_load', (request) => ({ ...browserTab(request), state: 'complete' })),

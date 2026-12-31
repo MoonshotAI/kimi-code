@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm';
 import { afterEach, expect, it, vi } from 'vitest';
 import { collectBrowserText } from '../../../src/main/browser/browser-text-script';
 import { readBrowserText } from '../../../src/main/browser/browser-text-read';
@@ -123,4 +124,71 @@ it('keeps pending and handled dialogs and notices in the formatted snapshot', ()
   const text = { snapshotId: 'text-1', source: 'dom' as const, scope: 'viewport' as const, capturedAt: 1, blocks: [{ id: 'b0', kind: 'paragraph', text: 'Hello', part: 1, continued: false }], scanTruncated: false, truncated: false, nextCursor: null, maxChars: 2048 };
   const formatted = formatBrowserToolResult({ ok: true, operation: 'page.text.snapshot', text, ...events });
   expect(decode(formatted)).toMatchObject(events);
+});
+
+it('scans all rows of a large table beyond the old DOM node limit', () => {
+  const rowCount = 1200;
+  const colCount = 5;
+  const rows = Array.from({ length: rowCount }, (_, r) =>
+    new ElementNode('TR', ...Array.from({ length: colCount }, (_, c) =>
+      new ElementNode('TD', new ElementNode('SPAN', r === rowCount - 1 && c === 0 ? 'row-1200-marker' : `cell ${r + 1}-${c + 1}`)))));
+  const root = new ElementNode('TABLE', ...rows);
+  let nodeCount = 0;
+  const stack: Array<ElementNode | TextNode> = [root];
+  while (stack.length) {
+    const node = stack.pop()!;
+    nodeCount++;
+    if (node instanceof ElementNode) stack.push(...node.childNodes);
+  }
+  expect(nodeCount).toBeGreaterThan(15_000);
+  setup(root);
+  const result = collectBrowserText({ kind: 'document' });
+  expect(result.blocks.reduce((sum, block) => sum + block.text.length, 0)).toBeLessThan(100_000);
+  expect(result.scanTruncated).toBe(false);
+  expect(result.blocks.map(block => block.text).join(' ')).toContain('row-1200-marker');
+  const standalone = runInNewContext(`(${collectBrowserText.toString()})(${JSON.stringify({ kind: 'document' })})`, {
+    document: Reflect.get(globalThis, 'document'),
+    getComputedStyle: Reflect.get(globalThis, 'getComputedStyle'),
+    innerHeight: 300,
+    innerWidth: 400,
+  }) as ReturnType<typeof collectBrowserText>;
+  expect(standalone.scanTruncated).toBe(false);
+  expect(standalone.blocks.map(block => block.text).join(' ')).toContain('row-1200-marker');
+});
+
+it('keeps partialScanNotice on the final page of a truncated scan within maxChars without losing blocks', async () => {
+  const blocks = Array.from({ length: 50 }, (_, i) => ({ id: `b${i}`, kind: 'paragraph', text: `block-${i}: ` + '内容'.repeat(40), part: 1, continued: false }));
+  mocks.execute.mockResolvedValue({ blocks, scanTruncated: true });
+  const base = { protocol: 'kimi.browser/1.0.0' as const, operation: 'page.text.snapshot' as const, tabId: 'tab' };
+  const texts: string[] = [];
+  const nonFinalNoticesUndefined: boolean[] = [];
+  let finalNotice: unknown;
+  let cursor: string | undefined;
+  let pages = 0;
+  let pagesWithMore = 0;
+  while (true) {
+    const page = cursor === undefined
+      ? await readBrowserText('browser', { ...base, maxChars: 2048 })
+      : await readBrowserText('browser', { ...base, cursor });
+    const formatted = formatBrowserToolResult({ ok: true, operation: 'page.text.snapshot', text: page });
+    expect(formatted.length).toBeLessThanOrEqual(2048);
+    const decoded = decode(formatted) as { partialScanNotice?: unknown };
+    for (const block of page.blocks) texts.push(block.text);
+    if (page.nextCursor === null) {
+      finalNotice = decoded.partialScanNotice;
+    } else {
+      nonFinalNoticesUndefined.push(decoded.partialScanNotice === undefined);
+      pagesWithMore++;
+    }
+    pages++;
+    expect(pages).toBeLessThan(100);
+    if (page.nextCursor === null) break;
+    cursor = page.nextCursor;
+  }
+  expect(typeof finalNotice).toBe('string');
+  expect(finalNotice).toBeTruthy();
+  expect(nonFinalNoticesUndefined.every(Boolean)).toBe(true);
+  expect(pagesWithMore).toBeGreaterThan(0);
+  expect(texts).toHaveLength(50);
+  expect(texts).toEqual(blocks.map(block => block.text));
 });

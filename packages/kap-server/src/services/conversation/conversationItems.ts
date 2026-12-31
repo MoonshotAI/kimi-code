@@ -4,7 +4,6 @@ import {
   parseDaemonFileUrl,
   type PromptOrigin,
 } from '@moonshot-ai/agent-core-v2';
-import type { LoopRecordedEvent } from '@moonshot-ai/agent-core-v2/agent/contextMemory/loopEventFold';
 import {
   isMediaPart,
   mediaKindOfPart,
@@ -31,6 +30,7 @@ import type {
   UserMessageItem,
   UserMessageOrigin,
 } from '../../protocol/conversation';
+import type { FoldStepEnd } from './canonicalFrames';
 import { interactionOutcome } from './interactionWire';
 import type { TaskNotification } from './taskNotifications';
 
@@ -42,7 +42,7 @@ export interface ToolInteraction {
   response?: unknown;
 }
 
-type StepEndEvent = Extract<LoopRecordedEvent, { type: 'step.end' }>;
+type StepEndEvent = FoldStepEnd;
 
 const CLIENT_SUBMITTED_ORIGINS: ReadonlySet<UserMessageOrigin['kind']> = new Set(['user', 'skill', 'plugin_command']);
 const EXIT_PLAN_MODE = 'ExitPlanMode';
@@ -247,6 +247,7 @@ export function requestDebug(end: StepEndEvent): RequestDebug {
     protocol: end.protocol,
     model: end.model,
     request_id: end.requestId,
+    thinking_effort: end.thinkingEffort,
   };
 }
 

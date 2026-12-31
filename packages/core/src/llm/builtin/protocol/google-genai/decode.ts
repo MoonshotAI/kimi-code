@@ -6,7 +6,6 @@ import { isMarkup, summarizeErrorBody } from '#/llm/protocol/errors';
 import { parseRetryAfterMs, requestIdFromHeader } from '#/llm/protocol/kit/http';
 import {
   isTransientHttpStatus,
-  isUnreachableConnection,
   toLlmStatusErrorMessage,
   toLlmStreamErrorMessage,
 } from '#/llm/protocol/rules/status';
@@ -27,8 +26,7 @@ function extractChunkFinishReason(response: Record<string, unknown>): unknown {
 }
 
 export function hasFinishReason(response: unknown): boolean {
-  const reason = extractChunkFinishReason(response as Record<string, unknown>);
-  return reason !== null && reason !== undefined;
+  return normalizeFinishReason(extractChunkFinishReason(response as Record<string, unknown>)) !== NO_FINISH;
 }
 
 function normalizeFinishReason(raw: unknown): FinishInfo {
@@ -266,7 +264,7 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
       return { kind: 'timeout', message: msg, retryable: true };
     }
     if (NETWORK_RE.test(msg) || (error instanceof TypeError && msg.includes('fetch'))) {
-      return { kind: 'connection', message: msg, retryable: !isUnreachableConnection(error) };
+      return { kind: 'connection', message: msg, retryable: true };
     }
     const code = (error as { code?: number }).code;
     if (typeof code === 'number') {

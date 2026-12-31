@@ -1,3 +1,4 @@
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
@@ -12,12 +13,13 @@ import {
   startFakeMcpHttpServer,
   startHttpFixture,
 } from '@moonshot-ai/testkit/fixtures';
-import { agent as subagent, batch, call, createFakeModel, createGoal, held, reply, say, thinkRedacted, thinkSigned, withUsage } from '@moonshot-ai/testkit/model';
+import { agent as subagent, batch, call, createFakeModel, createGoal, held, reply, say, selectTools, thinkRedacted, thinkSigned, withUsage } from '@moonshot-ai/testkit/model';
 import { verifyModelOnce } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base, vi } from 'vitest';
 
 import { IAgentTaskService } from '#/features/task/agent/task';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
@@ -40,6 +42,7 @@ import {
   testkitAgentFixtures,
   type TestkitAgentFixtures,
 } from '../../harness';
+import { stubNativeTool } from '../../tools/fixtures/execute-tool';
 
 const test = base.extend<TestkitAgentFixtures>(testkitAgentFixtures());
 
@@ -98,13 +101,13 @@ test('completes a turn using an MCP server launched through a PATH shim, includi
     );
     try {
       await manager.connectAll({ shim: { transport: 'stdio', command: entry.command, args: [...entry.args], env: entry.env } });
-      model.script(reply(call('mcp__shim__ping', {}, { id: 'shim-call' })), say('The shim tool completed.'));
+      model.script(selectTools('mcp__shim__ping'), reply(call('mcp__shim__ping', {}, { id: 'shim-call' })), say('The shim tool completed.'));
       await agent.rpc.prompt({ input: [{ type: 'text', text: 'Call the shim server ping tool.' }] });
       expect(await agent.untilTurnEnd()).toContainEqual(completed);
 
       const requests = model.requests('main');
-      expect(requests).toHaveLength(2);
-      expect(requests[1]!.view.messages.filter(({ role }) => role === 'tool').map(({ callId, text }) => ({ callId, text }))).toEqual([
+      expect(requests).toHaveLength(3);
+      expect(requests[2]!.view.messages.filter(({ role }) => role === 'tool').slice(1).map(({ callId, text }) => ({ callId, text }))).toEqual([
         { callId: 'shim-call', text: expect.stringMatching(/^Wall time: \d+\.\d{3} seconds\nMCP PATH shim returned: 你好 世界$/) },
       ]);
       expect(JSON.parse(await readFile(argvLog, 'utf8'))).toEqual([entry.args[0], 'two words', '你好 世界']);
@@ -131,7 +134,10 @@ test('drives the engine from the shared testkit script and reads the request the
   }
   const requests = model.requests('main');
   expect(requests).toHaveLength(2);
-  expect(requests[1]!.view.messages.map(({ role, text }) => ({ role, text }))).toEqual([
+  const messages = requests[1]!.view.messages
+    .map(({ role, text }) => ({ role, text }))
+    .filter(({ text }) => !(text.startsWith('<system-reminder>') && text.includes('# Project information')));
+  expect(messages).toEqual([
     { role: 'user', text: 'Hello' },
     { role: 'assistant', text: 'Hello from the agent.' },
     { role: 'user', text: 'Do you remember?' },
@@ -172,7 +178,7 @@ test('sends the writing rules in the communication section for built-in full and
 
 test('sends a workspace directory listing with VCS metadata and node_modules collapsed and .DS_Store omitted in the model request', async ({ model }) => {
   const home = await createTestHome('system-prompt-listing');
-  const agent = createTestAgent({ model, cwd: home.workspace }, hostEnvironmentServices(home.home));
+  const agent = createTestAgent({ enableSpContextReminders: true, model, cwd: home.workspace }, hostEnvironmentServices(home.home));
   try {
     await mkdir(join(home.workspace, '.git', 'objects'), { recursive: true });
     await mkdir(join(home.workspace, 'node_modules', 'typescript'), { recursive: true });
@@ -190,9 +196,9 @@ test('sends a workspace directory listing with VCS metadata and node_modules col
 
     const requests = model.requests('main');
     expect(requests).toHaveLength(1);
-    const system = requests[0]!.view.system;
-    expect(system).toContain('The directory listing of current working directory is:');
-    const listingMatch = /The directory listing of current working directory is:\n\n```\n([\s\S]*?)\n```/.exec(system);
+    const userText = requests[0]!.texts('user').join('\n');
+    expect(userText).toContain('The directory listing of current working directory is:');
+    const listingMatch = /The directory listing of current working directory is:\n\n```\n([\s\S]*?)\n```/.exec(userText);
     expect(listingMatch?.[1]).toBe(
       [
         '├── .git/',
@@ -260,7 +266,7 @@ test('does not trigger auto compaction from full-history re-estimation after a t
   model.script(held('interrupt-turn', withUsage(null, say(['Working on it'])), 1));
   const firstPart = new Promise<void>((resolve) => {
     const onEvent = (entry: { type: string; event: string; args: unknown }): void => {
-      if (entry.type !== '[rpc]' || entry.event !== 'core.loop.event') return;
+      if (entry.type !== '[rpc]' || entry.event !== 'agent.loop.event') return;
       const loopEvent = (entry.args as { event?: { type?: string; part?: { type?: string; text?: string } } }).event;
       if (loopEvent?.type !== 'llm.delta.part' || loopEvent.part?.type !== 'text') return;
       if (!loopEvent.part.text?.includes('Working on it')) return;
@@ -362,10 +368,8 @@ async function withStoppedTurnAfterBackgroundCompletion(
     model.hold('second-turn').release();
     expect(await cancelledTurn).toContainEqual(
       expect.objectContaining({
-        event: 'core.loop.event',
-        args: expect.objectContaining({
-          committed: expect.objectContaining({ reason: 'cancelled', interruptReason: 'user_cancelled' }),
-        }),
+        event: 'turn.ended',
+        args: expect.objectContaining({ reason: 'cancelled' }),
       }),
     );
     await cancelledEvent;
@@ -541,8 +545,11 @@ test('reminds about still-running background tasks after compaction without repe
       request.texts('user').some((text) => text.includes(REMINDER_MARKER) && text.includes(taskId) && text.includes('Hold background task'))
     )).toBe(true);
 
-    const reminderMessages = (): number => agent.get(IAgentLoopService).history().filter(
-      (message) => message.origin?.kind === 'injection' && message.origin.variant === 'background_tasks_after_compaction',
+    const reminderMessages = (): number => agent.get(IAgentLoopService).messages().filter(
+      (message) => {
+        const origin = message.attributes?.origin;
+        return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === 'background_tasks_after_compaction';
+      },
     ).length;
     expect(reminderMessages()).toBe(1);
 
@@ -573,8 +580,11 @@ test('does not remind after compaction when no background tasks are running', as
     await agent.rpc.prompt({ input: [{ type: 'text', text: 'Continue.' }] });
     await agent.untilTurnEnd();
     expect(
-      agent.get(IAgentLoopService).history().filter(
-        (message) => message.origin?.kind === 'injection' && message.origin.variant === 'background_tasks_after_compaction',
+      agent.get(IAgentLoopService).messages().filter(
+        (message) => {
+          const origin = message.attributes?.origin;
+          return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === 'background_tasks_after_compaction';
+        },
       ),
     ).toEqual([]);
     expect(model.requests('main').slice(-1)[0]!.texts('user').some((text) => text.includes(REMINDER_MARKER))).toBe(false);
@@ -796,6 +806,7 @@ base('sends back the redacted thinking the anthropic model returned with a tool 
   const model = createFakeModel();
   const agent = createTestAgent({ model }, providerServices('anthropic', PROVIDERS[2].baseUrl), permissionModeServices('yolo'));
   try {
+    agent.get(IAgentToolRegistryService).register(stubNativeTool({ name: 'LookupTool', execute: () => ({ output: 'Found.' }) }));
     model.script(
       batch(thinkRedacted('redacted-1'), call('LookupTool', {}, { id: 'toolu_1' })),
       say('done'),

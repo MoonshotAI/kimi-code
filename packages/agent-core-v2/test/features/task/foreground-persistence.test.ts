@@ -88,8 +88,8 @@ describe('AgentTaskService — foreground persistence', () => {
     await tick();
     expect(existsSync(persistence.taskOutputFile(taskId))).toBe(true);
 
+    model().lane('main').unscripted({ reply: say('notification drain ack') });
     expect(background.detach(taskId)?.detached).toBe(true);
-    model().script(say('notification drain ack'));
 
     controlled.write('after-detach\n');
     controlled.resolve('');
@@ -99,7 +99,7 @@ describe('AgentTaskService — foreground persistence', () => {
     expect(existsSync(taskJsonPath(taskId))).toBe(false);
 
     await vi.waitFor(() => {
-      expect(ctx.context.history().some((message) => message.origin?.kind === 'task')).toBe(true);
+      expect(ctx.context.messages().some((message) => message.attributes?.origin?.kind === 'task')).toBe(true);
     });
     await ctx.get(IAgentLoopService).settled();
   });

@@ -1,5 +1,5 @@
 import { v4 as randomUUID } from 'uuid';
-import { EditorState, TextSelection, type SelectionBookmark } from 'prosemirror-state';
+import { EditorState, NodeSelection, TextSelection, type SelectionBookmark } from 'prosemirror-state';
 import { EditorView, type ViewMutationRecord } from 'prosemirror-view';
 import type { Node as PMNode } from 'prosemirror-model';
 import { closeHistory } from 'prosemirror-history';
@@ -482,6 +482,27 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
     return docText(state.doc).slice(match.argumentRange.start, match.argumentRange.end).trim() === '';
   };
 
+  const putCaretAfter = (view: EditorView, end: number): void => {
+    const caret = view.state.doc.resolve(end).nodeAfter?.text?.startsWith(' ') === true ? end + 1 : end;
+    view.focus();
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, caret)).setMeta('pointer', true));
+    const { node: textNode, offset } = view.domAtPos(caret);
+    view.dom.ownerDocument.getSelection()?.collapse(textNode, offset);
+  };
+
+  const putCaretAfterClickedQuote = (view: EditorView, _pos: number, node: PMNode, nodePos: number, event: MouseEvent, direct: boolean): boolean => {
+    if (!direct || node.type.name !== 'quote' || event.button !== 0 || event.metaKey || event.ctrlKey) return false;
+    putCaretAfter(view, nodePos + node.nodeSize);
+    return true;
+  };
+
+  const releaseQuoteSelectedByMouse = (view: EditorView, event: MouseEvent): false => {
+    if (view.isDestroyed || event.shiftKey || event.metaKey || event.ctrlKey) return false;
+    const { selection } = view.state;
+    if (selection instanceof NodeSelection && selection.node.type.name === 'quote') putCaretAfter(view, selection.to);
+    return false;
+  };
+
   const view: EditorView = new EditorView(host, {
     state: EditorState.create({
       schema: composerSchema,
@@ -542,7 +563,15 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
       link: (node) => new LinkNodeView(node),
     },
     handleKeyDown: (_view, event) => options.handleKeyDown(event),
+    handleClickOn: putCaretAfterClickedQuote,
+    handleDoubleClickOn: putCaretAfterClickedQuote,
     handleDOMEvents: {
+      click: releaseQuoteSelectedByMouse,
+      dragend: releaseQuoteSelectedByMouse,
+      drop: (view, event) => {
+        setTimeout(() => releaseQuoteSelectedByMouse(view, event));
+        return false;
+      },
       keydown: (_view, event) => {
         if (event.key !== 'Escape') return false;
         if (options.handleKeyDown(event)) event.preventDefault();

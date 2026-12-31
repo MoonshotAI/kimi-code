@@ -1,12 +1,9 @@
-import { TurnPrompt } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
-import type { WireRecord } from '@moonshot-ai/agent-core-v2/wire/record';
-import { flattenChain } from '@moonshot-ai/agent-core-v2/wire/tree/index';
-import { sliceMainRecordsAtTurn } from '@moonshot-ai/agent-core-v2/wire/forkTurnSlice';
+import { IAgentLoopService } from '@moonshot-ai/agent-core-v2';
 import { createFakeModel, say, type FakeModel } from '@moonshot-ai/testkit/model';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { InMemoryWireRecordPersistence, testAgent, type TestAgentContext } from '../../agent-core-v2/test/harness';
-import { isSurveyTurnOrigin, mountSurveyTurnCounter, SurveyTurnCounter } from '#/session-rating/node/index';
+import { isSurveyTurnOrigin, readSurveyTurnBaseline, SurveyTurnCounter } from '#/session-rating/node/index';
 
 const models = new Map<TestAgentContext, FakeModel>();
 
@@ -35,167 +32,128 @@ function modelOf(ctx: TestAgentContext): FakeModel {
   return model;
 }
 
-function barrier() {
-  let release = (): void => {};
-  const promise = new Promise<void>((resolve) => { release = resolve; });
-  return { promise, release };
+async function runUserTurn(ctx: TestAgentContext, text: string): Promise<void> {
+  modelOf(ctx).script(say(`reply to ${text}`));
+  await ctx.rpc.prompt({ input: [{ type: 'text', text }] });
+  await ctx.untilTurnEnd();
 }
 
-function userPrompt(): TurnPrompt {
-  return new TurnPrompt({ agentId: 'main', input: [], origin: { kind: 'user' } });
+async function restoredBaseline(records: readonly unknown[]) {
+  const resumed = testAgent({
+    persistence: new InMemoryWireRecordPersistence(records as never[]),
+    autoConfigure: false,
+  });
+  await resumed.restorePersisted();
+  return readSurveyTurnBaseline(resumed.get(IAgentLoopService).restoredJournalRecords());
 }
 
-describe('survey history attachment', () => {
-  it('does not count history twice when attached while an undo restore is in progress', async () => {
-    const persistence = new InMemoryWireRecordPersistence([]);
-    const ctx = modelledAgent(persistence);
-    const early = mountSurveyTurnCounter(ctx.dispatcher);
-    await ctx.restorePersisted();
+async function freshAgent() {
+  const ctx = modelledAgent(new InMemoryWireRecordPersistence([]));
+  await ctx.restorePersisted();
+  return { ctx };
+}
+
+describe('survey turn baseline', () => {
+  it('counts prompts even when no context.append_message follows and exposes recovery', () => {
+    const completed = [
+      { type: 'metadata', protocol_version: '1.5', created_at: 1 },
+      { type: 'turn.prompt', origin: { kind: 'user' }, time: 10 },
+      { type: 'turn.ended', turnId: 0, reason: 'completed', requestId: 'req-1', time: 20 },
+    ];
+    expect(readSurveyTurnBaseline(completed)).toEqual({
+      count: 1,
+      recovery: {
+        userTurnCount: 1,
+        firstPromptAt: 10,
+        origin: { kind: 'user' },
+        requestId: 'req-1',
+        endedAt: 20,
+      },
+    });
+    expect(readSurveyTurnBaseline([
+      ...completed,
+      { type: 'turn.prompt', origin: { kind: 'user' }, time: 30 },
+      { type: 'turn.ended', turnId: 1, reason: 'blocked', promptIds: ['p2'], time: 40 },
+    ])).toEqual({ count: 2 });
+  });
+
+  it('returns an uncountable baseline when compaction hides earlier prompt provenance', () => {
+    const baseline = readSurveyTurnBaseline([
+      { type: 'context.append_message', message: { role: 'user', content: [], origin: { kind: 'user' } }, time: 10 },
+      { type: 'turn.prompt', origin: { kind: 'user' }, time: 20 },
+      { type: 'turn.ended', turnId: 0, reason: 'completed', time: 30 },
+    ]);
+
+    expect(baseline.count).toBeUndefined();
+    expect(baseline.recovery).toBeUndefined();
+  });
+
+  it('does not invent a count for unclassifiable or corrupt history', () => {
+    expect(readSurveyTurnBaseline([null]).count).toBeUndefined();
+    expect(readSurveyTurnBaseline([
+      { type: 'turn.prompt', origin: { kind: 'future_origin' } },
+    ]).count).toBeUndefined();
+    expect(readSurveyTurnBaseline([]).count).toBe(0);
+  });
+
+  it('matches between the live agent and a restore from its journal', async () => {
+    const { ctx } = await freshAgent();
     await runUserTurn(ctx, 'one');
     await runUserTurn(ctx, 'two');
-    const restoreFlush = barrier();
-    const flush = persistence.flush.bind(persistence);
-    persistence.flush = () => (
-      ctx.dispatcher.restorePhase === 'restoring' ? restoreFlush.promise : flush()
-    );
-    modelOf(ctx).expectCacheBreak('undo rewrites the history', { at: 'history' });
-    const undo = ctx.rpc.undoHistory({ count: 1 });
-    let counter: ReturnType<typeof mountSurveyTurnCounter> | undefined;
-    try {
-      await vi.waitFor(() => {
-        expect(ctx.dispatcher.restorePhase).toBe('restoring');
-      });
-      counter = mountSurveyTurnCounter(ctx.dispatcher);
-      await counter.whenAttached;
-      expect(counter.count).toBeUndefined();
-      restoreFlush.release();
-      await undo;
-      expect([early.count, counter.count]).toEqual([2, 2]);
-      await runUserTurn(ctx, 'three');
-      expect([early.count, counter.count]).toEqual([3, 3]);
-    } finally {
-      restoreFlush.release();
-      await undo;
-      early.dispose();
-      counter?.dispose();
-    }
+
+    expect(readSurveyTurnBaseline(ctx.get(IAgentLoopService).restoredJournalRecords()).count).toBe(2);
+    await expect(restoredBaseline(await ctx.persistedWireRecords()).then((b) => b.count)).resolves.toBe(2);
   });
 
-  it('can join a restore already in progress', async () => {
-    const ctx = testAgent({
-      persistence: new InMemoryWireRecordPersistence([userPrompt().serialize(), userPrompt().serialize()]),
-      autoConfigure: false,
-    });
-    const restoring = ctx.restorePersisted();
-    const counter = mountSurveyTurnCounter(ctx.dispatcher);
-    await restoring;
-    await counter.whenAttached;
-    expect(counter.count).toBe(2);
-    await ctx.dispatcher.dispatch(userPrompt());
-    expect(counter.count).toBe(3);
-    counter.dispose();
+  it('does not drop undone turns', async () => {
+    const { ctx } = await freshAgent();
+    await runUserTurn(ctx, 'one');
+    await runUserTurn(ctx, 'two');
+    await runUserTurn(ctx, 'three');
+    await ctx.rpc.undoHistory({ count: 2 });
+
+    expect(readSurveyTurnBaseline(ctx.get(IAgentLoopService).restoredJournalRecords()).count).toBe(3);
+    await expect(restoredBaseline(await ctx.persistedWireRecords()).then((b) => b.count)).resolves.toBe(3);
   });
 
-  it('can replace a pending counter without waiting for its old catch-up', async () => {
-    const ctx = testAgent({
-      persistence: new InMemoryWireRecordPersistence([userPrompt().serialize()]),
-      autoConfigure: false,
-    });
-    await ctx.restorePersisted();
-    const counter = mountSurveyTurnCounter(ctx.dispatcher);
-    counter.dispose();
-    const replacement = mountSurveyTurnCounter(ctx.dispatcher);
-    const prompt = ctx.dispatcher.dispatch(userPrompt());
-    await Promise.all([counter.whenAttached, replacement.whenAttached, prompt]);
-    expect([counter.count, replacement.count]).toEqual([undefined, 2]);
-    replacement.dispose();
+  it('keeps turns from before a context clear', async () => {
+    const { ctx } = await freshAgent();
+    await runUserTurn(ctx, 'one');
+    modelOf(ctx).expectCacheBreak('clearing the context starts a new history', { at: 'history' });
+    await ctx.rpc.clearContext({});
+    await runUserTurn(ctx, 'two');
+
+    expect(readSurveyTurnBaseline(ctx.get(IAgentLoopService).restoredJournalRecords()).count).toBe(2);
+    await expect(restoredBaseline(await ctx.persistedWireRecords()).then((b) => b.count)).resolves.toBe(2);
   });
 
-  it('releases a pending attachment when disposed and allows a fresh counter', async () => {
-    const persistence = new InMemoryWireRecordPersistence([userPrompt().serialize()]);
-    const ctx = testAgent({ persistence, autoConfigure: false });
-    await ctx.restorePersisted();
-    let release = (): void => {};
-    const gate = new Promise<void>((resolve) => { release = resolve; });
-    persistence.flush = () => gate;
-    const counter = mountSurveyTurnCounter(ctx.dispatcher);
-    const pending = ctx.dispatcher.dispatch(userPrompt());
-    counter.dispose();
-    release();
-    await counter.whenAttached;
-    await pending;
-    const replacement = mountSurveyTurnCounter(ctx.dispatcher);
-    await replacement.whenAttached;
-    expect([counter.count, replacement.count]).toEqual([undefined, 2]);
-    replacement.dispose();
+  it('keeps turns from before a compaction', async () => {
+    const { ctx } = await freshAgent();
+    await runUserTurn(ctx, 'one');
+    await runUserTurn(ctx, 'two');
+    const completed = ctx.once('compaction.completed');
+    modelOf(ctx).lane('compaction').script(say('Compacted summary.'));
+    await ctx.rpc.beginCompaction({});
+    await completed;
+    await runUserTurn(ctx, 'three');
+
+    expect(readSurveyTurnBaseline(ctx.get(IAgentLoopService).restoredJournalRecords()).count).toBe(3);
+    await expect(restoredBaseline(await ctx.persistedWireRecords()).then((b) => b.count)).resolves.toBe(3);
   });
 
-  it('keeps live dispatches running when attaching after a failed restore rejects', async () => {
-    const persistence = new InMemoryWireRecordPersistence([userPrompt().serialize()]);
-    const ctx = testAgent({ persistence, autoConfigure: false });
-    await ctx.restorePersisted();
-    persistence.flush = () => Promise.reject(new Error('history unavailable'));
-    await expect(ctx.dispatcher.restore()).rejects.toThrow('history unavailable');
+  it('counts only the turns a fork from a history point inherits', async () => {
+    const { ctx } = await freshAgent();
+    await runUserTurn(ctx, 'one');
+    await runUserTurn(ctx, 'two');
+    await runUserTurn(ctx, 'three');
+    const records = await ctx.persistedWireRecords();
+    const thirdPrompt = records.findIndex((record, index) => (
+      record.type === 'turn.prompt' &&
+      records.slice(0, index).filter((prior) => prior.type === 'turn.prompt').length === 2
+    ));
 
-    const counter = mountSurveyTurnCounter(ctx.dispatcher);
-    const prompt = ctx.dispatcher.dispatch(userPrompt());
-    await expect(counter.whenAttached).rejects.toThrow("phase 'failed'");
-    await expect(prompt).resolves.toBeUndefined();
-    expect(counter.count).toBeUndefined();
-    counter.dispose();
-  });
-
-  it('does not invent a count when history IO fails and can retry with a new counter', async () => {
-    const persistence = new InMemoryWireRecordPersistence([userPrompt().serialize()]);
-    const read = persistence.read.bind(persistence);
-    persistence.read = async function* () {
-      yield* [];
-      throw new Error('history unavailable');
-    };
-    const ctx = testAgent({ persistence, autoConfigure: false });
-    const failed = mountSurveyTurnCounter(ctx.dispatcher);
-    await expect(ctx.restorePersisted()).rejects.toThrow('history unavailable');
-    await failed.whenAttached;
-    expect(failed.count).toBeUndefined();
-    failed.dispose();
-
-    persistence.read = read;
-    const resumed = testAgent({ persistence, autoConfigure: false });
-    const replacement = mountSurveyTurnCounter(resumed.dispatcher);
-    await resumed.restorePersisted();
-    await replacement.whenAttached;
-    expect([failed.count, replacement.count]).toEqual([undefined, 1]);
-    replacement.dispose();
-  });
-
-  it('catches up when attached after restore and includes live prompts exactly once', async () => {
-    const ctx = testAgent({
-      persistence: new InMemoryWireRecordPersistence([userPrompt().serialize(), userPrompt().serialize()]),
-      autoConfigure: false,
-    });
-    await ctx.restorePersisted();
-    const counter = mountSurveyTurnCounter(ctx.dispatcher);
-    const pending = ctx.dispatcher.dispatch(userPrompt());
-    expect(counter.count).toBeUndefined();
-    await counter.whenAttached;
-    await pending;
-    expect(counter.count).toBe(3);
-    counter.dispose();
-  });
-
-  it('counts restored history and subsequent prompts through the runtime interface', async () => {
-    const ctx = testAgent({
-      persistence: new InMemoryWireRecordPersistence([userPrompt().serialize(), userPrompt().serialize()]),
-      autoConfigure: false,
-    });
-    const counter = mountSurveyTurnCounter(ctx.dispatcher);
-    expect(counter.count).toBeUndefined();
-    await ctx.restorePersisted();
-    await counter.whenAttached;
-    expect(counter.count).toBe(2);
-    await ctx.dispatcher.dispatch(userPrompt());
-    expect(counter.count).toBe(3);
-    counter.dispose();
+    await expect(restoredBaseline(records.slice(0, thirdPrompt)).then((b) => b.count)).resolves.toBe(2);
+    await expect(restoredBaseline(records).then((b) => b.count)).resolves.toBe(3);
   });
 });
 
@@ -272,88 +230,5 @@ describe('survey turn classification', () => {
       true, true, true, true, false, false, false, false,
       false, false, false, false, undefined, undefined, undefined, undefined,
     ]);
-  });
-});
-
-async function runUserTurn(ctx: TestAgentContext, text: string): Promise<void> {
-  modelOf(ctx).script(say(`reply to ${text}`));
-  await ctx.rpc.prompt({ input: [{ type: 'text', text }] });
-  await ctx.untilTurnEnd();
-}
-
-async function restoredCount(records: readonly WireRecord[]): Promise<number | undefined> {
-  const resumed = testAgent({
-    persistence: new InMemoryWireRecordPersistence(records),
-    autoConfigure: false,
-  });
-  const counter = mountSurveyTurnCounter(resumed.dispatcher);
-  await resumed.restorePersisted();
-  return counter.count;
-}
-
-async function freshAgent() {
-  const ctx = modelledAgent(new InMemoryWireRecordPersistence([]));
-  const counter = mountSurveyTurnCounter(ctx.dispatcher);
-  await ctx.restorePersisted();
-  return { ctx, counter };
-}
-
-describe('survey counts across journal transformations', () => {
-  it('matches between the live agent and a restore from its journal', async () => {
-    const { ctx, counter } = await freshAgent();
-    await runUserTurn(ctx, 'one');
-    await runUserTurn(ctx, 'two');
-
-    expect(counter.count).toBe(2);
-    await expect(restoredCount(await ctx.persistedWireRecords())).resolves.toBe(2);
-  });
-
-  it('does not drop undone turns', async () => {
-    const { ctx, counter } = await freshAgent();
-    await runUserTurn(ctx, 'one');
-    await runUserTurn(ctx, 'two');
-    await runUserTurn(ctx, 'three');
-    await ctx.rpc.undoHistory({ count: 2 });
-
-    expect(counter.count).toBe(3);
-    await expect(restoredCount(await ctx.persistedWireRecords())).resolves.toBe(3);
-  });
-
-  it('keeps turns from before a context clear', async () => {
-    const { ctx, counter } = await freshAgent();
-    await runUserTurn(ctx, 'one');
-    modelOf(ctx).expectCacheBreak('clearing the context starts a new history', { at: 'history' });
-    await ctx.rpc.clearContext({});
-    await runUserTurn(ctx, 'two');
-
-    expect(counter.count).toBe(2);
-    await expect(restoredCount(await ctx.persistedWireRecords())).resolves.toBe(2);
-  });
-
-  it('keeps turns from before a compaction', async () => {
-    const { ctx, counter } = await freshAgent();
-    await runUserTurn(ctx, 'one');
-    await runUserTurn(ctx, 'two');
-    const completed = ctx.once('compaction.completed');
-    modelOf(ctx).lane('compaction').script(say('Compacted summary.'));
-    await ctx.rpc.beginCompaction({});
-    await completed;
-    await runUserTurn(ctx, 'three');
-
-    expect(counter.count).toBe(3);
-    await expect(restoredCount(await ctx.persistedWireRecords())).resolves.toBe(3);
-  });
-
-  it('counts only the turns a fork from a history point inherits', async () => {
-    const { ctx, counter } = await freshAgent();
-    await runUserTurn(ctx, 'one');
-    await runUserTurn(ctx, 'two');
-    await runUserTurn(ctx, 'three');
-    const records = flattenChain(await ctx.persistedWireRecords());
-
-    await expect(
-      restoredCount(sliceMainRecordsAtTurn(records, 'source', 1).records),
-    ).resolves.toBe(2);
-    await expect(restoredCount(records)).resolves.toBe(3);
   });
 });

@@ -52,6 +52,20 @@ describe('buildAcpSkillSlashCommands', () => {
     expect(commandMap.get('engine-one')).toBe('engine-one');
   });
 
+  it('asks for input only for skills that read arguments', () => {
+    const { commands } = buildAcpSkillSlashCommands([
+      skill('named', { argumentNames: ['target', 'mode'] }),
+      skill('free-text', { argumentNames: [] }),
+      skill('plain'),
+    ]);
+
+    expect(commands.map(({ name, input }) => [name, input])).toEqual([
+      ['skill:free-text', { hint: '<arguments>' }],
+      ['skill:named', { hint: '<target> <mode>' }],
+      ['skill:plain', undefined],
+    ]);
+  });
+
   it('filters out skills the user cannot activate', () => {
     const { commands } = buildAcpSkillSlashCommands([
       skill('reference-only', { type: 'reference' }),
@@ -122,7 +136,7 @@ describe('acp-server skills / available commands', () => {
     homeDir = await mkdtemp(join(tmpdir(), 'acp-skills-turn-'));
     model = createFakeModel();
     await model.listen();
-    await writeKimiConfig(homeDir, fakeModelConfig(model, { type: 'openai', capabilities }));
+    await writeKimiConfig(homeDir, { ...fakeModelConfig(model, { type: 'openai', capabilities }), promptPrediction: { enabled: false } });
     await mkdir(join(homeDir, '.kimi-code', 'skills', 'acp-fixture'), { recursive: true });
     await writeFile(
       join(homeDir, '.kimi-code', 'skills', 'acp-fixture', 'SKILL.md'),
@@ -190,6 +204,35 @@ describe('acp-server skills / available commands', () => {
     const commands = commandsOf(notification);
     const fixture = commands.find((command) => command.name === 'skill:acp-fixture');
     expect(fixture?.description).toBe('ACP fixture skill');
+  }, 30_000);
+
+  it('tells the editor which skills take arguments', async () => {
+    homeDir = await mkdtemp(join(tmpdir(), 'acp-skills-'));
+    const add = async (name: string, header: string, body: string): Promise<void> => {
+      const dir = join(homeDir!, '.kimi-code', 'skills', name);
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, 'SKILL.md'),
+        `---\nname: ${name}\ndescription: ${name}\n${header}---\n\n${body}\n`,
+      );
+    };
+    await add('named', 'arguments: target mode\n', 'Fix $target in $mode mode.');
+    await add('free-text', '', 'Review this: $ARGUMENTS');
+    await add('positional', '', 'Compare $0 with $1.');
+    await add('plain', '', 'Print the project status.');
+    const c = await createTestClient({ homeDir });
+    client = c;
+    await c.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
+    await c.send('session/new', { cwd: homeDir, mcpServers: [] });
+
+    const commands = commandsOf(await c.waitForSessionUpdate('available_commands_update', 10_000));
+    const inputOf = (name: string): unknown =>
+      commands.find((command) => command.name === `skill:${name}`)?.input;
+    expect(inputOf('named')).toEqual({ hint: '<target> <mode>' });
+    expect(inputOf('free-text')).toEqual({ hint: '<arguments>' });
+    expect(inputOf('positional')).toEqual({ hint: '<arguments>' });
+    expect(commands.map((command) => command.name)).toContain('skill:plain');
+    expect(inputOf('plain')).toBeUndefined();
   }, 30_000);
 
   it('offers the skills of the directories given at launch instead of the discovered ones', async () => {
@@ -375,7 +418,7 @@ describe('acp-server skills / available commands', () => {
     homeDir = await mkdtemp(join(tmpdir(), 'acp-skills-sub-'));
     model = createFakeModel();
     await model.listen();
-    await writeKimiConfig(homeDir, fakeModelConfig(model, { type: 'openai' }));
+    await writeKimiConfig(homeDir, { ...fakeModelConfig(model, { type: 'openai' }), promptPrediction: { enabled: false } });
     const bundle = join(homeDir, '.kimi-code', 'skills', 'bundle');
     await mkdir(join(bundle, 'child'), { recursive: true });
     await writeFile(

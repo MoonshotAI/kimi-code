@@ -1,14 +1,25 @@
 export { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "./ansi-component-element.ts";
 export { spansFromAnsi } from "./ansi-style.ts";
-export { type AlphaColor, type StyleColor, Theme, type ThemeColor, themeColor, withAlpha } from "./color.ts";
+export {
+	type AlphaColor,
+	colorMix,
+	type MixColor,
+	type StyleColor,
+	Theme,
+	type ThemeColor,
+	themeColor,
+	withAlpha,
+} from "./color.ts";
 export { Dialog, type DialogEventMap, type DialogStyle } from "./dialog.ts";
 export { renderElementToAnsiLines } from "./document.ts";
 export {
 	Box,
 	type BoxStyle,
 	type CharStyle,
+	type Cursor,
 	Element,
 	type FlexItemStyle,
+	type PointerEvents,
 	type Rect,
 	type ScrollLogicalPosition,
 	type ScrollStyle,
@@ -19,11 +30,15 @@ export {
 } from "./element.ts";
 export {
 	type CancelReason,
+	type CustomEventInit,
 	type ElementEventMap,
+	type EventInit,
 	type ListenerOptions,
 	type PointerButton,
 	TuiCancelEvent,
+	TuiCustomEvent,
 	TuiEvent,
+	TuiEventTarget,
 	TuiFocusEvent,
 	TuiKeyboardEvent,
 	TuiPasteEvent,
@@ -33,6 +48,7 @@ export {
 export { Image } from "./image.ts";
 export { setLegacyUserSelect } from "./legacy-bridge.ts";
 export { type Placement, Popover, type PopoverEventMap, type PopoverStyle, type VirtualAnchor } from "./popover.ts";
+export { ResizeObserver, type ResizeObserverCallback, type ResizeObserverEntry } from "./resize-observer.ts";
 export { Span, TextBlock } from "./text.ts";
 export {
 	Input,

@@ -99,18 +99,18 @@ describe('projectMessages with core message attributes', () => {
     });
   });
 
-  it('does not append a note twice when the live content already ends with it', () => {
+  it('keeps raw tool content untouched when its trailing text matches the note', () => {
     const note = '<system>The change is applied.</system>';
+    const stored = createToolMessage('c1', [{ type: 'text', text: `Wrote 8 bytes\n${note}` }], { note });
     const projected = projectMessages([
       createAssistantMessage([], [call('c1', 'Write')]),
-      createToolMessage('c1', [{ type: 'text', text: 'Wrote 8 bytes' }, { type: 'text', text: note }], {
-        note,
-      }),
+      stored,
     ]);
     expect(projected[1]?.content).toEqual([
-      { type: 'text', text: 'Wrote 8 bytes' },
+      { type: 'text', text: `Wrote 8 bytes\n${note}` },
       { type: 'text', text: note },
     ]);
+    expect(stored.content).toEqual([{ type: 'text', text: `Wrote 8 bytes\n${note}` }]);
   });
 
   it('preserves meta and passthrough on single-text tool results and blank text signed by passthrough', () => {

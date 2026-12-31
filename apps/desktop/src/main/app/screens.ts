@@ -6,12 +6,13 @@ export function dataUrl(html: string): string {
 }
 
 export type ScreenLocale = 'en' | 'zh';
-export type ScreenAction = 'retry-connection' | 'export-diagnostics' | 'open-logs-folder' | 'restart-app';
+export type ScreenAction = 'retry-connection' | 'reload-renderer' | 'export-diagnostics' | 'open-logs-folder' | 'restart-app';
 export type StartupStage = 'preparing' | 'server' | 'loading';
 
 export const SCREEN_ACTION_PREFIX = 'kimi-screen-action:';
-const SCREEN_ACTIONS: readonly ScreenAction[] = ['retry-connection', 'export-diagnostics', 'open-logs-folder', 'restart-app'];
-const FAILURE_ACTIONS: readonly ScreenAction[] = SCREEN_ACTIONS;
+const SCREEN_ACTIONS: readonly ScreenAction[] = ['retry-connection', 'reload-renderer', 'export-diagnostics', 'open-logs-folder', 'restart-app'];
+const FAILURE_ACTIONS: readonly ScreenAction[] = ['retry-connection', 'export-diagnostics', 'open-logs-folder', 'restart-app'];
+const RENDERER_CRASH_ACTIONS: readonly ScreenAction[] = ['reload-renderer', 'export-diagnostics', 'open-logs-folder', 'restart-app'];
 const SLOW_STARTUP_ACTIONS: readonly ScreenAction[] = ['export-diagnostics', 'open-logs-folder', 'restart-app'];
 
 export const SCREEN_BACKGROUND = { light: '#ffffff', dark: '#121212' } as const;
@@ -94,15 +95,30 @@ const STARTUP_STRINGS: Record<
   },
 };
 
+const RENDERER_CRASH_STRINGS: Record<ScreenLocale, { title: string; body: string; logLabel: string }> = {
+  zh: {
+    title: '界面异常退出',
+    body: '界面进程连续多次退出，可尝试重新加载界面或重启应用',
+    logLabel: '日志目录：',
+  },
+  en: {
+    title: 'The interface exited unexpectedly',
+    body: 'The renderer process exited repeatedly. Reload the interface or restart the app',
+    logLabel: 'Logs folder: ',
+  },
+};
+
 const ACTION_STRINGS: Record<ScreenLocale, Record<ScreenAction, string>> = {
   zh: {
     'retry-connection': '重试连接',
+    'reload-renderer': '重新加载界面',
     'export-diagnostics': '导出诊断信息',
     'open-logs-folder': '打开日志文件夹',
     'restart-app': '重启应用',
   },
   en: {
     'retry-connection': 'Retry connection',
+    'reload-renderer': 'Reload interface',
     'export-diagnostics': 'Export diagnostics',
     'open-logs-folder': 'Open logs folder',
     'restart-app': 'Restart app',
@@ -255,4 +271,14 @@ export function updateTimeoutHtml(logFolders: readonly string[]): string {
     <p>${strings.body}</p>
     <p>${strings.logLabel}${folderList(logFolders)}</p>
     ${actionLinks(locale, FAILURE_ACTIONS)}`;
+}
+
+export function rendererCrashHtml(logFolders: readonly string[]): string {
+  const locale = screenLocale();
+  const strings = RENDERER_CRASH_STRINGS[locale];
+  return `<!doctype html><meta charset="utf-8">${screenStyle()}
+    <h1>${strings.title}</h1>
+    <p>${strings.body}</p>
+    <p>${strings.logLabel}${folderList(logFolders)}</p>
+    ${actionLinks(locale, RENDERER_CRASH_ACTIONS)}`;
 }

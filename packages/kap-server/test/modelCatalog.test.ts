@@ -153,19 +153,35 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
         display_name: 'Kimi K2',
         max_context_size: 131072,
         capabilities: ['thinking'],
+        fold: false,
       },
       {
         provider: 'kimi',
         model: 'turbo',
         display_name: 'Kimi Turbo',
         max_context_size: 32768,
+        fold: false,
       },
       {
         provider: 'openai',
         model: 'gpt4o',
         display_name: 'gpt-4o',
         max_context_size: 128000,
+        fold: false,
       },
+    ]);
+  });
+
+  it('returns fold true from config over GET /models and defaults omitted fold to false', async () => {
+    await boot(CATALOG_TOML.replace('model = "kimi-turbo"\n', 'model = "kimi-turbo"\nfold = true\n'));
+    const { status, body } = await getJson<{
+      items: Array<{ model: string; fold: boolean }>;
+    }>('/api/v1/models');
+    expect(status).toBe(200);
+    expect(body.data.items.map((item) => [item.model, item.fold])).toEqual([
+      ['k2', false],
+      ['turbo', true],
+      ['gpt4o', false],
     ]);
   });
 
@@ -255,6 +271,7 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
         model: 'turbo',
         display_name: 'Kimi Turbo',
         max_context_size: 32768,
+        fold: false,
       },
     });
 

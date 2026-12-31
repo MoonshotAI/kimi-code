@@ -117,7 +117,7 @@ export function createPromptPrediction(host: {
     recordTurnEnded({
       sessionId,
       sourceId: turn.turn_id,
-      turnId: turn.ordinal,
+      turnId: turn.turn_number ?? turn.ordinal,
       completed: turnResult(turn) === 'completed',
       endedAt: parsed,
     });
@@ -156,7 +156,6 @@ export function createPromptPrediction(host: {
     active.value = current;
     void current.api.predictNextPrompt(next.sessionId, {
       predictionId: current.predictionId,
-      expectedTurnId: next.turnId,
     }).then((prediction) => {
       if (active.value !== current || prediction === null || !host.canPredict(next.sessionId)) return;
       suggestion.value = { ...current, text: prediction, accepted: false, acceptedRevision: 0, parked: current.parked || !host.hasEmptyInput(current.sessionId) };

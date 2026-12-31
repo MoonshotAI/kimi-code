@@ -13,6 +13,8 @@ import {
 	fadeOver,
 	PLAIN_CELL_COLORS,
 	paintBackdrop,
+	resetFullMixTable,
+	TRANSPARENT,
 } from "./cell-buffer.ts";
 import type { Theme } from "./color.ts";
 import {
@@ -20,7 +22,6 @@ import {
 	type BoxStyle,
 	bordersOf,
 	createDocumentRoot,
-	dispatchEvent,
 	type Element,
 	EMPTY_RECT,
 	hasDisplacedChildren,
@@ -33,13 +34,15 @@ import {
 	rootOf,
 	ScrollView,
 	scrollMetricsSymbol,
+	takesPointer,
+	takesPointerBy,
 	topLayerHooksOf,
 } from "./element.ts";
-import { TuiEvent } from "./events.ts";
+import { fireEvent, TuiEvent } from "./events.ts";
 import type { FrameLayer, ImagePlacement } from "./image-placement.ts";
 import { canvasHooksOf, childScreenRect, contentFrame, screenRect, withStandaloneLayout } from "./layout.ts";
 import { cellLine, isScrollableElement, paintScrollbars } from "./scrollbar.ts";
-import { inDocumentFrame, TextSweep, textSweepSymbol, withTemporaryText } from "./text.ts";
+import { inDocumentFrame, spanAt, TextBlock, TextSweep, textSweepSymbol, withTemporaryText } from "./text.ts";
 import { TextArea, TextControl } from "./text-control.ts";
 
 export interface DocumentHost {
@@ -165,7 +168,7 @@ export function paintTopLayer(
 			if (clip.width === 0 || clip.height === 0) continue;
 			const blank = cellLine(" ".repeat(clip.width), 0);
 			for (let y = clip.y; y < clip.y + clip.height; y++) {
-				buffer.writeLine(blank, clip.x, y, clip.x, clip.x + clip.width);
+				buffer.writeLine(blank, clip.x, y, clip.x, clip.x + clip.width, rect.element);
 			}
 			const images: ImagePlacement[] = [];
 			frame.images = images;
@@ -204,11 +207,12 @@ export function topLayerRects(document: TuiDocument, rowOffset = 0): TopLayerRec
 /** Releases what the frame laid out and no longer needs, see TextSweep, and sends the scroll events of its layout. */
 export function endDocumentFrame(document: TuiDocument): void {
 	document[textSweepSymbol].endFrame();
+	resetFullMixTable();
 	const { extras } = document.root[layoutSymbol];
 	const scrolled = extras?.scrolledInLayout;
 	if (!scrolled) return;
 	extras.scrolledInLayout = undefined;
-	for (const element of scrolled) dispatchEvent(element, new TuiEvent("scroll"), false);
+	for (const element of scrolled) fireEvent(element, new TuiEvent("scroll", { bubbles: false, cancelable: false }));
 }
 
 /**
@@ -307,14 +311,17 @@ function paintElement(element: Element, rect: Rect, clip: Rect, bound: Rect, fra
 		const { buffer } = frame;
 		const { opacity = 1 } = style;
 		const covered = opacity < 1 ? coveredCells(buffer, overflows(element) ? bound : clip) : undefined;
-		if (shows) paintBorder(style, rect, clip, buffer);
+		if (shows && style.backgroundColor !== undefined) {
+			buffer.paintBackground(cellColor(style.backgroundColor), clip, element);
+		}
+		if (shows) paintBorder(style, rect, clip, buffer, element);
 		forEachVisibleChild(element, rect, clip, bound, paintElement, frame);
 		if (shows && element instanceof ScrollView) {
 			paintScrollbars(element, rect, clip, buffer, element[scrollMetricsSymbol].dragged);
 		}
 		if (covered) fadeOver(buffer, covered, Math.max(0, opacity));
 	} else if (shows && frame.topLayer && element instanceof AnsiComponentElement) {
-		const context = paintContext(rect, clip, frame);
+		const context = paintContext(element, rect, clip, frame);
 		const { lines, lineOffset } = element[renderedSymbol];
 		for (let y = 0; y < context.height && lineOffset + y < lines.length; y++) {
 			const cells = parseAnsiLine(lines[lineOffset + y]!, context.width);
@@ -326,8 +333,8 @@ function paintElement(element: Element, rect: Rect, clip: Rect, bound: Rect, fra
 		const { buffer } = frame;
 		const { opacity = 1 } = style;
 		const covered = opacity < 1 ? coveredCells(buffer, clip) : undefined;
-		if (element instanceof TextControl) paintBorder(style, rect, clip, buffer);
-		canvasHooksOf(element)?.paint(paintContext(rect, clip, frame));
+		if (element instanceof TextControl) paintBorder(style, rect, clip, buffer, element);
+		canvasHooksOf(element)?.paint(paintContext(element, rect, clip, frame));
 		if (element instanceof TextArea && isScrollableElement(element)) {
 			paintScrollbars(element, rect, clip, buffer, element[scrollMetricsSymbol].dragged);
 		}
@@ -345,7 +352,7 @@ const CORNERS = {
 } as const;
 
 /** Paints the sides a box draws; a corner goes with its top or bottom side and needs the side next to it too. */
-function paintBorder(style: BoxStyle, rect: Rect, clip: Rect, buffer: CellBuffer): void {
+function paintBorder(style: BoxStyle, rect: Rect, clip: Rect, buffer: CellBuffer, painter: Element): void {
 	const borders = bordersOf(style);
 	if (borders.top + borders.right + borders.bottom + borders.left === 0) return;
 	const color = style.borderColor;
@@ -359,24 +366,28 @@ function paintBorder(style: BoxStyle, rect: Rect, clip: Rect, buffer: CellBuffer
 		"─".repeat(Math.max(0, rect.width - 2)) +
 		(borders.right && rect.width > 1 ? right : "─");
 	if (borders.top) {
-		const line = cellLine(edge(corners.topLeft, corners.topRight), cellColor(style.borderTopColor ?? color));
-		paintEdge(buffer, line, rect.x, rect.y, clip);
+		const line = cellLine(edge(corners.topLeft, corners.topRight), cellColor(style.borderTopColor ?? color), TRANSPARENT);
+		paintEdge(buffer, line, rect.x, rect.y, clip, painter);
 	}
 	// On a box too short for both, the top side shows.
 	if (borders.bottom && bottom >= rect.y + borders.top) {
-		const line = cellLine(edge(corners.bottomLeft, corners.bottomRight), cellColor(style.borderBottomColor ?? color));
-		paintEdge(buffer, line, rect.x, bottom, clip);
+		const line = cellLine(
+			edge(corners.bottomLeft, corners.bottomRight),
+			cellColor(style.borderBottomColor ?? color),
+			TRANSPARENT,
+		);
+		paintEdge(buffer, line, rect.x, bottom, clip, painter);
 	}
-	const left = cellLine("│", cellColor(style.borderLeftColor ?? color));
-	const right = cellLine("│", cellColor(style.borderRightColor ?? color));
+	const left = cellLine("│", cellColor(style.borderLeftColor ?? color), TRANSPARENT);
+	const right = cellLine("│", cellColor(style.borderRightColor ?? color), TRANSPARENT);
 	for (let y = Math.max(sideTop, clip.y); y < Math.min(sideEnd, clip.y + clip.height); y++) {
-		if (borders.left) buffer.writeLine(left, rect.x, y, clip.x, clipEnd);
-		if (borders.right) buffer.writeLine(right, rect.x + rect.width - 1, y, clip.x, clipEnd);
+		if (borders.left) buffer.writeLine(left, rect.x, y, clip.x, clipEnd, painter);
+		if (borders.right) buffer.writeLine(right, rect.x + rect.width - 1, y, clip.x, clipEnd, painter);
 	}
 }
 
-function paintEdge(buffer: CellBuffer, line: ParsedLine, x: number, y: number, clip: Rect): void {
-	if (y >= clip.y && y < clip.y + clip.height) buffer.writeLine(line, x, y, clip.x, clip.x + clip.width);
+function paintEdge(buffer: CellBuffer, line: ParsedLine, x: number, y: number, clip: Rect, painter: Element): void {
+	if (y >= clip.y && y < clip.y + clip.height) buffer.writeLine(line, x, y, clip.x, clip.x + clip.width, painter);
 }
 
 /**
@@ -451,12 +462,13 @@ export function placeChild(box: Box, rect: Rect, clip: Rect, bound: Rect, child:
 	return { element: child, rect: childRect, clip: intersect(childBound, childRect), bound: childBound };
 }
 
-/**
- * The deepest element at a cell, among the element placed at `rect` and its descendants: the one painted there last,
- * and where it is placed. Undefined when none of them shows at the cell. The search does not go into a descendant
- * `opaque` accepts.
- */
-export function elementAt(
+type ChildTakesPointer = (child: Element, parentTakesPointer: boolean) => boolean;
+
+const byPointerEvents: ChildTakesPointer = (child, parentTakesPointer) =>
+	takesPointerBy(child[layoutSymbol].style.pointerEvents, parentTakesPointer);
+const inFlow: ChildTakesPointer = (child, parentInFlow) => parentInFlow && child[layoutSymbol].inFlow;
+
+export function elementInFlowAt(
 	element: Element,
 	rect: Rect,
 	clip: Rect,
@@ -465,12 +477,42 @@ export function elementAt(
 	y: number,
 	opaque?: (element: Element) => boolean,
 ): Placement | undefined {
+	return deepestAt(element, rect, clip, bound, x, y, opaque, inFlow, true);
+}
+
+export function pointerTargetAt(
+	element: Element,
+	rect: Rect,
+	clip: Rect,
+	bound: Rect,
+	x: number,
+	y: number,
+	opaque?: (element: Element) => boolean,
+): Placement | undefined {
+	return deepestAt(element, rect, clip, bound, x, y, opaque, byPointerEvents, takesPointer(element));
+}
+
+function deepestAt(
+	element: Element,
+	rect: Rect,
+	clip: Rect,
+	bound: Rect,
+	x: number,
+	y: number,
+	opaque: ((element: Element) => boolean) | undefined,
+	childTakesPointer: ChildTakesPointer,
+	elementTakesPointer: boolean,
+): Placement | undefined {
 	const shows = containsCell(clip, x, y);
 	if (element instanceof Box && (shows || overflows(element))) {
-		const hit = childAt(element, rect, clip, bound, x, y, opaque);
+		const hit = childAt(element, rect, clip, bound, x, y, opaque, childTakesPointer, elementTakesPointer);
 		if (hit) return hit;
 	}
-	return shows ? { element, rect, clip, bound } : undefined;
+	return shows && takesPointerAt(element, elementTakesPointer, rect, x, y) ? { element, rect, clip, bound } : undefined;
+}
+
+function takesPointerAt(element: Element, elementTakesPointer: boolean, rect: Rect, x: number, y: number): boolean {
+	return elementTakesPointer || (element instanceof TextBlock && spanAt(element, x - rect.x, y - rect.y) !== undefined);
 }
 
 function childAt(
@@ -481,6 +523,8 @@ function childAt(
 	x: number,
 	y: number,
 	opaque: ((element: Element) => boolean) | undefined,
+	childTakesPointer: ChildTakesPointer,
+	boxTakesPointer: boolean,
 ): Placement | undefined {
 	const { children, style } = box[layoutSymbol];
 	if (children.length === 0) return undefined;
@@ -493,7 +537,8 @@ function childAt(
 			if (node.rect === EMPTY_RECT || !node.placedByParent) continue;
 			const childBound = node.absolute ? outside : content.clip;
 			const childRect = childScreenRect(content, node);
-			const hit = hitChild(child, childRect, intersect(childBound, childRect), childBound, x, y, opaque);
+			const childClip = intersect(childBound, childRect);
+			const hit = hitChild(child, childRect, childClip, childBound, x, y, opaque, childTakesPointer, boxTakesPointer);
 			if (hit) return hit;
 		}
 		return undefined;
@@ -508,7 +553,8 @@ function childAt(
 		const childRect = screenRect(content, node.rect);
 		if (column && childRect.y > y) break;
 		if (containsCell(childRect, x, y)) {
-			return hitChild(child, childRect, intersect(content.clip, childRect), content.clip, x, y, opaque);
+			const childClip = intersect(content.clip, childRect);
+			return hitChild(child, childRect, childClip, content.clip, x, y, opaque, childTakesPointer, boxTakesPointer);
 		}
 	}
 	return undefined;
@@ -522,9 +568,12 @@ function hitChild(
 	x: number,
 	y: number,
 	opaque: ((element: Element) => boolean) | undefined,
+	childTakesPointer: ChildTakesPointer,
+	parentTakesPointer: boolean,
 ): Placement | undefined {
-	if (!opaque?.(child)) return elementAt(child, rect, clip, bound, x, y, opaque);
-	return containsCell(clip, x, y) ? { element: child, rect, clip, bound } : undefined;
+	const takes = childTakesPointer(child, parentTakesPointer);
+	if (!opaque?.(child)) return deepestAt(child, rect, clip, bound, x, y, opaque, childTakesPointer, takes);
+	return takes && containsCell(clip, x, y) ? { element: child, rect, clip, bound } : undefined;
 }
 
 function containsCell(rect: Rect, x: number, y: number): boolean {
@@ -565,7 +614,7 @@ function bottomAt(children: readonly Element[], index: number, from: number): nu
 	return undefined;
 }
 
-function paintContext(rect: Rect, clip: Rect, frame: Frame): PaintContext {
+function paintContext(element: Element, rect: Rect, clip: Rect, frame: Frame): PaintContext {
 	const { buffer } = frame;
 	const visible = { x: clip.x - rect.x, y: clip.y - rect.y, width: clip.width, height: clip.height };
 	return {
@@ -575,7 +624,7 @@ function paintContext(rect: Rect, clip: Rect, frame: Frame): PaintContext {
 		writeLine(line, x, y) {
 			const row = rect.y + y;
 			if (row < clip.y || row >= clip.y + clip.height) return;
-			buffer.writeLine(line, rect.x + x, row, clip.x, clip.x + clip.width);
+			buffer.writeLine(line, rect.x + x, row, clip.x, clip.x + clip.width, element);
 		},
 		setHardwareCursor(x, y) {
 			const col = rect.x + x;

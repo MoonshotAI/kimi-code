@@ -7,7 +7,8 @@ export default {
   permissionManual: 'Always Ask',
   permissionAuto: 'Never Ask',
   permissionYolo: 'Ask When Needed',
-  permissionManualDesc: 'Auto-read only; everything else needs your approval first',
+  permissionManualDesc: 'Reads run automatically, as do file edits in a Git repository; everything else asks first',
+  permissionManualDescWindows: 'Reads run automatically; everything else asks first',
   permissionAutoDesc: 'Everything runs and is decided automatically; only plans in Plan mode wait for your review',
   permissionYoloDesc: 'Routine edits and commands run automatically; risky actions, questions, and plans still ask',
   planLabel: 'Plan',
@@ -50,6 +51,7 @@ export default {
   cacheNote:
     'Note: Switching models or thinking effort invalidates the existing prompt cache. Start a new chat to avoid extra token costs.',
   recentModels: 'Recently used',
+  moreModels: 'More models',
   searchModels: 'Search models',
   searchResults: 'Search results',
   noMatchingModels: 'No matching models',

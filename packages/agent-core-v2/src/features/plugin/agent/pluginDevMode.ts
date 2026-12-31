@@ -25,7 +25,18 @@ import { UI_PLUGINS_FLAG_ID } from '../app/flag';
 import { KIMI_PLUGIN_DIR_PATH, KIMI_PLUGIN_ROOT_PATH, parseManifest } from '../app/manifest';
 import { IPluginService } from '../app/plugin';
 import { normalizePluginId, PLUGIN_NAME_REGEX } from '../app/types';
+import {
+  extractPluginKimiUiClassNames,
+  isKnownPluginActivationEvent,
+  isKnownPluginIconName,
+  isKnownPluginKimiUiClassName,
+  KNOWN_PLUGIN_KIMI_UI_CLASS_NAMES,
+  suggestSimilarPluginIconNames,
+  suggestSimilarPluginKimiUiClassNames,
+} from '../app/uiContract';
 import { IPluginUiGovernanceService } from '../app/uiGovernance';
+// oxlint-disable-next-line import/extensions, import/default -- Vite/Rollup ?raw text asset import of single-source .d.ts
+import KIMI_PLUGIN_DTS_TEMPLATE from '../../../../../../skills/create-kimi-plugin/references/kimi-plugin.d.ts?raw';
 
 export const PLUGIN_DEV_TOOL_NAMES = [
   'plugin_scaffold',
@@ -95,6 +106,8 @@ const SCOPE_USAGE_RULES: ReadonlyArray<{
     scope: 'workspace:read',
     pattern: /\bctx\.workspace\.(?:getCurrent|listSessions)\s*\(/,
   },
+  { scope: 'workspace:files', pattern: /\bctx\.workspace\.(?:listFiles|readText)\s*\(/ },
+  { scope: 'workspace:git', pattern: /\bctx\.workspace\.getGitStatus\s*\(/ },
   {
     scope: 'workspace:sessions',
     pattern:
@@ -121,8 +134,13 @@ const SCOPE_USAGE_RULES: ReadonlyArray<{
     pattern: /\bctx\.composer\.registerMention(?:Source)?\s*\(/,
   },
   {
+    scope: 'providers:register',
+    pattern: /\bctx\.providers\.(?:register|unregister)\s*\(/,
+  },
+  {
     scope: 'plugins:manage',
-    pattern: /\bctx\.plugins\.(?:(?:list|onChange|install|openDetails)\s*\(|reload\s*\(\s*[^)\s])/,
+    pattern:
+      /\b(?:ctx\.plugins\.(?:(?:list|onChange|install|openDetails|exportPackage)\s*\(|reload\s*\(\s*[^)\s])|ctx\.ui\.registerMarketplacePage\s*\()/,
   },
 ];
 
@@ -150,8 +168,8 @@ const PLUGIN_DEV_FULL_REMINDER = [
   'Plugin Dev mode is active across turns until the user dismisses it.',
   '',
   'You have 4 dedicated host tools mounted exclusively in Plugin Dev mode:',
-  '- `plugin_scaffold`: Generate a clean flat-manifest (`kimi.plugin.json`) + minimalist `.kc-*` (`dist/index.js`) skeleton with zero comments.',
-  '- `plugin_validate`: Statically validate `kimi.plugin.json`, entry module paths, least-privilege scopes, and zero hardcoded secrets.',
+  '- `plugin_scaffold`: Generate a clean flat-manifest (`kimi.plugin.json`), single-file SDK declarations (`kimi-plugin.d.ts`), and minimalist `.kc-*` (`dist/index.js`) skeleton with zero comments and focus-safe local list updates.',
+  '- `plugin_validate`: Statically validate `kimi.plugin.json`, entry module paths, least-privilege scopes, unknown `.kc-*` UI class hallucinations, and zero hardcoded secrets.',
   '- `plugin_install_or_reload`: Install a local development directory (`{ pluginDir }`) or hot-reload an installed plugin in place (`{ pluginId }`) while preserving its `git` / `github` / `zip-url` install source and `installedContentHash` (`locallyModified: true`). Hot reload refreshes open views in place immediately without requiring a `version` bump.',
   '- `plugin_read_diagnostics`: Read recent classified entries (`[permission-unapproved]`, `[permission-undeclared]`, `[network-blocked]`, `[runtime-error]`) from `plugin-data/<pluginId>/diagnostics.log`.',
   '',
@@ -177,7 +195,7 @@ const PLUGIN_DEV_FULL_REMINDER = [
 ].join('\n');
 
 const PLUGIN_DEV_SPARSE_REMINDER =
-  'Plugin Dev mode remains active. Use `plugin_read_diagnostics` first (`[permission-unapproved]`, `[permission-undeclared]`, `[network-blocked]`, `[runtime-error]` — never search Kimi Code host source code), `plugin_validate` before reloading, and `plugin_install_or_reload({ pluginId })` for in-place hot reload of installed plugins (or `{ pluginDir }` for external dev directories). Architecture anchor: `"main"` runs in a Web `<iframe sandbox="allow-scripts">` (auto-booted in background when `tools:register` / `hooks:register` / `commands:register` / `mentions:register` is approved); for local Node.js or host file access, declare top-level `stdio` `mcpServers` + `ctx.mcp.callTool` or top-level `hooks` (`trustLevel: "local-process"`) — never self-host a `127.0.0.1` HTTP server.';
+  'Plugin Dev mode remains active. Use `plugin_read_diagnostics` first (`[permission-unapproved]`, `[permission-undeclared]`, `[network-blocked]`, `[runtime-error]` — never search Kimi Code host source code), `plugin_validate` before reloading, and `plugin_install_or_reload({ pluginId })` for in-place hot reload of installed plugins (or `{ pluginDir }` for external dev directories). Architecture anchor: `"main"` runs in a Web `<iframe sandbox="allow-scripts">` (auto-booted in background when `activationEvents` or `tools:register` / `hooks:register` / `commands:register` / `mentions:register` / `providers:register` is approved); to expose tools to the AI Agent use `mcpServers` or `ctx.tools.register`, to register dynamic in-memory model providers (`http`, `acp`, or streaming `backend` with `effortWireModels`) use `ctx.providers.register`, and when the plugin UI needs private local Node.js / CLI / host file execution declare top-level `"backend": "./backend/index.mjs"` + `ctx.backend.call(method, args)` (where `method(args, ctx)` reads trusted `ctx.caller / ctx.pluginRoot / ctx.sessionId / ctx.cwd`) or top-level `hooks` (`trustLevel: "local-process"`) — never self-host a `127.0.0.1` HTTP server.';
 
 const PLUGIN_DEV_EXIT_REMINDER =
   'Plugin Dev mode is now off, and the `plugin_scaffold`, `plugin_validate`, `plugin_install_or_reload`, and `plugin_read_diagnostics` tools have been unmounted.';
@@ -269,7 +287,7 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
             if (injectedPositions.length === 0 || lastDisclosure === PLUGIN_DEV_EXIT_DISCLOSURE) {
               return PLUGIN_DEV_FULL_REMINDER;
             }
-            const variant = selectReminderVariant(lastInjectedAt, this.loop.history());
+            const variant = selectReminderVariant(lastInjectedAt, this.loop.messages());
             if (variant === 'full') return PLUGIN_DEV_FULL_REMINDER;
             if (variant === 'sparse') return PLUGIN_DEV_SPARSE_REMINDER;
             return undefined;
@@ -442,6 +460,7 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
             type: 'boolean',
             description: 'Include an @ mention source and ctx.composer.insertReference button.',
           },
+          includeBackend: { type: 'boolean', description: 'Include a zero-dependency private local Node.js backend (./backend/index.mjs with top-level "backend": "./backend/index.mjs") wired to ctx.backend.call.' },
           overwrite: {
             type: 'boolean',
             description: 'Overwrite existing files when true (defaults to false).',
@@ -528,21 +547,32 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
           const slots: ReadonlyArray<'page' | 'panel' | 'sessionCard'> =
             rawSlots.length > 0 ? [...new Set(rawSlots)] : ['page'];
           const includeMention = args['includeMention'] === true;
+          const includeBackend = args['includeBackend'] === true;
           const overwrite = args['overwrite'] === true;
 
           const manifestPath = path.join(targetDir, KIMI_PLUGIN_ROOT_PATH);
+          const typesPath = path.join(targetDir, 'kimi-plugin.d.ts');
           const entryPath = path.join(targetDir, 'dist', 'index.js');
+          const backendModulePath = path.join(targetDir, 'backend', 'index.mjs');
           if (!overwrite) {
             const existingManifest = await stat(manifestPath).catch(() => undefined);
+            const existingTypes = await stat(typesPath).catch(() => undefined);
             const existingEntry = await stat(entryPath).catch(() => undefined);
-            if (existingManifest !== undefined || existingEntry !== undefined) {
+            const existingBackend = includeBackend ? await stat(backendModulePath).catch(() => undefined) : undefined;
+            if (
+              existingManifest !== undefined ||
+              existingTypes !== undefined ||
+              existingEntry !== undefined ||
+              existingBackend !== undefined
+            ) {
               return failedToolReturn(
                 `Target directory "${targetDir}" already contains extension files. Pass overwrite: true to replace them.`,
               );
             }
           }
 
-          const scopes = ['session:write', 'workspace:read'];
+          const scopes: string[] = [];
+          if (slots.includes('page')) scopes.push('session:write');
           if (includeMention) scopes.push('mentions:register');
 
           const manifestObj: Record<string, unknown> = {
@@ -553,6 +583,7 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
             description,
             icon: 'plugin',
             main: './dist/index.js',
+            ...(includeBackend ? { backend: './backend/index.mjs' } : {}),
             ...(slots.includes('page')
               ? { pages: [{ id: 'home', title: displayName, icon: 'plugin' }] }
               : {}),
@@ -577,11 +608,19 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
             displayName,
             slots,
             includeMention,
+            includeBackend,
           });
 
           await mkdir(path.join(targetDir, 'dist'), { recursive: true });
           await writeFile(manifestPath, `${JSON.stringify(manifestObj, null, 2)}\n`, 'utf8');
+          await writeFile(typesPath, KIMI_PLUGIN_DTS_TEMPLATE, 'utf8');
           await writeFile(entryPath, entryCode, 'utf8');
+          const files = [manifestPath, typesPath, entryPath];
+          if (includeBackend) {
+            await mkdir(path.dirname(backendModulePath), { recursive: true });
+            await writeFile(backendModulePath, SCAFFOLD_BACKEND_MJS, 'utf8');
+            files.push(backendModulePath);
+          }
 
           return textToolReturn(
             JSON.stringify(
@@ -589,7 +628,7 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
                 ok: true,
                 pluginId,
                 targetDir,
-                files: [manifestPath, entryPath],
+                files,
               },
               null,
               2,
@@ -647,7 +686,7 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
     return this.defineDevTool({
       name: 'plugin_validate',
       description:
-        'Statically validate a local Kimi Code extension directory: checks flat kimi.plugin.json schema, entry module existence, least-privilege scopes, and zero hardcoded secrets.',
+        'Statically validate a local Kimi Code extension directory: checks flat kimi.plugin.json schema, entry module existence, least-privilege scopes, unknown .kc-* UI class names, and zero hardcoded secrets.',
       parameters: {
         type: 'object',
         properties: {
@@ -887,7 +926,7 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
   }
 }
 
-interface StaticPluginValidationReport {
+export interface StaticPluginValidationReport {
   readonly valid: boolean;
   readonly pluginId?: string;
   readonly trustLevel?: string;
@@ -895,17 +934,92 @@ interface StaticPluginValidationReport {
   readonly warnings: readonly string[];
 }
 
-async function collectPluginJsFiles(rootDir: string): Promise<string[]> {
+const KNOWN_TOP_KEYS = ['$schema', 'id', 'name', 'displayName', 'icon', 'version', 'apiVersion', 'description', 'keywords', 'author', 'maintainers', 'repository', 'homepage', 'license', 'main', 'backend', 'trustLevel', 'activationEvents', 'pages', 'panels', 'sessionCards', 'marketplaces', 'settings', 'permissions', 'skills', 'rootSkillFallback', 'agents', 'sessionStart', 'mcpServers', 'hooks', 'commands', 'locales', 'interface', 'skillInstructions', 'systemPrompt', 'systemPromptPath'] as const;
+const KNOWN_SUB_KEYS = {
+  pages: ['id', 'title', 'icon', 'url'], panels: ['id', 'title', 'icon', 'url', 'expandable', 'keepAlive'],
+  sessionCards: ['id', 'title', 'url', 'order', 'collapsed'], marketplaces: ['id', 'title', 'url', 'page'],
+  settings: ['key', 'title', 'description', 'type', 'default', 'options'], options: ['label', 'value'],
+  permissions: ['network', 'sandbox', 'scopes', 'kap'], author: ['name', 'email', 'url'], backend: ['entry', 'env'],
+  sessionStart: ['skill'], hooks: ['event', 'matcher', 'command', 'timeout'], override: ['displayName', 'description', 'iconUrl'],
+  interface: ['displayName', 'shortDescription', 'longDescription', 'developerName', 'websiteURL', 'iconUrl', 'defaultLocale', 'locales', 'mcpOverrides', 'skillOverrides'],
+  mcp: ['transport', 'command', 'args', 'env', 'cwd', 'executor', 'environment_id', 'url', 'headers', 'auth', 'bearerTokenEnvVar', 'enabled', 'deferred', 'startupTimeoutMs', 'toolTimeoutMs', 'enabledTools', 'disabledTools'],
+} as const;
+const ICON_EXTS = new Set(['.svg', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.ico', '.avif']);
+
+function closestField(unknownKey: string, knownKeys: readonly string[]): string | undefined {
+  const a = unknownKey.toLowerCase(), maxDist = Math.max(1, Math.min(3, Math.floor(unknownKey.length / 2)));
+  let best: string | undefined, bestDist = Number.POSITIVE_INFINITY;
+  for (const cand of knownKeys) {
+    const b = cand.toLowerCase(), dp = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i += 1) {
+      let prev = dp[0]!; dp[0] = i;
+      for (let j = 1; j <= b.length; j += 1) { const t = dp[j]!; dp[j] = Math.min(dp[j]! + 1, dp[j - 1]! + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = t; }
+    }
+    if (dp[b.length]! <= maxDist && dp[b.length]! < bestDist) { bestDist = dp[b.length]!; best = cand; }
+  }
+  return best;
+}
+
+function collectManifestWarnings(rawObj: Record<string, unknown>): string[] {
+  const warnings: string[] = [];
+  const scanObj = (obj: unknown, known: readonly string[], prefix: string, skip: readonly string[] = []) => {
+    if (!isPlainRecord(obj)) return;
+    for (const key of Object.keys(obj)) {
+      if (known.includes(key) || skip.includes(key)) continue;
+      const hint = closestField(key, known);
+      warnings.push(`Unknown manifest field "${prefix ? `${prefix}.${key}` : key}"${hint ? ` (did you mean "${hint}"?)` : ''}.`);
+    }
+  };
+  const scanArr = (list: unknown, known: readonly string[], prefix: string) => { if (Array.isArray(list)) list.forEach((it, idx) => scanObj(it, known, `${prefix}[${idx}]`)); };
+  scanObj(rawObj, KNOWN_TOP_KEYS, '', REMOVED_MANIFEST_TOP_KEYS);
+  for (const k of ['pages', 'panels', 'sessionCards', 'marketplaces', 'hooks'] as const) scanArr(rawObj[k], KNOWN_SUB_KEYS[k], k);
+  if (Array.isArray(rawObj['settings'])) rawObj['settings'].forEach((s, i) => { scanObj(s, KNOWN_SUB_KEYS.settings, `settings[${i}]`); if (isPlainRecord(s)) scanArr(s['options'], KNOWN_SUB_KEYS.options, `settings[${i}].options`); });
+  scanObj(rawObj['permissions'], KNOWN_SUB_KEYS.permissions, 'permissions', REMOVED_PERMISSION_KEYS);
+  for (const k of ['author', 'backend', 'sessionStart', 'interface'] as const) scanObj(rawObj[k], KNOWN_SUB_KEYS[k], k);
+  if (isPlainRecord(rawObj['interface'])) for (const b of ['mcpOverrides', 'skillOverrides'] as const) if (isPlainRecord(rawObj['interface'][b])) for (const [ek, ev] of Object.entries(rawObj['interface'][b])) scanObj(ev, KNOWN_SUB_KEYS.override, `interface.${b}.${ek}`);
+  if (isPlainRecord(rawObj['mcpServers'])) for (const [sn, sv] of Object.entries(rawObj['mcpServers'])) scanObj(sv, KNOWN_SUB_KEYS.mcp, `mcpServers.${sn}`);
+  const checkIcon = (val: unknown, fieldPath: string, allowHttp: boolean) => {
+    const s = typeof val === 'string' ? val.trim() : '';
+    if (!s || s.startsWith('./') || s.startsWith('../') || s.startsWith('..\\') || s.startsWith('data:') || path.isAbsolute(s)) return;
+    if ((allowHttp && /^https?:\/\//i.test(s)) || (!/^[A-Za-z][A-Za-z0-9+.-]*:/.test(s) && ICON_EXTS.has(path.extname(s).toLowerCase()))) return;
+    if (/^[A-Za-z0-9_-]{1,64}$/.test(s) && !isKnownPluginIconName(s)) warnings.push(`Unknown built-in icon "${s}" in "${fieldPath}" (falls back to default "plugin" glyph at runtime). Similar available icons: ${suggestSimilarPluginIconNames(s, 5).join(', ')}.`);
+  };
+  checkIcon(rawObj['icon'], 'icon', true);
+  if (isPlainRecord(rawObj['interface'])) checkIcon(rawObj['interface']['iconUrl'], 'interface.iconUrl', true);
+  if (Array.isArray(rawObj['pages'])) rawObj['pages'].forEach((p, i) => { if (isPlainRecord(p)) checkIcon(p['icon'], `pages[${i}].icon`, false); });
+  if (Array.isArray(rawObj['panels'])) rawObj['panels'].forEach((p, i) => { if (isPlainRecord(p)) checkIcon(p['icon'], `panels[${i}].icon`, false); });
+  if (Array.isArray(rawObj['activationEvents'])) {
+    rawObj['activationEvents'].forEach((it, i) => { const t = typeof it === 'string' ? it.trim() : ''; if (t && !isKnownPluginActivationEvent(t)) warnings.push(`Unknown activation event "${t}" at "activationEvents[${i}]" (supported events: "onStartup", "onSessionOpen", "onToolCall", "onToolCall:<toolName>").`); });
+    if (rawObj['activationEvents'].length > 0 && (typeof rawObj['main'] !== 'string' || !rawObj['main'].trim())) warnings.push('Manifest declares "activationEvents" without a "main" entry module.');
+  }
+  return warnings;
+}
+
+async function walkPluginSourceFiles(
+  rootDir: string,
+  fileRe: RegExp,
+  skipRootDir?: string,
+): Promise<string[]> {
   const results: string[] = [];
   async function walk(currentDir: string, depth: number): Promise<void> {
     if (depth > 4) return;
     const entries = await readdir(currentDir, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
-      if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
+      if (
+        entry.name === 'node_modules' ||
+        entry.name.startsWith('.') ||
+        (depth === 0 && skipRootDir !== undefined && entry.isDirectory() && entry.name === skipRootDir)
+      ) {
+        continue;
+      }
       const fullPath = path.join(currentDir, entry.name);
       if (entry.isDirectory()) {
         await walk(fullPath, depth + 1);
-      } else if (entry.isFile() && /\.(?:m?js|ts)$/i.test(entry.name)) {
+      } else if (
+        entry.isFile() &&
+        fileRe.test(entry.name) &&
+        !/\.d\.[mc]?ts$/i.test(entry.name)
+      ) {
         results.push(fullPath);
       }
     }
@@ -914,7 +1028,247 @@ async function collectPluginJsFiles(rootDir: string): Promise<string[]> {
   return results;
 }
 
-async function runStaticPluginValidation(pluginDir: string): Promise<StaticPluginValidationReport> {
+const collectPluginJsFiles = (rootDir: string): Promise<string[]> =>
+  walkPluginSourceFiles(rootDir, /\.(?:[mc]?js|ts)$/i);
+
+const collectPluginFrontendFiles = (rootDir: string): Promise<string[]> =>
+  walkPluginSourceFiles(rootDir, /\.(?:[mc]?js|ts|html|css)$/i, 'backend');
+
+interface JsStringSegment {
+  readonly text: string;
+  readonly followedByDynamic: boolean;
+}
+
+function extractJsStringSegments(source: string): JsStringSegment[] {
+  const segments: JsStringSegment[] = [];
+  const len = source.length;
+  let i = 0;
+
+  const scanStringOrTemplate = (delim: "'" | '"' | '`'): void => {
+    const isTemplate = delim === '`';
+    i += 1;
+    let chunk = '';
+    while (i < len) {
+      const ch = source[i]!;
+      if (ch === '\\') {
+        chunk += source.slice(i, i + 2);
+        i += 2;
+        continue;
+      }
+      if (ch === delim) {
+        i += 1;
+        let followedByDynamic = false;
+        if (!isTemplate) {
+          let look = i;
+          while (look < len && /\s/.test(source[look]!)) look += 1;
+          followedByDynamic = source[look] === '+';
+        }
+        segments.push({ text: chunk, followedByDynamic });
+        return;
+      }
+      if (isTemplate && ch === '$' && source[i + 1] === '{') {
+        segments.push({ text: chunk, followedByDynamic: true });
+        chunk = '';
+        i += 2;
+        scanCodeBlock(true);
+        continue;
+      }
+      chunk += ch;
+      i += 1;
+    }
+    if (isTemplate && chunk.length > 0) {
+      segments.push({ text: chunk, followedByDynamic: false });
+    }
+  };
+
+  const scanCodeBlock = (stopAtBrace: boolean): void => {
+    let braceDepth = 1;
+    while (i < len) {
+      const ch = source[i]!;
+      if (ch === '/' && source[i + 1] === '/') {
+        i += 2;
+        while (i < len && source[i] !== '\n') i += 1;
+        continue;
+      }
+      if (ch === '/' && source[i + 1] === '*') {
+        i += 2;
+        while (i < len && !(source[i] === '*' && source[i + 1] === '/')) i += 1;
+        i += 2;
+        continue;
+      }
+      if (ch === "'" || ch === '"' || ch === '`') {
+        scanStringOrTemplate(ch);
+        continue;
+      }
+      if (stopAtBrace) {
+        if (ch === '{') {
+          braceDepth += 1;
+        } else if (ch === '}') {
+          braceDepth -= 1;
+          if (braceDepth === 0) {
+            i += 1;
+            return;
+          }
+        }
+      }
+      i += 1;
+    }
+  };
+
+  scanCodeBlock(false);
+  return segments;
+}
+
+const URL_IN_TEXT_RE = /\b[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s"'`<>)]+/g;
+const NON_CLASS_HTML_ATTR_RE =
+  /\b(?:id|for|name|data-[A-Za-z0-9_-]+|aria-[A-Za-z0-9_-]+)\s*=\s*(?:"[^"]*"|'[^']*')/gi;
+const KC_CLASS_TOKEN_RE =
+  /(?<![A-Za-z0-9_#@/-])(kc-[a-z0-9_-]+)(?![A-Za-z0-9_/-]|\.(?:[mc]?js|ts|json|md|css|html|svg|png|jpe?g|webp|gif|zip)\b)/g;
+
+function collectKcTokensFromSegment(
+  segment: JsStringSegment,
+  out: Set<string>,
+): void {
+  const cleaned = segment.text
+    .replace(URL_IN_TEXT_RE, ' ')
+    .replace(NON_CLASS_HTML_ATTR_RE, ' ');
+  KC_CLASS_TOKEN_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = KC_CLASS_TOKEN_RE.exec(cleaned)) !== null) {
+    const token = match[1]!;
+    const atSegmentEnd = match.index + token.length === cleaned.trimEnd().length &&
+      cleaned.slice(match.index + token.length).trim().length === 0;
+    if ((token.endsWith('-') || token.endsWith('_')) && segment.followedByDynamic && atSegmentEnd) {
+      out.add(`${token}*`);
+      continue;
+    }
+    out.add(token);
+  }
+}
+
+async function collectUnknownKcClassWarnings(
+  pluginDir: string,
+  normalizedPluginId?: string,
+): Promise<string[]> {
+  const frontendFiles = await collectPluginFrontendFiles(pluginDir);
+  if (frontendFiles.length === 0) return [];
+
+  const selfDefined = new Set<string>();
+  const referencedByFile = new Map<string, Set<string>>();
+
+  const recordDefinedFromCss = (css: string): void => {
+    for (const cls of extractPluginKimiUiClassNames(css)) {
+      selfDefined.add(cls);
+    }
+  };
+
+  for (const file of frontendFiles) {
+    const ext = path.extname(file).toLowerCase();
+    const rel = path.relative(pluginDir, file).replaceAll('\\', '/');
+    const content = await readFile(file, 'utf8').catch(() => '');
+    if (!content) continue;
+
+    if (ext === '.css') {
+      recordDefinedFromCss(content);
+      const applyRe = /@apply\s+([^;{}]+)/g;
+      const refs = new Set<string>();
+      let applyMatch: RegExpExecArray | null;
+      while ((applyMatch = applyRe.exec(content)) !== null) {
+        collectKcTokensFromSegment(
+          { text: applyMatch[1] ?? '', followedByDynamic: false },
+          refs,
+        );
+      }
+      if (refs.size > 0) referencedByFile.set(rel, refs);
+      continue;
+    }
+
+    if (ext === '.html') {
+      const withoutComments = content.replace(/<!--[\s\S]*?-->/g, ' ');
+      const styleRe = /<style\b[^>]*>([\s\S]*?)<\/style>/gi;
+      let styleMatch: RegExpExecArray | null;
+      while ((styleMatch = styleRe.exec(withoutComments)) !== null) {
+        recordDefinedFromCss(styleMatch[1] ?? '');
+      }
+      const refs = new Set<string>();
+      const scriptRe = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
+      let scriptMatch: RegExpExecArray | null;
+      while ((scriptMatch = scriptRe.exec(withoutComments)) !== null) {
+        for (const seg of extractJsStringSegments(scriptMatch[1] ?? '')) {
+          if (/\{[^}]*:[^}]*\}/.test(seg.text)) recordDefinedFromCss(seg.text);
+          collectKcTokensFromSegment(seg, refs);
+        }
+      }
+      const markupOnly = withoutComments
+        .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ');
+      const classAttrRe = /\bclass\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))/gi;
+      let classAttrMatch: RegExpExecArray | null;
+      while ((classAttrMatch = classAttrRe.exec(markupOnly)) !== null) {
+        const attrVal = classAttrMatch[1] ?? classAttrMatch[2] ?? classAttrMatch[3] ?? '';
+        collectKcTokensFromSegment({ text: attrVal, followedByDynamic: false }, refs);
+      }
+      if (refs.size > 0) referencedByFile.set(rel, refs);
+      continue;
+    }
+
+    const refs = new Set<string>();
+    const segments = extractJsStringSegments(content);
+    const joinedStatic = segments.map((s) => s.text).join('\n');
+    const inlineStyleTagRe = /<style\b[^>]*>([\s\S]*?)<\/style>/gi;
+    let inlineStyleMatch: RegExpExecArray | null;
+    while ((inlineStyleMatch = inlineStyleTagRe.exec(joinedStatic)) !== null) {
+      recordDefinedFromCss(inlineStyleMatch[1] ?? '');
+    }
+    for (const seg of segments) {
+      if (/\{[^}<>]*:[^}<>]*\}/.test(seg.text)) {
+        recordDefinedFromCss(seg.text);
+      }
+      collectKcTokensFromSegment(seg, refs);
+    }
+    if (refs.size > 0) referencedByFile.set(rel, refs);
+  }
+
+  const allValidClasses = [...KNOWN_PLUGIN_KIMI_UI_CLASS_NAMES, ...selfDefined];
+  const unknownMap = new Map<string, string[]>();
+
+  for (const [rel, refs] of referencedByFile.entries()) {
+    for (const rawToken of refs) {
+      if (rawToken.endsWith('*')) {
+        const prefix = rawToken.slice(0, -1);
+        if (allValidClasses.some((c) => c.startsWith(prefix))) continue;
+        const cleanPrefix = prefix.replace(/[-_]+$/, '');
+        if (!cleanPrefix || cleanPrefix === 'kc' || isKnownPluginKimiUiClassName(cleanPrefix) || selfDefined.has(cleanPrefix)) {
+          continue;
+        }
+        const files = unknownMap.get(cleanPrefix) ?? [];
+        if (!files.includes(rel)) files.push(rel);
+        unknownMap.set(cleanPrefix, files);
+        continue;
+      }
+      if (normalizedPluginId !== undefined && rawToken === normalizedPluginId) continue;
+      if (isKnownPluginKimiUiClassName(rawToken) || selfDefined.has(rawToken)) continue;
+      const files = unknownMap.get(rawToken) ?? [];
+      if (!files.includes(rel)) files.push(rel);
+      unknownMap.set(rawToken, files);
+    }
+  }
+
+  const warnings: string[] = [];
+  for (const [cls, files] of [...unknownMap.entries()].toSorted(([a], [b]) => a.localeCompare(b))) {
+    const similar = suggestSimilarPluginKimiUiClassNames(cls, 3)
+      .map((s) => `.${s}`)
+      .join(', ');
+    warnings.push(
+      `Unknown Kimi UI class ".${cls}" in ${files.map((f) => `"${f}"`).join(', ')} is neither in official kimi-ui.css nor defined in plugin <style>/.css. Similar official classes: ${similar} (layout primitives: .kc-page, .kc-workbench, .kc-workbench-rail, .kc-workbench-main, .kc-workbench-header, .kc-page-header, .kc-row-list, .kc-group).`,
+    );
+  }
+  return warnings;
+}
+
+export async function runStaticPluginValidation(
+  pluginDir: string,
+): Promise<StaticPluginValidationReport> {
   const errors: string[] = [];
   const warnings: string[] = [];
 
@@ -937,11 +1291,13 @@ async function runStaticPluginValidation(pluginDir: string): Promise<StaticPlugi
 
   if (rawJsonText) {
     try {
-      const rawObj = JSON.parse(rawJsonText) as Record<string, unknown>;
+      const parsedRaw: unknown = JSON.parse(rawJsonText);
+      if (!isPlainRecord(parsedRaw)) throw new Error('Manifest root must be an object');
+      const rawObj = parsedRaw;
       for (const removedKey of REMOVED_MANIFEST_TOP_KEYS) {
         if (rawObj[removedKey] !== undefined) {
           errors.push(
-            `Manifest uses removed top-level field "${removedKey}". Use the flat top-level contract (id, name, apiVersion, main, pages, panels, sessionCards, marketplaces, settings, permissions).`,
+            `Manifest uses removed top-level field "${removedKey}". Use the flat top-level contract (id, name, apiVersion, main, activationEvents, pages, panels, sessionCards, marketplaces, settings, permissions).`,
           );
         }
       }
@@ -954,6 +1310,7 @@ async function runStaticPluginValidation(pluginDir: string): Promise<StaticPlugi
           }
         }
       }
+      warnings.push(...collectManifestWarnings(rawObj));
       if (Array.isArray(rawObj['marketplaces']) && rawObj['marketplaces'].length > 0) {
         const rawScopes = isPlainRecord(rawObj['permissions'])
           ? rawObj['permissions']['scopes']
@@ -1037,11 +1394,17 @@ async function runStaticPluginValidation(pluginDir: string): Promise<StaticPlugi
     }
   }
 
+  const resolvedPluginId =
+    parsed.manifest !== undefined
+      ? normalizePluginId(parsed.manifest.id ?? parsed.manifest.name)
+      : undefined;
+  warnings.push(...(await collectUnknownKcClassWarnings(pluginDir, resolvedPluginId)));
+
   return {
     valid: errors.length === 0 && parsed.manifest !== undefined,
-    ...(parsed.manifest !== undefined
+    ...(parsed.manifest !== undefined && resolvedPluginId !== undefined
       ? {
-          pluginId: normalizePluginId(parsed.manifest.id ?? parsed.manifest.name),
+          pluginId: resolvedPluginId,
           trustLevel: parsed.manifest.trustLevel ?? 'sandbox',
         }
       : {}),
@@ -1050,11 +1413,14 @@ async function runStaticPluginValidation(pluginDir: string): Promise<StaticPlugi
   };
 }
 
+const SCAFFOLD_BACKEND_MJS = `export default {\n  async readState(args, ctx) {\n    return { caller: ctx.caller ?? 'ui', pluginId: ctx.pluginId ?? null, pluginRoot: ctx.pluginRoot ?? null, sessionId: ctx.sessionId ?? null, cwd: ctx.cwd ?? null, workspaceRoot: ctx.workspaceRoot ?? null, limit: typeof args?.limit === 'number' ? args.limit : 10, items: [] };\n  }\n};\n`;
+
 function buildScaffoldEntryJs(input: {
   readonly pluginId: string;
   readonly displayName: string;
   readonly slots: ReadonlyArray<'page' | 'panel' | 'sessionCard'>;
   readonly includeMention: boolean;
+  readonly includeBackend?: boolean;
 }): string {
   const lines: string[] = [
     `const SAMPLE_ITEMS = [`,
@@ -1152,47 +1518,62 @@ function buildScaffoldEntryJs(input: {
       `        inputEl.className = 'kc-search-input';`,
       `        inputEl.placeholder = tr('筛选条目...', 'Filter items...');`,
       `        inputEl.value = query;`,
-      `        inputEl.addEventListener('input', (ev) => { query = ev.target.value; render(); });`,
       `        searchWrap.appendChild(inputEl);`,
       `        toolbar.appendChild(searchWrap);`,
+      ...(input.includeBackend ? [`        const syncBtn = document.createElement('button'); syncBtn.type = 'button'; syncBtn.className = 'kc-btn'; syncBtn.textContent = tr('同步本地状态', 'Sync Local State'); syncBtn.addEventListener('click', () => { void ctx.backend.call('readState', { limit: 10 }); }); toolbar.appendChild(syncBtn);`] : []),
       ``,
       `        const list = document.createElement('div');`,
       `        list.className = 'kc-row-list';`,
-      `        const visible = SAMPLE_ITEMS.filter((it) => !query || it.title.toLowerCase().includes(query.toLowerCase()));`,
-      `        for (const item of visible) {`,
-      `          const row = document.createElement('div');`,
-      `          row.className = 'kc-row';`,
-      `          row.addEventListener('click', () => { selected = item; render(); });`,
-      `          const main = document.createElement('div');`,
-      `          main.className = 'kc-row-main';`,
-      `          const icon = document.createElement('div');`,
-      `          icon.className = 'kc-item-icon';`,
-      `          icon.textContent = item.title.slice(0, 1);`,
-      `          const body = document.createElement('div');`,
-      `          body.className = 'kc-row-body';`,
-      `          const head = document.createElement('div');`,
-      `          head.className = 'kc-row-head';`,
-      `          const title = document.createElement('span');`,
-      `          title.className = 'kc-row-title';`,
-      `          title.textContent = item.title;`,
-      `          const meta = document.createElement('span');`,
-      `          meta.className = 'kc-row-meta';`,
-      `          meta.textContent = item.meta;`,
-      `          head.append(title, meta);`,
-      `          const desc = document.createElement('div');`,
-      `          desc.className = 'kc-row-desc';`,
-      `          desc.textContent = item.summary;`,
-      `          body.append(head, desc);`,
-      `          main.append(icon, body);`,
-      `          const actions = document.createElement('div');`,
-      `          actions.className = 'kc-row-actions';`,
-      `          const status = document.createElement('span');`,
-      `          status.className = 'kc-status kc-status--' + item.tone;`,
-      `          status.textContent = item.status;`,
-      `          actions.appendChild(status);`,
-      `          row.append(main, actions);`,
-      `          list.appendChild(row);`,
+      ``,
+      `        function renderRows() {`,
+      `          list.replaceChildren();`,
+      `          const q = query.trim().toLowerCase();`,
+      `          const visible = SAMPLE_ITEMS.filter((it) => !q || it.title.toLowerCase().includes(q));`,
+      `          if (visible.length === 0) {`,
+      `            const empty = document.createElement('div');`,
+      `            empty.className = 'kc-empty';`,
+      `            empty.textContent = tr('无匹配条目', 'No matching items');`,
+      `            list.appendChild(empty);`,
+      `            return;`,
+      `          }`,
+      `          for (const item of visible) {`,
+      `            const row = document.createElement('div');`,
+      `            row.className = 'kc-row';`,
+      `            row.addEventListener('click', () => { selected = item; render(); });`,
+      `            const main = document.createElement('div');`,
+      `            main.className = 'kc-row-main';`,
+      `            const icon = document.createElement('div');`,
+      `            icon.className = 'kc-item-icon';`,
+      `            icon.textContent = item.title.slice(0, 1);`,
+      `            const body = document.createElement('div');`,
+      `            body.className = 'kc-row-body';`,
+      `            const head = document.createElement('div');`,
+      `            head.className = 'kc-row-head';`,
+      `            const title = document.createElement('span');`,
+      `            title.className = 'kc-row-title';`,
+      `            title.textContent = item.title;`,
+      `            const meta = document.createElement('span');`,
+      `            meta.className = 'kc-row-meta';`,
+      `            meta.textContent = item.meta;`,
+      `            head.append(title, meta);`,
+      `            const desc = document.createElement('div');`,
+      `            desc.className = 'kc-row-desc';`,
+      `            desc.textContent = item.summary;`,
+      `            body.append(head, desc);`,
+      `            main.append(icon, body);`,
+      `            const actions = document.createElement('div');`,
+      `            actions.className = 'kc-row-actions';`,
+      `            const status = document.createElement('span');`,
+      `            status.className = item.tone === 'success' ? 'kc-status kc-status--success' : 'kc-status kc-status--info';`,
+      `            status.textContent = item.status;`,
+      `            actions.appendChild(status);`,
+      `            row.append(main, actions);`,
+      `            list.appendChild(row);`,
+      `          }`,
       `        }`,
+      ``,
+      `        inputEl.addEventListener('input', (ev) => { query = ev.target.value; renderRows(); });`,
+      `        renderRows();`,
       `        page.append(toolbar, list);`,
       `        el.appendChild(page);`,
       `      }`,

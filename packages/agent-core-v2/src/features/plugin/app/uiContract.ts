@@ -21,12 +21,15 @@ export const PLUGIN_PERMISSION_SCOPES = [
   'session:write',
   'session:interactions',
   'workspace:read',
+  'workspace:files',
+  'workspace:git',
   'workspace:sessions',
   'workspace:all',
   'tools:register',
   'hooks:register',
   'commands:register',
   'mentions:register',
+  'providers:register',
   'plugins:manage',
 ] as const;
 
@@ -46,10 +49,293 @@ export const PLUGIN_UI_SETTING_TYPES = ['string', 'number', 'boolean', 'select',
 export type PluginUiSettingType = (typeof PLUGIN_UI_SETTING_TYPES)[number];
 export const PluginUiSettingTypeSchema = z.enum(PLUGIN_UI_SETTING_TYPES);
 
+export const PLUGIN_STATIC_ACTIVATION_EVENTS = ['onStartup', 'onSessionOpen', 'onToolCall'] as const;
+export type PluginActivationEvent = (typeof PLUGIN_STATIC_ACTIVATION_EVENTS)[number] | `onToolCall:${string}`;
+const TOOL_CALL_ACTIVATION_EVENT_RE = /^onToolCall:[A-Za-z0-9_.:*-]{1,128}$/;
+export const isKnownPluginActivationEvent = (v: string): v is PluginActivationEvent =>
+  v === 'onStartup' || v === 'onSessionOpen' || v === 'onToolCall' || TOOL_CALL_ACTIVATION_EVENT_RE.test(v);
+
+export const KNOWN_PLUGIN_ICON_NAMES = [
+  'activity', 'alert-circle', 'alert-triangle', 'archive', 'arrow-down', 'arrow-left', 'arrow-right', 'arrow-up', 'arrow-up-right', 'at', 'attachment',
+  'ban', 'bar-chart', 'bar-chart-2', 'bell', 'blocks', 'blur', 'bolt', 'book', 'book-open', 'bookmark', 'bot', 'box', 'browser', 'browser-pointer', 'bug',
+  'calendar', 'calendar-close', 'calendar-schedule', 'calendar-todo', 'camera', 'chart-bar', 'chat-bubble', 'chat-new', 'check', 'check-check', 'check-circle', 'check-circle-2',
+  'check-list', 'check-square', 'checkbox-checked', 'chevron-down', 'chevron-left', 'chevron-right', 'chevron-up', 'circle-alert', 'circle-check',
+  'circle-check-filled', 'circle-empty', 'circle-help', 'clock', 'close', 'close-filled', 'cloud', 'code', 'collapse', 'compass', 'copy', 'cpu', 'credit-card', 'crosshair',
+  'dark-mode', 'database', 'device-desktop', 'device-mobile', 'device-rotate', 'dots-horizontal', 'download', 'edit', 'edit-2', 'edit-3', 'emoji', 'eraser',
+  'exclamation', 'expand', 'external-arrow', 'external-link', 'external-link-filled', 'eye', 'eye-off', 'file', 'file-diff', 'file-edit', 'file-off', 'file-plus', 'file-symlink', 'file-text', 'filter',
+  'flame', 'flask', 'folder', 'folder-closed', 'folder-jump', 'folder-open', 'folder-plus', 'folder-solid', 'folder-symlink', 'folder-tree', 'follow-system',
+  'ft-astro', 'ft-audio', 'ft-c', 'ft-cmake', 'ft-command', 'ft-console', 'ft-cpp', 'ft-csharp', 'ft-css', 'ft-dart', 'ft-database', 'ft-diff', 'ft-dll',
+  'ft-docker', 'ft-editorconfig', 'ft-eslint', 'ft-exe', 'ft-file', 'ft-font', 'ft-git', 'ft-go', 'ft-graphql', 'ft-h', 'ft-html', 'ft-image', 'ft-jar',
+  'ft-java', 'ft-javascript', 'ft-jsconfig', 'ft-json', 'ft-kotlin', 'ft-less', 'ft-license', 'ft-log', 'ft-lua', 'ft-makefile', 'ft-markdown', 'ft-mdx',
+  'ft-npm', 'ft-pdf', 'ft-php', 'ft-pnpm', 'ft-powershell', 'ft-prettier', 'ft-prisma', 'ft-proto', 'ft-python', 'ft-r', 'ft-readme', 'ft-ruby', 'ft-rust',
+  'ft-sass', 'ft-scala', 'ft-svelte', 'ft-svg', 'ft-swift', 'ft-toml', 'ft-tsconfig', 'ft-typescript', 'ft-video', 'ft-vite', 'ft-vitest', 'ft-vue',
+  'ft-webpack', 'ft-xml', 'ft-yaml', 'ft-yarn', 'ft-zig', 'ft-zip', 'full-access', 'gen-title', 'git-branch', 'git-branch-cloud', 'git-commit', 'git-fork',
+  'git-fork-cloud', 'git-fork-off', 'git-merge', 'git-pull-request', 'glob', 'globe', 'grid-dots', 'grid-filled', 'grip', 'hand', 'heart', 'help-circle', 'highlight',
+  'histogram', 'history', 'home', 'hook', 'hotkey', 'image', 'image-off', 'inbox', 'info', 'kanban', 'key', 'key-arrow-down', 'key-arrow-left', 'key-arrow-right', 'key-arrow-up',
+  'key-backspace', 'key-command', 'key-control', 'key-enter', 'key-option', 'key-plus', 'key-shift', 'key-tab', 'keyboard', 'kimi', 'layers', 'layout',
+  'layout-dashboard', 'layout-grid', 'light-mode', 'line', 'link', 'link-2', 'link-off', 'list', 'list-checks', 'list-numbers', 'list-todo', 'lock', 'log-in',
+  'log-out', 'mail', 'map-pin', 'mcp', 'message', 'message-circle', 'message-square', 'microphone', 'microscope', 'minus', 'mobile-filled', 'model', 'monitor', 'music', 'package',
+  'panel-collapse', 'panel-collapse-right', 'panel-expand', 'panel-expand-right', 'pause', 'pen', 'pencil', 'pin', 'pip', 'play', 'plugin', 'plus', 'pointer',
+  'power', 'printer', 'puzzle', 'redo', 'refresh', 'refresh-cw', 'robot', 'rocket', 'rotate-cw', 'screenshot', 'search', 'send', 'server', 'session-admin',
+  'session-info', 'settings', 'settings-2', 'shape-circle', 'shape-square', 'shield', 'shield-check', 'shield-question', 'side-chat', 'skill', 'sliders',
+  'sliders-filled', 'sliders-horizontal', 'sort', 'sparkles', 'sparkles-2', 'sparkling', 'star', 'star-outline', 'state-done', 'state-open', 'stop', 'tab-close',
+  'tab-close-others', 'tab-close-right', 'tab-new-right', 'tabs-close-all', 'tag', 'target', 'terminal', 'text-wrap', 'text-wrap-disabled', 'thinking', 'tool',
+  'tower', 'translate', 'trash', 'trash-2', 'tree-view', 'trending-up', 'typography', 'undo', 'unpin', 'user', 'user-filled', 'users', 'view-switch', 'volume', 'volume-off',
+  'wand', 'wand-2', 'worktree-branch', 'wrench', 'x-circle', 'zap', 'zoom-scan',
+] as const;
+
+export type KnownPluginIconName = (typeof KNOWN_PLUGIN_ICON_NAMES)[number];
+export const KNOWN_PLUGIN_ICON_NAME_SET: ReadonlySet<string> = new Set(KNOWN_PLUGIN_ICON_NAMES);
+export const isKnownPluginIconName = (name: string): boolean => KNOWN_PLUGIN_ICON_NAME_SET.has(name);
+const FALLBACK_POPULAR_PLUGIN_ICONS = ['plugin', 'activity', 'layers', 'terminal', 'globe'] as const;
+
+export function extractPluginKimiUiClassNames(cssText: string): readonly string[] {
+  const stripped = cssText
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '""');
+  const found = new Set<string>();
+  const preludeRe = /(?:^|[;{}])([^;{}]*)\{/g;
+  const classRe = /(?<![A-Za-z0-9_-])\.((?:kc-[a-z0-9_-]*[a-z0-9]))(?![A-Za-z0-9_-])/g;
+  let preludeMatch: RegExpExecArray | null;
+  while ((preludeMatch = preludeRe.exec(stripped)) !== null) {
+    const prelude = preludeMatch[1] ?? '';
+    let classMatch: RegExpExecArray | null;
+    classRe.lastIndex = 0;
+    while ((classMatch = classRe.exec(prelude)) !== null) {
+      if (classMatch[1]) found.add(classMatch[1]);
+    }
+  }
+  return [...found].toSorted((a, b) => a.localeCompare(b));
+}
+
+export const KNOWN_PLUGIN_KIMI_UI_CLASS_NAMES = [
+  'kc-badge',
+  'kc-badge--danger',
+  'kc-badge--info',
+  'kc-badge--success',
+  'kc-badge--warning',
+  'kc-badge-danger',
+  'kc-badge-info',
+  'kc-badge-success',
+  'kc-badge-warning',
+  'kc-breadcrumb',
+  'kc-breadcrumb-back',
+  'kc-breadcrumb-current',
+  'kc-breadcrumb-sep',
+  'kc-btn',
+  'kc-btn--md',
+  'kc-btn-danger',
+  'kc-btn-ghost',
+  'kc-btn-outline',
+  'kc-btn-primary',
+  'kc-card',
+  'kc-container',
+  'kc-detail-content',
+  'kc-detail-hero',
+  'kc-detail-identity',
+  'kc-detail-section',
+  'kc-detail-section-title',
+  'kc-detail-tagline',
+  'kc-detail-text',
+  'kc-detail-title',
+  'kc-detail-title-line',
+  'kc-empty',
+  'kc-grid',
+  'kc-group',
+  'kc-group-row',
+  'kc-header',
+  'kc-input',
+  'kc-item-icon',
+  'kc-item-icon--lg',
+  'kc-kv',
+  'kc-kv-key',
+  'kc-kv-row',
+  'kc-kv-value',
+  'kc-list-item',
+  'kc-list-item-action',
+  'kc-list-item-icon',
+  'kc-list-item-label',
+  'kc-list-item-meta',
+  'kc-modal',
+  'kc-modal-backdrop',
+  'kc-modal-foot',
+  'kc-modal-head',
+  'kc-modal-title',
+  'kc-page',
+  'kc-page--full',
+  'kc-page-actions',
+  'kc-page-header',
+  'kc-page-header-left',
+  'kc-page-subtitle',
+  'kc-page-tab',
+  'kc-page-tabs',
+  'kc-page-title',
+  'kc-pill',
+  'kc-pills',
+  'kc-prose',
+  'kc-reveal',
+  'kc-row',
+  'kc-row--static',
+  'kc-row-actions',
+  'kc-row-body',
+  'kc-row-desc',
+  'kc-row-grid',
+  'kc-row-head',
+  'kc-row-list',
+  'kc-row-main',
+  'kc-row-meta',
+  'kc-row-text',
+  'kc-row-title',
+  'kc-row-title-line',
+  'kc-search',
+  'kc-search-icon',
+  'kc-search-input',
+  'kc-section',
+  'kc-section-title',
+  'kc-seg',
+  'kc-seg-item',
+  'kc-select',
+  'kc-status',
+  'kc-status--danger',
+  'kc-status--info',
+  'kc-status--muted',
+  'kc-status--success',
+  'kc-status--warning',
+  'kc-status-dot',
+  'kc-table',
+  'kc-tag',
+  'kc-textarea',
+  'kc-toolbar',
+  'kc-workbench',
+  'kc-workbench-body',
+  'kc-workbench-header',
+  'kc-workbench-item',
+  'kc-workbench-main',
+  'kc-workbench-rail',
+] as const;
+
+export type KnownPluginKimiUiClassName = (typeof KNOWN_PLUGIN_KIMI_UI_CLASS_NAMES)[number];
+export const KNOWN_PLUGIN_KIMI_UI_CLASS_SET: ReadonlySet<string> = new Set(
+  KNOWN_PLUGIN_KIMI_UI_CLASS_NAMES,
+);
+export const isKnownPluginKimiUiClassName = (name: string): boolean =>
+  KNOWN_PLUGIN_KIMI_UI_CLASS_SET.has(name);
+
+const FALLBACK_LAYOUT_KIMI_UI_CLASSES = [
+  'kc-page',
+  'kc-workbench',
+  'kc-workbench-rail',
+  'kc-workbench-main',
+  'kc-page-header',
+  'kc-row-list',
+  'kc-group',
+] as const;
+
+const SEMANTIC_KIMI_UI_CLASS_HINTS: Readonly<Record<string, readonly KnownPluginKimiUiClassName[]>> = {
+  'kc-list': ['kc-row-list', 'kc-row-grid'],
+  'kc-tab': ['kc-page-tab', 'kc-seg-item'],
+  'kc-tabs': ['kc-page-tabs', 'kc-seg'],
+  'kc-segmented': ['kc-seg', 'kc-pills'],
+  'kc-seg-btn': ['kc-seg-item', 'kc-pill'],
+  'kc-sidebar': ['kc-workbench-rail'],
+  'kc-rail': ['kc-workbench-rail'],
+  'kc-nav': ['kc-workbench-rail', 'kc-page-tabs'],
+  'kc-nav-item': ['kc-workbench-item', 'kc-page-tab'],
+  'kc-main': ['kc-workbench-main', 'kc-page'],
+  'kc-body': ['kc-workbench-body', 'kc-row-body'],
+  'kc-content': ['kc-workbench-body', 'kc-detail-content'],
+  'kc-page-body': ['kc-workbench-body', 'kc-page'],
+  'kc-page-content': ['kc-workbench-body', 'kc-detail-content'],
+  'kc-title': ['kc-page-title', 'kc-section-title', 'kc-row-title'],
+  'kc-subtitle': ['kc-page-subtitle', 'kc-row-desc', 'kc-detail-tagline'],
+  'kc-actions': ['kc-page-actions', 'kc-row-actions'],
+  'kc-box': ['kc-group', 'kc-row-list'],
+  'kc-panel': ['kc-workbench', 'kc-page'],
+  'kc-row-between': ['kc-page-header', 'kc-group-row', 'kc-row'],
+};
+
+function editDistance(a: string, b: string): number {
+  const dp = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i += 1) {
+    let prev = dp[0]!; dp[0] = i;
+    for (let j = 1; j <= b.length; j += 1) { const t = dp[j]!; dp[j] = Math.min(dp[j]! + 1, dp[j - 1]! + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = t; }
+  }
+  return dp[b.length]!;
+}
+
+function rankSimilarCatalogNames(input: {
+  readonly target: string;
+  readonly candidates: readonly string[];
+  readonly fallback: readonly string[];
+  readonly limit: number;
+  readonly maxCap: number;
+  readonly tokenSource: string;
+  readonly candidateTokens: (cand: string) => readonly string[];
+  readonly skip?: (cand: string) => boolean;
+}): readonly string[] {
+  const tokens = input.tokenSource.split(/[-_]+/).filter((p) => p.length >= 2);
+  const maxDist = Math.max(2, Math.min(input.maxCap, Math.floor(input.target.length / 2)));
+  const scored: Array<{ readonly name: string; readonly score: number }> = [];
+  for (const cand of input.candidates) {
+    if (input.skip?.(cand)) continue;
+    const dist = editDistance(input.target, cand);
+    const parts = input.candidateTokens(cand);
+    const sub =
+      cand.includes(input.target) ||
+      input.target.includes(cand) ||
+      tokens.some((tok) => parts.includes(tok));
+    if (sub || dist <= maxDist) {
+      scored.push({ name: cand, score: (sub ? 0 : 10) + dist });
+    }
+  }
+  return scored.length === 0
+    ? input.fallback.slice(0, input.limit)
+    : scored
+        .toSorted((a, b) => (a.score !== b.score ? a.score - b.score : a.name.localeCompare(b.name)))
+        .slice(0, input.limit)
+        .map((e) => e.name);
+}
+
+export function suggestSimilarPluginKimiUiClassNames(
+  rawName: string,
+  limit = 4,
+): readonly string[] {
+  const target = rawName.trim().toLowerCase();
+  if (!target) return FALLBACK_LAYOUT_KIMI_UI_CLASSES.slice(0, limit);
+  const direct = SEMANTIC_KIMI_UI_CLASS_HINTS[target];
+  if (direct !== undefined) return direct.slice(0, limit);
+  return rankSimilarCatalogNames({
+    target,
+    candidates: KNOWN_PLUGIN_KIMI_UI_CLASS_NAMES,
+    fallback: FALLBACK_LAYOUT_KIMI_UI_CLASSES,
+    limit,
+    maxCap: 5,
+    tokenSource: target.replace(/^kc-/, ''),
+    candidateTokens: (cand) => cand.slice(3).split(/[-_]+/),
+  });
+}
+
+export function suggestSimilarPluginIconNames(rawName: string, limit = 5): readonly string[] {
+  const target = rawName.trim().toLowerCase();
+  if (!target) return FALLBACK_POPULAR_PLUGIN_ICONS.slice(0, limit);
+  return rankSimilarCatalogNames({
+    target,
+    candidates: KNOWN_PLUGIN_ICON_NAMES,
+    fallback: FALLBACK_POPULAR_PLUGIN_ICONS,
+    limit,
+    maxCap: 4,
+    tokenSource: target,
+    candidateTokens: (cand) => cand.split('-'),
+    skip: (cand) => cand.startsWith('ft-') && !target.startsWith('ft-'),
+  });
+}
+
 const FORBIDDEN_ORIGIN_CHARS_RE = /[\s\x00-\x1f\x7f;,'"`\\?#@]/;
 const WILDCARD_HTTPS_ORIGIN_RE =
   /^https:\/\/\*\.([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)(?::([1-9]\d{0,4}))?$/i;
+const LOOPBACK_PORT_WILDCARD_ORIGIN_RE = /^(https?):\/\/(127\.0\.0\.1|localhost):\*$/i;
 const LEADING_ZERO_PORT_RE = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/]*:0\d*(?:$|\/)/;
+export const DEFAULT_BLOCKED_HOST_LOOPBACK_PORTS: ReadonlySet<number> = new Set([10086]);
 
 function stripRootOriginWildcardSuffix(raw: string): string {
   const schemeIdx = raw.indexOf('://');
@@ -72,6 +358,10 @@ export function normalizePluginNetworkOrigin(raw: string): string | undefined {
   const candidate = stripRootOriginWildcardSuffix(raw);
 
   if (candidate.includes('*')) {
+    const loopbackWildcard = LOOPBACK_PORT_WILDCARD_ORIGIN_RE.exec(candidate);
+    if (loopbackWildcard !== null) {
+      return `${loopbackWildcard[1]!.toLowerCase()}://${loopbackWildcard[2]!.toLowerCase()}:*`;
+    }
     const wildcard = WILDCARD_HTTPS_ORIGIN_RE.exec(candidate);
     if (wildcard === null) return undefined;
     const domain = wildcard[1]!.toLowerCase();
@@ -134,17 +424,45 @@ export const PluginUiNetworkOriginSchema = z
   .min(1)
   .refine(isValidPluginNetworkOrigin, {
     error:
-      'Network origin must be a valid https:// origin (or strict https://*.domain.tld subdomain wildcard) or http://localhost / http://127.0.0.1 origin without whitespace, control characters, subpaths, query, hash, or port 0',
+      'Network origin must be a valid https:// origin (or strict https://*.domain.tld subdomain wildcard) or http(s)://localhost / http(s)://127.0.0.1 origin (including :* dynamic port wildcard on loopback only) without whitespace, control characters, subpaths, query, hash, or port 0',
   })
   .transform((value) => normalizePluginNetworkOrigin(value)!);
 
+const REMOVED_LEGACY_PERMISSION_KEYS = [
+  'connectableOrigins',
+  'optionalScopes',
+  'optionalNetwork',
+] as const;
+
 export const PluginPermissionsSchema = z
-  .object({
+  .looseObject({
     network: z.array(PluginUiNetworkOriginSchema).optional(),
     sandbox: z.array(PluginSandboxPermissionSchema).optional(),
     scopes: z.array(PluginPermissionScopeSchema).optional(),
+    kap: z.array(PluginPermissionScopeSchema).optional(),
   })
-  .strict();
+  .superRefine((obj, ctx) => {
+    for (const removedKey of REMOVED_LEGACY_PERMISSION_KEYS) {
+      if (Object.hasOwn(obj, removedKey) && obj[removedKey] !== undefined) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [removedKey],
+          message: `Permission field "${removedKey}" has been removed`,
+        });
+      }
+    }
+  })
+  .transform(({ network, sandbox, scopes, kap }) => {
+    const mergedScopes =
+      scopes !== undefined || kap !== undefined
+        ? Array.from(new Set([...(scopes ?? []), ...(kap ?? [])]))
+        : undefined;
+    return {
+      ...(network !== undefined ? { network } : {}),
+      ...(sandbox !== undefined ? { sandbox } : {}),
+      ...(mergedScopes !== undefined ? { scopes: mergedScopes } : {}),
+    };
+  });
 
 export interface PluginUiPermissions {
   readonly network?: readonly string[];
@@ -154,12 +472,10 @@ export interface PluginUiPermissions {
 
 export const PluginUiPermissionsSchema = PluginPermissionsSchema;
 
-export const PluginUiSettingOptionSchema = z
-  .object({
-    label: z.string().trim().min(1),
-    value: z.string(),
-  })
-  .strict();
+export const PluginUiSettingOptionSchema = z.object({
+  label: z.string().trim().min(1),
+  value: z.string(),
+});
 
 export type PluginUiSettingOption = z.infer<typeof PluginUiSettingOptionSchema>;
 
@@ -176,7 +492,6 @@ export const PluginUiSettingSchema = z
     default: z.union([z.string(), z.number(), z.boolean()]).optional(),
     options: z.array(PluginUiSettingOptionSchema).optional(),
   })
-  .strict()
   .superRefine((setting, ctx) => {
     if (setting.type === 'select') {
       if (setting.options === undefined || setting.options.length === 0) {
@@ -264,32 +579,48 @@ const contributionIdSchema = z
   .max(128)
   .regex(/^[A-Za-z0-9_.:-]+$/);
 
-export const PluginContributedPageSchema = z
-  .object({
-    id: contributionIdSchema,
-    title: z.string().trim().min(1),
-    icon: z.string().trim().min(1).optional(),
-    url: z.string().trim().min(1).optional(),
-  })
-  .strict();
+export const PluginContributedPageSchema = z.object({
+  id: contributionIdSchema,
+  title: z.string().trim().min(1),
+  icon: z.string().trim().min(1).optional(),
+  url: z.string().trim().min(1).optional(),
+});
 export type PluginContributedPage = z.infer<typeof PluginContributedPageSchema>;
 
 export const PluginContributedPanelSchema = PluginContributedPageSchema.extend({
   expandable: z.boolean().optional(),
   keepAlive: z.boolean().optional(),
-}).strict();
+});
 export type PluginContributedPanel = z.infer<typeof PluginContributedPanelSchema>;
 
-export const PluginContributedSessionCardSchema = z
-  .object({
-    id: contributionIdSchema,
-    title: z.string().trim().min(1),
-    url: z.string().trim().min(1).optional(),
-    order: z.number().optional(),
-    collapsed: z.boolean().optional(),
-  })
-  .strict();
+export const PluginContributedSessionCardSchema = z.object({
+  id: contributionIdSchema,
+  title: z.string().trim().min(1),
+  url: z.string().trim().min(1).optional(),
+  order: z.number().optional(),
+  collapsed: z.boolean().optional(),
+});
 export type PluginContributedSessionCard = z.infer<typeof PluginContributedSessionCardSchema>;
+
+export const PluginSelectionActionTitleInputSchema = z.union([
+  z.string().trim().min(1),
+  z.record(z.string().trim().min(1), z.string().trim().min(1)).refine((m) => Object.keys(m).length > 0, {
+    error: 'selectionAction title object must contain at least one locale entry',
+  }),
+]);
+export const PluginSelectionActionInputSchema = z.object({
+  id: contributionIdSchema,
+  title: PluginSelectionActionTitleInputSchema,
+  icon: z.string().trim().min(1).optional(),
+});
+export type PluginSelectionActionInput = z.infer<typeof PluginSelectionActionInputSchema>;
+
+export const PluginContributedSelectionActionSchema = z.object({
+  id: contributionIdSchema,
+  title: z.string().trim().min(1),
+  icon: z.string().trim().min(1).optional(),
+});
+export type PluginContributedSelectionAction = z.infer<typeof PluginContributedSelectionActionSchema>;
 
 export function isValidPluginMarketplaceUrl(raw: string): boolean {
   if (typeof raw !== 'string' || raw.length === 0 || raw.length > 2048) return false;
@@ -308,19 +639,18 @@ export function isValidPluginMarketplaceUrl(raw: string): boolean {
   );
 }
 
-export const PluginContributedMarketplaceSchema = z
-  .object({
-    id: contributionIdSchema,
-    title: z.string().trim().min(1),
-    url: z
-      .string()
-      .trim()
-      .refine(isValidPluginMarketplaceUrl, {
-        error:
-          'Marketplace url must be an http:// or https:// URL without credentials, whitespace, or control characters',
-      }),
-  })
-  .strict();
+export const PluginContributedMarketplaceSchema = z.object({
+  id: contributionIdSchema,
+  title: z.string().trim().min(1),
+  url: z
+    .string()
+    .trim()
+    .refine(isValidPluginMarketplaceUrl, {
+      error:
+        'Marketplace url must be an http:// or https:// URL without credentials, whitespace, or control characters',
+    }),
+  page: contributionIdSchema.optional(),
+});
 export type PluginContributedMarketplace = z.infer<typeof PluginContributedMarketplaceSchema>;
 
 export const PluginMainEntrySchema = z
@@ -337,9 +667,11 @@ export interface PluginUiManifest {
   readonly entryPath?: string;
   readonly displayName?: string;
   readonly icon?: string;
+  readonly activationEvents?: readonly string[];
   readonly pages?: readonly PluginContributedPage[];
   readonly panels?: readonly PluginContributedPanel[];
   readonly sessionCards?: readonly PluginContributedSessionCard[];
+  readonly selectionActions?: readonly PluginContributedSelectionAction[];
   readonly marketplaces?: readonly PluginContributedMarketplace[];
   readonly permissions?: PluginUiPermissions;
   readonly settings?: readonly PluginUiSetting[];
@@ -444,7 +776,7 @@ export function normalizeLegacyUiPermissions(raw: unknown): PluginUiPermissions 
   }
 
   const scopeCandidates: PluginPermissionScope[] = [];
-  for (const key of ['scopes', 'kimi'] as const) {
+  for (const key of ['scopes', 'kap', 'kimi'] as const) {
     const arr = obj[key];
     if (!Array.isArray(arr)) continue;
     for (const item of arr) {
@@ -468,7 +800,8 @@ export function normalizeUiPermissions(input?: PluginUiPermissions): PluginUiPer
   if (
     record['openExternal'] !== undefined ||
     record['clipboard'] !== undefined ||
-    record['kimi'] !== undefined
+    record['kimi'] !== undefined ||
+    record['kap'] !== undefined
   ) {
     return normalizeLegacyUiPermissions(input);
   }
@@ -632,11 +965,63 @@ function toWebSocketOrigin(origin: string): string | undefined {
   return undefined;
 }
 
+export function isPluginLoopbackHostname(urlHostname: string): boolean {
+  let end = urlHostname.length;
+  while (end > 0 && urlHostname.charCodeAt(end - 1) === 46) end -= 1;
+  const host = urlHostname.slice(0, end).toLowerCase();
+  return (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host === '0.0.0.0' ||
+    host === '[::1]' ||
+    host === '::1' ||
+    host === '[::]' ||
+    host === '::' ||
+    host.startsWith('[::ffff:7f') ||
+    host.startsWith('::ffff:127.') ||
+    /^127(?:\.\d{1,3}){3}$/.test(host)
+  );
+}
+
+export function isBlockedLoopbackTargetUrl(
+  targetUrl: string,
+  extraBlockedPorts?: Iterable<number>,
+): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(targetUrl);
+  } catch {
+    return false;
+  }
+  const proto = parsed.protocol.toLowerCase();
+  if (proto !== 'http:' && proto !== 'https:' && proto !== 'ws:' && proto !== 'wss:') {
+    return false;
+  }
+  if (!isPluginLoopbackHostname(parsed.hostname)) {
+    return false;
+  }
+  const defaultPort = proto === 'https:' || proto === 'wss:' ? 443 : 80;
+  const portNum = parsed.port !== '' ? Number(parsed.port) : defaultPort;
+  if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+    return false;
+  }
+  if (DEFAULT_BLOCKED_HOST_LOOPBACK_PORTS.has(portNum)) {
+    return true;
+  }
+  if (extraBlockedPorts !== undefined) {
+    for (const blocked of extraBlockedPorts) {
+      if (Number.isInteger(blocked) && blocked === portNum) return true;
+    }
+  }
+  return false;
+}
+
 export function isUrlAllowedAgainstOriginList(
   targetUrl: string,
   allowedOrigins: readonly string[] | undefined,
 ): boolean {
   if (allowedOrigins === undefined || allowedOrigins.length === 0) return false;
+  if (LEADING_ZERO_PORT_RE.test(targetUrl)) return false;
   let url: URL;
   try {
     url = new URL(targetUrl);
@@ -648,10 +1033,23 @@ export function isUrlAllowedAgainstOriginList(
   const targetOrigin = url.origin.toLowerCase();
   const targetHost = url.hostname.toLowerCase();
   const targetPort = url.port || (url.protocol === 'https:' ? '443' : '80');
+  const targetPortNum = Number(targetPort);
+  if (!Number.isInteger(targetPortNum) || targetPortNum < 1 || targetPortNum > 65535) {
+    return false;
+  }
 
   for (const rawAllowed of allowedOrigins) {
     const allowed = normalizePluginNetworkOrigin(rawAllowed);
     if (allowed === undefined) continue;
+    const loopbackWildcard = LOOPBACK_PORT_WILDCARD_ORIGIN_RE.exec(allowed);
+    if (loopbackWildcard !== null) {
+      const allowedProtocol = `${loopbackWildcard[1]!.toLowerCase()}:`;
+      const allowedHost = loopbackWildcard[2]!.toLowerCase();
+      if (url.protocol === allowedProtocol && targetHost === allowedHost) {
+        return true;
+      }
+      continue;
+    }
     if (allowed.startsWith('https://*.')) {
       if (url.protocol !== 'https:') continue;
       const tail = allowed.slice('https://*.'.length);
@@ -700,10 +1098,174 @@ export function isCredentialFreeHttpUrl(value: string): boolean {
   }
 }
 
+export interface PluginNetworkFetchAllowOptions {
+  readonly blockedLoopbackPorts?: Iterable<number>;
+}
+
 export function isPluginNetworkFetchUrlAllowed(
   targetUrl: string,
   effectivePermissions?: PluginUiPermissions,
+  options?: PluginNetworkFetchAllowOptions,
 ): boolean {
+  if (isBlockedLoopbackTargetUrl(targetUrl, options?.blockedLoopbackPorts)) {
+    return false;
+  }
   const origins = normalizeUiPermissions(effectivePermissions).network;
   return isUrlAllowedAgainstOriginList(targetUrl, origins);
 }
+
+export const PLUGIN_PROVIDER_ID_REGEX = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+export const PLUGIN_PROVIDER_PROTOCOLS = [
+  'openai',
+  'openai_responses',
+  'anthropic',
+  'google-genai',
+] as const;
+
+export type PluginProviderProtocol = (typeof PLUGIN_PROVIDER_PROTOCOLS)[number];
+
+export const PLUGIN_PROVIDER_CAPABILITIES = [
+  'thinking',
+  'always_thinking',
+  'image_in',
+  'video_in',
+] as const;
+
+export type PluginProviderCapability = (typeof PLUGIN_PROVIDER_CAPABILITIES)[number];
+
+export const PLUGIN_PROVIDER_EFFORTS = [
+  'off',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+] as const;
+
+export type PluginProviderEffort = (typeof PLUGIN_PROVIDER_EFFORTS)[number];
+
+export interface RegisterPluginProviderInput {
+  id: string;
+  name: string;
+  transport:
+    | {
+        kind: 'acp';
+        command: string;
+        args?: string[];
+        cwd?: string;
+        env?: Record<string, string>;
+        scrubEnv?: string[];
+      }
+    | {
+        kind: 'backend';
+        method: string;
+        params?: Record<string, unknown>;
+      }
+    | {
+        kind: 'http';
+        protocol: 'openai' | 'openai_responses' | 'anthropic' | 'google-genai';
+        baseUrl: string;
+        apiKey?: string;
+        headers?: Record<string, string>;
+      };
+  models: Array<{
+    id: string;
+    name?: string;
+    wireModel?: string;
+    maxContextSize?: number;
+    capabilities?: Array<'thinking' | 'always_thinking' | 'image_in' | 'video_in'>;
+    supportEfforts?: Array<'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'>;
+    defaultEffort?: 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+    effortWireModels?: Partial<Record<'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max', string>>;
+  }>;
+}
+
+const PluginProviderModelIdSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(128)
+  .refine(
+    (val) => !val.startsWith('/') && !val.endsWith('/') && !/\s/.test(val) && !hasAsciiControlCharacter(val),
+    {
+      error: 'Model id must be a non-empty identifier without whitespace, control characters, or leading/trailing "/"',
+    },
+  );
+
+const PluginProviderEffortSchema = z.enum(PLUGIN_PROVIDER_EFFORTS);
+const PluginProviderCapabilitySchema = z.enum(PLUGIN_PROVIDER_CAPABILITIES);
+const PluginProviderProtocolSchema = z.enum(PLUGIN_PROVIDER_PROTOCOLS);
+
+export const PluginProviderAcpTransportSchema = z.object({
+  kind: z.literal('acp'),
+  command: z.string().trim().min(1),
+  args: z.array(z.string()).optional(),
+  cwd: z.string().trim().min(1).optional(),
+  env: z.record(z.string().min(1), z.string()).optional(),
+  scrubEnv: z.array(z.string().trim().min(1)).optional(),
+});
+
+export const PluginProviderBackendTransportSchema = z.object({
+  kind: z.literal('backend'),
+  method: z
+    .string()
+    .trim()
+    .min(1)
+    .max(128)
+    .refine((val) => val !== 'then' && !val.startsWith('_') && !/\s/.test(val), {
+      error: 'Backend method must be a valid public export name (not "then" or starting with "_")',
+    }),
+  params: z.record(z.string(), z.unknown()).optional(),
+});
+
+export const PluginProviderHttpTransportSchema = z.object({
+  kind: z.literal('http'),
+  protocol: PluginProviderProtocolSchema,
+  baseUrl: z.string().trim().min(1),
+  apiKey: z.string().optional(),
+  headers: z.record(z.string().min(1), z.string()).optional(),
+});
+
+export const PluginProviderModelInputSchema = z.object({
+  id: PluginProviderModelIdSchema,
+  name: z.string().trim().min(1).optional(),
+  wireModel: z.string().trim().min(1).optional(),
+  maxContextSize: z.number().int().positive().optional(),
+  capabilities: z.array(PluginProviderCapabilitySchema).optional(),
+  supportEfforts: z.array(PluginProviderEffortSchema).optional(),
+  defaultEffort: PluginProviderEffortSchema.optional(),
+  effortWireModels: z
+    .partialRecord(PluginProviderEffortSchema, z.string().trim().min(1))
+    .optional(),
+});
+
+export const RegisterPluginProviderInputSchema = z
+  .object({
+    id: z
+      .string()
+      .trim()
+      .regex(PLUGIN_PROVIDER_ID_REGEX, {
+        error: 'Provider id must match /^[a-z0-9][a-z0-9._-]{0,63}$/',
+      }),
+    name: z.string().trim().min(1).max(128),
+    transport: z.discriminatedUnion('kind', [
+      PluginProviderAcpTransportSchema,
+      PluginProviderBackendTransportSchema,
+      PluginProviderHttpTransportSchema,
+    ]),
+    models: z.array(PluginProviderModelInputSchema).min(1).max(256),
+  })
+  .superRefine((val, ctx) => {
+    const seen = new Set<string>();
+    val.models.forEach((model, idx) => {
+      if (seen.has(model.id)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['models', idx, 'id'],
+          message: `Duplicate model id "${model.id}" in provider "${val.id}"`,
+        });
+      }
+      seen.add(model.id);
+    });
+  });

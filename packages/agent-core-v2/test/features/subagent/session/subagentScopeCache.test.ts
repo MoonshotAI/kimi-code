@@ -26,9 +26,9 @@ import { IAgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMd
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { IAgentLoopService, type LoopSnapshot } from '#/agent/loop/loop';
 import { AgentMcpService } from '#/features/mcp/agent/mcpService';
-import { IAgentMediaToolsRegistrar } from '#/agent/media/mediaTools';
-import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
-import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
+import { IAgentMediaToolsRegistrar } from '#/features/media/mediaTools';
+import { ISessionMediaStore } from '#/features/media/sessionMediaStore';
+import { SessionMediaStoreService } from '#/features/media/sessionMediaStoreService';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import {
     permissionModeConfiguredKey,
@@ -396,7 +396,6 @@ describe('SessionSubagentScopeCacheService', () => {
       _serviceBrand: undefined,
       addLoopHook: () => ({ dispose: () => {} }),
       addLoopImplementer: () => ({ dispose: () => {} }),
-      stepTools: () => [],
       ready: async () => {},
       snapshot: () => ({
         state: 'idle',

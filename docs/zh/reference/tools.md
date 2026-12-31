@@ -2,7 +2,7 @@
 
 内置工具是 Kimi Code CLI 随核心引擎提供的工具集，无需安装 MCP server 即可使用。Agent 在每次对话中会根据任务需要自动选择并调用这些工具；用户可以通过权限审批界面查看每次工具调用的细节。
 
-与 MCP 工具相比，内置工具由运行时直接管理，生命周期与会话绑定，无需外部进程。两者都遵循统一的审批机制：**只读类工具**（如 `Read`、`Grep`、`Glob`）默认自动放行，**写入与执行类工具**（如 `Write`、`Edit`、`Bash`）默认需要用户审批。"Ask When Needed" 模式下普通工具调用的审批会被跳过，但 Plan 模式下的退出审批不受影响。
+与 MCP 工具相比，内置工具由运行时直接管理，生命周期与会话绑定，无需外部进程。两者都遵循统一的审批机制：**只读类工具**（如 `Read`、`Grep`、`Glob`）默认自动放行，**写入与执行类工具**（如 `Write`、`Edit`、`Bash`）默认需要用户审批；在 Git 仓库里用 `Write` 和 `Edit` 修改文件默认自动放行，Windows 除外，见[三种权限模式](../guides/interaction.md#三种权限模式)。“Ask When Needed”模式下普通工具调用的审批会被跳过，但计划模式下的退出审批不受影响。
 
 ## 文件类
 
@@ -11,8 +11,8 @@
 | 工具 | 默认审批 | 说明 |
 | --- | --- | --- |
 | `Read` | 自动放行 | 读取文本、图片或视频文件 |
-| `Write` | 需审批 | 创建或覆盖文件 |
-| `Edit` | 需审批 | 精确字符串替换 |
+| `Write` | 需审批，Git 仓库里除外 | 创建或覆盖文件 |
+| `Edit` | 需审批，Git 仓库里除外 | 精确字符串替换 |
 | `Grep` | 自动放行 | 基于 ripgrep 的全文搜索 |
 | `Glob` | 自动放行 | 按 glob 模式查找文件 |
 
@@ -40,7 +40,7 @@
 
 | 工具 | 默认审批 | 说明 |
 | --- | --- | --- |
-| `Bash` | 需审批 | 执行 Shell 命令 |
+| `Bash` | 需审批，只读命令除外 | 执行 Shell 命令 |
 
 **`Bash`** 是权限要求最严格的工具，也是功能最通用的工具。参数：
 
@@ -50,7 +50,7 @@
 - `run_in_background`：是否以后台任务运行；后台任务默认无超时（传入 `timeout` 秒数可设置后台限时，最长 24 小时）
 - `description`：后台任务描述，`run_in_background=true` 时必填
 
-前台模式会阻塞当前轮次，直到命令结束或超时；命令运行期间，TUI 会把 stdout 和 stderr 流式显示在正在运行的 `Bash` 工具卡片中。前台命令超时后会转为后台任务继续运行而非终止（后台默认无超时）。如需给后台任务设置默认超时，可通过 [`bash_task_timeout_s`](../configuration/config-files.md#background) 配置秒数（缺省或 `0` = 无超时）。后台模式立即返回任务 ID，任务结束时自动通知 Agent。每次执行都会在子进程环境中注入当前会话的 `KIMI_CODE_SESSION_ID` 与所属工作区的 `KIMI_CODE_WORKSPACE_ID`。stdin 始终被关闭，交互式命令会立即收到 EOF。任务被停止或命中显式配置的后台超时时采用两阶段终止策略（SIGTERM → 5 秒宽限期 → SIGKILL），确保进程可靠结束。在 macOS 和 Linux 上，命令用 `&` 或 `nohup` 留下的进程可以在会话期间继续运行，关闭、归档或删除会话以及退出 Kimi Code 时会以同样的方式结束；把 [`keep_alive_on_exit`](../configuration/config-files.md#background) 设为 `true` 可保留它们。Windows 平台默认使用 Git Bash。
+前台模式会阻塞当前回合，直到命令结束或超时；命令运行期间，TUI 会把 stdout 和 stderr 流式显示在正在运行的 `Bash` 工具卡片中。前台命令超时后会转为后台任务继续运行而非终止（后台默认无超时）。如需给后台任务设置默认超时，可通过 [`bash_task_timeout_s`](../configuration/config-files.md#background) 配置秒数（缺省或 `0` = 无超时）。后台模式立即返回任务 ID，任务结束时自动通知 Agent。每次执行都会在子进程环境中注入当前会话的 `KIMI_CODE_SESSION_ID` 与所属工作区的 `KIMI_CODE_WORKSPACE_ID`。stdin 始终被关闭，交互式命令会立即收到 EOF。任务被停止或命中显式配置的后台超时时采用两阶段终止策略（SIGTERM → 5 秒宽限期 → SIGKILL），确保进程可靠结束。在 macOS 和 Linux 上，命令用 `&` 或 `nohup` 留下的进程可以在会话期间继续运行，关闭、归档或删除会话以及退出 Kimi Code 时会以同样的方式结束；把 [`keep_alive_on_exit`](../configuration/config-files.md#background) 设为 `true` 可保留它们。Windows 平台默认使用 Git Bash。
 
 ## 网络类
 
@@ -65,15 +65,15 @@
 
 这两个网络工具始终从运行 Kimi Code 的机器发起请求，即使会话绑定了 [远程环境](../guides/remote-environment.md)——请求不会从目标环境出网。
 
-## Plan 模式
+## 计划模式
 
 | 工具 | 默认审批 | 说明 |
 | --- | --- | --- |
-| `ExitPlanMode` | 自动放行（需用户确认计划） | 退出 Plan 模式并提交计划 |
+| `ExitPlanMode` | 自动放行（需用户确认计划） | 退出计划模式并提交计划 |
 
-Plan 模式是一种受约束的工作状态，只能由用户打开（`Shift-Tab` 或 `/plan`），Agent 没有进入它的工具。打开后 `Write` 与 `Edit` 只允许写入当前的计划文件，`TaskStop` 被完全拦截。其余工具（包括 `Bash`）仍按当前权限规则处理。
+计划模式是一种受约束的工作状态，只能由用户打开（`Shift+Tab` 或 `/plan`），Agent 没有进入它的工具。打开后主 Agent 的 `Write` 与 `Edit` 只允许写入当前的计划文件（子 Agent 不受此限制），`TaskStop`、`CronCreate` 和 `CronDelete` 被完全拦截。其余工具（包括 `Bash` 和 MCP 工具）仍按当前权限规则处理，各权限模式下的表现见 [计划模式](../guides/interaction.md#计划模式)。
 
-**`ExitPlanMode`** 读取当前计划文件内容，在任何权限模式下都将计划呈现给用户审批，之后退出 Plan 模式。可选参数 `options` 允许 Agent 提供 1–3 个备选方案（每项含 `label` 与 `description`，`label` 最长 80 字符），供用户在审批时选择；`label` 不能重复，也不能使用 `Approve`、`Reject`、`Reject and Exit`、`Revise` 等保留词。
+**`ExitPlanMode`** 读取当前计划文件内容，在任何权限模式下都将计划呈现给用户审批，之后退出计划模式。可选参数 `options` 允许 Agent 提供 1–3 个备选方案（每项含 `label` 与 `description`，`label` 最长 80 字符），供用户在审批时选择；`label` 不能重复，也不能使用 `Approve`、`Reject`、`Reject and Exit`、`Revise` 等保留词。
 
 ## 状态管理
 
@@ -92,7 +92,7 @@ Plan 模式是一种受约束的工作状态，只能由用户打开（`Shift-Ta
 | `Agent` | 自动放行 | 派生 subagent 执行子任务 |
 | `AgentSwarm` | 自动放行；仅在 swarm mode 中可用 | 启动基于 item 的 subagent，或恢复已有 subagent |
 | `AskUserQuestion` | 自动放行 | 向用户提问以获取结构化输入 |
-| `NotifyUser` | 自动放行 | 在轮次进行中向用户展示一条简短的进展更新 |
+| `NotifyUser` | 自动放行 | 在回合进行中向用户展示一条简短的进展更新 |
 | `Skill` | 自动放行 | 调用已注册的 inline Skill |
 
 **`Agent`** 将子任务委托给 subagent 执行。
@@ -134,15 +134,15 @@ Agent 任务默认 2 小时超时，可通过 `config.toml` 的 `[subagent] time
 
 swarm mode 开启期间，`AgentSwarm` 会自动放行。权限规则只能按工具名 `AgentSwarm` 匹配，不支持 `AgentSwarm(swarm)` 这类参数模式。
 
-`AgentSwarm` 先启动 1 个 subagent，让后续请求可以复用已缓存的提示词前缀。它首次收到模型流式输出时立即启动第 2 个；若提前失败则立即启动后续 subagent；若 10 秒内未收到输出也未结束，则在第 10 秒启动第 2 个。之后每 700 毫秒再启动 1 个。即使在预热期间遇到供应商限流，`AgentSwarm` 也会切换到重试调度。
+`AgentSwarm` 会先启动 1 个 subagent 预热提示词缓存，随后逐步提升并发（约每 700 毫秒 1 个），默认不设上限。
 
 将 `KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY` 设为正整数可限制同时运行的 subagent 数量，不设置则不限制。若设置为非正整数的值，本次 `AgentSwarm` 调用会立即失败。
 
-**`AskUserQuestion`** 以结构化多选题的形式向用户提问，适用于需要消歧或选择方案的场景。`questions` 参数接受 1–4 道题，每道题需提供 `question`（以 `?` 结尾）、`options`（2–4 个选项，每项含 `label` 和 `description`）以及可选的 `header`（最多 12 字符）和 `multi_select`（默认 false）。系统自动附加 "其他" 选项。在 Kimi Code for VS Code 中，包含多道题的提问支持 Back 导航，并在题目之间切换时保留已选择或自定义的答案。`background` 为 true 时启动后台问题任务并立即返回任务 ID；问题在本轮结束后仍保持待答，用户作答后答案会以通知形式直接送回 Agent。宿主未实现交互式提问能力时返回失败提示，Agent 应改为在文本回复中直接提问。
+**`AskUserQuestion`** 以结构化多选题的形式向用户提问，适用于需要消歧或选择方案的场景。`questions` 参数接受 1–4 道题，每道题需提供 `question`（以 `?` 结尾）、`options`（2–4 个选项，每项含 `label` 和 `description`）以及可选的 `header`（最多 12 字符）和 `multi_select`（默认 false）。系统自动附加“其他”选项。在 Kimi Code for VS Code 中，包含多道题的提问支持 Back 导航，并在题目之间切换时保留已选择或自定义的答案。`background` 为 true 时启动后台问题任务并立即返回任务 ID；问题在本轮结束后仍保持待答，用户作答后答案会以通知形式直接送回 Agent。宿主未实现交互式提问能力时返回失败提示，Agent 应改为在文本回复中直接提问。
 
 **`NotifyUser`** 让 main agent 和 subagent 在不结束本轮的情况下发布进展更新。每条更新包含 `title`（可选，一行简短标题，在空间有限的地方单独显示）和 `message`（用轻量 Markdown 写的详细内容）。只有工具成功返回并确认已展示后，更新才会显示；失败、中断或被关闭开关抑制的调用不会显示，对话中的工具调用记录会保留实际展示结果。重要发现仍须写入最终回复或 subagent 的最终汇报。
 
-在 TUI 中，更新按 Agent 分组显示在输入框上方的 `Updates` 面板里。按 `Ctrl-N`（全屏模式下也可以单击面板）浏览更新。面板在轮次结束后折叠，并在下一次 main agent 轮次开始时重置。
+在 TUI 中，更新按 Agent 分组显示在输入框上方的 `Updates` 面板里。按 `Ctrl+N`（全屏模式下也可以单击面板）浏览更新。面板在回合结束后折叠，并在下一次 main agent 回合开始时重置。
 
 在桌面端和 Web UI（`kimi web`）中，每条更新以进展行的形式出现在对话里，显示其标题，点击可展开阅读正文。
 
@@ -154,7 +154,7 @@ swarm mode 开启期间，`AgentSwarm` 会自动放行。权限规则只能按�
 
 ## 后台任务
 
-后台任务工具用于管理通过 `Bash`、`Agent` 或 `AskUserQuestion` 启动的后台任务。任务进入终止状态时会自动把状态和输出（不超过 2 KB 时直接内联原文，否则给出已保存的输出路径；问题任务则直接送回答案）送回 Agent；使用 `TaskList` 枚举当前任务，使用 `TaskOutput` 读取增量输出或在当前轮次内等待结果。上下文压缩（compaction）后，Agent 会收到一条提醒，列出仍在运行的后台任务。
+后台任务工具用于管理通过 `Bash`、`Agent` 或 `AskUserQuestion` 启动的后台任务。任务进入终止状态时会自动把状态和输出（不超过 2 KB 时直接内联原文，否则给出已保存的输出路径；问题任务则直接送回答案）送回 Agent；使用 `TaskList` 枚举当前任务，使用 `TaskOutput` 读取增量输出或在当前回合内等待结果。上下文压缩（compaction）后，Agent 会收到一条提醒，列出仍在运行的后台任务。
 
 | 工具 | 默认审批 | 说明 |
 | --- | --- | --- |
@@ -164,11 +164,13 @@ swarm mode 开启期间，`AgentSwarm` 会自动放行。权限规则只能按�
 
 **`TaskList`** 返回后台任务列表，包含 `task_id`、状态、描述、可读的 `Wall time`（已耗时）、ISO 格式的 `started_at`（结束后含 `ended_at`）以及 `output_size_bytes`。可选参数 `active_only`（默认 true，仅列出运行中的任务）和 `limit`（默认 20，取值范围 1–100；超出时会附总数提示）。
 
-**`TaskOutput`** 立即读取后台任务的增量输出，或把当前轮次挂起，直到后台任务结束、超时或收到 steer 消息。参数：`task_id`（`timeout` 为 `0` 时必填）和 `timeout`（可选，单位秒，0–1500，硬上限 25 分钟，默认 0）。传入 `task_id` 且省略 `timeout`（或传 `0`）时立即返回非阻塞快照（`output_status: snapshot`）。每次带 `task_id` 的调用（快照、完成、超时或中断）都会返回 `[old_output]`（最多 20 行已读上下文）与 `[new_output]`（自上次 `TaskOutput` 以来新增的字节，最多 32 KB）；完整日志保存在 `output_path`，可用 `Read` 分页读取。不传 `task_id` 且 `timeout` 为正数时，调用时刻运行中的任意一个后台任务结束即返回；当前没有运行中的后台任务时立即返回。超时不是错误——结果会带上 `task_id` 的最新增量输出并列出仍在运行的任务，Agent 可以再次等待，也可以先处理其他工作。
+**`TaskOutput`** 立即读取后台任务的输出，或等待任务结束、超时（`timeout` 单位秒，0–1500）或收到 steer 消息。`timeout` 为 `0`（默认）时须指定 `task_id`，任务仍在运行则返回快照（`output_status: snapshot`）；不传 `task_id` 且 `timeout` 为正数时，任一运行中的任务结束即返回。
+
+每次返回最新输出（最多 32 KiB）及少量上下文。超时不会报错，被省略的内容请用 `Read` 分页读取 `output_path` 指向的完整日志。
 
 **`TaskStop`** 接受 `task_id` 和可选的 `reason`（默认 `Stopped by TaskStop`），返回任务状态。对已结束的任务也能安全调用。停止后台子代理后，用同一个 `task_id` 调用 `TaskOutput`，可查看子代理已经写出的文字。此时的文字会标注为未完成。如果用户要求继续这项工作，把 `Agent` 启动时返回的 `agent_id` 传给 `Agent` 的 `resume` 参数。
 
-在终端中，Agent 在正数 `timeout` 的 `TaskOutput` 等待期间按 `Enter` 会将消息注入当前轮次，等待开始时已在队列中的消息也会被自动注入。如果队列中有 Shell 命令或 Skill，则不会自动投递，队列和新输入仍排队到轮次结束。按 `Ctrl-S` 可手动将编辑器和队列中的非 Shell 输入注入当前轮次。在 Agent 读取之前，注入的文字保持淡色；如果消息因轮次中断转入后续轮次，淡色会持续到后续轮次开始。后台任务继续运行，完成后仍会自动通知。
+在终端中，Agent 在正数 `timeout` 的 `TaskOutput` 等待期间按 `Enter` 会将消息注入当前回合，等待开始时已在队列中的消息也会被自动注入。如果队列中有 Shell 命令或 Skill，则不会自动投递，队列和新输入仍排队到回合结束。按 `Ctrl+S` 可手动将编辑器和队列中的非 Shell 输入注入当前回合。在 Agent 读取之前，注入的文字保持淡色；如果消息因回合中断转入后续回合，淡色会持续到后续回合开始。后台任务继续运行，完成后仍会自动通知。
 
 ## 定时任务
 
@@ -186,7 +188,7 @@ swarm mode 开启期间，`AgentSwarm` 会自动放行。权限规则只能按�
 
 **`CronList`** 是只读工具，不接受任何参数。为每个生效中的任务返回一条记录，字段包括 `id`、`cron`、`humanSchedule`、`nextFireAt`、`recurring`、`ageDays` 和 `stale`。记录用 `---` 分隔，按调度时间排列。
 
-**`CronDelete`** 只接受一个 `id`。对周期任务，未来所有触发立即停止；对一次性任务，挂起的那次触发会被取消。已触发的一次性任务会自动删除，因此对已触发过的一次性任务调用 `CronDelete` 会返回 `No cron job with id ...`。删除不可撤销，需要还原时只能再次 `CronCreate`。`CronDelete` 在 Plan 模式下同样会被拦截。
+**`CronDelete`** 只接受一个 `id`。对周期任务，未来所有触发立即停止；对一次性任务，挂起的那次触发会被取消。已触发的一次性任务会自动删除，因此对已触发过的一次性任务调用 `CronDelete` 会返回 `No cron job with id ...`。删除不可撤销，需要还原时只能再次 `CronCreate`。`CronDelete` 在计划模式下同样会被拦截。
 
 ## 下一步
 

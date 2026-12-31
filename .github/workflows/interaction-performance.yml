@@ -10,14 +10,11 @@ on:
     inputs:
       profile:
         type: choice
-        options: [daily, web, desktop, sessions, macos, windows, all]
+        options: [daily, packaged, web, desktop, sessions, macos, windows, all]
         default: daily
 
 permissions:
   contents: read
-
-env:
-  REFERENCE_COMMIT: fba05fe11870560d3235453eb4bd5e4d0d66ae06
 
 jobs:
   plan:
@@ -56,7 +53,8 @@ jobs:
     env:
       KIMI_SKIP_DESKTOP_PTY_REBUILD: ${{ !matrix.desktop && '1' || '' }}
       PROFILE: ${{ matrix.name }}
-      PERF_SURFACE: ${{ matrix.desktop && 'desktop' || 'web' }}
+      REFERENCE_COMMIT: ${{ matrix.reference }}
+      PERF_SURFACE: ${{ matrix.packaged && 'packaged' || matrix.desktop && 'desktop' || 'web' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -67,7 +65,13 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - if: inputs.day != ''
+      - name: Install the released Desktop and the newest Desktop canary
+        id: installed
+        if: matrix.packaged
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/interaction-perf.mjs install "$PROFILE"
+      - if: inputs.day != '' && !matrix.packaged
         uses: actions/download-artifact@v8
         with:
           name: e2e-cli
@@ -78,45 +82,37 @@ jobs:
           name: e2e-desktop
           path: apps/desktop
       - name: Build the selected revision for a standalone replay
-        if: inputs.day == ''
+        if: inputs.day == '' && !matrix.packaged
+        env:
+          # Bundling the Web assets can run out of Node's default heap on macOS,
+          # as in _native-build.yml.
+          NODE_OPTIONS: ${{ runner.os == 'macOS' && '--max-old-space-size=4096' || '' }}
         run: |
           pnpm --filter @moonshot-ai/kimi-code run build
           if [[ "$PROFILE" == desktop ]]; then pnpm --filter kimi-code-app run build; fi
-      - name: Check out the known-good workload reference
-        uses: actions/checkout@v6
+      - name: Prepare the timing reference
+        id: timing
+        if: ${{ !matrix.packaged }}
+        uses: ./.github/actions/interaction-reference
         with:
-          ref: ${{ env.REFERENCE_COMMIT }}
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /*
-            !/packages/testkit/corpus/
-          path: .tmp/ref
-          persist-credentials: false
-      - name: Reuse only the reference build
-        id: reference
-        uses: actions/cache@v5
+          commit: ${{ matrix.reference }}
+          directory: .tmp/ref
+          desktop: ${{ matrix.desktop }}
+      - name: Prepare the reference with next-prompt prediction enabled by default
+        id: submit
+        if: matrix.submitReference
+        uses: ./.github/actions/interaction-reference
         with:
-          key: interaction-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.desktop }}-${{ env.REFERENCE_COMMIT }}-${{ hashFiles('.nvmrc') }}
-          path: |
-            .tmp/ref/apps/kimi-code/dist
-            .tmp/ref/apps/kimi-code/web-dist
-            .tmp/ref/apps/kimi-code/native
-            .tmp/ref/apps/desktop/out
-            .tmp/ref/apps/desktop/desktop-dist
-      - name: Install dependencies and build missing reference assets
-        working-directory: .tmp/ref
-        env:
-          REUSED: ${{ steps.reference.outputs.cache-hit }}
-        run: |
-          test "$(git rev-parse HEAD)" = "$REFERENCE_COMMIT"
-          pnpm install --frozen-lockfile
-          if [[ "$REUSED" != true ]]; then
-            pnpm --filter @moonshot-ai/kimi-code run build
-            if [[ "$PROFILE" == desktop ]]; then pnpm --filter kimi-code-app run build; fi
-          fi
-          test -s apps/kimi-code/dist/main.mjs
-          test -s apps/kimi-code/web-dist/index.html
-          node -p "'PERF_REFERENCE_ENTRY='+require('node:path').resolve('apps/kimi-code/dist/main.mjs')" >> "$GITHUB_ENV"
+          commit: ${{ matrix.submitReference }}
+          directory: .tmp/submit
+          desktop: ${{ matrix.desktop }}
+      - name: Prepare the request cost reference
+        id: cost
+        if: matrix.costReference
+        uses: ./.github/actions/interaction-reference
+        with:
+          commit: ${{ matrix.costReference }}
+          directory: .tmp/cost
       - if: matrix.browser
         run: |
           node -p "'PLAYWRIGHT_BROWSERS_PATH='+require('node:path').join(process.env.RUNNER_TEMP,'browsers')" >> "$GITHUB_ENV"
@@ -131,6 +127,10 @@ jobs:
         env:
           FILES: ${{ matrix.files }}
           PERF_MODE: compare
+          PERF_REFERENCE_ENTRY: ${{ steps.installed.outputs.reference || steps.timing.outputs.entry }}
+          PERF_CANDIDATE_ENTRY: ${{ steps.installed.outputs.candidate }}
+          PERF_SUBMIT_REFERENCE_ENTRY: ${{ steps.submit.outputs.entry }}
+          PERF_COST_REFERENCE_ENTRY: ${{ steps.cost.outputs.entry }}
           PERF_PROFILE: ${{ matrix.name }}
           PERF_SAMPLES_DIR: ${{ runner.temp }}/interaction
           PERF_METRICS_DIR: ${{ runner.temp }}/nightly-metrics

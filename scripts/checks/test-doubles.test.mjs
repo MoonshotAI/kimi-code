@@ -103,6 +103,10 @@ await test('a hand-written Remote Control relay counts everywhere except the tun
       file: 'apps/desktop/tests/main/remote-control.test.ts',
       text: "const relay = await startRemoteControlRelay();\nexpect(relay.requests().map((r) => r.pathname)).toEqual(['/auth/exchange']);\nexpect(r.cookie).toBe('rc_session=session-1');",
     },
+    {
+      file: 'packages/kap-server/test/uiPlugins.test.ts',
+      text: "fetch('/api/v1/plugins/sample/net:fetch', { body: JSON.stringify({ url: 'https://api.example.com', body_base64: 'AQID' }) });",
+    },
   ]);
   assert.deepEqual(counts['remote-control-relay-stub'], { 'packages/kap-server/test/remoteControl.test.ts': 4 });
   for (const reason of REMOTE_CONTROL_CLIENT_PROTOCOL_TESTS.values()) assert.ok(reason.length > 0);
@@ -261,7 +265,7 @@ await test('unified service rules cover helpers, examples and harnesses outside 
 });
 
 await test('the bare JSON, SSE and aliases used by old model servers are caught', () => {
-  const file = 'packages/agent-core-v2/test/agent/media/mediaResolver.test.ts';
+  const file = 'packages/agent-core-v2/test/features/media/mediaResolver.test.ts';
   for (const text of [
     "Response.json({ object: 'chat.completion', choices: [] })",
     'new Response(`{"object":"chat.completion"}`)',

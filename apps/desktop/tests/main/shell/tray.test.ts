@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import type { MenuItemConstructorOptions } from 'electron';
@@ -69,6 +70,12 @@ describe('trayIconPath', () => {
     expect(
       trayIconPath({ platform: 'linux', isPackaged: false, resourcesPath: '/res', appPath: '/repo' }),
     ).toBe(join('/repo', 'build', 'tray.png'));
+  });
+
+  it.each(['', '@2x'])('does not ship the macOS template image as the Linux icon (%s)', (scale) => {
+    const read = (name: string) => readFileSync(new URL(`../../../build/${name}${scale}.png`, import.meta.url));
+
+    expect(read('tray').equals(read('trayTemplate'))).toBe(false);
   });
 
   it('resolves under resourcesPath (extraResources) when packaged', () => {
@@ -195,6 +202,27 @@ describe('trayAttentionSummary', () => {
 
   it('is empty when nothing pends (no menu header, plain tooltip)', () => {
     expect(trayAttentionSummary(attention(), 'zh')).toBe('');
+  });
+
+  it('keeps the menu bar title and Dock badge equal to the sum of the tooltip summary parts', () => {
+    const value = attention({
+      unread: 1,
+      approvals: 2,
+      questions: 1,
+      items: [
+        { sessionId: 's1', title: '跑完了没看', unread: true, approvals: 0, questions: 0 },
+        { sessionId: 's2', title: '等待授权', unread: false, approvals: 2, questions: 0 },
+        { sessionId: 's3', title: '等待回答', unread: false, approvals: 0, questions: 1 },
+      ],
+    });
+    const itemSum = value.items.reduce(
+      (sum, item) => sum + (item.unread ? 1 : 0) + item.approvals + item.questions,
+      0,
+    );
+    expect(trayAttentionSummary(value, 'zh')).toBe('1 条未读 · 2 个待批准 · 1 个待回答');
+    expect(trayAttentionTitle(value)).toBe(String(itemSum));
+    expect(dockBadgeText(value)).toBe(String(itemSum));
+    expect(trayAttentionItemLabel(value.items[2]!, 'zh')).toBe('等待回答 · 1 待回答');
   });
 });
 

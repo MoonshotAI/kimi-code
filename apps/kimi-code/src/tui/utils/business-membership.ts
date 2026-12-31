@@ -1,6 +1,7 @@
 import {
   activeBusinessWorkspaceName,
   BusinessMembershipRevokedError,
+  formatBusinessWorkspaceName,
   OAuthWorkspaceSwitchError,
 } from '@moonshot-ai/kimi-code-account';
 import {
@@ -8,6 +9,8 @@ import {
   isBusinessMembershipRevokedCode,
   type ManagedAccountProfile,
 } from '@moonshot-ai/kimi-code-sdk/lite';
+
+import { t } from '#/tui/i18n';
 
 import type { ManagedWorkspaceSummary } from '../types';
 
@@ -41,14 +44,28 @@ function trimmedNonEmpty(value: string | undefined): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+export function businessWorkspaceLabel(name: string): string {
+  return t({ en: formatBusinessWorkspaceName(name), zh: trimmedNonEmpty(name) ?? '未设置' });
+}
+
+function statusWorkspaceLine(
+  profile: ManagedAccountProfile,
+  workspaceName: string | undefined,
+): string | undefined {
+  const { nickname, statusWorkspaceLine: line, workspaces } = profile;
+  if (line === undefined) return undefined;
+  const inBusiness = workspaces.some((entry) => entry.current && entry.kind === 'business');
+  const label = workspaceName ?? (inBusiness ? '未设置' : '个人空间');
+  return t({ en: line, zh: nickname ? `${nickname} · ${label}` : label });
+}
+
 export function toManagedWorkspaceSummary(profile: ManagedAccountProfile): ManagedWorkspaceSummary {
   const workspaceName = activeBusinessWorkspaceName(profile);
+  const line = statusWorkspaceLine(profile, workspaceName);
   return {
     hasBusinessWorkspace: profile.hasBusinessWorkspace,
     ...(workspaceName !== undefined ? { workspaceName } : {}),
-    ...(profile.statusWorkspaceLine !== undefined
-      ? { statusWorkspaceLine: profile.statusWorkspaceLine }
-      : {}),
+    ...(line !== undefined ? { statusWorkspaceLine: line } : {}),
     ...(profile.planLabel !== undefined ? { planLabel: profile.planLabel } : {}),
   };
 }
@@ -97,8 +114,14 @@ export function isBusinessMembershipRevokedError(error: unknown, message: string
 }
 
 export function formatCliBusinessMembershipRevokedMessage(workspaceName?: string): string {
-  const target = trimmedNonEmpty(workspaceName) ?? FALLBACK_BUSINESS_WORKSPACE_NAME;
-  return `You have been removed from ${target}. Run /login to sign in to another workspace, or contact your workspace administrator.`;
+  const name = trimmedNonEmpty(workspaceName);
+  return t({
+    en: `You have been removed from ${name ?? FALLBACK_BUSINESS_WORKSPACE_NAME}. Run /login to sign in to another workspace, or contact your workspace administrator.`,
+    zh:
+      name === undefined
+        ? '你已被移出企业空间。运行 /login 登录其他工作空间，或联系企业管理员。'
+        : `你已被移出「${name}」。运行 /login 登录其他工作空间，或联系企业管理员。`,
+  });
 }
 
 export function revokeCliBusinessMembership(

@@ -11,7 +11,7 @@ import type { AgentLLMRequestSource } from '#/features/usage/agent/usage';
 import type { LlmOutcome, LlmRunEvent } from '@moonshot-ai/core/llm/response';
 import { errorFromLlmMessage } from '#/features/providerCatalog/catalog/errors';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { subscribeLegacyTurnEvents } from '#/agent/loop/legacyTurnEventProjector';
+import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IEventBus } from '#/app/event/eventBus';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import type { ILogger as Logger, LogPayload } from '#/_base/log/log';
@@ -187,6 +187,22 @@ describe('LLMRequester service migration coverage', () => {
 
       await requestCore(llmRequester);
 
+      expect((model().request(0).body as { thinking: unknown }).thinking).toEqual({ type: 'enabled', effort: 'high', keep: 'all' });
+    });
+
+    it('sends no effort to a thinking model that offers no levels, such as K2.7 Code Highspeed', async () => {
+      await ctx.dispose();
+      ctx = await openTestAgent({ model: model() });
+      model().script(say('ok'));
+      llmRequester = ctx.get(IAgentLoopService);
+      ctx.configure({
+        provider: { type: 'kimi', apiKey: 'test-key', baseUrl: 'https://api.kimi.com/coding/v1', model: 'kimi-for-coding-highspeed' },
+        modelCapabilities: { image_in: false, video_in: false, audio_in: false, thinking: true, tool_use: true, maxContextSize: 262_144 },
+      });
+      ctx.get(IAgentLoopService).update({ thinkingLevel: 'high' });
+
+      await requestCore(llmRequester);
+
       expect((model().request(0).body as { thinking: unknown }).thinking).toEqual({ type: 'enabled', keep: 'all' });
     });
 
@@ -208,7 +224,7 @@ describe('LLMRequester service migration coverage', () => {
       });
       const profile = ctx.get(IAgentLoopService);
       profile.update({ thinkingLevel: 'high' });
-      expect(profile.data().thinkingLevel).toBe('on');
+      expect(profile.data().thinkingLevel).toBe('high');
       expect(profile.resolveModelContext().thinkingLevel).toBe('max');
 
       await requestCore(llmRequester);
@@ -356,13 +372,25 @@ describe('LLMRequester service migration coverage', () => {
 
     it('preserves indexed tool-call deltas through AgentLoopService protocol events', async () => {
       const deltas: Array<Record<string, unknown>> = [];
-      subscribeLegacyTurnEvents(ctx.get(IEventBus), {
-        agentId: 'main',
-        onEvent: (event) => {
-          if (event.type !== 'tool.call.delta') return;
-          const { type: _type, ...fields } = event;
-          deltas.push(fields);
-        },
+      onLoopEvent(ctx.get(IEventBus), 'llm.delta.part', ({ turnId, part }, envelope) => {
+        if (part.type === 'function') {
+          deltas.push({
+            time: envelope.time,
+            agentId: envelope.agentId,
+            turnId,
+            toolCallId: part.id,
+            ...(part.name === undefined ? {} : { name: part.name }),
+            ...((part.arguments === undefined || part.arguments === null) ? {} : { argumentsPart: part.arguments }),
+          });
+        } else if (part.type === 'tool_call_part' && part.toolCallId !== undefined) {
+          deltas.push({
+            time: envelope.time,
+            agentId: envelope.agentId,
+            turnId,
+            toolCallId: part.toolCallId,
+            ...((part.argumentsPart === undefined || part.argumentsPart === null) ? {} : { argumentsPart: part.argumentsPart }),
+          });
+        }
       });
       await ctx.rpc.setPermission({ mode: 'auto' });
       await ctx.rpc.registerTool({
@@ -592,7 +620,7 @@ describe('LLMRequester service migration coverage', () => {
         requestCore(llmRequester, { onEvent: (event) => events.push(event) }, onPart),
       );
 
-      expect(events.find((event) => event.type === 'llm.requested')).toHaveProperty('maxTokens', 384_000);
+      expect(events.find((event) => event.type === 'llm.requested')).toHaveProperty('maxOutputTokens', 384_000);
       expect((model().request(0).body as { max_tokens: number }).max_tokens).toBe(131_072);
       expect(parts).toContainEqual({ type: 'text', text: 'timed' });
       expect(finish).toMatchObject({

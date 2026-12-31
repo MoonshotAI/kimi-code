@@ -32,6 +32,9 @@ import {
   type ClientKind,
   type WorktreeCreateEvent,
 } from '#/index';
+import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
+import type { LoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
+import type { Message as LoopMessage } from '@moonshot-ai/core/llm/message';
 import { foldAgentWireReplay } from '#/v2/resume-replay';
 import {
   drainQueryStoreDisposals,
@@ -69,9 +72,10 @@ import {
   WorktreeErrors,
   APIProviderRateLimitError,
   APIStatusError,
+  type PromptOrigin,
 } from '@moonshot-ai/agent-core-v2';
 
-import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
+import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/features/media/sessionMediaStore';
 import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
 import { AGENT_WIRE_RECORD_KEY } from '@moonshot-ai/agent-core-v2/wire/record';
 import { CapabilityService } from '@moonshot-ai/agent-core-v2/app/capability/capabilityService';
@@ -445,7 +449,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     tempDirs.push(homeDir, workDir);
     const agentFile = join(homeDir, 'reviewer.md');
     await writeFile(agentFile, '---\nname: print-reviewer\ndescription: Reviews code.\n---\n\nReview the project.\n');
-    await writeFile(join(homeDir, 'config.toml'), runtimeConfigToml('/remote/work'));
+    await writeFile(join(homeDir, 'config.toml'), (runtimeConfigToml('/remote/work') + '\n[prompt_prediction]\nenabled = false\n'));
     const client = new SDKRpcClientV2({
       homeDir,
       identity: TEST_IDENTITY,
@@ -482,8 +486,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     await mkdir(subdir);
     await writeFile(join(subdir, 'reviewer.md'), agentFile('subdir-reviewer'));
     await writeFile(
-      join(homeDir, 'config.toml'),
-      `extra_skill_dirs = ["team-skills"]\nextra_agent_dirs = ["team-agents"]\n${runtimeConfigToml('/remote/work')}`,
+      join(homeDir, 'config.toml'), (`extra_skill_dirs = ["team-skills"]\nextra_agent_dirs = ["team-agents"]\n${runtimeConfigToml('/remote/work')}` + '\n[prompt_prediction]\nenabled = false\n'),
     );
     const client = new SDKRpcClientV2({
       homeDir,
@@ -602,7 +605,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', 'false');
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
     tempDirs.push(homeDir);
-    await writeFile(join(homeDir, 'config.toml'), runtimeConfigToml(options.defaultCwd ?? '/remote/work'), 'utf-8');
+    await writeFile(join(homeDir, 'config.toml'), (runtimeConfigToml(options.defaultCwd ?? '/remote/work') + '\n[prompt_prediction]\nenabled = false\n'), 'utf-8');
     const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
     const harness = new KimiHarness(client, {
       identity: client.identity,
@@ -637,7 +640,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-invalid-env-work-'));
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-invalid-env-home-'));
     tempDirs.push(workDir, homeDir);
-    await writeFile(join(homeDir, 'config.toml'), config, 'utf-8');
+    await writeFile(join(homeDir, 'config.toml'), (config + '\n[prompt_prediction]\nenabled = false\n'), 'utf-8');
     const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
     const harness = new KimiHarness(client, {
       identity: client.identity,
@@ -708,7 +711,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     }
   });
 
-  it('keeps remote AGENTS.md change notifications on the session workdir across reloads', async () => {
+  it('keeps remote AGENTS.md context reminders on the session workdir across reloads', async () => {
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-agents-local-'));
     const remoteDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-agents-remote-'));
     const remoteHome = await mkdtemp(join(tmpdir(), 'kimi-sdk-agents-home-'));
@@ -727,27 +730,53 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       const main = () => getLiveSessionById(client.engineAccessor, session.id)!.accessor
         .get(IAgentLifecycleService)
         .handleOf(MAIN_AGENT_ID)!;
-      const changeMessages = () => main().accessor.get(IAgentLoopService).history()
-        .filter((message) => message.origin?.kind === 'injection' && message.origin.variant === 'agents_md_change')
-        .map((message) => message.content.map((part) => part.type === 'text' ? part.text : '').join(''));
+      const contextMessages = () => main().accessor.get(IAgentLoopService).messages()
+        .filter((message) => {
+          const origin = message.attributes?.origin as PromptOrigin | undefined;
+          return origin?.kind === 'injection' && origin.variant === 'agents_md_context';
+        })
+        .map((message) => message.content.map((part) => (part.type === 'text' ? part.text : '')).join(''));
       const prompt = main().accessor.get(IAgentLoopService).getSystemPrompt();
-      expect(prompt).toContain('remote v1');
-      expect(prompt).toContain('local personal');
+      expect(prompt).not.toContain('remote v1');
+      expect(prompt).not.toContain('local personal');
       expect(prompt).not.toContain('local project');
       expect(prompt).not.toContain('remote personal');
 
+      await runLoopStepHooks(main().accessor.get(IAgentLoopService));
+      const initialContext = contextMessages();
+      expect(initialContext).toHaveLength(1);
+      expect(initialContext[0]).toContain('remote v1');
+      expect(initialContext[0]).not.toContain('local project');
+
       await harness.reloadSession({ id: session.id });
-      expect(changeMessages()).toEqual([]);
+      expect(
+        main().accessor.get(IAgentLoopService).messages()
+          .filter((m) => {
+            const origin = m.attributes?.origin as PromptOrigin | undefined;
+            return origin?.kind === 'injection' && origin.variant === 'agents_md_change';
+          }),
+      ).toHaveLength(0);
 
       await writeFile(remoteAgentsMd, 'remote v2');
       await harness.reloadSession({ id: session.id });
-      main().accessor.get(IAgentLoopService).flushReminders();
-      expect(changeMessages()).toHaveLength(1);
-      const message = changeMessages()[0]!;
-      expect(message).toContain(`- ${slashPathOf(remoteAgentsMd)}\n`);
-      expect(message).not.toContain('(deleted)');
-      expect(message).not.toContain(slashPathOf(join(workDir, 'AGENTS.md')));
-      expect(message).not.toContain(slashPathOf(remotePersonalAgentsMd));
+      await runLoopStepHooks(main().accessor.get(IAgentLoopService));
+      const updated = contextMessages().at(-1)!;
+      expect(updated).toContain('AGENTS.md file(s) may have changed. Read them for the latest instructions:');
+      expect(updated).toContain(`- ${slashPathOf(remoteAgentsMd)}`);
+      expect(updated).not.toContain('remote v2');
+      expect(updated).not.toContain('remote v1');
+      expect(updated).not.toContain(slashPathOf(join(workDir, 'AGENTS.md')));
+
+      const countAfterUpdate = contextMessages().length;
+      await runLoopStepHooks(main().accessor.get(IAgentLoopService));
+      expect(contextMessages()).toHaveLength(countAfterUpdate);
+      expect(
+        main().accessor.get(IAgentLoopService).messages()
+          .filter((m) => {
+            const origin = m.attributes?.origin as PromptOrigin | undefined;
+            return origin?.kind === 'injection' && origin.variant === 'agents_md_change';
+          }),
+      ).toHaveLength(0);
     } finally {
       await provider.dispose(); await harness.close();
     }
@@ -792,7 +821,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     const remoteDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-tel-remote-'));
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-tel-remote-home-'));
     tempDirs.push(remoteDir, homeDir);
-    await writeFile(join(homeDir, 'config.toml'), runtimeConfigToml(remoteDir), 'utf-8');
+    await writeFile(join(homeDir, 'config.toml'), (runtimeConfigToml(remoteDir) + '\n[prompt_prediction]\nenabled = false\n'), 'utf-8');
     const { worktree } = await gitWorktreeLayout();
     const records: TelemetryRecord[] = [];
     const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY, telemetry: recordingTelemetry(records) });
@@ -997,6 +1026,13 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       const reference = await session.attachFile(bytes, { name: 'original.png', mimeType: 'image/png' });
       expect(reference).toMatch(/^kimi-file:\/\/f_attachment_/);
       expect(await read(session.id, reference)).toEqual(bytes);
+      const fileId = reference.slice('kimi-file://'.length);
+      expect(await session.readAttachment(fileId)).toEqual({
+        data: bytes,
+        mimeType: 'image/png',
+        name: 'original.png',
+      });
+      expect(await session.readAttachment('f_attachment_missing')).toBeUndefined();
       const fork = await harness.forkSession({ id: session.id });
       expect(await read(fork.id, reference)).toEqual(bytes);
       await client.engineAccessor.get(IAtomicDocumentStore).set('', 'session_index.jsonl', {
@@ -1013,6 +1049,48 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       expect(getLiveSessionById(client.engineAccessor, restoredFork.id)!.accessor.get(ISessionContext).cwd).toBe(slashPathOf(workDir));
     } finally {
       await provider.dispose(); await harness.close();
+    }
+  });
+
+  it('stores inline data-url prompt and steer media as session attachments instead of wire records', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-inline-media-home-'));
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-inline-media-work-'));
+    tempDirs.push(homeDir, workDir);
+    await writeFile(
+      join(homeDir, 'config.toml'), (`default_model = "acme/vision"\n\n[providers.acme]\ntype = "openai"\nbase_url = "https://127.0.0.1:9/v1"\n\n[models."acme/vision"]\nprovider = "acme"\nmodel = "vision-wire"\nmax_context_size = 100000\ncapabilities = ["image_in"]\n` + '\n[prompt_prediction]\nenabled = false\n'),
+    );
+    const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
+    const model = createFakeModel();
+    model.route('prompt', () => true).script(say('seen'), say('steered'));
+    const fetchStub = vi.spyOn(globalThis, 'fetch').mockImplementation(model.fetch);
+    const encodePng = (fill: number): string =>
+      Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        Buffer.alloc(8192, fill),
+      ]).toString('base64');
+    const prompted = encodePng(7);
+    const steered = encodePng(9);
+    try {
+      const session = await harness.createSession({ workDir });
+      await session.prompt([
+        { type: 'text', text: 'look at this' },
+        { type: 'image_url', imageUrl: { url: `data:image/png;base64,${prompted}` } },
+      ]);
+      await vi.waitFor(() => expect(model.requests()).toHaveLength(1));
+      await session.steer([{ type: 'image_url', imageUrl: { url: `data:image/png;base64,${steered}` } }]);
+      await vi.waitFor(() => expect(model.requests()).toHaveLength(2));
+      await session.close();
+
+      const wirePath = join(await findSessionDir(homeDir, session.id), 'agents', MAIN_AGENT_ID, 'wire.jsonl');
+      const wire = await readFile(wirePath, 'utf-8');
+      expect(wire).not.toContain(prompted);
+      expect(wire).not.toContain(steered);
+      expect(wire).toContain('kimi-file://f_attachment_');
+      model.verify();
+    } finally {
+      fetchStub.mockRestore();
+      await model.close();
+      await harness.close();
     }
   });
 
@@ -1598,7 +1676,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         expect(typeof feature.env).toBe('string');
         expect(typeof feature.enabled).toBe('boolean');
         expect(typeof feature.active).toBe('boolean');
-        expect(['experimental', 'beta', 'ga']).toContain(feature.stage);
+        expect(['experimental', 'beta', 'canary', 'ga']).toContain(feature.stage);
         expect(['immediate', 'next-session', 'restart']).toContain(feature.effectTiming);
       }
       const betaState = await harness.getExperimentalBetaState();
@@ -1653,8 +1731,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       },
     );
     await writeFile(
-      join(homeDir, 'config.toml'),
-      `
+      join(homeDir, 'config.toml'), (`
 default_model = "stub"
 
 [providers.stub]
@@ -1674,7 +1751,7 @@ base_url = "${titleBaseUrl}"
 [providers."managed:kimi-code".oauth]
 storage = "file"
 key = "${titleOAuthRef.key}"
-`,
+` + '\n[prompt_prediction]\nenabled = false\n'),
       'utf-8',
     );
     kimi.title('Generated title');
@@ -1749,8 +1826,7 @@ key = "${titleOAuthRef.key}"
       },
     );
     await writeFile(
-      join(homeDir, 'config.toml'),
-      `
+      join(homeDir, 'config.toml'), (`
 default_model = "stub"
 
 [providers.stub]
@@ -1770,7 +1846,7 @@ base_url = "${titleBaseUrl}"
 [providers."managed:kimi-code".oauth]
 storage = "file"
 key = "${titleOAuthRef.key}"
-`,
+` + '\n[prompt_prediction]\nenabled = false\n'),
       'utf-8',
     );
     kimi.title('Generated title');
@@ -1978,8 +2054,7 @@ key = "${titleOAuthRef.key}"
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
     tempDirs.push(homeDir, workDir);
     await writeFile(
-      join(homeDir, 'config.toml'),
-      `default_model = "acme/main"\n\n[providers.acme]\ntype = "openai"\nbase_url = "https://127.0.0.1:9/v1"\n\n[models."acme/main"]\nprovider = "acme"\nmodel = "main-wire"\nmax_context_size = 100000\n`,
+      join(homeDir, 'config.toml'), (`default_model = "acme/main"\n\n[providers.acme]\ntype = "openai"\nbase_url = "https://127.0.0.1:9/v1"\n\n[models."acme/main"]\nprovider = "acme"\nmodel = "main-wire"\nmax_context_size = 100000\n` + '\n[prompt_prediction]\nenabled = false\n'),
     );
     const owner = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
     const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
@@ -2143,8 +2218,7 @@ key = "${titleOAuthRef.key}"
       for (const record of legacyRecords) delete record['profileName'];
       await writeFile(legacyWirePath, `${legacyRecords.map((record) => JSON.stringify(record)).join('\n')}\n`);
       await writeFile(
-        join(homeDir, 'config.toml'),
-        `default_model = "acme/old"\n\n[providers.acme]\ntype = "openai"\nbase_url = "https://acme.example.test/v1"\n\n[models."acme/new"]\nprovider = "acme"\nmodel = "new-wire"\nmax_context_size = 100000\n`,
+        join(homeDir, 'config.toml'), (`default_model = "acme/old"\n\n[providers.acme]\ntype = "openai"\nbase_url = "https://acme.example.test/v1"\n\n[models."acme/new"]\nprovider = "acme"\nmodel = "new-wire"\nmax_context_size = 100000\n` + '\n[prompt_prediction]\nenabled = false\n'),
       );
       await client.getConfig({ reload: true });
 
@@ -2207,8 +2281,7 @@ key = "${titleOAuthRef.key}"
       });
       await client.closeSession({ sessionId: 'ses_resume_removed_model' });
       await writeFile(
-        join(homeDir, 'config.toml'),
-        `default_model = "acme/new"\n\n[providers.acme]\ntype = "openai"\nbase_url = "https://acme.example.test/v1"\n\n[models."acme/new"]\nprovider = "acme"\nmodel = "new-wire"\nmax_context_size = 200000\n`,
+        join(homeDir, 'config.toml'), (`default_model = "acme/new"\n\n[providers.acme]\ntype = "openai"\nbase_url = "https://acme.example.test/v1"\n\n[models."acme/new"]\nprovider = "acme"\nmodel = "new-wire"\nmax_context_size = 200000\n` + '\n[prompt_prediction]\nenabled = false\n'),
       );
       await client.getConfig({ reload: true });
 
@@ -2992,7 +3065,7 @@ key = "${titleOAuthRef.key}"
   it('exposes the engine [image] limits on the harness for client-side compression', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-image-limits-'));
     tempDirs.push(homeDir);
-    await writeFile(join(homeDir, 'config.toml'), '[image]\nmax_edge_px = 1200\nread_byte_budget = 65536\n', 'utf-8');
+    await writeFile(join(homeDir, 'config.toml'), ('[image]\nmax_edge_px = 1200\nread_byte_budget = 65536\n' + '\n[prompt_prediction]\nenabled = false\n'), 'utf-8');
     const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
     try {
       await harness.getConfig();
@@ -3099,10 +3172,10 @@ key = "${titleOAuthRef.key}"
         changes.push([...diagnostics.warnings]);
       });
 
-      await writeFile(join(homeDir, 'config.toml'), '[permission]\nrules = "deny everything"\n');
+      await writeFile(join(homeDir, 'config.toml'), ('[permission]\nrules = "deny everything"\n' + '\n[prompt_prediction]\nenabled = false\n'));
       await harness.getConfig({ reload: true });
       await harness.getConfig({ reload: true });
-      await writeFile(join(homeDir, 'config.toml'), '');
+      await writeFile(join(homeDir, 'config.toml'), '\n[prompt_prediction]\nenabled = false\n');
       await harness.getConfig({ reload: true });
 
       await vi.waitFor(() => expect(changes).toHaveLength(2));
@@ -3366,7 +3439,7 @@ key = "${titleOAuthRef.key}"
     }
   });
 
-  it('reloads workspace dirs without duplicating agent reminders', async () => {
+  it('reloads workspace dirs without emitting retired workspace_dirs_change reminders and recovers from failed reload', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
     const extraDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-extra-'));
@@ -3412,21 +3485,31 @@ key = "${titleOAuthRef.key}"
           .handleOf('main')!
           .accessor.get(IAgentLoopService);
         loop.flushReminders();
-        return loop.history();
+        return loop.messages();
       };
       const dirsReminders = () =>
-        context().filter(
-          (message) =>
-            message.origin?.kind === 'injection' &&
-            message.origin.variant === 'workspace_dirs_change',
-        );
-      expect(dirsReminders()).toHaveLength(1);
-      expect(JSON.stringify(dirsReminders()[0])).toContain(`Added directories: ${slashPathOf(extraDir)}.`);
+        context().filter((message) => {
+          const origin = message.attributes?.origin as PromptOrigin | undefined;
+          return origin?.kind === 'injection' && origin.variant === 'workspace_dirs_change';
+        });
+      expect(dirsReminders()).toHaveLength(0);
+      await runLoopStepHooks(
+        getLiveSessionById(client.engineAccessor, 'ses_dirs_reload')!
+          .accessor.get(IAgentLifecycleService)
+          .handleOf('main')!
+          .accessor.get(IAgentLoopService),
+      );
+      const envReminders = context().filter((message) => {
+        const origin = message.attributes?.origin as PromptOrigin | undefined;
+        return origin?.kind === 'injection' && origin.variant === 'environment_snapshot';
+      });
+      expect(envReminders.length).toBeGreaterThan(0);
+      expect(JSON.stringify(envReminders.at(-1))).toContain(slashPathOf(extraDir));
 
       const secondReloadDirs = vi.spyOn(currentProgram().dirs, 'reload');
       await client.reloadSession({ sessionId: 'ses_dirs_reload' });
       expect(secondReloadDirs).toHaveBeenCalledTimes(1);
-      expect(dirsReminders()).toHaveLength(1);
+      expect(dirsReminders()).toHaveLength(0);
 
       const beforeFailure = getLiveSessionById(client.engineAccessor, 'ses_dirs_reload')!;
       const latestProjects = JSON.parse(await readFile(projectsPath, 'utf8')) as {
@@ -3447,13 +3530,33 @@ key = "${titleOAuthRef.key}"
       instructionsReload.mockRestore();
       expect(getLiveSessionById(client.engineAccessor, 'ses_dirs_reload')).toBe(beforeFailure);
       expect(failureReloadDirs).toHaveBeenCalledTimes(1);
-      expect(dirsReminders()).toHaveLength(2);
-      expect(JSON.stringify(dirsReminders().at(-1))).toContain(
-        `Added directories: ${slashPathOf(failureDir)}.`,
-      );
+      expect(dirsReminders()).toHaveLength(0);
 
       await client.reloadSession({ sessionId: 'ses_dirs_reload' });
-      expect(dirsReminders()).toHaveLength(2);
+      expect(dirsReminders()).toHaveLength(0);
+      await runLoopStepHooks(
+        getLiveSessionById(client.engineAccessor, 'ses_dirs_reload')!
+          .accessor.get(IAgentLifecycleService)
+          .handleOf('main')!
+          .accessor.get(IAgentLoopService),
+      );
+      expect(
+        context().filter((message) => {
+          const origin = message.attributes?.origin as PromptOrigin | undefined;
+          return origin?.kind === 'injection' && origin.variant === 'environment_snapshot';
+        }),
+      ).toHaveLength(envReminders.length);
+      const workspaceDirsReminders = context().filter((message) => {
+        const origin = message.attributes?.origin as PromptOrigin | undefined;
+        return origin?.kind === 'injection' && origin.variant === 'workspace_dirs';
+      });
+      expect(workspaceDirsReminders).toHaveLength(1);
+      expect(JSON.stringify(workspaceDirsReminders[0])).toContain(slashPathOf(failureDir));
+      expect(
+        getLiveSessionById(client.engineAccessor, 'ses_dirs_reload')!
+          .accessor.get(ISessionWorkspaceContext)
+          .additionalDirs.map(slashPathOf),
+      ).toEqual([slashPathOf(extraDir), slashPathOf(failureDir)]);
     } finally {
       await client.close();
     }
@@ -3485,17 +3588,17 @@ key = "${titleOAuthRef.key}"
     const { harness } = await makeHarness();
     const { main, worktree } = await gitWorktreeLayout();
     await mkdir(join(main, '.kimi-code'));
-    await writeFile(join(main, '.kimi-code', 'local.toml'), '[workspace]\nadditional_dir = ["../gone"]\n', 'utf-8');
+    await writeFile(join(main, '.kimi-code', 'local.toml'), '[workspace]\nadditional_dir = 1\n', 'utf-8');
     const unhandled = vi.fn();
     process.on('unhandledRejection', unhandled);
     const startInMain = () => harness.createSession({ workDir: main });
     try {
-      await expect(startInMain()).rejects.toThrow('workspace.additional_dir must exist and be a directory');
+      await expect(startInMain()).rejects.toThrow('workspace.additional_dir must be an array of strings');
       expect(await harness.getWorkspaceTrustInfo(worktree)).toMatchObject({ trusted: false, projectRoot: slashPathOf(main) });
       expect(await harness.listWorkspaceSkills(worktree)).not.toEqual([]);
       expect(await harness.getWorkspaceAdditionalDirs(worktree)).toEqual([]);
       expect((await harness.createSession({ workDir: worktree })).workDir).toBe(slashPathOf(worktree));
-      await expect(startInMain()).rejects.toThrow('workspace.additional_dir must exist and be a directory');
+      await expect(startInMain()).rejects.toThrow('workspace.additional_dir must be an array of strings');
     } finally {
       await harness.close();
       process.off('unhandledRejection', unhandled);
@@ -4038,8 +4141,7 @@ describe('SDKRpcClientV2 workspace trust', () => {
     await mkdir(remoteAdditionalDir);
     await mkdir(remoteHomeAdditionalDir);
     await writeFile(
-      join(homeDir, 'config.toml'),
-      `[environments.fake-box]\ntype = "ssh"\nhost = "example.com"\ndefaultCwd = ${JSON.stringify(remoteCwd)}\n`,
+      join(homeDir, 'config.toml'), (`[environments.fake-box]\ntype = "ssh"\nhost = "example.com"\ndefaultCwd = ${JSON.stringify(remoteCwd)}\n` + '\n[prompt_prediction]\nenabled = false\n'),
       'utf8',
     );
     vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', 'false');
@@ -4122,7 +4224,7 @@ describe('SDKRpcClientV2 workspace trust', () => {
     await writeFile(join(main, '.mcp.json'), JSON.stringify({ mcpServers: { server: { command: 'cmd' } } }), 'utf-8');
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-trust-home-'));
     tempDirs.push(homeDir);
-    await writeFile(join(homeDir, 'config.toml'), '[environments.box]\ncommand = "/usr/bin/false"\nargs = []\ndefaultCwd = "/tmp"\n', 'utf8');
+    await writeFile(join(homeDir, 'config.toml'), ('[environments.box]\ncommand = "/usr/bin/false"\nargs = []\ndefaultCwd = "/tmp"\n' + '\n[prompt_prediction]\nenabled = false\n'), 'utf8');
     const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
     try {
       const info = await client.getWorkspaceTrustInfo(worktree, options);
@@ -4454,6 +4556,37 @@ describe('SDKRpcClientV2 workspace trust', () => {
     }
   });
 
+  it('discloses available project directories and reports missing paths by source across reload', async () => {
+    const { harness } = await makeHarness();
+    const { main } = await gitWorktreeLayout();
+    const kept = join(main, '../kept');
+    const gone = join(main, '../gone');
+    const saved = join(main, '../saved');
+    await mkdir(kept);
+    await mkdir(saved);
+    await mkdir(join(main, '.kimi-code'));
+    await writeFile(join(main, '.kimi-code/local.toml'), '[workspace]\nadditional_dir = ["../gone", "../kept"]\n');
+    try {
+      expect((await harness.getWorkspaceTrustInfo(main)).gatedAdditionalDirs).toEqual([await realpath(kept)]);
+      const { id } = await harness.createSession({ workDir: main, additionalDirs: [saved] });
+      await harness.closeSession(id);
+      await rm(saved, { recursive: true });
+      const resumed = await harness.resumeSession({ id });
+      expect(await resumed.getSessionWarnings()).toMatchObject([{
+        code: 'additional-dirs-missing',
+        details: { project_paths: [slashPathOf(gone)], session_paths: [slashPathOf(saved)] },
+      }]);
+      await mkdir(gone);
+      await resumed.reloadSession();
+      expect(await harness.getWorkspaceAdditionalDirs(main)).toEqual([slashPathOf(gone), slashPathOf(kept)]);
+      expect(await resumed.getSessionWarnings()).toMatchObject([{
+        details: { project_paths: [], session_paths: [slashPathOf(saved)] },
+      }]);
+    } finally {
+      await harness.close();
+    }
+  });
+
   it('keeps the directories of a session across resume and reload, and warns about one that is gone', async () => {
     const { harness } = await makeHarness();
     const { main } = await gitWorktreeLayout();
@@ -4472,6 +4605,7 @@ describe('SDKRpcClientV2 workspace trust', () => {
       expect(resumed.summary?.additionalDirs).toEqual([slashPathOf(kept)]);
       expect(await resumed.getSessionWarnings()).toContainEqual({
         code: 'additional-dirs-missing',
+        details: { project_paths: [], session_paths: [slashPathOf(gone)] },
         message: expect.stringContaining(slashPathOf(gone)),
         severity: 'warning',
       });
@@ -4788,7 +4922,7 @@ describe('SDKRpcClientV2 MCP servers of a working directory', () => {
   async function makeClient(config = ''): Promise<SDKRpcClientV2> {
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
     tempDirs.push(homeDir);
-    await writeFile(join(homeDir, 'config.toml'), config, 'utf-8');
+    await writeFile(join(homeDir, 'config.toml'), (config + '\n[prompt_prediction]\nenabled = false\n'), 'utf-8');
     return new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
   }
 
@@ -5105,6 +5239,34 @@ describe('foldAgentWireReplay', () => {
     );
     const folded = await foldAgentWireReplay(truncatedTail);
     expect(folded.replay).toEqual([{ type: 'permission_updated', mode: 'auto', time: 2 }]);
+  });
+
+  it('reads full journals incrementally across chunk boundaries', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-fold-'));
+    tempDirs.push(dir);
+    const wirePath = join(dir, 'large.jsonl');
+    const text = 'x'.repeat(2 * 1024 * 1024 + 17);
+    await writeFile(
+      wirePath,
+      '{"type":"metadata","protocol_version":"1.5","created_at":1}\n' +
+        JSON.stringify({
+          type: 'context.append_message',
+          message: { role: 'user', content: [{ type: 'text', text }] },
+          time: 2,
+        }) +
+        '\r\n' +
+        '{"type":"permission.set_mode","mode":"auto","time":3}',
+      'utf-8',
+    );
+
+    const folded = await foldAgentWireReplay(wirePath);
+
+    expect(folded.warning).toBeUndefined();
+    expect(folded.replay[0]).toMatchObject({
+      type: 'message',
+      message: { role: 'user', content: [{ type: 'text', text }] },
+    });
+    expect(folded.replay[1]).toEqual({ type: 'permission_updated', mode: 'auto', time: 3 });
   });
 
   it('preserves valid history and reports corrupt records in the middle of a journal', async () => {
@@ -5581,7 +5743,9 @@ describe('foldAgentWireReplay turn limiting', () => {
       },
     ];
     let time = 100;
+    let undoBaseLine = 0;
     for (let index = 0; index < 15; index++) {
+      if (index === 12) undoBaseLine = records.length;
       records.push({
         type: 'turn.prompt',
         agentId: 'main',
@@ -5636,8 +5800,11 @@ describe('foldAgentWireReplay turn limiting', () => {
         );
       }
       if (index === 12) {
+        const legacyUndoLine = records.length + 2;
         records.push(
+          { type: 'agent.switched', branch: 'b-rich', reason: 'undo', base: { branch: 'main', line: undoBaseLine }, turns: 1, legacyUndoLine, time: time++ },
           { type: 'context.undo', count: 1, time: time++ },
+          { type: 'context.undone', turns: 1, fromTurnId: 12, time: time++ },
           appendUser('post-undo note', time++, { kind: 'injection', variant: 'x' }),
           { type: 'forked', time: time++ },
         );
@@ -5690,7 +5857,9 @@ describe('foldAgentWireReplay turn limiting', () => {
       { type: 'metadata', protocol_version: '1.5', created_at: 1 },
     ];
     let time = 100;
+    let undoBaseLine = 0;
     for (let index = 0; index < 14; index++) {
+      if (index === 13) undoBaseLine = records.length;
       records.push(...turnRecords(index, time));
       time += 10;
     }
@@ -5707,7 +5876,9 @@ describe('foldAgentWireReplay turn limiting', () => {
     );
     time += 10;
     records.push(
+      { type: 'agent.switched', branch: 'b-undo', reason: 'undo', base: { branch: 'main', line: undoBaseLine }, turns: 2, legacyUndoLine: records.length + 2, time: time++ },
       { type: 'context.undo', count: 2, time: time++ },
+      { type: 'context.undone', turns: 2, fromTurnId: 13, time: time++ },
       { type: 'turn.prompt', turnId: 7, input: [{ type: 'text', text: 'persistent' }], origin: { kind: 'user' }, time: time++ },
       appendUser('persistent', time++, { kind: 'user' }),
       { type: 'turn.ended', turnId: 7, reason: 'completed', time: time++ },
@@ -5861,6 +6032,101 @@ describe('foldAgentWireReplay turn limiting', () => {
       toolStore: {},
     });
   });
+
+  it('ignores unpaired context.undo consistently', async () => {
+    const records: Record<string, unknown>[] = [
+      { type: 'metadata', protocol_version: '1.5', created_at: 1 },
+      ...turnRecords(0, 10),
+      ...turnRecords(1, 20),
+      { type: 'context.undo', count: 1, time: 30 },
+    ];
+    const wirePath = await writeWire(records);
+    const folded = await foldAgentWireReplay(wirePath);
+    const userMessages = folded.replay.filter((record) => record.type === 'message' && record.message.role === 'user');
+    expect(userMessages).toHaveLength(2);
+    expect(folded.userTurnCount).toBeUndefined();
+  });
+
+  it('does not deadlock deferred records after a bare historical assistant tool call without an active step', async () => {
+    const records: Record<string, unknown>[] = [
+      { type: 'metadata', protocol_version: '1.5', created_at: 1 },
+      {
+        type: 'context.append_message',
+        agentId: 'main',
+        message: {
+          role: 'assistant',
+          content: [{ type: 'text', text: 'calling tool' }],
+          toolCalls: [{ id: 'orphan-call', name: 'Read', arguments: '{"path":"a.txt"}' }],
+        },
+        time: 10,
+      },
+      { type: 'turn.prompt', agentId: 'main', turnId: 1, promptId: 'p1', trigger: 'normal', input: [{ type: 'text', text: 'next' }], time: 20 },
+      appendUser('next', 21, { kind: 'user' }),
+      { type: 'turn.ended', agentId: 'main', turnId: 1, reason: 'completed', time: 22 },
+      { type: 'turn.prompt', agentId: 'main', turnId: 2, promptId: 'p2', trigger: 'normal', input: [{ type: 'text', text: 'after' }], time: 30 },
+      appendUser('after', 31, { kind: 'user' }),
+      { type: 'turn.ended', agentId: 'main', turnId: 2, reason: 'completed', time: 32 },
+    ];
+    const wirePath = await writeWire(records);
+    const folded = await foldAgentWireReplay(wirePath);
+    expect(folded.replay.map((record) => record.type === 'message' ? record.message.role : record.type)).toEqual([
+      'assistant',
+      'user',
+      'turn_ended',
+      'user',
+      'turn_ended',
+    ]);
+  });
+
+  it('preserves serialized KimiErrorPayload code on failed turn_ended records', async () => {
+    const records: Record<string, unknown>[] = [
+      { type: 'metadata', protocol_version: '1.5', created_at: 1 },
+      { type: 'turn.prompt', agentId: 'main', turnId: 0, promptId: 'p0', trigger: 'normal', input: [{ type: 'text', text: 'go' }], time: 10 },
+      appendUser('go', 11, { kind: 'user' }),
+      {
+        type: 'turn.ended',
+        agentId: 'main',
+        turnId: 0,
+        reason: 'failed',
+        error: {
+          code: 'provider.rate_limit',
+          message: 'Too many requests',
+          name: 'APIProviderRateLimitError',
+          details: { statusCode: 429 },
+          retryable: true,
+        },
+        time: 12,
+      },
+    ];
+    const wirePath = await writeWire(records);
+    const folded = await foldAgentWireReplay(wirePath);
+    const ended = folded.replay.find((record) => record.type === 'turn_ended');
+    expect(ended).toMatchObject({
+      type: 'turn_ended',
+      turnId: 0,
+      reason: 'failed',
+      error: {
+        code: 'provider.rate_limit',
+        message: 'Too many requests',
+        name: 'APIProviderRateLimitError',
+        details: { statusCode: 429 },
+        retryable: true,
+      },
+    });
+  });
+
+  it('suppresses turn_ended replay records for unrecorded empty-promptIds turn.ended entries while keeping user-owned blocked turns', async () => {
+    const records: Record<string, unknown>[] = [
+      { type: 'metadata', protocol_version: '1.5', created_at: 1 },
+      { type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'blocked', promptIds: [], time: 10 },
+      { type: 'turn.ended', agentId: 'main', turnId: 1, reason: 'blocked', promptIds: ['p1'], time: 20 },
+    ];
+    const wirePath = await writeWire(records);
+    const folded = await foldAgentWireReplay(wirePath);
+    expect(folded.replay.filter((record) => record.type === 'turn_ended')).toEqual([
+      expect.objectContaining({ type: 'turn_ended', turnId: 1, reason: 'blocked' }),
+    ]);
+  });
 });
 
 describe('SDKRpcClientV2 engine telemetry', () => {
@@ -5890,7 +6156,7 @@ describe('SDKRpcClientV2 engine telemetry', () => {
     tempDirs.push(homeDir);
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-tel-off-work-'));
     tempDirs.push(workDir);
-    await writeFile(join(homeDir, 'config.toml'), 'telemetry = false\n', 'utf-8');
+    await writeFile(join(homeDir, 'config.toml'), ('telemetry = false\n' + '\n[prompt_prediction]\nenabled = false\n'), 'utf-8');
     const records: TelemetryRecord[] = [];
     const harness = createKimiHarness({
       homeDir,
@@ -5913,8 +6179,7 @@ describe('SDKRpcClientV2 engine telemetry', () => {
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-tel-flags-work-'));
     tempDirs.push(workDir);
     await writeFile(
-      join(homeDir, 'config.toml'),
-      '[experimental]\nprompt_prediction = true\nauto_review = true\n',
+      join(homeDir, 'config.toml'), ('[experimental]\nauto_review = true\n' + '\n[prompt_prediction]\nenabled = false\n'),
       'utf-8',
     );
     const records: TelemetryRecord[] = [];
@@ -5941,7 +6206,7 @@ describe('SDKRpcClientV2 engine telemetry', () => {
       });
       for (const record of started) {
         const flags = String(record.properties?.['experimental_flags'] ?? '').split(',');
-        expect(flags).toContain('prompt_prediction');
+        expect(flags).not.toContain('prompt_prediction');
         expect(flags).toContain('auto_review');
         expect(flags).not.toContain('notify_user');
       }
@@ -6331,7 +6596,7 @@ describe('KimiHarness worktrees', () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-wt-cfg-home-'));
     const repo = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-wt-cfg-repo-'));
     tempDirs.push(homeDir, repo);
-    await writeFile(join(homeDir, 'config.toml'), '[experimental]\nworktree = true\n');
+    await writeFile(join(homeDir, 'config.toml'), ('[experimental]\nworktree = true\n' + '\n[prompt_prediction]\nenabled = false\n'));
     await git(repo, 'init', '-q', '-b', 'main');
     await git(repo, 'config', 'user.email', 'test@example.com');
     await git(repo, 'config', 'user.name', 'Test');
@@ -6357,3 +6622,26 @@ describe('KimiHarness worktrees', () => {
     }
   });
 });
+
+async function runLoopStepHooks(loop: IAgentLoopService): Promise<void> {
+  const registry = Reflect.get(loop, 'loopHooks') as LoopHookRegistry;
+  const appended: LoopMessage[] = [];
+  await runStepStarting(
+    registry.hook,
+    {
+      turnId: 0,
+      step: 1,
+      messages: loop.rawHistory(),
+      profile: { systemPrompt: loop.getSystemPrompt() },
+      append: (message) => {
+        appended.push(message);
+      },
+    },
+    new AbortController().signal,
+  );
+  if (appended.length > 0) {
+    loop.remind(...appended);
+    loop.flushReminders();
+  }
+  loop.flushReminders();
+}

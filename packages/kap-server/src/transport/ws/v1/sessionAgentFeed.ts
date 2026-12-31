@@ -3,7 +3,7 @@ import {
   IAgentTodoService,
   IEventBus,
   MAIN_AGENT_ID,
-  onCoreLoopEvent,
+  onLoopEvent,
   type IAgentLifecycleService,
   type IAgentScopeHandle,
   type IDisposable,
@@ -152,24 +152,17 @@ class AgentWatch implements IDisposable {
     if (bus !== undefined) {
       for (const type of TURN_EVENT_TYPES) {
         this.subscriptions.push(
-          onCoreLoopEvent(bus, type, () => {
+          onLoopEvent(bus, type, () => {
             this.schedule();
           }),
         );
       }
       this.subscriptions.push(
-        onCoreLoopEvent(bus, 'prompt.canceled', (event) => {
+        onLoopEvent(bus, 'prompt.canceled', (event) => {
           if (event.canceled) {
             this.canceledPromptIds.add(event.promptId);
             this.schedule();
           }
-          if (event.startingTurnId === undefined) return;
-          const loop = optionalService(this.handle, IAgentLoopService)?.loop;
-          if (loop === undefined) return;
-          void loop.waitForIdle().then(
-            () => this.schedule(),
-            () => this.schedule(),
-          );
         }),
       );
       for (const type of STATE_EVENT_TYPES) {
@@ -188,7 +181,15 @@ class AgentWatch implements IDisposable {
         }),
       );
     }
-    const loop = optionalService(handle, IAgentLoopService)?.loop;
+    const loopService = optionalService(handle, IAgentLoopService);
+    if (typeof loopService?.onDidChangeQueuedSteers === 'function') {
+      this.subscriptions.push(
+        loopService.onDidChangeQueuedSteers(() => {
+          this.schedule();
+        }),
+      );
+    }
+    const loop = loopService?.loop;
     if (loop !== undefined && typeof loop.onDidChangeQueue === 'function') {
       this.subscriptions.push({
         dispose: loop.onDidChangeQueue(() => {

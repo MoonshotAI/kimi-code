@@ -1,4 +1,5 @@
-import type { HostUiCapability, ContentPart, ClientKind } from '@moonshot-ai/agent-core-v2';
+import type { HostUiCapability, ClientKind } from '@moonshot-ai/agent-core-v2';
+import type { ContentPart } from './v1-dto';
 import type {
   ExportSessionManifest,
   ShellEnvironment,
@@ -165,7 +166,7 @@ export interface GetCronTasksResult {
 export type { KimiHostIdentity, OAuthRefreshOutcome };
 export type { HostUiCapability };
 export type { TelemetryClient, TelemetryContextPatch, TelemetryProperties };
-export type { ContentPart, Role, ThinkingEffort, ToolCall } from '@moonshot-ai/agent-core-v2';
+export type { ContentPart, Role, ThinkingEffort, ToolCall } from './v1-dto';
 export type { AgentCommandInfo } from '@moonshot-ai/agent-core-v2/agent/command/agentCommand';
 
 export type { PermissionMode };
@@ -304,6 +305,13 @@ export interface UploadFileOptions {
   readonly mimeType?: string;
   /** Optional daemon-side TTL for staging uploads. */
   readonly expiresInSec?: number;
+}
+
+/** Bytes and metadata of one attachment stored in a session's media store. */
+export interface SessionAttachmentContent {
+  readonly data: Uint8Array;
+  readonly mimeType: string;
+  readonly name: string;
 }
 
 export interface EditGoalObjectiveInput {

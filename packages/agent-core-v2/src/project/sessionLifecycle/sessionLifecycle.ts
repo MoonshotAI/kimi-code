@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import type { SyncDescriptor } from '#/_base/di/descriptors';
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { ISessionScopeHandle } from '#/_base/di/scope';
@@ -8,9 +10,17 @@ import type { AdditionalDirsMode } from '#/session/additionalDirs/additionalDirs
 import type { SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
 import type { ClientKind } from '#/app/clientKind/clientKind';
 
+export function createSessionId(): string {
+  return `session_${randomUUID()}`;
+}
+
 export type SessionCreateSource = 'startup' | 'resume' | 'reclaimed' | 'fork';
 
 export type SessionCloseReason = 'exit' | 'reclaim' | 'archive';
+
+export interface CloseSessionOptions {
+  readonly keepLeftovers?: boolean;
+}
 
 export interface CreateSessionOptions {
   readonly sessionId?: string;
@@ -41,6 +51,10 @@ export interface ResumeSessionOptions {
   readonly additionalDirsMode?: AdditionalDirsMode;
   readonly mcpServers?: Readonly<Record<string, McpServerConfig>>;
   readonly disabledMcpSources?: readonly string[];
+}
+
+export function changesOpenSession(opts: ResumeSessionOptions | undefined): boolean {
+  return opts?.mcpServers !== undefined || requestsDirs(opts);
 }
 
 export function requestsDirs(opts: ResumeSessionOptions | undefined): boolean {
@@ -109,7 +123,7 @@ export interface ISessionLifecycleService {
   get(sessionId: string): ISessionScopeHandle | undefined;
   list(): readonly ISessionScopeHandle[];
   resume(sessionId: string, opts?: ResumeSessionOptions): Promise<ISessionScopeHandle | undefined>;
-  close(sessionId: string): Promise<void>;
+  close(sessionId: string, reason?: Exclude<SessionCloseReason, 'archive'>, options?: CloseSessionOptions): Promise<void>;
   archive(sessionId: string): Promise<void>;
   restore(sessionId: string, opts?: ResumeSessionOptions): Promise<ISessionScopeHandle | undefined>;
   delete(sessionId: string): Promise<void>;

@@ -5,7 +5,7 @@
  * turns on the client.
  *
  * Pure projection: {@link projectHistoryToSessionUpdates} maps a
- * `ContextMessage[]` to a `SessionNotification[]` with no IO, so the mapping
+ * `AcpHistoryMessage[]` to a `SessionNotification[]` with no IO, so the mapping
  * is unit-testable without a live connection. The caller (`AcpSession`)
  * awaits each push in order — replay is a one-shot batch whose completion
  * ordering is what tells `loadSession` the response is safe to return.
@@ -19,15 +19,16 @@
  * can look up the id that issued them.
  */
 
-import type { ContentBlock, SessionNotification, ToolCallContent } from '@agentclientprotocol/sdk';
-import { isRealUserInput, parseImageDataUrl, type ContextMessage, type ISessionMediaStore } from '@moonshot-ai/agent-core-v2';
+import type { ContentBlock, SessionNotification } from '@agentclientprotocol/sdk';
+import { parseImageDataUrl, type ISessionMediaStore } from '@moonshot-ai/agent-core-v2';
 import { isUserPromptSubmitHookPart } from '@moonshot-ai/agent-core-v2/agent/contextMemory/hookParts';
 import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInputDisplay';
 import type { ContentPart, ToolCall } from '@moonshot-ai/core/llm/message';
 import { stripBundledSkillBlocks } from '@moonshot-ai/core/llm/origin';
 
-import { displayBlockToDiff } from './convert';
+import { type AcpImage, displayBlockToDiff, imageUrls, toolPartsToAcpContent, userTextToAcpContent } from './convert';
 import {
+  acpToolCallId,
   assistantDeltaToSessionUpdate,
   replayedToolTitle,
   thinkingDeltaToSessionUpdate,
@@ -36,40 +37,96 @@ import {
 } from './events-map';
 import { log } from './log';
 
+export interface AcpHistoryOrigin {
+  readonly kind: string;
+  readonly phase?: 'input' | 'output';
+  readonly trigger?: string;
+  readonly skillName?: string;
+  readonly skillArgs?: string;
+  readonly skillSource?: string;
+  readonly pluginId?: string;
+  readonly commandName?: string;
+  readonly commandArgs?: string;
+}
+
+export interface AcpHistoryMessage {
+  readonly role: 'system' | 'user' | 'assistant' | 'tool';
+  readonly content: readonly ContentPart[];
+  readonly toolCalls?: readonly ToolCall[];
+  readonly toolCallId?: string;
+  readonly id?: string;
+  readonly origin?: AcpHistoryOrigin;
+  readonly isError?: boolean;
+  readonly toolCallDisplays?: Readonly<Record<string, ToolInputDisplay>>;
+}
+
+function isRealUserInput(message: AcpHistoryMessage): boolean {
+  if (message.role !== 'user') return false;
+  const origin = message.origin;
+  if (origin === undefined) return true;
+  if (origin.kind === 'user') return true;
+  return (origin.kind === 'skill_activation' || origin.kind === 'plugin_command') && origin.trigger === 'user-slash';
+}
+
+const FILE_REFERENCE = /^(?:\/|[A-Za-z]:\/)[^\r\n]*$/;
+
 export interface ReplayContext {
   readonly cwd?: string;
   readonly skillCommandMap?: ReadonlyMap<string, string>;
-  readonly images?: ReadonlyMap<string, ReplayImage>;
-}
-
-export interface ReplayImage {
-  readonly mimeType: string;
-  readonly data: string;
+  readonly images?: ReplayImages;
+  readonly callIdPrefix?: string;
+  readonly runningTurnId?: number;
 }
 
 interface ReplayedCall {
-  readonly turnId: number;
+  readonly toolCallId: string;
   readonly display: ToolInputDisplay | undefined;
   readonly title: string | undefined;
 }
 
-export async function readUserImages(
-  messages: readonly ContextMessage[],
+type ReplayImages = ReadonlyMap<AcpHistoryMessage, ReadonlyMap<string, AcpImage>>;
+
+const MAX_REPLAYED_TOOL_IMAGE_CHARS = 64 * 1024 * 1024;
+
+export async function readShownImages(
+  messages: readonly AcpHistoryMessage[],
   mediaStore: ISessionMediaStore | undefined,
-): Promise<ReadonlyMap<string, ReplayImage>> {
-  const images = new Map<string, ReplayImage>();
-  for (const message of messages) {
-    if (message.role !== 'user' || !isRealUserInput(message)) continue;
-    for (const part of message.content) {
-      if (part.type !== 'image_url' || images.has(part.imageUrl.url)) continue;
-      const image = await readImage(part.imageUrl.url, mediaStore);
-      if (image !== undefined) images.set(part.imageUrl.url, image);
+  maxToolImageChars = MAX_REPLAYED_TOOL_IMAGE_CHARS,
+): Promise<ReplayImages> {
+  const shown = new Map<AcpHistoryMessage, ReadonlyMap<string, AcpImage>>();
+  const known = new Map<string, AcpImage>();
+  let toolChars = 0;
+  for (const message of messages.toReversed()) {
+    const fromTool = message.role === 'tool';
+    if (!fromTool && !(message.role === 'user' && isRealUserInput(message))) continue;
+    if (fromTool && toolChars > maxToolImageChars) continue;
+    const urls = imageUrls(message.content);
+    if (urls.length === 0) continue;
+    const images = await readImages(urls, mediaStore, known);
+    if (fromTool) {
+      for (const url of urls) toolChars += images.get(url)?.data.length ?? 0;
+      if (toolChars > maxToolImageChars) continue;
     }
+    for (const [url, image] of images) known.set(url, image);
+    shown.set(message, images);
+  }
+  return shown;
+}
+
+export async function readImages(
+  urls: readonly string[],
+  mediaStore: ISessionMediaStore | undefined,
+  known?: ReadonlyMap<string, AcpImage>,
+): Promise<ReadonlyMap<string, AcpImage>> {
+  const images = new Map<string, AcpImage>();
+  for (const url of new Set(urls)) {
+    const image = known?.get(url) ?? (await readImage(url, mediaStore));
+    if (image !== undefined) images.set(url, image);
   }
   return images;
 }
 
-async function readImage(url: string, mediaStore: ISessionMediaStore | undefined): Promise<ReplayImage | undefined> {
+async function readImage(url: string, mediaStore: ISessionMediaStore | undefined): Promise<AcpImage | undefined> {
   const inline = parseImageDataUrl(url);
   if (inline !== null) return { mimeType: inline.mimeType, data: inline.base64 };
   try {
@@ -86,13 +143,14 @@ async function readImage(url: string, mediaStore: ISessionMediaStore | undefined
 
 export function projectHistoryToSessionUpdates(
   sessionId: string,
-  messages: readonly ContextMessage[],
+  messages: readonly AcpHistoryMessage[],
   context: ReplayContext = {},
 ): SessionNotification[] {
   const out: SessionNotification[] = [];
   let turnId = 0;
   let userIndex = 0;
   const calls = new Map<string, ReplayedCall>();
+  const answered = new Set(messages.flatMap((message) => message.role === 'tool' ? [message.toolCallId] : []));
   const skillCommandMap = context.skillCommandMap ?? new Map<string, string>();
 
   for (const message of messages) {
@@ -101,7 +159,7 @@ export function projectHistoryToSessionUpdates(
         userIndex += 1;
         const messageId =
           message.id !== undefined && message.id.length > 0 ? message.id : `replay_user_${userIndex}`;
-        for (const content of userContent(message, skillCommandMap, context.images)) {
+        for (const content of userContent(message, skillCommandMap, context.images?.get(message))) {
           out.push({ sessionId, update: { sessionUpdate: 'user_message_chunk', messageId, content } });
         }
         break;
@@ -117,15 +175,31 @@ export function projectHistoryToSessionUpdates(
         for (const toolCall of message.toolCalls ?? []) {
           const args = parseToolCallArguments(toolCall.arguments);
           const display = message.toolCallDisplays?.[toolCall.id] ?? editDisplay(toolCall.name, args, context.cwd);
-          calls.set(toolCall.id, { turnId, display, title: replayedToolTitle(toolCall.name, args, context.cwd) });
-          out.push(syntheticToolCall(sessionId, turnId, toolCall, args, display, context.cwd));
+          const title = replayedToolTitle(toolCall.name, args, context.cwd);
+          const running = context.runningTurnId !== undefined && !answered.has(toolCall.id);
+          const toolCallId = running
+            ? acpToolCallId(context.runningTurnId, toolCall.id)
+            : `${context.callIdPrefix ?? ''}${acpToolCallId(turnId, toolCall.id)}`;
+          calls.set(toolCall.id, { toolCallId, display, title });
+          out.push(syntheticToolCall(sessionId, turnId, toolCallId, toolCall, args, display, context.cwd));
+          if (running || !answered.has(toolCall.id)) {
+            out.push({
+              sessionId,
+              update: {
+                sessionUpdate: 'tool_call_update',
+                toolCallId,
+                ...(title === undefined ? {} : { title }),
+                status: running ? 'in_progress' : 'failed',
+              },
+            });
+          }
         }
         break;
       }
       case 'tool': {
         const call = calls.get(message.toolCallId ?? '');
         if (call === undefined) break;
-        out.push(toolMessageToUpdate(message, sessionId, call));
+        out.push(toolMessageToUpdate(message, sessionId, call, context.images?.get(message)));
         break;
       }
       default:
@@ -135,39 +209,58 @@ export function projectHistoryToSessionUpdates(
   return out;
 }
 
+export function sentTexts(messages: readonly AcpHistoryMessage[], skillCommandMap: ReadonlyMap<string, string>): string[] {
+  return messages.flatMap((message) => {
+    if (message.role !== 'user') return [];
+    const content = userContent(message, skillCommandMap, undefined);
+    return content.length === 0 ? [] : [content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join(' ')];
+  });
+}
+
 function userContent(
-  message: Extract<ContextMessage, { role: 'user' }>,
+  message: AcpHistoryMessage,
   skillCommandMap: ReadonlyMap<string, string>,
-  images: ReadonlyMap<string, ReplayImage> | undefined,
+  images: ReadonlyMap<string, AcpImage> | undefined,
 ): ContentBlock[] {
   const command = commandTexts(message, skillCommandMap);
   const blocks: ContentBlock[] = (command ?? []).map((text) => ({ type: 'text', text }));
   if (!isRealUserInput(message)) return blocks;
+  let textBefore: string | undefined;
   for (const part of stripBundledSkillBlocks(message)) {
-    if (part.type === 'image_url') {
-      const image = images?.get(part.imageUrl.url);
+    if (part.type !== 'text') {
+      const image = part.type === 'image_url' ? images?.get(part.imageUrl.url) : undefined;
       if (image !== undefined) blocks.push({ type: 'image', ...image });
-    } else if (command === undefined && part.type === 'text' && part.text && !isUserPromptSubmitHookPart(part)) {
-      blocks.push({ type: 'text', text: part.text });
+      textBefore = undefined;
+    } else if (command === undefined && part.text && !isUserPromptSubmitHookPart(part)) {
+      const block = userTextToAcpContent(part.text);
+      const text = block.type === 'text' ? block.text : undefined;
+      blocks.push(text !== undefined && startsNewLine(textBefore, text) ? { type: 'text', text: `\n${text}` } : block);
+      textBefore = text;
     }
   }
   return blocks;
 }
 
+function startsNewLine(before: string | undefined, text: string): boolean {
+  if (before === undefined || /\s$/.test(before) || /^\s/.test(text)) return false;
+  return !FILE_REFERENCE.test(before) && !FILE_REFERENCE.test(text);
+}
+
 function commandTexts(
-  message: Extract<ContextMessage, { role: 'user' }>,
+  message: AcpHistoryMessage,
   skillCommandMap: ReadonlyMap<string, string>,
 ): string[] | undefined {
   const origin = message.origin;
-  if (origin?.kind === 'shell_command') return shellCommandTexts(message.content, origin.phase);
+  if (origin?.kind === 'shell_command') return shellCommandTexts(message.content, origin.phase ?? 'input');
   if (origin?.kind !== 'skill_activation' && origin?.kind !== 'plugin_command') return undefined;
   if (!isRealUserInput(message)) return [];
   if (origin.kind === 'plugin_command') {
-    return [slashCommandText(`${origin.pluginId}:${origin.commandName}`, origin.commandArgs)];
+    return [slashCommandText(`${origin.pluginId ?? ''}:${origin.commandName ?? ''}`, origin.commandArgs)];
   }
-  const sourceName = origin.skillSource === 'builtin' ? origin.skillName : `skill:${origin.skillName}`;
-  const name = skillCommandName(skillCommandMap, origin.skillName, sourceName);
-  return [slashSkillText(message.content, slashCommandText(name, origin.skillArgs), [name, sourceName, origin.skillName])];
+  const skillName = origin.skillName ?? '';
+  const sourceName = origin.skillSource === 'builtin' ? skillName : `skill:${skillName}`;
+  const name = skillCommandName(skillCommandMap, skillName, sourceName);
+  return [slashSkillText(message.content, slashCommandText(name, origin.skillArgs), [name, sourceName, skillName])];
 }
 
 function skillCommandName(
@@ -254,6 +347,7 @@ function editDisplay(name: string, args: unknown, cwd: string | undefined): Tool
 function syntheticToolCall(
   sessionId: string,
   turnId: number,
+  toolCallId: string,
   toolCall: ToolCall,
   args: unknown,
   display: ToolInputDisplay | undefined,
@@ -270,22 +364,23 @@ function syntheticToolCall(
   });
   if (notification.update.sessionUpdate !== 'tool_call') return notification;
   const locations = toolCallLocations(toolCall.name, args, display, cwd);
-  return { ...notification, update: { ...notification.update, locations } };
+  return { ...notification, update: { ...notification.update, toolCallId, locations } };
 }
 
 function toolMessageToUpdate(
-  message: Extract<ContextMessage, { role: 'tool' }>,
+  message: AcpHistoryMessage,
   sessionId: string,
-  { turnId, display, title }: ReplayedCall,
+  { toolCallId, display, title }: ReplayedCall,
+  images: ReadonlyMap<string, AcpImage> | undefined,
 ): SessionNotification {
   const isError = message.isError === true;
   const diff = isError ? undefined : displayBlockToDiff(display);
-  const content = toolMessageContentToAcpToolCallContent(message.content);
+  const content = toolPartsToAcpContent(message.content, images);
   return {
     sessionId,
     update: {
       sessionUpdate: 'tool_call_update',
-      toolCallId: `${turnId}:${message.toolCallId}`,
+      toolCallId,
       ...(title === undefined ? {} : { title }),
       status: isError ? 'failed' : 'completed',
       content: diff === undefined ? content : [diff, ...content],
@@ -300,20 +395,4 @@ function parseToolCallArguments(rawArguments: string | null): unknown {
   } catch {
     return rawArguments;
   }
-}
-
-function toolMessageContentToAcpToolCallContent(
-  parts: readonly ContentPart[],
-): ToolCallContent[] {
-  const result: ToolCallContent[] = [];
-  for (const part of parts) {
-    if (part.type === 'text') {
-      if (part.text) {
-        result.push({ type: 'content', content: { type: 'text', text: part.text } });
-      }
-      continue;
-    }
-    result.push({ type: 'content', content: { type: 'text', text: `[${part.type}]` } });
-  }
-  return result;
 }

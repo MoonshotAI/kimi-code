@@ -1,7 +1,6 @@
 import {
 	Box,
 	type BoxStyle,
-	dispatchEvent,
 	findInitialFocus,
 	hideFromTopLayer,
 	hooksSymbol,
@@ -14,7 +13,7 @@ import {
 	type TopLayerHooks,
 	topModalOf,
 } from "./element.ts";
-import { type ElementEventMap, type ListenerOptions, type TuiCancelEvent, TuiEvent } from "./events.ts";
+import { type ElementEventMap, type eventMapSymbol, fireEvent, type TuiCancelEvent, TuiEvent } from "./events.ts";
 import { clearLayout, intrinsicWidth, limitSize, naturalHeight } from "./layout.ts";
 
 /** Box styles; a dialog goes where the screen puts it, so it takes no position or insets. */
@@ -40,10 +39,13 @@ const SCREEN_GAP_ROWS = 1;
  * 2 columns at each side and a row above and below.
  *
  * While it is open, the rest of the document and what the top layer shows under it are inert. Pointer events outside
- * the dialog go to the dialog itself, as a browser sends events on a dialog's backdrop, and the host's components get
+ * the dialog go to the dialog itself, as a browser sends events on a dialog's backdrop, which takes the pointer as the
+ * dialog does: outside a dialog set to pointerEvents "none", and over what in it does not take the pointer, they go to
+ * the document's root, as a browser sends them to the root element over inert content. The host's components get
  * none. The wheel there scrolls nothing. Once the terminal reported its background, a backdrop fades what is under
  * the dialog toward it, and images under it do not show. Its own text can be selected as the page's: a press in it with
- * the main button that no pointerdown listener cancelled starts a selection, which stays in the dialog.
+ * the main button that no pointerdown listener cancelled starts a selection, which stays in the dialog, and which a drag
+ * leaves as it is while the pointer goes to the document's root.
  *
  * showModal() focuses the first visible focusable descendant with autoFocus, or the first focusable descendant, or the
  * dialog itself, and close() restores the focus that was active before showModal(). So does taking the open dialog out
@@ -51,6 +53,7 @@ const SCREEN_GAP_ROWS = 1;
  */
 export class Dialog extends Box {
 	declare readonly style: DialogStyle;
+	declare readonly [eventMapSymbol]: DialogEventMap<this>;
 	/** @internal */
 	override readonly [hooksSymbol]: TopLayerHooks = {
 		modal: true,
@@ -59,7 +62,8 @@ export class Dialog extends Box {
 	};
 	/**
 	 * Whether a click on the backdrop closes the dialog, after a cancel event nobody cancelled: a press and a release
-	 * both outside it, as a browser's closedby="any" does. A drag from inside the dialog that ends outside it does not.
+	 * both outside it, or over what in it does not take the pointer, as a browser's closedby="any" does. A drag from
+	 * inside the dialog that ends outside it does not.
 	 */
 	closeOnOutsideClick = false;
 	private shown = false;
@@ -96,23 +100,7 @@ export class Dialog extends Box {
 		const wasTopModal = topModalOf(root) === this;
 		const hadFocus = this.contains(active) || (active === null && wasTopModal);
 		hideFromTopLayer(this, hadFocus);
-		dispatchEvent(this, new TuiEvent("close"), false);
-	}
-
-	override addEventListener<K extends keyof DialogEventMap<this>>(
-		type: K,
-		listener: (event: DialogEventMap<this>[K]) => void,
-		options?: ListenerOptions,
-	): void {
-		super.addEventListener(type as keyof ElementEventMap<this>, listener as never, options);
-	}
-
-	override removeEventListener<K extends keyof DialogEventMap<this>>(
-		type: K,
-		listener: (event: DialogEventMap<this>[K]) => void,
-		options?: { readonly capture?: boolean },
-	): void {
-		super.removeEventListener(type as keyof ElementEventMap<this>, listener as never, options);
+		fireEvent(this, new TuiEvent("close", { bubbles: false, cancelable: false }));
 	}
 
 	private leaveTopLayer(): void {

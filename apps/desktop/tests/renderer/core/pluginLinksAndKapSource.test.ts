@@ -9,6 +9,7 @@ import {
   normalizePluginOriginPattern,
   parsePluginDeepLink,
   parseWebPluginCallbackLocation,
+  resolveWebPluginCallbackReplaceUrl,
 } from '../../../src/renderer/core/lib/pluginLinks';
 
 describe('pluginLinks helpers', () => {
@@ -45,7 +46,7 @@ describe('pluginLinks helpers', () => {
     expect(parsePluginDeepLink('kimi-code://plugins/acme-board/task\0bad')).toBeNull();
   });
 
-  it('parses /plugin-callback/<pluginId> web fallback URLs', () => {
+  it('parses /plugin-callback/<pluginId> and RC /devices/<deviceId>/plugin-callback/<pluginId> URLs', () => {
     const parsed = parseWebPluginCallbackLocation({
       pathname: '/plugin-callback/acme-board/oauth/callback',
       search: '?code=auth_code&state=s1',
@@ -57,6 +58,20 @@ describe('pluginLinks helpers', () => {
       query: { code: 'auth_code', state: 's1' },
       rawUrl: 'kimi-code://plugins/acme-board/oauth/callback?code=auth_code&state=s1',
     });
+    expect(resolveWebPluginCallbackReplaceUrl({ pathname: '/plugin-callback/acme-board', search: '?code=1' })).toBe('/');
+
+    const rcLoc = { pathname: '/devices/dev_abc/plugin-callback/team.sample/oauth', search: '?code=1&state=s' };
+    expect(parseWebPluginCallbackLocation(rcLoc)).toEqual({
+      pluginId: 'team.sample',
+      path: '/oauth',
+      itemId: 'oauth',
+      query: { code: '1', state: 's' },
+      rawUrl: 'kimi-code://plugins/team.sample/oauth?code=1&state=s',
+    });
+    expect(resolveWebPluginCallbackReplaceUrl(rcLoc)).toBe('/devices/dev_abc/');
+    expect(
+      resolveWebPluginCallbackReplaceUrl({ ...rcLoc, search: '?rc=1&from=web&code=1&state=s' }),
+    ).toBe('/devices/dev_abc/?rc=1&from=web');
   });
 
   it('validates network origin allowlists including wildcard subdomains and websocket schemes', () => {
@@ -89,6 +104,28 @@ describe('pluginLinks helpers', () => {
     expect(isOriginAllowedByPluginNetwork('https://*.com', ['https://*.com'])).toBe(false);
     expect(isOriginAllowedByPluginNetwork('https://evil.com', ['https://*.com'])).toBe(false);
     expect(isOriginAllowedByPluginNetwork('https://api.example.com:0', ['https://api.example.com:0'])).toBe(false);
+  });
+
+  it('supports loopback dynamic port wildcards (127.0.0.1:* and localhost:*) while rejecting public port wildcards', () => {
+    expect(normalizePluginOriginPattern('http://127.0.0.1:*')).toBe('http://127.0.0.1:*');
+    expect(normalizePluginOriginPattern('http://localhost:*')).toBe('http://localhost:*');
+    expect(normalizePluginOriginPattern('http://127.0.0.1:*/*')).toBe('http://127.0.0.1:*');
+    expect(normalizePluginOriginPattern('https://127.0.0.1:*')).toBe('https://127.0.0.1:*');
+    expect(normalizePluginOriginPattern('https://localhost:*')).toBe('https://localhost:*');
+
+    expect(normalizePluginOriginPattern('https://example.com:*')).toBeNull();
+    expect(normalizePluginOriginPattern('http://example.com:*')).toBeNull();
+    expect(normalizePluginOriginPattern('https://*.example.com:*')).toBeNull();
+    expect(normalizePluginOriginPattern('http://0.0.0.0:*')).toBeNull();
+    expect(normalizePluginOriginPattern('http://192.168.1.1:*')).toBeNull();
+
+    const allowlist = ['http://127.0.0.1:*', 'http://localhost:*'];
+    expect(isUrlAllowedByPluginNetwork('http://127.0.0.1:49750/projects/demo', allowlist)).toBe(true);
+    expect(isUrlAllowedByPluginNetwork('ws://127.0.0.1:49750/live', allowlist)).toBe(true);
+    expect(isUrlAllowedByPluginNetwork('http://localhost:51200/s/tok/preview/1', allowlist)).toBe(true);
+    expect(isUrlAllowedByPluginNetwork('https://127.0.0.1:49750/projects/demo', allowlist)).toBe(false);
+    expect(isUrlAllowedByPluginNetwork('http://127.0.0.1:0/projects/demo', allowlist)).toBe(false);
+    expect(isUrlAllowedByPluginNetwork('https://example.com:49750/', allowlist)).toBe(false);
   });
 
   it('detects declared UI permissions accurately', () => {

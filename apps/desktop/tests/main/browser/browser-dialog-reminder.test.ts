@@ -9,6 +9,7 @@ import {
   ISessionManager,
   type IAgentScopeHandle,
   type ISessionScopeHandle,
+  type PromptOrigin,
 } from '@moonshot-ai/agent-core-v2';
 import { startServer } from '@moonshot-ai/kap-server';
 import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
@@ -86,8 +87,11 @@ async function mainAgent(session: ISessionScopeHandle): Promise<IAgentScopeHandl
 }
 
 function reminders(agent: IAgentScopeHandle): string[] {
-  return agent.accessor.get(IAgentLoopService).history()
-    .filter(message => message.origin?.kind === 'injection' && message.origin.variant === HOST_BROWSER_DIALOGS_REMINDER_VARIANT)
+  return agent.accessor.get(IAgentLoopService).messages()
+    .filter((message) => {
+      const origin = message.attributes?.origin as PromptOrigin | undefined;
+      return origin?.kind === 'injection' && origin.variant === HOST_BROWSER_DIALOGS_REMINDER_VARIANT;
+    })
     .map(message => JSON.stringify(message.content));
 }
 

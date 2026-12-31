@@ -2,14 +2,15 @@ import { Service } from '#/_base/di/service';
 import { abortable } from '#/_base/utils/abort';
 import {
   TOOL_LIFECYCLE_PART_KIND,
+  createSystemMessage,
   readToolLifecycleMeta,
   type ContentPart,
+  type Message,
   type ToolDescription as Tool,
 } from '@moonshot-ai/core/llm/message';
 import { AgentSpaceImpl } from '#/agent/agentContext/agentSpace';
-import { isCompactionSummaryMessage } from '#/agent/contextMemory/compactionHandoff';
-import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
+import { CompactionCompleted } from '#/features/compaction/compactionOps';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { systemReminderContent, wrapSystemReminder } from '#/features/reminder/systemReminder';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -32,7 +33,9 @@ import { timeoutOutcome } from '#/_base/utils/promise';
 
 import {
   collectCurrentDynamicTools,
+  collectLoadedDynamicTools,
   collectPendingSchemaUpdateNames,
+  DYNAMIC_TOOL_SCHEMA_VARIANT,
   foldAnnouncedToolNames,
   isDynamicToolSchemaMessage,
   isLoadableToolsAnnouncement,
@@ -41,6 +44,7 @@ import {
   renderLoadableToolsAnnouncement,
   shapeUnsupportedDynamicToolContext,
 } from './dynamicTools';
+import { findPostCompactionBoundary } from '#/features/compaction/compactionBoundary';
 import {
   IAgentToolSelectService,
   SELECT_TOOLS_TOOL_NAME,
@@ -73,7 +77,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
   private reconcileTail: Promise<void> = Promise.resolve();
   private readonly notifiedUpdates = new Map<string, string>();
   private pendingInitialization: readonly ToolSelectTool[] | undefined;
-  private projectedAnnouncements: readonly ContextMessage[] = [];
+  private projectedAnnouncements: readonly Message[] = [];
   private projectedHistoryRevision = -1;
 
   constructor(
@@ -92,12 +96,13 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     super();
     this.states.contributeState(toolSelectKey);
     this._register(
-      this.eventBus.subscribe(ContextSpliced, (event) => {
-        if (event.deleteCount === 0 || !event.messages.some(isCompactionSummaryMessage)) return;
+      this.eventBus.subscribe(CompactionCompleted, () => {
         const surviving = new Set(
-          event.messages
-            .filter((message) =>
-              message.origin?.kind === 'injection' && message.origin.variant === 'tool_update_pending')
+          this.profile.messages()
+            .filter((message) => {
+              const origin = message.attributes?.origin as PromptOrigin | undefined;
+              return origin?.kind === 'injection' && origin.variant === 'tool_update_pending';
+            })
             .map((message) => systemReminderContent(message)?.trim()),
         );
         for (const [signature, text] of this.notifiedUpdates) {
@@ -126,9 +131,10 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     }));
   }
 
-  private history(): readonly ContextMessage[] {
+  private history(): readonly Message[] {
     const space = this.scopeContext.agentContext.space;
-    return space instanceof AgentSpaceImpl ? space.readHistory() as readonly ContextMessage[] : [];
+    const raw = space instanceof AgentSpaceImpl ? space.readHistory() : [];
+    return this.withPreservedDynamicSchemas(raw);
   }
 
   enabled(capabilities: ToolSelectCapabilities | undefined = this.profile.getModelCapabilities()): boolean {
@@ -210,11 +216,11 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
   }
 
   shapeHistory(
-    messages: readonly ContextMessage[],
+    messages: readonly Message[],
     disclosure = this.enabled(),
     tools = this.defaultTools(disclosure),
     deferred?: readonly Tool[],
-  ): readonly ContextMessage[] {
+  ): readonly Message[] {
     const shaped = this.shapeHistoryForDisclosure(messages, disclosure, tools, deferred);
     if (deferred !== undefined) {
       this.projectedAnnouncements = shaped.filter(isLoadableToolsAnnouncement);
@@ -546,11 +552,11 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
   }
 
   private shapeHistoryForDisclosure(
-    messages: readonly ContextMessage[],
+    messages: readonly Message[],
     disclosure: boolean,
     tools: readonly Tool[],
     deferred?: readonly Tool[],
-  ): readonly ContextMessage[] {
+  ): readonly Message[] {
     if (!disclosure) {
       return shapeUnsupportedDynamicToolContext(messages, new Set(tools.map((tool) => tool.name)));
     }
@@ -565,7 +571,9 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
       {
         role: 'user',
         content: renderSnapshotAnnouncement(initialTools),
-        origin: { kind: 'injection', variant: LOADABLE_TOOLS_VARIANT, disclosure: snapshot },
+        attributes: {
+          origin: { kind: 'injection', variant: LOADABLE_TOOLS_VARIANT, disclosure: snapshot } as PromptOrigin,
+        },
       },
       ...withoutSnapshot,
     ];
@@ -655,12 +663,13 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
   }
 
   private shapeActiveHistory(
-    messages: readonly ContextMessage[],
+    inputMessages: readonly Message[],
     tools: readonly Tool[],
-  ): readonly ContextMessage[] {
+  ): readonly Message[] {
+    const messages = this.withPreservedDynamicSchemas(inputMessages);
     const inlineNames = new Set(tools.filter((tool) => tool.deferred !== true).map((tool) => tool.name));
     const declaredDynamicTools = new Set<string>();
-    let shaped: ContextMessage[] | undefined;
+    let shaped: Message[] | undefined;
     for (let i = 0; i < messages.length; i += 1) {
       const message = messages[i]!;
       const announced = isLoadableToolsAnnouncement(message)
@@ -677,11 +686,67 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     return shaped ?? messages;
   }
 
+  hasUnloadedDynamicToolCall(history: readonly Message[], stepIndex: number): boolean {
+    if (!this.enabled() || stepIndex < 0) return false;
+    const step = history[stepIndex];
+    if (step?.role !== 'assistant' || step.toolCalls.length === 0) return false;
+    const current = this.currentTools();
+    const prefix = history.slice(0, stepIndex);
+    const loaded = collectCurrentDynamicTools(prefix, current);
+    const pendingUpdates = collectPendingSchemaUpdateNames(prefix, current);
+    return step.toolCalls.some((call) => {
+      if (call.name === SELECT_TOOLS_TOOL_NAME) return false;
+      const info = current.find((entry) => entry.name === call.name);
+      if (info === undefined || !this.isDynamicallyLoadable(info)) return false;
+      return !loaded.has(call.name) || pendingUpdates.has(call.name);
+    });
+  }
+
+  private withPreservedDynamicSchemas(
+    messages: readonly Message[],
+  ): readonly Message[] {
+    const { preservedAssistantIndex } = findPostCompactionBoundary(messages);
+    if (preservedAssistantIndex < 0) return messages;
+    const preserved = messages[preservedAssistantIndex];
+    if (preserved?.role !== 'assistant' || preserved.toolCalls.length === 0) return messages;
+
+    const declaredBefore = new Set(
+      collectLoadedDynamicTools(messages.slice(0, preservedAssistantIndex)).keys(),
+    );
+    const carried: Tool[] = [];
+    for (const call of preserved.toolCalls) {
+      if (call.name === SELECT_TOOLS_TOOL_NAME || declaredBefore.has(call.name)) continue;
+      const schema = this.dynamicSchemaForPreservedCall(call.name);
+      if (schema === undefined) continue;
+      declaredBefore.add(call.name);
+      carried.push(schema);
+    }
+    if (carried.length === 0) return messages;
+    const origin = { kind: 'injection' as const, variant: DYNAMIC_TOOL_SCHEMA_VARIANT };
+    const declaration = createSystemMessage([], { origin }, carried);
+    return [
+      ...messages.slice(0, preservedAssistantIndex),
+      declaration,
+      ...messages.slice(preservedAssistantIndex),
+    ];
+  }
+
+  private dynamicSchemaForPreservedCall(name: string): Tool | undefined {
+    const snapshot = this.modelState().atCompaction ?? this.initialToolInfos();
+    const tool = snapshot.find((entry) => entry.name === name);
+    if (tool === undefined || !this.isDynamicallyLoadable(tool)) return undefined;
+    return {
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.parameters,
+    };
+  }
+
   private shapeLifecycleAnnouncement(
-    message: ContextMessage,
+    message: Message,
     declaredDynamicTools: Set<string>,
-  ): ContextMessage {
-    let content: ContextMessage['content'] | undefined;
+  ): Message {
+    let content: ContentPart[] | undefined;
     for (let i = 0; i < message.content.length; i += 1) {
       const part = message.content[i]!;
       if (part.type !== 'text') {
@@ -708,10 +773,10 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
   }
 
   private shapeActiveMessage(
-    message: ContextMessage,
+    message: Message,
     inlineNames: ReadonlySet<string>,
     declaredDynamicTools: Set<string>,
-  ): ContextMessage | undefined {
+  ): Message | undefined {
     if (message.role !== 'system') return message;
     const tools = message.tools;
     if (tools === undefined || tools.length === 0) return message;
