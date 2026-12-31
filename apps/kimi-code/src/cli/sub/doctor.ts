@@ -247,6 +247,10 @@ function resolveInputPath(input: string, cwd: string): string {
   return isAbsolute(input) ? input : resolve(cwd, input);
 }
 
+function displayPath(path: string): string {
+  return process.platform === 'win32' ? path.replaceAll('\\', '/') : path;
+}
+
 function formatSuccess(results: readonly CheckResult[]): string {
   return [
     'Kimi doctor',
@@ -270,7 +274,7 @@ function formatFailure(results: readonly CheckResult[], issueCount: number): str
 function formatResults(results: readonly CheckResult[]): string[] {
   const lines: string[] = [];
   for (const result of results) {
-    lines.push(`${result.status} ${result.label.padEnd(12)} ${result.path}`);
+    lines.push(`${result.status} ${result.label.padEnd(12)} ${displayPath(result.path)}`);
     if (result.message !== undefined) {
       for (const line of result.message.split('\n')) {
         lines.push(`  ${line}`);
@@ -281,10 +285,11 @@ function formatResults(results: readonly CheckResult[]): string[] {
 }
 
 function formatErrorMessage(error: unknown, filePath: string): string {
+  const shownPath = displayPath(filePath);
   const validationIssues = findValidationIssues(error);
   if (validationIssues !== undefined) {
     return [
-      `Invalid configuration in ${filePath}.`,
+      `Invalid configuration in ${shownPath}.`,
       'Validation issues:',
       ...validationIssues.map((issue) => `  ${formatIssuePath(issue.path)}: ${issue.message}`),
     ].join('\n');
@@ -293,7 +298,7 @@ function formatErrorMessage(error: unknown, filePath: string): string {
   const zodError = findZodError(error);
   if (zodError !== undefined) {
     return [
-      `Invalid configuration in ${filePath}.`,
+      `Invalid configuration in ${shownPath}.`,
       'Validation issues:',
       ...zodError.issues.map((issue) => `  ${formatIssuePath(issue.path)}: ${issue.message}`),
     ].join('\n');
