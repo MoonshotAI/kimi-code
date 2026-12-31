@@ -1,5 +1,6 @@
 import {
   createHarness,
+  heldPromptDispatcher,
   ConfigWarning,
   CapabilityChanged,
   IAppendLogStore,
@@ -91,7 +92,6 @@ import { matchHostProxyPath, proxyHostWebSocket, registerHostProxyRoutes } from 
 import { DEFAULT_MANAGED_IDLE_EXIT_MS, ManagedIdleExit } from './services/managedIdleExit';
 import { EngineMemorySampler } from './services/engineMemorySampler';
 import { SessionIdleReaper, closeIdleSessions, resolveSessionIdleReclaimMs } from './services/sessionIdleReaper';
-import { heldPromptDispatcher } from './routes/heldPromptDispatcher';
 import { SessionWorktreeService } from './services/worktrees/sessionWorktreeService';
 import { startConfigChangedPublisher } from './services/config/configChangedPublisher';
 import { UiPreferencesStore } from './services/uiPreferences/uiPreferencesStore';

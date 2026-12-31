@@ -1,13 +1,17 @@
-import type { HeldPromptDispatcher, Scope } from '@moonshot-ai/agent-core-v2';
-import { runPromptSubmission } from '@moonshot-ai/agent-core-v2/kap/prompts/promptSubmission';
+import type { Scope } from '#/_base/di/scope';
 
+import { runSkillActivation } from '../operations/skills';
+import { runPromptSubmission } from '../prompts/promptSubmission';
 import { promptSubmissionSchema } from '../protocol/rest-prompt';
 import { activateSkillRequestSchema } from '../protocol/rest-skill';
-import { kapOperationContext } from './operationContext';
-import { runSkillActivation } from './skills';
+import type { HeldPromptDispatcher } from './heldPrompts';
 
+/**
+ * Sends what a session held back while its worktree was being set up: the
+ * prompt or the skill activation, under the prompt id it was accepted with.
+ */
 export function heldPromptDispatcher(core: Scope): HeldPromptDispatcher {
-  const context = kapOperationContext(core);
+  const context = { core };
   return async (sessionId, held, request) => {
     if (request.route === 'prompts') {
       await runPromptSubmission(
@@ -27,7 +31,6 @@ export function heldPromptDispatcher(core: Scope): HeldPromptDispatcher {
       request.skill_id,
       activateSkillRequestSchema.parse(request.body),
       held.prompt_id,
-      { requestId: held.prompt_id },
     );
   };
 }

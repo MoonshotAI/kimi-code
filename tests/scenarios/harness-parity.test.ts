@@ -400,6 +400,86 @@ const scenarios: Readonly<Record<string, Scenario>> = {
     record('login in progress', await entry.loginFlow());
     record('readiness fields', definedKeys((await entry.authSummary()) as Readonly<Record<string, unknown>>));
   },
+
+  'skills-mcp-and-tools': async (entry, record) => {
+    const root = entry.home.workspace;
+    const skillDir = join(root, '.kimi-code', 'skills', 'greet');
+    await mkdir(skillDir, { recursive: true });
+    await writeFile(join(skillDir, 'SKILL.md'), '---\nname: greet\ndescription: Greets someone\n---\n\nSay hello to $ARGUMENTS.\n');
+    type Named = { readonly name: string };
+    const named = (listing: unknown, name: string): readonly Named[] =>
+      (listing as { readonly skills: readonly Named[] }).skills.filter((skill) => skill.name === name);
+
+    const builtin = (await entry.skills('entries', { source: 'builtin' })) as { readonly skills: readonly Named[] };
+    record('built-in skills', builtin.skills.map((skill) => skill.name).toSorted());
+    record('files of a built-in skill', await entry.skills('files', { builtin: 'update-config' }));
+    const file = (await entry.skills('file', { builtin: 'update-config', file: 'SKILL.md' })) as Readonly<Record<string, unknown>>;
+    record('one of its files', { path: file['path'], encoding: file['encoding'], is_binary: file['is_binary'], size: file['size'] });
+    record('files without naming a skill', await attempt(entry, () => entry.skills('files')));
+    const absent = join(root, 'absent', 'SKILL.md');
+    record('switching off a skill that is not there', await attempt(entry, () => entry.changeSkill('set-enabled', { path: absent, enabled: false })));
+    record('deleting a skill that is not there', await attempt(entry, () => entry.changeSkill('delete', { path: absent })));
+    record('skills of an unknown workspace', await attempt(entry, () => entry.skills('workspace', { id: MISSING_WORKSPACE })));
+    record('skills of an unknown session', await attempt(entry, () => entry.skills('session', { id: 'missing' })));
+    record('tools before any session', await entry.tools());
+
+    entry.model.script(say('Hello Ada'));
+    const session = await entry.createSession({ cwd: root });
+    record('project skill in the session', named(await entry.skills('session', { id: session.id }), 'greet'));
+    record('project skill in the workspace', named(await entry.skills('workspace', { id: session.workspace_id }), 'greet'));
+    const [listed] = named(await entry.skills('entries', { source: 'custom', scope: 'project' }), 'greet') as readonly Readonly<Record<string, unknown>>[];
+    record('project skill among the entries', { ...listed, project_id: listed?.['project_id'] === session.workspace_id });
+    const watch = await entry.watch(session.id);
+    const activation = { prompt_id: 'skill-1', args: 'Ada' };
+    record('skill activated', await entry.activateSkill(session.id, 'greet:activate', activation));
+    await settled(watch, 1);
+    await waitIdle(entry, session.id);
+    record('turns', watch.turns());
+    record('same activation again', await attempt(entry, () => entry.activateSkill(session.id, 'greet:activate', activation)));
+    record('skill without an action', await attempt(entry, () => entry.activateSkill(session.id, 'greet')));
+    record('skill that is not there', await attempt(entry, () => entry.activateSkill(session.id, 'absent:activate')));
+    record('skill in an unknown session', await attempt(entry, () => entry.activateSkill('missing', 'greet:activate')));
+    const tools = (await entry.tools(session.id)) as { readonly tools: readonly { readonly name: string; readonly source: string; readonly active: boolean }[] };
+    record('tools of the session', tools.tools.map((tool) => `${tool.source} ${tool.name} ${tool.active ? 'active' : 'inactive'}`).toSorted());
+
+    const target = { scope: 'global' };
+    const pg = { name: 'pg', entry: { command: 'pg', args: ['--readonly'] } };
+    record(
+      'pasted servers',
+      await entry.mcpEntries('parse', {
+        text: '{ "mcpServers": { "ok": { "command": "npx" }, "legacy": { "type": "sse", "url": "https://example.com/sse" } } }',
+      }),
+    );
+    record('entry saved', await entry.mcpEntries('save', { target, mode: 'create', servers: [pg] }));
+    record('entries listed', await entry.mcpEntries('list', { source: 'custom', scope: 'global' }));
+    record('entry as written', await entry.mcpEntries('read', { target, name: 'pg' }));
+    record('same entry twice', await attempt(entry, () => entry.mcpEntries('save', { target, mode: 'create', servers: [pg] })));
+    record('entry switched off', await entry.mcpEntries('set-enabled', { target, name: 'pg', enabled: false }));
+    record('servers', await entry.mcpServers('list'));
+    record('entry deleted', await entry.mcpEntries('delete', { target, name: 'pg' }));
+    record('entry that is gone', await attempt(entry, () => entry.mcpEntries('read', { target, name: 'pg' })));
+    record(
+      'entry of an unknown project',
+      await attempt(entry, () => entry.mcpEntries('read', { target: { scope: 'project', project_id: MISSING_WORKSPACE }, name: 'pg' })),
+    );
+    record('entry saved without servers', await attempt(entry, () => entry.mcpEntries('save', { target, mode: 'create', servers: [] })));
+    record('server added', await entry.mcpServers('add', undefined, { name: 'a', transport: 'stdio', command: 'run-a' }));
+    record('server by name', await entry.mcpServers('get', 'a'));
+    record('server replaced', await entry.mcpServers('update', 'a', { transport: 'stdio', command: 'run-b' }));
+    record('server removed', await entry.mcpServers('remove', 'a'));
+    record('server that is not there', await attempt(entry, () => entry.mcpServers('get', 'a')));
+    record('server added without a command', await attempt(entry, () => entry.mcpServers('add', undefined, { name: 'b', transport: 'stdio' })));
+
+    const { capabilities } = (await entry.capabilities()) as { readonly capabilities: readonly { readonly id: string }[] };
+    const [capability] = capabilities;
+    record('capabilities', capabilities.map((item) => item.id).toSorted());
+    if (capability === undefined) return;
+    const shown = (await entry.capabilities(capability.id)) as Readonly<Record<string, unknown>>;
+    record('one capability', { id: shown['id'], plugin_id: shown['plugin_id'], supported: shown['supported'] });
+    record('capability that is not there', await attempt(entry, () => entry.capabilities('absent')));
+    record('capability without an action', await attempt(entry, () => entry.capabilities(capability.id, 'run')));
+    record('capability with an unknown action', await attempt(entry, () => entry.capabilities(`${capability.id}:nope`, 'run')));
+  },
 };
 
 test('every scenario in the ledger is compared, and nothing else is', () => {

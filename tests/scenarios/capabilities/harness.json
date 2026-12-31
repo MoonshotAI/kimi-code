@@ -31,6 +31,10 @@
     {
       "id": "settings-and-providers",
       "behavior": "A setting is changed and read back, a provider is created with its models, shown, made the default, replaced and removed, and bad settings, duplicate and unknown providers and unknown models are refused."
+    },
+    {
+      "id": "skills-mcp-and-tools",
+      "behavior": "Skills are listed with their files, a project skill is activated in a session, MCP entries and servers are saved, shown, switched off and removed, capabilities and tools are listed, and what is missing or malformed is refused."
     }
   ],
   "divergences": {
