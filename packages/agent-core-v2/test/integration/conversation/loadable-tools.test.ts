@@ -4,6 +4,8 @@ import { afterEach, expect, it } from 'vitest';
 
 import { createDecorator } from '#/_base/di/instantiation';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import type { NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
 import { IConfigService } from '#/app/config/config';
 import { IFeatureManager } from '#/app/feature/featureManager';
@@ -577,6 +579,51 @@ it('a reopened session keeps the tools the model had and tells it what changed m
   expect(announced(last())).toEqual(['added mcp__docs__search, mcp__docs__write', 'removed mcp__docs__search; added mcp__crm__quote, mcp__docs__archive']);
   expect(definitions(last())).toEqual(['mcp__docs__write(text): Runs write.', 'mcp__docs__archive(text): Runs archive.']);
   expect(updates(last())).toEqual(['mcp__crm__lookup']);
+});
+
+it('folds notified tool updates from visible history across resumes, undo, and compaction', async () => {
+  await open({ crm: [tool('lookup')] });
+  await ask();
+
+  await change('crm', (server) => server.updateTool('lookup', { inputSchema: takes('id') }));
+  const first = session;
+  session = await first.resumeFromWire();
+  await first.dispose();
+  await ask();
+  expect(updateReminders(last())).toHaveLength(1);
+  const disclosures = session.get(IAgentLoopService).messages()
+    .map((message) => message.attributes?.origin as PromptOrigin | undefined)
+    .filter((origin) => origin?.kind === 'injection' && origin.variant === 'tool_update_pending')
+    .map((origin) => origin?.kind === 'injection' ? origin.disclosure : undefined);
+  expect(disclosures).toEqual([{ signatures: [expect.any(String)] }]);
+
+  const second = session;
+  session = await second.resumeFromWire();
+  await second.dispose();
+  await ask();
+  expect(updateReminders(last())).toHaveLength(1);
+
+  await session.rpc.undoHistory({ count: 1 });
+  model().expectCacheBreak('undo branches the conversation to a new prompt');
+  await ask();
+  expect(updateReminders(last())).toHaveLength(1);
+
+  await change('crm', (server) => server.updateTool('lookup', { inputSchema: takes('key') }));
+  const third = session;
+  session = await third.resumeFromWire();
+  await third.dispose();
+  await ask();
+  expect(updateReminders(last())).toHaveLength(2);
+  expect(updates(last())).toEqual(['mcp__crm__lookup', 'mcp__crm__lookup']);
+
+  await compact();
+  await ask();
+  const afterCompact = updateReminders(last()).length;
+  const fourth = session;
+  session = await fourth.resumeFromWire();
+  await fourth.dispose();
+  await ask();
+  expect(updateReminders(last())).toHaveLength(afterCompact);
 });
 
 interface SavedRecord {

@@ -11,6 +11,7 @@ import {
 import { AgentSpaceImpl } from '#/agent/agentContext/agentSpace';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { CompactionCompleted } from '#/features/compaction/compactionOps';
+import { ContextUndone } from '#/agent/undo/undoService';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { systemReminderContent, wrapSystemReminder } from '#/features/reminder/systemReminder';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -76,6 +77,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
 
   private reconcileTail: Promise<void> = Promise.resolve();
   private readonly notifiedUpdates = new Map<string, string>();
+  private didFoldNotifiedUpdates = false;
   private pendingInitialization: readonly ToolSelectTool[] | undefined;
   private projectedAnnouncements: readonly Message[] = [];
   private projectedHistoryRevision = -1;
@@ -96,19 +98,10 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     super();
     this.states.contributeState(toolSelectKey);
     this._register(
-      this.eventBus.subscribe(CompactionCompleted, () => {
-        const surviving = new Set(
-          this.profile.messages()
-            .filter((message) => {
-              const origin = message.attributes?.origin as PromptOrigin | undefined;
-              return origin?.kind === 'injection' && origin.variant === 'tool_update_pending';
-            })
-            .map((message) => systemReminderContent(message)?.trim()),
-        );
-        for (const [signature, text] of this.notifiedUpdates) {
-          if (!surviving.has(text)) this.notifiedUpdates.delete(signature);
-        }
-      }),
+      this.eventBus.subscribe(CompactionCompleted, () => this.foldNotifiedUpdates()),
+    );
+    this._register(
+      this.eventBus.subscribe(ContextUndone, () => this.foldNotifiedUpdates()),
     );
     this._register(toolExecutor.registerHook({
       validating: (context) => {
@@ -489,7 +482,29 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     this.notifyUpdatedTools(live, signal);
   }
 
+  private foldNotifiedUpdates(): void {
+    const messages = this.profile.messages();
+    const { summaryIndex } = findPostCompactionBoundary(messages);
+    this.notifiedUpdates.clear();
+    for (let i = summaryIndex + 1; i < messages.length; i += 1) {
+      const message = messages[i]!;
+      const origin = message.attributes?.origin as PromptOrigin | undefined;
+      if (origin?.kind !== 'injection' || origin.variant !== 'tool_update_pending') continue;
+      const disclosure = readToolUpdatePendingDisclosure(origin.disclosure);
+      if (disclosure === undefined) continue;
+      const content = systemReminderContent(message)?.trim();
+      if (content === undefined) continue;
+      for (const signature of disclosure.signatures) {
+        this.notifiedUpdates.set(signature, content);
+      }
+    }
+  }
+
   private notifyUpdatedTools(live: readonly ToolSelectTool[], signal?: AbortSignal): void {
+    if (!this.didFoldNotifiedUpdates) {
+      this.didFoldNotifiedUpdates = true;
+      this.foldNotifiedUpdates();
+    }
     const liveByName = new Map(live.map((tool) => [tool.name, tool]));
     const pending: Array<{ readonly name: string; readonly signature: string }> = [];
     for (const active of this.modelState().current) {
@@ -504,11 +519,15 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     }
     if (pending.length === 0) return;
     signal?.throwIfAborted();
+    const signatures = pending.map((update) => update.signature);
     const content = toolUpdatePendingReminder(pending.map((update) => update.name));
-    for (const update of pending) {
-      this.notifiedUpdates.set(update.signature, content);
+    for (const signature of signatures) {
+      this.notifiedUpdates.set(signature, content);
     }
-    this.reminder.notify(content, { variant: 'tool_update_pending' });
+    this.reminder.notify(content, {
+      variant: 'tool_update_pending',
+      disclosure: { signatures },
+    });
   }
 
   private defaultToolsForDisclosure(disclosure: boolean): readonly Tool[] {
@@ -948,6 +967,13 @@ function suggestToolNames(name: string, pool: readonly string[]): readonly strin
     }
   }
   return [...matches].toSorted((a, b) => a.localeCompare(b)).slice(0, 3);
+}
+
+function readToolUpdatePendingDisclosure(value: unknown): { readonly signatures: readonly string[] } | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const signatures = (value as { readonly signatures?: unknown }).signatures;
+  if (!Array.isArray(signatures) || !signatures.every((entry) => typeof entry === 'string')) return undefined;
+  return { signatures };
 }
 
 function toolUpdatePendingReminder(names: readonly string[]): string {
