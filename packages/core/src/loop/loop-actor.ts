@@ -195,7 +195,7 @@ class LoopMailbox {
   }
 
   submit(message: UserMessage): LoopAck<'prompt.submitted'> {
-    this.normal.push(message);
+    this.normal.unshift(message);
     this.onQueueChange();
     const ack: LoopAck<'prompt.submitted'> = { type: 'prompt.submitted', message };
     this.emit(ack);
