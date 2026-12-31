@@ -121,7 +121,6 @@ function emptyDaemon(): KimiWebApi {
     pluginFsWrite: () => notScripted('pluginFsWrite'),
     pluginFsList: async () => ({ entries: [] }),
     pluginFsDelete: () => notScripted('pluginFsDelete'),
-    pluginWorktreeCheckMerged: async () => ({ merged: true, dirty: false }),
     pluginWorkspaceGitStatus: () => notScripted('pluginWorkspaceGitStatus'),
     pluginWorkspaceListFiles: () => notScripted('pluginWorkspaceListFiles'),
     pluginWorkspaceReadText: () => notScripted('pluginWorkspaceReadText'),

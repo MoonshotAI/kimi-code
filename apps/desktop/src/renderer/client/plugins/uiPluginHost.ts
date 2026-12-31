@@ -3738,7 +3738,7 @@ async function handleRpcRequest(
           status: result.status,
           status_text: result.statusText,
           headers: result.headers,
-          body_text: result.bodyText,
+          ...(result.bodyText !== undefined ? { body_text: result.bodyText } : {}),
           ...(result.bodyBase64 !== undefined ? { body_base64: result.bodyBase64 } : {}),
           ...(result.redirected !== undefined ? { redirected: result.redirected } : {}),
         };
@@ -4871,22 +4871,17 @@ async function handleRpcRequest(
       if (!wtPath) return { removed: false, reason: 'not_a_worktree' };
       const inspection = await api.inspectWorktrees(withHiddenSignal([wtPath], rpcSignal));
       assertNotAborted(rpcSignal);
-      const risk = inspection.items.find((item) => item.path === wtPath);
-      if (risk && risk.uncommittedFiles > 0) {
+      if (inspection.errors?.[wtPath] !== undefined) {
         return { removed: false, reason: 'dirty_worktree' };
       }
-      const mergeCheck = await api.pluginWorktreeCheckMerged(pluginId, withHiddenSignal({ path: wtPath }, rpcSignal));
-      assertNotAborted(rpcSignal);
-      if (mergeCheck.dirty) {
+      const risk = inspection.items.find((item) => item.path === wtPath);
+      if (risk && risk.uncommittedFiles > 0) {
         return { removed: false, reason: 'dirty_worktree' };
       }
       const prMerged =
         (session as SessionWithOptionalGitFields).pullRequest?.state === 'merged' ||
         (session as SessionWithOptionalGitFields).git?.pullRequest?.state === 'merged';
-      if (!mergeCheck.merged && !prMerged) {
-        return { removed: false, reason: 'unmerged_commits' };
-      }
-      if (risk && risk.unpushedCommits > 0 && !mergeCheck.merged && !prMerged) {
+      if (risk && risk.unpushedCommits > 0 && !prMerged) {
         return { removed: false, reason: 'unmerged_commits' };
       }
       try {

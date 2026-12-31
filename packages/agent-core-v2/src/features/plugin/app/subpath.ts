@@ -6,8 +6,6 @@ import { Error2, ErrorCodes } from '#/errors';
 const WINDOWS_DRIVE_PREFIX_RE = /^[A-Za-z]:/;
 const CONTROL_CHAR_RE = /[\u0000-\u001F\u007F]/;
 const IGNORED_SUBDIR_SCAN_NAMES = new Set([
-  '.git',
-  '.kimi-plugin',
   'node_modules',
   '__MACOSX',
   'dist',
@@ -63,11 +61,7 @@ async function listScanCandidateDirs(dir: string): Promise<readonly string[]> {
 }
 
 async function hasPluginManifestFile(dir: string): Promise<boolean> {
-  const rootManifest = await stat(path.join(dir, 'kimi.plugin.json'))
-    .then((info) => info.isFile())
-    .catch(() => false);
-  if (rootManifest) return true;
-  return stat(path.join(dir, '.kimi-plugin', 'plugin.json'))
+  return stat(path.join(dir, 'kimi.plugin.json'))
     .then((info) => info.isFile())
     .catch(() => false);
 }

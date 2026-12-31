@@ -1,15 +1,15 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'pathe';
+import { z } from 'zod';
 
 import { describeUnknownError } from '#/app/config/configPure';
+import { HookDefSchema } from '#/features/externalHooks/hookConfig';
 import {
-  KIMI_PLUGIN_DIR_PATH,
   KIMI_PLUGIN_ROOT_PATH,
   PLUGIN_SYSTEM_PROMPT_MAX_BYTES,
-  PluginManifestFileSchema,
-  type PluginManifestFile,
 } from '#/features/plugin/app/manifest';
-import { normalizePluginId } from '#/features/plugin/app/types';
+import { normalizePluginId, PLUGIN_NAME_REGEX } from '#/features/plugin/app/types';
+import { McpServerConfigSchema } from '#/mcpCore/config-schema';
 import { Error2 } from '#/errors';
 
 import { ManagedPolicyErrors } from './errors';
@@ -20,6 +20,49 @@ import {
   type ManagedPolicyDiagnostic,
 } from './managedPolicy';
 import type { IManagedPolicyTrustChecker } from './trust';
+
+const relativePathListSchema = z.union([z.string(), z.array(z.string())]);
+
+const ManagedPluginManifestSchema = z
+  .object({
+    id: z.string().trim().min(1).regex(PLUGIN_NAME_REGEX).optional(),
+    name: z.string().optional(),
+    main: z.string().trim().min(1).optional(),
+    backend: z
+      .union([
+        z.string().trim().min(1),
+        z.object({
+          entry: z.string().trim().min(1),
+          env: z.record(z.string().min(1), z.string()).optional(),
+        }),
+      ])
+      .optional(),
+    skills: relativePathListSchema.optional(),
+    agents: relativePathListSchema.optional(),
+    commands: relativePathListSchema.optional(),
+    mcpServers: z.record(z.string().trim().min(1), McpServerConfigSchema).optional(),
+    hooks: z.array(HookDefSchema).optional(),
+    interface: z.object({ locales: z.string().optional() }).optional(),
+    systemPrompt: z.string().optional(),
+    systemPromptPath: z.string().optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.id !== undefined) return;
+    const legacyId = val.name?.trim() ?? '';
+    if (legacyId.length === 0) {
+      ctx.addIssue({ code: 'custom', path: ['name'], message: '"name" is required' });
+      return;
+    }
+    if (!PLUGIN_NAME_REGEX.test(legacyId)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['name'],
+        message: `"name" must match ${PLUGIN_NAME_REGEX} (got "${legacyId}")`,
+      });
+    }
+  });
+
+type ManagedPluginManifest = z.infer<typeof ManagedPluginManifestSchema>;
 
 export interface ManagedPluginsLoadResult {
   readonly pluginsDir?: string;
@@ -110,7 +153,7 @@ function validateManifestPaths(
   pluginRoot: string,
   pluginRootReal: string,
   manifestPath: string,
-  manifest: PluginManifestFile,
+  manifest: ManagedPluginManifest,
 ): void {
   for (const field of ['skills', 'agents'] as const) {
     for (const entry of toPathArray(manifest[field])) {
@@ -214,7 +257,7 @@ function readManagedSystemPrompt(
   pluginRoot: string,
   pluginRootReal: string,
   manifestPath: string,
-  manifest: PluginManifestFile,
+  manifest: ManagedPluginManifest,
 ): string | undefined {
   const parts: string[] = [];
   const inline = manifest.systemPrompt?.trim();
@@ -258,20 +301,11 @@ function readManagedSystemPrompt(
 
 function loadPluginDescriptor(
   pluginRoot: string,
-  readManifest: (manifestPath: string) => PluginManifestFile,
+  readManifest: (manifestPath: string) => ManagedPluginManifest,
 ): ManagedPluginDescriptor {
-  const rootManifest = join(pluginRoot, KIMI_PLUGIN_ROOT_PATH);
-  const dirManifest = join(pluginRoot, KIMI_PLUGIN_DIR_PATH);
-  const manifestPath = existsSync(rootManifest)
-    ? rootManifest
-    : existsSync(dirManifest)
-      ? dirManifest
-      : undefined;
-  if (manifestPath === undefined) {
-    throw invalidPlugin(
-      pluginRoot,
-      `no manifest at ${KIMI_PLUGIN_ROOT_PATH} or ${KIMI_PLUGIN_DIR_PATH}`,
-    );
+  const manifestPath = join(pluginRoot, KIMI_PLUGIN_ROOT_PATH);
+  if (!existsSync(manifestPath)) {
+    throw invalidPlugin(pluginRoot, `no manifest at ${KIMI_PLUGIN_ROOT_PATH}`);
   }
   const manifest = readManifest(manifestPath);
   const pluginRootReal = realpathSync(pluginRoot);
@@ -314,7 +348,7 @@ export function loadManagedPlugins(input: LoadManagedPluginsInput): ManagedPlugi
   const skippedFiles: string[] = [];
   const seenIds = new Map<string, string>();
 
-  const readManifest = (manifestPath: string): PluginManifestFile => {
+  const readManifest = (manifestPath: string): ManagedPluginManifest => {
     let raw: unknown;
     try {
       const text = readFileSync(manifestPath, 'utf8').replace(/^\uFEFF/, '');
@@ -322,7 +356,7 @@ export function loadManagedPlugins(input: LoadManagedPluginsInput): ManagedPlugi
     } catch (error) {
       throw invalidPlugin(manifestPath, describeUnknownError(error), error);
     }
-    const parsed = PluginManifestFileSchema.safeParse(raw);
+    const parsed = ManagedPluginManifestSchema.safeParse(raw);
     if (!parsed.success) throw invalidPlugin(manifestPath, parsed.error.message);
     return parsed.data;
   };

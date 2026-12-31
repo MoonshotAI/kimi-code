@@ -153,7 +153,6 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
     unregisterPluginHook: ReturnType<typeof vi.fn>;
     sendPluginHookResult: ReturnType<typeof vi.fn>;
   };
-  let pluginWorktreeCheckMergedSpy: ReturnType<typeof vi.fn>;
   let inspectWorktreesSpy: ReturnType<typeof vi.fn>;
   let removeWorktreeSpy: ReturnType<typeof vi.fn>;
   let reportPluginDiagnosticSpy: ReturnType<typeof vi.fn>;
@@ -174,7 +173,6 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
     __resetPluginsForTests();
     agentStatesStore().resetAgentStates();
 
-    pluginWorktreeCheckMergedSpy = vi.fn(async () => ({ merged: true, dirty: false }));
     inspectWorktreesSpy = vi.fn(async (paths: string[]) => ({
       items: paths.map((p) => ({ path: p, uncommittedFiles: 0, unpushedCommits: 0 })),
     }));
@@ -398,7 +396,6 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
           return { ok: true as const, dataDirBytes: 0 };
         },
       ),
-      pluginWorktreeCheckMerged: pluginWorktreeCheckMergedSpy as never,
       inspectWorktrees: inspectWorktreesSpy as never,
       removeWorktree: removeWorktreeSpy as never,
       reportPluginDiagnostic: reportPluginDiagnosticSpy as never,
@@ -1186,19 +1183,25 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
     });
 
     sessionsStore().updateSession('sess-wt', (s) => ({ ...s, busy: false, mainTurnActive: false }));
-    pluginWorktreeCheckMergedSpy.mockResolvedValueOnce({ merged: true, dirty: true });
+    inspectWorktreesSpy.mockResolvedValueOnce({
+      items: [{ path: '/work/wt-1', uncommittedFiles: 1, unpushedCommits: 0 }],
+    });
     expect(await full.ctx.workspace.removeMergedWorktree('sess-wt')).toEqual({
       removed: false,
       reason: 'dirty_worktree',
     });
 
-    pluginWorktreeCheckMergedSpy.mockResolvedValueOnce({ merged: false, dirty: false });
+    inspectWorktreesSpy.mockResolvedValueOnce({
+      items: [{ path: '/work/wt-1', uncommittedFiles: 0, unpushedCommits: 2 }],
+    });
     expect(await full.ctx.workspace.removeMergedWorktree('sess-wt')).toEqual({
       removed: false,
       reason: 'unmerged_commits',
     });
 
-    pluginWorktreeCheckMergedSpy.mockResolvedValueOnce({ merged: true, dirty: false });
+    inspectWorktreesSpy.mockResolvedValueOnce({
+      items: [{ path: '/work/wt-1', uncommittedFiles: 0, unpushedCommits: 0 }],
+    });
     expect(await full.ctx.workspace.removeMergedWorktree('sess-wt')).toEqual({
       removed: true,
     });

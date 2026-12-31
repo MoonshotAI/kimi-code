@@ -358,7 +358,6 @@ import type {
   WirePluginWorkspaceGitStatusResponse,
   WirePluginWorkspaceListFilesResponse,
   WirePluginWorkspaceReadTextResponse,
-  WirePluginWorktreeCheckMergedResponse,
   WireResolvedPluginSettings,
   WirePromptSubmitResult,
   WirePromptSteerResult,
@@ -1785,21 +1784,6 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return { ok: true, dataDirBytes: data.data_dir_bytes };
   }
 
-  async pluginWorktreeCheckMerged(
-    pluginId: string,
-    input: { path: string; baseRef?: string },
-  ): Promise<{ merged: boolean; dirty: boolean }> {
-    const data = await this.http.post<WirePluginWorktreeCheckMergedResponse>(
-      `/plugins/${encodeURIComponent(pluginId)}/worktrees:check-merged`,
-      {
-        path: input.path,
-        ...(input.baseRef !== undefined ? { base_ref: input.baseRef } : {}),
-      },
-      sigOpt(input),
-    );
-    return { merged: data.merged, dirty: data.dirty };
-  }
-
   async pluginWorkspaceGitStatus(
     pluginId: string,
     input?: AppPluginWorkspaceGitStatusInput,
@@ -2029,7 +2013,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
       status: data.status,
       statusText: data.status_text,
       headers: { ...data.headers },
-      bodyText: data.body_text,
+      ...(data.body_text !== undefined ? { bodyText: data.body_text } : {}),
       ...(data.body_base64 !== undefined ? { bodyBase64: data.body_base64 } : {}),
       ...(data.redirected !== undefined ? { redirected: data.redirected } : {}),
     };

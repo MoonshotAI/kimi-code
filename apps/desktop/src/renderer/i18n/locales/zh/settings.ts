@@ -165,7 +165,7 @@ export default {
     dropToInstall: '松开鼠标安装插件',
     customInstallPlaceholder: "https://…、git{'@'}… 或 /本地/目录",
     customInstallHint: '支持 Git 仓库（含子目录）、zip 链接或本地目录；可选择或拖拽目录',
-    missingManifest: '无法从 {source} 安装插件：缺少插件声明文件。请在插件根目录添加 kimi.plugin.json，或添加 .kimi-plugin/plugin.json 后重试',
+    missingManifest: '无法从 {source} 安装插件：缺少插件声明文件。请在插件根目录添加 kimi.plugin.json 后重试',
     webbridgeGuideTitle: '连接浏览器扩展',
     webbridgeGuideDescription: '选择浏览器，在扩展商店中安装并启用 Kimi 浏览器扩展',
     webbridgeGuideLater: '稍后再说',

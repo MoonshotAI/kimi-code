@@ -23,6 +23,7 @@ import { EnvironmentSkillDiscovery } from '#/features/skill/project/environmentS
 import type { IProjectSkillCatalog } from '#/features/skill/project/projectSkillCatalog';
 import { isVisibleAgentProfileSource } from '#/features/agentProfile/catalog/agentProfileRegistry';
 import type { IEnvironmentService } from '#/app/environment/environment';
+import type { McpConnectionView } from '#/mcpCore/connection-manager';
 
 import type { ProgramDependencies } from './programDependencies';
 import type { ProgramMcpLease } from './programMcp';
@@ -174,6 +175,10 @@ export class Program {
 
   async acquireMcp(workDir?: string): Promise<ProgramMcpLease> {
     return this.requireGeneration().mcp.acquire(workDir);
+  }
+
+  peekMcpConnectionView(): McpConnectionView | undefined {
+    return this.generation?.mcp.peekConnectionView();
   }
 
   async effectiveMcpWorkDir(workDir?: string): Promise<string> {

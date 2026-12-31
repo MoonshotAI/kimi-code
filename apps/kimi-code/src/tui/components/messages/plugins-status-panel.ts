@@ -181,12 +181,6 @@ export function pluginsInfoParts(input: PluginsInfoPanelInput): readonly PanelPa
       ...(info.manifestKind !== undefined ? [' ', muted(`(${info.manifestKind})`)] : []),
     ]);
   }
-  if (info.shadowedManifestPath !== undefined) {
-    lines.push([
-      muted(t({ en: 'Shadowed: ', zh: '被覆盖的清单：' })),
-      value(info.shadowedManifestPath),
-    ]);
-  }
   const sessionStartSkill = info.manifest?.sessionStart?.skill;
   if (sessionStartSkill !== undefined) {
     lines.push([

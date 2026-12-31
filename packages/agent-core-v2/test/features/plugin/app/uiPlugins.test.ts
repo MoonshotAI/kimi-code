@@ -1,4 +1,5 @@
 import { execFile, execFileSync, spawn } from 'node:child_process';
+import { createCipheriv, randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -350,6 +351,42 @@ describe('extension v1 minimalist flat manifest contract, CSP hardening, fail-cl
       limit: 25,
     });
     expect(afterSettingsOnly.secretSetKeys).toEqual(['apiKey']);
+    await expect(stat(path.join(homeDir, 'plugins', 'ui-secrets.key'))).rejects.toThrow();
+    const plainSecrets = JSON.parse(
+      await readFile(path.join(homeDir, 'plugins', 'ui-secrets.json'), 'utf8'),
+    ) as { plugins: Record<string, Record<string, string>> };
+    expect(plainSecrets.plugins['acme-board']).toEqual({ apiKey: 'SECRET_TOKEN_VALUE_123' });
+
+    const legacyKey = randomBytes(32);
+    const legacyIv = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', legacyKey, legacyIv);
+    const encBody = Buffer.concat([
+      cipher.update(
+        JSON.stringify({
+          version: 1,
+          plugins: { 'acme-board': { apiKey: 'LEGACY_ENC_TOKEN' } },
+        }),
+        'utf8',
+      ),
+      cipher.final(),
+    ]);
+    await writeFile(path.join(homeDir, 'plugins', 'ui-secrets.key'), legacyKey);
+    await writeFile(
+      path.join(homeDir, 'plugins', 'ui-secrets.json'),
+      JSON.stringify({
+        version: 1,
+        algorithm: 'aes-256-gcm',
+        iv: legacyIv.toString('base64'),
+        tag: cipher.getAuthTag().toString('base64'),
+        ciphertext: encBody.toString('base64'),
+      }),
+      'utf8',
+    );
+    expect((await governance.getResolvedSettings('acme-board', v1Ui))['apiKey']).toBe(
+      'LEGACY_ENC_TOKEN',
+    );
+    await governance.updateSettings('acme-board', v1Ui, { apiKey: 'SECRET_TOKEN_VALUE_123' });
+    await expect(stat(path.join(homeDir, 'plugins', 'ui-secrets.key'))).rejects.toThrow();
 
     await governance.recordInstall('acme-board', v1Ui, { grantPermissions: false });
     expect(await governance.getEffectivePermissions('acme-board', v1Ui)).toEqual({});
@@ -882,18 +919,9 @@ describe('extension v1 minimalist flat manifest contract, CSP hardening, fail-cl
       expect(reloaded.record.locallyModified).toBe(true);
       expect(reloaded.record.updatedAt).not.toBe(alphaInitial.updatedAt);
 
-      await writeFile(
-        path.join(repoDir, 'plugins', 'beta-ext', 'dist', 'index.js'),
-        'export async function activate() { return "beta-v2"; }\n',
-        'utf8',
-      );
-      await execGit('git', ['add', '.'], { cwd: repoDir, env: gitEnv });
-      await execGit('git', ['commit', '-m', 'update beta only'], { cwd: repoDir, env: gitEnv });
-      await execGit('git', ['push', 'origin', 'main'], { cwd: repoDir, env: gitEnv });
-
-      const updatesAfterBetaCommit = await mgr.checkUpdates();
-      expect(updatesAfterBetaCommit.find((u) => u.id === 'alpha-ext')?.updateAvailable).toBe(false);
-      expect(updatesAfterBetaCommit.find((u) => u.id === 'beta-ext')?.updateAvailable).toBe(true);
+      const updatesBeforePush = await mgr.checkUpdates();
+      expect(updatesBeforePush.find((u) => u.id === 'alpha-ext')?.updateAvailable).toBe(false);
+      expect(updatesBeforePush.find((u) => u.id === 'beta-ext')?.updateAvailable).toBe(false);
 
       await writeFile(
         path.join(repoDir, 'plugins', 'alpha-ext', 'dist', 'index.js'),
@@ -901,11 +929,12 @@ describe('extension v1 minimalist flat manifest contract, CSP hardening, fail-cl
         'utf8',
       );
       await execGit('git', ['add', '.'], { cwd: repoDir, env: gitEnv });
-      await execGit('git', ['commit', '-m', 'update alpha too'], { cwd: repoDir, env: gitEnv });
+      await execGit('git', ['commit', '-m', 'update alpha'], { cwd: repoDir, env: gitEnv });
       await execGit('git', ['push', 'origin', 'main'], { cwd: repoDir, env: gitEnv });
 
       const updatesAfterAlphaCommit = await mgr.checkUpdates();
       expect(updatesAfterAlphaCommit.find((u) => u.id === 'alpha-ext')?.updateAvailable).toBe(true);
+      expect(updatesAfterAlphaCommit.find((u) => u.id === 'beta-ext')?.updateAvailable).toBe(true);
     } finally {
       await gitServer.close();
     }

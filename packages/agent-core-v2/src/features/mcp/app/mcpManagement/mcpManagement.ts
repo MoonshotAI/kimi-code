@@ -2,6 +2,7 @@ import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiatio
 
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 import type { McpServerConfigView } from '#/mcpCore/configView';
+import type { MCPToolResult } from '#/mcpCore/types';
 import type {
   McpRegistryPluginOrigin,
   McpRegistryQuery,
@@ -87,6 +88,14 @@ export interface McpAuthStatusQuery extends McpRegistryQuery {
   readonly verify?: boolean;
 }
 
+export interface CallPluginMcpToolInput {
+  readonly pluginId: string;
+  readonly serverName: string;
+  readonly toolName: string;
+  readonly args?: Record<string, unknown>;
+  readonly signal?: AbortSignal;
+}
+
 export interface IMcpManagementService {
   readonly _serviceBrand: undefined;
 
@@ -135,6 +144,8 @@ export interface IMcpManagementService {
   cancelServerAuth(handle: Pick<McpServerAuthFlowHandle, 'flowId'>): Promise<void>;
 
   resetServerAuth(locator: McpServerLocator, query?: McpRegistryQuery): Promise<void>;
+
+  callPluginTool?(input: CallPluginMcpToolInput): Promise<MCPToolResult>;
 }
 
 export const IMcpManagementService: ServiceIdentifier<IMcpManagementService> =

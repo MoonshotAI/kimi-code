@@ -312,7 +312,6 @@ describe('server-v2 OpenAPI', () => {
       '/api/v1/plugins/{plugin_id}/fs:write',
       '/api/v1/plugins/{plugin_id}/fs:list',
       '/api/v1/plugins/{plugin_id}/fs:delete',
-      '/api/v1/plugins/{plugin_id}/worktrees:check-merged',
       '/api/v1/plugins/{plugin_id}/workspace:git-status',
       '/api/v1/plugins/{plugin_id}/workspace:list-files',
       '/api/v1/plugins/{plugin_id}/workspace:read-text',

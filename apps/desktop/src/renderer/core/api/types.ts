@@ -1855,7 +1855,7 @@ export interface AppPluginNetFetchResult {
   status: number;
   statusText: string;
   headers: Record<string, string>;
-  bodyText: string;
+  bodyText?: string;
   bodyBase64?: string;
   redirected?: boolean;
 }
@@ -2430,10 +2430,6 @@ export interface KimiWebApi {
     pluginId: string,
     input: { path: string; recursive?: boolean; workspaceId?: string },
   ): Promise<{ ok: true; dataDirBytes: number }>;
-  pluginWorktreeCheckMerged(
-    pluginId: string,
-    input: { path: string; baseRef?: string },
-  ): Promise<{ merged: boolean; dirty: boolean }>;
   pluginWorkspaceGitStatus(
     pluginId: string,
     input?: AppPluginWorkspaceGitStatusInput,

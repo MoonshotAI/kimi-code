@@ -98,7 +98,6 @@ import type {
   pluginWorkspaceGitStatusResponseSchema,
   pluginWorkspaceListFilesResponseSchema,
   pluginWorkspaceReadTextResponseSchema,
-  pluginWorktreeCheckMergedResponseSchema,
   registerPluginProviderResponseSchema,
   resolvedPluginSettingsResponseSchema,
   unregisterPluginProviderResponseSchema,
@@ -471,8 +470,6 @@ export type WirePluginFsReadResponse = z.infer<typeof pluginFsReadResponseSchema
 export type WirePluginFsMutationResponse = z.infer<typeof pluginFsMutationResponseSchema>;
 
 export type WirePluginFsListResponse = z.infer<typeof pluginFsListResponseSchema>;
-
-export type WirePluginWorktreeCheckMergedResponse = z.infer<typeof pluginWorktreeCheckMergedResponseSchema>;
 
 export type WirePluginWorkspaceGitStatusResponse = z.infer<typeof pluginWorkspaceGitStatusResponseSchema>;
 

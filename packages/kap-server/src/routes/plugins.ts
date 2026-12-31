@@ -1,6 +1,4 @@
-import { execFile } from 'node:child_process';
-import { realpath } from 'node:fs/promises';
-import { promisify } from 'node:util';
+import { isUtf8 } from 'node:buffer';
 
 import {
   checkPluginApiVersionCompatibility,
@@ -96,8 +94,6 @@ import {
   pluginWorkspaceListFilesResponseSchema,
   pluginWorkspaceReadTextRequestSchema,
   pluginWorkspaceReadTextResponseSchema,
-  pluginWorktreeCheckMergedRequestSchema,
-  pluginWorktreeCheckMergedResponseSchema,
   previewPluginRequestSchema,
   registerPluginProviderRequestSchema,
   registerPluginProviderResponseSchema,
@@ -120,10 +116,10 @@ import {
 import {
   type CustomMarketplaceSource,
   invokePluginBackend,
+  invokePluginMcpTool,
   loadCustomMarketplaces,
   readCappedBodyBuffer,
 } from '../services/plugins/customMarketplaces';
-import type { PluginMcpDirectCaller } from '../services/plugins/pluginMcpCaller';
 import {
   registerPluginRuntimeProvider,
   unregisterPluginRuntimeProvider,
@@ -131,8 +127,6 @@ import {
 import { type ActionTable, dispatchAction } from './action-dispatch';
 import { parseActionSuffix } from './action-suffix';
 import { derivePluginAssetToken } from './pluginAssets';
-
-const execFileAsync = promisify(execFile);
 
 interface PluginsReply {
   code?(statusCode: number): PluginsReply;
@@ -169,7 +163,6 @@ interface PluginsRouteHost {
 export interface RegisterPluginsRoutesOptions {
   readonly serverVersion?: string;
   readonly assetToken?: string;
-  readonly pluginMcpCaller?: PluginMcpDirectCaller;
   readonly getProtectedLoopbackPorts?: () => ReadonlySet<number>;
 }
 
@@ -519,7 +512,6 @@ function toPluginInfoWire(
         }
       : {}),
     ...(info.backend !== undefined ? { backend: toPluginBackendInfoWire(info.backend) } : {}),
-    shadowed_manifest_path: info.shadowedManifestPath,
     diagnostics: info.diagnostics.map((d) => ({ severity: d.severity, message: d.message })),
   };
 }
@@ -893,7 +885,7 @@ export function registerPluginsRoutes(
         [ErrorCode.PLUGIN_NOT_FOUND]: {},
       },
       description:
-        'Update plugin UI settings (secret values are encrypted in ui-secrets.json and masked in the response)',
+        'Update plugin UI settings (secret values are stored in 0600 ui-secrets.json and masked in the response)',
       tags: ['plugins'],
       operationId: 'updatePluginUiSettings',
     },
@@ -1175,17 +1167,21 @@ export function registerPluginsRoutes(
       try {
         const pluginId = await assertEnabledUiPluginId(core, req.params.plugin_id);
         const fsStore = core.accessor.get(IPluginUiGovernanceService).fs;
-        if (req.body.encoding === 'base64') {
-          await fsStore.writeBytes(
-            pluginId,
-            req.body.path,
-            Buffer.from(req.body.content, 'base64'),
-            req.body.workspace_id,
-          );
-        } else {
-          await fsStore.writeText(pluginId, req.body.path, req.body.content, req.body.workspace_id);
-        }
-        await sendFsMutationOk(fsStore, pluginId, req.id, reply);
+        const bytes =
+          req.body.encoding === 'base64'
+            ? await fsStore.writeBytes(
+                pluginId,
+                req.body.path,
+                Buffer.from(req.body.content, 'base64'),
+                req.body.workspace_id,
+              )
+            : await fsStore.writeText(
+                pluginId,
+                req.body.path,
+                req.body.content,
+                req.body.workspace_id,
+              );
+        reply.send(okEnvelope({ ok: true as const, data_dir_bytes: bytes }, req.id));
       } catch (error) {
         reply.send(mapPluginError(error, req.id));
       }
@@ -1196,16 +1192,6 @@ export function registerPluginsRoutes(
     fsWriteRoute.options,
     fsWriteRoute.handler as Parameters<PluginsRouteHost['post']>[2],
   );
-
-  const sendFsMutationOk = async (
-    fsStore: { getPluginDataUsageBytes(id: string): Promise<number> },
-    pluginId: string,
-    reqId: string,
-    reply: PluginsReply,
-  ): Promise<void> => {
-    const bytes = await fsStore.getPluginDataUsageBytes(pluginId);
-    reply.send(okEnvelope({ ok: true as const, data_dir_bytes: bytes }, reqId));
-  };
 
   const fsListRoute = defineRoute(
     {
@@ -1262,11 +1248,11 @@ export function registerPluginsRoutes(
       try {
         const pluginId = await assertEnabledUiPluginId(core, req.params.plugin_id);
         const fsStore = core.accessor.get(IPluginUiGovernanceService).fs;
-        await fsStore.delete(pluginId, req.body.path, {
+        const bytes = await fsStore.delete(pluginId, req.body.path, {
           recursive: req.body.recursive,
           workspaceId: req.body.workspace_id,
         });
-        await sendFsMutationOk(fsStore, pluginId, req.id, reply);
+        reply.send(okEnvelope({ ok: true as const, data_dir_bytes: bytes }, req.id));
       } catch (error) {
         reply.send(mapPluginError(error, req.id));
       }
@@ -1276,34 +1262,6 @@ export function registerPluginsRoutes(
     fsDeleteRoute.path,
     fsDeleteRoute.options,
     fsDeleteRoute.handler as Parameters<PluginsRouteHost['post']>[2],
-  );
-
-  const worktreeCheckMergedRoute = defineRoute(
-    {
-      method: 'POST',
-      path: '/plugins/{plugin_id}/worktrees::check-merged',
-      params: scopedPluginIdParamSchema,
-      body: pluginWorktreeCheckMergedRequestSchema,
-      success: { data: pluginWorktreeCheckMergedResponseSchema },
-      errors: {
-        [ErrorCode.VALIDATION_FAILED]: {},
-        [ErrorCode.HOST_NOT_ALLOWED]: {},
-        [ErrorCode.PLUGIN_NOT_FOUND]: {},
-      },
-      description:
-        'Check whether a worktree path is clean and its HEAD commit is merged into its base branch',
-      tags: ['plugins'],
-      operationId: 'pluginWorktreeCheckMerged',
-      hide: true,
-    },
-    async (req, reply) => {
-      await handlePluginWorktreeCheckMerged(core, req, reply);
-    },
-  );
-  app.post(
-    worktreeCheckMergedRoute.path,
-    worktreeCheckMergedRoute.options,
-    worktreeCheckMergedRoute.handler as Parameters<PluginsRouteHost['post']>[2],
   );
 
   const workspaceGitStatusRoute = defineRoute(
@@ -1466,15 +1424,9 @@ export function registerPluginsRoutes(
         reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, reason, req.id));
         return;
       }
-      if (opts.pluginMcpCaller === undefined) {
-        reply.send(
-          errEnvelope(ErrorCode.INTERNAL_ERROR, 'Plugin MCP caller is not configured', req.id),
-        );
-        return;
-      }
       try {
         const args = req.body?.arguments ?? req.body?.args ?? {};
-        const result = await opts.pluginMcpCaller.callTool({
+        const result = await invokePluginMcpTool(core, {
           pluginId: req.params.plugin_id,
           serverName: req.params.server_name,
           toolName: parsed.id,
@@ -2154,74 +2106,6 @@ async function handlePluginWorkspaceReadText(
   }
 }
 
-async function handlePluginWorktreeCheckMerged(
-  core: Scope,
-  req: {
-    id: string;
-    params: { plugin_id: string };
-    body: { path: string; base_ref?: string };
-  },
-  reply: PluginsReply,
-): Promise<void> {
-  const authorized = await resolveAuthorizedActivePlugin(
-    core,
-    req.id,
-    req.params.plugin_id,
-    'workspace:sessions',
-    reply,
-  );
-  if (!authorized) return;
-
-  try {
-    const wtPath = await realpath(req.body.path);
-    const statusOut = await execFileAsync('git', ['-C', wtPath, 'status', '--porcelain'], {
-      timeout: 5000,
-    });
-    const dirty = statusOut.stdout.trim().length > 0;
-    const currentBranchOut = await execFileAsync(
-      'git',
-      ['-C', wtPath, 'rev-parse', '--abbrev-ref', 'HEAD'],
-      { timeout: 5000 },
-    ).catch(() => ({ stdout: '' }));
-    const currentBranch = currentBranchOut.stdout.trim();
-
-    const candidateRefs = [
-      req.body.base_ref,
-      'origin/HEAD',
-      'origin/main',
-      'origin/master',
-      'main',
-      'master',
-    ].filter((r): r is string => typeof r === 'string' && r.trim().length > 0 && r.trim() !== currentBranch);
-
-    let merged = false;
-    for (const refName of candidateRefs) {
-      const refExists = await execFileAsync(
-        'git',
-        ['-C', wtPath, 'rev-parse', '--verify', '--quiet', refName],
-        { timeout: 5000 },
-      )
-        .then(() => true)
-        .catch(() => false);
-      if (!refExists) continue;
-      const isAncestor = await execFileAsync(
-        'git',
-        ['-C', wtPath, 'merge-base', '--is-ancestor', 'HEAD', refName],
-        { timeout: 5000 },
-      )
-        .then(() => true)
-        .catch(() => false);
-      if (isAncestor) {
-        merged = true;
-        break;
-      }
-    }
-    reply.send(okEnvelope({ merged, dirty }, req.id));
-  } catch {
-    reply.send(okEnvelope({ merged: false, dirty: true }, req.id));
-  }
-}
-
 const PLUGIN_NET_FETCH_DEFAULT_TIMEOUT_MS = 30_000;
 const PLUGIN_NET_FETCH_MAX_TIMEOUT_MS = 60_000;
 const PLUGIN_NET_FETCH_MAX_BYTES = 25 * 1024 * 1024;
@@ -2576,6 +2460,10 @@ async function handlePluginNetFetch(
         }
       }
       const responseHeaders = stripHopByHopHeaders(rawResHeaders, HOP_BY_HOP_RESPONSE_HEADERS);
+      const sendAsText = shouldEncodePluginFetchAsText(
+        bodyRead.buffer,
+        upstream.headers.get('content-type') ?? undefined,
+      );
 
       reply.send(
         okEnvelope(
@@ -2583,8 +2471,9 @@ async function handlePluginNetFetch(
             status: upstream.status,
             status_text: upstream.statusText,
             headers: responseHeaders,
-            body_text: bodyRead.buffer.toString('utf8'),
-            body_base64: bodyRead.buffer.toString('base64'),
+            ...(sendAsText
+              ? { body_text: bodyRead.buffer.toString('utf8') }
+              : { body_base64: bodyRead.buffer.toString('base64') }),
             redirected,
           },
           req.id,
@@ -2603,6 +2492,23 @@ async function handlePluginNetFetch(
       );
     }
   });
+}
+
+function shouldEncodePluginFetchAsText(buffer: Buffer, contentType: string | undefined): boolean {
+  if (buffer.byteLength === 0) return true;
+  const mediaType = (contentType ?? '').split(';', 1)[0]!.trim().toLowerCase();
+  const isTextLike =
+    mediaType === ''
+      ? buffer.byteLength <= 64 * 1024
+      : mediaType.startsWith('text/') ||
+        mediaType === 'application/json' ||
+        mediaType.endsWith('+json') ||
+        mediaType === 'application/xml' ||
+        mediaType.endsWith('+xml') ||
+        mediaType === 'application/javascript' ||
+        mediaType === 'application/ecmascript' ||
+        mediaType === 'application/x-www-form-urlencoded';
+  return isTextLike && isUtf8(buffer);
 }
 
 async function loadInstalledUiPluginInfo(core: Scope, rawPluginId: string): Promise<PluginInfo> {

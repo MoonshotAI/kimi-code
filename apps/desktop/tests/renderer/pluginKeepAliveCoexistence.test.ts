@@ -1519,7 +1519,6 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
               resolveSlowInspect = resolve;
             });
           },
-          pluginWorktreeCheckMerged: async () => ({ merged: true, dirty: false }),
           removeWorktree: removeWorktreeSpy,
         }),
       );

@@ -2,14 +2,16 @@ import { randomUUID } from 'node:crypto';
 
 import { normalize } from 'pathe';
 
+import { type LiveRef, ref } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';
 
 import { ErrorCodes, Error2 } from '#/errors';
-import { McpConnectionManager } from '#/mcpCore/connection-manager';
+import { McpConnectionManager, type McpConnectionView } from '#/mcpCore/connection-manager';
 import { McpServerConfigSchema, type McpServerConfig } from '#/mcpCore/config-schema';
 import { isMcpServerConfig } from '#/mcpCore/config-override';
 import { toMcpServerConfigView } from '#/mcpCore/configView';
+import type { MCPToolResult } from '#/mcpCore/types';
 import {
   AlreadyAuthorizedError,
   type BeginAuthorizationResult,
@@ -19,6 +21,7 @@ import {
 import { canonicalMcpOAuthResource, mcpOAuthStoreKey } from '#/mcpCore/oauth/store';
 import { IAgentIdentity } from '#/features/agentProfile/identity/agentIdentity';
 import { IConfigService } from '#/app/config/config';
+import { IFlagService } from '#/app/flag/flag';
 import {
   blockedErrorMessage,
   IManagedPolicyService,
@@ -32,9 +35,15 @@ import {
   type McpRegistryEntry,
   type McpRegistryQuery,
 } from '#/features/mcp/app/mcpRegistry/mcpRegistry';
+import { UI_PLUGINS_FLAG_ID } from '#/features/plugin/app/flag';
+import { IPluginService } from '#/features/plugin/app/plugin';
+import { normalizePluginId } from '#/features/plugin/app/types';
+import { IPluginUiGovernanceService } from '#/features/plugin/app/uiGovernance';
 import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
+import { IProjectInstanceManager } from '#/project/projectInstance/projectInstanceManager';
 
 import {
+  type CallPluginMcpToolInput,
   IMcpManagementService,
   type GlobalMcpServerConfig,
   type McpAuthStatusQuery,
@@ -62,6 +71,8 @@ export class McpManagementService extends Disposable implements IMcpManagementSe
     string,
     { flow: BeginAuthorizationResult; idleTimer: NodeJS.Timeout }
   >();
+  private pluginPool: McpConnectionManager | undefined;
+  private disposed = false;
 
   constructor(
     @IMcpRegistryService private readonly registry: IMcpRegistryService,
@@ -72,8 +83,18 @@ export class McpManagementService extends Disposable implements IMcpManagementSe
     @IEnvironmentService private readonly environmentResolver: EnvironmentResolver,
     @ILogService private readonly log: ILogService,
     @IManagedPolicyService private readonly managedPolicy?: IManagedPolicyService,
+    @ref(IPluginService) private readonly pluginsRef?: LiveRef<IPluginService>,
+    @ref(IPluginUiGovernanceService)
+    private readonly governanceRef?: LiveRef<IPluginUiGovernanceService>,
+    @ref(IFlagService) private readonly flagsRef?: LiveRef<IFlagService>,
+    @ref(IProjectInstanceManager)
+    private readonly projectInstancesRef?: LiveRef<IProjectInstanceManager>,
   ) {
     super();
+    this._store.ledger.register(() => {
+      this.disposed = true;
+      return this.resetPluginPool();
+    }, 'mcp-management-plugin-pool');
   }
 
   async listServers(query: McpRegistryQuery = {}): Promise<readonly McpManagedServer[]> {
@@ -372,12 +393,170 @@ export class McpManagementService extends Disposable implements IMcpManagementSe
   }
 
   override dispose(): void {
+    this.disposed = true;
     for (const active of this.authFlows.values()) {
       clearTimeout(active.idleTimer);
       void active.flow.cancel();
     }
     this.authFlows.clear();
+    void this.resetPluginPool();
     super.dispose();
+  }
+
+  async callPluginTool(input: CallPluginMcpToolInput): Promise<MCPToolResult> {
+    if (this.disposed) {
+      throw new Error2(ErrorCodes.VALIDATION_FAILED, 'Server is shutting down');
+    }
+    if (this.flagsRef?.current && !this.flagsRef.current.enabled(UI_PLUGINS_FLAG_ID)) {
+      throw new Error2(
+        ErrorCodes.VALIDATION_FAILED,
+        'UI plugins experimental flag "ui_plugins" is disabled',
+      );
+    }
+    const pluginId = normalizePluginId(input.pluginId.trim());
+    const serverName = input.serverName.trim();
+    const toolName = input.toolName.trim();
+    if (!pluginId || !serverName || !toolName) {
+      throw new Error2(
+        ErrorCodes.VALIDATION_FAILED,
+        'plugin_id, server_name, and tool_name must be non-empty',
+      );
+    }
+    const plugins = this.pluginsRef?.current;
+    if (!plugins) {
+      throw new Error2(ErrorCodes.VALIDATION_FAILED, 'Plugin service is unavailable');
+    }
+    const info = await plugins.getPluginInfo({ id: pluginId, refreshLocalModifications: false });
+    if (!info.enabled || info.state !== 'ok') {
+      throw new Error2(ErrorCodes.VALIDATION_FAILED, `Plugin "${pluginId}" is not enabled`, {
+        details: { pluginId },
+      });
+    }
+    const ownedEntry = (await plugins.mcpServerEntries()).find(
+      (entry) => entry.pluginId === pluginId && entry.serverName === serverName,
+    );
+    if (!ownedEntry) {
+      throw new Error2(
+        ErrorCodes.MCP_SERVER_NOT_FOUND,
+        `Plugin "${pluginId}" does not own an MCP server named "${serverName}"`,
+        { details: { pluginId, serverName } },
+      );
+    }
+    if (ownedEntry.config.enabled === false) {
+      throw new Error2(
+        ErrorCodes.VALIDATION_FAILED,
+        `MCP server "${serverName}" on plugin "${pluginId}" is disabled`,
+        { details: { pluginId, serverName } },
+      );
+    }
+
+    let activeView: McpConnectionView | undefined;
+    for (const instance of this.projectInstancesRef?.current?.list() ?? []) {
+      const candidate = instance.program.peekMcpConnectionView();
+      if (candidate?.resolved(ownedEntry.name) !== undefined) {
+        activeView = candidate;
+        break;
+      }
+    }
+    if (activeView !== undefined) {
+      void this.pluginPool?.remove(ownedEntry.name);
+    } else {
+      const pool = await this.getOrCreatePluginPool();
+      await pool.connect(ownedEntry.name, ownedEntry.config);
+      activeView = pool;
+    }
+
+    const resolved = activeView.resolved(ownedEntry.name);
+    if (!resolved) {
+      const status = activeView.get(ownedEntry.name);
+      throw new Error2(
+        ErrorCodes.VALIDATION_FAILED,
+        status?.error ??
+          `MCP server "${serverName}" on plugin "${pluginId}" is unavailable (${status?.status ?? 'disconnected'})`,
+        { details: { pluginId, serverName, status: status?.status } },
+      );
+    }
+    if (!resolved.enabledNames.has(toolName)) {
+      const existsRaw = resolved.rawTools.some((t) => t.name === toolName);
+      throw new Error2(
+        ErrorCodes.VALIDATION_FAILED,
+        existsRaw
+          ? `Tool "${toolName}" is disabled on MCP server "${serverName}"`
+          : `Tool "${toolName}" was not found on MCP server "${serverName}" of plugin "${pluginId}"`,
+        { details: { pluginId, serverName, toolName } },
+      );
+    }
+    return resolved.client.callTool(toolName, input.args ?? {}, input.signal);
+  }
+
+  private pluginPoolHooksAttached = false;
+
+  private async getOrCreatePluginPool(): Promise<McpConnectionManager> {
+    if (this.pluginPool !== undefined) return this.pluginPool;
+    await this.waitForReadiness();
+    if (this.disposed) {
+      throw new Error2(ErrorCodes.VALIDATION_FAILED, 'Server is shutting down');
+    }
+    if (!this.pluginPoolHooksAttached) {
+      this.pluginPoolHooksAttached = true;
+      const plugins = this.pluginsRef?.current;
+      if (plugins && typeof plugins.onDidReload === 'function') {
+        this._register(plugins.onDidReload(() => void this.resetPluginPool()));
+      }
+      const governance = this.governanceRef?.current;
+      if (governance && typeof governance.onDidChange === 'function') {
+        this._register(
+          governance.onDidChange((ev) => {
+            if (ev.kind === 'governance' || ev.kind === 'remove') {
+              void this.resetPluginServers(ev.pluginId);
+            }
+          }),
+        );
+      }
+      const flags = this.flagsRef?.current;
+      if (flags?.onDidChangeFlags) {
+        this._register(
+          flags.onDidChangeFlags(() => {
+            if (!flags.enabled(UI_PLUGINS_FLAG_ID)) void this.resetPluginPool();
+          }),
+        );
+      }
+    }
+    this.pluginPool ??= new McpConnectionManager({
+      log: this.log,
+      oauthService: this.oauth,
+      environmentResolver: this.environmentResolver,
+      environmentId: 'local',
+      stdioCwd: () => process.cwd(),
+      resolveClientName: () => this.identity.current().slug,
+      resolveDefaults: () => {
+        const section = this.config.get<McpSection | undefined>(MCP_SECTION);
+        return {
+          startupTimeoutMs: section?.startupTimeoutMs,
+          toolTimeoutMs: section?.toolTimeoutMs,
+        };
+      },
+    });
+    return this.pluginPool;
+  }
+
+  private async resetPluginServers(pluginId: string): Promise<void> {
+    const pool = this.pluginPool;
+    if (!pool) return;
+    const prefix = `plugin-${normalizePluginId(pluginId)}:`;
+    await Promise.allSettled(
+      pool
+        .list()
+        .filter((entry) => entry.name.startsWith(prefix))
+        .map((entry) => pool.remove(entry.name)),
+    );
+  }
+
+  private async resetPluginPool(): Promise<void> {
+    const pool = this.pluginPool;
+    if (!pool) return;
+    this.pluginPool = undefined;
+    await pool.shutdown();
   }
 
   async resetServerAuth(locator: McpServerLocator, query: McpRegistryQuery = {}): Promise<void> {

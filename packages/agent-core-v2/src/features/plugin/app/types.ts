@@ -264,7 +264,6 @@ export interface PluginRecord {
   readonly interfaceLocales?: Readonly<Record<string, PluginLocaleEntry>>;
   readonly manifestKind?: PluginManifestKind;
   readonly manifestPath?: string;
-  readonly shadowedManifestPath?: string;
   readonly diagnostics: readonly PluginDiagnostic[];
   readonly managed?: boolean;
 }
@@ -308,7 +307,6 @@ export interface PluginInfo extends PluginSummary, PluginCapabilities {
   readonly manifestKind?: PluginManifestKind;
   readonly manifestPath?: string;
   readonly manifest?: PluginManifest;
-  readonly shadowedManifestPath?: string;
   readonly diagnostics: readonly PluginDiagnostic[];
 }
 

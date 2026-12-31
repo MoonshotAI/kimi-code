@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import {
   appendFile,
   chmod,
@@ -89,15 +89,7 @@ interface PersistedUiGovernanceFile {
   readonly plugins: Readonly<Record<string, PersistedPluginUiGovernanceRecord>>;
 }
 
-interface EncryptedSecretsEnvelope {
-  readonly version: 1;
-  readonly algorithm: 'aes-256-gcm';
-  readonly iv: string;
-  readonly tag: string;
-  readonly ciphertext: string;
-}
-
-interface DecryptedSecretsPayload {
+interface PersistedUiSecretsFile {
   readonly version: 1;
   readonly plugins: Readonly<Record<string, Readonly<Record<string, string>>>>;
 }
@@ -244,10 +236,71 @@ function assertValidWorkspaceStorageId(workspaceId: string): string {
   return trimmed;
 }
 
+function writeJsonPluginFile(
+  filePath: string,
+  payload: unknown,
+  options?: { readonly restrictParentDir?: boolean },
+): Promise<void> {
+  return writePrivatePluginFile(filePath, `${JSON.stringify(payload, null, 2)}\n`, options);
+}
+
+function resolveContainedChildPath(rootDir: string, childName: string, label: string): string {
+  const root = path.resolve(rootDir);
+  const candidate = path.resolve(root, childName);
+  if (!isStrictlyInsideRoot(candidate, root)) {
+    throw new Error2(ErrorCodes.VALIDATION_FAILED, `Invalid ${label} "${childName}"`);
+  }
+  return candidate;
+}
+
+class KeyedSerialQueue {
+  private readonly queues = new Map<string, Promise<void>>();
+
+  run<T>(key: string, work: () => Promise<T>): Promise<T> {
+    const prev = this.queues.get(key) ?? Promise.resolve();
+    const result = prev.then(work);
+    this.queues.set(
+      key,
+      result.then(
+        () => undefined,
+        () => undefined,
+      ),
+    );
+    return result;
+  }
+
+  async flush(): Promise<void> {
+    while (this.queues.size > 0) {
+      const pending = [...this.queues.values()];
+      this.queues.clear();
+      await Promise.allSettled(pending);
+    }
+  }
+}
+
+function decryptLegacySecrets(
+  rawKey: Buffer,
+  envelope: Record<string, string>,
+): Record<string, unknown> {
+  const keyText = rawKey.toString('utf8').trim();
+  const key =
+    rawKey.byteLength === 32
+      ? rawKey
+      : /^[A-Fa-f0-9]{64}$/.test(keyText)
+        ? Buffer.from(keyText, 'hex')
+        : Buffer.from(keyText, 'base64');
+  const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(envelope['iv']!, 'base64'));
+  decipher.setAuthTag(Buffer.from(envelope['tag']!, 'base64'));
+  const plain = Buffer.concat([
+    decipher.update(Buffer.from(envelope['ciphertext']!, 'base64')),
+    decipher.final(),
+  ]).toString('utf8');
+  return JSON.parse(plain) as Record<string, unknown>;
+}
+
 export class PluginUiSecretsStore {
   private readonly keyPath: string;
   private readonly secretsPath: string;
-  private cachedKey: Buffer | undefined;
 
   constructor(kimiHomeDir: string) {
     this.keyPath = path.join(kimiHomeDir, UI_SECRETS_KEY_REL);
@@ -300,39 +353,7 @@ export class PluginUiSecretsStore {
     await this.writeAll({ version: 1, plugins: nextPlugins });
   }
 
-  private async getOrCreateKey(): Promise<Buffer> {
-    if (this.cachedKey !== undefined) return this.cachedKey;
-    try {
-      const raw = await readFile(this.keyPath);
-      if (raw.byteLength === 32) {
-        this.cachedKey = raw;
-        return raw;
-      }
-      const text = raw.toString('utf8').trim();
-      if (/^[A-Fa-f0-9]{64}$/.test(text)) {
-        const decoded = Buffer.from(text, 'hex');
-        this.cachedKey = decoded;
-        return decoded;
-      }
-      const base64Decoded = Buffer.from(text, 'base64');
-      if (base64Decoded.byteLength === 32) {
-        this.cachedKey = base64Decoded;
-        return base64Decoded;
-      }
-      throw new Error2(
-        ErrorCodes.PLUGIN_LOAD_FAILED,
-        `Invalid secret key length in ${this.keyPath}`,
-      );
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    }
-    const created = randomBytes(32);
-    await writePrivatePluginFile(this.keyPath, created);
-    this.cachedKey = created;
-    return created;
-  }
-
-  private async readAll(): Promise<DecryptedSecretsPayload> {
+  private async readAll(): Promise<PersistedUiSecretsFile> {
     let text: string;
     try {
       text = await readFile(this.secretsPath, 'utf8');
@@ -342,9 +363,9 @@ export class PluginUiSecretsStore {
       }
       throw error;
     }
-    let envelope: EncryptedSecretsEnvelope;
+    let parsed: Record<string, unknown>;
     try {
-      envelope = JSON.parse(text) as EncryptedSecretsEnvelope;
+      parsed = JSON.parse(text) as Record<string, unknown>;
     } catch (error) {
       throw new Error2(
         ErrorCodes.PLUGIN_LOAD_FAILED,
@@ -352,68 +373,46 @@ export class PluginUiSecretsStore {
         { cause: error },
       );
     }
-    if (
-      typeof envelope !== 'object' ||
-      envelope === null ||
-      envelope.algorithm !== 'aes-256-gcm' ||
-      typeof envelope.iv !== 'string' ||
-      typeof envelope.tag !== 'string' ||
-      typeof envelope.ciphertext !== 'string'
-    ) {
-      throw new Error2(
-        ErrorCodes.PLUGIN_LOAD_FAILED,
-        `Malformed encrypted secrets envelope at ${this.secretsPath}`,
-      );
-    }
-    const key = await this.getOrCreateKey();
-    let plaintext: string;
-    try {
-      const decipher = createDecipheriv(
-        'aes-256-gcm',
-        key,
-        Buffer.from(envelope.iv, 'base64'),
-      );
-      decipher.setAuthTag(Buffer.from(envelope.tag, 'base64'));
-      const decrypted = Buffer.concat([
-        decipher.update(Buffer.from(envelope.ciphertext, 'base64')),
-        decipher.final(),
-      ]);
-      plaintext = decrypted.toString('utf8');
-    } catch (error) {
-      throw new Error2(
-        ErrorCodes.PLUGIN_LOAD_FAILED,
-        `Failed to decrypt ${this.secretsPath}: ${(error as Error).message}`,
-        { cause: error },
-      );
-    }
-    const parsed = JSON.parse(plaintext) as DecryptedSecretsPayload;
-    if (typeof parsed !== 'object' || parsed === null || typeof parsed.plugins !== 'object') {
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
       return { version: 1, plugins: {} };
     }
-    return parsed;
+    if (
+      parsed['algorithm'] === 'aes-256-gcm' &&
+      typeof parsed['iv'] === 'string' &&
+      typeof parsed['tag'] === 'string' &&
+      typeof parsed['ciphertext'] === 'string'
+    ) {
+      const rawKey = await readFile(this.keyPath).catch(() => undefined);
+      if (rawKey === undefined) return { version: 1, plugins: {} };
+      try {
+        parsed = decryptLegacySecrets(rawKey, parsed as Record<string, string>);
+      } catch (error) {
+        throw new Error2(
+          ErrorCodes.PLUGIN_LOAD_FAILED,
+          `Failed to decrypt ${this.secretsPath}: ${(error as Error).message}`,
+          { cause: error },
+        );
+      }
+    }
+    const plugins = parsed['plugins'];
+    if (typeof plugins !== 'object' || plugins === null || Array.isArray(plugins)) {
+      return { version: 1, plugins: {} };
+    }
+    return {
+      version: 1,
+      plugins: plugins as Readonly<Record<string, Readonly<Record<string, string>>>>,
+    };
   }
 
-  private async writeAll(payload: DecryptedSecretsPayload): Promise<void> {
-    const key = await this.getOrCreateKey();
-    const iv = randomBytes(12);
-    const cipher = createCipheriv('aes-256-gcm', key, iv);
-    const plaintext = Buffer.from(JSON.stringify(payload), 'utf8');
-    const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
-    const tag = cipher.getAuthTag();
-    const envelope: EncryptedSecretsEnvelope = {
-      version: 1,
-      algorithm: 'aes-256-gcm',
-      iv: iv.toString('base64'),
-      tag: tag.toString('base64'),
-      ciphertext: ciphertext.toString('base64'),
-    };
-    await writePrivatePluginFile(this.secretsPath, `${JSON.stringify(envelope, null, 2)}\n`);
+  private async writeAll(payload: PersistedUiSecretsFile): Promise<void> {
+    await writeJsonPluginFile(this.secretsPath, payload, { restrictParentDir: true });
+    await rm(this.keyPath, { force: true }).catch(() => undefined);
   }
 }
 
 export class PluginKvStore {
   private readonly kvDir: string;
-  private readonly queues = new Map<string, Promise<void>>();
+  private readonly queue = new KeyedSerialQueue();
 
   constructor(kimiHomeDir: string) {
     this.kvDir = path.join(kimiHomeDir, PLUGIN_KV_DIR_REL);
@@ -422,7 +421,7 @@ export class PluginKvStore {
   get(pluginId: string, key: string, workspaceId?: string): Promise<unknown> {
     const bucket = this.bucketOf(pluginId, workspaceId);
     assertValidKvKey(key);
-    return this.enqueue(bucket.fileKey, async () => {
+    return this.queue.run(bucket.fileKey, async () => {
       const data = await this.readFileFor(bucket.fileKey, bucket.namespace);
       return Object.hasOwn(data.entries, key) ? data.entries[key] : null;
     });
@@ -431,7 +430,7 @@ export class PluginKvStore {
   set(pluginId: string, key: string, value: unknown, workspaceId?: string): Promise<void> {
     const bucket = this.bucketOf(pluginId, workspaceId);
     assertValidKvKey(key);
-    return this.enqueue(bucket.fileKey, async () => {
+    return this.queue.run(bucket.fileKey, async () => {
       const current = await this.readFileFor(bucket.fileKey, bucket.namespace);
       const nextEntries: Record<string, unknown> = {
         ...current.entries,
@@ -444,7 +443,7 @@ export class PluginKvStore {
   delete(pluginId: string, key: string, workspaceId?: string): Promise<void> {
     const bucket = this.bucketOf(pluginId, workspaceId);
     assertValidKvKey(key);
-    return this.enqueue(bucket.fileKey, async () => {
+    return this.queue.run(bucket.fileKey, async () => {
       const current = await this.readFileFor(bucket.fileKey, bucket.namespace);
       if (!Object.hasOwn(current.entries, key)) return;
       const nextEntries: Record<string, unknown> = { ...current.entries };
@@ -455,7 +454,7 @@ export class PluginKvStore {
 
   listKeys(pluginId: string, workspaceId?: string): Promise<readonly string[]> {
     const bucket = this.bucketOf(pluginId, workspaceId);
-    return this.enqueue(bucket.fileKey, async () => {
+    return this.queue.run(bucket.fileKey, async () => {
       const data = await this.readFileFor(bucket.fileKey, bucket.namespace);
       return Object.keys(data.entries).toSorted();
     });
@@ -463,7 +462,7 @@ export class PluginKvStore {
 
   async removePluginKv(pluginId: string): Promise<void> {
     const safeId = assertValidPluginStorageId(pluginId);
-    await this.enqueue(safeId, async () => {
+    await this.queue.run(safeId, async () => {
       await rm(this.filePathFor(safeId), { force: true }).catch(() => undefined);
     });
     const prefix = `${safeId}__ws_`;
@@ -502,12 +501,7 @@ export class PluginKvStore {
   }
 
   private filePathFor(fileKey: string): string {
-    const candidate = path.resolve(this.kvDir, `${fileKey}.json`);
-    const root = path.resolve(this.kvDir);
-    if (!candidate.startsWith(`${root}${path.sep}`)) {
-      throw new Error2(ErrorCodes.VALIDATION_FAILED, `Invalid KV path "${fileKey}"`);
-    }
-    return candidate;
+    return resolveContainedChildPath(this.kvDir, `${fileKey}.json`, 'KV path');
   }
 
   private async readFileFor(fileKey: string, namespace: string): Promise<PersistedPluginKvFile> {
@@ -559,23 +553,8 @@ export class PluginKvStore {
     });
   }
 
-  async flush(): Promise<void> {
-    while (this.queues.size > 0) {
-      const pending = [...this.queues.values()];
-      this.queues.clear();
-      await Promise.allSettled(pending);
-    }
-  }
-
-  private enqueue<T>(key: string, work: () => Promise<T>): Promise<T> {
-    const prev = this.queues.get(key) ?? Promise.resolve();
-    const result = prev.then(work);
-    const tail = result.then(
-      () => undefined,
-      () => undefined,
-    );
-    this.queues.set(key, tail);
-    return result;
+  flush(): Promise<void> {
+    return this.queue.flush();
   }
 }
 
@@ -590,7 +569,8 @@ function assertValidKvKey(key: string): void {
 
 export class PluginDataFsStore {
   private readonly dataRoot: string;
-  private readonly queues = new Map<string, Promise<void>>();
+  private readonly queue = new KeyedSerialQueue();
+  private readonly usageCache = new Map<string, number>();
   private closed = false;
 
   constructor(kimiHomeDir: string) {
@@ -601,12 +581,8 @@ export class PluginDataFsStore {
     this.closed = true;
   }
 
-  async flush(): Promise<void> {
-    while (this.queues.size > 0) {
-      const pending = [...this.queues.values()];
-      this.queues.clear();
-      await Promise.allSettled(pending);
-    }
+  flush(): Promise<void> {
+    return this.queue.flush();
   }
 
   readText(pluginId: string, relPath: string, workspaceId?: string): Promise<string> {
@@ -626,7 +602,7 @@ export class PluginDataFsStore {
     reader: (targetPath: string) => Promise<T>,
   ): Promise<T> {
     const safeId = assertValidPluginStorageId(pluginId);
-    return this.enqueue(safeId, async () => {
+    return this.queue.run(safeId, async () => {
       const target = await this.resolveExistingPath(safeId, relPath, workspaceId, false);
       const st = await lstat(target);
       if (!st.isFile()) {
@@ -641,7 +617,7 @@ export class PluginDataFsStore {
     relPath: string,
     content: string,
     workspaceId?: string,
-  ): Promise<void> {
+  ): Promise<number> {
     return this.writeBytes(pluginId, relPath, Buffer.from(content, 'utf8'), workspaceId);
   }
 
@@ -650,10 +626,19 @@ export class PluginDataFsStore {
     relPath: string,
     bytesInput: Buffer | Uint8Array,
     workspaceId?: string,
-  ): Promise<void> {
+  ): Promise<number> {
     const safeId = assertValidPluginStorageId(pluginId);
     const bytes = Buffer.isBuffer(bytesInput) ? bytesInput : Buffer.from(bytesInput);
-    return this.enqueue(safeId, async () => {
+    if (bytes.byteLength > PLUGIN_DATA_DIR_MAX_BYTES) {
+      return Promise.reject(
+        new Error2(
+          ErrorCodes.VALIDATION_FAILED,
+          `Plugin "${safeId}" data directory quota exceeded (${bytes.byteLength} bytes > ${PLUGIN_DATA_DIR_MAX_BYTES} bytes limit)`,
+          { details: { pluginId: safeId, nextUsage: bytes.byteLength, maxBytes: PLUGIN_DATA_DIR_MAX_BYTES } },
+        ),
+      );
+    }
+    return this.queue.run(safeId, async () => {
       const target = await this.resolveWritablePath(safeId, relPath, workspaceId);
       let existingBytes = 0;
       const existingStat = await lstat(target).catch(() => undefined);
@@ -666,8 +651,9 @@ export class PluginDataFsStore {
         }
         existingBytes = existingStat.size;
       }
-      const currentUsage = await this.computePluginUsageInternal(safeId);
-      const nextUsage = currentUsage - existingBytes + bytes.byteLength;
+      const currentUsage =
+        this.usageCache.get(safeId) ?? (await this.computePluginUsageInternal(safeId));
+      const nextUsage = Math.max(0, currentUsage - existingBytes + bytes.byteLength);
       if (nextUsage > PLUGIN_DATA_DIR_MAX_BYTES) {
         throw new Error2(
           ErrorCodes.VALIDATION_FAILED,
@@ -676,6 +662,8 @@ export class PluginDataFsStore {
         );
       }
       await writePrivatePluginFile(target, bytes, { restrictParentDir: true });
+      this.usageCache.set(safeId, nextUsage);
+      return nextUsage;
     });
   }
 
@@ -685,7 +673,7 @@ export class PluginDataFsStore {
     workspaceId?: string,
   ): Promise<readonly PluginFsEntry[]> {
     const safeId = assertValidPluginStorageId(pluginId);
-    return this.enqueue(safeId, async () => {
+    return this.queue.run(safeId, async () => {
       const baseReal = await this.ensureScopeRoot(safeId, workspaceId);
       const target =
         relPath.trim() === '' || relPath.trim() === '.'
@@ -721,16 +709,18 @@ export class PluginDataFsStore {
     pluginId: string,
     relPath: string,
     options?: { readonly recursive?: boolean; readonly workspaceId?: string },
-  ): Promise<void> {
+  ): Promise<number> {
     const safeId = assertValidPluginStorageId(pluginId);
-    return this.enqueue(safeId, async () => {
+    return this.queue.run(safeId, async () => {
       const segments = parseSafeDataSegments(relPath, false);
       const baseReal = await this.ensureScopeRoot(safeId, options?.workspaceId);
       let current = baseReal;
       for (let i = 0; i < segments.length - 1; i += 1) {
         current = path.join(current, segments[i]!);
         const st = await lstat(current).catch(() => undefined);
-        if (st === undefined) return;
+        if (st === undefined) {
+          return this.usageCache.get(safeId) ?? this.computeAndCacheUsage(safeId);
+        }
         if (st.isSymbolicLink()) {
           throw new Error2(
             ErrorCodes.VALIDATION_FAILED,
@@ -743,7 +733,9 @@ export class PluginDataFsStore {
         throw new Error2(ErrorCodes.VALIDATION_FAILED, `Path escapes plugin data root ("${relPath}")`);
       }
       const targetStat = await lstat(target).catch(() => undefined);
-      if (targetStat === undefined) return;
+      if (targetStat === undefined) {
+        return this.usageCache.get(safeId) ?? this.computeAndCacheUsage(safeId);
+      }
       if (targetStat.isDirectory() && options?.recursive !== true) {
         throw new Error2(
           ErrorCodes.VALIDATION_FAILED,
@@ -751,13 +743,20 @@ export class PluginDataFsStore {
         );
       }
       await rm(target, { recursive: options?.recursive === true, force: true });
+      const cached = this.usageCache.get(safeId);
+      if (targetStat.isFile() && cached !== undefined) {
+        const next = Math.max(0, cached - targetStat.size);
+        this.usageCache.set(safeId, next);
+        return next;
+      }
+      return this.computeAndCacheUsage(safeId);
     });
   }
 
   appendDiagnostic(pluginId: string, entry: PluginDiagnosticLogEntry): Promise<void> {
     if (this.closed) return Promise.resolve();
     const safeId = assertValidPluginStorageId(pluginId);
-    return this.enqueue(safeId, async () => {
+    return this.queue.run(safeId, async () => {
       if (this.closed) return;
       await mkdir(this.dataRoot, { recursive: true, mode: 0o700 });
       const realDataRoot = await realpath(this.dataRoot);
@@ -799,6 +798,7 @@ export class PluginDataFsStore {
         await writePrivatePluginFile(logPath, Buffer.concat([tail, lineBytes]), {
           restrictParentDir: true,
         });
+        this.usageCache.delete(safeId);
         return;
       }
 
@@ -806,13 +806,17 @@ export class PluginDataFsStore {
       if (process.platform !== 'win32') {
         await chmod(logPath, 0o600).catch(() => undefined);
       }
+      const cached = this.usageCache.get(safeId);
+      if (cached !== undefined) {
+        this.usageCache.set(safeId, cached + lineBytes.byteLength);
+      }
     });
   }
 
   readDiagnostics(pluginId: string, tailLines = 50): Promise<PluginDiagnosticsReadResult> {
     const safeId = assertValidPluginStorageId(pluginId);
     const clampedTail = Math.max(1, Math.min(200, Math.trunc(tailLines)));
-    return this.enqueue(safeId, async () => {
+    return this.queue.run(safeId, async () => {
       const logPath = resolvePluginDiagnosticsLogPath(
         path.dirname(this.dataRoot),
         safeId,
@@ -840,19 +844,22 @@ export class PluginDataFsStore {
 
   getPluginDataUsageBytes(pluginId: string): Promise<number> {
     const safeId = assertValidPluginStorageId(pluginId);
-    return this.enqueue(safeId, () => this.computePluginUsageInternal(safeId));
+    return this.queue.run(safeId, () => this.computeAndCacheUsage(safeId));
   }
 
   removePluginDataDir(pluginId: string): Promise<void> {
     const safeId = assertValidPluginStorageId(pluginId);
-    return this.enqueue(safeId, async () => {
-      const pluginDir = path.resolve(this.dataRoot, safeId);
-      const root = path.resolve(this.dataRoot);
-      if (!isStrictlyInsideRoot(pluginDir, root)) {
-        throw new Error2(ErrorCodes.VALIDATION_FAILED, `Invalid data root for plugin "${safeId}"`);
-      }
+    return this.queue.run(safeId, async () => {
+      const pluginDir = resolveContainedChildPath(this.dataRoot, safeId, 'data root');
       await rm(pluginDir, { recursive: true, force: true }).catch(() => undefined);
+      this.usageCache.set(safeId, 0);
     });
+  }
+
+  private async computeAndCacheUsage(safePluginId: string): Promise<number> {
+    const bytes = await this.computePluginUsageInternal(safePluginId);
+    this.usageCache.set(safePluginId, bytes);
+    return bytes;
   }
 
   private async ensureScopeRoot(safePluginId: string, workspaceId?: string): Promise<string> {
@@ -974,17 +981,6 @@ export class PluginDataFsStore {
     }
     return sumDirectoryBytes(pluginDir);
   }
-
-  private enqueue<T>(safePluginId: string, work: () => Promise<T>): Promise<T> {
-    const prev = this.queues.get(safePluginId) ?? Promise.resolve();
-    const result = prev.then(work);
-    const tail = result.then(
-      () => undefined,
-      () => undefined,
-    );
-    this.queues.set(safePluginId, tail);
-    return result;
-  }
 }
 
 function parseSafeDataSegments(rawPath: string, allowEmpty: boolean): string[] {
@@ -1062,7 +1058,7 @@ export class PluginUiGovernanceManager {
   private readonly secrets: PluginUiSecretsStore;
   readonly kv: PluginKvStore;
   readonly fs: PluginDataFsStore;
-  private queue: Promise<void> = Promise.resolve();
+  private readonly queue = new KeyedSerialQueue();
   private cachedGovernance: PersistedUiGovernanceFile | undefined;
 
   constructor(kimiHomeDir: string) {
@@ -1570,12 +1566,12 @@ export class PluginUiGovernanceManager {
   }
 
   private async writeGovernanceFile(data: PersistedUiGovernanceFile): Promise<void> {
-    await writePrivatePluginFile(this.governancePath, `${JSON.stringify(data, null, 2)}\n`);
+    await writeJsonPluginFile(this.governancePath, data);
     this.cachedGovernance = data;
   }
 
   async flush(): Promise<void> {
-    await Promise.allSettled([this.queue, this.kv.flush(), this.fs.flush()]);
+    await Promise.allSettled([this.queue.flush(), this.kv.flush(), this.fs.flush()]);
   }
 
   close(): void {
@@ -1583,12 +1579,7 @@ export class PluginUiGovernanceManager {
   }
 
   private enqueue<T>(work: () => Promise<T>): Promise<T> {
-    const next = this.queue.then(work);
-    this.queue = next.then(
-      () => undefined,
-      () => undefined,
-    );
-    return next;
+    return this.queue.run('governance', work);
   }
 }
 

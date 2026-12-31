@@ -31,7 +31,6 @@ const NOTES_PLUGIN = {
     },
     apps: {},
   }),
-  'notes/.kimi-plugin/plugin.json': JSON.stringify({ name: 'old-notes' }),
   'notes/commands/add.md': 'Write down $ARGUMENTS.\n',
   'notes/skills/note-taking/SKILL.md': '---\nname: note-taking\ndescription: Takes notes\n---\n\nTake a note.\n',
 };
@@ -69,7 +68,6 @@ describe('/plugins', () => {
       'env: NOTES_KEY',
       'url: http://127.0.0.1:9/mcp',
       'headers: Authorization',
-      'Shadowed: ',
       'Keeps the notes of a team',
       'by Example Inc.',
       'https://notes.example',
