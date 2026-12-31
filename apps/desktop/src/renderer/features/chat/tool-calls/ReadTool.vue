@@ -55,7 +55,7 @@ function openFile(): void {
     </Tooltip>
     <span v-if="!fileName && (path || argText)" class="tl-dim">{{ path || argText }}</span>
     <template #trailing>
-      <span v-if="lineCount > 0" class="tl-faint">{{ t('tools.chip.lines', { count: lineCount }) }}</span>
+      <span v-if="!hasMedia && lineCount > 0" class="tl-faint">{{ t('tools.chip.lines', { count: lineCount }) }}</span>
     </template>
     <template #body>
       <ToolPanel v-if="hasMedia" scroll>
