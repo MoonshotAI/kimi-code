@@ -1,0 +1,23 @@
+{
+  "scenarios": [
+    {
+      "id": "create-and-submit",
+      "behavior": "A session is created, a subscriber joins, a prompt gets the scripted answer, and unknown sessions and workspaces are refused."
+    },
+    {
+      "id": "queue-and-cancel",
+      "behavior": "Prompts sent while a turn runs are queued, one is withdrawn, and cancelling ends the running turn."
+    },
+    {
+      "id": "view-convergence",
+      "behavior": "The turns a subscriber builds from live messages equal the page a later subscriber receives."
+    },
+    {
+      "id": "interactions",
+      "behavior": "A file write waits for approval, a rejection reaches the model, an approval writes the file, and an answered interaction cannot be answered again."
+    }
+  ],
+  "divergences": {
+    "create-and-submit:malformed workspace id": "The HTTP entry checks the shape of the request before the operation runs and answers with a validation error. An in-process caller passes typed values, so the operation is the first to look at the id and reports that the workspace does not exist."
+  }
+}
