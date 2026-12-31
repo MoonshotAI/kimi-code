@@ -51,8 +51,39 @@ selfTest('undo', {
         await expect(product.expectTranscript('The third answer.')).rejects.toThrow('did not find');
       },
     },
+    'withdraws from a prompt that is further back than the list of prompts shows at first': {
+      run: async ({ product, model }) => {
+        const questions = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh'];
+        model.script(...questions.map((question) => say(`The ${question} answer.`)));
+        for (const question of questions) {
+          await product.send(`Ask the ${question} question.`);
+          await product.waitIdle();
+        }
+        await product.undo('Ask the second question.');
+        await product.expectComposer('Ask the second question.');
+        await product.expectReply('The first answer.');
+      },
+    },
   },
   negative: {
+    'closes the undo picker after searching past the first page for a missing prompt': {
+      onlyOn: ['tui'],
+      reason: 'Only the terminal searches a scrolling list of prompts.',
+      run: async ({ product, model }) => {
+        const questions = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh'];
+        model.script(...questions.map((question) => say(`The ${question} answer.`)), say('Still here.'));
+        for (const question of questions) {
+          await product.send(`Ask the ${question} question.`);
+          await product.waitIdle();
+        }
+        await expect(product.undo('Missing question.')).rejects.toThrow('undo() found no message "Missing question."');
+        await product.expectComposer('');
+        await product.send('Keep going.');
+        await product.waitIdle();
+        await product.expectReply('Still here.');
+        expect(model.requests('main').at(-1)?.texts('assistant')).toEqual(questions.map((question) => `The ${question} answer.`));
+      },
+    },
     'fails without withdrawing anything for a prompt the conversation does not have': {
       run: async ({ product, model }) => {
         model.script(say('The first answer.'));

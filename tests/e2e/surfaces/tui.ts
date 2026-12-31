@@ -3353,19 +3353,23 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   private async pickPromptToUndo(prompt: string): Promise<void> {
-    const choices = (screen: Screen): readonly string[] => pickerRegion(screen, (line) => line.startsWith(UNDO_PICKER_TITLE)) ?? [];
-    const pointer = (screen: Screen): string | undefined => choices(screen).find((line) => line.startsWith(PICKER_CURSOR));
+    const choices = (screen: Screen): readonly string[] => {
+      const region = pickerRegion(screen, (line) => line.startsWith(UNDO_PICKER_TITLE));
+      return groupsOf(region ?? []).find((group) => group.some((line) => line.startsWith(PICKER_CURSOR))) ?? [];
+    };
     let current = await this.read();
-    if (!choices(current).some((line) => line.replace(PICKER_CURSOR, '') === prompt)) {
-      this.write(KEYS.escape);
-      await this.wait('the list of prompts to close', (screen) => (screen.input === 'editor' && !screen.text.includes(UNDO_PICKER) ? true : undefined));
-      throw this.failure(`undo() found no message ${JSON.stringify(prompt)} among the latest prompts the terminal UI can undo:\n${choices(current).join('\n')}`, current);
+    for (;;) {
+      const prompts = choices(current);
+      if (prompts.includes(`${PICKER_CURSOR}${prompt}`)) return;
+      // Only the full-screen picker can scroll up with the cursor on the first visible row.
+      if (prompts.length === 1 || (!this.fullscreen && prompts[0]?.startsWith(PICKER_CURSOR))) break;
+      const next = await this.pressAndSettle(KEYS.up, `the list of prompts to move towards ${JSON.stringify(prompt)}`, current, (screen) => choices(screen).join('\n'), false);
+      if (next === undefined) break;
+      current = next;
     }
-    while (pointer(current) !== `${PICKER_CURSOR}${prompt}`) {
-      const from = pointer(current);
-      this.write(KEYS.up);
-      current = await this.wait('the list of prompts to move its cursor', (screen) => (pointer(screen) !== undefined && pointer(screen) !== from ? screen : undefined));
-    }
+    this.write(KEYS.escape);
+    await this.wait('the list of prompts to close', (screen) => (screen.input === 'editor' && !screen.text.includes(UNDO_PICKER) ? true : undefined));
+    throw this.failure(`undo() found no message ${JSON.stringify(prompt)} among the prompts the terminal UI can undo:\n${choices(current).join('\n')}`, current);
   }
 
   private async type(text: string, after = '', held = composerText): Promise<void> {

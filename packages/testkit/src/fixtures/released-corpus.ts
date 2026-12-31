@@ -14,6 +14,24 @@ export const AFTER_UNDO_PROMPT = 'Ask something else instead.';
 export const AFTER_UNDO_ANSWER = 'Here is half of the other answer.';
 export const STEER_PROMPT = 'Make it shorter.';
 export const STEERED_ANSWER = 'Here is the shorter answer.';
+export const EVERYDAY_NOTE_PROMPT = 'Write a note and check the workspace.';
+export const EVERYDAY_NOTE_ANSWER = 'The note is written.';
+export const EVERYDAY_SKILL = 'tidy-up';
+export const EVERYDAY_SKILL_ARGUMENTS = 'the whole note';
+export const EVERYDAY_SKILL_ANSWER = 'The note is tidy.';
+export const EVERYDAY_STOPPED_PROMPT = 'Tell me a long story.';
+export const EVERYDAY_STOPPED_ANSWER = 'Once upon a time';
+export const EVERYDAY_LAST_PROMPT = 'Say goodbye.';
+export const EVERYDAY_LAST_ANSWER = 'Goodbye for now.';
+export const EVERYDAY_TURNS = [
+  { prompt: RELEASED_PROMPT, answer: RELEASED_ANSWER },
+  { prompt: EVERYDAY_NOTE_PROMPT, answer: EVERYDAY_NOTE_ANSWER },
+  { prompt: `/${EVERYDAY_SKILL} ${EVERYDAY_SKILL_ARGUMENTS}`, answer: EVERYDAY_SKILL_ANSWER },
+  { prompt: AFTER_UNDO_PROMPT, answer: AFTER_UNDO_ANSWER },
+  { prompt: STEER_PROMPT, answer: STEERED_ANSWER },
+  { prompt: EVERYDAY_STOPPED_PROMPT, answer: EVERYDAY_STOPPED_ANSWER },
+  { prompt: EVERYDAY_LAST_PROMPT, answer: EVERYDAY_LAST_ANSWER },
+] as const;
 export const RICH_FIRST_PROMPT = 'Read a.log.';
 export const RICH_FINAL_ANSWER = 'The goal is complete.';
 export const RICH_CONTINUE_PROMPT = 'Continue the released session.';
@@ -40,7 +58,7 @@ const RAW_ARGUMENTS = /"(?:argsRaw|arguments)":\s*"(?:[^"\\]|\\.)*"/g;
 const PROJECT_LISTS = new Set(['projects.json', 'workspaces.json']);
 const WORK_DIR_KEY = /^sessions\/(wd_[^/]+)\//;
 
-export type CorpusRecipe = 'greeting' | 'rich' | 'interactive' | 'tools' | 'interactive-tools' | 'undo-and-steer';
+export type CorpusRecipe = 'greeting' | 'rich' | 'interactive' | 'tools' | 'interactive-tools' | 'undo-and-steer' | 'everyday';
 
 export interface CorpusManifest {
   readonly writer: string;
