@@ -52,6 +52,8 @@ import { defineRoute, httpErrorSchema } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
   installPluginRequestSchema,
+  listPluginModesQuerySchema,
+  listPluginModesResponseSchema,
   listPluginsQuerySchema,
   listPluginsResponseSchema,
   pluginActionRequestSchema,
@@ -103,9 +105,12 @@ import {
   registerPluginProviderResponseSchema,
   resolvedPluginSettingsResponseSchema,
   scopedPluginIdParamSchema,
+  sessionPluginModesParamSchema,
+  sessionPluginModesResponseSchema,
   unregisterPluginProviderResponseSchema,
   updatePluginGovernanceRequestSchema,
   updatePluginSettingsRequestSchema,
+  updateSessionPluginModesRequestSchema,
   type PluginCapabilitiesWire,
   type PluginInfoWire,
   type PluginMarketplaceEntryWire,
@@ -128,6 +133,11 @@ import {
   registerPluginRuntimeProvider,
   unregisterPluginRuntimeProvider,
 } from '../services/plugins/pluginProviderOps';
+import {
+  listEnabledPluginModesWire,
+  readSessionPluginModes,
+  writeSessionPluginModes,
+} from '../services/plugins/pluginModesOps';
 import { type ActionTable, dispatchAction } from './action-dispatch';
 import { parseActionSuffix } from './action-suffix';
 import { derivePluginAssetToken } from './pluginAssets';
@@ -749,6 +759,88 @@ export function registerPluginsRoutes(
     customMarketplacesRoute.path,
     customMarketplacesRoute.options,
     customMarketplacesRoute.handler as Parameters<PluginsRouteHost['get']>[2],
+  );
+
+  const listPluginModesRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/plugins/modes',
+      querystring: listPluginModesQuerySchema,
+      success: { data: listPluginModesResponseSchema },
+      errors: {},
+      description: 'List declarative session modes contributed by enabled plugins',
+      tags: ['plugins'],
+      hide: true,
+    },
+    async (req, reply) => {
+      const modes = await listEnabledPluginModesWire(core, {
+        locale: req.query.locale,
+        workspaceId: req.query.workspace_id,
+      });
+      reply.send(okEnvelope({ modes }, req.id));
+    },
+  );
+  app.get(
+    listPluginModesRoute.path,
+    listPluginModesRoute.options,
+    listPluginModesRoute.handler as Parameters<PluginsRouteHost['get']>[2],
+  );
+
+  const getSessionPluginModesRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/sessions/{session_id}/plugin-modes',
+      params: sessionPluginModesParamSchema,
+      success: { data: sessionPluginModesResponseSchema },
+      errors: { [ErrorCode.SESSION_NOT_FOUND]: {} },
+      description: 'Read active plugin modes for a session',
+      tags: ['plugins'],
+      hide: true,
+    },
+    async (req, reply) => {
+      const modes = await readSessionPluginModes(core, req.params.session_id);
+      if (modes === undefined) {
+        reply.send(
+          errEnvelope(ErrorCode.SESSION_NOT_FOUND, `Session "${req.params.session_id}" not found`, req.id),
+        );
+        return;
+      }
+      reply.send(okEnvelope({ session_id: req.params.session_id, plugin_modes: modes }, req.id));
+    },
+  );
+  app.get(
+    getSessionPluginModesRoute.path,
+    getSessionPluginModesRoute.options,
+    getSessionPluginModesRoute.handler as Parameters<PluginsRouteHost['get']>[2],
+  );
+
+  const putSessionPluginModesRoute = defineRoute(
+    {
+      method: 'PUT',
+      path: '/sessions/{session_id}/plugin-modes',
+      params: sessionPluginModesParamSchema,
+      body: updateSessionPluginModesRequestSchema,
+      success: { data: sessionPluginModesResponseSchema },
+      errors: { [ErrorCode.SESSION_NOT_FOUND]: {}, [ErrorCode.VALIDATION_FAILED]: {} },
+      description: 'Replace active plugin modes for a session',
+      tags: ['plugins'],
+      hide: true,
+    },
+    async (req, reply) => {
+      const next = await writeSessionPluginModes(core, req.params.session_id, req.body.plugin_modes);
+      if (next === undefined) {
+        reply.send(
+          errEnvelope(ErrorCode.SESSION_NOT_FOUND, `Session "${req.params.session_id}" not found`, req.id),
+        );
+        return;
+      }
+      reply.send(okEnvelope({ session_id: req.params.session_id, plugin_modes: next }, req.id));
+    },
+  );
+  app.put(
+    putSessionPluginModesRoute.path,
+    putSessionPluginModesRoute.options,
+    putSessionPluginModesRoute.handler as Parameters<PluginsRouteHost['put']>[2],
   );
 
   const listRoute = defineRoute(

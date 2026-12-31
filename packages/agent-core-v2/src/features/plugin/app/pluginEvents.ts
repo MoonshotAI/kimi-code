@@ -11,3 +11,19 @@ export interface PluginChanged {
 export interface PluginChangedEvent {
   readonly type: 'event.plugin.changed';
 }
+
+export interface PluginModesChangedPayload {
+  readonly sessionId: string;
+  readonly pluginModes: readonly string[];
+}
+
+export class PluginModesChanged extends Event2<{ readonly payload: PluginModesChangedPayload }> {
+  static override readonly type = 'event.plugin.modes_changed';
+}
+export interface PluginModesChanged {
+  readonly payload: PluginModesChangedPayload;
+}
+
+export interface PluginModesChangedEvent {
+  readonly type: 'event.plugin.modes_changed';
+}

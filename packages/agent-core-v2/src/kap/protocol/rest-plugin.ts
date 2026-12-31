@@ -823,3 +823,44 @@ export const unregisterPluginProviderResponseSchema = z.object({
 export type UnregisterPluginProviderResponseWire = z.infer<
   typeof unregisterPluginProviderResponseSchema
 >;
+
+export const pluginModeItemWireSchema = z.object({
+  key: z.string(),
+  plugin_id: z.string(),
+  id: z.string(),
+  title: z.string(),
+  description: z.string().optional(),
+  icon: z.string().optional(),
+  slash_command: z.string().optional(),
+  tools: z.array(z.string()).optional(),
+});
+export type PluginModeItemWire = z.infer<typeof pluginModeItemWireSchema>;
+
+export const listPluginModesQuerySchema = z.object({
+  locale: z.string().optional(),
+  workspace_id: z.string().optional(),
+});
+export type ListPluginModesQuery = z.infer<typeof listPluginModesQuerySchema>;
+
+export const listPluginModesResponseSchema = z.object({
+  modes: z.array(pluginModeItemWireSchema),
+});
+export type ListPluginModesResponse = z.infer<typeof listPluginModesResponseSchema>;
+
+export const sessionPluginModesParamSchema = z.object({
+  session_id: z.string().min(1),
+});
+export type SessionPluginModesParam = z.infer<typeof sessionPluginModesParamSchema>;
+
+export const updateSessionPluginModesRequestSchema = z.object({
+  plugin_modes: z.array(z.string()),
+});
+export type UpdateSessionPluginModesRequest = z.infer<
+  typeof updateSessionPluginModesRequestSchema
+>;
+
+export const sessionPluginModesResponseSchema = z.object({
+  session_id: z.string(),
+  plugin_modes: z.array(z.string()),
+});
+export type SessionPluginModesResponse = z.infer<typeof sessionPluginModesResponseSchema>;

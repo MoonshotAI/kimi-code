@@ -1,6 +1,7 @@
 
 import Fuse, { type FuseResultMatch, type IFuseOptions } from 'fuse.js';
 import { pinyin } from 'pinyin-pro';
+import type { IconName } from '../../ui/icons/icons';
 import { replaceWithSourceMap, sourceOffsetAfter, sourceOffsetAt, trimSpans, type SourceMappedText } from './sourceMappedText';
 
 export type SkillSourceKind = 'project' | 'global' | 'builtin' | 'plugin';
@@ -15,6 +16,9 @@ export interface SlashCommand {
   acceptsInput?: boolean;
   argHint?: string;
   noArgs?: boolean;
+  pluginIcon?: IconName;
+  pluginIconDataUri?: string;
+  pluginDisplayName?: string;
 }
 
 export const SLASH_COMMANDS: SlashCommand[] = [

@@ -2,7 +2,12 @@ import { computed } from 'vue';
 import { markPlanPending, markSwarmPending, markTowerPending } from '../../core/lib';
 import type { PersistSessionProfilePatch } from '../client/useModelProviderState';
 import { notifySwarmModeEnabled } from '../lib/modeNotifications';
-import { markPluginDevPending, modeStore } from '../stores/mode';
+import {
+  ackPluginModesPending,
+  markPluginDevPending,
+  markPluginModesPending,
+  modeStore,
+} from '../stores/mode';
 import { sessionsStore } from '../stores/sessions';
 import { useSessionProfile } from './useSessionProfile';
 
@@ -34,6 +39,11 @@ export function createSessionModes({ persistSessionProfile }: SessionModesDeps) 
     const sid = sessionsStore().activeSessionId;
     if (!sid) return modeStore().draftModes.pluginDevMode === true;
     return modeStore().pluginDevModeBySession[sid] ?? false;
+  });
+  const pluginModes = computed<readonly string[]>(() => {
+    const sid = sessionsStore().activeSessionId;
+    if (!sid) return modeStore().draftModes.pluginModes ?? [];
+    return modeStore().pluginModesBySession[sid] ?? [];
   });
   const goalMode = computed<boolean>(() => {
     const sid = sessionsStore().activeSessionId;
@@ -203,17 +213,76 @@ export function createSessionModes({ persistSessionProfile }: SessionModesDeps) 
     setPluginDevMode(!current);
   }
 
+  function setPluginModes(nextModes: readonly string[]): void {
+    const normalized = [...new Set(nextModes.map((item) => item.trim()).filter((item) => item.length > 0))];
+    const sid = sessionsStore().activeSessionId;
+    if (sid) {
+      const prevModes = [...(modeStore().pluginModesBySession[sid] ?? [])];
+      const applySessionModes = (modes: readonly string[]): void => {
+        const nextMap = { ...modeStore().pluginModesBySession };
+        if (modes.length === 0) {
+          delete nextMap[sid];
+        } else {
+          nextMap[sid] = [...modes];
+        }
+        modeStore().pluginModesBySession = nextMap;
+        modeStore().savePluginModesToStorage();
+      };
+      applySessionModes(normalized);
+      const token = markPluginModesPending(modeStore(), sid);
+      const rollbackIfCurrent = (): void => {
+        const pending = modeStore().pendingPluginModesBySession[sid];
+        if (pending !== undefined && pending !== token) return;
+        ackPluginModesPending(modeStore(), sid, token);
+        applySessionModes(prevModes);
+      };
+      void persistSessionProfile({ pluginModes: normalized }, sid).then(
+        (ok) => {
+          if (!ok) rollbackIfCurrent();
+        },
+        () => {
+          rollbackIfCurrent();
+        },
+      );
+    } else if (normalized.length > 0) {
+      modeStore().draftModes.pluginModes = normalized;
+    } else {
+      delete modeStore().draftModes.pluginModes;
+    }
+  }
+
+  function setPluginMode(modeKey: string, on: boolean): void {
+    const normalizedKey = modeKey.trim();
+    if (!normalizedKey) return;
+    const current = pluginModes.value;
+    const exists = current.includes(normalizedKey);
+    if (on && !exists) {
+      setPluginModes([...current, normalizedKey]);
+    } else if (!on && exists) {
+      setPluginModes(current.filter((item) => item !== normalizedKey));
+    }
+  }
+
+  function togglePluginMode(modeKey: string): void {
+    const normalizedKey = modeKey.trim();
+    if (!normalizedKey) return;
+    setPluginMode(normalizedKey, !pluginModes.value.includes(normalizedKey));
+  }
+
   return {
     planMode,
     planArmed,
     swarmMode,
     towerMode,
     pluginDevMode,
+    pluginModes,
     goalMode,
     setPlanMode,
     setSwarmMode,
     setTowerMode,
     setPluginDevMode,
+    setPluginModes,
+    setPluginMode,
     setGoalMode,
     enableSwarmMode,
     togglePlanMode,
@@ -221,6 +290,7 @@ export function createSessionModes({ persistSessionProfile }: SessionModesDeps) 
     toggleGoalMode,
     toggleTowerMode,
     togglePluginDevMode,
+    togglePluginMode,
   };
 }
 

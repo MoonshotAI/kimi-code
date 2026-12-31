@@ -1019,6 +1019,8 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
       expect(uiPlugins.slashCommands.value).toContainEqual({
         name: '/board-sync',
         desc: 'Sync board tasks immediately',
+        pluginIcon: 'plugin',
+        pluginDisplayName: 'Acme Board',
       });
       expect(uiPlugins.pluginDiagnostics['acme-board']?.[0]?.kind).toBe('permission-denied');
     });
@@ -1057,10 +1059,14 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
       expect(uiPlugins.slashCommands.value).toContainEqual({
         name: '/acme-board:board-sync',
         desc: '[Acme Board] Sync board tasks immediately',
+        pluginIcon: 'plugin',
+        pluginDisplayName: 'Acme Board',
       });
       expect(uiPlugins.slashCommands.value).toContainEqual({
         name: '/canvas-studio:board-sync',
         desc: '[Canvas Studio] Canvas sync command',
+        pluginIcon: 'plugin',
+        pluginDisplayName: 'Canvas Studio',
       });
     });
 

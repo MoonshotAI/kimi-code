@@ -2,8 +2,11 @@ import { randomUUID } from 'node:crypto';
 
 import {
   type ContentPart,
+  type IDisposable,
+  IEventService,
   IExternalHooksRunnerService,
   IPluginRuntimeToolService,
+  type PluginModesChangedPayload,
   type PluginRuntimeToolResult,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
@@ -14,6 +17,7 @@ import {
   pluginHookRegisterMessageSchema,
   pluginHookResultMessageSchema,
   pluginHookUnregisterMessageSchema,
+  type PluginModesChangedMessage,
   type PluginToolCallMessage,
   pluginToolRegisterMessageSchema,
   pluginToolResultMessageSchema,
@@ -47,19 +51,31 @@ interface PendingHookCall {
 
 export interface PluginWsBridgeSink {
   respond(requestId: string, code: number, msg?: string): void;
-  sendFrame(frame: PluginToolCallMessage | PluginHookInvokeMessage): void;
+  sendFrame(frame: PluginToolCallMessage | PluginHookInvokeMessage | PluginModesChangedMessage): void;
 }
 
 export class PluginWsBridge {
   private disposed = false;
   private readonly pendingToolCalls = new Map<string, PendingToolCall>();
   private readonly pendingHookCalls = new Map<string, PendingHookCall>();
+  private readonly eventSubscription: IDisposable;
 
   constructor(
     private readonly connectionId: string,
     private readonly core: Scope,
     private readonly sink: PluginWsBridgeSink,
-  ) {}
+  ) {
+    this.eventSubscription = this.core.accessor.get(IEventService).subscribe((event) => {
+      if (this.disposed || event.type !== 'event.plugin.modes_changed') return;
+      const payload = (event as { readonly payload?: PluginModesChangedPayload }).payload;
+      if (payload === undefined || typeof payload.sessionId !== 'string') return;
+      this.sink.sendFrame({
+        type: 'plugin.modes_changed',
+        session_id: payload.sessionId,
+        plugin_modes: [...payload.pluginModes],
+      });
+    });
+  }
 
   async handleCommand(requestId: string, rawFrame: unknown): Promise<void> {
     if (this.disposed) return;
@@ -227,6 +243,7 @@ export class PluginWsBridge {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.eventSubscription.dispose();
 
     for (const [callId, pending] of this.pendingToolCalls) {
       this.pendingToolCalls.delete(callId);

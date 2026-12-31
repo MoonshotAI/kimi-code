@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 
 import type { CollectionView } from '#/_base/di/collection';
-import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
+import { createDecorator, ref, type LiveRef, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { type IDisposable, toDisposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
 import { Emitter, type Event } from '#/_base/event';
@@ -26,8 +26,15 @@ import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
 import { UI_PLUGINS_FLAG_ID } from './flag';
 import { IPluginService } from './plugin';
-import { normalizePluginId } from './types';
+import { ISessionPluginModeService } from '../agent/pluginModeService';
+import {
+  disambiguatedPluginToolName,
+  normalizePluginId,
+  sanitizePluginToolPrefix,
+} from './types';
 import { IPluginUiGovernanceService } from './uiGovernance';
+
+export { disambiguatedPluginToolName, sanitizePluginToolPrefix };
 
 const PROTECTED_BUILTIN_TOOL_NAMES: ReadonlySet<string> = new Set([
   'Read',
@@ -179,14 +186,6 @@ export interface PluginRuntimeToolEntry {
 
 export interface PluginRuntimeToolsChangedEvent {
   readonly sessionId?: string;
-}
-
-export function sanitizePluginToolPrefix(pluginId: string): string {
-  return normalizePluginId(pluginId).replace(/[^A-Za-z0-9_-]/g, '_');
-}
-
-export function disambiguatedPluginToolName(pluginId: string, rawName: string): string {
-  return `${sanitizePluginToolPrefix(pluginId)}__${rawName}`;
 }
 
 export interface IPluginRuntimeToolService {
@@ -705,6 +704,8 @@ export class AgentPluginRuntimeToolService
     @IAgentLoopService private readonly loop: IAgentLoopService,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @ISessionContext private readonly sessionContext: ISessionContext,
+    @ref(ISessionPluginModeService)
+    private readonly sessionPluginModesRef?: LiveRef<ISessionPluginModeService>,
   ) {
     super();
     this._register(
@@ -730,8 +731,28 @@ export class AgentPluginRuntimeToolService
         this.sync();
       }),
     );
+    if (this.sessionPluginModesRef !== undefined) {
+      const attach = (): void => {
+        const svc = this.sessionPluginModesRef?.current;
+        if (svc !== undefined) {
+          this._register(
+            svc.onDidChange(() => {
+              this.sync();
+            }),
+          );
+        }
+      };
+      attach();
+      this._register(
+        this.sessionPluginModesRef.onDidChange(() => {
+          attach();
+          this.sync();
+        }),
+      );
+    }
     this._register(
       this.loop.beforeStart('plugin.runtime-tools', async () => {
+        await this.sessionPluginModesRef?.current?.ensurePluginsLoaded();
         this.sync();
       }),
     );
@@ -747,7 +768,18 @@ export class AgentPluginRuntimeToolService
   }
 
   sync(): void {
-    const desired = this.runtimeTools.listForSession(this.sessionContext.sessionId);
+    const modeService = this.sessionPluginModesRef?.current;
+    const desired = this.runtimeTools
+      .listForSession(this.sessionContext.sessionId)
+      .filter(
+        (entry) =>
+          modeService === undefined ||
+          modeService.isRuntimeToolAllowed(
+            entry.pluginId,
+            entry.name,
+            entry.exposedName,
+          ),
+      );
     const desiredByExposedName = new Map(desired.map((entry) => [entry.exposedName, entry]));
 
     for (const [exposedName, current] of this.mounted) {

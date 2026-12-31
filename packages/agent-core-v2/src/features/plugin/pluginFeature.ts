@@ -10,6 +10,12 @@ import {
   PluginInstructionsReminderService,
 } from './agent/pluginInstructionsReminder';
 import { AgentPluginDevService, IAgentPluginDevService } from './agent/pluginDevMode';
+import {
+  AgentPluginModeService,
+  IAgentPluginModeService,
+  ISessionPluginModeService,
+  SessionPluginModeService,
+} from './agent/pluginModeService';
 import { IAgentPluginCommandService } from './agent/pluginCommand/pluginCommand';
 import { AgentPluginCommandService } from './agent/pluginCommand/pluginCommandService';
 import { IPluginMarketplaceService, PluginMarketplaceService } from './app/marketplaceService';
@@ -63,6 +69,12 @@ export class PluginFeature extends Feature {
       PluginRuntimeProviderService,
       { activation: ScopeActivation.OnScopeCreated },
     );
+    this.contributeService(
+      LifecycleScope.Session,
+      ISessionPluginModeService,
+      SessionPluginModeService,
+      { activation: ScopeActivation.OnScopeCreated },
+    );
     this.contributeAgentService(IAgentPluginService, AgentPluginService, {
       activation: ScopeActivation.OnScopeCreated,
     });
@@ -76,6 +88,9 @@ export class PluginFeature extends Feature {
       activation: ScopeActivation.OnScopeCreated,
     });
     this.contributeAgentService(IAgentPluginDevService, AgentPluginDevService, {
+      activation: ScopeActivation.OnScopeCreated,
+    });
+    this.contributeAgentService(IAgentPluginModeService, AgentPluginModeService, {
       activation: ScopeActivation.OnScopeCreated,
     });
   }

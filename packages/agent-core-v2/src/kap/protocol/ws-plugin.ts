@@ -116,3 +116,11 @@ export const pluginHookResultMessageSchema = z.object({
 });
 
 export type PluginHookResultMessage = z.infer<typeof pluginHookResultMessageSchema>;
+
+export const pluginModesChangedMessageSchema = z.object({
+  type: z.literal('plugin.modes_changed'),
+  session_id: z.string().min(1),
+  plugin_modes: z.array(z.string()),
+});
+
+export type PluginModesChangedMessage = z.infer<typeof pluginModesChangedMessageSchema>;

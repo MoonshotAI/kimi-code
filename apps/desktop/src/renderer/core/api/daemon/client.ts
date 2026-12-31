@@ -52,6 +52,7 @@ import type {
   AppMcpServerLocator,
   AppExportedPluginPackage,
   AppPluginCapabilities,
+  AppPluginContributedMode,
   AppPluginDiagnosticReportInput,
   AppPluginFsEntry,
   AppPluginGovernancePatch,
@@ -773,7 +774,25 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return toAppSession(data);
   }
 
+  async getSessionPluginModes(sessionId: string): Promise<string[]> {
+    const data = await this.http.get<{ session_id: string; plugin_modes: string[] }>(
+      `/sessions/${encodeURIComponent(sessionId)}/plugin-modes`,
+    );
+    return [...(data.plugin_modes ?? [])];
+  }
+
+  async setSessionPluginModes(sessionId: string, pluginModes: readonly string[]): Promise<string[]> {
+    const data = await this.http.put<{ session_id: string; plugin_modes: string[] }>(
+      `/sessions/${encodeURIComponent(sessionId)}/plugin-modes`,
+      { plugin_modes: [...pluginModes] },
+    );
+    return [...(data.plugin_modes ?? [])];
+  }
+
   async updateSession(sessionId: string, input: UpdateSessionInput): Promise<AppSessionProfileUpdate> {
+    if (input.pluginModes !== undefined) {
+      await this.setSessionPluginModes(sessionId, input.pluginModes);
+    }
     const body: Record<string, unknown> = {};
     if (input.title !== undefined) body['title'] = input.title;
     if (input.cwd !== undefined) body['metadata'] = { cwd: input.cwd };
@@ -789,6 +808,9 @@ export class DaemonKimiWebApi implements KimiWebApi {
     if (input.goalControl !== undefined) agentConfig['goal_control'] = input.goalControl;
     if (input.thinking !== undefined) agentConfig['thinking'] = input.thinking;
     if (Object.keys(agentConfig).length > 0) body['agent_config'] = agentConfig;
+    if (Object.keys(body).length === 0) {
+      return { session: await this.getSession(sessionId) };
+    }
     const data = await this.http.post<{ session: WireSession; agent?: WireAgentState }>(
       `/sessions/${encodeURIComponent(sessionId)}/profile`,
       body,
@@ -1491,6 +1513,59 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return state.plugins;
   }
 
+  private async fetchHiddenPluginModesByPlugin(locale?: string): Promise<
+    Map<
+      string,
+      Array<{
+        id: string;
+        title: string;
+        description?: string;
+        icon?: string;
+        slashCommand?: string;
+        tools?: string[];
+      }>
+    >
+  > {
+    const map = new Map<
+      string,
+      Array<{
+        id: string;
+        title: string;
+        description?: string;
+        icon?: string;
+        slashCommand?: string;
+        tools?: string[];
+      }>
+    >();
+    try {
+      const res = await this.http.get<{
+        modes?: Array<{
+          plugin_id: string;
+          id: string;
+          title: string;
+          description?: string;
+          icon?: string;
+          slash_command?: string;
+          tools?: string[];
+        }>;
+      }>('/plugins/modes', locale ? { locale } : undefined);
+      for (const m of res.modes ?? []) {
+        const list = map.get(m.plugin_id) ?? [];
+        list.push({
+          id: m.id,
+          title: m.title,
+          ...(m.description !== undefined ? { description: m.description } : {}),
+          ...(m.icon !== undefined ? { icon: m.icon } : {}),
+          ...(m.slash_command !== undefined ? { slashCommand: m.slash_command } : {}),
+          ...(m.tools !== undefined ? { tools: [...m.tools] } : {}),
+        });
+        map.set(m.plugin_id, list);
+      }
+    } catch {
+    }
+    return map;
+  }
+
   async listPluginsState(options?: {
     installedOnly?: boolean;
     locale?: string;
@@ -1503,16 +1578,33 @@ export class DaemonKimiWebApi implements KimiWebApi {
       '/plugins',
       Object.keys(query).length > 0 ? query : undefined,
     );
+    const uiPluginsEnabled = data.ui_plugins_enabled === true;
+    const modesByPlugin = uiPluginsEnabled
+      ? await this.fetchHiddenPluginModesByPlugin(options?.locale)
+      : new Map<string, AppPluginContributedMode[]>();
     return {
-      plugins: (data.plugins ?? []).map(toAppPluginSummary),
-      uiPluginsEnabled: data.ui_plugins_enabled === true,
+      plugins: (data.plugins ?? []).map((raw) => {
+        const summary = toAppPluginSummary(raw);
+        const modes = modesByPlugin.get(summary.id);
+        if (!modes?.length) return summary;
+        return {
+          ...summary,
+          ui: { ...summary.ui, modes },
+        };
+      }),
+      uiPluginsEnabled,
       ...(data.host_version !== undefined ? { hostVersion: data.host_version } : {}),
     };
   }
 
   async getPluginInfo(pluginId: string, locale?: string): Promise<AppPluginCapabilities> {
-    const data = await this.http.get<WirePluginInfo>(`/plugins/${encodeURIComponent(pluginId)}`, { locale });
-    return toAppPluginCapabilities(data);
+    const [data, modesByPlugin] = await Promise.all([
+      this.http.get<WirePluginInfo>(`/plugins/${encodeURIComponent(pluginId)}`, { locale }),
+      this.fetchHiddenPluginModesByPlugin(locale),
+    ]);
+    const info = toAppPluginCapabilities(data);
+    const modes = modesByPlugin.get(pluginId);
+    return modes?.length ? { ...info, ui: { ...info.ui, modes } } : info;
   }
 
   async previewPlugin(input: AppPluginPreviewInput): Promise<AppPluginCapabilities> {

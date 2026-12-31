@@ -92,6 +92,17 @@ Place `kimi.plugin.json` at the root of the plugin directory. All UI slots and p
   "sessionCards": [
     { "id": "quota", "title": "Sprint Quota", "order": 10, "collapsed": false }
   ],
+  "modes": [
+    {
+      "id": "orchestrator",
+      "title": "Orchestrator",
+      "description": "Dispatch parallel subtasks",
+      "icon": "git-branch",
+      "slashCommand": "orchestrate",
+      "tools": ["dispatch_subtask", "inspect_subtasks"],
+      "systemReminder": "./prompts/orchestrator.md"
+    }
+  ],
   "settings": [
     { "key": "endpoint", "title": "Service Endpoint", "type": "string", "default": "https://board.example.com" },
     { "key": "refreshSec", "title": "Refresh Interval (s)", "type": "number", "default": 30 },
@@ -140,6 +151,11 @@ Place `kimi.plugin.json` at the root of the plugin directory. All UI slots and p
   - **Inline `data:image/...` Data URI**: Safe `data:image/(svg+xml|png|jpeg|jpg|gif|webp|avif|x-icon|vnd.microsoft.icon);base64,...` (or `;utf8,...`) string up to `256 KB`.
   - **Host built-in icon name**: Built-in monochrome glyph name such as `"plugin"`, `"blocks"`, `"database"`, `"layout-grid"`, `"kanban"`, `"globe"`, `"terminal"`, or `"sparkles"`.
   - **Automatic inheritance**: When `pages[].icon` or `panels[].icon` (or `registerPage` / `registerPanel` `icon`) is omitted, it inherits the plugin's top-level `icon` before falling back to `"plugin"`.
+- **Declarative Session-Level `"modes"` (Tool Gating, `<system-reminder>` Injection, `+` Menu & Slash Toggle)**:
+  - Declare optional top-level `"modes"` in `kimi.plugin.json` (`[{ id, title, description?, icon?, slashCommand?, tools?, systemReminder? }]`), with i18n overrides in `locales/<lang>.json` via `modes.<id>.title` / `modes.<id>.description` (or nested `modes: { <id>: { title, description } }`).
+  - `systemReminder` accepts a packaged relative `.md` or `.txt` file path inside the plugin root (verified via `realpath` against traversal, `<= 32 KB`). While `<pluginId>:<modeId>` is active on a session, Kimi Code injects that mode's `systemReminder` on each user turn and stops injecting as soon as the mode is turned off.
+  - **Session-gated tools**: Any plugin tool (`ctx.tools.register` or plugin `mcpServers` tool) listed in `modes[].tools` of an enabled plugin is **exposed to the model and callable only in sessions where a claiming mode is active**; plugin tools not listed in any `modes[].tools` retain their default session-wide behavior.
+  - **Client UI**: Enabled plugin modes appear automatically in the composer `+` menu, register `/<slashCommand>` for instant toggling, and render an active mode pill in the composer toolbar (with mode icon, localized title, owning plugin icon, and click-to-dismiss `×`); plugins can also read `session.modes.pluginModes` (`"session:read"`) and toggle their own mode via `await ctx.session.setMode(modeId, active)` (`"session:write"`).
 - **No Duplicate Top-Level Runtime Declarations**: Do **not** declare top-level `tools`, `mentions`, `chatRenderers`, `agentProfiles`, or object-array `commands` in `kimi.plugin.json`. Register runtime tools, slash commands, and `@` mentions in `activate(ctx)` via `permissions.scopes`. Top-level `commands` (`string | string[]`) is reserved exclusively for static Markdown command directories (`"./commands"`), and subagents are contributed exclusively via static `agents/*.md` files inside the plugin package.
 - **Two-Tier Extension Trust**:
   - `trustLevel: "sandbox"` (automatic default for pure `main` / HTTP or SSE MCP extensions): Runs inside an isolated opaque-origin `<iframe sandbox="allow-scripts">` without `allow-same-origin` or `allow-popups` and with zero access to host tokens.
@@ -188,7 +204,7 @@ Kimi Code never executes plugin JavaScript directly inside the host `kap-server`
 - **`permissions.sandbox`**: Subset of `"clipboardRead" | "clipboardWrite" | "downloads" | "media" | "openExternal"`.
 - **`permissions.scopes`** (confirmed at install time; no runtime dynamic permission requests):
   - `"session:read"`: `ctx.session.getCurrent / get / getMessages / listTurns / onEvent / listInteractions` (also required by `ctx.session.runPrompt / ask`).
-  - `"session:write"`: `ctx.session.fillDraft / sendPrompt / runPrompt / ask / steer / cancel / rename / generateTitle / compact / undo` and `ctx.composer.insertReference` (`runPrompt / ask` requires `"session:read"` + `"session:write"`, plus `"workspace:sessions"` when `sessionId` is omitted).
+  - `"session:write"`: `ctx.session.fillDraft / sendPrompt / runPrompt / ask / steer / cancel / rename / generateTitle / compact / undo / setMode` and `ctx.composer.insertReference` (`runPrompt / ask` requires `"session:read"` + `"session:write"`, plus `"workspace:sessions"` when `sessionId` is omitted).
   - `"session:interactions"`: `ctx.session.listInteractions / respondApproval / respondQuestion`.
   - `"workspace:read"`: `ctx.workspace.getCurrent / listSessions` (never grants background access to project source files; for single-file user imports, call `ctx.ui.pickFile({ accept? })`).
   - `"workspace:files"`: `ctx.workspace.listFiles / readText` (read-only inside workspace/worktree, guarded by `realpath` and sensitive-file checks).

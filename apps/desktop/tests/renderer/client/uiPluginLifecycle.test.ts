@@ -130,13 +130,15 @@ describe('what a plugin adds disappears when it takes it back', () => {
     ];
     const fromFirst = added('first', first);
     await eventually(() => expect(connection.registerPluginHook).toHaveBeenCalledTimes(1));
-    expect(ui.slashCommands.value).toEqual([{ name: '/triage', desc: 'Triage with first' }]);
+    expect(ui.slashCommands.value).toEqual([
+      { name: '/triage', desc: 'Triage with first', pluginIcon: 'plugin', pluginDisplayName: 'Name of first' },
+    ]);
     added('second', second);
     await eventually(() => expect(connection.registerPluginHook).toHaveBeenCalledTimes(2));
 
     expect(ui.slashCommands.value).toEqual([
-      { name: '/first:triage', desc: '[Name of first] Triage with first' },
-      { name: '/second:triage', desc: '[Name of second] Triage with second' },
+      { name: '/first:triage', desc: '[Name of first] Triage with first', pluginIcon: 'plugin', pluginDisplayName: 'Name of first' },
+      { name: '/second:triage', desc: '[Name of second] Triage with second', pluginIcon: 'plugin', pluginDisplayName: 'Name of second' },
     ]);
     await expect(runPluginSlashCommand('/second:triage now')).resolves.toBe(true);
     expect(ran).toEqual(['second']);
@@ -148,7 +150,11 @@ describe('what a plugin adds disappears when it takes it back', () => {
 
     const [command, mention, ...others] = fromFirst;
     command.dispose();
-    await eventually(() => expect(ui.slashCommands.value).toEqual([{ name: '/triage', desc: 'Triage with second' }]));
+    await eventually(() =>
+      expect(ui.slashCommands.value).toEqual([
+        { name: '/triage', desc: 'Triage with second', pluginIcon: 'plugin', pluginDisplayName: 'Name of second' },
+      ]),
+    );
     expect(keys(ui.mentionSources.value)).toEqual(['first:issues', 'second:issues']);
     mention.dispose();
     await eventually(() => expect(keys(ui.mentionSources.value)).toEqual(['second:issues']));
@@ -297,7 +303,9 @@ describe('a plugin cannot act for another plugin', () => {
     await request('hooks.unregister', { hookId });
     expect(connection.unregisterPluginTool).not.toHaveBeenCalled();
     expect(connection.unregisterPluginHook).not.toHaveBeenCalled();
-    expect(ui.slashCommands.value).toEqual([{ name: '/triage', desc: 'Triage' }]);
+    expect(ui.slashCommands.value).toEqual([
+      { name: '/triage', desc: 'Triage', pluginIcon: 'plugin', pluginDisplayName: 'Name of owner' },
+    ]);
     expect(keys(ui.mentionSources.value)).toEqual(['owner:issues']);
     expect(keys(ui.sessionCards.value)).toEqual(['owner:quota']);
   });

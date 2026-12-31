@@ -38,7 +38,37 @@ function saveModeMapToStorage(key: string, map: Record<string, boolean>): void {
   }
 }
 
+function loadModeListMapFromStorage(key: string): Record<string, string[]> {
+  const raw = safeGetString(key);
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, string[]> = {};
+    for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!Array.isArray(value)) continue;
+      const modes = [...new Set(value.filter((v): v is string => typeof v === 'string' && v.trim().length > 0))];
+      if (modes.length > 0) out[id] = modes;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveModeListMapToStorage(key: string, map: Record<string, string[]>): void {
+  try {
+    const out: Record<string, string[]> = {};
+    for (const [id, value] of Object.entries(map)) {
+      if (Array.isArray(value) && value.length > 0) out[id] = [...value];
+    }
+    safeSetString(key, JSON.stringify(out));
+  } catch {
+  }
+}
+
 let pluginDevWriteSeq = 0;
+let pluginModesWriteSeq = 0;
 
 export function markPluginDevPending(
   state: { pendingPluginDevBySession: Record<string, number> },
@@ -71,6 +101,41 @@ export function foldDaemonPluginDevMode(
   state.pluginDevModeBySession[sessionId] = daemonMode;
 }
 
+export function markPluginModesPending(
+  state: { pendingPluginModesBySession: Record<string, number> },
+  sessionId: string,
+): number {
+  const token = ++pluginModesWriteSeq;
+  state.pendingPluginModesBySession[sessionId] = token;
+  return token;
+}
+
+export function ackPluginModesPending(
+  state: { pendingPluginModesBySession: Record<string, number> },
+  sessionId: string,
+  token: number | undefined,
+): boolean {
+  if (token === undefined || state.pendingPluginModesBySession[sessionId] !== token) return false;
+  delete state.pendingPluginModesBySession[sessionId];
+  return true;
+}
+
+export function foldDaemonPluginModes(
+  state: {
+    pluginModesBySession: Record<string, string[]>;
+    pendingPluginModesBySession: Record<string, number>;
+  },
+  sessionId: string,
+  daemonModes: readonly string[],
+): void {
+  if (state.pendingPluginModesBySession[sessionId] !== undefined) return;
+  if (daemonModes.length === 0) {
+    delete state.pluginModesBySession[sessionId];
+  } else {
+    state.pluginModesBySession[sessionId] = [...daemonModes];
+  }
+}
+
 export const useModeStore = defineStore('kimi.mode', () => {
   const thinking = ref<ThinkingLevel | undefined>(undefined);
   const draftThinkingExplicit = ref(false);
@@ -87,6 +152,10 @@ export const useModeStore = defineStore('kimi.mode', () => {
     loadModeMapFromStorage(STORAGE_KEYS.pluginDevMode),
   );
   const pendingPluginDevBySession = ref<Record<string, number>>({});
+  const pluginModesBySession = ref<Record<string, string[]>>(
+    loadModeListMapFromStorage(STORAGE_KEYS.pluginModes),
+  );
+  const pendingPluginModesBySession = ref<Record<string, number>>({});
   const goalModeBySession = ref<Record<string, boolean>>(loadModeMapFromStorage(STORAGE_KEYS.goalMode));
   const draftModes = reactive<{
     planMode: boolean;
@@ -94,6 +163,7 @@ export const useModeStore = defineStore('kimi.mode', () => {
     towerMode: boolean;
     towerBase?: string;
     pluginDevMode?: boolean;
+    pluginModes?: string[];
     goalMode: boolean;
   }>({
     planMode: false,
@@ -119,6 +189,10 @@ export const useModeStore = defineStore('kimi.mode', () => {
     saveModeMapToStorage(STORAGE_KEYS.pluginDevMode, pluginDevModeBySession.value);
   }
 
+  function savePluginModesToStorage(): void {
+    saveModeListMapToStorage(STORAGE_KEYS.pluginModes, pluginModesBySession.value);
+  }
+
   function saveGoalModeToStorage(): void {
     saveModeMapToStorage(STORAGE_KEYS.goalMode, goalModeBySession.value);
   }
@@ -133,6 +207,8 @@ export const useModeStore = defineStore('kimi.mode', () => {
     delete pendingTowerBySession.value[sessionId];
     delete pluginDevModeBySession.value[sessionId];
     delete pendingPluginDevBySession.value[sessionId];
+    delete pluginModesBySession.value[sessionId];
+    delete pendingPluginModesBySession.value[sessionId];
     delete goalModeBySession.value[sessionId];
     delete thinkingBySession.value[sessionId];
     delete pendingThinkingBySession.value[sessionId];
@@ -140,6 +216,7 @@ export const useModeStore = defineStore('kimi.mode', () => {
     saveSwarmModeToStorage();
     saveTowerModeToStorage();
     savePluginDevModeToStorage();
+    savePluginModesToStorage();
     saveGoalModeToStorage();
   }
 
@@ -157,12 +234,15 @@ export const useModeStore = defineStore('kimi.mode', () => {
     pendingTowerBySession.value = {};
     pluginDevModeBySession.value = {};
     pendingPluginDevBySession.value = {};
+    pluginModesBySession.value = {};
+    pendingPluginModesBySession.value = {};
     goalModeBySession.value = {};
     draftModes.planMode = false;
     draftModes.swarmMode = false;
     draftModes.towerMode = false;
     draftModes.towerBase = undefined;
     delete draftModes.pluginDevMode;
+    delete draftModes.pluginModes;
     draftModes.goalMode = false;
   }
 
@@ -180,12 +260,15 @@ export const useModeStore = defineStore('kimi.mode', () => {
     pendingTowerBySession,
     pluginDevModeBySession,
     pendingPluginDevBySession,
+    pluginModesBySession,
+    pendingPluginModesBySession,
     goalModeBySession,
     draftModes,
     savePlanModeToStorage,
     saveSwarmModeToStorage,
     saveTowerModeToStorage,
     savePluginDevModeToStorage,
+    savePluginModesToStorage,
     saveGoalModeToStorage,
     forgetSession,
     resetMode,

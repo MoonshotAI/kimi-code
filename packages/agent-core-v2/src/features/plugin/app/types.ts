@@ -3,6 +3,7 @@ import type { HookDefConfig } from '#/features/externalHooks/hookConfig';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 
 import type {
+  PluginContributedMode,
   PluginContributedPage,
   PluginContributedPanel,
   PluginContributedSelectionAction,
@@ -69,6 +70,7 @@ export interface PluginUiLocaleOverrides {
   readonly sessionCards?: Readonly<Record<string, string>>;
   readonly selectionActions?: Readonly<Record<string, string>>;
   readonly marketplaces?: Readonly<Record<string, string>>;
+  readonly modes?: Readonly<Record<string, PluginUiSettingLocaleOverride>>;
   readonly settings?: Readonly<Record<string, PluginUiSettingLocaleOverride>>;
 }
 
@@ -107,6 +109,7 @@ export interface PluginManifest {
   readonly panels?: readonly PluginContributedPanel[];
   readonly sessionCards?: readonly PluginContributedSessionCard[];
   readonly selectionActions?: readonly PluginContributedSelectionAction[];
+  readonly modes?: readonly PluginContributedMode[];
   readonly settings?: readonly PluginUiSetting[];
   readonly permissions?: PluginUiPermissions;
   readonly trustLevel?: PluginTrustLevel;
@@ -322,6 +325,21 @@ export interface EnabledPluginSystemPrompt {
   readonly content: string;
 }
 
+export interface EnabledPluginMode {
+  readonly key: string;
+  readonly pluginId: string;
+  readonly id: string;
+  readonly title: string;
+  readonly description?: string;
+  readonly icon?: string;
+  readonly slashCommand?: string;
+  readonly tools: readonly string[];
+  readonly systemReminder?: string;
+  readonly mcpServerMap: Readonly<Record<string, string>>;
+  readonly mcpRuntimeServerNames: readonly string[];
+  readonly managed?: boolean;
+}
+
 export interface ReloadSummary {
   readonly added: readonly string[];
   readonly removed: readonly string[];
@@ -360,4 +378,12 @@ export const PLUGIN_NAME_REGEX = /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*(?:@[A-Za-
 
 export function normalizePluginId(name: string): string {
   return name.toLowerCase();
+}
+
+export function sanitizePluginToolPrefix(pluginId: string): string {
+  return normalizePluginId(pluginId).replace(/[^A-Za-z0-9_-]/g, '_');
+}
+
+export function disambiguatedPluginToolName(pluginId: string, rawName: string): string {
+  return `${sanitizePluginToolPrefix(pluginId)}__${rawName}`;
 }

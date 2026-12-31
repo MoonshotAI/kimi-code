@@ -113,6 +113,16 @@ export interface KimiPluginHookDeclaration {
   readonly timeout?: number;
 }
 
+export interface KimiPluginModeDeclaration {
+  readonly id: string;
+  readonly title: string;
+  readonly description?: string;
+  readonly icon?: string;
+  readonly slashCommand?: string;
+  readonly tools?: readonly string[];
+  readonly systemReminder?: string;
+}
+
 export interface KimiPluginManifest {
   readonly $schema?: string;
   readonly id: string;
@@ -130,6 +140,7 @@ export interface KimiPluginManifest {
   readonly sessionCards?: readonly KimiPluginSessionCardDeclaration[];
   readonly selectionActions?: readonly KimiPluginSelectionActionDeclaration[];
   readonly marketplaces?: readonly KimiPluginMarketplaceDeclaration[];
+  readonly modes?: readonly KimiPluginModeDeclaration[];
   readonly settings?: readonly KimiPluginSettingDeclaration[];
   readonly permissions?: KimiPluginPermissionsDeclaration;
   readonly skills?: string | readonly string[];
@@ -736,6 +747,12 @@ export interface KimiPluginContext {
       sessionIdOrOptions?: string | { readonly sessionId?: string; readonly turnId?: string },
       turnIdOrOptions?: string | { readonly turnId?: string },
     ): Promise<unknown>;
+    setMode(
+      modeIdOrOptions:
+        | string
+        | { readonly modeId: string; readonly active: boolean; readonly sessionId?: string },
+      active?: boolean,
+    ): Promise<{ readonly modeKey: string; readonly active: boolean; readonly pluginModes: readonly string[] }>;
     fork(
       sessionIdOrOptions:
         | string

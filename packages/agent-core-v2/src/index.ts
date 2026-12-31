@@ -725,6 +725,7 @@ export * from '#/agent/permissionRules/projectPermissionRulesService';
 export * from '#/features/plugin/agent/pluginCommand/pluginCommand';
 export * from '#/features/plugin/agent/pluginCommand/pluginCommandService';
 export * from '#/features/plugin/agent/pluginDevMode';
+export * from '#/features/plugin/agent/pluginModeService';
 export * from '#/agent/profile/errors';
 export * from '#/agent/profile/missingModel';
 export * from '#/agent/profile/profile';

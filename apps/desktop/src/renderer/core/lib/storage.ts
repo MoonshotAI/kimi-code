@@ -19,6 +19,7 @@ export const STORAGE_KEYS = {
   swarmMode: 'kimi-web.swarm-mode',
   towerMode: 'kimi-web.tower-mode',
   pluginDevMode: 'kimi-web.plugin-dev-mode',
+  pluginModes: 'kimi-web.plugin-modes',
   uiPluginPageOrder: 'kimi.uiPluginPageOrder.v1',
   pluginBrowserAudioConsent: 'kimi-web.plugin-browser-audio.v1',
   goalMode: 'kimi-web.goal-mode',

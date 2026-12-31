@@ -925,6 +925,7 @@ export interface UpdateSessionInput {
   towerMode?: boolean;
   towerBase?: string;
   pluginDevMode?: boolean;
+  pluginModes?: string[];
   goalObjective?: string;
   goalControl?: 'pause' | 'resume' | 'cancel' | 'edit';
   thinking?: string;
@@ -1201,6 +1202,7 @@ export interface PluginWsBridgeHandlers {
   onHookInvoke(frame: PluginWsHookInvokeFrame): void;
   onReconnected?(): void;
   onPluginsChanged?(): void;
+  onPluginModesChanged?(frame: { sessionId: string; pluginModes: string[] }): void;
 }
 
 export interface KimiEventConnection {
@@ -1752,6 +1754,15 @@ export interface AppPluginStaticAgentInfo {
   description: string;
 }
 
+export interface AppPluginContributedMode {
+  id: string;
+  title: string;
+  description?: string;
+  icon?: string;
+  slashCommand?: string;
+  tools?: string[];
+}
+
 export interface AppPluginUiManifest {
   apiVersion?: number;
   main?: string;
@@ -1764,6 +1775,7 @@ export interface AppPluginUiManifest {
   sessionCards?: AppPluginContributedSessionCard[];
   selectionActions?: AppPluginContributedSelectionAction[];
   marketplaces?: AppPluginContributedMarketplace[];
+  modes?: AppPluginContributedMode[];
   permissions?: AppPluginUiPermissions;
   settings?: AppPluginUiSetting[];
   trustLevel?: AppPluginTrustLevel;
@@ -2320,6 +2332,8 @@ export interface KimiWebApi {
   createSession(input: { waitForPromptOnRecovery?: boolean; title?: string; cwd?: string; model?: string; workspaceId?: string; planMode?: boolean; hidden?: boolean; tools?: 'none' | 'default'; worktree?: AppWorktreeSetupRequest; agentProfileId?: string }): Promise<AppSession>;
   getSession(sessionId: string, options?: ReadRequestOptions): Promise<AppSession>;
   updateSession(sessionId: string, input: UpdateSessionInput): Promise<AppSessionProfileUpdate>;
+  getSessionPluginModes?(sessionId: string): Promise<string[]>;
+  setSessionPluginModes?(sessionId: string, pluginModes: readonly string[]): Promise<string[]>;
   evaluateSessionRating(sessionId: string, turnId: string): Promise<AppSessionRatingOffer | null>;
   reportSessionRating(sessionId: string, report: AppSessionRatingReport): Promise<void>;
   createFeedback(input: CreateFeedbackInput): Promise<{ feedback_id: number }>;

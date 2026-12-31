@@ -3,7 +3,7 @@ import { getClientApi } from '../client/api';
 import type { PersistSessionProfilePatch } from '../client/useModelProviderState';
 import { agentStatesStore } from '../stores/agentStates';
 import { authStore } from '../stores/auth';
-import { ackPluginDevPending, modeStore } from '../stores/mode';
+import { ackPluginDevPending, ackPluginModesPending, modeStore } from '../stores/mode';
 import { permissionsStore } from '../stores/permissions';
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
 import { sessionsStore } from '../stores/sessions';
@@ -19,6 +19,7 @@ interface ProfileWriteTokens {
   swarm: number | undefined;
   tower: number | undefined;
   pluginDev: number | undefined;
+  pluginModes: number | undefined;
   plan: number | undefined;
   permission: number | undefined;
 }
@@ -41,6 +42,7 @@ export function useSessionProfile() {
       swarm: patch.swarmMode !== undefined ? modeStore().pendingSwarmBySession[sid] : undefined,
       tower: patch.towerMode !== undefined ? modeStore().pendingTowerBySession[sid] : undefined,
       pluginDev: patch.pluginDevMode !== undefined ? modeStore().pendingPluginDevBySession[sid] : undefined,
+      pluginModes: patch.pluginModes !== undefined ? modeStore().pendingPluginModesBySession[sid] : undefined,
       plan: patch.planMode !== undefined ? modeStore().pendingPlanBySession[sid] : undefined,
       permission:
         patch.permissionMode !== undefined && permissionsStore().explicit[sid] === patch.permissionMode
@@ -82,6 +84,7 @@ export function useSessionProfile() {
     ackSwarmPending(modeStore(), sid, tokens.swarm);
     ackTowerPending(modeStore(), sid, tokens.tower);
     ackPluginDevPending(modeStore(), sid, tokens.pluginDev);
+    ackPluginModesPending(modeStore(), sid, tokens.pluginModes);
     ackPlanPending(modeStore(), sid, tokens.plan);
     const reported = agentStatesStore().stateOf(sid, MAIN_AGENT_ID)?.permissionMode;
     if (ok && reported !== undefined) permissionsStore().foldDaemonMode(sid, reported);
