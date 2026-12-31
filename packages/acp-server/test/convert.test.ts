@@ -1,4 +1,4 @@
-import type { McpServer } from '@agentclientprotocol/sdk';
+import type { Annotations, ContentBlock, McpServer } from '@agentclientprotocol/sdk';
 import type { ContentPart, ISessionMediaStore } from '@moonshot-ai/agent-core-v2';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -8,6 +8,7 @@ import {
   displayBlockToAcpContent,
   materializePromptImageParts,
   toolResultToAcpContent,
+  unreadableAttachments,
 } from '../src/convert';
 import { inferToolKind } from '../src/events-map';
 import { solidPng, solidPngBase64 } from './_helpers/png';
@@ -117,6 +118,71 @@ describe('prompt blocks an editor can send', () => {
     const write = { kind: 'file_io', operation: 'write', path: 'src/a.ts' } as const;
     expect(displayBlockToAcpContent({ ...write, before: 'old', after: 'new' })).toEqual({ type: 'diff', path: 'src/a.ts', oldText: 'old', newText: 'new' });
     expect(displayBlockToAcpContent(write)).toBeNull();
+  });
+});
+
+describe('prompt block audience', () => {
+  function blocksAnnotatedFor(annotations: Annotations): ContentBlock[] {
+    return [
+      { type: 'text', text: 'banner', annotations },
+      { type: 'image', data: 'AAAA', mimeType: 'image/png', annotations },
+      { type: 'resource_link', uri: 'file:///tmp/a.ts', name: 'a.ts', annotations },
+      { type: 'resource', resource: { uri: 'memory://note/1', text: 'remember this' }, annotations },
+    ];
+  }
+
+  it('leaves out text, image, resource link, and resource blocks meant only for the user', () => {
+    expect(acpBlocksToContentParts(blocksAnnotatedFor({ audience: ['user'] }))).toEqual([]);
+  });
+
+  it('leaves out blocks whose audience is explicitly empty', () => {
+    expect(acpBlocksToContentParts(blocksAnnotatedFor({ audience: [] }))).toEqual([]);
+  });
+
+  it.each<[string, Annotations | undefined]>([
+    ['no annotations', undefined],
+    ['annotations without an audience', { priority: 1 }],
+    ['a null audience', { audience: null }],
+    ['an audience with only the assistant', { audience: ['assistant'] }],
+    ['an audience with both the user and the assistant', { audience: ['user', 'assistant'] }],
+  ])('sends blocks to the model when they have %s', (_what, annotations) => {
+    const block: ContentBlock = annotations === undefined
+      ? { type: 'text', text: 'hello' }
+      : { type: 'text', text: 'hello', annotations };
+    expect(acpBlocksToContentParts([block])).toEqual([{ type: 'text', text: 'hello' }]);
+  });
+
+  it('keeps only the assistant-visible blocks of a mixed prompt', () => {
+    const blocks: ContentBlock[] = [
+      { type: 'text', text: 'UI banner only', annotations: { audience: ['user'] } },
+      { type: 'audio', data: 'AA==', mimeType: 'audio/wav', annotations: { audience: ['user'] } },
+      { type: 'text', text: 'Actual prompt for assistant' },
+      { type: 'resource', resource: { uri: 'file:///tmp/note.txt', text: 'user note' }, annotations: { audience: ['user'] } },
+      { type: 'text', text: 'Shared with both', annotations: { audience: ['user', 'assistant'] } },
+    ];
+
+    expect(acpBlocksToContentParts(blocks)).toEqual([
+      { type: 'text', text: 'Actual prompt for assistant' },
+      { type: 'text', text: 'Shared with both' },
+    ]);
+    expect(unreadableAttachments(blocks)).toEqual([]);
+  });
+
+  it('does not report user-only audio or binary resources as unreadable attachments', () => {
+    const blocks: ContentBlock[] = [
+      { type: 'audio', mimeType: 'audio/wav', data: 'AAAA', annotations: { audience: ['user'] } },
+      { type: 'resource', resource: { uri: 'file:///tmp/a.bin', mimeType: 'application/octet-stream', blob: 'AAAA' }, annotations: { audience: ['user'] } },
+      { type: 'audio', mimeType: 'audio/wav', data: 'AAAA', annotations: { audience: [] } },
+    ];
+
+    expect(unreadableAttachments(blocks)).toEqual([]);
+  });
+
+  it('still reports unreadable attachments the assistant should see', () => {
+    expect(unreadableAttachments([
+      { type: 'audio', mimeType: 'audio/wav', data: 'AAAA', annotations: { audience: ['assistant'] } },
+      { type: 'resource', resource: { uri: 'file:///tmp/a.bin', mimeType: 'application/octet-stream', blob: 'AAAA' }, annotations: { audience: ['user', 'assistant'] } },
+    ])).toEqual(['audio (audio/wav)', 'a.bin (application/octet-stream)']);
   });
 });
 
