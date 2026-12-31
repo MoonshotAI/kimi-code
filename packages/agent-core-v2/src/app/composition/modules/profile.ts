@@ -24,7 +24,6 @@ import { IFileEditService } from '#/app/edit/fileEdit';
 import { FileEditService } from '#/app/edit/fileEditService';
 import { IFileService } from '#/app/file/fileService';
 import { FileServiceImpl } from '#/app/file/fileServiceImpl';
-import { ISessionNotify, SessionNotify } from '#/features/notify/sessionNotify';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { SessionAgentProfileCatalogService } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalogService';
 
@@ -42,7 +41,6 @@ export function profileModule(): CompositionModule {
       add(IFileEditService, FileEditService, ScopeActivation.OnScopeCreated, 'edit');
     },
     session: (add) => {
-      add(ISessionNotify, SessionNotify, ScopeActivation.OnScopeCreated, 'notify');
       add(ISessionAgentProfileCatalog, SessionAgentProfileCatalogService, ScopeActivation.OnScopeCreated, 'sessionAgentProfileCatalog');
     },
     agent: (add) => {
