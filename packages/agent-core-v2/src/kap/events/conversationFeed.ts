@@ -264,7 +264,7 @@ export class ConversationFeed implements IDisposable {
     this.flushPending();
     const state = this.beforeReplay ?? this.state;
     const turns: readonly DebugConversationTurn[] = options.debugContext === true ? this.debugTurnsOf(state) : state.turns;
-    const end = before === undefined ? turns.length : turns.findIndex((turn) => turn.ordinal >= before);
+    const end = before === undefined ? turns.length : turns.findIndex((turn) => turn.ordinal > before);
     const stop = end === -1 ? turns.length : end;
     const start = Math.max(0, stop - limit);
     const selected = turns.slice(start, stop).map((turn) => this.withLive(turn));
