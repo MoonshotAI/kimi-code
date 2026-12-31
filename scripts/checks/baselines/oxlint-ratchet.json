@@ -762,7 +762,6 @@
     "packages/core/src/loop/loop-actor.ts": 1,
     "packages/core/src/loop/record.ts": 1,
     "packages/core/src/store/storage.ts": 1,
-    "packages/kap-server/src/routes/mcp.ts": 1,
     "packages/kap-server/src/routes/workspaceFs.ts": 1,
     "packages/klient/src/transports/memory/dispatcher.ts": 1,
     "packages/node-sdk/examples/kimi-harness-prompt-demo.ts": 1,

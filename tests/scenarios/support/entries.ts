@@ -2,27 +2,41 @@ import {
   abortPrompt,
   archiveSession,
   cancelSession,
+  activateSkill,
+  addMcpServer,
   createHarness,
   createProvider,
   createSession,
   createWorkspace,
+  deleteMcpEntry,
   deleteProvider,
+  deleteSkillEntry,
   deleteSession,
   deleteWorkspace,
   forkSession,
   getAuthSummary,
+  getCapability,
   getConfig,
   getContextItem,
   getContextSummary,
+  getMcpServer,
   getOAuthLoginFlow,
   getProvider,
   getSession,
   getWorkspaceTrust,
   isKapError,
+  listCapabilities,
   listContextOutline,
+  listMcpEntries,
+  listMcpServers,
   listModels,
   listPrompts,
   listProviders,
+  listSessionSkills,
+  listSkillEntries,
+  listSkillFiles,
+  listTools,
+  listWorkspaceSkills,
   listSessionInteractions,
   listSessions,
   listSessionWarnings,
@@ -31,12 +45,20 @@ import {
   listWorkspaceGitBranches,
   listWorkspaces,
   NOTIFY_USER_UI_CAPABILITY,
+  parseMcpEntries,
+  readMcpEntry,
+  readSkillFile,
+  removeMcpServer,
   replaceProvider,
+  runCapabilityAction,
+  saveMcpEntries,
   respondToInteraction,
   restoreSessions,
   runSessionFsAction,
   searchWorkspaceFiles,
   setDefaultModel,
+  setMcpEntryEnabled,
+  setSkillEnabled,
   steerPrompts,
   submitPrompt,
   suggestFilesInRoots,
@@ -45,6 +67,7 @@ import {
   undoSession,
   untrustWorkspace,
   updateConfig,
+  updateMcpServer,
   updateSessionProfile,
   updateWorkspace,
   waitForSession,
@@ -83,6 +106,10 @@ export interface EntryWatch {
 export interface PromptOptions {
   readonly permissionMode?: 'manual' | 'auto' | 'yolo';
 }
+
+export type SkillListing = 'entries' | 'files' | 'file' | 'workspace' | 'session';
+export type McpEntryAction = 'list' | 'read' | 'parse' | 'save' | 'set-enabled' | 'delete';
+export type McpServerAction = 'list' | 'get' | 'add' | 'update' | 'remove';
 
 export interface KapEntry {
   readonly name: EntryName;
@@ -131,6 +158,13 @@ export interface KapEntry {
   setDefaultModel(tail: string): Promise<unknown>;
   authSummary(): Promise<unknown>;
   loginFlow(): Promise<unknown>;
+  skills(kind: SkillListing, query?: Readonly<Record<string, string>>): Promise<unknown>;
+  changeSkill(action: 'set-enabled' | 'delete', body: Readonly<Record<string, unknown>>): Promise<unknown>;
+  activateSkill(sessionId: string, tail: string, body?: Readonly<Record<string, unknown>>): Promise<unknown>;
+  mcpEntries(action: McpEntryAction, body?: Readonly<Record<string, unknown>>): Promise<unknown>;
+  mcpServers(action: McpServerAction, name?: string, body?: Readonly<Record<string, unknown>>): Promise<unknown>;
+  capabilities(target?: string, action?: 'run'): Promise<unknown>;
+  tools(sessionId?: string): Promise<unknown>;
   failure(error: unknown): EntryFailure | undefined;
 }
 
@@ -217,6 +251,30 @@ export function httpEntry(kap: KapHarness<RunningServer>, model: FakeModel): Kap
     setDefaultModel: (tail) => kap.rest.post(`/api/v1/models/${encodeURIComponent(tail)}`, {}),
     authSummary: () => kap.rest.get('/api/v1/auth'),
     loginFlow: () => kap.rest.get('/api/v1/oauth/login'),
+    skills: (kind, query = {}) => {
+      if (kind === 'workspace') return kap.rest.get(`/api/v1/workspaces/${query['id']}/skills`);
+      if (kind === 'session') return kap.rest.get(`${path(query['id'] ?? '')}/skills`);
+      return kap.rest.get(kind === 'entries' ? '/api/v1/skills' : `/api/v1/skills:${kind}`, query);
+    },
+    changeSkill: (action, body) => kap.rest.post(`/api/v1/skills:${action}`, body),
+    activateSkill: (sessionId, tail, body = {}) => kap.rest.post(`${path(sessionId)}/skills/${encodeURIComponent(tail)}`, body),
+    mcpEntries: (action, body = {}) =>
+      action === 'list'
+        ? kap.rest.get('/api/v1/mcp/entries', body as Readonly<Record<string, string>>)
+        : kap.rest.post(`/api/v1/mcp/entries:${action}`, body),
+    mcpServers: (action, name = '', body = {}) => {
+      const one = `/api/v1/mcp/servers/${encodeURIComponent(name)}`;
+      if (action === 'list') return kap.rest.get('/api/v1/mcp/servers');
+      if (action === 'add') return kap.rest.post('/api/v1/mcp/servers', body);
+      if (action === 'update') return kap.rest.put(one, body);
+      return action === 'get' ? kap.rest.get(one) : kap.rest.delete(one);
+    },
+    capabilities: (target, action) => {
+      if (target === undefined) return kap.rest.get('/api/v1/capabilities');
+      const one = `/api/v1/capabilities/${encodeURIComponent(target)}`;
+      return action === 'run' ? kap.rest.post(one, {}) : kap.rest.get(one);
+    },
+    tools: (sessionId) => kap.rest.get('/api/v1/tools', sessionId === undefined ? undefined : { session_id: sessionId }),
     failure: (error) => {
       if (!(error instanceof KapEnvelopeError)) return undefined;
       const body = error.body as { readonly msg?: unknown; readonly details?: unknown } | null;
@@ -327,6 +385,33 @@ export async function openInProcessEntry(home: TestHome, model: FakeModel): Prom
     setDefaultModel: (tail) => setDefaultModel(context, { tail }),
     authSummary: () => getAuthSummary(context),
     loginFlow: async () => getOAuthLoginFlow(context, {}),
+    skills: (kind, query = {}) => {
+      if (kind === 'workspace') return listWorkspaceSkills(context, { workspace_id: query['id'] ?? '' });
+      if (kind === 'session') return listSessionSkills(context, { session_id: query['id'] ?? '' });
+      if (kind === 'entries') return listSkillEntries(context, query as never);
+      return kind === 'files' ? listSkillFiles(context, query as never) : readSkillFile(context, query as never);
+    },
+    changeSkill: (action, body) =>
+      action === 'delete' ? deleteSkillEntry(context, body as never) : setSkillEnabled(context, body as never),
+    activateSkill: (sessionId, tail, body = {}) => activateSkill(context, { session_id: sessionId, tail }, body as never),
+    mcpEntries: (action, body = {}) => {
+      if (action === 'list') return listMcpEntries(context, body as never);
+      if (action === 'read') return readMcpEntry(context, body as never);
+      if (action === 'parse') return parseMcpEntries(context, body as never);
+      if (action === 'save') return saveMcpEntries(context, body as never);
+      return action === 'delete' ? deleteMcpEntry(context, body as never) : setMcpEntryEnabled(context, body as never);
+    },
+    mcpServers: (action, name = '', body = {}) => {
+      if (action === 'list') return listMcpServers(context);
+      if (action === 'add') return addMcpServer(context, body as never);
+      if (action === 'update') return updateMcpServer(context, { name }, body as never);
+      return action === 'get' ? getMcpServer(context, { name }) : removeMcpServer(context, { name });
+    },
+    capabilities: (target, action) => {
+      if (target === undefined) return listCapabilities(context);
+      return action === 'run' ? runCapabilityAction(context, { tail: target }, {}) : getCapability(context, { capability_id: target });
+    },
+    tools: (sessionId) => listTools(context, sessionId === undefined ? {} : { session_id: sessionId }),
     failure: (error) => (isKapError(error) ? { code: error.code, message: error.message, details: error.details ?? undefined } : undefined),
     close: () => harness.close(),
   };

@@ -1,19 +1,17 @@
 import {
-  ErrorCodes,
-  IMcpConfigEditor,
-  IProjectService,
-  isError2,
-  type McpConfigProject,
-  type McpEditTarget,
-  type McpEntry,
-  type McpParseError,
-  type McpServerConflict,
+  deleteMcpEntry,
+  listMcpEntries,
+  parseMcpEntries,
+  readMcpEntry,
+  saveMcpEntries,
+  setMcpEntryEnabled,
+  testMcpEntry,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
 import { z } from 'zod';
 
-import { errEnvelope, okEnvelope } from '../envelope';
 import { withClientDisconnectSignal } from '../lib/clientDisconnect';
+import { replyWithOperation } from '../lib/kapOperation';
 import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
@@ -31,8 +29,6 @@ import {
   setMcpEntryEnabledRequestSchema,
   testMcpEntryRequestSchema,
   testMcpEntryResponseSchema,
-  type McpEditTargetWire,
-  type McpEntryWire,
 } from '../protocol/rest-mcp-entries';
 
 type McpEntriesRouteHost = GetRouteHost & PostRouteHost;
@@ -52,22 +48,8 @@ const writeErrors = {
   [ErrorCode.MCP_SERVER_CONFLICT]: { detailsSchema: mcpServerConflictDetailsSchema },
 };
 
-class ProjectNotFound extends Error {}
-
 export function registerMcpEntriesRoutes(app: McpEntriesRouteHost, core: Scope): void {
-  const editor = (): IMcpConfigEditor => core.accessor.get(IMcpConfigEditor);
-
-  async function resolveProject(projectId: string): Promise<McpConfigProject> {
-    const project = await core.accessor.get(IProjectService).get(projectId);
-    if (project === undefined) throw new ProjectNotFound(`project ${projectId} does not exist`);
-    return { id: project.id, root: project.root, additionalDirs: project.additionalDirs };
-  }
-
-  async function resolveTarget(target: McpEditTargetWire): Promise<McpEditTarget> {
-    return target.scope === 'global'
-      ? { scope: 'global' }
-      : { scope: 'project', project: await resolveProject(target.project_id) };
-  }
+  const context = { core };
 
   const listRoute = defineRoute(
     {
@@ -82,16 +64,7 @@ export function registerMcpEntriesRoutes(app: McpEntriesRouteHost, core: Scope):
       operationId: 'listMcpEntries',
     },
     async (req, reply) => {
-      try {
-        const entries = await editor().list({
-          ...(req.query.source === undefined ? {} : { sources: [req.query.source].flat() }),
-          ...(req.query.scope === undefined ? {} : { scopes: [req.query.scope].flat() }),
-          ...(req.query.project_id === undefined ? {} : { projectId: req.query.project_id }),
-        });
-        reply.send(okEnvelope({ servers: entries.map(toEntryWire) }, req.id));
-      } catch (error) {
-        sendMappedError(reply, req.id, error);
-      }
+      await replyWithOperation(req, reply, () => listMcpEntries(context, req.query));
     },
   );
   app.get(listRoute.path, listRoute.options, listRoute.handler as Parameters<McpEntriesRouteHost['get']>[2]);
@@ -109,17 +82,7 @@ export function registerMcpEntriesRoutes(app: McpEntriesRouteHost, core: Scope):
       operationId: 'readMcpEntry',
     },
     async (req, reply) => {
-      try {
-        const content = await editor().read(await resolveTarget(req.body.target), req.body.name);
-        reply.send(
-          okEnvelope(
-            { name: content.name, scope: content.scope, config_path: content.configPath, entry: content.entry },
-            req.id,
-          ),
-        );
-      } catch (error) {
-        sendMappedError(reply, req.id, error);
-      }
+      await replyWithOperation(req, reply, () => readMcpEntry(context, req.body));
     },
   );
   app.post(readRoute.path, readRoute.options, readRoute.handler as Parameters<McpEntriesRouteHost['post']>[2]);
@@ -137,20 +100,7 @@ export function registerMcpEntriesRoutes(app: McpEntriesRouteHost, core: Scope):
       operationId: 'parseMcpEntries',
     },
     async (req, reply) => {
-      const result = editor().parse(req.body.text);
-      reply.send(
-        okEnvelope(
-          {
-            servers: result.servers.map((server) => ({
-              name: server.name,
-              transport: server.transport,
-              entry: server.entry,
-            })),
-            errors: result.errors.map(toParseErrorWire),
-          },
-          req.id,
-        ),
-      );
+      await replyWithOperation(req, reply, () => parseMcpEntries(context, req.body));
     },
   );
   app.post(parseRoute.path, parseRoute.options, parseRoute.handler as Parameters<McpEntriesRouteHost['post']>[2]);
@@ -169,29 +119,17 @@ export function registerMcpEntriesRoutes(app: McpEntriesRouteHost, core: Scope):
     },
     async (req, reply) => {
       let disconnected: AbortSignal | undefined;
-      try {
-        const cwd = req.body.project_id === undefined ? undefined : (await resolveProject(req.body.project_id)).root;
-        const result = await withClientDisconnectSignal(reply, (signal) => {
-          disconnected = signal;
-          return editor().test(
-            { name: req.body.name, entry: req.body.entry, ...(cwd === undefined ? {} : { cwd }) },
-            { signal },
-          );
-        });
-        reply.send(
-          okEnvelope(
-            {
-              status: result.status,
-              message: result.message,
-              ...(result.toolCount === undefined ? {} : { tool_count: result.toolCount }),
-            },
-            req.id,
-          ),
-        );
-      } catch (error) {
-        if (disconnected?.aborted === true) return;
-        sendMappedError(reply, req.id, error);
-      }
+      await replyWithOperation(req, reply, async () => {
+        try {
+          return await withClientDisconnectSignal(reply, (signal) => {
+            disconnected = signal;
+            return testMcpEntry(context, req.body, { signal });
+          });
+        } catch (error) {
+          if (disconnected?.aborted === true) return undefined;
+          throw error;
+        }
+      });
     },
   );
   app.post(testRoute.path, testRoute.options, testRoute.handler as Parameters<McpEntriesRouteHost['post']>[2]);
@@ -209,17 +147,7 @@ export function registerMcpEntriesRoutes(app: McpEntriesRouteHost, core: Scope):
       operationId: 'saveMcpEntries',
     },
     async (req, reply) => {
-      try {
-        const saved = await editor().save(
-          await resolveTarget(req.body.target),
-          req.body.mode,
-          req.body.servers.map((server) => ({ name: server.name, entry: server.entry })),
-          { overwrite: req.body.overwrite === true },
-        );
-        reply.send(okEnvelope({ servers: saved.map(toEntryWire) }, req.id));
-      } catch (error) {
-        sendMappedError(reply, req.id, error);
-      }
+      await replyWithOperation(req, reply, () => saveMcpEntries(context, req.body));
     },
   );
   app.post(saveRoute.path, saveRoute.options, saveRoute.handler as Parameters<McpEntriesRouteHost['post']>[2]);
@@ -237,16 +165,7 @@ export function registerMcpEntriesRoutes(app: McpEntriesRouteHost, core: Scope):
       operationId: 'setMcpEntryEnabled',
     },
     async (req, reply) => {
-      try {
-        const entry = await editor().setEnabled(
-          await resolveTarget(req.body.target),
-          req.body.name,
-          req.body.enabled,
-        );
-        reply.send(okEnvelope(toEntryWire(entry), req.id));
-      } catch (error) {
-        sendMappedError(reply, req.id, error);
-      }
+      await replyWithOperation(req, reply, () => setMcpEntryEnabled(context, req.body));
     },
   );
   app.post(
@@ -268,95 +187,8 @@ export function registerMcpEntriesRoutes(app: McpEntriesRouteHost, core: Scope):
       operationId: 'deleteMcpEntry',
     },
     async (req, reply) => {
-      try {
-        await editor().remove(await resolveTarget(req.body.target), req.body.name);
-        reply.send(okEnvelope({ ok: true as const }, req.id));
-      } catch (error) {
-        sendMappedError(reply, req.id, error);
-      }
+      await replyWithOperation(req, reply, () => deleteMcpEntry(context, req.body));
     },
   );
   app.post(deleteRoute.path, deleteRoute.options, deleteRoute.handler as Parameters<McpEntriesRouteHost['post']>[2]);
-}
-
-function toEntryWire(entry: McpEntry): McpEntryWire {
-  return {
-    name: entry.name,
-    source: entry.source,
-    scope: entry.scope,
-    ...(entry.configPath === undefined ? {} : { config_path: entry.configPath }),
-    ...(entry.projectId === undefined ? {} : { project_id: entry.projectId }),
-    ...(entry.projectDir === undefined ? {} : { project_dir: entry.projectDir }),
-    ...(entry.plugin === undefined ? {} : { plugin: { ...entry.plugin } }),
-    ...(entry.description === undefined ? {} : { description: entry.description }),
-    transport: entry.transport,
-    summary: entry.summary,
-    enabled: entry.enabled,
-    editable: entry.editable,
-    managed: entry.managed,
-    ...(entry.overriddenBy === undefined ? {} : { overridden_by: { source: entry.overriddenBy.source } }),
-  };
-}
-
-function toParseErrorWire(error: McpParseError): z.infer<typeof parseMcpEntriesResponseSchema>['errors'][number] {
-  return {
-    ...(error.server === undefined ? {} : { server: error.server }),
-    code: error.code,
-    ...(error.field === undefined ? {} : { field: error.field }),
-    message: error.message,
-  };
-}
-
-const KAP_ERROR_CODES: ReadonlyMap<string, number> = new Map([
-  [ErrorCodes.MCP_SERVER_NOT_FOUND, ErrorCode.MCP_SERVER_NOT_FOUND],
-  [ErrorCodes.MCP_SERVER_READ_ONLY, ErrorCode.MCP_SERVER_READ_ONLY],
-  [ErrorCodes.MCP_PROJECT_UNTRUSTED, ErrorCode.PROJECT_UNTRUSTED],
-  [ErrorCodes.WORKSPACE_NOT_FOUND, ErrorCode.WORKSPACE_NOT_FOUND],
-]);
-
-function sendMappedError(reply: { send(payload: unknown): unknown }, requestId: string, error: unknown): void {
-  if (error instanceof ProjectNotFound) {
-    reply.send(errEnvelope(ErrorCode.WORKSPACE_NOT_FOUND, error.message, requestId));
-    return;
-  }
-  if (!isError2(error)) throw error;
-  if (error.code === ErrorCodes.MCP_SERVER_CONFLICT) {
-    reply.send(
-      errEnvelope(ErrorCode.MCP_SERVER_CONFLICT, error.message, requestId, {
-        conflicts: conflictsOf(error.details).map((conflict) => ({
-          name: conflict.name,
-          source: conflict.source,
-          scope: conflict.scope,
-          ...(conflict.configPath === undefined ? {} : { config_path: conflict.configPath }),
-          ...(conflict.projectId === undefined ? {} : { project_id: conflict.projectId }),
-        })),
-      }),
-    );
-    return;
-  }
-  if (error.code === ErrorCodes.REQUEST_INVALID || error.code === ErrorCodes.CONFIG_INVALID) {
-    reply.send(
-      errEnvelope(ErrorCode.VALIDATION_FAILED, error.message, requestId, validationDetails(error.details)),
-    );
-    return;
-  }
-  const code = KAP_ERROR_CODES.get(error.code);
-  if (code === undefined) throw error;
-  reply.send(errEnvelope(code, error.message, requestId));
-}
-
-function conflictsOf(details: unknown): readonly McpServerConflict[] {
-  if (typeof details !== 'object' || details === null) return [];
-  const conflicts = (details as { conflicts?: unknown }).conflicts;
-  return Array.isArray(conflicts) ? (conflicts as McpServerConflict[]) : [];
-}
-
-function validationDetails(details: unknown): z.infer<typeof validationDetailsSchema> | undefined {
-  if (typeof details !== 'object' || details === null) return undefined;
-  const errors = (details as { errors?: unknown }).errors;
-  if (!Array.isArray(errors)) return undefined;
-  return (errors as McpParseError[]).map((error) => ({
-    path: [error.server, error.field].filter((part) => part !== undefined).join('.'),
-    message: error.message,
-  }));
 }
