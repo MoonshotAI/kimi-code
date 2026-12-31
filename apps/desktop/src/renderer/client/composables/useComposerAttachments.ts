@@ -420,9 +420,11 @@ export function useComposerAttachments(deps: ComposerAttachmentsDeps) {
   }
 
   const pillGate = computed(() => {
+    const orderedIds = inventoryState.value.orderedIds;
+    const docOnlyIds = orderedIdsIn(text.value).filter((attId) => !orderedIds.includes(attId));
     return pillSubmitBlockers(
       activeEntries.value,
-      orderedIdsIn(text.value),
+      docOnlyIds.length === 0 ? orderedIds : [...orderedIds, ...docOnlyIds],
       { sessionId: sessionId() },
     );
   });

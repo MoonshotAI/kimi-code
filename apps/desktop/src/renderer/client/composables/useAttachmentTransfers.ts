@@ -74,7 +74,7 @@ export function useAttachmentTransfers({ uploadImage, scopeId, editor, inventory
     };
     void uploadImage(file, name, onProgress, task.signal).then((result) => {
       if (!isCurrent()) return;
-      patchEntry(sid, attId, result ? { fileId: result.fileId, mediaType: result.mediaType, uploading: false, error: undefined, uploadProgress: undefined } : { uploading: false, error: 'upload-failed', uploadProgress: undefined });
+      patchEntry(sid, attId, result?.fileId ? { fileId: result.fileId, mediaType: result.mediaType, uploading: false, error: undefined, uploadProgress: undefined } : { uploading: false, error: 'upload-failed', uploadProgress: undefined });
       composerAttachmentStore.settleUpload(scope, attId, task.generation);
     }).catch(() => {
       if (!isCurrent()) return;

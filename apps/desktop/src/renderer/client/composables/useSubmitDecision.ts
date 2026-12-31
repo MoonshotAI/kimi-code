@@ -22,6 +22,7 @@ export interface SubmitDecisionDeps extends AttachmentSubmitParts {
   sessionBlocked: () => boolean;
   context: () => Omit<SubmitKindInput, 'text' | 'blocked' | 'assembly' | 'skillMentions'>;
   findPluginSlashCommand: (command: string) => unknown;
+  hasStagedAttachments: () => boolean;
 }
 
 export function useSubmitDecision({
@@ -35,6 +36,7 @@ export function useSubmitDecision({
   pillGate,
   submitAssembly,
   rewriteForSubmit,
+  hasStagedAttachments,
 }: SubmitDecisionDeps) {
   function attachmentsBlocked(): boolean {
     return pillGate.value.uploading || pillGate.value.errored || pillGate.value.missing;
@@ -81,11 +83,11 @@ export function useSubmitDecision({
       return decision.kind !== 'noop' && !isBlockedByProjectTrust(decision);
     }
     const assembly = submitAssembly();
-    const blocked = attachmentsBlocked();
-    if (isSideChat()) return (trimmed !== '' || assembly.promptAttachments.length > 0) && !blocked;
+    if (attachmentsBlocked() && (trimmed !== '' || hasStagedAttachments())) return true;
+    if (isSideChat()) return trimmed !== '' || assembly.promptAttachments.length > 0;
     return decideSubmitKind({
       text: trimmed,
-      blocked,
+      blocked: false,
       assembly,
       ...commandContext(),
     }).kind !== 'noop';

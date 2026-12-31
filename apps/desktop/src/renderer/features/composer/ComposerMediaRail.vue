@@ -321,7 +321,7 @@ onUnmounted(() => finishDrag(false));
       :file-id="entry.fileId"
       :session-id="entry.sessionId"
       :uploading="entry.uploading"
-      :error="entry.error !== undefined"
+      :error="entry.error !== undefined || (!entry.uploading && !entry.fileId)"
       :ordinal="entry.mediaOrdinal"
       reorderable
       :dragging="draggingId === entry.attId"

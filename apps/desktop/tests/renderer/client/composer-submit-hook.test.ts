@@ -17,6 +17,7 @@ function setup(draft: string, skills: { name: string; description: string; path?
     disabled: false,
     deferReset: false,
     allowed: true,
+    hasStaged: true,
     goal: false,
   };
   const calls: string[] = [];
@@ -25,6 +26,7 @@ function setup(draft: string, skills: { name: string; description: string; path?
   const steer = vi.fn(() => { calls.push('steer'); });
   const command = vi.fn(() => { calls.push('command'); });
   const pushWarning = vi.fn();
+  const notifyAttachmentBlocked = vi.fn();
   const enterMode = vi.fn((mode: string) => { calls.push(`mode:${mode}`); });
   const runPluginSlashCommand = vi.fn(async (_command: string): Promise<unknown> => true);
   const findPluginSlashCommand = (value: string) => (value === '/plug' ? {} : undefined);
@@ -39,6 +41,7 @@ function setup(draft: string, skills: { name: string; description: string; path?
     pillGate: computed(() => gate.value) as never,
     submitAssembly: () => ({ promptAttachments: attachments.value, fileAttIds: [], mediaAttIds: [] }),
     rewriteForSubmit: (value) => value,
+    hasStagedAttachments: () => state.hasStaged,
   });
   const actions = useComposerSubmit({
     text,
@@ -59,6 +62,7 @@ function setup(draft: string, skills: { name: string; description: string; path?
     findPluginSlashCommand,
     runPluginSlashCommand,
     pushWarning,
+    notifyAttachmentBlocked,
     invalidCommandMessage: (value) => `bad ${value}`,
     unknownSkillMessage: (value) => `no skill ${value}`,
     needsIdleMessage: (value) => `not now ${value}`,
@@ -70,7 +74,7 @@ function setup(draft: string, skills: { name: string; description: string; path?
     preserveAttachmentPills: () => note('restore attachments'),
     ...decision,
   });
-  return { text, gate, attachments, state, calls, submit, steer, command, pushWarning, runPluginSlashCommand, ...decision, ...actions };
+  return { text, gate, attachments, state, calls, submit, steer, command, pushWarning, notifyAttachmentBlocked, runPluginSlashCommand, ...decision, ...actions };
 }
 
 describe('sending from the composer', () => {
@@ -193,14 +197,19 @@ describe('sending from the composer', () => {
     ['uploading'],
     ['errored'],
     ['missing'],
-  ] as const)('holds the message back while an attachment is %s', (reason) => {
+  ] as const)('holds the message back and allows feedback while an attachment is %s', (reason) => {
     const rig = setup('Read this');
     rig.gate.value = { ...rig.gate.value, [reason]: true };
-    expect(rig.canSend.value).toBe(false);
+    expect(rig.canSend.value).toBe(true);
     rig.submitComposer();
     rig.sendWhileRunning('queue');
     expect(rig.calls).toEqual([]);
     expect(rig.text.value).toBe('Read this');
+    expect(rig.notifyAttachmentBlocked).toHaveBeenCalledTimes(2);
+
+    rig.text.value = '';
+    rig.state.hasStaged = false;
+    expect(rig.canSend.value).toBe(false);
   });
 
   it.each([
