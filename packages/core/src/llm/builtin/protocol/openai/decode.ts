@@ -104,6 +104,10 @@ export const DEFAULT_REASONING_KEY = KNOWN_REASONING_KEYS[0]!;
 
 export const REASONING_DETAILS_KEY = 'reasoning_details';
 
+export function isOpenAIStringReasoningKey(key: string): boolean {
+  return key !== REASONING_DETAILS_KEY && KNOWN_REASONING_KEYS.includes(key);
+}
+
 export function extractReasoningStrings(source: unknown): { key: string; value: string }[] {
   if (typeof source !== 'object' || source === null) return [];
   const record = source as Record<string, unknown>;
