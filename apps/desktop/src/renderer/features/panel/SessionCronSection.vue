@@ -2,10 +2,10 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppCronJob } from '../../core/api';
-import { cronScheduleText } from '../../core/lib';
+import { formatZonedDateTime, humanizeCronSchedule } from '../../core/lib';
 import { useConfirmDialog, useSessionCronActions } from '../../client/composables';
 import { cronStore } from '../../client/stores/cron';
-import { Icon, IconButton, ScrollArea } from '../../ui';
+import { Icon, ScrollArea } from '../../ui';
 import SessionCronDetailDialog from './SessionCronDetailDialog.vue';
 
 const CONFIRM_NAME_MAX_CHARS = 40;
@@ -14,7 +14,7 @@ const props = defineProps<{
   sessionId: string;
 }>();
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const store = cronStore();
 const { confirm, settle } = useConfirmDialog();
 const { deleteCronJob } = useSessionCronActions();
@@ -133,9 +133,20 @@ function confirmName(prompt: string): string {
     : summary;
 }
 
+function rowSchedule(job: AppCronJob): string {
+  const schedule = humanizeCronSchedule(t, job.cron, job.recurring);
+  if (schedule !== undefined) return schedule;
+  if (job.nextFireAt === null) return '';
+  return `${t('header.sessionInfoCron.nextRun')} ${formatZonedDateTime(locale.value, job.nextFireAt)}`;
+}
+
 function rowMeta(job: AppCronJob): string {
   if (job.stale) return t('conversation.cron.finalDelivery');
-  return job.recurring ? '' : t('tools.cron.recurring.no');
+  if (!job.recurring) return t('tools.cron.recurring.no');
+  if (humanizeCronSchedule(t, job.cron, job.recurring) === undefined && job.nextFireAt === null) {
+    return t('tools.cron.recurring.yes');
+  }
+  return '';
 }
 
 function openDetail(jobId: string): void {
@@ -194,43 +205,24 @@ async function requestDelete(job: AppCronJob): Promise<void> {
         :class="{ 'can-scroll-up': canScrollUp, 'can-scroll-down': canScrollDown }"
       >
         <div class="sicron-list">
-          <div
+          <button
             v-for="job in jobs"
             :key="job.id"
+            type="button"
             class="sicron-row"
             :class="{ 'is-active': selectedJobId === job.id }"
             :data-job-id="job.id"
+            data-test="cron-open-detail"
+            @click="openDetail(job.id)"
           >
-            <button
-              type="button"
-              class="sicron-main"
-              data-test="cron-open-detail"
-              @click="openDetail(job.id)"
-            >
-              <span class="sicron-prompt">{{ promptSummary(job.prompt) }}</span>
-              <span class="sicron-sub">
-                <Icon :name="job.recurring ? 'calendar-schedule' : 'clock'" size="sm" />
-                <span class="sicron-schedule">{{ cronScheduleText(t, job.cron, job.recurring) }}</span>
-                <template v-if="rowMeta(job) !== ''">
-                  <span class="sicron-sep" aria-hidden="true">·</span>
-                  <span class="sicron-meta">{{ rowMeta(job) }}</span>
-                </template>
-              </span>
-            </button>
-            <span class="sicron-actions">
-              <IconButton
-                class="sicron-row-btn"
-                size="sm"
-                :label="t('header.sessionInfoCron.deleteLabel')"
-                :tooltip="t('header.sessionInfoCron.deleteLabel')"
-                :disabled="isBusy(job.id)"
-                data-test="cron-delete"
-                @click.stop="requestDelete(job)"
-              >
-                <Icon name="trash" />
-              </IconButton>
+            <span class="sicron-prompt">{{ promptSummary(job.prompt) }}</span>
+            <span class="sicron-sub">
+              <Icon :name="job.recurring ? 'calendar-schedule' : 'clock'" size="sm" />
+              <span v-if="rowSchedule(job) !== ''" class="sicron-schedule">{{ rowSchedule(job) }}</span>
+              <span v-if="rowSchedule(job) !== '' && rowMeta(job) !== ''" class="sicron-sep" aria-hidden="true">·</span>
+              <span v-if="rowMeta(job) !== ''" class="sicron-meta">{{ rowMeta(job) }}</span>
             </span>
-          </div>
+          </button>
         </div>
       </ScrollArea>
     </template>
@@ -298,18 +290,6 @@ async function requestDelete(job: AppCronJob): Promise<void> {
   gap: var(--space-05);
 }
 .sicron-row {
-  position: relative;
-  width: 100%;
-  min-width: 0;
-  border-radius: var(--radius-md);
-}
-.sicron-row:hover {
-  background: var(--color-hover);
-}
-.sicron-row.is-active {
-  background: var(--color-selected);
-}
-.sicron-main {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
@@ -324,13 +304,18 @@ async function requestDelete(job: AppCronJob): Promise<void> {
   font-family: var(--font-ui);
   cursor: pointer;
 }
-.sicron-main:focus-visible {
+.sicron-row:hover {
+  background: var(--color-hover);
+}
+.sicron-row.is-active {
+  background: var(--color-selected);
+}
+.sicron-row:focus-visible {
   outline: none;
   box-shadow: var(--p-focus-ring);
 }
 .sicron-prompt {
   min-width: 0;
-  padding-inline-end: var(--icon-button-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -362,36 +347,5 @@ async function requestDelete(job: AppCronJob): Promise<void> {
 .sicron-meta {
   flex: none;
   font-variant-numeric: tabular-nums;
-}
-.sicron-actions {
-  position: absolute;
-  top: 3px;
-  inset-inline-end: var(--space-1);
-  display: inline-flex;
-  align-items: center;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--duration-fast) var(--ease-out);
-}
-.sicron-row:hover .sicron-actions,
-.sicron-row:focus-within .sicron-actions {
-  opacity: 1;
-  pointer-events: auto;
-}
-@media (hover: none) {
-  .sicron-actions {
-    opacity: 1;
-    pointer-events: auto;
-  }
-}
-.sicron-row-btn {
-  color: var(--color-text-muted);
-}
-.sicron-row-btn:hover:not(:disabled) {
-  color: var(--color-text);
-}
-.sicron-row-btn :deep(svg) {
-  width: 13px;
-  height: 13px;
 }
 </style>

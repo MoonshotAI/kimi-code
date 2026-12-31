@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppCronJob } from '../../core/api';
-import { copyTextToClipboard, formatZonedDateTime, humanizeCronSchedule } from '../../core/lib';
+import { formatZonedDateTime, humanizeCronSchedule } from '../../core/lib';
 import { Badge, Button, Dialog, Textarea } from '../../ui';
 
 const STALE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
@@ -28,21 +28,6 @@ const emit = defineEmits<{
 }>();
 
 const { t, locale } = useI18n();
-const copied = ref(false);
-let copiedTimer: ReturnType<typeof setTimeout> | undefined;
-
-watch(
-  () => props.job?.id,
-  () => {
-    copied.value = false;
-    clearTimeout(copiedTimer);
-    copiedTimer = undefined;
-  },
-);
-
-onBeforeUnmount(() => {
-  clearTimeout(copiedTimer);
-});
 
 function formatTime(value: string | null, fallback: string): string {
   return value === null ? fallback : formatZonedDateTime(locale.value, value);
@@ -83,22 +68,11 @@ const rows = computed<DetailFieldRow[]>(() => {
       value: formatZonedDateTime(locale.value, expiresAt),
     });
   }
-  items.push({ key: 'id', label: t('tools.cron.field.id'), value: job.id, mono: true });
   return items;
 });
 
 function onOpenChange(open: boolean): void {
   if (!open) emit('close');
-}
-
-async function onCopy(): Promise<void> {
-  if (props.job === null) return;
-  if (!(await copyTextToClipboard(props.job.prompt))) return;
-  copied.value = true;
-  clearTimeout(copiedTimer);
-  copiedTimer = setTimeout(() => {
-    copied.value = false;
-  }, 1500);
 }
 </script>
 
@@ -148,14 +122,6 @@ async function onCopy(): Promise<void> {
           @click="emit('delete', job)"
         >
           {{ t('header.sessionInfoCron.deleteLabel') }}
-        </Button>
-        <Button
-          variant="secondary"
-          :icon="copied ? 'check' : 'copy'"
-          data-test="cron-detail-copy"
-          @click="onCopy"
-        >
-          {{ copied ? t('header.copied') : t('common.copy') }}
         </Button>
         <Button
           variant="primary"

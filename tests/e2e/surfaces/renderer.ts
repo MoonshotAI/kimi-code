@@ -6532,7 +6532,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     for (let index = 0; index < rowCount; index += 1) {
       const row = rowLocators.nth(index);
       const summary = ((await row.locator('.sicron-prompt').textContent()) ?? '').trim();
-      const schedule = ((await row.locator('.sicron-schedule').textContent()) ?? '').trim();
+      const scheduleLocator = row.locator('.sicron-schedule');
+      const schedule = (await scheduleLocator.count()) > 0 ? ((await scheduleLocator.textContent()) ?? '').trim() : '';
       const metaLocator = row.locator('.sicron-meta');
       const meta = (await metaLocator.count()) > 0 ? ((await metaLocator.textContent()) ?? '').trim() : undefined;
       rows.push({ summary, schedule, ...(meta ? { meta } : {}) });
@@ -6607,7 +6608,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   async inspectScheduledTask(summary: string, expected: ScheduledTaskDetail, control?: Control<ScheduledTaskDetail>): Promise<void> {
     const verb = `inspectScheduledTask(${JSON.stringify(summary)})`;
     const row = await this.scheduledTaskRow(verb, summary);
-    await this.press(verb, summary, row.locator('[data-test="cron-open-detail"]'));
+    await this.press(verb, summary, row);
     const dialog = this.page.getByRole('dialog', { name: 'Scheduled task details', exact: true });
     await dialog.waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
     const sameDetail = (actual: ScheduledTaskDetail, target: ScheduledTaskDetail): boolean =>
@@ -6642,20 +6643,15 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
   }
 
-  async deleteScheduledTask(summary: string, choice: 'confirm' | 'cancel', via: 'row' | 'dialog' = 'row'): Promise<void> {
-    const verb = `deleteScheduledTask(${JSON.stringify(summary)}, ${JSON.stringify(choice)}, ${JSON.stringify(via)})`;
+  async deleteScheduledTask(summary: string, choice: 'confirm' | 'cancel'): Promise<void> {
+    const verb = `deleteScheduledTask(${JSON.stringify(summary)}, ${JSON.stringify(choice)})`;
     const row = await this.scheduledTaskRow(verb, summary);
     const beforeState = await this.readScheduledTasks();
     const beforeCount = beforeState !== undefined && !beforeState.folded ? beforeState.rows.length : 0;
     const detailDialog = this.page.getByRole('dialog', { name: 'Scheduled task details', exact: true });
-    if (via === 'dialog') {
-      await this.press(verb, summary, row.locator('[data-test="cron-open-detail"]'));
-      await detailDialog.waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
-      await this.press(verb, 'Delete in scheduled task details', detailDialog.getByRole('button', { name: 'Delete', exact: true }));
-    } else {
-      await (await reach(row)).hover({ timeout: TIMEOUTS.wait });
-      await this.press(verb, `Delete ${JSON.stringify(summary)}`, row.getByRole('button', { name: 'Delete', exact: true }));
-    }
+    await this.press(verb, summary, row);
+    await detailDialog.waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    await this.press(verb, 'Delete in scheduled task details', detailDialog.getByRole('button', { name: 'Delete', exact: true }));
     const confirmDialog = this.page.getByRole('dialog', { name: 'Delete scheduled task', exact: true });
     await confirmDialog.waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
     const expectedName = summary.length > 40 ? `${summary.slice(0, 40)}…` : summary;
@@ -6666,13 +6662,11 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (choice === 'cancel') {
       await this.press(verb, 'Cancel delete scheduled task', confirmDialog.getByRole('button', { name: 'Cancel', exact: true }));
       await confirmDialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
-      if (via === 'dialog') {
-        if (!(await detailDialog.isVisible())) {
-          throw new Error(`${verb} expected the detail dialog to stay open after cancelling deletion.\n${await this.describe()}`);
-        }
-        await this.press(verb, 'Close scheduled task details', detailDialog.locator('[data-test="cron-detail-close"]'));
-        await detailDialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
+      if (!(await detailDialog.isVisible())) {
+        throw new Error(`${verb} expected the detail dialog to stay open after cancelling deletion.\n${await this.describe()}`);
       }
+      await this.press(verb, 'Close scheduled task details', detailDialog.locator('[data-test="cron-detail-close"]'));
+      await detailDialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
       await this.wait(`${JSON.stringify(summary)} to remain in Scheduled tasks`, async () => {
         const after = await this.readScheduledTasks();
         return after !== undefined && !after.folded && after.rows.length === beforeCount && after.rows.some((item) => item.summary === summary)
@@ -6683,9 +6677,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
     await this.press(verb, 'Confirm delete scheduled task', confirmDialog.getByRole('button', { name: 'Delete', exact: true }));
     await confirmDialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
-    if (via === 'dialog') {
-      await detailDialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
-    }
+    await detailDialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
     await this.wait(`${JSON.stringify(summary)} to leave Scheduled tasks`, async () => {
       const after = await this.readScheduledTasks();
       if (after === undefined || after.folded) return undefined;

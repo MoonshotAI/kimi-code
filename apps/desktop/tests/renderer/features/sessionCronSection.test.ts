@@ -116,25 +116,33 @@ describe('SessionCronSection', () => {
     expect(rows[1]!.querySelector('.sicron-prompt')?.textContent).toBe('Join release review');
     expect(rows[1]!.querySelector('.sicron-schedule')?.textContent).toBe('12月1日 16:30');
     expect(rows[1]!.querySelector('.sicron-meta')?.textContent).toBe('单次');
-    expect(document.querySelectorAll('[data-test="cron-delete"]')).toHaveLength(2);
+    expect(document.querySelectorAll('[data-test="cron-delete"]')).toHaveLength(0);
   });
 
-  it('shows stale and one-shot metadata on the secondary line', async () => {
+  it('shows stale and one-shot metadata on the secondary line and hides raw cron expressions', async () => {
     cronStore().applyCronFrame('s1', [
       makeJob({ stale: true }),
       makeJob({ id: '01J0000000000000000000002', recurring: false }),
+      makeJob({ id: '01J0000000000000000000003', cron: '0 */2 * * *', nextFireAt: null }),
     ]);
     mountSection('s1');
     await flush();
-    const metas = document.querySelectorAll('.sicron-meta');
-    expect(metas[0]?.textContent).toBe('最后一次投递');
-    expect(metas[1]?.textContent).toBe('单次');
+    const rows = document.querySelectorAll<HTMLElement>('.sicron-row');
+    expect(rows).toHaveLength(3);
+    expect(rows[0]!.querySelector('.sicron-meta')?.textContent).toBe('最后一次投递');
+    expect(rows[1]!.querySelector('.sicron-schedule')?.textContent).toContain('下次触发');
+    expect(rows[1]!.querySelector('.sicron-schedule')?.textContent).not.toContain('0 9 * * 1-5');
+    expect(rows[1]!.querySelector('.sicron-meta')?.textContent).toBe('单次');
+    expect(rows[2]!.querySelector('.sicron-schedule')).toBeNull();
+    expect(rows[2]!.querySelector('.sicron-sep')).toBeNull();
+    expect(rows[2]!.querySelector('.sicron-meta')?.textContent).toBe('周期');
   });
 
   it('opens a structured detail dialog with read-only scrollable prompt on row click', async () => {
     const longPrompt = Array.from({ length: 40 }, (_, idx) => `Line ${idx + 1}: check deployment metrics`).join('\n');
     cronStore().applyCronFrame('s1', [
       makeJob({
+        cron: '0 8 * * 2,4',
         prompt: longPrompt,
         stale: true,
       }),
@@ -149,12 +157,13 @@ describe('SessionCronSection', () => {
     const dialog = document.querySelector<HTMLElement>('.sicron-detail-dialog');
     expect(dialog).not.toBeNull();
     expect(dialog?.textContent).toContain('定时任务详情');
-    expect(dialog?.textContent).toContain('工作日 09:00');
-    expect(dialog?.textContent).toContain('0 9 * * 1-5');
+    expect(dialog?.textContent).toContain('每周二、周四 08:00');
+    expect(dialog?.textContent).toContain('0 8 * * 2,4');
     expect(dialog?.textContent).toContain('周期');
     expect(dialog?.textContent).toContain('最后一次投递');
     expect(dialog?.textContent).toContain('尚未触发');
-    expect(dialog?.textContent).toContain('01J00000000000000000000001');
+    expect(dialog?.textContent).not.toContain('01J00000000000000000000001');
+    expect(dialog?.querySelector('[data-test="cron-detail-copy"]')).toBeNull();
 
     const textarea = dialog!.querySelector<HTMLTextAreaElement>('textarea.sicron-detail__prompt');
     expect(textarea?.readOnly).toBe(true);
@@ -165,7 +174,7 @@ describe('SessionCronSection', () => {
     expect(document.querySelector('.sicron-detail-dialog')).toBeNull();
   });
 
-  it('confirms deletion via standard ConfirmDialog from row or detail dialog', async () => {
+  it('confirms deletion via standard ConfirmDialog from the detail dialog', async () => {
     cronStore().applyCronFrame('s1', [
       makeJob(),
       makeJob({ id: '01J00000000000000000000002', prompt: 'Second task' }),
@@ -173,7 +182,11 @@ describe('SessionCronSection', () => {
     mountSection('s1');
     await flush();
 
-    document.querySelector<HTMLButtonElement>('[data-test="cron-delete"]')!.click();
+    document.querySelector<HTMLButtonElement>('[data-test="cron-open-detail"]')!.click();
+    await flush();
+    expect(document.querySelector('.sicron-detail-dialog')).not.toBeNull();
+
+    document.querySelector<HTMLButtonElement>('[data-test="cron-detail-delete"]')!.click();
     await flush();
     expect(document.querySelector('.confirm-dialog__message')?.textContent).toContain('Summarize yesterday commits');
     expect(deleteCronJob).not.toHaveBeenCalled();
@@ -181,11 +194,8 @@ describe('SessionCronSection', () => {
     document.querySelector<HTMLButtonElement>('.confirm-dialog__cancel')!.click();
     await flush();
     expect(document.querySelector('.confirm-dialog__message')).toBeNull();
-    expect(document.querySelectorAll('.sicron-row')).toHaveLength(2);
-
-    document.querySelector<HTMLButtonElement>('[data-test="cron-open-detail"]')!.click();
-    await flush();
     expect(document.querySelector('.sicron-detail-dialog')).not.toBeNull();
+    expect(document.querySelectorAll('.sicron-row')).toHaveLength(2);
 
     document.querySelector<HTMLButtonElement>('[data-test="cron-detail-delete"]')!.click();
     await flush();
@@ -205,7 +215,9 @@ describe('SessionCronSection', () => {
 
     let rejectDelete!: (reason: Error) => void;
     deleteCronJob.mockReturnValueOnce(new Promise<void>((_, reject) => { rejectDelete = reject; }));
-    document.querySelector<HTMLButtonElement>('[data-test="cron-delete"]')!.click();
+    document.querySelector<HTMLButtonElement>('[data-test="cron-open-detail"]')!.click();
+    await flush();
+    document.querySelector<HTMLButtonElement>('[data-test="cron-detail-delete"]')!.click();
     await flush();
     document.querySelector<HTMLButtonElement>('.confirm-dialog__confirm')!.click();
     await flush();
@@ -226,7 +238,9 @@ describe('SessionCronSection', () => {
 
     expect(document.querySelectorAll('.sicron-row')).toHaveLength(1);
 
-    document.querySelector<HTMLButtonElement>('[data-test="cron-delete"]')!.click();
+    document.querySelector<HTMLButtonElement>('[data-test="cron-open-detail"]')!.click();
+    await flush();
+    document.querySelector<HTMLButtonElement>('[data-test="cron-detail-delete"]')!.click();
     await flush();
     document.querySelector<HTMLButtonElement>('.confirm-dialog__confirm')!.click();
     await flush();

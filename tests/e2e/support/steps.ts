@@ -378,8 +378,8 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
         : `检查右侧会话信息栏的定时任务已展开，数量为 ${expected.count}，依次列出${expected.rows.map((row) => quote(row.summary)).join('、')}`,
   setScheduledTasksFolded: (folded) => `用户在右侧会话信息栏${folded ? '收起' : '展开'}定时任务`,
   inspectScheduledTask: (summary) => `用户在右侧会话信息栏点开定时任务${quote(summary)}，核对详情弹窗内容后关闭`,
-  deleteScheduledTask: (summary, choice, via) =>
-    `用户在${via === 'dialog' ? '定时任务详情弹窗' : '右侧会话信息栏'}点击删除${quote(summary)}，并在确认框里选择${choice === 'confirm' ? '确认删除' : '取消'}`,
+  deleteScheduledTask: (summary, choice) =>
+    `用户在右侧会话信息栏点开定时任务${quote(summary)}点击删除，并在确认框里选择${choice === 'confirm' ? '确认删除' : '取消'}`,
 };
 
 export const DISK_TITLES = {

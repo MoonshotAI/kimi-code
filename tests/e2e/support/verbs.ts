@@ -1109,7 +1109,7 @@ interface VerbSignatures {
   expectScheduledTasks(expected: ScheduledTasksState, control?: Control<ScheduledTasksState>): Promise<void>;
   setScheduledTasksFolded(folded: boolean): Promise<void>;
   inspectScheduledTask(summary: string, expected: ScheduledTaskDetail, control?: Control<ScheduledTaskDetail>): Promise<void>;
-  deleteScheduledTask(summary: string, choice: 'confirm' | 'cancel', via?: 'row' | 'dialog'): Promise<void>;
+  deleteScheduledTask(summary: string, choice: 'confirm' | 'cancel'): Promise<void>;
   addProvider(provider: CustomProvider): Promise<void>;
   editProvider(name: string, change: ProviderEdit): Promise<void>;
   deleteProvider(name: string): Promise<void>;

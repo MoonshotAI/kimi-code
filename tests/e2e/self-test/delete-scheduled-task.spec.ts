@@ -4,7 +4,7 @@ import { expect, selfTest } from '../support/scenario';
 
 selfTest('deleteScheduledTask', {
   positive: {
-    'cancels or confirms deletion from both the task row and the detail dialog': {
+    'cancels or confirms deletion from the task detail dialog': {
       clock: '2030-01-01T10:05:00Z',
       run: async ({ product, model }) => {
         model.script(
@@ -17,7 +17,7 @@ selfTest('deleteScheduledTask', {
         await product.waitIdle();
         await product.expectReply('Both scheduled.');
 
-        await product.deleteScheduledTask('First task', 'cancel', 'row');
+        await product.deleteScheduledTask('First task', 'cancel');
         await product.expectScheduledTasks({
           folded: false,
           count: 2,
@@ -27,21 +27,14 @@ selfTest('deleteScheduledTask', {
           ],
         });
 
-        await product.deleteScheduledTask('First task', 'confirm', 'row');
+        await product.deleteScheduledTask('First task', 'confirm');
         await product.expectScheduledTasks({
           folded: false,
           count: 1,
           rows: [{ summary: 'Second task', schedule: 'Dec 1 at 16:30', meta: 'One-shot' }],
         });
 
-        await product.deleteScheduledTask('Second task', 'cancel', 'dialog');
-        await product.expectScheduledTasks({
-          folded: false,
-          count: 1,
-          rows: [{ summary: 'Second task', schedule: 'Dec 1 at 16:30', meta: 'One-shot' }],
-        });
-
-        await product.deleteScheduledTask('Second task', 'confirm', 'dialog');
+        await product.deleteScheduledTask('Second task', 'confirm');
         await product.expectScheduledTasks({ folded: false, count: 0, rows: [] });
       },
     },

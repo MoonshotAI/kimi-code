@@ -542,8 +542,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().inspectScheduledTask(summary, expected, control);
   }
 
-  deleteScheduledTask(summary: string, choice: 'confirm' | 'cancel', via?: 'row' | 'dialog'): Promise<void> {
-    return this.window().deleteScheduledTask(summary, choice, via);
+  deleteScheduledTask(summary: string, choice: 'confirm' | 'cancel'): Promise<void> {
+    return this.window().deleteScheduledTask(summary, choice);
   }
 
   switchPanelTab(title: string, line: string): Promise<void> {

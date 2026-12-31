@@ -41,10 +41,8 @@ export default {
   sessionInfoCron: {
     title: '定时任务',
     detailTitle: '定时任务详情',
-    empty: '暂无定时任务',
     emptyHint: '可以通过对话创建定时任务',
     loading: '加载中…',
-    loadFailed: '定时任务加载失败',
     deleteLabel: '删除',
     deleteConfirmTitle: '删除定时任务',
     deleteConfirmMessage: '确定要删除「{name}」吗？删除后该定时任务将不再触发。',

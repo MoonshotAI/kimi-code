@@ -78,14 +78,14 @@ scenario(
     await product.expectScheduledTasks({ folded: true, count: 0 });
 
     await product.openSession('Hourly check');
-    await product.deleteScheduledTask('Ping the release room', 'cancel', 'row');
+    await product.deleteScheduledTask('Ping the release room', 'cancel');
     await product.expectScheduledTasks({
       folded: false,
       count: 1,
       rows: [{ summary: 'Ping the release room', schedule: 'Hourly at minute 0' }],
     });
 
-    await product.deleteScheduledTask('Ping the release room', 'confirm', 'dialog');
+    await product.deleteScheduledTask('Ping the release room', 'confirm');
     await product.expectScheduledTasks({ folded: false, count: 0, rows: [] });
 
     await clock('2030-01-01T11:30:00Z');

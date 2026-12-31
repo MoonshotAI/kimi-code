@@ -41,10 +41,8 @@ export default {
   sessionInfoCron: {
     title: 'Scheduled tasks',
     detailTitle: 'Scheduled task details',
-    empty: 'No scheduled tasks',
     emptyHint: 'Create a scheduled task via chat',
     loading: 'Loading…',
-    loadFailed: 'Couldn’t load scheduled tasks',
     deleteLabel: 'Delete',
     deleteConfirmTitle: 'Delete scheduled task',
     deleteConfirmMessage: 'Delete "{name}"? This scheduled task will no longer run.',
