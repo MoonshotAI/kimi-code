@@ -198,7 +198,7 @@ function mouse(button: number, { x, y }: Cell, final: 'M' | 'm' = 'M'): string {
 }
 
 async function copyAfter(screen: Screen, copies: readonly string[], before: number): Promise<string | undefined> {
-  for (let frame = 0; frame < 20 && copies.length === before; frame++) await screen.vt.waitForRender();
+  for (let turn = 0; turn < 4 && copies.length === before; turn++) await renderFrameNow(screen);
   return copies.length === before ? undefined : copies.at(-1);
 }
 
@@ -208,7 +208,7 @@ export async function copyRows(screen: Screen, copies: readonly string[], from: 
   screen.vt.sendInput(mouse(32, path.to));
   screen.vt.sendInput(mouse(0, path.to, 'm'));
   const before = copies.length;
-  for (let frame = 0; frame < 20 && copies.length === before; frame++) await screen.vt.waitForRender();
+  await copyAfter(screen, copies, before);
   return copies.at(-1) ?? '';
 }
 
@@ -226,7 +226,7 @@ export async function drag(screen: Screen, copies: readonly string[], from: Cell
   const before = copies.length;
   screen.vt.sendInput(mouse(0, from));
   screen.vt.sendInput(mouse(32, to));
-  await settle(screen);
+  await renderFrameNow(screen);
   const highlighted = inverseBefore.flatMap((row, y) => {
     const text = row.map((was, x) => (was || !screen.vt.getCell(x, y).inverse ? ' ' : screen.vt.getCell(x, y).chars)).join('');
     return text.trim() === '' ? [] : [text.trim()];
