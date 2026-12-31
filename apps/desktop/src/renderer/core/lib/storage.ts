@@ -20,6 +20,7 @@ export const STORAGE_KEYS = {
   towerMode: 'kimi-web.tower-mode',
   pluginDevMode: 'kimi-web.plugin-dev-mode',
   uiPluginPageOrder: 'kimi.uiPluginPageOrder.v1',
+  pluginBrowserAudioConsent: 'kimi-web.plugin-browser-audio.v1',
   goalMode: 'kimi-web.goal-mode',
   fontScale: 'kimi-web.font-scale',
   fontPrefs: 'kimi-web.fonts',

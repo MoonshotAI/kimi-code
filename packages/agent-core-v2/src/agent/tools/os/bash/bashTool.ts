@@ -116,12 +116,16 @@ export class BashTool implements IBashTool {
     return configuredS * MS_PER_SECOND;
   }
 
-  get description(): string {
-    return renderPrompt(bashDescriptionTemplate, {
+  get descriptionVariables() {
+    return {
       SHELL_NAME: this.environment.inspect().host?.shellName ?? 'sh',
       TIMEOUT_GUIDANCE: TIMEOUT_MOVES_TO_BACKGROUND,
       BACKGROUND_GUIDANCE,
-    });
+    };
+  }
+
+  get description(): string {
+    return renderPrompt(bashDescriptionTemplate, this.descriptionVariables);
   }
 
   prepare({ args }: ToolPrepareContext<BashInput>): ToolPreparation<BashPrepared> {

@@ -4,7 +4,7 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { ILogService, type ILogger } from '#/_base/log/log';
 import { shouldRenderWallTime } from '#/agent/contextMemory/toolResultRender';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { projectionInputFromContext } from '#/agent/loop/history';
+import { projectionInputFromContext } from '#/wire/v1x/index';
 import { AgentLoopRequestObserver } from '#/agent/loop/requestObservation';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';

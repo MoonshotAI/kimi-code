@@ -233,12 +233,12 @@ describe('file uploads', () => {
       file: new File([new Uint8Array([1, 2, 3])], 'clip.mp4', { type: 'video/mp4' }),
       purpose: 'video' as never,
     });
-    expect(uploaded).toMatchObject({ id: 'file-0', object: 'file', filename: 'clip.mp4', purpose: 'video', status: 'ok' });
+    expect(uploaded).toMatchObject({ id: 'file-0', object: 'file', filename: 'clip.mp4', purpose: 'video', status: 'ready', file_type: 'video/mp4' });
     expect(model.uploads()).toEqual([
       expect.objectContaining({ index: 0, id: 'file-0', filename: 'clip.mp4', purpose: 'video', fileContentType: 'video/mp4', state: 'stored' }),
     ]);
     expect(model.uploads()[0]?.contentType).toContain('multipart/form-data');
-    expect(await client.files.retrieve('file-0')).toMatchObject({ id: 'file-0', status: 'ok' });
+    expect(await client.files.retrieve('file-0')).toMatchObject({ id: 'file-0', status: 'ready' });
     model.verify();
   });
 
@@ -254,6 +254,21 @@ describe('file uploads', () => {
     controller.abort();
     await expect(upload).rejects.toThrow();
     await expect.poll(() => model.uploads()[0]?.state).toBe('aborted');
+  });
+
+  it('refuses connections while it is offline and answers again at the same address', async () => {
+    const model = fakeModel();
+    const client = new OpenAI({ apiKey: 'sk-test', baseURL: await model.listen(), maxRetries: 0 });
+    model.script(say('Hello.'), say('Back.'));
+    expect(contentOf(await collect(client))).toBe('Hello.');
+
+    await model.goOffline();
+    await expect(collect(client)).rejects.toMatchObject({ cause: { cause: { code: 'ECONNREFUSED' } } });
+    await model.goOnline();
+
+    expect(contentOf(await collect(client))).toBe('Back.');
+    expect(model.requests()).toHaveLength(2);
+    model.verify();
   });
 
   it('reports a request for a file that was never uploaded', async () => {
@@ -672,6 +687,31 @@ describe('requests', () => {
     expect(problems).toContain('argument timeout should be integer, got "5"; argument mode should be one of "fast", "slow", got "warp"');
     expect(model.problems()).toHaveLength(3);
     expect(problems).not.toContain('request #1');
+  });
+
+  it('checks scripted calls against the loaded tools the model still has, in their latest definition', async () => {
+    const model = fakeModel();
+    const lookup = (argument: string) => ({
+      type: 'function',
+      function: { name: 'lookup', parameters: { type: 'object', properties: { [argument]: { type: 'string' } }, required: [argument], additionalProperties: false } },
+    });
+    const send = (...lifecycle: readonly object[]): Promise<unknown> =>
+      clientOf(model).chat.completions.create({
+        model: 'testkit-model',
+        messages: [{ role: 'user', content: 'go' }, ...lifecycle.map((message) => ({ role: 'system', ...message }))] as OpenAI.ChatCompletionMessageParam[],
+        tools: TOOLS,
+      });
+    const [loaded, unloaded, reloaded] = [{ tools: [lookup('text')] }, { unload_tools: ['lookup'] }, { tools: [lookup('title')] }];
+    model.script(call('lookup', { title: 'x' }), call('lookup', { text: 'x' }), call('lookup', { text: 'x' }));
+
+    await send(loaded, unloaded, reloaded);
+    expect(model.problems()).toEqual([]);
+    expect(model.requests().at(-1)!.loadedTools).toEqual(['lookup']);
+    await send(loaded, unloaded, reloaded);
+    expect(model.problems()).toEqual([expect.stringContaining('missing required argument title; unknown argument text')]);
+    await send(loaded, unloaded);
+    expect(model.problems()[1]).toContain('scripted call "lookup" names a tool the request did not offer (the request offered Bash)');
+    expect(model.requests().at(-1)!.loadedTools).toEqual([]);
   });
 
   it('builds tool calls in the wire shape of the engine tools', () => {

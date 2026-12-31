@@ -1,6 +1,6 @@
 import { say, type FakeModel } from '@moonshot-ai/testkit/model';
 
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { waitForPrompt } from '../agent/loop/stubs';
@@ -9,9 +9,12 @@ import type { TestAgentContext } from './agent';
 export function reminderMessages(ctx: TestAgentContext, variant: string): ContextMessage[] {
   return ctx
     .get(IAgentLoopService)
-    .history()
+    .messages()
     .filter(
-      (message) => message.origin?.kind === 'injection' && message.origin.variant === variant,
+      (message) => {
+        const origin = message.attributes?.origin;
+        return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === variant;
+      },
     );
 }
 
@@ -69,9 +72,12 @@ export function loopReminderTexts(
   loop: IAgentLoopService,
   variant: string,
 ): string[] {
-  return loop.history()
+  return loop.messages()
     .filter(
-      (message) => message.origin?.kind === 'injection' && message.origin.variant === variant,
+      (message) => {
+        const origin = message.attributes?.origin;
+        return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === variant;
+      },
     )
     .map((message) =>
       message.content.map((part) => (part.type === 'text' ? part.text : '')).join(''),

@@ -6,12 +6,11 @@ import { fromFunctionRecipe } from '#/_base/di/functionService';
 import { InstantiationService } from '#/_base/di/instantiationService';
 import { ServiceCollection } from '#/_base/di/serviceCollection';
 import { ILogService } from '#/_base/log/log';
-import { ContextClear, ContextUndo } from '#/agent/contextMemory/contextEvents';
-import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { ContextUndone } from '#/agent/undo/undoService';
+import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import type { TurnEndedPayload, TurnModelState } from '#/agent/loop/turnOps';
-import { IAgentStateService } from '#/agent/state/agentState';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import type { ClientKind } from '#/app/clientKind/clientKind';
 import { IEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import { IConfigService, type ConfigChangedEvent } from '#/app/config/config';
@@ -32,7 +31,7 @@ import {
   type LlmRequester,
 } from '@moonshot-ai/core/llm/requester';
 import type { FullLoopLlmRequester } from '@moonshot-ai/core/loop/request';
-import type { TurnContinuation } from '@moonshot-ai/core/loop/index';
+import type { TurnContinuation, TurnOutcome } from '@moonshot-ai/core/loop/index';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import {
   ISessionActivityView,
@@ -80,11 +79,16 @@ function structured(message: string | null): string {
 interface HarnessOptions {
   readonly enabled?: boolean;
   readonly nonInteractive?: boolean;
+  readonly clientKind?: ClientKind;
+  readonly managedEnabled?: boolean;
+  readonly memoryEnabled?: boolean;
 }
 
 function createHarness(options: HarnessOptions = {}) {
-  let enabled = options.enabled ?? true;
-  let lastEnded: TurnModelState['lastEnded'];
+  let enabled = options.enabled;
+  const managedEnabled = options.managedEnabled;
+  const memoryEnabled = options.memoryEnabled;
+  const resolveEnabled = (): boolean => managedEnabled ?? memoryEnabled ?? enabled ?? true;
   let contextSnapshot: readonly ContextMessage[] = [
     { role: 'user', content: [{ type: 'text', text: 'hello' }] },
   ];
@@ -116,7 +120,7 @@ function createHarness(options: HarnessOptions = {}) {
       requests.push({ maxOutputSize });
       return maxOutputSize;
     },
-    history: () => contextSnapshot,
+    messages: () => contextSnapshot,
     rawHistory: () => contextSnapshot,
     snapshot: () => ({
       state: 'idle',
@@ -136,7 +140,6 @@ function createHarness(options: HarnessOptions = {}) {
     accessor: {
       get: (token: unknown) => {
         if (token === IAgentLoopService) return loop;
-        if (token === IAgentStateService) return { get: () => ({ lastEnded }) };
         if (token === IAgentPlanService) return { status: async () => null };
         if (token === ITelemetryService) return telemetry;
         if (token === IEventBus) return bus;
@@ -161,11 +164,24 @@ function createHarness(options: HarnessOptions = {}) {
     onDidChange: activityEmitter.event,
   } as unknown as ISessionActivityView;
   const config = {
-    get: (domain: string) => (domain === PROMPT_PREDICTION_SECTION ? { enabled } : undefined),
+    get: (domain: string) => (domain === PROMPT_PREDICTION_SECTION ? { enabled: resolveEnabled() } : undefined),
+    inspect: (domain: string) => domain === PROMPT_PREDICTION_SECTION
+      ? {
+          value: { enabled: resolveEnabled() },
+          defaultValue: { enabled: true },
+          envValue: undefined,
+          userValue: enabled === undefined ? undefined : { enabled },
+          memoryValue: memoryEnabled === undefined ? undefined : { enabled: memoryEnabled },
+          managedValue: managedEnabled === undefined ? undefined : { enabled: managedEnabled },
+        }
+      : {},
     onDidChangeConfiguration: configEmitter.event,
   } as unknown as IConfigService;
   const log = { info: vi.fn() } as unknown as ILogService;
-  const bootstrap = { args: { nonInteractive: options.nonInteractive === true } } as unknown as IBootstrapService;
+  const bootstrap = {
+    clientKind: options.clientKind,
+    args: { nonInteractive: options.nonInteractive === true },
+  } as unknown as IBootstrapService;
   const ix = new InstantiationService(new ServiceCollection());
   ix.provide(IAgentLifecycleService, lifecycle);
   ix.provide(ISessionActivityView, activity);
@@ -188,25 +204,32 @@ function createHarness(options: HarnessOptions = {}) {
     turnId: number,
     overrides: {
       readonly continuation?: TurnContinuation;
-      readonly reason?: TurnEndedPayload['reason'];
-      readonly promptIds?: readonly string[];
-      readonly committed?: boolean;
+      readonly reason?: 'completed' | 'cancelled' | 'failed' | 'blocked';
+      readonly outcome?: TurnOutcome;
+      readonly turn?: AgentLoopEvent['turn'];
       readonly endedAt?: number;
     } = {},
   ): void {
     const endedAt = overrides.endedAt ?? Date.now();
-    lastEnded = { turnId, reason: overrides.reason ?? 'completed', endedAt };
-    const committed: TurnEndedPayload = {
+    const reason = overrides.reason ?? 'completed';
+    const outcome: TurnOutcome = overrides.outcome ?? (
+      reason === 'cancelled'
+        ? { type: 'aborted', reason: 'user_cancelled' }
+        : reason === 'failed'
+          ? { type: 'failed', error: new Error('failed') }
+          : reason === 'blocked'
+            ? { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked' } }
+            : { type: 'done' }
+    );
+    bus.publish(new AgentLoopEvent({
       agentId: MAIN_AGENT_ID,
-      turnId,
-      reason: overrides.reason ?? 'completed',
-      continuation: overrides.continuation ?? 'none',
-      ...(overrides.promptIds === undefined ? {} : { promptIds: overrides.promptIds }),
-    };
-    bus.publish(new CoreLoopEvent({
-      agentId: MAIN_AGENT_ID,
-      event: { type: 'turn.ended', turnId, outcome: { type: 'done', cause: { by: 'loop', reason: 'stop' } }, promptIds: [] },
-      ...(overrides.committed === false ? {} : { committed }),
+      event: {
+        type: 'turn.ended',
+        turnId,
+        outcome,
+        continuation: overrides.continuation ?? 'none',
+      },
+      ...(overrides.turn === undefined ? {} : { turn: overrides.turn }),
     }, endedAt), agent);
   }
 
@@ -218,19 +241,22 @@ function createHarness(options: HarnessOptions = {}) {
     generatedRequests,
     endTurn,
     startTurn: (turnId: number, trigger: 'normal' | 'notify' | 'continue' = 'normal') => {
-      bus.publish(new CoreLoopEvent({
+      bus.publish(new AgentLoopEvent({
         agentId: MAIN_AGENT_ID,
         event: { type: 'turn.started', turnId, trigger, promptIds: [] },
       }), agent);
     },
-    undo: () => bus.publish(new ContextUndo({ agentId: MAIN_AGENT_ID, count: 1 }), agent),
-    clear: () => bus.publish(new ContextClear({ agentId: MAIN_AGENT_ID }), agent),
+    undo: () => bus.publish(new ContextUndone({ agentId: MAIN_AGENT_ID, turns: 1 }), agent),
+    clear: () => bus.publish(new AgentLoopEvent({
+      agentId: MAIN_AGENT_ID,
+      event: { type: 'context.settled', reason: 'clear', messages: [] },
+    }), agent),
     setActivity: (next: Partial<SessionActivityState>, cause: SessionActivityChangedEvent['cause']) => {
       activityState = { ...activityState, ...next };
       activityEmitter.fire({ state: activityState, cause });
     },
     setEnabled: (value: boolean) => {
-      const previousValue = { enabled };
+      const previousValue = { enabled: resolveEnabled() };
       enabled = value;
       configEmitter.fire({ domain: PROMPT_PREDICTION_SECTION, source: 'set', value: { enabled }, previousValue });
     },
@@ -312,16 +338,52 @@ describe('SessionPromptPredictionService', () => {
       await expect(continued.service.predict({ predictionId: 'a' })).resolves.toBeNull();
       expect(continued.generatedRequests()).toHaveLength(0);
 
-      continued.endTurn(1, { committed: false });
+      continued.endTurn(1, { reason: 'blocked' });
       await expect(continued.service.predict({ predictionId: 'b' })).resolves.toBeNull();
       expect(continued.generatedRequests()).toHaveLength(0);
 
-      continued.endTurn(2, { promptIds: ['p-1'], reason: 'failed' });
+      continued.endTurn(2, { reason: 'failed' });
       await expect(continued.service.predict({ predictionId: 'c' })).resolves.toBeNull();
       expect(continued.generatedRequests()).toHaveLength(0);
 
       continued.endTurn(3, { reason: 'cancelled' });
       await expect(continued.service.predict({ predictionId: 'd' })).resolves.toBeNull();
+      expect(continued.generatedRequests()).toHaveLength(0);
+
+      continued.endTurn(5, {
+        turn: {
+          id: 5,
+          kind: 'prompt',
+          trigger: 'normal',
+          step: 0,
+          bypassMaxSteps: false,
+          promptOnly: false,
+          pending: [],
+          starting: false,
+          startBlocked: false,
+          gatePassed: false,
+          promptIds: ['p-5'],
+        },
+      });
+      await expect(continued.service.predict({ predictionId: 'd-pregate' })).resolves.toBeNull();
+      expect(continued.generatedRequests()).toHaveLength(0);
+
+      continued.endTurn(6, {
+        turn: {
+          id: 6,
+          kind: 'prompt',
+          trigger: 'normal',
+          step: 0,
+          bypassMaxSteps: false,
+          promptOnly: false,
+          pending: [],
+          starting: false,
+          startBlocked: true,
+          gatePassed: false,
+          promptIds: ['p-6'],
+        },
+      });
+      await expect(continued.service.predict({ predictionId: 'd-startblocked' })).resolves.toBeNull();
       expect(continued.generatedRequests()).toHaveLength(0);
 
       nonInteractive.endTurn(0);
@@ -338,6 +400,68 @@ describe('SessionPromptPredictionService', () => {
       nonInteractive.disposeBus();
       await disabled.dispose();
       disabled.disposeBus();
+    }
+  });
+
+  it('defaults off outside TUI, desktop, and web hosts unless explicitly enabled', async () => {
+    const offByDefault = [
+      createHarness({ clientKind: 'acp' }),
+      createHarness({ clientKind: 'vscode' }),
+      createHarness({ clientKind: 'acp', enabled: false }),
+      createHarness({ clientKind: 'vscode', enabled: false }),
+    ];
+    const onHosts = [
+      createHarness({ clientKind: 'acp', enabled: true }),
+      createHarness({ clientKind: 'vscode', enabled: true }),
+      createHarness({ clientKind: 'vscode', managedEnabled: true }),
+      createHarness({ clientKind: 'acp', memoryEnabled: true }),
+      createHarness({ clientKind: 'cli' }),
+      createHarness({ clientKind: 'cli/web' }),
+      createHarness({ clientKind: 'cli/rc' }),
+      createHarness({ clientKind: 'desktop' }),
+      createHarness({ clientKind: 'desktop/rc' }),
+      createHarness(),
+    ];
+    const all = [...offByDefault, ...onHosts];
+    try {
+      for (const h of offByDefault) {
+        h.endTurn(0);
+        await expect(h.service.predict({ predictionId: 'default-off' })).resolves.toBeNull();
+        expect(h.generatedRequests()).toHaveLength(0);
+      }
+
+      const acp = offByDefault[0]!;
+      acp.setEnabled(true);
+      acp.endTurn(1);
+      await expect(acp.service.predict({ predictionId: 'acp-opt-in' })).resolves.toBe('inspect the failing test');
+      expect(acp.generatedRequests()).toHaveLength(1);
+      acp.setEnabled(false);
+      await expect(acp.service.predict({ predictionId: 'acp-opt-in-revoked' })).resolves.toBeNull();
+      acp.endTurn(2);
+      await expect(acp.service.predict({ predictionId: 'acp-opt-out-again' })).resolves.toBeNull();
+      expect(acp.generatedRequests()).toHaveLength(1);
+
+      const vscode = offByDefault[1]!;
+      vscode.setEnabled(true);
+      vscode.endTurn(1);
+      await expect(vscode.service.predict({ predictionId: 'vscode-opt-in' })).resolves.toBe('inspect the failing test');
+      expect(vscode.generatedRequests()).toHaveLength(1);
+      vscode.setEnabled(false);
+      await expect(vscode.service.predict({ predictionId: 'vscode-opt-in-revoked' })).resolves.toBeNull();
+      vscode.endTurn(2);
+      await expect(vscode.service.predict({ predictionId: 'vscode-opt-out-again' })).resolves.toBeNull();
+      expect(vscode.generatedRequests()).toHaveLength(1);
+
+      for (const h of onHosts) {
+        h.endTurn(0);
+        await expect(h.service.predict({ predictionId: 'enabled' })).resolves.toBe('inspect the failing test');
+        expect(h.generatedRequests()).toHaveLength(1);
+      }
+    } finally {
+      for (const h of all) {
+        await h.dispose();
+        h.disposeBus();
+      }
     }
   });
 

@@ -6,8 +6,6 @@ import {
   bootstrap,
   closeSessionById,
   ErrorCodes,
-  foldWireRecords,
-  fromPersistentWireRecord,
   getLiveSessionById,
   IAgentEnvironmentOverlay,
   IAgentConversationUndoService,
@@ -38,12 +36,12 @@ import {
   type ModelCatalogConfig,
   type Scope,
   type ScopeSeed,
-  type WireRecord,
   ISessionMediaStore,
   IWireService,
 } from '@moonshot-ai/agent-core-v2';
 import type { Klient } from '@moonshot-ai/klient';
 import { createKlient } from '@moonshot-ai/klient/memory';
+import { decode1xRecords, framesToReplayRecords } from '@moonshot-ai/kimi-code-sdk/v2-host';
 
 import { acpClientFromContext } from './acp-client';
 import { AcpConnection, AcpHostFileSystem, IAcpConnection } from './acp-fs';
@@ -171,10 +169,9 @@ export async function runAcpServerWithStream(
       const wire = getLiveSessionById(core.accessor, sessionId)
         ?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IWireService);
       if (wire === undefined) return undefined;
-      const records: WireRecord[] = [];
-      for await (const record of wire.readJournal()) records.push(record);
-      const { replay } = foldWireRecords(records, fromPersistentWireRecord);
-      return replay.flatMap((record) => (record.type === 'message' ? [record.message] : []));
+      await wire.ensureOpened();
+      const decoded = decode1xRecords(wire.readJournalChain());
+      return framesToReplayRecords(decoded.frames).flatMap((record) => (record.type === 'message' ? [record.message] : []));
     },
     closeOutdatedSession: async (sessionId) => {
       try {

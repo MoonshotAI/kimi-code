@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { defineConfig } from 'vitepress'
 import { withMermaid } from 'vitepress-plugin-mermaid'
@@ -219,6 +219,10 @@ const config = withMermaid(defineConfig({
         const skillFile = resolve(skillsRoot, entry.name, 'SKILL.md')
         if (existsSync(skillFile)) {
           copyFileSync(skillFile, resolve(outSkillsDir, `${entry.name}.md`))
+        }
+        const refsDir = resolve(skillsRoot, entry.name, 'references')
+        if (existsSync(refsDir)) {
+          cpSync(refsDir, resolve(outSkillsDir, entry.name, 'references'), { recursive: true })
         }
       }
     }

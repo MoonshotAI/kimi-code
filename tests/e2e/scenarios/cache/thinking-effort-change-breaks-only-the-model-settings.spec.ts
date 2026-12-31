@@ -7,19 +7,9 @@ const EFFORT_CHANGED = 'the user changed the thinking effort, which is part of t
 scenario(
   'breaks the prompt cache only in the model settings, and continues from there, when the user changes the thinking effort',
   {
-    config: {
-      models: {
-        testkit: {
-          provider: 'testkit',
-          model: 'testkit-model',
-          maxContextSize: 262_144,
-          capabilities: ['thinking'],
-          extra: { support_efforts: ['low', 'high'], default_effort: 'low' },
-        },
-      },
-    },
+    provider: { defaultEffort: 'low' },
   },
-  async ({ product, model }) => {
+  async ({ product, model, models }) => {
     model.script(say('Thought a little.'), say('Thought hard.'), say('Still thinking hard.'));
     await product.send('Think a little about the plan.');
     await product.waitIdle();
@@ -42,7 +32,7 @@ scenario(
       { thinking: { type: 'enabled', effort: 'high' } },
       { thinking: { type: 'enabled', effort: 'high' } },
     ]);
-    expect(requests.map((request) => request.view.model), '调整思考强度没有切换模型').toEqual(['testkit-model', 'testkit-model', 'testkit-model']);
+    expect(requests.map((request) => request.view.model), '调整思考强度没有切换模型').toEqual([models.main.model, models.main.model, models.main.model]);
     expect(requests.map((request) => request.view.system), '调整思考强度不改系统提示词').toEqual(requests.map(() => requests[0]?.view.system));
     expect(requests.map((request) => request.tools), '调整思考强度不改工具列表').toEqual(requests.map(() => requests[0]?.tools));
     const before = requests[0]?.view.messages ?? [];

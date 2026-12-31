@@ -1,7 +1,6 @@
 import { IMAGE_COMPRESSION_CAPTION_OPENING } from '#/agent/media/image-compress';
 import { matchSingleMediaPathTag, parseDaemonFileUrl } from '#/agent/media/mediaRef';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
-import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
 import {
   isMediaPart,
   mediaKindOfPart,
@@ -28,6 +27,7 @@ import type {
   UserMessageItem,
   UserMessageOrigin,
 } from '../protocol/conversation';
+import type { FoldStepEnd } from './canonicalFrames';
 import { interactionOutcome } from './interactionWire';
 import type { TaskNotification } from './taskNotifications';
 
@@ -39,7 +39,7 @@ export interface ToolInteraction {
   response?: unknown;
 }
 
-type StepEndEvent = Extract<LoopRecordedEvent, { type: 'step.end' }>;
+type StepEndEvent = FoldStepEnd;
 
 const CLIENT_SUBMITTED_ORIGINS: ReadonlySet<UserMessageOrigin['kind']> = new Set(['user', 'skill', 'plugin_command']);
 const EXIT_PLAN_MODE = 'ExitPlanMode';

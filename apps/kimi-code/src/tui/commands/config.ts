@@ -101,7 +101,7 @@ import {
   thinkingEffortText,
   type ModelSwitchPersistence,
 } from '../utils/model-switch';
-import { PERMISSION_MODE_DESCRIPTIONS, PERMISSION_MODE_DISPLAY_NAMES } from '../utils/permission-mode';
+import { manualModeDescription, PERMISSION_MODE_DESCRIPTIONS, PERMISSION_MODE_DISPLAY_NAMES } from '../utils/permission-mode';
 import { showUsage } from './info';
 import { setExperimentalFeatures } from './experimental-flags';
 import type { SlashCommandHost } from './dispatch';
@@ -1117,6 +1117,7 @@ export function showPermissionPicker(host: SlashCommandHost, initialMode?: Permi
     new PermissionSelectorComponent({
       currentValue: host.state.appState.permissionMode,
       initialValue: initialMode,
+      manualDescription: manualModeDescription(host.state.appState),
       onSelect: (value) => {
         host.restoreEditor();
         void applyPermissionChoice(host, value);

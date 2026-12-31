@@ -40,7 +40,7 @@ const SECOND_MODEL = 'testkit-second';
 const test = base.extend<ScenarioFixtures>(
   scenarioFixtures({
     config: {
-      models: { [SECOND_MODEL]: { provider: FAKE_PROVIDER_DEFAULTS.alias, model: 'testkit-model-2', maxContextSize: FAKE_PROVIDER_DEFAULTS.maxContextSize } },
+      models: { [SECOND_MODEL]: { provider: FAKE_PROVIDER_DEFAULTS.alias, model: 'k3.2-flash', maxContextSize: FAKE_PROVIDER_DEFAULTS.maxContextSize } },
       extra: {
         secondary_model: {
           models: { [FAKE_PROVIDER_DEFAULTS.alias]: 'the default model', [SECOND_MODEL]: 'a second model' },

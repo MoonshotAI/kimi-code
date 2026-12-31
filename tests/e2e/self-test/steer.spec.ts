@@ -83,7 +83,10 @@ selfTest('steer', {
     ),
     'reaches the model while it is thinking, which starts the request over': {
       run: async ({ product, model }) => {
-        model.script(held('thinking', think(['Looking at the notes', ' from the last release']), 1), say('Drafting them with the release profile.'));
+        model.script(
+          held('thinking', think(['Looking at the notes', ' from the last release']), 1),
+          think('The user wants the release profile, so I read it first and then draft the notes from it, section by section.', say('Drafting them with the release profile.')),
+        );
         await product.send(PROMPT);
         await model.hold('thinking').reached();
         await product.steer(STEERED);

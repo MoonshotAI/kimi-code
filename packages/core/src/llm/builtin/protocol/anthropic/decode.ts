@@ -10,7 +10,6 @@ import {
   isTransientHttpStatus,
   toLlmStatusErrorMessage,
   toLlmStreamErrorMessage,
-  isUnreachableConnection,
   toLlmTransportErrorMessage,
   toLlmUnparsedStatusErrorMessage,
 } from '#/llm/protocol/rules/status';
@@ -239,7 +238,7 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     return { kind: 'timeout', message: error.message, retryable: true };
   }
   if (error instanceof RawAnthropicSDKConnectionError) {
-    return { kind: 'connection', message: error.message, retryable: !isUnreachableConnection(error) };
+    return { kind: 'connection', message: error.message, retryable: true };
   }
   if (error instanceof RawAnthropicSDKAPIError) {
     const unparsed = source === 'stream' ? undefined : toLlmUnparsedStatusErrorMessage(error);

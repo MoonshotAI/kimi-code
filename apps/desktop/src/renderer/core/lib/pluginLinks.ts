@@ -8,6 +8,7 @@ const VALID_PLUGIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const FORBIDDEN_ORIGIN_CHARS = /[\u0000-\u0020\u007F-\u009F;,'"`\\]/;
 const WILDCARD_ORIGIN_PATTERN =
   /^https:\/\/\*\.([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)(?::([1-9]\d{0,4}))?$/;
+const LOOPBACK_PORT_WILDCARD_PATTERN = /^(https?):\/\/(127\.0\.0\.1|localhost):\*$/i;
 const EXPLICIT_ZERO_PORT_PATTERN = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/?#]*:0\d*(?:[/?#]|$)/;
 
 export interface ParsedPluginDeepLink {
@@ -143,6 +144,10 @@ export function normalizePluginOriginPattern(raw: string): string | null {
       : raw;
 
   if (candidate.includes('*')) {
+    const loopbackWildcard = LOOPBACK_PORT_WILDCARD_PATTERN.exec(candidate);
+    if (loopbackWildcard !== null) {
+      return `${loopbackWildcard[1]!.toLowerCase()}://${loopbackWildcard[2]!.toLowerCase()}:*`;
+    }
     const wildcard = WILDCARD_ORIGIN_PATTERN.exec(candidate);
     if (wildcard === null) return null;
     const baseDomain = wildcard[1]!.toLowerCase();
@@ -209,6 +214,10 @@ export function isOriginAllowedByPluginNetwork(
       : normalizedProtocol === 'https:'
         ? '443'
         : '80';
+  const candidatePortNum = Number(candidatePort);
+  if (!Number.isInteger(candidatePortNum) || candidatePortNum < 1 || candidatePortNum > 65535) {
+    return false;
+  }
   const normalizedCandidateOrigin =
     (normalizedProtocol === 'https:' && candidatePort === '443') ||
     (normalizedProtocol === 'http:' && candidatePort === '80')
@@ -219,6 +228,15 @@ export function isOriginAllowedByPluginNetwork(
     const normalizedPattern = normalizePluginOriginPattern(rawAllowed);
     if (normalizedPattern === null) continue;
     if (normalizedPattern.includes('*')) {
+      const loopbackWildcard = LOOPBACK_PORT_WILDCARD_PATTERN.exec(normalizedPattern);
+      if (loopbackWildcard !== null) {
+        const allowedProtocol = `${loopbackWildcard[1]!.toLowerCase()}:`;
+        const allowedHost = loopbackWildcard[2]!.toLowerCase();
+        if (normalizedProtocol === allowedProtocol && candidateHost === allowedHost) {
+          return true;
+        }
+        continue;
+      }
       const wildcard = WILDCARD_ORIGIN_PATTERN.exec(normalizedPattern);
       if (wildcard === null || normalizedProtocol !== 'https:') continue;
       const baseDomain = wildcard[1]!.toLowerCase();

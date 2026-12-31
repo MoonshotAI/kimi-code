@@ -172,6 +172,20 @@ describe('SearchSessionsDialog session rows', () => {
     expect(document.querySelector('.sd-meta-snippet')?.textContent).toBe('check the layout');
   });
 
+  it('finds a conversation by its title, last message or project whatever the letter case', async () => {
+    await mountSessions([
+      { ...session(1), title: 'Harbor trip', workspaceName: 'one' },
+      { ...session(2), title: 'packing list', lastPrompt: 'Tickets for the HARBOR ferry', workspaceName: 'two' },
+      { ...session(3), title: 'budget', workspaceName: 'Harbor-app' },
+      { ...session(4), title: 'meadow notes', workspaceName: 'four' },
+    ]);
+    const titles = (): string[] => [...document.querySelectorAll('.sd-title')].map((title) => title.textContent?.trim() ?? '');
+    for (const query of ['harbor', 'HARBOR']) {
+      await search(query);
+      expect(titles()).toEqual(['Harbor trip', 'packing list', 'budget']);
+    }
+  });
+
   it('marks each session status with one dot and leaves idle sessions plain', async () => {
     const statuses = ['awaiting-approval', 'awaiting-question', 'running', 'aborted', 'unread', 'idle'] as const;
     await mountSessions(statuses.map((status, i) => ({ ...session(i), status })));

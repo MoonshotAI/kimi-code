@@ -388,12 +388,14 @@ describe('loop holds and quiesceAndClose', () => {
     await loop.quiesceAndClose({ reason: 'removed', timeoutMs: 1_000 });
     const canceled = events.filter((event): event is Extract<LoopEmitted, { type: 'prompt.canceled' }> => event.type === 'prompt.canceled');
     expect(canceled).toEqual([
-      { type: 'prompt.canceled', promptId: 'p_start', canceled: true, startingTurnId: 0 },
+      { type: 'prompt.canceled', promptId: 'p_start', canceled: true },
       { type: 'prompt.canceled', promptId: 'p_queued', canceled: true },
       { type: 'prompt.canceled', promptId: 'n_queued', canceled: true },
     ]);
-    expect(events.some((event) => event.type === 'turn.ended')).toBe(false);
-    expect(loop.state.nextTurnId).toBe(0);
+    expect(events.filter((event) => event.type === 'turn.ended')).toMatchObject([
+      { turnId: 0, outcome: { type: 'aborted' } },
+    ]);
+    expect(loop.state.nextTurnId).toBe(1);
     expect(loop.state.messages.map((message) => extractText(message))).toEqual([
       '<system-reminder>close-note</system-reminder>',
     ]);

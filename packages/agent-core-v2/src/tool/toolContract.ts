@@ -11,7 +11,9 @@ export const MCP_OAUTH_AUTHORIZATION_URL_TOOL_UPDATE = 'mcp.oauth.authorization_
 export type ToolExecutionOrigin = 'loop' | 'shellCommand';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export type AnyNativeExecutableTool = CoreExecutableTool<any, any, any, any>;
+export type AnyNativeExecutableTool = CoreExecutableTool<any, any, any, any> & {
+  readonly descriptionVariables?: Readonly<Record<string, string | number>>;
+};
 
 export type ToolSource = 'builtin' | 'user' | 'mcp';
 export type ToolDisclosure = 'inline' | 'deferred';

@@ -15,13 +15,13 @@ import {
   ChangeNotifierSnapshotEvent,
   changeNotifierSnapshotKey,
 } from '#/agent/changeNotifier/changeNotifierOps';
-import { ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/contextEvents';
-import { isUndoAnchorTurnPrompt } from '#/agent/undo/undoAnchor';
+import { ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/contextFoldEvents';
+import { isUndoAnchorTurnPrompt } from '#/wire/v1x/undo1x';
 import { userPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { turnKey, TurnPrompt } from '#/agent/loop/turnOps';
+import type { TurnPromptRecord } from '#/wire/v1x/loopRecords';
 import { IAgentPlanService } from '#/features/plan/plan';
 import { planKey } from '#/features/plan/planOps';
 import { IAgentTaskService } from '#/features/task/agent/task';
@@ -34,6 +34,7 @@ import { IEventBus } from '#/app/event/eventBus';
 import { ErrorCodes } from '#/errors';
 import { APIRequestTooLargeError, APIStatusError } from '#/features/providerCatalog/catalog/errors';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
+import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
@@ -87,6 +88,27 @@ describe('AgentConversationUndoService', () => {
     await ctx.restorePersisted();
     return ctx;
   }
+
+  it('clears request attribution for undone turns when the loop resets', async () => {
+    await setup();
+    const agentId = 'main';
+    const attribution = ctx.get(ISessionRequestAttributionService);
+    const loop = ctx.get(IAgentLoopService);
+    model().script(say('first answer'));
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first' }] });
+    await loop.settled();
+    model().script(say('second answer'));
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'second' }] });
+    await loop.settled();
+    expect(attribution.turnSummary(agentId, 0)).toBeDefined();
+    expect(attribution.turnSummary(agentId, 1)).toBeDefined();
+
+    await ctx.get(IAgentConversationUndoService).undo(1);
+
+    expect(attribution.turnSummary(agentId, 0)).toBeDefined();
+    expect(attribution.turnSummary(agentId, 1)).toBeUndefined();
+    expect(attribution.modelStep(agentId, 1, 1)).toBeUndefined();
+  });
 
   it('runs transcript reconciliation after restored messages are persisted', async () => {
     await setup();
@@ -164,14 +186,14 @@ describe('AgentConversationUndoService', () => {
   ])('rejects invalid undo count %s without mutating history', async (count) => {
     await setup();
     ctx.appendTurnExchange('u1', 'a1');
-    const history = ctx.context.history();
+    const history = ctx.context.messages();
 
     await expect(ctx.get(IAgentConversationUndoService).undo(count)).rejects.toMatchObject({
       code: ErrorCodes.REQUEST_INVALID,
       details: { field: 'count' },
     });
 
-    expect(ctx.context.history()).toBe(history);
+    expect(ctx.context.messages()).toBe(history);
   });
 
   it('returns session.busy for an active turn without cancelling it', async () => {
@@ -200,7 +222,7 @@ describe('AgentConversationUndoService', () => {
       attributes: { origin: { kind: 'system_trigger', name: 'test' } as PromptOrigin },
     }).turn;
     await didStart;
-    const history = ctx.context.history();
+    const history = ctx.context.messages();
 
     await expect(ctx.get(IAgentConversationUndoService).undo(1)).rejects.toMatchObject({
       code: ErrorCodes.SESSION_BUSY,
@@ -208,7 +230,7 @@ describe('AgentConversationUndoService', () => {
     });
     expect(turn.signal.aborted).toBe(false);
     expect(loop.snapshot().state).toBe('running');
-    expect(ctx.context.history()).toBe(history);
+    expect(ctx.context.messages()).toBe(history);
 
     hook.dispose();
     release();
@@ -218,7 +240,7 @@ describe('AgentConversationUndoService', () => {
   it('returns session.busy for active compaction without cancelling it', async () => {
     await setup();
     ctx.appendTurnExchange('u1', 'a1');
-    const history = ctx.context.history();
+    const history = ctx.context.messages();
     const compaction = ctx.get(IAgentFullCompactionService);
     const abortController = new AbortController();
     const active = vi.spyOn(compaction, 'compacting', 'get').mockReturnValue({
@@ -235,7 +257,7 @@ describe('AgentConversationUndoService', () => {
         details: { reason: 'compaction' },
       });
       expect(abortController.signal.aborted).toBe(false);
-      expect(ctx.context.history()).toBe(history);
+      expect(ctx.context.messages()).toBe(history);
     } finally {
       active.mockRestore();
     }
@@ -262,10 +284,10 @@ describe('AgentConversationUndoService', () => {
     });
 
     await undo.undo(1);
-    const history = ctx.context.history();
+    const history = ctx.context.messages();
     expect(history.map((m) => m.role)).toEqual(['user', 'user', 'user']);
-    expect(history[1]?.origin?.kind).toBe('compaction_summary');
-    expect(history[2]?.origin).toEqual({ kind: 'injection', variant: 'compaction_continuation' });
+    expect(history[1]?.attributes?.origin?.kind).toBe('compaction_summary');
+    expect(history[2]?.attributes?.origin).toEqual({ kind: 'injection', variant: 'compaction_continuation' });
   });
 
   it('rejects undo across a legacy compaction boundary even when the in-memory precheck allows it', async () => {
@@ -282,13 +304,13 @@ describe('AgentConversationUndoService', () => {
       tokensBefore: 0,
       legacyTail: true,
     });
-    expect(ctx.context.history().map((m) => m.role)).toEqual(['user', 'user', 'assistant']);
+    expect(ctx.context.messages().map((m) => m.role)).toEqual(['user', 'user', 'assistant']);
 
     await expect(undo.undo(1)).rejects.toMatchObject({
       code: ErrorCodes.SESSION_UNDO_UNAVAILABLE,
       details: { reason: 'compaction_boundary', requestedCount: 1, undoableCount: 0 },
     });
-    expect(ctx.context.history().map((m) => m.role)).toEqual(['user', 'user', 'assistant']);
+    expect(ctx.context.messages().map((m) => m.role)).toEqual(['user', 'user', 'assistant']);
   });
 
   it('cuts before the anchor that survives a legacy unpaired undo', async () => {
@@ -343,12 +365,12 @@ describe('AgentConversationUndoService', () => {
     );
     await ctx.restorePersisted();
     expect(
-      ctx.context.history().map((m) => m.content.map((p) => (p.type === 'text' ? p.text : '')).join('')),
+      ctx.context.messages().map((m) => m.content.map((p) => (p.type === 'text' ? p.text : '')).join('')),
     ).toEqual(['u1', 'a1', 'u3', 'a3']);
 
     await ctx.get(IAgentConversationUndoService).undo(2);
 
-    expect(ctx.context.history()).toEqual([]);
+    expect(ctx.context.messages()).toEqual([]);
     const persisted = await ctx.persistedWireRecords();
     const edgeIndex = persisted.findIndex((record) => record.type === 'agent.switched');
     expect(persisted[edgeIndex]).toMatchObject({
@@ -554,12 +576,12 @@ describe('AgentConversationUndoService', () => {
 
     await runTurn(ctx, 'u1');
     await runTurn(ctx, 'u2');
-    expect(ctx.agentState.get(turnKey).nextTurnId).toBe(2);
+    expect(ctx.get(IAgentLoopService).loop.state.nextTurnId).toBe(2);
 
     model().expectCacheBreak('undo rewrites the history', { at: 'history' });
     await undo.undo(1);
 
-    expect(ctx.agentState.get(turnKey).nextTurnId).toBe(2);
+    expect(ctx.get(IAgentLoopService).loop.state.nextTurnId).toBe(2);
 
     await expect(runTurn(ctx, 'u3')).resolves.toBe(2);
 
@@ -580,7 +602,7 @@ describe('AgentConversationUndoService', () => {
     );
     try {
       await resumed.restorePersisted();
-      expect(resumed.agentState.get(turnKey).nextTurnId).toBe(3);
+      expect(resumed.get(IAgentLoopService).loop.state.nextTurnId).toBe(3);
       await expect(runTurn(resumed, 'u4')).resolves.toBe(3);
       const repersisted = await resumed.persistedWireRecords();
       expect(
@@ -628,8 +650,8 @@ describe('AgentConversationUndoService', () => {
     try {
       await undo.undo(1);
       expect(fromTurnId).toBe(userTurn.id);
-      expect(ctx.agentState.get(turnKey).anchorTurnIds).toEqual([]);
-      expect(ctx.context.history()).toHaveLength(0);
+      expect(undo.availability()).toMatchObject({ maxTurns: 0 });
+      expect(ctx.context.messages()).toHaveLength(0);
     } finally {
       subscription.dispose();
     }
@@ -732,9 +754,9 @@ describe('AgentConversationUndoService', () => {
       try {
         await expect(ctx.get(IAgentConversationUndoService).undo(1)).rejects.toBe(storageError);
         if (failureCall === 1) {
-          expect(ctx.context.history().map((message) => message.role)).toEqual(['user', 'assistant']);
+          expect(ctx.context.messages().map((message) => message.role)).toEqual(['user', 'assistant']);
         } else {
-          expect(ctx.context.history()).toEqual([]);
+          expect(ctx.context.messages()).toEqual([]);
         }
         expect(reconciled).toEqual(expectedReconciled);
         expect(undone).toEqual([]);
@@ -782,13 +804,13 @@ describe('AgentConversationUndoService', () => {
     await Promise.resolve();
 
     expect(calls).toBe(1);
-    expect(ctx.context.history().map((message) => message.role)).toEqual(['user', 'assistant']);
+    expect(ctx.context.messages().map((message) => message.role)).toEqual(['user', 'assistant']);
     releaseFirst();
     await Promise.all([first, second]);
 
     expect(calls).toBe(2);
     expect(maxActive).toBe(1);
-    expect(ctx.context.history()).toEqual([]);
+    expect(ctx.context.messages()).toEqual([]);
   });
 
   it('publishes context.undone and tracks conversation_undo', async () => {
@@ -810,7 +832,7 @@ describe('AgentConversationUndoService', () => {
         provider_type: 'kimi',
       },
     });
-    expect(ctx.context.history().map((m) => m.role)).toEqual(['user', 'assistant']);
+    expect(ctx.context.messages().map((m) => m.role)).toEqual(['user', 'assistant']);
   });
 
   it('reconciles lastPrompt after undo', async () => {
@@ -902,7 +924,7 @@ describe('AgentConversationUndoService', () => {
     try {
       await expect(ctx.get(IAgentConversationUndoService).undo(1)).resolves.toBe(1);
 
-      expect(ctx.context.history().map((message) => message.role)).toEqual(['user', 'assistant']);
+      expect(ctx.context.messages().map((message) => message.role)).toEqual(['user', 'assistant']);
       expect(undone).toEqual([1]);
       await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: 'u1' });
       expect(records).toContainEqual({
@@ -965,8 +987,11 @@ describe('AgentConversationUndoService', () => {
       completionSpy.mockRestore();
     }
     await ctx.get(IAgentLoopService).settled();
-    const deliveredBeforeUndo = ctx.context.history().filter((message) => message.origin?.kind === 'task');
-    expect(deliveredBeforeUndo.map((message) => message.origin?.kind === 'task' ? message.origin.taskId : undefined).toSorted()).toEqual(
+    const deliveredBeforeUndo = ctx.context.messages().filter((message) => message.attributes?.origin?.kind === 'task');
+    expect(deliveredBeforeUndo.map((message) => {
+                                     const origin = message.attributes?.origin;
+                                     return origin?.kind === 'task' ? (origin as Extract<PromptOrigin, { kind: 'task' }>).taskId : undefined;
+                                   }).toSorted()).toEqual(
       [taskA, taskB].toSorted(),
     );
 
@@ -978,8 +1003,11 @@ describe('AgentConversationUndoService', () => {
     await tasks.wait(taskC, 1000);
 
     await vi.waitFor(() => {
-      const delivered = ctx.context.history().filter((message) => message.origin?.kind === 'task');
-      expect(delivered.map((message) => message.origin?.kind === 'task' ? message.origin.taskId : undefined)).toEqual([taskC]);
+      const delivered = ctx.context.messages().filter((message) => message.attributes?.origin?.kind === 'task');
+      expect(delivered.map((message) => {
+                             const origin = message.attributes?.origin;
+                             return origin?.kind === 'task' ? (origin as Extract<PromptOrigin, { kind: 'task' }>).taskId : undefined;
+                           })).toEqual([taskC]);
     });
     await ctx.get(IAgentLoopService).settled();
   });
@@ -1064,7 +1092,7 @@ describe('AgentConversationUndoService', () => {
     try {
       await expect(ctx.get(IAgentConversationUndoService).undo(1)).resolves.toBe(1);
 
-      expect(ctx.context.history()).toEqual([]);
+      expect(ctx.context.messages()).toEqual([]);
       expect(ctx.dispatcher.restorePhase).toBe('ready');
       const persisted = await ctx.persistedWireRecords();
       expect(persisted.filter((record) => record.type === 'agent.switched')).toHaveLength(1);
@@ -1102,7 +1130,7 @@ describe('AgentConversationUndoService', () => {
     });
     await ctx.get(IAgentConversationUndoService).undo(1);
 
-    expect(ctx.context.history().map(messageText)).toEqual(['user:u1', 'assistant:a1']);
+    expect(ctx.context.messages().map(messageText)).toEqual(['user:u1', 'assistant:a1']);
     expect(ctx.get(IAgentTodoService).get().map((item) => item.title)).toEqual(['kept']);
     const afterNew = await ctx.persistedWireRecords();
     const legacyAfterNew = legacyWireFold(afterNew);
@@ -1152,7 +1180,7 @@ describe('AgentConversationUndoService', () => {
     );
     try {
       await reopened.restorePersisted();
-      expect(reopened.context.history().map(messageText)).toEqual(legacyFinal.context);
+      expect(reopened.context.messages().map(messageText)).toEqual(legacyFinal.context);
       expect(reopened.get(IAgentTodoService).get().map((item) => item.title)).toEqual(
         legacyFinal.todo,
       );
@@ -1218,7 +1246,7 @@ describe('AgentConversationUndoService', () => {
       execEnvServices({ hostFs: createFakeHostFs({ mkdir: async () => {} }) }),
     );
     await ctx.restorePersisted();
-    expect(ctx.context.history().map(messageText)).toEqual(['user:u1', 'assistant:a1']);
+    expect(ctx.context.messages().map(messageText)).toEqual(['user:u1', 'assistant:a1']);
   });
 });
 
@@ -1255,7 +1283,7 @@ function legacyWireFold(records: readonly WireRecord[]): {
       case 'metadata':
         break;
       case 'turn.prompt': {
-        if (!isUndoAnchorTurnPrompt(record as unknown as TurnPrompt)) break;
+        if (!isUndoAnchorTurnPrompt(record as unknown as TurnPromptRecord)) break;
         let cutIndex = transcript.length;
         const promptId = record['promptId'];
         while (cutIndex > clearFloor) {
