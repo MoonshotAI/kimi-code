@@ -134,7 +134,7 @@ describe('ChatDock read-only session access', () => {
     expect(reachableText(banner)).toContain('replying');
     expect(reachableText(banner)).toContain('2 background task(s)');
 
-    screen.getByRole('button', { name: /^Take over$/ }).click();
+    screen.getByRole('button', { name: /^Force take over$/ }).click();
     await settle();
 
     expect(useConfirmDialog().isConfirmOpen.value).toBe(false);
@@ -146,7 +146,7 @@ describe('ChatDock read-only session access', () => {
     expect(composerHidden(host)).toBe(false);
   });
 
-  it('hides the composer and offers Take over here when another client takes the session over', async () => {
+  it('hides the composer and offers Force take over when another client takes the session over', async () => {
     writable = true;
     const { host, screen } = await ui.mount(ChatDock, idleDock);
     await ui.openSession('session-1');
@@ -167,7 +167,7 @@ describe('ChatDock read-only session access', () => {
 
     expect(composerHidden(host)).toBe(true);
     expect(reachableText(screen.getByRole('status'))).toContain('Taken over by Kimi Code CLI (PID 77)');
-    expect(screen.getByRole('button', { name: /^Take over here$/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Force take over$/ })).toBeTruthy();
   });
 
   it('restores the composer from the banner Reload button once the holder releases the session', async () => {
@@ -218,10 +218,10 @@ describe('ChatDock read-only session access', () => {
     expect(draft.text()).toBe('please continue');
     expect(composerHidden(host)).toBe(true);
     expect(host.querySelector('.session-access-banner__draft')?.textContent).toBe('please continue');
-    expect(screen.getByRole('button', { name: /^Take over$/ }).getAttribute('title')).toBe('Your draft will be sent after takeover');
+    expect(screen.getByRole('button', { name: /^Force take over$/ }).getAttribute('title')).toBe('Your draft will be sent after takeover');
     expect(sentRequests).toHaveLength(1);
 
-    screen.getByRole('button', { name: /^Take over$/ }).click();
+    screen.getByRole('button', { name: /^Force take over$/ }).click();
     await settle();
     await vi.waitFor(() => expect(sentRequests).toHaveLength(2));
 

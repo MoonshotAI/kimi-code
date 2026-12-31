@@ -174,7 +174,14 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       const inflight = this.creating.get(opts.agentId);
       if (inflight !== undefined) return inflight;
       const existing = this.roster.get(opts.agentId);
-      if (existing !== undefined && !existing.closing) return existing.context;
+      if (existing !== undefined) {
+        if (!existing.closing) return existing.context;
+        const removing = this.removing.get(existing);
+        if (removing !== undefined) {
+          await removing.catch(() => undefined);
+          return this.create(opts);
+        }
+      }
     }
     const agentId = opts.agentId ?? (await this.nextAvailableAgentId());
     const promise = this.doCreate(agentId, opts);

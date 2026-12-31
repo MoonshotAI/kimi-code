@@ -50,7 +50,7 @@ describe('SessionAccessBanner', () => {
       h(SessionAccessBanner, {
         text: '已被 Kimi Code CLI 接管 · 当前窗口只读',
         reloadLabel: '重新加载',
-        takeOverLabel: '重新接管',
+        takeOverLabel: '强行接管',
         onReload,
         onTakeOver,
       }),
@@ -58,7 +58,8 @@ describe('SessionAccessBanner', () => {
     await nextTick();
     expect(host.textContent).toContain('已被 Kimi Code CLI 接管');
     expect(host.textContent).toContain('重新加载');
-    expect(host.textContent).toContain('重新接管');
+    expect(host.textContent).toContain('强行接管');
+    expect(host.querySelector('.session-access-banner__takeover')?.classList).toContain('ui-button--secondary');
     expect(host.querySelector('.session-access-banner__dot')).not.toBeNull();
     expect(host.querySelector('.session-access-banner__draft')).toBeNull();
 
@@ -75,7 +76,7 @@ describe('SessionAccessBanner', () => {
         text: 'In use by Kimi Code CLI (PID 77)',
         draftText: '  first line\nsecond   line ',
         reloadLabel: 'Reload',
-        takeOverLabel: 'Take over',
+        takeOverLabel: 'Force take over',
         takeOverTitle: 'Your draft will be sent after takeover',
       }),
     );
@@ -93,7 +94,7 @@ describe('SessionAccessBanner', () => {
       h(SessionAccessBanner, {
         text: '只读',
         reloadLabel: '重新加载',
-        takeOverLabel: '重新接管',
+        takeOverLabel: '强行接管',
         busy: true,
         onReload,
         onTakeOver,

@@ -46,7 +46,7 @@ const draftLine = computed(() => props.draftText.replace(/\s+/g, ' ').trim());
           </button>
           <Button
             class="session-access-banner__takeover"
-            variant="primary"
+            variant="secondary"
             size="xs"
             :loading="busy"
             :disabled="busy"

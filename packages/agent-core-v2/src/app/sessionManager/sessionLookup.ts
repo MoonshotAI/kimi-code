@@ -5,7 +5,7 @@ import { ISessionIndex } from '#/app/sessionIndex/sessionIndex';
 import { ISessionManager, type ISessionManager as SessionManager } from '#/app/sessionManager/sessionManager';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ErrorCodes, isError2 } from '#/errors';
-import { ISessionLockService } from '#/persistence/interface/sessionLock';
+import { ISessionLockService, type SessionLockLease } from '#/persistence/interface/sessionLock';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionWorkdir } from '#/session/workdir/workdir';
 import type { ResumeSessionOptions } from '#/project/sessionLifecycle/sessionLifecycle';
@@ -67,12 +67,26 @@ export async function closeSessionById(
   await accessor.get(ISessionManager).close(sessionId);
 }
 
+function leaseUnlessOccupied(locks: ISessionLockService, sessionId: string): SessionLockLease | undefined {
+  try {
+    return locks.lease(sessionId);
+  } catch (error) {
+    if (isError2(error) && error.code === ErrorCodes.SESSION_OCCUPIED) return undefined;
+    throw error;
+  }
+}
+
 export async function reopenSessionById(
   accessor: ServicesAccessor,
   sessionId: string,
+  options?: { readonly claimLock?: boolean },
 ): Promise<ISessionScopeHandle | undefined> {
   const locks = accessor.get(ISessionLockService);
-  const lease = locks.held(sessionId) ? locks.lease(sessionId) : undefined;
+  const lease = options?.claimLock === true
+    ? leaseUnlessOccupied(locks, sessionId)
+    : locks.held(sessionId)
+      ? locks.lease(sessionId)
+      : undefined;
   try {
     await accessor.get(ISessionManager).close(sessionId, { keepLeftovers: true });
     const session = await resumeSessionById(accessor, sessionId);
@@ -98,7 +112,7 @@ export async function reloadOnStale<T>(
     return await run();
   } catch (error) {
     if (!isError2(error) || error.code !== ErrorCodes.SESSION_STALE) throw error;
-    const session = await reopenSessionById(accessor, sessionId);
+    const session = await reopenSessionById(accessor, sessionId, { claimLock: options?.retry !== false });
     if (session === undefined) throw error;
     await options?.onReloaded?.(session);
     if (options?.retry === false) throw error;

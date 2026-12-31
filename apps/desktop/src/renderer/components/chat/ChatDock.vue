@@ -112,11 +112,6 @@ const hasPendingResume = computed(() => {
   return sid !== undefined && isSessionReadOnly.value && hasPendingSessionResume(sid);
 });
 const composerHidden = computed(() => hasPendingCard.value || worktreeCard.value !== null || isSessionReadOnly.value);
-const readOnlyTakeOverLabel = computed(() =>
-  readOnlyInfo.value?.reason === 'in-use'
-    ? t('warnings.sessionOccupied.takeover')
-    : t('warnings.sessionOccupied.takeBackAction'),
-);
 const readOnlyBannerText = computed(() => {
   const info = readOnlyInfo.value;
   if (info === undefined) return '';
@@ -795,7 +790,7 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
         :text="readOnlyBannerText"
         :draft-text="readOnlyDraftPreview"
         :reload-label="t('warnings.sessionOccupied.reloadAction')"
-        :take-over-label="readOnlyTakeOverLabel"
+        :take-over-label="t('warnings.sessionOccupied.takeover')"
         :take-over-title="hasPendingResume ? t('warnings.sessionOccupied.readOnlyBannerPendingSend') : undefined"
         :busy="readOnlyBannerBusy"
         @reload="onReloadReadOnlySession"

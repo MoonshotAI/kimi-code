@@ -73,7 +73,7 @@ export default {
       'This session is in use by another Kimi Code process. Stop the session in that process or exit it, then try again.',
     messageWithClient:
       'This session is in use by another {client} instance. Stop the session in that instance or exit it, then try again.',
-    takeover: 'Take over',
+    takeover: 'Force take over',
     fallbackOwner: 'The other instance',
     takenOverTitle: 'Session taken over',
     takenOverMessage: 'This session was taken over by {owner} (PID {pid}). This window is now read-only.',
@@ -89,7 +89,6 @@ export default {
     readOnlyBannerGeneric: 'Read-only window · Draft kept',
     readOnlyBannerPendingSend: 'Your draft will be sent after takeover',
     reloadAction: 'Reload',
-    takeBackAction: 'Take over here',
     reasons: {
       title: "Takeover didn't complete",
       flushFailedTitle: 'Takeover cancelled to protect data',

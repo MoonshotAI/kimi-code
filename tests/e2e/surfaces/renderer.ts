@@ -431,8 +431,9 @@ const DELETE_PROVIDER = 'Delete provider';
 const DELETE_PROVIDER_YES = 'Delete';
 const PICK_MODEL_DIALOG = 'Choose a model';
 const SIGN_IN_REQUIRED_DIALOG = 'Sign in required';
-const TAKE_OVER = 'Take over';
-const TAKE_OVER_HERE = 'Take over here';
+const TAKE_OVER = 'Force take over';
+const TAKEN_OVER_PREFIX = 'Taken over by ';
+const IN_USE_PREFIX = 'In use by ';
 const TAKEOVER_FAILED = /^(?:Takeover didn't complete|Takeover cancelled to protect data|Takeover request timed out)/;
 const READ_ONLY = 'Read-only';
 const WORKSPACE_REQUIRED_DIALOG = 'Choose a workspace first';
@@ -4854,12 +4855,16 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     this.inUse = undefined;
   }
 
+  private accessBanner(): Locator {
+    return this.page.getByRole('status').and(this.page.locator(SHOWN)).filter({ has: this.page.getByRole('button', { name: TAKE_OVER, exact: true }) });
+  }
+
   private readOnlyBanner(): Locator {
-    return this.page.getByRole('status').and(this.page.locator(SHOWN)).filter({ has: this.page.getByRole('button', { name: TAKE_OVER_HERE, exact: true }) });
+    return this.accessBanner().filter({ hasText: TAKEN_OVER_PREFIX });
   }
 
   private inUseBanner(): Locator {
-    return this.page.getByRole('status').and(this.page.locator(SHOWN)).filter({ has: this.page.getByRole('button', { name: TAKE_OVER, exact: true }) });
+    return this.accessBanner().filter({ hasNotText: TAKEN_OVER_PREFIX });
   }
 
   private readOnlyBadge(): Locator {
@@ -4884,7 +4889,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       'expectTakenOver()',
       () => this.readOnlyBanner(),
       `the window to say ${owner} took the session over and that it is read-only`,
-      `Taken over by ${owner} (PID `,
+      `${TAKEN_OVER_PREFIX}${owner} (PID `,
     );
   }
 
@@ -4893,15 +4898,14 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       'expectSessionInUse()',
       () => this.inUseBanner(),
       `the window to say ${owner} is using the session and that it is read-only`,
-      `In use by ${owner} (PID `,
+      `${IN_USE_PREFIX}${owner} (PID `,
     );
   }
 
   async takeOverHere(): Promise<void> {
     const verb = 'takeOverHere()';
-    const takenBack = (await this.readOnlyBanner().count()) === 1;
-    const banner = takenBack ? this.readOnlyBanner() : this.inUseBanner();
-    const label = takenBack ? TAKE_OVER_HERE : TAKE_OVER;
+    const banner = this.accessBanner();
+    const label = TAKE_OVER;
     if ((await banner.count()) !== 1) throw new Error(`${verb} needs a window that another client made read-only.\n${await this.describe()}`);
     const held = this.inUse;
     const draft = held?.text ?? await this.composerText();

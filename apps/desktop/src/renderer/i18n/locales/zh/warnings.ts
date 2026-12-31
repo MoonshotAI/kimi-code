@@ -71,7 +71,7 @@ export default {
     title: '会话被占用',
     message: '该会话正在被其他 Kimi Code 进程使用；请停止其他进程中的会话或退出该进程后重试',
     messageWithClient: '该会话正在被另一个 {client} 实例使用；请停止该实例中的会话或退出后重试',
-    takeover: '接管',
+    takeover: '强行接管',
     fallbackOwner: '另一个实例',
     takenOverTitle: '会话已被接管',
     takenOverMessage: '本会话已被 {owner}（PID {pid}）接管，当前窗口已停止写入。',
@@ -87,7 +87,6 @@ export default {
     readOnlyBannerGeneric: '当前窗口只读，草稿已保留',
     readOnlyBannerPendingSend: '接管后将自动发送这条草稿',
     reloadAction: '重新加载',
-    takeBackAction: '重新接管',
     reasons: {
       title: '接管未完成',
       flushFailedTitle: '为保障数据安全，未执行接管',
