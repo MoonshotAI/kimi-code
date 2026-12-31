@@ -22,7 +22,7 @@ describe('prompt submit', () => {
     await loop.settled();
 
     expect(loop.promptSnapshot(id)).toMatchObject({ id: 'submit-plain', state: 'completed', turnId: 0 });
-    expect(loop.history().filter((message) => message.role === 'user')).toHaveLength(1);
+    expect(loop.messages().filter((message) => message.role === 'user')).toHaveLength(1);
     await ctx.expectResumeMatches();
   });
 

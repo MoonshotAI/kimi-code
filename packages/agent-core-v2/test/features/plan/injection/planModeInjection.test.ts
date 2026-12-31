@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPlanService } from '#/features/plan/plan';
 
@@ -26,12 +26,13 @@ function appendAssistantTurn(
   context: IAgentLoopService,
   text: string,
 ): void {
-  ctx.appendAssistantTurn(context.history().length, text);
+  ctx.appendAssistantTurn(context.messages().length, text);
 }
 
 function planReminderMessages(context: IAgentLoopService): readonly ContextMessage[] {
-  return context.history().filter((message) => {
-    return message.origin?.kind === 'injection' && message.origin.variant === 'plan_mode';
+  return context.messages().filter((message) => {
+    const origin = message.attributes?.origin;
+    return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === 'plan_mode';
   });
 }
 
@@ -121,7 +122,7 @@ describe('PlanModeService dynamic injection content', () => {
     await injectDynamic(ctx);
 
     expect(planReminderMessages(context)).toHaveLength(0);
-    expect(context.history()).toHaveLength(0);
+    expect(context.messages()).toHaveLength(0);
   });
 
   it('injects a reentry reminder when restored plan mode already has plan content', async () => {

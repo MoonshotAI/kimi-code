@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { projectMessages } from '@moonshot-ai/core/llm/protocol/rules/structure';
 import { shouldRenderWallTime } from '#/agent/contextMemory/toolResultRender';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { historyFromContextPreservingToolNotes } from '#/agent/loop/history';
+import { historyFromContextPreservingToolNotes } from '#/wire/v1x/index';
 import { toolResultDataToReturn, type AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
 const NOTE = '<system>The change is applied; there is no need to Read the file back to check it.</system>';

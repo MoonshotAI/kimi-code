@@ -532,18 +532,13 @@ describe('KimiAuthFacade inside the harness', () => {
     const account = createKimiServices({
       managedModels: [{ id: 'kimi-for-coding', limit: { context: 262144 }, reasoning: { type: 'both' } }],
     });
-    const otherRequests: number[] = [];
-    const fetchModels: typeof fetch = async (input, init) => {
-      const response = await account.fetch(input, init);
-      const url = input instanceof Request ? input.url : String(input);
-      if (!url.endsWith('/models')) otherRequests.push(response.status);
-      return response;
-    };
-    vi.stubGlobal('fetch', fetchModels);
+    vi.stubGlobal('fetch', account.fetch);
     onTestFinished(() => {
       account.verify();
       expect(account.requests('models').length).toBeGreaterThan(0);
-      expect(otherRequests.filter((status) => status !== 404)).toEqual([]);
+      for (const { endpoint } of account.requests()) {
+        expect(['models', 'client-configs']).toContain(endpoint);
+      }
     });
   }
 

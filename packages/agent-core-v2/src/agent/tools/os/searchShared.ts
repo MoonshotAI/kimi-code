@@ -136,6 +136,13 @@ export function rgSearchCwd(searchRoot: string, pathClass: PathClass): string {
   return cwd;
 }
 
+export function rgOperand(searchRoot: string, cwd: string, pathClass: PathClass): string {
+  if (cwd === searchRoot) return '.';
+  // ripgrep strips the resolved working directory from absolute paths, so a link above the workspace
+  // would leave them whole and no glob would match. Windows needs the absolute form for long paths.
+  return pathClass === 'win32' && searchRoot.length >= 260 ? searchRoot : `./${relative(cwd, searchRoot)}`;
+}
+
 export function anchorPattern(pattern: string, searchRoot: string, pathClass: PathClass): string {
   if (pattern.startsWith('!')) return `!${anchorPattern(pattern.slice(1), searchRoot, pathClass)}`;
   const slashed = pathClass === 'win32' ? pattern.replaceAll('\\', '/') : pattern;
@@ -148,7 +155,7 @@ export function anchorPattern(pattern: string, searchRoot: string, pathClass: Pa
   return relativePattern === undefined ? pattern : `/${relativePattern}`;
 }
 
-function stripDirectoryPrefix(path: string, directory: string, pathClass: PathClass): string | undefined {
+export function stripDirectoryPrefix(path: string, directory: string, pathClass: PathClass): string | undefined {
   const prefix = directory.endsWith('/') ? directory : `${directory}/`;
   const head = path.slice(0, prefix.length);
   const matches = pathClass === 'win32' ? head.toLowerCase() === prefix.toLowerCase() : head === prefix;
@@ -160,6 +167,8 @@ export interface RgFileFilter {
   readonly cwd: string;
   /** Already anchored with `anchorPattern`. */
   readonly pattern: string | undefined;
+  /** The same pattern read from `cwd`, for a caller who repeats the search path in it. */
+  readonly patternFromCwd?: string;
   readonly includeIgnored: boolean;
   /** From `gitignoreAppliesWithoutRepository`. */
   readonly gitignoreWithoutRepository: boolean;
@@ -206,6 +215,20 @@ export async function gitignoreAppliesWithoutRepository(
 }
 
 /**
+ * The folder that a caller may have written the file pattern from instead of the search path: the
+ * workspace folder around it, its repository, or else its parent.
+ */
+export async function patternBase(
+  fs: IHostFileSystem,
+  searchRoot: string,
+  workspace: WorkspaceConfig,
+  pathClass: PathClass,
+): Promise<string> {
+  const folder = [workspace.workspaceDir, ...workspace.additionalDirs].find((root) => isWithinDirectory(searchRoot, root, pathClass));
+  return folder ?? (await findRulesRoot(fs, dirname(searchRoot), [], pathClass)) ?? dirname(searchRoot);
+}
+
+/**
  * Moves the plain folder names at the start of a pattern into the search root. `node_modules/react/**`
  * names its folder as clearly as a search path does, and ripgrep would not enter it from above when it
  * is ignored. A symbolic link stays in the pattern, because it can lead out of the folder that the
@@ -233,7 +256,7 @@ export async function enterNamedDirectories(
   return { directory, pattern };
 }
 
-function isPlainFolderName(segment: string): boolean {
+export function isPlainFolderName(segment: string): boolean {
   return !/^\.{0,2}$|[*?[\]{}!\\]/.test(segment) && !VCS_DIRECTORIES_TO_EXCLUDE.some((name) => name === segment.toLowerCase());
 }
 
@@ -257,7 +280,7 @@ export async function isIgnoredDirectory(
     try {
       const run = await runRgOnce(
         processService,
-        [rgPath, '--files', '--quiet', ...args, directoryCwd === directory ? '.' : directory],
+        [rgPath, '--files', '--quiet', ...args, rgOperand(directory, directoryCwd, pathClass)],
         signal,
         { cwd: directoryCwd },
       );
@@ -267,7 +290,7 @@ export async function isIgnoredDirectory(
     }
   };
   const isExcluded = async () => {
-    const top = await findRulesRoot(fs, searchRoot, workspace, pathClass);
+    const top = await findRulesRoot(fs, searchRoot, [workspace.workspaceDir, ...workspace.additionalDirs], pathClass);
     if (top === undefined || top === searchRoot) return false;
     const topCwd = rgSearchCwd(top, pathClass);
     const [exclusions, only] = [rgFileFilterArgs({ ...filter, searchRoot: top, cwd: topCwd, pattern: undefined }), onlyDirectoryGlobs(relative(top, searchRoot))];
@@ -277,14 +300,13 @@ export async function isIgnoredDirectory(
   return (await Promise.all([listsNothing(searchRoot, cwd, visible), isExcluded()])).includes(true);
 }
 
-// The closest folder above whose ignore rules decide about `directory`: its repository or a workspace folder.
+// The closest folder above whose ignore rules decide about `directory`: its repository or one of `roots`.
 async function findRulesRoot(
   fs: IHostFileSystem,
   directory: string,
-  workspace: WorkspaceConfig,
+  roots: readonly string[],
   pathClass: PathClass,
 ): Promise<string | undefined> {
-  const roots = [workspace.workspaceDir, ...workspace.additionalDirs];
   for (let current = directory; ; current = dirname(current)) {
     if (roots.some((root) => isWithinDirectory(root, current, pathClass))) return current;
     for (const name of ['.git', '.jj']) {
@@ -324,12 +346,13 @@ function escapeGlob(text: string): string {
 
 // The last matching --glob wins, so the exclusions have to follow the caller's pattern.
 export function rgFileFilterArgs(filter: RgFileFilter): string[] {
-  const { searchRoot, cwd, pattern, includeIgnored, gitignoreWithoutRepository } = filter;
+  const { searchRoot, cwd, pattern, patternFromCwd, includeIgnored, gitignoreWithoutRepository } = filter;
   const args = ['--no-config', '--hidden'];
   if (includeIgnored) args.push('--no-ignore');
   else if (gitignoreWithoutRepository) args.push('--no-require-git');
   if (pattern !== undefined && !matchesEveryFile(pattern)) {
     args.push('--glob', rebasePattern(pattern, searchRoot, cwd));
+    if (patternFromCwd !== undefined) args.push('--glob', patternFromCwd);
   }
   for (const glob of GLOBS_TO_EXCLUDE) {
     args.push('--glob', rebasePattern(`!${glob}`, searchRoot, cwd));
@@ -361,6 +384,7 @@ export async function findIgnoredPaths(
   rgPath: string,
   filter: RgFileFilter,
   paths: Iterable<string>,
+  pathClass: PathClass,
   signal: AbortSignal,
 ): Promise<ReadonlySet<string> | undefined> {
   const { searchRoot, cwd, pattern, includeIgnored } = filter;
@@ -385,7 +409,7 @@ export async function findIgnoredPaths(
         '--files',
         '--null',
         ...rgFileFilterArgs({ ...filter, pattern: undefined }),
-        cwd === searchRoot ? '.' : searchRoot,
+        rgOperand(searchRoot, cwd, pathClass),
       ],
       signal,
       {

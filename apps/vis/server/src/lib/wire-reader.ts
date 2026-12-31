@@ -1,16 +1,10 @@
-import { createReadStream } from 'node:fs';
 import { basename, dirname } from 'node:path';
-import { createInterface } from 'node:readline';
 
 import {
-  isNewerWireVersion,
-  migrateV1_4ToV1_5,
-  migrateWireRecord,
-  resolveWireMigrations,
-  type WireMigration,
-} from '@moonshot-ai/agent-core-v2/wire/migration/migration';
-import { extractLegacyPlanRevisionKey, type WireRecord } from '@moonshot-ai/agent-core-v2/wire/record';
-import { fromPersistentWireRecord } from '@moonshot-ai/agent-core-v2/wire/wireService';
+  decode1xFile,
+  extractLegacyPlanRevisionKey,
+  type CanonicalReplayFrame,
+} from '@moonshot-ai/agent-core-v2/wire/v1x';
 
 import type { AgentRecord, WireEntry } from './agent-record-types';
 
@@ -18,118 +12,88 @@ export interface WireReadResult {
   metadata: { protocolVersion: string; createdAt: number };
   records: ReadonlyArray<WireEntry>;
   warnings: string[];
+  frames: readonly CanonicalReplayFrame[];
+  degraded: boolean;
 }
 
-function bestEffortMigrations(): readonly WireMigration[] {
-  try {
-    return resolveWireMigrations('1.0');
-  } catch {
-    return [];
-  }
-}
+const HEADERLESS_PROTOCOL_VERSION = '1.4';
 
-export async function readAgentWire(path: string): Promise<WireReadResult> {
-  const stream = createReadStream(path, { encoding: 'utf8' });
-  const rl = createInterface({ input: stream, crlfDelay: Infinity });
-  let lineNo = 0;
+export async function readAgentWire(
+  path: string,
+  options: { readonly pruneHistory?: boolean } = {},
+): Promise<WireReadResult> {
+  const agentId = basename(dirname(path));
   let metadata: WireReadResult['metadata'] | null = null;
-  let migrations: readonly WireMigration[] = [];
-  let newerWireVersion = false;
+  let sawFirstRecord = false;
+  let sawAnyLine = false;
   const records: WireEntry[] = [];
   const warnings: string[] = [];
-  const agentId = basename(dirname(path));
 
-  for await (const line of rl) {
-    lineNo += 1;
-    if (line.length === 0) continue;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(line);
-    } catch (error) {
-      warnings.push(`line ${lineNo}: invalid JSON (${(error as Error).message})`);
-      continue;
-    }
-    if (!isObject(parsed) || typeof parsed['type'] !== 'string') {
-      warnings.push(`line ${lineNo}: missing 'type' field`);
-      continue;
-    }
-    if (metadata === null) {
-      if (parsed['type'] === 'metadata') {
-        const pv = parsed['protocol_version'];
-        const ca = parsed['created_at'];
-        if (typeof pv !== 'string' || typeof ca !== 'number') {
-          throw new TypeError(`Wire metadata malformed at line ${lineNo}`);
-        }
-        newerWireVersion = isNewerWireVersion(pv);
-        try {
-          migrations = resolveWireMigrations(pv);
-        } catch (error) {
-          warnings.push(
-            `unrecognised protocol_version "${pv}" — parsing as best-effort (${(error as Error).message})`,
-          );
-          migrations = bestEffortMigrations();
-        }
-        metadata = { protocolVersion: pv, createdAt: ca };
-        continue;
-      } else {
-        warnings.push(
-          `line ${lineNo}: missing metadata header — assuming protocol_version "${migrateV1_4ToV1_5.sourceVersion}"`,
-        );
-        migrations = [migrateV1_4ToV1_5];
-        metadata = {
-          protocolVersion: migrateV1_4ToV1_5.sourceVersion,
-          createdAt: 0,
-        };
-      }
-    }
-    const raw = parsed;
-    let migrated: Record<string, unknown>;
-    try {
-      migrated =
-        migrations.length === 0
-          ? structuredClone(raw)
-          : (migrateWireRecord(
-              raw as Record<string, unknown> & { type: string },
-              migrations,
-            ) as Record<string, unknown>);
-    } catch (error) {
+  const decoded = await decode1xFile(path, {
+    pruneHistory: options.pruneHistory,
+    bestEffortUnknownVersion: (version, error) => {
       warnings.push(
-        `line ${lineNo}: migration failed (${(error as Error).message}); using raw record`,
+        `unrecognised protocol_version "${version}" — parsing as best-effort (${error.message})`,
       );
-      migrated = structuredClone(raw);
-    }
-    const normalized = newerWireVersion
-      ? migrated
-      : normalizePlanRevisionRecord(migrated, agentId);
-    if (normalized === undefined) {
-      warnings.push(`line ${lineNo}: invalid legacy plan.revision record skipped`);
-      continue;
-    }
-    records.push({
-      lineNo,
-      data: fromPersistentWireRecord(normalized as WireRecord) as AgentRecord,
-      raw,
-    });
-  }
+    },
+    onCorruptLine: (lineNo) => {
+      sawAnyLine = true;
+      warnings.push(`line ${lineNo}: malformed or corrupt wire record skipped`);
+    },
+    onRecord: (raw, lineNo, _byteOffset, prepared) => {
+      sawAnyLine = true;
+      if (!sawFirstRecord) {
+        sawFirstRecord = true;
+        if (raw.type === 'metadata') {
+          metadata = {
+            protocolVersion: String(raw['protocol_version']),
+            createdAt: Number(raw['created_at']),
+          };
+          return;
+        }
+        warnings.push(
+          `line ${lineNo}: missing metadata header — assuming protocol_version "${HEADERLESS_PROTOCOL_VERSION}"`,
+        );
+        metadata = { protocolVersion: HEADERLESS_PROTOCOL_VERSION, createdAt: 0 };
+      }
+      const normalized = normalizeDiagnosticRecord(prepared, agentId);
+      if (normalized === undefined) {
+        warnings.push(`line ${lineNo}: invalid legacy plan.revision record skipped`);
+        return;
+      }
+      records.push({
+        lineNo,
+        data: normalized,
+        raw,
+      });
+    },
+  });
+
   if (metadata === null) {
-    throw new Error('Wire file is empty (no metadata)');
+    if (!sawAnyLine) throw new Error('Wire file is empty (no metadata)');
+    throw new Error('Wire file is missing a valid metadata header');
   }
-  return { metadata, records, warnings };
+  return {
+    metadata,
+    records,
+    warnings,
+    frames: decoded.frames,
+    degraded: decoded.degraded === true,
+  };
 }
 
-function normalizePlanRevisionRecord(
-  record: Record<string, unknown>,
+function normalizeDiagnosticRecord(
+  record: Record<string, unknown> & { type: string },
   agentId: string,
-): Record<string, unknown> | undefined {
-  if (record['type'] !== 'plan.revision' || 'key' in record) return record;
-  const legacyPath = record['path'];
-  if (typeof legacyPath !== 'string') return undefined;
-  const key = extractLegacyPlanRevisionKey(legacyPath, agentId);
-  if (key === undefined) return undefined;
-  const { path: _path, ...rest } = record;
-  return { ...rest, key };
-}
-
-function isObject(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
+): AgentRecord | undefined {
+  let data: Record<string, unknown> & { type: string } = record;
+  if (data.type === 'plan.revision' && !('key' in data)) {
+    const legacyPath = data['path'];
+    if (typeof legacyPath !== 'string') return undefined;
+    const key = extractLegacyPlanRevisionKey(legacyPath, agentId);
+    if (key === undefined) return undefined;
+    const { path: _path, ...rest } = data;
+    data = { ...rest, key } as Record<string, unknown> & { type: string };
+  }
+  return data as unknown as AgentRecord;
 }

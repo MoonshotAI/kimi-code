@@ -39,6 +39,10 @@ test('reads a reply from the side lane', async ({ model }) => {
 
 这两条断言分别检查 SDK 读到的回复和假模型收到的请求。这个请求没有工具，也没有 Kimi 的客户端元数据，所以走 `side`。如果把 `say('hello')` 排进 `model.script()`，SDK 会收到 `side` 的默认回复 `OK`，主通道的步骤会被留在队列。夹具会在用例结束时调用 `verify()` 并关闭模型。[两个通道的对照用例](../test/model.test.ts#L154)
 
+## 默认像真实的 Kimi 模型那样回答
+
+接到产品的测试（`fakeModelConfig(model)`、`startKap`、E2E 场景）默认用 `k3.1-pro`：100 万窗口、始终思考、能看图和视频、按需加载工具。请求里的模型名是 Kimi 的模型时，假模型按录下的真实样子回答：先思考再说话，分段的长短和这个模型一致，用量带思考和缓存命中的 token。剧本没写思考时会补一小段，它不算进挂起和分段的计数。上面的例子请求 `testkit-model`，不是 Kimi 的模型，所以剧本写什么就回什么。[和录音逐条比对的用例](../test/kimi-answers.test.ts) · [完整规则](../README.md#answers-of-a-kimi-model)
+
 ## 按模型请求安排脚本
 
 每个通道（lane）都有自己的队列，按请求到达顺序取出一步。同一用户回合可能产生多次模型请求，步数取决于要观察的行为。
@@ -95,7 +99,7 @@ test('reads a reply from the side lane', async ({ model }) => {
 
 ## 检查 prompt 缓存前缀
 
-服务端只能复用请求开头那段与之前请求完全相同的内容。假模型按服务端缓存的顺序把每个请求切成段（模型、思考参数与结构化输出的 schema，system，tools，messages），记在 `model.promptCache()` 里：每个请求复用了多少估算 token、复用自哪个请求、主通道和压缩请求比上一个主请求在哪一段变了。这项检查默认开启，没有声明过的断点会让 `verify()` 失败，`checkPromptCache: false` 可以关掉。创建模型时传 `reportCachedTokens: true`，没写 usage 的步骤会把复用的 token 作为缓存读数报给客户端。
+服务端只能复用请求开头那段与之前请求完全相同的内容。假模型按服务端缓存的顺序把每个请求切成段（模型、思考参数与结构化输出的 schema，system，tools，messages），记在 `model.promptCache()` 里：每个请求复用了多少估算 token、复用自哪个请求、主通道和压缩请求比上一个主请求在哪一段变了。这项检查默认开启，没有声明过的断点会让 `verify()` 失败，`checkPromptCache: false` 可以关掉。Kimi 的模型在没写 usage 的步骤里会把复用的 token 作为缓存读数报给客户端，别的模型要在创建时传 `reportCachedTokens: true`。
 
 ```ts
 import { say } from '@moonshot-ai/testkit/model';

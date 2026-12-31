@@ -1,4 +1,5 @@
 import {
+  type ClientConfigRequestFailure,
   type ClientConfigRequestResult,
   KIMI_CODE_PROVIDER_NAME,
   OAuthUnauthorizedError,
@@ -41,6 +42,7 @@ interface Dependencies {
   readonly providers: IProviderCatalogService;
   readonly telemetry: ITelemetryService;
   readonly log: ILogService;
+  readonly pendingBatches: Set<PendingBatch>;
 }
 
 interface ManagedKimiCodeAuth {
@@ -49,9 +51,17 @@ interface ManagedKimiCodeAuth {
   readonly slotKey: string;
 }
 
+interface PendingBatch {
+  readonly slotKey: string;
+  readonly accessToken: string;
+  readonly readers: Map<AbortSignal, string>;
+  readonly controller: AbortController;
+  readonly response: Promise<{ result: ClientConfigRequestResult; batched: boolean }>;
+}
+
 type FetchOutcome<T> =
   | { readonly kind: 'success'; readonly config: T }
-  | { readonly kind: 'http_error' | 'timeout' | 'network_error' | 'invalid_schema' };
+  | { readonly kind: ClientConfigRequestFailure | 'missing'; readonly status?: number };
 
 export class KimiCodeClientConfigService implements IKimiCodeClientConfigService {
   declare readonly _serviceBrand: undefined;
@@ -67,7 +77,7 @@ export class KimiCodeClientConfigService implements IKimiCodeClientConfigService
     @ITelemetryService telemetry: ITelemetryService,
     @ILogService log: ILogService,
   ) {
-    this.deps = { bootstrap, config, oauth, toolkit, providers, telemetry, log };
+    this.deps = { bootstrap, config, oauth, toolkit, providers, telemetry, log, pendingBatches: new Set() };
   }
 
   async fetch(names: readonly string[]): Promise<ClientConfigRequestResult> {
@@ -194,20 +204,18 @@ class TrackedClientConfig<T> extends Disposable implements KimiCodeClientConfig<
       if (this.inFlight !== controller || !isBusiness) return;
     }
     const startedAt = Date.now();
-    const outcome = await fetchClientConfig(this.options, {
-      baseUrl: auth.baseUrl,
-      accessToken,
-      headers: bootstrap.args.requestHeaders,
-      signal,
-    });
+    const outcome = await fetchClientConfig(this.deps, this.options, auth, accessToken, signal);
     if (this.inFlight !== controller) return;
     telemetry.track2('client_config_refresh', {
       name: this.options.name,
       outcome: outcome.kind,
+      ...(outcome.kind !== 'success' && outcome.status !== undefined
+        ? { status: outcome.status }
+        : {}),
       duration_ms: Date.now() - startedAt,
     });
     if (outcome.kind !== 'success') {
-      this.warn(outcome.kind);
+      if (outcome.kind !== 'missing') this.warn(outcome.kind);
       return;
     }
     if (
@@ -282,23 +290,72 @@ async function isBusinessWorkspace(
   return workspaceKindOf(identity) === 'business';
 }
 
+function pendingBatch(deps: Dependencies, auth: ManagedKimiCodeAuth, accessToken: string): PendingBatch {
+  for (const batch of deps.pendingBatches) {
+    if (batch.slotKey === auth.slotKey && batch.accessToken === accessToken) return batch;
+  }
+
+  const readers = new Map<AbortSignal, string>();
+  const controller = new AbortController();
+  const batch: PendingBatch = {
+    slotKey: auth.slotKey,
+    accessToken,
+    readers,
+    controller,
+    // Collect ready readers for one microtask, without waiting for workspace discovery.
+    response: Promise.resolve().then(async () => {
+      deps.pendingBatches.delete(batch);
+      const names = new Set<string>();
+      for (const [signal, name] of readers) {
+        if (!signal.aborted) names.add(name);
+      }
+      const result = await requestClientConfigs(auth.baseUrl, [...names], {
+        accessToken,
+        headers: deps.bootstrap.args.requestHeaders,
+        signal: controller.signal,
+        timeoutMs: FETCH_TIMEOUT_MS,
+      });
+      return { result, batched: names.size > 1 };
+    }),
+  };
+  deps.pendingBatches.add(batch);
+  return batch;
+}
+
 async function fetchClientConfig<T>(
+  deps: Dependencies,
   options: KimiCodeClientConfigOptions<T>,
-  request: {
-    readonly baseUrl: string;
-    readonly accessToken: string;
-    readonly headers: Readonly<Record<string, string>> | undefined;
-    readonly signal: AbortSignal;
-  },
+  auth: ManagedKimiCodeAuth,
+  accessToken: string,
+  signal: AbortSignal,
 ): Promise<FetchOutcome<T>> {
-  const result = await requestClientConfigs(request.baseUrl, [options.name], {
-    accessToken: request.accessToken,
-    headers: request.headers,
-    signal: request.signal,
-    timeoutMs: FETCH_TIMEOUT_MS,
-  });
-  if (!result.ok) return { kind: result.kind };
-  if (!Object.hasOwn(result.configs, options.name)) return { kind: 'invalid_schema' };
-  const parsed = options.schema.safeParse(result.configs[options.name]);
-  return parsed.success ? { kind: 'success', config: parsed.data } : { kind: 'invalid_schema' };
+  if (signal.aborted) return { kind: 'timeout' };
+  const batch = pendingBatch(deps, auth, accessToken);
+  batch.readers.set(signal, options.name);
+  try {
+    let { result, batched } = await abortable(batch.response, signal);
+    // Older deployments may serve only the single-config endpoint.
+    if (batched && !result.ok && (result.status === 404 || result.status === 405 || result.status === 501)) {
+      signal.throwIfAborted();
+      result = await requestClientConfigs(auth.baseUrl, [options.name], {
+        accessToken,
+        headers: deps.bootstrap.args.requestHeaders,
+        signal,
+        timeoutMs: FETCH_TIMEOUT_MS,
+      });
+      batched = false;
+    }
+    if (!result.ok) return { kind: result.kind, status: result.status };
+    if (!Object.hasOwn(result.configs, options.name)) {
+      return { kind: batched ? 'missing' : 'invalid_schema' };
+    }
+    const parsed = options.schema.safeParse(result.configs[options.name]);
+    return parsed.success ? { kind: 'success', config: parsed.data } : { kind: 'invalid_schema' };
+  } catch (error) {
+    if (signal.aborted) return { kind: 'timeout' };
+    throw error;
+  } finally {
+    batch.readers.delete(signal);
+    if (signal.aborted && batch.readers.size === 0) batch.controller.abort(signal.reason);
+  }
 }

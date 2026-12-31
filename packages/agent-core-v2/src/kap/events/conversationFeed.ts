@@ -1,32 +1,24 @@
-import { CompactionCancelled, FullCompactionBegin, FullCompactionCancel, FullCompactionComplete } from '#/features/compaction/compactionOps';
+import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { Error2, ErrorCodes } from '#/errors';
 import { IAgentBlobService } from '#/agent/blob/agentBlobService';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';
-import { IEventDispatcher, type DurableAgentRuntimeParticipant } from '#/state/eventDispatcher';
+import { IEventDispatcher } from '#/state/eventDispatcher';
 import { ILogService } from '#/_base/log/log';
-import { InteractionRequestEvent, InteractionResolvedEvent } from '#/features/interaction/interactionOps';
-import { PromptCompleted } from '#/agent/prompt/promptEvents';
-import { retryErrorFields } from '#/_base/utils/retry';
-import { SubagentSpawned } from '#/features/subagent/session/mirrorAgentRun';
-import { onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
+import type { Event2Class } from '#/app/event/event2';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import type { IDisposable } from '#/_base/di/lifecycle';
 import {
-  ContextAppendLoopEvent,
-  ContextAppendMessage,
-  ContextApplyCompaction,
-  ContextClear,
-  ContextUndo,
-} from '#/agent/contextMemory/contextEvents';
-import { LlmToolsSnapshot } from '#/agent/loop/llmRequestOps';
-import { TurnCancel, TurnEnded, TurnPrompt, TurnSteer } from '#/agent/loop/turnOps';
-import { AgentErrorEvent } from '#/features/mcp/agent/mcpEvents';
-import { ConfigUpdate, ProfileBind, WarningIssued } from '#/agent/profile/profileOps';
-import { TaskStarted } from '#/features/task/agent/taskOps';
-import { ToolUpdated } from '#/agent/toolExecutor/toolExecutorEvents';
-import { isMediaPart, type StreamedMessagePart } from '@moonshot-ai/core/llm/message';
+  TURN_ATTRIBUTION_SETTLED_TYPE,
+  type CanonicalEvent,
+  type CanonicalReplayFrame,
+  type LlmPartSealedFrame,
+  type StepObservedFrame,
+} from '#/wire/v1x/index';
+import { isMediaPart, type ContentPart, type StreamedMessagePart } from '@moonshot-ai/core/llm/message';
+import type { LlmTiming } from '@moonshot-ai/core/llm/response';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 
 import type {
@@ -43,18 +35,17 @@ import type {
   TurnsFailedMessage,
   TurnsMessage,
 } from '../protocol/conversation';
+import { isCrashedTurnEnd } from './canonicalFrames';
 import {
-  applyConversationRecord,
-  clearConversationRetry,
   createConversationState,
+  reduceConversationFrame,
   settleOrphanTurns,
-  withConversationRetry,
   type ConversationFork,
   type ConversationState,
   type FeedbackTurnAttribution,
   type RunningWork,
 } from './conversationFold';
-import { isoTime, mediaPartOf, mediaTypeOf, mediaUrlOf, retryStateOf } from './conversationItems';
+import { isoTime, mediaPartOf, mediaTypeOf, mediaUrlOf } from './conversationItems';
 import {
   withModelContext,
   type DebugConversationItem,
@@ -110,28 +101,27 @@ interface LiveTool {
   readonly outputOffset: number;
 }
 
-const RECORD_EVENTS = [
-  TurnPrompt,
-  ContextAppendMessage,
-  ContextAppendLoopEvent,
-  TurnSteer,
-  TurnCancel,
-  TurnEnded,
-  PromptCompleted,
-  InteractionRequestEvent,
-  InteractionResolvedEvent,
-  SubagentSpawned,
-  TaskStarted,
-  FullCompactionBegin,
-  ContextApplyCompaction,
-  FullCompactionComplete,
-  FullCompactionCancel,
-  ContextClear,
-  ContextUndo,
-  ProfileBind,
-  ConfigUpdate,
-  LlmToolsSnapshot,
-];
+interface OpenLivePart {
+  readonly turnId: number;
+  readonly step: number;
+  readonly stepId: string;
+  readonly block: number;
+  readonly startedAt: number;
+  endedAt: number;
+  readonly kind: 'text' | 'think';
+  text: string;
+  hidden?: boolean;
+}
+
+const NON_OBSERVABLE_DOMAIN_EVENTS = [
+  'interaction.request',
+  'interaction.resolved',
+  'profile.bind',
+  'config.update',
+  'llm.tools_snapshot',
+  'context.apply_compaction',
+  'full_compaction.cancel',
+] as const;
 
 const BLOBREF_PREFIX = 'blobref:';
 const PAGE_BYTES = 1024 * 1024;
@@ -159,6 +149,11 @@ export class ConversationFeed implements IDisposable {
   private readonly tools = new Map<string, LiveTool>();
   private readonly listeners = new Set<FeedSubscriber>();
   private readonly disposables: IDisposable[] = [];
+  private liveSeq = 0;
+  private readonly openParts = new Map<string, OpenLivePart>();
+  private readonly liveStepIds = new Map<string, string>();
+  private readonly liveStepTimings = new Map<string, LlmTiming>();
+  private readonly liveStepRequests = new Map<string, { protocol?: string; model?: string; thinkingEffort?: string }>();
   private undoQueue: Promise<unknown> = Promise.resolve();
   readonly ready: Promise<ConversationFeed>;
 
@@ -197,18 +192,22 @@ export class ConversationFeed implements IDisposable {
     );
     if (replyIndex === -1) return undefined;
     const saved = this.state.feedbackAttribution.get(turnId);
+    const liveModelSteps = turn.turn_number === undefined
+      ? undefined
+      : this.handle.accessor.get(ISessionRequestAttributionService).turnSummary(this.handle.id, turn.turn_number)?.modelSteps;
+    const modelSteps = liveModelSteps ?? saved?.modelSteps;
     const stepIndex = turn.items[replyIndex]?.step_index;
-    const step = saved?.modelSteps?.find(entry => entry.step === stepIndex && entry.role === 'step');
+    const step = modelSteps?.find(entry => entry.step === stepIndex && entry.role === 'step');
     if (step !== undefined) return {
       requestId: step.requestId,
       replyModel: step,
-      modelSteps: saved?.modelSteps?.filter(entry => entry.step <= step.step),
+      modelSteps: modelSteps?.filter(entry => entry.step <= step.step),
     };
     const lastStep = this.state.steps[turnId]?.at(-1);
     const finalRequest = lastStep === undefined
       ? turn.outcome === 'completed' && replyIndex === turn.items.length - 1
       : lastStep.index === stepIndex;
-    if (!finalRequest || saved?.modelSteps !== undefined) return {};
+    if (!finalRequest || modelSteps !== undefined) return {};
     const lastReplyIndex = turn.items.findLastIndex(item =>
       (item.type === 'assistant_message' && item.text.trim().length > 0) || (item.type === 'user_message' && item.placement === 'steer'),
     );
@@ -284,7 +283,7 @@ export class ConversationFeed implements IDisposable {
   }
 
   flushPending(): void {
-    if (this.flushQueued) this.flush();
+    this.flush();
   }
 
   dispose(): void {
@@ -295,74 +294,367 @@ export class ConversationFeed implements IDisposable {
     this.listeners.clear();
     this.live.clear();
     this.tools.clear();
+    this.openParts.clear();
+    this.liveStepIds.clear();
+    this.liveStepTimings.clear();
+    this.liveStepRequests.clear();
   }
 
   private async start(): Promise<void> {
     const bus = this.handle.accessor.get(IEventBus);
-    this.disposables.push(
-      onCoreLoopEvent(bus, 'llm.delta.part', (event) => {
-        this.onStreamPart(event.turnId, event.block, event.part);
-      }),
-      bus.subscribe(ToolUpdated, (event) => {
-        this.onToolUpdated(event);
-      }),
-      onCoreLoopEvent(bus, 'llm.retry', (event) => {
-        this.onLlmRetry(event);
-      }),
-      onCoreLoopEvent(bus, 'llm.requested', (event) => {
-        if (this.beforeReplay !== undefined || !this.started) return;
-        const cleared = clearConversationRetry(this.state, event.turnId);
-        if (cleared !== this.state) this.commit(cleared);
-      }),
-      bus.subscribe(WarningIssued, (event) => {
-        this.notify({ level: 'warning', title: event.message, code: event.code });
-      }),
-      bus.subscribe(AgentErrorEvent, (event) => {
-        this.notify(errorNotice(event));
-      }),
-      bus.subscribe(CompactionCancelled, () => {
-        this.notify(COMPACTION_CANCELLED_NOTICE);
-      }),
-    );
     const dispatcher = this.handle.accessor.get(IEventDispatcher);
-    const participant: DurableAgentRuntimeParticipant<ConversationState> = {
-      id: 'kap.conversation',
-      events: RECORD_EVENTS,
-      undoable: true,
-      transition: (draft, event) => {
-        applyConversationRecord(draft, event.serialize());
-      },
-      onWillReplay: () => {
-        this.willReplay();
-      },
-      onDidReplay: (state, { ok }) => {
-        this.didReplay(state, ok);
-      },
-      getState: () => this.state,
-      commit: (next) => {
-        this.commit(next);
-      },
-    };
-    await new Promise<void>((resolve, reject) => {
-      this.firstReplay = (ok) => {
-        if (ok) resolve();
-        else reject(new Error(`agent ${this.handle.id} failed to restore its conversation`));
-      };
-      try {
-        this.disposables.push(dispatcher.attach(participant), {
-          dispose: () => {
-            reject(new Error(`agent ${this.handle.id} closed before its conversation was restored`));
-          },
-        });
-      } catch (error) {
-        this.firstReplay = undefined;
-        reject(error instanceof Error ? error : new Error(String(error)));
+    const loopService = this.handle.accessor.get(IAgentLoopService);
+    const pending: unknown[] = [];
+    let buffering = true;
+    const receive = (event: unknown): void => {
+      if (buffering) {
+        pending.push(event);
+        return;
       }
+      this.onBusEvent(event);
+    };
+    this.disposables.push(bus.subscribe(receive));
+    for (const type of NON_OBSERVABLE_DOMAIN_EVENTS) {
+      const descriptor = { type, durable: true } as unknown as Event2Class;
+      this.disposables.push(dispatcher.onDidCommit(descriptor, receive));
+    }
+    try {
+      this.rebuildState(loopService.restoredFrames());
+      this.sent = this.state.turns;
+      this.sentDebug = this.debugTurnsOf(this.state);
+      this.sentSnapshot = this.state.modelContextSnapshot;
+      this.started = true;
+      buffering = false;
+      for (const event of pending.splice(0)) this.onBusEvent(event);
+    } catch (error) {
+      throw new Error(`agent ${this.handle.id} failed to restore its conversation`, { cause: error });
+    } finally {
+      buffering = false;
+    }
+  }
+
+  private rebuildState(frames: readonly CanonicalReplayFrame[]): void {
+    const fork = this.state.fork;
+    const debug = this.state.debug;
+    const baseline = createConversationState(this.handle.id, fork, debug);
+    const loopService = this.handle.accessor.get(IAgentLoopService);
+    for (const [index, frame] of frames.entries()) {
+      if (isCrashedTurnEnd(frame) && !frames.slice(index + 1).some((later) => later.event.type === 'turn.started')) {
+        baseline.recordsTurnEnds = true;
+        continue;
+      }
+      const event = frame.event as { readonly type: string; readonly turnId?: unknown; readonly outcome?: { readonly type?: string } };
+      const persistedError = event.type === 'turn.ended' &&
+        (event.outcome?.type === 'blocked' || event.outcome?.type === 'failed') &&
+        typeof event.turnId === 'number'
+        ? loopService.restoredTurnError(event.turnId)
+        : undefined;
+      reduceConversationFrame(baseline, frame, persistedError);
+    }
+    this.openParts.clear();
+    this.liveStepIds.clear();
+    this.liveStepTimings.clear();
+    this.liveStepRequests.clear();
+    this.beforeReplay = undefined;
+    this.state = settleOrphanTurns(baseline, this.runningWork());
+  }
+
+  private onBusEvent(raw: unknown): void {
+    if (this.disposed || raw === null || typeof raw !== 'object') return;
+    if (raw instanceof AgentLoopEvent) {
+      this.onLoopEnvelope(raw);
+      return;
+    }
+    if (this.beforeReplay !== undefined) return;
+    const event = raw as { readonly type?: unknown; readonly time?: unknown } & Record<string, unknown>;
+    const eventTime = typeof event.time === 'number' ? event.time : Date.now();
+    switch (event.type) {
+      case 'context.undone':
+        this.rebuildFromRestored();
+        return;
+      case 'interaction.request':
+      case 'interaction.resolved':
+      case 'subagent.spawned':
+      case 'task.started':
+      case 'config.update':
+      case 'profile.bind':
+      case 'llm.tools_snapshot':
+      case 'prompt.completed':
+      case 'prompt.aborted':
+        this.applyCanonical(event as unknown as CanonicalEvent, eventTime);
+        return;
+      case 'compaction.started':
+        this.applyCanonical({
+          type: 'compaction.started',
+          agentId: typeof event['agentId'] === 'string' ? event['agentId'] : this.handle.id,
+          trigger: event['trigger'] === 'manual' ? 'manual' : 'auto',
+          ...(typeof event['instruction'] === 'string' ? { instruction: event['instruction'] } : {}),
+        }, eventTime);
+        return;
+      case 'context.apply_compaction': {
+        const { type: _type, agentId: _agentId, time: _time, messages: _messages, ...result } = event;
+        this.applyCanonical({
+          type: 'compaction.completed',
+          agentId: typeof event['agentId'] === 'string' ? event['agentId'] : this.handle.id,
+          result: result as never,
+        }, eventTime);
+        return;
+      }
+      case 'full_compaction.cancel':
+        this.applyCanonical({
+          type: 'compaction.cancelled',
+          agentId: typeof event['agentId'] === 'string' ? event['agentId'] : this.handle.id,
+          ...(event['error'] === undefined ? {} : { error: event['error'] }),
+        });
+        return;
+      case 'compaction.cancelled':
+        this.notify(COMPACTION_CANCELLED_NOTICE);
+        return;
+      case 'warning':
+        if (typeof event['message'] === 'string') {
+          this.notify({
+            level: 'warning',
+            title: event['message'],
+            ...(typeof event['code'] === 'string' ? { code: event['code'] } : {}),
+          });
+        }
+        return;
+      case 'error':
+        if (typeof event['message'] === 'string' && typeof event['code'] === 'string') {
+          this.notify(errorNotice(event as unknown as Parameters<typeof errorNotice>[0]));
+        }
+        return;
+      default:
+        return;
+    }
+  }
+
+  private onLoopEnvelope(envelope: AgentLoopEvent): void {
+    if (this.beforeReplay !== undefined) return;
+    const { event, turn } = envelope;
+    const now = envelope.time;
+    const rawType: string = event.type;
+    if (rawType === 'llm.part_sealed') {
+      const sealed = event as unknown as LlmPartSealedFrame;
+      this.openParts.delete(`${sealed.turnId}:${sealed.step}:${sealed.block}`);
+      this.applyCanonical(sealed, now);
+      return;
+    }
+    if (rawType === 'step.observed' || rawType === 'session.turn_attribution_settled') {
+      this.applyCanonical(event as unknown as CanonicalEvent, now);
+      return;
+    }
+    switch (event.type) {
+      case 'turn.started':
+      case 'turn.resumed':
+        this.applyCanonical({
+          ...event,
+          promptIds: event.promptIds.length > 0 ? event.promptIds : (turn?.promptIds ?? []),
+        });
+        return;
+      case 'step.started':
+        this.liveStepIds.set(`${event.turnId}:${event.step}`, event.stepId);
+        this.applyCanonical(event, now);
+        return;
+      case 'llm.delta.part':
+        this.trackStreamPart(event, now);
+        if (this.liveTarget(event.turnId)?.turn.retry?.delay_ms === 0) this.applyCanonical(event, now);
+        this.onStreamPart(event.turnId, event.block, event.part);
+        return;
+      case 'llm.delta.timing': {
+        const { type: _type, turnId: _turnId, step: _step, ...timing } = event;
+        this.liveStepTimings.set(`${event.turnId}:${event.step}`, { ...this.liveStepTimings.get(`${event.turnId}:${event.step}`), ...timing });
+        return;
+      }
+      case 'llm.started':
+        this.alignStepStart(event.turnId, event.step, now);
+        return;
+      case 'llm.requested':
+        this.liveStepRequests.set(`${event.turnId}:${event.step}`, {
+          protocol: event.provider,
+          model: event.model,
+          ...(event.thinkingEffort === undefined ? {} : { thinkingEffort: event.thinkingEffort }),
+        });
+        this.applyCanonical(event, now);
+        return;
+      case 'llm.retry':
+        this.onLlmRetry(event);
+        return;
+      case 'llm.ended':
+      case 'context.settled':
+        this.applyCanonical(event, now);
+        return;
+      case 'message.appended':
+        this.applyCanonical(event, now);
+        if (event.source === 'llm') this.sealParts(event.turnId, event.step, now);
+        return;
+      case 'tool.started':
+        this.sealParts(event.turnId, event.step, now);
+        this.applyCanonical(event, now);
+        return;
+      case 'tool.delta':
+        this.onToolDelta(event);
+        return;
+      case 'tool.ended':
+        this.applyCanonical(event, now);
+        return;
+      case 'step.ended':
+        this.sealParts(event.turnId, event.step, now);
+        this.emitStepObserved(event.turnId, event.step, now);
+        this.applyCanonical(event, now);
+        this.liveStepIds.delete(`${event.turnId}:${event.step}`);
+        this.liveStepTimings.delete(`${event.turnId}:${event.step}`);
+        this.liveStepRequests.delete(`${event.turnId}:${event.step}`);
+        return;
+      case 'turn.ended': {
+        this.sealTurnParts(event.turnId, now);
+        const attribution = this.handle.accessor.get(ISessionRequestAttributionService);
+        const summary = attribution.turnSummary(envelope.agentId, event.turnId);
+        if (summary !== undefined && (summary.requestId !== undefined || summary.replyModel !== undefined || summary.modelSteps !== undefined)) {
+          this.applyCanonical({
+            type: TURN_ATTRIBUTION_SETTLED_TYPE,
+            agentId: envelope.agentId,
+            turnId: event.turnId,
+            ...(summary.requestId === undefined ? {} : { requestId: summary.requestId }),
+            ...(summary.replyModel === undefined ? {} : { replyModel: summary.replyModel }),
+            ...(summary.modelSteps === undefined ? {} : { modelSteps: summary.modelSteps }),
+          } as CanonicalEvent, now);
+        }
+        this.applyCanonical({
+          ...event,
+          promptIds: turn?.promptIds ?? [],
+        } as CanonicalEvent, now);
+        return;
+      }
+      case 'context.rejected':
+      case 'hook.failed':
+      case 'llm.delta.finish':
+      case 'llm.delta.message_id':
+      case 'llm.delta.request_id':
+      case 'llm.delta.response_header':
+      case 'llm.delta.tool_call_end':
+      case 'llm.delta.usage':
+      case 'llm.notice':
+      case 'prompt.canceled':
+      case 'prompt.notified':
+      case 'prompt.reminded':
+      case 'prompt.steered':
+      case 'prompt.submitted':
+      case 'system_prompt.settled':
+      case 'tool.async_ended':
+      case 'tools.settled':
+        return;
+    }
+  }
+
+  private trackStreamPart(
+    event: Extract<LoopEmitted, { type: 'llm.delta.part' }>,
+    now: number,
+  ): void {
+    if (event.part.type !== 'text' && event.part.type !== 'think') return;
+    if (event.part.type === 'think' && event.part.hidden === true) return;
+    const block = event.block ?? 0;
+    const key = `${event.turnId}:${event.step}:${block}`;
+    const existing = this.openParts.get(key);
+    const delta = event.part.type === 'text' ? event.part.text : event.part.think;
+    if (existing !== undefined) {
+      existing.text += delta;
+      existing.endedAt = now;
+      return;
+    }
+    const stepId = this.liveStepIds.get(`${event.turnId}:${event.step}`) ?? `step-${event.turnId}-${event.step}`;
+    this.openParts.set(key, {
+      turnId: event.turnId,
+      step: event.step,
+      stepId,
+      block,
+      startedAt: now,
+      endedAt: now,
+      kind: event.part.type,
+      text: delta,
+      ...(event.part.type === 'think' ? { hidden: event.part.hidden } : {}),
     });
-    this.sent = this.state.turns;
-    this.sentDebug = this.debugTurnsOf(this.state);
-    this.sentSnapshot = this.state.modelContextSnapshot;
-    this.started = true;
+  }
+
+  private sealParts(turnId: number, step: number | undefined, now: number): void {
+    for (const [key, part] of Array.from(this.openParts)) {
+      if (part.turnId !== turnId || (step !== undefined && part.step !== step)) continue;
+      this.openParts.delete(key);
+      if (part.text.length === 0) continue;
+      const content: ContentPart = part.kind === 'text'
+        ? { type: 'text', text: part.text }
+        : { type: 'think', think: part.text, ...(part.hidden === undefined ? {} : { hidden: part.hidden }) };
+      const sealed: LlmPartSealedFrame = {
+        type: 'llm.part_sealed',
+        turnId: part.turnId,
+        step: part.step,
+        stepId: part.stepId,
+        block: part.block,
+        part: content,
+        startedAt: part.startedAt,
+        durationMs: Math.max(0, part.endedAt - part.startedAt),
+      };
+      this.applyCanonical(sealed, now);
+    }
+  }
+
+  private sealTurnParts(turnId: number, now: number): void {
+    this.sealParts(turnId, undefined, now);
+  }
+
+  private alignStepStart(turnNumber: number, stepIndex: number, time: number): void {
+    const turn = this.state.turns.findLast((candidate) => candidate.turn_number === turnNumber && candidate.status === 'running');
+    const steps = turn === undefined ? undefined : this.state.steps[turn.turn_id];
+    const step = steps?.at(-1);
+    if (turn === undefined || steps === undefined || step === undefined || step.ended || step.index !== stepIndex || step.startedAt === time) return;
+    const next = this.mutableStateFor({ type: 'step.started', turnId: turnNumber, step: stepIndex, stepId: step.id });
+    const nextSteps = next.steps[turn.turn_id]!;
+    nextSteps[nextSteps.length - 1] = { ...step, startedAt: time };
+    this.commit(next);
+  }
+
+  private emitStepObserved(turnId: number, step: number, now: number): void {
+    const key = `${turnId}:${step}`;
+    const stepId = this.liveStepIds.get(key);
+    if (stepId === undefined) return;
+    const attribution = this.handle.accessor.get(ISessionRequestAttributionService);
+    const modelStep = attribution.modelStep(this.handle.id, turnId, step);
+    const requested = this.liveStepRequests.get(key);
+    const timing = this.liveStepTimings.get(key);
+    if (modelStep === undefined && requested === undefined && timing === undefined) return;
+    const provider = modelStep?.providerName ?? modelStep?.provider;
+    const protocol = modelStep?.provider ?? requested?.protocol;
+    const model = requested?.model ?? modelStep?.model;
+    const thinkingEffort = modelStep?.thinkingEffort ?? requested?.thinkingEffort;
+    const observed: StepObservedFrame = {
+      type: 'step.observed',
+      turnId,
+      step,
+      stepId,
+      ...(provider === undefined ? {} : { provider }),
+      ...(protocol === undefined ? {} : { protocol }),
+      ...(model === undefined ? {} : { model }),
+      ...(thinkingEffort === undefined ? {} : { thinkingEffort }),
+      ...(timing === undefined ? {} : { timing }),
+    };
+    this.applyCanonical(observed, now);
+  }
+
+  private rebuildFromRestored(): void {
+    this.willReplay();
+    try {
+      const frames = this.handle.accessor.get(IAgentLoopService).restoredFrames();
+      this.rebuildState(frames);
+    } catch (error) {
+      const kept = this.beforeReplay;
+      this.beforeReplay = undefined;
+      if (kept !== undefined) this.state = settleOrphanTurns(kept, this.runningWork());
+      this.handle.accessor.get(ILogService).warn('conversation rebuild from restored frames failed', {
+        agentId: this.handle.id,
+        error,
+      });
+    }
+    if (this.started) this.flush();
   }
 
   private willReplay(): void {
@@ -371,27 +663,60 @@ export class ConversationFeed implements IDisposable {
     this.tools.clear();
   }
 
-  private didReplay(replayed: ConversationState, ok: boolean): void {
-    const kept = ok ? undefined : this.beforeReplay;
-    this.beforeReplay = undefined;
-    this.state = settleOrphanTurns(kept ?? replayed, this.runningWork());
-    if (this.started) this.flush();
-    this.firstReplay?.(ok);
-    this.firstReplay = undefined;
-  }
-
   private runningWork(): RunningWork {
     const loop = this.handle.accessor.get(IAgentLoopService).snapshot();
     return { turnNumber: loop.state === 'running' ? loop.activeTurnId : undefined };
   }
 
+  private applyCanonical(event: CanonicalEvent, time = Date.now()): void {
+    if (this.beforeReplay !== undefined) return;
+    const next = this.mutableStateFor(event);
+    reduceConversationFrame(next, { seq: ++this.liveSeq, time, event });
+    this.commit(next);
+  }
+
+  private mutableStateFor(event: CanonicalEvent): ConversationState {
+    const current = this.state;
+    const next: ConversationState = {
+      ...current,
+      turns: [...current.turns],
+      feedbackAttribution: new Map(current.feedbackAttribution),
+      steps: { ...current.steps },
+      tools: { ...current.tools },
+      interactions: { ...current.interactions },
+      anchors: [...current.anchors],
+      implicitlyEnded: { ...current.implicitlyEnded },
+      provisionalEnds: { ...current.provisionalEnds },
+      promptTurnNumbers: new Map(current.promptTurnNumbers),
+      stepParts: { ...current.stepParts },
+      stepNextBlock: { ...current.stepNextBlock },
+      stepIds: { ...current.stepIds },
+      stepSettlements: { ...current.stepSettlements },
+      stepObserved: { ...current.stepObserved },
+      modelContext: { ...current.modelContext },
+      pendingModelContext: [...current.pendingModelContext],
+    };
+    const eventTurnId = 'turnId' in event && typeof event.turnId === 'number' ? event.turnId : undefined;
+    const pendingTurnNumber = current.pendingPrompt?.turnNumber;
+    const openId = current.openTurnId;
+    next.turns = next.turns.map((turn, index) => {
+      const targeted = turn.turn_id === openId ||
+        (eventTurnId !== undefined && turn.turn_number === eventTurnId) ||
+        (pendingTurnNumber !== undefined && turn.turn_number === pendingTurnNumber) ||
+        index === next.turns.length - 1;
+      if (!targeted) return turn;
+      const cloned = { ...turn, items: turn.items.map((item) => ({ ...item })), steps: [...turn.steps] };
+      if (current.steps[turn.turn_id] !== undefined) next.steps[turn.turn_id] = [...current.steps[turn.turn_id]!];
+      if (current.modelContext[turn.turn_id] !== undefined) next.modelContext[turn.turn_id] = [...current.modelContext[turn.turn_id]!];
+      return cloned;
+    });
+    return next;
+  }
+
   private commit(next: ConversationState): void {
     this.state = next;
-    if (!this.started || this.beforeReplay !== undefined || this.flushQueued) return;
-    this.flushQueued = true;
-    queueMicrotask(() => {
-      this.flushPending();
-    });
+    if (!this.started || this.beforeReplay !== undefined) return;
+    this.flush();
   }
 
   private flush(): void {
@@ -559,24 +884,16 @@ export class ConversationFeed implements IDisposable {
     const { turnId } = event;
     if (this.beforeReplay !== undefined || !this.started) return;
     this.flushPending();
+    for (const [key, part] of this.openParts) {
+      if (part.turnId === turnId && part.step === event.step) this.openParts.delete(key);
+    }
     const target = this.liveTarget(turnId);
     if (target !== undefined) {
       const stepId = target.stepId;
       this.dropLive((entry) => entry.stepId === stepId);
     }
     if (event.reason === 'recovery') return;
-    const fields = retryErrorFields(event.error);
-    const withRetry = withConversationRetry(this.state, turnId, retryStateOf({
-      attempt: event.failedAttempt,
-      nextAttempt: event.nextAttempt,
-      maxAttempts: event.maxAttempts,
-      delayMs: event.delayMs,
-      errorName: fields.errorName,
-      errorMessage: fields.errorMessage,
-      statusCode: fields.statusCode,
-    }));
-    if (withRetry === this.state) return;
-    this.commit(withRetry);
+    this.applyCanonical(event);
   }
 
   private onTextDelta(
@@ -641,7 +958,7 @@ export class ConversationFeed implements IDisposable {
     this.emit({ type: 'item.started', turn_id: target.turn.turn_id, item });
   }
 
-  private onToolUpdated(event: ToolUpdated): void {
+  private onToolDelta(event: Extract<LoopEmitted, { type: 'tool.delta' }>): void {
     if (this.beforeReplay !== undefined) return;
     this.flushPending();
     const target = this.runningTool(event.toolCallId);

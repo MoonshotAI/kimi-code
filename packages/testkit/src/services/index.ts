@@ -2,6 +2,7 @@ export { createAssetDownload, createWebbridge, type WebbridgeOptions } from '#/s
 export { createGitHubSource, type GitHubSourceOptions } from '#/services/github-source';
 export { startOAuthServer, type OAuthWireReply } from '#/services/oauth-server';
 export type { HoldOutcome } from '#/services/hold';
+export { OFFICIAL_CONFIGS } from '#/services/kimi-configs';
 export {
   createKimiServices,
   serviceError,
@@ -12,6 +13,7 @@ export {
   type HeldServiceRequest,
   type HoldableEndpoint,
   type KimiEndpoint,
+  type KimiServiceConfigs,
   type KimiServices,
   type KimiServicesOptions,
   type ManagedModel,

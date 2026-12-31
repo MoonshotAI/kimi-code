@@ -1,6 +1,6 @@
 import type { ChildProcess } from 'node:child_process';
 import * as childProcess from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer, type AddressInfo, type Socket } from 'node:net';
 import { join } from 'node:path';
@@ -283,12 +283,14 @@ describe.skipIf(process.platform === 'win32')('kimi server ensure-daemon over a 
     const first = connectBridge();
     await expect(first.hello()).resolves.toEqual(greeting);
     await expect(first.meta()).resolves.toMatchObject({ server_version: getVersion() });
+    const { dev, ino } = lstatSync(daemonSocketPath(home), { bigint: true });
     first.end();
     await first.done;
 
     const second = connectBridge();
     await expect(second.hello()).resolves.toEqual(greeting);
     await expect(second.meta()).resolves.toMatchObject({ server_version: getVersion() });
+    expect(lstatSync(daemonSocketPath(home), { bigint: true })).toMatchObject({ dev, ino });
     second.end();
     await second.done;
 
@@ -331,6 +333,7 @@ describe.skipIf(process.platform === 'win32')('kimi server ensure-daemon over a 
 
   it.each<{ reply: string; answer: (socket: Socket) => void }>([
     { reply: 'hangs up', answer: (socket) => socket.end() },
+    { reply: 'returns null', answer: (socket) => socket.write(`${JSON.stringify({ status: 200, body: encoded(null) })}\n`) },
     { reply: 'answers with something else', answer: (socket) => socket.write('SSH-2.0-OpenSSH\n') },
     { reply: 'answers with an error', answer: (socket) => socket.write(`${JSON.stringify({ status: 500, body: encoded({ data: { server_version: getVersion() } }) })}\n`) },
     { reply: 'does not name its version', answer: (socket) => socket.write(`${JSON.stringify({ status: 200, body: encoded({ data: {} }) })}\n`) },
@@ -361,7 +364,7 @@ describe.skipIf(process.platform === 'win32')('kimi server ensure-daemon over a 
       await expect(readFile(log, 'utf8')).resolves.toBe('');
       expect(existsSync(join(home, 'server', 'ensure-daemon.lock'))).toBe(false);
     } finally {
-      stranger.close();
+      await new Promise<void>((resolve) => stranger.close(() => resolve()));
     }
   });
 });

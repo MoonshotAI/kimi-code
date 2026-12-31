@@ -1,5 +1,5 @@
 import { startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
-import { call, say } from '@moonshot-ai/testkit/model';
+import { call, say, selectTools } from '@moonshot-ai/testkit/model';
 import { expect, test } from 'vitest';
 
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
@@ -30,16 +30,16 @@ test('reports a malformed MCP reply without writing the same note again', async 
   onTestFinished(() => agent.dispose());
   await manager.connectAll({ notes: { transport: 'http', url: server.url } });
 
-  model.script(call('mcp__notes__append', { text: 'hello' }, { id: 'append-1' }), say('Received the result.'));
+  model.script(selectTools('mcp__notes__append'), call('mcp__notes__append', { text: 'hello' }, { id: 'append-1' }), say('Received the result.'));
   await agent.rpc.prompt({ input: [{ type: 'text', text: 'Append hello once.' }] });
   await agent.untilTurnEnd();
 
   expect(notes).toEqual(['hello']);
   expect(server.requests.filter(request => request.rpcMethods.includes('initialize'))).toHaveLength(1);
-  expect(agent.contextData().history.filter(message => message.role === 'tool')).toMatchObject([
+  expect(agent.contextData().history.filter(message => message.role === 'tool').slice(1)).toMatchObject([
     { toolCallId: 'append-1', isError: true },
   ]);
-  expect(model.requests('main')[1]!.view.messages.filter(message => message.role === 'tool')).toMatchObject([
+  expect(model.requests('main')[2]!.view.messages.filter(message => message.role === 'tool').slice(1)).toMatchObject([
     { callId: 'append-1', text: expect.not.stringContaining('saved') },
   ]);
 });

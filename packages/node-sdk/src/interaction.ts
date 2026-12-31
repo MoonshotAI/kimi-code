@@ -1,5 +1,4 @@
-import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInputDisplay';
-import type { ContentPart } from '@moonshot-ai/agent-core-v2';
+import type { ContentPart, ToolInputDisplay } from './v1-dto';
 import type { ApprovalReviewDetail } from '@moonshot-ai/agent-core-v2/features/interaction/approval';
 import type { QuestionRequest as CoreQuestionRequest } from '@moonshot-ai/agent-core-v2/features/interaction/question';
 
@@ -28,6 +27,8 @@ export interface ApprovalRequest {
   readonly action: string;
   readonly display: ToolInputDisplay;
   readonly approvalDetail?: ApprovalReviewDetail;
+  /** Aborted with the approval response when the request is answered elsewhere. */
+  readonly signal?: AbortSignal;
 }
 
 export interface QuestionRequest extends CoreQuestionRequest {

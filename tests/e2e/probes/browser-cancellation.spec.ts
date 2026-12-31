@@ -15,7 +15,7 @@ async function rejectControl(model: FakeModel): Promise<void> {
   const assistant = { role: 'assistant', content: null, tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] };
   const tool = { role: 'tool', tool_call_id: id, content: 'ok: false\noperation: browser.activate_tab\nerror:\n  code: BROWSER_UNAVAILABLE' };
   for (const messages of [[user], [user, assistant, tool]]) {
-    const body = JSON.stringify({ model: 'testkit-model', messages, tools: [{ type: 'function', function: { name, parameters: { type: 'object' } } }] });
+    const body = JSON.stringify({ model: 'k3.1-pro', messages, tools: [{ type: 'function', function: { name, parameters: { type: 'object' } } }] });
     await model.serve({
       method: 'POST',
       path: '/v1/chat/completions',

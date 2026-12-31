@@ -11,6 +11,7 @@ import {
   IEventBus,
   IAgentLoopService,
   IEventDispatcher,
+  ISessionRequestAttributionService,
   ISessionManager,
   ISessionMetadata,
   ITelemetryService,
@@ -20,9 +21,9 @@ import {
   type CompactionResult,
   type TelemetryAppenderRecord,
 } from '@moonshot-ai/agent-core-v2';
-import { ContextAppendMessage } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
-import { CoreLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
-import { TurnEnded, TurnPrompt } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import { ContextAppendMessage } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextFoldEvents';
+import { AgentLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
+import { IWireService } from '@moonshot-ai/agent-core-v2/wire/wire';
 import {
   ToolCallStarted,
   ToolResultEvent,
@@ -89,35 +90,45 @@ class RatingClient {
     const bus = agent.accessor.get(IEventBus);
     const dispatcher = agent.accessor.get(IEventDispatcher);
     const origin = { kind: 'user' } as const;
-    await dispatcher.dispatch(new TurnPrompt({ agentId: MAIN_AGENT_ID, input: [], origin, turnId }));
-    await dispatcher.dispatch(
-      new ContextAppendMessage({
-        agentId: MAIN_AGENT_ID,
-        message: { role: 'user', content: [{ type: 'text', text: 'Please rate.' }], origin },
-      }),
-    );
+    const promptRecord = { type: 'turn.prompt', agentId: MAIN_AGENT_ID, input: [], origin, turnId, time: Date.now() };
+    const appendRecord = new ContextAppendMessage({
+      agentId: MAIN_AGENT_ID,
+      message: { role: 'user', content: [{ type: 'text', text: 'Please rate.' }], origin },
+    });
+    agent.accessor.get(IWireService).appendRecord(promptRecord);
+    await dispatcher.dispatch(appendRecord);
     const message = {
       role: 'user' as const,
       content: [{ type: 'text' as const, text: 'Please rate.' }],
       attributes: { origin },
     };
-    bus.publish(new CoreLoopEvent({
-      agentId: MAIN_AGENT_ID,
-      event: { type: 'turn.started', promptIds: [], turnId, trigger: 'normal', message },
-    }));
-    bus.publish(new CoreLoopEvent({
-      agentId: MAIN_AGENT_ID,
-      event: { type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` },
-    }));
+    const promptId = `p-rate-${String(turnId)}`;
+    const withId = { ...message, attributes: { ...message.attributes, promptId } };
+    const turn: AgentLoopEvent['turn'] = {
+      id: turnId, kind: 'prompt', trigger: 'normal', step: 1, bypassMaxSteps: false, promptOnly: false,
+      pending: [], starting: false, startBlocked: false, gatePassed: true,
+      promptIds: [promptId], headPromptId: promptId, origin, message: withId,
+    };
+    const emit = (event: AgentLoopEvent['event'], time?: number) => {
+      bus.publish(new AgentLoopEvent({ agentId: MAIN_AGENT_ID, event, turn }, time));
+    };
+    emit({ type: 'prompt.submitted', message: withId }, promptRecord.time);
+    emit({ type: 'turn.started', promptIds: [promptId], turnId, trigger: 'normal' }, appendRecord.time);
+    emit({ type: 'message.appended', turnId, source: 'normal', promptId, message: withId }, appendRecord.time);
+    emit({ type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` });
     during?.(bus);
-    const ended = new TurnEnded({
-      agentId: MAIN_AGENT_ID, turnId, reason: 'completed', requestId: 'trace-1',
+    agent.accessor.get(ISessionRequestAttributionService).observe(MAIN_AGENT_ID, {
+      type: 'llm.ended',
+      turnId,
+      step: 1,
+      outcome: { type: 'done', requestId: 'trace-1', usage: { inputOther: 1, output: 1, inputCacheCreation: 0 } },
     });
-    await dispatcher.dispatch(ended);
-    bus.publish(new CoreLoopEvent({
+    agent.accessor.get(IWireService).appendRecord({
+      type: 'turn.ended', agentId: MAIN_AGENT_ID, turnId, reason: 'completed', requestId: 'trace-1', time: Date.now(),
+    });
+    bus.publish(new AgentLoopEvent({
       agentId: MAIN_AGENT_ID,
-      event: { type: 'turn.ended', promptIds: [], turnId, outcome: { type: 'done' }, requestId: 'trace-1' },
-      committed: ended,
+      event: { type: 'turn.ended', turnId, outcome: { type: 'done' } },
     }));
   }
 

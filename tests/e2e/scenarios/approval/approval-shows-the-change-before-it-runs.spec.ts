@@ -4,7 +4,10 @@ import { expect, scenario } from '../../support/scenario';
 
 scenario(
   'shows what an edit will change before the user approves it, and leaves the file alone until then',
-  { workspace: { 'notes/n.txt': 'title: launch\nstatus: draft\nowner: ops\n' } },
+  {
+    outsideGit: 'The user sees the change before it is made only when an edit asks.',
+    workspace: { 'notes/n.txt': 'title: launch\nstatus: draft\nowner: ops\n' },
+  },
   async ({ product, model, workspace }) => {
     model.script(edit({ path: 'notes/n.txt', old_string: 'status: draft', new_string: 'status: final\nreviewed: yes' }), say('Marked n.txt as final.'));
 

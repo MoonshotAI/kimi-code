@@ -15,6 +15,7 @@ import type {
 } from '@moonshot-ai/kimi-code-sdk';
 import { DOM_ELEMENT, themeColor, type Element } from '@moonshot-ai/pi-tui/dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SESSION_EFFORT, SESSION_MODEL } from '../helpers/kimi-models';
 import { baseAgentState } from '../helpers/resume-agent';
 
 import { KimiTUI, type KimiTUIStartupInput, type TUIState } from '#/tui/kimi-tui';
@@ -177,11 +178,11 @@ function makeSession(
     summary: { title: null },
     getStatus: vi.fn(async () => ({
       model: 'k2',
-      thinkingEffort: 'off',
+      thinkingEffort: SESSION_EFFORT,
       permission: 'manual',
       planMode: false,
       contextTokens: 0,
-      maxContextTokens: 100,
+      maxContextTokens: SESSION_MODEL.maxContextSize,
       contextUsage: 0,
     })),
     getGoal: vi.fn(async () => ({ goal: null })),
@@ -208,7 +209,7 @@ function makeHarness(initialSession: Session) {
   return {
     getConfig: vi.fn(async () => ({
       models: {
-        k2: { model: 'moonshot-v1', maxContextSize: 100 },
+        k2: SESSION_MODEL,
       },
     })),
     setConfig: vi.fn(async () => ({ providers: {} })),
@@ -1089,6 +1090,47 @@ describe('KimiTUI resume message replay', () => {
 
     const transcript = stripAnsi(driver.state.transcriptContainer.render(120).join('\n'));
     expect(transcript).toContain(headline);
+  });
+
+  it.each([
+    ['failed', 'Background agent failed'],
+    ['killed', 'Background agent killed'],
+    ['timed_out', 'Background agent timed out'],
+    ['lost', 'Background agent lost'],
+  ] as const)('shows on the card of a background agent that it ended without finishing when the session opens again: %s', async (status, outcome) => {
+    const driver = await replayIntoDriver(
+      [
+        message('assistant', [], {
+          toolCalls: [toolCall('call_bg', 'Agent', { description: 'Review long-running work', prompt: 'Review it', run_in_background: true })],
+        }),
+        message('tool', [{ type: 'text', text: 'task_id: agent-bg1\nagent_id: agent-bg1\nstatus: running' }], { toolCallId: 'call_bg' }),
+      ],
+      { background: [backgroundTask('agent-bg1', 'Review long-running work', status)] },
+    );
+
+    const transcript = stripAnsi(driver.state.transcriptContainer.render(120).join('\n'));
+    expect(transcript).toContain('SubAgent Failed (Review long-running work)');
+    expect(transcript).toContain(outcome);
+    expect(transcript).not.toContain('status: running');
+  });
+
+  it('says why a background agent failed when the session opens again', async () => {
+    const driver = await replayIntoDriver(
+      [
+        message('user', [{ type: 'text', text: 'Background agent failed.' }], {
+          origin: { kind: 'background_task', taskId: 'agent-bg1', status: 'failed', notificationId: 'task:agent-bg1:failed' },
+        }),
+      ],
+      {
+        background: [
+          { ...backgroundTask('agent-bg1', 'Review long-running work', 'failed'), stopReason: 'The example service refused this helper.' },
+        ],
+      },
+    );
+
+    const transcript = stripAnsi(driver.state.transcriptContainer.render(120).join('\n'));
+    expect(transcript).toContain('agent failed in background');
+    expect(transcript).toContain('The example service refused this helper.');
   });
 
   it('shows the history after a permission record without a mode', async () => {
