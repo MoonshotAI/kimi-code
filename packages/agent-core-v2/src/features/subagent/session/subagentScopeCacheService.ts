@@ -5,7 +5,7 @@ import { ISessionEventBus } from '#/app/event/eventBus';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { SubagentSuspended } from '#/features/swarm/session/sessionSwarmService';
-import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ILogService } from '#/_base/log/log';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
@@ -17,6 +17,10 @@ import {
 } from './subagentScopeCache';
 
 const MAX_EVICT_ATTEMPTS = 3;
+const DEFERRED_WARN_AFTER_MS = 30 * 60_000;
+const OVER_CAPACITY_REPORT_INTERVAL_MS = 10 * 60_000;
+
+type BusyReason = 'turn-running' | 'requests-pending' | 'task-running';
 
 type EvictOutcome = 'removed' | 'missing' | 'closing' | 'deferred' | 'timeout' | 'failed';
 
@@ -30,6 +34,8 @@ export class SessionSubagentScopeCacheService
   private readonly removeTimeoutMs: number;
   private readonly retired = new Map<string, number>();
   private readonly closing = new Set<string>();
+  private readonly deferred = new Map<string, { readonly since: number; warned: boolean }>();
+  private lastOverCapacityReportAt: number | undefined;
   private evictions: Promise<void> = Promise.resolve();
 
   constructor(
@@ -72,6 +78,13 @@ export class SessionSubagentScopeCacheService
       }),
     );
     this._register(
+      this.agentLifecycle.onDidCreateScope(({ context, restoredForAccess }) => {
+        if (restoredForAccess === true && context.agentId !== MAIN_AGENT_ID) {
+          this.retire(context.agentId);
+        }
+      }),
+    );
+    this._register(
       this.agentLifecycle.onWillClose((agent) => {
         this.closing.add(agent.agentId);
       }),
@@ -92,9 +105,18 @@ export class SessionSubagentScopeCacheService
 
   private revive(agentId: string): void {
     this.retired.delete(agentId);
+    this.deferred.delete(agentId);
   }
 
   private async evictOverflow(): Promise<void> {
+    try {
+      await this.evictOldest();
+    } finally {
+      this.reportOverCapacity();
+    }
+  }
+
+  private async evictOldest(): Promise<void> {
     const skipped = new Set<string>();
     while (this.retired.size > this.capacity) {
       const candidate = this.oldestCandidate(skipped);
@@ -102,11 +124,13 @@ export class SessionSubagentScopeCacheService
       const [agentId, attempts] = candidate;
       this.retired.delete(agentId);
       const outcome = await this.evict(agentId);
+      if (outcome !== 'deferred') this.deferred.delete(agentId);
       if (outcome === 'removed' || outcome === 'missing') continue;
       skipped.add(agentId);
       if (outcome === 'deferred') {
         this.log.debug('subagent scope eviction deferred; agent still busy', { agentId });
         if (!this.retired.has(agentId)) this.retired.set(agentId, attempts);
+        this.noteDeferred(agentId);
         continue;
       }
       if (outcome === 'closing' || outcome === 'failed') {
@@ -124,6 +148,46 @@ export class SessionSubagentScopeCacheService
     }
   }
 
+  private noteDeferred(agentId: string): void {
+    const now = Date.now();
+    let entry = this.deferred.get(agentId);
+    if (entry === undefined) {
+      entry = { since: now, warned: false };
+      this.deferred.set(agentId, entry);
+    }
+    if (entry.warned || now - entry.since < DEFERRED_WARN_AFTER_MS) return;
+    entry.warned = true;
+    const handle = this.agentLifecycle.handleOf(agentId);
+    this.log.warn('subagent scope is still in memory; its eviction keeps being deferred', {
+      agentId,
+      deferredMs: now - entry.since,
+      reason: handle === undefined ? undefined : this.busyReason(handle),
+    });
+  }
+
+  private reportOverCapacity(): void {
+    if (this.retired.size <= this.capacity) return;
+    const now = Date.now();
+    if (
+      this.lastOverCapacityReportAt !== undefined &&
+      now - this.lastOverCapacityReportAt < OVER_CAPACITY_REPORT_INTERVAL_MS
+    ) {
+      return;
+    }
+    this.lastOverCapacityReportAt = now;
+    let abandoned = 0;
+    for (const attempts of this.retired.values()) {
+      if (attempts >= MAX_EVICT_ATTEMPTS) abandoned += 1;
+    }
+    this.log.info('subagent scope cache is over capacity after an eviction pass', {
+      capacity: this.capacity,
+      finished: this.retired.size,
+      deferred: this.deferred.size,
+      abandoned,
+      resident: this.agentLifecycle.list().length,
+    });
+  }
+
   private oldestCandidate(skipped: ReadonlySet<string>): [string, number] | undefined {
     for (const entry of this.retired) {
       if (entry[1] < MAX_EVICT_ATTEMPTS && !skipped.has(entry[0])) return entry;
@@ -138,7 +202,13 @@ export class SessionSubagentScopeCacheService
     if (handle === undefined) return this.closing.has(agentId) ? 'closing' : 'missing';
     if (this.busy(handle)) return 'deferred';
     try {
-      await handle.accessor.get(IEventDispatcher).flush();
+      if ((await this.flushWithinTimeout(handle)) === 'pending') {
+        this.log.warn('subagent scope eviction skipped; wire flush did not finish in time', {
+          agentId,
+          waitedMs: this.removeTimeoutMs,
+        });
+        return 'timeout';
+      }
     } catch (error) {
       this.log.warn('subagent scope eviction skipped; wire flush failed', { agentId, error });
       return 'failed';
@@ -169,7 +239,12 @@ export class SessionSubagentScopeCacheService
       return 'timeout';
     }
     if (outcome === 'removed') {
-      this.log.debug('subagent scope evicted', { agentId, durationMs });
+      this.log.info('subagent scope evicted', {
+        agentId,
+        durationMs,
+        finished: this.retired.size,
+        resident: this.agentLifecycle.list().length,
+      });
       return 'removed';
     }
     const gone = this.agentLifecycle.get(agentId) === undefined && !this.closing.has(agentId);
@@ -181,12 +256,35 @@ export class SessionSubagentScopeCacheService
     return gone ? 'removed' : 'failed';
   }
 
+  private async flushWithinTimeout(handle: IAgentScopeHandle): Promise<'flushed' | 'pending'> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        handle.accessor
+          .get(IEventDispatcher)
+          .flush()
+          .then(() => 'flushed' as const),
+        new Promise<'pending'>((resolve) => {
+          timer = setTimeout(() => resolve('pending'), this.removeTimeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  }
+
   private busy(handle: IAgentScopeHandle): boolean {
+    return this.busyReason(handle) !== undefined;
+  }
+
+  private busyReason(handle: IAgentScopeHandle): BusyReason | undefined {
     const snapshot = handle.accessor.get(IAgentLoopService).snapshot();
-    if (snapshot.state === 'running' || snapshot.hasPendingRequests) return true;
-    return handle.accessor.get(IAgentToolExecutorService).handlers().some((handler) => {
+    if (snapshot.state === 'running') return 'turn-running';
+    if (snapshot.hasPendingRequests) return 'requests-pending';
+    const taskRunning = handle.accessor.get(IAgentToolExecutorService).handlers().some((handler) => {
       const status = handler.snapshot().status;
       return status === 'running' || status === 'stopping';
     });
+    return taskRunning ? 'task-running' : undefined;
   }
 }

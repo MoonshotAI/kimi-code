@@ -10,6 +10,7 @@ export interface AgentScopeCreatedEvent {
   readonly context: AgentContext;
   readonly handle: IAgentScopeHandle;
   readonly meta?: AgentMeta;
+  readonly restoredForAccess?: boolean;
 }
 
 export const MAIN_AGENT_ID = 'main';
@@ -23,6 +24,7 @@ export interface CreateAgentOptions {
   readonly environmentCwd?: string;
   readonly forkedFrom?: string;
   readonly labels?: Readonly<Record<string, string>>;
+  readonly restoredForAccess?: boolean;
 }
 
 export interface ForkAgentOptions {
