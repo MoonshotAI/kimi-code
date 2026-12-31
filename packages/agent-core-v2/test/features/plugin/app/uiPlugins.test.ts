@@ -213,22 +213,24 @@ describe('extension v1 minimalist flat manifest contract, CSP hardening, fail-cl
 
     const hostNonceCsp = buildPluginAssetCsp(parsed.manifest?.permissions, {
       scriptNonce: 'AbCdEf123456_-xyz7890A',
-      allowBlobScript: true,
+      assetOriginPrefix: 'http://127.0.0.1:4173/api/v1/plugin-assets/tok_abc-123/',
     });
     expect(hostNonceCsp).toContain(
-      "script-src 'self' 'wasm-unsafe-eval' 'nonce-AbCdEf123456_-xyz7890A' blob:;",
+      "script-src 'self' 'wasm-unsafe-eval' 'nonce-AbCdEf123456_-xyz7890A' http://127.0.0.1:4173/api/v1/plugin-assets/tok_abc-123/;",
     );
+    expect(hostNonceCsp).not.toContain('blob:; worker-src');
     expect(hostNonceCsp).not.toContain("'unsafe-inline'; worker-src");
 
     const rejectedNonceCsp = buildPluginAssetCsp(
       {},
       {
         scriptNonce: "bad' ; script-src *",
-        allowBlobScript: false,
+        assetOriginPrefix: 'https://evil.example.com/scripts/',
       },
     );
     expect(rejectedNonceCsp).toContain("script-src 'self' 'wasm-unsafe-eval';");
     expect(rejectedNonceCsp).not.toContain('nonce-');
+    expect(rejectedNonceCsp).not.toContain('evil.example.com');
 
     const onlineCsp = buildPluginAssetCsp(parsed.manifest?.permissions);
     expect(onlineCsp).toContain(

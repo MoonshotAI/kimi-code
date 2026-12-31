@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { readFile, realpath, stat } from 'node:fs/promises';
+import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path, { extname } from 'node:path';
 
 import {
@@ -83,9 +83,11 @@ const runtimeAssetParamSchema = z.object({
 const hostHtmlQuerySchema = z.object({
   pluginId: z.string().min(1).optional(),
   plugin_id: z.string().min(1).optional(),
-  mode: z.enum(['primary', 'sessionCard', 'page']).optional(),
+  mode: z.enum(['primary', 'sessionCard', 'page', 'panel', 'marketplacePage']).optional(),
   cardId: z.string().min(1).optional(),
   pageId: z.string().min(1).optional(),
+  panelId: z.string().min(1).optional(),
+  marketplaceId: z.string().min(1).optional(),
   nonce: z.string().optional(),
   theme: z.enum(['light', 'dark']).optional(),
   v: z.string().optional(),
@@ -103,6 +105,7 @@ const KIMI_UI_CSS_BYTES = Buffer.from(PLUGIN_KIMI_UI_CSS, 'utf8');
 const KIMI_UI_CSS_ETAG = sha256Etag(KIMI_UI_CSS_BYTES);
 
 const BLOCKED_BACKEND_TOP_DIRS = new Set([
+  'backend',
   'mcp',
   'mcp-server',
   'mcp-servers',
@@ -111,11 +114,17 @@ const BLOCKED_BACKEND_TOP_DIRS = new Set([
   'hooks',
 ]);
 
-const MAX_INLINE_PLUGIN_MODULE_BYTES = 4 * 1024 * 1024;
-const MAX_INLINE_PLUGIN_MODULE_FILES = 32;
-const RELATIVE_JS_MODULE_EXT_RE = /\.(?:m?js)$/i;
-const RELATIVE_MODULE_SPECIFIER_RE =
-  /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(['"])(\.\.?\/[^'"\r\n]+)\1/g;
+const SKIPPED_IMPORTMAP_SCAN_TOP_DIRS = new Set([
+  ...BLOCKED_BACKEND_TOP_DIRS,
+  'node_modules',
+  'skills',
+  'agents',
+  'commands',
+  'locales',
+]);
+
+const MAX_IMPORTMAP_MODULE_FILES = 512;
+const FRONTEND_JS_MODULE_EXT_RE = /\.(?:m?js)$/i;
 
 export function registerPluginAssetRoutes(
   app: PluginAssetsRouteHost,
@@ -239,44 +248,46 @@ export function registerPluginAssetRoutes(
         sendNotFound(assetReply);
         return;
       }
-      const entryPayload = await loadInlinePluginEntryPayload(
-        resolved.info.root,
-        resolved.info.manifest.ui.entryPath,
-        resolved.info.manifest,
-      );
-      if (entryPayload.kind === 'forbidden') {
+      const importMapPayload = await buildPluginImportMapPayload({
+        pluginRoot: resolved.info.root,
+        pluginId: resolved.info.id,
+        assetToken: req.params.asset_token,
+        entryPath: resolved.info.manifest.ui.entryPath,
+        manifest: resolved.info.manifest,
+        reqHeaders: req.headers,
+        versionQuery:
+          typeof req.query.v === 'string' && req.query.v.trim().length > 0
+            ? `?v=${encodeURIComponent(req.query.v.trim())}`
+            : '',
+      });
+      if (importMapPayload.kind === 'forbidden') {
         sendForbidden(assetReply);
         return;
       }
-      if (entryPayload.kind === 'not_found') {
+      if (importMapPayload.kind === 'not_found') {
         sendNotFound(assetReply);
         return;
       }
       const cspNonce = randomBytes(16).toString('base64url');
       const hostCsp = buildPluginAssetCsp(resolved.effectivePermissions, {
         scriptNonce: cspNonce,
-        allowBlobScript: true,
+        assetOriginPrefix: importMapPayload.assetOriginPrefix,
       });
-      const versionQuery =
-        typeof req.query.v === 'string' && req.query.v.trim().length > 0
-          ? `?v=${encodeURIComponent(req.query.v.trim())}`
-          : '';
       const html = renderPluginHostHtml({
         inlineCss: PLUGIN_KIMI_UI_CSS,
         inlineBridgeJs: PLUGIN_BRIDGE_JS,
+        csp: hostCsp,
         cspNonce,
         pluginId: resolved.info.id,
-        entrySrc: `../${encodeURIComponent(resolved.info.id)}/${resolved.info.manifest.ui.entryPath}${versionQuery}`,
-        inlineEntryBase64: entryPayload.inlineEntryBase64,
-        inlineEntryMime: entryPayload.inlineEntryMime,
-        allowEntrySrcFallback: entryPayload.allowEntrySrcFallback,
-        inlineModuleMapJson: entryPayload.inlineModuleMapJson,
+        entrySrc: importMapPayload.entryUrl,
+        importMapJson: importMapPayload.importMapJson,
         theme: req.query.theme,
       });
       const bytes = Buffer.from(html, 'utf8');
       assetReply
         .code(200)
         .header('Access-Control-Allow-Origin', '*')
+        .header('Cross-Origin-Resource-Policy', 'cross-origin')
         .header('Cache-Control', 'no-store')
         .header('X-Content-Type-Options', 'nosniff')
         .header('Content-Security-Policy', hostCsp)
@@ -478,131 +489,136 @@ function normalizePluginRelativePosixPath(rawPath: string): string | undefined {
   return normalized;
 }
 
-function extractRelativeModuleSpecifiers(sourceText: string): string[] {
-  const specs: string[] = [];
-  for (const match of sourceText.matchAll(RELATIVE_MODULE_SPECIFIER_RE)) {
-    const spec = match[2];
-    if (spec !== undefined && !specs.includes(spec)) {
-      specs.push(spec);
-    }
-  }
-  return specs;
+function firstHeaderToken(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const first = raw.split(',', 1)[0]?.trim();
+  return first && first.length > 0 ? first : undefined;
 }
 
-async function loadInlinePluginEntryPayload(
+function resolveRequestOrigin(headers: Record<string, unknown>): string | undefined {
+  const rawProto = firstHeaderToken(headers['x-forwarded-proto'])?.toLowerCase();
+  const proto = rawProto === 'https' ? 'https' : 'http';
+  const rawHost = firstHeaderToken(headers['x-forwarded-host']) ?? firstHeaderToken(headers['host']);
+  if (!rawHost || /[\s\x00-\x1f\x7f;,'"`\\*?#@/]/.test(rawHost)) return undefined;
+  try {
+    const parsed = new URL(`${proto}://${rawHost}`);
+    if (parsed.username !== '' || parsed.password !== '' || parsed.pathname !== '/') {
+      return undefined;
+    }
+    return parsed.origin;
+  } catch {
+    return undefined;
+  }
+}
+
+function encodePosixRelativeAssetPath(relPath: string): string {
+  return relPath.split('/').map(encodeURIComponent).join('/');
+}
+
+async function collectAllowedFrontendModulePaths(
   pluginRoot: string,
-  entryPath: string,
+  entryRel: string,
   manifest?: PluginManifest,
-): Promise<
+): Promise<readonly string[]> {
+  let realRoot: string;
+  try {
+    realRoot = await realpath(pluginRoot);
+  } catch {
+    return [entryRel];
+  }
+  const found = new Set<string>([entryRel]);
+  const dirQueue: Array<{ readonly absDir: string; readonly relPrefix: string }> = [
+    { absDir: realRoot, relPrefix: '' },
+  ];
+
+  while (dirQueue.length > 0 && found.size < MAX_IMPORTMAP_MODULE_FILES) {
+    const current = dirQueue.shift()!;
+    const entries = await readdir(current.absDir, { withFileTypes: true }).catch(() => []);
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const dirent of entries) {
+      if (found.size >= MAX_IMPORTMAP_MODULE_FILES) break;
+      const name = dirent.name;
+      if (!name || name.startsWith('.')) continue;
+      if (current.relPrefix === '' && SKIPPED_IMPORTMAP_SCAN_TOP_DIRS.has(name.toLowerCase())) {
+        continue;
+      }
+      if (name.toLowerCase() === 'node_modules') continue;
+      const childRel = current.relPrefix ? `${current.relPrefix}/${name}` : name;
+      if (dirent.isDirectory()) {
+        dirQueue.push({ absDir: path.join(current.absDir, name), relPrefix: childRel });
+        continue;
+      }
+      if (!FRONTEND_JS_MODULE_EXT_RE.test(name)) continue;
+      const checked = await resolveSafePluginAssetDecodedPath(realRoot, childRel, manifest);
+      if (checked.kind === 'ok') {
+        found.add(childRel);
+      }
+    }
+  }
+
+  return [...found].toSorted((a, b) => a.localeCompare(b));
+}
+
+async function buildPluginImportMapPayload(input: {
+  readonly pluginRoot: string;
+  readonly pluginId: string;
+  readonly assetToken: string;
+  readonly entryPath: string;
+  readonly manifest?: PluginManifest;
+  readonly reqHeaders: Record<string, unknown>;
+  readonly versionQuery: string;
+}): Promise<
   | {
       readonly kind: 'ok';
-      readonly inlineEntryBase64?: string;
-      readonly inlineEntryMime?: string;
-      readonly allowEntrySrcFallback?: boolean;
-      readonly inlineModuleMapJson?: string;
+      readonly entryUrl: string;
+      readonly importMapJson: string;
+      readonly assetOriginPrefix?: string;
     }
   | { readonly kind: 'forbidden' }
   | { readonly kind: 'not_found' }
 > {
-  const entryRel = normalizePluginRelativePosixPath(entryPath);
+  const entryRel = normalizePluginRelativePosixPath(input.entryPath);
   if (entryRel === undefined) {
     return { kind: 'forbidden' };
   }
-  const entryChecked = await resolveSafePluginAssetDecodedPath(pluginRoot, entryRel, manifest);
+  const entryChecked = await resolveSafePluginAssetDecodedPath(
+    input.pluginRoot,
+    entryRel,
+    input.manifest,
+  );
   if (entryChecked.kind !== 'ok') {
     return entryChecked;
   }
-  let entryBytes: Buffer;
-  try {
-    entryBytes = await readFile(entryChecked.realPath);
-  } catch {
-    return { kind: 'not_found' };
-  }
-  if (entryBytes.byteLength > MAX_INLINE_PLUGIN_MODULE_BYTES) {
-    return { kind: 'ok' };
-  }
-  const entryBase64 = entryBytes.toString('base64');
-  const entryText = entryBytes.toString('utf8');
-  const entrySpecs = extractRelativeModuleSpecifiers(entryText);
-  if (entrySpecs.length === 0) {
-    return {
-      kind: 'ok',
-      inlineEntryBase64: entryBase64,
-      inlineEntryMime: 'text/javascript',
-    };
-  }
 
-  const modulesRecord: Record<string, string> = { [entryRel]: entryBase64 };
-  const queue: Array<{ readonly relPath: string; readonly source: string }> = [
-    { relPath: entryRel, source: entryText },
-  ];
-  let totalBytes = entryBytes.byteLength;
-  let hasUnresolvedSpec = false;
-  let abortedGraph = false;
+  const moduleRelPaths = await collectAllowedFrontendModulePaths(
+    input.pluginRoot,
+    entryRel,
+    input.manifest,
+  );
+  const requestOrigin = resolveRequestOrigin(input.reqHeaders);
+  const assetOriginPrefix =
+    requestOrigin !== undefined
+      ? `${requestOrigin}/api/v1/plugin-assets/${encodeURIComponent(input.assetToken)}/`
+      : undefined;
+  const pluginBase =
+    assetOriginPrefix !== undefined
+      ? `${assetOriginPrefix}${encodeURIComponent(input.pluginId)}/`
+      : `../${encodeURIComponent(input.pluginId)}/`;
 
-  while (queue.length > 0 && !abortedGraph) {
-    const current = queue.shift()!;
-    const specs =
-      current.relPath === entryRel ? entrySpecs : extractRelativeModuleSpecifiers(current.source);
-    for (const spec of specs) {
-      const cleanSpec = spec.split('?', 1)[0]!.split('#', 1)[0]!;
-      const targetRel = path.posix.normalize(
-        path.posix.join(path.posix.dirname(current.relPath), cleanSpec),
-      );
-      if (
-        targetRel === '.' ||
-        targetRel === '..' ||
-        targetRel.startsWith('../') ||
-        path.posix.isAbsolute(targetRel) ||
-        !RELATIVE_JS_MODULE_EXT_RE.test(targetRel)
-      ) {
-        hasUnresolvedSpec = true;
-        continue;
-      }
-      if (Object.hasOwn(modulesRecord, targetRel)) {
-        continue;
-      }
-      if (Object.keys(modulesRecord).length >= MAX_INLINE_PLUGIN_MODULE_FILES) {
-        abortedGraph = true;
-        break;
-      }
-      const checkedChild = await resolveSafePluginAssetDecodedPath(pluginRoot, targetRel, manifest);
-      if (checkedChild.kind !== 'ok') {
-        hasUnresolvedSpec = true;
-        continue;
-      }
-      let childBytes: Buffer;
-      try {
-        childBytes = await readFile(checkedChild.realPath);
-      } catch {
-        hasUnresolvedSpec = true;
-        continue;
-      }
-      if (totalBytes + childBytes.byteLength > MAX_INLINE_PLUGIN_MODULE_BYTES) {
-        abortedGraph = true;
-        break;
-      }
-      totalBytes += childBytes.byteLength;
-      modulesRecord[targetRel] = childBytes.toString('base64');
-      queue.push({ relPath: targetRel, source: childBytes.toString('utf8') });
-    }
-  }
-
-  if (!abortedGraph && Object.keys(modulesRecord).length > 1) {
-    return {
-      kind: 'ok',
-      inlineEntryBase64: entryBase64,
-      inlineEntryMime: 'text/javascript',
-      ...(hasUnresolvedSpec ? { allowEntrySrcFallback: true } : {}),
-      inlineModuleMapJson: JSON.stringify({ entry: entryRel, modules: modulesRecord }),
-    };
+  const entryUrl = `${pluginBase}${encodePosixRelativeAssetPath(entryRel)}${input.versionQuery}`;
+  const imports: Record<string, string> = {
+    'kimi-plugin-entry': entryUrl,
+  };
+  for (const modRel of moduleRelPaths) {
+    const bareAssetUrl = `${pluginBase}${encodePosixRelativeAssetPath(modRel)}`;
+    imports[bareAssetUrl] = `${bareAssetUrl}${input.versionQuery}`;
   }
 
   return {
     kind: 'ok',
-    inlineEntryBase64: entryBase64,
-    inlineEntryMime: 'text/javascript',
-    allowEntrySrcFallback: true,
+    entryUrl,
+    importMapJson: JSON.stringify({ imports }),
+    ...(assetOriginPrefix !== undefined ? { assetOriginPrefix } : {}),
   };
 }
 
@@ -695,10 +711,31 @@ async function resolveSafePluginAssetDecodedPath(
     return { kind: 'forbidden' };
   }
 
+  const browserEntryPath = manifest?.ui?.entryPath;
+  const browserEntryDir =
+    browserEntryPath !== undefined ? path.posix.dirname(browserEntryPath) : undefined;
+
+  if (manifest?.backend !== undefined) {
+    const realBackendEntry = await realpath(manifest.backend.resolvedEntry).catch(
+      () => manifest.backend!.resolvedEntry,
+    );
+    if (isWithinRoot(realBackendEntry, realRoot)) {
+      if (realCandidate === realBackendEntry) {
+        return { kind: 'forbidden' };
+      }
+      const backendDir = path.dirname(realBackendEntry);
+      const backendDirRel = path.relative(realRoot, backendDir).split(path.sep).join('/');
+      if (
+        backendDir !== realRoot &&
+        backendDirRel !== browserEntryDir &&
+        isWithinRoot(realCandidate, backendDir)
+      ) {
+        return { kind: 'forbidden' };
+      }
+    }
+  }
+
   if (manifest?.mcpServers !== undefined) {
-    const browserEntryPath = manifest.ui?.entryPath;
-    const browserEntryDir =
-      browserEntryPath !== undefined ? path.posix.dirname(browserEntryPath) : undefined;
     for (const server of Object.values(manifest.mcpServers)) {
       if (server.transport === 'http' || server.transport === 'sse') continue;
       const blockedTargets = [server.command, server.cwd].filter(
@@ -740,6 +777,7 @@ function sendImmutableValidatedAsset(input: {
   const { reply, etag, csp } = input;
   reply
     .header('Access-Control-Allow-Origin', '*')
+    .header('Cross-Origin-Resource-Policy', 'cross-origin')
     .header('Cache-Control', 'no-cache')
     .header('ETag', etag)
     .header('X-Content-Type-Options', 'nosniff')

@@ -8,6 +8,7 @@ import {
   isPluginPanelKeptAlive,
   reloadPluginSandbox,
   removeKeepAlivePluginPanel,
+  reportPluginSandboxCrash,
   touchKeepAlivePluginPanel,
   useUiPlugins,
   type UiPluginPanelEntry,
@@ -390,7 +391,6 @@ function focusSideChatInput(): void {
 
 
 const pfcHostEl = ref<HTMLElement | null>(null);
-const pluginHostSlotEl = ref<HTMLElement | null>(null);
 const { state: pluginsShelfState, busyKey: pluginBusyKey } = usePlugins();
 
 const activePluginEntry = computed<UiPluginPanelEntry | null>(() => {
@@ -401,14 +401,6 @@ const activePluginEntry = computed<UiPluginPanelEntry | null>(() => {
   const key = `${payload.pluginId}:${payload.panelId}`;
   return registeredPluginPanels.value.find((entry) => entry.key === key) ?? null;
 });
-
-const activePluginUrlKey = computed<string | null>(() =>
-  activePluginEntry.value?.resolvedUrl !== undefined ? activePluginEntry.value.key : null,
-);
-
-const activePluginHostEntry = computed<UiPluginPanelEntry | null>(() =>
-  activePluginEntry.value?.usesHostFrame === true ? activePluginEntry.value : null,
-);
 
 const activePluginSummary = computed(() => {
   const pid = activePluginEntry.value?.pluginId;
@@ -450,18 +442,41 @@ function onDismissActivePluginCrash(): void {
   }
 }
 
-const showPluginHostSlot = computed<boolean>(
-  () =>
-    activePluginHostEntry.value !== null ||
-    (props.panel.panelVisible.value &&
-      props.panel.activeTab.value?.type === 'plugin' &&
-      activePluginUrlKey.value === null),
+function bindPanelIframe(panelKey: string, el: unknown): void {
+  const nextWin = el instanceof HTMLIFrameElement ? el.contentWindow : null;
+  uiPlugins.registerPanelIframeWindow?.(panelKey, nextWin);
+}
+
+function onPanelFrameLoad(entry: UiPluginPanelEntry, event: Event): void {
+  const iframe = event.currentTarget instanceof HTMLIFrameElement ? event.currentTarget : null;
+  bindPanelIframe(entry.key, iframe);
+}
+
+const mountedPluginPanels = computed<UiPluginPanelEntry[]>(() =>
+  registeredPluginPanels.value.filter(
+    (entry) =>
+      !entry.needsPermissionApproval &&
+      (entry.key === activePluginEntry.value?.key || isPluginPanelKeptAlive(entry.key)),
+  ),
+);
+
+const renderablePluginPanels = computed<UiPluginPanelEntry[]>(() =>
+  mountedPluginPanels.value.filter((entry) => Boolean(entry.resolvedUrl ?? entry.frameSrc)),
 );
 
 let previousActivePluginKey: string | null = null;
 let previousOpenPluginKeys = new Set<string>();
+let previousMountedPanelKeys = new Set<string>();
 watch(
-  [() => props.panel.panelTabs.value, () => activePluginEntry.value?.key ?? null],
+  [
+    () => props.panel.panelTabs.value,
+    () => activePluginEntry.value?.key ?? null,
+    () =>
+      registeredPluginPanels.value.map(
+        (entry) =>
+          [entry.key, entry.needsPermissionApproval, entry.frameSrc === undefined] as const,
+      ),
+  ],
   ([tabs, currentActiveKey]) => {
     const openPluginKeys = new Set<string>();
     for (const tab of tabs) {
@@ -491,16 +506,21 @@ watch(
     }
     previousOpenPluginKeys = openPluginKeys;
     previousActivePluginKey = currentActiveKey;
+
+    const nextMountedKeys = new Set<string>();
+    for (const entry of mountedPluginPanels.value) {
+      nextMountedKeys.add(entry.key);
+      uiPlugins.ensurePanelFrame?.(entry.key);
+    }
+    for (const prevKey of previousMountedPanelKeys) {
+      if (!nextMountedKeys.has(prevKey)) {
+        bindPanelIframe(prevKey, null);
+        uiPlugins.teardownPanelFrame?.(prevKey);
+      }
+    }
+    previousMountedPanelKeys = nextMountedKeys;
   },
   { immediate: true },
-);
-
-const mountedUrlPluginPanels = computed<UiPluginPanelEntry[]>(() =>
-  registeredPluginPanels.value.filter(
-    (entry) =>
-      entry.resolvedUrl !== undefined &&
-      (entry.key === activePluginUrlKey.value || isPluginPanelKeptAlive(entry.key)),
-  ),
 );
 
 function onOpenPluginPanel(entry: UiPluginPanelEntry): void {
@@ -514,12 +534,12 @@ function onOpenPluginPanel(entry: UiPluginPanelEntry): void {
   });
 }
 
-defineExpose({ focusSideChatInput, openBrowserUrl, countPluginBrowserTabs, browserShortcut, requestClose, openLauncherTab: onAddTab, syncActiveBrowserBounds, rootEl, pfcHostEl, pluginHostSlotEl, activePluginHostEntry });
+defineExpose({ focusSideChatInput, openBrowserUrl, countPluginBrowserTabs, browserShortcut, requestClose, openLauncherTab: onAddTab, syncActiveBrowserBounds, rootEl, pfcHostEl });
 const pfcHostH = ref(0);
 const terminalArea = ref<HTMLElement | null>(null);
 useTerminalArea('panelTabs', terminalArea, () => !props.panel.panelVisible.value || props.layoutMoving, pfcHostH);
 let pfcHostRO: ResizeObserver | null = null;
-watch(pfcHostEl, (el, prev) => {
+watch(pfcHostEl, (el) => {
   pfcHostRO?.disconnect();
   pfcHostRO = null;
   if (el !== null && typeof ResizeObserver !== 'undefined') {
@@ -530,7 +550,13 @@ watch(pfcHostEl, (el, prev) => {
   }
   pfcHostH.value = el?.offsetHeight ?? 0;
 });
-onUnmounted(() => pfcHostRO?.disconnect());
+onUnmounted(() => {
+  pfcHostRO?.disconnect();
+  for (const entry of mountedPluginPanels.value) {
+    bindPanelIframe(entry.key, null);
+    uiPlugins.teardownPanelFrame?.(entry.key);
+  }
+});
 function syncActiveBrowserBounds(): void {
   const activeId = props.panel.activeTabId.value;
   if (activeId !== null) browserPanelRefs.get(activeId)?.syncBoundsNow();
@@ -668,22 +694,19 @@ watch(
           @dismiss-crash="onDismissActivePluginCrash"
         />
         <iframe
-          v-for="entry in mountedUrlPluginPanels"
-          v-show="activePluginUrlKey === entry.key"
-          :key="`plugin-url:${entry.key}:${entry.bootNonce}`"
+          v-for="entry in renderablePluginPanels"
+          v-show="activePluginEntry?.key === entry.key"
+          :key="entry.frameBootKey ?? `${entry.key}:${entry.bootNonce}`"
+          :ref="(el) => bindPanelIframe(entry.key, el)"
           class="pt-plugin-frame"
           :class="{ 'has-bar': Boolean(activePluginCrashMessage) }"
-          :src="entry.resolvedUrl"
+          :src="entry.resolvedUrl ?? entry.frameSrc"
           :sandbox="entry.iframeSandbox"
           :allow="entry.iframeAllow || undefined"
           :title="entry.title"
           :data-plugin-panel-frame="entry.key"
-        />
-        <div
-          v-show="showPluginHostSlot"
-          ref="pluginHostSlotEl"
-          class="pt-plugin-host-slot"
-          :class="{ 'has-bar': Boolean(activePluginCrashMessage) }"
+          @load="onPanelFrameLoad(entry, $event)"
+          @error="reportPluginSandboxCrash(entry.pluginId, 'Failed to load extension panel sandbox frame')"
         />
         <KeepAlive :max="6">
           <component
@@ -819,22 +842,15 @@ watch(
   height: 100%;
   box-sizing: border-box;
 }
-.pt-plugin-frame,
-.pt-plugin-host-slot {
-  position: absolute;
-  inset: 0;
+.pt-plugin-frame {
   width: 100%;
   height: 100%;
   min-height: 0;
-  border: none;
+  border: 0;
   display: block;
 }
-.pt-plugin-frame.has-bar,
-.pt-plugin-host-slot.has-bar {
-  top: 32px;
+.pt-plugin-frame.has-bar {
+  margin-top: 32px;
   height: calc(100% - 32px);
-}
-.pt-plugin-host-slot {
-  pointer-events: none;
 }
 </style>

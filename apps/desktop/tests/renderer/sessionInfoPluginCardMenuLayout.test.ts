@@ -50,7 +50,6 @@ vi.mock('../../src/renderer/client/plugins', async (importOriginal) => {
       canMovePageOrder: vi.fn(() => false),
       movePageOrder: vi.fn(),
       triggerSessionCardAction: fakes.triggerSessionCardAction,
-      triggerSessionCardToggle: vi.fn(),
       ensureSessionCardFrame: vi.fn(),
       teardownSessionCardFrame: vi.fn(),
       registerSessionCardIframeWindow: vi.fn(),
@@ -129,7 +128,6 @@ describe('SessionInfoPluginCards native header, context menu, and monochrome act
         summaryText: 'Used 39%',
         summaryTone: 'success',
         frameSrc: 'http://127.0.0.1:4173/api/v1/plugin-assets/tok/_runtime/host.html?mode=sessionCard&cardId=quota',
-        data: null,
       },
     ]);
 
@@ -166,7 +164,6 @@ describe('SessionInfoPluginCards native header, context menu, and monochrome act
           { id: 'open', iconName: 'external-link', title: 'Open details', targetId: 'header:quota:open' },
         ],
         frameSrc: 'http://127.0.0.1:4173/api/v1/plugin-assets/tok/_runtime/host.html?mode=sessionCard&cardId=quota',
-        data: null,
       },
     ]);
 

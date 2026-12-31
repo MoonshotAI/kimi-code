@@ -33,7 +33,6 @@ const fakes = vi.hoisted(() => ({
   updatePluginSettings: vi.fn(),
   sessionCards: [] as UiPluginSessionCardEntry[],
   triggerSessionCardAction: vi.fn(),
-  triggerSessionCardToggle: vi.fn(),
   ensureSessionCardFrame: vi.fn(),
   teardownSessionCardFrame: vi.fn(),
   registerSessionCardIframeWindow: vi.fn(),
@@ -117,7 +116,6 @@ vi.mock('../../../src/renderer/client/plugins', async (importOriginal) => {
       pages: computed(() => []),
       pluginCrashErrors: reactive({}),
       triggerSessionCardAction: fakes.triggerSessionCardAction,
-      triggerSessionCardToggle: fakes.triggerSessionCardToggle,
       ensureSessionCardFrame: fakes.ensureSessionCardFrame,
       teardownSessionCardFrame: fakes.teardownSessionCardFrame,
       registerSessionCardIframeWindow: fakes.registerSessionCardIframeWindow,
@@ -472,7 +470,7 @@ describe('UI Plugin Governance, Unified Permission Dialog, Local-Process Trust, 
     expect(fakes.updatePluginSettings).toHaveBeenCalledWith('acme-board', { pollIntervalSec: 60 });
   });
 
-  it('renders Position ③ flat collapsible session info cards with toggles and actions', async () => {
+  it('renders Position ③ collapsible session info cards with summary, header actions, and sandbox iframe without legacy JSON templates', async () => {
     fakes.sessionCards = [
       {
         key: 'acme-board:sprint',
@@ -480,15 +478,13 @@ describe('UI Plugin Governance, Unified Permission Dialog, Local-Process Trust, 
         id: 'sprint',
         title: 'Sprint Progress',
         order: 1,
-        data: {
-          badge: 'Active',
-          tone: 'info',
-          progress: { ratio: 0.5, tone: 'normal' },
-          rows: [{ label: 'Open', value: '4', tone: 'neutral' }],
-          toggles: [{ id: 'watch', label: 'Live Watch', checked: false, targetId: 'sprint:watch' }],
-          summary: 'Halfway complete',
-          actions: [{ id: 'sync', label: 'Sync Now', targetId: 'sprint:sync' }],
-        },
+        summaryText: 'Active',
+        summaryTone: 'info',
+        headerActions: [
+          { id: 'sync', iconName: 'refresh', title: 'Sync Now', targetId: 'header\u0000"sprint":sync' },
+        ],
+        frameSrc: 'http://127.0.0.1:4173/api/v1/plugin-assets/tok/_runtime/host.html?mode=sessionCard&cardId=sprint',
+        iframeSandbox: 'allow-scripts',
       },
     ];
 
@@ -496,19 +492,16 @@ describe('UI Plugin Governance, Unified Permission Dialog, Local-Process Trust, 
     await settle();
 
     const section = host!.querySelector<HTMLElement>('.sipc-section')!;
-    expect(section.querySelector('.sipc-body')).not.toBeNull();
+    expect(section.querySelector('.sipc-body iframe.sipc-frame')).not.toBeNull();
+    expect(section.querySelector('.sipc-progress')).toBeNull();
+    expect(section.querySelector('.sipc-rows')).toBeNull();
+    expect(section.querySelector('.sipc-toggles')).toBeNull();
+    expect(section.textContent).toContain('Active');
 
-    const toggleSwitch = section.querySelector<HTMLButtonElement>(
-      '[data-plugin-card-toggle="watch"] [role="switch"]',
-    )!;
-    toggleSwitch.click();
-    await settle();
-    expect(fakes.triggerSessionCardToggle).toHaveBeenCalledWith('acme-board', 'sprint:watch', true);
-
-    const actionBtn = section.querySelector<HTMLButtonElement>('.sipc-actions button')!;
+    const actionBtn = section.querySelector<HTMLButtonElement>('[data-plugin-card-header-action="sync"]')!;
     actionBtn.click();
     await settle();
-    expect(fakes.triggerSessionCardAction).toHaveBeenCalledWith('acme-board', 'sprint:sync');
+    expect(fakes.triggerSessionCardAction).toHaveBeenCalledWith('acme-board', 'header\u0000"sprint":sync');
   });
 
   it('mounts zero iframes when sessionCards are collapsed and lazily mounts a capped 260px borderless sandbox iframe when expanded', async () => {
@@ -525,7 +518,6 @@ describe('UI Plugin Governance, Unified Permission Dialog, Local-Process Trust, 
         frameSrc: 'http://127.0.0.1:4173/api/v1/plugin-assets/tok/_runtime/host.html?mode=sessionCard&cardId=quota',
         iframeSandbox: 'allow-scripts',
         frameHeight: 320,
-        data: null,
       },
     ];
 

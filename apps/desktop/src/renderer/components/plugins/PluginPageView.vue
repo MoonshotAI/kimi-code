@@ -26,7 +26,6 @@ const {
   dismissPluginCrashError,
 } = uiPlugins;
 
-const hostSlotEl = ref<HTMLElement | null>(null);
 const pluginQuickMenuRef = ref<InstanceType<typeof PluginQuickActionsMenu> | null>(null);
 const activePage = computed<UiPluginPageEntry | null>(
   () => pages.value.find((entry) => entry.key === activePluginPageKey.value) ?? null,
@@ -46,16 +45,16 @@ watch(
   () =>
     [
       activePage.value?.key ?? null,
-      activePage.value?.usesHostFrame === true,
+      activePage.value?.needsPermissionApproval === true,
       activePage.value?.frameSrc === undefined,
     ] as const,
-  ([key, usesHostFrame], prev) => {
+  ([key, needsApproval], prev) => {
     const prevKey = prev?.[0] ?? null;
     if (prevKey !== null && prevKey !== key) {
       bindPageIframe(prevKey, null);
       uiPlugins.teardownPageFrame?.(prevKey);
     }
-    if (key !== null && usesHostFrame) {
+    if (key !== null && !needsApproval) {
       uiPlugins.ensurePageFrame?.(key);
     }
   },
@@ -129,7 +128,7 @@ function onHeaderContextMenu(event: MouseEvent): void {
   });
 }
 
-defineExpose({ hostSlotEl, activePage });
+defineExpose({ activePage });
 </script>
 
 <template>
@@ -180,25 +179,17 @@ defineExpose({ hostSlotEl, activePage });
         :title="activePage.title"
       />
       <iframe
-        v-else-if="activePage && activePage.frameSrc !== undefined"
-        :key="activePage.frameBootKey ?? `${activePage.key}:${activePage.bootNonce}`"
-        :ref="(el) => bindPageIframe(activePage!.key, el)"
+        v-for="page in activePage && activePage.resolvedUrl === undefined && activePage.frameSrc !== undefined ? [activePage] : []"
+        :key="page.frameBootKey ?? `${page.key}:${page.bootNonce}`"
+        :ref="(el) => bindPageIframe(page.key, el)"
         class="ppv-frame"
-        :src="activePage.frameSrc"
-        :sandbox="activePage.iframeSandbox"
-        :allow="activePage.iframeAllow || undefined"
-        :title="activePage.title"
-        :data-plugin-page-frame="activePage.key"
-        @load="onPageFrameLoad(activePage, $event)"
-        @error="reportPluginSandboxCrash(activePage.pluginId, 'Failed to load extension page sandbox frame')"
-      />
-      <div
-        v-show="
-          activePage?.usesHostFrame === true &&
-          activePage?.frameSrc === undefined
-        "
-        ref="hostSlotEl"
-        class="ppv-host-slot"
+        :src="page.frameSrc"
+        :sandbox="page.iframeSandbox"
+        :allow="page.iframeAllow || undefined"
+        :title="page.title"
+        :data-plugin-page-frame="page.key"
+        @load="onPageFrameLoad(page, $event)"
+        @error="reportPluginSandboxCrash(page.pluginId, 'Failed to load extension page sandbox frame')"
       />
     </div>
   </main>
@@ -242,11 +233,10 @@ defineExpose({ hostSlotEl, activePage });
   min-height: 0;
   min-width: 0;
 }
-.ppv-frame,
-.ppv-host-slot {
+.ppv-frame {
   width: 100%;
   height: 100%;
-  border: none;
+  border: 0;
   display: block;
   box-sizing: border-box;
 }

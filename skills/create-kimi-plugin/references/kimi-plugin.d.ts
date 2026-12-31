@@ -234,31 +234,6 @@ export interface KimiPluginPanelRegistration<TParams = unknown> {
   onParams?(params: TParams): void | Promise<void>;
 }
 
-export interface KimiPluginSessionCardData {
-  readonly badge?: string;
-  readonly tone?: KimiPluginTone;
-  readonly defaultExpanded?: boolean;
-  readonly collapsed?: boolean;
-  readonly summary?: string;
-  readonly progress?: { readonly ratio: number; readonly tone?: KimiPluginTone };
-  readonly rows?: ReadonlyArray<{
-    readonly label: string;
-    readonly value: string;
-    readonly tone?: KimiPluginTone;
-  }>;
-  readonly toggles?: ReadonlyArray<{
-    readonly id?: string;
-    readonly label: string;
-    readonly checked: boolean;
-    onChange?(checked: boolean): void | Promise<void>;
-  }>;
-  readonly actions?: ReadonlyArray<{
-    readonly id?: string;
-    readonly label: string;
-    onClick?(): void | Promise<void>;
-  }>;
-}
-
 export interface SessionCardHeaderAction {
   readonly id: string;
   readonly icon: string;
@@ -274,13 +249,12 @@ export interface SessionCardController extends KimiPluginDisposable {
   setSummary(text: string, tone?: KimiPluginTone): void;
   setActions(actions: readonly SessionCardHeaderAction[]): Promise<void>;
   setTitle(title: KimiPluginTitleSpec): Promise<void>;
-  update(data: KimiPluginSessionCardData | null): void;
 }
 
 export type KimiPluginSessionCardHandle = SessionCardController;
 
 export interface KimiPluginSessionCardRegistration {
-  readonly id: string;
+  readonly id?: string;
   readonly title?: KimiPluginTitleSpec;
   readonly order?: number;
   readonly collapsed?: boolean;

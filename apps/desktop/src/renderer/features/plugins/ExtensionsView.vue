@@ -7,6 +7,7 @@ import { doesPluginHavePendingApproval, hasDeclaredPluginUiPermissions, isMacosD
 import {
   ensurePluginSandboxBooted,
   reloadPluginSandbox,
+  reportPluginSandboxCrash,
   useUiPlugins,
   type UiPluginMarketplacePageEntry,
 } from '../../client/plugins';
@@ -70,12 +71,6 @@ import SkillDetailsView from './skills/SkillDetailsView.vue';
 import SkillsPanel from './skills/SkillsPanel.vue';
 
 const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true });
-const emit = defineEmits<{
-  marketplaceSlotChange: [el: HTMLElement | null];
-  marketplaceHostViewChange: [
-    view: { pluginId: string; viewKind: 'marketplacePage'; viewId: string } | null,
-  ];
-}>();
 
 const { t, locale } = useI18n();
 const active = toRef(props, 'active');
@@ -240,13 +235,25 @@ const activeCustomMarketplaceGroup = computed(() =>
     : undefined,
 );
 
+const uiPlugins = useUiPlugins();
 const {
   marketplacePages,
   pluginCrashErrors,
   dismissPluginCrashError,
-} = useUiPlugins();
+} = uiPlugins;
 
-const customMarketplaceSlotEl = ref<HTMLElement | null>(null);
+function bindCustomMarketplaceIframe(key: string, el: unknown): void {
+  const nextWin = el instanceof HTMLIFrameElement ? el.contentWindow : null;
+  uiPlugins.registerMarketplacePageIframeWindow?.(key, nextWin);
+}
+
+function onCustomMarketplaceFrameLoad(
+  entry: UiPluginMarketplacePageEntry,
+  event: Event,
+): void {
+  const iframe = event.currentTarget instanceof HTMLIFrameElement ? event.currentTarget : null;
+  bindCustomMarketplaceIframe(entry.key, iframe);
+}
 
 const activeCustomMarketplacePage = computed<UiPluginMarketplacePageEntry | undefined>(() => {
   const group = activeCustomMarketplaceGroup.value;
@@ -502,21 +509,33 @@ async function onHeaderRefresh(): Promise<void> {
   showSuccessToast(t('plugins.refreshSucceeded'));
 }
 
-const activeMarketplaceHostView = computed<{
-  pluginId: string;
-  viewKind: 'marketplacePage';
-  viewId: string;
-} | null>(() => {
-  if (!active.value || !showCustomMarketplacePage.value || customMarketplaceNeedsApproval.value) {
-    return null;
+watch(
+  () =>
+    [
+      active.value && showCustomMarketplacePage.value
+        ? (activeCustomMarketplacePage.value?.key ?? null)
+        : null,
+      activeCustomMarketplacePage.value?.frameSrc === undefined,
+    ] as const,
+  ([key], prev) => {
+    const prevKey = prev?.[0] ?? null;
+    if (prevKey !== null && prevKey !== key) {
+      bindCustomMarketplaceIframe(prevKey, null);
+      uiPlugins.teardownMarketplacePageFrame?.(prevKey);
+    }
+    if (key !== null) {
+      uiPlugins.ensureMarketplacePageFrame?.(key);
+    }
+  },
+  { immediate: true },
+);
+
+onBeforeUnmount(() => {
+  const currentKey = activeCustomMarketplacePage.value?.key;
+  if (currentKey) {
+    bindCustomMarketplaceIframe(currentKey, null);
+    uiPlugins.teardownMarketplacePageFrame?.(currentKey);
   }
-  const page = activeCustomMarketplacePage.value;
-  if (!page || !page.usesHostFrame) return null;
-  return {
-    pluginId: page.pluginId,
-    viewKind: 'marketplacePage',
-    viewId: page.marketplaceId,
-  };
 });
 
 const hasOpenDialog = computed(
@@ -528,25 +547,7 @@ const hasOpenDialog = computed(
     skillDeleteTarget.value !== undefined,
 );
 
-watch(
-  customMarketplaceSlotEl,
-  (el) => {
-    emit('marketplaceSlotChange', el);
-  },
-  { immediate: true },
-);
-
-watch(
-  activeMarketplaceHostView,
-  (view) => {
-    emit('marketplaceHostViewChange', view);
-  },
-  { immediate: true },
-);
-
 defineExpose({
-  customMarketplaceSlotEl,
-  activeMarketplaceHostView,
   hasOpenDialog,
 });
 
@@ -842,21 +843,22 @@ async function onMcpSavedInView(mode: 'create' | 'update'): Promise<void> {
         />
 
         <iframe
-          v-if="activeCustomMarketplacePage && activeCustomMarketplacePage.resolvedUrl !== undefined"
-          :key="`${activeCustomMarketplacePage.key}:${activeCustomMarketplacePage.bootNonce}`"
+          v-for="mpPage in activeCustomMarketplacePage &&
+          (activeCustomMarketplacePage.resolvedUrl ?? activeCustomMarketplacePage.frameSrc) !==
+            undefined
+            ? [activeCustomMarketplacePage]
+            : []"
+          :key="mpPage.frameBootKey ?? `${mpPage.key}:${mpPage.bootNonce}`"
+          :ref="(el) => bindCustomMarketplaceIframe(mpPage.key, el)"
           class="ext-custom-marketplace-frame"
-          :src="activeCustomMarketplacePage.resolvedUrl"
-          :sandbox="activeCustomMarketplacePage.iframeSandbox"
-          :allow="activeCustomMarketplacePage.iframeAllow || undefined"
-          :title="activeCustomMarketplacePage.title"
+          :src="mpPage.resolvedUrl ?? mpPage.frameSrc"
+          :sandbox="mpPage.iframeSandbox"
+          :allow="mpPage.iframeAllow || undefined"
+          :title="mpPage.title"
+          :data-plugin-marketplace-frame="mpPage.key"
           data-testid="ext-custom-marketplace-iframe"
-        />
-
-        <div
-          v-show="activeCustomMarketplacePage?.usesHostFrame === true"
-          ref="customMarketplaceSlotEl"
-          class="ext-custom-marketplace-slot"
-          data-testid="ext-custom-marketplace-slot"
+          @load="onCustomMarketplaceFrameLoad(mpPage, $event)"
+          @error="reportPluginSandboxCrash(mpPage.pluginId, 'Failed to load extension marketplace sandbox frame')"
         />
       </div>
 
@@ -1125,13 +1127,12 @@ async function onMcpSavedInView(mode: 'create' | 'update'): Promise<void> {
   width: 100%;
 }
 
-.ext-custom-marketplace-slot,
 .ext-custom-marketplace-frame {
   flex: 1;
   width: 100%;
   height: 100%;
   min-height: 0;
-  border: none;
+  border: 0;
   display: block;
   box-sizing: border-box;
 }

@@ -180,37 +180,7 @@ export interface PluginSessionCardHeaderActionItem {
   targetId: string;
 }
 
-export interface PluginSessionCardActionItem {
-  id: string;
-  label: string;
-  targetId: string;
-}
-
-export interface PluginSessionCardToggleItem {
-  id: string;
-  label: string;
-  checked: boolean;
-  targetId: string;
-}
-
 export type PluginSessionCardTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
-
-export interface PluginSessionCardData {
-  badge?: string;
-  tone?: PluginSessionCardTone;
-  defaultExpanded?: boolean;
-  progress?: { ratio: number; tone?: 'normal' | 'warning' | 'danger' };
-  rows?: Array<{
-    label: string;
-    value: string;
-    tone?: 'neutral' | 'warning' | 'danger' | 'success';
-  }>;
-  summary?: string;
-  toggles?: PluginSessionCardToggleItem[];
-  actions?: PluginSessionCardActionItem[];
-}
-
-export type UiPluginHostViewKind = 'page' | 'panel' | 'marketplacePage';
 
 export type PluginLocalizedTitleMap = Readonly<Record<string, string>>;
 export type PluginTitleSpec = string | PluginLocalizedTitleMap;
@@ -231,7 +201,6 @@ export interface UiPluginPageEntry {
   iframeAllow: string;
   html?: string;
   hasMount: boolean;
-  usesHostFrame: boolean;
   needsPermissionApproval: boolean;
   bootNonce: number;
   frameSrc?: string;
@@ -251,9 +220,10 @@ export interface UiPluginMarketplacePageEntry {
   iframeAllow: string;
   html?: string;
   hasMount: boolean;
-  usesHostFrame: boolean;
   needsPermissionApproval: boolean;
   bootNonce: number;
+  frameSrc?: string;
+  frameBootKey?: string;
 }
 
 export interface UiPluginPanelEntry {
@@ -274,9 +244,10 @@ export interface UiPluginPanelEntry {
   iframeAllow: string;
   html?: string;
   hasMount: boolean;
-  usesHostFrame: boolean;
   needsPermissionApproval: boolean;
   bootNonce: number;
+  frameSrc?: string;
+  frameBootKey?: string;
 }
 
 export interface UiPluginSessionCardEntry {
@@ -294,7 +265,6 @@ export interface UiPluginSessionCardEntry {
   isLocalAsset?: boolean;
   iframeSandbox?: string;
   iframeAllow?: string;
-  usesHostFrame?: boolean;
   needsPermissionApproval?: boolean;
   bootNonce?: number;
   hasMount?: boolean;
@@ -303,7 +273,6 @@ export interface UiPluginSessionCardEntry {
   frameBootKey?: string;
   frameHeight?: number;
   contentHeight?: number;
-  data: PluginSessionCardData | null;
 }
 
 export type { PluginSelectionActionPayload };
@@ -496,6 +465,10 @@ interface SessionCardFrameState {
 
 interface PageFrameState { pageId: string; bootNonce: number; bootKey: string; handshakeNonce: string; handshakeConsumed: boolean; src: string; iframeWindow: Window | null; portBinding: PortBinding | null }
 
+interface PanelFrameState { panelId: string; bootNonce: number; bootKey: string; handshakeNonce: string; handshakeConsumed: boolean; src: string; iframeWindow: Window | null; portBinding: PortBinding | null }
+
+interface MarketplaceFrameState { marketplaceId: string; bootNonce: number; bootKey: string; handshakeNonce: string; handshakeConsumed: boolean; src: string; iframeWindow: Window | null; portBinding: PortBinding | null }
+
 interface ActivationWaiter {
   resolve: (activated: boolean) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -530,12 +503,6 @@ interface PluginSandboxInstance {
   primaryPort: PortBinding | null;
   auxiliaryPorts: Set<PortBinding>;
   iframeWindow: Window | null;
-  mountedViewKey: string | null;
-  mountedCallbackTargetId: string | null;
-  mountingViewKey: string | null;
-  mountingToken: number;
-  keptAlivePanelIds: Set<string>;
-  abortedKeepAliveMounts: Set<string>;
   pendingPanelParams: Map<string, { params: unknown }>;
   sessionSubscribed: boolean;
   watchedSessionIds: Set<string>;
@@ -544,8 +511,10 @@ interface PluginSandboxInstance {
   pageFrames: Map<string, PageFrameState>;
   pageTitleSpecs: Map<string, PluginTitleSpec | undefined>;
   marketplacePages: Map<string, UiPluginMarketplacePageEntry>;
+  marketplaceFrames: Map<string, MarketplaceFrameState>;
   marketplaceTitleSpecs: Map<string, PluginTitleSpec | undefined>;
   panels: Map<string, UiPluginPanelEntry>;
+  panelFrames: Map<string, PanelFrameState>;
   panelTitleSpecs: Map<string, PluginTitleSpec | undefined>;
   sessionCards: Map<string, UiPluginSessionCardEntry>;
   sessionCardFrames: Map<string, SessionCardFrameState>;
@@ -771,7 +740,6 @@ function nextCallbackId(): string {
 let diagnosticSeq = 0;
 const instances = shallowReactive<Record<string, PluginSandboxInstance>>({});
 const registryVersion = ref(0);
-const activeHostTarget = ref<{ pluginId: string; viewKind: UiPluginHostViewKind; viewId: string } | null>(null);
 const sessionInfoPanelOpen = ref(false);
 const currentTheme = ref<'light' | 'dark'>('light');
 const currentLocale = ref<string>('en');
@@ -1110,7 +1078,15 @@ function assertPluginRuntimeUrlAllowed(
   }
 }
 const FORBIDDEN_RELATIVE_URL_CHARS = /[\u0000-\u001F\u007F\\?#]/;
-const FORBIDDEN_ASSET_TOP_DIRS = new Set(['mcp', 'server', 'hooks']);
+const FORBIDDEN_ASSET_TOP_DIRS = new Set([
+  'backend',
+  'mcp',
+  'mcp-server',
+  'mcp-servers',
+  'mcp_servers',
+  'server',
+  'hooks',
+]);
 
 export function resolvePluginViewUrl(input: {
   pluginId: string;
@@ -2560,7 +2536,6 @@ function buildViewFrameConfig(
       isLocalAsset: false,
       iframeSandbox: buildPluginIframeSandbox(instance.effectivePermissions, 'host'),
       iframeAllow: buildPluginIframeAllow(instance.effectivePermissions),
-      usesHostFrame: false,
       needsPermissionApproval: true,
       bootNonce: instance.bootNonce,
     };
@@ -2579,7 +2554,6 @@ function buildViewFrameConfig(
     isLocalAsset: resolved.isLocalAsset,
     iframeSandbox: buildPluginIframeSandbox(instance.effectivePermissions, sandboxMode),
     iframeAllow: buildPluginIframeAllow(instance.effectivePermissions),
-    usesHostFrame: resolved.resolvedUrl === undefined,
     needsPermissionApproval: false,
     bootNonce: instance.bootNonce,
   };
@@ -2664,8 +2638,12 @@ function makeMarketplacePageEntry(
     url?: string;
     html?: string;
     hasMount: boolean;
+    prev?: UiPluginMarketplacePageEntry;
   },
 ): UiPluginMarketplacePageEntry {
+  const prev = input.prev;
+  const frameCfg = buildViewFrameConfig(instance, input.url);
+  const preserveAuxFrame = prev !== undefined && prev.url === input.url;
   return {
     key: `${instance.pluginId}:${input.marketplaceId}`,
     pluginId: instance.pluginId,
@@ -2675,7 +2653,13 @@ function makeMarketplacePageEntry(
     url: input.url,
     html: input.html,
     hasMount: input.hasMount,
-    ...buildViewFrameConfig(instance, input.url),
+    ...frameCfg,
+    ...(preserveAuxFrame && !frameCfg.needsPermissionApproval && prev.frameSrc !== undefined
+      ? { frameSrc: frameCfg.resolvedUrl ?? prev.frameSrc }
+      : {}),
+    ...(preserveAuxFrame && !frameCfg.needsPermissionApproval && prev.frameBootKey !== undefined
+      ? { frameBootKey: prev.frameBootKey }
+      : {}),
   };
 }
 
@@ -2700,6 +2684,7 @@ function makePanelEntry(
     url?: string;
     html?: string;
     hasMount: boolean;
+    prev?: UiPluginPanelEntry;
   },
 ): UiPluginPanelEntry {
   return {
@@ -2744,14 +2729,12 @@ function makeSessionCardEntry(
     isLocalAsset: frameCfg.isLocalAsset,
     iframeSandbox: frameCfg.iframeSandbox,
     iframeAllow: frameCfg.iframeAllow,
-    usesHostFrame: frameCfg.usesHostFrame,
     needsPermissionApproval: frameCfg.needsPermissionApproval,
     bootNonce: frameCfg.bootNonce,
     frameSrc: frameCfg.needsPermissionApproval ? undefined : (frameCfg.resolvedUrl ?? prev?.frameSrc),
     frameBootKey: prev?.frameBootKey,
     frameHeight: prev?.frameHeight,
     contentHeight: prev?.contentHeight,
-    data: prev?.data ?? null,
   };
 }
 
@@ -2980,6 +2963,14 @@ function resolveSessionCardContext(cardKey: string): {
   return { pluginId, cardId, instance, card: instance.sessionCards.get(cardId) };
 }
 
+function resolveHostAssetUrl(assetToken: string, relPath: string): string {
+  try {
+    return getClientApi().getPluginAssetUrl(assetToken, relPath);
+  } catch {
+    return `/api/v1/plugin-assets/${encodeURIComponent(assetToken)}/${relPath.replace(/^\/+/, '')}`;
+  }
+}
+
 export function ensurePluginSessionCardFrame(cardKey: string): string | undefined {
   const resolved = resolveSessionCardContext(cardKey);
   if (!resolved) return undefined;
@@ -3006,7 +2997,7 @@ export function ensurePluginSessionCardFrame(cardKey: string): string | undefine
   if (!frame) {
     const bootNonce = ++bootCounter;
     const handshakeNonce = generateHandshakeNonce();
-    const src = getClientApi().getPluginAssetUrl(
+    const src = resolveHostAssetUrl(
       instance.assetToken,
       `_runtime/host.html?pluginId=${encodeURIComponent(pluginId)}&mode=sessionCard&cardId=${encodeURIComponent(cardId)}&nonce=${encodeURIComponent(handshakeNonce)}&theme=${currentTheme.value}&v=${bootNonce}`,
     );
@@ -3091,7 +3082,7 @@ export function ensurePluginPageFrame(pageKey: string): string | undefined {
   let frame = instance.pageFrames.get(pageId);
   if (!frame) {
     const bootNonce = ++bootCounter, handshakeNonce = generateHandshakeNonce();
-    const src = getClientApi().getPluginAssetUrl(instance.assetToken, `_runtime/host.html?pluginId=${encodeURIComponent(pluginId)}&mode=page&pageId=${encodeURIComponent(pageId)}&nonce=${encodeURIComponent(handshakeNonce)}&theme=${currentTheme.value}&v=${bootNonce}`);
+    const src = resolveHostAssetUrl(instance.assetToken, `_runtime/host.html?pluginId=${encodeURIComponent(pluginId)}&mode=page&pageId=${encodeURIComponent(pageId)}&nonce=${encodeURIComponent(handshakeNonce)}&theme=${currentTheme.value}&v=${bootNonce}`);
     frame = { pageId, bootNonce, bootKey: `page:${pageKey}:${bootNonce}`, handshakeNonce, handshakeConsumed: false, src, iframeWindow: null, portBinding: null };
     instance.pageFrames.set(pageId, frame);
     page.frameSrc = frame.src;
@@ -3108,6 +3099,85 @@ export const registerPageIframeWindow = (pageKey: string, win: Window | null): v
   const frame = r.instance.pageFrames.get(r.pageId);
   if (frame) frame.iframeWindow = win;
 };
+
+function resolvePanelContext(panelKey: string) {
+  const sep = panelKey.indexOf(':');
+  if (sep <= 0) return null;
+  const pluginId = panelKey.slice(0, sep), panelId = panelKey.slice(sep + 1), instance = instances[pluginId];
+  return instance ? { pluginId, panelId, instance, panel: instance.panels.get(panelId) } : null;
+}
+
+export function ensurePluginPanelFrame(panelKey: string): string | undefined {
+  const r = resolvePanelContext(panelKey);
+  if (!r || (r.instance.needsPermissionApproval && !r.instance.directPortAttached) || r.instance.disabledCapabilities.has('panels') || !r.panel) return undefined;
+  const { pluginId, panelId, instance, panel } = r;
+  if (panel.resolvedUrl !== undefined) {
+    if (panel.frameSrc !== panel.resolvedUrl) { panel.frameSrc = panel.resolvedUrl; bumpRegistry(); }
+    return panel.resolvedUrl;
+  }
+  if (!instance.assetToken) return undefined;
+  if (shouldEagerBootInstance(instance) && !instance.booted && !instance.directPortAttached) {
+    void ensurePluginSandboxBooted(pluginId);
+  }
+  let frame = instance.panelFrames.get(panelId);
+  if (!frame) {
+    const bootNonce = ++bootCounter, handshakeNonce = generateHandshakeNonce();
+    const src = resolveHostAssetUrl(instance.assetToken, `_runtime/host.html?pluginId=${encodeURIComponent(pluginId)}&mode=panel&panelId=${encodeURIComponent(panelId)}&nonce=${encodeURIComponent(handshakeNonce)}&theme=${currentTheme.value}&v=${bootNonce}`);
+    frame = { panelId, bootNonce, bootKey: `panel:${panelKey}:${bootNonce}`, handshakeNonce, handshakeConsumed: false, src, iframeWindow: null, portBinding: null };
+    instance.panelFrames.set(panelId, frame);
+    panel.frameSrc = frame.src;
+    panel.frameBootKey = frame.bootKey;
+    bumpRegistry();
+  }
+  return frame.src;
+}
+
+export const teardownPluginPanelFrame = (panelKey: string): void => { const r = resolvePanelContext(panelKey); if (r) teardownAuxiliaryViewFrame(r.instance, r.instance.panelFrames, r.panelId, r.panel); };
+export const registerPanelIframeWindow = (panelKey: string, win: Window | null): void => {
+  const r = resolvePanelContext(panelKey);
+  if (!r || (r.panel?.resolvedUrl !== undefined && !r.panel.isLocalAsset)) return;
+  const frame = r.instance.panelFrames.get(r.panelId);
+  if (frame) frame.iframeWindow = win;
+};
+
+function resolveMarketplacePageContext(mpKey: string) {
+  const sep = mpKey.indexOf(':');
+  if (sep <= 0) return null;
+  const pluginId = mpKey.slice(0, sep), marketplaceId = mpKey.slice(sep + 1), instance = instances[pluginId];
+  return instance ? { pluginId, marketplaceId, instance, page: instance.marketplacePages.get(marketplaceId) } : null;
+}
+
+export function ensurePluginMarketplacePageFrame(mpKey: string): string | undefined {
+  const r = resolveMarketplacePageContext(mpKey);
+  if (!r || (r.instance.needsPermissionApproval && !r.instance.directPortAttached) || r.instance.disabledCapabilities.has('marketplaces') || !r.page) return undefined;
+  const { pluginId, marketplaceId, instance, page } = r;
+  if (page.resolvedUrl !== undefined) {
+    if (page.frameSrc !== page.resolvedUrl) { page.frameSrc = page.resolvedUrl; bumpRegistry(); }
+    return page.resolvedUrl;
+  }
+  if (!instance.assetToken) return undefined;
+  let frame = instance.marketplaceFrames.get(marketplaceId);
+  if (!frame) {
+    const bootNonce = ++bootCounter, handshakeNonce = generateHandshakeNonce();
+    const pageQuery = page.targetViewId && page.targetViewId !== marketplaceId ? `&pageId=${encodeURIComponent(page.targetViewId)}` : '';
+    const src = resolveHostAssetUrl(instance.assetToken, `_runtime/host.html?pluginId=${encodeURIComponent(pluginId)}&mode=marketplacePage&marketplaceId=${encodeURIComponent(marketplaceId)}${pageQuery}&nonce=${encodeURIComponent(handshakeNonce)}&theme=${currentTheme.value}&v=${bootNonce}`);
+    frame = { marketplaceId, bootNonce, bootKey: `marketplace:${mpKey}:${bootNonce}`, handshakeNonce, handshakeConsumed: false, src, iframeWindow: null, portBinding: null };
+    instance.marketplaceFrames.set(marketplaceId, frame);
+    page.frameSrc = frame.src;
+    page.frameBootKey = frame.bootKey;
+    bumpRegistry();
+  }
+  return frame.src;
+}
+
+export const teardownPluginMarketplacePageFrame = (mpKey: string): void => { const r = resolveMarketplacePageContext(mpKey); if (r) teardownAuxiliaryViewFrame(r.instance, r.instance.marketplaceFrames, r.marketplaceId, r.page); };
+export const registerMarketplacePageIframeWindow = (mpKey: string, win: Window | null): void => {
+  const r = resolveMarketplacePageContext(mpKey);
+  if (!r || (r.page?.resolvedUrl !== undefined && !r.page.isLocalAsset)) return;
+  const frame = r.instance.marketplaceFrames.get(r.marketplaceId);
+  if (frame) frame.iframeWindow = win;
+};
+
 export const setSessionInfoPanelOpen = (open: boolean): void => { sessionInfoPanelOpen.value = open; if (open) bootPluginsWithSessionCardsIfVisible(); };
 
 export function activateSessionHookAndToolPlugins(): void {
@@ -3120,13 +3190,8 @@ function unmountKeptAlivePanelKey(panelKey: string): void {
   const sep = panelKey.indexOf(':');
   if (sep <= 0) return;
   const instance = instances[panelKey.slice(0, sep)], panelId = panelKey.slice(sep + 1);
-  if (!instance) return;
-  const viewKey = `panel:${panelId}`;
-  const wasKeptAlive = instance.keptAlivePanelIds.delete(panelId), wasActiveMounted = instance.mountedViewKey === viewKey;
-  if (instance.mountingViewKey === viewKey) { instance.mountingViewKey = null; instance.abortedKeepAliveMounts.add(panelId); }
-  if (wasActiveMounted) { instance.mountedViewKey = null; instance.mountedCallbackTargetId = null; }
-  instance.pendingPanelParams.delete(panelId);
-  if ((wasKeptAlive || wasActiveMounted) && instance.primaryPort) void invokePortCallback(instance.primaryPort, 'ui.unmount', panelId, { viewKind: 'panel' }).catch(() => {});
+  instance?.pendingPanelParams.delete(panelId);
+  teardownPluginPanelFrame(panelKey);
 }
 
 export function touchKeepAlivePluginPanel(panelKey: string, isActive: boolean): string | null {
@@ -3498,7 +3563,7 @@ async function handleRpcRequest(
       const rawUrl = typeof params['url'] === 'string' ? params['url'] : undefined;
       const hasMount = params['hasMount'] === true;
       const html = typeof params['html'] === 'string' ? params['html'] : undefined;
-      const prev = instance.pages.get(id), preserveMount = params['preserveMount'] === true;
+      const prev = instance.pages.get(id);
       const titleSpec = params['title'] !== undefined ? parsePluginTitleSpec(params['title']) : instance.pageTitleSpecs.get(id);
       instance.pageTitleSpecs.set(id, titleSpec);
       const title = resolveEffectiveContributionTitle(instance, 'pages', id, titleSpec);
@@ -3525,6 +3590,7 @@ async function handleRpcRequest(
           if (marketplace.page?.trim() === id) {
             const existingMp = instance.marketplacePages.get(marketplace.id);
             if (!existingMp || existingMp.targetViewId === id) {
+              if (existingMp && existingMp.url !== rawUrl) teardownPluginMarketplacePageFrame(existingMp.key);
               instance.marketplacePages.set(
                 marketplace.id,
                 makeMarketplacePageEntry(instance, {
@@ -3534,28 +3600,14 @@ async function handleRpcRequest(
                   url: rawUrl,
                   html,
                   hasMount,
+                  prev: existingMp,
                 }),
               );
-              if (!preserveMount && instance.mountedViewKey === `marketplacePage:${marketplace.id}`) {
-                instance.mountedViewKey = null;
-                instance.mountedCallbackTargetId = null;
-              }
-              if (!preserveMount && instance.mountingViewKey === `marketplacePage:${marketplace.id}`) {
-                instance.mountingViewKey = null;
-              }
             }
           }
         }
       }
-      if (!preserveMount && instance.mountedViewKey === `page:${id}`) {
-        instance.mountedViewKey = null;
-        instance.mountedCallbackTargetId = null;
-      }
-      if (!preserveMount && instance.mountingViewKey === `page:${id}`) {
-        instance.mountingViewKey = null;
-      }
       bumpRegistry();
-      if (!preserveMount || instance.mountedViewKey === null) syncActiveHostFrameMount(instance);
       return null;
     }
     case 'ui.unregisterPage': {
@@ -3566,26 +3618,13 @@ async function handleRpcRequest(
       instance.pages.delete(id);
       for (const [mpId, mpEntry] of Array.from(instance.marketplacePages.entries())) {
         if (mpEntry.targetViewId === id && mpId !== id) {
+          teardownPluginMarketplacePageFrame(mpEntry.key);
           instance.marketplacePages.delete(mpId);
           instance.marketplaceTitleSpecs.delete(mpId);
-          if (instance.mountedViewKey === `marketplacePage:${mpId}`) {
-            instance.mountedViewKey = null;
-            instance.mountedCallbackTargetId = null;
-          }
-          if (instance.mountingViewKey === `marketplacePage:${mpId}`) {
-            instance.mountingViewKey = null;
-          }
         }
       }
       if (activePluginPageKey.value === key) {
         closePluginPage({ urlMode: 'replace' });
-      }
-      if (instance.mountedViewKey === `page:${id}`) {
-        instance.mountedViewKey = null;
-        instance.mountedCallbackTargetId = null;
-      }
-      if (instance.mountingViewKey === `page:${id}`) {
-        instance.mountingViewKey = null;
       }
       bumpRegistry();
       return null;
@@ -3606,10 +3645,12 @@ async function handleRpcRequest(
         recordPluginDiagnostic(pluginId, 'permission-denied', msg, method);
         throw new Error(msg);
       }
+      const prev = instance.marketplacePages.get(marketplaceId);
       const titleSpec = parsePluginTitleSpec(params['title']);
       instance.marketplaceTitleSpecs.set(marketplaceId, titleSpec);
       const title = resolveEffectiveContributionTitle(instance, 'marketplaces', marketplaceId, titleSpec, declaredMarketplace.title);
       const rawUrl = typeof params['url'] === 'string' ? params['url'] : undefined;
+      if (prev && prev.url !== rawUrl) teardownPluginMarketplacePageFrame(prev.key);
       const html = typeof params['html'] === 'string' ? params['html'] : undefined;
       const hasMount = params['hasMount'] === true;
       const entry = makeMarketplacePageEntry(instance, {
@@ -3619,32 +3660,19 @@ async function handleRpcRequest(
         url: rawUrl,
         html,
         hasMount,
+        prev,
       });
       instance.marketplacePages.set(marketplaceId, entry);
-      if (instance.mountedViewKey === `marketplacePage:${marketplaceId}`) {
-        instance.mountedViewKey = null;
-        instance.mountedCallbackTargetId = null;
-      }
-      if (instance.mountingViewKey === `marketplacePage:${marketplaceId}`) {
-        instance.mountingViewKey = null;
-      }
       bumpRegistry();
-      syncActiveHostFrameMount(instance);
       return null;
     }
     case 'ui.unregisterMarketplacePage': {
       const marketplaceId =
         typeof params['marketplaceId'] === 'string' ? params['marketplaceId'].trim() : '';
       if (marketplaceId) {
+        teardownPluginMarketplacePageFrame(`${pluginId}:${marketplaceId}`);
         instance.marketplacePages.delete(marketplaceId);
         instance.marketplaceTitleSpecs.delete(marketplaceId);
-        if (instance.mountedViewKey === `marketplacePage:${marketplaceId}`) {
-          instance.mountedViewKey = null;
-          instance.mountedCallbackTargetId = null;
-        }
-        if (instance.mountingViewKey === `marketplacePage:${marketplaceId}`) {
-          instance.mountingViewKey = null;
-        }
         bumpRegistry();
       }
       return null;
@@ -3674,7 +3702,8 @@ async function handleRpcRequest(
       const rawUrl = typeof params['url'] === 'string' ? params['url'] : undefined;
       const hasMount = params['hasMount'] === true;
       const html = typeof params['html'] === 'string' ? params['html'] : undefined;
-      const prev = instance.panels.get(id), preserveMount = params['preserveMount'] === true;
+      const prev = instance.panels.get(id);
+      if (prev && prev.url !== rawUrl) teardownPluginPanelFrame(prev.key);
       const titleSpec = params['title'] !== undefined ? parsePluginTitleSpec(params['title']) : instance.panelTitleSpecs.get(id);
       instance.panelTitleSpecs.set(id, titleSpec);
       const title = resolveEffectiveContributionTitle(instance, 'panels', id, titleSpec);
@@ -3691,22 +3720,19 @@ async function handleRpcRequest(
         url: rawUrl,
         html,
         hasMount,
+        prev,
       });
       instance.panels.set(id, entry);
-      if (!preserveMount) {
-        if (instance.keptAlivePanelIds.delete(id) && instance.primaryPort) void invokePortCallback(instance.primaryPort, 'ui.unmount', id, { viewKind: 'panel' }).catch(() => {});
-        if (instance.mountedViewKey === `panel:${id}`) { instance.mountedViewKey = null; instance.mountedCallbackTargetId = null; }
-        if (instance.mountingViewKey === `panel:${id}`) instance.mountingViewKey = null;
-      }
       bumpRegistry();
-      if (!preserveMount || instance.mountedViewKey === null) syncActiveHostFrameMount(instance);
       return null;
     }
     case 'ui.unregisterPanel': {
       const id = typeof params['id'] === 'string' ? params['id'] : '';
+      const key = `${pluginId}:${id}`;
       instance.panelTitleSpecs.delete(id);
+      teardownPluginPanelFrame(key);
       instance.panels.delete(id);
-      removeKeepAlivePluginPanel(`${pluginId}:${id}`);
+      removeKeepAlivePluginPanel(key);
       delegates.closePluginPanels?.(pluginId, id);
       bumpRegistry();
       return null;
@@ -3716,9 +3742,12 @@ async function handleRpcRequest(
       const panel = instance.panels.get(id);
       if (!panel) throw new Error(`Plugin panel "${id}" is not registered`);
       if (params['hasParams'] === true || params['params'] !== undefined) {
-        if (instance.mountedViewKey === `panel:${id}` || instance.mountingViewKey === `panel:${id}` || instance.keptAlivePanelIds.has(id)) {
-          if (instance.primaryPort) void invokePortCallback(instance.primaryPort, 'ui.panelParams', id, { params: params['params'] }).catch(() => {});
-        } else instance.pendingPanelParams.set(id, { params: params['params'] });
+        const panelPort = instance.panelFrames.get(id)?.portBinding;
+        if (panelPort) {
+          void invokePortCallback(panelPort, 'ui.panelParams', id, { params: params['params'] }).catch(() => {});
+        } else {
+          instance.pendingPanelParams.set(id, { params: params['params'] });
+        }
       }
       if (sessionShellStore().mainView !== 'chat') sessionShellStore().mainView = 'chat';
       delegates.openPluginPanel?.(panel);
@@ -3955,28 +3984,6 @@ async function handleRpcRequest(
         });
         bumpRegistry();
       }
-      return null;
-    }
-    case 'ui.updateSessionCard': {
-      if (instance.disabledCapabilities.has('sessionCards')) return null;
-      const id = typeof params['id'] === 'string' ? params['id'] : '';
-      const existing = instance.sessionCards.get(id);
-      if (!existing) return null;
-      const rawData = params['data'];
-      const data =
-        rawData !== null && rawData !== undefined && typeof rawData === 'object'
-          ? (rawData as PluginSessionCardData)
-          : null;
-      const fallbackSummary =
-        data?.badge?.trim() || data?.rows?.[0]?.value?.trim() || existing.summaryText;
-      const fallbackTone = data?.tone ?? existing.summaryTone;
-      instance.sessionCards.set(id, {
-        ...existing,
-        ...(fallbackSummary !== undefined ? { summaryText: fallbackSummary } : {}),
-        ...(fallbackTone !== undefined ? { summaryTone: fallbackTone } : {}),
-        data,
-      });
-      bumpRegistry();
       return null;
     }
     case 'ui.unregisterSessionCard': {
@@ -5141,7 +5148,12 @@ function bindPortToInstance(
     if (!raw || typeof raw !== 'object') return;
     const msg = raw as Record<string, unknown>;
     const type = msg['type'];
-    if (type === 'kimi.plugin.card.activated' || type === 'kimi.plugin.page.activated') {
+    if (
+      type === 'kimi.plugin.card.activated' ||
+      type === 'kimi.plugin.page.activated' ||
+      type === 'kimi.plugin.panel.activated' ||
+      type === 'kimi.plugin.marketplace.activated'
+    ) {
       delete pluginCrashErrors[instance.pluginId];
       bumpRegistry();
       return;
@@ -5151,7 +5163,6 @@ function bindPortToInstance(
       delete pluginCrashErrors[instance.pluginId];
       settleActivationWaiters(instance, true);
       flushPendingDeepLinks(instance);
-      syncActiveHostFrameMount(instance);
       bumpRegistry();
       return;
     }
@@ -5314,8 +5325,16 @@ export function teardownUiPlugin(
     frame.iframeWindow = null;
   }
   instance.pageFrames.clear();
-  instance.keptAlivePanelIds.clear();
-  instance.abortedKeepAliveMounts.clear();
+  for (const frame of instance.panelFrames.values()) {
+    if (frame.portBinding) try { frame.portBinding.port.postMessage({ type: 'callback.invoke', id: nextCallbackId(), kind: 'sandbox.dispose', targetId: pluginId }); } catch {}
+    frame.iframeWindow = null;
+  }
+  instance.panelFrames.clear();
+  for (const frame of instance.marketplaceFrames.values()) {
+    if (frame.portBinding) try { frame.portBinding.port.postMessage({ type: 'callback.invoke', id: nextCallbackId(), kind: 'sandbox.dispose', targetId: pluginId }); } catch {}
+    frame.iframeWindow = null;
+  }
+  instance.marketplaceFrames.clear();
   instance.pendingPanelParams.clear();
 
   if (instance.primaryPort !== null) {
@@ -5382,9 +5401,6 @@ export function teardownUiPlugin(
         closePluginPage({ urlMode: 'replace' });
       }
     }
-    if (activeHostTarget.value?.pluginId === pluginId) {
-      activeHostTarget.value = null;
-    }
     delegates.closePluginPanels?.(pluginId);
   }
 
@@ -5450,12 +5466,6 @@ function createSandboxInstanceRecord(init: {
     primaryPort: null,
     auxiliaryPorts: new Set(),
     iframeWindow: null,
-    mountedViewKey: null,
-    mountedCallbackTargetId: null,
-    mountingViewKey: null,
-    mountingToken: 0,
-    keptAlivePanelIds: new Set(),
-    abortedKeepAliveMounts: new Set(),
     pendingPanelParams: new Map(),
     sessionSubscribed: false,
     watchedSessionIds: new Set(),
@@ -5464,8 +5474,10 @@ function createSandboxInstanceRecord(init: {
     pageFrames: new Map(),
     pageTitleSpecs: new Map(),
     marketplacePages: new Map(),
+    marketplaceFrames: new Map(),
     marketplaceTitleSpecs: new Map(),
     panels: new Map(),
+    panelFrames: new Map(),
     panelTitleSpecs: new Map(),
     sessionCards: new Map(),
     sessionCardFrames: new Map(),
@@ -5552,9 +5564,7 @@ export function registerUiPluginMetadata(
     return instance;
   }
 
-  const isCurrentlyTargeted =
-    activeHostTarget.value?.pluginId === summary.id ||
-    activePluginPageKey.value?.startsWith(`${summary.id}:`) === true;
+  const isCurrentlyTargeted = activePluginPageKey.value?.startsWith(`${summary.id}:`) === true;
 
   if (
     options?.eagerBoot === true ||
@@ -5664,7 +5674,8 @@ export function attachUiPluginPort(
   port: PluginMessagePortLike,
 ): PluginSandboxInstance {
   const shelfSummary = usePlugins().state.installed.find((p) => p.id === input.pluginId);
-  const resolvedAssetToken = input.assetToken ?? shelfSummary?.assetToken;
+  const resolvedAssetToken =
+    input.assetToken ?? shelfSummary?.assetToken ?? `direct-token-${input.pluginId}`;
   const resolvedInterfaceLocales = input.interfaceLocales ?? shelfSummary?.interfaceLocales;
   const resolvedPluginIcon =
     input.icon ?? input.manifest?.icon ?? shelfSummary?.icon ?? shelfSummary?.ui?.icon;
@@ -5723,7 +5734,6 @@ export function attachUiPluginPort(
     instance.panelTitleSpecs.clear();
     instance.sessionCards.clear();
     instance.sessionCardTitleSpecs.clear();
-    instance.keptAlivePanelIds.clear();
     instance.pendingPanelParams.clear();
     seedStaticContributions(instance);
   }
@@ -5733,12 +5743,8 @@ export function attachUiPluginPort(
     declaredMarketplaceIds: (instance.manifest.marketplaces ?? []).map((m) => m.id),
   });
   instance.activated = true;
-  instance.mountedViewKey = null;
-  instance.mountedCallbackTargetId = null;
-  instance.mountingViewKey = null;
   settleActivationWaiters(instance, true);
   flushPendingDeepLinks(instance);
-  syncActiveHostFrameMount(instance);
   bumpRegistry();
   return instance;
 }
@@ -5769,9 +5775,12 @@ function acceptHandshakeFrame(
 
 function handleAuxiliaryViewReadyMessage<TFrame extends { handshakeNonce: string; handshakeConsumed: boolean; iframeWindow: Window | null; portBinding: PortBinding | null }>(
   sourceWindow: Window | null, msg: Record<string, unknown>, isRetry: boolean,
-  readyType: 'kimi.plugin.page.ready' | 'kimi.plugin.card.ready', idField: 'pageId' | 'cardId',
-  viewMode: 'page' | 'sessionCard', targetField: 'targetPageId' | 'targetCardId',
+  readyType: 'kimi.plugin.page.ready' | 'kimi.plugin.card.ready' | 'kimi.plugin.panel.ready' | 'kimi.plugin.marketplace.ready',
+  idField: 'pageId' | 'cardId' | 'panelId' | 'marketplaceId',
+  viewMode: 'page' | 'sessionCard' | 'panel' | 'marketplacePage',
+  targetField: 'targetPageId' | 'targetCardId' | 'targetPanelId' | 'targetMarketplaceId',
   framesOf: (inst: PluginSandboxInstance) => Iterable<TFrame>, frameIdOf: (frame: TFrame) => string,
+  extraInitFields?: (inst: PluginSandboxInstance, expectedId: string) => Record<string, unknown>,
 ): void {
   if (!sourceWindow || typeof MessageChannel === 'undefined') return;
   const msgNonce = typeof msg['nonce'] === 'string' ? msg['nonce'] : '';
@@ -5796,7 +5805,8 @@ function handleAuxiliaryViewReadyMessage<TFrame extends { handshakeNonce: string
   if (frame.portBinding) { inst.auxiliaryPorts.delete(frame.portBinding); closePortBinding(frame.portBinding); }
   const channel = new MessageChannel();
   frame.portBinding = bindPortToInstance(inst, channel.port1, false);
-  sourceWindow.postMessage({ type: 'kimi.plugin.init', viewMode, [targetField]: expectedId, ...buildEnvPayload(inst) }, '*', [channel.port2]);
+  const extra = extraInitFields ? extraInitFields(inst, expectedId) : {};
+  sourceWindow.postMessage({ type: 'kimi.plugin.init', viewMode, [targetField]: expectedId, ...extra, ...buildEnvPayload(inst) }, '*', [channel.port2]);
 }
 
 function handleWindowMessage(event: MessageEvent<unknown>): void {
@@ -5805,6 +5815,22 @@ function handleWindowMessage(event: MessageEvent<unknown>): void {
   const msg = data as Record<string, unknown>, type = msg['type'], isRetry = msg['retry'] === true, sourceWindow = event.source as Window | null;
   if (type === 'kimi.plugin.page.ready') { handleAuxiliaryViewReadyMessage(sourceWindow, msg, isRetry, 'kimi.plugin.page.ready', 'pageId', 'page', 'targetPageId', (c) => c.pageFrames.values(), (f) => f.pageId); return; }
   if (type === 'kimi.plugin.card.ready') { handleAuxiliaryViewReadyMessage(sourceWindow, msg, isRetry, 'kimi.plugin.card.ready', 'cardId', 'sessionCard', 'targetCardId', (c) => c.sessionCardFrames.values(), (f) => f.cardId); return; }
+  if (type === 'kimi.plugin.panel.ready') {
+    handleAuxiliaryViewReadyMessage(sourceWindow, msg, isRetry, 'kimi.plugin.panel.ready', 'panelId', 'panel', 'targetPanelId', (c) => c.panelFrames.values(), (f) => f.panelId, (inst, panelId) => {
+      const pending = inst.pendingPanelParams.get(panelId);
+      if (pending === undefined) return {};
+      inst.pendingPanelParams.delete(panelId);
+      return { hasInitialPanelParams: true, initialPanelParams: unwrapReactiveForClone(pending.params) };
+    });
+    return;
+  }
+  if (type === 'kimi.plugin.marketplace.ready') {
+    handleAuxiliaryViewReadyMessage(sourceWindow, msg, isRetry, 'kimi.plugin.marketplace.ready', 'marketplaceId', 'marketplacePage', 'targetMarketplaceId', (c) => c.marketplaceFrames.values(), (f) => f.marketplaceId, (inst, mpId) => {
+      const targetViewId = inst.marketplacePages.get(mpId)?.targetViewId;
+      return targetViewId ? { targetPageId: targetViewId } : {};
+    });
+    return;
+  }
   if (type === 'kimi.plugin.ready') {
     if (!sourceWindow || typeof MessageChannel === 'undefined') return;
     const msgNonce = typeof msg['nonce'] === 'string' ? msg['nonce'] : '';
@@ -5817,10 +5843,6 @@ function handleWindowMessage(event: MessageEvent<unknown>): void {
     }
     if (!acceptHandshakeFrame(instance.pluginId, 'kimi.plugin.ready', sourceWindow, msgNonce, isRetry, instance)) return;
     instance.activated = false;
-    instance.mountedViewKey = null;
-    instance.mountedCallbackTargetId = null;
-    instance.mountingViewKey = null;
-    instance.keptAlivePanelIds.clear();
     const channel = new MessageChannel();
     bindPortToInstance(instance, channel.port1, true);
     sourceWindow.postMessage({ type: 'kimi.plugin.init', ...buildEnvPayload(instance) }, '*', [channel.port2]);
@@ -6120,128 +6142,6 @@ function ensureWsBridgeAttached(): void {
   });
 }
 
-function deactivatePreviousMountedHostView(instance: PluginSandboxInstance): void {
-  if (instance.mountedViewKey === null) return;
-  const colon = instance.mountedViewKey.indexOf(':'), prevKind = instance.mountedViewKey.slice(0, colon);
-  const prevId = instance.mountedCallbackTargetId ?? instance.mountedViewKey.slice(colon + 1);
-  instance.mountedViewKey = null;
-  instance.mountedCallbackTargetId = null;
-  if (!instance.primaryPort) return;
-  if (prevKind === 'panel' && instance.panels.get(prevId)?.keepAlive === true) {
-    instance.keptAlivePanelIds.add(prevId);
-    void invokePortCallback(instance.primaryPort, 'ui.hide', prevId, { viewKind: 'panel' }).catch(() => {});
-  } else void invokePortCallback(instance.primaryPort, 'ui.unmount', prevId, { viewKind: prevKind }).catch(() => {});
-}
-
-function syncActiveHostFrameMount(targetInstance?: PluginSandboxInstance): void {
-  const target = activeHostTarget.value;
-  if (!target) return;
-  const instance = targetInstance ?? instances[target.pluginId];
-  if (!instance || instance.pluginId !== target.pluginId) {
-    return;
-  }
-  if (instance.needsPermissionApproval && !instance.directPortAttached) {
-    return;
-  }
-  const registered =
-    target.viewKind === 'panel'
-      ? instance.panels.get(target.viewId)
-      : target.viewKind === 'marketplacePage'
-        ? instance.marketplacePages.get(target.viewId)
-        : instance.pages.get(target.viewId);
-  if (registered && !registered.usesHostFrame) {
-    return;
-  }
-  if (!instance.booted && !instance.directPortAttached) {
-    void ensurePluginSandboxBooted(instance.pluginId);
-    return;
-  }
-  if (!instance.activated || !instance.primaryPort || !registered) {
-    return;
-  }
-  const viewKey = `${target.viewKind}:${target.viewId}`;
-  if (instance.mountedViewKey === viewKey || instance.mountingViewKey === viewKey) return;
-  if (instance.mountedViewKey !== null) {
-    deactivatePreviousMountedHostView(instance);
-  }
-  const callbackTargetId =
-    target.viewKind === 'marketplacePage' && 'targetViewId' in registered
-      ? registered.targetViewId
-      : target.viewId;
-  const pendingParams = target.viewKind === 'panel' ? instance.pendingPanelParams.get(target.viewId) : undefined;
-  if (pendingParams !== undefined) instance.pendingPanelParams.delete(target.viewId);
-  if (target.viewKind === 'panel') instance.abortedKeepAliveMounts.delete(callbackTargetId);
-  const portAtMount = instance.primaryPort, mountToken = ++instance.mountingToken;
-  instance.mountingViewKey = viewKey;
-  void invokePortCallback(portAtMount, 'ui.mount', callbackTargetId, {
-    viewKind: target.viewKind,
-    ...(pendingParams !== undefined ? { hasParams: true, params: pendingParams.params } : {}),
-  })
-    .then((mounted) => {
-      if (instance.primaryPort !== portAtMount) return;
-      if (instance.mountingToken !== mountToken || instance.mountingViewKey !== viewKey) {
-        const aborted = target.viewKind === 'panel' && instance.abortedKeepAliveMounts.delete(callbackTargetId);
-        const lt = activeHostTarget.value, stillTargeted = lt?.pluginId === instance.pluginId && `${lt.viewKind}:${lt.viewId}` === viewKey;
-        if (mounted === true && !stillTargeted && instance.mountedViewKey !== viewKey) {
-          if (!aborted && target.viewKind === 'panel' && instance.panels.get(callbackTargetId)?.keepAlive === true) {
-            instance.keptAlivePanelIds.add(callbackTargetId);
-            void invokePortCallback(portAtMount, 'ui.hide', callbackTargetId, { viewKind: 'panel' }).catch(() => {});
-          } else void invokePortCallback(portAtMount, 'ui.unmount', callbackTargetId, { viewKind: target.viewKind }).catch(() => {});
-        }
-        return;
-      }
-      instance.mountingViewKey = null;
-      if (mounted === true) {
-        if (target.viewKind === 'panel') instance.keptAlivePanelIds.delete(target.viewId);
-        instance.mountedViewKey = viewKey;
-        instance.mountedCallbackTargetId = callbackTargetId;
-      }
-      const latestTarget = activeHostTarget.value;
-      if (
-        latestTarget &&
-        latestTarget.pluginId === instance.pluginId &&
-        `${latestTarget.viewKind}:${latestTarget.viewId}` !== viewKey
-      ) {
-        syncActiveHostFrameMount(instance);
-      }
-    })
-    .catch((err: unknown) => {
-      if (instance.primaryPort === portAtMount && instance.mountingToken === mountToken && instance.mountingViewKey === viewKey) {
-        instance.mountingViewKey = null;
-      }
-      reportPluginSandboxCrash(
-        instance.pluginId,
-        err instanceof Error ? err.message : String(err),
-      );
-    });
-}
-
-export function setActivePluginHostTarget(
-  target: { pluginId: string; viewKind: UiPluginHostViewKind; viewId: string } | null,
-): void {
-  const previous = activeHostTarget.value;
-  activeHostTarget.value = target;
-  if (
-    previous !== null &&
-    (target === null ||
-      target.pluginId !== previous.pluginId ||
-      target.viewKind !== previous.viewKind ||
-      target.viewId !== previous.viewId)
-  ) {
-    const prevInstance = instances[previous.pluginId];
-    const prevKey = `${previous.viewKind}:${previous.viewId}`;
-    if (prevInstance) {
-      if (prevInstance.mountingViewKey === prevKey) {
-        prevInstance.mountingViewKey = null;
-      }
-      if (prevInstance.mountedViewKey === prevKey) deactivatePreviousMountedHostView(prevInstance);
-    }
-  }
-  if (target) {
-    syncActiveHostFrameMount();
-  }
-}
-
 export interface OpenPluginPageOptions {
   urlMode?: SessionUrlMode;
   fromRoute?: boolean;
@@ -6291,7 +6191,7 @@ export function openPluginPage(pageKey: string, options?: OpenPluginPageOptions)
     const inst = instances[pluginId];
     if (!(inst?.needsPermissionApproval && !inst.directPortAttached)) {
       const page = inst?.pages.get(pageId);
-      if (!page || page.usesHostFrame) {
+      if (!page || page.resolvedUrl === undefined) {
         void ensurePluginSandboxBooted(pluginId).then(() => {
           if (
             activePluginPageKey.value === pageKey &&
@@ -6423,19 +6323,6 @@ export async function triggerPluginSessionCardAction(
   const instance = instances[pluginId];
   if (!instance || !instance.primaryPort || instance.disabledCapabilities.has('sessionCards')) return;
   await invokePortCallback(instance.primaryPort, 'sessionCard.action', targetId, {}).catch(() => {});
-}
-
-export async function triggerPluginSessionCardToggle(
-  pluginId: string,
-  targetId: string,
-  checked: boolean,
-): Promise<void> {
-  await ensurePluginSandboxBooted(pluginId);
-  const instance = instances[pluginId];
-  if (!instance || !instance.primaryPort || instance.disabledCapabilities.has('sessionCards')) return;
-  await invokePortCallback(instance.primaryPort, 'sessionCard.toggle', targetId, { checked }).catch(
-    () => {},
-  );
 }
 
 export async function triggerPluginSelectionAction(pluginId: string, actionId: string, payload: PluginSelectionActionPayload): Promise<boolean> {
@@ -7248,7 +7135,6 @@ export function __resetUiPluginHostForTests(): void {
   keepAliveHiddenPanelsLru.value = [];
   sessionInfoPanelOpen.value = false;
   activePluginPageKey.value = null;
-  activeHostTarget.value = null;
   delegates = {};
   currentTheme.value = 'light';
   currentLocale.value = 'en';
@@ -7452,10 +7338,8 @@ export function useUiPlugins(): {
   pluginDiagnostics: Record<string, UiPluginDiagnosticEntry[]>;
   pluginCrashErrors: Record<string, string | null>;
   activePluginPageKey: Ref<string | null>;
-  activeHostTarget: Ref<{ pluginId: string; viewKind: UiPluginHostViewKind; viewId: string } | null>;
   openPluginPage: typeof openPluginPage;
   closePluginPage: typeof closePluginPage;
-  setActivePluginHostTarget: typeof setActivePluginHostTarget;
   setSessionInfoPanelOpen: typeof setSessionInfoPanelOpen;
   activateSessionHookAndToolPlugins: typeof activateSessionHookAndToolPlugins;
   ensurePluginSandboxBooted: typeof ensurePluginSandboxBooted;
@@ -7465,11 +7349,16 @@ export function useUiPlugins(): {
   removeKeepAlivePluginPanel: typeof removeKeepAlivePluginPanel;
   isPluginPanelKeptAlive: typeof isPluginPanelKeptAlive;
   triggerSessionCardAction: typeof triggerPluginSessionCardAction;
-  triggerSessionCardToggle: typeof triggerPluginSessionCardToggle;
   triggerSelectionAction: typeof triggerPluginSelectionAction;
   ensurePageFrame: typeof ensurePluginPageFrame;
   teardownPageFrame: typeof teardownPluginPageFrame;
   registerPageIframeWindow: typeof registerPageIframeWindow;
+  ensurePanelFrame: typeof ensurePluginPanelFrame;
+  teardownPanelFrame: typeof teardownPluginPanelFrame;
+  registerPanelIframeWindow: typeof registerPanelIframeWindow;
+  ensureMarketplacePageFrame: typeof ensurePluginMarketplacePageFrame;
+  teardownMarketplacePageFrame: typeof teardownPluginMarketplacePageFrame;
+  registerMarketplacePageIframeWindow: typeof registerMarketplacePageIframeWindow;
   ensureSessionCardFrame: typeof ensurePluginSessionCardFrame;
   teardownSessionCardFrame: typeof teardownPluginSessionCardFrame;
   registerSessionCardIframeWindow: typeof registerSessionCardIframeWindow;
@@ -7499,10 +7388,8 @@ export function useUiPlugins(): {
     pluginDiagnostics,
     pluginCrashErrors,
     activePluginPageKey,
-    activeHostTarget,
     openPluginPage,
     closePluginPage,
-    setActivePluginHostTarget,
     setSessionInfoPanelOpen,
     activateSessionHookAndToolPlugins,
     ensurePluginSandboxBooted,
@@ -7512,11 +7399,16 @@ export function useUiPlugins(): {
     removeKeepAlivePluginPanel,
     isPluginPanelKeptAlive,
     triggerSessionCardAction: triggerPluginSessionCardAction,
-    triggerSessionCardToggle: triggerPluginSessionCardToggle,
     triggerSelectionAction: triggerPluginSelectionAction,
     ensurePageFrame: ensurePluginPageFrame,
     teardownPageFrame: teardownPluginPageFrame,
     registerPageIframeWindow,
+    ensurePanelFrame: ensurePluginPanelFrame,
+    teardownPanelFrame: teardownPluginPanelFrame,
+    registerPanelIframeWindow,
+    ensureMarketplacePageFrame: ensurePluginMarketplacePageFrame,
+    teardownMarketplacePageFrame: teardownPluginMarketplacePageFrame,
+    registerMarketplacePageIframeWindow,
     ensureSessionCardFrame: ensurePluginSessionCardFrame,
     teardownSessionCardFrame: teardownPluginSessionCardFrame,
     registerSessionCardIframeWindow,
