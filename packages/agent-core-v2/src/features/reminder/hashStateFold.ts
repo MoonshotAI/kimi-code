@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 import type { Message } from '@moonshot-ai/core/llm/message';
 
-import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import type { ILogService } from '#/_base/log/log';
 import type { IAgentLoopService } from '#/agent/loop/loop';
 
@@ -22,8 +22,6 @@ export function hashReminderText(text: string): string {
 }
 
 export function reminderOriginOf(message: Message): PromptOrigin | undefined {
-  const contextOrigin = (message as ContextMessage).origin;
-  if (contextOrigin !== undefined) return contextOrigin;
   return message.attributes?.origin as PromptOrigin | undefined;
 }
 

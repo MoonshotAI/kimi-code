@@ -18,9 +18,9 @@ import { HostProcessService } from '#/os/backends/node-local/hostProcessService'
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import type { MCPClient, MCPContentBlock, MCPToolResult } from '#/mcpCore/types';
 import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
-import { sniffImageDimensions } from '#/agent/media/file-type';
-import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
-import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
+import { sniffImageDimensions } from '#/features/media/file-type';
+import type { ISessionMediaStore } from '#/features/media/sessionMediaStore';
+import { SessionMediaStoreService } from '#/features/media/sessionMediaStoreService';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';

@@ -734,6 +734,7 @@ export function toSessionTask(wire: WireTaskState): SessionTask {
     startedAt: wire.started_at,
     endedAt: wire.ended_at,
     resultSummary: wire.result_summary,
+    error: wire.error,
     stateReason: wire.state_reason,
     model: wire.model,
     thinkingEffort: wire.thinking,
@@ -953,6 +954,15 @@ export function toAppPluginUiManifest(
             ...(c.url !== undefined ? { url: c.url } : {}),
             ...(c.order !== undefined ? { order: c.order } : {}),
             ...(c.collapsed !== undefined ? { collapsed: c.collapsed } : {}),
+          })),
+        }
+      : {}),
+    ...(wire.selection_actions !== undefined
+      ? {
+          selectionActions: wire.selection_actions.map((a) => ({
+            id: a.id,
+            title: a.title,
+            ...(a.icon !== undefined ? { icon: a.icon } : {}),
           })),
         }
       : {}),

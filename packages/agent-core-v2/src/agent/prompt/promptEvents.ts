@@ -23,7 +23,7 @@ const promptCompletedSchema = z.object({
 
 export class PromptCompleted extends AgentEvent2<z.infer<typeof promptCompletedSchema>> {
   static override readonly type = 'prompt.completed';
-  static override readonly durable = true;
+  static override readonly durable = false;
   static override readonly observable = true;
   static override readonly schema = promptCompletedSchema;
 }
@@ -50,7 +50,7 @@ const promptAbortedSchema = z.object({
 
 export class PromptAborted extends AgentEvent2<z.infer<typeof promptAbortedSchema>> {
   static override readonly type = 'prompt.aborted';
-  static override readonly durable = true;
+  static override readonly durable = false;
   static override readonly observable = true;
   static override readonly schema = promptAbortedSchema;
 }
@@ -107,7 +107,7 @@ const promptSteeredSchema = z.object({
 
 export class PromptSteered extends AgentEvent2<z.infer<typeof promptSteeredSchema>> {
   static override readonly type = 'prompt.steered';
-  static override readonly durable = true;
+  static override readonly durable = false;
   static override readonly observable = true;
   static override readonly schema = promptSteeredSchema;
 }
@@ -143,17 +143,6 @@ export class PromptSubmitted extends AgentEvent2<PromptSubmittedPayload> {
   static override readonly observable = true;
 }
 export interface PromptSubmitted extends PromptSubmittedPayload {}
-
-export interface PromptStartedPayload {
-  readonly agentId: string;
-  readonly promptId: string;
-}
-
-export class PromptStarted extends AgentEvent2<PromptStartedPayload> {
-  static override readonly type = 'prompt.started';
-  static override readonly observable = true;
-}
-export interface PromptStarted extends PromptStartedPayload {}
 
 registerEvent2Class(PromptCompleted);
 registerEvent2Class(PromptAborted);

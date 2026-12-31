@@ -865,10 +865,13 @@ describe('subagent roles reminder', () => {
   function roleReminders(): string[] {
     return ctx
       .get(IAgentLoopService)
-      .history()
+      .messages()
       .filter(
         (message) =>
-          message.origin?.kind === 'injection' && message.origin.variant === 'subagent_roles',
+          {
+          const origin = message.attributes?.origin;
+          return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === 'subagent_roles';
+        },
       )
       .flatMap((message) =>
         message.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])),
@@ -1177,10 +1180,13 @@ describe('subagent models reminder', () => {
   function subagentModelReminders(): string[] {
     return ctx
       .get(IAgentLoopService)
-      .history()
+      .messages()
       .filter(
         (message) =>
-          message.origin?.kind === 'injection' && message.origin.variant === 'subagent_models',
+          {
+          const origin = message.attributes?.origin;
+          return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === 'subagent_models';
+        },
       )
       .flatMap((message) =>
         message.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])),
@@ -4196,7 +4202,7 @@ describe('AgentSwarm tool execution contract', () => {
           runInBackground: false,
           signal: expect.any(AbortSignal),
           timeout: DEFAULT_SUBAGENT_TIMEOUT_MS,
-          plan: { profileName: 'explore', model: 'mock-model', modelSource: 'inherited', thinking: 'off' },
+          plan: { profileName: 'explore', model: 'mock-model', modelSource: 'inherited', thinking: 'high' },
         },
         {
           kind: 'spawn',
@@ -4210,7 +4216,7 @@ describe('AgentSwarm tool execution contract', () => {
           runInBackground: false,
           signal: expect.any(AbortSignal),
           timeout: DEFAULT_SUBAGENT_TIMEOUT_MS,
-          plan: { profileName: 'explore', model: 'mock-model', modelSource: 'inherited', thinking: 'off' },
+          plan: { profileName: 'explore', model: 'mock-model', modelSource: 'inherited', thinking: 'high' },
         },
       ],
     });
@@ -4475,7 +4481,7 @@ describe('AgentSwarm tool execution contract', () => {
           runInBackground: false,
           signal: expect.any(AbortSignal),
           timeout: DEFAULT_SUBAGENT_TIMEOUT_MS,
-          plan: { profileName: 'explore', model: 'mock-model', modelSource: 'inherited', thinking: 'off' },
+          plan: { profileName: 'explore', model: 'mock-model', modelSource: 'inherited', thinking: 'high' },
         },
       ],
     });
@@ -4783,7 +4789,7 @@ describe('AgentSwarm tool execution contract', () => {
     expect(runSwarm).not.toHaveBeenCalled();
     expect(swarmModeUpdates).toEqual([]);
     expect(ctx.get(IAgentSwarmService).isActive).toBe(false);
-    expect(JSON.stringify(ctx.get(IAgentLoopService).history())).toContain(
+    expect(JSON.stringify(ctx.get(IAgentLoopService).messages())).toContain(
       'Swarm mode is off, so AgentSwarm did not run',
     );
   });

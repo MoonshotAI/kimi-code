@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { CellBuffer } from "../src/dom/cell-buffer.ts";
 import { Dialog } from "../src/dom/dialog.ts";
 import { paintDocument, TuiDocument } from "../src/dom/document.ts";
-import { Box, dispatchEvent, type Element, ScrollView, topLayerOf } from "../src/dom/element.ts";
+import { Box, type Element, ScrollView, topLayerOf } from "../src/dom/element.ts";
 import { TuiKeyboardEvent, TuiPasteEvent } from "../src/dom/events.ts";
 import { layoutDocument } from "../src/dom/layout.ts";
 import { DocumentPointer, type PointerInput } from "../src/dom/pointer.ts";
@@ -422,10 +422,9 @@ describe("DOM focus and events", () => {
 			e.preventDefault();
 		});
 
-		const keyAllowed = dispatchEvent(
-			field,
-			new TuiKeyboardEvent("keydown", { key: "k", sequence: "\x0b", ctrlKey: true }),
-			true,
+		const options = { bubbles: true, cancelable: true };
+		const keyAllowed = field.dispatchEvent(
+			new TuiKeyboardEvent("keydown", { key: "k", sequence: "\x0b", ctrlKey: true }, options),
 		);
 		assert.strictEqual(keyAllowed, false);
 		assert.deepStrictEqual(phases, ["capture:k:\x0b", "target:k:true", "bubble:k"]);
@@ -435,7 +434,7 @@ describe("DOM focus and events", () => {
 			pasted = e.text;
 			e.preventDefault();
 		});
-		const pasteAllowed = dispatchEvent(field, new TuiPasteEvent("line 1\nline 2"), true);
+		const pasteAllowed = field.dispatchEvent(new TuiPasteEvent("line 1\nline 2", options));
 		assert.strictEqual(pasteAllowed, false);
 		assert.strictEqual(pasted, "line 1\nline 2");
 	});

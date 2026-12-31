@@ -2,7 +2,7 @@
 import { z } from 'zod';
 
 import { AgentEvent2 } from '#/app/event/event2';
-import { ContextAppendMessage, ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/contextEvents';
+import { ContextAppendMessage, ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/contextFoldEvents';
 import { defineState } from '#/state/state';
 
 import type { SubagentModelPoolSnapshot } from './changeNotifier';

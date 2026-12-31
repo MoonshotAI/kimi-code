@@ -1,8 +1,8 @@
 import type { ServiceRegistration } from '#/_base/di/test';
 import { buildContextCompactionShape, defaultCompactionRetention, type ContextCompactionShape, type ContextCompactionShapeInput } from '#/agent/contextMemory/compactionHandoff';
-import { ContextApplyCompaction, ContextSpliced } from '#/agent/contextMemory/contextEvents';
+import { ContextApplyCompaction } from '#/agent/contextMemory/contextFoldEvents';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '#/agent/loop/history';
+import { CompactionCompleted } from '#/features/compaction/compactionOps';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus, type ISessionEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
@@ -91,7 +91,7 @@ export function compactContext(
   effects?: { readonly dispatcher: IEventDispatcher },
 ): Omit<ContextCompactionShape, 'messages'> {
   const shape = buildContextCompactionShape(
-    historyFromContextPreservingToolNotes(loop.history()),
+    loop.messages(),
     { retentionStrategy: defaultCompactionRetention.id, ...input },
     undefined,
     defaultCompactionRetention,
@@ -106,51 +106,46 @@ export function compactContext(
 }
 
 export interface StubContextMemory extends StubLoop {
-  readonly messages: readonly ContextMessage[];
   beginTurn(): void;
   undo(count: number): { readonly cutIndex: number; readonly removedCount: number; readonly stoppedAtCompaction: boolean };
 }
 
-function publishSplice(
-  eventBus: IEventBus | undefined,
-  input: {
-    start: number;
-    deleteCount: number;
-    messages: readonly ContextMessage[];
-    tokens?: number;
-  },
-): void {
-  if (eventBus === undefined) return;
+function publishCompactionCompleted(eventBus: IEventBus | undefined, reason: string | undefined): void {
+  if (eventBus === undefined || reason !== 'compaction') return;
+  const event = new CompactionCompleted({
+    agentId: 'main',
+    result: {
+      summary: '',
+      compactedCount: 0,
+      tokensBefore: 0,
+      tokensAfter: 0,
+    },
+  });
   const sessionBus = eventBus as Partial<ISessionEventBus>;
   if (typeof sessionBus.activateAgent === 'function') {
     const context = stubAgentContext('main', 1);
     sessionBus.activateAgent(context);
-    sessionBus.publish?.(new ContextSpliced({ agentId: 'main', ...input }), context);
+    sessionBus.publish?.(event, context);
     return;
   }
-  eventBus.publish(new ContextSpliced({ agentId: 'main', ...input }));
+  eventBus.publish(event);
 }
 
 export function stubContextMemory(eventBus?: IEventBus): StubContextMemory {
-  const messages: ContextMessage[] = [];
+  const messages: Message[] = [];
   const turnStarts: number[] = [];
   let revision = 0;
   const base = stubLoopWithHooks();
-  const replaceHistory = (entries: readonly Message[]): boolean => {
-    const previousLength = messages.length;
-    const next = entries.map((entry) => contextFromHistoryEntry(entry));
-    messages.splice(0, messages.length, ...next);
+  const replaceHistory = (entries: readonly Message[], reason?: string): boolean => {
+    messages.splice(0, messages.length, ...entries);
     turnStarts.length = 0;
     revision += 1;
-    publishSplice(eventBus, { start: 0, deleteCount: previousLength, messages: [...next] });
+    publishCompactionCompleted(eventBus, reason);
     return true;
   };
   return {
     ...base,
-    get messages() {
-      return messages;
-    },
-    history: () => messages,
+    messages: () => messages,
     historyRevision: () => revision,
     replaceHistory,
     initializeHistory: async (entries) => {
@@ -160,10 +155,7 @@ export function stubContextMemory(eventBus?: IEventBus): StubContextMemory {
       turnStarts.push(messages.length);
     },
     remind: (...entries) => {
-      const start = messages.length;
-      const inserted = entries.map((entry) => contextFromHistoryEntry(entry));
-      messages.push(...inserted);
-      publishSplice(eventBus, { start, deleteCount: 0, messages: inserted });
+      messages.push(...entries);
     },
     undo: (count) => {
       const cutIndex = turnStarts[turnStarts.length - count] ?? -1;
@@ -172,7 +164,6 @@ export function stubContextMemory(eventBus?: IEventBus): StubContextMemory {
         messages.splice(cutIndex, deleteCount);
         turnStarts.splice(turnStarts.length - count, count);
         revision += 1;
-        publishSplice(eventBus, { start: cutIndex, deleteCount, messages: [] });
       }
       return {
         cutIndex,

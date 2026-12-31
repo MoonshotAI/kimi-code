@@ -22,11 +22,11 @@ If a sub-agent finishes its turn while background tasks are still running, its r
 
 ## How to Invoke
 
-The full pipeline has only three stages (dispatch, approval, and collection), and none of them require manual management.
+The full pipeline has only three stages (dispatch, execution, and collection), and none of them require manual management.
 
 Sub-agents are scheduled automatically by the main Agent, based on task complexity, context consumption, and sub-task independence. They are dispatched at the right moment without the user having to specify one.
 
-Each dispatch is presented in the terminal as an approval request (unless it matches an allow rule or Ask When Needed mode is active), giving you a chance to review the task description. You can also instruct the main Agent directly in conversation to use a specific sub-agent, for example: "Use explore to map out the relevant files before making any changes."
+Dispatching a sub-agent does not need approval by default. When the sub-agent runs commands or edits files, your current [permission mode](../guides/interaction.md#the-three-permission-modes) still decides whether to ask. You can also instruct the main Agent directly in conversation to use a specific sub-agent, for example: "Use explore to map out the relevant files before making any changes."
 
 Sub-agents support running in the background: results are automatically returned to the main Agent upon completion, with no manual polling needed. You can also call back an existing sub-agent instance to continue the same task.
 

@@ -6,7 +6,6 @@ import type {
   AppSessionRatingResponse,
   AppSessionRatingView,
   TurnFileHistoryChange,
-  TurnFileHistoryContent,
 } from '../core/api';
 import type { SwarmMember } from '../core/client';
 
@@ -74,15 +73,6 @@ export interface FetchTurnFileChanges {
 
 export const FetchTurnFileChangesKey: InjectionKey<FetchTurnFileChanges | undefined> =
   Symbol('fetchTurnFileChanges');
-
-export const FetchTurnFileContentKey: InjectionKey<
-  (
-    turnId: number,
-    path: string,
-    phase: 'start' | 'end',
-    sessionId?: string,
-  ) => Promise<TurnFileHistoryContent | undefined>
-> = Symbol('fetchTurnFileContent');
 
 export const SubagentEffortKey: InjectionKey<(effort: string | undefined) => string | undefined> =
   Symbol('subagentEffort');

@@ -12,7 +12,7 @@ import type {
   SessionActivityState,
 } from '@moonshot-ai/agent-core-v2';
 import {
-  CoreLoopEvent,
+  AgentLoopEvent,
   Error2,
   ErrorCodes,
   IBootstrapService,
@@ -307,8 +307,8 @@ class FakeLifecycle {
   addAgent(id: string): FakeAgentHandle {
     const handle = new FakeAgentHandle(id);
     const onTurnStarted = handle.bus.subscribe((e) => {
-      if (e.type !== 'core.loop.event') return;
-      const inner = (e as unknown as CoreLoopEvent).event;
+      if (e.type !== 'agent.loop.event') return;
+      const inner = (e as unknown as AgentLoopEvent).event;
       if (inner.type !== 'step.started' && inner.type !== 'turn.resumed' && !(inner.type === 'turn.started' && inner.promptOnly === true)) return;
       handle.activity = {
         turn: {
@@ -322,8 +322,8 @@ class FakeLifecycle {
       };
     });
     const onTurnEnded = handle.bus.subscribe((e) => {
-      if (e.type !== 'core.loop.event') return;
-      const inner = (e as unknown as CoreLoopEvent).event;
+      if (e.type !== 'agent.loop.event') return;
+      const inner = (e as unknown as AgentLoopEvent).event;
       if (inner.type !== 'turn.ended') return;
       handle.activity = {};
     });
@@ -610,7 +610,7 @@ function agentEvent(type: string, extra: Record<string, unknown> = {}): FakeBusE
 }
 
 function turnBoundaryEvent(agentId: string, kind: 'started' | 'ended', turnId: number): FakeBusEvent {
-  return agentEvent('core.loop.event', {
+  return agentEvent('agent.loop.event', {
     agentId,
     event: kind === 'started'
       ? { type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` }
@@ -680,6 +680,7 @@ class FakeFeed {
   pages = 0;
   limits: number[] = [];
   pageOptions: (ConversationPageOptions | undefined)[] = [];
+  readonly flushPending = vi.fn(() => {});
   private gate: Promise<void> = Promise.resolve();
 
   holdPages(): () => void {
@@ -2331,6 +2332,32 @@ describe('SessionEventBroadcaster', () => {
       expect([feed.listeners.size, feed.debugListeners.size]).toEqual([1, 0]);
     });
 
+    it('flushes pending conversation frames before sending agent idle on turn end', async () => {
+      const lc = openSession('s1');
+      const main = lc.addAgent('main');
+      const feed = new FakeFeed();
+      conversations.serve('s1', 'main', feed);
+      const order: string[] = [];
+      const { target, frames } = recordingTarget();
+      const send = target.send;
+      target.send = (frame) => {
+        if (frame.type === 'agent' && frame.status === 'idle') order.push('agent:idle');
+        send(frame);
+      };
+      feed.flushPending.mockImplementation(() => order.push('turn.ended'));
+
+      await bc.subscribe('s1', target, ['main']);
+      await vi.waitFor(() => expect(pagesOf(frames)).toHaveLength(1));
+      main.bus.emit(turnBoundaryEvent('main', 'started', 1));
+      await settle();
+      order.length = 0;
+
+      main.bus.emit(turnBoundaryEvent('main', 'ended', 1));
+      await settle();
+
+      expect(order).toEqual(['turn.ended', 'agent:idle']);
+    });
+
     it('follows the replacement feed of a recreated agent and reports one that fails to load', async () => {
       openMainAgent();
       const first = new FakeFeed();
@@ -2418,6 +2445,31 @@ describe('SessionEventBroadcaster', () => {
           ? `list:${frame.agent_id}`
           : `task:${frame.agent_id}:${frame.task_id}:${frame.status}`,
       );
+
+    it('tells subscribers why a swarm member failed', async () => {
+      const lc = new FakeLifecycle();
+      const main = lc.addAgent('main');
+      sessions.set('s1', lc);
+      bc = makeBroadcasterForAgents();
+      const view = collectingTarget();
+      await bc.subscribe('s1', view.target, ['main']);
+
+      main.bus.emit(new TaskStarted({ agentId: 'main', info: swarmMemberTask('agent-0', 1, 'running') }));
+      main.bus.emit(
+        new TaskTerminatedNotice({
+          agentId: 'main',
+          info: { ...swarmMemberTask('agent-0', 1, 'failed'), stopReason: 'The example service refused this helper.' },
+        }),
+      );
+
+      expect(taskFramesOf(view).at(-1)).toMatchObject({
+        type: 'task',
+        task_id: 'agent-0',
+        status: 'ended',
+        outcome: 'failed',
+        error: 'The example service refused this helper.',
+      });
+    });
 
     it('lists the running tasks of every subscribed agent, then streams each change as a task frame', async () => {
       const lc = new FakeLifecycle();

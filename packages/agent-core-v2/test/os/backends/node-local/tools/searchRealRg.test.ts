@@ -152,6 +152,90 @@ describe('file patterns of Grep and Glob (real ripgrep)', () => {
     expect((await glob({ pattern: 'main/*.js', path: 'migrations' })).output).toBe('main/a.js');
   });
 
+  it.each<[searched: string, pattern: string, expected: readonly string[]]>([
+    ['src', 'src/**/*.ts', ['src/a.ts', 'src/ui/b.ts', 'src/ui/src/c.ts']],
+    ['src', './src/ui/*.ts', ['src/ui/b.ts']],
+    ['src', '**/src/**/*.ts', ['src/a.ts', 'src/ui/b.ts', 'src/ui/src/c.ts']],
+    ['src', '<root>/**/*.ts', ['src/a.ts', 'src/ui/b.ts', 'src/ui/src/c.ts']],
+    ['src', '{src,lib}/*.ts', ['src/a.ts']],
+    ['src', 'ui/*.ts', ['src/ui/b.ts']],
+    ['src', 'lib/*.ts', []],
+    ['src', '!src/ui/**', ['src/a.ts', 'src/a.js']],
+    ['src/ui', '**/src/*.ts', ['src/ui/src/c.ts']],
+    ['src/ui', 'src/*.ts', ['src/ui/src/c.ts']],
+    ['src/ui', 'src/*/*.ts', ['src/ui/b.ts']],
+    ['src/ui', 'src/**/*.ts', ['src/ui/b.ts', 'src/ui/src/c.ts']],
+    ['packages/[id]', 'packages/[[]id]/*.ts', ['packages/[id]/d.ts']],
+    ['packages/[id]', '**/packages/**/*.ts', ['packages/[id]/d.ts']],
+    ['.', 'src/*.ts', ['src/a.ts']],
+  ])('in %s, also reads the Grep glob %s from the workspace', async (searched, pattern, expected) => {
+    await write(needles(['src/a.ts', 'src/a.js', 'src/ui/b.ts', 'src/ui/src/c.ts', 'lib/a.ts', 'packages/[id]/d.ts']));
+
+    const { output } = await grep({ pattern: 'needle', path: searched, glob: pattern.replace('<root>', root.replaceAll('\\', '/')) });
+
+    expect(output.split('\n').toSorted()).toEqual(expected.length === 0 ? [NO_MATCH.Grep] : expected.toSorted());
+  });
+
+  it('keeps ignore rules and sensitive files when the Grep glob repeats the search path', async () => {
+    await write({
+      ...needles(['app/src/a.ts', 'app/src/gen/b.ts', 'app/src/.env', 'app/node_modules/dep/c.ts']),
+      '.gitignore': 'gen/\nnode_modules/\n',
+      '.git/HEAD': '',
+    });
+
+    expect((await grep({ pattern: 'needle', path: 'app/src', glob: '**/src/**' })).output.split('\n'))
+      .toEqual(['app/src/a.ts', expect.stringContaining('1 matching file is excluded by ignore files')]);
+    expect((await grep({ pattern: 'needle', path: 'app', glob: 'app/node_modules/dep/*.ts' })).output).toBe('app/node_modules/dep/c.ts');
+    expect((await grep({ pattern: 'needle', path: 'app/node_modules/dep', glob: 'app/node_modules/dep/*.ts' })).output)
+      .toBe('app/node_modules/dep/c.ts');
+  });
+
+  it('searches an ignored folder that the Grep glob names in one of its readings', async () => {
+    await write({
+      ...needles(['src/b.ts', 'src/src/a.ts', 'src/c.ts/src/d.ts']),
+      '.gitignore': '/src/src/\n',
+      'src/src/.gitignore': '*\n',
+      '.git/HEAD': '',
+    });
+
+    const { output } = await grep({ pattern: 'needle', path: 'src', glob: 'src/**/*.ts' });
+    expect(output.split('\n').toSorted()).toEqual(['src/b.ts', 'src/c.ts/src/d.ts', 'src/src/a.ts']);
+    expect((await grep({ pattern: 'needle', path: 'src', glob: 'src/**/*.ts', output_mode: 'count_matches' })).output)
+      .toBe('Found 3 total occurrences across 3 files.\nsrc/b.ts:1\nsrc/c.ts/src/d.ts:1\nsrc/src/a.ts:1');
+    expect((await grep({ pattern: 'needle', path: 'src', glob: 'src/*.ts', output_mode: 'content', '-C': 1 })).output)
+      .toBe('src/b.ts:1:needle\n--\nsrc/src/a.ts:1:needle');
+  });
+
+  it.skipIf(isWindows)('reads the Grep glob in a long folder below a link', async () => {
+    const real = path.join(root, 'real');
+    const long = path.join(...Array.from({ length: 3 }, () => 'd'.repeat(100)));
+    await write(needles([`real/${long}/deep/a.ts`]));
+    await fs.symlink(real, path.join(root, 'link'));
+    const workspace = root;
+    root = path.join(root, 'link');
+    try {
+      expect((await grep({ pattern: 'needle', path: long, glob: '*/a.ts' })).output).toBe(`${long}/deep/a.ts`);
+    } finally {
+      root = workspace;
+    }
+  });
+
+  it('reads the Grep glob from the repository or the parent of a folder outside the workspace', async () => {
+    const outside = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'search-rg-outside-')));
+    try {
+      await fs.mkdir(path.join(outside, 'packages/app/src'), { recursive: true });
+      await fs.writeFile(path.join(outside, 'packages/app/src/a.ts'), 'needle\n');
+      const found = path.join(outside, 'packages/app/src/a.ts').replaceAll('\\', '/');
+      const src = path.join(outside, 'packages/app/src');
+
+      expect((await grep({ pattern: 'needle', path: src, glob: 'src/*.ts' })).output).toBe(found);
+      await fs.mkdir(path.join(outside, '.git'));
+      expect((await grep({ pattern: 'needle', path: src, glob: 'packages/*/src/*.ts' })).output).toBe(found);
+    } finally {
+      await fs.rm(outside, { recursive: true, force: true });
+    }
+  });
+
   it('reads the pattern relative to a search path that is a link', async () => {
     await write(needles(TREE.map((name) => `real/${name}`)));
     await fs.symlink(path.join(root, 'real'), path.join(root, 'link'), 'junction');

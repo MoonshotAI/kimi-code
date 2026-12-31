@@ -4,7 +4,6 @@ import type { DiffViewLine } from './types';
 const MAX_DIFF_CELLS = 1_000_000;
 
 const MAX_DIFF_ROWS = 5000;
-export const MAX_TURN_DIFF_CHARS = 1024 * 1024;
 const MAX_WHOLE_FILE_DIFF_MS = 200;
 
 export type WholeFileDiffUnavailable =

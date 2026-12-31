@@ -15,8 +15,8 @@ import {
 
 const completed = expect.objectContaining({
   type: '[rpc]',
-  event: 'core.loop.event',
-  args: expect.objectContaining({ committed: expect.objectContaining({ reason: 'completed' }) }),
+  event: 'agent.loop.event',
+  args: expect.objectContaining({ event: expect.objectContaining({ type: 'turn.ended', outcome: expect.objectContaining({ type: 'done' }) }) }),
 });
 
 const capabilities = {

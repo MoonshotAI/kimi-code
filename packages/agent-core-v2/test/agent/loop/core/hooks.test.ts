@@ -807,7 +807,7 @@ describe('notify turn handoff', () => {
       [1, 1],
       [2, 1],
     ]);
-    expect(events.filter((event) => event.type === 'turn.started').map((event) => event.message)).toEqual([
+    expect(events.filter((event): event is Extract<LoopEmitted, { type: 'message.appended' }> => event.type === 'message.appended' && (event.source === 'normal' || event.source === 'notify')).map((event) => event.message)).toEqual([
       prompt('work'),
       prompt('new input'),
       prompt('after reset'),

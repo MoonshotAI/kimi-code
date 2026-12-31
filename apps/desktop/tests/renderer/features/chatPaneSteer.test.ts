@@ -655,7 +655,7 @@ describe('ChatPane continuous turn chrome', () => {
       vi.fn(async (turnId: number) => stats[turnId]),
       { getSignal: () => undefined },
     ) satisfies FetchTurnFileChanges;
-    const openTurnDiff = vi.fn<PanelApi['openTurnDiff']>();
+    const openDiff = vi.fn<PanelApi['openDiff']>();
     const first = turn({
       id: 'a-chain-1',
       role: 'assistant',
@@ -694,7 +694,7 @@ describe('ChatPane continuous turn chrome', () => {
     });
     app.use(createKimiI18n({ locale: 'en' }));
     app.provide(FetchTurnFileChangesKey, fetchChanges);
-    app.provide(panelApiKey, { openTurnDiff } as unknown as PanelApi);
+    app.provide(panelApiKey, { openDiff } as unknown as PanelApi);
     app.mount(host);
     await nextTick();
 
@@ -726,24 +726,16 @@ describe('ChatPane continuous turn chrome', () => {
       '/work/beta.ts',
     ]);
 
-    rows[0]!.click();
-    expect(openTurnDiff).toHaveBeenLastCalledWith(expect.objectContaining({
-      turnId: 'a-chain-2',
-      daemonTurnId: 7,
-      change: expect.objectContaining({ path: '/work/alpha.ts', added: 3, removed: 1 }),
-    }));
-    rows[1]!.click();
-    expect(openTurnDiff).toHaveBeenLastCalledWith(expect.objectContaining({
-      turnId: 'a-chain-2',
-      daemonTurnId: 8,
-      change: expect.objectContaining({ path: '/work/shared.ts', added: 4, removed: 2 }),
-    }));
-    rows[2]!.click();
-    expect(openTurnDiff).toHaveBeenLastCalledWith(expect.objectContaining({
-      turnId: 'a-chain-2',
-      daemonTurnId: 8,
-      change: expect.objectContaining({ path: '/work/beta.ts', added: 5, removed: 0 }),
-    }));
+    for (const row of rows) {
+      row.click();
+      expect(openDiff).toHaveBeenLastCalledWith({
+        scope: 'turn',
+        turnNumber: 8,
+        turnNumbers: [7, 8],
+        path: row.getAttribute('data-file-path'),
+      });
+    }
+    expect(openDiff).toHaveBeenCalledTimes(3);
   });
 });
 

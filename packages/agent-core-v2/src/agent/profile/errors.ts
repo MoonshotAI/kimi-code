@@ -1,5 +1,5 @@
 import { registerErrorDomain, type ErrorDomain } from '#/_base/errors/codes';
-import { isError2 } from '#/_base/errors/errors';
+import { Error2, isError2 } from '#/_base/errors/errors';
 import { ConfigErrors } from '#/app/config/errors';
 
 export const ProfileErrors = {
@@ -26,4 +26,13 @@ export function isMissingConfiguredModelError(error: unknown, model: string): bo
     (typeof provider === 'string' &&
       error.message === `Provider "${provider}" referenced by model "${model}" is not configured.`)
   );
+}
+
+export type ProfileErrorCode = (typeof ProfileErrors.codes)[keyof typeof ProfileErrors.codes];
+
+export class ProfileError extends Error2 {
+  constructor(code: ProfileErrorCode, message: string, details?: Record<string, unknown>) {
+    super(code, message, { details });
+    this.name = 'ProfileError';
+  }
 }

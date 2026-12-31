@@ -246,6 +246,43 @@ it('a goal the model sets after the change can be completed in the same turn, un
   expect(goal()).toMatchObject({ objective: 'user task', status: 'active' });
 });
 
+it('cancelling a turn held in message.appending does not wedge an active goal or block continuation', async () => {
+  await open();
+  const loop = session.get(IAgentLoopService);
+  await session.rpc.setActiveTools({ names: ['UpdateGoal'] });
+  await goals().createGoal({ objective: 'keep going' });
+  const gate = deferred();
+  const entered = deferred();
+  const hook = loop.addLoopHook({
+    id: 'test-hold-goal-appending',
+    point: 'message.appending',
+    hook: async () => {
+      entered.resolve();
+      await gate.promise;
+      return undefined;
+    },
+  });
+  try {
+    model().script(say('Should never run.'));
+    await send('held goal prompt');
+    await entered.promise;
+    loop.cancel();
+    gate.resolve();
+    await settled();
+  } finally {
+    gate.resolve();
+    hook.dispose();
+  }
+
+  expect(model().requests('main')).toHaveLength(0);
+  expect(goal()).toMatchObject({ status: 'active', turnsUsed: 0 });
+  await ask(say('Recovered slice.'), updateGoal('complete'), say('Done.'));
+  expect(asked()[0]).toEqual(['Go on.']);
+  expect(asked()).toContainEqual(['continue']);
+  expect(goal()).toBeNull();
+  expect(results().at(-1)).toMatch(/^Goal completed successfully\./);
+});
+
 it('interrupting the model pauses the goal until the user resumes it', async () => {
   await open();
   await goals().createGoal({ objective: 'work' });

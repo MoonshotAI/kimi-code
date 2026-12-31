@@ -9,7 +9,7 @@ import {
   isCompactionSummaryMessage,
   isRealUserInput,
 } from '#/agent/contextMemory/compactionHandoff';
-import { ContextApplyCompaction } from '#/agent/contextMemory/contextEvents';
+import { ContextApplyCompaction } from '#/agent/contextMemory/contextFoldEvents';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { shouldKeepUnsignedThinking } from '#/features/tokenCounting/agent/tokenCounting';
@@ -29,7 +29,7 @@ import { retryBackoffDelay } from '#/_base/utils/retry';
 import { IAgentLoopService, type LoopSuspensionBarrier } from '#/agent/loop/loop';
 import { newMessageId } from '#/agent/contextMemory/messageId';
 import type { StepStoppingEvent, StepStoppingVerdict } from '@moonshot-ai/core/loop/index';
-import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
+import { onLoopEvent, onLoopTurnStarted } from '#/agent/loop/agentLoopEvent';
 import { isAbortError } from '#/_base/utils/abort';
 import type { ProfileModelContext } from '#/agent/profile/profile';
 import { agentContextOfScope, IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -234,14 +234,13 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         this.normalizeAfterReplay();
       }),
     );
-    this._register(
-      onCoreTurnLifecycle(this.eventBus, {
-        onStarted: () => this.resetForTurn(),
-        onEnded: () => {
-          this.activeTurnId = undefined;
-        },
-      }),
-    );
+    this._register(onLoopTurnStarted(this.eventBus, (turn) => this.resetForTurnOnce(turn.id)));
+    this._register(onLoopEvent(this.eventBus, 'turn.ended', (_event, envelope) => {
+      const view = envelope.turn;
+      if (view === undefined || view.startBlocked || !view.gatePassed) return;
+      this.activeTurnId = undefined;
+      this.resetTurnId = undefined;
+    }));
     this._register(this.loopService.addLoopHook({
       id: 'full-compaction',
       point: 'step.starting',
@@ -530,7 +529,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
   private requestOverheadTokens(): number {
     return this.tokenCounting.requestSize({
       systemPrompt: this.loopService.getSystemPrompt(),
-      tools: this.toolSelect.defaultTools().filter((tool) => tool.deferred !== true),
+      tools: this.toolSelect.requestTools(this.loopService.baselineTools()),
       messages: [],
     });
   }
@@ -809,7 +808,16 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     );
   }
 
+  private resetTurnId: number | undefined;
+
+  private resetForTurnOnce(turnId: number): void {
+    if (this.resetTurnId === turnId) return;
+    this.resetTurnId = turnId;
+    this.resetForTurn();
+  }
+
   private async beforeStep(signal: AbortSignal, turnId?: number): Promise<void> {
+    if (turnId !== undefined) this.resetForTurnOnce(turnId);
     this.activeTurnId = turnId;
     await this.atApplyBoundary(async () => {
       this.checkAutoCompaction();

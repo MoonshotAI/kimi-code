@@ -17,9 +17,9 @@ import {
   type Step,
 } from '@moonshot-ai/testkit/model';
 import { basename, dirname, join, normalize } from 'pathe';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { IAgentEnvironmentService, IBootstrapService } from '#/index';
+import { IAgentEnvironmentService, IBootstrapService, interactions } from '#/index';
 
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
@@ -313,6 +313,29 @@ it('every plan waits for the user, whatever the settings and earlier answers all
   expect(approved).toContain(`## Approved Plan:\n${PLAN.trim()}`);
   const [refused] = await ask('Change it.', write({ path: join(root, 'main.ts'), content: 'new' }));
   expect(refused).toContain('denied by permission rule');
+});
+
+it('approving a command for the session cannot accept a new plan under a previous plan approval', async () => {
+  const runner = createCommandRunner('version');
+  await open('manual', execEnvServices({ processRunner: runner }));
+  await session.rpc.enterPlan({});
+  await ask('Prepare a plan.', writePlan(PLAN));
+  await submitPlan('Show me.', { decision: 'approved', scope: 'session' });
+  await session.rpc.enterPlan({});
+  await ask('Plan again.', writePlan('# Another plan'));
+
+  const pending = () => interactions.findAll({ kind: 'approval', resolved: false });
+  const ended = session.untilTurnEnd();
+  await send('Review and check.', batch(bash('tool-check --version'), exitPlanMode()), say('Done.'));
+  await vi.waitFor(() => expect(pending()).toHaveLength(2));
+  const command = pending().find(({ payload }) => (payload as { toolName: string }).toolName === 'Bash')!;
+  interactions.respond(command.id, { decision: 'approved', scope: 'session' });
+  await vi.waitFor(() => expect(runner.spawn).toHaveBeenCalledOnce());
+
+  expect(pending()).toMatchObject([{ payload: { toolName: 'ExitPlanMode' } }]);
+  interactions.respond(pending()[0]!.id, { decision: 'cancelled' });
+  await ended;
+  expect(await session.rpc.getPlan({})).toMatchObject({ content: '# Another plan' });
 });
 
 it('turning a plan down ends the turn, but commands already asked for still run under the usual permissions', async () => {

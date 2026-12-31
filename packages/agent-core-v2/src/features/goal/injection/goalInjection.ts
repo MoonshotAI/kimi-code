@@ -51,7 +51,7 @@ export class GoalInjection extends Service {
     const taskOutputEnabled = this.options.isTaskOutputEnabled?.() === true;
     const disclosure = goalDisclosure(goal, taskOutputEnabled);
     const full =
-      goal.status !== 'active' || needsFullGoalReminder(injection, disclosure, this.context.history());
+      goal.status !== 'active' || needsFullGoalReminder(injection, disclosure, this.context.messages());
     return {
       content: buildGoalReminder(goal, taskOutputEnabled, full),
       disclosure,

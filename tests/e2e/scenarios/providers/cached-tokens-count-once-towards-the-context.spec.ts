@@ -1,18 +1,18 @@
-import { say, withUsage } from '@moonshot-ai/testkit/model';
+import { FAKE_PROVIDER_DEFAULTS, say, withUsage } from '@moonshot-ai/testkit/model';
 
 import { expect, KIMI, PROTOCOLS, scenario } from '../../support/scenario';
 
-const WINDOW = 200_000;
-
 for (const { name, provider, answer } of [KIMI, ...PROTOCOLS]) {
+  const window = name === KIMI.name ? FAKE_PROVIDER_DEFAULTS.maxContextSize : 200_000;
+  const share = (part: number) => Math.round(window * part);
   scenario(
     `compacts when cached and new tokens together fill the window, and not before, on a model with the ${name} protocol`,
-    { provider: { ...provider, maxContextSize: WINDOW } },
+    { provider: { ...provider, maxContextSize: window } },
     async ({ product, model }) => {
       model.lane('compaction').script(say('The traveller asked about trains.'));
       model.script(
-        withUsage({ input: 10_000, output: 20, cacheRead: 100_000 }, answer('train', 'Take the ten o’clock train.')),
-        withUsage({ input: 5_000, output: 20, cacheRead: 180_000 }, answer('platform', 'It leaves from platform two.')),
+        withUsage({ input: share(0.05), output: 20, cacheRead: share(0.5) }, answer('train', 'Take the ten o’clock train.')),
+        withUsage({ input: share(0.025), output: 20, cacheRead: share(0.9) }, answer('platform', 'It leaves from platform two.')),
         withUsage({ input: 5_000, output: 20 }, answer('exit', 'Take the west exit.')),
       );
 

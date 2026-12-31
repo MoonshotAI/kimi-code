@@ -1,6 +1,6 @@
 import { held, say } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest } from '../support/scenario';
+import { expect, selfTest, usableTools } from '../support/scenario';
 
 const BROWSER_TOOL = 'mcp__desktop_browser__run';
 const TURNED_OFF = 'built-in browser is turned off';
@@ -18,7 +18,7 @@ selfTest('setBrowserControl', {
         await product.waitIdle();
         await product.expectReply('The browser is off.');
         const requests = model.requests('main');
-        expect(requests[0]?.tools).toContain(BROWSER_TOOL);
+        expect(usableTools(requests[0]!)).toContain(BROWSER_TOOL);
         expect(requests[0]?.remindersSinceReply.join('\n')).not.toContain(TURNED_OFF);
         expect(requests[1]?.remindersSinceReply.join('\n')).toContain(TURNED_OFF);
       },
@@ -50,7 +50,7 @@ selfTest('setBrowserControl', {
         await product.waitIdle();
         await product.expectReply('The browser is still ready.');
         const first = model.requests('main')[0];
-        expect(first?.tools).toContain(BROWSER_TOOL);
+        expect(usableTools(first!)).toContain(BROWSER_TOOL);
         expect(first?.remindersSinceReply.join('\n')).not.toContain(TURNED_OFF);
       },
     },

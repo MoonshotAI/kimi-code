@@ -4,9 +4,10 @@ import { deferred, nodeShellCommand, startFakeMcpHttpServer, TIMEOUTS, writeKimi
 import { bash, fakeModelConfig, held, reply, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { join, normalize } from 'pathe';
-import { afterEach, expect, test as base } from 'vitest';
+import { afterEach, expect, test as base, vi } from 'vitest';
 
-import { bootstrap, ensureMainAgentHandle, IAgentGoalService, IAgentLoopService, IEventBus, ISessionManager, logSeed, resolveLoggingConfig, type Scope, subscribeLegacyTurnEvents } from '#/index';
+import { IModelSystemPromptService } from '#/app/modelSystemPrompt/modelSystemPrompt';
+import { bootstrap, ensureMainAgentHandle, IAgentGoalService, IAgentLoopService, IEventBus, ISessionManager, logSeed, resolveLoggingConfig, type Scope, onLoopEvent } from '#/index';
 
 import { stubClientIdentity } from '../../app/bootstrap/stubs';
 
@@ -44,7 +45,7 @@ async function conversation(session: Awaited<ReturnType<ISessionManager['resume'
   const heard: { readonly type: string; readonly promptId?: string }[] = [];
   const answering = deferred();
   agent.get(IEventBus).subscribe((event) => { heard.push(event); });
-  subscribeLegacyTurnEvents(agent.get(IEventBus), { agentId: 'main', onEvent: ({ type }) => { if (type === 'assistant.delta') answering.resolve(); } });
+  onLoopEvent(agent.get(IEventBus), 'llm.delta.part', ({ part }) => { if (part.type === 'text') answering.resolve(); });
   return {
     loop,
     goals: agent.get(IAgentGoalService),
@@ -138,9 +139,56 @@ test('the first messages wait until the MCP servers have connected, and a sessio
   await Promise.all([closing, loop.settled()]);
   expect(sent(model)).toEqual([['first'], ['first', 'One.', 'second']]);
   expect(model.requests('main')[0]!.rawBody).toContain('mcp__notes__append');
-  expect(told('prompt.started').map(({ promptId }) => promptId)).toEqual(['first', 'second']);
   expect(told('prompt.aborted').map(({ promptId }) => promptId)).toEqual(['taken back']);
 });
+
+test.for(['fork during startup', 'close during startup', 'close after startup'] as const)(
+  'keeps bound descriptions and discovers new inline MCP tools on the first turn following a %s',
+  async (action, { model, testHome, onTestFinished }) => {
+    const connected = deferred();
+    const server = await startFakeMcpHttpServer({
+      tools: [{ name: 'read', inputSchema: { properties: {} } }],
+      intercept: async () => { await connected.promise; return undefined; },
+    });
+    onTestFinished(() => server.close());
+    await writeFile(join(testHome.dataDir, 'mcp.json'), JSON.stringify({
+      mcpServers: { notes: { type: 'http', url: server.url, deferred: false } },
+    }));
+    const { sessions, create } = await start(testHome, model, { extra: { mcp: { startup_wait_ms: 60_000 } } });
+    vi.spyOn(app!.accessor.get(IModelSystemPromptService), 'resolveForModel').mockResolvedValueOnce({
+      configVersion: 7,
+      toolDescriptions: new Map([['Bash', 'Bound shell guidance.']]),
+    });
+    const parent = await conversation(await create());
+    const resumeId = action === 'fork during startup' ? 'fork' : ID;
+    let closing: Promise<void> | undefined;
+    const expectedAborted = action === 'close during startup' ? 1 : 0;
+    try {
+      if (action === 'fork during startup') {
+        await sessions.fork({ sourceSessionId: ID, newSessionId: resumeId });
+      } else if (action === 'close during startup') {
+        parent.send('never sent');
+        closing = sessions.close(ID);
+      }
+      await expect.poll(() => parent.told('prompt.aborted').length, WAIT).toBe(expectedAborted);
+    } finally {
+      connected.resolve();
+    }
+    await parent.loop.ready();
+    await (closing ?? sessions.close(ID));
+    await quit();
+
+    server.addTool({ name: 'append', inputSchema: { properties: {} } });
+    const next = await start(testHome, model);
+    const resumed = await conversation(await next.sessions.resume(resumeId));
+    model.script(say('Done.'));
+    resumed.send('Continue.');
+    await resumed.loop.settled();
+    const tools = model.requests('main')[0]!.view.tools;
+    expect(tools.find((tool) => tool.name === 'Bash')?.description).toBe('Bound shell guidance.');
+    expect(tools.some((tool) => tool.name === 'mcp__notes__append')).toBe(true);
+  },
+);
 
 test('a fork takes what was said so far, and the session it came from answers all its messages', async ({ model, testHome }) => {
   const { sessions, create } = await start(testHome, model);

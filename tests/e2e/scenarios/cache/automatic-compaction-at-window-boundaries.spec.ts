@@ -1,30 +1,32 @@
-import { read, say, withUsage } from '@moonshot-ai/testkit/model';
+import { kimiModelOptions, read, say, withUsage, type KimiModelId } from '@moonshot-ai/testkit/model';
 
-import { expect, expectCompactionChain, expectSummary, scenario } from '../../support/scenario';
+import { COMMON_MODELS, expect, expectCompactionChain, expectSummary, scenario } from '../../support/scenario';
+
+const SMALLER_WINDOW = 'k3-256k';
 
 const windows = [
-  { size: 131_072, ratio: 0.7, reserve: 50_000, threshold: 81_072 },
-  { size: 131_072, ratio: 0.7, threshold: 91_751 },
-  { size: 131_072, ratio: 0.85, reserve: 131_072, threshold: 111_412 },
-  { size: 131_072, ratio: 0.5, reserve: 131_073, threshold: 65_536 },
-  { size: 262_144, ratio: 0.5, threshold: 131_072 },
-  { size: 524_288, ratio: 0.85, threshold: 445_645 },
-  { size: 1_048_576, ratio: 0.85, threshold: 891_290 },
-];
+  ...COMMON_MODELS.map((name) => ({ name, threshold: 891_290 })),
+  { name: SMALLER_WINDOW, ratio: 0.7, reserve: 100_000, threshold: 162_144 },
+  { name: SMALLER_WINDOW, ratio: 0.7, threshold: 183_501 },
+  { name: SMALLER_WINDOW, ratio: 0.85, reserve: 262_144, threshold: 222_823 },
+  { name: SMALLER_WINDOW, ratio: 0.5, reserve: 262_145, threshold: 131_072 },
+] as const satisfies readonly { name: KimiModelId; ratio?: number; reserve?: number; threshold: number }[];
 
 function readAt(total: number, file: string) {
   return withUsage({ input: total - 4_097, cacheRead: 4_096, cacheWrite: 0, output: 1 }, read(file));
 }
 
-for (const { size, ratio, reserve, threshold } of windows) {
+for (const { name, threshold, ...settings } of windows) {
+  const { ratio, reserve } = { ratio: undefined, reserve: undefined, ...settings };
+  const provider = kimiModelOptions(name);
   scenario(
-    `keeps the cache prefix across automatic compaction at exactly ${threshold} tokens in a ${size} token window`,
+    `keeps the cache prefix across automatic compaction at exactly ${threshold} tokens in the ${provider.maxContextSize} token window of ${name}`,
     {
       workspace: { 'east.txt': 'Eastbound E19\n', 'west.txt': 'Westbound W45\n' },
+      provider,
       config: {
-        models: { testkit: { provider: 'testkit', model: 'testkit-model', maxContextSize: size } },
         loopControl: {
-          compaction_trigger_ratio: ratio,
+          ...(ratio === undefined ? {} : { compaction_trigger_ratio: ratio }),
           ...(reserve === undefined ? {} : { reserved_context_size: reserve }),
         },
       },

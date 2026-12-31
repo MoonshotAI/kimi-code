@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { TurnOutcome } from '@moonshot-ai/core/loop/index';
-import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IEventBus } from '#/app/event/eventBus';
 import type { TodoTurnEndedEvent } from '#/app/telemetry/events';
 import { IAgentTodoService } from '#/features/todo/todoService';
@@ -31,13 +31,13 @@ describe('AgentTodoService telemetry', () => {
     [{ type: 'blocked', at: 'step.starting', cause: { by: 'hook', reason: 'hook_failed' } }, 'blocked'],
   ])('maps core outcome %j to todo_turn_ended reason %s', (outcome, expected) => {
     const bus = ctx.get(IEventBus);
-    bus.publish(new CoreLoopEvent({
+    bus.publish(new AgentLoopEvent({
       agentId: 'main',
-      event: { type: 'turn.started', promptIds: [], turnId: 1, trigger: 'notify', promptOnly: true },
+      event: { type: 'turn.started', turnId: 1, trigger: 'notify', promptOnly: true, promptIds: [] },
     }));
-    bus.publish(new CoreLoopEvent({
+    bus.publish(new AgentLoopEvent({
       agentId: 'main',
-      event: { type: 'turn.ended', promptIds: [], turnId: 1, outcome },
+      event: { type: 'turn.ended', turnId: 1, outcome },
     }));
 
     expect(records.filter((record) => record.event === 'todo_turn_ended')).toEqual([
