@@ -34,6 +34,7 @@ export class ExitPlanModeReview {
       {
         kind: 'ask',
         reviewable: 'never',
+        allowSessionApproval: false,
         reason: {
           has_options: display.options !== undefined,
         },

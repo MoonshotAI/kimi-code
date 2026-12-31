@@ -101,7 +101,7 @@ Fields in the config file fall into two categories: **top-level scalars** that d
 | `extra_skill_dirs` | `array<string>` | — | Extra skill search directories, layered on top of the default directories |
 | `extra_agent_dirs` | `array<string>` | — | Extra custom agent search directories, layered on top of the default directories |
 | `builtin_product_skills` | `boolean` | `true` | Whether the built-in skills that document Kimi Code itself are offered to the model |
-| `cloud_instructions` | `boolean` | `true` | Whether the main agent, on a Kimi Code model you are signed in to in the CLI or the desktop app, uses built-in instructions tuned for that model and delivered from the cloud in place of the bundled ones when such instructions exist; set to `false` to always use the bundled instructions. A `SYSTEM.md` or agent file that does not reference `${base_prompt}` keeps its own text either way |
+| [`cloud_instructions`](#cloud-instructions) | `boolean` | `true` | Whether the main agent can use built-in instructions and tool descriptions delivered from the cloud for the selected model. Set to `false` to use the bundled versions in new sessions |
 | `telemetry` | `boolean` | `true` | Whether anonymous telemetry is enabled; disabled only when explicitly set to `false` |
 | `auto_session_title` | `boolean` | `true` | Whether clients may automatically generate session titles; disabled only when explicitly set to `false` |
 | `disable_feedback_survey` | `boolean` | `false` | Turn off the occasional session rating prompt in the CLI and the desktop app |
@@ -122,6 +122,12 @@ Fields in the config file fall into two categories: **top-level scalars** that d
 | [`environments`](#environments) | `table` | — | Remote environment declarations |
 | [`hooks`](../customization/hooks.md) | `array<table>` | — | Lifecycle hooks |
 | [`identity`](#identity) | `table` | — | Custom agent identity |
+
+### Cloud instructions
+
+The main agent checks for cloud instructions when you first choose a model for a session. This applies in the CLI and desktop app when you sign in to Kimi Code, choose a Kimi Code model and keep the default agent name. The cloud can replace the built-in instructions or individual built-in tool descriptions independently. Each uses its bundled version when no match is available. Tool parameters, permissions and the list of available tools stay the same.
+
+Switching models, resuming the session or forking it keeps the original selection. To opt out, set `cloud_instructions = false` at the top level of your config file and start a new session. A `SYSTEM.md` or agent file that omits `${base_prompt}` always keeps its own text. The `cloud_instructions` setting still controls tool descriptions.
 
 ## `providers`
 
@@ -577,6 +583,25 @@ disabled = ["WebSearch", "FetchURL", "mcp__github__*"]
 ::: warning Note
 Like the `tools` / `disallowedTools` fields of an agent file, this section shapes the tools shown to the model and is enforced again before execution. [Permission rules](#permission) remain a separate control for operations that require approval.
 :::
+
+## `browser`
+
+`browser` controls the built-in browser in Kimi Code Desktop. Only Desktop reads this section; the CLI, TUI, Web UI, and ACP ignore it.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `mode` | `"enabled" \| "agent_only" \| "disabled"` | `"enabled"` | Built-in browser mode: `"enabled"` keeps normal behavior; `"agent_only"` blocks users from manually opening browser tabs, typing URLs in the address bar, or opening links / local HTML files in the built-in browser while keeping agent control and its live view available; `"disabled"` takes the built-in browser completely offline (manual tabs, popups, browser settings, and the agent browser tool) |
+| `agent_control` | `boolean` | — | Whether agents may control the built-in browser; when omitted, follows the user's toggle under Desktop Settings > Browser |
+| `subagent_control` | `boolean` | — | Whether subagents may control the built-in browser; when omitted, follows the user's Desktop toggle |
+
+```toml
+[browser]
+mode = "agent_only"
+agent_control = true
+subagent_control = false
+```
+
+When this section is set in `config.toml` or `config.d/*.toml` under the [organization-managed policy](./managed-policy.md) directory, managed values override both user `config.toml` and the Desktop settings toggles: pinned toggles are disabled in Settings, and tightening to `"agent_only"` or `"disabled"` immediately closes any browser views that are no longer allowed. Unknown fields or an invalid `mode` raise an error instead of being silently ignored.
 
 ## `read`
 

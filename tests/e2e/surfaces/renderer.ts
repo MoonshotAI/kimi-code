@@ -299,6 +299,7 @@ const SEARCH_INPUT = 'Search';
 const SEARCH_RESULT_TITLE = '.sd-title';
 const COMPACT_COMMAND = '/compact';
 const COMPACTED = /^Context compacted/;
+const COMPACTION_SUMMARY = 'Compaction summary';
 const COMPACTING = 'Compacting context…';
 const COMPACTION_ALREADY_RUNNING = 'Compaction is already running — wait for it to finish';
 const COMPACTION_SCHEDULED = 'Will compact context after this turn';
@@ -3342,6 +3343,32 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     } catch (cause) {
       throw new Error(`compact() expected the compaction to count from ${from} to the ${after?.used ?? '?'} tokens the context usage shows after it, but the compaction shows ${shown}.\n${await this.describe()}`, { cause });
     }
+  }
+
+  async selectSummaryText(paragraph: string): Promise<void> {
+    const verb = 'selectSummaryText()';
+    const summary = this.page.getByRole('region', { name: COMPACTION_SUMMARY, exact: true }).filter({ visible: true });
+    const card = this.conversation().getByRole('button', { name: COMPACTED }).last();
+    if ((await card.getAttribute('aria-expanded', { timeout: TIMEOUTS.wait }).catch(() => null)) !== 'true') await this.press(verb, 'the last Context compacted card', card);
+    const target = summary.getByText(paragraph, { exact: true });
+    await this.wait('the compaction summary to open', async () => (squashed((await summary.textContent({ timeout: TIMEOUTS.wait }).catch(() => null)) ?? '') === '' ? undefined : true));
+    await target.waitFor({ timeout: TIMEOUTS.wait }).catch(async (cause: unknown) => {
+      throw new Error(`${verb} opened the compaction summary, but it does not show ${JSON.stringify(paragraph)} once.\n${await this.describe()}`, { cause });
+    });
+    const [lines = []] = await (await reach(target)).evaluateAll((shown) => shown.map((element) => {
+      const range = element.ownerDocument.createRange();
+      range.selectNodeContents(element);
+      return [...range.getClientRects()].map(({ left, right, top, height }) => ({ left, right, middle: top + height / 2 }));
+    }));
+    const first = lines[0];
+    const last = lines.at(-1);
+    if (first === undefined || last === undefined) throw new Error(`${verb} found ${JSON.stringify(paragraph)} in the compaction summary, but not on the screen.\n${await this.describe()}`);
+    await this.page.mouse.move(first.left + 1, first.middle);
+    await this.page.mouse.down();
+    await this.page.mouse.move(last.right + 1, last.middle, { steps: 8 });
+    await this.page.mouse.up();
+    const [selected = ''] = await target.evaluateAll((shown) => shown.map((element) => element.ownerDocument.getSelection()?.toString() ?? ''));
+    if (squashed(selected) !== paragraph) throw new Error(`${verb} dragged over ${JSON.stringify(paragraph)} in the compaction summary, but the page selected ${JSON.stringify(selected)}.\n${await this.describe()}`);
   }
 
   async reload(): Promise<void> {

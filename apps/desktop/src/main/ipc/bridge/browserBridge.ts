@@ -102,10 +102,16 @@ import {
   type BrowserToastEvent,
   type BrowserToastSync,
 } from '../../../shared/browser-toast';
+import {
+  isBrowserPolicySnapshot,
+  type BrowserPolicySnapshot,
+} from '../../../shared/browser-policy';
 
 export type BrowserBridge = BrowserDataBridgeMethods & BrowserSiteBridgeMethods & {
   browserOverlaySupported: boolean;
   getBrowserState: (browserId: BrowserId) => Promise<BrowserState>;
+  browserGetPolicy: () => Promise<BrowserPolicySnapshot>;
+  onBrowserPolicyChanged: (cb: (policy: BrowserPolicySnapshot) => void) => () => void;
   browserNavigate: (browserId: BrowserId, address: string) => Promise<BrowserState>;
   browserOpenLocalFile: (browserId: BrowserId, target: string, urlSuffix?: string) => Promise<void>;
   browserLocalPagesAllowed: () => Promise<boolean>;
@@ -184,6 +190,16 @@ export type BrowserBridge = BrowserDataBridgeMethods & BrowserSiteBridgeMethods 
 
 export const browserBridge: BrowserBridge = {
   browserOverlaySupported: process.argv.includes('--kimi-native-overlay-host'),
+  browserGetPolicy: async () => {
+    const value: unknown = await ipcRenderer.invoke('kimi:browser-get-policy');
+    if (!isBrowserPolicySnapshot(value)) throw new Error('browser-get-policy: invalid response');
+    return value;
+  },
+  onBrowserPolicyChanged: (cb) => {
+    const listener = (_event: unknown, value: unknown) => { if (isBrowserPolicySnapshot(value)) cb(value); };
+    ipcRenderer.on('kimi:browser-policy-changed', listener);
+    return () => ipcRenderer.removeListener('kimi:browser-policy-changed', listener);
+  },
   browserGetSessions: async () => {
     const sessions = asBrowserPanelSessions(await ipcRenderer.invoke('kimi:browser-get-sessions'));
     if (sessions === null) throw new Error('browser-get-sessions: invalid response');

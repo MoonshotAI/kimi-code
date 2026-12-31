@@ -373,6 +373,8 @@ vi.mock('../../../src/main/system/prevent-lid-sleep', () => ({
 vi.mock('../../../src/main/browser/browser-agent-control', () => ({
   setBrowserAgentControl: mocks.setBrowserAgentControl,
   setBrowserSubagentControl: mocks.setBrowserSubagentControl,
+  setBrowserAgentControlPolicy: vi.fn(),
+  setBrowserSubagentControlPolicy: vi.fn(),
 }));
 vi.mock('../../../src/main/shell/dock-icon', () => ({
   isDockIconChoice: vi.fn((value: unknown) => value === 'light' || value === 'dark'),

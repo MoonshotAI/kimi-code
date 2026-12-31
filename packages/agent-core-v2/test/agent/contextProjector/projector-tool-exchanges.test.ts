@@ -24,7 +24,7 @@ import {
   degradeOlderMediaParts,
   stripMediaParts,
 } from '@moonshot-ai/core/llm/builtin/policy/media-degrade';
-import { buildMediaPathTag, mediaKindOfPart } from '#/agent/media/mediaRef';
+import { buildMediaPathTag, mediaKindOfPart } from '#/features/media/mediaRef';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 

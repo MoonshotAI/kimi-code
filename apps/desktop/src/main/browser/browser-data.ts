@@ -42,6 +42,7 @@ import {
   saveBrowserPreferences,
   saveBrowserRecords,
 } from '../app/ui-state';
+import { getBrowserPolicy } from './browser-policy';
 
 const MAX_HISTORY = 200;
 const MAX_DOWNLOADS = 100;
@@ -234,7 +235,13 @@ export function flushBrowserRecords(): void {
 }
 
 function preferences(): BrowserPreferences {
-  return getBrowserPreferences();
+  const stored = getBrowserPreferences();
+  const policy = getBrowserPolicy();
+  return {
+    ...stored,
+    agentControl: policy.agentControl,
+    subagentControl: policy.subagentControl,
+  };
 }
 
 let downloadsDirectory: () => string = () => join(homedir(), 'Downloads');
@@ -266,7 +273,7 @@ export async function checkBrowserDownloadsAccess(): Promise<BrowserDataSnapshot
 }
 
 export function setBrowserAgentDownloadDirectory(directory: string): BrowserDataSnapshot {
-  saveBrowserPreferences({ ...preferences(), agentDownloadDirectory: directory });
+  saveBrowserPreferences({ ...getBrowserPreferences(), agentDownloadDirectory: directory });
   return getBrowserData();
 }
 
@@ -277,6 +284,7 @@ export function getBrowserData(): BrowserDataSnapshot {
     preferences: preferences(),
     defaultUserAgent: defaultBrowserUserAgent(),
     agentDownloads: browserAgentDownloadLocation(),
+    policy: getBrowserPolicy(),
   };
 }
 
@@ -290,7 +298,7 @@ export function getBrowserDownloads(): BrowserDownloadEntry[] {
 }
 
 export function updateBrowserPreferences(patch: BrowserPreferencesPatch): BrowserDataSnapshot {
-  const current = preferences();
+  const current = getBrowserPreferences();
   const next: BrowserPreferences = {
     agentControl: typeof patch.agentControl === 'boolean' ? patch.agentControl : current.agentControl,
     subagentControl: typeof patch.subagentControl === 'boolean' ? patch.subagentControl : current.subagentControl,

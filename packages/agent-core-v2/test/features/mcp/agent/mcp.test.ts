@@ -23,10 +23,10 @@ import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender
 import { AgentMcpService } from '#/features/mcp/agent/mcpService';
 import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import { ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
-import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
-import { IImageLimitsService } from '#/agent/media/imageLimits';
-import { stubImageLimits } from '../../../agent/media/stubs';
-import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
+import { ISessionMediaStore } from '#/features/media/sessionMediaStore';
+import { IImageLimitsService } from '#/features/media/imageLimits';
+import { stubImageLimits } from '../../../features/media/stubs';
+import { SessionMediaStoreService } from '#/features/media/sessionMediaStoreService';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';

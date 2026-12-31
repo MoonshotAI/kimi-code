@@ -1,4 +1,5 @@
-import { lstatSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { link } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -13,11 +14,13 @@ import { HOST_API_LEVEL, HOST_PROTOCOL_VERSION } from '@moonshot-ai/kap-server';
 
 import { registerWebCommand } from '#/cli/sub/web';
 import {
+  connectDaemonSocket,
   daemonSocketPath,
   ensureDaemon,
   type DaemonConnection,
   type EnsureDaemonDeps,
 } from '#/cli/sub/web/ensure-daemon';
+import { loadWindowsIpcKey, windowsCommandLine } from '#/cli/sub/web/windows-daemon';
 import type { LegacyKillDeps } from '#/cli/sub/web/legacy-kill';
 import type {
   RemoteControlCloseReason,
@@ -30,6 +33,11 @@ import { darkColors } from '#/tui/theme/colors';
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>();
   return { ...actual, spawn: vi.fn() };
+});
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...actual, link: vi.fn(actual.link) };
 });
 
 function stripAnsi(text: string): string {
@@ -95,7 +103,12 @@ describe('kimi web', () => {
       const line = String(write.mock.calls.at(-1)?.[0]);
       expect(line.startsWith('__KIMI_ENSURE_DAEMON__')).toBe(true);
       const payload = JSON.parse(line.slice('__KIMI_ENSURE_DAEMON__'.length)) as Record<string, unknown>;
-      expect(payload).toEqual({ protocol: HOST_PROTOCOL_VERSION, api_level: HOST_API_LEVEL, version: expect.any(String) });
+      expect(payload).toEqual({
+        protocol: HOST_PROTOCOL_VERSION,
+        api_level: HOST_API_LEVEL,
+        version: expect.any(String),
+        ...(process.platform === 'win32' ? { windows_ipc: true } : {}),
+      });
     } finally {
       write.mockRestore();
     }
@@ -1395,6 +1408,169 @@ describe('`kimi server ensure-daemon`', () => {
     writeFileSync(lockPath, '');
     await expect(ensureDaemon(makeDeps())).resolves.toMatchObject({ version: '1.0.0' });
     expect(existsSync(lockPath)).toBe(false);
+  });
+
+  it('uses the same Windows named pipe for aliases of one data directory and handles missing paths', () => {
+    const data = mkdtempSync(join(homeDir, 'data-'));
+    const other = mkdtempSync(join(homeDir, 'other-'));
+    const alias = join(homeDir, 'alias');
+    symlinkSync(data, alias, process.platform === 'win32' ? 'junction' : 'dir');
+
+    const pipe = daemonSocketPath(data, 'win32');
+    expect(pipe).toMatch(/^\\\\\.\\pipe\\kimi-daemon-[a-f0-9]{16}$/);
+    expect(daemonSocketPath(`${data}/.`, 'win32')).toBe(pipe);
+    expect(daemonSocketPath(alias, 'win32')).toBe(pipe);
+    expect(daemonSocketPath(other, 'win32')).not.toBe(pipe);
+    expect(daemonSocketPath('C:\\Users\\Test\\.kimi-code', 'win32')).toBe(
+      daemonSocketPath('c:/users/test/.kimi-code/.', 'win32'),
+    );
+  });
+
+  it('persists one complete Windows IPC key across concurrent loads and rejects symlinks', async () => {
+    const [first, second] = await Promise.all([loadWindowsIpcKey(homeDir), loadWindowsIpcKey(homeDir)]);
+    expect(first).toHaveLength(32);
+    expect(second).toEqual(first);
+    expect(await loadWindowsIpcKey(homeDir)).toEqual(first);
+
+    const linkedHome = mkdtempSync(join(homeDir, 'linked-'));
+    mkdirSync(join(linkedHome, 'server'), { recursive: true });
+    const target = join(homeDir, 'outside.key');
+    writeFileSync(target, Buffer.alloc(32, 7));
+    symlinkSync(target, join(linkedHome, 'server', 'ipc.key'));
+    await expect(loadWindowsIpcKey(linkedHome)).rejects.toMatchObject({
+      code: 'ipc_auth_failed',
+      message: expect.stringContaining('Invalid Windows IPC key file'),
+    });
+
+    const linkedDirHome = mkdtempSync(join(homeDir, 'linked-dir-'));
+    const outsideDir = mkdtempSync(join(homeDir, 'outside-server-'));
+    writeFileSync(join(outsideDir, 'ipc.key'), Buffer.alloc(32, 8));
+    symlinkSync(outsideDir, join(linkedDirHome, 'server'), process.platform === 'win32' ? 'junction' : 'dir');
+    await expect(loadWindowsIpcKey(linkedDirHome)).rejects.toMatchObject({
+      code: 'ipc_auth_failed',
+      message: expect.stringContaining('Invalid Windows IPC key directory'),
+    });
+  });
+
+  it('reports an invalid Windows IPC key without replacing it', async () => {
+    const keyPath = join(homeDir, 'server', 'ipc.key');
+    mkdirSync(join(homeDir, 'server'));
+    writeFileSync(keyPath, 'truncated');
+    await expect(loadWindowsIpcKey(homeDir)).rejects.toMatchObject({
+      code: 'ipc_auth_failed',
+      message: expect.stringContaining(keyPath),
+    });
+    expect(readFileSync(keyPath, 'utf8')).toBe('truncated');
+  });
+
+  it('persists the Windows IPC key when exFAT reports EISDIR for hard links', async () => {
+    vi.mocked(link).mockRejectedValueOnce(Object.assign(new Error('link failed'), { code: 'EISDIR' }));
+    const key = await loadWindowsIpcKey(homeDir);
+    expect(key).toHaveLength(32);
+    expect(await loadWindowsIpcKey(homeDir)).toEqual(key);
+  });
+
+  it('quotes Windows daemon command lines with spaces, quotes, and trailing backslashes', () => {
+    const commandLine = windowsCommandLine([
+      'C:\\Program Files\\Kimi\\kimi.exe',
+      'server',
+      '--socket',
+      '\\\\.\\pipe\\kimi-test',
+      'dir with space\\',
+    ]);
+    expect(commandLine).toBe(
+      '"C:\\Program Files\\Kimi\\kimi.exe" server --socket \\\\.\\pipe\\kimi-test "dir with space\\\\"',
+    );
+  });
+
+  it('authenticates connectDaemonSocket with TLS-PSK, rejects wrong keys, and tolerates pre-TLS close during shutdown', async () => {
+    const { createServer: createNetServer } = await import('node:net');
+    const { createServer: createTlsServer } = await import('node:tls');
+    const { IPC_PSK_IDENTITY, IPC_TLS_OPTIONS } = await import('@moonshot-ai/kap-server/ipc-tls');
+    const socketPath =
+      process.platform === 'win32'
+        ? daemonSocketPath(homeDir, 'win32')
+        : join(homeDir, 'daemon.sock');
+    const key = await loadWindowsIpcKey(homeDir);
+    const body = Buffer.from(JSON.stringify({ code: 0, data: { server_version: '2.0.0' } })).toString('base64');
+    const server = createTlsServer(
+      {
+        ...IPC_TLS_OPTIONS,
+        handshakeTimeout: 2_000,
+        pskCallback: (_socket, identity) => (identity === IPC_PSK_IDENTITY ? key : null),
+      },
+      (tlsSocket) => {
+        tlsSocket.once('data', () => {
+          tlsSocket.write(`${JSON.stringify({ type: 'http.res', id: 'meta', status: 200, headers: {}, body })}\n`);
+        });
+      },
+    ).on('tlsClientError', (_err, rawSocket) => {
+      rawSocket.end();
+      setTimeout(() => rawSocket.destroy(), 50).unref();
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(socketPath, () => {
+        server.off('error', reject);
+        resolve();
+      });
+    });
+    try {
+      const conn = await connectDaemonSocket(socketPath, key);
+      expect(conn?.version).toBe('2.0.0');
+      conn?.close();
+
+      await expect(connectDaemonSocket(socketPath, Buffer.alloc(32, 9))).rejects.toMatchObject({
+        code: 'ipc_auth_failed',
+        message: 'Windows IPC authentication failed',
+      });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+
+    const closingPath =
+      process.platform === 'win32'
+        ? `${socketPath}-closing`
+        : join(homeDir, 'closing.sock');
+    const closingServer = createNetServer((rawSocket) => rawSocket.destroy());
+    await new Promise<void>((resolve, reject) => {
+      closingServer.once('error', reject);
+      closingServer.listen(closingPath, () => {
+        closingServer.off('error', reject);
+        resolve();
+      });
+    });
+    try {
+      await expect(connectDaemonSocket(closingPath, key)).resolves.toBeUndefined();
+    } finally {
+      await new Promise<void>((resolve) => closingServer.close(() => resolve()));
+    }
+  });
+
+  it('reports a stalled IPC handshake as a retryable timeout', async () => {
+    const { createServer } = await import('node:net');
+    const socketPath = process.platform === 'win32' ? daemonSocketPath(homeDir) : join(homeDir, 'stalled.sock');
+    const server = createServer();
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(socketPath, resolve);
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const received = new Promise<void>((resolve) => {
+        server.once('connection', (socket) => socket.once('data', () => resolve()));
+      });
+      const attempt = connectDaemonSocket(socketPath, Buffer.alloc(32));
+      await received;
+      vi.advanceTimersByTime(2_000);
+      await expect(attempt).rejects.toMatchObject({
+        code: 'start_timeout',
+        message: expect.stringContaining('timed out'),
+      });
+    } finally {
+      vi.useRealTimers();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });
 

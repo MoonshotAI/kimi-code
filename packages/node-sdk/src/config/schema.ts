@@ -1,4 +1,4 @@
-import { ImageConfigSchema as CoreImageConfigSchema } from '@moonshot-ai/agent-core-v2/agent/media/imageConfig';
+import { ImageConfigSchema as CoreImageConfigSchema } from '@moonshot-ai/agent-core-v2/features/media/imageConfig';
 import { PermissionConfigSchema } from '@moonshot-ai/agent-core-v2/agent/permissionRules/permissionConfig';
 import {
   PermissionRuleDecisionSchema,

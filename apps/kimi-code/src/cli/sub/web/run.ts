@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, type WriteStream } from 'node:fs';
 import { join } from 'node:path';
 
 import type { IAuthTokenService, ServerLogger } from '@moonshot-ai/kap-server';
@@ -30,6 +30,7 @@ import {
   withDebugModeLock,
 } from './access-urls';
 import { type NetworkAddress } from './networks';
+import { closeDaemonLog, loadWindowsIpcKey, logWindowsDaemonError, openWindowsDaemonLog } from './windows-daemon';
 import {
   formatRemoteControlOutput,
   formatRemoteControlStatus,
@@ -162,7 +163,9 @@ export function buildWebCommand(
           forceRemoteControl ? { ...opts, remoteControl: true } : opts,
         );
       } catch (error) {
-        process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+        const line = `${error instanceof Error ? error.message : String(error)}\n`;
+        if (process.platform === 'win32' && opts.managedBy === 'ensure-daemon') logWindowsDaemonError(getDataDir(), line);
+        process.stderr.write(line);
         process.exit(1);
       }
     });
@@ -348,12 +351,21 @@ export async function startServerForeground(
   options: ParsedServerOptions,
   hooks: StartForegroundHooks = {},
 ): Promise<never> {
-  return runServerInProcess(options, hooks);
+  if (process.platform !== 'win32' || options.managedBy !== 'ensure-daemon' || options.logToStderr) {
+    return runServerInProcess(options, hooks);
+  }
+  const log = openWindowsDaemonLog(getDataDir());
+  try {
+    return await runServerInProcess(options, hooks, log);
+  } finally {
+    await closeDaemonLog(log);
+  }
 }
 
 async function runServerInProcess(
   options: ParsedServerOptions,
   hooks: StartForegroundHooks,
+  daemonLog?: WriteStream,
 ): Promise<never> {
   const version = getVersion();
   initializeServerTelemetry({ version });
@@ -380,6 +392,7 @@ async function runServerInProcess(
       }
     }
     await shutdownTelemetry({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS });
+    if (daemonLog) await closeDaemonLog(daemonLog);
     if (failures.length > 0) {
       process.stderr.write(failures.join(''));
       await drainStdio([process.stderr]);
@@ -390,7 +403,7 @@ async function runServerInProcess(
   const { createServerLogger, startServer } = await import('@moonshot-ai/kap-server');
   const logger = createServerLogger({
     level: options.logLevel,
-    stream: options.logToStderr === true ? process.stderr : undefined,
+    stream: options.logToStderr === true ? process.stderr : daemonLog,
   });
   const webAssetsDir = serverWebAssetsDir();
   if (webAssetsDir === undefined) {
@@ -417,6 +430,7 @@ async function runServerInProcess(
     disableAuth: options.dangerousBypassAuth,
     webTitle: options.webTitle,
     socketPath: options.socketPath,
+    ipcPsk: options.socketPath !== undefined && process.platform === 'win32' ? await loadWindowsIpcKey(getDataDir()) : undefined,
     managedBy: options.managedBy,
     telemetry: true,
     webAssetsDir,

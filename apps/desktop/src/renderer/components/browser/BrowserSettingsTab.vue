@@ -301,11 +301,15 @@ watch(activeSection, (section, previous) => {
 }, { immediate: true });
 
 let offDownloads: (() => void) | undefined;
+let offPolicy: (() => void) | undefined;
 
 onMounted(() => {
   offDownloads = bridge?.onBrowserDownloads((next) => {
     downloadsRevision += 1;
     downloads.value = next;
+  });
+  offPolicy = bridge?.onBrowserPolicyChanged?.(() => {
+    void bridge.browserGetData().then((next) => { snapshot.value = next; });
   });
   window.addEventListener('focus', onWindowFocus);
   void refresh();
@@ -315,6 +319,7 @@ onUnmounted(() => {
   clearTimeout(copiedTimer);
   setBrowserDownloadsWatch(downloadsWatchOwner, false);
   offDownloads?.();
+  offPolicy?.();
   window.removeEventListener('focus', onWindowFocus);
 });
 </script>
@@ -374,28 +379,32 @@ onUnmounted(() => {
       <SettingsSection v-if="snapshot">
         <SettingsRow
           lines="two"
-          :label="t('browser.settings.agentControl')"
-          :description="t('browser.settings.agentControlHint')"
+          :disabled="snapshot.policy?.pinnedAgentControl === true"
         >
+          <div class="bsp-row-title">{{ t('browser.settings.agentControl') }}</div>
+          <div class="bsp-row-hint">{{ t('browser.settings.agentControlHint') }}</div>
+          <div v-if="snapshot.policy?.managed" class="bsp-row-hint policy-hint">{{ snapshot.policy.reason || t('browser.settings.policyManagedHint') }}</div>
           <template #trail>
             <Switch
               :model-value="snapshot.preferences.agentControl"
               :label="t('browser.settings.agentControl')"
+              :disabled="snapshot.policy?.pinnedAgentControl === true"
               @update:model-value="setAgentControl"
             />
           </template>
         </SettingsRow>
         <SettingsRow
           lines="two"
-          :disabled="!snapshot.preferences.agentControl"
-          :label="t('browser.settings.subagentControl')"
-          :description="t('browser.settings.subagentControlHint')"
+          :disabled="!snapshot.preferences.agentControl || snapshot.policy?.pinnedSubagentControl === true"
         >
+          <div class="bsp-row-title">{{ t('browser.settings.subagentControl') }}</div>
+          <div class="bsp-row-hint">{{ t('browser.settings.subagentControlHint') }}</div>
+          <div v-if="snapshot.policy?.pinnedSubagentControl && snapshot.policy?.managed" class="bsp-row-hint policy-hint">{{ t('browser.settings.policyManagedHint') }}</div>
           <template #trail>
             <Switch
               :model-value="snapshot.preferences.subagentControl"
               :label="t('browser.settings.subagentControl')"
-              :disabled="!snapshot.preferences.agentControl"
+              :disabled="!snapshot.preferences.agentControl || snapshot.policy?.pinnedSubagentControl === true"
               @update:model-value="setSubagentControl"
             />
           </template>
@@ -451,6 +460,7 @@ onUnmounted(() => {
           <div v-else-if="!agentDownloads.custom && agentDownloads.access === 'unknown'" class="bsp-row-hint bsp-agent-note">{{ t('browser.settings.agentDownloadAccessHint') }}</div>
           <template #trail>
             <Button v-if="!agentDownloads.custom && agentDownloads.access !== 'granted'" variant="secondary" :loading="checkingAccess" @click="checkDownloadsAccess">
+
               {{ agentDownloads.fallback ? t('browser.settings.agentDownloadAccessRetry') : t('browser.settings.agentDownloadAccess') }}
             </Button>
             <Button variant="secondary" @click="chooseAgentDownloadDirectory">{{ t('browser.settings.agentDownloadChoose') }}</Button>
@@ -673,6 +683,9 @@ onUnmounted(() => {
   color: var(--color-text);
   font-size: var(--text-base);
   line-height: var(--leading-settings-body);
+}
+.policy-hint {
+  color: var(--color-warning);
 }
 .bsp-row-hint {
   color: var(--color-text-faint);

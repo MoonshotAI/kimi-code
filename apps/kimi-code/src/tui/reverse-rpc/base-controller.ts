@@ -18,9 +18,13 @@ export abstract class ReverseRpcController<TPayload, TResponse> {
     this.uiHooks = hooks;
   }
 
-  show(payload: TPayload): Promise<TResponse> {
+  show(payload: TPayload, signal?: AbortSignal): Promise<TResponse> {
+    if (signal?.aborted) return Promise.resolve(signal.reason as TResponse);
     return new Promise<TResponse>((resolve) => {
       const entry: Pending<TPayload, TResponse> = { payload, resolve };
+      signal?.addEventListener('abort', () => {
+        this.withdraw(entry, signal.reason as TResponse);
+      }, { once: true });
       if (this.current === null) {
         this.current = entry;
         this.uiHooks?.showPanel(payload);
@@ -34,9 +38,6 @@ export abstract class ReverseRpcController<TPayload, TResponse> {
     const pending = this.current;
     this.current = null;
     pending?.resolve(data);
-    if (pending !== null) {
-      this.drainAutoResolved(pending.payload, data);
-    }
     this.advanceOrHide();
   }
 
@@ -65,25 +66,14 @@ export abstract class ReverseRpcController<TPayload, TResponse> {
     this.uiHooks?.showPanel(next.payload);
   }
 
-  private drainAutoResolved(resolvedPayload: TPayload, response: TResponse): void {
-    const remaining: Array<Pending<TPayload, TResponse>> = [];
-    for (const entry of this.queue) {
-      const auto = this.autoResolveFor(resolvedPayload, response, entry.payload);
-      if (auto === undefined) {
-        remaining.push(entry);
-      } else {
-        entry.resolve(auto);
-      }
+  private withdraw(entry: Pending<TPayload, TResponse>, response: TResponse): void {
+    entry.resolve(response);
+    if (this.current === entry) {
+      this.current = null;
+      this.advanceOrHide();
+      return;
     }
-    this.queue = remaining;
-  }
-
-  protected autoResolveFor(
-    _resolvedPayload: TPayload,
-    _response: TResponse,
-    _queuedPayload: TPayload,
-  ): TResponse | undefined {
-    return undefined;
+    this.queue = this.queue.filter((queued) => queued !== entry);
   }
 
   protected abstract createCancelResponse(reason: string): TResponse;

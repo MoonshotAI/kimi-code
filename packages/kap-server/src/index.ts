@@ -10,6 +10,7 @@ export {
   serverTokenPath,
 } from './services/auth/persistentToken';
 export { HOST_API_LEVEL, HOST_PROTOCOL_VERSION } from './services/hosts/hostProtocol';
+export { connectIpcTls } from './transport/ipcTls';
 export { KIMI_AGENT_PROTOCOL_VERSION } from './protocolVersion';
 export type { IAuthTokenService } from './services/auth/authTokenService';
 export { createServerLogger } from './services/pinoLoggerService';

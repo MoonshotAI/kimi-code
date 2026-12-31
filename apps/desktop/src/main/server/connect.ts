@@ -24,7 +24,9 @@ import { resolvePrPreviewRendererDistRoot } from '../release/pr-preview-runtime'
 import { IPC } from '../ipc/ipc-channels';
 import type { StartupConnectResultEvent } from '../diagnostics/telemetry-events';
 import { resolveEngineProcessMode, type EngineProcessMode } from './engine-mode';
+import { wireBrowserPolicyEnforcement } from '../browser/browser-policy-enforcement';
 
+let externalBrowserPolicyInitialized = false;
 let serverHandle: DesktopServerHandle | null = null;
 let closingServerHandle: DesktopServerHandle | null = null;
 let serverInitialization: Promise<DesktopServerHandle | null> | null = null;
@@ -330,6 +332,12 @@ async function connectOnce(win: MainWindow): Promise<void> {
     const urlFor = (serverOrigin: string): string =>
       rendererUrl(serverOrigin, token, devBase, isOnboarded(), isVibrancyEnabled(), !target.external, isLinuxNativeTitleBar());
     if (target.external) {
+      if (!externalBrowserPolicyInitialized) {
+        externalBrowserPolicyInitialized = true;
+        const { wireStandaloneManagedBrowserPolicy } = await import('../browser/browser-policy-standalone');
+        wireStandaloneManagedBrowserPolicy();
+        wireBrowserPolicyEnforcement();
+      }
       ({ origin, token } = target);
       if (early.load !== null) {
         clearTimeout(stallTimer);

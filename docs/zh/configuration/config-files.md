@@ -101,7 +101,7 @@ timeout = 5
 | `extra_skill_dirs` | `array<string>` | — | 额外 Skill 搜索目录，叠加到默认目录之上 |
 | `extra_agent_dirs` | `array<string>` | — | 额外自定义 Agent 搜索目录，叠加到默认目录之上 |
 | `builtin_product_skills` | `boolean` | `true` | 是否向模型提供介绍 Kimi Code 自身的内置 Skills |
-| `cloud_instructions` | `boolean` | `true` | 在 CLI 或桌面端使用已登录的 Kimi Code 模型时，如果云端为该模型下发了调优过的内置指令，main agent 是否用它替代打包的内置指令；设为 `false` 则始终使用打包的指令。未引用 `${base_prompt}` 的 `SYSTEM.md` 或 Agent 文件始终使用自己的正文 |
+| [`cloud_instructions`](#云端指令) | `boolean` | `true` | 是否允许 main agent 使用云端为当前模型提供的内置指令和内置工具描述。设为 `false` 后，新会话使用本地版本 |
 | `telemetry` | `boolean` | `true` | 是否启用匿名遥测；显式设为 `false` 时关闭 |
 | `auto_session_title` | `boolean` | `true` | 是否允许客户端自动生成会话标题；显式设为 `false` 时关闭 |
 | `disable_feedback_survey` | `boolean` | `false` | 关闭 CLI 和桌面端偶尔出现的会话评分提示 |
@@ -122,6 +122,12 @@ timeout = 5
 | [`environments`](#environments) | `table` | — | 远程环境声明 |
 | [`hooks`](../customization/hooks.md) | `array<table>` | — | 生命周期 hook |
 | [`identity`](#identity) | `table` | — | 自定义 Agent 身份 |
+
+### 云端指令
+
+在 CLI 或桌面端登录 Kimi Code、使用 Kimi Code 模型且保留默认 Agent 名称时，main agent 会在会话首次选定模型时读取可用的云端指令。云端可以单独替换内置指令或某个内置工具的描述。没有匹配的内容时，沿用本地版本。工具参数、权限和可用工具列表不变。
+
+会话内切换模型、恢复会话或从该会话创建分支时，都会保留首次选定的内容。要停用云端指令，请在配置文件顶层设置 `cloud_instructions = false` 并新建会话。未引用 `${base_prompt}` 的 `SYSTEM.md` 或 Agent 文件始终使用自己的正文，工具描述仍由 `cloud_instructions` 控制。
 
 ## `providers`
 
@@ -576,6 +582,25 @@ disabled = ["WebSearch", "FetchURL", "mcp__github__*"]
 ::: warning 注意
 与 Agent 文件中的 `tools` / `disallowedTools` 一样，本节不仅决定模型能“看到”哪些工具，还会在执行前再次强制检查。[权限规则](#permission)仍是独立的控制层，用于决定哪些操作需要审批。
 :::
+
+## `browser`
+
+`browser` 控制桌面端（Desktop）的内置浏览器可用范围，仅桌面端读取；CLI、TUI、Web 和 ACP 不读取本节。
+
+| 字段 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `mode` | `"enabled" \| "agent_only" \| "disabled"` | `"enabled"` | 内置浏览器管控档位：`"enabled"` 正常可用；`"agent_only"` 禁止用户手动新建浏览器标签、在地址栏输入网址或通过链接 / 本地 HTML 打开内置浏览器，仅允许 Agent 操控并展示实时画面；`"disabled"` 完全关闭内置浏览器（含手动标签、弹窗、浏览器设置页与 Agent 浏览器工具） |
+| `agent_control` | `boolean` | — | 是否允许 Agent 操控内置浏览器；省略时沿用桌面端「设置 → 浏览器」中的用户开关 |
+| `subagent_control` | `boolean` | — | 是否允许 subagent 操控内置浏览器；省略时沿用桌面端用户开关 |
+
+```toml
+[browser]
+mode = "agent_only"
+agent_control = true
+subagent_control = false
+```
+
+在[组织受管策略](./managed-policy.md)目录的 `config.toml` 或 `config.d/*.toml` 中设置本节时，受管值优先于用户 `config.toml` 和桌面端设置开关：被受管钉住的开关在设置页中置灰不可修改，收紧到 `"agent_only"` 或 `"disabled"` 时会立即关闭不允许保留的浏览器视图。未知字段或非法 `mode` 会报错，不会被静默忽略。
 
 ## `read`
 

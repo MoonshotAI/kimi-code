@@ -7,6 +7,7 @@ export * from '#/_base/di/lifecycle';
 export * from '#/_base/di/scope';
 export * from './app/scopes';
 export * from './app/serviceRouter';
+import '#/features/browserPolicy/configSection';
 export * from '#/app/composition/index';
 export * from '#/app/hostsConfig/configSection';
 export * from '#/_base/di/serviceCollection';
@@ -580,6 +581,11 @@ export * from '#/features/auth/auth';
 export * from '#/features/auth/authService';
 export * from '#/app/businessSystemPrompt/businessSystemPrompt';
 export * from '#/app/businessSystemPrompt/businessSystemPromptService';
+export * from '#/features/browserPolicy/browserPolicy';
+export * from '#/features/browserPolicy/browserPolicyFeature';
+export * from '#/features/browserPolicy/cloudBrowserPolicy';
+export * from '#/features/browserPolicy/cloudBrowserPolicyService';
+export * from '#/features/browserPolicy/configSection';
 export * from '#/features/feedback/feedback';
 export * from '#/features/serviceRegion/serviceRegion';
 export * from '#/features/serviceRegion/service';
@@ -602,7 +608,7 @@ export {
   MAX_IMAGE_DECODE_BYTES,
   MAX_IMAGE_EDGE_PX,
   READ_IMAGE_BYTE_BUDGET,
-} from '#/agent/media/image-compress';
+} from '#/features/media/image-compress';
 export type { ProviderImagePolicy } from '@moonshot-ai/core/llm/protocol/kit/media';
 export {
   buildImageConversionGuidance,
@@ -613,7 +619,7 @@ export {
   parseImageDataUrl,
   resolveEffectiveImageMime,
   unsupportedImageMimeFromUrl,
-} from '#/agent/media/image-format-policy';
+} from '#/features/media/image-format-policy';
 export * from '#/app/edit/fileEdit';
 export * from '#/app/edit/fileEditService';
 export * from '#/app/edit/editService';
@@ -696,10 +702,10 @@ export { McpServerStatus as McpServerStatusChanged } from '#/features/mcp/agent/
 export * from '#/features/mcp/agent/mcpFailureOps';
 export * from '#/mcpCore/config-schema';
 export * from '#/mcpCore/config-override';
-export * from '#/agent/media/mediaTools';
-export * from '#/agent/media/mediaToolsRegistrar';
-export * from '#/agent/media/readMediaMode';
-export * from '#/agent/media/registerMediaTools';
+export * from '#/features/media/mediaTools';
+export * from '#/features/media/mediaToolsRegistrar';
+export * from '#/features/media/readMediaMode';
+export * from '#/features/media/registerMediaTools';
 export {
   buildDaemonFileUrl,
   buildMediaPathTag,
@@ -707,14 +713,14 @@ export {
   mediaExtensionForMime,
   matchSingleMediaPathTag,
   parseDaemonFileUrl,
-} from '#/agent/media/mediaRef';
-export type { DaemonFileRef, MediaKind } from '#/agent/media/mediaRef';
-export * from '#/agent/media/sessionMediaStore';
-export * from '#/agent/media/videoUpload';
-export * from '#/agent/media/mediaResolver';
-export * from '#/agent/media/mediaResolverService';
-import '#/agent/media/configSection';
-export * from '#/agent/media/imageLimits';
+} from '#/features/media/mediaRef';
+export type { DaemonFileRef, MediaKind } from '#/features/media/mediaRef';
+export * from '#/features/media/sessionMediaStore';
+export * from '#/features/media/videoUpload';
+export * from '#/features/media/mediaResolver';
+export * from '#/features/media/mediaResolverService';
+import '#/features/media/configSection';
+export * from '#/features/media/imageLimits';
 import '#/agent/permissionMode/configSection';
 export * from '#/agent/permissionMode/permissionMode';
 export * from '#/agent/permissionMode/permissionModeService';
@@ -780,4 +786,6 @@ export * from '#/agent/userTool/userToolOps';
 export * from '#/agent/userTool/userToolService';
 
 export { contextFromHistoryEntry, contextMessageFromLegacy, toLegacyContextMessage, type LegacyContextMessage } from './wire/v1x/index';
-
+export * from '#/kap/errors/kapError';
+export * from '#/kap/operations/context';
+export * from '#/kap/operations/interactions';

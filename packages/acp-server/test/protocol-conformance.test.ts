@@ -3,7 +3,7 @@ import { join, sep } from 'node:path';
 
 import { RequestError, type RequestPermissionRequest, type SessionConfigOption } from '@agentclientprotocol/sdk';
 import { fakeMcpServer } from '@moonshot-ai/testkit/fixtures';
-import { agent, askUserQuestion, bash, call, edit, exitPlanMode, finishWith, glob, grep, held, read, reply, say, selectTools, skill, think, todoList, write, writePlan } from '@moonshot-ai/testkit/model';
+import { agent, askUserQuestion, bash, batch, call, edit, exitPlanMode, finishWith, glob, grep, held, read, reply, say, selectTools, skill, think, todoList, write, writePlan } from '@moonshot-ai/testkit/model';
 import {
   homeFixtures,
   modelFixtures,
@@ -504,6 +504,30 @@ test('leaves an approval to the editor, which must answer it itself, when the tu
   settle({ outcome: { outcome: 'cancelled' } });
   expect(await session.prompt('Continue.')).toEqual({ stopReason: 'end_turn' });
   expect(editor.client.received.map((message) => message.method)).not.toContain('$/cancel_request');
+});
+
+test('withdraws the approval of a waiting command once the same command is approved for the session', T, async ({ openEditor, model }) => {
+  const editor = await openEditor();
+  const session = await editor.openSession();
+  const answers: Array<(response: unknown) => void> = [];
+  editor.client.onRequest('session/request_permission', () => new Promise((resolve) => { answers.push(resolve); }));
+  const command = 'echo hi >> out.txt';
+  model.script(batch(bash(command), bash(command)), say('Done.'));
+  const answer = session.prompt('Run it twice.');
+  await vi.waitFor(() => { expect(answers).toHaveLength(2); }, 10_000);
+
+  answers[0]!({ outcome: { outcome: 'selected', optionId: 'approve_always' } });
+
+  expect(await answer).toEqual({ stopReason: 'end_turn' });
+  const asked = editor.client.received.filter((message) => message.method === 'session/request_permission');
+  await vi.waitFor(() => {
+    expect(editor.client.received).toContainEqual(
+      expect.objectContaining({ method: '$/cancel_request', params: { requestId: asked[1]?.id } }),
+    );
+  });
+  const cancelled = editor.client.received.filter((message) => message.method === '$/cancel_request');
+  expect(cancelled.map((message) => (message.params as { requestId: unknown }).requestId)).toEqual([asked[1]?.id]);
+  answers[1]!({ outcome: { outcome: 'cancelled' } });
 });
 
 test('reports the thinking level the new model uses, and accepts every value it offers', T, async ({ openEditor }) => {

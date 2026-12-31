@@ -5,6 +5,7 @@ import type { BrowserPanelSession } from '../core/client/browserPanelState';
 import type { BrowserDeviceModeRequest } from '../../shared/browser-device';
 import type { BrowserDataBridgeMethods, BrowserDataSnapshot } from '../../shared/browser-data';
 import type { BrowserUiRequest, BrowserUiResponse } from '../../shared/browser-automation';
+import type { BrowserPolicySnapshot } from '../../shared/browser-policy';
 
 export interface NativeBrowserBridge extends BrowserDataBridgeMethods, BrowserSiteBridgeMethods {
   browserGetSessions: () => Promise<BrowserPanelSession[]>;
@@ -12,6 +13,8 @@ export interface NativeBrowserBridge extends BrowserDataBridgeMethods, BrowserSi
   browserSuspend: (browserId: BrowserId) => void;
   browserSetOccluded: BrowserSetOccluded;
   getBrowserState: (browserId: BrowserId) => Promise<BrowserState>;
+  browserGetPolicy: () => Promise<BrowserPolicySnapshot>;
+  onBrowserPolicyChanged: (cb: (policy: BrowserPolicySnapshot) => void) => () => void;
   browserNavigate: (browserId: BrowserId, address: string) => Promise<BrowserState>;
   browserBack: (browserId: BrowserId) => Promise<BrowserState>;
   browserForward: (browserId: BrowserId) => Promise<BrowserState>;
@@ -56,6 +59,8 @@ export function getNativeBrowserBridge(): NativeBrowserBridge | null {
   const bridge = bridgeCandidate();
   if (
     typeof bridge?.getBrowserState !== 'function' ||
+    typeof bridge.browserGetPolicy !== 'function' ||
+    typeof bridge.onBrowserPolicyChanged !== 'function' ||
     typeof bridge.browserNavigate !== 'function' ||
     typeof bridge.browserBack !== 'function' ||
     typeof bridge.browserForward !== 'function' ||

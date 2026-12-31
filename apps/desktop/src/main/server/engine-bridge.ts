@@ -11,6 +11,7 @@ import type { BridgeBrowserRunRequest, EngineAddress, EngineApi, MainHostApi } f
 import { createRpcEndpoint, type RpcEndpoint, type RpcPort } from '../../engine/rpc';
 import type { ServerLogPayload } from '../../engine/server-log';
 import type { DesktopBrowserHost } from '../browser/browser-host';
+import { applyCoreBrowserPolicy } from '../browser/browser-policy';
 
 const STOPPED_SUBAGENT: HostBrowserSubagentState = { running: false, eligible: false };
 const NO_STATE_EVENTS: Event<void> = () => Disposable.None;
@@ -87,6 +88,7 @@ export function serveMainBridge(port: RpcPort, deps: MainBridgeDeps, processes =
     },
     notifications: {
       browserKeepSession: (sessionId) => browser.keepSession(sessionId),
+      browserPolicyInputs: (inputs) => applyCoreBrowserPolicy(inputs),
       browserObserveMainTurn: (sessionId, turnId) => browser.observeMainTurn(sessionId, turnId),
       browserAttachSubagent: (sessionId, agentId, generation, state) => {
         const key = subagentKey(sessionId, agentId, generation);

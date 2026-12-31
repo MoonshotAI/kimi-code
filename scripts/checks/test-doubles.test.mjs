@@ -265,7 +265,7 @@ await test('unified service rules cover helpers, examples and harnesses outside 
 });
 
 await test('the bare JSON, SSE and aliases used by old model servers are caught', () => {
-  const file = 'packages/agent-core-v2/test/agent/media/mediaResolver.test.ts';
+  const file = 'packages/agent-core-v2/test/features/media/mediaResolver.test.ts';
   for (const text of [
     "Response.json({ object: 'chat.completion', choices: [] })",
     'new Response(`{"object":"chat.completion"}`)',

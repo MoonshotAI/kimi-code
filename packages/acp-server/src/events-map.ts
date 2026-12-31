@@ -12,7 +12,7 @@ import {
   type ToolKind,
 } from '@agentclientprotocol/sdk';
 import { isWindowsAbsolutePath } from '@moonshot-ai/agent-core-v2/_base/utils/paths';
-import { isDaemonFileUrl } from '@moonshot-ai/agent-core-v2/agent/media/mediaRef';
+import { isDaemonFileUrl } from '@moonshot-ai/agent-core-v2/features/media/mediaRef';
 import type {
   AgentEvent,
   AssistantDeltaEvent,
