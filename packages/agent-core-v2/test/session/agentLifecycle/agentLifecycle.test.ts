@@ -784,8 +784,9 @@ describe('AgentLifecycleService', () => {
 
     const removal = svc.remove(main);
     await entered;
+    await expect(svc.create({ agentId: 'main' })).rejects.toThrow('Agent "main" already exists');
     let recreatedSettled = false;
-    const recreated = svc.create({ agentId: 'main' }).then((context) => {
+    const recreated = svc.create({ agentId: 'main', waitForClosing: true }).then((context) => {
       recreatedSettled = true;
       return context;
     });

@@ -1197,7 +1197,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       );
       const agents = handle.accessor.get(IAgentLifecycleService);
       if (agents.get(MAIN_AGENT_ID) === undefined) {
-        await agents.create({ agentId: MAIN_AGENT_ID });
+        await agents.create({ agentId: MAIN_AGENT_ID, waitForClosing: true });
       }
       await this.announceCreated({ sessionId, handle, source });
       if (!heldAtEntry && !changesOpenSession(opts) && this.sessionLocks.held(sessionId)) {
