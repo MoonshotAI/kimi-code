@@ -2695,6 +2695,8 @@ function streamingTailIndex(turn: ChatTurn): number | null {
     margin-top: 6px;
   }
   .a-cpbtn {
+    width: auto;
+    height: auto;
     font-size: var(--text-sm);
     padding: 8px 10px;
     margin: -4px -6px;
