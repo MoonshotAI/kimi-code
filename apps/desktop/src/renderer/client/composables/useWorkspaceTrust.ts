@@ -2,7 +2,6 @@ import { computed, getCurrentScope, onScopeDispose, ref, watch } from 'vue';
 import { useWorkspaceTrustState } from './useWorkspaceTrustState';
 import { useWorkspaceViews } from './useWorkspaceViews';
 
-const rejectedIds = ref<string[]>([]);
 const trustGateOpen = ref(false);
 const busyByWorkspaceId = ref<Record<string, boolean>>({});
 let sharedWatchInstalled = false;
@@ -46,10 +45,6 @@ export function useWorkspaceTrust() {
     activeWorkspaceTrust.value === false || trustError.value !== undefined,
   );
   const trustReadPending = computed(() => showTrustCard.value && !trustDenied.value);
-  const trustRejected = computed(() => {
-    const id = activeWorkspaceId.value;
-    return id !== null && rejectedIds.value.includes(id);
-  });
 
   function setBusy(id: string, value: boolean): void {
     busyByWorkspaceId.value = { ...busyByWorkspaceId.value, [id]: value };
@@ -71,12 +66,6 @@ export function useWorkspaceTrust() {
     } finally {
       setBusy(id, false);
     }
-  }
-
-  function rejectTrust(): void {
-    const id = activeWorkspaceId.value;
-    if (!id || rejectedIds.value.includes(id)) return;
-    rejectedIds.value = [...rejectedIds.value, id];
   }
 
   async function retryTrustRead(): Promise<void> {
@@ -111,11 +100,9 @@ export function useWorkspaceTrust() {
     showTrustCard,
     trustDenied,
     trustReadPending,
-    trustRejected,
     trustGateOpen,
     busy,
     trustWorkspace,
-    rejectTrust,
     gateSubmitForTrust,
   };
 }

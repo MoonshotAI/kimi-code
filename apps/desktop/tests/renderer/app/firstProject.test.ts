@@ -43,9 +43,14 @@ it('keeps the first draft through a cancelled folder pick and sends it once in t
     vi.unstubAllGlobals();
   }
   await press(() => within(project).getByRole('button', { name: label.createProject }));
-  const trust = await eventually(() => screen.getByRole('dialog', { name: label.trustProject }));
-  await eventually(() => expect(messageField().textContent).toBe(question));
+  const { workspacesStore } = await import('../../../src/renderer/client/stores/workspaces');
+  await eventually(() => {
+    expect(Object.values(workspacesStore().trustByWorkspaceId)).toContain(false);
+    expect(messageField().textContent).toBe(question);
+  });
   expect(model.requests('main')).toHaveLength(0);
+  await press(() => conversation().getByRole('button', { name: label.send }));
+  const trust = await eventually(() => screen.getByRole('dialog', { name: label.trustProject }));
   await press(() => within(trust).getByRole('button', { name: new RegExp(label.trustAction) }));
   await eventually(() => {
     expect(screen.queryByRole('dialog', { name: label.trustProject })).toBeNull();
