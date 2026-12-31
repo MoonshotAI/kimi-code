@@ -256,8 +256,12 @@ export class VirtualTerminal implements Terminal {
 
 	/** Read a viewport cell. An erased cell reads as a space, as in getViewport(). */
 	getCell(x: number, y: number): VirtualTerminalCell {
-		const buffer = this.xterm.buffer.active;
-		const cell = buffer.getLine(buffer.viewportY + y)?.getCell(x);
+		return this.getBufferCell(x, this.xterm.buffer.active.viewportY + y);
+	}
+
+	/** Read a cell by its row in getScrollBuffer(), including rows above the viewport. */
+	getBufferCell(x: number, y: number): VirtualTerminalCell {
+		const cell = this.xterm.buffer.active.getLine(y)?.getCell(x);
 		if (!cell) throw new RangeError(`No cell at column ${x}, row ${y}`);
 		const chars = cell.getChars();
 		return {

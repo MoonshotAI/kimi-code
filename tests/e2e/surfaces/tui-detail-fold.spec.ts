@@ -2,7 +2,7 @@ import { say } from '@moonshot-ai/testkit/model';
 import { expect, test } from '@playwright/test';
 
 import { reopenedProblem, saidIn } from '../support/shown-turns';
-import { expandedGroup, screenOf, shownEntries, toolGroupsFolded } from './tui';
+import { expandedGroup, joinedTranscript, screenOf, shownEntries, toolGroupsFolded, withForegrounds } from './tui';
 
 test('an interrupted tool preview in scrollback is not a completed call to restore', () => {
   const entries = (rows: string[]) => shownEntries(screenOf(rows, rows), () => false);
@@ -58,6 +58,14 @@ test('keeps an unexpected continuation in the same reply block without taking in
   expect(entries).toEqual([{ from: 'user', text: 'Ready?' }, { from: 'model', text: 'Yes.\nLeave through the side door.' }]);
 });
 
+test('keeps known styled text and unexpected continuations next to a terminal notice', () => {
+  const rows = [' ● Ready.', '   Extra text.', '   npm test', '   npm run build', '   A status with the same indent.'];
+  const foregrounds = [undefined, 'default', 'code', 'code', 'status'];
+  const screen = { ...screenOf(rows, rows), foregrounds };
+  expect(shownEntries(screen, saidIn(['Ready.', 'npm test']))).toEqual([{ from: 'model', text: 'Ready.\nExtra text.\nnpm test\nnpm run build' }]);
+  expect(shownEntries(screen, saidIn(['Ready.', 'npm test', 'A status with the same indent.']))[0]?.text).toContain('A status with the same indent.');
+});
+
 test('the mode marker and its notice are not a reply, but a reply can have the same words', () => {
   const rows = [' ❯ Ready?', ' ● Yes.', '', ' ● Swarm activated', '   High usage: extra context.'];
   expect(shownEntries(screenOf(rows, rows), saidIn(['Ready?', 'Yes.']))).toEqual([{ from: 'user', text: 'Ready?' }, { from: 'model', text: 'Yes.' }]);
@@ -99,4 +107,27 @@ test('a clipped command still has to match the visible prefix, and a read still 
   expect(compare(' ● Read 1 file · 2 lines', ' ● Ran a command · $ bash watch.sh')).toBeDefined();
   expect(compare(' ● Read 2 files · 17 lines', ' ● Ran a command · $ bash oth… · 7 more lines')).toBeDefined();
   expect(compare(' ● Read 2 files · 17 lines')).toBeDefined();
+});
+
+test('keeps a new reply line in scrollback even when an identical status is on screen', async () => {
+  for (const height of [8, 24]) {
+    const later = Array.from({ length: 6 }, (_, i) => [` ❯ Question ${i}`, ` ● Answer ${i}`]).flat();
+    const rows = [' ❯ Draft?', ' ● Ready.', '   Already live.', ...later, '   Already live.'];
+    const frame = screenOf(rows, rows.slice(-height));
+    const colored = withForegrounds(frame, (_, y) => ({ fgMode: y === rows.length - 1 ? 1 : 0, fg: 0 }));
+    const entries = shownEntries(colored, saidIn(['Draft?', 'Ready.', ...later]));
+    expect(entries[1]?.text).toBe('Ready.\nAlready live.');
+    expect(entries.at(-1)?.text).toBe('Answer 5');
+  }
+});
+
+test('joining overlapping pages keeps each line paired with its own foreground', () => {
+  const top = ['', ' ❯ Earlier?', ' ● Ready.', '   More.', ' ❯ Later?', '↓ Jump to bottom'];
+  const bottom = ['', ' ❯ Later?', ' ● Ready.', '   More.'];
+  const joined = joinedTranscript([
+    { ...screenOf(top, top), foregrounds: [undefined, undefined, undefined, 'default', undefined] },
+    { ...screenOf(bottom, bottom), foregrounds: [undefined, undefined, undefined, 'status'] },
+  ]);
+  const entries = shownEntries({ ...screenOf(joined.transcript, bottom), ...joined }, saidIn(['Earlier?', 'Later?', 'Ready.']));
+  expect(entries.map(({ text }) => text)).toEqual(['Earlier?', 'Ready.\nMore.', 'Later?', 'Ready.']);
 });

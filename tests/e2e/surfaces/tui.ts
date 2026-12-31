@@ -485,6 +485,7 @@ interface Screen {
   readonly viewport: readonly string[];
   readonly input: 'editor' | 'approval' | 'question' | 'none';
   readonly transcript: readonly string[];
+  readonly foregrounds?: readonly (string | undefined)[];
   readonly status: readonly string[];
   readonly panel: readonly string[];
   readonly startedSession: string | undefined;
@@ -1805,15 +1806,28 @@ function scrolledRows(screen: Screen): readonly string[] {
   return jump < 0 ? rows : rows.slice(0, jump);
 }
 
-function stitchRows(upper: readonly string[], lower: readonly string[]): readonly string[] {
+function overlapSize(upper: readonly string[], lower: readonly string[]): number {
   for (let overlap = Math.min(upper.length, lower.length) - 1; overlap > 0; overlap -= 1) {
-    if (upper.slice(-overlap).every((row, index) => row === lower[index])) return [...upper, ...lower.slice(overlap)];
+    if (upper.slice(-overlap).every((row, index) => row === lower[index])) return overlap;
   }
-  return [...upper, ...lower];
+  return 0;
+}
+
+export function joinedTranscript(pages: readonly Screen[]): Pick<Screen, 'transcript' | 'foregrounds'> {
+  const transcript: string[] = [];
+  const foregrounds: (string | undefined)[] = [];
+  for (const page of pages) {
+    const rows = scrolledRows(page);
+    const overlap = overlapSize(transcript, rows);
+    transcript.push(...rows.slice(overlap));
+    // scrolledRows leaves out the pinned row at the top of each page.
+    if (page.foregrounds) foregrounds.push(...page.foregrounds.slice(1 + overlap, 1 + rows.length));
+  }
+  return { transcript: ['', ...transcript], ...(foregrounds.length ? { foregrounds: [undefined, ...foregrounds] } : {}) };
 }
 
 export function acrossPages(pages: readonly Screen[]): readonly string[] {
-  return ['', ...pages.map(scrolledRows).reduce((upper, lower) => stitchRows(upper, lower))];
+  return joinedTranscript(pages).transcript;
 }
 
 function showsTurnStart(screen: Screen, steered: readonly string[]): boolean {
@@ -1872,6 +1886,16 @@ function conversationBlocks(screen: Screen, isGroup: IsGroup = noGroups): Block[
   return blocksOf(screen).filter((block) => block.mark === USER_MARK || SWARM_CARD.test(block.head) || isReply(block, isGroup));
 }
 
+export function withForegrounds(page: Screen, getCell: (x: number, y: number) => { fgMode: number; fg: number }): Screen {
+  const foregrounds = page.transcript.map((row, y) => {
+    const column = row.search(/\S/);
+    if (column < 3) return undefined;
+    const { fgMode, fg } = getCell(column, y);
+    return fgMode === 0 ? 'default' : `${fgMode}:${fg}`;
+  });
+  return { ...page, foregrounds };
+}
+
 const REPLY_BOUNDARIES = [...TRANSCRIPT_NOTES, ...PLAN_NOTICES, SESSION_RESUMED, TURN_COMPLETED, '◦ '];
 
 /** Leaves out the notices and the cards that the terminal UI words differently after a restart. */
@@ -1908,9 +1932,12 @@ export function shownEntries(screen: Screen, said: Said, requests: readonly Pick
     }
     const agent = mark === undefined ? undefined : AGENT_CARD.exec(line)?.[1];
     const tools = agent !== undefined ? `Agent (${agent})` : mark === SHELL_MARK ? line : GROUP_SUMMARY.test(line) || (mark === DONE_MARK && TOOL_CARD.test(line)) ? toolsUsed(line) : undefined;
-    // An indented line immediately following the reply belongs to the same block.
-    // Across a blank separator the terminal also prints notices with that indent.
-    const continuation = open?.from === 'model' && row.startsWith('   ') && screen.transcript[index - 1]?.trim() !== ''
+    // The terminal also indents status messages. Use the foreground only as
+    // evidence for extra text. A known continuation can change style freely.
+    const previous = screen.transcript[index - 1]?.trimEnd();
+    const color = screen.foregrounds?.[index];
+    const continuation = open?.from === 'model' && row.startsWith('   ') && previous
+      && (!screen.foregrounds || color === 'default' || (color !== undefined && color === screen.foregrounds[index - 1]))
       && !REPLY_BOUNDARIES.some((prefix) => line.startsWith(prefix)) && !/^Worked \d+ turns? over /.test(line);
     if (tools === undefined && mark === undefined && open !== undefined && (continuation || said(line))) {
       open.text += `\n${line}`;
@@ -5044,20 +5071,21 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   async shownConversation(said: Said, main: readonly ModelRequest[]): Promise<ShownConversation> {
     let pages = 0;
     let sawPrompt = false;
-    const screen = await this.read();
+    const capture = (page: Screen) => withForegrounds(page, (x, y) => this.terminal.getBufferCell(x, y));
+    const screen = capture(await this.read());
     const enough = (page: Screen): boolean => {
       if (showsConversationStart(page)) return true;
       // A long reply can fill every page in the usual sample with unmarked continuation lines.
       sawPrompt ||= showsTurnStart(page, []);
       return (pages += 1) > PAGES_COMPARED && sawPrompt;
     };
-    const read = this.fullscreen ? await this.readAcrossPages(screen, enough) : screen;
+    const read = this.fullscreen ? await this.readAcrossPages(screen, enough, capture) : screen;
     const entries = shownEntries(read, said, main, this.prompted);
     if (!showsConversationStart(read)) return { entries: entries.slice(1), whole: false };
     return { entries, whole: entries.filter(({ from }) => from === 'user').length < TURNS_SHOWN_AFTER_RESUME };
   }
 
-  private async readAcrossPages(bottom: Screen, reached: (page: Screen) => boolean): Promise<Screen> {
+  private async readAcrossPages(bottom: Screen, reached: (page: Screen) => boolean, capture?: (page: Screen) => Screen): Promise<Screen> {
     if (reached(bottom)) return bottom;
     const pages = [bottom];
     const backAtEnd = async (): Promise<void> => {
@@ -5069,14 +5097,14 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
         if (pages.length > MAX_SCROLLED_PAGES) throw this.failure(`The transcript did not reach what the check needs within ${MAX_SCROLLED_PAGES} pages.`, bottom);
         const page = await this.pressAndSettle(KEYS.pageUp, 'the transcript to scroll up a page', top, (screen) => screen.transcript.join('\n'), true);
         if (page === undefined) break;
-        pages.unshift(page);
+        pages.unshift(capture ? capture(page) : page);
       }
     } catch (error) {
       await backAtEnd().catch(() => undefined);
       throw error;
     }
     await backAtEnd();
-    return { ...bottom, transcript: acrossPages(pages) };
+    return { ...bottom, ...joinedTranscript(pages) };
   }
 
   private async missingGroupedRead(expectation: TargetedToolExpectation, wanted: string): Promise<Screen | undefined> {
