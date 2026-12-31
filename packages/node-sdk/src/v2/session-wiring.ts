@@ -141,7 +141,7 @@ export class SessionEventWiring {
         const handle = manager.handleOf(context.agentId);
         if (handle !== undefined) this.attachAgent(handle);
       }),
-      manager.onDidClose((context) => {
+      manager.onAgentClosed((context) => {
         this.detachAgent(context.agentId);
       }),
     );

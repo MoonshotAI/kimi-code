@@ -39,7 +39,7 @@ export class SessionOutcomeMirror extends Disposable implements ISessionOutcomeM
     this._register(this.agents.onDidCreate((agent) => {
       if (agent.agentId === MAIN_AGENT_ID) this.attachMain();
     }));
-    this._register(this.agents.onDidClose((agent) => {
+    this._register(this.agents.onAgentClosed((agent) => {
       if (agent.agentId !== MAIN_AGENT_ID) return;
       this.mainSubscription?.dispose();
       this.mainSubscription = undefined;

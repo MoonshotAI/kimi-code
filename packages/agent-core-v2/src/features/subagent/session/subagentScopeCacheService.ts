@@ -72,12 +72,12 @@ export class SessionSubagentScopeCacheService
       }),
     );
     this._register(
-      this.agentLifecycle.onWillClose((agent) => {
+      this.agentLifecycle.onAgentClosing((agent) => {
         this.closing.add(agent.agentId);
       }),
     );
     this._register(
-      this.agentLifecycle.onDidClose((agent) => {
+      this.agentLifecycle.onAgentClosed((agent) => {
         this.closing.delete(agent.agentId);
         this.revive(agent.agentId);
       }),
@@ -148,7 +148,7 @@ export class SessionSubagentScopeCacheService
     }
     if (this.busy(handle)) return 'deferred';
     const startedAt = Date.now();
-    const removal = this.agentLifecycle.remove(context).then(
+    const removal = this.agentLifecycle.remove(context, { reason: 'evicted' }).then(
       () => 'removed' as const,
       (error: unknown) => ({ error }),
     );

@@ -80,7 +80,7 @@ function makeSession(agents: FakeAgentHandle[]): ISessionScopeHandle {
     get: (agentId: string) => agents.find((agent) => agent.id === agentId)?.context,
     handleOf: (agentId: string) => agents.find((agent) => agent.id === agentId),
     onDidCreate: () => ({ dispose: () => {} }),
-    onDidClose: () => ({ dispose: () => {} }),
+    onAgentClosed: () => ({ dispose: () => {} }),
   };
   const accessor = {
     get: (token: unknown): unknown => {

@@ -1479,10 +1479,12 @@ function stubSessionMetadata(meta: SessionMeta): ISessionMetadata {
 function stubAgentLifecycle(agents: readonly IAgentScopeHandle[]): IAgentLifecycleService {
   return {
     _serviceBrand: undefined,
+    onAgentOpening: noopEvent,
     onDidCreate: noopEvent,
     onDidCreateScope: noopEvent,
-    onWillClose: noopEvent,
-    onDidClose: noopEvent,
+    onAgentOpened: noopEvent,
+    onAgentClosing: noopEvent,
+    onAgentClosed: noopEvent,
     create: async () => stubAgentContext(agents[0]!.id, 1),
     fork: async () => stubAgentContext(agents[0]!.id, 1),
     get: (agentId: string) =>

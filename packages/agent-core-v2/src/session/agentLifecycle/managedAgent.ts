@@ -2,9 +2,12 @@ import type { IAgentScopeHandle } from '#/_base/di/scope';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { AgentSpaceImpl } from '#/agent/agentContext/agentSpace';
 
+import type { AgentCloseReason } from './agentLifecycleEvents';
+
 export class ManagedAgent {
   active = false;
   closing = false;
+  closeReason: AgentCloseReason = 'open_failed';
 
   constructor(
     readonly context: AgentContext,

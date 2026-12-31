@@ -296,11 +296,11 @@ class FakeLifecycle {
     this.createHandlers.push(h);
     return { dispose: () => {} };
   }
-  onWillClose(h: (context: AgentContext) => void) {
+  onAgentClosing(h: (context: AgentContext) => void) {
     this.disposeHandlers.push(h);
     return { dispose: () => {} };
   }
-  onDidClose(h: (context: AgentContext) => void) {
+  onAgentClosed(h: (context: AgentContext) => void) {
     this.disposeHandlers.push(h);
     return { dispose: () => {} };
   }
@@ -374,7 +374,7 @@ class FakeSessionActivityView {
       if (handle !== undefined) this.attach(handle as unknown as FakeAgentHandle);
       this.recompute('agent_lifecycle');
     });
-    lifecycle.onDidClose((context) => {
+    lifecycle.onAgentClosed((context) => {
       const agentId = context.agentId;
       this.busSubscriptions.get(agentId)?.dispose();
       this.busSubscriptions.delete(agentId);

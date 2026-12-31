@@ -89,7 +89,7 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
       }),
     );
     this._register(
-      this.agents.onDidClose((agent) => {
+      this.agents.onAgentClosed((agent) => {
         this.agentSubscriptions.get(agent.agentId)?.dispose();
         this.agentSubscriptions.delete(agent.agentId);
         this.activeStepTurns.delete(agent.agentId);

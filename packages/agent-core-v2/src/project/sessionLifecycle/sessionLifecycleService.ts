@@ -1322,7 +1322,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     if (parallel) {
       await Promise.all(
         agents.map((agent) =>
-          agentLifecycle.remove(agent).catch((error: unknown) => {
+          agentLifecycle.remove(agent, { reason: 'session_close' }).catch((error: unknown) => {
             this.log.warn('agent removal failed during parallel session drain', {
               sessionId,
               error: error instanceof Error ? error.message : String(error),
@@ -1333,7 +1333,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       return;
     }
     for (const agent of agents) {
-      await agentLifecycle.remove(agent);
+      await agentLifecycle.remove(agent, { reason: 'session_close' });
     }
   }
 

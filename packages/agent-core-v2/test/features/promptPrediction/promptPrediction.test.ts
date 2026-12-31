@@ -155,9 +155,9 @@ function createHarness(options: HarnessOptions = {}) {
   const didClose = new Emitter<{ agentId: string }>();
   const lifecycle = {
     handleOf: (id: string) => (id === MAIN_AGENT_ID ? handle : undefined),
-    onWillClose: willClose.event,
+    onAgentClosing: willClose.event,
     onDidCreateScope: didCreateScope.event,
-    onDidClose: didClose.event,
+    onAgentClosed: didClose.event,
   } as unknown as IAgentLifecycleService;
   const activity = {
     state: () => activityState,

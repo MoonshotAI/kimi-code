@@ -286,7 +286,7 @@ export class SessionRatingHost implements IDisposable {
       agents.onDidCreateScope(({ context, handle: agent }) => {
         if (context.agentId === MAIN_AGENT_ID) attach(agent);
       }),
-      agents.onDidClose((context) => {
+      agents.onAgentClosed((context) => {
         if (context.agentId !== MAIN_AGENT_ID) return;
         mainAgentEvents?.dispose();
         mainAgentEvents = undefined;

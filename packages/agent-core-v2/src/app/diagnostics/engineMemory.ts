@@ -91,11 +91,11 @@ function watchSession(handle: ISessionScopeHandle): SessionSample {
     subscriptions.add(lifecycle.onDidCreateScope(({ context, handle: agent }) => {
       add(context.agentId, context.generation, agent);
     }));
-    subscriptions.add(lifecycle.onWillClose(({ agentId, generation }) => {
+    subscriptions.add(lifecycle.onAgentClosing(({ agentId, generation }) => {
       const agent = agents.get(agentId);
       if (agent?.generation === generation) agent.state = 'closing';
     }));
-    subscriptions.add(lifecycle.onDidClose(({ agentId, generation }) => {
+    subscriptions.add(lifecycle.onAgentClosed(({ agentId, generation }) => {
       if (agents.get(agentId)?.generation === generation) agents.delete(agentId);
     }));
     subscriptions.add(bus.subscribe(SubagentCompleted, retire));

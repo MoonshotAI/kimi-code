@@ -17,7 +17,7 @@ it('counts only the current agent generation and detaches its listeners when a s
   const closed = new Emitter<AgentContext>();
   const sessionClosed = new Emitter<{ sessionId: string }>();
   const bus = new EventBusService();
-  const lifecycle = { list: () => [], onDidCreateScope: create.event, onWillClose: closing.event, onDidClose: closed.event };
+  const lifecycle = { list: () => [], onDidCreateScope: create.event, onAgentClosing: closing.event, onAgentClosed: closed.event };
   const services = new Map<unknown, unknown>([[ISessionEventBus, bus], [IAgentLifecycleService, lifecycle]]);
   const session = { id: 'private-session', accessor: { get: (id: unknown) => services.get(id) } } as ISessionScopeHandle;
   const manager = { list: () => [session], onDidCloseSession: sessionClosed.event };
@@ -64,7 +64,7 @@ it('lists the agents of each session by the size of their journals', () => {
   const create = new Emitter<AgentScopeCreatedEvent>();
   const bus = new EventBusService();
   const log = { info: () => {} };
-  const lifecycle = { list: () => [], onDidCreateScope: create.event, onWillClose: () => ({ dispose: () => {} }), onDidClose: () => ({ dispose: () => {} }) };
+  const lifecycle = { list: () => [], onDidCreateScope: create.event, onAgentClosing: () => ({ dispose: () => {} }), onAgentClosed: () => ({ dispose: () => {} }) };
   const services = new Map<unknown, unknown>([[ISessionEventBus, bus], [IAgentLifecycleService, lifecycle], [ILogService, log]]);
   const session = { id: 'private-session', accessor: { get: (id: unknown) => services.get(id) } } as ISessionScopeHandle;
   const memory = new EngineMemory({ list: () => [session] });

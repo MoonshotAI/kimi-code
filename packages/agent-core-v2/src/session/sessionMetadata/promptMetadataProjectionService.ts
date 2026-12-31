@@ -32,7 +32,7 @@ export class SessionPromptMetadataProjection
       if (agentId !== MAIN_AGENT_ID) return;
       this.attachMain();
     }));
-    this._register(this.agents.onDidClose(({ agentId }) => {
+    this._register(this.agents.onAgentClosed(({ agentId }) => {
       if (agentId !== MAIN_AGENT_ID) return;
       this.detachMain();
     }));

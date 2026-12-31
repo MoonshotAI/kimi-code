@@ -91,10 +91,10 @@ export class ConversationService implements IDisposable {
       agents.onDidCreateScope(({ handle }) => {
         this.attach(sessionId, entry, handle);
       }),
-      agents.onDidClose((agent) => {
-        const closed = entry.feeds.get(agent.agentId);
-        if (closed?.context !== agent) return;
-        entry.feeds.delete(agent.agentId);
+      agents.onAgentClosed(({ context }) => {
+        const closed = entry.feeds.get(context.agentId);
+        if (closed?.context !== context) return;
+        entry.feeds.delete(context.agentId);
         closed.feed.dispose();
       }),
     );

@@ -22,7 +22,7 @@ export class SessionTaskFeed implements IDisposable {
     for (const agent of agents.list()) this.watch(agent.agentId);
     this.lifecycleWatches = [
       agents.onDidCreate((agent) => this.watch(agent.agentId)),
-      agents.onDidClose((agent) => this.unwatch(agent.agentId)),
+      agents.onAgentClosed((agent) => this.unwatch(agent.agentId)),
     ];
   }
 

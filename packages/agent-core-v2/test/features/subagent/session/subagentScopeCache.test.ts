@@ -427,6 +427,7 @@ describe('SessionSubagentScopeCacheService', () => {
       addLoopHook: () => ({ dispose: () => {} }),
       addLoopImplementer: () => ({ dispose: () => {} }),
       ready: async () => {},
+      data: () => ({ thinkingLevel: 'off', systemPrompt: '' }),
       snapshot: () => ({
         state: 'idle',
         queue: [],
@@ -899,10 +900,12 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
     });
     ix.stub(IAgentLifecycleService, {
       _serviceBrand: undefined,
+      onAgentOpening: Event.None,
       onDidCreate: Event.None,
       onDidCreateScope: Event.None,
-      onWillClose: willClose.event,
-      onDidClose: didClose.event,
+      onAgentOpened: Event.None,
+      onAgentClosing: willClose.event,
+      onAgentClosed: didClose.event,
       create: vi.fn(),
       fork: vi.fn(),
       get: (agentId: string) =>

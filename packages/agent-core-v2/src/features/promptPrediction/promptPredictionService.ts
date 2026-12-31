@@ -360,7 +360,7 @@ export const sessionPromptPredictionService = Object.assign(
     subscriptions.add(config.onDidChangeConfiguration((event) => {
       if (event.domain === PROMPT_PREDICTION_SECTION && !isEnabled()) invalidate('unspecified');
     }));
-    subscriptions.add(agents.onWillClose((agent) => {
+    subscriptions.add(agents.onAgentClosing((agent) => {
       if (agent.agentId === MAIN_AGENT_ID) invalidate('agent_will_close');
     }));
     subscriptions.add(agents.onDidCreateScope(({ handle }) => {
@@ -368,7 +368,7 @@ export const sessionPromptPredictionService = Object.assign(
       invalidate('agent_replaced');
       attachMainAgent(handle);
     }));
-    subscriptions.add(agents.onDidClose((agent) => {
+    subscriptions.add(agents.onAgentClosed((agent) => {
       if (agent.agentId !== MAIN_AGENT_ID) return;
       invalidate('agent_closed');
       detachMainAgent();

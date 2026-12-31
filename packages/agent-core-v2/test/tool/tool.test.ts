@@ -54,7 +54,11 @@ import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { emitAgentRunSpawned, mirrorAgentRun } from '#/features/subagent/session/mirrorAgentRun';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import {
+  type AgentClosedEvent,
+  type AgentClosingHookEvent,
   IAgentLifecycleService,
+  type AgentOpenedEvent,
+  type AgentOpeningHookEvent,
   type AgentScopeCreatedEvent,
 } from '#/session/agentLifecycle/agentLifecycle';
 import {
@@ -388,10 +392,12 @@ function createAgentLifecycleStub(options: AgentLifecycleStubOptions = {}): Agen
     onWillStartAgentTask: () => ({ dispose: () => {} }),
     runWillStartAgentTask: async () => {},
     onDidStopAgentTask: Event.None as KimiEvent<AgentTaskStopHookContext>,
+    onAgentOpening: Event.None as KimiEvent<AgentOpeningHookEvent>,
     onDidCreate: Event.None as KimiEvent<AgentContext>,
     onDidCreateScope: Event.None as KimiEvent<AgentScopeCreatedEvent>,
-    onWillClose: Event.None as KimiEvent<AgentContext>,
-    onDidClose: Event.None as KimiEvent<AgentContext>,
+    onAgentOpened: Event.None as KimiEvent<AgentOpenedEvent>,
+    onAgentClosing: Event.None as KimiEvent<AgentClosingHookEvent>,
+    onAgentClosed: Event.None as KimiEvent<AgentClosedEvent>,
     create: vi.fn(async (input = {}) => {
       if (options.createError !== undefined) throw options.createError;
       const agentId =
