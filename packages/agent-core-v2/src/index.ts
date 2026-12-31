@@ -775,3 +775,6 @@ export * from '#/agent/userTool/userToolOps';
 export * from '#/agent/userTool/userToolService';
 
 export { contextFromHistoryEntry, contextMessageFromLegacy, toLegacyContextMessage, type LegacyContextMessage } from './wire/v1x/index';
+export * from '#/kap/errors/kapError';
+export * from '#/kap/operations/context';
+export * from '#/kap/operations/interactions';
