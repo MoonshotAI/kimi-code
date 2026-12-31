@@ -194,9 +194,13 @@ describe('lineA core live loop -> event -> journal oracle', () => {
     const maxTurnNumber = Math.max(...beforeRestart.map((turn) => Number(turn['turn_number'])));
 
     await kap.restart();
-    const semanticTurns = (turns: Awaited<ReturnType<typeof kap.turns>>) => JSON.parse(JSON.stringify(turns, (key, value) =>
+    const semanticTurns = (turns: readonly unknown[]) => JSON.parse(JSON.stringify(turns, (key, value) =>
       key === 'timing' || (key === 'usage' && typeof value === 'object' && value !== null && 'input_other' in value) ? undefined : value));
-    expect(semanticTurns(await kap.turns(session.id))).toEqual(semanticTurns(beforeRestart));
+    // A running server goes on showing the thought of a stopped reply; a restarted one only shows the text, as the model gets it, so the text gets another id and time.
+    const kept = (turns: Awaited<ReturnType<typeof kap.turns>>) => turns.map((turn) => (turn['outcome'] === 'interrupted'
+      ? { ...turn, items: turn.items.filter((item) => item.type !== 'reasoning').map((item) => (item.type === 'assistant_message' ? { ...item, item_id: undefined, created_at: undefined } : item)) }
+      : turn));
+    expect(semanticTurns(kept(await kap.turns(session.id)))).toEqual(semanticTurns(kept(beforeRestart)));
 
     await kap.prompt(session.id, 'question after restart', { promptId: 'p_after_restart' });
     await kap.waitIdle(session.id);

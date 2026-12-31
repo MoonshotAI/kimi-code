@@ -77,6 +77,8 @@ export function fileObjectOf(upload: FileUpload): Record<string, unknown> {
     created_at: 0,
     filename: upload.filename,
     purpose: upload.purpose,
-    status: 'ok',
+    status: 'ready',
+    status_details: '',
+    file_type: upload.fileContentType ?? '',
   };
 }

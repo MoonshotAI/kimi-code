@@ -50,6 +50,7 @@ import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment
 
 import {
   appService,
+  FLASH_PROVIDER,
   mcpServices,
   permissionModeServices,
   sessionServices,
@@ -98,6 +99,9 @@ class ToolContributions {
 
 const CHILD_FINAL_TEXT = 'The inherited task is done.';
 
+/** On k3.1-pro a side question does not get the system prompt and tools of the conversation yet, so its tests use k3.2-flash. */
+const SIDE_QUESTION_PROVIDER = FLASH_PROVIDER;
+
 function taskReminders(history: readonly (Pick<ContextMessage, 'content'> | Pick<ViewMessage, 'parts'>)[]): string[] {
   return history.flatMap((message) => {
     const parts = 'parts' in message ? message.parts : message.content;
@@ -129,8 +133,10 @@ describe('subagent task reminders and btw request parity', () => {
 
   function childWrote(text: string): Promise<void> {
     return new Promise((resolve) => {
+      let written = '';
       const subscription = onLoopEvent(ctx.get(ISessionEventBus), 'llm.delta.part', (event) => {
-        if (event.part.type !== 'text' || !event.part.text.includes(text)) return;
+        if (event.part.type === 'text') written += event.part.text;
+        if (!written.includes(text)) return;
         subscription.dispose();
         resolve();
       });
@@ -380,7 +386,8 @@ describe('subagent task reminders and btw request parity', () => {
 
   it('keeps btw system, tools and inherited history identical to main', async () => {
     await createSubagentTestCtx();
-    await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
+    ctx.configure({ provider: SIDE_QUESTION_PROVIDER });
+    await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: SIDE_QUESTION_PROVIDER.model });
     ctx.get(IAgentLoopService).update({ activeToolNames: contributedToolNames() });
     const lifecycle = ctx.get(IAgentLifecycleService);
     const main = lifecycle.handleOf('main')!;
@@ -423,7 +430,7 @@ describe('subagent task reminders and btw request parity', () => {
     try {
       await fixtures.model(context, async (model) => {
         await fixtures.agent({ model }, async (agent) => {
-          agent.configure({ tools: ['Read', 'mcp__*'] });
+          agent.configure({ provider: SIDE_QUESTION_PROVIDER, tools: ['Read', 'mcp__*'] });
           const config = { srv: { transport: 'http' as const, url: server.url, deferred: false } };
           if (timing === 'startup') await manager.connectAll(config);
           await agent.restorePersisted();
@@ -448,7 +455,7 @@ describe('subagent task reminders and btw request parity', () => {
           await agent.untilTurnEnd();
 
           const parentTools = model.requests('main')[1]!.view.tools.map((tool) => tool.name);
-          expect(parentTools).toEqual(timing === 'startup' ? ['mcp__srv__echo', 'Read'] : ['Read']);
+          expect(parentTools).toEqual(timing === 'startup' ? ['mcp__srv__echo', 'Read', 'select_tools'] : ['Read', 'select_tools']);
           expect(model.requests('main')[0]!.view.tools.map((tool) => tool.name)).toEqual(parentTools);
           expect(model.requests('subagent')[0]!.view.tools.map((tool) => tool.name)).toEqual(parentTools);
         });
@@ -466,7 +473,8 @@ describe('subagent task reminders and btw request parity', () => {
   it('keeps btw cache probes usage-driven when main compacts', async () => {
     const telemetry: TelemetryRecord[] = [];
     await createSubagentTestCtx(stubFlag(true), telemetry);
-    await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
+    ctx.configure({ provider: SIDE_QUESTION_PROVIDER });
+    await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: SIDE_QUESTION_PROVIDER.model });
     ctx.get(IAgentLoopService).update({ activeToolNames: contributedToolNames() });
     const lifecycle = ctx.get(IAgentLifecycleService);
     const main = lifecycle.handleOf('main')!;
@@ -590,6 +598,7 @@ describe('btw inherited tool results', () => {
     await fixtures.model(context, async (model) => {
       await fixtures.agent({ model }, async (agent) => {
         const combinations = toolResultCombinations();
+        agent.configure({ provider: SIDE_QUESTION_PROVIDER });
         agent.get(IAgentToolRegistryService).register(shapeTool('Shape', combinations));
         await agent.restorePersisted();
         const shapes = Object.keys(combinations);

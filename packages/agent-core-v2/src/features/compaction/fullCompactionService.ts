@@ -529,7 +529,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
   private requestOverheadTokens(): number {
     return this.tokenCounting.requestSize({
       systemPrompt: this.loopService.getSystemPrompt(),
-      tools: this.toolSelect.defaultTools().filter((tool) => tool.deferred !== true),
+      tools: this.toolSelect.requestTools(this.loopService.baselineTools()),
       messages: [],
     });
   }

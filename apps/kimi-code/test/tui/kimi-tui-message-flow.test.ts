@@ -111,6 +111,7 @@ import {
   type ExtractionResult,
 } from '#/tui/utils/image-placeholder';
 
+import { SESSION_EFFORT, SESSION_MODEL } from '../helpers/kimi-models';
 import { baseAgentState } from '../helpers/resume-agent';
 import { textStyle } from '../helpers/terminal-cells';
 
@@ -267,7 +268,7 @@ function makeStartupInput(): KimiTUIStartupInput {
 
 function makeSession(overrides: Record<string, unknown> = {}) {
   let model = 'k2';
-  let thinkingEffort = 'off';
+  let thinkingEffort = SESSION_EFFORT;
   return {
     id: 'ses-1',
     workDir: '/tmp/proj-a',
@@ -288,7 +289,7 @@ function makeSession(overrides: Record<string, unknown> = {}) {
       permission: 'manual',
       planMode: false,
       contextTokens: 0,
-      maxContextTokens: 100,
+      maxContextTokens: SESSION_MODEL.maxContextSize,
       contextUsage: 0,
     })),
     getGoal: vi.fn(async () => ({ goal: null })),
@@ -384,7 +385,7 @@ function makeHarness(session = makeSession(), overrides: Record<string, unknown>
   const harness = {
     getConfig: vi.fn(async () => ({
       models: {
-        k2: { model: 'moonshot-v1', maxContextSize: 100 },
+        k2: SESSION_MODEL,
       },
       promptPrediction: { enabled: false },
     })),
@@ -442,7 +443,7 @@ function makeHarness(session = makeSession(), overrides: Record<string, unknown>
       })),
       login: vi.fn(),
       logout: vi.fn(),
-      getManagedUsage: vi.fn(),
+      getManagedUsage: vi.fn(async () => ({ kind: 'ok', quota: { usages: {} } })),
     },
     ...overrides,
   };
@@ -15664,13 +15665,7 @@ enabled = false
     const { driver } = await makeDriver(session, {
       getConfig: vi.fn(async () => ({
         models: {
-          k2: {
-            provider: 'managed:kimi-code',
-            model: 'kimi-k2',
-            maxContextSize: 100,
-            displayName: 'Kimi K2',
-            capabilities: ['thinking'],
-          },
+          k2: SESSION_MODEL,
         },
         defaultModel: 'old-default',
         thinking: { enabled: true },
@@ -15689,7 +15684,7 @@ enabled = false
     await vi.waitFor(() => {
       expect(setConfig).toHaveBeenCalledWith({
         defaultModel: 'k2',
-        thinking: { enabled: false },
+        thinking: { enabled: true, effort: 'high' },
       });
     });
     expect(session.setModel).not.toHaveBeenCalled();
@@ -18423,7 +18418,7 @@ describe('KimiTUI session rating survey', () => {
           tool_call_count: 1,
           compaction_count: 0,
           permission_mode: 'manual',
-          thinking_effort: 'off',
+          thinking_effort: 'high',
           subagent_count: 0,
           swarm_run_count: 0,
           config_probability: 0.005,

@@ -8,7 +8,7 @@ function carriesImage({ view }: Pick<RequestFacts, 'view'>): boolean {
 
 scenario(
   'answers without an image the model service keeps refusing, and goes on with the conversation, also after a restart',
-  { provider: { capabilities: ['image_in'] }, workspace: { 'broken.png': solidPng(16, 12, [200, 30, 30, 255]) } },
+  { workspace: { 'broken.png': solidPng(16, 12, [200, 30, 30, 255]) } },
   async ({ product, model }) => {
     model.refuseWhile('the service cannot decode the image', carriesImage, { message: 'Invalid request: failed to decode image' });
     model.script(

@@ -6,6 +6,7 @@ import { defineState } from '#/state/state';
 import { abortError, isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
 import { toErrorMessage } from '#/_base/errors/errorMessage';
 import { parseBooleanEnv } from '#/_base/utils/env';
+import { renderPrompt } from '#/_base/utils/render-prompt';
 import { AgentLoopRequestObserver, type LLMRequestTrace } from './requestObservation';
 import { registerAgentMediaPolicy, registerAgentMediaTools } from './mediaPolicy';
 import type { RequestConfigSnapshot } from './requesterContract';
@@ -18,10 +19,14 @@ import { createManagedInstructionsResolver } from './managedInstructionsPolicy';
 import { createSubagentRestrictionResolver } from './subagentRestrictionPolicy';
 import { RequestMetadataTracker, createRequestMetadataResolver } from './requestMetadata';
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
+import { isMergedToolSet } from '#/agent/media/readMediaMode';
+import { READ_TOOL_NAME } from '#/agent/tools/os/read/read';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
+import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { createToolSelectResolver } from '#/features/toolSelect/toolSelectPolicy';
 import { createCompactionBoundaryResolver } from '#/features/compaction/compactionBoundary';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
+import { IAgentToolRegistryService, type ToolReference } from '#/agent/toolRegistry/toolRegistry';
 
 import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -42,6 +47,7 @@ import { IAgentTaskOutputService, taskNotificationId } from '#/features/task/age
 import { restoreTaskCompletions } from '#/features/task/agent/completionRestore';
 import { completionMessage as coreCompletionMessage, type ToolCompletionInput } from '@moonshot-ai/core/loop/tool/outcome';
 import { IConfigService } from '#/app/config/config';
+import { MODEL_SYSTEM_PROMPT_MAX_LENGTH } from '#/app/modelSystemPrompt/modelSystemPrompt';
 import { createUserMessage,
   type ContentPart,
   type Message,
@@ -223,6 +229,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   constructor(
     @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
+    @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
     @ref(IAgentLoopSeed) private readonly seed: LiveRef<IAgentLoopSeed>,
     @IConfigService private readonly config: IConfigService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
@@ -320,12 +327,18 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       discovery,
       catalog,
       telemetry,
-      (value) => {
+      (systemPrompt, toolDescriptions) => {
         if (!this.released) {
-          this.loop.seedProfile({ ...this.loop.state.profile, systemPrompt: value });
+          this.loop.seedProfile({ ...this.loop.state.profile, systemPrompt });
           return;
         }
-        this.loop.setSystemPrompt(value);
+        this.loop.setSystemPrompt(systemPrompt);
+        // A session started without a default model binds for the first time on /model.
+        if (toolDescriptions !== undefined) {
+          const tools = this.applyToolDescriptions(this.baselineTools(), toolDescriptions);
+          if (this.loop.state.status === 'idle') this.loop.seedProfile({ systemPrompt, tools });
+          else this.loop.setTools(tools);
+        }
       },
       () => this.syncRequester(),
     );
@@ -377,7 +390,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       createManagedInstructionsResolver(() => this.managedPolicy?.instructions ?? ''),
     );
     loop.policy.addResolver(createBashToolSchemaResolver());
-    loop.policy.addResolver(createSubagentRestrictionResolver());
+    loop.policy.addResolver(createSubagentRestrictionResolver((name) =>
+      this.toolReferences().some((entry) => entry.name === name && entry.source === 'builtin'),
+    ));
     this.startupGate = loop.acquireGate();
     loop.subscribe((event) => {
       const time = Date.now();
@@ -511,6 +526,28 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   private activeToolDescriptions(): readonly Tool[] {
     return this.instantiation.invokeFunction((accessor) => accessor.get(IAgentToolActivationService).activeToolDescriptions());
+  }
+
+  private toolReferences(): readonly ToolReference[] {
+    return this.states.get(toolSelectKey).initial ?? this.toolRegistry.listReferences();
+  }
+
+  private applyToolDescriptions(tools: readonly Tool[], descriptions?: ReadonlyMap<string, string>): readonly Tool[] {
+    if (descriptions === undefined) return tools;
+    const builtins = new Set(
+      this.toolReferences().filter((entry) => entry.source === 'builtin').map((entry) => entry.name),
+    );
+    const readMerged = isMergedToolSet(tools);
+    return tools.map((tool) => {
+      if (tool.deferred || !builtins.has(tool.name)) return tool;
+      if (tool.name === READ_TOOL_NAME && !readMerged) return tool;
+      const template = descriptions.get(tool.name);
+      if (template === undefined) return tool;
+      const variables = this.toolRegistry.resolve(tool.name)?.descriptionVariables;
+      const description = (variables ? renderPrompt(template, variables) : template).trimEnd();
+      if (!description || description.length > MODEL_SYSTEM_PROMPT_MAX_LENGTH) return tool;
+      return { ...tool, description };
+    });
   }
 
   private get toolSelect(): IAgentToolSelectService {
@@ -777,14 +814,12 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       if (this.disposing) return;
       const loop = this.loop;
       const initialTools = this.seed.current?.initialTools;
-      const tools = initialTools ?? loop.state.profile.tools ?? this.activeToolDescriptions();
+      const tools = initialTools ?? loop.state.profile.tools ??
+        this.applyToolDescriptions(this.activeToolDescriptions(), this.bindingSnapshot().toolDescriptions);
       if (this.disposing) return;
       this.released = true;
       this.syncRequester();
-      loop.seedProfile({
-        systemPrompt: this.getSystemPrompt(),
-        tools: [...tools],
-      });
+      loop.seedProfile({ systemPrompt: this.getSystemPrompt(), tools });
       this.startupGate?.dispose();
       this.startupGate = undefined;
       for (const completion of completions) loop.recordNotification(completion);

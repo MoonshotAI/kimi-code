@@ -110,6 +110,7 @@ interface OpenLivePart {
   readonly stepId: string;
   readonly block: number;
   readonly startedAt: number;
+  endedAt: number;
   readonly kind: 'text' | 'think';
   text: string;
   hidden?: boolean;
@@ -460,6 +461,7 @@ export class ConversationFeed implements IDisposable {
         return;
       case 'llm.delta.part':
         this.trackStreamPart(event, now);
+        if (this.liveTarget(event.turnId)?.turn.retry?.delay_ms === 0) this.applyCanonical(event, now);
         this.onStreamPart(event.turnId, event.block, event.part);
         return;
       case 'llm.delta.timing': {
@@ -560,6 +562,7 @@ export class ConversationFeed implements IDisposable {
     const delta = event.part.type === 'text' ? event.part.text : event.part.think;
     if (existing !== undefined) {
       existing.text += delta;
+      existing.endedAt = now;
       return;
     }
     const stepId = this.liveStepIds.get(`${event.turnId}:${event.step}`) ?? `step-${event.turnId}-${event.step}`;
@@ -569,6 +572,7 @@ export class ConversationFeed implements IDisposable {
       stepId,
       block,
       startedAt: now,
+      endedAt: now,
       kind: event.part.type,
       text: delta,
       ...(event.part.type === 'think' ? { hidden: event.part.hidden } : {}),
@@ -591,7 +595,7 @@ export class ConversationFeed implements IDisposable {
         block: part.block,
         part: content,
         startedAt: part.startedAt,
-        durationMs: Math.max(0, now - part.startedAt),
+        durationMs: Math.max(0, part.endedAt - part.startedAt),
       };
       this.applyCanonical(sealed, now);
     }

@@ -22,14 +22,12 @@ Kimi Code CLI 为全交互式 TUI 应用，推荐在支持真彩色与连字的�
 
 ### 脚本安装（推荐）
 
-macOS 和 Linux 安装脚本支持 x64 和 arm64（两种常见的 64 位处理器架构）。如果系统较旧，运行脚本前请先确认以下要求。
+macOS 和 Linux 安装脚本支持 x64 和 arm64，系统需满足以下要求：
 
 - **macOS 13.5 或更高版本**。运行 `sw_vers -productVersion` 查看系统版本。
-- **Linux** 需要 glibc（系统的基础运行库）2.28 或更高版本。运行 `getconf GNU_LIBC_VERSION` 查看版本。脚本不支持 Alpine Linux 等使用 musl（另一种基础运行库）的系统。
+- **Linux** 需要 glibc 2.28 或更高版本，运行 `getconf GNU_LIBC_VERSION` 查看；不支持 Alpine Linux 等 musl 系统。
 
-如果系统不满足要求，请先不要运行脚本。即使新版 CLI 无法启动，脚本也可能替换现有的 `kimi` 或将旧版 Python 启动器改名，然后提示安装成功。
-
-重装可能覆盖安装脚本生成的 `.bak` 备份。如果需要回退，请在重装前另存旧备份，在**首次运行 `kimi` 前**另存新备份。在 2.11.0、2.11.1 等版本中，即使只运行 `kimi --version` 也可能删除它。
+不满足以上要求时请改用 npm 安装，避免脚本覆盖现有 `kimi` 后无法启动。
 
 ::: code-group
 
@@ -47,7 +45,7 @@ irm https://code.kimi.com/kimi-code/install.ps1 | iex
 
 ### npm 安装
 
-npm 包要求 Node.js 24.15.0 或更高版本。在 Windows 上，建议使用 Node.js 24.x 最新的长期支持版（至少 24.16.0），以避开 24.15.0 的崩溃问题。安装前可以先查看当前版本。
+需要 Node.js 24.15.0 或更高版本（Windows 建议 24.16.0 及以上，以避开 24.15.0 的崩溃问题）：
 
 ```sh
 node --version
@@ -159,9 +157,7 @@ Kimi Code CLI 的本地数据默认保存在 `~/.kimi-code/` 下，包含配置�
 
 ## 升级与卸载
 
-检查版本、重新安装或切回旧版本前，请[另存需要保留的安装备份](#脚本安装-推荐)。
-
-检查已安装的版本。
+安装完成后，验证可执行文件是否就绪：
 
 ```sh
 kimi --version

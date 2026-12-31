@@ -22,6 +22,7 @@ const profileBindSchema = z.object({
   profileName: z.string().optional(),
   thinkingEffort: allowMissing(z.custom<ThinkingEffort>()),
   systemPrompt: z.string(),
+  toolDescriptions: z.record(z.string(), z.string()).optional(),
   environmentDisclosure: z.custom<EnvironmentDisclosureSnapshot>().optional(),
   renderGeneration: z.number().optional(),
   agentsMdPaths: z.array(z.string()).readonly().optional(),
@@ -41,6 +42,7 @@ export interface ProfileBind {
   readonly profileName?: string;
   readonly thinkingEffort: ThinkingEffort;
   readonly systemPrompt: string;
+  readonly toolDescriptions?: Readonly<Record<string, string>>;
   readonly environmentDisclosure?: EnvironmentDisclosureSnapshot;
   readonly renderGeneration?: number;
   readonly agentsMdPaths?: readonly string[];

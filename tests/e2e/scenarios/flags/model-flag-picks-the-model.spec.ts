@@ -7,10 +7,10 @@ scenario(
   {
     onlyOn: ['tui'],
     reason: 'Only the terminal UI is started from a shell with command-line arguments.',
-    args: ['-m', 'testkit-large'],
-    config: { models: { 'testkit-large': { provider: 'testkit', model: 'testkit-large', maxContextSize: 262_144 } } },
+    args: ['-m', 'large'],
+    config: ({ other }) => ({ models: { large: other } }),
   },
-  async ({ product, model }) => {
+  async ({ product, model, models }) => {
     model.script(say('From the large model.'), say('Still the large model.'));
 
     await product.send('Which model answers?');
@@ -22,6 +22,6 @@ scenario(
     await product.waitIdle();
     await product.expectReply('Still the large model.');
 
-    expect(model.requests('main').map((request) => request.view.model), '重启前后都使用 -m 指定的模型').toEqual(['testkit-large', 'testkit-large']);
+    expect(model.requests('main').map((request) => request.view.model), '重启前后都使用 -m 指定的模型').toEqual([models.other.model, models.other.model]);
   },
 );

@@ -1,21 +1,11 @@
-import { held, say } from '@moonshot-ai/testkit/model';
+import { held, PLAIN_MODEL, say } from '@moonshot-ai/testkit/model';
 
 import { ACCOUNT_PRO, expect, selfTest, selfTestCase } from '../support/scenario';
 
 const EFFORT_CHANGED = 'the user changed the thinking effort, which is part of the model settings';
-const THINKING_MODEL = {
-  config: {
-    models: {
-      testkit: {
-        provider: 'testkit',
-        model: 'testkit-model',
-        maxContextSize: 262_144,
-        capabilities: ['thinking'],
-        extra: { support_efforts: ['low', 'high'], default_effort: 'low' },
-      },
-    },
-  },
-};
+const THINKING_MODEL = { provider: { defaultEffort: 'low' } };
+/** The models of Kimi always think; some of other services can be told not to. */
+const THINKING_CAN_BE_OFF = { provider: { ...PLAIN_MODEL, capabilities: ['thinking', 'tool_use'], supportEfforts: ['low', 'high'], defaultEffort: 'low' } };
 const ACCOUNT = { kimiAccount: 'only', accountModels: [ACCOUNT_PRO], except: { acp: 'An editor sets the thinking effort of a session itself, and kimi acp has no request that asks the user about it.' } } as const;
 const WARNING = 'Switching thinking effort may affect output quality.';
 
@@ -58,7 +48,7 @@ selfTest('setThinkingEffort', {
       },
     },
     'turns thinking off': {
-      ...THINKING_MODEL,
+      ...THINKING_CAN_BE_OFF,
       run: async ({ product, model }) => {
         model.script(say('Thought a little.'), say('Did not think.'));
         await product.send('Think a little.');
@@ -96,7 +86,7 @@ selfTest('setThinkingEffort', {
     'fails for an effort the model does not offer': {
       ...THINKING_MODEL,
       run: async ({ product, model }) => {
-        await expect(product.setThinkingEffort('max')).rejects.toThrow('offers only');
+        await expect(product.setThinkingEffort('off')).rejects.toThrow('offers only');
         model.script(say('Still thinking a little.'));
         await product.send('How hard do you think?');
         await product.waitIdle();

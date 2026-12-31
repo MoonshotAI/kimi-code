@@ -7,7 +7,7 @@ import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { AGENT_WIRE_RECORD_KEY } from '#/wire/record';
-import { MOCK_PROVIDER, permissionModeServices, testkitAgentFixtures, type TestkitAgentFixtures } from './index';
+import { permissionModeServices, testkitAgentFixtures, type TestkitAgentFixtures } from './index';
 
 const test = base.extend<TestkitAgentFixtures>(testkitAgentFixtures(permissionModeServices('yolo')));
 
@@ -27,7 +27,7 @@ test('resumes a child with its own history and original model after the default 
   const first = model.requests('subagent')[0]!;
   expect(first.texts('user').join('\n')).toContain(question);
   expect(first.texts('user').join('\n')).not.toContain(parent);
-  expect(first.view.model).toBe(MOCK_PROVIDER.model);
+  expect(first.view.model).toBe('k3.1-pro');
 
   const main = await agent.persistedWireRecords();
   const prompts = main.filter((record) => record.type === 'turn.prompt');
@@ -67,7 +67,7 @@ test('resumes a child with its own history and original model after the default 
     await resumed.rpc.prompt({ input: [{ type: 'text', text: 'Ask another reviewer about the docs' }] });
     await resumed.untilTurnEnd();
     expect(model.requests('subagent').map((request) => request.view.model)).toEqual([
-      MOCK_PROVIDER.model, MOCK_PROVIDER.model, 'other-model',
+      'k3.1-pro', 'k3.1-pro', 'other-model',
     ]);
   } finally {
     await resumed.dispose();

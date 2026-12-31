@@ -50,11 +50,12 @@ it('reports editor progress and cancels two active reviews before the next reque
       });
       const start = performance.now();
       send(child, 'session/prompt', { sessionId, prompt: [{ type: 'text', text: 'Run two independent reviews.' }] }, 3);
-      const update = async (type: string, text?: string) => {
+      // A reply arrives in pieces, as from the real models, so its first piece counts.
+      const update = async (type: string, reply?: string) => {
         await child.waitForLine(line => {
           const msg = JSON.parse(line) as Message;
           return msg.method === 'session/update' && msg.params?.sessionId === sessionId &&
-            msg.params.update?.sessionUpdate === type && (!text || msg.params.update.content?.text === text);
+            msg.params.update?.sessionUpdate === type && (!reply || reply.startsWith(msg.params.update.content?.text || ' '));
         }, { description: `editor ${type}` });
         return performance.now();
       };

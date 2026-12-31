@@ -10,7 +10,6 @@ scenario(
     exceptPlatforms: { linux: 'Linux uses a different clipboard and shortcut.', darwin: 'macOS uses a different clipboard and shortcut.' },
     workspace: { 'sample.png': solidPng(23, 17, [200, 30, 45, 255]) },
     windowsClipboard: 'sample.png',
-    provider: { capabilities: ['image_in'] },
   },
   async ({ product, model }) => {
     const first = 'Describe this sample.';

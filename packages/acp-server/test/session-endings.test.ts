@@ -339,8 +339,7 @@ test('keeps one card for a call the model is still writing when the editor resum
 });
 
 const COMPACTS = {
-  modelOptions: { maxContextSize: 40_000 },
-  config: { defaultPermissionMode: 'yolo', loopControl: { compaction_trigger_ratio: 0.7, compaction_max_attempts: 1 } },
+  config: { defaultPermissionMode: 'yolo', loopControl: { compaction_max_attempts: 1 } },
 } as const;
 
 async function startAgentTurn({ openEditor, model, testHome }: HomeFixtures & ModelFixtures & EditorFixtures, options: Parameters<EditorFixtures['openEditor']>[0], ...steps: readonly ReplyStep[]) {
@@ -477,7 +476,7 @@ test('gives a later call its own card when it reuses the id of a repeated call',
   model.lane('compaction').script(say('Summary.'));
   const { session, reopen, finished } = await startAgentTurn({ openEditor, model, testHome }, COMPACTS,
     disconnect(paced(5, bash('echo first', { id: 'reused' }))),
-    held('retry', withUsage({ input: 30_000, output: 10 }, bash('echo first', { id: 'reused' }))),
+    held('retry', withUsage({ input: 900_000, output: 10 }, bash('echo first', { id: 'reused' }))),
     bash('echo second', { id: 'reused' }),
     say('All done.'));
   await model.hold('retry').reached();

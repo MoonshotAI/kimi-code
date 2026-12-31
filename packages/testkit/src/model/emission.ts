@@ -5,7 +5,7 @@ import type { ReplyStep, ToolCallSpec } from '#/model/types';
 
 export type Emission =
   | { readonly type: 'text'; readonly text: string; readonly signature?: string }
-  | { readonly type: 'think'; readonly text: string; readonly signature?: string }
+  | { readonly type: 'think'; readonly text: string; readonly signature?: string; readonly unscripted?: true }
   | { readonly type: 'redacted_think'; readonly data: string }
   | {
       readonly type: 'call-start';
@@ -63,7 +63,7 @@ export function emissionsOf(step: ReplyStep, callId: (callIndex: number, call: T
       part.type === 'text'
         ? { type: 'text', text: part.text, signature: part.signature }
         : part.type === 'think'
-          ? { type: 'think', text: part.text, signature: part.signature }
+          ? { type: 'think', text: part.text, signature: part.signature, unscripted: part.unscripted }
           : { type: 'redacted_think', data: part.data },
     );
   }
