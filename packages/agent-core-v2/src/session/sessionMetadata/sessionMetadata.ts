@@ -57,6 +57,7 @@ export interface ISessionMetadata {
   read(): Promise<SessionMeta>;
   update(patch: SessionMetaPatch, opts?: { readonly touchUpdatedAt?: boolean }): Promise<void>;
   updateSnapshot(snapshot: SessionSnapshot): Promise<void>;
+  commitDeferredWrites(): Promise<void>;
   applyPromptMetadata(lastPrompt: string | undefined): SessionMetaPatch | undefined;
   addVisibleClients(clientKinds: readonly VisibilityClientKind[]): Promise<readonly VisibilityClientKind[] | undefined>;
   setTitle(title: string): Promise<void>;

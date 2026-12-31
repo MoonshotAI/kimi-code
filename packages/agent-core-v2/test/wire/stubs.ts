@@ -50,6 +50,7 @@ const noopLog: IAppendLogStore = {
   externallyModified: () => false,
   unflushedCount: () => 0,
   bindWriteGuard: () => ({ dispose: () => undefined }),
+  holdFlush: () => ({ dispose: () => undefined }),
 };
 
 const noopBlob: IAgentBlobService = {
@@ -265,5 +266,6 @@ export function recordingWireLog(
     externallyModified: () => false,
     unflushedCount: () => 0,
     bindWriteGuard: () => ({ dispose: () => undefined }),
+    holdFlush: () => ({ dispose: () => undefined }),
   };
 }

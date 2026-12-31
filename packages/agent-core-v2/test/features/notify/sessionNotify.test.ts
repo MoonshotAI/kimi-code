@@ -1,3 +1,4 @@
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { describe, expect, it } from 'vitest';
 
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -57,6 +58,52 @@ describe('SessionNotify', () => {
 
   it('uses the current availability for a session without a bind', async () => {
     await expect(load({})).resolves.toEqual({ enabled: true, stored: { enabled: true } });
+  });
+
+  it('does not hold a session being created on the state write, and reports when it lands', async () => {
+    const written = deferred();
+    const documents = new Map<string, unknown>();
+    const store = {
+      get: async () => undefined,
+      set: async (scope: string, key: string, value: unknown) => {
+        await written.promise;
+        documents.set(`${scope}/${key}`, value);
+      },
+    } as unknown as IAtomicDocumentStore;
+    const journal = { read: async function* () {} } as unknown as IAppendLogStore;
+    const context = {
+      scope: (key: string) => `session/${key}`,
+      deferCreationWrites: true,
+    } as unknown as ISessionContext;
+    const bootstrap = { args: { uiCapabilities: ['update_panel'] } } as unknown as IBootstrapService;
+    const notify = new SessionNotify(context, store, journal, stubFlag(true), bootstrap);
+
+    await notify.ready;
+    expect(notify.enabled).toBe(true);
+    expect(documents.size).toBe(0);
+
+    written.resolve();
+    await notify.whenPersisted();
+    expect(documents.get('session/notify/state.json')).toEqual({ enabled: true });
+  });
+
+  it('reports a failed state write of a session being created to whoever waits for it', async () => {
+    const store = {
+      get: async () => undefined,
+      set: async () => {
+        throw new Error('disk full');
+      },
+    } as unknown as IAtomicDocumentStore;
+    const journal = { read: async function* () {} } as unknown as IAppendLogStore;
+    const context = {
+      scope: (key: string) => `session/${key}`,
+      deferCreationWrites: true,
+    } as unknown as ISessionContext;
+    const bootstrap = { args: { uiCapabilities: ['update_panel'] } } as unknown as IBootstrapService;
+    const notify = new SessionNotify(context, store, journal, stubFlag(true), bootstrap);
+
+    await notify.ready;
+    await expect(notify.whenPersisted()).rejects.toThrow('disk full');
   });
 
   it('prefers the stored state', async () => {

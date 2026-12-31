@@ -93,6 +93,42 @@ describe('AppendLogStore', () => {
     expect(spy.count).toBe(1);
   });
 
+  it('holds automatic flushes until released, then writes the held records in one append', async () => {
+    const appendSpy = vi.spyOn(storage, 'append');
+    const hold = record.holdFlush(SCOPE, KEY);
+    record.append<Rec>(SCOPE, KEY, { n: 1 });
+    await Promise.resolve();
+    await Promise.resolve();
+    record.append<Rec>(SCOPE, KEY, { n: 2 });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(appendSpy).not.toHaveBeenCalled();
+
+    hold.dispose();
+    hold.dispose();
+    await record.flush();
+
+    expect(appendSpy).toHaveBeenCalledTimes(1);
+    const out: Rec[] = [];
+    for await (const r of record.read<Rec>(SCOPE, KEY)) out.push(r);
+    expect(out).toEqual([{ n: 1 }, { n: 2 }]);
+  });
+
+  it('flushes held records when a reader or an explicit flush asks for them', async () => {
+    const appendSpy = vi.spyOn(storage, 'append');
+    const hold = record.holdFlush(SCOPE, KEY);
+    record.append<Rec>(SCOPE, KEY, { n: 1 });
+    const out: Rec[] = [];
+    for await (const r of record.read<Rec>(SCOPE, KEY)) out.push(r);
+    expect(out).toEqual([{ n: 1 }]);
+    expect(appendSpy).toHaveBeenCalledTimes(1);
+
+    record.append<Rec>(SCOPE, KEY, { n: 2 });
+    await record.flushLog(SCOPE, KEY);
+    expect(appendSpy).toHaveBeenCalledTimes(2);
+    hold.dispose();
+  });
+
   it('later flush reports an append conflict without retrying the batch', async () => {
     const failure = new Error('append failed after unexpected content appeared');
     let markAppendStarted!: () => void;

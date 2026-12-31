@@ -1183,6 +1183,10 @@ class PersistenceAppendLogStore implements IAppendLogStore {
   bindWriteGuard(): IDisposable {
     return toDisposable(() => undefined);
   }
+
+  holdFlush(): IDisposable {
+    return toDisposable(() => undefined);
+  }
   hasRecords(scope: string, key: string): boolean {
     return this.logFor(scope, key).records.length > 0;
   }
@@ -1438,6 +1442,7 @@ export class AgentTestContext {
             reg.defineInstance(ISessionNotify, {
               _serviceBrand: undefined,
               ready: Promise.resolve(),
+              whenPersisted: () => Promise.resolve(),
               get enabled() {
                 return notifyUserAvailable(root.accessor.get(IFlagService), bootstrap);
               },

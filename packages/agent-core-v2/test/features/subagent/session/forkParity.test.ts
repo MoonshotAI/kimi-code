@@ -170,6 +170,7 @@ describe('subagent task reminders and btw request parity', () => {
         reg.defineInstance(ISessionNotify, {
           _serviceBrand: undefined,
           ready: Promise.resolve(),
+          whenPersisted: () => Promise.resolve(),
           enabled: true,
         });
       }),

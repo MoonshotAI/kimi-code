@@ -1466,6 +1466,7 @@ function stubSessionMetadata(meta: SessionMeta): ISessionMetadata {
     read: async () => meta,
     update: async () => {},
     updateSnapshot: async () => {},
+    commitDeferredWrites: async () => {},
     applyPromptMetadata: () => undefined,
     addVisibleClients: async () => undefined,
     setTitle: async () => {},

@@ -50,6 +50,7 @@ export interface IAppendLogStore {
   externallyModified(scope: string, key: string): boolean;
   unflushedCount(scopePrefix: string): number;
   bindWriteGuard(scope: string, key: string, guard: () => boolean): IDisposable;
+  holdFlush(scope: string, key: string): IDisposable;
 }
 
 export const IAppendLogStore: ServiceIdentifier<IAppendLogStore> =
