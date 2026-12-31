@@ -3355,7 +3355,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   private async pickPromptToUndo(prompt: string): Promise<void> {
     const choices = (screen: Screen): readonly string[] => {
       const region = pickerRegion(screen, (line) => line.startsWith(UNDO_PICKER_TITLE));
-      return groupsOf(region ?? []).find((group) => group.some((line) => line.startsWith(PICKER_CURSOR))) ?? [];
+      return groupsOf(region ?? []).find((group) => group.filter((line) => line.startsWith(PICKER_CURSOR)).length === 1) ?? [];
     };
     let current = await this.wait('the undo picker to show its selection', (screen) => choices(screen).length > 0 ? screen : undefined);
     for (;;) {
