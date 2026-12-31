@@ -1877,7 +1877,7 @@ export function shownEntries(screen: Screen, said: Said, requests: readonly Pick
   const thought = saidIn(requests.flatMap(({ step }) => step?.kind === 'reply' ? step.parts.flatMap((part) => part.type === 'think' ? [part.text] : []) : []));
   const entries: { readonly from: ShownEntry['from']; text: string }[] = [];
   let open: (typeof entries)[number] | undefined;
-  for (const row of screen.transcript) {
+  for (const [index, row] of screen.transcript.entries()) {
     const mark = TRANSCRIPT_MARKS.find((candidate) => row.startsWith(`${ENTRY_INDENT}${candidate} `));
     const line = row.trim().slice(mark?.length ?? 0).trim();
     if (line === '') continue;
@@ -1906,7 +1906,11 @@ export function shownEntries(screen: Screen, said: Said, requests: readonly Pick
     }
     const agent = mark === undefined ? undefined : AGENT_CARD.exec(line)?.[1];
     const tools = agent !== undefined ? `Agent (${agent})` : mark === SHELL_MARK ? line : GROUP_SUMMARY.test(line) || (mark === DONE_MARK && TOOL_CARD.test(line)) ? toolsUsed(line) : undefined;
-    if (tools === undefined && mark === undefined && open !== undefined && said(line)) {
+    // An indented line immediately following the reply belongs to the same block.
+    // Across a blank separator the terminal also prints notices with that indent.
+    const continuation = open?.from === 'model' && row.startsWith('   ') && screen.transcript[index - 1]?.trim() !== ''
+      && !TRANSCRIPT_NOTES.some((prefix) => line.startsWith(prefix)) && !PLAN_NOTICES.some((prefix) => line.startsWith(prefix)) && !line.startsWith(TURN_COMPLETED);
+    if (tools === undefined && mark === undefined && open !== undefined && (continuation || said(line))) {
       open.text += `\n${line}`;
       continue;
     }

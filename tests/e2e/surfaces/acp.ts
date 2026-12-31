@@ -401,6 +401,10 @@ function hasToolInput(update: SessionUpdate): boolean {
   return 'toolCallId' in update && update.rawInput !== undefined && update.rawInput !== null;
 }
 
+function localFeedback(update: SessionUpdate): boolean {
+  return update.sessionUpdate === 'agent_message_chunk' && /^local_[0-9a-f-]{36}$/.test(update.messageId ?? '');
+}
+
 // ACP cannot retract a streamed draft. Only the message immediately before a retry
 // in this prompt is superseded. Earlier answers may contain exactly the same words.
 function retriedChunks(updates: readonly SessionUpdate[], prompts: readonly { readonly at: number }[]): Set<SessionUpdate> {
@@ -1139,7 +1143,14 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     // The product keeps no record of a call that the user stopped before the model had finished writing it.
     const written = new Set(this.updates.flatMap((update) => ('toolCallId' in update && hasToolInput(update) ? [update.toolCallId] : [])));
     const tools = new Map(toolsOf(this.updates).filter(({ id }) => written.has(id)).map((tool) => [tool.id, tool]));
-    const prompts = this.prompts.filter(({ text }) => !text.startsWith('/'));
+    const prompts = this.prompts.filter(({ text, at }, index) => {
+      if (!text.startsWith('/')) return true;
+      // Skill and plugin invocations enter the conversation. Local commands only return feedback.
+      const updates = this.updates.slice(at, this.prompts[index + 1]?.at);
+      return !updates.some(localFeedback) || updates.some((update) =>
+        update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'agent_thought_chunk' ||
+        (update.sessionUpdate === 'agent_message_chunk' && !localFeedback(update)));
+    });
     const background = new Set(this.updates.flatMap((update) => ('toolCallId' in update && cardStage(update) === 'background' ? [update.toolCallId] : [])));
     const taskOf = background.size > 0 ? backgroundTasks(main) : undefined;
     const liveFrom = this.prompts[0]?.at ?? Infinity;
@@ -1147,8 +1158,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     for (const [index, update] of this.updates.entries()) {
       while (prompts[0] !== undefined && prompts[0].at <= index) addPrompt(prompts.shift()!);
       if (retried.has(update)) continue;
-      // The agent also sends local command feedback as a text chunk, with its own local message ID.
-      if (update.sessionUpdate === 'agent_message_chunk' && /^local_[0-9a-f-]{36}$/.test(update.messageId ?? '')) continue;
+      if (localFeedback(update)) continue;
       for (const { from, text } of shownMessagesOf([update])) add(from, text);
       if (update.sessionUpdate !== 'tool_call') continue;
       const tool = tools.get(update.toolCallId);

@@ -1,4 +1,4 @@
-import { bash, cutShort, held, read, reply, say } from '@moonshot-ai/testkit/model';
+import { agent, bash, cutShort, held, read, reply, say } from '@moonshot-ai/testkit/model';
 
 import { editSavedSession, expect, selfTest, selfTestCase } from '../support/scenario';
 
@@ -31,6 +31,23 @@ function editorRetry(firstAnswer: 'kept' | 'lost') {
 
 selfTest('restart', {
   positive: {
+    'keeps the skill invoked from the editor but not its local task list': selfTestCase({
+      onlyOn: ['acp'],
+      reason: 'An editor sends both skill invocations and local commands as slash-prefixed prompts.',
+      workspace: { '.kimi-code/skills/release-notes/SKILL.md': '---\nname: release-notes\ndescription: Write release notes.\n---\n\nList every change as one bullet.\n' },
+    }, async ({ product, model }) => {
+      model.script(say('Ready.'), say('Changed the fixture.'));
+      await product.send('Write the notes.');
+      await product.waitIdle();
+      await product.useSkill('release-notes', 'major');
+      await product.waitIdle();
+      await product.expectReply('Changed the fixture.');
+      await product.listEditorTasks([]);
+      await product.restart();
+      await product.expectTranscript('/skill:release-notes major');
+      await product.expectTranscript('/tasks', 0);
+      await product.expectReply('Changed the fixture.');
+    }),
     'keeps an earlier answer identical to a discarded draft in the editor': editorRetry('kept'),
     'reopens the same conversation and keeps it going': {
       run: async ({ product, model }) => {
@@ -70,6 +87,20 @@ selfTest('restart', {
     },
   },
   negative: {
+    'rejects the loss of a standalone agent card even when its final answer comes back': {
+      onlyOn: ['web', 'desktop'],
+      reason: 'The windows put agents in their own cards outside the activity summary.',
+      run: async ({ product, model, workspace }) => {
+        model.script(agent({ prompt: 'Count the files.', description: 'Count files' }), say('Counted.'));
+        model.lane('subagent').script(say('42 files'));
+        await product.send('Count with a helper.');
+        await product.waitIdle();
+        await product.expectReply('Counted.');
+        await editSavedSession(workspace, 1, (record) => (record.includes('"type":"tool.call"') || record.includes('"type":"tool.result"') ? [] : [record]));
+        await expect(product.restart()).rejects.toThrow('the user saw the tools');
+        await product.expectReply('Counted.');
+      },
+    },
     'rejects the loss of an earlier answer identical to a discarded draft in the editor': editorRetry('lost'),
     'fails while a turn is running': {
       run: async ({ product, model }) => {

@@ -224,6 +224,7 @@ const THINKING_TIME = /^Thinking(…)? (?:· )?(?:(\d+)m ?)?(?:(\d+)s)?$/;
 const TURN_FILES = '.turn-files';
 const ACTIVITY_RUN = '.activity-run';
 const ACTIVITY_SUMMARY = '.ar-sum';
+const TOOL_HEADER = `.tl-lead:has(${DISCLOSURE}) .tl-name${SHOWN}`;
 const SUMMARY_CLAUSES: Readonly<Partial<Record<Exclude<ToolName, 'AskUserQuestion'>, RegExp>>> = { Bash: /^Ran (\d+) commands?(?: \((\d+) failed\))?$/, Read: /^Read (\d+) files?(?: \((\d+) failed\))?$/, Edit: /^Made (\d+) edits?(?: \((\d+) failed\))?$/ };
 const TURN_FILES_TITLE = '.tf-title';
 const TURN_FILE = 'button.tf-file';
@@ -5960,14 +5961,16 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   /** Reads the messages the page holds now, up to the first one it has not rendered. */
   async shownConversation(): Promise<ShownConversation> {
-    const rows = await this.conversation().locator(`:scope > ${ROW}`).evaluateAll((found, { reply, prompt, summary }) => found.map((row) => {
+    const rows = await this.conversation().locator(`:scope > ${ROW}`).evaluateAll((found, { reply, prompt, summary, header }) => found.map((row) => {
       const user = row.querySelector(prompt) !== null;
-      const parts = [...row.querySelectorAll(user ? prompt : `${reply}, ${summary}`)].map((part) => ({
-        from: user ? 'user' as const : part.matches(summary) ? 'tools' as const : 'model' as const,
-        text: part.textContent,
-      }));
+      const parts = [...row.querySelectorAll(user ? prompt : `${reply}, ${summary}, ${header}`)].flatMap((part) => {
+        const standalone = part.matches(header);
+        if (standalone && !/^(?:Background )?Agent$/.test(part.textContent.trim())) return [];
+        const from = user ? 'user' as const : standalone || part.matches(summary) ? 'tools' as const : 'model' as const;
+        return [{ from, text: part.textContent }];
+      });
       return { fromEnd: Number(row.getAttribute('aria-setsize')) - Number(row.getAttribute('aria-posinset')), parts };
-    }), { reply: `${BLOCK}${REPLY}`, prompt: PROMPT_TEXT, summary: ACTIVITY_SUMMARY });
+    }), { reply: `${BLOCK}${REPLY}`, prompt: PROMPT_TEXT, summary: ACTIVITY_SUMMARY, header: TOOL_HEADER });
     const view = await this.readView();
     const entries: ShownEntry[] = [];
     let read = 0;
