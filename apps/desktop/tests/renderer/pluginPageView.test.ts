@@ -116,9 +116,7 @@ describe('PluginPageView', () => {
     host = null;
   });
 
-  it('renders 16x16 custom iconUrl in header and falls back to <Icon> on error', async () => {
-    const svgDataUri =
-      'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNiAxNiI+PGNpcmNsZSBjeD0iOCIgY3k9IjgiIHI9IjYiLz48L3N2Zz4=';
+  it('renders a borderless drag topbar with lightweight reload and more actions without duplicate title or close button', async () => {
     fakes.pages = [
       {
         key: 'acme-board:home',
@@ -127,7 +125,6 @@ describe('PluginPageView', () => {
         title: 'Board Home',
         icon: './icon.svg',
         iconName: 'plugin',
-        iconUrl: svgDataUri,
         isLocalAsset: true,
         hasMount: true,
         usesHostFrame: true,
@@ -141,15 +138,22 @@ describe('PluginPageView', () => {
     const el = mountView();
     await nextTick();
 
-    const img = el.querySelector<HTMLImageElement>('[data-testid="plugin-page-custom-icon"]');
-    expect(img).not.toBeNull();
-    expect(img?.getAttribute('src')).toBe(svgDataUri);
-
-    img?.dispatchEvent(new Event('error'));
-    await nextTick();
-
+    const mainEl = el.querySelector<HTMLElement>('main.plugin-page-view');
+    expect(mainEl?.getAttribute('aria-label')).toBe('Board Home');
+    expect(el.querySelector('.ppv-head')).not.toBeNull();
+    expect(el.querySelector('.ppv-title')).toBeNull();
+    expect(el.querySelector('.ppv-title-wrap')).toBeNull();
     expect(el.querySelector('[data-testid="plugin-page-custom-icon"]')).toBeNull();
-    expect(el.querySelector('.ppv-title-wrap svg.kw-icon')).not.toBeNull();
+
+    const reloadBtn = el.querySelector<HTMLButtonElement>('[data-testid="plugin-page-reload-btn"]');
+    const moreBtn = el.querySelector<HTMLButtonElement>('[data-testid="plugin-page-more-btn"]');
+    expect(reloadBtn).not.toBeNull();
+    expect(moreBtn).not.toBeNull();
+    expect(el.querySelectorAll('.ppv-actions button')).toHaveLength(2);
+
+    reloadBtn?.click();
+    await nextTick();
+    expect(fakes.reloadPluginSandbox).toHaveBeenCalledExactlyOnceWith('acme-board');
   });
 
   it('hides background permission gate copy while permission dialog is open for active plugin', async () => {

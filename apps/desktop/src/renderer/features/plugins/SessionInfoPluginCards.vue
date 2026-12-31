@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, IconButton, Switch } from '../../ui';
+import { Button, Icon, IconButton, Spinner, Switch } from '../../ui';
 import {
   SESSION_CARD_MAX_HEIGHT,
   useUiPlugins,
   type PluginSessionCardActionItem,
+  type PluginSessionCardHeaderActionItem,
   type PluginSessionCardTone,
   type UiPluginSessionCardEntry,
 } from '../../client/plugins';
@@ -31,19 +32,24 @@ const expandedOverrides = reactive<Record<string, boolean>>({});
 const approvalPendingByPlugin = reactive<Record<string, boolean>>({});
 const pluginQuickMenuRef = ref<InstanceType<typeof PluginQuickActionsMenu> | null>(null);
 
-function onToggleCardMenu(event: MouseEvent, card: UiPluginSessionCardEntry): void {
-  void pluginQuickMenuRef.value?.toggleAnchored(event, {
-    pluginId: card.pluginId,
-    anchorKey: card.key,
-    align: 'right',
-  });
-}
-
 function onCardContextMenu(event: MouseEvent, card: UiPluginSessionCardEntry): void {
   void pluginQuickMenuRef.value?.openContextMenu(event, {
     pluginId: card.pluginId,
     anchorKey: card.key,
   });
+}
+
+function onCardHeadKeydown(event: KeyboardEvent, card: UiPluginSessionCardEntry): void {
+  if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const anchor =
+    event.target instanceof HTMLElement ? event.target : (event.currentTarget as HTMLElement | null);
+  const rect = anchor?.getBoundingClientRect();
+  void pluginQuickMenuRef.value?.openContextMenu(
+    { clientX: rect?.left ?? 0, clientY: rect?.bottom ?? 0, currentTarget: anchor } as unknown as MouseEvent,
+    { pluginId: card.pluginId, anchorKey: card.key },
+  );
 }
 
 async function onApproveCardPlugin(pluginId: string): Promise<void> {
@@ -190,6 +196,22 @@ function showStatusDot(card: UiPluginSessionCardEntry): boolean {
   return tone === 'success' || tone === 'warning' || tone === 'danger' || tone === 'info';
 }
 
+function maskIconStyle(iconUrl: string): string {
+  const safeUrl = iconUrl.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replace(/[\r\n]/g, '');
+  const cssUrl = `url("${safeUrl}")`;
+  return `--sipc-mask-image: ${cssUrl}; -webkit-mask-image: ${cssUrl}; mask-image: ${cssUrl};`;
+}
+
+function onHeaderActionClick(
+  event: MouseEvent,
+  card: UiPluginSessionCardEntry,
+  action: PluginSessionCardHeaderActionItem,
+): void {
+  event.stopPropagation();
+  if (action.disabled || action.loading) return event.preventDefault();
+  void triggerSessionCardAction(card.pluginId, action.targetId);
+}
+
 function visibleActions(card: UiPluginSessionCardEntry): PluginSessionCardActionItem[] {
   return (card.data?.actions ?? []).slice(0, MAX_ACTIONS);
 }
@@ -226,13 +248,15 @@ function rowToneClass(tone: 'neutral' | 'warning' | 'danger' | 'success' | undef
       <div
         class="sipc-head-row"
         :class="{ 'is-menu-open': pluginQuickMenuRef?.isOpenForKey(card.key) === true }"
+        @click="toggleCard(card)"
         @contextmenu.prevent.stop="onCardContextMenu($event, card)"
+        @keydown="onCardHeadKeydown($event, card)"
       >
         <button
           type="button"
-          class="sipc-heading"
+          class="sipc-heading si-heading"
           :aria-expanded="isCardExpanded(card)"
-          @click="toggleCard(card)"
+          @click.stop="toggleCard(card)"
         >
           <span class="sipc-title" :title="card.title">{{ card.title }}</span>
           <span
@@ -244,25 +268,43 @@ function rowToneClass(tone: 'neutral' | 'warning' | 'danger' | 'success' | undef
             <span v-if="showStatusDot(card)" class="sipc-status-dot" aria-hidden="true" />
             <span v-if="headingSummary(card)" class="sipc-status-text">{{ headingSummary(card) }}</span>
           </span>
-          <Icon
-            class="sipc-chevron"
-            :class="{ collapsed: !isCardExpanded(card) }"
-            name="chevron-down"
-            size="sm"
-          />
         </button>
-        <IconButton
-          class="sipc-more"
-          size="sm"
-          :label="t('settings.plugins.moreActions')"
-          :tooltip="t('settings.plugins.moreActions')"
-          aria-haspopup="menu"
-          :aria-expanded="pluginQuickMenuRef?.isOpenForKey(card.key) === true"
-          :data-testid="`plugin-card-more-${card.key}`"
-          @click.stop="onToggleCardMenu($event, card)"
+
+        <div
+          v-if="card.headerActions && card.headerActions.length > 0"
+          class="sipc-head-actions"
+          @click.stop
         >
-          <Icon name="dots-horizontal" size="sm" />
-        </IconButton>
+          <IconButton
+            v-for="action in card.headerActions"
+            :key="action.id"
+            class="sipc-head-action"
+            size="xs"
+            :disabled="action.disabled"
+            :label="action.title"
+            :tooltip="action.title"
+            :aria-busy="action.loading || undefined"
+            :aria-disabled="action.disabled || action.loading || undefined"
+            :data-plugin-card-header-action="action.id"
+            @click.stop="onHeaderActionClick($event, card, action)"
+          >
+            <Spinner v-if="action.loading" size="xs" :label="action.title" />
+            <span
+              v-else-if="action.iconUrl"
+              class="sipc-head-action-mask"
+              :style="maskIconStyle(action.iconUrl)"
+              aria-hidden="true"
+            />
+            <Icon v-else-if="action.iconName" :name="action.iconName" size="sm" />
+          </IconButton>
+        </div>
+
+        <Icon
+          class="sipc-chevron"
+          :class="{ collapsed: !isCardExpanded(card) }"
+          name="chevron-down"
+          size="sm"
+        />
       </div>
 
       <div v-if="isCardExpanded(card)" class="sipc-body">
@@ -380,6 +422,7 @@ function rowToneClass(tone: 'neutral' | 'warning' | 'danger' | 'success' | undef
   </div>
 </template>
 
+<style scoped src="../../components/chat/session-info-heading.css"></style>
 <style scoped>
 .sipc {
   display: flex;
@@ -406,52 +449,15 @@ function rowToneClass(tone: 'neutral' | 'warning' | 'danger' | 'success' | undef
   background-color: var(--color-line);
   pointer-events: none;
 }
-.sipc-head-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-}
-.sipc-heading {
-  flex: 1;
-  width: 100%;
-  min-width: 0;
-  min-height: 28px;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--color-text);
-  text-align: left;
-  cursor: pointer;
-}
-.sipc-heading:focus-visible {
-  outline: none;
-  box-shadow: var(--p-focus-ring);
-}
-.sipc-more {
-  flex: none;
-  width: var(--icon-button-sm);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--duration-fast) var(--ease-out);
-}
-.sipc-head-row:hover .sipc-more,
-.sipc-head-row:focus-within .sipc-more,
-.sipc-head-row.is-menu-open .sipc-more {
-  opacity: 1;
-  pointer-events: auto;
-}
+.sipc-head-row { display: flex; align-items: center; gap: var(--space-2); min-width: 0; min-height: 32px; cursor: pointer; }
+.sipc-heading { flex: 1; min-width: 0; min-height: 32px; border-radius: var(--radius-xs); font-family: var(--font-ui); font-size: var(--text-xs); font-weight: var(--weight-medium); }
 .sipc-title {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   color: var(--color-text);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   font-weight: var(--weight-medium);
-  line-height: 20px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -463,6 +469,7 @@ function rowToneClass(tone: 'neutral' | 'warning' | 'danger' | 'success' | undef
   max-inline-size: 120px;
   min-inline-size: 0;
   font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
   font-variant-numeric: tabular-nums;
   color: var(--color-text-muted);
 }
@@ -503,6 +510,16 @@ function rowToneClass(tone: 'neutral' | 'warning' | 'danger' | 'success' | undef
 .sipc-inline-summary.is-danger .sipc-status-dot {
   background-color: var(--color-danger);
 }
+.sipc-head-actions { display: inline-flex; align-items: center; gap: var(--space-05); flex: none; }
+.sipc-head-action-mask {
+  display: inline-block;
+  width: var(--p-ic-sm, 14px);
+  height: var(--p-ic-sm, 14px);
+  flex: none;
+  background-color: currentColor;
+  -webkit-mask: var(--sipc-mask-image) center / contain no-repeat;
+  mask: var(--sipc-mask-image) center / contain no-repeat;
+}
 .sipc-chevron {
   flex: none;
   color: var(--color-text-faint);
@@ -520,9 +537,9 @@ function rowToneClass(tone: 'neutral' | 'warning' | 'danger' | 'success' | undef
 }
 .sipc-frame {
   display: block;
-  width: 100%;
+  width: calc(100% + 16px);
   max-height: 260px;
-  margin: 0;
+  margin: 0 -8px;
   padding: 0;
   border: 0;
   background: transparent;

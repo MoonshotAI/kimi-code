@@ -163,6 +163,7 @@ done
       },
     },
     'fails when an approval is still pending': {
+      outsideGit: 'An edit asks here on every system.',
       workspace: { 'b.txt': 'old\n' },
       run: async ({ product, model, workspace }) => {
         model.script(edit({ path: 'b.txt', old_string: 'old', new_string: 'new' }), say('Edited b.txt.'));

@@ -36,7 +36,7 @@ function hook(event: string, script: string) {
 test('kimi -p wraps replies to the terminal width, indents their lines, and keeps thinking and tool output on stderr', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {
   model.script(
     think(['weigh the ', 'options'], batch(say(['First line\n', '\nsecond paragraph']), bash('echo tool-output'))),
-    say('a\tb'),
+    think('done', say('a\tb')),
   );
   await preparePrintRun(testHome, model);
 
@@ -45,7 +45,7 @@ test('kimi -p wraps replies to the terminal width, indents their lines, and keep
 
   expect(run.stdout.text()).toBe('• First line\n\n  second parag\n  raph\n\n• a\tb\n\n');
   expect(run.stderr.text()).toMatch(
-    /^kimi version 1\.2\.3-test\n• weigh the op\n {2}tions\n\ntool-output\nTo resume this session: kimi -r \S+\n$/,
+    /^kimi version 1\.2\.3-test\n• weigh the op\n {2}tions\n\ntool-output\n• done\n\nTo resume this session: kimi -r \S+\n$/,
   );
   expect(process.exitCode).toBeUndefined();
 });
@@ -113,16 +113,42 @@ test('kimi -p stream-json drops the part of a reply that a lost connection cut o
 });
 
 test('kimi -p says on stderr that it tries again and why, and keeps the reply on stdout as it was', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {
-  model.script(httpError(503, { message: 'The example service is not ready yet.' }), say('Answer'));
+  model.script(httpError(503, { message: 'The example service is not ready yet.' }), think('Think first.', say('Answer')));
   await preparePrintRun(testHome, model);
 
   const run = startPrint('hello');
   await run.done;
 
   expect(run.stdout.text()).toBe('• Answer\n\n');
-  expect(run.stderr.text()).toMatch(/^kimi version \S+\nRetrying \(2\/\d+\) · \S+ · in \ds · 503 · [^\n]*The example service is not ready yet\.\nTo resume this session: [^\n]+\n$/);
+  expect(run.stderr.text()).toMatch(/^kimi version \S+\nRetrying \(2\/\d+\) · \S+ · in \ds · 503 · [^\n]*The example service is not ready yet\.\n• Think first\.\n\nTo resume this session: [^\n]+\n$/);
 });
 
+test('kimi -p adds no blank paragraph when a retry happens before the reply starts', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {
+  model.script(held('cut', disconnect(say('never sent')), 0), say('whole reply'));
+  await preparePrintRun(testHome, model);
+
+  const run = startPrint('hello');
+  await model.hold('cut').reached();
+  expect(run.stdout.text()).toBe('');
+  model.hold('cut').release();
+  await run.done;
+
+  expect(run.stdout.text()).toBe('• whole reply\n\n');
+});
+
+test('kimi -p stream-json emits only the retried full reply and never the cut-off draft', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {
+  model.script(held('cut', disconnect(say('half a rep')), 1), say('whole reply'));
+  await preparePrintRun(testHome, model);
+
+  const run = startPrint('hello', { outputFormat: 'stream-json' });
+  await model.hold('cut').reached();
+  model.hold('cut').release();
+  await run.done;
+
+  expect(printRecords(run.stdout.text()).filter((row) => row['role'] === 'assistant')).toEqual([
+    { role: 'assistant', content: 'whole reply' },
+  ]);
+});
 test.for([
   {
     outputFormat: 'text',
@@ -227,14 +253,14 @@ test('kimi -p does not report success for a goal that is still unfinished at pri
 });
 
 test('kimi -p fails with the safety policy message when the provider filters the reply', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {
-  model.script(finishWith('filtered', say('Partial')));
+  model.script(finishWith('filtered', think('How to say it?', say('Partial'))));
   await preparePrintRun(testHome, model);
 
   const run = startPrint('hello');
 
   await expect(run.done).rejects.toThrow(FILTERED);
   expect(run.stdout.text()).toBe('• Partial\n\n');
-  expect(run.stderr.text()).toBe('kimi version 1.2.3-test\n');
+  expect(run.stderr.text()).toBe('kimi version 1.2.3-test\n• How to say it?\n\n');
 });
 
 test('kimi -p fails when the follow-up turn for a finished background agent is filtered', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {

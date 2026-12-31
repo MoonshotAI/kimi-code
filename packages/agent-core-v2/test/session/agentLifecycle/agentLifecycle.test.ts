@@ -48,8 +48,7 @@ import { AgentEnvironmentService, IAgentEnvironmentOverlay, IAgentEnvironmentSer
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { AgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBindingService';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
-import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
-import { contextFromHistoryEntry } from '#/agent/loop/history';
+import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { AgentMcpService } from '#/features/mcp/agent/mcpService';
 import { IAgentMediaToolsRegistrar } from '#/agent/media/mediaTools';
@@ -92,8 +91,10 @@ import { ICronCreateTool } from '#/features/cron/tools/cron-create/cron-create';
 import { ICronDeleteTool } from '#/features/cron/tools/cron-delete/cron-delete';
 import { ICronListTool } from '#/features/cron/tools/cron-list/cron-list';
 import {
+    attachInteractionAgent,
     cancelInteractionsForTurn,
     detachInteractionAgent,
+    purgeInteractionSession,
 } from '#/features/interaction/interactionWiring';
 import { ISessionNotify } from '#/features/notify/sessionNotify';
 import { UNKNOWN_CAPABILITY } from '#/features/providerCatalog/catalog/capability';
@@ -455,7 +456,7 @@ describe('AgentLifecycleService', () => {
       bindProfile: vi.fn(async () => {}),
       applyBindingSnapshot: vi.fn(async () => {}),
       setModel: vi.fn(async (model: string) => ({ model })),
-      history: () => loopHistory.map((entry) => contextFromHistoryEntry(entry)),
+      messages: () => loopHistory,
       rawHistory: () => loopHistory,
       previewRequestContent: () => ({
         systemPrompt: loopProfile.systemPrompt ?? '',
@@ -730,7 +731,7 @@ describe('AgentLifecycleService', () => {
     const bus = ix.get(ISessionEventBus);
     const main = await svc.create({ agentId: 'main' });
     const seen: string[] = [];
-    disposables.add(bus.subscribe(CoreLoopEvent, () => seen.push('delivered')));
+    disposables.add(bus.subscribe(AgentLoopEvent, () => seen.push('delivered')));
     const agentScope = ix.children.find((child) => child.debugLabel === 'main');
     expect(agentScope).toBeDefined();
     let releaseDrain!: () => void;
@@ -752,13 +753,13 @@ describe('AgentLifecycleService', () => {
     try {
       const removal = svc.remove(main);
       await entered;
-      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.resumed', trigger: 'continue', promptIds: [], turnId: 1, step: 1 } }), main);
+      bus.publish(new AgentLoopEvent({ agentId: 'main', event: { type: 'turn.resumed', trigger: 'continue', promptIds: [], turnId: 1, step: 1 } }), main);
       expect(seen).toEqual(['delivered']);
       releaseDrain();
       await removal;
       expect(() =>
-        bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.resumed', trigger: 'continue', promptIds: [], turnId: 2, step: 1 } }), main),
-      ).toThrow("Agent event 'core.loop.event' has no active lifecycle context");
+        bus.publish(new AgentLoopEvent({ agentId: 'main', event: { type: 'turn.resumed', trigger: 'continue', promptIds: [], turnId: 2, step: 1 } }), main),
+      ).toThrow("Agent event 'agent.loop.event' has no active lifecycle context");
       expect(unhandled).toEqual([]);
     } finally {
       process.off('unhandledRejection', onUnhandled);
@@ -789,7 +790,7 @@ describe('AgentLifecycleService', () => {
 
   function publishDisposed(eventBus: ISessionEventBus, scope: IAgentScopeContext): void {
     eventBus.publish(
-      new CoreLoopEvent({ agentId: scope.agentId, event: { type: 'turn.resumed', trigger: 'continue', promptIds: [], turnId: 1, step: 1 } }),
+      new AgentLoopEvent({ agentId: scope.agentId, event: { type: 'turn.resumed', trigger: 'continue', promptIds: [], turnId: 1, step: 1 } }),
       scope.agentContext,
     );
   }
@@ -798,7 +799,7 @@ describe('AgentLifecycleService', () => {
     const svc = ix.get(IAgentLifecycleService);
     const bus = ix.get(ISessionEventBus);
     const seen: string[] = [];
-    disposables.add(bus.subscribe(CoreLoopEvent, () => seen.push('delivered')));
+    disposables.add(bus.subscribe(AgentLoopEvent, () => seen.push('delivered')));
 
     contributeDisposeBeacon(publishDisposed);
 
@@ -825,7 +826,7 @@ describe('AgentLifecycleService', () => {
     const svc = ix.get(IAgentLifecycleService);
     const bus = ix.get(ISessionEventBus);
     const seen: string[] = [];
-    disposables.add(bus.subscribe(CoreLoopEvent, () => seen.push('delivered')));
+    disposables.add(bus.subscribe(AgentLoopEvent, () => seen.push('delivered')));
 
     class GatedBeacon {
       constructor(
@@ -869,7 +870,7 @@ describe('AgentLifecycleService', () => {
     const svc = ix.get(IAgentLifecycleService);
     const bus = ix.get(ISessionEventBus);
     const seen: string[] = [];
-    disposables.add(bus.subscribe(CoreLoopEvent, () => seen.push('delivered')));
+    disposables.add(bus.subscribe(AgentLoopEvent, () => seen.push('delivered')));
 
     contributeDisposeBeacon(async (eventBus, scope) => {
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -1463,7 +1464,7 @@ describe('AgentLifecycleService', () => {
     contributeCronService();
 
     const svc = ix.get(IAgentLifecycleService);
-    const main = await svc.create({ agentId: 'main' });
+    await svc.create({ agentId: 'main' });
 
     expect(svc.handleOf('main')!.accessor.get(IAgentTodoService).get()).toEqual([
       { title: 'bridged', status: 'pending' },
@@ -1750,7 +1751,7 @@ describe('AgentLifecycleService', () => {
     const rebuilt = await getOrRestoreAgent(sessionHandle(), child.agentId);
 
     expect(rebuilt).toBeDefined();
-    const restored = rebuilt!.accessor.get(IAgentLoopService).history();
+    const restored = rebuilt!.accessor.get(IAgentLoopService).messages();
     expect(
       restored.some(
         (m) =>
@@ -1783,7 +1784,7 @@ describe('AgentLifecycleService', () => {
 
     expect(rebuilt).toBeDefined();
     expect(beforeExecuteListeners - beforeRebuild).toBe(baseline + 1);
-    const restored = rebuilt!.accessor.get(IAgentLoopService).history();
+    const restored = rebuilt!.accessor.get(IAgentLoopService).messages();
     expect(
       restored.some((m) =>
         m.content.some((p) => p.type === 'text' && p.text.includes(SIDE_QUESTION_SYSTEM_REMINDER)),
@@ -1894,7 +1895,7 @@ describe('AgentLifecycleService', () => {
 
   it('fork seeds the child context, closing the trailing open tool exchange', async () => {
     const svc = ix.get(IAgentLifecycleService);
-    const source = await svc.create({ agentId: 'main' });
+    await svc.create({ agentId: 'main' });
     const sourceHandle = svc.handleOf('main')!;
     const agentCall: ToolCall = {
       type: 'function',
@@ -1911,11 +1912,11 @@ describe('AgentLifecycleService', () => {
     const child = await svc.fork(agentContextOf(sourceHandle), { agentId: 'forked' });
 
     const childLoop = svc.handleOf(child.agentId)!.accessor.get(IAgentLoopService);
-    const seeded = childLoop.history();
+    const seeded = childLoop.messages();
     expect(seeded).toHaveLength(3);
     expect(seeded[0]).toMatchObject({ role: 'user' });
     expect(seeded[1]).toMatchObject({ role: 'assistant' });
-    expect(seeded[1]?.partial).toBeUndefined();
+    expect(seeded[1]?.attributes?.partial).toBeUndefined();
     expect(childLoop.rawHistory()[1]?.attributes?.partial).toBeUndefined();
     expect(seeded[2]).toMatchObject({
       role: 'tool',
@@ -1931,7 +1932,7 @@ describe('AgentLifecycleService', () => {
     const child = await svc.fork(agentContextOf(svc.handleOf(source.agentId)!), { agentId: 'forked' });
 
     expect(
-      svc.handleOf(child.agentId)!.accessor.get(IAgentLoopService).history(),
+      svc.handleOf(child.agentId)!.accessor.get(IAgentLoopService).messages(),
     ).toEqual([]);
   });
 
@@ -2156,5 +2157,86 @@ describe('AgentLifecycleService', () => {
     interactions.respond(other.id, { decision: 'approved' });
     interactions.purgeSession('sess_test');
     interactions.purgeSession('sess_other');
+  });
+
+  it('cancels pending interactions on loop turn.ended and disposes the listener on re-attach and detach', () => {
+    const listeners = new Set<(envelope: { readonly agentId: string; readonly event: { readonly type: 'turn.ended'; readonly turnId: number; readonly outcome: { readonly type: 'done' } } }) => void>();
+    const bus = {
+      subscribe: (_cls: unknown, listener: (envelope: { readonly agentId: string; readonly event: { readonly type: 'turn.ended'; readonly turnId: number; readonly outcome: { readonly type: 'done' } } }) => void) => {
+        listeners.add(listener);
+        return toDisposable(() => {
+          listeners.delete(listener);
+        });
+      },
+    } as unknown as IEventBus;
+    const dispatcher = { dispatch: async () => {} } as unknown as IEventDispatcher;
+
+    try {
+      attachInteractionAgent('main', 'sess_dispatch', bus, dispatcher);
+      attachInteractionAgent('main', 'sess_dispatch', bus, dispatcher);
+      expect(listeners.size).toBe(1);
+
+      const own = interactions.enqueue({
+        kind: 'approval',
+        payload: {},
+        tags: { agentId: 'main', sessionId: 'sess_dispatch', turnId: 7 },
+      });
+      const other = interactions.enqueue({
+        kind: 'approval',
+        payload: {},
+        tags: { agentId: 'main', sessionId: 'sess_dispatch_other', turnId: 7 },
+      });
+      for (const listener of [...listeners]) listener({ agentId: 'main', event: { type: 'turn.ended', turnId: 7, outcome: { type: 'done' } } });
+      expect(interactions.findOne({ id: own.id })).toMatchObject({
+        resolved: true,
+        response: { cancelled: true, reason: 'turn_ended' },
+      });
+      expect(interactions.findOne({ id: other.id, resolved: false })).toBeDefined();
+
+      detachInteractionAgent('main', 'sess_dispatch');
+      expect(listeners.size).toBe(0);
+      interactions.respond(other.id, { decision: 'approved' });
+    } finally {
+      detachInteractionAgent('main', 'sess_dispatch');
+      interactions.purgeSession('sess_dispatch');
+      interactions.purgeSession('sess_dispatch_other');
+    }
+  });
+
+  it('purges loop turn.ended interaction subscriptions when purgeInteractionSession runs without per-agent detach', () => {
+    const listeners = new Set<(envelope: { readonly agentId: string; readonly event: { readonly type: 'turn.ended'; readonly turnId: number; readonly outcome: { readonly type: 'done' } } }) => void>();
+    const bus = {
+      subscribe: (_cls: unknown, listener: (envelope: { readonly agentId: string; readonly event: { readonly type: 'turn.ended'; readonly turnId: number; readonly outcome: { readonly type: 'done' } } }) => void) => {
+        listeners.add(listener);
+        return toDisposable(() => {
+          listeners.delete(listener);
+        });
+      },
+    } as unknown as IEventBus;
+    const dispatcher = { dispatch: async () => {} } as unknown as IEventDispatcher;
+
+    try {
+      attachInteractionAgent('main', 'sess_purge_a', bus, dispatcher);
+      attachInteractionAgent('sub_1', 'sess_purge_a', bus, dispatcher);
+      attachInteractionAgent('main', 'sess_purge_b', bus, dispatcher);
+      expect(listeners.size).toBe(3);
+
+      purgeInteractionSession('sess_purge_a');
+      expect(listeners.size).toBe(1);
+
+      const other = interactions.enqueue({
+        kind: 'approval',
+        payload: {},
+        tags: { agentId: 'main', sessionId: 'sess_purge_b', turnId: 9 },
+      });
+      for (const listener of [...listeners]) listener({ agentId: 'main', event: { type: 'turn.ended', turnId: 9, outcome: { type: 'done' } } });
+      expect(interactions.findOne({ id: other.id })).toMatchObject({
+        resolved: true,
+        response: { cancelled: true, reason: 'turn_ended' },
+      });
+    } finally {
+      purgeInteractionSession('sess_purge_a');
+      purgeInteractionSession('sess_purge_b');
+    }
   });
 });

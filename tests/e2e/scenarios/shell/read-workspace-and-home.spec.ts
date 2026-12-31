@@ -3,6 +3,7 @@ import { bash, say } from '@moonshot-ai/testkit/model';
 import { expect, scenario } from '../../support/scenario';
 
 scenario('reads files in the workspace and the user home with Bash', {
+  outsideGit: 'The nightly also runs this on a Windows machine without Git, where no repository can be made.',
   workspace: { 'workspace marker.txt': 'from the workspace\n' },
   homeFiles: { 'home marker.txt': 'from the user profile\n' },
 }, async ({ product, model }) => {

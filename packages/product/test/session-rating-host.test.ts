@@ -1,4 +1,4 @@
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
@@ -8,10 +8,9 @@ import {
   drainQueryStoreDisposals,
   drainSessionIndexMirror,
   IAgentLifecycleService,
+  IAgentLoopService,
   IAppendLogStore,
   IConfigService,
-  IEventBus,
-  IEventDispatcher,
   ISessionManager,
   logSeed,
   resolveLoggingConfig,
@@ -20,8 +19,7 @@ import {
   type ISessionScopeHandle,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
-import { CoreLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
-import { TurnEnded, TurnPrompt } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import { createFakeModel, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -30,16 +28,37 @@ import { SessionRatingHost } from '#/session-rating/node/index';
 let home: string;
 let core: Scope;
 let host: SessionRatingHost | undefined;
+let model: FakeModel;
 let now: number;
 let records: Readonly<Record<string, unknown>>[];
 
 beforeEach(async () => {
+  model = createFakeModel();
+  await model.listen();
   home = await mkdtemp(join(tmpdir(), 'rating-host-'));
+  await writeFile(join(home, 'config.toml'), `default_model = "stub"
+
+[providers.stub]
+type = "openai"
+base_url = "${model.baseUrl}"
+api_key = "test-model-key"
+
+[models.stub]
+provider = "stub"
+model = "stub"
+max_context_size = 100000
+
+[prompt_prediction]
+enabled = false
+`);
   core = bootstrap({
     homeDir: home,
     osHomeDir: home,
     cwd: home,
-    env: {},
+    env: {
+      KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START: '0',
+      KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS: '0',
+    },
     clientIdentity: { productName: 'test-host', version: '0.0.0-test', platform: 'test' },
   }, logSeed(resolveLoggingConfig({ homeDir: home, env: {} }))).app;
   await core.accessor.get(IConfigService).ready;
@@ -58,6 +77,11 @@ afterEach(async () => {
   await drainSessionIndexMirror();
   await drainQueryStoreDisposals();
   vi.restoreAllMocks();
+  try {
+    model.verify();
+  } finally {
+    await model.close();
+  }
   await removeDirectory(home);
 });
 
@@ -81,30 +105,11 @@ async function mainAgent(session: ISessionScopeHandle): Promise<IAgentScopeHandl
 }
 
 async function completeTurn(agent: IAgentScopeHandle): Promise<void> {
-  const origin = { kind: 'user' } as const;
-  const dispatcher = agent.accessor.get(IEventDispatcher);
-  await dispatcher.dispatch(new TurnPrompt({ agentId: MAIN_AGENT_ID, input: [], origin, turnId: 1 }));
-  const bus = agent.accessor.get(IEventBus);
-  const message = {
-    role: 'user' as const,
-    content: [{ type: 'text' as const, text: 'rate this turn' }],
-    attributes: { origin },
-  };
-  bus.publish(new CoreLoopEvent({
-    agentId: MAIN_AGENT_ID,
-    event: { type: 'turn.started', promptIds: [], turnId: 1, trigger: 'normal', message },
-  }));
-  bus.publish(new CoreLoopEvent({
-    agentId: MAIN_AGENT_ID,
-    event: { type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' },
-  }));
-  const ended = new TurnEnded({ agentId: MAIN_AGENT_ID, turnId: 1, reason: 'completed', requestId: 'req-rating-1' });
-  await dispatcher.dispatch(ended);
-  bus.publish(new CoreLoopEvent({
-    agentId: MAIN_AGENT_ID,
-    event: { type: 'turn.ended', promptIds: [], turnId: 1, outcome: { type: 'done' }, requestId: 'req-rating-1' },
-    committed: ended,
-  }));
+  model.script(say('rating reply'));
+  const loop = agent.accessor.get(IAgentLoopService);
+  await loop.ready();
+  loop.submit({ role: 'user', content: [{ type: 'text', text: 'rate this turn' }] });
+  await loop.settled();
   await setImmediate();
   now += 2000;
 }

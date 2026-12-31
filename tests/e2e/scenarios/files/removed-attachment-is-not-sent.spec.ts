@@ -25,7 +25,6 @@ scenario(
     onlyOn: ['desktop', 'web'],
     reason: 'Only Desktop and Web keep picked files in a list above the message input, where the user can take one away before sending.',
     workspace: { 'shots/red.png': PICTURES['red.png'], 'shots/blue.png': PICTURES['blue.png'] },
-    provider: { capabilities: ['image_in'] },
   },
   async ({ product, model }) => {
     model.script(say('The picture is blue.'), say('It was blue.'));

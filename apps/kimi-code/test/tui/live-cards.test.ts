@@ -219,6 +219,43 @@ describe('a tool call being written', () => {
   });
 });
 
+describe('a turn of a model that thinks before every step', () => {
+  /** k3.1-pro sends about 20 letters at a time and cuts arguments inside a value, as recorded on 2026-12-30. */
+  const pieces = (whole: string): string[] => whole.match(/[^]{1,20}/g) ?? [];
+
+  it('shows every thought, tool and reply once and in order', async () => {
+    const live = await startTurn();
+    const receive = async (events: readonly Record<string, unknown>[]): Promise<void> => {
+      for (const event of events) {
+        live.emit(event as Parameters<LiveTui['emit']>[0]);
+        await settle(20);
+      }
+      await settle();
+    };
+
+    await receive(pieces('Both configs may set the port, so read them together.').map(think));
+    await receive(pieces('I will read both configs first.').map(text));
+    for (const [id, path] of [['r1', 'config/server.json'], ['r2', 'config/client.json']] as const) {
+      await receive([argsDelta(id, '{', 'Read'), ...['"path": "', ...pieces(path), '"', '}'].map((part) => argsDelta(id, part))]);
+    }
+    await receive([call('r1', 'Read', { path: 'config/server.json' }), call('r2', 'Read', { path: 'config/client.json' })]);
+    await receive([result('r1', '1\t{ "port": 8080 }'), result('r2', '1\t{ "port": 3000 }')]);
+    await receive([step(2), ...pieces('The client still points at the old port.').map(think)]);
+    await receive(pieces('The client uses port 3000, the server 8080.').map(text));
+
+    const screen = live.screen();
+    const shown = [
+      'Both configs may set the port, so read them together.',
+      'I will read both configs first.',
+      'Read 2 files · 2 lines',
+      'The client still points at the old port.',
+      'The client uses port 3000, the server 8080.',
+    ];
+    expect(shown.map((part) => screen.split(part).length - 1), screen).toEqual(shown.map(() => 1));
+    expect(shown.map((part) => screen.indexOf(part))).toEqual(shown.map((part) => screen.indexOf(part)).toSorted((a, b) => a - b));
+  });
+});
+
 describe('a tool that reports its progress', () => {
   const progress = (status: string, statusReplace = false) =>
     ({ type: 'tool.updated', turnId: 1, toolCallId: 'd1', status: 'running', detached: false, fields: { status, statusReplace } }) as const;

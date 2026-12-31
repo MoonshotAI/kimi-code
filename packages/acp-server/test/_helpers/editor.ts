@@ -12,6 +12,7 @@ export interface EditorSession {
   prompt(text: string): Promise<unknown>;
   cancel(): void;
   updates(): SessionUpdate[];
+  /** The messages of the agent, each put together from its chunks. */
   shownTexts(): string[];
 }
 
@@ -73,9 +74,20 @@ function editorSession(client: TestClient, sessionId: string): EditorSession {
     prompt: (text) => client.send('session/prompt', { sessionId, prompt: [{ type: 'text', text }] }),
     cancel: () => { client.notify('session/cancel', { sessionId }); },
     updates,
-    shownTexts: () =>
-      updates().flatMap((update) =>
-        update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text' ? [update.content.text] : [],
-      ),
+    shownTexts: () => {
+      const texts: { readonly id: unknown; text: string }[] = [];
+      let last: { readonly id: unknown; text: string } | undefined;
+      for (const update of updates()) {
+        if (update.sessionUpdate !== 'agent_message_chunk' || update.content.type !== 'text') {
+          last = undefined;
+        } else if (last !== undefined && last.id === update.messageId) {
+          last.text += update.content.text;
+        } else {
+          last = { id: update.messageId, text: update.content.text };
+          texts.push(last);
+        }
+      }
+      return texts.map(({ text }) => text);
+    },
   };
 }

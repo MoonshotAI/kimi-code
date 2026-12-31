@@ -1,4 +1,4 @@
-import { call, say } from '@moonshot-ai/testkit/model';
+import { call, say, selectTools } from '@moonshot-ai/testkit/model';
 
 import { expect, scenario, TIMEOUTS } from '../../support/scenario';
 
@@ -11,7 +11,13 @@ scenario(
     config: { defaultPermissionMode: 'auto', extra: { mcp: { startup_wait_ms: TIMEOUTS.server / 2 } } },
   },
   async ({ product, model }) => {
-    model.script(call('mcp__local__ping', {}), say('The local tool server answered.'), call('mcp__local__ping', {}), say('It answered after the restart too.'));
+    model.script(
+      selectTools('mcp__local__ping'),
+      call('mcp__local__ping', {}),
+      say('The local tool server answered.'),
+      call('mcp__local__ping', {}),
+      say('It answered after the restart too.'),
+    );
 
     await product.send('Ping the local tool server.');
     await product.waitIdle();

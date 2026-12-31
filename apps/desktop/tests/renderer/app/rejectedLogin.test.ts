@@ -3,6 +3,7 @@ import { say } from '@moonshot-ai/testkit/model';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  APP_MODEL,
   conversation,
   eventually,
   finishSignIn,
@@ -51,7 +52,7 @@ describe('a signed-in user whose login the account service rejects mid-conversat
     const app = running();
     await signIn(app);
     try {
-      await press(() => conversation().getByRole('button', { name: 'testkit-model' }));
+      await press(() => conversation().getByRole('button', { name: starts(APP_MODEL) }));
       await press(() => screen.getByRole('menuitem', { name: starts(label.switchProvider) }));
       await press(() => screen.getByRole('menuitemradio', { name: label.kimiSubscription }));
       await press(() => screen.getByRole('menuitemradio', { name: 'Kimi first' }));

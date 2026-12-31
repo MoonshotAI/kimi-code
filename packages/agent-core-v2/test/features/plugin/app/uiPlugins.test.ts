@@ -30,8 +30,10 @@ import {
   ISessionContext,
   ISessionExternalHooksService,
   interactions,
+  isBlockedLoopbackTargetUrl,
   isPluginNetworkFetchUrlAllowed,
   isSafeLinearHookMatcher,
+  isUrlAllowedAgainstOriginList,
   normalizePluginNetworkOrigin,
   parseManifest,
   PLUGIN_DATA_DIR_MAX_BYTES,
@@ -42,6 +44,7 @@ import {
   PLUGIN_SANDBOX_PERMISSIONS,
   PluginManager,
   PluginUiGovernanceManager,
+  PluginUiNetworkOriginSchema,
   resolvePluginDiagnosticsLogPath,
   SessionExternalHooksService,
   UI_PLUGINS_FLAG_ENV,
@@ -1478,4 +1481,62 @@ describe('runtime plugin tools disambiguation and serial JS hooks in engine sess
       }
     },
   );
+
+  it('supports loopback dynamic port wildcards (127.0.0.1:* / localhost:*), rejects public :* wildcards, excludes script-src, and blocks host loopback ports', () => {
+    expect(normalizePluginNetworkOrigin('http://127.0.0.1:*')).toBe('http://127.0.0.1:*');
+    expect(normalizePluginNetworkOrigin('http://localhost:*')).toBe('http://localhost:*');
+    expect(normalizePluginNetworkOrigin('HTTP://127.0.0.1:*/*')).toBe('http://127.0.0.1:*');
+    expect(normalizePluginNetworkOrigin('https://127.0.0.1:*')).toBe('https://127.0.0.1:*');
+    expect(normalizePluginNetworkOrigin('https://localhost:*/')).toBe('https://localhost:*');
+    expect(PluginUiNetworkOriginSchema.safeParse('http://127.0.0.1:*').success).toBe(true);
+    expect(PluginUiNetworkOriginSchema.safeParse('http://localhost:*').success).toBe(true);
+
+    expect(normalizePluginNetworkOrigin('https://example.com:*')).toBeUndefined();
+    expect(normalizePluginNetworkOrigin('http://example.com:*')).toBeUndefined();
+    expect(normalizePluginNetworkOrigin('https://*.example.com:*')).toBeUndefined();
+    expect(normalizePluginNetworkOrigin('http://0.0.0.0:*')).toBeUndefined();
+    expect(normalizePluginNetworkOrigin('http://192.168.1.10:*')).toBeUndefined();
+    expect(normalizePluginNetworkOrigin('http://127.0.0.1:*/api')).toBeUndefined();
+    expect(PluginUiNetworkOriginSchema.safeParse('https://example.com:*').success).toBe(false);
+
+    const csp = buildPluginAssetCsp({
+      network: ['http://127.0.0.1:*', 'http://localhost:*'],
+    });
+    expect(csp).toContain("connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*");
+    const scriptDirective = csp.split('; ').find((part) => part.startsWith('script-src ')) ?? '';
+    expect(scriptDirective).toBe("script-src 'self' 'wasm-unsafe-eval'");
+    expect(scriptDirective).not.toContain('127.0.0.1');
+    expect(scriptDirective).not.toContain('localhost');
+
+    const origins = ['http://127.0.0.1:*', 'http://localhost:*', 'https://localhost:*'];
+    expect(isUrlAllowedAgainstOriginList('http://127.0.0.1:49750/s/tok/api/state', origins)).toBe(true);
+    expect(isUrlAllowedAgainstOriginList('http://localhost:51234/s/tok/preview/1', origins)).toBe(true);
+    expect(isUrlAllowedAgainstOriginList('https://localhost:8443/health', origins)).toBe(true);
+    expect(isUrlAllowedAgainstOriginList('http://127.0.0.1:0/bad', origins)).toBe(false);
+    expect(isUrlAllowedAgainstOriginList('https://127.0.0.1:49750/mismatch-scheme', origins)).toBe(false);
+    expect(isUrlAllowedAgainstOriginList('https://evil.example.com:49750/', origins)).toBe(false);
+
+    expect(isBlockedLoopbackTargetUrl('http://127.0.0.1:10086/status')).toBe(true);
+    expect(isBlockedLoopbackTargetUrl('http://localhost:58627/api/v1/meta', [58627])).toBe(true);
+    expect(isBlockedLoopbackTargetUrl('http://[::1]:58627/api/v1/meta', [58627])).toBe(true);
+    expect(isBlockedLoopbackTargetUrl('http://0.0.0.0:58627/api/v1/meta', [58627])).toBe(true);
+    expect(isBlockedLoopbackTargetUrl('http://127.0.0.1:49750/s/tok', [58627])).toBe(false);
+
+    const effective = { network: ['http://127.0.0.1:*', 'http://localhost:*'] };
+    expect(
+      isPluginNetworkFetchUrlAllowed('http://127.0.0.1:49750/s/tok/api/state', effective, {
+        blockedLoopbackPorts: [58627],
+      }),
+    ).toBe(true);
+    expect(
+      isPluginNetworkFetchUrlAllowed('http://127.0.0.1:58627/api/v1/sessions', effective, {
+        blockedLoopbackPorts: [58627],
+      }),
+    ).toBe(false);
+    expect(
+      isPluginNetworkFetchUrlAllowed('http://localhost:10086/status', effective, {
+        blockedLoopbackPorts: [58627],
+      }),
+    ).toBe(false);
+  });
 });

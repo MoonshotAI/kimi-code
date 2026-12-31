@@ -10,7 +10,6 @@ scenario(
   'sends an image pasted into the terminal to a model that reads images, and sends it again with the history after a restart',
   {
     workspace: { 'screenshot.png': solidPng(16, 12, [200, 30, 30, 255]) },
-    provider: { capabilities: ['image_in'] },
     onlyOn: ['tui'],
     reason: 'Only the terminal UI pastes an image from the clipboard; Desktop, Web and an editor attach it, which attached-image-reaches-the-model covers.',
     exceptPlatforms: {

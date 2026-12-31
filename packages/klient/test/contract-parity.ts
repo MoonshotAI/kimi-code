@@ -3,12 +3,6 @@ import type { z } from 'zod';
 import type { AgentContextData } from '@moonshot-ai/agent-core-v2/agent/contextMemory/types';
 import type { IAgentCommandService } from '@moonshot-ai/agent-core-v2/agent/command/agentCommand';
 import type { IAgentEnvironmentBindingService } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBinding';
-import type {
-  AssistantDeltaEvent,
-  ThinkingDeltaEvent,
-  TurnStartedEvent,
-  TurnStepRetryingPayload,
-} from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
 import type { SessionActivityState } from '@moonshot-ai/agent-core-v2/session/sessionActivity/sessionActivity';
 import type { PermissionMode } from '@moonshot-ai/agent-core-v2/agent/permissionPolicy/types';
 import type { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
@@ -133,22 +127,21 @@ import type {
   Project,
   ProjectUpdate,
 } from '@moonshot-ai/agent-core-v2/app/project/project';
-import type { ToolResultEvent } from '@moonshot-ai/agent-core-v2/events';
+type ToolResultEvent = Omit<ToolResultEventPayload, 'agentId'> & { readonly type: 'tool.result' };
 import type {
   CompactionBlockedEvent,
   CompactionCancelledEvent,
   CompactionCompletedEvent,
   CompactionStartedEvent,
 } from '@moonshot-ai/agent-core-v2/features/compaction/compactionOps';
-import type { TurnEndedEvent } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import type {
   PromptAbortedEvent,
   PromptCompletedEvent,
 } from '@moonshot-ai/agent-core-v2/agent/prompt/promptEvents';
 import type { TaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/types';
 import type {
-  ToolCallDeltaEvent,
   ToolCallStartedEvent,
+  ToolResultEventPayload,
   ToolUpdatedEvent,
 } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import type { WarningEvent } from '@moonshot-ai/agent-core-v2/errors';
@@ -186,21 +179,16 @@ import {
   usageStatusSchema,
 } from '../src/contract/agent/schemas.js';
 import {
-  assistantDeltaEventSchema,
+  agentLoopEventSchema,
   compactionBlockedEventSchema,
   compactionCancelledEventSchema,
   compactionCompletedEventSchema,
   compactionStartedEventSchema,
   promptAbortedEventSchema,
   promptCompletedEventSchema,
-  thinkingDeltaEventSchema,
-  toolCallDeltaEventSchema,
   toolCallStartedEventSchema,
   toolUpdatedEventSchema,
   toolResultEventSchema,
-  turnEndedEventSchema,
-  turnStartedEventSchema,
-  turnStepRetryingEventSchema,
   warningEventSchema,
 } from '../src/contract/agent/events.js';
 import {
@@ -660,23 +648,14 @@ const _mcpServerEntry: AssertWire<typeof mcpServerEntrySchema, McpServerEntry> =
 const _fullCompactionInput: AssertWire<typeof fullCompactionInputSchema, FullCompactionInput> =
   true;
 
-const _turnStartedEvent: AssertEngineToWire<typeof turnStartedEventSchema, TurnStartedEvent> = true;
-const _turnEndedEvent: AssertEngineToWire<typeof turnEndedEventSchema, TurnEndedEvent> = true;
-const _turnStepRetryingEvent: AssertWire<
-  typeof turnStepRetryingEventSchema,
-  Omit<TurnStepRetryingPayload, 'agentId' | 'type' | 'time'> & {
-    type: 'turn.step.retrying';
-    time?: number;
-  }
+const _agentLoopEvent: AssertWire<
+  typeof agentLoopEventSchema,
+  { type: 'agent.loop.event'; agentId: string; time: number; event: { type: string } }
 > = true;
-const _assistantDeltaEvent: AssertWire<typeof assistantDeltaEventSchema, AssistantDeltaEvent> =
-  true;
-const _thinkingDeltaEvent: AssertWire<typeof thinkingDeltaEventSchema, ThinkingDeltaEvent> = true;
 const _toolCallStartedEvent: AssertEngineToWire<
   typeof toolCallStartedEventSchema,
   ToolCallStartedEvent
 > = true;
-const _toolCallDeltaEvent: AssertWire<typeof toolCallDeltaEventSchema, ToolCallDeltaEvent> = true;
 const _toolUpdatedEvent: AssertWire<typeof toolUpdatedEventSchema, ToolUpdatedEvent> = true;
 const _toolResultEvent: AssertWire<typeof toolResultEventSchema, ToolResultEvent> = true;
 const _promptCompletedEvent: AssertWire<typeof promptCompletedEventSchema, PromptCompletedEvent> =

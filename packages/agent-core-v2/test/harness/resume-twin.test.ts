@@ -194,7 +194,7 @@ test('forks at the requested turn from its own copy of the wire when the test su
       forkModel.script(say('Third.'));
       const fork = await agent.forkFromWire({ model: forkModel, turnIndex: 0 });
       try {
-        expect(JSON.stringify(fork.get(IAgentLoopService).history())).not.toContain('second question');
+        expect(JSON.stringify(fork.get(IAgentLoopService).messages())).not.toContain('second question');
         await fork.rpc.prompt({ input: [{ type: 'text', text: 'third question' }] });
         await fork.untilTurnEnd();
         expect(fork.snapshots.entries.some((entry) => entry.type === '[wire]' && entry.event === 'turn.ended')).toBe(true);

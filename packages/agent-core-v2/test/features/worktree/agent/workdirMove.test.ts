@@ -258,9 +258,6 @@ describe('workdirMoveReminder', () => {
     const fold = workdirMoveStateKey.replayable.folds.get(EnvironmentSetBinding)!;
     const noopCtx = {
       silent: false,
-      checkpoint: () => {},
-      clearCheckpoints: () => {},
-      undoToCheckpoint: () => {},
       emit: () => {},
     };
     const moved = fold(

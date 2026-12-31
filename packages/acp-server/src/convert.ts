@@ -11,7 +11,7 @@ import {
   type ISessionMediaStore,
   type McpServerConfig,
 } from '@moonshot-ai/agent-core-v2';
-import type { ToolResultEvent } from '@moonshot-ai/agent-core-v2/events';
+import type { ToolResultEvent } from '@moonshot-ai/kimi-code-sdk';
 import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInputDisplay';
 
 import { log } from './log';
