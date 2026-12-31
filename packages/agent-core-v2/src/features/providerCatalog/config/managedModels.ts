@@ -110,6 +110,7 @@ export interface ManagedKimiModelAliasOverrides {
   adaptiveThinking?: boolean | undefined;
   supportEfforts?: readonly string[] | undefined;
   defaultEffort?: string | undefined;
+  offEffort?: string | undefined;
   readonly [key: string]: unknown;
 }
 
@@ -120,6 +121,7 @@ export interface ManagedKimiModelAlias {
   capabilities?: string[] | undefined;
   supportEfforts?: readonly string[] | undefined;
   defaultEffort?: string | undefined;
+  offEffort?: string | undefined;
   displayName?: string | undefined;
   protocol?: ManagedKimiCodeProtocol;
   betaApi?: boolean;

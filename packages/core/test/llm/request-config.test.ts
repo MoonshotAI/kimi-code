@@ -141,6 +141,35 @@ describe('response format and tool result conversion', () => {
     );
     expect(JSON.stringify(input)).not.toContain('input_image');
   });
+
+  it('nests inline tool result media in functionResponse for uppercase Gemini 3 model names', () => {
+    const request = googleGenAIProtocol.encode(modelWith({
+      model: { ...TEST_MODEL, spec: { ...TEST_MODEL.spec, name: 'Gemini-3-pro-preview' } },
+      messages: [
+        createAssistantMessage([], [
+          { type: 'function', id: 'call_1', name: 'snap', arguments: '{}' },
+        ]),
+        createToolMessage('call_1', [
+          { type: 'text', text: 'shot taken' },
+          { type: 'image_url', imageUrl: { url: 'data:image/png;base64,AAAA' } },
+        ]),
+      ],
+    }));
+    const contents = records(record(request.params)['contents']);
+    expect(contents.at(-1)).toEqual({
+      role: 'user',
+      parts: [
+        {
+          functionResponse: {
+            id: undefined,
+            name: 'snap',
+            response: { output: 'shot taken' },
+            parts: [{ inlineData: { mimeType: 'image/png', data: 'AAAA' } }],
+          },
+        },
+      ],
+    });
+  });
 });
 
 describe('non-streaming protocol replay', () => {
@@ -493,7 +522,7 @@ describe('Google thinking levels', () => {
     { name: 'company-best', supportEfforts: EFFORTS_WITH_XHIGH, effort: 'xhigh', expected: LEVEL_XHIGH },
     { name: 'company-best', supportEfforts: EFFORTS_WITH_XHIGH, effort: 'max', expected: LEVEL_XHIGH },
     { name: 'gemini-3-pro-preview', supportEfforts: EFFORTS_WITH_XHIGH, effort: 'xhigh', expected: LEVEL_XHIGH },
-    { name: 'company-best', supportEfforts: EFFORTS_WITHOUT_XHIGH, effort: 'high', expected: BUDGET_HIGH },
+    { name: 'company-best', supportEfforts: EFFORTS_WITHOUT_XHIGH, effort: 'high', expected: LEVEL_HIGH },
     { name: 'gemini-4-neon', supportEfforts: EFFORTS_WITHOUT_XHIGH, effort: 'xhigh', expected: LEVEL_XHIGH },
     { name: 'company-best', supportEfforts: ['low', 'medium', 'high', ' xhigh '], effort: 'xhigh', expected: LEVEL_XHIGH },
     { name: 'company-best', supportEfforts: ['LOW', 'MEDIUM', 'HIGH', 'XHIGH'], effort: 'xhigh', expected: LEVEL_XHIGH },
@@ -501,6 +530,96 @@ describe('Google thinking levels', () => {
     'encodes $name with effort $effort when it declares $supportEfforts',
     ({ name, supportEfforts, effort, expected }) => {
       expect(encodedThinkingConfig(name, effort, { supportEfforts })).toEqual(expected);
+    },
+  );
+
+  it.each([
+    { name: 'gemini-5-pro', effort: 'off', expected: LEVEL_MINIMAL },
+    { name: 'gemini-5-pro', effort: 'low', expected: LEVEL_LOW },
+    { name: 'gemini-5-pro', effort: 'medium', expected: LEVEL_MEDIUM },
+    { name: 'gemini-5-pro', effort: 'high', expected: LEVEL_HIGH },
+    { name: 'gemini-5-pro', effort: 'xhigh', expected: LEVEL_HIGH },
+    { name: 'gemini-12-flash', effort: 'off', expected: LEVEL_MINIMAL },
+    { name: 'gemini-12-flash', effort: 'high', expected: LEVEL_HIGH },
+    { name: 'gemini-12-flash', effort: 'xhigh', expected: LEVEL_HIGH },
+    { name: 'gemini-2.5-flash', effort: 'off', expected: BUDGET_OFF },
+    { name: 'gemini-2.5-flash', effort: 'high', expected: BUDGET_HIGH },
+  ])(
+    'encodes $name with effort $effort from its name alone without declared efforts',
+    ({ name, effort, expected }) => {
+      expect(encodedThinkingConfig(name, effort)).toEqual(expected);
+    },
+  );
+
+  it.each([
+    { name: 'gemini-newcodename-x', effort: 'off', expected: LEVEL_MINIMAL },
+    { name: 'gemini-newcodename-x', effort: 'low', expected: LEVEL_LOW },
+    { name: 'gemini-newcodename-x', effort: 'medium', expected: LEVEL_MEDIUM },
+    { name: 'gemini-newcodename-x', effort: 'high', expected: LEVEL_HIGH },
+    { name: 'gemini-newcodename-x', effort: 'xhigh', expected: LEVEL_HIGH },
+    { name: 'gemini-newcodename-x', effort: 'max', expected: LEVEL_HIGH },
+    { name: 'company-next-model', effort: 'off', expected: LEVEL_MINIMAL },
+    { name: 'company-next-model', effort: 'low', expected: LEVEL_LOW },
+    { name: 'company-next-model', effort: 'medium', expected: LEVEL_MEDIUM },
+    { name: 'company-next-model', effort: 'high', expected: LEVEL_HIGH },
+    { name: 'company-next-model', effort: 'xhigh', expected: LEVEL_HIGH },
+    { name: 'company-next-model', effort: 'max', expected: LEVEL_HIGH },
+  ])(
+    'encodes $name with effort $effort when it declares non-xhigh supportEfforts',
+    ({ name, effort, expected }) => {
+      expect(encodedThinkingConfig(name, effort, { supportEfforts: EFFORTS_WITHOUT_XHIGH })).toEqual(expected);
+    },
+  );
+
+  it.each([
+    { supportEfforts: [] },
+    { supportEfforts: ['  '] },
+  ])('keeps budget encoding for company-next-model when supportEfforts has no non-empty item ($supportEfforts)', ({ supportEfforts }) => {
+    expect(encodedThinkingConfig('company-next-model', 'high', { supportEfforts })).toEqual(BUDGET_HIGH);
+  });
+
+  it.each([
+    { name: 'gemini-2.5-pro', effort: 'off', expected: BUDGET_OFF },
+    { name: 'gemini-2.5-pro', effort: 'low', expected: BUDGET_LOW },
+    { name: 'gemini-2.5-pro', effort: 'medium', expected: BUDGET_MEDIUM },
+    { name: 'gemini-2.5-pro', effort: 'high', expected: BUDGET_HIGH },
+    { name: 'gemini-2.5-pro', effort: 'xhigh', expected: BUDGET_HIGH },
+    { name: 'Gemini-2.5-Pro', effort: 'high', expected: BUDGET_HIGH },
+    { name: 'gemini-2.5-flash', effort: 'high', expected: BUDGET_HIGH },
+  ])(
+    'keeps budget encoding for legacy budget model $name with non-xhigh supportEfforts at effort $effort',
+    ({ name, effort, expected }) => {
+      expect(encodedThinkingConfig(name, effort, { supportEfforts: EFFORTS_WITHOUT_XHIGH })).toEqual(expected);
+    },
+  );
+
+  it('encodes xhigh as XHIGH for gemini-2.5-pro only when it declares xhigh', () => {
+    expect(encodedThinkingConfig('gemini-2.5-pro', 'xhigh', { supportEfforts: EFFORTS_WITH_XHIGH })).toEqual(LEVEL_XHIGH);
+  });
+
+  it.each([
+    { offEffort: 'minimal', expected: LEVEL_MINIMAL },
+    { offEffort: 'low', expected: { includeThoughts: false, thinkingLevel: 'LOW' } },
+    { offEffort: 'medium', expected: { includeThoughts: false, thinkingLevel: 'MEDIUM' } },
+    { offEffort: 'high', expected: { includeThoughts: false, thinkingLevel: 'HIGH' } },
+    { offEffort: ' LOW ', expected: { includeThoughts: false, thinkingLevel: 'LOW' } },
+  ])('encodes effort off using declared offEffort $offEffort', ({ offEffort, expected }) => {
+    expect(encodedThinkingConfig('gemini-3-pro-preview', 'off', { offEffort })).toEqual(expected);
+  });
+
+  it('prefers a declared offEffort over alwaysThinking when encoding effort off', () => {
+    expect(encodedThinkingConfig('gemini-4-carbon', 'off', { alwaysThinking: true, offEffort: 'low' })).toEqual({
+      includeThoughts: false,
+      thinkingLevel: 'LOW',
+    });
+  });
+
+  it.each(['gemini-3-pro-preview', 'company-next-model'])(
+    'rejects effort off with thinking-cannot-disable when alwaysThinking is true on %s',
+    (name) => {
+      expect(
+        encodedThinkingConfig(name, 'off', { alwaysThinking: true, supportEfforts: EFFORTS_WITHOUT_XHIGH }),
+      ).toEqual(CANNOT_DISABLE);
     },
   );
 });

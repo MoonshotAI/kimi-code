@@ -142,6 +142,8 @@ export interface CustomRegistryModelEntry {
   };
   readonly support_efforts?: readonly string[];
   readonly default_effort?: string;
+  readonly off_effort?: string;
+  readonly always_thinking?: boolean;
   readonly upgrade?: CustomRegistryModelUpgrade;
 }
 
@@ -244,6 +246,8 @@ function toModelEntry(value: unknown): CustomRegistryModelEntry | undefined {
     modalities?: { input?: readonly string[]; output?: readonly string[] };
     support_efforts?: readonly string[];
     default_effort?: string;
+    off_effort?: string;
+    always_thinking?: boolean;
     upgrade?: CustomRegistryModelUpgrade;
   } = { id };
 
@@ -275,6 +279,9 @@ function toModelEntry(value: unknown): CustomRegistryModelEntry | undefined {
   if (typeof defaultEffort === 'string' && defaultEffort.length > 0) {
     entry.default_effort = defaultEffort;
   }
+  const offEffort = nonEmptyString(value['off_effort']);
+  if (offEffort !== undefined) entry.off_effort = offEffort;
+  if (value['always_thinking'] === true) entry.always_thinking = true;
 
   const modalities = value['modalities'];
   if (isRecord(modalities)) {
@@ -414,9 +421,14 @@ export async function fetchCustomRegistry(
 export function capabilitiesFromCustomEntry(model: CustomRegistryModelEntry): string[] {
   const caps = new Set<string>();
   if (model.tool_call === true) caps.add('tool_use');
-  if (model.reasoning === true || (model.support_efforts?.length ?? 0) > 0) {
+  if (
+    model.reasoning === true ||
+    model.always_thinking === true ||
+    (model.support_efforts?.length ?? 0) > 0
+  ) {
     caps.add('thinking');
   }
+  if (model.always_thinking === true) caps.add('always_thinking');
   if (model.modalities?.input?.includes('image') === true) caps.add('image_in');
   if (model.modalities?.input?.includes('video') === true) caps.add('video_in');
   if (model.modalities?.output?.includes('image') === true) caps.add('image_out');
@@ -428,6 +440,7 @@ function hasRichCapabilityHints(model: CustomRegistryModelEntry): boolean {
   return (
     typeof model.tool_call === 'boolean' ||
     typeof model.reasoning === 'boolean' ||
+    model.always_thinking === true ||
     model.modalities !== undefined ||
     model.support_efforts !== undefined
   );
@@ -543,6 +556,7 @@ export function applyCustomRegistryProvider(
       maxOutputSize,
       supportEfforts: model.support_efforts,
       defaultEffort: model.default_effort,
+      offEffort: model.off_effort,
       upgrade:
         targetAlias === undefined || upgrade === undefined
           ? undefined
