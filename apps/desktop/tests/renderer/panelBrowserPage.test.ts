@@ -55,7 +55,12 @@ function browserHost(initial: Partial<BrowserState>) {
     browserCaptureScreenshot: vi.fn(async () => {}),
     browserSetFocusEmulation: vi.fn((_id: string, emulateFocus: boolean) => become({ emulateFocus })),
     browserClearData: vi.fn(() => become({ url: '', title: '' })),
-    browserTabCommand: vi.fn(async () => state),
+    browserTabCommand: vi.fn((req: { action: string }) => {
+      if (req.action === 'mute' || req.action === 'unmute') {
+        return become({ muted: req.action === 'mute' });
+      }
+      return Promise.resolve(state);
+    }),
     browserFocusChrome: vi.fn(async () => {}),
     browserSetOccluded: vi.fn(async () => {}),
     browserSetVisible: vi.fn(),
@@ -710,5 +715,30 @@ describe('pointing at something in the page', () => {
     await click(button(label));
     expect(annotation.beginPick.mock.calls).toEqual(begun);
     expect(annotation.cancelPick.mock.calls).toEqual(cancelled);
+  });
+});
+
+describe('toggling tab sound from the toolbar', () => {
+  it('stays disabled on an empty tab and toggles between muted and audible for an open page', async () => {
+    await open({ url: '', muted: true });
+    expect(button('Unmute tab').disabled).toBe(true);
+    cleanup();
+
+    await open({ url: GUIDE, muted: true });
+    expect(button('Unmute tab').disabled).toBe(false);
+
+    await click(button('Unmute tab'));
+    expect(host.browserTabCommand).toHaveBeenCalledExactlyOnceWith({
+      browserId: 'page',
+      action: 'unmute',
+    });
+    expect(button('Mute tab').disabled).toBe(false);
+
+    await click(button('Mute tab'));
+    expect(host.browserTabCommand).toHaveBeenLastCalledWith({
+      browserId: 'page',
+      action: 'mute',
+    });
+    expect(button('Unmute tab').disabled).toBe(false);
   });
 });

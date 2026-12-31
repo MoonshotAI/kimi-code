@@ -48,6 +48,16 @@ it('installs released product data with relocated paths and keeps expected snaps
   expect(expected).toContain(JSON.stringify(home.dataDir).slice(1, -1));
 });
 
+it('writes a Windows path into recorded tool arguments so that they stay valid JSON', async () => {
+  const corpus = await releasedCorpus('2.10.2');
+  const home = await createTestHome('released-corpus-windows');
+  onTestFinished(() => home.remove());
+  const dataDir = String.raw`D:\a\_temp\kimi-code-home`;
+  const requests = JSON.parse(await installedCorpusText(corpus, 'expected/last-sent.json', { ...home, dataDir })) as { calls?: { arguments: string }[] }[];
+  const paths = requests.flatMap((message) => message.calls ?? []).map((sent) => (JSON.parse(sent.arguments) as { path?: string }).path ?? '');
+  expect(paths.filter((path) => path.startsWith(dataDir))).toHaveLength(1);
+});
+
 it('names the installed project after its folder, as the product did when it wrote the session', async () => {
   for (const corpus of await releasedCorpora()) {
     const home = await createTestHome('released-corpus-name');

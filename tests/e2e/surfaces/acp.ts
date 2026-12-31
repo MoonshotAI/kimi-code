@@ -40,6 +40,7 @@ import { FAKE_PROVIDER_DEFAULTS } from '@moonshot-ai/testkit/model';
 
 import type { DriverEvidence } from '../support/record-data';
 import { recordMode, REPLAY_TYPES, WireRecorder, type Recording } from '../support/replay';
+import { turnsProblem, type ShownMessage, type ShownTurn } from '../support/shown-turns';
 import { quote, TOOL_STATUS_WORDS } from '../support/steps';
 import {
   APPROVAL_PENDING,
@@ -70,7 +71,9 @@ import {
   type PermissionMode,
   type PlanModeState,
   type ReopenState,
+  type RetryingOptions,
   type SurfaceDriver,
+  type SwitchOptions,
   StartupFailure,
   type EditorMcpServer,
   type SurfaceLaunch,
@@ -92,6 +95,7 @@ const DEFAULT_WINDOW = FAKE_PROVIDER_DEFAULTS.maxContextSize;
 
 const IMAGE_TYPES: Readonly<Record<string, string>> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 const EDITOR_NAME = 'e2e-editor';
+const NEVER_ASKS_BEFORE_A_SWITCH = 'kimi acp changes the model and the thinking effort an editor sets without asking.';
 const HISTORY_UPDATES: ReadonlySet<SessionUpdate['sessionUpdate']> = new Set(['user_message_chunk', 'agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update']);
 const WIRE_LOG_LINES = 4000;
 const RECENT_WIRE_LINES = 20;
@@ -349,6 +353,13 @@ const ACP_WAIT_STATUS: { readonly [O in WaitOutcome]: string } = { finished: 'co
 
 export function repliesOf(updates: readonly SessionUpdate[]): string[] {
   return entriesOf(updates).flatMap((entry) => (entry.kind === 'reply' ? [entry.text] : []));
+}
+
+function shownMessagesOf(updates: readonly SessionUpdate[]): ShownMessage[] {
+  return updates.flatMap((update): ShownMessage[] => {
+    if ((update.sessionUpdate !== 'user_message_chunk' && update.sessionUpdate !== 'agent_message_chunk') || update.content.type !== 'text') return [];
+    return [{ from: update.sessionUpdate === 'user_message_chunk' ? 'user' : 'model', text: update.content.text }];
+  });
 }
 
 export function userTextsOf(updates: readonly SessionUpdate[]): string[] {
@@ -918,7 +929,8 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     }
   }
 
-  async switchModel(name: string): Promise<void> {
+  async switchModel(name: string, options?: SwitchOptions): Promise<void> {
+    if (options !== undefined) throw new Error(`switchModel() cannot answer a question: ${NEVER_ASKS_BEFORE_A_SWITCH}`);
     this.assertIdle('switchModel()');
     await this.pickModel('switchModel()', name);
   }
@@ -944,7 +956,8 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     await this.setConfigOption(verb, option, choice.value);
   }
 
-  async setThinkingEffort(effort: string): Promise<void> {
+  async setThinkingEffort(effort: string, options?: SwitchOptions<'continue' | 'cancel'>): Promise<void> {
+    if (options !== undefined) throw new Error(`setThinkingEffort() cannot answer a question: ${NEVER_ASKS_BEFORE_A_SWITCH}`);
     this.assertIdle('setThinkingEffort()');
     const option = await this.configOption('setThinkingEffort()', THINKING_OPTION);
     const offered = choicesOf(option);
@@ -1176,13 +1189,15 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     ));
   }
 
-  async openSession(title: string): Promise<void> {
+  async openSession(title: string, turns?: readonly ShownTurn[]): Promise<void> {
     const target = await this.otherListedSession('openSession()', title);
     await this.load(target.sessionId);
     await this.wait('the agent to send every session/update it announced', () => (this.decodedUpdates >= this.receivedUpdates ? true : undefined));
     if (!userTextsOf(this.updates).some((text) => text.trim() === firstPromptOf(title))) {
       throw new Error(`openSession() loaded session ${target.sessionId}, but its replay shows no user message ${JSON.stringify(title)}:\n${this.conversation().join('\n')}\n${this.describe()}`);
     }
+    const problem = turns === undefined ? undefined : turnsProblem(shownMessagesOf(this.updates), turns);
+    if (problem !== undefined) throw new Error(`openSession() loaded session ${target.sessionId} and read its replay: ${problem}.\n${this.describe()}`);
   }
 
   async openBrokenSession(title: string, problem: string): Promise<void> {
@@ -1295,13 +1310,15 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     }
   }
 
-  async expectRetrying(attempt: number): Promise<void> {
+  async expectRetrying(attempt: number, options: RetryingOptions = {}): Promise<void> {
     const wanted = `retrying (attempt ${attempt})`;
     const seen = (): string[] => this.updates.slice(this.turn?.updates ?? 0).flatMap((update) => [...JSON.stringify(update).matchAll(/retrying \(attempt \d+\)/g)].map((match) => match[0]));
     const outcome = await this.wait(`the editor to hear that the model is retried as attempt ${attempt}`, () => {
+      if (options.still === true && this.turn?.done === true) return 'ended' as const;
       if (seen().includes(wanted)) return 'shown' as const;
       return this.turn?.done === true ? ('over' as const) : undefined;
     });
+    if (outcome === 'ended') throw new Error(`expectRetrying() wanted the editor to be told about attempt ${attempt} while the turn runs, but the turn ended without it.\n${this.describe()}`);
     if (outcome === 'over') throw new Error(`expectRetrying() wanted the editor to hear about attempt ${attempt}, but the turn ended after ${seen().length === 0 ? 'no retry notice' : JSON.stringify(seen())}.\n${this.describe()}`);
   }
 

@@ -56,5 +56,5 @@ export function useSmoothScroll(container: Ref<HTMLElement | undefined>) {
   }
 
   onBeforeUnmount(stop);
-  return { scrollTo, stop, isScrollKey: (event: KeyboardEvent): boolean => SCROLL_KEYS.has(event.key) };
+  return { scrollTo, stop, isRunning: (): boolean => raf !== 0, isScrollKey: (event: KeyboardEvent): boolean => SCROLL_KEYS.has(event.key) };
 }

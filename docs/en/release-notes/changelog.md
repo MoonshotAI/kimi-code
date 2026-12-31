@@ -6,6 +6,30 @@ outline: 2
 
 This page documents the changes in each Kimi Code CLI release.
 
+## 2.12.0 (2026-12-30)
+
+### Features
+
+- Add a Chinese interface to the terminal UI, selectable under `Language` in `/settings`
+- Enable prompt prediction by default in the terminal UI
+
+### Polish
+
+- Show an input box while the fullscreen terminal UI is loading and keep what is typed into it
+- Read images and videos with `Read` in new sessions; update permission rules and hook matchers targeting `ReadMediaFile` to target `Read`
+- Switch session lock takeover to cooperative handoff requests, with confirmation before ending another instance's background tasks
+- Stop reloading `tui.toml` and plugins with `/reload`; use `/reload-tui` and `/plugins reload` instead
+- Stop processes started with `&` or `nohup` when a session closes or Kimi Code exits on macOS and Linux
+
+### Bug Fixes
+
+- Fix `/compact` finishing before compaction completes or ignoring cancellation in editors using `kimi acp`
+- Fix stuck tool cards, missing context usage, or outdated messages after reopening sessions in editors using `kimi acp`
+- Fix errors reporting only "Internal error" and missing permission configuration or MCP connection warnings in editors using `kimi acp`
+- Fix `/undo` in the terminal removing more conversation than the selected prompt
+- Fix multiple Windows compatibility issues across updates, shell command execution and stopping, paths, and concurrent sign-in
+- Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries
+
 ## 2.11.1 (2026-12-27)
 
 ### Polish

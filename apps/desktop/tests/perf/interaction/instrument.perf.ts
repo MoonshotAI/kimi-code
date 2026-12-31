@@ -83,13 +83,16 @@ it('counts the blocking card and waits for a usable send button even with an edi
   }
 });
 
-it('requires both changed lines to be readable together in the open panel', async () => {
+it.each([
+  { panel: 'current', names: { row: 'cdl-row', sign: 'cdl-marker', text: 'cdl-code' }, minus: '−' },
+  { panel: 'reference', names: { row: 'hl-row', sign: 'hl-sign', text: 'hl-text' }, minus: '-' },
+])('requires both changed lines to be readable together in the open panel of the $panel build', async ({ names, minus }) => {
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();
     const lines = { previous: 'Price before', changed: 'Price after' };
-    const removed = '<div class="hl-row"><span class="hl-sign">-</span><span class="hl-text">Price before</span></div>';
-    const added = '<div class="hl-row"><span class="hl-sign">+</span><span class="hl-text">Price after</span></div>';
+    const removed = `<div class="${names.row}"><span class="${names.sign}">${minus}</span><span class="${names.text}">Price before</span></div>`;
+    const added = `<div class="${names.row}"><span class="${names.sign}">+</span><span class="${names.text}">Price after</span></div>`;
     await page.setContent(`<div data-panel-content>${removed}</div><div data-panel-content>${added}</div>`);
     expect(await page.evaluate(codingVisible, lines)).toBe(false);
     await page.setContent(`<div data-panel-content>${removed}${added}</div><div id="cover" style="position:fixed;inset:0"></div>`);
@@ -101,9 +104,9 @@ it('requires both changed lines to be readable together in the open panel', asyn
     await panel.evaluate(el => { el.style.opacity = '1'; });
     expect(await page.evaluate(codingVisible, { previous: lines.changed, changed: lines.previous })).toBe(false);
     expect(await page.evaluate(codingVisible, lines)).toBe(true);
-    await page.locator('.hl-text').last().evaluate(el => { el.innerHTML = 'Price <span hidden>after</span>'; });
+    await page.locator(`.${names.text}`).last().evaluate(el => { el.innerHTML = 'Price <span hidden>after</span>'; });
     expect(await page.evaluate(codingVisible, lines)).toBe(false);
-    await page.locator('.hl-text').last().evaluate(el => {
+    await page.locator(`.${names.text}`).last().evaluate(el => {
       el.textContent = 'Price after';
       el.style.cssText = 'display:inline-block;width:10px;overflow:hidden;white-space:nowrap';
     });

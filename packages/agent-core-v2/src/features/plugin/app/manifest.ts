@@ -32,12 +32,15 @@ import {
   PluginContributedSessionCardSchema,
   PluginMainEntrySchema,
   PluginPermissionsSchema,
+  PluginSelectionActionInputSchema,
   PluginTrustLevelSchema,
   PluginUiSettingsArraySchema,
   type PluginContributedMarketplace,
   type PluginContributedPage,
   type PluginContributedPanel,
+  type PluginContributedSelectionAction,
   type PluginContributedSessionCard,
+  type PluginSelectionActionInput,
   type PluginTrustLevel,
   type PluginUiManifest,
   type PluginUiPermissions,
@@ -116,6 +119,7 @@ const PluginManifestFileBaseSchema = z.object({
   pages: z.array(PluginContributedPageSchema).optional(),
   panels: z.array(PluginContributedPanelSchema).optional(),
   sessionCards: z.array(PluginContributedSessionCardSchema).optional(),
+  selectionActions: z.array(PluginSelectionActionInputSchema).max(4).optional(),
   marketplaces: z.array(PluginContributedMarketplaceSchema).optional(),
   settings: PluginUiSettingsArraySchema.optional(),
   permissions: PluginPermissionsSchema.optional(),
@@ -176,6 +180,7 @@ const TOP_LEVEL_UI_KEYS = [
   'pages',
   'panels',
   'sessionCards',
+  'selectionActions',
   'marketplaces',
   'settings',
   'permissions',
@@ -366,6 +371,7 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
         )
       : undefined;
   const icon = topLevelIcon ?? interfaceIconUrl;
+  const inlineSelectionActionLocales: Record<string, Record<string, string>> = {};
   const ui = await readExtensionManifest({
     pluginRoot,
     raw,
@@ -374,6 +380,7 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
     icon,
     trustLevel,
     diagnostics,
+    inlineSelectionActionLocales,
   });
   const mergedInterface =
     displayName !== undefined || interfaceIconUrl !== undefined
@@ -414,6 +421,7 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
     pages: ui?.pages,
     panels: ui?.panels,
     sessionCards: ui?.sessionCards,
+    selectionActions: ui?.selectionActions,
     settings: ui?.settings,
     permissions: ui?.permissions,
     trustLevel,
@@ -421,12 +429,16 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
   };
 
   const localesRef = readLocalesField(raw, manifest, diagnostics);
-  const interfaceLocales = await readInterfaceLocales(
+  const fileLocales = await readInterfaceLocales(
     pluginRoot,
     localesRef,
     diagnostics,
     manifest.ui !== undefined || localesRef?.field === 'locales',
   );
+  const interfaceLocales =
+    ui !== undefined
+      ? mergeInlineSelectionActionLocales(fileLocales, inlineSelectionActionLocales)
+      : fileLocales;
   return { manifest, interfaceLocales, manifestKind, manifestPath, shadowedManifestPath, diagnostics };
 }
 
@@ -695,6 +707,7 @@ async function readExtensionManifest(input: {
   readonly icon?: string;
   readonly trustLevel: PluginTrustLevel;
   readonly diagnostics: PluginDiagnostic[];
+  readonly inlineSelectionActionLocales?: Record<string, Record<string, string>>;
 }): Promise<PluginUiManifest | undefined> {
   const { pluginRoot, raw, diagnostics } = input;
   const hasTopLevelExtension = TOP_LEVEL_UI_KEYS.some((key) => raw[key] !== undefined);
@@ -759,6 +772,13 @@ async function readExtensionManifest(input: {
     diagnostics,
   );
   if (!cardsRes.ok || !validateUniqueIds('sessionCards', cardsRes.value, diagnostics)) {
+    return undefined;
+  }
+
+  const selectionActionsRes = parseTopLevelField<readonly PluginSelectionActionInput[]>(raw, 'selectionActions', z.array(PluginSelectionActionInputSchema).max(4), diagnostics);
+  if (!selectionActionsRes.ok || !validateUniqueIds('selectionActions', selectionActionsRes.value, diagnostics)) return undefined;
+  if ((selectionActionsRes.value?.length ?? 0) > 0 && entryResolved === undefined) {
+    diagnostics.push({ severity: 'error', message: '"selectionActions" requires "main"' });
     return undefined;
   }
 
@@ -844,6 +864,26 @@ async function readExtensionManifest(input: {
     }
   }
 
+  let normalizedSelectionActions: PluginContributedSelectionAction[] | undefined;
+  if (selectionActionsRes.value !== undefined) {
+    normalizedSelectionActions = [];
+    for (const [index, action] of selectionActionsRes.value.entries()) {
+      const effectiveIcon =
+        action.icon !== undefined
+          ? await readSelectionActionIcon(pluginRoot, action.icon, diagnostics, `selectionActions[${index}].icon`)
+          : (input.icon ?? 'plugin');
+      if (effectiveIcon === undefined) return undefined;
+      if (typeof action.title !== 'string' && input.inlineSelectionActionLocales !== undefined) {
+        for (const [loc, val] of Object.entries(action.title)) (input.inlineSelectionActionLocales[loc] ??= {})[action.id] = val;
+      }
+      const title =
+        typeof action.title === 'string'
+          ? action.title
+          : (action.title['en'] ?? action.title['en-US'] ?? action.title['zh-CN'] ?? Object.values(action.title)[0] ?? action.id);
+      normalizedSelectionActions.push({ id: action.id, title, icon: effectiveIcon });
+    }
+  }
+
   return {
     ...(input.apiVersion !== undefined ? { apiVersion: input.apiVersion } : {}),
     ...(entryResolved !== undefined
@@ -858,6 +898,9 @@ async function readExtensionManifest(input: {
     ...(normalizedPages !== undefined ? { pages: normalizedPages } : {}),
     ...(normalizedPanels !== undefined ? { panels: normalizedPanels } : {}),
     ...(cardsRes.value !== undefined ? { sessionCards: [...cardsRes.value] } : {}),
+    ...(normalizedSelectionActions !== undefined
+      ? { selectionActions: normalizedSelectionActions }
+      : {}),
     ...(marketplacesRes.value !== undefined ? { marketplaces: [...marketplacesRes.value] } : {}),
     ...(settingsRes.value !== undefined ? { settings: [...settingsRes.value] } : {}),
     ...(permissions !== undefined ? { permissions } : {}),
@@ -1562,10 +1605,32 @@ function readUiLocaleOverrides(raw: Record<string, unknown>): PluginUiLocaleOver
     pages: readTitleOverrides(raw['pages']),
     panels: readTitleOverrides(raw['panels']),
     sessionCards: readTitleOverrides(raw['sessionCards']),
+    selectionActions: readTitleOverrides(raw['selectionActions']),
     marketplaces: readTitleOverrides(raw['marketplaces']),
     settings: readSettingOverrides(raw['settings']),
   };
   return Object.values(out).some((value) => value !== undefined) ? out : undefined;
+}
+
+async function readSelectionActionIcon(pluginRoot: string, rawIcon: string, diagnostics: PluginDiagnostic[], field: string): Promise<string | undefined> {
+  const trimmed = rawIcon.trim();
+  if (trimmed.startsWith('./') || isBareRelativeIconPath(trimmed)) {
+    if (!/\.(?:svg|png|webp)$/i.test(trimmed)) { diagnostics.push({ severity: 'error', message: `"${field}" must use .svg, .png, or .webp (${trimmed})` }); return undefined; }
+    const resolved = await readIconField(pluginRoot, trimmed, diagnostics, field);
+    if (resolved === undefined) diagnostics.push({ severity: 'error', message: `Invalid "${field}" (${trimmed})` });
+    return resolved;
+  }
+  if (BUILTIN_ICON_NAME_RE.test(trimmed)) return trimmed;
+  diagnostics.push({ severity: 'error', message: `"${field}" must be "./*.svg|png|webp" or a builtin icon name (${trimmed})` });
+  return undefined;
+}
+
+function mergeInlineSelectionActionLocales(base: Readonly<Record<string, PluginLocaleEntry>> | undefined, inline: Readonly<Record<string, Readonly<Record<string, string>>>>): Readonly<Record<string, PluginLocaleEntry>> | undefined {
+  const keys = Object.keys(inline);
+  if (keys.length === 0) return base;
+  const out: Record<string, PluginLocaleEntry> = { ...base };
+  for (const loc of keys) out[loc] = { ...out[loc], ui: { ...out[loc]?.ui, selectionActions: { ...inline[loc], ...out[loc]?.ui?.selectionActions } } };
+  return out;
 }
 
 function readTitleOverrides(raw: unknown): Readonly<Record<string, string>> | undefined {

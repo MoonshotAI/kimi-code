@@ -1,6 +1,6 @@
 import { bash, edit, say } from '@moonshot-ai/testkit/model';
 
-import { expect, scenario } from '../../support/scenario';
+import { approveRepositoryEdit, expect, scenario } from '../../support/scenario';
 
 scenario(
   'edits a file and runs a command as usual after the user restarts the product twice',
@@ -16,8 +16,7 @@ scenario(
     await product.expectTranscript('Get ready to update the notes.');
 
     await product.send('Mark the notes final and record the status.');
-    await product.expectApproval({ name: 'Edit', target: 'notes.txt' });
-    await product.approve();
+    await approveRepositoryEdit(product, { name: 'Edit', target: 'notes.txt' });
     await product.expectApproval({ name: 'Bash', target: command });
     await product.approve();
     await product.waitIdle();

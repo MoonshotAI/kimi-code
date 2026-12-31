@@ -14,7 +14,6 @@ selfTest('removeAttachment', {
   positive: {
     'takes the only image out of the message input, so the next message goes without it': {
       workspace: FILES,
-      provider: { capabilities: ['image_in'] },
       run: async ({ product, model }) => {
         model.script(say('No picture came.'));
         await product.addAttachment('shots/red.png');
@@ -29,7 +28,6 @@ selfTest('removeAttachment', {
   negative: {
     'fails for an image that is not in the message input, also after it was taken away once': {
       workspace: FILES,
-      provider: { capabilities: ['image_in'] },
       run: async ({ product, model }) => {
         await expect(product.removeAttachment('shots/red.png')).rejects.toThrow('needs "red.png" in the message input once, but found it 0 times');
         await product.addAttachment('shots/blue.png');

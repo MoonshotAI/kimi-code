@@ -203,15 +203,15 @@ export interface Loop {
    */
   cancel(promptId: string): LoopAck<'prompt.canceled'> | undefined;
   /**
-   * Withdraws the pending input carrying `promptId` from an active turn that
-   * has not yet emitted `turn.started` (the `turn.starting` hook window),
-   * emits `prompt.canceled` with `startingTurnId`, and aborts the turn so it
-   * retracts quietly without re-queueing the withdrawn input. Announced turns
-   * and resume turns are left untouched.
+   * Withdraws the pending input carrying `promptId` from an active turn still in
+   * `turn.starting`, emits `prompt.canceled`, and aborts the turn so it emits
+   * `turn.ended` (aborted) without `message.appended`, restoring any remaining
+   * non-withdrawn pending inputs to the inboxes. Turns past `turn.starting` and
+   * resume turns are left untouched.
    *
    * Returns `{ type: 'prompt.canceled', promptId, canceled: false }` without
-   * emitting an event when no unannounced starting turn holds `promptId`, and
-   * `undefined` once the loop is closed.
+   * emitting an event when no starting turn holds `promptId`, and `undefined`
+   * once the loop is closed.
    */
   cancelStarting(promptId: string, reason?: unknown): LoopAck<'prompt.canceled'> | undefined;
   abort(reason?: unknown, options?: { readonly continue?: boolean }): void;

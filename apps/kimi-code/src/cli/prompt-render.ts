@@ -1,3 +1,5 @@
+import { formatStepRetryDetail, formatStepRetryLabel } from '#/tui/utils/step-retry';
+
 import type { PromptOutputFormat } from './options';
 
 interface HookResultEventLike {
@@ -74,11 +76,19 @@ interface PromptJsonRetryMetaMessage {
   status_code?: number;
 }
 
+type PromptJsonLine =
+  | PromptJsonAssistantMessage
+  | PromptJsonToolMessage
+  | PromptJsonRetryMetaMessage;
+
 export class PromptTranscriptWriter implements PromptTurnWriter {
   private readonly assistantWriter: PromptBlockWriter;
   private readonly thinkingWriter: PromptBlockWriter;
 
-  constructor(stdout: PromptOutput, stderr: PromptOutput) {
+  constructor(
+    stdout: PromptOutput,
+    private readonly stderr: PromptOutput,
+  ) {
     this.assistantWriter = new PromptBlockWriter(stdout);
     this.thinkingWriter = new PromptBlockWriter(stderr);
   }
@@ -105,7 +115,12 @@ export class PromptTranscriptWriter implements PromptTurnWriter {
 
   writeToolResult(): void {}
 
-  writeRetrying(): void {}
+  writeRetrying(event: RetryingEventLike): void {
+    this.thinkingWriter.finish();
+    this.assistantWriter.finish();
+    const retry = { ...event, phase: 'backoff' } as const;
+    this.stderr.write(`${formatStepRetryLabel(retry)} · ${formatStepRetryDetail(retry)}\n`);
+  }
 
   flushAssistant(): void {
     this.assistantWriter.finish();
@@ -122,6 +137,9 @@ export class PromptTranscriptWriter implements PromptTurnWriter {
 export class PromptJsonWriter implements PromptTurnWriter {
   private assistantText = '';
   private readonly toolCalls: PromptJsonToolCall[] = [];
+  private readonly writtenCallIds = new Set<string>();
+  private replyEnded = false;
+  private readonly linesAfterReply: PromptJsonLine[] = [];
 
   constructor(private readonly stdout: PromptOutput) {}
 
@@ -130,7 +148,7 @@ export class PromptJsonWriter implements PromptTurnWriter {
   }
 
   writeHookResult(event: HookResultEventLike): void {
-    this.flushAssistant();
+    if (this.replyEnded) this.flushAssistant();
     this.writeJsonLine({
       role: 'assistant',
       content: formatHookResultPlain(event),
@@ -140,6 +158,8 @@ export class PromptJsonWriter implements PromptTurnWriter {
   writeThinkingDelta(): void {}
 
   writeToolCall(toolCallId: string, name: string, args: unknown): void {
+    if (this.writtenCallIds.has(toolCallId)) return;
+    this.replyEnded = true;
     const existing = this.toolCalls.find((toolCall) => toolCall.id === toolCallId);
     if (existing !== undefined) {
       existing.function.name = name;
@@ -171,8 +191,8 @@ export class PromptJsonWriter implements PromptTurnWriter {
   }
 
   writeToolResult(toolCallId: string, output: unknown): void {
-    this.flushAssistant();
-    this.writeJsonLine({
+    if (this.replyEnded) this.flushAssistant();
+    this.writeAfterReply({
       role: 'tool',
       tool_call_id: toolCallId,
       content: stringifyToolOutput(output),
@@ -195,12 +215,13 @@ export class PromptJsonWriter implements PromptTurnWriter {
   }
 
   flushAssistant(): void {
-    if (this.assistantText.length === 0 && this.toolCalls.length === 0) return;
+    if (!this.hasUnwrittenReply()) return;
     const message: PromptJsonAssistantMessage = {
       role: 'assistant',
       content: this.assistantText.length > 0 ? this.assistantText : undefined,
       tool_calls: this.toolCalls.length > 0 ? [...this.toolCalls] : undefined,
     };
+    for (const { id } of this.toolCalls) this.writtenCallIds.add(id);
     this.writeJsonLine(message);
     this.discardAssistant();
   }
@@ -208,10 +229,21 @@ export class PromptJsonWriter implements PromptTurnWriter {
   discardAssistant(): void {
     this.assistantText = '';
     this.toolCalls.length = 0;
+    this.replyEnded = false;
+    for (const line of this.linesAfterReply.splice(0)) this.writeJsonLine(line);
   }
 
   finish(): void {
     this.flushAssistant();
+  }
+
+  private hasUnwrittenReply(): boolean {
+    return this.assistantText.length > 0 || this.toolCalls.length > 0;
+  }
+
+  private writeAfterReply(line: PromptJsonLine): void {
+    if (this.hasUnwrittenReply()) this.linesAfterReply.push(line);
+    else this.writeJsonLine(line);
   }
 
   private findOrCreateToolCall(toolCallId: string, name: string): PromptJsonToolCall {
@@ -229,9 +261,7 @@ export class PromptJsonWriter implements PromptTurnWriter {
     return toolCall;
   }
 
-  private writeJsonLine(
-    message: PromptJsonAssistantMessage | PromptJsonToolMessage | PromptJsonRetryMetaMessage,
-  ): void {
+  private writeJsonLine(message: PromptJsonLine): void {
     this.stdout.write(`${JSON.stringify(message)}\n`);
   }
 }

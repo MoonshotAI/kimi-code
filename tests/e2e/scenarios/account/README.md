@@ -8,7 +8,7 @@
 
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
-| `signs-in-and-chats-with-the-account-model` | 新安装登录之后发消息，请求用的是账号给的模型和这次登录发的令牌；重启后不用再登录，接着聊，历史还在 | #6012 | 契约：请求里的模型名是账号目录里的那个，所有模型请求只带这次登录的令牌，整个场景只登录一次。现状：各面的登录入口不同（TUI 是 `/login`，Desktop 和 Web 是首次启动的欢迎向导，ACP 是编辑器在 `kimi acp` 回 authRequired 之后跑它给的终端登录）。造景：替身的模型名 `kimi-testkit`、昵称、验证码 `TESTKIT-N`；场景关掉了自动标题（见 `tests/e2e/support/scenario.ts` 里的 `NO_AUTO_TITLES`） |
+| `signs-in-and-chats-with-the-account-model` | 新安装登录之后发消息，请求用的是账号给的模型和这次登录发的令牌；重启后不用再登录，接着聊，历史还在 | #6012 | 契约：请求里的模型名是账号目录里的那个，所有模型请求只带这次登录的令牌，整个场景只登录一次。现状：各面的登录入口不同（TUI 是 `/login`，Desktop 和 Web 是首次启动的欢迎向导，ACP 是编辑器在 `kimi acp` 回 authRequired 之后跑它给的终端登录）。造景：账号只给一个模型 `k3.2-flash`、昵称、验证码 `TESTKIT-N`；场景关掉了自动标题（见 `tests/e2e/support/scenario.ts` 里的 `NO_AUTO_TITLES`） |
 | `refreshes-an-expired-access-token` | 账号不再接受旧令牌时，产品自己用刷新令牌换一个新令牌，把这条消息答完，不让用户重新登录 | #6012 | 契约：只登录一次、刷新一次并换到新令牌、最后一个模型请求带的是新令牌。造景：`kimi.expireAccessToken()` 让替身拒绝当前令牌 |
 | `signs-out-and-back-in-and-keeps-the-conversation` | 用户退出再登录，接着原来的对话问：模型收到前面那条消息，用的是第二次登录发的令牌 | #6012 | 契约：第二个请求里有第一条用户消息；两次登录都成功；模型请求先后用的是两次登录各自的令牌，退出之后不再用旧令牌。现状：ACP 不跑，见「不在这里」第一条 |
 | `reports-a-declined-sign-in-and-signs-in-on-the-next-try` | 用户在验证页上拒绝登录，产品明确说登录被取消（不是笼统的失败），不拿任何令牌去找模型；用户再登录一次就成功，接着聊 | #6012 只走了登录成功，这里补上被拒和取消；旅程 J1（`feature-map/journeys.json`） | 契约：替身记下的两次登录是「拒绝、成功」；拒绝之后没有模型请求；之后的模型请求只带第二次登录的令牌、用账号的模型。现状：各面说「取消」的文字不同（TUI 是 `✗ Login cancelled.` 加 `Error: Login cancelled: …`，Desktop 和 Web 是 `Sign-in cancelled` 并留下 `Retry`，ACP 是 `kimi acp --login` 非零退出、stderr 含 `Login cancelled`）。造景：`kimi.declineNextSignIn()` |

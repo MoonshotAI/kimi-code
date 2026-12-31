@@ -1,6 +1,6 @@
 import { say } from '@moonshot-ai/testkit/model';
 
-import { expect, publishPlugin, selfTest } from '../support/scenario';
+import { expect, publishPlugin, selfTest, usableTools } from '../support/scenario';
 
 const PING = { name: 'ping', description: 'Check the issue tracker.', inputSchema: { properties: {}, required: [] }, reply: 'pong from the issue tracker' };
 const TRACKER_KIT = {
@@ -24,7 +24,7 @@ selfTest('closeAuthorizationPage', {
         await product.send('What can the tracker do?');
         await product.waitIdle();
         await product.expectReply('Not connected yet.');
-        expect(model.requests('main')[0]?.tools.filter((tool) => tool.includes('tracker'))).toEqual(['mcp__plugin-tracker-kit_tracker__authenticate']);
+        expect(usableTools(model.requests('main')[0]!).filter((tool) => tool.includes('tracker'))).toEqual(['mcp__plugin-tracker-kit_tracker__authenticate']);
       },
     },
   },

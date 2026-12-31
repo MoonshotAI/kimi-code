@@ -576,18 +576,30 @@ describe('session skills routing', () => {
     const envelope = {
       id: 'message-1',
       providerMessageId: 'provider-1',
-      name: 'named',
       origin: { kind: 'user' },
       isError: false,
       partial: false,
-      toolCallDisplays: {},
       note: '',
       usage: { inputOther: 1, output: 2, inputCacheRead: 3, inputCacheCreation: 4 },
       llmTiming: { llmFirstTokenLatencyMs: 5, llmStreamDurationMs: 6 },
       durationMs: 0,
     };
     channel.results.set('agentContextMemoryService.get', [
-      { role: 'user', content: [{ type: 'text', text: 'hello' }], ...envelope },
+      {
+        role: 'user',
+        content: [{ type: 'text', text: 'hello' }],
+        attributes: {
+          promptId: 'message-1',
+          messageId: 'provider-1',
+          origin: { kind: 'user' },
+          isError: false,
+          partial: false,
+          note: '',
+          usage: { inputOther: 1, output: 2, inputCacheRead: 3, inputCacheCreation: 4 },
+          llmTiming: { llmFirstTokenLatencyMs: 5, llmStreamDurationMs: 6 },
+          durationMs: 0,
+        },
+      },
     ]);
     await expect(agent.getContext()).resolves.toStrictEqual({
       history: [
@@ -893,20 +905,27 @@ describe('event hub', () => {
       errors.push(error);
     });
 
-    agent.events.on('tool.call.delta', (event) => seen.delta.push(event));
+    agent.events.on('agent.loop.event', (envelope) => {
+      if (envelope.event.type === 'llm.delta.part' && envelope.event.part.type === 'tool_call_part') {
+        seen.delta.push(envelope);
+      } else if (envelope.event.type === 'turn.ended') {
+        seen.turnEnded.push(envelope);
+      } else if (envelope.event.type === 'llm.retry') {
+        seen.retrying.push(envelope);
+      }
+    });
     agent.events.on('tool.updated', (event) => seen.progress.push(event));
     agent.events.on('compaction.started', (event) => seen.started.push(event));
     agent.events.on('compaction.blocked', (event) => seen.blocked.push(event));
     agent.events.on('compaction.cancelled', (event) => seen.cancelled.push(event));
     agent.events.on('compaction.completed', (event) => seen.completed.push(event));
-    agent.events.on('turn.ended', (event) => seen.turnEnded.push(event));
-    agent.events.on('turn.step.retrying', (event) => seen.retrying.push(event));
 
     expect(channel.subscriptions).toHaveLength(1);
     expect(channel.subscriptions[0]?.scope).toEqual({ sessionId: 's1', agentId: 'main' });
     expect(channel.subscriptions[0]?.source).toEqual({ kind: 'stream', name: 'events' });
 
-    const delta = { type: 'tool.call.delta', turnId: 1, toolCallId: 'tc1', name: 'Bash', argumentsPart: '{"command":' };
+    const deltaPart = { type: 'llm.delta.part', turnId: 1, step: 1, block: 0, part: { type: 'tool_call_part', toolCallId: 'tc1', index: 0, argumentsPart: '{"command":' } };
+    const delta = { type: 'agent.loop.event', agentId: 'main', time: 10, event: deltaPart };
     const progress = {
       type: 'tool.updated',
       turnId: 1,
@@ -925,26 +944,42 @@ describe('event hub', () => {
       result: { summary: 's', compactedCount: 3, tokensBefore: 100, tokensAfter: 40 },
     };
     const retrying = {
-      type: 'turn.step.retrying',
-      turnId: 1,
-      step: 1,
-      failedAttempt: 1,
-      nextAttempt: 2,
-      maxAttempts: 10,
-      delayMs: 500,
-      errorName: 'rate_limit',
-      errorMessage: 'Try again.',
-      statusCode: 429,
+      type: 'agent.loop.event',
+      agentId: 'main',
+      time: 11,
+      event: {
+        type: 'llm.retry',
+        turnId: 1,
+        step: 1,
+        failedAttempt: 1,
+        nextAttempt: 2,
+        maxAttempts: 10,
+        delayMs: 500,
+        reason: 'error',
+        error: { name: 'rate_limit', message: 'Try again.', statusCode: 429 },
+      },
     };
+    const ended = (turnId: number, time: number, continuation?: string) => ({
+      type: 'agent.loop.event',
+      agentId: 'main',
+      time,
+      event: {
+        type: 'turn.ended',
+        turnId,
+        outcome: { type: 'done' },
+        promptIds: [],
+        ...(continuation === undefined ? {} : { continuation }),
+      },
+    });
     channel.emit(0, delta);
     channel.emit(0, progress);
     channel.emit(0, started);
     channel.emit(0, blocked);
     channel.emit(0, cancelled);
     channel.emit(0, completed);
-    channel.emit(0, { type: 'turn.ended', turnId: 1, reason: 'completed', time: 1 });
-    channel.emit(0, { type: 'turn.ended', turnId: 1, reason: 'completed', continuation: 'background', time: 2 });
-    channel.emit(0, { type: 'turn.ended', turnId: 2, reason: 'completed', continuation: 'none', time: 3 });
+    channel.emit(0, ended(1, 1));
+    channel.emit(0, ended(1, 2, 'background'));
+    channel.emit(0, ended(2, 3, 'none'));
     channel.emit(0, retrying);
     channel.emit(0, { type: 'tool.updated', turnId: 1, toolCallId: 'tc1', taskId: 'task-1', status: 'running', detached: false }); // missing fields
     channel.emit(0, { type: 'unregistered.type', turnId: 1 });
@@ -957,11 +992,7 @@ describe('event hub', () => {
     expect(seen.cancelled).toEqual([cancelled]);
     expect(seen.completed).toEqual([completed]);
     expect(seen.retrying).toEqual([retrying]);
-    expect(seen.turnEnded).toEqual([
-      { type: 'turn.ended', turnId: 1, reason: 'completed', time: 1 },
-      { type: 'turn.ended', turnId: 1, reason: 'completed', continuation: 'background', time: 2 },
-      { type: 'turn.ended', turnId: 2, reason: 'completed', continuation: 'none', time: 3 },
-    ]);
+    expect(seen.turnEnded).toEqual([ended(1, 1), ended(1, 2, 'background'), ended(2, 3, 'none')]);
     expect(errors).toHaveLength(1);
     expect(errors[0]).toBeInstanceOf(KlientValidationError);
   });

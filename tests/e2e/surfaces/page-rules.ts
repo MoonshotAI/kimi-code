@@ -56,6 +56,7 @@ interface Departure {
 
 interface Seen {
   element: number;
+  slot: string;
   height: number;
   gone: Departure | undefined;
 }
@@ -118,6 +119,32 @@ function keptRows(before: readonly SampledRow[], after: readonly SampledRow[]): 
     const old = before.find((candidate) => candidate.key === row.key);
     return old === undefined ? [] : [{ row, old }];
   });
+}
+
+/**
+ * How far a page of earlier messages moved the position of every message. Such a page loads only after the user scrolled
+ * up, puts all its messages above the ones on screen, and holds none that the conversation showed before.
+ */
+function loadedAbove({ last, members }: Conversation, after: PageSample): number {
+  if (last === undefined || after.following) return 0;
+  const by = after.size - last.size;
+  const kept = keptRows(last.rows, after.rows);
+  if (by < 2 || kept.length === 0 || kept.some(({ row, old }) => row.position !== old.position + by)) return 0;
+  const seen = [...members.values()].map(({ row }) => row);
+  const again = after.rows.some((row) => row.position <= by && seen.some(({ key, kind, text }) => key === row.key || (kind === 'user' && row.kind === 'user' && text === row.text)));
+  return again ? 0 : by;
+}
+
+function moveKeys<Value>(map: Map<number, Value>, by: number): void {
+  const moved = [...map].map(([position, value]) => [position + by, value] as const);
+  map.clear();
+  for (const [position, value] of moved) map.set(position, value);
+}
+
+function moveNames<Value>(map: Map<string, Value>, kind: 'row' | 'user', by: number): void {
+  const moved = [...map].map(([name, value]) => [name.replace(new RegExp(`^${kind} (\\d+)$`), (_, position) => `${kind} ${Number(position) + by}`), value] as const);
+  map.clear();
+  for (const [name, value] of moved) map.set(name, value);
 }
 
 function pushedDown({ row, old }: { readonly row: SampledRow; readonly old: SampledRow }, before: readonly SampledRow[], after: readonly SampledRow[]): boolean {
@@ -196,8 +223,13 @@ function flickered(state: Conversation, sample: PageSample, finished: boolean): 
   return found;
 }
 
-const keyOf = ({ slot, text }: SampledText): string => `${slot}\n${text}`;
+const keyOf = ({ slot, text }: SampledText): string => `${slot.startsWith('activity:') ? 'activity' : slot}\n${text}`;
 const textOf = (key: string): string => key.slice(key.indexOf('\n') + 1);
+
+function compactLabelChanged(key: string, element: number, now: ReadonlyMap<string, number>): boolean {
+  if (key === 'compact\nCompact context') return now.get('compact\nCompacting…') === element || now.get('compact\nQueued') === element;
+  return key === 'compact\nCompacting…' && now.get('compact\nCompact context') === element;
+}
 
 function watch(watched: Watched, texts: readonly SampledText[], at: number, height: number, finished: boolean, acted: boolean, answer: { readonly before: boolean; readonly now: boolean }): { readonly flash: string | undefined; readonly dim: string | undefined } {
   const now = new Map(texts.map((item) => [keyOf(item), item.element]));
@@ -218,15 +250,30 @@ function watch(watched: Watched, texts: readonly SampledText[], at: number, heig
     seen.dimmed = undefined;
     seen.best = Math.max(seen.best, opacity);
   }
+  const slots = new Map(texts.map((item) => [keyOf(item), item.slot]));
   for (const [key, element] of now) {
     const seen = watched.texts.get(key);
     if (seen?.gone?.counts === true && (!seen.gone.answered || answer.now || seen.element === element) && seen.gone.keys.every((other) => now.has(other))) back.add(seen.gone);
-    watched.texts.set(key, { element, height, gone: undefined });
+    watched.texts.set(key, { element, slot: slots.get(key)!, height, gone: undefined });
   }
   const leaving = [...watched.texts].filter(([key, seen]) => seen.gone === undefined && !now.has(key));
   const changed = texts.some(({ slot }) => slot === CHANGES);
   const filled = texts.some(({ slot }) => slot === CHANGES_FILES);
-  const keys = leaving.map(([key]) => key).filter((key) => !PASSING.test(textOf(key)) && !(changed && key.startsWith(`${CHANGES}\n`)) && !(filled && key.startsWith(`${CHANGES_STATE}\n`)));
+  const readings = new Set<string>();
+  for (const [key, seen] of leaving) {
+    if (!key.startsWith('context-') || !/\d/.test(textOf(key))) continue;
+    if (texts.some(item => item.element === seen.element && key.startsWith(`${item.slot}\n`) && /\d/.test(item.text))) readings.add(key);
+  }
+  const rolesUpdated = [...readings].some(key => key.startsWith('context-role:'));
+  const keys = leaving.filter(([key, seen]) => {
+    if (PASSING.test(textOf(key)) || compactLabelChanged(key, seen.element, now)) return false;
+    if (changed && key.startsWith(`${CHANGES}\n`)) return false;
+    if (filled && key.startsWith(`${CHANGES_STATE}\n`)) return false;
+    if (readings.has(key)) return false;
+    if (!finished && seen.slot.startsWith('activity:') && texts.some(({ slot }) => slot === seen.slot)) return false;
+    if (rolesUpdated && key.startsWith('context-role:') && !texts.some(({ slot }) => key.startsWith(`${slot}\n`))) return false;
+    return true;
+  }).map(([key]) => key);
   const loading = leaving.some(([key]) => textOf(key).startsWith('Loading'));
   for (const [, seen] of leaving) seen.gone = { at, counts: keys.length > 0 && !acted && !loading && (finished || height < seen.height - JUMP), answered: answer.before && !answer.now, keys };
   const returnedTexts = [...back].flatMap(({ keys: returned }) => returned.map(textOf));
@@ -499,7 +546,7 @@ export function pictureProblems(events: readonly PictureEvent[], peerArchives?: 
       for (const entry of sample.areas.find(({ name }) => name === 'sidebar')?.texts ?? []) {
         if (entry.slot === '' || entry.text === UNTITLED) continue;
         titles.sessions.set(entry.slot, entry);
-        if (listing?.texts.has(keyOf(entry)) === false) listing.texts.set(keyOf(entry), { element: entry.element, height: 0, gone: undefined });
+        if (listing?.texts.has(keyOf(entry)) === false) listing.texts.set(keyOf(entry), { element: entry.element, slot: entry.slot, height: 0, gone: undefined });
       }
     }
     const before = state.last;
@@ -553,6 +600,14 @@ export function pictureProblems(events: readonly PictureEvent[], peerArchives?: 
       state = begin(sample);
     }
     const current: Conversation = state;
+    const above = loadedAbove(current, sample);
+    if (above > 0) {
+      current.members = new Map([...current.members].map(([position, { row, finished }]) => [position + above, { row: { ...row, position: position + above }, finished }]));
+      moveKeys(current.workedAt, above);
+      moveNames(current.resting, 'user', above);
+      moveNames(areas, 'row', above);
+      if (current.unanswered !== undefined) current.unanswered = { ...current.unanswered, position: current.unanswered.position + above };
+    }
     const first = sample.rows[0]?.position ?? 0;
     const end = sample.rows.at(-1)?.position ?? 0;
     const missing = [...current.members.values()].filter(({ row }) => {

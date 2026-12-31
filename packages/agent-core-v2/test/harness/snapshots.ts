@@ -61,7 +61,7 @@ export function eventSnapshot(
     ) {
       stableEvent = { ...event, args: { ...event.args, toolsHash: '<tools-hash>' } };
     }
-    if (event.type === '[rpc]' && event.event === 'core.loop.event') {
+    if (event.type === '[rpc]' && event.event === 'agent.loop.event') {
       const args = event.args as {
         readonly event: {
           readonly type: string;

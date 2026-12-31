@@ -114,6 +114,10 @@ export const ENGINE_HARNESS_IMPORTERS = new Map([
     'packages/product/test/survey-turns.test.ts',
     'the survey counts turns, compactions and restores through engine services that only the harness agent exposes; its model replies come from a testkit model',
   ],
+  ...['model-retries', 'stopped-turns', 'turn-reports', 'turns'].map((name) => [
+    `packages/node-sdk/test/integration/${name}.test.ts`,
+    'migrated verbatim from agent-core-v2/test/integration/conversation to guard the SDK-owned v1 turn projector against real engine loop, hook, tool, and subagent lifecycles',
+  ]),
 ]);
 
 export const KIMI_CLIENT_PROTOCOL_TESTS = new Map([
@@ -121,6 +125,7 @@ export const KIMI_CLIENT_PROTOCOL_TESTS = new Map([
   ['packages/agent-core-v2/test/features/feedback/feedbackUploadClient.test.ts', 'the upload client parses signed URL and part payloads'],
   ['packages/agent-core-v2/test/features/sessionTitle/titleClient.test.ts', 'the title client checks the exact tool body'],
   ['packages/agent-core-v2/test/features/kimi-services-contract.test.ts', 'the managed clients check the testkit service protocol'],
+  ['packages/agent-core-v2/test/features/web/error-feedback-followup.test.ts', 'the search provider checks malformed responses and HTTP error bodies'],
   ['packages/product/test/client-configs.test.ts', 'ClientConfigClient tests its own request, envelope, cache and region handling'],
   ['packages/product/test/survey-popup-config.test.ts', 'the survey popup config tests how its client parses the client_configs envelope'],
   ['apps/kimi-code/test/utils/model-switch-confirm-config.test.ts', 'the CLI tests how it parses the model_switch_confirm envelope'],

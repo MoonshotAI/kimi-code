@@ -68,11 +68,12 @@ async function main(): Promise<void> {
       if (usage !== undefined) slice['usage.total'] = usageTotal(usage.total);
       console.log(`[event]   ${elapsed()} agent.status.updated ->`, JSON.stringify(slice));
     });
-    agent.events.on('turn.started', (event) => {
-      console.log(`[event]   ${elapsed()} turn.started         -> turnId=${String(event.turnId)}`);
-    });
-    agent.events.on('turn.ended', (event) => {
-      console.log(`[event]   ${elapsed()} turn.ended           -> reason=${event.reason}`);
+    agent.events.on('agent.loop.event', ({ event }) => {
+      if (event.type === 'turn.started') {
+        console.log(`[event]   ${elapsed()} turn.started         -> turnId=${String(event.turnId)}`);
+      } else if (event.type === 'turn.ended') {
+        console.log(`[event]   ${elapsed()} turn.ended           -> outcome=${event.outcome.type}`);
+      }
     });
     agent.events.on('error', (event) => {
       console.log(`[event]   ${elapsed()} error                ->`, JSON.stringify(event));

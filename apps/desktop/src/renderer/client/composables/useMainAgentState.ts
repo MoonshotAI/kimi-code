@@ -22,7 +22,7 @@ export function useMainAgentState() {
   }
 
   function isMainCompactingOrStarting(sessionId: string): boolean {
-    return mainCompacting(sessionId) || promptStore().isCompactStarting(sessionId);
+    return mainCompacting(sessionId) || promptStore().compactRequestFor(sessionId) !== undefined;
   }
 
   function markSessionStatusSettled(sid: string): void {

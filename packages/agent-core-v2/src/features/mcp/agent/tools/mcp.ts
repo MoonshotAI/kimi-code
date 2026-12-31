@@ -11,7 +11,7 @@ import {
   MCP_READ_ONLY_APPROVAL,
 } from '#/agent/toolExecutor/toolPrepared';
 import { mcpResultToToolReturn } from '#/features/mcp/agent/output';
-import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
+import type { ISessionMediaStore } from '#/features/media/sessionMediaStore';
 import { qualifyMcpToolName, rememberMcpToolServer } from '#/mcpCore/tool-naming';
 import type { MCPClient, MCPToolResult } from '#/mcpCore/types';
 import {

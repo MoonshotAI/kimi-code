@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { authStore, goalStore, modelsStore, promptStore, sessionsStore } from '../../../src/renderer/client/stores';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { authStore, configStore, goalStore, modelsStore, promptStore, sessionsStore } from '../../../src/renderer/client/stores';
 import { appSession } from '../../../src/renderer/client/testing';
 import { useConversations } from '../../../src/renderer/client/composables/useConversations';
 import type { SessionContextSummary } from '../../../src/renderer/core/api';
@@ -257,6 +257,19 @@ describe('the approval mode menu', () => {
     screen.getByRole('menuitemradio', { name: containing(msg(label)) }).click();
     await menuClosed();
     expect(page.updateSession.mock.calls).toEqual([[page.sessionId, { permissionMode }]]);
+  });
+
+  it.each([
+    ['macOS or Linux', '/home/me/.kimi-code', 'status.permissionManualDesc'],
+    ['Windows', 'C:\\Users\\me\\.kimi-code', 'status.permissionManualDescWindows'],
+    ['a server that has not answered yet', '', 'status.permissionManualDesc'],
+  ])('says what Always Ask asks about when the server runs on %s', async (_system, homeDir, description) => {
+    configStore().homeDir = homeDir;
+    onTestFinished(() => { configStore().homeDir = ''; });
+    await openComposer();
+    press(pill(), 'Enter');
+    await settle();
+    expect(textOf(screen.getAllByRole('menuitemradio')[0]!)).toBe(`${msg('status.permissionManual')} ${msg(description)}`);
   });
 
   it('closes on a click elsewhere, Escape, or another menu, and keeps the mode', async () => {

@@ -13,6 +13,7 @@ vi.mock("@/services", () => ({ bridge: bridgeMock, Events: {} }));
 
 import { ApprovalDialog } from "@/components/ApprovalDialog";
 import { useApprovalStore } from "@/stores/approval.store";
+import { useChatStore } from "@/stores/chat.store";
 
 const PLAN = [
   "# Ship the feature",
@@ -42,6 +43,22 @@ describe("ApprovalDialog", () => {
   beforeEach(() => {
     bridgeMock.respondApproval.mockClear();
     useApprovalStore.setState({ pending: [] });
+  });
+
+  it("removes a withdrawn request and shows the next approval without answering either", () => {
+    showRequest("Bash", "First command", []);
+    act(() => {
+      const chat = useChatStore.getState();
+      chat.processEvent({
+        type: "ApprovalRequest",
+        payload: { id: "approval-2", tool_call_id: "tool-2", sender: "Bash", action: "Run", description: "Next command", display: [] },
+      });
+      chat.processEvent({ type: "ApprovalWithdrawn", payload: { id: "approval-1" } });
+    });
+
+    expect(screen.queryByText("First command")).toBeNull();
+    expect(screen.getByText("Next command")).toBeTruthy();
+    expect(bridgeMock.respondApproval).not.toHaveBeenCalled();
   });
 
   it("renders a plan review as formatted Markdown instead of raw source", () => {
