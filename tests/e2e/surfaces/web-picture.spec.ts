@@ -43,6 +43,8 @@ const answers = (acts: number, wait: number): PageSample => asks(acts, wait, { a
 const leaves = (acts: number, wait: number): PageSample => asks(acts, wait, { areas: [area('dock', [], acts)] });
 const without = (name: string): readonly SampledArea[] => page.filter((item) => item.name !== name);
 const toolCard = [asked[0]!, row(2, 'assistant', 80, 80, { texts: written('Running a command', 'Thinking', 'Run') })];
+const doing = (text: string, height: number, activity = 7): readonly SampledRow[] => [asked[0]!, row(2, 'assistant', 80, height, { texts: [{ element: activity + 1, slot: `activity:${activity}`, text, opacity: 1 }] })];
+const commandCard = (activity: number): readonly SampledRow[] => doing('Running a command', 80, activity).map((item, at) => (at === 0 ? item : { ...item, texts: [...item.texts, { element: activity + 2, slot: '', text: 'Run pnpm test', opacity: 1 }] }));
 const startingCard = [asked[0]!, row(2, 'assistant', 80, 30, { texts: [] })];
 const half = [asked[0]!, row(2, 'assistant', 80, 200, { texts: written('First half.', 'Second half.') })];
 const scrolledUp = (by: number, more: Partial<PageSample> = {}): PageSample => frame({ rows: lower(asked, by), scrollTop: 1500 - by, scrollRange: 1500, ...more });
@@ -51,6 +53,8 @@ const arriving = (short: number): readonly PageSample[] => [frame({ rows: lower(
 const wheeledUp = (): readonly PageSample[] => [scrolledUp(0), scrolledUp(40, { wheeled: -40, inputs: 1, acted: 1, areas: [area('conversation', [], 1)] })];
 const steers = [row(2, 'assistant', 100, 100), row(3, 'user', 200, 80, { key: 'first', text: 'first' }), row(4, 'user', 280, 80, { key: 'second', text: 'second' })];
 const steersPushed = [row(3, 'assistant', 0, 400, { key: 'answer' }), row(4, 'user', 400, 80, { key: 'first', text: 'first' }), row(5, 'user', 480, 80, { key: 'second', text: 'second' })];
+const olderPage = [row(1, 'user', -300, 80, { key: 'older', text: 'older' }), row(2, 'compaction', -220, 220, { key: 'compaction' })];
+const paged = (rows: readonly SampledRow[], above: readonly SampledRow[] = olderPage): readonly SampledRow[] => [...above, ...rows.map((item) => ({ ...item, position: item.position + above.length }))];
 const lastLine = [asked[0]!, row(2, 'assistant', 80, 200, { texts: written('Read it.', 'Last line.') })];
 const lastLineLate = [asked[0]!, row(2, 'assistant', 80, 200, { texts: written('Read it.') })];
 const LONG_TRANSCRIPT: readonly SampledRow[] = [
@@ -175,6 +179,11 @@ function commandDrawnAgain(actedAgo: number): readonly PictureEvent[] {
 }
 
 const steady: Record<string, readonly PictureEvent[]> = {
+  'an activity row that says what the turn is doing now': [
+    frame({ rows: doing('Running a command', 80), working: 'Working…' }),
+    frame({ rows: doing('Thinking', 40), working: 'Working…' }),
+    frame({ rows: doing('Running a command', 80), working: 'Working…' }),
+  ],
   'a failed turn that the user continues after a while': [frame({ rows: [asked[0]!], working: 'Working…' }), frame({ rows: [asked[0]!], failed: true }), frame({ rows: [asked[0]!], failed: true, at: clock + 1000 }), frame({ rows: [asked[0]!], acted: 1, at: clock + 1016 }), frame({ rows: asked, acted: 1, at: clock + 1200 })],
   'an answer that comes soon after the user pressed something on a page that had just gone idle': [frame({ rows: [asked[0]!], working: 'Working…' }), frame({ rows: [asked[0]!] }), frame({ rows: [asked[0]!], acted: 1, at: clock + 300 }), frame({ rows: asked, acted: 1, at: clock + 600 })],
   'a changed file that is committed': ['No changes', '1 file changed', 'No changes'].map((text) => frame({ areas: [area('info', changes(text))] })),
@@ -216,6 +225,7 @@ const steady: Record<string, readonly PictureEvent[]> = {
   'a wheel turn up and a smaller one back that move the page at once': [scrolledUp(0), scrolledUp(0, { wheeled: -200, inputs: 1 }), scrolledUp(0, { wheeled: -140, inputs: 2 }), scrolledUp(140, { wheeled: -140, inputs: 2 })],
   'wheel turns back and forth that each move the page a frame late': [scrolledUp(0), ...[-200, -140, -300, -180, -260].flatMap((wheeled, at, all) => [scrolledUp(-(all[at - 1] ?? 0), { wheeled, inputs: at + 1 }), scrolledUp(-wheeled, { wheeled, inputs: at + 1 })])],
   'returning to the latest message smoothly after reading earlier ones': smoothReturnToLatest(),
+  'a page of earlier messages that loads above the ones on screen': [frame({ rows: followed, scrollRange: 360 }), frame({ rows: paged(asked), size: 5, scrollTop: 300, scrollRange: 660 })],
   'history that moves up for a new message': [frame({ rows: asked }), frame({ rows: [row(1, 'user', -60, 80), row(2, 'assistant', 20, 200), row(3, 'user', 220, 80)], scrollTop: 60, scrollRange: 60 })],
   'steps that fold when the turn ends': [frame({ rows: asked, working: 'Working…', scrollTop: 90, scrollRange: 90 }), frame({ rows: [row(1, 'user', 50, 80), row(2, 'assistant', 130, 150)], scrollTop: 40, scrollRange: 40 })],
   'history that follows the bar above the input when the goal is done': [frame({ rows: asked, room: 208, areas: dockAt(592), working: 'Working…' }), frame({ rows: lower(asked, 29), room: 179, areas: dockAt(621), working: 'Working…' })],
@@ -331,9 +341,28 @@ test('the picture rules accept every steady picture', () => {
 });
 
 const broken: Record<string, readonly [rule: string, events: readonly PictureEvent[]]> = {
+  'an activity row that goes blank and comes back': ['flash', [
+    frame({ rows: doing('Running a command', 80), working: 'Working…' }),
+    frame({ rows: startingCard, working: 'Working…' }),
+    frame({ rows: doing('Running a command', 80), working: 'Working…' }),
+  ]],
+  'an activity row that gives way to another one and comes back': ['flash', [
+    frame({ rows: doing('Running a command', 80), working: 'Working…' }),
+    frame({ rows: doing('Thinking', 40, 17), working: 'Working…' }),
+    frame({ rows: doing('Running a command', 80), working: 'Working…' }),
+  ]],
+  'a command card that leaves for one frame and is drawn anew': ['flash', [
+    frame({ rows: commandCard(7), working: 'Working…' }),
+    frame({ rows: startingCard, working: 'Working…' }),
+    frame({ rows: commandCard(17), working: 'Working…' }),
+  ]],
   'a conversation that is empty for one frame': ['blank', [frame({ rows: asked }), frame({ size: 2 }), frame({ rows: asked })]],
   'messages that are there but show nothing': ['blank', [frame({ rows: asked }), frame({ rows: asked.map((item) => ({ ...item, content: false })) })]],
   'a message that leaves after one frame': ['message-gone', [frame({ rows: asked }), frame({ rows: followed }), frame({ rows: asked }), frame({ rows: followed })]],
+  'a message that leaves after a page of earlier ones was loaded': ['message-gone', [frame({ rows: followed, scrollRange: 360 }), frame({ rows: paged(followed), scrollTop: 300, scrollRange: 660 }), frame({ rows: paged(asked), scrollTop: 300, scrollRange: 660 })]],
+  'a message that leaves while a page of earlier ones loads': ['reply-gone', [frame({ rows: followed, scrollRange: 360 }), frame({ rows: paged(asked), scrollTop: 300, scrollRange: 660 })]],
+  'a page of earlier messages with one the conversation showed already': ['reply-gone', [frame({ rows: followed, scrollRange: 360 }), frame({ rows: paged(followed, [{ ...olderPage[0]!, text: 'text 1' }, olderPage[1]!]), scrollTop: 300, scrollRange: 660 })]],
+  'messages that come in above the ones on screen while the user is at the end': ['reply-gone', [frame({ rows: followed }), frame({ rows: paged(followed), scrollTop: 300, scrollRange: 300 })]],
   'a second message lost after the user took one back': ['message-gone', [frame({ rows: followed }), { withdrawn: 'undo' }, frame({ rows: asked }), frame({ rows: followed }), frame({ rows: asked })]],
   'work that starts before the message is shown': ['message-nowhere', [frame({ rows: asked, composer: 'next' }), frame({ rows: asked, working: 'Requesting…', sends: 1 }), frame({ rows: followed, sends: 1, working: 'Requesting…' })]],
   'history that scrolls to the end smoothly while the product does not follow the latest message': ['jump', [longAt(3782), longAt(1226, { wheeled: -2556, inputs: 1 }), ...later([longAt(1226, { wheeled: -2556, inputs: 1 }), longAt(1500, { wheeled: -2556, inputs: 1 }), longAt(2700, { wheeled: -2556, inputs: 1 }), longAt(3782, { wheeled: -2556, inputs: 1 })], 100)]],
@@ -456,7 +485,7 @@ const CONVERSATION = `
 
 async function watch(page: Page, steps: string, watching?: PageObserver): Promise<readonly string[]> {
   const observer = watching ?? (await PageObserver.attach(page.context()));
-  await page.goto(`data:text/html,${encodeURIComponent(CONVERSATION.replace('STEPS', steps))}`);
+  await page.goto(`data:text/html;charset=utf-8,${encodeURIComponent(CONVERSATION.replace('STEPS', steps))}`);
   await expect.poll(() => observer.describe()).toContain('Plan the trip.');
   await page.getByRole('button', { name: 'Go' }).click();
   await expect(page.locator('output')).toHaveText('done', { timeout: 20_000 });
@@ -468,6 +497,17 @@ test('the page observer sees a conversation that is hidden for a single frame', 
   expect(problems).toHaveLength(1);
   expect(problems[0]).toContain('(blank)');
   expect(problems[0]).toContain('without content');
+});
+
+test('the page observer sees a short message in a right-aligned bubble as content', async ({ page }) => {
+  const observer = await PageObserver.attach(page.context());
+  const html = `<body style="margin:0"><div class="chat-scroll" style="height:400px;overflow:auto"><div class="transcript-list">
+    <div role="listitem" aria-posinset="1" aria-setsize="1" data-row-key="a"><div data-row-kind="user"><div class="u-turn" style="display:flex;flex-direction:column;align-items:flex-end;width:100%"><div class="u-bub" data-turn-id="a" style="max-width:min(640px,78%);padding:10px 12px"><div class="u-text-wrap"><div class="u-text"><span class="composer-text">Hi.</span></div></div></div></div></div></div>
+  </div></div></body>`;
+  await page.goto(`data:text/html,${encodeURIComponent(html)}`);
+  await expect.poll(() => observer.describe()).toContain('1:user[');
+  expect(observer.describe()).not.toContain('without content');
+  expect(observer.problems()).toEqual([]);
 });
 
 const EXPAND = "const app = document.querySelector('.app'); inFrames(() => { app.className = 'app panel-expanded'; }, () => {}, () => { app.className = 'app'; });";
@@ -651,6 +691,52 @@ test('the page observer sees two layouts that keep replacing each other', async 
 });
 
 const PAUSE = 'Array.from({ length: 20 }, () => () => {})';
+const contextUsage = (change: string) => `
+  document.body.insertAdjacentHTML('beforeend', '<aside class="session-info">Context<span class="sic-usage"><span>91% used</span></span><div class="ctx-role-row" data-context-role="system">System prompt<span class="ctx-role-tokens">~14.1k</span></div><div class="ctx-role-row" data-context-role="assistant">Model reply<span class="ctx-role-tokens">~296</span></div></aside>');
+  const used = document.querySelector('.sic-usage span');
+  const count = document.querySelector('.ctx-role-tokens');
+  const reply = document.querySelector('[data-context-role="assistant"]');
+  inFrames(...${PAUSE}, () => { ${change} }, ...${PAUSE}, () => {
+    used.textContent = '91% used';
+    count.textContent = '~14.1k';
+    reply.hidden = false;
+  }, ...${PAUSE});`;
+
+test('the page observer accepts new context readings after compaction and the next reply', async ({ page }) => {
+  expect(await watch(page, contextUsage("used.textContent = '17% used'; count.textContent = '~2.9k'; reply.hidden = true;"))).toEqual([]);
+});
+
+for (const [name, change] of [
+  ['a role missing from an unchanged breakdown', 'reply.hidden = true;'],
+  ['a missing token count while the percentage updates', "used.textContent = '17% used'; count.textContent = '';"],
+  ['all readings going blank', "used.textContent = ''; count.textContent = ''; reply.hidden = true;"],
+] as const) {
+  test(`the page observer sees context readings disappear with ${name}`, async ({ page }) => {
+    expect((await watch(page, contextUsage(change))).join('\n')).toContain('(flash)');
+  });
+}
+
+const compactButton = (labels: readonly string[]) => `
+  document.body.insertAdjacentHTML('beforeend', '<aside class="session-info">Session info<button class="ctx-summary-btn"><span></span></button></aside>');
+  const label = document.querySelector('.ctx-summary-btn span');
+  const steps = ${JSON.stringify(labels)}.flatMap(text => [() => { label.textContent = text; }, ...${PAUSE}]);
+  inFrames(...steps);`;
+
+test('the page observer accepts repeated compactions and a queued compaction on the same button', async ({ page }) => {
+  const labels = ['Compact context', 'Compacting…', 'Compact context', 'Queued', 'Compacting…', 'Compact context'];
+  expect(await watch(page, compactButton(labels))).toEqual([]);
+});
+
+for (const [name, labels] of [
+  ['a compact button that goes blank', ['Compact context', '', 'Compact context']],
+  ['a compaction that goes back to queued after it started', ['Compacting…', 'Queued', 'Compacting…']],
+  ['a compact button with an unrelated label change', ['Compact context', 'Other', 'Compact context']],
+] as const) {
+  test(`the page observer sees ${name}`, async ({ page }) => {
+    expect((await watch(page, compactButton(labels))).join('\n')).toContain('(flash)');
+  });
+}
+
 const SIDEBAR = "document.body.insertAdjacentHTML('afterbegin', '<aside class=\"side\">Trip plan</aside>'); const sidebar = document.querySelector('.side');";
 const SHEET = "const sheet = document.createElement('div'); sheet.style.cssText = 'position:fixed;inset:0;background:white';";
 const scroller = "document.querySelector('.chat-scroll')";

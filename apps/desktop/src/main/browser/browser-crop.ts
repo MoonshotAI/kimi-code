@@ -1,7 +1,7 @@
 import { nativeImage } from 'electron';
 import { BrowserReadCache, BrowserReadError } from './browser-read-cache';
 import { encodeBrowserImage } from './browser-image';
-import { MAX_IMAGE_EDGE_PX } from '@moonshot-ai/agent-core-v2/agent/media/image-compress';
+import { MAX_IMAGE_EDGE_PX } from '@moonshot-ai/agent-core-v2/features/media/image-compress';
 import { getBrowserPage } from './browser-view';
 import { BROWSER_LOCAL_FILE_REFUSAL, type BrowserVisualCrop, type BrowserRunRequest } from '../../shared/browser-automation';
 

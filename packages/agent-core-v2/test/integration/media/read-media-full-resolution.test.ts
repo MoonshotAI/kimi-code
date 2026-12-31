@@ -7,9 +7,9 @@ import { Jimp } from 'jimp';
 import { expect, test as base } from 'vitest';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { READ_IMAGE_BYTE_BUDGET } from '#/agent/media/image-compress';
-import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
-import { mp4WithDuration } from '../../agent/media/stubs';
+import { READ_IMAGE_BYTE_BUDGET } from '#/features/media/image-compress';
+import { ISessionMediaStore } from '#/features/media/sessionMediaStore';
+import { mp4WithDuration } from '../../features/media/stubs';
 import {
   configServices,
   permissionModeServices,
@@ -19,8 +19,8 @@ import {
 
 const completed = expect.objectContaining({
   type: '[rpc]',
-  event: 'core.loop.event',
-  args: expect.objectContaining({ committed: expect.objectContaining({ reason: 'completed' }) }),
+  event: 'agent.loop.event',
+  args: expect.objectContaining({ event: expect.objectContaining({ type: 'turn.ended', outcome: expect.objectContaining({ type: 'done' }) }) }),
 });
 
 const visionCapabilities = {

@@ -30,7 +30,6 @@ import type {
   PanelLauncherType,
   PluginTabPayload,
   TermTabPayload,
-  TurnDiffTabPayload,
 } from '../../client/panel';
 import { isDebugModeEnabled, setTraceEnabled } from '../../client/lib/trace';
 import { createSideChatCloseGuard, panelCloseTargets, type PanelCloseAction } from '../../client/panel';
@@ -38,6 +37,11 @@ import type { SelectionActionPayload } from '../../client/lib';
 import { panelComponents } from './panelComponents';
 import { panelTabProps, type PanelAdapterCtx } from './panelAdapters';
 import type { OpenMediaRequest } from '../../types';
+import { getNativeBrowserBridge } from '../../lib/nativeBrowser';
+import { registerBrowserOverlayDialog } from '../../lib/browserOverlayDialog';
+import type { BrowserTabAction } from '../../lib/browserTabMenu';
+import { createBrowserId, type BrowserState } from '../../../shared/browser';
+import { clonedBrowserTabPayload } from '../../lib/browserTabClone';
 import type { BrowserSettingsSection } from '../../../shared/browser-data';
 
 const props = defineProps<{
@@ -235,12 +239,10 @@ const activeBinding = computed(() => {
   const bindings = panelTabProps(tab, adapterCtx);
   if (!bindings) return null;
   let key = tab.id;
-  if (tab.type === 'turn-diff' && tab.payload !== undefined) {
-    key = `${tab.id}:${(tab.payload as TurnDiffTabPayload).turnId}:${(tab.payload as TurnDiffTabPayload).change.path}`;
-  } else if (tab.type === 'diff') {
+  if (tab.type === 'diff') {
     key = `${tab.id}:${activeSessionId.value ?? ''}:${bindings['root'] ?? ''}`;
   }
-  const cache = tab.type === 'agent' || tab.type === 'turn-diff' ? tab.type : null;
+  const cache = tab.type === 'agent' ? tab.type : null;
   return { tabId: tab.id, key, component, props: bindings, cache };
 });
 
@@ -264,6 +266,8 @@ const {
   browserStates,
   onBrowserStateChange,
   openBrowserUrl,
+  countPluginBrowserTabs,
+  mutePluginBrowserTabs,
   openBrowserTab,
   onBrowserTabAction,
   browserShortcut,
@@ -279,6 +283,7 @@ const {
 function browserActive(tabId: string): boolean {
   return contentVisible.value && tabId === props.panel.activeTabId.value;
 }
+
 
 function focusPanelTab(tabId: string): void {
   document
@@ -533,7 +538,7 @@ function onOpenPluginPanel(entry: UiPluginPanelEntry): void {
   });
 }
 
-defineExpose({ focusSideChatInput, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab, syncActiveBrowserBounds, rootEl, pfcHostEl, pluginHostSlotEl, activePluginHostEntry });
+defineExpose({ focusSideChatInput, openBrowserUrl, countPluginBrowserTabs, mutePluginBrowserTabs, browserShortcut, requestClose, openLauncherTab: onAddTab, syncActiveBrowserBounds, rootEl, pfcHostEl, pluginHostSlotEl, activePluginHostEntry });
 const pfcHostH = ref(0);
 const terminalArea = ref<HTMLElement | null>(null);
 useTerminalArea('panelTabs', terminalArea, () => !props.panel.panelVisible.value || props.layoutMoving, pfcHostH);
@@ -759,15 +764,6 @@ watch(
           <component
             :is="activeBinding.component"
             v-if="activeBinding?.cache === 'agent'"
-            :key="activeBinding.key"
-            ref="activePanelRef"
-            v-bind="activeBinding.props"
-          />
-        </KeepAlive>
-        <KeepAlive :max="2">
-          <component
-            :is="activeBinding.component"
-            v-if="activeBinding?.cache === 'turn-diff'"
             :key="activeBinding.key"
             ref="activePanelRef"
             v-bind="activeBinding.props"

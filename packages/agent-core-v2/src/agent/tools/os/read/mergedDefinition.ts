@@ -1,10 +1,7 @@
 import { z } from 'zod';
 
-import { renderPrompt } from '#/_base/utils/render-prompt';
-import { MAX_MEDIA_MEGABYTES } from '#/agent/tools/read-media-file/read-media-file';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { ReadInputSchema } from './read';
-import readMergedDescriptionTemplate from './read-merged.md?raw';
 
 const MergedReadInputSchema = ReadInputSchema.extend({
   path: z
@@ -15,11 +12,3 @@ const MergedReadInputSchema = ReadInputSchema.extend({
 });
 
 export const MERGED_READ_PARAMETERS: Record<string, unknown> = toInputJsonSchema(MergedReadInputSchema);
-
-export function mergedReadDescription(limits: { defaultMaxChars: number; maxChars: number }): string {
-  return renderPrompt(readMergedDescriptionTemplate, {
-    DEFAULT_MAX_CHARS: limits.defaultMaxChars,
-    MAX_CHARS: limits.maxChars,
-    MAX_MEDIA_MEGABYTES,
-  });
-}

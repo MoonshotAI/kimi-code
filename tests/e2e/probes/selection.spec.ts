@@ -5,7 +5,7 @@ import { mentionChoices, screenOf, switchNotices } from '../surfaces/tui';
 
 const top = '╭──────────────────────────────────╮';
 const bottom = '╰──────────────────────────────────╯';
-const footer = ' testkit-model  /tmp/project/workspace';
+const footer = ' k3.1-pro  /tmp/project/workspace';
 const beta = '│ → beta.ts     src/beta.ts        │';
 const notes = '│ → notes.md                       │';
 

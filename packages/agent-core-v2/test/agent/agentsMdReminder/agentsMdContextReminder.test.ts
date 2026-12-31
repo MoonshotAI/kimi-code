@@ -1,3 +1,4 @@
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
@@ -301,12 +302,15 @@ describe('agents_md_context reminder', () => {
 
     const childLoop = await runSubagentReminderTurn(ctx, model());
     expect(
-      childLoop.history().filter(
+      childLoop.messages().filter(
         (message) =>
-          message.origin?.kind === 'injection' && message.origin.variant === 'agents_md_context',
+          {
+          const origin = message.attributes?.origin;
+          return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === 'agents_md_context';
+        },
       ),
     ).toHaveLength(1);
-    expect(childLoop.history().some((message) =>
+    expect(childLoop.messages().some((message) =>
       message.content.some((part) => part.type === 'text' && part.text.includes('subagent AGENTS.md content'))
     )).toBe(true);
   });

@@ -1,6 +1,8 @@
-import { msg } from '../../features/helpers/dom';
+import { msg, translator } from '../../features/helpers/dom';
 
 const escaped = (text: string): string => text.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+export const inChinese = translator('zh');
 
 export const starts = (text: string): RegExp => new RegExp(`^${escaped(text)}`);
 
@@ -76,6 +78,8 @@ export const label = {
   undo: msg('conversation.undo'),
   undoMessage: msg('conversation.undoTooltip'),
   agentTab: msg('settings.tabs.agent'),
+  toolCallSummary: msg('settings.activityRunFolding'),
+  autoFold: msg('settings.turnFolding'),
   autoTitle: msg('settings.autoSessionTitle'),
   filesTab: msg('panel.tabs.files'),
   notifySound: msg('settings.notifySound'),

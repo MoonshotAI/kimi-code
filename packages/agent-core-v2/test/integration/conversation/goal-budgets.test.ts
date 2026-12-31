@@ -225,6 +225,23 @@ describe('a time budget', () => {
     expect(goal()).toMatchObject({ status: 'blocked', terminalReason: timeUp });
   });
 
+  it('stops every running subagent of a swarm', async () => {
+    await start();
+    await session.rpc.enterSwarm({ trigger: 'manual' });
+    const parts = ['the parser', 'the printer', 'the tests'];
+    for (const part of parts) model().scriptFor(`Check ${part}.`, held(part, say(['It is ', 'fine.']), 1));
+    model().script(call('AgentSwarm', { description: 'Check parts', prompt_template: 'Check {{item}}.', items: parts }));
+    model().hold('working').release();
+    await model().hold('the parser').reached();
+    await model().hold('the printer').reached();
+    pass(1);
+    await model().hold('the tests').reached();
+    pass(9);
+    await settled();
+    expect(model().requests().filter(({ firstUserText }) => firstUserText.startsWith('Check ')).map(({ state }) => state)).toEqual(['aborted', 'aborted', 'aborted']);
+    expect(goal()).toMatchObject({ status: 'blocked', terminalReason: timeUp });
+  });
+
   it('does not run while the goal is paused or the session is closed', async () => {
     const saved = new InMemoryWireRecordPersistence();
     await start(wireRecordPersistenceServices(saved));

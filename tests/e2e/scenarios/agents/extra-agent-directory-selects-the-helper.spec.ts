@@ -46,7 +46,7 @@ scenario(
     expect(choices, '同名个人助手没有冒充该选项').not.toContain('Check personal maps.');
     expect(child[0]?.view.system, '实际启动的子 agent 采用团队指令').toContain('Use the river chart for each request.');
     expect(child[0]?.view.system, '团队指令没有混入同名个人副本').not.toContain('personal atlas');
-    expect(child[0]?.tools, '子 agent 只获得团队允许的读取工具').toEqual(['Read']);
+    expect(child[0]?.tools, '子 agent 只获得团队允许的读取工具').toEqual(['Read', 'select_tools']);
     expect(child[1]?.texts('tool').at(-1), '子 agent 读到工作区文件里的真实位置').toContain('Pier 17 is open.');
     const result = main[1]?.texts('tool').at(-1);
     expect(result, '父模型收到实际调用的助手类型').toContain('actual_subagent_type: river-guide');
@@ -68,7 +68,7 @@ scenario(
     expect(listing, '移除额外目录后主模型看到个人助手').toContain('river-guide: Check personal maps.');
     expect(listing, '清单中移除团队版').not.toContain('Locate the team pier.');
     expect(helpers[2]?.view.system, '新助手使用个人指令').toContain('Use the personal atlas for each request.');
-    expect(helpers[2]?.tools, '工具集跟随同名助手切换').toEqual(['Glob']);
+    expect(helpers[2]?.tools, '工具集跟随同名助手切换').toEqual(['Glob', 'select_tools']);
     expect(current[4]?.texts('tool').at(-1), '新助手的回复交给本次主模型').toContain('The personal guide is ready.');
     await workspace.expectFile('chart.txt', 'Pier 17 is open.\n');
     await workspace.expectFile(profile, shared);

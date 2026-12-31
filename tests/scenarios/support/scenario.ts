@@ -1,6 +1,6 @@
 import { createServerLogger, startServer, type RunningServer } from '@moonshot-ai/kap-server';
 import type { KimiConfig, McpServerEntry } from '@moonshot-ai/testkit/fixtures';
-import type { FakeModelOptions, FakeProviderType } from '@moonshot-ai/testkit/model';
+import type { FakeModelOptions, FakeProviderOptions, FakeProviderType } from '@moonshot-ai/testkit/model';
 import { kapFixtures, type KapFixtureDefinitions, type KapFixtures } from '@moonshot-ai/testkit/vitest';
 
 export type ScenarioFixtures = KapFixtures<RunningServer>;
@@ -8,6 +8,7 @@ export type ScenarioFixtures = KapFixtures<RunningServer>;
 export interface ScenarioOptions {
   readonly serverVersion?: string;
   readonly provider?: FakeProviderType;
+  readonly model?: FakeProviderOptions;
   readonly config?: KimiConfig;
   readonly modelOptions?: FakeModelOptions;
   readonly env?: Readonly<Record<string, string | undefined>>;
@@ -20,7 +21,7 @@ export function scenarioFixtures(options: ScenarioOptions = {}): KapFixtureDefin
     createServerLogger,
     modelOptions: options.modelOptions,
     serverOptions: { serverVersion: options.serverVersion },
-    provider: { type: options.provider },
+    provider: { ...options.model, ...(options.provider === undefined ? {} : { type: options.provider }) },
     config: { defaultPermissionMode: 'yolo', ...options.config },
     env: options.env,
     mcpServers: options.mcpServers,

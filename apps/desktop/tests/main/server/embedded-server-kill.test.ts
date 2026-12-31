@@ -25,6 +25,8 @@ vi.mock('../../../src/engine/windows-bash-runtime', () => ({
 vi.mock('../../../src/main/browser/browser-agent-control', () => ({
   browserAgentControl: { enabled: () => false, onDidChange: () => () => undefined },
   browserSubagentControl: { enabled: () => false, onDidChange: () => () => undefined },
+  setBrowserAgentControlPolicy: vi.fn(),
+  setBrowserSubagentControlPolicy: vi.fn(),
 }));
 
 import { startDesktopServer } from '../../../src/main/server/embedded-server';

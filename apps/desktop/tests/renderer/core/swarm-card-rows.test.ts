@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { toSessionTask } from '../../../src/renderer/core/api/daemon/mappers';
 import type { AppSubagentPhase } from '../../../src/renderer/core/api/types';
 import type { SwarmMember } from '../../../src/renderer/core/client';
 import type { SwarmResult } from '../../../src/renderer/core/lib';
-import { buildSwarmCardRows, swarmMemberActivity } from '../../../src/renderer/core/client';
+import { buildSwarmCardRows, sessionTasksToAppTasks, swarmMemberActivity, swarmMembersByToolCall } from '../../../src/renderer/core/client';
 
 function member(
   id: string,
@@ -55,6 +56,26 @@ describe('swarmMemberActivity', () => {
 });
 
 describe('buildSwarmCardRows', () => {
+  it('says why a member failed as soon as the server reports it', () => {
+    const failed = toSessionTask({
+      task_id: 'agent-2',
+      kind: 'subagent',
+      status: 'ended',
+      outcome: 'failed',
+      detached: false,
+      description: 'Inspect files #2 (explore)',
+      child_agent_id: 'agent-2',
+      parent_tool_call_id: 'call_swarm',
+      swarm_index: 2,
+      error: 'The example service refused this helper.',
+    });
+    const members = swarmMembersByToolCall(sessionTasksToAppTasks([failed], 'session-1')).get('call_swarm') ?? [];
+
+    expect(buildSwarmCardRows(members, null)).toMatchObject([
+      { agentId: 'agent-2', phase: 'failed', detail: 'The example service refused this helper.' },
+    ]);
+  });
+
   it('builds rows from live members when no parsed result exists', () => {
     const rows = buildSwarmCardRows(
       [member('a', '子任务 A', { text: 'streaming' })],

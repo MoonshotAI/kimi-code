@@ -2,7 +2,9 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Icon, isImeKeyEvent, Kbd, Menu, MenuItem } from '../../ui';
-import { clampOverlayAxis, constrainOverlayViewport, isContextClick, nextMenuIndex, selectionHitByPointer, type SelectionActionKind, type SelectionActionPayload } from '../../client/lib';
+import { resolveBuiltinIconName, type IconName } from '../../ui/icons/icons';
+import { captureQuoteSource, clampOverlayAxis, constrainOverlayViewport, extractCurrentSelectionMarkdown, isContextClick, nextMenuIndex, selectionHitByPointer, type SelectionActionKind, type SelectionActionPayload } from '../../client/lib';
+import { useUiPlugins, type UiPluginSelectionActionEntry } from '../../client/plugins';
 import { resolveComposerBinding } from '../../client/contracts';
 import { isSelectAllKeyEvent } from '../../core/lib';
 import { useIsMobile } from '../../client/composables';
@@ -16,6 +18,7 @@ const props = defineProps<{
   px?: number;
   py?: number;
   quote: string;
+  quotePath?: string;
   focusOnOpen?: boolean;
   focusReturnEl?: HTMLElement | null;
   boundaryEl?: HTMLElement | null;
@@ -29,7 +32,11 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const isMobile = useIsMobile();
-const isTouch = isMobile.value || (typeof window !== 'undefined' && window.matchMedia('(hover: none)').matches === true);
+const isTouch = isMobile.value || (typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(hover: none)').matches === true);
+const uiPlugins = useUiPlugins();
+const pluginSelectionActions = computed(() => uiPlugins.selectionActions?.value ?? []);
+const failedPluginIconUrls = ref<Record<string, string>>({});
+const resolveActionIconName = (raw: string | undefined, iconName: IconName): IconName => resolveBuiltinIconName(iconName) ?? resolveBuiltinIconName(raw) ?? 'plugin';
 
 const mode = ref<'menu' | 'comment'>('menu');
 const commentText = ref('');
@@ -242,6 +249,8 @@ watch(
   { immediate: true },
 );
 
+watch(() => pluginSelectionActions.value.length, () => { if (props.visible && mode.value === 'menu') void updatePosition(); });
+
 onUnmounted(() => {
   clearSelectionHighlight();
   detachListeners();
@@ -275,6 +284,19 @@ function onMenuKeydown(e: KeyboardEvent): void {
 
 function emitAction(action: SelectionActionKind, comment?: string): void {
   emit('action', { action, quote: props.quote, comment });
+}
+
+function pickPluginAction(entry: UiPluginSelectionActionEntry): void {
+  const sel = typeof window !== 'undefined' ? window.getSelection() : null;
+  const node = sel && !sel.isCollapsed && sel.rangeCount > 0 ? sel.getRangeAt(0).commonAncestorContainer : null;
+  const el = node !== null && typeof Element !== 'undefined' && node instanceof Element ? node : (node?.parentElement ?? null);
+  const surface = el?.closest('.changes-pane, .td, .dv-lines-wrap') ? 'diff' : el?.closest('.file-preview') ? 'file' : el?.closest('.a-msg, .chat-pane') ? 'chat' : previouslyFocused?.closest('.terminal-host, .xterm') || (!el && !props.boundaryEl) ? 'terminal' : 'chat';
+  const source = surface === 'terminal' ? undefined : captureQuoteSource(sel, props.quotePath ?? '');
+  const filePath = props.quotePath || source?.replace(/:L\d+(?:-L\d+)?$/, '') || el?.closest('[data-file-path]')?.getAttribute('data-file-path') || undefined;
+  const markdown = extractCurrentSelectionMarkdown(props.quote, { selection: sel, surface, filePath });
+  sel?.removeAllRanges();
+  dismiss();
+  void uiPlugins.triggerSelectionAction?.(entry.pluginId, entry.id, { actionId: entry.id, text: props.quote, markdown, surface, ...(source ? { source } : {}) });
 }
 
 async function pickComment(): Promise<void> {
@@ -356,6 +378,11 @@ const enterHintKeys = computed(composerSendHintKeys);
         <MenuItem :size="isTouch ? 'lg' : 'md'" @click="emitAction('quote')">
           <Icon name="plus" size="sm" />
           {{ t('selection.addToChat') }}
+        </MenuItem>
+        <MenuItem v-for="entry in pluginSelectionActions" :key="`plugin:${entry.key}`" :size="isTouch ? 'lg' : 'md'" @mousedown.prevent @click="pickPluginAction(entry)">
+          <img v-if="entry.iconUrl && failedPluginIconUrls[entry.key] !== entry.iconUrl" class="sab-plugin-icon" :src="entry.iconUrl" alt="" draggable="false" @error="failedPluginIconUrls[entry.key] = entry.iconUrl" />
+          <Icon v-else :name="resolveActionIconName(entry.icon, entry.iconName)" size="sm" />
+          {{ entry.title }}
         </MenuItem>
       </template>
       <div v-else ref="commentRowRef" class="sab-comment">
@@ -467,4 +494,5 @@ const enterHintKeys = computed(composerSendHintKeys);
 .sab-enter {
   margin-left: var(--space-1);
 }
+.sab-plugin-icon { width: 16px; height: 16px; flex-shrink: 0; object-fit: contain; border-radius: var(--radius-xs); }
 </style>

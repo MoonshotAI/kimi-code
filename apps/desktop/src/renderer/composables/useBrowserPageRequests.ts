@@ -10,6 +10,7 @@ import { registerBrowserOverlayMenu } from '../lib/browserOverlayMenu';
 import { getBrowserReceiptBridge } from '../lib/browserReceipts';
 import { openBrowserLinkTab } from '../lib/browserTabVisibility';
 import { getNativeBrowserBridge } from '../lib/nativeBrowser';
+import { browserManualAllowed } from '../lib/browserPolicy';
 
 type PageRequestPanel = Pick<
   ReturnType<typeof usePanelTabs>,
@@ -56,6 +57,7 @@ export function useBrowserPageRequests({ panel, t, onOpenLinkError }: BrowserPag
     void annotationHost?.beginPick(request.browserId, request.targetId);
   });
   const offOpenLink = requests?.onBrowserOpenLinkRequested?.((request) => {
+    if (!browserManualAllowed.value) return;
     const bridge = getNativeBrowserBridge();
     if (bridge) void openBrowserLinkTab(panel(), request.browserId, request.url, (id, url) => bridge.browserNavigate(id, url), request.background === true).catch(onOpenLinkError);
   });

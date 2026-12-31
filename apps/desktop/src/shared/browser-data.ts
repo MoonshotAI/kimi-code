@@ -5,6 +5,7 @@ import { BrowserZoomFactorSchema } from './browser-zoom';
 import { BrowserCustomUserAgentSchema, BrowserUserAgentSavedPresetsSchema, isBrowserUserAgentSavedPresets } from './browser-user-agent';
 import { BrowserAutoplaySchema, isBrowserAutoplay } from './browser-autoplay';
 import { BrowserSoundSchema } from './browser-sound';
+import { BrowserPolicySnapshotSchema } from './browser-policy';
 
 export const BROWSER_RECORD_URL_MAX = 4_096;
 export const BROWSER_RECORD_TITLE_MAX = 512;
@@ -50,6 +51,7 @@ export const BrowserDataSnapshotSchema = Type.Object({
   history: Type.Array(BrowserHistoryEntrySchema, { maxItems: 200 }), preferences: BrowserPreferencesSchema,
   defaultUserAgent: Type.String({ maxLength: 2_048 }),
   agentDownloads: Type.Optional(BrowserAgentDownloadLocationSchema),
+  policy: Type.Optional(BrowserPolicySnapshotSchema),
 });
 export type BrowserHistoryEntry = Static<typeof BrowserHistoryEntrySchema>;
 export type BrowserDownloadEntry = Static<typeof BrowserDownloadEntrySchema>;

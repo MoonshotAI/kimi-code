@@ -42,26 +42,27 @@ function videoMessage(seconds: number): Record<string, unknown> {
 describe('Kimi requests', () => {
   it.each([
     ['a tool name that starts with a digit', { tools: [chatTool('1tool', OBJECT)], messages: [USER] }, /^tools\[0\] has the name "1tool", which Kimi rejects/],
-    ['a tool without parameters', { tools: [chatTool('Probe')], messages: [USER] }, /"Probe" has no parameters, which Kimi rejects$/],
     ['parameters whose root is a union without an object type', { tools: [chatTool('Probe', { anyOf: [OBJECT] })], messages: [USER] }, /root is not an object schema, which Kimi rejects/],
     ['parameters whose root wraps an object in allOf without a root type', { tools: [chatTool('Probe', { allOf: [OBJECT] })], messages: [USER] }, /root is not an object schema, which Kimi rejects/],
-    ['parameters with an empty root schema', { tools: [chatTool('Probe', {})], messages: [USER] }, /root is not an object schema, which Kimi rejects/],
-    ['a type array', kimiParameters({ type: ['string', 'null'] }), /parameters\.properties\.value: type is the array \["string","null"\]/],
-    ['an enum that mixes strings and numbers', kimiParameters({ enum: ['auto', 0] }), /enum \["auto",0\] mixes strings and numbers/],
-    ['an enum holding a boolean', kimiParameters({ enum: [true] }), /holds a value that is neither a string nor a number/],
+    ['a type array', kimiParameters({ type: ['string', 'null'] }), /parameters at properties\.value: type is the array \["string","null"\], which .+ does not allow, although Kimi accepts it$/],
+    ['an enum without a type', kimiParameters({ enum: ['auto'] }), /parameters at properties\.value: enum \["auto"\] has no type, which Kimi rejects/],
+    ['an enum that mixes strings and numbers', kimiParameters({ type: 'string', enum: ['auto', 0] }), /enum \["auto",0\] mixes strings and numbers/],
+    ['an enum holding a boolean next to a string', kimiParameters({ type: 'string', enum: ['auto', true] }), /holds a value that is neither a string nor a number/],
+    ['a list for the parameters', { tools: [chatTool('Probe', [])], messages: [USER] }, /has the parameters \[\], which are no schema, and Kimi rejects them$/],
     ['an enum that contradicts its type', kimiParameters({ type: 'object', enum: ['circle'] }), /enum \["circle"\] does not match type "object"/],
     ['a required name that properties does not define', kimiParameters({ type: 'string' }, { required: ['missing'] }), /required names "missing", which properties does not define/],
-    ['a property whose schema is a boolean', kimiParameters({ anyOf: [{ type: 'object', properties: { evidence: true } }] }), /parameters\.properties\.value\.anyOf\[0\]: property schema for 'evidence' must be an object/],
+    ['a property whose schema is a boolean', kimiParameters({ anyOf: [{ type: 'object', properties: { evidence: true } }] }), /parameters at properties\.value\.anyOf\.properties: the schema of property "evidence" is true, not an object, which Kimi rejects/],
+    ['a reference to nothing', kimiParameters({ $ref: '#/$defs/missing' }), /parameters at properties\.value\.\$ref: \$ref "#\/\$defs\/missing" points to nothing, which Kimi rejects/],
     ['an image URL that is neither data nor an uploaded file', { messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'file:///tmp/a.png' } }] }] }, /has the image URL "file:\/\/\/tmp\/a\.png", which Kimi rejects/],
     ['an image URL on the web', { messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'https://example.com/a.png' } }] }] }, /has the image URL "https:\/\/example\.com\/a\.png", which Kimi rejects/],
-    ['an inline SVG image', { messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:image/svg+xml;base64,AAAA' } }] }] }, /has the image URL "data:image\/svg\+xml;base64,AAAA", which Kimi rejects/],
+    ['an inline SVG image', { messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: dataUrl('image/svg+xml', Buffer.from('<svg/>')) } }] }] }, /has the image URL "data:image\/svg\+xml;base64,PHN2Zy8\+", whose data Kimi rejects: unsupported image format/],
     ['more than 500 seconds of video over all messages', { messages: [videoMessage(300), videoMessage(201)] }, /^the videos of the request last 501 seconds together, which Kimi rejects/],
-    ['a dynamic tool message with content', { messages: [USER, { role: 'system', content: '', tools: [chatTool('Load', OBJECT)] }] }, /carries content next to its tool declarations/],
+    ['a dynamic tool message with content', { messages: [USER, { role: 'system', content: 'Loaded.', tools: [chatTool('Load', OBJECT)] }] }, /carries content next to its tool declarations/],
     ['unloading a tool nothing declares', { messages: [USER, { role: 'system', unload_tools: ['Ghost'] }] }, /unloads tool "Ghost", which no earlier part of the request declares/],
     ['a tool declared twice', { tools: [chatTool('Read', OBJECT)], messages: [USER, { role: 'system', tools: [chatTool('Read', OBJECT)] }] }, /declares tool "Read" while tools\[0\] still declares it/],
-    ['blank user content', { messages: [{ role: 'user', content: '  ' }] }, /^messages\[0\] \(user\) has blank content/],
-    ['an empty content array', { messages: [{ role: 'user', content: [] }] }, /^messages\[0\] \(user\) has an empty content array/],
-    ['a blank text part', { messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }, { type: 'text', text: ' ' }] }] }, /^messages\[0\] \(user\) content\[1\] is a blank text part/],
+    ['empty user content', { messages: [{ role: 'user', content: '' }] }, /^messages\[0\] \(user\) has no content/],
+    ['an empty content array', { messages: [{ role: 'user', content: [] }] }, /^messages\[0\] \(user\) has no content/],
+    ['an empty text part', { messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }, { type: 'text', text: '' }] }] }, /^messages\[0\] \(user\) content\[1\] is an empty text part/],
     ['an assistant message with nothing in it', { messages: [USER, { role: 'assistant' }] }, /^messages\[1\] \(assistant\) has no content/],
   ])('rejects %s', (_case, body, problem) => {
     expect(acceptanceProblems('openai', body, { dialect: 'kimi' })).toEqual([expect.stringMatching(problem)]);
@@ -76,6 +77,7 @@ describe('Kimi requests', () => {
           properties: { a: { type: 'integer', enum: [1, 2] }, b: { type: 'string' } },
           anyOf: [{ required: ['a'] }, { type: 'string', anyOf: [{ minLength: 1 }] }],
         }),
+        chatTool('TypedEnums', { type: 'object', properties: { a: { type: 'boolean', enum: [true] }, b: { anyOf: [{ type: 'string', enum: ['auto'] }, { type: 'null', enum: [null] }] } } }),
         chatTool('Recursive', { type: 'object', properties: { child: { $ref: '#' } }, required: ['child'] }),
       ],
       messages: [
@@ -85,8 +87,8 @@ describe('Kimi requests', () => {
         { role: 'tool', tool_call_id: 'call_1', content: 'loaded' },
         { role: 'assistant', content: '', reasoning_content: 'Thinking it over' },
         { role: 'system', unload_tools: ['Load'] },
-        { role: 'system', tools: [chatTool('Load', OBJECT)] },
-        { role: 'user', content: [{ type: 'image_url', image_url: { url: 'ms://file-1' } }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }] },
+        { role: 'system', tools: [chatTool('Load', OBJECT), chatTool('Large', { type: 'object', description: '-'.repeat(165_000) })] },
+        { role: 'user', content: [{ type: 'image_url', image_url: { url: 'ms://file-1' } }, { type: 'image_url', image_url: { url: `data:image/png;base64,${ONE_PIXEL_PNG_BASE64}` } }] },
         videoMessage(250),
         videoMessage(250),
       ],
@@ -408,22 +410,40 @@ describe('what the fake model returned', () => {
   it('keeps Kimi metadata requests on the Kimi rules', async () => {
     const model = fakeModel();
     model.script(say('ok'));
-    await post(model, '/v1/chat/completions', { model: 'testkit-model', tools: [chatTool('Probe')], messages: [USER] }, KIMI_METADATA);
-    expect(model.problems()).toEqual([expect.stringMatching(/^request #0 \(main\): tools\[0\] "Probe" has no parameters, which Kimi rejects$/)]);
+    await post(model, '/v1/chat/completions', { model: 'testkit-model', tools: [chatTool('docs.search', OBJECT)], messages: [USER] }, KIMI_METADATA);
+    expect(model.problems()).toEqual([expect.stringMatching(/^request #0 \(main\): tools\[0\] has the name "docs\.search", which Kimi rejects/)]);
   });
 
-  it('requires the reasoning_content that came with a tool call back from Kimi while thinking is on', async () => {
-    const answer = async (reasoning: Record<string, unknown>, options: Record<string, unknown> = {}): Promise<number> => {
+  it('reports a tool call sent back to Kimi without its reasoning_content while thinking is on', async () => {
+    const problems = async (reasoning: Record<string, unknown>, options: Record<string, unknown> = {}): Promise<readonly string[]> => {
       const model = fakeModel();
       model.script(think('Plan it.', call('Bash', {}, { id: 'call_1', invalid: true })), say('done'));
       await post(model, '/v1/chat/completions', { model: 'kimi-test', messages: [USER] }, KIMI_METADATA);
       const calls = [{ id: 'call_1', type: 'function', function: { name: 'Bash', arguments: '{}' } }];
       const messages = [USER, { role: 'assistant', content: '', tool_calls: calls, ...reasoning }, { role: 'tool', tool_call_id: 'call_1', content: 'ok' }];
-      return (await post(model, '/v1/chat/completions', { model: 'kimi-test', messages, ...options }, KIMI_METADATA)).status;
+      expect((await post(model, '/v1/chat/completions', { model: 'kimi-test', messages, ...options }, KIMI_METADATA)).status).toBe(200);
+      return model.problems();
     };
-    expect(await answer({})).toBe(400);
-    expect(await answer({ reasoning_content: 'Plan it.' })).toBe(200);
-    expect(await answer({}, { thinking: { type: 'disabled' } })).toBe(200);
+    expect(await problems({})).toEqual([expect.stringMatching(/drops the reasoning_content the model returned with its tool calls; Kimi asks for it/)]);
+    expect(await problems({ reasoning_content: 'Plan it.' })).toEqual([]);
+    expect(await problems({}, { thinking: { type: 'disabled' } })).toEqual([]);
+  });
+
+  it('answers a Kimi request with blank text or with empty content next to loaded tools, and still reports it', async () => {
+    const calls = [{ id: 'call_1', type: 'function', function: { name: 'Bash', arguments: '{}' } }];
+    const problems = async (...messages: Record<string, unknown>[]): Promise<readonly string[]> => {
+      const model = fakeModel({ checkMessages: false });
+      model.script(say('ok'));
+      expect((await post(model, '/v1/chat/completions', { model: 'kimi-test', messages: [USER, ...messages] }, KIMI_METADATA)).status).toBe(200);
+      return model.problems();
+    };
+    const blank = [expect.stringMatching(/carries blank text; Kimi takes it, but the product drops or replaces blank text/)];
+    expect(await problems({ role: 'user', content: [{ type: 'text', text: 'hi' }, { type: 'text', text: ' \n' }] })).toEqual(blank);
+    expect(await problems({ role: 'system', content: ' ' })).toEqual(blank);
+    expect(await problems({ role: 'assistant', content: '', tool_calls: calls }, { role: 'tool', tool_call_id: 'call_1', content: '' })).toEqual(blank);
+    expect(await problems({ role: 'assistant', content: '\n', tool_calls: calls }, { role: 'tool', tool_call_id: 'call_1', content: 'ok' })).toEqual([]);
+    expect(await problems({ role: 'system', content: '', tools: [chatTool('Lookup', OBJECT)] })).toEqual([expect.stringMatching(/carries empty content next to its tool declarations; Kimi takes it, but its documentation asks to leave content out/)]);
+    expect(await problems({ role: 'system', tools: [chatTool('Lookup', OBJECT)] })).toEqual([]);
   });
 
   it('refuses a file Kimi never received, and counts the seconds of an uploaded video', async () => {
@@ -438,7 +458,7 @@ describe('what the fake model returned', () => {
       const stored = await model.fetch('http://testkit.invalid/v1/files', { method: 'POST', body: form });
       return ((await stored.json()) as { id: string }).id;
     };
-    expect(await ask('image_url', 'file-gone')).toBe(400);
+    expect(await ask('image_url', 'file-gone')).toBe(404);
     expect(await ask('video_url', await upload(501))).toBe(400);
     expect(await ask('video_url', await upload(500))).toBe(200);
   });

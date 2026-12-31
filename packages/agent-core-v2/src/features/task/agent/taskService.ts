@@ -184,7 +184,7 @@ export class AgentTaskRequestService extends Service implements IAgentTaskServic
     super();
     this._register(
       reminder.register(BACKGROUND_TASKS_AFTER_COMPACTION_VARIANT, (context) => {
-        const historyMessages = loop.history();
+        const historyMessages = loop.messages();
         const summaryIndex = historyMessages.findLastIndex(isCompactionSummaryMessage);
         if (summaryIndex < 0) return undefined;
         if (context.injectedPositions.some((position) => position > summaryIndex)) return undefined;

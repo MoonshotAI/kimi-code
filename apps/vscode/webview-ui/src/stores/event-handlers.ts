@@ -509,6 +509,10 @@ const eventHandlers: Record<string, EventHandler> = {
     });
   },
 
+  ApprovalWithdrawn: (_, payload: { id: string }) => {
+    useApprovalStore.getState().removeRequest(payload.id);
+  },
+
   QuestionRequest: (draft, payload: QuestionRequest) => {
     draft.pendingQuestion = payload;
   },

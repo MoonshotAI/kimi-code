@@ -1,5 +1,4 @@
-import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInputDisplay';
-import type { ContentPart, Message } from '@moonshot-ai/agent-core-v2';
+import type { ContentPart, EngineTaskOrigin, SdkMessage, ToolInputDisplay } from './v1-dto';
 
 import type { BackgroundTaskStatus } from '#/task';
 
@@ -92,12 +91,13 @@ export type PromptOrigin =
   | CompactionSummaryOrigin
   | SystemTriggerOrigin
   | BackgroundTaskOrigin
+  | EngineTaskOrigin
   | CronJobOrigin
   | CronMissedOrigin
   | HookResultOrigin
   | RetryOrigin;
 
-export type ContextMessage = Message & {
+export type ContextMessage = SdkMessage & {
   readonly origin?: PromptOrigin | undefined;
   readonly isError?: boolean;
   toolCallDisplays?: Record<string, ToolInputDisplay>;

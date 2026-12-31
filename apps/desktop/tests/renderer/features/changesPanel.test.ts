@@ -984,15 +984,16 @@ describe('ChangesPanel', () => {
     expect(el.querySelector('.cp-dock')!.textContent!.trim()).toBe('3 commits and uncommitted work, compared with origin/main');
   });
 
-  it('opens the Changes panel on the turn scope from the turn files summary card', async () => {
+  it('opens the Changes panel on the turn scope from the turn files summary card, at the file when one is clicked', async () => {
     const openDiff = vi.fn();
     host = document.createElement('div');
     document.body.append(host);
     app = createApp(TurnFilesSummary, {
-      changes: [{ path: '/repo/src/a.ts', added: 3, removed: 1, status: 'modified', daemonTurnId: 7 }],
-      turnId: 't1',
+      changes: [
+        { path: '/repo/src/a.ts', added: 3, removed: 1, status: 'modified', daemonTurnId: 7 },
+        { path: '/repo/src/b.ts', added: 1, removed: 0, status: 'added', daemonTurnId: 7 },
+      ],
       daemonTurnId: 7,
-      sessionId: 's1',
       cwd: '/repo',
     });
     app.use(createKimiI18n({ locale: 'en' }));
@@ -1004,6 +1005,10 @@ describe('ChangesPanel', () => {
     expect(button.textContent).toBe('Review changes');
     button.click();
     expect(openDiff).toHaveBeenCalledExactlyOnceWith({ scope: 'turn', turnNumber: 7, turnNumbers: [7] });
+    expect(openDiff.mock.calls[0]![0].path).toBeUndefined();
+
+    host.querySelector<HTMLButtonElement>('button.tf-file[data-file-path="/repo/src/b.ts"]')!.click();
+    expect(openDiff).toHaveBeenLastCalledWith({ scope: 'turn', turnNumber: 7, turnNumbers: [7], path: '/repo/src/b.ts' });
   });
 
   it('reviews all continuation segments when a turn spans multiple daemon turns', async () => {
@@ -1015,9 +1020,7 @@ describe('ChangesPanel', () => {
         { path: '/repo/src/early.ts', added: 2, removed: 0, status: 'added', daemonTurnId: 5 },
         { path: '/repo/src/late.ts', added: 1, removed: 0, status: 'added', daemonTurnId: 7 },
       ],
-      turnId: 't1',
       daemonTurnId: 7,
-      sessionId: 's1',
       cwd: '/repo',
     });
     app.use(createKimiI18n({ locale: 'en' }));
@@ -1026,7 +1029,9 @@ describe('ChangesPanel', () => {
     await nextTick();
 
     host.querySelector<HTMLButtonElement>('.tf-review')!.click();
-    expect(openDiff).toHaveBeenCalledWith({ scope: 'turn', turnNumber: 7, turnNumbers: [5, 7] });
+    expect(openDiff).toHaveBeenLastCalledWith({ scope: 'turn', turnNumber: 7, turnNumbers: [5, 7] });
+    host.querySelector<HTMLButtonElement>('button.tf-file[data-file-path="/repo/src/early.ts"]')!.click();
+    expect(openDiff).toHaveBeenLastCalledWith({ scope: 'turn', turnNumber: 7, turnNumbers: [5, 7], path: '/repo/src/early.ts' });
 
     apiMock.getTurnFileChanges.mockImplementation(async (_sid: string, turn: number) =>
       turn === 5
@@ -1056,6 +1061,72 @@ describe('ChangesPanel', () => {
     expect(apiMock.getTurnFileChanges).toHaveBeenCalledWith('s1', 3, expect.anything());
     expect(el.querySelector('.chdr-scope')?.textContent).toContain('Last turn');
     expect(el.querySelector('.cfc')?.getAttribute('data-path')).toBe('src/turn-edit.ts');
+  });
+
+  it('scrolls to the file requested through openDiff options and keeps it in place while diffs above it load', async () => {
+    apiMock.getTurnFileChanges.mockResolvedValue([
+      { path: '/repo/src/a.ts', status: 'modified', additions: 1, deletions: 1 },
+      { path: '/repo/src/b.ts', status: 'modified', additions: 1, deletions: 1 },
+    ]);
+    const contents: Array<() => void> = [];
+    let held = true;
+    apiMock.getTurnFileContent = vi.fn().mockImplementation((_sid: string, _turn: number, _path: string, phase: string) =>
+      new Promise((resolve) => {
+        const finish = () => resolve({ version: 1, content: phase === 'start' ? 'before\n' : 'after\n' });
+        if (held) contents.push(finish);
+        else finish();
+      }),
+    );
+    initClientApi(createFakeKimiWebApi(apiMock as unknown as KimiWebApi));
+    let targetTop = 900;
+    const offsetTop = vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.dataset['path'] === 'src/b.ts' ? targetTop : 0;
+    });
+    try {
+      const el = mountPanel();
+      await flush();
+      const list = el.querySelector<HTMLElement>('.cp-list')!;
+      expect(list.scrollTop).toBe(0);
+
+      changesStore().setScope('s1\0/repo', 'turn', { turnNumber: 7, turnNumbers: [7] });
+      changesStore().panelStateOf('s1\0/repo').revealPath = '/repo/src/b.ts';
+      await flush();
+
+      expect(el.querySelector('.cfc.is-current')?.getAttribute('data-path')).toBe('src/b.ts');
+      expect(changesStore().panelStateOf('s1\0/repo').revealPath).toBeNull();
+      expect(list.scrollTop).toBe(888);
+
+      targetTop = 1500;
+      held = false;
+      for (const finish of contents) finish();
+      await flush();
+      expect(el.querySelector('.cfc[data-path="src/a.ts"]')!.textContent).toContain('after');
+      expect(list.scrollTop).toBe(1488);
+
+      list.dispatchEvent(new WheelEvent('wheel'));
+      targetTop = 2000;
+      await useChanges().loadChangeDiff('s1', 'src/a.ts', { root: '/repo', cwd: '/repo', sourcePath: '/repo/src/a.ts', turnNumber: 7, force: true });
+      await flush();
+      expect(list.scrollTop).toBe(1488);
+    } finally {
+      offsetTop.mockRestore();
+    }
+  });
+
+  it('drops a requested file that the loaded changes do not contain', async () => {
+    apiMock.getTurnFileChanges.mockResolvedValue([{ path: '/repo/src/a.ts', status: 'modified', additions: 1, deletions: 1 }]);
+    apiMock.getTurnFileContent = vi.fn().mockResolvedValue({ version: 1, content: 'line\n' });
+    initClientApi(createFakeKimiWebApi(apiMock as unknown as KimiWebApi));
+    const el = mountPanel();
+    await flush();
+
+    changesStore().setScope('s1\0/repo', 'turn', { turnNumber: 7, turnNumbers: [7] });
+    changesStore().panelStateOf('s1\0/repo').revealPath = '/repo/src/gone.ts';
+    await flush();
+
+    expect(el.querySelector('.cfc')?.getAttribute('data-path')).toBe('src/a.ts');
+    expect(el.querySelector('.cfc.is-current')).toBeNull();
+    expect(changesStore().panelStateOf('s1\0/repo').revealPath).toBeNull();
   });
 
   it('keeps only options the wide toolbar does not show in the display menu, grouped with radios and checkboxes', async () => {

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, defineComponent, h, nextTick, reactive, ref, type App } from 'vue';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { configStore } from '../../src/renderer/client/stores';
 import { createKimiI18n } from '../../src/renderer/i18n';
 import { IconResolverKey } from '../../src/renderer/ui';
 import type { ConversationStatus, PinnedEntry, Session, WorkspaceGroup } from '../../src/renderer/types';
@@ -185,7 +186,12 @@ describe('MobileAppShell list/detail and wide/narrow transitions', () => {
     expect(host.querySelector('.ms-chrome')?.classList.contains('ms-chrome--wide')).toBe(false);
   });
 
-  it('shows the permission switch in the chat header and emits setPermission when a mode is picked', async () => {
+  it.each([
+    ['macOS or Linux', '/home/me/.kimi-code', '自动读取，在 Git 仓库里也自动改文件；其余操作先问你'],
+    ['Windows', 'C:\\Users\\me\\.kimi-code', '自动读取；其余操作先问你'],
+  ])('shows the permission switch for a computer running %s and emits setPermission when a mode is picked', async (_system, homeDir, description) => {
+    configStore().homeDir = homeDir;
+    onTestFinished(() => { configStore().homeDir = ''; });
     setupViewportForShell(false);
     window.history.replaceState(null, '', '/sessions/s-perm?rc=1');
     const onSetPermission = vi.fn();
@@ -220,6 +226,7 @@ describe('MobileAppShell list/detail and wide/narrow transitions', () => {
 
     const rows = [...document.querySelectorAll<HTMLButtonElement>('.fake-sheet .mch-perm-row')];
     expect(rows.length).toBe(3);
+    expect(rows[0]!.querySelector('.mch-perm-desc')!.textContent).toBe(description);
     rows[0]!.click();
     expect(onSetPermission).toHaveBeenCalledWith('manual');
   });

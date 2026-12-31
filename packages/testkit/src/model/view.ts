@@ -19,7 +19,7 @@ export function textsOf(messages: readonly ViewMessage[], role: ViewRole): strin
 }
 
 export function firstUserText(messages: readonly ViewMessage[]): string {
-  return withoutReminders(messages.find((message) => message.role === 'user')?.text ?? '');
+  return textsOf(messages, 'user').map(withoutReminders).find((text) => text !== '') ?? '';
 }
 
 export function userTextsSinceReply(messages: readonly ViewMessage[]): string[] {

@@ -218,6 +218,7 @@ function makePlugins(rows: PluginViewModel[]): ReturnType<typeof usePlugins> {
     entries: [],
     installed: [],
     capabilities: [],
+    uiPluginsEnabled: false,
     loaded: true,
     catalogLoaded: true,
     loading: false,
@@ -5089,6 +5090,72 @@ describe('ExtensionsView', () => {
       channel.port2.close();
       vi.restoreAllMocks();
     }
+  });
+
+  it('hides inline and overflow reload actions for locally modified local-path plugins when ui_plugins is disabled, and shows them when enabled', async () => {
+    rowData.push(
+      row('demo-plugin', {
+        official: false,
+        displayName: 'Demo Plugin',
+        shortDescription: 'Local workflow helper',
+        installedPlugin: installed('demo-plugin', 'custom', {
+          displayName: 'Demo Plugin',
+          source: 'local-path',
+          originalSource: '/Users/dev/demo-plugin',
+          locallyModified: true,
+        }),
+      }),
+    );
+    await mountPanel('en', (shelf) => {
+      shelf.state.uiPluginsEnabled = false;
+    });
+
+    clickButton('Installed');
+    await settle();
+
+    const installedItem = () =>
+      host.querySelector<HTMLElement>('[data-plugin-row="demo-plugin"]')!.closest<HTMLElement>('.ext-item')!;
+
+    expect(installedItem().querySelector('[data-testid="plugin-reload-btn"]')).toBeNull();
+
+    installedItem().querySelector<HTMLButtonElement>('[aria-label="More actions"]')!.click();
+    await settle();
+    expect(installedItem().querySelector('[data-testid="plugin-menu-reload"]')).toBeNull();
+    expect(
+      [...installedItem().querySelectorAll<HTMLElement>('.plugin-actions__menu .ui-menu-item')].map((item) =>
+        item.textContent?.trim(),
+      ),
+    ).toEqual(['View details', 'Uninstall plugin']);
+    expect(installedItem().querySelectorAll('.plugin-actions__menu .ui-menu-sep')).toHaveLength(1);
+
+    clickButton('Demo Plugin');
+    await settle();
+    const details = () => host.querySelector<HTMLElement>('.plugin-details')!;
+    expect(details().querySelector('[data-testid="plugin-reload-btn"]')).toBeNull();
+
+    details().querySelector<HTMLButtonElement>('[aria-label="More actions"]')!.click();
+    await settle();
+    expect(details().querySelector('[data-testid="plugin-menu-reload"]')).toBeNull();
+    expect(
+      [...details().querySelectorAll<HTMLElement>('.plugin-actions__menu .ui-menu-item')].map((item) =>
+        item.textContent?.trim(),
+      ),
+    ).toEqual(['Uninstall plugin']);
+    expect(details().querySelector('.plugin-actions__menu .ui-menu-sep')).toBeNull();
+
+    plugins.state.uiPluginsEnabled = true;
+    await settle();
+
+    expect(details().querySelector('[data-testid="plugin-reload-btn"]')).not.toBeNull();
+    expect(details().querySelector('[data-testid="plugin-menu-reload"]')).not.toBeNull();
+
+    host.querySelector<HTMLButtonElement>('.plugin-details__header [aria-label="Back"]')!.click();
+    await settle();
+
+    expect(installedItem().querySelector('[data-testid="plugin-reload-btn"]')).not.toBeNull();
+    installedItem().querySelector<HTMLButtonElement>('[aria-label="More actions"]')!.click();
+    await settle();
+    expect(installedItem().querySelector('[data-testid="plugin-menu-reload"]')).not.toBeNull();
   });
 
 });

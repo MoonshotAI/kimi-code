@@ -2,7 +2,7 @@
 
 Built-in tools are the tool set provided by Kimi Code CLI alongside its core engine — no MCP server installation required. The Agent automatically selects and calls these tools based on the task at hand during each conversation; users can inspect the details of each tool call through the approval interface.
 
-Compared to MCP tools, built-in tools are managed directly by the runtime, their lifecycle is bound to the session, and no external process is required. Both follow the same unified approval mechanism: **read-only tools** (such as `Read`, `Grep`, `Glob`) are automatically allowed by default, while **write and execution tools** (such as `Write`, `Edit`, `Bash`) require user approval by default. In Ask When Needed mode, approval for regular tool calls is skipped; Plan mode exit approval is not affected.
+Compared to MCP tools, built-in tools are managed directly by the runtime, their lifecycle is bound to the session, and no external process is required. Both follow the same unified approval mechanism: **read-only tools** (such as `Read`, `Grep`, `Glob`) are automatically allowed by default, while **write and execution tools** (such as `Write`, `Edit`, `Bash`) require user approval by default. `Write` and `Edit` inside a Git repository are also allowed automatically, except on Windows; see [the three permission modes](../guides/interaction.md#the-three-permission-modes). In Ask When Needed mode, approval for regular tool calls is skipped; Plan mode exit approval is not affected.
 
 ## File Tools
 
@@ -11,8 +11,8 @@ File tools handle reading, writing, and searching the local filesystem — the f
 | Tool | Default Approval | Description |
 | --- | --- | --- |
 | `Read` | Auto-allow | Read a text, image, or video file |
-| `Write` | Requires approval | Create or overwrite a file |
-| `Edit` | Requires approval | Precise string replacement |
+| `Write` | Requires approval, except in a Git repository | Create or overwrite a file |
+| `Edit` | Requires approval, except in a Git repository | Precise string replacement |
 | `Grep` | Auto-allow | Full-text search powered by ripgrep |
 | `Glob` | Auto-allow | Find files by glob pattern |
 
@@ -40,7 +40,7 @@ Sessions created before media reading moved into `Read` keep the separate **`Rea
 
 | Tool | Default Approval | Description |
 | --- | --- | --- |
-| `Bash` | Requires approval | Execute a shell command |
+| `Bash` | Requires approval, except for read-only commands | Execute a shell command |
 
 **`Bash`** is the most permission-demanding tool and also the most general-purpose. Parameters:
 
@@ -134,7 +134,7 @@ In the TUI, foreground swarms show a live `Agent swarm` progress panel above the
 
 While swarm mode is on, `AgentSwarm` is auto-approved. Permission rules match it by tool name only; argument patterns such as `AgentSwarm(swarm)` are not supported.
 
-`AgentSwarm` starts one subagent first so later requests can reuse the cached prompt prefix. The second starts as soon as the first receives streaming model output, immediately if the first fails early, or after 10 seconds if the first has not finished. Then one more starts every 700 ms. If the provider rate-limits a request, `AgentSwarm` switches to its retry schedule even during warmup.
+`AgentSwarm` starts one subagent first to warm the prompt cache, then ramps up concurrency (about one every 700 ms) with no cap by default.
 
 Set `KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY` to a positive integer to cap how many subagents run at the same time, or leave it unset for no cap. A value that is not a positive integer makes the `AgentSwarm` call fail immediately.
 
@@ -164,13 +164,9 @@ Background task tools manage tasks started via `Bash`, `Agent`, or `AskUserQuest
 
 **`TaskList`** returns the list of background tasks with `task_id`, status, description, human-readable `Wall time`, ISO `started_at` (and `ended_at` once finished), and `output_size_bytes`. Optional parameters: `active_only` (defaults to true; lists only running tasks) and `limit` (defaults to 20; range 1–100, with a note when more tasks exist).
 
-**`TaskOutput`** reads a background task's output immediately or waits until a task finishes, the timeout expires, or a steer message arrives. The `timeout` parameter is in seconds, from 0 to 1500 (25 minutes). With the default `timeout` of `0`, you must specify `task_id`. A running task returns a non-blocking snapshot (`output_status: snapshot`).
+**`TaskOutput`** reads a background task's output immediately, or waits until a task finishes, the timeout expires (`timeout` in seconds, 0–1500), or a steer message arrives. With the default `timeout` of `0` you must pass `task_id`, and a running task returns a snapshot (`output_status: snapshot`); without `task_id`, a positive `timeout` returns as soon as any running task finishes.
 
-With `task_id`, the first preview shows up to the last 32 KiB of the log in `[new_output]`. It can include the preceding lines in `[earlier_context]`. Later reads show up to the last 32 KiB of new output and can repeat previously seen lines in `[old_output]`. Both context sections are limited to 20 lines and 4 KiB each.
-
-A timeout is not an error. The result lists the tasks still running. If the wait times out or is interrupted, you still get the latest output for the specified task. To see omitted text, use `Read` to page through the full log at `output_path`. Calling `TaskOutput` again won't retrieve the skipped text.
-
-Without `task_id`, a positive `timeout` waits for any task running at the time of the call to finish. If none are running, the call returns immediately.
+Each call returns the latest output (up to 32 KiB) with a little surrounding context. A timeout is not an error; use `Read` on `output_path` to page through anything omitted.
 
 **`TaskStop`** accepts a `task_id` and an optional `reason` (defaults to `Stopped by TaskStop`) and returns the task status. It's safe to call on a task that has already ended. After stopping a background subagent, call `TaskOutput` with the same `task_id` to read any text the subagent wrote, marked as incomplete. If the user asks to continue the work, call `Agent` with `resume` set to the `agent_id` from the original `Agent` response.
 

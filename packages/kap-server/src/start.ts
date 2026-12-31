@@ -66,7 +66,7 @@ import {
 import { extractWsBearerToken } from './transport/ws/bearerProtocol';
 import { SessionEventBroadcaster, toConfigWarningItems } from './transport/ws/v1/sessionEventBroadcaster';
 import { registerWsV1, WS_PATH as WS_PATH_V1 } from './transport/ws/v1/registerWsV1';
-import { startUnixRpcServer } from './transport/stdioRpc';
+import { startIpcRpcServer } from './transport/stdioRpc';
 import { getServerVersion } from './version';
 import { classify } from './security/bindClassify';
 import {
@@ -142,6 +142,7 @@ export interface ServerStartOptions {
   readonly serverVersion?: string;
   readonly telemetry?: boolean;
   readonly socketPath?: string;
+  readonly ipcPsk?: Buffer;
   readonly managedBy?: string;
   readonly managedIdleExitMs?: number;
   readonly feedbackProxy?: FeedbackProxyResolver;
@@ -162,6 +163,13 @@ const DEFAULT_HOST = '127.0.0.1';
 const DEFAULT_PORT = 58627;
 
 export async function startServer(opts: ServerStartOptions): Promise<RunningServer> {
+  if (
+    opts.socketPath !== undefined &&
+    (process.platform === 'win32' || opts.ipcPsk !== undefined) &&
+    opts.ipcPsk?.length !== 32
+  ) {
+    throw new Error('Private IPC requires a 32-byte key');
+  }
   const host = opts.host ?? DEFAULT_HOST;
   const port = opts.port ?? DEFAULT_PORT;
   const homeDir = resolveKimiHome(opts.homeDir);
@@ -679,6 +687,26 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       feedbackProxy: opts.feedbackProxy,
       pluginAssetToken,
       pluginMcpCaller,
+      getProtectedLoopbackPorts: () => {
+        const ports = new Set<number>();
+        if (boundPort > 0) ports.add(boundPort);
+        const envObj = opts.env ?? process.env;
+        for (const envKey of ['KIMI_WEBBRIDGE_BASE_URL', 'KIMI_BROWSER_MCP_URL'] as const) {
+          const raw = envObj[envKey];
+          if (typeof raw === 'string' && raw.trim()) {
+            try {
+              const u = new URL(raw.trim());
+              const p = Number(u.port || (u.protocol === 'https:' ? '443' : '80'));
+              if (Number.isInteger(p) && p > 0 && p <= 65535) ports.add(p);
+            } catch {}
+          }
+        }
+        const rawMcpPort = Number(envObj['KIMI_BROWSER_MCP_PORT']);
+        if (Number.isInteger(rawMcpPort) && rawMcpPort > 0 && rawMcpPort <= 65535) {
+          ports.add(rawMcpPort);
+        }
+        return ports;
+      },
     });
 
     registerHostProxyRoutes(app, hostBridges, opts.clientKind);
@@ -700,7 +728,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
 
     if (opts.socketPath !== undefined) {
       await app.ready();
-      rpcServer = await startUnixRpcServer(opts.socketPath, { app, wssV1 });
+      rpcServer = await startIpcRpcServer(opts.socketPath, { app, wssV1 }, opts.ipcPsk);
       boundPort = 0;
     } else {
       await listenWithPortRetry({

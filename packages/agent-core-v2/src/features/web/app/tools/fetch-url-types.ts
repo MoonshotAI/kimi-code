@@ -30,10 +30,17 @@ export class HttpFetchError extends Error2 {
     message: string,
     options?: {
       cause?: unknown;
+      errorType?: string;
       rawErrorBody?: { readonly text: string; readonly truncated: boolean };
     },
   ) {
-    super(WebErrors.codes.WEB_FETCH_FAILED, message, { details: { status }, cause: options?.cause });
+    super(WebErrors.codes.WEB_FETCH_FAILED, message, {
+      details: {
+        status,
+        ...(options?.errorType === undefined ? {} : { errorType: options.errorType }),
+      },
+      cause: options?.cause,
+    });
     this.status = status;
     this.rawErrorBody = options?.rawErrorBody;
   }
