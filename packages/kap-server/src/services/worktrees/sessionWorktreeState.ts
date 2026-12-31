@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { patchSessionMetadata, type Scope } from '@moonshot-ai/agent-core-v2';
+import { SESSION_WORKTREE_METADATA_KEY } from '@moonshot-ai/agent-core-v2/kap/sessions/sessionMetadata';
 import { z } from 'zod';
 
 import { clientKindSchema } from '../../protocol/workspace';
@@ -14,7 +15,6 @@ import {
 import { branchExists } from './gitRefs';
 import { publishSessionUpdated } from './sessionUpdates';
 
-export const SESSION_WORKTREE_METADATA_KEY = 'worktree';
 
 const storedSessionWorktreeSchema = sessionWorktreeSchema
   .omit({ missing: true, branch_missing: true })
@@ -206,3 +206,5 @@ export function sessionWorktreeWire(
       : branchFacts.get(branchKey(stored.repo_root, stored.branch));
   return { ...wire, missing: true, branch_missing: branch?.missing === true ? true : undefined };
 }
+
+export { SESSION_WORKTREE_METADATA_KEY };
