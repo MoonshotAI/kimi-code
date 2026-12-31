@@ -204,7 +204,9 @@ onUnmounted(() => closeMenu());
             :data-session-info-menu-item="item.id"
             @click="onAction(item.id)"
           >
-            <Icon v-if="item.icon" :name="item.icon" size="sm" />
+            <template #icon>
+              <Icon v-if="item.icon" :name="item.icon" size="sm" />
+            </template>
             <span v-if="item.description === undefined" class="ch-si-menu-label">{{ item.label }}</span>
             <span v-else>{{ item.label }}</span>
           </MenuItem>

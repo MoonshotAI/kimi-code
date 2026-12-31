@@ -66,8 +66,10 @@ defineExpose({ show, close: menu.close });
             :danger="item.danger"
             @click="select(item.id)"
           >
-            <Icon v-if="item.icon" :name="item.icon as IconName" />
-            <span v-else-if="hasIcons" class="panel-menu-icon-space" aria-hidden="true" />
+            <template v-if="item.icon" #icon>
+              <Icon :name="item.icon as IconName" />
+            </template>
+            <span v-if="!item.icon && hasIcons" class="panel-menu-icon-space" aria-hidden="true" />
             <span v-if="item.description === undefined" class="panel-menu-label">{{ item.label }}</span>
             <span v-else>{{ item.label }}</span>
           </MenuItem>
