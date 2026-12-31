@@ -26,6 +26,10 @@ import { TaskOutputInputSchema, ITaskOutputTool } from '#/features/task/tools/ta
 import { TaskOutputTool, startTaskOutputProgress, taskOutputProgressUpdate } from '#/features/task/tools/task-output/taskOutputTool';
 import { TaskStopInputSchema } from '#/features/task/tools/task-stop/task-stop';
 import { TaskStopTool } from '#/features/task/tools/task-stop/taskStopTool';
+import { SessionApprovalHistoryPermissionPolicyService } from '#/agent/permissionPolicy/policies/session-approval-history';
+import type { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
+import type { PermissionPolicyContext } from '#/agent/permissionPolicy/types';
+import { ToolAccesses } from '#/tool/toolContract';
 import { IWaitForTool } from '#/features/task/tools/task-wait/task-wait';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -49,7 +53,7 @@ import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { ToolUpdated } from '#/agent/toolExecutor/toolExecutorEvents';
 import { IEventBus } from '#/app/event/eventBus';
-import { runNativeTool as executeTool, startNativeTool, stubNativeTool } from '../../../tools/fixtures/execute-tool';
+import { prepareNativeTool, runNativeTool as executeTool, startNativeTool, stubNativeTool } from '../../../tools/fixtures/execute-tool';
 import { recordingTelemetry, type TelemetryRecord } from '../../../app/telemetry/stubs';
 import { stubGoal } from '../../../features/goal/stubs';
 import { makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -1124,6 +1128,37 @@ describe('TaskStopTool', () => {
         reason: { type: 'string' },
       },
     });
+  });
+
+  it('scopes a session approval to the stopped task id', async () => {
+    const tool = taskStopTool(new FakeTaskService());
+    const first = await prepareNativeTool(tool, { task_id: 'bash-a' });
+    const second = await prepareNativeTool(tool, { task_id: 'bash-b' });
+    if (first?.type !== 'execute' || second?.type !== 'execute') {
+      throw new Error('expected executable preparations');
+    }
+    const ruleOf = (prepared: typeof first.prepared): string => {
+      if (prepared.approvalRule === undefined) throw new Error('expected an approval rule');
+      return prepared.approvalRule;
+    };
+    const session = new SessionApprovalHistoryPermissionPolicyService({
+      _serviceBrand: undefined,
+      rules: [],
+      sessionApprovalRulePatterns: [ruleOf(first.prepared)],
+      addRules: () => Promise.resolve(),
+      recordApprovalResult: () => {},
+    } satisfies IAgentPermissionRulesService);
+    const contextOf = (prepared: typeof first.prepared): PermissionPolicyContext => ({
+      origin: 'loop',
+      turnId: 0,
+      signal: new AbortController().signal,
+      args: {},
+      toolCall: { type: 'function', id: 'call_1', name: 'TaskStop', arguments: '{}' },
+      execution: { accesses: ToolAccesses.none(), approvalRule: ruleOf(prepared), matchesRule: prepared.matchesRule },
+    });
+
+    expect(session.evaluate(contextOf(first.prepared))).toMatchObject({ kind: 'approve' });
+    expect(session.evaluate(contextOf(second.prepared))).toBeUndefined();
   });
 
   it('returns error for unknown task', async () => {

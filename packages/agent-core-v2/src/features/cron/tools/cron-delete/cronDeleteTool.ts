@@ -7,6 +7,7 @@ import {
 } from '#/agent/toolExecutor/toolPrepared';
 import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
 import { toInputJsonSchema } from '#/tool/input-schema';
+import { literalRulePattern } from '#/tool/rule-match';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentCronService } from '#/features/cron/cronService';
 
@@ -45,7 +46,7 @@ export class CronDeleteTool implements ICronDeleteTool {
       type: 'execute',
       prepared: {
         description: `Deleting cron ${args.id}`,
-        approvalRule: this.name,
+        approvalRule: literalRulePattern(this.name, args.id),
       },
     };
   }

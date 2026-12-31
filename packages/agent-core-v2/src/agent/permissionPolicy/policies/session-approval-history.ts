@@ -1,4 +1,3 @@
-import { matchPermissionRule } from '#/agent/permissionRules/matchesRule';
 import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 import type {
   PermissionPolicy,
@@ -14,38 +13,16 @@ export class SessionApprovalHistoryPermissionPolicyService implements Permission
   ) {}
 
   evaluate(context: PermissionPolicyContext): PermissionPolicyResult | undefined {
-    const patterns = this.rulesService.sessionApprovalRulePatterns;
-    if (context.toolCall.name === 'Bash') {
-      const rule = context.execution.approvalRule;
-      if (!patterns.includes(rule)) return undefined;
-      return {
-        kind: 'approve',
-        sessionApprovalRule: rule,
-        reason: { has_rule_args: true, match_strategy: 'matches_rule' },
-      };
-    }
-    for (const pattern of patterns) {
-      const match = matchPermissionRule({
-        rule: {
-          decision: 'allow',
-          scope: 'session-runtime',
-          pattern,
-          reason: 'approve for session',
-        },
-        toolName: context.toolCall.name,
-        execution: context.execution,
-      });
-      if (match !== undefined) {
-        return {
-          kind: 'approve',
-          sessionApprovalRule: pattern,
-          reason: {
-            has_rule_args: match.hasRuleArgs,
-            match_strategy: match.strategy,
-          },
-        };
-      }
-    }
-    return undefined;
+    const rule = context.execution.approvalRule;
+    if (!this.rulesService.sessionApprovalRulePatterns.includes(rule)) return undefined;
+    const hasRuleArgs = rule.endsWith(')') && !rule.endsWith('()');
+    return {
+      kind: 'approve',
+      sessionApprovalRule: rule,
+      reason: {
+        has_rule_args: hasRuleArgs,
+        match_strategy: hasRuleArgs ? 'matches_rule' : 'tool_name_only',
+      },
+    };
   }
 }

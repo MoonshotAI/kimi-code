@@ -1,6 +1,6 @@
 import type { ToolPreparation } from '@moonshot-ai/core/tool/types';
 import type { AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
-import { matchesGlobRuleSubject } from '#/tool/rule-match';
+import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
 
 export function taskToolPreparation(
   toolName: string,
@@ -11,7 +11,7 @@ export function taskToolPreparation(
     type: 'execute',
     prepared: {
       description,
-      approvalRule: toolName,
+      approvalRule: literalRulePattern(toolName, ruleSubject),
       matchesRule: (ruleArgs, decision) => matchesGlobRuleSubject(ruleArgs, ruleSubject, decision),
     },
   };
