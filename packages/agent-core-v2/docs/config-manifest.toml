@@ -13,7 +13,7 @@
 #   background               src/features/task/agent/configSection.ts
 #   browser                  src/features/browserPolicy/configSection.ts
 #   builtinProductSkills     src/features/skill/catalog/configSection.ts
-#   cloudInstructions        src/app/modelSystemPrompt/configSection.ts
+#   cloudInstructions        src/features/systemPrompt/model/configSection.ts
 #   cron                     src/features/cron/configSection.ts
 #   database                 src/persistence/configSection.ts
 #   defaultPermissionMode    src/agent/permissionMode/configSection.ts
@@ -107,7 +107,7 @@ builtin_product_skills = true
 
 # ##########################################################################
 # cloudInstructions (config.toml: cloud_instructions)
-#   owner: src/app/modelSystemPrompt/configSection.ts
+#   owner: src/features/systemPrompt/model/configSection.ts
 #   scope: core
 # ##########################################################################
 

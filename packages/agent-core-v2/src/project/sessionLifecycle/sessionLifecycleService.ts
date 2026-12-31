@@ -25,7 +25,7 @@ import { readUserPermissionRules } from '#/agent/permissionRules/configSection';
 import { IProjectPermissionRulesService } from '#/agent/permissionRules/projectPermissionRules';
 import { IAgentTaskService } from '#/features/task/agent/task';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { IBusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPrompt';
+import { IBusinessSystemPromptService } from '#/features/systemPrompt/business/businessSystemPrompt';
 import { initialVisibility, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
 import { IConfigService } from '#/app/config/config';
 import type { IEnvironmentService } from '#/app/environment/environment';

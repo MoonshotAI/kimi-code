@@ -12,7 +12,7 @@ import { drainLogCloses } from '#/_base/log/logService';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { bootstrap } from '#/app/composition/bootstrap';
 import { drainSessionIndexMirror } from '#/app/sessionIndex/sessionIndexMirrorService';
-import { IBusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPrompt';
+import { IBusinessSystemPromptService } from '#/features/systemPrompt/business/businessSystemPrompt';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { drainAppendLogRetirements } from '#/persistence/backends/node-fs/appendLogStore';
 import { drainQueryStoreDisposals } from '#/persistence/backends/sqlite/sqliteQueryStore';

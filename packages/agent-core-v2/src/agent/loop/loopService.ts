@@ -47,7 +47,7 @@ import { IAgentTaskOutputService, taskNotificationId } from '#/features/task/age
 import { restoreTaskCompletions } from '#/features/task/agent/completionRestore';
 import { completionMessage as coreCompletionMessage, type ToolCompletionInput } from '@moonshot-ai/core/loop/tool/outcome';
 import { IConfigService } from '#/app/config/config';
-import { MODEL_SYSTEM_PROMPT_MAX_LENGTH } from '#/app/modelSystemPrompt/modelSystemPrompt';
+import { MODEL_SYSTEM_PROMPT_MAX_LENGTH } from '#/features/systemPrompt/model/modelSystemPrompt';
 import { createUserMessage,
   type ContentPart,
   type Message,

@@ -3,7 +3,7 @@ import {
   CLIENT_CONFIG_MIN_REFRESH_INTERVAL_MS,
   IKimiCodeClientConfigService,
   type KimiCodeClientConfig,
-} from '#/app/kimiCodeClientConfig/kimiCodeClientConfig';
+} from '#/features/systemPrompt/clientConfig/kimiCodeClientConfig';
 
 import {
   BUSINESS_SYSTEM_PROMPT_CONFIG_NAME,

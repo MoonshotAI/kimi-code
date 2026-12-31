@@ -26,5 +26,5 @@ import '#/features/tokenCounting/agent/configSection';
 import '#/features/media/configSection';
 import '#/features/autoReview/configSection';
 import '#/features/promptPrediction/configSection';
-import '#/app/modelSystemPrompt/configSection';
+import '#/features/systemPrompt/model/configSection';
 import '#/features/browserPolicy/configSection';

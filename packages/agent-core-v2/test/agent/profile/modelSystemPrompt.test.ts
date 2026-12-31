@@ -16,7 +16,7 @@ import { renderPromptTemplateResult } from '#/app/agentProfileCatalog/profile-sh
 import {
   IModelSystemPromptService,
   type ModelSystemPrompt,
-} from '#/app/modelSystemPrompt/modelSystemPrompt';
+} from '#/features/systemPrompt/model/modelSystemPrompt';
 import { noopTelemetryService, type ITelemetryService } from '#/app/telemetry/telemetry';
 import type { ProviderConfig } from '#/features/providerCatalog/catalog/provider/provider';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';

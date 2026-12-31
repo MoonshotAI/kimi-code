@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 import { Disposable } from '#/_base/di/lifecycle';
 import { Emitter } from '#/_base/event';
-import type { KimiCodeClientConfigSnapshot } from '#/app/kimiCodeClientConfig/kimiCodeClientConfig';
+import type { KimiCodeClientConfigSnapshot } from '#/features/systemPrompt/clientConfig/kimiCodeClientConfig';
 import { watchCandidates } from '#human/utils/watch';
 
 type Snapshot = KimiCodeClientConfigSnapshot<{ version: number }>;

@@ -8,16 +8,16 @@ import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
-import { IKimiCodeClientConfigService } from '#/app/kimiCodeClientConfig/kimiCodeClientConfig';
-import { KimiCodeClientConfigService } from '#/app/kimiCodeClientConfig/kimiCodeClientConfigService';
-import { CLOUD_INSTRUCTIONS_SECTION } from '#/app/modelSystemPrompt/configSection';
+import { IKimiCodeClientConfigService } from '#/features/systemPrompt/clientConfig/kimiCodeClientConfig';
+import { KimiCodeClientConfigService } from '#/features/systemPrompt/clientConfig/kimiCodeClientConfigService';
+import { CLOUD_INSTRUCTIONS_SECTION } from '#/features/systemPrompt/model/configSection';
 import {
   matchModelSystemPromptRule,
   MODEL_SYSTEM_PROMPT_CONFIG_NAME,
   MODEL_SYSTEM_PROMPT_MAX_LENGTH,
   modelSystemPromptConfigSchema,
-} from '#/app/modelSystemPrompt/modelSystemPrompt';
-import { ModelSystemPromptService } from '#/app/modelSystemPrompt/modelSystemPromptService';
+} from '#/features/systemPrompt/model/modelSystemPrompt';
+import { ModelSystemPromptService } from '#/features/systemPrompt/model/modelSystemPromptService';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IOAuthService, IOAuthToolkit, type OAuthIdentityChange } from '#/features/auth/auth';
 import type { Model } from '#/features/providerCatalog/catalog/model/catalog';

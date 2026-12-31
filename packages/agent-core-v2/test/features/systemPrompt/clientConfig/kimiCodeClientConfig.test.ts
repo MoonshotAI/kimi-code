@@ -26,8 +26,8 @@ import {
   IKimiCodeClientConfigService,
   type KimiCodeClientConfig,
   type KimiCodeClientConfigOptions,
-} from '#/app/kimiCodeClientConfig/kimiCodeClientConfig';
-import { KimiCodeClientConfigService } from '#/app/kimiCodeClientConfig/kimiCodeClientConfigService';
+} from '#/features/systemPrompt/clientConfig/kimiCodeClientConfig';
+import { KimiCodeClientConfigService } from '#/features/systemPrompt/clientConfig/kimiCodeClientConfigService';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IOAuthService, IOAuthToolkit, type OAuthIdentityChange } from '#/features/auth/auth';
 import type { ProviderConfig } from '#/features/providerCatalog/catalog/provider/provider';

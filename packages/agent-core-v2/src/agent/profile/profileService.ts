@@ -22,7 +22,7 @@ import {
 import {
     IModelSystemPromptService,
     type ModelSystemPrompt,
-} from '#/app/modelSystemPrompt/modelSystemPrompt';
+} from '#/features/systemPrompt/model/modelSystemPrompt';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
 import { Error2, ErrorCodes } from '#/errors';
 import { fromLlmModelSpec, UNKNOWN_CAPABILITY, type ModelCapability } from '#/features/providerCatalog/catalog/capability';

@@ -39,7 +39,7 @@ import '@moonshot-ai/agent-core-v2/remote/declaration/configSection';
 import '@moonshot-ai/agent-core-v2/features/subagent/session/configSection';
 import '@moonshot-ai/agent-core-v2/features/autoReview/configSection';
 import '@moonshot-ai/agent-core-v2/features/promptPrediction/configSection';
-import '@moonshot-ai/agent-core-v2/app/modelSystemPrompt/configSection';
+import '@moonshot-ai/agent-core-v2/features/systemPrompt/model/configSection';
 import '@moonshot-ai/agent-core-v2/features/browserPolicy/configSection';
 
 import { atomicWrite } from '../atomic-write.js';

@@ -1,5 +1,5 @@
 import type { Scope } from '@moonshot-ai/agent-core-v2';
-import { IKimiCodeClientConfigService } from '@moonshot-ai/agent-core-v2/app/kimiCodeClientConfig/kimiCodeClientConfig';
+import { IKimiCodeClientConfigService } from '@moonshot-ai/agent-core-v2/features/systemPrompt/clientConfig/kimiCodeClientConfig';
 import {
   CLIENT_CONFIG_SCHEMAS,
   isRegisteredClientConfig as isProductClientConfig,

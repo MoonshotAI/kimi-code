@@ -28,6 +28,7 @@ import { SessionTitleFeature } from '#/features/sessionTitle/sessionTitleFeature
 import { ServiceRegionFeature } from '#/features/serviceRegion/serviceRegionFeature';
 import { SkillFeature } from '#/features/skill/skillFeature';
 import { SubagentFeature } from '#/features/subagent/subagentFeature';
+import { SystemPromptFeature } from '#/features/systemPrompt/systemPromptFeature';
 import { SwarmFeature } from '#/features/swarm/swarmFeature';
 import { TaskFeature } from '#/features/task/taskFeature';
 import { TodoFeature } from '#/features/todo/todoFeature';
@@ -77,4 +78,5 @@ export const defaultFeatures: readonly ServiceClassRecipe[] = [
   ServiceRegionFeature,
   MediaFeature,
   BrowserPolicyFeature,
+  SystemPromptFeature,
 ];

@@ -7,7 +7,7 @@ import { createScopedTestHost, type ScopedTestServices } from '#/_base/di/test';
 import { defaultFeatures } from '#/app/composition/defaultFeatures';
 import { IFeatureManager } from '#/app/feature/featureManager';
 import { FeatureManagerService } from '#/app/feature/featureManagerService';
-import { IKimiCodeClientConfigService } from '#/app/kimiCodeClientConfig/kimiCodeClientConfig';
+import { IKimiCodeClientConfigService } from '#/features/systemPrompt/clientConfig/kimiCodeClientConfig';
 import { LifecycleScope } from '#/app/scopes';
 import { BrowserPolicyFeature } from '#/features/browserPolicy/browserPolicyFeature';
 import { ICloudBrowserPolicyService } from '#/features/browserPolicy/cloudBrowserPolicy';

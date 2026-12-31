@@ -19,7 +19,7 @@ import {
   IKimiCodeClientConfigService,
   type KimiCodeClientConfig,
   type KimiCodeClientConfigOptions,
-} from '#/app/kimiCodeClientConfig/kimiCodeClientConfig';
+} from '#/features/systemPrompt/clientConfig/kimiCodeClientConfig';
 import { EMPTY_MANAGED_POLICY, IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { Error2, ErrorCodes } from '#/errors';
 import type { ProviderCatalogChanged } from '#human/provider-catalog/catalog';
