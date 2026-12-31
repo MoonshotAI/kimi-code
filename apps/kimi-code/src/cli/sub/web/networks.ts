@@ -7,7 +7,13 @@ export interface NetworkAddress {
 
 export function listNetworkAddresses(): NetworkAddress[] {
   const raw: NetworkAddress[] = [];
-  for (const entries of Object.values(networkInterfaces())) {
+  let interfaces: ReturnType<typeof networkInterfaces>;
+  try {
+    interfaces = networkInterfaces();
+  } catch {
+    return [];
+  }
+  for (const entries of Object.values(interfaces)) {
     for (const info of entries ?? []) {
       if (info.internal) {
         continue;
