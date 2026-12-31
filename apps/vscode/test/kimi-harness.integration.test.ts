@@ -1236,6 +1236,62 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
     expect(progress().at(-1)).toBe("stream_complete");
   });
 
+  it("recovers when a new message arrives after a streamed answer hangs", async () => {
+    const rig = await createRuntimeRig();
+    rig.replies.script(held("hung-answer", say("Too late")), say("Recovered."));
+    const ctx = streamChatContext(rig);
+    const first = chatHandlers[Methods.StreamChat]?.({ content: "Check the build", model: MODEL_ALIAS, effort: "off" }, ctx);
+    await rig.provider.hold("hung-answer").reached();
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.advanceTimersByTime(300_001);
+
+      const second = await chatHandlers[Methods.StreamChat]?.({ content: "Retry the build", model: MODEL_ALIAS, effort: "off" }, ctx);
+
+      expect(second).toEqual({ done: true });
+      await expect(first).resolves.toEqual({ done: false });
+      expect(ctx.getSession()?.isBusy).toBe(false);
+      expect(rig.provider.requests()).toHaveLength(2);
+      expect(streamEvents(rig.broadcasts)).toContainEqual(
+        expect.objectContaining({
+          type: "ContentPart",
+          payload: { type: "text", text: "Recovered." },
+        }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("recovers when an inserted answer that outlived its message hangs before a new message arrives", async () => {
+    const rig = await createRuntimeRig();
+    rig.replies.script(
+      held("first-answer", say(["Looking ", "around"]), 1),
+      held("hung-inserted", say("Done")),
+      say("Recovered."),
+    );
+    const ctx = streamChatContext(rig);
+    const first = chatHandlers[Methods.StreamChat]?.({ content: "Look around", model: MODEL_ALIAS, effort: "off" }, ctx);
+    await rig.provider.hold("first-answer").reached();
+    await chatHandlers[Methods.SteerChat]?.({ content: "Fix the build first" }, ctx);
+    await rig.provider.hold("hung-inserted").reached();
+    await first;
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.advanceTimersByTime(300_001);
+
+      const second = await chatHandlers[Methods.StreamChat]?.({ content: "Ship it", model: MODEL_ALIAS, effort: "off" }, ctx);
+
+      expect(second).toEqual({ done: true });
+      expect(ctx.getSession()?.isBusy).toBe(false);
+      expect(rig.provider.requests()).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("stops a running init command without surfacing its late result", async () => {
     const rig = await createRuntimeRig();
     const blocked = scriptBlockedReply(rig);
