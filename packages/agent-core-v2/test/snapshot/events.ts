@@ -64,14 +64,10 @@ export function recordAgentEvents(agentId = 'main') {
   };
 
   const matchesAwaitedEvent = (entry: RecordedEventEntry, event: string): boolean => {
-    if (entry.type !== '[rpc]') return false;
-    if (entry.event === event) return true;
-    if (event !== 'turn.ended' || entry.event !== 'agent.loop.event') return false;
-    const args = entry.args as {
-      readonly agentId?: unknown;
-      readonly event?: { readonly type?: unknown; readonly turnId?: unknown };
-    } | null;
-    return args?.agentId === agentId && args?.event?.type === 'turn.ended';
+    if (entry.type !== '[rpc]' || entry.event !== event) return false;
+    if (event !== 'turn.ended') return true;
+    const args = entry.args as { readonly agentId?: unknown } | null;
+    return args?.agentId === agentId;
   };
 
   const recordedEvent = (event: string, start: number): number =>
@@ -86,7 +82,7 @@ export function recordAgentEvents(agentId = 'main') {
       eventWaiters.splice(index, 1);
       const start = waiter.start;
       const turnId = waiter.event === 'turn.ended'
-        ? (entry.args as { readonly event?: { readonly turnId?: unknown } } | null)?.event?.turnId
+        ? (entry.args as { readonly turnId?: unknown } | null)?.turnId
         : undefined;
       queueMicrotask(() => {
         const end = waiter.event === 'turn.ended' ? turnEndBoundary(start, turnId) : entries.length;
@@ -140,7 +136,7 @@ export function recordAgentEvents(agentId = 'main') {
       const found = recordedEvent(event, start);
       if (found >= 0) {
         const turnId = event === 'turn.ended'
-          ? (entries[found]!.args as { readonly event?: { readonly turnId?: unknown } } | null)?.event?.turnId
+          ? (entries[found]!.args as { readonly turnId?: unknown } | null)?.turnId
           : undefined;
         const end = event === 'turn.ended' ? turnEndBoundary(start, turnId) : entries.length;
         cursor = end;

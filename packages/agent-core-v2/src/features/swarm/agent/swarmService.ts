@@ -1,6 +1,6 @@
 import { ref, type LiveRef } from '#/_base/di/instantiation';
 import { Service } from '#/_base/di/service';
-import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
+
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';
@@ -34,14 +34,14 @@ export class AgentSwarmService extends Service implements IAgentSwarmService {
     const markCommitted = (turnId: number): void => {
       committedTurnIds.add(turnId);
     };
-    this._register(onLoopEvent(eventBus, 'step.started', (event) => markCommitted(event.turnId)));
-    this._register(onLoopEvent(eventBus, 'turn.resumed', (event) => markCommitted(event.turnId)));
-    this._register(onLoopEvent(eventBus, 'message.appended', (event) => {
+    this._register(eventBus.subscribe('step.started', (event) => markCommitted(event.turnId)));
+    this._register(eventBus.subscribe('turn.resumed', (event) => markCommitted(event.turnId)));
+    this._register(eventBus.subscribe('message.appended', (event) => {
       if (event.blocked === true || (event.source !== 'normal' && event.source !== 'notify')) return;
       markCommitted(event.turnId);
     }));
     this._register(
-      onLoopEvent(eventBus, 'turn.ended', (event) => {
+      eventBus.subscribe('turn.ended', (event) => {
         if (!committedTurnIds.delete(event.turnId)) return;
         if (!this.shouldAutoExit) return;
         this.exit();

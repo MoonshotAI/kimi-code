@@ -332,7 +332,6 @@
     "packages/node-sdk/src/index.ts": 2
   },
   "typescript/no-explicit-any": {
-    "apps/kimi-code/src/cli/v2/run-v2-print.ts": 3,
     "apps/vis/server/src/lib/context-projector.ts": 4,
     "apps/vscode/src/handlers/auth.handler.ts": 2,
     "apps/vscode/src/handlers/chat.handler.ts": 2,
@@ -366,10 +365,9 @@
     "packages/agent-core-v2/src/agent/toolRegistry/toolContribution.ts": 1,
     "packages/agent-core-v2/src/app/event/event.ts": 3,
     "packages/agent-core-v2/src/app/event/event2.ts": 8,
-    "packages/agent-core-v2/src/app/event/eventBus.ts": 7,
-    "packages/agent-core-v2/src/app/event/eventBusService.ts": 41,
+    "packages/agent-core-v2/src/app/event/eventBus.ts": 1,
+    "packages/agent-core-v2/src/app/event/eventBusService.ts": 9,
     "packages/agent-core-v2/src/app/event/eventService.ts": 4,
-    "packages/agent-core-v2/src/app/event/fiberEventResolver.ts": 1,
     "packages/agent-core-v2/src/app/feature/featureManagerService.ts": 1,
     "packages/agent-core-v2/src/features/feature.ts": 2,
     "packages/agent-core-v2/src/features/task/agent/handler.ts": 1,
@@ -387,8 +385,8 @@
     "packages/node-sdk/examples/t8-race-create-single.ts": 2,
     "packages/node-sdk/examples/t8-race-create.ts": 2,
     "packages/node-sdk/src/replay.ts": 1,
-    "packages/node-sdk/src/v2/event-mapper.ts": 2,
-    "packages/node-sdk/src/v2/session-wiring.ts": 3
+    "packages/node-sdk/src/v2/event-mapper.ts": 1,
+    "packages/node-sdk/src/v2/session-wiring.ts": 1
   },
   "typescript/no-extraneous-class": {
     "apps/desktop/src/renderer/markdown/lib/markdownWorkers.test.ts": 2,

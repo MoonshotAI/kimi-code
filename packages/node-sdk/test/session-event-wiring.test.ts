@@ -143,22 +143,21 @@ describe('SessionEventWiring status snapshot fold', () => {
     try {
       sub.bus.emit({ type: 'agent.status.updated', usage: USAGE });
       sub.bus.emit({
-        type: 'agent.loop.event',
+        type: 'step.started',
         agentId: 'agent-1',
         time: 1_700_000_000_122,
-        event: { type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' },
+        turnId: 1,
+        step: 1,
+        stepId: 'step-1',
       });
       sub.bus.emit({
-        type: 'agent.loop.event',
+        type: 'llm.delta.part',
         agentId: 'agent-1',
         time: 1_700_000_000_123,
-        event: {
-          type: 'llm.delta.part',
-          turnId: 1,
-          step: 1,
-          block: 0,
-          part: { type: 'text', text: 'Hi' },
-        },
+        turnId: 1,
+        step: 1,
+        block: 0,
+        part: { type: 'text', text: 'Hi' },
       });
       sub.bus.emit({
         type: 'tool.result',
@@ -227,8 +226,8 @@ describe('SessionEventWiring status snapshot fold', () => {
     expect(JSON.stringify(events[6])).not.toContain('"source"');
   });
 
-  const emitLoop = (sub: FakeAgentHandle, event: Record<string, unknown>, time = 100): void => {
-    sub.bus.emit({ type: 'agent.loop.event', agentId: sub.id, time, event });
+  const emitLoop = (sub: FakeAgentHandle, event: FakeBusEvent, time = 100): void => {
+    sub.bus.emit({ ...event, agentId: sub.id, time });
   };
 
   it.each(['blocked', 'failed'] as const)('forwards prompt.queued and prompt.completed(%s) so clients can track prompts', async (reason) => {
@@ -404,20 +403,34 @@ describe('SessionEventWiring status snapshot fold', () => {
     const { sink, events } = collectingSink();
     const wiring = new SessionEventWiring(makeSession([sub]), sink);
     try {
-      sub.bus.emit({
-        type: 'turn.prompt',
+      emitLoop(sub, {
+        type: 'turn.starting',
         turnId: 1,
-        promptId: 'prompt-1',
-        input: [{ type: 'text', text: '<notification>internal only</notification>' }],
+        trigger: 'notify',
+        promptIds: ['prompt-1'],
         origin: { kind: 'task', taskId: 'task_1' },
       });
-      sub.bus.emit({
+      emitLoop(sub, {
         type: 'turn.started',
         turnId: 1,
+        trigger: 'notify',
+        promptIds: ['prompt-1'],
+        origin: { kind: 'task', taskId: 'task_1' },
+      });
+      emitLoop(sub, {
+        type: 'message.appended',
+        turnId: 1,
+        source: 'notify',
         promptId: 'prompt-1',
-        origin: { kind: 'user' },
-        prompt: 'describe this',
-        promptAttachments: [{ kind: 'image', fileId: 'f_1' }],
+        message: {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'describe this' },
+            { type: 'text', text: '<notification>internal only</notification>' },
+            { type: 'image_url', imageUrl: { url: 'kimi-file://f_1' } },
+          ],
+          attributes: { promptId: 'prompt-1', origin: { kind: 'task', taskId: 'task_1' } },
+        },
       });
     } finally {
       wiring.dispose();
@@ -430,7 +443,13 @@ describe('SessionEventWiring status snapshot fold', () => {
       sessionId: 's1',
       agentId: 'agent-1',
       promptId: 'prompt-1',
-      input: [{ type: 'text', text: '<notification>internal only</notification>' }],
+      input: [
+        { type: 'text', text: 'describe this' },
+        { type: 'text', text: '<notification>internal only</notification>' },
+        { type: 'image_url', imageUrl: { url: 'kimi-file://f_1' } },
+      ],
+      origin: { kind: 'task', taskId: 'task_1' },
+      trigger: 'notify',
     });
     expect(events[1]).toMatchObject({
       type: 'turn.started',
@@ -438,12 +457,13 @@ describe('SessionEventWiring status snapshot fold', () => {
       sessionId: 's1',
       agentId: 'agent-1',
       promptId: 'prompt-1',
-      prompt: 'describe this',
+      origin: { kind: 'task', taskId: 'task_1' },
+      prompt: 'describe this<notification>internal only</notification>',
     });
     expect(events[1]).not.toHaveProperty('promptAttachments');
   });
 
-  it('projects AgentLoopEvent turn lifecycle, retries, and stream deltas without leaking core.loop.event', async () => {
+  it('projects flat Core loop turn lifecycle, retries, and stream deltas without leaking raw Core loop frames', async () => {
     const sub = new FakeAgentHandle('agent-1');
     sub.set(ISessionRequestAttributionService, {
       turnSummary: () => ({
@@ -454,13 +474,8 @@ describe('SessionEventWiring status snapshot fold', () => {
     });
     const { sink, events } = collectingSink();
     const wiring = new SessionEventWiring(makeSession([sub]), sink);
-    const emitCore = (event: Record<string, unknown>, time = 100): void => {
-      sub.bus.emit({
-        type: 'agent.loop.event',
-        agentId: 'agent-1',
-        time,
-        event,
-      });
+    const emitCore = (event: FakeBusEvent, time = 100): void => {
+      sub.bus.emit({ ...event, agentId: 'agent-1', time });
     };
     try {
       emitCore({
@@ -596,7 +611,8 @@ describe('SessionEventWiring status snapshot fold', () => {
       wiring.dispose();
     }
 
-    expect(events.some((event) => event.type === ('agent.loop.event' as never))).toBe(false);
+    expect(events.some((event) => event.type === ('turn.starting' as never) || event.type === ('prompt.canceled' as never))).toBe(false);
+    expect(events.some((event) => event.type === ('llm.delta.part' as never) || event.type === ('llm.retry' as never) || event.type === ('message.appended' as never))).toBe(false);
     expect(events.map((event) => event.type)).toEqual([
       'turn.prompt',
       'turn.started',
@@ -695,22 +711,30 @@ describe('SessionEventWiring status snapshot fold', () => {
     try {
       expect(events).toEqual([]);
       sub.bus.emit({
-        type: 'agent.loop.event',
+        type: 'llm.delta.part',
         agentId: 'agent-1',
         time: 200,
-        event: { type: 'llm.delta.part', turnId: 7, step: 1, block: 0, part: { type: 'text', text: 'mid' } },
+        turnId: 7,
+        step: 1,
+        block: 0,
+        part: { type: 'text', text: 'mid' },
       });
       sub.bus.emit({
-        type: 'agent.loop.event',
+        type: 'step.started',
         agentId: 'agent-1',
         time: 201,
-        event: { type: 'step.started', turnId: 7, step: 2, stepId: 'step-7-2' },
+        turnId: 7,
+        step: 2,
+        stepId: 'step-7-2',
       });
       sub.bus.emit({
-        type: 'agent.loop.event',
+        type: 'turn.ended',
         agentId: 'agent-1',
         time: 202,
-        event: { type: 'turn.ended', promptIds: [], turnId: 7, outcome: { type: 'done' }, durationMs: 10 },
+        promptIds: [],
+        turnId: 7,
+        outcome: { type: 'done' },
+        durationMs: 10,
       });
     } finally {
       wiring.dispose();

@@ -1,6 +1,7 @@
 import {
   getLiveSessionById,
   IEventService,
+  isLoopEvent,
   isServiceAvailableInScope,
   MAIN_AGENT_ID,
   resolveRouteScope,
@@ -19,7 +20,6 @@ import {
 } from '@moonshot-ai/agent-core-v2/human/interaction/interaction';
 import { interactions } from '@moonshot-ai/agent-core-v2/human/interaction/facade';
 import { IAgentLoopService, type LoopNotifyMessage, type PromptPayload } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
-import { AgentLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
 import type { LlmRequestContent, LlmRequestModel, LlmRequestProfile } from '@moonshot-ai/core/llm/request';
 import type { InitializedLlmRequestPart } from '@moonshot-ai/core/llm/requester';
 import { streamLlmRequest } from '@moonshot-ai/core/llm/stream';
@@ -513,14 +513,8 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
       const agent = resolved.handle as IAgentScopeHandle;
       const bus = agent.accessor.get(IEventBus);
       return bus.subscribe((event) => {
-        if (event instanceof AgentLoopEvent || event.type === AgentLoopEvent.type) {
-          const loopEvent = event as AgentLoopEvent;
-          handler(wireClone({
-            type: AgentLoopEvent.type,
-            agentId: loopEvent.agentId,
-            time: loopEvent.time,
-            event: loopEvent.event,
-          }));
+        if (isLoopEvent(event)) {
+          handler(wireClone(event));
           return;
         }
         handler(wireClone(projectAgentEvent(event)));

@@ -16,7 +16,7 @@ import {
   isMaxStepsExceededError,
   type TurnResult,
 } from '#/agent/loop/loop';
-import { AgentLoopEvent, onLoopEvent } from '#/agent/loop/agentLoopEvent';
+import { isLoopEvent } from '#/agent/loop/loopBusEvent';
 import { agentContextOf } from '#/agent/scopeContext/scopeContext';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 
@@ -77,8 +77,8 @@ export async function runAgentTurn(
     readyNotified = true;
     options.onReady?.();
   };
-  const bindingSubscription = bus.subscribe(AgentLoopEvent, (envelope) => {
-    const event = envelope.event;
+  const bindingSubscription = bus.subscribe((event) => {
+    if (!isLoopEvent(event)) return;
     if (event.type === 'turn.started') {
       if (event.promptIds.includes(id)) bindTurn(event.turnId);
       return;
@@ -223,8 +223,8 @@ function watchRunCompletion(
     };
 
     subscriptions.push(
-      bus.subscribe(AgentLoopEvent, (envelope) => {
-        const event = envelope.event;
+      bus.subscribe((event) => {
+        if (!isLoopEvent(event)) return;
         if (event.type === 'turn.ended' && event.continuation === 'turn') return;
         if (event.type === 'prompt.canceled' && !event.canceled) return;
         if (event.type !== 'turn.ended' && event.type !== 'prompt.canceled') return;
@@ -396,17 +396,17 @@ function collectLoopOutput(bus: IEventBus, onReady?: () => void): LoopOutputColl
   const text = new RunText();
   let ready = false;
   const subscriptions = [
-    onLoopEvent(bus, 'step.started', () => {
+    bus.subscribe('step.started', () => {
       text.startStep();
       if (ready) return;
       ready = true;
       onReady?.();
     }),
-    onLoopEvent(bus, 'llm.delta.part', (event) => {
+    bus.subscribe('llm.delta.part', (event) => {
       if (event.part.type !== 'text') return;
       text.append(event.part.text);
     }),
-    onLoopEvent(bus, 'llm.retry', (event) => {
+    bus.subscribe('llm.retry', (event) => {
       if (event.reason === 'recovery') return;
       text.discardStep();
     }),
@@ -433,14 +433,14 @@ function collectRunOutput(bus: IEventBus): RunOutputCollector {
     return text;
   };
   const subscriptions = [
-    onLoopEvent(bus, 'step.started', (event) => {
+    bus.subscribe('step.started', (event) => {
       textOf(event.turnId)?.startStep();
     }),
-    onLoopEvent(bus, 'llm.delta.part', (event) => {
+    bus.subscribe('llm.delta.part', (event) => {
       if (event.part.type !== 'text') return;
       textOf(event.turnId)?.append(event.part.text);
     }),
-    onLoopEvent(bus, 'llm.retry', (event) => {
+    bus.subscribe('llm.retry', (event) => {
       if (event.reason === 'recovery') return;
       textOf(event.turnId)?.discardStep();
     }),

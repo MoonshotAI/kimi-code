@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import type {
   AgentContext,
+  AnyBusEvent,
   ClientKind,
   IScopeHandle,
   Scope,
@@ -12,7 +13,6 @@ import type {
   SessionActivityState,
 } from '@moonshot-ai/agent-core-v2';
 import {
-  AgentLoopEvent,
   Error2,
   ErrorCodes,
   IBootstrapService,
@@ -44,6 +44,7 @@ import {
   IProjectSessions,
   MAIN_AGENT_ID,
   interactions,
+  isLoopEvent,
   makeAgentScopeContext,
 } from '@moonshot-ai/agent-core-v2';
 import type { Event2Class } from '@moonshot-ai/agent-core-v2/app/event/event2';
@@ -79,7 +80,7 @@ import {
 import { CONTEXT_FRAME_INTERVAL_MS } from '../src/transport/ws/v1/sessionAgentFeed';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
-type FakeBusEvent = { type: string };
+type FakeBusEvent = AnyBusEvent;
 
 class FakeAgentBus {
   private allHandlers: Array<(e: FakeBusEvent) => void> = [];
@@ -307,12 +308,11 @@ class FakeLifecycle {
   addAgent(id: string): FakeAgentHandle {
     const handle = new FakeAgentHandle(id);
     const onTurnStarted = handle.bus.subscribe((e) => {
-      if (e.type !== 'agent.loop.event') return;
-      const inner = (e as unknown as AgentLoopEvent).event;
-      if (inner.type !== 'step.started' && inner.type !== 'turn.resumed' && !(inner.type === 'turn.started' && inner.promptOnly === true)) return;
+      if (!isLoopEvent(e)) return;
+      if (e.type !== 'step.started' && e.type !== 'turn.resumed' && !(e.type === 'turn.started' && e.promptOnly === true)) return;
       handle.activity = {
         turn: {
-          turnId: inner.turnId,
+          turnId: e.turnId,
           phase: 'running',
           step: 1,
           ending: false,
@@ -322,9 +322,8 @@ class FakeLifecycle {
       };
     });
     const onTurnEnded = handle.bus.subscribe((e) => {
-      if (e.type !== 'agent.loop.event') return;
-      const inner = (e as unknown as AgentLoopEvent).event;
-      if (inner.type !== 'turn.ended') return;
+      if (!isLoopEvent(e)) return;
+      if (e.type !== 'turn.ended') return;
       handle.activity = {};
     });
     this.turnCounters.set(id, {
@@ -610,12 +609,13 @@ function agentEvent(type: string, extra: Record<string, unknown> = {}): FakeBusE
 }
 
 function turnBoundaryEvent(agentId: string, kind: 'started' | 'ended', turnId: number): FakeBusEvent {
-  return agentEvent('agent.loop.event', {
-    agentId,
-    event: kind === 'started'
+  return {
+    ...(kind === 'started'
       ? { type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` }
-      : { type: 'turn.ended', promptIds: [], turnId, outcome: { type: 'done' } },
-  });
+      : { type: 'turn.ended', promptIds: [], turnId, outcome: { type: 'done' } }),
+    agentId,
+    time: Date.now(),
+  };
 }
 
 function settle(): Promise<void> {
@@ -3132,10 +3132,14 @@ describe('SessionEventBroadcaster', () => {
 
       running = true;
       for (const listener of stateListeners) listener();
-      main.bus.emit(agentEvent('agent.loop.event', {
+      main.bus.emit({
+        type: 'turn.starting',
+        turnId: 1,
+        trigger: 'normal',
+        promptIds: ['p1'],
         agentId: 'main',
-        event: { type: 'turn.starting', turnId: 1, trigger: 'normal', promptIds: ['p1'] },
-      }));
+        time: Date.now(),
+      });
       await settle();
       expect(agentFrames().map((frame) => frame['status'])).toEqual(['idle', 'running']);
 

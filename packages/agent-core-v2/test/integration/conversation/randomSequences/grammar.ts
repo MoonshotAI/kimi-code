@@ -6,7 +6,6 @@ import { createTestHome } from '@moonshot-ai/testkit/fixtures';
 import { batch, call, disconnect, held, read, say, streamError, think, thinkSigned, write, type Hold, type ModelRequest, type ReplyStep, type ScriptedStep } from '@moonshot-ai/testkit/model';
 
 import { toolResultProblems } from './compactedTools';
-import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';
 import { IAgentPlanService } from '#/features/plan/plan';
@@ -581,7 +580,7 @@ export class InterruptedPromptCommand implements SequenceCommand {
         }
         let resolveSteered!: () => void;
         const steered = new Promise<void>((resolve) => { resolveSteered = resolve; });
-        const subscription = onLoopEvent(conversation.agent.get(IEventBus), 'prompt.notified', () => resolveSteered());
+        const subscription = conversation.agent.get(IEventBus).subscribe('prompt.notified', () => resolveSteered());
         try {
           const sent = conversation.agent.rpc.steer({ input: [{ type: 'text', text: steer }] });
           await steered;

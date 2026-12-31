@@ -1,4 +1,5 @@
 import type { FakeModel, RequestView, ViewMessage } from '@moonshot-ai/testkit/model';
+import { isLoopEmittedType } from '@moonshot-ai/core/loop/index';
 import { expect } from 'vitest';
 
 import { WIRE_PROTOCOL_VERSION } from '#/wire/migration/migration';
@@ -61,23 +62,19 @@ export function eventSnapshot(
     ) {
       stableEvent = { ...event, args: { ...event.args, toolsHash: '<tools-hash>' } };
     }
-    if (event.type === '[rpc]' && event.event === 'agent.loop.event') {
+    if (event.type === '[rpc]' && isLoopEmittedType(event.event)) {
       const args = event.args as {
-        readonly event: {
-          readonly type: string;
-          readonly tools?: readonly { readonly name: string }[];
-          readonly toolsHash?: string;
-          readonly taskId?: string;
-        };
+        readonly tools?: readonly { readonly name: string }[];
+        readonly toolsHash?: string;
+        readonly taskId?: string;
       };
-      const inner = args.event;
-      const nextInner: Record<string, unknown> = { ...inner };
-      if (inner.type === 'tools.settled' && Array.isArray(inner.tools)) {
-        nextInner['tools'] = inner.tools.map((tool) => tool.name);
+      const nextArgs: Record<string, unknown> = { ...args };
+      if (event.event === 'tools.settled' && Array.isArray(args.tools)) {
+        nextArgs['tools'] = args.tools.map((tool) => tool.name);
       }
-      if (typeof inner.toolsHash === 'string') nextInner['toolsHash'] = '<tools-hash>';
-      if (typeof inner.taskId === 'string') nextInner['taskId'] = '<taskId>';
-      stableEvent = { ...event, args: { ...args, event: nextInner } };
+      if (typeof args.toolsHash === 'string') nextArgs['toolsHash'] = '<tools-hash>';
+      if (typeof args.taskId === 'string') nextArgs['taskId'] = '<taskId>';
+      stableEvent = { ...event, args: nextArgs };
     }
     return normalizeValue(stableEvent, labels);
   });

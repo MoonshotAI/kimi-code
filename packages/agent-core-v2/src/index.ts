@@ -91,7 +91,7 @@ export * from '#/agent/tools/os/write/write';
 export * from '#/app/task/task';
 export { TaskService } from '#/app/task/taskService';
 import '#/app/event/fiberEventResolver';
-export { IEventBus } from '#/app/event/eventBus';
+export { IEventBus, type AnyBusEvent, type BusEvent } from '#/app/event/eventBus';
 export { IEventService } from '#/app/event/event';
 export * from '#/app/event/errors';
 export * from '#/app/event/event2';
@@ -664,7 +664,8 @@ export * from '#/_base/utils/retry';
 export * from '#/_base/utils/timer';
 import '#/agent/loop/configSection';
 export { progressToolFields } from '#/agent/toolExecutor/toolFields';
-export * from '#/agent/loop/agentLoopEvent';
+export * from '#/agent/loop/loopBusEvent';
+export { LOOP_EMITTED_TYPES, isLoopEmittedType } from '@moonshot-ai/core/loop/index';
 export {
   turnPromptAttachments,
   turnPromptText,

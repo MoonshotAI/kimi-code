@@ -1,6 +1,6 @@
 {
   "deep-import": {
-    "apps/desktop/src/engine/browser/browser-agent-service.ts": 24,
+    "apps/desktop/src/engine/browser/browser-agent-service.ts": 23,
     "apps/desktop/src/engine/browser/browser-dialog-cleanup.ts": 1,
     "apps/desktop/src/engine/browser/browser-feature.ts": 3,
     "apps/desktop/src/engine/browser/browser-host-contract.ts": 4,
@@ -92,7 +92,7 @@
     "packages/klient/src/core/facade/global.ts": 19,
     "packages/klient/src/core/facade/session.ts": 6,
     "packages/klient/src/index.ts": 20,
-    "packages/klient/src/transports/memory/dispatcher.ts": 20,
+    "packages/klient/src/transports/memory/dispatcher.ts": 19,
     "packages/migration-legacy/src/imported-session.ts": 2,
     "packages/migration-legacy/src/session-index.ts": 1,
     "packages/migration-legacy/src/sessions/migrate-one.ts": 1,

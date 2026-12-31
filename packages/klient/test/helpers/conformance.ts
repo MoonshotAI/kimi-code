@@ -18,6 +18,7 @@ import { ISessionSkillCatalog } from '@moonshot-ai/agent-core-v2/features/skill/
 import { IAgentLifecycleService } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/agentLifecycle';
 import { IWireService } from '@moonshot-ai/agent-core-v2/wire/wire';
 import { streamLlmRequest } from '@moonshot-ai/core/llm/stream';
+import { LOOP_EMITTED_TYPES } from '@moonshot-ai/core/loop/index';
 import { createModelCatalog, startModelCatalog } from '@moonshot-ai/testkit/services';
 import { deferred, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import {
@@ -116,9 +117,11 @@ function recordAgentEvents(
   const seen: Array<Record<string, unknown>> = [];
   const subs = [
     agent.events.onError((error) => errors.push(error)),
-    agent.events.on('agent.loop.event', (envelope) => {
-      seen.push({ ...envelope.event, time: envelope.time } as Record<string, unknown>);
-    }),
+    ...LOOP_EMITTED_TYPES.map((type) =>
+      agent.events.on(type, (event) => {
+        seen.push(event as unknown as Record<string, unknown>);
+      }),
+    ),
   ];
   return {
     seen,
@@ -1083,7 +1086,7 @@ export function defineKlientConformance(
       }
     });
 
-    it('streams contracted turn and delta events from core loop events without leaking raw envelopes', async () => {
+    it('streams flat core loop events with agentId and time without envelope wrapping', async () => {
       const modelId = '__klient_events_model__';
       const { model, sessionId } = await startScriptedEventsSession(target, modelId, [
         reply(
@@ -1106,12 +1109,33 @@ export function defineKlientConformance(
         }
 
         expect(errors).toEqual([]);
-        expect(seen.every((event) => !('agentId' in event))).toBe(true);
+        expect(seen.length).toBeGreaterThan(0);
+        expect(seen.every((event) => event['agentId'] === 'main' && typeof event['time'] === 'number')).toBe(true);
+        expect(seen.every((event) => !('event' in event) && !String(event['type']).startsWith('agent.loop'))).toBe(true);
+        expect(seen.find((event) => event['type'] === 'prompt.submitted')).toMatchObject({
+          type: 'prompt.submitted',
+          agentId: 'main',
+          time: expect.any(Number),
+        });
+        expect(seen.find((event) => event['type'] === 'turn.starting')).toMatchObject({
+          type: 'turn.starting',
+          turnId: 0,
+          agentId: 'main',
+          time: expect.any(Number),
+        });
         expect(seen.find((event) => event['type'] === 'turn.started')).toMatchObject({
           type: 'turn.started',
           turnId: 0,
           trigger: 'normal',
           promptIds: ['p-events'],
+          agentId: 'main',
+          time: expect.any(Number),
+        });
+        expect(seen.find((event) => event['type'] === 'step.started')).toMatchObject({
+          type: 'step.started',
+          turnId: 0,
+          step: 1,
+          agentId: 'main',
           time: expect.any(Number),
         });
         expect(partDeltasOf(seen, 'think')).toEqual(['plan ', 'steps']);
@@ -1187,6 +1211,63 @@ export function defineKlientConformance(
         expect(seen.at(-1)).toMatchObject({ type: 'turn.ended', turnId: 0, outcome: { type: 'done' } });
         model.verify();
       } finally {
+        await closeScriptedEventsSession(target, modelId, model, sessionId);
+      }
+    });
+
+    it('delivers flat prompt.submitted and prompt.canceled in order without synthetic prompt.aborted or envelope frames', async () => {
+      const modelId = '__klient_cancel_events_model__';
+      const { model, sessionId } = await startScriptedEventsSession(target, modelId, [say('first done')]);
+      const errors: Error[] = [];
+      const lifecycle: string[] = [];
+      const flatFrames: Array<Record<string, unknown>> = [];
+      const gate = deferred();
+      const loop = mainAgentLoop(target, sessionId);
+      const hold = loop.addLoopHook({
+        id: `conf-cancel-gate-${transport}`,
+        point: 'turn.starting',
+        hook: () => gate.promise,
+      });
+      try {
+        const agent = target.klient.session(sessionId).agent('main');
+        const subs = [
+          agent.events.onError((error) => errors.push(error)),
+          agent.events.on('prompt.submitted', (event) => {
+            lifecycle.push(event.type);
+            flatFrames.push(event as unknown as Record<string, unknown>);
+          }),
+          agent.events.on('prompt.canceled', (event) => {
+            lifecycle.push(event.type);
+            flatFrames.push(event as unknown as Record<string, unknown>);
+          }),
+        ];
+        try {
+          await agent.prompt({ input: [{ type: 'text', text: 'first' }], promptId: 'p-first-conf' });
+          await vi.waitFor(() => expect(lifecycle).toContain('prompt.submitted'), { timeout: 5_000 });
+          const queued = await agent.prompt({ input: [{ type: 'text', text: 'queued' }], promptId: 'p-queued-conf' });
+          expect(queued.accepted_as).toBe('queue');
+          await vi.waitFor(() => expect(flatFrames).toHaveLength(2), { timeout: 5_000 });
+          await agent.cancel({ promptId: 'p-queued-conf' });
+          await vi.waitFor(() => expect(lifecycle).toContain('prompt.canceled'), { timeout: 5_000 });
+        } finally {
+          for (const sub of subs) sub.dispose();
+        }
+
+        expect(errors).toEqual([]);
+        expect(lifecycle).toEqual(['prompt.submitted', 'prompt.submitted', 'prompt.canceled']);
+        expect(flatFrames[0]).toMatchObject({ type: 'prompt.submitted', agentId: 'main', time: expect.any(Number) });
+        expect(flatFrames[2]).toMatchObject({
+          type: 'prompt.canceled',
+          agentId: 'main',
+          time: expect.any(Number),
+          promptId: 'p-queued-conf',
+          canceled: true,
+        });
+        expect(flatFrames.every((event) => !('event' in event) && !String(event['type']).startsWith('agent.loop') && event['type'] !== 'prompt.aborted' && event['type'] !== 'prompt.completed')).toBe(true);
+      } finally {
+        gate.resolve();
+        hold.dispose();
+        await loop.settled();
         await closeScriptedEventsSession(target, modelId, model, sessionId);
       }
     });
@@ -1329,8 +1410,8 @@ export function defineKlientConformance(
         leaving,
         session.events.on('interactions.changed', (list) => pending.push(list.map(({ kind }) => kind))),
         session.events.on('interactions.resolved', ({ id, response }) => resolved.push({ id, response })),
-        agent.events.on('agent.loop.event', (envelope) => {
-          if (envelope.event.type === 'turn.ended') ended.resolve();
+        agent.events.on('turn.ended', () => {
+          ended.resolve();
         }),
       ];
       const nextOf = async <T>(list: () => Promise<readonly T[]>): Promise<T> => {

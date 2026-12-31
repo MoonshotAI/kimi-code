@@ -41,10 +41,10 @@ import { kapFixtures, type KapFixtures } from '@moonshot-ai/testkit/vitest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, test as base, vi } from 'vitest';
 
 import {
-  AgentLoopEvent,
   Error2,
   ErrorCodes,
   interactions,
+  isLoopEvent,
   IBootstrapService,
   IOAuthService,
   type Event2,
@@ -90,6 +90,7 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
 import { ISessionTakeoverService } from '@moonshot-ai/agent-core-v2/app/sessionTakeover/sessionTakeover';
+import type { AnyBusEvent } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
 import { SessionLockService } from '@moonshot-ai/agent-core-v2/persistence/backends/node-fs/sessionLockService';
 import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2/persistence/interface/atomicDocumentStore';
 import { drainSessionMetadataWrites } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetadataService';
@@ -150,12 +151,11 @@ interface PageWire {
   has_more: boolean;
 }
 
-function goalContinuationStarts(events: readonly Event2<any>[]): readonly Event2<any>[] {
+function goalContinuationStarts(events: readonly AnyBusEvent[]): readonly AnyBusEvent[] {
   return events.filter((event) => {
-    if (event.type !== AgentLoopEvent.type) return false;
-    const inner = (event as AgentLoopEvent).event;
-    if (inner.type !== 'message.appended' || (inner.source !== 'normal' && inner.source !== 'notify')) return false;
-    const origin = inner.message.attributes?.origin as PromptOrigin | undefined;
+    if (!isLoopEvent(event) || event.type !== 'message.appended') return false;
+    if (event.source !== 'normal' && event.source !== 'notify') return false;
+    const origin = event.message.attributes?.origin as PromptOrigin | undefined;
     return origin?.kind === 'system_trigger' && origin.name === 'goal_continuation';
   });
 }
@@ -514,7 +514,7 @@ describe('server-v2 /api/v1/sessions', () => {
     if (agent === undefined) throw new Error('expected a live main agent');
 
     const eventBus = agent.accessor.get(IEventBus);
-    const events: Event2<any>[] = [];
+    const events: AnyBusEvent[] = [];
     const subscription = eventBus.subscribe((event) => events.push(event));
 
     const goal = agent.accessor.get(IAgentGoalService);
@@ -2060,7 +2060,7 @@ describe('server-v2 /api/v1/sessions', () => {
       ?.accessor.get(IAgentLifecycleService)
       .handleOf(MAIN_AGENT_ID);
     if (agent === undefined) throw new Error('expected a live main agent');
-    const events: Event2<any>[] = [];
+    const events: AnyBusEvent[] = [];
     const subscription = agent.accessor.get(IEventBus).subscribe((event) => events.push(event));
 
     try {
@@ -2108,12 +2108,14 @@ describe('server-v2 /api/v1/sessions', () => {
   it('returns the active goal when the Web refreshes after blocked-goal resume', async () => {
     const rig = await createBlockedGoalRig();
     try {
-      rig.eventBus.publish(
-        new AgentLoopEvent({
-          agentId: 'main',
-          event: { type: 'step.started', turnId: 999, step: 1, stepId: 'step-999' },
-        }),
-      );
+      rig.eventBus.publish({
+        agentId: 'main',
+        time: Date.now(),
+        type: 'step.started',
+        turnId: 999,
+        step: 1,
+        stepId: 'step-999',
+      });
       await postJson<SessionWire>(`/api/v1/sessions/${rig.id}/profile`, {
         agent_config: { goal_control: 'resume' },
       });
@@ -5955,8 +5957,8 @@ kapTest('streams live conversation deltas from core loop events across backoff a
   await socket.subscribe(id);
   const live = await ensureMainAgent((await resumeSessionById(kap.server.core.accessor, id))!);
   const retryReasons: string[] = [];
-  const subscription = live.accessor.get(IEventBus).subscribe(AgentLoopEvent, (envelope) => {
-    if (envelope.event.type === 'llm.retry') retryReasons.push(envelope.event.reason);
+  const subscription = live.accessor.get(IEventBus).subscribe('llm.retry', (event) => {
+    retryReasons.push(event.reason);
   });
 
   await kap.prompt(id, 'trigger backoff');

@@ -1,17 +1,26 @@
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
+
 import { Disposable, type IDisposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
 import { Emitter } from '#/_base/event';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
+import type { AgentLoopBusEvent } from '#/agent/loop/loopBusEvent';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 
 import type { AgentDomainTrait, Event2, Event2Class } from './event2';
-import { IEventBus, ISessionEventBus } from './eventBus';
+import { type AnyBusEvent, IEventBus, ISessionEventBus } from './eventBus';
+
+function isAgentScopedEvent(event: AnyBusEvent): event is AnyBusEvent & AgentDomainTrait {
+  if (typeof (event as { readonly agentId?: unknown }).agentId === 'string') return true;
+  const ctor = event.constructor as { readonly agentDomain?: boolean } | undefined;
+  return ctor?.agentDomain ?? false;
+}
 
 class AgentChannel {
-  readonly all: Emitter<Event2<any>>;
+  readonly all: Emitter<AnyBusEvent>;
 
   constructor(agentId: string) {
-    this.all = new Emitter<Event2<any>>(`agent:${agentId}`);
+    this.all = new Emitter<AnyBusEvent>(`agent:${agentId}`);
   }
 
   dispose(): void {
@@ -22,11 +31,11 @@ class AgentChannel {
 export class EventBusService extends Service implements ISessionEventBus {
   declare readonly _serviceBrand: undefined;
 
-  private readonly allEmitter = this._register(new Emitter<Event2<any>>('*'));
-  private readonly perType = new Map<string, Emitter<Event2<any>>>();
+  private readonly allEmitter = this._register(new Emitter<AnyBusEvent>('*'));
+  private readonly perType = new Map<string, Emitter<AnyBusEvent>>();
   private readonly perAgent = new Map<string, AgentChannel>();
   private readonly agents = new Map<string, AgentContext>();
-  private readonly sources = new WeakMap<Event2<any>, AgentContext>();
+  private readonly sources = new WeakMap<object, AgentContext>();
   private disposedBus = false;
 
   activateAgent(agent: AgentContext): void {
@@ -55,13 +64,12 @@ export class EventBusService extends Service implements ISessionEventBus {
     return this.agents.get(agent.agentId) === agent;
   }
 
-  publish(event: Event2<any>, agent?: AgentContext): void {
-    const cls = event.constructor as Event2Class;
-    if (cls.agentDomain) {
+  publish(event: AnyBusEvent, agent?: AgentContext): void {
+    if (isAgentScopedEvent(event)) {
       if (
         agent === undefined ||
         this.agents.get(agent.agentId) !== agent ||
-        (event as Event2<any> & AgentDomainTrait).agentId !== agent.agentId
+        event.agentId !== agent.agentId
       ) {
         throw new Error(`Agent event '${event.type}' has no active lifecycle context`);
       }
@@ -76,7 +84,7 @@ export class EventBusService extends Service implements ISessionEventBus {
     this.perType.get(event.type)?.fire(event);
   }
 
-  sourceOf(event: Event2<any>): AgentContext | undefined {
+  sourceOf(event: AnyBusEvent): AgentContext | undefined {
     return this.sources.get(event);
   }
 
@@ -87,16 +95,16 @@ export class EventBusService extends Service implements ISessionEventBus {
     super.dispose();
   }
 
-  subscribeAgent(agent: AgentContext, handler: (event: Event2<any>) => void): IDisposable;
+  subscribeAgent(agent: AgentContext, handler: (event: AnyBusEvent) => void): IDisposable;
   subscribeAgent(
     agent: AgentContext,
     type: string,
-    handler: (event: Event2<any>) => void,
+    handler: (event: AnyBusEvent) => void,
   ): IDisposable;
   subscribeAgent(
     agent: AgentContext,
-    typeOrHandler: string | ((event: Event2<any>) => void),
-    handler?: (event: Event2<any>) => void,
+    typeOrHandler: string | ((event: AnyBusEvent) => void),
+    handler?: (event: AnyBusEvent) => void,
   ): IDisposable {
     if (this.disposedBus) return Disposable.None;
     if (!this.isAgentActive(agent)) {
@@ -107,13 +115,9 @@ export class EventBusService extends Service implements ISessionEventBus {
     if (typeof typeOrHandler === 'function') {
       return this.channelFor(agent.agentId).all.event(typeOrHandler);
     }
-    const matches = (event: Event2<any>): boolean => {
-      const cls = event.constructor as Event2Class;
-      if (cls.agentDomain) {
-        return (
-          this.isAgentActive(agent) &&
-          (event as Event2<any> & AgentDomainTrait).agentId === agent.agentId
-        );
+    const matches = (event: AnyBusEvent): boolean => {
+      if (isAgentScopedEvent(event)) {
+        return this.isAgentActive(agent) && event.agentId === agent.agentId;
       }
       return this.sourceOf(event) === agent;
     };
@@ -139,7 +143,7 @@ export class EventBusService extends Service implements ISessionEventBus {
   onAgent(
     agent: AgentContext,
     type: string,
-    handler: (event: Event2<any> & AgentDomainTrait) => void,
+    handler: (event: AnyBusEvent & AgentDomainTrait) => void,
   ): IDisposable;
   onAgent(
     agent: AgentContext,
@@ -155,7 +159,7 @@ export class EventBusService extends Service implements ISessionEventBus {
     return this.subscribe(type, (event) => {
       if (
         this.agents.get(agent.agentId) === agent &&
-        (event as Event2<any> & AgentDomainTrait).agentId === agent.agentId
+        (event as AnyBusEvent & AgentDomainTrait).agentId === agent.agentId
       ) {
         handler(event);
       }
@@ -178,26 +182,31 @@ export class EventBusService extends Service implements ISessionEventBus {
     return { all: this.allEmitter.listenerCount, perType, perAgent };
   }
 
-  subscribe(handler: (event: Event2<any>) => void): IDisposable;
+  subscribe(handler: (event: AnyBusEvent) => void): IDisposable;
   subscribe<P, E extends Event2<P>>(
     cls: Event2Class<P, E>,
     handler: (event: E) => void,
   ): IDisposable;
-  subscribe(type: string, handler: (event: Event2<any>) => void): IDisposable;
+  subscribe<T extends LoopEmitted['type']>(
+    type: T,
+    handler: (event: Extract<AgentLoopBusEvent, { type: T }>) => void,
+  ): IDisposable;
+  subscribe(type: string, handler: (event: AnyBusEvent) => void): IDisposable;
   subscribe(
-    typeOrHandler: string | Event2Class<any, any> | ((event: Event2<any>) => void),
-    handler?: (event: Event2<any>) => void,
+    typeOrHandler: string | Event2Class<any, any> | ((event: AnyBusEvent) => void),
+    handler?: (event: never) => void,
   ): IDisposable {
     if (typeof typeOrHandler === 'function' && !('type' in typeOrHandler)) {
-      return this.allEmitter.event(typeOrHandler as (event: Event2<any>) => void);
+      return this.allEmitter.event(typeOrHandler as (event: AnyBusEvent) => void);
     }
     const type = typeof typeOrHandler === 'string' ? typeOrHandler : typeOrHandler.type;
     let emitter = this.perType.get(type);
     if (emitter === undefined) {
-      emitter = this._register(new Emitter<Event2<any>>(type));
+      emitter = this._register(new Emitter<AnyBusEvent>(type));
       this.perType.set(type, emitter);
     }
-    return emitter.event(handler!);
+    const listener = handler as unknown as (event: AnyBusEvent) => void;
+    return emitter.event(listener);
   }
 }
 
@@ -221,7 +230,7 @@ export class AgentEventBusView extends Service implements IEventBus {
     this.bus.deactivateAgent(agent);
   }
 
-  publish(event: Event2<any>, agent: AgentContext = this.agent): void {
+  publish(event: AnyBusEvent, agent: AgentContext = this.agent): void {
     if (agent !== this.agent) throw new Error('Agent event bus view received a foreign context');
     this.bus.publish(event, this.agent);
   }
@@ -234,44 +243,45 @@ export class AgentEventBusView extends Service implements IEventBus {
   onAgent(
     agent: AgentContext,
     type: string,
-    handler: (event: Event2<any> & AgentDomainTrait) => void,
+    handler: (event: AnyBusEvent & AgentDomainTrait) => void,
   ): IDisposable;
   onAgent(
     agent: AgentContext,
     typeOrClass: string | Event2Class<any, any>,
-    handler: (event: Event2<any> & AgentDomainTrait) => void,
+    handler: (event: AnyBusEvent & AgentDomainTrait) => void,
   ): IDisposable {
     if (agent !== this.agent) throw new Error('Agent event bus view received a foreign context');
     return this.bus.onAgent(agent, typeOrClass as string, handler);
   }
 
-  subscribe(handler: (event: Event2<any>) => void): IDisposable;
+  subscribe(handler: (event: AnyBusEvent) => void): IDisposable;
   subscribe<P, E extends Event2<P>>(
     cls: Event2Class<P, E>,
     handler: (event: E) => void,
   ): IDisposable;
-  subscribe(type: string, handler: (event: Event2<any>) => void): IDisposable;
+  subscribe<T extends LoopEmitted['type']>(
+    type: T,
+    handler: (event: Extract<AgentLoopBusEvent, { type: T }>) => void,
+  ): IDisposable;
+  subscribe(type: string, handler: (event: AnyBusEvent) => void): IDisposable;
   subscribe(
-    typeOrHandler: string | Event2Class<any, any> | ((event: Event2<any>) => void),
-    handler?: (event: Event2<any>) => void,
+    typeOrHandler: string | Event2Class<any, any> | ((event: AnyBusEvent) => void),
+    handler?: (event: never) => void,
   ): IDisposable {
     if ((this.bus as unknown) === undefined) return { dispose: () => {} };
-    const matches = (event: Event2<any>): boolean => {
-      const cls = event.constructor as Event2Class;
-      if (cls.agentDomain) {
-        return (
-          this.bus.isAgentActive(this.agent) &&
-          (event as Event2<any> & AgentDomainTrait).agentId === this.agent.agentId
-        );
+    const matches = (event: AnyBusEvent): boolean => {
+      if (isAgentScopedEvent(event)) {
+        return this.bus.isAgentActive(this.agent) && event.agentId === this.agent.agentId;
       }
       return this.bus.sourceOf(event) === this.agent;
     };
     if (typeof typeOrHandler === 'function' && !('type' in typeOrHandler)) {
-      return this.bus.subscribeAgent(this.agent, typeOrHandler as (event: Event2<any>) => void);
+      return this.bus.subscribeAgent(this.agent, typeOrHandler as (event: AnyBusEvent) => void);
     }
     const type = typeof typeOrHandler === 'string' ? typeOrHandler : typeOrHandler.type;
+    const listener = handler as unknown as (event: AnyBusEvent) => void;
     return this.bus.subscribe(type, (event) => {
-      if (matches(event)) handler!(event);
+      if (matches(event)) listener(event);
     });
   }
 }

@@ -6,7 +6,7 @@ import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } fr
 import { join, normalize } from 'pathe';
 import { afterEach, expect, test as base } from 'vitest';
 
-import { AgentLoopEvent, bootstrap, ensureMainAgentHandle, IAgentGoalService, IAgentLoopService, IEventBus, ISessionManager, logSeed, resolveLoggingConfig, type Scope, onLoopEvent } from '#/index';
+import { bootstrap, ensureMainAgentHandle, IAgentGoalService, IAgentLoopService, IEventBus, ISessionManager, isLoopEvent, logSeed, resolveLoggingConfig, type Scope } from '#/index';
 
 import { stubClientIdentity } from '../../app/bootstrap/stubs';
 
@@ -47,16 +47,16 @@ async function conversation(session: Awaited<ReturnType<ISessionManager['resume'
   const answering = deferred();
   const bus = agent.get(IEventBus);
   bus.subscribe((event) => {
-    if (!(event instanceof AgentLoopEvent)) heard.push(event);
+    if (!isLoopEvent(event)) heard.push(event);
   });
-  onLoopEvent(bus, 'prompt.canceled', (event) => {
+  bus.subscribe('prompt.canceled', (event) => {
     if (event.canceled) cancelledQueued.push({ promptId: event.promptId });
   });
-  onLoopEvent(bus, 'turn.ended', (event) => {
+  bus.subscribe('turn.ended', (event) => {
     if (event.outcome.type !== 'aborted') return;
     for (const promptId of event.promptIds ?? []) abortedTurnPrompts.push({ promptId });
   });
-  onLoopEvent(bus, 'llm.delta.part', ({ part }) => { if (part.type === 'text') answering.resolve(); });
+  bus.subscribe('llm.delta.part', ({ part }) => { if (part.type === 'text') answering.resolve(); });
   return {
     loop,
     goals: agent.get(IAgentGoalService),

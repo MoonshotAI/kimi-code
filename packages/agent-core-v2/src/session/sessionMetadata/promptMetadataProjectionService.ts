@@ -1,7 +1,8 @@
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { Disposable, DisposableStore } from '#/_base/di/lifecycle';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
+import { isLoopEvent } from '#/agent/loop/loopBusEvent';
 import { ContextUndone } from '#/agent/undo/undoService';
 import { IEventService } from '#/app/event/event';
 import { IEventBus } from '#/app/event/eventBus';
@@ -47,8 +48,8 @@ export class SessionPromptMetadataProjection
     if (handle === undefined || bus === undefined) return;
     const subscription = new DisposableStore();
     this.mainSubscription = subscription;
-    subscription.add(bus.subscribe(AgentLoopEvent, (envelope) => {
-      if (envelope.agentId === MAIN_AGENT_ID) this.observe(envelope.event);
+    subscription.add(bus.subscribe((event) => {
+      if (isLoopEvent(event) && event.agentId === MAIN_AGENT_ID) this.observe(event);
     }));
     subscription.add(bus.subscribe(ContextUndone, () => {
       const loop = handle.accessor.get(IAgentLoopService) as IAgentLoopService | undefined;
@@ -67,7 +68,7 @@ export class SessionPromptMetadataProjection
     this.mainSubscription = undefined;
   }
 
-  private observe(event: AgentLoopEvent['event']): void {
+  private observe(event: LoopEmitted): void {
     if (event.type !== 'message.appended' || event.message === undefined) return;
     if (event.blocked === true) return;
     if (event.source !== 'normal' && event.source !== 'notify') return;

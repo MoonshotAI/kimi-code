@@ -174,8 +174,11 @@ import {
   tokenUsageSchema,
   usageStatusSchema,
 } from '../src/contract/agent/schemas.js';
+import { LOOP_EMITTED_TYPES, type LoopEmitted } from '@moonshot-ai/core/loop/index';
+import type { AgentLoopBusEvent } from '@moonshot-ai/agent-core-v2';
 import {
-  agentLoopEventSchema,
+  agentEvents,
+  type AgentEventPayloads,
   compactionBlockedEventSchema,
   compactionCancelledEventSchema,
   compactionCompletedEventSchema,
@@ -642,10 +645,27 @@ const _mcpServerEntry: AssertWire<typeof mcpServerEntrySchema, McpServerEntry> =
 const _fullCompactionInput: AssertWire<typeof fullCompactionInputSchema, FullCompactionInput> =
   true;
 
-const _agentLoopEvent: AssertWire<
-  typeof agentLoopEventSchema,
-  { type: 'agent.loop.event'; agentId: string; time: number; event: { type: string } }
+const _loopTurnStartedEvent: AssertEngineToWire<
+  (typeof agentEvents)['turn.started']['schema'],
+  Extract<AgentLoopBusEvent, { type: 'turn.started' }>
 > = true;
+const _loopTurnEndedEvent: AssertEngineToWire<
+  (typeof agentEvents)['turn.ended']['schema'],
+  Extract<AgentLoopBusEvent, { type: 'turn.ended' }>
+> = true;
+type _AllLoopTypesInPayloads = Exclude<LoopEmitted['type'], keyof AgentEventPayloads> extends never ? true : never;
+const _allLoopTypesInPayloads: _AllLoopTypesInPayloads = true;
+type _AllLoopTypesRegistered = Exclude<LoopEmitted['type'], keyof typeof agentEvents> extends never ? true : never;
+const _allLoopTypesRegistered: _AllLoopTypesRegistered = true;
+type _LoopPayloadsMatchBus = [AgentEventPayloads[LoopEmitted['type']]] extends [AgentLoopBusEvent]
+  ? [AgentLoopBusEvent] extends [AgentEventPayloads[LoopEmitted['type']]] ? true : never
+  : never;
+const _loopPayloadsMatchBus: _LoopPayloadsMatchBus = true;
+type _NoEnvelopeType = Extract<
+  keyof AgentEventPayloads | keyof typeof agentEvents | (typeof LOOP_EMITTED_TYPES)[number],
+  `agent.loop.${string}`
+> extends never ? true : never;
+const _noEnvelopeType: _NoEnvelopeType = true;
 const _toolCallStartedEvent: AssertEngineToWire<
   typeof toolCallStartedEventSchema,
   ToolCallStartedEvent

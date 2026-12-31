@@ -21,8 +21,8 @@ import {
 
 const completed = expect.objectContaining({
   type: '[rpc]',
-  event: 'agent.loop.event',
-  args: expect.objectContaining({ event: expect.objectContaining({ type: 'turn.ended', outcome: expect.objectContaining({ type: 'done' }) }) }),
+  event: 'turn.ended',
+  args: expect.objectContaining({ outcome: expect.objectContaining({ type: 'done' }) }),
 });
 
 const visionCapabilities = {

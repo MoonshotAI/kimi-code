@@ -6,15 +6,14 @@ import { bash, batch, held, httpError, reply, say, streamError } from '@moonshot
 import { afterEach, expect, it, vi } from 'vitest';
 
 import {
-  AgentLoopEvent,
   IAgentFullCompactionService,
   IAgentLifecycleService,
   IAgentLoopService,
   IAgentToolExecutorService,
   IEventBus,
   IFileService,
+  isLoopEvent,
   type PromptOrigin,
-  onLoopEvent,
   turnOutcomeReason,
 } from '@moonshot-ai/agent-core-v2';
 import {
@@ -41,10 +40,7 @@ let ended: unknown[];
 let promptTold: ProjectedPromptLifecycleEvent[];
 
 async function close(): Promise<void> {
-  const ends = session.allEvents.filter(({ event }) => event === 'agent.loop.event').flatMap(({ args }) => {
-    const { event } = args as { event: { type: string; turnId: number } };
-    return event.type === 'turn.ended' ? [event.turnId] : [];
-  });
+  const ends = session.allEvents.filter(({ type, event }) => type === '[rpc]' && event === 'turn.ended').map(({ args }) => (args as { turnId: number }).turnId);
   await session.dispose();
   expect(ends, 'clients hear the end of each turn once').toEqual([...new Set(ends)]);
 }
@@ -61,13 +57,13 @@ function followPrompts(): void {
   });
   const bus = session.get(IEventBus);
   const listen = (agentId: string): void => {
-    bus.subscribe(AgentLoopEvent, (envelope) => {
-      if (envelope.agentId === agentId) projector.observe(envelope.event, envelope.time);
+    bus.subscribe((event) => {
+      if (isLoopEvent(event) && event.agentId === agentId) projector.observe(event, event.time);
     });
   };
   listen('main');
   session.get(IAgentLifecycleService).onDidCreate(({ agentId }) => listen(agentId));
-  onLoopEvent(bus, 'turn.ended', (event) => { ended.push(turnOutcomeReason(event.outcome)); });
+  bus.subscribe('turn.ended', (event) => { ended.push(turnOutcomeReason(event.outcome)); });
 }
 
 async function open(...inputs: TestAgentInput[]): Promise<void> {
@@ -267,11 +263,11 @@ it('a message sent into the running turn cuts the answer short, but not a tool c
   const answering = deferred();
   const calling = deferred();
   const interrupted: unknown[] = [];
-  onLoopEvent(session.get(IEventBus), 'llm.delta.part', ({ part }) => {
+  session.get(IEventBus).subscribe('llm.delta.part', ({ part }) => {
     if (part.type === 'text') answering.resolve();
     if (part.type === 'function' || part.type === 'tool_call_part') calling.resolve();
   });
-  onLoopEvent(session.get(IEventBus), 'step.ended', ({ outcome }) => {
+  session.get(IEventBus).subscribe('step.ended', ({ outcome }) => {
     if (outcome.type === 'aborted') interrupted.push('aborted');
     else if (outcome.type === 'failed') interrupted.push('error');
     else if (outcome.type === 'done' && outcome.cause?.reason === 'steered') interrupted.push('steered');
@@ -302,7 +298,8 @@ it.each(['user steer', 'background notify'] as const)('%s during a tool call pas
   await open(command.services);
   const bus = session.get(IEventBus);
   const coreEvents: Array<{ type: string; promptId?: string }> = [];
-  const subscription = bus.subscribe(AgentLoopEvent, ({ event }) => {
+  const subscription = bus.subscribe((event) => {
+    if (!isLoopEvent(event)) return;
     if (event.type === 'prompt.notified') coreEvents.push({ type: event.type, promptId: event.message.attributes?.promptId });
     else if (event.type === 'prompt.steered') coreEvents.push({ type: event.type, promptId: event.promptIds[0] });
   });
@@ -601,7 +598,8 @@ it('a background command finishing during a running turn passes core prompt.noti
   const noticeId = `task:${task!.taskId}:completed`;
 
   const coreEvents: Array<{ type: string; promptId?: string }> = [];
-  const subscription = session.get(IEventBus).subscribe(AgentLoopEvent, ({ event }) => {
+  const subscription = session.get(IEventBus).subscribe((event) => {
+    if (!isLoopEvent(event)) return;
     if (event.type === 'prompt.notified') coreEvents.push({ type: event.type, promptId: event.message.attributes?.promptId });
     else if (event.type === 'prompt.steered') coreEvents.push({ type: event.type, promptId: event.promptIds[0] });
   });
@@ -725,7 +723,7 @@ it('when clients hear that a message is done, its approval and swarm mode are ov
   submit('ask me');
   await session.untilApprovalRequest();
   const aborted: string[] = [];
-  onLoopEvent(session.get(IEventBus), 'turn.ended', (event) => {
+  session.get(IEventBus).subscribe('turn.ended', (event) => {
     if (event.outcome.type === 'aborted' && (event.promptIds?.length ?? 0) > 0) aborted.push('prompt.aborted');
   });
   expect(loop().cancel()).toBe(true);

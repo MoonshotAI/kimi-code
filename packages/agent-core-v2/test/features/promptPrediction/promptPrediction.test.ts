@@ -7,7 +7,6 @@ import { InstantiationService } from '#/_base/di/instantiationService';
 import { ServiceCollection } from '#/_base/di/serviceCollection';
 import { ILogService } from '#/_base/log/log';
 import { ContextUndone } from '#/agent/undo/undoService';
-import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { ClientKind } from '#/app/clientKind/clientKind';
@@ -223,33 +222,35 @@ function createHarness(options: HarnessOptions = {}) {
             : { type: 'done' }
     );
     if (!overrides.keepUncommitted && !startedTurnIds.has(turnId)) {
-      bus.publish(new AgentLoopEvent({
+      bus.publish({
         agentId: MAIN_AGENT_ID,
-        event: {
-          type: 'turn.started',
-          turnId,
-          trigger: 'normal',
-          promptIds: [],
-          ...(reason === 'blocked' ? { startBlocked: true as const } : {}),
-        },
-      }, endedAt), agent);
+        time: endedAt,
+        type: 'turn.started',
+        turnId,
+        trigger: 'normal',
+        promptIds: [],
+        ...(reason === 'blocked' ? { startBlocked: true as const } : {}),
+      }, agent);
       if (reason !== 'blocked') {
-        bus.publish(new AgentLoopEvent({
+        bus.publish({
           agentId: MAIN_AGENT_ID,
-          event: { type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` },
-        }, endedAt), agent);
+          time: endedAt,
+          type: 'step.started',
+          turnId,
+          step: 1,
+          stepId: `step-${turnId}`,
+        }, agent);
       }
       startedTurnIds.delete(turnId);
     }
-    bus.publish(new AgentLoopEvent({
+    bus.publish({
       agentId: MAIN_AGENT_ID,
-      event: {
-        type: 'turn.ended',
-        turnId,
-        outcome,
-        continuation: overrides.continuation ?? 'none',
-      },
-    }, endedAt), agent);
+      time: endedAt,
+      type: 'turn.ended',
+      turnId,
+      outcome,
+      continuation: overrides.continuation ?? 'none',
+    }, agent);
     startedTurnIds.delete(turnId);
   }
 
@@ -262,28 +263,34 @@ function createHarness(options: HarnessOptions = {}) {
     endTurn,
     startTurn: (turnId: number, trigger: 'normal' | 'notify' | 'continue' = 'normal', options: { readonly commit?: boolean; readonly startBlocked?: boolean } = {}) => {
       startedTurnIds.add(turnId);
-      bus.publish(new AgentLoopEvent({
+      bus.publish({
         agentId: MAIN_AGENT_ID,
-        event: {
-          type: 'turn.started',
-          turnId,
-          trigger,
-          promptIds: [],
-          ...(options.startBlocked === true ? { startBlocked: true as const } : {}),
-        },
-      }), agent);
+        time: Date.now(),
+        type: 'turn.started',
+        turnId,
+        trigger,
+        promptIds: [],
+        ...(options.startBlocked === true ? { startBlocked: true as const } : {}),
+      }, agent);
       if (options.commit !== false && options.startBlocked !== true) {
-        bus.publish(new AgentLoopEvent({
+        bus.publish({
           agentId: MAIN_AGENT_ID,
-          event: { type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` },
-        }), agent);
+          time: Date.now(),
+          type: 'step.started',
+          turnId,
+          step: 1,
+          stepId: `step-${turnId}`,
+        }, agent);
       }
     },
     undo: () => bus.publish(new ContextUndone({ agentId: MAIN_AGENT_ID, turns: 1 }), agent),
-    clear: () => bus.publish(new AgentLoopEvent({
+    clear: () => bus.publish({
       agentId: MAIN_AGENT_ID,
-      event: { type: 'context.settled', reason: 'clear', messages: [] },
-    }), agent),
+      time: Date.now(),
+      type: 'context.settled',
+      reason: 'clear',
+      messages: [],
+    }, agent),
     setActivity: (next: Partial<SessionActivityState>, cause: SessionActivityChangedEvent['cause']) => {
       activityState = { ...activityState, ...next };
       activityEmitter.fire({ state: activityState, cause });

@@ -19,7 +19,6 @@ import {
   type WireRecord,
   type PromptOrigin,
   IEventBus,
-  onLoopEvent,
 } from '#/index';
 import { decode1xRecords } from '#/wire/v1x/index';
 import { IAgentPlanService } from '#/features/plan/plan';
@@ -299,7 +298,7 @@ describe('Agent resume', () => {
 
     try {
       const completed: string[] = [];
-      onLoopEvent(ctx.get(IEventBus), 'turn.ended', (event) => {
+      ctx.get(IEventBus).subscribe('turn.ended', (event) => {
         if (event.outcome.type === 'done') completed.push(...(event.promptIds ?? []));
       });
       await ctx.restorePersisted();

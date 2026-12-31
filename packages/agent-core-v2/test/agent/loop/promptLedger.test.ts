@@ -1,8 +1,8 @@
 import { say } from '@moonshot-ai/testkit/model';
 import { describe, expect, test as base } from 'vitest';
 
-import { AgentLoopEvent, onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { isLoopEvent } from '#/agent/loop/loopBusEvent';
 import { queuedPromptQueueLength } from '#/agent/prompt/promptQueueFacts';
 import { IEventBus } from '#/app/event/eventBus';
 import { permissionModeServices, testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness';
@@ -58,10 +58,8 @@ describe('AgentLoopService prompt ledger', () => {
     const loop = ctx.get(IAgentLoopService);
     const order: string[] = [];
     const subscriptions = [
-      bus.subscribe(AgentLoopEvent, (envelope) => {
-        if (envelope.event.type === 'turn.ended') {
-          order.push(`loop:turn.ended:${loop.promptSnapshot('p_order')?.state ?? 'missing'}`);
-        }
+      bus.subscribe('turn.ended', () => {
+        order.push(`loop:turn.ended:${loop.promptSnapshot('p_order')?.state ?? 'missing'}`);
       }),
     ];
     try {
@@ -125,7 +123,7 @@ describe('AgentLoopService prompt ledger', () => {
     const bus = ctx.get(IEventBus);
     await loop.ready();
     let seenInSubmitted: ReturnType<typeof loop.promptSnapshot> | undefined;
-    const submittedSub = onLoopEvent(bus, 'prompt.submitted', (event) => {
+    const submittedSub = bus.subscribe('prompt.submitted', (event) => {
       if (event.message.attributes?.promptId === 'p_sync') seenInSubmitted = loop.promptSnapshot('p_sync');
     });
     try {
@@ -214,9 +212,9 @@ describe('AgentLoopService prompt ledger', () => {
       if (promptId !== undefined && queueLength !== undefined) queuedEvents.push({ promptId, queueLength });
     };
     const subs = [
-      onLoopEvent(bus, 'prompt.submitted', recordAdmission),
-      onLoopEvent(bus, 'prompt.notified', recordAdmission),
-      onLoopEvent(bus, 'prompt.canceled', (event) => { if (event.canceled) abortedEvents.push(event.promptId); }),
+      bus.subscribe('prompt.submitted', recordAdmission),
+      bus.subscribe('prompt.notified', recordAdmission),
+      bus.subscribe('prompt.canceled', (event) => { if (event.canceled) abortedEvents.push(event.promptId); }),
     ];
     let releaseAppend: (() => void) | undefined;
     let resolveEntered!: () => void;
@@ -254,15 +252,15 @@ describe('AgentLoopService prompt ledger', () => {
     }
   });
 
-  ledgerTest('never attaches a mismatched LoopTurn when AgentLoopEvent turnId differs (P1-5)', async ({ agent: ctx, model }) => {
+  ledgerTest('never attaches a mismatched LoopTurn when flat loop bus event turnId differs (P1-5)', async ({ agent: ctx, model }) => {
     ctx.configure({});
     const loop = ctx.get(IAgentLoopService);
     const bus = ctx.get(IEventBus);
     await loop.ready();
     const mismatches: Array<{ eventType: string; eventTurnId: number; turnId: number }> = [];
     let activeTurnId: number | undefined;
-    const sub = bus.subscribe(AgentLoopEvent, (envelope) => {
-      const event = envelope.event;
+    const sub = bus.subscribe((event) => {
+      if (!isLoopEvent(event)) return;
       if (event.type === 'turn.starting' || event.type === 'turn.resumed') activeTurnId = event.turnId;
       else if (event.type === 'turn.ended') activeTurnId = undefined;
       else if ('turnId' in event && activeTurnId !== undefined && activeTurnId !== event.turnId) {

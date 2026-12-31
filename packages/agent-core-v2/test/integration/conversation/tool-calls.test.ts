@@ -275,7 +275,7 @@ it('when the plan cannot be read for a moment, the turn ends with the error afte
   programs.end('cat b');
   await ended;
   expect(programs.log).toEqual(['start cat b', 'end cat b']);
-  const turns = session.allEvents.filter(({ event }) => event === 'turn.ended').map(({ args }) => args);
+  const turns = session.allEvents.filter(({ type, event }) => type === '[wire]' && event === 'turn.ended').map(({ args }) => args);
   expect(turns).toEqual([expect.objectContaining({ reason: 'failed', error: expect.objectContaining({ message: 'The disk did not answer.' }) })]);
 
   const next = await send(say('Hello again.'));

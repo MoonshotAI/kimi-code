@@ -10,7 +10,6 @@ import { describe, expect, it, vi, type TestContext } from 'vitest';
 import { IInstantiationService } from '#/_base/di/instantiation';
 import { ServiceCollection } from '#/_base/di/serviceCollection';
 import { toDisposable } from '#/_base/di/lifecycle';
-import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -636,8 +635,7 @@ describe('TowerExecTool', () => {
 
       model.lane('main').script(say('Noted the M1 completion.'));
       const wakeTurnEnded = new Promise<void>((resolve) => {
-        const subscription = agent.get(IEventBus).subscribe(AgentLoopEvent, (envelope) => {
-          if (envelope.event.type !== 'turn.ended') return;
+        const subscription = agent.get(IEventBus).subscribe('turn.ended', () => {
           subscription.dispose();
           resolve();
         });
