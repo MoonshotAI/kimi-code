@@ -3,7 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, Menu, MenuItem, MenuSearch, menuNavigationIndex } from '../../ui';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
-import { splitHighlightParts } from './highlightMatch';
+import { splitSearchMatches } from '../../lib/highlightMatch';
 import './pluginsMenu.css';
 
 export interface PluginsScopeProject {
@@ -205,7 +205,7 @@ function onSubmenuKeydown(event: KeyboardEvent): void {
               <span class="ext-scope__project">
                 <Icon name="folder-closed" size="sm" />
                 <span class="ext-scope__project-name">
-                  <template v-for="(part, index) in splitHighlightParts(project.name, query)" :key="index">
+                  <template v-for="(part, index) in splitSearchMatches(project.name, query)" :key="index">
                     <span v-if="part.match" class="ext-scope__match">{{ part.text }}</span>
                     <template v-else>{{ part.text }}</template>
                   </template>

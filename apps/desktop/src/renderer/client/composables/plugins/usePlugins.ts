@@ -21,6 +21,8 @@ import {
   isCodeMembershipPlan,
   isMacosDesktop,
   isPluginVersionAhead,
+  normalizePluginLocaleTag,
+  samePluginLocale,
 } from '../../../core/lib';
 import type {
   AppCapabilityInstallProgress,
@@ -36,20 +38,20 @@ import type {
 
 export type PluginRowAction = 'install' | 'remove' | 'toggle' | 'governance' | 'settings' | 'reload';
 
-export type PluginInstallResult = 'installed' | 'failed' | 'cancelled' | 'conflict';
+type PluginInstallResult = 'installed' | 'failed' | 'cancelled' | 'conflict';
 
 export const CUSTOM_INSTALL_ROW_ID = '__custom__';
 
-export const PLUGIN_INSTALL_CONFLICT_CODE = 40947;
+const PLUGIN_INSTALL_CONFLICT_CODE = 40947;
 
-export interface PluginInstallConflict {
+interface PluginInstallConflict {
   pluginId: string;
   displayName: string;
   incomingDisplayName?: string;
   incomingVersion?: string;
 }
 
-export type PluginSourceInstallResult =
+type PluginSourceInstallResult =
   | { readonly status: 'installed'; readonly displayName: string }
   | { readonly status: 'conflict'; readonly conflict: PluginInstallConflict }
   | { readonly status: 'failed' };
@@ -102,7 +104,7 @@ export interface PluginCustomMarketplaceGroup {
   rows: PluginViewModel[];
 }
 
-export interface PluginInstalledGroups {
+interface PluginInstalledGroups {
   custom: PluginViewModel[];
   managed: PluginViewModel[];
   marketplace: PluginViewModel[];
@@ -798,7 +800,7 @@ export function isKimiCuMacCapability(row: PluginViewModel): boolean {
     capability.supported;
 }
 
-export interface KimiCuPermissionSnapshot {
+interface KimiCuPermissionSnapshot {
   readonly accessibility: boolean;
   readonly screenRecording: boolean;
   readonly granted: boolean;
@@ -848,22 +850,18 @@ function nonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value : undefined;
 }
 
-function normalizedLocale(value: string): string {
-  return value.replaceAll('_', '-').toLowerCase();
-}
-
 function findLocaleBlock(
   entry: AppPluginMarketplaceEntry,
   locale: string | undefined,
 ): Record<string, unknown> | undefined {
   if (locale === undefined || locale === '' || entry.locale === undefined) return undefined;
-  const normalized = normalizedLocale(locale);
+  const normalized = normalizePluginLocaleTag(locale);
   const base = normalized.split('-')[0];
   if (
     base === normalized &&
     entry.defaultLocale !== undefined &&
-    normalizedLocale(entry.defaultLocale) !== normalized &&
-    sameLocale(locale, entry.defaultLocale)
+    normalizePluginLocaleTag(entry.defaultLocale) !== normalized &&
+    samePluginLocale(locale, entry.defaultLocale)
   ) {
     const defaultBlock = findLocaleBlock(entry, entry.defaultLocale);
     if (defaultBlock !== undefined) return defaultBlock;
@@ -871,7 +869,7 @@ function findLocaleBlock(
   const candidates = base === normalized ? [normalized] : [normalized, base];
   for (const candidate of candidates) {
     for (const [key, value] of Object.entries(entry.locale)) {
-      const normalizedKey = normalizedLocale(key);
+      const normalizedKey = normalizePluginLocaleTag(key);
       if (normalizedKey !== candidate && normalizedKey.split('-')[0] !== candidate) continue;
       if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
         return value as Record<string, unknown>;
@@ -879,13 +877,6 @@ function findLocaleBlock(
     }
   }
   return undefined;
-}
-
-function sameLocale(a: string | undefined, b: string | undefined): boolean {
-  if (a === undefined || b === undefined) return false;
-  const normalizedA = normalizedLocale(a);
-  const normalizedB = normalizedLocale(b);
-  return normalizedA === normalizedB || normalizedA.split('-')[0] === normalizedB.split('-')[0];
 }
 
 function localizedDescription(
@@ -899,13 +890,11 @@ function localizedDescription(
   const topLevelValue = field === 'shortDescription'
     ? entry.shortDescription
     : (entry.longDescription ?? entry.description);
-  if (entry.locale === undefined || sameLocale(locale, entry.defaultLocale)) {
+  if (entry.locale === undefined || samePluginLocale(locale, entry.defaultLocale)) {
     return nonEmptyString(topLevelValue) ?? nonEmptyString(block?.[field]);
   }
   const defaultBlock = findLocaleBlock(entry, entry.defaultLocale);
-  const defaultValue = nonEmptyString(defaultBlock?.[field]);
-  if (defaultValue !== undefined) return defaultValue;
-  return nonEmptyString(topLevelValue);
+  return nonEmptyString(defaultBlock?.[field]) ?? nonEmptyString(topLevelValue);
 }
 
 function shortDescription(
@@ -931,7 +920,7 @@ function localizedDisplayName(
   const block = findLocaleBlock(entry, locale);
   const localizedValue = nonEmptyString(block?.['displayName']);
   if (localizedValue !== undefined) return localizedValue;
-  if (entry.locale === undefined || sameLocale(locale, entry.defaultLocale)) {
+  if (entry.locale === undefined || samePluginLocale(locale, entry.defaultLocale)) {
     return entry.displayName;
   }
   const defaultBlock = findLocaleBlock(entry, entry.defaultLocale);
@@ -1133,14 +1122,6 @@ async function loadPluginCapabilities(
   if (row.installedPlugin !== undefined) {
     return getClientApi().getPluginInfo(row.installedPlugin.id, locale);
   }
-  if (row.catalogEntry !== undefined) {
-    return getClientApi().previewPlugin({
-      marketplaceId: row.catalogEntry.id,
-      expectedVersion: row.catalogEntry.version,
-      expectedSha256: row.catalogEntry.sha256sum,
-      locale,
-    });
-  }
   return { skills: [], mcpServers: [] };
 }
 
@@ -1157,7 +1138,7 @@ function applyGovernanceLocally(pluginId: string, governance: AppPluginUiGoverna
   }
 }
 
-export interface PluginInstallOptions {
+interface PluginInstallOptions {
   confirmStopProcesses?: () => Promise<boolean>;
   grantPermissions?: boolean;
   trustLocalProcess?: boolean;
@@ -1317,7 +1298,7 @@ function isCapabilityPermissionInterruption(error: unknown): boolean {
   return isDaemonNetworkError(error) && error.phase === 'fetch' && error.status === undefined;
 }
 
-export interface CapabilityPermissionRequestResult {
+interface CapabilityPermissionRequestResult {
   readonly status?: AppCapabilityStatus;
   readonly failed: boolean;
 }
@@ -1345,8 +1326,8 @@ async function requestCapabilityPermissions(
   }
 }
 
-export function canPickLocalPluginDirectory(): boolean {
-  if (typeof window === 'undefined') return false;
+function desktopOpenDialog() {
+  if (typeof window === 'undefined') return undefined;
   const desktop = (
     window as {
       kimiDesktop?: {
@@ -1354,20 +1335,17 @@ export function canPickLocalPluginDirectory(): boolean {
       };
     }
   ).kimiDesktop;
-  return typeof desktop?.showOpenDialog === 'function';
+  return typeof desktop?.showOpenDialog === 'function' ? desktop.showOpenDialog.bind(desktop) : undefined;
+}
+
+export function canPickLocalPluginDirectory(): boolean {
+  return desktopOpenDialog() !== undefined;
 }
 
 export async function pickLocalPluginDirectory(title?: string): Promise<string | null> {
-  if (typeof window === 'undefined') return null;
-  const desktop = (
-    window as {
-      kimiDesktop?: {
-        showOpenDialog?: (opts: Record<string, unknown>) => Promise<{ canceled: boolean; filePaths: string[] }>;
-      };
-    }
-  ).kimiDesktop;
-  if (typeof desktop?.showOpenDialog !== 'function') return null;
-  const result = await desktop.showOpenDialog({
+  const showOpenDialog = desktopOpenDialog();
+  if (!showOpenDialog) return null;
+  const result = await showOpenDialog({
     ...(title ? { title } : {}),
     properties: ['openDirectory'],
   });
@@ -1478,8 +1456,7 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
   const installedRows = computed(() =>
     rows.value
       .filter((row) => row.installedPlugin !== undefined)
-      .slice()
-      .sort(compareInstalledRows),
+      .toSorted(compareInstalledRows),
   );
   const installedGroups = computed<PluginInstalledGroups>(() => ({
     custom: installedRows.value.filter((row) => installedGroup(row) === 'custom'),

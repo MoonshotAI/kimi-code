@@ -1,3 +1,8 @@
+import type {
+  AppPluginCapabilities,
+  AppPluginSummary,
+  AppPluginUiPermissions,
+} from '../api';
 import { deviceUrl, readDeviceIdFromLocation, stripRcDevicePrefix } from './rcDevices';
 import { withRouteQuery } from './sessionRoute';
 
@@ -10,6 +15,7 @@ const WILDCARD_ORIGIN_PATTERN =
   /^https:\/\/\*\.([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)(?::([1-9]\d{0,4}))?$/;
 const LOOPBACK_PORT_WILDCARD_PATTERN = /^(https?):\/\/(127\.0\.0\.1|localhost):\*$/i;
 const EXPLICIT_ZERO_PORT_PATTERN = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/?#]*:0\d*(?:[/?#]|$)/;
+const HOME_PREFIX_RE = /^(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\)[^/\\]+(?=[/\\]|$)/;
 
 export interface ParsedPluginDeepLink {
   readonly pluginId: string;
@@ -17,6 +23,16 @@ export interface ParsedPluginDeepLink {
   readonly itemId: string;
   readonly query: Record<string, string>;
   readonly rawUrl: string;
+}
+
+export interface PluginExtraCapabilitiesInput {
+  skillCount?: number;
+  mcpServerCount?: number;
+  commandCount?: number;
+  staticAgentCount?: number;
+  hookCount?: number;
+  hasBackend?: boolean;
+  remoteMcpNames?: readonly string[];
 }
 
 function decodeSegment(raw: string): string | null {
@@ -28,8 +44,63 @@ function decodeSegment(raw: string): string | null {
   }
 }
 
-export function isValidPluginDeepLinkId(pluginId: string): boolean {
-  return VALID_PLUGIN_ID.test(pluginId);
+export function redactHomeDirectoryPath(rawPath: string): string {
+  return rawPath.replace(HOME_PREFIX_RE, '~');
+}
+
+export function normalizePluginLocaleTag(locale: string): string {
+  return locale.trim().replaceAll('_', '-').toLowerCase();
+}
+
+export function samePluginLocale(a: string | undefined, b: string | undefined): boolean {
+  if (a === undefined || b === undefined) return false;
+  const normA = normalizePluginLocaleTag(a);
+  const normB = normalizePluginLocaleTag(b);
+  return normA === normB || normA.split('-')[0] === normB.split('-')[0];
+}
+
+export function rankPluginLocaleEntries<T>(
+  items: ReadonlyArray<readonly [string, T]>,
+  locale: string,
+): T[] {
+  const norm = normalizePluginLocaleTag(locale);
+  const prefix = norm.split('-')[0] ?? '';
+  const out: T[] = [];
+  const seen = new Set<T>();
+  const push = (value: T | undefined) => {
+    if (value !== undefined && !seen.has(value)) {
+      seen.add(value);
+      out.push(value);
+    }
+  };
+  for (const [key, value] of items) {
+    if (key === norm) push(value);
+  }
+  if (prefix) {
+    for (const [key, value] of items) {
+      if (key === prefix) push(value);
+    }
+    const variants = items
+      .filter(([key]) => key.split('-')[0] === prefix)
+      .toSorted(([a], [b]) => a.localeCompare(b));
+    for (const [, value] of variants) push(value);
+  }
+  return out;
+}
+
+export function isPluginLoopbackHostname(rawHostname: string): boolean {
+  const host = rawHostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
+  if (!host) return false;
+  if (host === 'localhost' || host.endsWith('.localhost')) return true;
+  if (host === '0.0.0.0' || host === '::1' || host === '::' || host === '0:0:0:0:0:0:0:1') {
+    return true;
+  }
+  if (/^127(?:\.\d{1,3}){3}$/.test(host)) return true;
+  return host.startsWith('::ffff:127.') || host.startsWith('::ffff:7f');
 }
 
 export function encodePluginItemUrl(
@@ -72,7 +143,7 @@ export function parsePluginDeepLink(rawUrl: string): ParsedPluginDeepLink | null
   if (rawSegments.length === 0) return null;
 
   const pluginId = decodeSegment(rawSegments[0]!);
-  if (pluginId === null || !isValidPluginDeepLinkId(pluginId)) return null;
+  if (pluginId === null || !VALID_PLUGIN_ID.test(pluginId)) return null;
 
   const restDecoded: string[] = [];
   for (const seg of rawSegments.slice(1)) {
@@ -88,13 +159,7 @@ export function parsePluginDeepLink(rawUrl: string): ParsedPluginDeepLink | null
     query[key] = value;
   }
 
-  return {
-    pluginId,
-    path,
-    itemId,
-    query,
-    rawUrl,
-  };
+  return { pluginId, path, itemId, query, rawUrl };
 }
 
 const WEB_CALLBACK_PREFIX = '/plugin-callback/';
@@ -109,8 +174,7 @@ export function parseWebPluginCallbackLocation(
   const slashIdx = tail.indexOf('/');
   const rawPluginId = slashIdx === -1 ? tail : tail.slice(0, slashIdx);
   const rawRest = slashIdx === -1 ? '' : tail.slice(slashIdx);
-  const candidate = `${PLUGIN_LINK_PREFIX}${rawPluginId}${rawRest}${loc.search ?? ''}`;
-  return parsePluginDeepLink(candidate);
+  return parsePluginDeepLink(`${PLUGIN_LINK_PREFIX}${rawPluginId}${rawRest}${loc.search ?? ''}`);
 }
 
 export function resolveWebPluginCallbackReplaceUrl(
@@ -129,10 +193,7 @@ export function normalizePluginOriginPattern(raw: string): string | null {
   if (typeof raw !== 'string' || raw.length === 0 || FORBIDDEN_ORIGIN_CHARS.test(raw)) {
     return null;
   }
-  if (raw.includes('?') || raw.includes('#') || raw.includes('@')) {
-    return null;
-  }
-  if (EXPLICIT_ZERO_PORT_PATTERN.test(raw)) {
+  if (raw.includes('?') || raw.includes('#') || raw.includes('@') || EXPLICIT_ZERO_PORT_PATTERN.test(raw)) {
     return null;
   }
   const schemeIdx = raw.indexOf('://');
@@ -159,9 +220,8 @@ export function normalizePluginOriginPattern(raw: string): string | null {
     }
     return `https://*.${baseDomain}`;
   }
-  if (candidate.indexOf('/', candidate.indexOf('://') + 3) !== -1) {
-    return null;
-  }
+  if (candidate.indexOf('/', candidate.indexOf('://') + 3) !== -1) return null;
+
   let parsed: URL;
   try {
     parsed = new URL(candidate);
@@ -209,11 +269,7 @@ export function isOriginAllowedByPluginNetwork(
   const candidateHost = candidate.hostname.toLowerCase();
   if (candidateHost === '' || candidateHost.includes('*')) return false;
   const candidatePort =
-    candidate.port !== ''
-      ? candidate.port
-      : normalizedProtocol === 'https:'
-        ? '443'
-        : '80';
+    candidate.port !== '' ? candidate.port : normalizedProtocol === 'https:' ? '443' : '80';
   const candidatePortNum = Number(candidatePort);
   if (!Number.isInteger(candidatePortNum) || candidatePortNum < 1 || candidatePortNum > 65535) {
     return false;
@@ -230,9 +286,10 @@ export function isOriginAllowedByPluginNetwork(
     if (normalizedPattern.includes('*')) {
       const loopbackWildcard = LOOPBACK_PORT_WILDCARD_PATTERN.exec(normalizedPattern);
       if (loopbackWildcard !== null) {
-        const allowedProtocol = `${loopbackWildcard[1]!.toLowerCase()}:`;
-        const allowedHost = loopbackWildcard[2]!.toLowerCase();
-        if (normalizedProtocol === allowedProtocol && candidateHost === allowedHost) {
+        if (
+          normalizedProtocol === `${loopbackWildcard[1]!.toLowerCase()}:` &&
+          candidateHost === loopbackWildcard[2]!.toLowerCase()
+        ) {
           return true;
         }
         continue;
@@ -241,8 +298,8 @@ export function isOriginAllowedByPluginNetwork(
       if (wildcard === null || normalizedProtocol !== 'https:') continue;
       const baseDomain = wildcard[1]!.toLowerCase();
       const allowedPort = wildcard[2] ?? '443';
-      if (candidatePort !== allowedPort) continue;
       if (
+        candidatePort === allowedPort &&
         candidateHost.endsWith(`.${baseDomain}`) &&
         candidateHost.length > baseDomain.length + 1
       ) {
@@ -250,9 +307,7 @@ export function isOriginAllowedByPluginNetwork(
       }
       continue;
     }
-    if (normalizedPattern === normalizedCandidateOrigin) {
-      return true;
-    }
+    if (normalizedPattern === normalizedCandidateOrigin) return true;
   }
   return false;
 }
@@ -295,11 +350,6 @@ export function hasDeclaredPluginUiPermissions(
         readonly network?: readonly string[];
         readonly sandbox?: readonly string[];
         readonly scopes?: readonly string[];
-        readonly clipboard?: boolean;
-        readonly downloads?: boolean;
-        readonly media?: boolean;
-        readonly openExternal?: boolean;
-        readonly kimi?: readonly string[];
       }
     | undefined,
 ): boolean {
@@ -307,16 +357,67 @@ export function hasDeclaredPluginUiPermissions(
   return (
     (perms.network !== undefined && perms.network.length > 0) ||
     (perms.sandbox !== undefined && perms.sandbox.length > 0) ||
-    (perms.scopes !== undefined && perms.scopes.length > 0) ||
-    perms.clipboard === true ||
-    perms.downloads === true ||
-    perms.media === true ||
-    perms.openExternal === true ||
-    (perms.kimi !== undefined && perms.kimi.length > 0)
+    (perms.scopes !== undefined && perms.scopes.length > 0)
   );
 }
 
-export interface PluginApprovalInspectionTarget {
+export function computeMandatoryUiPermissions(
+  declared: AppPluginUiPermissions | undefined,
+): AppPluginUiPermissions {
+  if (!declared) return {};
+  return {
+    ...(declared.network && declared.network.length > 0 ? { network: [...declared.network] } : {}),
+    ...(declared.sandbox && declared.sandbox.length > 0 ? { sandbox: [...declared.sandbox] } : {}),
+    ...(declared.scopes && declared.scopes.length > 0 ? { scopes: [...declared.scopes] } : {}),
+  };
+}
+
+export function computeDeltaUiPermissions(
+  declared: AppPluginUiPermissions | undefined,
+  granted: AppPluginUiPermissions | undefined,
+): AppPluginUiPermissions {
+  const mandatory = computeMandatoryUiPermissions(declared);
+  const grantedNetwork = new Set(granted?.network ?? []);
+  const grantedSandbox = new Set(granted?.sandbox ?? []);
+  const grantedScopes = new Set(granted?.scopes ?? []);
+  const network = (mandatory.network ?? []).filter((item) => !grantedNetwork.has(item));
+  const sandbox = (mandatory.sandbox ?? []).filter((item) => !grantedSandbox.has(item));
+  const scopes = (mandatory.scopes ?? []).filter((item) => !grantedScopes.has(item));
+  return {
+    ...(network.length > 0 ? { network } : {}),
+    ...(sandbox.length > 0 ? { sandbox } : {}),
+    ...(scopes.length > 0 ? { scopes } : {}),
+  };
+}
+
+export function extractExtraCapabilitiesFromPreview(
+  preview: AppPluginCapabilities | null | undefined,
+  existing?: AppPluginSummary,
+): PluginExtraCapabilitiesInput | undefined {
+  if (!preview) return undefined;
+  const incomingHooks = preview.target?.hookCount ?? preview.hooks?.length ?? 0;
+  const addedHooks =
+    existing === undefined ? incomingHooks : Math.max(0, incomingHooks - existing.hookCount);
+  const hasAddedBackend =
+    (preview.backend !== undefined || preview.target?.hasBackend === true) &&
+    (existing === undefined || existing.hasBackend !== true);
+  const remoteServers =
+    existing === undefined || preview.mcpServers.length > existing.mcpServerCount
+      ? preview.mcpServers
+          .filter((server) => server.transport !== 'stdio')
+          .map((server) => server.displayName || server.name)
+      : [];
+  return {
+    skillCount: existing === undefined ? preview.skills.length : 0,
+    mcpServerCount: existing === undefined ? preview.mcpServers.length : 0,
+    staticAgentCount: existing === undefined ? (preview.staticAgents?.length ?? 0) : 0,
+    hookCount: addedHooks,
+    hasBackend: hasAddedBackend,
+    remoteMcpNames: remoteServers,
+  };
+}
+
+interface PluginApprovalInspectionTarget {
   readonly managed?: boolean;
   readonly state?: string;
   readonly trustLevel?: string;
@@ -397,6 +498,5 @@ export function isPluginVersionAhead(
     if (l > r) return true;
     if (l < r) return false;
   }
-  if (local.prerelease === '' && remote.prerelease !== '') return true;
-  return false;
+  return local.prerelease === '' && remote.prerelease !== '';
 }

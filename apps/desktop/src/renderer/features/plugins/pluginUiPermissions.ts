@@ -1,12 +1,18 @@
-import type { IconName } from '../../ui/icons/icons';
 import type {
-  AppPluginCapabilities,
   AppPluginPermissionScope,
   AppPluginSandboxPermission,
-  AppPluginSummary,
   AppPluginUiManifest,
   AppPluginUiPermissions,
 } from '../../core/api';
+import {
+  extractExtraCapabilitiesFromPreview,
+  normalizePluginOriginPattern,
+  redactHomeDirectoryPath,
+  type PluginExtraCapabilitiesInput,
+} from '../../core/lib';
+import type { IconName } from '../../ui/icons/icons';
+
+export { extractExtraCapabilitiesFromPreview, type PluginExtraCapabilitiesInput };
 
 export interface PluginHumanSummaryItem {
   key: string;
@@ -21,21 +27,10 @@ export type PluginUiSlotDescriptors = Pick<
   'pages' | 'panels' | 'sessionCards' | 'selectionActions' | 'marketplaces'
 >;
 
-export interface PluginExtraCapabilitiesInput {
-  skillCount?: number;
-  mcpServerCount?: number;
-  commandCount?: number;
-  staticAgentCount?: number;
-  hookCount?: number;
-  hasBackend?: boolean;
-  remoteMcpNames?: readonly string[];
-}
-
 type TranslateFn = (key: string, params?: Record<string, unknown>) => string;
 
 const HTTP_SOURCE_RE = /^https?:\/\//i;
 const SSH_GIT_RE = /^git@([^:]+):(.+)$/i;
-const HOME_PREFIX_RE = /^(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\)[^/\\]+(?=[/\\]|$)/;
 
 export function formatPluginBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
@@ -63,36 +58,9 @@ export function formatPluginSourceLabel(
     return { label: `${sshMatch[1]}/${repoPath}`, title: trimmed };
   }
   if (trimmed.startsWith('/') || trimmed.startsWith('~') || /^[A-Za-z]:[\\/]/.test(trimmed)) {
-    return { label: trimmed.replace(HOME_PREFIX_RE, '~'), title: trimmed };
+    return { label: redactHomeDirectoryPath(trimmed), title: trimmed };
   }
   return { label: trimmed };
-}
-
-export function extractExtraCapabilitiesFromPreview(
-  preview: AppPluginCapabilities | null | undefined,
-  existing?: AppPluginSummary,
-): PluginExtraCapabilitiesInput | undefined {
-  if (!preview) return undefined;
-  const incomingHooks = preview.target?.hookCount ?? preview.hooks?.length ?? 0;
-  const addedHooks =
-    existing === undefined ? incomingHooks : Math.max(0, incomingHooks - existing.hookCount);
-  const hasAddedBackend =
-    (preview.backend !== undefined || preview.target?.hasBackend === true) &&
-    (existing === undefined || existing.hasBackend !== true);
-  const remoteServers =
-    existing === undefined || preview.mcpServers.length > existing.mcpServerCount
-      ? preview.mcpServers
-          .filter((server) => server.transport !== 'stdio')
-          .map((server) => server.displayName || server.name)
-      : [];
-  return {
-    skillCount: existing === undefined ? preview.skills.length : 0,
-    mcpServerCount: existing === undefined ? preview.mcpServers.length : 0,
-    staticAgentCount: existing === undefined ? (preview.staticAgents?.length ?? 0) : 0,
-    hookCount: addedHooks,
-    hasBackend: hasAddedBackend,
-    remoteMcpNames: remoteServers,
-  };
 }
 
 export function resolvePluginSummaryItemIcon(key: string): IconName {
@@ -112,11 +80,9 @@ export function resolvePluginSummaryItemIcon(key: string): IconName {
 }
 
 function normalizeDisplayHost(rawOrigin: string): string {
-  const cleaned = rawOrigin.trim().replace(/\/\*$/, '').replace(/\/$/, '');
-  const loopback = /^(?:https?:\/\/)?((?:127\.0\.0\.1|localhost):\S+)$/i.exec(cleaned);
-  if (loopback !== null) return loopback[1]!.toLowerCase();
-  const wildcard = /^https?:\/\/(\*\.[A-Za-z0-9.-]+(?::\d+)?)$/i.exec(cleaned);
-  if (wildcard !== null) return wildcard[1]!.toLowerCase();
+  const normalized = normalizePluginOriginPattern(rawOrigin.trim());
+  if (normalized !== null) return normalized.replace(/^https?:\/\//i, '');
+  const cleaned = rawOrigin.trim().replace(/\/\*?$/, '');
   try {
     return new URL(cleaned).host.toLowerCase();
   } catch {
@@ -134,21 +100,13 @@ export function buildPluginEntryOverview(input: {
   const scopes = new Set<AppPluginPermissionScope>(permissions?.scopes ?? []);
   const entries: string[] = [];
 
-  if ((ui?.pages?.length ?? 0) > 0) {
-    entries.push(t('settings.plugins.entryPages'));
-  }
-  if ((ui?.panels?.length ?? 0) > 0) {
-    entries.push(t('settings.plugins.entryPanels'));
-  }
-  if ((ui?.sessionCards?.length ?? 0) > 0) {
-    entries.push(t('settings.plugins.entrySessionCards'));
-  }
+  if ((ui?.pages?.length ?? 0) > 0) entries.push(t('settings.plugins.entryPages'));
+  if ((ui?.panels?.length ?? 0) > 0) entries.push(t('settings.plugins.entryPanels'));
+  if ((ui?.sessionCards?.length ?? 0) > 0) entries.push(t('settings.plugins.entrySessionCards'));
   if (scopes.has('commands:register') || (extra?.commandCount ?? 0) > 0) {
     entries.push(t('settings.plugins.entryCommands'));
   }
-  if (scopes.has('mentions:register')) {
-    entries.push(t('settings.plugins.entryMentions'));
-  }
+  if (scopes.has('mentions:register')) entries.push(t('settings.plugins.entryMentions'));
   if (
     scopes.has('tools:register') ||
     (extra?.skillCount ?? 0) > 0 ||
@@ -202,8 +160,7 @@ function buildSandboxSummaryItems(
   }
 
   if (actions.length > 0) {
-    const separator = t('settings.plugins.listSeparator');
-    const joined = actions.join(separator);
+    const joined = actions.join(t('settings.plugins.listSeparator'));
     const capitalized = joined.length > 0 ? joined[0]!.toUpperCase() + joined.slice(1) : joined;
     const icon: IconName =
       codes.length === 1 && (codes[0] === 'clipboardRead' || codes[0] === 'clipboardWrite')
@@ -286,12 +243,7 @@ export function buildPluginHumanSummaryItems(input: {
           : scopes.has('workspace:git')
             ? 'workspace:git'
             : 'workspace:read';
-    items.push({
-      key: 'scope:workspace',
-      label,
-      icon: 'folder',
-      code: primaryCode,
-    });
+    items.push({ key: 'scope:workspace', label, icon: 'folder', code: primaryCode });
   }
 
   const rawNetwork = permissions?.network ?? [];

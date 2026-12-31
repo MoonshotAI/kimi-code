@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import type { IconName } from '../../ui/icons/icons';
 import ItemIcon from './ItemIcon.vue';
-import { splitHighlightParts } from './highlightMatch';
+import { splitSearchMatches } from '../../lib/highlightMatch';
 import './pluginsRow.css';
 
 const props = withDefaults(defineProps<{
@@ -35,7 +35,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ select: [] }>();
 
 const iconSize = computed(() => (props.variant === 'card' ? 'md' : 'sm'));
-const titleParts = computed(() => splitHighlightParts(props.title, props.highlight));
+const titleParts = computed(() => splitSearchMatches(props.title, props.highlight));
 </script>
 
 <template>

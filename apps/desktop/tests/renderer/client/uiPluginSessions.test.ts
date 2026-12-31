@@ -326,6 +326,39 @@ describe('a plugin follows sessions', () => {
       { type: 'message.delta', agentId: 'main', text: 'New words' },
     ]);
   });
+
+  it('stays dormant on todo and goal updates while no plugin listens, then tracks deltas once subscribed', async () => {
+    const ctx = await plugin('session:read');
+    const todosSpy = vi.spyOn(agentStatesStore(), 'todosOf');
+
+    agentStatesStore().setTodos('here', 'main', [{ title: 'Idle task', status: 'in_progress' }]);
+    goalStore().applyGoalFrame('here', goal);
+    await ctx.permissions.contains({});
+    expect(todosSpy).not.toHaveBeenCalled();
+
+    const events: Array<{ type: string; sessionId: string; todos?: unknown }> = [];
+    const sub = ctx.session.onEvent((event: never) => events.push(event));
+    await ctx.permissions.contains({});
+    expect(events).toEqual([]);
+
+    agentStatesStore().setTodos('here', 'main', [{ title: 'Idle task', status: 'done' }]);
+    await eventually(() =>
+      expect(events).toEqual([
+        expect.objectContaining({
+          type: 'todos.updated',
+          sessionId: 'here',
+          todos: [{ title: 'Idle task', status: 'done' }],
+        }),
+      ]),
+    );
+
+    sub.dispose();
+    await ctx.permissions.contains({});
+    todosSpy.mockClear();
+    agentStatesStore().setTodos('here', 'main', [{ title: 'After dispose', status: 'pending' }]);
+    await ctx.permissions.contains({});
+    expect(todosSpy).not.toHaveBeenCalled();
+  });
 });
 
 describe('a plugin sends a prompt while no session is open', () => {

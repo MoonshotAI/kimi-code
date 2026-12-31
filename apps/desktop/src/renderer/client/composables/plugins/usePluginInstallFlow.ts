@@ -10,9 +10,11 @@ import {
 } from './usePlugins';
 import type { useMcpAuthorization } from '../mcp/useMcpAuthorization';
 import {
+  extractExtraCapabilitiesFromPreview,
   hasDeclaredPluginUiPermissions,
   isPluginVersionAhead,
   openUpgrade,
+  type PluginExtraCapabilitiesInput,
 } from '../../../core/lib';
 import type {
   AppPluginCapabilities,
@@ -20,10 +22,6 @@ import type {
   AppPluginUiManifest,
   AppPluginUiPermissions,
 } from '../../../core/api';
-import {
-  extractExtraCapabilitiesFromPreview,
-  type PluginExtraCapabilitiesInput,
-} from '../../../features/plugins/pluginUiPermissions';
 import {
   pluginTargetId,
   trackPluginInstallFinished,

@@ -2,15 +2,15 @@ import { track } from '../../contracts';
 import type { PluginViewModel } from './usePlugins';
 import { isDaemonApiError, isDaemonNetworkError } from '../../../core/api';
 
-export type ExtensionManageObjectType = 'plugin' | 'skill' | 'mcp';
-export type ExtensionManageOrigin = 'custom' | 'marketplace' | 'plugin' | 'builtin';
+type ExtensionManageObjectType = 'plugin' | 'skill' | 'mcp';
+type ExtensionManageOrigin = 'custom' | 'marketplace' | 'plugin' | 'builtin';
 export type PluginInstallGateType = 'login_required' | 'quota_ok' | 'upgrade_required';
-export type PluginInstallGateAction = 'login' | 'upgrade' | 'install' | 'cancel';
+type PluginInstallGateAction = 'login' | 'upgrade' | 'install' | 'cancel';
 export type PluginSourceType = 'http_url' | 'github' | 'local_path';
 export type McpSourceType = 'http' | 'sse' | 'stdio';
-export type CustomAddSourceType = PluginSourceType | McpSourceType;
-export type CustomAddEntry = 'plus_menu' | 'top_button' | 'empty_state';
-export type PluginFailureReason =
+type CustomAddSourceType = PluginSourceType | McpSourceType;
+type CustomAddEntry = 'plus_menu' | 'top_button' | 'empty_state';
+type PluginFailureReason =
   | 'unauthorized'
   | 'network_error'
   | 'not_found'
@@ -19,15 +19,15 @@ export type PluginFailureReason =
   | 'unsupported_platform'
   | 'catalog_changed'
   | 'other';
-export type McpAddFailureReason =
+type McpAddFailureReason =
   | 'invalid_config'
   | 'auth_failed'
   | 'network_or_timeout'
   | 'protocol_error'
   | 'other';
-export type OAuthFailureReason = 'timeout' | 'denied' | 'exchange_failed' | 'other';
+type OAuthFailureReason = 'timeout' | 'denied' | 'exchange_failed' | 'other';
 
-export interface FailureAttribution<R extends string> {
+interface FailureAttribution<R extends string> {
   readonly failure_reason?: R;
   readonly error_code?: number;
 }
