@@ -2,7 +2,8 @@
   display: flex;
   flex-direction: column;
   max-height: calc(var(--app-height, 100dvh) - var(--dock-card-top-clearance));
-  margin: var(--space-2) 0;
+  margin-block: var(--space-2);
+  margin-inline: var(--dock-inline-left, var(--space-4)) var(--dock-inline-right, var(--space-4));
   background: var(--color-surface-raised);
   border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--radius-2xl);
