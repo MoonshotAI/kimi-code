@@ -25,7 +25,7 @@ export const RISKS = ['P0', 'P1', 'P2'];
 export const DIMENSIONS = ['old-session', 'restart', 'mid-turn-event', 'cancel-undo-compact', 'two-clients', 'windows-text', 'bad-config'];
 
 const SLASH_KINDS = { BUILTIN_SLASH_COMMANDS: 'tui-command', SLASH_COMMANDS: 'app-command', ACP_BUILTIN_SLASH_COMMANDS: 'acp-command' };
-const SETTINGS = { file: 'apps/desktop/src/renderer/lib/settingsTabs.ts', table: 'SETTINGS_TABS' };
+const SETTINGS = { file: 'apps/desktop/src/renderer/lib/settingsTabs.ts', table: 'SETTINGS_TABS', groups: 'SETTINGS_NAV_GROUPS' };
 const TOOLS = { file: 'packages/agent-core-v2/src/session/agentLifecycle/profile/profiles.ts', table: 'AGENT_TOOLS' };
 const TOOL_SPREADS = new Map([['TOWER_MAIN_EXECUTION_TOOL_NAMES', 'flag:tower']]);
 const SKILLS = { file: 'packages/agent-core-v2/src/features/skill/catalog/builtin/builtin.ts', table: 'BUILTIN_SKILLS' };
@@ -82,7 +82,7 @@ export function codeEntries(files, readText) {
   const tools = readText(TOOLS.file);
   const entries = [
     ...slashEntries(readText, problems),
-    ...namedEntries('settings-tab', SETTINGS, tableNames(readText(SETTINGS.file), SETTINGS.table, 'id'), problems),
+    ...namedEntries('settings-tab', SETTINGS, settingsTabNames(readText(SETTINGS.file)), problems),
     ...namedEntries('tool', TOOLS, toolNames(tools), problems),
     ...namedEntries('skill', SKILLS, identifiers(readText(SKILLS.file), SKILLS.table), problems),
     ...configSources(readText(CONFIG_MANIFEST), problems).map(({ name }) => entry('config', name, CONFIG_MANIFEST)),
@@ -122,6 +122,26 @@ function slashEntries(readText, problems) {
   return COMMAND_TABLES.filter(({ table }) => SLASH_KINDS[table] !== undefined).flatMap((source) =>
     namedEntries(SLASH_KINDS[source.table], source, tableNames(readText(source.file), source.table), problems),
   );
+}
+
+function settingsTabNames(text) {
+  const direct = tableNames(text, SETTINGS.table, 'id');
+  if (direct !== undefined) return direct;
+  const groups = tableElements(text, SETTINGS.groups);
+  if (groups === undefined || groups.length === 0) return undefined;
+  const names = [];
+  for (const group of groups) {
+    const itemsAt = group.raw.indexOf('items:');
+    const openAt = itemsAt === -1 ? -1 : group.raw.indexOf('[', itemsAt);
+    if (openAt === -1) return undefined;
+    const items = tableElements(`const items = ${group.raw.slice(openAt)}`, 'items');
+    if (items === undefined) return undefined;
+    for (const item of items) {
+      if (item.property('kind') !== 'tab') continue;
+      names.push(item.property('id'));
+    }
+  }
+  return names;
 }
 
 function namedEntries(kind, { file, table }, names, problems) {
@@ -443,12 +463,12 @@ function sourceProblems(key, feature, name, { known, kinds, cli, verbs, run, con
   } else if (kind === 'verb') {
     claimedVerbs.add(value);
     const on = verbs.get(value);
-    const reach = Array.isArray(feature?.surfaces) ? feature.surfaces.map((surface) => (surface === 'cli' ? 'tui' : surface)) : [];
+    const reach = Array.isArray(feature?.surfaces) ? feature.surfaces.flatMap((surface) => (surface === 'cli' ? ['tui', 'print'] : [surface])) : [];
     if (!verbs.has(value)) problems.push(`${name}: source ${key} is not a verb in ${VERBS_FILE}; verb sources name the E2E verbs that exercise the feature`);
     else if (GENERIC_VERBS.has(value)) problems.push(`${name}: source ${key} is a generic verb that scenarios of every kind use, so it cannot tell whether a scenario exercises this feature; name a verb specific to it`);
     else if (on === undefined) problems.push(`${name}: cannot read the surfaces of the verb ${value} in ${VERBS_FILE}; its on must be SURFACES or a list of surface names`);
     else if (reach.length > 0 && !on.some((surface) => reach.includes(surface))) {
-      problems.push(`${name}: source ${key} names a verb that runs on ${on.join(', ')}, but surfaces lists ${feature.surfaces.join(', ')}; name a verb that runs on one of them (cli features run on tui in E2E)`);
+      problems.push(`${name}: source ${key} names a verb that runs on ${on.join(', ')}, but surfaces lists ${feature.surfaces.join(', ')}; name a verb that runs on one of them (cli features run on tui and print in E2E)`);
     }
   } else if (kind === 'setup') {
     problems.push(...setupProblems(key, value, name, run.setup, configSections));

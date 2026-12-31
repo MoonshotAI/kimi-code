@@ -1,6 +1,8 @@
 import type { Session } from '@moonshot-ai/kimi-code-sdk';
 import type { Component } from '@moonshot-ai/pi-tui';
 
+import { t } from '#/tui/i18n';
+
 import { AgentGroupComponent } from '../components/messages/agent-group';
 import { AssistantMessageComponent } from '../components/messages/assistant-message';
 import { CompactionComponent } from '../components/dialogs/compaction';
@@ -19,7 +21,7 @@ import {
   markTranscriptComponentTurnId,
 } from '../utils/transcript-component-metadata';
 import { nextTranscriptId } from '../utils/transcript-id';
-import { TurnTimeline } from '../utils/turn-timeline';
+import { isToolCallId, TurnTimeline } from '../utils/turn-timeline';
 import type {
   AppState,
   Elapsed,
@@ -69,7 +71,7 @@ export class StreamingUIController {
   private _activeThinkingComponent: ThinkingComponent | undefined = undefined;
   private _activeCompaction: { instruction: string | undefined } | undefined = undefined;
   private _activeToolCalls = new Map<string, ToolCallBlockData>();
-  private _runningWaitForCalls = new Set<string>();
+  private _runningTaskOutputWaitCalls = new Set<string>();
   private _foregroundTaskStarts = new Map<string, number>();
   private _foregroundTaskEnded = new Set<string>();
   private _streamingToolCallArguments = new Map<
@@ -156,15 +158,19 @@ export class StreamingUIController {
     return this._activeToolCalls.has(id);
   }
 
-  markWaitForRunning(toolCallId: string): boolean {
-    if (this._activeToolCalls.get(toolCallId)?.name !== 'WaitFor') return false;
-    if (this._runningWaitForCalls.has(toolCallId)) return false;
-    this._runningWaitForCalls.add(toolCallId);
+  markTaskOutputWaitRunning(toolCallId: string): boolean {
+    const call = this._activeToolCalls.get(toolCallId);
+    if (call === undefined) return false;
+    if (call.name !== 'WaitFor' && (call.name !== 'TaskOutput' || (call.args['timeout'] ?? 0) === 0)) {
+      return false;
+    }
+    if (this._runningTaskOutputWaitCalls.has(toolCallId)) return false;
+    this._runningTaskOutputWaitCalls.add(toolCallId);
     return true;
   }
 
-  isWaitForRunning(): boolean {
-    return this._runningWaitForCalls.size > 0;
+  isTaskOutputWaitRunning(): boolean {
+    return this._runningTaskOutputWaitCalls.size > 0;
   }
 
   markForegroundTaskRunning(toolCallId: string, startedAtMs: number = Date.now()): boolean {
@@ -359,6 +365,13 @@ export class StreamingUIController {
     return true;
   }
 
+  markCommandBackgrounded(toolCallId: string): void {
+    const tc = this._pendingToolComponents.get(toolCallId);
+    if (tc?.toolCallView.name !== 'Bash') return;
+    if (isToolCallId(toolCallId)) this.timeline.callResult(toolCallId);
+    tc.markCommandBackgrounded();
+  }
+
   markSubagentBackgrounded(agentId: string | undefined): boolean {
     if (agentId === undefined) return false;
     const visit = (tc: ToolCallComponent): boolean => {
@@ -437,7 +450,7 @@ export class StreamingUIController {
       this.onToolCallEnd(toolCallId, result);
     }
     this._activeToolCalls.delete(toolCallId);
-    this._runningWaitForCalls.delete(toolCallId);
+    this._runningTaskOutputWaitCalls.delete(toolCallId);
     this._streamingToolCallArguments.delete(toolCallId);
     this._foregroundTaskStarts.delete(toolCallId);
     this._foregroundTaskEnded.delete(toolCallId);
@@ -562,14 +575,6 @@ export class StreamingUIController {
     }
   }
 
-  markAssistantDirty(): void {
-    this.pendingAssistantFlush = true;
-  }
-
-  markThinkingDirty(): void {
-    this.pendingThinkingFlush = true;
-  }
-
   flushThinkingToTranscript(nextMode: LivePaneState['mode'] = 'idle'): void {
     this.flushNow();
     this._thinkingDraft = '';
@@ -634,7 +639,7 @@ export class StreamingUIController {
 
   resetToolCallState(): void {
     this._activeToolCalls.clear();
-    this._runningWaitForCalls.clear();
+    this._runningTaskOutputWaitCalls.clear();
     if (this.clearAllForegroundTaskState()) {
       this.host.updateActivityPaneForTranscriptGrouping();
     }
@@ -645,59 +650,27 @@ export class StreamingUIController {
     this.finalizeAssistantStream();
   }
 
-  finalizeTurn(sendQueued: (item: QueuedMessage) => void): void {
-    this.finalizeRequest(sendQueued, this.host.state.appState.loopLifecycleEvents === true);
+  finalizeTurn(): void {
+    if (this.completeRequest('waiting') === undefined) return;
+    this.host.setAppState({ streamingPhase: 'waiting' });
   }
 
-  finalizeTurnlessRequest(sendQueued: (item: QueuedMessage) => void): void {
-    this.finalizeRequest(sendQueued, false);
-  }
-
-  private finalizeRequest(sendQueued: (item: QueuedMessage) => void, awaitLoopEnd: boolean): void {
+  private completeRequest(nextMode: 'waiting' | 'idle'): string | undefined {
     this.timeline.turnEnded();
     const { state } = this.host;
     if (state.appState.streamingPhase === 'idle') {
       this._currentTurnId = undefined;
-      return;
+      return undefined;
     }
     this.host.deferUserMessages = false;
     const completedTurnKey =
       this._currentTurnId ?? `local:${String(state.appState.streamingStartTime)}`;
     this.lastCompletedTurnKey = completedTurnKey;
-    this.finalizeLiveTextBuffers(awaitLoopEnd ? 'waiting' : 'idle');
+    this.finalizeLiveTextBuffers(nextMode);
     this.host.mergeCompletedTurnAssistants();
     this.resetToolCallState();
     this._currentTurnId = undefined;
-
-    if (awaitLoopEnd) {
-      this.host.setAppState({ streamingPhase: 'waiting' });
-      return;
-    }
-
-    if (state.scheduledCompaction !== undefined) {
-      this.heldContinuation = 'none';
-      this.host.setAppState({ streamingPhase: 'waiting' });
-      return;
-    }
-
-    const next = this.host.shiftQueuedMessage();
-    if (next !== undefined) {
-      state.queuedMessageDispatchPending = true;
-      this.host.setAppState({ streamingPhase: 'idle' });
-      this.host.resetLivePane();
-      setTimeout(() => {
-        state.queuedMessageDispatchPending = false;
-        sendQueued(next);
-      }, 0);
-      return;
-    }
-
-    this.host.setAppState({ streamingPhase: 'idle' });
-    this.host.resetLivePane();
-    notifyTerminalOnce(state, `turn-complete:${completedTurnKey}`, {
-      title: 'Kimi Code task complete',
-      body: state.appState.sessionTitle ?? undefined,
-    });
+    return completedTurnKey;
   }
 
   resetContinuation(): void {
@@ -711,7 +684,6 @@ export class StreamingUIController {
     turnId: number,
   ): void {
     const { state } = this.host;
-    if (state.appState.loopLifecycleEvents !== true) return;
     if (this.endedTurnId !== undefined && turnId <= this.endedTurnId) return;
     this.endedTurnId = turnId;
     if (state.appState.isCompacting || state.scheduledCompaction !== undefined) {
@@ -722,8 +694,8 @@ export class StreamingUIController {
   }
 
   settlePromptWithoutTurn(sendQueued: (item: QueuedMessage) => void): void {
-    this.finalizeTurn(sendQueued);
-    if (this.host.state.appState.loopLifecycleEvents === true) this.settleContinuation(sendQueued, 'none');
+    this.finalizeTurn();
+    this.settleContinuation(sendQueued, 'none');
   }
 
   resumeContinuation(sendQueued: (item: QueuedMessage) => void): void {
@@ -736,7 +708,6 @@ export class StreamingUIController {
       this.settleContinuation(sendQueued, held);
       return;
     }
-    if (state.appState.loopLifecycleEvents !== true) return;
     const next = this.host.shiftQueuedMessage();
     if (next === undefined) return;
     this.dispatchQueuedAfterContinuation(sendQueued, next);
@@ -761,11 +732,14 @@ export class StreamingUIController {
       `turn-complete:${completedTurnKey}`,
       continuation === 'background'
         ? {
-            title: 'Kimi Code background tasks still running',
+            title: t({
+              en: 'Kimi Code background tasks still running',
+              zh: 'Kimi Code 后台任务仍在运行',
+            }),
             body: state.appState.sessionTitle ?? undefined,
           }
         : {
-            title: 'Kimi Code task complete',
+            title: t({ en: 'Kimi Code task complete', zh: 'Kimi Code 任务已完成' }),
             body: state.appState.sessionTitle ?? undefined,
           },
     );

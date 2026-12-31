@@ -170,7 +170,7 @@ await test('runs testkit with real process isolation so os.homedir sees the test
   assert.equal(config.ignoreStatic, false);
   assert.equal(config.vitest, undefined);
   assert.deepEqual(config.mutate, target.mutate);
-  assert.equal(strykerConfig(target, '/reports/other', { ...opts, packageDir: 'packages/app-client' }).testRunner, 'vitest');
+  assert.equal(strykerConfig(target, '/reports/other', { ...opts, packageDir: 'apps/desktop' }).testRunner, 'vitest');
 });
 
 await test('tells a package without related tests apart from a Stryker error', () => {

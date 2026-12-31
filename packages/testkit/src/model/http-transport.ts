@@ -1,4 +1,4 @@
-import { createServer, validateHeaderName, validateHeaderValue, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer, validateHeaderName, validateHeaderValue, type IncomingMessage, type RequestListener, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 import { TestkitError } from '#/errors';
@@ -7,29 +7,37 @@ import { CRASH_STATUS, crashBody, type RequestHandler } from '#/model/transport'
 
 export interface HttpEndpoint {
   readonly origin: string;
+  /** Drops every connection and refuses new ones until `online()`. */
+  offline(): Promise<void>;
+  /** Answers again at the same address. */
+  online(): Promise<void>;
   close(): Promise<void>;
 }
 
 export async function serveHttp(handler: RequestHandler): Promise<HttpEndpoint> {
-  const server = createServer((request, response) => {
+  return startHttpFixture((request, response) => {
     void dispatch(handler, request, response);
   });
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      server.off('error', reject);
-      resolve();
+}
+
+export async function startHttpFixture(listener: RequestListener): Promise<HttpEndpoint> {
+  const server = createServer(listener);
+  const listen = (port: number): Promise<void> =>
+    new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(port, '127.0.0.1', () => {
+        server.off('error', reject);
+        resolve();
+      });
     });
-  });
+  const stop = (): Promise<void> =>
+    new Promise<void>((resolve) => {
+      server.closeAllConnections();
+      server.close(() => resolve());
+    });
+  await listen(0);
   const { port } = server.address() as AddressInfo;
-  return {
-    origin: `http://127.0.0.1:${port}`,
-    close: () =>
-      new Promise<void>((resolve) => {
-        server.closeAllConnections();
-        server.close(() => resolve());
-      }),
-  };
+  return { origin: `http://127.0.0.1:${port}`, offline: stop, online: () => listen(port), close: stop };
 }
 
 async function dispatch(handler: RequestHandler, request: IncomingMessage, response: ServerResponse): Promise<void> {

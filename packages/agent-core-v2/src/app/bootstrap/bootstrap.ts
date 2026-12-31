@@ -17,7 +17,7 @@ export interface HostArgs {
   readonly skillDirs?: readonly string[];
   readonly requestHeaders: Readonly<Record<string, string>>;
   readonly displayName?: string;
-  readonly replyStyleGuide?: string;
+  readonly replyRendering?: string;
   readonly nonInteractive?: boolean;
   readonly uiCapabilities?: readonly HostUiCapability[];
   readonly surface?: ExperimentalSurface;
@@ -30,7 +30,7 @@ export interface HostArgsInput {
   readonly skillDirs?: readonly string[];
   readonly requestHeaders?: Readonly<Record<string, string>>;
   readonly displayName?: string;
-  readonly replyStyleGuide?: string;
+  readonly replyRendering?: string;
   readonly nonInteractive?: boolean;
   readonly uiCapabilities?: readonly HostUiCapability[];
   readonly surface?: ExperimentalSurface;
@@ -68,7 +68,7 @@ export function resolveHostArgs(
     skillDirs: input?.skillDirs,
     requestHeaders: input?.requestHeaders ?? {},
     displayName: input?.displayName,
-    replyStyleGuide: input?.replyStyleGuide,
+    replyRendering: input?.replyRendering,
     nonInteractive: input?.nonInteractive,
     uiCapabilities: input?.uiCapabilities,
     surface,
@@ -186,4 +186,24 @@ export function resolveConfigPath(input: {
 
 export function ensureKimiHome(homeDir: string): void {
   mkdirSync(homeDir, { recursive: true, mode: 0o700 });
+}
+
+const STABLE_RELEASE_VERSION_RE =
+  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:\+[0-9A-Za-z.-]+)?$/;
+
+export function isPreReleaseOrDevBootstrap(
+  bootstrap: Pick<IBootstrapService, 'clientIdentity' | 'getEnv'>,
+): boolean {
+  const version = bootstrap.clientIdentity.version.trim();
+  if (version === '0.0.0' || !STABLE_RELEASE_VERSION_RE.test(version)) {
+    return true;
+  }
+  return (
+    bootstrap.getEnv('KIMI_DESKTOP_DEV_SUPERVISOR') === '1' ||
+    bootstrap.getEnv('KIMI_DESKTOP_CANARY') === 'true' ||
+    bootstrap.getEnv('KIMI_CODE_DEV_SERVER') === '1' ||
+    bootstrap.getEnv('NODE_ENV') === 'development' ||
+    Boolean(bootstrap.getEnv('KIMI_RENDERER_DEV_URL')?.trim()) ||
+    Boolean(bootstrap.getEnv('TSX_TSCONFIG_PATH')?.trim())
+  );
 }

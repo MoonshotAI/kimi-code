@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, IconButton, Input } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, Input } from '../../ui';
 import {
   asBrowserDeviceModeRequest,
   BROWSER_DEVICE_DIMENSION_MAX,
@@ -462,11 +462,11 @@ function rotate(): void {
   flex: none;
   width: 4rem;
   box-shadow: none;
-  text-align: center;
 }
+.device-toolbar__dimension :deep(.ui-input__control) { text-align: center; }
 
-.device-toolbar__dimension::-webkit-inner-spin-button,
-.device-toolbar__dimension::-webkit-outer-spin-button {
+.device-toolbar__dimension :deep(.ui-input__control)::-webkit-inner-spin-button,
+.device-toolbar__dimension :deep(.ui-input__control)::-webkit-outer-spin-button {
   margin: 0;
   appearance: none;
 }

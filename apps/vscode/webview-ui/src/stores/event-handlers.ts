@@ -354,6 +354,11 @@ const eventHandlers: Record<string, EventHandler> = {
     draft.isStreaming = true;
   },
 
+  TurnContinue: (draft) => {
+    draft.isStreaming = true;
+    draft.handshakeReceived = true;
+  },
+
   CompactionBegin: (draft) => {
     draft.isCompacting = true;
 
@@ -502,6 +507,10 @@ const eventHandlers: Record<string, EventHandler> = {
       description: payload.description,
       display: payload.display ?? [],
     });
+  },
+
+  ApprovalWithdrawn: (_, payload: { id: string }) => {
+    useApprovalStore.getState().removeRequest(payload.id);
   },
 
   QuestionRequest: (draft, payload: QuestionRequest) => {

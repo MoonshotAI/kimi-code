@@ -121,6 +121,13 @@ export interface LlmFiles {
   ) => Promise<boolean>;
 }
 
+export interface LlmReachability {
+  /** Whether the address is known to be right, so that failing to connect to it means an outage. */
+  readonly confirmed: () => boolean;
+  /** Called when the address has answered, whatever the answer. */
+  readonly confirm: () => void;
+}
+
 export interface LlmEndpoint {
   readonly baseUrl?: string;
   readonly headers?: Record<string, string>;
@@ -129,6 +136,7 @@ export interface LlmEndpoint {
   readonly clientFactory?: (endpoint: ResolvedEndpoint) => unknown;
   readonly fetch?: typeof fetch;
   readonly files?: LlmFiles;
+  readonly reachability?: LlmReachability;
 }
 
 export function modelKey(model: LlmModelSpec, endpoint: LlmEndpoint | undefined): string {
@@ -164,6 +172,7 @@ export interface LlmRequestAttributes {
   readonly step?: number;
   readonly modelAlias?: string;
   readonly providerType?: string;
+  readonly providerName?: string;
   readonly logFields?: Readonly<Record<string, unknown>>;
   readonly promptCacheProbe?: 'compaction';
 }

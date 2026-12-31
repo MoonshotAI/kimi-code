@@ -1,11 +1,13 @@
 import assert from "node:assert";
 import { after, before, describe, it } from "node:test";
+import { ScrollView as LegacyScrollView } from "../src/components/scroll-view.ts";
 import { VStack } from "../src/components/v-stack.ts";
 import { DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
 import { Dialog } from "../src/dom/dialog.ts";
 import { Box, ScrollView } from "../src/dom/element.ts";
 import { Popover } from "../src/dom/popover.ts";
 import { TextBlock } from "../src/dom/text.ts";
+import { Input, TextArea } from "../src/dom/text-control.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 import { type Component, CURSOR_MARKER, type TuiMouseEvent, type TuiMouseEventResult } from "../src/tui.ts";
 import { TestTui } from "./test-tui.ts";
@@ -90,16 +92,6 @@ describe("TuiDomScreen top layer", () => {
 	before(() => setCapabilities({ images: null, trueColor: true, hyperlinks: true }));
 	after(() => resetCapabilitiesCache());
 
-	it("paints popovers over the overlays", async () => {
-		const { tui, popover } = await setUp();
-		tui.host.showOverlay(new Lines("overlay!"), { row: 2, col: 0, nonCapturing: true });
-		assert.deepStrictEqual(await tui.draw(), ["legacy 0", "legacy 1", "overlay!", "input"]);
-
-		popover.show();
-		assert.deepStrictEqual(await tui.draw(), ["legacy 0", "legacy 1", "menulay!", "input"]);
-		tui.stop();
-	});
-
 	it("moves the cursor to where the components put it, unless a popover covers it", async () => {
 		const { tui, popover } = await setUp();
 		const lastFrame = (): string => tui.writes.findLast((write) => write.includes("\x1b[?2026l")) ?? "";
@@ -133,13 +125,18 @@ describe("TuiDomScreen top layer", () => {
 		tui.stop();
 	});
 
-	it("closes the modal dialogs before Ctrl+F opens the search, so Escape gives the keys to the component they gave them back to", async () => {
+	it("suppresses Ctrl+F while a modal dialog is open, and restores focus across modal dialog -> search -> main input on Escape", async () => {
 		const tui = new TestTui(40, 12);
 		const input = new Keys();
-		const owner = new Keys();
 		tui.host.addChild(input);
 		tui.host.setFocus(input);
 		await tui.start();
+		await tui.draw();
+
+		tui.terminal.sendInput("\x06");
+		await tui.flush();
+		assert.ok((await tui.draw()).some((row) => row.includes("Find in transcript")));
+
 		const popover = new Popover();
 		popover.append(new TextBlock("menu"));
 		const dialog = new Dialog();
@@ -147,25 +144,114 @@ describe("TuiDomScreen top layer", () => {
 		tui.document.root.append(popover, dialog);
 		popover.show();
 		dialog.showModal();
-		tui.host.setFocus(owner);
-		let focusedOnClose: Component | null = null;
-		dialog.addEventListener("close", () => {
-			focusedOnClose = tui.host.getFocusedComponent();
-			if (focusedOnClose === owner) tui.host.setFocus(input);
-		});
 		await tui.draw();
 
+		const dialogKeys: string[] = [];
+		dialog.addEventListener("keydown", (event) => {
+			dialogKeys.push(`${event.ctrlKey ? "ctrl+" : ""}${event.key}`);
+		});
 		tui.terminal.sendInput("\x06");
-		assert.strictEqual(dialog.open, false);
-		assert.strictEqual(focusedOnClose, owner);
-		assert.strictEqual(popover.open, true);
-		assert.ok((await tui.draw()).some((row) => row.includes("Find in transcript")));
-		tui.terminal.sendInput("x");
+		await tui.flush();
+		assert.strictEqual(dialog.open, true);
+		assert.deepStrictEqual(dialogKeys, ["ctrl+f"]);
+
 		tui.terminal.sendInput("\x1b");
+		await tui.flush();
+		assert.strictEqual(dialog.open, false);
+		assert.strictEqual(popover.open, true);
+		assert.ok(tui.document.activeElement instanceof Input);
+
+		tui.terminal.sendInput("x");
+		await tui.flush();
+		assert.ok((await tui.draw()).some((row) => row.includes("│ x")));
+
+		tui.terminal.sendInput("\x1b");
+		await tui.flush();
+		assert.ok(!(await tui.draw()).some((row) => row.includes("Find in transcript")));
+
 		tui.terminal.sendInput("a");
 		await tui.flush();
 		assert.deepStrictEqual(input.keys, ["a"]);
-		assert.deepStrictEqual(owner.keys, []);
+		tui.stop();
+	});
+
+	it("sends cancel to the modal dialog on Escape, and keeps it open when a listener prevents that", async () => {
+		const tui = new TestTui(40, 12);
+		await tui.start();
+		const dialog = new Dialog();
+		dialog.append(new TextBlock("dialog body"));
+		tui.document.root.append(dialog);
+		dialog.showModal();
+		await tui.draw();
+		const events: string[] = [];
+		dialog.addEventListener("cancel", (event) => events.push(`cancel ${event.reason} open=${dialog.open}`));
+		dialog.addEventListener("close", () => events.push("close"));
+		dialog.addEventListener("cancel", (event) => event.preventDefault(), { once: true });
+
+		tui.terminal.sendInput("\x1b");
+		await tui.flush();
+		assert.strictEqual(dialog.open, true);
+		assert.deepStrictEqual(events, ["cancel escape open=true"]);
+
+		tui.terminal.sendInput("\x1b");
+		await tui.flush();
+		assert.strictEqual(dialog.open, false);
+		assert.deepStrictEqual(events, ["cancel escape open=true", "cancel escape open=true", "close"]);
+		tui.stop();
+	});
+
+	it("runs the built-in Escape chain and decodes split bracketed paste with tmux CSI-u newlines into focused TextArea", async () => {
+		const tui = new TestTui(40, 12);
+		const mounted = new Mounted();
+		const transcript = new TextBlock("selectable line");
+		const editor = new TextArea();
+		mounted.box.append(transcript, editor);
+		await tui.start();
+		tui.host.setLayoutRoot(mounted);
+		await tui.draw();
+
+		const dialog = new Dialog();
+		const area = new TextArea();
+		area.autoFocus = true;
+		dialog.append(new TextBlock("dialog body"), area);
+		tui.document.root.append(dialog);
+		dialog.showModal();
+		await tui.draw();
+		assert.strictEqual(tui.document.activeElement, area);
+
+		tui.terminal.sendInput("\x1b[200~alpha\x1b[13u");
+		tui.terminal.sendInput("beta\x1b[27;1;13~gamma\x1b[201~");
+		await tui.flush();
+		assert.strictEqual(area.value, "alpha\nbeta\ngamma");
+
+		area.setSelectionRange(0, 5);
+		assert.strictEqual(area.selectionStart, 0);
+		assert.strictEqual(area.selectionEnd, 5);
+
+		const topPopover = new Popover();
+		topPopover.closeOnEscape = true;
+		topPopover.append(new TextBlock("tip"));
+		tui.document.root.append(topPopover);
+		topPopover.show();
+		await tui.draw();
+
+		// 1st Escape closes the closeOnEscape popover shown above the modal dialog, and keeps the selection of the TextArea.
+		tui.terminal.sendInput("\x1b");
+		await tui.flush();
+		assert.strictEqual(topPopover.open, false);
+		assert.deepStrictEqual([area.selectionStart, area.selectionEnd], [0, 5]);
+		assert.strictEqual(dialog.open, true);
+
+		// 2nd Escape collapses the selection of the focused TextArea, and keeps the dialog open.
+		tui.terminal.sendInput("\x1b");
+		await tui.flush();
+		assert.deepStrictEqual([area.selectionStart, area.selectionEnd], [5, 5]);
+		assert.strictEqual(dialog.open, true);
+
+		// 3rd Escape closes the modal dialog itself.
+		tui.terminal.sendInput("\x1b");
+		await tui.flush();
+		assert.strictEqual(dialog.open, false);
 		tui.stop();
 	});
 
@@ -208,6 +294,126 @@ describe("TuiDomScreen top layer", () => {
 		for (const button of [65, 66, 67, 65]) tui.terminal.sendInput(`\x1b[<${button};2;2M`);
 		assert.deepStrictEqual(pressed, []);
 		assert.strictEqual(view.scrollTop, 2);
+		tui.stop();
+	});
+
+	it("forwards trailing keystrokes in a batched chunk to the restored legacy component after Escape closes a DOM modal", async () => {
+		const tui = new TestTui(30, 8);
+		await tui.start();
+		const keys = new Keys();
+		const host = new Mounted();
+		const dialog = new Dialog();
+		dialog.append(new TextBlock("Modal"));
+		host.box.append(dialog);
+		tui.host.setLayoutRoot(
+			new VStack([
+				{ component: keys, basis: 1, shrink: 0 },
+				{ component: host, basis: 1, shrink: 0 },
+			]),
+		);
+		tui.host.setFocus(keys);
+		await tui.draw();
+
+		dialog.showModal();
+		await tui.draw();
+		assert.strictEqual(dialog.open, true);
+
+		tui.terminal.sendInput("\x1b[27uhi");
+		await tui.draw();
+		assert.strictEqual(dialog.open, false);
+		assert.deepStrictEqual(keys.keys, ["h", "i"]);
+
+		dialog.showModal();
+		await tui.draw();
+		tui.host.openSearch("Modal");
+		await tui.draw();
+		assert.strictEqual(tui.screen().some((line) => line.includes("Find in")), false);
+		dialog.close();
+
+		const inlineInput = new Input();
+		host.box.append(inlineInput);
+		await tui.draw();
+		inlineInput.focus();
+		assert.strictEqual(tui.document.activeElement, inlineInput);
+		tui.host.setFocus(null);
+		assert.strictEqual(tui.document.activeElement, null);
+		tui.stop();
+	});
+
+	it("routes focused search component handleInput paste into the native search Input", async () => {
+		const tui = new TestTui(48, 12);
+		const mounted = new Mounted();
+		mounted.box.append(new TextBlock("alpha beta! gamma"));
+		tui.host.addChild(mounted);
+		await tui.start();
+		await tui.draw();
+
+		tui.host.openSearch();
+		await tui.draw();
+		const focused = tui.host.getFocusedComponent();
+		assert.ok(focused?.handleInput);
+		focused.handleInput("\x1b[200~beta\x1b[201~");
+		await tui.flush();
+		assert.ok(tui.document.activeElement instanceof Input);
+		assert.strictEqual(tui.document.activeElement.value, "beta");
+		assert.ok((await tui.draw()).some((row) => row.includes("│ beta")));
+
+		tui.terminal.sendInput("!");
+		await tui.flush();
+		assert.strictEqual(tui.document.activeElement.value, "beta!");
+		assert.ok((await tui.draw()).some((row) => row.includes("│ beta!")));
+		tui.stop();
+	});
+
+	it("defers PageUp to a focused TextArea inside a Popover while keeping main-tree transcript PageUp scrolling", async () => {
+		const tui = new TestTui(40, 8);
+		const transcript = new LegacyScrollView(
+			new Lines(...Array.from({ length: 24 }, (_, i) => `transcript ${i}`)),
+			{ primary: true, follow: "end" },
+		);
+		const mounted = new Mounted();
+		const mainArea = new TextArea();
+		mainArea.style.height = 3;
+		mainArea.value = Array.from({ length: 12 }, (_, i) => `draft ${i}`).join("\n");
+		mounted.box.append(mainArea);
+		tui.host.setLayoutRoot(
+			new VStack([
+				{ component: transcript, basis: 0, grow: 1, shrink: 1 },
+				{ component: mounted, basis: 3, shrink: 0 },
+			]),
+		);
+		await tui.start();
+		await tui.draw();
+
+		mainArea.focus();
+		const endOffset = mainArea.value.length;
+		mainArea.setSelectionRange(endOffset, endOffset);
+		await tui.draw();
+		const initialTop = tui.host.viewportTop;
+		assert.ok(initialTop > 0);
+		tui.terminal.sendInput("\x1b[5~");
+		await tui.draw();
+		assert.ok(tui.host.viewportTop < initialTop);
+		assert.strictEqual(mainArea.selectionStart, endOffset);
+
+		const pop = new Popover();
+		const popArea = new TextArea();
+		popArea.style.width = 20;
+		popArea.style.height = 3;
+		popArea.autoFocus = true;
+		popArea.value = Array.from({ length: 12 }, (_, i) => `pop ${i}`).join("\n");
+		pop.append(popArea);
+		tui.document.root.append(pop);
+		pop.show();
+		await tui.draw();
+		const popEnd = popArea.value.length;
+		popArea.setSelectionRange(popEnd, popEnd);
+		const beforeTop = tui.host.viewportTop;
+		tui.terminal.sendInput("\x1b[5~");
+		await tui.flush();
+		await tui.draw();
+		assert.strictEqual(tui.host.viewportTop, beforeTop);
+		assert.ok(popArea.selectionStart < popEnd);
 		tui.stop();
 	});
 });

@@ -123,7 +123,7 @@ export function createProgram(
     .addOption(
       new Option(
         '--add-dir <dir>',
-        'Add an additional workspace directory for this session. Can be repeated.',
+        'Add an additional workspace directory for this session only. Saved with the session and loaded again on resume. Can be repeated.',
       )
         .argParser((value: string, previous: string[] | undefined) => [...(previous ?? []), value])
         .default([]),

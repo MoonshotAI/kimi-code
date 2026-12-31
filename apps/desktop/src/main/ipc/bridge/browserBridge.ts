@@ -41,9 +41,7 @@ import {
   isBrowserSitePermission,
   type BrowserPermissionRequest,
   type BrowserPermissionDecision,
-  type BrowserSiteInfo,
-  type BrowserSitePermission,
-  type BrowserSitePermissionSetting,
+  type BrowserSiteBridgeMethods,
 } from '../../../shared/browser-sites';
 import {
   browserValidators as dialogValidators,
@@ -80,8 +78,6 @@ import {
   asBrowserDeviceModeUpdate,
   type BrowserDeviceModeRequest,
 } from '../../../shared/browser-device';
-import type { BrowserSiteAutoplay } from '../../../shared/browser-autoplay';
-import type { BrowserSiteSound } from '../../../shared/browser-sound';
 import {
   asBrowserDownloadAction,
   isBrowserDataSnapshot,
@@ -89,12 +85,10 @@ import {
   isBrowserDownloadItems,
   isBrowserDownloadsWatch,
   isBrowserPreferencesPatch,
+  type BrowserDataBridgeMethods,
   type BrowserDataSnapshot,
-  type BrowserDownloadAction,
-  type BrowserDownloadItem,
-  type BrowserPreferencesPatch,
 } from '../../../shared/browser-data';
-import type { BrowserPanelSession } from '@moonshot-ai/app-core/browser-panel-state';
+import type { BrowserPanelSession } from '../../../renderer/core/client/browserPanelState';
 import { asBrowserPanelSessions } from '../../../shared/browser-panel-state';
 import {
   isBrowserUiRequest,
@@ -102,10 +96,22 @@ import {
   type BrowserUiRequest,
   type BrowserUiResponse,
 } from '../../../shared/browser-automation-ui';
+import {
+  asBrowserToastEvent,
+  asBrowserToastSync,
+  type BrowserToastEvent,
+  type BrowserToastSync,
+} from '../../../shared/browser-toast';
+import {
+  isBrowserPolicySnapshot,
+  type BrowserPolicySnapshot,
+} from '../../../shared/browser-policy';
 
-export type BrowserBridge = {
+export type BrowserBridge = BrowserDataBridgeMethods & BrowserSiteBridgeMethods & {
   browserOverlaySupported: boolean;
   getBrowserState: (browserId: BrowserId) => Promise<BrowserState>;
+  browserGetPolicy: () => Promise<BrowserPolicySnapshot>;
+  onBrowserPolicyChanged: (cb: (policy: BrowserPolicySnapshot) => void) => () => void;
   browserNavigate: (browserId: BrowserId, address: string) => Promise<BrowserState>;
   browserOpenLocalFile: (browserId: BrowserId, target: string, urlSuffix?: string) => Promise<void>;
   browserLocalPagesAllowed: () => Promise<boolean>;
@@ -140,34 +146,17 @@ export type BrowserBridge = {
   browserShowAnnotation: (id: string, ordinal: number, locate: boolean) => Promise<BrowserAnnotationLocation>;
   browserHideAnnotation: (id: string) => void;
   browserFocusChrome: () => Promise<void>;
-  browserGetSites: () => Promise<BrowserSiteInfo[]>;
-  browserGetSite: (url: string) => Promise<BrowserSiteInfo>;
   browserGetPermissionRequests: () => Promise<BrowserPermissionRequest[]>;
   browserResolvePermissionRequest: (decision: BrowserPermissionDecision) => Promise<boolean>;
   onBrowserPermissionRequests: (cb: (requests: BrowserPermissionRequest[]) => void) => () => void;
   browserGetPageDialogs: () => Promise<BrowserPageDialog[]>;
   browserAnswerPageDialog: (answer: BrowserPageDialogAnswer) => Promise<boolean>;
   onBrowserPageDialogs: (cb: (dialogs: BrowserPageDialog[]) => void) => () => void;
-  browserSetSitePermission: (origin: string, permission: BrowserSitePermission, setting: BrowserSitePermissionSetting) => Promise<BrowserSiteInfo>;
-  browserSetSiteAutoplay: (origin: string, setting: BrowserSiteAutoplay) => Promise<BrowserSiteInfo>;
-  browserSetSiteSound: (origin: string, setting: BrowserSiteSound) => Promise<BrowserSiteInfo>;
-  browserClearSiteData: (origin: string) => Promise<BrowserSiteInfo>;
-  browserGetSystemPermissionStates: () => Promise<BrowserSitePermission[]>;
-  browserOpenSystemPermissionSettings: (permission: BrowserSitePermission) => Promise<void>;
-  browserGetData: () => Promise<BrowserDataSnapshot>;
-  browserUpdatePreferences: (patch: BrowserPreferencesPatch) => Promise<BrowserDataSnapshot>;
   browserChooseAgentDownloadDirectory: () => Promise<BrowserDataSnapshot>;
   browserCheckDownloadsAccess: () => Promise<BrowserDataSnapshot>;
-  browserClearHistory: () => Promise<BrowserDataSnapshot>;
-  browserClearDownloads: () => Promise<BrowserDataSnapshot>;
-  browserOpenDownload: (id: string, action: BrowserDownloadAction['action']) => Promise<boolean>;
-  browserGetDownloads: () => Promise<BrowserDownloadItem[]>;
-  browserRemoveDownload: (id: string) => Promise<boolean>;
-  browserWatchDownloads: (watch: boolean) => void;
-  onBrowserDownloads: (cb: (downloads: BrowserDownloadItem[]) => void) => () => void;
   browserClearData: (browserId: BrowserId) => Promise<BrowserState>;
   browserSetBounds: (browserId: BrowserId, bounds: BrowserBounds) => void;
-  browserSetOccluded: (browserId: BrowserId, occluded: boolean) => Promise<void>;
+  browserSetOccluded: (browserId: BrowserId, occluded: boolean, preserveFocus?: boolean) => Promise<void>;
   browserSetFocusEmulation: (browserId: BrowserId, enabled: boolean) => Promise<BrowserState>;
   browserSetControls: (config: BrowserControlConfig) => void;
   onBrowserControlOwnership: (cb: (state: BrowserControlOwnership) => void) => () => void;
@@ -195,10 +184,22 @@ export type BrowserBridge = {
   onBrowserOverlayDialogClosed: (cb: (payload: BrowserOverlayDialogClosed) => void) => () => void;
   onBrowserOverlayHostConfirm: (cb: (payload: BrowserOverlayHostConfirm) => void) => () => void;
   browserOverlayResolveHostConfirm: (payload: BrowserOverlayHostConfirmResult) => void;
+  browserToastSync: (payload: BrowserToastSync) => void;
+  onBrowserToastEvent: (cb: (payload: BrowserToastEvent) => void) => () => void;
 };
 
 export const browserBridge: BrowserBridge = {
   browserOverlaySupported: process.argv.includes('--kimi-native-overlay-host'),
+  browserGetPolicy: async () => {
+    const value: unknown = await ipcRenderer.invoke('kimi:browser-get-policy');
+    if (!isBrowserPolicySnapshot(value)) throw new Error('browser-get-policy: invalid response');
+    return value;
+  },
+  onBrowserPolicyChanged: (cb) => {
+    const listener = (_event: unknown, value: unknown) => { if (isBrowserPolicySnapshot(value)) cb(value); };
+    ipcRenderer.on('kimi:browser-policy-changed', listener);
+    return () => ipcRenderer.removeListener('kimi:browser-policy-changed', listener);
+  },
   browserGetSessions: async () => {
     const sessions = asBrowserPanelSessions(await ipcRenderer.invoke('kimi:browser-get-sessions'));
     if (sessions === null) throw new Error('browser-get-sessions: invalid response');
@@ -485,8 +486,9 @@ export const browserBridge: BrowserBridge = {
     const request = asBrowserBoundsRequest({ browserId, bounds });
     if (request !== null) ipcRenderer.send('kimi:browser-set-bounds', request);
   },
-  browserSetOccluded: async (browserId, occluded) => {
-    const request = asBrowserOcclusionRequest({ browserId, occluded });
+  browserSetOccluded: async (browserId, occluded, preserveFocus) => {
+    const payload = preserveFocus === undefined ? { browserId, occluded } : { browserId, occluded, preserveFocus };
+    const request = asBrowserOcclusionRequest(payload);
     if (request === null) throw new Error('Invalid browser occlusion request');
     await ipcRenderer.invoke('kimi:browser-set-occluded', request);
   },
@@ -621,5 +623,19 @@ export const browserBridge: BrowserBridge = {
     if (asBrowserOverlayHostConfirmResult(payload) !== null) {
       ipcRenderer.send('kimi:browser-overlay-host-confirm-result', payload);
     }
+  },
+  browserToastSync: (payload) => {
+    const sanitized = asBrowserToastSync(payload);
+    if (sanitized !== null) {
+      ipcRenderer.send('kimi:browser-toast-sync', sanitized);
+    }
+  },
+  onBrowserToastEvent: (cb) => {
+    const listener = (_event: unknown, payload: unknown) => {
+      const parsed = asBrowserToastEvent(payload);
+      if (parsed !== null) cb(parsed);
+    };
+    ipcRenderer.on('kimi:browser-toast-event', listener);
+    return () => ipcRenderer.removeListener('kimi:browser-toast-event', listener);
   },
 };

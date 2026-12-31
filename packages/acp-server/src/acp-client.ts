@@ -16,16 +16,17 @@ import type { IAcpFsClient, IAcpTerminalClient, IAcpTerminalHandle } from './acp
 
 export interface AcpClient extends IAcpFsClient, IAcpTerminalClient {
   sessionUpdate(params: SessionNotification): Promise<void>;
-  requestPermission(params: RequestPermissionRequest): Promise<RequestPermissionResponse>;
-  createElicitation(params: CreateElicitationRequest): Promise<CreateElicitationResponse>;
+  requestPermission(params: RequestPermissionRequest, cancellationSignal?: AbortSignal): Promise<RequestPermissionResponse>;
+  createElicitation(params: CreateElicitationRequest, cancellationSignal?: AbortSignal): Promise<CreateElicitationResponse>;
 }
 
 export function acpClientFromContext(client: AgentContext): AcpClient {
   return {
     sessionUpdate: (params) => client.notify(methods.client.session.update, params),
-    requestPermission: (params) =>
-      client.request(methods.client.session.requestPermission, params),
-    createElicitation: (params) => client.request(methods.client.elicitation.create, params),
+    requestPermission: (params, cancellationSignal) =>
+      client.request(methods.client.session.requestPermission, params, { cancellationSignal }),
+    createElicitation: (params, cancellationSignal) =>
+      client.request(methods.client.elicitation.create, params, { cancellationSignal }),
     readTextFile: (params) => client.request(methods.client.fs.readTextFile, params),
     writeTextFile: (params) => client.request(methods.client.fs.writeTextFile, params),
     createTerminal: async (params) => {

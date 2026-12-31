@@ -21,8 +21,16 @@ import { collectBrowserAnnotationAssets, completeBrowserAnnotationCapture, cance
 import { getMainWindow, sendToRenderer } from '../../window/window-registry';
 import { getTerminalManager } from '../../terminal/manager';
 import { effectiveContextMenuLocale } from '../../shell/context-menu';
-import { browserEn, browserZh } from '@moonshot-ai/app-i18n/browser';
+import { browserEn, browserZh } from '../../../renderer/i18n/browser';
 import { setBrowserAgentControl, setBrowserSubagentControl } from '../../browser/browser-agent-control';
+import {
+  BROWSER_POLICY_PINNED_MESSAGE,
+  assertManualBrowserAllowed,
+  getBrowserPolicy,
+  getBrowserPolicyMode,
+  refreshBrowserPolicyFromPreferences,
+} from '../../browser/browser-policy';
+import { isAgentBrowserTab } from '../../browser/browser-view';
 import { log } from '../../diagnostics/log';
 import { trackDesktopEvent } from '../../diagnostics/track';
 import { IPC } from '../ipc-channels';
@@ -40,6 +48,11 @@ import {
   asBrowserOverlayVisibilityRequest,
   asBrowserOverlayHostConfirmResult,
 } from '../../../shared/browser-overlay';
+import {
+  asBrowserToastEvent,
+  asBrowserToastMeasured,
+  asBrowserToastSync,
+} from '../../../shared/browser-toast';
 import {
   browserGoBack,
   browserGoForward,
@@ -107,6 +120,13 @@ import {
   openBrowserOverlayDialog,
   showBrowserOverlayRendered,
 } from '../../browser/browser-overlay';
+import {
+  forwardBrowserToastEvent,
+  isBrowserToastSender,
+  markBrowserToastReady,
+  showBrowserToastMeasured,
+  syncBrowserToast,
+} from '../../browser/browser-toast';
 import { handleBrowserUiResponse } from '../../browser/browser-automation';
 import { browserValidators as receiptValidators } from '../../../shared/browser-receipt';
 import { copyBrowserReceipts, deleteBrowserReceipts, readBrowserReceipt } from '../../browser/browser-receipts';
@@ -144,10 +164,15 @@ export function registerBrowserIpc(): void {
     const id = asBrowserId(browserId);
     if (id !== null) suspendBrowser(id);
   });
+  ipcMain.handle(IPC.browserGetPolicy, (event) => {
+    if (!isMainRendererSender(event.sender)) throw new Error('browser-get-policy: unknown sender');
+    return getBrowserPolicy();
+  });
   ipcMain.handle(IPC.browserGetState, (event, browserId: unknown) => {
     if (!isMainRendererSender(event.sender)) throw new Error('browser-get-state: unknown sender');
     const id = asBrowserId(browserId);
     if (id === null) throw new Error('browser-get-state: invalid browser id');
+    if (getBrowserPolicyMode() !== 'enabled' && !isAgentBrowserTab(id)) return getBrowserState(id);
     return restoreBrowser(id);
   });
   ipcMain.handle(IPC.browserTabCommand, (event, payload: unknown) => {
@@ -157,12 +182,14 @@ export function registerBrowserIpc(): void {
   });
   ipcMain.handle(IPC.browserClone, (event, payload: unknown) => {
     if (!isMainRendererSender(event.sender)) throw new Error('browser-clone: unknown sender');
+    assertManualBrowserAllowed();
     const request = asBrowserCloneRequest(payload);
     if (request === null) throw new Error('browser-clone: invalid browser ids');
     return cloneBrowser(request.sourceId, request.targetId);
   });
   ipcMain.handle(IPC.browserNavigate, (event, payload: unknown) => {
     if (!isMainRendererSender(event.sender)) throw new Error('browser-navigate: unknown sender');
+    assertManualBrowserAllowed();
     const request = asBrowserNavigateRequest(payload);
     if (request === null) throw new Error('browser-navigate: invalid payload');
     takeOverBrowser(request.browserId);
@@ -185,6 +212,7 @@ export function registerBrowserIpc(): void {
   });
   ipcMain.handle(IPC.browserOpenLocalFile, async (event, payload: unknown) => {
     if (!isMainRendererSender(event.sender)) throw new Error('browser-open-local-file: unknown sender');
+    assertManualBrowserAllowed();
     const request = asBrowserNavigateRequest(payload);
     if (request === null) throw new Error('browser-open-local-file: invalid payload');
     const generation = getTerminalManager().generation();
@@ -284,7 +312,7 @@ export function registerBrowserIpc(): void {
     if (!isMainRendererSender(event.sender)) throw new Error('browser-set-occluded: unknown sender');
     const request = asBrowserOcclusionRequest(payload);
     if (request === null) throw new Error('browser-set-occluded: invalid request');
-    setBrowserOccluded(request.browserId, request.occluded);
+    setBrowserOccluded(request.browserId, request.occluded, request.preserveFocus);
   });
   ipcMain.handle(IPC.browserCaptureScreenshot, (event, browserId: unknown) => {
     if (!isMainRendererSender(event.sender)) {
@@ -372,9 +400,19 @@ export function registerBrowserIpc(): void {
       throw new Error('browser-update-preferences: invalid payload');
     }
     const raw = patch;
+    const policy = getBrowserPolicy();
+    if (
+      (raw.agentControl !== undefined && policy.pinnedAgentControl) ||
+      (raw.subagentControl !== undefined && policy.pinnedSubagentControl)
+    ) {
+      throw new Error(BROWSER_POLICY_PINNED_MESSAGE);
+    }
     const next = updateBrowserPreferences(raw);
     if (raw.agentControl !== undefined) setBrowserAgentControl(next.preferences.agentControl);
     if (raw.subagentControl !== undefined) setBrowserSubagentControl(next.preferences.subagentControl);
+    if (raw.agentControl !== undefined || raw.subagentControl !== undefined) {
+      refreshBrowserPolicyFromPreferences();
+    }
     if (raw['defaultZoomFactor'] !== undefined) {
       takeOverAllBrowsers();
       applyDefaultBrowserZoom(next.preferences.defaultZoomFactor);
@@ -532,7 +570,9 @@ export function registerBrowserIpc(): void {
   ipcMain.on(IPC.browserSetVisible, (event, payload: unknown) => {
     if (!isMainRendererSender(event.sender)) return;
     const request = asBrowserVisibilityRequest(payload);
-    if (request !== null) setBrowserVisible(request.browserId, request.visible);
+    if (request === null) return;
+    if (request.visible && getBrowserPolicyMode() !== 'enabled' && !isAgentBrowserTab(request.browserId)) return;
+    setBrowserVisible(request.browserId, request.visible);
   });
   ipcMain.on(IPC.browserClose, (event, browserId: unknown) => {
     if (!isMainRendererSender(event.sender)) return;
@@ -609,5 +649,23 @@ export function registerBrowserIpc(): void {
     if (!isMainRendererSender(event.sender)) return;
     const result = asBrowserOverlayHostConfirmResult(payload);
     if (result !== null) resolveBrowserOverlayHostConfirm(result);
+  });
+  ipcMain.on(IPC.browserToastSync, (event, payload: unknown) => {
+    if (!isMainRendererSender(event.sender)) return;
+    const sync = asBrowserToastSync(payload);
+    if (sync !== null) syncBrowserToast(sync);
+  });
+  ipcMain.on(IPC.browserToastReady, (event) => {
+    if (isBrowserToastSender(event.sender)) markBrowserToastReady(event.sender);
+  });
+  ipcMain.on(IPC.browserToastMeasured, (event, payload: unknown) => {
+    if (!isBrowserToastSender(event.sender)) return;
+    const measured = asBrowserToastMeasured(payload);
+    if (measured !== null) showBrowserToastMeasured(event.sender, measured);
+  });
+  ipcMain.on(IPC.browserToastEvent, (event, payload: unknown) => {
+    if (!isBrowserToastSender(event.sender)) return;
+    const toastEvent = asBrowserToastEvent(payload);
+    if (toastEvent !== null) forwardBrowserToastEvent(event.sender, toastEvent);
   });
 }

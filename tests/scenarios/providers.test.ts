@@ -8,14 +8,14 @@ const test = base.extend<ScenarioFixtures>(scenarioFixtures());
 
 test('exposes the configured model alias and sends the wire model name through its provider', async ({ kap, model }) => {
   expect(await kap.rest.get('/api/v1/providers/testkit')).toMatchObject({ id: 'testkit', models: ['testkit'] });
-  await kap.writeConfig(fakeModelConfig(model, {
+  await kap.writeConfig( { ...fakeModelConfig(model, {
     type: 'openai',
     alias: 'e2e/stub',
     providerAlias: 'e2e',
     modelName: 'stub',
     maxContextSize: 128_000,
     apiKey: 'test-key',
-  }));
+  }), promptPrediction: { enabled: false } });
   await kap.restart();
 
   expect(await kap.rest.get('/api/v1/providers/e2e')).toMatchObject({ id: 'e2e', type: 'openai', models: ['e2e/stub'] });
@@ -26,6 +26,20 @@ test('exposes the configured model alias and sends the wire model name through i
   await kap.waitIdle(session.id);
   expect(model.requests('main')).toMatchObject([{ authorization: 'Bearer test-key', view: { model: 'stub' } }]);
   expect((await kap.turns(session.id))[0]).toMatchObject({ outcome: 'completed' });
+});
+
+test('sets a model whose alias includes its provider through the catalog action', async ({ kap, model }) => {
+  const alias = 'lab/blue';
+  await kap.writeConfig( { ...fakeModelConfig(model, { alias, providerAlias: 'lab' }), promptPrediction: { enabled: false } });
+  await kap.restart();
+  expect(await kap.rest.get('/api/v1/auth')).toMatchObject({ models_ready: true });
+  expect(await kap.rest.get('/api/v1/models')).toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ model: alias })]) });
+  expect(await kap.rest.post('/api/v1/models/' + encodeURIComponent(alias) + ':set_default')).toMatchObject({
+    default_model: alias, model: { model: alias },
+  });
+  const provider = { id: 'lab', models: [alias] };
+  expect(await kap.rest.get('/api/v1/providers')).toMatchObject({ items: expect.arrayContaining([expect.objectContaining(provider)]) });
+  expect(await kap.rest.get('/api/v1/providers/lab')).toMatchObject(provider);
 });
 
 const PROVIDERS: ReadonlyArray<{ readonly type: FakeProviderType; readonly protocol: ProtocolName; readonly path: RegExp }> = [
@@ -121,7 +135,7 @@ describe('renaming a provider', () => {
       maxContextSize: 128_000,
       apiKey: 'alt-key',
     });
-    await kap.writeConfig(config);
+    await kap.writeConfig( { ...config, promptPrediction: { enabled: false } });
     await kap.restart();
     model.script(say('before the rename'), say('after the rename'));
     const session = await kap.createSession({ agentConfig: { model: 'alt/model-a' } });

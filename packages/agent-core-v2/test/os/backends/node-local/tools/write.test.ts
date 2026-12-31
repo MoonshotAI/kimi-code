@@ -3,8 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { HostFileStat, IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { stubWorkspaceContext } from '../../../../session/workspaceContext/stub-workspace-context';
 import { stubAgentEnvironment } from '../../../../environment/stubs';
-import { type WriteInput, WriteInputSchema } from '#/agent/tools/os/write/write';
-import { WriteTool } from '#/agent/tools/os/write/writeTool';
+import { type WriteInput, WriteInputSchema } from '#/features/files/tools/write/write';
+import { WriteTool } from '#/features/files/tools/write/writeTool';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import {

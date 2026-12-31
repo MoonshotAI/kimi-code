@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
-import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
+import { IAgentIdentity } from '#/features/agentProfile/identity/agentIdentity';
 import {
   AppMcpOAuthService,
   IMcpOAuthService,
@@ -11,7 +11,7 @@ import {
 import { IMcpOAuthStore } from '#/features/mcp/app/mcpConfig/oauthStore';
 
 import { stubLog } from '../../../../_base/log/stubs';
-import { deferredAgentIdentityStub } from '../../../../app/agentIdentity/stubs';
+import { deferredAgentIdentityStub } from '../../../agentProfile/identity/stubs';
 import { createMemoryMcpOAuthStore } from '../../../../mcpCore/stubs';
 
 describe('App MCP OAuth bootstrap', () => {

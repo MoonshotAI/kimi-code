@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createApp, type App } from 'vue';
 import { createI18n } from 'vue-i18n';
 import ShortcutsPanel from '../../src/renderer/components/settings/ShortcutsPanel.vue';
-import shortcuts from '../../../../packages/app-i18n/src/locales/zh/shortcuts';
+import shortcuts from '../../src/renderer/i18n/locales/zh/shortcuts';
 
 vi.mock('../../src/renderer/lib/track', () => ({ track: vi.fn() }));
 

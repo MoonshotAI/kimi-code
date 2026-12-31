@@ -8,7 +8,7 @@ import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 import type {
   PermissionPolicyContext,
   ToolAuthorizationDecision,
-} from '#/agent/permissionPolicy/types';
+} from '#/features/permission/agent/permissionPolicy/types';
 import type {
   IAgentToolExecutorService,
   AgentToolArgsRewriteHook,
@@ -85,6 +85,7 @@ export function stubToolExecutorEvents(): ToolExecutorEventStubs {
     registerArgumentRewriter: (hook: AgentToolArgsRewriteHook) => registerImplementer('validating', hook),
     registerPermitting: (hook: AgentToolPermitHook) => registerImplementer('permitting', hook),
     registerResultSettler: (hook: AgentToolResultSettleHook) => registerImplementer('afterExecute', hook),
+    registerRetiredTool: () => toDisposable(() => {}),
     handlers: () => [],
     handler: () => undefined,
     handlerForCall: () => undefined,

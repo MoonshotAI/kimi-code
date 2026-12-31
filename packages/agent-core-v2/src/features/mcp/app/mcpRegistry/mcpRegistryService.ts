@@ -5,7 +5,7 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import {
   IManagedPolicyService,
   isMcpServerAllowedByPolicy,
-} from '#/app/managedPolicy/managedPolicy';
+} from '#/features/managedPolicy/managedPolicy';
 import { loadMcpServersDetailed, mergeMcpServerEntries } from '#/features/mcp/app/mcpConfig/configLoader';
 import { IMcpConfigStore } from '#/features/mcp/app/mcpConfig/configStore';
 import { IPluginService } from '#/features/plugin/app/plugin';
@@ -13,7 +13,7 @@ import { IProjectService } from '#/app/project/project';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 import type { McpServerConfigEntry } from '#/mcpCore/config-override';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
-import { IProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
+import { IProjectTrustStore } from '#/features/managedPolicy/trust/projectTrustStore';
 
 import {
   IMcpRegistryService,

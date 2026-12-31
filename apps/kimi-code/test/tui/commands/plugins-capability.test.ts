@@ -12,7 +12,8 @@ import { startKimiServices } from '@moonshot-ai/testkit/services';
 import { resetCapabilitiesCache, setCapabilities, type Component } from '@moonshot-ai/pi-tui';
 
 import { __pluginsCommandInternals } from '#/tui/commands/plugins';
-import { NoticeMessageComponent } from '#/tui/components/messages/status-message';
+import { NoticeMessageComponent, type StatusPart } from '#/tui/components/messages/status-message';
+import { formatPluginSourceLabel } from '#/tui/utils/plugin-source-label';
 import {
   PluginInstallTrustConfirmComponent,
   PluginStopProcessesConfirmComponent,
@@ -48,6 +49,7 @@ function fakeHost(overrides: {
   installed?: readonly PluginSummary[];
 }) {
   const statuses: string[] = [];
+  const statusParts: (readonly StatusPart[])[] = [];
   const notices: { title: string; detail?: string }[] = [];
   const renders: number[] = [];
   const transcriptEntries: Component[] = [];
@@ -98,8 +100,9 @@ function fakeHost(overrides: {
       getCapability,
       installCapability,
     }),
-    showStatus: (text: string) => {
-      statuses.push(text);
+    showStatus: (content: string | readonly StatusPart[]) => {
+      if (typeof content === 'string') statuses.push(content);
+      else statusParts.push(content);
     },
     showError: (text: string) => {
       statuses.push(text);
@@ -122,6 +125,7 @@ function fakeHost(overrides: {
   return {
     host: host as never,
     statuses,
+    statusParts,
     notices,
     renders,
     transcriptEntries,
@@ -242,10 +246,6 @@ describe('plugins command capability surface', () => {
     };
   }
 
-  function stripOsc8(text: string): string {
-    return text.replaceAll(/\u001B]8;;[^\u0007]*\u0007/g, '');
-  }
-
   it('asks Trust and install with a credits note before a Code member installs a paid plugin', async () => {
     vi.spyOn(pluginMembership, 'probePluginInstallMembership').mockResolvedValue({
       kind: 'signed-in',
@@ -286,13 +286,14 @@ describe('plugins command capability surface', () => {
       codeMember: false,
     });
     vi.spyOn(pluginMembership, 'pluginMembershipUpgradeUrl').mockReturnValue('https://www.kimi.com/code/#pricing');
-    const { host, statuses, installPlugin } = fakeHost({});
+    const { host, statusParts, installPlugin } = fakeHost({});
     await installMarketplaceEntryFromPanel(host, fakePanel().panel, paidEntry(), true);
 
     expect(installPlugin).not.toHaveBeenCalled();
-    expect(statuses.map(stripOsc8)).toContain(
-      'Kimi Code membership required. Upgrade: https://www.kimi.com/code/#pricing',
-    );
+    expect(statusParts).toContainEqual([
+      'Kimi Code membership required. Upgrade: ',
+      { text: 'https://www.kimi.com/code/#pricing', href: 'https://www.kimi.com/code/#pricing' },
+    ]);
   });
 
   it('installs free plugins directly without probing membership', async () => {
@@ -421,12 +422,47 @@ describe('plugins command capability surface', () => {
     });
   });
 
-  it('installs custom sources with a source input', async () => {
+  it('installs custom local directory sources with grantPermissions: true while keeping remote sources ungranted', async () => {
     const { host, installCapability, installPlugin } = fakeHost({});
     await installPluginFromSource(host, './demo');
 
-    expect(installPlugin).toHaveBeenCalledWith({ source: resolve('/workspace', 'demo') });
+    expect(installPlugin).toHaveBeenCalledWith({
+      source: resolve('/workspace', 'demo'),
+      grantPermissions: true,
+    });
     expect(installCapability).not.toHaveBeenCalled();
+  });
+
+  it('preserves Git, SSH, and GitLab tree sources without workspace path mangling and formats source labels', async () => {
+    const { host, installPlugin } = fakeHost({});
+    await installPluginFromSource(host, 'git@git.example.com:acme/plugins.git#main:packages/board');
+    await installPluginFromSource(host, 'ssh://git@git.example.com/acme/plugins.git#v1.2.0');
+    await installPluginFromSource(host, 'https://git.example.com/acme/plugins/-/tree/main/packages/board');
+
+    expect(installPlugin).toHaveBeenNthCalledWith(1, {
+      source: 'git@git.example.com:acme/plugins.git#main:packages/board',
+    });
+    expect(installPlugin).toHaveBeenNthCalledWith(2, {
+      source: 'ssh://git@git.example.com/acme/plugins.git#v1.2.0',
+    });
+    expect(installPlugin).toHaveBeenNthCalledWith(3, {
+      source: 'https://git.example.com/acme/plugins/-/tree/main/packages/board',
+    });
+
+    expect(
+      formatPluginSourceLabel({
+        source: 'git',
+        originalSource: 'https://git.example.com/acme/plugins/-/tree/main/packages/board',
+        github: undefined,
+      }),
+    ).toBe('git git.example.com/acme/plugins');
+    expect(
+      formatPluginSourceLabel({
+        source: 'git',
+        originalSource: 'git@git.example.com:acme/plugins.git#main:packages/board',
+        github: undefined,
+      }),
+    ).toBe('git git.example.com/acme/plugins');
   });
 
   it.each([
@@ -697,8 +733,8 @@ describe('plugins command capability surface', () => {
     expect(rendered).toContain('Chrome Web Store');
     expect(rendered).toContain('Edge Add-ons');
     expect(rendered).toContain('Manual installation guide');
-    expect(rendered).toContain('/reload');
-    expect(rendered).toContain('/new');
+    expect(rendered).not.toContain('/reload');
+    expect(rendered).not.toContain('/new');
   });
 
   it('renders full store URLs after WebBridge installs in a terminal without hyperlinks', async () => {
@@ -741,19 +777,15 @@ describe('plugins command capability surface', () => {
     const lines = visibleLines(transcriptEntries, 180);
     const installed = lines.findIndex((line) => line.includes('Kimi Browser Extension is installed.'));
     const intro = lines.findIndex((line) =>
-      line.includes('Two steps left to use Kimi Browser Extension:'),
+      line.includes('One step left to use Kimi Browser Extension: install the browser extension.'),
     );
-    const firstStep = lines.findIndex((line) =>
-      line.includes('Install the browser extension'),
-    );
-    const secondStep = lines.findIndex((line) => line.includes('Run /reload or /new to apply it.'));
+    const firstLink = lines.findIndex((line) => line.includes('Chrome Web Store'));
     expect(lines.slice(installed + 1, intro)).toEqual(['']);
-    expect(firstStep).toBe(intro + 1);
-    expect(lines[firstStep]).toContain('1.');
-    expect(lines.find((line) => line.includes('Chrome Web Store'))).toContain('•');
+    expect(firstLink).toBe(intro + 2);
+    expect(lines[firstLink]).toContain('•');
     expect(lines.find((line) => line.includes('Edge Add-ons'))).toContain('•');
     expect(lines.find((line) => line.includes('Manual installation guide'))).toContain('•');
-    expect(lines[secondStep]).toContain('2.');
+    expect(lines.some((line) => line.includes('/reload') || line.includes('/new'))).toBe(false);
   });
 
   it('shows the engine error when a background capability install fails', async () => {
@@ -805,6 +837,7 @@ describe('plugins command capability surface', () => {
 
     expect(statuses.some((s) => s.includes('Grant Accessibility and Screen Recording'))).toBe(true);
     expect(statuses.some((s) => s.includes('screenRecording'))).toBe(false);
+    expect(statuses.some((s) => s.includes('/reload') || s.includes('/new'))).toBe(false);
     expect(log.warn).toHaveBeenCalledWith(
       'capability needs attention',
       expect.objectContaining({
@@ -815,5 +848,43 @@ describe('plugins command capability surface', () => {
         ],
       }),
     );
+  });
+
+  it.each([
+    {
+      name: 'could not start',
+      status: async () => { throw new Error('not reachable'); },
+      start: async () => { throw new Error('disk full'); },
+      said: ['Failed to install Kimi Computer Use: disk full'],
+    },
+    {
+      name: 'is still running after three minutes',
+      status: async () => ({ install: { running: true, step: 'download', percent: 10 } }),
+      start: async () => {},
+      said: ['Kimi Computer Use installation is still running in the background.'],
+    },
+    {
+      name: 'ended without being ready',
+      status: async () => ({ state: 'not-installed', steps: [{ id: 'runtime', state: 'missing' }], install: { running: false } }),
+      start: async () => {},
+      said: ['Kimi Computer Use installation did not complete. Check the logs and install again from /plugins.'],
+    },
+  ])('gives the input box back and says so when a capability install $name', async ({ status, start, said }) => {
+    const { host, statuses, installCapability, restoreEditor } = fakeHost({ capabilityStatus: status });
+    installCapability.mockImplementation(start);
+    const { panel, lines } = fakePanel();
+
+    await withInstantCapabilityPoll(() =>
+      installCapabilityFromPanel(
+        host,
+        panel,
+        { id: 'kimi-cu', displayName: 'Kimi Computer Use', source: 'capability:kimi-cu' } as never,
+        'kimi-cu',
+      ),
+    );
+
+    expect(statuses).toEqual(said);
+    expect(lines).toEqual(['Kimi Computer Use', undefined]);
+    expect(restoreEditor).toHaveBeenCalledOnce();
   });
 });

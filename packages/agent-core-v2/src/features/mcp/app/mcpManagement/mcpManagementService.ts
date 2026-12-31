@@ -17,13 +17,13 @@ import {
   type McpOAuthTokenState,
 } from '#/mcpCore/oauth/service';
 import { canonicalMcpOAuthResource, mcpOAuthStoreKey } from '#/mcpCore/oauth/store';
-import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
+import { IAgentIdentity } from '#/features/agentProfile/identity/agentIdentity';
 import { IConfigService } from '#/app/config/config';
 import {
   blockedErrorMessage,
   IManagedPolicyService,
   isMcpServerAllowedByPolicy,
-} from '#/app/managedPolicy/managedPolicy';
+} from '#/features/managedPolicy/managedPolicy';
 import { MCP_SECTION, type McpSection } from '#/features/mcp/app/mcpConfig/configSection';
 import { IMcpConfigStore, normalizeServerName } from '#/features/mcp/app/mcpConfig/configStore';
 import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';

@@ -40,7 +40,7 @@ Useful scripts:
 - `pnpm dev:cli` — run the CLI in dev mode
 - `pnpm test` — run tests (vitest)
 - `pnpm typecheck` — TypeScript check (note: builds packages first)
-- `pnpm lint` — the comment check, oxlint, the agent-core-v2 import-boundary check, the lint guards, and the ratchet that freezes rules with existing findings
+- `pnpm lint` — oxlint and the other repository checks. It runs them all and lists the failed ones at the end
 - `pnpm lint:fix` — apply oxlint auto-fixes; some of them change behavior (for example removing an `await` changes when the following code runs), so review the diff
 - `pnpm build` — build all packages
 
@@ -60,33 +60,29 @@ All commits and PR titles must follow [Conventional Commits](https://www.convent
 | build    | Build system / artifact changes             | build(native): add win32-arm64 target     |
 | perf     | Performance improvement                     | perf(session): batch event flushes        |
 | style    | Formatting only (no logic)                  | style(tui): fix indentation in the footer |
+| revert   | Undo an earlier commit                      | revert: remove experimental auto review   |
 
-PR titles are enforced by the `pr-title-checker` workflow — a non-conforming title will block merge.
+The `pr-title-checker` workflow checks PR titles and fails on one that does not conform.
 
 ## Changesets
 
 This repo uses [changesets](https://github.com/changesets/changesets) to manage versioning and releases.
 
-- Every PR that affects release artifacts (code, behavior, public API) **must** include a changeset.
-- Docs-only, test-only, or CI-only PRs may skip changesets.
+- A change that users of the CLI/TUI, desktop app, `kimi web`, or VS Code extension can perceive **must** include a product changeset, written from the user's side. This includes changes made in `packages/`.
+- Changes that users cannot perceive need no product changeset. Changesets for the libraries in `packages/` are optional.
 - Generate one with `pnpm changeset` and follow the prompts (which packages are touched, which bump level).
-- For package selection and bump levels, see the [changeset skill](contributing/skills/gen-changesets/SKILL.md). To use a [contributor skill](contributing/skills/) in a chat, give the agent the path to its `SKILL.md`.
+- For package selection, bump levels, and wording, see the [changeset skill](contributing/skills/gen-changesets/SKILL.md). To use a [contributor skill](contributing/skills/) in a chat, give the agent the path to its `SKILL.md`.
 
 ## Pull Requests
 
-Every PR opens with the [PR template](.github/pull_request_template.md). PR titles must follow [Conventional Commits](#commit-convention); CI runs `pnpm lint`, `pnpm typecheck`, and `pnpm test` on every PR. Update user-facing docs in `docs/` when behavior changes — use the [gen-docs skill](contributing/skills/gen-docs/SKILL.md) when working with coding agents.
+Every PR opens with the [PR template](.github/pull_request_template.md). On every non-draft PR, CI runs `pnpm lint`, type checks, and the tests of the packages the change reaches. Some slow tests run only after merge, unless the PR changes what they guard. See the [test guide](tests/AGENTS.md) for which layer a test belongs in. Update user-facing docs in `docs/` when behavior changes — use the [gen-docs skill](contributing/skills/gen-docs/SKILL.md) when working with coding agents.
 
 ## Code Style
 
 - TypeScript across the codebase.
 - Linting via `oxlint` (config in `.oxlintrc.json`).
-- No formatter is enforced yet. `pnpm lint:fix` applies oxlint auto-fixes, not formatting, and some of them change behavior, so review its diff.
+- No formatter is enforced yet.
 - Follow existing local patterns when the lint rules do not cover a style choice.
-
-## Engine Invariants
-
-- Two filesystems exist side by side and must not be conflated. Anything workspace-related (project files, project config such as `AGENTS.md` and `.kimi-code/`, skill and instruction discovery, file the model can be told to read) always goes through the session's `environment.fs` — acquire it from the calling agent's environment lease, never from a node-local backend. The App-level `IHostFileSystem` is reserved for server-local data only: session storage, the search index, and the blob store.
-- The same split applies to processes: workspace commands run through the environment's process service; App-level process backends are for host-local jobs (hooks, local MCP servers, server maintenance).
 
 ## Reporting Security Issues
 

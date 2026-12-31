@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, realpath, rename, rm, symlink, writeFile } from 'node:f
 import { tmpdir } from 'node:os';
 import { parse } from 'node:path';
 
+import { useFileWatching } from '@moonshot-ai/testkit/vitest/preset';
 import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { join } from 'pathe';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,14 +12,14 @@ import { createScopedChildHandle } from '#/_base/di/scope';
 import { AsyncEmitter, Emitter, Event } from '#/_base/event';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
-import { IRegionService } from '#/app/region/region';
+import { IRegionService } from '#/features/serviceRegion/serviceRegion';
 import { IPluginService } from '#/features/plugin/app/plugin';
 import { PluginService } from '#/features/plugin/app/pluginService';
 import type { PluginReloadEvent } from '#/features/plugin/app/types';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
-import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { IManagedPolicyService } from '#/features/managedPolicy/managedPolicy';
 import { IAppStateService } from '#/app/state/appState';
 import { AppStateService } from '#/app/state/appStateService';
 import { IProjectStateService } from '#/project/state/projectState';
@@ -55,12 +56,14 @@ import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { WatchChange, WatchOptions } from '#human/utils/watch';
 
 import { stubBootstrap } from '../../../app/bootstrap/stubs';
-import { stubManagedPolicyService } from '../../../app/managedPolicy/stubs';
+import { stubManagedPolicyService } from '../../managedPolicy/stubs';
 import { stubFlag } from '../../../app/flag/stubs';
 import { stubSkill } from '../catalog/stubs';
 import { stubProviderService } from '../../../app/provider/stubs';
 import { stubLog } from '../../../_base/log/stubs';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
+
+useFileWatching();
 
 const scopedTestServices: ScopedTestServices = {
   app: (add) => {
@@ -175,6 +178,7 @@ function pluginStub(
     onDidMutate: () => ({ dispose: () => {} }),
     withMcpServersSuspended: async (_id, task) => task(),
     listPlugins: async () => [],
+    pluginOrigin: () => undefined,
     installPlugin: async () => ({ id: '' }) as never,
     setPluginEnabled: async () => {},
     setPluginMcpServerEnabled: async () => {},
@@ -215,8 +219,7 @@ function workspaceContextStub(workDir: string): IProjectContext {
 }
 
 function workspaceDirsStub(
-  sharedAdditionalDirs: readonly string[] = [],
-  additionalDirs: readonly string[] = sharedAdditionalDirs,
+  additionalDirs: readonly string[] = [],
   ready: Promise<void> = Promise.resolve(),
 ): IProjectDirs {
   return {
@@ -224,17 +227,13 @@ function workspaceDirsStub(
     ready,
     primary: '/workspace',
     additionalDirs,
-    sharedAdditionalDirs,
+    skippedDirs: [],
     primaryByWorkspace: {},
     onDidChange: () => ({ dispose: () => {} }),
     addDir: async () => {
       throw new Error('addDir is not used by these tests');
     },
-    mergeAdditionalDirs: async () => {},
     reload: async () => {},
-    sessionInfo: () => {
-      throw new Error('sessionInfo is not used by these tests');
-    },
   };
 }
 
@@ -335,7 +334,7 @@ describe('WorkspaceSkillCatalogService', () => {
       [],
       undefined,
       undefined,
-      workspaceDirsStub([], [], Promise.reject(new Error('invalid workspace directories'))),
+      workspaceDirsStub([], Promise.reject(new Error('invalid workspace directories'))),
     );
 
     try {
@@ -358,7 +357,7 @@ describe('WorkspaceSkillCatalogService', () => {
       undefined,
       undefined,
       {
-        ...workspaceDirsStub([], [], Promise.reject(new Error('invalid workspace directories'))),
+        ...workspaceDirsStub([], Promise.reject(new Error('invalid workspace directories'))),
         onDidChange: dirChanges.event,
       },
     );
@@ -486,7 +485,7 @@ describe('WorkspaceSkillCatalogService', () => {
     let additionalDirs: readonly string[] = [];
     const dirs: IProjectDirs = {
       ...workspaceDirsStub(),
-      get sharedAdditionalDirs() {
+      get additionalDirs() {
         return additionalDirs;
       },
       onDidChange: dirChanges.event,
@@ -553,34 +552,6 @@ describe('WorkspaceSkillCatalogService', () => {
 
       expect(catalog.catalog.getSkill('primary-only')).toBeDefined();
       expect(catalog.catalog.getSkill('secondary-only')).toBeDefined();
-    } finally {
-      host.dispose();
-      await rm(base, { recursive: true, force: true });
-    }
-  });
-
-  it('excludes session-only directories from the shared workspace catalog', async () => {
-    const base = await mkdtemp(join(tmpdir(), 'skill-catalog-session-only-'));
-    const primary = join(base, 'primary');
-    const secondary = join(base, 'secondary');
-    await seedCatalogSkill(primary, 'primary-only', 'from primary');
-    await seedCatalogSkill(secondary, 'session-only', 'from session-only');
-    const { host, workspace } = makeHost(
-      new FileSkillDiscovery(stubLog()),
-      workspaceContextStub(primary),
-      [],
-      undefined,
-      undefined,
-      workspaceDirsStub([], [secondary]),
-    );
-
-    try {
-      const catalog = workspace.accessor.get(IProjectSkillCatalog);
-      await catalog.load();
-
-      expect(catalog.catalog.getSkill('primary-only')).toBeDefined();
-      expect(catalog.catalog.getSkill('session-only')).toBeUndefined();
-      expect(watchMockState.calls.map((call) => call.path)).not.toContain(slashPathOf(await realpath(secondary)));
     } finally {
       host.dispose();
       await rm(base, { recursive: true, force: true });
@@ -659,7 +630,7 @@ describe('WorkspaceSkillCatalogService', () => {
     let additionalDirs = [secondary];
     const dirs: IProjectDirs = {
       ...workspaceDirsStub(),
-      get sharedAdditionalDirs() {
+      get additionalDirs() {
         return additionalDirs;
       },
       onDidChange: dirChanges.event,

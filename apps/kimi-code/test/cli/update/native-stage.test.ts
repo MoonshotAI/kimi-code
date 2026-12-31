@@ -113,6 +113,7 @@ function mockCdnFetch(options: MockCdnOptions): typeof fetch {
     tag: `v${version}`,
     platforms: {
       'linux-x64': platformEntry,
+      'win32-x64': platformEntry,
     },
   });
   return vi.fn(async (input: string | URL) => {
@@ -352,6 +353,20 @@ describe('stageNativeUpdate', () => {
     });
     expect(result.staged.manual).toBe(true);
     expect((await readStagedNativeUpdate(exePath))?.manual).toBe(true);
+  });
+
+  it('stages the Windows update under a name ending in .exe so Windows can start it', async () => {
+    const { staged } = await stageNativeUpdate({
+      version: VERSION,
+      exePath,
+      platform: 'win32',
+      arch: 'x64',
+      fetchImpl: mockCdnFetch({ payload: PAYLOAD }),
+    });
+
+    expect(staged.target).toBe('win32-x64');
+    expect(stagedExePath(exePath, staged)).toMatch(/kimi-0\.7\.0\.\d+\.\d+\.\d+\.exe$/);
+    await expect(readFile(stagedExePath(exePath, staged))).resolves.toEqual(PAYLOAD);
   });
 
   it('makes the download executable before publishing it at the staged name', async () => {

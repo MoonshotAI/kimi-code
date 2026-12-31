@@ -1,4 +1,4 @@
-import type { BrowserTabPayload } from '@moonshot-ai/app-client/panel';
+import type { BrowserTabPayload } from '../client/panel';
 import type { BrowserId, BrowserState } from '../../shared/browser';
 
 export function clonedBrowserTabPayload(

@@ -15,7 +15,7 @@ import {
 import { Service } from '#/_base/di/service';
 import { createScopedTestHost, type ScopedTestServices } from '#/_base/di/test';
 import { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
-import { AgentProfileContribution } from '#/app/agentProfileCatalog/agentProfileContribution';
+import { AgentProfileContribution } from '#/features/agentProfile/catalog/agentProfileContribution';
 import { ConfigSectionContribution } from '#/app/config/configSectionContributions';
 import { IFeatureManager } from '#/app/feature/featureManager';
 import { FeatureManagerService } from '#/app/feature/featureManagerService';

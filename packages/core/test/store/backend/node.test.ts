@@ -81,7 +81,7 @@ describe('FileStorageService — error translation', () => {
     await expect(svc.delete('scope', 'missing.json')).resolves.toBeUndefined();
   });
 
-  it.skipIf(isWin)('translates non-ENOENT failures into StorageError(io_failed)', async () => {
+  it('translates non-ENOENT failures into StorageError(io_failed)', async () => {
     const svc = new FileStorageService(dir);
     await mkdir(join(dir, 'scope', 'adir'), { recursive: true });
     await expect(svc.read('scope', 'adir')).rejects.toSatisfy((error: unknown) => {
@@ -97,7 +97,7 @@ describe('FileStorageService — error translation', () => {
     });
   });
 
-  it.skipIf(isWin)('translates write failures into StorageError(io_failed)', async () => {
+  it('translates write failures into StorageError(io_failed)', async () => {
     const svc = new FileStorageService(dir);
     await writeFile(join(dir, 'blocked'), 'x');
     await expect(svc.write('blocked', 'k.json', encoder.encode('{}'))).rejects.toMatchObject({

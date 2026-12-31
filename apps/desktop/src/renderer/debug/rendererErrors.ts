@@ -1,4 +1,4 @@
-import type { TraceRendererError } from '@moonshot-ai/app-client/trace';
+import type { TraceRendererError } from '../client/lib/trace';
 import { track } from '../lib/track';
 import { errorSignature, signatureOf, type ErrorSignature } from '../../shared/error-signature';
 

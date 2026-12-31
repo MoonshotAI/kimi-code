@@ -2,12 +2,12 @@
   "anthropic": {
     "a first turn": [
       {
-        "bytes": 54747,
+        "bytes": 55165,
         "lane": "main",
-        "messageBytes": 393,
+        "messageBytes": 4242,
         "messageCount": 1,
-        "systemBytes": 11222,
-        "toolBytes": 42914,
+        "systemBytes": 7669,
+        "toolBytes": 43036,
         "toolCount": 23
       }
     ]
@@ -15,12 +15,12 @@
   "google-genai": {
     "a first turn": [
       {
-        "bytes": 55357,
+        "bytes": 55733,
         "lane": "main",
-        "messageBytes": 326,
+        "messageBytes": 4133,
         "messageCount": 1,
-        "systemBytes": 11197,
-        "toolBytes": 43061,
+        "systemBytes": 7644,
+        "toolBytes": 43183,
         "toolCount": 23
       }
     ]
@@ -28,103 +28,103 @@
   "kimi": {
     "a compaction and the turn after it": [
       {
-        "bytes": 55336,
+        "bytes": 57552,
         "lane": "main",
-        "messageBytes": 346,
-        "messageCount": 2,
-        "systemBytes": 11190,
-        "toolBytes": 43544,
-        "toolCount": 23
-      },
-      {
-        "bytes": 60113,
-        "lane": "compaction",
-        "messageBytes": 5121,
-        "messageCount": 4,
-        "systemBytes": 11190,
-        "toolBytes": 43544,
-        "toolCount": 23
-      },
-      {
-        "bytes": 58646,
-        "lane": "main",
-        "messageBytes": 3653,
+        "messageBytes": 4201,
         "messageCount": 5,
-        "systemBytes": 11190,
-        "toolBytes": 43544,
-        "toolCount": 23
+        "systemBytes": 7799,
+        "toolBytes": 45268,
+        "toolCount": 24
+      },
+      {
+        "bytes": 62943,
+        "lane": "compaction",
+        "messageBytes": 9591,
+        "messageCount": 7,
+        "systemBytes": 7799,
+        "toolBytes": 45268,
+        "toolCount": 24
+      },
+      {
+        "bytes": 61265,
+        "lane": "main",
+        "messageBytes": 7911,
+        "messageCount": 8,
+        "systemBytes": 7799,
+        "toolBytes": 45268,
+        "toolCount": 24
       }
     ],
     "a first turn": [
       {
-        "bytes": 55323,
+        "bytes": 57539,
         "lane": "main",
-        "messageBytes": 333,
-        "messageCount": 2,
-        "systemBytes": 11190,
-        "toolBytes": 43544,
-        "toolCount": 23
+        "messageBytes": 4188,
+        "messageCount": 5,
+        "systemBytes": 7799,
+        "toolBytes": 45268,
+        "toolCount": 24
       }
     ],
     "a turn that reads a file": [
       {
-        "bytes": 55343,
+        "bytes": 57559,
         "lane": "main",
-        "messageBytes": 352,
-        "messageCount": 2,
-        "systemBytes": 11191,
-        "toolBytes": 43544,
-        "toolCount": 23
+        "messageBytes": 4208,
+        "messageCount": 5,
+        "systemBytes": 7799,
+        "toolBytes": 45268,
+        "toolCount": 24
       },
       {
-        "bytes": 55589,
+        "bytes": 57959,
         "lane": "main",
-        "messageBytes": 596,
-        "messageCount": 4,
-        "systemBytes": 11191,
-        "toolBytes": 43544,
-        "toolCount": 23
+        "messageBytes": 4606,
+        "messageCount": 7,
+        "systemBytes": 7799,
+        "toolBytes": 45268,
+        "toolCount": 24
       }
     ],
     "a turn with a subagent": [
       {
-        "bytes": 55334,
+        "bytes": 57550,
         "lane": "main",
-        "messageBytes": 344,
-        "messageCount": 2,
-        "systemBytes": 11190,
-        "toolBytes": 43544,
-        "toolCount": 23
+        "messageBytes": 4199,
+        "messageCount": 5,
+        "systemBytes": 7799,
+        "toolBytes": 45268,
+        "toolCount": 24
       },
       {
-        "bytes": 38203,
+        "bytes": 40891,
         "lane": "subagent",
-        "messageBytes": 357,
-        "messageCount": 2,
-        "systemBytes": 11498,
-        "toolBytes": 26100,
-        "toolCount": 15
+        "messageBytes": 3522,
+        "messageCount": 5,
+        "systemBytes": 8276,
+        "toolBytes": 28817,
+        "toolCount": 16
       },
       {
-        "bytes": 55931,
+        "bytes": 58301,
         "lane": "main",
-        "messageBytes": 939,
-        "messageCount": 4,
-        "systemBytes": 11190,
-        "toolBytes": 43544,
-        "toolCount": 23
+        "messageBytes": 4948,
+        "messageCount": 7,
+        "systemBytes": 7799,
+        "toolBytes": 45268,
+        "toolCount": 24
       }
     ]
   },
   "openai": {
     "a first turn": [
       {
-        "bytes": 55261,
+        "bytes": 55688,
         "lane": "main",
-        "messageBytes": 333,
-        "messageCount": 2,
-        "systemBytes": 11190,
-        "toolBytes": 43544,
+        "messageBytes": 4188,
+        "messageCount": 5,
+        "systemBytes": 7637,
+        "toolBytes": 43666,
         "toolCount": 23
       }
     ]
@@ -132,12 +132,12 @@
   "openai_responses": {
     "a first turn": [
       {
-        "bytes": 55361,
+        "bytes": 55932,
         "lane": "main",
-        "messageBytes": 429,
-        "messageCount": 2,
-        "systemBytes": 11162,
-        "toolBytes": 43590,
+        "messageBytes": 4428,
+        "messageCount": 5,
+        "systemBytes": 7609,
+        "toolBytes": 43712,
         "toolCount": 23
       }
     ]

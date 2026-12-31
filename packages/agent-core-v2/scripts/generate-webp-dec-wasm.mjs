@@ -9,7 +9,7 @@ const wasmPath = require.resolve('@jsquash/webp/codec/dec/webp_dec.wasm');
 const version = require('@jsquash/webp/package.json').version;
 const wasm = readFileSync(wasmPath);
 
-const target = resolve(packageRoot, 'src/agent/media/webp-dec-wasm.ts');
+const target = resolve(packageRoot, 'src/features/media/webp-dec-wasm.ts');
 writeFileSync(
   target,
   `// GENERATED FILE — do not edit by hand.

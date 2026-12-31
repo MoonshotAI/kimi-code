@@ -1,4 +1,4 @@
-import { agent, askUserQuestion, bash, batch, edit, held, read, say, waitFor, write } from '@moonshot-ai/testkit/model';
+import { agent, askUserQuestion, bash, batch, edit, held, read, say, taskOutput, write } from '@moonshot-ai/testkit/model';
 
 import { expect, selfTest, selfTestCase, type ScenarioContext } from '../support/scenario';
 
@@ -14,18 +14,10 @@ const GATED_BUILD = "printf 'rea%s\\n' dy; while [ ! -f gate.txt ]; do sleep 0.1
 const LONG_BUILD = "printf 'rea%s\\n' dy; sleep 300";
 const TWO_WAITS = [
   bash({ command: GATED_BUILD, description: 'Run the slow build', run_in_background: true }),
-  waitFor({ timeout: 1 }),
-  waitFor({ timeout: 90 }),
+  taskOutput({ timeout: 1 }),
+  taskOutput({ timeout: 90 }),
   held('reported', say('The build finished.')),
 ] as const;
-const WAIT_FOR_CONFIG = {
-  extra: {
-    experimental: {
-      cli: { wait_for: true },
-      desktop: { wait_for: true },
-    },
-  },
-} as const;
 const ONLY_OVER_ACP = {
   tui: 'This case waits for the usage updates that only an ACP editor receives; the case before it covers the other surfaces.',
   desktop: 'This case waits for the usage updates that only an ACP editor receives; the case before it covers the other surfaces.',
@@ -33,7 +25,7 @@ const ONLY_OVER_ACP = {
 };
 const FINISHED_WAIT_ON_ACP =
   'When the wait sees its task finish, the agent ends the turn and answers in a turn it starts on its own; an ACP editor sees no start of that turn, so the steps cannot wait for its reply.';
-const NO_STEER_ON_ACP = 'ACP has no way to send a message while a turn runs, so nothing can interrupt the wait there.';
+const NO_TASK_STOP_ON_ACP = 'The background command outlives the turn, and the editor has no way to stop it before the scenario ends.';
 const QUESTION = 'Which database should we use?';
 const ASK = askUserQuestion({ questions: [{ question: QUESTION, header: 'Database', options: [{ label: 'Postgres' }, { label: 'SQLite' }], multi_select: false }] });
 const DISMISSED_WITHOUT_QUESTION_ON_TUI = 'The terminal UI shows a dismissed question only as dismissed, without the question it asked.';
@@ -44,66 +36,67 @@ const COUNT = { prompt: 'Count the workspace files and report the number', descr
 type WaitObserver = Pick<ScenarioContext<'tui' | 'desktop' | 'web' | 'acp'>['product'], 'expectTool'>;
 
 async function checkPendingWait(product: WaitObserver): Promise<void> {
-  await product.expectTool({ name: 'WaitFor', status: 'done', outcome: 'timed out' });
-  await product.expectTool({ name: 'WaitFor', status: 'running' });
-  await expect(product.expectTool({ name: 'WaitFor', status: 'done', outcome: 'interrupted' })).rejects.toMatchObject({
+  await product.expectTool({ name: 'TaskOutput', status: 'done', outcome: 'timed out' });
+  await product.expectTool({ name: 'TaskOutput', status: 'running' });
+  await expect(product.expectTool({ name: 'TaskOutput', status: 'done', outcome: 'interrupted' })).rejects.toMatchObject({
     cause: {
       name: 'WaitTimeoutError',
-      message: expect.stringMatching(/^Timed out after \d+ ms waiting for the tool WaitFor that ended interrupted \(last value: undefined\)$/),
+      message: expect.stringMatching(/^Timed out after \d+ ms waiting for the tool TaskOutput that ended interrupted \(last value: undefined\)$/),
     },
   });
-  await product.expectTool({ name: 'WaitFor', status: 'running' });
+  await product.expectTool({ name: 'TaskOutput', status: 'running' });
 }
 
 async function checkFinishedWait(product: WaitObserver): Promise<void> {
-  await product.expectTool({ name: 'WaitFor', status: 'done', outcome: 'finished' });
-  await expect(product.expectTool({ name: 'WaitFor', status: 'done', outcome: 'interrupted' })).rejects.toThrow(
-    /^expectTool\(\) did not find WaitFor that ended interrupted\. The turn ended/,
+  await product.expectTool({ name: 'TaskOutput', status: 'done', outcome: 'finished' });
+  await expect(product.expectTool({ name: 'TaskOutput', status: 'done', outcome: 'interrupted' })).rejects.toThrow(
+    /^expectTool\(\) did not find TaskOutput that ended interrupted\. The turn ended/,
   );
-  await expect(product.expectTool({ name: 'WaitFor', status: 'running' })).rejects.toThrow(
-    /^expectTool\(\) did not find WaitFor still waiting\. The turn ended/,
+  await expect(product.expectTool({ name: 'TaskOutput', status: 'running' })).rejects.toThrow(
+    /^expectTool\(\) did not find TaskOutput still waiting\. The turn ended/,
   );
 }
 
 selfTest('expectTool', {
   positive: {
-    'finds a wait that timed out, then one that saw its task finish': selfTestCase({ config: WAIT_FOR_CONFIG, except: { acp: FINISHED_WAIT_ON_ACP } }, async ({ product, model, workspace }) => {
+    'finds a wait that timed out, then one that saw its task finish': selfTestCase({ except: { acp: FINISHED_WAIT_ON_ACP } }, async ({ product, model, workspace }) => {
       model.script(...TWO_WAITS);
       await product.send('Run the slow build and wait for it.');
       await product.approve();
-      await product.expectTool({ name: 'WaitFor', status: 'done', outcome: 'timed out' });
-      await product.expectTool({ name: 'WaitFor', status: 'running' });
+      await product.expectTool({ name: 'TaskOutput', status: 'done', outcome: 'timed out' });
+      await product.expectTool({ name: 'TaskOutput', status: 'running' });
       await workspace.write('gate.txt', '');
       await model.hold('reported').reached();
       model.hold('reported').release();
       await product.waitIdle();
       await product.expectReply('The build finished.');
-      await product.expectTool({ name: 'WaitFor', status: 'done', outcome: 'finished' });
+      await product.expectTool({ name: 'TaskOutput', status: 'done', outcome: 'finished' });
     }),
-    'finds a wait that timed out, then one that saw its task finish, over ACP': selfTestCase({ config: WAIT_FOR_CONFIG, except: ONLY_OVER_ACP }, async ({ product, model, workspace }) => {
+    'finds a wait that timed out, then one that saw its task finish, over ACP': selfTestCase({ except: ONLY_OVER_ACP }, async ({ product, model, workspace }) => {
       model.script(...TWO_WAITS);
       await product.send('Run the slow build and wait for it.');
       await product.approve();
-      await product.expectTool({ name: 'WaitFor', status: 'done', outcome: 'timed out' });
-      await product.expectTool({ name: 'WaitFor', status: 'running' });
+      await product.expectTool({ name: 'TaskOutput', status: 'done', outcome: 'timed out' });
+      await product.expectTool({ name: 'TaskOutput', status: 'running' });
       await workspace.write('gate.txt', '');
       await model.hold('reported').reached();
       model.hold('reported').release();
       await product.waitForUsageUpdates(2);
-      await product.expectTool({ name: 'WaitFor', status: 'done', outcome: 'finished' });
+      await product.expectTool({ name: 'TaskOutput', status: 'done', outcome: 'finished' });
       await product.expectTranscript('The build finished.');
     }),
-    'finds a wait that new input interrupted, before the message that interrupted it': selfTestCase({ config: WAIT_FOR_CONFIG, except: { acp: NO_STEER_ON_ACP } }, async ({ product, model }) => {
-      model.script(bash({ command: LONG_BUILD, description: 'Run the long build', run_in_background: true }), waitFor({ timeout: 90 }), say('Looking at the logs.'));
+    'finds a wait that new input interrupted, before the message that interrupted it': selfTestCase({ except: { acp: NO_TASK_STOP_ON_ACP } }, async ({ product, model }) => {
+      model.script(bash({ command: LONG_BUILD, description: 'Run the long build', run_in_background: true }), taskOutput({ timeout: 90 }), say('Looking at the logs.'));
       await product.send('Run the long build and wait for it.');
       await product.approve();
-      await product.expectTool({ name: 'WaitFor', status: 'running' });
+      await product.expectTool({ name: 'TaskOutput', status: 'running' });
       await product.steer('Look at the logs instead.');
       await product.waitIdle();
       await product.expectReply('Looking at the logs.');
-      await product.expectTool({ name: 'WaitFor', status: 'done', outcome: 'interrupted' });
+      await product.expectTool({ name: 'TaskOutput', status: 'done', outcome: 'interrupted' });
     }),
     'finds a completed edit by name, target and status': {
+      outsideGit: 'An edit asks here on every system.',
       workspace: { 'b.txt': 'old\n' },
       run: async ({ product, model, workspace }) => {
         model.script(edit({ path: 'b.txt', old_string: 'old', new_string: 'new' }), say('Edited b.txt.'));
@@ -177,6 +170,7 @@ selfTest('expectTool', {
       },
     },
     'finds a write whose file a later step of the same turn changed again': {
+      outsideGit: 'An edit asks here on every system.',
       run: async ({ product, model, workspace }) => {
         model.script(write({ path: 'b.txt', content: 'one\n' }), bash('echo two >> b.txt'), say('Wrote b.txt twice.'));
         await product.send('Write one into b.txt, then append two with a shell command.');
@@ -206,6 +200,19 @@ selfTest('expectTool', {
         await product.waitIdle();
         await product.expectTool({ name: 'Bash', target: 'sleep 20', status: 'failed' });
         expect(model.requests('main')).toHaveLength(1);
+      },
+    },
+    'counts a stopped command in a group as stopped, not failed': {
+      run: async ({ product, model }) => {
+        model.script(bash(PRINT_READY), bash(PRINT_TWO_LINES_THEN_WAIT));
+        await product.send('Run a quick command, then a slow one.');
+        await product.approve();
+        await product.approve();
+        await product.expectTool({ name: 'Bash', target: PRINT_TWO_LINES_THEN_WAIT, status: 'running', output: 'ready' });
+        await product.stop();
+        await product.waitIdle();
+        await product.expectTool({ name: 'Bash', target: PRINT_TWO_LINES_THEN_WAIT, status: 'failed' });
+        await product.expectTool({ name: 'Bash', target: PRINT_READY, status: 'done' });
       },
     },
     'finds what a finished command printed, and finds the command again without asking for its output': {
@@ -255,7 +262,7 @@ selfTest('expectTool', {
     },
   },
   negative: {
-    'fails when the wait is over, or ended in another way': selfTestCase({ config: WAIT_FOR_CONFIG, except: { acp: FINISHED_WAIT_ON_ACP } }, async ({ product, model, workspace }) => {
+    'fails when the wait is over, or ended in another way': selfTestCase({ except: { acp: FINISHED_WAIT_ON_ACP } }, async ({ product, model, workspace }) => {
       model.script(...TWO_WAITS);
       await product.send('Run the slow build and wait for it.');
       await product.approve();
@@ -267,7 +274,7 @@ selfTest('expectTool', {
       await product.expectReply('The build finished.');
       await checkFinishedWait(product);
     }),
-    'fails when the wait is over, or ended in another way, over ACP': selfTestCase({ config: WAIT_FOR_CONFIG, except: ONLY_OVER_ACP }, async ({ product, model, workspace }) => {
+    'fails when the wait is over, or ended in another way, over ACP': selfTestCase({ except: ONLY_OVER_ACP }, async ({ product, model, workspace }) => {
       model.script(...TWO_WAITS);
       await product.send('Run the slow build and wait for it.');
       await product.approve();
@@ -424,6 +431,7 @@ selfTest('expectTool', {
       },
     },
     'fails when the tool failed but the scenario expects it done': {
+      outsideGit: 'An edit asks here on every system.',
       workspace: { 'b.txt': 'old\n' },
       run: async ({ product, model }) => {
         model.script(edit({ path: 'b.txt', old_string: 'missing', new_string: 'new' }), say('The edit failed.'));
@@ -436,6 +444,7 @@ selfTest('expectTool', {
       },
     },
     'fails when the target or the tool name is wrong': {
+      outsideGit: 'An edit asks here on every system.',
       workspace: { 'b.txt': 'old\n' },
       run: async ({ product, model, workspace }) => {
         model.script(edit({ path: 'b.txt', old_string: 'old', new_string: 'new' }), say('Edited b.txt.'));
@@ -516,6 +525,7 @@ selfTest('expectTool', {
       },
     },
     'fails when the tool was rejected but the scenario expects it done or failed': {
+      outsideGit: 'An edit asks here on every system.',
       workspace: { 'b.txt': 'old\n' },
       run: async ({ product, model }) => {
         model.script(edit({ path: 'b.txt', old_string: 'old', new_string: 'new' }), say('I left b.txt alone.'));

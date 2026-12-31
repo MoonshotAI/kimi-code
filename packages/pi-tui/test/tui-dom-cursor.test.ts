@@ -4,9 +4,12 @@ import { Editor } from "../src/components/editor.ts";
 import { ScrollView } from "../src/components/scroll-view.ts";
 import { Text } from "../src/components/text.ts";
 import { VStack } from "../src/components/v-stack.ts";
+import { AnsiComponentElement } from "../src/dom/ansi-component-element.ts";
+import { Dialog } from "../src/dom/dialog.ts";
+import { CURSOR_MARKER } from "../src/tui.ts";
 import { TuiAltScreen } from "../src/tui-alt-screen.ts";
 import { TuiDomScreen } from "../src/tui-dom-screen.ts";
-import { RecordingTerminal } from "./test-tui.ts";
+import { RecordingTerminal, TestTui } from "./test-tui.ts";
 import { defaultEditorTheme } from "./test-themes.ts";
 
 const COLUMNS = 30;
@@ -88,5 +91,25 @@ describe("TuiDomScreen cursor and blank cells", () => {
 			const withBackground = blanks.filter(({ x, y }) => shown.terminal.getCell(x, y).bgMode !== 0);
 			assert.deepStrictEqual(withBackground, [], `${host}: blank cells with a background`);
 		}
+	});
+
+	it("forwards CURSOR_MARKER from top-layer AnsiComponentElement leaves to the hardware cursor", async () => {
+		const tui = new TestTui(30, 8);
+		await tui.start();
+		const dialog = new Dialog();
+		Object.assign(dialog.style, { width: 16, height: 3 });
+		dialog.append(
+			new AnsiComponentElement({
+				render: () => [`ab${CURSOR_MARKER}cd`],
+				invalidate: () => {},
+			}),
+		);
+		tui.host.document.root.append(dialog);
+		dialog.showModal();
+		await tui.draw();
+
+		const rect = dialog.getBoundingClientRect();
+		assert.deepStrictEqual(tui.terminal.getCursorPosition(), { x: rect.x + 2, y: rect.y });
+		tui.stop();
 	});
 });

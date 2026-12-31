@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { Session, WorkspaceGroup } from '../../types';
-import { Icon } from '@moonshot-ai/app-ui';
+import { Icon } from '../../ui';
 import MobileSessionRow from './MobileSessionRow.vue';
 
 const props = withDefaults(
@@ -12,14 +12,10 @@ const props = withDefaults(
     displayLimit: number;
     activeId?: string;
     collapsed?: boolean;
-    attentionBySession?: Record<string, number>;
-    unreadBySession?: Record<string, boolean>;
   }>(),
   {
     activeId: '',
     collapsed: false,
-    attentionBySession: () => ({}),
-    unreadBySession: () => ({}),
   },
 );
 
@@ -94,8 +90,6 @@ const canCollapse = computed(() => props.displayLimit > props.group.initialCount
         :session="s"
         :active="s.id === activeId"
         :show-project="false"
-        :attention-count="attentionBySession[s.id] ?? 0"
-        :unread="unreadBySession[s.id] ?? false"
         @select="(id) => emit('select', id)"
         @menu="(s) => emit('sessionMenu', s)"
       />

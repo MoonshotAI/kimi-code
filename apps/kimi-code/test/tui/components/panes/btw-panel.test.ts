@@ -207,4 +207,115 @@ describe('BtwPanelComponent', () => {
       ui.stop();
     }
   });
+
+  it('truncates long file paths cleanly and folds excess tool calls within narrow 80x24 bounds', () => {
+    const panel = makePanel({ terminalRows: () => 24 });
+    panel.submit('inspect deep module');
+    panel.setToolCalls([
+      {
+        toolCallId: 'tc-1',
+        toolName: 'Glob',
+        summary: '"**/*.ts" in packages/agent-core-v2',
+        summaryKeep: 'head',
+        chip: '14 files',
+        status: 'done',
+      },
+      {
+        toolCallId: 'tc-2',
+        toolName: 'Grep',
+        summary: '"BTW_READONLY_TOOLS"',
+        summaryKeep: 'head',
+        chip: '2 matches in 1 file',
+        status: 'done',
+      },
+      {
+        toolCallId: 'tc-3',
+        toolName: 'Read',
+        summary: 'packages/agent-core-v2/src/features/btw/btw.ts',
+        summaryKeep: 'tail',
+        chip: '34 lines',
+        status: 'done',
+      },
+      {
+        toolCallId: 'tc-4',
+        toolName: 'Read',
+        summary: 'apps/kimi-code/src/tui/controllers/subagent-event-handler.ts',
+        summaryKeep: 'tail',
+        chip: '205 lines',
+        status: 'done',
+      },
+      {
+        toolCallId: 'tc-5',
+        toolName: 'Read',
+        summary:
+          'packages/agent-core-v2/src/features/btw/services/deeply/nested/sessionBtwExecutionGuardService.ts',
+        summaryKeep: 'tail',
+        status: 'running',
+      },
+    ]);
+
+    const rendered = panel.render(80).map(strip);
+    expect(rendered.length).toBeLessThanOrEqual(8);
+    for (const line of rendered) {
+      expect(line.length).toBeLessThanOrEqual(80);
+    }
+    const joined = rendered.join('\n');
+    expect(joined).not.toContain('Waiting for answer…');
+    expect(joined).toContain('+2 earlier tool calls');
+    expect(joined).toContain('✓ Read');
+    expect(joined).toContain('● Read');
+    expect(joined).toContain('sessionBtwExecutionGuardService.ts…');
+  });
+
+  it('shows post-tool thinking only after running tools finish and collapses to a single-line trail once answer streams', () => {
+    const panel = makePanel({ terminalRows: () => 24 });
+    panel.submit('where are events routed?');
+    panel.appendThinking('initial step thinking before tools');
+    panel.setToolCalls([
+      {
+        toolCallId: 'tc-1',
+        toolName: 'Read',
+        summary: 'apps/kimi-code/src/tui/controllers/btw-panel.ts',
+        summaryKeep: 'tail',
+        status: 'running',
+      },
+    ]);
+
+    const whileRunning = panel.render(80).map(strip).join('\n');
+    expect(whileRunning).toContain('● Read apps/kimi-code/src/tui/controllers/btw-panel.ts…');
+    expect(whileRunning).not.toContain('initial step thinking');
+
+    panel.setToolCalls([
+      {
+        toolCallId: 'tc-1',
+        toolName: 'Read',
+        summary: 'apps/kimi-code/src/tui/controllers/btw-panel.ts',
+        summaryKeep: 'tail',
+        chip: '120 lines',
+        status: 'done',
+      },
+      {
+        toolCallId: 'tc-2',
+        toolName: 'Read',
+        summary: 'apps/kimi-code/src/tui/components/panes/btw-panel.ts',
+        summaryKeep: 'tail',
+        chip: '98 lines',
+        status: 'done',
+      },
+    ]);
+    panel.appendThinking('synthesizing final explanation');
+
+    const postToolThinking = panel.render(80).map(strip).join('\n');
+    expect(postToolThinking).toContain('✓ Read apps/kimi-code/src/tui/controllers/btw-panel.ts');
+    expect(postToolThinking).toContain('synthesizing final explanation');
+
+    panel.appendAnswer('Events route through `BtwPanelController.routeEvent`.');
+    panel.markDone();
+
+    const finalLines = panel.render(80).map(strip);
+    const finalJoined = finalLines.join('\n');
+    expect(finalJoined).not.toContain('synthesizing final explanation');
+    expect(finalJoined).toContain('✓ Read controllers/btw-panel.ts, panes/btw-panel.ts');
+    expect(finalJoined).toContain('Events route through BtwPanelController.routeEvent.');
+  });
 });

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
+import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
 
-vi.mock('@moonshot-ai/app-markdown', () => ({
+vi.mock('../../src/renderer/markdown', () => ({
   Markdown: defineComponent({ render: () => h('div') }),
   HistoryImageCacheKey: Symbol('HistoryImageCache'),
   createHistoryImageCache: () => ({}),
@@ -18,12 +18,12 @@ afterEach(async () => {
   app?.unmount();
   app = null;
   document.body.innerHTML = '';
-  const { useInlineSlashTrigger } = await import('@moonshot-ai/app-client/composables');
+  const { useInlineSlashTrigger } = await import('../../src/renderer/client/composables');
   useInlineSlashTrigger().setInlineSlashTrigger(true);
   localStorage.clear();
-  const { configStore } = await import('@moonshot-ai/app-client/stores');
+  const { configStore } = await import('../../src/renderer/client/stores');
   configStore().resetConfig();
-  const { resetClientApi, resetKimiClientDeps } = await import('@moonshot-ai/app-client/client');
+  const { resetClientApi, resetKimiClientDeps } = await import('../../src/renderer/client/client');
   resetClientApi();
   resetKimiClientDeps();
 });
@@ -32,13 +32,13 @@ async function flush(): Promise<void> {
   for (let i = 0; i < 6; i++) await nextTick();
 }
 
-async function mountSettings() {
+async function mountSettings(options?: { config?: import('../../src/renderer/core/api/types').AppConfig | null; onUpdateConfig?: (patch: unknown) => void }) {
   vi.stubGlobal('kimiDesktop', undefined);
-  const { IconResolverKey } = await import('@moonshot-ai/app-ui');
-  const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
-  const { initClientApi, setKimiClientDeps, startKimiClient } = await import('@moonshot-ai/app-client/client');
-  const { clientPinia } = await import('@moonshot-ai/app-client/stores');
-  const { default: i18n } = await import('../../src/renderer/i18n');
+  const { IconResolverKey } = await import('../../src/renderer/ui');
+  const { KimiI18nKey } = await import('../../src/renderer/i18n');
+  const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
+  const { clientPinia } = await import('../../src/renderer/client/stores');
+  const { default: i18n } = await import('../../src/renderer/locale');
   const { default: SettingsDialog } = await import(
     '../../src/renderer/components/settings/SettingsDialog.vue'
   );
@@ -56,7 +56,9 @@ async function mountSettings() {
         fontScale: 'medium',
         notify: false,
         notifySound: false,
+        config: options?.config ?? null,
         onFetchUsage: async () => ({ kind: 'error' }) as never,
+        ...(options?.onUpdateConfig === undefined ? {} : { onUpdateConfig: options.onUpdateConfig }),
       }),
   });
   app.use(i18n);
@@ -69,7 +71,7 @@ async function mountSettings() {
 
 describe('SettingsDialog Composer inline slash switch', () => {
   async function openComposerSection(): Promise<HTMLElement> {
-    const { default: i18n } = await import('../../src/renderer/i18n');
+    const { default: i18n } = await import('../../src/renderer/locale');
     const agentLabel = i18n.global.t('settings.tabs.agent');
     const agentTab = [...document.querySelectorAll<HTMLButtonElement>('button.tab')].find((btn) =>
       btn.textContent?.includes(agentLabel),
@@ -79,8 +81,8 @@ describe('SettingsDialog Composer inline slash switch', () => {
     const panel = [...document.querySelectorAll<HTMLElement>('section.panel')].find(
       (el) => el.style.display !== 'none',
     )!;
-    const section = [...panel.querySelectorAll<HTMLElement>('section.sec')].find((sec) =>
-      sec.querySelector('.sec-title')?.textContent?.includes('输入框'),
+    const section = [...panel.querySelectorAll<HTMLElement>('section')].find((sec) =>
+      [...sec.querySelectorAll('h3')].some((heading) => heading.textContent?.includes('输入框')),
     )!;
     expect(section).toBeDefined();
     return section;
@@ -115,4 +117,32 @@ describe('SettingsDialog Composer inline slash switch', () => {
     expect(remountedSwitch.getAttribute('aria-checked')).toBe('true');
     expect(localStorage.getItem(KEY)).toBe('1');
   }, 60_000);
+
+  it('toggles prompt prediction under Agent -> Composer and emits promptPrediction config patches', async () => {
+    const onUpdateConfig = vi.fn();
+    await mountSettings({ config: { providers: {} }, onUpdateConfig });
+    const composerSection = await openComposerSection();
+    const switchButton = () => composerSection.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="提示词预测"]',
+    )!;
+    expect(switchButton().getAttribute('aria-checked')).toBe('true');
+    expect(composerSection.textContent).toContain('回合结束且会话空闲时预测下一条提示词');
+
+    switchButton().click();
+    await flush();
+    expect(onUpdateConfig).toHaveBeenCalledWith({ promptPrediction: { enabled: false } });
+
+    app?.unmount();
+    app = null;
+    onUpdateConfig.mockClear();
+    await mountSettings({ config: { providers: {}, promptPrediction: { enabled: false } }, onUpdateConfig });
+    const disabledSection = await openComposerSection();
+    const disabledSwitch = disabledSection.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="提示词预测"]',
+    )!;
+    expect(disabledSwitch.getAttribute('aria-checked')).toBe('false');
+    disabledSwitch.click();
+    await flush();
+    expect(onUpdateConfig).toHaveBeenCalledWith({ promptPrediction: { enabled: true } });
+  });
 });

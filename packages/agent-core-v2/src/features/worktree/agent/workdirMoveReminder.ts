@@ -7,7 +7,7 @@ import type {
   ProjectAgentsMdBelief,
   WorkdirMoveBaseline,
 } from '#/agent/environmentBinding/environmentBindingOps';
-import { AGENTS_MD_PLAIN_NAMES } from '#/agent/profile/context';
+import { AGENTS_MD_PLAIN_NAMES } from '#/features/agentProfile/agent/context';
 
 import type { WorkdirMovedDisclosure } from './workdirMove';
 import type { WorkdirMoveState } from './workdirMoveOps';

@@ -12,16 +12,17 @@ import {
   stripComments,
 } from './ui-colors.mjs';
 
-const VUE_FILE = 'packages/app-components/src/chat/Example.vue';
-const CSS_FILE = 'packages/app-components/src/chat/example.css';
+const VUE_FILE = 'apps/desktop/src/renderer/features/chat/Example.vue';
+const CSS_FILE = 'apps/desktop/src/renderer/features/chat/example.css';
 
 await test('isCheckedFile covers renderer, shared UI packages and tests, skipping unrelated packages', () => {
   assert.equal(isCheckedFile(VUE_FILE), true);
   assert.equal(isCheckedFile(CSS_FILE), true);
-  assert.equal(isCheckedFile('packages/app-ui/src/style.css'), true);
+  assert.equal(isCheckedFile('apps/desktop/src/renderer/ui/style.css'), true);
   assert.equal(isCheckedFile('apps/desktop/src/renderer/screenshot/editor.ts'), true);
   assert.equal(isCheckedFile('apps/desktop/tests/renderer/screenshot-editor.browser.ts'), true);
-  assert.equal(isCheckedFile('packages/app-ui/src/icons/logo.svg'), true);
+  assert.equal(isCheckedFile('apps/desktop/tests/renderer/features/linkCard.test.ts'), false);
+  assert.equal(isCheckedFile('apps/desktop/src/renderer/ui/icons/logo.svg'), true);
   assert.equal(isCheckedFile('packages/agent-core-v2/src/loop.ts'), false);
   assert.equal(isCheckedFile('scripts/checks/ui-colors.test.mjs'), false);
 });
@@ -78,7 +79,7 @@ await test('nearby colors are not flagged as banned', () => {
 });
 
 await test('undefined and dynamically concatenated color tokens are rejected', () => {
-  const defined = collectDefinedTokens([{ file: 'packages/app-ui/src/style.css', text: ':root { --color-danger: #c0392b; --star: #eab308; }' }]);
+  const defined = collectDefinedTokens([{ file: 'apps/desktop/src/renderer/ui/style.css', text: ':root { --color-danger: #c0392b; --star: #eab308; }' }]);
   const ok = findTokenReferenceViolations('.a { color: var(--color-danger); border-color: var( --star ); }', CSS_FILE, defined);
   assert.equal(ok.length, 0);
   const bad = findTokenReferenceViolations(

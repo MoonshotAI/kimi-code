@@ -7,6 +7,7 @@ import type {
   TelemetryEvent,
   TelemetryIdentity,
   TelemetryPrimitive,
+  TelemetrySendOptions,
   TelemetryTransport,
   TelemetryRegionResolution,
 } from './types';
@@ -122,15 +123,15 @@ export class EventSink {
     this.buffer = [];
   }
 
-  async flush(signal?: AbortSignal): Promise<void> {
+  async flush(options: TelemetrySendOptions = {}): Promise<void> {
     await this.refreshIdentity();
     if (this.buffer.length === 0) return;
     const events = this.buffer;
     this.buffer = [];
     try {
-      await this.transport.send(events, signal);
+      await this.transport.send(events, options);
     } catch (error) {
-      if (!isSendAborted(error, signal)) this.buffer = [...events, ...this.buffer];
+      if (!isSendAborted(error, options.signal)) this.buffer = [...events, ...this.buffer];
       throw error;
     }
   }

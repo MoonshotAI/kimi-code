@@ -105,7 +105,7 @@ test('streams foreground Bash output with contiguous offsets while the child wri
   }
 });
 
-test.skipIf(process.platform === 'win32')('keeps a background command alive past 16 MiB of output and reads its log from disk', async ({ agent, model }) => {
+test('keeps a background command alive past 16 MiB of output and reads its log from disk', async ({ agent, model }) => {
   const probeFile = join(agent.workDir, 'bg.json');
   const script =
     'const fs=require("node:fs");' +
@@ -156,7 +156,7 @@ test.skipIf(process.platform === 'win32')('keeps a background command alive past
   }
 });
 
-test.skipIf(process.platform === 'win32')('moves a timed-out foreground command to the background without pipe errors', async ({ agent, model }) => {
+test('moves a timed-out foreground command to the background without pipe errors', async ({ agent, model }) => {
   const probeFile = join(agent.workDir, 'detach.json');
   const script =
     'const fs=require("node:fs");' +

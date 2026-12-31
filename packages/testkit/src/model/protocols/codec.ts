@@ -1,5 +1,6 @@
 import { TestkitError } from '#/errors';
-import type { AcceptanceInput } from '#/model/acceptance/shared';
+import type { AcceptanceInput, Rejection } from '#/model/acceptance/shared';
+import type { KimiAnswerStyle } from '#/model/kimi-answers';
 import type { PromptPrefix } from '#/model/prompt-cache';
 import type { ErrorSpec, ProtocolName, ReplyStep, RequestView, ToolCallSpec } from '#/model/types';
 
@@ -14,6 +15,8 @@ export interface EncodeContext {
   readonly responseId: string;
   readonly model: string;
   readonly usage: ResolvedUsage | null;
+  readonly asServed?: boolean;
+  readonly kimi?: KimiAnswerStyle;
   callId(callIndex: number, call: ToolCallSpec): string;
 }
 
@@ -39,7 +42,7 @@ export interface ProtocolCodec {
   readonly name: ProtocolName;
   matches(path: string): boolean;
   parseRequest(body: unknown, path: string): RequestView;
-  requestProblems(input: AcceptanceInput): string[];
+  rejections(input: AcceptanceInput): Rejection[];
   promptPrefix(body: unknown, path: string): PromptPrefix;
   encodeStream(step: ReplyStep, context: EncodeContext): StreamEncoding;
   encodeStreamError(error: ErrorSpec): string;

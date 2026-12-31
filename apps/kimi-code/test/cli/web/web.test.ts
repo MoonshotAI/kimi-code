@@ -1,4 +1,6 @@
-import { lstatSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { link } from 'node:fs/promises';
+import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -13,11 +15,13 @@ import { HOST_API_LEVEL, HOST_PROTOCOL_VERSION } from '@moonshot-ai/kap-server';
 
 import { registerWebCommand } from '#/cli/sub/web';
 import {
+  connectDaemonSocket,
   daemonSocketPath,
   ensureDaemon,
   type DaemonConnection,
   type EnsureDaemonDeps,
 } from '#/cli/sub/web/ensure-daemon';
+import { loadWindowsIpcKey, windowsCommandLine } from '#/cli/sub/web/windows-daemon';
 import type { LegacyKillDeps } from '#/cli/sub/web/legacy-kill';
 import type {
   RemoteControlCloseReason,
@@ -30,6 +34,11 @@ import { darkColors } from '#/tui/theme/colors';
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>();
   return { ...actual, spawn: vi.fn() };
+});
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...actual, link: vi.fn(actual.link) };
 });
 
 function stripAnsi(text: string): string {
@@ -95,7 +104,12 @@ describe('kimi web', () => {
       const line = String(write.mock.calls.at(-1)?.[0]);
       expect(line.startsWith('__KIMI_ENSURE_DAEMON__')).toBe(true);
       const payload = JSON.parse(line.slice('__KIMI_ENSURE_DAEMON__'.length)) as Record<string, unknown>;
-      expect(payload).toEqual({ protocol: HOST_PROTOCOL_VERSION, api_level: HOST_API_LEVEL, version: expect.any(String) });
+      expect(payload).toEqual({
+        protocol: HOST_PROTOCOL_VERSION,
+        api_level: HOST_API_LEVEL,
+        version: expect.any(String),
+        ...(process.platform === 'win32' ? { windows_ipc: true } : {}),
+      });
     } finally {
       write.mockRestore();
     }
@@ -463,6 +477,65 @@ describe('`kimi web` opens the browser', () => {
         { startServerForeground: runner, openUrl: vi.fn(), stdout, stderr },
       ),
     ).rejects.toThrow('--remote-control requires a loopback host.');
+  });
+
+  it('rejects Remote Control without a token check, so nobody can drive the machine unauthenticated', async () => {
+    const { handleWebCommand } = await import('#/cli/sub/web/run');
+    const { runner, calls } = makeRunner();
+    const { stdout, stderr } = makeIo();
+
+    await expect(
+      handleWebCommand(
+        { remoteControl: true, dangerousBypassAuth: true, open: false },
+        { startServerForeground: runner, openUrl: vi.fn(), stdout, stderr },
+      ),
+    ).rejects.toThrow('--remote-control cannot be combined with --dangerous-bypass-auth.');
+    expect(calls.options).toBeUndefined();
+  });
+
+  it('prints the relay status after the link even when it arrives first, and stops when the relay lock cannot be released', async () => {
+    const { handleWebCommand } = await import('#/cli/sub/web/run');
+    const home = mkdtempSync(join(tmpdir(), 'kimi-web-rc-'));
+    vi.stubEnv('KIMI_CODE_HOME', home);
+    const { stdout, readStdout } = makeIo();
+    const stderr = makeIo();
+    const requestShutdown = vi.fn();
+    const url = 'https://example.test/devices/device-1/?rc=1&from=kimi_code_cli';
+
+    try {
+      await handleWebCommand(
+        { remoteControl: true, open: false },
+        {
+          startServerForeground: async (_options, hooks) => {
+            await hooks?.onReady?.('http://127.0.0.1:58627', { requestShutdown });
+            return undefined as never;
+          },
+          startRemoteControl: async (options) => {
+            options.onStatus?.('relay_connected');
+            return {
+              deviceId: 'device-1',
+              deviceName: 'example-device',
+              url,
+              relayOrigin: 'https://example.test',
+              closed: Promise.reject(new Error('lock file is read-only')),
+              close: async () => {},
+            };
+          },
+          resolveToken: () => 'tok',
+          openUrl: vi.fn(),
+          stdout,
+          stderr: stderr.stdout,
+        },
+      );
+
+      const plain = stripAnsi(readStdout());
+      expect(plain).toMatch(/Connected to relay, waiting for remote devices…\n$/);
+      expect(plain.indexOf('Connected to relay')).toBeGreaterThan(plain.indexOf('device-1'));
+      expect(requestShutdown).toHaveBeenCalledExactlyOnceWith('remote_control_closed');
+      expect(stderr.readStdout()).toBe('Remote Control lock release failed: lock file is read-only\n');
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   it('requests foreground shutdown when the relay takes the device offline', async () => {
@@ -1145,6 +1218,7 @@ describe('`kimi server ensure-daemon`', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     rmSync(homeDir, { recursive: true, force: true });
   });
 
@@ -1203,6 +1277,34 @@ describe('`kimi server ensure-daemon`', () => {
     );
   });
 
+  it('does not report a different version that won a concurrent startup as its own', async () => {
+    const close = vi.fn();
+    const deps = makeDeps({
+      connectSocket: vi.fn().mockResolvedValueOnce(undefined).mockResolvedValue(connection({ version: '0.9.0', close })),
+    });
+
+    await expect(ensureDaemon(deps)).rejects.toMatchObject({ code: 'version_mismatch_busy' });
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('polls a newly spawned server every 20ms during early startup', async () => {
+    let calls = 0;
+    const waits: number[] = [];
+    const spawned = connection();
+    const deps = makeDeps({
+      connectSocket: async () => {
+        calls += 1;
+        return calls <= 3 ? undefined : spawned;
+      },
+      wait: async (ms) => {
+        waits.push(ms);
+      },
+    });
+
+    await expect(ensureDaemon(deps)).resolves.toEqual({ version: '1.0.0', stream: spawned.stream });
+    expect(waits).toEqual([20, 20]);
+  });
+
   it('replaces an idle daemon of another version after its socket closes', async () => {
     let state: 'old' | 'draining' | 'closed' | 'new' = 'old';
     const stopIfIdle = vi.fn(async () => {
@@ -1240,6 +1342,59 @@ describe('`kimi server ensure-daemon`', () => {
     expect(deps.spawnServer).not.toHaveBeenCalled();
   });
 
+  it('counts probe time against the startup deadline and reports the log path', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    const deps = makeDeps({
+      connectSocket: async (_path, deadline) => {
+        if (deadline !== undefined) vi.advanceTimersByTime(Math.min(2_000, deadline - performance.now()));
+        return undefined;
+      },
+      wait: async (ms) => {
+        vi.advanceTimersByTime(ms);
+      },
+    });
+
+    await expect(ensureDaemon(deps)).rejects.toMatchObject({
+      code: 'start_timeout',
+      message: `the kimi server did not start; see ${join(homeDir, 'server', 'ensure-daemon.log')}`,
+    });
+    expect(deps.spawnServer).toHaveBeenCalledOnce();
+    expect(performance.now()).toBe(30_000);
+  });
+
+  it('starts no second server while the old one is still closing', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    const close = vi.fn();
+    const connectSocket = vi.fn(async () => connection({ version: '0.9.0', close }));
+    const deps = makeDeps({
+      connectSocket,
+      wait: async (ms) => {
+        vi.advanceTimersByTime(ms);
+      },
+    });
+
+    await expect(ensureDaemon(deps)).rejects.toMatchObject({
+      code: 'start_timeout',
+      message: 'the previous kimi server did not shut down in time',
+    });
+    expect(deps.spawnServer).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledTimes(connectSocket.mock.calls.length);
+  });
+
+  it('leaves the lock of another live connection attempt alone and reports the timeout', async () => {
+    const lockPath = join(homeDir, 'server', 'ensure-daemon.lock');
+    mkdirSync(join(homeDir, 'server'), { recursive: true });
+    writeFileSync(lockPath, String(process.pid));
+    const deps = makeDeps();
+
+    await expect(ensureDaemon(deps)).rejects.toMatchObject({
+      code: 'lock_timeout',
+      message: `timed out waiting for ${lockPath}`,
+    });
+    expect(deps.spawnServer).not.toHaveBeenCalled();
+    expect(readFileSync(lockPath, 'utf8')).toBe(String(process.pid));
+  });
+
   it.skipIf(process.platform === 'win32')('atomically updates the forwarded agent socket symlink when SSH_AUTH_SOCK is present', async () => {
     const agentSocket = join(homeDir, 'server', 'forwarded-ssh-agent.sock');
     await ensureDaemon(makeDeps({ sshAuthSock: '/tmp/ssh-1/agent.100' }));
@@ -1274,6 +1429,211 @@ describe('`kimi server ensure-daemon`', () => {
     writeFileSync(lockPath, '');
     await expect(ensureDaemon(makeDeps())).resolves.toMatchObject({ version: '1.0.0' });
     expect(existsSync(lockPath)).toBe(false);
+  });
+
+  it('uses the same Windows named pipe for aliases of one data directory and handles missing paths', () => {
+    const data = mkdtempSync(join(homeDir, 'data-'));
+    const other = mkdtempSync(join(homeDir, 'other-'));
+    const alias = join(homeDir, 'alias');
+    symlinkSync(data, alias, process.platform === 'win32' ? 'junction' : 'dir');
+
+    const pipe = daemonSocketPath(data, 'win32');
+    expect(pipe).toMatch(/^\\\\\.\\pipe\\kimi-daemon-[a-f0-9]{16}$/);
+    expect(daemonSocketPath(`${data}/.`, 'win32')).toBe(pipe);
+    expect(daemonSocketPath(alias, 'win32')).toBe(pipe);
+    expect(daemonSocketPath(other, 'win32')).not.toBe(pipe);
+    expect(daemonSocketPath('C:\\Users\\Test\\.kimi-code', 'win32')).toBe(
+      daemonSocketPath('c:/users/test/.kimi-code/.', 'win32'),
+    );
+  });
+
+  it('persists one complete Windows IPC key across concurrent loads and rejects symlinks', async () => {
+    const [first, second] = await Promise.all([loadWindowsIpcKey(homeDir), loadWindowsIpcKey(homeDir)]);
+    expect(first).toHaveLength(32);
+    expect(second).toEqual(first);
+    expect(await loadWindowsIpcKey(homeDir)).toEqual(first);
+
+    const linkedHome = mkdtempSync(join(homeDir, 'linked-'));
+    mkdirSync(join(linkedHome, 'server'), { recursive: true });
+    const target = join(homeDir, 'outside.key');
+    writeFileSync(target, Buffer.alloc(32, 7));
+    symlinkSync(target, join(linkedHome, 'server', 'ipc.key'));
+    await expect(loadWindowsIpcKey(linkedHome)).rejects.toMatchObject({
+      code: 'ipc_auth_failed',
+      message: expect.stringContaining('Invalid Windows IPC key file'),
+    });
+
+    const linkedDirHome = mkdtempSync(join(homeDir, 'linked-dir-'));
+    const outsideDir = mkdtempSync(join(homeDir, 'outside-server-'));
+    writeFileSync(join(outsideDir, 'ipc.key'), Buffer.alloc(32, 8));
+    symlinkSync(outsideDir, join(linkedDirHome, 'server'), process.platform === 'win32' ? 'junction' : 'dir');
+    await expect(loadWindowsIpcKey(linkedDirHome)).rejects.toMatchObject({
+      code: 'ipc_auth_failed',
+      message: expect.stringContaining('Invalid Windows IPC key directory'),
+    });
+  });
+
+  it('reports an invalid Windows IPC key without replacing it', async () => {
+    const keyPath = join(homeDir, 'server', 'ipc.key');
+    mkdirSync(join(homeDir, 'server'));
+    writeFileSync(keyPath, 'truncated');
+    await expect(loadWindowsIpcKey(homeDir)).rejects.toMatchObject({
+      code: 'ipc_auth_failed',
+      message: expect.stringContaining(keyPath),
+    });
+    expect(readFileSync(keyPath, 'utf8')).toBe('truncated');
+  });
+
+  it('persists the Windows IPC key when exFAT reports EISDIR for hard links', async () => {
+    vi.mocked(link).mockRejectedValueOnce(Object.assign(new Error('link failed'), { code: 'EISDIR' }));
+    const key = await loadWindowsIpcKey(homeDir);
+    expect(key).toHaveLength(32);
+    expect(await loadWindowsIpcKey(homeDir)).toEqual(key);
+  });
+
+  it('quotes Windows daemon command lines with spaces, quotes, and trailing backslashes', () => {
+    const commandLine = windowsCommandLine([
+      'C:\\Program Files\\Kimi\\kimi.exe',
+      'server',
+      '--socket',
+      '\\\\.\\pipe\\kimi-test',
+      'dir with space\\',
+    ]);
+    expect(commandLine).toBe(
+      '"C:\\Program Files\\Kimi\\kimi.exe" server --socket \\\\.\\pipe\\kimi-test "dir with space\\\\"',
+    );
+  });
+
+  it('authenticates connectDaemonSocket with TLS-PSK, rejects wrong keys, and tolerates pre-TLS close during shutdown', async () => {
+    const { createServer: createTlsServer } = await import('node:tls');
+    const { IPC_PSK_IDENTITY, IPC_TLS_OPTIONS } = await import('@moonshot-ai/kap-server/ipc-tls');
+    const socketPath =
+      process.platform === 'win32'
+        ? daemonSocketPath(homeDir, 'win32')
+        : join(homeDir, 'daemon.sock');
+    const key = await loadWindowsIpcKey(homeDir);
+    const body = Buffer.from(JSON.stringify({ code: 0, data: { server_version: '2.0.0' } })).toString('base64');
+    const server = createTlsServer(
+      {
+        ...IPC_TLS_OPTIONS,
+        handshakeTimeout: 2_000,
+        pskCallback: (_socket, identity) => (identity === IPC_PSK_IDENTITY ? key : null),
+      },
+      (tlsSocket) => {
+        tlsSocket.once('data', () => {
+          tlsSocket.write(`${JSON.stringify({ type: 'http.res', id: 'meta', status: 200, headers: {}, body })}\n`);
+        });
+      },
+    ).on('tlsClientError', (_err, rawSocket) => {
+      rawSocket.end();
+      setTimeout(() => rawSocket.destroy(), 50).unref();
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(socketPath, () => {
+        server.off('error', reject);
+        resolve();
+      });
+    });
+    try {
+      const conn = await connectDaemonSocket(socketPath, key);
+      expect(conn?.version).toBe('2.0.0');
+      conn?.close();
+
+      await expect(connectDaemonSocket(socketPath, Buffer.alloc(32, 9))).rejects.toMatchObject({
+        code: 'ipc_auth_failed',
+        message: 'Windows IPC authentication failed',
+      });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+
+    const closingPath =
+      process.platform === 'win32'
+        ? `${socketPath}-closing`
+        : join(homeDir, 'closing.sock');
+    const closingServer = createNetServer((rawSocket) => rawSocket.destroy());
+    await new Promise<void>((resolve, reject) => {
+      closingServer.once('error', reject);
+      closingServer.listen(closingPath, () => {
+        closingServer.off('error', reject);
+        resolve();
+      });
+    });
+    try {
+      await expect(connectDaemonSocket(closingPath, key)).resolves.toBeUndefined();
+    } finally {
+      await new Promise<void>((resolve) => closingServer.close(() => resolve()));
+    }
+  });
+
+  it('reports a stalled IPC handshake as a retryable timeout', async () => {
+    const { createServer } = await import('node:net');
+    const socketPath = process.platform === 'win32' ? daemonSocketPath(homeDir) : join(homeDir, 'stalled.sock');
+    const server = createServer();
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(socketPath, resolve);
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const received = new Promise<void>((resolve) => {
+        server.once('connection', (socket) => socket.once('data', () => resolve()));
+      });
+      const attempt = connectDaemonSocket(socketPath, Buffer.alloc(32));
+      await received;
+      vi.advanceTimersByTime(2_000);
+      await expect(attempt).rejects.toMatchObject({
+        code: 'start_timeout',
+        message: expect.stringContaining('timed out'),
+      });
+    } finally {
+      vi.useRealTimers();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('propagates a socket path error without spawning another daemon', async () => {
+    const file = join(homeDir, 'file');
+    writeFileSync(file, 'ordinary file');
+    const deps = makeDeps({ connectSocket: () => connectDaemonSocket(join(file, 'sock')) });
+
+    await expect(ensureDaemon(deps)).rejects.toMatchObject({ code: 'ENOTDIR' });
+    expect(deps.spawnServer).not.toHaveBeenCalled();
+  });
+
+  it.skipIf(process.platform === 'win32')('reuses a daemon that takes over two seconds to respond, and never replaces one on timeout', async () => {
+    const socketPath = daemonSocketPath(homeDir);
+    mkdirSync(join(homeDir, 'server'), { recursive: true });
+    let respond = true;
+    const server = createNetServer((socket) => {
+      socket.once('data', () => {
+        if (!respond) return;
+        const timer = setTimeout(() => {
+          const body = Buffer.from(JSON.stringify({ data: { server_version: '1.0.0' } })).toString('base64');
+          socket.write(`${JSON.stringify({ type: 'http.res', id: 'meta', status: 200, body })}\n`);
+        }, 2_100);
+        socket.once('close', () => clearTimeout(timer));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+
+    try {
+      const slowDeps = makeDeps({ connectSocket: (path) => connectDaemonSocket(path) });
+      const reused = await ensureDaemon(slowDeps);
+      reused.stream.destroy();
+      expect(reused.version).toBe('1.0.0');
+      expect(slowDeps.spawnServer).not.toHaveBeenCalled();
+
+      respond = false;
+      const wedgedDeps = makeDeps({
+        connectSocket: (path) => connectDaemonSocket(path, undefined, performance.now() + 100),
+      });
+      await expect(ensureDaemon(wedgedDeps)).rejects.toMatchObject({ code: 'start_timeout' });
+      expect(wedgedDeps.spawnServer).not.toHaveBeenCalled();
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });
 
@@ -1433,6 +1793,7 @@ describe('kimi web --json', () => {
       [{ json: true, remoteControl: true }, /--json cannot be combined with --remote-control/],
       [{ json: true, dangerousBypassAuth: true }, /--json cannot be combined with --dangerous-bypass-auth/],
       [{ json: true, allowRemoteShutdown: true }, /--json cannot be combined with --allow-remote-shutdown/],
+      [{ json: true, socket: '/tmp/kimi.sock' }, /--json cannot be combined with --socket/],
     ] as const) {
       await expect(
         handleWebCommand(opts, { openUrl: vi.fn(), stdout: io.stdout, stderr: io.stderr }),

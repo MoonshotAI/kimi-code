@@ -81,6 +81,7 @@ export class StagingLeaseTracker {
     const candidates = [...this.leases].filter(
       (candidate) =>
         !candidate.released && candidate.turnId === undefined &&
+        (event.promptId === undefined || candidate.submissionId === undefined) &&
         candidate.origin === kind && candidate.agentId === agentId,
     );
     if (candidates.length > 1) {
@@ -138,6 +139,13 @@ export class StagingLeaseTracker {
     if (lease === undefined || lease.released) return;
     this.unbind(lease);
     this.deleteStaged(this.takeFileIds(lease), lease.paths);
+  }
+
+  recall(lease: StagingLease | undefined): void {
+    if (lease === undefined || lease.released) return;
+    this.unbind(lease);
+    this.effects.releaseRetains(lease.mediaAttachmentIds);
+    this.deleteStaged([], lease.paths);
   }
 
   releaseAll(): void {

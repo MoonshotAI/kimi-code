@@ -1,6 +1,4 @@
 import { say } from '@moonshot-ai/testkit/model';
-import type { LoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
-import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
@@ -9,7 +7,7 @@ import { IAgentPluginService } from '#/features/plugin/agent/agentPlugin';
 import { AgentPluginService } from '#/features/plugin/agent/agentPluginService';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';
-import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IPluginService } from '#/features/plugin/app/plugin';
 import type {
   EnabledPluginSessionStart,
@@ -22,6 +20,7 @@ import type { SkillDefinition } from '#/features/skill/catalog/types';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 
 import { agentService, appService, openTestAgent, skillServices, useTestkitModel, type TestAgentContext } from '../../../harness';
+import { runWillBeginStepHooks } from '../../../agent/loop/stubs';
 import { stubPluginService } from '../app/stubs';
 
 function pluginSkill(): SkillDefinition {
@@ -50,14 +49,7 @@ function messageText(message: { readonly content: readonly { readonly type: stri
 
 async function runInjectionBoundary(ctx: TestAgentContext): Promise<void> {
   await ctx.restorePersisted();
-  const loop = ctx.get(IAgentLoopService);
-  const registry = Reflect.get(loop, 'loopHooks') as LoopHookRegistry;
-  await runStepStarting(
-    registry.hook,
-    { turnId: 0, step: 1, messages: loop.rawHistory(), profile: {} },
-    new AbortController().signal,
-  );
-  loop.flushReminders();
+  await runWillBeginStepHooks(ctx.get(IAgentLoopService), true);
 }
 
 describe('AgentPluginService plugin session-start wiring', () => {
@@ -119,7 +111,7 @@ describe('AgentPluginService plugin session-start wiring', () => {
 
     await runInjectionBoundary(ctx);
     ctx.get(IEventBus).publish(
-      new CoreLoopEvent({
+      new AgentLoopEvent({
         agentId: 'main',
         event: {
           type: 'step.started',
@@ -379,7 +371,11 @@ describe('AgentPluginService plugin-change reminder', () => {
     const messages = findPluginChangeMessages(ctx);
     expect(messages).toHaveLength(1);
     expect(messageText(messages[0]!)).toContain('Plugin "demo" was enabled.');
-    expect(messageText(messages[0]!)).toContain('run /new or /reload to apply the change');
+    expect(messageText(messages[0]!)).toContain(
+      'Its hooks, MCP servers, skills, and agents are reconciled automatically in this session',
+    );
+    expect(messageText(messages[0]!)).toContain('Only plugin sessionStart hooks run in a new session.');
+    expect(messageText(messages[0]!)).not.toContain('/reload');
     mutateEmitter.dispose();
   });
 
@@ -498,5 +494,182 @@ describe('AgentPluginService plugin-change reminder', () => {
 
     sinkChange.dispose();
     mutateEmitter.dispose();
+  });
+
+  it('suppresses all catalog source changes of one mutation without leaking into later refreshes', async () => {
+    const catalog = new InMemorySkillCatalog();
+    catalog.register(pluginSkill());
+    const sinkChange = new Emitter<string>();
+    const mutateEmitter = new Emitter<PluginMutationSummary>();
+    ctx = await openTestAgent(
+      { autoConfigure: true },
+      appService(
+        IPluginService,
+        stubPluginService({
+          sessionStarts: [{ pluginId: 'demo', skillName: 'demo-skill' }],
+          mutateEmitter,
+        }),
+      ),
+      skillServices(skillCatalogWithChange(catalog, sinkChange)),
+      agentService(IAgentPluginService, new SyncDescriptor(AgentPluginService)),
+    );
+    ctx.get(IAgentPluginService);
+    await runInjectionBoundary(ctx);
+    expect(findPluginSessionStartEventMessages(ctx)).toHaveLength(1);
+
+    fireMutation(mutateEmitter, 'demo');
+    sinkChange.fire('plugin');
+    sinkChange.fire('managed-plugin');
+    await runInjectionBoundary(ctx);
+
+    expect(findPluginChangeMessages(ctx)).toHaveLength(1);
+    expect(findPluginSessionStartEventMessages(ctx)).toHaveLength(1);
+
+    sinkChange.fire('plugin');
+    await runInjectionBoundary(ctx);
+    expect(findPluginSessionStartEventMessages(ctx)).toHaveLength(2);
+
+    sinkChange.dispose();
+    mutateEmitter.dispose();
+  });
+
+  it('does not keep suppressing catalog refreshes after back-to-back mutations share one batch', async () => {
+    const catalog = new InMemorySkillCatalog();
+    catalog.register(pluginSkill());
+    const sinkChange = new Emitter<string>();
+    const mutateEmitter = new Emitter<PluginMutationSummary>();
+    ctx = await openTestAgent(
+      { autoConfigure: true },
+      appService(
+        IPluginService,
+        stubPluginService({
+          sessionStarts: [{ pluginId: 'demo', skillName: 'demo-skill' }],
+          mutateEmitter,
+        }),
+      ),
+      skillServices(skillCatalogWithChange(catalog, sinkChange)),
+      agentService(IAgentPluginService, new SyncDescriptor(AgentPluginService)),
+    );
+    ctx.get(IAgentPluginService);
+    await runInjectionBoundary(ctx);
+    expect(findPluginSessionStartEventMessages(ctx)).toHaveLength(1);
+
+    fireMutation(mutateEmitter, 'demo');
+    fireMutation(mutateEmitter, 'demo');
+    sinkChange.fire('plugin');
+    sinkChange.fire('managed-plugin');
+    sinkChange.fire('plugin');
+    sinkChange.fire('managed-plugin');
+    await runInjectionBoundary(ctx);
+    expect(findPluginSessionStartEventMessages(ctx)).toHaveLength(1);
+
+    sinkChange.fire('plugin');
+    await runInjectionBoundary(ctx);
+    expect(findPluginSessionStartEventMessages(ctx)).toHaveLength(2);
+
+    sinkChange.dispose();
+    mutateEmitter.dispose();
+  });
+
+  it('suppresses mutation catalog changes across separate batches without retaining credits', async () => {
+    const catalog = new InMemorySkillCatalog();
+    catalog.register(pluginSkill());
+    const sinkChange = new Emitter<string>();
+    const mutateEmitter = new Emitter<PluginMutationSummary>();
+    ctx = await openTestAgent(
+      { autoConfigure: true },
+      appService(
+        IPluginService,
+        stubPluginService({
+          sessionStarts: [{ pluginId: 'demo', skillName: 'demo-skill' }],
+          mutateEmitter,
+        }),
+      ),
+      skillServices(skillCatalogWithChange(catalog, sinkChange)),
+      agentService(IAgentPluginService, new SyncDescriptor(AgentPluginService)),
+    );
+    ctx.get(IAgentPluginService);
+    await runInjectionBoundary(ctx);
+    expect(findPluginSessionStartEventMessages(ctx)).toHaveLength(1);
+
+    fireMutation(mutateEmitter, 'demo');
+    fireMutation(mutateEmitter, 'demo');
+    sinkChange.fire('plugin');
+    sinkChange.fire('managed-plugin');
+    await runInjectionBoundary(ctx);
+    expect(findPluginSessionStartEventMessages(ctx)).toHaveLength(1);
+
+    sinkChange.fire('plugin');
+    sinkChange.fire('managed-plugin');
+    await runInjectionBoundary(ctx);
+    expect(findPluginSessionStartEventMessages(ctx)).toHaveLength(1);
+
+    sinkChange.fire('plugin');
+    await runInjectionBoundary(ctx);
+    expect(findPluginSessionStartEventMessages(ctx)).toHaveLength(2);
+
+    sinkChange.dispose();
+    mutateEmitter.dispose();
+  });
+
+  it('neutralizes compacted session-start guidance after an explicit refresh removes it', async () => {
+    const catalog = new InMemorySkillCatalog();
+    catalog.register(pluginSkill());
+    const sessionStarts: readonly EnabledPluginSessionStart[] = [];
+    ctx = await openTestAgent(
+      { autoConfigure: true },
+      appService(
+        IPluginService,
+        {
+          ...stubPluginService({ sessionStarts }),
+          enabledSessionStarts: async () => sessionStarts,
+        },
+      ),
+      skillServices(catalog),
+      agentService(IAgentPluginService, new SyncDescriptor(AgentPluginService)),
+    );
+    const plugins = ctx.get(IAgentPluginService);
+    await ctx.restore([
+      {
+        type: 'metadata',
+        protocol_version: '1.5',
+        min_protocol_version: '1.5',
+        created_at: 0,
+      },
+      {
+        type: 'context.append_message',
+        agentId: 'main',
+        message: {
+          role: 'user',
+          content: [{ type: 'text', text: 'Old question' }],
+        },
+      },
+      {
+        type: 'context.apply_compaction',
+        agentId: 'main',
+        compactedCount: 1,
+        protectedTailStart: 1,
+        summary: 'Earlier conversation summary.',
+        keptUserMessageCount: 0,
+        tokensBefore: 1000,
+        tokensAfter: 100,
+      },
+      {
+        type: 'plugin.session_start',
+        agentId: 'main',
+        content: '<plugin_session_start plugin="demo" skill="demo-skill">Do the demo thing.</plugin_session_start>',
+        time: 1,
+      },
+    ]);
+    expect(findPluginSessionStartEventMessages(ctx)).toHaveLength(0);
+
+    await plugins.refreshSessionStart();
+    await runInjectionBoundary(ctx);
+
+    const messages = findPluginSessionStartEventMessages(ctx);
+    expect(messages).toHaveLength(1);
+    expect(messageText(messages[0]!)).toContain(
+      'There are currently no active plugin session starts.',
+    );
   });
 });

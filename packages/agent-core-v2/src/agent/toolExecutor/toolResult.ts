@@ -1,4 +1,5 @@
 import type { ContentPart, ToolCall } from '@moonshot-ai/core/llm/message';
+import { toolOutputContent, type ToolOutputContent } from '@moonshot-ai/core/loop/index';
 import { textToolContent } from '@moonshot-ai/core/tool/tool-executor';
 import type {
   ToolCallRejection,
@@ -18,7 +19,7 @@ import {
   type AgentToolResultFields,
 } from './toolPrepared';
 
-export type ToolOutputContent = string | ContentPart[];
+export { toolOutputContent, type ToolOutputContent } from '@moonshot-ai/core/loop/index';
 
 export interface AgentToolResultData {
   readonly output: ToolOutputContent;
@@ -27,7 +28,6 @@ export interface AgentToolResultData {
   readonly note?: string | undefined;
   readonly brief?: string | undefined;
   readonly spill?: ToolResultSpill | undefined;
-  readonly spillExempt?: true | undefined;
   readonly stopTurn?: boolean | undefined;
   readonly stopTurnReason?: string | undefined;
 }
@@ -58,12 +58,9 @@ const TOOL_OUTPUT_EMPTY = 'Tool output is empty.';
 const TOOL_OUTPUT_NON_TEXT = 'Tool returned non-text content.';
 
 export function toolResultDataToReturn(data: AgentToolResultData, toolName: string): ToolReturn {
-  const output: ContentPart[] = typeof data.output === 'string'
+  const content: ContentPart[] = typeof data.output === 'string'
     ? textToolContent(data.output)
     : data.output;
-  const content: ContentPart[] = typeof data.note === 'string'
-    ? [...output, { type: 'text', text: data.note }]
-    : output;
   const stop = {
     ...(data.stopTurn === true ? { stopTurn: true as const } : {}),
     ...(data.stopTurnReason === undefined ? {} : { stopTurnReason: data.stopTurnReason }),
@@ -103,17 +100,6 @@ export function rejectedToolResult(context: AgentToolAfterContext, text: string)
       },
     },
   };
-}
-
-export function splitSettledToolContent(
-  result: ToolResult,
-  note: string | undefined,
-): { readonly output: ToolOutputContent; readonly note: string | undefined } {
-  const content = result.content;
-  const last = content.at(-1);
-  const hasNote = note !== undefined && last?.type === 'text' && last.text === note;
-  const parts = hasNote ? content.slice(0, -1) : content;
-  return { output: joinedTextOrParts(parts), note: hasNote ? note : undefined };
 }
 
 export function normalizeToolResultData(data: AgentToolResultData): AgentToolResultData {
@@ -206,6 +192,7 @@ export function toolResultDataToToolResult(
     ...(data.stopTurn === undefined ? {} : { stopTurn: data.stopTurn }),
     ...(data.stopTurnReason === undefined ? {} : { stopTurnReason: data.stopTurnReason }),
   };
+  const note = typeof data.note === 'string' ? data.note : undefined;
   if (converted.outcome === 'failed') {
     return {
       ...context.result,
@@ -223,9 +210,10 @@ export function toolResultDataToToolResult(
             },
           },
       ...stop,
+      note,
     };
   }
-  return { ...context.result, content: converted.content, outcome: { type: 'success' }, ...stop };
+  return { ...context.result, content: converted.content, outcome: { type: 'success' }, ...stop, note };
 }
 
 export function toolResultDataOf(
@@ -235,7 +223,7 @@ export function toolResultDataOf(
   const fields = context.fields;
   const note = typeof fields['note'] === 'string' ? fields['note'] : undefined;
   const base = {
-    output: joinedTextOrParts(context.result.content),
+    output: toolOutputContent(context.result.content),
     ...(context.result.stopTurn === true ? { stopTurn: true as const } : {}),
     ...(context.result.stopTurnReason === undefined ? {} : { stopTurnReason: context.result.stopTurnReason }),
   };
@@ -254,7 +242,6 @@ export function toolResultDataOf(
     ...(note === undefined ? {} : { note }),
     ...(typeof brief === 'string' ? { brief } : {}),
     ...(typeof spill === 'object' && spill !== null ? { spill: spill as ToolResultSpill } : {}),
-    ...(fields['spillExempt'] === true ? { spillExempt: true as const } : {}),
     ...(typeof truncated === 'boolean' ? { truncated } : {}),
   };
   if (context.result.outcome.type !== 'success' || explicitIsError === true) {
@@ -269,15 +256,8 @@ export function openFieldsFromResultData(data: AgentToolResultData): AgentToolRe
     ...(typeof data.brief === 'string' ? { brief: data.brief } : {}),
     ...(data.isError === undefined ? {} : { isError: data.isError }),
     ...(data.spill === undefined ? {} : { spill: data.spill }),
-    ...(data.spillExempt === true ? { spillExempt: true as const } : {}),
     ...(data.truncated === undefined ? {} : { truncated: data.truncated }),
   };
-}
-
-function joinedTextOrParts(parts: readonly ContentPart[]): ToolOutputContent {
-  return parts.every((part) => part.type === 'text')
-    ? parts.map((part) => part.type === 'text' ? part.text : '').join('')
-    : [...parts];
 }
 
 function outputText(output: ToolOutputContent, separator = '\n'): string {

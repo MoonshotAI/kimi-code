@@ -1,5 +1,5 @@
 import { ref, watch, type Ref } from 'vue';
-import { STORAGE_KEYS, safeGetString, safeSetString } from '@moonshot-ai/app-core/lib';
+import { STORAGE_KEYS, safeGetString, safeSetString } from '../core/lib';
 
 export type DockIconChoice = 'light' | 'dark';
 

@@ -2,8 +2,9 @@
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { PermissionMode } from '../../types';
-import { BottomSheet } from '@moonshot-ai/app-components';
-import { Button, Icon, IconButton, Input } from '@moonshot-ai/app-ui';
+import { permissionManualDescKey } from '../../client/lib';
+import { BottomSheet } from '../../features';
+import { Button, Icon, IconButton, Input, isImeKeyEvent } from '../../ui';
 
 const props = withDefaults(
   defineProps<{
@@ -36,14 +37,14 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-const PERM_OPTIONS: { mode: PermissionMode; icon: string; labelKey: string; descKey: string }[] = [
-  { mode: 'manual', icon: 'hand', labelKey: 'status.permissionManual', descKey: 'status.permissionManualDesc' },
+const permOptions = computed<{ mode: PermissionMode; icon: string; labelKey: string; descKey: string }[]>(() => [
+  { mode: 'manual', icon: 'hand', labelKey: 'status.permissionManual', descKey: permissionManualDescKey() },
   { mode: 'yolo', icon: 'shield-question', labelKey: 'status.permissionYolo', descKey: 'status.permissionYoloDesc' },
   { mode: 'auto', icon: 'full-access', labelKey: 'status.permissionAuto', descKey: 'status.permissionAutoDesc' },
-];
+]);
 
 const permIcon = computed(
-  () => PERM_OPTIONS.find((p) => p.mode === props.permission)?.icon ?? 'hand',
+  () => permOptions.value.find((p) => p.mode === props.permission)?.icon ?? 'hand',
 );
 
 const permOpen = ref(false);
@@ -67,6 +68,10 @@ function submitRename(): void {
   if (!title) return;
   emit('rename', title);
   renameOpen.value = false;
+}
+function onRenameEnter(event: KeyboardEvent): void {
+  if (isImeKeyEvent(event)) return;
+  submitRename();
 }
 </script>
 
@@ -121,7 +126,7 @@ function submitRename(): void {
       >
         <div class="mch-perm-list">
           <button
-            v-for="opt in PERM_OPTIONS"
+            v-for="opt in permOptions"
             :key="opt.mode"
             type="button"
             class="mch-perm-row"
@@ -181,7 +186,7 @@ function submitRename(): void {
         @update:model-value="renameOpen = $event"
       >
         <div class="mch-rename-body">
-          <Input v-model="renameValue" size="md" :placeholder="t('sidebar.rename')" @keydown.enter="submitRename" />
+          <Input v-model="renameValue" size="md" :placeholder="t('sidebar.rename')" @keydown.enter="onRenameEnter" />
           <Button variant="primary" size="md" :disabled="!renameValue.trim()" @click="submitRename">
             {{ t('remoteControl.save') }}
           </Button>

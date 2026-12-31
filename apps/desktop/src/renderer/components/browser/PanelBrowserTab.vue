@@ -3,13 +3,14 @@ import { useBrowserPermissionDialog } from '../../lib/browserPermissions';
 import { browserPageDialogPreemptsPermission, browserPageDialogs, useBrowserPageDialog } from '../../lib/browserPageDialogs';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useComposerBrowserReferenceHost } from '@moonshot-ai/app-components';
-import { Banner, Button, EmptyState, Icon, IconButton, Input, ProgressBar } from '@moonshot-ai/app-ui';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { useComposerBrowserReferenceHost } from '../../features';
+import { Banner, Button, EmptyState, Icon, IconButton, Input, ProgressBar } from '../../ui';
+import { useConfirmDialog } from '../../client/composables';
 import { asBrowserBounds, EMPTY_BROWSER_STATE, type BrowserBounds, type BrowserState } from '../../../shared/browser';
 import { browserDeviceViewBounds, type BrowserDeviceModeRequest } from '../../../shared/browser-device';
 import { createBrowserFocusRequest } from '../../lib/browserFocusRequest';
 import { registerBrowserOverlayMenu } from '../../lib/browserOverlayMenu';
+import { markBrowserTabUserMuted } from '../../lib/browserUserMuteState';
 import { getNativeBrowserBridge } from '../../lib/nativeBrowser';
 import { hasBrowserSeeThrough, setBrowserSeeThrough } from '../../lib/browserSeeThrough';
 import type { BrowserSettingsSection } from '../../../shared/browser-data';
@@ -27,12 +28,15 @@ function setDeviceBackground(value: string): void {
   try { localStorage.setItem('kimi-web.browser-device-background', value); } catch {}
 }
 
+import { browserManualAllowed } from '../../lib/browserPolicy';
+
 const annotationHost = useComposerBrowserReferenceHost();
 const annotationPicking = computed(() => annotationHost?.isPicking(props.browserId) ?? false);
 const props = defineProps<{
   browserId: string;
   active: boolean;
   occluded: boolean;
+  floatingOccluded?: boolean;
   expanded?: boolean;
 }>();
 const emit = defineEmits<{
@@ -56,11 +60,13 @@ const { t, locale } = useI18n();
 const { confirm } = useConfirmDialog();
 const bridge = getNativeBrowserBridge();
 
+const manualAllowed = browserManualAllowed;
 const state = ref<BrowserState>({ ...EMPTY_BROWSER_STATE });
 const address = ref('');
 const addressFocused = ref(false);
 const localError = ref<string | null>(null);
 let occlusionSent = false;
+let preserveFocusSent = false;
 let pendingLowers = 0;
 let unmounted = false;
 const viewportEl = ref<HTMLElement | null>(null);
@@ -226,11 +232,17 @@ function reportBounds(): void {
   });
 }
 
-function setOccluded(occluded: boolean): void {
-  if (bridge === null || occlusionSent === occluded) return;
+function setOccluded(occluded: boolean, preserveFocus = false): void {
+  const normalizedPreserveFocus = occluded && preserveFocus;
+  if (bridge === null || (occlusionSent === occluded && preserveFocusSent === normalizedPreserveFocus)) return;
+  const wasOccluded = occlusionSent;
   occlusionSent = occluded;
-  const sent = bridge.browserSetOccluded(props.browserId, occluded).catch(() => {});
-  if (occluded) return;
+  preserveFocusSent = normalizedPreserveFocus;
+  const call = normalizedPreserveFocus
+    ? bridge.browserSetOccluded(props.browserId, true, true)
+    : bridge.browserSetOccluded(props.browserId, occluded);
+  const sent = call.catch(() => {});
+  if (occluded || !wasOccluded) return;
   pendingLowers++;
   void sent.then(() => {
     pendingLowers--;
@@ -241,13 +253,21 @@ function setOccluded(occluded: boolean): void {
 function syncVisibility(): void {
   if (bridge === null) return;
   const shown = pageShown();
+  const shouldOcclude = props.occluded || Boolean(props.floatingOccluded);
+  const shouldPreserveFocus = !props.occluded && Boolean(props.floatingOccluded);
   bridge.browserSetVisible(props.browserId, shown);
   const holePainted = hasBrowserSeeThrough(props.browserId);
-  if (!props.occluded) setOccluded(false);
+  if (!shouldOcclude) setOccluded(false);
+  else if (!shown && occlusionSent) setOccluded(true, shouldPreserveFocus);
   syncSeeThrough();
-  if (shown && props.occluded) {
-    if (holePainted || !hasBrowserSeeThrough(props.browserId)) setOccluded(true);
-    else requestAnimationFrame(() => requestAnimationFrame(() => { if (!unmounted && pageShown() && props.occluded) setOccluded(true); }));
+  if (shown && shouldOcclude) {
+    if (occlusionSent || holePainted || !hasBrowserSeeThrough(props.browserId)) setOccluded(true, shouldPreserveFocus);
+    else requestAnimationFrame(() => requestAnimationFrame(() => {
+      const stillOccluded = props.occluded || Boolean(props.floatingOccluded);
+      if (!unmounted && pageShown() && stillOccluded) {
+        setOccluded(true, !props.occluded && Boolean(props.floatingOccluded));
+      }
+    }));
   }
   if (shown) void nextTick(reportBounds);
 }
@@ -329,6 +349,26 @@ function updateDeviceMode(request: BrowserDeviceModeRequest): Promise<void> {
 }
 
 const canOpenInDefaultBrowser = computed(() => /^https?:\/\//i.test(state.value.url));
+const isMuted = computed(() => state.value.muted === true);
+const muteToggleLabel = computed(() =>
+  t(isMuted.value ? 'browser.tabMenu.unmute' : 'browser.tabMenu.mute'),
+);
+
+async function toggleMute(): Promise<void> {
+  if (bridge === null || state.value.url === '') return;
+  localError.value = null;
+  const nextAction = isMuted.value ? 'unmute' : 'mute';
+  try {
+    const nextState = await bridge.browserTabCommand({
+      browserId: props.browserId,
+      action: nextAction,
+    });
+    markBrowserTabUserMuted(props.browserId, nextAction === 'mute');
+    adoptState(nextState);
+  } catch (error) {
+    localError.value = error instanceof Error ? error.message : String(error);
+  }
+}
 
 async function openInDefaultBrowser(): Promise<void> {
   if (bridge === null || !canOpenInDefaultBrowser.value) return;
@@ -414,7 +454,7 @@ async function navigateTo(url: string): Promise<void> {
 defineExpose({ focusAddress, navigateTo, reload, syncBoundsNow });
 
 watch(
-  () => [props.active, props.occluded] as const,
+  () => [props.active, props.occluded, props.floatingOccluded] as const,
   () => syncVisibility(),
   { flush: 'post' },
 );
@@ -466,13 +506,16 @@ onUnmounted(() => {
 
 <template>
   <section class="panel-browser" :data-browser-id="browserId" :aria-label="t('browser.ariaLabel')">
+    <Banner v-if="!manualAllowed" class="pb-policy-banner" tone="info" role="status">
+      {{ t('browser.settings.policyAgentOnlyHint') }}
+    </Banner>
     <form class="pb-toolbar" @submit.prevent="navigate">
       <div class="pb-navigation" role="group" :aria-label="t('browser.navigationAria')">
         <IconButton
           size="sm"
           :label="t('browser.back')"
           :tooltip="t('browser.back')"
-          :disabled="!state.canGoBack"
+          :disabled="!manualAllowed || !state.canGoBack"
           @click="goBack"
         >
           <Icon name="arrow-left" />
@@ -481,7 +524,7 @@ onUnmounted(() => {
           size="sm"
           :label="t('browser.forward')"
           :tooltip="t('browser.forward')"
-          :disabled="!state.canGoForward"
+          :disabled="!manualAllowed || !state.canGoForward"
           @click="goForward"
         >
           <Icon name="arrow-right" />
@@ -490,13 +533,13 @@ onUnmounted(() => {
           size="sm"
           :label="t('browser.reload')"
           :tooltip="t('browser.reload')"
-          :disabled="state.url === ''"
+          :disabled="!manualAllowed || state.url === ''"
           @click="reload"
         >
           <Icon name="refresh" />
         </IconButton>
       </div>
-      <BrowserAddressBar ref="addressInput" v-model="address" :url="state.url" class="pb-address" @navigate="navigate" @focus="onAddressFocus" @blur="onAddressBlur"><template #site><BrowserSiteInfo :url="state.url" @open-settings="emit('openSettings', 'sites')" /></template></BrowserAddressBar>
+      <BrowserAddressBar ref="addressInput" v-model="address" :url="state.url" :readonly="!manualAllowed" class="pb-address" @navigate="navigate" @focus="onAddressFocus" @blur="onAddressBlur"><template #site><BrowserSiteInfo :url="state.url" @open-settings="emit('openSettings', 'sites')" /></template></BrowserAddressBar>
       <Button
         v-if="expanded"
         class="pb-restore"
@@ -510,6 +553,16 @@ onUnmounted(() => {
         {{ t('panel.collapse') }}
       </Button>
       <BrowserDownloadButton :browser-id="browserId" :active="active && !occluded" @open-all="emit('openSettings', 'downloads')" />
+      <IconButton
+        size="sm"
+        :label="muteToggleLabel"
+        :tooltip="muteToggleLabel"
+        :disabled="state.url === ''"
+        data-testid="browser-mute-toggle"
+        @click="toggleMute"
+      >
+        <Icon :name="isMuted ? 'volume-off' : 'volume'" />
+      </IconButton>
       <IconButton size="sm" :label="t('browser.openInDefaultBrowser')" :tooltip="t('browser.openInDefaultBrowser')" :disabled="!canOpenInDefaultBrowser" @click="openInDefaultBrowser">
         <Icon name="external-link" />
       </IconButton>
@@ -530,7 +583,7 @@ onUnmounted(() => {
       <ProgressBar v-if="state.loading" class="pb-loading" :label="t('common.loading')" />
     </form>
 
-    <Banner v-if="localError !== null" class="pb-operation-error" variant="danger" role="alert">
+    <Banner v-if="localError !== null" class="pb-operation-error" tone="danger" role="alert">
       {{ localError }}
     </Banner>
 
@@ -541,6 +594,7 @@ onUnmounted(() => {
         class="pb-find-input"
         size="sm"
         type="search"
+        clearable
         autocomplete="off"
         :placeholder="t('browser.find.placeholder')"
         :aria-label="t('browser.find.placeholder')"
@@ -647,7 +701,8 @@ onUnmounted(() => {
   flex: none;
 }
 
-.pb-operation-error {
+.pb-operation-error,
+.pb-policy-banner {
   flex: none;
   margin: var(--space-2);
   overflow-wrap: anywhere;

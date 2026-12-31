@@ -8,7 +8,7 @@ import { ILogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigRegistry, IConfigService } from '#/app/config/config';
 import { ConfigRegistry, ConfigService } from '#/app/config/configService';
-import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { IManagedPolicyService } from '#/features/managedPolicy/managedPolicy';
 import {
   PROVIDER_REGISTRIES_SECTION,
   PROVIDERS_SECTION,
@@ -24,7 +24,7 @@ import { IFileSystemStorageService } from '#/persistence/interface/storage';
 
 import { stubLog } from '../../../_base/log/stubs';
 import { stubBootstrap } from '../../../app/bootstrap/stubs';
-import { stubManagedPolicyService } from '../../../app/managedPolicy/stubs';
+import { stubManagedPolicyService } from '../../managedPolicy/stubs';
 
 const URL_A = 'https://llm.corp.example.test/api.json';
 const URL_B = 'https://other.example.test/api.json';

@@ -114,7 +114,7 @@ export class TextSelection<P> {
 	private granularity: Granularity = "character";
 	private initialRange: SelectionRange<P> | undefined;
 	private lastClick: ClickTarget<P> | undefined;
-	private press: { readonly x: number; readonly y: number } | undefined;
+	private heldAt: { readonly x: number; readonly y: number } | undefined;
 	private dragged = false;
 	private pressedUrl: string | undefined;
 	private startedSelection = false;
@@ -124,7 +124,16 @@ export class TextSelection<P> {
 	}
 
 	get pressing(): boolean {
-		return this.press !== undefined;
+		return this.heldAt !== undefined;
+	}
+
+	get dragging(): boolean {
+		return this.heldAt !== undefined && this.startedSelection && this.dragged;
+	}
+
+	/** Whether the button is held on a press that has selected nothing yet: no word or line, and no drag. */
+	protected get pressSelectedNothing(): boolean {
+		return this.heldAt !== undefined && !this.dragged && this.anchor === this.focus;
 	}
 
 	get scrollView(): ScrollView | undefined {
@@ -145,7 +154,7 @@ export class TextSelection<P> {
 	}
 
 	pressAt(x: number, y: number, overOverlay: boolean): void {
-		this.press = { x, y };
+		this.heldAt = { x, y };
 		const anchor = this.model.pressAt(x, y, overOverlay);
 		const found = anchor && this.model.wordAt(anchor);
 		const word = found && this.isBefore(found.start, found.end) ? found : undefined;
@@ -166,6 +175,7 @@ export class TextSelection<P> {
 	}
 
 	dragTo(x: number, y: number): void {
+		this.heldAt = { x, y };
 		this.dragged = true;
 		this.lastClick = undefined;
 		this.pressedUrl = undefined;
@@ -178,14 +188,23 @@ export class TextSelection<P> {
 		if (point && this.model.scrollViewOf(point) === scrollView) this.extendTo(point);
 	}
 
+	extendAcrossScroll(x: number, y: number, scroll: () => void): void {
+		const underPointer = () => (this.heldAt && this.anchor ? this.model.pointAt(x, y, this.anchor) : undefined);
+		const before = underPointer();
+		scroll();
+		const after = underPointer();
+		if (after && (!before || this.model.compare(before, after) !== 0)) this.extendTo(after);
+	}
+
 	releaseAt(x: number, y: number): SelectionRelease | undefined {
-		const press = this.press;
-		if (!press) return undefined;
-		this.press = undefined;
-		let click = !this.dragged && press.x === x && press.y === y;
+		const heldAt = this.heldAt;
+		if (!heldAt) return undefined;
+		this.heldAt = undefined;
+		const inPlace = heldAt.x === x && heldAt.y === y;
+		let click = !this.dragged && inPlace;
 		if (this.startedSelection && this.anchor) {
 			const point = this.model.pointAt(x, y, this.anchor);
-			if (point) this.extendTo(point);
+			if (point && this.releaseExtends(inPlace)) this.extendTo(point);
 			click = !this.dragged && point !== undefined && this.model.compare(this.anchor, point) === 0;
 		}
 		const url = click ? this.pressedUrl : undefined;
@@ -193,12 +212,22 @@ export class TextSelection<P> {
 		return { click, url, clickCount: this.lastClick?.count ?? 1, startedSelection: this.startedSelection };
 	}
 
+	protected releaseExtends(_inPlace: boolean): boolean {
+		return true;
+	}
+
+	releaseLost(): SelectionRelease | undefined {
+		const heldAt = this.heldAt;
+		const release = heldAt && this.releaseAt(heldAt.x, heldAt.y);
+		return release && { ...release, click: false, url: undefined };
+	}
+
 	stopPressing(): void {
-		this.press = undefined;
+		this.heldAt = undefined;
 	}
 
 	clear(): void {
-		this.press = undefined;
+		this.heldAt = undefined;
 		this.pressedUrl = undefined;
 		this.dragged = false;
 		this.clearRange();
@@ -224,8 +253,12 @@ export class TextSelection<P> {
 	afterEffects(layout: LayoutFrame): void {
 		if (!this.anchor) return;
 		const moved = this.model.afterEffects?.(this.points(), layout);
-		if (!moved?.size) return;
-		const move = (point: P) => moved.get(point) ?? point;
+		if (moved?.size) this.movePoints((point) => moved.get(point) ?? point);
+	}
+
+	/** Puts each point the selection keeps where `move` says it went. */
+	protected movePoints(move: (point: P) => P): void {
+		if (!this.anchor) return;
 		const moveRange = ({ start, end }: SelectionRange<P>) => ({ start: move(start), end: move(end) });
 		this.anchor = move(this.anchor);
 		if (this.focus) this.focus = move(this.focus);
@@ -244,7 +277,7 @@ export class TextSelection<P> {
 		this.initialRange = undefined;
 	}
 
-	private points(): P[] {
+	protected points(): P[] {
 		return [
 			this.anchor,
 			this.focus,

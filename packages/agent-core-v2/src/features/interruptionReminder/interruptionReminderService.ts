@@ -1,12 +1,12 @@
 import { Disposable } from '#/_base/di/lifecycle';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { historyEntryFromContext } from '#/agent/loop/history';
 import { isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
+import { createUserMessage } from '@moonshot-ai/core/llm/message';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { TurnCancel } from '#/agent/loop/turnOps';
 
 import { IAgentInterruptionReminderService } from './interruptionReminder';
 import { InterruptionCancellationRequested, InterruptionReminderRecorded, INTERRUPTION_REMINDER_VARIANT, interruptionReminderKey } from './interruptionReminderOps';
@@ -33,33 +33,30 @@ export class AgentInterruptionReminderService
   ) {
     super();
     states.contributeState(interruptionReminderKey);
-    this._register(this.dispatcher.onDidDispatch(TurnCancel, (event) => {
-      if (event.target !== 'active' || event.reason !== 'user_cancelled') return;
-      this.notifyUserCancellation(userCancellationReason());
+    this._register(this.context.onWillCancelActiveTurn((event) => {
+      if (event.reason !== 'user_cancelled') return;
+      this.notifyUserCancellation(userCancellationReason(), event.turnId);
     }));
   }
 
-  notifyUserCancellation(reason: unknown): void {
+  notifyUserCancellation(reason: unknown, turnId = this.context.snapshot().activeTurnId): void {
     if (!isUserCancellation(reason)) return;
-    const snapshot = this.context.snapshot();
-    const turnId = snapshot.activeTurnId;
     if (turnId === undefined || this.appendedTurns.has(turnId)) return;
     this.appendedTurns.add(turnId);
+    const ownerPromptId = this.context.snapshot().activePromptId;
     const agentId = this.scopeContext.agentId;
     void this.dispatcher.dispatch(new InterruptionCancellationRequested({
       agentId,
       turnId,
-      ownerPromptId: snapshot.activePromptId,
+      ownerPromptId,
     }));
     void this.dispatcher.dispatch(new InterruptionReminderRecorded({ agentId, turnId }));
-    this.context.remind(historyEntryFromContext({
-      role: 'user',
-      content: [{ type: 'text', text: wrapSystemReminder(INTERRUPTION_REMINDER) }],
+    this.context.remind(createUserMessage(wrapSystemReminder(INTERRUPTION_REMINDER), {
       origin: {
         kind: 'injection',
         variant: INTERRUPTION_REMINDER_VARIANT,
-        ownerPromptId: snapshot.activePromptId,
-      },
+        ...(ownerPromptId === undefined ? {} : { ownerPromptId }),
+      } as PromptOrigin,
     }));
   }
 }

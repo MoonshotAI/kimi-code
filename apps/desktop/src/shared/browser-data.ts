@@ -5,6 +5,7 @@ import { BrowserZoomFactorSchema } from './browser-zoom';
 import { BrowserCustomUserAgentSchema, BrowserUserAgentSavedPresetsSchema, isBrowserUserAgentSavedPresets } from './browser-user-agent';
 import { BrowserAutoplaySchema, isBrowserAutoplay } from './browser-autoplay';
 import { BrowserSoundSchema } from './browser-sound';
+import { BrowserPolicySnapshotSchema } from './browser-policy';
 
 export const BROWSER_RECORD_URL_MAX = 4_096;
 export const BROWSER_RECORD_TITLE_MAX = 512;
@@ -50,6 +51,7 @@ export const BrowserDataSnapshotSchema = Type.Object({
   history: Type.Array(BrowserHistoryEntrySchema, { maxItems: 200 }), preferences: BrowserPreferencesSchema,
   defaultUserAgent: Type.String({ maxLength: 2_048 }),
   agentDownloads: Type.Optional(BrowserAgentDownloadLocationSchema),
+  policy: Type.Optional(BrowserPolicySnapshotSchema),
 });
 export type BrowserHistoryEntry = Static<typeof BrowserHistoryEntrySchema>;
 export type BrowserDownloadEntry = Static<typeof BrowserDownloadEntrySchema>;
@@ -94,6 +96,18 @@ export function asBrowserDownloadAction(value: unknown): BrowserDownloadAction |
   return browserValidators.BrowserDownloadActionSchema.Parse(value);
 }
 export type BrowserSettingsSection = 'settings' | 'downloads' | 'history' | 'sites';
+
+export interface BrowserDataBridgeMethods {
+  browserGetData: () => Promise<BrowserDataSnapshot>;
+  browserUpdatePreferences: (patch: BrowserPreferencesPatch) => Promise<BrowserDataSnapshot>;
+  browserClearHistory: () => Promise<BrowserDataSnapshot>;
+  browserClearDownloads: () => Promise<BrowserDataSnapshot>;
+  browserOpenDownload: (id: string, action: BrowserDownloadAction['action']) => Promise<boolean>;
+  browserGetDownloads: () => Promise<BrowserDownloadItem[]>;
+  browserRemoveDownload: (id: string) => Promise<boolean>;
+  browserWatchDownloads: (watch: boolean) => void;
+  onBrowserDownloads: (cb: (downloads: BrowserDownloadItem[]) => void) => () => void;
+}
 
 export const browserValidators = {
   BrowserPreferencesPatchSchema: defineBrowserValidator(BrowserPreferencesPatchSchema),

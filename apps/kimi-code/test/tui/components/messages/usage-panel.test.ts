@@ -3,7 +3,7 @@ import { visibleWidth } from '@moonshot-ai/pi-tui';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { showUsage } from '#/tui/commands/info';
-import { buildUsageReportLines, UsagePanelComponent } from '#/tui/components/messages/usage-panel';
+import { styledPanelLine, usageReportParts, UsagePanelComponent } from '#/tui/components/messages/usage-panel';
 import { currentTheme, darkColors, lightColors } from '#/tui/theme';
 
 afterEach(() => {
@@ -19,7 +19,7 @@ describe('UsagePanelComponent', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-07-28T00:00:00Z'));
     try {
-      const lines = buildUsageReportLines({
+      const lines = usageReportParts({
         sessionUsage: {
           byModel: {
             kimi: {
@@ -42,7 +42,7 @@ describe('UsagePanelComponent', () => {
             },
           ],
         },
-      }).map(strip);
+      }).map(styledPanelLine).map(strip);
 
       expect(lines).toContain('Session usage');
       expect(lines).toContain('  kimi  input 2k  output 250  total 2.2k');
@@ -58,7 +58,7 @@ describe('UsagePanelComponent', () => {
   });
 
   it('renders plan usage rows with their names and the monthly breakdown line', () => {
-    const lines = buildUsageReportLines({
+    const lines = usageReportParts({
       sessionUsage: { byModel: {} },
       contextUsage: 0,
       contextTokens: 0,
@@ -73,7 +73,7 @@ describe('UsagePanelComponent', () => {
           },
         ],
       },
-    }).map(strip);
+    }).map(styledPanelLine).map(strip);
 
     const output = lines.join('\n');
     expect(output).toContain('5h limit');
@@ -83,7 +83,7 @@ describe('UsagePanelComponent', () => {
   });
 
   it('shows "reset" when the reset timestamp is already in the past', () => {
-    const lines = buildUsageReportLines({
+    const lines = usageReportParts({
       sessionUsage: { byModel: {} },
       contextUsage: 0,
       contextTokens: 0,
@@ -97,14 +97,14 @@ describe('UsagePanelComponent', () => {
           },
         ],
       },
-    }).map(strip);
+    }).map(styledPanelLine).map(strip);
 
     expect(lines.join('\n')).toContain('reset');
     expect(lines.join('\n')).not.toContain('resets in');
   });
 
   it('formats extra usage with a monthly limit', () => {
-    const lines = buildUsageReportLines({
+    const lines = usageReportParts({
       sessionUsage: { byModel: {} },
       contextUsage: 0,
       contextTokens: 0,
@@ -120,7 +120,7 @@ describe('UsagePanelComponent', () => {
           currency: 'USD',
         },
       },
-    }).map(strip);
+    }).map(styledPanelLine).map(strip);
 
     const output = lines.join('\n');
     expect(lines).toContain('Extra Usage');
@@ -134,7 +134,7 @@ describe('UsagePanelComponent', () => {
   });
 
   it('formats extra usage without a monthly limit and omits the progress bar', () => {
-    const lines = buildUsageReportLines({
+    const lines = usageReportParts({
       sessionUsage: { byModel: {} },
       contextUsage: 0,
       contextTokens: 0,
@@ -150,7 +150,7 @@ describe('UsagePanelComponent', () => {
           currency: 'CNY',
         },
       },
-    }).map(strip);
+    }).map(styledPanelLine).map(strip);
 
     const output = lines.join('\n');
     expect(lines).toContain('Extra Usage');
@@ -166,20 +166,20 @@ describe('UsagePanelComponent', () => {
 
   it('omits the extra usage section when extraUsage is omitted or null', () => {
     for (const extraUsage of [undefined, null]) {
-      const lines = buildUsageReportLines({
+      const lines = usageReportParts({
         sessionUsage: { byModel: {} },
         contextUsage: 0,
         contextTokens: 0,
         maxContextTokens: 0,
         managedUsage: { rows: [], extraUsage },
-      }).map(strip);
+      }).map(styledPanelLine).map(strip);
 
       expect(lines).not.toContain('Extra Usage');
     }
   });
 
   it('formats extra usage with CNY currency', () => {
-    const lines = buildUsageReportLines({
+    const lines = usageReportParts({
       sessionUsage: { byModel: {} },
       contextUsage: 0,
       contextTokens: 0,
@@ -195,7 +195,7 @@ describe('UsagePanelComponent', () => {
           currency: 'CNY',
         },
       },
-    }).map(strip);
+    }).map(styledPanelLine).map(strip);
 
     const output = lines.join('\n');
     expect(output).toContain('Balance');
@@ -207,7 +207,7 @@ describe('UsagePanelComponent', () => {
   });
 
   it('aligns the currency symbol and decimal point across extra usage rows', () => {
-    const lines = buildUsageReportLines({
+    const lines = usageReportParts({
       sessionUsage: { byModel: {} },
       contextUsage: 0,
       contextTokens: 0,
@@ -223,7 +223,7 @@ describe('UsagePanelComponent', () => {
           currency: 'CNY',
         },
       },
-    }).map(strip);
+    }).map(styledPanelLine).map(strip);
 
     const extraRows = lines.filter((line) => line.includes('¥'));
     expect(extraRows).toHaveLength(3);

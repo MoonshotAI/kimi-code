@@ -1,3 +1,4 @@
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { IAgentTaskService, type AgentTaskInfo } from '#/features/task/agent/task';
@@ -181,7 +182,7 @@ describe('AgentTaskService', () => {
     const completions = await Promise.all(infos.map((info, index) =>
       channel.outputs.createCompletion(info!, index === 0 ? first.handler.snapshot().id : second.handler.snapshot().id)
     ));
-    expect(completions.map((entry) => entry.attributes?.origin)).toEqual([
+    expect(completions.map((entry) => entry.attributes?.origin as PromptOrigin | undefined)).toEqual([
       expect.objectContaining({ taskId: first.handler.taskId }),
       expect.objectContaining({ taskId: second.handler.taskId }),
     ]);

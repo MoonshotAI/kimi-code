@@ -12,9 +12,10 @@ import {
   UndoCommand,
   UndoResubmitCommand,
   type ReplyPlan,
+  type SequenceState,
 } from './grammar';
 import { KNOWN_BUGS, type KnownBug } from './knownBugs';
-import { runSequence, type SequenceConfig } from './runner';
+import { runSequence, type Conversation, type SequenceConfig } from './runner';
 
 const PLAIN: SequenceConfig = { provider: 'kimi', images: false, thinking: false, smallWindow: false, toolLoading: false, hooks: false };
 const LOADING: SequenceConfig = { ...PLAIN, toolLoading: true };
@@ -29,6 +30,16 @@ interface Sentinel {
   readonly run: () => Promise<readonly string[]>;
 }
 
+class ResubmitAfterRetainedReminder extends UndoResubmitCommand {
+  override run(state: SequenceState, conversation: Conversation): Promise<void> {
+    conversation.model.expectCacheBreak('Undo kept the permission reminder ahead of the resubmitted prompt', {
+      at: 'history',
+      keepsBefore: state.lastTurn!.text,
+    });
+    return super.run(state, conversation);
+  }
+}
+
 const SENTINELS: Readonly<Record<string, readonly Sentinel[]>> = {
   '084': [
     {
@@ -38,7 +49,7 @@ const SENTINELS: Readonly<Record<string, readonly Sentinel[]>> = {
         runSequence(
           PLAIN,
           initialState(PLAIN),
-          [new PromptCommand(ANSWER), new PermissionCommand('auto'), new PromptCommand(ANSWER), new UndoResubmitCommand()],
+          [new PromptCommand(ANSWER), new PermissionCommand('auto'), new PromptCommand(ANSWER), new ResubmitAfterRetainedReminder()],
           { knownBugs: 'checked' },
         ),
     },

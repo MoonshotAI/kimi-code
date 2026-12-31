@@ -16,24 +16,41 @@ export function repeatPlan(day) {
   };
 }
 
-const extendedRun = "(github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings'))";
+const extendedRun = "(needs.gate.outputs.nightly == 'true' || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings'))";
 const tuiVariant = "${{ matrix.variant && format(' {0}', matrix.variant) || '' }}";
+const projectVariant = "${{ matrix.variant && format('-{0}', matrix.variant) || '' }}";
 
-function pushJob(job, name) {
+function jobLimit(job) {
   const limit = job['timeout-minutes'];
-  if (Number.isInteger(limit)) return { name, minutes: limit };
+  if (Number.isInteger(limit)) return limit;
   const expression = /^\$\{\{\s*(.+?)\s+&&\s+\d+\s+\|\|\s+(\d+)\s*\}\}$/.exec(limit);
-  return { name, minutes: expression?.[1] === extendedRun ? Number(expression[2]) : null };
+  return expression?.[1] === extendedRun ? Number(expression[2]) : null;
 }
 
-export function reportPlan({ macos = true, yaml = readFileSync(workflow, 'utf8') } = {}) {
+function pushJob(job, name) {
+  const limit = jobLimit(job);
+  const suite = Number(job.steps.find(step => step.id === 'suite').env?.E2E_SUITE_MINUTES ?? Infinity);
+  return { name, minutes: limit === null ? null : Math.min(limit, suite) };
+}
+
+const shardLists = /^\$\{\{ fromJSON\(needs\.gate\.outputs\.cases != '' && '\[1\]' \|\| needs\.gate\.outputs\.self_tests == 'false' && '(\[[\d, ]+\])' \|\| '(\[[\d, ]+\])'\) \}\}$/;
+
+function shardsOf(job, selfTests) {
+  const shard = job.strategy?.matrix.shard ?? [1];
+  if (Array.isArray(shard)) return shard;
+  const lists = shardLists.exec(shard);
+  if (lists === null) throw new Error(`Cannot read the shards from ${shard}`);
+  return JSON.parse(lists[selfTests ? 2 : 1]);
+}
+
+export function reportPlan({ macos = true, selfTests = true, yaml = readFileSync(workflow, 'utf8') } = {}) {
   const { parse } = createRequire(import.meta.url)('yaml');
   const { jobs } = parse(yaml);
   const plan = [];
-  function add(platform, name, projects, current = 1, total = 1, push) {
+  function add(platform, name, projects, current = 1, total = 1, push, scenariosOnly) {
     const source = `e2e-results-${name}${total > 1 ? `-${current}` : ''}`;
     if (!projects.length || plan.some(report => report.source === source)) throw new Error(`Invalid E2E plan for ${source}`);
-    plan.push({ source, platform, projects, shard: total > 1 ? { current, total } : null, ...(push && { push }) });
+    plan.push({ source, platform, projects, shard: total > 1 ? { current, total } : null, ...(push && { push }), ...(scenariosOnly && { scenariosOnly: true }) });
   }
   for (const { artifact, projects, variant } of jobs.tui.strategy.matrix.include) {
     const name = jobs.tui.name?.replace(tuiVariant, variant ? ` ${variant}` : '');
@@ -41,17 +58,20 @@ export function reportPlan({ macos = true, yaml = readFileSync(workflow, 'utf8')
   }
   for (const job of ['acp', 'desktop', 'web']) {
     const suite = jobs[job].steps.find(step => step.id === 'suite');
-    const shards = jobs[job].strategy?.matrix.shard ?? [1];
+    const shards = shardsOf(jobs[job], selfTests);
     for (const shard of shards) {
-      const name = jobs[job].name?.replace('${{ matrix.shard }}', String(shard));
+      const name = jobs[job].name?.replace('${{ matrix.shard }}', String(shard)).replace('${{ strategy.job-total }}', String(shards.length));
       add('linux', job, projectsOf(suite.run), shard, shards.length, pushJob(jobs[job], name));
     }
   }
+  if (selfTests && jobs.webkit) add('linux', 'webkit', projectsOf(jobs.webkit.steps.find(step => step.id === 'suite').run));
+  const lists = jobs.gate.steps.find(step => step.id === 'scope').env;
   for (const os of macos ? ['windows', 'macos'] : ['windows']) {
     const suite = jobs[os].steps.find(step => step.id === 'suite');
-    for (const row of jobs[os].strategy.matrix.include) {
-      const command = suite.run.replace(/\$\{\{\s*matrix\.(\w+)\s*\}\}/g, (_, key) => row[key] ?? '');
-      add(os === 'windows' ? 'win32' : 'darwin', `${os}-${row.surface}`, projectsOf(command), row.shard, row.shards);
+    for (const row of JSON.parse(lists[`${os.toUpperCase()}_JOBS`])) {
+      const variant = row.variant ? `-${row.variant}` : '';
+      const command = suite.run.replaceAll(projectVariant, variant).replace(/\$\{\{\s*matrix\.(\w+)\s*\}\}/g, (_, key) => row[key] ?? '');
+      add(os === 'windows' ? 'win32' : 'darwin', `${os}-${row.surface}${variant}`, projectsOf(command), row.shard, row.shards, undefined, row.scenariosOnly);
     }
   }
   return plan;
@@ -70,8 +90,12 @@ export function expectedCases(catalog) {
   const expected = new Map();
   const pairs = new Map();
   const projects = new Set();
-  for (const { platform, projects: names } of catalog.reports) {
-    for (const project of names) projects.add(`${platform}/${project}`);
+  const withSelfTests = new Set();
+  for (const { platform, projects: names, scenariosOnly } of catalog.reports) {
+    for (const project of names) {
+      projects.add(`${platform}/${project}`);
+      if (!scenariosOnly) withSelfTests.add(`${platform}/${project}`);
+    }
   }
   const problems = [...(catalog.problems ?? [])];
   for (const project of projects) {
@@ -80,6 +104,7 @@ export function expectedCases(catalog) {
     for (const entry of catalog.cases) {
       if (Object.hasOwn(entry.platforms, platform)) continue;
       if (platform === 'win32' && entry.file === 'surfaces/tui-pty.spec.ts') continue;
+      if (entry.kind === 'self-test' && !withSelfTests.has(project)) continue;
       if (!entry.projects.some(option => option.project === name && option.runs)) continue;
       const key = caseKey(platform, name, entry.file, entry.title);
       if (expected.has(key)) problems.push(`目录重复 ${key}`);

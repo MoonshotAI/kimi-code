@@ -28,36 +28,27 @@ function callId(id: string): ToolCallId {
 }
 
 describe('approval reverse-rpc', () => {
-  it('auto-approves queued requests with the same action when the current is approved for session', async () => {
+  it('keeps asking about queued requests with the same action after one is approved for session', async () => {
     const controller = new ApprovalController();
-    const panel = (id: string, action: string) => ({
+    const panel = (id: string) => ({
       id,
       tool_call_id: id,
       tool_name: 'Bash',
-      action,
+      action: 'Running: printf …',
       description: '',
       display: [],
       choices: [],
     });
 
-    const first = controller.show(panel('tc-1', 'run command: ls'));
-    const second = controller.show(panel('tc-2', 'run command: ls'));
-    const third = controller.show(panel('tc-3', 'edit src/x.ts'));
-    const fourth = controller.show(panel('tc-4', 'run command: ls'));
+    const first = controller.show(panel('tc-1'));
+    const second = controller.show(panel('tc-2'));
 
-    controller.respond({ decision: 'approved', scope: 'session', feedback: 'ok' });
+    controller.respond({ decision: 'approved', scope: 'session' });
 
-    await expect(first).resolves.toEqual({
-      decision: 'approved',
-      scope: 'session',
-      feedback: 'ok',
-    });
-    await expect(second).resolves.toEqual({ decision: 'approved', scope: 'session' });
-    await expect(fourth).resolves.toEqual({ decision: 'approved', scope: 'session' });
+    await expect(first).resolves.toEqual({ decision: 'approved', scope: 'session' });
     expect(controller.hasPending()).toBe(true);
-
     controller.respond({ decision: 'rejected' });
-    await expect(third).resolves.toEqual({ decision: 'rejected' });
+    await expect(second).resolves.toEqual({ decision: 'rejected' });
   });
 
   it('does not auto-approve queued requests when only approved-once is chosen', async () => {
@@ -111,8 +102,9 @@ describe('approval reverse-rpc', () => {
       feedback: 'looks good',
     });
     const handler = createApprovalRequestHandler(controller);
+    const withdrawn = new AbortController().signal;
 
-    await expect(handler(approvalEvent())).resolves.toEqual({
+    await expect(handler(approvalEvent({ signal: withdrawn }))).resolves.toEqual({
       decision: 'approved',
       scope: 'session',
       feedback: 'looks good',
@@ -131,6 +123,7 @@ describe('approval reverse-rpc', () => {
           }),
         ],
       }),
+      withdrawn,
     );
 
     show.mockRejectedValueOnce(new Error('boom'));
@@ -154,7 +147,32 @@ describe('approval reverse-rpc', () => {
     await expect(handler(approvalEvent())).resolves.toEqual({ decision: 'approved' });
     expect(show).toHaveBeenCalledWith(
       expect.not.objectContaining({ environment: expect.anything() }),
+      undefined,
     );
+  });
+
+  it.each([
+    { name: 'its description', agentId: 'agent-1', resolve: () => 'Audit files', shown: 'Audit files' },
+    { name: 'one clean line of its description', agentId: 'agent-1', resolve: () => ' Audit\n\u001B[31mfiles ', shown: 'Audit files' },
+    { name: 'its id when nothing describes it', agentId: 'agent-1', resolve: () => undefined, shown: 'agent-1' },
+    { name: 'its id when the description is blank', agentId: 'agent-1', resolve: () => ' ', shown: 'agent-1' },
+    { name: 'its id when the lookup fails', agentId: 'agent-1', resolve: () => { throw new Error('gone'); }, shown: 'agent-1' },
+  ])('names the sub agent that asks by $name', async ({ agentId, resolve, shown }) => {
+    const controller = new ApprovalController();
+    const show = vi.spyOn(controller, 'show').mockResolvedValue({ decision: 'approved' });
+    const handler = createApprovalRequestHandler(controller, undefined, undefined, undefined, undefined, resolve);
+
+    await expect(handler(approvalEvent({ agentId }))).resolves.toEqual({ decision: 'approved' });
+    expect(show).toHaveBeenCalledWith(expect.objectContaining({ subagent: shown }), undefined);
+  });
+
+  it.each([{ agentId: 'main' }, {}])('does not mark an approval of the main agent %o', async (from) => {
+    const controller = new ApprovalController();
+    const show = vi.spyOn(controller, 'show').mockResolvedValue({ decision: 'approved' });
+    const handler = createApprovalRequestHandler(controller, undefined, undefined, undefined, undefined, () => 'Audit files');
+
+    await expect(handler(approvalEvent(from))).resolves.toEqual({ decision: 'approved' });
+    expect(show).toHaveBeenCalledWith(expect.not.objectContaining({ subagent: expect.anything() }), undefined);
   });
 
   it('tracks the requesting agent until approval settles or fails', async () => {

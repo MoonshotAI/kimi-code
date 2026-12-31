@@ -4,7 +4,10 @@ import { expect, scenario } from '../../support/scenario';
 
 scenario(
   'reads one file and edits another after approval',
-  { workspace: { 'a.txt': 'hello\n', 'b.txt': 'old\n' } },
+  {
+    outsideGit: 'The edit waits for approval here on every system.',
+    workspace: { 'a.txt': 'hello\n', 'b.txt': 'old\n' },
+  },
   async ({ product, model, workspace }) => {
     const prompt = 'Read a.txt, then change old to new in b.txt.';
     model.script(

@@ -1,31 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { SETTINGS_TABS, visibleSettingsTabs } from '../../src/renderer/lib/settingsTabs';
+import { SETTINGS_TABS, visibleSettingsNavGroups, visibleSettingsTabs } from '../../src/renderer/lib/settingsTabs';
 
 describe('visibleSettingsTabs', () => {
-  it('lists every tab in the desktop shell', () => {
-    expect(visibleSettingsTabs(true, false).map((tab) => tab.id)).toEqual(
+  it('lists every tab in the desktop shell without the moved plugins tab', () => {
+    expect(visibleSettingsTabs(true).map((tab) => tab.id)).toEqual(
       SETTINGS_TABS.map((tab) => tab.id),
     );
-    expect(SETTINGS_TABS.find((tab) => tab.id === 'plugins')?.icon).toBe('plugin');
+    expect(SETTINGS_TABS.map((tab) => tab.id as string)).not.toContain('plugins');
   });
 
   it('hides the browser, remote control, and shortcuts tabs without the desktop bridge', () => {
-    expect(visibleSettingsTabs(false, false).map((tab) => tab.id)).toEqual([
-      'general',
-      'account',
-      'agent',
-      'providers',
-      'hosts',
-      'worktrees',
-      'plugins',
-      'advanced',
-      'lab',
-      'archived',
-    ]);
-  });
-
-  it('also hides the plugins tab when unsupported without the desktop bridge', () => {
-    expect(visibleSettingsTabs(false, true).map((tab) => tab.id)).toEqual([
+    expect(visibleSettingsTabs(false).map((tab) => tab.id)).toEqual([
       'general',
       'account',
       'agent',
@@ -37,12 +22,26 @@ describe('visibleSettingsTabs', () => {
       'archived',
     ]);
   });
+});
 
-  it('hides only the plugins tab in the desktop shell when unsupported', () => {
-    const ids = visibleSettingsTabs(true, true).map((tab) => tab.id);
-    expect(ids).toContain('browser');
-    expect(ids).toContain('shortcuts');
-    expect(ids).toContain('remoteControl');
-    expect(ids).not.toContain('plugins');
+describe('visibleSettingsNavGroups', () => {
+  it('orders the three nav groups as basics, connections with the extensions link, and about', () => {
+    expect(
+      visibleSettingsNavGroups(true).map((group) => [group.id, group.items.map((item) => item.id)]),
+    ).toEqual([
+      ['basics', ['general', 'account', 'agent', 'providers']],
+      ['connections', ['hosts', 'remoteControl', 'browser', 'worktrees', 'extensions', 'shortcuts']],
+      ['about', ['advanced', 'lab', 'archived']],
+    ]);
+  });
+
+  it('drops desktop-only tabs on web without leaving an empty group', () => {
+    const groups = visibleSettingsNavGroups(false);
+    expect(groups.map((group) => [group.id, group.items.map((item) => item.id)])).toEqual([
+      ['basics', ['general', 'account', 'agent', 'providers']],
+      ['connections', ['hosts', 'worktrees', 'extensions']],
+      ['about', ['advanced', 'lab', 'archived']],
+    ]);
+    expect(groups.every((group) => group.items.length > 0)).toBe(true);
   });
 });

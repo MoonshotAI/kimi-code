@@ -6,15 +6,14 @@ import {
   CustomRegistryApiError,
   fetchCustomRegistry,
   findProviderRegistryId,
-  reconcileProviderCredentialUpdate,
   resolveProviderRegistryApiKey,
   type CustomRegistryProviderEntry,
   type CustomRegistryTarget,
-  type ManagedKimiConfigShape,
-} from '@moonshot-ai/kimi-code-account';
-import { nonEmptyString } from '@moonshot-ai/kimi-code-account/provider-credential';
+} from './custom-registry';
+import { reconcileProviderCredentialUpdate, nonEmptyString } from './provider-credential';
+import type { ManagedKimiConfigShape } from './managedModels';
 import { Error2 } from '#/_base/errors/errors';
-import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
+import { IAgentIdentity } from '#/features/agentProfile/identity/agentIdentity';
 import { IConfigService } from '#/app/config/config';
 import { type ModelsSection } from '#/features/providerCatalog/catalog/model/model';
 import {

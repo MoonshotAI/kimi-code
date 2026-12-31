@@ -382,14 +382,14 @@ void test('release workflow runs candidate tests directly and supports manual SH
   assert.equal(tests.if, "needs.candidate.outputs.publish == 'true'");
   assert.equal(tests.steps[0].with.ref, '${{ needs.candidate.outputs.sha }}');
   assert.ok(tests.strategy.matrix.shard.length > 1);
-  assert.ok(tests.steps.some((step) => /^pnpm run test --shard=\$\{\{ matrix\.shard \}\}\/\$\{\{ strategy\.job-total \}\} --exclude='[^']+\/test\/reconnect\/[^']+'$/.test(step.run ?? '')));
+  assert.ok(tests.steps.some((step) => /^pnpm run test --shard=\$\{\{ matrix\.shard \}\}\/\$\{\{ strategy\.job-total \}\} --exclude='[^']+\/tests\/renderer\/core\/reconnect\/[^']+'$/.test(step.run ?? '')));
   assert.doesNotMatch(source, /gh workflow run ci\.yml/);
   assert.doesNotMatch(source, /gh run watch/);
   assert.doesNotMatch(source, /ci-run-id/);
   const ci = readFileSync(fileURLToPath(new URL('../.github/workflows/ci.yml', import.meta.url)), 'utf8');
   const ciOn = parse(ci).on;
   assert.deepEqual(ciOn.push.branches, ['main', 'release/*']);
-  assert.equal(ciOn.pull_request, null);
+  assert.deepEqual(ciOn.pull_request, { types: ['opened', 'synchronize', 'reopened', 'ready_for_review'] });
 });
 
 void test('every release job waits for the candidate unit tests to pass', () => {

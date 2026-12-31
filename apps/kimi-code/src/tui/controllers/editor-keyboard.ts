@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 
 import type { FileMeta, KimiHarness, Session } from '@moonshot-ai/kimi-code-sdk';
 
+import { t } from '#/tui/i18n';
 import {
   ClipboardMediaError,
   readClipboardMedia,
@@ -31,6 +32,7 @@ import { extractMediaAttachments, imageExtensionForMime } from '../utils/image-p
 import { resolveHostUserInput } from '../commands/resolve';
 import type { PendingExit, QueuedMessage } from '../types';
 import type { TUIState } from '../tui-state';
+import type { PromptInput } from '../components/editor/prompt-input';
 import type { BtwPanelController } from './btw-panel';
 import type { StreamingUIController } from './streaming-ui';
 import type { SurveyController } from './survey-controller';
@@ -65,7 +67,7 @@ export interface EditorKeyboardHost {
     imageAttachmentIds: readonly number[];
     videoAttachmentIds: readonly number[];
   }): boolean;
-  releaseStagingMedia(mediaAttachmentIds: readonly number[]): void;
+  recallStagingMedia(mediaAttachmentIds: readonly number[]): void;
   recallLastQueued(): QueuedMessage | undefined;
   isSteeringQueuedMessages(): boolean;
   showError(msg: string): void;
@@ -75,7 +77,6 @@ export interface EditorKeyboardHost {
   updateGoalLengthWarning(text: string | undefined): void;
   updateQueueDisplay(): void;
   toggleToolOutputExpansion(): void;
-  openTasksBrowser(): void;
   focusNotifyPanel(): boolean;
   detachCurrentForegroundTask(): void;
   cancelRunningShellCommand(): void;
@@ -104,15 +105,18 @@ export class EditorKeyboardController {
     private readonly imageStore: ImageAttachmentStore,
   ) {}
 
+  private get editor(): PromptInput {
+    return this.host.state.editor;
+  }
+
   install(): void {
-    const { host } = this;
-    const editor = host.state.editor;
+    const { host, editor } = this;
 
     editor.onSubmit = (text: string) => {
       if (host.surveyController.handleSubmit(text)) return;
       host.promptPredictionController?.handleSubmit(text);
       const behavior = resolveFollowUpBehavior(host.state.appState.followUpBehavior);
-      host.handleUserInput(text, FOLLOW_UP_KEYMAP[behavior][editor.submitKey]);
+      host.handleUserInput(text, FOLLOW_UP_KEYMAP[behavior][this.editor.submitKey]);
     };
 
     editor.onPreInput = (data: string) => {
@@ -133,7 +137,7 @@ export class EditorKeyboardController {
       if (this.pendingExit) this.clearPendingExit();
       host.promptPredictionController?.handleEditorChange(text);
       host.surveyController.handleEditorChange(text);
-      if (text === '') queueMicrotask(() => host.retainSkillVariantSelection?.(editor.getText()));
+      if (text === '') queueMicrotask(() => host.retainSkillVariantSelection?.(this.editor.getText()));
       else host.retainSkillVariantSelection?.(text);
       host.updateEditorBorderHighlight(text);
       if (text.length === 0) host.modelMigration?.retry();
@@ -142,8 +146,8 @@ export class EditorKeyboardController {
         trimmed.startsWith('/goal') ||
         trimmed.startsWith('[paste #') ||
         (trimmed.startsWith('/') && trimmed.includes('[paste #'));
-      if (editor.inputMode !== 'bash' && mightBeGoal) {
-        host.updateGoalLengthWarning(editor.getExpandedText());
+      if (this.editor.inputMode !== 'bash' && mightBeGoal) {
+        host.updateGoalLengthWarning(this.editor.getExpandedText());
       } else {
         host.updateGoalLengthWarning(undefined);
       }
@@ -151,28 +155,28 @@ export class EditorKeyboardController {
 
     let browseMode: 'prompt' | 'bash' | null = null;
     editor.setHistoryFilter((entry: string) => {
-      const mode = browseMode ?? editor.inputMode;
+      const mode = browseMode ?? this.editor.inputMode;
       return mode === 'bash' ? entry.startsWith('!') : true;
     });
 
     editor.onRecall = (entry: string, direction: 1 | -1) => {
       host.restoreInputHistoryEntry?.(direction, entry);
       if (entry.startsWith('!')) {
-        editor.setInputMode('bash');
+        this.editor.setInputMode('bash');
         return entry.slice(1);
       }
-      editor.setInputMode('prompt');
+      this.editor.setInputMode('prompt');
       return undefined;
     };
 
     editor.onHistoryDraftSave = () => {
       host.beginInputHistoryRecall?.();
-      browseMode = editor.inputMode;
-      return editor.inputMode;
+      browseMode = this.editor.inputMode;
+      return this.editor.inputMode;
     };
     editor.onHistoryDraftRestore = (state: unknown) => {
       host.restoreInputHistoryDraft?.();
-      editor.setInputMode(state as 'prompt' | 'bash');
+      this.editor.setInputMode(state as 'prompt' | 'bash');
       browseMode = null;
     };
 
@@ -230,10 +234,10 @@ export class EditorKeyboardController {
         return;
       }
 
-      if (editor.getText().length > 0) {
-        editor.setText('');
+      if (this.editor.getText().length > 0) {
+        this.editor.setText('');
       }
-      this.armPendingExit('ctrl-c', CTRL_C_HINT);
+      this.armPendingExit('ctrl-c', t(CTRL_C_HINT));
     };
 
     editor.onCtrlD = () => {
@@ -242,7 +246,7 @@ export class EditorKeyboardController {
         void host.requestExit();
         return;
       }
-      this.armPendingExit('ctrl-d', CTRL_D_HINT);
+      this.armPendingExit('ctrl-d', t(CTRL_D_HINT));
     };
 
     editor.onEscape = () => {
@@ -285,7 +289,12 @@ export class EditorKeyboardController {
 
     editor.onShiftTab = () => {
       if (host.worktreeCreation?.busy === true) {
-        host.showStatus?.('Wait for the worktree to finish setting up.');
+        host.showStatus?.(
+          t({
+            en: 'Wait for the worktree to finish setting up.',
+            zh: '工作树还在创建，稍后再试。',
+          }),
+        );
         return;
       }
       const togglePlan = (): void => {
@@ -332,18 +341,23 @@ export class EditorKeyboardController {
         host.state.appState.isCompacting ||
         host.isSteeringQueuedMessages()
       ) return;
-      const text = (editor.getExpandedText?.() ?? editor.getText()).trim();
-      const editorIsBash = editor.inputMode === 'bash';
+      const text = (this.editor.getExpandedText?.() ?? this.editor.getText()).trim();
+      const editorIsBash = this.editor.inputMode === 'bash';
       let extraction: ReturnType<typeof extractMediaAttachments> | undefined;
       if (!editorIsBash && text.length > 0) {
         try {
           extraction = extractMediaAttachments(text, this.imageStore);
         } catch (error) {
-          host.showError(`Failed to prepare media attachment: ${formatErrorMessage(error)}`);
+          host.showError(
+            t({
+              en: `Failed to prepare media attachment: ${formatErrorMessage(error)}`,
+              zh: `处理媒体附件失败：${formatErrorMessage(error)}`,
+            }),
+          );
           return;
         }
         if (!host.validateMediaCapabilities(extraction)) {
-          host.releaseStagingMedia([
+          host.recallStagingMedia([
             ...extraction.imageAttachmentIds,
             ...extraction.videoAttachmentIds,
           ]);
@@ -351,11 +365,11 @@ export class EditorKeyboardController {
         }
       }
       if (host.state.appState.model.trim().length === 0 || host.session === undefined) {
-        host.releaseStagingMedia([
+        host.recallStagingMedia([
           ...(extraction?.imageAttachmentIds ?? []),
           ...(extraction?.videoAttachmentIds ?? []),
         ]);
-        host.showError(LLM_NOT_SET_MESSAGE);
+        host.showError(t(LLM_NOT_SET_MESSAGE));
         return;
       }
       if (extraction !== undefined) {
@@ -370,7 +384,7 @@ export class EditorKeyboardController {
             extraction.videoAttachmentIds.length > 0 ? extraction.videoAttachmentIds : undefined,
           inlineSkillActivations: activations.length > 0 ? activations : undefined,
         });
-        editor.setText('');
+        this.editor.setText('');
       }
       host.steerQueuedMessagesIntoRunningTurn(true);
       host.updateQueueDisplay();
@@ -403,11 +417,11 @@ export class EditorKeyboardController {
       if (host.state.appState.streamingPhase === 'idle' && !host.state.appState.isCompacting && host.state.scheduledCompaction === undefined) return false;
       const recalled = host.recallLastQueued();
       if (recalled !== undefined) {
-        editor.setText(recalled.text);
+        this.editor.setText(recalled.text);
         const mode = recalled.mode === 'bash' ? 'bash' : 'prompt';
-        if (editor.inputMode !== mode) {
-          editor.inputMode = mode;
-          editor.onInputModeChange?.(mode);
+        if (this.editor.inputMode !== mode) {
+          this.editor.inputMode = mode;
+          this.editor.onInputModeChange?.(mode);
         }
         host.updateQueueDisplay();
         host.state.ui.requestRender();
@@ -497,9 +511,8 @@ export class EditorKeyboardController {
   }
 
   private clearEditorTextIfPresent(): boolean {
-    const editor = this.host.state.editor;
-    if (editor.getText().length === 0) return false;
-    editor.setText('');
+    if (this.editor.getText().length === 0) return false;
+    this.editor.setText('');
     return true;
   }
 
@@ -524,7 +537,9 @@ export class EditorKeyboardController {
     if (session === undefined) return;
     void session.cancelCompaction().catch((error: unknown) => {
       const message = formatErrorMessage(error);
-      this.host.showError(`Failed to cancel compaction: ${message}`);
+      this.host.showError(
+        t({ en: `Failed to cancel compaction: ${message}`, zh: `取消压缩失败：${message}` }),
+      );
     });
   }
 
@@ -548,7 +563,12 @@ export class EditorKeyboardController {
       this.host.track('shortcut_paste', { kind: 'video' });
       attachment.pending = this.finishClipboardVideoPaste(attachment, media).catch(
         (error: unknown) => {
-          this.host.showError(`Failed to process pasted video: ${formatErrorMessage(error)}`);
+          this.host.showError(
+            t({
+              en: `Failed to process pasted video: ${formatErrorMessage(error)}`,
+              zh: `处理粘贴的视频失败：${formatErrorMessage(error)}`,
+            }),
+          );
         },
       );
       return true;
@@ -574,7 +594,12 @@ export class EditorKeyboardController {
       meta.width,
       meta.height,
     ).catch((error: unknown) => {
-      this.host.showError(`Failed to process pasted image: ${formatErrorMessage(error)}`);
+      this.host.showError(
+        t({
+          en: `Failed to process pasted image: ${formatErrorMessage(error)}`,
+          zh: `处理粘贴的图片失败：${formatErrorMessage(error)}`,
+        }),
+      );
     });
     return true;
   }
@@ -661,7 +686,12 @@ export class EditorKeyboardController {
     if (state.externalEditorRunning) return;
     const cmd = resolveEditorCommand(state.appState.editorCommand);
     if (cmd === undefined) {
-      this.host.showError('No editor configured. Set $VISUAL / $EDITOR, or run /editor <command>.');
+      this.host.showError(
+        t({
+          en: 'No editor configured. Set $VISUAL / $EDITOR, or run /editor <command>.',
+          zh: '还没有配置编辑器。设置 $VISUAL / $EDITOR，或运行 /editor <命令>。',
+        }),
+      );
       return;
     }
     this.host.setExternalEditorRunning(true);
@@ -677,7 +707,9 @@ export class EditorKeyboardController {
       }
     } catch (error) {
       const msg = formatErrorMessage(error);
-      this.host.showError(`External editor failed: ${msg}`);
+      this.host.showError(
+        t({ en: `External editor failed: ${msg}`, zh: `外部编辑器出错：${msg}` }),
+      );
     } finally {
       if (typeof process.stdin.pause === 'function') {
         process.stdin.pause();

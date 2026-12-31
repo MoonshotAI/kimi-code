@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import { dirname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { EVENT2_REGISTRY, registerEvent2Class } from '#/app/event/event2';
+import { EVENT2_REGISTRY } from '#/app/event/event2';
 
 import {
   asJsonSchema,
@@ -715,6 +715,8 @@ function friendlyZodExpr(expr: string, ownerFile: string, depth = 0): Sketch {
       }
     }
   }
+  const wrapped = /^allowMissing\((.+)\)$/.exec(text);
+  if (wrapped?.[1] !== undefined) return friendlyZodExpr(wrapped[1], ownerFile, depth);
   const stringLiteral = /^'([^']*)'$/.exec(text);
   if (stringLiteral?.[1] !== undefined) return tsQuote(stringLiteral[1]);
   const custom = /^z\.custom<(.+)>\(\)$/.exec(text);
@@ -782,6 +784,10 @@ function friendlyZodExpr(expr: string, ownerFile: string, depth = 0): Sketch {
       const rhs = readExpression(source, m.index + m[0].length).trim();
       return friendlyZodExpr(rhs, ownerFile, depth + 1);
     }
+    const importedFile = resolveImportedConstFile(ident, source, ownerFile);
+    if (importedFile !== undefined) {
+      return friendlyZodExpr(ident, importedFile, depth);
+    }
     if (depth <= 1) {
       const summary = summarizeTsType(ident, ownerFile, TS_BUDGET());
       if (summary !== undefined) {
@@ -793,6 +799,27 @@ function friendlyZodExpr(expr: string, ownerFile: string, depth = 0): Sketch {
     }
   }
   return truncate(text, 80);
+}
+
+function resolveImportedConstFile(ident: string, source: string, ownerFile: string): string | undefined {
+  const importRe = /import\s+(?:type\s+)?\{([^}]+)\}\s+from\s+'([^']+)'/g;
+  for (const match of source.matchAll(importRe)) {
+    const imported = match[1]!.split(',').some((spec) => {
+      const parts = spec.trim().replace(/^type\s+/, '').split(/\s+as\s+/);
+      return (parts[1] ?? parts[0]) === ident;
+    });
+    if (!imported) continue;
+    const specifier = match[2]!;
+    const absFile = specifier.startsWith('#/')
+      ? join(SRC, specifier.slice(2))
+      : specifier.startsWith('.')
+        ? join(dirname(ownerFile), specifier)
+        : undefined;
+    if (absFile === undefined) return undefined;
+    const withExt = absFile.endsWith('.ts') ? absFile : `${absFile}.ts`;
+    return existsSync(withExt) ? withExt : undefined;
+  }
+  return undefined;
 }
 
 function friendlyZodUnion(body: string, ownerFile: string, depth: number): string {
@@ -876,12 +903,9 @@ export async function buildWireManifest(): Promise<string> {
     WIRE_PROTOCOL_VERSION: string;
   };
 
-  const { UNDO_PROTOCOL_EVENTS } = await import('#/agent/undo/turnUndo');
-  for (const cls of UNDO_PROTOCOL_EVENTS) {
-    registerEvent2Class(cls);
-  }
-  const protocolTypes = UNDO_PROTOCOL_EVENTS.map((cls) => cls.type);
-  const entries = [...EVENT2_REGISTRY.values()]
+  const { WIRE_LOOP_PROTOCOL_RECORDS } = await import('#/wire/v1x/loopRecords');
+  const wireProtocolTypes = new Set<string>(WIRE_LOOP_PROTOCOL_RECORDS.map((cls) => cls.type));
+  const entries = [...EVENT2_REGISTRY.values(), ...WIRE_LOOP_PROTOCOL_RECORDS]
     .filter((cls) => cls.durable)
     .toSorted((a, b) => a.type.localeCompare(b.type));
   const migrationChain = scanMigrationChain();
@@ -898,9 +922,6 @@ export async function buildWireManifest(): Promise<string> {
       }
       eventTypes.add(type);
     }
-    if (state.undoable) {
-      for (const type of protocolTypes) eventTypes.add(type);
-    }
     for (const type of eventTypes) {
       let info = folding.get(type);
       if (info === undefined) {
@@ -916,7 +937,7 @@ export async function buildWireManifest(): Promise<string> {
     info.blobs.sort();
   }
 
-  const unregistered = [...durableTypes].filter((type) => !EVENT2_REGISTRY.has(type));
+  const unregistered = [...durableTypes].filter((type) => !EVENT2_REGISTRY.has(type) && !wireProtocolTypes.has(type));
   if (unregistered.length > 0) {
     console.error(
       `[gen-wire-manifest] declared durable but never registered (no fold, not in EVENT2_REGISTRY): ${unregistered.toSorted().join(', ')}`,

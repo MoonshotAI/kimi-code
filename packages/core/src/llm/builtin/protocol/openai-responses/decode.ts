@@ -15,6 +15,7 @@ import {
   isOpenAIOverloadedErrorCode,
   isOpenAIRateLimitErrorCode,
 } from '../openai/decode';
+import { RESPONSES_REASONING_TEXT_KEY } from './contract';
 
 export type RawChunk = Record<string, unknown>;
 
@@ -38,7 +39,9 @@ type ResponseOutputItemView =
     }
   | {
       type: 'reasoning';
+      itemId?: string;
       encryptedContent?: string;
+      content: RawObject[];
       summary: RawObject[];
     }
   | {
@@ -133,7 +136,9 @@ function readResponseOutputItem(value: unknown, context: string): ResponseOutput
   if (type === 'reasoning') {
     return {
       type,
+      itemId: readStringField(item, 'id'),
       encryptedContent: readStringField(item, 'encrypted_content'),
+      content: readObjectArrayField(item, 'content') ?? [],
       summary: readObjectArrayField(item, 'summary') ?? [],
     };
   }
@@ -146,6 +151,13 @@ function responseStreamIndex(
   outputIndex: number | undefined,
 ): string | number | undefined {
   return itemId ?? outputIndex;
+}
+
+function reasoningIndexKeys(itemId: string | undefined, outputIndex: number | undefined): string[] {
+  return [
+    ...(itemId === undefined ? [] : [`id:${itemId}`]),
+    ...(outputIndex === undefined ? [] : [`index:${outputIndex}`]),
+  ];
 }
 
 function formatResponseStreamIndex(streamIndex: string | number | undefined): string {
@@ -289,6 +301,26 @@ function failedResponseError(response: RawObject): LlmRemoteErrorMessage {
   return { kind: 'provider', message: '', retryable: true };
 }
 
+function reasoningItemTexts(item: { summary: RawObject[]; content: RawObject[] }): {
+  kind: 'summary' | 'text';
+  texts: string[];
+} {
+  const summaries = item.summary.flatMap((summary) => {
+    const text = readStringField(summary, 'text');
+    return text === undefined ? [] : [text];
+  });
+  if (summaries.some((text) => text.length > 0)) {
+    return { kind: 'summary', texts: summaries };
+  }
+  const texts = item.content.flatMap((part) => {
+    const text = readStringField(part, 'text');
+    return readStringField(part, 'type') === RESPONSES_REASONING_TEXT_KEY && text !== undefined
+      ? [text]
+      : [];
+  });
+  return { kind: 'text', texts };
+}
+
 function replayOutputItem(value: RawObject, outputIndex: number): RawChunk[] {
   const item = readResponseOutputItem(value, `response.output[${outputIndex}]`);
   switch (item.type) {
@@ -304,14 +336,22 @@ function replayOutputItem(value: RawObject, outputIndex: number): RawChunk[] {
         { type: 'response.output_item.added', output_index: outputIndex, item: value },
         { type: 'response.output_item.done', output_index: outputIndex, item: value },
       ];
-    case 'reasoning':
+    case 'reasoning': {
+      const reasoning = reasoningItemTexts(item);
+      const eventType =
+        reasoning.kind === 'summary'
+          ? 'response.reasoning_summary_text.delta'
+          : 'response.reasoning_text.delta';
       return [
-        ...item.summary.flatMap((summary) => {
-          const text = readStringField(summary, 'text');
-          return text === undefined ? [] : [{ type: 'response.reasoning_summary_text.delta', delta: text }];
-        }),
+        ...reasoning.texts.map((delta) => ({
+          type: eventType,
+          delta,
+          item_id: item.itemId,
+          output_index: outputIndex,
+        })),
         { type: 'response.output_item.done', output_index: outputIndex, item: value },
       ];
+    }
     case 'other':
       return [];
   }
@@ -335,6 +375,21 @@ export function replay(response: RawResponse): RawChunk[] {
 export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
   const functionCallArgumentsByIndex = new Map<number | string, string>();
   let unindexedFunctionCallArguments: string | undefined;
+  const streamedReasoningKeys = new Map<string, string | undefined>();
+  let unindexedReasoningStreamed = false;
+  let unindexedReasoningKey: string | undefined;
+
+  const streamedReasoningKey = (
+    keys: readonly string[],
+    fallback: 'summary' | 'text',
+    hasTexts: boolean,
+  ): string | undefined => {
+    for (const key of keys) {
+      if (streamedReasoningKeys.has(key)) return streamedReasoningKeys.get(key);
+    }
+    if (unindexedReasoningStreamed) return unindexedReasoningKey;
+    return fallback === 'text' && hasTexts ? RESPONSES_REASONING_TEXT_KEY : undefined;
+  };
 
   const hasFunctionCallArguments = (streamIndex: number | string | undefined): boolean =>
     streamIndex === undefined
@@ -458,11 +513,33 @@ export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
         });
         return;
       }
+      case 'response.content_part.added': {
+        const part = readObjectField(event, 'part');
+        if (part !== undefined && readStringField(part, 'type') === RESPONSES_REASONING_TEXT_KEY) {
+          sink.onDelta({ type: 'think', think: '', reasoningKey: RESPONSES_REASONING_TEXT_KEY });
+        }
+        return;
+      }
       case 'response.output_item.done': {
         const item = readResponseOutputItem(event['item'], `${type}.item`);
         const outputIndex = readNumberField(event, 'output_index');
         if (item.type === 'reasoning') {
-          sink.onDelta({ type: 'think', think: '', encrypted: item.encryptedContent });
+          const keys = reasoningIndexKeys(item.itemId, outputIndex);
+          const alreadyStreamed =
+            unindexedReasoningStreamed || keys.some((key) => streamedReasoningKeys.has(key));
+          const reasoning = reasoningItemTexts(item);
+          const reasoningKey = streamedReasoningKey(
+            keys,
+            reasoning.kind,
+            reasoning.texts.length > 0,
+          );
+          const provenance = reasoningKey === undefined ? {} : { reasoningKey };
+          if (!alreadyStreamed) {
+            for (const text of reasoning.texts) {
+              sink.onDelta({ type: 'think', think: text, ...provenance });
+            }
+          }
+          sink.onDelta({ type: 'think', think: '', encrypted: item.encryptedContent, ...provenance });
           return;
         }
         if (item.type === 'function_call') {
@@ -501,8 +578,28 @@ export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
         sink.onDelta({ type: 'think', think: '' });
         return;
       case 'response.reasoning_summary_text.delta':
-        sink.onDelta({ type: 'think', think: requireStringField(event, 'delta', type) });
+      case 'response.reasoning_text.delta': {
+        const reasoningKey =
+          type === 'response.reasoning_text.delta' ? RESPONSES_REASONING_TEXT_KEY : undefined;
+        const keys = reasoningIndexKeys(
+          readStringField(event, 'item_id'),
+          readNumberField(event, 'output_index'),
+        );
+        if (keys.length === 0) {
+          unindexedReasoningStreamed = true;
+          unindexedReasoningKey = reasoningKey;
+        } else {
+          for (const key of keys) {
+            streamedReasoningKeys.set(key, reasoningKey);
+          }
+        }
+        sink.onDelta({
+          type: 'think',
+          think: requireStringField(event, 'delta', type),
+          ...(reasoningKey === undefined ? {} : { reasoningKey }),
+        });
         return;
+      }
       case 'response.completed':
       case 'response.incomplete': {
         const status = eventResponse === undefined ? undefined : readStringField(eventResponse, 'status');

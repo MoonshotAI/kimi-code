@@ -224,7 +224,7 @@ async function listSessionIds(client: KapClient, query: Record<string, string> =
 test('desktop and CLI hosts enforce the full client visibility matrix', async ({ testHome, model }) => {
   const homeDir = testHome.dataDir;
   await model.listen();
-  await writeKimiConfig(homeDir, fakeModelConfig(model));
+  await writeKimiConfig(homeDir, { ...fakeModelConfig(model), promptPrediction: { enabled: false } });
   const seeded = await seedMatrixSessions(homeDir, testHome.root);
 
   const desktop = await startClientServer(homeDir, 'desktop');
@@ -269,7 +269,7 @@ test('desktop and CLI hosts enforce the full client visibility matrix', async ({
 test('lists and imports sessions for an explicit target with server grouping, search, pagination, and WS updates', async ({ testHome, model }) => {
   const homeDir = testHome.dataDir;
   await model.listen();
-  await writeKimiConfig(homeDir, fakeModelConfig(model));
+  await writeKimiConfig(homeDir, { ...fakeModelConfig(model), promptPrediction: { enabled: false } });
   const seeded = await seedMatrixSessions(homeDir, testHome.root);
   const [cliA, cliB] = seeded.filter((s) => s.kind === 'cli');
   type CandidatePage = {
@@ -381,7 +381,7 @@ test('lists and imports sessions for an explicit target with server grouping, se
 test('only desktop-host prompts widen CLI sessions, and web/RC creates and forks stay desktop-visible', async ({ testHome, model }) => {
   const homeDir = testHome.dataDir;
   await model.listen();
-  await writeKimiConfig(homeDir, fakeModelConfig(model));
+  await writeKimiConfig(homeDir, { ...fakeModelConfig(model), promptPrediction: { enabled: false } });
   model.script(
     say('ack cli web prompt'),
     say('ack cli rc prompt'),

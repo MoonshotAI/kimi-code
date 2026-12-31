@@ -2,11 +2,14 @@
 import { describe, expect, it } from 'vitest';
 
 import { openAIProtocol } from '#/llm/builtin/protocol/openai/index';
-import { llmErrorName, llmErrorRequestId } from '#/llm/response';
+import { openAIResponsesProtocol } from '#/llm/builtin/protocol/openai-responses/index';
+import { llmErrorName, llmErrorRequestId, llmOutcomeRequestId, type LlmOutcome } from '#/llm/response';
 
 import {
   aimockEndpoint,
   doneOutcome,
+  failedOutcome,
+  mountMockResponse,
   openAIChunk,
   rawMockResponse,
   runGenerate,
@@ -69,6 +72,76 @@ describe('LLM response metadata', () => {
     });
   });
 
+  it.each<{
+    label: string;
+    probe: string;
+    status: number;
+    headers: Record<string, string>;
+    expectedRequestId: string | undefined;
+  }>([
+    {
+      label: 'x-request-id header on HTTP 429',
+      probe: 'req-429',
+      status: 429,
+      headers: { 'x-request-id': 'req-http-429', 'x-trace-id': 'trace-http-429' },
+      expectedRequestId: 'req-http-429',
+    },
+    {
+      label: 'x-trace-id fallback on HTTP 503',
+      probe: 'trace-503',
+      status: 503,
+      headers: { 'x-trace-id': 'trace-http-503' },
+      expectedRequestId: 'trace-http-503',
+    },
+    {
+      label: 'blank trace id on HTTP 503',
+      probe: 'blank-503',
+      status: 503,
+      headers: { 'x-trace-id': '   ' },
+      expectedRequestId: undefined,
+    },
+  ])('as an API consumer, I want failed outcomes to carry the error request id without synthetic stream deltas: $label', async ({ probe, status, headers, expectedRequestId }) => {
+    const basePath = `/error-probe/${probe}`;
+    mountMockResponse(server, `${basePath}/chat/completions`, {
+      status,
+      headers,
+      json: { error: { message: 'request failed', type: 'server_error' } },
+    });
+    const result = await runGenerate(openAIProtocol, {
+      module: testModule(),
+      endpoint: aimockEndpoint(server().url, basePath),
+    });
+    const failed = failedOutcome(result.outcome);
+
+    expect(failed.requestId).toBe(expectedRequestId);
+    expect(result.events.some((event) => event.type === 'llm.delta.request_id')).toBe(false);
+    expect(result.events.some((event) => event.type === 'llm.delta.response_header')).toBe(false);
+    expect(result.events.at(-1)).toMatchObject({
+      type: 'llm.ended',
+      outcome: { type: 'failed', requestId: expectedRequestId },
+    });
+  });
+
+  it('as an API consumer, I want a mid-stream failure to keep the streamed top-level request id over error ids', async () => {
+    server().llm.on({ predicate: () => true }, rawMockResponse('openai-responses', {
+      headers: { 'x-request-id': 'req-stream-top', 'x-trace-id': 'trace-stream-fallback' },
+      sse: {
+        events: [
+          { type: 'response.output_text.delta', delta: 'partial' },
+          { type: 'error', code: 'server_error', message: 'stream failed' },
+        ],
+      },
+    }));
+    const result = await runGenerate(openAIResponsesProtocol, {
+      module: testModule(),
+      endpoint: aimockEndpoint(server().url),
+    });
+    const failed = failedOutcome(result.outcome);
+
+    expect(result.events.some((event) => event.type === 'llm.delta.request_id' && event.requestId === 'req-stream-top')).toBe(true);
+    expect(failed.requestId).toBe('req-stream-top');
+  });
+
   it('as an SDK consumer, I want stable error names for display and telemetry', () => {
     const status = {
       message: 'failure',
@@ -125,5 +198,27 @@ describe('LLM response metadata', () => {
       headers: { 'x-trace-id': '' },
     })).toBeUndefined();
     expect(llmErrorRequestId({ kind: 'status', ...status })).toBeUndefined();
+  });
+
+  it('normalizes failed outcome request ids with top-level priority and blank filtering', () => {
+    const status = {
+      kind: 'status' as const,
+      message: 'failure',
+      statusCode: 503,
+      requestId: 'req-err',
+      retryAfterMs: null,
+      headers: { 'x-trace-id': 'trace-err' },
+      retryable: true,
+    };
+    expect(llmOutcomeRequestId({ type: 'failed', requestId: 'req-top', error: status })).toBe('req-top');
+    expect(llmOutcomeRequestId({ type: 'failed', error: status })).toBe('req-err');
+    expect(llmOutcomeRequestId({ type: 'failed', error: { ...status, requestId: null } })).toBe('trace-err');
+    expect(llmOutcomeRequestId({ type: 'failed', error: { ...status, requestId: '   ' } })).toBeUndefined();
+    expect(llmOutcomeRequestId({
+      type: 'failed',
+      error: { ...status, requestId: null, headers: { 'x-trace-id': '  ' } },
+    })).toBeUndefined();
+    const aborted: LlmOutcome = { type: 'aborted', message: null };
+    expect(llmOutcomeRequestId(aborted)).toBeUndefined();
   });
 });

@@ -9,6 +9,7 @@ export interface ProcessEntry {
   ppid: number;
   pgid?: number;
   foregroundGroup?: number;
+  startedAt?: number;
   binary: string;
 }
 
@@ -46,9 +47,12 @@ export async function readUnixProcessMemory(): Promise<ProcessMemoryEntry[]> {
   return parseUnixProcessMemory(stdout).filter(entry => entry.pid !== samplerPid);
 }
 
-export function descendantsOf<T extends { pid: number; ppid: number }>(entries: readonly T[], rootPid: number): T[] {
+export function descendantsOf<T extends { pid: number; ppid: number; startedAt?: number }>(entries: readonly T[], rootPid: number): T[] {
   const children = new Map<number, T[]>();
+  const startedAt = new Map(entries.map(entry => [entry.pid, entry.startedAt]));
   for (const entry of entries) {
+    const parentStartedAt = startedAt.get(entry.ppid);
+    if (entry.startedAt !== undefined && parentStartedAt !== undefined && entry.startedAt < parentStartedAt) continue;
     const siblings = children.get(entry.ppid) ?? [];
     siblings.push(entry);
     children.set(entry.ppid, siblings);
@@ -72,7 +76,7 @@ export async function readTerminalProcesses(platform: NodeJS.Platform = process.
     return parseUnixProcesses(stdout);
   }
   const { stdout } = await run('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
-    'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name | ConvertTo-Json -Compress'],
+    'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,@{n="StartedAt";e={if ($_.CreationDate) {([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()}}} | ConvertTo-Json -Compress'],
   { timeout: 5000, maxBuffer: 8 * 1024 * 1024, windowsHide: true });
   return parseWindowsProcesses(stdout);
 }
@@ -83,7 +87,8 @@ export function parseWindowsProcesses(output: string): ProcessEntry[] {
     if (item === null || typeof item !== 'object') return [];
     const entry = item as Record<string, unknown>;
     if (!Number.isSafeInteger(entry['ProcessId']) || !Number.isSafeInteger(entry['ParentProcessId']) || typeof entry['Name'] !== 'string') return [];
-    return [{ pid: entry['ProcessId'] as number, ppid: entry['ParentProcessId'] as number, binary: binaryName(entry['Name']) }];
+    const startedAt = Number.isSafeInteger(entry['StartedAt']) ? entry['StartedAt'] as number : undefined;
+    return [{ pid: entry['ProcessId'] as number, ppid: entry['ParentProcessId'] as number, startedAt, binary: binaryName(entry['Name']) }];
   });
 }
 

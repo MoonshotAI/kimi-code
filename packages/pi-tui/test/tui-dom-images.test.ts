@@ -8,7 +8,7 @@ import { VStack } from "../src/components/v-stack.ts";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
 import { renderElementToAnsiLines } from "../src/dom/document.ts";
-import { Box as ElementBox, CellCanvas, type PaintContext } from "../src/dom/element.ts";
+import { Box as ElementBox, CellCanvas, type PaintContext, ScrollView as ElementScrollView } from "../src/dom/element.ts";
 import { Dialog } from "../src/dom/dialog.ts";
 import { Image as ImageElement } from "../src/dom/image.ts";
 import { Popover } from "../src/dom/popover.ts";
@@ -357,24 +357,6 @@ describe("TuiDomScreen images", () => {
 		await pair.stop();
 	});
 
-	it("draws the images in overlays and hides the images overlays cover as TuiAltScreen does", async () => {
-		const imageId = FIRST_IMAGE_ID + IMAGE_COUNT + 1;
-		registerKittyImageMetadata({ imageId, columns: 4, rows: 3, widthPx: 100, heightPx: 100 });
-		const image = encodeKitty("AAAA", { columns: 4, rows: 3, imageId, moveCursor: false });
-		const pair = new Pair(buildFixture, KITTY);
-		await pair.step("first frame", () => {});
-		await pair.step("an overlay over an image", (side) => {
-			side.tui.showOverlay(new Lines(["PANEL", "PANEL"]), { row: 8, col: 0, width: 8 });
-		});
-		await pair.step("an overlay holding an image", (side) => {
-			side.tui.showOverlay(new Lines([image, "", "caption"]), { row: 3, col: 10, width: 12 });
-		});
-		assert.ok(pair.alt.terminal.writes.at(-1)?.includes(`i=${imageId};`));
-		await pair.step("hide the overlay holding the image", (side) => side.tui.hideOverlay());
-		await pair.step("hide the overlay over an image", (side) => side.tui.hideOverlay());
-		await pair.stop();
-	});
-
 	it("keeps the text an element paints on the row of an image as TuiAltScreen does", async () => {
 		const pair = new Pair(buildLabeledImageFixture, KITTY);
 		await pair.step("first frame", () => {});
@@ -383,11 +365,15 @@ describe("TuiDomScreen images", () => {
 		await pair.stop();
 	});
 
-	it("draws an overlay on the rows of an image beside it, and the image after it", async () => {
+	it("draws a popover on the rows of an image beside it, and the image after it", async () => {
 		setCapabilities(KITTY);
 		const { terminal, tui } = createSide("dom", buildFixture());
 		tui.renderNow();
-		tui.showOverlay(new Lines(["PANEL"]), { row: ROWS - 3, col: 12, width: 8 });
+		const panel = new Popover();
+		Object.assign(panel.style, { top: ROWS - 3, left: 12, width: 8 });
+		panel.append(new TextBlock("PANEL"));
+		(tui as TuiDomScreen).document.root.append(panel);
+		panel.show();
 		tui.renderNow();
 		await terminal.flush();
 		const frame = terminal.writes.at(-1) ?? "";
@@ -397,34 +383,16 @@ describe("TuiDomScreen images", () => {
 		tui.stop();
 	});
 
-	it("keeps an image that the scroll-to-end indicator or a flash draws over, as TuiAltScreen does", async () => {
-		setCapabilities(KITTY);
-		const transcript = new ScrollView(new Lines(["top", ...imageLines(0), "bottom"]), {
-			follow: "end",
-			primary: true,
-			scrollbar: "hidden",
-		});
-		const tui = new TestTui(10, 4, { scrollToEndIndicator: () => "jump" });
-		await tui.start();
-		tui.host.setLayoutRoot(new VStack([{ component: transcript, basis: 0, grow: 1, minSize: 1 }]));
-		await tui.draw();
-
-		tui.host.flash("copied");
-		assert.strictEqual((await tui.draw())[0], "   copied");
-		assert.match(tui.writes.at(-1)!, /\x1b\[1;1H\x1b_Ga=p,q=2,C=1,c=4,r=3,i=\d+\x1b\\/);
-		transcript.scrollBy(-1);
-		assert.strictEqual((await tui.draw())[3], "   jump");
-		assert.match(tui.writes.at(-1)!, /\x1b\[2;1H\x1b_Ga=p,q=2,C=1,c=4,r=3,i=\d+\x1b\\/);
-		tui.stop();
-	});
-
 	it("shows iTerm2 images as text and clears raw ones that move as TuiAltScreen does", async () => {
 		const pair = new Pair(buildITerm2Fixture, ITERM2);
 		await pair.step("first frame", () => {});
 		assert.ok(pair.alt.terminal.getViewport().some((line) => line.includes("[Image:")));
 		await pair.step("scroll to the raw image", (side) => side.fixture.transcript.scrollToStart());
 		await pair.step("scroll the raw image away", (side) => side.fixture.transcript.scrollBy(1));
-		assert.ok(pair.alt.terminal.writes.at(-1)?.includes("\x1b[2J"));
+		const lastFrame = pair.alt.terminal.writes.findLast(
+			(write) => write.startsWith("\x1b[?2026h") && write.endsWith("\x1b[?2026l"),
+		);
+		assert.ok(lastFrame?.includes("\x1b[2J"));
 		await pair.step("scroll the raw image back", (side) => side.fixture.transcript.scrollBy(-1));
 		await pair.step("resize", (side) => side.terminal.resize(COLUMNS + 4, ROWS + 2));
 		await pair.stop();
@@ -533,6 +501,31 @@ describe("TuiDomScreen image elements", () => {
 		popover.close();
 		await tui.draw();
 		assert.match(tui.writes.at(-1)!, /\x1b\[1;1H\x1b_Ga=p,q=2,C=1,c=8,r=3,i=\d+\x1b\\/);
+		tui.stop();
+	});
+
+	it("skips a horizontally clipped legacy image when the page scrolls past its first row", async () => {
+		setCapabilities(KITTY);
+		const mounted = new MountedBox();
+		const sideways = new ElementScrollView();
+		Object.assign(sideways.style, { overflowX: "auto", scrollbarWidth: "none" });
+		const legacy = new AnsiComponentElement(
+			new Lines([...imageLines(0), ...Array.from({ length: 12 }, (_, index) => `row ${index}`)]),
+		);
+		Object.assign(legacy.style, { width: 30, flexShrink: 0 });
+		sideways.append(legacy);
+		mounted.box.append(sideways);
+		const transcript = new ScrollView(mounted, { follow: "end", primary: true, scrollbar: "hidden" });
+		const tui = new TestTui(20, 6);
+		await tui.start();
+		tui.host.setLayoutRoot(new VStack([{ component: transcript, basis: 0, grow: 1, minSize: 1 }]));
+		transcript.scrollTo(0);
+		await tui.draw();
+		sideways.scrollLeft = 4;
+		await tui.draw();
+		transcript.scrollTo(1);
+		const screen = await tui.draw();
+		assert.strictEqual(screen[0], "");
 		tui.stop();
 	});
 });

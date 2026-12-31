@@ -7,6 +7,7 @@ import { WebSocket } from 'ws';
 
 import { TestkitError } from '#/errors';
 import { createFakeModel } from '#/model/fake-model';
+import { kimiModel } from '#/model/kimi-models';
 import { say } from '#/model/steps';
 import {
   createKimiServices,
@@ -341,7 +342,7 @@ describe('fake Kimi services: device sign-in', () => {
     const workspaces = await get('/workspaces');
     const refused = await get('/me', 'other');
 
-    expect(await models.json()).toEqual({ data: [{ id: 'kimi-testkit', display_name: 'Kimi testkit', limit: { context: 131072 } }] });
+    expect(await models.json()).toEqual({ data: [kimiModel('k3.2-flash')] });
     expect(await profile.json()).toEqual({ user_id: 'testkit-user', nickname: 'Testkit User', status: 'active', user_level: 20, user_level_name: 'Member' });
     expect(await workspaces.json()).toEqual({ workspaces: [{ type: 'personal', current: true, user: { nickname: 'Testkit User' }, roles: [] }] });
     expect(refused.status).toBe(401);
@@ -551,7 +552,7 @@ describe('fake Kimi services: model calls', () => {
     const expired = await chat(services, 'signed-in');
 
     expect(answered.status).toBe(200);
-    expect(await answered.json()).toMatchObject({ object: 'chat.completion', model: 'kimi-testkit' });
+    expect(await answered.json()).toMatchObject({ object: 'chat.completion', model: services.modelName });
     expect(expired.status).toBe(401);
     expect(model.requests()).toHaveLength(1);
     expect(services.requests('model').map((request) => request.authorization)).toEqual(['Bearer signed-in', 'Bearer signed-in']);
@@ -609,7 +610,7 @@ describe('fake Kimi services: unknown requests', () => {
   });
 });
 
-function askConfig(services: KimiServices, path: '/client_configs' | '/resource_configs', body: unknown): Promise<Response> {
+function askConfig(services: KimiServices, path: '/client_configs' | '/client_configs/batch' | '/resource_configs', body: unknown): Promise<Response> {
   return services.fetch(`${services.baseUrl}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 }
 
@@ -642,6 +643,39 @@ describe('fake Kimi services: client and resource configs', () => {
     expect(await again.json()).toEqual({ name: 'survey_popup', config: { enable: true } });
     expect(failed.status).toBe(500);
     expect(await failed.json()).toEqual({ message: 'config store down' });
+    expect(() => services.verify()).not.toThrow();
+  });
+
+  it('answers with the configs it was created with until a test scripts another reply, before and after a reset', async () => {
+    const services = track(createKimiServices({ configs: { client: { survey_popup: { probability: 0.2 } }, resource: { client_banner: { items: [] } } } }));
+
+    const first = await askConfig(services, '/client_configs', { name: 'survey_popup' });
+    const batch = await askConfig(services, '/client_configs/batch', { names: ['survey_popup', 'client_banner'] });
+    const resource = await askConfig(services, '/resource_configs', { name: 'client_banner' });
+    services.clientConfig('survey_popup', { probability: 1 });
+    const scripted = await askConfig(services, '/client_configs', { name: 'survey_popup' });
+    await services.reset();
+    const afterReset = await askConfig(services, '/client_configs', { name: 'survey_popup' });
+
+    expect(await first.json()).toEqual({ name: 'survey_popup', config: { probability: 0.2 } });
+    expect(await batch.json()).toEqual({ survey_popup: { probability: 0.2 }, client_banner: null });
+    expect(await resource.json()).toEqual({ name: 'client_banner', config: { items: [] } });
+    expect(await scripted.json()).toEqual({ name: 'survey_popup', config: { probability: 1 } });
+    expect(await afterReset.json()).toEqual({ name: 'survey_popup', config: { probability: 0.2 } });
+    expect(() => services.verify()).not.toThrow();
+  });
+
+  it('answers /client_configs/batch with a name-keyed map and null for unscripted names', async () => {
+    const services = track(createKimiServices());
+    services.clientConfig('survey_popup', { enable: true });
+
+    const response = await askConfig(services, '/client_configs/batch', {
+      names: ['survey_popup', 'unknown_name'],
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ survey_popup: { enable: true }, unknown_name: null });
+    expect(services.requests().map((request) => request.endpoint)).toEqual(['client-configs']);
     expect(() => services.verify()).not.toThrow();
   });
 

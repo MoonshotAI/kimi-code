@@ -167,6 +167,17 @@ describe('createInstanceRegistry — listLive', () => {
     expect(existsSync(join(instancesDir, 'dead.json'))).toBe(false);
   });
 
+  it('ignores files and folders that do not describe a server and leaves them in place', async () => {
+    const registry = createInstanceRegistry({ instancesDir });
+    writeInstance('live', { pid: process.pid });
+    writeFileSync(join(instancesDir, 'other.json'), JSON.stringify({ pid: DEAD_PID }));
+    mkdirSync(join(instancesDir, 'folder.json'));
+
+    expect((await registry.listLive()).map((instance) => instance.serverId)).toEqual(['live']);
+    expect(existsSync(join(instancesDir, 'other.json'))).toBe(true);
+    expect(existsSync(join(instancesDir, 'folder.json'))).toBe(true);
+  });
+
   it('returns an empty array when the directory is missing', async () => {
     const registry = createInstanceRegistry({ instancesDir });
     await expect(registry.listLive()).resolves.toEqual([]);

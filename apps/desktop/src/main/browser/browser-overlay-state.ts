@@ -1,17 +1,8 @@
-import type { MouseInputEvent, View, WebContents } from 'electron';
+import type { MouseInputEvent, WebContents } from 'electron';
 
-let overlayView: View | null = null;
 let outsidePointerHandler: (() => void) | null = null;
 let annotationRefreshHandler: (() => void) | null = null;
 const outsidePointerContents = new WeakSet<WebContents>();
-
-export function setBrowserOverlayView(view: View | null): void {
-  overlayView = view;
-}
-
-export function isBrowserOverlayView(view: View): boolean {
-  return overlayView !== null && overlayView === view;
-}
 
 export function onBrowserOverlayOutsidePointer(handler: () => void): void {
   outsidePointerHandler = handler;

@@ -30,6 +30,7 @@ export class LaneState implements Lane {
     private readonly onScripted: (step: Step) => void,
     private readonly closing: AbortSignal,
     readonly matcher?: LaneMatcher,
+    readonly cacheRole?: BuiltInLaneName,
   ) {}
 
   get pending(): number {

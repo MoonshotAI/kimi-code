@@ -1,6 +1,7 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { z } from 'zod';
 
+import { allowMissing } from '#/_base/utils/allowMissing';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { AgentEvent2 } from '#/app/event/event2';
 import { defineState } from '#/state/state';
@@ -9,7 +10,7 @@ import type { SwarmModeTrigger } from './agent/swarm';
 
 const swarmModeEnterSchema = z.object({
   agentId: z.string(),
-  trigger: z.custom<SwarmModeTrigger>(),
+  trigger: allowMissing(z.custom<SwarmModeTrigger>()),
 });
 
 export class SwarmModeEnter extends AgentEvent2<z.infer<typeof swarmModeEnterSchema>> {

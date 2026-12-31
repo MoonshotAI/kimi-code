@@ -7,6 +7,7 @@ export * from '#/_base/di/lifecycle';
 export * from '#/_base/di/scope';
 export * from './app/scopes';
 export * from './app/serviceRouter';
+import '#/features/browserPolicy/configSection';
 export * from '#/app/composition/index';
 export * from '#/app/hostsConfig/configSection';
 export * from '#/_base/di/serviceCollection';
@@ -36,7 +37,6 @@ export {
 } from '#/_base/di/fiber';
 export { Service } from '#/_base/di/service';
 export * from './errors';
-export * from './events';
 export * from '#/environment/environment';
 export * from '#/app/environment/environment';
 export * from '#/app/environment/environmentService';
@@ -84,11 +84,11 @@ export * from '#/os/backends/node-local/hostClockService';
 export * from '#/os/backends/node-local/hostEnvironmentService';
 export * from '#/os/backends/node-local/hostFsService';
 export * from '#/os/backends/node-local/hostProcessService';
-export * from '#/agent/tools/os/bash/bash';
-export * from '#/agent/tools/os/glob/glob';
-export * from '#/agent/tools/os/grep/grep';
-export * from '#/agent/tools/os/read/read';
-export * from '#/agent/tools/os/write/write';
+export * from '#/features/bash/tools/bash';
+export * from '#/features/files/tools/glob/glob';
+export * from '#/features/files/tools/grep/grep';
+export * from '#/features/files/tools/read/read';
+export * from '#/features/files/tools/write/write';
 export * from '#/app/task/task';
 export { TaskService } from '#/app/task/taskService';
 import '#/app/event/fiberEventResolver';
@@ -168,8 +168,8 @@ export * from '#/features/sessionTitle/sessionTitle';
 export * from '#/features/sessionTitle/sessionTitleService';
 export * from '#/session/sessionSnapshot/sessionSnapshot';
 export * from '#/session/sessionSnapshot/sessionSnapshotService';
-export * from '#/session/sessionToolPolicy/sessionToolPolicy';
-export * from '#/session/sessionToolPolicy/sessionToolPolicyService';
+export * from '#/features/permission/session/sessionToolPolicy/sessionToolPolicy';
+export * from '#/features/permission/session/sessionToolPolicy/sessionToolPolicyService';
 export * from '#/app/config/config';
 export * from '#/app/config/configEvents';
 export type { ConfigChangedEvent } from '#/app/config/configEvents';
@@ -180,10 +180,10 @@ export * from '#/features/providerCatalog/catalog/provider/provider';
 export * from '#/features/providerCatalog/catalog/provider/provider-definition';
 export * from '#/features/providerCatalog/catalog/providerCatalogService';
 import '#/features/skill/catalog/configSection';
-import '#/app/agentIdentity/configSection';
-export * from '#/app/agentIdentity/configSection';
-export * from '#/app/agentIdentity/agentIdentity';
-export * from '#/app/agentIdentity/agentIdentityService';
+import '#/features/agentProfile/identity/configSection';
+export * from '#/features/agentProfile/identity/configSection';
+export * from '#/features/agentProfile/identity/agentIdentity';
+export * from '#/features/agentProfile/identity/agentIdentityService';
 import '#/features/providerCatalog/catalog/protocol/errors';
 export * from '#/features/providerCatalog/catalog/protocol/errors';
 export * from '#/features/providerCatalog/catalog/protocol/protocol';
@@ -199,6 +199,7 @@ import '#/features/providerCatalog/catalog/model/errors';
 export {
   MODEL_CATALOG_SECTION,
   ModelCatalogConfigSchema,
+  refreshesModelCatalogOnStart,
   type ModelCatalogConfig,
 } from '#/features/providerCatalog/config/configSection';
 export * from '#/features/providerCatalog/config/kosongConfig';
@@ -213,31 +214,44 @@ export * from '#/features/providerCatalog/config/modelsDevImport';
 export * from '#/features/providerCatalog/config/modelsDevImportService';
 export * from '#/features/providerCatalog/config/modelsDevUpstream';
 export * from '#/features/providerCatalog/config/modelsDev';
-export * from '#/app/agentProfileCatalog/agentProfileCatalog';
-export * from '#/app/agentProfileCatalog/agentProfileContribution';
-export * from '#/app/agentProfileCatalog/agentProfileRegistry';
-export * from '#/app/agentProfileCatalog/agentProfileRegistryService';
-export * from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
-export * from '#/app/agentProfileCatalog/builtinAgentProfileLoaderService';
-export * from '#/app/agentProfileCatalog/organizationInstructions';
-export * from '#/app/agentProfileCatalog/profile-shared';
-export * from '#/app/agentProfileCatalog/promptPrefix';
+export * from '#/features/agentProfile/catalog/agentProfileCatalog';
+export * from '#/features/agentProfile/catalog/agentProfileContribution';
+export * from '#/features/agentProfile/catalog/agentProfileRegistry';
+export * from '#/features/agentProfile/catalog/agentProfileRegistryService';
+export * from '#/features/agentProfile/catalog/builtinAgentProfileLoader';
+export * from '#/features/agentProfile/catalog/builtinAgentProfileLoaderService';
+export * from '#/features/agentProfile/catalog/organizationInstructions';
+export * from '#/features/agentProfile/catalog/profile-shared';
 export {
   registerAgentProfile,
   getAgentProfileContributions,
   _clearAgentProfileContributionsForTests,
-} from '#/app/agentProfileCatalog/contribution';
-export * from '#/project/projectAgentProfileLoader/configSection';
-export { parseAgentFileText } from '#/project/projectAgentProfileLoader/internal/agentFile';
-export { resolveAgentPath } from '#/project/projectAgentProfileLoader/internal/paths';
-export * from '#/project/projectAgentProfileLoader/userAgentProfileLoader';
-export * from '#/project/projectAgentProfileLoader/userAgentProfileLoaderService';
+} from '#/features/agentProfile/catalog/contribution';
+export * from '#/features/agentProfile/project/configSection';
+export { parseAgentFileText } from '#/features/agentProfile/project/internal/agentFile';
+export { resolveAgentPath } from '#/features/agentProfile/project/internal/paths';
+export * from '#/features/agentProfile/project/userAgentProfileLoader';
+export * from '#/features/agentProfile/project/userAgentProfileLoaderService';
+export * from '#/features/plugin/app/flag';
+import '#/features/plugin/app/flag';
+export * from '#/features/plugin/app/uiContract';
+export * from '#/features/plugin/app/uiGovernance';
+export * from '#/features/plugin/app/workspaceReadonly';
+export * from '#/features/plugin/app/runtimeTools';
+export * from '#/features/plugin/app/runtimeProviders';
+export * from '#/agent/acp/acpStdioClient';
+export * from '#/agent/acp/externalHarnessProjector';
+export * from '#/agent/acp/acpTurnRunnerService';
 export * from '#/features/plugin/app/types';
 export * from '#/features/plugin/app/availability';
 export * from '#/features/plugin/app/commands';
 export * from '#/features/plugin/app/manifest';
+export * from '#/features/plugin/app/pluginBackendRunnerScript';
+export * from '#/features/plugin/app/pluginBackendService';
 export * from '#/features/plugin/app/store';
+export * from '#/features/plugin/app/subpath';
 export * from '#/features/plugin/app/source';
+export * from '#/features/plugin/app/git-resolver';
 export * from '#/features/plugin/app/github-resolver';
 export * from '#/features/plugin/app/archive';
 export * from '#/features/plugin/app/manager';
@@ -254,11 +268,11 @@ export * from '#/app/capability/types';
 export * from '#/app/feature/featureManager';
 export * from '#/app/feature/featureServiceContribution';
 export * from '#/features/feature';
-export * from '#/agent/command/agentCommand';
-export * from '#/agent/command/commandContribution';
+export * from '#/features/agentProfile/command/agentCommand';
+export * from '#/features/agentProfile/command/commandContribution';
 export * from '#/features/debug/index';
-export * from '#/project/projectAgentProfileLoader/pluginAgentProfileLoader';
-export * from '#/project/projectAgentProfileLoader/pluginAgentProfileLoaderService';
+export * from '#/features/agentProfile/project/pluginAgentProfileLoader';
+export * from '#/features/agentProfile/project/pluginAgentProfileLoaderService';
 
 export type { SkillSource } from '#/features/skill/catalog/types';
 export * from '#/features/skill/tools/skill';
@@ -282,10 +296,12 @@ export * from '#/features/skill/catalog/userFileSkillSource';
 export * from '#/features/skill/session/skillCatalog';
 export * from '#/features/skill/session/skillCatalogData';
 export * from '#/features/skill/session/skillCatalogService';
-export * from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
-export * from '#/session/sessionAgentProfileCatalog/agentProfileCatalogSeed';
-export * from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalogService';
+export * from '#/features/agentProfile/session/sessionAgentProfileCatalog';
+export * from '#/features/agentProfile/session/agentProfileCatalogSeed';
+export * from '#/features/agentProfile/session/sessionAgentProfileCatalogService';
 export * from '#/session/sessionInstructions/instructionsProvider';
+export * from '#/session/additionalDirs/additionalDirs';
+export * from '#/session/additionalDirs/sessionWarnings';
 export * from '#/session/projectInfo/projectInfo';
 export * from '#/session/workdir/workdir';
 export * from '#/project/projectDirs/projectDirs';
@@ -296,18 +312,18 @@ export * from '#/features/skill/project/extraFileSkillSource';
 export * from '#/features/skill/project/explicitFileSkillSource';
 export * from '#/features/skill/project/rootFileSkillSource';
 export * from '#/features/skill/project/pluginSkillSource';
-export * from '#/project/projectAgentProfileLoader/projectAgentProfileLoader';
-export * from '#/project/projectAgentProfileLoader/projectAgentProfileLoaderService';
-export * from '#/project/projectAgentProfileLoader/extraAgentProfileLoader';
-export * from '#/project/projectAgentProfileLoader/extraAgentProfileLoaderService';
-export * from '#/project/projectAgentProfileLoader/explicitAgentProfileLoader';
-export * from '#/project/projectAgentProfileLoader/explicitAgentProfileLoaderService';
+export * from '#/features/agentProfile/project/projectAgentProfileLoader';
+export * from '#/features/agentProfile/project/projectAgentProfileLoaderService';
+export * from '#/features/agentProfile/project/extraAgentProfileLoader';
+export * from '#/features/agentProfile/project/extraAgentProfileLoaderService';
+export * from '#/features/agentProfile/project/explicitAgentProfileLoader';
+export * from '#/features/agentProfile/project/explicitAgentProfileLoaderService';
 export * from '#/project/projectInstructions/projectInstructions';
 export * from '#/project/projectInstructions/projectInstructionsService';
-export * from '#/agent/permissionGate/permissionGate';
-export * from '#/agent/permissionGate/permissionGateService';
-export * from '#/agent/toolApproval/toolApproval';
-export * from '#/agent/toolApproval/toolApprovalService';
+export * from '#/features/permission/agent/permissionGate/permissionGate';
+export * from '#/features/permission/agent/permissionGate/permissionGateService';
+export * from '#/features/permission/agent/toolApproval/toolApproval';
+export * from '#/features/permission/agent/toolApproval/toolApprovalService';
 import '#/app/flag/flag';
 export * from '#/app/flag/flagRegistry';
 export * from '#/app/flag/flagRegistryService';
@@ -315,10 +331,11 @@ export * from '#/app/flag/flag';
 export * from '#/app/flag/experimentalConfig';
 export * from '#/app/flag/flagService';
 
-export * from '#/agent/modeMutex/modeMutex';
+export * from '#/features/permission/agent/modeMutex/modeMutex';
 export * from '#/features/btw/btw';
 export * from '#/features/btw/btwService';
 export * from '#/features/promptPrediction/promptPrediction';
+export * from '#/features/promptPrediction/configSection';
 export * from '#/features/promptPrediction/promptPredictionService';
 import '#/features/plan/profile/plan';
 export * from '#/features/plan/tools/exit-plan-mode/exit-plan-mode';
@@ -329,10 +346,17 @@ export * from '#/features/plan/planService';
 export * from '#/features/fileHistory/fileHistory';
 export * from '#/features/fileHistory/fileHistoryOps';
 export * from '#/features/fileHistory/fileHistoryService';
+export {
+  HOOK_EVENT_TYPES,
+  type HookEventType,
+  type HookDef,
+  type HookResult as ExternalHookResult,
+} from '#/features/externalHooks/internal/types';
 export * from '#/features/externalHooks/configSection';
 export * from '#/features/externalHooks/hookConfig';
 export * from '#/features/externalHooks/app/externalHooksRunner';
 export * from '#/features/externalHooks/app/externalHooksRunnerService';
+export { isSafeLinearHookMatcher, MAX_HOOK_MATCHER_LENGTH } from '#/features/externalHooks/internal/matchHooks';
 export * from '#/features/externalHooks/session/sessionExternalHooks';
 export * from '#/features/externalHooks/session/sessionExternalHooksService';
 export * from '#/features/externalHooks/agent/agentExternalHooks';
@@ -371,8 +395,8 @@ export * from '#/features/usage/session/usageAgentModel';
 export * from '#/features/usage/session/sessionUsageService';
 export * from '#/agent/toolDedupe/toolDedupe';
 export * from '#/agent/toolDedupe/toolDedupeService';
-export * from '#/agent/agentsMdReminder/agentsMdReminder';
-export * from '#/agent/agentsMdReminder/agentsMdReminderService';
+export * from '#/features/agentProfile/agentsMdReminder/agentsMdReminder';
+export * from '#/features/agentProfile/agentsMdReminder/agentsMdReminderService';
 export * from '#/features/toolSelect/tools/select-tools/select-tools';
 export * from '#/features/toolSelect/dynamicTools';
 export * from '#/features/toolSelect/toolSelectOps';
@@ -380,11 +404,11 @@ export * from '#/features/toolSelect/toolSelect';
 export * from '#/features/toolSelect/toolSelectService';
 export * from '#/features/toolSelect/toolSelectAnnouncements';
 export * from '#/features/toolSelect/toolSelectAnnouncementsService';
-import '#/agent/toolPolicy/configSection';
-export * from '#/agent/toolPolicy/configSection';
-export * from '#/agent/toolPolicy/evaluate';
-export * from '#/agent/toolPolicy/toolPolicy';
-export * from '#/agent/toolPolicy/toolPolicyService';
+import '#/features/permission/agent/toolPolicy/configSection';
+export * from '#/features/permission/agent/toolPolicy/configSection';
+export * from '#/features/permission/agent/toolPolicy/evaluate';
+export * from '#/features/permission/agent/toolPolicy/toolPolicy';
+export * from '#/features/permission/agent/toolPolicy/toolPolicyService';
 
 import '#/features/task/agent/configSection';
 export {
@@ -419,8 +443,8 @@ export * from '#/session/agentLifecycle/agentLifecycleService';
 export * from '#/session/agentLifecycle/getOrRestoreAgent';
 export * from '#/session/agentLifecycle/forked';
 export * from '#/session/agentLifecycle/mainAgent';
-export * from '#/session/permissionMode/sessionPermissionModeCoordinator';
-export * from '#/session/permissionMode/sessionPermissionModeCoordinatorService';
+export * from '#/features/permission/session/permissionMode/sessionPermissionModeCoordinator';
+export * from '#/features/permission/session/permissionMode/sessionPermissionModeCoordinatorService';
 export * from '#/features/mcp/session/sessionMcpHandle';
 export * from '#/features/mcp/session/mcpSource';
 export * from '#/features/mcp/session/sessionMcpService';
@@ -434,9 +458,9 @@ export * from '#/features/mcp/app/mcpConfig/oauthStore';
 export { IMcpConfigStore } from '#/features/mcp/app/mcpConfig/configStore';
 export * from '#/features/mcp/app/mcpConfig/configEditor';
 export { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
-export * from '#/app/managedPolicy/managedPolicy';
-export * from '#/app/managedPolicy/errors';
-export * from '#/app/managedPolicy/trust';
+export * from '#/features/managedPolicy/managedPolicy';
+export * from '#/features/managedPolicy/errors';
+export * from '#/features/managedPolicy/trust';
 export * from '#/features/mcp/app/mcpRegistry/mcpRegistry';
 export * from '#/features/mcp/app/mcpManagement/mcpManagement';
 export * from '#/project/projectMcpConfig/projectMcpConfig';
@@ -506,22 +530,22 @@ export {
   type WorktreeOrigin,
 } from '#/features/worktree/app/worktreeTelemetry';
 export * from '#/app/sessionAdmission/sessionAdmission';
+export * from '#/app/sessionTakeover/sessionTakeover';
+export * from '#/app/sessionTakeover/sessionTakeoverService';
 export * from '#/app/sessionPresence/sessionPresence';
-export * from '#/app/bashParser/bashParser';
+export * from '#/features/bash/parser/bashParser';
 export * from '#/project/projectFs/internal/errors';
 export * from '#/project/projectFs/fs';
 export * from '#/project/projectFs/fsService';
-export * from '#/session/agentLifecycle/profile/gitContext';
 export * from '#/project/projectFs/internal/rgLocator';
-export * from '#/project/projectFs/internal/runRg';
 export * from '#/project/projectGit/projectGit';
 export * from '#/project/projectGit/projectGitService';
-export * from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
-export * from '#/session/sessionToolPolicyGate/sessionToolPolicyGateService';
-export * from '#/project/projectTrust/configSection';
-export * from '#/project/projectTrust/projectTrust';
-export * from '#/project/projectTrust/projectTrustService';
-export * from '#/project/projectTrust/projectTrustStore';
+export * from '#/features/permission/session/sessionToolPolicyGate/sessionToolPolicyGate';
+export * from '#/features/permission/session/sessionToolPolicyGate/sessionToolPolicyGateService';
+export * from '#/features/managedPolicy/trust/configSection';
+export * from '#/features/managedPolicy/trust/projectTrust';
+export * from '#/features/managedPolicy/trust/projectTrustService';
+export * from '#/features/managedPolicy/trust/projectTrustStore';
 export * from '#/app/hostFolderBrowser/hostFolderBrowser';
 export * from '#/app/hostFolderBrowser/hostFolderBrowserService';
 export * from '#/persistence/interface/storage';
@@ -548,19 +572,24 @@ export * from '#/persistence/backends/memory/sessionLockService';
 export * from '#/features/web/tools/web-search/web-search';
 export * from '#/features/auth/auth';
 export * from '#/features/auth/authService';
-export * from '#/app/businessSystemPrompt/businessSystemPrompt';
-export * from '#/app/businessSystemPrompt/businessSystemPromptService';
+export * from '#/features/systemPrompt/business/businessSystemPrompt';
+export * from '#/features/systemPrompt/business/businessSystemPromptService';
+export * from '#/features/browserPolicy/browserPolicy';
+export * from '#/features/browserPolicy/browserPolicyFeature';
+export * from '#/features/browserPolicy/cloudBrowserPolicy';
+export * from '#/features/browserPolicy/cloudBrowserPolicyService';
+export * from '#/features/browserPolicy/configSection';
 export * from '#/features/feedback/feedback';
-export * from '#/app/region/region';
-export * from '#/app/region/regionService';
+export * from '#/features/serviceRegion/serviceRegion';
+export * from '#/features/serviceRegion/service';
 export * from '#/features/web/config/configSection';
 export * from '#/features/web/app/webSearch/webSearch';
 export * from '#/features/web/app/webSearch/webSearchService';
 export * from '#/features/web/app/webSearch/providers/moonshot-web-search';
 export * from '#/features/auth/authLegacy';
 export * from '#/features/auth/authLegacyService';
-export * from '#/app/file/fileService';
-export * from '#/app/file/fileServiceImpl';
+export * from '#/features/files/app/fileService';
+export * from '#/features/files/app/fileServiceImpl';
 export {
   buildCompressedImageCaption,
   buildImageCompressionCaption,
@@ -572,7 +601,7 @@ export {
   MAX_IMAGE_DECODE_BYTES,
   MAX_IMAGE_EDGE_PX,
   READ_IMAGE_BYTE_BUDGET,
-} from '#/agent/media/image-compress';
+} from '#/features/media/image-compress';
 export type { ProviderImagePolicy } from '@moonshot-ai/core/llm/protocol/kit/media';
 export {
   buildImageConversionGuidance,
@@ -583,12 +612,12 @@ export {
   parseImageDataUrl,
   resolveEffectiveImageMime,
   unsupportedImageMimeFromUrl,
-} from '#/agent/media/image-format-policy';
-export * from '#/app/edit/fileEdit';
-export * from '#/app/edit/fileEditService';
-export * from '#/app/edit/editService';
-export * from '#/app/edit/textModel';
-export * from '#/agent/tools/edit/edit';
+} from '#/features/media/image-format-policy';
+export * from '#/features/edit/app/fileEdit';
+export * from '#/features/edit/app/fileEditService';
+export * from '#/features/edit/app/editService';
+export * from '#/features/edit/app/textModel';
+export * from '#/features/edit/tools/edit';
 export * from '#/features/web/tools/fetch-url/fetch-url';
 export * from '#/features/web/app/web';
 export * from '#/features/web/app/webService';
@@ -605,6 +634,7 @@ export * from '#/agent/contextMemory/loopEventFold';
 export * from '#/agent/contextMemory/messageId';
 export * from '#/agent/contextMemory/types';
 export * from '#/features/reminder/reminderService';
+export * from '#/features/reminder/hashStateFold';
 export * from '#/features/reminder/systemReminder';
 export * from '#/features/reminder/types';
 export * from '#/features/dateChange/dateChange';
@@ -612,13 +642,14 @@ export * from '#/features/dateChange/dateChangeService';
 export * from '#/features/tokenCounting/agent/tokenCounting';
 export * from '#/features/tokenCounting/session/sessionTokenCounting';
 export * from '#/features/tokenCounting/session/sessionTokenCountingService';
-export * from '#/features/tokenCounting/flag';
 export * from '#/features/plugin/agent/agentPlugin';
 export * from '#/features/plugin/agent/agentPluginOps';
 export * from '#/features/plugin/agent/agentPluginService';
-export * from '#/agent/changeNotifier/changeNotifier';
-export * from '#/agent/changeNotifier/changeNotifierOps';
-export * from '#/agent/changeNotifier/changeNotifierService';
+export * from '#/features/plugin/agent/pluginInstructionsReminder';
+export * from '#/features/skill/skillsCatalogReminder';
+export * from '#/features/agentProfile/changeNotifier/changeNotifier';
+export * from '#/features/agentProfile/changeNotifier/changeNotifierOps';
+export * from '#/features/agentProfile/changeNotifier/changeNotifierService';
 export * from '#/features/worktree/agent/workdirMove';
 export * from '#/features/worktree/agent/workdirMoveOps';
 export * from '#/features/worktree/agent/workdirMoveReminder';
@@ -636,8 +667,22 @@ export * from '#/_base/utils/promise';
 export * from '#/_base/utils/retry';
 export * from '#/_base/utils/timer';
 import '#/agent/loop/configSection';
-export * from '#/agent/loop/coreLoopEvent';
-export * from '#/agent/loop/legacyTurnEventProjector';
+export { progressToolFields } from '#/agent/toolExecutor/toolFields';
+export * from '#/agent/loop/agentLoopEvent';
+export {
+  turnPromptAttachments,
+  turnPromptText,
+  type TurnPromptAttachment,
+  type TurnPromptAttachmentFile,
+} from '#/agent/loop/turnPromptSummary';
+export {
+  isTurnStartingBlocked,
+  turnOutcomeReason,
+  turnStartingBlockedError,
+  type TurnEndReason,
+} from '#/agent/loop/outcome';
+export * from '#/session/requestAttribution/requestAttribution';
+export * from '#/session/requestAttribution/requestAttributionService';
 export * from '#/agent/loop/loop';
 export * from '#/agent/loop/loopService';
 export * from '#/features/interruptionReminder/interruptionReminder';
@@ -646,13 +691,14 @@ export * from '#/features/interruptionReminder/interruptionReminderOps';
 export * from '#/features/mcp/agent/mcp';
 export * from '#/features/mcp/agent/mcpService';
 export * from '#/features/mcp/agent/mcpDiscoveryOps';
+export { McpServerStatus as McpServerStatusChanged } from '#/features/mcp/agent/mcpEvents';
 export * from '#/features/mcp/agent/mcpFailureOps';
 export * from '#/mcpCore/config-schema';
 export * from '#/mcpCore/config-override';
-export * from '#/agent/media/mediaTools';
-export * from '#/agent/media/mediaToolsRegistrar';
-export * from '#/agent/media/readMediaMode';
-export * from '#/agent/media/registerMediaTools';
+export * from '#/features/media/mediaTools';
+export * from '#/features/media/mediaToolsRegistrar';
+export * from '#/features/media/readMediaMode';
+export * from '#/features/media/registerMediaTools';
 export {
   buildDaemonFileUrl,
   buildMediaPathTag,
@@ -660,43 +706,47 @@ export {
   mediaExtensionForMime,
   matchSingleMediaPathTag,
   parseDaemonFileUrl,
-} from '#/agent/media/mediaRef';
-export type { DaemonFileRef, MediaKind } from '#/agent/media/mediaRef';
-export * from '#/agent/media/sessionMediaStore';
-export * from '#/agent/media/videoUpload';
-export * from '#/agent/media/mediaResolver';
-export * from '#/agent/media/mediaResolverService';
-import '#/agent/media/configSection';
-export * from '#/agent/media/imageLimits';
-import '#/agent/permissionMode/configSection';
-export * from '#/agent/permissionMode/permissionMode';
-export * from '#/agent/permissionMode/permissionModeService';
-export * from '#/agent/permissionPolicy/permissionPolicy';
-export * from '#/agent/permissionPolicy/permissionPolicyService';
-export * from '#/agent/permissionPolicy/types';
-import '#/agent/permissionRules/configSection';
-export * from '#/agent/permissionRules/permissionRules';
-export * from '#/agent/permissionRules/matchesRule';
-export * from '#/agent/permissionRules/permissionRulesService';
-export * from '#/agent/permissionRules/projectPermissionRules';
-export * from '#/agent/permissionRules/projectPermissionRulesService';
+} from '#/features/media/mediaRef';
+export type { DaemonFileRef, MediaKind } from '#/features/media/mediaRef';
+export * from '#/features/media/sessionMediaStore';
+export * from '#/features/media/videoUpload';
+export * from '#/features/media/mediaResolver';
+export * from '#/features/media/mediaResolverService';
+import '#/features/media/configSection';
+export * from '#/features/media/imageLimits';
+import '#/features/permission/agent/permissionMode/configSection';
+export * from '#/features/permission/agent/permissionMode/permissionMode';
+export * from '#/features/permission/agent/permissionMode/permissionModeService';
+export * from '#/features/permission/agent/permissionPolicy/permissionPolicy';
+export * from '#/features/permission/agent/permissionPolicy/permissionPolicyService';
+export * from '#/features/permission/agent/permissionPolicy/types';
+import '#/features/permission/agent/permissionRules/configSection';
+export * from '#/features/permission/agent/permissionRules/permissionRules';
+export * from '#/features/permission/agent/permissionRules/matchesRule';
+export * from '#/features/permission/agent/permissionRules/permissionRulesService';
+export * from '#/features/permission/agent/permissionRules/projectPermissionRules';
+export * from '#/features/permission/agent/permissionRules/projectPermissionRulesService';
 export * from '#/features/plugin/agent/pluginCommand/pluginCommand';
 export * from '#/features/plugin/agent/pluginCommand/pluginCommandService';
-export * from '#/agent/profile/errors';
-export * from '#/agent/profile/missingModel';
-export * from '#/agent/profile/profile';
-export * from '#/agent/profile/profileService';
-export * from '#/agent/profile/context';
+export * from '#/features/plugin/agent/pluginDevMode';
+export * from '#/features/agentProfile/agent/errors';
+export * from '#/features/agentProfile/agent/missingModel';
+export * from '#/features/agentProfile/agent/profile';
+export * from '#/features/agentProfile/agent/profileService';
+export * from '#/features/agentProfile/agent/context';
+export * from '#/agent/environmentBinding/environmentSnapshotReminder';
+export * from '#/agent/environmentBinding/workspaceDirsReminder';
+export * from '#/features/agentProfile/agentsMdReminder/agentsMdContextReminder';
 export * from '#/agent/prompt/messageContent';
 export * from '#/agent/prompt/promptEvents';
+export { onLoopTurnStarted, turnStartFromFacts, type TurnStart } from '#/agent/loop/agentLoopEvent';
+export * from '#/agent/prompt/mentionTag';
 export * from '#/agent/prompt/promptMetadataText';
-export * from '#/agent/replayBuilder/types';
-export * from '#/agent/replayBuilder/fold';
 export { type SessionSummary } from '#/app/sessionIndex/sessionIndex';
 export * from '#/agent/undo/undo';
 export * from '#/agent/undo/undoService';
-export * from '#/agent/shellCommand/shellCommand';
-export * from '#/agent/shellCommand/shellCommandService';
+export * from '#/features/bash/shellCommand/shellCommand';
+export * from '#/features/bash/shellCommand/shellCommandService';
 export * from '#/agent/agentContext/agentContext';
 export * from '#/agent/agentContext/agentSpace';
 export * from '#/agent/scopeContext/scopeContext';
@@ -720,7 +770,6 @@ export * from '#/agent/toolExecutor/toolExecutor';
 export * from '#/agent/toolExecutor/toolExecutorService';
 export * from '#/agent/toolExecutor/toolResultPipeline';
 export * from '#/agent/toolExecutor/toolResultPipelineService';
-export * from '#/agent/toolResultTruncation/toolResultTruncation';
 export { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 export { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 export { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
@@ -728,3 +777,8 @@ export type { AgentToolContributionOptions } from '#/agent/toolRegistry/toolCont
 export * from '#/agent/userTool/userTool';
 export * from '#/agent/userTool/userToolOps';
 export * from '#/agent/userTool/userToolService';
+
+export { contextFromHistoryEntry, contextMessageFromLegacy, toLegacyContextMessage, type LegacyContextMessage } from './wire/v1x/index';
+export * from '#/kap/errors/kapError';
+export * from '#/kap/operations/context';
+export * from '#/kap/operations/interactions';

@@ -1,6 +1,6 @@
 import type { GoalSnapshot } from '@moonshot-ai/kimi-code-sdk';
 
-import { parseGoalCommand } from '#/tui/commands/index';
+import { parseGoalCommand } from '#/utils/goal-command';
 
 export interface HeadlessGoalCreate {
   readonly objective: string;
@@ -17,6 +17,7 @@ export function goalExitCode(status: string | undefined): number {
   switch (status) {
     case 'blocked':
       return GOAL_EXIT_CODES.blocked;
+    case 'active':
     case 'paused':
       return GOAL_EXIT_CODES.paused;
     default:

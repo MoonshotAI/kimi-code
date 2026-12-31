@@ -1,5 +1,65 @@
 # @moonshot-ai/kimi-code-oauth
 
+## 0.8.0
+
+### Minor Changes
+
+- [#7005](https://github.com/MoonshotAI/kimi-code/pull/7005) [`fb1c989`](https://github.com/MoonshotAI/kimi-code/commit/fb1c989c11b1ab63532e93aa0b096217b3ca2106) Thanks [@7Sageer](https://github.com/7Sageer)! - Add `requestClientConfigs` for single and batch requests with custom headers, cancellation and error classification. Keep the existing single-config disk cache and custom endpoint support.
+
+- [#7090](https://github.com/MoonshotAI/kimi-code/pull/7090) [`52cceb1`](https://github.com/MoonshotAI/kimi-code/commit/52cceb18d5c5e6e05b6b1a2d3fbd35fbcfd8f906) Thanks [@7Sageer](https://github.com/7Sageer)! - Apply cloud-provided default subagent model pools as an effective `secondary_model` configuration overlay for signed-in Kimi Code users without a local pool.
+
+### Patch Changes
+
+- [#6964](https://github.com/MoonshotAI/kimi-code/pull/6964) [`0b940fa`](https://github.com/MoonshotAI/kimi-code/commit/0b940fae04ba8a6c7e8db824388ccd34ebfac269) Thanks [@liruifengv](https://github.com/liruifengv)! - Resolve cloud configuration URLs through the caller using the same region snapshot as the memory and disk cache keys.
+
+- [#7234](https://github.com/MoonshotAI/kimi-code/pull/7234) [`165e523`](https://github.com/MoonshotAI/kimi-code/commit/165e523a958f5cbb0d371a8fa83a84ba08624622) Thanks [@RealKai42](https://github.com/RealKai42)! - Add a client config lookup that tells a config that does not exist from a request that failed.
+
+- [#6961](https://github.com/MoonshotAI/kimi-code/pull/6961) [`2048d1d`](https://github.com/MoonshotAI/kimi-code/commit/2048d1db30400de430905f5d39d339efd6527169) Thanks [@liruifengv](https://github.com/liruifengv)! - Move feedback submission, updates and attachment upload clients into the harness feedback feature and share them with the server.
+
+- [#6949](https://github.com/MoonshotAI/kimi-code/pull/6949) [`06ec49c`](https://github.com/MoonshotAI/kimi-code/commit/06ec49c9516ae162d5246cadb246c3825204d707) Thanks [@liruifengv](https://github.com/liruifengv)! - Move post-login model configuration and recovery into the harness while sharing the existing OAuth grant and device identity.
+
+- [#6949](https://github.com/MoonshotAI/kimi-code/pull/6949) [`06ec49c`](https://github.com/MoonshotAI/kimi-code/commit/06ec49c9516ae162d5246cadb246c3825204d707) Thanks [@liruifengv](https://github.com/liruifengv)! - Separate OAuth environment and credential resolution from managed model discovery and configuration.
+
+- [#6958](https://github.com/MoonshotAI/kimi-code/pull/6958) [`a405ba7`](https://github.com/MoonshotAI/kimi-code/commit/a405ba7895238502526935c0b6d1fdc37e8a7288) Thanks [@liruifengv](https://github.com/liruifengv)! - Move managed model discovery, registry updates, provider credentials and alias merging from account to the harness provider catalog.
+
+- [#6876](https://github.com/MoonshotAI/kimi-code/pull/6876) [`65018d2`](https://github.com/MoonshotAI/kimi-code/commit/65018d20f0bf3ce248628c51a5ed385d559dcf0a) Thanks [@Aries-441](https://github.com/Aries-441)! - Keep stored OAuth refresh tokens after non-grant HTTP 403 refresh failures instead of marking them revoked locally.
+
+- [#6964](https://github.com/MoonshotAI/kimi-code/pull/6964) [`0b940fa`](https://github.com/MoonshotAI/kimi-code/commit/0b940fae04ba8a6c7e8db824388ccd34ebfac269) Thanks [@liruifengv](https://github.com/liruifengv)! - Centralize service region selection, local inference, endpoint profiles and region cache handling in the harness for shared use across hosts.
+
+- [#6961](https://github.com/MoonshotAI/kimi-code/pull/6961) [`2048d1d`](https://github.com/MoonshotAI/kimi-code/commit/2048d1db30400de430905f5d39d339efd6527169) Thanks [@liruifengv](https://github.com/liruifengv)! - Move the session title HTTP client and its request contract tests into the harness title feature.
+
+- [#6949](https://github.com/MoonshotAI/kimi-code/pull/6949) [`06ec49c`](https://github.com/MoonshotAI/kimi-code/commit/06ec49c9516ae162d5246cadb246c3825204d707) Thanks [@liruifengv](https://github.com/liruifengv)! - Move workspace model updates and sign-out cleanup into the harness while keeping credential changes and guarded writes in the same queue.
+
+- [#6910](https://github.com/MoonshotAI/kimi-code/pull/6910) [`1ce1359`](https://github.com/MoonshotAI/kimi-code/commit/1ce1359e963be06bd8e2e2f4c8264fffeaf3c7c8) Thanks [@liruifengv](https://github.com/liruifengv)! - Add `workspaceKindOf(identity)` and the `KimiWorkspaceKind` type to classify a resolved `KimiTokenIdentity` as `'business'`, `'personal'`, or `'unknown'`.
+
+- [#7502](https://github.com/MoonshotAI/kimi-code/pull/7502) [`eadbe4f`](https://github.com/MoonshotAI/kimi-code/commit/eadbe4f991b67eecacc124984fed9209da9a98fa) Thanks [@liruifengv](https://github.com/liruifengv)! - Tell the desktop app when the stored Kimi login is rejected: the account status reads as revoked, the app prompts once to sign in again, stops sends to Kimi models until then, and the failed turn offers "Sign in again" instead of "Continue".
+
+- [#7502](https://github.com/MoonshotAI/kimi-code/pull/7502) [`eadbe4f`](https://github.com/MoonshotAI/kimi-code/commit/eadbe4f991b67eecacc124984fed9209da9a98fa) Thanks [@liruifengv](https://github.com/liruifengv)! - Fail a model request at once with an authentication error when the stored Kimi login was rejected or is missing, instead of retrying it with backoff, and log the reason for every retried request. Browse the default plugin marketplace anonymously when the stored login was rejected, as when signed out.
+
+- [#6919](https://github.com/MoonshotAI/kimi-code/pull/6919) [`bf22ee2`](https://github.com/MoonshotAI/kimi-code/commit/bf22ee2720b2ef0b080c73f9ddc01a1d07f5d59e) Thanks [@RealKai42](https://github.com/RealKai42)! - Let OAuth token transactions hold a caller-provided lock around each token request and stored-credential change.
+
+- [#7522](https://github.com/MoonshotAI/kimi-code/pull/7522) [`4d810c5`](https://github.com/MoonshotAI/kimi-code/commit/4d810c5f260f264714fcba00c1b172fbd5080518) Thanks [@liruifengv](https://github.com/liruifengv)! - The terminal UI now asks you to run /login when your Kimi sign-in is no longer accepted, at startup and when a message fails, instead of printing the raw error.
+
+- [#6885](https://github.com/MoonshotAI/kimi-code/pull/6885) [`ca9b43b`](https://github.com/MoonshotAI/kimi-code/commit/ca9b43b3143d3c4de1e7a4da46e3b9589e3c8aec) Thanks [@RealKai42](https://github.com/RealKai42)! - Take the cross-process lock on Windows too when refreshing, saving, or removing login credentials, and continue the refresh instead of throwing an uncaught error when that lock is lost.
+
+- [#7236](https://github.com/MoonshotAI/kimi-code/pull/7236) [`51adfc4`](https://github.com/MoonshotAI/kimi-code/commit/51adfc4ea758cb61f3842324738ccc394cea597e) Thanks [@RealKai42](https://github.com/RealKai42)! - Validate with zod 4.6.7, and keep accepting stored records and payloads that leave out a field whose value may be undefined.
+
+## 0.7.0
+
+### Minor Changes
+
+- [#6472](https://github.com/MoonshotAI/kimi-code/pull/6472) [`5787b63`](https://github.com/MoonshotAI/kimi-code/commit/5787b638d9485ecf2197556c7a46902c934d95aa) Thanks [@liruifengv](https://github.com/liruifengv)! - Store custom registry (api.json) credentials once per provider registry: importing writes a provider registry entry with the URL and key and points every imported provider at it with `registry`, refreshing fetches each registry with its own key and only manages the providers that belong to it, providers drop the `source` blob and keep a copy of the registry key on `api_key` / `api_key_env` that every key write updates for older versions, and a registry entry that collides with a provider configured outside that registry is reported as failed instead of overwriting it.
+
+- [#6757](https://github.com/MoonshotAI/kimi-code/pull/6757) [`83e4f83`](https://github.com/MoonshotAI/kimi-code/commit/83e4f83b48099ff8508d9b61eaf0dff7cc897f49) Thanks [@wbxl2000](https://github.com/wbxl2000)! - Add managed quota reset card client methods, OAuth service hooks, and `/api/v1/oauth/quota-reset-cards` REST endpoints for listing available and 90-day historical cards, checking redemption eligibility, and redeeming a card.
+
+### Patch Changes
+
+- [#5522](https://github.com/MoonshotAI/kimi-code/pull/5522) [`a772738`](https://github.com/MoonshotAI/kimi-code/commit/a7727387bff42b050a7803b973893e75adb19255) Thanks [@7Sageer](https://github.com/7Sageer)! - Load the `auto_review` named client configuration for managed Kimi Code sessions and resolve the Auto Review model, thinking effort, and timeout as `[auto_review]` over the cloud defaults over the main model. Cloud defaults apply only when the main model is a managed Kimi Code model, are fetched once per review before a concurrency slot is taken, and fall back silently to the main model when the configuration is unavailable or names a model that is missing locally, does not support the named effort, or is blocked by managed policy. Like the default lowest effort, a cloud effort ignores `[thinking]` and `KIMI_MODEL_THINKING_EFFORT`. `[auto_review].timeout_ms` no longer defaults in the schema; the 30000 ms fallback applies at review time. The named client configuration client moves to `@moonshot-ai/kimi-code-account` and stays re-exported from `@moonshot-ai/kimi-code-product`.
+
+- [#5522](https://github.com/MoonshotAI/kimi-code/pull/5522) [`a772738`](https://github.com/MoonshotAI/kimi-code/commit/a7727387bff42b050a7803b973893e75adb19255) Thanks [@7Sageer](https://github.com/7Sageer)! - Read the region once per cached named client configuration lookup, so switching regions while a lookup is in flight can no longer fetch from one region and cache the result under another region's entry.
+
+- [#6474](https://github.com/MoonshotAI/kimi-code/pull/6474) [`3de2880`](https://github.com/MoonshotAI/kimi-code/commit/3de2880460f989d40fc886e4fe1328a850f96e3b) Thanks [@liruifengv](https://github.com/liruifengv)! - Skip registry entries listed in a provider registry's `exclude` list when refreshing, so providers the user deleted are not added back.
+
 ## 0.6.2
 
 ### Patch Changes

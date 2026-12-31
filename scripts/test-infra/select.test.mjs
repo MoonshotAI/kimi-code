@@ -9,7 +9,7 @@ import { pullRequestFiles, select } from './select.mjs';
 
 await test('production code, docs and generic lockfile changes do not schedule an infrastructure job', () => {
   assert.equal(select([]), null);
-  assert.equal(select(['apps/kimi-code/src/tui/kimi-tui.ts', 'packages/app-client/src/chat.ts', 'docs/tests/README.md',
+  assert.equal(select(['apps/kimi-code/src/tui/kimi-tui.ts', 'apps/desktop/src/renderer/client/chat.ts', 'docs/tests/README.md',
     'tests/e2e/README.md', 'packages/testkit/README.md', 'pnpm-lock.yaml', 'package.json', '.github/workflows/release.yml']), null);
 });
 

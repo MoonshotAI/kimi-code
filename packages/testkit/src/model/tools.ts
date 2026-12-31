@@ -9,7 +9,6 @@ export interface BashArgs {
   readonly timeout?: number;
   readonly description?: string;
   readonly run_in_background?: boolean;
-  readonly disable_timeout?: boolean;
 }
 
 export interface ReadArgs {
@@ -68,8 +67,8 @@ export interface AgentArgs {
   readonly model?: string;
 }
 
-export interface WaitForArgs {
-  readonly timeout: number;
+export interface TaskOutputArgs {
+  readonly timeout?: number;
   readonly task_id?: string;
 }
 
@@ -152,12 +151,8 @@ export function agent(args: AgentArgs, options?: CallOptions): ReplyStep {
   return call('Agent', { ...args }, options);
 }
 
-export function waitFor(args: WaitForArgs, options?: CallOptions): ReplyStep {
-  return call('WaitFor', { ...args }, options);
-}
-
-export function taskOutput(taskId: string, options?: CallOptions): ReplyStep {
-  return call('TaskOutput', { task_id: taskId }, options);
+export function taskOutput(args: string | TaskOutputArgs, options?: CallOptions): ReplyStep {
+  return call('TaskOutput', typeof args === 'string' ? { task_id: args } : { ...args }, options);
 }
 
 export function taskStop(args: string | TaskStopArgs, options?: CallOptions): ReplyStep {
@@ -182,6 +177,11 @@ export function createGoal(args: string | CreateGoalArgs, options?: CallOptions)
 
 export function updateGoal(status: GoalStatus, options?: CallOptions): ReplyStep {
   return call('UpdateGoal', { status }, options);
+}
+
+/** Loads tools of MCP servers and plugins, which a model with on-demand tool loading has to do before it can call them. */
+export function selectTools(...names: readonly string[]): ReplyStep {
+  return call('select_tools', { names });
 }
 
 export function skill(args: string | SkillArgs, options?: CallOptions): ReplyStep {

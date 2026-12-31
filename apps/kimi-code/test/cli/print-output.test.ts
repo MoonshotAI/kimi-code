@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -91,7 +91,11 @@ test('kimi -p writes the auto review outage warning to stderr without polluting 
 test('kimi -p emits ordered JSON records for retries, assistant tool calls, results and the resume hint', { timeout: 90_000 }, async ({ model, testHome }) => {
   model.script(
     httpError(503, { message: 'temporarily unavailable' }),
-    think('private reasoning', batch(say('Running command'), bash('echo tool-output', { id: 'json-tool', argumentChunks: 3 }))),
+    think('private reasoning', batch(
+      say('Running command'),
+      bash('echo tool-output', { id: 'json-tool', argumentChunks: 3 }),
+      bash('echo extra-result', { id: 'second-tool', argumentChunks: 2 }),
+    )),
     say('Recovered answer'),
   );
   await model.listen();
@@ -111,18 +115,27 @@ test('kimi -p emits ordered JSON records for retries, assistant tool calls, resu
     },
     {
       role: 'assistant', content: 'Running command',
-      tool_calls: [{ type: 'function', id: 'json-tool', function: { name: 'Bash', arguments: JSON.stringify({ command: 'echo tool-output' }) } }],
+      tool_calls: [
+        { type: 'function', id: 'json-tool', function: { name: 'Bash', arguments: JSON.stringify({ command: 'echo tool-output' }) } },
+        { type: 'function', id: 'second-tool', function: { name: 'Bash', arguments: JSON.stringify({ command: 'echo extra-result' }) } },
+      ],
     },
-    { role: 'tool', tool_call_id: 'json-tool', content: expect.stringContaining('tool-output') },
+    { role: 'tool' },
+    { role: 'tool' },
     { role: 'assistant', content: 'Recovered answer' },
     { role: 'meta', type: 'session.resume_hint', session_id: expect.any(String) },
   ]);
+  const results = output.filter((row) => row['role'] === 'tool');
+  expect(results).toContainEqual(expect.objectContaining({ tool_call_id: 'json-tool', content: expect.stringContaining('tool-output') }));
+  expect(results).toContainEqual(expect.objectContaining({ tool_call_id: 'second-tool', content: expect.stringContaining('extra-result') }));
   expect(output.at(-1)).toMatchObject({ command: `kimi -r ${String(output.at(-1)!['session_id'])}` });
   expect(cli.stdoutTail()).not.toContain('private reasoning');
   expect(cli.stderrTail()).not.toContain('To resume this session:');
   expect(model.requests('main')).toHaveLength(3);
   expect(model.requests('main')[0]!.view.messages).toEqual(model.requests('main')[1]!.view.messages);
-  expect(model.requests('main')[2]!.texts('tool').join('\n')).toContain('tool-output');
+  const toolOutput = model.requests('main')[2]!.texts('tool').join('\n');
+  expect(toolOutput).toContain('tool-output');
+  expect(toolOutput).toContain('extra-result');
 });
 
 test('kimi -p exits with an error and no resume hint when the provider rejects authentication', { timeout: 90_000 }, async ({ model, testHome }) => {
@@ -138,6 +151,20 @@ test('kimi -p exits with an error and no resume hint when the provider rejects a
   expect(cli.stderrTail()).toMatch(/^error: .*invalid test credentials/m);
   expect(cli.stderrTail()).not.toContain('To resume this session:');
   expect(model.requests('main')).toHaveLength(1);
+});
+
+test('kimi -p leaves a goal that cannot go on with the exit code for paused and logs the reason', { timeout: 90_000 }, async ({ model, testHome }) => {
+  model.script(httpError(401, { message: 'invalid test credentials' }));
+  await model.listen();
+  await writeKimiConfig(testHome.dataDir, fakeModelConfig(model));
+
+  const cli = startPrint(testHome, ['-p', '/goal Ship the feature']);
+  const exit = await exitOf(cli);
+
+  expect(exit.code, cli.stderrTail()).toBe(6);
+  const logFile = join(testHome.dataDir, 'logs', 'kimi-code.log');
+  expect(cli.stderrTail()).toContain(`See log: ${logFile}`);
+  expect(await readFile(logFile, 'utf8')).toMatch(/startup failed .*operation="run prompt"[\s\S]*invalid test credentials/);
 });
 
 test('kimi -p --stdin passes piped input verbatim to the model', { timeout: 90_000 }, async ({ model, testHome }) => {

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { setSelectionQuoteEnabledForTests } from '@moonshot-ai/app-composer/model';
-import type { SelectionActionPayload } from '@moonshot-ai/app-client/lib';
+import { setSelectionQuoteEnabledForTests } from '../../src/renderer/editor/model';
+import type { SelectionActionPayload } from '../../src/renderer/client/lib';
 
 import { useTerminalSelectionQuote } from '../../src/renderer/composables/useTerminalSelectionQuote';
 

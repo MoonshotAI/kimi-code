@@ -127,7 +127,7 @@ test('lets a second client stop a turn and continue with the interrupted prompt 
   const turns = await kap.turns(session.id);
   expect(turns).toMatchObject([
     { outcome: 'interrupted', items: [{ type: 'user_message', text: textByA }] },
-    { outcome: 'completed', items: [{ type: 'user_message', prompt_ids: [promptByB.prompt_id] }, { type: 'assistant_message', text: 'Client B continued.' }] },
+    { outcome: 'completed', items: [{ type: 'user_message', prompt_ids: [promptByB.prompt_id] }, { type: 'reasoning' }, { type: 'assistant_message', text: 'Client B continued.' }] },
   ]);
   expect(clientA.turns(session.id)).toEqual(turns);
   expect(clientB.turns(session.id)).toEqual(turns);
@@ -190,14 +190,14 @@ test('lets a second client delete an active session without the aborted turn rec
   const promptByB = await kap.prompt(replacement.id, 'Client B starts a new session.');
   expect((await kap.waitIdle(replacement.id)).last_turn_outcome).toBe('completed');
   expect(await kap.turns(replacement.id)).toMatchObject([{ items: [
-    { type: 'user_message', prompt_ids: [promptByB.prompt_id] }, { type: 'assistant_message', text: 'New session works.' },
+    { type: 'user_message', prompt_ids: [promptByB.prompt_id] }, { type: 'reasoning' }, { type: 'assistant_message', text: 'New session works.' },
   ] }]);
   expect(existsSync(sessionDirectory)).toBe(false);
 });
 
 processTest('lets two processes read an occupied session and take turns writing without duplicating history', { timeout: 120_000 }, async ({ testHome, model }) => {
   await model.listen();
-  await writeKimiConfig(testHome.dataDir, { ...fakeModelConfig(model, { type: 'openai' }), defaultPermissionMode: 'yolo' });
+  await writeKimiConfig(testHome.dataDir, { ...{ ...fakeModelConfig(model, { type: 'openai' }), defaultPermissionMode: 'yolo' }, promptPrediction: { enabled: false } });
   model.script(say('P1 first answer.'), held('p1-second-reply', say('P1 second answer.')), say('P2 answer.'), say('P1 reloaded answer.'));
   const servers: KapProcess[] = [];
   try {

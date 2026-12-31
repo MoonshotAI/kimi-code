@@ -1,4 +1,7 @@
+import { CLOSED } from '@moonshot-ai/core/loop/contract/outcome';
 import type { ToolExecutionHandler } from '@moonshot-ai/core/tool/types';
+
+import { SESSION_CLOSED_REASON } from './task';
 import type { AgentTaskInfo, AgentTaskStatus } from './types';
 
 interface AgentTaskFieldsBase {
@@ -17,6 +20,8 @@ export type AgentTaskFields = AgentTaskFieldsBase &
         readonly exitCode: number | null;
         readonly stopCode?: string;
         readonly parentToolCallId?: string;
+        /** The session closed without stopping the process. */
+        readonly leftRunning?: boolean;
       }
     | {
         readonly kind: 'agent';
@@ -47,7 +52,9 @@ export function agentTaskInfo(
   const base = {
     taskId: snapshot.taskId,
     description: fields.description,
-    status: agentTaskStatus(snapshot.status, fields.timedOut === true),
+    status: fields.kind === 'process' && fields.leftRunning === true && snapshot.status === 'aborted'
+      ? 'lost' as const
+      : agentTaskStatus(snapshot.status, fields.timedOut === true),
     detached: snapshot.detached,
     startedAt: timing.startedAt,
     endedAt: timing.endedAt,
@@ -62,12 +69,14 @@ export function agentTaskInfo(
         command: fields.command,
         pid: fields.pid,
         exitCode: fields.exitCode,
+        ...(snapshot.error?.type === 'abandoned' ? { outputMayGrow: true } : {}),
         stopCode: fields.stopCode,
         parentToolCallId: fields.parentToolCallId,
       };
     case 'agent':
       return {
         ...base,
+        stopReason: base.stopReason ?? (snapshot.error?.data === CLOSED ? SESSION_CLOSED_REASON : undefined),
         kind: 'agent',
         agentId: fields.agentId,
         subagentType: fields.subagentType,

@@ -1,5 +1,5 @@
 
-import { isDesktop } from '@moonshot-ai/app-core/lib';
+import { isDesktop } from '../core/lib';
 
 const DESKTOP_LOGIN_SOURCE = 'kimi_code_desktop';
 

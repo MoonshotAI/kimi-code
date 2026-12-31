@@ -1796,3 +1796,111 @@ describe('task primitive stop grace and execution-scoped resources', () => {
     }
   });
 });
+
+describe('tool output subscriptions', () => {
+  function trackedOutput(failure?: 'close' | 'unsubscribe') {
+    const store = memoryOutputStore();
+    const output = store.open('task');
+    const subscribe = output.onAppend!.bind(output);
+    const close = output.close.bind(output);
+    const events: string[] = [];
+    output.onAppend = (listener) => {
+      const unsubscribe = subscribe(listener);
+      events.push('subscribe');
+      return () => {
+        unsubscribe();
+        events.push('unsubscribe');
+        if (failure === 'unsubscribe') throw new Error('unsubscribe failed');
+      };
+    };
+    output.close = async () => {
+      await close();
+      events.push('close');
+      if (failure === 'close') throw new Error('close failed');
+    };
+    return { outputStore: { open: () => output }, events, subscribe, reopen: () => store.open('task') };
+  }
+
+  it.each(['before', 'after'])('forwards output first written %s detach and releases only the finished tool subscription', async (firstWrite) => {
+    const { outputStore, events, subscribe, reopen } = trackedOutput();
+    const observed: [string, number][] = [];
+    const forwarded: [string, number][] = [];
+    const unsubscribe = subscribe((text, offset) => observed.push([text, offset]));
+    const resume = deferred();
+    const tool = defineTool('stream', {
+      execute: async (ctx) => {
+        if (firstWrite === 'before') ctx.write('始');
+        ctx.detach();
+        await resume.promise;
+        if (firstWrite === 'after') ctx.write('始');
+        ctx.write('end');
+        return { content: textToolContent('done') };
+      },
+    });
+    const handler = new ToolExecutor([tool], { outputStore }).execute(toolCall('stream-1', 'stream'), undefined);
+    handler.observe((event) => {
+      if (event.type === 'output') forwarded.push([event.text, event.offset]);
+    });
+    expect(await handler).toMatchObject({ detached: true });
+    handler.release();
+    resume.resolve();
+    expect((await handler.wait()).outcome.type).toBe('success');
+    expect(events).toEqual(['subscribe', 'close', 'unsubscribe']);
+    const writer = reopen();
+    writer.append('more');
+    unsubscribe();
+    writer.append('last');
+    await writer.close();
+    expect(forwarded).toEqual([['始', 0], ['end', 3]]);
+    expect(observed).toEqual([['始', 0], ['end', 3], ['more', 6]]);
+  });
+
+  it.each([
+    ['execute', { type: 'failed', error: { type: 'unknown' } }],
+    ['close', { type: 'failed', error: { type: 'output' } }],
+    ['unsubscribe', { type: 'success' }],
+  ] as const)('releases output and preserves the result on %s failure', async (failure, outcome) => {
+    const { outputStore, events } = trackedOutput(failure === 'execute' ? undefined : failure);
+    const tool = defineTool('stream', {
+      execute: (ctx) => {
+        ctx.write('partial');
+        if (failure === 'execute') throw new Error('execution failed');
+        return { content: textToolContent('done') };
+      },
+    });
+    const handler = new ToolExecutor([tool], { outputStore }).execute(toolCall('stream-1', 'stream'), undefined);
+    const result = await handler.wait();
+    expect(result.outcome).toMatchObject(outcome);
+    expect(handler.output().preview).toBe('partial');
+    expect(events).toEqual(['subscribe', 'close', 'unsubscribe']);
+  });
+
+  it.each(['stopped', 'abandoned'])('delivers the final output before releasing the %s tool', async (reason) => {
+    const { outputStore, events } = trackedOutput();
+    const started = deferred();
+    const finish = deferred();
+    const tool = defineTool('stream', {
+      execute: async (ctx) => {
+        ctx.write('a');
+        ctx.onAbandon?.(() => ({ result: { content: [] }, appendOutput: 'partial' }));
+        started.resolve();
+        await finish.promise;
+        ctx.write('done');
+        return { content: [] };
+      },
+      stopping: (ctx) => {
+        if (reason === 'abandoned') ctx.abandon();
+        finish.resolve();
+      },
+    });
+    const handler = new ToolExecutor([tool], { outputStore }).execute(toolCall('stream-1', 'stream'), undefined);
+    const output: string[] = [];
+    handler.observe((event) => {
+      if (event.type === 'output') output.push(event.text);
+    });
+    await started.promise;
+    expect((await handler.stop('cancel')).outcome).toMatchObject({ type: 'aborted', error: { type: reason } });
+    expect(output).toEqual(['a', reason === 'abandoned' ? 'partial' : 'done']);
+    expect(events).toEqual(['subscribe', 'close', 'unsubscribe']);
+  });
+});

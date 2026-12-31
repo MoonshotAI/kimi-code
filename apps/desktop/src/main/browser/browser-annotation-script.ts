@@ -1,5 +1,5 @@
 import type { BrowserAnnotationPickOptions } from '../../shared/browser-annotation';
-import type { BrowserCaptureRect } from '@moonshot-ai/app-core/browser-reference';
+import type { BrowserCaptureRect } from '../../renderer/core/browserReference';
 
 export const BROWSER_ANNOTATION_WORLD = 1002;
 

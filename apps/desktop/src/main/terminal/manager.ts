@@ -1,3 +1,5 @@
+import { sshMultiplexArgs } from '@moonshot-ai/kap-server/ssh-options';
+
 import { readTerminalProcesses, terminalActivityOf, type ProcessEntry } from './processes';
 import {
   normalizeTerminalSshTarget,
@@ -51,28 +53,34 @@ export interface TerminalManagerDeps {
   pushExit?: (id: string, exitCode: number | null) => void;
 }
 
-export function resolveDefaultShell(
+export function defaultShells(
   platform: NodeJS.Platform,
   env: NodeJS.ProcessEnv,
   pathExists: (path: string) => boolean,
-): string {
+): string[] {
   if (platform === 'win32') {
-    const programFiles = env['ProgramFiles'] ?? 'C:\\Program Files';
-    const pwsh = joinWin32(programFiles, 'PowerShell', '7', 'pwsh.exe');
-    if (pathExists(pwsh)) return pwsh;
-    const pathValue = env['PATH'] ?? env['Path'] ?? '';
-    for (const dir of pathValue.split(';')) {
-      if (dir === '') continue;
-      const candidate = joinWin32(dir, 'pwsh.exe');
-      if (pathExists(candidate)) return candidate;
-    }
-    const systemRoot = env['SystemRoot'] ?? 'C:\\Windows';
-    const powershell = joinWin32(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    if (pathExists(powershell)) return powershell;
-    return env['COMSPEC'] ?? 'cmd.exe';
+    const pathDirs = (env['PATH'] ?? env['Path'] ?? '').split(';').filter((dir) => dir !== '');
+    const installed = [
+      joinWin32(env['ProgramFiles'] ?? 'C:\\Program Files', 'PowerShell', '7', 'pwsh.exe'),
+      ...pathDirs.map((dir) => joinWin32(dir, 'pwsh.exe')),
+      joinWin32(env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    ].filter(pathExists);
+    return [...installed, env['COMSPEC'] ?? 'cmd.exe'];
   }
-  if (typeof env['SHELL'] === 'string' && env['SHELL'] !== '') return env['SHELL'];
-  return platform === 'darwin' ? '/bin/zsh' : '/bin/sh';
+  if (typeof env['SHELL'] === 'string' && env['SHELL'] !== '') return [env['SHELL']];
+  return [platform === 'darwin' ? '/bin/zsh' : '/bin/sh'];
+}
+
+function startFirst(files: string[], start: (file: string) => PtyProcess): { file: string; pty: PtyProcess } {
+  let failure: unknown;
+  for (const file of files) {
+    try {
+      return { file, pty: start(file) };
+    } catch (error) {
+      failure = error;
+    }
+  }
+  throw failure;
 }
 
 export function resolveSshExecutable(
@@ -129,7 +137,7 @@ function shQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-function buildSshTerminalArgs(ssh: NativeTerminalSshTarget, cwd: string | undefined): string[] {
+function buildSshTerminalArgs(ssh: NativeTerminalSshTarget, cwd: string | undefined, platform: NodeJS.Platform): string[] {
   const args = [
     '-t',
     '-o',
@@ -138,6 +146,7 @@ function buildSshTerminalArgs(ssh: NativeTerminalSshTarget, cwd: string | undefi
     'ServerAliveCountMax=3',
     '-o',
     'StrictHostKeyChecking=accept-new',
+    ...sshMultiplexArgs({ platform }),
   ];
   if (ssh.identityFile !== undefined && ssh.identityFile !== '') {
     args.push('-i', ssh.identityFile, '-o', 'IdentitiesOnly=yes');
@@ -222,19 +231,19 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
       const gen = currentGeneration;
       const spawn = await loadSpawn();
       const ssh = normalizeTerminalSshTarget(options.ssh);
-      const file = ssh !== undefined ? resolveSshExecutable(platform, env, pathExists) : resolveDefaultShell(platform, env, pathExists);
-      const args = ssh !== undefined ? buildSshTerminalArgs(ssh, options.cwd) : [];
+      const files = ssh !== undefined ? [resolveSshExecutable(platform, env, pathExists)] : defaultShells(platform, env, pathExists);
+      const args = ssh !== undefined ? buildSshTerminalArgs(ssh, options.cwd, platform) : [];
       const spawnCwd = ssh !== undefined ? homeDir : resolveCwd(options.cwd);
       const reportedCwd = ssh !== undefined ? (options.cwd && options.cwd !== '' ? options.cwd : '~') : spawnCwd;
       const cols = clampDimension(options.cols, DEFAULT_COLS);
       const rows = clampDimension(options.rows, DEFAULT_ROWS);
-      const pty = spawn(file, args, {
+      const { file, pty } = startFirst(files, (candidate) => spawn(candidate, args, {
         name: 'xterm-256color',
         cwd: spawnCwd,
         env: defaultShellEnv(platform, readLocale(), env),
         cols,
         rows,
-      });
+      }));
       livePtys.add(pty);
       if (gen !== currentGeneration) {
         pty.onExit(() => markExited(pty));

@@ -96,6 +96,11 @@ export interface StorageReadRange {
   readonly end: number;
 }
 
+export interface StorageRevision {
+  readonly size: number;
+  readonly revision?: string | object;
+}
+
 export interface Storage {
   read(scope: string, key: string): Promise<Uint8Array | undefined>;
   readStream(scope: string, key: string, range?: StorageReadRange): AsyncIterable<Uint8Array>;
@@ -111,6 +116,7 @@ export interface Storage {
   delete(scope: string, key: string): Promise<void>;
   size(scope: string, key: string): Promise<number | undefined>;
   sizeSync(scope: string, key: string): number | undefined;
+  revisionSync?(scope: string, key: string): StorageRevision | undefined;
   mtime(scope: string, key: string): Promise<number | undefined>;
   pathFor(scope: string, key: string): string | undefined;
   flush(): Promise<void>;

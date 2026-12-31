@@ -16,6 +16,23 @@ export interface LegacySessionRef {
   readonly contextPath?: string;
 }
 
+const BUCKET_NAME_RE = /(?:^|_)[0-9a-f]{32}$/;
+
+export async function listSessionBuckets(sessionsRoot: string): Promise<string[]> {
+  const names = await readdir(sessionsRoot);
+  const kept = await Promise.all(
+    names.map(async (name) => {
+      if (BUCKET_NAME_RE.test(name)) return true;
+      try {
+        return (await stat(join(sessionsRoot, name))).isDirectory();
+      } catch {
+        return true;
+      }
+    }),
+  );
+  return names.filter((_, index) => kept[index]);
+}
+
 export async function listBucketSessions(bucketPath: string): Promise<LegacySessionRef[]> {
   const names = await readdir(bucketPath);
   const byId = new Map<string, { dir?: string; flat?: string }>();

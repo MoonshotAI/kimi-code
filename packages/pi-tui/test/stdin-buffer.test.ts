@@ -8,7 +8,7 @@
 import assert from "node:assert";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { matchesKey } from "../src/keys.ts";
-import { StdinBuffer } from "../src/stdin-buffer.ts";
+import { splitInputSequences, StdinBuffer } from "../src/stdin-buffer.ts";
 
 describe("StdinBuffer", () => {
 	let buffer: StdinBuffer;
@@ -666,5 +666,30 @@ describe("StdinBuffer", () => {
 			// Should not have emitted anything
 			assert.deepStrictEqual(emittedSequences, []);
 		});
+	});
+});
+
+describe("splitInputSequences", () => {
+	it("splits a chunk of input into the keys a terminal sends one by one", () => {
+		const chunks: [data: string, keys: string[]][] = [
+			["", []],
+			["a你👩‍💻e\u0301", ["a", "你", "👩‍💻", "e\u0301"]],
+			["ab\x1b[A\x1b[1;2Dc", ["a", "b", "\x1b[A", "\x1b[1;2D", "c"]],
+			["\x1b\x1b[27;1:3u", ["\x1b", "\x1b[27;1:3u"]],
+			["a\x1b", ["a", "\x1b"]],
+			["\x1b[1;", ["\x1b[1;"]],
+			["a\r\nb\rc\nd", ["a", "\r", "b", "\r", "c", "\n", "d"]],
+		];
+		for (const [data, keys] of chunks) assert.deepStrictEqual(splitInputSequences(data), keys, JSON.stringify(data));
+	});
+
+	it("drops a report that was cut off, and keeps the keys after it", () => {
+		const chunks: [data: string, keys: string[]][] = [
+			["\x1b[<0;10;\x1b[A", ["\x1b[A"]],
+			["\x1b[6;10;Xa", ["X", "a"]],
+			["\x1b]10;rgb:0000\x18a", ["a"]],
+			["q\x1b[<0;10;\x1b[Ab", ["q", "\x1b[A", "b"]],
+		];
+		for (const [data, keys] of chunks) assert.deepStrictEqual(splitInputSequences(data), keys, JSON.stringify(data));
 	});
 });

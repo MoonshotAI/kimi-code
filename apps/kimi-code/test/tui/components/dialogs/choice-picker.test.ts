@@ -289,12 +289,14 @@ describe('ChoicePickerComponent', () => {
     const permission = new PermissionSelectorComponent({
       currentValue: 'manual',
       initialValue: 'yolo',
+      manualDescription: { en: 'Asks first.', zh: '先问你。' },
       onSelect,
       onCancel,
     });
     const permissionOutput = permission.render(120).map(strip);
     expect(permissionOutput).toContain('  ❯ Ask When Needed');
     expect(permissionOutput).toContain('    Always Ask ← current');
+    expect(permissionOutput).toContain('    Asks first.');
 
     const settings = new SettingsSelectorComponent({
       onSelect,
@@ -314,6 +316,19 @@ describe('ChoicePickerComponent', () => {
     const upgradePreferenceOutput = upgradePreference.render(120).map(strip);
     expect(upgradePreferenceOutput).toContain('  ❯ On ← current');
     expect(upgradePreferenceOutput).toContain('    Install new versions in the background.');
+  });
+
+  it('wraps a Chinese description that is wider than the terminal', () => {
+    const picker = new ChoicePickerComponent({
+      title: '设置',
+      options: [{ value: 'copy', label: '复制', description: '选中文字后，Kimi 会马上把它复制到系统剪贴板。' }],
+      onSelect: vi.fn(),
+      onCancel: vi.fn(),
+    });
+
+    expect(picker.render(40).map(strip).join('\n')).toContain(
+      '\n    选中文字后，Kimi 会马上把它复制到系\n    统剪贴板。\n',
+    );
   });
 
   it('routes Space into the query for searchable lists instead of selecting', () => {

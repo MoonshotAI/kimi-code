@@ -14,9 +14,13 @@
     "nursery": "off"
   },
   "plugins": ["typescript", "import", "unicorn", "promise", "node", "oxc"],
-  "jsPlugins": ["./apps/desktop/scripts/e2e-lint-plugin.mjs", "./scripts/no-crypto-random-uuid-lint-plugin.mjs"],
+  "jsPlugins": [
+    "./scripts/no-crypto-random-uuid-lint-plugin.mjs",
+    "./scripts/tui-text-lint-plugin.mjs"
+  ],
   "rules": {
     "kimi/no-crypto-random-uuid": "error",
+    "kimi-tui/no-module-level-t": "error",
 
     // ESLint core.
     "eslint/accessor-pairs": "error",
@@ -263,24 +267,14 @@
   },
   "overrides": [
     {
-      "files": ["apps/desktop/e2e/*.spec.ts", "apps/desktop/test/e2e/**/*.spec.ts"],
+      // Command output, saved files, and logs stay in English; these files draw the terminal UI.
+      "files": [
+        "apps/kimi-code/src/tui/**",
+        "apps/kimi-code/src/early-input/**",
+        "apps/kimi-code/src/session-import/screen.ts"
+      ],
       "rules": {
-        "no-restricted-globals": ["error", "localStorage", "sessionStorage"],
-        "no-restricted-imports": ["error", { "patterns": ["../src/*", "../src/**", "**/known-bug"] }],
-        "kimi-e2e/user-visible-only": "error"
-      }
-    },
-    {
-      "files": ["apps/desktop/e2e/fixtures/*.ts"],
-      "rules": {
-        "no-restricted-imports": ["error", { "patterns": ["**/known-bug"] }],
-        "kimi-e2e/user-visible-only": "error"
-      }
-    },
-    {
-      "files": ["apps/desktop/e2e/turn-reconnect.spec.ts", "apps/desktop/e2e/fixtures/lifecycle.ts"],
-      "rules": {
-        "kimi-e2e/user-visible-only": "off"
+        "kimi-tui/no-untranslated-text": "error"
       }
     },
     {
@@ -335,7 +329,21 @@
         "**/*.spec.ts",
         "**/*.spec.tsx",
         "**/test/**/*.ts",
-        "**/test/**/*.tsx"
+        "**/test/**/*.tsx",
+        "apps/desktop/tests/renderer/features/**/*.ts",
+        "apps/desktop/tests/renderer/features/**/*.tsx",
+        "apps/desktop/tests/renderer/client/**/*.ts",
+        "apps/desktop/tests/renderer/client/**/*.tsx",
+        "apps/desktop/tests/renderer/markdown/**/*.ts",
+        "apps/desktop/tests/renderer/markdown/**/*.tsx",
+        "apps/desktop/tests/renderer/editor/**/*.ts",
+        "apps/desktop/tests/renderer/editor/**/*.tsx",
+        "apps/desktop/tests/renderer/ui/**/*.ts",
+        "apps/desktop/tests/renderer/ui/**/*.tsx",
+        "apps/desktop/tests/renderer/i18n/**/*.ts",
+        "apps/desktop/tests/renderer/i18n/**/*.tsx",
+        "apps/desktop/tests/renderer/core/**/*.ts",
+        "apps/desktop/tests/renderer/core/**/*.tsx"
       ],
       "plugins": ["vitest"],
       "rules": {
@@ -392,7 +400,7 @@
       // Imported from code-app: legacy findings are grandfathered into the
       // ratchet baseline (scripts/checks/baselines/oxlint-ratchet.json), which
       // re-enables these rules for these paths and only lets the counts shrink.
-      "files": ["apps/desktop/**/*", "packages/app-*/**/*", "scripts/**/*.mjs"],
+      "files": ["apps/desktop/**/*", "scripts/**/*.mjs"],
       "rules": {
         "eslint/accessor-pairs": "off",
         "eslint/eqeqeq": "off",

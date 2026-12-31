@@ -28,6 +28,7 @@ export class SessionNotify implements ISessionNotify {
     @IBootstrapService bootstrap: IBootstrapService,
   ) {
     this.ready = this.load(notifyUserAvailable(flags, bootstrap));
+    void this.ready.catch(() => undefined);
   }
 
   private async load(initial: boolean): Promise<void> {

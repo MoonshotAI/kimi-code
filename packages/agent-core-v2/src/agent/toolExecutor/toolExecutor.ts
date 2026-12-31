@@ -16,7 +16,7 @@ import type {
 } from '@moonshot-ai/core/tool/types';
 import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 import type { AgentTaskFields } from '#/features/task/agent/handler';
-import type { ToolExecutionOrigin } from '#/tool/toolContract';
+import type { AnyNativeExecutableTool, ToolExecutionOrigin } from '#/tool/toolContract';
 
 import type { AgentToolPrepared, AgentToolPreparation, AgentToolResultFields } from './toolPrepared';
 
@@ -82,6 +82,7 @@ export interface IAgentToolExecutorService {
   registerArgumentRewriter(hook: AgentToolArgsRewriteHook): IDisposable;
   registerPermitting(hook: AgentToolPermitHook): IDisposable;
   registerResultSettler(hook: AgentToolResultSettleHook): IDisposable;
+  registerRetiredTool(tool: AnyNativeExecutableTool): IDisposable;
   handlers(): readonly AgentToolExecutionHandler[];
   handler(taskId: string): AgentToolExecutionHandler | undefined;
   handlerForCall(toolCallId: string): AgentToolExecutionHandler | undefined;

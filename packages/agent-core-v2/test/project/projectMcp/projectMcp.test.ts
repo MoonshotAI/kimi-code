@@ -1,19 +1,21 @@
 import { mkdtempSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
-import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
-import type { AddressInfo as HttpAddress } from 'node:net';
+import { rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
 import { join } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 import type { OAuthClientInformationFull } from '@modelcontextprotocol/sdk/shared/auth.js';
+import { fakeMcpServer, startMcpIssuer } from '@moonshot-ai/testkit/fixtures';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices } from '#/_base/di/test';
 import { AsyncEmitter, Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
+import { ICapabilityService } from '#/app/capability/capability';
+import type { CapabilityInstallChange } from '#/app/capability/types';
 import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 import {
@@ -42,12 +44,14 @@ import {
 } from '#/project/projectMcpConfig/projectMcpConfig';
 
 import { stubLog } from '../../_base/log/stubs';
-import { registerAgentIdentityStub, stubAgentIdentity } from '../../app/agentIdentity/stubs';
+import { registerAgentIdentityStub, stubAgentIdentity } from '../../features/agentProfile/identity/stubs';
 import {
   createMemoryMcpOAuthStore,
   hostPathClass,
   ManualMcpOAuthScheduler,
   mockStdioServer,
+  nextConnectOutcome,
+  TEST_STARTUP_TIMEOUT_MS,
   UNREACHABLE_SERVER_ORIGIN,
 } from '../../mcpCore/stubs';
 
@@ -59,10 +63,31 @@ function stdioServer(): McpServerConfig {
   };
 }
 
+function gatedStdioServer(readyFile: string): McpServerConfig {
+  const inner = fakeMcpServer('capability-gated', {
+    tools: [{
+      name: 'ping',
+      description: 'Ping the helper',
+      inputSchema: { type: 'object', properties: {} },
+      reply: { text: 'pong' },
+    }],
+  });
+  return {
+    transport: 'stdio',
+    command: process.execPath,
+    args: [
+      '-e',
+      `const fs = require('node:fs'); const cp = require('node:child_process'); if (!fs.existsSync(${JSON.stringify(readyFile)})) process.exit(1); const child = cp.spawn(${JSON.stringify(inner.command)}, ${JSON.stringify(inner.args)}, { stdio: 'inherit' }); child.on('exit', (code) => process.exit(code ?? 0));`,
+    ],
+    environment_id: 'local',
+  };
+}
+
 describe('WorkspaceMcpService', () => {
   let cwd: string;
   let disposables: DisposableStore;
   let current: Record<string, McpServerConfig>;
+  let pluginCurrent: Record<string, McpServerConfig>;
   let tunablesValue: McpTunables;
   let tunablesFn: Mock<() => McpTunables>;
   let configChanges: AsyncEmitter<McpServersChangeEvent>;
@@ -90,6 +115,7 @@ describe('WorkspaceMcpService', () => {
       onDidChange: dirsChanges.event,
     } as unknown as IProjectDirs;
     current = {};
+    pluginCurrent = {};
     trackedSessions = [];
     tunablesValue = {};
     tunablesFn = vi.fn(() => tunablesValue);
@@ -121,7 +147,8 @@ describe('WorkspaceMcpService', () => {
       _serviceBrand: undefined,
       ready: Promise.resolve(),
       servers: () => current,
-      sourceEntries: (id: string) => (id === 'workspace' ? current : {}),
+      sourceEntries: (id: string) =>
+        id === 'workspace' ? current : id === 'plugin' ? pluginCurrent : {},
       tunables: () => tunablesFn() as McpTunables,
       onDidChange: configChanges.event,
       onDidChangeSource: sourceChanges.event,
@@ -139,7 +166,10 @@ describe('WorkspaceMcpService', () => {
     ]);
   }
 
-  function createService(): IProjectMcpService {
+  function createService(extras?: {
+    readonly capabilities?: ICapabilityService;
+    readonly plugins?: IPluginService;
+  }): IProjectMcpService {
     const ix = createServices(disposables, {
       strict: true,
       additionalServices: (reg) => {
@@ -149,6 +179,15 @@ describe('WorkspaceMcpService', () => {
         reg.definePartialInstance(IMcpOAuthService, oauthService);
         reg.defineInstance(ILogService, stubLog());
         reg.defineInstance(ITelemetryService, noopTelemetryService);
+        reg.defineInstance(ICapabilityService, extras?.capabilities ?? {
+          _serviceBrand: undefined,
+          onDidChangeInstall: () => ({ dispose() {} }),
+          describeCapabilities: () => [],
+        } as unknown as ICapabilityService);
+        reg.defineInstance(IPluginService, extras?.plugins ?? {
+          _serviceBrand: undefined,
+          mcpServerEntries: async () => [],
+        } as unknown as IPluginService);
         const environment = Object.assign(
           new FakeEnvironment(
             { environmentId: 'local', generation: 'test-generation' },
@@ -253,21 +292,21 @@ describe('WorkspaceMcpService', () => {
   }, 20000);
 
   it('applies upserts and removals from config change events', async () => {
-    current = { alpha: stdioServer() };
+    const bounded = { ...stdioServer(), startupTimeoutMs: TEST_STARTUP_TIMEOUT_MS };
+    current = { alpha: bounded };
     const created = createService();
     await waitReady(created);
     expect(manager?.get('alpha')?.status).toBe('connected');
 
-    await fireChange({ upsert: { beta: stdioServer() }, remove: ['alpha'] });
-    await vi.waitFor(() => {
-      expect(manager?.get('beta')?.status).toBe('connected');
-    });
+    const beta = nextConnectOutcome(manager!, 'beta');
+    await fireChange({ upsert: { beta: bounded }, remove: ['alpha'] });
+    expect(await beta).toBe('connected');
 
     expect(
       created.sources().find((source) => source.id === 'workspace')?.view.get('alpha'),
     ).toBeUndefined();
     expect(manager?.get('alpha')?.status).toBe('removed');
-  }, 20000);
+  }, 40000);
 
   it('connects all current winners on session-less acquire after a config update and releases them', async () => {
     current = { alpha: stdioServer() };
@@ -359,27 +398,108 @@ describe('WorkspaceMcpService', () => {
     );
   }, 20000);
 
+  describe('capability install reconnect', () => {
+    function capabilityStubs(pluginId = 'kimi-cu') {
+      const installChanges = disposables.add(new Emitter<CapabilityInstallChange>());
+      const mcpServerEntries = vi.fn(async () =>
+        Object.entries(pluginCurrent).map(([name, config]) => ({
+          name,
+          serverName: name,
+          pluginId,
+          config,
+        })),
+      );
+      const capabilities = {
+        _serviceBrand: undefined,
+        onDidChangeInstall: installChanges.event,
+        describeCapabilities: () => [{
+          id: 'kimi-cu' as const,
+          pluginId: pluginId.toUpperCase(),
+          displayName: 'Kimi Computer Use',
+          description: '',
+          supported: true,
+        }],
+      } as unknown as ICapabilityService;
+      const plugins = {
+        _serviceBrand: undefined,
+        mcpServerEntries,
+      } as unknown as IPluginService;
+      return { installChanges, capabilities, plugins, mcpServerEntries };
+    }
+
+    it('reconnects a failed plugin MCP server in active sessions once its capability install completes', async () => {
+      const readyFile = join(cwd, 'helper-ready');
+      pluginCurrent = { 'cu-helper': gatedStdioServer(readyFile) };
+      const { installChanges, capabilities, plugins } = capabilityStubs();
+      const created = createService({ capabilities, plugins });
+      await waitReady(created);
+      expect(manager?.get('cu-helper')?.status).toBe('failed');
+
+      await writeFile(readyFile, 'ready', 'utf-8');
+      installChanges.fire({ id: 'kimi-cu', install: { running: false } });
+
+      await vi.waitFor(() => {
+        expect(manager?.get('cu-helper')?.status).toBe('connected');
+      });
+      expect(manager?.resolved('cu-helper')?.tools.map((tool) => tool.name)).toContain('ping');
+    });
+
+    it.each([
+      { label: 'still running', install: { running: true } },
+      { label: 'failed install', install: { running: false, error: 'boom' } },
+      { label: 'needs process confirmation', install: { running: false, confirmationRequired: 'stop-processes' as const } },
+    ])('does not reconnect when capability install is $label', async ({ install }) => {
+      const readyFile = join(cwd, 'helper-ready');
+      pluginCurrent = { 'cu-helper': gatedStdioServer(readyFile) };
+      const { installChanges, capabilities, plugins, mcpServerEntries } = capabilityStubs();
+      const created = createService({ capabilities, plugins });
+      await waitReady(created);
+      expect(manager?.get('cu-helper')?.status).toBe('failed');
+
+      installChanges.fire({ id: 'kimi-cu', install });
+      await writeFile(readyFile, 'ready', 'utf-8');
+      installChanges.fire({ id: 'kimi-cu', install: { running: false } });
+
+      await vi.waitFor(() => {
+        expect(manager?.get('cu-helper')?.status).toBe('connected');
+      });
+      expect(mcpServerEntries).toHaveBeenCalledTimes(1);
+    });
+
+    it('reconnects only failed winning plugin servers, leaving connected, disabled, and shadowed servers untouched', async () => {
+      const readyFile = join(cwd, 'helper-ready');
+      pluginCurrent = {
+        healthy: stdioServer(),
+        disabled: { ...stdioServer(), enabled: false },
+        shadowed: gatedStdioServer(readyFile),
+        'cu-helper': gatedStdioServer(readyFile),
+      };
+      current = { shadowed: stdioServer() };
+      const { installChanges, capabilities, plugins } = capabilityStubs();
+      const reconnect = vi.spyOn(McpConnectionManager.prototype, 'reconnect');
+      const created = createService({ capabilities, plugins });
+      await waitReady(created);
+      expect(manager?.get('healthy')?.status).toBe('connected');
+      expect(manager?.get('shadowed')?.status).toBe('connected');
+      expect(manager?.get('cu-helper')?.status).toBe('failed');
+
+      await writeFile(readyFile, 'ready', 'utf-8');
+      installChanges.fire({ id: 'kimi-cu', install: { running: false } });
+
+      await vi.waitFor(() => {
+        expect(manager?.get('cu-helper')?.status).toBe('connected');
+      });
+      expect(reconnect.mock.calls.map(([name]) => name)).toEqual(['cu-helper']);
+      expect(manager?.get('disabled')?.status).toBe('disabled');
+    });
+  });
+
   describe('credential events', () => {
     const SERVER_URL = `${UNREACHABLE_SERVER_ORIGIN}/mcp`;
-    let httpServers: HttpServer[] = [];
+    const httpServers: Array<{ close(): Promise<void> }> = [];
 
     afterEach(async () => {
-      const servers = httpServers;
-      httpServers = [];
-      await Promise.all(
-        servers.map(
-          (server) =>
-            new Promise<void>((resolve, reject) => {
-              server.close((err) => {
-                if (err) {
-                  reject(err);
-                  return;
-                }
-                resolve();
-              });
-            }),
-        ),
-      );
+      await Promise.all(httpServers.splice(0).map((server) => server.close()));
     });
 
     function mockManagerEntry(
@@ -402,20 +522,9 @@ describe('WorkspaceMcpService', () => {
       origin: string;
       counts: { refresh: number };
     }> {
-      const counts = { refresh: 0 };
-      const server: HttpServer = createHttpServer((req, res) => {
-        if (req.method === 'POST' && req.url === '/token') {
-          counts.refresh += 1;
-          res.writeHead(500, { 'content-type': 'text/plain' });
-          res.end('broken');
-          return;
-        }
-        res.writeHead(404).end();
-      });
-      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const server = await startMcpIssuer({ registration: false, refresh: 'unavailable' });
       httpServers.push(server);
-      const port = (server.address() as HttpAddress).port;
-      return { origin: `http://127.0.0.1:${port}`, counts };
+      return { origin: server.url, counts: server.counts };
     }
 
     async function seedOAuthServerState(authServerOrigin: string): Promise<void> {

@@ -6,6 +6,7 @@ import { sleep } from '#/fixtures/wait';
 import type { KapFrame, KapTurn } from '#/kap/frames';
 import { KapRest, type KapExchange } from '#/kap/rest';
 import { KapSocket } from '#/kap/socket';
+import type { KapTrace } from '#/kap/trace';
 import type {
   KapContentPart,
   KapInteractionResponse,
@@ -25,6 +26,7 @@ export interface KapEndpoint {
 
 export interface KapClientOptions {
   readonly workspace?: string;
+  readonly idleTimeoutMs?: number;
   readonly onFrame?: (frame: KapFrame) => void;
 }
 
@@ -39,6 +41,7 @@ export interface PromptOptions {
 export interface CreateSessionOptions {
   readonly cwd?: string;
   readonly title?: string;
+  readonly metadata?: Readonly<Record<string, unknown>>;
   readonly agentConfig?: Readonly<Record<string, unknown>>;
 }
 
@@ -48,9 +51,11 @@ export interface WaitIdleOptions {
 }
 
 export class KapClient {
+  trace?: KapTrace;
   private readonly endpoint: KapEndpoint;
   private readonly clientOptions: KapClientOptions;
   private readonly sockets = new Set<KapSocket>();
+  private readonly opening = new Set<Promise<KapSocket>>();
   private readonly connected: KapSocket[] = [];
   private readonly created = new Set<string>();
   private readonly exchanges: Promise<KapExchange>[] = [];
@@ -85,19 +90,38 @@ export class KapClient {
   }
 
   get rest(): KapRest {
-    return new KapRest(this.origin, () => this.token, globalThis.fetch, (exchange) => this.exchanges.push(exchange));
+    return new KapRest(this.origin, () => this.token || undefined, globalThis.fetch, (exchange) => this.exchanges.push(exchange), this.trace);
   }
 
   async connect(): Promise<KapSocket> {
-    const socket = await KapSocket.connect(this.wsUrl, this.token, this.clientOptions.onFrame);
-    this.sockets.add(socket);
-    this.connected.push(socket);
-    return socket;
+    const opening = KapSocket.connect(this.wsUrl, this.token || undefined, this.clientOptions.onFrame, this.trace);
+    this.opening.add(opening);
+    try {
+      const socket = await opening;
+      this.sockets.add(socket);
+      this.connected.push(socket);
+      return socket;
+    } finally {
+      this.opening.delete(opening);
+    }
+  }
+
+  async uploadFile(name: string, data: Uint8Array, mediaType: string, expiresInSec?: number): Promise<{ id: string; size: number; media_type: string }> {
+    const form = new FormData();
+    form.append('name', name);
+    if (expiresInSec !== undefined) form.append('expires_in_sec', String(expiresInSec));
+    form.append('file', new Blob([new Uint8Array(data)], { type: mediaType }), name);
+    return this.rest.post('/api/v1/files', form);
+  }
+
+  deleteFile(id: string): Promise<{ deleted: boolean }> {
+    return this.rest.delete('/api/v1/files/' + encodeURIComponent(id));
   }
 
   async createSession(options: CreateSessionOptions = {}): Promise<KapSession> {
     const session = await this.rest.post<KapSession>('/api/v1/sessions', {
-      cwd: options.cwd ?? this.clientOptions.workspace,
+      cwd: options.cwd ?? (options.metadata?.['cwd'] === undefined ? this.clientOptions.workspace : undefined),
+      metadata: options.metadata,
       title: options.title,
       agent_config: options.agentConfig,
     });
@@ -183,7 +207,7 @@ export class KapClient {
   }
 
   async waitIdle(sessionId: string, options: WaitIdleOptions = {}): Promise<KapSession> {
-    const timeoutMs = options.timeoutMs ?? TIMEOUTS.request;
+    const timeoutMs = options.timeoutMs ?? this.clientOptions.idleTimeoutMs ?? TIMEOUTS.request;
     const deadline = Date.now() + timeoutMs;
     let last: KapSession | undefined;
     for (;;) {
@@ -212,7 +236,8 @@ export class KapClient {
     }
   }
 
-  protected async closeSockets(): Promise<void> {
+  async closeSockets(): Promise<void> {
+    await Promise.allSettled(this.opening);
     const sockets = [...this.sockets];
     this.sockets.clear();
     await Promise.all(sockets.map((socket) => socket.close()));

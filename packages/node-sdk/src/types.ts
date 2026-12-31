@@ -1,4 +1,5 @@
-import type { HostUiCapability, ContentPart, ClientKind } from '@moonshot-ai/agent-core-v2';
+import type { HostUiCapability, ClientKind } from '@moonshot-ai/agent-core-v2';
+import type { ContentPart } from './v1-dto';
 import type {
   ExportSessionManifest,
   ShellEnvironment,
@@ -165,8 +166,8 @@ export interface GetCronTasksResult {
 export type { KimiHostIdentity, OAuthRefreshOutcome };
 export type { HostUiCapability };
 export type { TelemetryClient, TelemetryContextPatch, TelemetryProperties };
-export type { ContentPart, Role, ThinkingEffort, ToolCall } from '@moonshot-ai/agent-core-v2';
-export type { AgentCommandInfo } from '@moonshot-ai/agent-core-v2/agent/command/agentCommand';
+export type { ContentPart, Role, ThinkingEffort, ToolCall } from './v1-dto';
+export type { AgentCommandInfo } from '@moonshot-ai/agent-core-v2/features/agentProfile/command/agentCommand';
 
 export type { PermissionMode };
 
@@ -296,7 +297,7 @@ export interface GitStatusSummary {
 export type { FsPullRequest as GitPullRequest } from '@moonshot-ai/agent-core-v2/app/git/git';
 
 /** Metadata of one upload in the engine's daemon file store. */
-export type { FileMeta } from '@moonshot-ai/agent-core-v2/app/file/fileService';
+export type { FileMeta } from '@moonshot-ai/agent-core-v2/features/files/app/fileService';
 
 /** Input for `uploadFile`: the upload's display name and MIME type. */
 export interface UploadFileOptions {
@@ -304,6 +305,13 @@ export interface UploadFileOptions {
   readonly mimeType?: string;
   /** Optional daemon-side TTL for staging uploads. */
   readonly expiresInSec?: number;
+}
+
+/** Bytes and metadata of one attachment stored in a session's media store. */
+export interface SessionAttachmentContent {
+  readonly data: Uint8Array;
+  readonly mimeType: string;
+  readonly name: string;
 }
 
 export interface EditGoalObjectiveInput {
@@ -340,6 +348,7 @@ export interface KimiHarnessOptions {
   readonly autoLoadConfig?: boolean | undefined;
   readonly uiMode?: string;
   readonly skillDirs?: readonly string[];
+  readonly agentFiles?: readonly string[];
   /**
    * UI surfaces this host can render, declared once per process and passed
    * into the engine through `BootstrapInput.args.uiCapabilities`. Engine
@@ -379,11 +388,6 @@ export interface CreateSessionOptions {
    * an agentfile discovered from the user/project agent directories.
    */
   readonly agentProfile?: string;
-  /**
-   * Explicit agentfiles (`--agent-file`) loaded for this session with the
-   * highest precedence; an invalid file fails session creation.
-   */
-  readonly agentFiles?: readonly string[];
   readonly sessionStartedProperties?: TelemetryProperties;
   /**
    * Print-mode (`kimi -p`) only: when the main agent ends a turn while
@@ -609,12 +613,15 @@ export interface SessionSummary {
   readonly archived?: boolean | undefined;
   readonly metadata?: JsonObject | undefined;
   readonly additionalDirs?: readonly string[];
+  /** The part of `additionalDirs` that belongs to this session alone; the rest is shared by the project. */
+  readonly sessionAdditionalDirs?: readonly string[];
   /** Terminal outcome of the session's latest main turn, when one ended. */
   readonly lastTurnReason?: 'completed' | 'cancelled' | 'failed';
 }
 
 export interface AddAdditionalDirResult {
   readonly additionalDirs: readonly string[];
+  readonly sessionAdditionalDirs: readonly string[];
   readonly persisted: boolean;
 }
 

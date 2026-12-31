@@ -485,7 +485,7 @@ describe('tool.permitting', () => {
     expect(events.find((event) => event.type === 'tool.ended')).toMatchObject({
       outcome: {
         type: 'failed',
-        message: { attributes: { isError: true } },
+        isError: true,
       },
     });
     await loop.close();
@@ -549,7 +549,7 @@ describe('tool.permitting', () => {
     failedLoop.subscribe((event) => failedEvents.push(event));
     expect((await failedLoop.runTurn(prompt('work'))).type).toBe('done');
     expect(failedEvents.find((event) => event.type === 'tool.ended')).toMatchObject({
-      outcome: { type: 'failed', message: { attributes: { isError: true } } },
+      outcome: { type: 'failed', isError: true },
     });
     await failedLoop.close();
   });
@@ -807,7 +807,7 @@ describe('notify turn handoff', () => {
       [1, 1],
       [2, 1],
     ]);
-    expect(events.filter((event) => event.type === 'turn.started').map((event) => event.message)).toEqual([
+    expect(events.filter((event): event is Extract<LoopEmitted, { type: 'message.appended' }> => event.type === 'message.appended' && (event.source === 'normal' || event.source === 'notify')).map((event) => event.message)).toEqual([
       prompt('work'),
       prompt('new input'),
       prompt('after reset'),

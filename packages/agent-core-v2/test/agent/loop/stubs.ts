@@ -1,4 +1,5 @@
 import { toDisposable } from '#/_base/di/lifecycle';
+import { Event } from '#/_base/event';
 import type {
   IAgentLoopService,
   LoopNotify,
@@ -15,8 +16,7 @@ import type { LoopState } from '@moonshot-ai/core/loop/index';
 import type { LoopHooks } from '@moonshot-ai/core/loop/contract/hook';
 import { createPolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
 import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
-import type { Message, UserMessage } from '@moonshot-ai/core/llm/message';
-import { contextFromHistoryEntry, historyEntryFromContext } from '#/agent/loop/history';
+import { createUserMessage, type Message, type UserMessage } from '@moonshot-ai/core/llm/message';
 import { UNKNOWN_CAPABILITY, type ModelCapability } from '#/features/providerCatalog/catalog/capability';
 
 export type TestPromptWaitMode = 'launched' | 'launched-or-completed' | 'completed' | 'settled';
@@ -304,6 +304,11 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
   };
   const stub: StubLoop = {
     _serviceBrand: undefined, launches, cancels, startTurn, batchStartingHooks,
+    onWillCancelActiveTurn: Event.None as IAgentLoopService['onWillCancelActiveTurn'],
+    restoredFrames: () => [],
+    lastRecordedTurnOutcome: () => undefined,
+    restoredJournalRecords: () => [],
+    restoredTurnError: () => undefined,
     requester: {} as IAgentLoopService['requester'],
     resolveMaxOutputTokens: () => undefined,
     addLoopHook(registration) {
@@ -327,12 +332,14 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
         loopHooks.remove(id);
       });
     },
-    stepTools: () => [],
     ready: async () => {},
     beforeStart: () => toDisposable(() => {}),
     canDispatchImmediately: () => !hasPending() && active === undefined,
     moveQueued: () => false,
     registerSuspensionBarrier: () => toDisposable(() => {}),
+    registerSteerCheck: () => toDisposable(() => {}),
+    onDidChangeQueuedSteers: () => toDisposable(() => {}),
+    queuedSteerState: () => undefined,
     acquireGate: () => ({ dispose: () => {} }),
     hasPersistedState: false,
     baselineTools: () => [],
@@ -364,12 +371,12 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     republishStatus: () => {},
     addActiveTool: () => {},
     removeActiveTool: () => {},
-    history: () => messages,
+    messages: () => messages,
     rawHistory: () => messages,
     previewRequestContent: () => ({ systemPrompt: '', tools: [], messages }),
     historyRevision: () => 0,
     replaceHistory(next, _reason, onAccepted) {
-      messages.splice(0, messages.length, ...next.map((entry) => contextFromHistoryEntry(entry)));
+      messages.splice(0, messages.length, ...next);
       onAccepted?.();
       return true;
     },
@@ -385,7 +392,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     steer: async () => {},
     remind(...entries: readonly Message[]): void {
       for (const entry of entries) {
-        pending.push({ kind: 'message', message: contextFromHistoryEntry(entry), remind: entry });
+        pending.push({ kind: 'message', message: entry, remind: entry });
       }
     },
     notifyClient: async (input: LoopNotifyMessage) => {
@@ -404,16 +411,23 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
         const { id } = admit(note, 'notify');
         return { id, dropped: false, drop: () => {} };
       }
+      const message = note.message === undefined
+        ? undefined
+        : createUserMessage([...note.message.content], {
+            ...note.message.attributes,
+            promptId: note.message.attributes?.promptId ?? 'n',
+            origin: note.message.attributes?.origin as PromptOrigin | undefined,
+          });
       const entry: PendingEntry = {
-        kind: note.bypassMaxSteps === true ? 'handoff' : note.message !== undefined ? 'message' : 'continuation',
-        message: note.message,
+        kind: note.bypassMaxSteps === true ? 'handoff' : message !== undefined ? 'message' : 'continuation',
+        message,
         notify: { role: 'user', content: [...(note.message?.content ?? [])] },
         onConsume: note.onConsume,
       };
       pending.push(entry);
       let dropped = false;
       return {
-        id: note.message?.id ?? 'n',
+        id: note.message?.attributes?.promptId ?? 'n',
         get dropped() { return dropped; },
         drop: () => {
           if (dropped) return;
@@ -453,7 +467,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
       get state(): Pick<LoopState, 'status' | 'turn' | 'inbox' | 'hasPendingWork'> {
         return {
           status: active ? 'running' : 'idle',
-          turn: active && { id: active.id, trigger: 'normal', step: 1, bypassMaxSteps: false },
+          turn: active && { id: active.id, kind: 'prompt', trigger: 'normal', step: 1, bypassMaxSteps: false, promptOnly: false, pending: [], starting: false, startBlocked: false, gatePassed: true, promptIds: [] },
           inbox: {
             normal: pending.flatMap((entry) => entry.normal ? [entry.normal] : []),
             notify: pending.flatMap((entry) => entry.notify ? [entry.notify] : []),
@@ -482,7 +496,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
       for (const entry of batch) {
         entry.onConsume?.();
         if (context !== undefined && entry.message !== undefined && entry.message.content.length > 0) {
-          context.replaceHistory([...context.history(), entry.message].map(historyEntryFromContext), 'fork');
+          context.replaceHistory([...context.messages(), entry.message], 'fork');
         }
       }
       return { driver: { kind: batch[0]!.kind } };
@@ -508,6 +522,7 @@ export async function runWillBeginStepHooks(
   firstStepOfTurn = false,
 ): Promise<void> {
   const registry = stubLoopHookRegistry(loop);
+  const appended: Message[] = [];
   await runStepStarting(
     registry.hook,
     {
@@ -515,9 +530,15 @@ export async function runWillBeginStepHooks(
       step: firstStepOfTurn ? 1 : 2,
       messages: loop.rawHistory(),
       profile: { systemPrompt: loop.getSystemPrompt() },
+      append: (message) => { appended.push(message); },
     },
     new AbortController().signal,
   );
+  if (appended.length > 0) {
+    loop.remind(...appended);
+    if ('flushReminders' in loop && typeof loop.flushReminders === 'function') loop.flushReminders();
+    else if ('drainNextBatch' in loop && typeof loop.drainNextBatch === 'function') loop.drainNextBatch(loop, ['message']);
+  }
   if ('flushReminders' in loop && typeof loop.flushReminders === 'function') loop.flushReminders();
   else if ('drainNextBatch' in loop && typeof loop.drainNextBatch === 'function') loop.drainNextBatch(loop);
 }
@@ -530,6 +551,7 @@ export function stubToolExecutor(): IAgentToolExecutorService {
     registerArgumentRewriter: () => toDisposable(() => {}),
     registerPermitting: () => toDisposable(() => {}),
     registerResultSettler: () => toDisposable(() => {}),
+    registerRetiredTool: () => toDisposable(() => {}),
     handlers: () => [],
     handler: () => undefined,
     handlerForCall: () => undefined,

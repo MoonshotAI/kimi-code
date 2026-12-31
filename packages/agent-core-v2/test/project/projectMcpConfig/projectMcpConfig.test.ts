@@ -34,7 +34,7 @@ import * as mcpConfigLoader from '#/features/mcp/app/mcpConfig/configLoader';
 import {
   IProjectTrust,
   type ProjectTrustChange,
-} from '#/project/projectTrust/projectTrust';
+} from '#/features/managedPolicy/trust/projectTrust';
 import type { WatchChange } from '#human/utils/watch';
 
 import { stubLog } from '../../_base/log/stubs';

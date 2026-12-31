@@ -14,11 +14,12 @@ type Baseline = Record<string, Record<string, readonly RequestCost[]>>;
 const BASELINE = fileURLToPath(new URL('./request-cost.json', import.meta.url));
 const REFRESH_KIND = 'request-cost';
 const REFRESH_COMMAND = 'pnpm qa:refresh request-cost';
-const BYTE_TOLERANCE = 512;
+const onWindows = process.platform === 'win32';
+const WINDOWS_ONLY_NOTES_ALLOWANCE = 1_024;
+const BYTE_TOLERANCE = 512 + (onWindows ? WINDOWS_ONLY_NOTES_ALLOWANCE : 0);
 const BYTE_FIELDS = ['bytes', 'systemBytes', 'toolBytes', 'messageBytes'] as const;
 const COUNT_FIELDS = ['toolCount', 'messageCount'] as const;
 const NOTES = 'Notes from the release meeting.\nShip on Friday.\n';
-const windowsRequestsCarryPathNotesTheBaselineLacks = process.platform === 'win32';
 
 interface Journey {
   readonly providers: readonly FakeProviderType[];
@@ -111,6 +112,7 @@ function signed(value: number): string {
 afterAll(async () => {
   if (!refreshing) return;
   if (process.env['CI']) throw new Error(`CI only checks the committed request cost baseline; refresh it locally with: ${REFRESH_COMMAND}`);
+  if (onWindows) throw new Error('The request cost baseline has no Windows notes; refresh it on macOS or Linux.');
   const merged: Baseline = { ...committed };
   for (const [provider, journeys] of Object.entries(measured)) merged[provider] = { ...merged[provider], ...journeys };
   await writeFile(BASELINE, stableJson(merged));
@@ -120,7 +122,7 @@ for (const provider of ALL_PROVIDERS) {
   const test = base.extend<ScenarioFixtures>(scenarioFixtures({ provider }));
   for (const [journey, { providers, run }] of Object.entries(JOURNEYS)) {
     if (!providers.includes(provider)) continue;
-    test.skipIf(windowsRequestsCarryPathNotesTheBaselineLacks)(`${journey} on ${provider} sends requests of the size the baseline records`, async ({ kap, model }) => {
+    test(`${journey} on ${provider} sends requests of the size the baseline records`, async ({ kap, model }) => {
       await run(kap, model);
       const costs = model.requests().map(requestCost);
       if (refreshing) {

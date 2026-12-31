@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import type { ClientCapabilities, SessionNotification } from '@agentclientprotocol/sdk';
 import {
-  CoreLoopEvent,
+  AgentLoopEvent,
   getLiveSessionById,
   IAgentLifecycleService,
   IAgentLoopService,
@@ -12,7 +12,7 @@ import {
   MAX_IMAGE_EDGE_PX,
 } from '@moonshot-ai/agent-core-v2';
 import { deferred, mergeKimiConfig, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
-import { agent, call, createGoal, exitPlanMode, fakeModelConfig, finishWith, held, httpError, read, say, updateGoal, write, writePlan } from '@moonshot-ai/testkit/model';
+import { agent, batch, call, createGoal, exitPlanMode, fakeModelConfig, finishWith, held, httpError, read, say, updateGoal, write, writePlan, type ReplyStep } from '@moonshot-ai/testkit/model';
 import {
   homeFixtures,
   modelFixtures,
@@ -20,6 +20,7 @@ import {
   type HomeFixtures,
   type ModelFixtures,
 } from '@moonshot-ai/testkit/vitest';
+import type { LoopTurn } from '@moonshot-ai/core/loop/index';
 import { describe, expect, test as base, vi } from 'vitest';
 
 import { retryingToSessionUpdate } from '../src/events-map';
@@ -27,6 +28,68 @@ import { AcpSession } from '../src/session';
 import { createTestClient, type TestClient } from './_helpers/acpClient';
 
 useNetworkGuard();
+
+function emitAgentEvent(
+  listeners: ReadonlyMap<string, (event: unknown) => void>,
+  name: string,
+  payload: unknown,
+): void {
+  const loop = (event: Record<string, unknown>, turn?: LoopTurn): void => {
+    listeners.get('agent.loop.event')?.({
+      type: 'agent.loop.event',
+      agentId: 'main',
+      time: Date.now(),
+      event,
+      ...(turn === undefined ? {} : { turn }),
+    });
+  };
+  if (name === 'turn.started') {
+    const { turnId, origin, promptId } = payload as { turnId: number; origin?: { kind: string }; promptId?: string };
+    const promptIds = promptId === undefined ? [] : [promptId];
+    const turn: LoopTurn = {
+      id: turnId, kind: 'prompt', trigger: 'normal', step: 0, bypassMaxSteps: false, promptOnly: false,
+      pending: [], starting: false, startBlocked: false, gatePassed: true, promptIds,
+      ...(promptId === undefined ? {} : { headPromptId: promptId }),
+      ...(origin === undefined ? {} : { origin: origin as LoopTurn['origin'] }),
+    };
+    loop({ type: 'turn.started', turnId, trigger: 'normal', promptIds }, turn);
+    if (origin !== undefined && origin.kind !== 'user') {
+      loop({
+        type: 'message.appended',
+        turnId,
+        source: 'normal',
+        message: { role: 'user', content: [{ type: 'text', text: 'agent turn' }], attributes: { origin } },
+      });
+    }
+    return;
+  }
+  if (name === 'turn.ended') {
+    const { turnId, reason, error, continuation } = payload as {
+      turnId: number;
+      reason: 'completed' | 'cancelled' | 'failed' | 'blocked';
+      error?: { code: string; message: string };
+      continuation?: 'turn' | 'background' | 'none';
+    };
+    const outcome = reason === 'completed'
+      ? { type: 'done' }
+      : reason === 'cancelled'
+        ? { type: 'aborted', reason: 'user' }
+        : reason === 'blocked'
+          ? { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked', message: error?.message } }
+          : { type: 'failed', error: Object.assign(new Error(error?.message ?? 'failed'), { code: error?.code ?? 'internal' }) };
+    const turn: LoopTurn = {
+      id: turnId, kind: 'prompt', trigger: 'normal', step: 1, bypassMaxSteps: false, promptOnly: false,
+      pending: [], starting: false, startBlocked: reason === 'blocked', gatePassed: reason !== 'blocked', promptIds: [],
+    };
+    loop({ type: 'turn.ended', turnId, outcome, promptIds: [], ...(continuation === undefined ? {} : { continuation }) }, turn);
+    return;
+  }
+  if (name === 'prompt.canceled') {
+    loop({ type: 'prompt.canceled', ...(payload as Record<string, unknown>) });
+    return;
+  }
+  listeners.get(name)?.(payload);
+}
 type Fixtures = HomeFixtures & ModelFixtures;
 const test = base.extend<Fixtures>({ ...homeFixtures(), ...modelFixtures() });
 
@@ -37,7 +100,7 @@ async function inAcpSession(
   clientCapabilities: ClientCapabilities = {},
 ): Promise<void> {
   await fixtures.model.listen();
-  await writeKimiConfig(fixtures.testHome.dataDir, mergeKimiConfig(fakeModelConfig(fixtures.model), config));
+  await writeKimiConfig(fixtures.testHome.dataDir,{ ...mergeKimiConfig(fakeModelConfig(fixtures.model), config), promptPrediction: { enabled: false } });
   const client = await createTestClient({ homeDir: fixtures.testHome.dataDir });
   try {
     await client.send('initialize', { protocolVersion: 1, clientCapabilities });
@@ -142,6 +205,24 @@ describe('how session/prompt answers a turn that ended', () => {
         error: { code: -32000, message: expect.stringContaining('The credentials were rejected.') },
       });
     });
+  });
+
+  test('answers a 403 for a used-up plan with the limit, and only a 403 for missing access with auth_required', { timeout: 30_000 }, async ({ model, testHome }) => {
+    const limit = "You've reached your 5-hour usage limit.";
+    const access = 'Kimi For Coding is currently only available for Coding Agents.';
+    model.script(
+      httpError(403, { type: 'access_terminated_error', message: limit }),
+      httpError(403, { type: 'access_terminated_error', message: access }),
+    );
+    await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+      expect(await promptAnswer(client, sessionId, 'Hello.')).toMatchObject({
+        error: { code: -32603, message: limit, data: { code: 'provider.api_error' } },
+      });
+      expect(await promptAnswer(client, sessionId, 'Hello again.')).toMatchObject({
+        error: { code: -32000, message: expect.stringContaining(access) },
+      });
+    });
+    expect(model.requests('main')).toHaveLength(2);
   });
 
   test('ends with refusal when the model service filters the response', { timeout: 30_000 }, async ({ model, testHome }) => {
@@ -283,10 +364,11 @@ test('drops late output and accepts a new prompt when a notification is aborted 
   await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
     const live = getLiveSessionById(client.server.core.accessor, sessionId)!;
     const bus = live.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!.accessor.get(IEventBus);
-    const emit = (event: CoreLoopEvent['event']) => bus.publish(new CoreLoopEvent({ agentId: MAIN_AGENT_ID, event }));
+    const emit = (event: AgentLoopEvent['event']) => bus.publish(new AgentLoopEvent({ agentId: MAIN_AGENT_ID, event }));
     const turnId = 42;
-    emit({ type: 'turn.started', turnId, trigger: 'notify', promptIds: ['wake'], message: { role: 'user', content: [] } });
-    emit({ type: 'turn.ended', turnId, promptIds: ['wake'], outcome: { type: 'aborted' } });
+    emit({ type: 'turn.started', turnId, trigger: 'notify', promptIds: ['wake'] });
+    emit({ type: 'message.appended', turnId, source: 'notify', promptId: 'wake', message: { role: 'user', content: [] } });
+    emit({ type: 'turn.ended', turnId, outcome: { type: 'aborted' } });
     emit({ type: 'llm.delta.part', turnId, step: 1, part: { type: 'text', text: 'Stale reply.' } });
 
     expect(await promptAnswer(client, sessionId, 'Ready?')).toEqual({ result: { stopReason: 'end_turn' } });
@@ -298,7 +380,6 @@ test('streams a background task notification between editor prompts', { timeout:
   const started = 'Started the count in the background.';
   const finished = 'The background count is done: 42 files.';
   const next = 'Here is the next answer.';
-  const overlapping = 'Send a prompt while the report is running.';
   const notes = join(testHome.workspace, 'notes.txt');
   await writeFile(notes, 'Example notes.\n');
   model.script(
@@ -324,9 +405,6 @@ test('streams a background task notification between editor prompts', { timeout:
 
     model.hold('counting').release();
     await model.hold('report').reached();
-    expect(await promptAnswer(client, sessionId, overlapping)).toMatchObject({
-      error: { code: -32600, data: { code: 'turn.agent_busy' } },
-    });
     model.hold('report').release();
     await expect.poll(() => agentText(client, sessionId)).toBe(started + finished);
     const readCallId = updates()
@@ -343,7 +421,240 @@ test('streams a background task notification between editor prompts', { timeout:
     await expect.poll(() => updates().filter((update) => update.sessionUpdate === 'usage_update')).toHaveLength(2);
     expect(await promptAnswer(client, sessionId, 'What is next?')).toEqual({ result: { stopReason: 'end_turn' } });
     expect(agentText(client, sessionId)).toBe(started + finished + next);
-    expect(model.requests('main').map((request) => request.texts('user').join('\n')).join('\n')).not.toContain(overlapping);
+  });
+});
+
+describe('a prompt sent while the agent works on its own', () => {
+  const ended = { result: { stopReason: 'end_turn' } };
+  const startReport = async (client: TestClient, model: Fixtures['model'], sessionId: string) => {
+    expect(await promptAnswer(client, sessionId, 'Count the files in the background.')).toEqual(ended);
+    await model.hold('counting').reached();
+    model.hold('counting').release();
+    await model.hold('report').reached();
+  };
+  const scriptReport = (model: Fixtures['model'], ...rest: readonly ReplyStep[]) => {
+    model.script(
+      agent({ prompt: 'Count the files.', description: 'Count files', run_in_background: true }),
+      say('Started.'),
+      held('report', say('Counted 42 files.')),
+      ...rest,
+    );
+    model.lane('subagent').script(held('counting', say('42 files')));
+  };
+
+  test('waits for the report of a background task, then gets its own answer', { timeout: 30_000 }, async ({ model, testHome }) => {
+    scriptReport(model, held('answer', say('The largest is notes.txt.')));
+    await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+      await startReport(client, model, sessionId);
+      let settled = false;
+      const answer = promptAnswer(client, sessionId, 'Which file is the largest?').finally(() => { settled = true; });
+      await client.send('session/set_mode', { sessionId, modeId: 'default' });
+      expect(settled).toBe(false);
+
+      model.hold('report').release();
+      await model.hold('answer').reached();
+      expect(agentText(client, sessionId)).toBe('Started.Counted 42 files.');
+      expect(settled).toBe(false);
+      model.hold('answer').release();
+
+      expect(await answer).toEqual(ended);
+      expect(agentText(client, sessionId)).toBe('Started.Counted 42 files.The largest is notes.txt.');
+      expect(model.requests('main').at(-1)!.userTextsSinceReply.join(' ')).toContain('Which file is the largest?');
+    });
+  });
+
+  test('shows the work of the agent while the prompt waits', { timeout: 30_000 }, async ({ model, testHome }) => {
+    const notes = join(testHome.workspace, 'notes.txt');
+    await writeFile(notes, 'Example notes.\n');
+    model.script(
+      agent({ prompt: 'Count the files.', description: 'Count files', run_in_background: true }),
+      say('Started.'),
+      held('report', read(notes, { id: 'report_read' })),
+      held('summary', say('Counted.')),
+      say('Next answer.'),
+    );
+    model.lane('subagent').script(held('counting', say('42 files')));
+    await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+      await startReport(client, model, sessionId);
+      const answer = promptAnswer(client, sessionId, 'What is next?');
+      await client.send('session/set_mode', { sessionId, modeId: 'default' });
+      model.hold('report').release();
+      await model.hold('summary').reached();
+      await expect.poll(() => updatesOf(client, sessionId, 'tool_call_update')).toContainEqual(
+        expect.objectContaining({ toolCallId: expect.stringContaining('report_read'), status: 'completed' }),
+      );
+      model.hold('summary').release();
+      expect(await answer).toEqual(ended);
+      expect(agentText(client, sessionId)).toBe('Started.Counted.Next answer.');
+    });
+  });
+
+  test('cancel stops the turn of the agent and the waiting prompt', { timeout: 30_000 }, async ({ model, testHome }) => {
+    scriptReport(model);
+    await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+      await startReport(client, model, sessionId);
+      const answer = promptAnswer(client, sessionId, 'Which file is the largest?');
+      await client.send('session/set_mode', { sessionId, modeId: 'default' });
+      client.notify('session/cancel', { sessionId });
+      expect(await answer).toEqual({ result: { stopReason: 'cancelled' } });
+      await expect.poll(() => model.requests('main').at(-1)!.state).toBe('aborted');
+      const sent = model.requests('main').length;
+
+      model.script(say('Ready.'));
+      expect(await promptAnswer(client, sessionId, 'Are you there?')).toEqual(ended);
+      expect(model.requests('main')).toHaveLength(sent + 1);
+      expect(agentText(client, sessionId)).toBe('Started.Ready.');
+    });
+  });
+
+  test('an approval the agent needs still reaches the editor', { timeout: 30_000 }, async ({ model, testHome }) => {
+    model.script(
+      agent({ prompt: 'Count the files.', description: 'Count files', run_in_background: true }),
+      say('Started.'),
+      held('report', write({ path: 'count.txt', content: '42' })),
+      say('Saved.'),
+      say('Next answer.'),
+    );
+    model.lane('subagent').script(held('counting', say('42 files')));
+    await inAcpSession({ model, testHome }, { defaultPermissionMode: 'manual' }, async (client, sessionId) => {
+      const approve = vi.fn(() => ({ outcome: { outcome: 'selected', optionId: 'approve_once' } }));
+      client.onRequest('session/request_permission', approve);
+      await startReport(client, model, sessionId);
+      const answer = promptAnswer(client, sessionId, 'What is next?');
+      await client.send('session/set_mode', { sessionId, modeId: 'default' });
+      model.hold('report').release();
+      expect(await answer).toEqual(ended);
+      expect(approve).toHaveBeenCalledTimes(1);
+      expect(await readFile(join(testHome.workspace, 'count.txt'), 'utf8')).toBe('42');
+      expect(agentText(client, sessionId)).toBe('Started.Saved.Next answer.');
+    });
+  });
+
+  test('reopening the session ends the waiting prompt and leaves the agent working', { timeout: 30_000 }, async ({ model, testHome }) => {
+    scriptReport(model);
+    await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+      await startReport(client, model, sessionId);
+      const answer = promptAnswer(client, sessionId, 'Which file is the largest?');
+      await client.send('session/set_mode', { sessionId, modeId: 'default' });
+      await client.send('session/load', { sessionId, cwd: testHome.workspace, mcpServers: [] });
+      expect(await answer).toEqual({ result: { stopReason: 'cancelled' } });
+      const sent = model.requests('main').length;
+      model.hold('report').release();
+      await expect.poll(() => agentText(client, sessionId)).toContain('Counted 42 files.');
+
+      model.script(say('Ready.'));
+      expect(await promptAnswer(client, sessionId, 'Are you there?')).toEqual(ended);
+      expect(model.requests('main')).toHaveLength(sent + 1);
+      expect(model.requests('main').at(-1)!.userTextsSinceReply.join(' ')).not.toContain('Which file is the largest?');
+    });
+  });
+
+  test('cancel starts no further report when another background task has finished', { timeout: 30_000 }, async ({ model, testHome }) => {
+    model.script(
+      batch(
+        agent({ prompt: 'Count the files.', description: 'Count files', run_in_background: true }),
+        agent({ prompt: 'Count the words.', description: 'Count words', run_in_background: true }),
+      ),
+      say('Started.'),
+      held('report', say('Counted 42 files.')),
+    );
+    model.lane('subagent').script(held('counting', say('42 files')), held('words', say('900 words')));
+    await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+      const loop = getLiveSessionById(client.server.core.accessor, sessionId)!
+        .accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!.accessor.get(IAgentLoopService);
+      await startReport(client, model, sessionId);
+      const answer = promptAnswer(client, sessionId, 'Which file is the largest?');
+      await client.send('session/set_mode', { sessionId, modeId: 'default' });
+      model.hold('words').release();
+      await expect.poll(() => loop.snapshot().notificationCount).toBe(1);
+      const sent = model.requests('main').length;
+      client.notify('session/cancel', { sessionId });
+      expect(await answer).toEqual({ result: { stopReason: 'cancelled' } });
+      await expect.poll(() => loop.snapshot().state).toBe('idle');
+      expect(model.requests('main')).toHaveLength(sent);
+    });
+  });
+
+  test('a message steered while the prompt waits is handed back, and the prompt keeps its answer', { timeout: 30_000 }, async ({ model, testHome }) => {
+    scriptReport(model, say('The largest is notes.txt.'));
+    await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+      await startReport(client, model, sessionId);
+      const answer = promptAnswer(client, sessionId, 'Which file is the largest?');
+      await client.send('session/set_mode', { sessionId, modeId: 'default' });
+      expect(await client.send('_session/steering', { sessionId, prompt: [{ type: 'text', text: 'Only text files.' }] })).toEqual({
+        outcome: 'promptRequired',
+        reason: 'noRunningTurn',
+      });
+      model.hold('report').release();
+      expect(await answer).toEqual(ended);
+      expect(agentText(client, sessionId)).toBe('Started.Counted 42 files.The largest is notes.txt.');
+    });
+  });
+
+  test('withdrawing the waiting prompt request leaves the agent working', { timeout: 30_000 }, async ({ model, testHome }) => {
+    scriptReport(model);
+    await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+      await startReport(client, model, sessionId);
+      const answer = promptAnswer(client, sessionId, 'Which file is the largest?');
+      await client.send('session/set_mode', { sessionId, modeId: 'default' });
+      client.cancelRequest('session/prompt');
+      expect(await answer).toEqual({ result: { stopReason: 'cancelled' } });
+      model.hold('report').release();
+      await expect.poll(() => agentText(client, sessionId)).toBe('Started.Counted 42 files.');
+    });
+  });
+
+  test('a second prompt is still refused while the first one waits', { timeout: 30_000 }, async ({ model, testHome }) => {
+    scriptReport(model, say('First answer.'));
+    await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+      await startReport(client, model, sessionId);
+      const first = promptAnswer(client, sessionId, 'First question.');
+      await client.send('session/set_mode', { sessionId, modeId: 'default' });
+      expect(await promptAnswer(client, sessionId, 'Second question.')).toMatchObject({
+        error: { code: -32600, data: { code: 'turn.agent_busy' } },
+      });
+      model.hold('report').release();
+      expect(await first).toEqual(ended);
+    });
+  });
+
+  test('runs between the turns of a goal, which then goes on', { timeout: 30_000 }, async ({ model, testHome }) => {
+    model.script(
+      createGoal('Check every page.'),
+      say('Goal set.'),
+      held('page 1', say('Page 1 checked.')),
+      say('Page 2 is next.'),
+      updateGoal('complete'),
+      say('All pages checked.'),
+    );
+    await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+      client.onRequest('session/request_permission', () => ({
+        outcome: { outcome: 'selected', optionId: 'approve_once' },
+      }));
+      expect(await promptAnswer(client, sessionId, 'Set a goal to check every page.')).toEqual(ended);
+      await model.hold('page 1').reached();
+      const answer = promptAnswer(client, sessionId, 'Which page is next?');
+      await client.send('session/set_mode', { sessionId, modeId: 'default' });
+      model.hold('page 1').release();
+      expect(await answer).toEqual(ended);
+      await expect.poll(() => agentText(client, sessionId)).toBe(
+        'Goal set.Page 1 checked.Page 2 is next.All pages checked.',
+      );
+      expect(model.requests('main')[3]!.userTextsSinceReply.join(' ')).toContain('Which page is next?');
+    });
+  });
+
+  test('a skill command is still refused', { timeout: 30_000 }, async ({ model, testHome }) => {
+    scriptReport(model, say('Goal noted.'));
+    await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+      await startReport(client, model, sessionId);
+      expect(await promptAnswer(client, sessionId, '/write-goal ship it')).toMatchObject({
+        error: { code: -32600, data: { code: 'turn.agent_busy' } },
+      });
+      model.hold('report').release();
+      await expect.poll(() => agentText(client, sessionId)).toBe('Started.Counted 42 files.');
+      expect(await promptAnswer(client, sessionId, '/write-goal ship it')).toEqual(ended);
+    });
   });
 });
 
@@ -496,7 +807,7 @@ describe('retry progress notifications', () => {
 });
 
 describe('a turn that fails after the editor asked to cancel it', () => {
-  function cancellableSession(): {
+  function cancellableSession(launch: Promise<void> = Promise.resolve()): {
     readonly session: AcpSession;
     readonly cancels: unknown[];
     promptSent(): boolean;
@@ -521,6 +832,7 @@ describe('a turn that fails after the editor asked to cancel it', () => {
       hostCommands: [],
       agentStartedTurnIds: new Set<number>(),
       pendingPromptAborts: new Set(),
+      compactionPrompts: new Set(),
       terminalsAwaitingCall: [],
       conn: { sessionUpdate: async () => {} },
       imageLimits: { maxEdgePx: () => MAX_IMAGE_EDGE_PX },
@@ -528,7 +840,7 @@ describe('a turn that fails after the editor asked to cancel it', () => {
       agent: {
         prompt: (input: { promptId?: string }) => {
           sentPromptId = input.promptId;
-          return Promise.resolve({ prompt_id: input.promptId, submitted: true, accepted_as: 'turn' });
+          return launch.then(() => ({ prompt_id: input.promptId, submitted: true, accepted_as: 'turn' }));
         },
         cancel: async (target?: unknown) => {
           cancels.push(target);
@@ -595,7 +907,23 @@ describe('a turn that fails after the editor asked to cancel it', () => {
     await expect(answer).resolves.toEqual({ stopReason: 'cancelled' });
   });
 
-  test('does not cancel a task notification while the editor prompt has no assigned turn', async () => {
+  test.for([
+    ['a cancelled prompt that needs a sign-in', true, Object.assign(new Error('Provider returned 401'), { code: 'provider.auth_error' }), -32000],
+    ['an aborted prompt the editor did not cancel', false, new DOMException('This operation was aborted', 'AbortError'), -32603],
+  ] as const)('still answers with the error for %s when its launch fails', async ([, cancels, failure, code]) => {
+    const launch = deferred();
+    const editor = cancellableSession(launch.promise);
+    const answer = editor.session.prompt([{ type: 'text', text: 'Hello.' }]);
+    await vi.waitFor(() => {
+      expect(editor.promptSent()).toBe(true);
+    });
+    if (cancels) editor.session.cancel();
+    launch.reject(failure);
+
+    await expect(answer).rejects.toMatchObject({ code });
+  });
+
+  test('cancels a task notification and the editor prompt that has no assigned turn', async () => {
     const editor = cancellableSession();
     const answer = editor.session.prompt([{ type: 'text', text: 'Hello.' }]);
     await vi.waitFor(() => {
@@ -603,14 +931,14 @@ describe('a turn that fails after the editor asked to cancel it', () => {
     });
     editor.startTaskNotification(7);
     editor.session.cancel();
-    expect(editor.cancels).toEqual([]);
+    expect(editor.cancels).toEqual([{ promptId: expect.any(String) }, { turnId: 7 }]);
 
     editor.endTurnWithFailure(7);
     editor.startTurn(8);
     await vi.waitFor(() => {
       expect(editor.turnId()).toBe(8);
     });
-    expect(editor.cancels).toEqual([{ turnId: 8 }]);
+    expect(editor.cancels.at(-1)).toEqual({ turnId: 8 });
     editor.endTurnWithFailure(8);
     await expect(answer).resolves.toEqual({ stopReason: 'cancelled' });
   });
@@ -630,6 +958,10 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
     say(turnId: number, text: string): void;
     endTurn(turnId: number): void;
     agentText(): string;
+    agentEvent(name: string, event: unknown): void;
+    createTerminal(terminalId: string, shellCommand: string): void;
+    releaseTerminal(terminalId: string): Promise<void> | undefined;
+    updates: readonly SessionNotification[];
   }> {
     const updates: SessionNotification[] = [];
     const agentListeners = new Map<string, (event: unknown) => void>();
@@ -638,6 +970,7 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
     let launch: ((launched: unknown) => void) | undefined;
     let rejectLaunch: ((error: unknown) => void) | undefined;
     let sentPromptId: string | undefined;
+    let terminals: Parameters<SessionArgs[3]['onTerminalCreated']> | undefined;
     const agent = {
       events: {
         on: (name: string, listener: (event: unknown) => void) => {
@@ -664,27 +997,32 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
     };
     const session = new AcpSession(
       { sessionUpdate: async (notification: SessionNotification) => { updates.push(notification); } } as unknown as SessionArgs[0],
-      { session: () => handle, global: { kosong: { listModels: async () => [] } } } as unknown as SessionArgs[1],
+      { session: () => handle, events: { on: () => unsubscribed }, global: { kosong: { listModels: async () => [{ model: 'k2' }] } } } as unknown as SessionArgs[1],
       'session-test',
-      { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
+      { onTerminalCreated: (...listeners: Parameters<SessionArgs[3]['onTerminalCreated']>) => { terminals = listeners; return () => {}; } } as unknown as SessionArgs[3],
       false,
       undefined,
       () => ({
-        subscribe: (_event: unknown, listener: (envelope: { event: unknown }) => void) => {
-          busListeners.push(listener);
+        subscribe: (event: unknown, listener: (envelope: { event: unknown }) => void) => {
+          if (event === AgentLoopEvent) busListeners.push(listener);
           return unsubscribed;
         },
       }) as unknown as ReturnType<SessionArgs[6]>,
     );
     await session.init();
     const agentEvent = (name: string, event: unknown) => {
-      agentListeners.get(name)?.(event);
+      emitAgentEvent(agentListeners, name, event);
     };
     const emitBus = (event: unknown) => {
       for (const listener of busListeners) listener({ event });
+      agentListeners.get('agent.loop.event')?.({ type: 'agent.loop.event', agentId: 'main', time: Date.now(), event });
     };
     return {
       session,
+      updates,
+      agentEvent,
+      createTerminal: (terminalId, shellCommand) => { terminals?.[0]({ sessionId: 'session-test', terminalId, shellCommand }); },
+      releaseTerminal: (terminalId) => terminals?.[1]?.(terminalId),
       promptSent: () => launch !== undefined,
       launch: (turnId) => {
         if (launch === undefined) throw new Error('the session has not launched a turn yet');
@@ -700,7 +1038,6 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
       startPromptTurn: (turnId) => {
         if (sentPromptId === undefined) throw new Error('the session has not launched a turn yet');
         agentEvent('turn.started', { turnId, origin: { kind: 'user' }, promptId: sentPromptId });
-        emitBus({ type: 'turn.started', turnId, promptIds: [sentPromptId] });
       },
       endPromptTurn: (turnId) => {
         agentEvent('turn.ended', { turnId, reason: 'completed' });
@@ -797,26 +1134,25 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
     };
     const session = new AcpSession(
       { sessionUpdate: async (notification: SessionNotification) => { updates.push(notification); } } as unknown as SessionArgs[0],
-      { session: () => handle, global: { kosong: { listModels: async () => [] } } } as unknown as SessionArgs[1],
+      { session: () => handle, events: { on: () => unsubscribed }, global: { kosong: { listModels: async () => [{ model: 'k2' }] } } } as unknown as SessionArgs[1],
       'session-test',
       { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
       false,
       undefined,
       () => ({
-        subscribe: (_event: unknown, listener: (envelope: { event: unknown }) => void) => {
-          busListeners.push(listener);
+        subscribe: (event: unknown, listener: (envelope: { event: unknown }) => void) => {
+          if (event === AgentLoopEvent) busListeners.push(listener);
           return unsubscribed;
         },
       }) as unknown as ReturnType<SessionArgs[6]>,
     );
     await session.init();
     const agentEvent = (name: string, event: unknown) => {
-      agentListeners.get(name)?.(event);
+      emitAgentEvent(agentListeners, name, event);
     };
     const say = (turnId: number, text: string) => {
-      for (const listener of busListeners) {
-        listener({ event: { type: 'llm.delta.part', turnId, step: 1, block: 0, part: { type: 'text', text } } });
-      }
+      const event = { type: 'llm.delta.part', turnId, step: 1, block: 0, part: { type: 'text', text } };
+      agentListeners.get('agent.loop.event')?.({ type: 'agent.loop.event', agentId: 'main', time: Date.now(), event });
     };
     const agentText = () =>
       updates
@@ -870,6 +1206,29 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
     await expect(promptAnswer).resolves.toEqual({ stopReason: 'end_turn' });
   });
 
+  test('lets go of a terminal once the turn fails without a result for its command', async () => {
+    const { session, startTurn, agentEvent, createTerminal, releaseTerminal, updates } = await sessionWithHeldLaunch();
+    startTurn(7, { kind: 'task' });
+    agentEvent('tool.call.started', { turnId: 7, toolCallId: 'call', name: 'Bash', args: { command: 'make' } });
+    createTerminal('terminal-1', 'make');
+    const released = releaseTerminal('terminal-1');
+    expect(released).toBeInstanceOf(Promise);
+
+    agentEvent('turn.ended', { turnId: 7, reason: 'failed' });
+
+    await expect(released).resolves.toBeUndefined();
+    expect(updates.at(-1)?.update).toMatchObject({ sessionUpdate: 'tool_call_update', status: 'failed' });
+    session.dispose();
+  });
+
+  test('releases a terminal at once when the editor never saw its command', async () => {
+    const { session, createTerminal, releaseTerminal } = await sessionWithHeldLaunch();
+    createTerminal('terminal-1', 'make');
+
+    expect(releaseTerminal('terminal-1')).toBeUndefined();
+    session.dispose();
+  });
+
   test('ignores late steer RPC responses for finished turns, uses unique promptIds across sessions, and cancels pending steered turns', async () => {
     const createHarness = async () => {
       const agentListeners = new Map<string, (event: unknown) => void>();
@@ -912,20 +1271,20 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
       };
       const session = new AcpSession(
         { sessionUpdate: async () => {} } as unknown as SessionArgs[0],
-        { session: () => handle, global: { kosong: { listModels: async () => [] } } } as unknown as SessionArgs[1],
+        { session: () => handle, events: { on: () => unsubscribed }, global: { kosong: { listModels: async () => [{ model: 'k2' }] } } } as unknown as SessionArgs[1],
         'session-test',
         { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
         false,
         undefined,
         () => ({
-          subscribe: (_event: unknown, listener: (envelope: { event: unknown }) => void) => {
-            busListeners.push(listener);
+          subscribe: (event: unknown, listener: (envelope: { event: unknown }) => void) => {
+            if (event === AgentLoopEvent) busListeners.push(listener);
             return unsubscribed;
           },
         }) as unknown as ReturnType<SessionArgs[6]>,
       );
       await session.init();
-      const agentEvent = (name: string, event: unknown) => agentListeners.get(name)?.(event);
+      const agentEvent = (name: string, event: unknown) => emitAgentEvent(agentListeners, name, event);
       return {
         session,
         launchResolvers,
@@ -1046,14 +1405,14 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
       };
       const session = new AcpSession(
         { sessionUpdate: async (notification: SessionNotification) => { updates.push(notification); } } as unknown as SessionArgs[0],
-        { session: () => handle, global: { kosong: { listModels: async () => [] } } } as unknown as SessionArgs[1],
+        { session: () => handle, events: { on: () => unsubscribed }, global: { kosong: { listModels: async () => [{ model: 'k2' }] } } } as unknown as SessionArgs[1],
         'session-test',
         { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
         false,
         undefined,
         () => ({
-          subscribe: (_event: unknown, listener: (envelope: { event: unknown }) => void) => {
-            busListeners.push(listener);
+          subscribe: (event: unknown, listener: (envelope: { event: unknown }) => void) => {
+            if (event === AgentLoopEvent) busListeners.push(listener);
             return unsubscribed;
           },
         }) as unknown as ReturnType<SessionArgs[6]>,
@@ -1068,16 +1427,14 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
           const answer = session.prompt([{ type: 'text', text: `Prompt ${turnId}` }]);
           await vi.waitFor(() => expect(launchResolvers.length).toBeGreaterThan(0));
           launchResolvers.shift()!({ submitted: true });
-          agentListeners.get('turn.started')?.({ turnId, origin: { kind: 'user' }, promptId: sentPromptId });
-          for (const listener of busListeners) listener({ event: { type: 'turn.started', turnId, promptIds: [sentPromptId!] } });
+          emitAgentEvent(agentListeners, 'turn.started', { turnId, origin: { kind: 'user' }, promptId: sentPromptId });
           return { answer };
         },
         say: (turnId: number, text: string) => {
-          for (const listener of busListeners) {
-            listener({ event: { type: 'llm.delta.part', turnId, step: 1, block: 0, part: { type: 'text', text } } });
-          }
+          const event = { type: 'llm.delta.part', turnId, step: 1, block: 0, part: { type: 'text', text } };
+          agentListeners.get('agent.loop.event')?.({ type: 'agent.loop.event', agentId: 'main', time: Date.now(), event });
         },
-        agentEvent: (name: string, event: unknown) => agentListeners.get(name)?.(event),
+        agentEvent: (name: string, event: unknown) => emitAgentEvent(agentListeners, name, event),
         agentText: () =>
           updates
             .filter(({ update }) => update.sessionUpdate === 'agent_message_chunk')
@@ -1151,5 +1508,105 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
     expect(h4.cancels).toContainEqual({ turnId: 31 });
     h4.steerResolvers[0]!({ steered: true, state: 'running', prompt_id: h4.steerPromptIds[0]!, created_at: '' });
     await expect(s4).resolves.toEqual({ outcome: 'injected' });
+  });
+
+  test('settles prompt as cancelled when prompt.canceled arrives after turn.started bound driver.turnId', async () => {
+    const agentListeners = new Map<string, (event: unknown) => void>();
+    const unsubscribed = { dispose: () => {} };
+    const launchResolvers: Array<(launched: unknown) => void> = [];
+    let sentPromptId: string | undefined;
+    const agent = {
+      events: {
+        on: (name: string, listener: (event: unknown) => void) => {
+          agentListeners.set(name, listener);
+          return unsubscribed;
+        },
+      },
+      prompt: (input: { promptId?: string }) => {
+        sentPromptId = input.promptId;
+        return new Promise<unknown>((resolve) => {
+          launchResolvers.push(resolve);
+        });
+      },
+      cancel: async () => {},
+      getModel: async () => 'k2',
+      getThinking: async () => 'off',
+    };
+    const handle = {
+      agent: () => agent,
+      events: { on: () => unsubscribed },
+      interactions: { list: async () => [] },
+      skills: { list: async () => [] },
+    };
+    const session = new AcpSession(
+      { sessionUpdate: async () => {} } as unknown as SessionArgs[0],
+      { session: () => handle, events: { on: () => unsubscribed }, global: { kosong: { listModels: async () => [{ model: 'k2' }] } } } as unknown as SessionArgs[1],
+      'session-cancel-starting',
+      { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
+      false,
+      undefined,
+      () => ({ subscribe: () => unsubscribed }) as unknown as ReturnType<SessionArgs[6]>,
+    );
+    await session.init();
+
+    const answer = session.prompt([{ type: 'text', text: 'Cancel during starting' }]);
+    await vi.waitFor(() => expect(launchResolvers).toHaveLength(1));
+    launchResolvers[0]!({ submitted: true });
+    expect(sentPromptId).toBeDefined();
+
+    emitAgentEvent(agentListeners, 'turn.started', { turnId: 7, origin: { kind: 'user' }, promptId: sentPromptId });
+    emitAgentEvent(agentListeners, 'prompt.canceled', { promptId: sentPromptId, canceled: true });
+    await expect(answer).resolves.toEqual({ stopReason: 'cancelled' });
+  });
+
+  test('settles prompt as cancelled when turn.ended arrives before the starting gate passed', async () => {
+    const agentListeners = new Map<string, (event: unknown) => void>();
+    const unsubscribed = { dispose: () => {} };
+    const launchResolvers: Array<(launched: unknown) => void> = [];
+    let sentPromptId: string | undefined;
+    const agent = {
+      events: {
+        on: (name: string, listener: (event: unknown) => void) => {
+          agentListeners.set(name, listener);
+          return unsubscribed;
+        },
+      },
+      prompt: (input: { promptId?: string }) => {
+        sentPromptId = input.promptId;
+        return new Promise<unknown>((resolve) => launchResolvers.push(resolve));
+      },
+      cancel: async () => {},
+      getModel: async () => 'k2',
+      getThinking: async () => 'off',
+    };
+    const handle = {
+      agent: () => agent,
+      events: { on: () => unsubscribed },
+      interactions: { list: async () => [] },
+      skills: { list: async () => [] },
+    };
+    const session = new AcpSession(
+      { sessionUpdate: async () => {} } as unknown as SessionArgs[0],
+      { session: () => handle, events: { on: () => unsubscribed }, global: { kosong: { listModels: async () => [{ model: 'k2' }] } } } as unknown as SessionArgs[1],
+      'session-cancel-gate',
+      { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
+      false,
+      undefined,
+      () => ({ subscribe: () => unsubscribed }) as unknown as ReturnType<SessionArgs[6]>,
+    );
+    await session.init();
+
+    const answer = session.prompt([{ type: 'text', text: 'Cancel before gate' }]);
+    await vi.waitFor(() => expect(launchResolvers).toHaveLength(1));
+    launchResolvers[0]!({ submitted: true });
+    const promptId = sentPromptId!;
+    const turn: LoopTurn = {
+      id: 8, kind: 'prompt', trigger: 'normal', step: 0, bypassMaxSteps: false, promptOnly: false,
+      pending: [], starting: true, startBlocked: false, gatePassed: false, promptIds: [promptId], headPromptId: promptId,
+      origin: { kind: 'user' },
+    };
+    agentListeners.get('agent.loop.event')?.({ type: 'agent.loop.event', agentId: 'main', time: Date.now(), event: { type: 'turn.started', turnId: 8, trigger: 'normal', promptIds: [promptId] }, turn });
+    agentListeners.get('agent.loop.event')?.({ type: 'agent.loop.event', agentId: 'main', time: Date.now(), event: { type: 'turn.ended', turnId: 8, outcome: { type: 'aborted', reason: 'user' } }, turn });
+    await expect(answer).resolves.toEqual({ stopReason: 'cancelled' });
   });
 });

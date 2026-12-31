@@ -185,6 +185,7 @@ describe('WsConnectionV1 control frames', () => {
 
     socket.emit('message', JSON.stringify({ type: 'client_hello', id: 'hello', payload: { client_id: 'c1' } }));
     socket.emit('message', JSON.stringify({ type: 'subscribe_v2', id: 'old', payload: { session_id: 's1' } }));
+    socket.emit('message', '{ not json');
     socket.emit('message', command('subscribe', { session_id: 's1' }, 'sub'));
     await vi.waitFor(() => expect(responses(socket)).toHaveLength(1));
 
@@ -911,6 +912,38 @@ describe('WsConnectionV1 task output', () => {
   const startLines =
     '\n> web@0.1.0 dev\n> vite\n\n  VITE v6.3.5  ready in 412 ms\n\n  ➜  Local:   http://localhost:5173/\n';
   const hmrLine = '4:42:10 PM [vite] hmr update /src/App.vue\n';
+
+  it('keeps the other watcher live while the first disconnects during a tail read', async () => {
+    const output = await makeTaskOutput('', '始');
+    const first = new FakeSocket();
+    const second = new FakeSocket();
+    const a = makeConn(first, { taskSource: output.source });
+    const b = makeConn(second, { taskSource: output.source });
+    const release = output.holdTailRead();
+    const address = { session_id: 's1', agent_id: 'main', task_id: output.taskId };
+    try {
+      send(first, { ...address, type: 'task.watch', request_id: 'a' });
+      send(second, { ...address, type: 'task.watch', request_id: 'b' });
+      await vi.waitFor(() => expect(output.listenerCount()).toBe(2));
+      output.write('中');
+      a.close();
+      expect(output.listenerCount()).toBe(1);
+      release();
+      await vi.waitFor(() => expect(taskFrames(second)).toHaveLength(2));
+      output.write('尾');
+      await vi.waitFor(() => expect(taskFrames(second)).toHaveLength(3));
+      expect(taskFrames(second)).toEqual([
+        ok('b'),
+        { ...address, type: 'task.output', offset: 0, text: '始中' },
+        { ...address, type: 'task.output', offset: 6, text: '尾' },
+      ]);
+    } finally {
+      release();
+      a.close();
+      b.close();
+    }
+    expect(output.listenerCount()).toBe(0);
+  });
 
   it('replies, sends the current output from offset 0, then streams new output', async () => {
     const output = await makeTaskOutput('', startLines);

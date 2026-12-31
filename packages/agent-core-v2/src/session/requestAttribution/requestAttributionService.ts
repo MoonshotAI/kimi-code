@@ -1,15 +1,37 @@
 import { Service } from '#/_base/di/service';
-import type { RequestModel, TurnModelStep } from '#/agent/loop/turnOps';
+import type { RequestModel, TurnModelStep } from './attributionFacts';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
+import { TURN_ATTRIBUTION_SETTLED_TYPE, type CanonicalEvent } from '#/wire/v1x/index';
 
+import { STEP_MODEL_ATTRIBUTION_TYPE } from './attributionFacts';
+import {
+  clearAgentAttribution,
+  createAttributionState,
+  modelStepOf,
+  reduceAttribution,
+  requestMetadataOf,
+  turnSummaryOf,
+  type AgentAttributionMeta,
+  type AttributionState,
+} from './attributionReducer';
 import {
   type AgentRequestAttribution,
+  type TurnAttributionSummary,
   ISessionRequestAttributionService,
 } from './requestAttribution';
 
-interface ObservedStep {
-  request: TurnModelStep;
-  subagents: TurnModelStep[];
-}
+const LOOP_EVENT_TYPES: ReadonlySet<string> = new Set([
+  'turn.started',
+  'turn.resumed',
+  'turn.ended',
+  'step.started',
+  'step.ended',
+  'message.appended',
+  'llm.requested',
+  'llm.retry',
+  'llm.ended',
+  'llm.delta.request_id',
+]);
 
 export class SessionRequestAttributionService
   extends Service
@@ -17,80 +39,89 @@ export class SessionRequestAttributionService
 {
   declare readonly _serviceBrand: undefined;
 
-  private readonly agents = new Map<string, AgentRequestAttribution>();
-  private readonly modelTurns = new Map<string, {
-    turnId: number;
-    steps: Map<number, ObservedStep>;
-    parentStep?: ObservedStep;
-    currentStep?: ObservedStep;
-  }>();
+  private readonly attributionState: AttributionState = createAttributionState();
 
   of(agentId: string): AgentRequestAttribution {
-    return this.agents.get(agentId) ?? {};
-  }
-
-  noteUserInput(agentId: string, userInputId: string): void {
-    this.agents.set(agentId, { ...this.of(agentId), userInputId });
-  }
-
-  noteActiveRequest(agentId: string, requestId: string | undefined, active = true, source?: { turnId: number; step?: number }): void {
-    const current = this.of(agentId);
-    const trimmed = requestId?.trim();
-    const valid = trimmed !== undefined && trimmed.length > 0 ? trimmed : undefined;
-    const turn = this.modelTurns.get(agentId);
-    const step = turn?.currentStep?.request;
-    if (source !== undefined && turn?.turnId === source.turnId && step !== undefined && step.step === source.step) {
-      step.requestId = valid;
-    }
-    this.agents.set(agentId, {
-      ...current,
-      activeRequestId: active ? valid : undefined,
-      lastRequestId: valid ?? current.lastRequestId,
-    });
-  }
-
-  noteSubagentDispatch(agentId: string, parentAgentId: string, turnId?: number): AgentRequestAttribution {
-    const current = this.of(agentId);
-    const parent = this.of(parentAgentId);
-    const parentTurn = this.modelTurns.get(parentAgentId);
-    const parentStep = parentTurn?.parentStep ?? parentTurn?.currentStep;
-    if (turnId !== undefined && parentStep !== undefined) this.modelTurns.set(agentId, { turnId, steps: new Map(), parentStep });
-    const next: AgentRequestAttribution = {
-      ...current,
-      userInputId: parent.userInputId ?? current.userInputId,
-      parentRequestId: parent.activeRequestId ?? current.parentRequestId,
+    const meta = requestMetadataOf(this.attributionState, agentId);
+    return {
+      ...(meta.userInputId === undefined ? {} : { userInputId: meta.userInputId }),
+      ...(meta.parentRequestId === undefined ? {} : { parentRequestId: meta.parentRequestId }),
+      ...(meta.activeRequestId === undefined ? {} : { activeRequestId: meta.activeRequestId }),
+      ...(meta.lastRequestId === undefined ? {} : { lastRequestId: meta.lastRequestId }),
     };
-    this.agents.set(agentId, next);
-    return next;
+  }
+
+  requestMetadata(agentId: string): AgentAttributionMeta {
+    return requestMetadataOf(this.attributionState, agentId);
+  }
+
+  observe(
+    agentId: string,
+    event: LoopEmitted,
+    options?: { readonly silent?: boolean; readonly parentAgentId?: string },
+  ): void {
+    reduceAttribution(this.attributionState, { kind: 'loop', agentId, event }, options);
+  }
+
+  restoreAgent(
+    agentId: string,
+    events: readonly CanonicalEvent[],
+    parentAgentId: string,
+    activeTurnIds?: ReadonlySet<number>,
+  ): void {
+    clearAgentAttribution(this.attributionState, agentId);
+    for (const event of events) {
+      if (event.type === TURN_ATTRIBUTION_SETTLED_TYPE || event.type === STEP_MODEL_ATTRIBUTION_TYPE) {
+        reduceAttribution(this.attributionState, {
+          kind: 'fact',
+          agentId,
+          event: { ...event, agentId } as Extract<CanonicalEvent, { type: typeof TURN_ATTRIBUTION_SETTLED_TYPE }>,
+        }, { silent: true, parentAgentId });
+        continue;
+      }
+      if (!LOOP_EVENT_TYPES.has(event.type)) continue;
+      reduceAttribution(this.attributionState, {
+        kind: 'loop',
+        agentId,
+        event: event as LoopEmitted,
+      }, { silent: true, parentAgentId });
+    }
+    if (activeTurnIds === undefined) return;
+    const settled = this.attributionState.settledTurns.get(agentId);
+    if (settled !== undefined) {
+      for (const turnId of settled.keys()) {
+        if (!activeTurnIds.has(turnId)) settled.delete(turnId);
+      }
+    }
+    const open = this.attributionState.openTurns.get(agentId);
+    if (open !== undefined && !activeTurnIds.has(open.turnId)) {
+      this.attributionState.openTurns.delete(agentId);
+    }
   }
 
   noteModel(agentId: string, turnId: number, step: number, model: RequestModel): void {
-    let turn = this.modelTurns.get(agentId);
-    if (turn?.turnId !== turnId) {
-      turn = { turnId, steps: new Map() };
-      this.modelTurns.set(agentId, turn);
-    }
-    const current: ObservedStep = { request: { ...model, step, role: 'step' }, subagents: [] };
-    turn.steps.set(step, current);
-    turn.currentStep = current;
-    const parent = turn.parentStep;
-    if (parent !== undefined && !parent.subagents.some(other => other.model === model.model && other.provider === model.provider && other.isKfc === model.isKfc)) {
-      parent.subagents.push({ ...model, role: 'subagent', step: parent.request.step });
-    }
+    reduceAttribution(this.attributionState, {
+      kind: 'fact',
+      agentId,
+      event: {
+        type: STEP_MODEL_ATTRIBUTION_TYPE,
+        agentId,
+        turnId,
+        step,
+        model: model.model,
+        provider: model.provider,
+        isKfc: model.isKfc,
+        ...(model.providerName === undefined ? {} : { providerName: model.providerName }),
+        ...(model.thinkingEffort === undefined ? {} : { thinkingEffort: model.thinkingEffort }),
+      },
+    });
   }
 
-  modelStep(agentId: string, turnId: number, step: number): TurnModelStep | undefined {
-    const turn = this.modelTurns.get(agentId);
-    if (turn?.turnId !== turnId) return undefined;
-    const observed = turn.steps.get(step)?.request;
-    return observed === undefined ? undefined : { ...observed };
+  modelStep(agentId: string, turnId: number, step: number): (TurnModelStep & { providerName?: string; thinkingEffort?: string }) | undefined {
+    return modelStepOf(this.attributionState, agentId, turnId, step);
   }
 
-  finishModelSteps(agentId: string, turnId: number): TurnModelStep[] | undefined {
-    const turn = this.modelTurns.get(agentId);
-    if (turn?.turnId !== turnId) return undefined;
-    this.modelTurns.delete(agentId);
-    if (!turn.steps.size) return undefined;
-    return Array.from(turn.steps.values()).flatMap(step => [step.request, ...step.subagents]);
+  turnSummary(agentId: string, turnId: number): TurnAttributionSummary | undefined {
+    return turnSummaryOf(this.attributionState, agentId, turnId);
   }
 }

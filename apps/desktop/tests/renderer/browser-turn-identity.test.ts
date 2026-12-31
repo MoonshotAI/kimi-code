@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { ref } from 'vue';
-import { waitForSessionExecution, type SessionExecutionState } from '@moonshot-ai/app-client/lib';
+import { waitForSessionExecution, type SessionExecutionState } from '../../src/renderer/client/lib';
 import { browserControlTurn, createBrowserCommandGate, prepareBrowserExecution } from '../../src/renderer/lib/browserExecutionReadiness';
 import { createBrowserUiRequestTracker } from '../../src/renderer/lib/browserUiCommandQueue';
 import { isBrowserUiRequest } from '../../src/shared/browser-automation-ui';

@@ -8,7 +8,7 @@ Custom themes can override the tokens below. The `dark` and `light` columns show
 
 | Token | `dark` | `light` | What it controls |
 | --- | --- | --- | --- |
-| `primary` | `#4FA8FF` | `#1565C0` | The most-used color. Links, inline code, selected items in dialogs, focus borders, badges, spinners |
+| `primary` | `#4FA8FF` | `#1565C0` | The most-used color. Links, inline code, selected items in dialogs, focus borders, badges, spinners, commands, skills, and placeholders in the input box |
 | `accent` | `#5BC0BE` | `#00838F` | Secondary highlight. Approval `▶` prefix, device-code box, image placeholder, panes, registry import |
 | `text` | `#E0E0E0` | `#1A1A1A` | Body text. Dialog bodies, todo titles, footer model label, Markdown headings, list bullets |
 | `textStrong` | `#F5F5F5` | `#1A1A1A` | Emphasized / bold text. Input dialogs, status messages |
@@ -85,7 +85,7 @@ Use the token names from [Built-in color tokens](#built-in-color-tokens). Any to
 Two ways:
 
 1. **The `/theme` command** (recommended): opens the theme picker, where custom themes appear as `Custom: <filename>`. The picker **re-scans the themes directory every time it opens**, so a theme file you just added shows up **without a restart**.
-2. **[`tui.toml`](../configuration/config-files.md#tuitoml)**: set `theme` to your theme name:
+2. **[`tui.toml`](../configuration/config-files.md#tui-toml)**: set `theme` to your theme name:
 
    ```toml
    # ~/.kimi-code/tui.toml
@@ -113,4 +113,4 @@ Re-selecting the **same** theme in `/theme` does not reload it (you get a "Theme
 
 ## Next steps
 
-- [Configuration files](../configuration/config-files.md#tuitoml) — Full field reference for `tui.toml`, including the `theme` option
+- [Configuration files](../configuration/config-files.md#tui-toml) — Full field reference for `tui.toml`, including the `theme` option

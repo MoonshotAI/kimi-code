@@ -1,6 +1,6 @@
 import { nextTick } from 'vue';
-import { pendingPromptTurn } from '@moonshot-ai/app-core/client';
-import { createStabilityProbe, describeStabilityTarget } from '@moonshot-ai/app-core/lib';
+import { pendingPromptTurn } from '../../../src/renderer/core/client';
+import { createStabilityProbe, describeStabilityTarget } from '../../../src/renderer/core/lib';
 import { turns, sessionId, active, setOlder, timing } from './client.mjs';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));

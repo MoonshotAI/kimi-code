@@ -2,20 +2,12 @@ import { statSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { nativeTheme } from 'electron';
-import {
-  createCloudAppender,
-  IConfigService,
-  IOAuthService,
-  IOAuthToolkit,
-  ITelemetryService,
-  type Scope,
-  type TelemetryProperties,
-} from '@moonshot-ai/agent-core-v2';
-import { ISessionIndex } from '@moonshot-ai/agent-core-v2/app/sessionIndex/sessionIndex';
-import { IProjectService } from '@moonshot-ai/agent-core-v2/app/project/project';
-import { resolveKimiHome } from '@moonshot-ai/kimi-code-sdk';
+import type { TelemetryProperties } from '@moonshot-ai/agent-core-v2';
+import { resolveKimiHome } from '@moonshot-ai/agent-core-v2/app/bootstrap/bootstrap';
 
-import { DESKTOP_PRODUCT_NAME, DESKTOP_UI_MODE } from '../../shared/identity';
+import type { EventLoopDelay } from '../../engine/event-loop';
+import type { EngineTelemetry, EngineTelemetryOptions } from '../../engine/telemetry';
+import type { EngineProcessMode } from '../server/engine-mode';
 import { launchChannel, launchId, log } from './log';
 import { startDesktopSystemMetrics, stopDesktopSystemMetrics } from './system-metrics';
 import { getRuntimeLocale, setDesktopTrackImpl } from './track';
@@ -27,11 +19,14 @@ export interface DesktopTelemetryHandle {
 
 export interface DesktopTelemetryIdentity {
   readonly deviceId: string;
+  readonly engineProcess?: EngineProcessMode;
+  readonly engineEventLoopDelay?: () => Promise<EventLoopDelay | undefined>;
 }
 
-const SHUTDOWN_TIMEOUT_MS = 3_000;
-const DISABLE_ENV = 'KIMI_DISABLE_TELEMETRY';
-const TRUE_ENV_VALUES = new Set(['1', 'true', 't', 'yes', 'y']);
+export interface DesktopTelemetryEngine {
+  wireTelemetry(options: EngineTelemetryOptions): Promise<EngineTelemetry | null>;
+  sessionCount(): Promise<number>;
+}
 
 const DAY_MS = 86_400_000;
 
@@ -79,77 +74,33 @@ function withSuperProperties(properties: TelemetryProperties | undefined): Telem
   return { ...injected, ...properties };
 }
 
-export function isTelemetryConsentEnabled(
-  configValue: unknown,
-  envValue: string | undefined,
-): boolean {
-  if (envValue !== undefined && TRUE_ENV_VALUES.has(envValue.trim().toLowerCase())) {
-    return false;
-  }
-  return configValue !== false;
-}
-
 export async function wireDesktopTelemetry(
-  core: Scope,
+  engine: DesktopTelemetryEngine,
   identity: DesktopTelemetryIdentity,
 ): Promise<DesktopTelemetryHandle | null> {
   try {
-    const configService = core.accessor.get(IConfigService);
-    await configService.ready;
-    let configValue: unknown;
-    try {
-      configValue = configService.get('telemetry');
-    } catch {
-      configValue = undefined;
-    }
-    if (!isTelemetryConsentEnabled(configValue, process.env[DISABLE_ENV])) {
-      log.info('[kimi-desktop] telemetry disabled by config or env');
-      return null;
-    }
-
-    const telemetry = core.accessor.get(ITelemetryService);
-    const startedAt = Date.now();
-    const auth = core.accessor.get(IOAuthToolkit);
-    const oauth = core.accessor.get(IOAuthService);
-    const appender = createCloudAppender(core.accessor, {
+    const firstLaunch = shouldReportFirstLaunch();
+    const telemetry = await engine.wireTelemetry({
       deviceId: identity.deviceId,
-      appName: DESKTOP_PRODUCT_NAME,
-      uiMode: DESKTOP_UI_MODE,
-      getAccessToken: async () => (await auth.getCachedAccessToken()) ?? null,
-      getIdentity: () => oauth.getTelemetryIdentity(),
-    });
-    telemetry.addAppender(appender);
-    void appender.refreshIdentity();
-    setDesktopTrackImpl((event, properties) => {
-      const { session_id, ...eventProperties } = properties ?? {};
-      appender.track({
-        event,
-        context: typeof session_id === 'string' ? { session_id } : {},
-        properties: withSuperProperties(eventProperties),
-      });
-    });
-    appender.startPeriodicFlush();
-    void appender.retryDiskEvents().catch(() => {});
-    startDesktopSystemMetrics({
-      sessionCount: async () => {
-        const workspaces = await core.accessor.get(IProjectService).list();
-        return core.accessor.get(ISessionIndex).count({ projectIds: workspaces.map((w) => w.id) });
+      firstLaunch,
+      onTrackReady: (track) => {
+        setDesktopTrackImpl((event, properties) => track(event, withSuperProperties(properties)));
       },
     });
-    if (shouldReportFirstLaunch()) {
-      telemetry.track2('first_launch');
-      markFirstLaunchReported();
-    }
-    log.info('[kimi-desktop] telemetry wired (cloud appender)');
+    if (telemetry === null) return null;
+    startDesktopSystemMetrics({
+      sessionCount: () => engine.sessionCount(),
+      ...(identity.engineProcess === undefined ? {} : { engineProcess: identity.engineProcess }),
+      ...(identity.engineEventLoopDelay === undefined ? {} : { engineEventLoopDelay: identity.engineEventLoopDelay }),
+    });
+    if (firstLaunch) markFirstLaunchReported();
 
     let shutdownOnce: Promise<void> | undefined;
     return {
       shutdown: () =>
         (shutdownOnce ??= (async () => {
           stopDesktopSystemMetrics();
-          telemetry.track2('exit', { duration_ms: Date.now() - startedAt });
-          appender.stopPeriodicFlush();
-          await raceTimeout(telemetry.shutdown(), SHUTDOWN_TIMEOUT_MS);
+          await telemetry.shutdown();
           setDesktopTrackImpl(null);
         })()),
     };
@@ -158,20 +109,5 @@ export async function wireDesktopTelemetry(
       `[kimi-desktop] telemetry wiring failed: ${error instanceof Error ? error.message : String(error)}`,
     );
     return null;
-  }
-}
-
-async function raceTimeout(promise: Promise<void>, timeoutMs: number): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    await Promise.race([
-      promise,
-      new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, timeoutMs);
-        timer.unref?.();
-      }),
-    ]);
-  } catch {} finally {
-    clearTimeout(timer);
   }
 }
