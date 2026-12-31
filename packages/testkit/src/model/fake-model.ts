@@ -448,21 +448,24 @@ export class FakeModelImpl implements FakeModel {
 
   private refusalOf(record: RecordedRequest, facts: RequestFacts, codec: ProtocolCodec, view: RequestView): ErrorStep | undefined {
     const dialect = facts.metadata === undefined ? 'openai' : 'kimi';
-    const messages: string[] = [];
+    const refusals: { readonly message: string; readonly status?: number }[] = [];
     const report = (problem: string): void => this.problem(`request #${record.index} (${record.lane}): ${problem}`);
     if (this.options.checkMessages !== false) {
       for (const { problem, fault } of messageFindings(view.messages)) {
         report(problem);
-        if (fault !== undefined && refusesPairing(codec.name, view.messages)) messages.push(pairingMessage(codec.name, dialect, fault));
+        if (fault !== undefined && refusesPairing(codec.name, view.messages)) refusals.push({ message: pairingMessage(codec.name, dialect, fault) });
       }
     }
     if (this.options.checkRequests !== false) {
-      for (const { problem, message } of codec.rejections({ body: facts.body, dialect, model: view.model, sent: this.sent, fileOf: this.fileOf, checkFileReferences: this.options.checkFileReferences })) {
+      for (const { problem, message, status } of codec.rejections({ body: facts.body, dialect, model: view.model, sent: this.sent, fileOf: this.fileOf, checkFileReferences: this.options.checkFileReferences })) {
         report(problem);
-        if (message !== undefined) messages.push(message);
+        if (message !== undefined) refusals.push({ message, status });
       }
     }
-    if (messages[0] !== undefined) return httpError(400, { message: messages[0], type: codec.name === 'google' ? 'INVALID_ARGUMENT' : 'invalid_request_error' });
+    if (refusals[0] !== undefined) {
+      const { message, status = 400 } = refusals[0];
+      return httpError(status, { message, type: status === 404 ? undefined : codec.name === 'google' ? 'INVALID_ARGUMENT' : 'invalid_request_error' });
+    }
     const refusal = this.refusals.find(({ matches }) => matches(facts));
     if (refusal === undefined) return undefined;
     refusal.count += 1;

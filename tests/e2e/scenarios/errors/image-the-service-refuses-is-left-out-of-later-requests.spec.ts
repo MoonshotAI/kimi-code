@@ -10,7 +10,7 @@ scenario(
   'answers without an image the model service keeps refusing, and goes on with the conversation, also after a restart',
   { workspace: { 'broken.png': solidPng(16, 12, [200, 30, 30, 255]) } },
   async ({ product, model }) => {
-    model.refuseWhile('the service cannot decode the image', carriesImage, { message: 'Invalid request: failed to decode image' });
+    model.refuseWhile('the service cannot decode the image', carriesImage, { message: 'Invalid request: prepare image failed error, status code: 400, message: failed to decode image: invalid or unsupported image format' });
     model.script(
       read('broken.png'),
       say('I could not see the picture.'),
