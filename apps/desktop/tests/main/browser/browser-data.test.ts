@@ -1,4 +1,4 @@
-import { chmodSync, statSync, utimesSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, ftruncateSync, openSync, statSync, utimesSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1271,7 +1271,14 @@ describe('download retry', () => {
 
   async function restored(overrides: Record<string, unknown> = {}, partialBytes = 43 * mb) {
     const savePath = join(directory, 'app.dmg');
-    if (partialBytes > 0) writeFileSync(savePath, Buffer.alloc(partialBytes));
+    if (partialBytes > 0) {
+      const fd = openSync(savePath, 'w');
+      try {
+        ftruncateSync(fd, partialBytes);
+      } finally {
+        closeSync(fd);
+      }
+    }
     const record = {
       id: 'download-old', url, filename: 'app.dmg', savePath, state: 'progressing', startedAt: 1_758_000_000_000,
       receivedBytes: 43 * mb, totalBytes: 397 * mb,
