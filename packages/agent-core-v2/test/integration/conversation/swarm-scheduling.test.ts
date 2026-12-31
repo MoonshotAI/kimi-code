@@ -466,20 +466,22 @@ it('stopping the turn while a subagent is being tried again or its start hook is
   expect(told('subagent.failed')).toEqual([]);
 });
 
-it('cancelling the goal that started a swarm ends every running subagent and one that waits for another try', async () => {
+it('cancelling the goal that started a swarm ends every running subagent and one that waits for another try, not one that is done', async () => {
   await open();
-  heldParts(1, 2);
-  part(3, held('reject 3', slowDown));
+  heldParts(1, 2, 3);
+  part(4, held('reject 4', slowDown));
   const unhandled: unknown[] = [];
   const onUnhandled = (reason: unknown) => unhandled.push(reason);
   process.on('unhandledRejection', onUnhandled);
   try {
     const ended = session.untilTurnEnd();
     await session.rpc.createGoal({ objective: 'Check the parts.' });
-    await start(check(1, 3));
+    await start(check(1, 4));
     await pass(0, 2);
     await pass(700, 1);
-    await reject('reject 3');
+    await pass(700, 1);
+    await finish(3);
+    await reject('reject 4');
     await session.rpc.cancelGoal({});
     await ended;
     await pass(MINUTE);
@@ -488,9 +490,9 @@ it('cancelling the goal that started a swarm ends every running subagent and one
   }
 
   expect(await ask(say('Stopped.'))).toBe('<system>ERROR: Tool execution failed.</system>\nGoal cancelled');
-  expect(timeline()).toEqual([[0, 1], [0, 2], [700, 3]]);
-  expect([toldAbout('cancelled'), toldAbout('failed'), unhandled]).toEqual([[1, 2, 3], [], []]);
-  expect(tasksEnded().map(([name]) => name)).toEqual([1, 2, 3]);
+  expect(timeline()).toEqual([[0, 1], [0, 2], [700, 3], [1400, 4]]);
+  expect([toldAbout('cancelled'), toldAbout('failed'), unhandled]).toEqual([[1, 2, 4], [], []]);
+  expect(tasksEnded().map(([name]) => name)).toEqual([1, 2, 3, 4]);
 });
 
 it('pausing the goal in a later turn ends every running subagent of its swarm', async () => {
