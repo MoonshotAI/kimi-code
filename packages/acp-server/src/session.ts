@@ -13,11 +13,9 @@ import type {
   ToolCallLocation,
 } from '@agentclientprotocol/sdk';
 import { RequestError } from '@agentclientprotocol/sdk';
-import { HookResult, McpServerStatusChanged, onCoreLoopEvent, promptDisplayTextFromContentParts, toKimiErrorPayload, type ContextMessage, type IEventBus, type ISessionMediaStore, type PermissionMode, type SentPrompt, type TodoItem } from '@moonshot-ai/agent-core-v2';
-import type { TurnEndedPayload } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
-import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
-import { toCoreMessage } from '@moonshot-ai/agent-core-v2/human/message';
-import { toLlmMessage } from '@moonshot-ai/agent-core-v2/wire/message';
+import { HookResult, McpServerStatusChanged, promptDisplayTextFromContentParts, toKimiErrorPayload, type IEventBus, type ISessionMediaStore, type PermissionMode, type SentPrompt, type TodoItem } from '@moonshot-ai/agent-core-v2';
+import type { LoopEmitted, TurnOutcome } from '@moonshot-ai/core/loop/index';
+import { retryErrorFields, turnOutcomeReason, turnStartingBlockedError, type LoopTurn, type TurnEndReason } from '@moonshot-ai/kimi-code-sdk/v2-host';
 import {
   RPCError,
   type AgentEventPayloads,
@@ -30,7 +28,7 @@ import {
   type SessionHandle,
   type SkillSummary,
 } from '@moonshot-ai/klient';
-import type { ToolResultEvent } from '@moonshot-ai/agent-core-v2/events';
+import type { ToolResultEvent } from '@moonshot-ai/kimi-code-sdk';
 import type {
   ToolCallDeltaEvent,
   ToolCallStartedEvent,
@@ -52,7 +50,6 @@ import { buildSessionConfigOptions } from './config-options';
 import { acpBlocksToContentParts, displayBlockToDiff, imageUrls, materializePromptImageParts, unreadableAttachments } from './convert';
 import {
   acpToolCallId,
-  answerForCoreTurnOutcome,
   answerForTurnEnd,
   assistantDeltaToSessionUpdate,
   availableCommandsUpdateNotification,
@@ -64,6 +61,7 @@ import {
   thinkingDeltaToSessionUpdate,
   todoListToSessionUpdate,
   retryingToSessionUpdate,
+  type RetryProgress,
   toolCallAbandonedToSessionUpdate,
   toolCallDeltaToSessionUpdate,
   toolCallLazyCreateToSessionUpdate,
@@ -86,8 +84,32 @@ import { log } from './log';
 import { mcpFailureMessage } from './mcp-failures';
 import { projectModelCatalog } from './model-catalog';
 import { ACP_MODES, type AcpModeId, acpModeToToggles, DEFAULT_MODE_ID } from './modes';
-import { projectHistoryToSessionUpdates, readImages, readShownImages, sentTexts } from './replay';
+import { projectHistoryToSessionUpdates, readImages, readShownImages, sentTexts, type AcpHistoryMessage } from './replay';
 import { buildAcpSkillSlashCommands, detectSlashIntent } from './slash';
+
+interface AcpToolCallDeltaInput {
+  readonly type: 'tool.call.delta';
+  readonly turnId: number;
+  readonly toolCallId: string;
+  readonly name?: string;
+  readonly argumentsPart?: string;
+}
+
+interface AcpTurnEndInput {
+  readonly turnId: number;
+  readonly reason: TurnEndReason;
+  readonly error?: TurnEndError;
+}
+
+function turnEndErrorOf(outcome: TurnOutcome): TurnEndError | undefined {
+  if (outcome.type === 'failed') {
+    return toKimiErrorPayload(outcome.error ?? new Error('Turn failed'));
+  }
+  if (outcome.type === 'blocked') {
+    return toKimiErrorPayload(turnStartingBlockedError(outcome.cause));
+  }
+  return undefined;
+}
 
 const MCP_START_WAIT_MS = 1000;
 const MCP_RECONNECT_WAIT_MS = 10_000;
@@ -257,6 +279,7 @@ export class AcpSession {
   private skills: readonly SkillSummary[] = [];
   private driver: TurnDriver | undefined;
   private readonly agentStartedTurnIds = new Set<number>();
+  private readonly notifyTurnCandidates = new Set<number>();
   private readonly finishedCalls = new Map<string, SessionNotification>();
   private readonly compactionPrompts = new Set<CompactionPrompt>();
   private compacting = false;
@@ -299,7 +322,7 @@ export class AcpSession {
       | ReadonlyArray<AvailableCommand>
       | HostSlashCommandsSnapshot = [],
     private readonly notices = false,
-    private readonly resolveTranscript?: (sessionId: string) => Promise<readonly ContextMessage[] | undefined>,
+    private readonly resolveTranscript?: (sessionId: string) => Promise<readonly AcpHistoryMessage[] | undefined>,
     private readonly choices?: EngineChoices,
     private readonly sentPrompts: (sessionId: string) => readonly SentPrompt[] = () => [],
     private readonly undoTurns?: (sessionId: string, turns: number) => Promise<readonly TodoItem[] | undefined>,
@@ -328,25 +351,6 @@ export class AcpSession {
         const mode = this.readMode?.();
         if (mode !== undefined && mode !== this.currentModeId) void this.publishMode(mode);
       }),
-      events.on('turn.started', ({ turnId, origin, promptId }) => {
-        if (this.continueHandedOffTurn(turnId)) return;
-        const driver = this.driver;
-        if (
-          promptId !== undefined &&
-          driver !== undefined &&
-          !driver.settled &&
-          driver.steeredPromptIds.has(promptId)
-        ) {
-          this.attachSteeredTurn(driver, turnId, promptId);
-          return;
-        }
-        if (isAgentStartedOrigin(origin)) this.agentStartedTurnIds.add(turnId);
-      }),
-      events.on('turn.step.retrying', (event) => {
-        this.dispatchTurnEvent(event.turnId, () => {
-          this.onTurnStepRetrying(event);
-        });
-      }),
       events.on('tool.call.started', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
           this.onToolCallStarted(event);
@@ -364,14 +368,6 @@ export class AcpSession {
         }
         this.dispatchTurnEvent(event.turnId, () => {
           this.onToolResult(event);
-        });
-      }),
-      events.on('turn.ended', (event) => {
-        if (event.reason === 'failed') this.stoppedCompaction = undefined;
-        this.reportCancelledCompaction();
-        this.dispatchTurnEvent(event.turnId, () => {
-          if (event.reason !== 'completed') this.closeUnfinishedCalls(event.turnId);
-          this.onTurnEnded(event);
         });
       }),
       events.on('compaction.started', (event) => {
@@ -407,75 +403,8 @@ export class AcpSession {
         this.noteMcpServer(server);
         this.reportWarnings();
       }),
-      onCoreLoopEvent(bus, 'llm.delta.part', (event) => {
-        this.dispatchTurnEvent(event.turnId, () => {
-          this.onStreamPart(event);
-        });
-      }),
-      onCoreLoopEvent(bus, 'llm.retry', (event) => {
-        this.dispatchTurnEvent(event.turnId, () => {
-          this.dropUnfinishedCalls(event.turnId);
-          const key = `${event.turnId}:${event.step}`;
-          this.streamAttempts.set(key, (this.streamAttempts.get(key) ?? 0) + 1);
-        });
-      }),
-      onCoreLoopEvent(bus, 'llm.ended', ({ turnId, outcome }) => {
-        const truncated = outcome.type === 'done' && outcome.finish?.finishReason === 'truncated';
-        if (truncated) this.truncatedTurnId = turnId;
-        else if (this.truncatedTurnId === turnId) this.truncatedTurnId = undefined;
-        this.dispatchTurnEvent(turnId, () => {
-          if (outcome.type !== 'done') this.dropUnfinishedCalls(turnId);
-          this.closeDroppedCalls(turnId);
-        });
-      }),
-      onCoreLoopEvent(bus, 'step.started', () => {
-        this.finishedCalls.clear();
-      }),
-      onCoreLoopEvent(bus, 'step.ended', (event) => {
-        this.dispatchTurnEvent(event.turnId, () => {
-          this.streamAttempts.delete(`${event.turnId}:${event.step}`);
-        });
-      }),
-      onCoreLoopEvent(bus, 'turn.ended', (event) => {
-        this.dispatchTurnEvent(event.turnId, () => {
-          for (const key of this.streamAttempts.keys()) {
-            if (key.startsWith(`${event.turnId}:`)) this.streamAttempts.delete(key);
-          }
-        });
-      }),
-      onCoreLoopEvent(bus, 'turn.started', (event) => {
-        if (this.continueHandedOffTurn(event.turnId)) return;
-        if (event.trigger === 'notify' && event.message?.content.length === 0) {
-          this.agentStartedTurnIds.add(event.turnId);
-        }
-        this.bindCoreTurnPromptIds(event.turnId, coreEventPromptIds(event));
-      }),
-      onCoreLoopEvent(bus, 'turn.resumed', (event) => {
-        this.bindCoreTurnPromptIds(event.turnId, coreEventPromptIds(event));
-      }),
-      onCoreLoopEvent(bus, 'message.appended', (event) => {
-        if (event.source !== 'notify' || event.message === undefined) return;
-        const { promptId } = event;
-        if (promptId === undefined) return;
-        const driver = this.driver;
-        if (driver === undefined || driver.settled || !driver.steeredPromptIds.has(promptId)) return;
-        this.attachSteeredTurn(driver, event.turnId, promptId);
-      }),
-      onCoreLoopEvent(bus, 'turn.ended', (event, envelope) => {
-        if (envelope.committed === undefined && event.outcome.type !== 'done') this.closeUnfinishedCalls(event.turnId);
-        if (continuesInNextTurn(event) && this.driver !== undefined) this.driver.handedOffTurnId = event.turnId;
-        this.handleCoreTurnEnded(event, envelope.committed);
-      }),
-      onCoreLoopEvent(bus, 'prompt.canceled', (event) => {
-        if (!event.canceled) return;
-        const driver = this.driver;
-        if (driver === undefined || driver.settled) return;
-        if (driver.steeredPromptIds.delete(event.promptId)) {
-          this.settleAbandonedSteerDriver(driver);
-          return;
-        }
-        if (event.promptId !== driver.promptId || driver.turnId !== undefined) return;
-        this.finishDriverTurn(driver, { stopReason: 'cancelled' }, undefined);
+      events.on('agent.loop.event', ({ event, turn }) => {
+        this.onCanonicalLoopEvent(event, turn);
       }),
     );
     this.subscriptions.push(
@@ -575,24 +504,10 @@ export class AcpSession {
 
   async replayHistory(cwd?: string): Promise<void> {
     this.detachedCalls.clear();
-    let messages: readonly ContextMessage[];
-    let history: readonly ContextMessage[];
+    let messages: readonly AcpHistoryMessage[];
     try {
-      history = (await this.agent.getContext()).history.map((message) => ({
-        ...toCoreMessage(toLlmMessage(message)),
-        id: message.id,
-        providerMessageId: message.providerMessageId,
-        name: message.name,
-        origin: message.origin,
-        isError: message.isError,
-        partial: message.partial,
-        toolCallDisplays: message.toolCallDisplays,
-        note: message.note,
-        usage: message.usage,
-        llmTiming: message.llmTiming,
-        durationMs: message.durationMs,
-      }));
-      messages = await this.withCompactedMessages(history);
+      const history: readonly AcpHistoryMessage[] = (await this.agent.getContext()).history;
+      messages = await this.resolveReplayMessages(history);
     } catch (error) {
       log.warn('acp: replayHistory could not read context memory', {
         sessionId: this.sessionId,
@@ -629,18 +544,24 @@ export class AcpSession {
     }
   }
 
-  private async withCompactedMessages(history: readonly ContextMessage[]): Promise<readonly ContextMessage[]> {
-    if (this.resolveTranscript === undefined || !history.some((message) => message.origin?.kind === 'compaction_summary')) return history;
-    try {
-      const transcript = await this.resolveTranscript(this.sessionId);
-      if (transcript !== undefined) return transcript;
-    } catch (error) {
-      log.warn('acp: could not read the messages before the compaction', {
-        sessionId: this.sessionId,
-        error: error instanceof Error ? error.message : String(error),
-      });
+  private async resolveReplayMessages(history: readonly AcpHistoryMessage[]): Promise<readonly AcpHistoryMessage[]> {
+    if (this.resolveTranscript === undefined) return history;
+    const compacted = history.some((message) => message.origin?.kind === 'compaction_summary');
+    const turnActive = this.agentStartedTurnIds.size > 0 || (this.driver !== undefined && !this.driver.settled);
+    if (!turnActive) {
+      try {
+        const transcript = await this.resolveTranscript(this.sessionId);
+        if (transcript !== undefined && (transcript.length > 0 || history.length === 0)) return transcript;
+      } catch (error) {
+        log.warn('acp: could not read session transcript for replay', {
+          sessionId: this.sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
-    this.emitWarning('Some earlier messages not shown', 'Some earlier messages of this session could not be shown here. You can still continue the session.');
+    if (compacted) {
+      this.emitWarning('Some earlier messages not shown', 'Some earlier messages of this session could not be shown here. You can still continue the session.');
+    }
     return history;
   }
 
@@ -1012,7 +933,7 @@ export class AcpSession {
     const { skillCommandMap } = this.resolveCommands();
     const sent = async (): Promise<string[]> => {
       const { history } = await this.agent.getContext();
-      return sentTexts(history.map((message) => ({ ...toCoreMessage(toLlmMessage(message)), origin: message.origin })), skillCommandMap);
+      return sentTexts(history, skillCommandMap);
     };
     const before = await sent();
     const modeBefore = this.currentModeId;
@@ -1138,28 +1059,6 @@ export class AcpSession {
     this.assignDriverTurn(driver, nextSteered ?? turnId);
   }
 
-  private handleCoreTurnEnded(event: Extract<LoopEmitted, { type: 'turn.ended' }>, committed: TurnEndedPayload | undefined): void {
-    if (committed !== undefined) return;
-    this.agentStartedTurnIds.delete(event.turnId);
-    const driver = this.driver;
-    if (driver === undefined || driver.settled) return;
-    const ids = coreEventPromptIds(event);
-    const steered = ids.filter((id) => driver.steeredPromptIds.has(id));
-    if (driver.turnId !== event.turnId && !ids.includes(driver.promptId) && steered.length === 0) return;
-    for (const id of steered) driver.steeredPromptIds.delete(id);
-    if (driver.turnId !== event.turnId && !ids.includes(driver.promptId)) {
-      this.settleAbandonedSteerDriver(driver);
-      return;
-    }
-    const error = event.outcome.type === 'failed' && event.outcome.error !== undefined
-      ? toKimiErrorPayload(event.outcome.error)
-      : undefined;
-    const answer: TurnEndAnswer = driver.cancelRequested === true
-      ? { stopReason: 'cancelled' }
-      : answerForCoreTurnOutcome(event.outcome, error);
-    this.finishDriverTurn(driver, answer, error);
-  }
-
   private attachSteeredTurn(driver: TurnDriver, turnId: number, promptId: string): void {
     if (!driver.steeredPromptIds.delete(promptId)) return;
     if (driver.settled || this.driver !== driver || driver.cancelRequested === true) {
@@ -1280,6 +1179,157 @@ export class AcpSession {
     return driver;
   }
 
+  private onCanonicalLoopEvent(event: LoopEmitted, turn?: LoopTurn): void {
+    const ownedByDriver = (turnId: number): boolean =>
+      this.driverFor(turnId) !== undefined || this.driver?.pendingSteeredTurnIds.has(turnId) === true;
+    switch (event.type) {
+      case 'llm.delta.part':
+        this.dispatchTurnEvent(event.turnId, () => {
+          this.onStreamPart(event);
+        });
+        return;
+      case 'llm.retry':
+        this.dispatchTurnEvent(event.turnId, () => {
+          this.dropUnfinishedCalls(event.turnId);
+          const key = `${event.turnId}:${event.step}`;
+          this.streamAttempts.set(key, (this.streamAttempts.get(key) ?? 0) + 1);
+          if (event.reason !== 'recovery') {
+            this.onTurnStepRetrying({ ...event, ...retryErrorFields(event.error) });
+          }
+        });
+        return;
+      case 'llm.ended': {
+        const { turnId, outcome } = event;
+        const truncated = outcome.type === 'done' && outcome.finish?.finishReason === 'truncated';
+        if (truncated) this.truncatedTurnId = turnId;
+        else if (this.truncatedTurnId === turnId) this.truncatedTurnId = undefined;
+        this.dispatchTurnEvent(turnId, () => {
+          if (outcome.type !== 'done') this.dropUnfinishedCalls(turnId);
+          this.closeDroppedCalls(turnId);
+        });
+        return;
+      }
+      case 'step.started':
+        this.finishedCalls.clear();
+        return;
+      case 'step.ended':
+        this.dispatchTurnEvent(event.turnId, () => {
+          this.streamAttempts.delete(`${event.turnId}:${event.step}`);
+        });
+        return;
+      case 'turn.started': {
+        if (this.continueHandedOffTurn(event.turnId)) return;
+        const promptIds = coreEventPromptIds(event);
+        const driver = this.driver;
+        if (driver !== undefined && !driver.settled) {
+          const steered = promptIds.find((id) => driver.steeredPromptIds.has(id));
+          if (steered !== undefined) this.attachSteeredTurn(driver, event.turnId, steered);
+        }
+        if (event.trigger === 'notify') {
+          this.notifyTurnCandidates.add(event.turnId);
+        }
+        if (!ownedByDriver(event.turnId) && isAgentStartedOrigin(turn?.origin)) {
+          this.agentStartedTurnIds.add(event.turnId);
+        }
+        this.bindCoreTurnPromptIds(event.turnId, promptIds);
+        return;
+      }
+      case 'turn.resumed':
+        if (this.continueHandedOffTurn(event.turnId)) return;
+        this.bindCoreTurnPromptIds(event.turnId, turn?.promptIds ?? coreEventPromptIds(event));
+        if (!ownedByDriver(event.turnId) && isAgentStartedOrigin(turn?.origin)) {
+          this.agentStartedTurnIds.add(event.turnId);
+        }
+        return;
+      case 'message.appended': {
+        if (
+          (event.source === 'normal' || event.source === 'notify') &&
+          event.message.role === 'user' &&
+          !ownedByDriver(event.turnId) &&
+          (isAgentStartedOrigin(event.message.attributes?.origin) ||
+            (event.source === 'notify' && event.message.content.length === 0 && this.notifyTurnCandidates.has(event.turnId)))
+        ) {
+          this.agentStartedTurnIds.add(event.turnId);
+        }
+        if (event.source !== 'notify') return;
+        const { promptId } = event;
+        if (promptId === undefined) return;
+        const driver = this.driver;
+        if (driver === undefined || driver.settled || !driver.steeredPromptIds.has(promptId)) return;
+        this.attachSteeredTurn(driver, event.turnId, promptId);
+        return;
+      }
+      case 'turn.ended': {
+        this.notifyTurnCandidates.delete(event.turnId);
+        const driver = this.driver;
+        if (
+          driver !== undefined &&
+          !driver.settled &&
+          driver.turnId === event.turnId &&
+          turn !== undefined &&
+          !turn.gatePassed &&
+          !turn.startBlocked
+        ) {
+          if (turn.promptIds.includes(driver.promptId)) {
+            this.finishDriverTurn(driver, { stopReason: 'cancelled' }, undefined);
+          } else {
+            driver.turnId = undefined;
+          }
+          return;
+        }
+        if (continuesInNextTurn(event) && this.driver !== undefined) this.driver.handedOffTurnId = event.turnId;
+        const reason = turnOutcomeReason(event.outcome);
+        if (reason === 'failed') this.stoppedCompaction = undefined;
+        this.reportCancelledCompaction();
+        const error = turnEndErrorOf(event.outcome);
+        this.dispatchTurnEvent(event.turnId, () => {
+          for (const key of this.streamAttempts.keys()) {
+            if (key.startsWith(`${event.turnId}:`)) this.streamAttempts.delete(key);
+          }
+          if (reason !== 'completed') this.closeUnfinishedCalls(event.turnId);
+          this.onTurnEnded({ turnId: event.turnId, reason, ...(error === undefined ? {} : { error }) });
+        });
+        return;
+      }
+      case 'prompt.canceled': {
+        if (!event.canceled) return;
+        const driver = this.driver;
+        if (driver === undefined || driver.settled) return;
+        if (driver.steeredPromptIds.delete(event.promptId)) {
+          this.settleAbandonedSteerDriver(driver);
+          return;
+        }
+        if (event.promptId !== driver.promptId) return;
+        this.finishDriverTurn(driver, { stopReason: 'cancelled' }, undefined);
+        return;
+      }
+      case 'context.rejected':
+      case 'context.settled':
+      case 'hook.failed':
+      case 'llm.delta.finish':
+      case 'llm.delta.message_id':
+      case 'llm.delta.request_id':
+      case 'llm.delta.response_header':
+      case 'llm.delta.timing':
+      case 'llm.delta.tool_call_end':
+      case 'llm.delta.usage':
+      case 'llm.notice':
+      case 'llm.requested':
+      case 'llm.started':
+      case 'prompt.notified':
+      case 'prompt.reminded':
+      case 'prompt.steered':
+      case 'prompt.submitted':
+      case 'system_prompt.settled':
+      case 'tool.async_ended':
+      case 'tool.delta':
+      case 'tool.ended':
+      case 'tool.started':
+      case 'tools.settled':
+        return;
+    }
+  }
+
   private onStreamPart(event: Extract<LoopEmitted, { type: 'llm.delta.part' }>): void {
     const { turnId, step, block, part } = event;
     if ((part.type === 'text' && part.text === '') || (part.type === 'think' && part.think === '')) return;
@@ -1310,7 +1360,7 @@ export class AcpSession {
 
   private streamToolCallDelta(
     event: Extract<LoopEmitted, { type: 'llm.delta.part' }>,
-  ): AgentEventPayloads['tool.call.delta'] | undefined {
+  ): AcpToolCallDeltaInput | undefined {
     const { turnId, part } = event;
     if (part.type === 'function') {
       return {
@@ -1330,7 +1380,7 @@ export class AcpSession {
     };
   }
 
-  private onTurnStepRetrying(event: AgentEventPayloads['turn.step.retrying']): void {
+  private onTurnStepRetrying(event: RetryProgress & { readonly turnId: number }): void {
     if (this.driverFor(event.turnId) === undefined) return;
     this.emit(retryingToSessionUpdate(this.sessionId, event, this.notices));
   }
@@ -1387,7 +1437,7 @@ export class AcpSession {
     }
   }
 
-  private onToolCallDelta(event: AgentEventPayloads['tool.call.delta']): void {
+  private onToolCallDelta(event: AcpToolCallDeltaInput): void {
     const mapped = { ...(event as unknown as ToolCallDeltaEvent), toolCallId: this.announceCall(event.turnId, event.toolCallId) };
     const key = acpToolCallId(mapped.turnId, mapped.toolCallId);
     const acc = this.toolCallStreamArgs.get(key);
@@ -1487,8 +1537,8 @@ export class AcpSession {
       events.on('tool.result', (event) => {
         if (event.turnId === turnId && event.toolCallId === toolCallId) finish(event.isError === true ? 'failed' : 'completed');
       }),
-      events.on('turn.ended', (event) => {
-        if (event.turnId === turnId) finish('failed');
+      events.on('agent.loop.event', ({ event }) => {
+        if (event.type === 'turn.ended' && event.turnId === turnId) finish('failed');
       }),
     ];
     this.subscriptions.push(...following);
@@ -1622,7 +1672,7 @@ export class AcpSession {
     };
   }
 
-  private onTurnEnded(event: AgentEventPayloads['turn.ended']): void {
+  private onTurnEnded(event: AcpTurnEndInput): void {
     this.terminalsAwaitingCall.length = 0;
     this.driver?.pendingSteeredTurnIds.delete(event.turnId);
     if (this.agentStartedTurnIds.delete(event.turnId)) {

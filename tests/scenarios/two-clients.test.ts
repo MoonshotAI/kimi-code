@@ -127,7 +127,7 @@ test('lets a second client stop a turn and continue with the interrupted prompt 
   const turns = await kap.turns(session.id);
   expect(turns).toMatchObject([
     { outcome: 'interrupted', items: [{ type: 'user_message', text: textByA }] },
-    { outcome: 'completed', items: [{ type: 'user_message', prompt_ids: [promptByB.prompt_id] }, { type: 'assistant_message', text: 'Client B continued.' }] },
+    { outcome: 'completed', items: [{ type: 'user_message', prompt_ids: [promptByB.prompt_id] }, { type: 'reasoning' }, { type: 'assistant_message', text: 'Client B continued.' }] },
   ]);
   expect(clientA.turns(session.id)).toEqual(turns);
   expect(clientB.turns(session.id)).toEqual(turns);
@@ -190,7 +190,7 @@ test('lets a second client delete an active session without the aborted turn rec
   const promptByB = await kap.prompt(replacement.id, 'Client B starts a new session.');
   expect((await kap.waitIdle(replacement.id)).last_turn_outcome).toBe('completed');
   expect(await kap.turns(replacement.id)).toMatchObject([{ items: [
-    { type: 'user_message', prompt_ids: [promptByB.prompt_id] }, { type: 'assistant_message', text: 'New session works.' },
+    { type: 'user_message', prompt_ids: [promptByB.prompt_id] }, { type: 'reasoning' }, { type: 'assistant_message', text: 'New session works.' },
   ] }]);
   expect(existsSync(sessionDirectory)).toBe(false);
 });

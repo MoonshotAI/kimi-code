@@ -41,7 +41,7 @@ interface TakeWaiter {
   }) => void;
 }
 
-export function recordAgentEvents() {
+export function recordAgentEvents(agentId = 'main') {
   const entries: RecordedEventEntry[] = [];
   const snapshot = createEventSnapshotter();
   let cursor = 0;
@@ -53,15 +53,25 @@ export function recordAgentEvents() {
   const snapshotFrom = (start: number, end = entries.length): EventSnapshot =>
     snapshot(entries.slice(start, end));
 
+  const turnEndBoundary = (start: number, turnId: unknown): number => {
+    for (let index = start; index < entries.length; index += 1) {
+      const entry = entries[index]!;
+      if (entry.type !== '[wire]' || entry.event !== 'turn.ended') continue;
+      const args = entry.args as { readonly agentId?: unknown; readonly turnId?: unknown } | null;
+      if (args?.agentId === agentId && args.turnId === turnId) return index + 1;
+    }
+    return entries.length;
+  };
+
   const matchesAwaitedEvent = (entry: RecordedEventEntry, event: string): boolean => {
     if (entry.type !== '[rpc]') return false;
     if (entry.event === event) return true;
-    if (event !== 'turn.ended' || entry.event !== 'core.loop.event') return false;
+    if (event !== 'turn.ended' || entry.event !== 'agent.loop.event') return false;
     const args = entry.args as {
-      readonly event?: { readonly type?: unknown };
-      readonly committed?: unknown;
+      readonly agentId?: unknown;
+      readonly event?: { readonly type?: unknown; readonly turnId?: unknown };
     } | null;
-    return args?.event?.type === 'turn.ended' && args.committed !== undefined;
+    return args?.agentId === agentId && args?.event?.type === 'turn.ended';
   };
 
   const recordedEvent = (event: string, start: number): number =>
@@ -74,8 +84,15 @@ export function recordAgentEvents() {
       const waiter = eventWaiters[index]!;
       if (!matchesAwaitedEvent(entry, waiter.event)) continue;
       eventWaiters.splice(index, 1);
-      cursor = Math.max(cursor, entries.length);
-      waiter.resolve(snapshotFrom(waiter.start));
+      const start = waiter.start;
+      const turnId = waiter.event === 'turn.ended'
+        ? (entry.args as { readonly event?: { readonly turnId?: unknown } } | null)?.event?.turnId
+        : undefined;
+      queueMicrotask(() => {
+        const end = waiter.event === 'turn.ended' ? turnEndBoundary(start, turnId) : entries.length;
+        cursor = Math.max(cursor, end);
+        waiter.resolve(snapshotFrom(start, end));
+      });
     }
 
     for (let index = onceWaiters.length - 1; index >= 0; index -= 1) {
@@ -122,8 +139,12 @@ export function recordAgentEvents() {
       const start = cursor;
       const found = recordedEvent(event, start);
       if (found >= 0) {
-        cursor = found + 1;
-        return Promise.resolve(snapshotFrom(start, found + 1));
+        const turnId = event === 'turn.ended'
+          ? (entries[found]!.args as { readonly event?: { readonly turnId?: unknown } } | null)?.event?.turnId
+          : undefined;
+        const end = event === 'turn.ended' ? turnEndBoundary(start, turnId) : entries.length;
+        cursor = end;
+        return Promise.resolve(snapshotFrom(start, end));
       }
       return new Promise((resolve) => {
         eventWaiters.push({ event, start, resolve });

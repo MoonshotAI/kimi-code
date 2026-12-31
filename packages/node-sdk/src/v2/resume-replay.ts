@@ -1,24 +1,35 @@
-import { open } from 'node:fs/promises';
-
+import type { Message as CoreMessage } from '@moonshot-ai/core/llm/message';
+import { CRASHED, type LoopEmitted, type TurnOutcome } from '@moonshot-ai/core/loop/index';
 import {
-  FOLD_CARRYOVER_WIRE_TYPES,
-  FOLD_RELEVANT_WIRE_TYPES,
-  foldWireRecords,
-  isRealUserInput,
-  type AgentReplayRecord as V2AgentReplayRecord,
-  type ContextMessage as V2ContextMessage,
-  type WireRecord,
+  toKimiErrorPayload,
+  type GoalActor,
+  type GoalBudgetLimits,
+  type GoalBudgetReport,
+  type GoalChange,
+  type GoalSnapshot,
+  type GoalStatus,
+  type PermissionApprovalResultRecord,
+  type PermissionMode,
 } from '@moonshot-ai/agent-core-v2';
+import { turnStartingBlockedError } from '@moonshot-ai/agent-core-v2/agent/loop/outcome';
 import { fromCoreMessage } from '@moonshot-ai/agent-core-v2/human/message';
-import { fromPersistentWireRecord } from '@moonshot-ai/agent-core-v2/wire/wireService';
+import type { WireRecord } from '@moonshot-ai/agent-core-v2/wire/record';
+import {
+  decode1xFile,
+  decode1xRecords,
+  type CanonicalReplayFrame,
+  type CompactionLifecycleFrame,
+  type Decoded1x,
+} from '@moonshot-ai/agent-core-v2/wire/v1x';
 
 import { SurveyTurnCounter } from '@moonshot-ai/kimi-code-product/session-rating/node';
 
-import type { ContextMessage } from '#/context';
+import type { ContextMessage, PromptOrigin } from '#/context';
+import type { CompactionResult, ToolInputDisplay, TurnEndReason, TurnErrorPayload } from '../v1-dto';
 import {
-  isAgentReplayUserTurnMessage,
   limitAgentReplayByTurns,
   type AgentReplayRecord,
+  type AgentReplayRecordPayload,
 } from '#/replay';
 
 export interface FoldedAgentReplay {
@@ -31,58 +42,68 @@ export interface FoldedAgentReplay {
 
 const EMPTY_FOLD: FoldedAgentReplay = { replay: [], toolStore: {} };
 
+const GOAL_FORK_CLEARED_REMINDER =
+  'This fork does not have a current goal. Ignore earlier active-goal reminders from the source session. Handle requests normally unless the user starts a new goal.';
+
+interface ParsedWireEntry {
+  readonly lineNumber: number;
+  readonly record: WireRecord;
+}
+
 export async function foldAgentWireReplay(
   wirePath: string,
   turnLimit?: number,
 ): Promise<FoldedAgentReplay> {
-  if (turnLimit === undefined) return foldAgentWireReplayFull(wirePath);
-  try {
-    const limited = await foldAgentWireReplayWindowed(wirePath, turnLimit);
-    if (limited !== undefined) return limited;
-  } catch {}
-  const full = await foldAgentWireReplayFull(wirePath);
-  return {
-    replay: limitAgentReplayByTurns(full.replay, turnLimit),
-    toolStore: full.toolStore,
-    userTurnCount: full.userTurnCount,
-    warning: full.warning,
-    error: full.error,
-  };
-}
-
-async function foldAgentWireReplayFull(wirePath: string): Promise<FoldedAgentReplay> {
   const userTurns = new SurveyTurnCounter();
-  let parsed: Awaited<ReturnType<typeof parseWireRecordsFile>>;
+  const entries: ParsedWireEntry[] = [];
+  const corruptLines: number[] = [];
+  let decoded: Decoded1x;
   try {
-    parsed = await parseWireRecordsFile(wirePath, userTurns);
+    decoded = await decode1xFile(wirePath, {
+      onRecord: (record, line) => {
+        userTurns.observe(record, line - 1);
+        entries.push({ lineNumber: line, record });
+      },
+      onCorruptLine: (_line, truncatedTail) => {
+        userTurns.invalidate();
+        if (!truncatedTail) corruptLines.push(_line);
+      },
+    });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return EMPTY_FOLD;
-    return { ...EMPTY_FOLD, error: formatReplayError(error) };
+    if (entries.length === 0) return { ...EMPTY_FOLD, error: formatReplayError(error) };
+    const salvaged = salvageDecodedReplay(entries, corruptLines, error);
+    return {
+      ...salvaged,
+      replay: limitAgentReplayByTurns(salvaged.replay, turnLimit),
+    };
   }
-  const { entries, skippedLines } = parsed;
+
   if (entries.length === 0) {
-    if (skippedLines.length > 0) {
-      return { ...EMPTY_FOLD, error: formatSkippedRecordsWarning(skippedLines) };
+    if (corruptLines.length > 0) {
+      return { ...EMPTY_FOLD, error: formatSkippedRecordsWarning(corruptLines) };
     }
     return { ...EMPTY_FOLD, userTurnCount: userTurns.count };
   }
+
   try {
-    const folded = foldWireRecords(
-      entries.map((entry) => entry.record),
-      fromPersistentWireRecord,
-    );
+    const replay = framesToReplayRecords(decoded.frames);
     return {
-      replay: folded.replay.map(mapReplayRecord),
-      toolStore: folded.toolStore,
+      replay: limitAgentReplayByTurns(replay, turnLimit),
+      toolStore: decoded.toolStore,
       userTurnCount: userTurns.count,
-      warning: formatSkippedRecordsWarning(skippedLines),
+      warning: formatSkippedRecordsWarning(corruptLines),
     };
   } catch (error) {
-    return salvageFoldedReplay(entries, skippedLines, error);
+    const salvaged = salvageDecodedReplay(entries, corruptLines, error);
+    return {
+      ...salvaged,
+      replay: limitAgentReplayByTurns(salvaged.replay, turnLimit),
+    };
   }
 }
 
-function salvageFoldedReplay(
+function salvageDecodedReplay(
   entries: readonly ParsedWireEntry[],
   initialSkippedLines: readonly number[],
   initialError: unknown,
@@ -90,7 +111,7 @@ function salvageFoldedReplay(
   const header = entries[0]?.record.type === 'metadata' ? entries[0] : undefined;
   if (header !== undefined) {
     try {
-      foldWireRecords([header.record], fromPersistentWireRecord);
+      decode1xRecords([header.record]);
     } catch (error) {
       return { ...EMPTY_FOLD, error: formatReplayError(error) };
     }
@@ -100,8 +121,7 @@ function salvageFoldedReplay(
   for (const entry of header === undefined ? entries : entries.slice(1)) {
     const probe = header === undefined ? [entry.record] : [header.record, entry.record];
     try {
-      const probed = foldWireRecords(probe, fromPersistentWireRecord);
-      probed.replay.map(mapReplayRecord);
+      framesToReplayRecords(decode1xRecords(probe).frames);
       kept.push(entry.record);
     } catch {
       skippedLines.push(entry.lineNumber);
@@ -112,11 +132,11 @@ function salvageFoldedReplay(
     return { ...EMPTY_FOLD, error: formatReplayError(initialError) };
   }
   try {
-    const folded = foldWireRecords(kept, fromPersistentWireRecord);
+    const decoded = decode1xRecords(kept);
     const sortedLines = skippedLines.toSorted((a, b) => a - b);
     return {
-      replay: folded.replay.map(mapReplayRecord),
-      toolStore: folded.toolStore,
+      replay: framesToReplayRecords(decoded.frames),
+      toolStore: decoded.toolStore,
       warning: formatSkippedRecordsWarning(sortedLines),
     };
   } catch (error) {
@@ -128,88 +148,6 @@ function formatReplayError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function mapReplayRecord(record: V2AgentReplayRecord): AgentReplayRecord {
-  if (record.type === 'config_updated') {
-    return {
-      type: 'config_updated',
-      time: record.time,
-      config: {
-        modelAlias: record.config.modelAlias,
-        profileName: record.config.profileName,
-        thinkingEffort: record.config.thinkingLevel,
-        systemPrompt: record.config.systemPrompt,
-      },
-    };
-  }
-  if (record.type === 'message') {
-    const message = fromCoreMessage(record.message);
-    return {
-      ...record,
-      message: {
-        ...record.message,
-        ...message,
-        toolCalls: message.role === 'assistant' ? message.toolCalls : [],
-      },
-    } as unknown as AgentReplayRecord;
-  }
-  return record as unknown as AgentReplayRecord;
-}
-
-interface ParsedWireEntry {
-  readonly lineNumber: number;
-  readonly record: WireRecord;
-}
-
-const FULL_SCAN_CHUNK_BYTES = 1024 * 1024;
-
-async function parseWireRecordsFile(
-  wirePath: string,
-  userTurns: SurveyTurnCounter,
-): Promise<{ entries: ParsedWireEntry[]; skippedLines: number[] }> {
-  const entries: ParsedWireEntry[] = [];
-  const skippedLines: number[] = [];
-  let lineIndex = 0;
-  const consume = (line: string, tolerateCorrupt: boolean): void => {
-    const index = lineIndex++;
-    if (line.length === 0) return;
-    try {
-      const parsed: unknown = JSON.parse(line);
-      if (!isWireRecordObject(parsed)) throw new SyntaxError('Malformed wire record');
-      userTurns.observe(parsed, index);
-      entries.push({ lineNumber: index + 1, record: parsed });
-    } catch {
-      userTurns.invalidate();
-      if (!tolerateCorrupt) skippedLines.push(index + 1);
-    }
-  };
-  const handle = await open(wirePath, 'r');
-  try {
-    const buffer = Buffer.alloc(FULL_SCAN_CHUNK_BYTES);
-    let fragments: Buffer[] = [];
-    while (true) {
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
-      if (bytesRead === 0) break;
-      let start = 0;
-      while (start < bytesRead) {
-        const nl = buffer.indexOf(0x0a, start);
-        if (nl === -1 || nl >= bytesRead) {
-          fragments.push(Buffer.from(buffer.subarray(start, bytesRead)));
-          break;
-        }
-        const slice = buffer.subarray(start, nl);
-        const lineBytes = fragments.length === 0 ? slice : Buffer.concat([...fragments, slice]);
-        fragments = [];
-        consume(decodeLine(lineBytes), false);
-        start = nl + 1;
-      }
-    }
-    if (fragments.length > 0) consume(decodeLine(Buffer.concat(fragments)), true);
-    return { entries, skippedLines };
-  } finally {
-    await handle.close();
-  }
-}
-
 function formatSkippedRecordsWarning(skippedLines: readonly number[]): string | undefined {
   if (skippedLines.length === 0) return undefined;
   const noun = skippedLines.length === 1 ? 'record' : 'records';
@@ -217,459 +155,467 @@ function formatSkippedRecordsWarning(skippedLines: readonly number[]): string | 
   return `Skipped ${skippedLines.length} corrupt ${noun} while replaying session history (${label} ${skippedLines.join(', ')}).`;
 }
 
-function isWireRecordObject(value: unknown): value is WireRecord {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    !Array.isArray(value) &&
-    typeof (value as Record<string, unknown>)['type'] === 'string'
-  );
-}
-
-const SCAN_CHUNK_BYTES = 4 * 1024 * 1024;
-const TYPE_PREFIX = '{"type":"';
-const TYPE_MARKER = '"type"';
-const TYPE_MARKER_BYTES = Buffer.from(TYPE_MARKER);
-const CARRYOVER_TYPE_PREFIXES = ['goal.', 'tools.update_store', 'forked'];
-const HEAD_TYPE_PREFIXES = [
-  ...CARRYOVER_TYPE_PREFIXES,
-  'context.undo',
-  'context.clear',
-  'context.apply_compaction',
-  'turn.prompt',
-  'turn.steer',
-  'turn.cancel',
-  'context.append_message',
-];
-const HEAD_HEADER_BYTES =
-  TYPE_PREFIX.length + Math.max(...HEAD_TYPE_PREFIXES.map((prefix) => prefix.length));
-
-function observeSurveyLine(counter: SurveyTurnCounter, bytes: Buffer, start: number): void {
-  const line = decodeLine(bytes);
-  if (line.length === 0) return;
-  try {
-    counter.observe(JSON.parse(line), start);
-  } catch {
-    counter.invalidate();
+function turnReasonOf(outcome: TurnOutcome): TurnEndReason {
+  switch (outcome.type) {
+    case 'done': return 'completed';
+    case 'aborted': return 'cancelled';
+    case 'failed': return 'failed';
+    case 'blocked': return 'blocked';
   }
 }
 
-interface ScannedRecord {
-  readonly start: number;
-  readonly record: WireRecord;
+function isSerializedErrorPayload(value: unknown): value is TurnErrorPayload {
+  return typeof value === 'object'
+    && value !== null
+    && typeof (value as Record<string, unknown>)['code'] === 'string'
+    && typeof (value as Record<string, unknown>)['message'] === 'string'
+    && typeof (value as Record<string, unknown>)['retryable'] === 'boolean';
 }
 
-async function foldAgentWireReplayWindowed(
-  wirePath: string,
-  turnLimit: number,
-): Promise<FoldedAgentReplay | undefined> {
-  const handle = await open(wirePath, 'r');
-  try {
-    const stats = await handle.stat();
-    if (stats.isDirectory()) return undefined;
-    const { size } = stats;
-    if (size === 0) return { ...EMPTY_FOLD, userTurnCount: 0 };
-    const scan = new WireReplayScan(turnLimit);
-    let carry = Buffer.alloc(0);
-    let pos = size;
-    let tailChunk = true;
-    const readChunk = async (start: number, length: number) => {
-      const chunk = Buffer.alloc(length);
-      const { bytesRead } = await handle.read(chunk, 0, length, start);
-      return chunk.subarray(0, bytesRead);
-    };
-    let start = Math.max(0, pos - SCAN_CHUNK_BYTES);
-    let pending = readChunk(start, pos - start);
-    while (true) {
-      const view = await pending;
-      pos = start;
-      let following: ReturnType<typeof readChunk> | undefined;
-      if (pos > 0) {
-        start = Math.max(0, pos - SCAN_CHUNK_BYTES);
-        following = readChunk(start, pos - start);
+function turnErrorOf(outcome: TurnOutcome): TurnErrorPayload | undefined {
+  if (outcome.type === 'failed') {
+    const error = outcome.error;
+    if (isSerializedErrorPayload(error)) return error;
+    return toKimiErrorPayload(error ?? new Error('Turn failed')) as TurnErrorPayload;
+  }
+  if (outcome.type === 'blocked') {
+    return toKimiErrorPayload(turnStartingBlockedError(outcome.cause)) as TurnErrorPayload;
+  }
+  return undefined;
+}
+
+function coreMessageToSdk(
+  message: CoreMessage,
+  displays?: Readonly<Record<string, ToolInputDisplay>>,
+  endedToolIsError?: boolean,
+): ContextMessage {
+  const converted = fromCoreMessage(message);
+  const attributes = message.attributes as {
+    readonly origin?: PromptOrigin;
+    readonly promptId?: string;
+    readonly isError?: boolean;
+    readonly partial?: boolean;
+    readonly note?: string;
+  } | undefined;
+  const toolCallDisplays = message.role === 'assistant' && displays !== undefined
+    ? Object.fromEntries(
+        message.toolCalls
+          .filter((call) => displays[call.id] !== undefined)
+          .map((call) => [call.id, displays[call.id]!]),
+      )
+    : undefined;
+  return Object.fromEntries(
+    Object.entries({
+      ...converted,
+      toolCalls: converted.role === 'assistant' ? converted.toolCalls : [],
+      ...(message.role === 'system' && message.tools !== undefined ? { tools: [...message.tools] } : {}),
+      ...(attributes?.origin !== undefined ? { origin: attributes.origin } : {}),
+      ...(attributes?.promptId !== undefined ? { id: attributes.promptId } : {}),
+      ...(attributes?.isError === true || (endedToolIsError !== undefined && message.role === 'tool')
+        ? { isError: endedToolIsError ?? true }
+        : {}),
+      ...(attributes?.partial === true ? { partial: true } : {}),
+      ...(attributes?.note !== undefined ? { note: attributes.note } : {}),
+      ...(toolCallDisplays !== undefined && Object.keys(toolCallDisplays).length > 0 ? { toolCallDisplays } : {}),
+    }).filter(([, value]) => value !== undefined),
+  ) as unknown as ContextMessage;
+}
+
+export function framesToReplayRecords(frames: readonly CanonicalReplayFrame[]): AgentReplayRecord[] {
+  const records: AgentReplayRecord[] = [];
+  const displaysByCall = new Map<string, ToolInputDisplay>();
+  const assistantIndexByCall = new Map<string, number>();
+  const seenCallIds = new Set<string>();
+  const pendingApprovals = new Map<string, AgentReplayRecord[]>();
+  const openToolCallIds = new Set<string>();
+  const deferred: AgentReplayRecord[] = [];
+  const stepStartTimes = new Map<string, number>();
+  const endedToolIsErrorById = new Map<string, boolean | undefined>();
+  let goal: FoldGoalState | undefined;
+  let inStep = false;
+
+  const push = (payload: AgentReplayRecordPayload, time: number): void => {
+    records.push({ ...payload, time });
+  };
+  const pushOrDefer = (payload: AgentReplayRecordPayload, time: number): void => {
+    if (openToolCallIds.size > 0) deferred.push({ ...payload, time });
+    else push(payload, time);
+  };
+  const flushDeferred = (): void => {
+    if (openToolCallIds.size > 0 || deferred.length === 0) return;
+    records.push(...deferred.splice(0));
+  };
+  const flushApprovalsFor = (toolCallId: string): void => {
+    const queued = pendingApprovals.get(toolCallId);
+    if (queued === undefined) return;
+    pendingApprovals.delete(toolCallId);
+    records.push(...queued);
+  };
+  const resetOpenState = (): void => {
+    inStep = false;
+    openToolCallIds.clear();
+    deferred.length = 0;
+    stepStartTimes.clear();
+    endedToolIsErrorById.clear();
+    assistantIndexByCall.clear();
+    displaysByCall.clear();
+    seenCallIds.clear();
+    pendingApprovals.clear();
+  };
+  const patchLastCompaction = (result: CompactionResult | 'cancelled'): void => {
+    const last = records.findLast((record) => record.type !== 'turn_ended');
+    if (last?.type === 'compaction') {
+      const index = records.lastIndexOf(last);
+      records[index] = { ...last, result };
+    }
+  };
+
+  for (const frame of frames) {
+    const event = frame.event;
+    const time = frame.time;
+    switch (event.type) {
+      case 'step.started': {
+        if (!('step' in event)) break;
+        const step = event as Extract<LoopEmitted, { type: 'step.started' }>;
+        inStep = true;
+        stepStartTimes.set(`${step.turnId}:${step.step}`, time);
+        break;
       }
-      const firstNl = view.indexOf(0x0a);
-      if (firstNl < 0) {
-        carry = carry.length === 0 ? Buffer.from(view) : Buffer.concat([view, carry]);
-      } else {
-        scan.processChunk(view, firstNl + 1, carry, pos, tailChunk && view.at(-1) !== 0x0a);
-        carry = view.subarray(0, firstNl);
+      case 'step.ended': {
+        inStep = false;
+        openToolCallIds.clear();
+        flushDeferred();
+        break;
       }
-      if (pos === 0) break;
-      pending = following!;
-      tailChunk = false;
-    }
-    return scan.finish(carry);
-  } finally {
-    await handle.close();
-  }
-}
-
-class WireReplayScan {
-  private mode: 'boundary' | 'extend' | 'head';
-  private found = 0;
-  private skip = 0;
-  private endsAfter = 0;
-  private beginsAfter = 0;
-  private balanceAtBoundary = 0;
-  private boundaryStart = -1;
-  private windowStart = -1;
-  private walkStepBalance = 0;
-  private readonly walkCalls = new Set<string>();
-  private readonly walkResults = new Set<string>();
-  private readonly windowLines: ScannedRecord[] = [];
-  private readonly seeds: ScannedRecord[] = [];
-  private readonly turnAppends: ScannedRecord[] = [];
-  private readonly legacyCompactionStarts: number[] = [];
-  private readonly userTurns = new SurveyTurnCounter();
-
-  constructor(private readonly turnLimit: number) {
-    this.mode = turnLimit > 0 ? 'boundary' : 'head';
-  }
-
-  processChunk(
-    view: Buffer,
-    from: number,
-    tailFragment: Buffer,
-    dataFileStart: number,
-    tolerateTailLine: boolean,
-  ): void {
-    if (this.mode === 'head') {
-      this.scanHeadRegion(view, from, view.length, tailFragment, dataFileStart, tolerateTailLine);
-      return;
-    }
-    let end = view.length;
-    let tailLine = true;
-    while (end > from) {
-      const nl = view.lastIndexOf(0x0a, end - 1);
-      const lineStart = nl < from ? from : nl + 1;
-      const joined =
-        tailLine && tailFragment.length > 0
-          ? Buffer.concat([view.subarray(lineStart, end), tailFragment])
-          : view.subarray(lineStart, end);
-      this.processLine(dataFileStart + lineStart, joined, tailLine && tolerateTailLine);
-      const mode = this.mode as 'boundary' | 'extend' | 'head';
-      if (mode === 'head') {
-        this.scanHeadRegion(view, from, lineStart, EMPTY_BUFFER, dataFileStart);
-        return;
-      }
-      tailLine = false;
-      end = nl < from ? from : nl;
-    }
-  }
-
-  finish(firstLineBytes: Buffer): FoldedAgentReplay | undefined {
-    const firstLine = decodeLine(firstLineBytes);
-    if (firstLine.length === 0) return undefined;
-    let firstRecord: WireRecord;
-    try {
-      const parsed: unknown = JSON.parse(firstLine);
-      if (!isWireRecordObject(parsed)) return undefined;
-      firstRecord = parsed;
-    } catch {
-      return undefined;
-    }
-    this.userTurns.observe(firstRecord, 0);
-    const boundaryFound = this.boundaryStart >= 0;
-    const windowStart = this.mode === 'head' ? this.windowStart : boundaryFound ? 0 : -1;
-    if (
-      boundaryFound &&
-      windowStart > 0 &&
-      this.legacyCompactionStarts.some((start) => start >= windowStart)
-    ) {
-      return undefined;
-    }
-    const records: WireRecord[] = [firstRecord];
-    const windowRecords: WireRecord[] = [];
-    const includedWindowStarts = new Set<number>();
-    for (let index = this.windowLines.length - 1; index >= 0; index--) {
-      const line = this.windowLines[index]!;
-      if (line.start < windowStart) continue;
-      includedWindowStarts.add(line.start);
-      windowRecords.push(line.record);
-    }
-    const seeds = this.seeds.toSorted((a, b) => a.start - b.start);
-    for (const seed of seeds) {
-      if (!includedWindowStarts.has(seed.start)) records.push(seed.record);
-    }
-    records.push(...windowRecords);
-    const matchingByStart = new Map<number, WireRecord>([[0, firstRecord]]);
-    for (const scanned of [...this.seeds, ...this.turnAppends, ...this.windowLines]) {
-      matchingByStart.set(scanned.start, scanned.record);
-    }
-    const matchingRecords = [...matchingByStart.entries()]
-      .toSorted((a, b) => a[0] - b[0])
-      .map((entry) => entry[1]);
-    const folded = foldWireRecords(records, fromPersistentWireRecord, matchingRecords);
-    if (!boundaryFound || windowStart <= 0) {
-      return {
-        replay: limitAgentReplayByTurns(folded.replay.map(mapReplayRecord), this.turnLimit),
-        toolStore: folded.toolStore,
-        userTurnCount: this.userTurns.count,
-      };
-    }
-    const turnStarts = folded.replay.flatMap((record, index) =>
-      record.type === 'message' &&
-      isAgentReplayUserTurnMessage(record.message as unknown as ContextMessage)
-        ? [index]
-        : [],
-    );
-    if (turnStarts.length < this.turnLimit) return undefined;
-    return {
-      replay: folded.replay
-        .slice(turnStarts[turnStarts.length - this.turnLimit])
-        .map(mapReplayRecord),
-      toolStore: folded.toolStore,
-      userTurnCount: this.userTurns.count,
-    };
-  }
-
-  private processLine(start: number, joined: Buffer, tolerate: boolean): void {
-    const line = decodeLine(joined);
-    if (line.length === 0) return;
-    const sniffed = sniffWireTypeBytes(joined);
-    if (sniffed !== undefined && !FOLD_RELEVANT_WIRE_TYPES.has(sniffed)) {
-      if (tolerate) observeSurveyLine(this.userTurns, joined, start);
-      return;
-    }
-    const record = parseJsonLine(line, tolerate);
-    if (record === undefined) {
-      this.userTurns.invalidate();
-      return;
-    }
-    this.userTurns.observe(record, start);
-    const parsedType = record['type'];
-    const type = typeof parsedType === 'string' ? parsedType : sniffed;
-    if (type === undefined || !FOLD_RELEVANT_WIRE_TYPES.has(type)) return;
-    const scanned = { start, record };
-    this.windowLines.push(scanned);
-    if (type === 'context.append_message') this.turnAppends.push(scanned);
-    if (FOLD_CARRYOVER_WIRE_TYPES.has(type)) this.seeds.push(scanned);
-    if (this.mode === 'boundary') this.processBoundaryLine(type, start, record);
-    else this.processExtendLine(type, start, record);
-  }
-
-  private processBoundaryLine(type: string, start: number, record: WireRecord): void {
-    switch (type) {
-      case 'context.append_message': {
-        const message = record['message'] as V2ContextMessage;
-        if (this.skip > 0) {
-          if (isRealUserInput(message)) this.skip--;
-          return;
-        }
-        if (isAgentReplayUserTurnMessage(message as unknown as ContextMessage)) {
-          this.found++;
-          if (this.found === this.turnLimit) {
-            this.boundaryStart = start;
-            this.balanceAtBoundary = this.endsAfter - this.beginsAfter;
-            this.mode = 'extend';
+      case 'tool.started': {
+        if (!('toolCall' in event)) break;
+        const started = event as Extract<LoopEmitted, { type: 'tool.started' }>;
+        const callId = started.toolCall.id;
+        seenCallIds.add(callId);
+        openToolCallIds.add(callId);
+        const display = started.display as ToolInputDisplay | undefined;
+        if (display !== undefined) {
+          displaysByCall.set(callId, display);
+          const ownerIndex = assistantIndexByCall.get(callId);
+          const owner = ownerIndex === undefined ? undefined : records[ownerIndex];
+          if (owner?.type === 'message' && owner.message.role === 'assistant') {
+            records[ownerIndex!] = {
+              ...owner,
+              message: {
+                ...owner.message,
+                toolCallDisplays: { ...owner.message.toolCallDisplays, [callId]: display },
+              },
+            };
           }
         }
-        return;
+        flushApprovalsFor(callId);
+        break;
       }
-      case 'context.undo': {
-        const count = record['count'];
-        if (typeof count === 'number' && count > 0) this.skip += count;
-        return;
-      }
-      case 'context.clear':
-        this.skip = 0;
-        return;
-      case 'context.apply_compaction':
-        this.skip = 0;
-        this.noteCompaction(record, start);
-        return;
-      case 'context.append_loop_event': {
-        const event = record['event'] as { readonly type?: string };
-        if (event.type === 'step.end') this.endsAfter++;
-        else if (event.type === 'step.begin') this.beginsAfter++;
-        return;
-      }
-      default:
-        return;
-    }
-  }
-
-  private processExtendLine(type: string, start: number, record: WireRecord): void {
-    switch (type) {
-      case 'context.append_loop_event': {
-        const event = record['event'] as {
-          readonly type?: string;
-          readonly toolCallId?: unknown;
-        };
-        if (event.type === 'step.end') {
-          this.walkStepBalance++;
-        } else if (event.type === 'step.begin') {
-          if (this.walkStepBalance > 0) this.walkStepBalance--;
-          this.finishExtend(start);
-        } else if (event.type === 'tool.call') {
-          if (typeof event.toolCallId === 'string') this.walkCalls.add(event.toolCallId);
-        } else if (event.type === 'tool.result') {
-          if (typeof event.toolCallId === 'string') this.walkResults.add(event.toolCallId);
-        }
-        return;
-      }
-      case 'context.undo':
-      case 'context.clear':
-        this.finishExtend(start);
-        return;
-      case 'context.apply_compaction':
-        this.noteCompaction(record, start);
-        this.finishExtend(start);
-        return;
-      default:
-        return;
-    }
-  }
-
-  private noteCompaction(record: WireRecord, start: number): void {
-    if (
-      typeof record['tokensAfter'] !== 'number' ||
-      typeof record['keptUserMessageCount'] !== 'number'
-    ) {
-      this.legacyCompactionStarts.push(start);
-    }
-  }
-
-  private finishExtend(clearingStart: number): void {
-    const hasPending = [...this.walkCalls].some((id) => !this.walkResults.has(id));
-    this.windowStart =
-      this.balanceAtBoundary > 0 || hasPending ? clearingStart : this.boundaryStart;
-    this.mode = 'head';
-  }
-
-  private scanHeadRegion(
-    view: Buffer,
-    from: number,
-    to: number,
-    tailFragment: Buffer,
-    dataFileStart: number,
-    tolerateTailLine = false,
-  ): void {
-    let lineStart = from;
-    while (lineStart < to) {
-      let lineEnd = view.indexOf(0x0a, lineStart);
-      if (lineEnd < 0 || lineEnd > to) lineEnd = to;
-      const lastLine = lineEnd === to;
-      const canonical = startsWithTypePrefix(view, lineStart);
-      const selected = canonical
-        ? hasTypePrefixAt(view, lineStart + TYPE_PREFIX.length, HEAD_TYPE_PREFIXES)
-        : hasTypeMarker(view, lineStart, lineEnd, HEAD_TYPE_PREFIXES);
-      if (selected || !canonical || (lastLine && tolerateTailLine)) {
-        const bytes =
-          lastLine && tailFragment.length > 0
-            ? Buffer.concat([view.subarray(lineStart, lineEnd), tailFragment])
-            : view.subarray(lineStart, lineEnd);
-        const line = decodeLine(bytes);
-        if (line.length === 0) {
-          if (lastLine) return;
-          lineStart = lineEnd + 1;
-          continue;
-        }
-        let record: WireRecord;
-        try {
-          const parsed: unknown = JSON.parse(line);
-          if (!isWireRecordObject(parsed)) throw new SyntaxError('Malformed wire record');
-          record = parsed;
-        } catch (error) {
-          if (!lastLine || !tolerateTailLine) throw error;
-          this.userTurns.invalidate();
-          return;
-        }
-        this.userTurns.observe(record, dataFileStart + lineStart);
-        const recordType = record['type'];
-        if (recordType === 'context.append_message') {
-          this.turnAppends.push({ start: dataFileStart + lineStart, record });
-        }
-        if (typeof recordType === 'string' && FOLD_CARRYOVER_WIRE_TYPES.has(recordType)) {
-          this.seeds.push({ start: dataFileStart + lineStart, record });
-        }
-      } else if (
-        lastLine &&
-        tailFragment.length > 0 &&
-        lineEnd - lineStart < HEAD_HEADER_BYTES
-      ) {
-        observeSurveyLine(
-          this.userTurns,
-          Buffer.concat([view.subarray(lineStart, lineEnd), tailFragment]),
-          dataFileStart + lineStart,
+      case 'tool.ended': {
+        if (!('toolCallId' in event)) break;
+        const ended = event as Extract<LoopEmitted, { type: 'tool.ended' }>;
+        openToolCallIds.delete(ended.toolCallId);
+        endedToolIsErrorById.set(
+          ended.toolCallId,
+          'isError' in ended.outcome && typeof ended.outcome.isError === 'boolean' ? ended.outcome.isError : undefined,
         );
+        flushApprovalsFor(ended.toolCallId);
+        break;
       }
-      if (lastLine) return;
-      lineStart = lineEnd + 1;
+      case 'message.appended': {
+        if (!('message' in event)) break;
+        const appended = event as Extract<LoopEmitted, { type: 'message.appended' }>;
+        const message = appended.message;
+        if (message === undefined || message === null) break;
+        const hasEndedEntry = message.role === 'tool' && endedToolIsErrorById.has(message.toolCallId);
+        const endedToolIsError = hasEndedEntry && message.role === 'tool'
+          ? endedToolIsErrorById.get(message.toolCallId)
+          : undefined;
+        if (hasEndedEntry && message.role === 'tool') endedToolIsErrorById.delete(message.toolCallId);
+        const mapped = coreMessageToSdk(
+          message,
+          displaysByCall.size > 0 ? Object.fromEntries(displaysByCall) : undefined,
+          endedToolIsError,
+        );
+        if (mapped.role === 'tool') {
+          push({ type: 'message', message: mapped }, time);
+          if (mapped.toolCallId !== undefined) {
+            openToolCallIds.delete(mapped.toolCallId);
+            flushApprovalsFor(mapped.toolCallId);
+          }
+          flushDeferred();
+          break;
+        }
+        const withTurn =
+          mapped.role === 'user' && (appended.source === 'normal' || appended.source === 'notify')
+            ? { type: 'message' as const, message: mapped, turnId: appended.turnId }
+            : { type: 'message' as const, message: mapped };
+        const recordTime = mapped.role === 'assistant' && typeof appended.step === 'number'
+          ? (stepStartTimes.get(`${appended.turnId}:${appended.step}`) ?? time)
+          : time;
+        if (openToolCallIds.size > 0) {
+          deferred.push({ ...withTurn, time: recordTime });
+          break;
+        }
+        push(withTurn, recordTime);
+        if (mapped.role === 'assistant') {
+          const ownerIndex = records.length - 1;
+          for (const call of mapped.toolCalls) {
+            assistantIndexByCall.set(call.id, ownerIndex);
+            if (!seenCallIds.has(call.id)) {
+              seenCallIds.add(call.id);
+              if (inStep && appended.source === 'llm') openToolCallIds.add(call.id);
+            }
+            flushApprovalsFor(call.id);
+          }
+        }
+        break;
+      }
+      case 'context.settled': {
+        resetOpenState();
+        break;
+      }
+      case 'compaction.started': {
+        const instruction = (event as CompactionLifecycleFrame).instruction;
+        push({
+          type: 'compaction',
+          ...(typeof instruction === 'string' ? { instruction } : {}),
+        }, time);
+        break;
+      }
+      case 'compaction.completed': {
+        const result = (event as CompactionLifecycleFrame).result;
+        if (result !== undefined) patchLastCompaction(result as CompactionResult);
+        break;
+      }
+      case 'compaction.cancelled': {
+        patchLastCompaction('cancelled');
+        break;
+      }
+      case 'goal.create': {
+        goal = createGoalState(event);
+        push({ type: 'goal_updated', snapshot: goalSnapshotOf(goal), change: { kind: 'created' } }, time);
+        break;
+      }
+      case 'goal.update': {
+        const updated = applyGoalUpdate(goal, event);
+        if (updated === undefined) break;
+        goal = updated.state;
+        if (updated.change !== undefined) {
+          push({ type: 'goal_updated', snapshot: goalSnapshotOf(goal), change: updated.change }, time);
+        }
+        break;
+      }
+      case 'goal.clear': {
+        goal = undefined;
+        break;
+      }
+      case 'forked': {
+        if (goal === undefined) break;
+        goal = undefined;
+        pushOrDefer({
+          type: 'message',
+          message: {
+            role: 'user',
+            content: [{ type: 'text', text: `<system-reminder>\n${GOAL_FORK_CLEARED_REMINDER}\n</system-reminder>` }],
+            toolCalls: [],
+            origin: { kind: 'system_trigger', name: 'goal_fork_cleared' },
+          },
+        }, time);
+        break;
+      }
+      case 'plan_mode.enter': {
+        push({ type: 'plan_updated', enabled: true }, time);
+        break;
+      }
+      case 'plan_mode.cancel':
+      case 'plan_mode.exit': {
+        push({ type: 'plan_updated', enabled: false }, time);
+        break;
+      }
+      case 'config.update': {
+        const modelAlias = readString(event, 'modelAlias');
+        const profileName = readString(event, 'profileName');
+        const thinkingEffort = readString(event, 'thinkingEffort') ?? readString(event, 'thinkingLevel');
+        const systemPrompt = readString(event, 'systemPrompt');
+        push({
+          type: 'config_updated',
+          config: {
+            ...(modelAlias === undefined ? {} : { modelAlias }),
+            ...(profileName === undefined ? {} : { profileName }),
+            ...(thinkingEffort === undefined ? {} : { thinkingEffort }),
+            ...(systemPrompt === undefined ? {} : { systemPrompt }),
+          },
+        }, time);
+        break;
+      }
+      case 'permission.set_mode': {
+        const mode = event['mode'] as PermissionMode | undefined;
+        if (mode !== undefined) push({ type: 'permission_updated', mode }, time);
+        break;
+      }
+      case 'permission.record_approval_result': {
+        const record: PermissionApprovalResultRecord = {
+          turnId: event['turnId'] as number,
+          toolCallId: event['toolCallId'] as string,
+          toolName: event['toolName'] as string,
+          action: event['action'] as string,
+          ...(typeof event['sessionApprovalRule'] === 'string' ? { sessionApprovalRule: event['sessionApprovalRule'] } : {}),
+          result: event['result'] as PermissionApprovalResultRecord['result'],
+        };
+        if (typeof record.toolCallId !== 'string') break;
+        const entry: AgentReplayRecord = { type: 'approval_result', record, time };
+        if (seenCallIds.has(record.toolCallId)) records.push(entry);
+        else pendingApprovals.set(record.toolCallId, [...(pendingApprovals.get(record.toolCallId) ?? []), entry]);
+        break;
+      }
+      case 'turn.ended': {
+        if (!('outcome' in event)) break;
+        const ended = event as Extract<LoopEmitted, { type: 'turn.ended' }> & { readonly promptIds?: unknown };
+        inStep = false;
+        openToolCallIds.clear();
+        flushDeferred();
+        if (ended.outcome.type === 'aborted' && ended.outcome.reason === CRASHED) break;
+        if (ended.outcome.type === 'done' && ended.outcome.cause?.by === 'loop' && ended.outcome.cause.reason === 'implicit') break;
+        if (Array.isArray(ended.promptIds) && ended.promptIds.length === 0) break;
+        const error = turnErrorOf(ended.outcome);
+        push({
+          type: 'turn_ended',
+          turnId: ended.turnId,
+          reason: turnReasonOf(ended.outcome),
+          ...(error === undefined ? {} : { error }),
+        }, time);
+        break;
+      }
+      default:
+        break;
     }
   }
+
+  records.push(...deferred);
+  for (const queued of pendingApprovals.values()) records.push(...queued);
+  return records;
 }
 
-const EMPTY_BUFFER = Buffer.alloc(0);
-
-function sniffWireTypeBytes(data: Buffer): string | undefined {
-  if (!startsWithBytes(data, 0, TYPE_PREFIX)) return undefined;
-  const end = data.indexOf(0x22, TYPE_PREFIX.length);
-  return end < 0 ? undefined : data.subarray(TYPE_PREFIX.length, end).toString('utf-8');
+function readString(record: object, key: string): string | undefined {
+  const value = (record as Record<string, unknown>)[key];
+  return typeof value === 'string' ? value : undefined;
 }
 
-function decodeLine(bytes: Buffer): string {
-  const raw = bytes.toString('utf-8');
-  return raw.endsWith('\r') ? raw.slice(0, -1) : raw;
+function readNumber(record: object, key: string): number | undefined {
+  const value = (record as Record<string, unknown>)[key];
+  return typeof value === 'number' ? value : undefined;
 }
 
-function parseJsonLine(line: string, tolerate: boolean): WireRecord | undefined {
-  try {
-    const parsed: unknown = JSON.parse(line);
-    if (!isWireRecordObject(parsed)) throw new SyntaxError('Malformed wire record');
-    return parsed;
-  } catch (error) {
-    if (tolerate) return undefined;
-    throw error;
-  }
+interface FoldGoalState {
+  readonly goalId: string;
+  readonly objective: string;
+  readonly completionCriterion?: string;
+  readonly status: GoalStatus;
+  readonly turnsUsed: number;
+  readonly tokensUsed: number;
+  readonly wallClockMs: number;
+  readonly budgetLimits: GoalBudgetLimits;
+  readonly terminalReason?: string;
 }
 
-function startsWithTypePrefix(data: Buffer, start: number): boolean {
-  return startsWithBytes(data, start, TYPE_PREFIX);
+function createGoalState(event: Record<string, unknown>): FoldGoalState {
+  return {
+    goalId: event['goalId'] as string,
+    objective: event['objective'] as string,
+    ...(typeof event['completionCriterion'] === 'string' ? { completionCriterion: event['completionCriterion'] } : {}),
+    status: 'active',
+    turnsUsed: 0,
+    tokensUsed: 0,
+    wallClockMs: 0,
+    budgetLimits: (event['budgetLimits'] as GoalBudgetLimits | undefined) ?? {},
+  };
 }
 
-function hasTypePrefixAt(data: Buffer, start: number, prefixes: readonly string[]): boolean {
-  for (const prefix of prefixes) {
-    if (startsWithBytes(data, start, prefix)) return true;
-  }
-  return false;
+function applyGoalUpdate(
+  current: FoldGoalState | undefined,
+  event: Record<string, unknown>,
+): { readonly state: FoldGoalState; readonly change?: GoalChange } | undefined {
+  if (current === undefined) return undefined;
+  const status = event['status'] as GoalStatus | undefined;
+  const reason = readString(event, 'reason');
+  const objective = readString(event, 'objective');
+  const turnsUsed = readNumber(event, 'turnsUsed');
+  const tokensUsed = readNumber(event, 'tokensUsed');
+  const wallClockMs = readNumber(event, 'wallClockMs');
+  const budgetLimits = event['budgetLimits'] as GoalBudgetLimits | undefined;
+  const state: FoldGoalState = {
+    ...current,
+    ...(objective === undefined ? {} : { objective }),
+    ...(status === undefined ? {} : { status, terminalReason: status === 'active' ? undefined : reason }),
+    ...(turnsUsed === undefined ? {} : { turnsUsed }),
+    ...(tokensUsed === undefined ? {} : { tokensUsed }),
+    ...(wallClockMs === undefined ? {} : { wallClockMs }),
+    ...(budgetLimits === undefined ? {} : { budgetLimits }),
+  };
+  if (status === undefined) return { state };
+  const actor = event['actor'] as GoalActor | undefined;
+  const change: GoalChange = status === 'complete'
+    ? {
+        kind: 'completion',
+        status,
+        ...(reason === undefined ? {} : { reason }),
+        stats: {
+          turnsUsed: state.turnsUsed,
+          tokensUsed: state.tokensUsed,
+          wallClockMs: state.wallClockMs,
+        },
+        ...(actor === undefined ? {} : { actor }),
+      }
+    : {
+        kind: 'lifecycle',
+        status,
+        ...(reason === undefined ? {} : { reason }),
+        ...(actor === undefined ? {} : { actor }),
+      };
+  return { state, change };
 }
 
-function hasTypeMarker(
-  data: Buffer,
-  start: number,
-  end: number,
-  prefixes: readonly string[],
-): boolean {
-  let from = start;
-  for (;;) {
-    const hit = data.indexOf(TYPE_MARKER_BYTES, from);
-    if (hit < 0 || hit >= end) return false;
-    let valueStart = hit + TYPE_MARKER.length;
-    while (valueStart < end && isJsonWhitespace(data[valueStart])) valueStart += 1;
-    if (data[valueStart] !== 0x3a) {
-      from = hit + 1;
-      continue;
-    }
-    valueStart += 1;
-    while (valueStart < end && isJsonWhitespace(data[valueStart])) valueStart += 1;
-    if (data[valueStart] !== 0x22) {
-      from = hit + 1;
-      continue;
-    }
-    if (hasTypePrefixAt(data, valueStart + 1, prefixes)) return true;
-    from = hit + 1;
-  }
+function goalSnapshotOf(state: FoldGoalState): GoalSnapshot {
+  return {
+    goalId: state.goalId,
+    objective: state.objective,
+    ...(state.completionCriterion === undefined ? {} : { completionCriterion: state.completionCriterion }),
+    status: state.status,
+    turnsUsed: state.turnsUsed,
+    tokensUsed: state.tokensUsed,
+    wallClockMs: state.wallClockMs,
+    budget: goalBudgetReportOf(state),
+    ...(state.terminalReason === undefined ? {} : { terminalReason: state.terminalReason }),
+  };
 }
 
-function isJsonWhitespace(value: number | undefined): boolean {
-  return value === 0x20 || value === 0x09 || value === 0x0a || value === 0x0d;
+function budgetMetric(
+  used: number,
+  limit: number | undefined,
+): { readonly budget: number | null; readonly remaining: number | null; readonly reached: boolean } {
+  const budget = limit ?? null;
+  return {
+    budget,
+    remaining: budget === null ? null : Math.max(0, budget - used),
+    reached: budget !== null && used >= budget,
+  };
 }
 
-function startsWithBytes(data: Buffer, start: number, text: string): boolean {
-  for (let index = 0; index < text.length; index++) {
-    if (data[start + index] !== text.codePointAt(index)) return false;
-  }
-  return true;
+function goalBudgetReportOf(state: FoldGoalState): GoalBudgetReport {
+  const tokens = budgetMetric(state.tokensUsed, state.budgetLimits.tokenBudget);
+  const turns = budgetMetric(state.turnsUsed, state.budgetLimits.turnBudget);
+  const wallClock = budgetMetric(state.wallClockMs, state.budgetLimits.wallClockBudgetMs);
+  return {
+    tokenBudget: tokens.budget,
+    turnBudget: turns.budget,
+    wallClockBudgetMs: wallClock.budget,
+    remainingTokens: tokens.remaining,
+    remainingTurns: turns.remaining,
+    remainingWallClockMs: wallClock.remaining,
+    tokenBudgetReached: tokens.reached,
+    turnBudgetReached: turns.reached,
+    wallClockBudgetReached: wallClock.reached,
+    overBudget: tokens.reached || turns.reached || wallClock.reached,
+  };
 }

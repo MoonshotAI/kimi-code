@@ -13,6 +13,7 @@ import {
 } from '#/app/agentProfileCatalog/contribution';
 import {
   DEFAULT_REPLY_RENDERING,
+  SUBAGENT_REPLY_RENDERING,
   renderAgentProfilePrompt,
   profileCanDelegate,
   renderPromptTemplateResult,
@@ -25,6 +26,8 @@ import {
   ORGANIZATION_INSTRUCTIONS_HINT,
   renderOrganizationInstructions,
 } from '#/app/agentProfileCatalog/organizationInstructions';
+import { COMPACTION_SUMMARY_PREFIX } from '#/features/compaction/contextRecovery';
+import BASH_DESCRIPTION from '../../../src/agent/tools/os/bash/bash.md?raw';
 import NOTIFY_USER_DESCRIPTION from '../../../src/features/notify/tools/notify-user/notify-user.md?raw';
 import EXIT_PLAN_MODE_DESCRIPTION from '../../../src/features/plan/tools/exit-plan-mode/exit-plan-mode.md?raw';
 import TODO_LIST_DESCRIPTION from '../../../src/features/todo/tools/todo-list/todo-list.md?raw';
@@ -182,6 +185,68 @@ describe('renderSystemPromptResult', () => {
         'state it once, plainly and specifically.\n\nWhen you have evidence the user is wrong',
       );
     }
+  });
+});
+
+describe('subagent system prompt', () => {
+  it('tells a subagent where its final message goes and what to do after a denied call', () => {
+    const main = renderSystemPromptResult('', { replyRendering: 'GUI_RENDERING' }).text;
+    const subagent = renderSystemPromptResult(
+      'ROLE',
+      { replyRendering: 'GUI_RENDERING' },
+      { subagent: true },
+    ).text;
+
+    expect(main).toContain('GUI_RENDERING');
+    expect(main).toContain('adjust your approach, or ask what the user prefers. Never retry');
+    expect(subagent).toContain(SUBAGENT_REPLY_RENDERING);
+    expect(subagent).not.toContain('GUI_RENDERING');
+    expect(subagent).not.toContain(DEFAULT_REPLY_RENDERING);
+    expect(subagent).toContain(
+      'adjust your approach, or report the denial in your final message. Never retry',
+    );
+    expect(subagent).not.toContain('ask what the user prefers');
+    expect(subagent).not.toMatch(/\$\{[A-Za-z_][A-Za-z0-9_]*\}/);
+  });
+
+  it('changes nothing else in the prompt a subagent receives', () => {
+    const asMain = renderSystemPromptResult('ROLE', {}).text;
+    const asSubagent = renderSystemPromptResult('ROLE', {}, { subagent: true }).text;
+
+    expect(
+      asSubagent
+        .replace(SUBAGENT_REPLY_RENDERING, DEFAULT_REPLY_RENDERING)
+        .replace('report the denial in your final message', 'ask what the user prefers'),
+    ).toBe(asMain);
+  });
+});
+
+describe('context management guidance', () => {
+  it('keeps the note that compaction happens in the system prompt and the handling rules in the summary prefix', () => {
+    const text = renderSystemPromptResult('', {}).text;
+
+    expect(text).toContain('the system compacts the older part automatically near the context limit');
+    expect(text).not.toContain('Re-establish transient state');
+    expect(text).not.toContain('follow the newer message');
+    expect(COMPACTION_SUMMARY_PREFIX).toContain('Do not redo work it reports as done');
+    expect(COMPACTION_SUMMARY_PREFIX).toContain('do not re-ask for information it contains');
+    expect(COMPACTION_SUMMARY_PREFIX).toContain(
+      'Re-establish transient state (open files, command statuses, background work) with your tools',
+    );
+    expect(COMPACTION_SUMMARY_PREFIX).toContain(
+      'Where a kept message is newer than the summary, follow the newer message.',
+    );
+  });
+
+  it('keeps the summary prefix on one line so clients can strip it', () => {
+    expect(COMPACTION_SUMMARY_PREFIX).not.toContain('\n');
+  });
+});
+
+describe('Bash tool description', () => {
+  it('does not offer the tool for interactive commands it then forbids', () => {
+    expect(BASH_DESCRIPTION).toContain('Do not run interactive commands');
+    expect(BASH_DESCRIPTION.match(/interactive/g)).toHaveLength(1);
   });
 });
 

@@ -385,19 +385,23 @@ export function scanToolDeclarations(
 }
 
 function partPassthrough(part: ContentPart): PassthroughFields | undefined {
+  if (part === null || typeof part !== 'object') return undefined;
   return part.type === 'text' || part.type === 'think' ? part.passthrough : undefined;
 }
 
 export function isVacuousContentPart(part: ContentPart): boolean {
+  if (part === null || typeof part !== 'object') return false;
   if (hasPassthrough(partPassthrough(part))) return false;
   switch (part.type) {
     case 'text':
-      return part.meta?.['thought_signature_b64'] === undefined && part.text.trim().length === 0;
+      return part.meta?.['thought_signature_b64'] === undefined && typeof part.text === 'string' && part.text.trim().length === 0;
     case 'think':
-      return part.encrypted === undefined && part.hidden !== true && part.think.trim().length === 0;
+      return part.encrypted === undefined && part.hidden !== true && typeof part.think === 'string' && part.think.trim().length === 0;
     case 'image_url':
     case 'audio_url':
     case 'video_url':
+      return false;
+    default:
       return false;
   }
 }

@@ -14,7 +14,7 @@ import {
   useSessionActivity,
 } from '../../client/composables';
 import { configStore } from '../../client/stores';
-import { ContextRing, Icon, Menu } from '../../ui';
+import { ContextRing, ensurePointerTracking, Icon, isPointerAtRest, Menu } from '../../ui';
 import BottomSheet from '../dialogs/BottomSheet.vue';
 import { resolveContextUsageParts } from './ContextComposition.vue';
 import ContextSummaryBody, { resolveCompactPhase } from './ContextSummaryBody.vue';
@@ -43,6 +43,7 @@ const compactPhase = computed(() => resolveCompactPhase(compaction.value, pendin
 
 const ctxCardOpen = ref(false);
 const ctxCardPinned = ref(false);
+ensurePointerTracking();
 let ctxHoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
 const ctxBtnRef = ref<HTMLElement | null>(null);
 const ctxCardRef = ref<InstanceType<typeof Menu> | null>(null);
@@ -128,7 +129,8 @@ function onCtxTriggerPointerEnter(event: PointerEvent): void {
   if (event.pointerType !== 'mouse') return;
   clearCtxHoverCloseTimer();
   if (props.otherMenuOpen) return;
-  if (!ctxCardOpen.value) openCtxCard(false);
+  // The ring can appear under a resting mouse, for example where the user just clicked an approval button.
+  if (!ctxCardOpen.value && !isPointerAtRest(event)) openCtxCard(false);
 }
 
 function onCtxCardPointerEnter(event: PointerEvent): void {

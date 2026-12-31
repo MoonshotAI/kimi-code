@@ -8,7 +8,7 @@ import { useSessionMentions, useSidebarTabs } from '../../../core/composables';
 import { hasDesktopBridge } from '../../../core/lib';
 import { track } from '../../../lib/track';
 import { Switch, Tooltip } from '../../../ui';
-import { SettingsRow, SettingsSection } from '../ui';
+import { BlockState, SettingsRow, SettingsSection } from '../ui';
 
 const props = defineProps<{
   config?: AppConfig | null;
@@ -210,7 +210,7 @@ const groups = computed(() => [
       },
     ] satisfies LabFeatureRow[],
   },
-].filter((group) => group.rows.length > 0));
+].filter((group) => group.id === 'beta' || group.rows.length > 0));
 </script>
 
 <template>
@@ -236,6 +236,12 @@ const groups = computed(() => [
           </div>
         </Tooltip>
       </template>
+      <BlockState
+        v-if="group.id === 'beta' && group.rows.length === 0"
+        status="empty"
+        inline
+        :title="t('settings.lab.betaEmpty')"
+      />
       <SettingsRow
         v-for="row in group.rows"
         :key="row.id"

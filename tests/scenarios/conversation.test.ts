@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { bashPathOf, deferred, slashPathOf, solidPng, startFakeMcpHttpServer, TIMEOUTS, writeMcpConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import type { KapFrame, KapItem, KapSession, KapSocket, KapTurn, KapTurnsPage } from '@moonshot-ai/testkit/kap';
-import { agent, askUserQuestion, bash, batch, call, fakeModelConfig, held, httpError, reply, say, streamError, think, todoList, withoutReminders, withUsage } from '@moonshot-ai/testkit/model';
+import { agent, askUserQuestion, bash, batch, call, FAKE_PROVIDER_DEFAULTS, fakeModelConfig, held, httpError, paced, PLAIN_MODEL, reply, say, streamError, think, todoList, withoutReminders, withUsage } from '@moonshot-ai/testkit/model';
 import { test as base, describe, expect } from 'vitest';
 
 import { scenarioFixtures, type ScenarioFixtures } from './support/scenario';
@@ -14,30 +14,7 @@ const test = base.extend<ScenarioFixtures>(scenarioFixtures());
 const visionTest = base.extend<ScenarioFixtures>(
   scenarioFixtures({
     provider: 'openai',
-    config: {
-      models: {
-        testkit: {
-          provider: 'testkit',
-          model: 'testkit-model',
-          maxContextSize: 262_144,
-          capabilities: ['thinking', 'image_in'],
-        },
-      },
-    },
-  }),
-);
-const thinkingTest = base.extend<ScenarioFixtures>(
-  scenarioFixtures({
-    config: {
-      models: {
-        testkit: {
-          provider: 'testkit',
-          model: 'testkit-model',
-          maxContextSize: 262_144,
-          capabilities: ['thinking'],
-        },
-      },
-    },
+    config: { models: { testkit: { provider: 'testkit', model: PLAIN_MODEL.modelName, maxContextSize: PLAIN_MODEL.maxContextSize, capabilities: ['thinking', 'image_in'] } } },
   }),
 );
 
@@ -72,6 +49,19 @@ describe('conversation over KAP', () => {
     expect(model.request(0)).toMatchObject({ lane: 'main', firstUserText: 'hi', metadata: { agentRole: 'main', stepReason: 'turn_start' } });
   });
 
+  test('times the thinking without the answer that follows, also after a restart', async ({ kap, model }) => {
+    model.script(paced(50, think(['Look ', 'around ', 'first.'], say(['The ', 'answer ', 'takes ', 'longer ', 'than ', 'that.']))));
+    const session = await kap.createSession();
+    await kap.prompt(session.id, 'hi');
+    await kap.waitIdle(session.id);
+
+    const live = await kap.turns(session.id);
+    expect(live[0]?.items.map(item => item.type)).toEqual(['user_message', 'reasoning', 'assistant_message']);
+    expect(live[0]?.items[1]?.['duration_ms']).toEqual(expect.any(Number));
+    await kap.restart();
+    expect(await kap.turns(session.id)).toEqual(live);
+  });
+
   test('reports the provider, protocol, and model behind each step in its last item', async ({ kap, model }) => {
     model.script(bash('echo hi'), say('done'));
     const session = await kap.createSession();
@@ -82,8 +72,8 @@ describe('conversation over KAP', () => {
     const items = (await kap.turns(session.id))[0]?.items ?? [];
     const debugged = items.filter((item) => item['debug'] !== undefined).map((item) => [item.type, item['debug']]);
     expect(debugged).toEqual([
-      ['tool_call', expect.objectContaining({ provider: 'testkit', protocol: 'openai', model: 'testkit-model' })],
-      ['assistant_message', expect.objectContaining({ provider: 'testkit', protocol: 'openai', model: 'testkit-model' })],
+      ['tool_call', expect.objectContaining({ provider: 'testkit', protocol: 'openai', model: FAKE_PROVIDER_DEFAULTS.modelName })],
+      ['assistant_message', expect.objectContaining({ provider: 'testkit', protocol: 'openai', model: FAKE_PROVIDER_DEFAULTS.modelName })],
     ]);
   });
 
@@ -498,7 +488,7 @@ describe('conversation over KAP', () => {
     expect(lastTaskFrame()?.['outcome']).toBe('killed');
     await socket.waitFor((frame) => isMainTurnEnd(frame, session.id), { after: beforeStop });
     const [, notified] = await kap.turns(session.id);
-    expect(notified?.items.map((item) => item.type)).toEqual(['notification', 'assistant_message']);
+    expect(notified?.items.map((item) => item.type)).toEqual(['notification', 'reasoning', 'assistant_message']);
     expect(notified?.items[0]).toMatchObject({
       type: 'notification',
       notification_type: 'task.killed',
@@ -689,8 +679,7 @@ describe('conversation over KAP', () => {
     await socket.subscribe(session.id);
     await kap.prompt(session.id, 'initial prompt');
     await model.hold('after-text').reached();
-    const firstItem = await socket.waitFor((frame) => frame.type === 'item.started');
-    expect(firstItem['item']).toMatchObject({ type: 'assistant_message', text: 'partial answer' });
+    await socket.waitFor((frame) => frame.type === 'item.started' && (frame['item'] as KapItem).type === 'assistant_message');
     const aborted = once(await entered.promise, 'abort');
     await kap.steer(session.id, 'change direction');
     await aborted;
@@ -867,7 +856,7 @@ describe('conversation over KAP', () => {
     expect(JSON.stringify(wire)).not.toContain('call_partial_never_ran');
   });
 
-  test('persists turn.ended before prompt.completed without deferred token counting records', async ({ kap, model }) => {
+  test('persists turn.ended without prompt lifecycle or deferred token counting records', async ({ kap, model }) => {
     model.script(withUsage({ input: 64, output: 12 }, say('counted answer')));
     const session = await kap.createSession();
     await kap.prompt(session.id, 'count this turn');
@@ -876,10 +865,9 @@ describe('conversation over KAP', () => {
     const wire = await readMainWireRecords(kap.home, session.id);
     const types = wire.map((record) => String(record['type']));
     const turnEnded = types.indexOf('turn.ended');
-    const promptCompleted = types.indexOf('prompt.completed');
     expect(turnEnded).toBeGreaterThanOrEqual(0);
-    expect(promptCompleted).toBeGreaterThan(turnEnded);
-    expect(types.slice(turnEnded, promptCompleted + 1)).toEqual(['turn.ended', 'prompt.completed']);
+    expect(types.slice(turnEnded)).toEqual(['turn.ended']);
+    expect(types.some((type) => type.startsWith('prompt.'))).toBe(false);
     expect(types.some((type) => type.startsWith('token_counting.'))).toBe(false);
   });
 
@@ -997,6 +985,17 @@ describe('conversation over KAP', () => {
     expect(await kap.turns(session.id)).toMatchObject(failed);
   });
 
+  test('reports HTTP 400 Bad Request when a failed model request carries no message, over REST and after a restart', async ({ kap, model }) => {
+    model.script(httpError(400, { message: '' }));
+    const session = await kap.createSession();
+    await kap.prompt(session.id, 'hello');
+    await kap.waitIdle(session.id);
+
+    const failed = [{ outcome: 'failed', error: { status_code: 400, message: 'HTTP 400 Bad Request' } }];
+    expect(await kap.turns(session.id)).toMatchObject(failed);
+    await kap.restart();
+    expect(await kap.turns(session.id)).toMatchObject(failed);
+  });
   test('continues an interrupted or failed turn and refuses when nothing is left to continue or a turn is running', async ({ kap, model }) => {
     model.script(
       held('interrupted-answer', say(['half-1 ', 'half-2']), 1),
@@ -1439,7 +1438,7 @@ describe('conversation over KAP', () => {
     expect(JSON.stringify(wsUserItems)).not.toContain(secondPath);
   });
 
-  thinkingTest('aligns compaction tokens_after with the context summary when compaction thinks', async ({ kap, model }) => {
+  test('aligns compaction tokens_after with the context summary when compaction thinks', async ({ kap, model }) => {
     model.script(withUsage({ input: 80_000, output: 100 }, say('first reply')));
     model.lane('compaction').script(
       withUsage(

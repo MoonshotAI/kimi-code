@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { createGitRepository, fakeMcpServer, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
-import { agent, bash, call, exitPlanMode, fakeModelConfig, held, say, write, writePlan, type ModelRequest } from '@moonshot-ai/testkit/model';
+import { agent, bash, call, exitPlanMode, fakeModelConfig, held, say, selectTools, write, writePlan, type ModelRequest } from '@moonshot-ai/testkit/model';
 import { KapProcess } from '@moonshot-ai/testkit/kap';
 import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base, vi } from 'vitest';
@@ -217,7 +217,7 @@ test('KIMI_CODE_SWARM=1 lets kimi -p run agent swarms', { timeout: TIMEOUTS.serv
 });
 
 test('kimi -p uses the MCP servers of an untrusted project when require_trust is off', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {
-  model.script(call('mcp__tickets__next', {}), say('Done'));
+  model.script(selectTools('mcp__tickets__next'), call('mcp__tickets__next', {}), say('Done'));
   const tickets = fakeMcpServer('tickets', { tools: [{ name: 'next', description: 'Next ticket', reply: { text: 'TICKET-7' } }] });
   await mkdir(join(testHome.workspace, '.kimi-code'));
   await writeFile(join(testHome.workspace, '.kimi-code', 'mcp.json'), JSON.stringify({ mcpServers: { tickets } }));
@@ -227,7 +227,7 @@ test('kimi -p uses the MCP servers of an untrusted project when require_trust is
   const run = startPrint('What is next?');
   await run.done;
 
-  expect(model.requests('main')[1]?.texts('tool').join('\n')).toContain('TICKET-7');
+  expect(model.requests('main')[2]?.texts('tool').join('\n')).toContain('TICKET-7');
   expect(run.stderr.text()).not.toContain('not trusted');
 });
 

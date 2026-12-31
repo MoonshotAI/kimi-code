@@ -1,7 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 
 import {
-  CoreLoopEvent,
+  AgentLoopEvent,
   IAgentCronService,
   IAgentFileHistoryService,
   IAgentGoalService,
@@ -45,16 +46,22 @@ import {
   resolveKimiHome,
   resolvePrintBackgroundMode,
   setClampedTimeout,
-  subscribeLegacyTurnEvents,
   type Error2,
   type Event2,
   type IAgentScopeHandle,
   type ISessionScopeHandle,
   type LoopRunResult,
   type PrintBackgroundMode,
-  type ProjectedTurnEvent,
   type ServicesAccessor,
 } from '@moonshot-ai/agent-core-v2';
+import {
+  retryErrorFields,
+  toKimiErrorPayload,
+  turnOutcomeReason,
+  turnStartingBlockedError,
+  type LoopEmitted,
+  type TurnEndReason,
+} from '@moonshot-ai/kimi-code-sdk/v2-host';
 import {
   createKimiDeviceId,
   KIMI_CODE_PROVIDER_NAME,
@@ -636,19 +643,10 @@ async function runNativeTurn(
   const toolStatuses = new Map<string, string>();
   const bus = agent.accessor.get(IEventBus);
   const loop = agent.accessor.get(IAgentLoopService);
-  const projectedSubscription = subscribeLegacyTurnEvents(bus, {
-    agentId: agent.id,
-    isTurnEnding: () => loop.snapshot().turn?.ending === true,
-    snapshot: () => loop.snapshot(),
-    onEvent: (event) => {
-      dispatchProjectedPrintEvent(writer, event);
-      if (event.type === 'turn.ended') turnEndings.push(event);
-    },
-  });
   const subscription = bus.subscribe((event: Event2<any>) => {
     dispatchNativeEvent(writer, event, stderr, toolStatuses);
   });
-  let promptId: string | undefined;
+  const promptId = randomUUID();
   let turnId: number | undefined;
   let sawOutputStep = false;
   let finishTurnOutcome!: (outcome: LoopRunResult) => void;
@@ -657,11 +655,19 @@ async function runNativeTurn(
     finishTurnOutcome = resolve;
     failTurnOutcome = reject;
   });
-  const promptSubscription = bus.subscribe(CoreLoopEvent, (envelope) => {
-    if (envelope.agentId !== agent.id || promptId === undefined) return;
+  const promptSubscription = bus.subscribe(AgentLoopEvent, (envelope) => {
+    if (envelope.agentId !== agent.id) return;
     const { event } = envelope;
+    dispatchCanonicalLoopPrintEvent(writer, event);
+    if (event.type === 'turn.ended' && shouldRecordPrintTurnEnding(envelope)) {
+      turnEndings.push(toPrintTurnEnding(event));
+    }
     if (event.type === 'turn.started') {
-      if (event.promptId === promptId || event.promptIds.includes(promptId)) turnId = event.turnId;
+      if (event.promptIds.includes(promptId)) turnId = event.turnId;
+      return;
+    }
+    if (event.type === 'message.appended' && (event.source === 'normal' || event.source === 'notify')) {
+      if (event.promptId === promptId && turnId === undefined) turnId = event.turnId;
       return;
     }
     if (event.type === 'step.started' && turnId !== undefined && event.turnId === turnId) {
@@ -671,8 +677,19 @@ async function runNativeTurn(
     if (event.type === 'turn.ended') {
       const mine = turnId !== undefined
         ? event.turnId === turnId
-        : event.promptId === promptId || event.promptIds.includes(promptId);
+        : (envelope.turn?.promptIds.includes(promptId) ?? false);
       if (!mine) return;
+      if (
+        event.turnId === turnId &&
+        envelope.turn !== undefined &&
+        !envelope.turn.gatePassed &&
+        !envelope.turn.startBlocked &&
+        !envelope.turn.promptIds.includes(promptId) &&
+        loop.promptSnapshot(promptId)?.state === 'pending'
+      ) {
+        turnId = undefined;
+        return;
+      }
       if (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') {
         failTurnOutcome(new Error(
           event.outcome.cause.reason === 'blocked'
@@ -693,7 +710,7 @@ async function runNativeTurn(
         finishTurnOutcome({
           type: 'failed',
           steps: 0,
-          error: envelope.committed?.error ?? event.outcome.error,
+          error: toKimiErrorPayload(event.outcome.error ?? new Error('Turn failed')),
         });
       } else {
         finishTurnOutcome({
@@ -704,17 +721,17 @@ async function runNativeTurn(
       }
       return;
     }
-    if (event.type === 'prompt.canceled' && event.canceled && turnId === undefined && event.promptId === promptId) {
+    if (event.type === 'prompt.canceled' && event.canceled && !sawOutputStep && event.promptId === promptId) {
       finishTurnOutcome({ type: 'cancelled', steps: 0, reason: undefined });
     }
   });
   try {
     await loop.ready();
-    ({ id: promptId } = loop.submit({
+    loop.submit({
       role: 'user',
       content: [{ type: 'text', text: prompt }],
-      attributes: { origin: { kind: 'user' } },
-    }));
+      attributes: { promptId, origin: { kind: 'user' } },
+    });
     const result = await turnOutcome;
 
     writer.flushAssistant();
@@ -768,7 +785,6 @@ async function runNativeTurn(
     throw error instanceof Error ? error : new Error(String(error));
   } finally {
     promptSubscription.dispose();
-    projectedSubscription.dispose();
     subscription.dispose();
   }
 }
@@ -855,32 +871,83 @@ async function runNativeGoalTurn(
   }
 }
 
-function dispatchProjectedPrintEvent(writer: PromptTurnWriter, event: ProjectedTurnEvent): void {
+function dispatchCanonicalLoopPrintEvent(writer: PromptTurnWriter, event: LoopEmitted): void {
   switch (event.type) {
-    case 'turn.step.started':
-    case 'turn.step.interrupted':
+    case 'step.started':
       writer.flushAssistant();
       return;
-    case 'turn.step.retrying':
+    case 'step.ended':
+      if (event.outcome.type !== 'done' || event.outcome.cause?.reason === 'steered') {
+        writer.flushAssistant();
+      }
+      return;
+    case 'llm.retry':
       writer.discardAssistant();
-      writer.writeRetrying(event);
+      writer.flushAssistant();
+      if (event.reason !== 'recovery') {
+        writer.writeRetrying({ ...event, ...retryErrorFields(event.error) });
+      }
       return;
-    case 'assistant.delta':
-      writer.writeAssistantDelta(event.delta);
+    case 'llm.delta.part': {
+      const { part } = event;
+      if (part.type === 'text') {
+        writer.writeAssistantDelta(part.text);
+      } else if (part.type === 'think') {
+        if (part.hidden !== true) writer.writeThinkingDelta(part.think);
+      } else if (part.type === 'function') {
+        writer.writeToolCallDelta(part.id, part.name, part.arguments ?? undefined);
+      } else if (part.type === 'tool_call_part' && part.toolCallId !== undefined) {
+        writer.writeToolCallDelta(part.toolCallId, undefined, part.argumentsPart ?? undefined);
+      }
       return;
-    case 'thinking.delta':
-      writer.writeThinkingDelta(event.delta);
-      return;
-    case 'tool.call.delta':
-      writer.writeToolCallDelta(event.toolCallId, event.name, event.argumentsPart);
-      return;
-    case 'turn.prompt':
-    case 'turn.started':
+    }
+    case 'context.rejected':
+    case 'context.settled':
+    case 'hook.failed':
+    case 'llm.delta.finish':
+    case 'llm.delta.message_id':
+    case 'llm.delta.request_id':
+    case 'llm.delta.response_header':
+    case 'llm.delta.timing':
+    case 'llm.delta.tool_call_end':
+    case 'llm.delta.usage':
+    case 'llm.ended':
+    case 'llm.notice':
+    case 'llm.requested':
+    case 'llm.started':
+    case 'message.appended':
+    case 'prompt.canceled':
+    case 'prompt.notified':
+    case 'prompt.reminded':
+    case 'prompt.steered':
+    case 'prompt.submitted':
+    case 'system_prompt.settled':
+    case 'tool.async_ended':
+    case 'tool.delta':
+    case 'tool.ended':
+    case 'tool.started':
+    case 'tools.settled':
     case 'turn.ended':
-    case 'turn.step.completed':
-    case 'turn.step.stream_reset':
+    case 'turn.resumed':
+    case 'turn.started':
       return;
   }
+}
+
+function toPrintTurnEnding(event: Extract<LoopEmitted, { type: 'turn.ended' }>): PrintTurnEnding {
+  const { outcome } = event;
+  const reason = turnOutcomeReason(outcome);
+  const failure = outcome.type === 'failed'
+    ? (outcome.error ?? new Error('Turn failed'))
+    : outcome.type === 'blocked'
+      ? turnStartingBlockedError(outcome.cause)
+      : undefined;
+  return {
+    type: 'turn.ended',
+    turnId: event.turnId,
+    reason,
+    ...(failure === undefined ? {} : { error: toKimiErrorPayload(failure) }),
+  };
 }
 
 function dispatchNativeEvent(
@@ -934,7 +1001,19 @@ function dispatchNativeEvent(
   }
 }
 
-export type PrintTurnEnding = Extract<ProjectedTurnEvent, { type: 'turn.ended' }>;
+export interface PrintTurnEnding {
+  readonly type: 'turn.ended';
+  readonly turnId: number;
+  readonly reason: TurnEndReason;
+  readonly error?: { readonly code: string; readonly message: string };
+}
+
+export function shouldRecordPrintTurnEnding(
+  envelope: Pick<AgentLoopEvent, 'event' | 'turn'>,
+): envelope is Pick<AgentLoopEvent, 'turn'> & { readonly event: Extract<LoopEmitted, { type: 'turn.ended' }> } {
+  if (envelope.event.type !== 'turn.ended') return false;
+  return envelope.turn === undefined || envelope.turn.startBlocked || envelope.turn.gatePassed;
+}
 
 export interface PrintTurnEndings {
   next(remainingMs: number, skipTurnId: number): Promise<PrintTurnEnding | null>;

@@ -1,6 +1,6 @@
 import { Error2, ErrorCodes } from '#/errors';
 import { FILE_HISTORY_RECORD_PREFIX } from '#/features/fileHistory/fileHistoryOps';
-import { matchWireTurnInputRecords } from '#/agent/replayBuilder/fold';
+import { matchWireTurnInputRecords } from '#/wire/turnInput';
 import { promptMetadataTextOf } from '#/session/sessionMetadata/promptMetadataSource';
 import { normalizeLegacyTurnSteerRecords } from '#/wire/human';
 import type { WireRecord } from '#/wire/record';

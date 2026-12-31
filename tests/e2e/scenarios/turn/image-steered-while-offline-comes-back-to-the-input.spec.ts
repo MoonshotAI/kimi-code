@@ -20,7 +20,6 @@ scenario(
     onlyOn: ['web'],
     reason: 'Only the page reaches its running turn over a network that can drop.',
     workspace: { 'shots/dot.png': DOT },
-    provider: { capabilities: ['image_in'] },
   },
   async ({ product, model }) => {
     const addition = 'Use this picture on the cover.';

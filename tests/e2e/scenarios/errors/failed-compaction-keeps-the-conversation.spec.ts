@@ -2,13 +2,13 @@ import { httpError, say, withUsage } from '@moonshot-ai/testkit/model';
 
 import { expect, scenario } from '../../support/scenario';
 
-const TOO_LONG = httpError(400, { type: 'invalid_request_error', message: 'Invalid request: Your request exceeded model token limit: 262144 (requested: 270312)' });
+const TOO_LONG = httpError(400, { type: 'invalid_request_error', message: 'Invalid request: Your request exceeded model token limit: 1048576 (requested: 1056744)' });
 
 scenario('says why the context could not be compacted, keeps the conversation, and answers once compacting works again', {}, async ({ product, model }) => {
   const reason = 'Account balance is insufficient. Please recharge your account.';
   const summary = 'The harbour visit is planned for Friday.';
   const [unanswered, last] = ['What should I pack?', 'And which shoes?'];
-  model.script(withUsage({ input: 180_000, output: 10 }, say('Friday suits the harbour visit.')), TOO_LONG, say('Pack a raincoat and boots.'));
+  model.script(withUsage({ input: 880_000, output: 10 }, say('Friday suits the harbour visit.')), TOO_LONG, say('Pack a raincoat and boots.'));
   model.lane('compaction').script(httpError(429, { type: 'exceeded_current_quota_error', message: reason }), say(summary));
 
   await product.send('Which day suits the harbour visit?');

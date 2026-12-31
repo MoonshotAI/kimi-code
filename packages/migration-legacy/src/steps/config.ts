@@ -20,7 +20,7 @@ import '@moonshot-ai/agent-core-v2/features/mcp/app/mcpConfig/configSection';
 import '@moonshot-ai/agent-core-v2/features/web/config/configSection';
 import '@moonshot-ai/agent-core-v2/features/skill/catalog/configSection';
 import '@moonshot-ai/agent-core-v2/persistence/configSection';
-import '@moonshot-ai/agent-core-v2/agent/media/configSection';
+import '@moonshot-ai/agent-core-v2/features/media/configSection';
 import '@moonshot-ai/agent-core-v2/agent/permissionRules/configSection';
 import '@moonshot-ai/agent-core-v2/features/tokenCounting/agent/configSection';
 import '@moonshot-ai/agent-core-v2/agent/toolPolicy/configSection';
@@ -40,6 +40,7 @@ import '@moonshot-ai/agent-core-v2/features/subagent/session/configSection';
 import '@moonshot-ai/agent-core-v2/features/autoReview/configSection';
 import '@moonshot-ai/agent-core-v2/features/promptPrediction/configSection';
 import '@moonshot-ai/agent-core-v2/app/modelSystemPrompt/configSection';
+import '@moonshot-ai/agent-core-v2/features/browserPolicy/configSection';
 
 import { atomicWrite } from '../atomic-write.js';
 import { DEFAULT_CONFIG_FILE_TEXT, isTuiStubOrMissing } from '../stub-detect.js';

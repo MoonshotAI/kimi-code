@@ -1,3 +1,4 @@
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
@@ -14,7 +15,7 @@ import {
   type ChangeNotifierSnapshotState,
 } from '#/agent/changeNotifier/changeNotifierOps';
 import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
-import { ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/contextEvents';
+import { ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/contextFoldEvents';
 import type { FoldContext } from '#/state/state';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -36,9 +37,6 @@ function sha256(text: string): string {
 
 const contextFold: FoldContext = {
   silent: false,
-  checkpoint() {},
-  clearCheckpoints() {},
-  undoToCheckpoint() {},
   emit() {},
 };
 
@@ -227,7 +225,10 @@ describe('AgentChangeNotifierService (retired injections, belief sync, and wire 
 function reminderTextsByVariant(ctx: TestAgentContext, variant: string): string[] {
   return ctx
     .get(IAgentLoopService)
-    .history()
-    .filter((m) => m.origin?.kind === 'injection' && m.origin.variant === variant)
+    .messages()
+    .filter((m) => {
+              const origin = m.attributes?.origin;
+              return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === variant;
+            })
     .map((m) => m.content.map((part) => (part.type === 'text' ? part.text : '')).join(''));
 }

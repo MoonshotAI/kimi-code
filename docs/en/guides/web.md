@@ -43,14 +43,6 @@ The `#token=` fragment is the access credential — don't share it. Stop the ser
 | `--no-open` | Don't open the browser when ready |
 | `--log-level <level>` | Enable server logs at the given level; off by default |
 
-### Send the first message in a new session
-
-Press Enter to see your question right away. You can draft the next message while the conversation starts. Press Enter again when the send button becomes available to send the next message.
-
-If the first message fails, Kimi Code puts it back in the empty input. If you have already started another draft, Kimi Code keeps both. Finish or save the current draft, then select **Restore** with the input empty. If delivery is unconfirmed, check the conversation before sending again.
-
-After a refresh, return to the new conversation screen for the same project or reopen the conversation in the same tab to find unsent messages. If your browser restricts storage, copy your drafts before reloading.
-
 ### Common slash commands
 
 | Slash command | Description |

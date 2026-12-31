@@ -6,6 +6,7 @@ import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
 import { ToolAccesses } from '#/tool/toolContract';
 import { ToolOutputAccumulator } from '#/tool/output-accumulator';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { ErrorCodes, isError2 } from '#/errors';
 import { IWebSearchProviderService } from '#/features/web/app/webSearch/webSearch';
 
 import {
@@ -32,6 +33,7 @@ export class WebSearchTool implements IWebSearchTool {
       type: 'execute',
       prepared: {
         accesses: ToolAccesses.none(),
+        concurrencySafe: true,
         description: `Searching: ${preview}`,
         display: { kind: 'search', query: args.query },
         approvalRule: literalRulePattern(this.name, args.query),
@@ -44,13 +46,13 @@ export class WebSearchTool implements IWebSearchTool {
     ctx: ToolExecuteContext<WebSearchInput, AgentToolContext, AgentToolFields, AgentToolPrepared>,
   ): Promise<ToolReturn> {
     const { args, call, signal } = ctx;
-    const provider = this.providerService.getWebSearchProvider(this.loop.getModel());
-    if (provider === undefined) {
-      return failedToolReturn(
-        'Web search is no longer configured; the provider was removed after this session started.',
-      );
-    }
     try {
+      const provider = this.providerService.getWebSearchProvider(this.loop.getModel());
+      if (provider === undefined) {
+        return failedToolReturn(
+          'Web search is no longer configured; the provider was removed after this session started.',
+        );
+      }
       const results = await provider.search(args.query, { toolCallId: call.id, signal });
       const builder = new ToolOutputAccumulator();
 
@@ -59,16 +61,17 @@ export class WebSearchTool implements IWebSearchTool {
         return builder.toToolReturn(ctx);
       }
 
+      const singleLine = (value: string): string => value.replace(/\s+/g, ' ').trim();
       let first = true;
       for (const result of results) {
         if (!first) builder.write('---\n\n');
         first = false;
 
-        builder.write(`Title: ${result.title}\n`);
-        if (result.siteName) builder.write(`Site: ${result.siteName}\n`);
-        if (result.date) builder.write(`Date: ${result.date}\n`);
-        builder.write(`URL: ${result.url}\n`);
-        builder.write(`Snippet: ${result.snippet}\n\n`);
+        builder.write(`Title: ${singleLine(result.title)}\n`);
+        if (result.siteName) builder.write(`Site: ${singleLine(result.siteName)}\n`);
+        if (result.date) builder.write(`Date: ${singleLine(result.date)}\n`);
+        builder.write(`URL: ${singleLine(result.url)}\n`);
+        builder.write(`Snippet: ${singleLine(result.snippet)}\n\n`);
       }
 
       builder.write(
@@ -86,23 +89,28 @@ export class WebSearchTool implements IWebSearchTool {
 function classifySearchError(error: unknown): string {
   const name = error instanceof Error ? error.name : '';
   const message = error instanceof Error ? error.message : String(error);
-  const lower = message.toLowerCase();
 
-  if (name === 'AbortError' || lower.includes('abort')) {
-    return `Search cancelled: ${message}`;
+  if (name === 'AbortError') return `Search cancelled: ${message}`;
+  if (name === 'TimeoutError') return `Search timed out: ${message}`;
+  if (isError2(error)) {
+    if (error.code === ErrorCodes.CONFIG_INVALID) return `Search failed (configuration): ${message}`;
+    if (error.code.startsWith('auth.')) return `Search failed (authentication): ${message}`;
+    const errorType = error.details?.['errorType'];
+    if (errorType === 'websearch_audit_failed') return `Search failed (safety review): ${message}`;
+    if (errorType === 'permission_denied_error') return `Search failed (plan permission): ${message}`;
+    if (errorType === 'exceeded_current_quota_error') return `Search failed (quota exhausted): ${message}`;
+    if (errorType === 'rate_limit_reached_error') return `Search failed (rate limit): ${message}`;
+    if (errorType === 'websearch_invalid_argument' || errorType === 'invalid_request_error') {
+      return `Search failed (invalid request): ${message}`;
+    }
+    if (errorType === 'invalid_authentication_error') return `Search failed (authentication): ${message}`;
+    const status = error.details?.['status'];
+    if (status === 401 || status === 403) return `Search failed (authentication): ${message}`;
+    if (status === 429) return `Search failed (rate limit): ${message}`;
+    if (typeof status === 'number' && status >= 500) return `Search failed (server): ${message}`;
+    if (typeof status === 'number') return `Search failed (HTTP): ${message}`;
   }
-  if (name === 'TimeoutError' || lower.includes('timed out') || lower.includes('timeout')) {
-    return `Search timed out: ${message}`;
-  }
-  if (lower.includes('401') || lower.includes('unauthorized') || lower.includes('auth')) {
-    return `Search failed (authentication): ${message}`;
-  }
-  if (
-    lower.includes('http ') ||
-    lower.includes('network') ||
-    lower.includes('fetch') ||
-    name === 'TypeError'
-  ) {
+  if (/\b(?:fetch failed|failed to fetch|network error|ECONNREFUSED|ENOTFOUND)\b/i.test(message)) {
     return `Search failed (network): ${message}`;
   }
   return `Search failed: ${message}`;

@@ -1,3 +1,4 @@
+import { dataUrl, solidPng } from '@moonshot-ai/testkit/fixtures';
 import { call, httpError, networkError, rawResponse, say, withResponseId, withUsage, type ViewMessage } from '@moonshot-ai/testkit/model';
 import type {
   Message,
@@ -11,7 +12,7 @@ import type { AgentLLMRequestSource } from '#/features/usage/agent/usage';
 import type { LlmOutcome, LlmRunEvent } from '@moonshot-ai/core/llm/response';
 import { errorFromLlmMessage } from '#/features/providerCatalog/catalog/errors';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { subscribeLegacyTurnEvents } from '#/agent/loop/legacyTurnEventProjector';
+import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IEventBus } from '#/app/event/eventBus';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import type { ILogger as Logger, LogPayload } from '#/_base/log/log';
@@ -187,6 +188,22 @@ describe('LLMRequester service migration coverage', () => {
 
       await requestCore(llmRequester);
 
+      expect((model().request(0).body as { thinking: unknown }).thinking).toEqual({ type: 'enabled', effort: 'high', keep: 'all' });
+    });
+
+    it('sends no effort to a thinking model that offers no levels, such as K2.7 Code Highspeed', async () => {
+      await ctx.dispose();
+      ctx = await openTestAgent({ model: model() });
+      model().script(say('ok'));
+      llmRequester = ctx.get(IAgentLoopService);
+      ctx.configure({
+        provider: { type: 'kimi', apiKey: 'test-key', baseUrl: 'https://api.kimi.com/coding/v1', model: 'kimi-for-coding-highspeed' },
+        modelCapabilities: { image_in: false, video_in: false, audio_in: false, thinking: true, tool_use: true, maxContextSize: 262_144 },
+      });
+      ctx.get(IAgentLoopService).update({ thinkingLevel: 'high' });
+
+      await requestCore(llmRequester);
+
       expect((model().request(0).body as { thinking: unknown }).thinking).toEqual({ type: 'enabled', keep: 'all' });
     });
 
@@ -208,7 +225,7 @@ describe('LLMRequester service migration coverage', () => {
       });
       const profile = ctx.get(IAgentLoopService);
       profile.update({ thinkingLevel: 'high' });
-      expect(profile.data().thinkingLevel).toBe('on');
+      expect(profile.data().thinkingLevel).toBe('high');
       expect(profile.resolveModelContext().thinkingLevel).toBe('max');
 
       await requestCore(llmRequester);
@@ -356,13 +373,25 @@ describe('LLMRequester service migration coverage', () => {
 
     it('preserves indexed tool-call deltas through AgentLoopService protocol events', async () => {
       const deltas: Array<Record<string, unknown>> = [];
-      subscribeLegacyTurnEvents(ctx.get(IEventBus), {
-        agentId: 'main',
-        onEvent: (event) => {
-          if (event.type !== 'tool.call.delta') return;
-          const { type: _type, ...fields } = event;
-          deltas.push(fields);
-        },
+      onLoopEvent(ctx.get(IEventBus), 'llm.delta.part', ({ turnId, part }, envelope) => {
+        if (part.type === 'function') {
+          deltas.push({
+            time: envelope.time,
+            agentId: envelope.agentId,
+            turnId,
+            toolCallId: part.id,
+            ...(part.name === undefined ? {} : { name: part.name }),
+            ...((part.arguments === undefined || part.arguments === null) ? {} : { argumentsPart: part.arguments }),
+          });
+        } else if (part.type === 'tool_call_part' && part.toolCallId !== undefined) {
+          deltas.push({
+            time: envelope.time,
+            agentId: envelope.agentId,
+            turnId,
+            toolCallId: part.toolCallId,
+            ...((part.argumentsPart === undefined || part.argumentsPart === null) ? {} : { argumentsPart: part.argumentsPart }),
+          });
+        }
       });
       await ctx.rpc.setPermission({ mode: 'auto' });
       await ctx.rpc.registerTool({
@@ -755,16 +784,16 @@ describe('LLMRequester service migration coverage', () => {
             { rejected: false, baseline: 1, break: undefined },
           ]);
 
-          const mediaMessage = (value: string): Message => ({
+          const mediaMessage = (width: number): Message => ({
             role: 'user',
-            content: [{ type: 'image_url', imageUrl: { url: `data:image/png;base64,${value}` } }],
+            content: [{ type: 'image_url', imageUrl: { url: dataUrl('image/png', solidPng(width, 1)) } }],
           });
           model().script(httpError(413, { message: 'Request Entity Too Large' }), say('Independent request.'), say('Recovered request.'));
           model().expectCacheBreak('the test sends its own media requests through the requester', { at: 'history' });
           model().expectCacheBreak('media recovery replaces the image the next request sent', { at: 'history' });
           await Promise.all([
-            requestCore(ctx.get(IAgentLoopService), { messages: [mediaMessage('AAAA')] }),
-            requestCore(ctx.get(IAgentLoopService), { messages: [mediaMessage('BBBB')] }),
+            requestCore(ctx.get(IAgentLoopService), { messages: [mediaMessage(1)] }),
+            requestCore(ctx.get(IAgentLoopService), { messages: [mediaMessage(2)] }),
           ]);
           const sideCalls = model().requests().slice(3);
           expect(sideCalls.map((request) => countMedia(request.view.messages)).toSorted()).toEqual([0, 1, 1]);

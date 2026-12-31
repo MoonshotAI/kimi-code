@@ -1,5 +1,11 @@
 # @moonshot-ai/kimi-telemetry
 
+## 0.2.3
+
+### Patch Changes
+
+- [#7322](https://github.com/MoonshotAI/kimi-code/pull/7322) [`53035e7`](https://github.com/MoonshotAI/kimi-code/commit/53035e7db170a5b4a70e01dbe8540cf8579d3744) Thanks [@RealKai42](https://github.com/RealKai42)! - Send buffered telemetry events once on shutdown and store them for the next start when that fails, instead of waiting through the retry backoffs.
+
 ## 0.2.2
 
 ### Patch Changes

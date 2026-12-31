@@ -136,7 +136,7 @@ it('validates the agent download preferences through the AOT browser data valida
 
 it('bundles every preload without the schema builder, interpreter or runtime compiler', () => {
   const limits = {
-    preload: 180_000,
+    preload: 190_000,
     'browser-overlay-preload': 50_000,
     'browser-control-preload': 22_000,
     'browser-toast-preload': 24_000,

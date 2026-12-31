@@ -5,7 +5,6 @@ import {
 	canFocusElement,
 	type ConcreteCursor,
 	type Cursor,
-	dispatchEvent,
 	type Element,
 	EMPTY_RECT,
 	giveFocus,
@@ -17,7 +16,14 @@ import {
 	takeSelection,
 	takesPointer,
 } from "./element.ts";
-import { type PointerButton, type PointerEventInit, TuiCancelEvent, TuiPointerEvent, TuiWheelEvent } from "./events.ts";
+import {
+	fireEvent,
+	type PointerButton,
+	type PointerEventInit,
+	TuiCancelEvent,
+	TuiPointerEvent,
+	TuiWheelEvent,
+} from "./events.ts";
 import { Dialog } from "./dialog.ts";
 import { scrollViewComponentOf } from "./legacy-bridge.ts";
 import { Popover } from "./popover.ts";
@@ -283,7 +289,8 @@ export class DocumentPointer {
 		let route: PointerRoute = layer ? "document" : "host";
 		switch (input.type) {
 			case "press": {
-				const allowed = dispatchEvent(target, new TuiPointerEvent("pointerdown", init, { cancelable: true }), true);
+				const pointerdown = new TuiPointerEvent("pointerdown", init, { bubbles: true, cancelable: true });
+				const allowed = fireEvent(target, pointerdown);
 				// The host draws no scroll bar of an element, so the document drags those outside the top layer too.
 				if (allowed && this.startScrollbarDrag(target, input)) {
 					route = "document";
@@ -324,17 +331,17 @@ export class DocumentPointer {
 				break;
 			}
 			case "release":
-				dispatchEvent(target, new TuiPointerEvent("pointerup", init, { cancelable: true }), true);
+				fireEvent(target, new TuiPointerEvent("pointerup", init, { bubbles: true, cancelable: true }));
 				break;
 			case "move":
 			case "drag":
-				dispatchEvent(target, new TuiPointerEvent("pointermove", init, { cancelable: true }), true);
+				fireEvent(target, new TuiPointerEvent("pointermove", init, { bubbles: true, cancelable: true }));
 				break;
 			case "wheel": {
 				const deltaX = input.wheelDeltaX ?? 0;
 				const deltaY = input.wheelDelta ?? 0;
 				const wheel = new TuiWheelEvent({ ...init, deltaX, deltaY });
-				if (!dispatchEvent(target, wheel, true)) route = "document";
+				if (!fireEvent(target, wheel)) route = "document";
 				// The host scrolls the rest of the document up and down, by its legacy scroll views, which do not scroll
 				// sideways; the views of the document do.
 				else if (layer || deltaX !== 0) {
@@ -469,26 +476,26 @@ export class DocumentPointer {
 				// As with a selection of the page, a press after a drag starts counting clicks again.
 				this.presses.forget();
 			}
-			dispatchEvent(over, new TuiPointerEvent("pointermove", init, { cancelable: true }), true);
+			fireEvent(over, new TuiPointerEvent("pointermove", init, { bubbles: true, cancelable: true }));
 			return route;
 		}
 		if (this.editing?.isConnected) this.editing[pointerReleaseSymbol]();
-		dispatchEvent(over, new TuiPointerEvent("pointerup", init, { cancelable: true }), true);
+		fireEvent(over, new TuiPointerEvent("pointerup", init, { bubbles: true, cancelable: true }));
 		this.endGesture();
 		// As in a browser, a dialog that closes on a click outside it closes when the press and the release were both on
 		// its backdrop, and not after a drag from inside it.
 		const { layer } = pressed;
 		const clickedOutside = pressed.onBackdrop && hit?.backdrop === true && hit.layer === layer;
 		if (clickedOutside && layer instanceof Dialog && layer.closeOnOutsideClick && this.inTopLayer(layer)) {
-			if (dispatchEvent(layer, new TuiCancelEvent("outside"), false)) layer.close();
+			if (fireEvent(layer, new TuiCancelEvent("outside"))) layer.close();
 		}
 		const pressedTarget = pressed.target.isConnected ? pressed.target : pressed.block;
 		const target =
 			pressed.button === "left" && pressedTarget?.isConnected ? commonAncestor(pressedTarget, over) : undefined;
 		if (target) {
 			const detail = this.clicks.count(target, input);
-			const click = new TuiPointerEvent("click", { ...init, detail }, { cancelable: true });
-			this.cancelledClick = !dispatchEvent(target, click, true);
+			const click = new TuiPointerEvent("click", { ...init, detail }, { bubbles: true, cancelable: true });
+			this.cancelledClick = !fireEvent(target, click);
 		}
 		return route;
 	}
@@ -542,7 +549,7 @@ export class DocumentPointer {
 			if (!(element instanceof Popover) || !element.open) continue;
 			if (hit?.layer === element || insideAnchor(element.anchor, x, y)) return;
 			if (!element.closeOnOutsideClick) continue;
-			if (dispatchEvent(element, new TuiCancelEvent("outside"), false)) element.close();
+			if (fireEvent(element, new TuiCancelEvent("outside"))) element.close();
 		}
 	}
 
@@ -575,12 +582,13 @@ export class DocumentPointer {
 		if (common === previous.length && common === next.length) return;
 		this.hovered = next;
 		const init = { x: position?.x ?? -1, y: position?.y ?? -1 };
+		const options = { bubbles: false, cancelable: false };
 		for (let index = previous.length - 1; index >= common; index--) {
 			const element = previous[index]!;
-			if (element.isConnected) dispatchEvent(element, new TuiPointerEvent("pointerleave", init), false);
+			if (element.isConnected) fireEvent(element, new TuiPointerEvent("pointerleave", init, options));
 		}
 		for (let index = common; index < next.length; index++) {
-			dispatchEvent(next[index]!, new TuiPointerEvent("pointerenter", init), false);
+			fireEvent(next[index]!, new TuiPointerEvent("pointerenter", init, options));
 		}
 	}
 }

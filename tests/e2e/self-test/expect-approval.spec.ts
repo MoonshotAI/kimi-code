@@ -30,6 +30,7 @@ selfTest('expectApproval', {
       },
     },
     'finds a pending edit and a pending write with their paths': {
+      outsideGit: 'An edit asks here on every system.',
       workspace: { 'docs/b.txt': 'old\n' },
       run: async ({ product, model, workspace }) => {
         model.script(edit({ path: 'docs/b.txt', old_string: 'old', new_string: 'new' }), write({ path: 'docs/c.md', content: '# C\n' }), say('Edited and wrote.'));
@@ -45,6 +46,7 @@ selfTest('expectApproval', {
       },
     },
     'finds the lines an edit adds and removes before the user approves it': {
+      outsideGit: 'An edit asks here on every system.',
       workspace: { 'notes.txt': 'alpha\nold line\nomega\n' },
       run: async ({ product, model, workspace }) => {
         model.script(edit({ path: 'notes.txt', old_string: 'old line', new_string: 'new line one\nnew line two' }), say('Updated notes.txt.'));
@@ -105,6 +107,7 @@ selfTest('expectApproval', {
       },
     },
     'fails when an edit removes the line instead of adding it': {
+      outsideGit: 'An edit asks here on every system.',
       workspace: { 'notes.txt': 'alpha\nold line\nomega\n' },
       run: async ({ product, model }) => {
         model.script(edit({ path: 'notes.txt', old_string: 'old line', new_string: 'new line one' }), say('Left notes.txt alone.'));
@@ -149,6 +152,7 @@ selfTest('expectApproval', {
       },
     },
     'fails when the approval is for another tool on the same file': {
+      outsideGit: 'An edit asks here on every system.',
       workspace: { 'b.txt': 'old\n' },
       run: async ({ product, model }) => {
         model.script(edit({ path: 'b.txt', old_string: 'old', new_string: 'new' }), say('I left b.txt alone.'));
@@ -161,6 +165,7 @@ selfTest('expectApproval', {
       },
     },
     'fails when the file only shares its name with the expected one': {
+      outsideGit: 'An edit asks here on every system.',
       workspace: { 'docs/b.txt': 'old\n' },
       run: async ({ product, model }) => {
         model.script(edit({ path: 'docs/b.txt', old_string: 'old', new_string: 'new' }), say('I left docs/b.txt alone.'));

@@ -14,6 +14,8 @@ function setBridge(bridge: Record<string, unknown> | undefined): void {
 function completeBridge(): Record<string, unknown> {
   return {
     getBrowserState: vi.fn(),
+    browserGetPolicy: vi.fn(),
+    onBrowserPolicyChanged: vi.fn(),
     browserNavigate: vi.fn(),
     browserBack: vi.fn(),
     browserForward: vi.fn(),

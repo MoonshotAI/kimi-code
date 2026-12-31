@@ -1,4 +1,4 @@
-import { held, say } from '@moonshot-ai/testkit/model';
+import { held, httpError, say } from '@moonshot-ai/testkit/model';
 
 import { expect, scenario } from '../../support/scenario';
 
@@ -25,5 +25,26 @@ scenario(
     expect(requests.map((request) => request.userTextsSinceReply), '两条排队消息依次各作为新回合交给模型').toEqual([[prompt], [first], [second]]);
     await product.expectReply(answers[2]);
     for (const text of [prompt, first, second, ...answers]) await product.expectTranscript(text);
+  },
+);
+
+scenario(
+  'still runs a queued message when the turn before it fails',
+  { except: { acp: 'ACP has no way to queue a message for the next turn while one runs' } },
+  async ({ product, model }) => {
+    const prompt = 'Draft the release notes.';
+    const queued = 'Also list the breaking changes.';
+    const refusal = 'The example service refused this request.';
+    model.script(held('drafting', httpError(400, { message: refusal })), say('Two breaking changes are listed.'));
+
+    await product.send(prompt);
+    await model.hold('drafting').reached();
+    await product.queue(queued);
+    model.hold('drafting').release();
+    await expect.poll(() => model.requests('main').length, { message: '前一条失败后，排队的消息自己发出去，不用用户再按一次' }).toBe(2);
+    await product.waitIdle();
+
+    await product.expectReply('Two breaking changes are listed.');
+    expect(model.requests('main').map((request) => request.userTextsSinceReply), '失败的消息和排队的消息按顺序都交给模型').toEqual([[prompt], [prompt, queued]]);
   },
 );

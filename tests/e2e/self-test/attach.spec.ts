@@ -13,7 +13,6 @@ selfTest('attach', {
   positive: {
     'attaches an image through the file picker and sends it with the text': {
       workspace: FILES,
-      provider: { capabilities: ['image_in'] },
       run: async ({ product, model }) => {
         model.script(say('A single dot.'));
         await product.attach('shots/dot.png', 'What is in this picture?');

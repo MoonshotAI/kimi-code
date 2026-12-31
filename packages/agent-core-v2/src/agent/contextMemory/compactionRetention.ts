@@ -15,7 +15,8 @@ import {
   type UserMessage,
 } from '@moonshot-ai/core/llm/message';
 import { isSkillActivationPart } from '@moonshot-ai/core/llm/origin';
-import { ErrorCodes, Error2 } from '#/errors';
+import { Error2 } from '#/_base/errors/errors';
+import { StorageErrors } from '#/persistence/interface/storageErrors';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 import { isUserPromptSubmitHookPart } from './hookParts';
 import type { ContextMessage, PromptOrigin } from './types';
@@ -114,7 +115,7 @@ const legacyUnversionedRetention: CompactionRetentionStrategy = {
 export function resolveCompactionRetentionStrategy(id?: string): CompactionRetentionStrategy {
   if (id === HEAD_TAIL_RETENTION_STRATEGY_ID) return defaultCompactionRetention;
   if (id === undefined) return legacyUnversionedRetention;
-  throw new Error2(ErrorCodes.STORAGE_DECODE_FAILED, `Unknown compaction retention strategy: ${id}`, {
+  throw new Error2(StorageErrors.codes.STORAGE_DECODE_FAILED, `Unknown compaction retention strategy: ${id}`, {
     details: { retentionStrategy: id },
   });
 }

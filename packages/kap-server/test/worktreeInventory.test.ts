@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 
@@ -391,11 +391,14 @@ describe('server-v2 worktree inventory', () => {
     expect(targetDuCalls).toBe(2);
   });
 
-  it.skipIf(process.platform === 'win32')('falls back to walking when du cannot be spawned', async () => {
+  it('adds up subfolders without following links when it walks the folder, as on Windows', async () => {
     const { root } = await project('size-no-du');
     const path = join(fixture.scratch, 'size-no-du-one');
     gitOutput(root, 'worktree', 'add', '-q', '-b', 'no-du-one', path);
-    await writeFile(join(path, 'payload.bin'), 'x'.repeat(4096));
+    const packages = join(path, 'packages', 'app');
+    await mkdir(packages, { recursive: true });
+    await writeFile(join(packages, 'payload.bin'), Buffer.alloc(3 * 1024 * 1024, 'x'));
+    await symlink(path, join(packages, 'linked-back'), 'junction');
     const realSpawn = HostProcessService.prototype.spawn;
     const spawnSpy = vi.spyOn(HostProcessService.prototype, 'spawn').mockImplementation(async function (
       this: HostProcessService,
@@ -414,7 +417,8 @@ describe('server-v2 worktree inventory', () => {
     await eventually(async () => {
       const item = await listedAt(path);
       expect(item?.size_status).toBe('ready');
-      expect(item?.size_bytes).toBeGreaterThanOrEqual(4096);
+      expect(item?.size_bytes).toBeGreaterThanOrEqual(3 * 1024 * 1024);
+      expect(item?.size_bytes).toBeLessThan(6 * 1024 * 1024);
     });
   });
 

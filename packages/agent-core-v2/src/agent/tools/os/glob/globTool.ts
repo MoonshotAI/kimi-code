@@ -31,6 +31,7 @@ import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import {
   isWithinDirectory,
   isSensitiveFile,
+  type PathClass,
   type WorkspaceConfig,
 } from '#/tool/path-access';
 import { toInputJsonSchema } from '#/tool/input-schema';
@@ -53,6 +54,7 @@ import {
   relativizeIfUnder,
   rgFileFilterArgs,
   type RgFileFilter,
+  rgOperand,
   rgSearchCwd,
   withPinnedSearchEnvironment,
 } from '../searchShared';
@@ -85,10 +87,12 @@ export class GlobTool implements IGlobTool {
     @IAgentPermissionRulesService private readonly permissionRules?: IAgentPermissionRulesService,
   ) {}
 
+  get descriptionVariables() {
+    return { WINDOWS_PATH_HINT: this.environment.inspect().host?.pathClass === 'win32' ? WINDOWS_PATH_HINT : '' };
+  }
+
   get description(): string {
-    return this.environment.inspect().host?.pathClass === 'win32'
-      ? globDescription + WINDOWS_PATH_HINT
-      : globDescription;
+    return globDescription + this.descriptionVariables.WINDOWS_PATH_HINT;
   }
 
   async prepare({ args }: ToolPrepareContext<GlobInput>): Promise<ToolPreparation<GlobPrepared>> {
@@ -234,7 +238,7 @@ export class GlobTool implements IGlobTool {
         (await isIgnoredDirectory(fs, processService, rgPath, requested, workspace, env.pathClass, signal)),
     };
     const listFiles = async (singleThreaded: boolean) => {
-      const rgArgs = buildRgArgs(rgPath, filter, singleThreaded, outputFilter !== undefined);
+      const rgArgs = buildRgArgs(rgPath, filter, singleThreaded, outputFilter !== undefined, env.pathClass);
       const listing = await runRgWithoutDenied(processService, rgArgs, signal, searchCwd, outputFilter);
       return listing.kind === 'aborted' ? listing : { ...listing, stdoutText: listing.stdoutText.replaceAll('\0', '\n') };
     };
@@ -275,7 +279,7 @@ export class GlobTool implements IGlobTool {
     }
 
     const listed = splitCompletePaths(stdoutText, bufferTruncated || timedOut);
-    const ignored = await findIgnoredPaths(processService, rgPath, filter, listed, signal);
+    const ignored = await findIgnoredPaths(processService, rgPath, filter, listed, env.pathClass, signal);
     if (signal.aborted) {
       return { isError: true, output: 'Glob aborted' };
     }
@@ -381,12 +385,12 @@ export class GlobTool implements IGlobTool {
 }
 
 
-function buildRgArgs(rgPath: string, filter: RgFileFilter, singleThreaded: boolean, nullSeparated: boolean): string[] {
+function buildRgArgs(rgPath: string, filter: RgFileFilter, singleThreaded: boolean, nullSeparated: boolean, pathClass: PathClass): string[] {
   const cmd: string[] = [rgPath];
   if (nullSeparated) cmd.push('--null');
   if (singleThreaded) cmd.push('-j', '1');
   cmd.push('--files', '--sortr=modified', ...rgFileFilterArgs(filter));
-  cmd.push(filter.cwd === filter.searchRoot ? '.' : filter.searchRoot);
+  cmd.push(rgOperand(filter.searchRoot, filter.cwd, pathClass));
   return cmd;
 }
 

@@ -126,8 +126,8 @@ test('scripts hear when a session starts, comes back and ends, and the first mes
   const seen = () => model.requests('main').map((request) => request.texts('user').filter((text) => text.includes('hook_result')));
   const freeze = added('The deploy freeze ends today.');
   expect(seen()).toEqual([[freeze], [freeze], [freeze, added('Welcome back.')]]);
-  const hidden = { origin: { kind: 'injection', variant: 'session_start_hook' } };
-  expect((await conversation(resumed)).history().filter(({ content }) => JSON.stringify(content).includes('hook_result'))).toMatchObject([hidden, hidden]);
+  const hidden = { attributes: { origin: { kind: 'injection', variant: 'session_start_hook' } } };
+  expect((await conversation(resumed)).messages().filter(({ content }) => JSON.stringify(content).includes('hook_result'))).toMatchObject([hidden, hidden]);
   await sessions.archive(ID);
 
   const title = { session_title: 'Hi.' };

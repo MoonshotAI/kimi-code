@@ -1,6 +1,6 @@
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
-import { call, say } from '@moonshot-ai/testkit/model';
+import { call, say, selectTools } from '@moonshot-ai/testkit/model';
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
 
 import { MANAGED_MCP_SOURCE_ID } from '#/app/managedPolicy/managedPolicy';
@@ -55,7 +55,7 @@ async function setup({
   );
   onTestFinished(() => agent.dispose());
   await manager.connectAll({ docs: config });
-  model.script(call(tool, {}), say('Done.'));
+  model.script(selectTools(tool), call(tool, {}), say('Done.'));
   async function run() {
     const approval = agent.takeApprovalRequest();
     const ended = agent.untilTurnEnd();

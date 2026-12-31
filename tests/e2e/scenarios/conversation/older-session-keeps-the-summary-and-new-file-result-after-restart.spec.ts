@@ -7,7 +7,6 @@ scenario(
   {
     releasedSession: '2.9.1',
     workspace: { 'venue.txt': 'Suite Z91\n', 'time.txt': 'Noon\n', 'arrival.txt': 'Gate C27\n' },
-    config: { loopControl: { compaction_trigger_ratio: 0.5 } },
   },
   async ({ product, model, releasedSession, workspace }) => {
     const summary = 'Keep the earlier greeting. The venue reservation is Z91.';
@@ -16,7 +15,7 @@ scenario(
     model.lane('compaction').script(say(summary));
     model.script(
       read('venue.txt'),
-      withUsage({ input: 160_000, output: 1 }, read('time.txt')),
+      withUsage({ input: 900_000, output: 1 }, read('time.txt')),
       say('The venue is booked.'),
       read('arrival.txt'),
       say('I found the gate.'),

@@ -1,4 +1,4 @@
-import { call, held, say } from '@moonshot-ai/testkit/model';
+import { call, held, say, selectTools } from '@moonshot-ai/testkit/model';
 
 import { expect, scenario, TIMEOUTS } from '../../support/scenario';
 
@@ -13,7 +13,7 @@ scenario(
     config: { extra: { mcp: { startup_wait_ms: TIMEOUTS.server / 2 } } },
   },
   async ({ product, model }) => {
-    model.script(call('mcp__tracker__open_issues', {}), held('answer', say('Three issues are open.')));
+    model.script(selectTools('mcp__tracker__open_issues'), call('mcp__tracker__open_issues', {}), held('answer', say('Three issues are open.')));
     await product.typeCommand("kimi -p 'How many issues are open?'");
     await model.hold('answer').reached({ timeoutMs: TIMEOUTS.server });
     await product.expectStartedProcess('fake-mcp-shim');
