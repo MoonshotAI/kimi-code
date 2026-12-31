@@ -11,7 +11,7 @@ import type {
 } from '@moonshot-ai/core/tool/types';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { ToolsSettled } from '#/agent/loop/turnOps';
+import { IWireService } from '#/wire/wire';
 import { type ProfileUpdateData } from '#/agent/profile/profile';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
@@ -50,7 +50,6 @@ import { IAgentTowerService, TOWER_WORKER_PROFILE } from '#/features/tower/tower
 import { ITowerRateLimitService } from '#/features/tower/towerRateLimit';
 import { intersectTowerWorkerToolPolicy } from '#/features/tower/workerProfile';
 import { IConfigService } from '#/app/config/config';
-import { IEventDispatcher } from '#/state/eventDispatcher';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { subagentLabels } from '#/session/agentLifecycle/subagentMetadata';
@@ -600,9 +599,12 @@ export class TowerSpawnOp implements AgentCoreTool<TowerSpawnInput, TowerSpawnPr
             .accessor.get(IAgentToolActivationService)
             .activeToolDescriptions();
           workerLoop.loop.seedProfile({ ...workerLoop.loop.state.profile, tools: [...tools] });
-          await handle
-            .accessor.get(IEventDispatcher)
-            .dispatch(new ToolsSettled({ agentId: createdContext.agentId, tools: [...tools] }));
+          handle.accessor.get(IWireService).appendRecord({
+            type: 'tools.settled',
+            agentId: createdContext.agentId,
+            tools: [...tools],
+            time: Date.now(),
+          });
         }
       }
       handle.accessor.get(IAgentPermissionModeService).setMode('auto');

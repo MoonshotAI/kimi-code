@@ -131,14 +131,12 @@
 import { readdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
-import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
-import { buildDaemonFileUrl } from '@moonshot-ai/agent-core-v2/agent/media/mediaRef';
+import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/features/media/sessionMediaStore';
+import { buildDaemonFileUrl } from '@moonshot-ai/agent-core-v2/features/media/mediaRef';
 import { join } from 'node:path';
 
 import { workDirToPin } from '@moonshot-ai/agent-core-v2/session/workspaceContext/workspaceRoots';
-import { ContextClear } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
 import { IEventDispatcher } from '@moonshot-ai/agent-core-v2/state/eventDispatcher';
-import { createUserMessage, type UserMessageAttributes } from '@moonshot-ai/core/llm/message';
 import { agentTaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/handler';
 import type { PromptPredictionCancelReason } from '@moonshot-ai/agent-core-v2/features/promptPrediction/promptPrediction';
 import { AgentStatusUpdated } from '@moonshot-ai/agent-core-v2/features/usage/agent/usageEvents';
@@ -2684,8 +2682,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     const loop = agent.accessor.get(IAgentLoopService);
     const agentId = agentContextOf(agent).agentId;
     const dispatcher = agent.accessor.get(IEventDispatcher);
-    const clear = (): boolean => loop.history().length === 0 || loop.replaceHistory([], 'clear', () => {
-      void dispatcher.dispatch(new ContextClear({ agentId }));
+    const clear = (): boolean => loop.messages().length === 0 || loop.replaceHistory([], 'clear', () => {
       void dispatcher.dispatch(new AgentStatusUpdated({ agentId, contextTokens: 0 }));
     });
     if (clear()) return;
@@ -2738,14 +2735,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     );
     const loop = agent.accessor.get(IAgentLoopService);
     await loop.ready();
-    const attributes: UserMessageAttributes = {
-      ...(message.origin === undefined ? {} : { origin: message.origin }),
-      ...(message.id === undefined ? {} : { promptId: message.id }),
-    };
-    loop.remind(createUserMessage(
-      message.content,
-      Object.keys(attributes).length === 0 ? undefined : attributes,
-    ));
+    loop.remind(message);
     loop.flushReminders();
     await agent.accessor.get(IEventDispatcher).dispatch(
       new AgentStatusUpdated({ agentId: agentContextOf(agent).agentId }),

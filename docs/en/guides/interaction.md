@@ -12,7 +12,7 @@ The input box accepts free-form text. Press `Enter` to send, or `Shift+Enter` / 
 
 After a main agent turn completes normally, Kimi Code CLI can suggest the next prompt in an empty input box. The suggestion is generated in a side request and never submitted automatically.
 
-Prompt prediction is enabled by default in the TUI, desktop app, and web UI. Press `Tab` or `→` to insert the full suggestion, edit it if needed, and press `Enter` to submit. The suggestion hides while you type and reappears once the input is cleared, ready to be inserted again; starting a new turn or switching sessions clears it. Cancelled, failed, or blocked turns do not produce suggestions. To turn it off, set `enabled = false` under `[prompt_prediction]` in `config.toml` (see [`prompt_prediction`](../configuration/config-files.md#prompt-prediction)), or turn off **Prompt prediction** under **Settings > Agent & Sessions > Composer** in the desktop app or web UI.
+Prompt prediction is enabled by default in the TUI, desktop app, and web UI. Press `Tab` or `→` to insert the full suggestion, edit it if needed, and press `Enter` to submit. The suggestion hides while you type and reappears once the input is cleared, ready to be inserted again; starting a new turn or switching sessions clears it. Cancelled, failed, or blocked turns do not produce suggestions. To turn it off, set `enabled = false` under `[prompt_prediction]` in `config.toml` (see [`prompt_prediction`](../configuration/config-files.md#prompt-prediction)), or turn off **Prompt prediction** under **Settings > Agent & Sessions > Composer** in the desktop app or web UI. Over ACP (`kimi acp`) and in the VS Code extension, prompt prediction is disabled by default; set `enabled = true` under `[prompt_prediction]` to opt in.
 
 ## Pasting images and video
 
@@ -65,18 +65,41 @@ Type `@` to trigger file-path completion; the selected path is inserted in relat
 
 ## Approval flow
 
-When the agent calls a tool that has side effects — modifying files, running commands — the TUI displays an approval panel for your confirmation.
+When the agent wants to run a command, change a file, or do something else with side effects, the TUI displays an approval panel for your confirmation. The [permission mode](#the-three-permission-modes) decides which operations ask.
 
 - **Approve**: select with the arrow keys and press `Enter`, or press `1` / `2` / `3` to choose directly
 - **Reject**: `Esc`, `Ctrl+C`, or `Ctrl+D`
-- **Approve for this session**: auto-approves the same kind of call for the rest of the session
+- **Approve for this session** applies the same permission to matching calls from this agent for the rest of the session, including requests already waiting for approval.
 - **Permanent rules**: add allow / deny entries in [Configuration files](../configuration/config-files.md#permission)
 
-Approvals are not triggered for regular tool calls in Ask When Needed mode, nor for writes to plan files in Plan mode.
+For Bash, the full command must match exactly. Two commands can have the same preview and still require separate approvals. **Approve once** applies only to the current request. Each new plan still needs your confirmation.
+
+Approvals are not triggered for regular tool calls in Ask When Needed mode, for file edits inside a Git repository in Always Ask mode (except on Windows), or for writes to plan files in Plan mode.
 
 ### The three permission modes
 
-**Always Ask mode**, formerly Manual, is the default: read-only operations run automatically, while editing files or running other commands asks for your confirmation one by one. Use it when you want full control over every change.
+**Always Ask mode**, formerly Manual, is the default: read-only operations and file edits inside a Git repository run automatically, while running other commands, calling MCP tools, or editing files elsewhere asks for your confirmation one by one.
+
+::: warning File edits inside a Git repository are approved automatically
+When the working directory is inside a Git repository, the agent changes files in the working directory (and in directories added with `/add-dir`) through `Write` and `Edit` without asking. Use `git status` and `git diff` to review changes in the working directory, except in files that Git ignores. It still asks when:
+
+- you are on Windows, for any file
+- the working directory is not inside a Git repository
+- the file is outside the working directory
+- the file is inside `.git`, such as a Git hook
+
+To confirm every change, add `ask` rules in [Configuration files](../configuration/config-files.md#permission):
+
+```toml
+[[permission.rules]]
+decision = "ask"
+pattern = "Write"
+
+[[permission.rules]]
+decision = "ask"
+pattern = "Edit"
+```
+:::
 
 ::: warning Read-only shell commands are approved automatically
 Always Ask mode also runs shell commands such as `ls`, `cat`, `rg`, `find`, or `git status` without asking when they can be statically proven to be read-only. To keep confirming these commands, add an `ask` rule for them in [Configuration files](../configuration/config-files.md#permission).
@@ -162,16 +185,6 @@ The input box remains usable while the agent is thinking or calling tools, and s
 Queued messages stay in the queue through follow-up turns triggered by background-task notifications, and are sent in order only after the engine has drained all pending turns.
 
 When the agent is waiting for background tasks through a positive-timeout `TaskOutput` call, sending a message with `Enter` steers it in and ends that wait early; messages already queued when the wait starts are steered in automatically as well. If the queue holds a shell command or a skill, automatic steering is skipped and the queue and new input stay queued until the turn ends. Press `Ctrl+S` to manually steer non-shell inputs from the editor and the queue. Background tasks keep running and existing tool results are preserved. If other foreground tools remain in the same batch, the agent processes your message after they return.
-
-## Click to copy (Beta)
-
-With the new fullscreen renderer (**New fullscreen renderer**, Beta) turned on in `/lab`, one click in fullscreen mode copies text you may want to paste elsewhere:
-
-- **Working directory**: click it in the status bar to copy its full path, even when the status bar shortens it
-- **Git branch**: click it in the status bar to copy the branch name
-- **Retry error**: while a request is being retried, click the error under `Retrying` to copy the whole error
-
-Each of them lights up under the pointer and darkens while you press it. After a copy, the top-right corner shows `Copied!`, or `Copied via terminal` when no system clipboard was available and your terminal copied the text instead. If the copy fails, it shows the error.
 
 ## External editor
 

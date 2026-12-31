@@ -4,7 +4,7 @@ import { expect, scenario } from '../../support/scenario';
 
 scenario(
   'keeps the permission mode the user chose for a session after the user restarts the product',
-  { workspace: { 'notes.txt': 'status: draft\n' } },
+  { outsideGit: 'The edit has to ask once the mode is lost, to tell the two apart.', workspace: { 'notes.txt': 'status: draft\n' } },
   async ({ product, model, workspace }) => {
     model.script(say('Noted.'), edit({ path: 'notes.txt', old_string: 'draft', new_string: 'final' }), say('Marked it final.'));
 

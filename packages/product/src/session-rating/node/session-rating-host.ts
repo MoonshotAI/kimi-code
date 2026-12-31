@@ -10,7 +10,6 @@ import {
   IBootstrapService,
   IConfigService,
   IEventBus,
-  IEventDispatcher,
   IOAuthService,
   IOAuthToolkit,
   ISessionManager,
@@ -20,7 +19,10 @@ import {
   ITelemetryService,
   MAIN_AGENT_ID,
   CompactionCompleted,
-  onCoreTurnLifecycle,
+  ISessionRequestAttributionService,
+  onLoopEvent,
+  onLoopTurnStarted,
+  turnStartFromFacts,
   SubagentSpawned,
   type AgentMeta,
   type IAgentScopeHandle,
@@ -43,7 +45,7 @@ import {
   type SessionRatingMount,
 } from '#/session-rating/node/engine';
 import type { SurveyEventName, SurveyEventProperties } from '#/session-rating/node/event-properties';
-import { isSurveyTurnOrigin, mountSurveyTurnCounter, type MountedSurveyTurnCounter } from '#/session-rating/node/survey-turns';
+import { readSurveyTurnBaseline, type SurveyTurnBaseline } from '#/session-rating/node/survey-turns';
 import { SessionRatingLedger } from '#/session-rating/node/ledger';
 import type { RatingOffer, RatingReport } from '#/session-rating/common/types';
 import { ratingCooldownFile, type RatingCooldownStore } from '#/session-rating/node/cooldown-store';
@@ -203,11 +205,9 @@ export class SessionRatingHost implements IDisposable {
     const telemetry = handle.accessor.get(ITelemetryService).withContext({});
     const agents = handle.accessor.get(IAgentLifecycleService);
     let mainAgent: IAgentScopeHandle | undefined;
-    let surveyTurns: MountedSurveyTurnCounter | undefined;
+    let surveyBaseline: SurveyTurnBaseline | undefined;
     let mainAgentEvents: IDisposable | undefined;
-    let userTurnsObserved = 0;
     let resumedAgents: Readonly<Record<string, ResumedAgentSeed>> | undefined;
-    let historyReady: Promise<void> = Promise.resolve();
     const metadataReady = handle.accessor
       .get(ISessionMetadata)
       .read()
@@ -217,7 +217,7 @@ export class SessionRatingHost implements IDisposable {
       .catch(() => undefined);
     const mount = mountSessionRating({
       environment: () => ({
-        ...readEnvironment(sessionId, mainAgent, userTurnsObserved, surveyTurns?.count),
+        ...readEnvironment(sessionId, mainAgent, surveyBaseline?.count),
         telemetryDisabled: this.options.telemetryDisabled(),
         ratingDisabled: this.settings.get('disableFeedbackSurvey') === true,
         resumedAgents,
@@ -232,27 +232,26 @@ export class SessionRatingHost implements IDisposable {
     const attach = (agent: IAgentScopeHandle): void => {
       mainAgentEvents?.dispose();
       mainAgent = agent;
-      const counter = mountSurveyTurnCounter(agent.accessor.get(IEventDispatcher));
-      surveyTurns = counter;
-      historyReady = counter.whenAttached;
-      void historyReady.catch((error: unknown) => {
+      try {
+        surveyBaseline = readSurveyTurnBaseline(agent.accessor.get(IAgentLoopService).restoredJournalRecords());
+      } catch (error) {
+        surveyBaseline = undefined;
         this.options.log?.('session rating history unavailable', { error: String(error) });
-      });
+      }
       const bus = agent.accessor.get(IEventBus);
+      const attribution = agent.accessor.get(ISessionRequestAttributionService);
       const subscriptions = [
-        counter,
-        onCoreTurnLifecycle(
-          bus,
-          {
-            onStarted: (_turnId, _envelope, started) => {
-              if (isSurveyTurnOrigin(started.origin) === true) userTurnsObserved += 1;
-              mount.observe({ kind: 'turn-started', origin: started.origin });
-            },
-            onEnded: (event, envelope) => {
-              mount.observe({ kind: 'turn-ended', requestId: envelope.committed?.requestId ?? event.requestId });
-            },
-          },
-        ),
+        onLoopTurnStarted(bus, (view) => {
+          if (view.trigger === 'continue') return;
+          const started = turnStartFromFacts(view);
+          mount.observe({ kind: 'turn-started', origin: started.origin });
+        }),
+        onLoopEvent(bus, 'turn.ended', (event, envelope) => {
+          if (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') return;
+          if (envelope.turn !== undefined && (envelope.turn.startBlocked || !envelope.turn.gatePassed)) return;
+          const requestId = event.outcome.type === 'aborted' ? undefined : attribution.turnSummary(envelope.agentId, event.turnId)?.requestId;
+          mount.observe({ kind: 'turn-ended', requestId });
+        }),
         bus.subscribe(ToolCallStarted, (event) => {
           mount.observe({
             kind: 'tool-call-started',
@@ -292,15 +291,14 @@ export class SessionRatingHost implements IDisposable {
         mainAgentEvents?.dispose();
         mainAgentEvents = undefined;
         mainAgent = undefined;
-        surveyTurns = undefined;
+        surveyBaseline = undefined;
       }),
       { dispose: () => mainAgentEvents?.dispose() },
     ];
     const ready = async () => {
-      await Promise.all([metadataReady, historyReady]).catch(() => undefined);
+      await metadataReady.catch(() => undefined);
       if (this.sessions.get(sessionId)?.recover !== true) return;
-      const recovery = surveyTurns?.recovery();
-      if (recovery !== undefined) mount.recover(recovery);
+      if (surveyBaseline?.recovery !== undefined) mount.recover(surveyBaseline.recovery);
     };
     this.sessions.set(sessionId, { mount, disposables, ready, recover: false });
   }
@@ -353,7 +351,6 @@ function modelRouteOf(agent: IAgentScopeHandle, alias: string): RatingEnvironmen
 function readEnvironment(
   sessionId: string,
   agent: IAgentScopeHandle | undefined,
-  userTurnsObserved: number,
   sessionUserTurns: number | undefined,
 ): Omit<RatingEnvironment, 'telemetryDisabled' | 'ratingDisabled'> {
   if (agent === undefined) {
@@ -383,7 +380,6 @@ function readEnvironment(
     busy:
       agent.accessor.get(IAgentLoopService).snapshot().state === 'running' ||
       agent.accessor.get(IAgentFullCompactionService).compacting !== null,
-    historyUserTurnCount:
-      sessionUserTurns === undefined ? undefined : sessionUserTurns - userTurnsObserved,
+    historyUserTurnCount: sessionUserTurns,
   };
 }

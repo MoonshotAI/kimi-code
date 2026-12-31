@@ -1,9 +1,11 @@
-import type { Message, PromptOrigin, ToolCall, ToolDescription, UserMessage } from '#/llm/message';
+import type { Message, ToolCall, ToolDescription, UserMessage,
+} from '#/llm/message';
 import type { LlmRunEvent } from '#/llm/response';
 import type { ToolExecutionStatus } from '#/tool/types';
 import type { HookPoint } from './hook';
 import type { MessageSource, RemindMessage, TurnTrigger } from './inbox';
-import type { AsyncToolOutcome, Cause, LoopLlmSettlement, RawToolOutcome, StepOutcome, TurnOutcome } from './outcome';
+import type { AsyncToolOutcome, LoopLlmSettlement, RawToolOutcome, StepOutcome, TurnOutcome,
+} from './outcome';
 
 export interface ToolStartDisplay {
   readonly kind: string;
@@ -73,17 +75,14 @@ export type LoopEmitted =
   /** A message was queued in the remind inbox (`Loop.remind`). */
   | { type: 'prompt.reminded'; message: RemindMessage }
   /** Messages moved from the normal inbox to the notify inbox (`Loop.steer`, `Loop.sendNowQueued`); `messages` lists the moved ones, absent when nothing moved. */
-  | { type: 'prompt.steered'; promptIds: string[]; messages?: readonly UserMessage[] }
-  /** A queued message was removed from the inboxes (`Loop.cancel`); `canceled` is false when nothing matched. */
-  | { type: 'prompt.canceled'; promptId: string; canceled: boolean; startingTurnId?: number }
+  | { type: 'prompt.steered'; promptIds: string[]; messages?: readonly UserMessage[]; activeTurnId?: number }
+  /** A queued or starting message was removed (`Loop.cancel`, `Loop.cancelStarting`, `Loop.abort`); `canceled` is false when nothing matched. */
+  | { type: 'prompt.canceled'; promptId: string; canceled: boolean }
   | {
       type: 'turn.started';
       turnId: number;
       trigger: TurnTrigger;
       promptOnly?: true;
-      message?: UserMessage;
-      origin?: PromptOrigin;
-      promptId?: string;
       promptIds: readonly string[];
     }
   | {
@@ -91,9 +90,6 @@ export type LoopEmitted =
       turnId: number;
       step: number;
       trigger: TurnTrigger;
-      message?: UserMessage;
-      origin?: PromptOrigin;
-      promptId?: string;
       promptIds: readonly string[];
     }
   | {
@@ -103,16 +99,6 @@ export type LoopEmitted =
       source: MessageSource;
       promptId?: string;
       message: Message;
-      blocked?: never;
-    }
-  | {
-      type: 'message.appended';
-      turnId: number;
-      step?: number;
-      source: MessageSource;
-      promptId?: string;
-      message?: never;
-      blocked: Cause;
     }
   | { type: 'step.started'; turnId: number; step: number; stepId: string }
   | { type: 'llm.ended'; turnId: number; step: number; outcome: LoopLlmSettlement }
@@ -129,12 +115,7 @@ export type LoopEmitted =
       type: 'turn.ended';
       turnId: number;
       outcome: TurnOutcome;
-      promptId?: string;
-      promptIds: readonly string[];
-      origin?: PromptOrigin;
       durationMs?: number;
-      stopReason?: string;
-      requestId?: string;
       continuation?: TurnContinuation;
     }
   | ({ type: 'context.settled'; messages: Message[]; reason?: string } & ContextCheckpoint)

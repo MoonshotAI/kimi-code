@@ -5,7 +5,6 @@ import {
 	type BoxStyle,
 	bordersOf,
 	type CanvasHooks,
-	dispatchEvent,
 	type Element,
 	EMPTY_RECT,
 	ensureExtras,
@@ -32,7 +31,7 @@ import {
 	topLayerHooksOf,
 	viewsShowFocus,
 } from "./element.ts";
-import { TuiEvent } from "./events.ts";
+import { fireEvent, TuiEvent } from "./events.ts";
 import { capturingRenderRequests, deliverResizeObservations } from "./resize-observer.ts";
 import { inDocumentFrame, textSweepSymbol } from "./text.ts";
 
@@ -114,23 +113,11 @@ function deliverScrollEvents(root: Box, layOut: () => void): void {
 	const views = extras?.scrolledViews;
 	if (!extras || host === undefined || views === undefined) return;
 	extras.scrolledViews = undefined;
-	let failure: { readonly error: unknown } | undefined;
 	const changed = capturingRenderRequests(extras, host, () => {
 		for (const view of views) {
-			if (rootOf(view) !== root) continue;
-			try {
-				dispatchEvent(view, new TuiEvent("scroll"), false);
-			} catch (error) {
-				failure ??= { error };
-			}
+			if (rootOf(view) === root) fireEvent(view, new TuiEvent("scroll", { bubbles: false, cancelable: false }));
 		}
 	});
-	if (failure !== undefined) {
-		const { error } = failure;
-		queueMicrotask(() => {
-			throw error;
-		});
-	}
 	if (!changed) return;
 	layOut();
 	if (extras.scrolledViews !== undefined) host.requestRender();

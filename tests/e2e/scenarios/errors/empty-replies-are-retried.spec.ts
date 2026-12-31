@@ -2,7 +2,7 @@ import { finishWith, reply, say, think } from '@moonshot-ai/testkit/model';
 
 import { expect, scenario } from '../../support/scenario';
 
-scenario('asks again when the model answers with nothing, with thinking only or runs out of output while thinking, and keeps none of it', { provider: { capabilities: ['thinking'] } }, async ({ product, model }) => {
+scenario('asks again when the model answers with nothing, with thinking only or runs out of output while thinking, and keeps none of it', {}, async ({ product, model }) => {
   const prompt = 'Summarise the project status.';
   const unfinished = 'Listing the milestones';
   model.script(reply(), think(unfinished), finishWith('truncated', think(unfinished)), say('The project is on track.'), say('Nothing else is open.'));

@@ -2,7 +2,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
-import { fakeModelConfig, held, say, startFakeModel } from '@moonshot-ai/testkit/model';
+import { FAKE_PROVIDER_DEFAULTS, fakeModelConfig, held, say, startFakeModel } from '@moonshot-ai/testkit/model';
 import { useKimiServices } from '@moonshot-ai/testkit/vitest';
 import { parse, stringify } from 'smol-toml';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -250,7 +250,7 @@ describe('commands that change how Kimi works', () => {
     await terminal.ask('Third', 'Three.');
 
     expect(model.requests('main').map((request) => request.body)).toMatchObject([
-      { model: 'testkit-model' },
+      { model: FAKE_PROVIDER_DEFAULTS.modelName },
       { model: 'second-model' },
       { model: 'third-model' },
     ]);

@@ -83,6 +83,8 @@ export const IPC = {
   browserSaveSessions: 'kimi:browser-save-sessions',
   browserSuspend: 'kimi:browser-suspend',
   browserGetState: 'kimi:browser-get-state',
+  browserGetPolicy: 'kimi:browser-get-policy',
+  browserPolicyChanged: 'kimi:browser-policy-changed',
   browserClone: 'kimi:browser-clone',
   browserTabCommand: 'kimi:browser-tab-command',
   browserNavigate: 'kimi:browser-navigate',
@@ -242,6 +244,7 @@ export type RendererEventChannel =
   | typeof IPC.terminalOutput
   | typeof IPC.terminalExit
   | typeof IPC.browserState
+  | typeof IPC.browserPolicyChanged
   | typeof IPC.browserDownloads
   | typeof IPC.browserAutomationUiRequest
   | typeof IPC.browserOverlayAction

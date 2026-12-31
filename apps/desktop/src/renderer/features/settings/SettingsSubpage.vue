@@ -88,7 +88,7 @@ onBeforeUnmount(() => {
   align-items: center;
   margin-right: var(--space-2);
 }
-.settings-subpage-title + :deep(*) {
+.settings-subpage-headline > .settings-subpage-title + :deep(*) {
   margin-left: var(--space-1-5);
 }
 .settings-subpage-desc {

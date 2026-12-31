@@ -9,9 +9,9 @@ import { Emitter, type Event } from '#/_base/event';
 import { defineState } from '#/state/state';
 import { IEventBus } from '#/app/event/eventBus';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { turnKey, type TurnEndedEvent } from '#/agent/loop/turnOps';
+import type { TurnEndReason } from '#/agent/loop/outcome';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { ContextUndone } from '#/agent/undo/undoService';
 import { TaskStarted, TaskTerminatedNotice } from '#/features/task/agent/taskOps';
@@ -22,7 +22,6 @@ import {
   CompactionScheduleChanged,
   CompactionStarted,
 } from '#/features/compaction/compactionOps';
-import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import {
   INTERACTION_TAG_SESSION_ID,
@@ -149,30 +148,24 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
       );
     }
     subscriptions.add(
-      bus.subscribe(CoreLoopEvent, (envelope) => {
+      bus.subscribe(AgentLoopEvent, (envelope) => {
         const event = envelope.event;
-        if (event.type === 'prompt.submitted') {
+        if (event.type === 'prompt.submitted' || event.type === 'prompt.notified') {
           this.syncLoopWork(handle.id);
           return;
         }
         if (event.type === 'prompt.canceled') {
-          const retracted = event.startingTurnId !== undefined && this.activeStepTurns.get(handle.id) !== event.startingTurnId;
-          this.patchFold(handle.id, (fold) => ({
-            ...fold,
-            ...this.readLoopWork(handle.id, retracted ? false : fold.turnActive),
-          }));
-          if (retracted) {
-            const loop = tryGet(handle, IAgentLoopService)?.loop;
-            void loop?.waitForIdle().then(
-              () => this.syncLoopWork(handle.id),
-              () => this.syncLoopWork(handle.id),
-            );
-          }
+          this.syncLoopWork(handle.id);
           return;
         }
         if (event.type === 'turn.started') {
-          if (event.promptOnly !== true) return;
-          this.markTurnStarted(handle.id, event.turnId);
+          this.syncLoopWork(handle.id);
+          return;
+        }
+        if (event.type === 'message.appended') {
+          if ((event.source === 'normal' || event.source === 'notify') && envelope.turn?.promptOnly === true) {
+            this.markTurnStarted(handle.id, event.turnId);
+          }
           return;
         }
         if (event.type === 'step.started') {
@@ -184,8 +177,10 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
           return;
         }
         if (event.type !== 'turn.ended') return;
-        const hadActiveStep = this.activeStepTurns.get(handle.id) === event.turnId;
-        if (hadActiveStep) this.activeStepTurns.delete(handle.id);
+        const hadActiveStep =
+          this.activeStepTurns.get(handle.id) === event.turnId ||
+          (envelope.turn !== undefined && envelope.turn.promptOnly && envelope.turn.gatePassed);
+        if (this.activeStepTurns.get(handle.id) === event.turnId) this.activeStepTurns.delete(handle.id);
         const stillRunning = tryGet(handle, IAgentLoopService)?.loop?.state.status === 'running';
         this.patchFold(handle.id, (fold) => ({
           ...fold,
@@ -216,7 +211,7 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
           if (!fold.background.has(event.info.taskId)) return fold;
           const background = new Set(fold.background);
           background.delete(event.info.taskId);
-          return { ...fold, background };
+          return { ...fold, ...this.readLoopWork(handle.id, fold.turnActive), background };
         }),
       ),
     );
@@ -263,9 +258,10 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
     const state = tryGet(handle, IAgentLoopService)?.loop?.state;
     if (state === undefined) return { turnActive: eventTurnActive, queueBusy: false };
     const unannouncedTurn = state.turn !== undefined && !eventTurnActive;
+    const pendingNotify = !state.held && state.inbox.notify.length > 0;
     return {
       turnActive: eventTurnActive,
-      queueBusy: state.inbox.normal.length > 0 || unannouncedTurn,
+      queueBusy: state.inbox.normal.length > 0 || pendingNotify || unannouncedTurn,
     };
   }
 
@@ -345,8 +341,10 @@ function readCompacting(handle: IAgentScopeHandle): boolean {
 
 function recordedTurnReason(handle: IAgentScopeHandle): SessionTurnOutcome | undefined {
   if (handle.id !== MAIN_AGENT_ID) return undefined;
-  const states = tryGet(handle, IAgentStateService);
-  return states?.has(turnKey) === true ? mapTurnReason(states.get(turnKey).lastEnded?.reason) : undefined;
+  const loop = tryGet(handle, IAgentLoopService);
+  if (loop === undefined) return undefined;
+  const lastEnded = loop.lastRecordedTurnOutcome();
+  return lastEnded === undefined ? undefined : mapTurnReason(lastEnded.reason);
 }
 
 function seedFold(handle: IAgentScopeHandle): AgentWorkFold {
@@ -355,7 +353,11 @@ function seedFold(handle: IAgentScopeHandle): AgentWorkFold {
   const loopState = loop?.loop?.state;
   return {
     turnActive: loop?.snapshot().state === 'running',
-    queueBusy: loopState !== undefined && (loopState.inbox.normal.length > 0 || loopState.status === 'running'),
+    queueBusy:
+      loopState !== undefined &&
+      (loopState.inbox.normal.length > 0 ||
+        (!loopState.held && loopState.inbox.notify.length > 0) ||
+        loopState.status === 'running'),
     background: new Set(toolExecutor?.handlers().flatMap((handler) =>
       handler.snapshot().fields.task === undefined ? [] : [handler.taskId]
     ) ?? []),
@@ -377,11 +379,6 @@ function sessionOutcomeOf(outcome: TurnOutcome): SessionTurnOutcome {
   }
 }
 
-function mapTurnReason(reason: TurnEndedEvent['reason'] | undefined): SessionTurnOutcome | undefined {
-  if (reason === undefined) return undefined;
-  return reason === 'completed' ? 'completed' : reason === 'cancelled' ? 'cancelled' : 'failed';
-}
-
 function resolvePendingInteraction(pending: readonly Interaction[]): SessionPendingInteraction {
   if (pending.some((interaction) => interaction.kind === 'approval')) return 'approval';
   if (pending.some((interaction) => interaction.kind === 'question')) return 'question';
@@ -395,4 +392,16 @@ function activityEquals(a: SessionActivityState, b: SessionActivityState): boole
     a.pendingInteraction === b.pendingInteraction &&
     a.lastTurnReason === b.lastTurnReason
   );
+}
+
+function mapTurnReason(reason: TurnEndReason): SessionTurnOutcome {
+  switch (reason) {
+    case 'completed':
+      return 'completed';
+    case 'cancelled':
+      return 'cancelled';
+    case 'failed':
+    case 'blocked':
+      return 'failed';
+  }
 }

@@ -1,7 +1,3 @@
-import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
-import { installedProgram } from '#/environment/programPath';
-
-import { collectGitContext } from './gitContext';
 import { registerAgentProfile } from '#/app/agentProfileCatalog/contribution';
 import {
   renderSystemPromptResult,
@@ -100,7 +96,7 @@ registerAgentProfile({
     'Use this agent for non-trivial software engineering work that may require reading files, editing code, running commands, and returning a compact but technically complete summary to the parent agent.',
   tools: CODER_TOOLS,
   renderSystemPrompt: (context) =>
-    renderSystemPromptResult(CODER_ROLE, context),
+    renderSystemPromptResult(CODER_ROLE, context, { subagent: true }),
 });
 
 registerAgentProfile({
@@ -110,14 +106,8 @@ registerAgentProfile({
     'Fast agent specialized for exploring codebases: it finds files by patterns (e.g. "src/**/*.yaml"), searches code for keywords (e.g. "database connection"), and answers questions about the codebase (e.g. "how does the auth module work?"). When calling this agent, specify the desired thoroughness level: "quick" for basic searches, "medium" for moderate exploration, or "thorough" for comprehensive analysis across multiple locations and naming conventions.',
   tools: EXPLORE_TOOLS,
   renderSystemPrompt: (context) =>
-    renderSystemPromptResult(`${TASK_AGENT_ROLE_PREFIX}\n\n${EXPLORE_ROLE.trim()}`, context, { readOnly: true }),
-  promptPrefix: async ({ cwd, process, environmentId, log }) => {
-    try {
-      const git = environmentId === LOCAL_ENVIRONMENT_ID ? installedProgram('git') : 'git';
-      if (git === undefined) return '';
-      return await collectGitContext(process, cwd, log, git);
-    } catch {
-      return '';
-    }
-  },
+    renderSystemPromptResult(`${TASK_AGENT_ROLE_PREFIX}\n\n${EXPLORE_ROLE.trim()}`, context, {
+      readOnly: true,
+      subagent: true,
+    }),
 });

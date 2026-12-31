@@ -38,3 +38,7 @@ export function isSyntheticPointerMove(event: PointerEvent): boolean {
 export function lastPointerPosition(): { x: number; y: number } {
   return { x: curX, y: curY };
 }
+
+export function isPointerAtRest(event: PointerEvent): boolean {
+  return event.clientX === curX && event.clientY === curY;
+}

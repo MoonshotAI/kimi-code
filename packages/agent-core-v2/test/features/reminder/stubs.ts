@@ -1,7 +1,7 @@
 import { toDisposable } from '#/_base/di/lifecycle';
 import { appendContext } from '../../agent/contextMemory/stubs';
-import { isCompactionSummaryMessage } from '#/agent/contextMemory/compactionHandoff';
-import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
+import { CompactionCompleted } from '#/features/compaction/compactionOps';
 import type { IAgentLoopService } from '#/agent/loop/loop';
 import type { IEventBus } from '#/app/event/eventBus';
 import type { IAgentReminderService } from '#/features/reminder/reminderService';
@@ -40,8 +40,8 @@ export function createReminderHarness(
 ): IAgentReminderService {
   const entries = new Map<string, ContextInjectionProvider>();
   let rearm = false;
-  eventBus?.subscribe(ContextSpliced, (event) => {
-    if (event.deleteCount > 0 && event.messages.some(isCompactionSummaryMessage)) rearm = true;
+  eventBus?.subscribe(CompactionCompleted, () => {
+    rearm = true;
   });
   loop.addLoopHook({
     id: 'test-reminder',
@@ -50,18 +50,20 @@ export function createReminderHarness(
       const isNewTurn = step === 1 || rearm;
       rearm = false;
       for (const [variant, provider] of entries) {
-        const history = context.history();
-        const positions = history.flatMap((message, index) =>
-          message.origin?.kind === 'injection' && message.origin.variant === variant ? [index] : [],
-        );
+        const history = context.messages();
+        const positions = history.flatMap((message, index) => {
+          const origin = message.attributes?.origin as PromptOrigin | undefined;
+          return origin?.kind === 'injection' && origin.variant === variant ? [index] : [];
+        });
         const lastInjectedAt = positions.at(-1) ?? null;
         const lastInjection = lastInjectedAt === null ? undefined : history[lastInjectedAt];
+        const lastOrigin = lastInjection?.attributes?.origin as PromptOrigin | undefined;
         const value = await provider({
           injectedPositions: positions,
           lastInjectedAt,
           lastInjection,
-          lastDisclosure: lastInjection?.origin?.kind === 'injection'
-            ? lastInjection.origin.disclosure
+          lastDisclosure: lastOrigin?.kind === 'injection'
+            ? lastOrigin.disclosure
             : undefined,
           isNewTurn,
         });

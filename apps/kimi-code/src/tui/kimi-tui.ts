@@ -82,6 +82,7 @@ import {
   type SkillListSession,
 } from './commands';
 import * as slashCommands from './commands/dispatch';
+import { parseSlashInput } from './commands/parse';
 import { resolveHostUserInput, skillVariantPathsForInput } from './commands/resolve';
 import { applyTranscriptPresentation, runQueuedModelSwitch } from './commands/config';
 import { promptSshPassword } from './commands/prompts';
@@ -1783,6 +1784,7 @@ export class KimiTUI {
     const historyText = wasBashMode ? `!${text}` : text;
     void this.persistInputHistory(historyText);
     if (wasBashMode) {
+      this.returnToLatest();
       if (this.state.appState.streamingPhase !== 'idle' || this.state.appState.isCompacting) {
         this.enqueueMessage(text, undefined, 'bash');
         this.updateQueueDisplay();
@@ -1792,7 +1794,15 @@ export class KimiTUI {
       void this.runShellCommandFromInput(text);
       return;
     }
+    // The /btw panel shows its own messages, and /find searches from the place on the screen.
+    const command = parseSlashInput(text)?.name;
+    if (command !== 'btw' && command !== 'find' && !this.btwPanelController.isActive()) this.returnToLatest();
     slashCommands.dispatchInput(this, text, delivery);
+  }
+
+  /** Only for what the user sends: output that arrives by itself must leave a reader where they are. */
+  private returnToLatest(): void {
+    this.state.transcriptView?.scrollToEnd();
   }
 
   private async runShellCommandFromInput(command: string): Promise<void> {
@@ -2932,6 +2942,7 @@ export class KimiTUI {
     ) {
       return;
     }
+    if (manual) this.returnToLatest();
     const pending = [...batch];
     const sendNext = (): void => {
       if (this.deferUserMessages || this.state.appState.isCompacting) return;
@@ -6082,10 +6093,6 @@ export class KimiTUI {
   private showApprovalPanel(payload: ApprovalPanelData): void {
     this.patchLivePane({ pendingApproval: { data: payload } });
     this.sessionEventHandler.notifications.setPrompt(true);
-    notifyTerminalOnce(this.state, `approval:${payload.id}`, {
-      title: t({ en: 'Kimi Code approval required', zh: 'Kimi Code 需要你审批' }),
-      body: payload.tool_name,
-    });
     const panel = new ApprovalPanelComponent(
       { data: payload },
       (response: ApprovalPanelResponse) => {
@@ -6105,6 +6112,13 @@ export class KimiTUI {
       },
     );
     this.activeApprovalPanel = panel;
+    setImmediate(() => {
+      if (this.activeApprovalPanel !== panel) return;
+      notifyTerminalOnce(this.state, `approval:${payload.id}`, {
+        title: t({ en: 'Kimi Code approval required', zh: 'Kimi Code 需要你审批' }),
+        body: payload.tool_name,
+      });
+    });
     this.mountEditorReplacement(panel, undefined, () => {
       this.activeApprovalPanel = undefined;
       this.patchLivePane({ pendingApproval: null });
@@ -6165,6 +6179,7 @@ export class KimiTUI {
     const dialog = new QuestionDialogComponent(
       { data: payload },
       (response) => {
+        if (response.answers.length > 0) this.returnToLatest();
         this.questionController.respond(response);
       },
       6,

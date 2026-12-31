@@ -5,8 +5,7 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
 import {
   ContextAppendMessage,
-  ContextUndo,
-} from '#/agent/contextMemory/contextEvents';
+} from '#/agent/contextMemory/contextFoldEvents';
 import { IEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import {
@@ -38,6 +37,7 @@ const KEY = 'plan-test';
 
 let disposables: DisposableStore;
 let dispatcher: IEventDispatcher;
+let wire: IWireService;
 let agentState: IAgentStateService;
 let log: IAppendLogStore;
 
@@ -69,6 +69,7 @@ beforeEach(() => {
   disposables = new DisposableStore();
   const host = buildHost(KEY);
   dispatcher = host.dispatcher;
+  wire = host.wire;
   agentState = host.agentState;
   log = host.log;
 });
@@ -161,7 +162,7 @@ describe('plan ops (wire-backed)', () => {
     );
     const checkpointed = agentState.get(planKey);
 
-    await dispatcher.dispatch(new ContextUndo({ agentId: MAIN_AGENT_ID, count: 0.5 }));
+    wire.appendRecord({ type: 'context.undo', agentId: MAIN_AGENT_ID, count: 0.5, time: Date.now() });
 
     expect(agentState.get(planKey)).toBe(checkpointed);
     expect(agentState.get(planKey)).toEqual({ active: false });

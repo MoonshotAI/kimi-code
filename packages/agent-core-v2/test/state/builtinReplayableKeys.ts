@@ -3,7 +3,6 @@ import type { ReplayableStateKey } from '#/state/state';
 import { fullCompactionKey, fullCompactionWireRangesKey } from '#/features/compaction/compactionOps';
 import { interruptionReminderKey } from '#/features/interruptionReminder/interruptionReminderOps';
 import { llmRequestTraceKey } from '#/agent/loop/llmRequestOps';
-import { turnKey } from '#/agent/loop/turnOps';
 import { mcpDiscoveryKey } from '#/features/mcp/agent/mcpDiscoveryOps';
 import { mcpFailureKey } from '#/features/mcp/agent/mcpFailureOps';
 import {
@@ -29,7 +28,6 @@ export const BUILTIN_REPLAYABLE_STATE_KEYS: readonly ReplayableStateKey<any>[] =
   fullCompactionWireRangesKey,
   interruptionReminderKey,
   llmRequestTraceKey,
-  turnKey,
   mcpDiscoveryKey,
   mcpFailureKey,
   permissionModeKey,

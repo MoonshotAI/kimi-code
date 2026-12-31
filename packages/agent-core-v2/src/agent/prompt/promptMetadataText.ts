@@ -1,7 +1,7 @@
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
-import { matchSingleMediaPathTag } from '#/agent/media/mediaRef';
+import { matchSingleMediaPathTag } from '#/features/media/mediaRef';
 import { matchSingleMentionTag, mentionLabel } from '#/agent/prompt/mentionTag';
-import { extractImageCompressionCaptions } from '#/agent/media/image-compress';
+import { extractImageCompressionCaptions } from '#/features/media/image-compress';
 
 const MAX_TITLE_LENGTH = 200;
 const MAX_LAST_PROMPT_LENGTH = 4000;

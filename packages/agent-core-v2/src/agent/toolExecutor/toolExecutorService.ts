@@ -40,9 +40,9 @@ import {
 } from './toolExecutor';
 import { ToolCallStarted, ToolUpdated, ToolResultEvent } from './toolExecutorEvents';
 import { toolOutputContent, type ToolOutputContent } from './toolResult';
+import { progressToolFields } from './toolFields';
 import {
   isSyntheticToolResult,
-  progressToolFields,
   telemetryToolDurationMs,
   toolExecutionMetadata,
   type AgentToolPreparation,

@@ -4,7 +4,7 @@ import type { GlobalShortcutResult } from '../../src/shared/global-shortcut';
 const { blocked, owned } = vi.hoisted(() => ({ blocked: new Set<string>(), owned: new Set<string>() }));
 
 vi.mock('electron', () => ({
-  app: { getVersion: () => '1.0.1' },
+  app: { getVersion: () => '1.0.1', isPackaged: true },
   globalShortcut: {
     register: (key: string) => {
       if (blocked.has(key) || owned.has(key)) return false;

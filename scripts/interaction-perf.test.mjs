@@ -13,7 +13,7 @@ await test('runs the daily comparison on every UTC day and covers all profiles i
   const names = offset => Array.from({ length: 7 }, (_, index) => interactionJobs(offset + index));
   for (const offset of [0, 1, 31]) {
     const days = names(offset);
-    for (const day of days) assert.equal(day[0].name, 'daily');
+    for (const day of days) assert.deepEqual(day.slice(0, 2).map(job => job.name), ['daily', 'packaged']);
     assert.deepEqual(new Set(days.flat().map(job => job.name)), new Set(interactionJobs(0, 'all').map(job => job.name)));
   }
   assert.throws(() => interactionJobs(-1));
@@ -67,7 +67,7 @@ await test('updates only the Windows request comparison when subagents gain an e
   assert.equal(windows.reference, '885e1d565921212b10caebe41b8043c803e9d0e0');
   assert.equal(windows.costReference, '2d85444334677e82ecf5dd7ae6a216e0bf38fa53');
   assert.deepEqual(jobs.filter(job => job.costReference).map(job => job.name), ['windows']);
-  assert.deepEqual(new Set(jobs.filter(job => job !== windows).map(job => job.reference)),
+  assert.deepEqual(new Set(jobs.filter(job => job !== windows && !job.packaged).map(job => job.reference)),
     new Set(['fba05fe11870560d3235453eb4bd5e4d0d66ae06']));
   assert.deepEqual(interactionJobs(3).find(job => job.name === 'windows'), windows);
   assert.deepEqual(interactionJobs(0, 'windows'), [windows]);
@@ -85,7 +85,7 @@ await test('passes each reference build to the right comparison', () => {
   const env = steps.find(step => step.env?.PERF_MODE === 'compare').env;
   assert.notEqual(timing.with.directory, cost.with.directory);
   assert.notEqual(timing.id, cost.id);
-  assert.equal(env.PERF_REFERENCE_ENTRY, `\${{ steps.${timing.id}.outputs.entry }}`);
+  assert.equal(env.PERF_REFERENCE_ENTRY, `\${{ steps.installed.outputs.reference || steps.${timing.id}.outputs.entry }}`);
   assert.equal(env.PERF_SUBMIT_REFERENCE_ENTRY, `\${{ steps.${submit.id}.outputs.entry }}`);
   assert.equal(env.PERF_COST_REFERENCE_ENTRY, `\${{ steps.${cost.id}.outputs.entry }}`);
 });
@@ -144,6 +144,38 @@ await test('measures the first prompt and the ability to type again on daily Web
   assert.deepEqual(indicators.first, ['echo', 'editable', 'draft', 'dispatch']);
 });
 
+await test('reads a long conversation every day and compares the installed Desktop with its last release', () => {
+  const jobs = interactionJobs(0, 'all');
+  assert.deepEqual(jobs.filter(job => job.files.split(' ').includes('reading')).map(job => job.name), ['daily', 'desktop']);
+  assert.ok(indicators.reading.includes('page'));
+  const packaged = jobs.filter(job => job.packaged);
+  assert.deepEqual(packaged.map(job => [job.name, job.os, job.files]), [['packaged', 'windows-latest', 'packaged']]);
+  assert.match(packaged[0].reference, /^kimi-code-desktop@\d+\.\d+\.\d+$/);
+});
+
+await test('notices when any comparison fails or leaves no results', () => {
+  const [{ reference }] = interactionJobs(0, 'packaged');
+  for (const { name } of interactionJobs(0, 'all')) {
+    const record = conclusion => ({
+      run: { sha: 'today' }, jobs: [{ name: `Performance (interaction) / Performance (${name})`, conclusion }], results: [],
+    });
+    assert.match(interactionProblems(record('failure'), [])[0], new RegExp(name));
+    assert.match(interactionProblems(record('success'), [])[0], new RegExp(name));
+  }
+  const labels = { mode: 'compare', profile: 'packaged', pairs: '4', surface: 'packaged', reference, candidate: 'canary' };
+  const metrics = indicators.packaged.flatMap(key => ['', '.hits', '.ratio', '.delta', '.stalls'].map(suffix => ({
+    name: `interaction.packaged.${key}${suffix}`, kind: suffix ? 'ratio' : 'wallclock', baseline: 10, value: suffix ? 1 : 11, labels,
+  })));
+  const record = {
+    run: { sha: 'today' }, jobs: [{ name: 'Performance (interaction) / Performance (packaged)', conclusion: 'success' }],
+    results: [{
+      suite: 'perf', platform: 'win32', status: 'passed', source: 'e2e-results-interaction-packaged',
+      files: [{ file: 'packaged.perf.ts', project: 'interaction-perf-packaged', passed: 1, failed: 0, skipped: 0 }],
+    }],
+  };
+  assert.deepEqual(interactionProblems(record, [{ source: 'perf', platform: 'win32', commit: 'today', metrics }]), []);
+});
+
 await test('checks the coding task on everyday Web and in the desktop rotation', () => {
   const jobs = interactionJobs(0, 'all').filter(job => job.files.split(' ').includes('coding'));
   assert.deepEqual(jobs.map(job => job.name).toSorted((a, b) => a.localeCompare(b)), ['daily', 'desktop']);
@@ -153,9 +185,9 @@ await test('checks the coding task on everyday Web and in the desktop rotation',
 await test('requires unskipped results and current measurements even for a successful performance job', () => {
   const results = {
     suite: 'perf', platform: 'linux', status: 'passed',
-    files: ['stream', 'terminal', 'continuation', 'worktree', 'coding', 'first', 'handoff', 'submit'].map(name => ({ file: name + '.perf.ts', project: 'interaction-perf-daily', passed: 1, failed: 0, skipped: 0 })),
+    files: ['stream', 'reading', 'terminal', 'continuation', 'worktree', 'coding', 'first', 'handoff', 'submit'].map(name => ({ file: name + '.perf.ts', project: 'interaction-perf-daily', passed: 1, failed: 0, skipped: 0 })),
   };
-  const documents = ['stream', 'terminal', 'continuation', 'coding', 'first', 'handoff'].map(name => ({
+  const documents = ['stream', 'terminal', 'continuation', 'coding', 'first', 'handoff', 'reading'].map(name => ({
     source: 'perf', platform: 'linux', commit: 'today',
     metrics: indicators[name].flatMap(key => ['', '.hits', '.ratio', '.delta', '.stalls'].map(suffix => ({
       name: `interaction.${name}.${key}${suffix}`, kind: suffix ? 'ratio' : 'wallclock',
@@ -176,7 +208,7 @@ await test('requires unskipped results and current measurements even for a succe
   });
   documents.push({ source: 'perf', platform: 'linux', commit: 'today', metrics: worktree });
   const verify = () => checkMeasurements('daily', 'today', results, { documents, problems: [] }, 'linux');
-  assert.equal(verify().length, indicators.stream.length + indicators.terminal.length + 4 + indicators.coding.length + indicators.first.length + indicators.handoff.length + indicators.submit.length);
+  assert.equal(verify().length, indicators.stream.length + indicators.reading.length + indicators.terminal.length + 4 + indicators.coding.length + indicators.first.length + indicators.handoff.length + indicators.submit.length);
   const record = {
     run: { sha: 'today' }, jobs: [{ name: 'Performance (interaction) / Performance (daily)', conclusion: 'success' }],
     results: [{ ...results, source: 'e2e-results-interaction-daily' }],

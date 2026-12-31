@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { computed, createApp, h, nextTick, reactive, ref, type App } from 'vue';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { computed, createApp, h, nextTick, reactive, ref, type App, type Ref } from 'vue';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../src/renderer/i18n';
 import { IconResolverKey } from '../../src/renderer/ui';
 import { getIcon, type IconName } from '../../src/renderer/ui/icons/icons';
@@ -14,16 +11,18 @@ import type {
 import type { UiPluginSessionCardEntry } from '../../src/renderer/client/plugins';
 
 const fakes = vi.hoisted(() => ({
-  sessionCards: [] as UiPluginSessionCardEntry[],
+  sessionCards: null as unknown as Ref<UiPluginSessionCardEntry[]>,
   shelfState: null as unknown as PluginsShelfState,
   rows: [] as PluginViewModel[],
+  triggerSessionCardAction: vi.fn(),
+  openPluginSettings: vi.fn(),
 }));
 
 vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
   return {
     ...actual,
-    openPluginSettings: vi.fn(),
+    openPluginSettings: fakes.openPluginSettings,
     openAllPluginsManager: vi.fn(),
     usePlugins: () => ({
       state: fakes.shelfState,
@@ -44,13 +43,13 @@ vi.mock('../../src/renderer/client/plugins', async (importOriginal) => {
     reloadPluginSandbox: vi.fn(async () => true),
     requestPluginPermissionApproval: vi.fn(async () => true),
     useUiPlugins: () => ({
-      sessionCards: computed(() => fakes.sessionCards),
+      sessionCards: computed(() => fakes.sessionCards?.value ?? []),
       pages: computed(() => []),
       activePluginPageKey: ref<string | null>(null),
       closePluginPage: vi.fn(),
       canMovePageOrder: vi.fn(() => false),
       movePageOrder: vi.fn(),
-      triggerSessionCardAction: vi.fn(),
+      triggerSessionCardAction: fakes.triggerSessionCardAction,
       triggerSessionCardToggle: vi.fn(),
       ensureSessionCardFrame: vi.fn(),
       teardownSessionCardFrame: vi.fn(),
@@ -62,39 +61,13 @@ vi.mock('../../src/renderer/client/plugins', async (importOriginal) => {
 
 import SessionInfoPluginCards from '../../src/renderer/features/plugins/SessionInfoPluginCards.vue';
 
-const cardSource = readFileSync(
-  resolve(
-    dirname(fileURLToPath(import.meta.url)),
-    '../../src/renderer/features/plugins/SessionInfoPluginCards.vue',
-  ),
-  'utf8',
-);
-
-const styles = document.createElement('style');
-const rootVars: Array<[string, string]> = [
-  ['--icon-button-sm', '26px'],
-  ['--space-1', '4px'],
-  ['--space-1-5', '6px'],
-  ['--space-2', '8px'],
-  ['--space-3', '12px'],
-  ['--space-4', '16px'],
-  ['--space-05', '2px'],
-];
-
-beforeAll(() => {
-  const css = Array.from(
-    cardSource.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g),
-    (match) => match[1],
-  ).join('\n');
-  styles.textContent = css;
-  document.head.append(styles);
-  for (const [key, value] of rootVars) {
-    document.documentElement.style.setProperty(key, value);
-  }
-});
-
 let app: App | null = null;
 let host: HTMLDivElement | null = null;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  localStorage.clear();
+});
 
 afterEach(() => {
   app?.unmount();
@@ -112,23 +85,11 @@ async function settle(): Promise<void> {
   await nextTick();
 }
 
-async function mountCard(): Promise<HTMLButtonElement> {
-  fakes.sessionCards = [
-    {
-      key: 'team-quota:quota',
-      pluginId: 'team-quota',
-      id: 'quota',
-      title: 'Team Quota',
-      order: 5,
-      collapsed: false,
-      summaryText: 'Used 39% · Budget 58%',
-      summaryTone: 'success',
-      data: null,
-    },
-  ];
+async function mountCards(cards: UiPluginSessionCardEntry[]): Promise<HTMLDivElement> {
+  fakes.sessionCards = ref(cards);
   fakes.shelfState = reactive({
     entries: [],
-    installed: [],
+    installed: [{ id: 'team-quota', displayName: 'Team Quota', version: '1.0.0', enabled: true, state: 'ok' }],
     capabilities: [],
     uiPluginsEnabled: true,
     loaded: true,
@@ -152,67 +113,93 @@ async function mountCard(): Promise<HTMLButtonElement> {
   app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
   app.mount(host);
   await settle();
-
-  const btn = host.querySelector<HTMLButtonElement>('.sipc-more');
-  expect(btn).not.toBeNull();
-  return btn!;
+  return host;
 }
 
-describe('SessionInfoPluginCards more-menu slot layout stability', () => {
-  it('keeps a fixed button slot width in CSS and only toggles opacity/pointer-events on hover, focus, or menu open', () => {
-    const baseRule = cardSource.match(/\.sipc-more\s*\{([^}]*)\}/);
-    expect(baseRule).not.toBeNull();
-    const baseBody = baseRule![1];
-    expect(baseBody).toMatch(/width:\s*var\(--icon-button-sm\)/);
-    expect(baseBody).not.toMatch(/width:\s*0(?:\D|$)/);
-    expect(baseBody).not.toMatch(/overflow:\s*hidden/);
-    expect(baseBody).not.toMatch(/display:\s*none/);
-    expect(baseBody).not.toMatch(/visibility:\s*hidden/);
+describe('SessionInfoPluginCards native header, context menu, and monochrome actions', () => {
+  it('omits .sipc-more, keeps chevron rightmost, and opens quick menu via right-click or Shift+F10', async () => {
+    const el = await mountCards([
+      {
+        key: 'team-quota:quota',
+        pluginId: 'team-quota',
+        id: 'quota',
+        title: 'Team Quota',
+        order: 5,
+        collapsed: false,
+        summaryText: 'Used 39%',
+        summaryTone: 'success',
+        frameSrc: 'http://127.0.0.1:4173/api/v1/plugin-assets/tok/_runtime/host.html?mode=sessionCard&cardId=quota',
+        data: null,
+      },
+    ]);
 
-    const activeRule = cardSource.match(
-      /\.sipc-head-row:hover\s+\.sipc-more,\s*\.sipc-head-row:focus-within\s+\.sipc-more,\s*\.sipc-head-row\.is-menu-open\s+\.sipc-more\s*\{([^}]*)\}/,
-    );
-    expect(activeRule).not.toBeNull();
-    const activeBody = activeRule![1];
-    expect(activeBody).toMatch(/opacity:\s*1/);
-    expect(activeBody).toMatch(/pointer-events:\s*auto/);
-    for (const geometryProp of ['width', 'min-width', 'max-width', 'margin', 'padding', 'flex', 'flex-basis', 'gap']) {
-      expect(activeBody).not.toMatch(new RegExp(`(?:^|[;\\s])${geometryProp}\\s*:`));
-    }
-  });
+    const headerRow = el.querySelector<HTMLElement>('.sipc-head-row')!;
+    const headingBtn = headerRow.querySelector<HTMLButtonElement>('.sipc-heading.si-heading')!;
+    expect(headingBtn).not.toBeNull();
+    expect(headerRow.querySelector('.sipc-more')).toBeNull();
+    expect(headerRow.querySelector('.sipc-head-actions')).toBeNull();
+    expect(headerRow.lastElementChild?.classList.contains('sipc-chevron')).toBe(true);
+    expect(el.querySelector('iframe.sipc-frame')).not.toBeNull();
 
-  it('keeps computed button width and focusability constant across closed, menu-open, menu-closed, and focus states', async () => {
-    const btn = await mountCard();
-    const header = host!.querySelector<HTMLElement>('.sipc-head-row')!;
+    headerRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 40 }));
+    await settle();
+    document.querySelector<HTMLButtonElement>('[data-testid="plugin-quick-action-settings"]')?.click();
+    await settle();
+    expect(fakes.openPluginSettings).toHaveBeenCalledExactlyOnceWith('team-quota');
 
-    const initialStyle = getComputedStyle(btn);
-    const reservedWidth = initialStyle.width;
-    expect(reservedWidth).not.toBe('0px');
-    expect(initialStyle.display).not.toBe('none');
-    expect(initialStyle.visibility).not.toBe('hidden');
-    expect(btn.getAttribute('aria-expanded')).toBe('false');
-
-    btn.click();
+    headingBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true }));
     await settle();
     expect(document.querySelector('[data-testid="plugin-quick-menu"]')).not.toBeNull();
-    expect(btn.getAttribute('aria-expanded')).toBe('true');
-    expect(header.classList.contains('is-menu-open')).toBe(true);
-    expect(getComputedStyle(btn).width).toBe(reservedWidth);
-    expect(getComputedStyle(btn).opacity).toBe('1');
+  });
 
-    btn.click();
-    await settle();
-    expect(btn.getAttribute('aria-expanded')).toBe('false');
-    expect(header.classList.contains('is-menu-open')).toBe(false);
-    expect(getComputedStyle(btn).width).toBe(reservedWidth);
+  it('renders monochrome SVG mask-image, built-in icons, and loading/disabled states without toggling collapse', async () => {
+    const el = await mountCards([
+      {
+        key: 'team-quota:quota',
+        pluginId: 'team-quota',
+        id: 'quota',
+        title: 'Team Quota',
+        order: 5,
+        collapsed: false,
+        headerActions: [
+          { id: 'sync', iconUrl: '/api/v1/plugin-assets/tok/team-quota/icons/sync.svg?v=1', title: 'Sync quota', targetId: 'header:quota:sync' },
+          { id: 'open', iconName: 'external-link', title: 'Open details', targetId: 'header:quota:open' },
+        ],
+        frameSrc: 'http://127.0.0.1:4173/api/v1/plugin-assets/tok/_runtime/host.html?mode=sessionCard&cardId=quota',
+        data: null,
+      },
+    ]);
 
-    btn.focus();
+    const headerRow = el.querySelector<HTMLElement>('.sipc-head-row')!;
+    const headingBtn = headerRow.querySelector<HTMLButtonElement>('.sipc-heading')!;
+    const btns = headerRow.querySelectorAll<HTMLButtonElement>('button.sipc-head-action');
+    expect(btns).toHaveLength(2);
+    expect(btns[0]!.querySelector('img')).toBeNull();
+    expect(btns[0]!.querySelector<HTMLElement>('.sipc-head-action-mask')?.getAttribute('style')).toContain('mask-image: url("/api/v1/plugin-assets/tok/team-quota/icons/sync.svg?v=1")');
+    expect(btns[1]!.querySelector('svg.kw-icon')).not.toBeNull();
+
+    btns[0]!.click();
     await settle();
-    expect(document.activeElement).toBe(btn);
-    expect(getComputedStyle(btn).width).toBe(reservedWidth);
-    btn.click();
+    expect(fakes.triggerSessionCardAction).toHaveBeenCalledExactlyOnceWith('team-quota', 'header:quota:sync');
+    expect(headingBtn.getAttribute('aria-expanded')).toBe('true');
+
+    fakes.sessionCards.value = [{
+      ...fakes.sessionCards.value[0]!,
+      headerActions: [
+        { id: 'sync', iconName: 'refresh', title: 'Syncing', loading: true, targetId: 'header:quota:sync' },
+        { id: 'open', iconName: 'external-link', title: 'Disabled', disabled: true, targetId: 'header:quota:open' },
+      ],
+    }];
     await settle();
-    expect(btn.getAttribute('aria-expanded')).toBe('true');
-    expect(getComputedStyle(btn).width).toBe(reservedWidth);
+
+    fakes.triggerSessionCardAction.mockClear();
+    const updatedBtns = el.querySelectorAll<HTMLButtonElement>('button.sipc-head-action');
+    expect(updatedBtns[0]!.querySelector('.ui-spinner')).not.toBeNull();
+    expect(updatedBtns[1]!.disabled).toBe(true);
+    updatedBtns[0]!.click();
+    updatedBtns[1]!.click();
+    await settle();
+    expect(fakes.triggerSessionCardAction).not.toHaveBeenCalled();
+    expect(headingBtn.getAttribute('aria-expanded')).toBe('true');
   });
 });

@@ -24,7 +24,6 @@ selfTest('steerOffline', {
     },
     'gets the message back together with its image': {
       workspace: { 'dot.png': DOT },
-      provider: { capabilities: ['image_in'] },
       run: async ({ product, model }) => {
         model.script(held('writing', say(['The page ', 'is written.']), 1), say('Titled.'));
         await product.send('Write the page.');

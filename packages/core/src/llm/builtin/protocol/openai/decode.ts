@@ -11,7 +11,6 @@ import {
   isTransientHttpStatus,
   toLlmStatusErrorMessage,
   toLlmStreamErrorMessage,
-  isUnreachableConnection,
   toLlmTransportErrorMessage,
   toLlmUnparsedStatusErrorMessage,
 } from '#/llm/protocol/rules/status';
@@ -503,7 +502,7 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     return {
       kind: 'connection',
       message: cause instanceof Error ? cause.message : error.message,
-      retryable: !isUnreachableConnection(error),
+      retryable: true,
       code:
         typeof cause === 'object' && cause !== null && typeof (cause as { code?: unknown }).code === 'string'
           ? (cause as { code: string }).code

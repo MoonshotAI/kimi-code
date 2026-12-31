@@ -606,9 +606,9 @@ describe('google genai', () => {
     it.each([
       { example: 'a missing ID-less result', calls: [undefined, undefined], results: [undefined], status: 400, problems: [/tool call .+ has no result/] },
       { example: 'an extra ID-less result', calls: [undefined, undefined], results: [undefined, undefined, undefined], status: 400, problems: [/messages\[4\].*answers unknown tool call/] },
-      { example: 'a repeated explicit result ID', calls: ['first', 'second'], results: ['first', 'first'], status: 200, problems: [/answers unknown tool call first/, /tool call second has no result/] },
+      { example: 'a repeated explicit result ID', calls: ['first', 'second'], results: ['first', 'first'], status: 200, problems: [/answers tool call first again/, /tool call second has no result/] },
       { example: 'an ID-less result for an explicit call', calls: [undefined, 'Bash'], results: [undefined, undefined], status: 200, problems: [/answers unknown tool call/, /tool call Bash has no result/] },
-      { example: 'an explicit result for an ID-less call', calls: ['Bash', undefined], results: ['Bash', 'Bash'], status: 200, problems: [/answers unknown tool call Bash/, /tool call .+ has no result/] },
+      { example: 'an explicit result for an ID-less call', calls: ['Bash', undefined], results: ['Bash', 'Bash'], status: 200, problems: [/answers tool call Bash again/, /tool call .+ has no result/] },
     ])('reports $example', async ({ calls, results, status, problems }) => {
       const model = fakeModel();
       model.script(say('done'));

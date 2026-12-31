@@ -135,8 +135,8 @@ describe('session cron wire persistence', () => {
     ]);
     try {
       expect(withInherited.get(IAgentCronService).list()).toEqual([]);
-      const reminder = withInherited.get(IAgentLoopService).history().at(-1);
-      expect(reminder?.origin).toEqual({ kind: 'injection', variant: 'cron_fork_cleared' });
+      const reminder = withInherited.get(IAgentLoopService).messages().at(-1);
+      expect(reminder?.attributes?.origin).toEqual({ kind: 'injection', variant: 'cron_fork_cleared' });
       const text = JSON.stringify(reminder?.content);
       expect(text).toContain('This fork does not have any scheduled cron tasks.');
       expect(text).toContain('Tasks from the source session continue to run in the source session.');
@@ -147,7 +147,7 @@ describe('session cron wire persistence', () => {
     const noTasks = await restoreCronRecords([{ type: 'forked' }]);
     try {
       expect(noTasks.get(IAgentCronService).list()).toEqual([]);
-      expect(noTasks.get(IAgentLoopService).history()).toEqual([]);
+      expect(noTasks.get(IAgentLoopService).messages()).toEqual([]);
     } finally {
       await noTasks.dispose();
     }
@@ -179,7 +179,7 @@ describe('session cron wire persistence', () => {
       },
     ]);
     try {
-      expect(delivered.get(IAgentLoopService).history()).toHaveLength(1);
+      expect(delivered.get(IAgentLoopService).messages()).toHaveLength(1);
     } finally {
       await delivered.dispose();
     }
