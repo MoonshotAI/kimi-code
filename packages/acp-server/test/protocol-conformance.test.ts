@@ -521,9 +521,13 @@ test('withdraws the approval of a waiting command once the same command is appro
 
   expect(await answer).toEqual({ stopReason: 'end_turn' });
   const asked = editor.client.received.filter((message) => message.method === 'session/request_permission');
-  expect(editor.client.received).toContainEqual(
-    expect.objectContaining({ method: '$/cancel_request', params: { requestId: asked[1]?.id } }),
-  );
+  await vi.waitFor(() => {
+    expect(editor.client.received).toContainEqual(
+      expect.objectContaining({ method: '$/cancel_request', params: { requestId: asked[1]?.id } }),
+    );
+  });
+  const cancelled = editor.client.received.filter((message) => message.method === '$/cancel_request');
+  expect(cancelled.map((message) => (message.params as { requestId: unknown }).requestId)).toEqual([asked[1]?.id]);
   answers[1]!({ outcome: { outcome: 'cancelled' } });
 });
 

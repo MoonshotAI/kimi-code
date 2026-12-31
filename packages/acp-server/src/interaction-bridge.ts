@@ -74,6 +74,8 @@ export class AcpInteractionBridge {
     this.resolutions.dispose();
     this.inFlight.clear();
     this.queued.clear();
+    for (const approval of this.approvals.values()) approval.abort();
+    this.approvals.clear();
   }
 
   private withdrawResolved(pending: readonly Interaction[]): void {
@@ -107,6 +109,7 @@ export class AcpInteractionBridge {
         const withdrawn = new AbortController();
         this.approvals.set(interaction.id, withdrawn);
         const response = await this.handleApproval(interaction.payload as ApprovalRequest, withdrawn.signal);
+        this.approvals.delete(interaction.id);
         if (!withdrawn.signal.aborted) await respond(response);
         return;
       }
@@ -152,13 +155,18 @@ export class AcpInteractionBridge {
     if (!ofMainAgent && req.turnId !== undefined && req.toolCallId !== undefined) {
       this.followSubagentCall(agentId, req.turnId, req.toolCallId, toolCall.toolCallId);
     }
+    if (withdrawn.aborted) return { decision: 'cancelled' };
     const options = approvalRequestToPermissionOptions(req);
     try {
-      const response = await this.conn.requestPermission({
-        sessionId: this.sessionId,
-        options: [...options],
-        toolCall,
-      }, withdrawn);
+      const response = await raceWithdrawal(
+        this.conn.requestPermission({
+          sessionId: this.sessionId,
+          options: [...options],
+          toolCall,
+        }, withdrawn),
+        withdrawn,
+      );
+      if (response === undefined) return { decision: 'cancelled' };
       const result = permissionResponseToApprovalResponse(req, response);
       if (result.decision === 'error') {
         log.warn('acp: unrecognized approval option', {
@@ -170,12 +178,14 @@ export class AcpInteractionBridge {
       }
       return attachSelectedLabel(response, result, options);
     } catch (error) {
-      log.warn('acp: approval request failed', {
-        sessionId: this.sessionId,
-        toolCallId: req.toolCallId,
-        toolName: req.toolName,
-        error: error instanceof Error ? error.message : String(error),
-      });
+      if (!withdrawn.aborted) {
+        log.warn('acp: approval request failed', {
+          sessionId: this.sessionId,
+          toolCallId: req.toolCallId,
+          toolName: req.toolName,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
       return { decision: 'error', error: 'request_failed' };
     }
   }
@@ -259,4 +269,26 @@ export class AcpInteractionBridge {
 
 function isApprovalDecision(response: unknown): boolean {
   return typeof response === 'object' && response !== null && 'decision' in response;
+}
+
+// The ACP SDK leaves a cancelled request pending until the editor replies; give up waiting on abort.
+function raceWithdrawal<T>(request: Promise<T>, signal: AbortSignal): Promise<T | undefined> {
+  return new Promise((resolve, reject) => {
+    const onAbort = (): void => {
+      signal.removeEventListener('abort', onAbort);
+      resolve(undefined);
+    };
+    void request.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  });
 }
