@@ -33,7 +33,9 @@ export function schemaRejections(where: string, schema: unknown): Rejection[] {
       ),
     ];
   }
-  return problemsOf(schema).map(({ path, problem, refusal }) =>
+  const bytes = Buffer.byteLength(JSON.stringify(schema));
+  const problems = bytes > SCHEMA_BYTES ? [{ path: 'root', problem: `the schema has ${bytes} bytes, more than ${SCHEMA_BYTES}`, refusal: 'schema exceeds maximum allowed size' }] : problemsOf(schema);
+  return problems.map(({ path, problem, refusal }) =>
     refusal === undefined
       ? documented(where, path, problem)
       : rejection(`${where} parameters at ${path}: ${problem}, which Kimi rejects as not a valid Moonshot flavored JSON schema`, `tools.function.parameters is not a valid moonshot flavored json schema, details: <At path '${path}': ${refusal}>`),
@@ -59,8 +61,6 @@ function documented(where: string, path: string, problem: string): Rejection {
 }
 
 function problemsOf(schema: unknown): SchemaProblem[] {
-  const bytes = Buffer.byteLength(JSON.stringify(schema));
-  if (bytes > SCHEMA_BYTES) return [{ path: 'root', problem: `the schema has ${bytes} bytes, more than ${SCHEMA_BYTES}`, refusal: 'schema exceeds maximum allowed size' }];
   const problems: SchemaProblem[] = [];
   const visit = (node: unknown, path: readonly string[]): void => {
     if (typeof node !== 'object' || node === null || Array.isArray(node)) return;

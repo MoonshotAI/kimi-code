@@ -87,7 +87,7 @@ describe('Kimi requests', () => {
         { role: 'tool', tool_call_id: 'call_1', content: 'loaded' },
         { role: 'assistant', content: '', reasoning_content: 'Thinking it over' },
         { role: 'system', unload_tools: ['Load'] },
-        { role: 'system', tools: [chatTool('Load', OBJECT)] },
+        { role: 'system', tools: [chatTool('Load', OBJECT), chatTool('Large', { type: 'object', description: '-'.repeat(165_000) })] },
         { role: 'user', content: [{ type: 'image_url', image_url: { url: 'ms://file-1' } }, { type: 'image_url', image_url: { url: `data:image/png;base64,${ONE_PIXEL_PNG_BASE64}` } }] },
         videoMessage(250),
         videoMessage(250),

@@ -105,7 +105,7 @@ function messageProblems(message: Json, position: number): Rejection[] {
   if (message['unload_tools'] !== undefined) return [];
   const calls = asArray(message['tool_calls']).map((call) => asRecord(asRecord(call)['function']));
   const problems = calls.flatMap((call, index) => (call['name'] === '' ? [rejection(`${where} tool_calls[${index}] has no tool name, which Kimi rejects`, NOT_A_CONVERSATION)] : []));
-  const emptyText = parts.findIndex((part) => part['type'] === 'text' && part['text'] === '');
+  const emptyText = parts.findIndex((part) => part['type'] === 'text' && (part['text'] ?? '') === '');
   if (emptyText !== -1) problems.push(rejection(`${where} content[${emptyText}] is an empty text part, which Kimi rejects`, 'text content is empty'));
   const saysMore = role === 'assistant' && (calls.length > 0 || (typeof message['reasoning_content'] === 'string' && message['reasoning_content'] !== ''));
   const blank = parts.some(({ type, text }) => type === 'text' && isBlank(text)) || (!saysMore && (isBlank(content) || (role === 'tool' && empty)));

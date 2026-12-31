@@ -146,6 +146,8 @@ function contents(): [what: string, content: unknown][] {
     ['an empty list of parts', []],
     ['an empty text part', [{ type: 'text', text: 'Hello' }, { type: 'text', text: '' }]],
     ['a blank text part', [{ type: 'text', text: 'Hello' }, { type: 'text', text: ' ' }]],
+    ['a text part without text', [{ type: 'text', text: 'Hello' }, { type: 'text' }]],
+    ['a text part whose text is null', [{ type: 'text', text: 'Hello' }, { type: 'text', text: null }]],
   ];
 }
 
