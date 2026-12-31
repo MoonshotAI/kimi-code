@@ -49,6 +49,14 @@ test('keeps each action and outcome when a restart splits a mixed summary differ
   }
 });
 
+test('only the fixed todo action changes capitalization at the start of a summary', () => {
+  const combined = [tools('Read 1 file, searched 2 patterns, updated todos, ran 1 command')];
+  expect(problem(combined, [tools('Read 1 file, searched 2 patterns'), tools('Updated todos, ran 1 command')])).toBeUndefined();
+  expect(problem(combined, [tools('Read 1 file, searched 2 patterns'), tools('Updated todos'), tools('Ran 1 command')])).toBeUndefined();
+  expect(problem([tools('Read 1 file, custom label')], [tools('Read 1 file, Custom label')])).toBeDefined();
+  expect(problem([tools('Agent (Review 0)')], [tools('Agent (review 0)')])).toBeDefined();
+});
+
 test('keeps added and removed lines when the same edits move between summaries', () => {
   const before = [tools('Updated todos, edited 2 files +2 -1'), tools('Ran 1 command · 1 interrupted')];
   const reopened = (diff: string) => [tools(`Updated todos, ran 1 command, edited 2 files ${diff} · 1 interrupted`)];

@@ -53,7 +53,8 @@ function countedTools(summaries: readonly string[]): string {
     }
     for (const { counted, text } of clauses) {
       if (!counted) {
-        add(text, 1);
+        // The terminal capitalizes this action when it starts a new summary.
+        add(text === 'updated todos' ? 'Updated todos' : text, 1);
         continue;
       }
       const [, verb = '', count, noun = '', added, removed, failed] = counted;
