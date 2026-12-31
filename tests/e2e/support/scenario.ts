@@ -108,6 +108,7 @@ import {
   type ProductOn,
   type Relaunch,
   type Reopen,
+  type RestartOptions,
   type Surface,
   type SubagentConversation,
   type SubagentExpectation,
@@ -1530,7 +1531,7 @@ class ScenarioSession {
       throw new Error(`${verb}() rebuilds the product while a second tab is open; the second tab only follows the product it opened, so rebuild before secondClient().`);
     }
     if (verb === 'restart') {
-      await this.restart();
+      await this.restart(args[0] as RestartOptions | undefined);
       return;
     }
     if (verb === 'restartDuringTurn') {
@@ -1719,14 +1720,14 @@ class ScenarioSession {
     return last?.lane === 'main' && last.state === 'finished' && last.usage !== null ? reportedContext(last) : undefined;
   }
 
-  private async restart(): Promise<void> {
+  private async restart(options?: RestartOptions): Promise<void> {
     const running = this.running('restart');
     if (!(await running.driver.idle())) {
       throw new Error(
         'restart() needs an idle product: a user lets the turn end, or stops it, and answers any approval before closing the app. To quit while a turn is running, use restartDuringTurn().',
       );
     }
-    await this.reopenAsItWas('restart', running);
+    await this.reopenAsItWas('restart', running, options);
   }
 
   private async restartDuringTurn(): Promise<void> {
@@ -1744,7 +1745,7 @@ class ScenarioSession {
         'reopenOnAnotherPort() needs an idle product: a user lets the turn end, or stops it, and answers any approval before closing the app.',
       );
     }
-    await this.reopenAsItWas('reopenOnAnotherPort', running, { anotherPort: true });
+    await this.reopenAsItWas('reopenOnAnotherPort', running);
   }
 
   private async reconnect(): Promise<void> {
@@ -1774,24 +1775,30 @@ class ScenarioSession {
    * Closes and reopens an idle product, and checks that it brings back the conversation the user saw before closing it.
    * restartDuringTurn(), relaunch() and reconnect() do not check this: scenarios that use them say what must come back.
    */
-  private async reopenAsItWas(verb: string, running: RunningProduct, how: Pick<Reopen, 'anotherPort'> = {}): Promise<void> {
+  private async reopenAsItWas(verb: 'restart' | 'reopenOnAnotherPort', running: RunningProduct, options?: RestartOptions): Promise<void> {
     const requests = this.model?.requests() ?? [];
     const replies = requests.flatMap(({ step }) => (step?.kind === 'reply' ? step.parts.flatMap((part) => (part.type === 'text' ? [{ text: part.text, broken: step.ending.type !== 'complete' }] : [])) : []));
     const said = saidIn([
       ...requests.flatMap((sent) => [...sent.texts('user').filter((text) => !text.startsWith('<system-reminder>')), ...sent.texts('assistant')]),
       ...replies.map(({ text }) => text),
     ]);
-    const before = await running.driver.shownConversation?.(said);
-    await this.reopen(verb, running, () => running.driver.close(), how);
-    if (before === undefined) return;
+    const shown = (driver: RunningProduct['driver']): Promise<ShownConversation> => {
+      if (!driver.shownConversation) throw new Error(`${verb}() cannot read the conversation on ${this.surface}`);
+      return driver.shownConversation(said);
+    };
+    const before: ShownConversation = options === undefined
+      ? await shown(running.driver)
+      : { whole: true, entries: options.resumes.flatMap(({ prompt, reply }) => [{ from: 'user' as const, text: prompt }, { from: 'model' as const, text: reply }]) };
+    await this.reopen(verb, running, () => running.driver.close(), verb === 'reopenOnAnotherPort' ? { anotherPort: true } : {});
     const broken = replies.flatMap((reply) => (reply.broken ? [reply.text] : []));
     const { driver } = this.running(verb);
     let after: ShownConversation | undefined;
     let problem: string | undefined;
     try {
       await until('the reopened product to show the same conversation', async () => {
-        after = await driver.shownConversation?.(said);
-        problem = after === undefined ? undefined : reopenedProblem(before, after) && reopenedProblem(withoutBrokenReplies(before, broken), after);
+        after = await shown(driver);
+        problem = reopenedProblem(before, after);
+        if (problem && broken.length > 0 && options === undefined) problem = reopenedProblem(withoutBrokenReplies(before, broken), after);
         return problem === undefined;
       }, { intervalMs: 100 });
     } catch (error) {

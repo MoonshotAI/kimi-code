@@ -956,7 +956,8 @@ interface VerbSignatures {
   expectError(text: string): Promise<void>;
   expectAbsent(text: string): Promise<void>;
   continue(): Promise<void>;
-  restart(): Promise<void>;
+  /** A window reopens the most recently active session even if the user switched away to look at another one. */
+  restart(options?: RestartOptions): Promise<void>;
   restartDuringTurn(): Promise<void>;
   undo(prompt?: string): Promise<void>;
   recallPrevious(): Promise<void>;
@@ -1198,6 +1199,10 @@ export interface SessionPick {
 }
 
 export type Relaunch = 'printed-resume-command' | SessionPick;
+
+export interface RestartOptions {
+  readonly resumes: readonly [ShownTurn, ...ShownTurn[]];
+}
 
 export interface ReopenState {
   readonly sessionId?: string;

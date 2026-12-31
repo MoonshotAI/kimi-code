@@ -1,6 +1,15 @@
 import { expect, test } from '@playwright/test';
 
-import { expandedGroup, screenOf, toolGroupsFolded } from './tui';
+import { expandedGroup, screenOf, shownEntries, toolGroupsFolded } from './tui';
+
+test('an interrupted tool preview in scrollback is not a completed call to restore', () => {
+  const entries = (rows: string[]) => shownEntries(screenOf(rows, rows), () => false);
+  const done = [' ❯ Fix it.', ' ● Used Read (a.txt)'];
+  const preview = [...done, ' ● Using Edit (b.txt)', '   Preparing changes for b.txt...'];
+  expect(entries([...preview, ' Interrupted by user'])).toEqual(entries(done));
+  expect(entries([...done, ' Interrupted by user'])).toEqual([{ from: 'user', text: 'Fix it.' }, { from: 'tools', text: 'Used Read (a.txt)' }]);
+  expect(entries(preview).at(-1)).toEqual({ from: 'tools', text: 'Using Edit (b.txt)' });
+});
 
 function folded(rows: string[], marked: string[] = []) {
   const frame = [' ❯ Check status', ...rows, '', ' ╭─────────────────────────╮', ' │ >                       │', ' ╰─────────────────────────╯'];

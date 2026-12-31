@@ -1873,13 +1873,16 @@ function conversationBlocks(screen: Screen, isGroup: IsGroup = noGroups): Block[
 }
 
 /** Leaves out the notices and the cards that the terminal UI words differently after a restart. */
-function shownEntries(screen: Screen, said: Said): ShownEntry[] {
+export function shownEntries(screen: Screen, said: Said): ShownEntry[] {
   const entries: { readonly from: ShownEntry['from']; text: string }[] = [];
   let open: (typeof entries)[number] | undefined;
   for (const row of screen.transcript) {
     const mark = TRANSCRIPT_MARKS.find((candidate) => row.startsWith(`${ENTRY_INDENT}${candidate} `));
     const line = row.trim().slice(mark?.length ?? 0).trim();
     if (line === '') continue;
+    // In scrollback the preview stays above the interruption even when the call was never submitted.
+    const last = entries.at(-1);
+    if (mark === undefined && line === TURN_STOPPED && last?.from === 'tools' && last.text.startsWith('Using ') && TOOL_CARD.test(last.text)) entries.pop();
     const agent = mark === undefined ? undefined : AGENT_CARD.exec(line)?.[1];
     const tools = agent !== undefined ? `Agent (${agent})` : mark === SHELL_MARK ? line : GROUP_SUMMARY.test(line) || (mark === DONE_MARK && TOOL_CARD.test(line)) ? toolsUsed(line) : undefined;
     if (tools === undefined && mark === undefined && open !== undefined && said(line)) {
