@@ -1,5 +1,5 @@
-import type { ContextMessage } from '#/agent/contextMemory/types';
-import type { ToolDescription } from '@moonshot-ai/core/llm/message';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
+import type { ContentPart, Message, ToolDescription } from '@moonshot-ai/core/llm/message';
 import { isMcpToolName } from '#/tool/toolContract';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 
@@ -10,18 +10,18 @@ export const DYNAMIC_TOOL_SCHEMA_VARIANT = 'dynamic_tool_schema';
 export const LOADABLE_TOOLS_VARIANT = 'loadable-tools';
 
 export function isDynamicToolSchemaMessage(
-  message: ContextMessage,
-): message is Extract<ContextMessage, { readonly role: 'system' }> {
+  message: Message,
+): message is Extract<Message, { readonly role: 'system' }> {
   return message.role === 'system' && message.tools !== undefined && message.tools.length > 0;
 }
 
-export function isLoadableToolsAnnouncement(message: ContextMessage): boolean {
-  const origin = message.origin ?? (message.attributes?.origin as ContextMessage['origin']);
+export function isLoadableToolsAnnouncement(message: Message): boolean {
+  const origin = message.attributes?.origin as PromptOrigin | undefined;
   if (origin?.kind === 'injection') return origin.variant === LOADABLE_TOOLS_VARIANT;
   return origin?.kind === 'system_trigger' && origin.name === LOADABLE_TOOLS_VARIANT;
 }
 
-export function isLoadableToolsSnapshotAnnouncement(message: ContextMessage): boolean {
+export function isLoadableToolsSnapshotAnnouncement(message: Message): boolean {
   return isLoadableToolsAnnouncement(message) && announcementDisclosure(message)?.kind === 'snapshot';
 }
 
@@ -37,9 +37,9 @@ export function isToolSelectAnnouncementDisclosure(
 }
 
 function announcementDisclosure(
-  message: ContextMessage,
+  message: Message,
 ): ToolSelectAnnouncementDisclosure | undefined {
-  const origin = message.origin ?? (message.attributes?.origin as ContextMessage['origin']);
+  const origin = message.attributes?.origin as PromptOrigin | undefined;
   if (origin?.kind !== 'injection') return undefined;
   return isToolSelectAnnouncementDisclosure(origin.disclosure)
     ? origin.disclosure
@@ -47,9 +47,9 @@ function announcementDisclosure(
 }
 
 export function shapeUnsupportedDynamicToolContext(
-  history: readonly ContextMessage[],
+  history: readonly Message[],
   requestTools: ReadonlySet<string>,
-): readonly ContextMessage[] {
+): readonly Message[] {
   const hiddenCallIds = new Set<string>();
   for (const message of history) {
     if (message.role !== 'assistant') continue;
@@ -63,7 +63,7 @@ export function shapeUnsupportedDynamicToolContext(
   ) {
     return history;
   }
-  const out: ContextMessage[] = [];
+  const out: Message[] = [];
   for (const message of history) {
     if (isLoadableToolsAnnouncement(message)) {
       const disclosure = announcementDisclosure(message);
@@ -75,7 +75,7 @@ export function shapeUnsupportedDynamicToolContext(
       const removed = disclosure?.kind === 'delta'
         ? disclosure.removed.map((tool) => tool.name)
         : matchToolNameBlocks(text, TOOLS_REMOVED_BLOCK);
-      const content: ContextMessage['content'] = [
+      const content: ContentPart[] = [
         { type: 'text', text: wrapSystemReminder(renderRuntimeToolChangeReminder(added, removed, requestTools)) },
       ];
       if (message.role === 'system') {
@@ -110,7 +110,7 @@ export function shapeUnsupportedDynamicToolContext(
 }
 
 export function collectLoadedDynamicTools(
-  history: readonly ContextMessage[],
+  history: readonly Message[],
 ): ReadonlyMap<string, ToolDescription> {
   const loaded = new Map<string, ToolDescription>();
   for (const message of history) {
@@ -131,7 +131,7 @@ export function collectLoadedDynamicTools(
 }
 
 export function collectCurrentDynamicTools(
-  history: readonly ContextMessage[],
+  history: readonly Message[],
   current: readonly ToolSelectTool[],
 ): ReadonlyMap<string, ToolDescription> {
   const loaded = new Map(collectLoadedDynamicTools(history));
@@ -150,7 +150,7 @@ export function collectCurrentDynamicTools(
 }
 
 export function collectPendingSchemaUpdateNames(
-  history: readonly ContextMessage[],
+  history: readonly Message[],
   current: readonly ToolSelectTool[],
 ): Set<string> {
   const latest = new Map<string, ToolDescription>();
@@ -172,7 +172,7 @@ export function collectPendingSchemaUpdateNames(
 const TOOLS_ADDED_BLOCK = /<tools_added>\n?([\s\S]*?)\n?<\/tools_added>/g;
 const TOOLS_REMOVED_BLOCK = /<tools_removed>\n?([\s\S]*?)\n?<\/tools_removed>/g;
 
-export function foldAnnouncedToolNames(history: readonly ContextMessage[]): Set<string> {
+export function foldAnnouncedToolNames(history: readonly Message[]): Set<string> {
   const announced = new Set<string>();
   for (const message of history) {
     if (!isLoadableToolsAnnouncement(message)) continue;

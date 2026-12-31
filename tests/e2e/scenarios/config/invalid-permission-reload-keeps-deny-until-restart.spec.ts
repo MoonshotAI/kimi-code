@@ -9,6 +9,7 @@ const warning = 'Ignored invalid config section [permission]: rules[0]';
 scenario(
   'keeps the last valid deny rule on a bad reload and asks before writing after a restart',
   {
+    outsideGit: 'The write has to ask once the deny rule is gone.',
     config: { extra: { permission: { rules: [{ decision: 'deny', pattern: 'Write', reason }] } } },
     except: { acp: 'An ACP editor cannot reload the session with /reload or see the configuration warning.' },
   },

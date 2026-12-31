@@ -94,6 +94,8 @@ const WHITELIST = [
   'browserPrint',
   'browserSetBounds',
   'browserSetControls',
+  'browserGetPolicy',
+  'onBrowserPolicyChanged',
   'onBrowserControlOwnership',
   'browserSetDeviceMode',
   'browserSetFocusEmulation',

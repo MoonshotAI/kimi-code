@@ -1,6 +1,6 @@
 import { edit, glob, grep, read, say } from '@moonshot-ai/testkit/model';
 
-import { expect, scenario } from '../../support/scenario';
+import { approveRepositoryEdit, expect, scenario } from '../../support/scenario';
 
 function matchPaths(text: string): string[] {
   return text.replaceAll('\\', '/').trim().split(/\r?\n/).filter(line => !line.startsWith('Wall time: ')).toSorted();
@@ -42,9 +42,7 @@ scenario(
     await product.expectReply('I found a single draft.');
     model.script(read(path), edit({ path, old_string: 'stage: draft', new_string: 'stage: ready' }), say('Marked the draft ready.'));
     await product.send(followUp);
-    await product.expectApproval({ name: 'Edit', target: path });
-    await workspace.expectFile(path, 'stage: draft\nowner: Rowan\n');
-    await product.approve();
+    await approveRepositoryEdit(product, { name: 'Edit', target: path });
     await product.waitIdle();
     await product.expectReply('Marked the draft ready.');
     await product.expectTool({ name: 'Read', target: path, status: 'done' });

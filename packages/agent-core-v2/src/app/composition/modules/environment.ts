@@ -26,8 +26,6 @@ import { IEnvironmentDeclarationService } from '#/app/environmentDeclaration/env
 import { EnvironmentDeclarationService } from '#/app/environmentDeclaration/environmentDeclarationService';
 import { IHostFolderBrowser } from '#/app/hostFolderBrowser/hostFolderBrowser';
 import { HostFolderBrowser } from '#/app/hostFolderBrowser/hostFolderBrowserService';
-import { IRegionService } from '#/features/serviceRegion/serviceRegion';
-import { RegionService } from '#/features/serviceRegion/service';
 import { HostClockService } from '#/os/backends/node-local/hostClockService';
 import { HostEnvironmentService } from '#/os/backends/node-local/hostEnvironmentService';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
@@ -50,7 +48,6 @@ export function environmentModule(): CompositionModule {
       add(ICapabilityService, CapabilityService, ScopeActivation.OnScopeCreated, 'capability');
       add(IBashParserService, BashParserService, ScopeActivation.OnScopeCreated, 'bashParser');
       add(IHostFolderBrowser, HostFolderBrowser, ScopeActivation.OnScopeCreated, 'hostFolderBrowser');
-      add(IRegionService, RegionService, ScopeActivation.OnScopeCreated, 'region');
     },
     session: (add) => {
       add(IAgentEnvironmentOverlay, DefaultAgentEnvironmentOverlay, ScopeActivation.OnScopeCreated, 'agentEnvironmentBinding');

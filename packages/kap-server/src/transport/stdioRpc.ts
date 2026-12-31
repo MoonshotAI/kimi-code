@@ -1,13 +1,18 @@
-import { EventEmitter } from 'node:events';
-import { chmod, mkdir, rm, stat } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { EventEmitter, once } from 'node:events';
+import type { BigIntStats } from 'node:fs';
+import { chmod, link, lstat, mkdir, unlink } from 'node:fs/promises';
 import type { IncomingHttpHeaders, IncomingMessage, OutgoingHttpHeaders } from 'node:http';
-import { createServer, type Socket } from 'node:net';
-import { dirname } from 'node:path';
+import { createConnection, createServer, type Socket } from 'node:net';
+import { dirname, join } from 'node:path';
 import type { Duplex } from 'node:stream';
+import { createServer as createTlsServer } from 'node:tls';
 
 import type { FastifyInstance } from 'fastify';
+import lockfile from 'proper-lockfile';
 import type { WebSocket, WebSocketServer } from 'ws';
 
+import { IPC_PSK_IDENTITY, IPC_TLS_OPTIONS } from './ipcTls';
 import { HOST_BRIDGE_REMOTE_ADDRESS, HOST_RPC_MAX_BODY_BYTES, JsonlRpcStream } from './jsonlRpcStream';
 import { WS_PATH as WS_PATH_V1 } from './ws/v1/registerWsV1';
 
@@ -259,46 +264,113 @@ export function attachRpcStream(stream: Duplex, opts: RpcStreamOptions): void {
   );
 }
 
-export async function startUnixRpcServer(
+async function removeUnixSocket(socketPath: string, bound?: BigIntStats): Promise<void> {
+  let release: (() => Promise<void>) | undefined;
+  try {
+    const existing = await lstat(socketPath, { bigint: true });
+    if (bound !== undefined) {
+      if (existing.dev !== bound.dev || existing.ino !== bound.ino) return;
+    } else if (!existing.isSocket()) {
+      throw Object.assign(new Error(`refusing to replace non-socket: ${socketPath}`), { code: 'EEXIST' });
+    }
+
+    release = await lockfile.lock(socketPath, {
+      realpath: false,
+      retries: { retries: 60, minTimeout: 25, maxTimeout: 250, randomize: true },
+    });
+    const current = await lstat(socketPath, { bigint: true });
+    if (current.dev !== existing.dev || current.ino !== existing.ino) return;
+    if (bound === undefined) await assertSocketStale(socketPath);
+    await unlink(socketPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  } finally {
+    await release?.();
+  }
+}
+
+async function assertSocketStale(socketPath: string): Promise<void> {
+  const client = createConnection(socketPath);
+  try {
+    await once(client, 'connect', { signal: AbortSignal.timeout(1_000) });
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ECONNREFUSED') return;
+    if (code !== 'ABORT_ERR') throw error;
+  } finally {
+    client.destroy();
+  }
+  throw Object.assign(new Error(`unix socket already in use: ${socketPath}`), { code: 'EADDRINUSE' });
+}
+
+export async function startIpcRpcServer(
   socketPath: string,
   opts: RpcStreamOptions,
+  psk?: Buffer,
 ): Promise<{ close(): Promise<void> }> {
-  await mkdir(dirname(socketPath), { recursive: true, mode: 0o700 });
-  await rm(socketPath, { force: true });
-  const clients = new Set<Socket>();
-  const server = createServer((socket) => {
-    clients.add(socket);
-    socket.on('close', () => clients.delete(socket));
+  const accept = (socket: Duplex): void => {
     attachRpcStream(socket, opts);
-  });
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(socketPath, () => {
-      server.off('error', reject);
-      resolve();
-    });
-  });
-  await chmod(socketPath, 0o600).catch(() => {});
-  const boundIno = await stat(socketPath).then(
-    (info) => info.ino,
-    () => undefined,
-  );
-  return {
-    async close() {
-      for (const client of clients) client.destroy();
-      clients.clear();
-      await new Promise<void>((resolve) => {
-        server.close(() => {
-          resolve();
-        });
-      });
-      const currentIno = await stat(socketPath).then(
-        (info) => info.ino,
-        () => undefined,
-      );
-      if (boundIno !== undefined && currentIno === boundIno) {
-        await rm(socketPath, { force: true });
-      }
-    },
   };
+  const server =
+    psk === undefined
+      ? createServer(accept)
+      : createTlsServer(
+          {
+            ...IPC_TLS_OPTIONS,
+            handshakeTimeout: 2_000,
+            pskCallback: (_socket, identity) => (identity === IPC_PSK_IDENTITY ? psk : null),
+          },
+          accept,
+        ).on('tlsClientError', (_error, socket) => {
+          socket.end();
+          setTimeout(() => socket.destroy(), 200).unref();
+        });
+  const clients = new Set<Socket>();
+  server.on('connection', (socket: Socket) => {
+    clients.add(socket);
+    socket.once('close', () => clients.delete(socket));
+  });
+  const stopListening = async (): Promise<void> => {
+    for (const client of clients) client.destroy();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  };
+
+  let closePromise: Promise<void> | undefined;
+  if (process.platform === 'win32') {
+    await once(server.listen(socketPath), 'listening');
+    return { close: () => closePromise ??= stopListening() };
+  }
+
+  const dir = dirname(socketPath);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await removeUnixSocket(socketPath);
+
+  // libuv unlinks the bind path on close. Publish a separate name without
+  // replacing a listener that won the race after the stale socket was removed.
+  const listenPath = join(dir, `.${randomBytes(6).toString('base64url')}`);
+  await once(server.listen(listenPath), 'listening');
+  let bound: BigIntStats;
+  try {
+    await chmod(listenPath, 0o600);
+    bound = await lstat(listenPath, { bigint: true });
+    await link(listenPath, socketPath);
+    await unlink(listenPath);
+  } catch (error) {
+    await stopListening();
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      throw Object.assign(new Error(`unix socket already in use: ${socketPath}`), { code: 'EADDRINUSE' });
+    }
+    throw error;
+  }
+
+  const closeOnce = async (): Promise<void> => {
+    try {
+      await removeUnixSocket(socketPath, bound);
+    } finally {
+      await stopListening();
+    }
+  };
+  return { close: () => closePromise ??= closeOnce() };
 }
+
+export const startUnixRpcServer = startIpcRpcServer;

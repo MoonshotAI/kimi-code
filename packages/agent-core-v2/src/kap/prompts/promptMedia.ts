@@ -6,12 +6,12 @@ import { Readable } from 'node:stream';
 
 import type { PromptFileAttachment } from '#/agent/contextMemory/types';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
-import { MAX_IMAGE_DECODE_BYTES } from '#/agent/media/image-compress';
-import { buildUnsupportedImageNotice, decodeBase64Prefix, isModelAcceptedImageMime, normalizeImageMime, resolveEffectiveImageMime, unsupportedImageMimeFromUrl } from '#/agent/media/image-format-policy';
-import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
+import { MAX_IMAGE_DECODE_BYTES } from '#/features/media/image-compress';
+import { buildUnsupportedImageNotice, decodeBase64Prefix, isModelAcceptedImageMime, normalizeImageMime, resolveEffectiveImageMime, unsupportedImageMimeFromUrl } from '#/features/media/image-format-policy';
+import type { ISessionMediaStore } from '#/features/media/sessionMediaStore';
 import { fileNotFoundError, type GetResult, type IFileService } from '#/app/file/fileService';
 import { Error2, ErrorCodes } from '#/errors';
-import { sniffMediaFromMagic } from '#/agent/media/file-type';
+import { sniffMediaFromMagic } from '#/features/media/file-type';
 import {
   toCorePart,
   type ContentPart as LegacyContentPart,
@@ -21,7 +21,7 @@ import {
   buildDaemonFileUrl,
   IMAGE_MIME_BY_SUFFIX,
   VIDEO_MIME_BY_SUFFIX,
-} from '#/agent/media/mediaRef';
+} from '#/features/media/mediaRef';
 import { isSensitiveFile } from '#/tool/path-access';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { Environment, EnvironmentBinding, EnvironmentLease, EnvironmentPath } from '#/environment/environment';

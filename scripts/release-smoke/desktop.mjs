@@ -1,8 +1,8 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -123,12 +123,32 @@ function downloadCanary(work, repo, artifact) {
   const release = newestCanary(releases);
   if (release === undefined) throw new Error('none of the 40 newest releases is a Desktop canary');
   Object.assign(artifact, { file: release.tagName }, canaryVersion(release.tagName));
+  return downloadRelease(release.tagName, work, repo);
+}
+
+function downloadRelease(tag, work, repo) {
   const directory = join(work, 'download');
   rmSync(directory, { recursive: true, force: true });
-  gh(['release', 'download', release.tagName, '--pattern', assetPattern(process.platform), '--dir', directory], repo);
+  gh(['release', 'download', tag, '--pattern', assetPattern(process.platform), '--dir', directory], repo);
   const files = readdirSync(directory);
-  if (files.length !== 1) throw new Error(`${release.tagName} has ${files.length} assets matching ${assetPattern(process.platform)}`);
+  if (files.length !== 1) throw new Error(`${tag} has ${files.length} assets matching ${assetPattern(process.platform)}`);
   return join(directory, files[0]);
+}
+
+/**
+ * Installs the release of a tag, or the newest canary without one, and tells where its executable is.
+ * On Windows an installer first removes the version that is already installed, so the app is copied out of its
+ * folder. That way two versions can be there at once.
+ */
+export function installRelease(work, repo, tag) {
+  mkdirSync(work, { recursive: true });
+  const artifact = { file: tag };
+  const installer = tag === undefined ? downloadCanary(work, repo, artifact) : downloadRelease(tag, work, repo);
+  const installed = install(installer, work);
+  if (installerKind(installer) !== 'exe') return { tag: artifact.file, executable: installed };
+  const kept = join(work, 'kept');
+  cpSync(dirname(installed), kept, { recursive: true });
+  return { tag: artifact.file, executable: join(kept, basename(installed)) };
 }
 
 function onlyEntry(directory, matches, what) {

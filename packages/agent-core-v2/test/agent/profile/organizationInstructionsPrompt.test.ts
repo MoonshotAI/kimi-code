@@ -1,3 +1,4 @@
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
@@ -63,7 +64,10 @@ describe('organization instructions in system prompt', () => {
     const systemPrompt = loop.data().systemPrompt;
     expect(systemPrompt).toContain(ORGANIZATION_INSTRUCTIONS_HINT);
     expect(systemPrompt).toContain('<organizationInstructions>\nORGANIZATION v1\n</organizationInstructions>');
-    expect(loop.history().some((m) => m.origin?.kind === 'injection' && m.origin.variant === 'organization_instructions')).toBe(false);
+    expect(loop.messages().some((m) => {
+                                  const origin = m.attributes?.origin;
+                                  return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === 'organization_instructions';
+                                })).toBe(false);
   });
 
   it('escapes angle brackets in organization instructions', async () => {

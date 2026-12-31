@@ -1,3 +1,4 @@
+import type { ReadInput } from '@moonshot-ai/agent-core-v2';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   collectFilePathAliases,
@@ -686,8 +687,8 @@ describe('toolMeta', () => {
 
   it('summarizes tool arguments for card headers', () => {
     expect(
-      toolSummary((key) => key, 'Read', JSON.stringify({ path: 'src/a.ts', offset: 10, limit: 5 })),
-    ).toBe('src/a.ts:10-15');
+      toolSummary((key) => key, 'Read', JSON.stringify({ path: 'src/a.ts', line_offset: 10, n_lines: 5 } satisfies ReadInput)),
+    ).toBe('src/a.ts:10-14');
     expect(toolSummary((key) => key, 'Read', '{}')).toBe('');
     expect(toolSummary((key) => key, 'Bash', JSON.stringify({ command: 'pnpm test' }))).toBe('pnpm test');
     expect(

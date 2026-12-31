@@ -490,6 +490,33 @@ const FOUND: readonly { readonly finding: string; readonly sequence: SavedSequen
       ],
     },
   },
+  {
+    finding: 'a changed thinking level still explains the break of the reply after a compaction that was retried',
+    sequence: {
+      config: { provider: 'anthropic', images: true, thinking: true, smallWindow: false, toolLoading: true, hooks: false },
+      commands: [
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, hold: { interruption: 'steer', step: 0, partial: false } } },
+        { type: 'ModelCommand', fields: {} },
+        { type: 'ThinkingCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [], retry: { step: 0, cause: 'stream error' } } } },
+        { type: 'ModelCommand', fields: {} },
+        { type: 'CompactCommand', fields: { rejected: true } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'prompt' } },
+      ],
+    },
+  },
+  {
+    finding: 'undo after a background task finished drops the tool list settled by the prompt before the task notice',
+    sequence: {
+      config: { provider: 'kimi', images: true, thinking: true, smallWindow: false, toolLoading: true, hooks: false },
+      commands: [
+        { type: 'McpToolsCommand', fields: { change: 'add' } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [['background']], thinking: false, answers: [] }, kind: 'prompt' } },
+        { type: 'BackgroundTaskCommand', fields: {} },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'RestartCommand', fields: {} },
+      ],
+    },
+  },
 ];
 
 describe('sequences that nightly exploration found keep the prompt cache', () => {

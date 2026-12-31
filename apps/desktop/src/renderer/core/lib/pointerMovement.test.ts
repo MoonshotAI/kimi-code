@@ -5,6 +5,7 @@ async function loadTracker(): Promise<{
   fireBlur: () => void;
   fireLeave: () => void;
   isSynthetic: (x: number, y: number) => boolean;
+  atRest: (x: number, y: number) => boolean;
   position: () => { x: number; y: number };
 }> {
   vi.resetModules();
@@ -33,6 +34,7 @@ async function loadTracker(): Promise<{
     fireBlur: () => blurHandler?.(),
     fireLeave: () => leaveHandler?.(),
     isSynthetic: (x, y) => mod.isSyntheticPointerMove({ clientX: x, clientY: y } as unknown as PointerEvent),
+    atRest: (x, y) => mod.isPointerAtRest({ clientX: x, clientY: y } as unknown as PointerEvent),
     position: () => mod.lastPointerPosition(),
   };
 }
@@ -95,5 +97,20 @@ describe('pointerMovement tracker', () => {
     expect(position()).toEqual({ x: 200, y: 200 });
     fireLeave();
     expect(position()).toEqual({ x: -1, y: -1 });
+  });
+
+  it('calls the pointer at rest only at the position of its latest move', async () => {
+    const { fire, fireBlur, fireLeave, atRest } = await loadTracker();
+    expect(atRest(100, 100)).toBe(false);
+    fire(100, 100);
+    expect(atRest(100, 100)).toBe(true);
+    expect(atRest(101, 100)).toBe(false);
+    fire(120, 100);
+    expect(atRest(100, 100)).toBe(false);
+    fireBlur();
+    expect(atRest(120, 100)).toBe(false);
+    fire(120, 100);
+    fireLeave();
+    expect(atRest(120, 100)).toBe(false);
   });
 });

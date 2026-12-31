@@ -5,7 +5,6 @@ import { expect, selfTest, solidPng } from '../support/scenario';
 const SETUP = {
   workspace: { 'shot.png': solidPng(8, 8) },
   windowsClipboard: 'shot.png',
-  provider: { capabilities: ['image_in'] },
 } as const;
 
 function userImages(request: ModelRequest) {

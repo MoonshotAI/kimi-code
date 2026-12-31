@@ -24,7 +24,8 @@ import type { KlientEvents } from '../src/core/events/hub.js';
 import { KlientValidationError } from '../src/core/validation.js';
 import { createKlient as createMemoryKlient } from '../src/transports/memory/index.js';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
-import { removeDirectory, until, waitForEvent } from '@moonshot-ai/testkit/fixtures';
+import { toKimiErrorPayload } from '@moonshot-ai/agent-core-v2/errors';
+import { ONE_PIXEL_PNG_BASE64, removeDirectory, until, waitForEvent } from '@moonshot-ai/testkit/fixtures';
 
 function waitForPrompt<TPayloadMap extends object>(
   events: KlientEvents<TPayloadMap>,
@@ -40,8 +41,9 @@ function waitForPrompt<TPayloadMap extends object>(
 type ProviderKind = 'openai' | 'openai-vision' | 'kimi' | 'anthropic' | 'google';
 
 const IMAGE_BAD_MIME_URL = 'data:image/tiff;base64,QUJD';
-const IMAGE_KIMI_ONLY_MIME_URL = 'data:image/bmp;base64,QUJD';
+const IMAGE_KIMI_ONLY_MIME_URL = 'data:image/bmp;base64,Qk06AAAAAAAAADYAAAAoAAAAAQAAAAEAAAABABgAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAHh7IAA==';
 const IMAGE_BAD_BASE64_URL = 'data:image/png;base64,%%%not-base64%%%';
+const IMAGE_DAMAGED_URL = `data:image/png;base64,${ONE_PIXEL_PNG_BASE64.slice(0, 60)}${'A'.repeat(20)}${ONE_PIXEL_PNG_BASE64.slice(80)}`;
 const VIDEO_HTTP_URL = 'https://example.com/clip.mp4';
 const VIDEO_BAD_MIME_URL = 'data:video/x-ms-wmv;base64,QUJD';
 
@@ -166,8 +168,17 @@ async function newCase(kind: ProviderKind, label: string): Promise<CaseContext> 
     (payload: Record<string, unknown>): void => {
       events.push({ name, payload });
     };
-  agent.events.on('turn.started', record('turn.started'));
-  agent.events.on('turn.ended', record('turn.ended'));
+  agent.events.on('agent.loop.event', ({ event }) => {
+    if (event.type === 'turn.started') record('turn.started')(event as unknown as Record<string, unknown>);
+    if (event.type === 'turn.ended') {
+      const { outcome } = event;
+      record('turn.ended')({
+        ...event,
+        reason: outcome.type === 'done' ? 'completed' : outcome.type === 'aborted' ? 'cancelled' : outcome.type,
+        ...(outcome.type === 'failed' ? { error: toKimiErrorPayload(outcome.error) } : {}),
+      } as unknown as Record<string, unknown>);
+    }
+  });
   agent.events.on('error', record('error'));
   agent.events.on('prompt.completed', record('prompt.completed'));
   agent.events.on('prompt.aborted', record('prompt.aborted'));
@@ -298,7 +309,8 @@ describe('image blocks with invalid data', () => {
       ]);
       expect(ctx.model.requests(), label).toHaveLength(1);
       const wireText = JSON.stringify(ctx.body(0));
-      expect(wireText.includes('image/bmp;base64'), label).toBe(accepted);
+      expect(ctx.model.request(0).view.messages.flatMap(({ parts }) => parts).filter(({ type }) => type === 'image'), label).toHaveLength(accepted ? 1 : 0);
+      expect(ctx.model.uploads().map(({ fileContentType }) => fileContentType), label).toEqual(accepted ? ['image/bmp'] : []);
       expect(wireText.includes('unsupported image format image/bmp'), label).toBe(!accepted);
       expect(ctx.payloads('prompt.completed')[0]?.['reason'], label).toBe('completed');
     }
@@ -342,21 +354,19 @@ describe('image blocks with invalid data', () => {
     expect(ctx.payloads('prompt.completed')[0]?.['reason']).toBe('completed');
   }, 30_000);
 
-  it('kimi (composed): same media-strip fallback as plain openai (l3 + engine fallback)', async () => {
-    const ctx = await newCase('kimi', 'kimi-image-base64');
-    ctx.lane.script(httpError(400, { message: 'Invalid image data' }), say('OK'));
+  it('kimi (composed): an image the service cannot decode gets the same media-strip fallback as plain openai (l3 + engine fallback)', async () => {
+    const ctx = await newCase('kimi', 'kimi-image-damaged');
+    ctx.lane.script(httpError(400, { message: 'Invalid request: prepare image failed error, status code: 400, message: failed to decode image: invalid or unsupported image format' }), say('OK'));
 
     await promptAndWait(ctx, [
       { type: 'text', text: 'what is this?' },
-      { type: 'image_url', imageUrl: { url: IMAGE_BAD_BASE64_URL } },
+      { type: 'image_url', imageUrl: { url: IMAGE_DAMAGED_URL } },
     ]);
 
     expect(ctx.model.requests()).toHaveLength(2);
     const firstContent = openAiMessages(ctx, 0).at(-1)?.['content'] as unknown[];
-    expect(firstContent).toContainEqual({
-      type: 'image_url',
-      image_url: { url: IMAGE_BAD_BASE64_URL },
-    });
+    expect(firstContent.map((part) => (part as { type?: string }).type)).toEqual(['text', 'image_url']);
+    expect(ctx.model.uploads()).toHaveLength(1);
     const secondContent = openAiMessages(ctx, 1).at(-1)?.['content'] as unknown[];
     expect(secondContent.some((part) => (part as { type?: string }).type === 'image_url')).toBe(
       false,

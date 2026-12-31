@@ -43,6 +43,7 @@ serveEngineBridge(utilityParentPort(parentPort), async (request, { main, browser
     browser,
     resolveProxy: (url) => main.request('resolveProxy', [url]),
     onSessionDeleted: (sessionId) => main.notify('sessionDeleted', sessionId),
+    onBrowserPolicyInputs: (inputs) => main.notify('browserPolicyInputs', inputs),
   });
   exitWithParent(request.parentPid, engine);
   return engine;

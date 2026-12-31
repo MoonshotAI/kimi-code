@@ -43,6 +43,7 @@ import { Dialog, Icon, IconButton, SelectCheckPlacementKey } from '../../ui';
 import type { ShortcutActionId } from '../../../shared/action-ids';
 import type { BrowserSettingsSection } from '../../../shared/browser-data';
 import BrowserSettingsTab from '../browser/BrowserSettingsTab.vue';
+import { browserFeatureDisabled } from '../../lib/browserPolicy';
 import RemoteControlPanel from '../remote-control/RemoteControlPanel.vue';
 import RuntimeEnvironmentDialog from './RuntimeEnvironmentDialog.vue';
 import ShortcutsPanel from './ShortcutsPanel.vue';
@@ -153,7 +154,7 @@ function onBodyScroll(): void {
 }
 
 const remoteControl = useRemoteControl();
-const navGroups = computed(() => visibleSettingsNavGroups(desktopBridge));
+const navGroups = computed(() => visibleSettingsNavGroups(desktopBridge, browserFeatureDisabled.value));
 
 const PAGE_TITLE_TABS: ReadonlySet<SettingsTab> = new Set([
   'account',
@@ -178,7 +179,6 @@ const pageTitle = computed(() => {
     .find((item) => item.kind === 'tab' && item.id === activeTab.value);
   return tab ? t(tab.labelKey) : '';
 });
-
 const pageActionsRef = ref<HTMLElement | null>(null);
 const pageSubtitleRef = ref<HTMLElement | null>(null);
 provide(SettingsPageActionsKey, pageActionsRef);
@@ -187,6 +187,9 @@ provide(SelectCheckPlacementKey, 'end');
 const subpageDepth = ref(0);
 provide(SettingsSubpageDepthKey, subpageDepth);
 const subpageOpen = computed(() => subpageDepth.value > 0);
+watch(browserFeatureDisabled, (disabled) => {
+  if (disabled && activeTab.value === 'browser') activeTab.value = 'general';
+});
 
 const dialogRef = ref<HTMLElement | null>(null);
 useDialogFocus(dialogRef);
@@ -360,7 +363,7 @@ defineExpose({ confirmDiscard });
           />
         </section>
 
-        <section v-if="activeTab === 'browser'" class="panel">
+        <section v-if="activeTab === 'browser' && !browserFeatureDisabled" class="panel">
           <BrowserSettingsTab
             :initial-section="initialBrowserSection"
             @open-url="emit('openBrowserUrl', $event)"

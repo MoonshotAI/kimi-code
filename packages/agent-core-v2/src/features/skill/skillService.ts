@@ -9,7 +9,6 @@ import type {
   SkillActivationOrigin,
 } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { TurnCancel } from '#/agent/loop/turnOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IEventService } from '#/app/event/event';
 import { IPluginService } from '#/features/plugin/app/plugin';
@@ -77,10 +76,7 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
     if (typeof this.loop.loop?.subscribe === 'function') {
       const unsubscribeLoop = this.loop.loop.subscribe((event) => {
         if (event.type === 'turn.started') {
-          this.rememberOriginParent(
-            (event.origin ?? event.message?.attributes?.origin) as PromptOrigin | undefined,
-            event.turnId,
-          );
+          this.rememberOriginParent(this.loop.loop.state.turn?.origin as PromptOrigin | undefined, event.turnId);
           return;
         }
         if (event.type !== 'message.appended' || event.source !== 'notify' || event.message?.role !== 'user') return;
@@ -88,8 +84,8 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
       });
       this._register({ dispose: unsubscribeLoop });
     }
-    this._register(this.dispatcher.onDidDispatch(TurnCancel, (event) => {
-      if (event.target !== 'active' || event.reason !== 'user_cancelled') return;
+    this._register(this.loop.onWillCancelActiveTurn((event) => {
+      if (event.reason !== 'user_cancelled') return;
       for (const entry of this.loop.snapshot().queue) {
         if (entry.attributes?.origin?.kind !== 'skill_activation') continue;
         const promptId = entry.attributes.promptId;

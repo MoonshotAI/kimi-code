@@ -30,7 +30,7 @@ test.beforeEach(() => {
 async function withDesktop(extra: KimiConfig, run: (desktop: Desktop) => Promise<void>): Promise<void> {
   const home = await createTestHome('desktop-focus');
   const model = await startFakeModel();
-  await writeKimiConfig(home.dataDir, mergeKimiConfig(fakeModelConfig(model), extra));
+  await writeKimiConfig(home.dataDir, mergeKimiConfig(fakeModelConfig(model), { promptPrediction: { enabled: false }, ...extra }));
   const driver = await startDesktop({ home });
   try {
     const { app, page } = driver as unknown as { app: ElectronApplication; page: Page };
@@ -68,8 +68,13 @@ async function expectKeysReachInput({ app, input }: Desktop): Promise<void> {
 
 test('the pages Desktop loads in the background leave the keyboard with the message input', EXCEPT_QUIET_MACOS, async () => {
   await withDesktop({}, async (desktop) => {
-    await giveKeyboardToInput(desktop);
     await hiddenPagesLoaded(desktop, MENU_PAGE, NOTICE_PAGE);
+    await giveKeyboardToInput(desktop);
+    await desktop.app.evaluate(async ({ webContents }, urls) => {
+      for (const contents of webContents.getAllWebContents()) {
+        if (urls.includes(contents.getURL())) await contents.loadURL(contents.getURL());
+      }
+    }, [MENU_PAGE, NOTICE_PAGE]);
     await expectKeysReachInput(desktop);
   });
 });
@@ -108,7 +113,8 @@ test('the agent opening the built-in browser leaves the keyboard with the messag
     await withDesktop(BROWSER_PERMISSION, async (desktop) => {
       const { app, driver, model } = desktop;
       const url = `${site.origin}/form`;
-      model.script(held('open', browse('browser.create_tab', { url })), ...openBrowserPage(url).slice(1), say('Opened.'));
+      const [load, , ...rest] = openBrowserPage(url);
+      model.script(load!, held('open', browse('browser.create_tab', { url })), ...rest, say('Opened.'));
       await driver.send('Open the form.');
       await model.hold('open').reached();
       await giveKeyboardToInput(desktop);

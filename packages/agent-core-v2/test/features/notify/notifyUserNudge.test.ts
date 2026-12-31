@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import type { Message } from '@moonshot-ai/core/llm/message';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import {
   NOTIFY_USER_NUDGE_THRESHOLD,
   notifyStreak,
@@ -10,86 +11,87 @@ import {
   toolCallRoundsSincePosition,
 } from '#/features/notify/notifyUserNudge';
 
-function userPrompt(): ContextMessage {
+function userPrompt(): Message {
   return {
     role: 'user',
     content: [{ type: 'text', text: 'do the thing' }],
-    origin: { kind: 'user' },
+    attributes: { origin: { kind: 'user' } as PromptOrigin },
   };
 }
 
-function nudgeInjection(): ContextMessage {
+function nudgeInjection(): Message {
   return {
     role: 'user',
     content: [{ type: 'text', text: 'nudge' }],
-    origin: { kind: 'injection', variant: 'notify_user_nudge' },
+    attributes: { origin: { kind: 'injection', variant: 'notify_user_nudge' } as PromptOrigin },
   };
 }
 
-function cronPrompt(): ContextMessage {
+function cronPrompt(): Message {
   return {
     role: 'user',
     content: [{ type: 'text', text: 'cron fired' }],
-    origin: {
-      kind: 'cron_job',
-      jobId: 'j1',
-      cron: '* * * * *',
-      recurring: true,
-      coalescedCount: 0,
-      stale: false,
+    attributes: {
+      origin: {
+        kind: 'cron_job',
+        jobId: 'j1',
+        cron: '* * * * *',
+        recurring: true,
+        coalescedCount: 0,
+        stale: false,
+      } as PromptOrigin,
     },
   };
 }
 
-function slashSkillPrompt(): ContextMessage {
+function slashSkillPrompt(): Message {
   return {
     role: 'user',
     content: [{ type: 'text', text: '/review' }],
-    origin: { kind: 'skill_activation', activationId: 'a1', skillName: 'review', trigger: 'user-slash' },
+    attributes: { origin: { kind: 'skill_activation', activationId: 'a1', skillName: 'review', trigger: 'user-slash' } as PromptOrigin },
   };
 }
 
-function modelSkillPrompt(): ContextMessage {
+function modelSkillPrompt(): Message {
   return {
     role: 'user',
     content: [{ type: 'text', text: 'skill content' }],
-    origin: { kind: 'skill_activation', activationId: 'a2', skillName: 'pdf', trigger: 'model-tool' },
+    attributes: { origin: { kind: 'skill_activation', activationId: 'a2', skillName: 'pdf', trigger: 'model-tool' } as PromptOrigin },
   };
 }
 
-function taskPrompt(): ContextMessage {
+function taskPrompt(): Message {
   return {
     role: 'user',
     content: [{ type: 'text', text: 'task finished' }],
-    origin: { kind: 'task', taskId: 't1', status: 'completed', notificationId: 'n1' },
+    attributes: { origin: { kind: 'task', taskId: 't1', status: 'completed', notificationId: 'n1' } as PromptOrigin },
   };
 }
 
-function retryPrompt(): ContextMessage {
+function retryPrompt(): Message {
   return {
     role: 'user',
     content: [],
-    origin: undefined,
   };
 }
 
-function subagentTriggerPrompt(): ContextMessage {
+function subagentTriggerPrompt(): Message {
   return {
     role: 'user',
     content: [{ type: 'text', text: 'resume the subagent' }],
-    origin: { kind: 'system_trigger', name: 'subagent' },
+    attributes: { origin: { kind: 'system_trigger', name: 'subagent' } as PromptOrigin },
   };
 }
 
-function stopHookContinuation(): ContextMessage {
+function stopHookContinuation(): Message {
   return {
     role: 'user',
     content: [{ type: 'text', text: 'stop hook asks to continue' }],
-    origin: { kind: 'system_trigger', name: 'stop_hook' },
+    attributes: { origin: { kind: 'system_trigger', name: 'stop_hook' } as PromptOrigin },
   };
 }
 
-function assistantWithTools(...names: string[]): ContextMessage {
+function assistantWithTools(...names: string[]): Message {
   return {
     role: 'assistant',
     content: [],
@@ -119,7 +121,7 @@ describe('notifyStreak', () => {
       assistantWithTools('Bash'),
       { role: 'assistant', content: [{ type: 'text', text: 'Interim note.' }], toolCalls: [] },
       assistantWithTools('Read'),
-    ] satisfies ContextMessage[];
+    ] satisfies Message[];
 
     expect(notifyStreak(history).rounds).toBe(2);
   });
@@ -231,7 +233,7 @@ describe('notifyStreak nudges', () => {
 
 describe('notifyStreakBefore', () => {
   it('measures the streak that precedes the step carrying the given call', () => {
-    const notifying: ContextMessage = {
+    const notifying: Message = {
       role: 'assistant',
       content: [],
       toolCalls: [

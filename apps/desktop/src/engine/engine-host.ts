@@ -1,6 +1,6 @@
 import type { IDisposable } from '@moonshot-ai/agent-core-v2';
 import { IEnvironmentService } from '@moonshot-ai/agent-core-v2/app/environment/environment';
-import { IImageLimitsService } from '@moonshot-ai/agent-core-v2/agent/media/imageLimits';
+import { IImageLimitsService } from '@moonshot-ai/agent-core-v2/features/media/imageLimits';
 import { IHostEnvironment } from '@moonshot-ai/agent-core-v2/os/interface/hostEnvironment';
 import type { ProcessTree } from '@moonshot-ai/agent-core-v2/os/interface/processTree';
 import { windowsBashRuntimeSeed } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostServices';
@@ -15,6 +15,11 @@ import {
 import { HostBrowserFeature } from './browser/browser-feature';
 import { IHostBrowser } from './browser/browser-host-contract';
 import { registerBrowserDialogCleanup } from './browser/browser-dialog-cleanup';
+import {
+  isCoreBrowserAgentHardDisabled,
+  observeCoreBrowserPolicy,
+  type CoreBrowserPolicyInputs,
+} from './browser/browser-policy-source';
 import { createDesktopFeedbackProxyResolver } from './feedback-proxy';
 import type { EngineHostInfo, EngineLog } from './host';
 import { resolveDesktopHostIdentity } from './identity';
@@ -33,6 +38,7 @@ export interface EngineHostOptions {
   readonly browser: IHostBrowser;
   readonly resolveProxy: (url: string) => Promise<string>;
   readonly onSessionDeleted: (sessionId: string) => void;
+  readonly onBrowserPolicyInputs?: (inputs: CoreBrowserPolicyInputs) => void;
 }
 
 export interface EngineHost {
@@ -80,12 +86,20 @@ export async function createEngineHost(options: EngineHostOptions): Promise<Engi
   });
 
   const environments = server.core.accessor.get(IEnvironmentService);
+  let policyCleanup: IDisposable | undefined;
   const killTrackedProcessesSync = (): void => {
+    policyCleanup?.dispose();
     server.core.dispose();
     environments.killTrackedProcessesSync();
   };
   let sessionCleanup: IDisposable | undefined;
   try {
+    policyCleanup = observeCoreBrowserPolicy(server.core, (inputs) => {
+      options.browser.setPolicyRestriction?.({
+        hardDisabled: isCoreBrowserAgentHardDisabled(inputs),
+      });
+      options.onBrowserPolicyInputs?.(inputs);
+    });
     if (process.platform === 'win32') {
       const environment = server.core.accessor.get(IHostEnvironment);
       void environment.ready.then(() => Promise.all([
@@ -116,6 +130,7 @@ export async function createEngineHost(options: EngineHostOptions): Promise<Engi
     killTrackedProcessesSync,
     close: async () => {
       try {
+        policyCleanup?.dispose();
         sessionCleanup?.dispose();
       } finally {
         await server.close();

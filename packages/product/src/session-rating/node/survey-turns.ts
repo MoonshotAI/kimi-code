@@ -1,9 +1,3 @@
-import { randomUUID } from 'node:crypto';
-
-import type { DurableAgentRuntimeParticipant, IEventDispatcher, IDisposable } from '@moonshot-ai/agent-core-v2';
-import { ContextAppendMessage } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
-import { TurnEnded, TurnPrompt } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
-
 interface SurveyTurnHistory {
   readonly count: number;
   readonly reliable: boolean;
@@ -24,6 +18,11 @@ export interface SurveyTurnRecovery {
   readonly origin: unknown;
   readonly requestId?: string;
   readonly endedAt?: number;
+}
+
+export interface SurveyTurnBaseline {
+  readonly count: number | undefined;
+  readonly recovery?: SurveyTurnRecovery;
 }
 
 const EMPTY_HISTORY: SurveyTurnHistory = {
@@ -90,59 +89,22 @@ function observeHistory(
   return history;
 }
 
-export interface MountedSurveyTurnCounter extends IDisposable {
-  readonly count: number | undefined;
-  readonly whenAttached: Promise<void>;
-  recovery(): SurveyTurnRecovery | undefined;
-}
-
-export function mountSurveyTurnCounter(dispatcher: IEventDispatcher): MountedSurveyTurnCounter {
-  let state = { history: EMPTY_HISTORY, position: 0 };
-  let attachment:
-    | { phase: 'pending' }
-    | { phase: 'attached'; registration: IDisposable }
-    | { phase: 'disposed' } = { phase: 'pending' };
-  const participant: DurableAgentRuntimeParticipant<typeof state> = {
-    id: `session-rating.survey-turns:${randomUUID()}`,
-    events: [TurnPrompt, TurnEnded, ContextAppendMessage],
-    undoable: false,
-    getState: () => state,
-    commit: (next) => { state = next; },
-    transition: (current, event) => ({
-      history: observeHistory(current.history, event.serialize(), current.position),
-      position: current.position + 1,
-    }),
-  };
-  const register = (registration: IDisposable): void => {
-    if (attachment.phase === 'disposed') registration.dispose();
-    else attachment = { phase: 'attached', registration };
-  };
-  const whenAttached = Promise.resolve().then(() => {
-    register(dispatcher.attach(participant));
-  });
+export function readSurveyTurnBaseline(records: readonly unknown[]): SurveyTurnBaseline {
+  let history = EMPTY_HISTORY;
+  for (const [position, record] of records.entries()) {
+    history = observeHistory(history, record, position);
+  }
+  const count = countOf(history);
+  const evaluation = history.evaluation;
+  if (count === undefined || evaluation === undefined) return { count };
   return {
-    whenAttached,
-    get count() {
-      return attachment.phase !== 'attached' || dispatcher.restorePhase !== 'ready'
-        ? undefined
-        : countOf(state.history);
-    },
-    recovery() {
-      if (attachment.phase !== 'attached' || dispatcher.restorePhase !== 'ready') return undefined;
-      const userTurnCount = countOf(state.history);
-      const evaluation = state.history.evaluation;
-      if (userTurnCount === undefined || evaluation === undefined) return undefined;
-      return {
-        userTurnCount,
-        firstPromptAt: state.history.firstPromptAt,
-        origin: evaluation.origin,
-        requestId: evaluation.requestId,
-        endedAt: evaluation.endedAt,
-      };
-    },
-    dispose() {
-      if (attachment.phase === 'attached') attachment.registration.dispose();
-      attachment = { phase: 'disposed' };
+    count,
+    recovery: {
+      userTurnCount: count,
+      ...(history.firstPromptAt === undefined ? {} : { firstPromptAt: history.firstPromptAt }),
+      origin: evaluation.origin,
+      ...(evaluation.requestId === undefined ? {} : { requestId: evaluation.requestId }),
+      ...(evaluation.endedAt === undefined ? {} : { endedAt: evaluation.endedAt }),
     },
   };
 }

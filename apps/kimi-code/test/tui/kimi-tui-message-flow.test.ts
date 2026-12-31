@@ -111,6 +111,7 @@ import {
   type ExtractionResult,
 } from '#/tui/utils/image-placeholder';
 
+import { SESSION_EFFORT, SESSION_MODEL } from '../helpers/kimi-models';
 import { baseAgentState } from '../helpers/resume-agent';
 import { textStyle } from '../helpers/terminal-cells';
 
@@ -267,7 +268,7 @@ function makeStartupInput(): KimiTUIStartupInput {
 
 function makeSession(overrides: Record<string, unknown> = {}) {
   let model = 'k2';
-  let thinkingEffort = 'off';
+  let thinkingEffort = SESSION_EFFORT;
   return {
     id: 'ses-1',
     workDir: '/tmp/proj-a',
@@ -288,7 +289,7 @@ function makeSession(overrides: Record<string, unknown> = {}) {
       permission: 'manual',
       planMode: false,
       contextTokens: 0,
-      maxContextTokens: 100,
+      maxContextTokens: SESSION_MODEL.maxContextSize,
       contextUsage: 0,
     })),
     getGoal: vi.fn(async () => ({ goal: null })),
@@ -384,7 +385,7 @@ function makeHarness(session = makeSession(), overrides: Record<string, unknown>
   const harness = {
     getConfig: vi.fn(async () => ({
       models: {
-        k2: { model: 'moonshot-v1', maxContextSize: 100 },
+        k2: SESSION_MODEL,
       },
       promptPrediction: { enabled: false },
     })),
@@ -442,7 +443,7 @@ function makeHarness(session = makeSession(), overrides: Record<string, unknown>
       })),
       login: vi.fn(),
       logout: vi.fn(),
-      getManagedUsage: vi.fn(),
+      getManagedUsage: vi.fn(async () => ({ kind: 'ok', quota: { usages: {} } })),
     },
     ...overrides,
   };
@@ -13450,6 +13451,31 @@ enabled = false
     (driver as any).hideHelpPanel();
   });
 
+  it('notifies only for approvals still open after the session decision', async () => {
+    const { driver, session } = await makeDriver();
+    driver.state.appState.notifications = { enabled: true, condition: 'always' };
+    const ask = vi.mocked(session.setApprovalHandler).mock.calls[0]![0] as (request: ApprovalRequest) => Promise<ApprovalResponse>;
+    const request = {
+      toolName: 'Bash', action: 'Run command', display: { kind: 'command', command: 'pnpm test' },
+    } as const;
+    const withdrawal = new AbortController();
+    const first = ask({ ...request, toolCallId: 'first' });
+    const duplicate = ask({ ...request, toolCallId: 'duplicate', signal: withdrawal.signal });
+    const other = ask({ ...request, toolCallId: 'other', display: { kind: 'command', command: 'pnpm build' } });
+    const keys = driver.state.terminalState.notificationKeys;
+    await vi.waitFor(() => expect(keys.has('approval:first')).toBe(true));
+    (driver.state.editorContainer.children[0] as ApprovalPanelComponent).handleInput('2');
+    const response = await first;
+    expect(response).toMatchObject({ decision: 'approved', scope: 'session' });
+    withdrawal.abort(response);
+    await expect(duplicate).resolves.toEqual(response);
+    await vi.waitFor(() => expect(keys.has('approval:other')).toBe(true));
+    expect(keys.has('approval:duplicate')).toBe(false);
+    (driver.state.editorContainer.children[0] as ApprovalPanelComponent).handleInput('1');
+    await expect(other).resolves.toMatchObject({ decision: 'approved' });
+    expect(driver.state.livePane.pendingApproval).toBeNull();
+  });
+
   it('settles an approval when another panel replaces it', async () => {
     const { driver } = await makeDriver();
     const approvalResult = vi.fn();
@@ -15639,13 +15665,7 @@ enabled = false
     const { driver } = await makeDriver(session, {
       getConfig: vi.fn(async () => ({
         models: {
-          k2: {
-            provider: 'managed:kimi-code',
-            model: 'kimi-k2',
-            maxContextSize: 100,
-            displayName: 'Kimi K2',
-            capabilities: ['thinking'],
-          },
+          k2: SESSION_MODEL,
         },
         defaultModel: 'old-default',
         thinking: { enabled: true },
@@ -15664,7 +15684,7 @@ enabled = false
     await vi.waitFor(() => {
       expect(setConfig).toHaveBeenCalledWith({
         defaultModel: 'k2',
-        thinking: { enabled: false },
+        thinking: { enabled: true, effort: 'high' },
       });
     });
     expect(session.setModel).not.toHaveBeenCalled();
@@ -18398,7 +18418,7 @@ describe('KimiTUI session rating survey', () => {
           tool_call_count: 1,
           compaction_count: 0,
           permission_mode: 'manual',
-          thinking_effort: 'off',
+          thinking_effort: 'high',
           subagent_count: 0,
           swarm_run_count: 0,
           config_probability: 0.005,

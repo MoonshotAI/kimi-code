@@ -96,7 +96,7 @@ describe('tower todo state cleanup', () => {
     ix.stub(IAgentLoopService, {
       ...stubLoopWithHooks(),
       get: () => [],
-      history: () => [],
+      messages: () => [],
       data: () => ({ profileName: 'agent' }),
     } as unknown as IAgentLoopService);
     for (const tool of TOWER_TOOL_CONTRIBUTIONS) {

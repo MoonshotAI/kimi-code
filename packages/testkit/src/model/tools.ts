@@ -179,6 +179,11 @@ export function updateGoal(status: GoalStatus, options?: CallOptions): ReplyStep
   return call('UpdateGoal', { status }, options);
 }
 
+/** Loads tools of MCP servers and plugins, which a model with on-demand tool loading has to do before it can call them. */
+export function selectTools(...names: readonly string[]): ReplyStep {
+  return call('select_tools', { names });
+}
+
 export function skill(args: string | SkillArgs, options?: CallOptions): ReplyStep {
   return call('Skill', typeof args === 'string' ? { skill: args } : { ...args }, options);
 }

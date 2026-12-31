@@ -150,6 +150,7 @@ export interface TurnStep {
   readonly number: number;
   readonly scope: { readonly signal: AbortSignal; abort(reason?: unknown): void };
   readonly batch: TurnToolBatch;
+  started?: boolean;
   steerRequested: boolean;
   toolCallStreaming: boolean;
   llm?: LlmOutcome;

@@ -1,9 +1,12 @@
 import { finishWith, held, say } from '@moonshot-ai/testkit/model';
 import { describe, expect, test as base } from 'vitest';
 
+
 import { abortError } from '#/_base/utils/abort';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { lastRecordedTurnEnd } from '#/agent/loop/outcome';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
+import type { WireRecord } from '#/wire/record';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
 
@@ -97,4 +100,30 @@ describe('SessionActivityView and SessionOutcomeMirror (testkit engine)', () => 
       await agent.expectResumeMatches();
     },
   );
+});
+
+describe('lastRecordedTurnEnd', () => {
+  const doneTurn = (turnId: number): WireRecord[] => [
+    { type: 'turn.prompt', agentId: 'main', turnId, promptId: `p${turnId}`, input: [{ type: 'text', text: 'hi' }], origin: { kind: 'user' }, trigger: 'normal' },
+    { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.begin', turnId: String(turnId), step: 1 } },
+    { type: 'turn.ended', agentId: 'main', turnId, reason: 'completed' },
+  ];
+
+  base('tracks only the latest settled turn across crashes, start-blocks, and undo', () => {
+    expect(lastRecordedTurnEnd(doneTurn(0))).toEqual({ turnId: 0, reason: 'completed' });
+
+    const killedTail = [...doneTurn(0), ...doneTurn(1).slice(0, 2)];
+    expect(lastRecordedTurnEnd(killedTail)).toBeUndefined();
+
+    const promptOnlyTail = [...doneTurn(0), doneTurn(1)[0]!];
+    expect(lastRecordedTurnEnd(promptOnlyTail)).toEqual({ turnId: 0, reason: 'completed' });
+    expect(lastRecordedTurnEnd([...promptOnlyTail, { type: 'context.undo', agentId: 'main', count: 1 }])).toEqual({ turnId: 0, reason: 'completed' });
+
+    const undoneSettled = [...doneTurn(0), ...doneTurn(1), { type: 'context.undo', agentId: 'main', count: 1 }];
+    expect(lastRecordedTurnEnd(undoneSettled)).toBeUndefined();
+
+    const startBlocked = [...doneTurn(0), { type: 'turn.ended', agentId: 'main', turnId: 1, reason: 'blocked', promptIds: ['p1'] }];
+    expect(lastRecordedTurnEnd(startBlocked)).toEqual({ turnId: 0, reason: 'completed' });
+    expect(lastRecordedTurnEnd([])).toBeUndefined();
+  });
 });

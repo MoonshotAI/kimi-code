@@ -5,7 +5,7 @@ import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
+import { ISessionMediaStore } from '#/features/media/sessionMediaStore';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { ProfileError } from '#/agent/profile/profile';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';

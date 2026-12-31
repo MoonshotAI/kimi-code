@@ -75,9 +75,14 @@ test('a subscriber that joined before the prompt sees the whole turn from its st
   expect(live.at(-1)?.type).toBe('turn.ended');
   const opener = live.find((message) => message.type === 'item.ended' && message.item.type === 'user_message');
   expect(opener).toMatchObject({ item: { text: 'hi', prompt_ids: ['prompt-1'] } });
+  const replyIds = new Set<string>();
   const streamed = live.flatMap((message) => {
-    if (message.type === 'item.started' && message.item.type === 'assistant_message') return [message.item.text];
-    return message.type === 'item.delta' && message.field === 'text' ? [message.delta] : [];
+    if (message.type === 'item.started' && message.item.type === 'assistant_message') {
+      replyIds.add(message.item.item_id);
+      return [message.item.text];
+    }
+    const ofReply = message.type === 'item.delta' && message.field === 'text' && replyIds.has(message.item_id);
+    return ofReply ? [message.delta] : [];
   });
   expect(streamed.join('')).toBe('Hello');
   expect(await listPrompts(harness.context, { session_id: session.id })).toEqual({ active: null, queued: [] });

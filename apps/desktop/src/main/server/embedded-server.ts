@@ -20,6 +20,8 @@ import { createDesktopBrowserHost } from '../browser/browser-host';
 import { startBrowserTestEndpoint, type BrowserTestEndpoint } from '../browser/browser-test-endpoint';
 import { browserAgentControl, browserSubagentControl } from '../browser/browser-agent-control';
 import { collectBrowserDialogReminder, forgetSessionBrowserDialogs } from '../browser/browser-automation';
+import { applyCoreBrowserPolicy } from '../browser/browser-policy';
+import { wireBrowserPolicyEnforcement } from '../browser/browser-policy-enforcement';
 
 export interface DesktopServerHandle {
   readonly origin: string;
@@ -61,6 +63,7 @@ async function startInlineEngine(options: Omit<EngineHostOptions, 'logger'> & { 
   return createEngineHost({
     ...options,
     logger: options.logger ?? createEngineServerLogger(options.info.packaged, createRendererLogWriter(undefined, undefined, 'server')),
+    onBrowserPolicyInputs: applyCoreBrowserPolicy,
   });
 }
 
@@ -122,8 +125,10 @@ export async function startDesktopServer(
     throw error;
   }
 
+  const browserPolicyEnforcement = wireBrowserPolicyEnforcement();
   let telemetry: Awaited<ReturnType<typeof wireDesktopTelemetry>>;
   const close = async (): Promise<void> => {
+    browserPolicyEnforcement.dispose();
     const results = await Promise.allSettled([
       Promise.resolve().then(() => browserTestEndpoint?.close()),
       Promise.resolve().then(() => telemetry?.shutdown()),

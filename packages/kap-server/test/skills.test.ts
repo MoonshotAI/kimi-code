@@ -106,13 +106,13 @@ describe('server-v2 /api/v1 skills', () => {
   function readMainMessages(id: string): ReadonlyArray<{
     role: string;
     content: ReadonlyArray<{ type: string; text?: string }>;
-    origin?: { kind: string; clientMetadata?: unknown };
+    attributes?: { origin?: { kind: string; clientMetadata?: unknown } };
   }> {
     const session = getLiveSessionById((server as RunningServer).core.accessor, id);
     if (session === undefined) throw new Error(`expected live session ${id}`);
     const main = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
     if (main === undefined) throw new Error(`expected main agent on session ${id}`);
-    return main.accessor.get(IAgentLoopService).history();
+    return main.accessor.get(IAgentLoopService).messages();
   }
 
   async function waitForSkillMessage(
@@ -329,7 +329,7 @@ describe('server-v2 /api/v1 skills', () => {
       const modelText = input?.content.map((part) => part.text ?? '').join('\n') ?? '';
       expect(modelText).toContain('Captured page evidence');
       expect(modelText.indexOf('Image association')).toBeGreaterThan(modelText.indexOf('Captured page evidence'));
-      expect(input?.origin?.clientMetadata).toEqual([metadata]);
+      expect(input?.attributes?.origin?.clientMetadata).toEqual([metadata]);
       expect(JSON.stringify(input?.content)).not.toContain('client-only literal');
       await closeSessionById(server!.core.accessor, id);
       const page = await getJson<{ turns: { items: { type: string; metadata?: unknown }[] }[] }>(`/api/v1/sessions/${id}/agents/main/turns`);

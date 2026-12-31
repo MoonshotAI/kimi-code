@@ -4,7 +4,10 @@ import { expect, scenario } from '../../support/scenario';
 
 scenario(
   'shows the whole command and the files before the user approves them',
-  { workspace: { 'notes/n.txt': 'status: draft\n' } },
+  {
+    outsideGit: 'All three tools ask only outside a repository.',
+    workspace: { 'notes/n.txt': 'status: draft\n' },
+  },
   async ({ product, model, workspace }) => {
     const command = "printf 'a line long enough to need more than fifty characters\\n' >> notes/log.txt";
     model.script(

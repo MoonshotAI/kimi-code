@@ -364,7 +364,7 @@ describe('handleGoalCommand', () => {
     expect(manualHost.sendNormalUserInput).not.toHaveBeenCalled();
     const text = stripAnsi(mountedPicker(manualHost).render(80).join('\n'));
     expect(text.replaceAll(/\s+/g, ' ')).toContain(
-      'Always Ask mode asks you before Kimi Code runs commands, edits files, or takes other risky actions, and is not suitable for unattended goal work.',
+      'Always Ask mode asks you before Kimi Code runs commands or takes other risky actions, and is not suitable for unattended goal work.',
     );
     expect(text).toContain('Return to the input box with your goal command');
   });

@@ -21,12 +21,10 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import type { ProfileData } from '#/agent/profile/profile';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
-import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { Error2, ErrorCodes, isError2 } from '#/errors';
 import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
-import { FakeEnvironment } from '#/environment/fakeEnvironment';
-import type { EnvironmentBinding, EnvironmentLease } from '#/environment/environment';
+import type { EnvironmentBinding } from '#/environment/environment';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
@@ -37,7 +35,6 @@ import { SessionSubagentService } from '#/features/subagent/session/subagentServ
 import {
   type SpawnedSubagent,
   type SpawnSubagentOptions,
-  type SubagentSpawnPlan,
   type SubagentSpawnPlanInput,
 } from '#/features/subagent/session/spawn';
 import { IProjectInstanceManager } from '#/project/projectInstance/projectInstanceManager';
@@ -64,13 +61,10 @@ describe('SessionSubagentService planSpawn and spawn', () => {
   let caller: IAgentScopeHandle;
   let createdHandles: Map<string, IAgentScopeHandle>;
   let createAgent: ReturnType<typeof vi.fn>;
-  let acquireEnvironment: ReturnType<typeof vi.fn>;
-  let acquireWhenReadyEnvironment: ReturnType<typeof vi.fn>;
   let callerPermissionMode: { mode: string; setMode: ReturnType<typeof vi.fn> };
   let createdPermissionMode: { mode: string; setMode: ReturnType<typeof vi.fn> };
   let callerUserTools: IAgentUserToolService;
   let createdUserTools: IAgentUserToolService;
-  let lease: EnvironmentLease;
   let callerBinding: EnvironmentBinding;
   let telemetryRecords: Array<{ event: string; properties: unknown }>;
 
@@ -139,13 +133,6 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     createdPermissionMode = { mode: 'manual', setMode: vi.fn() };
     callerUserTools = userToolsStub();
     createdUserTools = userToolsStub();
-    lease = {
-      environment: new FakeEnvironment({ environmentId: 'acp:s1', generation: 'g1' }),
-      track: (resource) => resource,
-      dispose: vi.fn(),
-    };
-    acquireEnvironment = vi.fn(() => lease);
-    acquireWhenReadyEnvironment = vi.fn(async () => lease);
     callerBinding = { environmentId: 'acp:s1' };
     telemetryRecords = [];
     caller = {
@@ -164,13 +151,6 @@ describe('SessionSubagentService planSpawn and spawn', () => {
           }
           if (serviceId === IAgentPermissionModeService) return callerPermissionMode;
           if (serviceId === IAgentUserToolService) return callerUserTools;
-          if (serviceId === IAgentEnvironmentService) {
-            return {
-              _serviceBrand: undefined,
-              acquire: acquireEnvironment,
-              acquireWhenReady: acquireWhenReadyEnvironment,
-            };
-          }
           if (serviceId === IAgentEnvironmentBindingService) {
             return {
               _serviceBrand: undefined,
@@ -645,7 +625,7 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     );
   });
 
-  it('creates the child on the acquired environment lease', async () => {
+  it('creates the child with the caller environment binding', async () => {
     const svc = service();
 
     await spawnChild(svc);
@@ -671,36 +651,6 @@ describe('SessionSubagentService planSpawn and spawn', () => {
 
     expect(createdPermissionMode.setMode).toHaveBeenCalledWith('auto');
     expect(createdUserTools.inheritUserTools).toHaveBeenCalledWith(callerUserTools);
-  });
-
-  it('applies the profile prompt prefix, made for the environment of the child, to the spawned prompt', async () => {
-    profiles = [
-      normalizeAgentProfile({
-        name: 'coder',
-        description: 'Coder',
-        promptPrefix: async ({ environmentId }) => `PREFIX-FOR ${environmentId}`,
-        systemPrompt: () => 'coder',
-      }),
-    ];
-    const svc = service();
-
-    const spawned = await spawnChild(svc);
-
-    expect(spawned).toEqual({
-      agentId: 'agent-child',
-      profileName: 'coder',
-      model: 'provider/fast',
-      modelSource: 'secondary_pool',
-      promptText: 'PREFIX-FOR acp:s1\n\nReview the file',
-    });
-  });
-
-  it('releases the environment lease after spawn', async () => {
-    const svc = service();
-
-    await spawnChild(svc);
-
-    expect(lease.dispose).toHaveBeenCalled();
   });
 
   it('wraps a create rejection with the secondary-model config hint', async () => {
@@ -767,21 +717,4 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     ]);
   });
 
-  it('spawn throws before creating anything when the caller environment lease fails', async () => {
-    acquireWhenReadyEnvironment.mockImplementation(() => {
-      throw new Error('process capability is no longer available');
-    });
-    const svc = service();
-    const plan: SubagentSpawnPlan = {
-      profileName: 'coder',
-      model: 'main-model',
-      thinking: 'high',
-    };
-
-    await expect(
-      svc.spawn({ callerAgentId: CALLER_ID, plan, prompt: 'Review the file' }),
-    ).rejects.toThrow('process capability is no longer available');
-
-    expect(createAgent).not.toHaveBeenCalled();
-  });
 });

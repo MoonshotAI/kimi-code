@@ -21,7 +21,7 @@ scenario(
 
     const requests = model.requests('main');
     expect(requests, '重启前后各发送一次模型请求').toHaveLength(2);
-    expect(requests[0]?.tools, '首次请求就带着慢启动 MCP 服务的工具').toContain('mcp__docs__search');
-    expect(requests[1]?.tools, '重启后的首次请求仍带着 MCP 工具').toContain('mcp__docs__search');
+    expect(requests[0]?.remindersSinceReply.join('\n'), '首次请求就告诉模型慢启动的 MCP 服务有哪些工具可加载').toContain('mcp__docs__search');
+    expect(requests[1]?.texts('user').join('\n'), '重启后的首次请求仍告诉模型这些工具').toContain('mcp__docs__search');
   },
 );

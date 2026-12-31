@@ -866,6 +866,7 @@ export interface SessionTask {
   readonly startedAt?: string;
   readonly endedAt?: string;
   readonly resultSummary?: string;
+  readonly error?: string;
   readonly stateReason?: string;
   readonly model?: string;
   readonly thinkingEffort?: string;
@@ -1384,9 +1385,11 @@ export type AppHostConnectFailure =
   | 'authentication_failed'
   | 'host_key_changed'
   | 'executor_not_found'
+  | 'executor_not_found_windows'
   | 'executor_outdated'
   | 'remote_busy'
   | 'remote_start_failed'
+  | 'remote_ipc_auth_failed'
   | 'unknown';
 
 export interface AppHost extends AppHostDefinition {
@@ -1723,6 +1726,12 @@ export interface AppPluginContributedSessionCard {
   collapsed?: boolean;
 }
 
+export interface AppPluginContributedSelectionAction {
+  id: string;
+  title: string;
+  icon?: string;
+}
+
 export interface AppPluginContributedMarketplace {
   id: string;
   title: string;
@@ -1753,6 +1762,7 @@ export interface AppPluginUiManifest {
   pages?: AppPluginContributedPage[];
   panels?: AppPluginContributedPanel[];
   sessionCards?: AppPluginContributedSessionCard[];
+  selectionActions?: AppPluginContributedSelectionAction[];
   marketplaces?: AppPluginContributedMarketplace[];
   permissions?: AppPluginUiPermissions;
   settings?: AppPluginUiSetting[];

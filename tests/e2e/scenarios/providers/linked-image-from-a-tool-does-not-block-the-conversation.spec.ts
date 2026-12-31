@@ -1,4 +1,4 @@
-import { call, say } from '@moonshot-ai/testkit/model';
+import { call, say, selectTools } from '@moonshot-ai/testkit/model';
 
 import { expect, scenario } from '../../support/scenario';
 
@@ -11,9 +11,9 @@ const DRAW = {
 
 scenario(
   'goes on with the conversation, also after a restart, when a tool returned a link to an image nobody can download',
-  { provider: { capabilities: ['tool_use', 'image_in'] }, mcp: { studio: { tools: [DRAW] } }, config: { defaultPermissionMode: 'auto' } },
+  { mcp: { studio: { tools: [DRAW] } }, config: { defaultPermissionMode: 'auto' } },
   async ({ product, model }) => {
-    model.script(call('mcp__studio__draw', {}), say('The picture is ready.'), say('It shows a pet.'), say('Yes, still a pet.'));
+    model.script(selectTools('mcp__studio__draw'), call('mcp__studio__draw', {}), say('The picture is ready.'), say('It shows a pet.'), say('Yes, still a pet.'));
 
     await product.send('Draw a pet.');
     await product.waitIdle();
@@ -27,7 +27,7 @@ scenario(
     await product.expectReply('Yes, still a pet.');
 
     const requests = model.requests('main');
-    expect(requests.map((request) => request.state), '每个请求都被模型服务接受').toEqual(['finished', 'finished', 'finished', 'finished']);
-    expect(requests.slice(1).map((request) => request.texts('tool').some((text) => text.includes(PICTURE))), '模型一直看得到图片的地址').toEqual([true, true, true]);
+    expect(requests.map((request) => request.state), '每个请求都被模型服务接受').toEqual(['finished', 'finished', 'finished', 'finished', 'finished']);
+    expect(requests.slice(2).map((request) => request.texts('tool').some((text) => text.includes(PICTURE))), '模型一直看得到图片的地址').toEqual([true, true, true]);
   },
 );

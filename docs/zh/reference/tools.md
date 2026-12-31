@@ -2,7 +2,7 @@
 
 内置工具是 Kimi Code CLI 随核心引擎提供的工具集，无需安装 MCP server 即可使用。Agent 在每次对话中会根据任务需要自动选择并调用这些工具；用户可以通过权限审批界面查看每次工具调用的细节。
 
-与 MCP 工具相比，内置工具由运行时直接管理，生命周期与会话绑定，无需外部进程。两者都遵循统一的审批机制：**只读类工具**（如 `Read`、`Grep`、`Glob`）默认自动放行，**写入与执行类工具**（如 `Write`、`Edit`、`Bash`）默认需要用户审批。“Ask When Needed”模式下普通工具调用的审批会被跳过，但计划模式下的退出审批不受影响。
+与 MCP 工具相比，内置工具由运行时直接管理，生命周期与会话绑定，无需外部进程。两者都遵循统一的审批机制：**只读类工具**（如 `Read`、`Grep`、`Glob`）默认自动放行，**写入与执行类工具**（如 `Write`、`Edit`、`Bash`）默认需要用户审批；在 Git 仓库里用 `Write` 和 `Edit` 修改文件默认自动放行，Windows 除外，见[三种权限模式](../guides/interaction.md#三种权限模式)。“Ask When Needed”模式下普通工具调用的审批会被跳过，但计划模式下的退出审批不受影响。
 
 ## 文件类
 
@@ -11,8 +11,8 @@
 | 工具 | 默认审批 | 说明 |
 | --- | --- | --- |
 | `Read` | 自动放行 | 读取文本、图片或视频文件 |
-| `Write` | 需审批 | 创建或覆盖文件 |
-| `Edit` | 需审批 | 精确字符串替换 |
+| `Write` | 需审批，Git 仓库里除外 | 创建或覆盖文件 |
+| `Edit` | 需审批，Git 仓库里除外 | 精确字符串替换 |
 | `Grep` | 自动放行 | 基于 ripgrep 的全文搜索 |
 | `Glob` | 自动放行 | 按 glob 模式查找文件 |
 
@@ -40,7 +40,7 @@
 
 | 工具 | 默认审批 | 说明 |
 | --- | --- | --- |
-| `Bash` | 需审批 | 执行 Shell 命令 |
+| `Bash` | 需审批，只读命令除外 | 执行 Shell 命令 |
 
 **`Bash`** 是权限要求最严格的工具，也是功能最通用的工具。参数：
 
@@ -134,7 +134,7 @@ Agent 任务默认 2 小时超时，可通过 `config.toml` 的 `[subagent] time
 
 swarm mode 开启期间，`AgentSwarm` 会自动放行。权限规则只能按工具名 `AgentSwarm` 匹配，不支持 `AgentSwarm(swarm)` 这类参数模式。
 
-`AgentSwarm` 先启动 1 个 subagent，让后续请求可以复用已缓存的提示词前缀。它首次收到模型流式输出时立即启动第 2 个；若提前失败则立即启动后续 subagent；若 10 秒内未收到输出也未结束，则在第 10 秒启动第 2 个。之后每 700 毫秒再启动 1 个。即使在预热期间遇到供应商限流，`AgentSwarm` 也会切换到重试调度。
+`AgentSwarm` 会先启动 1 个 subagent 预热提示词缓存，随后逐步提升并发（约每 700 毫秒 1 个），默认不设上限。
 
 将 `KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY` 设为正整数可限制同时运行的 subagent 数量，不设置则不限制。若设置为非正整数的值，本次 `AgentSwarm` 调用会立即失败。
 
@@ -164,13 +164,9 @@ swarm mode 开启期间，`AgentSwarm` 会自动放行。权限规则只能按�
 
 **`TaskList`** 返回后台任务列表，包含 `task_id`、状态、描述、可读的 `Wall time`（已耗时）、ISO 格式的 `started_at`（结束后含 `ended_at`）以及 `output_size_bytes`。可选参数 `active_only`（默认 true，仅列出运行中的任务）和 `limit`（默认 20，取值范围 1–100；超出时会附总数提示）。
 
-**`TaskOutput`** 立即读取后台任务的输出，或等待任务结束、超时或收到 steer 消息。`timeout` 以秒为单位，范围为 0–1500（最多 25 分钟）。省略 `timeout` 或传 `0` 时必须指定 `task_id`。任务仍在运行时会立即返回快照（`output_status: snapshot`）。
+**`TaskOutput`** 立即读取后台任务的输出，或等待任务结束、超时（`timeout` 单位秒，0–1500）或收到 steer 消息。`timeout` 为 `0`（默认）时须指定 `task_id`，任务仍在运行则返回快照（`output_status: snapshot`）；不传 `task_id` 且 `timeout` 为正数时，任一运行中的任务结束即返回。
 
-指定 `task_id` 后，首次预览在 `[new_output]` 中显示日志末尾最多 32 KiB 的内容，还可能在 `[earlier_context]` 中附上紧邻这段内容的前几行。后续读取在 `[new_output]` 中显示新增内容的末尾最多 32 KiB，并可能在 `[old_output]` 中重复显示已读的内容。两种上下文各自最多 20 行、4 KiB。
-
-超时不会报错，结果会列出仍在运行的任务。等待超时或被打断时，仍会返回指定任务的最新输出。要查看省略的内容，请用 `Read` 分页读取 `output_path` 指向的完整日志。再次调用 `TaskOutput` 不会补发省略的内容。
-
-不传 `task_id` 且 `timeout` 为正数时，调用时正在运行的任意一个任务结束就会返回。如果当前没有运行中的任务，调用会立即返回。
+每次返回最新输出（最多 32 KiB）及少量上下文。超时不会报错，被省略的内容请用 `Read` 分页读取 `output_path` 指向的完整日志。
 
 **`TaskStop`** 接受 `task_id` 和可选的 `reason`（默认 `Stopped by TaskStop`），返回任务状态。对已结束的任务也能安全调用。停止后台子代理后，用同一个 `task_id` 调用 `TaskOutput`，可查看子代理已经写出的文字。此时的文字会标注为未完成。如果用户要求继续这项工作，把 `Agent` 启动时返回的 `agent_id` 传给 `Agent` 的 `resume` 参数。
 

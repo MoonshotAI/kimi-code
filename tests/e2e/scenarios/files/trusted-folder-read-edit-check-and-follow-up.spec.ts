@@ -8,6 +8,7 @@ const checkScript = "grep -c 'state: ready' status.txt\n";
 scenario(
   'works in a folder the user has just trusted: reads a file, edits another once the user saw the change, runs a check, and answers a follow-up from what it did',
   {
+    outsideGit: 'The user sees the change before it is made only when an edit asks.',
     except: { acp: 'kimi acp never asks whether to trust the folder an editor opens; read-and-edit walks an editor through the same work.' },
     workspace: { 'AGENTS.md': instructions, 'check.sh': checkScript, 'notes.txt': 'release: friday\n', 'status.txt': 'state: draft\nowner: ops\n' },
     workspaceTrust: 'trust',
