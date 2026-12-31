@@ -6,17 +6,22 @@ import { modelsStore } from '../../../src/renderer/client/stores/models';
 beforeEach(() => {
   localStorage.clear();
   modelsStore().$patch({ recentModelIds: [] });
+  modelsStore().recentModelEfforts = {};
 });
 
 describe('models store recent models', () => {
   it('records a target before its previous model, moves repeated uses to the front, and persists the result', () => {
     const store = modelsStore();
 
-    store.noteRecentModel('provider/b', 'provider/a');
-    store.noteRecentModel('provider/c', 'provider/b');
+    store.noteRecentModel('provider/b', { previousModelId: 'provider/a', previousEffort: 'low' });
+    store.noteRecentModel('provider/c', { previousModelId: 'provider/b', effort: 'high' });
     store.noteRecentModel('provider/a');
 
     expect(store.recentModelIds).toEqual(['provider/a', 'provider/c', 'provider/b']);
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEYS.recentModelEfforts) ?? 'null')).toEqual({
+      'provider/a': 'low',
+      'provider/c': 'high',
+    });
     expect(JSON.parse(localStorage.getItem(STORAGE_KEYS.recentModels) ?? 'null')).toEqual([
       'provider/a',
       'provider/c',

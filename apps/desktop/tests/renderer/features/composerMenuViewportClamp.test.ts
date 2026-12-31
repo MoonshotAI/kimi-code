@@ -726,6 +726,44 @@ describe('Composer recent model menu', () => {
     expect(host.querySelector('.model-dropdown')?.classList.contains('ui-menu-pop-leave-active')).toBe(true);
   });
 
+  it.each([
+    { mobile: false, width: 1200, height: 820 },
+    { mobile: true, width: 360, height: 740 },
+    { mobile: true, width: 951, height: 669 },
+  ])('restores the last effort only from the recent row at $width × $height', async ({ mobile, width, height }) => {
+    isMobileViewport = mobile;
+    if (mobile) stubMobileUa();
+    await mountComposer(width, height);
+    const { modelsStore } = await import('../../../src/renderer/client/stores');
+    const { useModelProvider } = await vi.importActual<typeof import('../../../src/renderer/client/composables/useModelProvider')>(
+      '../../../src/renderer/client/composables/useModelProvider',
+    );
+    const provider = useModelProvider();
+    const model = clientState.models!.value[0]!;
+    modelsStore().setModels(clientState.models!.value);
+    await provider.setModel(model.id);
+    provider.setThinking('low');
+    await provider.setModel(clientState.status!.value!.modelId);
+    clientState.recentModelIds!.value = provider.recentModelIds.value;
+
+    host.querySelector<HTMLButtonElement>('.model-pill')!.click();
+    await nextTick();
+    await nextTick();
+    const pick = async (section: 'recent' | 'provider') => {
+      document.querySelector<HTMLElement>(`[data-row-key="${section}:${model.id}"]`)!.click();
+      await nextTick();
+      return document.querySelector('[data-row-key="action:effort"] [class$="-action-value"]')?.textContent?.trim();
+    };
+    expect(await pick('recent')).toBe('Low');
+    expect(await pick('provider')).toBe('High');
+    expect(await pick('recent')).toBe('Low');
+
+    if (mobile) document.querySelector<HTMLElement>('.sheet-scrim')!.click();
+    else document.body.click();
+    await vi.waitFor(() => expect(clientState.setThinking).toHaveBeenCalledWith('low'));
+    expect(clientState.status!.value?.modelId).toBe(model.id);
+  });
+
   it('saves the current model and effort as the default when only the effort is picked', async () => {
     await mountComposer(1200, 820);
 

@@ -5,8 +5,10 @@ import { defineStore } from 'pinia';
 import type { AppCatalogProvider, AppModel, AppProvider, AppSkill, ReadRequestOptions } from '../../core/api';
 import {
   followUiPreferences,
+  loadRecentModelEfforts,
   loadRecentModels,
   PROVIDER_PRESETS,
+  saveRecentModelEfforts,
   saveRecentModels,
   UI_PREFERENCE_KEYS,
 } from '../../core/lib';
@@ -20,6 +22,10 @@ export const useModelsStore = defineStore('kimi.models', () => {
   const recentModelIds = ref<string[]>(loadRecentModels());
   followUiPreferences([UI_PREFERENCE_KEYS.modelsRecentIds], () => {
     recentModelIds.value = loadRecentModels();
+  });
+  const recentModelEfforts = ref(loadRecentModelEfforts());
+  followUiPreferences([UI_PREFERENCE_KEYS.modelsRecentEfforts], () => {
+    recentModelEfforts.value = loadRecentModelEfforts();
   });
   const providers = ref<AppProvider[]>([]);
 
@@ -191,21 +197,25 @@ export const useModelsStore = defineStore('kimi.models', () => {
     skillsFetchedByWorkspace.value = fetched;
   }
 
-  function noteRecentModel(modelId: string, previousModelId?: string): void {
-    if (modelId.length === 0) return;
-    const prioritized = [
-      ...new Set(
-        [modelId, previousModelId].filter(
-          (id): id is string => id !== undefined && id.length > 0,
-        ),
-      ),
-    ];
-    const prioritizedSet = new Set(prioritized);
-    recentModelIds.value = [
-      ...prioritized,
-      ...recentModelIds.value.filter((id) => !prioritizedSet.has(id)),
-    ].slice(0, RECENT_MODELS_HISTORY_LIMIT);
+  function noteRecentModel(
+    modelId: string,
+    options: { effort?: string; previousModelId?: string; previousEffort?: string } = {},
+  ): void {
+    if (!modelId) return;
+    const { effort, previousModelId, previousEffort } = options;
+    const ids = new Set([modelId]);
+    if (previousModelId) ids.add(previousModelId);
+    for (const id of recentModelIds.value) ids.add(id);
+    recentModelIds.value = [...ids].slice(0, RECENT_MODELS_HISTORY_LIMIT);
+
+    const efforts = { ...recentModelEfforts.value };
+    if (previousModelId && previousEffort !== undefined) efforts[previousModelId] = previousEffort;
+    if (effort !== undefined) efforts[modelId] = effort;
+    recentModelEfforts.value = Object.fromEntries(
+      Object.entries(efforts).filter(([id]) => recentModelIds.value.includes(id)),
+    );
     saveRecentModels(recentModelIds.value);
+    saveRecentModelEfforts(recentModelEfforts.value);
   }
 
   function loadSkillsForSession(sessionId: string, options?: ReadRequestOptions): Promise<boolean> {
@@ -287,6 +297,7 @@ export const useModelsStore = defineStore('kimi.models', () => {
   return {
     models,
     recentModelIds,
+    recentModelEfforts,
     providers,
     draftModel,
     defaultModel,

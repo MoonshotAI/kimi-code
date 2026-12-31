@@ -20,7 +20,7 @@ const ItemAction = Type.Object({ id: Id, label: Label, icon: IconName, keepOpen:
 const ItemProgress = Type.Object({ label: Label, value: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })), paused: OptionalFlag });
 const TextRange = Type.Object({ start: Type.Integer({ minimum: 0 }), end: Type.Integer({ minimum: 0 }) }, { additionalProperties: false });
 const ModelSelectMenuAction = Type.Union([
-  Type.Object({ type: Type.Literal('select-model'), modelId: Type.String({ minLength: 1, maxLength: 512 }), effort: Type.Optional(Type.String({ maxLength: 32 })), fromSearch: Type.Optional(Type.Boolean()) }, { additionalProperties: false }),
+  Type.Object({ type: Type.Literal('select-model'), modelId: Type.String({ minLength: 1, maxLength: 512 }), effort: Type.Optional(Type.String({ maxLength: 32 })), source: Type.Optional(Type.Enum(['recent', 'search'])) }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal('select-effort'), effort: Type.String({ minLength: 1, maxLength: 32 }) }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal('select-provider'), providerId: Type.String({ minLength: 1, maxLength: 256 }) }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal('select-option'), optionId: Type.String({ minLength: 1, maxLength: 256 }) }, { additionalProperties: false }),

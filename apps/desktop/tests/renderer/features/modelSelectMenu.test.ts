@@ -100,7 +100,7 @@ describe('ModelSelectMenu states', () => {
   it('chooses a recent model with a click', () => {
     mountMenu(initialState());
     rows('.mqm-recent-scroll .mqm-row')[1]!.click();
-    expect(actions).toEqual([{ type: 'select-model', modelId: rows('.mqm-recent-scroll .mqm-row')[1]!.dataset['rowKey']!.replace('recent:', '') }]);
+    expect(actions).toEqual([{ type: 'select-model', modelId: 'openrouter/sonnet', source: 'recent' }]);
   });
 
   it('names providers from the supplied labels when the provider catalog is not loaded', async () => {
@@ -339,7 +339,7 @@ describe('ModelSelectMenu states', () => {
     const options = [...flyout.querySelectorAll<HTMLElement>('.mqm-row')];
     options.at(-1)!.click();
     await nextTick();
-    expect(actions).toEqual([{ type: 'select-model', modelId: 'openrouter/sonnet', effort: 'high', fromSearch: true }]);
+    expect(actions).toEqual([{ type: 'select-model', modelId: 'openrouter/sonnet', effort: 'high', source: 'search' }]);
     expect(input.value).toBe('');
     expect(host.querySelector('.mqm-flyout')).toBeNull();
     expect(host.querySelector('[data-row-key="recent:openrouter/sonnet"]')).not.toBeNull();
@@ -367,7 +367,7 @@ describe('ModelSelectMenu states', () => {
     await nextTick();
     expect(host.querySelector('.mqm-flyout')).toBeNull();
     expect(input.value).toBe('');
-    expect(actions).toEqual([{ type: 'select-model', modelId: 'openrouter/haiku', fromSearch: true }]);
+    expect(actions).toEqual([{ type: 'select-model', modelId: 'openrouter/haiku', source: 'search' }]);
   });
 
   it('closes the submenu on first Escape and dismisses the menu on second Escape', async () => {
@@ -668,6 +668,6 @@ describe('ModelSelectMenu folded models', () => {
     const resultRow = host.querySelector<HTMLElement>('[data-row-key="search:kimi/k3-old"]');
     expect(resultRow?.querySelector('.mqm-name')?.textContent).toBe('K3 Old');
     resultRow!.click();
-    expect(actions).toEqual([{ type: 'select-model', modelId: 'kimi/k3-old', fromSearch: true }]);
+    expect(actions).toEqual([{ type: 'select-model', modelId: 'kimi/k3-old', source: 'search' }]);
   });
 });

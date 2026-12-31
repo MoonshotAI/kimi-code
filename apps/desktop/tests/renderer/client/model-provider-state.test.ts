@@ -92,6 +92,7 @@ afterEach(() => {
   modelsStore().setDraftModel(null);
   modelsStore().setDefaultModel(null);
   modelsStore().$patch({ recentModelIds: [] });
+  modelsStore().recentModelEfforts = {};
   hostsStore().applySnapshot([]);
   sessionsStore().setSessions([]);
   sessionsStore().setActiveSessionId(undefined);
@@ -184,6 +185,21 @@ describe('switching the model of a session', () => {
     expect(deps.persistSessionProfile).toHaveBeenLastCalledWith({ model: EFFORT.id, thinking: 'high' }, 's1');
     expect(Object.keys(sessionRuntimeStore().unavailableModelBySession)).toEqual(['s2']);
     expect(modelsStore().recentModelIds).toEqual([EFFORT.id]);
+  });
+
+  it('remembers each model’s last effort when switching and when changing only effort', async () => {
+    const { provider } = rig({ sessions: [session('s1', 'effort')], active: 's1' });
+    modeStore().thinkingBySession = { s1: 'max' };
+    await nextTick();
+
+    await provider.setModel(TOGGLE.id);
+    provider.setThinking('off');
+    await nextTick();
+    expect(modelsStore().recentModelEfforts).toEqual({ [EFFORT.id]: 'max', [TOGGLE.id]: 'off' });
+
+    await provider.setModel(EFFORT.id);
+    expect(modeStore().thinking).toBe('high');
+    expect(modelsStore().recentModelEfforts).toEqual({ [EFFORT.id]: 'high', [TOGGLE.id]: 'off' });
   });
 
   it('switches the session it is given, not the open one', async () => {

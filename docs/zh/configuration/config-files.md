@@ -203,6 +203,8 @@ registry = "llm-corp-example-com"
 | `reasoning_key` | `string` | 否 | 仅 `openai` 供应商；网关用非标准字段名返回推理内容时才需要设置，默认自动识别 `reasoning_content` 等 |
 | `adaptive_thinking` | `boolean` | 否 | 仅 `anthropic` 供应商；强制开关 adaptive thinking，省略时按模型名自动推断（Claude ≥ 4.6 用 adaptive） |
 
+在桌面端和 Web 端的对话输入框中，从「最近使用」选择模型会恢复该模型上次使用的 Thinking 档位。如果没有记录，或模型已不支持该档位，则使用模型的默认档位。要直接使用默认档位，请从供应商的模型列表中选择该模型。
+
 别名中含 `.` 时需要加引号：
 
 ```toml

@@ -25,6 +25,7 @@ export const STORAGE_KEYS = {
   fontScale: 'kimi-web.font-scale',
   fontPrefs: 'kimi-web.fonts',
   recentModels: 'kimi-web.recent-models',
+  recentModelEfforts: 'kimi-web.recent-model-efforts',
   recentEmojis: 'kimi-web.recent-emojis',
   runningSendMode: 'kimi-web.running-send-mode',
   runningSendSteerTipSeen: 'kimi-web.running-send-steer-tip-seen',
@@ -132,6 +133,11 @@ function decodeStringList(value: unknown): string[] | undefined {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : undefined;
 }
 
+function decodeStringMap(value: unknown): Record<string, string> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  return Object.fromEntries(Object.entries(value).filter(([, item]) => typeof item === 'string'));
+}
+
 function decodeBoolean(value: unknown): boolean | undefined {
   return typeof value === 'boolean' ? value : undefined;
 }
@@ -226,6 +232,12 @@ const PREF = {
     STORAGE_KEYS.recentModels,
     'json',
     decodeStringList,
+  ),
+  recentModelEfforts: binding(
+    UI_PREFERENCE_KEYS.modelsRecentEfforts,
+    STORAGE_KEYS.recentModelEfforts,
+    'json',
+    decodeStringMap,
   ),
   runningSendMode: binding(
     UI_PREFERENCE_KEYS.composerRunningSendMode,
@@ -573,6 +585,14 @@ export function loadRecentModels(): string[] {
 
 export function saveRecentModels(ids: Iterable<string>): void {
   writePreference(PREF.recentModels, Array.from(ids));
+}
+
+export function loadRecentModelEfforts(): Record<string, string> {
+  return readPreference(PREF.recentModelEfforts) ?? {};
+}
+
+export function saveRecentModelEfforts(efforts: Record<string, string>): void {
+  writePreference(PREF.recentModelEfforts, efforts);
 }
 
 export type RunningSendMode = 'steer' | 'queue';

@@ -15,6 +15,7 @@ import { highlightSearchText, modelCapabilityText, modelRetirement, modelRetirem
 import { useModelMenuScrollbar } from './useModelMenuScrollbar';
 
 type SheetPage = 'main' | 'provider' | 'effort' | 'detail' | 'folded';
+type ModelSource = 'recent' | 'provider' | 'search';
 
 interface NavItem {
   key: string;
@@ -191,15 +192,14 @@ const navItems = computed<NavItem[]>(() => {
     return searchResults.value.map((entry) => ({
       key: `search:${entry.model.id}`,
       expand: supportsThinkingSubmenu(entry.model),
-      run: () => onModelRowClick(entry.model, true),
+      run: () => onModelRowClick(entry.model, 'search'),
     }));
   }
   const items: NavItem[] = optionNavItems(topOptions.value);
-  for (const model of recentModels.value) {
-    items.push({ key: `recent:${model.id}`, run: () => onModelRowClick(model, false) });
-  }
-  for (const model of visibleProviderModels.value) {
-    items.push({ key: `provider:${model.id}`, run: () => onModelRowClick(model, false) });
+  for (const section of modelSections.value) {
+    for (const model of section.models) {
+      items.push({ key: `${section.id}:${model.id}`, run: () => onModelRowClick(model, section.id) });
+    }
   }
   if (!searchFocused.value) {
     if (foldedProviderModels.value.length > 0) {
@@ -346,7 +346,7 @@ function chooseOption(optionId: string): void {
   emit('action', { type: 'select-option', optionId });
 }
 
-function stageModel(model: AppModel, effort: string | undefined, fromSearch: boolean): void {
+function stageModel(model: AppModel, source: ModelSource, effort?: string): void {
   suppressRowClick = false;
   pendingRevealModelId = model.id;
   query.value = '';
@@ -364,26 +364,26 @@ function stageModel(model: AppModel, effort: string | undefined, fromSearch: boo
     type: 'select-model',
     modelId: model.id,
     ...(effort === undefined ? {} : { effort }),
-    ...(fromSearch ? { fromSearch: true } : {}),
+    ...(source === 'provider' ? {} : { source }),
   });
 }
 
-function onModelRowClick(model: AppModel, fromSearch: boolean): void {
+function onModelRowClick(model: AppModel, source: ModelSource): void {
   if (suppressRowClick) {
     suppressRowClick = false;
     return;
   }
-  if (fromSearch && supportsThinkingSubmenu(model)) {
+  if (source === 'search' && supportsThinkingSubmenu(model)) {
     openDetail(model, true);
     return;
   }
-  stageModel(model, undefined, fromSearch);
+  stageModel(model, source);
 }
 
 function chooseDetailEffort(segment: string): void {
   const model = detailModel.value;
   if (!model) return;
-  stageModel(model, commitLevel(model, segment), detailFromSearch.value);
+  stageModel(model, detailFromSearch.value ? 'search' : 'provider', commitLevel(model, segment));
 }
 
 function clearSearch(): void {
@@ -588,7 +588,7 @@ onUnmounted(() => {
                   @pointerup="onRowPointerEnd"
                   @pointercancel="onRowPointerEnd"
                   @pointerleave="onRowPointerEnd"
-                  @click="onModelRowClick(entry.model, true)"
+                  @click="onModelRowClick(entry.model, 'search')"
                 >
                   <span class="mqs-name">
                     <template v-for="(part, index) in highlightSearchText(entry.modelName, entry.modelRanges)" :key="index"><span v-if="part.matched" class="mqs-match">{{ part.text }}</span><template v-else>{{ part.text }}</template></template>
@@ -636,7 +636,7 @@ onUnmounted(() => {
                     @pointerup="onRowPointerEnd"
                     @pointercancel="onRowPointerEnd"
                     @pointerleave="onRowPointerEnd"
-                    @click="onModelRowClick(model, false)"
+                    @click="onModelRowClick(model, section.id)"
                   >
                     <span class="mqs-name">{{ model.displayName ?? model.model }}</span>
                     <span v-if="section.showProvider" class="mqs-provider">{{ providerDisplayName(model.provider, t, providerCatalog.activeProviders) }}</span>

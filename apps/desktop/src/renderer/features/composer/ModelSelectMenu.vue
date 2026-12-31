@@ -282,7 +282,11 @@ function onRowClick(row: NavRow): void {
     else selectSearchedModel(row.model);
     return;
   }
-  emit('action', { type: 'select-model', modelId: row.model.id });
+  emit('action', {
+    type: 'select-model',
+    modelId: row.model.id,
+    ...(row.key.startsWith('recent:') ? { source: 'recent' } : {}),
+  });
 }
 
 function chooseProvider(providerId: string): void {
@@ -313,7 +317,7 @@ function selectSearchedModel(model: AppModel, effort?: string): void {
       activeKey.value = 'action:fold';
     }
   });
-  emit('action', { type: 'select-model', modelId: model.id, ...(effort === undefined ? {} : { effort }), fromSearch: true });
+  emit('action', { type: 'select-model', modelId: model.id, ...(effort === undefined ? {} : { effort }), source: 'search' });
 }
 
 function chooseSubmenuEffort(segment: string): void {
