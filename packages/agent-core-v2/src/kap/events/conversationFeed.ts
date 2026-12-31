@@ -890,7 +890,7 @@ export class ConversationFeed implements IDisposable {
     const target = this.liveTarget(turnId);
     if (target !== undefined) {
       const stepId = target.stepId;
-      this.dropLive((entry) => entry.stepId === stepId);
+      void stepId;
     }
     if (event.reason === 'recovery') return;
     this.applyCanonical(event);
