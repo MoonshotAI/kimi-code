@@ -1,6 +1,7 @@
 import { computed, ref, watch, type Ref } from 'vue';
 import { useKimiI18n } from '../../../i18n';
 import type { AppPluginCapabilities } from '../../../core/api';
+import { redactHomeDirectoryPath } from '../../../core/lib';
 import {
   isCapabilityRepairNeeded,
   isKimiCuPermissionMissing,
@@ -71,7 +72,7 @@ export function usePluginDetailsView(options: {
   const localPath = computed(() => {
     const plugin = row.value.installedPlugin;
     if (plugin?.origin !== 'custom' || plugin.source !== 'local-path' || !plugin.originalSource) return '';
-    return plugin.originalSource.replace(/^(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\)[^/\\]+(?=[/\\]|$)/, '~');
+    return redactHomeDirectoryPath(plugin.originalSource);
   });
   const homepageUrl = computed(() => row.value.catalogEntry?.homepage);
   const webBridgeDisconnected = computed(() => isWebBridgeExtensionDisconnected(row.value));

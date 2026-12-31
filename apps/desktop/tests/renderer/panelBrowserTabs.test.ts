@@ -29,7 +29,6 @@ vi.mock('../../src/renderer/lib/browserOverlayDialog', () => ({
   registerBrowserOverlayDialog: (options: typeof mocks.dialog.options) => { mocks.dialog.options = options; return mocks.dialog; },
 }));
 
-import { __resetBrowserUserMuteStateForTests } from '../../src/renderer/lib/browserUserMuteState';
 import { usePanelBrowserTabs } from '../../src/renderer/composables/usePanelBrowserTabs';
 
 type Tab = {
@@ -103,7 +102,6 @@ function browserHost() {
 
 beforeEach(() => {
   setActivePinia(createPinia());
-  __resetBrowserUserMuteStateForTests();
   mocks.sessionId.value = 's1';
   mocks.workspaceId.value = 'w1';
   mocks.mobile.value = false;

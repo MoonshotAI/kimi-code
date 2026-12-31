@@ -1678,8 +1678,6 @@ export interface AppRegisterPluginProviderResult {
   modelIds: string[];
 }
 
-export type AppPluginUiKimiPermission = AppPluginPermissionScope;
-
 export interface AppPluginUiPermissions {
   network?: string[];
   sandbox?: AppPluginSandboxPermission[];

@@ -6,7 +6,6 @@ import type { Translator } from '../core/contracts';
 import { registerBrowserOverlayDialog } from '../lib/browserOverlayDialog';
 import { clonedBrowserTabPayload } from '../lib/browserTabClone';
 import type { BrowserTabAction } from '../lib/browserTabMenu';
-import { clearBrowserTabUserMuted, markBrowserTabUserMuted } from '../lib/browserUserMuteState';
 import { getNativeBrowserBridge } from '../lib/nativeBrowser';
 import { browserManualAllowed } from '../lib/browserPolicy';
 
@@ -49,14 +48,8 @@ export function usePanelBrowserTabs(options: {
       })),
   );
   const browserStates = ref<Record<string, BrowserState>>({});
-  watch(browserBindings, (bindings, prevBindings) => {
+  watch(browserBindings, (bindings) => {
     const ids = new Set(bindings.map(binding => binding.tabId));
-    const liveBrowserIds = new Set(bindings.map(binding => binding.browserId));
-    for (const prev of prevBindings) {
-      if (!liveBrowserIds.has(prev.browserId)) {
-        clearBrowserTabUserMuted(prev.browserId);
-      }
-    }
     browserStates.value = Object.fromEntries(Object.entries(browserStates.value).filter(([id]) => ids.has(id)));
   });
   function onBrowserStateChange(tabId: string, state: BrowserState): void {
@@ -217,9 +210,6 @@ export function usePanelBrowserTabs(options: {
       return;
     }
     if (action === 'copy-url' || action === 'open-external' || action === 'mute' || action === 'unmute') {
-      if (action === 'mute' || action === 'unmute') {
-        markBrowserTabUserMuted(payload.browserId, action === 'mute');
-      }
       const state = await getNativeBrowserBridge()?.browserTabCommand({ browserId: payload.browserId, action });
       if (state && panel.panelTabs.value.some(tab => tab.id === tabId)) browserStates.value[tabId] = state;
       return;

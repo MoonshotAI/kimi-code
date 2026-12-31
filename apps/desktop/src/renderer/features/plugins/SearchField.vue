@@ -6,7 +6,7 @@ import type { IconName } from '../../ui/icons/icons';
 import type { SearchSuggestion } from '../../client/composables';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import ItemIcon from './ItemIcon.vue';
-import { splitHighlightParts } from './highlightMatch';
+import { splitSearchMatches } from '../../lib/highlightMatch';
 import './pluginsMenu.css';
 
 const props = withDefaults(defineProps<{
@@ -163,7 +163,7 @@ watch(showMenu, async (visible) => {
             />
             <span class="ext-search__suggestion-text">
               <span class="ext-search__suggestion-title">
-                <template v-for="(part, i) in splitHighlightParts(item.title, modelValue)" :key="i">
+                <template v-for="(part, i) in splitSearchMatches(item.title, modelValue)" :key="i">
                   <span v-if="part.match" class="ext-search__match">{{ part.text }}</span>
                   <template v-else>{{ part.text }}</template>
                 </template>

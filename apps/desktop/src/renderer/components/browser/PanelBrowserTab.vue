@@ -10,7 +10,6 @@ import { asBrowserBounds, EMPTY_BROWSER_STATE, type BrowserBounds, type BrowserS
 import { browserDeviceViewBounds, type BrowserDeviceModeRequest } from '../../../shared/browser-device';
 import { createBrowserFocusRequest } from '../../lib/browserFocusRequest';
 import { registerBrowserOverlayMenu } from '../../lib/browserOverlayMenu';
-import { markBrowserTabUserMuted } from '../../lib/browserUserMuteState';
 import { getNativeBrowserBridge } from '../../lib/nativeBrowser';
 import { hasBrowserSeeThrough, setBrowserSeeThrough } from '../../lib/browserSeeThrough';
 import type { BrowserSettingsSection } from '../../../shared/browser-data';
@@ -363,7 +362,6 @@ async function toggleMute(): Promise<void> {
       browserId: props.browserId,
       action: nextAction,
     });
-    markBrowserTabUserMuted(props.browserId, nextAction === 'mute');
     adoptState(nextState);
   } catch (error) {
     localError.value = error instanceof Error ? error.message : String(error);

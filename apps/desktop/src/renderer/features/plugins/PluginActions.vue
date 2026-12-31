@@ -259,11 +259,11 @@ function resolvePendingPermissionsForDialog(
   return installed.ui?.permissions ?? {};
 }
 
-function openApprovePendingDialog(): void {
+function openInstalledApprovalDialog(mode: 'approve' | 'enable'): void {
   const installed = props.row.installedPlugin;
   if (installed === undefined) return;
   const initial = needsInitialApproval.value;
-  openPermissionDialog(initial ? 'enable' : 'approve', {
+  openPermissionDialog(mode, {
     version: installed.version,
     permissions: resolvePendingPermissionsForDialog(installed, initial),
     ui: initial ? installed.ui : undefined,
@@ -271,27 +271,26 @@ function openApprovePendingDialog(): void {
   });
 }
 
+function openApprovePendingDialog(): void {
+  openInstalledApprovalDialog(needsInitialApproval.value ? 'enable' : 'approve');
+}
+
 async function confirmPermissionDialog(payload?: { trustLocalProcess: boolean }): Promise<void> {
-  const trustLocal = payload?.trustLocalProcess === true;
-  const id = props.row.installedPlugin?.id;
   if (permissionDialog.mode === 'install') {
     await confirmPermissionInstall(payload);
     return;
   }
+  const id = props.row.installedPlugin?.id;
   if (!id) return;
-  const governanceOpts =
+  const updated = await approvePendingPermissions(
+    id,
     permissionDialog.trustLevel === 'local-process'
-      ? { localProcessTrusted: trustLocal }
-      : undefined;
-  if (permissionDialog.mode === 'approve') {
-    const updated = await approvePendingPermissions(id, governanceOpts);
-    if (updated) closePermissionDialog();
-    return;
-  }
-  const updated = await approvePendingPermissions(id, governanceOpts);
+      ? { localProcessTrusted: payload?.trustLocalProcess === true }
+      : undefined,
+  );
   if (updated === undefined) return;
   closePermissionDialog();
-  if (props.row.installedPlugin?.enabled !== true) {
+  if (permissionDialog.mode === 'enable' && props.row.installedPlugin?.enabled !== true) {
     await onToggle(true);
   }
 }
@@ -310,15 +309,8 @@ async function requestOpenDevTools(): Promise<void> {
 }
 
 function onSwitchChange(enabled: boolean): void {
-  const installed = props.row.installedPlugin;
-  if (enabled && hasPendingPermissions.value && installed !== undefined) {
-    const initial = needsInitialApproval.value;
-    openPermissionDialog('enable', {
-      version: installed.version,
-      permissions: resolvePendingPermissionsForDialog(installed, initial),
-      ui: initial ? installed.ui : undefined,
-      trustLevel: needsLocalProcessTrust.value ? 'local-process' : 'sandbox',
-    });
+  if (enabled && hasPendingPermissions.value && props.row.installedPlugin !== undefined) {
+    openInstalledApprovalDialog('enable');
     return;
   }
   void onToggle(enabled);
