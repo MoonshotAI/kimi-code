@@ -2884,11 +2884,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (!(await this.idle())) {
       throw new Error(`${verb} needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
     }
-    const extensions = this.page.locator(EXTENSIONS_PAGE);
-    if (!(await extensions.isVisible())) {
-      await this.press(verb, `the ${EXTENSIONS_ENTRY} button`, this.page.getByRole('button', { name: EXTENSIONS_ENTRY, exact: true }).first());
-      await this.wait(`the ${EXTENSIONS_ENTRY} page to open`, async () => ((await extensions.isVisible()) ? true : undefined));
-    }
+    const extensions = await this.openExtensions(verb);
     const tabName = tab === 'marketplace' ? MARKETPLACE_TAB : INSTALLED_TAB;
     await this.press(verb, `the ${tabName} tab`, extensions.getByRole('tab', { name: tabName, exact: true }));
     if (tab === 'installed') {
@@ -2897,6 +2893,15 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       if ((await pluginsTab.getAttribute('aria-selected')) !== 'true') {
         await this.press(verb, `the ${PLUGINS_TAB} tab`, pluginsTab);
       }
+    }
+    return extensions;
+  }
+
+  private async openExtensions(verb: string): Promise<Locator> {
+    const extensions = this.page.locator(EXTENSIONS_PAGE);
+    if (!(await extensions.isVisible())) {
+      await this.press(verb, `the ${EXTENSIONS_ENTRY} button`, this.page.getByRole('button', { name: EXTENSIONS_ENTRY, exact: true }).first());
+      await this.wait(`the ${EXTENSIONS_ENTRY} page to open`, async () => ((await extensions.isVisible()) ? true : undefined));
     }
     return extensions;
   }
@@ -5450,16 +5455,15 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       throw new Error(`${verb} found no plugin page ${JSON.stringify(title)} in the sidebar; it lists ${JSON.stringify(await this.pluginPagesListed())}.\n${await this.describe()}`, { cause });
     }
     await this.press(verb, title, entry);
-    const page = this.page.locator(PLUGIN_PAGE);
-    await this.wait(`the page ${JSON.stringify(title)} to open`, async () => ((await page.getByRole('heading', { name: title, exact: true }).isVisible()) ? true : undefined));
+    const page = this.page.locator(PLUGIN_PAGE).and(this.page.getByRole('main', { name: title, exact: true }));
+    await this.wait(`the page ${JSON.stringify(title)} to open`, async () => ((await page.isVisible()) ? true : undefined));
     await this.wait(`the plugin to draw its page ${JSON.stringify(title)}`, async () => ((await this.pluginPageText(verb)) === '' ? undefined : true));
   }
 
   private async leavePluginPage(verb: string): Promise<void> {
-    const page = this.page.locator(PLUGIN_PAGE);
-    if (!(await page.isVisible())) return;
-    await this.press(verb, 'Close on the plugin page', page.getByRole('button', { name: 'Close', exact: true }));
-    await this.wait('the plugin page to close', async () => ((await page.isVisible()) || !(await this.composer().isVisible()) ? undefined : true));
+    if (!(await this.page.locator(PLUGIN_PAGE).isVisible())) return;
+    await this.closePlugins(verb, await this.openExtensions(verb));
+    await this.wait('the plugin page to close', async () => ((await this.page.locator(PLUGIN_PAGE).isVisible()) ? undefined : true));
   }
 
   private async pluginPageFrame(verb: string): Promise<FrameLocator> {
