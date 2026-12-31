@@ -179,6 +179,14 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().queueRefused(command, notice);
   }
 
+  queueImage(path: string, text: string): Promise<void> {
+    return this.window().queueImage(path, text);
+  }
+
+  editQueued(text: string, addition: string): Promise<void> {
+    return this.window().editQueued(text, addition);
+  }
+
   queueSkill(name: string, args?: string, entry?: 'picked' | 'typed', file?: string): Promise<void> {
     return this.window().queueSkill(name, args, entry, file);
   }

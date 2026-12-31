@@ -1238,6 +1238,49 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (evidence) evidence.observed = 'queued';
   }
 
+  async queueImage(path: string, text: string): Promise<void> {
+    await this.assertTurnRunning('queueImage()');
+    await this.assertEmptyInput('queueImage()');
+    if ((await this.queuedMessage(text).count()) > 0) {
+      throw new Error(`queueImage() found ${JSON.stringify(text)} already in the queue; queue each message once.\n${await this.describe()}`);
+    }
+    const shown = await this.pickAttachment('queueImage()', path);
+    if (shown === 'inline') throw new Error(`queueImage() picked ${JSON.stringify(path)}, but the product put it into the message text instead of the ${MEDIA_RAIL}.\n${await this.describe()}`);
+    await this.focusComposer('queueImage()');
+    await this.page.keyboard.type(text);
+    await this.queueTyped('queueImage()', text);
+  }
+
+  async editQueued(text: string, addition: string): Promise<void> {
+    await this.assertTurnRunning('editQueued()');
+    await this.assertEmptyInput('editQueued()');
+    const waiting = (await this.queuedTexts()).length;
+    const queued = this.queuedMessage(text);
+    if ((await queued.count()) !== 1) {
+      throw new Error(`editQueued() needs ${JSON.stringify(text)} once in the queue, but the queue holds ${JSON.stringify(await this.queuedTexts())}.\n${await this.describe()}`);
+    }
+    await this.press('editQueued()', `the queued message ${JSON.stringify(text)}`, queued);
+    await this.wait(`${JSON.stringify(text)} to move from the queue back into the message input`, async () =>
+      (await this.composerText()) === text && (await this.queuedTexts()).length === waiting - 1 ? true : undefined,
+    );
+    await this.focusComposer('editQueued()');
+    await this.page.keyboard.type(addition);
+    await this.queueTyped('editQueued()', `${text}${addition}`);
+  }
+
+  private async queueTyped(verb: string, text: string): Promise<void> {
+    await this.wait(`the message input to hold ${JSON.stringify(text)}`, async () => ((await this.composerText()) === text ? true : undefined));
+    await this.wait(`the queue key to take ${JSON.stringify(text)}`, async () => {
+      if ((await this.composerText()) !== text) return true;
+      await this.page.keyboard.press('ControlOrMeta+Enter');
+      return undefined;
+    });
+    if ((await this.settle(`the message ${JSON.stringify(text)} to wait in the queue`, async () => (await this.queuedMessage(text).and(this.page.locator(':not([aria-busy="true"] *)')).count()) > 0)) === 'over') {
+      throw new Error(`${verb} did not see ${JSON.stringify(text)} in the queue before the turn ended.\n${await this.describe()}`);
+    }
+    await this.expectQueueCount(verb);
+  }
+
   private async expectQueueCount(verb: string): Promise<void> {
     let count: { readonly shown: number; readonly queued: number } | undefined;
     try {
