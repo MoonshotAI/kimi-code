@@ -19,13 +19,18 @@ import {
   listSessions,
   listSessionWarnings,
   listTurnFileChanges,
+  listWorkspaceFiles,
   listWorkspaceGitBranches,
   listWorkspaces,
   NOTIFY_USER_UI_CAPABILITY,
   respondToInteraction,
   restoreSessions,
+  runSessionFsAction,
+  searchWorkspaceFiles,
   steerPrompts,
   submitPrompt,
+  suggestFilesInRoots,
+  suggestWorkspaceFiles,
   trustWorkspace,
   undoSession,
   untrustWorkspace,
@@ -101,6 +106,9 @@ export interface KapEntry {
   contextItems(sessionId: string, query?: Readonly<Record<string, string>>): Promise<unknown>;
   contextItem(sessionId: string, itemId: string): Promise<unknown>;
   fileChanges(sessionId: string, turnNumber: number): Promise<unknown>;
+  sessionFs(sessionId: string, action: string, body?: Readonly<Record<string, unknown>>): Promise<unknown>;
+  workspaceFiles(kind: 'list' | 'search' | 'suggest', workspace: string, request?: Readonly<Record<string, unknown>>): Promise<unknown>;
+  suggestInRoots(roots: readonly string[], query: string): Promise<unknown>;
   failure(error: unknown): EntryFailure | undefined;
 }
 
@@ -167,6 +175,9 @@ export function httpEntry(kap: KapHarness<RunningServer>, model: FakeModel): Kap
     contextItem: (sessionId, itemId) => kap.rest.get(`${path(sessionId)}/context/items/${encodeURIComponent(itemId)}`),
     fileChanges: (sessionId, turnNumber) =>
       kap.rest.get(`${path(sessionId)}/file-history/changes`, { turn_number: String(turnNumber) }),
+    sessionFs: (sessionId, action, body) => kap.rest.post(`${path(sessionId)}/fs:${action}`, body ?? {}),
+    workspaceFiles: (kind, workspace, request) => kap.rest.post(`/api/v1/workspace/fs:${kind}`, { workspace, ...request }),
+    suggestInRoots: (roots, query) => kap.rest.post('/api/v1/fs:suggest', { roots, query }),
     failure: (error) => {
       if (!(error instanceof KapEnvelopeError)) return undefined;
       const body = error.body as { readonly msg?: unknown; readonly details?: unknown } | null;
@@ -258,6 +269,14 @@ export async function openInProcessEntry(home: TestHome, model: FakeModel): Prom
     contextItem: (sessionId, itemId) => getContextItem(context, { session_id: sessionId, item_id: itemId }),
     fileChanges: (sessionId, turnNumber) =>
       listTurnFileChanges(context, { session_id: sessionId }, { turn_number: turnNumber }),
+    sessionFs: async (sessionId, action, body) =>
+      (await runSessionFsAction(context, { session_id: sessionId, tail: `fs:${action}` }, body)).data,
+    workspaceFiles: (kind, workspace, request) =>
+      (kind === 'list' ? listWorkspaceFiles : kind === 'search' ? searchWorkspaceFiles : suggestWorkspaceFiles)(context, {
+        workspace,
+        ...request,
+      } as never),
+    suggestInRoots: (roots, query) => suggestFilesInRoots(context, { roots, query }),
     failure: (error) => (isKapError(error) ? { code: error.code, message: error.message, details: error.details ?? undefined } : undefined),
     close: () => harness.close(),
   };

@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -300,6 +300,51 @@ const scenarios: Readonly<Record<string, Scenario>> = {
 
     record('removed', await entry.removeWorkspace(created.id));
     record('unknown workspace removed', await attempt(entry, () => entry.removeWorkspace(MISSING_WORKSPACE)));
+  },
+
+  'workspace-files': async (entry, record) => {
+    const root = entry.home.workspace;
+    await mkdir(join(root, 'src'), { recursive: true });
+    await mkdir(join(root, 'docs'), { recursive: true });
+    await writeFile(join(root, 'src', 'main.ts'), 'export const answer = 42;\n');
+    await writeFile(join(root, 'docs', 'guide.md'), '# Guide\n');
+    type Entries = { readonly items: readonly { readonly path: string; readonly kind: string }[]; readonly truncated: boolean };
+    const shown = (listing: unknown): unknown => {
+      const { items, truncated } = listing as Entries;
+      return { entries: items.map((item) => `${item.kind} ${item.path}`).toSorted(), truncated };
+    };
+
+    record('folder without a session', shown(await entry.workspaceFiles('list', root)));
+    record('subfolder without a session', shown(await entry.workspaceFiles('list', root, { path: 'src' })));
+    record('candidates in a folder', shown(await entry.workspaceFiles('suggest', root, { query: 'guide' })));
+    record('candidates across roots', shown(await entry.suggestInRoots([join(root, 'docs'), join(root, 'src')], 'main')));
+    record('unknown workspace listed', await attempt(entry, () => entry.workspaceFiles('list', MISSING_WORKSPACE)));
+    record('unknown workspace searched', await attempt(entry, () => entry.workspaceFiles('search', MISSING_WORKSPACE, { query: 'main' })));
+    record('unknown workspace completed', await attempt(entry, () => entry.workspaceFiles('suggest', MISSING_WORKSPACE, { query: 'main' })));
+    record('listing outside the folder', await attempt(entry, () => entry.workspaceFiles('list', root, { path: '../elsewhere' })));
+    record('relative root', await attempt(entry, () => entry.suggestInRoots([join(root, 'docs'), 'src'], 'main')));
+    record('root that is not there', await attempt(entry, () => entry.suggestInRoots([join(root, 'absent')], 'main')));
+    record('root that is a file', await attempt(entry, () => entry.suggestInRoots([join(root, 'src', 'main.ts')], 'main')));
+
+    const session = await entry.createSession({ cwd: root });
+    const stat = (await entry.sessionFs(session.id, 'stat', { path: 'src/main.ts' })) as Readonly<Record<string, unknown>>;
+    record('one file', { path: stat['path'], name: stat['name'], kind: stat['kind'], size: stat['size'] });
+    const read = (await entry.sessionFs(session.id, 'read', { path: 'src/main.ts' })) as Readonly<Record<string, unknown>>;
+    record('its content', { content: read['content'], encoding: read['encoding'], truncated: read['truncated'], is_binary: read['is_binary'] });
+    const made = (await entry.sessionFs(session.id, 'mkdir', { path: 'out' })) as Readonly<Record<string, unknown>>;
+    record('new folder', { path: made['path'], kind: made['kind'] });
+    record('session folder', shown(await entry.sessionFs(session.id, 'list')));
+    const several = (await entry.sessionFs(session.id, 'stat_many', { paths: ['docs', 'absent'] })) as {
+      readonly entries: Readonly<Record<string, { readonly kind: string } | null>>;
+    };
+    record('several at once', Object.fromEntries(Object.entries(several.entries).map(([path, found]) => [path, found?.kind ?? null])));
+    record('same folder twice', await attempt(entry, () => entry.sessionFs(session.id, 'mkdir', { path: 'out' })));
+    record('file that is not there', await attempt(entry, () => entry.sessionFs(session.id, 'read', { path: 'absent.txt' })));
+    record('folder read as a file', await attempt(entry, () => entry.sessionFs(session.id, 'read', { path: 'src' })));
+    record('path outside the session', await attempt(entry, () => entry.sessionFs(session.id, 'stat', { path: '../elsewhere' })));
+    record('request without a path', await attempt(entry, () => entry.sessionFs(session.id, 'read')));
+    record('unsupported action', await attempt(entry, () => entry.sessionFs(session.id, 'nope')));
+    record('files of an unknown session', await attempt(entry, () => entry.sessionFs('missing', 'stat', { path: 'src/main.ts' })));
   },
 };
 

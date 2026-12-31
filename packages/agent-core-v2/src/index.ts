@@ -783,10 +783,22 @@ export * from '#/kap/errors/kapError';
 export * from '#/kap/operations/context';
 export * from '#/kap/operations/interactions';
 export * from '#/kap/errors/engineErrors';
+export * from '#/kap/errors/fsErrors';
+export {
+  launchDetached,
+  openFileCommandFor,
+  openInAppCommandFor,
+  revealFileCommandFor,
+  type LaunchCommand,
+  type OpenInAppId,
+  type OpenInAppOptions,
+} from '#/kap/fs/fileLaunch';
+export { acquireSessionFs, type FsScope } from '#/kap/fs/fsScope';
 export * from '#/kap/operations/prompts';
 export * from '#/kap/operations/sessions';
 export * from '#/kap/operations/sessionActions';
 export * from '#/kap/operations/fileHistory';
+export * from '#/kap/operations/fs';
 export * from '#/kap/operations/sessionContext';
 export * from '#/kap/operations/sessionList';
 export { selectContextItems } from '#/kap/sessions/contextItems';

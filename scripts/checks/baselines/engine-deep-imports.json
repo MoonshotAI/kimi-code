@@ -50,7 +50,6 @@
     "packages/acp-server/src/session.ts": 2,
     "packages/kap-server/src/lib/promptMedia.ts": 1,
     "packages/kap-server/src/routes/config.ts": 6,
-    "packages/kap-server/src/routes/fs.ts": 5,
     "packages/kap-server/src/routes/heldPromptDispatcher.ts": 1,
     "packages/kap-server/src/routes/mcp.ts": 2,
     "packages/kap-server/src/routes/modelCatalog.ts": 4,
