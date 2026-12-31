@@ -20,7 +20,7 @@ import { createSubagentRestrictionResolver } from './subagentRestrictionPolicy';
 import { RequestMetadataTracker, createRequestMetadataResolver } from './requestMetadata';
 import { IAgentMediaResolverService } from '#/features/media/mediaResolver';
 import { isMergedToolSet } from '#/features/media/readMediaMode';
-import { READ_TOOL_NAME } from '#/agent/tools/os/read/read';
+import { READ_TOOL_NAME } from '#/features/files/tools/read/read';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { createToolSelectResolver } from '#/features/toolSelect/toolSelectPolicy';
@@ -34,7 +34,7 @@ import { visibilityClientKind } from '#/app/clientKind/clientKind';
 import {
   IManagedPolicyService,
   withManagedInstructions,
-} from '#/app/managedPolicy/managedPolicy';
+} from '#/features/managedPolicy/managedPolicy';
 import { credentialRecovery } from '@moonshot-ai/core/llm/policy/credentials';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { ToolUpdated } from '#/agent/toolExecutor/toolExecutorEvents';
@@ -47,7 +47,7 @@ import { IAgentTaskOutputService, taskNotificationId } from '#/features/task/age
 import { restoreTaskCompletions } from '#/features/task/agent/completionRestore';
 import { completionMessage as coreCompletionMessage, type ToolCompletionInput } from '@moonshot-ai/core/loop/tool/outcome';
 import { IConfigService } from '#/app/config/config';
-import { MODEL_SYSTEM_PROMPT_MAX_LENGTH } from '#/app/modelSystemPrompt/modelSystemPrompt';
+import { MODEL_SYSTEM_PROMPT_MAX_LENGTH } from '#/features/systemPrompt/model/modelSystemPrompt';
 import { createUserMessage,
   type ContentPart,
   type Message,
@@ -76,7 +76,7 @@ import {
   type ProfileUpdateData,
   type ResolvedAgentProfile,
   type SystemPromptContext,
-} from '#/agent/profile/profile';
+} from '#/features/agentProfile/agent/profile';
 import type {
   LlmRequest,
   LlmRequestModel,
@@ -94,11 +94,11 @@ import type { ModelOverrides } from '#/features/providerCatalog/catalog/model/mo
 import { getProviderDefinition } from '#/features/providerCatalog/catalog/provider/provider-definition';
 import { THINKING_SECTION } from '#/features/providerCatalog/config/configSection';
 import { IProviderDiscoveryService } from '#/features/providerCatalog/config/discovery';
-import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
+import { ISessionAgentProfileCatalog } from '#/features/agentProfile/session/sessionAgentProfileCatalog';
 import { AgentSpaceImpl } from '#/agent/agentContext/agentSpace';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { IFileService } from '#/app/file/fileService';
+import { IFileService } from '#/features/files/app/fileService';
 import { IEventService } from '#/app/event/event';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';

@@ -5,13 +5,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { parseBooleanEnv } from '#/_base/utils/env';
-import { ManagedPolicyErrors } from '#/app/managedPolicy/errors';
+import { ManagedPolicyErrors } from '#/features/managedPolicy/errors';
 import {
   blockedErrorMessage,
   isPluginAllowedByPolicy,
   type ManagedPluginDescriptor,
   type ManagedPluginsPolicy,
-} from '#/app/managedPolicy/managedPolicy';
+} from '#/features/managedPolicy/managedPolicy';
 import type { HookDefConfig } from '#/features/externalHooks/hookConfig';
 import type { HookDef } from '#/features/externalHooks/internal/types';
 import { discoverFileSkills } from '#/features/skill/catalog/fileSkillDiscovery';
@@ -19,7 +19,7 @@ import type { SkillDiscoveryResult } from '#/features/skill/catalog/skillDiscove
 import type { SkillRoot } from '#/features/skill/catalog/types';
 import { BugIndicatingError, Error2, ErrorCodes, PluginErrors } from '#/errors';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
-import { parseAgentFileText } from '#/project/projectAgentProfileLoader/internal/agentFile';
+import { parseAgentFileText } from '#/features/agentProfile/project/internal/agentFile';
 
 import {
   assertValidZipBuffer,

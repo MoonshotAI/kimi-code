@@ -7,7 +7,7 @@ import type {
   ShellCompletedPayload,
   ShellOutputPayload,
   ShellStartedPayload,
-} from '#/agent/shellCommand/shellCommandService';
+} from '#/features/bash/shellCommand/shellCommandService';
 import { AgentEvent2 } from '#/app/event/event2';
 import type { ToolExecutionOrigin } from '#/tool/toolContract';
 import type { ToolExecutionStatus } from '@moonshot-ai/core/tool/types';

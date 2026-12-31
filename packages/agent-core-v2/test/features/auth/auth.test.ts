@@ -41,7 +41,7 @@ import type { Event2 } from '#/app/event/event2';
 import { ILogService } from '#/_base/log/log';
 import { IRegionService } from '#/features/serviceRegion/serviceRegion';
 import { RegionService } from '#/features/serviceRegion/service';
-import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
+import { IAgentIdentity } from '#/features/agentProfile/identity/agentIdentity';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { type ModelRecord } from '#/features/providerCatalog/catalog/model/model';
 import { MODELS_SECTION } from '#/features/providerCatalog/config/configSection';
@@ -50,7 +50,7 @@ import { type ProviderConfig, type ProvidersChangedEvent } from '#/features/prov
 
 import { registerBootstrapServices } from '../../app/bootstrap/stubs';
 import { registerTelemetryServices } from '../../app/telemetry/stubs';
-import { stubAgentIdentity } from '../../app/agentIdentity/stubs';
+import { stubAgentIdentity } from '../agentProfile/identity/stubs';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const OAUTH_PROVIDER = 'managed:kimi-code';

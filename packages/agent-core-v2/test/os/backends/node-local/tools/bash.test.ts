@@ -24,9 +24,9 @@ import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentE
 import { type ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import type { ProcessTree } from '#/os/interface/processTree';
-import { type BashInput, BashInputSchema } from '#/agent/tools/os/bash/bash';
-import { BashTool } from '#/agent/tools/os/bash/bashTool';
-import { BashParserService } from '#/app/bashParser/bashParserService';
+import { type BashInput, BashInputSchema } from '#/features/bash/tools/bash';
+import { BashTool } from '#/features/bash/tools/bashTool';
+import { BashParserService } from '#/features/bash/parser/bashParserService';
 import { isConcurrencySafe } from '#/tool/toolContract';
 import { AgentWorkspaceContextService } from '#/session/workspaceContext/agentWorkspaceContextService';
 import { SessionStateService } from '#/session/state/sessionStateService';

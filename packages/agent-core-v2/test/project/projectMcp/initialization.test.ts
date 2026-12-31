@@ -27,7 +27,7 @@ import { IProjectContext } from '#/project/projectContext/projectContext';
 import { IProjectDirs } from '#/project/projectDirs/projectDirs';
 import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
-import { IProjectTrust } from '#/project/projectTrust/projectTrust';
+import { IProjectTrust } from '#/features/managedPolicy/trust/projectTrust';
 import { IProjectMcpConfigService } from '#/project/projectMcpConfig/projectMcpConfig';
 import { ProjectMcpConfigService } from '#/project/projectMcpConfig/projectMcpConfigService';
 import { IProjectMcpService } from '#/project/projectMcp/projectMcp';
@@ -36,7 +36,7 @@ import { SessionMcpService } from '#/features/mcp/session/sessionMcpService';
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 
 import { stubLog } from '../../_base/log/stubs';
-import { registerAgentIdentityStub, stubAgentIdentity } from '../../app/agentIdentity/stubs';
+import { registerAgentIdentityStub, stubAgentIdentity } from '../../features/agentProfile/identity/stubs';
 import {
   createMemoryMcpOAuthStore,
   hostPathClass,

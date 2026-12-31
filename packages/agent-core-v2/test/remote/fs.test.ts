@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { FileEditService } from '#/app/edit/fileEditService';
+import { FileEditService } from '#/features/edit/app/fileEditService';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { HostFsError } from '#/os/interface/hostFsErrors';

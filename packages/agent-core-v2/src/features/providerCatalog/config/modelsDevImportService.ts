@@ -13,7 +13,7 @@ import {
 import { reconcileProviderCredentialUpdate, nonEmptyString } from './provider-credential';
 import type { ManagedKimiConfigShape } from './managedModels';
 import { Error2 } from '#/_base/errors/errors';
-import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
+import { IAgentIdentity } from '#/features/agentProfile/identity/agentIdentity';
 import { IConfigService } from '#/app/config/config';
 import { type ModelsSection } from '#/features/providerCatalog/catalog/model/model';
 import {

@@ -15,7 +15,7 @@ import {
   parseDaemonFileUrl,
   type MediaDeliveryBudget,
 } from '#/features/media/mediaRef';
-import { attachmentFileSource, environmentFileSource, withAttachmentLocation, type FileReadSource } from '#/agent/tools/fileReadSource';
+import { attachmentFileSource, environmentFileSource, withAttachmentLocation, type FileReadSource } from '#/features/files/tools/fileReadSource';
 
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
 import { acquireOrWhenReady, pinnedGeneration, withPinnedGenerationFs, type IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
@@ -33,8 +33,8 @@ import {
 } from '#/features/media/image-compress';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
-import { resolveRuledPath } from '#/agent/tools/ruledPath';
-import type { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
+import { resolveRuledPath } from '#/features/files/tools/ruledPath';
+import type { IAgentPermissionRulesService } from '#/features/permission/agent/permissionRules/permissionRules';
 import { renderPrompt } from '#/_base/utils/render-prompt';
 import {
   MAX_MEDIA_BYTES,

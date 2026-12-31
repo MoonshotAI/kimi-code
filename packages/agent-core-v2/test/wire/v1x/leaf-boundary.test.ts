@@ -12,7 +12,7 @@ it('loads the public wire/v1x entry and extracted leaves without registering Eve
   await import('#/wire/v1x/index');
   await import('#/wire/v1x/undo1x');
   await import('#/wire/v1x/legacyPlanRevision');
-  await import('#/agent/profile/profileReducer');
+  await import('#/features/agentProfile/agent/profileReducer');
   await import('#/wire/v1x/undo1x');
   await import('#/wire/v1x/loopRecords');
   await import('#/persistence/interface/storageErrors');
@@ -23,7 +23,7 @@ it('loads the public wire/v1x entry and extracted leaves without registering Eve
   expect(EVENT2_REGISTRY.size).toBe(0);
 });
 
-it('keeps wire/v1x free of session, features, and app layer imports', () => {
+it('keeps wire/v1x free of session, features, and app layer imports except registered pure reducer leaves', () => {
   const root = fileURLToPath(new URL('../../../src/wire/v1x', import.meta.url));
   const files: string[] = [];
   const walk = (dir: string): void => {
@@ -35,14 +35,22 @@ it('keeps wire/v1x free of session, features, and app layer imports', () => {
   };
   walk(root);
   expect(files.length).toBeGreaterThan(0);
-  const forbidden = /(?:from\s*|import\s*\()\s*['"](?:#\/(?:session|features|app)(?:\/|['"])|@moonshot-ai\/agent-core-v2\/(?:session|features|app)(?:\/|['"]))/;
+  const forbidden = /(?:from\s*|import\s*\()\s*['"]((?:#|@moonshot-ai\/agent-core-v2)\/(?:session|features|app)(?:\/[^'"]*)?)['"]/;
+  const allowedRuntimeLeaves = new Set([
+    '#/features/agentProfile/agent/profileReducer',
+    '@moonshot-ai/agent-core-v2/features/agentProfile/agent/profileReducer',
+  ]);
   const typeOnly = /^\s*(?:import|export)\s+type\s/;
   const violations: string[] = [];
   for (const file of files) {
     const text = readFileSync(file, 'utf8');
     for (const [index, line] of text.split('\n').entries()) {
       if (typeOnly.test(line)) continue;
-      if (forbidden.test(line)) violations.push(`${file}:${index + 1}: ${line.trim()}`);
+      const match = forbidden.exec(line);
+      const target = match?.[1];
+      if (target !== undefined && !allowedRuntimeLeaves.has(target)) {
+        violations.push(`${file}:${index + 1}: ${line.trim()}`);
+      }
     }
   }
   expect(violations).toEqual([]);

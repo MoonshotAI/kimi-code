@@ -1,12 +1,12 @@
 import type { z } from 'zod';
 
 import type { AgentContextData } from '@moonshot-ai/agent-core-v2/agent/contextMemory/types';
-import type { IAgentCommandService } from '@moonshot-ai/agent-core-v2/agent/command/agentCommand';
+import type { IAgentCommandService } from '@moonshot-ai/agent-core-v2/features/agentProfile/command/agentCommand';
 import type { IAgentEnvironmentBindingService } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBinding';
 import type { SessionActivityState } from '@moonshot-ai/agent-core-v2/session/sessionActivity/sessionActivity';
-import type { PermissionMode } from '@moonshot-ai/agent-core-v2/agent/permissionPolicy/types';
+import type { PermissionMode } from '@moonshot-ai/agent-core-v2/features/permission/agent/permissionPolicy/types';
 import type { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
-import type { IAgentShellCommandService } from '@moonshot-ai/agent-core-v2/agent/shellCommand/shellCommand';
+import type { IAgentShellCommandService } from '@moonshot-ai/agent-core-v2/features/bash/shellCommand/shellCommand';
 import type { IAgentSkillService } from '@moonshot-ai/agent-core-v2/features/skill/skillService';
 import type { ContentPart } from '@moonshot-ai/agent-core-v2/human/message';
 import type { PlanData } from '@moonshot-ai/agent-core-v2/features/plan/plan';
@@ -85,7 +85,7 @@ import type { ExperimentalFeatureState } from '@moonshot-ai/agent-core-v2/app/fl
 import type {
   FileMeta,
   SaveOptions,
-} from '@moonshot-ai/agent-core-v2/app/file/fileService';
+} from '@moonshot-ai/agent-core-v2/features/files/app/fileService';
 import type {
   FsBrowseResponse,
   FsHomeResponse,

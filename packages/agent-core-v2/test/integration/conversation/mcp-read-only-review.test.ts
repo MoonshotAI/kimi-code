@@ -3,7 +3,7 @@ import { startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
 import { call, say, selectTools } from '@moonshot-ai/testkit/model';
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
 
-import { MANAGED_MCP_SOURCE_ID } from '#/app/managedPolicy/managedPolicy';
+import { MANAGED_MCP_SOURCE_ID } from '#/features/managedPolicy/managedPolicy';
 import { MCP_SOURCE_PRIORITY } from '#/features/mcp/session/mcpSource';
 import { MergedMcpConnectionView } from '#/features/mcp/session/mergedConnectionView';
 import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';

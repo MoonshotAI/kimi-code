@@ -2,10 +2,10 @@ import { createUserMessage, type ContentPart, type Message, type TextPart, type 
 import { codePointBoundaryStart, sliceOnCodePointBoundary } from '@moonshot-ai/core/utils/code-points';
 import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
-import { analyzeBashReadOnly } from '#/agent/permissionPolicy/policies/bash-read-only';
-import { DEFAULT_APPROVE_TOOLS } from '#/agent/permissionPolicy/policies/default-tool-approve';
-import type { PermissionPolicyContext } from '#/agent/permissionPolicy/types';
-import type { IBashParserService } from '#/app/bashParser/bashParser';
+import { analyzeBashReadOnly } from '#/features/permission/agent/permissionPolicy/policies/bash-read-only';
+import { DEFAULT_APPROVE_TOOLS } from '#/features/permission/agent/permissionPolicy/policies/default-tool-approve';
+import type { PermissionPolicyContext } from '#/features/permission/agent/permissionPolicy/types';
+import type { IBashParserService } from '#/features/bash/parser/bashParser';
 import { renderPrompt } from '#/_base/utils/render-prompt';
 
 import REVIEW_REQUEST from './auto-review-request.md?raw';

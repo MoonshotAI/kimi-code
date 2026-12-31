@@ -36,7 +36,7 @@
 //     workspaceInstructions.current        src/project/projectInstructions/projectInstructionsService.ts
 //     workspaceSkillCatalog.contributions  src/features/skill/project/projectSkillCatalogService.ts
 //     workspaceSkillCatalog.merged         src/features/skill/project/projectSkillCatalogService.ts
-//     workspaceTrust.trusted               src/project/projectTrust/projectTrustService.ts
+//     workspaceTrust.trusted               src/features/managedPolicy/trust/projectTrustService.ts
 //   Session
 //     sessionActivity.current            src/session/sessionActivity/sessionActivityService.ts
 //     sessionActivity.folds              src/session/sessionActivity/sessionActivityService.ts
@@ -44,17 +44,17 @@
 //     sessionMetadata.data               src/session/sessionMetadata/sessionMetadataService.ts
 //     sessionSkillCatalog.contributions  src/features/skill/session/skillCatalogService.ts
 //     sessionSkillCatalog.merged         src/features/skill/session/skillCatalogService.ts
-//     sessionToolPolicy.state            src/session/sessionToolPolicy/sessionToolPolicyService.ts
+//     sessionToolPolicy.state            src/features/permission/session/sessionToolPolicy/sessionToolPolicyService.ts
 //     workspaceContext.additionalDirs    src/session/workspaceContext/workspaceContextService.ts
 //     workspaceContext.workDir           src/session/workspaceContext/workspaceContextService.ts
 //   Agent
 //     agentPlugin.sessionStartRefreshPending            src/features/plugin/agent/agentPluginService.ts
-//     agentsMdReminder.cwd                              src/agent/agentsMdReminder/agentsMdReminderService.ts
-//     agentsMdReminder.known                            src/agent/agentsMdReminder/agentsMdReminderService.ts
-//     agentsMdReminder.seeded                           src/agent/agentsMdReminder/agentsMdReminderService.ts
+//     agentsMdReminder.cwd                              src/features/agentProfile/agentsMdReminder/agentsMdReminderService.ts
+//     agentsMdReminder.known                            src/features/agentProfile/agentsMdReminder/agentsMdReminderService.ts
+//     agentsMdReminder.seeded                           src/features/agentProfile/agentsMdReminder/agentsMdReminderService.ts
 //     autoReview.ancestry                               src/features/autoReview/autoReviewEvents.ts
 //     autoReview.callDecisions                          src/features/autoReview/autoReviewEvents.ts
-//     changeNotifier.snapshot                           src/agent/changeNotifier/changeNotifierOps.ts
+//     changeNotifier.snapshot                           src/features/agentProfile/changeNotifier/changeNotifierOps.ts
 //     contextProjector.lastRepairSignature              src/agent/loop/requestObservation.ts
 //     environmentBinding                                src/agent/environmentBinding/environmentBindingOps.ts
 //     fileHistory                                       src/features/fileHistory/fileHistoryOps.ts
@@ -77,19 +77,19 @@
 //     media.budgetDropped                               src/features/media/mediaResolverService.ts
 //     media.registeredKey                               src/features/media/mediaToolsRegistrar.ts
 //     media.resolved                                    src/features/media/mediaResolverService.ts
-//     permissionMode                                    src/agent/permissionMode/permissionModeOps.ts
-//     permissionMode.configured                         src/agent/permissionMode/permissionModeOps.ts
-//     permissionMode.lastMode                           src/agent/permissionMode/injection/permissionModeInjection.ts
-//     permissionRules                                   src/agent/permissionRules/permissionRulesOps.ts
+//     permissionMode                                    src/features/permission/agent/permissionMode/permissionModeOps.ts
+//     permissionMode.configured                         src/features/permission/agent/permissionMode/permissionModeOps.ts
+//     permissionMode.lastMode                           src/features/permission/agent/permissionMode/injection/permissionModeInjection.ts
+//     permissionRules                                   src/features/permission/agent/permissionRules/permissionRulesOps.ts
 //     plan                                              src/features/plan/planOps.ts
 //     plan.wasActive                                    src/features/plan/injection/planModeInjection.ts
 //     pluginInstructionsReminder.emittedBudgetWarnings  src/features/plugin/agent/pluginInstructionsReminder.ts
 //     pluginSessionStartSnapshot                        src/features/plugin/agent/agentPluginOps.ts
-//     profile.agentsMdWarning                           src/agent/profile/profileService.ts
-//     profile.emittedThinkingEffortWarnings             src/agent/profile/profileService.ts
-//     profile.emittedToolPatternWarnings                src/agent/profile/profileService.ts
-//     profile.managedFallbackWarnings                   src/agent/profile/profileOps.ts
-//     shellCommand.tasks                                src/agent/shellCommand/shellCommandService.ts
+//     profile.agentsMdWarning                           src/features/agentProfile/agent/profileService.ts
+//     profile.emittedThinkingEffortWarnings             src/features/agentProfile/agent/profileService.ts
+//     profile.emittedToolPatternWarnings                src/features/agentProfile/agent/profileService.ts
+//     profile.managedFallbackWarnings                   src/features/agentProfile/agent/profileOps.ts
+//     shellCommand.tasks                                src/features/bash/shellCommand/shellCommandService.ts
 //     swarm                                             src/features/swarm/swarmOps.ts
 //     task                                              src/features/task/agent/taskOps.ts
 //     toolDedupe.activeStep                             src/agent/toolDedupe/toolDedupeService.ts
@@ -118,6 +118,8 @@ export type AppStateKey = keyof AppStateSnapshot;
 
 /** Workspace-scope keys registered into IProjectStateService. */
 export interface WorkspaceStateSnapshot {
+  // src/features/managedPolicy/trust/projectTrustService.ts
+  'workspaceTrust.trusted': boolean;
   // src/features/skill/project/projectSkillCatalogService.ts
   'workspaceSkillCatalog.contributions': Map<string, {
     readonly c: /* SkillContribution — packages/agent-core-v2/src/features/skill/catalog/skillSource.ts */ {
@@ -548,14 +550,16 @@ export interface WorkspaceStateSnapshot {
     readonly agentsMdWarning: string | undefined;
     readonly agentsMdPaths: readonly string[] | undefined;
   };
-  // src/project/projectTrust/projectTrustService.ts
-  'workspaceTrust.trusted': boolean;
 }
 
 export type WorkspaceStateKey = keyof WorkspaceStateSnapshot;
 
 /** Session-scope keys registered into ISessionStateService. */
 export interface SessionStateSnapshot {
+  // src/features/permission/session/sessionToolPolicy/sessionToolPolicyService.ts
+  'sessionToolPolicy.state': /* SessionToolPolicyState — packages/agent-core-v2/src/features/permission/session/sessionToolPolicy/sessionToolPolicyService.ts */ {
+    readonly disabledTools: readonly string[];
+  };
   // src/features/skill/session/skillCatalogService.ts
   'sessionSkillCatalog.contributions': Map<string, {
     readonly c: /* SkillContribution — packages/agent-core-v2/src/features/skill/catalog/skillSource.ts */ {
@@ -1026,10 +1030,6 @@ export interface SessionStateSnapshot {
     readonly clientKind?: 'desktop' | 'desktop/rc' | 'cli' | 'cli/web' | 'cli/rc' | 'vscode' | 'acp';
     readonly visibility?: readonly ('desktop' | 'cli' | 'vscode' | 'acp')[];
   } | undefined;
-  // src/session/sessionToolPolicy/sessionToolPolicyService.ts
-  'sessionToolPolicy.state': /* SessionToolPolicyState — packages/agent-core-v2/src/session/sessionToolPolicy/sessionToolPolicyService.ts */ {
-    readonly disabledTools: readonly string[];
-  };
   // src/session/workspaceContext/workspaceContextService.ts
   'workspaceContext.additionalDirs': string[];
   'workspaceContext.workDir': string;
@@ -1039,29 +1039,6 @@ export type SessionStateKey = keyof SessionStateSnapshot;
 
 /** Agent-scope keys registered into IAgentStateService. */
 export interface AgentStateSnapshot {
-  // src/agent/agentsMdReminder/agentsMdReminderService.ts
-  'agentsMdReminder.cwd': string | undefined;
-  'agentsMdReminder.known': Set<string>;
-  'agentsMdReminder.seeded': boolean;
-  // src/agent/changeNotifier/changeNotifierOps.ts
-  // replayable · durable · undoable — folds: ContextClear, ContextApplyCompaction, ContextAppendMessage, ChangeNotifierSnapshotEvent
-  'changeNotifier.snapshot': /* ChangeNotifierSnapshotState — packages/agent-core-v2/src/agent/changeNotifier/changeNotifierOps.ts */ {
-    readonly pendingChanges?: readonly {
-      id: string;
-      variant: 'agents_md_change' | 'subagents_change' | 'workspace_dirs_change';
-      content: string;
-    }[];
-    readonly agentsMdHash?: string;
-    readonly agentsMdFiles?: Readonly<Record<string, string>>;
-    readonly skillsHash?: string;
-    readonly subagentNames?: readonly string[];
-    readonly modelPool?: /* SubagentModelPoolSnapshot — packages/agent-core-v2/src/agent/changeNotifier/changeNotifier.ts */ {
-      readonly defaultModel?: string;
-      readonly models: Readonly<Record<string, string>>;
-    };
-    readonly workspacePrimaryByWorkspace?: Readonly<Record<string, string>>;
-    readonly workspaceAdditionalDirs?: readonly string[];
-  };
   // src/agent/environmentBinding/environmentBindingOps.ts
   // replayable · durable — folds: EnvironmentSetBinding
   'environmentBinding': /* EnvironmentBinding — packages/agent-core-v2/src/environment/environment.ts */ {
@@ -1104,32 +1081,6 @@ export interface AgentStateSnapshot {
     readonly messageCount: number;
     readonly historyHash: string;
   } | undefined;
-  // src/agent/permissionMode/injection/permissionModeInjection.ts
-  'permissionMode.lastMode': 'manual' | 'yolo' | 'auto' | undefined;
-  // src/agent/permissionMode/permissionModeOps.ts
-  // replayable · durable — folds: PermissionSetMode
-  'permissionMode': /* PermissionMode — packages/agent-core-v2/src/agent/permissionPolicy/types.ts */ 'manual' | 'yolo' | 'auto';
-  // replayable · durable — folds: PermissionSetMode
-  'permissionMode.configured': boolean;
-  // src/agent/permissionRules/permissionRulesOps.ts
-  // replayable · durable — folds: PermissionRulesAdd, PermissionRecordApprovalResult
-  'permissionRules': /* PermissionRulesModelState — packages/agent-core-v2/src/agent/permissionRules/permissionRulesOps.ts */ {
-    readonly rules: readonly /* PermissionRule — packages/agent-core-v2/src/agent/permissionRules/permissionRules.ts */ {
-      readonly scope: /* PermissionRuleScope — packages/agent-core-v2/src/agent/permissionRules/permissionRules.ts */ 'project' | 'user' | 'managed' | 'turn-override' | 'session-runtime';
-      readonly pattern: string;
-      readonly decision: /* PermissionRuleDecision — packages/agent-core-v2/src/agent/permissionRules/permissionRules.ts */ 'allow' | 'deny' | 'ask';
-      readonly reason?: string;
-    }[];
-    readonly sessionApprovalRulePatterns: readonly string[];
-  };
-  // src/agent/profile/profileOps.ts
-  'profile.managedFallbackWarnings': Set<string>;
-  // src/agent/profile/profileService.ts
-  'profile.agentsMdWarning': string | undefined;
-  'profile.emittedThinkingEffortWarnings': Set<string>;
-  'profile.emittedToolPatternWarnings': Set<string>;
-  // src/agent/shellCommand/shellCommandService.ts
-  'shellCommand.tasks': Map<string, string>;
   // src/agent/toolDedupe/toolDedupeService.ts
   'toolDedupe.activeStep': number;
   'toolDedupe.activeTurnId': number | undefined;
@@ -1155,6 +1106,35 @@ export interface AgentStateSnapshot {
     readonly parameters: Record<string, unknown>;
     readonly disclosure?: 'inline' | 'deferred';
   }>;
+  // src/features/agentProfile/agent/profileOps.ts
+  'profile.managedFallbackWarnings': Set<string>;
+  // src/features/agentProfile/agent/profileService.ts
+  'profile.agentsMdWarning': string | undefined;
+  'profile.emittedThinkingEffortWarnings': Set<string>;
+  'profile.emittedToolPatternWarnings': Set<string>;
+  // src/features/agentProfile/agentsMdReminder/agentsMdReminderService.ts
+  'agentsMdReminder.cwd': string | undefined;
+  'agentsMdReminder.known': Set<string>;
+  'agentsMdReminder.seeded': boolean;
+  // src/features/agentProfile/changeNotifier/changeNotifierOps.ts
+  // replayable · durable · undoable — folds: ContextClear, ContextApplyCompaction, ContextAppendMessage, ChangeNotifierSnapshotEvent
+  'changeNotifier.snapshot': /* ChangeNotifierSnapshotState — packages/agent-core-v2/src/features/agentProfile/changeNotifier/changeNotifierOps.ts */ {
+    readonly pendingChanges?: readonly {
+      id: string;
+      variant: 'agents_md_change' | 'subagents_change' | 'workspace_dirs_change';
+      content: string;
+    }[];
+    readonly agentsMdHash?: string;
+    readonly agentsMdFiles?: Readonly<Record<string, string>>;
+    readonly skillsHash?: string;
+    readonly subagentNames?: readonly string[];
+    readonly modelPool?: /* SubagentModelPoolSnapshot — packages/agent-core-v2/src/features/agentProfile/changeNotifier/changeNotifier.ts */ {
+      readonly defaultModel?: string;
+      readonly models: Readonly<Record<string, string>>;
+    };
+    readonly workspacePrimaryByWorkspace?: Readonly<Record<string, string>>;
+    readonly workspaceAdditionalDirs?: readonly string[];
+  };
   // src/features/autoReview/autoReviewEvents.ts
   // replayable · durable — folds: AutoReviewAncestryRecorded
   'autoReview.ancestry': /* AutoReviewAncestry — packages/agent-core-v2/src/features/autoReview/autoReviewEvents.ts */ {
@@ -1186,6 +1166,8 @@ export interface AgentStateSnapshot {
     readonly scope?: 'session';
     readonly feedback?: string;
   }>;
+  // src/features/bash/shellCommand/shellCommandService.ts
+  'shellCommand.tasks': Map<string, string>;
   // src/features/compaction/compactionOps.ts
   // replayable · durable — folds: FullCompactionBegin, FullCompactionCancel, FullCompactionComplete
   'fullCompaction': /* CompactionState — packages/agent-core-v2/src/features/compaction/compactionOps.ts */ {
@@ -1317,6 +1299,24 @@ export interface AgentStateSnapshot {
   }>;
   // src/features/media/mediaToolsRegistrar.ts
   'media.registeredKey': string | undefined;
+  // src/features/permission/agent/permissionMode/injection/permissionModeInjection.ts
+  'permissionMode.lastMode': 'manual' | 'auto' | 'yolo' | undefined;
+  // src/features/permission/agent/permissionMode/permissionModeOps.ts
+  // replayable · durable — folds: PermissionSetMode
+  'permissionMode': /* PermissionMode — packages/agent-core-v2/src/features/permission/agent/permissionPolicy/types.ts */ 'manual' | 'auto' | 'yolo';
+  // replayable · durable — folds: PermissionSetMode
+  'permissionMode.configured': boolean;
+  // src/features/permission/agent/permissionRules/permissionRulesOps.ts
+  // replayable · durable — folds: PermissionRulesAdd, PermissionRecordApprovalResult
+  'permissionRules': /* PermissionRulesModelState — packages/agent-core-v2/src/features/permission/agent/permissionRules/permissionRulesOps.ts */ {
+    readonly rules: readonly /* PermissionRule — packages/agent-core-v2/src/features/permission/agent/permissionRules/permissionRules.ts */ {
+      readonly scope: /* PermissionRuleScope — packages/agent-core-v2/src/features/permission/agent/permissionRules/permissionRules.ts */ 'project' | 'user' | 'managed' | 'turn-override' | 'session-runtime';
+      readonly pattern: string;
+      readonly decision: /* PermissionRuleDecision — packages/agent-core-v2/src/features/permission/agent/permissionRules/permissionRules.ts */ 'allow' | 'deny' | 'ask';
+      readonly reason?: string;
+    }[];
+    readonly sessionApprovalRulePatterns: readonly string[];
+  };
   // src/features/plan/injection/planModeInjection.ts
   'plan.wasActive': boolean;
   // src/features/plan/planOps.ts

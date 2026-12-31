@@ -2,7 +2,7 @@ import type { Fiber, ServiceFunctionRecipe } from '#/_base/di/fiber';
 import {
   CLIENT_CONFIG_MIN_REFRESH_INTERVAL_MS,
   IKimiCodeClientConfigService,
-} from '#/app/kimiCodeClientConfig/kimiCodeClientConfig';
+} from '#/features/systemPrompt/clientConfig/kimiCodeClientConfig';
 
 import {
   BUSINESS_BROWSER_SETTINGS_CONFIG_NAME,

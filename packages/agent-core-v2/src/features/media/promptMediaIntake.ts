@@ -1,4 +1,4 @@
-import type { IFileService } from '#/app/file/fileService';
+import type { IFileService } from '#/features/files/app/fileService';
 import { abortable } from '#/_base/utils/abort';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 

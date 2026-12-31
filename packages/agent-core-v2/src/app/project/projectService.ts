@@ -22,7 +22,7 @@ import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
-import { IProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
+import { IProjectTrustStore } from '#/features/managedPolicy/trust/projectTrustStore';
 
 import { decideImplicitProject, isNonDirectory, type ImplicitDecision } from './implicitProject';
 import { projectDirAt } from './projectWorkDir';

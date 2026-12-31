@@ -1,6 +1,6 @@
 import type { Scope } from '#/_base/di/scope';
 import { drainLogCloses } from '#/_base/log/logService';
-import { drainCommandStops } from '#/agent/tools/os/bash/commandStops';
+import { drainCommandStops } from '#/features/bash/tools/commandStops';
 import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { drainSessionIndexMirror } from '#/app/sessionIndex/sessionIndexMirrorService';
 import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';

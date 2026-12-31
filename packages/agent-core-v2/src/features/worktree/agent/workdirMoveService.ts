@@ -2,8 +2,8 @@ import { normalize } from 'pathe';
 
 import { Disposable } from '#/_base/di/lifecycle';
 import { sameDir } from '#/_base/utils/workdir-slug';
-import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
-import { changeNotifierSnapshotKey } from '#/agent/changeNotifier/changeNotifierOps';
+import { IAgentChangeNotifierService } from '#/features/agentProfile/changeNotifier/changeNotifier';
+import { changeNotifierSnapshotKey } from '#/features/agentProfile/changeNotifier/changeNotifierOps';
 import { isCompactionSummaryMessage } from '#/agent/contextMemory/compactionHandoff';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
@@ -15,8 +15,8 @@ import {
   findProjectRoot,
   loadAgentsMdForRoots,
   splitAgentsMdFiles,
-} from '#/agent/profile/context';
-import type { ProfileData } from '#/agent/profile/profile';
+} from '#/features/agentProfile/agent/context';
+import type { ProfileData } from '#/features/agentProfile/agent/profile';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';

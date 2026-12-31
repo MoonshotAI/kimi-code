@@ -12,8 +12,8 @@ import { onLoopEvent, onLoopTurnStarted, turnStartFromFacts } from '#/agent/loop
 import { IAgentLoopService, type LoopNotifyHandle } from '#/agent/loop/loop';
 import { isRecordedTurnEndedEnvelope, turnEndedFactsOf, type TurnEndedFacts } from '#/agent/loop/outcome';
 import { IWireService } from '#/wire/wire';
-import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
-import { WarningIssued } from '#/agent/profile/profileOps';
+import { IAgentModeMutexService } from '#/features/permission/agent/modeMutex/modeMutex';
+import { WarningIssued } from '#/features/agentProfile/agent/profileOps';
 import { PromptSubmitted } from '#/agent/prompt/promptEvents';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { ContextUndone } from '#/agent/undo/undoService';
@@ -22,8 +22,8 @@ import { IAgentStateService } from '#/agent/state/agentState';
 import {
   denyToolExecution,
   IAgentToolApprovalService,
-} from '#/agent/toolApproval/toolApproval';
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+} from '#/features/permission/agent/toolApproval/toolApproval';
+import { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import type { AgentTaskInfo } from '#/features/task/agent/types';
 import { TaskTerminatedNotice } from '#/features/task/agent/taskOps';
@@ -39,7 +39,7 @@ import { IFeatureManager } from '#/app/feature/featureManager';
 import { IFlagService } from '#/app/flag/flag';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { IBashParserService } from '#/app/bashParser/bashParser';
+import { IBashParserService } from '#/features/bash/parser/bashParser';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { isWithinDirectory } from '#/tool/path-access';
@@ -49,7 +49,7 @@ import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceCo
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { isUntitled } from '#/session/sessionMetadata/promptMetadata';
 import { SubagentStarted } from '#/features/subagent/session/mirrorAgentRun';
-import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinator';
+import { ISessionPermissionModeCoordinator } from '#/features/permission/session/permissionMode/sessionPermissionModeCoordinator';
 import { TowerModeInjection } from './injection/towerModeInjection';
 import {
   BROADCAST_NAME,

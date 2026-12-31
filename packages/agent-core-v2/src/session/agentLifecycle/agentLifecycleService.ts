@@ -35,12 +35,12 @@ import {
   IAgentProfileService,
   ProfileError,
   type ProfileBindingSnapshot,
-} from '#/agent/profile/profile';
-import { ProfileErrors } from '#/agent/profile/errors';
-import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
+} from '#/features/agentProfile/agent/profile';
+import { ProfileErrors } from '#/features/agentProfile/agent/errors';
+import { DEFAULT_AGENT_PROFILE_NAME } from '#/features/agentProfile/catalog/agentProfileCatalog';
 import { abortError, isAbortError } from '#/_base/utils/abort';
 import { timeoutOutcome } from '#/_base/utils/promise';
-import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { IAgentPermissionModeService } from '#/features/permission/agent/permissionMode/permissionMode';
 
 import { closeTrailingOpenToolExchange } from '#/agent/contextMemory/openToolExchange';
 import { IAgentEnvironmentBindingSeed, IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';

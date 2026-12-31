@@ -1,6 +1,6 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import type { TurnEndReason } from '#/agent/loop/outcome';
-import type { PermissionMode } from '#/agent/permissionPolicy/types';
+import type { PermissionMode } from '#/features/permission/agent/permissionPolicy/types';
 import { AgentEvent2 } from '#/app/event/event2';
 import type { TowerExitReason } from '#/features/tower/tower';
 

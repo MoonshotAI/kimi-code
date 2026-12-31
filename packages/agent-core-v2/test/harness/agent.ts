@@ -20,7 +20,7 @@ import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { type AgentModelInstanceOf } from '#/agent/agentContext/agentSpace';
 import { IAgentBlobService } from '#/agent/blob/agentBlobService';
 import { AgentBlobServiceImpl } from '#/agent/blob/agentBlobServiceImpl';
-import { type AgentCommandInfo, IAgentCommandService } from '#/agent/command/agentCommand';
+import { type AgentCommandInfo, IAgentCommandService } from '#/features/agentProfile/command/agentCommand';
 import type { AgentContextData, ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { AgentReminderService, IAgentReminderService } from '#/features/reminder/reminderService';
@@ -32,26 +32,26 @@ import type {
     PromptPayload,
     SteerResult,
 } from '#/agent/loop/loop';
-import type { PermissionData, PermissionMode } from '#/agent/permissionPolicy/types';
-import type { PermissionRule } from '#/agent/permissionRules/permissionRules';
+import type { PermissionData, PermissionMode } from '#/features/permission/agent/permissionPolicy/types';
+import type { PermissionRule } from '#/features/permission/agent/permissionRules/permissionRules';
 import { type ActivatePluginCommandPayload, IAgentPluginCommandService } from '#/features/plugin/agent/pluginCommand/pluginCommand';
-import { loadAgentsMdForRoots, type LoadedAgentsMd } from '#/agent/profile/context';
+import { loadAgentsMdForRoots, type LoadedAgentsMd } from '#/features/agentProfile/agent/context';
 import {
     IAgentProfileService,
     type AgentConfigData,
     type ProfileSetModelResult,
-} from '#/agent/profile/profile';
-import type { RunShellCommandInput, RunShellCommandResult } from '#/agent/shellCommand/shellCommand';
+} from '#/features/agentProfile/agent/profile';
+import type { RunShellCommandInput, RunShellCommandResult } from '#/features/bash/shellCommand/shellCommand';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
 import type { AgentTaskInfo } from '#/features/task/agent/task';
 import { IAgentToolDedupeService } from '#/agent/toolDedupe/toolDedupe';
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';
 import type { ToolRegistrationOptions } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import type { UserToolRegistration } from '#/agent/userTool/userTool';
-import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
-import type { EnvironmentDisclosureSnapshot } from '#/app/agentProfileCatalog/agentProfileCatalog';
+import { IAgentIdentity } from '#/features/agentProfile/identity/agentIdentity';
+import type { EnvironmentDisclosureSnapshot } from '#/features/agentProfile/catalog/agentProfileCatalog';
 import { createDefaultScopedServices } from '#/app/composition/defaultComposition';
 import { getConfigSectionContributions } from '#/app/config/configSectionContributions';
 import { applySectionEnv } from '#/app/config/configService';
@@ -59,7 +59,7 @@ import { EVENT2_REGISTRY, event2FromRecord } from '#/app/event/event2';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { IFeatureManager } from '#/app/feature/featureManager';
 import { IFlagService } from '#/app/flag/flag';
-import { IManagedPolicyOptions } from '#/app/managedPolicy/managedPolicy';
+import { IManagedPolicyOptions } from '#/features/managedPolicy/managedPolicy';
 import { drainSessionIndexMirror } from '#/app/sessionIndex/sessionIndexMirrorService';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { noopTelemetryService, type TelemetryContextPatch } from '#/app/telemetry/telemetry';
@@ -190,7 +190,7 @@ import { ProjectStateService } from '#/project/state/projectStateService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
-import { ISessionAgentProfileCatalogSeed } from '#/session/sessionAgentProfileCatalog/agentProfileCatalogSeed';
+import { ISessionAgentProfileCatalogSeed } from '#/features/agentProfile/session/agentProfileCatalogSeed';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
 import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
 import { ISessionStateService } from '#/session/state/sessionState';
@@ -245,7 +245,7 @@ interface SetThinkingPayload { readonly level: string }
 interface StopTaskPayload { readonly taskId: string; readonly reason?: string }
 interface UndoHistoryPayload { readonly count: number }
 interface UnregisterToolPayload { readonly name: string }
-import { stubAgentIdentity } from '../app/agentIdentity/stubs';
+import { stubAgentIdentity } from '../features/agentProfile/identity/stubs';
 import { stubClientIdentity } from '../app/bootstrap/stubs';
 import { hostPathClass } from '../mcpCore/stubs';
 import { recordAgentEvents, type RecordedEventEntry } from '../snapshot/events';

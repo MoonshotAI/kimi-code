@@ -11,7 +11,7 @@ import { inflateRawSync } from 'node:zlib';
 import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/features/media/sessionMediaStore';
 import { mcpResultToToolResultData } from '@moonshot-ai/agent-core-v2/features/mcp/agent/output';
 import { renderToolResultForModel } from '@moonshot-ai/agent-core-v2/agent/contextMemory/toolResultRender';
-import { IReadTool, ReadInputSchema, type ReadInput } from '@moonshot-ai/agent-core-v2/agent/tools/os/read/read';
+import { IReadTool, ReadInputSchema, type ReadInput } from '@moonshot-ai/agent-core-v2/features/files/tools/read/read';
 import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
 import type { LoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
 import { createUserMessage, type Message as LoopMessage } from '@moonshot-ai/core/llm/message';

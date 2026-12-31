@@ -11,8 +11,8 @@ import {
   CLIENT_CONFIG_MIN_REFRESH_INTERVAL_MS,
   IKimiCodeClientConfigService,
   type KimiCodeClientConfig,
-} from '#/app/kimiCodeClientConfig/kimiCodeClientConfig';
-import { IManagedPolicyService, modelPolicyViolation } from '#/app/managedPolicy/managedPolicy';
+} from '#/features/systemPrompt/clientConfig/kimiCodeClientConfig';
+import { IManagedPolicyService, modelPolicyViolation } from '#/features/managedPolicy/managedPolicy';
 import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { DEFAULT_MODEL_SECTION } from '#/features/providerCatalog/config/configSection';

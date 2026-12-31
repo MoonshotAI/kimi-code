@@ -1,6 +1,6 @@
 import { Disposable } from '#/_base/di/lifecycle';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';
 import { IConfigService } from '#/app/config/config';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ContextInjectionContext, ContextInjectionResult } from '#/features/reminder/types';

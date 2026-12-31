@@ -6,7 +6,7 @@ import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } fr
 import { join, normalize } from 'pathe';
 import { afterEach, expect, test as base, vi } from 'vitest';
 
-import { IModelSystemPromptService } from '#/app/modelSystemPrompt/modelSystemPrompt';
+import { IModelSystemPromptService } from '#/features/systemPrompt/model/modelSystemPrompt';
 import { bootstrap, ensureMainAgentHandle, IAgentGoalService, IAgentLoopService, IEventBus, ISessionManager, logSeed, resolveLoggingConfig, type Scope, onLoopEvent } from '#/index';
 
 import { stubClientIdentity } from '../../app/bootstrap/stubs';

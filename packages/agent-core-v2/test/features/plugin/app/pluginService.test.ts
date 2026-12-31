@@ -14,7 +14,7 @@ import {
 import { createScopedTestHost, stubPair, type ScopedTestHost, type ScopedTestServices } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
 import { IBootstrapService, type HostArgsInput } from '#/app/bootstrap/bootstrap';
-import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { IManagedPolicyService } from '#/features/managedPolicy/managedPolicy';
 import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
 import type { MarketplacePluginInstall } from '#/features/plugin/app/marketplaceService';
 import { IPluginService } from '#/features/plugin/app/plugin';
@@ -39,7 +39,7 @@ import type { McpOAuthService } from '#/mcpCore/oauth/service';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { stubLog } from '../../../_base/log/stubs';
 import { stubBootstrap } from '../../../app/bootstrap/stubs';
-import { stubManagedPolicyService } from '../../../app/managedPolicy/stubs';
+import { stubManagedPolicyService } from '../../managedPolicy/stubs';
 import { stubProviderService } from '../../../app/provider/stubs';
 const scopedTestServices: ScopedTestServices = {
   app: (add) => add(IPluginService, PluginService, ScopeActivation.OnDemand, 'plugin'),

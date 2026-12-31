@@ -167,7 +167,7 @@ export type { KimiHostIdentity, OAuthRefreshOutcome };
 export type { HostUiCapability };
 export type { TelemetryClient, TelemetryContextPatch, TelemetryProperties };
 export type { ContentPart, Role, ThinkingEffort, ToolCall } from './v1-dto';
-export type { AgentCommandInfo } from '@moonshot-ai/agent-core-v2/agent/command/agentCommand';
+export type { AgentCommandInfo } from '@moonshot-ai/agent-core-v2/features/agentProfile/command/agentCommand';
 
 export type { PermissionMode };
 
@@ -297,7 +297,7 @@ export interface GitStatusSummary {
 export type { FsPullRequest as GitPullRequest } from '@moonshot-ai/agent-core-v2/app/git/git';
 
 /** Metadata of one upload in the engine's daemon file store. */
-export type { FileMeta } from '@moonshot-ai/agent-core-v2/app/file/fileService';
+export type { FileMeta } from '@moonshot-ai/agent-core-v2/features/files/app/fileService';
 
 /** Input for `uploadFile`: the upload's display name and MIME type. */
 export interface UploadFileOptions {

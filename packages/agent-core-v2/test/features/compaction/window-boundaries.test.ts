@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 
-import type { ProfileModelContext } from '#/agent/profile/profile';
+import type { ProfileModelContext } from '#/features/agentProfile/agent/profile';
 import { RuntimeCompactionStrategy } from '#/features/compaction/strategy';
 
 const windows = [

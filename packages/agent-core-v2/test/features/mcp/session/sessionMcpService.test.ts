@@ -18,7 +18,7 @@ import {
   MANAGED_PLUGIN_MCP_SOURCE_ID,
   type IManagedPolicyService,
   type ManagedPolicy,
-} from '#/app/managedPolicy/managedPolicy';
+} from '#/features/managedPolicy/managedPolicy';
 import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
 import { IPluginService } from '#/features/plugin/app/plugin';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
@@ -50,8 +50,8 @@ import { SessionMcpService } from '#/features/mcp/session/sessionMcpService';
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 
 import { stubLog } from '../../../_base/log/stubs';
-import { registerAgentIdentityStub, stubAgentIdentity } from '../../../app/agentIdentity/stubs';
-import { stubManagedPolicyService } from '../../../app/managedPolicy/stubs';
+import { registerAgentIdentityStub, stubAgentIdentity } from '../../agentProfile/identity/stubs';
+import { stubManagedPolicyService } from '../../managedPolicy/stubs';
 import {
   createMemoryMcpOAuthStore,
   hostPathClass,

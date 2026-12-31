@@ -11,7 +11,7 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
 import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
-import { PERMISSION_SECTION } from '#/agent/permissionRules/configSection';
+import { PERMISSION_SECTION } from '#/features/permission/agent/permissionRules/configSection';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigRegistry, IConfigService } from '#/app/config/config';
 import { ConfigRegistry } from '#/app/config/configService';
@@ -19,8 +19,8 @@ import {
   IKimiCodeClientConfigService,
   type KimiCodeClientConfig,
   type KimiCodeClientConfigOptions,
-} from '#/app/kimiCodeClientConfig/kimiCodeClientConfig';
-import { EMPTY_MANAGED_POLICY, IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+} from '#/features/systemPrompt/clientConfig/kimiCodeClientConfig';
+import { EMPTY_MANAGED_POLICY, IManagedPolicyService } from '#/features/managedPolicy/managedPolicy';
 import { Error2, ErrorCodes } from '#/errors';
 import type { ProviderCatalogChanged } from '#human/provider-catalog/catalog';
 import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
@@ -39,7 +39,7 @@ import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { stubLog } from '../../../_base/log/stubs';
 import { stubBootstrap } from '../../../app/bootstrap/stubs';
 import { registerTestConfigService } from '../../../app/config/stubs';
-import { stubManagedPolicyService } from '../../../app/managedPolicy/stubs';
+import { stubManagedPolicyService } from '../../managedPolicy/stubs';
 
 const MANAGED_URL = 'https://api.kimi.com/coding/v1';
 

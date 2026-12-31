@@ -1,4 +1,4 @@
-import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
+import { IAgentIdentity } from '#/features/agentProfile/identity/agentIdentity';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IHostRequestHeaders } from '#/features/providerCatalog/catalog/model/host-request-headers';
 

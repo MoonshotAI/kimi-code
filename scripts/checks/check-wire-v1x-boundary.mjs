@@ -52,7 +52,7 @@ const DOMAIN_FOLD_RECORD_TYPES = new Set([
 const WIRE_V1X_DIRECT_RUNTIME_LEAVES = new Set([
   `${ENGINE_SRC}agent/contextMemory/compactionHandoff.ts`,
   `${ENGINE_SRC}agent/contextMemory/loopEventFold.ts`,
-  `${ENGINE_SRC}agent/profile/profileReducer.ts`,
+  `${ENGINE_SRC}features/agentProfile/agent/profileReducer.ts`,
 ]);
 
 const WIRE_V1X_EXTERNAL_RUNTIME_FILES = new Set([
@@ -60,7 +60,7 @@ const WIRE_V1X_EXTERNAL_RUNTIME_FILES = new Set([
   `${ENGINE_SRC}agent/contextMemory/compactionRetention.ts`,
   `${ENGINE_SRC}agent/contextMemory/hookParts.ts`,
   `${ENGINE_SRC}agent/contextMemory/vacuousContent.ts`,
-  `${ENGINE_SRC}agent/profile/errors.ts`,
+  `${ENGINE_SRC}features/agentProfile/agent/errors.ts`,
   `${ENGINE_SRC}app/config/errors.ts`,
   `${ENGINE_SRC}features/compaction/contextRecovery.ts`,
   `${ENGINE_SRC}features/providerCatalog/catalog/errors.ts`,

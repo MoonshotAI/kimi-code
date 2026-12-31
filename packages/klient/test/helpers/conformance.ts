@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { Service } from '@moonshot-ai/agent-core-v2/_base/di/service';
-import { CommandContribution } from '@moonshot-ai/agent-core-v2/agent/command/commandContribution';
+import { CommandContribution } from '@moonshot-ai/agent-core-v2/features/agentProfile/command/commandContribution';
 import { ToolResultEvent } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import { IBootstrapService } from '@moonshot-ai/agent-core-v2/app/bootstrap/bootstrap';
 import { IEventBus, ISessionEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';

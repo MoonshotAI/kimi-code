@@ -2,11 +2,11 @@ import type { IEventDispatcher } from '#/state/eventDispatcher';
 import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { IProviderDiscoveryService } from '#/features/providerCatalog/config/discovery';
-import type { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
+import type { ISessionAgentProfileCatalog } from '#/features/agentProfile/session/sessionAgentProfileCatalog';
 import type { ThinkingEffort } from '@moonshot-ai/core/llm/request';
 import type { ModelCapability } from '#/features/providerCatalog/catalog/capability';
 import type { InitializedLlmRequestPart } from '@moonshot-ai/core/llm/requester';
-import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
+import { DEFAULT_AGENT_PROFILE_NAME } from '#/features/agentProfile/catalog/agentProfileCatalog';
 import {
   EMPTY_LOOP_PROFILE,
   ProfileBind,
@@ -15,7 +15,7 @@ import {
   reduceLoopActiveTools,
   reduceLoopConfigUpdate,
   reduceLoopProfileBind,
-} from '#/agent/profile/profileOps';
+} from '#/features/agentProfile/agent/profileOps';
 import {
   IAgentProfileService,
   type ApplyProfileOptions,
@@ -28,8 +28,8 @@ import {
   type ProfileUpdateData,
   type ResolvedAgentProfile,
   type SystemPromptContext,
-} from '#/agent/profile/profile';
-import { reduceProfileBindingFrames } from '#/agent/profile/profileReducer';
+} from '#/features/agentProfile/agent/profile';
+import { reduceProfileBindingFrames } from '#/features/agentProfile/agent/profileReducer';
 import type { Decoded1x } from '#/wire/v1x/index';
 
 export class AgentLoopProfileAdapter implements EffectiveProfileReader {

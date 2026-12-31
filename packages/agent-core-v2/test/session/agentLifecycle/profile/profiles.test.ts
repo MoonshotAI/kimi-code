@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { getAgentProfileContributions } from '#/app/agentProfileCatalog/contribution';
+import { getAgentProfileContributions } from '#/features/agentProfile/catalog/contribution';
 import '#/features/plan/profile/plan';
 import '#/session/agentLifecycle/profile/profiles';
 

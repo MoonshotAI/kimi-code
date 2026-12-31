@@ -8,7 +8,7 @@ import { join, normalize } from 'pathe';
 import { expect, test as base, vi } from 'vitest';
 
 import { logSeed, resolveLoggingConfig } from '#/_base/log/logConfig';
-import { DEFAULT_PERMISSION_MODE_SECTION } from '#/agent/permissionMode/configSection';
+import { DEFAULT_PERMISSION_MODE_SECTION } from '#/features/permission/agent/permissionMode/configSection';
 import { bootstrap } from '#/app/composition/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { isWatchEnabled, setWatchEnabled, WATCH_ENV } from '#human/utils/watch';

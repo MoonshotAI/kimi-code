@@ -16,8 +16,6 @@ import {
   IAgentWorkspaceDirsReminderService,
 } from '#/agent/environmentBinding/workspaceDirsReminder';
 import type { CompositionModule } from '#/app/composition/module';
-import { IBashParserService } from '#/app/bashParser/bashParser';
-import { BashParserService } from '#/app/bashParser/bashParserService';
 import { ICapabilityService } from '#/app/capability/capability';
 import { CapabilityService } from '#/app/capability/capabilityService';
 import { IEnvironmentService } from '#/app/environment/environment';
@@ -46,7 +44,6 @@ export function environmentModule(): CompositionModule {
       add(IHostFileSystem, HostFileSystem, ScopeActivation.OnScopeCreated, 'hostFs');
       add(IHostProcessService, HostProcessService, ScopeActivation.OnScopeCreated, 'hostProcess');
       add(ICapabilityService, CapabilityService, ScopeActivation.OnScopeCreated, 'capability');
-      add(IBashParserService, BashParserService, ScopeActivation.OnScopeCreated, 'bashParser');
       add(IHostFolderBrowser, HostFolderBrowser, ScopeActivation.OnScopeCreated, 'hostFolderBrowser');
     },
     session: (add) => {

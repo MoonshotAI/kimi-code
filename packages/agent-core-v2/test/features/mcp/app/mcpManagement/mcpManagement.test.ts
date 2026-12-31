@@ -1,5 +1,5 @@
-import { stubManagedPolicyService } from '../../../../app/managedPolicy/stubs';
-import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { stubManagedPolicyService } from '../../../managedPolicy/stubs';
+import { IManagedPolicyService } from '#/features/managedPolicy/managedPolicy';
 import { mkdtempSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { startFakeMcpHttpServer, startMcpIssuer } from '@moonshot-ai/testkit/fixtures';
@@ -17,7 +17,7 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import {
   IAgentIdentity,
   type AgentIdentitySnapshot,
-} from '#/app/agentIdentity/agentIdentity';
+} from '#/features/agentProfile/identity/agentIdentity';
 import { IConfigService } from '#/app/config/config';
 import { IMcpConfigStore, McpConfigStore } from '#/features/mcp/app/mcpConfig/configStore';
 import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
@@ -51,7 +51,7 @@ import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment
 import {
   IProjectTrustStore,
   ProjectTrustStore,
-} from '#/project/projectTrust/projectTrustStore';
+} from '#/features/managedPolicy/trust/projectTrustStore';
 
 import { stubLog } from '../../../../_base/log/stubs';
 import {
@@ -60,7 +60,7 @@ import {
   startEchoHttpMcpServer,
   mockStdioServer,
 } from '../../../../mcpCore/stubs';
-import { stubAgentIdentity } from '../../../../app/agentIdentity/stubs';
+import { stubAgentIdentity } from '../../../agentProfile/identity/stubs';
 
 function stdioServer(name: string, command = 'npx'): GlobalMcpServerConfig {
   return { name, transport: 'stdio', command };

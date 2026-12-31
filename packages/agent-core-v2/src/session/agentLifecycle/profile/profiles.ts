@@ -1,8 +1,8 @@
-import { registerAgentProfile } from '#/app/agentProfileCatalog/contribution';
+import { registerAgentProfile } from '#/features/agentProfile/catalog/contribution';
 import {
   renderSystemPromptResult,
   TASK_AGENT_ROLE_PREFIX,
-} from '#/app/agentProfileCatalog/profile-shared';
+} from '#/features/agentProfile/catalog/profile-shared';
 import { TOWER_MAIN_EXECUTION_TOOL_NAMES } from '#/features/tower/tower';
 
 import EXPLORE_ROLE from './explore-overlay.md?raw';

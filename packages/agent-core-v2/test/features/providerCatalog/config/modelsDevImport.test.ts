@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { createScopedTestHost } from '#/_base/di/test';
 import { Error2, isError2 } from '#/_base/errors/errors';
-import { DEFAULT_IDENTITY_SLUG, IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
+import { DEFAULT_IDENTITY_SLUG, IAgentIdentity } from '#/features/agentProfile/identity/agentIdentity';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import {
@@ -28,7 +28,7 @@ import type {
 
 import { StubConfigService } from '../../../stubs';
 import { stubBootstrap } from '../../../app/bootstrap/stubs';
-import { stubAgentIdentity } from '../../../app/agentIdentity/stubs';
+import { stubAgentIdentity } from '../../agentProfile/identity/stubs';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const HOST_HEADERS = { 'User-Agent': 'kimi-test/1.0' };

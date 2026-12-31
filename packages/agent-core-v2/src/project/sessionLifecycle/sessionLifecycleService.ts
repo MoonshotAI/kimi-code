@@ -13,7 +13,7 @@ import { ILogService } from '#/_base/log/log';
 import { drainLogCloses } from '#/_base/log/logService';
 import { parseBooleanEnv } from '#/_base/utils/env';
 import { isAncestorOrSelf, sameDir } from '#/_base/utils/workdir-slug';
-import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
+import { IAgentChangeNotifierService } from '#/features/agentProfile/changeNotifier/changeNotifier';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import {
     EnvironmentSetBinding,
@@ -21,11 +21,11 @@ import {
 } from '#/agent/environmentBinding/environmentBindingOps';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { readUserPermissionRules } from '#/agent/permissionRules/configSection';
-import { IProjectPermissionRulesService } from '#/agent/permissionRules/projectPermissionRules';
+import { readUserPermissionRules } from '#/features/permission/agent/permissionRules/configSection';
+import { IProjectPermissionRulesService } from '#/features/permission/agent/permissionRules/projectPermissionRules';
 import { IAgentTaskService } from '#/features/task/agent/task';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { IBusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPrompt';
+import { IBusinessSystemPromptService } from '#/features/systemPrompt/business/businessSystemPrompt';
 import { initialVisibility, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
 import { IConfigService } from '#/app/config/config';
 import type { IEnvironmentService } from '#/app/environment/environment';
@@ -102,7 +102,7 @@ import { ISessionAdditionalDirs } from '#/session/additionalDirs/additionalDirs'
 import { SessionAdditionalDirsService, withoutDirs } from '#/project/projectDirs/sessionAdditionalDirsService';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
-import { sessionAgentProfileCatalogSeed } from '#/session/sessionAgentProfileCatalog/agentProfileCatalogSeed';
+import { sessionAgentProfileCatalogSeed } from '#/features/agentProfile/session/agentProfileCatalogSeed';
 import { ISessionContext, makeSessionContext, sessionContextSeed } from '#/session/sessionContext/sessionContext';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
 import {
@@ -117,7 +117,7 @@ import {
     toEpochMs,
 } from '#/session/sessionMetadata/sessionMetadataService';
 import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
-import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
+import { ISessionToolPolicy } from '#/features/permission/session/sessionToolPolicy/sessionToolPolicy';
 import { ISessionWorkdir } from '#/session/workdir/workdir';
 import { normalizeSessionDirs, resolveEffectiveWorkspaceRoots } from '#/session/workspaceContext/workspaceRoots';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -134,11 +134,11 @@ import {
     MANAGED_PLUGIN_SKILL_SOURCE_ID,
     PLUGIN_SKILL_SOURCE_ID,
 } from '#/features/skill/catalog/skillSource';
-import { IPluginAgentProfileLoader } from '#/project/projectAgentProfileLoader/pluginAgentProfileLoader';
-import { IUserAgentProfileLoader } from '#/project/projectAgentProfileLoader/userAgentProfileLoader';
+import { IPluginAgentProfileLoader } from '#/features/agentProfile/project/pluginAgentProfileLoader';
+import { IUserAgentProfileLoader } from '#/features/agentProfile/project/userAgentProfileLoader';
 import { IProjectContext } from '#/project/projectContext/projectContext';
 import type { IProjectMcpService } from '#/project/projectMcp/projectMcp';
-import { IProjectTrust } from '#/project/projectTrust/projectTrust';
+import { IProjectTrust } from '#/features/managedPolicy/trust/projectTrust';
 
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import {

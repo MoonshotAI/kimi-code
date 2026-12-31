@@ -1,10 +1,10 @@
 import { ImageConfigSchema as CoreImageConfigSchema } from '@moonshot-ai/agent-core-v2/features/media/imageConfig';
-import { PermissionConfigSchema } from '@moonshot-ai/agent-core-v2/agent/permissionRules/permissionConfig';
+import { PermissionConfigSchema } from '@moonshot-ai/agent-core-v2/features/permission/agent/permissionRules/permissionConfig';
 import {
   PermissionRuleDecisionSchema,
   PermissionRuleSchema,
   PermissionRuleScopeSchema,
-} from '@moonshot-ai/agent-core-v2/agent/permissionRules/permissionRuleSchema';
+} from '@moonshot-ai/agent-core-v2/features/permission/agent/permissionRules/permissionRuleSchema';
 import {
   ExperimentalBucketSchema as CoreExperimentalBucketSchema,
   ExperimentalConfigSchema as CoreExperimentalConfigSchema,

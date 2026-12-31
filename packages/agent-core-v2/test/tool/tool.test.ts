@@ -19,7 +19,7 @@ import { applyPrintModeConfigDefaults } from '#/features/task/agent/printDefault
 import { IAgentTaskService } from '#/features/task/agent/task';
 import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { stubLoopWithHooks } from '../agent/loop/stubs';
-import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { IAgentPermissionModeService } from '#/features/permission/agent/permissionMode/permissionMode';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { ToolAccesses, type AnyNativeExecutableTool } from '#/tool/toolContract';
@@ -72,10 +72,10 @@ import { IConfigService } from '#/app/config/config';
 import { IFlagService } from '#/app/flag/flag';
 import { MODELS_SECTION } from '#/features/providerCatalog/config/configSection';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
-import { normalizeAgentProfile, type AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
+import { normalizeAgentProfile, type AgentProfile } from '#/features/agentProfile/catalog/agentProfileCatalog';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { ISessionMetadata, type AgentMeta } from '#/session/sessionMetadata/sessionMetadata';
-import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
+import { ISessionAgentProfileCatalog } from '#/features/agentProfile/session/sessionAgentProfileCatalog';
 import type {
   ISessionSwarmService,
   SessionSwarmRunArgs,

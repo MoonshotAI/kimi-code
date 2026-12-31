@@ -77,8 +77,8 @@ export type { LogContext, LogLevel, LogPayload, Logger } from '#/logging/index';
 
 export { effectiveModelAlias, loadRuntimeConfigSafe } from '#/config/index';
 export { limitAgentReplayByTurns } from '#/replay';
-export { parseAgentFileText } from '@moonshot-ai/agent-core-v2/project/projectAgentProfileLoader/internal/agentFile';
-export { resolveAgentPath } from '@moonshot-ai/agent-core-v2/project/projectAgentProfileLoader/internal/paths';
+export { parseAgentFileText } from '@moonshot-ai/agent-core-v2/features/agentProfile/project/internal/agentFile';
+export { resolveAgentPath } from '@moonshot-ai/agent-core-v2/features/agentProfile/project/internal/paths';
 
 export { installGlobalProxyDispatcher } from '#/proxy';
 

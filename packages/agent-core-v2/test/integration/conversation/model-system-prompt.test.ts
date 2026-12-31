@@ -1,7 +1,7 @@
 import { agent as subagent, say } from '@moonshot-ai/testkit/model';
 import { expect, test as base } from 'vitest';
 
-import { IModelSystemPromptService } from '#/app/modelSystemPrompt/modelSystemPrompt';
+import { IModelSystemPromptService } from '#/features/systemPrompt/model/modelSystemPrompt';
 
 import { MOCK_PROVIDER, appService, testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness';
 

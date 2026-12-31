@@ -31,7 +31,7 @@ import { FileProjectLocalConfigService } from '#/persistence/backends/node-fs/pr
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
-import { IProjectTrustStore, ProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
+import { IProjectTrustStore, ProjectTrustStore } from '#/features/managedPolicy/trust/projectTrustStore';
 import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';

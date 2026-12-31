@@ -1,12 +1,12 @@
 import { ref, type LiveRef } from '#/_base/di/instantiation';
 import { Service } from '#/_base/di/service';
 import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
-import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
+import { IAgentToolApprovalService } from '#/features/permission/agent/toolApproval/toolApproval';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';
 import type { SwarmModeTransitionEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
+import { IAgentModeMutexService } from '#/features/permission/agent/modeMutex/modeMutex';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { Error2, ErrorCodes } from '#/errors';

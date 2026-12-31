@@ -2,7 +2,7 @@ import { isAbsolute, join, parse, relative } from 'pathe';
 
 import picomatch from 'picomatch';
 
-import type { PermissionRuleDecision } from '#/agent/permissionRules/permissionRules';
+import type { PermissionRuleDecision } from '#/features/permission/agent/permissionRules/permissionRules';
 
 import { canonicalizePath, isWithinDirectory, type PathClass } from './path-access';
 

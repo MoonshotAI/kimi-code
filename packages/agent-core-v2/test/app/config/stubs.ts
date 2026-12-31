@@ -1,12 +1,12 @@
 import { SyncDescriptor } from '#/_base/di/descriptors';
-import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { IManagedPolicyService } from '#/features/managedPolicy/managedPolicy';
 import type { ServiceRegistration, TestInstantiationService } from '#/_base/di/test';
 import { Event } from '#/_base/event';
 import { IConfigRegistry, IConfigService } from '#/app/config/config';
 import { ConfigRegistry, ConfigService } from '#/app/config/configService';
 import { IAtomicTomlDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { TomlAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
-import { stubManagedPolicyService } from '../managedPolicy/stubs';
+import { stubManagedPolicyService } from '../../features/managedPolicy/stubs';
 
 export function registerConfigServices(reg: ServiceRegistration): void {
   reg.defineInstance(IConfigRegistry, new ConfigRegistry());

@@ -18,7 +18,7 @@ import {
   type SubagentTaskInfo,
   TERMINAL_STATUSES,
 } from '#/features/task/agent/types';
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { TaskListInputSchema } from '#/features/task/tools/task-list/task-list';
 import { TaskListTool } from '#/features/task/tools/task-list/taskListTool';
@@ -31,7 +31,7 @@ import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivati
 import { IAgentStateService } from '#/agent/state/agentState';
 import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { ConfigTarget, IConfigService } from '#/app/config/config';
-import { TOOLS_SECTION } from '#/agent/toolPolicy/configSection';
+import { TOOLS_SECTION } from '#/features/permission/agent/toolPolicy/configSection';
 import { abortError } from '#/_base/utils/abort';
 import { Event } from '#/_base/event';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';

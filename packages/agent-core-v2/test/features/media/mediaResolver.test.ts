@@ -40,7 +40,7 @@ import { Event } from '#/_base/event';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { type GetResult, IFileService } from '#/app/file/fileService';
+import { type GetResult, IFileService } from '#/features/files/app/fileService';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { ContentPart, ImageURLPart, Message, VideoURLPart } from '@moonshot-ai/core/llm/message';
 import type { LlmOutcome, LlmRunEvent } from '@moonshot-ai/core/llm/response';

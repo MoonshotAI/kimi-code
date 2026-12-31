@@ -9,9 +9,9 @@ import {
   type ReadInput,
   ReadInputSchema,
   TRANSCODE_MAX_BYTES,
-} from '#/agent/tools/os/read/read';
-import { ReadTool } from '#/agent/tools/os/read/readTool';
-import { READ_SECTION } from '#/agent/tools/os/read/configSection';
+} from '#/features/files/tools/read/read';
+import { ReadTool } from '#/features/files/tools/read/readTool';
+import { READ_SECTION } from '#/features/files/tools/read/configSection';
 import type { IConfigService } from '#/app/config/config';
 import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
 import { countTokenChars, tokensForCharCounts } from '@moonshot-ai/core/llm/context-usage';
@@ -20,7 +20,7 @@ import { stubConfigService } from '../../../../app/config/stubs';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { unboundedResult } from '@moonshot-ai/core/tool/result-limit';
 import type { IAgentLoopService } from '#/agent/loop/loop';
-import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import type { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';
 import type { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 

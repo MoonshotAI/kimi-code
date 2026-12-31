@@ -3,19 +3,19 @@ import { Service } from '#/_base/di/service';
 import { ILogService } from '#/_base/log/log';
 import { abortable } from '#/_base/utils/abort';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
-import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
-import { IAgentPermissionPolicyService } from '#/agent/permissionPolicy/permissionPolicy';
-import { WarningIssued } from '#/agent/profile/profileOps';
+import { IAgentPermissionGate } from '#/features/permission/agent/permissionGate/permissionGate';
+import { IAgentPermissionModeService } from '#/features/permission/agent/permissionMode/permissionMode';
+import { IAgentPermissionPolicyService } from '#/features/permission/agent/permissionPolicy/permissionPolicy';
+import { WarningIssued } from '#/features/agentProfile/agent/profileOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import type { PermissionPolicyContext } from '#/agent/permissionPolicy/types';
+import type { PermissionPolicyContext } from '#/features/permission/agent/permissionPolicy/types';
 import {
   IBashParserService,
   normalizeBashCommandName,
   type BashParseResult,
   type BashSyntaxNode,
-} from '#/app/bashParser/bashParser';
+} from '#/features/bash/parser/bashParser';
 import { IFlagService } from '#/app/flag/flag';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { Error2, ErrorCodes } from '#/errors';

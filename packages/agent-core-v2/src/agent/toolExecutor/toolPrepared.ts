@@ -11,7 +11,7 @@ import type {
   ToolStoppingContext,
   ToolView,
 } from '@moonshot-ai/core/tool/types';
-import type { PermissionRuleDecision } from '#/agent/permissionRules/permissionRules';
+import type { PermissionRuleDecision } from '#/features/permission/agent/permissionRules/permissionRules';
 import type { ToolAccesses, ToolResultSpill } from '#/tool/toolContract';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 import type { AgentToolResultData } from './toolResult';

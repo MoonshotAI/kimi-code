@@ -8,7 +8,7 @@ import {
   buildAgentIdentitySnapshot,
   IAgentIdentity,
   type AgentIdentitySnapshot,
-} from '#/app/agentIdentity/agentIdentity';
+} from '#/features/agentProfile/identity/agentIdentity';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
@@ -18,7 +18,7 @@ import { MoonshotFetchURLProvider } from '#/features/web/app/providers/moonshot-
 import { IWebFetchService, type UrlFetcher } from '#/features/web/app/web';
 import { WebFetchService } from '#/features/web/app/webService';
 
-import { stubAgentIdentity } from '../../app/agentIdentity/stubs';
+import { stubAgentIdentity } from '../agentProfile/identity/stubs';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const OAUTH_PROVIDER = 'managed:kimi-code';

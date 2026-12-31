@@ -31,7 +31,7 @@ import { IModelOAuthTokens } from '#/features/providerCatalog/catalog/model/mode
 import { HostRequestHeadersAdapter } from '#/features/providerCatalog/config/hostRequestHeadersAdapter';
 
 import { StubConfigService, stubModelOAuthTokens, stubTokenProvider } from '../../../../stubs';
-import { stubAgentIdentity } from '../../../../app/agentIdentity/stubs';
+import { stubAgentIdentity } from '../../../agentProfile/identity/stubs';
 import { stubBootstrap } from '../../../../app/bootstrap/stubs';
 import { IProviderCatalogService, ProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 

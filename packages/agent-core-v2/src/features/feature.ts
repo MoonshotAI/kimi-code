@@ -16,16 +16,16 @@ import { Service } from '#/_base/di/service';
 import {
   AgentProfileContribution,
   AGENT_PROFILE_SOURCE_PRIORITY,
-} from '#/app/agentProfileCatalog/agentProfileContribution';
+} from '#/features/agentProfile/catalog/agentProfileContribution';
 import { FeatureServiceContribution } from '#/app/feature/featureServiceContribution';
-import type { AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
+import type { AgentProfile } from '#/features/agentProfile/catalog/agentProfileCatalog';
 import type { ConfigSchema, RegisterSectionOptions } from '#/app/config/config';
 import { ConfigSectionContribution } from '#/app/config/configSectionContributions';
 import { LifecycleScope } from '#/app/scopes';
 import {
   CommandContribution,
   type CommandContribution as CommandContributionPayload,
-} from '#/agent/command/commandContribution';
+} from '#/features/agentProfile/command/commandContribution';
 import {
   AgentToolContribution,
   type AgentToolContributionOptions,

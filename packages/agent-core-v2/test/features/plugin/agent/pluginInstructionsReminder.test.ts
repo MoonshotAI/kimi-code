@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { AsyncEmitter, Event } from '#/_base/event';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
+import { DEFAULT_AGENT_PROFILE_NAME } from '#/features/agentProfile/catalog/agentProfileCatalog';
 import { IPluginService } from '#/features/plugin/app/plugin';
 import { PLUGIN_SECTIONS_MAX_BYTES } from '#/features/plugin/agent/pluginInstructionsReminder';
 import type { EnabledPluginSystemPrompt, PluginReloadEvent, ReloadSummary } from '#/features/plugin/app/types';

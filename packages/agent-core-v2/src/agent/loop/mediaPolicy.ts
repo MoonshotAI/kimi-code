@@ -4,7 +4,7 @@ import type { PolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
 import type { LlmErrorMessage } from '@moonshot-ai/core/llm/response';
 import { IAgentMediaResolverService } from '#/features/media/mediaResolver';
 import { buildMediaPathTag, matchMediaPathTags, type MediaPathTag } from '#/features/media/mediaRef';
-import { READ_TOOL_NAME } from '#/agent/tools/os/read/read';
+import { READ_TOOL_NAME } from '#/features/files/tools/read/read';
 import { READ_MEDIA_FILE_TOOL_NAME } from '#/features/media/tools/read-media-file/read-media-file';
 
 function mediaTagOf(message: ToolMessage): MediaPathTag | undefined {

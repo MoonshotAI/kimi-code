@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
-vi.mock('#/agent/profile/context', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('#/agent/profile/context')>();
+vi.mock('#/features/agentProfile/agent/context', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('#/features/agentProfile/agent/context')>();
   return {
     ...actual,
     loadAgentsMdDetailed: async () => ({ content: '', warning: undefined, paths: [], files: new Map() }),

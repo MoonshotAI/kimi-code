@@ -31,12 +31,12 @@ import {
 import {
   PermissionApprovalRequested,
   PermissionApprovalResolved,
-} from '#/agent/toolApproval/toolApprovalService';
+} from '#/features/permission/agent/toolApproval/toolApprovalService';
 import { IEventBus } from '#/app/event/eventBus';
 import { AgentEvent2 } from '#/app/event/event2';
 import { createUserMessage, type ContentPart, type UserMessage } from '@moonshot-ai/core/llm/message';
 import type { ToolDecision, ToolPrepareContext } from '@moonshot-ai/core/tool/types';
-import { denyToolExecution } from '#/agent/toolApproval/toolApproval';
+import { denyToolExecution } from '#/features/permission/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService, type AgentToolContext } from '#/agent/toolExecutor/toolExecutor';
 import {
   toolResultDataToReturn,

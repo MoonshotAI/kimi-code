@@ -1,12 +1,12 @@
 import {
   normalizeAgentProfile,
   type AgentProfile,
-} from '#/app/agentProfileCatalog/agentProfileCatalog';
+} from '#/features/agentProfile/catalog/agentProfileCatalog';
 import {
   renderSystemPromptResult,
   TASK_AGENT_ROLE_PREFIX,
-} from '#/app/agentProfileCatalog/profile-shared';
-import { isToolActive } from '#/agent/toolPolicy/evaluate';
+} from '#/features/agentProfile/catalog/profile-shared';
+import { isToolActive } from '#/features/permission/agent/toolPolicy/evaluate';
 import { isMcpToolName } from '#/tool/toolContract';
 
 import { TOWER_WORKER_EXECUTION_TOOL_NAMES, TOWER_WORKER_PROFILE } from './tower';

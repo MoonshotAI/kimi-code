@@ -1,8 +1,8 @@
-import { registerAgentProfile } from '#/app/agentProfileCatalog/contribution';
+import { registerAgentProfile } from '#/features/agentProfile/catalog/contribution';
 import {
   renderSystemPromptResult,
   TASK_AGENT_ROLE_PREFIX,
-} from '#/app/agentProfileCatalog/profile-shared';
+} from '#/features/agentProfile/catalog/profile-shared';
 
 const PLAN_TOOLS = [
   'NotifyUser',

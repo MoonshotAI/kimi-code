@@ -8,7 +8,7 @@ import {
 } from '#/session/agentLifecycle/agentLifecycle';
 import {
   ISessionAgentProfileCatalog,
-} from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
+} from '#/features/agentProfile/session/sessionAgentProfileCatalog';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import {

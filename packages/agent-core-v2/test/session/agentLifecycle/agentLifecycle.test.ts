@@ -1,43 +1,43 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appendContext } from '../../agent/contextMemory/stubs';
 
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
-import { AgentToolPolicyService } from '#/agent/toolPolicy/toolPolicyService';
+import { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';
+import { AgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicyService';
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { IInstantiationService } from '#/_base/di/instantiation';
 import { InstantiationService } from '#/_base/di/instantiationService';
 import { DisposableStore, toDisposable } from '#/_base/di/lifecycle';
 import { ScopeActivation, type ISessionScopeHandle, type ScopedServiceAdder } from '#/_base/di/scope';
-import { TestInstantiationService } from '#/_base/di/test';
+import { createScopedTestHost, TestInstantiationService } from '#/_base/di/test';
 import { Event } from '#/_base/event';
-import { IAgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMdReminder';
-import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
+import { IAgentAgentsMdReminderService } from '#/features/agentProfile/agentsMdReminder/agentsMdReminder';
+import { IAgentChangeNotifierService } from '#/features/agentProfile/changeNotifier/changeNotifier';
 import { IAgentMcpService } from '#/features/mcp/agent/mcp';
 import { ISessionMediaStore } from '#/features/media/sessionMediaStore';
 import { SessionMediaStoreService } from '#/features/media/sessionMediaStoreService';
-import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
-import { DEFAULT_PERMISSION_MODE_SECTION } from '#/agent/permissionMode/configSection';
-import { AgentPermissionModeService } from '#/agent/permissionMode/permissionModeService';
-import { PERMISSION_SECTION } from '#/agent/permissionRules/configSection';
-import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
-import { AgentPermissionRulesService } from '#/agent/permissionRules/permissionRulesService';
-import { IProjectPermissionRulesService } from '#/agent/permissionRules/projectPermissionRules';
-import { IAgentProfileService, type ProfileBindingSnapshot } from '#/agent/profile/profile';
-import { ProfileBind } from '#/agent/profile/profileOps';
-import { AgentProfileService } from '#/agent/profile/profileService';
+import { IAgentPermissionModeService } from '#/features/permission/agent/permissionMode/permissionMode';
+import { DEFAULT_PERMISSION_MODE_SECTION } from '#/features/permission/agent/permissionMode/configSection';
+import { AgentPermissionModeService } from '#/features/permission/agent/permissionMode/permissionModeService';
+import { PERMISSION_SECTION } from '#/features/permission/agent/permissionRules/configSection';
+import { IAgentPermissionRulesService } from '#/features/permission/agent/permissionRules/permissionRules';
+import { AgentPermissionRulesService } from '#/features/permission/agent/permissionRules/permissionRulesService';
+import { IProjectPermissionRulesService } from '#/features/permission/agent/permissionRules/projectPermissionRules';
+import { IAgentProfileService, type ProfileBindingSnapshot } from '#/features/agentProfile/agent/profile';
+import { ProfileBind } from '#/features/agentProfile/agent/profileOps';
+import { AgentProfileService } from '#/features/agentProfile/agent/profileService';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { IAgentToolDedupeService } from '#/agent/toolDedupe/toolDedupe';
-import { ORGANIZATION_INSTRUCTIONS_HINT } from '#/app/agentProfileCatalog/organizationInstructions';
+import { ORGANIZATION_INSTRUCTIONS_HINT } from '#/features/agentProfile/catalog/organizationInstructions';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
-import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { IManagedPolicyService } from '#/features/managedPolicy/managedPolicy';
 import { LifecycleScope } from '#/app/scopes';
 import { IKosongConfigService } from '#/features/providerCatalog/config/kosongConfig';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
-import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinator';
-import { SessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinatorService';
+import { ISessionPermissionModeCoordinator } from '#/features/permission/session/permissionMode/sessionPermissionModeCoordinator';
+import { SessionPermissionModeCoordinator } from '#/features/permission/session/permissionMode/sessionPermissionModeCoordinatorService';
 import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
 import { SessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshotService';
-import { stubManagedPolicyService } from '../../app/managedPolicy/stubs';
+import { stubManagedPolicyService } from '../../features/managedPolicy/stubs';
 
 import { ScopeUnits, type Fiber } from '#/_base/di/fiber';
 import { Ledger } from '#/_base/lifecycle/ledger';
@@ -55,21 +55,26 @@ import { IAgentMediaToolsRegistrar } from '#/features/media/mediaTools';
 import {
     permissionModeConfiguredKey,
     permissionModeKey,
-} from '#/agent/permissionMode/permissionModeOps';
+} from '#/features/permission/agent/permissionMode/permissionModeOps';
 import { IAgentPluginService } from '#/features/plugin/agent/agentPlugin';
 import { agentContextOf, IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
 import { IAgentTaskService } from '#/features/task/agent/task';
 import { AgentToolActivationService } from '#/agent/toolActivation/toolActivationService';
-import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
+import { IAgentToolApprovalService } from '#/features/permission/agent/toolApproval/toolApproval';
 import { AgentToolDedupeService } from '#/agent/toolDedupe/toolDedupeService';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { builtinToolContributions } from '#/app/composition/builtinTools';
+import { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
+import { IFeatureManager } from '#/app/feature/featureManager';
+import { FeatureManagerService } from '#/app/feature/featureManagerService';
+import { BashFeature } from '#/features/bash/bashFeature';
+import { EditFeature } from '#/features/edit/editFeature';
+import { FilesFeature } from '#/features/files/filesFeature';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
-import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
-import { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
+import { IAgentIdentity } from '#/features/agentProfile/identity/agentIdentity';
+import { DEFAULT_AGENT_PROFILE_NAME } from '#/features/agentProfile/catalog/agentProfileCatalog';
+import { IBuiltinAgentProfileLoader } from '#/features/agentProfile/catalog/builtinAgentProfileLoader';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
@@ -118,19 +123,19 @@ import { IBlobStore } from '#/persistence/interface/blobStore';
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { IProjectInstanceManager } from '#/project/projectInstance/projectInstanceManager';
-import { IProjectTrust } from '#/project/projectTrust/projectTrust';
+import { IProjectTrust } from '#/features/managedPolicy/trust/projectTrust';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { AgentLifecycleService } from '#/session/agentLifecycle/agentLifecycleService';
 import { getOrRestoreAgent } from '#/session/agentLifecycle/getOrRestoreAgent';
 import { ensureMainAgent } from '#/session/agentLifecycle/mainAgent';
 import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
-import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
+import { ISessionAgentProfileCatalog } from '#/features/agentProfile/session/sessionAgentProfileCatalog';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
 import { ISessionMetadata, type AgentMeta, type SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
-import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
-import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
+import { ISessionToolPolicy } from '#/features/permission/session/sessionToolPolicy/sessionToolPolicy';
+import { ISessionToolPolicyGate } from '#/features/permission/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import { ISessionStateService } from '#/session/state/sessionState';
 import { SessionStateService } from '#/session/state/sessionStateService';
 import { ISessionSubagentService } from '#/features/subagent/session/subagent';
@@ -194,6 +199,30 @@ function recordingAppendLog(initial: readonly WireRecord[] = []) {
   return { store, appended: store.appended };
 }
 
+function collectFileToolContributions(): readonly AgentToolContribution[] {
+  const host = createScopedTestHost([], {
+    app: (add) => {
+      add(
+        IFeatureManager,
+        new SyncDescriptor(FeatureManagerService, [[FilesFeature, EditFeature, BashFeature]]),
+        ScopeActivation.OnScopeCreated,
+        'feature',
+      );
+    },
+  });
+  try {
+    host.app.accessor.get(IFeatureManager);
+    return [
+      ...(host.app.instantiation as InstantiationService).fiberHost.collectionView(AgentToolContribution)
+        .items,
+    ];
+  } finally {
+    host.dispose();
+  }
+}
+
+const fileToolContributions = collectFileToolContributions();
+
 function lifecycleTestAgentServices(add: ScopedServiceAdder): void {
   add(IAgentEnvironmentService, AgentEnvironmentService, ScopeActivation.OnScopeCreated, 'agentEnvironmentBinding');
   add(IAgentEnvironmentBindingService, AgentEnvironmentBindingService, ScopeActivation.OnScopeCreated, 'agentEnvironmentBinding');
@@ -207,7 +236,7 @@ function lifecycleTestAgentServices(add: ScopedServiceAdder): void {
   add(IAgentToolDedupeService, AgentToolDedupeService, ScopeActivation.OnScopeCreated, 'toolDedupe');
   add(IEventBus, AgentEventBusView, ScopeActivation.OnScopeCreated, 'eventView');
   add(IEventDispatcher, EventDispatcherService, ScopeActivation.OnScopeCreated, 'state');
-  for (const { id, ctor, options } of builtinToolContributions) {
+  for (const { id, ctor, options } of fileToolContributions) {
     add(id, ctor, ScopeActivation.OnDemand, options.domain ?? 'unknown');
   }
 }

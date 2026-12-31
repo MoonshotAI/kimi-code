@@ -1,7 +1,7 @@
 import { INTERACTION_TAG_AGENT_ID, INTERACTION_TAG_SESSION_ID, INTERACTION_TAG_TOOL_CALL_ID, INTERACTION_TAG_TURN_ID, isInteractionCancellation, type Interaction } from '#/human/interaction/interaction';
 import { interactions } from '#/human/interaction/facade';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
-import type { ApprovalRequest, ApprovalResponse } from '#/agent/permissionPolicy/types';
+import type { ApprovalRequest, ApprovalResponse } from '#/features/permission/agent/permissionPolicy/types';
 
 import type { InteractionOutcome, PendingInteraction } from '../protocol/interaction';
 import { toWireQuestion } from './questionWire';

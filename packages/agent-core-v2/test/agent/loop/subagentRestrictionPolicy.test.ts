@@ -3,7 +3,7 @@ import type { LlmResolveControl } from '@moonshot-ai/core/llm/policy/resolver';
 import type { LlmRequest } from '@moonshot-ai/core/llm/request';
 import { describe, expect, it } from 'vitest';
 
-import { renderSystemPromptResult } from '#/app/agentProfileCatalog/profile-shared';
+import { renderSystemPromptResult } from '#/features/agentProfile/catalog/profile-shared';
 import {
   createSubagentRestrictionResolver,
   SUBAGENT_SP_RESTRICTION,

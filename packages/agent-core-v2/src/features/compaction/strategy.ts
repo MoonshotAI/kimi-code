@@ -2,7 +2,7 @@ import {
   defaultCompactionRetention,
   type CompactionRetentionStrategy,
 } from '#/agent/contextMemory/compactionRetention';
-import type { ProfileModelContext } from '#/agent/profile/profile';
+import type { ProfileModelContext } from '#/features/agentProfile/agent/profile';
 
 export const DEFAULT_COMPACTION_CONFIG = {
   triggerRatio: 0.85,
