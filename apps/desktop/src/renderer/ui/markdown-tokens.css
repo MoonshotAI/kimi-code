@@ -67,6 +67,7 @@
   --markdown-quote-rule-width: 0.125rem;
   --markdown-quote-rule-inset: 0.125rem;
   --markdown-quote-rule-radius: 999rem;
+  --markdown-math-display-margin-block: 0.5em;
   --markdown-math-display-padding-bottom: 0.25em;
 
   --markdown-inline-code-font-size-adjust: ex-height 0.5;
