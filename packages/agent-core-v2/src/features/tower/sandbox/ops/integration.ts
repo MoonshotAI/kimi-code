@@ -29,6 +29,7 @@ import {
   type TowerRebaseInput,
 } from '../schemas';
 import {
+  closedWaveTeardownLines,
   newTowerStore,
   runningTowerAgentIds,
   runTowerTool,
@@ -89,14 +90,15 @@ export class TowerMergeOp implements AgentCoreTool<TowerMergeInput> {
         after.missions.every(
           (mission) => mission.status === 'merged' || mission.status === 'abandoned',
         );
+      const cleanupLines = await closedWaveTeardownLines(store, this.tasks);
       const teardownHint =
-        'Every mission is now merged or abandoned — ready for tower.teardown() (branches and .tower/comms/ are kept; dirty worktrees are protected).';
+        'Every mission is now merged or abandoned — clean closed worktrees are cleaned automatically; remaining worktrees are ready for tower.teardown() (branches and .tower/comms/ are kept; dirty worktrees are protected).';
       if (status === 'noop') {
         return textToolReturn([
           `${args.branch} is a read-only survey with a zero-diff branch — mission marked merged, no git merge needed.`,
           allClosed
-            ? teardownHint
-            : 'Continue with the remaining missions in Dependency Flow order.',
+            ? [teardownHint, ...cleanupLines].join('\n')
+            : ['Continue with the remaining missions in Dependency Flow order.', ...cleanupLines].join('\n'),
         ].join('\n'));
       }
       const lines = [
@@ -113,9 +115,12 @@ export class TowerMergeOp implements AgentCoreTool<TowerMergeInput> {
           'For each affected mission, follow the next structured refusal: tower.rebase while its worker is idle (or ask the worker to rebase mid-turn). Conflict-free rebase preserves build review binding; artifact missions instead require fresh artifact acceptance after the tip moves. Real conflicts must be resolved before another merge.',
         );
       } else if (allClosed) {
-        lines.push(`The mission is now marked merged. ${teardownHint}`);
+        lines.push(`The mission is now marked merged. ${teardownHint}`, ...cleanupLines);
       } else {
-        lines.push('The mission is now marked merged. Continue with the remaining missions in Dependency Flow order.');
+        lines.push(
+          'The mission is now marked merged. Continue with the remaining missions in Dependency Flow order.',
+          ...cleanupLines,
+        );
       }
       return textToolReturn(lines.join('\n'));
     });

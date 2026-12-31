@@ -191,7 +191,7 @@ export class TowerTeardownOp implements AgentCoreTool<TowerTeardownInput> {
   execute(
     ctx: ToolExecuteContext<TowerTeardownInput, AgentToolContext, AgentToolFields, AgentToolPrepared>,
   ): Promise<ToolReturn> {
-    const { args } = ctx;
+    const { args, signal } = ctx;
     return runTowerTool(async () => {
       const store = newTowerStore(this.sessionContext);
       await assertNoConflictingLiveTowerOwner(
@@ -207,6 +207,7 @@ export class TowerTeardownOp implements AgentCoreTool<TowerTeardownInput> {
         exclude: args.exclude,
         dryRun: args.dry_run,
         liveAgentIds,
+        signal,
       });
       return textToolReturn([
         args.dry_run === true

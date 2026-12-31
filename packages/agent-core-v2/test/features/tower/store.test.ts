@@ -1198,18 +1198,18 @@ describe('inbox read tracking', () => {
     await seedOwnedMission();
     await store.send('tower', { to: 'w1', subject: 'guidance', body: 'stay in scope' });
     await store.send('tower', { to: 'all', subject: 'policy', body: 'no rush' });
-    expect(await store.hasIncomingUnread()).toBe(false);
+    expect(await store.incomingUnreadIds()).toHaveLength(0);
 
     await store.registerAgent(
       rosterEntry({ name: 'w2', kind: 'worker', spawnedAt: '2026-09-20T00:00:00.000Z' }),
     );
     await store.send('w1', { to: 'w2', subject: 'peer note', body: 'fyi' });
-    expect(await store.hasIncomingUnread()).toBe(false);
+    expect(await store.incomingUnreadIds()).toHaveLength(0);
 
     await store.send('w2', { to: 'tower', subject: 'question', body: 'blocked' });
-    expect(await store.hasIncomingUnread()).toBe(true);
+    expect((await store.incomingUnreadIds()).length > 0).toBe(true);
     await store.ackInbox('tower', (await store.readUnreadInbox('tower', 10)).map((item) => item.messageId));
-    expect(await store.hasIncomingUnread()).toBe(false);
+    expect(await store.incomingUnreadIds()).toHaveLength(0);
   });
 
   it('refuses a worker completion while unread inbox messages wait and names the count', async () => {
@@ -4695,6 +4695,288 @@ describe('teardown', () => {
     const real = await store.teardown({ liveAgentIds: new Set(['agent-dry-live']) });
     expect(real.join('\n')).toContain(`removed ${join('.tower', 'worktrees', clean.worktree)}`);
     expect(real.join('\n')).toContain(`kept ${join('.tower', 'worktrees', live.worktree)} (live agent: w-dry-live)`);
+  });
+});
+
+describe('teardownClosedWave', () => {
+  beforeEach(async () => {
+    await store.init();
+  });
+
+  it('removes closed and orphan worktrees while keeping open mission worktrees', async () => {
+    const closed = await setupMission({
+      title: 'wave closed',
+      scope: 'src/wc/**',
+      file: 'src/wc/a.ts',
+      content: 'a\n',
+      status: 'abandoned',
+    });
+    const open = await setupMission({
+      title: 'wave open',
+      scope: 'src/wo/**',
+      file: 'src/wo/a.ts',
+      content: 'a\n',
+      status: 'active',
+    });
+    const state = await store.load();
+    await store.addWorktree('wt-orphan', 'feat/orphan-wt', state.base);
+
+    const summary = await store.teardownClosedWave({ liveAgentIds: new Set() });
+
+    expect(summary.removed).toEqual(expect.arrayContaining([closed.worktree, 'wt-orphan']));
+    expect(summary.removed).not.toContain(open.worktree);
+    expect(summary.failed).toEqual([]);
+    await expect(stat(worktreeOf(closed))).rejects.toThrow();
+    await expect(stat(store.abs(join('.tower/worktrees', 'wt-orphan')))).rejects.toThrow();
+    expect((await stat(worktreeOf(open))).isDirectory()).toBe(true);
+    expect(await git(repo, 'branch', '--list', closed.branch)).not.toBe('');
+    expect(await git(repo, 'branch', '--list', 'feat/orphan-wt')).not.toBe('');
+    expect((await store.recentLog(30)).join('\n')).toContain('wave.teardown');
+  });
+
+  it('keeps tracked-dirty, untracked-only, and live-agent worktrees without forcing them away', async () => {
+    const trackedDirty = await setupMission({
+      title: 'tracked dirty',
+      scope: 'src/td/**',
+      file: 'src/td/a.ts',
+      content: 'base\n',
+      status: 'abandoned',
+    });
+    await writeFile(join(worktreeOf(trackedDirty), 'src/td/a.ts'), 'edited\n');
+    const untrackedOnly = await setupMission({
+      title: 'untracked only',
+      scope: 'src/uo/**',
+      file: 'src/uo/a.ts',
+      content: 'base\n',
+      status: 'abandoned',
+    });
+    await writeFile(join(worktreeOf(untrackedOnly), 'run.log'), 'log\n');
+    const live = await setupMission({
+      title: 'live worker',
+      scope: 'src/lw/**',
+      file: 'src/lw/a.ts',
+      content: 'base\n',
+      status: 'abandoned',
+    });
+    await store.registerAgent(
+      rosterEntry({
+        name: 'w-wave-live',
+        kind: 'worker',
+        agentId: 'agent-wave-live',
+        worktree: live.worktree,
+      }),
+    );
+
+    const summary = await store.teardownClosedWave({ liveAgentIds: new Set(['agent-wave-live']) });
+
+    expect(summary.removed).toEqual([]);
+    expect(summary.kept).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ worktree: trackedDirty.worktree, reason: 'uncommitted changes' }),
+        expect.objectContaining({
+          worktree: untrackedOnly.worktree,
+          reason: expect.stringContaining('untracked files only'),
+        }),
+        expect.objectContaining({
+          worktree: live.worktree,
+          reason: 'live agent: w-wave-live',
+        }),
+      ]),
+    );
+    expect((await stat(worktreeOf(trackedDirty))).isDirectory()).toBe(true);
+    expect((await stat(worktreeOf(untrackedOnly))).isDirectory()).toBe(true);
+    expect((await stat(worktreeOf(live))).isDirectory()).toBe(true);
+  });
+
+  it('is idempotent and reports already removed worktrees without failing', async () => {
+    const closed = await setupMission({
+      title: 'wave idem',
+      scope: 'src/wi/**',
+      file: 'src/wi/a.ts',
+      content: 'a\n',
+      status: 'abandoned',
+    });
+
+    const first = await store.teardownClosedWave();
+    const second = await store.teardownClosedWave();
+
+    expect(first.removed).toContain(closed.worktree);
+    expect(second.removed).toEqual([]);
+    expect(second.alreadyRemoved).toContain(closed.worktree);
+    expect(second.failed).toEqual([]);
+    expect((await store.recentLog(50)).join('\n')).not.toContain('worktree.remove.failed');
+  });
+
+  it('skips symlink slots instead of removing their target worktrees', async () => {
+    const open = await setupMission({
+      title: 'symlink target',
+      scope: 'src/st/**',
+      file: 'src/st/a.ts',
+      content: 'a\n',
+      status: 'active',
+    });
+    const aliasAbs = store.abs(join('.tower/worktrees', 'wt-alias'));
+    await symlink(
+      worktreeOf(open),
+      aliasAbs,
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+
+    const summary = await store.teardownClosedWave({ liveAgentIds: new Set() });
+
+    expect(summary.removed).toEqual([]);
+    expect(summary.kept.map((item) => item.worktree)).not.toContain('wt-alias');
+    expect((await stat(worktreeOf(open))).isDirectory()).toBe(true);
+    expect(existsSync(aliasAbs)).toBe(true);
+  });
+
+  it('reports unregistered leftover directories as kept rather than already removed', async () => {
+    await mkdir(store.abs(join('.tower/worktrees', 'wt-leftover')), { recursive: true });
+
+    const summary = await store.teardownClosedWave();
+
+    expect(summary.removed).toEqual([]);
+    expect(summary.alreadyRemoved).toEqual([]);
+    expect(summary.kept).toEqual([
+      expect.objectContaining({
+        worktree: 'wt-leftover',
+        reason: expect.stringContaining('not a registered git worktree'),
+      }),
+    ]);
+    expect((await stat(store.abs(join('.tower/worktrees', 'wt-leftover')))).isDirectory()).toBe(true);
+  });
+
+  it('removes without --force so git refuses files written after the status check', async () => {
+    const closed = await setupMission({
+      title: 'late write',
+      scope: 'src/lw/**',
+      file: 'src/lw/a.ts',
+      content: 'base\n',
+      status: 'abandoned',
+    });
+    const absWt = worktreeOf(closed);
+    const originalRemove = towerGit.worktreeRemove;
+    const removeSpy = vi
+      .spyOn(towerGit, 'worktreeRemove')
+      .mockImplementation((cwd, target, options) => {
+        expect(options?.force).toBe(false);
+        return writeFile(join(absWt, 'late-output.tmp'), 'written during teardown\n').then(() =>
+          originalRemove(cwd, target, options),
+        );
+      });
+    try {
+      const summary = await store.teardownClosedWave();
+
+      expect(summary.removed).toEqual([]);
+      expect(summary.failed).toHaveLength(1);
+      expect(summary.failed[0]?.worktree).toBe(closed.worktree);
+      expect((await stat(absWt)).isDirectory()).toBe(true);
+      expect(await readFile(join(absWt, 'late-output.tmp'), 'utf8')).toBe('written during teardown\n');
+    } finally {
+      removeSpy.mockRestore();
+    }
+  });
+
+  it('surfaces worktree directory read errors other than ENOENT', async () => {
+    const closed = await setupMission({
+      title: 'scan error',
+      scope: 'src/se/**',
+      file: 'src/se/a.ts',
+      content: 'a\n',
+      status: 'abandoned',
+    });
+    const worktreesAbs = store.abs(join('.tower/worktrees'));
+    await rm(worktreesAbs, { recursive: true, force: true });
+    await writeFile(worktreesAbs, 'not a directory\n');
+
+    await expect(store.teardownClosedWave()).rejects.toThrow();
+
+    await rm(worktreesAbs, { force: true });
+    const missingDirSummary = await store.teardownClosedWave();
+    expect(missingDirSummary.alreadyRemoved).toContain(closed.worktree);
+  });
+});
+
+describe('teardown parallelism and cancellation', () => {
+  beforeEach(async () => {
+    await store.init();
+  });
+
+  it('removes worktrees with bounded parallelism while keeping report order stable', async () => {
+    const missions: TowerMission[] = [];
+    for (let index = 0; index < 16; index++) {
+      missions.push(
+        await setupMission({
+          title: `parallel clean ${String(index)}`,
+          scope: `src/p${String(index)}/**`,
+          file: `src/p${String(index)}/a.ts`,
+          content: `${String(index)}\n`,
+        }),
+      );
+    }
+    const originalRemove = towerGit.worktreeRemove;
+    const targetConcurrency = 8;
+    let active = 0;
+    let arrived = 0;
+    let releaseAll!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseAll = resolve;
+    });
+    let notifyGateReached!: () => void;
+    const gateReached = new Promise<void>((resolve) => {
+      notifyGateReached = resolve;
+    });
+    const removeSpy = vi.spyOn(towerGit, 'worktreeRemove').mockImplementation(async (cwd, target, options) => {
+      active += 1;
+      arrived += 1;
+      if (arrived === targetConcurrency) notifyGateReached();
+      await gate;
+      try {
+        return await originalRemove(cwd, target, options);
+      } finally {
+        active -= 1;
+      }
+    });
+    try {
+      const reportPromise = store.teardown();
+      await gateReached;
+      expect(active).toBe(targetConcurrency);
+      expect(arrived).toBe(targetConcurrency);
+      releaseAll();
+      const report = await reportPromise;
+      expect(report).toEqual(
+        missions.map((mission) => `removed ${join('.tower/worktrees', mission.worktree)}`),
+      );
+    } finally {
+      releaseAll();
+      removeSpy.mockRestore();
+    }
+  });
+
+  it('propagates abort instead of recording failed removals and forwards signal to git removal', async () => {
+    await Promise.all(
+      Array.from({ length: 4 }, (_, index) =>
+        setupMission({
+          title: `abort clean ${String(index)}`,
+          scope: `src/ab${String(index)}/**`,
+          file: `src/ab${String(index)}/a.ts`,
+          content: `${String(index)}\n`,
+        }),
+      ),
+    );
+    const controller = new AbortController();
+    const removeSpy = vi.spyOn(towerGit, 'worktreeRemove').mockImplementation((_cwd, _target, options) => {
+      options?.signal?.throwIfAborted();
+      controller.abort(new Error('teardown cancelled'));
+      options?.signal?.throwIfAborted();
+      return Promise.resolve();
+    });
+    try {
+      await expect(store.teardown({ signal: controller.signal })).rejects.toThrow('teardown cancelled');
+    } finally {
+      removeSpy.mockRestore();
+    }
+    expect((await store.recentLog(50)).join('\n')).not.toContain('worktree.remove.failed');
   });
 });
 
