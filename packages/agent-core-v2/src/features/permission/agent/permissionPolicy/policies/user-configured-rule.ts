@@ -27,7 +27,7 @@ export function evaluateUserConfiguredRule(
   decision: PermissionRuleDecision,
   rulesService: IAgentPermissionRulesService,
 ): PermissionPolicyResult | undefined {
-  const match = firstMatchingRule(context, decision, rulesService, USER_CONFIGURED_SCOPES);
+  const match = decision === 'deny' ? undefined : firstMatchingRule(context, decision, rulesService, USER_CONFIGURED_SCOPES);
   if (match === undefined) return undefined;
   if (decision === 'deny') {
     return {
