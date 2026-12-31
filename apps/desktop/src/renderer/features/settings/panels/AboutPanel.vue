@@ -178,39 +178,41 @@ const checkResultText = computed(() => {
     </SettingsSection>
 
     <SettingsSection :title="t('settings.diagnostics')">
-      <SettingsRow lines="two">
-        <div class="about-row-title">{{ t('settings.debugMode') }}</div>
-        <div class="about-row-hint">{{ t('settings.debugModeHint') }}</div>
-        <div v-if="debugModeLockSource() === 'KIMI_CODE_DEBUG'" class="about-row-hint">
-          {{ t('settings.lab.lockedByEnv', { env: 'KIMI_CODE_DEBUG' }) }}
-        </div>
-        <div v-else-if="debugModeLockSource() === '?debug=1'" class="about-row-hint">
-          {{ t('settings.debugModeLockedByUrl') }}
-        </div>
-        <template #trail>
-          <Switch
-            :model-value="isDebugModeEnabled()"
-            :disabled="debugModeLockSource() !== null"
-            :label="t('settings.debugMode')"
-            @update:model-value="setDebugModeEnabled"
-          />
-        </template>
-      </SettingsRow>
-      <SettingsRow
-        v-if="isDebugModeEnabled()"
-        lines="two"
-        class="debug-context-row"
-        :label="t('settings.debugContext')"
-        :description="t('settings.debugContextHint')"
-      >
-        <template #trail>
-          <Switch
-            :model-value="debugContextVisible"
-            :label="t('settings.debugContext')"
-            @update:model-value="setDebugContextVisible"
-          />
-        </template>
-      </SettingsRow>
+      <div class="debug-group" :class="{ 'debug-group--nested': isDebugModeEnabled() }">
+        <SettingsRow lines="two" class="debug-mode-row">
+          <div class="about-row-title">{{ t('settings.debugMode') }}</div>
+          <div class="about-row-hint">{{ t('settings.debugModeHint') }}</div>
+          <div v-if="debugModeLockSource() === 'KIMI_CODE_DEBUG'" class="about-row-hint">
+            {{ t('settings.lab.lockedByEnv', { env: 'KIMI_CODE_DEBUG' }) }}
+          </div>
+          <div v-else-if="debugModeLockSource() === '?debug=1'" class="about-row-hint">
+            {{ t('settings.debugModeLockedByUrl') }}
+          </div>
+          <template #trail>
+            <Switch
+              :model-value="isDebugModeEnabled()"
+              :disabled="debugModeLockSource() !== null"
+              :label="t('settings.debugMode')"
+              @update:model-value="setDebugModeEnabled"
+            />
+          </template>
+        </SettingsRow>
+        <SettingsRow
+          v-if="isDebugModeEnabled()"
+          lines="two"
+          class="debug-context-row"
+          :label="t('settings.debugContext')"
+          :description="t('settings.debugContextHint')"
+        >
+          <template #trail>
+            <Switch
+              :model-value="debugContextVisible"
+              :label="t('settings.debugContext')"
+              @update:model-value="setDebugContextVisible"
+            />
+          </template>
+        </SettingsRow>
+      </div>
       <SettingsRow
         lines="two"
         :label="t('settings.exportLog')"
@@ -278,8 +280,27 @@ const checkResultText = computed(() => {
   line-height: var(--leading-settings-caption);
   color: var(--color-text-faint);
 }
-.debug-context-row {
+.debug-group--nested > .debug-mode-row {
+  padding-bottom: var(--space-1);
+}
+.debug-group .debug-context-row {
+  position: relative;
+  padding-top: var(--space-1);
+}
+.debug-context-row :deep(.settings-row__main) {
   padding-left: var(--space-6);
+}
+.debug-context-row::before {
+  content: '';
+  position: absolute;
+  left: var(--space-1);
+  top: calc(-1 * var(--space-1));
+  width: var(--space-4);
+  height: calc(var(--space-2) + var(--leading-settings-body) / 2);
+  border-left: var(--p-hairline) solid var(--color-separator);
+  border-bottom: var(--p-hairline) solid var(--color-separator);
+  border-bottom-left-radius: var(--space-1-5);
+  pointer-events: none;
 }
 .about-value {
   max-width: 320px;
