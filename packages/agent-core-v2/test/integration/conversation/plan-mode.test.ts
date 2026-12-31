@@ -247,14 +247,16 @@ it('a plan is only put to the user when there is one', async () => {
   expect(questions()).toEqual([]);
 });
 
-it('a subagent is not held to the plan of the main agent', async () => {
+it('a subagent cannot write workspace files while the main agent is in plan mode', async () => {
   await open('yolo');
   await session.rpc.enterPlan({});
+  const plan = await planPath();
   const notes = join(root, 'notes.txt');
-  model().lane('subagent').script(write({ path: notes, content: 'from the subagent' }), say('Written.'));
-  await ask('Collect notes.', subagent({ description: 'Collect notes', prompt: 'Write the notes.' }));
+  model().lane('subagent').script(write({ path: notes, content: 'from the subagent' }), say('Blocked.'));
+  await ask('Collect notes.', subagent({ description: 'Collect notes', prompt: 'Write the notes.', subagent_type: 'coder' }));
 
-  expect(await readFile(notes, 'utf8')).toBe('from the subagent');
+  expect(model().requests('subagent').at(-1)!.texts('tool')[0]).toContain(`You may only write to the current plan file: ${plan}`);
+  await expect(readFile(notes, 'utf8')).rejects.toThrow();
   expect(await session.rpc.getPlan({})).not.toBeNull();
 });
 
