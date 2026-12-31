@@ -187,13 +187,13 @@ Kimi Code never executes plugin JavaScript directly inside the host `kap-server`
 - **`permissions.network`**: Outbound HTTP(S) / WS(S) origin allowlist for `ctx.net.fetch` (or global `fetch`) and `ctx.ui.openBrowser`. Supports origins (`https://board.example.com` or `https://board.example.com/*`), multi-label HTTPS subdomain wildcards (`https://*.studio.example.com`), fixed loopback ports (`http://localhost:<port>` / `http://127.0.0.1:<port>`), and loopback dynamic port wildcards (`http://127.0.0.1:*` / `http://localhost:*`, plus `https://127.0.0.1:*` / `https://localhost:*`) for local companion web apps that bind a dynamic port (`:*` is strictly limited to `127.0.0.1` and `localhost`, never injected into `script-src`, and host internal ports remain blocked).
 - **`permissions.sandbox`**: Subset of `"clipboardRead" | "clipboardWrite" | "downloads" | "media" | "openExternal"`.
 - **`permissions.scopes`** (confirmed at install time; no runtime dynamic permission requests):
-  - `"session:read"`: `ctx.session.getCurrent / get / getMessages / listTurns / onEvent / listInteractions`.
-  - `"session:write"`: `ctx.session.fillDraft / sendPrompt / runPrompt / ask / steer / cancel / rename / generateTitle / compact / undo` and `ctx.composer.insertReference`.
+  - `"session:read"`: `ctx.session.getCurrent / get / getMessages / listTurns / onEvent / listInteractions` (also required by `ctx.session.runPrompt / ask`).
+  - `"session:write"`: `ctx.session.fillDraft / sendPrompt / runPrompt / ask / steer / cancel / rename / generateTitle / compact / undo` and `ctx.composer.insertReference` (`runPrompt / ask` requires `"session:read"` + `"session:write"`, plus `"workspace:sessions"` when `sessionId` is omitted).
   - `"session:interactions"`: `ctx.session.listInteractions / respondApproval / respondQuestion`.
   - `"workspace:read"`: `ctx.workspace.getCurrent / listSessions` (never grants background access to project source files; for single-file user imports, call `ctx.ui.pickFile({ accept? })`).
   - `"workspace:files"`: `ctx.workspace.listFiles / readText` (read-only inside workspace/worktree, guarded by `realpath` and sensitive-file checks).
   - `"workspace:git"`: `ctx.workspace.getGitStatus`.
-  - `"workspace:sessions"`: `ctx.workspace.createSession / openSession / activateSession / removeMergedWorktree / removeWorktree / forkSession / archiveSession / restoreSession / deleteSession` and `ctx.session.fork`.
+  - `"workspace:sessions"`: `ctx.workspace.createSession / openSession / activateSession / removeMergedWorktree / removeWorktree / forkSession / archiveSession / restoreSession / deleteSession`, `ctx.session.fork`, and `ctx.session.runPrompt / ask` when `sessionId` is omitted.
   - `"workspace:all"`: `ctx.workspace.listWorkspaces`.
   - `"tools:register"`: `ctx.tools.register` (`disclosure?: 'inline' | 'deferred'`, default `'deferred'`).
   - `"hooks:register"`: `ctx.hooks.on`.
@@ -240,8 +240,11 @@ const { text, thinking, sessionId } = await ctx.session.runPrompt({
 All UI slots (`pages`, `panels`, `sessionCards`, `marketplacePages`) mount inside a sandboxed `iframe` pre-loaded with `/_runtime/kimi-ui.css`:
 - **Position ① Full Navigation Page**: `ctx.ui.registerPage({ id, title?, icon?, url?, mount(el) { ...; return cleanup; } })`, `ctx.ui.openPage(id)`, `ctx.ui.closePage(id?)`. The host `PluginPageView` renders only a borderless window-drag strip with lightweight top-right Reload / More buttons — your `.kc-page` or `.kc-workbench` merges seamlessly with the top of the pane without double headers.
 - **Position ② Split Panel**: `ctx.ui.registerPanel({ id, title?, icon?, expandable?, keepAlive?, url?, mount(el, params?) { ...; return cleanup; }, onParams?(params) {} })`, `ctx.ui.openPanel(id, params?)`, `ctx.ui.closePanel(id?)`.
-- **Position ③ Session Info Card**: `ctx.ui.registerSessionCard({ id, title?, order?, collapsed?, mount(el, card) { card.setSummary('26.6%', 'success'); ... } })` (host owns collapsible header; `ResizeObserver` auto-fits up to `260px`).
+- **Position ③ Session Info Card**: `ctx.ui.registerSessionCard({ id, title?, order?, collapsed?, actions?, mount(el, card) { card.setSummary('26.6%', 'success'); ... } })` (host owns native `32px` collapsible header; `ResizeObserver` auto-fits up to `260px`). Pass `actions` or call `card.setActions(actions)` / `ctx.ui.sessionCard.setActions(actions)` for up to **2** monochrome header icon buttons (`{ id, icon, title, disabled?, loading?, onClick? }`, where `icon` is a host built-in glyph name, `./*.svg`, or `data:image/svg+xml` rendered via monochrome CSS mask; external URLs and bitmaps are rejected). Session card bodies default to `padding: 0 8px` — use `.kc-list-item` for interactive rows that bleed `8px` horizontally with rounded hover states.
 - **Position ④ Custom Marketplace Tab**: `ctx.ui.registerMarketplacePage(marketplaceId, { mount(el) { ... } })` (requires `"plugins:manage"`).
+- **Text Selection Actions & Plugin-Badged Toast (`selectionActions` + `ctx.ui.toast`)**:
+  - Declare top-level `"selectionActions": [{ "id": "add-note", "title": "Add to Notes", "icon": "./icon.svg" }]` in `kimi.plugin.json` (up to **4** actions; `title` accepts a string or locale map `{ "en": "...", "zh-CN": "..." }`, `icon` accepts a built-in glyph name or `./*.svg|png|webp`). Actions render in the selection bubble across chat, file preview, diff, and terminal without eager-booting the sandbox; clicking lazily boots `main` and runs `ctx.ui.registerSelectionAction({ id, async run(payload) { ... } })` (`payload: { actionId, text, markdown, surface, source?, sessionId?, workspaceId? }`, returning a disposable `() => void`).
+  - `await ctx.ui.toast(message, { variant?: 'info' | 'success' | 'error' })`: Shows a compact host toast whose trailing slot automatically renders the source plugin's `16×16` icon badge.
 - **Single-File Picker & Save Dialog (Zero Permanent Workspace File Permission)**:
   - `const picked = await ctx.ui.pickFile({ accept: '.json,.md' })` -> returns `{ name: string, mimeType: string, type: string, size: number, text: string, bytes: Uint8Array } | null` (**note**: returns `bytes: Uint8Array` and `mimeType`, **never** legacy `bytesBase64`!).
   - `const result = await ctx.ui.saveFile({ fileName: 'export.png', data: bytesOrBlobOrString, mimeType: 'image/png' })` -> `{ saved: true, fileName } | { saved: false }`.
@@ -321,6 +324,7 @@ Example full-bleed `.kc-workbench` structure (no outer border-radius, no box-in-
   - `.kc-section`, `.kc-section-title`, `.kc-grid`, `.kc-card`
   - `.kc-row-list`, `.kc-row-grid`
   - `.kc-row`, `.kc-row--static`, `.kc-row-main`, `.kc-item-icon`, `.kc-item-icon--lg`, `.kc-row-body`, `.kc-row-text`, `.kc-row-head`, `.kc-row-title-line`, `.kc-row-title`, `.kc-row-meta`, `.kc-row-desc`, `.kc-row-actions`, `.kc-reveal`
+  - `.kc-list-item`, `.kc-list-item-icon`, `.kc-list-item-label`, `.kc-list-item-meta`, `.kc-list-item-action` (compact `sessionCard` list rows that bleed `8px` horizontally with rounded hover states)
 - **Drill-Down Details, Prose, Key-Value & Controls**:
   - `.kc-breadcrumb`, `.kc-breadcrumb-back`, `.kc-breadcrumb-sep`, `.kc-breadcrumb-current`
   - `.kc-detail-hero`, `.kc-detail-identity`, `.kc-detail-title-line`, `.kc-detail-title`, `.kc-detail-tagline`, `.kc-detail-content`, `.kc-detail-section`, `.kc-detail-section-title`, `.kc-detail-text`
