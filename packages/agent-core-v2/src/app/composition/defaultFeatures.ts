@@ -14,6 +14,7 @@ import { GoalFeature } from '#/features/goal/goalFeature';
 import { InteractionFeature } from '#/features/interaction/interactionFeature';
 import { InterruptionReminderFeature } from '#/features/interruptionReminder/interruptionReminderFeature';
 import { McpFeature } from '#/features/mcp/mcpFeature';
+import { MediaFeature } from '#/features/media/mediaFeature';
 import { NotifyFeature } from '#/features/notify/notifyFeature';
 import { PlanFeature } from '#/features/plan/planFeature';
 import { PluginFeature } from '#/features/plugin/pluginFeature';
@@ -23,6 +24,7 @@ import { ReminderFeature } from '#/features/reminder/reminderFeature';
 import { SessionExportFeature } from '#/features/sessionExport/sessionExportFeature';
 import { SessionInitFeature } from '#/features/sessionInit/sessionInitFeature';
 import { SessionTitleFeature } from '#/features/sessionTitle/sessionTitleFeature';
+import { ServiceRegionFeature } from '#/features/serviceRegion/serviceRegionFeature';
 import { SkillFeature } from '#/features/skill/skillFeature';
 import { SubagentFeature } from '#/features/subagent/subagentFeature';
 import { SwarmFeature } from '#/features/swarm/swarmFeature';
@@ -71,4 +73,6 @@ export const defaultFeatures: readonly ServiceClassRecipe[] = [
   AutoReviewFeature,
   CompactionFeature,
   McpFeature,
+  ServiceRegionFeature,
+  MediaFeature,
 ];

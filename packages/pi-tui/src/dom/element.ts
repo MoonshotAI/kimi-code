@@ -5,13 +5,11 @@ import type { ParsedLine } from "./ansi-line.ts";
 import type { DocumentHost } from "./document.ts";
 import type { ResizeObserver } from "./resize-observer.ts";
 import {
-	addListener,
-	dispatch,
 	type ElementEventMap,
-	type ListenerOptions,
-	type Listeners,
-	removeListener,
-	type TuiEvent,
+	type eventMapSymbol,
+	eventParentSymbol,
+	fireEvent,
+	TuiEventTarget,
 	TuiFocusEvent,
 } from "./events.ts";
 
@@ -451,7 +449,6 @@ export class LayoutExtras {
 	 * text from outside the box.
 	 */
 	copyPrefix: string | undefined = undefined;
-	listeners: Listeners | undefined = undefined;
 	/** On a document root: the elements shown in its top layer, the last shown on top. */
 	topLayer: Element[] | undefined = undefined;
 	/** On an element shown in the top layer: what had the focus before, which gets it back once the element is gone. */
@@ -883,12 +880,12 @@ export function giveFocus(element: Element): boolean {
 	extras.host?.onDomFocusChange?.(element);
 	extras.host?.requestRender();
 	if (previous !== null && rootOf(previous) === root) {
-		dispatchEvent(previous, new TuiFocusEvent("blur", element), false);
-		dispatchEvent(previous, new TuiFocusEvent("focusout", element), true);
+		fireEvent(previous, new TuiFocusEvent("blur", element));
+		fireEvent(previous, new TuiFocusEvent("focusout", element));
 	}
 	if (extras.activeElement === element) {
-		dispatchEvent(element, new TuiFocusEvent("focus", previous), false);
-		dispatchEvent(element, new TuiFocusEvent("focusin", previous), true);
+		fireEvent(element, new TuiFocusEvent("focus", previous));
+		fireEvent(element, new TuiFocusEvent("focusin", previous));
 	}
 	if (extras.activeElement !== element) return false;
 	element[hooksSymbol]?.tookFocus?.();
@@ -903,8 +900,8 @@ export function clearActiveElement(root: Element, fireEvents = false): void {
 	extras.host?.onDomFocusChange?.(null);
 	extras.host?.requestRender();
 	if (fireEvents) {
-		dispatchEvent(previous, new TuiFocusEvent("blur", null), false);
-		dispatchEvent(previous, new TuiFocusEvent("focusout", null), true);
+		fireEvent(previous, new TuiFocusEvent("blur", null));
+		fireEvent(previous, new TuiFocusEvent("focusout", null));
 	}
 }
 
@@ -1029,11 +1026,6 @@ function returnsInto(layer: Element, saved: SavedFocus): boolean {
 export function dropLostFocus(root: Element): void {
 	const active = root[layoutSymbol].extras?.activeElement ?? null;
 	if (active !== null && !canFocusElement(active)) clearActiveElement(root, true);
-}
-
-/** Sends the event to the target and its ancestors; returns false when a listener cancelled it. */
-export function dispatchEvent(target: Element, event: TuiEvent<unknown, unknown>, bubbles: boolean): boolean {
-	return dispatch(target, event, bubbles, (element) => element[layoutSymbol].extras?.listeners);
 }
 
 /** Sends the element's scroll event when the frame ends, since a listener may not change the document during a layout. */
@@ -1332,7 +1324,8 @@ function assertCanContain(box: Box, element: Element): void {
 	}
 }
 
-export abstract class Element {
+export abstract class Element extends TuiEventTarget {
+	declare readonly [eventMapSymbol]: ElementEventMap<this>;
 	/** @internal */
 	declare readonly [hooksSymbol]?: LayoutHooks;
 	/** @internal */
@@ -1438,23 +1431,9 @@ export abstract class Element {
 		return false;
 	}
 
-	addEventListener<K extends keyof ElementEventMap<this>>(
-		type: K,
-		listener: (event: ElementEventMap<this>[K]) => void,
-		options?: ListenerOptions,
-	): void {
-		const extras = ensureExtras(this[layoutSymbol]);
-		extras.listeners ??= [];
-		addListener(extras.listeners, type as string, listener, options);
-	}
-
-	removeEventListener<K extends keyof ElementEventMap<this>>(
-		type: K,
-		listener: (event: ElementEventMap<this>[K]) => void,
-		options?: { readonly capture?: boolean },
-	): void {
-		const listeners = this[layoutSymbol].extras?.listeners;
-		if (listeners) removeListener(listeners, type as string, listener, options?.capture ?? false);
+	/** @internal */
+	override [eventParentSymbol](): TuiEventTarget | null {
+		return this.parent;
 	}
 
 	/**

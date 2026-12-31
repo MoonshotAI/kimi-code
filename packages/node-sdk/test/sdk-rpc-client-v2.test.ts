@@ -75,7 +75,7 @@ import {
   type PromptOrigin,
 } from '@moonshot-ai/agent-core-v2';
 
-import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
+import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/features/media/sessionMediaStore';
 import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
 import { AGENT_WIRE_RECORD_KEY } from '@moonshot-ai/agent-core-v2/wire/record';
 import { CapabilityService } from '@moonshot-ai/agent-core-v2/app/capability/capabilityService';

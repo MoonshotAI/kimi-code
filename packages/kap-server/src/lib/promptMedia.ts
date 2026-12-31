@@ -23,7 +23,7 @@ import {
   type ISessionMediaStore,
   type PromptFileAttachment,
 } from '@moonshot-ai/agent-core-v2';
-import { sniffMediaFromMagic } from '@moonshot-ai/agent-core-v2/agent/media/file-type';
+import { sniffMediaFromMagic } from '@moonshot-ai/agent-core-v2/features/media/file-type';
 import {
   toCorePart,
   type ContentPart as LegacyContentPart,
@@ -32,7 +32,7 @@ import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import {
   IMAGE_MIME_BY_SUFFIX,
   VIDEO_MIME_BY_SUFFIX,
-} from '@moonshot-ai/agent-core-v2/agent/media/mediaRef';
+} from '@moonshot-ai/agent-core-v2/features/media/mediaRef';
 import { isSensitiveFile } from '@moonshot-ai/agent-core-v2/tool/path-access';
 import type { IHostFileSystem } from '@moonshot-ai/agent-core-v2/os/interface/hostFileSystem';
 import type { Environment, EnvironmentLease, EnvironmentPath } from '@moonshot-ai/agent-core-v2/environment/environment';

@@ -1,7 +1,6 @@
 import {
 	Box,
 	type BoxStyle,
-	dispatchEvent,
 	findInitialFocus,
 	hideFromTopLayer,
 	hooksSymbol,
@@ -14,7 +13,7 @@ import {
 	type TopLayerHooks,
 	topModalOf,
 } from "./element.ts";
-import { type ElementEventMap, type ListenerOptions, type TuiCancelEvent, TuiEvent } from "./events.ts";
+import { type ElementEventMap, type eventMapSymbol, fireEvent, type TuiCancelEvent, TuiEvent } from "./events.ts";
 import { clearLayout, intrinsicWidth, limitSize, naturalHeight } from "./layout.ts";
 
 /** Box styles; a dialog goes where the screen puts it, so it takes no position or insets. */
@@ -54,6 +53,7 @@ const SCREEN_GAP_ROWS = 1;
  */
 export class Dialog extends Box {
 	declare readonly style: DialogStyle;
+	declare readonly [eventMapSymbol]: DialogEventMap<this>;
 	/** @internal */
 	override readonly [hooksSymbol]: TopLayerHooks = {
 		modal: true,
@@ -100,23 +100,7 @@ export class Dialog extends Box {
 		const wasTopModal = topModalOf(root) === this;
 		const hadFocus = this.contains(active) || (active === null && wasTopModal);
 		hideFromTopLayer(this, hadFocus);
-		dispatchEvent(this, new TuiEvent("close"), false);
-	}
-
-	override addEventListener<K extends keyof DialogEventMap<this>>(
-		type: K,
-		listener: (event: DialogEventMap<this>[K]) => void,
-		options?: ListenerOptions,
-	): void {
-		super.addEventListener(type as keyof ElementEventMap<this>, listener as never, options);
-	}
-
-	override removeEventListener<K extends keyof DialogEventMap<this>>(
-		type: K,
-		listener: (event: DialogEventMap<this>[K]) => void,
-		options?: { readonly capture?: boolean },
-	): void {
-		super.removeEventListener(type as keyof ElementEventMap<this>, listener as never, options);
+		fireEvent(this, new TuiEvent("close", { bubbles: false, cancelable: false }));
 	}
 
 	private leaveTopLayer(): void {

@@ -1,8 +1,8 @@
 import type { ToolReturn } from '@moonshot-ai/core/tool/types';
 import { readUtf8Lines } from '#/_base/execEnv/decodeText';
 import type { HostFileHead, HostFileStat, IHostFileSystem } from '#/os/interface/hostFileSystem';
-import { parseDaemonFileUrl } from '#/agent/media/mediaRef';
-import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
+import { parseDaemonFileUrl } from '#/features/media/mediaRef';
+import type { ISessionMediaStore } from '#/features/media/sessionMediaStore';
 
 export interface FileReadSource {
   readonly name: string;

@@ -6,6 +6,7 @@ import type { BrowserContext, Page } from '@playwright/test';
 
 import type { FirstSendObserver } from '../support/first-send';
 import type { DriverEvidence } from '../support/record-data';
+import type { ShownTurn } from '../support/shown-turns';
 import type { ApprovalExpectation, ApproveOptions, ChangesBaseAnswer, ChangesCommentLines, ChangesCommentPlace, ChangesFreshness, ChangesScope, ChangesWidth, ClickBeforeTyping, Control, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalControl, GoalState, InstallPluginOptions, KimiAccount, PermissionMode, PictureColor, PlanModeState, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, RetryingOptions, SessionBadge, SessionListView, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, SwitchOptions, TakeOverAnswer, TaskExpectation, TaskPanelExpectation, ThinkingTime, TodoItem, ToolExpectation, TurnChanges, UiExtensionsState, WorktreeRecovery } from '../support/verbs';
 import { REPLAY_TYPES, TRACE, type Recording } from '../support/replay';
 import type { NoticeWindow } from './notices';
@@ -177,6 +178,14 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   queueRefused(command: string, notice: string): Promise<void> {
     return this.window().queueRefused(command, notice);
+  }
+
+  queueImage(path: string, text: string): Promise<void> {
+    return this.window().queueImage(path, text);
+  }
+
+  editQueued(text: string, addition: string): Promise<void> {
+    return this.window().editQueued(text, addition);
   }
 
   queueSkill(name: string, args?: string, entry?: 'picked' | 'typed', file?: string): Promise<void> {
@@ -701,8 +710,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().compact(instruction, reported);
   }
 
-  openSession(title: string): Promise<void> {
-    return this.window().openSession(title);
+  openSession(title: string, turns?: readonly ShownTurn[]): Promise<void> {
+    return this.window().openSession(title, turns);
   }
 
   openBrokenSession(title: string, problem: string): Promise<void> {

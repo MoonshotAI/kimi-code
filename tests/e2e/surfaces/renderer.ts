@@ -12,6 +12,7 @@ import type { FrameLocator, Locator, Page } from '@playwright/test';
 import { describeUsage, figureMatches, usageMismatch, type ShownUsage } from '../support/context-usage';
 import { mostlyColored } from '../support/pasted-image';
 import { clockTime, sentAtMatches, showsClockTime } from '../support/sent-time';
+import { turnsProblem, type ShownMessage, type ShownTurn } from '../support/shown-turns';
 import type { FirstSendObserver } from '../support/first-send';
 import type { DriverEvidence } from '../support/record-data';
 import {
@@ -112,6 +113,7 @@ const MENTION_FOLDER = '.mention-meta';
 const MENTION_SEARCHING = '.mention-searching';
 const LIST = '[role="list"]';
 const MEDIA_RAIL = 'Media rail';
+const PROMPT_TEXT = '.u-text';
 const REPLY_LIST = `${LIST}:not([aria-label="${MEDIA_RAIL}"])`;
 const LOAD_EARLIER = 'Load earlier messages';
 const LOADING_EARLIER = 'Loading earlier messages…';
@@ -1236,6 +1238,49 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
     await this.expectQueueCount('queue()');
     if (evidence) evidence.observed = 'queued';
+  }
+
+  async queueImage(path: string, text: string): Promise<void> {
+    await this.assertTurnRunning('queueImage()');
+    await this.assertEmptyInput('queueImage()');
+    if ((await this.queuedMessage(text).count()) > 0) {
+      throw new Error(`queueImage() found ${JSON.stringify(text)} already in the queue; queue each message once.\n${await this.describe()}`);
+    }
+    const shown = await this.pickAttachment('queueImage()', path);
+    if (shown === 'inline') throw new Error(`queueImage() picked ${JSON.stringify(path)}, but the product put it into the message text instead of the ${MEDIA_RAIL}.\n${await this.describe()}`);
+    await this.focusComposer('queueImage()');
+    await this.page.keyboard.type(text);
+    await this.queueTyped('queueImage()', text);
+  }
+
+  async editQueued(text: string, addition: string): Promise<void> {
+    await this.assertTurnRunning('editQueued()');
+    await this.assertEmptyInput('editQueued()');
+    const waiting = (await this.queuedTexts()).length;
+    const queued = this.queuedMessage(text);
+    if ((await queued.count()) !== 1) {
+      throw new Error(`editQueued() needs ${JSON.stringify(text)} once in the queue, but the queue holds ${JSON.stringify(await this.queuedTexts())}.\n${await this.describe()}`);
+    }
+    await this.press('editQueued()', `the queued message ${JSON.stringify(text)}`, queued);
+    await this.wait(`${JSON.stringify(text)} to move from the queue back into the message input`, async () =>
+      (await this.composerText()) === text && (await this.queuedTexts()).length === waiting - 1 ? true : undefined,
+    );
+    await this.focusComposer('editQueued()');
+    await this.page.keyboard.type(addition);
+    await this.queueTyped('editQueued()', `${text}${addition}`);
+  }
+
+  private async queueTyped(verb: string, text: string): Promise<void> {
+    await this.wait(`the message input to hold ${JSON.stringify(text)}`, async () => ((await this.composerText()) === text ? true : undefined));
+    await this.wait(`the queue key to take ${JSON.stringify(text)}`, async () => {
+      if ((await this.composerText()) !== text) return true;
+      await this.page.keyboard.press('ControlOrMeta+Enter');
+      return undefined;
+    });
+    if ((await this.settle(`the message ${JSON.stringify(text)} to wait in the queue`, async () => (await this.queuedMessage(text).and(this.page.locator(':not([aria-busy="true"] *)')).count()) > 0)) === 'over') {
+      throw new Error(`${verb} did not see ${JSON.stringify(text)} in the queue before the turn ended.\n${await this.describe()}`);
+    }
+    await this.expectQueueCount(verb);
   }
 
   private async expectQueueCount(verb: string): Promise<void> {
@@ -2841,11 +2886,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (!(await this.idle())) {
       throw new Error(`${verb} needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
     }
-    const extensions = this.page.locator(EXTENSIONS_PAGE);
-    if (!(await extensions.isVisible())) {
-      await this.press(verb, `the ${EXTENSIONS_ENTRY} button`, this.page.getByRole('button', { name: EXTENSIONS_ENTRY, exact: true }).first());
-      await this.wait(`the ${EXTENSIONS_ENTRY} page to open`, async () => ((await extensions.isVisible()) ? true : undefined));
-    }
+    const extensions = await this.openExtensions(verb);
     const tabName = tab === 'marketplace' ? MARKETPLACE_TAB : INSTALLED_TAB;
     await this.press(verb, `the ${tabName} tab`, extensions.getByRole('tab', { name: tabName, exact: true }));
     if (tab === 'installed') {
@@ -2854,6 +2895,15 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       if ((await pluginsTab.getAttribute('aria-selected')) !== 'true') {
         await this.press(verb, `the ${PLUGINS_TAB} tab`, pluginsTab);
       }
+    }
+    return extensions;
+  }
+
+  private async openExtensions(verb: string): Promise<Locator> {
+    const extensions = this.page.locator(EXTENSIONS_PAGE);
+    if (!(await extensions.isVisible())) {
+      await this.press(verb, `the ${EXTENSIONS_ENTRY} button`, this.page.getByRole('button', { name: EXTENSIONS_ENTRY, exact: true }).first());
+      await this.wait(`the ${EXTENSIONS_ENTRY} page to open`, async () => ((await extensions.isVisible()) ? true : undefined));
     }
     return extensions;
   }
@@ -3379,7 +3429,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
     const name = basename(path);
     if ((await this.railedAttachment(name).count()) > 0) {
-      throw new Error(`addAttachment() found ${JSON.stringify(name)} in the message input already; add each image once.\n${await this.describe()}`);
+      throw new Error(`addAttachment() found ${JSON.stringify(name)} in the message input already; add each file once.\n${await this.describe()}`);
     }
     const shown = await this.pickAttachment('addAttachment()', path);
     if (shown === 'inline') throw new Error(`addAttachment() picked ${JSON.stringify(path)}, but the product put it into the message text instead of the ${MEDIA_RAIL}.\n${await this.describe()}`);
@@ -4277,11 +4327,11 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     return menu;
   }
 
-  async openSession(title: string): Promise<void> {
+  async openSession(title: string, turns?: readonly ShownTurn[]): Promise<void> {
     const target = await this.otherSessionTitled('openSession()', title);
     await this.checkSessionTarget('openSession()', target);
     await this.press('openSession()', `the session ${JSON.stringify(title)} in the sidebar`, this.sessionRow(target.id).locator(SESSION_TITLE));
-    await this.showOpenedSession('openSession()', title, target.id);
+    await this.showOpenedSession('openSession()', title, target.id, undefined, turns);
   }
 
   private async chooseResult(dialog: Locator, result: Locator, title: string): Promise<void> {
@@ -4391,7 +4441,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.showOpenedSession('searchSession()', title, target[0]!.id, firstPrompt);
   }
 
-  private async showOpenedSession(verb: string, title: string, target: string, prompt = firstPromptOf(title)): Promise<void> {
+  private async showOpenedSession(verb: string, title: string, target: string, prompt = firstPromptOf(title), turns?: readonly ShownTurn[]): Promise<void> {
     let cutOff = false;
     const outcome = await this.wait(`the conversation of the session ${JSON.stringify(title)} to show its first prompt`, async () => {
       if (this.openSessionId() !== target || !((await this.idle()) || (await this.approvalShown()))) return undefined;
@@ -4400,13 +4450,17 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       cutOff = await this.startCutOff();
       return before && cutOff ? ('cut off' as const) : undefined;
     });
-    if (outcome === 'cut off') {
-      await this.scrollToStart(verb);
+    if (outcome === 'cut off' || turns !== undefined) {
+      const shown = new Map<number, ShownMessage>();
+      await this.scrollToStart(verb, turns === undefined ? undefined : () => this.readMessages(shown));
       const opened = (await this.userMessages(1, prompt).count()) > 0;
+      if (turns !== undefined) await this.readSkippedMessages(verb, shown);
       await this.returnToLatest(verb);
       if (!opened) {
         throw new Error(`${verb} opened ${JSON.stringify(title)} and scrolled up to its first message, but the first prompt ${JSON.stringify(prompt)} is not there.\n${await this.describe()}`);
       }
+      const problem = turns === undefined ? undefined : turnsProblem([...shown].toSorted(([a], [b]) => b - a).map(([, message]) => message), turns);
+      if (problem !== undefined) throw new Error(`${verb} opened ${JSON.stringify(title)} and read all of it: ${problem}.\n${await this.describe()}`);
     }
     this.recalled = undefined;
   }
@@ -5407,16 +5461,15 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       throw new Error(`${verb} found no plugin page ${JSON.stringify(title)} in the sidebar; it lists ${JSON.stringify(await this.pluginPagesListed())}.\n${await this.describe()}`, { cause });
     }
     await this.press(verb, title, entry);
-    const page = this.page.locator(PLUGIN_PAGE);
-    await this.wait(`the page ${JSON.stringify(title)} to open`, async () => ((await page.getByRole('heading', { name: title, exact: true }).isVisible()) ? true : undefined));
+    const page = this.page.locator(PLUGIN_PAGE).and(this.page.getByRole('main', { name: title, exact: true }));
+    await this.wait(`the page ${JSON.stringify(title)} to open`, async () => ((await page.isVisible()) ? true : undefined));
     await this.wait(`the plugin to draw its page ${JSON.stringify(title)}`, async () => ((await this.pluginPageText(verb)) === '' ? undefined : true));
   }
 
   private async leavePluginPage(verb: string): Promise<void> {
-    const page = this.page.locator(PLUGIN_PAGE);
-    if (!(await page.isVisible())) return;
-    await this.press(verb, 'Close on the plugin page', page.getByRole('button', { name: 'Close', exact: true }));
-    await this.wait('the plugin page to close', async () => ((await page.isVisible()) || !(await this.composer().isVisible()) ? undefined : true));
+    if (!(await this.page.locator(PLUGIN_PAGE).isVisible())) return;
+    await this.closePlugins(verb, await this.openExtensions(verb));
+    await this.wait('the plugin page to close', async () => ((await this.page.locator(PLUGIN_PAGE).isVisible()) ? undefined : true));
   }
 
   private async pluginPageFrame(verb: string): Promise<FrameLocator> {
@@ -5864,9 +5917,10 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.page.mouse.wheel(0, box.height * (direction < 0 ? -WHEEL_UP_STEP : WHEEL_DOWN_STEP));
   }
 
-  private async scrollToStart(verb: string): Promise<void> {
+  private async scrollToStart(verb: string, read?: () => Promise<void>): Promise<void> {
     let view = await this.steadyView(`the conversation to stop changing before ${verb} scrolls it up`);
     for (;;) {
+      await read?.();
       const top = (await this.scrollerBox(verb)).y;
       if (view.first === undefined) return;
       if (view.earlier === 'none' && view.first.position === 1 && view.first.top >= top) return;
@@ -5874,6 +5928,25 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       if (button !== null && button.y >= top) await (await reach(this.earlierButton())).click({ timeout: TIMEOUTS.wait }).catch(() => undefined);
       else await this.wheel(verb, -1);
       view = await this.steadyView(`the conversation to scroll up toward its first message for ${verb}, or to load earlier messages`, view);
+    }
+  }
+
+  /** Keeps each message the page holds under its distance from the end, which stays the same when earlier messages load. */
+  private async readMessages(shown: Map<number, ShownMessage>): Promise<void> {
+    const messages = await this.conversation().locator(`:scope > ${ROW}`).evaluateAll((rows, { reply, prompt }) => rows.map((row) => {
+      const from = row.querySelector(prompt) === null ? 'model' as const : 'user' as const;
+      const parts = [...row.querySelectorAll(from === 'user' ? prompt : reply)].map((part) => part.textContent);
+      return { fromEnd: Number(row.getAttribute('aria-setsize')) - Number(row.getAttribute('aria-posinset')), from, text: parts.join('\n') };
+    }), { reply: `${BLOCK}${REPLY}`, prompt: PROMPT_TEXT });
+    for (const { fromEnd, from, text } of messages) shown.set(fromEnd, { from, text });
+  }
+
+  private async readSkippedMessages(verb: string, shown: Map<number, ShownMessage>): Promise<void> {
+    let view = await this.steadyView(`the conversation to stop changing at its first message for ${verb}`);
+    while (shown.size < (view.last?.size ?? 0)) {
+      await this.wheel(verb, 1);
+      view = await this.steadyView(`the conversation to scroll down toward the messages ${verb} has not read yet`, view);
+      await this.readMessages(shown);
     }
   }
 

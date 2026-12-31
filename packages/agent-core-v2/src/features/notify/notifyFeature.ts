@@ -1,7 +1,9 @@
+import { ScopeActivation } from '#/_base/di/instantiation';
+import { LifecycleScope } from '#/app/scopes';
 import { Feature } from '#/features/feature';
 
 import { AgentNotifyUserNudgeService, IAgentNotifyUserNudgeService } from './notifyUserNudgeService';
-import { ISessionNotify } from './sessionNotify';
+import { ISessionNotify, SessionNotify } from './sessionNotify';
 import { INotifyUserTool, NOTIFY_USER_TOOL_NAME } from './tools/notify-user/notify-user';
 import { NotifyUserTool } from './tools/notify-user/notifyUserTool';
 
@@ -10,6 +12,9 @@ export class NotifyFeature extends Feature {
 
   constructor() {
     super();
+    this.contributeService(LifecycleScope.Session, ISessionNotify, SessionNotify, {
+      activation: ScopeActivation.OnScopeCreated,
+    });
     this.contributeTool(INotifyUserTool, NotifyUserTool, {
       name: NOTIFY_USER_TOOL_NAME,
       domain: 'notify',

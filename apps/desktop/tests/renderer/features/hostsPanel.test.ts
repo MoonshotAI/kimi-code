@@ -164,6 +164,7 @@ async function openRowEditor(index = 0): Promise<void> {
 describe('HostTestResult', () => {
   it.each([
     ['executor_not_found', '.etr-install-command', 'curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash'],
+    ['executor_not_found_windows', '.etr-install-command', 'irm https://code.kimi.com/kimi-code/install.ps1 | iex'],
     ['executor_outdated', '.etr-update-command', 'kimi upgrade'],
   ] as const)('copies the recovery command for %s', async (failure, selector, command) => {
     const writeText = vi.fn(async () => undefined);
@@ -295,6 +296,21 @@ describe('HostsPanel', () => {
     host.querySelector<HTMLButtonElement>('.re-row-failure .re-row-edit')!.click();
     await nextTick();
     expect(host.querySelector('.settings-subpage-title')?.textContent).toContain('devbox');
+  });
+
+  it('points to the remote daemon key when IPC authentication fails', async () => {
+    mountPanel({
+      hosts: [sshHost('devbox', {
+        status: 'disconnected',
+        connectError: 'Windows IPC authentication failed',
+        connectFailure: 'remote_ipc_auth_failed',
+      })],
+    });
+    await flush();
+    await expandFailure();
+    expect(host.querySelector('.re-row-details-text')?.textContent).toContain('daemon authentication failed');
+    expect(host.querySelector('.etr-hint')?.textContent).toContain('server/ipc.key');
+    expect(host.querySelector('.re-row-reconnect')).not.toBeNull();
   });
 
   it('copies the update command inline from the expanded card without reconnecting', async () => {

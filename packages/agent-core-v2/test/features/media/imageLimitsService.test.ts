@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { IMAGE_SECTION } from '#/agent/media/configSection';
-import { MAX_IMAGE_EDGE_PX, READ_IMAGE_BYTE_BUDGET } from '#/agent/media/image-compress';
-import { ImageLimitsService } from '#/agent/media/imageLimitsService';
+import { IMAGE_SECTION } from '#/features/media/configSection';
+import { MAX_IMAGE_EDGE_PX, READ_IMAGE_BYTE_BUDGET } from '#/features/media/image-compress';
+import { ImageLimitsService } from '#/features/media/imageLimitsService';
 
 import { stubConfigService } from '../../app/config/stubs';
 

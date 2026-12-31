@@ -1,7 +1,7 @@
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
-import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
+import type { ISessionMediaStore } from '#/features/media/sessionMediaStore';
 import type { AgentToolContext, AgentToolFields, NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
 import {
   failedToolReturn,
@@ -14,7 +14,7 @@ import {
   isDaemonFileUrl,
   parseDaemonFileUrl,
   type MediaDeliveryBudget,
-} from '#/agent/media/mediaRef';
+} from '#/features/media/mediaRef';
 import { attachmentFileSource, environmentFileSource, withAttachmentLocation, type FileReadSource } from '#/agent/tools/fileReadSource';
 
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
@@ -25,12 +25,12 @@ import {
   MEDIA_SNIFF_BYTES,
   detectFileType,
   sniffImageDimensions,
-} from '#/agent/media/file-type';
+} from '#/features/media/file-type';
 import {
   MAX_IMAGE_DECODE_BYTES,
   cropImageForModel,
   type ImageCropRegion,
-} from '#/agent/media/image-compress';
+} from '#/features/media/image-compress';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
 import { resolveRuledPath } from '#/agent/tools/ruledPath';
@@ -44,13 +44,6 @@ import {
   type ReadMediaFileInput,
 } from './read-media-file';
 import readMediaDescriptionHead from './read-media.md?raw';
-
-function buildDescription(): string {
-  return [
-    renderPrompt(readMediaDescriptionHead, { MAX_MEDIA_MEGABYTES }),
-    '- This tool supports image and video files.',
-  ].join('\n');
-}
 
 interface ImageDelivery {
   readonly kind: 'crop' | 'full';
@@ -128,7 +121,11 @@ export type ReadMediaFilePrepared = AgentToolPrepared & (
 export class ReadMediaFileTool implements NativeAgentTool<ReadMediaFileInput, ReadMediaFilePrepared> {
   declare readonly _serviceBrand: undefined;
   readonly name = READ_MEDIA_FILE_TOOL_NAME;
-  readonly description: string;
+  readonly descriptionVariables = { MAX_MEDIA_MEGABYTES };
+  readonly description = [
+    renderPrompt(readMediaDescriptionHead, this.descriptionVariables),
+    '- This tool supports image and video files.',
+  ].join('\n');
   readonly parameters: Record<string, unknown> = toInputJsonSchema(ReadMediaFileInputSchema);
   private readonly telemetry: ITelemetryService | undefined;
   constructor(
@@ -138,7 +135,6 @@ export class ReadMediaFileTool implements NativeAgentTool<ReadMediaFileInput, Re
     telemetry?: ITelemetryService,
     private readonly permissionRules?: Pick<IAgentPermissionRulesService, 'rules'>,
   ) {
-    this.description = buildDescription();
     this.telemetry = telemetry;
   }
 

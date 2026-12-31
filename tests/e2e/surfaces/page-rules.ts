@@ -121,6 +121,32 @@ function keptRows(before: readonly SampledRow[], after: readonly SampledRow[]): 
   });
 }
 
+/**
+ * How far a page of earlier messages moved the position of every message. Such a page loads only after the user scrolled
+ * up, puts all its messages above the ones on screen, and holds none that the conversation showed before.
+ */
+function loadedAbove({ last, members }: Conversation, after: PageSample): number {
+  if (last === undefined || after.following) return 0;
+  const by = after.size - last.size;
+  const kept = keptRows(last.rows, after.rows);
+  if (by < 2 || kept.length === 0 || kept.some(({ row, old }) => row.position !== old.position + by)) return 0;
+  const seen = [...members.values()].map(({ row }) => row);
+  const again = after.rows.some((row) => row.position <= by && seen.some(({ key, kind, text }) => key === row.key || (kind === 'user' && row.kind === 'user' && text === row.text)));
+  return again ? 0 : by;
+}
+
+function moveKeys<Value>(map: Map<number, Value>, by: number): void {
+  const moved = [...map].map(([position, value]) => [position + by, value] as const);
+  map.clear();
+  for (const [position, value] of moved) map.set(position, value);
+}
+
+function moveNames<Value>(map: Map<string, Value>, kind: 'row' | 'user', by: number): void {
+  const moved = [...map].map(([name, value]) => [name.replace(new RegExp(`^${kind} (\\d+)$`), (_, position) => `${kind} ${Number(position) + by}`), value] as const);
+  map.clear();
+  for (const [name, value] of moved) map.set(name, value);
+}
+
 function pushedDown({ row, old }: { readonly row: SampledRow; readonly old: SampledRow }, before: readonly SampledRow[], after: readonly SampledRow[]): boolean {
   if (row.position <= old.position) return false;
   const above = before.find(({ position }) => position === old.position - 1);
@@ -574,6 +600,14 @@ export function pictureProblems(events: readonly PictureEvent[], peerArchives?: 
       state = begin(sample);
     }
     const current: Conversation = state;
+    const above = loadedAbove(current, sample);
+    if (above > 0) {
+      current.members = new Map([...current.members].map(([position, { row, finished }]) => [position + above, { row: { ...row, position: position + above }, finished }]));
+      moveKeys(current.workedAt, above);
+      moveNames(current.resting, 'user', above);
+      moveNames(areas, 'row', above);
+      if (current.unanswered !== undefined) current.unanswered = { ...current.unanswered, position: current.unanswered.position + above };
+    }
     const first = sample.rows[0]?.position ?? 0;
     const end = sample.rows.at(-1)?.position ?? 0;
     const missing = [...current.members.values()].filter(({ row }) => {

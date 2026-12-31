@@ -6,6 +6,7 @@ import type { TodoItem } from '@moonshot-ai/testkit/model';
 
 import type { Recording } from './replay';
 import type { ShutdownResult } from './desktop-shutdown';
+import type { ShownTurn } from './shown-turns';
 
 export const SURFACES = ['tui', 'acp', 'desktop', 'web'] as const;
 
@@ -253,7 +254,7 @@ export const VERBS = {
   addAttachment: { on: ['desktop', 'web'], absentBecause: NO_ATTACHMENT_LIST, checksInterface: false },
   removeAttachment: { on: ['desktop', 'web'], absentBecause: NO_ATTACHMENT_LIST, checksInterface: false },
   mentionBy: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
-  editQueued: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
+  editQueued: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: false },
   discardDraft: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
   interrupt: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
   openSessionList: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
@@ -271,7 +272,7 @@ export const VERBS = {
   sendSkillWithGoalArmed: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: false },
   steer: { on: SURFACES, checksInterface: false },
   steerImage: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_PASTES_FROM_THE_CLIPBOARD, checksInterface: false },
-  queueImage: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_PASTES_FROM_THE_CLIPBOARD, checksInterface: false },
+  queueImage: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: false },
   steerQueued: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: false },
   expectQueued: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: true },
   background: { on: ['tui', 'desktop', 'web'], absentBecause: NO_BACKGROUNDING_OVER_ACP, checksInterface: false },
@@ -1038,7 +1039,8 @@ interface VerbSignatures {
   expectTranscript(text: string, expectedCount?: 0 | 1): Promise<void>;
   exit(): Promise<void>;
   expectTerminalRestored(): Promise<void>;
-  openSession(title: string): Promise<void>;
+  /** With turns, also checks that the conversation shows exactly these, in this order; the terminal UI shows only the latest ten. */
+  openSession(title: string, turns?: readonly ShownTurn[]): Promise<void>;
   openBrokenSession(title: string, problem: string): Promise<void>;
   searchSession(query: string, title: string, open?: 'click' | 'keyboard', firstPrompt?: string): Promise<void>;
   reload(): Promise<void>;

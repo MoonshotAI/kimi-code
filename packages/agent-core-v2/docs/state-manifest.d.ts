@@ -74,9 +74,9 @@
 //     mcp.discoveryWritesReady                          src/features/mcp/agent/mcpService.ts
 //     mcp.failures                                      src/features/mcp/agent/mcpFailureOps.ts
 //     mcp.mcpToolsByServer                              src/features/mcp/agent/mcpService.ts
-//     media.budgetDropped                               src/agent/media/mediaResolverService.ts
-//     media.registeredKey                               src/agent/media/mediaToolsRegistrar.ts
-//     media.resolved                                    src/agent/media/mediaResolverService.ts
+//     media.budgetDropped                               src/features/media/mediaResolverService.ts
+//     media.registeredKey                               src/features/media/mediaToolsRegistrar.ts
+//     media.resolved                                    src/features/media/mediaResolverService.ts
 //     permissionMode                                    src/agent/permissionMode/permissionModeOps.ts
 //     permissionMode.configured                         src/agent/permissionMode/permissionModeOps.ts
 //     permissionMode.lastMode                           src/agent/permissionMode/injection/permissionModeInjection.ts
@@ -1104,82 +1104,6 @@ export interface AgentStateSnapshot {
     readonly messageCount: number;
     readonly historyHash: string;
   } | undefined;
-  // src/agent/media/mediaResolverService.ts
-  'media.budgetDropped': Set<string>;
-  'media.resolved': Map<string, /* ContentPart — packages/core/src/llm/message.ts */ /* TextPart — packages/core/src/llm/message.ts */ {
-    type: 'text';
-    text: string;
-    contentType?: string;
-    meta?: /* ContentPartMeta — packages/core/src/llm/message.ts */ {
-      readonly kind?: string;
-      [key: string]: unknown;
-    };
-    passthrough?: /* PassthroughFields — packages/core/src/llm/message.ts */ {
-      [key: string]: Record<string, unknown>;
-    };
-  } | /* ThinkPart — packages/core/src/llm/message.ts */ {
-    type: 'think';
-    think: string;
-    encrypted?: string;
-    redacted?: boolean;
-    detailsIndex?: number;
-    hidden?: boolean;
-    reasoningKey?: string;
-    contentType?: string;
-    meta?: /* ContentPartMeta — packages/core/src/llm/message.ts */ {
-      readonly kind?: string;
-      [key: string]: unknown;
-    };
-    passthrough?: /* PassthroughFields — packages/core/src/llm/message.ts */ {
-      [key: string]: Record<string, unknown>;
-    };
-  } | /* ImageURLPart — packages/core/src/llm/message.ts */ {
-    type: 'image_url';
-    imageUrl: {
-      url: string;
-      id?: string;
-      name?: string;
-    };
-    omitted?: 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported' | 'unavailable';
-    media?: /* MediaMetadata — packages/core/src/llm/media-metadata.ts */ {
-      readonly width?: number;
-      readonly height?: number;
-      readonly durationSeconds?: number;
-      readonly fps?: number;
-      readonly byteLength?: number;
-    };
-  } | /* AudioURLPart — packages/core/src/llm/message.ts */ {
-    type: 'audio_url';
-    audioUrl: {
-      url: string;
-      id?: string;
-    };
-    omitted?: 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported' | 'unavailable';
-    media?: /* MediaMetadata — packages/core/src/llm/media-metadata.ts */ {
-      readonly width?: number;
-      readonly height?: number;
-      readonly durationSeconds?: number;
-      readonly fps?: number;
-      readonly byteLength?: number;
-    };
-  } | /* VideoURLPart — packages/core/src/llm/message.ts */ {
-    type: 'video_url';
-    videoUrl: {
-      url: string;
-      id?: string;
-      name?: string;
-    };
-    omitted?: 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported' | 'unavailable';
-    media?: /* MediaMetadata — packages/core/src/llm/media-metadata.ts */ {
-      readonly width?: number;
-      readonly height?: number;
-      readonly durationSeconds?: number;
-      readonly fps?: number;
-      readonly byteLength?: number;
-    };
-  }>;
-  // src/agent/media/mediaToolsRegistrar.ts
-  'media.registeredKey': string | undefined;
   // src/agent/permissionMode/injection/permissionModeInjection.ts
   'permissionMode.lastMode': 'manual' | 'yolo' | 'auto' | undefined;
   // src/agent/permissionMode/permissionModeOps.ts
@@ -1317,6 +1241,82 @@ export interface AgentStateSnapshot {
   // src/features/mcp/agent/mcpService.ts
   'mcp.discoveryWritesReady': boolean;
   'mcp.mcpToolsByServer': Map<string, string[]>;
+  // src/features/media/mediaResolverService.ts
+  'media.budgetDropped': Set<string>;
+  'media.resolved': Map<string, /* ContentPart — packages/core/src/llm/message.ts */ /* TextPart — packages/core/src/llm/message.ts */ {
+    type: 'text';
+    text: string;
+    contentType?: string;
+    meta?: /* ContentPartMeta — packages/core/src/llm/message.ts */ {
+      readonly kind?: string;
+      [key: string]: unknown;
+    };
+    passthrough?: /* PassthroughFields — packages/core/src/llm/message.ts */ {
+      [key: string]: Record<string, unknown>;
+    };
+  } | /* ThinkPart — packages/core/src/llm/message.ts */ {
+    type: 'think';
+    think: string;
+    encrypted?: string;
+    redacted?: boolean;
+    detailsIndex?: number;
+    hidden?: boolean;
+    reasoningKey?: string;
+    contentType?: string;
+    meta?: /* ContentPartMeta — packages/core/src/llm/message.ts */ {
+      readonly kind?: string;
+      [key: string]: unknown;
+    };
+    passthrough?: /* PassthroughFields — packages/core/src/llm/message.ts */ {
+      [key: string]: Record<string, unknown>;
+    };
+  } | /* ImageURLPart — packages/core/src/llm/message.ts */ {
+    type: 'image_url';
+    imageUrl: {
+      url: string;
+      id?: string;
+      name?: string;
+    };
+    omitted?: 'unavailable' | 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported';
+    media?: /* MediaMetadata — packages/core/src/llm/media-metadata.ts */ {
+      readonly width?: number;
+      readonly height?: number;
+      readonly durationSeconds?: number;
+      readonly fps?: number;
+      readonly byteLength?: number;
+    };
+  } | /* AudioURLPart — packages/core/src/llm/message.ts */ {
+    type: 'audio_url';
+    audioUrl: {
+      url: string;
+      id?: string;
+    };
+    omitted?: 'unavailable' | 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported';
+    media?: /* MediaMetadata — packages/core/src/llm/media-metadata.ts */ {
+      readonly width?: number;
+      readonly height?: number;
+      readonly durationSeconds?: number;
+      readonly fps?: number;
+      readonly byteLength?: number;
+    };
+  } | /* VideoURLPart — packages/core/src/llm/message.ts */ {
+    type: 'video_url';
+    videoUrl: {
+      url: string;
+      id?: string;
+      name?: string;
+    };
+    omitted?: 'unavailable' | 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported';
+    media?: /* MediaMetadata — packages/core/src/llm/media-metadata.ts */ {
+      readonly width?: number;
+      readonly height?: number;
+      readonly durationSeconds?: number;
+      readonly fps?: number;
+      readonly byteLength?: number;
+    };
+  }>;
+  // src/features/media/mediaToolsRegistrar.ts
+  'media.registeredKey': string | undefined;
   // src/features/plan/injection/planModeInjection.ts
   'plan.wasActive': boolean;
   // src/features/plan/planOps.ts
