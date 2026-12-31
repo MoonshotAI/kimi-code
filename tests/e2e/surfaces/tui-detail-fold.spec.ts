@@ -58,6 +58,13 @@ test('keeps an unexpected continuation in the same reply block without taking in
   expect(entries).toEqual([{ from: 'user', text: 'Ready?' }, { from: 'model', text: 'Yes.\nLeave through the side door.' }]);
 });
 
+test('the mode marker and its notice are not a reply, but a reply can have the same words', () => {
+  const rows = [' ❯ Ready?', ' ● Yes.', '', ' ● Swarm activated', '   High usage: extra context.'];
+  expect(shownEntries(screenOf(rows, rows), saidIn(['Ready?', 'Yes.']))).toEqual([{ from: 'user', text: 'Ready?' }, { from: 'model', text: 'Yes.' }]);
+  const answer = [' ❯ What did it say?', ' ● Swarm activated'];
+  expect(shownEntries(screenOf(answer, answer), saidIn(['Swarm activated'])).at(-1)).toEqual({ from: 'model', text: 'Swarm activated' });
+});
+
 test('the terminal’s goal detail marker and elapsed time do not extend a reply', () => {
   const rows = [' ● Reported goal blocked', '   ◦ Goal blocked', ' ● ✓ Goal complete.', '   Worked 4 turns over 2s, using 122 tokens.'];
   expect(shownEntries(screenOf(rows, rows), () => false).map((entry) => entry.text)).toEqual(['Reported goal blocked', '✓ Goal complete.']);

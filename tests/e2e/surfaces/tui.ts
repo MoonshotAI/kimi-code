@@ -1896,7 +1896,7 @@ export function shownEntries(screen: Screen, said: Said, requests: readonly Pick
         if (text) entries.push({ from: 'model', text });
       }
     }
-    if (mark === DONE_MARK && !said(line) && (thought(line) || /^Goal (paused|resumed)( by the user\.)?$/.test(line) || line.startsWith('bash task started in background ('))) {
+    if (mark === DONE_MARK && !said(line) && (thought(line) || Object.values(SWARM_MARKERS).includes(line) || /^Goal (paused|resumed)( by the user\.)?$/.test(line) || line.startsWith('bash task started in background ('))) {
       open = undefined;
       continue;
     }
