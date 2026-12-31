@@ -620,7 +620,7 @@ function decode1xEntries(
       const turnId = openStep?.turnId ?? openTurn?.turnId ?? 0;
       const step = openStep?.step ?? openTurn?.step ?? 0;
       const stamp = time ?? currentEventTime;
-      context.push(message);
+      context.push({ ...message, content: [] } as typeof message);
       if (toolCallId !== undefined && wasPending && openStep !== undefined) {
         bufferOrEmit({
           type: 'tool.ended',
