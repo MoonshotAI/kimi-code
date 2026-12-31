@@ -364,7 +364,7 @@ function startedTask(text: string): string | undefined {
 // A live background command card follows the process to its end. Loading the
 // session replays the launch receipt. Require independent evidence of both.
 function backgroundTasks(requests: readonly TaskEvidence[]) {
-  const launches = new Map<string, string | null>();
+  const launches = new Map<string, { id: string; command: string } | null>();
   const outcomes = new Map<string, 'done' | 'failed'>();
   for (const { view, userTextsSinceReply } of requests) {
     for (const text of userTextsSinceReply) {
@@ -385,13 +385,18 @@ function backgroundTasks(requests: readonly TaskEvidence[]) {
       }
       const command = property(input, 'command');
       if (typeof command !== 'string' || property(input, 'run_in_background') !== true) continue;
-      const known = launches.get(command);
-      launches.set(command, known === undefined || known === id ? id : null);
+      // Later model requests repeat earlier receipts. Conflicting receipts prove no identity.
+      const known = launches.get(call.id);
+      if (known === undefined) launches.set(call.id, { id, command });
+      else if (known?.id !== id || known.command !== command) launches.set(call.id, null);
     }
   }
   return (tool: ToolView, live: boolean): string | undefined => {
-    const id = tool.command && launches.get(tool.command);
-    if (!id || !outcomes.has(id)) return undefined;
+    // Loading a conversation renumbers the turns but preserves the original call ID.
+    const callId = tool.id.replace(/^(?:replayed:)?\d+:/, '');
+    const launch = launches.get(callId);
+    if (!launch || launch.command !== tool.command || !outcomes.has(launch.id)) return undefined;
+    const { id } = launch;
     if (live) return tool.status === outcomes.get(id) ? id : undefined;
     return tool.status === 'done' && startedTask(tool.shownText) === id ? id : undefined;
   };

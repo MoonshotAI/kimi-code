@@ -174,7 +174,7 @@ test('a background launch receipt belongs to one command and does not replace a 
     ] },
   }];
   const card = (status: string, text: string, rawInput = input, title = 'Bash') => ({
-    sessionUpdate: 'tool_call', toolCallId: 'call', kind: 'execute', title, rawInput, status,
+    sessionUpdate: 'tool_call', toolCallId: '0:launch', kind: 'execute', title, rawInput, status,
     content: [{ type: 'content', content: { type: 'text', text } }],
   });
   const live = card('failed', 'Route retired');
@@ -188,7 +188,7 @@ test('a background launch receipt belongs to one command and does not replace a 
     expect(seen.entries.map((entry) => entry.from)).toEqual(['user', expect.stringMatching(/^(task|tools)$/)]);
     editor.onLoad = (id) => {
       editor.notify(id, { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'question' } });
-      if (after) editor.notify(id, after);
+      if (after) editor.notify(id, { ...after, toolCallId: 'replayed:2:launch' });
     };
     await editor.driver.openSession('question');
     return reopenedProblem(seen, await editor.driver.shownConversation(undefined, requests));
@@ -201,6 +201,17 @@ test('a background launch receipt belongs to one command and does not replace a 
     expect(await check(live, launch, confirmed('south'))).toContain('the tools');
     expect(await check(card('completed', 'Finished.'), launch, confirmed('north'))).toBeDefined();
   }
+  const second = {
+    userTextsSinceReply: [notification('completed', 'south')],
+    view: { system: '', stream: true, tools: [], messages: [
+      { role: 'assistant' as const, text: '', parts: [], calls: [{ id: 'second', name: 'Bash', arguments: JSON.stringify(input) }] },
+      { role: 'tool' as const, text: 'task_id: south\nstatus: running', parts: [], calls: [], callId: 'second' },
+    ] },
+  };
+  const repeated = [second, ...evidence, second];
+  expect(await check(live, launch, repeated)).toBeUndefined();
+  expect(await check(live, card('completed', 'task_id: south\nstatus: running'), repeated)).toContain('background task');
+  expect(await check({ ...live, toolCallId: '0:second' }, launch, repeated)).toBeDefined();
   expect(await check(live, undefined)).toBeDefined();
   expect(await check(live, card('completed', 'task_id: south\nstatus: running'))).toBeDefined();
   expect(await check(live, card('completed', receipt, { ...input, command: 'watch south' }))).toBeDefined();
