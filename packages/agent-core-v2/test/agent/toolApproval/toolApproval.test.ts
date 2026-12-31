@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DisposableStore, toDisposable } from '#/_base/di/lifecycle';
 import { createServices } from '#/_base/di/test';
 import type { TestInstantiationService } from '#/_base/di/test';
+import { resetUnexpectedErrorHandler, setUnexpectedErrorHandler } from '#/_base/errors/unexpectedError';
 import { UserCancellationError } from '#/_base/utils/abort';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentPermissionPolicyService } from '#/agent/permissionPolicy/permissionPolicy';
@@ -15,6 +16,7 @@ import {
   IAgentPermissionRulesService,
   type PermissionApprovalResultRecord,
 } from '#/agent/permissionRules/permissionRules';
+import { PermissionRecordApprovalResult } from '#/agent/permissionRules/permissionRulesOps';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import {
@@ -120,6 +122,8 @@ describe('AgentToolApprovalService', () => {
           addRules: () => Promise.resolve(),
           recordApprovalResult: (record) => {
             recorded.push(record);
+            const scope = ix.get(IAgentScopeContext);
+            eventBus.publish(new PermissionRecordApprovalResult({ ...record, agentId: scope.agentId }), scope.agentContext);
           },
         });
         reg.defineInstance(ISessionContext, makeSessionContext({
@@ -137,7 +141,7 @@ describe('AgentToolApprovalService', () => {
           dispatch: async (event: Event2) => {
             eventBus.publish(event, ix.get(IAgentScopeContext).agentContext);
           },
-          onDidCommit: () => toDisposable(() => {}),
+          onDidCommit: eventBus.subscribe.bind(eventBus),
         } as unknown as IEventDispatcher;
         reg.defineInstance(IEventDispatcher, dispatcher);
         reg.definePartialInstance(IAgentPermissionPolicyService, {});
@@ -366,6 +370,45 @@ describe('AgentToolApprovalService', () => {
       expect(brokerId).toMatch(/^approval_/);
       expect(events.requested.mock.calls[0]![0]).toMatchObject({ id: brokerId });
       expect(events.resolved.mock.calls[0]![0]).toMatchObject({ id: brokerId });
+    });
+
+    it('keeps failed and unrelated reviews pending without writing a second session rule', async () => {
+      const error = new Error('Policy evaluation failed');
+      const unexpected = vi.fn();
+      setUnexpectedErrorHandler(unexpected);
+      disposables.add(toDisposable(resetUnexpectedErrorHandler));
+      ix.set(IAgentPermissionPolicyService, {
+        _serviceBrand: undefined,
+        evaluate: vi.fn<IAgentPermissionPolicyService['evaluate']>()
+          .mockRejectedValueOnce(error)
+          .mockResolvedValueOnce({
+            policyName: 'session-approval-history',
+            result: { kind: 'approve', sessionApprovalRule: 'Custom(previous)' },
+          })
+          .mockResolvedValueOnce({
+            policyName: 'session-approval-history',
+            result: { kind: 'approve', sessionApprovalRule: 'Custom(current)' },
+          }),
+      });
+      const svc = make();
+      const request = (rule: string) => svc.requestToolApproval(
+        makeContext('Custom', {}, { approvalRule: rule }), ask(), 'fallback-ask',
+      );
+      const first = request('Custom(current)');
+      const failed = request('Custom(failed)');
+      const previous = request('Custom(previous)');
+      const duplicate = request('Custom(current)');
+      const pending = () => interactions.findAll({ kind: 'approval', resolved: false });
+      const [grant, retry, unrelated] = pending();
+      interactions.respond(grant!.id, { decision: 'approved', scope: 'session' });
+      await Promise.all([first, duplicate]);
+
+      expect(unexpected).toHaveBeenCalledWith(error);
+      expect(pending()).toEqual([retry, unrelated]);
+      expect(recorded.map((record) => record.sessionApprovalRule)).toEqual(['Custom(current)', undefined]);
+      interactions.respond(retry!.id, { decision: 'rejected' });
+      interactions.respond(unrelated!.id, { decision: 'rejected' });
+      await Promise.all([failed, previous]);
     });
 
     it('records a session-scope approval rule when approved for session', async () => {

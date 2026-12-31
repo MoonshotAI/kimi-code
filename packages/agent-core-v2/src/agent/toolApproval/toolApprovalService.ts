@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { Service } from '#/_base/di/service';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { abortable, isUserCancellation } from '#/_base/utils/abort';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentPermissionPolicyService } from '#/agent/permissionPolicy/permissionPolicy';
@@ -68,7 +69,7 @@ export interface PermissionApprovalResolved extends PermissionApprovalResolvedPa
 export class AgentToolApprovalService extends Service implements IAgentToolApprovalService {
   declare readonly _serviceBrand: undefined;
 
-  private readonly waiting = new Map<string, PermissionPolicyContext>();
+  private readonly waiting = new Map<string, { context: PermissionPolicyContext; approvedByRule: boolean }>();
 
   constructor(
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
@@ -82,7 +83,7 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
   ) {
     super();
     this._register(dispatcher.onDidCommit(PermissionRecordApprovalResult, (record) => {
-      if (record.sessionApprovalRule !== undefined) void this.settleWaitingApprovals();
+      if (record.sessionApprovalRule !== undefined) void this.settleWaitingApprovals(record.sessionApprovalRule);
     }));
   }
 
@@ -184,7 +185,8 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
 
     let response: ApprovalResult;
     void this.dispatcher.dispatch(new PermissionApprovalRequested(approvalContext));
-    this.waiting.set(approvalRequest.id, context);
+    const pending = { context, approvedByRule: false };
+    if (result.allowSessionApproval !== false) this.waiting.set(approvalRequest.id, pending);
     try {
       response = await abortable(
         interactions.request<typeof approvalRequest, ApprovalResult>({
@@ -215,7 +217,8 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
     }
 
     const sessionApprovalRule =
-      response.decision === 'approved' && response.scope === 'session'
+      response.decision === 'approved' && response.scope === 'session' &&
+      result.allowSessionApproval !== false && !pending.approvedByRule
         ? context.execution.approvalRule
         : undefined;
     void this.dispatcher.dispatch(
@@ -286,12 +289,20 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
     return message;
   }
 
-  private async settleWaitingApprovals(): Promise<void> {
-    for (const [id, context] of this.waiting) {
+  private async settleWaitingApprovals(rule: string): Promise<void> {
+    for (const [id, pending] of this.waiting) {
+      const { context } = pending;
       if (context.signal.aborted) continue;
-      const evaluation = await this.policyService.evaluate(context);
-      if (evaluation?.policyName !== 'session-approval-history') continue;
-      interactions.respond(id, { decision: 'approved', scope: 'session' } satisfies ApprovalResponse);
+      try {
+        const evaluation = await this.policyService.evaluate(context);
+        if (evaluation?.result.kind !== 'approve' || evaluation.result.sessionApprovalRule !== rule) continue;
+        if (context.signal.aborted || !this.waiting.has(id)) continue;
+        if (interactions.respond(id, { decision: 'approved', scope: 'session' } satisfies ApprovalResponse)) {
+          pending.approvedByRule = true;
+        }
+      } catch (error) {
+        onUnexpectedError(error);
+      }
     }
   }
 

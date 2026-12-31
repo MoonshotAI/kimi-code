@@ -13450,6 +13450,31 @@ enabled = false
     (driver as any).hideHelpPanel();
   });
 
+  it('notifies only for approvals still open after the session decision', async () => {
+    const { driver, session } = await makeDriver();
+    driver.state.appState.notifications = { enabled: true, condition: 'always' };
+    const ask = vi.mocked(session.setApprovalHandler).mock.calls[0]![0] as (request: ApprovalRequest) => Promise<ApprovalResponse>;
+    const request = {
+      toolName: 'Bash', action: 'Run command', display: { kind: 'command', command: 'pnpm test' },
+    } as const;
+    const withdrawal = new AbortController();
+    const first = ask({ ...request, toolCallId: 'first' });
+    const duplicate = ask({ ...request, toolCallId: 'duplicate', signal: withdrawal.signal });
+    const other = ask({ ...request, toolCallId: 'other', display: { kind: 'command', command: 'pnpm build' } });
+    const keys = driver.state.terminalState.notificationKeys;
+    await vi.waitFor(() => expect(keys.has('approval:first')).toBe(true));
+    (driver.state.editorContainer.children[0] as ApprovalPanelComponent).handleInput('2');
+    const response = await first;
+    expect(response).toMatchObject({ decision: 'approved', scope: 'session' });
+    withdrawal.abort(response);
+    await expect(duplicate).resolves.toEqual(response);
+    await vi.waitFor(() => expect(keys.has('approval:other')).toBe(true));
+    expect(keys.has('approval:duplicate')).toBe(false);
+    (driver.state.editorContainer.children[0] as ApprovalPanelComponent).handleInput('1');
+    await expect(other).resolves.toMatchObject({ decision: 'approved' });
+    expect(driver.state.livePane.pendingApproval).toBeNull();
+  });
+
   it('settles an approval when another panel replaces it', async () => {
     const { driver } = await makeDriver();
     const approvalResult = vi.fn();

@@ -243,7 +243,7 @@ export class SessionEventWiring {
         agentId: payload.agentId ?? interactionAgentId(interaction) ?? MAIN_AGENT_ID,
         signal: withdrawal.signal,
       });
-      interactions.respond(interaction.id, response);
+      if (this.approvalWithdrawals.delete(interaction.id)) interactions.respond(interaction.id, response);
     } catch {}
   }
 

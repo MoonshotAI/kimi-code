@@ -1272,6 +1272,7 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
         {
           kind: 'ask',
           reviewable: 'never',
+          allowSessionApproval: false,
           resolveApproval: (approval) => {
             if (approval.decision !== 'approved') return undefined;
             const mode = toGoalStartReviewPermissionMode(approval.selectedLabel);

@@ -19,6 +19,7 @@ export abstract class ReverseRpcController<TPayload, TResponse> {
   }
 
   show(payload: TPayload, signal?: AbortSignal): Promise<TResponse> {
+    if (signal?.aborted) return Promise.resolve(signal.reason as TResponse);
     return new Promise<TResponse>((resolve) => {
       const entry: Pending<TPayload, TResponse> = { payload, resolve };
       signal?.addEventListener('abort', () => {

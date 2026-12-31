@@ -57,6 +57,16 @@ describe('ReverseRpcController', () => {
     expect(hidePanel).toHaveBeenCalledTimes(1);
   });
 
+  it('does not open a panel when the request was withdrawn before delivery', async () => {
+    const controller = new TestController();
+    const showPanel = vi.fn();
+    controller.setUIHooks({ showPanel, hidePanel: vi.fn() });
+
+    await expect(controller.show('first', AbortSignal.abort('answered'))).resolves.toBe('answered');
+    expect(showPanel).not.toHaveBeenCalled();
+    expect(controller.hasPending()).toBe(false);
+  });
+
   it('withdraws a request that was answered elsewhere, whether it is shown or queued', async () => {
     const controller = new TestController();
     const showPanel = vi.fn();

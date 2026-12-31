@@ -2,4 +2,4 @@
 "@moonshot-ai/agent-core-v2": patch
 ---
 
-Re-check pending approvals of the same agent against the permission rules when a session approval is recorded, and approve the ones the new rule covers.
+Recheck pending tool calls against the new session rule for the same agent, match Bash commands literally, and keep plan and goal reviews separate.

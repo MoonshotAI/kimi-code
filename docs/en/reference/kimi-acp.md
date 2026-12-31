@@ -100,6 +100,8 @@ Sessions created or restored with Plan mode active report Plan in both mode pick
 | `elicitation/create` | Yes | Ask-user questions go through the native form when the client advertises `elicitation.form`. Each question `q<n>` is followed by an optional text field `q<n>_other` for an answer of the user's own; typed text replaces the chosen option of a single-choice question and is added to the chosen options of a multiple-choice one, and an empty form dismisses the questions. Without form support, or when the form request fails, the questions are asked one after the other through `session/request_permission`, which offers only the listed options and takes one choice per question; skipping a question moves on to the next, and cancelling one dismisses them all |
 | `elicitation/complete` | No | |
 
+When a session approval covers a pending tool request, Kimi Code sends `$/cancel_request` so the editor can dismiss that request. If you stop the turn, the editor still needs to answer pending permission requests with `cancelled`.
+
 If the editor returns an error or an unrecognized option during tool approval, Kimi Code reports an approval failure. It skips the tool and saves no session permission. The [PermissionResult hook](../customization/hooks.md) receives `decision: "error"`. If plan approval fails, the turn ends and Plan mode stays active.
 
 ### Extension methods
