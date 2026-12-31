@@ -710,6 +710,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().compact(instruction, reported);
   }
 
+  selectSummaryText(paragraph: string): Promise<void> {
+    return this.window().selectSummaryText(paragraph);
+  }
+
   openSession(title: string, turns?: readonly ShownTurn[]): Promise<void> {
     return this.window().openSession(title, turns);
   }
