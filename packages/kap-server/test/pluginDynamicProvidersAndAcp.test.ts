@@ -1297,17 +1297,22 @@ export async function runHarnessTurn(turnReq, ctx, control) {
     );
     expect(approveRes.code).toBe(0);
 
-    const waitQ = await apiJson<{
-      pending_interactions: Array<{
-        interaction_id: string;
-        kind: string;
-        questions?: Array<{ id: string; options: Array<{ id: string; label: string }> }>;
-        request?: { questions?: Array<{ id: string; options: Array<{ id: string; label: string }> }> };
-      }>;
-    }>('POST', `/api/v1/sessions/${sessionId}:wait`, { timeout_ms: 15_000 });
-    expect(waitQ.code).toBe(0);
-    const qInteraction = waitQ.data.pending_interactions.find((i) => i.kind === 'question');
-    expect(qInteraction).toBeDefined();
+    const qInteraction = await until(
+      'backend turn raises question interaction',
+      async () => {
+        const waitQ = await apiJson<{
+          pending_interactions: Array<{
+            interaction_id: string;
+            kind: string;
+            questions?: Array<{ id: string; options: Array<{ id: string; label: string }> }>;
+            request?: { questions?: Array<{ id: string; options: Array<{ id: string; label: string }> }> };
+          }>;
+        }>('POST', `/api/v1/sessions/${sessionId}:wait`, { timeout_ms: 3_000 });
+        if (waitQ.code !== 0) return undefined;
+        return waitQ.data.pending_interactions.find((i) => i.kind === 'question');
+      },
+      { timeoutMs: 10_000, intervalMs: 50 },
+    );
     const qFirst = (qInteraction?.questions ?? qInteraction?.request?.questions)?.[0];
     expect(qFirst).toBeDefined();
     const deepOpt = qFirst!.options.find((o) => o.label === 'Deep') ?? qFirst!.options[1]!;
