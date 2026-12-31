@@ -463,6 +463,10 @@ const {
   closePluginPage,
 } = useUiPlugins();
 
+function bindHostIframe(pluginId: string, el: unknown): void {
+  registerHostIframeWindow(pluginId, el instanceof HTMLIFrameElement ? el.contentWindow : null);
+}
+
 type PendingPluginInstallConfirm = PluginInstallConfirmationTarget & {
   requesterPluginId: string;
   requesterDisplayName: string;
@@ -2170,7 +2174,7 @@ function openPr(url: string): void {
     <iframe
       v-for="frame in hostFrames"
       :key="frame.bootKey"
-      :ref="(el) => registerHostIframeWindow(frame.pluginId, el instanceof HTMLIFrameElement ? el.contentWindow : null)"
+      :ref="(el) => bindHostIframe(frame.pluginId, el)"
       hidden
       aria-hidden="true"
       style="display: none"
@@ -2178,7 +2182,7 @@ function openPr(url: string): void {
       :sandbox="frame.sandbox"
       :allow="frame.allow || undefined"
       :data-plugin-host-frame="frame.pluginId"
-      @load="registerHostIframeWindow(frame.pluginId, ($event.currentTarget as HTMLIFrameElement)?.contentWindow ?? null)"
+      @load="bindHostIframe(frame.pluginId, $event.currentTarget)"
       @error="reportPluginSandboxCrash(frame.pluginId, 'Failed to load extension sandbox frame')"
     />
   </div>

@@ -2137,7 +2137,8 @@ export async function loadSandboxedPluginModule(options = {}) {
     typeof importMapEl.textContent === 'string' &&
     importMapEl.textContent.trim()
   ) {
-    return import('kimi-plugin-entry');
+    const entrySpecifier = ['kimi', 'plugin', 'entry'].join('-');
+    return import(entrySpecifier);
   }
   if (!bakedEntrySrc) {
     throw new Error('Plugin host HTML has no server-verified entry module');
