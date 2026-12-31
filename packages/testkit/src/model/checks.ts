@@ -14,6 +14,7 @@ export function messageFindings(messages: readonly ViewMessage[]): MessageFindin
   const problems: MessageFinding[] = [];
   const pendingCalls = new Set<string>();
   const answeredCalls = new Set<string>();
+  const earlierCalls = new Set<string>();
   messages.forEach((message, index) => {
     const where = `messages[${index}] (${message.role})`;
     if (message.role === 'user' && message.text.trim() === '' && message.parts.every((part) => part.type === 'text')) {
@@ -30,9 +31,12 @@ export function messageFindings(messages: readonly ViewMessage[]): MessageFindin
       const id = String(message.callId);
       if (message.callId !== undefined && pendingCalls.delete(message.callId)) answeredCalls.add(id);
       else if (answeredCalls.has(id)) problems.push({ problem: `${where} answers tool call ${id} again`, fault: { kind: 'repeated-result', ids: [id] } });
+      else if (earlierCalls.has(id)) problems.push({ problem: `${where} answers tool call ${id} again, after another message`, fault: { kind: 'late-result', ids: [id] } });
       else problems.push({ problem: `${where} answers unknown tool call ${id}`, fault: { kind: 'unknown-call', ids: [id] } });
-    } else if (pendingCalls.size > 0) {
-      problems.push({ problem: `${where} arrives before the results of tool calls ${[...pendingCalls].join(', ')}`, fault: { kind: 'missing-result', ids: [...pendingCalls] } });
+    } else {
+      for (const id of answeredCalls) earlierCalls.add(id);
+      answeredCalls.clear();
+      if (pendingCalls.size > 0) problems.push({ problem: `${where} arrives before the results of tool calls ${[...pendingCalls].join(', ')}`, fault: { kind: 'missing-result', ids: [...pendingCalls] } });
     }
     for (const toolCall of message.calls) {
       if (pendingCalls.has(toolCall.id)) problems.push({ problem: `${where} repeats pending tool call ID ${toolCall.id}` });

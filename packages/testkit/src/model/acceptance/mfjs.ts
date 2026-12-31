@@ -20,6 +20,8 @@ interface SchemaProblem {
 
 /** What Kimi says to the parameters of a function in the list of tools. */
 export function schemaRejections(where: string, schema: unknown): Rejection[] {
+  const wrong = notASchema(where, schema);
+  if (wrong !== undefined) return [wrong];
   const root = asRecord(schema);
   if (Object.keys(root).length === 0) return [];
   if (root['type'] !== 'object') {
@@ -40,9 +42,16 @@ export function schemaRejections(where: string, schema: unknown): Rejection[] {
 
 /** What the documentation has against the parameters of a function. Kimi accepts them in a message. */
 export function schemaProblems(where: string, schema: unknown): Rejection[] {
+  const wrong = notASchema(where, schema);
+  if (wrong !== undefined) return [wrong];
   if (Object.keys(asRecord(schema)).length === 0) return [];
   const root = asRecord(schema)['type'] === 'object' ? [] : [documented(where, 'root', `the root ${preview(schema)} is not an object schema`)];
   return [...root, ...problemsOf(schema).map(({ path, problem }) => documented(where, path, problem))];
+}
+
+function notASchema(where: string, schema: unknown): Rejection | undefined {
+  if (schema === null || (typeof schema === 'object' && !Array.isArray(schema))) return undefined;
+  return rejection(`${where} has the parameters ${preview(schema)}, which are no schema, and Kimi rejects them`, 'Invalid request Error');
 }
 
 function documented(where: string, path: string, problem: string): Rejection {
@@ -95,22 +104,37 @@ function nodeProblems(node: Json, at: readonly string[], root: unknown): SchemaP
 
 function isDefined(reference: string, root: unknown): boolean {
   let node = root;
-  for (const step of decodeURIComponent(reference).slice(2).split('/')) {
-    const key = step.replaceAll('~1', '/').replaceAll('~0', '~');
+  for (const step of reference.slice(2).split('/')) {
+    const key = decoded(step).replaceAll('~1', '/').replaceAll('~0', '~');
     if (typeof node !== 'object' || node === null || !Object.hasOwn(node, key)) return false;
     node = (node as Json)[key];
   }
   return true;
 }
 
+function decoded(step: string): string {
+  try {
+    return decodeURIComponent(step);
+  } catch {
+    return step;
+  }
+}
+
+/** The documentation allows strings and numbers. Kimi also accepts the other values with their own type, and the product sends them that way. */
 function enumProblems(values: readonly unknown[], type: unknown): string[] {
   const kinds = new Set(values.map(enumKind));
+  if (typeof type === 'string' && values.every((value) => jsonType(value) === type)) return [];
   if (kinds.has('other')) return [`enum ${preview(values)} holds a value that is neither a string nor a number`];
   if (kinds.size > 1) return [`enum ${preview(values)} mixes strings and numbers`];
   const [kind] = kinds;
   if (typeof type !== 'string' || kind === undefined) return [];
   const matches = kind === 'string' ? type === 'string' : type === 'number' || (type === 'integer' && values.every(Number.isInteger));
   return matches ? [] : [`enum ${preview(values)} does not match type ${JSON.stringify(type)}`];
+}
+
+function jsonType(value: unknown): string {
+  if (value === null) return 'null';
+  return Array.isArray(value) ? 'array' : typeof value;
 }
 
 function enumKind(value: unknown): 'string' | 'number' | 'other' {

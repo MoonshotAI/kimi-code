@@ -47,7 +47,8 @@ describe('Kimi requests', () => {
     ['a type array', kimiParameters({ type: ['string', 'null'] }), /parameters at properties\.value: type is the array \["string","null"\], which .+ does not allow, although Kimi accepts it$/],
     ['an enum without a type', kimiParameters({ enum: ['auto'] }), /parameters at properties\.value: enum \["auto"\] has no type, which Kimi rejects/],
     ['an enum that mixes strings and numbers', kimiParameters({ type: 'string', enum: ['auto', 0] }), /enum \["auto",0\] mixes strings and numbers/],
-    ['an enum holding a boolean', kimiParameters({ type: 'boolean', enum: [true] }), /holds a value that is neither a string nor a number/],
+    ['an enum holding a boolean next to a string', kimiParameters({ type: 'string', enum: ['auto', true] }), /holds a value that is neither a string nor a number/],
+    ['a list for the parameters', { tools: [chatTool('Probe', [])], messages: [USER] }, /has the parameters \[\], which are no schema, and Kimi rejects them$/],
     ['an enum that contradicts its type', kimiParameters({ type: 'object', enum: ['circle'] }), /enum \["circle"\] does not match type "object"/],
     ['a required name that properties does not define', kimiParameters({ type: 'string' }, { required: ['missing'] }), /required names "missing", which properties does not define/],
     ['a property whose schema is a boolean', kimiParameters({ anyOf: [{ type: 'object', properties: { evidence: true } }] }), /parameters at properties\.value\.anyOf\.properties: the schema of property "evidence" is true, not an object, which Kimi rejects/],
@@ -76,6 +77,7 @@ describe('Kimi requests', () => {
           properties: { a: { type: 'integer', enum: [1, 2] }, b: { type: 'string' } },
           anyOf: [{ required: ['a'] }, { type: 'string', anyOf: [{ minLength: 1 }] }],
         }),
+        chatTool('TypedEnums', { type: 'object', properties: { a: { type: 'boolean', enum: [true] }, b: { anyOf: [{ type: 'string', enum: ['auto'] }, { type: 'null', enum: [null] }] } } }),
         chatTool('Recursive', { type: 'object', properties: { child: { $ref: '#' } }, required: ['child'] }),
       ],
       messages: [

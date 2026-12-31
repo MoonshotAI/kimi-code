@@ -220,7 +220,10 @@ it('frees the lock when reading a taken-over session again fails', async () => {
     throw new Error('unreadable');
   });
   // The session is read again by the takeover itself when it was opened read-only, and by the next prompt otherwise.
-  await expect(b.takeOverLock().then(() => b.prompt('Third question.'))).rejects.toThrow('unreadable');
+  await expect(b.takeOverLock().then((taken) => {
+    expect(taken).toMatchObject({ status: 'accepted' });
+    return b.prompt('Third question.');
+  })).rejects.toThrow('unreadable');
   expect(model.requests('main')).toHaveLength(2);
   model.verify();
   expect(taken.length).toBeGreaterThan(0);

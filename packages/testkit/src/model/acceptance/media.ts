@@ -27,12 +27,20 @@ export function kimiImageRefusal(url: string): string | undefined {
   const head = DATA_URL.exec(url);
   if (head === null) return undefined;
   const base64 = url.slice(head[0].length);
-  const wrong = base64.replace(/=+$/, '').search(/[^A-Za-z0-9+/]/);
-  if (wrong !== -1) return `error, status code: 400, message: invalid base64 data: illegal base64 data at input byte ${wrong}`;
+  const wrong = illegalBase64At(base64);
+  if (wrong !== undefined) return `error, status code: 400, message: invalid base64 data: illegal base64 data at input byte ${wrong}`;
   if (imageTypeOf(base64) !== undefined) return undefined;
   const start = Buffer.from(base64.slice(0, 64), 'base64').toString('latin1');
-  if (start.startsWith('BM') || /^....ftyp(?:hei|hev|mif1)/s.test(start)) return undefined;
+  if (start.startsWith('BM') || /^....ftyp(?:hei|hev|mif1|msf1)/s.test(start)) return undefined;
   return `unsupported image format: ${BINARY.test(start) ? 'application/octet-stream' : 'text/plain; charset=utf-8'}`;
+}
+
+/** Line breaks are fine, missing padding is not. */
+function illegalBase64At(base64: string): number | undefined {
+  const at = base64.replace(/=+[\r\n]*$/, '').search(/[^A-Za-z0-9+/\r\n]/);
+  if (at !== -1) return at;
+  const odd = base64.replaceAll(/[\r\n]/g, '').length % 4;
+  return odd === 0 ? undefined : base64.length - odd;
 }
 
 export function inlineVideoSeconds(url: string): number | undefined {
