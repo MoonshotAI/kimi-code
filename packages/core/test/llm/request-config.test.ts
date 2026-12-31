@@ -322,11 +322,11 @@ describe('thinking request configuration', () => {
     expect(record(request.params)['reasoning_effort']).toBe('none');
   });
 
-  it('sends nothing for on without a thinking strategy', () => {
+  it('sends the default reasoning effort for on without a thinking strategy', () => {
     const request = openAIProtocol.encode(modelWith({
       model: { ...TEST_MODEL, thinking: { effort: 'on' } },
     }));
-    expect(record(request.params)['reasoning_effort']).toBeUndefined();
+    expect(record(request.params)['reasoning_effort']).toBe('medium');
     expect(record(request.params)['thinking']).toBeUndefined();
   });
 

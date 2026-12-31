@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { kimiOpenAIProtocol } from '#/llm/builtin/provider/kimi/protocol';
 import { openAIProtocol } from '#/llm/builtin/protocol/openai/index';
+import { openAIResponsesProtocol } from '#/llm/builtin/protocol/openai-responses/index';
 import { createAssistantMessage, stripPrefixBoundSignatures, type Message } from '#/llm/message';
 import type { LlmModelSpec, LlmRequestModel, ModelThinkingMetadata } from '#/llm/request';
 import {
@@ -124,7 +125,7 @@ describe('thinking protocol encoding', () => {
     });
   });
 
-  it('as an OpenAI user, I want reasoning_effort used only for concrete efforts without a custom strategy', () => {
+  it('as an OpenAI user, I want reasoning_effort used for concrete efforts and boolean on without a custom strategy', () => {
     const high = openAIProtocol.encode(testModule({
       model: requestModel({ effort: 'high' }),
     })).params;
@@ -134,8 +135,17 @@ describe('thinking protocol encoding', () => {
     const on = openAIProtocol.encode(testModule({
       model: requestModel({ effort: 'on' }),
     })).params;
-    expect(on).not.toHaveProperty('reasoning_effort');
+    expect(on).toMatchObject({ reasoning_effort: 'medium' });
     expect(on).not.toHaveProperty('thinking');
+
+    const onWithDefault = openAIProtocol.encode(testModule({
+      model: requestModel(
+        { effort: 'on' },
+        { adaptiveThinking: true, defaultEffort: 'high' },
+      ),
+    })).params;
+    expect(onWithDefault).toMatchObject({ reasoning_effort: 'high' });
+    expect(onWithDefault).not.toHaveProperty('thinking');
 
     const off = openAIProtocol.encode(testModule({
       model: requestModel(
@@ -144,6 +154,21 @@ describe('thinking protocol encoding', () => {
       ),
     })).params;
     expect(off).toMatchObject({ reasoning_effort: 'none' });
+  });
+
+  it('as an OpenAI Responses user, I want boolean on encoded as a reasoning effort', () => {
+    const on = openAIResponsesProtocol.encode(testModule({
+      model: requestModel({ effort: 'on' }),
+    })).params;
+    expect(on).toMatchObject({ reasoning: { effort: 'medium', summary: 'auto' } });
+
+    const onWithDefault = openAIResponsesProtocol.encode(testModule({
+      model: requestModel(
+        { effort: 'on' },
+        { adaptiveThinking: true, defaultEffort: 'high' },
+      ),
+    })).params;
+    expect(onWithDefault).toMatchObject({ reasoning: { effort: 'high', summary: 'auto' } });
   });
 
   it('as a user, I want history thinking preserved only when keep is all and thinking is enabled', () => {
