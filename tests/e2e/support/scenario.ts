@@ -18,6 +18,7 @@ import {
   latestRichCorpus,
   recipeOf,
   releasedCorpus,
+  EVERYDAY_TURNS,
   RELEASED_ANSWER,
   RELEASED_PROMPT,
   NEWER_RELEASE_SESSION_PROBLEM,
@@ -258,6 +259,7 @@ export interface ReleasedSession {
   readonly lastAnswer: string;
   readonly continuePrompt: string;
   readonly continueAnswer: string;
+  readonly turns: readonly { readonly prompt: string; readonly answer: string }[];
 }
 
 export interface NewerReleaseSession {
@@ -2578,6 +2580,7 @@ async function installReleasedSession(home: TestHome, version: true | string): P
   await installCorpus(corpus, home);
   const id = corpus.manifest.sessionId;
   const recipe = recipeOf(corpus);
+  const turns = recipe === 'everyday' ? EVERYDAY_TURNS : [];
   if (recipe === 'interactive-tools') {
     const stateFile = Object.keys(corpus.manifest.files).find((name) => name.startsWith('sessions/') && name.split('/').length === 4 && name.endsWith('/state.json'));
     if (stateFile === undefined) throw new Error(`Corpus ${corpus.version} has no session state.json`);
@@ -2588,13 +2591,15 @@ async function installReleasedSession(home: TestHome, version: true | string): P
       lastAnswer: TOOL_INTERACTIVE_LAST_ANSWER,
       continuePrompt: RICH_CONTINUE_PROMPT,
       continueAnswer: RICH_CONTINUE_ANSWER,
+      turns,
     };
   }
   return {
     id,
     title: recipe === 'rich' ? id : RELEASED_PROMPT,
-    lastAnswer: recipe === 'rich' ? RICH_FINAL_ANSWER : RELEASED_ANSWER,
+    lastAnswer: recipe === 'rich' ? RICH_FINAL_ANSWER : (turns.at(-1)?.answer ?? RELEASED_ANSWER),
     continuePrompt: RICH_CONTINUE_PROMPT,
     continueAnswer: RICH_CONTINUE_ANSWER,
+    turns,
   };
 }

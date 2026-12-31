@@ -1,0 +1,708 @@
+[
+  {
+    "turn_id": "t_22cb58aeb8b0",
+    "ordinal": 0,
+    "kind": "agent",
+    "status": "ended",
+    "turn_number": 0,
+    "started_at": "2026-12-31T09:17:39.553Z",
+    "steps": [
+      {
+        "index": 1,
+        "outcome": "completed",
+        "started_at": "2026-12-31T09:17:39.568Z",
+        "ended_at": "2026-12-31T09:17:39.598Z",
+        "finish_reason": "end_turn",
+        "usage": {
+          "input_other": 14172,
+          "output": 8,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      }
+    ],
+    "items": [
+      {
+        "type": "user_message",
+        "item_id": "prompt_a982dd8d-d17f-42e7-a1f8-3f8fc000920c",
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-31T09:17:39.553Z",
+        "prompt_ids": [
+          "prompt_a982dd8d-d17f-42e7-a1f8-3f8fc000920c"
+        ],
+        "placement": "opener",
+        "origin": {
+          "kind": "user"
+        },
+        "text": "Remember this greeting.",
+        "attachments": [],
+        "skills": []
+      },
+      {
+        "type": "assistant_message",
+        "item_id": "73bdfb5d-0e05-40da-86aa-8a61b02ce694:0",
+        "step_index": 1,
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-31T09:17:39.595Z",
+        "text": "Hello from the released writer.",
+        "debug": {
+          "finish_reason": "end_turn",
+          "usage": {
+            "input_other": 14172,
+            "output": 8,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 19,
+            "stream_ms": 0,
+            "request_build_ms": 2,
+            "server_first_token_ms": 17,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      }
+    ],
+    "usage": {
+      "input_other": 14172,
+      "output": 8,
+      "input_cache_read": 0,
+      "input_cache_creation": 0
+    },
+    "outcome": "completed",
+    "ended_at": "2026-12-31T09:17:39.599Z",
+    "duration_ms": 45,
+    "continuation": "none"
+  },
+  {
+    "turn_id": "t_431a967d4b53",
+    "ordinal": 1,
+    "kind": "agent",
+    "status": "ended",
+    "turn_number": 1,
+    "started_at": "2026-12-31T09:17:39.634Z",
+    "steps": [
+      {
+        "index": 1,
+        "outcome": "completed",
+        "started_at": "2026-12-31T09:17:39.638Z",
+        "ended_at": "2026-12-31T09:17:39.739Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 14205,
+          "output": 18,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      },
+      {
+        "index": 2,
+        "outcome": "completed",
+        "started_at": "2026-12-31T09:17:39.743Z",
+        "ended_at": "2026-12-31T09:17:39.754Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 14342,
+          "output": 20,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      },
+      {
+        "index": 3,
+        "outcome": "completed",
+        "started_at": "2026-12-31T09:17:39.758Z",
+        "ended_at": "2026-12-31T09:17:39.764Z",
+        "finish_reason": "end_turn",
+        "usage": {
+          "input_other": 14440,
+          "output": 5,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      }
+    ],
+    "items": [
+      {
+        "type": "user_message",
+        "item_id": "prompt_a95d3417-7b11-4921-8ead-f75b54db3210",
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-31T09:17:39.634Z",
+        "prompt_ids": [
+          "prompt_a95d3417-7b11-4921-8ead-f75b54db3210"
+        ],
+        "placement": "opener",
+        "origin": {
+          "kind": "user"
+        },
+        "text": "Write a note and check the workspace.",
+        "attachments": [],
+        "skills": []
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_1_0",
+        "step_index": 1,
+        "status": "ended",
+        "created_at": "2026-12-31T09:17:39.681Z",
+        "name": "Write",
+        "input": {
+          "path": "notes.txt",
+          "content": "first line\n"
+        },
+        "display": {
+          "kind": "file_io",
+          "operation": "write",
+          "path": "{{WORKSPACE}}/notes.txt",
+          "content": "first line\n"
+        },
+        "started_at": "2026-12-31T09:17:39.681Z",
+        "outcome": "completed",
+        "output": "Wrote 11 bytes to notes.txt",
+        "note": "<system>The change is applied; there is no need to Read the file back to check it.</system>",
+        "ended_at": "2026-12-31T09:17:39.690Z"
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_1_1",
+        "step_index": 1,
+        "status": "ended",
+        "created_at": "2026-12-31T09:17:39.687Z",
+        "name": "Bash",
+        "input": {
+          "command": "ls"
+        },
+        "display": {
+          "kind": "command",
+          "command": "ls",
+          "cwd": "{{WORKSPACE}}",
+          "language": "bash"
+        },
+        "started_at": "2026-12-31T09:17:39.687Z",
+        "outcome": "completed",
+        "output": "notes.txt\n",
+        "ended_at": "2026-12-31T09:17:39.738Z",
+        "debug": {
+          "finish_reason": "tool_use",
+          "usage": {
+            "input_other": 14205,
+            "output": 18,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 7,
+            "stream_ms": 2,
+            "request_build_ms": 0,
+            "server_first_token_ms": 7,
+            "server_decode_ms": 1,
+            "client_consume_ms": 1,
+            "client_blocked_ms": 1
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_2_0",
+        "step_index": 2,
+        "status": "ended",
+        "created_at": "2026-12-31T09:17:39.750Z",
+        "name": "Edit",
+        "input": {
+          "path": "notes.txt",
+          "old_string": "first line",
+          "new_string": "edited line"
+        },
+        "display": {
+          "kind": "file_io",
+          "operation": "edit",
+          "path": "{{WORKSPACE}}/notes.txt",
+          "before": "first line",
+          "after": "edited line"
+        },
+        "started_at": "2026-12-31T09:17:39.750Z",
+        "outcome": "completed",
+        "output": "Replaced 1 occurrence in notes.txt",
+        "note": "<system>The change is applied; there is no need to Read the file back to check it.</system>",
+        "ended_at": "2026-12-31T09:17:39.754Z",
+        "debug": {
+          "finish_reason": "tool_use",
+          "usage": {
+            "input_other": 14342,
+            "output": 20,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 3,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      },
+      {
+        "type": "assistant_message",
+        "item_id": "db96cf3c-38ac-45ec-83b5-105bd03d1c87:0",
+        "step_index": 3,
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-31T09:17:39.763Z",
+        "text": "The note is written.",
+        "debug": {
+          "finish_reason": "end_turn",
+          "usage": {
+            "input_other": 14440,
+            "output": 5,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 3,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 3,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      }
+    ],
+    "usage": {
+      "input_other": 42987,
+      "output": 43,
+      "input_cache_read": 0,
+      "input_cache_creation": 0
+    },
+    "outcome": "completed",
+    "ended_at": "2026-12-31T09:17:39.764Z",
+    "duration_ms": 130,
+    "continuation": "none"
+  },
+  {
+    "turn_id": "t_f24f8e7c08e8",
+    "ordinal": 2,
+    "kind": "agent",
+    "status": "ended",
+    "turn_number": 3,
+    "started_at": "2026-12-31T09:17:39.936Z",
+    "steps": [
+      {
+        "index": 1,
+        "outcome": "completed",
+        "started_at": "2026-12-31T09:17:39.939Z",
+        "ended_at": "2026-12-31T09:17:39.943Z",
+        "finish_reason": "end_turn",
+        "usage": {
+          "input_other": 14556,
+          "output": 5,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      }
+    ],
+    "items": [
+      {
+        "type": "user_message",
+        "item_id": "msg_01MB5P81PYAXSBQ0SMTG7GGF4Q",
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-31T09:17:39.936Z",
+        "prompt_ids": [
+          "msg_01MB5P81PYAXSBQ0SMTG7GGF4Q"
+        ],
+        "placement": "opener",
+        "origin": {
+          "kind": "skill",
+          "name": "tidy-up",
+          "path": "{{WORKSPACE}}/.agents/skills/tidy-up/SKILL.md",
+          "args": "the whole note"
+        },
+        "text": "User activated the skill \"tidy-up\". Follow the loaded skill instructions.\n\n<skill-loaded name=\"tidy-up\" trigger=\"user-slash\" source=\"project\" dir=\"{{WORKSPACE}}/.agents/skills/tidy-up\" args=\"the whole note\">\nTidy up what the user names.\n\nARGUMENTS: the whole note\n</skill-loaded>",
+        "attachments": [],
+        "skills": []
+      },
+      {
+        "type": "assistant_message",
+        "item_id": "0c81dafc-8594-43dd-b14e-3edbb9d58762:0",
+        "step_index": 1,
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-31T09:17:39.943Z",
+        "text": "The note is tidy.",
+        "debug": {
+          "finish_reason": "end_turn",
+          "usage": {
+            "input_other": 14556,
+            "output": 5,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 2,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      }
+    ],
+    "usage": {
+      "input_other": 14556,
+      "output": 5,
+      "input_cache_read": 0,
+      "input_cache_creation": 0
+    },
+    "outcome": "completed",
+    "ended_at": "2026-12-31T09:17:39.944Z",
+    "duration_ms": 8,
+    "continuation": "none"
+  },
+  {
+    "turn_id": "t_62595c351714",
+    "ordinal": 3,
+    "kind": "agent",
+    "status": "ended",
+    "turn_number": 4,
+    "started_at": "2026-12-31T09:17:39.998Z",
+    "steps": [
+      {
+        "index": 1,
+        "outcome": "interrupted",
+        "started_at": "2026-12-31T09:17:40.001Z",
+        "ended_at": "2026-12-31T09:17:40.008Z",
+        "finish_reason": "interrupted",
+        "usage": {
+          "input_other": 14582,
+          "output": 30,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      }
+    ],
+    "items": [
+      {
+        "type": "user_message",
+        "item_id": "prompt_a73131d0-fc0f-4ea6-aef2-cfaeca5e8c1b",
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-31T09:17:39.998Z",
+        "prompt_ids": [
+          "prompt_a73131d0-fc0f-4ea6-aef2-cfaeca5e8c1b"
+        ],
+        "placement": "opener",
+        "origin": {
+          "kind": "user"
+        },
+        "text": "Ask something else instead.",
+        "attachments": [],
+        "skills": []
+      },
+      {
+        "type": "assistant_message",
+        "item_id": "d9cbaee2-a731-45d6-9420-6e38c0e602dd:0",
+        "step_index": 1,
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-31T09:17:40.005Z",
+        "text": "Here is half of the other answer.",
+        "debug": {
+          "finish_reason": "interrupted",
+          "usage": {
+            "input_other": 14582,
+            "output": 30,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 3,
+            "stream_ms": 3,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 3,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 3
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      }
+    ],
+    "usage": {
+      "input_other": 14582,
+      "output": 30,
+      "input_cache_read": 0,
+      "input_cache_creation": 0
+    },
+    "outcome": "completed",
+    "ended_at": "2026-12-31T09:17:40.008Z",
+    "duration_ms": 10,
+    "continuation": "turn"
+  },
+  {
+    "turn_id": "t_43d9d00abc34",
+    "ordinal": 4,
+    "kind": "agent",
+    "status": "ended",
+    "turn_number": 5,
+    "started_at": "2026-12-31T09:17:40.009Z",
+    "steps": [
+      {
+        "index": 1,
+        "outcome": "completed",
+        "started_at": "2026-12-31T09:17:40.012Z",
+        "ended_at": "2026-12-31T09:17:40.017Z",
+        "finish_reason": "end_turn",
+        "usage": {
+          "input_other": 14611,
+          "output": 7,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      }
+    ],
+    "items": [
+      {
+        "type": "user_message",
+        "item_id": "msg_01MB5P81S6DXPN8K4FARCQWNJT",
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-31T09:17:40.009Z",
+        "prompt_ids": [
+          "msg_01MB5P81S6DXPN8K4FARCQWNJT"
+        ],
+        "placement": "opener",
+        "origin": {
+          "kind": "user"
+        },
+        "text": "Make it shorter.",
+        "attachments": [],
+        "skills": []
+      },
+      {
+        "type": "assistant_message",
+        "item_id": "c575138b-8e4d-44d3-b3f1-895446c86b39:0",
+        "step_index": 1,
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-31T09:17:40.016Z",
+        "text": "Here is the shorter answer.",
+        "debug": {
+          "finish_reason": "end_turn",
+          "usage": {
+            "input_other": 14611,
+            "output": 7,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 2,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      }
+    ],
+    "usage": {
+      "input_other": 14611,
+      "output": 7,
+      "input_cache_read": 0,
+      "input_cache_creation": 0
+    },
+    "outcome": "completed",
+    "ended_at": "2026-12-31T09:17:40.017Z",
+    "duration_ms": 8,
+    "continuation": "none"
+  },
+  {
+    "turn_id": "t_158b3495c2f1",
+    "ordinal": 5,
+    "kind": "agent",
+    "status": "ended",
+    "turn_number": 6,
+    "started_at": "2026-12-31T09:17:40.061Z",
+    "steps": [
+      {
+        "index": 1,
+        "outcome": "interrupted",
+        "started_at": "2026-12-31T09:17:40.064Z",
+        "ended_at": "2026-12-31T09:17:40.070Z",
+        "finish_reason": "interrupted",
+        "usage": {
+          "input_other": 14637,
+          "output": 23,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      }
+    ],
+    "items": [
+      {
+        "type": "user_message",
+        "item_id": "prompt_995e0ee4-29af-4c80-a58e-2dd696cbd439",
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-31T09:17:40.061Z",
+        "prompt_ids": [
+          "prompt_995e0ee4-29af-4c80-a58e-2dd696cbd439"
+        ],
+        "placement": "opener",
+        "origin": {
+          "kind": "user"
+        },
+        "text": "Tell me a long story.",
+        "attachments": [],
+        "skills": []
+      },
+      {
+        "type": "assistant_message",
+        "item_id": "87af16e4-3293-4d13-88ae-9b7bae20e283:0",
+        "step_index": 1,
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-31T09:17:40.067Z",
+        "text": "Once upon a time",
+        "debug": {
+          "finish_reason": "interrupted",
+          "usage": {
+            "input_other": 14637,
+            "output": 23,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 2,
+            "stream_ms": 2,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 2,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 2
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      }
+    ],
+    "usage": {
+      "input_other": 14637,
+      "output": 23,
+      "input_cache_read": 0,
+      "input_cache_creation": 0
+    },
+    "outcome": "interrupted",
+    "end_reason": "user_cancelled",
+    "ended_at": "2026-12-31T09:17:40.070Z",
+    "duration_ms": 9,
+    "continuation": "none"
+  },
+  {
+    "turn_id": "t_f259371403d1",
+    "ordinal": 6,
+    "kind": "agent",
+    "status": "ended",
+    "turn_number": 7,
+    "started_at": "2026-12-31T09:17:40.097Z",
+    "steps": [
+      {
+        "index": 1,
+        "outcome": "completed",
+        "started_at": "2026-12-31T09:17:40.100Z",
+        "ended_at": "2026-12-31T09:17:40.105Z",
+        "finish_reason": "end_turn",
+        "usage": {
+          "input_other": 14719,
+          "output": 4,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      }
+    ],
+    "items": [
+      {
+        "type": "user_message",
+        "item_id": "prompt_a0abb772-6791-42cd-ac90-612736f2e04d",
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-31T09:17:40.097Z",
+        "prompt_ids": [
+          "prompt_a0abb772-6791-42cd-ac90-612736f2e04d"
+        ],
+        "placement": "opener",
+        "origin": {
+          "kind": "user"
+        },
+        "text": "Say goodbye.",
+        "attachments": [],
+        "skills": []
+      },
+      {
+        "type": "assistant_message",
+        "item_id": "c4e1c1aa-71dc-4631-9a85-1b4629b80267:0",
+        "step_index": 1,
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-31T09:17:40.104Z",
+        "text": "Goodbye for now.",
+        "debug": {
+          "finish_reason": "end_turn",
+          "usage": {
+            "input_other": 14719,
+            "output": 4,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 3,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 3,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      }
+    ],
+    "usage": {
+      "input_other": 14719,
+      "output": 4,
+      "input_cache_read": 0,
+      "input_cache_creation": 0
+    },
+    "outcome": "completed",
+    "ended_at": "2026-12-31T09:17:40.105Z",
+    "duration_ms": 7,
+    "continuation": "none"
+  }
+]

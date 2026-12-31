@@ -228,6 +228,7 @@ const SHELL_OUTPUT_INDENT = '   ';
 const IMAGE_PLACEHOLDER = /^\[image #\d+ \(\d+×\d+\)\]$/;
 const UNDO_PICKER_TITLE = 'Select messages to undo';
 const UNDO_PICKER = 'Enter select · Esc cancel';
+const UNDO_PICKER_ROWS = 5;
 const UNDO_FAILED = 'Failed to undo:';
 const ACTIVITY = /^[\u{1F311}-\u{1F318}\u2800-\u28FF]/u;
 const READ_GROUP = /^Read(?:ing)? \d+ files?…?(?: · .*)?$/;
@@ -3356,15 +3357,16 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     const choices = (screen: Screen): readonly string[] => pickerRegion(screen, (line) => line.startsWith(UNDO_PICKER_TITLE)) ?? [];
     const pointer = (screen: Screen): string | undefined => choices(screen).find((line) => line.startsWith(PICKER_CURSOR));
     let current = await this.read();
-    if (!choices(current).some((line) => line.replace(PICKER_CURSOR, '') === prompt)) {
-      this.write(KEYS.escape);
-      await this.wait('the list of prompts to close', (screen) => (screen.input === 'editor' && !screen.text.includes(UNDO_PICKER) ? true : undefined));
-      throw this.failure(`undo() found no message ${JSON.stringify(prompt)} among the latest prompts the terminal UI can undo:\n${choices(current).join('\n')}`, current);
-    }
     while (pointer(current) !== `${PICKER_CURSOR}${prompt}`) {
       const from = pointer(current);
+      const prompts = choices(current).filter((line) => !line.includes(UNDO_PICKER));
+      if (!prompts.some((line) => line.replace(PICKER_CURSOR, '') === prompt) && prompts.length < UNDO_PICKER_ROWS) {
+        this.write(KEYS.escape);
+        await this.wait('the list of prompts to close', (screen) => (screen.input === 'editor' && !screen.text.includes(UNDO_PICKER) ? true : undefined));
+        throw this.failure(`undo() found no message ${JSON.stringify(prompt)} among the prompts the terminal UI can undo:\n${prompts.join('\n')}`, current);
+      }
       this.write(KEYS.up);
-      current = await this.wait('the list of prompts to move its cursor', (screen) => (pointer(screen) !== undefined && pointer(screen) !== from ? screen : undefined));
+      current = await this.wait(`the list of prompts to move its cursor up towards ${JSON.stringify(prompt)}`, (screen) => (pointer(screen) !== undefined && pointer(screen) !== from ? screen : undefined));
     }
   }
 

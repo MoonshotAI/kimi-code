@@ -51,6 +51,19 @@ selfTest('undo', {
         await expect(product.expectTranscript('The third answer.')).rejects.toThrow('did not find');
       },
     },
+    'withdraws from a prompt that is further back than the list of prompts shows at first': {
+      run: async ({ product, model }) => {
+        const questions = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh'];
+        model.script(...questions.map((question) => say(`The ${question} answer.`)));
+        for (const question of questions) {
+          await product.send(`Ask the ${question} question.`);
+          await product.waitIdle();
+        }
+        await product.undo('Ask the second question.');
+        await product.expectComposer('Ask the second question.');
+        await product.expectReply('The first answer.');
+      },
+    },
   },
   negative: {
     'fails without withdrawing anything for a prompt the conversation does not have': {

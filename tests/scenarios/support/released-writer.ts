@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { AFTER_UNDO_ANSWER, AFTER_UNDO_PROMPT, kimiCliEnv, kimiServiceStubs, startHttpFixture, RELEASED_ANSWER, RELEASED_PROMPT, RELEASED_WORKSPACE, RICH_FINAL_ANSWER, RICH_FIRST_PROMPT, solidPng, STEER_PROMPT, STEERED_ANSWER, TOOL_INTERACTIVE_APPROVAL_ANSWER, TOOL_INTERACTIVE_APPROVAL_PROMPT, TOOL_INTERACTIVE_FIRST_ANSWER, TOOL_INTERACTIVE_FIRST_PROMPT, TOOL_INTERACTIVE_LAST_ANSWER, TOOL_INTERACTIVE_LAST_PROMPT, TOOL_INTERACTIVE_MID_ANSWER, TOOL_INTERACTIVE_MID_PROMPT, TOOL_INTERACTIVE_PLAN_ANSWER, TOOL_INTERACTIVE_PLAN_PROMPT, TestProcess, TIMEOUTS, UNDONE_ANSWER, UNDONE_PROMPT, until, writeKimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import { AFTER_UNDO_ANSWER, AFTER_UNDO_PROMPT, EVERYDAY_LAST_ANSWER, EVERYDAY_LAST_PROMPT, EVERYDAY_NOTE_ANSWER, EVERYDAY_NOTE_PROMPT, EVERYDAY_SKILL, EVERYDAY_SKILL_ANSWER, EVERYDAY_SKILL_ARGUMENTS, EVERYDAY_STOPPED_ANSWER, EVERYDAY_STOPPED_PROMPT, kimiCliEnv, kimiServiceStubs, startHttpFixture, RELEASED_ANSWER, RELEASED_PROMPT, RELEASED_WORKSPACE, RICH_FINAL_ANSWER, RICH_FIRST_PROMPT, solidPng, STEER_PROMPT, STEERED_ANSWER, TOOL_INTERACTIVE_APPROVAL_ANSWER, TOOL_INTERACTIVE_APPROVAL_PROMPT, TOOL_INTERACTIVE_FIRST_ANSWER, TOOL_INTERACTIVE_FIRST_PROMPT, TOOL_INTERACTIVE_LAST_ANSWER, TOOL_INTERACTIVE_LAST_PROMPT, TOOL_INTERACTIVE_MID_ANSWER, TOOL_INTERACTIVE_MID_PROMPT, TOOL_INTERACTIVE_PLAN_ANSWER, TOOL_INTERACTIVE_PLAN_PROMPT, TestProcess, TIMEOUTS, UNDONE_ANSWER, UNDONE_PROMPT, until, writeKimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { KapProcess, type KapTurn } from '@moonshot-ai/testkit/kap';
 import { agent, askUserQuestion, batch, bash, call, edit, exitPlanMode, fakeModelConfig, glob, grep, held, httpError, read, say, skill, taskOutput, taskStop, todoList, updateGoal, write, writePlan, type FakeModel, type ModelRequest } from '@moonshot-ai/testkit/model';
 
@@ -236,6 +236,63 @@ export async function writeUndoAndSteerSession({ spec, entry, work, model, env }
   const types = await wireTypes(work, written);
   if (!types.includes('context.undo') || !types.includes('turn.steer')) throw new Error(`${spec} did not record the undo and the steer: ${types.join(', ')}`);
   return { session: written, workspace };
+}
+
+export async function writeEverydaySession({ spec, entry, work, model, env }: ReleasedWriterOptions): Promise<{ session: CapturedSession; workspace: string }> {
+  const workspace = join(work.root, RELEASED_WORKSPACE);
+  await prepareReleasedWriter(work, model, workspace);
+  await writeKimiConfig(work.dataDir, { ...fakeModelConfig(model, { type: 'openai' }), defaultPermissionMode: 'yolo', promptPrediction: { enabled: false } });
+  const skillDir = join(workspace, '.agents', 'skills', EVERYDAY_SKILL);
+  await mkdir(skillDir, { recursive: true });
+  await writeFile(join(skillDir, 'SKILL.md'), `---\nname: ${EVERYDAY_SKILL}\ndescription: Tidies a note.\n---\n\nTidy up what the user names.\n`);
+  model.script(
+    say(RELEASED_ANSWER),
+    batch(write({ path: 'notes.txt', content: 'first line\n' }), bash('ls')),
+    edit({ path: 'notes.txt', old_string: 'first line', new_string: 'edited line' }),
+    say(EVERYDAY_NOTE_ANSWER),
+    say(UNDONE_ANSWER),
+    say(EVERYDAY_SKILL_ANSWER),
+    held('half', say(AFTER_UNDO_ANSWER), 1),
+    say(STEERED_ANSWER),
+    held('story', say([EVERYDAY_STOPPED_ANSWER, ' there was a note.']), 1),
+    say(EVERYDAY_LAST_ANSWER),
+  );
+  const server = await KapProcess.start({ home: work, command: { entry }, env: { ...writerEnv(work), ...env } });
+  let id: string;
+  try {
+    ({ id } = await server.createSession({ cwd: workspace, title: RELEASED_PROMPT }));
+    const settle = async (outcome: string): Promise<void> => {
+      const settled = await server.waitIdle(id);
+      if (settled.last_turn_outcome !== outcome) throw new Error(`${spec} ended a turn with ${String(settled.last_turn_outcome)} instead of ${outcome}`);
+    };
+    const ask = async (text: string): Promise<void> => {
+      await server.prompt(id, text);
+      await settle('completed');
+    };
+    await ask(RELEASED_PROMPT);
+    await ask(EVERYDAY_NOTE_PROMPT);
+    await ask(UNDONE_PROMPT);
+    await server.undo(id, (await server.turns(id)).at(-1)!.turn_id);
+    await server.rest.post(`/api/v1/sessions/${id}/skills/${EVERYDAY_SKILL}:activate`, { args: EVERYDAY_SKILL_ARGUMENTS });
+    await settle('completed');
+    await server.prompt(id, AFTER_UNDO_PROMPT);
+    await model.hold('half').reached();
+    await server.steer(id, STEER_PROMPT);
+    model.hold('half').release();
+    await settle('completed');
+    await server.prompt(id, EVERYDAY_STOPPED_PROMPT);
+    await model.hold('story').reached();
+    await until(`${spec} shows the first words of the story`, async () => JSON.stringify(await server.turns(id)).includes(EVERYDAY_STOPPED_ANSWER));
+    await server.cancel(id);
+    await settle('interrupted');
+    model.hold('story').release();
+    await ask(EVERYDAY_LAST_PROMPT);
+    await server.rest.post(`/api/v1/sessions/${id}/profile`, { title: RELEASED_PROMPT });
+  } finally {
+    await server.close();
+  }
+  model.verify();
+  return { session: { workspaceKey: await onlyEntry(join(work.dataDir, 'sessions'), (name) => name.startsWith('wd_')), id }, workspace };
 }
 
 function lastBashTaskId(request: ModelRequest): string {
