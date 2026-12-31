@@ -327,7 +327,6 @@ export const VERBS = {
   listEditorTasks: { on: ['acp'], absentBecause: 'Only the editor receives the /tasks list as an ACP prompt reply.', checksInterface: true },
   expectTool: { on: SURFACES, checksInterface: true },
   expectReply: { on: SURFACES, checksInterface: true },
-  expectThinkingTime: { on: ['desktop', 'web'], absentBecause: { tui: 'The terminal UI times the thinking with its own clock while it streams and shows no time for it after a restart.', acp: 'ACP sends the text of the thinking without how long it took.' }, checksInterface: true },
   expectReplyPicture: { on: ['desktop', 'web'], absentBecause: 'The terminal UI prints the text of a reply without its pictures, and an ACP editor renders the reply itself.', checksInterface: true },
   expectNotice: { on: SURFACES, checksInterface: true },
   expectError: { on: SURFACES, checksInterface: true },
@@ -839,12 +838,6 @@ export interface Control<T> {
   readonly against: T;
 }
 
-export interface ThinkingTime {
-  readonly running?: boolean;
-  readonly atLeast: number;
-  readonly atMost?: number;
-}
-
 export type ComposerKey = 'left' | 'right' | 'up' | 'down' | 'backspace';
 
 export interface CaretExpectation {
@@ -948,7 +941,6 @@ interface VerbSignatures {
   listEditorTasks(expected: readonly EditorTask[]): Promise<void>;
   expectTool(expectation: ToolExpectation): Promise<void>;
   expectReply(text: string): Promise<void>;
-  expectThinkingTime(time: ThinkingTime): Promise<void>;
   expectReplyPicture(alt: string, color: PictureColor): Promise<void>;
   expectNotice(text: string): Promise<void>;
   expectError(text: string): Promise<void>;

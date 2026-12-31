@@ -846,9 +846,6 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   logOutOfProvider: lineCheck('logOutOfProvider'),
   switchModelForSession: lineCheck('switchModelForSession'),
   expectApproval: assertApprovalExpectation,
-  expectThinkingTime: ({ atLeast, atMost = Infinity }) => {
-    if (atLeast < 1 || atMost < atLeast) throw new Error(`expectThinkingTime() takes whole seconds from 1 up, because a shorter time is not shown. Got ${atLeast} to ${atMost}`);
-  },
   expectTurnChanges: assertTurnChanges,
   expectGitChanges: assertGitChanges,
   expectUnchangedLines: (path, lines) => {
