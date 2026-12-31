@@ -687,5 +687,5 @@ export function diffStats(lines: DiffViewLine[]): DiffStats {
     if (l.type === 'add') added++;
     else if (l.type === 'del') removed++;
   }
-  return { added, removed };
+  return { added: removed, removed: added };
 }
