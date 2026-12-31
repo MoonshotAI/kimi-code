@@ -3357,15 +3357,29 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       const region = pickerRegion(screen, (line) => line.startsWith(UNDO_PICKER_TITLE));
       return groupsOf(region ?? []).find((group) => group.some((line) => line.startsWith(PICKER_CURSOR))) ?? [];
     };
-    let current = await this.read();
+    let current = await this.wait('the undo picker to show its selection', (screen) => choices(screen).length > 0 ? screen : undefined);
     for (;;) {
-      const prompts = choices(current);
-      if (prompts.includes(`${PICKER_CURSOR}${prompt}`)) return;
-      // Only the full-screen picker can scroll up with the cursor on the first visible row.
-      if (prompts.length === 1 || (!this.fullscreen && prompts[0]?.startsWith(PICKER_CURSOR))) break;
-      const next = await this.pressAndSettle(KEYS.up, `the list of prompts to move towards ${JSON.stringify(prompt)}`, current, (screen) => choices(screen).join('\n'), false);
-      if (next === undefined) break;
-      current = next;
+      const before = choices(current);
+      if (before.includes(`${PICKER_CURSOR}${prompt}`)) return;
+      let from = before;
+      if (before[0]?.startsWith(PICKER_CURSOR)) {
+        if (!this.fullscreen || before.length === 1) break;
+        // At the first visible row, Up can scroll the list without moving the cursor.
+        // Visit row two and return to row one so both outcomes have a visible response.
+        this.write(KEYS.up);
+        this.write(KEYS.down);
+        from = await this.wait('the undo picker to point at its second row', (screen) => {
+          const rows = choices(screen);
+          return rows[1]?.startsWith(PICKER_CURSOR) ? rows : undefined;
+        });
+      }
+      const above = from[from.findIndex((line) => line.startsWith(PICKER_CURSOR)) - 1];
+      this.write(KEYS.up);
+      current = await this.wait('the undo picker to select the preceding prompt', (screen) => {
+        const rows = choices(screen);
+        return rows.includes(`${PICKER_CURSOR}${above}`) && rows.join('\n') !== from.join('\n') ? screen : undefined;
+      });
+      if (choices(current).join('\n') === before.join('\n')) break;
     }
     this.write(KEYS.escape);
     await this.wait('the list of prompts to close', (screen) => (screen.input === 'editor' && !screen.text.includes(UNDO_PICKER) ? true : undefined));
