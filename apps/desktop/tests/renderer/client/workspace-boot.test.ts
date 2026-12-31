@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { watch } from 'vue';
 import type { AppSession, KimiWebApi, ReadRequestOptions, SessionGroupsPage } from '../../../src/renderer/core/api';
-import { sessionUrl, STORAGE_KEYS, UI_PREFERENCE_KEYS, uiPreferences } from '../../../src/renderer/core/lib';
+import { sessionUrl, STORAGE_KEYS, UI_PREFERENCE_KEYS, uiPreferences, EFFORT_SWITCH_CONFIG_NAME, MODEL_SWITCH_CONFIRM_CONFIG_NAME } from '../../../src/renderer/core/lib';
 import { createWorkspaceBoot, type WorkspaceBootDeps, type UseWorkspaceBoot } from '../../../src/renderer/client/client/boot';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
@@ -19,6 +19,7 @@ import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import { warningsStore } from '../../../src/renderer/client/stores/warnings';
 import { workspacesStore } from '../../../src/renderer/client/stores/workspaces';
 import { useKimiEvents } from '../../../src/renderer/client/composables/useKimiEvents';
+import { useSessionViews } from '../../../src/renderer/client/composables/useSessionViews';
 import type { WorkspaceLoadTrace } from '../../../src/renderer/client/composables/useWorkspaceLoader';
 
 const workspaceLoader = vi.hoisted(() => ({
@@ -113,6 +114,7 @@ const api = {
   listSessions: vi.fn(),
   listWorkspaces: vi.fn(),
   getFsHome: vi.fn(),
+  getClientConfigs: vi.fn<KimiWebApi['getClientConfigs']>(),
 };
 const boots: UseWorkspaceBoot[] = [];
 const storage = new Map<string, string>();
@@ -179,10 +181,15 @@ beforeEach(() => {
   api.listSessions.mockReset().mockResolvedValue({ items: [], hasMore: false, nextPageToken: null });
   api.listWorkspaces.mockReset().mockResolvedValue([]);
   api.getFsHome.mockReset().mockResolvedValue({ home: '', recentRoots: [] });
+  api.getClientConfigs.mockReset().mockResolvedValue({});
+  modelSwitchConfirmStore().resetForTest();
+  effortSwitchStore().resetForTest();
 });
 
 afterEach(() => {
   for (const boot of boots.splice(0)) boot.cancel();
+  modelSwitchConfirmStore().resetForTest();
+  effortSwitchStore().resetForTest();
   sessionListStore().resetSessionList();
   setSessionListHooks(null);
   resetClientApi();
@@ -365,8 +372,7 @@ describe('workspace boot cloud prefetch', () => {
   function spyCloudReads() {
     return {
       catalog: vi.spyOn(modelsStore(), 'loadCatalogProviders').mockResolvedValue(),
-      modelSwitch: vi.spyOn(modelSwitchConfirmStore(), 'refresh').mockResolvedValue(),
-      effortSwitch: vi.spyOn(effortSwitchStore(), 'refresh').mockResolvedValue(),
+      clientConfigs: api.getClientConfigs,
     };
   }
 
@@ -386,13 +392,14 @@ describe('workspace boot cloud prefetch', () => {
       expect(boot.initialized.value).toBe(true);
       expect(idle.requestIdle).toHaveBeenCalledOnce();
       expect(reads.catalog).not.toHaveBeenCalled();
-      expect(reads.modelSwitch).not.toHaveBeenCalled();
-      expect(reads.effortSwitch).not.toHaveBeenCalled();
+      expect(reads.clientConfigs).not.toHaveBeenCalled();
 
       idle.flush();
       expect(reads.catalog).not.toHaveBeenCalled();
-      expect(reads.modelSwitch).toHaveBeenCalledExactlyOnceWith({ signal: expect.any(AbortSignal) });
-      expect(reads.effortSwitch).toHaveBeenCalledExactlyOnceWith({ signal: expect.any(AbortSignal) });
+      expect(reads.clientConfigs).toHaveBeenCalledExactlyOnceWith(
+        [MODEL_SWITCH_CONFIRM_CONFIG_NAME, EFFORT_SWITCH_CONFIG_NAME],
+        { signal: expect.any(AbortSignal) },
+      );
     } finally {
       idle.restore();
     }
@@ -408,8 +415,7 @@ describe('workspace boot cloud prefetch', () => {
       idle.flush();
 
       expect(reads.catalog).not.toHaveBeenCalled();
-      expect(reads.modelSwitch).not.toHaveBeenCalled();
-      expect(reads.effortSwitch).not.toHaveBeenCalled();
+      expect(reads.clientConfigs).not.toHaveBeenCalled();
     } finally {
       idle.restore();
     }
@@ -425,7 +431,7 @@ describe('workspace boot cloud prefetch', () => {
       idle.flush();
 
       expect(boot.initialized.value).toBe(false);
-      expect(reads.modelSwitch).not.toHaveBeenCalled();
+      expect(reads.clientConfigs).not.toHaveBeenCalled();
     } finally {
       idle.restore();
     }
@@ -576,12 +582,16 @@ describe('workspace boot cancellation', () => {
   });
 
   it.each([
-    { change: 'starts', listedBusy: [] as string[], busy: true },
-    { change: 'finishes', listedBusy: ['other'], busy: false },
-  ])('shows the current state and title of a session that $change a turn after the list was read', async ({ listedBusy, busy }) => {
+    { change: 'starts', listedBusy: [] as string[], busy: true, pendingInteraction: 'approval', expectedStatus: 'awaiting-approval' },
+    { change: 'finishes', listedBusy: ['other'], busy: false, pendingInteraction: 'none', expectedStatus: 'idle' },
+  ])('shows the current state and title of a session that $change a turn after the list was read', async ({
+    listedBusy, busy, pendingInteraction, expectedStatus,
+  }) => {
     const models = deferred<void>();
     api.listSessionGroups.mockResolvedValue(page(['recent', 'other'], listedBusy));
-    api.getSession.mockImplementation(async (id: string) => ({ ...session(id), title: 'renamed', busy, mainTurnActive: busy }));
+    api.getSession.mockImplementation(async (id: string) => ({
+      ...session(id), title: 'renamed', busy, mainTurnActive: busy, pendingInteraction,
+    }));
     const { boot, deps } = setup();
     deps.modelProvider.loadModels.mockReturnValueOnce(models.promise);
     const pending = boot.load();
@@ -593,6 +603,8 @@ describe('workspace boot cancellation', () => {
     await pending;
 
     await vi.waitFor(() => expect(sessionsStore().sessions.find((s) => s.id === 'other')).toMatchObject({ busy, mainTurnActive: busy, title: 'renamed' }));
+    const row = useSessionViews().workspaceGroups.value.flatMap((group) => group.sessions).find((s) => s.id === 'other');
+    expect(row?.status).toBe(expectedStatus);
     expect(api.getSession.mock.calls.map(([id]) => id)).toEqual(['other']);
   });
 

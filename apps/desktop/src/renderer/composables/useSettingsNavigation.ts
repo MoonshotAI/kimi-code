@@ -6,6 +6,7 @@ import type { ColorScheme, FontScale } from '../client/client';
 import { useAppDialogs, useIsMobile } from '../client/composables';
 import { authStore, configStore } from '../client/stores';
 import { useAppearance } from '../core/composables';
+import { browserFeatureDisabled, browserManualAllowed } from '../lib/browserPolicy';
 import { OpenShortcutSettingsKey } from '../lib/shortcutSettings';
 import { track } from '../lib/track';
 
@@ -37,7 +38,7 @@ export function useSettingsNavigation(host: SettingsNavigationHost) {
   });
 
   const settingsTab = computed(() => {
-    if (browserSettingsRequested.value) return 'browser';
+    if (browserSettingsRequested.value && !browserFeatureDisabled.value) return 'browser';
     return settingsShortcutAction.value ? 'shortcuts' : settingsInitialTab.value;
   });
   const settingsHighlight = computed(() =>
@@ -58,6 +59,7 @@ export function useSettingsNavigation(host: SettingsNavigationHost) {
   }
 
   function openBrowserSettings(section: BrowserSettingsSection): void {
+    if (browserFeatureDisabled.value) return;
     settingsInitialTab.value = undefined;
     browserSettingsRequested.value = true;
     settingsBrowserSection.value = section;
@@ -65,6 +67,7 @@ export function useSettingsNavigation(host: SettingsNavigationHost) {
   }
 
   async function openBrowserUrlFromSettings(url: string): Promise<void> {
+    if (!browserManualAllowed.value) return;
     closeSettings();
     await nextTick();
     await host.openBrowserUrl(url);

@@ -58,12 +58,12 @@
 
 ### 可配置内容清单
 
-受管目录下的 `config.toml` 与 `config.d/*.toml` 可以覆盖用户 `config.toml` 中的全部配置节。其中 33 个已注册配置节会经过严格的 schema 校验，写错类型或字段会直接阻断启动：
+受管目录下的 `config.toml` 与 `config.d/*.toml` 可以覆盖用户 `config.toml` 中的全部配置节。其中 39 个已注册配置节会经过严格的 schema 校验，写错类型或字段会直接阻断启动：
 
 | 分类 | 配置节 / 顶层字段 | 说明 |
 | --- | --- | --- |
-| 模型与供应商 | `default_model`、`[providers]`、`[models]`、`[model_catalog]`、`[thinking]`、`[secondary_model]` | 钉住默认模型、定义企业网关供应商与模型别名、设置 Thinking 档位与 subagent 模型池 |
-| 权限与安全 | `default_permission_mode`、`default_plan_mode`、`[permission]`、`[tools]`、`[workspace]` | 钉住默认权限模式、初始 Plan 模式、权限规则与守卫开关（`dangerous_command_guard`、`sensitive_file_guard`）、全局工具开关、工作区信任要求 |
+| 模型与供应商 | `default_model`、`[providers]`、`[models]`、`[model_catalog]`、`[thinking]`、`[secondary_model]` | 钉住默认模型、定义企业网关供应商与模型别名、设置思考强度与 subagent 模型池 |
+| 权限与安全 | `default_permission_mode`、`default_plan_mode`、`[permission]`、`[tools]`、`[workspace]`、`[browser]` | 钉住默认权限模式、初始计划模式、权限规则与守卫开关（`dangerous_command_guard`、`sensitive_file_guard`）、全局工具开关、工作区信任要求、桌面端内置浏览器管控 |
 | 生命周期与扩展 | `[[hooks]]`、`extra_skill_dirs`、`extra_agent_dirs`、`merge_all_available_skills`、`builtin_product_skills`、`[hosts]`、`[experimental]` | 受管 hooks、额外 Skill / Agent 搜索目录、内置产品 Skills、远程主机声明、Beta / 实验功能开关 |
 | 循环与后台任务 | `[loop_control]`、`[task]`、`[background]`、`[subagent]`、`[swarm]`、`[cron]` | 单轮步数、重试与压缩阈值、后台任务保留与超时、subagent / swarm 超时、定时任务开关 |
 | MCP 与外部服务 | `[mcp]`、`[services]`、`[environments]` | MCP 全局超时与按需加载默认值、内置搜索 / 抓取服务端点、远程环境声明 |
@@ -105,6 +105,27 @@ update_channel = "stable"
 - **生效范围**：CLI（启动更新检查、后台安装、`kimi upgrade`）和 Desktop（打包最新版更新检查与强制升级弹窗）都通过标准配置接口读取合并后的最终值；Desktop 的 Canary 和 Preview 构建仍按各自构建版本行为处理。
 - **强制升级**：云端 `client_upgrade_policy` 可通过 `channels.stable.cli_min_version` / `channels.stable.desktop_min_version` 单独配置稳定渠道的最低版本；未配置时不回退到全局最低版本，即不触发强制升级。CLI 启动时先按上次取到的策略判断并在后台更新，新下发的最低版本从下一次启动开始生效；本机最近 7 天内没有从同一服务取到过策略时，会等待本次请求的结果。
 
+### 受管内置浏览器（`[browser]`，Desktop）
+
+管理员可以在受管 `config.toml` 或 `config.d/*.toml` 中设置 `[browser]`，统一管控桌面端内置浏览器：
+
+```toml
+[browser]
+mode = "agent_only"
+agent_control = true
+subagent_control = false
+```
+
+| 档位 / 字段 | 行为 |
+| --- | --- |
+| `mode = "enabled"` | 默认值，不改变现有行为 |
+| `mode = "agent_only"` | 禁止用户手动新建浏览器标签、在地址栏输入网址、点击链接 / 设置页 / 本地 HTML 在内置浏览器中打开页面；Agent 仍可调用浏览器工具，界面仅作为 Agent 操控的实时画面展示（地址栏与前进 / 后退 / 刷新按钮只读） |
+| `mode = "disabled"` | 内置浏览器完全下线：不创建浏览器视图或弹窗，隐藏手动入口与浏览器设置页，`mcp__desktop_browser__run` 不进入模型可见工具列表，且「历史会话曾用过浏览器」的豁免不再放行 |
+| `agent_control` / `subagent_control` | 可选布尔值；受管设置后优先于用户 `config.toml` 与桌面端 `ui-state.json` 中的用户偏好，设置页对应开关置灰且写回被拒绝 |
+
+- **立即收敛**：运行期受管文件热重载收紧档位时，不允许保留的浏览器视图会被立即销毁，子 Agent 的浏览器控制租约会被撤销。
+- **云上浏览器开关**：仅当识别为已登录 Kimi 企业工作区时，客户端才会通过 `POST /client_configs`（`name = "business_browser_settings"`，携带 OAuth Bearer token）请求 `{ "builtin_browser_enabled": boolean, "refresh_interval_hours"?: number }`，个人空间不发起该请求。客户端在启动时拉取一次，之后按 `refresh_interval_hours` 小时定时拉取（默认 24 小时，缺失、非法或拉取失败时均按 24 小时计）。仅当返回 `builtin_browser_enabled: false` 时内置浏览器按 `disabled` 下线；返回 `true`、HTTP 错误（如 400 / 404 / 500）、超时、离线或响应格式非法时均不关闭浏览器，也不做跨重启的禁用缓存。切换到个人空间或登出会立即清空云端状态；本地受管 `[browser]` 的优先级更高，绝不被云上下发放宽。
+
 ### 受管 hooks（`[[hooks]]`）
 
 受管 hooks 写在 `config.toml` 或 `config.d/*.toml` 的 `[[hooks]]` 数组表中，先于用户 `[[hooks]]` 和插件 hooks 执行，用户无法禁用。
@@ -121,7 +142,7 @@ update_channel = "stable"
 | 阶段 | 事件名 |
 | --- | --- |
 | 工具与审批 | `PreToolUse`、`PostToolUse`、`PostToolUseFailure`、`PermissionRequest`、`PermissionResult` |
-| 用户输入与轮次 | `UserPromptSubmit`、`UserPromptQueued`、`TurnStarted`、`Stop`、`StopFailure`、`Interrupt` |
+| 用户输入与回合 | `UserPromptSubmit`、`UserPromptQueued`、`TurnStarted`、`Stop`、`StopFailure`、`Interrupt` |
 | 会话与后台任务 | `SessionStart`、`SessionEnd`、`SessionHeartbeat`、`TaskStarted` |
 | Subagent 与压缩 | `SubagentStart`、`SubagentStop`、`PreCompact`、`PostCompact` |
 | 通知 | `Notification` |
@@ -315,7 +336,7 @@ MCP 来源优先级从低到高如下（同名 server 由高优先级来源接�
 
 | 能力 | 受管行为 |
 | --- | --- |
-| `systemPrompt` / `systemPromptPath` | 作为组织管控指令，按插件 ID 排序追加在 `AGENTS.md` 和 `rules/*.md` 之后（标题为 `## plugins/<id>`），与组织指令共用 64 KB 总上限；单个插件上限 32 KB，超限拒绝启动。不进入普通插件的「非特权参考数据」段落，请求期动态拼接，resume 时实时生效 |
+| `systemPrompt` / `systemPromptPath` | 作为组织管控指令，按插件 ID 排序追加在 `AGENTS.md` 和 `rules/*.md` 之后（标题为 `## plugins/<id>`），与组织指令共用 64 KB 总上限；单个插件上限 32 KB，超限拒绝启动。不进入普通插件的“非特权参考数据”段落，请求期动态拼接，resume 时实时生效 |
 | `hooks` | 紧随 `config.toml` 的 `[[hooks]]` 之后、用户 `[[hooks]]` 与用户插件 hooks 之前执行；`cwd` 和 `KIMI_PLUGIN_ROOT` 指向受管插件目录 |
 | `mcpServers` | 命名为 `plugin-<id>:<server>`，通过独立的 `managed-plugin` MCP 来源（优先级 `150`，高于 `caller(100)`、低于 `managed(200)`）进入会话启动基线；用户无法在其他来源覆盖或禁用，工作区未受信任时仍生效 |
 | `skills` | 沿用 `<pluginId>:<skill>` 命名空间，通过高优先级 `managed-plugin` 来源注册；若用户或项目 Skill 在 frontmatter 中声明相同的限定名，以受管插件为准 |
@@ -357,7 +378,7 @@ MCP 来源优先级从低到高如下（同名 server 由高优先级来源接�
 - **执行期硬兜底**：每次 LLM 请求前校验模型并拼接最新受管指令；权限评估链首强制执行受管规则；工具披露与执行前统一否决受管禁用工具；MCP 连接前仲裁强制过滤受管约束。
 
 ::: info 说明
-当前版本的能力边界：会话中的普通对话消息内容本身不做签名防篡改（与主流同类工具边界一致），管控保证的是系统指令、模型出口、工具集、权限红线、MCP 入口与受管插件由当前进程强制执行。产品本身不包含云端管控后台或 MDM 下发通道。
+当前版本的能力边界：会话中的普通对话消息内容本身不做签名防篡改（与主流同类工具边界一致），管控保证的是系统指令、模型出口、工具集、权限红线、MCP 入口与受管插件由当前进程强制执行。产品本身不包含 MDM 下发通道或独立的云端管控后台；已登录的企业工作区可通过 `/client_configs` 的 `business_browser_settings` 下发内置浏览器开关。
 :::
 
 ## 观测与排障
@@ -366,7 +387,7 @@ MCP 来源优先级从低到高如下（同名 server 由高优先级来源接�
 
 - **拦截报错**：所有运行期拒绝信息统一以 `Blocked by managed policy:` 开头，后接具体原因（如 `model is pinned to "ACME Final K2" (org-final-model)`——配置了 `display_name` 时同时展示显示名与配置别名，`tool "..." is disabled`）。
 - **配置来源检查**：通过 `config.inspect`（或 `GET /api/v1/config`）查看各配置节的 `managedValue`，区分哪些值来自受管层。
-- **诊断信息**：`GET /api/v1/config` 响应的 `warnings` 字段返回当前生效的诊断（含因不信任被跳过的文件、`policy.toml` 被忽略的未知字段）；Desktop App 与 Web 在启动及热重载时会在右下角弹出「配置告警 / Configuration warning」提示卡片（同一诊断去重展示，消失后再次出现会重新提醒）。TUI 在对话区显示对应告警，CLI `-p` 输出到 stderr。`ManagedPolicyService` 另暴露 `loadedFiles`、`skippedFiles`、`pinnedKeys` 和 `diagnostics`。
+- **诊断信息**：`GET /api/v1/config` 响应的 `warnings` 字段返回当前生效的诊断（含因不信任被跳过的文件、`policy.toml` 被忽略的未知字段）；Desktop App 与 Web 在启动及热重载时会在右下角弹出“配置告警 / Configuration warning”提示卡片（同一诊断去重展示，消失后再次出现会重新提醒）。TUI 在对话区显示对应告警，CLI `-p` 输出到 stderr。`ManagedPolicyService` 另暴露 `loadedFiles`、`skippedFiles`、`pinnedKeys` 和 `diagnostics`。
 
 ## 测试配置包
 

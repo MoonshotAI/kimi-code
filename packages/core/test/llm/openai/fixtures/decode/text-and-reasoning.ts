@@ -91,3 +91,15 @@ export const emptyReasoningAlias = {
     ],
   },
 } satisfies OpenAIDecodeFixture;
+
+export const reasoningContentOnly = {
+  name: 'reasoning-content-only',
+  chunks: [{ choices: [{ delta: { reasoning_content: 'reason', content: 'Hello' } }] }],
+  expected: [
+    { type: 'part', part: { type: 'think', think: 'reason', reasoningKey: 'reasoning_content' } },
+    { type: 'part', part: { type: 'text', text: 'Hello' } },
+  ],
+  replay: {
+    response: { choices: [{ message: { reasoning_content: 'reason', content: 'Hello' } }] },
+  },
+} satisfies OpenAIDecodeFixture;

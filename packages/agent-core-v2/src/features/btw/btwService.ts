@@ -3,10 +3,10 @@ import { IAgentReminderService } from '#/features/reminder/reminderService';
 import {
   denyToolExecution,
   IAgentToolApprovalService,
-} from '#/agent/toolApproval/toolApproval';
+} from '#/features/permission/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { rejectToolCall } from '#/agent/toolExecutor/toolResult';
-import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { IAgentPermissionModeService } from '#/features/permission/agent/permissionMode/permissionMode';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { ErrorCodes, Error2 } from '#/errors';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';

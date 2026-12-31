@@ -330,7 +330,7 @@ it('scripts hear about compaction, and Stop waits until a compaction at the end 
 it('scripts hear which subagent did what, and which commands went to the background', async () => {
   await open([
     hook('SubagentStart', '', '^coder$'), hook('SubagentStart', `refuse('Never.');`, 'explore'), hook('SubagentStop', '', '^coder$'), hook('PreToolUse', 'process.exitCode = 1;'), hook('TaskStarted', '', 'process'), hook('TaskStarted', `refuse('Never.');`, 'question'),
-    hook('TurnStarted'), hook('Stop'), hook('StopFailure'), hook('UserPromptSubmit'),
+    hook('PostToolUse', '', '^Bash$'), hook('TurnStarted'), hook('Stop'), hook('StopFailure'), hook('UserPromptSubmit'),
   ]);
   model().script(
     subagent({ description: 'Check a', prompt: 'Check a.ts.' }), subagent({ description: 'Check b', prompt: 'Check b.ts.' }),
@@ -338,10 +338,10 @@ it('scripts hear which subagent did what, and which commands went to the backgro
   );
   model().lane('subagent').script(bash('cat a.ts'), say('No problems.'), httpError(400, { message: 'Bad request.' }));
   await ask('Check it.');
-  await notes(15);
+  await notes(16);
   model().script(say('Built.'));
   build.resolve(0);
-  const all = await notes(17);
+  const all = await notes(19);
 
   const title = 'Check it.';
   const { agent_id: _, ...common } = told('', title);
@@ -354,14 +354,14 @@ it('scripts hear which subagent did what, and which commands went to the backgro
     ...told('TaskStarted', title), task_id: expect.any(String), kind: 'process', description: 'Build', status: 'running', detached: true, started_at: expect.any(Number),
   }]);
   expect(shown()).toEqual([['PreToolUse', expect.stringContaining('exited with exit code 1'), false]]);
-  const did = (agentId: string) => only(all.filter((note) => note['agent_id'] === agentId), 'UserPromptSubmit', 'TurnStarted', 'PreToolUse', 'Stop', 'StopFailure')
+  const did = (agentId: string) => only(all.filter((note) => note['agent_id'] === agentId), 'UserPromptSubmit', 'TurnStarted', 'PreToolUse', 'PostToolUse', 'Stop', 'StopFailure')
     .map((note) => [note['hook_event_name'], note['origin_name'] ?? note['origin_kind'] ?? note['tool_name'] ?? note['response_text'] ?? note['error_message']]);
   expect(only(all, 'Stop').map((note) => note['stop_hook_active'])).toEqual([false, false, false]);
   expect(did('main')).toEqual([
     ['UserPromptSubmit', undefined], ['TurnStarted', 'user'], ['PreToolUse', 'Agent'], ['PreToolUse', 'Agent'], ['PreToolUse', 'Bash'], ['Stop', 'All good.'],
-    ['TurnStarted', 'task'], ['Stop', 'Built.'],
+    ['PostToolUse', 'Bash'], ['TurnStarted', 'task'], ['Stop', 'Built.'],
   ]);
-  expect(did('agent-0')).toEqual([['TurnStarted', 'subagent'], ['PreToolUse', 'Bash'], ['Stop', 'No problems.']]);
+  expect(did('agent-0')).toEqual([['TurnStarted', 'subagent'], ['PreToolUse', 'Bash'], ['PostToolUse', 'Bash'], ['Stop', 'No problems.']]);
   expect(did('agent-1')).toEqual([['TurnStarted', 'subagent'], ['StopFailure', 'Bad request.']]);
 });
 

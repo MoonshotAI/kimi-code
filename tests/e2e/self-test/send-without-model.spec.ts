@@ -7,18 +7,18 @@ const QUESTION = 'Who answers now?';
 selfTest('sendWithoutModel', {
   positive: {
     'asks for a model and sends nothing once the provider of the session model is deleted, then sends after the user picks one': {
-      run: async ({ product, model }) => {
+      run: async ({ product, model, models }) => {
         await product.addProvider({ name: 'Alt Lab', apiKey: 'sk-alt-key', baseUrl: model.baseUrl, models: [{ id: 'alt-model', contextSize: 262_144, displayName: 'Alt Model' }] });
         await product.switchModel('Alt Model');
         await product.deleteProvider('Alt Lab');
         await product.sendWithoutModel(QUESTION);
         expect(model.requests('main')).toHaveLength(0);
-        await product.switchModel('testkit-model');
+        await product.switchModel(models.main.model);
         model.script(say('The default model answers.'));
         await product.submit(QUESTION);
         await product.waitIdle();
         await product.expectReply('The default model answers.');
-        expect(model.requests('main')[0]?.view.model).toBe('testkit-model');
+        expect(model.requests('main')[0]?.view.model).toBe(models.main.model);
       },
     },
   },

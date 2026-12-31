@@ -125,6 +125,8 @@ export function createCodeScrollbars(root: HTMLElement, options: CodeScrollbarOp
     let lastVisibleEnd = '';
     let lastFadeStart = '';
     let lastFadeEnd = '';
+    let lastScrollLeft = 0;
+    let lastScrollTop = 0;
 
     function applyTableOverflow(target: HTMLElement, overflow: boolean) {
       if (lastTableOverflow === overflow) return;
@@ -180,8 +182,13 @@ export function createCodeScrollbars(root: HTMLElement, options: CodeScrollbarOp
       const scroll = () => axis === 'horizontal' ? viewport!.scrollLeft : viewport!.scrollTop;
       const setScroll = (value: number) => {
         if (!viewport) return;
-        if (axis === 'horizontal') viewport.scrollLeft = value;
-        else viewport.scrollTop = value;
+        if (axis === 'horizontal') {
+          viewport.scrollLeft = value;
+          lastScrollLeft = viewport.scrollLeft;
+        } else {
+          viewport.scrollTop = value;
+          lastScrollTop = viewport.scrollTop;
+        }
       };
       const setHidden = (hidden: boolean) => {
         if (lastHidden === hidden) return;
@@ -295,6 +302,10 @@ export function createCodeScrollbars(root: HTMLElement, options: CodeScrollbarOp
       return raw.endsWith('ms') ? parsed : parsed * 1000;
     }
     function onViewportScroll() {
+      if (viewport) {
+        lastScrollLeft = viewport.scrollLeft;
+        lastScrollTop = viewport.scrollTop;
+      }
       if (isTable) {
         overlayHost.classList.add('md-table-scrolling');
         clearTimeout(idleTimer);
@@ -318,6 +329,10 @@ export function createCodeScrollbars(root: HTMLElement, options: CodeScrollbarOp
         const next = externalViewport ? container : resolveCodeBlockViewport(container, shadow);
         if (next !== viewport) {
           const previous = viewport;
+          const prevLeft = previous?.isConnected ? previous.scrollLeft : 0;
+          const prevTop = previous?.isConnected ? previous.scrollTop : 0;
+          const carryLeft = prevLeft || lastScrollLeft;
+          const carryTop = prevTop || lastScrollTop;
           previous?.removeEventListener('scroll', onViewportScroll);
           previous?.classList.remove('md-code-scroll-viewport');
           viewport = next;
@@ -328,9 +343,14 @@ export function createCodeScrollbars(root: HTMLElement, options: CodeScrollbarOp
           lastFadeEnd = '';
           viewport?.classList.add('md-code-scroll-viewport');
           viewport?.addEventListener('scroll', onViewportScroll, { passive: true });
-          if (previous && viewport) {
-            if (previous.scrollLeft) viewport.scrollLeft = previous.scrollLeft;
-            if (previous.scrollTop) viewport.scrollTop = previous.scrollTop;
+          if (viewport) {
+            if (viewport.scrollLeft === 0 && carryLeft) viewport.scrollLeft = carryLeft;
+            if (viewport.scrollTop === 0 && carryTop) viewport.scrollTop = carryTop;
+            lastScrollLeft = viewport.scrollLeft || carryLeft;
+            lastScrollTop = viewport.scrollTop || carryTop;
+          } else {
+            lastScrollLeft = carryLeft;
+            lastScrollTop = carryTop;
           }
         }
         if (!viewport) return;
@@ -344,10 +364,14 @@ export function createCodeScrollbars(root: HTMLElement, options: CodeScrollbarOp
         measurement = null;
         if (disposed || !viewport) return;
         if (!runFull) {
+          const scrollLeft = viewport.scrollLeft;
+          const scrollTop = viewport.scrollTop;
+          lastScrollLeft = scrollLeft;
+          lastScrollTop = scrollTop;
           measurement = {
             full: false,
-            scrollLeft: viewport.scrollLeft,
-            scrollTop: viewport.scrollTop,
+            scrollLeft,
+            scrollTop,
             clientWidth: isTable ? viewport.clientWidth : 0,
             scrollWidth: isTable ? viewport.scrollWidth : 0,
           };
@@ -361,6 +385,10 @@ export function createCodeScrollbars(root: HTMLElement, options: CodeScrollbarOp
         const scrollHeight = viewport.scrollHeight;
         const scrollLeft = viewport.scrollLeft;
         const scrollTop = viewport.scrollTop;
+        if (scrollLeft > 0 || scrollTop > 0 || (rect.width > 0 && rect.height > 0)) {
+          lastScrollLeft = scrollLeft;
+          lastScrollTop = scrollTop;
+        }
         const style = getComputedStyle(container);
         const radius = parseFloat(style.borderBottomLeftRadius) || 0;
         let inset = radius;

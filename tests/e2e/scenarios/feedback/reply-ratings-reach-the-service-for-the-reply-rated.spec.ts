@@ -24,9 +24,9 @@ scenario(
     await product.signIn();
 
     await product.rateReply('The first plan.', 'up');
-    await product.rateReply('The second plan.', 'down', { reasons: ['incorrect'], text: 'It skipped the tests.' });
+    await product.rateReply('The second plan.', 'down', { reasons: ['incorrect_or_incomplete'], text: 'It skipped the tests.' });
     await product.rateReply('The first plan.', 'none');
-    await product.rateReply('The first plan.', 'down', { reasons: ['lost_context', 'other'], conversation: true });
+    await product.rateReply('The first plan.', 'down', { reasons: ['hallucination', 'didnt_answer_my_question'], conversation: true });
     await expect.poll(() => kimi.feedback()[2]?.uploads[0]?.completion, { message: '勾选附上对话的点踩已完成会话归档上传', timeout: 30_000 }).toBeDefined();
 
     const [liked, disliked, again, ...more] = kimi.feedback();
@@ -40,10 +40,10 @@ scenario(
     expect(info(disliked)['reply_id'], '两条不同回复的评价分别指向各自的回复').not.toBe(info(liked)['reply_id']);
     expect(liked?.updates, '用户撤销点赞后，服务只收到一次对应评价的撤回').toEqual([{ feedback_id: liked?.id, info: { cancel: true } }]);
     expect(liked?.uploads, '点赞没有上传会话或其他附件').toEqual([]);
-    expect(disliked?.updates, '未勾选的点踩说明和原因原样送达且标明不带会话').toEqual([{ feedback_id: disliked?.id, content: 'It skipped the tests.', info: { reasons: ['incorrect'], upload_session: false } }]);
+    expect(disliked?.updates, '未勾选的点踩说明和原因原样送达且标明不带会话').toEqual([{ feedback_id: disliked?.id, content: 'It skipped the tests.', info: { reasons: ['incorrect_or_incomplete'], upload_session: false } }]);
     expect(disliked?.uploads, '未勾选附上对话的点踩没有上传任何附件').toEqual([]);
     expect(again?.updates, '重新点踩的详细说明只提交一次').toHaveLength(1);
-    expect(again?.updates[0], '重新点踩的原因和附上对话的选择交给对应评价').toMatchObject({ feedback_id: again?.id, info: { reasons: ['lost_context', 'other'], upload_session: true } });
+    expect(again?.updates[0], '重新点踩的原因和附上对话的选择交给对应评价').toMatchObject({ feedback_id: again?.id, info: { reasons: ['hallucination', 'didnt_answer_my_question'], upload_session: true } });
     expect(again?.uploads, '勾选附上对话的点踩只上传一个会话归档').toHaveLength(1);
     expect(again?.uploads[0]?.request, '现状：点踩附带的会话归档名为 session.zip').toMatchObject({ file_name: 'session.zip' });
     const sessions = new Set([liked, disliked, again].map((record) => record?.body['session_id']));

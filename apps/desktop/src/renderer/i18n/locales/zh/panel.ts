@@ -8,7 +8,6 @@ export default {
     diff: '改动',
     file: '文件',
     files: '文件',
-    turnDiff: '本轮改动',
     compaction: '压缩摘要',
     agent: '子 Agent',
     term: '终端',

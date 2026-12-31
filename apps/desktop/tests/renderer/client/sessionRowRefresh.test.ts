@@ -9,6 +9,7 @@ import type {
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
+import './clientModulesLoaded';
 
 const usage = {
   inputTokens: 0,

@@ -4,7 +4,7 @@ import {
 } from '@moonshot-ai/kimi-code-account';
 import { IOAuthService } from '#/features/auth/auth';
 import { SERVICES_SECTION, type ServicesConfig } from '#/features/web/config/configSection';
-import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
+import { IAgentIdentity } from '#/features/agentProfile/identity/agentIdentity';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { ITelemetryService } from '#/app/telemetry/telemetry';

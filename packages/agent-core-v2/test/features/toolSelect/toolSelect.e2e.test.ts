@@ -4,7 +4,7 @@ import { createControlledPromise } from '@antfu/utils';
 import { call, say, type FakeModel, type ModelRequest } from '@moonshot-ai/testkit/model';
 
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
 import { textToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
@@ -79,15 +79,16 @@ const DISCLOSURE_CAPABILITIES = {
 
 class StubMcpTool implements AgentCoreTool<Record<string, unknown>> {
   description: string;
-  readonly parameters: Record<string, unknown> = {
-    type: 'object',
-    properties: { query: { type: 'string' } },
-    additionalProperties: false,
-  };
+  readonly parameters: Record<string, unknown>;
   calls = 0;
 
-  constructor(readonly name: string) {
+  constructor(readonly name: string, parameters?: Record<string, unknown>) {
     this.description = `${name} desc`;
+    this.parameters = parameters ?? {
+      type: 'object',
+      properties: { query: { type: 'string' } },
+      additionalProperties: false,
+    };
   }
 
   prepare(): ToolPreparation<AgentToolPrepared> {
@@ -454,6 +455,79 @@ describe('progressive tool disclosure end-to-end', () => {
     });
   });
 
+  it('batches simultaneous inline tool parameter updates into one reminder and keeps the frozen baseline', async () => {
+    const registry = ctx.get(IAgentToolRegistryService);
+    const firstRegistration = registry.register(new StubMcpTool('mcp__srv__first'), { source: 'mcp', disclosure: 'inline' });
+    const secondRegistration = registry.register(new StubMcpTool('mcp__srv__second'), { source: 'mcp', disclosure: 'inline' });
+    const reorderedRegistration = registry.register(
+      new StubMcpTool('mcp__srv__reordered', {
+        type: 'object',
+        properties: { beta: { type: 'number', description: 'b' }, alpha: { type: 'string', description: 'a' } },
+        required: ['alpha'],
+      }),
+      { source: 'mcp', disclosure: 'inline' },
+    );
+    try {
+      model.script(say('seeded'));
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'seed baseline' }] });
+      await ctx.untilTurnEnd();
+      const frozenTools = model.requests('main')[0]!.view.tools;
+      const initialSelectTools = ctx.get(IAgentStateService).get(toolSelectKey).initial ?? [];
+      expect(toolNames(initialSelectTools)).toEqual(expect.arrayContaining(['mcp__srv__first', 'mcp__srv__second', 'mcp__srv__reordered']));
+
+      firstRegistration.dispose();
+      secondRegistration.dispose();
+      reorderedRegistration.dispose();
+      registry.register(
+        new StubMcpTool('mcp__srv__first', { type: 'object', properties: { firstId: { type: 'string' } } }),
+        { source: 'mcp', disclosure: 'inline' },
+      );
+      registry.register(
+        new StubMcpTool('mcp__srv__second', { type: 'object', properties: { secondId: { type: 'string' } } }),
+        { source: 'mcp', disclosure: 'inline' },
+      );
+      registry.register(
+        new StubMcpTool('mcp__srv__reordered', {
+          required: ['alpha'],
+          properties: { alpha: { description: 'a', type: 'string' }, beta: { description: 'b', type: 'number' } },
+          type: 'object',
+        }),
+        { source: 'mcp', disclosure: 'inline' },
+      );
+
+      model.script(say('after updates'));
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'continue after updates' }] });
+      await ctx.untilTurnEnd();
+
+      const pending = () => ctx.get(IAgentLoopService).messages().filter((message) => {
+        const origin = message.attributes?.origin as PromptOrigin | undefined;
+        return origin?.kind === 'injection' && origin.variant === 'tool_update_pending';
+      });
+      expect(pending()).toHaveLength(1);
+      expect(historyText(pending())).toContain(
+        'Tools "mcp__srv__first", "mcp__srv__second" have updates, but the updates are not applied in this session. Continue using the currently registered versions.',
+      );
+      expect(historyText(pending())).not.toContain('mcp__srv__reordered');
+      const origin = pending()[0]!.attributes?.origin as Extract<PromptOrigin, { kind: 'injection' }>;
+      expect(origin.disclosure).toEqual({
+        signatures: [expect.stringMatching(/^[0-9a-f]{64}$/), expect.stringMatching(/^[0-9a-f]{64}$/)],
+      });
+      const secondWire = model.requests('main')[1]!;
+      expect(secondWire.view.tools).toEqual(frozenTools);
+      expect(viewText(secondWire)).toContain('Tools "mcp__srv__first", "mcp__srv__second" have updates');
+
+      model.script(say('no repeat'));
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'continue without changes' }] });
+      await ctx.untilTurnEnd();
+      expect(pending()).toHaveLength(1);
+      expect(model.requests('main')[2]!.view.tools).toEqual(frozenTools);
+    } finally {
+      registry.unregister('mcp__srv__first');
+      registry.unregister('mcp__srv__second');
+      registry.unregister('mcp__srv__reordered');
+    }
+  });
+
   it('announces, loads, preserves schemas through replacements and restore, and keeps the baseline stable', async () => {
     const inlineName = 'mcp__srv__inline';
     const inlineTool = new StubMcpTool(inlineName);
@@ -468,15 +542,22 @@ describe('progressive tool disclosure end-to-end', () => {
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'try the srv alpha tool' }] });
     await ctx.untilTurnEnd();
     const initialTools = ctx.get(IAgentStateService).get(toolSelectKey).initial;
-    const initialAnnouncements = ctx.get(IAgentLoopService).history().filter(
-      (message) => message.origin?.kind === 'injection' && message.origin.variant === LOADABLE_TOOLS_VARIANT,
+    const initialAnnouncements = ctx.get(IAgentLoopService).messages().filter(
+      (message) => {
+        const origin = message.attributes?.origin;
+        return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === LOADABLE_TOOLS_VARIANT;
+      },
     );
     expect(initialAnnouncements).toHaveLength(1);
     expect(initialAnnouncements[0]).toMatchObject({
-      origin: { disclosure: { kind: 'delta', added: [
-        { name: MCP_ALPHA },
-        { name: inlineName },
-      ] } },
+      attributes: {
+        origin: {
+          disclosure: { kind: 'delta', added: [
+            { name: MCP_ALPHA },
+            { name: inlineName },
+          ] },
+        },
+      },
     });
 
     inlineRegistration.dispose();
@@ -569,8 +650,11 @@ describe('progressive tool disclosure end-to-end', () => {
       .find((tool) => tool.name === inlineName);
     expect(currentInlineSchema?.description).toBe(`${inlineName} updated desc`);
     expect(currentInlineSchema).not.toHaveProperty('deferred');
-    expect(previousLoop.history().filter(
-      (message) => message.origin?.kind === 'injection' && message.origin.variant === 'tool_update_pending',
+    expect(previousLoop.messages().filter(
+      (message) => {
+        const origin = message.attributes?.origin;
+        return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === 'tool_update_pending';
+      },
     )).toHaveLength(0);
 
     const addedWire = priorCalls[5]!;
@@ -579,7 +663,7 @@ describe('progressive tool disclosure end-to-end', () => {
     expect(removedWire.view.tools).toEqual(firstWire.view.tools);
     expect(viewText(addedWire)).toContain(`<tools_added>\n${runtimeTool}\n</tools_added>`);
     expect(viewText(removedWire)).toContain(`<tools_removed>\n${runtimeTool}\n</tools_removed>`);
-    const runtimeHistory = historyText(previousLoop.history());
+    const runtimeHistory = historyText(previousLoop.messages());
     const addedIndex = runtimeHistory.indexOf(`<tools_added>\n${runtimeTool}\n</tools_added>`);
     const removedIndex = runtimeHistory.indexOf(`<tools_removed>\n${runtimeTool}\n</tools_removed>`);
     expect(addedIndex).toBeGreaterThanOrEqual(0);
@@ -598,8 +682,8 @@ describe('progressive tool disclosure end-to-end', () => {
     expect(viewText(switchWire)).not.toContain('Use the select_tools tool');
     const isLifecyclePart = (part: ContextMessage['content'][number]) =>
       part.type === 'text' && part.meta?.kind === 'tool_lifecycle';
-    expect(previousLoop.history().flatMap((message) => message.content).some(isLifecyclePart)).toBe(true);
-    expect(previousToolSelect.shapeHistory(previousLoop.history(), false)
+    expect(previousLoop.messages().flatMap((message) => message.content).some(isLifecyclePart)).toBe(true);
+    expect(previousToolSelect.shapeHistory(previousLoop.messages(), false)
       .flatMap((message) => message.content).some(isLifecyclePart)).toBe(false);
 
     const dynamicAgainWire = priorCalls[8]!;
@@ -621,9 +705,12 @@ describe('progressive tool disclosure end-to-end', () => {
     const snapshotHashes = new Set([...records, ...restoredRecords].flatMap((record) =>
       record.type === 'llm.tools_snapshot' ? [record['hash'] as string] : []));
     expect(snapshotHashes.size).toBe(2);
-    expect(ctx.get(IAgentLoopService).history().some((message) =>
-      message.origin?.kind === 'injection' && message.origin.variant === LOADABLE_TOOLS_VARIANT)).toBe(true);
-    expect(ctx.get(IAgentLoopService).history().flatMap((message) => message.content)).toContainEqual(
+    expect(ctx.get(IAgentLoopService).messages().some((message) =>
+      {
+                                                        const origin = message.attributes?.origin;
+                                                        return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === LOADABLE_TOOLS_VARIANT;
+                                                      })).toBe(true);
+    expect(ctx.get(IAgentLoopService).messages().flatMap((message) => message.content)).toContainEqual(
       expect.objectContaining({
         type: 'text',
         meta: expect.objectContaining({ kind: 'tool_lifecycle', removed: [runtimeTool] }),
@@ -670,10 +757,10 @@ describe('progressive tool disclosure end-to-end', () => {
       additionalProperties: false,
     });
     expect(secondWire.view.tools).toEqual(firstWire.view.tools);
-    expect(historyText(ctx.get(IAgentLoopService).history())).toContain(
+    expect(historyText(ctx.get(IAgentLoopService).messages())).toContain(
       `Loaded: ${DASHBOARD_TOOL}`,
     );
-    expect(historyText(ctx.get(IAgentLoopService).history())).toContain(
+    expect(historyText(ctx.get(IAgentLoopService).messages())).toContain(
       'dashboard-created',
     );
   });
@@ -692,7 +779,7 @@ describe('progressive tool disclosure end-to-end', () => {
 
     model.expectCacheBreak('undo rewrites the history', { at: 'history' });
     await ctx.get(IAgentConversationUndoService).undo(1);
-    const afterUndo = ctx.get(IAgentLoopService).history();
+    const afterUndo = ctx.get(IAgentLoopService).messages();
     expect(afterUndo.some((message) => toolsOf(message)?.some((tool) => tool.name === MCP_ALPHA))).toBe(
       true,
     );
@@ -702,7 +789,7 @@ describe('progressive tool disclosure end-to-end', () => {
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'load alpha again' }] });
     await ctx.untilTurnEnd();
 
-    const afterReload = ctx.get(IAgentLoopService).history();
+    const afterReload = ctx.get(IAgentLoopService).messages();
     expect(
       afterReload.some((message) => toolsOf(message)?.some((tool) => tool.name === MCP_ALPHA)),
     ).toBe(true);
@@ -717,7 +804,7 @@ describe('progressive tool disclosure end-to-end', () => {
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'select the selection tool' }] });
     await ctx.untilTurnEnd();
 
-    const text = historyText(ctx.get(IAgentLoopService).history());
+    const text = historyText(ctx.get(IAgentLoopService).messages());
     expect(text).toContain('"select_tools" is already available — call it directly;');
     expect(text).not.toContain('disabled by the current tool policy');
     expect(text).not.toContain('Unknown tool: select_tools');
@@ -741,7 +828,7 @@ describe('progressive tool disclosure end-to-end', () => {
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'select automation' }] });
     await ctx.untilTurnEnd();
 
-    const text = historyText(ctx.get(IAgentLoopService).history());
+    const text = historyText(ctx.get(IAgentLoopService).messages());
     expect(text).toContain(
       '"Automation" is disabled by the current tool policy. select_tools cannot enable it. ' +
         'Do not retry unless the policy changes; use an available tool instead.',
@@ -760,7 +847,7 @@ describe('progressive tool disclosure end-to-end', () => {
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'load the announced tool' }] });
     await ctx.untilTurnEnd();
 
-    const text = historyText(ctx.get(IAgentLoopService).history());
+    const text = historyText(ctx.get(IAgentLoopService).messages());
     expect(text).toContain(`<tools_added>\n${MCP_ALPHA}\n</tools_added>`);
     expect(text).toContain(`Loaded: ${MCP_ALPHA}`);
     expect(text).not.toContain('disabled by the current tool policy');
@@ -771,7 +858,7 @@ describe('progressive tool disclosure end-to-end', () => {
     model.script(say('loaded'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'load alpha' }] });
     await ctx.untilTurnEnd();
-    expect(historyText(ctx.get(IAgentLoopService).history())).toContain(
+    expect(historyText(ctx.get(IAgentLoopService).messages())).toContain(
       `Loaded: ${MCP_ALPHA}`,
     );
 
@@ -783,7 +870,7 @@ describe('progressive tool disclosure end-to-end', () => {
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'select alpha again' }] });
     await ctx.untilTurnEnd();
 
-    const text = historyText(ctx.get(IAgentLoopService).history());
+    const text = historyText(ctx.get(IAgentLoopService).messages());
     expect(text).toContain(
       `"${MCP_ALPHA}" was previously selected or loaded but is no longer registered. ` +
         'select_tools cannot restore it. Do not select it again unless a new <tools_added> announcement lists it.',
@@ -801,7 +888,7 @@ describe('progressive tool disclosure end-to-end', () => {
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'select a tool' }] });
     await ctx.untilTurnEnd();
 
-    const text = historyText(ctx.get(IAgentLoopService).history());
+    const text = historyText(ctx.get(IAgentLoopService).messages());
     expect(text).toContain('Unknown tool: mcp__example__automation.');
     expect(text.match(/3 consecutive select_tools calls/g)).toHaveLength(1);
     expect(text).toContain(`Loaded: ${MCP_ALPHA}`);
@@ -814,7 +901,7 @@ describe('progressive tool disclosure end-to-end', () => {
     model.script(say('ok'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'load ghost' }] });
     await ctx.untilTurnEnd();
-    expect(historyText(ctx.get(IAgentLoopService).history())).toContain(
+    expect(historyText(ctx.get(IAgentLoopService).messages())).toContain(
       'Unknown tool: mcp__srv__ghost.',
     );
 
@@ -822,7 +909,7 @@ describe('progressive tool disclosure end-to-end', () => {
     model.script(say('ok'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'load ghost again' }] });
     await ctx.untilTurnEnd();
-    expect(historyText(ctx.get(IAgentLoopService).history())).toContain(
+    expect(historyText(ctx.get(IAgentLoopService).messages())).toContain(
       '"mcp__srv__ghost" has already failed selection 2 times. ' +
         'Stop retrying this name until its availability changes.',
     );
@@ -882,22 +969,27 @@ describe('same-turn MCP tool replacement', () => {
       expect(model().requests()).toHaveLength(deferred ? 5 : 4);
       const afterAuthentication = model().requests()[deferred ? 2 : 1]!;
       const beforeEcho = model().requests()[deferred ? 3 : 2]!;
-      const context = ctx.get(IAgentLoopService).history();
-      expect(context.filter((message) => message.origin?.kind === 'user')).toHaveLength(1);
+      const context = ctx.get(IAgentLoopService).messages();
+      expect(context.filter((message) => message.attributes?.origin?.kind === 'user')).toHaveLength(1);
       expect(context.some((message) => message.role === 'tool' &&
         message.content.some((part) => part.type === 'text' && part.text === 'authorized echo'))).toBe(true);
       const announcements = context.filter((message) =>
-        message.origin?.kind === 'injection' && message.origin.variant === LOADABLE_TOOLS_VARIANT);
+        {
+                                             const origin = message.attributes?.origin;
+                                             return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === LOADABLE_TOOLS_VARIANT;
+                                           });
       const catalog = viewText(afterAuthentication);
       expect([...catalog.matchAll(/<tools_added>\n([\s\S]*?)\n<\/tools_added>/g)]
         .map((match) => match[1])).toEqual(deferred ? [authenticate, echo] : [echo]);
       expect([...catalog.matchAll(/<tools_removed>\n([\s\S]*?)\n<\/tools_removed>/g)]
         .map((match) => match[1])).toEqual([authenticate]);
       expect(announcements).toHaveLength(deferred ? 2 : 1);
-      expect(announcements.every((message) =>
-        message.origin?.kind === 'injection' &&
-        isToolSelectAnnouncementDisclosure(message.origin.disclosure) &&
-        message.origin.disclosure.kind === 'delta')).toBe(true);
+      expect(announcements.every((message) => {
+  const origin = message.attributes?.origin as Extract<PromptOrigin, { kind: 'injection' }> | undefined;
+  return origin?.kind === 'injection'
+    && isToolSelectAnnouncementDisclosure(origin.disclosure)
+    && origin.disclosure.kind === 'delta';
+})).toBe(true);
       expect(messagesOf(afterAuthentication).flatMap((message) => schemaToolsOf(message) ?? [])
         .some((tool) => tool.name === echo)).toBe(false);
       const schema = messagesOf(beforeEcho).flatMap((message) => schemaToolsOf(message) ?? [])

@@ -31,7 +31,7 @@ import {
 import { resolveAgentTaskConfig } from '#/features/task/agent/configSection';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { IAgentPermissionModeService } from '#/features/permission/agent/permissionMode/permissionMode';
 import { ToolAccesses } from '#/tool/toolContract';
 import { ILogService } from '#/_base/log/log';
 import { hasPinnedPermissionMode } from '#/features/tower/tower';
@@ -206,7 +206,7 @@ export class SubagentTool implements ISubagentTool {
     let profileName: string;
     let displayModel: string | undefined;
     let displayModelSource: SubagentModelSource | undefined;
-    let promptText = args.prompt;
+    const promptText = args.prompt;
     if (isResume) {
       const target = await this.resolveResumeTarget(resumeAgentId, controller.signal);
       agentId = target.id;
@@ -229,7 +229,6 @@ export class SubagentTool implements ISubagentTool {
       profileName = spawned.profileName;
       displayModel = spawned.model;
       displayModelSource = spawned.modelSource;
-      promptText = spawned.promptText;
     }
 
     const target = this.agentLifecycle.handleOf(agentId);

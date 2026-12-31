@@ -7,7 +7,7 @@ import {
   blockedErrorMessage,
   IManagedPolicyService,
   isMcpServerAllowedByPolicy,
-} from '#/app/managedPolicy/managedPolicy';
+} from '#/features/managedPolicy/managedPolicy';
 import { IMcpManagementService } from '#/features/mcp/app/mcpManagement/mcpManagement';
 import { IPluginService } from '#/features/plugin/app/plugin';
 import { IProjectService } from '#/app/project/project';
@@ -20,7 +20,7 @@ import {
 import { McpServerConfigSchema, type McpServerConfig } from '#/mcpCore/config-schema';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { HostFsError, OsFsErrors } from '#/os/interface/hostFsErrors';
-import { IProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
+import { IProjectTrustStore } from '#/features/managedPolicy/trust/projectTrustStore';
 
 import { readMcpJson, resolveMcpJsonPaths } from './configLoader';
 import { IMcpConfigStore } from './configStore';

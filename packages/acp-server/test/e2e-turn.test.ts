@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { RequestError, type NewSessionResponse, type RequestPermissionRequest } from '@agentclientprotocol/sdk';
-import { CoreLoopEvent, getLiveSessionById, IAgentLifecycleService, IAgentLoopService, IEventBus, type Interaction } from '@moonshot-ai/agent-core-v2';
+import { AgentLoopEvent, getLiveSessionById, IAgentLifecycleService, IAgentLoopService, IEventBus, type Interaction } from '@moonshot-ai/agent-core-v2';
 import { PromptSubmitted } from '@moonshot-ai/agent-core-v2/agent/prompt/promptEvents';
 import { ToolUpdated } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import {
@@ -107,10 +107,10 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     homeDir = await mkdtemp(join(tmpdir(), 'acp-e2e-turn-'));
     model = createFakeModel();
     await model.listen();
-    await writeKimiConfig(homeDir, {
+    await writeKimiConfig(homeDir,{ ...{
       ...fakeModelConfig(model, { type: protocol, capabilities: imageInput ? ['image_in'] : undefined }),
       ...defaults,
-    });
+    }, promptPrediction: { enabled: false } });
     client = await createTestClient({ homeDir });
     await client.send('initialize', { protocolVersion: 1, clientCapabilities });
     if (clientCapabilities['terminal'] === true) installTerminalClient(client);
@@ -1057,8 +1057,8 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
 
     const session = getLiveSessionById(c.server.core.accessor, created.sessionId)!;
     const bus = session.accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IEventBus);
-    const emit = (event: CoreLoopEvent['event']): void => {
-      bus.publish(new CoreLoopEvent({ agentId: 'main', event }));
+    const emit = (event: AgentLoopEvent['event']): void => {
+      bus.publish(new AgentLoopEvent({ agentId: 'main', event }));
     };
 
     emit({ type: 'llm.delta.part', turnId: 0, step: 1, block: 0, part: { type: 'text', text: 'Hello ' } });
@@ -1462,7 +1462,7 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
     homeDir = await mkdtemp(join(tmpdir(), 'acp-builtin-'));
     model = createFakeModel();
     await model.listen();
-    await writeKimiConfig(homeDir, fakeModelConfig(model, { type: 'openai' }));
+    await writeKimiConfig(homeDir,{ ...fakeModelConfig(model, { type: 'openai' }), promptPrediction: { enabled: false } });
     client = await createTestClient({ homeDir });
     await client.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
     return client;
@@ -1716,7 +1716,7 @@ describe('acp-server terminal reverse-RPC (clientCapabilities.terminal)', () => 
     homeDir = await mkdtemp(join(tmpdir(), 'acp-terminal-'));
     model = createFakeModel();
     await model.listen();
-    await writeKimiConfig(homeDir, { ...fakeModelConfig(model, { type: 'openai' }), ...defaults });
+    await writeKimiConfig(homeDir,{ ...{ ...fakeModelConfig(model, { type: 'openai' }), ...defaults }, promptPrediction: { enabled: false } });
     client = await createTestClient({ homeDir });
     await client.send('initialize', { protocolVersion: 1, clientCapabilities });
     return client;

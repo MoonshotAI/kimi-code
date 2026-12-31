@@ -5,9 +5,9 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { EditTool } from '#/agent/tools/edit/editTool';
-import { WriteTool } from '#/agent/tools/os/write/writeTool';
-import { FileEditService } from '#/app/edit/fileEditService';
+import { EditTool } from '#/features/edit/tools/editTool';
+import { WriteTool } from '#/features/files/tools/write/writeTool';
+import { FileEditService } from '#/features/edit/app/fileEditService';
 import type { Environment } from '#/environment/environment';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';

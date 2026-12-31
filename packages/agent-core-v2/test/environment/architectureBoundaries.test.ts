@@ -52,22 +52,22 @@ describe('environment architecture boundaries', () => {
 
   it('builds every agent OS execution from an environment lease and workspace view', () => {
     for (const path of [
-      'agent/tools/os/bash/bashTool.ts',
-      'agent/tools/os/glob/globTool.ts',
-      'agent/tools/os/grep/grepTool.ts',
-      'agent/tools/os/read/readTool.ts',
-      'agent/tools/os/write/writeTool.ts',
-      'agent/tools/edit/editTool.ts',
-      'agent/tools/read-media-file/readMediaFileTool.ts',
+      'features/bash/tools/bashTool.ts',
+      'features/files/tools/glob/globTool.ts',
+      'features/files/tools/grep/grepTool.ts',
+      'features/files/tools/read/readTool.ts',
+      'features/files/tools/write/writeTool.ts',
+      'features/edit/tools/editTool.ts',
+      'features/media/tools/read-media-file/readMediaFileTool.ts',
     ]) {
       const contents = source(path);
       expect(contents).toMatch(/new EnvironmentWorkspaceView\(|toolWorkspaceView\(|withToolWorkspace\(|prepareSearchToolContext\(|prepareFileMutation\(/);
       expect(contents).toMatch(/acquireOrWhenReady\(this\.environment|\.environment\.(acquire|acquireWhenReady|inspect)\(|(?:withToolWorkspace|prepareSearchToolContext|withPinnedSearchEnvironment|prepareFileMutation|runFileMutation|withPinnedGenerationFs)\([\s\S]{0,200}?this\.environment,/);
-      if (path !== 'agent/tools/os/read/readTool.ts') {
+      if (path !== 'features/files/tools/read/readTool.ts') {
         expect(contents).not.toMatch(/@IHost(?:Environment|FileSystem|FsWatchService|ProcessService|TerminalService)/);
       }
     }
-    const readTool = source('agent/tools/os/read/readTool.ts');
+    const readTool = source('features/files/tools/read/readTool.ts');
     expect(readTool).toContain('this.localOutputTarget(args.path)');
     expect(readTool).toContain('isTaskOutputFilePath(normalized, environmentPath.join(this.session.sessionDir');
     expect(readTool).toContain('if (!taskOutput) return undefined;');

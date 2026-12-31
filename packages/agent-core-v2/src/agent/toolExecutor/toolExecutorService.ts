@@ -11,7 +11,7 @@ import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolRegistryService, type ToolRegistryChange } from '#/agent/toolRegistry/toolRegistry';
-import { buildBashSleepExecutedEvent } from '#/agent/tools/os/bash/bashSleep';
+import { buildBashSleepExecutedEvent } from '#/features/bash/tools/bashSleep';
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { mcpToolServerOf, sanitizeMcpNamePart } from '#/mcpCore/tool-naming';
 import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
@@ -40,9 +40,9 @@ import {
 } from './toolExecutor';
 import { ToolCallStarted, ToolUpdated, ToolResultEvent } from './toolExecutorEvents';
 import { toolOutputContent, type ToolOutputContent } from './toolResult';
+import { progressToolFields } from './toolFields';
 import {
   isSyntheticToolResult,
-  progressToolFields,
   telemetryToolDurationMs,
   toolExecutionMetadata,
   type AgentToolPreparation,

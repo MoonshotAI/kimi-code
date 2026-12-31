@@ -1,12 +1,12 @@
 import { ref, type LiveRef } from '#/_base/di/instantiation';
 import { Service } from '#/_base/di/service';
-import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
-import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
+import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
+import { IAgentToolApprovalService } from '#/features/permission/agent/toolApproval/toolApproval';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';
 import type { SwarmModeTransitionEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
+import { IAgentModeMutexService } from '#/features/permission/agent/modeMutex/modeMutex';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { Error2, ErrorCodes } from '#/errors';
@@ -31,11 +31,11 @@ export class AgentSwarmService extends Service implements IAgentSwarmService {
     super();
     this.agentState.contributeState(swarmKey);
     this._register(
-      onCoreTurnLifecycle(eventBus, {
-        onEnded: () => {
-          if (!this.shouldAutoExit) return;
-          this.exit();
-        },
+      onLoopEvent(eventBus, 'turn.ended', (_event, envelope) => {
+        const view = envelope.turn;
+        if (view === undefined || view.startBlocked || !view.gatePassed) return;
+        if (!this.shouldAutoExit) return;
+        this.exit();
       }),
     );
     this._register(loop.addLoopHook({

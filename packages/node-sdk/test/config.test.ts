@@ -132,6 +132,32 @@ max_context_size = "large"
     expect(await readFile(file, 'utf-8')).toBe(text);
   });
 
+  it('keeps model fold across config reads and drops it from TOML when cleared', async () => {
+    const dir = await makeTempDir();
+    const file = join(dir, 'config.toml');
+    const text = [
+      '[providers.kimi]',
+      'type = "kimi"',
+      '',
+      '[models."kimi/folded"]',
+      'provider = "kimi"',
+      'model = "folded"',
+      'max_context_size = 131072',
+      'fold = true',
+      '',
+    ].join('\n');
+    await writeFile(file, text);
+
+    const config = readConfigFileForUpdate(file);
+    expect(config.models?.['kimi/folded']?.fold).toBe(true);
+    await writeConfigFile(file, config);
+    expect(await readFile(file, 'utf-8')).toBe(text);
+
+    delete config.models?.['kimi/folded']?.fold;
+    await writeConfigFile(file, config);
+    expect(await readFile(file, 'utf-8')).not.toContain('fold = true');
+  });
+
   it('rejects an invalid [loop_control] max_attempts_per_step the way the engine does', async () => {
     const dir = await makeTempDir();
     const file = join(dir, 'config.toml');

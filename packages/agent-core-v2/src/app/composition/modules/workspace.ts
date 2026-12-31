@@ -1,6 +1,4 @@
 import { ScopeActivation } from '#/_base/di/scope';
-import { IAgentShellCommandService } from '#/agent/shellCommand/shellCommand';
-import { AgentShellCommandService } from '#/agent/shellCommand/shellCommandService';
 import type { CompositionModule } from '#/app/composition/module';
 import { IGitService } from '#/app/git/git';
 import { GitService } from '#/app/git/gitService';
@@ -64,7 +62,6 @@ export function workspaceModule(): CompositionModule {
     },
     agent: (add) => {
       add(ISessionWorkspaceContext, AgentWorkspaceContextService, ScopeActivation.OnScopeCreated, 'workspaceContext');
-      add(IAgentShellCommandService, AgentShellCommandService, ScopeActivation.OnScopeCreated, 'shellCommand');
     },
   };
 }

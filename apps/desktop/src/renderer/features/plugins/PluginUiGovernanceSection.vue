@@ -31,7 +31,12 @@ const {
   busyKey,
 } = usePlugins();
 const { activeWorkspaceId } = useWorkspaceViews();
-const { pluginDiagnostics, clearPluginDiagnostics } = useUiPlugins();
+const {
+  pluginDiagnostics,
+  clearPluginDiagnostics,
+  pluginBrowserAudioStates,
+  setPluginBrowserAudioConsent,
+} = useUiPlugins();
 
 const approveDialogOpen = ref(false);
 const stringDrafts = reactive<Record<string, string>>({});
@@ -76,14 +81,25 @@ const declaredPermissions = computed(
   () => governance.value?.declaredPermissions ?? installed.value?.ui?.permissions,
 );
 
-const capabilityRows = computed<PluginUiCapabilityRow[]>(() =>
-  buildPluginPermissionRows(
+const capabilityRows = computed<PluginUiCapabilityRow[]>(() => {
+  const base = buildPluginPermissionRows(
     declaredPermissions.value,
     t,
     governance.value?.grantedPermissions,
     installed.value?.ui,
-  ),
-);
+  );
+  const id = pluginId.value;
+  const audioConsent = id && pluginBrowserAudioStates ? pluginBrowserAudioStates[id] : undefined;
+  if (audioConsent !== undefined) {
+    base.push({
+      capabilityKey: 'browserAudio',
+      label: t('settings.plugins.capBrowserAudio'),
+      code: 'browserAudio',
+      granted: true,
+    });
+  }
+  return base;
+});
 
 const hasPendingPermissions = computed(
   () => governance.value?.hasPendingPermissions === true,
@@ -240,6 +256,13 @@ async function onScopeChange(nextValue: string): Promise<void> {
 
 function isCapabilityEnabled(item: PluginUiCapabilityRow): boolean {
   if (!item.granted) return false;
+  if (item.capabilityKey === 'browserAudio') {
+    const id = pluginId.value;
+    if (!id || !pluginBrowserAudioStates || pluginBrowserAudioStates[id] !== 'granted') {
+      return false;
+    }
+    return !(governance.value?.disabledCapabilities ?? []).includes('browserAudio');
+  }
   const disabled = new Set(governance.value?.disabledCapabilities ?? []);
   if (item.capabilityKey.startsWith('network:') && disabled.has('network')) {
     return false;
@@ -250,6 +273,9 @@ function isCapabilityEnabled(item: PluginUiCapabilityRow): boolean {
 async function toggleCapability(item: PluginUiCapabilityRow, enabled: boolean): Promise<void> {
   const id = pluginId.value;
   if (!id || managed.value || !item.granted) return;
+  if (item.capabilityKey === 'browserAudio' && typeof setPluginBrowserAudioConsent === 'function') {
+    setPluginBrowserAudioConsent(id, enabled ? 'granted' : 'revoked');
+  }
   const current = new Set(governance.value?.disabledCapabilities ?? []);
   if (item.capabilityKey.startsWith('network:') && current.has('network')) {
     current.delete('network');
@@ -385,7 +411,7 @@ function onClearDiagnostics(): void {
               <Badge
                 v-if="setting.type === 'secret'"
                 size="sm"
-                :variant="secretSetKeys.has(setting.key) ? 'success' : 'neutral'"
+                :tone="secretSetKeys.has(setting.key) ? 'success' : 'neutral'"
               >
                 {{
                   secretSetKeys.has(setting.key)
@@ -521,7 +547,7 @@ function onClearDiagnostics(): void {
             <div class="pugs-row-head">
               <span class="pugs-row-title">{{ item.label }}</span>
               <code class="pugs-code">{{ item.code }}</code>
-              <Badge v-if="!item.granted" size="sm" variant="warning">
+              <Badge v-if="!item.granted" size="sm" tone="warning">
                 {{ t('settings.plugins.pendingPermissionsBadge') }}
               </Badge>
             </div>
@@ -557,7 +583,7 @@ function onClearDiagnostics(): void {
             <div class="pugs-row-head">
               <Badge
                 size="sm"
-                :variant="diag.kind === 'runtime-error' || diag.kind === 'callback-error' ? 'danger' : 'warning'"
+                :tone="diag.kind === 'runtime-error' || diag.kind === 'callback-error' ? 'danger' : 'warning'"
               >
                 {{ diag.kind }}
               </Badge>

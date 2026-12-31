@@ -5,7 +5,7 @@ import { ILogService } from '#/_base/log/log';
 import { parseBooleanEnv } from '#/_base/utils/env';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IFlagService } from '#/app/flag/flag';
-import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { IManagedPolicyService } from '#/features/managedPolicy/managedPolicy';
 import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
 import { IRegionService } from '#/features/serviceRegion/serviceRegion';
 import type { PluginToggleEvent } from '#/app/telemetry/events';

@@ -7,12 +7,12 @@ import { normalize } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  CoreLoopEvent,
+  AgentLoopEvent,
   IAgentCronService,
   IAgentFileHistoryService,
   IAgentGoalService,
   IAgentLifecycleService,
-  IAgentLoopService,
+  IAgentLoopService, ISessionRequestAttributionService,
   IAgentPermissionModeService,
   IAgentPlanService,
   IAgentProfileService,
@@ -189,6 +189,7 @@ function makeFakeHarness(toolUpdates = false) {
       },
     ],
     [IAgentPermissionModeService, { mode: 'auto', setMode: vi.fn() }],
+    [ISessionRequestAttributionService, { turnSummary: vi.fn(() => undefined) }],
     [
       IAgentPlanService,
       {
@@ -236,20 +237,20 @@ function makeFakeHarness(toolUpdates = false) {
         getModel: () => 'k2',
         rawHistory: () => [],
         data: () => ({ profileName: profileState.profileName }),
-        submit: vi.fn(() => {
+        submit: vi.fn((input?: { attributes?: { promptId?: string } }) => {
+          const promptId = input?.attributes?.promptId ?? 'p1';
           queueMicrotask(() => {
             for (const listener of [...eventListeners]) {
-              listener(new CoreLoopEvent({
+              listener(new AgentLoopEvent({
                 agentId: 'main',
                 event: {
                   type: 'turn.started',
                   turnId: 1,
                   trigger: 'normal',
-                  promptId: 'p1',
-                  promptIds: ['p1'],
+                  promptIds: [promptId],
                 },
               }));
-              listener(new CoreLoopEvent({
+              listener(new AgentLoopEvent({
                 agentId: 'main',
                 event: { type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' },
               }));
@@ -266,7 +267,7 @@ function makeFakeHarness(toolUpdates = false) {
                 listener({ ...base, fields: { status: 'working' } } as unknown as Event2<any>);
                 listener({ ...base, fields: {}, output: { offset: 0, text: 'chunk' } } as unknown as Event2<any>);
               }
-              listener(new CoreLoopEvent({
+              listener(new AgentLoopEvent({
                 agentId: 'main',
                 event: {
                   type: 'llm.delta.part',
@@ -276,20 +277,18 @@ function makeFakeHarness(toolUpdates = false) {
                   part: { type: 'text', text: 'hello world' },
                 },
               }));
-              listener(new CoreLoopEvent({
+              listener(new AgentLoopEvent({
                 agentId: 'main',
                 event: {
                   type: 'turn.ended',
                   turnId: 1,
-                  promptId: 'p1',
-                  promptIds: ['p1'],
                   outcome: { type: 'done' },
                   continuation: 'none',
                 },
               }));
             }
           });
-          return { id: 'p1', acceptedAs: 'turn' as const };
+          return { id: promptId, acceptedAs: 'turn' as const };
         }),
         snapshot: vi.fn(() => ({
           state: 'idle',
@@ -439,8 +438,8 @@ function makeFakeHarness(toolUpdates = false) {
     ],
   ]);
   const app = fakeScope('app', appServices);
-  const emitCoreEvent = (event: ConstructorParameters<typeof CoreLoopEvent>[0]['event']): void => {
-    const envelope = new CoreLoopEvent({ agentId: 'main', event });
+  const emitCoreEvent = (event: ConstructorParameters<typeof AgentLoopEvent>[0]['event']): void => {
+    const envelope = new AgentLoopEvent({ agentId: 'main', event });
     for (const listener of [...eventListeners]) listener(envelope);
   };
   return {
@@ -504,7 +503,7 @@ describe('runV2Print', () => {
     expect(promptService.submit).toHaveBeenCalledWith({
       role: 'user',
       content: [{ type: 'text', text: 'say hello' }],
-      attributes: { origin: { kind: 'user' } },
+      attributes: { promptId: expect.any(String), origin: { kind: 'user' } },
     });
     expect(stderr.write).toHaveBeenNthCalledWith(1, 'kimi version 1.2.3-test\n');
     expect(stderr.text()).toContain('Warning: deprecated setting\n');
@@ -1023,7 +1022,12 @@ describe('runV2Print', () => {
     const stderr = writer();
     const { app, appServices } = makeFakeHarness();
     const workdirSessions = appServices.get(IProjectSessions) as { listForWorkdir: ReturnType<typeof vi.fn> };
-    workdirSessions.listForWorkdir.mockResolvedValue({ items: [{ id: 'ses_here', cwd: process.cwd() }] });
+    workdirSessions.listForWorkdir.mockResolvedValue({
+      items: [
+        { id: 'ses_here', cwd: process.cwd() },
+        { id: 'ses_older', cwd: process.cwd() },
+      ],
+    });
     const index = appServices.get(ISessionIndex) as { listRecent: ReturnType<typeof vi.fn> };
     const sessions = appServices.get(ISessionManager) as {
       create: ReturnType<typeof vi.fn>;
@@ -1041,11 +1045,35 @@ describe('runV2Print', () => {
     expect(sessions.create).not.toHaveBeenCalled();
   });
 
+  it('reports unavailable project directories on stderr for a new session in the default language', async () => {
+    const stdout = writer();
+    const stderr = writer();
+    const { app, sessionServices } = makeFakeHarness();
+    sessionServices.set(ISessionAdditionalDirs, {
+      missingWarning: {
+        code: 'additional-dirs-missing',
+        severity: 'warning',
+        message: 'Unavailable directories',
+        details: { project_paths: ['/tmp/gone'], session_paths: [] },
+      },
+    });
+    mocks.bootstrap.mockReturnValue({ app });
+    mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+
+    await runV2Print(opts() as never, '1.2.3-test', { stdout, stderr });
+
+    expect(stderr.text()).toContain('Warning: Skipped unavailable additional directory');
+    expect(stderr.text()).toContain('Project (local.toml): /tmp/gone');
+    expect(stderr.text()).toContain('Reload the project');
+  });
+
   it('adds --add-dir to a resumed session and warns about a saved directory that is gone', async () => {
     const stdout = writer();
     const stderr = writer();
     const { app, appServices, sessionServices } = makeFakeHarness();
-    sessionServices.set(ISessionAdditionalDirs, { missingWarning: 'Skipped /tmp/gone.' });
+    sessionServices.set(ISessionAdditionalDirs, {
+      missingWarning: { code: 'additional-dirs-missing', severity: 'warning', message: 'Skipped /tmp/gone.' },
+    });
     const index = appServices.get(ISessionIndex) as { get: ReturnType<typeof vi.fn> };
     index.get.mockResolvedValue({
       id: 'ses_here',
@@ -1390,20 +1418,19 @@ describe('runV2Print', () => {
     const promptService = agentServices.get(IAgentLoopService) as {
       submit: ReturnType<typeof vi.fn>;
     };
-    promptService.submit.mockImplementationOnce(() => {
+    promptService.submit.mockImplementationOnce((input?: { attributes?: { promptId?: string } }) => {
+      const promptId = input?.attributes?.promptId ?? 'p1';
       queueMicrotask(() => {
-        emitCoreEvent({ type: 'turn.started', turnId: 1, trigger: 'normal', promptId: 'p1', promptIds: ['p1'] });
+        emitCoreEvent({ type: 'turn.started', turnId: 1, trigger: 'normal', promptIds: [promptId] });
         emitCoreEvent({ type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' });
         emitCoreEvent({
           type: 'turn.ended',
           turnId: 1,
-          promptId: 'p1',
-          promptIds: ['p1'],
           outcome: { type: 'failed', error: { code: 'provider.overloaded', message: 'llm request failed' } },
           continuation: 'none',
         });
       });
-      return { id: 'p1', acceptedAs: 'turn' as const };
+      return { id: promptId, acceptedAs: 'turn' as const };
     });
 
     mocks.bootstrap.mockReturnValue({ app });
@@ -1430,18 +1457,17 @@ describe('runV2Print', () => {
     const promptService = agentServices.get(IAgentLoopService) as {
       submit: ReturnType<typeof vi.fn>;
     };
-    promptService.submit.mockImplementationOnce(() => {
+    promptService.submit.mockImplementationOnce((input?: { attributes?: { promptId?: string } }) => {
+      const promptId = input?.attributes?.promptId ?? 'p1';
       queueMicrotask(() => {
-        emitCoreEvent({ type: 'turn.started', turnId: 0, trigger: 'normal', promptId: 'p1', promptIds: ['p1'] });
+        emitCoreEvent({ type: 'turn.started', turnId: 0, trigger: 'normal', promptIds: [promptId] });
         emitCoreEvent({
           type: 'turn.ended',
           turnId: 0,
-          promptId: 'p1',
-          promptIds: ['p1'],
           outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
         });
       });
-      return { id: 'p1', acceptedAs: 'turn' as const };
+      return { id: promptId, acceptedAs: 'turn' as const };
     });
 
     mocks.bootstrap.mockReturnValue({ app });
@@ -1460,20 +1486,19 @@ describe('runV2Print', () => {
     const promptService = agentServices.get(IAgentLoopService) as {
       submit: ReturnType<typeof vi.fn>;
     };
-    promptService.submit.mockImplementationOnce(() => {
+    promptService.submit.mockImplementationOnce((input?: { attributes?: { promptId?: string } }) => {
+      const promptId = input?.attributes?.promptId ?? 'p1';
       queueMicrotask(() => {
-        emitCoreEvent({ type: 'turn.started', turnId: 1, trigger: 'normal', promptId: 'p1', promptIds: ['p1'] });
+        emitCoreEvent({ type: 'turn.started', turnId: 1, trigger: 'normal', promptIds: [promptId] });
         emitCoreEvent({ type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' });
         emitCoreEvent({
           type: 'turn.ended',
           turnId: 1,
-          promptId: 'p1',
-          promptIds: ['p1'],
           outcome: { type: 'failed', error: { code: 'provider.overloaded', message: 'llm request failed' } },
           continuation: 'none',
         });
       });
-      return { id: 'p1', acceptedAs: 'turn' as const };
+      return { id: promptId, acceptedAs: 'turn' as const };
     });
     const dispatcher = agentServices.get(IEventDispatcher) as {
       flush: ReturnType<typeof vi.fn>;
@@ -1544,7 +1569,11 @@ describe('runV2Print', () => {
       snapshot: ReturnType<typeof vi.fn>;
       cancel: ReturnType<typeof vi.fn>;
     };
-    promptService.submit.mockImplementationOnce(() => ({ id: 'p1', acceptedAs: 'turn' as const }));
+    let submittedPromptId = 'p1';
+    promptService.submit.mockImplementationOnce((input?: { attributes?: { promptId?: string } }) => {
+      submittedPromptId = input?.attributes?.promptId ?? 'p1';
+      return { id: submittedPromptId, acceptedAs: 'turn' as const };
+    });
     let promptPhase: 'launching' | 'active' | 'empty' = 'launching';
     promptService.snapshot = vi.fn(() => {
       if (promptPhase === 'launching') {
@@ -1552,7 +1581,7 @@ describe('runV2Print', () => {
           state: 'running',
           activeTurnId: undefined,
           activePromptId: undefined,
-          queue: [{ id: 'p1', message: { role: 'user', content: [] } }],
+          queue: [{ id: submittedPromptId, message: { role: 'user', content: [] } }],
           notificationCount: 0,
           paused: false,
           hasPendingRequests: true,
@@ -1564,7 +1593,7 @@ describe('runV2Print', () => {
         return {
           state: 'running',
           activeTurnId: 1,
-          activePromptId: 'p1',
+          activePromptId: submittedPromptId,
           queue: [],
           notificationCount: 0,
           paused: false,
@@ -1610,11 +1639,10 @@ describe('runV2Print', () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
     const onTermination = handlers.get(signal)!;
+    emitCoreEvent({ type: 'turn.started', turnId: 1, trigger: 'normal', promptIds: [submittedPromptId] });
     emitCoreEvent({
       type: 'turn.ended',
       turnId: 1,
-      promptId: 'p1',
-      promptIds: ['p1'],
       outcome: { type: 'aborted', reason: new Error('aborted') },
       continuation: 'none',
     });

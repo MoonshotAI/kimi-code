@@ -113,7 +113,7 @@ function createSessionToasts() {
       mode: 'replace',
       title: input.state === 'running' ? t('commands.export.started') : t('commands.export.done'),
       running: input.state === 'running',
-      variant: input.state === 'done' ? 'success' : 'info',
+      tone: input.state === 'done' ? 'success' : 'info',
       duration: input.state === 'running' ? 60000 : 4000,
     };
   }

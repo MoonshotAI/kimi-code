@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { getAgentProfileContributions } from '#/app/agentProfileCatalog/contribution';
-import { isToolActive } from '#/agent/toolPolicy/evaluate';
+import { getAgentProfileContributions } from '#/features/agentProfile/catalog/contribution';
+import { isToolActive } from '#/features/permission/agent/toolPolicy/evaluate';
 import {
   intersectTowerWorkerToolPolicy,
   TOWER_WORKER_PROFILE_DEF,

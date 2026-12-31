@@ -6,7 +6,6 @@ import { stripVTControlCharacters } from 'node:util';
 
 import type { DeviceAuthorization } from '@moonshot-ai/kimi-code-account';
 import {
-  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   ErrorCodes,
   isKimiError,
   log,
@@ -59,9 +58,12 @@ import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
 import { appendInputHistory, inputHistoryEntryEquals, loadInputHistory, type InputHistoryEntry } from '#/utils/history/input-history';
 import { openUrl } from '#/utils/open-url';
 import { getInputHistoryFile } from '#/utils/paths';
-import { refreshModelSwitchConfirmConfig } from '#/utils/model-switch-confirm-config';
 import { applyRecommendedEffort } from '#/utils/recommended-effort';
 import { getRecommendedEffortConfig } from '#/utils/recommended-effort-config';
+import {
+  refreshClientConfigs,
+  SWITCH_CONFIRM_CONFIG_NAMES,
+} from '#/utils/switch-confirm-configs';
 import { migrateLegacySurveySetting } from '#/utils/survey-setting';
 import { detectFdPath, ensureFdPath } from '#/utils/process/fd-detect';
 import { resumeInDirectoryCommand } from '#/utils/resume-command';
@@ -80,6 +82,7 @@ import {
   type SkillListSession,
 } from './commands';
 import * as slashCommands from './commands/dispatch';
+import { parseSlashInput } from './commands/parse';
 import { resolveHostUserInput, skillVariantPathsForInput } from './commands/resolve';
 import { applyTranscriptPresentation, runQueuedModelSwitch } from './commands/config';
 import { promptSshPassword } from './commands/prompts';
@@ -147,7 +150,6 @@ import {
   type TuiMode,
 } from './config';
 import {
-  DEFAULT_OAUTH_PROVIDER_NAME,
   ERROR_STATUS_PREFIX,
   LLM_NOT_SET_MESSAGE,
   MAIN_AGENT_ID,
@@ -189,7 +191,7 @@ import { WorktreeCreationController } from './controllers/worktree-creation';
 import { WorktreeExitController } from './controllers/worktree-exit';
 import { WorktreePanelController } from './controllers/worktree-panel';
 import { installRainbowDance } from './easter-eggs/dance';
-import { revokeCliBusinessMembership } from './utils/business-membership';
+import { showProviderRefreshFailures } from './utils/login-rejected';
 import { adaptPanelResponse } from './reverse-rpc/approval/adapter';
 import { ApprovalController } from './reverse-rpc/approval/controller';
 import { createApprovalRequestHandler } from './reverse-rpc/approval/handler';
@@ -269,6 +271,7 @@ import {
   type ResumePlan,
 } from './utils/session-location';
 import { isSessionOccupiedError } from './utils/session-lock-errors';
+import { formatSessionWarning } from './utils/session-warning';
 import { formatStepRetryDetail, formatStepRetryError, formatStepRetryLabel } from './utils/step-retry';
 import { formatBashOutputForDisplay } from './utils/shell-output';
 import { hasUnavailableSessionModel, lazyModelSelection } from './utils/model-switch';
@@ -524,6 +527,8 @@ export class KimiTUI {
   readonly worktreeCreation: WorktreeCreationController;
   readonly worktreePanel: WorktreePanelController;
   readonly worktreeExit: WorktreeExitController;
+  private promptPredictionConfigEnabled = true;
+  private promptPredictionConfigTouched = false;
   private inputLatencyProbe: InputLatencyProbe | undefined;
   private editorReplacementOnDisplaced: (() => void) | undefined;
   private editorReplacementOnReplaced: (() => void) | undefined;
@@ -665,6 +670,11 @@ export class KimiTUI {
     this.surveySettingSubscription = this.harness.onConfigSectionChanged((change) => {
       if (change.domain === 'disableFeedbackSurvey') {
         this.setAppState({ disableFeedbackSurvey: change.value === true ? true : undefined });
+        return;
+      }
+      if (change.domain === 'promptPrediction') {
+        this.promptPredictionConfigTouched = true;
+        this.applyPromptPredictionConfig(change.value);
         return;
       }
       if (change.domain === 'experimental') {
@@ -1069,7 +1079,7 @@ export class KimiTUI {
     setEditorSlot(this.state, this.state.editor);
     this.state.ui.setFocus(this.state.editor);
     this.applyRecommendedEffortInBackground();
-    this.refreshModelSwitchConfirmConfigInBackground();
+    this.prefetchClientConfigsInBackground();
     return shouldReplayHistory;
   }
 
@@ -1170,10 +1180,10 @@ export class KimiTUI {
     });
   }
 
-  private refreshModelSwitchConfirmConfigInBackground(): void {
+  private prefetchClientConfigsInBackground(): void {
     void (async () => {
       try {
-        await refreshModelSwitchConfirmConfig({
+        await refreshClientConfigs(SWITCH_CONFIRM_CONFIG_NAMES, {
           accessToken: await this.harness.auth.getCachedAccessToken(),
         });
       } catch {}
@@ -1192,28 +1202,7 @@ export class KimiTUI {
           }),
         );
       }
-      let membershipRevoked = false;
-      for (const f of result.failed) {
-        if (
-          f.provider === DEFAULT_OAUTH_PROVIDER_NAME &&
-          f.reason === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE
-        ) {
-          const message = revokeCliBusinessMembership(this);
-          this.showError(message);
-          membershipRevoked = true;
-          continue;
-        }
-        this.showStatus(
-          t({
-            en: `Skipped refreshing ${f.provider}: ${f.reason}`,
-            zh: `已跳过刷新 ${f.provider}：${f.reason}`,
-          }),
-          'warning',
-        );
-      }
-      if (membershipRevoked) {
-        await this.authFlow.waitForRevocationLogout();
-      }
+      await showProviderRefreshFailures(this, result.failed);
       if (result.retired_default !== undefined) {
         await this.modelMigration.retire(result.retired_default);
       }
@@ -1311,10 +1300,7 @@ export class KimiTUI {
       if (this.session !== session) return;
       for (const warning of warnings) {
         const severity = warning.severity === 'error' ? 'error' : 'warning';
-        this.showStatus(
-          t({ en: `Warning: ${warning.message}`, zh: `警告：${warning.message}` }),
-          severity,
-        );
+        this.showStatus(formatSessionWarning(warning), severity);
       }
     } catch {}
   }
@@ -1334,12 +1320,32 @@ export class KimiTUI {
       setExperimentalFeatures(features);
       this.sessionEventHandler.notifications.setEnabled(isExperimentalFlagEnabled('notify_user'));
       this.refreshSlashCommandAutocomplete();
-      if (isExperimentalFlagEnabled('prompt_prediction')) {
-        this.promptPredictionController?.handleLoopIdle();
-      } else {
-        this.promptPredictionController?.reset();
-      }
       this.state.ui.requestRender();
+    } catch {}
+  }
+
+  isPromptPredictionEnabled(): boolean {
+    return this.promptPredictionConfigEnabled;
+  }
+
+  private applyPromptPredictionConfig(value: unknown): void {
+    const enabled =
+      typeof value === 'object' && value !== null && 'enabled' in value
+        ? (value as { readonly enabled?: unknown }).enabled !== false
+        : true;
+    this.promptPredictionConfigEnabled = enabled;
+    if (enabled) {
+      this.promptPredictionController.handleLoopIdle();
+    } else {
+      this.promptPredictionController.reset();
+    }
+  }
+
+  private async refreshPromptPredictionConfigFromHarness(): Promise<void> {
+    try {
+      const config = await this.harness.getConfig();
+      if (this.aborted || this.promptPredictionConfigTouched) return;
+      this.promptPredictionConfigEnabled = config.promptPrediction?.enabled !== false;
     } catch {}
   }
 
@@ -1378,6 +1384,7 @@ export class KimiTUI {
   private async init(): Promise<boolean> {
     ++this.experimentalRefreshGeneration;
     setExperimentalFeatures(await this.harness.getExperimentalFeatures());
+    void this.refreshPromptPredictionConfigFromHarness();
     applyTranscriptPresentation(this);
     this.sessionEventHandler.notifications.setEnabled(isExperimentalFlagEnabled('notify_user'));
     if (isViewportTUI(this.state.ui)) {
@@ -1777,6 +1784,7 @@ export class KimiTUI {
     const historyText = wasBashMode ? `!${text}` : text;
     void this.persistInputHistory(historyText);
     if (wasBashMode) {
+      this.returnToLatest();
       if (this.state.appState.streamingPhase !== 'idle' || this.state.appState.isCompacting) {
         this.enqueueMessage(text, undefined, 'bash');
         this.updateQueueDisplay();
@@ -1786,7 +1794,15 @@ export class KimiTUI {
       void this.runShellCommandFromInput(text);
       return;
     }
+    // The /btw panel shows its own messages, and /find searches from the place on the screen.
+    const command = parseSlashInput(text)?.name;
+    if (command !== 'btw' && command !== 'find' && !this.btwPanelController.isActive()) this.returnToLatest();
     slashCommands.dispatchInput(this, text, delivery);
+  }
+
+  /** Only for what the user sends: output that arrives by itself must leave a reader where they are. */
+  private returnToLatest(): void {
+    this.state.transcriptView?.scrollToEnd();
   }
 
   private async runShellCommandFromInput(command: string): Promise<void> {
@@ -2926,6 +2942,7 @@ export class KimiTUI {
     ) {
       return;
     }
+    if (manual) this.returnToLatest();
     const pending = [...batch];
     const sendNext = (): void => {
       if (this.deferUserMessages || this.state.appState.isCompacting) return;
@@ -6076,10 +6093,6 @@ export class KimiTUI {
   private showApprovalPanel(payload: ApprovalPanelData): void {
     this.patchLivePane({ pendingApproval: { data: payload } });
     this.sessionEventHandler.notifications.setPrompt(true);
-    notifyTerminalOnce(this.state, `approval:${payload.id}`, {
-      title: t({ en: 'Kimi Code approval required', zh: 'Kimi Code 需要你审批' }),
-      body: payload.tool_name,
-    });
     const panel = new ApprovalPanelComponent(
       { data: payload },
       (response: ApprovalPanelResponse) => {
@@ -6099,6 +6112,13 @@ export class KimiTUI {
       },
     );
     this.activeApprovalPanel = panel;
+    setImmediate(() => {
+      if (this.activeApprovalPanel !== panel) return;
+      notifyTerminalOnce(this.state, `approval:${payload.id}`, {
+        title: t({ en: 'Kimi Code approval required', zh: 'Kimi Code 需要你审批' }),
+        body: payload.tool_name,
+      });
+    });
     this.mountEditorReplacement(panel, undefined, () => {
       this.activeApprovalPanel = undefined;
       this.patchLivePane({ pendingApproval: null });
@@ -6159,6 +6179,7 @@ export class KimiTUI {
     const dialog = new QuestionDialogComponent(
       { data: payload },
       (response) => {
+        if (response.answers.length > 0) this.returnToLatest();
         this.questionController.respond(response);
       },
       6,

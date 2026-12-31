@@ -1,8 +1,22 @@
-import { BROWSER_AUTOMATION_PROTOCOL } from '../../shared/browser-automation';
+import { asBrowserRunRequest, BROWSER_AUTOMATION_PROTOCOL, type BrowserOperation } from '../../shared/browser-automation';
 import { BROWSER_RUN_TOOL_SCHEMA } from './browser-tool-schema';
 import type { HostBrowserMessages } from './browser-host-contract';
 
 export const DESKTOP_BROWSER_TOOL_NAME = 'mcp__desktop_browser__run';
+
+const READ_ONLY_OPERATIONS = new Set<BrowserOperation>([
+  'browser.get_device_profiles',
+  'browser.get_state',
+  'tab.get_state',
+  'page.text.snapshot',
+  'page.elements.snapshot',
+  'page.visual.snapshot',
+]);
+
+export function isReadOnlyBrowserRequest(args: unknown): boolean {
+  const request = asBrowserRunRequest(args);
+  return request !== null && READ_ONLY_OPERATIONS.has(request.operation);
+}
 
 const TOOL_DESCRIPTION = `Browse and interact with web pages in Kimi Code Desktop, using screenshots or element references.
 
@@ -20,8 +34,8 @@ Tabs and control:
 
 Page interaction:
 - page.wait_for waits for a condition: element {kind:"element",locator:{role,name?,exact?},state:"visible"|"hidden"|"enabled"}; text {kind:"text",text,match?:"exact"|"contains",state:"present"|"absent"}; URL {kind:"url",value,match:"exact"|"prefix"}. timeoutMs defaults to 10000 (max 30000). stableForMs means the condition remains true (0–5000), not layout stability. Positive element waits match any rendered target; hidden requires no rendered matches. Re-snapshot before input. WAIT_TIMEOUT includes lastObserved evidence.
-- page.text.snapshot reads rendered DOM text as bounded TOON blocks, including noninteractive text. scope={kind:"viewport"} is the default; use {kind:"document"} for loaded content or {kind:"element",snapshotId,ref} to read a subtree. maxChars defaults to 12000 (2048–24000). Continue with cursor=nextCursor only. Text block IDs cannot be used as element refs; part/continued split long blocks. Reading never scrolls or loads more content.
-- page.elements.snapshot returns bounded TOON rows (column names appear once in the header). Defaults: viewport, limit=100, maxChars=8000. Use scope={kind:"document"} for loaded offscreen elements, filter={role,text} to narrow results, and cursor=nextCursor to continue the same snapshot. scanTruncated means narrow the scope or filter; another page cannot recover unscanned content.
+- page.text.snapshot reads rendered DOM text as bounded TOON blocks, including noninteractive text. scope={kind:"viewport"} is the default; use {kind:"document"} for loaded content or {kind:"element",snapshotId,ref} (snapshotId and ref from page.elements.snapshot) to read a subtree. maxChars defaults to 12000 (2048–24000). Continue with cursor=nextCursor only. scanTruncated:true means only part of the DOM was scanned; when nextCursor is also null (see partialScanNotice), read remaining content with a narrower scope. Text block IDs cannot be used as element refs; part/continued split long blocks. Reading never scrolls or loads more content.
+- page.elements.snapshot returns bounded TOON rows (column names appear once in the header). Defaults: viewport, limit=100, maxChars=8000. Use scope={kind:"document"} for loaded offscreen elements, filter={role,text} to narrow results, and cursor=nextCursor to continue the same snapshot. scanTruncated:true means scanning stopped early; even after nextCursor is null, more matching elements remain unscanned (narrow with filter).
 - Use page.elements.snapshot for element refs, then page.element operations for clicks, text entry, selections, and other control interactions.
 - page.visual.crop reads a region from the original image behind a visual snapshot. Supply snapshotId and region={x,y,width,height} in returned screenshot pixels. The response has sourceSnapshotId, region and image dimensions, but no new clickable snapshotId. For local crop coordinates, sourceX=region.x+localX*region.width/width (same for Y). Cache expires after 60 seconds; SNAPSHOT_EXPIRED requires a fresh snapshot. A crop shows the original capture time, not the current page.
 - Use page.visual.snapshot for an image and snapshotId, then page.visual operations for coordinate-based interaction. Coordinates refer to pixels in the returned image. Scroll x/y specifies the origin; deltaX/deltaY specifies the total scroll displacement.
@@ -91,6 +105,10 @@ export function describeRejectedDesktopBrowserApproval(reason: string): string {
 export const DESKTOP_BROWSER_CONTROL_OFF_REASON = 'Agent control of the built-in browser is turned off in Kimi Code Settings > Browser, so `mcp__desktop_browser__run` is unavailable. The user can turn it back on there.';
 
 export const DESKTOP_BROWSER_DISABLED_ERROR = describeBlockedDesktopBrowser(DESKTOP_BROWSER_CONTROL_OFF_REASON);
+
+export const DESKTOP_BROWSER_MANAGED_DISABLED_REASON =
+  'The built-in browser is disabled by your organization\'s managed policy, so `mcp__desktop_browser__run` is unavailable.';
+export const DESKTOP_BROWSER_MANAGED_DISABLED_REMINDER = describeBlockedDesktopBrowser(DESKTOP_BROWSER_MANAGED_DISABLED_REASON);
 
 const DESKTOP_BROWSER_ROUTING_GUIDANCE = `- Follow the user's requested browser, profile, or tool. If it is unavailable, explain why and wait for the user to choose. If the user rejects an approval or explicitly says not to operate a browser, stop and ask; do not switch to Kimi Web Extension (formerly known as Kimi WebBridge), CU, shell, or another path.
 - For a one-off lookup of public information, prefer WebSearch or FetchURL. Use a browser when the task requires opening a page, inspecting the current tab, taking a screenshot, or verifying rendering. Use Computer Use (if available) for native desktop apps, system UI, and cross-app tasks.

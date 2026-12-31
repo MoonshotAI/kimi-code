@@ -10,7 +10,7 @@ on:
     inputs:
       profile:
         type: choice
-        options: [daily, web, desktop, sessions, macos, windows, all]
+        options: [daily, packaged, web, desktop, sessions, macos, windows, all]
         default: daily
 
 permissions:
@@ -54,7 +54,7 @@ jobs:
       KIMI_SKIP_DESKTOP_PTY_REBUILD: ${{ !matrix.desktop && '1' || '' }}
       PROFILE: ${{ matrix.name }}
       REFERENCE_COMMIT: ${{ matrix.reference }}
-      PERF_SURFACE: ${{ matrix.desktop && 'desktop' || 'web' }}
+      PERF_SURFACE: ${{ matrix.packaged && 'packaged' || matrix.desktop && 'desktop' || 'web' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -65,7 +65,13 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - if: inputs.day != ''
+      - name: Install the released Desktop and the newest Desktop canary
+        id: installed
+        if: matrix.packaged
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/interaction-perf.mjs install "$PROFILE"
+      - if: inputs.day != '' && !matrix.packaged
         uses: actions/download-artifact@v8
         with:
           name: e2e-cli
@@ -76,7 +82,7 @@ jobs:
           name: e2e-desktop
           path: apps/desktop
       - name: Build the selected revision for a standalone replay
-        if: inputs.day == ''
+        if: inputs.day == '' && !matrix.packaged
         env:
           # Bundling the Web assets can run out of Node's default heap on macOS,
           # as in _native-build.yml.
@@ -86,10 +92,19 @@ jobs:
           if [[ "$PROFILE" == desktop ]]; then pnpm --filter kimi-code-app run build; fi
       - name: Prepare the timing reference
         id: timing
+        if: ${{ !matrix.packaged }}
         uses: ./.github/actions/interaction-reference
         with:
           commit: ${{ matrix.reference }}
           directory: .tmp/ref
+          desktop: ${{ matrix.desktop }}
+      - name: Prepare the reference with next-prompt prediction enabled by default
+        id: submit
+        if: matrix.submitReference
+        uses: ./.github/actions/interaction-reference
+        with:
+          commit: ${{ matrix.submitReference }}
+          directory: .tmp/submit
           desktop: ${{ matrix.desktop }}
       - name: Prepare the request cost reference
         id: cost
@@ -112,7 +127,9 @@ jobs:
         env:
           FILES: ${{ matrix.files }}
           PERF_MODE: compare
-          PERF_REFERENCE_ENTRY: ${{ steps.timing.outputs.entry }}
+          PERF_REFERENCE_ENTRY: ${{ steps.installed.outputs.reference || steps.timing.outputs.entry }}
+          PERF_CANDIDATE_ENTRY: ${{ steps.installed.outputs.candidate }}
+          PERF_SUBMIT_REFERENCE_ENTRY: ${{ steps.submit.outputs.entry }}
           PERF_COST_REFERENCE_ENTRY: ${{ steps.cost.outputs.entry }}
           PERF_PROFILE: ${{ matrix.name }}
           PERF_SAMPLES_DIR: ${{ runner.temp }}/interaction

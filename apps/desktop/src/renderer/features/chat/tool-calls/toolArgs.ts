@@ -77,29 +77,11 @@ export function parseTodoItems(arg: string): TodoItem[] {
 
 export function parseBashToolArgs(arg: string): { command: string; cwd: string } {
   const d = parseArgRecord(arg);
-  const cmd = str(d?.command) ?? str(d?.cmd) ?? str(d?.script);
+  const cmd = str(d?.command) ?? str(d?.cmd) ?? str(d?.script) ?? str(d?.CommandLine);
   return {
     command: (cmd ?? argFallbackText(arg)).trim(),
     cwd: str(d?.cwd) ?? str(d?.workdir) ?? str(d?.directory) ?? '',
   };
-}
-
-export function parseReadLineRange(args: Record<string, unknown> | null): {
-  startLine?: number;
-  endLine?: number;
-  range: string;
-} {
-  const startLine = args ? (num(args.offset) ?? num(args.line_start) ?? num(args.start_line)) : undefined;
-  const len = args ? (num(args.limit) ?? num(args.length)) : undefined;
-  const endLine = args
-    ? (num(args.line_end) ?? num(args.end_line) ?? (startLine !== undefined && len !== undefined ? startLine + len : undefined))
-    : undefined;
-  const range = startLine !== undefined && endLine !== undefined
-    ? `:${startLine}-${endLine}`
-    : startLine !== undefined
-      ? `:${startLine}`
-      : '';
-  return { startLine, endLine, range };
 }
 
 export interface GrepMatch {
@@ -115,9 +97,14 @@ export function parseGrepToolArgs(args: Record<string, unknown> | null): { patte
   };
 }
 
+const DENY_RULE_NOTICE = /^Files covered by a .+ deny rule are never included in the results\.$/;
+
+export function searchResultLines(output: readonly string[] | undefined): string[] {
+  return (output ?? []).filter((line) => line.trim().length > 0 && !DENY_RULE_NOTICE.test(line));
+}
+
 export function parseGrepMatches(output: readonly string[] | undefined): GrepMatch[] {
-  return (output ?? [])
-    .filter((raw) => raw.trim().length > 0)
+  return searchResultLines(output)
     .map((raw) => {
       const m = /^(.+?):(\d+)[:-](.*)$/.exec(raw);
       if (m) return { path: m[1], line: Number(m[2]), text: (m[3] ?? '').trim() };
@@ -132,23 +119,35 @@ export function parseGlobToolArgs(args: Record<string, unknown> | null): { patte
   };
 }
 
+export interface AgentToolInput {
+  description?: string;
+  subagentType?: string;
+  runInBackground?: boolean;
+}
+
+export function parseAgentToolInput(arg: string): AgentToolInput {
+  const obj = parseArgRecord(arg);
+  if (!obj) return {};
+  return {
+    description: str(obj['description']),
+    subagentType: str(obj['subagent_type']),
+    runInBackground: obj['run_in_background'] === true,
+  };
+}
+
 export interface SwarmInput {
   description?: string;
   itemCount?: number;
 }
 
 export function parseSwarmInput(arg: string): SwarmInput {
-  if (!arg) return {};
-  try {
-    const obj = JSON.parse(arg) as Record<string, unknown>;
-    const items = Array.isArray(obj['items']) ? obj['items'] : undefined;
-    return {
-      description: typeof obj['description'] === 'string' ? obj['description'] : undefined,
-      itemCount: items?.length,
-    };
-  } catch {
-    return {};
-  }
+  const obj = parseArgRecord(arg);
+  if (!obj) return {};
+  const items = Array.isArray(obj['items']) ? obj['items'] : undefined;
+  return {
+    description: str(obj['description']),
+    itemCount: items?.length,
+  };
 }
 
 export type SwarmRowStatus = 'running' | 'queued' | 'suspended' | 'error' | 'cancelled' | 'finished';

@@ -1,4 +1,4 @@
-import { execFileSync, execSync, spawn, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, execSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
@@ -10,6 +10,7 @@ import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { PassThrough, type Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import { crc32, inflateSync } from 'node:zlib';
 
 import { auth, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
@@ -53,7 +54,7 @@ import { BROKEN_DATA_URLS, dataUrl, mp4Header, ONE_PIXEL_PNG_BASE64, solidPng } 
 import { installNetworkGuard, isLoopback, tcpTargetOf } from '#/fixtures/network';
 import { createNormalizer, FIXED_TIME, normalize, slashPathOf } from '#/fixtures/normalize';
 import { killProcessTree, nodeShellCommand, readNetworkViolations, TestProcess, type StartTestProcessOptions } from '#/fixtures/process';
-import { childProcessTree, listProcesses, processesLeftBehind, processTree, stopProcesses, trackProcesses, type ProcessEntry } from '#/fixtures/process-tree';
+import { childProcessTree, listProcesses, processesLeftBehind, processTree, queryFailure, stopProcesses, trackProcesses, type ProcessEntry } from '#/fixtures/process-tree';
 import { powerShellBrowserStandIn } from '#/fixtures/powershell-browser-stand-in';
 import { programStandIn } from '#/fixtures/program-stand-in';
 import { repoPath } from '#/fixtures/repo';
@@ -449,6 +450,7 @@ describe('child process environment', () => {
       expect(existsSync(repoPath('apps', 'kimi-code', 'src', 'main.ts'))).toBe(true);
       expect(kimiServiceStubs()).toEqual([
         { method: 'POST', url: `${KIMI_SERVICE_URL}/client_configs`, status: 404 },
+        { method: 'POST', url: `${KIMI_SERVICE_URL}/client_configs/batch`, status: 404 },
         { method: 'POST', url: `${KIMI_SERVICE_URL}/resource_configs`, status: 404 },
       ]);
     } finally {
@@ -545,6 +547,23 @@ describe('process tree', () => {
     const self = (await listProcesses()).find((entry) => entry.pid === process.pid);
     expect(self).toMatchObject({ parent: process.ppid });
     expect(self?.command).not.toBe('');
+  });
+
+  it('says whether a failed process listing ran out of time or what it reported, without the encoded command', async () => {
+    const failing = async (code: string, timeout: number): Promise<string> => {
+      const failure: unknown = await promisify(execFile)(process.execPath, ['-e', code], { timeout }).catch((error: unknown) => error);
+      return queryFailure(failure, timeout);
+    };
+    const progress = '#< CLIXML\r\n<Objs Version="1.1.0.1"><Obj S="progress" RefId="0"><AV>Preparing modules for first use.</AV></Obj>';
+    const reported = `${progress}<S S="Error">Get-CimInstance : Access is denied. _x000D__x000A_</S><S S="Error">At line:1_x000D__x000A_</S></Objs>`;
+    expect(await failing('setInterval(() => {}, 60_000)', 300)).toBe('no answer within 300 ms');
+    expect(await failing(`process.stderr.write(${JSON.stringify(reported)}); process.exitCode = 1`, 10_000)).toBe('it ended with 1: Get-CimInstance : Access is denied. At line:1');
+    expect(await failing(`process.stderr.write(${JSON.stringify(`${progress}</Objs>`)}); process.exitCode = 1`, 10_000)).toBe('it ended with 1 and reported no error');
+    expect(await failing("process.stderr.write('out of memory'); process.exitCode = 3", 10_000)).toBe('it ended with 3: out of memory');
+  }, 30_000);
+
+  it.runIf(process.platform === 'win32')('names the time it gave PowerShell when that was too short', async () => {
+    await expect(listProcesses(1)).rejects.toThrow(/^PowerShell could not list the Windows processes: no answer within 1 ms$/);
   });
 
   it('takes the tree of a process only when this test process started it, and says so when it did not', async () => {
@@ -2306,12 +2325,105 @@ it('serves a receipt and counts the unfinished archive only when the client disc
     expect(archive.headers.get('content-disposition')).toBe('attachment; filename="archive.bin"');
     expect(archive.headers.has('content-length')).toBe(false);
     expect(site.interruptedArchiveBytes).toBeUndefined();
+    const interrupted = site.waitForArchiveInterruption();
     await archive.body!.cancel();
-    await until('the server to see the archive disconnect', () => site.interruptedArchiveBytes !== undefined);
+    const bytes = await interrupted;
     expect(site.interruptedArchiveBytes).toBeGreaterThan(0);
+    expect(bytes).toBe(site.interruptedArchiveBytes);
+    await expect(site.waitForArchiveInterruption()).resolves.toBe(bytes);
+    const next = await fetch(`${site.origin}/archive.bin`);
+    expect(site.interruptedArchiveBytes).toBeUndefined();
+    await expect(site.waitForArchiveInterruption()).rejects.toThrow('single /archive.bin request');
+    await next.body!.cancel();
   } finally {
     await site.close();
   }
+});
+
+async function readArchive(response: Response) {
+  const reader = response.body!.getReader();
+  let received = 0;
+  while (received < 101 * 1_024 ** 2) {
+    const chunk = await reader.read();
+    if (chunk.done) throw new Error('The server ended the archive response');
+    received += chunk.value.byteLength;
+  }
+  return reader;
+}
+
+it('allows a prompt disconnect after a slow archive transfer crosses the original five-second deadline', async () => {
+  const site = await startBrowserSite();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  try {
+    const interrupted = site.waitForArchiveInterruption();
+    const response = await fetch(`${site.origin}/archive.bin`);
+    vi.advanceTimersByTime(4_430);
+    const reader = await readArchive(response);
+    vi.advanceTimersByTime(806);
+    expect(site.interruptedArchiveBytes).toBeUndefined();
+    await reader.cancel();
+    await expect(interrupted).resolves.toBe(101 * 1_024 ** 2);
+  } finally {
+    vi.useRealTimers();
+    await site.close();
+  }
+});
+
+it.each([
+  { sendMs: 1_000, remainingMs: 5_000 },
+  { sendMs: 8_000, remainingMs: 2_000 },
+])('gives the client $remainingMs ms to disconnect after a $sendMs ms archive transfer', async ({ sendMs, remainingMs }) => {
+  const site = await startBrowserSite();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  try {
+    let settled = false;
+    const interrupted = site.waitForArchiveInterruption().finally(() => { settled = true; });
+    const rejected = expect(interrupted).rejects.toThrow('disconnect from /archive.bin');
+    const response = await fetch(`${site.origin}/archive.bin`);
+    vi.advanceTimersByTime(sendMs);
+    const reader = await readArchive(response);
+    await vi.advanceTimersByTimeAsync(remainingMs - 1);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await rejected;
+    expect(site.interruptedArchiveBytes).toBeUndefined();
+    await reader.cancel();
+  } finally {
+    vi.useRealTimers();
+    await site.close();
+  }
+});
+
+it('distinguishes a missing archive request from a transfer still open at the deadline', async () => {
+  const site = await startBrowserSite();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  try {
+    const missing = expect(site.waitForArchiveInterruption()).rejects.toThrow('request /archive.bin');
+    await vi.advanceTimersByTimeAsync(5_000);
+    await missing;
+    const stalled = expect(site.waitForArchiveInterruption()).rejects.toThrow(/last chunk of \/archive\.bin \(wrote [1-9]\d* bytes\)/);
+    await vi.advanceTimersByTimeAsync(4_000);
+    const archive = await fetch(`${site.origin}/archive.bin`);
+    await vi.advanceTimersByTimeAsync(6_000);
+    await stalled;
+    expect(site.interruptedArchiveBytes).toBeUndefined();
+    await archive.body!.cancel();
+    await expect(site.waitForArchiveInterruption()).resolves.toBeGreaterThan(0);
+  } finally {
+    vi.useRealTimers();
+    await site.close();
+  }
+});
+
+it('does not count closing the site as the browser interrupting the archive', async () => {
+  const site = await startBrowserSite();
+  const pending = expect(site.waitForArchiveInterruption()).rejects.toThrow('Browser site closed');
+  try {
+    await fetch(`${site.origin}/archive.bin`);
+  } finally {
+    await Promise.all([pending, site.close()]);
+  }
+  expect(site.interruptedArchiveBytes).toBeUndefined();
 });
 
 it('records saves and uploaded file names only after the browser site receives their POSTs', async () => {

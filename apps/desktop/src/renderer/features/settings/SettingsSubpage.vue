@@ -1,16 +1,22 @@
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue';
+import { inject, onBeforeUnmount, onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, isImeKeyEvent } from '../../ui';
-import { SettingsSubpageHostKey } from './useSettingsSubpage';
+import { isImeKeyEvent } from '../../ui';
+import { BackLink } from './ui';
+import { SettingsSubpageDepthKey, SettingsSubpageHostKey } from './useSettingsSubpage';
 
-const props = defineProps<{ parentTitle: string; title: string; description?: string; fit?: boolean }>();
+const props = defineProps<{
+  parentTitle: string;
+  title: string;
+  description?: string;
+  fit?: boolean;
+  dense?: boolean;
+}>();
 const emit = defineEmits<{ back: [] }>();
 
 const { t } = useI18n();
-const backRef = ref<HTMLButtonElement>();
 const host = inject(SettingsSubpageHostKey, null);
-const backTarget = computed(() => host?.header() ?? null);
+const subpageDepth = inject(SettingsSubpageDepthKey, null);
 
 function onKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Escape' || event.defaultPrevented || isImeKeyEvent(event)) return;
@@ -19,35 +25,45 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 onMounted(() => {
+  if (subpageDepth) subpageDepth.value += 1;
   if (props.fit) host?.fit();
-  backRef.value?.focus({ preventScroll: true });
+  document.addEventListener('keydown', onKeydown);
 });
-onBeforeUnmount(() => host?.release());
+onBeforeUnmount(() => {
+  if (subpageDepth) subpageDepth.value -= 1;
+  document.removeEventListener('keydown', onKeydown);
+  host?.release();
+});
 </script>
 
 <template>
-  <section class="settings-subpage" :aria-label="title" @keydown="onKeydown">
-    <Teleport :to="backTarget ?? 'body'" :disabled="backTarget === null">
-      <button
-        ref="backRef"
-        type="button"
-        class="settings-subpage-back"
-        :class="{ 'settings-subpage-back--header': backTarget !== null }"
-        :aria-label="t('settings.backTo', { page: parentTitle })"
-        @click="emit('back')"
-        @keydown="onKeydown"
-      >
-        <Icon name="chevron-left" size="sm" />
-        <span>{{ parentTitle }}</span>
-      </button>
-    </Teleport>
-    <header class="settings-subpage-head">
-      <h3 class="settings-subpage-title">{{ title }}</h3>
+  <section
+    class="settings-subpage"
+    :class="{ 'settings-subpage--dense': dense }"
+    :aria-label="title"
+    @keydown="onKeydown"
+  >
+    <header class="settings-subpage-head settings-subpage-head-sticky">
+      <div class="settings-subpage-headline">
+        <BackLink
+          class="settings-subpage-back"
+          :label="parentTitle"
+          :aria-label="t('settings.backTo', { page: parentTitle })"
+          @click="emit('back')"
+          @keydown="onKeydown"
+        />
+        <span class="settings-subpage-sep" aria-hidden="true">/</span>
+        <span v-if="$slots.lead" class="settings-subpage-lead"><slot name="lead" /></span>
+        <h3 class="settings-subpage-title">{{ title }}</h3>
+        <slot name="title-trail" />
+      </div>
       <p v-if="description" class="settings-subpage-desc">{{ description }}</p>
     </header>
     <slot />
   </section>
 </template>
+
+<style scoped src="./settings-heading.css"></style>
 
 <style scoped>
 .settings-subpage {
@@ -55,54 +71,31 @@ onBeforeUnmount(() => host?.release());
   flex: none;
   flex-direction: column;
   min-width: 0;
-  padding-bottom: var(--space-8);
-}
-.settings-subpage-back {
-  display: inline-flex;
-  align-self: flex-start;
-  align-items: center;
-  gap: var(--space-1);
-  height: var(--icon-button-sm);
-  margin-left: calc(-1 * var(--space-2));
-  padding: 0 var(--space-2) 0 var(--space-1);
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text-muted);
-  font-family: var(--font-ui);
-  font-size: var(--text-sm);
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
-}
-.settings-subpage-back--header {
-  align-self: center;
-  order: -1;
-  margin-right: auto;
-  margin-left: var(--space-5);
-}
-.settings-subpage-back:hover {
-  background: var(--color-hover);
-  color: var(--color-text-strong);
-}
-.settings-subpage-back:focus-visible {
-  outline: none;
-  box-shadow: var(--p-focus-ring);
 }
 .settings-subpage-head {
-  margin: var(--space-3) 0 var(--space-4);
+  margin-bottom: var(--space-4);
 }
-.settings-subpage-title {
-  margin: 0;
-  font-family: var(--font-ui);
-  font-size: var(--text-lg);
-  font-weight: var(--weight-medium);
-  color: var(--color-text);
+.settings-subpage--dense .settings-subpage-head {
+  margin-bottom: var(--space-1);
+}
+.settings-subpage-back {
+  flex: none;
+  margin-left: calc(-1 * var(--space-1));
+}
+.settings-subpage-lead {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  margin-right: var(--space-2);
+}
+.settings-subpage-headline > .settings-subpage-title + :deep(*) {
+  margin-left: var(--space-1-5);
 }
 .settings-subpage-desc {
-  margin: var(--space-1) 0 0;
+  margin: var(--space-4) 0 0;
   font-family: var(--font-ui);
-  font-size: var(--text-sm);
-  line-height: var(--leading-normal);
-  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-settings-caption);
+  color: var(--color-text-faint);
 }
 </style>

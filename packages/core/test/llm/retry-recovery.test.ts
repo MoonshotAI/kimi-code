@@ -414,6 +414,78 @@ describe('LLM credential recovery', () => {
     expect(run).toHaveBeenCalledTimes(1);
   });
 
+  it('fails once with an auth error when credential resolution is rejected as unauthorized', async () => {
+    const sendStream = vi.fn(async () => ({ body: asyncChunks(successfulChunks()) }));
+    const resolve = vi.fn(async () => {
+      throw Object.assign(new Error('Stored token was rejected; re-login required.'), { statusCode: 401 });
+    });
+    const { outcome, events } = await runGenerate(protocolWith({ sendStream }), {
+      module: testModule(),
+      endpoint: { clientFactory: () => null, credentials: { resolve } },
+      maxAttemptsPerStep: 10,
+    });
+
+    expect(failedOutcome(outcome).error).toMatchObject({
+      kind: 'auth',
+      statusCode: 401,
+      message: 'Stored token was rejected; re-login required.',
+      retryable: false,
+    });
+    expect(resolve).toHaveBeenCalledTimes(1);
+    expect(sendStream).not.toHaveBeenCalled();
+    expect(events.some((event) => event.type === 'llm.retry')).toBe(false);
+  });
+
+  it('refreshes a rejected credential once and then fails without waiting', async () => {
+    const sendStream = vi.fn(async () => ({ body: asyncChunks(successfulChunks()) }));
+    const provider: LlmCredentialProvider = {
+      resolve: vi.fn(async () => {
+        throw Object.assign(new Error('Stored token was rejected; re-login required.'), { statusCode: 401 });
+      }),
+      canRecover: (error) => (error as { statusCode?: unknown }).statusCode === 401,
+      invalidate: vi.fn(),
+    };
+    const { outcome, events } = await runGenerate(protocolWith({ sendStream }), {
+      module: testModule(),
+      endpoint: { clientFactory: () => null, credentials: provider },
+      maxAttemptsPerStep: 10,
+      recoveries: [credentialRecovery],
+    });
+
+    expect(failedOutcome(outcome).error).toMatchObject({ kind: 'auth', statusCode: 401, retryable: false });
+    expect(provider.resolve).toHaveBeenCalledTimes(2);
+    expect(provider.invalidate).toHaveBeenCalledTimes(1);
+    expect(sendStream).not.toHaveBeenCalled();
+    expect(events.filter((event) => event.type === 'llm.retry')).toMatchObject([
+      { reason: 'recovery', strategy: 'credentials' },
+    ]);
+  });
+
+  it('keeps retrying when credential resolution fails without an unauthorized status', async () => {
+    let resolutions = 0;
+    const provider: LlmCredentialProvider = {
+      resolve: async () => {
+        resolutions += 1;
+        if (resolutions === 1) throw new Error('token endpoint unreachable');
+        return { apiKey: 'refreshed' };
+      },
+    };
+    const pending = runGenerate(
+      protocolWith({ sendStream: async () => ({ body: asyncChunks(successfulChunks()) }) }),
+      {
+        module: testModule(),
+        endpoint: { clientFactory: () => null, credentials: provider },
+        maxAttemptsPerStep: 3,
+      },
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    const { outcome, events } = await pending;
+
+    expect(doneOutcome(outcome).message.content).toEqual([{ type: 'text', text: 'recovered' }]);
+    expect(resolutions).toBe(2);
+    expect(events.filter((event) => event.type === 'llm.retry')).toHaveLength(1);
+  });
+
   it('returns an aborted outcome without a remote failure when the signal is already aborted', async () => {
     const controller = new AbortController();
     controller.abort();

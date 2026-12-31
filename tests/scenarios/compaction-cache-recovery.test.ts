@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { createTestHome, until, writeKimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { KapProcess } from '@moonshot-ai/testkit/kap';
-import { askUserQuestion, fakeModelConfig, say, withUsage } from '@moonshot-ai/testkit/model';
+import { askUserQuestion, fakeModelConfig, kimiModelOptions, say, withUsage } from '@moonshot-ai/testkit/model';
 import { modelFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base } from 'vitest';
 
@@ -21,21 +21,21 @@ async function mainWire(home: TestHome, id: string): Promise<string> {
   throw new Error('Missing main session history');
 }
 
-test('keeps the pending correction across a crash during a question, a smaller window and another restart', { timeout: 60_000 }, async ({ model }) => {
+test('keeps the pending correction across a crash during a question, a switch to a model with a smaller window and another restart', { timeout: 60_000 }, async ({ model }) => {
   await model.listen();
   const home = await createTestHome('compaction-crash');
   const correction = 'Keep the report local. Do not upload it.';
   const summary = 'A report has been drafted.';
   const start = () => KapProcess.start({ home });
   try {
-    await writeKimiConfig(home.dataDir, fakeModelConfig(model, { maxContextSize: 262_144 }));
+    await writeKimiConfig(home.dataDir, { ...fakeModelConfig(model), promptPrediction: { enabled: false } });
     const first = await start();
     let id: string;
     let wire: string;
     try {
       id = (await first.createSession()).id;
       model.script(
-        withUsage({ input: 92_000, cacheRead: 0, output: 6 }, say('Draft prepared.')),
+        withUsage({ input: 230_000, cacheRead: 0, output: 6 }, say('Draft prepared.')),
         askUserQuestion({ questions: [{ question: 'Where should I save it?', header: 'Storage', options: [{ label: 'Local' }, { label: 'Cloud' }], multi_select: false }] }),
       );
       await first.prompt(id, 'Prepare a report.');
@@ -52,8 +52,7 @@ test('keeps the pending correction across a crash during a question, a smaller w
       await first.crash();
     }
 
-    await writeKimiConfig(home.dataDir, fakeModelConfig(model, { maxContextSize: 131_072 }));
-    model.expectCacheBreak('the smaller window summarizes only completed steps before the interrupted question', { at: 'history', keepsBefore: 'Ask about storage.' });
+    await writeKimiConfig(home.dataDir, { ...fakeModelConfig(model, kimiModelOptions('k3-256k')), promptPrediction: { enabled: false } });
     model.lane('compaction').script(say(summary));
     model.script(say('Staying local.'), say('Saved locally.'));
     const second = await start();
@@ -83,14 +82,19 @@ test('keeps the pending correction across a crash during a question, a smaller w
       expect(request.rawBody.split(summary)).toHaveLength(2);
     }
     expect(requests[3]!.texts('assistant')).toContain('Staying local.');
-    expect(model.requests('compaction')[0]!.texts('user')).not.toContain('Ask about storage.');
+    const summaryMessages = model.requests('compaction')[0]!.view.messages;
+    const questionId = model.callId(1, 0);
+    expect(summaryMessages.flatMap(message => message.calls)).toEqual([]);
+    expect(summaryMessages.filter(message => message.role === 'tool')).toEqual([]);
     for (const request of requests.slice(2)) {
+      expect(request.view.messages.flatMap(message => message.calls)).toMatchObject([{ name: 'AskUserQuestion', id: questionId }]);
+      expect(request.view.messages.filter(message => message.role === 'tool')).toMatchObject([{ callId: questionId }]);
       expect(request.texts('user').filter(text => text === 'Ask about storage.')).toHaveLength(1);
     }
     const entries = model.promptCache().filter(entry => entry.role === 'main' || entry.role === 'compaction');
     expect(entries.map(entry => entry.role)).toEqual(['main', 'main', 'compaction', 'main', 'main']);
-    expect(entries.map(entry => entry.baseline)).toEqual([undefined, entries[0]!.request, entries[1]!.request, entries[1]!.request, entries[3]!.request]);
-    expect(entries.map(entry => entry.break?.part)).toEqual([undefined, undefined, 'history', 'history', undefined]);
+    expect(entries.map(entry => entry.baseline)).toEqual([undefined, entries[0]!.request, undefined, undefined, entries[3]!.request]);
+    expect(entries.map(entry => entry.break?.part)).toEqual([undefined, undefined, undefined, undefined, undefined]);
   } finally {
     await home.remove();
   }

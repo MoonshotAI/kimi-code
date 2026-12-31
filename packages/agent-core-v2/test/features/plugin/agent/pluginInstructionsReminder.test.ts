@@ -1,3 +1,4 @@
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
@@ -6,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { AsyncEmitter, Event } from '#/_base/event';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
+import { DEFAULT_AGENT_PROFILE_NAME } from '#/features/agentProfile/catalog/agentProfileCatalog';
 import { IPluginService } from '#/features/plugin/app/plugin';
 import { PLUGIN_SECTIONS_MAX_BYTES } from '#/features/plugin/agent/pluginInstructionsReminder';
 import type { EnabledPluginSystemPrompt, PluginReloadEvent, ReloadSummary } from '#/features/plugin/app/types';
@@ -234,8 +235,11 @@ describe('plugin_instructions reminder', () => {
     await openAgent();
     const childLoop = await runSubagentReminderTurn(ctx!, model());
     expect(
-      childLoop.history().filter(
-        (message) => message.origin?.kind === 'injection' && message.origin.variant === 'plugin_instructions',
+      childLoop.messages().filter(
+        (message) => {
+          const origin = message.attributes?.origin;
+          return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === 'plugin_instructions';
+        },
       ),
     ).toHaveLength(0);
   });

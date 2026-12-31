@@ -25,7 +25,6 @@ scenario(
   {
     except: { acp: "The editor's fs/read_text_file only reads text, so Read opens images from the local filesystem (as ReadMediaFile did), while the ACP driver's expectTool expects fs/read_text_file for every Read." },
     workspace: { 'shots/dot.png': DOT },
-    provider: { capabilities: ['image_in'] },
   },
   async ({ product, model }) => {
     const prompt = 'Look at shots/dot.png and tell me what it shows.';

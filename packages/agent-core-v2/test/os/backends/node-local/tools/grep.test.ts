@@ -10,12 +10,12 @@ import { AgentToolActivationService } from '#/agent/toolActivation/toolActivatio
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { stubLoopWithHooks } from '../../../../agent/loop/stubs';
 import { AgentToolContribution, type AgentToolContribution as AgentToolContributionRecord } from '#/agent/toolRegistry/toolContribution';
-import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
+import { IAgentPermissionRulesService } from '#/features/permission/agent/permissionRules/permissionRules';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { stubToolExecutorEvents } from '../../../../agent/toolExecutor/stubs';
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
 import { IEventBus } from '#/app/event/eventBus';
@@ -38,15 +38,15 @@ import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IHostFileSystem, type HostFileStat } from '#/os/interface/hostFileSystem';
 import { IHostProcessService, type IHostProcess } from '#/os/interface/hostProcess';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
-import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
+import { ISessionToolPolicyGate } from '#/features/permission/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import { Event } from '#/_base/event';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import {
   type GrepInput,
   GrepInputSchema,
   IGrepTool,
-} from '#/agent/tools/os/grep/grep';
-import { GrepTool as ProductionGrepTool } from '#/agent/tools/os/grep/grepTool';
+} from '#/features/files/tools/grep/grep';
+import { GrepTool as ProductionGrepTool } from '#/features/files/tools/grep/grepTool';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { ensureRgPath } from '#/os/backends/node-local/tools/rgLocator';

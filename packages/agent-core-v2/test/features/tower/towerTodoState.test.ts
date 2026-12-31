@@ -6,9 +6,9 @@ import { TestInstantiationService } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
+import { IAgentToolApprovalService } from '#/features/permission/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
 import { Event } from '#/_base/event';
@@ -19,8 +19,8 @@ import { IFeatureManager } from '#/app/feature/featureManager';
 import { IFlagService } from '#/app/flag/flag';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { IBashParserService } from '#/app/bashParser/bashParser';
-import { BashParserService } from '#/app/bashParser/bashParserService';
+import { IBashParserService } from '#/features/bash/parser/bashParser';
+import { BashParserService } from '#/features/bash/parser/bashParserService';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { AgentTodoService, IAgentTodoService } from '#/features/todo/todoService';
 import { ToolsUpdateStore } from '#/features/todo/todoOps';
@@ -33,8 +33,8 @@ import { InMemoryStorageService } from '#/persistence/backends/memory/inMemorySt
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinator';
-import { SessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinatorService';
+import { ISessionPermissionModeCoordinator } from '#/features/permission/session/permissionMode/sessionPermissionModeCoordinator';
+import { SessionPermissionModeCoordinator } from '#/features/permission/session/permissionMode/sessionPermissionModeCoordinatorService';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
 
@@ -96,7 +96,7 @@ describe('tower todo state cleanup', () => {
     ix.stub(IAgentLoopService, {
       ...stubLoopWithHooks(),
       get: () => [],
-      history: () => [],
+      messages: () => [],
       data: () => ({ profileName: 'agent' }),
     } as unknown as IAgentLoopService);
     for (const tool of TOWER_TOOL_CONTRIBUTIONS) {

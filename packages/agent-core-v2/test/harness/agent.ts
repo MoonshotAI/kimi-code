@@ -3,6 +3,7 @@ import { isAbsolute, relative, resolve } from 'node:path';
 import { Readable, type Writable } from 'node:stream';
 import { appendContext } from '../agent/contextMemory/stubs';
 
+import { kimiModelOptions } from '@moonshot-ai/testkit/model';
 import { createControlledPromise } from '@antfu/utils';
 import { expect, vi } from 'vitest';
 
@@ -19,8 +20,8 @@ import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { type AgentModelInstanceOf } from '#/agent/agentContext/agentSpace';
 import { IAgentBlobService } from '#/agent/blob/agentBlobService';
 import { AgentBlobServiceImpl } from '#/agent/blob/agentBlobServiceImpl';
-import { type AgentCommandInfo, IAgentCommandService } from '#/agent/command/agentCommand';
-import type { AgentContextData, ContextMessage } from '#/agent/contextMemory/types';
+import { type AgentCommandInfo, IAgentCommandService } from '#/features/agentProfile/command/agentCommand';
+import type { AgentContextData, ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { AgentReminderService, IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ReminderFold, ReminderRegistration, StateReminderCompute } from '#/features/reminder/types';
@@ -31,27 +32,26 @@ import type {
     PromptPayload,
     SteerResult,
 } from '#/agent/loop/loop';
-import { TurnPrompt } from '#/agent/loop/turnOps';
-import type { PermissionData, PermissionMode } from '#/agent/permissionPolicy/types';
-import type { PermissionRule } from '#/agent/permissionRules/permissionRules';
+import type { PermissionData, PermissionMode } from '#/features/permission/agent/permissionPolicy/types';
+import type { PermissionRule } from '#/features/permission/agent/permissionRules/permissionRules';
 import { type ActivatePluginCommandPayload, IAgentPluginCommandService } from '#/features/plugin/agent/pluginCommand/pluginCommand';
-import { loadAgentsMdForRoots, type LoadedAgentsMd } from '#/agent/profile/context';
+import { loadAgentsMdForRoots, type LoadedAgentsMd } from '#/features/agentProfile/agent/context';
 import {
     IAgentProfileService,
     type AgentConfigData,
     type ProfileSetModelResult,
-} from '#/agent/profile/profile';
-import type { RunShellCommandInput, RunShellCommandResult } from '#/agent/shellCommand/shellCommand';
+} from '#/features/agentProfile/agent/profile';
+import type { RunShellCommandInput, RunShellCommandResult } from '#/features/bash/shellCommand/shellCommand';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
 import type { AgentTaskInfo } from '#/features/task/agent/task';
 import { IAgentToolDedupeService } from '#/agent/toolDedupe/toolDedupe';
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';
 import type { ToolRegistrationOptions } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import type { UserToolRegistration } from '#/agent/userTool/userTool';
-import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
-import type { EnvironmentDisclosureSnapshot } from '#/app/agentProfileCatalog/agentProfileCatalog';
+import { IAgentIdentity } from '#/features/agentProfile/identity/agentIdentity';
+import type { EnvironmentDisclosureSnapshot } from '#/features/agentProfile/catalog/agentProfileCatalog';
 import { createDefaultScopedServices } from '#/app/composition/defaultComposition';
 import { getConfigSectionContributions } from '#/app/config/configSectionContributions';
 import { applySectionEnv } from '#/app/config/configService';
@@ -59,7 +59,7 @@ import { EVENT2_REGISTRY, event2FromRecord } from '#/app/event/event2';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { IFeatureManager } from '#/app/feature/featureManager';
 import { IFlagService } from '#/app/flag/flag';
-import { IManagedPolicyOptions } from '#/app/managedPolicy/managedPolicy';
+import { IManagedPolicyOptions } from '#/features/managedPolicy/managedPolicy';
 import { drainSessionIndexMirror } from '#/app/sessionIndex/sessionIndexMirrorService';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { noopTelemetryService, type TelemetryContextPatch } from '#/app/telemetry/telemetry';
@@ -190,7 +190,7 @@ import { ProjectStateService } from '#/project/state/projectStateService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
-import { ISessionAgentProfileCatalogSeed } from '#/session/sessionAgentProfileCatalog/agentProfileCatalogSeed';
+import { ISessionAgentProfileCatalogSeed } from '#/features/agentProfile/session/agentProfileCatalogSeed';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
 import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
 import { ISessionStateService } from '#/session/state/sessionState';
@@ -245,7 +245,7 @@ interface SetThinkingPayload { readonly level: string }
 interface StopTaskPayload { readonly taskId: string; readonly reason?: string }
 interface UndoHistoryPayload { readonly count: number }
 interface UnregisterToolPayload { readonly name: string }
-import { stubAgentIdentity } from '../app/agentIdentity/stubs';
+import { stubAgentIdentity } from '../features/agentProfile/identity/stubs';
 import { stubClientIdentity } from '../app/bootstrap/stubs';
 import { hostPathClass } from '../mcpCore/stubs';
 import { recordAgentEvents, type RecordedEventEntry } from '../snapshot/events';
@@ -275,6 +275,7 @@ import {
 } from './resume-twin';
 import { projectMessages } from '@moonshot-ai/core/llm/protocol/rules/structure';
 import { shouldRenderWallTime } from '#/agent/contextMemory/toolResultRender';
+import { contextFromHistoryEntry, projectionInputFromContext } from '#/wire/v1x/index';
 import {
     DEFAULT_TEST_SYSTEM_PROMPT,
     type EventSnapshot,
@@ -284,12 +285,19 @@ import {
 
 const TEST_HOME_DIR = '/nonexistent';
 
+/** An alias for `k3.1-pro`, one of the two models most Kimi users have; the service gets the real name. */
 export const MOCK_PROVIDER = {
   type: 'kimi',
   apiKey: 'test-key',
   baseUrl: 'https://api.example.test/v1',
   model: 'mock-model',
 } as const;
+
+const CATALOGUED_MODELS = new Map([
+  [MOCK_PROVIDER.model as string, kimiModelOptions('k3.1-pro')],
+  ['k3.1-pro', kimiModelOptions('k3.1-pro')],
+  ['k3.2-flash', kimiModelOptions('k3.2-flash')],
+]);
 
 interface TestModelProviderOptions {
   readonly promptCacheKey?: string;
@@ -1841,7 +1849,12 @@ export class AgentTestContext {
     for (const record of records) {
       const cls = EVENT2_REGISTRY.get(record.type);
       if (cls === undefined) {
-        throw new Error(`Unknown wire record type in test harness: ${record.type}`);
+        this.wire.appendRecord({
+          ...record,
+          agentId: record['agentId'] ?? this.get(IAgentScopeContext).agentId,
+          time: record['time'] ?? Date.now(),
+        });
+        continue;
       }
       let eventRecord = record;
       if (cls.agentDomain && record['agentId'] === undefined) {
@@ -1949,7 +1962,7 @@ export class AgentTestContext {
     const permission = this.get(IAgentPermissionGate);
     const swarm = this.get(IAgentSwarmService);
 
-    context.history();
+    context.messages();
     void swarm.isActive;
     tokenCounting.get();
     usage.status();
@@ -2052,13 +2065,14 @@ export class AgentTestContext {
     const context = this.get(IAgentLoopService);
     const tokenCounting = this.tokenCounting;
     return {
-      history: context.history(),
+      history: context.messages().map((entry) => contextFromHistoryEntry(entry)),
       tokenCount: tokenCounting.get().size,
     };
   }
 
   project(messages?: readonly ContextMessage[]) {
-    return projectMessages(messages ?? this.get(IAgentLoopService).history(), {
+    const source = messages ?? this.get(IAgentLoopService).messages().map((entry) => contextFromHistoryEntry(entry));
+    return projectMessages(projectionInputFromContext(source), {
       renderWallTime: shouldRenderWallTime,
     });
   }
@@ -2083,13 +2097,14 @@ export class AgentTestContext {
   }
 
   appendUserTurn(text: string): void {
-    const prompt = new TurnPrompt({
+    this.wire.appendRecord({
+      type: 'turn.prompt',
       agentId: 'main',
       input: [{ type: 'text', text }],
       origin: { kind: 'user' },
       trigger: 'normal',
+      time: Date.now(),
     });
-    void this.dispatcher.dispatch(prompt);
     this.appendMessage({
       role: 'user',
       content: [{ type: 'text', text }],
@@ -2124,7 +2139,7 @@ export class AgentTestContext {
   clearContext(): void {
     const loop = this.get(IAgentLoopService);
     drainPrompts(loop);
-    if (loop.history().length === 0) return;
+    if (loop.messages().length === 0) return;
     const accepted = loop.replaceHistory([], 'clear', () => {
       void this.dispatcher.dispatch(
         new AgentStatusUpdated({ agentId: this.agentContext.agentId, contextTokens: 0 }),
@@ -2344,7 +2359,7 @@ export class AgentTestContext {
 
   compactHistory(): Array<{ readonly role: string; readonly text: string }> {
     const context = this.get(IAgentLoopService);
-    return context.history().map((message) => ({
+    return context.messages().map((message) => ({
       role: message.role,
       text: message.content.map((part) => (part.type === 'text' ? part.text : '')).join(''),
     }));
@@ -2790,7 +2805,7 @@ export class AgentTestContext {
       listCommands: () => this.get(IAgentCommandService).list(),
       runCommand: (payload) => this.get(IAgentCommandService).run(payload.name, payload.args),
       getContext: () => ({
-        history: this.get(IAgentLoopService).history(),
+        history: this.get(IAgentLoopService).messages().map((entry) => contextFromHistoryEntry(entry)),
         tokenCount: this.tokenCounting.statusSize(),
       }),
       getTools: () => this.toolsData(),
@@ -2875,7 +2890,7 @@ export class AgentTestContext {
     const profile = this.get(IAgentLoopService);
     void this.usage.record(profile.data().modelAlias ?? 'mock-model', usageForTotal(tokenTotal), {
       type: 'turn',
-      turnId: context.history().length,
+      turnId: context.messages().length,
     });
   }
 }
@@ -3053,7 +3068,7 @@ function pendingTaskNotificationKeys(records: readonly WireRecord[]): readonly s
       continue;
     }
     for (const message of contextMessagesFromRecord(record)) {
-      const origin = message.origin;
+      const origin = message.attributes?.origin as PromptOrigin | undefined;
       if (isTaskOriginLike(origin)) {
         delivered.add(`${origin.taskId}\0${origin.status}\0${origin.notificationId}`);
       }
@@ -3124,7 +3139,7 @@ function configStateSnapshot(ctx: AgentTestContext): ResumeStateSnapshot['config
 }
 
 function emptyConfig(): KimiConfig {
-  return configWithProvider({ providers: {} }, MOCK_PROVIDER, undefined);
+  return configWithProvider({ providers: {}, promptPrediction: { enabled: false } }, MOCK_PROVIDER, undefined);
 }
 
 function applyTestAgentOptionsToConfig(config: KimiConfig, options: TestAgentOptions): KimiConfig {
@@ -3158,7 +3173,7 @@ function configService(readConfig: () => KimiConfig): IConfigService {
     const base = memory.has(domain)
       ? memory.get(domain)
       : ((effectiveConfig() as Record<string, unknown>)[domain] ??
-        contribution(domain)?.options.defaultValue);
+        (domain === 'promptPrediction' ? { enabled: false } : contribution(domain)?.options.defaultValue));
     const env = contribution(domain)?.options.env;
     if (env === undefined) return base;
     return applySectionEnv(base, env, (name) => process.env[name]);
@@ -3174,18 +3189,21 @@ function configService(readConfig: () => KimiConfig): IConfigService {
     ready: Promise.resolve(),
     onDidChangeConfiguration: sectionEmitter.event,
     onDidSectionChange: sectionEmitter.event,
+    onDidChangeDiagnostics: Event.None as IConfigService['onDidChangeDiagnostics'],
+    registerSectionFallback: () => ({ refresh() {}, dispose() {} }),
     get: <T>(domain: string) => valueFor(domain) as T,
     assertValid: () => {},
-    inspect: (domain: string) => {
-      const value = (effectiveConfig() as Record<string, unknown>)[domain];
+    inspect: <T>(domain: string) => {
+      const value = (effectiveConfig() as Record<string, unknown>)[domain] as T | undefined;
       return {
         value,
         defaultValue: undefined,
+        envValue: undefined,
         userValue: undefined,
         memoryValue: value,
       };
     },
-    getAll: () => ({ ...effectiveConfig(), ...Object.fromEntries(memory) }) as never,
+    getAll: () => ({ ...effectiveConfig(), ...Object.fromEntries(memory) }),
     set: (domain: string, patch: unknown) => {
       const current = valueFor(domain);
       const value =
@@ -3195,9 +3213,12 @@ function configService(readConfig: () => KimiConfig): IConfigService {
       return replace(domain, value);
     },
     replace,
+    replaceSections: async (sections) => {
+      for (const [domain, value] of Object.entries(sections)) await replace(domain, value);
+    },
     reload: () => Promise.resolve(),
     diagnostics: () => [],
-  } as unknown as IConfigService;
+  };
 }
 
 function configWithEnvOverrides(config: KimiConfig): KimiConfig {
@@ -3312,6 +3333,7 @@ function configWithProvider(
 ): KimiConfig {
   const providerName = 'test-provider';
   const maxContextSize = modelCapabilities?.maxContextSize;
+  const defaults = provider.type === 'kimi' ? CATALOGUED_MODELS.get(provider.model) : undefined;
   return {
     ...config,
     providers: {
@@ -3322,10 +3344,13 @@ function configWithProvider(
       ...config.models,
       [provider.model]: {
         provider: providerName,
-        model: provider.model,
+        model: defaults?.modelName ?? provider.model,
         maxContextSize:
-          maxContextSize === undefined || maxContextSize <= 0 ? 1_000_000 : maxContextSize,
-        capabilities: capabilityNames(modelCapabilities),
+          maxContextSize === undefined || maxContextSize <= 0 ? (defaults?.maxContextSize ?? 1_000_000) : maxContextSize,
+        maxInputSize: modelCapabilities?.maxInputSize,
+        capabilities: defaults !== undefined && !namesCapabilities(modelCapabilities) ? [...defaults.capabilities] : capabilityNames(modelCapabilities),
+        supportEfforts: defaults?.supportEfforts && [...defaults.supportEfforts],
+        defaultEffort: defaults?.defaultEffort,
       },
     },
     defaultProvider: providerName,
@@ -3339,6 +3364,11 @@ function providerConfigForAlias(provider: TestProviderConfig): KimiConfig['provi
     apiKey: provider.apiKey,
     baseUrl: provider.baseUrl,
   };
+}
+
+/** Whether a test says what the model can do, and not only how large its window is. */
+function namesCapabilities(capabilities: TestModelCapabilities | undefined): boolean {
+  return Object.values(capabilities ?? {}).some((value) => typeof value === 'boolean');
 }
 
 function capabilityNames(capabilities: ModelCapability | undefined): string[] {

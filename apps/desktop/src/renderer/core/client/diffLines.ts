@@ -4,7 +4,6 @@ import type { DiffViewLine } from './types';
 const MAX_DIFF_CELLS = 1_000_000;
 
 const MAX_DIFF_ROWS = 5000;
-export const MAX_TURN_DIFF_CHARS = 1024 * 1024;
 const MAX_WHOLE_FILE_DIFF_MS = 200;
 
 export type WholeFileDiffUnavailable =
@@ -20,6 +19,9 @@ const EMPTY_INT32 = new Int32Array(0);
 const MAX_SMALL_SIDE_DP = 32;
 const MAX_SMALL_SIDE_DP_CELLS = 1_048_576;
 const MAX_ASYMMETRIC_DP_CELLS = 4_194_304;
+const MAX_UINT8_LCS = 255;
+const MAX_UINT16_LCS = 65_535;
+const DP_TIMEOUT_CELL_STRIDE = 65_536;
 
 interface MiddleSnake {
   x0: number;
@@ -41,7 +43,7 @@ function shouldUseTypedDp(n: number, m: number): boolean {
   const minSide = n < m ? n : m;
   const cells = (n + 1) * (m + 1);
   if (minSide <= MAX_SMALL_SIDE_DP && cells <= MAX_SMALL_SIDE_DP_CELLS) return true;
-  if (cells > MAX_ASYMMETRIC_DP_CELLS) return false;
+  if (minSide > MAX_UINT16_LCS || cells > MAX_ASYMMETRIC_DP_CELLS) return false;
   const diffLen = n > m ? n - m : m - n;
   return n * m * 4 <= diffLen * diffLen;
 }
@@ -57,21 +59,22 @@ function collectDpMatches(
   matchA: number[],
   matchB: number[],
 ): boolean {
+  if (deadline !== Infinity && performance.now() > deadline) {
+    return false;
+  }
   const n = aEnd - aStart;
   const m = bEnd - bStart;
   const cols = m + 1;
   const minSide = n < m ? n : m;
   const totalCells = (n + 1) * cols;
-  const dp =
-    minSide <= 255
-      ? new Uint8Array(totalCells)
-      : minSide <= 65535
-        ? new Uint16Array(totalCells)
-        : new Int32Array(totalCells);
+  const dp = minSide <= MAX_UINT8_LCS ? new Uint8Array(totalCells) : new Uint16Array(totalCells);
+  const checkStride = Math.max(1, (DP_TIMEOUT_CELL_STRIDE / cols) | 0);
+  let nextCheck = checkStride;
 
   for (let i = 1; i <= n; i++) {
-    if (deadline !== Infinity && (i & 255) === 0 && performance.now() > deadline) {
-      return false;
+    if (deadline !== Infinity && --nextCheck === 0) {
+      if (performance.now() > deadline) return false;
+      nextCheck = checkStride;
     }
     const ai = a[aStart + i - 1]!;
     const rowOff = i * cols;
@@ -337,6 +340,9 @@ function collectMyersMatches(
   matchA: number[],
   matchB: number[],
 ): boolean {
+  if (deadline !== Infinity && performance.now() > deadline) {
+    return false;
+  }
   let a0 = aStart;
   let a1 = aEnd;
   let b0 = bStart;

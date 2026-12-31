@@ -28,7 +28,6 @@ it('renders the filename before its directory without a trailing slash', () => {
         },
         { path: 'README.md', added: 1, removed: 0 },
       ],
-      turnId: 'turn-1',
     }),
   });
   app.use(createKimiI18n({ locale: 'en' }));
@@ -56,7 +55,7 @@ function mountSummary(props: Record<string, unknown>): HTMLDivElement {
   host?.remove();
   host = document.createElement('div');
   document.body.append(host);
-  app = createApp({ render: () => h(TurnFilesSummary, { turnId: 'turn-1', ...props }) });
+  app = createApp({ render: () => h(TurnFilesSummary, props) });
   app.use(createKimiI18n({ locale: 'en' }));
   app.provide(panelApiKey, undefined);
   app.mount(host);

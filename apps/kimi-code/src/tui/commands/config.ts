@@ -60,9 +60,9 @@ import type { BuiltInTheme, ThemeName } from '#/tui/theme';
 import { currentTheme, isBuiltInTheme, lightColors, loadCustomThemeMerged } from '#/tui/theme';
 import {
   matchModelSwitchRule,
+  MODEL_SWITCH_CONFIRM_CONFIG_NAME,
   needsModelSwitchConfirmConfigRefresh,
   peekModelSwitchConfirmConfig,
-  refreshModelSwitchConfirmConfig,
   localizedConfigText,
   resolveModelSwitchHint,
   resolveModelSwitchWarning,
@@ -70,12 +70,17 @@ import {
   type ModelSwitchRule,
 } from '#/utils/model-switch-confirm-config';
 import {
+  EFFORT_SWITCH_CONFIG_NAME,
   matchEffortSwitchRule,
   needsEffortSwitchConfigRefresh,
   peekEffortSwitchConfig,
   refreshEffortSwitchConfig,
   type EffortSwitchRule,
 } from '#/utils/effort-switch-config';
+import {
+  refreshClientConfigs,
+  type SwitchConfirmConfigName,
+} from '#/utils/switch-confirm-configs';
 import { DEFAULT_OAUTH_PROVIDER_NAME } from '#/constant/app';
 import {
   MAIN_AGENT_ID,
@@ -86,6 +91,7 @@ import { DOCK_MODEL_SELECTOR_ROWS, DOCK_PREVIEW_ROWS } from '../constant/renderi
 import type { TuiModeSwitchResult } from '../tui-renderer';
 import type { QueuedModelSwitch } from '../types';
 import { formatErrorMessage } from '../utils/event-payload';
+import { showProviderRefreshFailures } from '../utils/login-rejected';
 import { setMarkdownMermaidMode, type MermaidRenderMode } from '../utils/markdown-options';
 import {
   effectiveModelForHost,
@@ -95,7 +101,7 @@ import {
   thinkingEffortText,
   type ModelSwitchPersistence,
 } from '../utils/model-switch';
-import { PERMISSION_MODE_DESCRIPTIONS, PERMISSION_MODE_DISPLAY_NAMES } from '../utils/permission-mode';
+import { manualModeDescription, PERMISSION_MODE_DESCRIPTIONS, PERMISSION_MODE_DISPLAY_NAMES } from '../utils/permission-mode';
 import { showUsage } from './info';
 import { setExperimentalFeatures } from './experimental-flags';
 import type { SlashCommandHost } from './dispatch';
@@ -517,15 +523,7 @@ async function refreshModelsForPicker(host: SlashCommandHost): Promise<void> {
       MODEL_PICKER_REFRESH_TIMEOUT_MS,
     );
     if (result === undefined) return;
-    for (const f of result.failed) {
-      host.showStatus(
-        t({
-          en: `Skipped refreshing ${f.provider}: ${f.reason}`,
-          zh: `已跳过刷新 ${f.provider}：${f.reason}`,
-        }),
-        'warning',
-      );
-    }
+    await showProviderRefreshFailures(host, result.failed);
   } catch (error) {
     host.showStatus(
       t({
@@ -603,15 +601,13 @@ function pickerModelsForHost(host: SlashCommandHost): Record<string, ModelAlias>
 }
 
 export async function showModelPicker(host: SlashCommandHost, selectedValue: string = host.state.appState.model): Promise<void> {
-  if (needsModelSwitchConfirmConfigRefresh() || needsEffortSwitchConfigRefresh()) {
+  const missing: SwitchConfirmConfigName[] = [];
+  if (needsModelSwitchConfirmConfigRefresh()) missing.push(MODEL_SWITCH_CONFIRM_CONFIG_NAME);
+  if (needsEffortSwitchConfigRefresh()) missing.push(EFFORT_SWITCH_CONFIG_NAME);
+  if (missing.length > 0) {
     try {
       const accessToken = await host.harness.auth.getCachedAccessToken();
-      const readiness: Promise<unknown>[] = [];
-      if (needsModelSwitchConfirmConfigRefresh()) {
-        readiness.push(refreshModelSwitchConfirmConfig({ accessToken }));
-      }
-      if (needsEffortSwitchConfigRefresh()) readiness.push(refreshEffortSwitchConfig({ accessToken }));
-      await Promise.all(readiness);
+      await refreshClientConfigs(missing, { accessToken });
     } catch {}
   }
   const models = pickerModelsForHost(host);
@@ -1121,6 +1117,7 @@ export function showPermissionPicker(host: SlashCommandHost, initialMode?: Permi
     new PermissionSelectorComponent({
       currentValue: host.state.appState.permissionMode,
       initialValue: initialMode,
+      manualDescription: manualModeDescription(host.state.appState),
       onSelect: (value) => {
         host.restoreEditor();
         void applyPermissionChoice(host, value);

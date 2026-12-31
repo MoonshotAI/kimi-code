@@ -5,11 +5,9 @@ import {
   IAgentLoopService,
   IAgentFullCompactionService,
   IAgentLifecycleService,
-  IAgentPluginService,
   IAuthSummaryService,
   IBootstrapService,
   IConfigService,
-  IPluginService,
   ISessionActivityView,
   ISessionBtwService,
   ISessionContext,
@@ -1135,23 +1133,13 @@ async function predictPromptAction(
     return;
   }
   const disconnected = (): boolean => req.raw?.aborted === true || reply.raw?.destroyed === true;
-  const onAborted = (): void => {
-    service.cancel(body.prediction_id, 'disconnect');
-  };
-  req.raw?.once('aborted', onAborted);
-  reply.raw?.once('close', onAborted);
-  try {
-    if (disconnected()) return;
-    const prediction = await service.predict({
-      predictionId: body.prediction_id,
-      expectedTurnId: body.expected_turn_id,
-    });
-    if (!disconnected()) {
-      reply.send(okEnvelope(predictPromptResponseSchema.parse({ prediction }), req.id));
-    }
-  } finally {
-    req.raw?.off('aborted', onAborted);
-    reply.raw?.off('close', onAborted);
+  if (disconnected()) return;
+  const prediction = await service.predict({
+    predictionId: body.prediction_id,
+    ...(body.expected_turn_id === undefined ? {} : { expectedTurnId: body.expected_turn_id }),
+  });
+  if (!disconnected()) {
+    reply.send(okEnvelope(predictPromptResponseSchema.parse({ prediction }), req.id));
   }
 }
 
@@ -1274,8 +1262,7 @@ async function reloadSessionAction(ctx: SessionActionCtx): Promise<void> {
     .prepareForReload();
   try {
     await core.accessor.get(IConfigService).reload();
-    await core.accessor.get(IPluginService).reloadPlugins();
-    await refreshWorkspaceCatalogs(core, id);
+    await reloadProgramForSession(core.accessor, id);
   } catch (error) {
     await reloadGuard?.restoreAfterFailure();
     throw error;
@@ -1285,7 +1272,6 @@ async function reloadSessionAction(ctx: SessionActionCtx): Promise<void> {
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
   }
   const main = handle.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
-  await main?.accessor.get(IAgentPluginService).refreshSessionStart();
   if (main !== undefined) {
     await main
       .accessor.get(IAgentChangeNotifierService)
@@ -1295,19 +1281,6 @@ async function reloadSessionAction(ctx: SessionActionCtx): Promise<void> {
   const session = await toLiveWireSession(core, handle);
   requestLog(req)?.info({ session_id: id, action: 'reload' }, 'session action completed');
   reply.send(okEnvelope(session, req.id));
-}
-
-async function refreshWorkspaceCatalogs(core: Scope, sessionId: string): Promise<void> {
-  await reloadProgramForSession(core.accessor, sessionId);
-  const sessions = core.accessor.get(ISessionManager).list();
-  await Promise.all(
-    sessions.map(async (session) => {
-      if (session.id === sessionId) return;
-      const main = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
-      if (main === undefined) return;
-      await main.accessor.get(IAgentPluginService).refreshSessionStart();
-    }),
-  );
 }
 
 export interface SessionWireFields extends Omit<SessionSummary, 'cwd'> {

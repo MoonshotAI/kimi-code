@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { createComposerSnapshot, parseComposerSnapshot, textToDoc, type ComposerDocumentSnapshot } from '../../editor/model';
-import { computed, inject, nextTick, onMounted, onUnmounted, provide, ref, watch, type ComponentPublicInstance } from 'vue';
+import { computed, inject, nextTick, onMounted, onUnmounted, provide, ref, watch, watchEffect, type ComponentPublicInstance } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ConversationStatus, OpenMediaRequest, QueuedPromptView, TaskItem, TurnAttachment, UIQuestion } from '../../types';
@@ -8,8 +8,11 @@ import type { QuestionResponse } from '../../api/types';
 import { useSidebarTabs } from '../../core/composables';
 import { BottomSheet, ChatPane, JumpToBottomPill, TurnFailedCard } from '../../features';
 import { HostNotice, resolveCompactPhase, WorkspaceIcon } from '../../features/support';
-import { hostsStore, configStore, sessionShellStore, promptStore } from '../../client/stores';
+import { authStore, hostsStore, configStore, sessionShellStore, promptStore } from '../../client/stores';
 import { ErrorBoundary } from '../../features';
+import { firstPromptsFor, settleFirstPrompt } from '../../client/lib/firstPromptDrafts';
+import { useMainConversation } from '../../client/composables/useMainConversation';
+import { findPromptTurn } from '../../core/conversation';
 import ChatHeader from './ChatHeader.vue';
 import ViewToggles from './ViewToggles.vue';
 import { Composer } from '../../features';
@@ -48,7 +51,7 @@ import { sessionObservationOptions, toast, turnFileChangesFetcher } from '../../
 import { track } from '../../lib/track';
 import { useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust, useWorkspaceViews, useSidebarSessionLists, useSessionActions, useMainComposerEvents, useMessageEdit, usePromptPipeline, usePromptSubmission, useCompactionStatus, useMainTranscript, useTaskViews, useConversationViews, usePendingInteractions, useSessionActivity, useActiveSession } from '../../client/composables';
 import { sessionRuntimeStore } from '../../client/stores';
-import { useAppDialogs } from '../../client/composables';
+import { useAppDialogs, useChatGate } from '../../client/composables';
 import { restoreSendDraftAtOrigin, seedEntriesForTurnAttachments, type SelectionActionPayload } from '../../client/lib';
 import type { PanelTab } from '../../client/composables';
 import type { PanelLauncherType } from '../../client/panel';
@@ -113,7 +116,7 @@ const screenshotProps = computed(() => ({
   onConfigureScreenshotShortcut: configureScreenshotShortcut,
 }));
 const { draftEntry, draftEntryNonce } = storeToRefs(promptStore());
-const { turns, activeModelContext: modelContext } = useMainTranscript();
+const { turns, firstPrompt: firstSend, activeModelContext: modelContext } = useMainTranscript();
 const { tasks } = useTaskViews();
 const {
   goal,
@@ -143,7 +146,8 @@ const { config } = storeToRefs(configStore());
 const { recentSessionsForWorkspace } = useSidebarSessionLists();
 const { forkSession } = useSessionActions();
 const { respondQuestion, respondApproval } = useApprovalActions();
-const { anyOverlayOpen } = useAppDialogs();
+const { anyOverlayOpen, openLogin } = useAppDialogs();
+const { chatGateVerdict } = useChatGate();
 const { debugModeEnabled, showDebugContext, toggleDebugContext } = useDebugContextOverlay();
 
 const compactPhase = computed(() => resolveCompactPhase(compaction.value, pendingCompaction?.value));
@@ -160,6 +164,9 @@ const interruptible = computed(
   () => props.working === true || activeSessionEnvironment.value === 'settingUp',
 );
 const turnError = computed(() => activeTurnError.value ?? null);
+const turnRelogin = computed(
+  () => turnError.value?.code === 'provider.auth_error' && chatGateVerdict.value === 'login' && authStore().loginRejected,
+);
 const turnRetry = computed(() => activeTurnRetry.value ?? null);
 const recentSessions = computed(() => recentSessionsForWorkspace(activeWorkspaceId.value));
 
@@ -186,7 +193,21 @@ function gateSubmit(): boolean {
 }
 
 
-const isEmptyDraft = computed(() => turns.value.length === 0 && !sessionLoading.value);
+const firstPrompts = computed(() => firstPromptsFor(activeWorkspaceId.value, props.sessionId, draftEntryNonce.value));
+const { activeMainConversation } = useMainConversation();
+watchEffect(() => {
+  const sid = props.sessionId;
+  if (!sid) return;
+  for (const item of firstPrompts.value) {
+    if (item.status !== 'unknown' || !item.promptId || !item.original) continue;
+    const conversation = activeMainConversation();
+    if ((conversation?.sessionId === sid && findPromptTurn(conversation.view.turns, item.promptId)) ||
+        promptStore().queueBySession[sid]?.some(queued => queued.promptId === item.promptId)) {
+      settleFirstPrompt(item, 'accepted');
+    }
+  }
+});
+const isEmptyDraft = computed(() => turns.value.length === 0 && !sessionLoading.value && !firstSend.value);
 const showTrustDialog = computed(
   () => trustDenied.value && (trustGateOpen.value || (isEmptyDraft.value && !trustRejected.value)),
 );
@@ -196,7 +217,11 @@ const sessionInfoEligible = computed(() =>
   !props.mobile && (props.mainView ?? 'chat') === 'chat' && !isEmptyDraft.value,
 );
 const conversationWidth = computed(() => props.conversationWidth ?? 0);
-const activeSessionId = computed(() => props.sessionId);
+const activeSessionId = computed(() => props.sessionId || firstSend.value?.id);
+const chatPaneKey = ref(props.sessionId);
+watch(() => props.sessionId, (next, previous) => {
+  if (previous || !next || firstSend.value?.session !== next) chatPaneKey.value = next;
+}, { flush: 'sync' });
 const rightPanelOpen = computed(() => props.rightPanelOpen === true);
 const {
   mode: sessionInfoMode,
@@ -921,7 +946,7 @@ useComposerAutoFocus({
 });
 
 function notifyUndone(): void {
-  toast({ layout: 'bar', mode: 'replace', variant: 'success', title: t('conversation.undone'), duration: 3000 });
+  toast({ layout: 'bar', mode: 'replace', tone: 'success', title: t('conversation.undone'), duration: 3000 });
 }
 
 const showEmptyToggles = computed(
@@ -978,7 +1003,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
         @touchmove.passive="onPanesTouchMove"
       >
         <div class="content-wrap" :class="[mobile ? 'align-mobile' : 'align-center']" :style="contentWrapStyle">
-          <template v-if="turns.length === 0 && !sessionLoading">
+          <template v-if="isEmptyDraft">
             <div class="empty-spacer" />
             <WorkspaceHome
               v-if="showWorkspaceHome"
@@ -1100,7 +1125,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
             <ErrorBoundary>
             <ChatPane
               ref="chatPaneRef"
-              :key="sessionId ?? 'no-session'"
+              :key="chatPaneKey || 'no-session'"
               :session-id="sessionId"
               :fork-enabled="sessionId !== undefined"
               :fork-pending="forkPending"
@@ -1114,7 +1139,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
               :approvals="approvals"
               :questions="questions"
               :turn-active="turnActive"
-              :working="working"
+              :working="working || firstSend?.message !== undefined"
               :session-loading="sessionLoading"
               :compaction="compaction"
               :has-more-messages="hasMoreMessages"
@@ -1126,9 +1151,11 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
               :interrupted-turn-id="interruptedTurnId"
               :turn-failed="turnFailed"
               :turn-error="turnError"
+              :turn-relogin="turnRelogin"
               :turn-retry="turnRetry"
               :model-context="modelContext"
               @resume-turn="handleResumeTurn"
+              @relogin="openLogin()"
               @fork-turn="handleForkTurn"
               @open-media="emit('openMedia', $event)"
               @edit-message="handleEditMessage"
@@ -1150,7 +1177,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
         </div>
       </div>
       <ChatDock
-        v-if="!(turns.length === 0 && !sessionLoading)"
+        v-if="!isEmptyDraft"
         :ref="bindChatDock"
         :interrupt-armed="escInterruptArmed"
         :style="chatDockStyle"

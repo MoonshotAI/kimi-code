@@ -1,3 +1,4 @@
+import { readdirSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,7 +15,6 @@ function fakeApi(status = STATUS.ENABLED) {
   return {
     constants: { compileCacheStatus: STATUS },
     enableCompileCache: vi.fn((directory?: string) => ({ status, directory })),
-    flushCompileCache: vi.fn(),
   };
 }
 
@@ -33,14 +33,12 @@ function startupSteps() {
 }
 
 beforeEach(async () => {
-  vi.useFakeTimers();
   log.info.mockReset();
   log.warn.mockReset();
   userDataDir = await mkdtemp(join(tmpdir(), 'compile-cache-'));
 });
 
 afterEach(async () => {
-  vi.useRealTimers();
   await rm(userDataDir, { recursive: true, force: true });
 });
 
@@ -72,33 +70,28 @@ describe('enableMainCompileCache', () => {
     expect(log.warn).toHaveBeenCalledExactlyOnceWith('[compile-cache] enable failed: EACCES: permission denied');
   });
 
-  it('writes the cache once, a moment after the window is ready', async () => {
-    const api = fakeApi();
+  it('cleans up old versions once the window is ready', async () => {
     const steps = startupSteps();
-    const cache = enableMainCompileCache({ userDataDir, version: '1.8.0', packaged: true, log, api: api as never });
-    await mkdir(cache!.dir, { recursive: true });
-    cache!.flushSoonAfter(steps.on);
+    const cache = enableMainCompileCache({ userDataDir, version: '1.8.0', packaged: true, log, api: fakeApi() as never });
+    const root = join(userDataDir, 'main-compile-cache');
+    await mkdir(join(root, '1.7.0'), { recursive: true });
+    await mkdir(cache!.dir);
+    cache!.pruneAfterStartup(steps.on);
 
     steps.emit('server-ready');
-    vi.advanceTimersByTime(10_000);
-    expect(api.flushCompileCache).not.toHaveBeenCalled();
-
+    expect((await readdir(root)).toSorted()).toEqual(['1.7.0', '1.8.0']);
     steps.emit('ui-ready');
-    expect(api.flushCompileCache).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(3000);
-    expect(api.flushCompileCache).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(log.info).toHaveBeenCalledWith(expect.stringContaining('1.7.0')));
+    expect(await readdir(root)).toEqual(['1.8.0']);
     expect(steps.listeners.size).toBe(0);
   });
 
-  it('reports a failed write instead of throwing', async () => {
-    const api = fakeApi();
-    api.flushCompileCache.mockImplementation(() => {
-      throw new Error('ENOSPC: no space left on device');
-    });
-    const cache = enableMainCompileCache({ userDataDir, version: '1.8.0', packaged: true, log, api: api as never });
-
-    expect(() => cache!.flush()).not.toThrow();
-    expect(log.warn).toHaveBeenCalledExactlyOnceWith('[compile-cache] flush failed: ENOSPC: no space left on device');
+  it('reports a cleanup failure when the cache directory is missing', async () => {
+    const steps = startupSteps();
+    const cache = enableMainCompileCache({ userDataDir, version: '1.8.0', packaged: true, log, api: fakeApi() as never });
+    cache!.pruneAfterStartup(steps.on);
+    steps.emit('ui-ready');
+    await vi.waitFor(() => expect(log.warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('ENOENT')));
   });
 });
 
@@ -113,7 +106,9 @@ describe('pruneCompileCache', () => {
     await seed(root, '1.7.0', 10);
     await seed(root, '1.8.0', 10);
 
-    expect(pruneCompileCache(root, '1.8.0')).toEqual(['1.7.0']);
+    const cleanup = pruneCompileCache(root, '1.8.0');
+    expect(readdirSync(root).toSorted()).toEqual(['1.7.0', '1.8.0']);
+    expect(await cleanup).toEqual(['1.7.0']);
     expect(await readdir(root)).toEqual(['1.8.0']);
   });
 
@@ -121,7 +116,9 @@ describe('pruneCompileCache', () => {
     const root = join(userDataDir, 'main-compile-cache');
     await seed(root, '1.8.0', 2048);
 
-    expect(pruneCompileCache(root, '1.8.0', 1024)).toEqual(['1.8.0']);
-    expect(await readdir(root)).toEqual([]);
+    expect(await pruneCompileCache(root, '1.8.0', 1024)).toEqual(['1.8.0']);
+    const active = join(root, '1.8.0', 'v24-arm64');
+    await writeFile(join(active, 'next-launch'), 'compiled');
+    expect(await readdir(active)).toEqual(['next-launch']);
   });
 });

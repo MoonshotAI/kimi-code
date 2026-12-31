@@ -1,6 +1,7 @@
 <script setup lang="ts">
 defineProps<{
   title?: string;
+  titleSuffix?: string;
   description?: string;
 }>();
 </script>
@@ -9,7 +10,9 @@ defineProps<{
   <section class="settings-section">
     <header v-if="title || description || $slots.action" class="settings-section__head">
       <div class="settings-section__titles">
-        <h3 v-if="title" class="settings-section__title">{{ title }}</h3>
+        <h3 v-if="title" class="settings-section__title">
+          {{ title }}<span v-if="titleSuffix" class="settings-section__title-suffix">{{ titleSuffix }}</span>
+        </h3>
         <p v-if="description" class="settings-section__description">{{ description }}</p>
       </div>
       <div v-if="$slots.action" class="settings-section__action"><slot name="action" /></div>
@@ -23,7 +26,7 @@ defineProps<{
   font-family: var(--font-ui);
 }
 .settings-section + .settings-section {
-  margin-top: var(--space-6);
+  margin-top: calc(var(--space-6) + var(--space-1));
 }
 .settings-section__head {
   display: flex;
@@ -39,15 +42,22 @@ defineProps<{
 }
 .settings-section__title {
   margin: 0;
-  font-size: var(--text-base);
+  font-size: var(--text-lg);
   font-weight: var(--weight-medium);
-  line-height: 20px;
+  line-height: var(--space-6);
   color: var(--color-text);
 }
-.settings-section__description {
-  margin: 0;
+.settings-section__title-suffix {
+  margin-left: var(--space-2);
   font-size: var(--text-xs);
-  line-height: 18px;
+  font-weight: var(--weight-regular);
+  line-height: var(--leading-settings-caption);
+  color: var(--color-text-faint);
+}
+.settings-section__description {
+  margin: calc(2px * var(--ui-density)) 0 0;
+  font-size: var(--text-xs);
+  line-height: var(--leading-settings-caption);
   color: var(--color-text-faint);
 }
 .settings-section__action {
@@ -57,6 +67,6 @@ defineProps<{
   flex: none;
 }
 .settings-section__list > :deep(* + *) {
-  border-top: var(--p-hairline) solid var(--color-line);
+  border-top: var(--p-hairline) solid var(--color-separator);
 }
 </style>

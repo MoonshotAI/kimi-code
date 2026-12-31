@@ -21,8 +21,10 @@ import { sessionViewsStore } from '../../../src/renderer/client/stores/sessionVi
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import { warningsStore } from '../../../src/renderer/client/stores/warnings';
 import { workspacesStore } from '../../../src/renderer/client/stores/workspaces';
+import { beginFirstPrompt, settleFirstPrompt } from '../../../src/renderer/client/lib/firstPromptDrafts';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { showOnlyWorkspace } from '../../../src/renderer/client/testing/workspaceViews';
+import { networkError } from './daemonErrors';
 import { appSession, heldPromptFixture, sessionWorktree, workspaceGitBranches } from '../../../src/renderer/client/testing/worktreeFixtures';
 
 const SID = 's1';
@@ -812,6 +814,48 @@ describe('a message that a prompt script checks before it is steered', () => {
   });
 });
 
+describe('while compaction is running', () => {
+  it('sends a steered prompt as a queued one', async () => {
+    const r = rig({ api: { submitPrompt: vi.fn(async (_sid: string, input: PromptSubmission) => {
+      promptStore().setQueue(SID, [queued(input.promptId!)]);
+      return { promptId: input.promptId!, userMessageId: input.promptId!, acceptedAs: 'queue' as const };
+    }) } });
+    r.state.compacting = true;
+
+    expect(await r.pipeline.steerPrompt(r.prompt('after compact'))).toBe('queued');
+    expect(sent(r.api).map((input) => input.delivery)).toEqual(['queue']);
+    expect((promptStore().queueBySession[SID] ?? []).map((input) => input.promptId)).toEqual([sent(r.api)[0]!.promptId]);
+  });
+
+  it('keeps a locally queued message in the queue until compaction ends', async () => {
+    const r = rig({ api: { submitPrompt: vi.fn(acceptAs('steer')) } });
+    r.state.compacting = true;
+    r.enqueue('first', 'second');
+    const first = lined()[0]!.id!;
+
+    expect(await r.pipeline.steerQueued(first)).toBe('rejected');
+    expect(linedTexts()).toEqual(['first', 'second']);
+
+    r.state.running = true;
+    r.state.compacting = false;
+    expect(await r.pipeline.steerQueued(first)).toBe('ok');
+    expect(linedTexts()).toEqual(['second']);
+  });
+
+  it('keeps a server-queued message in the queue until compaction ends', async () => {
+    const r = rig();
+    r.state.compacting = true;
+    promptStore().setQueue(SID, [queued('q1'), queued('q2')]);
+
+    expect(await r.pipeline.steerQueued('q1')).toBe('rejected');
+    expect((promptStore().queueBySession[SID] ?? []).map((input) => input.promptId)).toEqual(['q1', 'q2']);
+
+    r.state.compacting = false;
+    expect(await r.pipeline.steerQueued('q1')).toBe('ok');
+    expect((promptStore().queueBySession[SID] ?? []).map((input) => input.promptId)).toEqual(['q2']);
+  });
+});
+
 describe('messages queued on the server', () => {
   const listed = (): string[] => (promptStore().queueBySession[SID] ?? []).map((entry) => entry.promptId);
 
@@ -1259,6 +1303,27 @@ describe('starting a session', () => {
 
     api.submitPrompt.mockRejectedValueOnce(apiError(50001));
     expect(await pipeline.startSessionAndSendPrompt('workspace', prompt('hello'))).toEqual({ sessionId: 'new', promptRejected: true });
+  });
+
+  it.each([
+    { failures: 1, sends: 2, result: { sessionId: 'new', promptRejected: false } },
+    { failures: 3, sends: 3, result: { sessionId: 'new', promptRejected: true, unconfirmed: true } },
+  ])('resends a first message under the same ID when the network fails $failures time(s)', async ({ failures, sends, result }) => {
+    vi.useFakeTimers();
+    try {
+      const { api, pipeline, prompt } = rig();
+      for (let i = 0; i < failures; i += 1) api.submitPrompt.mockRejectedValueOnce(networkError());
+      const first = beginFirstPrompt('workspace', 0, { text: 'hello' })!;
+      const sending = pipeline.startSessionAndSendPrompt('workspace', prompt('hello'), first);
+      await vi.advanceTimersByTimeAsync(2_000);
+
+      expect(await sending).toEqual(result);
+      const ids = api.submitPrompt.mock.calls.map(([, input]) => input.promptId);
+      expect(ids).toEqual(Array.from({ length: sends }, () => first.promptId));
+      settleFirstPrompt(first, 'accepted');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('opens a side chat in the project folder even when new sessions get a worktree', async () => {

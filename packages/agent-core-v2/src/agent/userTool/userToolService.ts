@@ -12,7 +12,7 @@ import {
   contentToolReturn,
   failedContentToolReturn,
 } from '#/agent/toolExecutor/toolPrepared';
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentStateService } from '#/agent/state/agentState';
 import {

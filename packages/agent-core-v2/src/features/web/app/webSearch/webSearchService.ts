@@ -6,7 +6,7 @@ import {
 import { apiKeyEnvMissingMessage } from '#/features/providerCatalog/config/provider-credential';
 import { Error2 } from '#/_base/errors/errors';
 import { IOAuthService } from '#/features/auth/auth';
-import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
+import { IAgentIdentity } from '#/features/agentProfile/identity/agentIdentity';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { CONFIG_INVALID_ERROR_CODE } from '#/features/providerCatalog/catalog/errors';
@@ -57,8 +57,8 @@ export class WebSearchProviderService implements IWebSearchProviderService {
 
   private configuredSearch(): (ServicesConfig['moonshotSearch'] & { baseUrl: string }) | undefined {
     const search = this.config.get<ServicesConfig>(SERVICES_SECTION)?.moonshotSearch;
-    if (search?.baseUrl === undefined) return undefined;
-    return search as ServicesConfig['moonshotSearch'] & { baseUrl: string };
+    const baseUrl = nonEmptyString(search?.baseUrl);
+    return baseUrl === undefined ? undefined : { ...search, baseUrl };
   }
 
   private modelSearchProvider(modelAlias?: string):

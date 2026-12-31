@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import type { ExecutableTool as CoreExecutableTool } from '@moonshot-ai/core/tool/types';
 
 export {
@@ -11,7 +13,9 @@ export const MCP_OAUTH_AUTHORIZATION_URL_TOOL_UPDATE = 'mcp.oauth.authorization_
 export type ToolExecutionOrigin = 'loop' | 'shellCommand';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export type AnyNativeExecutableTool = CoreExecutableTool<any, any, any, any>;
+export type AnyNativeExecutableTool = CoreExecutableTool<any, any, any, any> & {
+  readonly descriptionVariables?: Readonly<Record<string, string | number>>;
+};
 
 export type ToolSource = 'builtin' | 'user' | 'mcp';
 export type ToolDisclosure = 'inline' | 'deferred';
@@ -47,10 +51,12 @@ export function toolDefinitionSchemaSignature(
 }
 
 export function toolDefinitionParametersSignature(
-  tool: Pick<ToolDefinition, 'parameters'>,
+  tool: Pick<ToolDefinition, 'name' | 'parameters'>,
 ): string {
   const parameters = tool.parameters ?? { type: 'object', properties: {} };
-  return JSON.stringify(canonicalToolValue(parameters));
+  return createHash('sha256')
+    .update(JSON.stringify([tool.name, canonicalToolValue(parameters)]))
+    .digest('hex');
 }
 
 export type ToolFileAccessOperation = 'read' | 'write' | 'readwrite' | 'search';

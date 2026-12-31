@@ -10,6 +10,7 @@ import { asBrowserBounds, EMPTY_BROWSER_STATE, type BrowserBounds, type BrowserS
 import { browserDeviceViewBounds, type BrowserDeviceModeRequest } from '../../../shared/browser-device';
 import { createBrowserFocusRequest } from '../../lib/browserFocusRequest';
 import { registerBrowserOverlayMenu } from '../../lib/browserOverlayMenu';
+import { markBrowserTabUserMuted } from '../../lib/browserUserMuteState';
 import { getNativeBrowserBridge } from '../../lib/nativeBrowser';
 import { hasBrowserSeeThrough, setBrowserSeeThrough } from '../../lib/browserSeeThrough';
 import type { BrowserSettingsSection } from '../../../shared/browser-data';
@@ -26,6 +27,8 @@ function setDeviceBackground(value: string): void {
   deviceBackground.value = value;
   try { localStorage.setItem('kimi-web.browser-device-background', value); } catch {}
 }
+
+import { browserManualAllowed } from '../../lib/browserPolicy';
 
 const annotationHost = useComposerBrowserReferenceHost();
 const annotationPicking = computed(() => annotationHost?.isPicking(props.browserId) ?? false);
@@ -57,6 +60,7 @@ const { t, locale } = useI18n();
 const { confirm } = useConfirmDialog();
 const bridge = getNativeBrowserBridge();
 
+const manualAllowed = browserManualAllowed;
 const state = ref<BrowserState>({ ...EMPTY_BROWSER_STATE });
 const address = ref('');
 const addressFocused = ref(false);
@@ -345,6 +349,26 @@ function updateDeviceMode(request: BrowserDeviceModeRequest): Promise<void> {
 }
 
 const canOpenInDefaultBrowser = computed(() => /^https?:\/\//i.test(state.value.url));
+const isMuted = computed(() => state.value.muted === true);
+const muteToggleLabel = computed(() =>
+  t(isMuted.value ? 'browser.tabMenu.unmute' : 'browser.tabMenu.mute'),
+);
+
+async function toggleMute(): Promise<void> {
+  if (bridge === null || state.value.url === '') return;
+  localError.value = null;
+  const nextAction = isMuted.value ? 'unmute' : 'mute';
+  try {
+    const nextState = await bridge.browserTabCommand({
+      browserId: props.browserId,
+      action: nextAction,
+    });
+    markBrowserTabUserMuted(props.browserId, nextAction === 'mute');
+    adoptState(nextState);
+  } catch (error) {
+    localError.value = error instanceof Error ? error.message : String(error);
+  }
+}
 
 async function openInDefaultBrowser(): Promise<void> {
   if (bridge === null || !canOpenInDefaultBrowser.value) return;
@@ -482,13 +506,16 @@ onUnmounted(() => {
 
 <template>
   <section class="panel-browser" :data-browser-id="browserId" :aria-label="t('browser.ariaLabel')">
+    <Banner v-if="!manualAllowed" class="pb-policy-banner" tone="info" role="status">
+      {{ t('browser.settings.policyAgentOnlyHint') }}
+    </Banner>
     <form class="pb-toolbar" @submit.prevent="navigate">
       <div class="pb-navigation" role="group" :aria-label="t('browser.navigationAria')">
         <IconButton
           size="sm"
           :label="t('browser.back')"
           :tooltip="t('browser.back')"
-          :disabled="!state.canGoBack"
+          :disabled="!manualAllowed || !state.canGoBack"
           @click="goBack"
         >
           <Icon name="arrow-left" />
@@ -497,7 +524,7 @@ onUnmounted(() => {
           size="sm"
           :label="t('browser.forward')"
           :tooltip="t('browser.forward')"
-          :disabled="!state.canGoForward"
+          :disabled="!manualAllowed || !state.canGoForward"
           @click="goForward"
         >
           <Icon name="arrow-right" />
@@ -506,13 +533,13 @@ onUnmounted(() => {
           size="sm"
           :label="t('browser.reload')"
           :tooltip="t('browser.reload')"
-          :disabled="state.url === ''"
+          :disabled="!manualAllowed || state.url === ''"
           @click="reload"
         >
           <Icon name="refresh" />
         </IconButton>
       </div>
-      <BrowserAddressBar ref="addressInput" v-model="address" :url="state.url" class="pb-address" @navigate="navigate" @focus="onAddressFocus" @blur="onAddressBlur"><template #site><BrowserSiteInfo :url="state.url" @open-settings="emit('openSettings', 'sites')" /></template></BrowserAddressBar>
+      <BrowserAddressBar ref="addressInput" v-model="address" :url="state.url" :readonly="!manualAllowed" class="pb-address" @navigate="navigate" @focus="onAddressFocus" @blur="onAddressBlur"><template #site><BrowserSiteInfo :url="state.url" @open-settings="emit('openSettings', 'sites')" /></template></BrowserAddressBar>
       <Button
         v-if="expanded"
         class="pb-restore"
@@ -526,6 +553,16 @@ onUnmounted(() => {
         {{ t('panel.collapse') }}
       </Button>
       <BrowserDownloadButton :browser-id="browserId" :active="active && !occluded" @open-all="emit('openSettings', 'downloads')" />
+      <IconButton
+        size="sm"
+        :label="muteToggleLabel"
+        :tooltip="muteToggleLabel"
+        :disabled="state.url === ''"
+        data-testid="browser-mute-toggle"
+        @click="toggleMute"
+      >
+        <Icon :name="isMuted ? 'volume-off' : 'volume'" />
+      </IconButton>
       <IconButton size="sm" :label="t('browser.openInDefaultBrowser')" :tooltip="t('browser.openInDefaultBrowser')" :disabled="!canOpenInDefaultBrowser" @click="openInDefaultBrowser">
         <Icon name="external-link" />
       </IconButton>
@@ -546,7 +583,7 @@ onUnmounted(() => {
       <ProgressBar v-if="state.loading" class="pb-loading" :label="t('common.loading')" />
     </form>
 
-    <Banner v-if="localError !== null" class="pb-operation-error" variant="danger" role="alert">
+    <Banner v-if="localError !== null" class="pb-operation-error" tone="danger" role="alert">
       {{ localError }}
     </Banner>
 
@@ -557,6 +594,7 @@ onUnmounted(() => {
         class="pb-find-input"
         size="sm"
         type="search"
+        clearable
         autocomplete="off"
         :placeholder="t('browser.find.placeholder')"
         :aria-label="t('browser.find.placeholder')"
@@ -663,7 +701,8 @@ onUnmounted(() => {
   flex: none;
 }
 
-.pb-operation-error {
+.pb-operation-error,
+.pb-policy-banner {
   flex: none;
   margin: var(--space-2);
   overflow-wrap: anywhere;

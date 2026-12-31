@@ -54,8 +54,8 @@ import {
   watchDisk,
   type DiskWatch,
 } from '@moonshot-ai/testkit/fixtures';
-import { FAKE_PROVIDER_DEFAULTS, fakeModelConfig, historyFeatures, startFakeModel, type BuiltInLaneName, type FakeModel, type FakeProviderOptions, type RequestFacts } from '@moonshot-ai/testkit/model';
-import { startKimiServices, type KimiServices, type KimiServicesOptions } from '@moonshot-ai/testkit/services';
+import { fakeModelConfig, historyFeatures, startFakeModel, type BuiltInLaneName, type FakeModel, type FakeProviderOptions, type RequestFacts } from '@moonshot-ai/testkit/model';
+import { OFFICIAL_CONFIGS, startKimiServices, type KimiServices, type KimiServicesOptions, type ManagedModel } from '@moonshot-ai/testkit/services';
 import { expect, test as base, type TestInfo } from '@playwright/test';
 
 import { startAcp } from '../surfaces/acp';
@@ -67,8 +67,10 @@ import { startTui } from '../surfaces/tui';
 import { startWeb, WebPageCheckFailure, type DesktopServer } from '../surfaces/web';
 import { checkBrowserToolResults } from './browser';
 import { Diagnostics } from './diagnostics';
+import { COMMON_MODELS, scenarioModels, scenarioProvider, scenarioWindow, type CommonKimiModel, type ScenarioModels } from './kimi-models';
 import { FirstSendObserver } from './first-send';
 import { attachMetric } from './metrics';
+import { installLongSession, type LongSession } from './long-session';
 import { checkPastedImages, pastesByRequest, type PastedImage } from './pasted-image';
 import type { DesktopShutdown } from './desktop-shutdown';
 import { IDLE_SHELLS_LEFT, WindowsDesktop, WINDOWS_CLEANUP } from './windows-desktop';
@@ -129,12 +131,17 @@ export { OUTLIVES_THE_TERMINAL } from './outliving-command';
 export { DIRECT_TERMINAL_WRITE } from './direct-terminal-write';
 export { referencedSession } from './session-reference';
 import { reportedContext } from './context-usage';
+export { COMMON_MODELS, MODEL_WITHOUT_TOOL_LOADING, type ScenarioModels } from './kimi-models';
 export { reportedContext };
 export { feedbackArchive } from './feedback-archive';
 export { occupyImportedSession } from './imported-session';
 export { busyTerminal, desktopTakenOver, HELD_CLOSE, holdNextClose, ON_DESKTOP, ON_WEB, TERMINAL_AND_WEB, webTakenOver } from './takeover';
 export { expect };
 export { expectCompactionChain, expectSummary, expectTrailingStub } from './compaction-cache';
+export { expectPredictionsKeepThePrefix } from './prompt-prediction';
+export { usableTools } from './usable-tools';
+export { approveRepositoryEdit } from './repository-edits';
+export { ACCOUNT_FLASH, ACCOUNT_PRO } from './account-models';
 export { deviceHeaderNames, KIMI, PROTOCOLS, RESPONSES, type ProtocolCase } from './protocols';
 export type { SecondTerminal };
 
@@ -148,11 +155,12 @@ export { BROWSER_PERMISSION, browse, browserTab, browserElement, browserDialog, 
 export interface SurfaceOptions {
   surface: Surface | undefined;
   variant: Variant | undefined;
+  kimiModel: CommonKimiModel | undefined;
 }
 
 const COMPACTION_REQUEST = 'Create a handoff summary for the';
 
-export type ScenarioProvider = Pick<FakeProviderOptions, 'type' | 'modelName' | 'capabilities' | 'maxContextSize'>;
+export type ScenarioProvider = Pick<FakeProviderOptions, 'type' | 'modelName' | 'capabilities' | 'maxContextSize' | 'supportEfforts' | 'defaultEffort'>;
 
 export interface ScenarioMcpServer {
   readonly tools: readonly FakeMcpTool[];
@@ -182,21 +190,26 @@ export interface ScenarioOptions {
   readonly browserSite?: true;
   readonly ripgrep?: true;
   readonly reportCachedTokens?: true;
+  readonly promptPrediction?: 'product default';
   readonly signedOutGh?: true;
   readonly workspace?: Readonly<Record<string, string | Uint8Array>>;
   readonly folderLinks?: Readonly<Record<string, string>>;
   readonly homeFiles?: Readonly<Record<string, string>>;
   readonly releasedSession?: true | string;
   readonly newerReleaseSession?: string;
+  readonly longSession?: true;
   readonly kimiCliSession?: KimiCliSession;
   readonly outsideFiles?: Readonly<Record<string, string>>;
   readonly git?: ScenarioGit;
+  /** Why this scenario works in a plain folder; every other workspace is a git repository, as most users' folders are. */
+  readonly outsideGit?: string;
   readonly clock?: string;
   readonly provider?: ScenarioProvider;
-  readonly config?: KimiConfig;
+  readonly config?: KimiConfig | ((models: ScenarioModels) => KimiConfig);
   readonly configFile?: KimiConfigFileFormat;
   readonly mcp?: Readonly<Record<string, ScenarioMcpServer>>;
   readonly kimiAccount?: true | 'only';
+  readonly accountModels?: readonly ManagedModel[];
   readonly accountWeb?: Required<Pick<KimiServicesOptions, 'searchResults' | 'webPages'>>;
   readonly workspaceTrust?: SurfaceLaunch['workspaceTrust'];
   readonly args?: readonly string[];
@@ -258,11 +271,13 @@ export interface ScenarioContext<S extends Surface> {
   readonly outsideFile: (path: string) => string;
   readonly product: ProductOn<S>;
   readonly model: FakeModel;
+  readonly models: ScenarioModels;
   readonly kimi: KimiServices;
   readonly workspace: Workspace;
   readonly mcp: (name: string) => McpServerHandle;
   readonly releasedSession: ReleasedSession;
   readonly newerReleaseSession: NewerReleaseSession;
+  readonly longSession: LongSession;
   readonly clock: (time: string) => Promise<void>;
   readonly expectGlobalInstructions: (content: string) => Promise<void>;
   readonly configure: (edit: (config: KimiConfig) => KimiConfig) => Promise<void>;
@@ -281,11 +296,13 @@ interface RunningContext {
   readonly outsideFile: (path: string) => string;
   readonly product: Actions;
   readonly model: FakeModel;
+  readonly models: ScenarioModels;
   readonly kimi: KimiServices;
   readonly workspace: Workspace;
   readonly mcp: (name: string) => McpServerHandle;
   readonly releasedSession: ReleasedSession;
   readonly newerReleaseSession: NewerReleaseSession;
+  readonly longSession: LongSession;
   readonly clock: (time: string) => Promise<void>;
   readonly expectGlobalInstructions: (content: string) => Promise<void>;
   readonly configure: (edit: (config: KimiConfig) => KimiConfig) => Promise<void>;
@@ -381,7 +398,7 @@ function assertOutsideGitWorkTree(workspace: string): void {
     if (existsSync(join(directory, '.git'))) {
       throw new Error(
         `The scenario workspace ${workspace} is inside the git work tree at ${directory}. ` +
-          'On POSIX the product approves Edit and Write automatically inside a git work tree, so approval scenarios would hang. ' +
+          'The scenario decides whether its workspace is a repository, because on POSIX the product approves Edit and Write there without asking. ' +
           'Point TMPDIR at a directory outside every repository.',
       );
     }
@@ -474,12 +491,19 @@ function assertToolExpectation(expectation: ToolExpectation): void {
   }
 }
 
-function lineCheck(verb: 'scrollBack' | 'scrollDown' | 'expectWindowTitle' | 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerSeveral' | 'answerEach' | 'answerOther' | 'compact' | 'compactDuringTurn' | 'forkAfter' | 'logOutOfProvider' | 'switchModel' | 'switchModelDuringTurn' | 'switchModelForSession' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'btwDuringTurn' | 'searchSession' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput' | 'runShell' | 'expectShellOutput' | 'expectPageDialog' | 'answerPageDialog' | 'closeBrowserTab' | 'setSitePermission' | 'copyFromLinkedPage' | 'expectSubagents' | 'expectSubagentConversation' | 'openTask' | 'expectTaskPanel'): (text: string) => void {
+function lineCheck(verb: 'scrollBack' | 'scrollDown' | 'expectWindowTitle' | 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerSeveral' | 'answerEach' | 'answerOther' | 'compact' | 'compactDuringTurn' | 'forkAfter' | 'logOutOfProvider' | 'switchModel' | 'switchModelDuringTurn' | 'switchModelForSession' | 'setThinkingEffort' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'btwDuringTurn' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput' | 'runShell' | 'expectShellOutput' | 'expectPageDialog' | 'answerPageDialog' | 'closeBrowserTab' | 'setSitePermission' | 'copyFromLinkedPage' | 'expectSubagents' | 'expectSubagentConversation' | 'openTask' | 'expectTaskPanel'): (text: string) => void {
   return (text) => {
     if (!/^[ -~]+$/.test(text) || text !== text.trim()) {
       throw new Error(`${verb}() takes one line of printable ASCII without surrounding spaces, got ${JSON.stringify(text)}`);
     }
   };
+}
+
+// People search for the words of their own language, so unlike lineCheck() this takes any letters.
+function searchCheck(query: string): void {
+  if (!/^\P{Cc}+$/u.test(query) || query !== query.trim()) {
+    throw new Error(`searchSession() takes one line of text without surrounding spaces, got ${JSON.stringify(query)}`);
+  }
 }
 
 function assertSkillUse(name: string, args?: string, verb = 'useSkill'): void {
@@ -612,11 +636,23 @@ function assertTodos(todos: readonly TodoItem[]): void {
   }
 }
 
-function imageFileCheck(verb: 'pasteImage' | 'steerImage' | 'queueImage' | 'addAttachment' | 'removeAttachment' | 'sendFeedback', action: string): (path: string) => void {
+const IMAGE_FILES = /\.(?:png|jpe?g|gif|webp)$/i;
+const VIDEO_FILES = /\.mp4$/i;
+
+function imageFileCheck(verb: 'pasteImage' | 'steerImage' | 'queueImage' | 'sendFeedback', action: string): (path: string) => void {
   return (path) => {
     workspaceFileCheck(verb)(path);
-    if (!/\.(?:png|jpe?g|gif|webp)$/i.test(path)) {
+    if (!IMAGE_FILES.test(path)) {
       throw new Error(`${verb}() ${action} an image file (.png, .jpg, .jpeg, .gif or .webp), got ${JSON.stringify(path)}`);
+    }
+  };
+}
+
+function mediaFileCheck(verb: 'addAttachment' | 'removeAttachment', action: string): (path: string) => void {
+  return (path) => {
+    workspaceFileCheck(verb)(path);
+    if (!IMAGE_FILES.test(path) && !VIDEO_FILES.test(path)) {
+      throw new Error(`${verb}() ${action} an image file (.png, .jpg, .jpeg, .gif or .webp) or a video file (.mp4), got ${JSON.stringify(path)}`);
     }
   };
 }
@@ -745,8 +781,8 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
     workspaceFileCheck('attach')(path);
     promptCheck('attach')(text);
   },
-  addAttachment: imageFileCheck('addAttachment', 'adds'),
-  removeAttachment: imageFileCheck('removeAttachment', 'takes away'),
+  addAttachment: mediaFileCheck('addAttachment', 'adds'),
+  removeAttachment: mediaFileCheck('removeAttachment', 'takes away'),
   mentionBy: (typed, path, text) => {
     if (!/^[^\s@]+$/.test(typed)) throw new Error(`mentionBy() needs the characters typed after "@", without spaces. Got ${JSON.stringify(typed)}`);
     workspaceFileCheck('mentionBy')(path);
@@ -826,6 +862,9 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   logOutOfProvider: lineCheck('logOutOfProvider'),
   switchModelForSession: lineCheck('switchModelForSession'),
   expectApproval: assertApprovalExpectation,
+  expectThinkingTime: ({ atLeast, atMost = Infinity }) => {
+    if (atLeast < 1 || atMost < atLeast) throw new Error(`expectThinkingTime() takes whole seconds from 1 up, because a shorter time is not shown. Got ${atLeast} to ${atMost}`);
+  },
   expectTurnChanges: assertTurnChanges,
   expectGitChanges: assertGitChanges,
   expectUnchangedLines: (path, lines) => {
@@ -869,14 +908,20 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   expectAbsent: lineCheck('expectAbsent'),
   openSession: promptCheck('openSession'),
   searchSession: (query, title) => {
-    lineCheck('searchSession')(query);
+    searchCheck(query);
     promptCheck('searchSession')(title);
   },
   useSkill: assertSkillUse,
-  switchModel: lineCheck('switchModel'),
+  switchModel: (name, options) => {
+    lineCheck('switchModel')(name);
+    if (options !== undefined) lineCheck('switchModel')(options.asks.says);
+  },
   switchModelDuringTurn: lineCheck('switchModelDuringTurn'),
   setSubagentModel: lineCheck('setSubagentModel'),
-  setThinkingEffort: assertEffort,
+  setThinkingEffort: (effort, options) => {
+    assertEffort(effort);
+    if (options !== undefined) lineCheck('setThinkingEffort')(options.asks.says);
+  },
   installPlugin: lineCheck('installPlugin'),
   setPluginEnabled: (name) => lineCheck('setPluginEnabled')(name),
   uninstallPlugin: lineCheck('uninstallPlugin'),
@@ -1010,7 +1055,7 @@ class ScenarioSession {
   private readonly checks = new Set<CheckSource>();
   private closing: ClosingChecks = { ran: false, problems: [] };
 
-  constructor(surface: Surface, variant: Variant | undefined) {
+  constructor(surface: Surface, variant: Variant | undefined, private readonly kimiModel: CommonKimiModel) {
     this.surface = surface;
     this.variant = variant;
     if (surface === 'print') this.conversations.pop();
@@ -1063,16 +1108,19 @@ class ScenarioSession {
     if (options.signedOutGh) await installSignedOutGh(userBinOf(home));
     const released = options.releasedSession === undefined ? undefined : await installReleasedSession(home, options.releasedSession);
     const newer = options.newerReleaseSession === undefined ? undefined : await installNewerReleaseSession(home, options.newerReleaseSession);
+    const long = options.longSession === undefined ? undefined : await installLongSession(home);
     if (options.kimiCliSession !== undefined) await installKimiCliSession(home, options.kimiCliSession);
-    if (options.git !== undefined) await createGitRepository(home.workspace, { branches: options.git.branches });
-    this.gitWorkspace = options.git !== undefined;
-    const model = await startFakeModel({ requirePromptCacheKey: true, checkFileReferences: true, spacedArguments: true, serviceStreams: true, roleOf: compactionRoleOf, reportCachedTokens: options.reportCachedTokens === true });
+    if (options.git !== undefined && options.outsideGit !== undefined) throw new Error('A scenario outside a git repository has no use for the git option.');
+    this.gitWorkspace = options.outsideGit === undefined;
+    if (this.gitWorkspace) await createGitRepository(home.workspace, { branches: options.git?.branches });
+    const model = await startFakeModel({ requirePromptCacheKey: true, checkFileReferences: true, spacedArguments: true, serviceStreams: true, roleOf: compactionRoleOf, reportCachedTokens: options.reportCachedTokens });
     this.model = model;
-    const kimi = options.kimiAccount === undefined ? undefined : await startKimiServices({ accessToken: SIGNED_IN_TOKEN, model, ...options.accountWeb });
+    const kimi = options.kimiAccount === undefined ? undefined : await startKimiServices({ accessToken: SIGNED_IN_TOKEN, model, configs: OFFICIAL_CONFIGS, managedModels: options.accountModels, ...options.accountWeb });
     this.kimi = kimi;
     this.kimiOnly = options.kimiAccount === 'only';
-    const defaults = mergeKimiConfig(this.kimiOnly ? {} : fakeModelConfig(model, options.provider), kimi === undefined ? {} : NO_AUTO_TITLES);
-    let config = mergeKimiConfig(defaults, options.config ?? {});
+    const defaults = mergeKimiConfig(options.promptPrediction === undefined ? { promptPrediction: { enabled: false } } : {}, mergeKimiConfig(this.kimiOnly ? {} : fakeModelConfig(model, scenarioProvider(this.kimiModel, options.provider)), kimi === undefined ? {} : NO_AUTO_TITLES));
+    const models = scenarioModels(this.kimiModel, options.provider);
+    let config = mergeKimiConfig(defaults, typeof options.config === 'function' ? options.config(models) : options.config ?? {});
     this.configuredModel = configuredModelOf(config);
     await writeKimiConfig(home.dataDir, config, options.configFile);
     await this.startMcpServers(home, options.mcp);
@@ -1114,6 +1162,7 @@ class ScenarioSession {
       { params: { action: 'launch' } },
     );
     return {
+      models,
       get site(): BrowserSite {
         if (site === undefined) throw new Error('site needs the browserSite scenario option.');
         return site;
@@ -1150,6 +1199,10 @@ class ScenarioSession {
       get newerReleaseSession(): NewerReleaseSession {
         if (newer === undefined) throw new Error('newerReleaseSession is a session a newer release wrote; give the scenario the newerReleaseSession option to install it.');
         return { title: newer.title, problem: NEWER_RELEASE_SESSION_PROBLEM };
+      },
+      get longSession(): LongSession {
+        if (long === undefined) throw new Error('longSession is a conversation of hundreds of thousands of tokens; give the scenario the longSession option to install it.');
+        return long;
       },
       clock: (time) =>
         base.step(
@@ -1518,7 +1571,7 @@ class ScenarioSession {
     try {
       call.phase = 'driver';
       const observed = verb === 'queue' || verb === 'stop' || verb === 'expectReply';
-      const passed = verb === 'compact' && client === undefined ? [args[0], this.contextBeforeCompacting()] : verb === 'expectContextUsage' ? [args[0], this.options.provider?.maxContextSize ?? FAKE_PROVIDER_DEFAULTS.maxContextSize] : observed ? [...args, call] : args;
+      const passed = verb === 'compact' && client === undefined ? [args[0], this.contextBeforeCompacting()] : verb === 'expectContextUsage' ? [args[0], scenarioWindow(this.options.provider)] : observed ? [...args, call] : args;
       const first = verb === 'send' && this.calls[0] === call ? this.directSend : undefined;
       await Reflect.apply(method, target, first ? [...passed, first] : passed);
       first?.returned();
@@ -1556,6 +1609,7 @@ class ScenarioSession {
       return;
     }
     if (verb === 'editPastedText' || verb === 'mentionBy') this.conversation.lastPrompt = String(args[2]);
+    if (verb === 'editQueued') this.conversation.lastPrompt = `${String(args[0])}${String(args[1])}`;
     if (verb === 'sendPasted') {
       this.conversation.title ??= String(args[1]);
       this.conversation.lastPrompt = String(args[1]);
@@ -1944,7 +1998,7 @@ class ScenarioSession {
         ),
       git: (args) =>
         base.step(GIT_TITLE(args), async () => {
-          if (!this.gitWorkspace) throw new Error('workspace.git() runs git in the workspace like the user in a terminal; make the workspace a repository with the git option.');
+          if (!this.gitWorkspace) throw new Error('workspace.git() runs git in the workspace like the user in a terminal; drop the outsideGit option.');
           const before = await this.workTreeSnapshot(root);
           const output = await runGit(root, args);
           const after = await this.workTreeSnapshot(root);
@@ -1953,7 +2007,7 @@ class ScenarioSession {
         }, stepOptions({ action: 'workspace.git', args: [...args] }, callerLocation())),
       worktrees: () =>
         base.step(DISK_TITLES.worktrees(), async () => {
-          if (!this.gitWorkspace) throw new Error('workspace.worktrees() runs git in the workspace like the user in a terminal; make the workspace a repository with the git option.');
+          if (!this.gitWorkspace) throw new Error('workspace.worktrees() runs git in the workspace like the user in a terminal; drop the outsideGit option.');
           const listed = await runGit(root, ['worktree', 'list', '--porcelain', '-z']);
           return listed.split('\0\0').filter((record) => record !== '').slice(1).map((record): WorktreeCheckout => {
             const fields = record.split('\0');
@@ -2061,10 +2115,11 @@ class ScenarioSession {
         folderLinks: options.folderLinks ?? {},
         homeFiles: Object.keys(options.homeFiles ?? {}),
         outsideFiles: Object.keys(options.outsideFiles ?? {}),
-        git: options.git === undefined ? null : { branches: Object.keys(options.git.branches ?? {}) },
+        git: options.outsideGit === undefined ? { branches: Object.keys(options.git?.branches ?? {}) } : null,
         clock: options.clock ?? null,
         provider: plainValue(options.provider ?? null),
-        config: plainValue(options.config ?? null),
+        kimiModel: this.kimiModel,
+        config: plainValue(typeof options.config === 'function' ? options.config(scenarioModels(this.kimiModel, options.provider)) : options.config ?? null),
         mcp: plainValue(
           Object.fromEntries(Object.entries(options.mcp ?? {}).map(([name, server]) => [name, { ...server, tools: server.tools.map((tool) => tool.name) }])),
         ),
@@ -2258,10 +2313,12 @@ class ScenarioSession {
 const test = base.extend<SurfaceOptions & { session: ScenarioSession }>({
   surface: [undefined, { option: true }],
   variant: [undefined, { option: true }],
-  session: async ({ surface, variant }, use, testInfo) => {
+  kimiModel: [undefined, { option: true }],
+  session: async ({ surface, variant, kimiModel }, use, testInfo) => {
     if (surface === undefined) throw new Error(`The Playwright project must set use.surface to one of: ${ALL_SURFACES.join(', ')}`);
     if (variant !== undefined && VARIANTS[variant] !== surface) throw new Error(`The Playwright project runs ${surface}, but the variant ${variant} belongs to ${VARIANTS[variant]}.`);
-    const session = new ScenarioSession(surface, variant);
+    if (kimiModel === undefined) throw new Error(`The Playwright project must set use.kimiModel to one of: ${COMMON_MODELS.join(', ')}`);
+    const session = new ScenarioSession(surface, variant, kimiModel);
     await use(session);
     await session.finish(testInfo);
   },

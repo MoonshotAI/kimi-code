@@ -568,7 +568,7 @@ function openPullRequest(): void {
         <Tooltip :text="t('workspace.awaitingAnswerTitle')">
           <Badge
             v-if="showQuestionBadge"
-            variant="info"
+            tone="info"
             size="sm"
           >
             {{ t('workspace.awaitingAnswer') }}
@@ -577,7 +577,7 @@ function openPullRequest(): void {
         <Tooltip :text="t('workspace.awaitingPermissionTitle')">
           <Badge
             v-if="showApprovalBadge"
-            variant="warning"
+            tone="warning"
             size="sm"
           >
             {{ t('workspace.awaitingPermission') }}
@@ -586,7 +586,7 @@ function openPullRequest(): void {
         <Tooltip :text="t('workspace.abortedTitle')">
           <Badge
             v-if="showAbortedBadge"
-            variant="danger"
+            tone="danger"
             size="sm"
           >
             {{ t('workspace.aborted') }}
@@ -602,7 +602,7 @@ function openPullRequest(): void {
         />
         <span v-if="!hasStatus" class="ts">{{ session.time }}</span>
         <span v-else-if="showBusySpinner || showUnreadDot" class="st">
-          <Spinner v-if="showBusySpinner" size="sm" />
+          <Spinner v-if="showBusySpinner" size="sm" variant="arc" />
           <StatusDot v-else status="unread" data-testid="session-unread" />
         </span>
         <span v-if="!renaming" class="ha">

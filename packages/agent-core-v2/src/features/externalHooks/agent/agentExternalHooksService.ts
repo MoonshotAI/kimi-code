@@ -12,16 +12,12 @@ import {
   type FullCompactionTask,
 } from '#/features/compaction/fullCompaction';
 import type { CompactionResult } from '#/features/compaction/types';
-import {
-  onCoreLoopEvent,
-  onCoreTurnLifecycle,
-  type CoreTurnStart,
-} from '#/agent/loop/coreLoopEvent';
-import {
-  IAgentLoopService,
-  type LoopStepTool,
-} from '#/agent/loop/loop';
-import { TurnEnded, type TurnEndedPayload } from '#/agent/loop/turnOps';
+import { onLoopEvent, onLoopTurnStarted, turnStartFromFacts, type TurnStart } from '#/agent/loop/agentLoopEvent';
+import { IAgentLoopService } from '#/agent/loop/loop';
+import { titleFromPromptMetadataText } from '#/agent/prompt/promptMetadataText';
+import { isUntitled } from '#/session/sessionMetadata/promptMetadata';
+import type { StepStoppingEvent } from '@moonshot-ai/core/loop/index';
+import { isRecordedTurnEndedEnvelope, turnEndedFactsOf, type TurnEndedFacts } from '#/agent/loop/outcome';
 import type { FinishReason } from '@moonshot-ai/core/llm/response';
 import { emptyUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { PromptAborted, PromptCompleted, PromptQueued } from '#/agent/prompt/promptEvents';
@@ -35,12 +31,12 @@ import {
 import {
   PermissionApprovalRequested,
   PermissionApprovalResolved,
-} from '#/agent/toolApproval/toolApprovalService';
+} from '#/features/permission/agent/toolApproval/toolApprovalService';
 import { IEventBus } from '#/app/event/eventBus';
 import { AgentEvent2 } from '#/app/event/event2';
 import { createUserMessage, type ContentPart, type UserMessage } from '@moonshot-ai/core/llm/message';
 import type { ToolDecision, ToolPrepareContext } from '@moonshot-ai/core/tool/types';
-import { denyToolExecution } from '#/agent/toolApproval/toolApproval';
+import { denyToolExecution } from '#/features/permission/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService, type AgentToolContext } from '#/agent/toolExecutor/toolExecutor';
 import {
   toolResultDataToReturn,
@@ -413,25 +409,22 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
   }
 
   private registerTurnHooks(): void {
+    this._register(onLoopTurnStarted(this.eventBus, (turn) => {
+      this.notifyTurnStarted(turnStartFromFacts(turn));
+    }));
     this._register(
-      onCoreTurnLifecycle(
-        this.eventBus,
-        {
-          onStarted: (_turnId, _envelope, started) => this.notifyTurnStarted(started),
-        },
-      ),
-    );
-    this._register(
-      this.dispatcher.onDidDispatch(TurnEnded, (ended) => {
-        this.notifyTurnEnded(ended.turnId, {
-          reason: ended.reason,
-          ...(ended.error === undefined ? {} : { error: ended.error }),
+      onLoopEvent(this.eventBus, 'turn.ended', (event, envelope) => {
+        if (envelope.agentId !== this.scopeContext.agentId || !isRecordedTurnEndedEnvelope(event, envelope.turn)) return;
+        const facts = turnEndedFactsOf(event);
+        this.notifyTurnEnded(facts.turnId, {
+          reason: facts.reason,
+          ...(facts.error === undefined ? {} : { error: facts.error }),
         });
       }),
     );
   }
 
-  private notifyTurnStarted({ turnId, origin, prompt }: CoreTurnStart): void {
+  private notifyTurnStarted({ turnId, origin, prompt }: TurnStart): void {
     this.deferredStop = undefined;
     if (origin.kind === 'system_trigger' && origin.name === 'stop_hook') {
       this.stopHookContinuationTurnIds.add(turnId);
@@ -443,6 +436,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         originKind: origin.kind,
         originName: 'name' in origin ? origin.name : undefined,
         prompt,
+        ...(isUntitled(this.sessionTitle) && prompt !== undefined ? { sessionTitle: titleFromPromptMetadataText(prompt) } : {}),
       },
       origin.kind,
     );
@@ -456,15 +450,14 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         order: -100,
         hook: async (event, signal) => {
           if (event.draft.type === 'aborted') return undefined;
-          const turn = this.loop.snapshot().turn;
           this.stepFactsByTurn.set(event.turnId, {
             turnId: event.turnId,
             step: event.step,
             firstStepOfTurn: event.step === 1,
-            finishReason: turn?.providerFinishReason ?? 'completed',
-            usage: turn?.usage ?? emptyUsage(),
+            finishReason: event.llm?.finish?.finishReason ?? 'completed',
+            usage: event.llm?.usage ?? emptyUsage(),
           });
-          const tools = this.loop.stepTools();
+          const tools = event.tools;
           if (tools.length > 0) {
             try {
               await this.runPostToolBatch(event.turnId, event.step, tools, signal);
@@ -479,7 +472,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
   private async runPostToolBatch(
     turnId: number,
     step: number,
-    tools: readonly LoopStepTool[],
+    tools: StepStoppingEvent['tools'],
     signal: AbortSignal,
   ): Promise<void> {
     await this.runner.settled();
@@ -500,7 +493,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         tools: tools.map((item) => ({
           toolCallId: item.toolCall.id,
           toolName: item.toolCall.name,
-          isError: item.result?.isError === true,
+          isError: item.outcome.isError === true,
         })),
       }),
     });
@@ -531,7 +524,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       this.eventBus.subscribe(TaskStarted, (e) => this.notifyTaskStarted(e.info)),
     );
     this._register(
-      onCoreLoopEvent(this.eventBus, 'message.appended', ({ message }) => {
+      onLoopEvent(this.eventBus, 'message.appended', ({ message }) => {
         const origin = message?.role === 'user' ? (message.attributes?.origin as PromptOrigin | undefined) : undefined;
         if (origin?.kind === 'task') void this.notifyTaskNotification(origin).catch(() => undefined);
       }),
@@ -680,7 +673,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     return appendChunksToToolOutput(baseOutput ?? ctx.result.output, appended.value);
   }
 
-  private notifyTurnEnded(turnId: number, result: Pick<TurnEndedPayload, 'reason' | 'error'>): void {
+  private notifyTurnEnded(turnId: number, result: Pick<TurnEndedFacts, 'reason' | 'error'>): void {
     const stopHookContinuation = this.stopHookContinuationTurnIds.delete(turnId);
     const facts = this.stepFactsByTurn.get(turnId);
     this.stepFactsByTurn.delete(turnId);
@@ -697,13 +690,13 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     }
     const fullCompaction = this.instantiation.invokeFunction((accessor) => accessor.get(IAgentFullCompactionService));
     if (fullCompaction.busy) {
-      this.deferredStop = { facts, stopHookContinuation, responseText: lastAssistantText(this.loop.history()) };
+      this.deferredStop = { facts, stopHookContinuation, responseText: lastAssistantText(this.loop.messages()) };
       void fullCompaction.settled().then(() => this.flushDeferredStop());
       return;
     }
     if (this.loop.snapshot().hasPendingRequests) return;
     this.deferredStop = undefined;
-    this.enqueueStop(facts, stopHookContinuation, lastAssistantText(this.loop.history()));
+    this.enqueueStop(facts, stopHookContinuation, lastAssistantText(this.loop.messages()));
   }
 
   private flushDeferredStop(): void {
@@ -775,7 +768,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       message: {
         role: 'user',
         content: [{ type: 'text', text: reason }],
-        origin: { kind: 'system_trigger', name: 'stop_hook' },
+        attributes: { origin: { kind: 'system_trigger', name: 'stop_hook' } as PromptOrigin },
       },
     });
   }

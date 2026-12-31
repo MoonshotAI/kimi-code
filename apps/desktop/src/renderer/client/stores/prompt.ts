@@ -54,14 +54,15 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
 
   const queueFlushFailures = new Map<string, { key: string; count: number }>();
   const unsettledCompactionSessions = new Set<string>();
-  const startingFirstPromptWorkspaces = reactive(new Set<string>());
+  const startingFirstPromptWorkspaces = reactive(new Map<string, 'direct' | 'composer'>());
   const continueStartingSessions = reactive(new Set<string>());
   const continueStartingTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  const compactStartingSessions = reactive(new Set<string>());
+  const compactRequests = reactive(new Map<string, 'compact' | 'queue'>());
   const compactStartingTimers = new Map<string, ReturnType<typeof setTimeout>>();
   let queueEntryCounter = 0;
 
   const isStartingFirstPrompt = computed(() => startingFirstPromptWorkspaces.size > 0);
+  const isStartingWithoutDraft = computed(() => [...startingFirstPromptWorkspaces.values()].includes('direct'));
 
   function showQueue(sid: string, inputs: readonly AppQueuedInput[]): void {
     queueBySession.value = { ...queueBySession.value, [sid]: inputs };
@@ -314,9 +315,9 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
     return heldFirstPromptBySession.value[sid] !== undefined;
   }
 
-  function tryBeginStartingFirstPrompt(workspaceId: string): boolean {
+  function tryBeginStartingFirstPrompt(workspaceId: string, source: 'direct' | 'composer' = 'direct'): boolean {
     if (startingFirstPromptWorkspaces.has(workspaceId)) return false;
-    startingFirstPromptWorkspaces.add(workspaceId);
+    startingFirstPromptWorkspaces.set(workspaceId, source);
     return true;
   }
 
@@ -325,7 +326,7 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
   }
 
   function clearTimedSession(
-    sessions: Set<string>,
+    sessions: Pick<Set<string>, 'delete'>,
     timers: Map<string, ReturnType<typeof setTimeout>>,
     sid: string,
   ): void {
@@ -338,14 +339,13 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
   }
 
   function armTimedSession(
-    sessions: Set<string>,
+    sessions: Pick<Set<string>, 'delete'>,
     timers: Map<string, ReturnType<typeof setTimeout>>,
     sid: string,
     ms: number,
   ): void {
     const existing = timers.get(sid);
     if (existing !== undefined) clearTimeout(existing);
-    sessions.add(sid);
     timers.set(
       sid,
       setTimeout(() => {
@@ -356,6 +356,7 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
   }
 
   function beginContinueTurnStart(sid: string): void {
+    continueStartingSessions.add(sid);
     armTimedSession(continueStartingSessions, continueStartingTimers, sid, 2000);
   }
 
@@ -367,22 +368,23 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
     return continueStartingSessions.has(sid);
   }
 
-  function beginCompactStart(sid: string): void {
-    clearTimedSession(compactStartingSessions, compactStartingTimers, sid);
-    compactStartingSessions.add(sid);
+  function beginCompactStart(sid: string, mode: 'compact' | 'queue'): void {
+    settleCompactStart(sid);
+    compactRequests.set(sid, mode);
   }
 
   function holdCompactStartGrace(sid: string): void {
-    if (!compactStartingSessions.has(sid)) return;
-    armTimedSession(compactStartingSessions, compactStartingTimers, sid, 500);
+    if (!compactRequests.has(sid)) return;
+    compactRequests.set(sid, 'compact');
+    armTimedSession(compactRequests, compactStartingTimers, sid, 500);
   }
 
   function settleCompactStart(sid: string): void {
-    clearTimedSession(compactStartingSessions, compactStartingTimers, sid);
+    clearTimedSession(compactRequests, compactStartingTimers, sid);
   }
 
-  function isCompactStarting(sid: string): boolean {
-    return compactStartingSessions.has(sid);
+  function compactRequestFor(sid: string) {
+    return compactRequests.get(sid);
   }
 
   function setDraftEntry(entry: 'newChat' | 'workspace'): void {
@@ -428,6 +430,7 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
     draftEntry,
     draftEntryNonce,
     isStartingFirstPrompt,
+    isStartingWithoutDraft,
     showQueue,
     setQueue,
     clearQueue,
@@ -465,7 +468,7 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
     beginCompactStart,
     holdCompactStartGrace,
     settleCompactStart,
-    isCompactStarting,
+    compactRequestFor,
     setDraftEntry,
     forgetPromptState,
     forgetLocalTurnState,

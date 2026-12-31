@@ -13,7 +13,7 @@ import {
   failedToolReturn,
   textToolReturn,
 } from '#/agent/toolExecutor/toolPrepared';
-import { PermissionApprovalRequested } from '#/agent/toolApproval/toolApprovalService';
+import { PermissionApprovalRequested } from '#/features/permission/agent/toolApproval/toolApprovalService';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IEventBus } from '#/app/event/eventBus';
 import { ToolOutputAccumulator } from '#/tool/output-accumulator';

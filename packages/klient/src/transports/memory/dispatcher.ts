@@ -19,8 +19,7 @@ import {
 } from '@moonshot-ai/agent-core-v2/human/interaction/interaction';
 import { interactions } from '@moonshot-ai/agent-core-v2/human/interaction/facade';
 import { IAgentLoopService, type LoopNotifyMessage, type PromptPayload } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
-import { CoreLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
-import { subscribeLegacyTurnEvents } from '@moonshot-ai/agent-core-v2/agent/loop/legacyTurnEventProjector';
+import { AgentLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
 import type { LlmRequestContent, LlmRequestModel, LlmRequestProfile } from '@moonshot-ai/core/llm/request';
 import type { InitializedLlmRequestPart } from '@moonshot-ai/core/llm/requester';
 import { streamLlmRequest } from '@moonshot-ai/core/llm/stream';
@@ -47,8 +46,8 @@ import type {
   FileMeta,
   GetResult,
   SaveOptions,
-} from '@moonshot-ai/agent-core-v2/app/file/fileService';
-import { FileErrors } from '@moonshot-ai/agent-core-v2/app/file/fileService';
+} from '@moonshot-ai/agent-core-v2/features/files/app/fileService';
+import { FileErrors } from '@moonshot-ai/agent-core-v2/features/files/app/fileService';
 import { Error2, ErrorCodes } from '@moonshot-ai/agent-core-v2/errors';
 
 import { Readable } from 'node:stream';
@@ -114,6 +113,14 @@ function cloneAsJson(input: unknown, key: string): unknown {
   for (const [name, member] of Object.entries(value)) {
     const cloned = cloneAsJson(member, name);
     if (cloned !== undefined) entries.push([name, cloned]);
+  }
+  if (value instanceof Error) {
+    if (!entries.some(([name]) => name === 'name')) entries.unshift(['name', value.name]);
+    if (!entries.some(([name]) => name === 'message')) entries.push(['message', value.message]);
+    if (value.cause !== undefined && !entries.some(([name]) => name === 'cause')) {
+      const cause = cloneAsJson(value.cause, 'cause');
+      if (cause !== undefined) entries.push(['cause', cause]);
+    }
   }
   return Object.fromEntries(entries);
 }
@@ -329,7 +336,7 @@ function agentLoopServiceView(agent: IAgentScopeHandle): Record<string, unknown>
         ...input,
         content: input.content.map(toCorePart),
       }),
-    get: () => loop.history(),
+    get: () => loop.messages(),
     cancelFromUser: (turnId?: number) => {
       const snapshot = loop.snapshot();
       if (snapshot.state === 'running') {
@@ -505,25 +512,20 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
     if (resolved.kind === 'agent' && name === 'events') {
       const agent = resolved.handle as IAgentScopeHandle;
       const bus = agent.accessor.get(IEventBus);
-      const loop = agent.accessor.get(IAgentLoopService) as IAgentLoopService | undefined;
-      const legacy = subscribeLegacyTurnEvents(bus, {
-        agentId: agent.id,
-        isTurnEnding: () => loop?.snapshot().turn?.ending === true,
-        snapshot: () => loop?.snapshot(),
-        onEvent: (event) => {
-          handler(wireClone(event));
-        },
-      });
-      const subscription = bus.subscribe((event) => {
-        if (event.type === CoreLoopEvent.type) return;
+      return bus.subscribe((event) => {
+        if (event instanceof AgentLoopEvent || event.type === AgentLoopEvent.type) {
+          const loopEvent = event as AgentLoopEvent;
+          handler(wireClone({
+            type: AgentLoopEvent.type,
+            agentId: loopEvent.agentId,
+            time: loopEvent.time,
+            event: loopEvent.event,
+            ...(loopEvent.turn === undefined ? {} : { turn: loopEvent.turn }),
+          }));
+          return;
+        }
         handler(wireClone(projectAgentEvent(event)));
       });
-      return {
-        dispose: () => {
-          legacy.dispose();
-          subscription.dispose();
-        },
-      };
     }
     throw new RPCError(REQUEST_INVALID, `unknown event stream: ${name} (${resolved.kind})`);
   }

@@ -3,8 +3,8 @@ import { z } from 'zod';
 
 import { allowMissing } from '#/_base/utils/allowMissing';
 import { sliceOnCodePointBoundary } from '@moonshot-ai/core/utils/code-points';
-import { ContextClear } from '#/agent/contextMemory/contextEvents';
-import { PermissionRecordApprovalResult } from '#/agent/permissionRules/permissionRulesOps';
+import { ContextClear } from '#/agent/contextMemory/contextFoldEvents';
+import { PermissionRecordApprovalResult } from '#/features/permission/agent/permissionRules/permissionRulesOps';
 import { AgentEvent2, registerEvent2Class } from '#/app/event/event2';
 import { defineState } from '#/state/state';
 

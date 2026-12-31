@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, defineComponent, h, nextTick, reactive, ref, type App } from 'vue';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { configStore } from '../../src/renderer/client/stores';
 import { createKimiI18n } from '../../src/renderer/i18n';
 import { IconResolverKey } from '../../src/renderer/ui';
 import type { ConversationStatus, PinnedEntry, Session, WorkspaceGroup } from '../../src/renderer/types';
@@ -15,8 +16,14 @@ vi.mock('../../src/renderer/features', () => ({
     },
   }),
   AddWorkspaceDialog: defineComponent({
-    setup() {
-      return () => h('div', { class: 'fake-add-workspace' });
+    props: { embedded: Boolean, multiple: Boolean },
+    setup(props) {
+      return () =>
+        h('div', {
+          class: 'fake-add-workspace',
+          'data-embedded': String(props.embedded),
+          'data-multiple': String(props.multiple),
+        });
     },
   }),
 }));
@@ -179,7 +186,12 @@ describe('MobileAppShell list/detail and wide/narrow transitions', () => {
     expect(host.querySelector('.ms-chrome')?.classList.contains('ms-chrome--wide')).toBe(false);
   });
 
-  it('shows the permission switch in the chat header and emits setPermission when a mode is picked', async () => {
+  it.each([
+    ['macOS or Linux', '/home/me/.kimi-code', '自动读取，在 Git 仓库里也自动改文件；其余操作先问你'],
+    ['Windows', 'C:\\Users\\me\\.kimi-code', '自动读取；其余操作先问你'],
+  ])('shows the permission switch for a computer running %s and emits setPermission when a mode is picked', async (_system, homeDir, description) => {
+    configStore().homeDir = homeDir;
+    onTestFinished(() => { configStore().homeDir = ''; });
     setupViewportForShell(false);
     window.history.replaceState(null, '', '/sessions/s-perm?rc=1');
     const onSetPermission = vi.fn();
@@ -214,6 +226,7 @@ describe('MobileAppShell list/detail and wide/narrow transitions', () => {
 
     const rows = [...document.querySelectorAll<HTMLButtonElement>('.fake-sheet .mch-perm-row')];
     expect(rows.length).toBe(3);
+    expect(rows[0]!.querySelector('.mch-perm-desc')!.textContent).toBe(description);
     rows[0]!.click();
     expect(onSetPermission).toHaveBeenCalledWith('manual');
   });
@@ -284,6 +297,37 @@ describe('Mobile session navigation and fixed project pagination', () => {
     app.provide(IconResolverKey, () => defineComponent({ setup: () => () => h('svg') }));
     app.mount(host);
   }
+
+  it('opens the add-project picker embedded in the mobile cover instead of a desktop dialog', async () => {
+    setupViewportForShell(false);
+    const shellRef = ref<{ openAddProject: () => void } | null>(null);
+    app = createApp({
+      render: () =>
+        h(MobileAppShell, {
+          ref: shellRef,
+          groups: [],
+          flatSessions: [],
+          pinnedSessions: [],
+          activeWorkspaceId: 'w1',
+          activeId: '',
+          mainView: 'chat',
+          status: baseStatus,
+          sessionTitle: '',
+          addWorkspaces: async () => true,
+          browseFs: async () => ({ path: '/work', parent: '/', entries: [] }),
+          searchFs: async () => [],
+          getFsHome: async () => ({ home: '/work', recentRoots: [] }),
+        }),
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.provide(IconResolverKey, () => defineComponent({ setup: () => () => h('svg') }));
+    app.mount(host);
+    shellRef.value?.openAddProject();
+    await nextTick();
+    const picker = host.querySelector('.fake-add-workspace');
+    expect(picker?.getAttribute('data-embedded')).toBe('true');
+    expect(picker?.getAttribute('data-multiple')).toBe('true');
+  });
 
   it('strips local /devices/<id> prefix from the address bar on mount outside RC mode', async () => {
     setupViewportForShell(false);

@@ -169,8 +169,14 @@ export interface QuoteAttrs {
 export const QUOTE_LABEL_MAX = 12;
 
 export function quotePillLabel(text: string): string {
-  const firstLine = text.split('\n').map((line) => line.trim()).find((line) => line.length > 0) ?? '';
-  const label = truncateGraphemes(firstLine, QUOTE_LABEL_MAX);
+  const lines = text.split('\n').map((line) => line.trim()).filter((line) => line.length > 0);
+  const header = lines[0] ?? '';
+  let source = header;
+  if (source.startsWith('|') && /^\|(?:\s*:?-+:?\s*\|)+$/.test(lines[1] ?? '')) {
+    const rowLine = lines[2] ?? header;
+    if (rowLine.startsWith('|') && rowLine.endsWith('|')) source = rowLine.slice(1, -1).trim();
+  }
+  const label = truncateGraphemes(source, QUOTE_LABEL_MAX);
   return label.length > 0 ? label : '…';
 }
 

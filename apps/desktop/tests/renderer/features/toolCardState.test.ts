@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { ReadInput } from '@moonshot-ai/agent-core-v2';
 import { createApp, h, nextTick, reactive, type App, type Component } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from 'vue-i18n';
@@ -202,6 +203,21 @@ describe('refactored tool cards render and interact', () => {
     expect(openFile).toHaveBeenCalledExactlyOnceWith({ path: '/repo/src/b.ts' });
   });
 
+  it('leaves the deny rule notice out of the search cards', async () => {
+    mountTool(GlobTool, tool('gl2', 'Glob', '{"pattern":"**/*.ts"}', 'ok', {
+      output: ['Files covered by a Read or Glob deny rule are never included in the results.', 'src/a.ts', 'src/b.ts'],
+    }));
+    await settle();
+    expect(host.textContent).toContain('2 files');
+    expect([...host.querySelectorAll('.file-row')].map((row) => row.textContent?.trim())).toEqual(['src/a.ts', 'src/b.ts']);
+    mountTool(GrepTool, tool('gr2', 'Grep', '{"pattern":"TODO"}', 'ok', {
+      output: ['src/a.ts', 'src/b.ts', 'Files covered by a Read deny rule are never included in the results.'],
+    }));
+    await settle();
+    expect(host.textContent).toContain('2 results');
+    expect(host.querySelectorAll('.match-row')).toHaveLength(2);
+  });
+
   it('GrepTool lists matches and opens the clicked path with line number', async () => {
     mountTool(GrepTool, tool('gr1', 'Grep', '{"pattern":"TODO"}', 'ok', {
       output: ['/repo/src/a.ts:12:// TODO fix', 'plain line'],
@@ -245,14 +261,30 @@ describe('refactored tool cards render and interact', () => {
     expect(host.textContent).toContain('5 轮');
   });
 
-  it('ReadTool shows line range and opens the file at the start line', async () => {
-    mountTool(ReadTool, tool('rd1', 'Read', '{"path":"/repo/src/app.ts","offset":10,"limit":2}', 'ok', {
-      output: ['10\tconst a = 1;', '11\tconst b = 2;'],
-    }));
+  it.each([
+    ['a part of the file', { line_offset: 10, n_lines: 2 }, ':10-11', 10],
+    ['more lines than the file has', { line_offset: 10, n_lines: 200 }, ':10-11', 10],
+    ['the last lines', { line_offset: -2 }, ':10-11', 10],
+    ['the whole file', {}, '', undefined],
+  ])('ReadTool shows which lines it read and opens the file there: %s', async (_case, lines, range, line) => {
+    const args = { path: '/repo/src/app.ts', ...lines } satisfies ReadInput;
+    mountTool(ReadTool, tool('rd1', 'Read', JSON.stringify(args), 'ok', { output: ['10\tconst a = 1;', '11\tconst b = 2;'] }));
     await settle();
-    expect(host.textContent).toContain(':10-12');
+    expect(host.querySelector('.tl-lead')?.textContent).toBe(`Readapp.ts${range}2 lines`);
     host.querySelector<HTMLButtonElement>('.tl-file')!.click();
-    expect(openFile).toHaveBeenCalledExactlyOnceWith({ path: '/repo/src/app.ts', line: 10 });
+    expect(openFile).toHaveBeenCalledExactlyOnceWith({ path: '/repo/src/app.ts', line });
+  });
+
+  it.each([
+    [{ line_offset: 120, n_lines: 20 }, ':120-139'],
+    [{ line_offset: 120 }, ':120'],
+    [{ n_lines: 20 }, ':1-20'],
+    [{ line_offset: -20 }, ''],
+  ])('ReadTool shows the lines it asked for while the read runs: %j', async (lines, range) => {
+    const args = { path: '/repo/src/app.ts', ...lines } satisfies ReadInput;
+    mountTool(ReadTool, tool('rd1', 'Read', JSON.stringify(args), 'running'));
+    await settle();
+    expect(host.querySelector('.tl-lead')?.textContent).toBe(`Readapp.ts${range}`);
   });
 
   it('SkillTool shows skill name, args and error output', async () => {

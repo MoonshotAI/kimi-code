@@ -8,6 +8,7 @@ import { IPluginMarketplaceService, IPluginService } from '@moonshot-ai/agent-co
 import {
   KIMI_CODE_PROVIDER_NAME,
   KimiOAuthToolkit,
+  OAuthError,
   OAuthUnauthorizedError,
   resolveKimiCodeOAuthRef,
 } from '@moonshot-ai/kimi-code-account';
@@ -550,6 +551,30 @@ describe('server-v2 /api/v1 plugins', () => {
     });
     const installed = await call<{ plugins: unknown[] }>('GET', '/api/v1/plugins');
     expect(installed.body.data.plugins).toEqual([]);
+  });
+
+  it('returns declared hooks in installed details and source preview', async () => {
+    type HookDetails = {
+      hooks?: Array<{ event: string; matcher?: string; command: string; timeout?: number }>;
+    };
+    const source = await makePluginDir('hooks-plugin', '1.0.0');
+    const manifestPath = join(source, 'kimi.plugin.json');
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as Record<string, unknown>;
+    const hooks = [
+      { event: 'PreToolUse', matcher: 'Bash', command: 'node ./hooks/check.mjs', timeout: 5 },
+      { event: 'SessionStart', command: './hooks/context.sh' },
+    ];
+    await writeFile(manifestPath, JSON.stringify({ ...manifest, hooks }), 'utf8');
+
+    const preview = await call<HookDetails>('POST', '/api/v1/plugins/preview', { source });
+    expect(preview.body.code).toBe(0);
+    expect(preview.body.data.hooks).toEqual(hooks);
+
+    await call('POST', '/api/v1/plugins', { source });
+    const info = await call<HookDetails>('GET', '/api/v1/plugins/hooks-plugin');
+    expect(info.body.code).toBe(0);
+    expect(info.body.data.hooks).toEqual(hooks);
+    await call('POST', '/api/v1/plugins/hooks-plugin:remove');
   });
 
   it('omits raw plugin manifests and MCP secrets from detail responses', async () => {
@@ -1773,12 +1798,13 @@ describe('server-v2 /api/v1 plugins', () => {
     expect(catalogRequests().map((request) => request.authorization)).toEqual([undefined]);
   });
 
-  it('does not hide rejected managed credentials as anonymous catalog access', async () => {
+  it('serves the default catalog anonymously when the managed credentials were rejected', async () => {
     await server?.close();
     vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', undefined);
     vi.stubEnv('KIMI_CODE_BASE_URL', services.baseUrl);
     const failure = new OAuthUnauthorizedError(
       'Stored token for "kimi-code" was rejected; re-login required.',
+      { reason: 'revoked' },
     );
     vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => {
@@ -1795,11 +1821,36 @@ describe('server-v2 /api/v1 plugins', () => {
     base = `http://127.0.0.1:${server.port}`;
     custom = true;
 
+    const result = await call<{ entries: unknown[] }>('GET', '/api/v1/plugins/marketplace');
+
+    expect(result.body.code).toBe(0);
+    expect(result.body.data.entries.length).toBeGreaterThan(0);
+    expect(catalogRequests().map((request) => request.authorization)).toEqual([undefined]);
+  });
+
+  it('does not hide a failed token refresh as anonymous catalog access', async () => {
+    await server?.close();
+    vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', undefined);
+    vi.stubEnv('KIMI_CODE_BASE_URL', services.baseUrl);
+    vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
+      getAccessToken: async () => {
+        throw new OAuthError('Token refresh failed (HTTP 400).');
+      },
+    });
+    server = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: home!,
+      logLevel: 'silent',
+    });
+    base = `http://127.0.0.1:${server.port}`;
+    custom = true;
+
     const result = await call('GET', '/api/v1/plugins/marketplace');
 
     expect(result.body.code).toBe(50001);
-    expect(result.body.msg).toContain('re-login required');
-    expect(result.body.details).toBeUndefined();
+    expect(result.body.msg).toContain('Token refresh failed');
     expect(catalogRequests()).toEqual([]);
   });
 
@@ -2021,8 +2072,7 @@ describe('server-v2 /api/v1 plugins', () => {
     model.script(say('Plugin skill received.'));
     const sessionHome = await mkdtemp(join(tmpdir(), 'kap-git-session-home-'));
     await writeFile(
-      join(sessionHome, 'config.toml'),
-      [
+      join(sessionHome, 'config.toml'), ([
         'default_model = "testkit"',
         '[providers.testkit]',
         'type = "kimi"',
@@ -2032,7 +2082,7 @@ describe('server-v2 /api/v1 plugins', () => {
         'provider = "testkit"',
         'model = "testkit-model"',
         'max_context_size = 262144',
-      ].join('\n'),
+      ].join('\n') + '\n[prompt_prediction]\nenabled = false\n'),
       'utf8',
     );
     const sessionServer = await startServer({

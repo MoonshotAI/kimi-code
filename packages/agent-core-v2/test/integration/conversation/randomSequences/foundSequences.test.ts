@@ -420,6 +420,103 @@ const FOUND: readonly { readonly finding: string; readonly sequence: SavedSequen
       ],
     },
   },
+  {
+    finding: 'compaction that preserves the final reply leaves relocated tool media inside the summarized prefix',
+    sequence: {
+      config: { provider: 'openai', images: true, thinking: true, smallWindow: false, toolLoading: true, hooks: false },
+      commands: [
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [['textAndImage+emptyNote', 'text+noNote']], thinking: false, answers: [] }, kind: 'skill' } },
+        { type: 'CompactCommand', fields: { rejected: false } },
+      ],
+    },
+  },
+  {
+    finding: 'rejected manual compaction shrinks the summary prefix when an unloaded dynamic tool call rules out preserving the latest step',
+    sequence: {
+      config: { provider: 'anthropic', images: false, thinking: false, smallWindow: false, toolLoading: true, hooks: false },
+      commands: [
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [['text+noNote', 'timed:text+noNote', 'denied', 'mcp'], ['mcp', 'todo']], thinking: false, answers: ['approve', 'reject with feedback', 'approve', 'stop'] }, kind: 'prompt' } },
+        { type: 'CompactCommand', fields: { rejected: true } },
+      ],
+    },
+  },
+  {
+    finding: 'compaction that preserves a step after an undo declares the break at the preserved step rather than the undone prompt',
+    sequence: {
+      config: { provider: 'anthropic', images: true, thinking: false, smallWindow: false, toolLoading: false, hooks: false },
+      commands: [
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, hold: { interruption: 'steer', step: 0, partial: false } } },
+        { type: 'ShellCommand', fields: {} },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'skill' } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'prompt' } },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'CompactCommand', fields: { rejected: false } },
+      ],
+    },
+  },
+  {
+    finding: 'compaction that preserves a queued turn after an undo breaks history at the preserved step',
+    sequence: {
+      config: { provider: 'google-genai', images: false, thinking: false, smallWindow: false, toolLoading: false, hooks: false },
+      commands: [
+        { type: 'PlanModeCommand', fields: {} },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, hold: { interruption: 'queue behind a notice', step: 0, partial: false } } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'prompt' } },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'CompactCommand', fields: { rejected: false } },
+      ],
+    },
+  },
+  {
+    finding: 'compaction that preserves a reply with reasoning after an undo breaks history at the reasoning item of that reply',
+    sequence: {
+      config: { provider: 'openai_responses', images: false, thinking: false, smallWindow: false, toolLoading: false, hooks: true },
+      commands: [
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [['text+noNote']], thinking: true, answers: [] }, kind: 'prompt' } },
+        { type: 'ToolResultCommand', fields: { kind: 'read after write', value: 0 } },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'CompactCommand', fields: { rejected: false } },
+      ],
+    },
+  },
+  {
+    finding: 'rejected manual compaction whose summary prefix ends in a large tool result may be retried although a plain token estimate leaves nothing to send',
+    sequence: {
+      config: { provider: 'openai', images: true, thinking: false, smallWindow: false, toolLoading: true, hooks: true },
+      commands: [
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [['exit plan mode', 'text+noNote', 'timed:text+noNote', 'imageOnly+note+error'], ['text+noNote', 'guarded:blocked', 'todo']], thinking: false, answers: [] }, kind: 'prompt' } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [['text+noNote', 'imageOnly+emptyNote+error'], ['text+noNote', 'guarded:blocked'], ['large', 'text+noNote']], thinking: false, answers: ['reject'] }, kind: 'prompt' } },
+        { type: 'CompactCommand', fields: { rejected: true } },
+      ],
+    },
+  },
+  {
+    finding: 'a changed thinking level still explains the break of the reply after a compaction that was retried',
+    sequence: {
+      config: { provider: 'anthropic', images: true, thinking: true, smallWindow: false, toolLoading: true, hooks: false },
+      commands: [
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, hold: { interruption: 'steer', step: 0, partial: false } } },
+        { type: 'ModelCommand', fields: {} },
+        { type: 'ThinkingCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [], retry: { step: 0, cause: 'stream error' } } } },
+        { type: 'ModelCommand', fields: {} },
+        { type: 'CompactCommand', fields: { rejected: true } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'prompt' } },
+      ],
+    },
+  },
+  {
+    finding: 'undo after a background task finished drops the tool list settled by the prompt before the task notice',
+    sequence: {
+      config: { provider: 'kimi', images: true, thinking: true, smallWindow: false, toolLoading: true, hooks: false },
+      commands: [
+        { type: 'McpToolsCommand', fields: { change: 'add' } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [['background']], thinking: false, answers: [] }, kind: 'prompt' } },
+        { type: 'BackgroundTaskCommand', fields: {} },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'RestartCommand', fields: {} },
+      ],
+    },
+  },
 ];
 
 describe('sequences that nightly exploration found keep the prompt cache', () => {

@@ -14,8 +14,8 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentTaskService, type AgentTaskInfo } from '#/features/task/agent/task';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
-import type { PermissionMode } from '#/agent/permissionPolicy/types';
+import { IAgentPermissionModeService } from '#/features/permission/agent/permissionMode/permissionMode';
+import type { PermissionMode } from '#/features/permission/agent/permissionPolicy/types';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
@@ -41,7 +41,7 @@ import { TowerMissionOp } from '#/features/tower/sandbox/ops/tracking';
 import { TowerInitOp, TowerPlanOp, TowerTeardownOp } from '#/features/tower/sandbox/ops/workspace';
 import { readTowerMissions, readTowerStatus, readTowerStatusSummary } from '#/features/tower/sandbox/ops/statusReader';
 import { readTowerWorkerTranscript } from '#/features/tower/sandbox/ops/transcript';
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { callerName, TOWER_MODE_USER_ENABLED_ONLY } from '#/features/tower/sandbox/ops/support';
 
 import { runNativeTool } from '../../../tools/fixtures/execute-tool';
@@ -1509,30 +1509,30 @@ describe('readTowerWorkerTranscript', () => {
     await store.markAgentDied('agent-dead', 'failed', 'provider blew up', currentSessionId);
 
     const history: ContextMessage[] = [
-      { role: 'user', content: [{ type: 'text', text: 'build M1' }], origin: { kind: 'user' } },
+      { role: 'user', content: [{ type: 'text', text: 'build M1' }], attributes: { origin: { kind: 'user' } } },
       {
         role: 'assistant',
         content: [{ type: 'text', text: 'starting' }],
         toolCalls: [{ type: 'function', id: 'c1', name: 'Read', arguments: '{}' }],
       },
       { role: 'tool', toolCallId: 'c1', content: [{ type: 'text', text: 'file body' }] },
-      { role: 'user', content: [{ type: 'text', text: 'second turn task' }], origin: { kind: 'user' } },
+      { role: 'user', content: [{ type: 'text', text: 'second turn task' }], attributes: { origin: { kind: 'user' } } },
       {
         role: 'user',
         content: [{ type: 'text', text: 'mid-turn steer' }],
-        origin: { kind: 'injection', variant: 'tower_inbox_steer' },
+        attributes: { origin: { kind: 'injection', variant: 'tower_inbox_steer' } as PromptOrigin },
       },
       {
         role: 'assistant',
         content: [],
         toolCalls: [{ type: 'function', id: 'c2', name: 'Bash', arguments: '{}' }],
       },
-      { role: 'tool', toolCallId: 'c2', content: [{ type: 'text', text: 'exit code 2' }], isError: true },
+      { role: 'tool', toolCallId: 'c2', content: [{ type: 'text', text: 'exit code 2' }], attributes: { isError: true } },
     ];
     const submit = vi.fn();
     const notify = vi.fn();
     const liveLoop = {
-      history: () => history,
+      messages: () => history,
       snapshot: () => ({ state: 'running', queue: [] }),
       submit,
       notify,

@@ -10,15 +10,15 @@ import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
-import type { PermissionMode } from '#/agent/permissionPolicy/types';
+import { IAgentPermissionModeService } from '#/features/permission/agent/permissionMode/permissionMode';
+import type { PermissionMode } from '#/features/permission/agent/permissionPolicy/types';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { STATE_FILE, TowerProtocolError, TowerStore } from '#/features/tower/protocol/index';
 import type { TowerState } from '#/features/tower/protocol/index';
 import { IAgentTowerService } from '#/features/tower/tower';
 import { ITowerRateLimitService } from '#/features/tower/towerRateLimit';
-import type { ProfileUpdateData } from '#/agent/profile/profile';
+import type { ProfileUpdateData } from '#/features/agentProfile/agent/profile';
 import { IAgentToolExecutorService, type AgentToolContext, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
 import {
   ToolExecutor as HandlerToolExecutor,

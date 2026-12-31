@@ -5,6 +5,7 @@ import type { McpServerConfig } from '#/mcpCore/config-schema';
 import type {
   PluginContributedPage,
   PluginContributedPanel,
+  PluginContributedSelectionAction,
   PluginContributedSessionCard,
   PluginTrustLevel,
   PluginUiManifest,
@@ -66,6 +67,7 @@ export interface PluginUiLocaleOverrides {
   readonly pages?: Readonly<Record<string, string>>;
   readonly panels?: Readonly<Record<string, string>>;
   readonly sessionCards?: Readonly<Record<string, string>>;
+  readonly selectionActions?: Readonly<Record<string, string>>;
   readonly marketplaces?: Readonly<Record<string, string>>;
   readonly settings?: Readonly<Record<string, PluginUiSettingLocaleOverride>>;
 }
@@ -104,6 +106,7 @@ export interface PluginManifest {
   readonly pages?: readonly PluginContributedPage[];
   readonly panels?: readonly PluginContributedPanel[];
   readonly sessionCards?: readonly PluginContributedSessionCard[];
+  readonly selectionActions?: readonly PluginContributedSelectionAction[];
   readonly settings?: readonly PluginUiSetting[];
   readonly permissions?: PluginUiPermissions;
   readonly trustLevel?: PluginTrustLevel;
@@ -167,6 +170,7 @@ export interface PluginCapabilities {
   readonly target?: PluginPreviewTarget;
   readonly skills: readonly PluginSkillInfo[];
   readonly mcpServers: readonly PluginMcpServerInfo[];
+  readonly hooks?: readonly HookDefConfig[];
   readonly backend?: PluginBackendInfo;
   readonly staticAgents?: readonly PluginStaticAgentInfo[];
   readonly trustLevel?: PluginTrustLevel;

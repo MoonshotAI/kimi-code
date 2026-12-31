@@ -1,6 +1,6 @@
 import { say } from '@moonshot-ai/testkit/model';
 
-import { expect, observedMismatch, selfTest } from '../support/scenario';
+import { expect, observedMismatch, selfTest, selfTestCase } from '../support/scenario';
 
 const OPENER = 'Start the conversation.';
 
@@ -21,6 +21,17 @@ selfTest('recallPrevious', {
         await product.expectComposer('The older prompt.');
       },
     },
+    'reads a command it brought back, which the input box highlights behind the cursor': selfTestCase(
+      { onlyOn: ['tui'], reason: 'Only the terminal input box is read from colored cells, and only there does /title set a name.' },
+      async ({ product, model }) => {
+        model.script(say('Started.'));
+        await product.send(OPENER);
+        await product.waitIdle();
+        await product.renameSession('Release plan');
+        await product.recallPrevious();
+        await product.expectCaret({ before: '', after: '/title' });
+      },
+    ),
   },
   negative: {
     'fails when no prompt has been sent yet': {

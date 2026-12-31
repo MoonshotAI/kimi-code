@@ -7,8 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type M
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices } from '#/_base/di/test';
-import { AsyncEmitter, Emitter } from '#/_base/event';
+import { AsyncEmitter, Emitter, Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
+import { ICapabilityService } from '#/app/capability/capability';
 import { IConfigService } from '#/app/config/config';
 import { IEnvironmentService } from '#/app/environment/environment';
 import {
@@ -17,8 +18,9 @@ import {
   MANAGED_PLUGIN_MCP_SOURCE_ID,
   type IManagedPolicyService,
   type ManagedPolicy,
-} from '#/app/managedPolicy/managedPolicy';
+} from '#/features/managedPolicy/managedPolicy';
 import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
@@ -48,8 +50,8 @@ import { SessionMcpService } from '#/features/mcp/session/sessionMcpService';
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 
 import { stubLog } from '../../../_base/log/stubs';
-import { registerAgentIdentityStub, stubAgentIdentity } from '../../../app/agentIdentity/stubs';
-import { stubManagedPolicyService } from '../../../app/managedPolicy/stubs';
+import { registerAgentIdentityStub, stubAgentIdentity } from '../../agentProfile/identity/stubs';
+import { stubManagedPolicyService } from '../../managedPolicy/stubs';
 import {
   createMemoryMcpOAuthStore,
   hostPathClass,
@@ -168,6 +170,13 @@ describe('SessionMcpService', () => {
           onDidChangeTunables: tunablesChanges.event,
         });
         reg.definePartialInstance(IMcpOAuthService, oauthService);
+        reg.definePartialInstance(IPluginService, {
+          mcpServerEntries: async () => [],
+        });
+        reg.definePartialInstance(ICapabilityService, {
+          onDidChangeInstall: Event.None as ICapabilityService['onDidChangeInstall'],
+          describeCapabilities: () => [],
+        });
         reg.defineInstance(ILogService, stubLog());
         reg.defineInstance(ITelemetryService, noopTelemetryService);
         reg.defineInstance(IEnvironmentService, environmentServices);

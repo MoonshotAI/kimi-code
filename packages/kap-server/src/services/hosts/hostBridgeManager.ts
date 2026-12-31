@@ -98,6 +98,10 @@ export class HostBridgeManager {
     }
   }
 
+  probeHealth(id: string): void {
+    this.records.get(id)?.bridge.probeHealth();
+  }
+
   async copyProviders(id: string): Promise<ProviderCopyResult> {
     const session = await this.connect(id);
     const shared = await collectSharedProviders(this.core);

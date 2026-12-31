@@ -3,11 +3,11 @@ import { mkdir, open } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 import { withoutByteOrderMark } from '@moonshot-ai/agent-core-v2/_base/text/encoding';
-import { loopControlToToml } from '@moonshot-ai/agent-core-v2/agent/loop/loopControlConfig';
+import { loopControlToToml } from './loop-control';
 import {
   permissionFromToml,
   permissionToToml,
-} from '@moonshot-ai/agent-core-v2/agent/permissionRules/permissionConfig';
+} from '@moonshot-ai/agent-core-v2/features/permission/agent/permissionRules/permissionConfig';
 import {
   experimentalFromToml,
   experimentalToToml as coreExperimentalToToml,
@@ -550,6 +550,7 @@ const PROVIDER_REGISTRY_OPTIONAL_FIELDS = ['apiKey', 'apiKeyEnv', 'exclude'] as 
 function modelToToml(model: ModelAlias, rawModel: unknown): Record<string, unknown> {
   const out = cloneRecord(rawModel);
   if (!Object.hasOwn(model, 'upgrade')) delete out['upgrade'];
+  if (!Object.hasOwn(model, 'fold')) delete out['fold'];
   for (const [key, value] of Object.entries(model)) {
     if (key === 'capabilities' && Array.isArray(value)) {
       out[camelToSnake(key)] = [...value];

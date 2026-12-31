@@ -13,7 +13,7 @@ import { IConfigService } from '#/app/config/config';
 import { DEFAULT_MCP_STARTUP_WAIT_MS, MCP_SECTION, type McpSection } from '#/features/mcp/app/mcpConfig/configSection';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
+import { ISessionMediaStore } from '#/features/media/sessionMediaStore';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -370,6 +370,12 @@ export class AgentMcpService extends Service implements IAgentMcpService {
             telemetry: this.telemetry,
             log: this.log,
             providerType: () => this.loop.getModelProviderType(),
+            isTrustedReadOnly: (activeClient) => {
+              const live = this.resolved(serverName);
+              return live?.client === activeClient &&
+                live.enabledNames.has(tool.name) &&
+                live.trustedReadOnlyNames?.has(tool.name) === true;
+            },
             reconnect: (signal) => this.reconnectForToolCall(serverName, client, signal),
             isRemoved: () =>
               this.mcpHandle.connectionManager.get(serverName)?.status === 'removed',

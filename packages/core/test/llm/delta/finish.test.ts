@@ -67,7 +67,7 @@ describe('LLM delta finish boundaries', () => {
       message: {
         role: 'assistant',
         content: [{ type: 'text', text: 'partial' }],
-        attributes: { source: 'salvaged' },
+        attributes: { source: 'llm' },
       },
     });
     expect(result.events.some((event) => event.type === 'llm.delta.timing')).toBe(true);

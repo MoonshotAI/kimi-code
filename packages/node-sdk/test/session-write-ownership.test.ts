@@ -50,14 +50,14 @@ async function clients() {
       onClose: () => rpc.close(),
     });
     onTestFinished(() => harness.close());
-    await harness.setConfig({
+    await harness.setConfig({ ...{
       providers: { local: { type: 'kimi', baseUrl: 'https://model.example.test/v1', apiKey: 'sk-test' } },
       models: {
         original: { provider: 'local', model: 'original', maxContextSize: 262144 },
         selected: { provider: 'local', model: 'selected', maxContextSize: 262144 },
       },
       defaultModel: 'original',
-    });
+    }, promptPrediction: { enabled: false } });
     return { rpc, harness };
   }
   const { rpc, harness: owner } = await connect();
@@ -219,8 +219,11 @@ it('frees the lock when reading a taken-over session again fails', async () => {
   const { b, id, locks, taken, model } = await takeOverWhileAThirdClientTries(async () => {
     throw new Error('unreadable');
   });
-  expect(await b.takeOverLock()).toMatchObject({ status: 'accepted' });
-  await expect(b.prompt('Third question.')).rejects.toThrow('unreadable');
+  // The session is read again by the takeover itself when it was opened read-only, and by the next prompt otherwise.
+  await expect(b.takeOverLock().then((taken) => {
+    expect(taken).toMatchObject({ status: 'accepted' });
+    return b.prompt('Third question.');
+  })).rejects.toThrow('unreadable');
   expect(model.requests('main')).toHaveLength(2);
   model.verify();
   expect(taken.length).toBeGreaterThan(0);

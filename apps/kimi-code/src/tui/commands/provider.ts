@@ -1,6 +1,5 @@
 import {
   applyCatalogProvider,
-  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   catalogProviderModels,
   CatalogFetchError,
   RegistryImportError,
@@ -19,6 +18,7 @@ import { createKimiCodeUserAgent } from '#/cli/host-identity';
 import { t } from '#/tui/i18n';
 import { fetchCatalogOrBuiltIn } from '#/utils/catalog-fetch';
 import { refreshKimiRegion } from '#/utils/region';
+import { resetSwitchConfirmConfigs } from '#/utils/switch-confirm-configs';
 import { ChoicePickerComponent } from '../components/dialogs/choice-picker';
 import {
   CustomRegistryImportDialogComponent,
@@ -34,7 +34,7 @@ import {
 import { TabbedModelSelectorComponent, type TabbedModelSelectorOptions } from '../components/dialogs/tabbed-model-selector';
 import { DOCK_MODEL_SELECTOR_ROWS } from '../constant/rendering';
 import { DEFAULT_OAUTH_PROVIDER_NAME } from '../constant/kimi-tui';
-import { revokeCliBusinessMembership } from '../utils/business-membership';
+import { showProviderRefreshFailures } from '../utils/login-rejected';
 import { formatErrorMessage } from '../utils/event-payload';
 import { thinkingEffortToConfig } from '../utils/thinking-config';
 import { effectiveModelForHost, thinkingEffortText } from '../utils/model-switch';
@@ -131,28 +131,7 @@ async function reportProviderRefresh(
       change.removed > 0 ? 'warning' : undefined,
     );
   }
-  let membershipRevoked = false;
-  for (const failure of result.failed) {
-    if (
-      failure.provider === DEFAULT_OAUTH_PROVIDER_NAME &&
-      failure.reason === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE
-    ) {
-      const message = revokeCliBusinessMembership(host);
-      host.showError(message);
-      membershipRevoked = true;
-      continue;
-    }
-    host.showStatus(
-      t({
-        en: `Skipped refreshing ${failure.provider}: ${failure.reason}`,
-        zh: `已跳过刷新 ${failure.provider}：${failure.reason}`,
-      }),
-      'warning',
-    );
-  }
-  if (membershipRevoked) {
-    await host.authFlow.waitForRevocationLogout?.();
-  }
+  await showProviderRefreshFailures(host, result.failed);
   if (result.changed.length === 0 && result.failed.length === 0) {
     const count = result.unchanged.length;
     host.showStatus(
@@ -219,6 +198,7 @@ async function handleProviderManagerDeleteSource(
 async function handleProviderDelete(host: SlashCommandHost, providerId: string): Promise<void> {
   if (providerId === DEFAULT_OAUTH_PROVIDER_NAME) {
     await host.harness.auth.logout(DEFAULT_OAUTH_PROVIDER_NAME);
+    resetSwitchConfirmConfigs();
     refreshKimiRegion();
     await host.authFlow.refreshConfigAfterLogout();
     return;

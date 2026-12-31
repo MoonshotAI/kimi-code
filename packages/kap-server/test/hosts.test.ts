@@ -1,13 +1,26 @@
 import { createKimiServices } from '@moonshot-ai/testkit/services';
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { createConnection } from 'node:net';
+import { createConnection, createServer as createNetServer } from 'node:net';
 import { Duplex, duplexPair, PassThrough } from 'node:stream';
 import type { OutgoingHttpHeaders } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, basename } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -15,7 +28,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { FileTokenStorage, KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
 import { KIMI_REGION_MARKER_FILENAME } from '@moonshot-ai/agent-core-v2/features/serviceRegion/resolve';
 import { IConfigService, IOAuthService, hostIdSchema, hostsSectionSchema } from '@moonshot-ai/agent-core-v2';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import WebSocketClient, { WebSocketServer, type WebSocket as NodeWebSocket } from 'ws';
 
 import { ErrorCode } from '../src/protocol/error-codes';
@@ -23,10 +36,12 @@ import { HOST_API_LEVEL, HOST_PROTOCOL_VERSION } from '../src/services/hosts/hos
 import { matchHostProxyPath, proxyHostWebSocket, registerHostProxyRoutes, upstreamHeaders } from '../src/services/hosts/hostProxy';
 import { sshMultiplexArgs } from '../src/services/hosts/sshOptions';
 import { HostBridgeManager } from '../src/services/hosts/hostBridgeManager';
+import { collectSharedProviders } from '../src/services/hosts/hostProviders';
 import { hostWireSchema } from '../src/services/hosts/hostsConfig';
 import { HostRequestError, type HostHttpRequest, type HostHttpResponse, type HostSession } from '../src/services/hosts/hostSession';
 import { StdioHostSession } from '../src/services/hosts/stdioHostSession';
 import { HOST_BRIDGE_REMOTE_ADDRESS, JsonlRpcStream, RPC_BACKPRESSURE_TIMEOUT_MS } from '../src/transport/jsonlRpcStream';
+import { connectIpcTls } from '../src/transport/ipcTls';
 import { startServer } from '../src/start';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import {
@@ -34,9 +49,8 @@ import {
   SshKapBridge,
   classifySshFailure,
   checkBootstrapOutput,
-  remoteBinCommand,
-  remoteKimiCommand,
 } from '../src/services/hosts/sshKapBridge';
+import { remoteBinCommand, remoteKimiCommand } from '../src/services/hosts/sshRemote';
 import {
   attachRpcStream,
   HOST_RPC_MAX_BODY_BYTES,
@@ -114,6 +128,75 @@ async function withFakeSsh(
     fakeSshChildren.delete(ssh);
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+function remoteKimiFixture(path: string, version: string, tag: string, logFile: string, protocol = HOST_PROTOCOL_VERSION, executable = true): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(
+    path,
+    [
+      '#!/bin/sh',
+      `printf '%s\\n' '__KIMI_ENSURE_DAEMON__{"protocol":${String(protocol)},"api_level":${String(HOST_API_LEVEL)},"version":"${version}"}'`,
+      `case " $* " in *" --probe "*) printf '%s\\n' '${tag}' >> '${logFile}'; exit 0 ;; esac`,
+      'while IFS= read -r line; do case "$line" in *"/close-idle"*) exit 0 ;; esac; done',
+    ].join('\n'),
+  );
+  chmodSync(path, executable ? 0o755 : 0o644);
+}
+
+async function withShellDiscoveryHost(
+  run: (ctx: {
+    ssh: string;
+    dir: string;
+    home: string;
+    pathKimi: string;
+    binLog: string;
+    env: NodeJS.ProcessEnv;
+    commands: () => string[];
+  }) => Promise<void>,
+  shellInit = '',
+): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), 'kimi-discovery-host-'));
+  const home = join(dir, 'home');
+  const pathDir = join(dir, 'path bin');
+  const binLog = join(dir, 'bin-log');
+  const sshLog = join(dir, 'ssh-log');
+  const slowSideEffect = join(dir, 'slow-subprocess');
+  mkdirSync(pathDir, { recursive: true });
+  const loginShell = join(dir, 'login-shell.sh');
+  writeFileSync(loginShell, `#!/bin/sh\necho shell >> '${slowSideEffect}'\necho '/nonexistent/kimi'\n`);
+  chmodSync(loginShell, 0o755);
+  writeFileSync(join(pathDir, 'npm'), `#!/bin/sh\necho npm >> '${slowSideEffect}'\n`);
+  chmodSync(join(pathDir, 'npm'), 0o755);
+  await withFakeSsh(
+    `
+import { spawn } from 'node:child_process';
+import { appendFileSync } from 'node:fs';
+const cmd = process.argv[process.argv.length - 1];
+appendFileSync(${JSON.stringify(sshLog)}, JSON.stringify(cmd) + '\\n');
+const child = spawn('/bin/sh', ['-c', ${JSON.stringify(shellInit)} + cmd], { stdio: 'inherit', env: process.env });
+child.on('close', (code) => process.exit(code ?? 1));
+`,
+    async (ssh) => {
+      const commands = (): string[] =>
+        existsSync(sshLog)
+          ? readFileSync(sshLog, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line) as string)
+          : [];
+      try {
+        await run({
+          ssh,
+          dir,
+          home,
+          pathKimi: join(pathDir, 'kimi'),
+          binLog,
+          env: { ...process.env, HOME: home, PATH: `${pathDir}:${process.env['PATH'] ?? ''}`, SHELL: loginShell },
+          commands,
+        });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 }
 
 describe('host proxy path', () => {
@@ -198,6 +281,34 @@ describe('ssh bootstrap', () => {
     expect(remoteKimiCommand('kimi', 'server ensure-daemon')).toBe('kimi server ensure-daemon');
   });
 
+  it('builds PowerShell commands for Windows paths and the default kimi.exe', () => {
+    for (const [remoteBin, expected] of [
+      [undefined, `($env:USERPROFILE + '/.kimi-code/bin/kimi.exe')`],
+      ['~/.kimi-code/bin/kimi', `($env:USERPROFILE + '/.kimi-code/bin/kimi.exe')`],
+      ['~\\bin\\kimi.exe', `($env:USERPROFILE + '\\bin\\kimi.exe')`],
+      ['kimi', `'kimi'`],
+      ["C:\\Program Files\\it's ‘kimi’\\kimi.exe", `'C:\\Program Files\\it''s ‘‘kimi’’\\kimi.exe'`],
+    ] as const) {
+      const command = remoteKimiCommand(remoteBin, 'server ensure-daemon --probe', 'powershell');
+      expect(command).toMatch(/^powershell -NoLogo -NoProfile -NonInteractive -EncodedCommand [A-Za-z0-9+/=]+$/);
+      const script = Buffer.from(command.split(' ').at(-1)!, 'base64').toString('utf16le');
+      expect(script).toContain('exit 127');
+      expect(script).toContain(`& ${expected} server ensure-daemon --probe`);
+    }
+  });
+
+  it('requires Windows IPC support only for Windows remotes', () => {
+    const marker = (windowsIpc: boolean | undefined): string =>
+      `__KIMI_ENSURE_DAEMON__${JSON.stringify({ protocol: HOST_PROTOCOL_VERSION, api_level: HOST_API_LEVEL, version: '2.5.2', windows_ipc: windowsIpc })}\n`;
+    for (const windowsIpc of [undefined, false]) {
+      const error = thrown(() => checkBootstrapOutput(marker(windowsIpc), 'C:\\kimi.exe', 'windows'));
+      expect(error.failure).toBe('executor_outdated');
+      expect(error.remoteVersion).toBe('2.5.2');
+    }
+    expect(checkBootstrapOutput(marker(true), 'C:\\kimi.exe', 'windows')).toBe(true);
+    expect(checkBootstrapOutput(marker(undefined))).toBe(true);
+  });
+
   it('finds the marker line among shell startup noise', () => {
     const stdout = `welcome\n1.0.0\n__KIMI_ENSURE_DAEMON__{"protocol":${String(HOST_PROTOCOL_VERSION)},"api_level":${String(HOST_API_LEVEL)},"version":"1.0.0"}\n`;
     expect(checkBootstrapOutput(stdout)).toBe(true);
@@ -251,7 +362,7 @@ for (const cmd of commands) {
 }
 if (process.exitCode === undefined) process.exitCode = 1;
 `, async (ssh) => {
-      const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+      const bridge = new SshKapBridge({ host: 'dev', remoteBin: 'kimi' }, { sshProgram: ssh });
       const error = await bridge.probe().catch((error: unknown) => error);
       expect(error).toBeInstanceOf(HostConnectError);
       expect((error as HostConnectError).failure).toBe('executor_outdated');
@@ -273,12 +384,52 @@ if (!process.argv.some((arg) => arg.includes('--probe'))) process.stdin.resume()
           await bridge.probe();
           await bridge.connect();
           const cmds = readFileSync(join(dir, 'cmds'), 'utf8').trim().split('\n');
-          expect(cmds).toEqual(['kimi-test server ensure-daemon --probe', 'kimi-test server ensure-daemon']);
+          expect(cmds).toEqual([
+            expect.stringMatching(/^echo .*__KAP_OS__.*kimi-test server ensure-daemon --probe$/),
+            expect.stringMatching(/^echo .*__KAP_OS__.*kimi-test server ensure-daemon$/),
+          ]);
+          expect(cmds.join(' ')).not.toContain('--version');
         } finally {
           bridge.dispose();
         }
       },
     ),
+  );
+
+  it('looks up missing versions only when no compatible candidate was found', () =>
+    withFakeSsh(`
+const cmd = process.argv.at(-1);
+if (cmd.endsWith('--version')) {
+  if (cmd.includes('/opt/legacy/kimi')) console.log('2.10.0');
+} else {
+  console.log('__KAP_CAND__/opt/legacy/kimi');
+  console.log("error: unknown option '--probe'");
+  console.log('__KAP_END__1');
+  console.log('__KAP_CAND__/opt/other/kimi');
+  console.log('__KIMI_ENSURE_DAEMON__' + JSON.stringify({
+    protocol: process.argv.at(-2) === 'mixed' ? ${String(HOST_PROTOCOL_VERSION)} : 0,
+    api_level: ${String(HOST_API_LEVEL)}, version: '2.9.0',
+  }));
+  console.log('__KAP_END__0');
+}
+`, async (ssh) => {
+      const mixed = new SshKapBridge({ host: 'mixed' }, { sshProgram: ssh });
+      const outdated = new SshKapBridge({ host: 'old' }, { sshProgram: ssh });
+      try {
+        await mixed.probe();
+        expect(fakeSshChildren.get(ssh)).toHaveLength(1);
+
+        await expect(outdated.probe()).rejects.toMatchObject({
+          failure: 'executor_outdated',
+          remoteVersion: '2.10.0',
+          message: expect.stringContaining('/opt/legacy/kimi (2.10.0), /opt/other/kimi (2.9.0)'),
+        });
+        expect(fakeSshChildren.get(ssh)).toHaveLength(3);
+      } finally {
+        mixed.dispose();
+        outdated.dispose();
+      }
+    }),
   );
 
   it('passes multiplexing options to ssh probes on POSIX hosts and omits them on Windows', () =>
@@ -292,6 +443,7 @@ if (!process.argv.some((arg) => arg.includes('--probe'))) process.stdin.resume()
       const posixArgs = fakeSshChildren.get(ssh)!.at(-1)!.child.spawnargs.slice(2);
       expect(posixArgs).toContain('ControlMaster=auto');
       expect(posixArgs).toContain('ControlPersist=60');
+      expect(posixArgs).toContain('ClearAllForwardings=yes');
       expect(posixArgs).toContainEqual(expect.stringMatching(/^ControlPath=.*(kimi-ssh-mux|km)-\w+[\\/]cm-%C$/));
 
       const winBridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, platform: 'win32' });
@@ -330,6 +482,8 @@ if (!process.argv.some((arg) => arg.includes('--probe'))) process.stdin.resume()
     ['user@dev: Permission denied (publickey).', 255, 'authentication_failed'],
     ['Host key verification failed.', 255, 'host_key_changed'],
     ['bash: kimi: command not found', 127, 'executor_not_found'],
+    ["powershell : The term 'kimi' is not recognized as the name of a cmdlet", 1, 'executor_not_found'],
+    ["'kimi' is not recognized as an internal or external command", 9009, 'executor_not_found'],
     ["error: unknown command 'ensure-daemon'", 1, 'executor_outdated'],
     ['`kimi server` has been deprecated and no longer works.', 1, 'executor_outdated'],
     ["error: unknown command 'web'. See 'kimi --help'.", 1, 'executor_outdated'],
@@ -344,12 +498,12 @@ if (!process.argv.some((arg) => arg.includes('--probe'))) process.stdin.resume()
     withFakeSsh(`
 console.log('bash: /home/user/.kimi-code/bin/kimi: No such file or directory');
 `, async (ssh) => {
-      const probeBridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+      const probeBridge = new SshKapBridge({ host: 'dev', remoteBin: '/home/user/.kimi-code/bin/kimi' }, { sshProgram: ssh });
       const probeError = await probeBridge.probe().catch((error: unknown) => error);
       expect(probeError).toBeInstanceOf(HostConnectError);
       expect((probeError as HostConnectError).message).toBe('bash: /home/user/.kimi-code/bin/kimi: No such file or directory');
 
-      const connectBridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+      const connectBridge = new SshKapBridge({ host: 'dev', remoteBin: '/home/user/.kimi-code/bin/kimi' }, { sshProgram: ssh });
       try {
         const connectError = await connectBridge.connect().catch((error: unknown) => error);
         expect(connectError).toBeInstanceOf(HostConnectError);
@@ -364,13 +518,13 @@ console.log('bash: /home/user/.kimi-code/bin/kimi: No such file or directory');
     withFakeSsh(`
 if (process.argv.some((arg) => arg.includes('--probe'))) process.stdout.write('x'.repeat(5000) + 'tail error line\\n');
 `, async (ssh) => {
-      const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+      const bridge = new SshKapBridge({ host: 'dev', remoteBin: 'kimi' }, { sshProgram: ssh });
       const probeError = await bridge.probe().catch((error: unknown) => error);
       expect(probeError).toBeInstanceOf(HostConnectError);
       expect((probeError as HostConnectError).message).toHaveLength(2048);
       expect((probeError as HostConnectError).message.endsWith('tail error line')).toBe(true);
 
-      const connectBridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+      const connectBridge = new SshKapBridge({ host: 'dev', remoteBin: 'kimi' }, { sshProgram: ssh });
       try {
         const connectError = await connectBridge.connect().catch((error: unknown) => error);
         expect(connectError).toBeInstanceOf(HostConnectError);
@@ -385,7 +539,7 @@ if (process.argv.some((arg) => arg.includes('--probe'))) process.stdout.write('x
     withFakeSsh(
       `process.stdout.write(${JSON.stringify(`__KIMI_ENSURE_DAEMON__${JSON.stringify({ protocol: HOST_PROTOCOL_VERSION - 1, api_level: HOST_API_LEVEL, version: '0.39.0' })}${ending}`)});`,
       async (ssh) => {
-        const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+        const bridge = new SshKapBridge({ host: 'dev', remoteBin: 'kimi' }, { sshProgram: ssh });
         try {
           await expect(bridge.connect()).rejects.toMatchObject({ failure: 'executor_outdated', remoteVersion: '0.39.0' });
           expect(bridge).toMatchObject({ status: 'disconnected', failure: 'executor_outdated', remoteVersion: '0.39.0' });
@@ -437,10 +591,13 @@ setInterval(() => {}, 2 ** 30);
         const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
         const pending = bridge.connect();
         let pid = 0;
-        await vi.waitFor(() => {
-          pid = Number.parseInt(readFileSync(pidfile, 'utf8'), 10);
-          expect(pid).toBeGreaterThan(0);
-        });
+        await vi.waitFor(
+          () => {
+            pid = Number.parseInt(readFileSync(pidfile, 'utf8'), 10);
+            expect(pid).toBeGreaterThan(0);
+          },
+          { timeout: 10_000, interval: 10 },
+        );
         bridge.dispose();
         await expect(pending).rejects.toBeInstanceOf(HostConnectError);
         await Promise.all(fakeSshChildren.get(ssh)!.map(({ closed }) => closed));
@@ -462,7 +619,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 process.stdin.destroy();
 `,
       async (ssh) => {
-        const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+        const bridge = new SshKapBridge({ host: 'dev', remoteBin: 'kimi' }, { sshProgram: ssh });
         try {
           const session = await bridge.connect();
           const response = await session.request({ method: 'GET', path: '/healthz', headers: {} });
@@ -489,7 +646,7 @@ process.stdin.once('data', () => {
 process.stdin.resume();
 `,
       async (ssh) => {
-        const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+        const bridge = new SshKapBridge({ host: 'dev', remoteBin: 'kimi' }, { sshProgram: ssh });
         try {
           const session = await bridge.connect();
           expect(session).toBeDefined();
@@ -528,7 +685,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 process.stdin.destroy();
 `,
       async (ssh, dir) => {
-        const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+        const bridge = new SshKapBridge({ host: 'dev', remoteBin: 'kimi' }, { sshProgram: ssh });
         try {
           const session = await bridge.connect();
           expect(bridge.status).toBe('ready');
@@ -580,7 +737,7 @@ if (attempt === 2) {
 `,
       async (ssh, dir) => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-        const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+        const bridge = new SshKapBridge({ host: 'dev', remoteBin: 'kimi' }, { sshProgram: ssh });
         const attempts = () => readFileSync(join(dir, 'count'), 'utf8').trim().split('\n');
         try {
           await bridge.connect();
@@ -633,7 +790,7 @@ if (existsSync(${JSON.stringify(join(dir, 'down'))})) {
         writeFileSync(down, '');
         const states: { status: string; failure?: string; error?: string }[] = [];
         let refused: string | undefined;
-        const bridge = new SshKapBridge({ host: 'dev' }, {
+        const bridge = new SshKapBridge({ host: 'dev', remoteBin: 'kimi' }, {
           sshProgram: ssh,
           onChange: () => {
             states.push({ status: bridge.status, failure: bridge.failure, error: bridge.error });
@@ -687,7 +844,7 @@ if (attempt === 1 || attempt === 3) {
       async (ssh, dir) => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         const states: string[] = [];
-        const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, onChange: () => states.push(bridge.status) });
+        const bridge = new SshKapBridge({ host: 'dev', remoteBin: 'kimi' }, { sshProgram: ssh, onChange: () => states.push(bridge.status) });
         const attempts = () => readFileSync(join(dir, 'count'), 'utf8').trim().split('\n');
         try {
           bridge.start();
@@ -734,6 +891,35 @@ if (attempt === 1 || attempt === 3) {
     ),
   20_000);
 
+  it('retries a daemon timeout but waits for manual reconnect after IPC authentication fails', () =>
+    withFakeSsh((dir) => `
+import { appendFileSync, readFileSync } from 'node:fs';
+const attempts = ${JSON.stringify(join(dir, 'attempts'))};
+appendFileSync(attempts, 'x');
+const error = ['start_timeout', 'ipc_auth_failed'][readFileSync(attempts).length - 1];
+console.log('__KIMI_ENSURE_DAEMON__' + JSON.stringify({
+  protocol: ${String(HOST_PROTOCOL_VERSION)}, api_level: ${String(HOST_API_LEVEL)}, windows_ipc: true, error,
+}));
+if (!error) process.stdin.resume();
+`, async (ssh) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const bridge = new SshKapBridge({ host: 'win', remoteBin: 'C:/kimi.exe' }, { sshProgram: ssh });
+      try {
+        await expect(bridge.connect()).rejects.toMatchObject({ failure: 'remote_start_failed' });
+        await vi.advanceTimersByTimeAsync(1_000);
+        await vi.waitFor(() => expect(bridge.failure).toBe('remote_ipc_auth_failed'), { timeout: 5_000, interval: 10 });
+        await vi.advanceTimersByTimeAsync(60_000);
+        bridge.recover();
+        expect(fakeSshChildren.get(ssh)).toHaveLength(2);
+        await bridge.connect();
+        expect(bridge.status).toBe('ready');
+      } finally {
+        bridge.dispose();
+        vi.useRealTimers();
+      }
+    }),
+  );
+
   it('does not retry a first connection that failed authentication', () =>
     withFakeSsh(
       (dir) => `
@@ -744,12 +930,12 @@ process.exitCode = 255;
 `,
       async (ssh, dir) => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-        const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+        const bridge = new SshKapBridge({ host: 'dev', remoteBin: 'kimi' }, { sshProgram: ssh });
         try {
           bridge.start();
           await vi.waitFor(() => {
             expect(bridge.failure).toBe('authentication_failed');
-          }, { interval: 10 });
+          }, { timeout: 5_000, interval: 10 });
           expect(vi.getTimerCount()).toBe(0);
           await vi.advanceTimersByTimeAsync(10_000);
           expect(readFileSync(join(dir, 'count'), 'utf8').trim().split('\n')).toHaveLength(1);
@@ -766,6 +952,10 @@ process.exitCode = 255;
       (dir) => `
 import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
+if (process.argv.includes('-O')) {
+  appendFileSync(${JSON.stringify(join(dir, 'exit'))}, process.argv.slice(2).join(' ') + '\\n');
+  process.exit(0);
+}
 appendFileSync(${JSON.stringify(join(dir, 'count'))}, 'x\\n');
 console.log('__KIMI_ENSURE_DAEMON__{"protocol":${String(HOST_PROTOCOL_VERSION)},"api_level":${String(HOST_API_LEVEL)},"version":"1.2.3"}');
 for await (const line of createInterface({ input: process.stdin })) {
@@ -784,7 +974,8 @@ process.stdin.destroy();
 `,
       async (ssh, dir) => {
         const stall = join(dir, 'stall');
-        const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+        const exitLog = join(dir, 'exit');
+        const bridge = new SshKapBridge({ host: 'dev', remoteBin: 'kimi' }, { sshProgram: ssh, platform: 'darwin' });
         try {
           const initial = await bridge.connect();
           bridge.recover();
@@ -793,12 +984,13 @@ process.stdin.destroy();
             expect(res.status).toBe(200);
           });
           expect(bridge.session).toBe(initial);
+          expect(existsSync(exitLog)).toBe(false);
           expect(readFileSync(join(dir, 'count'), 'utf8').trim().split('\n')).toHaveLength(1);
 
           writeFileSync(stall, '');
           vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
           try {
-            bridge.recover();
+            bridge.probeHealth();
             await vi.waitFor(() => expect(readFileSync(join(dir, 'stalled'), 'utf8')).toBe('/api/v1/healthz'));
             rmSync(stall);
             await vi.advanceTimersByTimeAsync(3_000);
@@ -806,12 +998,18 @@ process.stdin.destroy();
             vi.useRealTimers();
           }
 
-          await vi.waitFor(() => {
-            expect(readFileSync(join(dir, 'count'), 'utf8').trim().split('\n')).toHaveLength(2);
-            expect(bridge.session).toBeDefined();
-            expect(bridge.session).not.toBe(initial);
-            expect(bridge.status).toBe('ready');
-          });
+          await vi.waitFor(
+            () => {
+              expect(readFileSync(join(dir, 'count'), 'utf8').trim().split('\n')).toHaveLength(2);
+              expect(bridge.session).toBeDefined();
+              expect(bridge.session).not.toBe(initial);
+              expect(bridge.status).toBe('ready');
+            },
+            { timeout: 10_000, interval: 10 },
+          );
+          const exitArgs = readFileSync(exitLog, 'utf8').trim().split('\n');
+          expect(exitArgs).toHaveLength(1);
+          expect(exitArgs[0]).toMatch(/ControlPath=.+ -O exit dev$/);
 
           await bridge.session!.request({ method: 'GET', path: '/idle-exit', headers: {} }).catch(() => {});
           await vi.waitFor(() => {
@@ -848,25 +1046,28 @@ if (mode === 'auth') {
       async (ssh, dir) => {
         const mode = join(dir, 'mode');
         writeFileSync(mode, 'auth');
-        const authBridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+        const authBridge = new SshKapBridge({ host: 'dev', remoteBin: 'kimi' }, { sshProgram: ssh });
         try {
           authBridge.start();
-          await vi.waitFor(() => expect(authBridge.failure).toBe('authentication_failed'));
+          await vi.waitFor(() => expect(authBridge.failure).toBe('authentication_failed'), { timeout: 10_000, interval: 10 });
           writeFileSync(mode, 'ok');
           authBridge.recover();
-          await vi.waitFor(() => {
-            expect(authBridge.status).toBe('ready');
-            expect(authBridge.session).toBeDefined();
-          });
+          await vi.waitFor(
+            () => {
+              expect(authBridge.status).toBe('ready');
+              expect(authBridge.session).toBeDefined();
+            },
+            { timeout: 10_000, interval: 10 },
+          );
         } finally {
           authBridge.dispose();
         }
 
         writeFileSync(mode, 'hostkey');
-        const keyBridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+        const keyBridge = new SshKapBridge({ host: 'dev', remoteBin: 'kimi' }, { sshProgram: ssh });
         try {
           keyBridge.start();
-          await vi.waitFor(() => expect(keyBridge.failure).toBe('host_key_changed'));
+          await vi.waitFor(() => expect(keyBridge.failure).toBe('host_key_changed'), { timeout: 10_000, interval: 10 });
           const before = readFileSync(join(dir, 'count'), 'utf8').trim().split('\n').length;
           writeFileSync(mode, 'ok');
           keyBridge.recover();
@@ -878,6 +1079,615 @@ if (mode === 'auth') {
       },
     ),
   15_000);
+
+  it('uses an explicit remoteBin without discovery and includes its path in outdated errors', () =>
+    withFakeSsh(
+      (dir) => `
+import { appendFileSync } from 'node:fs';
+const cmd = process.argv[process.argv.length - 1];
+appendFileSync(${JSON.stringify(join(dir, 'log'))}, JSON.stringify(cmd) + '\\n');
+process.stdout.write('__KIMI_ENSURE_DAEMON__${JSON.stringify({ protocol: HOST_PROTOCOL_VERSION - 1, api_level: HOST_API_LEVEL, version: '2.2.0' })}\\n');
+`,
+      async (ssh, dir) => {
+        const bridge = new SshKapBridge({ host: 'dev', remoteBin: '/opt/custom kimi/bin/kimi' }, { sshProgram: ssh });
+        try {
+          for (const error of [
+            await bridge.connect().catch((caught: unknown) => caught),
+            await bridge.probe().catch((caught: unknown) => caught),
+          ]) {
+            expect(error).toMatchObject({ failure: 'executor_outdated', remoteVersion: '2.2.0' });
+            expect((error as Error).message).toContain('/opt/custom kimi/bin/kimi');
+          }
+          const cmds = readFileSync(join(dir, 'log'), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as string);
+          expect(cmds).toEqual([
+            `'/opt/custom kimi/bin/kimi' server ensure-daemon`,
+            `'/opt/custom kimi/bin/kimi' server ensure-daemon --probe`,
+          ]);
+          expect(thrown(() => checkBootstrapOutput('__KIMI_ENSURE_DAEMON__{"version":"0.40.0"}\n', '/opt/x/kimi')).message).toContain('/opt/x/kimi');
+          expect(thrown(() => checkBootstrapOutput('__KIMI_ENSURE_DAEMON__{"version":"0.40.0"}\n')).message).toBe(
+            'kimi 0.40.0 on this host is too old for this app; run `kimi upgrade` on the host',
+          );
+        } finally {
+          bridge.dispose();
+        }
+      },
+    ),
+  );
+
+  it.skipIf(process.platform === 'win32')('discovers and probes all candidates in one ssh round trip, skips non-executables, and caches the choice', () =>
+    withShellDiscoveryHost(async ({ ssh, dir, home, pathKimi, binLog, env, commands }) => {
+      const defaultBin = join(home, '.kimi-code/bin/kimi');
+      const skippedBin = join(home, '.local/bin/kimi');
+      remoteKimiFixture(defaultBin, '2.4.0', 'default', binLog, HOST_PROTOCOL_VERSION - 1);
+      remoteKimiFixture(pathKimi, '2.6.0', 'cmd-v', binLog);
+      remoteKimiFixture(skippedBin, '2.6.0', 'non-executable', binLog, HOST_PROTOCOL_VERSION, false);
+      mkdirSync(dirname(join(home, '.bun/bin/kimi')), { recursive: true });
+      writeFileSync(join(home, '.bun/bin/kimi'), '#!/nonexistent/kimi-interp\n');
+      chmodSync(join(home, '.bun/bin/kimi'), 0o755);
+      remoteKimiFixture(join(home, '.local/share/pnpm/kimi'), '2.5.0', 'pnpm', binLog);
+      remoteKimiFixture(join(home, 'Library/pnpm/kimi'), '2.5.0', 'mac-pnpm', binLog);
+
+      const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, env });
+      try {
+        const session = await bridge.connect();
+        expect(bridge.status).toBe('ready');
+        expect(commands().filter((cmd) => cmd.includes('__KAP_CAND__'))).toHaveLength(1);
+        expect(commands().filter((cmd) => !cmd.includes('__KAP_CAND__'))).toEqual([`${remoteBinCommand(pathKimi)} server ensure-daemon`]);
+        expect(readFileSync(binLog, 'utf8').trim().split('\n')).toEqual(['default', 'cmd-v', 'pnpm', 'mac-pnpm']);
+        expect(existsSync(join(dir, 'slow-subprocess'))).toBe(false);
+
+        void session.request({ method: 'GET', path: '/close-idle', headers: {} }).catch(() => {});
+        await vi.waitFor(() => expect(bridge.session).toBeUndefined());
+        await bridge.connect();
+        expect(commands().filter((cmd) => cmd.includes('__KAP_CAND__'))).toHaveLength(1);
+        expect(commands().at(-1)).toBe(`${remoteBinCommand(pathKimi)} server ensure-daemon`);
+      } finally {
+        bridge.dispose();
+      }
+    }),
+  );
+
+  it.skipIf(process.platform === 'win32')('keeps looking when a candidate reports Permission denied after SSH succeeds', () =>
+    withShellDiscoveryHost(async ({ ssh, home, pathKimi, binLog, env, commands }) => {
+      const brokenBin = join(home, '.kimi-code/bin/kimi');
+      mkdirSync(dirname(brokenBin), { recursive: true });
+      writeFileSync(brokenBin, "#!/bin/sh\necho 'Permission denied' >&2\nexit 1\n", { mode: 0o755 });
+      remoteKimiFixture(pathKimi, '2.6.0', 'cmd-v', binLog);
+
+      const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, env });
+      try {
+        await bridge.probe();
+        await bridge.connect();
+        expect(commands().at(-1)).toBe(`${remoteBinCommand(pathKimi)} server ensure-daemon`);
+      } finally {
+        bridge.dispose();
+      }
+    }),
+  );
+
+  it.skipIf(process.platform === 'win32').each([undefined, 'kimi'])(
+    'probes with nounset and no OSTYPE when remoteBin is %s',
+    (remoteBin) => withShellDiscoveryHost(async ({ ssh, pathKimi, binLog, env }) => {
+      remoteKimiFixture(pathKimi, '2.6.0', 'cmd-v', binLog);
+      const bridge = new SshKapBridge({ host: 'dev', remoteBin }, { sshProgram: ssh, env });
+      try {
+        await bridge.probe();
+        expect(readFileSync(binLog, 'utf8').trim()).toBe('cmd-v');
+      } finally {
+        bridge.dispose();
+      }
+    }, 'unset OSTYPE; set -u; '),
+  );
+
+  it.skipIf(process.platform === 'win32')('reports executor_outdated with every probed path and highest semver in a single ssh call', () =>
+    withShellDiscoveryHost(async ({ ssh, home, pathKimi, binLog, env, commands }) => {
+      const defaultBin = join(home, '.kimi-code/bin/kimi');
+      remoteKimiFixture(defaultBin, '2.4.0', 'default', binLog, HOST_PROTOCOL_VERSION - 1);
+      remoteKimiFixture(pathKimi, '2.10.0', 'cmd-v', binLog, HOST_PROTOCOL_VERSION - 1);
+      remoteKimiFixture(join(home, '.local/bin/kimi'), '2.9.0', 'local', binLog, HOST_PROTOCOL_VERSION - 1);
+
+      const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, env });
+      try {
+        const error = await bridge.connect().catch((caught: unknown) => caught);
+        expect(error).toBeInstanceOf(HostConnectError);
+        expect(error).toMatchObject({ failure: 'executor_outdated', remoteVersion: '2.10.0' });
+        const message = (error as Error).message;
+        for (const part of [defaultBin, '2.4.0', pathKimi, '2.10.0', '2.9.0', 'upgrade', 'remote_bin']) expect(message).toContain(part);
+        expect(message.length).toBeLessThanOrEqual(1024);
+        expect(bridge).toMatchObject({ status: 'disconnected', failure: 'executor_outdated', remoteVersion: '2.10.0' });
+        expect(commands()).toHaveLength(1);
+        expect(commands()[0]).toContain('__KAP_CAND__');
+      } finally {
+        bridge.dispose();
+      }
+    }),
+  );
+
+  it.skipIf(process.platform === 'win32')('reports executor_not_found with remote_bin guidance when no candidate is executable', () =>
+    withShellDiscoveryHost(async ({ ssh, home, env, commands }) => {
+      remoteKimiFixture(join(home, '.kimi-code/bin/kimi'), '2.6.0', 'default', join(home, 'ran'), HOST_PROTOCOL_VERSION, false);
+      const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, env });
+      try {
+        const error = await bridge.probe().catch((caught: unknown) => caught);
+        expect(error).toBeInstanceOf(HostConnectError);
+        expect((error as HostConnectError).failure).toBe('executor_not_found');
+        for (const part of ['~/.kimi-code/bin/kimi', 'command -v kimi', 'remote_bin']) expect((error as Error).message).toContain(part);
+        expect(commands()).toHaveLength(1);
+      } finally {
+        bridge.dispose();
+      }
+    }),
+  );
+
+  it.each([
+    ['ssh: connect to host dev port 22: Connection refused', 'connection_refused'],
+    ['Permission denied (publickey).', 'authentication_failed'],
+    ['ssh: Could not resolve hostname dev: Name or service not known', 'host_not_found'],
+    ['Host key verification failed.', 'host_key_changed'],
+  ] as const)('propagates ssh transport failure %s without swallowing it as missing binary', (stderr, failure) =>
+    withFakeSsh(
+      (dir) => `
+import { appendFileSync } from 'node:fs';
+appendFileSync(${JSON.stringify(join(dir, 'count'))}, 'x\\n');
+console.error(${JSON.stringify(stderr)});
+process.exitCode = 255;
+`,
+      async (ssh, dir) => {
+        const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+        try {
+          expect(await bridge.probe().catch((caught: unknown) => caught)).toMatchObject({ failure });
+          expect(await bridge.connect().catch((caught: unknown) => caught)).toMatchObject({ failure });
+          expect(readFileSync(join(dir, 'count'), 'utf8').trim().split('\n')).toHaveLength(2);
+        } finally {
+          bridge.dispose();
+        }
+      },
+    ),
+  );
+
+  it.skipIf(process.platform === 'win32')('rediscovers once and connects to a new path when the cached binary disappears', () =>
+    withShellDiscoveryHost(async ({ home, binLog, ssh, env, commands }) => {
+      const cachedBin = join(home, '.local/bin/kimi');
+      const nextBin = join(home, '.kimi-code/bin/kimi');
+      remoteKimiFixture(cachedBin, '2.6.0', 'v1', binLog);
+      const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, env });
+      try {
+        const first = await bridge.connect();
+        expect(bridge.status).toBe('ready');
+        void first.request({ method: 'GET', path: '/close-idle', headers: {} }).catch(() => {});
+        await vi.waitFor(() => expect(bridge.session).toBeUndefined());
+
+        rmSync(cachedBin);
+        remoteKimiFixture(nextBin, '2.6.0', 'v2', binLog);
+        const before = commands().length;
+        const second = await bridge.connect();
+        expect(second).toBeDefined();
+        expect(bridge.status).toBe('ready');
+        const retry = commands().slice(before);
+        expect(retry).toHaveLength(3);
+        expect(retry[0]).toBe(`${remoteBinCommand(cachedBin)} server ensure-daemon`);
+        expect(retry[1]).toContain('__KAP_CAND__');
+        expect(retry[2]).toBe(`${remoteBinCommand(nextBin)} server ensure-daemon`);
+      } finally {
+        bridge.dispose();
+      }
+    }),
+  );
+
+  it.skipIf(process.platform === 'win32')('lists only genuinely outdated binaries when another candidate crashes without a marker', () =>
+    withShellDiscoveryHost(async ({ ssh, home, pathKimi, binLog, env, commands }) => {
+      const crashBin = join(home, '.kimi-code/bin/kimi');
+      mkdirSync(dirname(crashBin), { recursive: true });
+      writeFileSync(crashBin, ['#!/bin/sh', "echo 'garbage crash output'", 'exit 139', ''].join('\n'));
+      chmodSync(crashBin, 0o755);
+      remoteKimiFixture(pathKimi, '2.4.0', 'cmd-v', binLog, HOST_PROTOCOL_VERSION - 1);
+
+      const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, env });
+      try {
+        const error = await bridge.connect().catch((caught: unknown) => caught);
+        expect(error).toMatchObject({ failure: 'executor_outdated', remoteVersion: '2.4.0' });
+        const message = (error as Error).message;
+        expect(message).toContain(pathKimi);
+        expect(message).toContain('2.4.0');
+        expect(message).not.toContain(crashBin);
+        expect(commands()).toHaveLength(1);
+      } finally {
+        bridge.dispose();
+      }
+    }),
+  );
+
+  it.skipIf(process.platform === 'win32')('does not report a lone crashing binary without a marker as executor_outdated', () =>
+    withShellDiscoveryHost(async ({ ssh, home, env, commands }) => {
+      for (const exitCode of [1, 139]) {
+        const crashBin = join(home, '.kimi-code/bin/kimi');
+        mkdirSync(dirname(crashBin), { recursive: true });
+        writeFileSync(crashBin, ['#!/bin/sh', "echo 'garbage crash output'", `exit ${String(exitCode)}`, ''].join('\n'));
+        chmodSync(crashBin, 0o755);
+        const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, env });
+        try {
+          const error = await bridge.probe().catch((caught: unknown) => caught);
+          expect(error).toBeInstanceOf(HostConnectError);
+          expect((error as HostConnectError).failure).not.toBe('executor_outdated');
+          expect(commands().filter((cmd) => cmd.includes('--version'))).toEqual([]);
+        } finally {
+          bridge.dispose();
+        }
+      }
+    }),
+  );
+
+  it.skipIf(process.platform === 'win32')('reuses the fresh discovery probe once and actively probes on subsequent calls', () =>
+    withShellDiscoveryHost(async ({ ssh, home, pathKimi, binLog, env, commands }) => {
+      const defaultBin = join(home, '.kimi-code/bin/kimi');
+      remoteKimiFixture(defaultBin, '2.6.0', 'default', binLog);
+      const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, env });
+      try {
+        await bridge.probe();
+        expect(commands()).toHaveLength(1);
+        expect(commands()[0]).toContain('__KAP_CAND__');
+        expect(readFileSync(binLog, 'utf8').trim().split('\n')).toEqual(['default']);
+
+        await bridge.probe();
+        expect(commands()).toHaveLength(2);
+        expect(commands()[1]).toBe(`${remoteBinCommand(defaultBin)} server ensure-daemon --probe`);
+        expect(readFileSync(binLog, 'utf8').trim().split('\n')).toEqual(['default', 'default']);
+      } finally {
+        bridge.dispose();
+      }
+
+      remoteKimiFixture(pathKimi, '2.6.0', 'explicit', binLog);
+      const explicit = new SshKapBridge({ host: 'dev', remoteBin: pathKimi }, { sshProgram: ssh, env });
+      try {
+        await explicit.probe();
+        expect(commands()).toHaveLength(3);
+        expect(commands()[2]).toBe(`${remoteBinCommand(pathKimi)} server ensure-daemon --probe`);
+      } finally {
+        explicit.dispose();
+      }
+    }),
+  );
+
+  it('keeps space-colliding candidate strings distinct and lists each probed path once', () =>
+    withFakeSsh(
+      `
+const block = (bin, version, protocol) => [
+  '__KAP_CAND__' + bin,
+  '__KIMI_ENSURE_DAEMON__' + JSON.stringify({ protocol, api_level: ${String(HOST_API_LEVEL)}, version }),
+  '__KAP_END__0',
+].join('\\n');
+process.stdout.write([
+  block('/opt/my kimi', '2.1.0', ${String(HOST_PROTOCOL_VERSION - 1)}),
+  block('kimi', '2.2.0', ${String(HOST_PROTOCOL_VERSION - 1)}),
+  block('/opt/my kimi', '2.1.0', ${String(HOST_PROTOCOL_VERSION - 1)}),
+].join('\\n') + '\\n');
+`,
+      async (ssh) => {
+        const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+        try {
+          const error = await bridge.probe().catch((caught: unknown) => caught);
+          expect(error).toMatchObject({ failure: 'executor_outdated', remoteVersion: '2.2.0' });
+          const message = (error as Error).message;
+          expect(message).toContain('/opt/my kimi (2.1.0)');
+          expect(message).toContain('kimi (2.2.0)');
+          expect(message.split('/opt/my kimi (').length - 1).toBe(1);
+        } finally {
+          bridge.dispose();
+        }
+      },
+    ),
+  );
+
+  it.each(['probe', 'connect'] as const)('does not try PowerShell after an ordinary POSIX %s failure', (operation) =>
+    withFakeSsh("console.error('initialization failed'); process.exitCode = 1;", async (ssh) => {
+      const bridge = new SshKapBridge({ host: 'dev', remoteBin: 'kimi' }, { sshProgram: ssh });
+      try {
+        await expect(bridge[operation]()).rejects.toMatchObject({ failure: 'unknown', message: 'initialization failed' });
+        expect(fakeSshChildren.get(ssh)).toHaveLength(1);
+      } finally {
+        bridge.dispose();
+      }
+    }),
+  );
+
+  it.each([
+    ['posix', 'executor_not_found', 1],
+    ['windows', 'executor_not_found_windows', 2],
+  ] as const)('does not repeat a fresh discovery miss on %s during connect', (host, failure, attempts) =>
+    withFakeSsh(`
+const cmd = process.argv.at(-1);
+if (cmd.startsWith('powershell ')) console.log('__KAP_WIN__');
+else if (process.argv.at(-2) === 'windows') console.log('__KAP_OS__%OS% msys /c/Users/alice');
+else console.log('__KAP_OS__%OS% linux-gnu /home/alice');
+`, async (ssh) => {
+      const bridge = new SshKapBridge({ host }, { sshProgram: ssh });
+      try {
+        await expect(bridge.connect()).rejects.toMatchObject({ failure });
+        expect(fakeSshChildren.get(ssh)).toHaveLength(attempts);
+      } finally {
+        bridge.dispose();
+      }
+    }),
+  );
+
+  it('uses the shell that successfully probed a Git Bash .exe path for the session', () =>
+    withFakeSsh(`
+const cmd = process.argv.at(-1);
+const marker = '__KIMI_ENSURE_DAEMON__' + JSON.stringify({ protocol: ${String(HOST_PROTOCOL_VERSION)}, api_level: ${String(HOST_API_LEVEL)}, windows_ipc: true });
+if (cmd.includes('for p in ')) {
+  console.log('__KAP_CAND__/c/bin/kimi.exe');
+  console.log(marker);
+  console.log('__KAP_END__0');
+  console.log('__KAP_OS__%OS% msys /c/Users/alice');
+} else if (cmd === "'/c/bin/kimi.exe' server ensure-daemon") {
+  console.log(marker);
+  process.stdin.resume();
+} else process.exitCode = 127;
+`, async (ssh) => {
+      const bridge = new SshKapBridge({ host: 'git-bash' }, { sshProgram: ssh });
+      try {
+        await bridge.probe();
+        await bridge.connect();
+        expect(fakeSshChildren.get(ssh)).toHaveLength(2);
+      } finally {
+        bridge.dispose();
+      }
+    }),
+  );
+
+  it('does not apply a cached Windows discovery to an explicit POSIX binary', () =>
+    withFakeSsh(`
+const cmd = process.argv.at(-1);
+if (cmd.includes('for p in ')) console.log('__KAP_OS__%OS% msys /c/Users/alice');
+else if (cmd.startsWith('powershell ')) console.log('__KAP_WIN__');
+else console.log('__KIMI_ENSURE_DAEMON__' + JSON.stringify({ protocol: ${String(HOST_PROTOCOL_VERSION)}, api_level: ${String(HOST_API_LEVEL)} }));
+`, async (ssh) => {
+      const initial = new SshKapBridge({ host: 'alias' }, { sshProgram: ssh });
+      await expect(initial.probe()).rejects.toMatchObject({ failure: 'executor_not_found_windows' });
+      initial.dispose();
+      for (const remoteBin of ['kimi', '/opt/kimi.exe']) {
+        const bridge = new SshKapBridge({ host: 'alias', remoteBin }, { sshProgram: ssh });
+        await expect(bridge.probe()).resolves.toBeUndefined();
+        bridge.dispose();
+      }
+    }),
+  );
+
+  it.each([
+    ['probe', '"__KAP_OS__Windows_NT $OSTYPE $HOME"'],
+    ['connect', '__KAP_OS__%OS%  C:\\Users\\alice'],
+  ] as const)('rejects a pre-IPC Windows CLI on PATH during %s', (operation, platform) =>
+    withFakeSsh(`
+console.log(${JSON.stringify(platform)});
+console.log('__KIMI_ENSURE_DAEMON__' + JSON.stringify({ protocol: ${String(HOST_PROTOCOL_VERSION)}, api_level: ${String(HOST_API_LEVEL)}, version: '2.11.1' }));
+`, async (ssh) => {
+      const bridge = new SshKapBridge({ host: 'win', remoteBin: 'kimi' }, { sshProgram: ssh });
+      try {
+        await expect(bridge[operation]()).rejects.toMatchObject({ failure: 'executor_outdated', remoteVersion: '2.11.1' });
+      } finally {
+        bridge.dispose();
+      }
+    }),
+  );
+
+  it('falls back to Windows PowerShell discovery when POSIX discovery fails, caches the Windows platform, and reports executor_not_found_windows when missing', () =>
+    withFakeSsh(
+      (dir) => `
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+const cmd = process.argv[process.argv.length - 1];
+const host = process.argv[process.argv.length - 2];
+appendFileSync(${JSON.stringify(join(dir, 'cmds'))}, JSON.stringify(cmd) + '\\n');
+const mode = existsSync(${JSON.stringify(join(dir, 'mode'))}) ? readFileSync(${JSON.stringify(join(dir, 'mode'))}, 'utf8').trim() : 'ok';
+if (cmd.includes('for p in ')) {
+  if (host === 'win-gitbash' || host === 'win-ok') {
+    console.log('__KAP_OS__%OS% msys /c/Users/alice');
+    if (host === 'win-ok') {
+      console.log('__KAP_CAND__/usr/bin/kimi');
+      console.log("error: unknown option '--probe'");
+      console.log('__KAP_END__1');
+    }
+  } else {
+    console.error('p was unexpected at this time.');
+    process.exitCode = 1;
+  }
+} else if (cmd.startsWith('powershell -NoLogo ')) {
+  const script = Buffer.from(cmd.split(' ').at(-1), 'base64').toString('utf16le');
+  if (script.includes('__KAP_WIN__')) {
+    console.log('__KAP_WIN__');
+    if (mode !== 'missing') {
+      const marker = mode === 'old'
+        ? { protocol: ${String(HOST_PROTOCOL_VERSION)}, api_level: ${String(HOST_API_LEVEL)}, version: '2.4.0' }
+        : { protocol: ${String(HOST_PROTOCOL_VERSION)}, api_level: ${String(HOST_API_LEVEL)}, version: '2.6.0', windows_ipc: true };
+      console.log('__KAP_CAND__C:\\\\Users\\\\alice\\\\.kimi-code\\\\bin\\\\kimi.exe');
+      console.log('__KIMI_ENSURE_DAEMON__' + JSON.stringify(marker));
+      console.log('__KAP_END__0');
+    }
+  } else if (script.includes('server ensure-daemon')) {
+    console.log('__KIMI_ENSURE_DAEMON__' + JSON.stringify({ protocol: ${String(HOST_PROTOCOL_VERSION)}, api_level: ${String(HOST_API_LEVEL)}, version: '2.6.0', windows_ipc: true }));
+    if (!script.includes('--probe')) {
+      process.stdin.on('data', () => {
+        process.stdout.write('{"type":"http.res","id":"1","status":200,"headers":{},"body":"e30="}\\n');
+      });
+      process.stdin.resume();
+    }
+  } else {
+    process.exitCode = 1;
+  }
+} else {
+  process.exitCode = 1;
+}
+`,
+      async (ssh, dir) => {
+        const readCmds = (): string[] =>
+          readFileSync(join(dir, 'cmds'), 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line) as string);
+
+        writeFileSync(join(dir, 'mode'), 'missing');
+        const missingBridge = new SshKapBridge({ host: 'win-missing' }, { sshProgram: ssh });
+        try {
+          await expect(missingBridge.probe()).rejects.toMatchObject({ failure: 'executor_not_found_windows' });
+        } finally {
+          missingBridge.dispose();
+        }
+
+        const gitBashMissing = new SshKapBridge({ host: 'win-gitbash' }, { sshProgram: ssh });
+        try {
+          await expect(gitBashMissing.probe()).rejects.toMatchObject({ failure: 'executor_not_found_windows' });
+        } finally {
+          gitBashMissing.dispose();
+        }
+
+        writeFileSync(join(dir, 'mode'), 'old');
+        const oldBridge = new SshKapBridge({ host: 'win-old' }, { sshProgram: ssh });
+        try {
+          await expect(oldBridge.probe()).rejects.toMatchObject({ failure: 'executor_outdated', remoteVersion: '2.4.0' });
+        } finally {
+          oldBridge.dispose();
+        }
+
+        writeFileSync(join(dir, 'mode'), 'ok');
+        writeFileSync(join(dir, 'cmds'), '');
+        const bridge = new SshKapBridge({ host: 'win-ok' }, { sshProgram: ssh });
+        try {
+          const session = await bridge.connect();
+          expect(bridge.status).toBe('ready');
+          const response = await session.request({ method: 'GET', path: '/healthz', headers: {} });
+          expect(response.status).toBe(200);
+          const firstCmds = readCmds();
+          expect(firstCmds).toHaveLength(3);
+          expect(firstCmds[0]).toContain('for p in ');
+          expect(firstCmds[1]).toMatch(/^powershell /);
+          expect(firstCmds[2]).toMatch(/^powershell /);
+        } finally {
+          bridge.dispose();
+        }
+
+        writeFileSync(join(dir, 'cmds'), '');
+        const cachedBridge = new SshKapBridge({ host: 'win-ok' }, { sshProgram: ssh });
+        try {
+          await cachedBridge.probe();
+          const cachedCmds = readCmds();
+          expect(cachedCmds).toHaveLength(1);
+          expect(cachedCmds[0]).toMatch(/^powershell /);
+        } finally {
+          cachedBridge.dispose();
+        }
+      },
+    ),
+  );
+
+  it('launches an explicit Windows remoteBin directly via PowerShell without POSIX discovery', () =>
+    withFakeSsh(
+      (dir) => `
+import { appendFileSync } from 'node:fs';
+const cmd = process.argv[process.argv.length - 1];
+appendFileSync(${JSON.stringify(join(dir, 'cmds'))}, JSON.stringify(cmd) + '\\n');
+console.log('__KIMI_ENSURE_DAEMON__' + JSON.stringify({ protocol: ${String(HOST_PROTOCOL_VERSION)}, api_level: ${String(HOST_API_LEVEL)}, version: '2.6.0', windows_ipc: true }));
+`,
+      async (ssh, dir) => {
+        const bridge = new SshKapBridge({ host: 'win-explicit', remoteBin: 'C:\\Program Files\\Kimi\\kimi.exe' }, { sshProgram: ssh });
+        try {
+          await bridge.probe();
+          const cmds = readFileSync(join(dir, 'cmds'), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as string);
+          expect(cmds).toHaveLength(1);
+          expect(cmds[0]).toMatch(/^powershell -NoLogo /);
+          const script = Buffer.from(cmds[0]!.split(' ').at(-1)!, 'base64').toString('utf16le');
+          expect(script).toContain('[System.Text.UTF8Encoding]::new($false)');
+          expect(script).toContain(`& 'C:\\Program Files\\Kimi\\kimi.exe' server ensure-daemon --probe`);
+        } finally {
+          bridge.dispose();
+        }
+      },
+    ),
+  );
+
+  it('falls back to PowerShell for ~/.kimi-code/bin/kimi on Windows cmd/PowerShell shells and invalidates stale Windows platform cache', () =>
+    withFakeSsh(
+      (dir) => `
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+const cmd = process.argv[process.argv.length - 1];
+const host = process.argv[process.argv.length - 2];
+appendFileSync(${JSON.stringify(join(dir, 'cmds'))}, JSON.stringify(cmd) + '\\n');
+const mode = existsSync(${JSON.stringify(join(dir, 'mode'))}) ? readFileSync(${JSON.stringify(join(dir, 'mode'))}, 'utf8').trim() : 'win-cmd';
+if (host === 'repointed-host') {
+  if (mode === 'win') {
+    if (cmd.includes('for p in ')) {
+      console.error('p was unexpected at this time.');
+      process.exitCode = 1;
+    } else if (cmd.startsWith('powershell -NoLogo ')) {
+      console.log('__KAP_WIN__');
+      console.log('__KAP_CAND__C:\\\\Users\\\\张三\\\\.kimi-code\\\\bin\\\\kimi.exe');
+      console.log('__KIMI_ENSURE_DAEMON__' + JSON.stringify({ protocol: ${String(HOST_PROTOCOL_VERSION)}, api_level: ${String(HOST_API_LEVEL)}, version: '2.6.0', windows_ipc: true }));
+      console.log('__KAP_END__0');
+    }
+  } else {
+    if (cmd.startsWith('powershell -NoLogo ')) {
+      console.error('sh: powershell: command not found');
+      process.exitCode = 127;
+    } else if (cmd.includes('for p in ')) {
+      console.log('__KAP_CAND__/usr/local/bin/kimi');
+      console.log('__KIMI_ENSURE_DAEMON__' + JSON.stringify({ protocol: ${String(HOST_PROTOCOL_VERSION)}, api_level: ${String(HOST_API_LEVEL)}, version: '2.6.0' }));
+      console.log('__KAP_END__0');
+      console.log('__KAP_OS__%OS% linux-gnu /home/alice');
+    }
+  }
+} else if (host === 'win-placeholder-cmd') {
+  if (!cmd.startsWith('powershell -NoLogo ')) {
+    console.error('"$HOME"/\\'.kimi-code/bin/kimi\\' is not recognized as an internal or external command, operable program or batch file.');
+    process.exitCode = 1;
+  } else {
+    console.log('__KIMI_ENSURE_DAEMON__' + JSON.stringify({ protocol: ${String(HOST_PROTOCOL_VERSION)}, api_level: ${String(HOST_API_LEVEL)}, version: '2.6.0', windows_ipc: true }));
+  }
+} else if (host === 'win-tilde-ps-missing') {
+  if (!cmd.startsWith('powershell -NoLogo ')) {
+    console.error('ParserError: Unexpected token in expression or statement.');
+    process.exitCode = 1;
+  } else {
+    console.error("无法将该路径识别为可执行程序");
+    process.exitCode = 127;
+  }
+}
+`,
+      async (ssh, dir) => {
+        const placeholderBridge = new SshKapBridge(
+          { host: 'win-placeholder-cmd', remoteBin: '~/.kimi-code/bin/kimi' },
+          { sshProgram: ssh },
+        );
+        try {
+          await expect(placeholderBridge.probe()).resolves.toBeUndefined();
+        } finally {
+          placeholderBridge.dispose();
+        }
+
+        const missingTildeBridge = new SshKapBridge(
+          { host: 'win-tilde-ps-missing', remoteBin: '~/missing/kimi' },
+          { sshProgram: ssh },
+        );
+        try {
+          await expect(missingTildeBridge.probe()).rejects.toMatchObject({
+            failure: 'executor_not_found_windows',
+          });
+        } finally {
+          missingTildeBridge.dispose();
+        }
+
+        writeFileSync(join(dir, 'mode'), 'win');
+        const firstBridge = new SshKapBridge({ host: 'repointed-host' }, { sshProgram: ssh });
+        try {
+          await expect(firstBridge.probe()).resolves.toBeUndefined();
+        } finally {
+          firstBridge.dispose();
+        }
+
+        writeFileSync(join(dir, 'mode'), 'linux');
+        const repointedBridge = new SshKapBridge({ host: 'repointed-host' }, { sshProgram: ssh });
+        try {
+          await expect(repointedBridge.probe()).resolves.toBeUndefined();
+        } finally {
+          repointedBridge.dispose();
+        }
+      },
+    ),
+  );
 });
 
 describe('host auto-connect', () => {
@@ -1003,7 +1813,7 @@ console.log('__KIMI_ENSURE_DAEMON__${JSON.stringify({ protocol: HOST_PROTOCOL_VE
 process.stdin.once('data', () => process.exit(1));
 `,
       async (ssh) => {
-        const bridge = new SshKapBridge({ host: '192.0.2.1' }, { sshProgram: ssh });
+        const bridge = new SshKapBridge({ host: '192.0.2.1', remoteBin: 'kimi' }, { sshProgram: ssh });
         try {
           const session = await bridge.connect();
           const body = Buffer.alloc(256 * 1024, 'x');
@@ -1053,7 +1863,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 }
 `,
       async (ssh, dir) => {
-        const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+        const bridge = new SshKapBridge({ host: 'dev', remoteBin: 'kimi' }, { sshProgram: ssh });
         try {
           const session = await bridge.connect();
           const request = session.request({
@@ -1311,7 +2121,7 @@ async function serve() {
 void serve();
 `,
       async (ssh, dir) => {
-        const entry = { host: 'example.test' };
+        const entry = { host: 'example.test', remoteBin: 'kimi' };
         const bridge = new SshKapBridge(entry, { sshProgram: ssh });
         const hold = join(dir, 'hold');
         if (slow) writeFileSync(hold, '');
@@ -1385,7 +2195,7 @@ describe('host HTTP proxy', () => {
     const stream = new PassThrough();
     const session = new StdioHostSession(stream);
     const app = Fastify();
-    registerHostProxyRoutes(app, { session: () => session, connect: async () => session });
+    registerHostProxyRoutes(app, { session: () => session, connect: async () => session, probeHealth: () => {} });
     await app.ready();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
@@ -1411,6 +2221,7 @@ describe('host HTTP proxy', () => {
         request: async () => { throw new HostRequestError('timeout', 'host request timed out'); },
         openWebSocket: () => { throw new Error('unexpected websocket'); },
       }),
+      probeHealth: () => {},
     } as never);
     await app.ready();
     const timeout = await app.inject({ method: 'GET', url: '/api/v1/hosts/dev/proxy/api/v1/healthz' });
@@ -1425,11 +2236,32 @@ describe('host HTTP proxy', () => {
     await app.close();
   });
 
+  it.each([
+    ['timeout', true],
+    ['cancelled', true],
+    ['unavailable', false],
+  ] as const)('probes host health on %s failure: %s', async (failure, expected) => {
+    const app = Fastify();
+    const probeHealth = vi.fn();
+    registerHostProxyRoutes(app, {
+      session: () => ({
+        request: async () => { throw new HostRequestError(failure, failure); },
+        openWebSocket: () => { throw new Error('unexpected websocket'); },
+      }),
+      connect: async () => { throw new Error('unexpected connect'); },
+      probeHealth,
+    });
+    await app.ready();
+    await app.inject({ method: 'GET', url: '/api/v1/hosts/dev/proxy/api/v1/models' });
+    expect(probeHealth.mock.calls).toEqual(expected ? [['dev']] : []);
+    await app.close();
+  });
+
   it.each(['/sessions/s1/messages', '/feedback/42/attachments/session', '/feedback/42/attachments?kind=media'])('cancels the remote %s request when the client disconnects', async (path) => {
     const app = Fastify();
     const stream = new PassThrough();
     const session = new StdioHostSession(stream);
-    registerHostProxyRoutes(app, { session: () => session, connect: async () => session });
+    registerHostProxyRoutes(app, { session: () => session, connect: async () => session, probeHealth: () => {} });
     await app.listen({ host: '127.0.0.1', port: 0 });
     const address = app.server.address();
     if (address === null || typeof address === 'string') throw new Error('missing test server address');
@@ -1628,6 +2460,50 @@ describe('host model providers', () => {
 
         await expect(manager.copyProviders('dev')).resolves.toEqual({ providers: ['gateway', 'taken'] });
         await expect(manager.copyProviders('missing')).rejects.toThrow(/not configured/);
+        await expect(collectSharedProviders(local.core)).resolves.not.toHaveProperty('providerRegistries');
+      },
+    );
+  }, 30_000);
+
+  it('copies registry providers together with the registry that holds their credential', async () => {
+    await withManagedHostPair(
+      async () => new Response(null, { status: 404 }),
+      async ({ local, remote }) => {
+        const localConfig = local.core.accessor.get(IConfigService);
+        const remoteConfig = remote.core.accessor.get(IConfigService);
+        await localConfig.ready;
+        await remoteConfig.ready;
+        await localConfig.replace('providerRegistries', {
+          team: { url: 'https://team.example.test/api.json', apiKey: 'sk-team', exclude: ['team_hidden'] },
+          envTeam: { url: 'https://env-team.example.test/api.json', apiKeyEnv: 'TEAM_KEY' },
+          localTeam: { url: 'http://127.0.0.1:8080/api.json', apiKey: 'sk-local-team' },
+          unused: { url: 'https://unused.example.test/api.json', apiKey: 'sk-unused' },
+        });
+        await localConfig.replace('providers', {
+          team_kimi: { type: 'openai', baseUrl: 'https://team.example.test/v1', registry: 'team' },
+          envTeam_kimi: { type: 'openai', baseUrl: 'https://env-team.example.test/v1', registry: 'envTeam' },
+          localTeam_kimi: { type: 'openai', baseUrl: 'https://local-team.example.test/v1', registry: 'localTeam' },
+          orphan_kimi: { type: 'openai', baseUrl: 'https://orphan.example.test/v1', registry: 'missing' },
+        });
+        await localConfig.replace('models', {
+          'team_kimi/k2': { provider: 'team_kimi', model: 'k2', maxContextSize: 100_000 },
+          'envTeam_kimi/k2': { provider: 'envTeam_kimi', model: 'k2', maxContextSize: 100_000 },
+        });
+        await remoteConfig.replace('providerRegistries', {
+          team: { url: 'https://stale.example.test/api.json', apiKey: 'sk-stale' },
+          kept: { url: 'https://kept.example.test/api.json', apiKey: 'sk-kept' },
+        });
+
+        await expect(local.hostBridges.copyProviders('dev')).resolves.toEqual({ providers: ['team_kimi'] });
+        const providers = remoteConfig.inspect<Record<string, Record<string, unknown>>>('providers').userValue ?? {};
+        expect(Object.keys(providers)).toEqual(['team_kimi']);
+        expect(providers['team_kimi']).toMatchObject({ registry: 'team' });
+        expect(remoteConfig.inspect('providerRegistries').userValue).toEqual({
+          team: { url: 'https://team.example.test/api.json', apiKey: 'sk-team', exclude: ['team_hidden'] },
+          kept: { url: 'https://kept.example.test/api.json', apiKey: 'sk-kept' },
+        });
+        expect(Object.keys(remoteConfig.inspect<Record<string, unknown>>('models').userValue ?? {})).toEqual(['team_kimi/k2']);
+        expect(remoteConfig.inspect('defaultModel').userValue).toBe('team_kimi/k2');
       },
     );
   }, 30_000);
@@ -1818,6 +2694,54 @@ describe('stdio rpc transport', () => {
     }
   });
 
+  it('admits only the 32-byte IPC key through startServer TLS-PSK socket wiring', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kimi-rpc-auth-'));
+    const socketPath =
+      process.platform === 'win32'
+        ? `\\\\.\\pipe\\kimi-rpc-auth-${basename(dir)}`
+        : join(dir, 'daemon.sock');
+    const ipcPsk = Buffer.alloc(32, 7);
+    const webBearer = 'a'.repeat(32);
+    const validateWebCredential = vi.fn(async (candidate: string) => candidate === webBearer);
+    const options = {
+      socketPath,
+      homeDir: dir,
+      hostIdentity: TEST_HOST_IDENTITY,
+      logLevel: 'silent' as const,
+      authTokenService: {
+        _serviceBrand: undefined,
+        getToken: () => webBearer,
+        isValid: validateWebCredential,
+      },
+    };
+    try {
+      await expect(startServer({ ...options, ipcPsk: Buffer.alloc(0) })).rejects.toThrow('32-byte key');
+      const server = await startServer({ ...options, ipcPsk });
+      const tlsSocket = connectIpcTls(socketPath, ipcPsk);
+      const client = rpcClient(tlsSocket);
+      try {
+        await once(tlsSocket, 'secureConnect');
+        const wrong = connectIpcTls(socketPath, Buffer.from(webBearer));
+        const wrongOutcome = await new Promise<'connected' | 'rejected'>((resolve) => {
+          wrong.once('secureConnect', () => resolve('connected'));
+          wrong.once('error', () => resolve('rejected'));
+          wrong.once('close', () => resolve('rejected'));
+        });
+        expect(wrongOutcome).toBe('rejected');
+        wrong.destroy();
+        expect(validateWebCredential).not.toHaveBeenCalled();
+
+        client.send({ type: 'http.req', id: 'meta', method: 'GET', path: '/api/v1/meta', headers: { host: '127.0.0.1' } });
+        expect(await client.next()).toMatchObject({ type: 'http.res', status: 200 });
+      } finally {
+        tlsSocket.destroy();
+        await server.close();
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it.each(RPC_TRANSPORTS)('drops a cancelled response and keeps serving later requests over a %s', async (transport) => {
     const app = Fastify();
     let started!: () => void;
@@ -1920,5 +2844,100 @@ describe('stdio rpc transport', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe.skipIf(!HAS_UNIX_SOCKETS)('Unix RPC listener', () => {
+  function fixture(prefix = join(tmpdir(), 'rpc-')) {
+    const dir = mkdtempSync(prefix);
+    const socketPath = join(dir, 'daemon.sock');
+    const app = Fastify();
+    app.get('/ok', async () => ({ ok: true }));
+    const wssV1 = new WebSocketServer({ noServer: true });
+    onTestFinished(async () => {
+      await app.close();
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    async function start(path = socketPath) {
+      const server = await startUnixRpcServer(path, { app, wssV1 });
+      onTestFinished(() => server.close());
+      return server;
+    }
+
+    return { dir, socketPath, start };
+  }
+
+  async function expectServing(socketPath: string) {
+    const client = rpcClient(socketPath);
+    try {
+      client.send({ type: 'http.req', id: 'ok', method: 'GET', path: '/ok', headers: {} });
+      expect(await client.next()).toMatchObject({ id: 'ok', status: 200 });
+    } finally {
+      client.socket.destroy();
+    }
+  }
+
+  it('publishes only one listener when two servers start concurrently', async () => {
+    const { dir, socketPath, start } = fixture();
+    const starts = await Promise.allSettled([start(), start()]);
+    expect(starts.filter((attempt) => attempt.status === 'fulfilled')).toHaveLength(1);
+    expect(starts).toContainEqual({ status: 'rejected', reason: expect.objectContaining({ code: 'EADDRINUSE' }) });
+    expect(readdirSync(dir)).toEqual(['daemon.sock']);
+    await expectServing(socketPath);
+  });
+
+  it('leaves a replacement at the same relative path when the old listener closes', async () => {
+    const { dir, socketPath, start } = fixture('.rpc-');
+    const first = await start();
+    await expect(start()).rejects.toMatchObject({ code: 'EADDRINUSE' });
+    unlinkSync(socketPath);
+    const second = await start();
+    await Promise.all([first.close(), first.close()]);
+    await expectServing(socketPath);
+    await second.close();
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it('replaces a stale socket near the Unix socket path limit', async () => {
+    const { dir, start } = fixture();
+    const padding = 100 - Buffer.byteLength(dir + '//daemon.sock');
+    const socketDir = join(dir, 'x'.repeat(padding));
+    mkdirSync(socketDir);
+    const socketPath = join(socketDir, 'daemon.sock');
+    const temp = join(dir, 'dead.sock');
+    const dead = createNetServer();
+    await once(dead.listen(temp), 'listening');
+    renameSync(temp, socketPath);
+    await new Promise<void>((resolve) => dead.close(() => resolve()));
+    expect(lstatSync(socketPath).isSocket()).toBe(true);
+
+    const server = await start(socketPath);
+    const published = lstatSync(socketPath);
+    expect(published.isSocket()).toBe(true);
+    expect(published.mode & 0o777).toBe(0o600);
+    await expectServing(socketPath);
+    await server.close();
+    expect(readdirSync(socketDir)).toEqual([]);
+  });
+
+  it.skipIf(process.platform !== 'linux' || process.getuid?.() === 0)('keeps a live listener when probing it fails with EACCES', async () => {
+    const { socketPath, start } = fixture();
+    await start();
+    chmodSync(socketPath, 0);
+    await expect(start()).rejects.toMatchObject({ code: 'EACCES' });
+    chmodSync(socketPath, 0o600);
+    await expectServing(socketPath);
+  });
+
+  it('refuses to replace files or follow symlinks at the socket path', async () => {
+    const { socketPath, start } = fixture();
+    writeFileSync(socketPath, 'untouched');
+    await expect(start()).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(readFileSync(socketPath, 'utf8')).toBe('untouched');
+    unlinkSync(socketPath);
+    symlinkSync('missing', socketPath);
+    await expect(start()).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(lstatSync(socketPath).isSymbolicLink()).toBe(true);
   });
 });

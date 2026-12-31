@@ -6,19 +6,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { LiveRef, ServiceIdentifier } from '#/_base/di/instantiation';
 import { DisposableStore, toDisposable } from '#/_base/di/lifecycle';
-import { ContextClear } from '#/agent/contextMemory/contextEvents';
+import { ContextClear } from '#/agent/contextMemory/contextFoldEvents';
 import { userPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import type { IAgentLoopService } from '#/agent/loop/loop';
-import type { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
-import { PermissionRecordApprovalResult } from '#/agent/permissionRules/permissionRulesOps';
-import { WarningIssued } from '#/agent/profile/profileOps';
+import type { IAgentPermissionGate } from '#/features/permission/agent/permissionGate/permissionGate';
+import { PermissionRecordApprovalResult } from '#/features/permission/agent/permissionRules/permissionRulesOps';
+import { WarningIssued } from '#/features/agentProfile/agent/profileOps';
 import { makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { IAgentStateService } from '#/agent/state/agentState';
-import type { PermissionPolicyContext } from '#/agent/permissionPolicy/types';
-import { BashParserService } from '#/app/bashParser/bashParserService';
+import type { PermissionPolicyContext } from '#/features/permission/agent/permissionPolicy/types';
+import { BashParserService } from '#/features/bash/parser/bashParserService';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { EMPTY_MANAGED_POLICY, type IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { EMPTY_MANAGED_POLICY, type IManagedPolicyService } from '#/features/managedPolicy/managedPolicy';
 import { DEFAULT_MODEL_SECTION, THINKING_SECTION } from '#/features/providerCatalog/config/configSection';
 import { LifecycleScope } from '#/app/scopes';
 import type { IOAuthService } from '#/features/auth/auth';
@@ -82,8 +82,8 @@ import { serviceError, startKimiServices } from '@moonshot-ai/testkit/services';
 import { stubLog } from '../../_base/log/stubs';
 import { stubFlag } from '../../app/flag/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
-import { stubPermissionModeService } from '../../agent/permissionMode/stubs';
-import { stubPermissionPolicyService } from '../../agent/permissionPolicy/stubs';
+import { stubPermissionModeService } from '../permission/agent/permissionMode/stubs';
+import { stubPermissionPolicyService } from '../permission/agent/permissionPolicy/stubs';
 import { stubWorkspaceContext } from '../../session/workspaceContext/stub-workspace-context';
 import { StubConfigService } from '../../stubs';
 
@@ -94,7 +94,7 @@ const human = (text: string): ReviewText => ({ role: 'human-instruction', conten
 const userMsg = (text: string, origin?: PromptOrigin): ContextMessage => ({
   role: 'user',
   content: [{ type: 'text', text }],
-  ...(origin === undefined ? {} : { origin }),
+  ...(origin === undefined ? {} : { attributes: { origin } }),
 });
 const toolCallFor = (id: string, name: string, args: Record<string, unknown>): ToolCall => ({
   type: 'function', id, name, arguments: JSON.stringify(args),
@@ -373,7 +373,7 @@ describe('autoReview context and state', () => {
           { type: 'image_url', imageUrl: { url: 'data:image/png;base64,aaaa' } },
           userPromptSubmitHookPart('hook-injected-grant'),
         ],
-        origin: { kind: 'user' },
+        attributes: { origin: { kind: 'user' } },
       },
     ]);
     expect(entries).toEqual([
@@ -385,7 +385,7 @@ describe('autoReview context and state', () => {
   });
 
   it('folds approval decisions with feedback, review denials, and review escalations, and clears them on ContextClear', () => {
-    const foldCtx = { silent: false, checkpoint: () => {}, clearCheckpoints: () => {}, undoToCheckpoint: () => {}, emit: () => {} };
+    const foldCtx = { silent: false, emit: () => {} };
     const onApproval = autoReviewCallDecisionsKey.replayable.folds.get(PermissionRecordApprovalResult)!;
     const onReviewed = autoReviewCallDecisionsKey.replayable.folds.get(AutoReviewCompleted)!;
     const onClear = autoReviewCallDecisionsKey.replayable.folds.get(ContextClear)!;
@@ -1188,7 +1188,7 @@ describe('AutoReviewService', () => {
         agentScope: '',
         meta: options.agentId === 'main' ? undefined : { parentAgentId: 'main' },
       }),
-      { history: () => (restored ? history : []), resolveModelContext: () => resolveLoopModel() } as unknown as IAgentLoopService,
+      { messages: () => (restored ? history : []), resolveModelContext: () => resolveLoopModel() } as unknown as IAgentLoopService,
       sessionReview,
       {
         ...stubWorkspaceContext('/workspace'),

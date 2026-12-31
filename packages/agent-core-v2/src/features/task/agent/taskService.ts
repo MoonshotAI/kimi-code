@@ -8,7 +8,7 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { event2FromRecord } from '#/app/event/event2';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
@@ -184,7 +184,7 @@ export class AgentTaskRequestService extends Service implements IAgentTaskServic
     super();
     this._register(
       reminder.register(BACKGROUND_TASKS_AFTER_COMPACTION_VARIANT, (context) => {
-        const historyMessages = loop.history();
+        const historyMessages = loop.messages();
         const summaryIndex = historyMessages.findLastIndex(isCompactionSummaryMessage);
         if (summaryIndex < 0) return undefined;
         if (context.injectedPositions.some((position) => position > summaryIndex)) return undefined;

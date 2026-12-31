@@ -10,6 +10,7 @@ import {
   runGenerate,
   runTransportFixtures,
   sseResponse,
+  TEST_MODEL,
   testModule,
 } from '../harness';
 import { openAIResponsesDecodeFixtures } from './fixtures/decode';
@@ -18,6 +19,60 @@ import { openAIResponsesTransportFixtures } from './fixtures/transport';
 
 describe('OpenAI Responses encode fixtures', () => {
   runEncodeFixtures(openAIResponsesProtocol, openAIResponsesEncodeFixtures, (request) => acceptanceProblems('openai-responses', request.params));
+
+  const spec = { ...TEST_MODEL.spec, maxContextSize: 1024 };
+
+  it.each([-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])(
+    'rejects a Responses request with %i tokens left before transport',
+    (room) => {
+      const module = testModule<never>({ model: { spec, maxOutputTokens: 128 }, usedTokens: 1024 - room });
+      expect(() => openAIResponsesProtocol.encode(module)).toThrow(/at least 16/);
+    },
+  );
+
+  it('rejects an explicitly invalid limit even when the window has room', () => {
+    const module = testModule<never>({ model: { spec, maxOutputTokens: 15 }, usedTokens: 100 });
+    expect(() => openAIResponsesProtocol.encode(module)).toThrow(/output token limit must be at least 16/);
+  });
+
+  it('allows exactly 16 remaining tokens and preserves an omitted output limit', () => {
+    const exact = testModule<never>({ model: { spec, maxOutputTokens: 128 }, usedTokens: 1008 });
+    expect(openAIResponsesProtocol.encode(exact).params.max_output_tokens).toBe(16);
+    const omitted = testModule<never>({ model: { spec, maxOutputTokens: 'none' }, usedTokens: 1024 });
+    expect(openAIResponsesProtocol.encode(omitted).params.max_output_tokens).toBeUndefined();
+  });
+
+  it('omits unsigned historic thinking blocks while preserving encrypted reasoning items', () => {
+    const assistantTurn = (think: { think: string; encrypted?: string }, text: string) => ({
+      role: 'assistant' as const,
+      content: [{ type: 'think' as const, ...think }, { type: 'text' as const, text }],
+      toolCalls: [],
+    });
+    const userTurn = (text: string) => ({ role: 'user' as const, content: [{ type: 'text' as const, text }] });
+    const request = openAIResponsesProtocol.encode(
+      testModule({
+        messages: [
+          userTurn('Summary'),
+          assistantTurn({ think: 'stripped signature plan' }, 'Preserved reply'),
+          userTurn('Follow up'),
+          assistantTurn({ think: 'fresh plan', encrypted: 'enc-fresh' }, 'Fresh reply'),
+          userTurn('Continue'),
+        ],
+      }),
+    );
+
+    expect(acceptanceProblems('openai-responses', request.params)).toEqual([]);
+    const input = request.params.input;
+    if (!Array.isArray(input)) throw new Error('expected array input');
+    expect(input[1]).toEqual({
+      type: 'message',
+      role: 'assistant',
+      content: [{ type: 'output_text', text: 'Preserved reply', annotations: [] }],
+    });
+    expect(input.filter((item) => item.type === 'reasoning')).toEqual([
+      { type: 'reasoning', summary: [{ type: 'summary_text', text: 'fresh plan' }], encrypted_content: 'enc-fresh' },
+    ]);
+  });
 });
 
 describe('OpenAI Responses decode fixtures', () => {

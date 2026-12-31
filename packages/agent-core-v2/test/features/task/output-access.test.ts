@@ -5,7 +5,7 @@ import { dirname, join } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
-import { IReadTool } from '#/agent/tools/os/read/read';
+import { IReadTool } from '#/features/files/tools/read/read';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ExternalFileBody } from '@moonshot-ai/core/tool/output-store';

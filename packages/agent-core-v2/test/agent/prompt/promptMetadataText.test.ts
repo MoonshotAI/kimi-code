@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { resourceLinkTag, resourceTag } from '#/agent/prompt/mentionTag';
 import { promptMetadataTextFromContentParts } from '#/agent/prompt/promptMetadataText';
-import { buildImageCompressionCaption } from '#/agent/media/image-compress';
+import { buildImageCompressionCaption } from '#/features/media/image-compress';
 
 const CAPTION = buildImageCompressionCaption({
   original: { width: 3264, height: 666, byteLength: 344 * 1024, mimeType: 'image/png' },
@@ -16,7 +16,7 @@ describe('promptMetadataTextFromContentParts', () => {
   });
 
   it.each([
-    'packages/agent-core-v2/src/agent/tools/os/read/readTool.ts',
+    'packages/agent-core-v2/src/features/files/tools/read/readTool.ts',
     'src/components/settings/AccountPreferencesPanel.tsx',
     'packages/agent-core-v2/src/features/interaction/tools',
     '/Users/alice/Developer/my-project/packages/web-client/src',

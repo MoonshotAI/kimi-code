@@ -8,20 +8,22 @@ import { userCancellationReason } from '#/_base/utils/abort';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IAgentTodoService } from '#/features/todo/todoService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
-import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
+import { onLoopEvent, onLoopTurnStarted, turnStartFromFacts } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService, type LoopNotifyHandle } from '#/agent/loop/loop';
-import { ToolsSettled, TurnEnded } from '#/agent/loop/turnOps';
-import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
-import { WarningIssued } from '#/agent/profile/profileOps';
+import { isRecordedTurnEndedEnvelope, turnEndedFactsOf, type TurnEndedFacts } from '#/agent/loop/outcome';
+import { IWireService } from '#/wire/wire';
+import { IAgentModeMutexService } from '#/features/permission/agent/modeMutex/modeMutex';
+import { WarningIssued } from '#/features/agentProfile/agent/profileOps';
 import { PromptSubmitted } from '#/agent/prompt/promptEvents';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { ContextUndone } from '#/agent/undo/undoService';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import {
   denyToolExecution,
   IAgentToolApprovalService,
-} from '#/agent/toolApproval/toolApproval';
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+} from '#/features/permission/agent/toolApproval/toolApproval';
+import { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import type { AgentTaskInfo } from '#/features/task/agent/types';
 import { TaskTerminatedNotice } from '#/features/task/agent/taskOps';
@@ -37,7 +39,7 @@ import { IFeatureManager } from '#/app/feature/featureManager';
 import { IFlagService } from '#/app/flag/flag';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { IBashParserService } from '#/app/bashParser/bashParser';
+import { IBashParserService } from '#/features/bash/parser/bashParser';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { isWithinDirectory } from '#/tool/path-access';
@@ -47,7 +49,7 @@ import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceCo
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { isUntitled } from '#/session/sessionMetadata/promptMetadata';
 import { SubagentStarted } from '#/features/subagent/session/mirrorAgentRun';
-import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinator';
+import { ISessionPermissionModeCoordinator } from '#/features/permission/session/permissionMode/sessionPermissionModeCoordinator';
 import { TowerModeInjection } from './injection/towerModeInjection';
 import {
   BROADCAST_NAME,
@@ -150,6 +152,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
 
   constructor(
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
+    @IWireService private readonly wire: IWireService,
     @IAgentStateService private readonly agentState: IAgentStateService,
     @IAgentToolApprovalService private readonly toolApproval: IAgentToolApprovalService,
     @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
@@ -239,27 +242,25 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       );
     }
     this._register(
-      onCoreTurnLifecycle(
-        eventBus,
-        {
-          onStarted: (turnId, envelope, started) => {
-            if (this.agentCtx.agentId !== 'main') return;
-            if (!this.isActive) return;
-            if (envelope.agentId !== this.agentCtx.agentId) return;
-            if (started.origin.kind !== 'injection' || started.origin.variant !== TOWER_INBOX_WAKE_VARIANT) {
-              return;
-            }
-            this.wakeTurnId = turnId;
-            this.wakeTurnBatch = this.inboxWakeLastNotified;
-            this.consecutiveAutoWakes += 1;
-          },
-        },
-      ),
+      onLoopTurnStarted(eventBus, (view, envelope) => {
+        if (this.agentCtx.agentId !== 'main') return;
+        if (!this.isActive) return;
+        if (envelope.agentId !== this.agentCtx.agentId) return;
+        const started = turnStartFromFacts(view);
+        if (started.origin.kind !== 'injection' || started.origin.variant !== TOWER_INBOX_WAKE_VARIANT) {
+          return;
+        }
+        this.wakeTurnId = view.id;
+        this.wakeTurnBatch = this.inboxWakeLastNotified;
+        this.consecutiveAutoWakes += 1;
+      }),
     );
     this._register(
-      this.dispatcher.onDidDispatch(TurnEnded, (ended) => {
+      onLoopEvent(eventBus, 'turn.ended', (event, envelope) => {
         if (this.agentCtx.agentId !== 'main') return;
-        if (ended.agentId !== this.agentCtx.agentId) return;
+        if (envelope.agentId !== this.agentCtx.agentId) return;
+        if (!isRecordedTurnEndedEnvelope(event, envelope.turn)) return;
+        const ended = turnEndedFactsOf(event);
         if (ended.turnId === this.wakeTurnId) {
           this.wakeTurnId = undefined;
           if (!this.wakeAbortedForUserPrompt) {
@@ -865,7 +866,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     return this.wakePause !== undefined && Date.now() < this.wakePause.until;
   }
 
-  private settleWakeTurnOutcome(ended: TurnEnded): void {
+  private settleWakeTurnOutcome(ended: TurnEndedFacts): void {
     if (!this.isActive) return;
     if (ended.reason === 'completed') {
       this.clearWakePause();
@@ -1051,7 +1052,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
               snapshot.state === 'idle' &&
               snapshot.queue.length === 0 &&
               !snapshot.hasPendingRequests,
-            fingerprint: `${String(child.history().length)}:${String(child.historyRevision())}`,
+            fingerprint: `${String(child.messages().length)}:${String(child.historyRevision())}`,
           };
         },
       });
@@ -1187,7 +1188,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       message: {
         role: 'user',
         content: [{ type: 'text', text }],
-        origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT },
+        attributes: { origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as PromptOrigin },
       },
       onConsume: () => {
         this.inboxWakeHandle = undefined;
@@ -1312,7 +1313,12 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     const reconciled = reconcileTowerBaselineTools(this.loop.settledTools(), execDescription);
     if (reconciled !== undefined) {
       this.loop.loop.seedProfile({ ...this.loop.loop.state.profile, tools: [...reconciled] });
-      await this.dispatcher.dispatch(new ToolsSettled({ agentId: this.agentCtx.agentId, tools: reconciled }));
+      this.wire.appendRecord({
+        type: 'tools.settled',
+        agentId: this.agentCtx.agentId,
+        tools: reconciled,
+        time: Date.now(),
+      });
     }
     const selectState = this.agentState.get(toolSelectKey);
     if (selectState.initial === undefined) return;

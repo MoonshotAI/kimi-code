@@ -6,10 +6,10 @@ import { join } from 'pathe';
 import { say } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
-import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
+import { DEFAULT_AGENT_PROFILE_NAME } from '#/features/agentProfile/catalog/agentProfileCatalog';
 import {
   AgentDateChangeService,
   IAgentDateChangeService,
@@ -67,8 +67,9 @@ function updateSystemPrompt(profile: IAgentLoopService, systemPrompt: string, cw
 }
 
 function dateReminders(context: IAgentLoopService): readonly ContextMessage[] {
-  return context.history().filter((message) => {
-    return message.origin?.kind === 'injection' && message.origin.variant === 'date_change';
+  return context.messages().filter((message) => {
+    const origin = message.attributes?.origin;
+    return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === 'date_change';
   });
 }
 
@@ -153,7 +154,7 @@ describe('AgentDateChangeService', () => {
     expect(first).toBeDefined();
     const text = messageText(first as ContextMessage);
     expect(text).toContain("Today's date is 2026-07-29");
-    expect(first?.origin).toMatchObject({
+    expect(first?.attributes?.origin).toMatchObject({
       kind: 'injection',
       variant: 'date_change',
       disclosure: {
@@ -185,7 +186,7 @@ describe('AgentDateChangeService', () => {
     reminders = dateReminders(context);
     expect(reminders).toHaveLength(3);
     expect(messageText(reminders[2] as ContextMessage)).toContain('2026-07-31');
-    expect(reminders[2]?.origin).toMatchObject({
+    expect(reminders[2]?.attributes?.origin).toMatchObject({
       disclosure: {
         kind: 'date',
         renderGeneration: 0,
@@ -419,7 +420,7 @@ describe('AgentDateChangeService', () => {
     const reminders = dateReminders(context);
     expect(reminders).toHaveLength(1);
     expect(messageText(reminders[0] as ContextMessage)).toContain('2026-07-29');
-    expect(reminders[0]?.origin).toMatchObject({
+    expect(reminders[0]?.attributes?.origin).toMatchObject({
       kind: 'injection',
       variant: 'date_change',
       disclosure: {

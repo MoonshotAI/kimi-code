@@ -48,7 +48,7 @@ const notifyUserNudgeReminders = fromCallback(({
       if (runtime.get(IAgentToolRegistryService).resolve(NOTIFY_USER_TOOL_NAME) === undefined) {
         return undefined;
       }
-      const history = runtime.get(IAgentLoopService).history();
+      const history = runtime.get(IAgentLoopService).messages();
       const streak = notifyStreak(history);
       const roundsSinceLastNudge =
         lastInjectedAt === null ? null : toolCallRoundsSincePosition(history, lastInjectedAt);

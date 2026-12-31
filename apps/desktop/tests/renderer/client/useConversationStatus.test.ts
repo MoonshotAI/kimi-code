@@ -39,4 +39,24 @@ describe('useConversationStatus', () => {
     expect(changes.value).toEqual([{ path: 'a.ts', status: 'A' }, { path: 'b.ts', status: 'M' }]);
     expect(status.value).toMatchObject({ branch: 'main', isGitRepo: true });
   });
+
+  it('follows the user from one session to another', () => {
+    showOnlyWorkspace('ws');
+    modelsStore().models = ['fast', 'smart'].map((model) => ({ id: model, provider: 'openai', model, displayName: `The ${model} one`, maxContextSize: 1 }));
+    const session = (id: string, model: string, contextTokens: number) => {
+      const row = appSession({ id, workspaceId: 'ws', model, cwd: `/repo/${id}` });
+      return { ...row, usage: { ...row.usage, contextTokens, contextLimit: 1_000 } };
+    };
+    sessionsStore().setSessions([session('s1', 'fast', 100), session('s2', 'smart', 200)]);
+    const { status } = useConversationStatus();
+    const first = { model: 'The fast one', modelId: 'fast', ctxUsed: 100, cwd: '/repo/s1' };
+    const second = { model: 'The smart one', modelId: 'smart', ctxUsed: 200, cwd: '/repo/s2' };
+
+    sessionsStore().setActiveSessionId('s2');
+    expect(status.value).toMatchObject(second);
+    sessionsStore().setActiveSessionId('s1');
+    expect(status.value).toMatchObject(first);
+    sessionsStore().setActiveSessionId('s2');
+    expect(status.value).toMatchObject(second);
+  });
 });

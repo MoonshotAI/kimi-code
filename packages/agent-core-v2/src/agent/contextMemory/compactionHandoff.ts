@@ -8,7 +8,6 @@ import {
   type CompactionRetentionStrategy,
   type TokenEstimate,
 } from './compactionRetention';
-import summaryPrefixTemplate from './compaction-summary-prefix.md?raw';
 import type { PromptOrigin } from './types';
 
 export {
@@ -36,7 +35,7 @@ export {
   type TokenEstimate,
 } from './compactionRetention';
 
-export const COMPACTION_SUMMARY_PREFIX = summaryPrefixTemplate.trimEnd();
+export { COMPACTION_SUMMARY_PREFIX, buildCompactionSummaryText } from '#/features/compaction/contextRecovery';
 export const COMPACTION_CONTINUATION_VARIANT = 'compaction_continuation';
 
 export interface ContextCompactionShapeInput {
@@ -223,11 +222,6 @@ function isToolExchangeClosed(messages: readonly Message[]): boolean {
   if (assistant?.role !== 'assistant') return true;
   const answered = messages.slice(index + 1).filter((message) => message.role === 'tool').length;
   return assistant.toolCalls.length <= answered;
-}
-
-export function buildCompactionSummaryText(summary: string): string {
-  const suffix = summary.trim();
-  return `${COMPACTION_SUMMARY_PREFIX}\n${suffix.length > 0 ? suffix : '(no summary available)'}`;
 }
 
 export function createCompactionSummaryMessage(text: string): UserMessage {

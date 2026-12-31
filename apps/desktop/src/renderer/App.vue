@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { setBrowserSeeThroughCovered } from './lib/browserSeeThrough';
 import type { ComposerDocumentSnapshot } from './editor/model';
+import {
+  browserManualAllowed,
+  browserPolicyMode,
+  initBrowserPolicy,
+} from './lib/browserPolicy';
 import { useMenuDragRegions } from './composables/useMenuDragRegions';
 import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue';
 import { useTerminalActivity } from './composables/useTerminalActivity';
@@ -40,9 +45,9 @@ import MobileAppShell from './components/mobile/MobileAppShell.vue';
 import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue';
 import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
 import { GlobalLoading } from './features';
-import { getDraftPromotion, turnFileContentFetcher } from './client/client';
+import { getDraftPromotion } from './client/client';
 import { approvalsStore, sessionShellStore, sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore, uiPreferencesStore, sessionListStore, configStore, modeStore, agentStatesStore } from './client/stores';
-import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from './client/contracts';
+import { InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from './client/contracts';
 import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from './core/contracts';
 import {
   dispatchPluginDeepLink,
@@ -65,7 +70,7 @@ import { usePageTitle } from './client/composables';
 import { useSidebarLayout } from './client/composables';
 import { useFilePreview } from './client/composables';
 import { usePanelTabs } from './client/composables';
-import { panelApiKey, type PanelApi, type BrowserTabPayload, type BtwTabPayload, type CompactionTabPayload, type FileTabPayload, type PanelLauncherType, type PluginTabPayload, type TermTabPayload, type TurnDiffTabPayload, DRAFT_CONTEXT_KEY_PREFIX } from './client/panel';
+import { panelApiKey, parseCrashRecoveryQuery, stripCrashRecoveryQuery, type PanelApi, type BrowserTabPayload, type BtwTabPayload, type CompactionTabPayload, type FileTabPayload, type PanelLauncherType, type PluginTabPayload, type TermTabPayload, DRAFT_CONTEXT_KEY_PREFIX } from './client/panel';
 import { panelLauncherItems } from './lib/panelLauncher';
 import { useIsMobile } from './client/composables';
 import { createAppViewportVarsWriter } from './client/lib';
@@ -137,6 +142,13 @@ const startupPluginInstallSource = isPluginDebugMode ? null : parsePluginInstall
     window.history.replaceState(window.history.state, '', urlWithoutPluginInstall);
   }
 }
+const startupCrashRecovered = parseCrashRecoveryQuery(window.location.search);
+{
+  const urlWithoutCrashRecovery = stripCrashRecoveryQuery(window.location.href);
+  if (urlWithoutCrashRecovery !== null) {
+    window.history.replaceState(window.history.state, '', urlWithoutCrashRecovery);
+  }
+}
 clearEmbeddedServerCredential(window.location.search);
 initServerAuth();
 {
@@ -174,7 +186,7 @@ const {
   steerPrompt,
 } = usePromptPipeline();
 const sendDrafts = useSendDrafts();
-const { watchSendFailures } = useSendGates();
+const { watchSendFailures, watchLoginRejected } = useSendGates();
 const { closeSideChat, sideChatTargetsOfSession, restoreSideChatTarget, openSideChatOn } = useSideChat();
 const { setThinking } = useModelSwitching();
 const { getUsage } = useManagedAccount();
@@ -212,6 +224,8 @@ const updateTracker = useUpdateStatus();
 const prPreview = usePrPreview();
 const desktopBridge = hasDesktopBridge();
 const { sessionMentions } = useSessionMentions();
+const stopBrowserPolicy = initBrowserPolicy();
+onUnmounted(() => stopBrowserPolicy());
 useBrowserPageRequests({
   panel: () => panel,
   t: (key, params) => t(key, params ?? {}),
@@ -241,7 +255,6 @@ provide(ModelDisplayKey, (alias: string | undefined): string | undefined =>
 );
 const { t, locale } = useI18n();
 onUnmounted(observeDesktopFailureToasts(pushWarning, t));
-provide(FetchTurnFileContentKey, turnFileContentFetcher(() => activeSessionId.value || undefined));
 provide(SubagentEffortKey, (effort: string | undefined): string | undefined =>
   subagentEffortSuffix(effort),
 );
@@ -598,6 +611,7 @@ const panel = usePanelTabs({
     getDraftPromotion,
   },
   sideWidth: sidebarOccupiedWidth,
+  suppressInitialOpen: startupCrashRecovered,
   browserPersistence: browserResidency.persistence,
   onBrowserSuspended: browserResidency.suspend,
   t: (key, params) => (params === undefined ? t(key) : t(key, params)),
@@ -755,8 +769,20 @@ function reapPanelTabs(ids: readonly string[]): void {
 }
 watch(deadBtwTabIds, reapPanelTabs);
 
+watch([browserPolicyMode, activeSessionId], ([mode]) => {
+  if (mode === 'enabled') return;
+  const ids = panel.panelTabs.value
+    .filter((tab) => {
+      if (tab.type !== 'browser') return false;
+      if (mode === 'disabled') return true;
+      return (tab.payload as BrowserTabPayload | undefined)?.controlled === undefined;
+    })
+    .map((tab) => tab.id);
+  reapPanelTabs(ids);
+}, { immediate: true });
+
 const canOpenTermTab = computed(() => terminalStore.available && !isMobile.value && panel.panelAllowed.value);
-const canOpenBrowserTab = computed(() => canUseNativeBrowser() && !isMobile.value && panel.panelAllowed.value);
+const canOpenBrowserTab = computed(() => canUseNativeBrowser() && !isMobile.value && panel.panelAllowed.value && browserManualAllowed.value);
 const sessionInfoAvailableTabs = computed(() => panelLauncherItems({
   diff: Boolean(activeSessionId.value),
   files: Boolean(activeWorkspaceId.value),
@@ -888,10 +914,6 @@ provide(panelApiKey, {
   openAgent: (id) => {
     closeDockWorkPanel();
     panel.openAgentPanel(id);
-  },
-  openTurnDiff: (payload) => {
-    closeDockWorkPanel();
-    panel.openTurnDiff(payload);
   },
   openCompaction: (target) => {
     closeDockWorkPanel();
@@ -1068,6 +1090,57 @@ onMounted(() => {
       },
       openPluginDetails: (pluginId) => {
         openPluginSettings(pluginId);
+      },
+      countPluginBrowserTabs: (pluginId) =>
+        panelTabsRef.value?.countPluginBrowserTabs(pluginId) ?? {
+          count: 0,
+          hasTabKey: () => false,
+          isTabUserMuted: () => false,
+        },
+      mutePluginBrowserTabs: async (pluginId) => {
+        await panelTabsRef.value?.mutePluginBrowserTabs(pluginId);
+      },
+      confirmPluginBrowserAudio: async ({ pluginDisplayName, origin, remuteOverride }) =>
+        confirm({
+          title: t('settings.plugins.browserAudioConfirmTitle', { name: pluginDisplayName }),
+          message: t(
+            remuteOverride
+              ? 'settings.plugins.browserAudioRemuteConfirmMessage'
+              : 'settings.plugins.browserAudioConfirmMessage',
+            { name: pluginDisplayName, origin },
+          ),
+          confirmLabel: t('settings.plugins.browserAudioAllowAction'),
+          cancelLabel: t(
+            remuteOverride
+              ? 'settings.plugins.browserAudioKeepMutedAction'
+              : 'settings.plugins.browserAudioOpenMutedAction',
+          ),
+          variant: 'primary',
+          initialFocus: 'cancel',
+        }),
+      openBrowser: async (input) => {
+        if (!canUseNativeBrowser() || isMobile.value) {
+          return { fallbackExternal: true };
+        }
+        if (input.activate !== false) {
+          if (sessionShellStore().mainView !== 'chat') {
+            sessionShellStore().mainView = 'chat';
+          }
+          closeDockWorkPanel();
+        }
+        await nextTick();
+        if (!panelTabsRef.value) {
+          return { fallbackExternal: true };
+        }
+        await panelTabsRef.value.openBrowserUrl(input.url, {
+          pluginOwnerId: input.pluginId,
+          pluginTabKey: input.pluginTabKey,
+          customTitle: input.title,
+          activate: input.activate,
+          muted: input.muted,
+          clearUserMuteOverride: input.clearUserMuteOverride,
+        });
+        return { fallbackExternal: false };
       },
     },
   });
@@ -1505,7 +1578,6 @@ const activeQuotePath = computed(() => {
     const sid = activeSessionId.value;
     return sid ? (filesStore().filePreviewTargetOf(sid)?.path ?? undefined) : undefined;
   }
-  if (active?.type === 'turn-diff') return (active.payload as TurnDiffTabPayload).change.path;
   return undefined;
 });
 const {
@@ -1565,6 +1637,7 @@ registerSendFlowHost({
   openSideChat: (prompt) => panel.openSideChatTab(prompt),
 });
 watchSendFailures();
+watchLoginRejected();
 
 function focusComposerAfterDraft(): void {
   void nextTick(() => {
@@ -1865,6 +1938,7 @@ function openPr(url: string): void {
       :px="previewSelectionBubble?.px"
       :py="previewSelectionBubble?.py"
       :quote="previewSelectionBubble?.quote ?? ''"
+      :quote-path="activeQuotePath"
       :focus-on-open="previewSelectionKeyboard"
       :focus-return-el="previewPanelRootEl"
       :boundary-el="previewPanelRootEl"
@@ -1955,7 +2029,7 @@ function openPr(url: string): void {
       @update-config="handleUpdateConfig($event)"
       @open-browser-url="openBrowserUrlFromSettings"
       @create-project="showSettings = false; settingsInitialTab = undefined; requestWorkspaceDialog($event)"
-      @open-extensions="closeSettings(); openExtensions()"
+      @open-extensions="closeSettings(); openExtensions({ tab: 'installed' })"
       @login="() => { showSettings = false; openLogin(); }"
       @logout="confirmLogout"
       @close="closeSettings"

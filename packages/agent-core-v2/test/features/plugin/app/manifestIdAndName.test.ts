@@ -6,7 +6,7 @@ import { call, reply, say } from '@moonshot-ai/testkit/model';
 import { verifyModelOnce } from '@moonshot-ai/testkit/vitest';
 import { afterEach, beforeEach, describe, expect, it, test as base, vi } from 'vitest';
 
-import { loadManagedPlugins } from '#/app/managedPolicy/managedPlugins';
+import { loadManagedPlugins } from '#/features/managedPolicy/managedPlugins';
 import { PluginManifestFileSchema } from '#/features/plugin/app/manifest';
 import { parsePluginMarketplace } from '#/features/plugin/app/marketplace';
 import {

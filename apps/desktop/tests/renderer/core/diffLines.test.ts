@@ -41,6 +41,8 @@ function expectValidOptimalDiff(
   expectedOld: readonly string[],
   expectedNew: readonly string[],
   expectedLcs: number,
+  oldNoEol = false,
+  newNoEol = false,
 ): void {
   expect(rows).not.toBeNull();
   const list = rows ?? [];
@@ -60,6 +62,11 @@ function expectValidOptimalDiff(
       if (row.oldNo === undefined || row.newNo === undefined) {
         invalidRows.push(`context-no@${idx}`);
       } else {
+        const oldHasEol = !(oldNoEol && row.oldNo === expectedOld.length);
+        const newHasEol = !(newNoEol && row.newNo === expectedNew.length);
+        if (oldHasEol !== newHasEol) {
+          invalidRows.push(`context-eol-mismatch@${idx}`);
+        }
         oldNos.push(row.oldNo);
         newNos.push(row.newNo);
       }
@@ -142,6 +149,10 @@ describe('buildDiffLines and buildWholeFileDiffLines', () => {
     { name: 'no-EOL mismatched tail with suffix', before: 'x\na\nb', after: 'y\na\nc' },
     { name: 'no-EOL matched tail with suffix', before: 'x\na\nz', after: 'y\na\nz' },
     { name: 'no-EOL core match before mismatched tail', before: 'x\na\nb', after: 'a\ny\nc' },
+    { name: 'single-sided old no-EOL matching new line', before: 'a\nb', after: 'a\nb\n' },
+    { name: 'single-sided new no-EOL matching old line', before: 'a\nb\n', after: 'a\nb' },
+    { name: 'single-sided old no-EOL matching earlier new line', before: 'b\na', after: 'a\nb\n' },
+    { name: 'single-sided new no-EOL matching earlier old line', before: 'a\nb\n', after: 'b\na' },
   ])('produces a valid minimal diff for $name', ({ before, after }) => {
     const oldLines = splitLines(before);
     const newLines = splitLines(after);
@@ -151,7 +162,14 @@ describe('buildDiffLines and buildWholeFileDiffLines', () => {
     const oldNoEol = before !== '' && !before.endsWith('\n');
     const newNoEol = after !== '' && !after.endsWith('\n');
     const wholeExpectedLcs = referenceLcsLength(oldLines, newLines, oldNoEol, newNoEol);
-    expectValidOptimalDiff(buildWholeFileDiffLines(before, after), oldLines, newLines, wholeExpectedLcs);
+    expectValidOptimalDiff(
+      buildWholeFileDiffLines(before, after),
+      oldLines,
+      newLines,
+      wholeExpectedLcs,
+      oldNoEol,
+      newNoEol,
+    );
   });
 
   it('handles trailing-newline semantics and literal NUL characters without sentinel collisions', () => {
@@ -234,7 +252,14 @@ describe('buildDiffLines and buildWholeFileDiffLines', () => {
       const wholeExpectedLcs = referenceLcsLength(oldLines, newLines, oldNoEol, newNoEol);
 
       expectValidOptimalDiff(buildDiffLines(before, after), oldLines, newLines, expectedLcs);
-      expectValidOptimalDiff(buildWholeFileDiffLines(before, after), oldLines, newLines, wholeExpectedLcs);
+      expectValidOptimalDiff(
+        buildWholeFileDiffLines(before, after),
+        oldLines,
+        newLines,
+        wholeExpectedLcs,
+        oldNoEol,
+        newNoEol,
+      );
     }
   });
 
@@ -270,6 +295,62 @@ describe('buildDiffLines and buildWholeFileDiffLines', () => {
     const big20000 = `${'A\n'.repeat(10_000)}${'B\n'.repeat(10_000)}`;
     const whole20000x2 = buildWholeFileDiffLines(big20000, small2, undefined, 20_000);
     expectValidOptimalDiff(whole20000x2, splitLines(big20000), splitLines(small2), 1);
+  });
+
+  it('covers asymmetric DP (>32 minSide), Uint16Array DP (>=256 minSide with LCS > 255), and Myers diagonal clamping (d > minSide)', () => {
+    const rng = mulberry32(0x1a2b3c4d);
+    const smallAlphabet = ['t0', 't1', 't2', 't3', 't4'];
+
+    const dpSmall = ['S', ...smallAlphabet, ...makeLineSequence(rng, 43, smallAlphabet), 'E'];
+    const dpLarge = ['E', ...smallAlphabet, ...makeLineSequence(rng, 393, smallAlphabet), 'S'];
+    const dpSmallText = `${dpSmall.join('\n')}\n`;
+    const dpLargeText = `${dpLarge.join('\n')}\n`;
+    const dpRatioLcs = referenceLcsLength(dpSmall, dpLarge);
+    expectValidOptimalDiff(buildDiffLines(dpSmallText, dpLargeText), dpSmall, dpLarge, dpRatioLcs);
+    expectValidOptimalDiff(buildDiffLines(dpLargeText, dpSmallText), dpLarge, dpSmall, dpRatioLcs);
+    expectValidOptimalDiff(buildWholeFileDiffLines(dpSmallText, dpLargeText), dpSmall, dpLarge, dpRatioLcs);
+    expectValidOptimalDiff(buildWholeFileDiffLines(dpLargeText, dpSmallText), dpLarge, dpSmall, dpRatioLcs);
+
+    const cycle60 = Array.from({ length: 60 }, (_, i) => `L${i}`);
+    const u16Small = ['S', ...Array.from({ length: 298 }, (_, i) => cycle60[i % 60]!), 'E'];
+    const u16Large = ['E', ...Array.from({ length: 2998 }, (_, i) => cycle60[i % 60]!), 'S'];
+    const u16SmallText = `${u16Small.join('\n')}\n`;
+    const u16LargeText = `${u16Large.join('\n')}\n`;
+    const u16Lcs = referenceLcsLength(u16Small, u16Large);
+    expect(u16Lcs).toBe(298);
+    expectValidOptimalDiff(buildDiffLines(u16SmallText, u16LargeText), u16Small, u16Large, u16Lcs);
+    expectValidOptimalDiff(buildDiffLines(u16LargeText, u16SmallText), u16Large, u16Small, u16Lcs);
+    expectValidOptimalDiff(buildWholeFileDiffLines(u16SmallText, u16LargeText), u16Small, u16Large, u16Lcs);
+    expectValidOptimalDiff(buildWholeFileDiffLines(u16LargeText, u16SmallText), u16Large, u16Small, u16Lcs);
+
+    const clampOldBlock = [...Array.from({ length: 25 }, () => 'B'), ...Array.from({ length: 25 }, () => 'A')];
+    const clampNewBlock = [...Array.from({ length: 90 }, () => 'A'), ...Array.from({ length: 90 }, () => 'B')];
+    const clampOldText = `${clampOldBlock.join('\n')}\n`;
+    const clampNewText = `${clampNewBlock.join('\n')}\n`;
+    expectValidOptimalDiff(buildDiffLines(clampOldText, clampNewText), clampOldBlock, clampNewBlock, 25);
+    expectValidOptimalDiff(buildDiffLines(clampNewText, clampOldText), clampNewBlock, clampOldBlock, 25);
+    expectValidOptimalDiff(buildWholeFileDiffLines(clampOldText, clampNewText), clampOldBlock, clampNewBlock, 25);
+    expectValidOptimalDiff(buildWholeFileDiffLines(clampNewText, clampOldText), clampNewBlock, clampOldBlock, 25);
+
+    const clampRandOld = ['S', ...smallAlphabet, ...makeLineSequence(rng, 43, smallAlphabet), 'E'];
+    const clampRandNew = ['E', ...smallAlphabet, ...makeLineSequence(rng, 173, smallAlphabet), 'S'];
+    const clampRandOldText = `${clampRandOld.join('\n')}\n`;
+    const clampRandNewText = `${clampRandNew.join('\n')}\n`;
+    const clampRandLcs = referenceLcsLength(clampRandOld, clampRandNew);
+    expectValidOptimalDiff(buildDiffLines(clampRandOldText, clampRandNewText), clampRandOld, clampRandNew, clampRandLcs);
+    expectValidOptimalDiff(buildDiffLines(clampRandNewText, clampRandOldText), clampRandNew, clampRandOld, clampRandLcs);
+    expectValidOptimalDiff(
+      buildWholeFileDiffLines(clampRandOldText, clampRandNewText),
+      clampRandOld,
+      clampRandNew,
+      clampRandLcs,
+    );
+    expectValidOptimalDiff(
+      buildWholeFileDiffLines(clampRandNewText, clampRandOldText),
+      clampRandNew,
+      clampRandOld,
+      clampRandLcs,
+    );
   });
 
   it('handles large 950-line fragment diffs and 4000-line whole-file diffs across edit patterns', () => {
@@ -335,5 +416,58 @@ describe('buildDiffLines and buildWholeFileDiffLines', () => {
       buildWholeFileDiffLines(`${revA.join('\n')}\n`, `${revB.join('\n')}\n`, (detail) => timeoutEvents.push(detail)),
     ).toBeNull();
     expect(timeoutEvents).toEqual([{ reason: 'timeout', oldLines: 200, newLines: 200, timeoutMs: 200 }]);
+
+    vi.restoreAllMocks();
+    const myersLoopTimes = [1000, 1050, 1250];
+    let myersCall = 0;
+    const myersSpy = vi.spyOn(performance, 'now').mockImplementation(() => {
+      const value = myersLoopTimes[Math.min(myersCall, myersLoopTimes.length - 1)]!;
+      myersCall++;
+      return value;
+    });
+    const myersLoopEvents: WholeFileDiffUnavailable[] = [];
+    expect(
+      buildWholeFileDiffLines(`${revA.join('\n')}\n`, `${revB.join('\n')}\n`, (detail) => myersLoopEvents.push(detail)),
+    ).toBeNull();
+    expect(myersSpy).toHaveBeenCalledTimes(3);
+    expect(myersLoopEvents).toEqual([{ reason: 'timeout', oldLines: 200, newLines: 200, timeoutMs: 200 }]);
+  });
+
+  it('enforces DP timeouts bidirectionally before allocation and inside the adaptive stride loop', () => {
+    const small200 = `${'B\n'.repeat(100)}${'A\n'.repeat(100)}`;
+    const big20000 = `${'A\n'.repeat(10_000)}${'B\n'.repeat(10_000)}`;
+
+    const runWithTimes = (before: string, after: string, times: readonly number[]) => {
+      vi.restoreAllMocks();
+      let idx = 0;
+      const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => {
+        const value = times[Math.min(idx, times.length - 1)]!;
+        idx++;
+        return value;
+      });
+      const events: WholeFileDiffUnavailable[] = [];
+      const rows = buildWholeFileDiffLines(before, after, (detail) => events.push(detail), 20_000);
+      return { rows, events, calls: nowSpy.mock.calls.length };
+    };
+
+    const widePreAlloc = runWithTimes(small200, big20000, [1000, 1250]);
+    expect(widePreAlloc.rows).toBeNull();
+    expect(widePreAlloc.calls).toBe(2);
+    expect(widePreAlloc.events).toEqual([{ reason: 'timeout', oldLines: 200, newLines: 20_000, timeoutMs: 200 }]);
+
+    const tallPreAlloc = runWithTimes(big20000, small200, [1000, 1250]);
+    expect(tallPreAlloc.rows).toBeNull();
+    expect(tallPreAlloc.calls).toBe(2);
+    expect(tallPreAlloc.events).toEqual([{ reason: 'timeout', oldLines: 20_000, newLines: 200, timeoutMs: 200 }]);
+
+    const wideMidLoop = runWithTimes(small200, big20000, [1000, 1050, 1250]);
+    expect(wideMidLoop.rows).toBeNull();
+    expect(wideMidLoop.calls).toBe(3);
+    expect(wideMidLoop.events).toEqual([{ reason: 'timeout', oldLines: 200, newLines: 20_000, timeoutMs: 200 }]);
+
+    const tallMidLoop = runWithTimes(big20000, small200, [1000, 1050, 1250]);
+    expect(tallMidLoop.rows).toBeNull();
+    expect(tallMidLoop.calls).toBe(3);
+    expect(tallMidLoop.events).toEqual([{ reason: 'timeout', oldLines: 20_000, newLines: 200, timeoutMs: 200 }]);
   });
 });

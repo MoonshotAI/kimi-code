@@ -1,6 +1,6 @@
 import { held, say, write } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest } from '../support/scenario';
+import { approveRepositoryEdit, expect, selfTest } from '../support/scenario';
 
 const INSTRUCTIONS = '# Copper Finch\n\nRun the tests with make check.\n';
 
@@ -13,7 +13,7 @@ selfTest('init', {
         await product.waitIdle();
         await product.expectReply('Hello there.');
         await product.init();
-        await product.approve();
+        await approveRepositoryEdit(product, { name: 'Write', target: 'AGENTS.md' });
         await product.waitIdle();
         await workspace.expectFile('AGENTS.md', INSTRUCTIONS);
         await product.expectReply('AGENTS.md is written.');

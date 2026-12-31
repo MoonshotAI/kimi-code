@@ -1,5 +1,8 @@
 import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
 import { abortable, createDeadlineAbortSignal } from '#/_base/utils/abort';
+import { toErrorMessage } from '#/_base/errors/errorMessage';
+import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
+import { preserveInTaskOutputs } from '#/agent/toolExecutor/toolResultLimit';
 import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
 import { failedToolReturn, okTextToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import { toInputJsonSchema } from '#/tool/input-schema';
@@ -13,6 +16,7 @@ import { FetchURLInputSchema, IFetchURLTool, type FetchURLInput } from './fetch-
 import DESCRIPTION from './fetch-url.md?raw';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+const MAX_CAUSE_MESSAGE_CHARS = 300;
 
 export class FetchURLTool implements IFetchURLTool {
   declare readonly _serviceBrand: undefined;
@@ -20,7 +24,10 @@ export class FetchURLTool implements IFetchURLTool {
   readonly description: string = DESCRIPTION;
   readonly parameters: Record<string, unknown> = toInputJsonSchema(FetchURLInputSchema);
 
-  constructor(@IWebFetchService private readonly webFetch: IWebFetchService) {}
+  constructor(
+    @IWebFetchService private readonly webFetch: IWebFetchService,
+    @IAgentTaskOutputService private readonly taskOutputs: IAgentTaskOutputService,
+  ) {}
 
   prepare({ args }: ToolPrepareContext<FetchURLInput>): ToolPreparation<AgentToolPrepared> {
     const preview = args.url.length > 50 ? `${args.url.slice(0, 50)}…` : args.url;
@@ -28,6 +35,7 @@ export class FetchURLTool implements IFetchURLTool {
       type: 'execute',
       prepared: {
         accesses: ToolAccesses.none(),
+        concurrencySafe: true,
         description: `Fetching: ${preview}`,
         display: { kind: 'url_fetch', url: args.url },
         approvalRule: literalRulePattern(this.name, args.url),
@@ -69,13 +77,37 @@ export class FetchURLTool implements IFetchURLTool {
         );
       }
       if (signal.aborted) throw error;
-      const msg = error instanceof Error ? error.message : String(error);
       if (error instanceof HttpFetchError) {
-        return failedToolReturn(`Failed to fetch URL. Status: ${String(error.status)}. ${msg}`);
+        return failedToolReturn(`Failed to fetch URL: ${error.message}${await this.errorOutputPathSuffix(error)}`);
       }
-      return failedToolReturn(`Failed to fetch URL due to network error: ${args.url}. ${msg}`);
+      const msg = errorMessageWithCauses(error);
+      return failedToolReturn(`Failed to fetch URL: ${args.url}. ${msg}`);
     } finally {
       deadline.clear();
     }
   }
+
+  private async errorOutputPathSuffix(error: HttpFetchError): Promise<string> {
+    if (error.rawErrorBody === undefined) return '';
+    const outputPath = await preserveInTaskOutputs(this.taskOutputs, this.name)(error.rawErrorBody.text);
+    if (outputPath === undefined) return '';
+    return `\noutput_path: ${outputPath}\nnext_step: Use Read with output_path to page through the saved error response, or Grep to search it.`;
+  }
+}
+
+function errorMessageWithCauses(error: unknown): string {
+  if (error instanceof Error && error.cause === undefined) return error.message.slice(0, MAX_CAUSE_MESSAGE_CHARS);
+  const messages: string[] = [];
+  const seen = new Set<unknown>();
+  let current = error;
+  for (let depth = 0; depth < 3 && current !== undefined && !seen.has(current); depth += 1) {
+    seen.add(current);
+    const message = current instanceof Error ? current.message : toErrorMessage(current);
+    if (message.length > 0 && !messages.some((existing) => existing.includes(message))) {
+      messages.push(message);
+    }
+    current = current instanceof Error ? current.cause : undefined;
+  }
+  if (messages.length <= 1) return messages[0]?.slice(0, MAX_CAUSE_MESSAGE_CHARS) ?? '';
+  return `${messages[0]} (cause: ${messages.slice(1).join(' -> ')})`.slice(0, MAX_CAUSE_MESSAGE_CHARS);
 }

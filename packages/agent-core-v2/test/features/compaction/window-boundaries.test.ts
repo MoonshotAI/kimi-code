@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 
-import type { ProfileModelContext } from '#/agent/profile/profile';
+import type { ProfileModelContext } from '#/features/agentProfile/agent/profile';
 import { RuntimeCompactionStrategy } from '#/features/compaction/strategy';
 
 const windows = [
@@ -9,21 +9,19 @@ const windows = [
 ];
 
 for (const percent of [50, 70, 85, 90, 99]) {
-  it(`recomputes both compaction boundaries as the effective input window changes at ${percent}%`, () => {
+  it(`recomputes the compaction threshold as the effective input window changes at ${percent}%`, () => {
     let context: ProfileModelContext;
     const strategy = new RuntimeCompactionStrategy(() => context);
     for (const size of windows) {
       for (const reserve of [0, 2_048, 50_000, size - 1, size, size + 1]) {
         for (const model of [{ maxContextSize: size }, { maxContextSize: size * 2, maxInputSize: size }]) {
           context = { model, compactionTriggerRatio: percent / 100, reservedContextSize: reserve } as ProfileModelContext;
-          const at = (ratio: number) => Math.min(Math.ceil(size * ratio / 100), reserve < size ? size - reserve : size);
-          const trigger = at(percent);
-          const block = at(Math.max(85, percent));
+          const trigger = Math.min(Math.ceil(size * percent / 100), reserve < size ? size - reserve : size);
+          expect(strategy.checkAfterStep).toBe(percent < 85);
           const near = (n: number) => [n - 1, n, n + 1];
-          const probes = [...new Set([0, ...near(trigger), ...near(block), size, size + 1])];
-          const label = JSON.stringify({ model, percent, reserve, trigger, block });
+          const probes = [...new Set([0, ...near(trigger), size, size + 1])];
+          const label = JSON.stringify({ model, percent, reserve, trigger });
           expect(probes.map(used => strategy.shouldCompact(used)), label).toEqual(probes.map(used => used >= trigger));
-          expect(probes.map(used => strategy.shouldBlock(used)), label).toEqual(probes.map(used => used >= block));
           const budgets = [0, Math.floor(size / 2), size - 1, size, size + 1].map(overhead => strategy.postCompactionMessageBudget(overhead));
           expect(budgets, label).toEqual(budgets.toSorted((left, right) => right - left));
           expect(budgets.slice(-2), label).toEqual([0, 0]);

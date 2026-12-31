@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createApp, h, nextTick, ref, type App } from 'vue';
+import { createApp, h, KeepAlive, nextTick, ref, type App } from 'vue';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { IconResolverKey } from '../../../src/renderer/ui';
 import type { GitStatusEntry, KimiWebApi } from '../../../src/renderer/core/api';
 import { PANEL_QUOTE_CONTAINER, selectionQuoteAnchor } from '../../../src/renderer/client/lib/quoteSelection';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
-import { changesStore } from '../../../src/renderer/client/stores/changes';
+import { changesStore, changesViewKey } from '../../../src/renderer/client/stores/changes';
 import { clientPinia } from '../../../src/renderer/client/stores/pinia';
 vi.mock('../../../src/renderer/markdown', () => ({
   Markdown: { template: '<div />' },
@@ -16,6 +16,7 @@ vi.mock('../../../src/renderer/markdown', () => ({
 import ChangesPanel from '../../../src/renderer/features/changes/ChangesPanel.vue';
 import FilePreview from '../../../src/renderer/features/FilePreview.vue';
 import HighlightedCode from '../../../src/renderer/features/HighlightedCode.vue';
+import InspectorHttpDetail from '../../../src/renderer/features/panel/InspectorHttpDetail.vue';
 import {
   resetShikiHighlighter,
 } from '../../../src/renderer/features/lib/shikiHighlighter';
@@ -101,7 +102,11 @@ afterEach(async () => {
   resetShikiHighlighter();
   document.documentElement.dataset['colorScheme'] = 'light';
   document.documentElement.dataset['fontScale'] = 'medium';
+  document.documentElement.style.removeProperty('--user-font-mono');
+  document.documentElement.style.removeProperty('--user-code-size');
+  document.documentElement.style.removeProperty('--duration-base');
   await Promise.resolve();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -595,6 +600,9 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
 
       expect(copyEvent.defaultPrevented).toBe(true);
       expect(writes).toHaveLength(1);
+      const lines = writes[0]!.split('\n');
+      expect(lines[0]).toBe(pinnedStart.textContent);
+      expect(lines.at(-1)).toBe(farEnd.textContent);
       expect(writes[0]!).toContain('old_0_b');
       expect(writes[0]!).toContain('new_15_b');
       expect(writes[0]!).toContain('new_20_b');
@@ -661,6 +669,9 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
 
       expect(copyEvent.defaultPrevented).toBe(true);
       expect(writes).toHaveLength(1);
+      const lines = writes[0]!.split('\n');
+      expect(lines[0]).toBe(pinnedStart!.textContent);
+      expect(lines.at(-1)).toBe(endCode!.textContent);
       expect(writes[0]!).toContain('src_mod_01_ts');
       expect(writes[0]!).toContain('src_mod_03_ts');
       expect(writes[0]!).toContain('src_mod_04_ts');
@@ -744,6 +755,768 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
       expect(hdrWrites).toHaveLength(1);
       expect(hdrWrites[0]!).toContain('new_src_mod_01_ts_10');
       expect(hdrWrites[0]!).not.toContain('new_src_mod_01_ts_20');
+      sel.removeAllRanges();
+    } finally {
+      restoreGeometry();
+    }
+  });
+
+  it('keeps expanded card rendered during WAAPI bodySlide at t=0 and re-measures cards after expand/collapse finishes', async () => {
+    setupMultiFileRepo(3, 220);
+    document.documentElement.style.setProperty('--duration-base', '150ms');
+    const runningAnims = new Map<Element, { phase: 'enter' | 'leave'; finish: () => void; cancel: () => void }>();
+    const origAnimate = Element.prototype.animate;
+    Element.prototype.animate = function (this: Element, keyframes: Keyframe[] | PropertyIndexedKeyframes | null) {
+      const firstFrame = Array.isArray(keyframes) ? (keyframes[0] as Keyframe | undefined) : undefined;
+      const phase: 'enter' | 'leave' = firstFrame?.height === '0px' ? 'enter' : 'leave';
+      const listeners = new Map<string, Set<EventListener>>();
+      const emit = (type: string) => {
+        for (const fn of listeners.get(type) ?? []) fn(new Event(type));
+      };
+      const anim = {
+        effect: { getComputedTiming: () => ({ progress: 0 }) },
+        addEventListener: (type: string, fn: EventListener) => {
+          let set = listeners.get(type);
+          if (!set) {
+            set = new Set();
+            listeners.set(type, set);
+          }
+          set.add(fn);
+        },
+        cancel: () => {
+          runningAnims.delete(this);
+          emit('cancel');
+        },
+      } as unknown as Animation;
+      runningAnims.set(this, {
+        phase,
+        finish: () => {
+          runningAnims.delete(this);
+          emit('finish');
+        },
+        cancel: () => anim.cancel(),
+      });
+      return anim;
+    };
+
+    let simulateZeroScrollHeight = false;
+    const origClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
+    const origScrollHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight');
+    const origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList.contains('cp-list') ? 600 : 0;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.classList.contains('cfc-body')) return simulateZeroScrollHeight ? 0 : 4760;
+        return 0;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList.contains('cfc-body') ? 4760 : 40;
+      },
+    });
+    const bodyHeightOf = (el: HTMLElement | null): number => {
+      if (!el) return 0;
+      return runningAnims.get(el)?.phase === 'enter' ? 0 : 4760;
+    };
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const list = this.classList.contains('cp-list') ? this : this.closest<HTMLElement>('.cp-list');
+      if (this.classList.contains('cp-list')) {
+        return { top: 0, bottom: 600, left: 0, right: 900, width: 900, height: 600, x: 0, y: 0, toJSON: () => {} };
+      }
+      if (list && (this.classList.contains('cfc') || this.classList.contains('cfc-body'))) {
+        const cards = [...list.querySelectorAll<HTMLElement>('.cfc[data-path]')];
+        const card = this.classList.contains('cfc') ? this : this.closest<HTMLElement>('.cfc[data-path]')!;
+        const idx = cards.indexOf(card);
+        let top = 12 - list.scrollTop;
+        for (let i = 0; i < idx; i++) {
+          const prevBodyH = bodyHeightOf(cards[i]!.querySelector<HTMLElement>('.cfc-body'));
+          top += 40 + prevBodyH + 12;
+        }
+        const bodyH = bodyHeightOf(card.querySelector<HTMLElement>('.cfc-body'));
+        if (this.classList.contains('cfc')) {
+          return { top, bottom: top + 40 + bodyH, left: 0, right: 900, width: 900, height: 40 + bodyH, x: 0, y: top, toJSON: () => {} };
+        }
+        return { top: top + 40, bottom: top + 40 + bodyH, left: 0, right: 900, width: 900, height: bodyH, x: 0, y: top + 40, toJSON: () => {} };
+      }
+      return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => {} };
+    });
+
+    try {
+      const viewKey = changesViewKey('s1', '/repo');
+      changesStore().setFileCollapsed(viewKey, 'src/mod-02.ts', true);
+      host = document.createElement('div');
+      document.body.append(host);
+      app = createApp(ChangesPanel, { sessionId: 's1', cwd: '/repo', root: '/repo', roots: ['/repo'] });
+      app.use(createKimiI18n({ locale: 'en' }));
+      app.provide(IconResolverKey, (name) => () => h('svg', { 'data-icon': name }));
+      app.mount(host);
+      await flush(12);
+
+      const list = host.querySelector<HTMLElement>('.cp-list')!;
+      list.dispatchEvent(new Event('scroll'));
+      await flush(10);
+
+      const cards = [...host.querySelectorAll<HTMLElement>('.cfc[data-path]')];
+      expect(cards[0]!.querySelectorAll('.cdl-row').length).toBeGreaterThan(20);
+      expect(cards[2]!.querySelectorAll('.cdl-row')).toHaveLength(0);
+
+      cards[0]!.querySelector<HTMLButtonElement>('.cfc-tw')!.click();
+      await flush(8);
+      const card0Body = cards[0]!.querySelector<HTMLElement>('.cfc-body')!;
+      expect(runningAnims.get(card0Body)?.phase).toBe('leave');
+      expect(cards[2]!.querySelectorAll('.cdl-row')).toHaveLength(0);
+      runningAnims.get(card0Body)!.finish();
+      await flush(10);
+      expect(cards[2]!.querySelectorAll('.cdl-row').length).toBeGreaterThan(20);
+
+      cards[1]!.querySelector<HTMLButtonElement>('.cfc-tw')!.click();
+      await flush(10);
+      const card1Body = cards[1]!.querySelector<HTMLElement>('.cfc-body')!;
+      expect(runningAnims.get(card1Body)?.phase).toBe('enter');
+      expect(card1Body.getBoundingClientRect().height).toBe(0);
+      expect(cards[1]!.querySelectorAll('.cdl-row').length).toBeGreaterThan(20);
+      runningAnims.get(card1Body)!.finish();
+      await flush(10);
+      expect(cards[1]!.querySelectorAll('.cdl-row').length).toBeGreaterThan(20);
+
+      cards[1]!.querySelector<HTMLButtonElement>('.cfc-tw')!.click();
+      await flush(6);
+      const collapsingBody = cards[1]!.querySelector<HTMLElement>('.cfc-body')!;
+      expect(runningAnims.get(collapsingBody)?.phase).toBe('leave');
+      runningAnims.get(collapsingBody)!.finish();
+      await flush(8);
+
+      simulateZeroScrollHeight = true;
+      cards[1]!.querySelector<HTMLButtonElement>('.cfc-tw')!.click();
+      await flush(8);
+      const zeroBody = cards[1]!.querySelector<HTMLElement>('.cfc-body')!;
+      expect(runningAnims.get(zeroBody)?.phase).toBe('enter');
+      runningAnims.get(zeroBody)!.finish();
+      await flush(10);
+      expect(cards[1]!.querySelectorAll('.cdl-row').length).toBeGreaterThan(20);
+    } finally {
+      Element.prototype.animate = origAnimate;
+      rectSpy.mockRestore();
+      if (origClientHeight) Object.defineProperty(HTMLElement.prototype, 'clientHeight', origClientHeight);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'clientHeight');
+      if (origScrollHeight) Object.defineProperty(HTMLElement.prototype, 'scrollHeight', origScrollHeight);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollHeight');
+      if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'offsetHeight');
+    }
+  });
+
+  it('does not stack-overflow when scrollTop > 0 and DOM card rects are unmeasured (height 0)', async () => {
+    setupMultiFileRepo(2, 220);
+    const origClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList.contains('cp-list') ? 600 : 0;
+      },
+    });
+    let listRectHeight = 0;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('cp-list')) {
+        return { top: 0, bottom: listRectHeight, left: 0, right: 900, width: 900, height: listRectHeight, x: 0, y: 0, toJSON: () => {} };
+      }
+      return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => {} };
+    });
+
+    try {
+      changesStore().setScrollTop(changesViewKey('s1', '/repo'), 500);
+      host = document.createElement('div');
+      document.body.append(host);
+      app = createApp(ChangesPanel, { sessionId: 's1', cwd: '/repo', root: '/repo', roots: ['/repo'] });
+      app.use(createKimiI18n({ locale: 'en' }));
+      app.provide(IconResolverKey, (name) => () => h('svg', { 'data-icon': name }));
+      app.mount(host);
+      await flush(12);
+
+      const list = host.querySelector<HTMLElement>('.cp-list')!;
+      list.scrollTop = 500;
+      expect(() => list.dispatchEvent(new Event('scroll'))).not.toThrow();
+
+      listRectHeight = 600;
+      expect(() => list.dispatchEvent(new Event('scroll'))).not.toThrow();
+      changesStore().updatePrefs({ layout: 'split' });
+      await flush(8);
+      changesStore().updatePrefs({ layout: 'unified' });
+      await flush(8);
+
+      expect(host.querySelectorAll('.cdl-row').length).toBeGreaterThan(20);
+    } finally {
+      rectSpy.mockRestore();
+      if (origClientHeight) Object.defineProperty(HTMLElement.prototype, 'clientHeight', origClientHeight);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'clientHeight');
+    }
+  });
+
+  it('does not inject unselected mounted rows or phantom empty lines at gutter, zero-length, or opposite split-side boundaries', async () => {
+    const lineCount = 800;
+    const beforeLines = Array.from({ length: lineCount }, (_, i) => `const old_${i + 1} = ${i + 1};`);
+    const afterLines = Array.from({ length: lineCount }, (_, i) => `const new_${i + 1} = ${i + 1};`);
+    const diff = [
+      'diff --git a/src/boundary.ts b/src/boundary.ts',
+      '--- a/src/boundary.ts',
+      '+++ b/src/boundary.ts',
+      `@@ -1,${lineCount} +1,${lineCount} @@`,
+      ...beforeLines.map((l) => `-${l}`),
+      ...afterLines.map((l) => `+${l}`),
+    ].join('\n');
+    const status: GitStatusEntry = {
+      branch: 'main',
+      ahead: 0,
+      behind: 0,
+      entries: { 'src/boundary.ts': 'modified' },
+      additions: lineCount,
+      deletions: lineCount,
+      head: 'abc1234',
+      files: [{
+        path: 'src/boundary.ts',
+        indexStatus: 'modified',
+        worktreeStatus: 'modified',
+        uncommittedStats: { additions: lineCount, deletions: lineCount },
+      }],
+      commits: [],
+      refs: [],
+      defaultBranch: 'main',
+    };
+    initClientApi(createFakeKimiWebApi({
+      getGitStatus: vi.fn().mockResolvedValue(status),
+      getFileDiff: vi.fn().mockResolvedValue({ path: 'src/boundary.ts', diff, truncated: false }),
+      readFile: vi.fn().mockResolvedValue({ size: 100 }),
+    } as unknown as KimiWebApi));
+
+    const restoreGeometry = installVirtualGeometry(500, lineCount * 40 + 60);
+    try {
+      host = document.createElement('div');
+      document.body.append(host);
+      app = createApp(ChangesPanel, { sessionId: 's1', cwd: '/repo', root: '/repo', roots: ['/repo'] });
+      app.use(createKimiI18n({ locale: 'en' }));
+      app.provide(IconResolverKey, (name) => () => h('svg', { 'data-icon': name }));
+      app.mount(host);
+      await flush(12);
+
+      const list = host.querySelector<HTMLElement>('.cp-list')!;
+      list.dispatchEvent(new Event('scroll'));
+      await flush(10);
+
+      const startCode = host.querySelector<HTMLElement>('.cdl-row[data-row-index="5"] .cdl-code')!;
+      const sel = window.getSelection()!;
+      const pinRange = document.createRange();
+      pinRange.setStart(startCode, 0);
+      pinRange.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(pinRange);
+      document.dispatchEvent(new Event('selectionchange'));
+      await flush(6);
+
+      list.scrollTop = 12_000;
+      list.dispatchEvent(new Event('scroll'));
+      await flush(10);
+
+      const pinned5 = host.querySelector<HTMLElement>('.cdl-row[data-row-index="5"] .cdl-code')!;
+      const row600Gutter = host.querySelector<HTMLElement>('.cdl-row[data-row-index="600"] .cdl-gut')!;
+      const row600Code = host.querySelector<HTMLElement>('.cdl-row[data-row-index="600"] .cdl-code')!;
+      expect(pinned5).not.toBeNull();
+      expect(row600Gutter).not.toBeNull();
+
+      const gutterRange = document.createRange();
+      gutterRange.setStart(pinned5, 0);
+      gutterRange.setEnd(row600Gutter, row600Gutter.childNodes.length);
+      sel.removeAllRanges();
+      sel.addRange(gutterRange);
+
+      const gutterWrites: string[] = [];
+      const gutterCopy = new Event('copy', { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(gutterCopy, 'clipboardData', {
+        value: { setData: (_m: string, v: string) => gutterWrites.push(v) },
+      });
+      pinned5.dispatchEvent(gutterCopy);
+      expect(gutterCopy.defaultPrevented).toBe(true);
+      expect(gutterWrites[0]!).toContain('const old_6 = 6;');
+      expect(gutterWrites[0]!).toContain('const old_600 = 600;');
+      expect(gutterWrites[0]!).not.toContain('const old_601 = 601;');
+
+      const editableInRows = document.createElement('textarea');
+      editableInRows.value = 'comment draft';
+      host.querySelector('.cdl-rows')!.append(editableInRows);
+      const editableWrites: string[] = [];
+      const editableCopy = new Event('copy', { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(editableCopy, 'clipboardData', {
+        value: { setData: (_m: string, v: string) => editableWrites.push(v) },
+      });
+      editableInRows.dispatchEvent(editableCopy);
+      expect(editableCopy.defaultPrevented).toBe(false);
+      expect(editableWrites).toEqual([]);
+      editableInRows.remove();
+
+      const zeroBoundaryRange = document.createRange();
+      zeroBoundaryRange.setStart(pinned5, pinned5.childNodes.length);
+      zeroBoundaryRange.setEnd(row600Code, 0);
+      sel.removeAllRanges();
+      sel.addRange(zeroBoundaryRange);
+
+      const zeroWrites: string[] = [];
+      const zeroCopy = new Event('copy', { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(zeroCopy, 'clipboardData', {
+        value: { setData: (_m: string, v: string) => zeroWrites.push(v) },
+      });
+      pinned5.dispatchEvent(zeroCopy);
+      expect(zeroCopy.defaultPrevented).toBe(true);
+      const zeroLines = zeroWrites[0]!.split('\n');
+      expect(zeroLines[0]).toBe('const old_7 = 7;');
+      expect(zeroLines.at(-1)).toBe('const old_600 = 600;');
+
+      changesStore().updatePrefs({ layout: 'split' });
+      await flush(10);
+      list.scrollTop = 0;
+      list.dispatchEvent(new Event('scroll'));
+      await flush(10);
+      list.dataset.selectSide = 'new';
+
+      const splitStart = host.querySelector<HTMLElement>('.cdl-srow[data-row-index="5"] .cdl-code:not(.cdl-left)')!;
+      const splitPin = document.createRange();
+      splitPin.setStart(splitStart, 0);
+      splitPin.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(splitPin);
+      document.dispatchEvent(new Event('selectionchange'));
+      await flush(6);
+
+      list.scrollTop = 12_000;
+      list.dispatchEvent(new Event('scroll'));
+      await flush(10);
+
+      const pinnedSplit5 = host.querySelector<HTMLElement>('.cdl-srow[data-row-index="5"] .cdl-code:not(.cdl-left)')!;
+      const row600Left = host.querySelector<HTMLElement>('.cdl-srow[data-row-index="600"] .cdl-code.cdl-left')!;
+      const oppSideRange = document.createRange();
+      oppSideRange.setStart(pinnedSplit5, 0);
+      oppSideRange.setEnd(row600Left, row600Left.childNodes.length);
+      sel.removeAllRanges();
+      sel.addRange(oppSideRange);
+
+      const splitWrites: string[] = [];
+      const splitCopy = new Event('copy', { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(splitCopy, 'clipboardData', {
+        value: { setData: (_m: string, v: string) => splitWrites.push(v) },
+      });
+      pinnedSplit5.dispatchEvent(splitCopy);
+      expect(splitCopy.defaultPrevented).toBe(true);
+      expect(splitWrites[0]!).toContain('const new_6 = 6;');
+      expect(splitWrites[0]!).toContain('const new_600 = 600;');
+      expect(splitWrites[0]!).not.toContain('const new_601 = 601;');
+      sel.removeAllRanges();
+    } finally {
+      restoreGeometry();
+    }
+  });
+
+  it('does not copy entire file diffs when selecting .cfc-stale or .cfc-placeholder notices in single-card or cross-card ranges', async () => {
+    const files = setupMultiFileRepo(2, 220);
+    const restoreGeometry = installVirtualGeometry(5000, 4800);
+    try {
+      host = document.createElement('div');
+      document.body.append(host);
+      app = createApp(ChangesPanel, { sessionId: 's1', cwd: '/repo', root: '/repo', roots: ['/repo'] });
+      app.use(createKimiI18n({ locale: 'en' }));
+      app.provide(IconResolverKey, (name) => () => h('svg', { 'data-icon': name }));
+      app.mount(host);
+      await flush(12);
+
+      const store = changesStore();
+      const vk = changesViewKey('s1', '/repo');
+      const k0 = store.diffCacheKey(vk, 'uncommitted', files[0]!.path);
+      const k1 = store.diffCacheKey(vk, 'uncommitted', files[1]!.path);
+      store.diffOf(k0)!.error = 'stale refresh error';
+      store.diffOf(k0)!.truncated = true;
+      store.diffOf(k1)!.error = 'card 1 stale error';
+      await flush(10);
+
+      const list = host.querySelector<HTMLElement>('.cp-list')!;
+      list.dispatchEvent(new Event('scroll'));
+      await flush(10);
+
+      const cards = [...host.querySelectorAll<HTMLElement>('.cfc[data-path]')];
+      const card0Stale = cards[0]!.querySelector<HTMLElement>('.cfc-stale span')!;
+      const card0Trunc = cards[0]!.querySelector<HTMLElement>('.cfc-placeholder')!;
+      const card0Row0 = cards[0]!.querySelector<HTMLElement>('.cdl-row[data-row-index="0"] .cdl-code')!;
+      const card1Stale = cards[1]!.querySelector<HTMLElement>('.cfc-stale span')!;
+      const card1Row1 = cards[1]!.querySelector<HTMLElement>('.cdl-row[data-row-index="1"] .cdl-code')!;
+      expect(card0Stale).not.toBeNull();
+      expect(card0Trunc).not.toBeNull();
+      expect(card1Stale).not.toBeNull();
+
+      const sel = window.getSelection()!;
+      const runCopy = (target: Element): { prevented: boolean; plain: string | null } => {
+        let plain: string | null = null;
+        const ev = new Event('copy', { bubbles: true, cancelable: true }) as ClipboardEvent;
+        Object.defineProperty(ev, 'clipboardData', {
+          value: { setData: (_m: string, v: string) => { plain = v; } },
+        });
+        target.dispatchEvent(ev);
+        return { prevented: ev.defaultPrevented, plain };
+      };
+
+      const staleOnly = document.createRange();
+      staleOnly.selectNodeContents(card0Stale);
+      sel.removeAllRanges();
+      sel.addRange(staleOnly);
+      expect(runCopy(card0Stale)).toEqual({ prevented: false, plain: null });
+
+      const truncOnly = document.createRange();
+      truncOnly.selectNodeContents(card0Trunc);
+      sel.removeAllRanges();
+      sel.addRange(truncOnly);
+      expect(runCopy(card0Trunc)).toEqual({ prevented: false, plain: null });
+
+      const truncToCard1 = document.createRange();
+      truncToCard1.setStart(card0Trunc, 0);
+      truncToCard1.setEnd(card1Row1, card1Row1.childNodes.length);
+      sel.removeAllRanges();
+      sel.addRange(truncToCard1);
+      const crossFromTrunc = runCopy(card0Trunc);
+      expect(crossFromTrunc.prevented).toBe(true);
+      expect(crossFromTrunc.plain).toContain('src_mod_02_ts');
+      expect(crossFromTrunc.plain).not.toContain('src_mod_01_ts');
+
+      const card0ToStale = document.createRange();
+      card0ToStale.setStart(card0Row0, 0);
+      card0ToStale.setEnd(card1Stale, card1Stale.childNodes.length);
+      sel.removeAllRanges();
+      sel.addRange(card0ToStale);
+      const crossToStale = runCopy(card0Row0);
+      expect(crossToStale.prevented).toBe(true);
+      expect(crossToStale.plain).toContain('src_mod_01_ts');
+      expect(crossToStale.plain).not.toContain('src_mod_02_ts');
+
+      const truncToStale = document.createRange();
+      truncToStale.setStart(card0Trunc, 0);
+      truncToStale.setEnd(card1Stale, card1Stale.childNodes.length);
+      sel.removeAllRanges();
+      sel.addRange(truncToStale);
+      expect(runCopy(card0Trunc)).toEqual({ prevented: false, plain: null });
+      sel.removeAllRanges();
+    } finally {
+      restoreGeometry();
+    }
+  });
+
+  it('reconstructs unloaded leading rows when selection starts in .cfc-hh for both same-hunk and cross-hunk copies', async () => {
+    const hunk0Lines = Array.from({ length: 300 }, (_, i) => `+const h0_line_${i + 1} = ${i + 1};`);
+    const hunk1Lines = Array.from({ length: 12 }, (_, i) => `+const h1_line_${i + 1} = ${i + 1};`);
+    const diff = [
+      'diff --git a/src/header-start.ts b/src/header-start.ts',
+      '--- a/src/header-start.ts',
+      '+++ b/src/header-start.ts',
+      '@@ -20,3 +20,303 @@',
+      ' const h0_ctx_0 = 0;',
+      ...hunk0Lines,
+      ' const h0_ctx_end_1 = 1;',
+      ' const h0_ctx_end_2 = 2;',
+      '@@ -400,2 +700,14 @@',
+      ' const h1_ctx_0 = 0;',
+      ...hunk1Lines,
+      ' const h1_ctx_end = 1;',
+    ].join('\n');
+    const status: GitStatusEntry = {
+      branch: 'main',
+      ahead: 0,
+      behind: 0,
+      entries: { 'src/header-start.ts': 'modified' },
+      additions: 312,
+      deletions: 0,
+      head: 'abc1234',
+      files: [{
+        path: 'src/header-start.ts',
+        indexStatus: 'modified',
+        worktreeStatus: 'modified',
+        uncommittedStats: { additions: 312, deletions: 0 },
+      }],
+      commits: [],
+      refs: [],
+      defaultBranch: 'main',
+    };
+    initClientApi(createFakeKimiWebApi({
+      getGitStatus: vi.fn().mockResolvedValue(status),
+      getFileDiff: vi.fn().mockResolvedValue({ path: 'src/header-start.ts', diff, truncated: false }),
+      readFile: vi.fn().mockResolvedValue({ size: 100 }),
+    } as unknown as KimiWebApi));
+
+    const restoreGeometry = installVirtualGeometry(400, 6600);
+    try {
+      host = document.createElement('div');
+      document.body.append(host);
+      app = createApp(ChangesPanel, { sessionId: 's1', cwd: '/repo', root: '/repo', roots: ['/repo'] });
+      app.use(createKimiI18n({ locale: 'en' }));
+      app.provide(IconResolverKey, (name) => () => h('svg', { 'data-icon': name }));
+      app.mount(host);
+      await flush(12);
+
+      const list = host.querySelector<HTMLElement>('.cp-list')!;
+      list.scrollTop = 5800;
+      list.dispatchEvent(new Event('scroll'));
+      await flush(10);
+
+      const hunks = [...host.querySelectorAll<HTMLElement>('.cfc-hunk[data-hunk-id]')];
+      expect(hunks.length).toBeGreaterThanOrEqual(2);
+      const hunk0 = hunks[0]!;
+      const hunk1 = hunks[1]!;
+      const hunk0Header = hunk0.querySelector<HTMLElement>('.cfc-hh')!;
+      expect(hunk0Header).not.toBeNull();
+      expect(hunk0.querySelector('.cdl-row[data-row-index="0"]')).toBeNull();
+
+      const mountedRowInHunk0 = hunk0.querySelector<HTMLElement>('.cdl-row[data-row-index] .cdl-code')!;
+      const sel = window.getSelection()!;
+      const runCopy = (target: Element): { prevented: boolean; plain: string | null } => {
+        let plain: string | null = null;
+        const ev = new Event('copy', { bubbles: true, cancelable: true }) as ClipboardEvent;
+        Object.defineProperty(ev, 'clipboardData', {
+          value: { setData: (_m: string, v: string) => { plain = v; } },
+        });
+        target.dispatchEvent(ev);
+        return { prevented: ev.defaultPrevented, plain };
+      };
+
+      const headerOnly = document.createRange();
+      headerOnly.selectNodeContents(hunk0Header);
+      sel.removeAllRanges();
+      sel.addRange(headerOnly);
+      expect(runCopy(hunk0Header)).toEqual({ prevented: false, plain: null });
+
+      const sameHunkRange = document.createRange();
+      sameHunkRange.setStart(hunk0Header, 0);
+      sameHunkRange.setEnd(mountedRowInHunk0, mountedRowInHunk0.childNodes.length);
+      sel.removeAllRanges();
+      sel.addRange(sameHunkRange);
+      const sameHunkCopy = runCopy(hunk0Header);
+      expect(sameHunkCopy.prevented).toBe(true);
+      expect(sameHunkCopy.plain).toContain('const h0_ctx_0 = 0;');
+      expect(sameHunkCopy.plain).toContain('const h0_line_1 = 1;');
+
+      const hunk1Row2 = hunk1.querySelector<HTMLElement>('.cdl-row[data-row-index="2"] .cdl-code')!;
+      const crossHunkRange = document.createRange();
+      crossHunkRange.setStart(hunk0Header, 0);
+      crossHunkRange.setEnd(hunk1Row2, hunk1Row2.childNodes.length);
+      sel.removeAllRanges();
+      sel.addRange(crossHunkRange);
+      const crossHunkCopy = runCopy(hunk0Header);
+      expect(crossHunkCopy.prevented).toBe(true);
+      expect(crossHunkCopy.plain).toContain('const h0_ctx_0 = 0;');
+      expect(crossHunkCopy.plain).toContain('const h0_line_1 = 1;');
+      expect(crossHunkCopy.plain).toContain('const h1_line_2 = 2;');
+
+      const editableInRows = document.createElement('textarea');
+      editableInRows.value = 'draft comment text';
+      hunk0.querySelector('.cdl-rows')!.append(editableInRows);
+      expect(runCopy(editableInRows)).toEqual({ prevented: false, plain: null });
+      editableInRows.remove();
+
+      sel.removeAllRanges();
+    } finally {
+      restoreGeometry();
+    }
+  });
+
+  it('does not create fake horizontal scrollbars when narrowing a virtualized split diff', async () => {
+    const lineCount = 300;
+    const diff = [
+      'diff --git a/src/split-scroll.ts b/src/split-scroll.ts',
+      '--- a/src/split-scroll.ts',
+      '+++ b/src/split-scroll.ts',
+      `@@ -1,${lineCount} +1,${lineCount} @@`,
+      ...Array.from({ length: lineCount }, (_, i) => `-const old_s_${i + 1} = ${i + 1};`),
+      ...Array.from({ length: lineCount }, (_, i) => `+const new_s_${i + 1} = ${i + 1};`),
+    ].join('\n');
+    const status: GitStatusEntry = {
+      branch: 'main',
+      ahead: 0,
+      behind: 0,
+      entries: { 'src/split-scroll.ts': 'modified' },
+      additions: lineCount,
+      deletions: lineCount,
+      head: 'abc1234',
+      files: [{
+        path: 'src/split-scroll.ts',
+        indexStatus: 'modified',
+        worktreeStatus: 'modified',
+        uncommittedStats: { additions: lineCount, deletions: lineCount },
+      }],
+      commits: [],
+      refs: [],
+      defaultBranch: 'main',
+    };
+    initClientApi(createFakeKimiWebApi({
+      getGitStatus: vi.fn().mockResolvedValue(status),
+      getFileDiff: vi.fn().mockResolvedValue({ path: 'src/split-scroll.ts', diff, truncated: false }),
+      readFile: vi.fn().mockResolvedValue({ size: 100 }),
+    } as unknown as KimiWebApi));
+    changesStore().updatePrefs({ layout: 'split', wrap: false });
+
+    const resizeCallbacks: Array<(entries: ResizeObserverEntry[]) => void> = [];
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(cb: (entries: ResizeObserverEntry[]) => void) { resizeCallbacks.push(cb); }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    });
+    const notifyResize = () => {
+      const entries = [{ contentRect: { height: 500, width: 900 } } as ResizeObserverEntry];
+      for (const cb of resizeCallbacks) cb(entries);
+    };
+
+    let sideClientWidth = 500;
+    let overflowingRowIndex = -1;
+    const origClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+    const origScrollWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth');
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList.contains('cdl-code') ? sideClientWidth : 900;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, 'scrollWidth', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (!this.classList.contains('cdl-code')) return 0;
+        const row = this.closest<HTMLElement>('[data-row-index]');
+        const idx = row ? Number(row.dataset.rowIndex) : -1;
+        return idx === overflowingRowIndex ? 720 : sideClientWidth;
+      },
+    });
+
+    const restoreGeometry = installVirtualGeometry(500, 6200);
+    try {
+      host = document.createElement('div');
+      document.body.append(host);
+      app = createApp(ChangesPanel, { sessionId: 's1', cwd: '/repo', root: '/repo', roots: ['/repo'] });
+      app.use(createKimiI18n({ locale: 'en' }));
+      app.provide(IconResolverKey, (name) => () => h('svg', { 'data-icon': name }));
+      app.mount(host);
+      await flush(12);
+
+      const list = host.querySelector<HTMLElement>('.cp-list')!;
+      list.dispatchEvent(new Event('scroll'));
+      await flush(10);
+      expect(host.querySelector('.cdl-hscrolls')).toBeNull();
+
+      sideClientWidth = 350;
+      notifyResize();
+      await flush(8);
+      expect(host.querySelector('.cdl-hscrolls')).toBeNull();
+
+      overflowingRowIndex = 2;
+      notifyResize();
+      await flush(8);
+      expect(host.querySelector('.cdl-hscrolls')).not.toBeNull();
+
+      list.scrollTop = 4000;
+      list.dispatchEvent(new Event('scroll'));
+      await flush(10);
+      expect(host.querySelector('.cdl-srow[data-row-index="2"]')).toBeNull();
+      expect(host.querySelector('.cdl-hscrolls')).not.toBeNull();
+
+      sideClientWidth = 800;
+      notifyResize();
+      await flush(8);
+      expect(host.querySelector('.cdl-hscrolls')).toBeNull();
+    } finally {
+      restoreGeometry();
+      if (origClientWidth) Object.defineProperty(HTMLElement.prototype, 'clientWidth', origClientWidth);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
+      if (origScrollWidth) Object.defineProperty(HTMLElement.prototype, 'scrollWidth', origScrollWidth);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollWidth');
+    }
+  });
+
+  it('pins a collapsed caret row and hunk across >800px scroll so Click -> Scroll -> Shift+Click works in ChangesPanel', async () => {
+    const hunkCount = 40;
+    const patchLines: string[] = [
+      'diff --git a/src/click-pin.ts b/src/click-pin.ts',
+      '--- a/src/click-pin.ts',
+      '+++ b/src/click-pin.ts',
+    ];
+    for (let hIdx = 0; hIdx < hunkCount; hIdx++) {
+      const startLine = hIdx * 100 + 1;
+      patchLines.push(`@@ -${startLine},6 +${startLine},6 @@`);
+      patchLines.push(` ctx_${hIdx}_a`);
+      patchLines.push(`-old_${hIdx}_b`);
+      patchLines.push(`+new_${hIdx}_b`);
+      patchLines.push(` ctx_${hIdx}_c`);
+      patchLines.push(` ctx_${hIdx}_d`);
+      patchLines.push(` ctx_${hIdx}_e`);
+    }
+    const status: GitStatusEntry = {
+      branch: 'main',
+      ahead: 0,
+      behind: 0,
+      entries: { 'src/click-pin.ts': 'modified' },
+      additions: hunkCount,
+      deletions: hunkCount,
+      head: 'abc1234',
+      files: [{
+        path: 'src/click-pin.ts',
+        indexStatus: 'modified',
+        worktreeStatus: 'modified',
+        uncommittedStats: { additions: hunkCount, deletions: hunkCount },
+      }],
+      commits: [],
+      refs: [],
+      defaultBranch: 'main',
+    };
+    initClientApi(createFakeKimiWebApi({
+      getGitStatus: vi.fn().mockResolvedValue(status),
+      getFileDiff: vi.fn().mockResolvedValue({ path: 'src/click-pin.ts', diff: patchLines.join('\n'), truncated: false }),
+      readFile: vi.fn().mockResolvedValue({ size: 100 }),
+    } as unknown as KimiWebApi));
+
+    const restoreGeometry = installVirtualGeometry(400, hunkCount * 160 + 60);
+    try {
+      host = document.createElement('div');
+      document.body.append(host);
+      app = createApp(ChangesPanel, { sessionId: 's1', cwd: '/repo', root: '/repo', roots: ['/repo'] });
+      app.use(createKimiI18n({ locale: 'en' }));
+      app.provide(IconResolverKey, (name) => () => h('svg', { 'data-icon': name }));
+      app.mount(host);
+      await flush(12);
+
+      const list = host.querySelector<HTMLElement>('.cp-list')!;
+      list.dispatchEvent(new Event('scroll'));
+      await flush(10);
+
+      const hunk0 = host.querySelector<HTMLElement>('.cfc-hunk[data-hunk-id]')!;
+      const hunk0Id = hunk0.dataset.hunkId!;
+      const clickTarget = hunk0.querySelector<HTMLElement>('.cdl-row[data-row-index="1"] .cdl-code')!;
+      const sel = window.getSelection()!;
+      const caret = document.createRange();
+      caret.setStart(clickTarget, 0);
+      caret.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(caret);
+      expect(sel.isCollapsed).toBe(true);
+      document.dispatchEvent(new Event('selectionchange'));
+      await flush(6);
+
+      list.scrollTop = 5500;
+      list.dispatchEvent(new Event('scroll'));
+      await flush(10);
+
+      const pinnedHunk0 = [...host.querySelectorAll<HTMLElement>('.cfc-hunk[data-hunk-id]')].find(
+        (el) => el.dataset.hunkId === hunk0Id,
+      );
+      expect(pinnedHunk0).toBeDefined();
+      const pinnedRow = pinnedHunk0!.querySelector<HTMLElement>('.cdl-row[data-row-index="1"] .cdl-code');
+      expect(pinnedRow).not.toBeNull();
+      expect(pinnedHunk0!.querySelectorAll('.cdl-row')).toHaveLength(1);
       sel.removeAllRanges();
     } finally {
       restoreGeometry();
@@ -1161,5 +1934,273 @@ describe('HighlightedCode virtualization, scrollToLine, copy, selection, font-sc
     await nextTick();
     expect(host.querySelector('.hl-code')!.textContent).toContain('"fresh": 2');
     expect(host.querySelector('.hl-code')!.textContent).not.toContain('"old": 1');
+  });
+
+  it('pins a collapsed caret row across >800px scroll so Click -> Scroll -> Shift+Click works in HighlightedCode', async () => {
+    const lineCount = 1200;
+    const rawLines = Array.from({ length: lineCount }, (_, i) => `const click_row_${i + 1} = ${i + 1};`);
+    host = document.createElement('div');
+    const scroller = document.createElement('div');
+    scroller.style.overflowY = 'auto';
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 400 });
+    vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue({
+      top: 0, bottom: 400, left: 0, right: 800, width: 800, height: 400, x: 0, y: 0, toJSON: () => {},
+    });
+    host.append(scroller);
+    document.body.append(host);
+
+    app = createApp({
+      render: () => h(HighlightedCode, {
+        code: rawLines.join('\n'),
+        path: 'src/click.ts',
+        framed: false,
+        virtualize: true,
+      }),
+    });
+    app.mount(scroller);
+
+    const hlRoot = scroller.querySelector<HTMLElement>('.hl-code')!;
+    vi.spyOn(hlRoot, 'getBoundingClientRect').mockImplementation(() => ({
+      top: -scroller.scrollTop, bottom: lineCount * 20 - scroller.scrollTop, left: 0, right: 800, width: 800, height: lineCount * 20, x: 0, y: -scroller.scrollTop, toJSON: () => {},
+    }));
+    scroller.dispatchEvent(new Event('scroll'));
+    await flush(10);
+
+    const row5Text = scroller.querySelector<HTMLElement>('.hl-row[data-row-index="5"] .hl-text')!;
+    const sel = window.getSelection()!;
+    const caret = document.createRange();
+    caret.setStart(row5Text, 0);
+    caret.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(caret);
+    expect(sel.isCollapsed).toBe(true);
+    document.dispatchEvent(new Event('selectionchange'));
+    await flush(6);
+
+    scroller.scrollTop = 12_000;
+    scroller.dispatchEvent(new Event('scroll'));
+    await flush(10);
+
+    const pinnedRow5 = scroller.querySelector<HTMLElement>('.hl-row[data-row-index="5"] .hl-text');
+    const row600 = scroller.querySelector<HTMLElement>('.hl-row[data-row-index="600"] .hl-text');
+    expect(pinnedRow5).not.toBeNull();
+    expect(scroller.querySelector('.hl-row[data-row-index="10"]')).toBeNull();
+    expect(row600).not.toBeNull();
+
+    const extended = document.createRange();
+    extended.setStart(pinnedRow5!, 0);
+    extended.setEnd(row600!, row600!.childNodes.length);
+    sel.removeAllRanges();
+    sel.addRange(extended);
+    const copied = new Map<string, string>();
+    const copyEvent = new Event('copy', { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(copyEvent, 'clipboardData', {
+      value: { setData: (m: string, v: string) => copied.set(m, v) },
+    });
+    hlRoot.dispatchEvent(copyEvent);
+    expect(copyEvent.defaultPrevented).toBe(true);
+    expect(copied.get('text/plain')).toBe(rawLines.slice(5, 601).join('\n'));
+    sel.removeAllRanges();
+  });
+
+  it('binds .http-body instead of unconstrained .http-code when virtualizing InspectorHttpDetail JSON', async () => {
+    const payload = Object.fromEntries(Array.from({ length: 400 }, (_, i) => [`field_${i}`, `value_${i}`]));
+    const origClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
+    const origScrollHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight');
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.classList.contains('http-body')) return 320;
+        if (this.classList.contains('http-code')) return 9000;
+        return 0;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.classList.contains('http-body')) return 9000;
+        if (this.classList.contains('http-code')) return 9000;
+        return 0;
+      },
+    });
+    const origGetComputedStyle = window.getComputedStyle;
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((el: Element) => {
+      const base = origGetComputedStyle(el);
+      if (el instanceof HTMLElement && el.classList.contains('http-code')) {
+        return new Proxy(base, {
+          get(target, prop) {
+            if (prop === 'overflowY') return 'auto';
+            if (prop === 'maxHeight') return 'none';
+            if (prop === 'flexGrow') return '0';
+            const value = Reflect.get(target, prop);
+            return typeof value === 'function' ? value.bind(target) : value;
+          },
+        });
+      }
+      if (el instanceof HTMLElement && el.classList.contains('http-body')) {
+        return new Proxy(base, {
+          get(target, prop) {
+            if (prop === 'overflowY') return 'auto';
+            if (prop === 'minHeight') return '0px';
+            if (prop === 'flexGrow') return '1';
+            const value = Reflect.get(target, prop);
+            return typeof value === 'function' ? value.bind(target) : value;
+          },
+        });
+      }
+      return base;
+    });
+
+    try {
+      host = document.createElement('div');
+      document.body.append(host);
+      app = createApp(InspectorHttpDetail, {
+        exchange: {
+          requestId: 'req-1',
+          method: 'POST',
+          path: '/api/v1/test',
+          status: 200,
+          statusText: 'OK',
+          sentAt: 1000,
+          endedAt: 1100,
+          durationMs: 100,
+          cancelled: false,
+          responseBody: payload,
+        },
+        now: 1100,
+        tab: 'response',
+      });
+      app.use(createKimiI18n({ locale: 'en' }));
+      app.provide(IconResolverKey, (name) => () => h('svg', { 'data-icon': name }));
+      app.mount(host);
+      await flush(12);
+
+      const mountedRows = host.querySelectorAll('.hl-row').length;
+      expect(mountedRows).toBeGreaterThan(20);
+      expect(mountedRows).toBeLessThan(150);
+      expect(host.querySelector('.hl-vspace')).not.toBeNull();
+    } finally {
+      if (origClientHeight) Object.defineProperty(HTMLElement.prototype, 'clientHeight', origClientHeight);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'clientHeight');
+      if (origScrollHeight) Object.defineProperty(HTMLElement.prototype, 'scrollHeight', origScrollHeight);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollHeight');
+    }
+  });
+
+  it('invalidates wrapped rowHeight and charsPerLine when font preferences mutate documentElement.style', async () => {
+    const lineCount = 400;
+    const rawLines = Array.from({ length: lineCount }, () => 'x'.repeat(60));
+    let measuredRowH = 18;
+    let computedFontPx = '12px';
+    let computedLinePx = '18px';
+
+    host = document.createElement('div');
+    const scroller = document.createElement('div');
+    scroller.style.overflowY = 'auto';
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 400 });
+    vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue({
+      top: 0, bottom: 400, left: 0, right: 600, width: 600, height: 400, x: 0, y: 0, toJSON: () => {},
+    });
+    host.append(scroller);
+    document.body.append(host);
+
+    const origClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList.contains('hl-code') ? 600 : 0;
+      },
+    });
+    const origGetComputedStyle = window.getComputedStyle;
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((el: Element) => {
+      const base = origGetComputedStyle(el);
+      if (el instanceof HTMLElement && el.classList.contains('hl-code')) {
+        return new Proxy(base, {
+          get(target, prop) {
+            if (prop === 'fontSize') return computedFontPx;
+            if (prop === 'lineHeight') return computedLinePx;
+            const value = Reflect.get(target, prop);
+            return typeof value === 'function' ? value.bind(target) : value;
+          },
+        });
+      }
+      return base;
+    });
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this === scroller) return { top: 0, bottom: 400, left: 0, right: 600, width: 600, height: 400, x: 0, y: 0, toJSON: () => {} };
+      if (this.classList.contains('hl-code')) return { top: 0, bottom: lineCount * measuredRowH, left: 0, right: 600, width: 600, height: lineCount * measuredRowH, x: 0, y: 0, toJSON: () => {} };
+      if (this.classList.contains('hl-row')) return { top: 0, bottom: measuredRowH, left: 0, right: 600, width: 600, height: measuredRowH, x: 0, y: 0, toJSON: () => {} };
+      return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => {} };
+    });
+
+    try {
+      app = createApp({
+        render: () => h(HighlightedCode, {
+          code: rawLines.join('\n'),
+          path: 'src/wrap-font.ts',
+          framed: false,
+          wrap: true,
+          virtualize: true,
+        }),
+      });
+      app.mount(scroller);
+      await flush(10);
+
+      const spaceAfterHeight = () => {
+        const spacers = [...scroller.querySelectorAll<HTMLElement>('.hl-vspace')];
+        return Number.parseFloat(spacers.at(-1)?.style.height ?? '0');
+      };
+      const totalAt18 = scroller.querySelectorAll('.hl-row').length * 18 + spaceAfterHeight();
+      expect(totalAt18).toBe(lineCount * 18);
+
+      measuredRowH = 52;
+      computedFontPx = '18px';
+      computedLinePx = '26px';
+      document.documentElement.style.setProperty('--user-font-mono', '"Fira Code"');
+      document.documentElement.style.setProperty('--user-code-size', '18px');
+      await flush(12);
+
+      const totalAt26 = scroller.querySelectorAll('.hl-row').length * 52 + spaceAfterHeight();
+      expect(totalAt26).toBe(lineCount * 52);
+    } finally {
+      rectSpy.mockRestore();
+      if (origClientWidth) Object.defineProperty(HTMLElement.prototype, 'clientWidth', origClientWidth);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
+    }
+  });
+
+  it('cancels a pending throttled same-path highlight when KeepAlive deactivates and resumes on reactivation', async () => {
+    vi.useFakeTimers();
+    const show = ref(true);
+    const code = ref('{"old": 1}');
+    host = document.createElement('div');
+    document.body.append(host);
+
+    app = createApp({
+      render: () => h(KeepAlive, null, {
+        default: () => (show.value ? h(HighlightedCode, { code: code.value, path: 'entry.json', framed: false }) : null),
+      }),
+    });
+    app.mount(host);
+    await nextTick();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(ImmediateHighlightWorker.requests).toHaveLength(1);
+
+    code.value = '{"fresh": 2}';
+    await nextTick();
+    show.value = false;
+    await nextTick();
+
+    vi.advanceTimersByTime(500);
+    await nextTick();
+    await Promise.resolve();
+    expect(ImmediateHighlightWorker.requests).toHaveLength(1);
+
+    show.value = true;
+    await nextTick();
+    await Promise.resolve();
+    expect(ImmediateHighlightWorker.requests).toHaveLength(2);
+    expect(ImmediateHighlightWorker.requests[1]!.blocks[0]!.lines).toEqual(['{"fresh": 2}']);
   });
 });

@@ -8,7 +8,6 @@ export default {
     diff: 'Changes',
     file: 'File',
     files: 'Files',
-    turnDiff: 'Turn Diff',
     compaction: 'Compaction summary',
     agent: 'Subagent',
     term: 'Terminal',

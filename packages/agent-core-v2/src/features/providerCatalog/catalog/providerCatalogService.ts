@@ -6,6 +6,10 @@ import {
 import { OPEN_PLATFORMS } from '#/features/providerCatalog/config/open-platform';
 import { KIMI_REGION_PROFILES } from '#/features/serviceRegion/profile';
 import {
+  isBlockedLoopbackTargetUrl,
+  isUrlAllowedAgainstOriginList,
+} from '#/features/plugin/app/uiContract';
+import {
   apiKeyEnvMissingMessage,
   declaredProviderCredential,
   type DeclaredProviderCredential,
@@ -36,6 +40,7 @@ import {
   modelKey,
   type LlmCredentialProvider,
   type LlmEndpoint,
+  type LlmReachability,
   type LlmModelSpec,
   type LlmRequest,
   type ModelCapability,
@@ -50,6 +55,7 @@ import {
   type LlmRequester,
   type LlmRequestPart,
 } from '@moonshot-ai/core/llm/requester';
+import { SyntaxRequestFormatError } from '@moonshot-ai/core/llm/protocol/errors';
 import { createLlmHeadersTimeoutFetch } from '@moonshot-ai/core/llm/transport/headers-timeout';
 import {
   createLlmRequesterExecution,
@@ -248,6 +254,7 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
   private dirty = true;
   private readonly cache = new Map<string, Model>();
   private readonly detectedReasoningKeys = new Map<string, string>();
+  private readonly answeredOrigins = new Set<string>();
   private readonly presets: ProviderRequesterPresets = coreProviderRequesters;
   private readonly runtimeProviders = new Map<string, RuntimeProviderRegistration>();
   private readonly knownDynamicProviders = new Set<string>();
@@ -1136,6 +1143,7 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
       ...base.endpoint,
       ...model.endpoint,
       fetch: endpointFetch,
+      reachability: this.reachabilityOf(model.endpoint.baseUrl),
     };
     const initialized = createCoreRequester(execution).with(route.requester).with({
       protocol: {
@@ -1173,6 +1181,16 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
       return applyRuntimeEffortModelToRequester(finalized, model, route.providerId, execution);
     }
     return finalized;
+  }
+
+  private reachabilityOf(baseUrl: string | undefined): LlmReachability {
+    const origin = baseUrl === undefined ? undefined : (URL.parse(baseUrl)?.origin ?? baseUrl);
+    return {
+      confirmed: () => origin === undefined || isKimiApiOrigin(baseUrl) || this.answeredOrigins.has(origin),
+      confirm: () => {
+        if (origin !== undefined) this.answeredOrigins.add(origin);
+      },
+    };
   }
 }
 
@@ -1376,35 +1394,27 @@ function isRuntimeRedirectUrlAllowed(
   targetUrl: string,
   allowedOrigins: readonly string[],
 ): boolean {
+  if (isBlockedLoopbackTargetUrl(targetUrl)) return false;
+  if (isUrlAllowedAgainstOriginList(targetUrl, allowedOrigins)) return true;
   let parsed: URL;
   try {
     parsed = new URL(targetUrl);
   } catch {
     return false;
   }
-  if (parsed.username !== '' || parsed.password !== '') return false;
-  const isHttps = parsed.protocol === 'https:';
-  const isLocalHttp =
-    parsed.protocol === 'http:' &&
-    (parsed.hostname === 'localhost' ||
-      parsed.hostname === '127.0.0.1' ||
-      parsed.hostname === '[::1]');
-  if (!isHttps && !isLocalHttp) return false;
-
+  if (
+    parsed.protocol !== 'http:' ||
+    parsed.hostname !== '[::1]' ||
+    parsed.username !== '' ||
+    parsed.password !== ''
+  ) {
+    return false;
+  }
   for (const rawPattern of allowedOrigins) {
-    const pattern = rawPattern.trim().toLowerCase();
-    const wildcardMatch = /^https:\/\/\*\.([a-z0-9.-]+)(?::([1-9][0-9]{0,4}))?$/.exec(pattern);
-    if (wildcardMatch !== null) {
-      if (!isHttps) continue;
-      const domain = wildcardMatch[1]!;
-      const expectedPort = wildcardMatch[2] ?? '';
-      if (parsed.port !== expectedPort) continue;
-      const host = parsed.hostname.toLowerCase();
-      if (host !== domain && host.endsWith(`.${domain}`)) return true;
-      continue;
-    }
     try {
-      if (parsed.origin.toLowerCase() === new URL(pattern).origin.toLowerCase()) return true;
+      if (parsed.origin.toLowerCase() === new URL(rawPattern.trim()).origin.toLowerCase()) {
+        return true;
+      }
     } catch {}
   }
   return false;
@@ -1431,10 +1441,8 @@ function createGuardedPluginHttpFetch(
 
     for (let hop = 0; hop <= 10; hop += 1) {
       if (!isRuntimeRedirectUrlAllowed(currentUrl, getAllowedOrigins())) {
-        throw new Error2(
-          ErrorCodes.VALIDATION_FAILED,
+        throw new SyntaxRequestFormatError(
           `HOST_NOT_ALLOWED: HTTP provider target "${currentUrl}" is not in approved permissions.network`,
-          { details: { code: 'HOST_NOT_ALLOWED', url: currentUrl } },
         );
       }
       const reqInit: RequestInit = {
@@ -1453,23 +1461,19 @@ function createGuardedPluginHttpFetch(
       if (!location) return res;
       await res.body?.cancel().catch(() => undefined);
       if (hop === 10) {
-        throw new Error2(ErrorCodes.VALIDATION_FAILED, 'Too many HTTP redirects from plugin provider');
+        throw new SyntaxRequestFormatError('Too many HTTP redirects from plugin provider');
       }
       let nextUrl: string;
       try {
         nextUrl = new URL(location, currentUrl).toString();
       } catch {
-        throw new Error2(
-          ErrorCodes.VALIDATION_FAILED,
+        throw new SyntaxRequestFormatError(
           `HOST_NOT_ALLOWED: Invalid redirect location "${location}"`,
-          { details: { code: 'HOST_NOT_ALLOWED', url: location } },
         );
       }
       if (!isRuntimeRedirectUrlAllowed(nextUrl, getAllowedOrigins())) {
-        throw new Error2(
-          ErrorCodes.VALIDATION_FAILED,
+        throw new SyntaxRequestFormatError(
           `HOST_NOT_ALLOWED: Redirect target "${nextUrl}" is not in approved permissions.network`,
-          { details: { code: 'HOST_NOT_ALLOWED', url: nextUrl } },
         );
       }
       if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) {
@@ -1480,7 +1484,7 @@ function createGuardedPluginHttpFetch(
       }
       currentUrl = nextUrl;
     }
-    throw new Error2(ErrorCodes.VALIDATION_FAILED, 'Too many HTTP redirects from plugin provider');
+    throw new SyntaxRequestFormatError('Too many HTTP redirects from plugin provider');
   };
 }
 

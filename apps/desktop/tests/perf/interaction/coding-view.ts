@@ -1,4 +1,10 @@
+export type View =
+  | { session: string; message: string; draft: string; focused?: boolean }
+  | { path: string; line?: string };
+
 type Target =
+  | { thumbnail: string }
+  | View
   | { prompt: string }
   | { command: string }
   | { reply: string; file: string }
@@ -45,6 +51,30 @@ export function codingVisible(target: Target) {
     return exposed(button, rect);
   }
 
+  if ('thumbnail' in target) {
+    const rail = document.querySelector('[role="list"][aria-label="Media rail"]');
+    const button = rail?.querySelector(`button[aria-label="${CSS.escape(target.thumbnail)}"]:not([aria-busy="true"])`);
+    const img = button?.querySelector('img');
+    return !!img?.complete && img.naturalWidth > 0 && exposed(img, img.getBoundingClientRect()) && performance.now();
+  }
+  if ('session' in target) {
+    const field = document.querySelector<HTMLElement>('[role="combobox"][aria-label="Message input"]');
+    if (!location.href.split(/[/?#]/).includes(target.session) || !field?.isContentEditable ||
+        !enabled(field) || field.innerText.trim() !== target.draft || (target.focused && !field.contains(document.activeElement))) return false;
+    if (target.draft && !readable(field, target.draft)) return false;
+    return Array.from(document.querySelectorAll('.chat-scroll [role="listitem"]')).some(row =>
+      readable(row, target.message, false)) && performance.now();
+  }
+  if ('path' in target) {
+    const { path, line } = target;
+    return Array.from(document.querySelectorAll('.files-panel')).some(panel => {
+      const file = panel.querySelector(`[data-file-path="${CSS.escape(path)}"]`);
+      if (!file || !enabled(file)) return false;
+      if (line === undefined) return true;
+      return file.classList.contains('is-selected') &&
+        Array.from(panel.querySelectorAll('[data-panel-content] [data-line] .hl-text')).some(row => readable(row, line));
+    }) && performance.now();
+  }
   if ('prompt' in target) {
     return Array.from(document.querySelectorAll('.chat-scroll .u-text')).some(row => readable(row, target.prompt, false));
   }
@@ -57,9 +87,10 @@ export function codingVisible(target: Target) {
       Array.from(document.querySelectorAll('.turn-files button')).some(button => button.getAttribute('aria-label') === target.file && enabled(button));
   }
   return Array.from(document.querySelectorAll('[data-panel-content]:not(.dim)')).some(panel => {
-    const rows = Array.from(panel.querySelectorAll('.hl-row'));
-    const line = (sign: string, value: string) => rows.some(row =>
-      readable(row.querySelector('.hl-sign'), sign) && readable(row.querySelector('.hl-text'), value));
-    return line('-', target.previous) && line('+', target.changed);
+    // The reference build still draws the changes with the older rows.
+    const rows = Array.from(panel.querySelectorAll('.cdl-row, .hl-row'));
+    const line = (signs: readonly string[], value: string) => rows.some(row =>
+      signs.some(sign => readable(row.querySelector('.cdl-marker, .hl-sign'), sign)) && readable(row.querySelector('.cdl-code, .hl-text'), value));
+    return line(['−', '-'], target.previous) && line(['+'], target.changed);
   });
 }

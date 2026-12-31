@@ -8,32 +8,34 @@
 # commented "# field: type" lines describe the remaining schema fields.
 # Values resolve as: default -> config.toml -> env overlay -> memory.
 
-# Index (37 sections · 2 overlay(s))
+# Index (39 sections · 2 overlay(s))
 #   autoReview               src/features/autoReview/configSection.ts
 #   background               src/features/task/agent/configSection.ts
+#   browser                  src/features/browserPolicy/configSection.ts
 #   builtinProductSkills     src/features/skill/catalog/configSection.ts
-#   cloudInstructions        src/app/modelSystemPrompt/configSection.ts
+#   cloudInstructions        src/features/systemPrompt/model/configSection.ts
 #   cron                     src/features/cron/configSection.ts
 #   database                 src/persistence/configSection.ts
-#   defaultPermissionMode    src/agent/permissionMode/configSection.ts
+#   defaultPermissionMode    src/features/permission/agent/permissionMode/configSection.ts
 #   defaultPlanMode          src/features/plan/configSection.ts
 #   environments             src/remote/declaration/configSection.ts
 #   experimental             src/app/flag/flag.ts
-#   extraAgentDirs           src/project/projectAgentProfileLoader/configSection.ts
+#   extraAgentDirs           src/features/agentProfile/project/configSection.ts
 #   extraSkillDirs           src/features/skill/catalog/configSection.ts
 #   hooks                    src/features/externalHooks/configSection.ts
 #   hosts                    src/app/hostsConfig/configSection.ts
-#   identity                 src/app/agentIdentity/configSection.ts
-#   image                    src/agent/media/configSection.ts
+#   identity                 src/features/agentProfile/identity/configSection.ts
+#   image                    src/features/media/configSection.ts
 #   loopControl              src/agent/loop/configSection.ts
 #   mcp                      src/features/mcp/app/mcpConfig/configSection.ts
 #   mergeAllAvailableSkills  src/features/skill/catalog/configSection.ts
 #   modelCatalog             src/features/providerCatalog/config/configSection.ts
 #   models                   src/features/providerCatalog/config/configSection.ts
-#   permission               src/agent/permissionRules/configSection.ts
+#   permission               src/features/permission/agent/permissionRules/configSection.ts
+#   promptPrediction         src/features/promptPrediction/configSection.ts
 #   providerRegistries       src/features/providerCatalog/config/configSection.ts
 #   providers                src/features/providerCatalog/config/configSection.ts
-#   read                     src/agent/tools/os/read/configSection.ts
+#   read                     src/features/files/tools/read/configSection.ts
 #   secondaryModel           src/features/subagent/session/configSection.ts
 #   services                 src/features/web/config/configSection.ts
 #   skills                   src/features/skill/catalog/configSection.ts
@@ -42,10 +44,10 @@
 #   task                     src/features/task/agent/configSection.ts
 #   thinking                 src/features/providerCatalog/config/configSection.ts
 #   tokenCounting            src/features/tokenCounting/agent/configSection.ts
-#   tools                    src/agent/toolPolicy/configSection.ts
+#   tools                    src/features/permission/agent/toolPolicy/configSection.ts
 #   updateChannel            src/app/update/configSection.ts
 #   watch                    src/app/watch/configSection.ts
-#   workspace                src/project/projectTrust/configSection.ts
+#   workspace                src/features/managedPolicy/trust/configSection.ts
 #   (overlay) kimiModelEnvOverlay  src/features/providerCatalog/config/envOverlay.ts
 #   (overlay) servicesCredentialEnvOverlay  src/features/web/config/configSection.ts
 
@@ -82,6 +84,17 @@
 # print_max_turns: integer
 
 # ##########################################################################
+# browser
+#   owner: src/features/browserPolicy/configSection.ts
+#   scope: core
+# ##########################################################################
+
+[browser]
+# mode: "enabled" | "agent_only" | "disabled"
+# agent_control: boolean
+# subagent_control: boolean
+
+# ##########################################################################
 # builtinProductSkills (config.toml: builtin_product_skills)
 #   owner: src/features/skill/catalog/configSection.ts
 #   scope: core
@@ -94,7 +107,7 @@ builtin_product_skills = true
 
 # ##########################################################################
 # cloudInstructions (config.toml: cloud_instructions)
-#   owner: src/app/modelSystemPrompt/configSection.ts
+#   owner: src/features/systemPrompt/model/configSection.ts
 #   scope: core
 # ##########################################################################
 
@@ -137,7 +150,7 @@ manual_tick = false
 
 # ##########################################################################
 # defaultPermissionMode (config.toml: default_permission_mode)
-#   owner: src/agent/permissionMode/configSection.ts
+#   owner: src/features/permission/agent/permissionMode/configSection.ts
 #   scope: core
 # ##########################################################################
 
@@ -173,7 +186,7 @@ default_plan_mode = false
 
 # ##########################################################################
 # extraAgentDirs (config.toml: extra_agent_dirs)
-#   owner: src/project/projectAgentProfileLoader/configSection.ts
+#   owner: src/features/agentProfile/project/configSection.ts
 #   scope: core
 # ##########################################################################
 
@@ -220,7 +233,7 @@ extra_skill_dirs = []
 
 # ##########################################################################
 # identity
-#   owner: src/app/agentIdentity/configSection.ts
+#   owner: src/features/agentProfile/identity/configSection.ts
 #   scope: core
 #   hooks: stripEnv
 #   env:
@@ -234,7 +247,7 @@ extra_skill_dirs = []
 
 # ##########################################################################
 # image
-#   owner: src/agent/media/configSection.ts
+#   owner: src/features/media/configSection.ts
 #   scope: core
 #   hooks: stripEnv
 #   env:
@@ -343,6 +356,7 @@ merge_all_available_skills = true
   # support_efforts: string[]
   # default_effort: string
   # off_effort: string
+  # fold: boolean
   # upgrade: object
     # model: string
     # migration_markdown: string
@@ -361,7 +375,7 @@ merge_all_available_skills = true
 
 # ##########################################################################
 # permission
-#   owner: src/agent/permissionRules/configSection.ts
+#   owner: src/features/permission/agent/permissionRules/configSection.ts
 #   scope: core
 #   hooks: custom fromToml · custom toToml · stripEnv
 #   env:
@@ -377,6 +391,15 @@ merge_all_available_skills = true
   # reason: string
 # dangerous_command_guard: boolean
 # sensitive_file_guard: boolean
+
+# ##########################################################################
+# promptPrediction (config.toml: prompt_prediction)
+#   owner: src/features/promptPrediction/configSection.ts
+#   scope: core
+# ##########################################################################
+
+[prompt_prediction]
+enabled = true
 
 # ##########################################################################
 # providerRegistries (config.toml: provider_registries)
@@ -428,7 +451,7 @@ merge_all_available_skills = true
 
 # ##########################################################################
 # read
-#   owner: src/agent/tools/os/read/configSection.ts
+#   owner: src/features/files/tools/read/configSection.ts
 #   scope: core
 # ##########################################################################
 
@@ -567,7 +590,7 @@ strategy = "measured+estimated"
 
 # ##########################################################################
 # tools
-#   owner: src/agent/toolPolicy/configSection.ts
+#   owner: src/features/permission/agent/toolPolicy/configSection.ts
 #   scope: core
 #   hooks: stripEnv
 #   env:
@@ -600,7 +623,7 @@ strategy = "measured+estimated"
 
 # ##########################################################################
 # workspace
-#   owner: src/project/projectTrust/configSection.ts
+#   owner: src/features/managedPolicy/trust/configSection.ts
 #   scope: core
 # ##########################################################################
 

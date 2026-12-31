@@ -2,11 +2,11 @@ import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiatio
 import { Disposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
-import { listDirectory, loadAdditionalDirsInfo } from '#/agent/profile/context';
+import { listDirectory, loadAdditionalDirsInfo } from '#/features/agentProfile/agent/context';
 import {
   ADDITIONAL_DIRS_SECTION_PROSE,
   WINDOWS_NOTES,
-} from '#/app/agentProfileCatalog/profile-shared';
+} from '#/features/agentProfile/catalog/profile-shared';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
 import { reminderOriginOf } from '#/features/reminder/hashStateFold';

@@ -120,11 +120,11 @@ name: E2E
 # so queueing across midnight cannot split the sample. Each selected case
 # runs three times on Linux: TUI and ACP in one job, Desktop and Web in one
 # each. It looks for cases that pass or fail by timing, which a single run
-# rarely shows. The Desktop jobs run an unpackaged build, which keeps the
-# engine in its own utility process like the Canary build. One more Desktop
-# job runs the same cases with the engine in the main process
-# (E2E_DESKTOP_ENGINE_PROCESS=inline), as the stable build does, so the whole
-# Desktop suite runs in that mode once a week. A case fails the job when any of its three runs fails; the
+# rarely shows. The Desktop jobs keep the engine in its own utility process,
+# as every build does by default. One more Desktop job runs the same cases
+# with the engine in the main process (E2E_DESKTOP_ENGINE_PROCESS=inline),
+# which a user can still choose with KIMI_DESKTOP_ENGINE_PROCESS=inline, so the
+# whole Desktop suite runs in that mode once a week. A case fails the job when any of its three runs fails; the
 # run summary lists those cases in a part of their own, without the commits since
 # the job last passed, because the files differ from night to night. It has
 # no reruns.
@@ -1156,6 +1156,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     continue-on-error: true
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@v6
         with:
@@ -1177,6 +1180,7 @@ jobs:
           path: ${{ runner.temp }}/e2e-results
       - name: Compare the case catalog with this attempt's reports
         env:
+          GH_TOKEN: ${{ github.token }}
           RESULTS_DOWNLOAD: ${{ steps.results.outcome }}
           WINDOWS_RESULT: ${{ needs.windows.result }}
           UPSTREAM_FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}

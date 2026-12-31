@@ -1,9 +1,19 @@
-import { IConfigService, IKosongConfigService, type ModelRecord, type ProviderConfig, type Scope } from '@moonshot-ai/agent-core-v2';
+import {
+  IConfigService,
+  IKosongConfigService,
+  type ModelRecord,
+  type ProviderConfig,
+  type ProviderRegistriesSection,
+  type ProviderRegistryConfig,
+  type Scope,
+} from '@moonshot-ai/agent-core-v2';
 import {
   DEFAULT_MODEL_SECTION,
   MODELS_SECTION,
   ModelsSectionSchema,
+  PROVIDER_REGISTRIES_SECTION,
   PROVIDERS_SECTION,
+  ProviderRegistriesSectionSchema,
   ProvidersSectionSchema,
 } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/configSection';
 import { z } from 'zod';
@@ -17,6 +27,7 @@ import type { HostSession } from './hostSession';
 const sharedProvidersSchema = z.object({
   providers: ProvidersSectionSchema,
   models: ModelsSectionSchema,
+  providerRegistries: ProviderRegistriesSectionSchema.optional(),
 }).strict();
 
 export type SharedProviders = z.infer<typeof sharedProvidersSchema>;
@@ -42,10 +53,15 @@ function loopback(baseUrl: string | undefined): boolean {
   return LOOPBACK_HOSTS.has(hostname) || hostname.endsWith('.localhost') || /^127(?:\.\d{1,3}){3}$/.test(hostname);
 }
 
-function canShareProvider(provider: ProviderConfig): boolean {
-  if (provider.oauth !== undefined) return false;
-  if ((provider.apiKey ?? '') === '' && (provider.apiKeyEnv ?? '') !== '') return false;
-  return !loopback(provider.baseUrl);
+function envOnly(credential: { readonly apiKey?: string; readonly apiKeyEnv?: string }): boolean {
+  return (credential.apiKey ?? '') === '' && (credential.apiKeyEnv ?? '') !== '';
+}
+
+function canShareProvider(provider: ProviderConfig, registry: ProviderRegistryConfig | undefined): boolean {
+  if (provider.oauth !== undefined || loopback(provider.baseUrl)) return false;
+  // A registry provider takes its credential from [provider_registries.<id>], which has to travel with it.
+  if (provider.registry === undefined) return !envOnly(provider);
+  return registry !== undefined && !envOnly(registry) && !loopback(registry.url);
 }
 
 export async function collectSharedProviders(core: Scope): Promise<SharedProviders> {
@@ -53,10 +69,16 @@ export async function collectSharedProviders(core: Scope): Promise<SharedProvide
   await config.ready;
   const providers = config.inspect<Record<string, ProviderConfig>>(PROVIDERS_SECTION).userValue ?? {};
   const models = config.inspect<Record<string, ModelRecord>>(MODELS_SECTION).userValue ?? {};
+  const registries = config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue ?? {};
   const shared: SharedProviders = { providers: {}, models: {} };
   for (const [id, provider] of Object.entries(providers)) {
-    if (id.startsWith('managed:') || !canShareProvider(provider)) continue;
+    const registry = provider.registry === undefined ? undefined : registries[provider.registry];
+    if (id.startsWith('managed:') || !canShareProvider(provider, registry)) continue;
     shared.providers[id] = structuredClone(provider);
+    // Sent only when needed: hosts from before registries reject the unknown field.
+    if (provider.registry !== undefined && registry !== undefined) {
+      shared.providerRegistries = { ...shared.providerRegistries, [provider.registry]: structuredClone(registry) };
+    }
   }
   for (const [alias, model] of Object.entries(models)) {
     if (model.provider !== undefined && shared.providers[model.provider] !== undefined) {
@@ -73,6 +95,7 @@ function importSharedProviders(core: Scope, incoming: SharedProviders): Promise<
     await core.accessor.get(IKosongConfigService).ready;
     const providers = config.inspect<Record<string, ProviderConfig>>(PROVIDERS_SECTION).userValue ?? {};
     const models = config.inspect<Record<string, ModelRecord>>(MODELS_SECTION).userValue ?? {};
+    const registries = config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue ?? {};
     const copied = Object.keys(incoming.providers);
     const replaced = new Set(copied.filter((id) => providers[id] !== undefined));
     const staleAliases = Object.entries(models)
@@ -80,14 +103,17 @@ function importSharedProviders(core: Scope, incoming: SharedProviders): Promise<
       .map(([alias]) => alias);
     const kept = Object.fromEntries(Object.entries(models).filter(([alias]) => !staleAliases.includes(alias)));
     const incomingAliases = Object.keys(incoming.models);
-    if (copied.length > 0) await config.replace(PROVIDERS_SECTION, { ...providers, ...incoming.providers });
-    if (incomingAliases.length + staleAliases.length > 0) await config.replace(MODELS_SECTION, { ...kept, ...incoming.models });
+    const incomingRegistries = incoming.providerRegistries ?? {};
+    // One write, so a copied provider never lands before the registry it references.
+    const sections: Record<string, unknown> = {};
+    if (copied.length > 0) sections[PROVIDERS_SECTION] = { ...providers, ...incoming.providers };
+    if (Object.keys(incomingRegistries).length > 0) sections[PROVIDER_REGISTRIES_SECTION] = { ...registries, ...incomingRegistries };
+    if (incomingAliases.length + staleAliases.length > 0) sections[MODELS_SECTION] = { ...kept, ...incoming.models };
     const currentDefault = config.inspect<string>(DEFAULT_MODEL_SECTION).userValue;
     const firstAlias = incomingAliases[0];
     const defaultMissing = currentDefault === undefined || currentDefault.trim() === '' || staleAliases.includes(currentDefault);
-    if (defaultMissing && firstAlias !== undefined) {
-      await config.replace(DEFAULT_MODEL_SECTION, firstAlias);
-    }
+    if (defaultMissing && firstAlias !== undefined) sections[DEFAULT_MODEL_SECTION] = firstAlias;
+    await config.replaceSections(sections);
     return { providers: copied };
   });
 }
@@ -117,7 +143,7 @@ export function registerImportProvidersRoute(app: {
       body: sharedProvidersSchema,
       success: { data: providerCopyResultSchema },
       errors: { [ErrorCode.VALIDATION_FAILED]: {} },
-      description: 'Add model providers copied from the connecting computer; providers with the same name here are replaced along with their models',
+      description: 'Add model providers copied from the connecting computer, with the provider registries they reference; providers and registries with the same name here are replaced, providers along with their models',
       tags: ['hosts'],
     },
     async (req, reply) => {

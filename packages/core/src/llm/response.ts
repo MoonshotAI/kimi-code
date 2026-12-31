@@ -34,7 +34,11 @@ export type LlmErrorKind =
 
 export type LlmRemoteErrorKind = Exclude<LlmErrorKind, 'syntax'>;
 
-export type LlmSyntaxErrorCode = 'request_format' | 'thinking_config' | 'internal';
+type LlmSyntaxError =
+  | { readonly code: 'request_format' | 'thinking_config' | 'internal' }
+  | { readonly code: 'insufficient_output_budget'; readonly maxInputTokens: number };
+
+export type LlmSyntaxErrorCode = LlmSyntaxError['code'];
 
 export type LlmStatusErrorKind =
   | 'status'
@@ -61,7 +65,7 @@ export type LlmErrorMessage<T extends LlmErrorKind = LlmErrorKind> =
   T extends LlmStatusErrorKind
     ? { readonly kind: T; readonly message: string } & LlmStatusErrorInfo
     : T extends 'syntax'
-      ? { readonly kind: T; readonly message: string; readonly code: LlmSyntaxErrorCode }
+      ? { readonly kind: T; readonly message: string } & LlmSyntaxError
       : T extends 'empty_response'
         ? {
             readonly kind: T;
@@ -177,13 +181,8 @@ export type LlmRetry =
       readonly type: 'llm.retry';
       readonly reason: 'backoff';
       readonly error: LlmErrorMessage;
-      readonly message?: AssistantMessage | null;
       readonly usage?: TokenUsage;
-      readonly headers?: Record<string, string>;
-      readonly finish?: FinishInfo;
-      readonly messageId?: string;
       readonly requestId?: string;
-      readonly timing?: LlmTiming;
       readonly failedAttempt: number;
       readonly nextAttempt: number;
       readonly maxAttempts: number;
@@ -193,13 +192,8 @@ export type LlmRetry =
       readonly type: 'llm.retry';
       readonly reason: 'recovery';
       readonly error: LlmErrorMessage;
-      readonly message?: AssistantMessage | null;
       readonly usage?: TokenUsage;
-      readonly headers?: Record<string, string>;
-      readonly finish?: FinishInfo;
-      readonly messageId?: string;
       readonly requestId?: string;
-      readonly timing?: LlmTiming;
       readonly strategy: string;
       readonly action: string;
     };
@@ -253,48 +247,25 @@ export interface LlmRequestSummary {
 // Emitted before resolvers; toolsHash describes the initial request profile, not the provider payload.
 export type LlmRunStarted = { readonly type: 'llm.started' } & LlmRequestSummary;
 
-export type LlmRequestProjection =
-  | 'strict'
-  | 'media-degraded'
-  | 'media-stripped'
-  | 'strict-media-degraded'
-  | 'strict-media-stripped';
-
 // Emitted after resolvers for each attempt, before legalization and provider encoding.
 export type LlmRunRequested = {
   readonly type: 'llm.requested';
-  readonly kind?: 'loop' | 'compaction' | 'prediction';
   readonly provider: string;
   readonly model: string;
-  readonly modelAlias?: string;
   readonly thinkingEffort?: ThinkingEffort;
   readonly thinkingKeep?: string;
   readonly temperature?: number;
   readonly topP?: number;
-  readonly maxTokens?: number;
-  readonly betaApi?: boolean;
-  readonly toolSelect?: boolean;
+  readonly maxOutputTokens?: number | 'none';
   readonly systemPromptHash: string;
-  readonly systemPrompt?: string;
   readonly toolsHash: string;
   readonly messageCount: number;
-  readonly turnStep?: string;
-  readonly attempt?: string;
-  readonly projection?: LlmRequestProjection;
-  readonly droppedCount?: number;
-};
-
-export type LlmQueued = {
-  readonly type: 'llm.queued';
-  readonly active: number;
-  readonly waiting: number;
-  readonly position: number;
+  readonly attempt: number;
 };
 
 export type LlmRunEvent =
   | LlmRunStarted
   | LlmRunRequested
-  | LlmQueued
   | LlmNoticeEvent
   | LlmDeltaEvent
   | LlmRetry

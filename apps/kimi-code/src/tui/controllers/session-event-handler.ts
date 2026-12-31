@@ -56,6 +56,7 @@ import {
 } from '../constant/kimi-tui';
 import { buildGoalCompletionMessage } from '../utils/goal-completion';
 import { revokeCliBusinessMembership } from '../utils/business-membership';
+import { isRejectedManagedLoginError } from '../utils/login-rejected';
 import {
   argsRecord,
   formatErrorPayload,
@@ -581,7 +582,7 @@ export class SessionEventHandler {
       return;
     }
 
-    if (event.providerFinishReason !== 'truncated') return;
+    if (event.finishReason !== 'truncated') return;
 
     const truncatedCount = this.host.streamingUI.markStepTruncated(
       String(event.turnId),
@@ -821,6 +822,7 @@ export class SessionEventHandler {
       this.host.steerQueuedMessagesIntoRunningTurn();
     }
     this.syncForegroundTaskState(event);
+    if (event.detached) this.host.streamingUI.markCommandBackgrounded(event.toolCallId);
     const tc = this.host.streamingUI.getToolComponent(event.toolCallId);
     if (tc === undefined) return;
     if (event.output !== undefined) {
@@ -1188,7 +1190,10 @@ export class SessionEventHandler {
       this.host.showError(message);
       return;
     }
-    if (event.code === OAUTH_LOGIN_REQUIRED_CODE) {
+    if (
+      event.code === OAUTH_LOGIN_REQUIRED_CODE ||
+      isRejectedManagedLoginError(event, this.host.state.appState)
+    ) {
       this.host.programStatus?.setAuthRequired(true);
       this.host.showError(t(OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE));
       return;

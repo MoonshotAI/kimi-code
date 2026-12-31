@@ -100,6 +100,12 @@ const pluginSessionCardSchema = pluginSlotBaseSchema.extend({
   collapsed: z.boolean().optional(),
 });
 
+const pluginSelectionActionSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  icon: z.string().optional(),
+});
+
 const pluginMarketplaceContributionSchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -117,6 +123,7 @@ const pluginUiManifestSchema = z.object({
   pages: z.array(pluginPageSchema).optional(),
   panels: z.array(pluginPanelSchema).optional(),
   sessionCards: z.array(pluginSessionCardSchema).optional(),
+  selectionActions: z.array(pluginSelectionActionSchema).optional(),
   marketplaces: z.array(pluginMarketplaceContributionSchema).optional(),
   permissions: pluginUiPermissionsSchema.optional(),
   settings: z.array(pluginUiSettingSchema).optional(),
@@ -214,6 +221,7 @@ export const pluginManifestSchema = z.object({
   pages: z.array(pluginPageSchema).optional(),
   panels: z.array(pluginPanelSchema).optional(),
   sessionCards: z.array(pluginSessionCardSchema).optional(),
+  selectionActions: z.array(pluginSelectionActionSchema).optional(),
   settings: z.array(pluginUiSettingSchema).optional(),
   permissions: pluginUiPermissionsSchema.optional(),
   trustLevel: pluginTrustLevelSchema.optional(),
@@ -296,6 +304,7 @@ export const pluginCapabilitiesSchema = z.object({
   target: pluginPreviewTargetSchema.optional(),
   skills: z.array(pluginSkillInfoSchema),
   mcpServers: z.array(pluginMcpServerInfoSchema),
+  hooks: z.array(hookDefSchema).optional(),
   backend: pluginBackendInfoSchema.optional(),
   staticAgents: z.array(pluginStaticAgentInfoSchema).optional(),
   trustLevel: pluginTrustLevelSchema.optional(),
@@ -310,6 +319,7 @@ export const pluginInfoSchema = pluginSummarySchema.extend({
   manifest: pluginManifestSchema.optional(),
   skills: z.array(pluginSkillInfoSchema),
   mcpServers: z.array(pluginMcpServerInfoSchema),
+  hooks: z.array(hookDefSchema).optional(),
   backend: pluginBackendInfoSchema.optional(),
   shadowedManifestPath: z.string().optional(),
   diagnostics: z.array(pluginDiagnosticSchema),

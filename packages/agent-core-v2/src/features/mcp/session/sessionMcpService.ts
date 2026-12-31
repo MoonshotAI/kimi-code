@@ -2,7 +2,7 @@ import type { ServiceIdentifier } from '#/_base/di/instantiation';
 import { Disposable, toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
-import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
+import { IAgentIdentity } from '#/features/agentProfile/identity/agentIdentity';
 import { IConfigService } from '#/app/config/config';
 import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
 import {
@@ -11,7 +11,7 @@ import {
   isMcpServerAllowedByPolicy,
   MANAGED_MCP_SOURCE_ID,
   MANAGED_PLUGIN_MCP_SOURCE_ID,
-} from '#/app/managedPolicy/managedPolicy';
+} from '#/features/managedPolicy/managedPolicy';
 import { mergeMcpServerEntries } from '#/features/mcp/app/mcpConfig/configLoader';
 import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
 import {

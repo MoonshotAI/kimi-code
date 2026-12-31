@@ -4,6 +4,7 @@ import { TestkitError } from '#/errors';
 import type { FakeModel } from '#/model/fake-model';
 import { createFetchTransport } from '#/model/fetch-transport';
 import { serveHttp, type HttpEndpoint } from '#/model/http-transport';
+import { kimiModel } from '#/model/kimi-models';
 import type { PlaybackSink } from '#/model/playback';
 import { codecForPath } from '#/model/protocols/registry';
 import type { IncomingRequest } from '#/model/transport';
@@ -22,7 +23,9 @@ const DEVICE_CODE_LIFETIME_SECONDS = 600;
 const TOKEN_LIFETIME_SECONDS = 3600;
 const SIGNED_IN_ACCESS_TOKEN = 'testkit-access-token';
 const SIGNED_IN_REFRESH_TOKEN = 'testkit-refresh-token';
-const ACCOUNT_MODELS = [{ id: 'kimi-testkit', display_name: 'Kimi testkit', limit: { context: 131072 } }];
+/** Not the default model of the tests, so that a test can tell whether the model of the account answered. */
+const ACCOUNT_MODEL = kimiModel('k3.2-flash');
+const ACCOUNT_MODELS = [ACCOUNT_MODEL];
 const ACCOUNT_NICKNAME = 'Testkit User';
 const ACCOUNT_PROFILE = { user_id: 'testkit-user', nickname: ACCOUNT_NICKNAME, status: 'active', user_level: 20, user_level_name: 'Member' };
 const ACCOUNT_WORKSPACES = { workspaces: [{ type: 'personal', current: true, user: { nickname: ACCOUNT_NICKNAME }, roles: [] }] };
@@ -131,7 +134,7 @@ export interface ManagedModel {
   readonly id: string;
   readonly display_name?: string;
   readonly limit: { readonly context: number };
-  readonly reasoning?: { readonly type: string };
+  readonly reasoning?: { readonly type: string; readonly effort?: { readonly valid: readonly string[]; readonly default?: string } };
 }
 
 type AccountEndpoint = Extract<KimiEndpoint, 'models' | 'user-info' | 'workspaces' | 'usages' | 'workspace-switch' | 'refresh'>;
@@ -141,7 +144,13 @@ export type AccountReply =
   | { readonly status: number; readonly text: string }
   | { readonly disconnect: true };
 
+export interface KimiServiceConfigs {
+  readonly client: Readonly<Record<string, unknown>>;
+  readonly resource: Readonly<Record<string, unknown>>;
+}
+
 export interface KimiServicesOptions {
+  readonly configs?: KimiServiceConfigs;
   readonly storage?: { readonly origin: string; readonly query?: string; readonly omitEtag?: boolean };
   readonly managedModels?: readonly ManagedModel[];
   readonly searchResults?: readonly { readonly title: string; readonly url: string; readonly snippet: string }[];
@@ -296,11 +305,11 @@ class KimiServicesImpl implements KimiServices {
   }
 
   get modelName(): string {
-    return (this.options.managedModels ?? ACCOUNT_MODELS)[0]?.id ?? 'kimi-testkit';
+    return (this.options.managedModels ?? ACCOUNT_MODELS)[0]?.id ?? ACCOUNT_MODEL.id;
   }
 
   get modelDisplayName(): string {
-    return (this.options.managedModels ?? ACCOUNT_MODELS)[0]?.display_name ?? this.options.managedModels?.[0]?.id ?? 'Kimi testkit';
+    return (this.options.managedModels ?? ACCOUNT_MODELS)[0]?.display_name ?? this.options.managedModels?.[0]?.id ?? ACCOUNT_MODEL.display_name;
   }
 
   get nickname(): string {
@@ -770,18 +779,49 @@ class KimiServicesImpl implements KimiServices {
   }
 
   private answerConfig(request: ServiceRequest, body: Record<string, unknown>): (sink: PlaybackSink) => void {
+    const names = body['names'];
+    if (Array.isArray(names)) {
+      if (names.length === 0 || names.some((entry) => typeof entry !== 'string')) {
+        this.log.problem(`request #${String(request.index)} to ${request.endpoint} sent invalid config names`);
+        return (sink) => respond(sink, 400, { message: 'expected non-empty string config names' });
+      }
+      const configs: Record<string, unknown> = {};
+      for (const name of names as string[]) {
+        const config = this.configs.findLast((candidate) => candidate.endpoint === request.endpoint && candidate.name === name);
+        if (config === undefined) {
+          configs[name] = this.standingConfig(request.endpoint, name) ?? null;
+          continue;
+        }
+        config.requested += 1;
+        const reply = config.reply;
+        if (isServiceFailure(reply)) {
+          return (sink) => respond(sink, reply.status, { message: reply.message });
+        }
+        configs[name] = reply;
+      }
+      return (sink) => respond(sink, 200, configs);
+    }
     const name = body['name'];
     if (typeof name !== 'string') {
       this.log.problem(`request #${String(request.index)} to ${request.endpoint} did not name a config`);
       return (sink) => respond(sink, 400, { message: 'expected a config name' });
     }
     const config = this.configs.findLast((candidate) => candidate.endpoint === request.endpoint && candidate.name === name);
-    if (config === undefined) return (sink) => respond(sink, 404, { message: `no config named ${name}` });
+    if (config === undefined) {
+      const standing = this.standingConfig(request.endpoint, name);
+      return standing === undefined
+        ? (sink) => respond(sink, 404, { message: `no config named ${name}` })
+        : (sink) => respond(sink, 200, { name, config: standing });
+    }
     config.requested += 1;
     const reply = config.reply;
     return isServiceFailure(reply)
       ? (sink) => respond(sink, reply.status, { message: reply.message })
       : (sink) => respond(sink, 200, { name, config: reply });
+  }
+
+  private standingConfig(endpoint: KimiEndpoint, name: string): unknown {
+    return this.options.configs?.[endpoint === 'client-configs' ? 'client' : 'resource'][name];
   }
 
   private answerTitle(request: ServiceRequest, body: Record<string, unknown>): (sink: PlaybackSink) => void {
@@ -898,6 +938,7 @@ class KimiServicesImpl implements KimiServices {
     if (path.endsWith('/feedback/update')) return 'feedback-update';
     if (path.endsWith('/feedback/upload_url')) return 'upload-url';
     if (path.endsWith('/feedback/upload_complete')) return 'upload-complete';
+    if (path.endsWith('/client_configs/batch')) return 'client-configs';
     if (path.endsWith('/client_configs')) return 'client-configs';
     if (path.endsWith('/resource_configs')) return 'resource-configs';
     if (codecForPath(path) !== undefined) return 'model';

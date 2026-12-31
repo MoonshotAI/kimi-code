@@ -9,7 +9,7 @@ import { expect, test as base, vi } from 'vitest';
 
 import { userCancellationReason } from '#/_base/utils/abort';
 import { escapeXml } from '#/_base/utils/xml-escape';
-import type { RunShellCommandResult } from '#/agent/shellCommand/shellCommand';
+import type { RunShellCommandResult } from '#/features/bash/shellCommand/shellCommand';
 import { ToolResultEvent, ToolUpdated } from '#/agent/toolExecutor/toolExecutorEvents';
 import { ISessionEventBus } from '#/app/event/eventBus';
 import { IAgentTaskService } from '#/features/task/agent/task';

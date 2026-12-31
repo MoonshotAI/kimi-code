@@ -58,11 +58,11 @@ export const isKnownPluginActivationEvent = (v: string): v is PluginActivationEv
 export const KNOWN_PLUGIN_ICON_NAMES = [
   'activity', 'alert-circle', 'alert-triangle', 'archive', 'arrow-down', 'arrow-left', 'arrow-right', 'arrow-up', 'arrow-up-right', 'at', 'attachment',
   'ban', 'bar-chart', 'bar-chart-2', 'bell', 'blocks', 'blur', 'bolt', 'book', 'book-open', 'bookmark', 'bot', 'box', 'browser', 'browser-pointer', 'bug',
-  'calendar', 'calendar-close', 'calendar-schedule', 'calendar-todo', 'camera', 'chart-bar', 'chat-new', 'check', 'check-check', 'check-circle', 'check-circle-2',
+  'calendar', 'calendar-close', 'calendar-schedule', 'calendar-todo', 'camera', 'chart-bar', 'chat-bubble', 'chat-new', 'check', 'check-check', 'check-circle', 'check-circle-2',
   'check-list', 'check-square', 'checkbox-checked', 'chevron-down', 'chevron-left', 'chevron-right', 'chevron-up', 'circle-alert', 'circle-check',
-  'circle-check-filled', 'circle-empty', 'circle-help', 'clock', 'close', 'cloud', 'code', 'collapse', 'compass', 'copy', 'cpu', 'credit-card', 'crosshair',
+  'circle-check-filled', 'circle-empty', 'circle-help', 'clock', 'close', 'close-filled', 'cloud', 'code', 'collapse', 'compass', 'copy', 'cpu', 'credit-card', 'crosshair',
   'dark-mode', 'database', 'device-desktop', 'device-mobile', 'device-rotate', 'dots-horizontal', 'download', 'edit', 'edit-2', 'edit-3', 'emoji', 'eraser',
-  'exclamation', 'expand', 'external-link', 'eye', 'eye-off', 'file', 'file-diff', 'file-edit', 'file-off', 'file-plus', 'file-symlink', 'file-text', 'filter',
+  'exclamation', 'expand', 'external-arrow', 'external-link', 'external-link-filled', 'eye', 'eye-off', 'file', 'file-diff', 'file-edit', 'file-off', 'file-plus', 'file-symlink', 'file-text', 'filter',
   'flame', 'flask', 'folder', 'folder-closed', 'folder-jump', 'folder-open', 'folder-plus', 'folder-solid', 'folder-symlink', 'folder-tree', 'follow-system',
   'ft-astro', 'ft-audio', 'ft-c', 'ft-cmake', 'ft-command', 'ft-console', 'ft-cpp', 'ft-csharp', 'ft-css', 'ft-dart', 'ft-database', 'ft-diff', 'ft-dll',
   'ft-docker', 'ft-editorconfig', 'ft-eslint', 'ft-exe', 'ft-file', 'ft-font', 'ft-git', 'ft-go', 'ft-graphql', 'ft-h', 'ft-html', 'ft-image', 'ft-jar',
@@ -70,17 +70,17 @@ export const KNOWN_PLUGIN_ICON_NAMES = [
   'ft-npm', 'ft-pdf', 'ft-php', 'ft-pnpm', 'ft-powershell', 'ft-prettier', 'ft-prisma', 'ft-proto', 'ft-python', 'ft-r', 'ft-readme', 'ft-ruby', 'ft-rust',
   'ft-sass', 'ft-scala', 'ft-svelte', 'ft-svg', 'ft-swift', 'ft-toml', 'ft-tsconfig', 'ft-typescript', 'ft-video', 'ft-vite', 'ft-vitest', 'ft-vue',
   'ft-webpack', 'ft-xml', 'ft-yaml', 'ft-yarn', 'ft-zig', 'ft-zip', 'full-access', 'gen-title', 'git-branch', 'git-branch-cloud', 'git-commit', 'git-fork',
-  'git-fork-cloud', 'git-fork-off', 'git-merge', 'git-pull-request', 'glob', 'globe', 'grid-dots', 'grip', 'hand', 'heart', 'help-circle', 'highlight',
-  'histogram', 'history', 'home', 'image', 'image-off', 'inbox', 'info', 'kanban', 'key', 'key-arrow-down', 'key-arrow-left', 'key-arrow-right', 'key-arrow-up',
+  'git-fork-cloud', 'git-fork-off', 'git-merge', 'git-pull-request', 'glob', 'globe', 'grid-dots', 'grid-filled', 'grip', 'hand', 'heart', 'help-circle', 'highlight',
+  'histogram', 'history', 'home', 'hook', 'hotkey', 'image', 'image-off', 'inbox', 'info', 'kanban', 'key', 'key-arrow-down', 'key-arrow-left', 'key-arrow-right', 'key-arrow-up',
   'key-backspace', 'key-command', 'key-control', 'key-enter', 'key-option', 'key-plus', 'key-shift', 'key-tab', 'keyboard', 'kimi', 'layers', 'layout',
   'layout-dashboard', 'layout-grid', 'light-mode', 'line', 'link', 'link-2', 'link-off', 'list', 'list-checks', 'list-numbers', 'list-todo', 'lock', 'log-in',
-  'log-out', 'mail', 'map-pin', 'mcp', 'message', 'message-circle', 'message-square', 'microphone', 'microscope', 'minus', 'model', 'music', 'package',
+  'log-out', 'mail', 'map-pin', 'mcp', 'message', 'message-circle', 'message-square', 'microphone', 'microscope', 'minus', 'mobile-filled', 'model', 'monitor', 'music', 'package',
   'panel-collapse', 'panel-collapse-right', 'panel-expand', 'panel-expand-right', 'pause', 'pen', 'pencil', 'pin', 'pip', 'play', 'plugin', 'plus', 'pointer',
   'power', 'printer', 'puzzle', 'redo', 'refresh', 'refresh-cw', 'robot', 'rocket', 'rotate-cw', 'screenshot', 'search', 'send', 'server', 'session-admin',
   'session-info', 'settings', 'settings-2', 'shape-circle', 'shape-square', 'shield', 'shield-check', 'shield-question', 'side-chat', 'skill', 'sliders',
-  'sliders-horizontal', 'sort', 'sparkles', 'sparkles-2', 'sparkling', 'star', 'star-outline', 'state-done', 'state-open', 'stop', 'tab-close',
+  'sliders-filled', 'sliders-horizontal', 'sort', 'sparkles', 'sparkles-2', 'sparkling', 'star', 'star-outline', 'state-done', 'state-open', 'stop', 'tab-close',
   'tab-close-others', 'tab-close-right', 'tab-new-right', 'tabs-close-all', 'tag', 'target', 'terminal', 'text-wrap', 'text-wrap-disabled', 'thinking', 'tool',
-  'tower', 'translate', 'trash', 'trash-2', 'tree-view', 'trending-up', 'typography', 'undo', 'unpin', 'user', 'users', 'view-switch', 'volume', 'volume-off',
+  'tower', 'translate', 'trash', 'trash-2', 'tree-view', 'trending-up', 'typography', 'undo', 'unpin', 'user', 'user-filled', 'users', 'view-switch', 'volume', 'volume-off',
   'wand', 'wand-2', 'worktree-branch', 'wrench', 'x-circle', 'zap', 'zoom-scan',
 ] as const;
 
@@ -88,6 +88,171 @@ export type KnownPluginIconName = (typeof KNOWN_PLUGIN_ICON_NAMES)[number];
 export const KNOWN_PLUGIN_ICON_NAME_SET: ReadonlySet<string> = new Set(KNOWN_PLUGIN_ICON_NAMES);
 export const isKnownPluginIconName = (name: string): boolean => KNOWN_PLUGIN_ICON_NAME_SET.has(name);
 const FALLBACK_POPULAR_PLUGIN_ICONS = ['plugin', 'activity', 'layers', 'terminal', 'globe'] as const;
+
+export function extractPluginKimiUiClassNames(cssText: string): readonly string[] {
+  const stripped = cssText
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '""');
+  const found = new Set<string>();
+  const preludeRe = /(?:^|[;{}])([^;{}]*)\{/g;
+  const classRe = /(?<![A-Za-z0-9_-])\.((?:kc-[a-z0-9_-]*[a-z0-9]))(?![A-Za-z0-9_-])/g;
+  let preludeMatch: RegExpExecArray | null;
+  while ((preludeMatch = preludeRe.exec(stripped)) !== null) {
+    const prelude = preludeMatch[1] ?? '';
+    let classMatch: RegExpExecArray | null;
+    classRe.lastIndex = 0;
+    while ((classMatch = classRe.exec(prelude)) !== null) {
+      if (classMatch[1]) found.add(classMatch[1]);
+    }
+  }
+  return [...found].toSorted((a, b) => a.localeCompare(b));
+}
+
+export const KNOWN_PLUGIN_KIMI_UI_CLASS_NAMES = [
+  'kc-badge',
+  'kc-badge--danger',
+  'kc-badge--info',
+  'kc-badge--success',
+  'kc-badge--warning',
+  'kc-badge-danger',
+  'kc-badge-info',
+  'kc-badge-success',
+  'kc-badge-warning',
+  'kc-breadcrumb',
+  'kc-breadcrumb-back',
+  'kc-breadcrumb-current',
+  'kc-breadcrumb-sep',
+  'kc-btn',
+  'kc-btn--md',
+  'kc-btn-danger',
+  'kc-btn-ghost',
+  'kc-btn-outline',
+  'kc-btn-primary',
+  'kc-card',
+  'kc-container',
+  'kc-detail-content',
+  'kc-detail-hero',
+  'kc-detail-identity',
+  'kc-detail-section',
+  'kc-detail-section-title',
+  'kc-detail-tagline',
+  'kc-detail-text',
+  'kc-detail-title',
+  'kc-detail-title-line',
+  'kc-empty',
+  'kc-grid',
+  'kc-group',
+  'kc-group-row',
+  'kc-header',
+  'kc-input',
+  'kc-item-icon',
+  'kc-item-icon--lg',
+  'kc-kv',
+  'kc-kv-key',
+  'kc-kv-row',
+  'kc-kv-value',
+  'kc-list-item',
+  'kc-list-item-action',
+  'kc-list-item-icon',
+  'kc-list-item-label',
+  'kc-list-item-meta',
+  'kc-modal',
+  'kc-modal-backdrop',
+  'kc-modal-foot',
+  'kc-modal-head',
+  'kc-modal-title',
+  'kc-page',
+  'kc-page--full',
+  'kc-page-actions',
+  'kc-page-header',
+  'kc-page-header-left',
+  'kc-page-subtitle',
+  'kc-page-tab',
+  'kc-page-tabs',
+  'kc-page-title',
+  'kc-pill',
+  'kc-pills',
+  'kc-prose',
+  'kc-reveal',
+  'kc-row',
+  'kc-row--static',
+  'kc-row-actions',
+  'kc-row-body',
+  'kc-row-desc',
+  'kc-row-grid',
+  'kc-row-head',
+  'kc-row-list',
+  'kc-row-main',
+  'kc-row-meta',
+  'kc-row-text',
+  'kc-row-title',
+  'kc-row-title-line',
+  'kc-search',
+  'kc-search-icon',
+  'kc-search-input',
+  'kc-section',
+  'kc-section-title',
+  'kc-seg',
+  'kc-seg-item',
+  'kc-select',
+  'kc-status',
+  'kc-status--danger',
+  'kc-status--info',
+  'kc-status--muted',
+  'kc-status--success',
+  'kc-status--warning',
+  'kc-status-dot',
+  'kc-table',
+  'kc-tag',
+  'kc-textarea',
+  'kc-toolbar',
+  'kc-workbench',
+  'kc-workbench-body',
+  'kc-workbench-header',
+  'kc-workbench-item',
+  'kc-workbench-main',
+  'kc-workbench-rail',
+] as const;
+
+export type KnownPluginKimiUiClassName = (typeof KNOWN_PLUGIN_KIMI_UI_CLASS_NAMES)[number];
+export const KNOWN_PLUGIN_KIMI_UI_CLASS_SET: ReadonlySet<string> = new Set(
+  KNOWN_PLUGIN_KIMI_UI_CLASS_NAMES,
+);
+export const isKnownPluginKimiUiClassName = (name: string): boolean =>
+  KNOWN_PLUGIN_KIMI_UI_CLASS_SET.has(name);
+
+const FALLBACK_LAYOUT_KIMI_UI_CLASSES = [
+  'kc-page',
+  'kc-workbench',
+  'kc-workbench-rail',
+  'kc-workbench-main',
+  'kc-page-header',
+  'kc-row-list',
+  'kc-group',
+] as const;
+
+const SEMANTIC_KIMI_UI_CLASS_HINTS: Readonly<Record<string, readonly KnownPluginKimiUiClassName[]>> = {
+  'kc-list': ['kc-row-list', 'kc-row-grid'],
+  'kc-tab': ['kc-page-tab', 'kc-seg-item'],
+  'kc-tabs': ['kc-page-tabs', 'kc-seg'],
+  'kc-segmented': ['kc-seg', 'kc-pills'],
+  'kc-seg-btn': ['kc-seg-item', 'kc-pill'],
+  'kc-sidebar': ['kc-workbench-rail'],
+  'kc-rail': ['kc-workbench-rail'],
+  'kc-nav': ['kc-workbench-rail', 'kc-page-tabs'],
+  'kc-nav-item': ['kc-workbench-item', 'kc-page-tab'],
+  'kc-main': ['kc-workbench-main', 'kc-page'],
+  'kc-body': ['kc-workbench-body', 'kc-row-body'],
+  'kc-content': ['kc-workbench-body', 'kc-detail-content'],
+  'kc-page-body': ['kc-workbench-body', 'kc-page'],
+  'kc-page-content': ['kc-workbench-body', 'kc-detail-content'],
+  'kc-title': ['kc-page-title', 'kc-section-title', 'kc-row-title'],
+  'kc-subtitle': ['kc-page-subtitle', 'kc-row-desc', 'kc-detail-tagline'],
+  'kc-actions': ['kc-page-actions', 'kc-row-actions'],
+  'kc-box': ['kc-group', 'kc-row-list'],
+  'kc-panel': ['kc-workbench', 'kc-page'],
+  'kc-row-between': ['kc-page-header', 'kc-group-row', 'kc-row'],
+};
 
 function editDistance(a: string, b: string): number {
   const dp = Array.from({ length: b.length + 1 }, (_, j) => j);
@@ -98,25 +263,79 @@ function editDistance(a: string, b: string): number {
   return dp[b.length]!;
 }
 
+function rankSimilarCatalogNames(input: {
+  readonly target: string;
+  readonly candidates: readonly string[];
+  readonly fallback: readonly string[];
+  readonly limit: number;
+  readonly maxCap: number;
+  readonly tokenSource: string;
+  readonly candidateTokens: (cand: string) => readonly string[];
+  readonly skip?: (cand: string) => boolean;
+}): readonly string[] {
+  const tokens = input.tokenSource.split(/[-_]+/).filter((p) => p.length >= 2);
+  const maxDist = Math.max(2, Math.min(input.maxCap, Math.floor(input.target.length / 2)));
+  const scored: Array<{ readonly name: string; readonly score: number }> = [];
+  for (const cand of input.candidates) {
+    if (input.skip?.(cand)) continue;
+    const dist = editDistance(input.target, cand);
+    const parts = input.candidateTokens(cand);
+    const sub =
+      cand.includes(input.target) ||
+      input.target.includes(cand) ||
+      tokens.some((tok) => parts.includes(tok));
+    if (sub || dist <= maxDist) {
+      scored.push({ name: cand, score: (sub ? 0 : 10) + dist });
+    }
+  }
+  return scored.length === 0
+    ? input.fallback.slice(0, input.limit)
+    : scored
+        .toSorted((a, b) => (a.score !== b.score ? a.score - b.score : a.name.localeCompare(b.name)))
+        .slice(0, input.limit)
+        .map((e) => e.name);
+}
+
+export function suggestSimilarPluginKimiUiClassNames(
+  rawName: string,
+  limit = 4,
+): readonly string[] {
+  const target = rawName.trim().toLowerCase();
+  if (!target) return FALLBACK_LAYOUT_KIMI_UI_CLASSES.slice(0, limit);
+  const direct = SEMANTIC_KIMI_UI_CLASS_HINTS[target];
+  if (direct !== undefined) return direct.slice(0, limit);
+  return rankSimilarCatalogNames({
+    target,
+    candidates: KNOWN_PLUGIN_KIMI_UI_CLASS_NAMES,
+    fallback: FALLBACK_LAYOUT_KIMI_UI_CLASSES,
+    limit,
+    maxCap: 5,
+    tokenSource: target.replace(/^kc-/, ''),
+    candidateTokens: (cand) => cand.slice(3).split(/[-_]+/),
+  });
+}
+
 export function suggestSimilarPluginIconNames(rawName: string, limit = 5): readonly string[] {
   const target = rawName.trim().toLowerCase();
   if (!target) return FALLBACK_POPULAR_PLUGIN_ICONS.slice(0, limit);
-  const tokens = target.split(/[-_]+/).filter((p) => p.length >= 2), maxDist = Math.max(2, Math.min(4, Math.floor(target.length / 2)));
-  const scored: Array<{ readonly name: string; readonly score: number }> = [];
-  for (const c of KNOWN_PLUGIN_ICON_NAMES) {
-    if (c.startsWith('ft-') && !target.startsWith('ft-')) continue;
-    const dist = editDistance(target, c), sub = c.includes(target) || target.includes(c) || tokens.some((tok) => c.split('-').includes(tok));
-    if (sub || dist <= maxDist) scored.push({ name: c, score: (sub ? 0 : 10) + dist });
-  }
-  return scored.length === 0
-    ? FALLBACK_POPULAR_PLUGIN_ICONS.slice(0, limit)
-    : scored.toSorted((a, b) => (a.score !== b.score ? a.score - b.score : a.name.localeCompare(b.name))).slice(0, limit).map((e) => e.name);
+  return rankSimilarCatalogNames({
+    target,
+    candidates: KNOWN_PLUGIN_ICON_NAMES,
+    fallback: FALLBACK_POPULAR_PLUGIN_ICONS,
+    limit,
+    maxCap: 4,
+    tokenSource: target,
+    candidateTokens: (cand) => cand.split('-'),
+    skip: (cand) => cand.startsWith('ft-') && !target.startsWith('ft-'),
+  });
 }
 
 const FORBIDDEN_ORIGIN_CHARS_RE = /[\s\x00-\x1f\x7f;,'"`\\?#@]/;
 const WILDCARD_HTTPS_ORIGIN_RE =
   /^https:\/\/\*\.([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)(?::([1-9]\d{0,4}))?$/i;
+const LOOPBACK_PORT_WILDCARD_ORIGIN_RE = /^(https?):\/\/(127\.0\.0\.1|localhost):\*$/i;
 const LEADING_ZERO_PORT_RE = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/]*:0\d*(?:$|\/)/;
+export const DEFAULT_BLOCKED_HOST_LOOPBACK_PORTS: ReadonlySet<number> = new Set([10086]);
 
 function stripRootOriginWildcardSuffix(raw: string): string {
   const schemeIdx = raw.indexOf('://');
@@ -139,6 +358,10 @@ export function normalizePluginNetworkOrigin(raw: string): string | undefined {
   const candidate = stripRootOriginWildcardSuffix(raw);
 
   if (candidate.includes('*')) {
+    const loopbackWildcard = LOOPBACK_PORT_WILDCARD_ORIGIN_RE.exec(candidate);
+    if (loopbackWildcard !== null) {
+      return `${loopbackWildcard[1]!.toLowerCase()}://${loopbackWildcard[2]!.toLowerCase()}:*`;
+    }
     const wildcard = WILDCARD_HTTPS_ORIGIN_RE.exec(candidate);
     if (wildcard === null) return undefined;
     const domain = wildcard[1]!.toLowerCase();
@@ -201,7 +424,7 @@ export const PluginUiNetworkOriginSchema = z
   .min(1)
   .refine(isValidPluginNetworkOrigin, {
     error:
-      'Network origin must be a valid https:// origin (or strict https://*.domain.tld subdomain wildcard) or http://localhost / http://127.0.0.1 origin without whitespace, control characters, subpaths, query, hash, or port 0',
+      'Network origin must be a valid https:// origin (or strict https://*.domain.tld subdomain wildcard) or http(s)://localhost / http(s)://127.0.0.1 origin (including :* dynamic port wildcard on loopback only) without whitespace, control characters, subpaths, query, hash, or port 0',
   })
   .transform((value) => normalizePluginNetworkOrigin(value)!);
 
@@ -379,6 +602,26 @@ export const PluginContributedSessionCardSchema = z.object({
 });
 export type PluginContributedSessionCard = z.infer<typeof PluginContributedSessionCardSchema>;
 
+export const PluginSelectionActionTitleInputSchema = z.union([
+  z.string().trim().min(1),
+  z.record(z.string().trim().min(1), z.string().trim().min(1)).refine((m) => Object.keys(m).length > 0, {
+    error: 'selectionAction title object must contain at least one locale entry',
+  }),
+]);
+export const PluginSelectionActionInputSchema = z.object({
+  id: contributionIdSchema,
+  title: PluginSelectionActionTitleInputSchema,
+  icon: z.string().trim().min(1).optional(),
+});
+export type PluginSelectionActionInput = z.infer<typeof PluginSelectionActionInputSchema>;
+
+export const PluginContributedSelectionActionSchema = z.object({
+  id: contributionIdSchema,
+  title: z.string().trim().min(1),
+  icon: z.string().trim().min(1).optional(),
+});
+export type PluginContributedSelectionAction = z.infer<typeof PluginContributedSelectionActionSchema>;
+
 export function isValidPluginMarketplaceUrl(raw: string): boolean {
   if (typeof raw !== 'string' || raw.length === 0 || raw.length > 2048) return false;
   if (/[\s\x00-\x1f\x7f\\]/.test(raw)) return false;
@@ -428,6 +671,7 @@ export interface PluginUiManifest {
   readonly pages?: readonly PluginContributedPage[];
   readonly panels?: readonly PluginContributedPanel[];
   readonly sessionCards?: readonly PluginContributedSessionCard[];
+  readonly selectionActions?: readonly PluginContributedSelectionAction[];
   readonly marketplaces?: readonly PluginContributedMarketplace[];
   readonly permissions?: PluginUiPermissions;
   readonly settings?: readonly PluginUiSetting[];
@@ -721,11 +965,63 @@ function toWebSocketOrigin(origin: string): string | undefined {
   return undefined;
 }
 
+export function isPluginLoopbackHostname(urlHostname: string): boolean {
+  let end = urlHostname.length;
+  while (end > 0 && urlHostname.charCodeAt(end - 1) === 46) end -= 1;
+  const host = urlHostname.slice(0, end).toLowerCase();
+  return (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host === '0.0.0.0' ||
+    host === '[::1]' ||
+    host === '::1' ||
+    host === '[::]' ||
+    host === '::' ||
+    host.startsWith('[::ffff:7f') ||
+    host.startsWith('::ffff:127.') ||
+    /^127(?:\.\d{1,3}){3}$/.test(host)
+  );
+}
+
+export function isBlockedLoopbackTargetUrl(
+  targetUrl: string,
+  extraBlockedPorts?: Iterable<number>,
+): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(targetUrl);
+  } catch {
+    return false;
+  }
+  const proto = parsed.protocol.toLowerCase();
+  if (proto !== 'http:' && proto !== 'https:' && proto !== 'ws:' && proto !== 'wss:') {
+    return false;
+  }
+  if (!isPluginLoopbackHostname(parsed.hostname)) {
+    return false;
+  }
+  const defaultPort = proto === 'https:' || proto === 'wss:' ? 443 : 80;
+  const portNum = parsed.port !== '' ? Number(parsed.port) : defaultPort;
+  if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+    return false;
+  }
+  if (DEFAULT_BLOCKED_HOST_LOOPBACK_PORTS.has(portNum)) {
+    return true;
+  }
+  if (extraBlockedPorts !== undefined) {
+    for (const blocked of extraBlockedPorts) {
+      if (Number.isInteger(blocked) && blocked === portNum) return true;
+    }
+  }
+  return false;
+}
+
 export function isUrlAllowedAgainstOriginList(
   targetUrl: string,
   allowedOrigins: readonly string[] | undefined,
 ): boolean {
   if (allowedOrigins === undefined || allowedOrigins.length === 0) return false;
+  if (LEADING_ZERO_PORT_RE.test(targetUrl)) return false;
   let url: URL;
   try {
     url = new URL(targetUrl);
@@ -737,10 +1033,23 @@ export function isUrlAllowedAgainstOriginList(
   const targetOrigin = url.origin.toLowerCase();
   const targetHost = url.hostname.toLowerCase();
   const targetPort = url.port || (url.protocol === 'https:' ? '443' : '80');
+  const targetPortNum = Number(targetPort);
+  if (!Number.isInteger(targetPortNum) || targetPortNum < 1 || targetPortNum > 65535) {
+    return false;
+  }
 
   for (const rawAllowed of allowedOrigins) {
     const allowed = normalizePluginNetworkOrigin(rawAllowed);
     if (allowed === undefined) continue;
+    const loopbackWildcard = LOOPBACK_PORT_WILDCARD_ORIGIN_RE.exec(allowed);
+    if (loopbackWildcard !== null) {
+      const allowedProtocol = `${loopbackWildcard[1]!.toLowerCase()}:`;
+      const allowedHost = loopbackWildcard[2]!.toLowerCase();
+      if (url.protocol === allowedProtocol && targetHost === allowedHost) {
+        return true;
+      }
+      continue;
+    }
     if (allowed.startsWith('https://*.')) {
       if (url.protocol !== 'https:') continue;
       const tail = allowed.slice('https://*.'.length);
@@ -789,10 +1098,18 @@ export function isCredentialFreeHttpUrl(value: string): boolean {
   }
 }
 
+export interface PluginNetworkFetchAllowOptions {
+  readonly blockedLoopbackPorts?: Iterable<number>;
+}
+
 export function isPluginNetworkFetchUrlAllowed(
   targetUrl: string,
   effectivePermissions?: PluginUiPermissions,
+  options?: PluginNetworkFetchAllowOptions,
 ): boolean {
+  if (isBlockedLoopbackTargetUrl(targetUrl, options?.blockedLoopbackPorts)) {
+    return false;
+  }
   const origins = normalizeUiPermissions(effectivePermissions).network;
   return isUrlAllowedAgainstOriginList(targetUrl, origins);
 }

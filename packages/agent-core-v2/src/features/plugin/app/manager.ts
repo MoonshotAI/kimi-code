@@ -5,20 +5,21 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { parseBooleanEnv } from '#/_base/utils/env';
-import { ManagedPolicyErrors } from '#/app/managedPolicy/errors';
+import { ManagedPolicyErrors } from '#/features/managedPolicy/errors';
 import {
   blockedErrorMessage,
   isPluginAllowedByPolicy,
   type ManagedPluginDescriptor,
   type ManagedPluginsPolicy,
-} from '#/app/managedPolicy/managedPolicy';
+} from '#/features/managedPolicy/managedPolicy';
+import type { HookDefConfig } from '#/features/externalHooks/hookConfig';
 import type { HookDef } from '#/features/externalHooks/internal/types';
 import { discoverFileSkills } from '#/features/skill/catalog/fileSkillDiscovery';
 import type { SkillDiscoveryResult } from '#/features/skill/catalog/skillDiscovery';
 import type { SkillRoot } from '#/features/skill/catalog/types';
 import { BugIndicatingError, Error2, ErrorCodes, PluginErrors } from '#/errors';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
-import { parseAgentFileText } from '#/project/projectAgentProfileLoader/internal/agentFile';
+import { parseAgentFileText } from '#/features/agentProfile/project/internal/agentFile';
 
 import {
   assertValidZipBuffer,
@@ -1515,6 +1516,7 @@ function hasWatchablePluginDeclaration(manifest: PluginManifest | undefined): bo
   if (Array.isArray(ui.pages) && ui.pages.length > 0) return true;
   if (Array.isArray(ui.panels) && ui.panels.length > 0) return true;
   if (Array.isArray(ui.sessionCards) && ui.sessionCards.length > 0) return true;
+  if (Array.isArray(ui.selectionActions) && ui.selectionActions.length > 0) return true;
   if (Array.isArray(ui.marketplaces) && ui.marketplaces.length > 0) return true;
   return false;
 }
@@ -2169,6 +2171,17 @@ function serializeInterfaceLocales(
           ? { ...(dict['sessionCards'] as Record<string, unknown>), ...entry.ui.sessionCards }
           : { ...entry.ui.sessionCards };
     }
+    if (entry.ui?.selectionActions !== undefined) {
+      dict['selectionActions'] =
+        typeof dict['selectionActions'] === 'object' &&
+        dict['selectionActions'] !== null &&
+        !Array.isArray(dict['selectionActions'])
+          ? {
+              ...(dict['selectionActions'] as Record<string, unknown>),
+              ...entry.ui.selectionActions,
+            }
+          : { ...entry.ui.selectionActions };
+    }
     if (entry.ui?.marketplaces !== undefined) {
       dict['marketplaces'] =
         typeof dict['marketplaces'] === 'object' &&
@@ -2240,11 +2253,22 @@ function recordToSummary(record: PluginRecord, locale?: string): PluginSummary {
   };
 }
 
+function pluginHooksInfo(hooks: readonly HookDefConfig[] | undefined): HookDefConfig[] | undefined {
+  if (hooks === undefined || hooks.length === 0) return undefined;
+  return hooks.map((hook) => ({
+    event: hook.event,
+    ...(hook.matcher !== undefined ? { matcher: hook.matcher } : {}),
+    command: hook.command,
+    ...(hook.timeout !== undefined ? { timeout: hook.timeout } : {}),
+  }));
+}
+
 function recordToInfo(
   record: PluginRecord,
   locale?: string,
   localTrusted = true,
 ): PluginInfo {
+  const hooks = pluginHooksInfo(record.manifest?.hooks);
   const backend = pluginBackendInfo(record.manifest?.backend, record.enabled && localTrusted);
   return {
     ...recordToSummary(record, locale),
@@ -2256,6 +2280,7 @@ function recordToInfo(
     manifest: record.manifest,
     skills: pluginSkillsInfo(record, locale),
     mcpServers: pluginMcpServersInfo(record, locale),
+    ...(hooks !== undefined ? { hooks } : {}),
     ...(backend !== undefined ? { backend } : {}),
     shadowedManifestPath: record.shadowedManifestPath,
     diagnostics: record.diagnostics,
@@ -2292,6 +2317,7 @@ function pluginCapabilities(
     localized?.longDescription ??
     record.manifest?.description;
   const icon = record.manifest?.icon ?? record.manifest?.ui?.icon;
+  const hooks = pluginHooksInfo(record.manifest?.hooks);
   const backend = pluginBackendInfo(record.manifest?.backend, true);
   return {
     target: {
@@ -2305,6 +2331,7 @@ function pluginCapabilities(
     },
     skills: pluginSkillsInfo(record, locale),
     mcpServers: pluginMcpServersInfo(record, locale),
+    ...(hooks !== undefined ? { hooks } : {}),
     ...(backend !== undefined ? { backend } : {}),
     ...(record.staticAgents !== undefined && record.staticAgents.length > 0
       ? { staticAgents: record.staticAgents }
@@ -2340,6 +2367,9 @@ function localizeUiManifest(
     ...(ui.panels !== undefined ? { panels: retitle(ui.panels, overrides?.panels) } : {}),
     ...(ui.sessionCards !== undefined
       ? { sessionCards: retitle(ui.sessionCards, overrides?.sessionCards) }
+      : {}),
+    ...(ui.selectionActions !== undefined
+      ? { selectionActions: retitle(ui.selectionActions, overrides?.selectionActions) }
       : {}),
     ...(ui.marketplaces !== undefined
       ? { marketplaces: retitle(ui.marketplaces, overrides?.marketplaces) }

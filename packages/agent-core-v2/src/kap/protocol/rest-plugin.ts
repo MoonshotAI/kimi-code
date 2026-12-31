@@ -107,6 +107,12 @@ export const pluginContributedSessionCardWireSchema = z.object({
   collapsed: z.boolean().optional(),
 });
 
+export const pluginContributedSelectionActionWireSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  icon: z.string().optional(),
+});
+
 export const pluginContributedMarketplaceWireSchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -124,6 +130,7 @@ export const pluginUiManifestWireSchema = z.object({
   pages: z.array(pluginContributedPageWireSchema).optional(),
   panels: z.array(pluginContributedPanelWireSchema).optional(),
   session_cards: z.array(pluginContributedSessionCardWireSchema).optional(),
+  selection_actions: z.array(pluginContributedSelectionActionWireSchema).optional(),
   marketplaces: z.array(pluginContributedMarketplaceWireSchema).optional(),
   permissions: pluginUiPermissionsWireSchema.optional(),
   settings: z.array(pluginUiSettingWireSchema).optional(),
@@ -222,6 +229,14 @@ export const pluginSkillInfoSchema = z.object({
 });
 export type PluginSkillInfoWire = z.infer<typeof pluginSkillInfoSchema>;
 
+export const pluginHookInfoSchema = z.object({
+  event: z.string(),
+  matcher: z.string().optional(),
+  command: z.string(),
+  timeout: z.number().int().min(1).max(600).optional(),
+});
+export type PluginHookInfoWire = z.infer<typeof pluginHookInfoSchema>;
+
 export const pluginPreviewTargetWireSchema = z.object({
   id: z.string(),
   display_name: z.string(),
@@ -237,6 +252,7 @@ export const pluginCapabilitiesSchema = z.object({
   target: pluginPreviewTargetWireSchema.optional(),
   skills: z.array(pluginSkillInfoSchema),
   mcp_servers: z.array(pluginMcpServerInfoSchema),
+  hooks: z.array(pluginHookInfoSchema).optional(),
   backend: pluginBackendInfoSchema.optional(),
   static_agents: z.array(pluginStaticAgentInfoSchema).optional(),
   trust_level: pluginTrustLevelWireSchema.optional(),
@@ -251,6 +267,7 @@ export const pluginInfoSchema = pluginSummarySchema.extend({
   manifest_path: z.string().optional(),
   skills: z.array(pluginSkillInfoSchema),
   mcp_servers: z.array(pluginMcpServerInfoSchema),
+  hooks: z.array(pluginHookInfoSchema).optional(),
   backend: pluginBackendInfoSchema.optional(),
   shadowed_manifest_path: z.string().optional(),
   diagnostics: z.array(

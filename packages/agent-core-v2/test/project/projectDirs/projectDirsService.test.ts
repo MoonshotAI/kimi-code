@@ -28,7 +28,7 @@ import { linkedWorktree, mainCheckout } from '../../app/git/checkoutLayouts';
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { stubHostEnvironment } from '../../stubs';
 import { stubConfigService } from '../../app/config/stubs';
-import { ProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
+import { ProjectTrustStore } from '#/features/managedPolicy/trust/projectTrustStore';
 
 useFileWatching();
 
@@ -648,17 +648,30 @@ describe('WorkspaceDirsService (registry source)', () => {
     expect(dirs.primaryByWorkspace).toEqual({});
   });
 
+  it('loads valid local directories and retries skipped paths on reload', async () => {
+    await mkdir(join(dirA, '.kimi-code'), { recursive: true });
+    const configPath = join(dirA, '.kimi-code', 'local.toml');
+    await writeFile(configPath, '[workspace]\nadditional_dir = ["missing", "file", "file/child", "kept", "./missing"]\n');
+    await writeFile(join(dirA, 'file'), 'text');
+    await mkdir(join(dirA, 'kept'));
+    const dirs = createDirs(dirA, encodeWorkDirKey(dirA));
+    await dirs.ready;
+    expect(dirs.additionalDirs).toEqual([join(dirA, 'kept')]);
+    expect(dirs.skippedDirs).toEqual(['missing', 'file', 'file/child'].map((path) => join(dirA, path)));
+
+    await mkdir(join(dirA, 'missing'));
+    await dirs.reload();
+    expect(dirs.additionalDirs).toEqual([join(dirA, 'missing'), join(dirA, 'kept')]);
+    expect(dirs.skippedDirs).toEqual([join(dirA, 'file'), join(dirA, 'file/child')]);
+    await dirs.addDir({ path: dirB });
+    expect(dirs.additionalDirs).toContain(dirB);
+  });
+
   it('keeps an initial local config failure on ready without an unhandled watcher rejection', async () => {
     await mkdir(join(dirA, '.kimi-code'), { recursive: true });
-    await writeFile(
-      join(dirA, '.kimi-code', 'local.toml'),
-      '[workspace]\nadditional_dir = ["missing"]\n',
-      'utf8',
-    );
+    await writeFile(join(dirA, '.kimi-code', 'local.toml'), '[workspace]\nadditional_dir = 1\n');
     const dirs = createDirs(dirA, encodeWorkDirKey(dirA));
 
-    await expect(dirs.ready).rejects.toThrow(
-      `workspace.additional_dir must exist and be a directory: ${join(dirA, 'missing')}`,
-    );
+    await expect(dirs.ready).rejects.toThrow('workspace.additional_dir must be an array of strings');
   });
 });

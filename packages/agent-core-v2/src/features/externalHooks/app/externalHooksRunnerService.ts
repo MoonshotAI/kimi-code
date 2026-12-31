@@ -5,7 +5,7 @@ import { ILogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { IFlagService } from '#/app/flag/flag';
-import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { IManagedPolicyService } from '#/features/managedPolicy/managedPolicy';
 import { UI_PLUGINS_FLAG_ID } from '#/features/plugin/app/flag';
 import { IPluginService } from '#/features/plugin/app/plugin';
 import { normalizePluginId } from '#/features/plugin/app/types';

@@ -287,6 +287,61 @@ describe('refreshConfigAfterLogin with a matching cloud rule', () => {
   });
 });
 
+describe('noteManagedLoginRejected', () => {
+  function withStatus(host: ReturnType<typeof makeHost>['host'], status: unknown): void {
+    (host.harness.auth as Record<string, unknown>)['status'] = vi.fn(async () => status);
+  }
+
+  it('reports a rejected Kimi login and marks the session as needing sign-in', async () => {
+    const { host } = makeHost();
+    withStatus(host, {
+      providers: [{ providerName: 'managed:kimi-code', hasToken: false, revoked: true }],
+    });
+
+    await expect(new AuthFlowController(host).noteManagedLoginRejected()).resolves.toBe(true);
+
+    expect(host.setAuthRequired).toHaveBeenCalledWith(true);
+  });
+
+  it('leaves the session usable when the active model does not use the Kimi login', async () => {
+    const { host, appState } = makeHost();
+    appState.model = 'custom-gpt';
+    (appState as Record<string, unknown>)['availableModels'] = {
+      'custom-gpt': { provider: 'custom-openai', model: 'gpt-4o', maxContextSize: 128_000 },
+    };
+    withStatus(host, {
+      providers: [{ providerName: 'managed:kimi-code', hasToken: false, revoked: true }],
+    });
+
+    await expect(new AuthFlowController(host).noteManagedLoginRejected()).resolves.toBe(true);
+
+    expect(host.setAuthRequired).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['the user never signed in', { providers: [{ providerName: 'managed:kimi-code', hasToken: false }] }],
+    ['the login is still valid', { providers: [{ providerName: 'managed:kimi-code', hasToken: true }] }],
+  ])('reports nothing when %s', async (_case, status) => {
+    const { host } = makeHost();
+    withStatus(host, status);
+
+    await expect(new AuthFlowController(host).noteManagedLoginRejected()).resolves.toBe(false);
+
+    expect(host.setAuthRequired).not.toHaveBeenCalled();
+  });
+
+  it('reports nothing when the login status cannot be read', async () => {
+    const { host } = makeHost();
+    (host.harness.auth as Record<string, unknown>)['status'] = vi.fn(async () => {
+      throw new Error('credentials file is unreadable');
+    });
+
+    await expect(new AuthFlowController(host).noteManagedLoginRejected()).resolves.toBe(false);
+
+    expect(host.setAuthRequired).not.toHaveBeenCalled();
+  });
+});
+
 describe('refreshProviderModels', () => {
   it('reloads app-state providers and models even when the engine reports no model change', async () => {
     const { host } = makeHost();

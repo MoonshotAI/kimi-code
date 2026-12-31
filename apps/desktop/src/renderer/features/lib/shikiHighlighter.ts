@@ -1,5 +1,4 @@
 import type { BundledLanguage } from 'shiki';
-import { ensureCoreHighlighter, resetCoreHighlighter } from './shikiCore';
 import {
   compactTokenLines,
   type HighlightBlockInput,
@@ -80,10 +79,31 @@ function scheduleIdleTeardown(): void {
   }, HIGHLIGHT_WORKER_IDLE_MS);
 }
 
+let coreModule: typeof import('./shikiCore') | null = null;
+let coreModulePromise: Promise<typeof import('./shikiCore')> | null = null;
+
+function loadCoreModule(): Promise<typeof import('./shikiCore')> {
+  if (coreModule !== null) return Promise.resolve(coreModule);
+  if (coreModulePromise === null) {
+    coreModulePromise = import('./shikiCore')
+      .then((mod) => {
+        coreModule = mod;
+        return mod;
+      })
+      .catch((error: unknown) => {
+        coreModulePromise = null;
+        throw error;
+      });
+  }
+  return coreModulePromise;
+}
+
 async function runOnMainThread(job: InternalJob): Promise<void> {
   if (job.cancelled) return;
   try {
-    const highlighter = await ensureCoreHighlighter(job.lang, job.theme);
+    const { ensureCoreHighlighter } = await loadCoreModule();
+    if (job.cancelled) return;
+    const highlighter = await ensureCoreHighlighter(job.lang, job.theme, job.blocks);
     if (job.cancelled) return;
     if (highlighter === null) {
       job.onDone?.();
@@ -266,7 +286,7 @@ export function resetShikiHighlighter(): void {
   for (const job of queue) job.cancelled = true;
   queue.length = 0;
   teardownWorker();
-  resetCoreHighlighter();
+  coreModule?.resetCoreHighlighter();
   workerFailed = false;
 }
 

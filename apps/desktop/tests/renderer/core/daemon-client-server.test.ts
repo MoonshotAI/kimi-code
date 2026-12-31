@@ -6,7 +6,7 @@ import { IOAuthService, IProviderDiscoveryService, ISessionManager } from '@moon
 import { startServer, type RunningServer } from '@moonshot-ai/kap-server';
 import { fakeMcpServer, nodeShellCommand, runGit, slashPathOf, startHttpFixture } from '@moonshot-ai/testkit/fixtures';
 import { startKap, type KapHarness } from '@moonshot-ai/testkit/kap';
-import { askUserQuestion, bash, call, createFakeModel, createGoal, held, say, todoList, updateGoal, write, type FakeModel } from '@moonshot-ai/testkit/model';
+import { askUserQuestion, bash, call, createFakeModel, createGoal, FAKE_PROVIDER_DEFAULTS, held, PLAIN_MODEL, say, selectTools, todoList, updateGoal, write, type FakeModel } from '@moonshot-ai/testkit/model';
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { DaemonKimiWebApi } from '../../../src/renderer/core/api/daemon/client';
@@ -59,7 +59,10 @@ beforeAll(async () => {
   kap = await startKap({
     startServer,
     model,
-    config: { defaultPermissionMode: 'yolo', extra: { experimental: { cli: { ui_plugins: true } } } },
+    config: {
+      defaultPermissionMode: 'yolo', promptPrediction: { enabled: false }, extra: { experimental: { cli: { ui_plugins: true } } },
+      models: { plain: { provider: FAKE_PROVIDER_DEFAULTS.alias, model: PLAIN_MODEL.modelName, maxContextSize: PLAIN_MODEL.maxContextSize, capabilities: ['tool_use'] } },
+    },
   });
   api = clientOf('desktop');
 });
@@ -259,7 +262,7 @@ describe('a session', () => {
     const slowKap = await startKap({
       startServer,
       model: slowModel,
-      config: { defaultPermissionMode: 'yolo', hooks: [{ event: 'SessionStart', matcher: '', command: waitForGo }] },
+      config: { defaultPermissionMode: 'yolo', promptPrediction: { enabled: false }, hooks: [{ event: 'SessionStart', matcher: '', command: waitForGo }] },
     });
     const slowApi = new DaemonKimiWebApi({
       origin: slowKap.origin,
@@ -629,7 +632,7 @@ describe('the live connection', () => {
     await until(() => expect(seen.states.at(-1)?.status).toBe('idle'));
     expect(seen.queues.at(-1)).toEqual([]);
     await until(() => expect(seen.usage.at(-1)?.contextTokens).toBeGreaterThan(0));
-    expect(seen.usage.at(-1)?.contextLimit).toBe(262144);
+    expect(seen.usage.at(-1)?.contextLimit).toBe(FAKE_PROVIDER_DEFAULTS.maxContextSize);
     expect(seen.usage.filter((usage) => usage.contextTokens === undefined)).toEqual([]);
     expect(seen.todos.filter((todos) => !Array.isArray(todos))).toEqual([]);
     expect([...seen.agents]).toEqual([`${id} main`]);
@@ -729,16 +732,16 @@ describe('the live connection', () => {
     expect(await connection.registerPluginTool!({ ...tool, name: 'Bash', overwrite: true })).toMatchObject({ code: VALIDATION_FAILED });
     expect(await connection.registerPluginHook!({ pluginId: 'live-board', hookId: 'hook-1', event: 'UserPromptSubmit', sessionId: id })).toMatchObject({ code: 0 });
 
-    const readCard = call('board_card', { card: 'seven' }, { invalid: true });
-    model.script(readCard, say('Card seven is done.'));
+    model.script(selectTools('board_card'), call('board_card', { card: 'seven' }), say('Card seven is done.'));
     await ask(id, 'How is card seven?');
     expect(calls).toMatchObject([
       { hookId: 'hook-1', pluginId: 'live-board', event: 'UserPromptSubmit', sessionId: id },
       { pluginId: 'live-board', toolName: 'board_card', args: { card: 'seven' }, sessionId: id, agentId: 'main' },
     ]);
     const request = model.requests('main').at(-1)!;
-    expect(request.texts('tool')).toEqual(['card seven is done']);
+    expect(request.texts('tool').at(-1)).toBe('card seven is done');
     expect(request.texts('user').join('\n')).toContain('The board is open.');
+    const readCard = call('board_card', { card: 'seven' }, { invalid: true });
     model.script(readCard, say('There is no board here.'));
     await ask(elsewhere, 'How is card seven there?');
     expect(calls).toHaveLength(2);
@@ -785,7 +788,7 @@ describe('the live connection', () => {
     } as Parameters<NonNullable<typeof connection.registerPluginTool>>[0];
     expect(await connection.registerPluginTool!(registerInput)).toMatchObject({ code: 0 });
 
-    const { id } = await kap.createSession();
+    const { id } = await kap.createSession({ agentConfig: { model: 'plain' } });
     const before = model.requests('main').length;
     model.script(say('Probe reply.'));
     await ask(id, 'Probe tools');
@@ -828,8 +831,7 @@ describe('the live connection', () => {
     const dynKap = await startKap({
       startServer,
       model: dynModel,
-      provider: { capabilities: ['tool_use', 'dynamically_loaded_tools'] },
-      config: { defaultPermissionMode: 'yolo', extra: { experimental: { cli: { ui_plugins: true } } } },
+      config: { defaultPermissionMode: 'yolo', promptPrediction: { enabled: false }, extra: { experimental: { cli: { ui_plugins: true } } } },
     });
     const dynApi = new DaemonKimiWebApi({
       origin: dynKap.origin,
@@ -913,8 +915,8 @@ describe('the live connection', () => {
 
     dynModel.script(
       call('dyn_inline_card', { card: 'a' }),
-      call('select_tools', { names: ['dyn_deferred_card'] }),
-      call('dyn_deferred_card', { card: 'b' }, { invalid: true }),
+      selectTools('dyn_deferred_card'),
+      call('dyn_deferred_card', { card: 'b' }),
       say('Both read.'),
     );
     await dynKap.prompt(id, 'Read both cards');
@@ -1015,7 +1017,7 @@ describe('the signed-in account', () => {
 
 describe('models and preferences', () => {
   it('lists the models and says what a refresh changed', async () => {
-    expect(await api.listModels()).toMatchObject([{ id: 'testkit', provider: 'testkit', model: 'testkit', displayName: 'testkit-model', maxContextSize: 262144 }]);
+    expect(await api.listModels()).toMatchObject([{ id: 'testkit', provider: 'testkit', model: 'testkit', displayName: FAKE_PROVIDER_DEFAULTS.modelName, maxContextSize: FAKE_PROVIDER_DEFAULTS.maxContextSize }, { id: 'plain' }]);
     expect(await api.listProviders()).toMatchObject([{ id: 'testkit', status: 'connected' }]);
     const discovery = kap.server.core.accessor.get(IProviderDiscoveryService);
     const refresh = vi.spyOn(discovery, 'refreshProviderModels').mockResolvedValue({

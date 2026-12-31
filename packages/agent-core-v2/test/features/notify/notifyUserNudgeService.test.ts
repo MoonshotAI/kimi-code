@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { appendContext } from '../../agent/contextMemory/stubs';
 
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { type HostUiCapability, IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -37,10 +37,13 @@ describe('AgentNotifyUserNudgeService', () => {
 
   function nudgeInjections(): readonly ContextMessage[] {
     return context
-      .history()
+      .messages()
       .filter(
         (message) =>
-          message.origin?.kind === 'injection' && message.origin.variant === NOTIFY_USER_NUDGE_VARIANT,
+          {
+          const origin = message.attributes?.origin;
+          return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === NOTIFY_USER_NUDGE_VARIANT;
+        },
       );
   }
 

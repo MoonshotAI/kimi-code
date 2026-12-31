@@ -1,3 +1,4 @@
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
@@ -6,8 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { Emitter } from '#/_base/event';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
-import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
+import { IAgentToolPolicyService } from '#/features/permission/agent/toolPolicy/toolPolicy';
+import { DEFAULT_AGENT_PROFILE_NAME } from '#/features/agentProfile/catalog/agentProfileCatalog';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import type { SkillCatalog } from '#/features/skill/catalog/types';
 import {
@@ -221,8 +222,11 @@ describe('skills_catalog reminder', () => {
     await openWithListing();
     const childLoop = await runSubagentReminderTurn(ctx!, model(), 'agent-child', 'coder');
     expect(
-      childLoop.history().filter(
-        (message) => message.origin?.kind === 'injection' && message.origin.variant === 'skills_catalog',
+      childLoop.messages().filter(
+        (message) => {
+          const origin = message.attributes?.origin;
+          return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === 'skills_catalog';
+        },
       ),
     ).toHaveLength(1);
   });

@@ -10,7 +10,7 @@ scenario(
     onlyOn: ['tui'],
     reason: 'Only the terminal UI logs out of an API key provider with /logout; the windows delete it in Settings, and ACP has no request that removes one.',
   },
-  async ({ product, model, configure }) => {
+  async ({ product, model, configure, models }) => {
     const spare = { provider: 'spare', model: 'spare-model', maxContextSize: 262_144, displayName: SPARE };
     await configure((config) => ({
       ...config,
@@ -25,7 +25,7 @@ scenario(
     await product.waitIdle();
     await product.expectReply('The spare provider answers.');
     await product.logOutOfProvider('spare');
-    await product.switchModel('testkit-model');
+    await product.switchModel(models.main.model);
     await product.send('And now?');
     await product.waitIdle();
     await product.expectReply('The first provider carries on.');
@@ -36,7 +36,7 @@ scenario(
     await product.expectReply('Still the first provider.');
 
     const requests = model.requests('main');
-    expect(requests.map((request) => request.view.model), '移除服务商后请求发给剩下的服务商').toEqual(['spare-model', 'testkit-model', 'testkit-model']);
+    expect(requests.map((request) => request.view.model), '移除服务商后请求发给剩下的服务商').toEqual(['spare-model', models.main.model, models.main.model]);
     expect(requests.slice(1).filter((request) => request.authorization?.endsWith('sk-spare')), '移除后的请求不再带被移除服务商的密钥').toEqual([]);
     expect(requests[2]?.texts('assistant'), '移除服务商前后的回复都留在会话里').toEqual(['The spare provider answers.', 'The first provider carries on.']);
   },

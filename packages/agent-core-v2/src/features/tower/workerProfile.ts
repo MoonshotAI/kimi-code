@@ -1,12 +1,12 @@
 import {
   normalizeAgentProfile,
   type AgentProfile,
-} from '#/app/agentProfileCatalog/agentProfileCatalog';
+} from '#/features/agentProfile/catalog/agentProfileCatalog';
 import {
   renderSystemPromptResult,
   TASK_AGENT_ROLE_PREFIX,
-} from '#/app/agentProfileCatalog/profile-shared';
-import { isToolActive } from '#/agent/toolPolicy/evaluate';
+} from '#/features/agentProfile/catalog/profile-shared';
+import { isToolActive } from '#/features/permission/agent/toolPolicy/evaluate';
 import { isMcpToolName } from '#/tool/toolContract';
 
 import { TOWER_WORKER_EXECUTION_TOOL_NAMES, TOWER_WORKER_PROFILE } from './tower';
@@ -52,7 +52,7 @@ export const TOWER_WORKER_PROFILE_DEF: AgentProfile = normalizeAgentProfile({
     'Use this agent for non-trivial software engineering work that may require reading files, editing code, running commands, and returning a compact but technically complete summary to the parent agent.',
   tools: TOWER_WORKER_TOOLS,
   renderSystemPrompt: (context) =>
-    renderSystemPromptResult(TOWER_WORKER_ROLE, context),
+    renderSystemPromptResult(TOWER_WORKER_ROLE, context, { subagent: true }),
 });
 
 export interface TowerWorkerToolPolicy {

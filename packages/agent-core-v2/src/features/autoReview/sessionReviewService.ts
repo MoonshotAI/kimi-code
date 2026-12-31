@@ -13,7 +13,7 @@ import {
   IManagedPolicyService,
   modelPolicyViolation,
   withManagedInstructions,
-} from '#/app/managedPolicy/managedPolicy';
+} from '#/features/managedPolicy/managedPolicy';
 import { DEFAULT_MODEL_SECTION } from '#/features/providerCatalog/config/configSection';
 import { Error2, ErrorCodes } from '#/errors';
 import { classifyApiError, llmMessageFromError } from '#/features/providerCatalog/catalog/errors';

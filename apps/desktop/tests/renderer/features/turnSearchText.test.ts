@@ -381,6 +381,17 @@ describe('extractTurnSearchSegments', () => {
     expect(countInTurn(bashTurn, msg('tasks.fieldOutput'), { ...baseOpts, rowState: () => bashOpen })).toBe(1);
     expect(countInTurn(bashTurn, 'command stdout line', { ...baseOpts, rowState: () => bashOpen })).toBe(1);
 
+    const commandLineTurn: ChatTurn = {
+      ...bashTurn,
+      id: 't-command-line',
+      blocks: [{
+        kind: 'tool',
+        tool: { id: 'bash-2', name: 'Bash', arg: JSON.stringify({ CommandLine: 'git status' }), status: 'ok', output: [] },
+      }],
+    };
+    expect(countInTurn(commandLineTurn, 'git status', baseOpts)).toBe(1);
+    expect(countInTurn(commandLineTurn, 'CommandLine', baseOpts)).toBe(0);
+
     const readTurn: ChatTurn = {
       id: 't-read',
       role: 'assistant',
@@ -401,6 +412,8 @@ describe('extractTurnSearchSegments', () => {
     };
     expect(countInTurn(readTurn, msg('tools.chip.lines', { count: 2 }), baseOpts)).toBe(1);
     expect(countInTurn(readTurn, 'const alpha = 1;', baseOpts)).toBe(0);
+    const lastLines = { id: 'rd-2', name: 'Read', arg: '{"path":"/workspace/file.ts","line_offset":-2}', status: 'ok' as const, output: ['8\tconst alpha = 1;', '9\tconst beta = 2;'] };
+    expect(countInTurn({ ...readTurn, blocks: [{ kind: 'tool', tool: lastLines }] }, ':8-9', baseOpts)).toBe(1);
     const readOpen = makeBlockState('rd-1', [['tool:rd-1:open', true]]);
     expect(countInTurn(readTurn, 'const alpha = 1;', { ...baseOpts, rowState: () => readOpen })).toBe(1);
 
@@ -441,7 +454,7 @@ describe('extractTurnSearchSegments', () => {
             name: 'Glob',
             arg: JSON.stringify({ pattern: '**/*.vue', path: 'src/features' }),
             status: 'ok',
-            output: ['src/features/A.vue', 'src/features/B.vue'],
+            output: ['Files covered by a Read or Glob deny rule are never included in the results.', 'src/features/A.vue', 'src/features/B.vue'],
           },
         },
       ],
@@ -786,6 +799,26 @@ describe('extractTurnSearchSegments', () => {
       turnSearchCacheKey(agentModelTurn, 0, makeContext(baseOpts)),
     );
 
+    const streamingAgentTurn: ChatTurn = {
+      id: 'a-agent-streaming',
+      role: 'assistant',
+      no: 15,
+      text: '',
+      blocks: [
+        {
+          kind: 'tool',
+          tool: {
+            id: 'ag-stream',
+            name: 'Agent',
+            arg: '{"description":"Audit renderer layering","subagent_type":"explore","run_in_background":true,"prompt":"You are a read-only',
+            status: 'running',
+          },
+        },
+      ],
+    };
+    expect(countInTurn(streamingAgentTurn, 'Audit renderer layering', baseOpts)).toBe(1);
+    expect(countInTurn(streamingAgentTurn, msg('tools.agent.backgroundAgent'), baseOpts)).toBe(1);
+
     const restBrowserTool = {
       id: 'br-rest-1',
       name: BROWSER_TOOL_NAME,
@@ -935,5 +968,228 @@ describe('extractTurnSearchSegments', () => {
     }
     expect(runCalls).toBe(1);
     expect(hasOutputCalls).toBe(1);
+  });
+
+  it('uses notify:${tool.id} markdown stateKey for NotifyUserTool retained details state', () => {
+    const message = '<details><summary>Release note</summary><p>NOTIFY_SECRET_BODY</p></details>';
+    const turn: ChatTurn = {
+      id: 'a-notify',
+      role: 'assistant',
+      no: 1,
+      text: '',
+      blocks: [
+        {
+          kind: 'tool',
+          tool: {
+            id: 'nu-42',
+            name: 'NotifyUser',
+            arg: JSON.stringify({ title: 'Update', message }),
+            status: 'ok',
+          },
+        },
+      ],
+    };
+    const baseOpts: Partial<TurnSearchContext> = {
+      turnFolding: false,
+      activityRunFolding: false,
+      latestNotifyToolCallId: 'nu-42',
+    };
+    expect(countInTurn(turn, 'NOTIFY_SECRET_BODY', baseOpts)).toBe(0);
+
+    const wrongBodyKey = makeBlockState('nu-42', [['markdown:body', { text: message, details: [true] }]]);
+    expect(countInTurn(turn, 'NOTIFY_SECRET_BODY', { ...baseOpts, rowState: () => wrongBodyKey })).toBe(0);
+
+    const matchedKey = makeBlockState('nu-42', [['markdown:notify:nu-42', { text: message, details: [true] }]]);
+    expect(countInTurn(turn, 'NOTIFY_SECRET_BODY', { ...baseOpts, rowState: () => matchedKey })).toBe(1);
+  });
+
+  it('advances details and preview cursors inside closed details so subsequent disclosures stay aligned', () => {
+    const md = [
+      '<details>',
+      '<summary>Outer closed</summary>',
+      '',
+      'OUTER_CLOSED_PARAGRAPH',
+      '',
+      '<details><summary>Nested closed</summary><p>HIDDEN_NESTED</p></details>',
+      '',
+      '```markdown',
+      'Hidden **preview zero**',
+      '```',
+      '',
+      '</details>',
+      '',
+      '<details>',
+      '<summary>Second disclosure</summary>',
+      '',
+      'SECOND_OPEN_TARGET',
+      '',
+      '</details>',
+      '',
+      '```markdown',
+      'Visible **preview one**',
+      '```',
+    ].join('\n');
+    const turn: ChatTurn = { id: 'a-cursors', role: 'assistant', no: 1, text: md };
+    const state = makeBlockState('text-0', [
+      ['markdown:text-0', { text: md, details: [false, false, true], previews: [1] }],
+    ]);
+    const opts: Partial<TurnSearchContext> = { turnFolding: false, activityRunFolding: false, rowState: () => state };
+    expect(countInTurn(turn, 'Outer closed', opts)).toBe(1);
+    expect(countInTurn(turn, 'OUTER_CLOSED_PARAGRAPH', opts)).toBe(0);
+    expect(countInTurn(turn, 'Nested closed', opts)).toBe(0);
+    expect(countInTurn(turn, 'HIDDEN_NESTED', opts)).toBe(0);
+    expect(countInTurn(turn, 'Hidden preview zero', opts)).toBe(0);
+    expect(countInTurn(turn, 'SECOND_OPEN_TARGET', opts)).toBe(1);
+    expect(countInTurn(turn, 'Visible preview one', opts)).toBe(1);
+    expect(countInTurn(turn, 'SECOND_OPEN_TARGET', { turnFolding: false, activityRunFolding: false })).toBe(0);
+
+    const attrMd = [
+      '<details class="open"><summary>ClassAttr</summary><p>CLASS_ATTR_HIDDEN</p></details>',
+      '<details data-open="false"><summary>DataAttr</summary><p>DATA_ATTR_HIDDEN</p></details>',
+      '<details open><summary>RealOpen</summary><p>REAL_OPEN_VISIBLE</p></details>',
+    ].join('\n\n');
+    const attrTurn: ChatTurn = { id: 'a-details-attrs', role: 'assistant', no: 2, text: attrMd };
+    const plainOpts: Partial<TurnSearchContext> = { turnFolding: false, activityRunFolding: false };
+    expect(countInTurn(attrTurn, 'CLASS_ATTR_HIDDEN', plainOpts)).toBe(0);
+    expect(countInTurn(attrTurn, 'DATA_ATTR_HIDDEN', plainOpts)).toBe(0);
+    expect(countInTurn(attrTurn, 'REAL_OPEN_VISIBLE', plainOpts)).toBe(1);
+  });
+
+  it('keeps OutputPanel lines and EditTool diff signs in separate blocks and indexes CronList jobMeta and WaitForTool details', () => {
+    const baseOpts: Partial<TurnSearchContext> = { turnFolding: false, activityRunFolding: false };
+
+    const bashTurn: ChatTurn = {
+      id: 'a-out-lines',
+      role: 'assistant',
+      no: 1,
+      text: '',
+      blocks: [
+        {
+          kind: 'tool',
+          tool: {
+            id: 'bash-lines',
+            name: 'Bash',
+            arg: JSON.stringify({ command: 'echo hi' }),
+            status: 'ok',
+            output: ['alphaLine', 'betaLine'],
+          },
+        },
+      ],
+    };
+    const bashOpen = makeBlockState('bash-lines', [['tool:bash-lines:open', true]]);
+    expect(countInTurn(bashTurn, 'alphaLine', { ...baseOpts, rowState: () => bashOpen })).toBe(1);
+    expect(countInTurn(bashTurn, 'betaLine', { ...baseOpts, rowState: () => bashOpen })).toBe(1);
+    expect(countInTurn(bashTurn, 'alphaLine betaLine', { ...baseOpts, rowState: () => bashOpen })).toBe(0);
+
+    const editTurn: ChatTurn = {
+      id: 'a-edit-boundary',
+      role: 'assistant',
+      no: 2,
+      text: '',
+      blocks: [
+        {
+          kind: 'tool',
+          tool: {
+            id: 'ed-boundary',
+            name: 'Edit',
+            arg: JSON.stringify({
+              file_path: 'src/demo.ts',
+              old_string: 'const oldToken = 1;',
+              new_string: 'const newToken = 2;',
+            }),
+            status: 'ok',
+          },
+        },
+      ],
+    };
+    const editOpen = makeBlockState('ed-boundary', [['tool:ed-boundary:open', true]]);
+    expect(countInTurn(editTurn, 'const newToken = 2;', { ...baseOpts, rowState: () => editOpen })).toBe(1);
+    expect(countInTurn(editTurn, '+const newToken', { ...baseOpts, rowState: () => editOpen })).toBe(0);
+    expect(countInTurn(editTurn, '-const oldToken', { ...baseOpts, rowState: () => editOpen })).toBe(0);
+
+    const cronListTurn: ChatTurn = {
+      id: 'a-cron-list',
+      role: 'assistant',
+      no: 3,
+      text: '',
+      blocks: [
+        {
+          kind: 'tool',
+          tool: {
+            id: 'cl-1',
+            name: 'CronList',
+            arg: '{}',
+            status: 'ok',
+            output: [
+              'cron_jobs: 1',
+              'id: job_77',
+              'cron: 0 9 * * *',
+              'prompt: "Nightly audit"',
+              'recurring: true',
+              'nextFireAt: null',
+              'stale: true',
+            ],
+          },
+        },
+      ],
+    };
+    const cronOpen = makeBlockState('cl-1', [['tool:cl-1:open', true]]);
+    expect(countInTurn(cronListTurn, 'Nightly audit', { ...baseOpts, rowState: () => cronOpen })).toBe(1);
+    expect(countInTurn(cronListTurn, 'job_77', { ...baseOpts, rowState: () => cronOpen })).toBe(1);
+    expect(countInTurn(cronListTurn, msg('tools.cron.recurring.yes'), { ...baseOpts, rowState: () => cronOpen })).toBe(1);
+    expect(countInTurn(cronListTurn, msg('conversation.cron.finalDelivery'), { ...baseOpts, rowState: () => cronOpen })).toBe(1);
+    expect(countInTurn(cronListTurn, '—', { ...baseOpts, rowState: () => cronOpen })).toBe(1);
+
+    const waitTurn: ChatTurn = {
+      id: 'a-waitfor',
+      role: 'assistant',
+      no: 4,
+      text: '',
+      blocks: [
+        {
+          kind: 'tool',
+          tool: {
+            id: 'wf-1',
+            name: 'WaitFor',
+            arg: '{}',
+            status: 'ok',
+            output: [
+              'wait_status: timed_out',
+              'waited_ms: 45000',
+              'timeout_ms: 60000',
+              '',
+              '[completed_during_wait]',
+              'task_id: done_1',
+              'Use TaskOutput with one of the task_id values above to read the full output.',
+              '',
+              '[still_running]',
+              'active_background_tasks: 4',
+              'task_id: bg_1',
+              'description: Build frontend',
+              'status: running',
+              '---',
+              'task_id: bg_2',
+              'description: Run typecheck',
+              'status: running',
+              '---',
+              'task_id: bg_3',
+              'description: Watch styles',
+              'status: running',
+              '---',
+              'task_id: bg_4',
+              'description: Extra task',
+              'status: running',
+            ],
+          },
+        },
+      ],
+    };
+    const waitOpen = makeBlockState('wf-1', [['tool:wf-1:open', true]]);
+    expect(countInTurn(waitTurn, msg('tools.waitfor.field.timeout'), { ...baseOpts, rowState: () => waitOpen })).toBe(1);
+    expect(countInTurn(waitTurn, '1m', { ...baseOpts, rowState: () => waitOpen })).toBe(1);
+    expect(countInTurn(waitTurn, msg('tools.waitfor.field.finishedDuringWait'), { ...baseOpts, rowState: () => waitOpen })).toBe(1);
+    expect(countInTurn(waitTurn, msg('tools.waitfor.field.stillRunning'), baseOpts)).toBe(1);
+    expect(countInTurn(waitTurn, msg('tools.waitfor.field.stillRunning'), { ...baseOpts, rowState: () => waitOpen })).toBe(2);
+    expect(countInTurn(waitTurn, msg('tools.waitfor.moreRunning', { count: 1 }), { ...baseOpts, rowState: () => waitOpen })).toBe(1);
   });
 });

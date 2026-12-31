@@ -111,6 +111,13 @@ function mapPlanReviewOptionId(
   return { decision: 'error', error: 'invalid_option' };
 }
 
+function inputThatWillRun(display: ApprovalRequest['display'], requested: unknown): unknown {
+  if (display.kind === 'generic') return display.detail ?? requested;
+  if (display.kind !== 'command') return requested;
+  const { command, cwd } = display;
+  return { ...(typeof requested === 'object' ? requested : undefined), command, ...(cwd === undefined ? undefined : { cwd }) };
+}
+
 export function buildPermissionToolCallUpdate(req: ApprovalRequest, subagentName?: string, args?: unknown): ToolCallUpdate {
   const rawId = req.toolCallId ?? req.toolName;
   const turnCallId = req.turnId !== undefined ? acpToolCallId(req.turnId, rawId) : rawId;
@@ -145,7 +152,7 @@ export function buildPermissionToolCallUpdate(req: ApprovalRequest, subagentName
     content: { type: 'text', text: prompt },
   });
   const locations = toolCallLocations(req.toolName, undefined, display);
-  const rawInput = args ?? (display.kind === 'generic' ? display.detail : undefined);
+  const rawInput = inputThatWillRun(display, args);
   return {
     toolCallId,
     title: req.toolName,

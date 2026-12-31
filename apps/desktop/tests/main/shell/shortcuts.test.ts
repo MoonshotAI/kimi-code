@@ -12,9 +12,10 @@ const noteHotkeyTrigger = vi.fn();
 const captureScreenshot = vi.fn<() => Promise<unknown>>();
 const trackDesktopEvent = vi.fn();
 let appVersion = '1.0.1';
+let appPackaged = true;
 
 vi.mock('electron', () => ({
-  app: { focus, getVersion: () => appVersion },
+  app: { focus, getVersion: () => appVersion, get isPackaged() { return appPackaged; } },
   globalShortcut: { register, unregister, unregisterAll },
 }));
 
@@ -67,6 +68,7 @@ async function importShortcuts(): Promise<typeof import('../../../src/main/shell
 beforeEach(() => {
   vi.resetModules();
   appVersion = '1.0.1';
+  appPackaged = true;
   register.mockReset();
   unregister.mockReset();
   unregisterAll.mockReset();
@@ -400,6 +402,21 @@ describe('capture-screenshot shortcut release gate', () => {
     const { setGlobalShortcutForAction } = await importShortcuts();
     expect(setGlobalShortcutForAction('captureScreenshot', SHOT_BINDING)).toEqual({ ok: false, reason: 'channel-disabled' });
     expect(register).not.toHaveBeenCalled();
+  });
+
+  it('refuses capture registration on development builds', async () => {
+    appPackaged = false;
+    const { setGlobalShortcutForAction } = await importShortcuts();
+    expect(setGlobalShortcutForAction('captureScreenshot', SHOT_BINDING)).toEqual({ ok: false, reason: 'channel-disabled' });
+    expect(register).not.toHaveBeenCalled();
+  });
+
+  it('still registers summonApp on development builds', async () => {
+    appPackaged = false;
+    const { setGlobalShortcut } = await importShortcuts();
+    register.mockReturnValue(true);
+    expect(setGlobalShortcut(DEFAULT_BINDING)).toEqual({ ok: true });
+    expect(register).toHaveBeenCalledWith(DEFAULT_ACCEL, expect.any(Function));
   });
 
   it('still registers summonApp on canary builds', async () => {

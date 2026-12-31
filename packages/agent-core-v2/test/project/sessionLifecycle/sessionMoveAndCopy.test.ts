@@ -20,6 +20,7 @@ import { IAgentCronService } from '#/features/cron/cronService';
 import { ISessionMcpService } from '#/features/mcp/session/sessionMcpService';
 import { drainAppendLogRetirements } from '#/persistence/backends/node-fs/appendLogStore';
 import { drainQueryStoreDisposals } from '#/persistence/backends/sqlite/sqliteQueryStore';
+import { ISessionAdditionalDirs } from '#/session/additionalDirs/additionalDirs';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata, type SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
@@ -52,7 +53,7 @@ describe('moving and copying a session', () => {
     homeDir = await mkdtemp(join(root, 'home-'));
     model = createFakeModel();
     await model.listen();
-    await writeKimiConfig(homeDir, { ...fakeModelConfig(model), defaultPermissionMode: 'yolo' });
+    await writeKimiConfig(homeDir, { ...fakeModelConfig(model), defaultPermissionMode: 'yolo', promptPrediction: { enabled: false } });
     startApp();
   });
 
@@ -137,6 +138,33 @@ describe('moving and copying a session', () => {
     expect(moved.accessor.get(ISessionMcpService).callerServers).toEqual(server('second'));
   });
 
+  it('resumes the conversation after a local directory disappears without carrying it to another checkout', async () => {
+    const config = join(worktree, '.kimi-code/local.toml');
+    const text = '[workspace]\nadditional_dir = ["shared"]\n';
+    const shared = join(worktree, 'shared');
+    await mkdir(join(worktree, '.kimi-code'));
+    await mkdir(shared);
+    await writeFile(config, text);
+    await createSession();
+    const moved = await sessions().move({ sessionId: SESSION_ID, workDir: worktree });
+    await ask(moved, 'Remember 42.', say('Noted.'));
+    await stopApp();
+    await removeDirectory(shared);
+    startApp();
+
+    const resumed = (await sessions().resume(SESSION_ID))!;
+    expect(resumed.accessor.get(ISessionAdditionalDirs).missingWarning?.details).toEqual({
+      project_paths: [shared], session_paths: [],
+    });
+    await ask(resumed, 'Which number?', say('42.'));
+    expect(model.requests('main').at(-1)!.view.messages.map((message) => message.text))
+      .toEqual(expect.arrayContaining(['Remember 42.', 'Noted.', 'Which number?']));
+    expect(await readFile(config, 'utf8')).toBe(text);
+
+    const back = await sessions().move({ sessionId: SESSION_ID, workDir: main });
+    expect((await storedMeta(back)).additionalDirs ?? []).toEqual([]);
+  });
+
   it.each(['still open', 'closed'])('returns a session that was %s to its checkout when the new one has a broken local config, and moves it once that is fixed', async (state) => {
     const session = await createSession();
     model.lane('subagent').script(say('Seen.'), bash('pwd'), say('Seen again.'), bash('pwd'), say('Seen from the worktree.'));
@@ -145,11 +173,11 @@ describe('moving and copying a session', () => {
     if (state === 'closed') await sessions().close(SESSION_ID);
     const localConfig = join(worktree, '.kimi-code/local.toml');
     await mkdir(join(worktree, '.kimi-code'));
-    await writeFile(localConfig, '[workspace]\nadditional_dir = ["../shared"]\n');
+    await writeFile(localConfig, '[workspace]\nadditional_dir = 1\n');
 
     await expect(sessions().move({ sessionId: SESSION_ID, workDir: worktree })).rejects.toMatchObject({
       code: 'config.invalid',
-      message: `workspace.additional_dir must exist and be a directory: ${join(root, 'worktrees/shared')}`,
+      message: 'workspace.additional_dir must be an array of strings',
     });
 
     const back = await expectAt(main);

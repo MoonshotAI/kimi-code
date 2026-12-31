@@ -90,7 +90,7 @@ test('waits for the end of an answer the agent started by itself', T, async ({ o
   model.hold('report').release();
 
   await vi.waitFor(() => {
-    expect(session.shownTexts().slice(1)).toEqual(['The task ', 'is done.', expect.stringContaining('MCP server "slow" is not connected')]);
+    expect(session.shownTexts().slice(1)).toEqual(['The task is done.', expect.stringContaining('MCP server "slow" is not connected')]);
   }, 10_000);
 });
 
