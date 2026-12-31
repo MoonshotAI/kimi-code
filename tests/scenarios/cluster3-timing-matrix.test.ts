@@ -121,6 +121,10 @@ function parallelPair(): ReturnType<typeof batch> {
   );
 }
 
+async function untilShown(kap: KapProcess, id: string, text: string): Promise<void> {
+  await until(`the answer shows ${JSON.stringify(text)}`, async () => (await kap.turns(id)).some((turn) => turn.items.some((item) => item.type === 'assistant_message' && item['text'] === text)));
+}
+
 async function waitToolAPersistedBeforeStepEnd(home: TestHome, id: string, wireRef: { path: string }): Promise<string> {
   await until('tool B started', () => existsSync(join(home.workspace, 'b-started')));
   const wire = await mainWire(home, id);
@@ -142,7 +146,7 @@ test('mid-stream session ESC keeps the streamed prefix, drops the unsent tail, a
     const id = (await kap.createSession()).id;
     model.script(held('s1', say(['alpha ', 'beta']), 1), say('after esc reply'));
     await kap.prompt(id, 'stream then esc', { promptId: 'p1' });
-    await model.hold('s1').reached();
+    await untilShown(kap, id, 'alpha ');
     await kap.rest.post(`/api/v1/sessions/${id}:cancel`, {});
     model.hold('s1').release();
     await kap.waitIdle(id);
@@ -174,7 +178,7 @@ test('mid-stream steer interrupts the stream and consumes the steered input exac
     const id = (await kap.createSession()).id;
     model.script(held('s1', say(['alpha ', 'beta']), 1), say('steered reply'));
     await kap.prompt(id, 'stream then steer now', { promptId: 'p1' });
-    await model.hold('s1').reached();
+    await untilShown(kap, id, 'alpha ');
     await kap.steer(id, 'interrupt now', { promptId: 'p_now' });
     model.hold('s1').release();
     await kap.waitIdle(id);
@@ -380,7 +384,6 @@ test('ESC with parallel tool A persisted and tool B suspended synthesizes B canc
     const wireRef = { path: '' };
     await waitToolAPersistedBeforeStepEnd(home, id, wireRef);
     await kap.rest.post(`/api/v1/sessions/${id}:cancel`, {});
-    await writeFile(join(home.workspace, 'b-gate'), 'open');
     await kap.waitIdle(id);
     await kap.prompt(id, 'follow up after parallel cancel', { promptId: 'p2' });
     await kap.waitIdle(id);
