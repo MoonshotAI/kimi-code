@@ -1,6 +1,5 @@
 import { app, ipcMain, nativeTheme } from 'electron';
 import { showMainWindow, applyWindowVibrancy, markRendererUiMounted } from '../../window/main-window';
-import { openPluginDebugWindow } from '../../window/plugin-debug-window';
 import { getMainWindow, markQuitting, windowForWebContents } from '../../window/window-registry';
 import { asTrayAttention, setTrayAttention, setTrayLocale } from '../../shell/tray';
 import { setContextMenuLocale, showSelectionContextMenu } from '../../shell/context-menu';
@@ -145,22 +144,6 @@ export function registerWindowShellIpc(): void {
   ipcMain.on(IPC.selectionContextMenu, (event, selectionText: unknown) => {
     if (event.sender !== undefined && !isAppRendererSender(event.sender)) return;
     showSelectionContextMenu(event.sender, selectionText);
-  });
-  ipcMain.handle(IPC.pluginDebugOpenWindow, (event, payload: unknown) => {
-    if (!isAppRendererSender(event.sender)) {
-      return { opened: false };
-    }
-    if (typeof payload !== 'object' || payload === null) {
-      return { opened: false };
-    }
-    const { pluginId, pluginName } = payload as { pluginId?: unknown; pluginName?: unknown };
-    if (typeof pluginId !== 'string' || pluginId.trim() === '') {
-      return { opened: false };
-    }
-    return openPluginDebugWindow({
-      pluginId: pluginId.trim(),
-      ...(typeof pluginName === 'string' && pluginName.trim() !== '' ? { pluginName: pluginName.trim() } : {}),
-    });
   });
   ipcMain.handle(IPC.pluginDebugToggleDevTools, (event) => {
     if (!isAppRendererSender(event.sender) || event.sender.isDestroyed()) {

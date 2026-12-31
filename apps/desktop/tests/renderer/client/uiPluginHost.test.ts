@@ -21,7 +21,6 @@ import { getRequestedPluginDetailsFocus } from '../../../src/renderer/client/com
 import { buildPluginTabPresentation } from '../../../src/renderer/client/composables/usePanelTabs';
 import {
   __resetPluginsForTests,
-  beginForegroundPluginInstallFlow,
   usePlugins,
 } from '../../../src/renderer/client/composables/plugins/usePlugins';
 import {
@@ -33,14 +32,12 @@ import {
   configureUiPluginHostDelegates,
   dispatchPluginDeepLink,
   ensurePluginSessionCardFrame,
-  getPluginBrowserAudioConsent,
   openPluginPage,
   registerHostIframeWindow,
   registerSessionCardIframeWindow,
   registerUiPluginMetadata,
   reloadPluginSandbox,
   reloadUiPlugin,
-  requestPluginPermissionApproval,
   resolvePluginContributionIcon,
   resolvePluginToolPresentation,
   resolvePluginViewUrl,
@@ -48,7 +45,6 @@ import {
   runPluginSlashCommand,
   searchPluginMentionSource,
   setActivePluginHostTarget,
-  setPluginBrowserAudioConsent,
   setSessionInfoPanelOpen,
   startUiPluginHost,
   syncUiPluginFromDevToolOutput,
@@ -58,6 +54,7 @@ import {
   triggerPluginSessionCardAction,
   triggerPluginSessionCardToggle,
   useUiPlugins,
+  type PluginInstallConfirmationTarget,
   type PluginMessagePortLike,
 } from '../../../src/renderer/client/plugins';
 import { agentStatesStore } from '../../../src/renderer/client/stores/agentStates';
@@ -1689,32 +1686,38 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
         changeCount += 1;
       });
 
-      const uiPlugins = useUiPlugins();
+      const confirmCalls: Array<
+        PluginInstallConfirmationTarget & { requesterPluginId: string; requesterDisplayName: string }
+      > = [];
+      let nextInstallConfirm: { approved: boolean; trustLocalProcess?: boolean } = { approved: false };
+      configureUiPluginHostDelegates({
+        openPluginDetails: (pid) => {
+          openedDetailsIds.push(pid);
+        },
+        confirmPluginInstall: async (input) => {
+          confirmCalls.push(input);
+          return nextInstallConfirm;
+        },
+      });
+
       const zipDownloadUrl = 'https://releases.example.com/plugins/zip-board-1.0.0.zip';
 
-      const deniedInstallPromise = storeCtx.plugins.install({ source: zipDownloadUrl });
-      await vi.waitFor(() => {
-        expect(uiPlugins.pendingRuntimePermissionRequest.value).not.toBeNull();
+      nextInstallConfirm = { approved: false };
+      await expect(storeCtx.plugins.install({ source: zipDownloadUrl })).resolves.toEqual({
+        installed: false,
       });
       expect(previewSpy).toHaveBeenCalledWith({ source: zipDownloadUrl, locale: 'zh-CN' });
       expect(installSpy).not.toHaveBeenCalled();
-      expect(uiPlugins.pendingRuntimePermissionRequest.value).toMatchObject({
+      expect(confirmCalls.at(-1)).toMatchObject({
         kind: 'plugin-install',
-        pluginId: 'zip-board',
-        pluginDisplayName: 'Zip Release Board',
+        targetPluginId: 'zip-board',
+        targetDisplayName: 'Zip Release Board',
         requesterPluginId: 'plugin-catalog-ext',
         permissions: { scopes: ['workspace:read'] },
       });
-      uiPlugins.pendingRuntimePermissionRequest.value!.resolve(false);
-      await expect(deniedInstallPromise).resolves.toEqual({ installed: false });
-      expect(installSpy).not.toHaveBeenCalled();
 
-      const approvedInstallPromise = storeCtx.plugins.install({ source: zipDownloadUrl });
-      await vi.waitFor(() => {
-        expect(uiPlugins.pendingRuntimePermissionRequest.value).not.toBeNull();
-      });
-      uiPlugins.pendingRuntimePermissionRequest.value!.resolve(true, { trustLocalProcess: false });
-      await expect(approvedInstallPromise).resolves.toEqual({
+      nextInstallConfirm = { approved: true, trustLocalProcess: false };
+      await expect(storeCtx.plugins.install({ source: zipDownloadUrl })).resolves.toEqual({
         installed: true,
         pluginId: 'zip-board',
       });
@@ -1733,21 +1736,15 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
 
       installSpy.mockClear();
       const dangerUrl = 'https://artifacts.example.com/danger-mcp.zip';
-      const untrustedLocalPromise = storeCtx.plugins.install({ source: dangerUrl });
-      await vi.waitFor(() => {
-        expect(uiPlugins.pendingRuntimePermissionRequest.value).not.toBeNull();
+      nextInstallConfirm = { approved: true, trustLocalProcess: false };
+      await expect(storeCtx.plugins.install({ source: dangerUrl })).resolves.toEqual({
+        installed: false,
       });
-      expect(uiPlugins.pendingRuntimePermissionRequest.value?.requireLocalProcessConfirm).toBe(true);
-      uiPlugins.pendingRuntimePermissionRequest.value!.resolve(true, { trustLocalProcess: false });
-      await expect(untrustedLocalPromise).resolves.toEqual({ installed: false });
+      expect(confirmCalls.at(-1)?.requireLocalProcessConfirm).toBe(true);
       expect(installSpy).not.toHaveBeenCalled();
 
-      const trustedLocalPromise = storeCtx.plugins.install({ source: dangerUrl });
-      await vi.waitFor(() => {
-        expect(uiPlugins.pendingRuntimePermissionRequest.value).not.toBeNull();
-      });
-      uiPlugins.pendingRuntimePermissionRequest.value!.resolve(true, { trustLocalProcess: true });
-      await expect(trustedLocalPromise).resolves.toEqual({
+      nextInstallConfirm = { approved: true, trustLocalProcess: true };
+      await expect(storeCtx.plugins.install({ source: dangerUrl })).resolves.toEqual({
         installed: true,
         pluginId: 'danger-mcp',
       });
@@ -1761,9 +1758,10 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
       );
 
       installSpy.mockClear();
+      confirmCalls.length = 0;
       const upgradeUrl = 'https://artifacts.example.com/connector-v2.zip';
       const upgradeResult = await storeCtx.plugins.install({ source: upgradeUrl });
-      expect(uiPlugins.pendingRuntimePermissionRequest.value).toBeNull();
+      expect(confirmCalls).toHaveLength(0);
       expect(upgradeResult).toEqual({
         installed: true,
         pluginId: 'acme-connector',
@@ -1778,20 +1776,18 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
       );
 
       installSpy.mockClear();
+      nextInstallConfirm = { approved: false };
       const extraScopeUpgradeUrl = 'https://artifacts.example.com/connector-v2-extra-scope.zip';
-      const extraScopePromise = storeCtx.plugins.install({ source: extraScopeUpgradeUrl });
-      await vi.waitFor(() => {
-        expect(uiPlugins.pendingRuntimePermissionRequest.value).not.toBeNull();
+      await expect(storeCtx.plugins.install({ source: extraScopeUpgradeUrl })).resolves.toEqual({
+        installed: false,
       });
-      expect(uiPlugins.pendingRuntimePermissionRequest.value).toMatchObject({
+      expect(confirmCalls.at(-1)).toMatchObject({
         kind: 'plugin-upgrade',
-        pluginId: 'acme-connector',
+        targetPluginId: 'acme-connector',
         previousVersion: '2.5.0',
         targetVersion: '2.6.0',
         permissions: { scopes: ['workspace:read'] },
       });
-      uiPlugins.pendingRuntimePermissionRequest.value!.resolve(false);
-      await expect(extraScopePromise).resolves.toEqual({ installed: false });
       expect(installSpy).not.toHaveBeenCalled();
 
       const idxMod = liveInstalled.findIndex((p) => p.id === 'acme-connector');
@@ -1801,19 +1797,15 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
         locallyModified: true,
       };
       shelf.state.installed = [...liveInstalled];
-      const overwriteLocalPromise = storeCtx.plugins.install({ source: upgradeUrl });
-      await vi.waitFor(() => {
-        expect(uiPlugins.pendingRuntimePermissionRequest.value).not.toBeNull();
-      });
-      expect(uiPlugins.pendingRuntimePermissionRequest.value).toMatchObject({
-        kind: 'plugin-upgrade',
-        pluginId: 'acme-connector',
-        overwriteLocalChanges: true,
-      });
-      uiPlugins.pendingRuntimePermissionRequest.value!.resolve(true, { trustLocalProcess: false });
-      await expect(overwriteLocalPromise).resolves.toEqual({
+      nextInstallConfirm = { approved: true, trustLocalProcess: false };
+      await expect(storeCtx.plugins.install({ source: upgradeUrl })).resolves.toEqual({
         installed: true,
         pluginId: 'acme-connector',
+      });
+      expect(confirmCalls.at(-1)).toMatchObject({
+        kind: 'plugin-upgrade',
+        targetPluginId: 'acme-connector',
+        overwriteLocalChanges: true,
       });
 
       await expect(storeCtx.plugins.reload('missing-plugin')).rejects.toThrow(/not installed/);
@@ -2295,14 +2287,9 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
     expect(uiPlugins.hostFrames.value).toHaveLength(0);
     expect(uiPlugins.pluginCrashErrors['gated-ext']).toBeUndefined();
 
-    const approvalPromise = requestPluginPermissionApproval('gated-ext');
-    await vi.waitFor(() => {
-      expect(uiPlugins.pendingRuntimePermissionRequest.value).not.toBeNull();
-    });
-    expect(uiPlugins.pendingRuntimePermissionRequest.value?.kind).toBe('plugin-activate');
-    uiPlugins.pendingRuntimePermissionRequest.value!.resolve(true, { trustLocalProcess: false });
-
-    await expect(approvalPromise).resolves.toBe(true);
+    const updatedGov = await usePlugins().approvePendingPermissions('gated-ext');
+    expect(updatedGov).toBeDefined();
+    registerUiPluginMetadata({ ...gatedSummary, uiGovernance: currentGov }, { eagerBoot: true });
     expect(updateGovernanceSpy).toHaveBeenCalledWith('gated-ext', { approvePermissions: true });
     expect(uiPlugins.pages.value.find((p) => p.key === 'gated-ext:home')?.needsPermissionApproval).toBe(false);
     expect(uiPlugins.hostFrames.value).toHaveLength(1);
@@ -2794,8 +2781,7 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
     });
   });
 
-  it('silently records startup baseline pending fingerprints, auto-prompts once on WS plugin changes or dev tool output, suppresses during foreground install flows, and disables initial-unapproved plugins on cancel while preserving delta-cancelled running plugins', async () => {
-    const uiPlugins = useUiPlugins();
+  it('syncs shelf updates on WS plugin changes and dev tool output without background permission ambush prompts', async () => {
     let capturedBridgeHandlers: PluginWsBridgeHandlers | null = null;
     setEventConn({
       subscribeConversation: vi.fn(),
@@ -2837,26 +2823,8 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
     };
 
     let serverPlugins: AppPluginSummary[] = [legacyPending];
-    const setPluginEnabledSpy = vi.fn(async (id: string, enabled: boolean) => {
-      serverPlugins = serverPlugins.map((item) =>
-        item.id === id ? { ...item, enabled } : item,
-      );
-      return { ok: true as const };
-    });
-    const updateGovernanceSpy = vi.fn(async (id: string) => {
-      const hit = serverPlugins.find((p) => p.id === id)!;
-      const approvedGov: AppPluginUiGovernance = {
-        ...hit.uiGovernance!,
-        grantedPermissions: hit.uiGovernance!.declaredPermissions,
-        pendingPermissions: {},
-        hasPendingPermissions: false,
-        effectivePermissions: hit.uiGovernance!.declaredPermissions,
-      };
-      serverPlugins = serverPlugins.map((p) =>
-        p.id === id ? { ...p, uiGovernance: approvedGov } : p,
-      );
-      return approvedGov;
-    });
+    const setPluginEnabledSpy = vi.fn(async () => ({ ok: true as const }));
+    const updateGovernanceSpy = vi.fn();
 
     initClientApi(
       createFakeKimiWebApi({
@@ -2884,27 +2852,7 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
         expect(usePlugins().state.loaded).toBe(true);
       });
       await nextTick();
-      expect(uiPlugins.pendingRuntimePermissionRequest.value).toBeNull();
       expect(capturedBridgeHandlers?.onPluginsChanged).toBeTypeOf('function');
-
-      const foregroundPending: AppPluginSummary = {
-        ...legacyPending,
-        id: 'fg-dialog-plugin',
-        displayName: 'Foreground Plugin',
-        uiGovernance: {
-          ...legacyPending.uiGovernance!,
-          pluginId: 'fg-dialog-plugin',
-        },
-      };
-      const releaseFg = beginForegroundPluginInstallFlow();
-      serverPlugins = [legacyPending, foregroundPending];
-      capturedBridgeHandlers!.onPluginsChanged!();
-      await vi.waitFor(() => {
-        expect(usePlugins().state.installed.some((p) => p.id === 'fg-dialog-plugin')).toBe(true);
-      });
-      releaseFg();
-      await nextTick();
-      expect(uiPlugins.pendingRuntimePermissionRequest.value).toBeNull();
 
       const cliRemotePending: AppPluginSummary = {
         ...legacyPending,
@@ -2916,60 +2864,15 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
           pluginId: 'cli-remote-ext',
         },
       };
-      serverPlugins = [legacyPending, foregroundPending, cliRemotePending];
+      serverPlugins = [legacyPending, cliRemotePending];
       capturedBridgeHandlers!.onPluginsChanged!();
 
       await vi.waitFor(() => {
-        expect(uiPlugins.pendingRuntimePermissionRequest.value?.pluginId).toBe('cli-remote-ext');
+        expect(usePlugins().state.installed.some((p) => p.id === 'cli-remote-ext')).toBe(true);
       });
-      uiPlugins.pendingRuntimePermissionRequest.value!.resolve(false);
-
-      await vi.waitFor(() => {
-        expect(setPluginEnabledSpy).toHaveBeenCalledWith('cli-remote-ext', false);
-      });
-      await nextTick();
-      expect(uiPlugins.pendingRuntimePermissionRequest.value).toBeNull();
-
-      capturedBridgeHandlers!.onPluginsChanged!();
-      await nextTick();
-      expect(uiPlugins.pendingRuntimePermissionRequest.value).toBeNull();
-
-      const deltaRunningPlugin: AppPluginSummary = {
-        ...installedPluginSummary,
-        id: 'delta-running-ext',
-        displayName: 'Delta Running Ext',
-        enabled: true,
-        ui: {
-          apiVersion: 1,
-          main: './dist/index.js',
-          entryPath: 'dist/index.js',
-          pages: [{ id: 'home', title: 'Delta' }],
-          permissions: { scopes: ['session:read', 'workspace:read'] },
-        },
-        uiGovernance: {
-          ...baseGovernance,
-          pluginId: 'delta-running-ext',
-          declaredPermissions: { scopes: ['session:read', 'workspace:read'] },
-          grantedPermissions: { scopes: ['session:read'] },
-          pendingPermissions: { scopes: ['workspace:read'] },
-          hasPendingPermissions: true,
-          effectivePermissions: { scopes: ['session:read'] },
-        },
-      };
-      setPluginEnabledSpy.mockClear();
-      serverPlugins = [legacyPending, deltaRunningPlugin];
-      await syncUiPluginFromDevToolOutput(JSON.stringify({ pluginId: 'delta-running-ext' }));
-
-      await vi.waitFor(() => {
-        expect(uiPlugins.pendingRuntimePermissionRequest.value?.pluginId).toBe('delta-running-ext');
-      });
-      uiPlugins.pendingRuntimePermissionRequest.value!.resolve(false);
-      await nextTick();
-      await Promise.resolve();
+      await syncUiPluginFromDevToolOutput(JSON.stringify({ pluginId: 'cli-remote-ext' }));
       expect(setPluginEnabledSpy).not.toHaveBeenCalled();
-      expect(
-        usePlugins().state.installed.find((p) => p.id === 'delta-running-ext')?.enabled,
-      ).toBe(true);
+      expect(updateGovernanceSpy).not.toHaveBeenCalled();
     } finally {
       stopHost();
     }
@@ -3293,62 +3196,21 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
 
     const openBrowserCalls: Array<Record<string, unknown>> = [];
     const openExternalCalls: string[] = [];
-    const audioConfirmPrompts: Array<Record<string, unknown>> = [];
-    const mutedPlugins: string[] = [];
     const simulatedOpenTabKeys = new Set<string>();
-    const simulatedUserMutedKeys = new Set<string>();
     let simulatedPluginTabCount = 0;
-    let nextAudioConfirmDecision = false;
-    let waitNextConfirmPrompt: {
-      entered: Promise<void>;
-      resolveDecision: (decision: boolean) => void;
-    } | null = null;
-    const armDeferredConfirmPrompt = () => {
-      let markEntered!: () => void;
-      let resolveDecision!: (decision: boolean) => void;
-      const entered = new Promise<void>((r) => {
-        markEntered = r;
-      });
-      const decisionPromise = new Promise<boolean>((r) => {
-        resolveDecision = r;
-      });
-      waitNextConfirmPrompt = {
-        entered,
-        resolveDecision,
-      };
-      return { markEntered, decisionPromise };
-    };
-    let pendingDeferredConfirm: ReturnType<typeof armDeferredConfirmPrompt> | null = null;
     let simulateWebFallback = false;
 
     configureUiPluginHostDelegates({
       countPluginBrowserTabs: () => ({
         count: simulatedPluginTabCount,
         hasTabKey: (key) => simulatedOpenTabKeys.has(key),
-        isTabUserMuted: (key) => simulatedUserMutedKeys.has(key),
       }),
-      confirmPluginBrowserAudio: async (input) => {
-        audioConfirmPrompts.push({ ...input });
-        if (pendingDeferredConfirm !== null) {
-          const current = pendingDeferredConfirm;
-          pendingDeferredConfirm = null;
-          current.markEntered();
-          return current.decisionPromise;
-        }
-        return nextAudioConfirmDecision;
-      },
-      mutePluginBrowserTabs: (pid) => {
-        mutedPlugins.push(pid);
-      },
       openBrowser: async (input) => {
         openBrowserCalls.push({ ...input });
         if (input.pluginTabKey) {
           if (!simulatedOpenTabKeys.has(input.pluginTabKey)) {
             simulatedOpenTabKeys.add(input.pluginTabKey);
             simulatedPluginTabCount += 1;
-          }
-          if (input.clearUserMuteOverride) {
-            simulatedUserMutedKeys.delete(input.pluginTabKey);
           }
         } else if (!simulateWebFallback) {
           simulatedPluginTabCount += 1;
@@ -3432,22 +3294,11 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
         }),
       ).toBe(false);
 
-      nextAudioConfirmDecision = false;
       await studioCtx.ui.openBrowser('http://127.0.0.1:49750/s/tok1', {
         tabKey: 'studio',
         title: 'Studio Workbench',
         muted: false,
       });
-      expect(audioConfirmPrompts).toEqual([
-        {
-          pluginId: 'studio-plugin',
-          pluginDisplayName: 'Studio Plugin',
-          origin: 'http://127.0.0.1:49750',
-          url: 'http://127.0.0.1:49750/s/tok1',
-          remuteOverride: false,
-        },
-      ]);
-      expect(getPluginBrowserAudioConsent('studio-plugin')).toBe('denied');
       expect(openBrowserCalls[0]).toEqual({
         url: 'http://127.0.0.1:49750/s/tok1',
         pluginId: 'studio-plugin',
@@ -3458,91 +3309,43 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
         muted: true,
       });
 
-      await studioCtx.ui.openBrowser('http://127.0.0.1:49750/s/tok1/retry', {
+      await studioCtx.ui.openBrowser('http://127.0.0.1:49750/s/tok2', {
         tabKey: 'studio',
         muted: false,
       });
-      expect(audioConfirmPrompts).toHaveLength(1);
-      expect(openBrowserCalls[1]).toMatchObject({
-        url: 'http://127.0.0.1:49750/s/tok1/retry',
+      expect(openBrowserCalls[1]).toEqual({
+        url: 'http://127.0.0.1:49750/s/tok2',
+        pluginId: 'studio-plugin',
+        tabKey: 'studio',
+        pluginTabKey: 'studio-plugin:studio',
         activate: true,
+      });
+
+      await studioCtx.ui.openBrowser('http://localhost:49750/s/tok2/bg', {
+        tabKey: 'studio',
+        activate: false,
+        muted: false,
+      });
+      expect(openBrowserCalls[2]).toEqual({
+        url: 'http://localhost:49750/s/tok2/bg',
+        pluginId: 'studio-plugin',
+        tabKey: 'studio',
+        pluginTabKey: 'studio-plugin:studio',
+        activate: false,
         muted: true,
       });
 
       vi.useFakeTimers();
       try {
-        vi.advanceTimersByTime(31_000);
-        nextAudioConfirmDecision = true;
-        await studioCtx.ui.openBrowser('http://127.0.0.1:49750/s/tok2', {
-          tabKey: 'studio',
-          title: 'Studio Workbench',
-          requestAudio: true,
-        });
-        expect(audioConfirmPrompts).toHaveLength(2);
-        expect(getPluginBrowserAudioConsent('studio-plugin')).toBe('granted');
-        expect(openBrowserCalls[2]).toEqual({
-          url: 'http://127.0.0.1:49750/s/tok2',
-          pluginId: 'studio-plugin',
-          tabKey: 'studio',
-          pluginTabKey: 'studio-plugin:studio',
-          title: 'Studio Workbench',
-          activate: true,
-          muted: false,
-          clearUserMuteOverride: true,
-        });
-
-        await studioCtx.ui.openBrowser('http://localhost:49750/s/tok2/bg', {
-          tabKey: 'studio',
-          activate: false,
-          muted: false,
-        });
-        expect(audioConfirmPrompts).toHaveLength(2);
-        expect(openBrowserCalls[3]).toEqual({
-          url: 'http://localhost:49750/s/tok2/bg',
-          pluginId: 'studio-plugin',
-          tabKey: 'studio',
-          pluginTabKey: 'studio-plugin:studio',
-          activate: false,
-          muted: true,
-        });
-
-        simulatedUserMutedKeys.add('studio-plugin:studio');
-        nextAudioConfirmDecision = false;
-        await studioCtx.ui.openBrowser('http://127.0.0.1:49750/s/tok2/after-user-mute', {
-          tabKey: 'studio',
-          muted: false,
-        });
-        expect(audioConfirmPrompts).toHaveLength(3);
-        expect(audioConfirmPrompts[2]).toMatchObject({
-          pluginId: 'studio-plugin',
-          remuteOverride: true,
-        });
-        expect(openBrowserCalls[4]).toMatchObject({
-          url: 'http://127.0.0.1:49750/s/tok2/after-user-mute',
-          muted: true,
-        });
-
         vi.advanceTimersByTime(11_000);
-        setPluginBrowserAudioConsent('studio-plugin', 'revoked');
-        expect(mutedPlugins).toEqual(['studio-plugin']);
-        await studioCtx.ui.openBrowser('http://127.0.0.1:49750/s/tok3', {
-          tabKey: 'studio',
-          muted: false,
-        });
-        expect(audioConfirmPrompts).toHaveLength(3);
-        expect(openBrowserCalls[5]).toMatchObject({
-          url: 'http://127.0.0.1:49750/s/tok3',
-          muted: true,
-        });
-
         await studioCtx.ui.openBrowser('http://127.0.0.1:49750/tab-2', { tabKey: 'tab-2' });
-        expect(openBrowserCalls[6]).toMatchObject({
+        expect(openBrowserCalls[3]).toMatchObject({
           url: 'http://127.0.0.1:49750/tab-2',
           tabKey: 'tab-2',
           muted: true,
         });
         await studioCtx.ui.openBrowser('http://127.0.0.1:49750/tab-3', { tabKey: 'tab-3' });
-        expect(openBrowserCalls[7]).toMatchObject({
+        expect(openBrowserCalls[4]).toMatchObject({
           url: 'http://127.0.0.1:49750/tab-3',
           tabKey: 'tab-3',
           muted: true,
@@ -3554,64 +3357,22 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
         ).rejects.toThrow(/already has 3 open built-in browser tabs/);
 
         await studioCtx.ui.openBrowser('http://127.0.0.1:49750/tab-2-reused', { tabKey: 'tab-2' });
-        expect(openBrowserCalls[8]).toMatchObject({
+        expect(openBrowserCalls[5]).toEqual({
           url: 'http://127.0.0.1:49750/tab-2-reused',
+          pluginId: 'studio-plugin',
           tabKey: 'tab-2',
-          muted: true,
+          pluginTabKey: 'studio-plugin:tab-2',
+          activate: true,
         });
         expect(simulatedPluginTabCount).toBe(3);
 
-        await expect(
-          studioCtx.ui.openBrowser('http://127.0.0.1:49750/rate-exceeded', { tabKey: 'tab-2' }),
-        ).rejects.toThrow(/rate limit/);
-
-        vi.advanceTimersByTime(45_000);
-        setPluginBrowserAudioConsent('studio-plugin', undefined);
-
-        pendingDeferredConfirm = armDeferredConfirmPrompt();
-        const longWaitControl = waitNextConfirmPrompt!;
-        const longModalPending = studioCtx.ui.openBrowser('http://127.0.0.1:49750/long-wait', {
-          tabKey: 'tab-2',
-          muted: false,
-        });
-        await longWaitControl.entered;
-        vi.advanceTimersByTime(45_000);
-        longWaitControl.resolveDecision(true);
-        await longModalPending;
-        expect(getPluginBrowserAudioConsent('studio-plugin')).toBe('granted');
-        expect(openBrowserCalls[9]).toMatchObject({
-          url: 'http://127.0.0.1:49750/long-wait',
-          tabKey: 'tab-2',
-          muted: false,
-        });
-
-        await studioCtx.ui.openBrowser('http://127.0.0.1:49750/default-still-muted', {
-          tabKey: 'tab-2',
-        });
-        expect(openBrowserCalls[10]).toMatchObject({
-          url: 'http://127.0.0.1:49750/default-still-muted',
+        await studioCtx.ui.openBrowser('http://127.0.0.1:49750/tab-2-remute', {
           tabKey: 'tab-2',
           muted: true,
         });
-
-        setPluginBrowserAudioConsent('studio-plugin', undefined);
-        const callCountBeforeAbort = openBrowserCalls.length;
-        pendingDeferredConfirm = armDeferredConfirmPrompt();
-        const abortControl = waitNextConfirmPrompt!;
-        const timedOutPending = studioCtx.ui.openBrowser('http://127.0.0.1:49750/timed-out', {
-          tabKey: 'tab-2',
-          muted: false,
-          timeoutMs: 40,
-        });
-        const timedOutAssertion = expect(timedOutPending).rejects.toThrow(/timed out/i);
-        await abortControl.entered;
-        vi.advanceTimersByTime(100);
-        await timedOutAssertion;
-        await studioCtx.permissions.contains({ network: ['http://127.0.0.1:49750'] });
-        abortControl.resolveDecision(true);
-        await studioCtx.permissions.contains({ network: ['http://127.0.0.1:49750'] });
-        expect(getPluginBrowserAudioConsent('studio-plugin')).toBeUndefined();
-        expect(openBrowserCalls).toHaveLength(callCountBeforeAbort);
+        await expect(
+          studioCtx.ui.openBrowser('http://127.0.0.1:49750/rate-exceeded', { tabKey: 'tab-2' }),
+        ).rejects.toThrow(/rate limit/);
 
         vi.advanceTimersByTime(11_000);
         simulateWebFallback = true;

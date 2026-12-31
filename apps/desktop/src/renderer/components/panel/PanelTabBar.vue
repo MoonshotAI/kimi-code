@@ -14,10 +14,10 @@ import {
   type PanelTab,
 } from '../../client/composables';
 import {
-  doesPluginNeedPermissionApproval,
-  openPluginDebugWindow,
+  canTogglePluginDevTools,
+  isPluginDevEligible,
   reloadPluginSandbox,
-  requestPluginPermissionApproval,
+  togglePluginDevTools,
   useUiPlugins,
   type UiPluginPanelEntry,
 } from '../../client/plugins';
@@ -249,6 +249,11 @@ const contextMenu = usePanelTabContextMenu({
       ? pluginsShelfState.installed.find((item) => item.id === pluginId)
       : undefined;
     const managed = summary?.managed === true;
+    const devEligible =
+      pluginsShelfState.uiPluginsEnabled &&
+      isPluginDevEligible(summary, {
+        pluginDevMode: uiPlugins.pluginDevMode?.value === true,
+      });
     return panelTabContextItems(t, {
       index: props.tabs.findIndex(item => item.id === tabId),
       count: props.tabs.length,
@@ -257,10 +262,8 @@ const contextMenu = usePanelTabContextMenu({
         ? {
             plugin: {
               pluginId,
-              hasPendingPermissions:
-                !managed && summary !== undefined && doesPluginNeedPermissionApproval(summary),
-              canReload: !managed,
-              canOpenDebugWindow: pluginsShelfState.uiPluginsEnabled && !managed,
+              canReload: devEligible,
+              canOpenDevTools: devEligible && canTogglePluginDevTools(),
               canDisable: !managed,
             },
           }
@@ -277,18 +280,12 @@ function selectContextAction(action: string, id: string): void {
   if (action.startsWith('plugin:')) {
     const pluginId = pluginIdOfTab(tab);
     if (!pluginId) return;
-    const summary = pluginsShelfState.installed.find((item) => item.id === pluginId);
-    if (action === 'plugin:approve') {
-      void requestPluginPermissionApproval(pluginId);
-    } else if (action === 'plugin:settings') {
+    if (action === 'plugin:settings') {
       openPluginSettings(pluginId);
     } else if (action === 'plugin:reload') {
       void reloadPluginSandbox(pluginId);
-    } else if (action === 'plugin:debug') {
-      void openPluginDebugWindow({
-        pluginId,
-        pluginName: summary?.displayName || tab.title,
-      });
+    } else if (action === 'plugin:devtools') {
+      void togglePluginDevTools();
     } else if (action === 'plugin:disable') {
       void setPluginEnabled(pluginId, false);
     } else if (action === 'plugin:manage-all') {
@@ -317,7 +314,8 @@ const fallbackAddOpen = ref(false);
 const addBtnRef = ref<InstanceType<typeof IconButton> | null>(null);
 const addMenuRef = ref<InstanceType<typeof Menu> | null>(null);
 
-const { panels: pluginPanels } = useUiPlugins();
+const uiPlugins = useUiPlugins();
+const { panels: pluginPanels } = uiPlugins;
 const { hasValidIconUrl, markIconUrlFailed } = useFailedIconUrls();
 
 function pickAddPlugin(entry: UiPluginPanelEntry): void {

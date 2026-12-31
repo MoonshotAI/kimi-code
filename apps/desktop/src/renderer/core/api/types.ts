@@ -1815,6 +1815,7 @@ export interface AppPluginGovernancePatch {
   disabledCapabilities?: string[];
   scopeMode?: 'all' | 'workspace';
   enabledWorkspaceIds?: string[];
+  clearData?: boolean;
 }
 
 export type AppPluginDiagnosticLogKind =

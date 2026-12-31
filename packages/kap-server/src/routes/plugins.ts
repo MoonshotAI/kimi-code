@@ -857,6 +857,7 @@ export function registerPluginsRoutes(
               disabledCapabilities: req.body.disabled_capabilities,
               scopeMode: req.body.scope_mode,
               enabledWorkspaceIds: req.body.enabled_workspace_ids,
+              clearData: req.body.clear_data,
             },
             info.trustLevel,
           );

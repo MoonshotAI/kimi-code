@@ -207,7 +207,7 @@ it('leaves a shortcut alone where there is no browser to act on', async () => {
   expect(panel.openTab).toHaveBeenCalledOnce();
 });
 
-it('reuses a keyed plugin browser tab, updates customTitle, supports background open, and applies single-tab unmute override', async () => {
+it('opens new plugin browser tabs muted by default, reuses keyed tabs preserving manual mute state, and mutes background tabs', async () => {
   const bridge = browserHost();
   bridge.browserTabCommand.mockImplementation(async (req: unknown) => ({
     url: 'http://127.0.0.1:49750/s/tok',
@@ -224,8 +224,7 @@ it('reuses a keyed plugin browser tab, updates customTitle, supports background 
     pluginTabKey: 'studio-plugin:studio',
     customTitle: 'Animation Studio',
     activate: true,
-    muted: false,
-    clearUserMuteOverride: true,
+    muted: true,
   });
   expect(panel.panelTabs.value).toHaveLength(1);
   const firstTab = panel.panelTabs.value[0]!;
@@ -238,36 +237,33 @@ it('reuses a keyed plugin browser tab, updates customTitle, supports background 
   expect(tabs.countPluginBrowserTabs('studio-plugin').hasTabKey('studio-plugin:studio')).toBe(true);
   expect(bridge.browserTabCommand).toHaveBeenCalledExactlyOnceWith({
     browserId: firstTab.payload!.browserId,
-    action: 'unmute',
+    action: 'mute',
   });
-  expect(tabs.browserStates.value[firstTab.id]?.muted).toBe(false);
+  expect(tabs.browserStates.value[firstTab.id]?.muted).toBe(true);
   expect(page.navigateTo).toHaveBeenLastCalledWith('http://127.0.0.1:49750/s/tok1');
 
-  tabs.onBrowserTabAction(firstTab.id, 'mute');
+  tabs.onBrowserTabAction(firstTab.id, 'unmute');
   await vi.waitFor(() => {
-    expect(tabs.countPluginBrowserTabs('studio-plugin').isTabUserMuted('studio-plugin:studio')).toBe(true);
+    expect(tabs.browserStates.value[firstTab.id]?.muted).toBe(false);
   });
+  bridge.browserTabCommand.mockClear();
 
   await tabs.openBrowserUrl('http://127.0.0.1:51200/s/tok2', {
     pluginOwnerId: 'studio-plugin',
     pluginTabKey: 'studio-plugin:studio',
     customTitle: 'Animation Studio · Demo',
     activate: true,
-    muted: false,
   });
   expect(panel.panelTabs.value).toHaveLength(1);
   expect(panel.panelTabs.value[0]!.id).toBe(firstTab.id);
-  expect(bridge.browserTabCommand).toHaveBeenLastCalledWith({
-    browserId: firstTab.payload!.browserId,
-    action: 'mute',
-  });
-  expect(tabs.browserStates.value[firstTab.id]?.muted).toBe(true);
+  expect(bridge.browserTabCommand).not.toHaveBeenCalled();
+  expect(tabs.browserStates.value[firstTab.id]?.muted).toBe(false);
 
   await tabs.openBrowserUrl('http://127.0.0.1:51200/preview', {
     pluginOwnerId: 'other-plugin',
     pluginTabKey: 'other-plugin:studio',
     activate: false,
-    muted: false,
+    muted: true,
   });
   expect(panel.panelTabs.value).toHaveLength(2);
   const bgTab = panel.panelTabs.value[1]!;
@@ -277,10 +273,4 @@ it('reuses a keyed plugin browser tab, updates customTitle, supports background 
   });
   expect(panel.addTabInBackground).toHaveBeenCalledTimes(2);
   expect(panel.openTab).toHaveBeenCalledTimes(1);
-
-  await tabs.mutePluginBrowserTabs('studio-plugin');
-  expect(bridge.browserTabCommand).toHaveBeenLastCalledWith({
-    browserId: firstTab.payload!.browserId,
-    action: 'mute',
-  });
 });

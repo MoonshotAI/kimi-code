@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
-import { useI18n } from 'vue-i18n';
 import { Button, Icon, IconButton, Spinner, Switch } from '../../ui';
 import {
   SESSION_CARD_MAX_HEIGHT,
@@ -21,11 +20,9 @@ const emit = defineEmits<{
   manageAllPlugins: [];
 }>();
 
-const { t } = useI18n();
 const uiPlugins = useUiPlugins();
 const { sessionCards, triggerSessionCardAction, triggerSessionCardToggle } = uiPlugins;
 const expandedOverrides = reactive<Record<string, boolean>>({});
-const approvalPendingByPlugin = reactive<Record<string, boolean>>({});
 const pluginQuickMenuRef = ref<InstanceType<typeof PluginQuickActionsMenu> | null>(null);
 
 function onCardContextMenu(event: MouseEvent, card: UiPluginSessionCardEntry): void {
@@ -46,16 +43,6 @@ function onCardHeadKeydown(event: KeyboardEvent, card: UiPluginSessionCardEntry)
     { clientX: rect?.left ?? 0, clientY: rect?.bottom ?? 0, currentTarget: anchor } as unknown as MouseEvent,
     { pluginId: card.pluginId, anchorKey: card.key },
   );
-}
-
-async function onApproveCardPlugin(pluginId: string): Promise<void> {
-  if (approvalPendingByPlugin[pluginId]) return;
-  approvalPendingByPlugin[pluginId] = true;
-  try {
-    await uiPlugins.requestPermissionApproval?.(pluginId);
-  } finally {
-    approvalPendingByPlugin[pluginId] = false;
-  }
 }
 
 const visibleCards = computed<UiPluginSessionCardEntry[]>(() => sessionCards.value);
@@ -300,25 +287,8 @@ function rowToneClass(tone: 'neutral' | 'warning' | 'danger' | 'success' | undef
       </div>
 
       <div v-if="isCardExpanded(card)" class="sipc-body">
-        <div
-          v-if="card.needsPermissionApproval"
-          class="sipc-perm-gate"
-          data-testid="plugin-card-permission-gate"
-        >
-          <p class="sipc-perm-gate-text">{{ t('settings.plugins.permissionGateTitle') }}</p>
-          <Button
-            size="xs"
-            variant="secondary"
-            :loading="approvalPendingByPlugin[card.pluginId] === true"
-            data-testid="plugin-card-permission-gate-btn"
-            @click="onApproveCardPlugin(card.pluginId)"
-          >
-            {{ t('settings.plugins.permissionGateAction') }}
-          </Button>
-        </div>
-
         <iframe
-          v-else-if="resolveCardFrameSrc(card)"
+          v-if="!card.needsPermissionApproval && resolveCardFrameSrc(card)"
           :key="card.frameBootKey ?? card.key"
           :ref="(el) => bindCardIframe(card.key, el)"
           class="sipc-frame"
@@ -636,18 +606,5 @@ function rowToneClass(tone: 'neutral' | 'warning' | 'danger' | 'success' | undef
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.sipc-perm-gate {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-2);
-  padding: var(--space-1) 0;
-}
-.sipc-perm-gate-text {
-  margin: 0;
-  font-size: var(--text-xs);
-  line-height: 1.5;
-  color: var(--color-text-muted);
 }
 </style>

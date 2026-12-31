@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, Skeleton } from '../../ui';
+import { Button, Skeleton } from '../../ui';
 import type { AppPluginCapabilities } from '../../core/api';
 import {
   isMcpAuthAuthorized,
@@ -17,7 +17,6 @@ import McpAuthActions from './McpAuthActions.vue';
 import McpAuthLinkButton from './McpAuthLinkButton.vue';
 import McpAuthStatusBadge from './McpAuthStatusBadge.vue';
 import RowMenu, { type RowMenuItem } from './RowMenu.vue';
-import StatusBadge from './StatusBadge.vue';
 
 type McpServer = AppPluginCapabilities['mcpServers'][number];
 
@@ -28,8 +27,6 @@ const props = withDefaults(defineProps<{
   pluginId?: string;
   authorization?: Readonly<Record<string, McpAuthorizationViewState>>;
   authorizationError?: string;
-  hooksStatus?: { tone: 'success' | 'muted' | 'danger'; text: string };
-  hooksHint?: { kind: 'market' | 'active' | 'disabled' | 'untrusted'; text: string };
 }>(), {
   capabilities: undefined,
   loading: false,
@@ -37,8 +34,6 @@ const props = withDefaults(defineProps<{
   pluginId: undefined,
   authorization: () => ({}),
   authorizationError: undefined,
-  hooksStatus: undefined,
-  hooksHint: undefined,
 });
 
 const emit = defineEmits<{
@@ -47,11 +42,9 @@ const emit = defineEmits<{
   reset: [target: McpAuthorizationTarget];
   retry: [];
   retryCapabilities: [];
-  authorizeLocalProcess: [];
 }>();
 
 const { t } = useI18n();
-const hasBackend = computed(() => props.capabilities?.backend !== undefined);
 const hasMcpServers = computed(() => (props.capabilities?.mcpServers.length ?? 0) > 0);
 const hasSkills = computed(() => (props.capabilities?.skills.length ?? 0) > 0);
 const hasHooks = computed(() => (props.capabilities?.hooks?.length ?? 0) > 0);
@@ -59,7 +52,6 @@ const visible = computed(() =>
   props.loading ||
   props.error !== undefined ||
   props.authorizationError !== undefined ||
-  hasBackend.value ||
   hasMcpServers.value ||
   hasSkills.value ||
   hasHooks.value,
@@ -154,21 +146,6 @@ function confirmReset(): void {
       </Button>
     </div>
     <template v-else>
-      <section v-if="hasBackend && capabilities?.backend" class="plugin-capabilities__group">
-        <h5 class="plugin-capabilities__group-title">{{ t('settings.plugins.backend') }}</h5>
-        <ul class="plugin-capabilities__list">
-          <ExtensionRow
-            as="li"
-            variant="static"
-            icon="terminal"
-            :title="capabilities.backend.entry"
-            :description="t('settings.plugins.backendDesc')"
-            :clickable="false"
-            :hoverable="false"
-            wrap-title
-          />
-        </ul>
-      </section>
       <section v-if="hasMcpServers" class="plugin-capabilities__group">
         <h5 class="plugin-capabilities__group-title">{{ t('settings.plugins.mcp') }}</h5>
         <ul class="plugin-capabilities__list">
@@ -231,34 +208,7 @@ function confirmReset(): void {
         </ul>
       </section>
       <section v-if="hasHooks" class="plugin-capabilities__group" data-testid="plugin-hooks-group">
-        <div class="plugin-capabilities__hooks-header">
-          <div class="plugin-capabilities__hooks-heading">
-            <h5 class="plugin-capabilities__group-title">{{ t('settings.plugins.hooks') }}</h5>
-            <span class="ext-tag">{{ t('settings.plugins.hooksLocalTag') }}</span>
-          </div>
-          <StatusBadge v-if="hooksStatus" :tone="hooksStatus.tone" :text="hooksStatus.text" />
-        </div>
-        <p
-          v-if="hooksHint"
-          class="plugin-capabilities__hooks-hint"
-          :class="{ 'plugin-capabilities__hooks-hint--warning': hooksHint.kind === 'untrusted' }"
-        >
-          <Icon
-            :name="hooksHint.kind === 'untrusted' ? 'alert-triangle' : 'info'"
-            size="sm"
-            class="plugin-capabilities__hooks-hint-icon"
-          />
-          <span>{{ hooksHint.text }}</span>
-          <Button
-            v-if="hooksHint.kind === 'untrusted'"
-            size="xs"
-            variant="secondary"
-            data-testid="plugin-hooks-authorize-btn"
-            @click="emit('authorizeLocalProcess')"
-          >
-            {{ t('settings.plugins.authorizePermissions') }}
-          </Button>
-        </p>
+        <h5 class="plugin-capabilities__group-title">{{ t('settings.plugins.hooks') }}</h5>
         <ul class="plugin-capabilities__list">
           <ExtensionRow
             v-for="(hook, index) in capabilities?.hooks"
@@ -310,7 +260,7 @@ function confirmReset(): void {
 }
 
 .plugin-capabilities {
-  gap: 32px;
+  gap: 28px;
 }
 
 .plugin-capabilities__group {
@@ -334,44 +284,6 @@ function confirmReset(): void {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-}
-
-.plugin-capabilities__hooks-header,
-.plugin-capabilities__hooks-heading {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.plugin-capabilities__hooks-header {
-  justify-content: space-between;
-  gap: var(--space-3);
-  min-height: 20px;
-}
-
-.plugin-capabilities__hooks-hint {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  line-height: 18px;
-}
-
-.plugin-capabilities__hooks-hint--warning {
-  color: var(--color-warning);
-}
-
-.plugin-capabilities__hooks-hint-icon {
-  flex: none;
-  color: var(--color-text-faint);
-}
-
-.plugin-capabilities__hooks-hint--warning .plugin-capabilities__hooks-hint-icon {
-  color: var(--color-warning);
 }
 
 .plugin-capabilities__hook-timeout {

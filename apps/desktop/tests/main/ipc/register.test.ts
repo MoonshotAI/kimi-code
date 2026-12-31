@@ -1795,13 +1795,6 @@ describe('plugin debug IPC sender gating', () => {
     await handler(IPC.openExternal)({ sender: debugSender }, 'https://example.com');
     expect(mocks.openExternal).toHaveBeenCalledWith('https://example.com');
 
-    expect(await handler(IPC.pluginDebugOpenWindow)({ sender: foreignSender }, { pluginId: 'demo' })).toEqual({
-      opened: false,
-    });
-    expect(await handler(IPC.pluginDebugOpenWindow)({ sender: debugSender }, { pluginId: '   ' })).toEqual({
-      opened: false,
-    });
-
     debugSender.emit('destroyed');
     expect(await handler(IPC.pluginDebugToggleDevTools)({ sender: debugSender })).toEqual({
       opened: false,

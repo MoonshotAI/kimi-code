@@ -14,10 +14,6 @@ interface DesktopEnv {
 
 export interface KimiDesktopBridge {
   sessionLinksSupported?: boolean;
-  openPluginDebugWindow?: (payload: {
-    pluginId: string;
-    pluginName?: string;
-  }) => Promise<{ opened: boolean; reused?: boolean }>;
   togglePluginDebugDevTools?: () => Promise<{ opened: boolean }>;
 }
 

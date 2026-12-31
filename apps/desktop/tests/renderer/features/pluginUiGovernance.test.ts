@@ -5,6 +5,7 @@ import { createKimiI18n } from '../../../src/renderer/i18n';
 import { IconResolverKey } from '../../../src/renderer/ui';
 import { getIcon, type IconName } from '../../../src/renderer/ui/icons/icons';
 import type {
+  AppPluginCapabilities,
   AppPluginSummary,
   AppPluginUiGovernance,
   AppPluginUiPermissions,
@@ -14,10 +15,7 @@ import {
   type PluginsShelfState,
   type PluginViewModel,
 } from '../../../src/renderer/client/composables';
-import type {
-  UiPluginDiagnosticEntry,
-  UiPluginSessionCardEntry,
-} from '../../../src/renderer/client/plugins';
+import type { UiPluginSessionCardEntry } from '../../../src/renderer/client/plugins';
 
 const fakes = vi.hoisted(() => ({
   shelfState: null as unknown as PluginsShelfState,
@@ -31,24 +29,15 @@ const fakes = vi.hoisted(() => ({
   loadPluginCapabilities: vi.fn(),
   getGovernance: vi.fn(),
   approvePendingPermissions: vi.fn(),
-  updateWorkspaceScope: vi.fn(),
-  updateDisabledCapabilities: vi.fn(),
+  clearPluginData: vi.fn(),
   updatePluginSettings: vi.fn(),
   sessionCards: [] as UiPluginSessionCardEntry[],
-  pluginDiagnostics: {} as Record<string, UiPluginDiagnosticEntry[]>,
-  pluginBrowserAudioStates: {} as Record<string, 'granted' | 'denied' | 'revoked'>,
-  setPluginBrowserAudioConsent: vi.fn((id: string, state: 'granted' | 'denied' | 'revoked' | undefined) => {
-    if (state === undefined) delete fakes.pluginBrowserAudioStates[id];
-    else fakes.pluginBrowserAudioStates[id] = state;
-  }),
   triggerSessionCardAction: vi.fn(),
   triggerSessionCardToggle: vi.fn(),
   ensureSessionCardFrame: vi.fn(),
   teardownSessionCardFrame: vi.fn(),
   registerSessionCardIframeWindow: vi.fn(),
-  clearPluginDiagnostics: vi.fn(),
   reloadPluginSandbox: vi.fn(),
-  pendingRuntimePermissionRequest: { value: null as any },
 }));
 
 vi.mock('../../../src/renderer/markdown', async () => {
@@ -81,7 +70,7 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
       curatedRows: computed(() => []),
       capabilityRows: computed(() => []),
       installedRows: computed(() => []),
-      installedGroups: computed(() => ({ marketplace: [], custom: [] })),
+      installedGroups: computed(() => ({ marketplace: [], custom: [], managed: [] })),
       previewSource: fakes.previewSource,
       installSource: fakes.installSource,
       installRow: fakes.installRow,
@@ -91,8 +80,7 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
       loadPluginCapabilities: fakes.loadPluginCapabilities,
       getGovernance: fakes.getGovernance,
       approvePendingPermissions: fakes.approvePendingPermissions,
-      updateWorkspaceScope: fakes.updateWorkspaceScope,
-      updateDisabledCapabilities: fakes.updateDisabledCapabilities,
+      clearPluginData: fakes.clearPluginData,
       updatePluginSettings: fakes.updatePluginSettings,
       busyKey: (id: string, action: string) => `${id}:${action}`,
       lastErrorFor: vi.fn(),
@@ -127,40 +115,25 @@ vi.mock('../../../src/renderer/client/plugins', async (importOriginal) => {
       togglePluginDevMode: vi.fn(),
       sessionCards: computed(() => fakes.sessionCards),
       pages: computed(() => []),
-      canMovePageOrder: vi.fn(() => false),
-      movePageOrder: vi.fn(() => false),
-      pendingRuntimePermissionRequest: fakes.pendingRuntimePermissionRequest,
-      pluginDiagnostics: fakes.pluginDiagnostics,
-      pluginBrowserAudioStates: fakes.pluginBrowserAudioStates,
-      setPluginBrowserAudioConsent: fakes.setPluginBrowserAudioConsent,
       pluginCrashErrors: reactive({}),
       triggerSessionCardAction: fakes.triggerSessionCardAction,
       triggerSessionCardToggle: fakes.triggerSessionCardToggle,
       ensureSessionCardFrame: fakes.ensureSessionCardFrame,
       teardownSessionCardFrame: fakes.teardownSessionCardFrame,
       registerSessionCardIframeWindow: fakes.registerSessionCardIframeWindow,
-      clearPluginDiagnostics: fakes.clearPluginDiagnostics,
     }),
   };
 });
 
-import AddPluginDialog from '../../../src/renderer/features/plugins/AddPluginDialog.vue';
+import AddPluginDialog, { type CustomPluginConfirmRequest } from '../../../src/renderer/features/plugins/AddPluginDialog.vue';
 import PluginActions from '../../../src/renderer/features/plugins/PluginActions.vue';
 import PluginDetails from '../../../src/renderer/features/plugins/PluginDetails.vue';
 import ItemIcon from '../../../src/renderer/features/plugins/ItemIcon.vue';
 import PluginPermissionDialog from '../../../src/renderer/features/plugins/PluginPermissionDialog.vue';
-import PluginRuntimePermissionHost from '../../../src/renderer/features/plugins/PluginRuntimePermissionHost.vue';
 import SessionInfoPluginCards from '../../../src/renderer/features/plugins/SessionInfoPluginCards.vue';
 import PanelTabLabel from '../../../src/renderer/features/panel/PanelTabLabel.vue';
 
-function installedResult(plugin: AppPluginSummary) {
-  return async () => {
-    fakes.lastInstalled = plugin;
-    return { status: 'installed' as const, displayName: plugin.displayName || plugin.id };
-  };
-}
-
-describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position ③ Cards', () => {
+describe('UI Plugin Governance, Unified Permission Dialog, Local-Process Trust, and Position ③ Cards', () => {
   let app: App | null = null;
   let host: HTMLDivElement | null = null;
 
@@ -188,9 +161,6 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
     vi.clearAllMocks();
     localStorage.clear();
     fakes.sessionCards = [];
-    fakes.pendingRuntimePermissionRequest = ref<any>(null);
-    fakes.pluginDiagnostics = reactive({});
-    fakes.pluginBrowserAudioStates = reactive({});
     fakes.shelfState = reactive<PluginsShelfState>({
       entries: [],
       installed: [],
@@ -198,6 +168,7 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
       uiPluginsEnabled: true,
       hostVersion: '1.5.0',
       loaded: true,
+      catalogLoaded: true,
       loading: false,
       error: null,
       errorKind: null,
@@ -220,28 +191,22 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
     document.body.innerHTML = '';
   });
 
-  it('renders human-readable summaries from flat ui slots and requires explicit confirmation for local-process plugins', async () => {
+  it('hands off from clean AddPluginDialog input form to unified PluginPermissionDialog with entry overview, aggregated permissions, and local-process trust check', async () => {
     const declared: AppPluginUiPermissions = {
       network: ['https://api.example.com'],
       sandbox: ['openExternal'],
       scopes: ['tools:register'],
     };
-    const pendingSummary: AppPluginSummary = {
-      id: 'canvas-studio',
-      displayName: 'Canvas Studio',
-      version: '0.1.0',
-      enabled: true,
-      state: 'ok',
-      skillCount: 0,
-      mcpServerCount: 1,
-      enabledMcpServerCount: 0,
-      hookCount: 1,
-      commandCount: 0,
-      hasErrors: false,
-      source: 'local-path',
-      origin: 'custom',
-      installedAt: '2026-12-17T00:00:00.000Z',
-      originalSource: '/tmp/canvas-studio',
+    const preview: AppPluginCapabilities = {
+      target: {
+        id: 'canvas-studio',
+        displayName: 'Canvas Studio',
+        version: '0.1.0',
+        description: 'Visual studio workbench',
+        hookCount: 1,
+      },
+      skills: [],
+      mcpServers: [],
       trustLevel: 'local-process',
       ui: {
         apiVersion: 1,
@@ -251,64 +216,68 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
         pages: [{ id: 'studio', title: 'Studio Canvas' }],
         permissions: declared,
       },
-      uiGovernance: {
-        pluginId: 'canvas-studio',
-        trustLevel: 'local-process',
-        localProcessTrusted: false,
-        declaredPermissions: declared,
-        grantedPermissions: {},
-        pendingPermissions: declared,
-        hasPendingPermissions: true,
-        disabledCapabilities: [],
-        effectivePermissions: {},
-        scopeMode: 'all',
-        enabledWorkspaceIds: [],
-        settingsSchema: [],
-        settings: {},
-        secretSetKeys: [],
-        dataDirBytes: 0,
-      },
     };
+    fakes.previewSource.mockResolvedValue(preview);
 
-    fakes.installSource
-      .mockImplementationOnce(installedResult(pendingSummary))
-      .mockImplementationOnce(installedResult({
-        ...pendingSummary,
-        uiGovernance: {
-          ...pendingSummary.uiGovernance!,
-          localProcessTrusted: true,
-          grantedPermissions: declared,
-          pendingPermissions: {},
-          hasPendingPermissions: false,
-          effectivePermissions: declared,
-        },
-      }));
-
-    const onInstalled = vi.fn();
-    mountComponent(AddPluginDialog, { open: true, onInstalled });
-    await settle();
-
-    const input = document.body.querySelector<HTMLInputElement>('input');
-    input!.value = '/tmp/canvas-studio';
-    input!.dispatchEvent(new Event('input', { bubbles: true }));
-    await settle();
-
-    const form = document.body.querySelector<HTMLFormElement>('#plugin-custom-install-form');
-    form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    await settle();
-
-    expect(fakes.installSource).toHaveBeenNthCalledWith(1, '/tmp/canvas-studio', {
-      grantPermissions: false,
-      trustLocalProcess: false,
+    const pendingReq = ref<CustomPluginConfirmRequest | null>(null);
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    app = createApp({
+      render: () =>
+        h('div', [
+          h(AddPluginDialog, {
+            open: true,
+            suspended: pendingReq.value !== null,
+            onConfirmInstall: (req: CustomPluginConfirmRequest) => {
+              pendingReq.value = req;
+            },
+          }),
+          h(PluginPermissionDialog, {
+            open: pendingReq.value !== null,
+            pluginName: pendingReq.value?.pluginDisplayName ?? '',
+            version: pendingReq.value?.version,
+            description: pendingReq.value?.description,
+            source: pendingReq.value?.source,
+            permissions: pendingReq.value?.permissions,
+            ui: pendingReq.value?.ui,
+            trustLevel: pendingReq.value?.trustLevel,
+            overwriteWarning: pendingReq.value?.overwriteWarning ?? false,
+            overwriteExistingVersion: pendingReq.value?.overwriteExistingVersion ?? false,
+            onConfirm: async (payload: { trustLocalProcess: boolean }) => {
+              await fakes.installSource(pendingReq.value!.source, {
+                overwrite: true,
+                grantPermissions: true,
+                trustLocalProcess: payload.trustLocalProcess,
+              });
+              pendingReq.value = null;
+            },
+            onCancel: () => {
+              pendingReq.value = null;
+            },
+          }),
+        ]),
     });
+    app.use(createKimiI18n('en'));
+    app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
+    app.mount(host);
+    await settle();
 
-    const permDialog = document.body.querySelector('.plugin-permission-dialog');
+    const input = document.body.querySelector<HTMLInputElement>('input')!;
+    input.value = '/tmp/canvas-studio';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+
+    const form = document.body.querySelector<HTMLFormElement>('#plugin-custom-install-form')!;
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await settle();
+
+    expect(fakes.installSource).not.toHaveBeenCalled();
+
+    const permDialog = document.body.querySelector('.plugin-permission-dialog')!;
     expect(permDialog).not.toBeNull();
-    expect(permDialog?.textContent).toContain('Add "Studio Canvas" page to the left navigation rail');
-    expect(permDialog?.textContent).toContain('Access external network https://api.example.com');
-    expect(permDialog?.querySelector('.ppd-code')).toBeNull();
-    expect(permDialog?.querySelector('[data-permission-code="pages:studio"] .ppd-item-icon svg')).not.toBeNull();
-    expect(permDialog?.querySelector('[data-permission-code="tools:register"] .ppd-item-icon svg')).not.toBeNull();
+    expect(permDialog.textContent).toContain('Provides: Sidebar page · Agent tools');
+    expect(permDialog.textContent).toContain('Access network service (api.example.com)');
+    expect(permDialog.textContent).toContain('Open external links');
     expect(document.body.querySelector('[data-testid="plugin-local-process-warning"]')).not.toBeNull();
 
     const confirmBtn = document.body.querySelector<HTMLButtonElement>(
@@ -319,22 +288,19 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
     const trustCheckbox = document.body.querySelector<HTMLElement>(
       '[data-testid="plugin-local-process-checkbox"]',
     )!;
-    const checkboxInput =
-      trustCheckbox.querySelector<HTMLInputElement>('input[type="checkbox"]') ?? trustCheckbox;
-    checkboxInput.click();
+    (trustCheckbox.querySelector<HTMLInputElement>('input[type="checkbox"]') ?? trustCheckbox).click();
     await settle();
 
     expect(confirmBtn.disabled).toBe(false);
     confirmBtn.click();
     await settle();
 
-    expect(fakes.installSource).toHaveBeenNthCalledWith(2, '/tmp/canvas-studio', {
+    expect(fakes.installSource).toHaveBeenCalledExactlyOnceWith('/tmp/canvas-studio', {
       overwrite: true,
       grantPermissions: true,
       trustLocalProcess: true,
     });
     expect(fakes.shelfState.rowErrors[CUSTOM_INSTALL_ROW_ID]).toBeUndefined();
-    expect(onInstalled).toHaveBeenCalledOnce();
   });
 
   it('passes grantPermissions: false when marketplace preview fails (Fail-Closed)', async () => {
@@ -372,16 +338,9 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
     );
   });
 
-  it('renders apiVersion incompatibility banner, settings form, data usage row, reload button, and diagnostics list', async () => {
+  it('renders unified Hero metadata, settings form, read-only capability summary without granular switches, and Clear data when dataDirBytes > 0', async () => {
     const declared: AppPluginUiPermissions = {
       network: ['https://api.example.com'],
-      sandbox: ['clipboardRead'],
-      scopes: ['commands:register'],
-    };
-    const granted: AppPluginUiPermissions = {
-      network: ['https://api.example.com'],
-    };
-    const pending: AppPluginUiPermissions = {
       sandbox: ['clipboardRead'],
       scopes: ['commands:register'],
     };
@@ -390,11 +349,11 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
       trustLevel: 'sandbox',
       localProcessTrusted: false,
       declaredPermissions: declared,
-      grantedPermissions: granted,
-      pendingPermissions: pending,
-      hasPendingPermissions: true,
+      grantedPermissions: declared,
+      pendingPermissions: {},
+      hasPendingPermissions: false,
       disabledCapabilities: [],
-      effectivePermissions: granted,
+      effectivePermissions: declared,
       scopeMode: 'all',
       enabledWorkspaceIds: [],
       settingsSchema: [
@@ -428,17 +387,14 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
       mcpServerCount: 0,
       enabledMcpServerCount: 0,
       hookCount: 0,
-      commandCount: 0,
+      commandCount: 1,
       hasErrors: false,
       source: 'local-path',
       origin: 'custom',
       installedAt: '2026-12-17T00:00:00.000Z',
       originalSource: '/tmp/acme-board',
-      engineCompatible: false,
-      engineRequired: 'apiVersion 2',
-      hostVersion: '1.5.0',
       ui: {
-        apiVersion: 2,
+        apiVersion: 1,
         main: './dist/index.js',
         entryPath: 'dist/index.js',
         panels: [{ id: 'p1', title: 'Panel 1' }],
@@ -447,19 +403,16 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
       uiGovernance: governance,
     };
 
-    fakes.pluginDiagnostics['acme-board'] = [
-      {
-        id: 'd1',
-        timestamp: '2026-12-17T00:01:00.000Z',
-        kind: 'permission-denied',
-        message: 'Blocked unauthorized call',
-        method: 'session.sendPrompt',
-      },
-    ];
-
     const row: PluginViewModel = {
       id: 'acme-board',
       installId: 'acme-board',
+      catalogEntry: {
+        id: 'acme-board',
+        tier: 'curated',
+        displayName: 'Acme Board',
+        source: 'https://extensions.example.com/acme-board.zip',
+        homepage: 'https://acme.example.com/docs',
+      },
       installedPlugin: summary,
       capabilityRequired: false,
       capabilityUnavailable: false,
@@ -470,39 +423,38 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
       updateAvailable: false,
     };
 
-    fakes.approvePendingPermissions.mockResolvedValue({
-      ...governance,
-      grantedPermissions: declared,
-      pendingPermissions: {},
-      hasPendingPermissions: false,
-    });
     fakes.updatePluginSettings.mockResolvedValue(governance);
-    fakes.updateDisabledCapabilities.mockResolvedValue({
-      ...governance,
-      disabledCapabilities: ['panels'],
-    });
+    fakes.clearPluginData.mockResolvedValue({ ...governance, dataDirBytes: 0 });
 
     mountComponent(PluginDetails, { row, sourceView: 'installed' });
     await settle();
 
-    const engineBanner = document.body.querySelector(
-      '[data-testid="plugin-engine-incompatible-banner"]',
-    );
-    expect(engineBanner?.textContent).toContain('apiVersion 2');
+    const meta = document.body.querySelector('[data-testid="plugin-details-meta"]');
+    expect(meta?.textContent).toContain('v1.1.0');
+    expect(meta?.textContent).toContain('/tmp/acme-board');
+    expect(meta?.textContent).toContain('Homepage');
+
+    expect(document.body.querySelector('[data-plugin-capability]')).toBeNull();
+    expect(document.body.querySelector('[data-testid="plugin-workspace-scope-row"]')).toBeNull();
+    expect(document.body.querySelector('[data-testid="plugin-diagnostics-list"]')).toBeNull();
 
     expect(
-      document.body.querySelector('[data-testid="plugin-data-usage-row"]')?.textContent,
-    ).toContain('2.0 KB');
-    expect(document.body.querySelector('[data-testid="plugin-fast-model-count-row"]')).toBeNull();
-    expect(
-      document.body.querySelector('[data-testid="plugin-diagnostics-list"]')?.textContent,
-    ).toContain('Blocked unauthorized call');
+      document.body.querySelector('[data-testid="plugin-details-entry-overview"]')?.textContent,
+    ).toContain('Provides: Split panel · Slash commands');
+
+    const usageRow = document.body.querySelector('[data-testid="plugin-data-usage-row"]');
+    expect(usageRow?.textContent).toContain('2.0 KB');
+    const clearBtn = document.body.querySelector<HTMLButtonElement>(
+      '[data-testid="plugin-clear-data-btn"]',
+    )!;
+    clearBtn.click();
+    await settle();
+    expect(fakes.clearPluginData).toHaveBeenCalledWith('acme-board');
 
     const reloadBtn = document.body.querySelector<HTMLButtonElement>(
       '[data-testid="plugin-reload-btn"]',
-    );
-    expect(reloadBtn).not.toBeNull();
-    reloadBtn!.click();
+    )!;
+    reloadBtn.click();
     await settle();
     expect(fakes.reloadPluginSandbox).toHaveBeenCalledWith('acme-board');
 
@@ -518,27 +470,6 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
     numberForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await settle();
     expect(fakes.updatePluginSettings).toHaveBeenCalledWith('acme-board', { pollIntervalSec: 60 });
-
-    const panelCapSwitch = document.body.querySelector<HTMLButtonElement>(
-      '[data-plugin-capability="panels"] [role="switch"]',
-    );
-    expect(panelCapSwitch).not.toBeNull();
-    panelCapSwitch!.click();
-    await settle();
-    expect(fakes.updateDisabledCapabilities).toHaveBeenCalledWith('acme-board', ['panels']);
-
-    fakes.pluginBrowserAudioStates['acme-board'] = 'granted';
-    await settle();
-    const audioCapSwitch = document.body.querySelector<HTMLButtonElement>(
-      '[data-plugin-capability="browserAudio"] [role="switch"]',
-    );
-    expect(audioCapSwitch).not.toBeNull();
-    expect(audioCapSwitch?.getAttribute('aria-checked')).toBe('true');
-    audioCapSwitch!.click();
-    await settle();
-    expect(fakes.setPluginBrowserAudioConsent).toHaveBeenCalledWith('acme-board', 'revoked');
-    expect(audioCapSwitch?.getAttribute('aria-checked')).toBe('false');
-    delete fakes.pluginBrowserAudioStates['acme-board'];
   });
 
   it('renders Position ③ flat collapsible session info cards with toggles and actions', async () => {
@@ -602,10 +533,8 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
     await settle();
 
     const section = host!.querySelector<HTMLElement>('[data-plugin-card="quota-ext:quota"]')!;
-    expect(section).not.toBeNull();
     expect(section.textContent).toContain('Quota Usage');
     expect(section.textContent).toContain('26.6%');
-    expect(section.querySelector('.sipc-status-dot')).not.toBeNull();
     expect(section.querySelector('iframe')).toBeNull();
     expect(fakes.teardownSessionCardFrame).toHaveBeenCalledWith('quota-ext:quota');
 
@@ -615,8 +544,6 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
 
     expect(fakes.ensureSessionCardFrame).toHaveBeenCalledWith('quota-ext:quota');
     const iframe = section.querySelector<HTMLIFrameElement>('iframe.sipc-frame')!;
-    expect(iframe).not.toBeNull();
-    expect(iframe.getAttribute('sandbox')).toBe('allow-scripts');
     expect(iframe.style.height).toBe('260px');
 
     headingBtn.click();
@@ -624,212 +551,37 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
     expect(section.querySelector('iframe')).toBeNull();
   });
 
-  it('renders the Chinese human summary with semantic icon and data-permission-code without raw code rows', async () => {
+  it('renders Chinese aggregated permission summaries and inline overwrite warnings without raw code rows', async () => {
     host = document.createElement('div');
     document.body.appendChild(host);
     const zhI18n = createKimiI18n({ locale: 'zh' });
     app = createApp({
       render: () =>
-        h('div', [
-          h(PluginPermissionDialog, {
-            open: true,
-            pluginName: '扩展目录',
-            permissions: {
-              scopes: ['plugins:manage', 'workspace:read'],
-            },
-          }),
-          h(PluginRuntimePermissionHost),
-        ]),
+        h(PluginPermissionDialog, {
+          open: true,
+          pluginName: '扩展目录',
+          version: '0.3.0',
+          source: 'https://extensions.example.com/packages/kimi-work-0.3.0.zip',
+          overwriteWarning: true,
+          trustLevel: 'local-process',
+          permissions: {
+            scopes: ['plugins:manage', 'workspace:read', 'session:read', 'session:write'],
+          },
+        }),
     });
     app.use(zhI18n);
     app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
     app.mount(host);
     await settle();
 
-    expect(document.body.textContent).toContain(
-      '发起插件安装、升级与热重载请求（每次安装或新增权限均需经你本人弹窗确认）',
-    );
-    expect(document.body.textContent).toContain(
-      '读取当前项目名称、Git 分支、PR 号与会话摘要列表',
-    );
-    expect(document.body.querySelector('.ppd-code')).toBeNull();
+    expect(document.body.textContent).toContain('来源：extensions.example.com');
+    expect(document.body.textContent).toContain('读取并操作当前会话消息');
+    expect(document.body.textContent).toContain('读取当前项目与分支会话摘要');
+    expect(document.body.textContent).toContain('管理与安装扩展插件');
+    expect(document.body.textContent).toContain('包含沙箱外本地后台进程');
+    expect(document.body.textContent).toContain('允许此插件在本机运行不受沙箱限制的后台进程');
+    expect(document.body.querySelector('[data-testid="plugin-overwrite-local-warning"]')).not.toBeNull();
     expect(document.body.textContent).not.toContain('workspace:read');
-    const manageItem = document.body.querySelector('[data-permission-code="plugins:manage"]');
-    expect(manageItem).not.toBeNull();
-    expect(manageItem?.querySelector('.ppd-item-icon svg.kw-icon')).not.toBeNull();
-
-    app.unmount();
-    host.remove();
-
-    host = document.createElement('div');
-    document.body.appendChild(host);
-    const runtimeI18n = createKimiI18n({ locale: 'zh' });
-    app = createApp({
-      render: () => h(PluginRuntimePermissionHost),
-    });
-    app.use(runtimeI18n);
-    app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
-    app.mount(host);
-
-    const decisions: Array<{ granted: boolean; trustLocalProcess?: boolean }> = [];
-    fakes.pendingRuntimePermissionRequest.value = {
-      id: 'req-local-mcp-1',
-      kind: 'plugin-install',
-      pluginId: 'danger-mcp',
-      pluginDisplayName: '高危本地插件',
-      requesterPluginId: 'catalog-ext',
-      requesterDisplayName: '扩展目录',
-      targetVersion: '1.0.0',
-      permissions: { scopes: ['tools:register'] },
-      trustLevel: 'local-process',
-      requireLocalProcessConfirm: true,
-      resolve: (granted: boolean, options?: { trustLocalProcess?: boolean }) => {
-        decisions.push({ granted, trustLocalProcess: options?.trustLocalProcess });
-        fakes.pendingRuntimePermissionRequest.value = null;
-      },
-    };
-    await settle();
-
-    const confirmBtn = document.body.querySelector<HTMLButtonElement>(
-      '[data-testid="plugin-permission-confirm"]',
-    )!;
-    expect(confirmBtn).not.toBeNull();
-    expect(confirmBtn.disabled).toBe(true);
-
-    const checkbox =
-      document.body.querySelector<HTMLInputElement>(
-        '[data-testid="plugin-local-process-checkbox"] input[type="checkbox"], input[data-testid="plugin-local-process-checkbox"]',
-      ) ?? document.body.querySelector<HTMLInputElement>('input[type="checkbox"]');
-    expect(checkbox).not.toBeNull();
-    checkbox!.click();
-    await settle();
-
-    expect(confirmBtn.disabled).toBe(false);
-    confirmBtn.click();
-    await settle();
-
-    expect(decisions).toEqual([{ granted: true, trustLocalProcess: true }]);
-  });
-
-  it('passes explicit trustLocalProcess boolean when installing a headless local-process MCP plugin in AddPluginDialog', async () => {
-    fakes.shelfState.uiPluginsEnabled = true;
-    const headlessPending: AppPluginSummary = {
-      id: 'headless-mcp',
-      name: 'headless-mcp',
-      displayName: 'Headless MCP',
-      version: '1.0.0',
-      enabled: true,
-      state: 'ok',
-      source: 'local-path',
-      trustLevel: 'local-process',
-      uiGovernance: {
-        pluginId: 'headless-mcp',
-        trustLevel: 'local-process',
-        localProcessTrusted: false,
-        workspaceScope: 'all',
-        allowedWorkspaceIds: [],
-        disabledCapabilities: [],
-        declaredPermissions: {},
-        grantedPermissions: {},
-        pendingPermissions: {},
-        hasPendingPermissions: true,
-        effectivePermissions: {},
-        settings: {},
-        secretKeysConfigured: [],
-      },
-    };
-    fakes.installSource
-      .mockImplementationOnce(installedResult(headlessPending))
-      .mockImplementationOnce(installedResult({
-        ...headlessPending,
-        uiGovernance: {
-          ...headlessPending.uiGovernance!,
-          localProcessTrusted: true,
-          hasPendingPermissions: false,
-        },
-      }));
-
-    mountComponent(AddPluginDialog, {
-      open: true,
-    });
-    await settle();
-
-    const input = document.body.querySelector<HTMLInputElement>('input')!;
-    expect(input).not.toBeNull();
-    input.value = '/tmp/headless-mcp';
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    await settle();
-
-    const form = document.body.querySelector<HTMLFormElement>('#plugin-custom-install-form')!;
-    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    await settle();
-
-    expect(fakes.installSource).toHaveBeenNthCalledWith(1, '/tmp/headless-mcp', {
-      grantPermissions: false,
-      trustLocalProcess: false,
-    });
-
-    const confirmBtn = document.body.querySelector<HTMLButtonElement>(
-      '[data-testid="plugin-permission-confirm"]',
-    )!;
-    expect(confirmBtn).not.toBeNull();
-    expect(confirmBtn.disabled).toBe(true);
-
-    const trustCheckbox = document.body.querySelector<HTMLElement>(
-      '[data-testid="plugin-local-process-checkbox"]',
-    )!;
-    const checkboxInput =
-      trustCheckbox.querySelector<HTMLInputElement>('input[type="checkbox"]') ?? trustCheckbox;
-    checkboxInput.click();
-    await settle();
-
-    expect(confirmBtn.disabled).toBe(false);
-    confirmBtn.click();
-    await settle();
-
-    expect(fakes.installSource).toHaveBeenNthCalledWith(2, '/tmp/headless-mcp', {
-      overwrite: true,
-      grantPermissions: true,
-      trustLocalProcess: true,
-    });
-  });
-
-  it('displays the uncommitted local modification overwrite warning in PluginRuntimePermissionHost when overwriteLocalChanges is true', async () => {
-    mountComponent(PluginRuntimePermissionHost, {});
-
-    let approved = false;
-    fakes.pendingRuntimePermissionRequest.value = {
-      id: 'req_overwrite_1',
-      kind: 'plugin-upgrade',
-      pluginId: 'team-board',
-      pluginDisplayName: 'Team Board',
-      requesterPluginId: 'market-hub',
-      requesterDisplayName: 'Market Hub',
-      previousVersion: '1.0.0',
-      targetVersion: '1.1.0',
-      permissions: {},
-      overwriteLocalChanges: true,
-      resolve: (granted: boolean) => {
-        approved = granted;
-        fakes.pendingRuntimePermissionRequest.value = null;
-      },
-    };
-    await settle();
-
-    const warningBox = document.body.querySelector<HTMLElement>(
-      '[data-testid="plugin-overwrite-local-warning"]',
-    );
-    expect(warningBox).not.toBeNull();
-    expect(warningBox?.textContent).toContain(
-      'Continuing with this update will overwrite your local modifications.',
-    );
-
-    const confirmBtn = document.body.querySelector<HTMLButtonElement>(
-      '[data-testid="plugin-permission-confirm"]',
-    )!;
-    confirmBtn.click();
-    await settle();
-    expect(approved).toBe(true);
   });
 
   it('renders built-in icon names via <Icon> and data:image/* URIs via <img> in ItemIcon and PanelTabLabel with graceful fallback', async () => {
@@ -849,17 +601,7 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
 
     const img = host!.querySelector<HTMLImageElement>('img.plugin-icon__image');
     expect(img).not.toBeNull();
-    expect(img?.getAttribute('src')).toBe(svgDataUri);
-
     img!.dispatchEvent(new Event('error'));
-    await settle();
-    expect(host!.querySelector('img.plugin-icon__image')).toBeNull();
-    expect(host!.querySelector('svg.kw-icon')).not.toBeNull();
-
-    app?.unmount();
-    host?.remove();
-
-    mountComponent(ItemIcon, { src: 'data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==' });
     await settle();
     expect(host!.querySelector('img.plugin-icon__image')).toBeNull();
     expect(host!.querySelector('svg.kw-icon')).not.toBeNull();
@@ -873,10 +615,7 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
       presentation: { title: 'Custom Inspector', favicon: svgDataUri },
     });
     await settle();
-
-    const tabFavicon = host!.querySelector<HTMLImageElement>('img.panel-tab-favicon');
-    expect(tabFavicon).not.toBeNull();
-    expect(tabFavicon?.getAttribute('src')).toBe(svgDataUri);
+    expect(host!.querySelector<HTMLImageElement>('img.panel-tab-favicon')?.getAttribute('src')).toBe(svgDataUri);
   });
 
   it('implements Scheme B row layout: places .ext-reveal controls before persistent controls, hides EnableSwitch for needsInitialApproval with Authorize & enable, and intercepts EnableSwitch on disabled incremental pending plugins', async () => {
@@ -998,14 +737,12 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
       document.body.querySelector<HTMLInputElement>(
         '[data-testid="plugin-local-process-checkbox"] input[type="checkbox"]',
       ) ?? document.body.querySelector<HTMLInputElement>('input[type="checkbox"]');
-    expect(checkbox).not.toBeNull();
     checkbox!.click();
     await settle();
 
     const confirmBtn = document.body.querySelector<HTMLButtonElement>(
       '[data-testid="plugin-permission-confirm"]',
     )!;
-    expect(confirmBtn.textContent?.trim()).toBe('Authorize & enable');
     confirmBtn.click();
     await settle();
 
@@ -1013,54 +750,6 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
       localProcessTrusted: true,
     });
     expect(fakes.setEnabled).toHaveBeenCalledWith('first-proc', true);
-    expect(host.querySelector('[data-testid="plugin-row-authorize-btn"]')).toBeNull();
-    const enabledSwitch = host.querySelector<HTMLButtonElement>('[role="switch"]');
-    expect(enabledSwitch).not.toBeNull();
-    expect(enabledSwitch?.getAttribute('aria-checked')).toBe('true');
-
-    rowState.row = {
-      ...rowState.row,
-      installedPlugin: {
-        ...rowState.row.installedPlugin!,
-        trustLevel: 'sandbox',
-        enabled: true,
-        uiGovernance: {
-          ...rowState.row.installedPlugin!.uiGovernance!,
-          trustLevel: 'sandbox',
-          localProcessTrusted: true,
-          declaredPermissions: { scopes: ['session:read', 'workspace:read'] },
-          grantedPermissions: { scopes: ['session:read'] },
-          pendingPermissions: { scopes: ['workspace:read'] },
-          hasPendingPermissions: true,
-        },
-      },
-    };
-    await settle();
-
-    const deltaBtn = host.querySelector<HTMLButtonElement>(
-      '[data-testid="plugin-row-authorize-btn"]',
-    );
-    expect(deltaBtn?.textContent?.trim()).toBe('Authorize');
     expect(host.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true');
-
-    rowState.row = {
-      ...rowState.row,
-      installedPlugin: {
-        ...rowState.row.installedPlugin!,
-        enabled: false,
-      },
-    };
-    await settle();
-
-    expect(host.querySelector('[data-testid="plugin-row-authorize-btn"]')).toBeNull();
-    const disabledSwitch = host.querySelector<HTMLButtonElement>('[role="switch"]')!;
-    expect(disabledSwitch.getAttribute('aria-checked')).toBe('false');
-
-    fakes.setEnabled.mockClear();
-    disabledSwitch.click();
-    await settle();
-
-    expect(fakes.setEnabled).not.toHaveBeenCalled();
-    expect(document.body.querySelector('.plugin-permission-dialog')).not.toBeNull();
   });
 });

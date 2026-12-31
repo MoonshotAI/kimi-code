@@ -15,7 +15,6 @@ import { resolveBuiltinIconName, type IconName } from '../../ui/icons/icons';
 import type { ToastTone } from '../../ui';
 import type {
   AppApprovalRequest,
-  AppPluginCapabilities,
   AppPluginDiagnosticLogKind,
   AppPluginPermissionScope,
   AppPluginSandboxPermission,
@@ -45,10 +44,8 @@ import type {
 import {
   composerSessionScope,
   doesPluginHavePendingApproval,
-  doesPluginNeedInitialApproval,
   encodePluginItemUrl,
   hasDeclaredPluginUiPermissions,
-  isPluginLocalProcessUntrusted,
   isPluginVersionAhead,
   isSafePluginDataImageUri,
   isSafePluginSvgDataImageUri,
@@ -58,9 +55,6 @@ import {
   parsePluginDeepLink,
   parseWebPluginCallbackLocation,
   resolveWebPluginCallbackReplaceUrl,
-  safeGetString,
-  safeSetJson,
-  STORAGE_KEYS,
   type ParsedPluginDeepLink,
   type SessionUrlMode,
   type SlashCommand,
@@ -79,12 +73,14 @@ import { toast as showHostToast } from '../client/toast';
 import type { PluginSelectionActionPayload } from '../lib/selectionMarkdown';
 import { requestPluginDetailsFocus } from '../composables/plugins/pluginDetailsFocus';
 import {
-  beginForegroundPluginInstallFlow,
-  isForegroundPluginInstallFlowActive,
   onPluginGovernanceUpdated,
   onPluginsShelfMutated,
   usePlugins,
 } from '../composables/plugins/usePlugins';
+import {
+  extractExtraCapabilitiesFromPreview,
+  type PluginExtraCapabilitiesInput,
+} from '../../features/plugins/pluginUiPermissions';
 import { useMainConversation } from '../composables/useMainConversation';
 import { useSessionModes } from '../composables/useSessionModes';
 import { useWorkspaceViews } from '../composables/useWorkspaceViews';
@@ -120,9 +116,6 @@ const PLUGIN_COMPOSER_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 export const MAX_PLUGIN_BROWSER_TABS = 3;
 export const PLUGIN_OPEN_BROWSER_RATE_WINDOW_MS = 10_000;
 export const MAX_PLUGIN_OPEN_BROWSER_CALLS_PER_WINDOW = 5;
-export const PLUGIN_BROWSER_AUDIO_PROMPT_COOLDOWN_MS = 30_000;
-
-export type PluginBrowserAudioConsentState = 'granted' | 'denied' | 'revoked';
 
 export const RESERVED_BUILTIN_SLASH_COMMANDS: ReadonlySet<string> = new Set([
   'agents',
@@ -377,45 +370,21 @@ export interface UiPluginHostFrameDescriptor {
   allow: string;
 }
 
-export interface UiPluginRuntimePermissionSummaryItem {
-  key: string;
-  label: string;
-  icon?: IconName;
-  code?: string;
-}
-
-export interface UiPluginRuntimePermissionRequest {
-  id: string;
-  pluginId: string;
-  pluginDisplayName: string;
-  permissions: AppPluginUiPermissions;
-  ui?: AppPluginUiManifest;
-  trustLevel?: AppPluginTrustLevel;
-  requireLocalProcessConfirm?: boolean;
-  overwriteLocalChanges?: boolean;
-  iconUrl?: string;
-  kind?: 'plugin-install' | 'plugin-upgrade' | 'plugin-activate';
-  requesterPluginId?: string;
-  requesterDisplayName?: string;
-  targetVersion?: string;
-  previousVersion?: string;
-  extraSummaryItems?: UiPluginRuntimePermissionSummaryItem[];
-  resolve: (granted: boolean, options?: { trustLocalProcess?: boolean }) => void;
-}
-
-interface PluginInstallConfirmationTarget {
+export interface PluginInstallConfirmationTarget {
   targetPluginId: string;
   targetDisplayName: string;
   targetVersion?: string;
+  targetDescription?: string;
+  source?: string;
   previousVersion?: string;
   iconUrl?: string;
   kind: 'plugin-install' | 'plugin-upgrade';
   permissions: AppPluginUiPermissions;
   ui?: AppPluginUiManifest;
+  extra?: PluginExtraCapabilitiesInput;
   trustLevel?: AppPluginTrustLevel;
   requireLocalProcessConfirm: boolean;
   overwriteLocalChanges?: boolean;
-  extraSummaryItems?: UiPluginRuntimePermissionSummaryItem[];
 }
 
 export interface PluginOpenBrowserOptions {
@@ -423,7 +392,6 @@ export interface PluginOpenBrowserOptions {
   title?: string;
   activate?: boolean;
   muted?: boolean;
-  requestAudio?: boolean;
 }
 
 export interface UiPluginOpenBrowserInput {
@@ -434,21 +402,11 @@ export interface UiPluginOpenBrowserInput {
   title?: string;
   activate: boolean;
   muted?: boolean;
-  clearUserMuteOverride?: boolean;
 }
 
 export interface UiPluginBrowserTabInspection {
   count: number;
   hasTabKey: (pluginTabKey: string) => boolean;
-  isTabUserMuted: (pluginTabKey: string) => boolean;
-}
-
-export interface UiPluginBrowserAudioConfirmInput {
-  pluginId: string;
-  pluginDisplayName: string;
-  origin: string;
-  url: string;
-  remuteOverride: boolean;
 }
 
 export interface UiPluginHostDelegates {
@@ -467,8 +425,6 @@ export interface UiPluginHostDelegates {
     input: UiPluginOpenBrowserInput,
   ) => Promise<{ fallbackExternal?: boolean } | void> | { fallbackExternal?: boolean } | void;
   countPluginBrowserTabs?: (pluginId: string) => UiPluginBrowserTabInspection;
-  confirmPluginBrowserAudio?: (input: UiPluginBrowserAudioConfirmInput) => Promise<boolean>;
-  mutePluginBrowserTabs?: (pluginId: string) => void | Promise<void>;
   openExternal?: (url: string) => Promise<void>;
   pickFile?: (input: { accept?: string }) => Promise<UiPluginPickedFilePayload | null>;
   saveFile?: (input: {
@@ -821,7 +777,6 @@ const currentTheme = ref<'light' | 'dark'>('light');
 const currentLocale = ref<string>('en');
 const currentHostKind = ref<'desktop' | 'web'>('desktop');
 const currentUriScheme = ref<'kimi-code' | 'kimi-code-canary'>('kimi-code');
-const pendingRuntimePermissionRequest = ref<UiPluginRuntimePermissionRequest | null>(null);
 const keepAliveHiddenPanelsLru = ref<string[]>([]);
 const pluginDiagnostics = reactive<Record<string, UiPluginDiagnosticEntry[]>>({});
 const pluginCrashErrors = reactive<Record<string, string | null>>({});
@@ -830,80 +785,18 @@ const toolPresentationInFlight = new Set<string>();
 const pendingDeepLinksByPlugin = new Map<string, ParsedPluginDeepLink[]>();
 const mentionItemSourceByKey = new Map<string, string>();
 const installedFingerprints = new Map<string, string>();
-const seenPendingApprovalFingerprints = new Map<string, string>();
-const inFlightAutoApprovalIds = new Set<string>();
 const inFlightNetFetches = new Map<string, AbortController>();
 const inFlightBackendCalls = new Map<string, AbortController>();
 const inFlightSaveFilePlugins = new Set<string>();
 const inFlightOpenBrowserPlugins = new Set<string>();
 const openBrowserTimestampsByPlugin = new Map<string, number[]>();
-const lastBrowserAudioPromptDismissedAt = new Map<string, number>();
-const pluginBrowserAudioStates = reactive<Record<string, PluginBrowserAudioConsentState>>({});
-let browserAudioStatesHydrated = false;
 const globalWatchedSessionRefs = new Map<string, number>();
 const globalWatchedSessionVersion = ref(0);
-
-function ensureBrowserAudioStatesHydrated(): void {
-  if (browserAudioStatesHydrated) return;
-  browserAudioStatesHydrated = true;
-  const raw = safeGetString(STORAGE_KEYS.pluginBrowserAudioConsent);
-  if (!raw) return;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
-    for (const [id, val] of Object.entries(parsed as Record<string, unknown>)) {
-      if (val === 'granted' || val === 'denied' || val === 'revoked') {
-        pluginBrowserAudioStates[id] = val;
-      }
-    }
-  } catch {}
-}
-
-function persistBrowserAudioStates(): void {
-  const snapshot: Record<string, PluginBrowserAudioConsentState> = {};
-  for (const [id, val] of Object.entries(pluginBrowserAudioStates)) {
-    if (val === 'granted' || val === 'denied' || val === 'revoked') {
-      snapshot[id] = val;
-    }
-  }
-  safeSetJson(STORAGE_KEYS.pluginBrowserAudioConsent, snapshot);
-}
-
-export function getPluginBrowserAudioConsent(
-  pluginId: string,
-): PluginBrowserAudioConsentState | undefined {
-  ensureBrowserAudioStatesHydrated();
-  return pluginBrowserAudioStates[pluginId];
-}
-
-export function isPluginBrowserAudioAllowed(pluginId: string): boolean {
-  ensureBrowserAudioStatesHydrated();
-  if (pluginBrowserAudioStates[pluginId] !== 'granted') return false;
-  return !(instances[pluginId]?.disabledCapabilities.has('browserAudio') ?? false);
-}
-
-export function setPluginBrowserAudioConsent(
-  pluginId: string,
-  state: PluginBrowserAudioConsentState | undefined,
-): void {
-  ensureBrowserAudioStatesHydrated();
-  const prev = pluginBrowserAudioStates[pluginId];
-  if (state === undefined) {
-    delete pluginBrowserAudioStates[pluginId];
-  } else {
-    pluginBrowserAudioStates[pluginId] = state;
-  }
-  persistBrowserAudioStates();
-  if (prev === 'granted' && state !== 'granted') {
-    void delegates.mutePluginBrowserTabs?.(pluginId);
-  }
-}
 
 let bootCounter = 0;
 let delegates: UiPluginHostDelegates = {};
 let hostStarted = false;
 let initialShelfSynced = false;
-let pendingApprovalBaselineCaptured = false;
 let windowListenerAttached = false;
 let attachedEventConn: KimiEventConnection | null = null;
 let stopShelfListeners: Array<() => void> = [];
@@ -2528,19 +2421,6 @@ function permissionsContainAll(
   return true;
 }
 
-let runtimePermissionPromptChain: Promise<void> = Promise.resolve();
-
-function enqueueRuntimePermissionDialog<T>(
-  factory: () => Promise<T>,
-): Promise<T> {
-  const resultPromise = runtimePermissionPromptChain.then(factory, factory);
-  runtimePermissionPromptChain = resultPromise.then(
-    () => undefined,
-    () => undefined,
-  );
-  return resultPromise;
-}
-
 export interface RedactedInstalledPluginEntry {
   id: string;
   displayName: string;
@@ -2640,63 +2520,6 @@ function computeDeltaUiPermissions(
   };
 }
 
-function buildPreviewExtraSummaryItems(
-  preview: AppPluginCapabilities,
-  existing: AppPluginSummary | undefined,
-): UiPluginRuntimePermissionSummaryItem[] {
-  const items: UiPluginRuntimePermissionSummaryItem[] = [];
-  if (existing === undefined) {
-    for (const skill of preview.skills) {
-      items.push({
-        key: `skill:${skill.name}`,
-        label: `Skill · ${skill.displayName || skill.name}`,
-        icon: 'skill',
-        code: `skills:${skill.name}`,
-      });
-    }
-  }
-  const hasAddedMcpServers =
-    existing === undefined
-      ? preview.mcpServers.length > 0
-      : preview.mcpServers.length > existing.mcpServerCount;
-  if (hasAddedMcpServers) {
-    for (const server of preview.mcpServers) {
-      items.push({
-        key: `mcp:${server.name}`,
-        label: `MCP (${server.transport}) · ${server.displayName || server.name}`,
-        icon: 'mcp',
-        code:
-          server.transport === 'stdio'
-            ? (server.command ?? 'stdio')
-            : (server.url ?? server.transport),
-      });
-    }
-  }
-  const hasAddedBackend =
-    (preview.backend !== undefined || preview.target?.hasBackend === true) &&
-    (existing === undefined || existing.hasBackend !== true);
-  if (hasAddedBackend) {
-    items.push({
-      key: 'backend:manifest',
-      label: 'Local Node.js Backend',
-      icon: 'terminal',
-      code: preview.backend?.entry ?? 'backend',
-    });
-  }
-  const incomingHooks = preview.target?.hookCount ?? 0;
-  const hasAddedHooks =
-    existing === undefined ? incomingHooks > 0 : incomingHooks > existing.hookCount;
-  if (hasAddedHooks && incomingHooks > 0) {
-    items.push({
-      key: 'hooks:manifest',
-      label: `Lifecycle Hooks (${incomingHooks})`,
-      icon: 'sparkles',
-      code: 'hooks',
-    });
-  }
-  return items;
-}
-
 function emitPluginsListChanged(): void {
   for (const candidate of Object.values(instances)) {
     if (
@@ -2713,121 +2536,18 @@ async function promptPluginInstallConfirmation(
   requester: PluginSandboxInstance,
   input: PluginInstallConfirmationTarget,
 ): Promise<{ approved: boolean; trustLocalProcess: boolean }> {
-  if (delegates.confirmPluginInstall) {
-    const decision = await delegates.confirmPluginInstall({
-      requesterPluginId: requester.pluginId,
-      requesterDisplayName: requester.displayName,
-      ...input,
-    });
-    return {
-      approved: decision.approved,
-      trustLocalProcess: decision.trustLocalProcess === true,
-    };
+  if (!delegates.confirmPluginInstall) {
+    return { approved: false, trustLocalProcess: false };
   }
-  return enqueueRuntimePermissionDialog(
-    () =>
-      new Promise<{ approved: boolean; trustLocalProcess: boolean }>((resolve) => {
-        const prev = pendingRuntimePermissionRequest.value;
-        if (prev) {
-          prev.resolve(false);
-        }
-        pendingRuntimePermissionRequest.value = {
-          id: nextCallbackId(),
-          kind: input.kind,
-          pluginId: input.targetPluginId,
-          pluginDisplayName: input.targetDisplayName,
-          ...(input.iconUrl !== undefined ? { iconUrl: input.iconUrl } : {}),
-          requesterPluginId: requester.pluginId,
-          requesterDisplayName: requester.displayName,
-          targetVersion: input.targetVersion,
-          previousVersion: input.previousVersion,
-          permissions: input.permissions,
-          ui: input.ui,
-          trustLevel: input.trustLevel,
-          requireLocalProcessConfirm: input.requireLocalProcessConfirm,
-          overwriteLocalChanges: input.overwriteLocalChanges === true,
-          extraSummaryItems: input.extraSummaryItems,
-          resolve: (granted, options) => {
-            pendingRuntimePermissionRequest.value = null;
-            resolve({
-              approved: granted,
-              trustLocalProcess: options?.trustLocalProcess === true,
-            });
-          },
-        };
-      }),
-  );
-}
-
-export async function requestPluginPermissionApproval(pluginId: string): Promise<boolean> {
-  const plugins = usePlugins();
-  let summary = plugins.state.installed.find((p) => p.id === pluginId);
-  if (!summary) return false;
-  if (!summary.uiGovernance) {
-    await plugins.getGovernance(pluginId);
-    summary = plugins.state.installed.find((p) => p.id === pluginId) ?? summary;
-  }
-  const gov = summary.uiGovernance;
-  const trustLevel: AppPluginTrustLevel =
-    summary.trustLevel ?? gov?.trustLevel ?? summary.ui?.trustLevel ?? 'sandbox';
-  const requireLocalProcessConfirm =
-    trustLevel === 'local-process' && gov?.localProcessTrusted !== true;
-  const pendingPerms = gov
-    ? hasDeclaredPluginUiPermissions(gov.pendingPermissions)
-      ? gov.pendingPermissions
-      : gov.declaredPermissions
-    : (summary.ui?.permissions ?? {});
-  const isFirstApproval = !hasDeclaredPluginUiPermissions(gov?.grantedPermissions);
-  const targetDisplayName = summary.displayName || summary.id;
-  const iconUrl =
-    plugins.rows.value.find((row) => row.installedPlugin?.id === summary!.id)?.iconUrl ??
-    summary.icon ??
-    summary.ui?.icon;
-
-  const decision = await enqueueRuntimePermissionDialog(
-    () =>
-      new Promise<{ approved: boolean; trustLocalProcess: boolean }>((resolve) => {
-        const prev = pendingRuntimePermissionRequest.value;
-        if (prev) {
-          prev.resolve(false);
-        }
-        pendingRuntimePermissionRequest.value = {
-          id: nextCallbackId(),
-          kind: 'plugin-activate',
-          pluginId: summary!.id,
-          pluginDisplayName: targetDisplayName,
-          iconUrl,
-          permissions: pendingPerms,
-          ui: isFirstApproval ? summary!.ui : undefined,
-          trustLevel,
-          requireLocalProcessConfirm,
-          resolve: (granted, options) => {
-            pendingRuntimePermissionRequest.value = null;
-            resolve({
-              approved: granted,
-              trustLocalProcess: options?.trustLocalProcess === true,
-            });
-          },
-        };
-      }),
-  );
-
-  if (!decision.approved || (requireLocalProcessConfirm && !decision.trustLocalProcess)) {
-    return false;
-  }
-
-  const updated = await plugins.approvePendingPermissions(
-    pluginId,
-    requireLocalProcessConfirm ? { localProcessTrusted: decision.trustLocalProcess } : undefined,
-  );
-  if (!updated) return false;
-
-  delete pluginCrashErrors[pluginId];
-  syncPluginsWithShelf(pluginId, {
-    eagerBootPluginId: pluginId,
-    preserveOpenViews: true,
+  const decision = await delegates.confirmPluginInstall({
+    requesterPluginId: requester.pluginId,
+    requesterDisplayName: requester.displayName,
+    ...input,
   });
-  return true;
+  return {
+    approved: decision.approved,
+    trustLocalProcess: decision.trustLocalProcess === true,
+  };
 }
 
 function buildViewFrameConfig(
@@ -4062,8 +3782,7 @@ async function handleRpcRequest(
           ? params['title'].trim().slice(0, 512)
           : undefined;
       const activate = params['activate'] !== false;
-      const wantsAudio = params['requestAudio'] === true || params['muted'] === false;
-      const explicitMute = params['muted'] === true && params['requestAudio'] !== true;
+      const explicitMute = params['muted'] === true;
 
       inFlightOpenBrowserPlugins.add(pluginId);
       try {
@@ -4077,104 +3796,12 @@ async function handleRpcRequest(
           throw Object.assign(new Error(msg), { code: 'TAB_LIMIT_EXCEEDED' });
         }
 
-        let resolvedMuted = true;
-        let clearUserMuteOverride = false;
-        if (!activate) {
-          resolvedMuted = true;
-          if (wantsAudio) {
-            recordPluginDiagnostic(
-              pluginId,
-              'permission-denied',
-              'Background browser tab (activate: false) cannot play audio and was opened muted',
-              method,
-            );
-          }
-        } else if (explicitMute) {
-          resolvedMuted = true;
-        } else if (wantsAudio) {
-          const consent = getPluginBrowserAudioConsent(pluginId);
-          const capabilityDisabled =
-            consent === 'revoked' || instance.disabledCapabilities.has('browserAudio');
-          if (capabilityDisabled) {
-            resolvedMuted = true;
-          } else {
-            const tabWasMutedByUser = Boolean(
-              isReusingExistingTab &&
-                pluginTabKey !== undefined &&
-                tabInspection?.isTabUserMuted(pluginTabKey),
-            );
-            const alreadyAllowed = isPluginBrowserAudioAllowed(pluginId);
-            if (alreadyAllowed && !tabWasMutedByUser) {
-              resolvedMuted = false;
-            } else {
-              const lastDismissed = lastBrowserAudioPromptDismissedAt.get(pluginId);
-              const inCooldown =
-                lastDismissed !== undefined &&
-                Date.now() - lastDismissed < PLUGIN_BROWSER_AUDIO_PROMPT_COOLDOWN_MS;
-              if (inCooldown || !delegates.confirmPluginBrowserAudio) {
-                resolvedMuted = true;
-                recordPluginDiagnostic(
-                  pluginId,
-                  'permission-denied',
-                  inCooldown
-                    ? `Browser audio prompt suppressed during cooldown for "${parsed.origin}"; opened muted`
-                    : `Browser audio confirmation unavailable for "${parsed.origin}"; opened muted`,
-                  method,
-                );
-              } else {
-                assertNotAborted(rpcSignal);
-                const confirmPromise = delegates.confirmPluginBrowserAudio({
-                  pluginId,
-                  pluginDisplayName: instance.displayName,
-                  origin: parsed.origin,
-                  url,
-                  remuteOverride: tabWasMutedByUser,
-                });
-                const approved =
-                  rpcSignal !== undefined
-                    ? await new Promise<boolean>((resolve, reject) => {
-                        if (rpcSignal.aborted) {
-                          reject(createHostAbortError());
-                          return;
-                        }
-                        const onAbort = () => {
-                          reject(createHostAbortError());
-                        };
-                        rpcSignal.addEventListener('abort', onAbort, { once: true });
-                        confirmPromise.then(
-                          (val) => {
-                            rpcSignal.removeEventListener('abort', onAbort);
-                            resolve(val);
-                          },
-                          (err: unknown) => {
-                            rpcSignal.removeEventListener('abort', onAbort);
-                            reject(err instanceof Error ? err : new Error(String(err)));
-                          },
-                        );
-                      })
-                    : await confirmPromise;
-                assertNotAborted(rpcSignal);
-                if (approved) {
-                  setPluginBrowserAudioConsent(pluginId, 'granted');
-                  resolvedMuted = false;
-                  clearUserMuteOverride = true;
-                } else {
-                  if (!alreadyAllowed) {
-                    setPluginBrowserAudioConsent(pluginId, 'denied');
-                  }
-                  lastBrowserAudioPromptDismissedAt.set(pluginId, Date.now());
-                  recordPluginDiagnostic(
-                    pluginId,
-                    'permission-denied',
-                    `User declined browser audio for "${parsed.origin}"; opened muted`,
-                    method,
-                  );
-                  resolvedMuted = true;
-                }
-              }
-            }
-          }
-        }
+        const resolvedMuted =
+          !activate || !isReusingExistingTab
+            ? true
+            : explicitMute
+              ? true
+              : undefined;
 
         assertNotAborted(rpcSignal);
         if (delegates.openBrowser) {
@@ -4184,8 +3811,7 @@ async function handleRpcRequest(
             ...(tabKey !== undefined ? { tabKey, pluginTabKey } : {}),
             ...(title !== undefined ? { title } : {}),
             activate,
-            muted: resolvedMuted,
-            ...(clearUserMuteOverride ? { clearUserMuteOverride: true } : {}),
+            ...(resolvedMuted !== undefined ? { muted: resolvedMuted } : {}),
           });
           assertNotAborted(rpcSignal);
           if (outcome?.fallbackExternal !== true) {
@@ -5185,7 +4811,11 @@ async function handleRpcRequest(
             existing.uiGovernance?.grantedPermissions,
           )
         : computeMandatoryUiPermissions(preview.ui?.permissions);
-      const extraSummaryItems = buildPreviewExtraSummaryItems(preview, existing);
+      const extra = extractExtraCapabilitiesFromPreview(preview, existing);
+      const hasAddedExtraAccess =
+        extra?.hasBackend === true ||
+        (extra?.hookCount ?? 0) > 0 ||
+        (extra?.remoteMcpNames?.length ?? 0) > 0;
 
       const hasLocalDivergence =
         existing !== undefined &&
@@ -5196,7 +4826,7 @@ async function handleRpcRequest(
         existing !== undefined &&
         !hasDeclaredPluginUiPermissions(permissionsToConfirm) &&
         !requireLocalProcessConfirm &&
-        extraSummaryItems.length === 0 &&
+        !hasAddedExtraAccess &&
         !hasLocalDivergence;
 
       const decision = canSilentSmoothUpgrade
@@ -5205,6 +4835,8 @@ async function handleRpcRequest(
             targetPluginId: targetId || source,
             targetDisplayName,
             targetVersion,
+            targetDescription: preview.target?.description,
+            source,
             previousVersion: existing?.version,
             iconUrl:
               preview.target?.icon ??
@@ -5214,38 +4846,33 @@ async function handleRpcRequest(
             kind: existing ? 'plugin-upgrade' : 'plugin-install',
             permissions: permissionsToConfirm,
             ui: existing ? undefined : preview.ui,
+            extra,
             trustLevel,
             requireLocalProcessConfirm,
             overwriteLocalChanges: hasLocalDivergence,
-            extraSummaryItems,
           });
 
       if (!decision.approved || (requireLocalProcessConfirm && !decision.trustLocalProcess)) {
         return { installed: false };
       }
 
-      const releaseForegroundFlow = beginForegroundPluginInstallFlow();
-      try {
-        const installed = await api.installPlugin({
-          source,
-          grantPermissions: true,
-          trustLocalProcess:
-            trustLevel === 'local-process'
-              ? alreadyTrustedLocal || decision.trustLocalProcess
-              : false,
-        }, { overwrite: true });
-        upsertShelfInstalledSummary(installed);
-        if (shelfState.uiPluginsEnabled) {
-          syncPluginsWithShelf(installed.id);
-        }
-        emitPluginsListChanged();
-        return {
-          installed: true,
-          pluginId: installed.id,
-        };
-      } finally {
-        releaseForegroundFlow();
+      const installed = await api.installPlugin({
+        source,
+        grantPermissions: true,
+        trustLocalProcess:
+          trustLevel === 'local-process'
+            ? alreadyTrustedLocal || decision.trustLocalProcess
+            : false,
+      }, { overwrite: true });
+      upsertShelfInstalledSummary(installed);
+      if (shelfState.uiPluginsEnabled) {
+        syncPluginsWithShelf(installed.id);
       }
+      emitPluginsListChanged();
+      return {
+        installed: true,
+        pluginId: installed.id,
+      };
     }
     case 'plugins.reload': {
       const rawTargetId = typeof params['pluginId'] === 'string' ? params['pluginId'].trim() : '';
@@ -6015,12 +5642,9 @@ export async function syncUiPluginFromDevToolOutput(outputText?: string): Promis
     syncPluginsWithShelf(targetPluginId, {
       eagerBootPluginId: targetPluginId,
       preserveOpenViews: true,
-      allowAutoPermissionPrompt: true,
     });
   } else {
-    syncPluginsWithShelf(undefined, {
-      allowAutoPermissionPrompt: true,
-    });
+    syncPluginsWithShelf();
   }
   emitPluginsListChanged();
 }
@@ -6203,98 +5827,11 @@ function handleWindowMessage(event: MessageEvent<unknown>): void {
   }
 }
 
-function pendingApprovalFingerprintFor(summary: AppPluginSummary): string | null {
-  if (!doesPluginNeedPermissionApproval(summary)) return null;
-  const localUntrusted = isPluginLocalProcessUntrusted(summary);
-  const rawPending = summary.uiGovernance
-    ? summary.uiGovernance.pendingPermissions
-    : (summary.ui?.permissions ?? {});
-  const scopes = [...(rawPending.scopes ?? [])].toSorted();
-  const sandbox = [...(rawPending.sandbox ?? [])].toSorted();
-  const network = [...(rawPending.network ?? [])].toSorted();
-  return JSON.stringify([summary.id, localUntrusted, scopes, sandbox, network]);
-}
-
-function triggerAutoPluginPermissionPrompt(pluginId: string): void {
-  if (inFlightAutoApprovalIds.has(pluginId)) return;
-  inFlightAutoApprovalIds.add(pluginId);
-  void requestPluginPermissionApproval(pluginId)
-    .then(async (approved) => {
-      if (approved) return;
-      const plugins = usePlugins();
-      const latest = plugins.state.installed.find((item) => item.id === pluginId);
-      if (latest?.enabled && doesPluginNeedInitialApproval(latest)) {
-        await plugins.setEnabled(pluginId, false);
-      }
-    })
-    .finally(() => {
-      inFlightAutoApprovalIds.delete(pluginId);
-    });
-}
-
-function reconcilePendingApprovalPrompts(options?: { forceRuntimePrompt?: boolean }): void {
-  const { state: shelfState } = usePlugins();
-  if (!shelfState.uiPluginsEnabled) return;
-  const forceRuntimePrompt = options?.forceRuntimePrompt === true;
-  if (!shelfState.loaded && !forceRuntimePrompt) {
-    for (const summary of shelfState.installed) {
-      const fp = pendingApprovalFingerprintFor(summary);
-      if (fp !== null) {
-        seenPendingApprovalFingerprints.set(summary.id, fp);
-      }
-    }
-    return;
-  }
-
-  const currentIds = new Set(shelfState.installed.map((item) => item.id));
-  for (const seenId of Array.from(seenPendingApprovalFingerprints.keys())) {
-    if (!currentIds.has(seenId)) {
-      seenPendingApprovalFingerprints.delete(seenId);
-    }
-  }
-
-  if (!pendingApprovalBaselineCaptured && !forceRuntimePrompt) {
-    for (const summary of shelfState.installed) {
-      const fp = pendingApprovalFingerprintFor(summary);
-      if (fp !== null) {
-        seenPendingApprovalFingerprints.set(summary.id, fp);
-      } else {
-        seenPendingApprovalFingerprints.delete(summary.id);
-      }
-    }
-    pendingApprovalBaselineCaptured = true;
-    return;
-  }
-
-  pendingApprovalBaselineCaptured = true;
-  const suppressAutoPrompt = isForegroundPluginInstallFlowActive();
-  for (const summary of shelfState.installed) {
-    const fp = pendingApprovalFingerprintFor(summary);
-    if (fp === null) {
-      seenPendingApprovalFingerprints.delete(summary.id);
-      continue;
-    }
-    const prevFp = seenPendingApprovalFingerprints.get(summary.id);
-    if (prevFp === fp) {
-      continue;
-    }
-    seenPendingApprovalFingerprints.set(summary.id, fp);
-    if (suppressAutoPrompt) {
-      continue;
-    }
-    if (!summary.enabled || summary.managed === true || summary.state === 'error') {
-      continue;
-    }
-    triggerAutoPluginPermissionPrompt(summary.id);
-  }
-}
-
 function syncPluginsWithShelf(
   forcePluginId?: string,
   options?: {
     eagerBootPluginId?: string;
     preserveOpenViews?: boolean;
-    allowAutoPermissionPrompt?: boolean;
   },
 ): void {
   const { state: shelfState } = usePlugins();
@@ -6346,11 +5883,6 @@ function syncPluginsWithShelf(
     }
   }
   initialShelfSynced = true;
-  if (hostStarted || options?.allowAutoPermissionPrompt === true) {
-    reconcilePendingApprovalPrompts({
-      forceRuntimePrompt: options?.allowAutoPermissionPrompt === true,
-    });
-  }
   if (
     activePluginPageKey.value !== null &&
     checkLocalPluginPageAvailability(activePluginPageKey.value) === 'unavailable'
@@ -6909,7 +6441,10 @@ export async function triggerPluginSessionCardToggle(
 export async function triggerPluginSelectionAction(pluginId: string, actionId: string, payload: PluginSelectionActionPayload): Promise<boolean> {
   let instance = instances[pluginId];
   if (!instance) return false;
-  if (instance.needsPermissionApproval && !instance.directPortAttached && !(await requestPluginPermissionApproval(pluginId))) return false;
+  if (instance.needsPermissionApproval && !instance.directPortAttached) {
+    void delegates.openPluginDetails?.(pluginId);
+    return false;
+  }
   const booted = await ensurePluginSandboxBooted(pluginId);
   instance = instances[pluginId];
   if (!instance) return false;
@@ -7395,9 +6930,7 @@ export function startUiPluginHost(options?: {
         return;
       }
       if (event.kind === 'remove' && event.pluginId !== undefined) {
-        setPluginBrowserAudioConsent(event.pluginId, undefined);
         openBrowserTimestampsByPlugin.delete(event.pluginId);
-        lastBrowserAudioPromptDismissedAt.delete(event.pluginId);
       }
       syncPluginsWithShelf(
         event.kind === 'install' || event.kind === 'reload' || event.kind === 'governance'
@@ -7636,12 +7169,6 @@ export function startUiPluginHost(options?: {
           return;
         }
         ensureWsBridgeAttached();
-        for (const summary of usePlugins().state.installed) {
-          const fp = pendingApprovalFingerprintFor(summary);
-          if (fp !== null) {
-            seenPendingApprovalFingerprints.set(summary.id, fp);
-          }
-        }
         void usePlugins()
           .refreshInstalledOnly()
           .then(() => {
@@ -7664,9 +7191,6 @@ export function stopUiPluginHost(): void {
   stopShelfListeners = [];
   hostStarted = false;
   initialShelfSynced = false;
-  pendingApprovalBaselineCaptured = false;
-  seenPendingApprovalFingerprints.clear();
-  inFlightAutoApprovalIds.clear();
   hostEnabledGetter = null;
   usePlugins().setPluginListLocale(undefined);
   if (typeof window !== 'undefined' && windowListenerAttached) {
@@ -7675,10 +7199,6 @@ export function stopUiPluginHost(): void {
   }
   attachedEventConn?.setPluginBridgeHandlers?.(null);
   attachedEventConn = null;
-  if (pendingRuntimePermissionRequest.value) {
-    pendingRuntimePermissionRequest.value.resolve(false);
-    pendingRuntimePermissionRequest.value = null;
-  }
   for (const id of Object.keys(instances)) {
     teardownUiPlugin(id, { suppressRouteSync: true });
   }
@@ -7693,7 +7213,6 @@ export function stopUiPluginHost(): void {
 
 export function __resetUiPluginHostForTests(): void {
   stopUiPluginHost();
-  runtimePermissionPromptChain = Promise.resolve();
   for (const key of Object.keys(toolPresentations)) {
     delete toolPresentations[key];
   }
@@ -7707,8 +7226,6 @@ export function __resetUiPluginHostForTests(): void {
   pendingDeepLinksByPlugin.clear();
   mentionItemSourceByKey.clear();
   installedFingerprints.clear();
-  seenPendingApprovalFingerprints.clear();
-  inFlightAutoApprovalIds.clear();
   for (const controller of inFlightNetFetches.values()) {
     controller.abort();
   }
@@ -7721,12 +7238,6 @@ export function __resetUiPluginHostForTests(): void {
   pluginToastTimestamps.clear();
   inFlightOpenBrowserPlugins.clear();
   openBrowserTimestampsByPlugin.clear();
-  lastBrowserAudioPromptDismissedAt.clear();
-  for (const key of Object.keys(pluginBrowserAudioStates)) {
-    delete pluginBrowserAudioStates[key];
-  }
-  browserAudioStatesHydrated = false;
-  pendingApprovalBaselineCaptured = false;
   globalWatchedSessionRefs.clear();
   globalWatchedSessionVersion.value = 0;
   pluginStreamStates.clear();
@@ -7743,24 +7254,8 @@ export function __resetUiPluginHostForTests(): void {
   currentLocale.value = 'en';
   currentHostKind.value = 'desktop';
   currentUriScheme.value = 'kimi-code';
-  pluginPageOrder.value = readPluginPageOrder();
   bumpRegistry();
 }
-
-function readPluginPageOrder(): string[] {
-  const raw = safeGetString(STORAGE_KEYS.uiPluginPageOrder);
-  if (!raw) return [];
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? parsed.filter((key): key is string => typeof key === 'string')
-      : [];
-  } catch {
-    return [];
-  }
-}
-
-const pluginPageOrder = ref<string[]>(readPluginPageOrder());
 
 function installedAtRank(installedAt: string | undefined): number {
   const ms = installedAt === undefined ? Number.NaN : Date.parse(installedAt);
@@ -7783,15 +7278,6 @@ function orderedInstances(): PluginSandboxInstance[] {
     .toSorted(compareInstallOrder);
 }
 
-function applyPluginPageOrder<T extends { key: string }>(list: readonly T[], order: readonly string[]): T[] {
-  if (order.length === 0) return [...list];
-  const rank = new Map(order.map((key, index) => [key, index]));
-  return list
-    .map((entry, index) => ({ entry, index, rank: rank.get(entry.key) ?? Number.POSITIVE_INFINITY }))
-    .toSorted((a, b) => (a.rank !== b.rank ? (a.rank < b.rank ? -1 : 1) : a.index - b.index))
-    .map(({ entry }) => entry);
-}
-
 const registeredPages: ComputedRef<UiPluginPageEntry[]> = computed(() => {
   if (registryVersion.value < 0) return [];
   const list: UiPluginPageEntry[] = [];
@@ -7803,7 +7289,7 @@ const registeredPages: ComputedRef<UiPluginPageEntry[]> = computed(() => {
       list.push(page);
     }
   }
-  return applyPluginPageOrder(list, pluginPageOrder.value);
+  return list;
 });
 
 const registeredMarketplacePages: ComputedRef<UiPluginMarketplacePageEntry[]> = computed(() => {
@@ -7868,26 +7354,6 @@ const registeredSessionCards: ComputedRef<UiPluginSessionCardEntry[]> = computed
     )
     .map(({ card }) => card);
 });
-
-export function canMovePluginPageOrder(pageKey: string, direction: 'up' | 'down'): boolean {
-  const keys = registeredPages.value.map((page) => page.key);
-  const index = keys.indexOf(pageKey);
-  if (index < 0 || keys.length < 2) return false;
-  return direction === 'up' ? index > 0 : index < keys.length - 1;
-}
-
-export function movePluginPageOrder(pageKey: string, direction: 'up' | 'down'): boolean {
-  if (!canMovePluginPageOrder(pageKey, direction)) return false;
-  const keys = registeredPages.value.map((page) => page.key);
-  const index = keys.indexOf(pageKey);
-  const target = direction === 'up' ? index - 1 : index + 1;
-  [keys[index], keys[target]] = [keys[target]!, keys[index]!];
-  const visible = new Set(keys);
-  const next = [...keys, ...pluginPageOrder.value.filter((key) => !visible.has(key))];
-  pluginPageOrder.value = next;
-  safeSetJson(STORAGE_KEYS.uiPluginPageOrder, next);
-  return true;
-}
 
 const pluginSlashCommands: ComputedRef<SlashCommand[]> = computed(() => {
   if (registryVersion.value < 0) return [];
@@ -7979,11 +7445,8 @@ export function useUiPlugins(): {
   panels: ComputedRef<UiPluginPanelEntry[]>;
   sessionCards: ComputedRef<UiPluginSessionCardEntry[]>;
   selectionActions: ComputedRef<UiPluginSelectionActionEntry[]>;
-  canMovePageOrder: typeof canMovePluginPageOrder;
-  movePageOrder: typeof movePluginPageOrder;
   slashCommands: ComputedRef<SlashCommand[]>;
   mentionSources: ComputedRef<UiPluginMentionSourceEntry[]>;
-  pendingRuntimePermissionRequest: Ref<UiPluginRuntimePermissionRequest | null>;
   hostFrames: ComputedRef<UiPluginHostFrameDescriptor[]>;
   keptAlivePanelKeys: ComputedRef<readonly string[]>;
   pluginDiagnostics: Record<string, UiPluginDiagnosticEntry[]>;
@@ -7998,7 +7461,6 @@ export function useUiPlugins(): {
   ensurePluginSandboxBooted: typeof ensurePluginSandboxBooted;
   reloadUiPlugin: typeof reloadUiPlugin;
   reloadPluginSandbox: typeof reloadPluginSandbox;
-  requestPermissionApproval: typeof requestPluginPermissionApproval;
   touchKeepAlivePluginPanel: typeof touchKeepAlivePluginPanel;
   removeKeepAlivePluginPanel: typeof removeKeepAlivePluginPanel;
   isPluginPanelKeptAlive: typeof isPluginPanelKeptAlive;
@@ -8020,11 +7482,7 @@ export function useUiPlugins(): {
   clearPluginDiagnostics: typeof clearPluginDiagnostics;
   reportPluginSandboxCrash: typeof reportPluginSandboxCrash;
   dismissPluginCrashError: typeof dismissPluginCrashError;
-  pluginBrowserAudioStates: Record<string, PluginBrowserAudioConsentState>;
-  getPluginBrowserAudioConsent: typeof getPluginBrowserAudioConsent;
-  setPluginBrowserAudioConsent: typeof setPluginBrowserAudioConsent;
 } {
-  ensureBrowserAudioStatesHydrated();
   return {
     pluginDevMode: activePluginDevMode,
     setPluginDevMode: setActivePluginDevMode,
@@ -8034,11 +7492,8 @@ export function useUiPlugins(): {
     panels: registeredPanels,
     sessionCards: registeredSessionCards,
     selectionActions: registeredSelectionActions,
-    canMovePageOrder: canMovePluginPageOrder,
-    movePageOrder: movePluginPageOrder,
     slashCommands: pluginSlashCommands,
     mentionSources: pluginMentionSources,
-    pendingRuntimePermissionRequest,
     hostFrames: activeHostFrames,
     keptAlivePanelKeys,
     pluginDiagnostics,
@@ -8053,7 +7508,6 @@ export function useUiPlugins(): {
     ensurePluginSandboxBooted,
     reloadUiPlugin,
     reloadPluginSandbox,
-    requestPermissionApproval: requestPluginPermissionApproval,
     touchKeepAlivePluginPanel,
     removeKeepAlivePluginPanel,
     isPluginPanelKeptAlive,
@@ -8075,8 +7529,5 @@ export function useUiPlugins(): {
     clearPluginDiagnostics,
     reportPluginSandboxCrash,
     dismissPluginCrashError,
-    pluginBrowserAudioStates,
-    getPluginBrowserAudioConsent,
-    setPluginBrowserAudioConsent,
   };
 }

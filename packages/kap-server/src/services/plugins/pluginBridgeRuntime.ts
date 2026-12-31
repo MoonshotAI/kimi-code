@@ -315,7 +315,7 @@ const WORKSPACE_IO_RPC_TIMEOUT_MS = 35000;
 const WORKTREE_RPC_TIMEOUT_MS = 135000;
 const READY_RETRY_INTERVAL_MS = 150;
 const MAX_READY_RETRIES = 60;
-const NO_DEFAULT_TIMEOUT_RPC_METHODS = new Set(['ui.pickFile', 'ui.saveFile', 'ui.openBrowser', 'session.runPrompt', 'session.ask', 'session.sendPrompt', 'session.generateTitle', 'session.compact', 'mcp.callTool', 'net.fetch', 'backend.call', 'plugins.install', 'plugins.exportPackage']);
+const NO_DEFAULT_TIMEOUT_RPC_METHODS = new Set(['ui.pickFile', 'ui.saveFile', 'session.runPrompt', 'session.ask', 'session.sendPrompt', 'session.generateTitle', 'session.compact', 'mcp.callTool', 'net.fetch', 'backend.call', 'plugins.install', 'plugins.exportPackage']);
 const WORKSPACE_IO_RPC_METHODS = new Set(['workspace.getGitStatus', 'workspace.listFiles', 'workspace.readText']);
 const WORKTREE_RPC_METHODS = new Set(['workspace.createSession', 'workspace.removeWorktree', 'workspace.deleteSession', 'workspace.forkSession', 'session.fork']);
 const resolveDefaultRpcTimeoutMs = (m) => (typeof m !== 'string' ? DEFAULT_RPC_TIMEOUT_MS : NO_DEFAULT_TIMEOUT_RPC_METHODS.has(m) ? 0 : WORKTREE_RPC_METHODS.has(m) ? WORKTREE_RPC_TIMEOUT_MS : WORKSPACE_IO_RPC_METHODS.has(m) ? WORKSPACE_IO_RPC_TIMEOUT_MS : DEFAULT_RPC_TIMEOUT_MS);
@@ -1714,7 +1714,6 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         if (typeof rest.title === 'string' && rest.title.trim()) payload.title = rest.title.trim().slice(0, 512);
         if (typeof rest.activate === 'boolean') payload.activate = rest.activate;
         if (typeof rest.muted === 'boolean') payload.muted = rest.muted;
-        if (typeof rest.requestAudio === 'boolean') payload.requestAudio = rest.requestAudio;
         return rpc('ui.openBrowser', payload, rOpts).then(() => undefined);
       },
       registerSessionCard(def) {

@@ -1,6 +1,5 @@
 import type { IconName } from '../../../ui/icons/icons';
-import type { PluginInstallConflict, PluginViewModel } from './usePlugins';
-import { classifyPluginSourceType, pluginOriginOf, type PluginSourceType } from './pluginsTelemetry';
+import type { PluginViewModel } from './usePlugins';
 
 export interface SameNameCompareEntry {
   label: string;
@@ -37,77 +36,4 @@ export function pluginUnsupportedTooltip(row: PluginViewModel, t: Translate): st
     return t('plugins.unsupportedWindowsX64', { name: row.displayName });
   }
   return t('plugins.unsupportedGeneric', { name: row.displayName });
-}
-
-export type PluginOverwriteSource = PluginSourceType | 'marketplace' | 'custom';
-
-export interface PluginOverwriteSide {
-  name: string;
-  version?: string;
-  source: PluginOverwriteSource;
-  iconUrl?: string;
-}
-
-export interface PluginOverwriteComparison {
-  incoming: PluginOverwriteSide;
-  existing: PluginOverwriteSide;
-}
-
-export type PluginOverwriteIncoming =
-  | { readonly kind: 'custom'; readonly source: string }
-  | { readonly kind: 'marketplace'; readonly iconUrl?: string };
-
-export function buildPluginOverwriteComparison(
-  conflict: PluginInstallConflict,
-  incoming: PluginOverwriteIncoming,
-  installedRows: readonly PluginViewModel[],
-): PluginOverwriteComparison {
-  const existingRow = installedRows.find((row) => row.installedPlugin?.id === conflict.pluginId);
-  return {
-    incoming: {
-      name: conflict.incomingDisplayName ?? conflict.displayName,
-      version: conflict.incomingVersion,
-      source: incoming.kind === 'marketplace' ? 'marketplace' : classifyPluginSourceType(incoming.source),
-      ...(incoming.kind === 'marketplace' && incoming.iconUrl !== undefined ? { iconUrl: incoming.iconUrl } : {}),
-    },
-    existing: {
-      name: existingRow?.displayName ?? conflict.displayName,
-      version: existingRow?.installedPlugin?.version,
-      source: existingRow === undefined ? 'custom' : pluginOriginOf(existingRow),
-      iconUrl: existingRow?.iconUrl,
-    },
-  };
-}
-
-export function formatPluginOverwriteMeta(side: PluginOverwriteSide, t: Translate): string {
-  const source = ((): string => {
-    switch (side.source) {
-      case 'marketplace':
-        return t('settings.plugins.marketplaceGroup');
-      case 'custom':
-        return t('settings.plugins.custom');
-      case 'github':
-        return t('plugins.addPluginSourceGithub');
-      case 'http_url':
-        return t('plugins.addPluginSourceZip');
-      case 'local_path':
-        return t('plugins.addPluginSourceLocal');
-    }
-  })();
-  if (side.version === undefined || side.version === '') return source;
-  return t('plugins.addPluginOverwriteVersionSource', { version: formatPluginVersion(side.version), source });
-}
-
-export function pluginOverwriteItems(comparison: PluginOverwriteComparison, t: Translate): SameNameCompareEntry[] {
-  const toEntry = (label: string, side: PluginOverwriteSide): SameNameCompareEntry => ({
-    label,
-    name: side.name,
-    meta: formatPluginOverwriteMeta(side, t),
-    icon: 'plugin',
-    ...(side.iconUrl === undefined ? {} : { iconUrl: side.iconUrl }),
-  });
-  return [
-    toEntry(t('plugins.addPluginOverwriteIncoming'), comparison.incoming),
-    toEntry(t('plugins.addPluginOverwriteExisting'), comparison.existing),
-  ];
 }

@@ -14,7 +14,7 @@ import { __resetPluginsForTests } from '../../../src/renderer/client/composables
 
 import PluginDeepLinkInstallDialog from '../../../src/renderer/features/plugins/PluginDeepLinkInstallDialog.vue';
 
-const SOURCE = 'https://plugins.example.com/demo-1.0.0.zip';
+const SOURCE = 'https://extensions.example.com/packages/demo-1.0.0.zip';
 
 function summary(overrides: Partial<AppPluginSummary> = {}): AppPluginSummary {
   return {
@@ -120,19 +120,21 @@ describe('PluginDeepLinkInstallDialog', () => {
     resetClientApi();
   });
 
-  it('shows the real source while loading and keeps confirm disabled', async () => {
+  it('shows the concise host source with full URL tooltip while loading and keeps confirm disabled', async () => {
     api.previewPlugin.mockReturnValue(new Promise(() => {}));
     mount();
     await settle();
 
     expect(api.previewPlugin).toHaveBeenCalledExactlyOnceWith({ source: SOURCE });
     expect(query('plugin-deep-link-install-loading')?.textContent).toContain('Fetching plugin info');
-    expect(query('plugin-deep-link-install-source')?.textContent).toContain(SOURCE);
+    const sourceLine = query('plugin-deep-link-install-source');
+    expect(sourceLine?.textContent).toContain('Source: extensions.example.com');
+    expect(sourceLine?.getAttribute('title')).toBe(SOURCE);
     expect(query<HTMLButtonElement>('plugin-deep-link-install-confirm')?.disabled).toBe(true);
     expect(api.installPlugin).not.toHaveBeenCalled();
   });
 
-  it('previews without installing and installs only after the user confirms', async () => {
+  it('previews without installing, splits entry overview from aggregated permissions, and installs only after user confirms', async () => {
     api.previewPlugin.mockResolvedValue(
       capabilities({
         ui: {
@@ -140,7 +142,10 @@ describe('PluginDeepLinkInstallDialog', () => {
           main: './dist/index.js',
           entryPath: 'dist/index.js',
           pages: [{ id: 'board', title: 'Board' }],
-          permissions: { network: ['https://api.example.com'], scopes: ['session:read'] },
+          permissions: {
+            network: ['https://api.example.com', 'https://cdn.example.com'],
+            scopes: ['session:read', 'session:write'],
+          },
         },
       }),
     );
@@ -149,13 +154,14 @@ describe('PluginDeepLinkInstallDialog', () => {
 
     expect(api.installPlugin).not.toHaveBeenCalled();
     expect(query('plugin-deep-link-install-name')?.textContent).toBe('Demo Board');
-    expect(dialogText()).toContain('1.0.0');
+    expect(dialogText()).toContain('v1.0.0');
     expect(dialogText()).toContain('A demo plugin for testing.');
-    expect(query('plugin-deep-link-install-source')?.textContent).toContain(SOURCE);
+    expect(query('plugin-deep-link-install-source')?.textContent).toContain('Source: extensions.example.com');
+    expect(query('plugin-deep-link-entry-overview')?.textContent).toContain('Provides: Sidebar page');
     const permissions = query('plugin-deep-link-install-permissions');
-    expect(permissions?.textContent).toContain('Add "Board" page to the left navigation rail');
-    expect(permissions?.textContent).toContain('Access external network https://api.example.com');
-    expect(permissions?.querySelector('[data-permission-code="session:read"] svg')).not.toBeNull();
+    expect(permissions?.textContent).toContain('Read and interact with current session messages');
+    expect(permissions?.textContent).toContain('Access specified network services (2 domains)');
+    expect(permissions?.querySelector('[data-permission-code="session:write"] svg')).not.toBeNull();
     expect(query('plugin-local-process-warning')).toBeNull();
 
     const confirm = query<HTMLButtonElement>('plugin-deep-link-install-confirm')!;
@@ -179,7 +185,7 @@ describe('PluginDeepLinkInstallDialog', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it('gates local-process plugins behind the trust checkbox', async () => {
+  it('gates local-process plugins behind the borderless trust checkbox', async () => {
     api.previewPlugin.mockResolvedValue(capabilities({ trustLevel: 'local-process' }));
     mount();
     await settle();
@@ -214,7 +220,7 @@ describe('PluginDeepLinkInstallDialog', () => {
     mount();
     await settle();
 
-    expect(dialogText()).toContain('It adds no UI and requests no extra permissions');
+    expect(dialogText()).toContain('Requests no extra sensitive permissions');
     expect(query('plugin-deep-link-install-confirm')?.textContent).toContain('Install');
     query<HTMLButtonElement>('plugin-deep-link-install-cancel')!.click();
     await settle();

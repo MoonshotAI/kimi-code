@@ -174,7 +174,6 @@ export interface PluginOpenBrowserOptions {
   readonly title?: string;
   readonly activate?: boolean;
   readonly muted?: boolean;
-  readonly requestAudio?: boolean;
   readonly timeoutMs?: number;
 }
 

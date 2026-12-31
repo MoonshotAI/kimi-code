@@ -13,9 +13,8 @@ export interface PanelTabContextItem {
 
 export interface PanelTabPluginContextOptions {
   pluginId: string;
-  hasPendingPermissions?: boolean;
   canReload?: boolean;
-  canOpenDebugWindow?: boolean;
+  canOpenDevTools?: boolean;
   canDisable?: boolean;
 }
 
@@ -43,30 +42,23 @@ export function panelTabContextItems(
   if (options.move === 'bottom') items.push({ id: 'move', icon: 'arrow-down', label: t('terminal.moveToBottomPanel') });
   if (options.plugin) {
     items.push({ kind: 'separator', id: 'plugin-sep' });
-    if (options.plugin.hasPendingPermissions) {
-      items.push({
-        id: 'plugin:approve',
-        icon: 'shield-question',
-        label: t('settings.plugins.confirmPermissionsAction'),
-      });
-    }
     items.push({
       id: 'plugin:settings',
       icon: 'settings',
       label: t('settings.plugins.pluginSettingsAndPermissions'),
     });
-    if (options.plugin.canReload !== false) {
+    if (options.plugin.canReload) {
       items.push({
         id: 'plugin:reload',
         icon: 'refresh',
         label: t('settings.plugins.reloadPluginAction'),
       });
     }
-    if (options.plugin.canOpenDebugWindow !== false) {
+    if (options.plugin.canOpenDevTools) {
       items.push({
-        id: 'plugin:debug',
+        id: 'plugin:devtools',
         icon: 'terminal',
-        label: t('settings.plugins.openDebugWindow'),
+        label: t('settings.plugins.openDevTools'),
       });
     }
     items.push({

@@ -6,11 +6,7 @@ import type { Translator } from '../core/contracts';
 import { registerBrowserOverlayDialog } from '../lib/browserOverlayDialog';
 import { clonedBrowserTabPayload } from '../lib/browserTabClone';
 import type { BrowserTabAction } from '../lib/browserTabMenu';
-import {
-  clearBrowserTabUserMuted,
-  isBrowserTabUserMuted,
-  markBrowserTabUserMuted,
-} from '../lib/browserUserMuteState';
+import { clearBrowserTabUserMuted, markBrowserTabUserMuted } from '../lib/browserUserMuteState';
 import { getNativeBrowserBridge } from '../lib/nativeBrowser';
 import { browserManualAllowed } from '../lib/browserPolicy';
 
@@ -26,7 +22,6 @@ export interface OpenBrowserUrlOptions {
   customTitle?: string;
   activate?: boolean;
   muted?: boolean;
-  clearUserMuteOverride?: boolean;
 }
 
 export function usePanelBrowserTabs(options: {
@@ -93,8 +88,9 @@ export function usePanelBrowserTabs(options: {
             (candidate.payload as BrowserTabPayload | undefined)?.pluginTabKey === pluginTabKey,
         )
       : undefined;
+    const reusedExistingTab = tab !== undefined && tab.payload !== undefined;
 
-    if (tab && tab.payload !== undefined) {
+    if (reusedExistingTab && tab) {
       const prevPayload = tab.payload as BrowserTabPayload;
       const needsPayloadUpdate =
         (hasCustomTitle && prevPayload.customTitle !== customTitle) ||
@@ -127,16 +123,14 @@ export function usePanelBrowserTabs(options: {
     }
 
     const browserId = (tab.payload as BrowserTabPayload).browserId;
-    if (openOptions?.clearUserMuteOverride) {
-      markBrowserTabUserMuted(browserId, false);
-    }
-    const effectiveMuted = !shouldActivate
-      ? true
-      : openOptions?.muted === false &&
-          isBrowserTabUserMuted(browserId) &&
-          openOptions?.clearUserMuteOverride !== true
+    const effectiveMuted =
+      !shouldActivate || (!reusedExistingTab && pluginOwnerId !== undefined)
         ? true
-        : openOptions?.muted;
+        : openOptions?.muted === true
+          ? true
+          : reusedExistingTab && pluginOwnerId !== undefined
+            ? undefined
+            : openOptions?.muted;
     await nextTick();
     if (typeof effectiveMuted === 'boolean') {
       const state = await getNativeBrowserBridge()?.browserTabCommand({
@@ -158,7 +152,6 @@ export function usePanelBrowserTabs(options: {
   function countPluginBrowserTabs(pluginId: string): {
     count: number;
     hasTabKey: (pluginTabKey: string) => boolean;
-    isTabUserMuted: (pluginTabKey: string) => boolean;
   } {
     const owned = panel.panelTabs.value.filter((tab) => {
       if (tab.type !== 'browser' || tab.payload === undefined) return false;
@@ -173,33 +166,7 @@ export function usePanelBrowserTabs(options: {
             tab.type === 'browser' &&
             (tab.payload as BrowserTabPayload | undefined)?.pluginTabKey === targetKey,
         ),
-      isTabUserMuted: (targetKey: string) => {
-        const hit = panel.panelTabs.value.find(
-          (tab) =>
-            tab.type === 'browser' &&
-            (tab.payload as BrowserTabPayload | undefined)?.pluginTabKey === targetKey,
-        );
-        const bid = (hit?.payload as BrowserTabPayload | undefined)?.browserId;
-        return bid ? isBrowserTabUserMuted(bid) : false;
-      },
     };
-  }
-
-  async function mutePluginBrowserTabs(pluginId: string): Promise<void> {
-    const bridge = getNativeBrowserBridge();
-    if (!bridge) return;
-    const owned = panel.panelTabs.value.filter((tab) => {
-      if (tab.type !== 'browser' || tab.payload === undefined) return false;
-      const p = tab.payload as BrowserTabPayload;
-      return p.pluginOwnerId === pluginId || p.pluginTabKey?.startsWith(`${pluginId}:`) === true;
-    });
-    for (const tab of owned) {
-      const bid = (tab.payload as BrowserTabPayload).browserId;
-      const state = await bridge.browserTabCommand({ browserId: bid, action: 'mute' }).catch(() => undefined);
-      if (state && panel.panelTabs.value.some((candidate) => candidate.id === tab.id)) {
-        browserStates.value[tab.id] = state;
-      }
-    }
   }
 
   async function openBrowserTab(): Promise<void> {
@@ -297,7 +264,6 @@ export function usePanelBrowserTabs(options: {
     onBrowserStateChange,
     openBrowserUrl,
     countPluginBrowserTabs,
-    mutePluginBrowserTabs,
     openBrowserTab,
     onBrowserTabAction,
     browserShortcut,

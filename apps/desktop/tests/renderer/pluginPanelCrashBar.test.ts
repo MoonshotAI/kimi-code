@@ -229,7 +229,7 @@ describe('PanelTabs plugin crash bar dismiss', () => {
     app.mount(host!);
     await nextTick();
 
-    const crashBar = host!.querySelector('.pt-plugin-bar.is-crash');
+    const crashBar = host!.querySelector('[data-testid="plugin-panel-crash-bar"]');
     expect(crashBar).not.toBeNull();
     const dismissBtn = host!.querySelector<HTMLButtonElement>(
       '[data-testid="plugin-crash-dismiss-btn"]',
@@ -240,7 +240,7 @@ describe('PanelTabs plugin crash bar dismiss', () => {
     await nextTick();
 
     expect(uiPlugins.pluginCrashErrors['acme-board']).toBeUndefined();
-    expect(host!.querySelector('.pt-plugin-bar.is-crash')).toBeNull();
+    expect(host!.querySelector('[data-testid="plugin-panel-crash-bar"]')).toBeNull();
   });
 
   it('places plugin-panel-reload-btn inside the top tab bar without rendering a 32px .pt-plugin-bar for healthy local-path plugins', async () => {

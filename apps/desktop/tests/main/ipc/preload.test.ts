@@ -168,7 +168,6 @@ const WHITELIST = [
   'openExternal',
   'openInApp',
   'openRemoteInApp',
-  'openPluginDebugWindow',
   'setDockIconChoice',
   'setGlobalShortcut',
   'setGlobalShortcutSuspended',
@@ -512,17 +511,6 @@ describe('kimiDesktop preload bridge', () => {
     const remoteReq = { appId: 'vscode', path: '/srv/notes.md', host: 'dev@sample-remote-box', line: 3 };
     await exposed.openRemoteInApp(remoteReq);
     expect(invoke).toHaveBeenCalledWith('kimi:open-in-remote', remoteReq);
-
-    invoke.mockResolvedValueOnce({ opened: true, reused: false });
-    await expect(
-      exposed.openPluginDebugWindow({ pluginId: ' acme-board ', pluginName: ' Acme Board ' }),
-    ).resolves.toEqual({ opened: true, reused: false });
-    expect(invoke).toHaveBeenCalledWith('kimi:plugin-debug-open-window', {
-      pluginId: 'acme-board',
-      pluginName: 'Acme Board',
-    });
-    await expect(exposed.openPluginDebugWindow({ pluginId: '   ' })).resolves.toEqual({ opened: false });
-    await expect(exposed.openPluginDebugWindow(null)).resolves.toEqual({ opened: false });
 
     invoke.mockResolvedValueOnce({ opened: true });
     await expect(exposed.togglePluginDebugDevTools()).resolves.toEqual({ opened: true });

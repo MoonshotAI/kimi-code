@@ -3,10 +3,8 @@ import { authStore } from '../../stores/auth';
 import { openLoginDialog } from '../useAppDialogs';
 import {
   computed,
-  onBeforeUnmount,
   reactive,
   toValue,
-  watch,
   type ComputedRef,
   type MaybeRefOrGetter,
   type Ref,
@@ -239,41 +237,7 @@ let settleTimeoutMs = 180_000;
 let settleReadSliceMs = 5_000;
 let pendingForceRefresh = false;
 let installedReadGeneration = 0;
-let activeForegroundInstallFlows = 0;
 const capabilityReadGenerations = new Map<string, number>();
-
-export function beginForegroundPluginInstallFlow(): () => void {
-  activeForegroundInstallFlows += 1;
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    activeForegroundInstallFlows = Math.max(0, activeForegroundInstallFlows - 1);
-  };
-}
-
-export function useForegroundPluginInstallFlow(active: MaybeRefOrGetter<boolean>): void {
-  let release: (() => void) | null = null;
-  const sync = (isActive: boolean): void => {
-    if (isActive) {
-      release ??= beginForegroundPluginInstallFlow();
-      return;
-    }
-    release?.();
-    release = null;
-  };
-  watch(() => toValue(active), sync, { immediate: true });
-  onBeforeUnmount(() => {
-    sync(false);
-  });
-}
-
-export function isForegroundPluginInstallFlowActive(): boolean {
-  if (activeForegroundInstallFlows > 0) return true;
-  return Object.entries(state.busy).some(
-    ([key, busy]) => busy === true && key.endsWith(':install'),
-  );
-}
 
 export function __setSettleTimersForTests(input: { timeoutMs: number; sliceMs: number }): void {
   settleTimeoutMs = input.timeoutMs;
@@ -292,7 +256,6 @@ export function __resetPluginsForTests(): void {
   settleTimeoutMs = 180_000;
   settleReadSliceMs = 5_000;
   pendingForceRefresh = false;
-  activeForegroundInstallFlows = 0;
   pluginListLocale = undefined;
   installedReadGeneration += 1;
   customMarketplacesGeneration += 1;
@@ -1620,40 +1583,14 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
       }
       return ok ? updated : undefined;
     },
-    updateWorkspaceScope: async (
-      pluginId: string,
-      scopeMode: 'all' | 'workspace',
-      enabledWorkspaceIds?: string[],
-    ): Promise<AppPluginUiGovernance | undefined> => {
+    clearPluginData: async (pluginId: string): Promise<AppPluginUiGovernance | undefined> => {
       let updated: AppPluginUiGovernance | undefined;
       const ok = await run(
         pluginId,
         'governance',
         async () => {
           updated = await getClientApi().updatePluginGovernance(pluginId, {
-            scopeMode,
-            ...(enabledWorkspaceIds !== undefined ? { enabledWorkspaceIds } : {}),
-          });
-          applyGovernanceLocally(pluginId, updated);
-        },
-        { fullRefresh: false },
-      );
-      if (ok && updated !== undefined) {
-        emitPluginsShelfMutated({ kind: 'governance', pluginId });
-      }
-      return ok ? updated : undefined;
-    },
-    updateDisabledCapabilities: async (
-      pluginId: string,
-      disabledCapabilities: string[],
-    ): Promise<AppPluginUiGovernance | undefined> => {
-      let updated: AppPluginUiGovernance | undefined;
-      const ok = await run(
-        pluginId,
-        'governance',
-        async () => {
-          updated = await getClientApi().updatePluginGovernance(pluginId, {
-            disabledCapabilities,
+            clearData: true,
           });
           applyGovernanceLocally(pluginId, updated);
         },

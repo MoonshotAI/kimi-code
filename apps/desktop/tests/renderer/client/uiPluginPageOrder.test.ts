@@ -1,19 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppPluginSummary } from '../../../src/renderer/core/api';
-import { STORAGE_KEYS } from '../../../src/renderer/core/lib';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { __resetPluginsForTests, usePlugins } from '../../../src/renderer/client/composables/plugins/usePlugins';
 import {
   __resetUiPluginHostForTests,
-  canMovePluginPageOrder,
-  movePluginPageOrder,
   registerUiPluginMetadata,
   reloadPluginSandbox,
   useUiPlugins,
 } from '../../../src/renderer/client/plugins';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
-
-const memStorage = new Map<string, string>();
 
 function makePlugin(
   id: string,
@@ -79,13 +74,6 @@ describe('UI plugin page and panel ordering', () => {
   let installed: AppPluginSummary[];
 
   beforeEach(() => {
-    memStorage.clear();
-    vi.stubGlobal('localStorage', {
-      getItem: (key: string) => memStorage.get(key) ?? null,
-      setItem: (key: string, value: string) => void memStorage.set(key, value),
-      removeItem: (key: string) => void memStorage.delete(key),
-      clear: () => memStorage.clear(),
-    });
     __resetUiPluginHostForTests();
     __resetPluginsForTests();
     installed = [
@@ -153,35 +141,5 @@ describe('UI plugin page and panel ordering', () => {
 
     registerUiPluginMetadata(installed[0]!);
     expect(pageKeys()).toEqual(before);
-  });
-
-  it('moves pages up and down and persists the custom order', () => {
-    for (const plugin of installed) {
-      registerUiPluginMetadata(plugin);
-    }
-    expect(canMovePluginPageOrder('zeta-board:home', 'up')).toBe(false);
-    expect(canMovePluginPageOrder('alpha-board:stats', 'down')).toBe(false);
-
-    expect(movePluginPageOrder('alpha-board:home', 'up')).toBe(true);
-    expect(pageKeys()).toEqual(['zeta-board:home', 'alpha-board:home', 'mid-board:home', 'alpha-board:stats']);
-    expect(movePluginPageOrder('zeta-board:home', 'down')).toBe(true);
-    expect(pageKeys()).toEqual(['alpha-board:home', 'zeta-board:home', 'mid-board:home', 'alpha-board:stats']);
-    expect(movePluginPageOrder('alpha-board:home', 'up')).toBe(false);
-
-    expect(JSON.parse(memStorage.get(STORAGE_KEYS.uiPluginPageOrder) ?? '[]')).toEqual([
-      'alpha-board:home',
-      'zeta-board:home',
-      'mid-board:home',
-      'alpha-board:stats',
-    ]);
-
-    __resetUiPluginHostForTests();
-    for (const plugin of installed) {
-      registerUiPluginMetadata(plugin);
-    }
-    expect(pageKeys()).toEqual(['alpha-board:home', 'zeta-board:home', 'mid-board:home', 'alpha-board:stats']);
-
-    registerUiPluginMetadata(installed[1]!);
-    expect(pageKeys()).toEqual(['alpha-board:home', 'zeta-board:home', 'mid-board:home', 'alpha-board:stats']);
   });
 });

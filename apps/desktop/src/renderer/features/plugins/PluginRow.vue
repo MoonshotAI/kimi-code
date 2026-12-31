@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { useI18n } from 'vue-i18n';
 import { isMembershipCreditPlugin, type PluginViewModel, type PluginRowStatusBadge } from '../../client/composables';
 import ExtensionRow from './ExtensionRow.vue';
 import McpAuthActions from './McpAuthActions.vue';
@@ -29,7 +28,6 @@ const emit = defineEmits<{
   action: [];
   cancelAction: [];
 }>();
-const { t } = useI18n();
 
 const variant = computed(() => (props.grid ? 'grid' : props.flat ? 'flat' : 'card'));
 const version = computed(() =>
@@ -59,14 +57,7 @@ const actionsSurface = computed(() => (props.marketplace === true ? 'marketplace
   >
     <template #badge>
       <PluginBrokenBadge v-if="row.installedPlugin?.state === 'error'" />
-      <PluginMembershipBadge v-if="membershipPlugin" />
-      <span
-        v-if="row.installedPlugin?.managed"
-        class="ext-tag"
-        :title="t('settings.plugins.managedReadonly')"
-      >
-        {{ t('settings.plugins.managed') }}
-      </span>
+      <PluginMembershipBadge v-if="marketplace && membershipPlugin" />
       <span v-if="version && !flat" class="plugin-row__version">{{ version }}</span>
       <StatusBadge
         v-if="statusBadge"

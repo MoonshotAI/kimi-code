@@ -27,7 +27,13 @@ import {
   pluginUnsupportedTooltip,
   usePluginInstallFlow,
 } from '../../client/composables';
-import { openPluginDebugWindow, reloadPluginSandbox } from '../../client/plugins';
+import {
+  canTogglePluginDevTools,
+  isPluginDevEligible,
+  reloadPluginSandbox,
+  togglePluginDevTools,
+  useUiPlugins,
+} from '../../client/plugins';
 import {
   copyTextToClipboard,
   doesPluginHavePendingApproval,
@@ -40,7 +46,6 @@ import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
 import EnableSwitch from './EnableSwitch.vue';
 import ItemIcon from './ItemIcon.vue';
-import PluginOverwriteDialog from './PluginOverwriteDialog.vue';
 import PluginPermissionDialog from './PluginPermissionDialog.vue';
 import './pluginsMenu.css';
 import './pluginsRow.css';
@@ -59,6 +64,7 @@ const plugins = usePlugins({ locale });
 const { state, remove, setEnabled, approvePendingPermissions, busyKey } = plugins;
 const { authorizePlugin } = useMcpAuthorization();
 const membership = useCodeMembership();
+const uiPlugins = useUiPlugins();
 
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
 const { open, menuStyle, toggleMenu, onMenuKeydown, restoreFocus, close } = useAnchoredMenu(menuRef);
@@ -92,26 +98,21 @@ const rowBusy = computed(() =>
   governanceBusy.value ||
   running.value,
 );
-const isLocalPathPlugin = computed(() =>
-  !managed.value &&
-  props.row.installedPlugin?.source === 'local-path' &&
-  Boolean(props.row.installedPlugin.originalSource),
-);
 const canManageUiRuntime = computed(() =>
   props.row.installedPlugin !== undefined &&
   !managed.value &&
-  !props.row.capabilityRequired,
+  !props.row.capabilityRequired &&
+  state.uiPluginsEnabled === true,
 );
-const canMenuReload = computed(() =>
-  canManageUiRuntime.value && state.uiPluginsEnabled === true,
-);
-const canOpenDebugWindow = computed(() => canManageUiRuntime.value && state.uiPluginsEnabled === true);
-const showInlineReload = computed(() =>
+const devEligible = computed(() =>
   canManageUiRuntime.value &&
-  state.uiPluginsEnabled === true &&
-  props.surface !== 'marketplace' &&
-  (isLocalPathPlugin.value || props.row.installedPlugin?.locallyModified === true),
+  isPluginDevEligible(props.row.installedPlugin, {
+    pluginDevMode: uiPlugins.pluginDevMode?.value === true,
+  }),
 );
+const canMenuReload = computed(() => devEligible.value);
+const canOpenDevTools = computed(() => devEligible.value && canTogglePluginDevTools());
+const showInlineReload = computed(() => devEligible.value && props.surface !== 'marketplace');
 const needsLocalProcessTrust = computed(() =>
   isPluginLocalProcessUntrusted(props.row.installedPlugin),
 );
@@ -196,10 +197,6 @@ const {
   stopProcessesConfirmOpen,
   stopProcessesConfirmCopy,
   finishStopProcessesConfirmation,
-  overwriteDialogOpen,
-  overwriteComparison,
-  confirmOverwrite,
-  cancelOverwrite,
   permissionProbePending,
   permissionDialog,
   openPermissionDialog,
@@ -220,12 +217,8 @@ const installPending = computed(() =>
   installBusy.value || running.value || creditProbePending.value || permissionProbePending.value,
 );
 const canUninstall = computed(() => props.row.installedPlugin !== undefined && !managed.value);
-const showViewDetailsItem = computed(() =>
-  props.surface === 'marketplace' ||
-  (props.surface === 'installed' && props.row.installedPlugin !== undefined),
-);
 const hasMenuItems = computed(() =>
-  showViewDetailsItem.value || Boolean(props.row.shareLink) || canUninstall.value,
+  Boolean(props.row.shareLink) || canUninstall.value,
 );
 const showMoreActions = computed(() =>
   hasMenuItems.value && !installPending.value,
@@ -240,12 +233,11 @@ const deleteDataOnRemove = ref(false);
 
 const permissionDialogConfirmLabel = computed(() => {
   if (permissionDialog.mode === 'install') {
-    if (
-      permissionDialog.overwriteWarning &&
-      !hasDeclaredPluginUiPermissions(permissionDialog.permissions) &&
-      permissionDialog.trustLevel !== 'local-process'
-    ) {
-      return t('settings.plugins.update');
+    const hasAccess =
+      hasDeclaredPluginUiPermissions(permissionDialog.permissions) ||
+      permissionDialog.trustLevel === 'local-process';
+    if (!hasAccess && (permissionDialog.overwriteWarning || permissionDialog.overwriteExistingVersion !== false)) {
+      return props.row.updateAvailable ? t('settings.plugins.update') : t('settings.plugins.install');
     }
     return t('settings.plugins.permissionConfirmAction');
   }
@@ -272,6 +264,7 @@ function openApprovePendingDialog(): void {
   if (installed === undefined) return;
   const initial = needsInitialApproval.value;
   openPermissionDialog(initial ? 'enable' : 'approve', {
+    version: installed.version,
     permissions: resolvePendingPermissionsForDialog(installed, initial),
     ui: initial ? installed.ui : undefined,
     trustLevel: needsLocalProcessTrust.value ? 'local-process' : 'sandbox',
@@ -310,11 +303,10 @@ async function requestReload(): Promise<void> {
   await reloadPluginSandbox(id);
 }
 
-async function requestOpenDebugWindow(): Promise<void> {
-  const id = props.row.installedPlugin?.id;
-  if (!id || rowBusy.value) return;
+async function requestOpenDevTools(): Promise<void> {
+  if (rowBusy.value) return;
   close();
-  await openPluginDebugWindow({ pluginId: id, pluginName: props.row.displayName });
+  await togglePluginDevTools();
 }
 
 function onSwitchChange(enabled: boolean): void {
@@ -322,6 +314,7 @@ function onSwitchChange(enabled: boolean): void {
   if (enabled && hasPendingPermissions.value && installed !== undefined) {
     const initial = needsInitialApproval.value;
     openPermissionDialog('enable', {
+      version: installed.version,
       permissions: resolvePendingPermissionsForDialog(installed, initial),
       ui: initial ? installed.ui : undefined,
       trustLevel: needsLocalProcessTrust.value ? 'local-process' : 'sandbox',
@@ -340,11 +333,6 @@ async function copyShareLink(): Promise<void> {
     return;
   }
   showActionRetryToast(t('plugins.shareLinkCopyFailed'), t('plugins.retry'), copyShareLink);
-}
-
-function viewDetails(): void {
-  close();
-  emit('details');
 }
 
 async function onToggle(enabled: boolean): Promise<void> {
@@ -604,10 +592,6 @@ async function removePlugin(): Promise<void> {
           @click.stop
           @keydown="onMenuKeydown"
         >
-          <MenuItem v-if="showViewDetailsItem" :disabled="rowBusy" @click="viewDetails">
-            <Icon name="info" size="sm" />
-            {{ t('plugins.viewDetails') }}
-          </MenuItem>
           <MenuItem
             v-if="row.shareLink"
             :disabled="rowBusy"
@@ -618,7 +602,7 @@ async function removePlugin(): Promise<void> {
             {{ t('plugins.copyShareLink') }}
           </MenuItem>
           <template v-if="canUninstall">
-            <MenuItem v-if="showViewDetailsItem || row.shareLink" separator />
+            <MenuItem v-if="row.shareLink" separator />
             <MenuItem
               v-if="canMenuReload"
               :disabled="rowBusy"
@@ -629,15 +613,15 @@ async function removePlugin(): Promise<void> {
               {{ t('settings.plugins.reloadPlugin') }}
             </MenuItem>
             <MenuItem
-              v-if="canOpenDebugWindow"
+              v-if="canOpenDevTools"
               :disabled="rowBusy"
-              data-testid="plugin-menu-debug-window"
-              @click="requestOpenDebugWindow"
+              data-testid="plugin-menu-devtools"
+              @click="requestOpenDevTools"
             >
               <Icon name="terminal" size="sm" />
-              {{ t('settings.plugins.openDebugWindow') }}
+              {{ t('settings.plugins.openDevTools') }}
             </MenuItem>
-            <MenuItem v-if="canMenuReload || canOpenDebugWindow" separator />
+            <MenuItem v-if="canMenuReload || canOpenDevTools" separator />
             <MenuItem danger :disabled="rowBusy" @click="requestRemove">
               <Icon name="trash" size="sm" />
               {{ t('plugins.uninstallPlugin') }}
@@ -653,7 +637,7 @@ async function removePlugin(): Promise<void> {
       :confirm-label="creditDialogCopy.action"
       variant="primary"
       size="sm"
-      panel-class="ext-dialog plugin-credit-dialog"
+      panel-class="ext-dialog"
       initial-focus="confirm"
       @update:open="(value) => { if (!value) cancelCreditGate(); }"
       @confirm="confirmCreditAction"
@@ -698,22 +682,20 @@ async function removePlugin(): Promise<void> {
     <PluginPermissionDialog
       :open="permissionDialog.open"
       :plugin-name="row.displayName"
+      :version="permissionDialog.version"
+      :description="permissionDialog.description"
+      :source="permissionDialog.source"
       :icon-url="row.iconUrl"
       :permissions="permissionDialog.permissions"
       :ui="permissionDialog.ui"
+      :extra="permissionDialog.extra"
       :trust-level="permissionDialog.trustLevel"
       :overwrite-warning="permissionDialog.overwriteWarning"
+      :overwrite-existing-version="permissionDialog.overwriteExistingVersion"
       :confirm-label="permissionDialogConfirmLabel"
       :loading="installBusy || governanceBusy"
       @confirm="confirmPermissionDialog"
       @cancel="closePermissionDialog"
-    />
-    <PluginOverwriteDialog
-      :open="overwriteDialogOpen"
-      :comparison="overwriteComparison"
-      :busy="installBusy || running"
-      @confirm="confirmOverwrite"
-      @cancel="cancelOverwrite"
     />
   </div>
 </template>
@@ -771,7 +753,6 @@ async function removePlugin(): Promise<void> {
   width: 26px;
   height: 26px;
   border-radius: var(--radius-sm);
-
   color: var(--color-success);
 }
 
@@ -800,41 +781,5 @@ async function removePlugin(): Promise<void> {
   display: inline-flex;
   border-radius: var(--radius-md);
   cursor: not-allowed;
-}
-
-</style>
-
-<style>
-.ui-dialog.plugin-credit-dialog {
-  width: min(360px, 100%);
-  border-radius: var(--radius-2xl);
-  box-shadow: var(--shadow-lg);
-}
-
-.plugin-credit-dialog .ui-dialog__head {
-  align-items: center;
-  gap: 8px;
-  padding: 16px 16px 0;
-}
-
-.plugin-credit-dialog .ui-dialog__close {
-  width: 24px;
-  height: 24px;
-  margin-top: 0;
-}
-
-.plugin-credit-dialog .ui-dialog__body {
-  padding: 12px 16px 0;
-}
-
-.plugin-credit-dialog .confirm-dialog__message {
-  font-size: var(--text-base);
-  line-height: 20px;
-  color: var(--color-text);
-}
-
-.plugin-credit-dialog .ui-dialog__foot {
-  gap: 8px;
-  padding: 16px;
 }
 </style>

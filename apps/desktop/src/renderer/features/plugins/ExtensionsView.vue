@@ -1,18 +1,22 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, PageTabs, RefreshIconButton } from '../../ui';
+import { Icon, PageTabs, RefreshIconButton } from '../../ui';
 import type { AppSkillEntry } from '../../core/api';
-import { doesPluginHavePendingApproval, isMacosDesktop } from '../../core/lib';
+import { doesPluginHavePendingApproval, hasDeclaredPluginUiPermissions, isMacosDesktop } from '../../core/lib';
 import {
   ensurePluginSandboxBooted,
   reloadPluginSandbox,
-  requestPluginPermissionApproval,
   useUiPlugins,
   type UiPluginMarketplacePageEntry,
 } from '../../client/plugins';
 import {
+  CUSTOM_INSTALL_ROW_ID,
+  classifyPluginFailure,
+  classifyPluginSourceType,
   mcpEntryKey,
+  trackExtensionManageCustomAddFinished,
+  trackExtensionManageOverwriteDialog,
   useMcpEntries,
   usePlugins,
   useSkills,
@@ -53,11 +57,14 @@ import SearchField from './SearchField.vue';
 import PluginsScopeMenu from './PluginsScopeMenu.vue';
 import McpEntryDialog from './mcp/McpEntryDialog.vue';
 import McpPanel from './mcp/McpPanel.vue';
-import AddPluginDialog from './AddPluginDialog.vue';
+import AddPluginDialog, { type CustomPluginConfirmRequest } from './AddPluginDialog.vue';
 import InstalledPlugins from './InstalledPlugins.vue';
 import PluginDetails from './PluginDetails.vue';
 import PluginMarketplace from './PluginMarketplace.vue';
+import PluginPermissionDialog from './PluginPermissionDialog.vue';
 import PluginSandboxStatusGate from './PluginSandboxStatusGate.vue';
+import { describeCustomPluginInstallError } from './pluginErrorMessage';
+import { extractExtraCapabilitiesFromPreview } from './pluginUiPermissions';
 import WebBridgeGuideDialog from './WebBridgeGuideDialog.vue';
 import SkillDetailsView from './skills/SkillDetailsView.vue';
 import SkillsPanel from './skills/SkillsPanel.vue';
@@ -130,6 +137,37 @@ onBeforeUnmount(() => {
 });
 
 const addPluginOpen = ref(false);
+const pendingCustomInstall = ref<CustomPluginConfirmRequest | null>(null);
+const customInstallBusy = computed(
+  () => state.busy[plugins.busyKey(CUSTOM_INSTALL_ROW_ID, 'install')] === true,
+);
+const customInstallError = computed(() =>
+  pendingCustomInstall.value === null
+    ? undefined
+    : describeCustomPluginInstallError(
+        state.rowErrors[CUSTOM_INSTALL_ROW_ID],
+        pendingCustomInstall.value.source,
+        t,
+      ),
+);
+const customConfirmExtra = computed(() =>
+  pendingCustomInstall.value === null
+    ? undefined
+    : extractExtraCapabilitiesFromPreview(
+        pendingCustomInstall.value.preview,
+        pendingCustomInstall.value.existing,
+      ),
+);
+const customConfirmLabel = computed(() => {
+  const req = pendingCustomInstall.value;
+  if (!req) return t('settings.plugins.permissionConfirmAction');
+  const hasAccess =
+    hasDeclaredPluginUiPermissions(req.permissions) || req.trustLevel === 'local-process';
+  if (!hasAccess && (req.overwriteWarning || req.overwriteExistingVersion !== false)) {
+    return t('settings.plugins.update');
+  }
+  return t('settings.plugins.permissionConfirmAction');
+});
 const { connectEventsIfNeeded } = useKimiConnection();
 
 const {
@@ -205,12 +243,10 @@ const activeCustomMarketplaceGroup = computed(() =>
 const {
   marketplacePages,
   pluginCrashErrors,
-  pendingRuntimePermissionRequest,
   dismissPluginCrashError,
 } = useUiPlugins();
 
 const customMarketplaceSlotEl = ref<HTMLElement | null>(null);
-const customMarketplaceApprovalPending = ref(false);
 
 const activeCustomMarketplacePage = computed<UiPluginMarketplacePageEntry | undefined>(() => {
   const group = activeCustomMarketplaceGroup.value;
@@ -239,16 +275,6 @@ const customMarketplaceNeedsApproval = computed(() => {
   return owner !== undefined && doesPluginHavePendingApproval(owner);
 });
 
-const isCustomMarketplacePermissionDialogOpen = computed(() => {
-  const pid =
-    activeCustomMarketplacePage.value?.pluginId ?? activeCustomMarketplaceGroup.value?.pluginId;
-  if (!pid) return false;
-  return (
-    customMarketplaceApprovalPending.value ||
-    pendingRuntimePermissionRequest.value?.pluginId === pid
-  );
-});
-
 const customMarketplaceReloadBusy = computed(() => {
   const pid = activeCustomMarketplacePage.value?.pluginId;
   if (!pid) return false;
@@ -262,18 +288,6 @@ const customMarketplaceCrashMessage = computed<string | null>(() => {
   if (!pid || customMarketplaceNeedsApproval.value) return null;
   return pluginCrashErrors[pid] ?? null;
 });
-
-async function onApproveCustomMarketplacePermissions(): Promise<void> {
-  const pid =
-    activeCustomMarketplacePage.value?.pluginId ?? activeCustomMarketplaceGroup.value?.pluginId;
-  if (!pid || customMarketplaceApprovalPending.value) return;
-  customMarketplaceApprovalPending.value = true;
-  try {
-    await requestPluginPermissionApproval(pid);
-  } finally {
-    customMarketplaceApprovalPending.value = false;
-  }
-}
 
 async function onReloadCustomMarketplacePlugin(): Promise<void> {
   const pid = activeCustomMarketplacePage.value?.pluginId;
@@ -451,20 +465,10 @@ const showCustomMarketplacePage = computed(
   () =>
     isCustomMarketplaceTab(topTab.value) &&
     hasCustomMarketplacePage.value &&
+    !customMarketplaceNeedsApproval.value &&
     selectedRow.value === undefined &&
     selectedSkill.value === undefined,
 );
-
-const showCustomMarketplacePendingBanner = computed(() => {
-  if (!isCustomMarketplaceTab(topTab.value) || showCustomMarketplacePage.value) {
-    return false;
-  }
-  if (selectedRow.value !== undefined || selectedSkill.value !== undefined) {
-    return false;
-  }
-  const owner = activeCustomMarketplaceOwnerPlugin.value;
-  return owner !== undefined && Boolean(owner.ui?.main) && doesPluginHavePendingApproval(owner);
-});
 
 watch(
   [active, activeCustomMarketplaceOwnerPlugin, activeCustomMarketplacePage],
@@ -518,6 +522,7 @@ const activeMarketplaceHostView = computed<{
 const hasOpenDialog = computed(
   () =>
     addPluginOpen.value ||
+    pendingCustomInstall.value !== null ||
     mcpDialogOpen.value ||
     webBridgeGuideOpen.value ||
     skillDeleteTarget.value !== undefined,
@@ -604,12 +609,59 @@ function onAddSelect(kind: 'plugin' | 'mcp'): void {
 }
 
 function onPluginAdded(name: string): void {
+  pendingCustomInstall.value = null;
   addPluginOpen.value = false;
   clearDetails();
   selectTopTab('installed');
   selectInstalledTab('plugins');
   resetInstalledSearch('plugins');
   showSuccessToast(t('plugins.installSucceeded', { name }));
+}
+
+function onRequestCustomInstallConfirm(payload: CustomPluginConfirmRequest): void {
+  state.rowErrors[CUSTOM_INSTALL_ROW_ID] = undefined;
+  if (payload.overwriteExistingVersion !== false) {
+    trackExtensionManageOverwriteDialog({ targetType: 'plugin', action: 'view' });
+  }
+  pendingCustomInstall.value = payload;
+}
+
+function onCancelCustomInstallConfirm(): void {
+  const req = pendingCustomInstall.value;
+  if (req?.overwriteExistingVersion !== false) {
+    trackExtensionManageOverwriteDialog({ targetType: 'plugin', action: 'cancel' });
+  }
+  pendingCustomInstall.value = null;
+}
+
+async function onConfirmCustomInstall(payload?: { trustLocalProcess: boolean }): Promise<void> {
+  const req = pendingCustomInstall.value;
+  if (!req || customInstallBusy.value) return;
+  if (req.overwriteExistingVersion !== false) {
+    trackExtensionManageOverwriteDialog({ targetType: 'plugin', action: 'confirm' });
+  }
+  const sourceType = classifyPluginSourceType(req.source);
+  const result = await plugins.installSource(req.source, {
+    overwrite: true,
+    ...(state.uiPluginsEnabled
+      ? {
+          grantPermissions: true,
+          trustLocalProcess:
+            req.trustLevel === 'local-process' ? payload?.trustLocalProcess === true : false,
+        }
+      : {}),
+  });
+  if (result.status === 'installed') {
+    trackExtensionManageCustomAddFinished({ objectType: 'plugin', sourceType, outcome: 'ok' });
+    onPluginAdded(result.displayName);
+    return;
+  }
+  trackExtensionManageCustomAddFinished({
+    objectType: 'plugin',
+    sourceType,
+    outcome: 'error',
+    attribution: classifyPluginFailure(plugins.lastErrorFor(CUSTOM_INSTALL_ROW_ID)),
+  });
 }
 
 async function onMcpSavedInView(mode: 'create' | 'update'): Promise<void> {
@@ -713,31 +765,6 @@ async function onMcpSavedInView(mode: 'create' | 'update'): Promise<void> {
             />
           </div>
 
-          <div
-            v-if="showCustomMarketplacePendingBanner"
-            class="ext-custom-marketplace-pending-banner"
-            role="status"
-            data-testid="custom-marketplace-pending-permissions-banner"
-          >
-            <Icon
-              name="shield-question"
-              size="sm"
-              class="ext-custom-marketplace-pending-banner__icon"
-            />
-            <span class="ext-custom-marketplace-pending-banner__text">
-              {{ t('plugins.customMarketplacePendingPermissionsBanner') }}
-            </span>
-            <Button
-              size="xs"
-              variant="primary"
-              :loading="customMarketplaceApprovalPending"
-              data-testid="custom-marketplace-pending-permissions-btn"
-              @click="onApproveCustomMarketplacePermissions"
-            >
-              {{ t('plugins.customMarketplaceApprovePermissionsAction') }}
-            </Button>
-          </div>
-
           <div v-if="!showCustomMarketplacePage" class="ext-toolbar">
             <SearchField
               v-model="activeDraft"
@@ -806,7 +833,6 @@ async function onMcpSavedInView(mode: 'create' | 'update'): Promise<void> {
       <div v-if="showCustomMarketplacePage" class="ext-custom-marketplace-body">
         <PluginSandboxStatusGate
           v-if="customMarketplaceCrashMessage"
-          mode="crash"
           :crash-message="customMarketplaceCrashMessage"
           :reload-busy="customMarketplaceReloadBusy"
           test-id-prefix="custom-marketplace"
@@ -815,22 +841,8 @@ async function onMcpSavedInView(mode: 'create' | 'update'): Promise<void> {
           @dismiss-crash="onDismissCustomMarketplaceCrash"
         />
 
-        <PluginSandboxStatusGate
-          v-if="customMarketplaceNeedsApproval"
-          mode="permission"
-          :plugin-name="
-            activeCustomMarketplaceOwnerPlugin?.displayName ||
-            activeCustomMarketplacePage?.title ||
-            ''
-          "
-          :approval-pending="customMarketplaceApprovalPending"
-          :dialog-open="isCustomMarketplacePermissionDialogOpen"
-          test-id-prefix="custom-marketplace"
-          @approve="onApproveCustomMarketplacePermissions"
-        />
-
         <iframe
-          v-else-if="activeCustomMarketplacePage && activeCustomMarketplacePage.resolvedUrl !== undefined"
+          v-if="activeCustomMarketplacePage && activeCustomMarketplacePage.resolvedUrl !== undefined"
           :key="`${activeCustomMarketplacePage.key}:${activeCustomMarketplacePage.bootNonce}`"
           class="ext-custom-marketplace-frame"
           :src="activeCustomMarketplacePage.resolvedUrl"
@@ -841,7 +853,7 @@ async function onMcpSavedInView(mode: 'create' | 'update'): Promise<void> {
         />
 
         <div
-          v-show="!customMarketplaceNeedsApproval && activeCustomMarketplacePage?.usesHostFrame === true"
+          v-show="activeCustomMarketplacePage?.usesHostFrame === true"
           ref="customMarketplaceSlotEl"
           class="ext-custom-marketplace-slot"
           data-testid="ext-custom-marketplace-slot"
@@ -931,8 +943,30 @@ async function onMcpSavedInView(mode: 'create' | 'update'): Promise<void> {
 
     <AddPluginDialog
       :open="addPluginOpen"
+      :suspended="pendingCustomInstall !== null"
       @close="addPluginOpen = false"
       @installed="onPluginAdded"
+      @confirm-install="onRequestCustomInstallConfirm"
+    />
+
+    <PluginPermissionDialog
+      :open="pendingCustomInstall !== null"
+      :plugin-name="pendingCustomInstall?.pluginDisplayName ?? ''"
+      :version="pendingCustomInstall?.version"
+      :description="pendingCustomInstall?.description"
+      :source="pendingCustomInstall?.source"
+      :icon-url="pendingCustomInstall?.iconUrl"
+      :permissions="pendingCustomInstall?.permissions"
+      :ui="pendingCustomInstall?.ui"
+      :extra="customConfirmExtra"
+      :trust-level="pendingCustomInstall?.trustLevel"
+      :overwrite-warning="pendingCustomInstall?.overwriteWarning ?? false"
+      :overwrite-existing-version="pendingCustomInstall?.overwriteExistingVersion ?? false"
+      :error-text="customInstallError"
+      :confirm-label="customConfirmLabel"
+      :loading="customInstallBusy"
+      @confirm="onConfirmCustomInstall"
+      @cancel="onCancelCustomInstallConfirm"
     />
 
     <McpEntryDialog
@@ -1100,29 +1134,6 @@ async function onMcpSavedInView(mode: 'create' | 'update'): Promise<void> {
   border: none;
   display: block;
   box-sizing: border-box;
-}
-
-.ext-custom-marketplace-pending-banner {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 8px 12px;
-  border-radius: var(--radius-lg);
-  background: var(--color-fill-1);
-  color: var(--color-text);
-  font-size: var(--text-sm);
-  line-height: 20px;
-}
-
-.ext-custom-marketplace-pending-banner__icon {
-  flex: none;
-  color: var(--color-text-muted);
-}
-
-.ext-custom-marketplace-pending-banner__text {
-  flex: 1;
-  min-width: 0;
-  color: var(--color-text-muted);
 }
 
 .ext-details__fixed {

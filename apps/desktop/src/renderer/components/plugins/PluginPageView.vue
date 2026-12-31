@@ -5,25 +5,24 @@ import { Icon, IconButton, RefreshIconButton } from '../../ui';
 import { PluginQuickActionsMenu, PluginSandboxStatusGate } from '../../features';
 import { usePlugins } from '../../client/composables';
 import {
+  isPluginDevEligible,
   reloadPluginSandbox,
   reportPluginSandboxCrash,
-  requestPluginPermissionApproval,
   useUiPlugins,
   type UiPluginPageEntry,
 } from '../../client/plugins';
 
-const emit = defineEmits<{
+defineEmits<{
   close: [];
 }>();
 
 const { t } = useI18n();
-const { state: shelfState, setEnabled, busyKey } = usePlugins();
+const { state: shelfState, busyKey } = usePlugins();
 const uiPlugins = useUiPlugins();
 const {
   pages,
   activePluginPageKey,
   pluginCrashErrors,
-  pendingRuntimePermissionRequest,
   dismissPluginCrashError,
 } = uiPlugins;
 
@@ -47,21 +46,17 @@ watch(
   () =>
     [
       activePage.value?.key ?? null,
-      activePage.value?.needsPermissionApproval === true,
       activePage.value?.usesHostFrame === true,
       activePage.value?.frameSrc === undefined,
     ] as const,
-  ([key, needsApproval, usesHostFrame], prev) => {
+  ([key, usesHostFrame], prev) => {
     const prevKey = prev?.[0] ?? null;
     if (prevKey !== null && prevKey !== key) {
       bindPageIframe(prevKey, null);
       uiPlugins.teardownPageFrame?.(prevKey);
     }
-    if (key !== null && !needsApproval && usesHostFrame) {
+    if (key !== null && usesHostFrame) {
       uiPlugins.ensurePageFrame?.(key);
-    } else if (key !== null && needsApproval) {
-      bindPageIframe(key, null);
-      uiPlugins.teardownPageFrame?.(key);
     }
   },
   { immediate: true },
@@ -81,13 +76,11 @@ const activePluginSummary = computed(() => {
   return shelfState.installed.find((p) => p.id === pid);
 });
 
-const canReloadPlugin = computed(() => Boolean(activePluginSummary.value));
-const approvalPending = ref(false);
-const isPermissionDialogOpenForActive = computed<boolean>(() => {
-  const pid = activePage.value?.pluginId;
-  if (!pid) return false;
-  return approvalPending.value || pendingRuntimePermissionRequest.value?.pluginId === pid;
-});
+const canReloadPlugin = computed(() =>
+  isPluginDevEligible(activePluginSummary.value, {
+    pluginDevMode: uiPlugins.pluginDevMode?.value === true,
+  }),
+);
 
 const reloadBusy = computed(() => {
   const pid = activePage.value?.pluginId;
@@ -97,32 +90,14 @@ const reloadBusy = computed(() => {
 
 const crashMessage = computed<string | null>(() => {
   const pid = activePage.value?.pluginId;
-  if (!pid || activePage.value?.needsPermissionApproval) return null;
+  if (!pid) return null;
   return pluginCrashErrors[pid] ?? null;
 });
-
-async function onApprovePermissions(): Promise<void> {
-  const pid = activePage.value?.pluginId;
-  if (!pid || approvalPending.value) return;
-  approvalPending.value = true;
-  try {
-    await requestPluginPermissionApproval(pid);
-  } finally {
-    approvalPending.value = false;
-  }
-}
 
 async function onReload(): Promise<void> {
   const pid = activePage.value?.pluginId;
   if (!pid || reloadBusy.value) return;
   await reloadPluginSandbox(pid);
-}
-
-async function onDisable(): Promise<void> {
-  const pid = activePage.value?.pluginId;
-  if (!pid) return;
-  await setEnabled(pid, false);
-  emit('close');
 }
 
 function onDismissCrash(): void {
@@ -162,7 +137,7 @@ defineExpose({ hostSlotEl, activePage });
     <header class="ppv-head" @contextmenu.prevent.stop="onHeaderContextMenu">
       <div class="ppv-actions">
         <RefreshIconButton
-          v-if="canReloadPlugin && !activePage?.needsPermissionApproval"
+          v-if="canReloadPlugin"
           size="sm"
           :label="t('settings.plugins.reloadPlugin')"
           :tooltip="t('settings.plugins.reloadPlugin')"
@@ -187,28 +162,16 @@ defineExpose({ hostSlotEl, activePage });
     <PluginQuickActionsMenu ref="pluginQuickMenuRef" :plugin-id="activePage?.pluginId" />
     <PluginSandboxStatusGate
       v-if="crashMessage"
-      mode="crash"
       :crash-message="crashMessage"
       :reload-busy="reloadBusy"
-      show-disable
       test-id-prefix="plugin-page"
       dismiss-test-id="plugin-crash-dismiss-btn"
       @reload="onReload"
-      @disable="onDisable"
       @dismiss-crash="onDismissCrash"
     />
     <div class="ppv-body">
-      <PluginSandboxStatusGate
-        v-if="activePage?.needsPermissionApproval"
-        mode="permission"
-        :plugin-name="activePluginSummary?.displayName || activePage.title"
-        :approval-pending="approvalPending"
-        :dialog-open="isPermissionDialogOpenForActive"
-        test-id-prefix="plugin-page"
-        @approve="onApprovePermissions"
-      />
       <iframe
-        v-else-if="activePage && activePage.resolvedUrl !== undefined"
+        v-if="activePage && activePage.resolvedUrl !== undefined"
         :key="`${activePage.key}:${activePage.bootNonce}`"
         class="ppv-frame"
         :src="activePage.resolvedUrl"
@@ -231,7 +194,6 @@ defineExpose({ hostSlotEl, activePage });
       />
       <div
         v-show="
-          activePage?.needsPermissionApproval !== true &&
           activePage?.usesHostFrame === true &&
           activePage?.frameSrc === undefined
         "
