@@ -36,9 +36,14 @@ test('reports tools that are gone or ended differently, however the summaries gr
 });
 
 test('keeps each action and outcome when a restart splits a mixed summary differently', () => {
-  const before = [tools('Edited 2 files +2 -1'), tools('Read 1 file, searched 2 patterns, updated todos, ran 1 command · 3 failed · 1 interrupted')];
-  const after = ['Ran 1 command, edited 2 files +2 -1 · 1 interrupted', 'Read 1 file, searched 2 patterns, updated todos · 3 failed'];
+  const edits = tools('Edited 2 files +2 -1');
+  const combined = 'Ran 1 command, edited 2 files +2 -1 · 1 interrupted';
+  const before = [edits, tools('Read 1 file, searched 2 patterns, updated todos, ran 1 command · 3 failed · 1 interrupted')];
+  const after = [combined, 'Read 1 file, searched 2 patterns, updated todos · 3 failed'];
   expect(problem(before, after.map(tools))).toBeUndefined();
+  const leading = [edits, tools('Updated todos, ran 1 command · 1 interrupted')];
+  expect(problem(leading, [tools(combined), tools('Updated todos')])).toBeUndefined();
+  expect(problem(leading, [tools(combined)])).toBeDefined();
   for (const [was, now] of [['2 patterns', '1 pattern'], [', updated todos', ''], ['updated todos', 'updated notes'], ['updated todos', 'updated todos, updated todos'], ['3 failed', '2 failed'], ['1 interrupted', '1 failed']] as const) {
     expect(problem(before, after.map(line => tools(line.replace(was, now)))), was).toBeDefined();
   }

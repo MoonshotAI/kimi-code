@@ -47,7 +47,7 @@ function countedTools(summaries: readonly string[]): string {
     }));
     // Only a counted summary can include plain actions such as “updated todos”.
     // A standalone card's entire label, including numbers and commas, identifies one call.
-    if (!clauses[0]?.counted || clauses.some(({ counted, text }) => !counted && !/^[a-z]+(?: [a-z]+)*$/i.test(text))) {
+    if (!clauses.some(({ counted }) => counted) || clauses.some(({ counted, text }) => !counted && !/^[a-z]+(?: [a-z]+)*$/i.test(text))) {
       add(summary, 1);
       continue;
     }
