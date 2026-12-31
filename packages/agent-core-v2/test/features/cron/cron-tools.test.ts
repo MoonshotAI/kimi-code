@@ -28,6 +28,10 @@ import {
 import { CronCreateTool } from '#/features/cron/tools/cron-create/cronCreateTool';
 import type { CronDeleteInput } from '#/features/cron/tools/cron-delete/cron-delete';
 import { CronDeleteTool } from '#/features/cron/tools/cron-delete/cronDeleteTool';
+import { SessionApprovalHistoryPermissionPolicyService } from '#/agent/permissionPolicy/policies/session-approval-history';
+import type { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
+import type { PermissionPolicyContext } from '#/agent/permissionPolicy/types';
+import { ToolAccesses } from '#/tool/toolContract';
 import type { CronListInput } from '#/features/cron/tools/cron-list/cron-list';
 import { CronListTool } from '#/features/cron/tools/cron-list/cronListTool';
 import { makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -481,7 +485,69 @@ describe('CronDeleteTool', () => {
       expect(harness.deleted).toEqual([]);
     },
   );
+
+  it('scopes a session approval to the exact cron job id', async () => {
+    const harness = createToolHarness();
+    const first = harness.store.add({ cron: '*/5 * * * *', prompt: 'a', recurring: true }, harness.now());
+    const second = harness.store.add({ cron: '*/5 * * * *', prompt: 'b', recurring: true }, harness.now());
+    const tool = new CronDeleteTool(harness.cron, scopeContext);
+
+    const firstPrep = await prepareNativeTool(tool, { id: first.id });
+    const secondPrep = await prepareNativeTool(tool, { id: second.id });
+    if (firstPrep?.type !== 'execute' || secondPrep?.type !== 'execute') {
+      throw new Error('expected executable preparations');
+    }
+    const firstRule = ruleOf(firstPrep.prepared);
+    const session = policyRecording([firstRule]);
+
+    expect(session.evaluate(preparedContext('CronDelete', firstPrep.prepared))).toMatchObject({ kind: 'approve' });
+    expect(session.evaluate(preparedContext('CronDelete', secondPrep.prepared))).toBeUndefined();
+  });
+
+  it('honors a session approval for an identical CronCreate call only', async () => {
+    const harness = createToolHarness();
+    const tool = new CronCreateTool(harness.cron, scopeContext);
+
+    const prep = await prepareNativeTool(tool, { cron: '*/5 * * * *', prompt: 'ping', recurring: true });
+    const other = await prepareNativeTool(tool, { cron: '0 9 * * *', prompt: 'ping', recurring: true });
+    if (prep?.type !== 'execute' || other?.type !== 'execute') {
+      throw new Error('expected executable preparations');
+    }
+    const session = policyRecording([ruleOf(prep.prepared)]);
+
+    expect(session.evaluate(preparedContext('CronCreate', prep.prepared))).toMatchObject({ kind: 'approve' });
+    expect(session.evaluate(preparedContext('CronCreate', other.prepared))).toBeUndefined();
+  });
 });
+
+function policyRecording(patterns: readonly string[]): SessionApprovalHistoryPermissionPolicyService {
+  return new SessionApprovalHistoryPermissionPolicyService({
+    _serviceBrand: undefined,
+    rules: [],
+    sessionApprovalRulePatterns: patterns,
+    addRules: () => Promise.resolve(),
+    recordApprovalResult: () => {},
+  } satisfies IAgentPermissionRulesService);
+}
+
+function ruleOf(prepared: { readonly approvalRule?: string }): string {
+  if (prepared.approvalRule === undefined) throw new Error('expected an approval rule');
+  return prepared.approvalRule;
+}
+
+function preparedContext(
+  toolName: string,
+  prepared: Pick<PermissionPolicyContext['execution'], 'matchesRule'> & { readonly approvalRule?: string },
+): PermissionPolicyContext {
+  return {
+    origin: 'loop',
+    turnId: 0,
+    signal: new AbortController().signal,
+    args: {},
+    toolCall: { type: 'function', id: 'call_1', name: toolName, arguments: '{}' },
+    execution: { accesses: ToolAccesses.none(), approvalRule: ruleOf(prepared), matchesRule: prepared.matchesRule },
+  };
+}
 
 describe('CronListTool', () => {
   it('renders the empty case with a zero header and no separator', async () => {
