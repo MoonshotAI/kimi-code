@@ -211,14 +211,30 @@ async function boot(
   for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
   Object.assign(clientApiMock, api);
 
-  const [{ startKimiClient }, { warningsStore }, stores, hooks] = await Promise.all([
+  const [{ startKimiClient }, { warningsStore }] = await Promise.all([
     import('../../../src/renderer/client/client/startKimiClient'),
     import('../../../src/renderer/client/stores/warnings'),
-    import('../../../src/renderer/client/stores'),
-    import('../../../src/renderer/client/composables'),
   ]);
   assertCurrent();
   startKimiClient();
+  const stores = {
+    ...(await import('../../../src/renderer/client/stores/sessionRuntime')),
+    ...(await import('../../../src/renderer/client/stores/sessionShell')),
+  };
+  const hooks = {
+    ...(await import('../../../src/renderer/client/composables/useConversationStatus')),
+    ...(await import('../../../src/renderer/client/composables/useConversationViews')),
+    ...(await import('../../../src/renderer/client/composables/useMainTranscript')),
+    ...(await import('../../../src/renderer/client/composables/useModelSwitching')),
+    ...(await import('../../../src/renderer/client/composables/usePromptPipeline')),
+    ...(await import('../../../src/renderer/client/composables/usePromptPrediction')),
+    ...(await import('../../../src/renderer/client/composables/useQueuedPrompts')),
+    ...(await import('../../../src/renderer/client/composables/useSessionActivity')),
+    ...(await import('../../../src/renderer/client/composables/useSessionModes')),
+    ...(await import('../../../src/renderer/client/composables/useSessionSelection')),
+    ...(await import('../../../src/renderer/client/composables/useWorkspaceBoot')),
+  };
+  assertCurrent();
   const workspaceBoot = hooks.useWorkspaceBoot();
   cancelActiveBoot = () => workspaceBoot.cancel();
   await workspaceBoot.load();
