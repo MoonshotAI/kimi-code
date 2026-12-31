@@ -949,7 +949,6 @@ class LoopActor implements Loop {
       const ack = this.mailbox.steer(promptIds);
       if ((ack.messages?.length ?? 0) > 0) {
         this.releaseIntake();
-        if (this.turn?.machine.state.phase === 'requesting') this.abortRequest();
       }
       return ack;
     });
