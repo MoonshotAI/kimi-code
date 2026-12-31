@@ -143,6 +143,35 @@ test('joining overlapping pages keeps each line paired with its own foreground',
   expect(entries.map(({ text }) => text)).toEqual(['Earlier?', 'Ready.\nMore.', 'Later?', 'Ready.']);
 });
 
+test('keeps parentheses and separators inside an Agent description', () => {
+  const shown = (line: string) => ({ entries: shownEntries(screenOf([line], [line]), () => false), whole: true });
+  const live = shown(' ● Coder Agent Completed (Review (API · v2) (0)) · k3.1-pro · high · 0 tools · 0s · 10k tok');
+  expect(reopenedProblem(live, shown(' ● Used Agent (Review (API · v2) (0))'))).toBeUndefined();
+  expect(reopenedProblem(live, shown(' ● Used Agent (Review (CLI · v2) (0))'))).toBeDefined();
+  expect(reopenedProblem(live, shown(' ● Used Agent (Review (API · v2) (1))'))).toBeDefined();
+});
+
+test('only shortens the terminal placeholder on a prompt that included an image', () => {
+  const question = 'Describe it.';
+  const placeholder = '[image #1 (16×12)]';
+  const view = { system: '', stream: true, tools: [], messages: [
+    { role: 'user' as const, text: question, calls: [], parts: [{ type: 'text' as const, text: question }, { type: 'image' as const, url: 'test' }] },
+  ] };
+  const shown = (line: string, attached = false) => ({
+    entries: shownEntries(screenOf([line], [line]), () => false, attached ? [{ userTextsSinceReply: [question], step: say('Done.'), view }] : []),
+    whole: true,
+  });
+  const pasted = shown(` ❯ ${question} ${placeholder}`, true);
+  expect(reopenedProblem(pasted, shown(` ❯ ${question} [image]`, true))).toBeUndefined();
+  expect(reopenedProblem(pasted, shown(` ❯ ${question}`, true))).toBeDefined();
+  expect(reopenedProblem(shown(` ❯ ${question} ${placeholder}`), shown(` ❯ ${question} [image]`))).toBeDefined();
+  expect(reopenedProblem(shown(` ● ${question} ${placeholder}`, true), shown(` ● ${question} [image]`, true))).toBeDefined();
+  for (const mark of ['❯', '●']) {
+    expect(reopenedProblem(shown(` ${mark} Show [image unavailable] instead.`), shown(` ${mark} Show instead.`))).toBeDefined();
+    expect(reopenedProblem(shown(` ${mark} Other ${placeholder}`, true), shown(` ${mark} Other [image]`, true))).toBeDefined();
+  }
+});
+
 test('digits in standalone cards identify calls and never count them', () => {
   const shown = (rows: string[]) => ({ entries: shownEntries(screenOf(rows, rows), () => false), whole: true });
   const live = shown([' ● Coder Agent Completed (Review 0) · k3.1-pro · high · 0 tools · 0s · 10k tok', ' ● Coder Agent Completed (Review 1) · k3.1-pro · high · 0 tools · 0s · 10k tok']);

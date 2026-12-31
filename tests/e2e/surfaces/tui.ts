@@ -352,8 +352,8 @@ const SESSION_TABS_HINT = 'Tab switch';
 /** The terminal UI shows only the latest turns of a conversation it resumes. */
 const TURNS_SHOWN_AFTER_RESUME = 10;
 const SENT_PICTURE = /\s*\[image\]$/;
-const PICTURE_MARK = /\s*\[image[^\]]*\]/g;
-const AGENT_CARD = /^(?:Used Agent|(?:.* )?(?:Sub)?Agent \w+|.*\bagent started in background) \((?:.* · )?([^()]*)\)/;
+const AGENT_CARD = /^(?:Used Agent|(?:.* )?(?:Sub)?Agent \w+) \((.*)\)(?: · |$)/;
+const BACKGROUND_AGENT_CARD = /^.*\bagent started in background \((?:[^·()]+ · ){0,2}(.*)\)$/;
 const SESSION_TAB_COUNT = 3;
 const SESSION_PICKER_CANCEL = 'Esc cancel';
 const SESSION_SEARCH = 'Search: ';
@@ -1921,8 +1921,20 @@ function finishedAgents(title: string, rows: readonly string[], index: number): 
 
 const REPLY_BOUNDARIES = [...TRANSCRIPT_NOTES, ...PLAN_NOTICES, SESSION_RESUMED, TURN_COMPLETED, '◦ '];
 
+type TranscriptRequest = Pick<ModelRequest, 'step' | 'userTextsSinceReply'> & Partial<Pick<ModelRequest, 'view'>>;
+
+// Reloading drops the clipboard number and dimensions, but keeps the image marker.
+function shownPrompt(line: string, requests: readonly TranscriptRequest[]): string {
+  const at = line.lastIndexOf(' [image #');
+  if (at < 0 || !IMAGE_PLACEHOLDER.test(line.slice(at + 1))) return line;
+  const prompt = line.slice(0, at);
+  const attached = requests.some(({ view }) => view?.messages.some(({ role, parts }) =>
+    role === 'user' && parts[0]?.type === 'text' && parts[0].text.trimEnd() === prompt && parts.some(part => part.type === 'image')));
+  return attached ? `${prompt} [image]` : line;
+}
+
 /** Leaves out the notices and the cards that the terminal UI words differently after a restart. */
-export function shownEntries(screen: Screen, said: Said, requests: readonly Pick<ModelRequest, 'step' | 'userTextsSinceReply'>[] = [], stoppedBeforeRequest: readonly boolean[] = []): ShownEntry[] {
+export function shownEntries(screen: Screen, said: Said, requests: readonly TranscriptRequest[] = [], stoppedBeforeRequest: readonly boolean[] = []): ShownEntry[] {
   const markers = screen.transcript.filter((row) => row.trim() === TURN_STOPPED).length;
   let stop = 0;
   const thought = saidIn(requests.flatMap(({ step }) => step?.kind === 'reply' ? step.parts.flatMap((part) => part.type === 'think' ? [part.text] : []) : []));
@@ -1964,7 +1976,7 @@ export function shownEntries(screen: Screen, said: Said, requests: readonly Pick
       open = undefined;
       continue;
     }
-    const agent = mark === undefined ? undefined : AGENT_CARD.exec(line)?.[1];
+    const agent = mark === undefined ? undefined : (AGENT_CARD.exec(line) ?? BACKGROUND_AGENT_CARD.exec(line))?.[1];
     const tools = agent !== undefined ? `Agent (${agent})` : mark === SHELL_MARK ? line : GROUP_SUMMARY.test(line) || (mark === DONE_MARK && TOOL_CARD.test(line)) ? toolsUsed(line) : undefined;
     // The terminal also indents status messages. Use the foreground only as
     // evidence for extra text. A known continuation can change style freely.
@@ -1981,7 +1993,7 @@ export function shownEntries(screen: Screen, said: Said, requests: readonly Pick
     if (tools === '') continue;
     if (tools !== undefined) entries.push({ from: 'tools', text: tools });
     else if (mark === USER_MARK || mark === DONE_MARK) {
-      open = { from: mark === USER_MARK ? 'user' : 'model', text: line.replaceAll(PICTURE_MARK, '') };
+      open = mark === USER_MARK ? { from: 'user', text: shownPrompt(line, requests) } : { from: 'model', text: line };
       entries.push(open);
     }
   }
