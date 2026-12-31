@@ -10,7 +10,7 @@ import {
   estimateTextTokens as estimateTokens,
 } from '@moonshot-ai/core/llm/context-usage';
 import { grandTotal } from '@moonshot-ai/core/llm/usage';
-import { buildImageCompressionCaption } from '#/agent/media/image-compress';
+import { buildImageCompressionCaption } from '#/features/media/image-compress';
 import {
   buildContextCompactionShape,
   COMPACT_USER_MESSAGE_HEAD_TOKENS,

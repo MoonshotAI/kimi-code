@@ -69,8 +69,10 @@ When the agent wants to run a command, change a file, or do something else with 
 
 - **Approve**: select with the arrow keys and press `Enter`, or press `1` / `2` / `3` to choose directly
 - **Reject**: `Esc`, `Ctrl+C`, or `Ctrl+D`
-- **Approve for this session**: auto-approves the same kind of call for the rest of the session
+- **Approve for this session** applies the same permission to matching calls from this agent for the rest of the session, including requests already waiting for approval.
 - **Permanent rules**: add allow / deny entries in [Configuration files](../configuration/config-files.md#permission)
+
+For Bash, the full command must match exactly. Two commands can have the same preview and still require separate approvals. **Approve once** applies only to the current request. Each new plan still needs your confirmation.
 
 Approvals are not triggered for regular tool calls in Ask When Needed mode, for file edits inside a Git repository in Always Ask mode (except on Windows), or for writes to plan files in Plan mode.
 

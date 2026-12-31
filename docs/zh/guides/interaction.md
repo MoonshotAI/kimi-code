@@ -69,8 +69,10 @@ Agent 要执行命令、修改文件或进行其他有副作用的操作时，TU
 
 - **确认**：方向键选择后 `Enter`，或按 `1`/`2`/`3` 数字键直接选择
 - **拒绝**：`Esc`、`Ctrl+C`、`Ctrl+D`
-- **会话内放行**：选“Approve for this session”，本次会话内同类调用不再询问
+- 选 **“本次会话内批准”**（Approve for this session）后，同一智能体在本次会话中符合该规则的调用都会获批，包括已经在等待审批的请求。
 - **永久规则**：在[配置文件](../configuration/config-files.md#permission)预置 allow / deny 规则
+
+Bash 会按完整命令精确匹配。即使预览文字相同，不同命令也需要分别审批。选“批准一次”只会放行当前请求。每份新计划仍然需要你确认。
 
 以下操作不触发审批：“Ask When Needed”模式下的普通工具调用、Always Ask 模式下在 Git 仓库里修改文件（Windows 除外）、计划模式下对计划文件的写入。
 

@@ -24,7 +24,7 @@
 #   hooks                    src/features/externalHooks/configSection.ts
 #   hosts                    src/app/hostsConfig/configSection.ts
 #   identity                 src/app/agentIdentity/configSection.ts
-#   image                    src/agent/media/configSection.ts
+#   image                    src/features/media/configSection.ts
 #   loopControl              src/agent/loop/configSection.ts
 #   mcp                      src/features/mcp/app/mcpConfig/configSection.ts
 #   mergeAllAvailableSkills  src/features/skill/catalog/configSection.ts
@@ -235,7 +235,7 @@ extra_skill_dirs = []
 
 # ##########################################################################
 # image
-#   owner: src/agent/media/configSection.ts
+#   owner: src/features/media/configSection.ts
 #   scope: core
 #   hooks: stripEnv
 #   env:

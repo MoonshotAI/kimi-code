@@ -667,6 +667,25 @@ describe("session runtime (adapts one SDK session for subscribed Webviews)", () 
     await expect(pending).resolves.toStrictEqual(expected);
   });
 
+  it("withdraws a resolved approval from the Webview and ignores a late answer", async () => {
+    const { runtime, sdk, broadcasts } = createRuntime();
+    const withdrawal = new AbortController();
+    const pending = sdk.requestApproval({
+      toolCallId: "tool-1",
+      toolName: "Bash",
+      action: "Run command",
+      display: { kind: "command", command: "pnpm test" },
+      signal: withdrawal.signal,
+    });
+    const { payload: { id } } = streamData(broadcasts).at(-1) as { payload: { id: string } };
+    const answer = { decision: "approved", scope: "session" };
+    withdrawal.abort(answer);
+
+    expect(streamData(broadcasts).at(-1)).toMatchObject({ type: "ApprovalWithdrawn", payload: { id } });
+    expect(runtime.respondApproval(id, "reject")).toBe(false);
+    await expect(pending).resolves.toEqual(answer);
+  });
+
   it("forwards SDK approval requests to the Webview in legacy yolo mode", async () => {
     const { runtime, sdk, broadcasts } = createRuntime({ yolo: true, afk: false });
     const pending = sdk.requestApproval({

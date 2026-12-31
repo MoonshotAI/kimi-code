@@ -13,17 +13,17 @@ import {
 import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import { textExtensionForMime } from '#/_base/utils/fileMeta';
 
-import { gateImageFormatParts } from '#/agent/media/image-compress';
-import { sniffMediaFromMagic } from '#/agent/media/file-type';
+import { gateImageFormatParts } from '#/features/media/image-compress';
+import { sniffMediaFromMagic } from '#/features/media/file-type';
 import {
   buildUnsupportedImageNotice,
   isModelAcceptedImageMime,
   parseImageDataUrl,
   resolveEffectiveImageMime,
   decodeBase64Prefix,
-} from '#/agent/media/image-format-policy';
-import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
-import { buildDaemonFileUrl, mediaExtensionForMime } from '#/agent/media/mediaRef';
+} from '#/features/media/image-format-policy';
+import type { ISessionMediaStore } from '#/features/media/sessionMediaStore';
+import { buildDaemonFileUrl, mediaExtensionForMime } from '#/features/media/mediaRef';
 import type { MCPContentBlock, MCPToolResult } from '#/mcpCore/types';
 
 export interface McpOutputOptions {

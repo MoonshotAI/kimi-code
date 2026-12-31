@@ -51,8 +51,8 @@ import {
   SENSITIVE_FILE_GUARD_ENV,
 } from '#/agent/permissionRules/configSection';
 import type { PermissionConfig } from '#/agent/permissionRules/permissionConfig';
-import { IMAGE_SECTION } from '#/agent/media/configSection';
-import type { ImageConfig } from '#/agent/media/imageConfig';
+import { IMAGE_SECTION } from '#/features/media/configSection';
+import type { ImageConfig } from '#/features/media/imageConfig';
 import { TOOLS_DISABLED_ENV, TOOLS_SECTION, type ToolsConfig } from '#/agent/toolPolicy/configSection';
 import { READ_SECTION } from '#/agent/tools/os/read/configSection';
 import {

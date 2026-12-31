@@ -73,6 +73,12 @@ export interface KimiPluginSessionCardDeclaration {
   readonly collapsed?: boolean;
 }
 
+export interface KimiPluginSelectionActionDeclaration {
+  readonly id: string;
+  readonly title: string | Readonly<Record<string, string>>;
+  readonly icon?: string;
+}
+
 export interface KimiPluginMarketplaceDeclaration {
   readonly id: string;
   readonly title: string;
@@ -122,6 +128,7 @@ export interface KimiPluginManifest {
   readonly pages?: readonly KimiPluginPageDeclaration[];
   readonly panels?: readonly KimiPluginPanelDeclaration[];
   readonly sessionCards?: readonly KimiPluginSessionCardDeclaration[];
+  readonly selectionActions?: readonly KimiPluginSelectionActionDeclaration[];
   readonly marketplaces?: readonly KimiPluginMarketplaceDeclaration[];
   readonly settings?: readonly KimiPluginSettingDeclaration[];
   readonly permissions?: KimiPluginPermissionsDeclaration;
@@ -135,6 +142,8 @@ export interface KimiPluginManifest {
   readonly mcpServers?: Record<string, Record<string, unknown>>;
   readonly hooks?: readonly KimiPluginHookDeclaration[];
 }
+
+export type PluginManifest = KimiPluginManifest;
 
 export interface KimiPluginEnvironment {
   readonly pluginId: string;
@@ -166,9 +175,31 @@ export interface PluginOpenBrowserOptions {
   readonly activate?: boolean;
   readonly muted?: boolean;
   readonly requestAudio?: boolean;
+  readonly timeoutMs?: number;
 }
 
 export type KimiPluginOpenBrowserOptions = PluginOpenBrowserOptions;
+
+export interface KimiPluginToastOptions {
+  readonly variant?: 'info' | 'success' | 'error';
+}
+
+export interface PluginSelectionActionPayload {
+  readonly actionId: string;
+  readonly text: string;
+  readonly markdown: string;
+  readonly surface: 'chat' | 'file' | 'diff' | 'terminal' | (string & {});
+  readonly source?: string;
+  readonly sessionId?: string;
+  readonly workspaceId?: string;
+}
+
+export type KimiPluginSelectionActionPayload = PluginSelectionActionPayload;
+
+export interface KimiPluginSelectionActionRegistration {
+  readonly id: string;
+  run(payload: PluginSelectionActionPayload): void | Promise<void>;
+}
 
 export type KimiPluginMountCleanup =
   | void
@@ -229,11 +260,25 @@ export interface KimiPluginSessionCardData {
   }>;
 }
 
-export interface KimiPluginSessionCardHandle extends KimiPluginDisposable {
+export interface SessionCardHeaderAction {
+  readonly id: string;
+  readonly icon: string;
+  readonly title: string;
+  readonly disabled?: boolean;
+  readonly loading?: boolean;
+  readonly onClick?: () => void | Promise<void>;
+}
+
+export type KimiPluginSessionCardHeaderAction = SessionCardHeaderAction;
+
+export interface SessionCardController extends KimiPluginDisposable {
   setSummary(text: string, tone?: KimiPluginTone): void;
+  setActions(actions: readonly SessionCardHeaderAction[]): Promise<void>;
   setTitle(title: KimiPluginTitleSpec): Promise<void>;
   update(data: KimiPluginSessionCardData | null): void;
 }
+
+export type KimiPluginSessionCardHandle = SessionCardController;
 
 export interface KimiPluginSessionCardRegistration {
   readonly id: string;
@@ -242,7 +287,8 @@ export interface KimiPluginSessionCardRegistration {
   readonly collapsed?: boolean;
   readonly url?: string;
   readonly html?: string;
-  mount?(el: HTMLElement, card: KimiPluginSessionCardHandle): KimiPluginMountCleanup;
+  readonly actions?: readonly SessionCardHeaderAction[];
+  mount?(el: HTMLElement, card: SessionCardController): KimiPluginMountCleanup;
 }
 
 export interface KimiPluginWorkspaceSummary {
@@ -272,13 +318,18 @@ export interface KimiPluginSessionDetail extends KimiPluginSessionSummary {
 }
 
 export interface KimiPluginSessionTurn {
-  readonly id?: string;
+  readonly turn_id: string;
   readonly ordinal?: number;
   readonly kind?: string;
   readonly status?: string;
   readonly outcome?: string;
   readonly prompt_ids?: readonly string[];
+  readonly started_at?: string;
+  readonly ended_at?: string;
+  readonly duration_ms?: number;
+  readonly steps?: ReadonlyArray<Record<string, unknown>>;
   readonly items?: ReadonlyArray<{
+    readonly item_id?: string;
     readonly type: string;
     readonly text?: string;
     readonly prompt_ids?: readonly string[];
@@ -529,6 +580,7 @@ export interface KimiPluginContext {
         readonly path: string;
         readonly isDirectory: boolean;
         readonly size?: number;
+        readonly updatedAt?: string;
       }>
     >;
     delete(
@@ -593,6 +645,10 @@ export interface KimiPluginContext {
     ): Promise<TResult>;
   };
   readonly ui: {
+    toast(message: string, options?: KimiPluginToastOptions): Promise<void>;
+    registerSelectionAction(
+      definition: KimiPluginSelectionActionRegistration,
+    ): KimiPluginHybridDisposable;
     pickFile(options?: { readonly accept?: string }): Promise<KimiPluginPickedFile | null>;
     saveFile(options: {
       readonly fileName: string;
@@ -617,9 +673,13 @@ export interface KimiPluginContext {
     ): KimiPluginViewHandle;
     openPanel(id: string, params?: unknown): Promise<void>;
     closePanel(id?: string): Promise<void>;
+    readonly sessionCard: {
+      setActions(actions: readonly SessionCardHeaderAction[]): Promise<void>;
+      setActions(cardId: string, actions: readonly SessionCardHeaderAction[]): Promise<void>;
+    };
     registerSessionCard(
       definition: KimiPluginSessionCardRegistration,
-    ): KimiPluginSessionCardHandle;
+    ): SessionCardController;
   };
   readonly session: {
     getCurrent(): Promise<KimiPluginSessionDetail | null>;
@@ -685,7 +745,7 @@ export interface KimiPluginContext {
     listInteractions(
       sessionIdOrOptions?: string | { readonly sessionId?: string },
     ): Promise<{
-      readonly sessionId: string;
+      readonly sessionId: string | null;
       readonly approvals: KimiPluginPendingApproval[];
       readonly questions: KimiPluginPendingQuestion[];
     }>;
@@ -847,14 +907,21 @@ type LocalKimiPluginContext = KimiPluginContext;
 type LocalKimiPluginManifest = KimiPluginManifest;
 type LocalKimiPluginPickedFile = KimiPluginPickedFile;
 type LocalPluginOpenBrowserOptions = PluginOpenBrowserOptions;
+type LocalPluginSelectionActionPayload = PluginSelectionActionPayload;
+type LocalSessionCardHeaderAction = SessionCardHeaderAction;
+type LocalSessionCardController = SessionCardController;
 type LocalKimiPluginBackendContext = KimiPluginBackendContext;
 type LocalKimiPluginActivate = KimiPluginActivate;
 
 declare global {
   interface KimiPluginContext extends LocalKimiPluginContext {}
   interface KimiPluginManifest extends LocalKimiPluginManifest {}
+  interface PluginManifest extends LocalKimiPluginManifest {}
   interface KimiPluginPickedFile extends LocalKimiPluginPickedFile {}
   interface PluginOpenBrowserOptions extends LocalPluginOpenBrowserOptions {}
+  interface PluginSelectionActionPayload extends LocalPluginSelectionActionPayload {}
+  interface SessionCardHeaderAction extends LocalSessionCardHeaderAction {}
+  interface SessionCardController extends LocalSessionCardController {}
   interface KimiPluginBackendContext extends LocalKimiPluginBackendContext {}
   type KimiPluginActivateFn = LocalKimiPluginActivate;
 }

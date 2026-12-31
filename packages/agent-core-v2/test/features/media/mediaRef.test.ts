@@ -13,7 +13,7 @@ import {
   matchSingleMediaPathTag,
   mediaKindOfPart,
   parseDaemonFileUrl,
-} from '#/agent/media/mediaRef';
+} from '#/features/media/mediaRef';
 
 describe('media kind classification', () => {
   it('classifies content parts by their type', () => {
@@ -131,7 +131,7 @@ describe('media path tags', () => {
   });
 
   it('builds open labels and closed name and path tags', async () => {
-    const { buildMediaOpenTag, buildMediaTag } = await import('#/agent/media/mediaRef');
+    const { buildMediaOpenTag, buildMediaTag } = await import('#/features/media/mediaRef');
     expect(buildMediaTag('image', {})).toBeUndefined();
     expect(buildMediaOpenTag('image', { name: 'paste-1.png' })).toBe('<image name="paste-1.png">');
     expect(buildMediaOpenTag('image', { path: '/s/media/f_1.png' })).toBe('<image path="/s/media/f_1.png">');
