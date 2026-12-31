@@ -99,7 +99,7 @@ const items = computed<{ key: MobileTabKey; icon: string; label: string }[]>(() 
 }
 .mtb--vertical .mtb-btn {
   flex: none;
-  width: 54px;
+  width: min(54px, calc(100% - 4px));
   min-height: 56px;
   margin: 0 auto;
   padding: var(--space-1-5) 0;

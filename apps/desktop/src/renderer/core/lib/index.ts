@@ -29,6 +29,7 @@ export * from './log';
 export * from './managedWorkspace';
 export * from './mergeWorkspaces';
 export * from './mediaMime';
+export * from './mobileDevice';
 export * from './modelDisplay';
 export * from './modelThinking';
 export * from './modelSwitchConfirm';

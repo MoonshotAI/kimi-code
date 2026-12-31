@@ -662,6 +662,7 @@ describe('load() deep links', () => {
 
 describe('session admin on mobile devices', () => {
   const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+  const PURA_X_MAX_UA = 'Mozilla/5.0 (Phone; OpenHarmony 7.0; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36 ArkWeb/7.0.0.111 Mobile HuaweiBrowser/6.1.8.301';
   const IPAD_UA = 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
 
   function stubDevice(userAgent: string, maxTouchPoints: number): void {
@@ -724,6 +725,28 @@ describe('session admin on mobile devices', () => {
 
   it('still opens /admin/sessions via deep link on an iPad', async () => {
     stubDevice(IPAD_UA, 5);
+    const { url, ws } = createState({
+      initialPath: '/admin/sessions',
+      sessions: [pooledSession('s1'), pooledSession('s2')],
+    });
+
+    await ws.load();
+
+    expect(sessionShellStore().mainView).toBe('sessionAdmin');
+    expect(url.path()).toBe('/admin/sessions');
+    expect(url.added()).toBe(0);
+  });
+
+  it('opens /admin/sessions and selects the initial session on an unfolded Pura X Max in PC layout', async () => {
+    stubDevice(PURA_X_MAX_UA, 5);
+    vi.stubGlobal('screen', { width: 861, height: 609 });
+    vi.stubGlobal('matchMedia', () => ({
+      matches: true,
+      addEventListener() {},
+      removeEventListener() {},
+      addListener() {},
+      removeListener() {},
+    }));
     const { url, ws } = createState({
       initialPath: '/admin/sessions',
       sessions: [pooledSession('s1'), pooledSession('s2')],

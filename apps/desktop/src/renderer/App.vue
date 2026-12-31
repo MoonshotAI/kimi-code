@@ -1680,6 +1680,28 @@ function handleSelectSession(selection: {
 const mobileChatVisible = ref(false);
 const mobileAppShellRef = ref<InstanceType<typeof MobileAppShell> | null>(null);
 
+watch(isMobile, (mobile) => {
+  if (mobile) {
+    showSettings.value = false;
+    if (activePluginPageKey.value !== null) closePluginPage();
+    if (mainView.value !== 'chat') sessionShellStore().mainView = 'chat';
+    return;
+  }
+  showMobileSettings.value = false;
+  const url = new URL(window.location.href);
+  if (url.searchParams.has('mView') || url.searchParams.has('mId') || url.searchParams.has('mTab')) {
+    url.searchParams.delete('mView');
+    url.searchParams.delete('mId');
+    url.searchParams.delete('mTab');
+    const search = url.searchParams.toString();
+    window.history.replaceState(
+      window.history.state,
+      '',
+      url.pathname + (search ? `?${search}` : '') + url.hash,
+    );
+  }
+});
+
 function handleMobileSelectSession(sessionId: string): void {
   handleSelectSession({ sessionId, source: 'sidebar' });
 }

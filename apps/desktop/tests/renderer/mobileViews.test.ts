@@ -95,6 +95,7 @@ let wideMqlListeners: Set<(e: { matches: boolean }) => void>;
 
 function setupViewportForShell(initialWide: boolean) {
   vi.stubGlobal('navigator', { userAgent: IPHONE_UA, maxTouchPoints: 5 });
+  vi.stubGlobal('screen', { width: 466, height: 678 });
   wideMqlListeners = new Set();
   const mql = {
     matches: initialWide,

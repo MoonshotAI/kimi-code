@@ -2,14 +2,14 @@ import { getClientApi } from './api';
 import { ref } from 'vue';
 import type { ReadRequestOptions } from '../../core/api';
 import type { BootStage } from '../../core/lib';
-import { hasDesktopBridge, logError, logInfo, logWarn, mainViewFromLocation, readPluginPageFromLocation, readSessionIdFromLocation } from '../../core/lib';
+import { logError, logInfo, logWarn, mainViewFromLocation, readPluginPageFromLocation, readSessionIdFromLocation } from '../../core/lib';
 import {
   activePluginPageKey,
   checkPluginPageAvailability,
   openPluginPageFromRoute,
 } from '../plugins/pluginPageRouteBridge';
 import { traceKeyEvent } from '../lib/trace';
-import { isMobileDeviceFamily } from '../composables/useIsMobile';
+import { isCurrentMobileLayout } from '../composables/useIsMobile';
 import { authStore, type AuthCheckResult } from '../stores/auth';
 import { configStore } from '../stores/config';
 import { connectionStore } from '../stores/connection';
@@ -126,11 +126,7 @@ function wait(ms: number): Promise<void> {
 }
 
 function onMobileDevice(): boolean {
-  return isMobileDeviceFamily({
-    userAgent: typeof navigator === 'undefined' ? '' : navigator.userAgent,
-    maxTouchPoints: typeof navigator === 'undefined' ? 0 : (navigator.maxTouchPoints ?? 0),
-    hasDesktopBridge: hasDesktopBridge(),
-  });
+  return isCurrentMobileLayout();
 }
 
 function landingSessionId(): string | undefined {

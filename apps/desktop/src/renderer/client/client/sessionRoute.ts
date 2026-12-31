@@ -1,5 +1,4 @@
 import {
-  hasDesktopBridge,
   mainViewFromLocation,
   mainViewPath,
   pluginPageUrl,
@@ -15,7 +14,7 @@ import { v4 as randomUUID } from 'uuid';
 import { shallowRef } from 'vue';
 import { createRouter, createWebHistory, parseQuery, type RouteLocationNormalized, type Router } from 'vue-router';
 import { useWorkspaceViews } from '../composables/useWorkspaceViews';
-import { isMobileDeviceFamily } from '../composables/useIsMobile';
+import { isCurrentMobileLayout } from '../composables/useIsMobile';
 import {
   activePluginPageKey,
   bindPluginPageRouteController,
@@ -83,11 +82,7 @@ function onDraftPath(): boolean {
 
 function canOpenSessionAdmin(): boolean {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') return true;
-  return !isMobileDeviceFamily({
-    userAgent: navigator.userAgent ?? '',
-    maxTouchPoints: navigator.maxTouchPoints ?? 0,
-    hasDesktopBridge: hasDesktopBridge(),
-  });
+  return !isCurrentMobileLayout();
 }
 
 export interface SessionRouteDeps {
