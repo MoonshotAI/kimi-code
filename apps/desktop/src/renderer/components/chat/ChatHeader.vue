@@ -70,6 +70,7 @@ const debugContextShortcutKeys = computed(() => resolvedBindingKeys('toggleDebug
 
 const menuOpen = ref(false);
 const kebabRef = ref<InstanceType<typeof IconButton> | null>(null);
+const sessionInfoBtnRef = ref<InstanceType<typeof IconButton> | null>(null);
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
 const menuStyle = ref<Record<string, string>>({});
 
@@ -458,16 +459,20 @@ const isDev = import.meta.env.DEV;
       :is-directory="!isLocalWorkspace"
     />
 
-    <IconButton
-      class="ch-session-info"
-      :class="{ open: sessionInfoEnabled }"
-      :label="sessionInfoTooltip"
-      :tooltip="sessionInfoTooltip"
-      :aria-pressed="sessionInfoEnabled"
-      @click="emit('toggleSessionInfo')"
-    >
-      <Icon name="session-info" size="sm" />
-    </IconButton>
+    <div class="ch-si-group">
+      <IconButton
+        ref="sessionInfoBtnRef"
+        class="ch-session-info"
+        :class="{ open: sessionInfoEnabled }"
+        :label="sessionInfoTooltip"
+        :tooltip="sessionInfoTooltip"
+        :aria-pressed="sessionInfoEnabled"
+        @click="emit('toggleSessionInfo')"
+      >
+        <Icon name="session-info" size="sm" />
+      </IconButton>
+      <slot name="sessionInfoMenu" />
+    </div>
 
     <ViewToggles />
 
@@ -549,6 +554,14 @@ const isDev = import.meta.env.DEV;
 .chat-header .ch-session-info { width: var(--icon-button-sm); height: var(--icon-button-sm); border-radius: var(--radius-sm); }
 .chat-header .ch-session-info :deep(svg) { width: var(--p-ic-md); height: var(--p-ic-md); }
 .ch-session-info.open { background: var(--color-well); color: var(--color-text); }
+.ch-si-group {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: var(--space-05);
+}
+.ch-si-group,
+.ch-si-group * { -webkit-app-region: no-drag; }
 .ch-spacer { flex: 1; min-width: 0; }
 .ch-menu-grow { flex: 1; min-width: 0; }
 .ch-menu-check { color: var(--color-accent); }

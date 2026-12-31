@@ -114,15 +114,18 @@ describe('the options of a conversation', () => {
   });
 
   it('open above a web page where the application draws the menu, and rename from there', async () => {
-    let choose!: (action: { menuId: string; itemId: string }) => void;
+    type ActionListener = (action: { menuId: string; itemId: string }) => void;
+    // The real bridge broadcasts to every registered menu; each registration filters by menuId.
+    const listeners = new Set<ActionListener>();
+    const choose = (action: { menuId: string; itemId: string }) => listeners.forEach(listener => listener(action));
     const browserOverlayOpenMenu = vi.fn<(request: { menuId: string; items: Array<{ id?: string; label?: string }> }) => void>();
     vi.stubGlobal('kimiDesktop', {
       browserOverlaySupported: true,
       browserOverlayOpenMenu,
       browserOverlayCloseMenu: vi.fn(),
-      onBrowserOverlayAction: (listener: typeof choose) => {
-        choose = listener;
-        return () => {};
+      onBrowserOverlayAction: (listener: ActionListener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
       },
       onBrowserOverlayClosed: () => () => {},
     });

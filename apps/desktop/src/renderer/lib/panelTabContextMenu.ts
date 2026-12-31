@@ -9,6 +9,7 @@ export interface PanelTabContextItem {
   label?: string;
   disabled?: boolean;
   danger?: boolean;
+  selected?: boolean;
 }
 
 export interface PanelTabPluginContextOptions {
@@ -125,6 +126,7 @@ export function usePanelTabContextMenu(options: {
             ...(item.icon !== undefined ? { icon: item.icon } : {}),
             ...(item.disabled === true ? { disabled: true } : {}),
             ...(item.danger === true ? { danger: true } : {}),
+            ...(item.selected === undefined ? {} : { selected: item.selected }),
           }
     )),
     onSelect: select,

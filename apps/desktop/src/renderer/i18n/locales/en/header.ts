@@ -39,4 +39,13 @@ export default {
   sessionInfoAvailableTabs: 'Available to open',
   sessionInfoMore: 'View more ({count})',
   debugContextMenu: 'Show hidden context',
+  customizeSessionInfo: 'Customize sidebar…',
+  sessionInfoMenu: 'Sidebar settings',
+  sessionInfoFolders: 'Folders & changes',
+  sessionInfoLayoutTitle: 'Customize sidebar',
+  sessionInfoLayoutDesc: 'Drag to reorder sections and toggle their visibility',
+  sessionInfoMoveUp: 'Move up',
+  sessionInfoMoveDown: 'Move down',
+  sessionInfoResetLayout: 'Reset to default',
+  sessionInfoDragHandle: 'Drag to reorder {name}',
 };
