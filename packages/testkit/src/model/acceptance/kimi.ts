@@ -88,21 +88,29 @@ function duplicateText(name: string, earlier: Declaration, later: Declaration): 
   return `duplicate tool name ${name} between message tools at positions ${earlier.position} and ${later.position}`;
 }
 
+function isBlank(text: unknown): boolean {
+  return typeof text === 'string' && text !== '' && text.trim() === '';
+}
+
 function messageProblems(message: Json, position: number): Rejection[] {
   const { role, content } = message;
   const where = `messages[${position}] (${String(role)})`;
   const parts = asArray(content).map(asRecord);
   const empty = content === undefined || content === null || content === '' || (Array.isArray(content) && parts.length === 0);
   if (message['tools'] !== undefined) {
-    return empty ? [] : [rejection(`${where} carries content next to its tool declarations, which Kimi rejects`, `message tools at position ${position} cannot be used with content`)];
+    if (content === undefined) return [];
+    if (empty) return [misuse(`${where} carries empty content next to its tool declarations; Kimi takes it, but its documentation asks to leave content out`)];
+    return [rejection(`${where} carries content next to its tool declarations, which Kimi rejects`, `message tools at position ${position} cannot be used with content`)];
   }
   if (message['unload_tools'] !== undefined) return [];
   const calls = asArray(message['tool_calls']).map((call) => asRecord(asRecord(call)['function']));
   const problems = calls.flatMap((call, index) => (call['name'] === '' ? [rejection(`${where} tool_calls[${index}] has no tool name, which Kimi rejects`, NOT_A_CONVERSATION)] : []));
   const emptyText = parts.findIndex((part) => part['type'] === 'text' && part['text'] === '');
   if (emptyText !== -1) problems.push(rejection(`${where} content[${emptyText}] is an empty text part, which Kimi rejects`, 'text content is empty'));
-  const mayBeEmpty = role === 'tool' || (role === 'assistant' && (calls.length > 0 || (typeof message['reasoning_content'] === 'string' && message['reasoning_content'] !== '')));
-  if (empty && !mayBeEmpty) problems.push(rejection(`${where} has no content, which Kimi rejects`, `the message at position ${position} with role '${String(role)}' must not be empty`));
+  const saysMore = role === 'assistant' && (calls.length > 0 || (typeof message['reasoning_content'] === 'string' && message['reasoning_content'] !== ''));
+  const blank = parts.some(({ type, text }) => type === 'text' && isBlank(text)) || (!saysMore && (isBlank(content) || (role === 'tool' && empty)));
+  if (blank) problems.push(misuse(`${where} carries blank text; Kimi takes it, but the product drops or replaces blank text for every service, because others refuse it`));
+  if (empty && role !== 'tool' && !saysMore) problems.push(rejection(`${where} has no content, which Kimi rejects`, `the message at position ${position} with role '${String(role)}' must not be empty`));
   return problems;
 }
 

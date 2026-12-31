@@ -429,6 +429,23 @@ describe('what the fake model returned', () => {
     expect(await problems({}, { thinking: { type: 'disabled' } })).toEqual([]);
   });
 
+  it('answers a Kimi request with blank text or with empty content next to loaded tools, and still reports it', async () => {
+    const calls = [{ id: 'call_1', type: 'function', function: { name: 'Bash', arguments: '{}' } }];
+    const problems = async (...messages: Record<string, unknown>[]): Promise<readonly string[]> => {
+      const model = fakeModel({ checkMessages: false });
+      model.script(say('ok'));
+      expect((await post(model, '/v1/chat/completions', { model: 'kimi-test', messages: [USER, ...messages] }, KIMI_METADATA)).status).toBe(200);
+      return model.problems();
+    };
+    const blank = [expect.stringMatching(/carries blank text; Kimi takes it, but the product drops or replaces blank text/)];
+    expect(await problems({ role: 'user', content: [{ type: 'text', text: 'hi' }, { type: 'text', text: ' \n' }] })).toEqual(blank);
+    expect(await problems({ role: 'system', content: ' ' })).toEqual(blank);
+    expect(await problems({ role: 'assistant', content: '', tool_calls: calls }, { role: 'tool', tool_call_id: 'call_1', content: '' })).toEqual(blank);
+    expect(await problems({ role: 'assistant', content: '\n', tool_calls: calls }, { role: 'tool', tool_call_id: 'call_1', content: 'ok' })).toEqual([]);
+    expect(await problems({ role: 'system', content: '', tools: [chatTool('Lookup', OBJECT)] })).toEqual([expect.stringMatching(/carries empty content next to its tool declarations; Kimi takes it, but its documentation asks to leave content out/)]);
+    expect(await problems({ role: 'system', tools: [chatTool('Lookup', OBJECT)] })).toEqual([]);
+  });
+
   it('refuses a file Kimi never received, and counts the seconds of an uploaded video', async () => {
     const model = fakeModel({ checkFileReferences: true });
     model.script(say('ok'));
