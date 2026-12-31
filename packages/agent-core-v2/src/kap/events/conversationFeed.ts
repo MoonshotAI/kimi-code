@@ -1,11 +1,12 @@
 import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
+import { AgentOpened } from '#/session/agentLifecycle/agentLifecycleEvents';
 import { Error2, ErrorCodes } from '#/errors';
 import { IAgentBlobService } from '#/agent/blob/agentBlobService';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IEventBus } from '#/app/event/eventBus';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { ILogService } from '#/_base/log/log';
+import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import type { Event2Class } from '#/app/event/event2';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
@@ -122,6 +123,14 @@ const NON_OBSERVABLE_DOMAIN_EVENTS = [
   'context.apply_compaction',
   'full_compaction.cancel',
 ] as const;
+
+function hasAgentTaskAttribution(fields: unknown): boolean {
+  if (fields === null || typeof fields !== 'object') return false;
+  const task = (fields as { readonly task?: unknown }).task;
+  if (task === null || typeof task !== 'object') return false;
+  const candidate = task as { readonly kind?: unknown; readonly agentId?: unknown };
+  return candidate.kind === 'agent' && typeof candidate.agentId === 'string' && candidate.agentId.length > 0;
+}
 
 const BLOBREF_PREFIX = 'blobref:';
 const PAGE_BYTES = 1024 * 1024;
@@ -314,6 +323,13 @@ export class ConversationFeed implements IDisposable {
       this.onBusEvent(event);
     };
     this.disposables.push(bus.subscribe(receive));
+    const sessionBusSubscription = this.handle.accessor
+      .get(ISessionEventBus)
+      ?.subscribe(AgentOpened, (opened) => {
+        if (opened.parentAgentId !== this.handle.id || opened.parentToolCallId === undefined) return;
+        receive(opened);
+      });
+    if (sessionBusSubscription !== undefined) this.disposables.push(sessionBusSubscription);
     for (const type of NON_OBSERVABLE_DOMAIN_EVENTS) {
       const descriptor = { type, durable: true } as unknown as Event2Class;
       this.disposables.push(dispatcher.onDidCommit(descriptor, receive));
@@ -382,6 +398,11 @@ export class ConversationFeed implements IDisposable {
       case 'prompt.completed':
       case 'prompt.aborted':
         this.applyCanonical(event as unknown as CanonicalEvent, eventTime);
+        return;
+      case 'agent.opened':
+        if (event['parentAgentId'] === this.handle.id && typeof event['parentToolCallId'] === 'string' && event['parentToolCallId'].length > 0) {
+          this.applyCanonical(event as unknown as CanonicalEvent, eventTime);
+        }
         return;
       case 'compaction.started':
         this.applyCanonical({
@@ -494,6 +515,7 @@ export class ConversationFeed implements IDisposable {
         return;
       case 'tool.delta':
         this.onToolDelta(event);
+        if (hasAgentTaskAttribution(event.fields)) this.applyCanonical(event, now);
         return;
       case 'tool.ended':
         this.applyCanonical(event, now);
@@ -693,6 +715,7 @@ export class ConversationFeed implements IDisposable {
       stepIds: { ...current.stepIds },
       stepSettlements: { ...current.stepSettlements },
       stepObserved: { ...current.stepObserved },
+      pendingAgentRefs: new Map(current.pendingAgentRefs),
       modelContext: { ...current.modelContext },
       pendingModelContext: [...current.pendingModelContext],
     };

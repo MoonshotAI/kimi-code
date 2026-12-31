@@ -30,9 +30,19 @@ export type SessionSwarmResumeTask<T = unknown> = SessionSwarmTaskBase<T> & {
 
 export type SessionSwarmTask<T = unknown> = SessionSwarmSpawnTask<T> | SessionSwarmResumeTask<T>;
 
+export type SwarmMemberStateChange =
+  | { readonly state: 'started'; readonly agentId: string; readonly swarmIndex?: number }
+  | {
+      readonly state: 'suspended';
+      readonly agentId: string;
+      readonly swarmIndex?: number;
+      readonly reason: string;
+    };
+
 export interface SessionSwarmRunArgs<T = unknown> {
   readonly callerAgentId: string;
   readonly tasks: readonly SessionSwarmTask<T>[];
+  readonly onMemberStateChange?: (change: SwarmMemberStateChange) => void;
 }
 
 export interface SessionSwarmRunResult<T = unknown> {

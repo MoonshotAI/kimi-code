@@ -51,6 +51,7 @@ export class NotifyController {
   private mounted = false;
   private mainTurnId: number | undefined;
   private readonly running = new Map<string, number | undefined>();
+  private readonly agentToolCalls = new Map<string, string>();
   private readonly steps = new Map<string, number>();
   private readonly pending = new Map<string, PendingUpdate>();
   private readonly settled = new Map<string, string>();
@@ -77,6 +78,7 @@ export class NotifyController {
 
   reset(): void {
     this.running.clear();
+    this.agentToolCalls.clear();
     this.steps.clear();
     this.mainTurnId = undefined;
     this.clear();
@@ -125,19 +127,37 @@ export class NotifyController {
     const agentId = event.agentId;
     // oxlint-disable-next-line typescript-eslint/switch-exhaustiveness-check -- Only progress and agent lifecycle events affect this projection.
     switch (event.type) {
-      case 'subagent.spawned':
-        this.agentNames.set(event.subagentId, event.subagentName);
-        this.running.set(event.subagentId, undefined);
+      case 'agent.opened': {
+        if (event.source !== 'subagent') break;
+        if (event.profile !== undefined) this.agentNames.set(event.agentId, event.profile);
+        if (event.parentToolCallId !== undefined) {
+          this.agentToolCalls.set(event.parentToolCallId, event.agentId);
+        }
+        this.running.set(event.agentId, this.running.get(event.agentId));
         break;
-      case 'subagent.started':
-        this.running.set(event.subagentId, undefined);
+      }
+      case 'agent.closed': {
+        if (event.reason !== 'open_failed') break;
+        this.running.delete(event.agentId);
+        this.dropPending(event.agentId);
         break;
-      case 'subagent.completed':
-      case 'subagent.failed':
-      case 'subagent.cancelled':
-        this.running.delete(event.subagentId);
-        this.dropPending(event.subagentId);
+      }
+      case 'tool.updated': {
+        if (agentId !== MAIN_AGENT_ID) break;
+        const raw = event.fields['task'];
+        if (raw === null || typeof raw !== 'object') break;
+        const task = raw as Record<string, unknown>;
+        if (task['kind'] !== 'agent' || typeof task['agentId'] !== 'string') break;
+        this.agentToolCalls.set(event.toolCallId, task['agentId']);
+        if (typeof task['subagentType'] === 'string') this.agentNames.set(task['agentId'], task['subagentType']);
+        if (event.status === 'running' || event.status === 'stopping') {
+          this.running.set(task['agentId'], this.running.get(task['agentId']));
+        } else if (!event.detached) {
+          this.running.delete(task['agentId']);
+          this.dropPending(task['agentId']);
+        }
         break;
+      }
       case 'background.task.started':
       case 'background.task.terminated': {
         const { info } = event;
@@ -165,7 +185,7 @@ export class NotifyController {
         this.running.set(agentId, event.turnId);
         this.steps.set(agentId, 0);
         break;
-      case 'turn.ended':
+      case 'turn.ended': {
         if (
           (this.endedTurns.get(agentId) ?? -1) >= event.turnId ||
           (this.running.get(agentId) ?? -1) > event.turnId
@@ -177,7 +197,8 @@ export class NotifyController {
           this.mainTurnId !== event.turnId
         )
           return;
-        if (this.running.get(agentId) === event.turnId || this.running.get(agentId) === undefined) {
+        const keepWaiting = agentId !== MAIN_AGENT_ID && event.continuation === 'background';
+        if (!keepWaiting && (this.running.get(agentId) === event.turnId || this.running.get(agentId) === undefined)) {
           this.running.delete(agentId);
         }
         this.dropPending(agentId, event.turnId);
@@ -185,6 +206,7 @@ export class NotifyController {
         this.forgetSettled(agentId);
         if (agentId === MAIN_AGENT_ID) this.state.notifyPanel.setEnded(true);
         break;
+      }
       case 'turn.step.started':
         this.steps.set(agentId, event.step);
         break;
@@ -233,6 +255,12 @@ export class NotifyController {
         break;
       }
       case 'tool.result': {
+        const linked = agentId === MAIN_AGENT_ID ? this.agentToolCalls.get(event.toolCallId) : undefined;
+        if (linked !== undefined) {
+          this.agentToolCalls.delete(event.toolCallId);
+          this.running.delete(linked);
+          this.dropPending(linked);
+        }
         const key = JSON.stringify([agentId, event.turnId, event.toolCallId]);
         const update = this.pending.get(key);
         if (update === undefined) {

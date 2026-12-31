@@ -5,7 +5,10 @@ import { afterEach, expect, test as base, vi } from 'vitest';
 import { LOOP_CONTROL_SECTION } from '#/agent/loop/configSection';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IConfigService } from '#/app/config/config';
+import { ISessionEventBus } from '#/app/event/eventBus';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { AgentOpened } from '#/session/agentLifecycle/agentLifecycleEvents';
+import { ISessionSubagentService, type AgentRunStateChange } from '#/features/subagent/session/subagent';
 
 import { createCommandRunner, execEnvServices, permissionModeServices, testkitAgentFixtures, type TestAgentContext, type TestkitAgentFixtures } from '../../harness';
 
@@ -28,7 +31,59 @@ function clientEvents(agent: TestAgentContext, name: string): readonly Record<st
     .map(({ args }) => args as Record<string, unknown>);
 }
 
-const clientReasons = (agent: TestAgentContext) => clientEvents(agent, 'subagent.failed').map(({ error }) => error);
+function outputText(output: unknown): string {
+  if (typeof output === 'string') return output;
+  if (!Array.isArray(output)) return '';
+  return output
+    .filter((part): part is { type: 'text'; text: string } =>
+      part !== null && typeof part === 'object' && (part as { type?: unknown }).type === 'text')
+    .map((part) => part.text)
+    .join('\n');
+}
+
+function reasonFromText(text: string): string | undefined {
+  const explicit = /Reason: ([^\n]+)/.exec(text)?.[1];
+  if (explicit !== undefined) return explicit;
+  return /subagent error: ([^\n]+)/.exec(text)?.[1];
+}
+
+function clientReasonsBySource(agent: TestAgentContext) {
+  const toolNames = new Map(
+    clientEvents(agent, 'tool.call.started').map(({ toolCallId, name }) => [toolCallId, name]),
+  );
+  const toolReasons = clientEvents(agent, 'tool.result').flatMap(({ toolCallId, output, isError }) => {
+    if (toolNames.get(toolCallId) !== 'Agent') return [];
+    const reason = isError === true ? reasonFromText(outputText(output)) : undefined;
+    return reason === undefined ? [] : [reason];
+  });
+  const taskReasons = clientEvents(agent, 'task.terminated').flatMap(({ info }) => {
+    const record = info as { kind?: string; status?: string; stopReason?: string };
+    if (record.kind !== 'agent' || record.status !== 'failed') return [];
+    const reason = record.stopReason === undefined ? undefined : reasonFromText(record.stopReason) ?? record.stopReason;
+    return reason === undefined ? [] : [reason];
+  });
+  return { toolReasons, taskReasons, all: [...toolReasons, ...taskReasons] };
+}
+
+const clientReasons = (agent: TestAgentContext) => clientReasonsBySource(agent).all;
+
+function recordRunStates(agent: TestAgentContext): AgentRunStateChange[] {
+  const states: AgentRunStateChange[] = [];
+  agent.get(ISessionSubagentService).onDidChangeAgentRunState((change) => {
+    states.push(change);
+  });
+  return states;
+}
+
+function onceSuspended(agent: TestAgentContext): Promise<void> {
+  return new Promise((resolve) => {
+    const subscription = agent.get(ISessionSubagentService).onDidChangeAgentRunState((change) => {
+      if (change.state !== 'suspended') return;
+      subscription.dispose();
+      resolve();
+    });
+  });
+}
 
 const REJECTIONS = [
   { status: 400, message: 'Invalid request: unsupported parameter.' },
@@ -95,7 +150,9 @@ test('the notification for a failed background subagent tells the parent model w
   const notification = model.requests('main').at(-1)!.userTextsSinceReply.at(-1)!;
   expect(notification).toContain('type="task.failed"');
   expect(notification).toContain(`Review files failed. Reason: ${message}\n`);
-  expect(clientReasons(agent)).toEqual([message]);
+  const reasons = clientReasonsBySource(agent);
+  expect(reasons.taskReasons).toEqual([message]);
+  expect(reasons.toolReasons.filter((reason) => reason !== message)).toEqual([]);
 });
 
 test('a subagent refused while handling the end of its background command is reported as failed', async ({ model }) => {
@@ -117,11 +174,16 @@ test('a subagent refused while handling the end of its background command is rep
       httpError(403, { message }),
     );
 
+      const openedIds: string[] = [];
+    agent.get(ISessionEventBus).subscribe(AgentOpened, (event) => {
+      if (event.source === 'subagent') openedIds.push(event.agentId);
+    });
+    const states = recordRunStates(agent);
     await agent.rpc.prompt({ input: [{ type: 'text', text: 'Have a subagent check the build.' }] });
     const ended = agent.untilTurnEnd();
     await expect.poll(() => model.requests('subagent').map(({ state }) => state), { timeout: TIMEOUTS.wait }).toEqual(['finished', 'finished']);
-    const [{ subagentId }] = clientEvents(agent, 'subagent.spawned') as [{ subagentId: string }];
-    const child = agent.get(IAgentLifecycleService).handleOf(subagentId)!;
+    const [subagentId] = openedIds;
+    const child = agent.get(IAgentLifecycleService).handleOf(subagentId!)!;
     await child.accessor.get(IAgentLoopService).settled();
     expect(model.requests('main')).toHaveLength(1);
     buildEnds.resolve(0);
@@ -132,7 +194,7 @@ test('a subagent refused while handling the end of its background command is rep
     expect(result).toContain(`Reason: ${message}\n`);
     expect(result.split('[partial output]')[1]).toContain(interim);
     expect(clientReasons(agent)).toEqual([message]);
-    expect(clientEvents(agent, 'subagent.completed')).toEqual([]);
+    expect(states.filter((change) => change.state === 'settled' && change.outcome === 'completed')).toEqual([]);
   });
 });
 
@@ -145,7 +207,7 @@ test('a rate-limited swarm member is queued again and finishes', async ({ agent,
     held('second member', say('No problems in this file.')),
     say('Found one problem in this file.'),
   );
-  const suspended = agent.once('subagent.suspended');
+  const suspended = onceSuspended(agent);
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: Date.now() });
 
   await agent.rpc.prompt({ input: [{ type: 'text', text: 'Review both files.' }] });
@@ -167,6 +229,9 @@ test('a rate-limited swarm member is queued again and finishes', async ({ agent,
   const result = model.requests('main').at(-1)!.texts('tool').at(-1)!;
   expect(result).toContain('<summary>completed: 2</summary>');
   expect(clientReasons(agent)).toEqual([]);
+  expect(clientEvents(agent, 'tool.updated').some(({ fields }) =>
+    Array.isArray((fields as { swarmSuspended?: unknown[] } | undefined)?.swarmSuspended) &&
+    (fields as { swarmSuspended: unknown[] }).swarmSuspended.length > 0)).toBe(true);
 });
 
 test('a swarm member rejected with 403 is not queued again when the message mentions a rate limit', async ({ agent, model }) => {
@@ -178,6 +243,8 @@ test('a swarm member rejected with 403 is not queued again when the message ment
   await ask(agent, 'Review both files.');
 
   expect(model.requests('subagent')).toHaveLength(2);
-  expect(clientEvents(agent, 'subagent.suspended')).toEqual([]);
+  expect(clientEvents(agent, 'tool.updated').some(({ fields }) =>
+    Array.isArray((fields as { swarmSuspended?: unknown[] } | undefined)?.swarmSuspended) &&
+    (fields as { swarmSuspended: unknown[] }).swarmSuspended.length > 0)).toBe(false);
   expect(clientReasons(agent)).toEqual([message, message]);
 });

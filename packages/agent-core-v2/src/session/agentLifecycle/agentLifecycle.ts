@@ -9,7 +9,11 @@ import type { AgentMeta } from '#/session/sessionMetadata/sessionMetadata';
 import type { Loop } from '@moonshot-ai/core/loop/index';
 import type { ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
 
-import type { AgentCloseReason, AgentOpenSource } from './agentLifecycleEvents';
+import type {
+  AgentCloseReason,
+  AgentOpenAttribution,
+  AgentOpenSource,
+} from './agentLifecycleEvents';
 
 export interface AgentScopeCreatedEvent {
   readonly context: AgentContext;
@@ -47,6 +51,7 @@ export interface CreateAgentOptions {
   readonly environmentCwd?: string;
   readonly forkedFrom?: string;
   readonly labels?: Readonly<Record<string, string>>;
+  readonly attribution?: AgentOpenAttribution;
 }
 
 export interface ForkAgentOptions {

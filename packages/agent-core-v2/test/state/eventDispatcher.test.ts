@@ -50,7 +50,6 @@ import { AgentModel, type AgentModelDefinition } from '#/state/agentModel';
 import { IEventDispatcher, type DurableAgentRuntimeParticipant } from '#/state/eventDispatcher';
 import { CycleError, EventDispatcherService } from '#/state/eventDispatcherService';
 import type { EventStateContributionRecord } from '#/state/stateContribution';
-import { SubagentSpawned, SubagentStarted, SubagentCompleted, SubagentFailed, SubagentCancelled } from '#/features/subagent/session/mirrorAgentRun';
 import { defineState } from '#/state/state';
 import { decode1xRecords, decodeLoopState1x } from '#/wire/v1x/index';
 import { IWireService } from '#/wire/wire';
@@ -250,24 +249,6 @@ beforeEach(() => {
 afterEach(() => disposables.dispose());
 
 describe('EventDispatcherService', () => {
-  it('persists subagent lifecycle facts and replays them without publishing or rerunning work', async () => {
-    const seen: string[] = [];
-    disposables.add(bus.subscribe((event) => seen.push(event.type)));
-    const events = [
-      new SubagentSpawned({ subagentId: 'child', subagentName: 'explore', parentAgentId: 'main', callerAgentId: 'main', parentToolCallId: 'swarm-a', swarmIndex: 2, runInBackground: false }, 1000),
-      new SubagentStarted({ subagentId: 'child' }, 1100),
-      new SubagentCompleted({ subagentId: 'child', resultSummary: 'done' }, 1200),
-      new SubagentFailed({ subagentId: 'other', error: 'failed' }, 1300),
-      new SubagentCancelled({ subagentId: 'cancelled' }, 1400),
-    ];
-    for (const event of events) await dispatcher.dispatch(event);
-    expect(journal).toEqual(events.map((event) => event.serialize()));
-    expect(seen).toEqual(events.map((event) => event.type));
-    await dispatcher.restore();
-    expect(seen).toHaveLength(events.length);
-    expect(journal).toHaveLength(events.length);
-  });
-
   it('folds a durable event into state and appends the serialized record', async () => {
     await dispatcher.dispatch(new CounterAdd({ by: 3 }));
 
@@ -566,6 +547,8 @@ describe('EventDispatcherService', () => {
           { type: 'state.test.unknown', value: 1, time: 1 },
           { type: 'staleGuard.recorded', path: '/tmp/a.txt', mtimeMs: 111, time: 1 },
           { type: 'staleGuard.cleared', time: 1 },
+          { type: 'subagent.spawned', subagentId: 'child', parentToolCallId: 'call-1', subagentName: 'coder', runInBackground: false, time: 1 },
+          { type: 'subagent.completed', subagentId: 'child', resultSummary: 'done', time: 1 },
           { type: 'state.test.item.add', item: 42, time: 2 },
           { type: 'state.test.item.add', item: 'ok', time: 3 },
         ]),

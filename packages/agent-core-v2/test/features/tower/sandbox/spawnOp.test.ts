@@ -695,6 +695,8 @@ describe('TowerSpawnOp', () => {
     );
 
     expect(createAgent).toHaveBeenCalledWith({
+
+      attribution: expect.objectContaining({ runInBackground: true }),
       binding: { profile: 'tower-worker', model: 'kimi-code', thinking: 'off' },
       labels: { parentAgentId: 'main' },
     });
@@ -939,6 +941,8 @@ describe('TowerSpawnOp', () => {
       expect(result.isError).toBeUndefined();
       expect(result.output).toContain('model: smart/slow');
       expect(createAgent).toHaveBeenCalledWith({
+
+        attribution: expect.objectContaining({ runInBackground: true }),
         binding: { profile: 'tower-worker', model: 'smart/slow', thinking: 'low' },
         labels: { parentAgentId: 'main' },
       });
@@ -957,6 +961,8 @@ describe('TowerSpawnOp', () => {
       expect(result.isError).toBeUndefined();
       expect(result.output).toContain('model: kimi-code');
       expect(createAgent).toHaveBeenCalledWith({
+
+        attribution: expect.objectContaining({ runInBackground: true }),
         binding: { profile: 'tower-worker', model: 'kimi-code', thinking: 'off' },
         labels: { parentAgentId: 'main' },
       });
@@ -985,6 +991,8 @@ describe('TowerSpawnOp', () => {
     expect(result.isError).toBeUndefined();
     expect(result.output).toContain('model: cheap/fast');
     expect(createAgent).toHaveBeenCalledWith({
+
+      attribution: expect.objectContaining({ runInBackground: true }),
       binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: 'off' },
       labels: { parentAgentId: 'main' },
     });
@@ -1007,6 +1015,8 @@ describe('TowerSpawnOp', () => {
 
     expect(result.isError).toBeUndefined();
     expect(createAgent).toHaveBeenCalledWith({
+
+      attribution: expect.objectContaining({ runInBackground: true }),
       binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: 'low' },
       labels: { parentAgentId: 'main' },
     });
@@ -1027,6 +1037,8 @@ describe('TowerSpawnOp', () => {
 
     expect(result.isError).toBeUndefined();
     expect(createAgent).toHaveBeenCalledWith({
+
+      attribution: expect.objectContaining({ runInBackground: true }),
       binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: 'max' },
       labels: { parentAgentId: 'main' },
     });
@@ -1048,6 +1060,8 @@ describe('TowerSpawnOp', () => {
 
     expect(result.isError).toBeUndefined();
     expect(createAgent).toHaveBeenCalledWith({
+
+      attribution: expect.objectContaining({ runInBackground: true }),
       binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: 'max' },
       labels: { parentAgentId: 'main' },
     });
@@ -1076,6 +1090,8 @@ describe('TowerSpawnOp', () => {
     expect(result.isError).toBeUndefined();
     expect(result.output).toContain('model: kimi-code');
     expect(createAgent).toHaveBeenCalledWith({
+
+      attribution: expect.objectContaining({ runInBackground: true }),
       binding: { profile: 'tower-worker', model: 'kimi-code', thinking: 'off' },
       labels: { parentAgentId: 'main' },
     });
@@ -1095,6 +1111,8 @@ describe('TowerSpawnOp', () => {
     expect(result.isError).toBeUndefined();
     expect(result.output).toContain('model: kimi-code');
     expect(createAgent).toHaveBeenCalledWith({
+
+      attribution: expect.objectContaining({ runInBackground: true }),
       binding: { profile: 'tower-worker', model: 'kimi-code', thinking: 'off' },
       labels: { parentAgentId: 'main' },
     });
@@ -1113,6 +1131,8 @@ describe('TowerSpawnOp', () => {
     expect(result.isError).toBeUndefined();
     expect(result.output).toContain('model: cheap/fast');
     expect(createAgent).toHaveBeenCalledWith({
+
+      attribution: expect.objectContaining({ runInBackground: true }),
       binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: 'off' },
       labels: { parentAgentId: 'main' },
     });
@@ -1213,6 +1233,8 @@ describe('TowerSpawnOp', () => {
 
     expect(result.isError).toBeUndefined();
     expect(createAgent).toHaveBeenCalledWith({
+
+      attribution: expect.objectContaining({ runInBackground: true }),
       binding: { profile: 'tower-worker', model: undefined, thinking: undefined },
       labels: { parentAgentId: 'main' },
     });
@@ -1268,6 +1290,8 @@ describe('TowerSpawnOp', () => {
     expect(result.isError).toBeUndefined();
     expect(result.output).toContain('review_target: feat/build-gemm');
     expect(createAgent).toHaveBeenCalledWith({
+
+      attribution: expect.objectContaining({ runInBackground: true }),
       binding: { profile: 'tower-worker', model: 'kimi-code', thinking: 'off' },
       labels: { parentAgentId: 'main' },
     });

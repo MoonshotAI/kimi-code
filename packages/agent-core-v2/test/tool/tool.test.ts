@@ -51,7 +51,7 @@ import {
   PARTIAL_OUTPUT_NOTICE,
 } from '#/features/subagent/tools/agent/agentTool';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { emitAgentRunSpawned, mirrorAgentRun } from '#/features/subagent/session/mirrorAgentRun';
+import { mirrorAgentRun, trackAgentRunSpawned } from '#/features/subagent/session/mirrorAgentRun';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import {
   IAgentLifecycleService,
@@ -61,6 +61,7 @@ import {
   type AgentRunCompletion,
   type AgentRunHandle,
   type AgentRunRequest,
+  type AgentRunStateChange,
   type AgentTaskStopHookContext,
   ISessionSubagentService,
   type RunAgentOptions,
@@ -252,6 +253,7 @@ interface AgentLifecycleStub extends IAgentLifecycleService, ISessionSubagentSer
   readonly run: ReturnType<typeof vi.fn<ISessionSubagentService['run']>>;
   readonly get: ReturnType<typeof vi.fn<IAgentLifecycleService['get']>>;
   readonly publishedEvents: Event2[];
+  readonly runStates: AgentRunStateChange[];
   addHandle(
     agentId: string,
     profileName: string,
@@ -269,6 +271,8 @@ function createAgentLifecycleStub(options: AgentLifecycleStubOptions = {}): Agen
   const servicesByAgentId = new Map(options.handleServices);
   const contextsByAgentId = new Map<string, AgentContext>();
   const publishedEvents: Event2[] = [];
+  const runStates: AgentRunStateChange[] = [];
+  const runStateEmitter = new Emitter<AgentRunStateChange>();
   const contextFor = (agentId: string): AgentContext => {
     let context = contextsByAgentId.get(agentId);
     if (context === undefined) {
@@ -405,6 +409,11 @@ function createAgentLifecycleStub(options: AgentLifecycleStubOptions = {}): Agen
       return contextFor(agentId);
     }),
     notifyAgentTaskStopped: vi.fn(),
+    onDidChangeAgentRunState: runStateEmitter.event,
+    notifyAgentRunState: (change) => {
+      runStates.push(change);
+      runStateEmitter.fire(change);
+    },
     planSpawn: vi.fn(async () => {
       throw new Error('unexpected planSpawn');
     }),
@@ -457,6 +466,7 @@ function createAgentLifecycleStub(options: AgentLifecycleStubOptions = {}): Agen
       handles.set(agentId, handle(agentId));
     },
     publishedEvents,
+    runStates,
   };
   return lifecycle;
 }
@@ -2187,7 +2197,7 @@ describe('Agent tool execution contract', () => {
     expect(result.output).toContain('child result');
   });
 
-  it('emits subagent.spawned exactly once, after task registration, carrying the task id', async () => {
+  it('opens the spawned subagent once with tool-call attribution and reports its run states', async () => {
     const lifecycle = createAgentLifecycleStub({
       createAgentIds: ['agent-child'],
       runCompletion: async () => ({ summary: 'child result' }),
@@ -2200,14 +2210,19 @@ describe('Agent tool execution contract', () => {
       subagent_type: 'explore',
     });
 
-    const spawned = lifecycle.publishedEvents.filter(
-      (event) => event.type === 'subagent.spawned',
+    const opened = lifecycle.create.mock.calls.filter(
+      ([opts]) => opts?.attribution?.description === 'Find cause',
     );
-    expect(spawned).toHaveLength(1);
-    expect(spawned[0]).toMatchObject({
-      subagentId: 'agent-child',
-      taskId: expect.any(String),
+    expect(opened).toHaveLength(1);
+    expect(opened[0]?.[0]?.attribution).toMatchObject({
+      parentToolCallId: expect.any(String),
+      description: 'Find cause',
+      runInBackground: false,
     });
+    expect(lifecycle.runStates).toEqual([
+      { agentId: 'agent-child', state: 'started' },
+      { agentId: 'agent-child', state: 'settled', outcome: 'completed' },
+    ]);
   });
 
   it('auto-binds a single pool candidate when model is omitted and rejects omitting model when multiple candidates exist', async () => {
@@ -2283,13 +2298,6 @@ describe('Agent tool execution contract', () => {
     expect(lifecycle.create).toHaveBeenLastCalledWith(
       expect.objectContaining({
         binding: expect.objectContaining({ model: 'mock-model', thinking: 'low' }),
-      }),
-    );
-    expect(lifecycle.publishedEvents).toContainEqual(
-      expect.objectContaining({
-        type: 'subagent.spawned',
-        subagentId: 'agent-inherit',
-        model: 'mock-model',
       }),
     );
 
@@ -2600,7 +2608,7 @@ describe('Agent tool execution contract', () => {
       dispose: () => {},
     } satisfies IAgentScopeHandle;
 
-    emitAgentRunSpawned(requester, 'agent-child', {
+    trackAgentRunSpawned(requester, 'agent-child', {
       profileName: 'explore',
       parentToolCallId: 'call_agent',
       runInBackground: false,
@@ -2624,12 +2632,6 @@ describe('Agent tool execution contract', () => {
       },
     );
 
-    expect(events.find((event) => event.type === 'subagent.spawned')).toMatchObject({
-      parentAgentId: 'main',
-      callerAgentId: 'main',
-      model: 'provider/secondary',
-      thinkingEffort: 'off',
-    });
     expect(telemetryRecords).toContainEqual({
       event: 'subagent_created',
       properties: {
@@ -2662,11 +2664,6 @@ describe('Agent tool execution contract', () => {
         input_cache_creation: 10,
         output_tokens: 25,
       },
-    });
-    expect(events.find((event) => event.type === 'subagent.completed')).toMatchObject({
-      subagentId: 'agent-child',
-      resultSummary: 'child result',
-      contextTokens: 321,
     });
   });
 
@@ -2784,6 +2781,7 @@ describe('Agent tool execution contract', () => {
       agentId: 'agent-existing',
       labels: { parentAgentId: 'main' },
       forkedFrom: 'main',
+      attribution: expect.objectContaining({ description: 'Continue work', runInBackground: false }),
     });
     expect(lifecycle.run).toHaveBeenCalledWith(
       expect.objectContaining({ agentId: 'agent-existing' }),
@@ -2833,6 +2831,7 @@ describe('Agent tool execution contract', () => {
       agentId: 'agent-existing',
       labels: { parentAgentId: 'main' },
       forkedFrom: undefined,
+      attribution: expect.objectContaining({ description: 'Continue work', runInBackground: false }),
     });
     expect(result.isError).not.toBe(true);
     expect(result.output).toContain('resumed after eviction');
@@ -3514,10 +3513,9 @@ describe('Agent tool execution contract', () => {
       status: 'killed',
     });
 
-    const terminal = lifecycle.publishedEvents
-      .filter((event) => event.type === 'subagent.failed' || event.type === 'subagent.cancelled')
-      .map((event) => event.type);
-    expect(terminal).toEqual(['subagent.cancelled']);
+    expect(
+      lifecycle.runStates.filter((change) => change.state === 'settled').map((change) => change.outcome),
+    ).toEqual(['cancelled']);
   });
 
   it('reports a deliberate user interruption when a foreground subagent is cancelled by the user', async () => {
@@ -3615,10 +3613,8 @@ describe('Agent tool execution contract', () => {
     );
     expect(failure.output).toContain(`${PARTIAL_OUTPUT_NOTICE}\n\n${partialOutput}`);
     expect(
-      failedLifecycle.publishedEvents.filter((event) => event.type === 'subagent.failed'),
-    ).toEqual([
-      expect.objectContaining({ subagentId: 'agent-child', error: 'provider down' }),
-    ]);
+      failedLifecycle.runStates.filter((change) => change.state === 'settled'),
+    ).toEqual([{ agentId: 'agent-child', state: 'settled', outcome: 'failed' }]);
   });
 
   it('keeps a completed foreground subagent result free of partial-output notices', async () => {
@@ -4219,6 +4215,7 @@ describe('AgentSwarm tool execution contract', () => {
           plan: { profileName: 'explore', model: 'mock-model', modelSource: 'inherited', thinking: 'high' },
         },
       ],
+      onMemberStateChange: expect.any(Function),
     });
     expect(result.output).toBe([
       '<agent_swarm_result>',
@@ -4484,6 +4481,7 @@ describe('AgentSwarm tool execution contract', () => {
           plan: { profileName: 'explore', model: 'mock-model', modelSource: 'inherited', thinking: 'high' },
         },
       ],
+      onMemberStateChange: expect.any(Function),
     });
     expect(result.output).toBe([
       '<agent_swarm_result>',

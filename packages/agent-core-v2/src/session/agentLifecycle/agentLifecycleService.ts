@@ -482,14 +482,23 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
         parentAgentId,
         forkedFrom: opts.forkedFrom,
         profile: boundProfile,
+        parentToolCallId: opts.attribution?.parentToolCallId,
+        parentToolCallUuid: opts.attribution?.parentToolCallUuid,
+        description: opts.attribution?.description,
+        swarmIndex: opts.attribution?.swarmIndex,
+        runInBackground: opts.attribution?.runInBackground,
+        model: loop.data().modelAlias,
+        thinkingEffort: loop.getEffectiveThinkingLevel?.(),
       }), agent);
       stage = 'start';
       if (shouldStartImmediately) {
         await loop.ready();
       } else if (managed !== undefined) {
         const currentManaged = managed;
-        void loop.ready().catch(() =>
-          this.ensureRemoved(currentManaged, { reason: 'open_failed' }).catch(onUnexpectedError),
+        void loop.ready().catch((error: unknown) =>
+          loop.hasReleased
+            ? onUnexpectedError(error)
+            : this.ensureRemoved(currentManaged, { reason: 'open_failed' }).catch(onUnexpectedError),
         );
       }
       return agent;

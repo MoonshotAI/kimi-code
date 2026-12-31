@@ -111,10 +111,10 @@ export interface TaskTerminatedEvent {
 
 export interface BackgroundTaskStartedEvent {
   readonly type: 'background.task.started';
-  readonly info: TaskInfo;
+  readonly info: AgentTaskInfo;
 }
 
 export interface BackgroundTaskTerminatedEvent {
   readonly type: 'background.task.terminated';
-  readonly info: TaskInfo;
+  readonly info: AgentTaskInfo;
 }

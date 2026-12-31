@@ -1,6 +1,7 @@
 import { performance as hostPerformance } from 'node:perf_hooks';
 
 import type { Event } from '@moonshot-ai/kimi-code-sdk';
+import { expandSubagentFixture as expandSubagentFixturesImpl } from '../subagent-fixture';
 import { setCapabilities, Spacer, type Component, type Terminal } from '@moonshot-ai/pi-tui';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
@@ -429,6 +430,8 @@ export async function playScenario(scenario: Scenario, options: PlayOptions): Pr
   const sgr = (button: number, x: number, y: number, release = false): string =>
     `\u001B[<${button};${x + 1};${y + 1}${release ? 'm' : 'M'}`;
 
+  const registry = new Map<string, Record<string, unknown>>();
+
   const screen: Screen = {
     tui,
     state,
@@ -438,8 +441,11 @@ export async function playScenario(scenario: Scenario, options: PlayOptions): Pr
     },
     emit: async (...events) => {
       for (const event of events) {
-        for (const listener of session.listeners) {
-          listener({ agentId: 'main', sessionId: session.id, ...event } as unknown as Event);
+        const expanded = expandSubagentFixtures(event, registry, session.id);
+        for (const next of expanded) {
+          for (const listener of session.listeners) {
+            listener({ agentId: 'main', sessionId: session.id, ...next } as unknown as Event);
+          }
         }
       }
       await settle();
@@ -1344,3 +1350,11 @@ export const SCENARIOS: readonly Scenario[] = [
   { name: 'long history', rows: 20, play: playLongHistory },
   { name: 'message jumps', rows: 20, play: playMessageJumps },
 ];
+
+function expandSubagentFixtures(
+  event: SessionEvent,
+  registry: Map<string, Record<string, unknown>>,
+  sessionId: string,
+): SessionEvent[] {
+  return expandSubagentFixturesImpl(event, registry as never, sessionId) as unknown as SessionEvent[];
+}

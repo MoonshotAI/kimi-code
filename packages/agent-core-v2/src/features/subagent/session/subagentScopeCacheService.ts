@@ -5,12 +5,11 @@ import { ISessionEventBus } from '#/app/event/eventBus';
 import { AgentClosed } from '#/session/agentLifecycle/agentLifecycleEvents';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { SubagentSuspended } from '#/features/swarm/session/sessionSwarmService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ILogService } from '#/_base/log/log';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
-import { SubagentCancelled, SubagentCompleted, SubagentFailed, SubagentStarted } from './mirrorAgentRun';
+import { ISessionSubagentService } from './subagent';
 import {
   ISessionSubagentScopeCacheService,
   resolveSubagentScopeCacheSize,
@@ -37,34 +36,16 @@ export class SessionSubagentScopeCacheService
     @IAgentLifecycleService private readonly agentLifecycle: IAgentLifecycleService,
     @ISessionEventBus bus: ISessionEventBus,
     @ILogService private readonly log: ILogService,
+    @ISessionSubagentService subagents: ISessionSubagentService,
   ) {
     super();
     this.capacity = resolveSubagentScopeCacheSize();
     this.removeTimeoutMs = resolveSubagentScopeEvictTimeoutMs();
     if (this.capacity === 0) return;
     this._register(
-      bus.subscribe(SubagentCompleted, (event) => {
-        this.retire(event.subagentId);
-      }),
-    );
-    this._register(
-      bus.subscribe(SubagentFailed, (event) => {
-        this.retire(event.subagentId);
-      }),
-    );
-    this._register(
-      bus.subscribe(SubagentCancelled, (event) => {
-        this.retire(event.subagentId);
-      }),
-    );
-    this._register(
-      bus.subscribe(SubagentStarted, (event) => {
-        this.revive(event.subagentId);
-      }),
-    );
-    this._register(
-      bus.subscribe(SubagentSuspended, (event) => {
-        this.revive(event.subagentId);
+      subagents.onDidChangeAgentRunState((change) => {
+        if (change.state === 'settled') this.retire(change.agentId);
+        else this.revive(change.agentId);
       }),
     );
     this._register(

@@ -241,6 +241,8 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   readonly hasPersistedState: boolean;
 
+  readonly hasReleased: boolean;
+
   restoredFrames(): readonly CanonicalReplayFrame[];
 
   lastRecordedTurnOutcome(): RecordedTurnEnd | undefined;

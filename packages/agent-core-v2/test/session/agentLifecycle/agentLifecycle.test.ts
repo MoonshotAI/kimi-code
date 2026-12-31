@@ -157,6 +157,7 @@ import type { Message } from '@moonshot-ai/core/llm/message';
 import { stubAgentContext } from '../../agent/agentContext/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import { stubProviderDiscovery } from '../../stubs';
+import { resetUnexpectedErrorHandler, setUnexpectedErrorHandler } from '#/_base/errors/unexpectedError';
 
 const noopLog = {
   _serviceBrand: undefined,
@@ -257,6 +258,7 @@ describe('AgentLifecycleService', () => {
   let loopCancel: ReturnType<typeof vi.fn<IAgentLoopService['cancel']>>;
   let loopSettled: ReturnType<typeof vi.fn<IAgentLoopService['settled']>>;
   let loopReady: ReturnType<typeof vi.fn<IAgentLoopService['ready']>>;
+  let loopReleasedFlag = false;
   let loopClose: ReturnType<typeof vi.fn<IAgentLoopService['close']>>;
   let loopSetProfile: ReturnType<typeof vi.fn<IAgentLoopService['setProfile']>>;
   let loopProfileSequence: ProfileBindingSnapshot[];
@@ -529,6 +531,9 @@ describe('AgentLifecycleService', () => {
       settled: loopSettled,
       loop: { tryAcquireHold: vi.fn(() => ({ dispose: vi.fn() })), subscribe: () => () => {} },
       tryAcquireHold: vi.fn(() => ({ dispose: vi.fn() })),
+      get hasReleased() {
+        return loopReleasedFlag;
+      },
       quiesceAndClose: vi.fn(async (options) => {
         for (const promptId of [...loopPendingPromptIds]) loopCancel({ promptId }, options?.reason);
         loopCancel(undefined, options?.reason);
@@ -541,6 +546,7 @@ describe('AgentLifecycleService', () => {
         }
       })()),
     };
+    loopReleasedFlag = false;
     loopReady = loopStub.ready;
     loopClose = loopStub.close;
     loopSetProfile = loopStub.setProfile;
@@ -2502,6 +2508,28 @@ describe('AgentLifecycleService', () => {
     });
     expect(closingReasons).toEqual(['open_failed']);
     expect(sessionEvents).toEqual(['agent.opened:', 'agent.closed:open_failed']);
+  });
+
+  it('keeps an already-released agent alive and reports a post-release ready failure', async () => {
+    const svc = ix.get(IAgentLifecycleService);
+    const bus = ix.get(ISessionEventBus);
+    const closedReasons: string[] = [];
+    disposables.add(bus.subscribe(AgentClosed, (event) => closedReasons.push(event.reason)));
+    const failure = new Error('seedProfile raced a concurrent reset');
+    loopReady.mockImplementationOnce(() => {
+      loopReleasedFlag = true;
+      return Promise.reject(failure);
+    });
+    const unexpected: unknown[] = [];
+    setUnexpectedErrorHandler((error) => unexpected.push(error));
+    try {
+      const main = await svc.create({ agentId: 'main' });
+      await vi.waitFor(() => expect(unexpected).toContain(failure));
+      expect(svc.get('main')).toBe(main);
+      expect(closedReasons).toEqual([]);
+    } finally {
+      resetUnexpectedErrorHandler();
+    }
   });
 
   it('delivers opened/closed (and no *-ing events) to a per-agent wildcard subscriber attached on scope creation', async () => {

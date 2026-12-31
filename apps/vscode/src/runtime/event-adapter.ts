@@ -87,24 +87,41 @@ export function adaptSdkEvent(
 ): EventAdapterResult {
   const mainAgentId = options.mainAgentId ?? DEFAULT_MAIN_AGENT_ID;
 
-  if (sdkEvent.type === 'subagent.spawned') {
-    const parentAgentId = sdkEvent.parentAgentId ?? sdkEvent.callerAgentId ?? sdkEvent.agentId;
-    return {
-      state: {
-        ...state,
-        subagentParents: {
-          ...state.subagentParents,
-          [sdkEvent.subagentId]: {
-            parentAgentId,
-            parentToolCallId: scopedToolCallId(
-              parentAgentId,
-              sdkEvent.parentToolCallId,
-              mainAgentId,
-            ),
-          },
+  const link = (childAgentId: string, parentAgentId: string, parentToolCallId: string): EventAdapterResult => ({
+    state: {
+      ...state,
+      subagentParents: {
+        ...state.subagentParents,
+        [childAgentId]: {
+          parentAgentId,
+          parentToolCallId: scopedToolCallId(parentAgentId, parentToolCallId, mainAgentId),
         },
       },
-    };
+    },
+  });
+
+  if (sdkEvent.type === 'agent.opened') {
+    if (sdkEvent.parentToolCallId === undefined) return { state };
+    return link(sdkEvent.agentId, sdkEvent.parentAgentId ?? mainAgentId, sdkEvent.parentToolCallId);
+  }
+
+  if (sdkEvent.type === 'tool.updated') {
+    const task = sdkEvent.fields['task'];
+    if (task !== null && typeof task === 'object') {
+      const candidate = task as { readonly kind?: unknown; readonly agentId?: unknown };
+      if (candidate.kind === 'agent' && typeof candidate.agentId === 'string') {
+        return link(candidate.agentId, sdkEvent.agentId, sdkEvent.toolCallId);
+      }
+    }
+    return { state };
+  }
+
+  if (sdkEvent.type === 'background.task.started' || sdkEvent.type === 'background.task.terminated') {
+    const { info } = sdkEvent;
+    if (info.kind === 'agent' && info.agentId !== undefined && info.parentToolCallId !== undefined) {
+      return link(info.agentId, sdkEvent.agentId, info.parentToolCallId);
+    }
+    return { state };
   }
 
   if (sdkEvent.type === 'turn.started') {

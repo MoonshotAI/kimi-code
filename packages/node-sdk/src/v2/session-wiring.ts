@@ -300,8 +300,8 @@ function interactionAgentId(interaction: Interaction): string | undefined {
 /**
  * v2 emits agent status in independent slices (see `agent/usage/usageOps.ts`
  * in agent-core-v2), and the model slice rides only the bind-time emission —
- * for a subagent that reaches the client before `subagent.spawned` and is
- * dropped there, so subagent cards never learn the model. Fold a consistent
+ * for a subagent whose events reach the client before its card exists and is
+ * dropped there, so subagent cards would otherwise miss the model. Fold a consistent
  * usage + context + model snapshot into every status event at this edge,
  * restoring the v1 combined-payload contract regardless of slice timing.
  * Mirrors kap-server's `readLegacyStatus` bridge; the v1 edge lives in the

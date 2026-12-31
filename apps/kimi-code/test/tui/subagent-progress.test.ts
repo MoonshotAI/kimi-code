@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { startLiveTui, type LiveTui } from '../helpers/live-tui';
+import { subagentFixtureFor } from './subagent-fixture';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -30,10 +31,10 @@ describe('the card of a sub agent', () => {
     const live = await startTurn();
     live.emit(
       { type: 'tool.call.started', turnId: 1, toolCallId: 'a1', name: 'Agent', args: { description: 'Review A', prompt: 'a', subagent_type: 'coder' } },
-      { type: 'subagent.spawned', subagentId: 'ag1', subagentName: 'coder', parentToolCallId: 'a1', description: 'Review A', runInBackground: false },
+      ...subagentFixtureFor(live, { type: 'subagent.spawned', subagentId: 'ag1', subagentName: 'coder', parentToolCallId: 'a1', description: 'Review A', runInBackground: false }),
     );
     expect(live.screen()).toContain('Coder Agent Queued (Review A)');
-    live.emit({ type: 'subagent.started', subagentId: 'ag1' });
+    live.emit(...subagentFixtureFor(live, { type: 'subagent.started', subagentId: 'ag1' }));
     expect(live.screen()).toContain('Coder Agent Running (Review A)');
     return live;
   }
@@ -104,7 +105,7 @@ describe('the card of a sub agent', () => {
     ['cancelled', {}, 'Coder Agent Failed (Review A)', 'Aborted by the user'],
   ])('says how it ended when it %s, before the tool call itself returns', async (outcome, payload, title, detail) => {
     const live = await startAgent();
-    live.emit({ type: `subagent.${outcome as 'completed' | 'failed' | 'cancelled'}`, subagentId: 'ag1', ...payload });
+    live.emit(...subagentFixtureFor(live, { type: `subagent.${outcome as 'completed' | 'failed' | 'cancelled'}`, subagentId: 'ag1', ...payload }));
 
     expect(live.screen()).toContain(title);
     expect(live.screen()).toContain(detail);
@@ -137,11 +138,11 @@ describe('the panel of agents that work through a list', () => {
     for (const swarmIndex of [1, 2]) {
       const subagentId = `ag${String(swarmIndex)}`;
       live.emit(
-        { type: 'subagent.spawned', subagentId, subagentName: 'coder', parentToolCallId: 's1', description: 'Review', swarmIndex, runInBackground: false },
-        { type: 'subagent.started', subagentId },
+        ...subagentFixtureFor(live, { type: 'subagent.spawned', subagentId, subagentName: 'coder', parentToolCallId: 's1', description: 'Review', swarmIndex, runInBackground: false }),
+        ...subagentFixtureFor(live, { type: 'subagent.started', subagentId }),
       );
     }
-    live.emit({ type: 'subagent.completed', subagentId: 'ag1', resultSummary: 'Nothing wrong in a.' });
+    live.emit(...subagentFixtureFor(live, { type: 'subagent.completed', subagentId: 'ag1', resultSummary: 'Nothing wrong in a.' }));
     return live;
   }
 

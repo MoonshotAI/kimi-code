@@ -149,6 +149,13 @@ export const agentOpenedEventSchema = z.object({
   parentAgentId: z.string().optional(),
   forkedFrom: z.string().optional(),
   profile: z.string().optional(),
+  parentToolCallId: z.string().optional(),
+  parentToolCallUuid: z.string().optional(),
+  description: z.string().optional(),
+  swarmIndex: z.number().optional(),
+  runInBackground: z.boolean().optional(),
+  model: z.string().optional(),
+  thinkingEffort: z.string().optional(),
 });
 
 export const agentClosedEventSchema = z.object({

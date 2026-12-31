@@ -1,3 +1,5 @@
+import type { AgentOpenAttribution } from '#/session/agentLifecycle/agentLifecycleEvents';
+
 import type { SubagentModelSource } from './configSection';
 
 export const DEFAULT_PROFILE_NAME = 'coder';
@@ -20,6 +22,7 @@ export interface SpawnSubagentOptions {
   readonly plan: SubagentSpawnPlan;
   readonly labels?: Readonly<Record<string, string>>;
   readonly prompt: string;
+  readonly attribution?: AgentOpenAttribution;
 }
 
 export interface SpawnedSubagent {

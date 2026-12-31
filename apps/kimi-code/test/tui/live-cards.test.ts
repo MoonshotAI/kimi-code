@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLocale } from '@/tui/i18n';
 
 import { startLiveTui, type LiveTui } from '../helpers/live-tui';
+import { subagentFixtureFor } from './subagent-fixture';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -66,8 +67,8 @@ describe('files read together', () => {
 });
 
 describe('agents started together', () => {
-  const spawn = (id: string, callId: string, description: string) =>
-    ({ type: 'subagent.spawned', subagentId: id, subagentName: 'coder', parentToolCallId: callId, description, runInBackground: false }) as const;
+  const spawn = (live: LiveTui, id: string, callId: string, description: string) =>
+    subagentFixtureFor(live, { type: 'subagent.spawned', subagentId: id, subagentName: 'coder', parentToolCallId: callId, description, runInBackground: false })[0]!;
   const agentTask = (type: 'background.task.started' | 'background.task.terminated', status: string) =>
     ({ type, info: { kind: 'agent', taskId: 't1', agentId: 'ag1', status, description: 'Review A', startedAt: 0, endedAt: null } }) as const;
 
@@ -76,8 +77,8 @@ describe('agents started together', () => {
     live.emit(
       call('a1', 'Agent', { description: 'Review A', prompt: 'a', subagent_type: 'coder' }),
       call('a2', 'Agent', { description: 'Review B', prompt: 'b', subagent_type: 'coder' }),
-      spawn('ag1', 'a1', 'Review A'),
-      spawn('ag2', 'a2', 'Review B'),
+      spawn(live, 'ag1', 'a1', 'Review A'),
+      spawn(live, 'ag2', 'a2', 'Review B'),
     );
     return live;
   }
@@ -89,7 +90,7 @@ describe('agents started together', () => {
 
   it('make room for more agents in the same card', async () => {
     const live = await startTwoAgents();
-    live.emit(call('a3', 'Agent', { description: 'Review C', prompt: 'c', subagent_type: 'coder' }), spawn('ag3', 'a3', 'Review C'));
+    live.emit(call('a3', 'Agent', { description: 'Review C', prompt: 'c', subagent_type: 'coder' }), spawn(live, 'ag3', 'a3', 'Review C'));
     expect(live.screen()).toMatch(/^ ● Running 3 agents[^]*Review A[^]*Review B[^]*Review C/);
   });
 
@@ -98,7 +99,7 @@ describe('agents started together', () => {
     live.emit(
       step(2),
       call('a3', 'Agent', { description: 'Review C', prompt: 'c', subagent_type: 'coder' }),
-      spawn('ag3', 'a3', 'Review C'),
+      spawn(live, 'ag3', 'a3', 'Review C'),
     );
     expect(live.screen()).toContain('Running 2 agents');
     expect(live.screen()).not.toContain('Running 3 agents');
@@ -133,7 +134,7 @@ describe('an agent working alone', () => {
       ({ type, info: { kind: 'agent', taskId: 't1', agentId: 'ag1', status: taskStatus, description: 'Review A', startedAt: 0, endedAt: null } }) as const;
     live.emit(
       call('a1', 'Agent', { description: 'Review A', prompt: 'a', subagent_type: 'coder' }),
-      { type: 'subagent.spawned', subagentId: 'ag1', subagentName: 'coder', parentToolCallId: 'a1', description: 'Review A', runInBackground: false },
+      ...subagentFixtureFor(live, { type: 'subagent.spawned', subagentId: 'ag1', subagentName: 'coder', parentToolCallId: 'a1', description: 'Review A', runInBackground: false }),
     );
 
     live.emit(task('background.task.started', 'running'), result('a1', 'task_id: t1\nstatus: running'));
@@ -357,7 +358,7 @@ describe('commands the user can move to the background', () => {
     for (const id of ['1', '2']) {
       live.emit(
         call(`a${id}`, 'Agent', { description: `Review ${id}`, prompt: 'x', subagent_type: 'coder' }),
-        { type: 'subagent.spawned', subagentId: `ag${id}`, subagentName: 'coder', parentToolCallId: `a${id}`, description: `Review ${id}`, runInBackground: false },
+        ...subagentFixtureFor(live, { type: 'subagent.spawned', subagentId: `ag${id}`, subagentName: 'coder', parentToolCallId: `a${id}`, description: `Review ${id}`, runInBackground: false }),
       );
     }
     await settle(11_000);

@@ -1,4 +1,5 @@
 import type { Event, ResumedSessionState } from '@moonshot-ai/kimi-code-sdk';
+import { subagentEvents, type SubagentFixturePayload } from '../subagent-fixture';
 import {
   Container,
   Text,
@@ -66,12 +67,23 @@ function makeHarness(enabled = true, fullscreen = false) {
   } as never);
   controller.setEnabled(enabled);
   editor.onPageNotify = () => controller.focusPanel();
+  const registry = new Map<string, SubagentFixturePayload>();
   const emit = (
     type: string,
     fields: Record<string, unknown> = {},
     agentId = 'main',
     turnId = 1,
   ) => {
+    if (type.startsWith('subagent.') && typeof fields['subagentId'] === 'string') {
+      for (const event of subagentEvents(type as never, {
+        subagentId: fields['subagentId'],
+        turnId,
+        ...fields,
+      } as SubagentFixturePayload, { registry, sessionId: 's1' })) {
+        controller.handleEvent(event);
+      }
+      return;
+    }
     controller.handleEvent({ type, sessionId: 's1', agentId, turnId, ...fields } as Event);
   };
   if (enabled) emit('turn.started');

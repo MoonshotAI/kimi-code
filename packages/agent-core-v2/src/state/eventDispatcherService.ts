@@ -58,6 +58,11 @@ const UNREPORTED_WIRE_RECORD_TYPES: ReadonlySet<string> = new Set([
   AGENT_SWITCHED_TYPE,
   'context.undone',
   'tools.settled',
+  'subagent.spawned',
+  'subagent.started',
+  'subagent.completed',
+  'subagent.failed',
+  'subagent.cancelled',
 ]);
 
 export class CycleError extends StateError {

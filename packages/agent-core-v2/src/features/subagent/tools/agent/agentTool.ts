@@ -47,8 +47,8 @@ import {
 } from '#/session/agentLifecycle/subagentMetadata';
 import { type AgentMeta, ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 
-import { emitAgentRunSpawned, mirrorAgentRun, SubagentStarted } from '#/features/subagent/session/mirrorAgentRun';
-import { IEventDispatcher } from '#/state/eventDispatcher';
+import { mirrorAgentRun, trackAgentRunSpawned } from '#/features/subagent/session/mirrorAgentRun';
+import type { AgentOpenAttribution } from '#/session/agentLifecycle/agentLifecycleEvents';
 import { ISessionSubagentService } from '#/features/subagent/session/subagent';
 import {
   formatSubagentTimeoutDescription,
@@ -207,8 +207,13 @@ export class SubagentTool implements ISubagentTool {
     let displayModel: string | undefined;
     let displayModelSource: SubagentModelSource | undefined;
     const promptText = args.prompt;
+    const attribution: AgentOpenAttribution = {
+      parentToolCallId: toolCallId,
+      description: args.description,
+      runInBackground: args.run_in_background === true,
+    };
     if (isResume) {
-      const target = await this.resolveResumeTarget(resumeAgentId, controller.signal);
+      const target = await this.resolveResumeTarget(resumeAgentId, controller.signal, attribution);
       agentId = target.id;
       const resumed = target.accessor.get(IAgentLoopService).data();
       profileName = resumed.profileName ?? RESUMED_LABEL;
@@ -224,6 +229,7 @@ export class SubagentTool implements ISubagentTool {
         plan,
         labels: subagentLabels(this.callerAgentId),
         prompt: args.prompt,
+        attribution,
       });
       agentId = spawned.agentId;
       profileName = spawned.profileName;
@@ -268,6 +274,7 @@ export class SubagentTool implements ISubagentTool {
   private async resolveResumeTarget(
     agentId: string,
     signal: AbortSignal,
+    attribution: AgentOpenAttribution,
   ): Promise<IAgentScopeHandle> {
     const meta = (await this.sessionMetadata.read()).agents?.[agentId];
     const live = this.agentLifecycle.handleOf(agentId);
@@ -288,7 +295,7 @@ export class SubagentTool implements ISubagentTool {
         { details: { agentId, callerAgentId: this.callerAgentId } },
       );
     }
-    const target = live ?? (await this.rebuildSubagent(agentId, meta, signal));
+    const target = live ?? (await this.rebuildSubagent(agentId, meta, signal, attribution));
     if (target.accessor.get(IAgentLoopService).snapshot().state === 'running') {
       throw new Error2(
         ErrorCodes.AGENT_ALREADY_RUNNING,
@@ -303,10 +310,11 @@ export class SubagentTool implements ISubagentTool {
     agentId: string,
     meta: AgentMeta,
     signal: AbortSignal,
+    attribution: AgentOpenAttribution,
   ): Promise<IAgentScopeHandle> {
     await createAgentAwaitingClose(
       this.agentLifecycle,
-      { agentId, labels: labelsFromAgentMeta(meta), forkedFrom: meta.forkedFrom },
+      { agentId, labels: labelsFromAgentMeta(meta), forkedFrom: meta.forkedFrom, attribution },
       signal,
     );
     const rebuilt = this.agentLifecycle.handleOf(agentId);
@@ -405,7 +413,7 @@ export class SubagentTool implements ISubagentTool {
 
       const requester = this.agentLifecycle.handleOf(this.callerAgentId);
       if (requester !== undefined) {
-        emitAgentRunSpawned(requester, handle.agentId, {
+        trackAgentRunSpawned(requester, handle.agentId, {
           profileName: handle.profileName,
           parentToolCallId: toolCallId,
           description: args.description,
@@ -414,9 +422,9 @@ export class SubagentTool implements ISubagentTool {
           modelSource: handle.modelSource,
           taskId,
         });
-        void requester.accessor
-          .get(IEventDispatcher)
-          ?.dispatch(new SubagentStarted({ subagentId: handle.agentId }));
+        requester.accessor
+          .get(ISessionSubagentService)
+          ?.notifyAgentRunState({ agentId: handle.agentId, state: 'started' });
       }
 
       ctx.onDetach(() => {

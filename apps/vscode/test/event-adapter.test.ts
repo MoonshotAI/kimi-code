@@ -429,13 +429,14 @@ describe('event adapter (projects SDK events into the legacy Webview contract)',
     });
   });
 
-  it('routes a child-agent event through its parent tool after spawn', () => {
+  it('routes a child-agent event through its parent tool after agent.opened', () => {
     const spawned = adaptSdkEvent(createEventAdapterState(), {
-      type: 'subagent.spawned',
+      type: 'agent.opened',
       sessionId: 'session-1',
-      agentId: 'main',
-      subagentId: 'child-1',
-      subagentName: 'coder',
+      agentId: 'child-1',
+      source: 'subagent',
+      reopened: false,
+      profile: 'coder',
       parentToolCallId: 'agent-call-1',
       parentAgentId: 'main',
       runInBackground: false,
@@ -461,13 +462,41 @@ describe('event adapter (projects SDK events into the legacy Webview contract)',
     });
   });
 
-  it('scopes a child tool-call ID when the child starts a tool', () => {
-    const spawned = adaptSdkEvent(createEventAdapterState(), {
-      type: 'subagent.spawned',
+  it('links a resumed child-agent through its parent tool.updated fields', () => {
+    const updated = adaptSdkEvent(createEventAdapterState(), {
+      type: 'tool.updated',
       sessionId: 'session-1',
       agentId: 'main',
-      subagentId: 'child-1',
-      subagentName: 'coder',
+      origin: 'loop',
+      turnId: 1,
+      toolCallId: 'agent-call-2',
+      taskId: 'task-2',
+      status: 'running',
+      detached: false,
+      fields: { task: { kind: 'agent', agentId: 'child-2' } },
+    });
+    const childEvent = adaptSdkEvent(updated.state, {
+      type: 'assistant.delta',
+      sessionId: 'session-1',
+      agentId: 'child-2',
+      turnId: 1,
+      delta: 'Resumed',
+    });
+    expect(childEvent.event?.type).toBe('SubagentEvent');
+    expect(childEvent.state.subagentParents['child-2']).toEqual({
+      parentAgentId: 'main',
+      parentToolCallId: 'agent-call-2',
+    });
+  });
+
+  it('scopes a child tool-call ID when the child starts a tool', () => {
+    const spawned = adaptSdkEvent(createEventAdapterState(), {
+      type: 'agent.opened',
+      sessionId: 'session-1',
+      agentId: 'child-1',
+      source: 'subagent',
+      reopened: false,
+      profile: 'coder',
       parentToolCallId: 'agent-call-1',
       parentAgentId: 'main',
       runInBackground: false,

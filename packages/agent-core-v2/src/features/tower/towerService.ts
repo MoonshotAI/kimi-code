@@ -48,7 +48,7 @@ import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { isUntitled } from '#/session/sessionMetadata/promptMetadata';
-import { SubagentStarted } from '#/features/subagent/session/mirrorAgentRun';
+import { ISessionSubagentService } from '#/features/subagent/session/subagent';
 import { ISessionPermissionModeCoordinator } from '#/features/permission/session/permissionMode/sessionPermissionModeCoordinator';
 import { TowerModeInjection } from './injection/towerModeInjection';
 import {
@@ -178,6 +178,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     @ISessionPermissionModeCoordinator
     permissionModeCoordinator: ISessionPermissionModeCoordinator | undefined,
     @IAgentTodoService private readonly todo: IAgentTodoService | undefined,
+    @ISessionSubagentService subagents: ISessionSubagentService | undefined,
   ) {
     super();
     this.agentState.contributeState(towerKey);
@@ -221,12 +222,14 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
         void this.recordTowerAgentDeath(event.info);
       }),
     );
-    this._register(
-      eventBus.subscribe(SubagentStarted, (event) => {
-        if (this.agentCtx.agentId !== 'main') return;
-        void this.clearTowerAgentDeath(event.subagentId);
-      }),
-    );
+    if (this.agentCtx.agentId === 'main' && subagents !== undefined) {
+      this._register(
+        subagents.onDidChangeAgentRunState((change) => {
+          if (change.state !== 'started') return;
+          void this.clearTowerAgentDeath(change.agentId);
+        }),
+      );
+    }
     this._register(
       eventBus.subscribe(ContextUndone, (event) => {
         if (this.agentCtx.agentId !== 'main' || event.agentId !== this.agentCtx.agentId) return;
@@ -784,7 +787,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     const foreignOwner = await this.resolveForeignStoreOwner(store);
     if (foreignOwner !== undefined) {
       this.log.info('tower: skipping roster agent death clear — tower store is owned by another session', {
-        event: 'SubagentStarted',
+        event: 'AgentRunStarted',
         agentId,
         sessionId: this.sessionCtx.sessionId,
         owner: foreignOwner,
@@ -793,7 +796,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       return;
     }
     this.log.info('tower: clearing roster agent death mark', {
-      event: 'SubagentStarted',
+      event: 'AgentRunStarted',
       agentId,
       sessionId: this.sessionCtx.sessionId,
       pid: process.pid,

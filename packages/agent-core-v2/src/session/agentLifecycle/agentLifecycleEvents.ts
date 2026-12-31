@@ -5,6 +5,14 @@ export type AgentOpenSource = 'startup' | 'resume' | 'fork' | 'subagent';
 
 export type AgentCloseReason = 'remove' | 'session_close' | 'evicted' | 'open_failed';
 
+export interface AgentOpenAttribution {
+  readonly parentToolCallId?: string;
+  readonly parentToolCallUuid?: string;
+  readonly description?: string;
+  readonly swarmIndex?: number;
+  readonly runInBackground?: boolean;
+}
+
 export interface AgentOpenedPayload {
   readonly agentId: string;
   readonly source: AgentOpenSource;
@@ -12,6 +20,13 @@ export interface AgentOpenedPayload {
   readonly parentAgentId?: string;
   readonly forkedFrom?: string;
   readonly profile?: string;
+  readonly parentToolCallId?: string;
+  readonly parentToolCallUuid?: string;
+  readonly description?: string;
+  readonly swarmIndex?: number;
+  readonly runInBackground?: boolean;
+  readonly model?: string;
+  readonly thinkingEffort?: string;
 }
 
 export class AgentOpened extends Event2<AgentOpenedPayload> {

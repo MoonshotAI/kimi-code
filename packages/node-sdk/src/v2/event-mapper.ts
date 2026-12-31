@@ -23,8 +23,7 @@ import { fromCoreToolOutput } from '@moonshot-ai/agent-core-v2/human/message';
  * - v2-internal facts with no v1 protocol counterpart: `context.spliced`,
  *   `task.notified`, `plan.revision`, the `permission.approval.*` pair
  *   (v1 surfaces approvals through the `requestApproval` callback, never as
- *   events), and the `agent.opened` / `agent.closed` Agent-scope lifecycle
- *   notifications. Raw `core.loop.event`
+ *   events). Raw `core.loop.event`
  *   envelopes are projected into v1 turn/step/delta events by
  *   `subscribeLegacyTurnEvents` at the wiring boundary and never cross as-is.
  * - `prompt.steered`: published on the v2 agent bus, but in v1 it is synthesized
@@ -40,8 +39,6 @@ import { fromCoreToolOutput } from '@moonshot-ai/agent-core-v2/human/message';
 const DROPPED_DOMAIN_EVENT_TYPES: ReadonlySet<string> = new Set([
   'context.spliced',
   'agent.loop.event',
-  'agent.opened',
-  'agent.closed',
   'task.notified',
   'plan.revision',
   'permission.approval.requested',

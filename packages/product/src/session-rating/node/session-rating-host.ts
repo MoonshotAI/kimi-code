@@ -25,7 +25,7 @@ import {
   AgentClosed,
   ISessionEventBus,
   turnStartFromFacts,
-  SubagentSpawned,
+  AgentOpened,
   type AgentMeta,
   type IAgentScopeHandle,
   type IDisposable,
@@ -35,6 +35,7 @@ import {
 import {
   ToolCallStarted,
   ToolResultEvent,
+  ToolUpdated,
 } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 
 import { kimiRegionProfile } from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
@@ -232,6 +233,23 @@ export class SessionRatingHost implements IDisposable {
         this.track(telemetry, event, properties);
       },
     });
+    const seenSubagentRuns = new Set<string>();
+    const reportSubagentRun = (
+      parentToolCallId: string | undefined,
+      agentId: string,
+      swarmIndex: number | undefined,
+      model: string | undefined,
+    ): void => {
+      const key = `${parentToolCallId ?? ''}\0${agentId}`;
+      if (seenSubagentRuns.has(key)) return;
+      seenSubagentRuns.add(key);
+      mount.observe({
+        kind: 'subagent-spawned',
+        parentToolCallId: parentToolCallId === undefined || parentToolCallId === '' ? undefined : parentToolCallId,
+        swarmIndex,
+        model,
+      });
+    };
     const attach = (agent: IAgentScopeHandle): void => {
       mainAgentEvents?.dispose();
       mainAgent = agent;
@@ -265,13 +283,17 @@ export class SessionRatingHost implements IDisposable {
         bus.subscribe(ToolResultEvent, (event) => {
           mount.observe({ kind: 'tool-call-ended', toolCallId: event.toolCallId });
         }),
-        bus.subscribe(SubagentSpawned, (event) => {
-          mount.observe({
-            kind: 'subagent-spawned',
-            parentToolCallId: event.parentToolCallId === '' ? undefined : event.parentToolCallId,
-            swarmIndex: event.swarmIndex,
-            model: event.model,
-          });
+        bus.subscribe(ToolUpdated, (event) => {
+          const task = (event.fields as { readonly task?: unknown }).task;
+          if (task === null || typeof task !== 'object') return;
+          const candidate = task as { readonly kind?: unknown; readonly agentId?: unknown; readonly model?: unknown };
+          if (candidate.kind !== 'agent' || typeof candidate.agentId !== 'string') return;
+          reportSubagentRun(
+            event.toolCallId,
+            candidate.agentId,
+            undefined,
+            typeof candidate.model === 'string' ? candidate.model : undefined,
+          );
         }),
         bus.subscribe(CompactionCompleted, () => {
           mount.observe({ kind: 'compaction-completed' });
@@ -289,12 +311,17 @@ export class SessionRatingHost implements IDisposable {
       agents.onDidCreateScope(({ context, handle: agent }) => {
         if (context.agentId === MAIN_AGENT_ID) attach(agent);
       }),
+      sessionBus.subscribe(AgentOpened, (event) => {
+        if (event.source !== 'subagent') return;
+        reportSubagentRun(event.parentToolCallId, event.agentId, event.swarmIndex, event.model);
+      }),
       sessionBus.subscribe(AgentClosed, (event) => {
         if (event.agentId !== MAIN_AGENT_ID) return;
         mainAgentEvents?.dispose();
         mainAgentEvents = undefined;
         mainAgent = undefined;
         surveyBaseline = undefined;
+        seenSubagentRuns.clear();
       }),
       { dispose: () => mainAgentEvents?.dispose() },
     ];

@@ -305,6 +305,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
   const stub: StubLoop = {
     _serviceBrand: undefined, launches, cancels, startTurn, batchStartingHooks,
     onWillCancelActiveTurn: Event.None as IAgentLoopService['onWillCancelActiveTurn'],
+    hasReleased: true,
     restoredFrames: () => [],
     lastRecordedTurnOutcome: () => undefined,
     restoredJournalRecords: () => [],

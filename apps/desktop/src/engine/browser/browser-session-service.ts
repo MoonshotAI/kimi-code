@@ -7,7 +7,7 @@ import { ISessionEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus'
 import { ISessionManager } from '@moonshot-ai/agent-core-v2/app/sessionManager/sessionManager';
 import { IAgentLifecycleService } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '@moonshot-ai/agent-core-v2/session/sessionContext/sessionContext';
-import { SubagentSpawned } from '@moonshot-ai/agent-core-v2/features/subagent/session/mirrorAgentRun';
+import { AgentOpened } from '@moonshot-ai/agent-core-v2';
 
 import { IHostBrowser, type ISessionHostBrowserService } from './browser-host-contract';
 
@@ -80,9 +80,10 @@ export class SessionHostBrowserService extends Service implements ISessionHostBr
       this.keepIfUsed(host);
       this.availabilityEmitter.fire();
     }));
-    this._register(eventBus.subscribe(SubagentSpawned, (event) => {
-      const agent = this.lifecycle.get(event.subagentId);
-      if (agent !== undefined) host.describeSubagent(this.sessionId, event.subagentId, agent.generation, event.description);
+    this._register(eventBus.subscribe(AgentOpened, (event) => {
+      if (event.description === undefined) return;
+      const agent = this.lifecycle.get(event.agentId);
+      if (agent !== undefined) host.describeSubagent(this.sessionId, event.agentId, agent.generation, event.description);
     }));
     this._register({ dispose: () => host.closeSession(this.sessionId) });
   }
