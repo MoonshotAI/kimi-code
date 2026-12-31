@@ -58,6 +58,8 @@ function emptyDaemon(): KimiWebApi {
     uploadFeedbackSession: () => notScripted('uploadFeedbackSession'),
     getTurnFileChanges: () => notScripted('getTurnFileChanges'),
     getTurnFileContent: () => notScripted('getTurnFileContent'),
+    listCronJobs: async () => [],
+    deleteCronJob: () => notScripted('deleteCronJob'),
     getSessionWarnings: async () => [],
     archiveSession: () => notScripted('archiveSession'),
     restoreSession: () => notScripted('restoreSession'),

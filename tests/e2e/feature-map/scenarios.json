@@ -342,6 +342,7 @@
     {"file": "todos/todo-list-follows-restart-and-undo.spec.ts", "features": ["38", "48", "61", "C12", "K032", "K046", "K128", "L15", "T34", "T56"]},
     {"file": "todos/todo-list-follows-the-agent-across-turns-and-sessions.spec.ts", "features": ["48", "55", "A01", "A16", "L15", "T15", "T56"]},
     {"file": "tools/scheduled-prompt-fires-after-a-restart-until-deleted.spec.ts", "features": ["52", "L11", "L12", "L13", "G03"]},
+    {"file": "tools/scheduled-tasks-in-the-sidebar-are-inspected-folded-and-deleted.spec.ts", "features": ["52", "133", "K178", "L11", "L12"]},
     {"file": "tools/tool-loaded-on-demand-works-after-a-restart.spec.ts", "features": ["G16"]},
     {"file": "tools/web-search-and-page-reach-the-model.spec.ts", "features": ["02", "L17", "L20", "T38"]},
     {"file": "turn/background-command-ending-mid-reply-keeps-the-reply-whole.spec.ts", "features": ["38", "46", "C12", "K032", "K046", "L06"]},

@@ -38,5 +38,18 @@ export default {
   sessionInfoOpenedTabs: 'Open tabs',
   sessionInfoAvailableTabs: 'Available to open',
   sessionInfoMore: 'View more ({count})',
+  sessionInfoCron: {
+    title: 'Scheduled tasks',
+    detailTitle: 'Scheduled task details',
+    emptyHint: 'Create a scheduled task via chat',
+    loading: 'Loading…',
+    deleteLabel: 'Delete',
+    deleteConfirmTitle: 'Delete scheduled task',
+    deleteConfirmMessage: 'Delete "{name}"? This scheduled task will no longer run.',
+    neverRun: 'Not run yet',
+    nextRun: 'Next run',
+    lastRun: 'Last run',
+    expiresAt: 'Expires',
+  },
   debugContextMenu: 'Show hidden context',
 };

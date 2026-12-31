@@ -13,6 +13,18 @@ function pad2(v: number): string {
   return v < 10 ? `0${v}` : String(v);
 }
 
+function parseDowList(s: string): number[] | undefined {
+  const parts = s.split(',');
+  if (parts.length === 0) return undefined;
+  const seen = new Set<number>();
+  for (const part of parts) {
+    const v = fieldInt(part, 0, 7);
+    if (v === undefined) return undefined;
+    seen.add(v === 7 ? 0 : v);
+  }
+  return [...seen].toSorted((a, b) => (a === 0 ? 7 : a) - (b === 0 ? 7 : b));
+}
+
 export function cronScheduleText(t: Translator, cron: string, recurring = true): string {
   return humanizeCronSchedule(t, cron, recurring) ?? cron;
 }
@@ -48,12 +60,23 @@ export function humanizeCronSchedule(t: Translator, cron: string, recurring = tr
   if (domWild && monthWild) {
     if (dowWild) return t('tools.cron.schedule.dailyAt', { time });
     if (dowF === '1-5') return t('tools.cron.schedule.weekdaysAt', { time });
-    const dow = fieldInt(dowF, 0, 7);
-    if (dow === undefined) return undefined;
-    return t('tools.cron.schedule.weeklyAt', {
-      day: t(`tools.cron.schedule.day.${dow === 7 ? 0 : dow}`),
-      time,
-    });
+    const dows = parseDowList(dowF);
+    if (dows === undefined) return undefined;
+    if (dows.length === 7) return t('tools.cron.schedule.dailyAt', { time });
+    if (dows.length === 5 && dows.every((d, idx) => d === idx + 1)) {
+      return t('tools.cron.schedule.weekdaysAt', { time });
+    }
+    if (dows.length === 2 && dows[0] === 6 && dows[1] === 0) {
+      return t('tools.cron.schedule.weekendsAt', { time });
+    }
+    if (dows.length === 1) {
+      return t('tools.cron.schedule.weeklyAt', {
+        day: t(`tools.cron.schedule.day.${dows[0]}`),
+        time,
+      });
+    }
+    const day = dows.map((d) => t(`tools.cron.schedule.dayShort.${d}`)).join(t('tools.cron.schedule.daySep'));
+    return t('tools.cron.schedule.weeklyAt', { day, time });
   }
 
   if (dowWild) {

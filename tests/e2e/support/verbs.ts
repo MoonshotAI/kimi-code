@@ -118,6 +118,8 @@ const ONLY_THE_APP_SHOWS_TURN_CHANGES =
   'Only Desktop and Web put a card of the files a turn changed under its reply; the terminal UI and an ACP editor show each edit on its own tool call and no summary of the turn.';
 const ONLY_THE_APP_SHOWS_GIT_CHANGES =
   'Only Desktop and Web have the Changes view of the working tree (Ctrl+Shift+G); the terminal UI and an ACP editor have no view of git changes.';
+const ONLY_THE_APP_SHOWS_SESSION_CRON =
+  'Only Desktop and Web show scheduled tasks in the Session info sidebar; the terminal UI and an ACP editor inspect them only through the CronList tool.';
 const NO_ATTACHMENT_LIST = {
   tui: 'The terminal UI has no file picker and no list of attachments: a pasted image is a placeholder in the input text, and only the placeholders the text still holds go with the message.',
   acp: 'An editor builds the prompt itself and sends its attachments in the same session/prompt; the agent never sees an attachment the user adds and takes away before sending.',
@@ -490,6 +492,10 @@ export const VERBS = {
   controlGoal: { on: ['tui', 'desktop', 'web'], absentBecause: NO_GOAL_OVER_ACP, checksInterface: false },
   expectGoal: { on: ['tui', 'desktop', 'web'], absentBecause: NO_GOAL_OVER_ACP, checksInterface: true },
   expectTodos: { on: SURFACES, checksInterface: true },
+  expectScheduledTasks: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_SESSION_CRON, checksInterface: true },
+  setScheduledTasksFolded: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_SESSION_CRON, checksInterface: true },
+  inspectScheduledTask: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_SESSION_CRON, checksInterface: true },
+  deleteScheduledTask: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_SESSION_CRON, checksInterface: true },
   addProvider: { on: ['desktop', 'web'], absentBecause: PROVIDERS_IN_SETTINGS, checksInterface: false },
   editProvider: { on: ['desktop', 'web'], absentBecause: PROVIDERS_IN_SETTINGS, checksInterface: false },
   deleteProvider: { on: ['desktop', 'web'], absentBecause: PROVIDERS_IN_SETTINGS, checksInterface: false },
@@ -650,6 +656,23 @@ export interface EditorTask {
 export interface TaskPanelExpectation {
   readonly description: string;
   readonly output: readonly string[];
+}
+
+export interface ScheduledTaskRow {
+  readonly summary: string;
+  readonly schedule: string;
+  readonly meta?: string;
+}
+
+export type ScheduledTasksState =
+  | { readonly folded: true; readonly count: number }
+  | { readonly folded: false; readonly count: number; readonly rows: readonly ScheduledTaskRow[] };
+
+export interface ScheduledTaskDetail {
+  readonly schedule?: string;
+  readonly cron: string;
+  readonly repeats: string;
+  readonly prompt: string;
 }
 
 export interface SubagentExpectation {
@@ -1085,6 +1108,10 @@ interface VerbSignatures {
   controlGoal(action: GoalAction, by?: GoalControl): Promise<void>;
   expectGoal(state: GoalState): Promise<void>;
   expectTodos(todos: readonly TodoItem[], control?: Control<readonly TodoItem[]>): Promise<void>;
+  expectScheduledTasks(expected: ScheduledTasksState, control?: Control<ScheduledTasksState>): Promise<void>;
+  setScheduledTasksFolded(folded: boolean): Promise<void>;
+  inspectScheduledTask(summary: string, expected: ScheduledTaskDetail, control?: Control<ScheduledTaskDetail>): Promise<void>;
+  deleteScheduledTask(summary: string, choice: 'confirm' | 'cancel'): Promise<void>;
   addProvider(provider: CustomProvider): Promise<void>;
   editProvider(name: string, change: ProviderEdit): Promise<void>;
   deleteProvider(name: string): Promise<void>;

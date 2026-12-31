@@ -38,5 +38,18 @@ export default {
   sessionInfoOpenedTabs: '已打开标签页',
   sessionInfoAvailableTabs: '可打开',
   sessionInfoMore: '查看更多（{count}）',
+  sessionInfoCron: {
+    title: '定时任务',
+    detailTitle: '定时任务详情',
+    emptyHint: '可以通过对话创建定时任务',
+    loading: '加载中…',
+    deleteLabel: '删除',
+    deleteConfirmTitle: '删除定时任务',
+    deleteConfirmMessage: '确定要删除「{name}」吗？删除后该定时任务将不再触发。',
+    neverRun: '尚未触发',
+    nextRun: '下次触发',
+    lastRun: '上次触发',
+    expiresAt: '过期时间',
+  },
   debugContextMenu: '显示隐藏上下文',
 };

@@ -36,6 +36,8 @@ const ROUTES = {
   uploadFeedbackSession: 'custom',
   getTurnFileChanges: 'session',
   getTurnFileContent: 'session',
+  listCronJobs: 'session',
+  deleteCronJob: 'session',
   getSessionWarnings: 'session',
   getSessionContextSummary: 'session',
   getSessionContextItems: 'session',
