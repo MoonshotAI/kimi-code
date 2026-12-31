@@ -77,6 +77,7 @@ import { IDLE_SHELLS_LEFT, WindowsDesktop, WINDOWS_CLEANUP } from './windows-des
 import { HeldCommand, type HeldExit } from './held-command';
 import { CLEANUP_ERROR, CLOSING_TITLE, DEFINED_AT, EXCLUSIONS, fullRequests, plainValue, RECORD_DATA, requestSummaries, scenarioLocation, SELF_TEST, type ActionCall, type CheckSource, type ClosingChecks, type DiskChange, type RecordData, type SelfTestTarget, type SourceLocation, type StepRequests } from './record-data';
 import { keepsRecordings, PRODUCT_LOG, recordMode, type Recording, type RecordingStart } from './replay';
+import { reopenedProblem, saidIn, withoutBrokenReplies, type ShownConversation } from './shown-turns';
 import { REBUILD_COVERAGE, rebuildCoverage, uncomparedRebuilds, type Rebuild } from './rebuilds';
 import { CLOCK_TITLE, CONFIG_TITLE, DISK_TITLES, FREE_SERVER_FOLDER_TITLE, GIT_TITLE, IDLE_SESSIONS_RELEASED_TITLE, MCP_TITLES, SECOND_CLIENT_PREFIX, SECOND_CLIENT_TITLE, SECOND_TERMINAL_PREFIX, SECOND_TERMINAL_TITLE, SESSION_IN_USE_TITLE, STEP_TITLES } from './steps';
 import {
@@ -135,6 +136,7 @@ export { COMMON_MODELS, MODEL_WITHOUT_TOOL_LOADING, type ScenarioModels } from '
 export { reportedContext };
 export { feedbackArchive } from './feedback-archive';
 export { occupyImportedSession } from './imported-session';
+export { editSavedSession } from './saved-session';
 export { busyTerminal, desktopTakenOver, HELD_CLOSE, holdNextClose, ON_DESKTOP, ON_WEB, TERMINAL_AND_WEB, webTakenOver } from './takeover';
 export { expect };
 export { expectCompactionChain, expectSummary, expectTrailingStub } from './compaction-cache';
@@ -1724,7 +1726,7 @@ class ScenarioSession {
         'restart() needs an idle product: a user lets the turn end, or stops it, and answers any approval before closing the app. To quit while a turn is running, use restartDuringTurn().',
       );
     }
-    await this.reopen('restart', running, () => running.driver.close());
+    await this.reopenAsItWas('restart', running);
   }
 
   private async restartDuringTurn(): Promise<void> {
@@ -1742,7 +1744,7 @@ class ScenarioSession {
         'reopenOnAnotherPort() needs an idle product: a user lets the turn end, or stops it, and answers any approval before closing the app.',
       );
     }
-    await this.reopen('reopenOnAnotherPort', running, () => running.driver.close(), { anotherPort: true });
+    await this.reopenAsItWas('reopenOnAnotherPort', running, { anotherPort: true });
   }
 
   private async reconnect(): Promise<void> {
@@ -1766,6 +1768,37 @@ class ScenarioSession {
     const { home, model, driver } = this;
     if (home === undefined || model === undefined || driver === undefined) throw new Error(`${verb}() was called while the product is not running.`);
     return { home, driver };
+  }
+
+  /**
+   * Closes and reopens an idle product, and checks that it brings back the conversation the user saw before closing it.
+   * restartDuringTurn(), relaunch() and reconnect() do not check this: scenarios that use them say what must come back.
+   */
+  private async reopenAsItWas(verb: string, running: RunningProduct, how: Pick<Reopen, 'anotherPort'> = {}): Promise<void> {
+    const requests = this.model?.requests() ?? [];
+    const replies = requests.flatMap(({ step }) => (step?.kind === 'reply' ? step.parts.flatMap((part) => (part.type === 'text' ? [{ text: part.text, broken: step.ending.type !== 'complete' }] : [])) : []));
+    const said = saidIn([
+      ...requests.flatMap((sent) => [...sent.texts('user').filter((text) => !text.startsWith('<system-reminder>')), ...sent.texts('assistant')]),
+      ...replies.map(({ text }) => text),
+    ]);
+    const before = await running.driver.shownConversation?.(said);
+    await this.reopen(verb, running, () => running.driver.close(), how);
+    if (before === undefined) return;
+    const broken = replies.flatMap((reply) => (reply.broken ? [reply.text] : []));
+    const { driver } = this.running(verb);
+    let after: ShownConversation | undefined;
+    let problem: string | undefined;
+    try {
+      await until('the reopened product to show the same conversation', async () => {
+        after = await driver.shownConversation?.(said);
+        problem = after === undefined ? undefined : reopenedProblem(before, after) && reopenedProblem(withoutBrokenReplies(before, broken), after);
+        return problem === undefined;
+      }, { intervalMs: 100 });
+    } catch (error) {
+      if (problem === undefined) throw error;
+      const list = (conversation: ShownConversation | undefined): string => (conversation?.entries ?? []).map(({ from, text }) => `  ${from}: ${text.replaceAll('\n', '\n    ')}`).join('\n');
+      throw new Error(`${verb}() brought back a different conversation: ${problem}.\nBefore closing:\n${list(before)}\nAfter reopening:\n${list(after)}`, { cause: error });
+    }
   }
 
   private async reopen(verb: string, { home, driver }: RunningProduct, quit: () => Promise<void>, how: Pick<Reopen, 'anotherPort' | 'resume' | 'relaunch'> = {}): Promise<void> {

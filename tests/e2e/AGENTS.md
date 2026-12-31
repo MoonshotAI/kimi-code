@@ -10,6 +10,8 @@
 
 新增驱动动作时，在 [动作表](support/verbs.ts) 声明适用面，用 [驱动自测](self-test/) 覆盖成功和应拒绝的操作。等待界面给出动作生效的证据；驱动需要的新能力先核对是否能通过公开的用户操作表达。
 
+`restart()` 和 `reopenOnAnotherPort()` 会自己比对重开前后屏幕上的对话：用户的话、回答、工具小结都要原样回来，时长、折叠状态和产品自己的提示不算。`restartDuringTurn()`、`relaunch()`、`reconnect()` 不比，用到它们的场景要自己写明该回来什么。
+
 Web 用 CLI 携带的界面，验证渲染改动前运行 `pnpm sync:web`。Desktop 需要先运行 `pnpm --filter kimi-code-app run build`。排查失败时先看该步保留的终端画面、窗口或编辑器事件，再定位驱动和产品。
 
 验证升级后的会话时，用 `releasedSession` 选定发布版语料，从产品会话列表重开。见[旧会话场景](scenarios/sessions/README.md)。

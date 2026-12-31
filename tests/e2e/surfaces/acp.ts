@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { open, readFile, writeFile } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, normalize, relative, sep } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
   client,
@@ -40,7 +40,7 @@ import { FAKE_PROVIDER_DEFAULTS } from '@moonshot-ai/testkit/model';
 
 import type { DriverEvidence } from '../support/record-data';
 import { recordMode, REPLAY_TYPES, WireRecorder, type Recording } from '../support/replay';
-import { turnsProblem, type ShownMessage, type ShownTurn } from '../support/shown-turns';
+import { turnsProblem, type Said, type ShownConversation, type ShownEntry, type ShownMessage, type ShownTurn } from '../support/shown-turns';
 import { quote, TOOL_STATUS_WORDS } from '../support/steps';
 import {
   APPROVAL_PENDING,
@@ -458,7 +458,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
   private receivedUpdates = 0;
   private decodedUpdates = 0;
   private sentPrompts = 0;
-  private prompts: string[] = [];
+  private prompts: { readonly text: string; readonly at: number; readonly link?: string }[] = [];
   private sessionId = '';
   private openedMode: string | undefined;
   private openedConfig: readonly SessionConfigOption[] = [];
@@ -688,7 +688,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
   }
 
   private conversation(): string[] {
-    return [...userTextsOf(this.updates).map((text) => `user: ${text}`), ...this.prompts.map((text) => `user: ${text}`), ...repliesOf(this.updates).map((text) => `assistant: ${text}`)];
+    return [...userTextsOf(this.updates).map((text) => `user: ${text}`), ...this.prompts.map(({ text }) => `user: ${text}`), ...repliesOf(this.updates).map((text) => `assistant: ${text}`)];
   }
 
   async send(text: string): Promise<void> {
@@ -742,14 +742,15 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     if (property(answer, 'outcome') !== 'injected') {
       throw new Error(`steer() sent ${JSON.stringify(text)}, but the agent did not take it into the running turn; it answered ${JSON.stringify(answer)}.\n${this.describe()}`);
     }
-    this.prompts.push(text);
+    this.prompts.push({ text, at: this.updates.length });
   }
 
   private async prompt(text: string, prompt: ContentBlock[]): Promise<void> {
     const turn: Turn = { prompt: text, updates: this.updates.length, timeline: this.timeline.length, stopReason: undefined, rejection: undefined, done: false };
     this.turn = turn;
     this.restored = false;
-    this.prompts.push(text);
+    const link = prompt.find((block) => block.type === 'resource_link');
+    this.prompts.push({ text, at: this.updates.length, ...(link === undefined ? {} : { link: fileURLToPath(link.uri) }) });
     const sent = this.sentPrompts;
     void this.connection.agent.request(methods.agent.session.prompt, { sessionId: this.sessionId, prompt }).then(
       (response) => {
@@ -1053,6 +1054,32 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
   private describeSessions(sessions: readonly SessionInfo[]): string {
     if (sessions.length === 0) return 'no sessions';
     return sessions.map((session) => `${JSON.stringify(session.title ?? null)}${session.sessionId === this.sessionId ? ' (open)' : ''}`).join(', ');
+  }
+
+  /** The agent does not send the user's own prompts back while the editor has them, only when it reopens the session. */
+  async shownConversation(said: Said): Promise<ShownConversation> {
+    await this.wait('the agent to send every session/update it announced', () => (this.decodedUpdates >= this.receivedUpdates ? true : undefined));
+    const entries: { readonly from: ShownEntry['from']; text: string }[] = [];
+    const add = (from: 'user' | 'model', text: string): void => {
+      const kept = text.split('\n').filter((line) => said(line)).join('\n');
+      const last = entries.at(-1);
+      if (last?.from === from) last.text += kept;
+      else if (kept.trim() !== '') entries.push({ from, text: kept });
+    };
+    const addPrompt = ({ text, link = '' }: (typeof this.prompts)[number]): void => add('user', `${link}${text}`);
+    // The product keeps no record of a call that the user stopped before the model had finished writing it.
+    const written = new Set(this.updates.flatMap((update) => ('toolCallId' in update && update.rawInput !== undefined && update.rawInput !== null ? [update.toolCallId] : [])));
+    const tools = new Map(toolsOf(this.updates).filter(({ id }) => written.has(id)).map((tool) => [tool.id, tool]));
+    const prompts = this.prompts.filter(({ text }) => !text.startsWith('/'));
+    for (const [index, update] of this.updates.entries()) {
+      while (prompts[0] !== undefined && prompts[0].at <= index) addPrompt(prompts.shift()!);
+      for (const { from, text } of shownMessagesOf([update])) add(from, text);
+      if (update.sessionUpdate !== 'tool_call') continue;
+      const tool = tools.get(update.toolCallId);
+      if (tool !== undefined && tools.delete(tool.id)) entries.push({ from: 'tools', text: tool.name === 'Agent' ? tool.name : `${tool.name} ${tool.status ?? 'running'}` });
+    }
+    for (const prompt of prompts) addPrompt(prompt);
+    return { entries, whole: true };
   }
 
   private async load(sessionId: string): Promise<void> {

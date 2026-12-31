@@ -10,7 +10,90 @@ export interface ShownMessage {
   readonly text: string;
 }
 
+/** A message, or the line that sums up the tools used at this place in the conversation. */
+export interface ShownEntry {
+  readonly from: ShownMessage['from'] | 'tools';
+  readonly text: string;
+}
+
+export interface ShownConversation {
+  readonly entries: readonly ShownEntry[];
+  /** False when the conversation goes on above what the surface shows. */
+  readonly whole: boolean;
+}
+
+/** Whether the user or the model said a line, as opposed to a notice that a surface prints between their messages. */
+export type Said = (line: string) => boolean;
+
 const squash = (text: string): string => text.replaceAll(/\s+/g, '');
+
+const lettersOf = (text: string): string => text.replaceAll(/[^\p{L}\p{N}]+/gu, '');
+
+export function saidIn(texts: readonly string[]): Said {
+  const said = texts.map(lettersOf).join('\n');
+  return (line) => said.includes(lettersOf(line));
+}
+
+/** Leaves out what a reply had said when it broke off: an editor cannot take it back before it loads the session again. */
+export function withoutBrokenReplies({ entries, whole }: ShownConversation, broken: readonly string[]): ShownConversation {
+  const kept = entries.map((entry) => (entry.from === 'model' ? { ...entry, text: broken.reduce((text, part) => text.replaceAll(part, ''), entry.text) } : entry));
+  return { entries: kept.filter(({ text }) => text.trim() !== ''), whole };
+}
+
+/** Adds up the summaries between two messages: a restart may split the same calls into other groups. */
+function countedTools(summaries: readonly string[]): string {
+  const counts = new Map<string, number>();
+  for (const clause of summaries.flatMap((summary) => summary.split(/, | · /))) {
+    const [, verb = '', count, noun = ''] = /^(\D*)(\d+) ?(.*?)(?: [+-]\d+)*$/.exec(clause.trim()) ?? [];
+    const kind = (count === undefined ? clause : `${verb}${noun.replace(/(?<=ch)es$|s$/, '')}`).trim().toLowerCase();
+    counts.set(kind, (counts.get(kind) ?? 0) + Number(count ?? 1));
+  }
+  return [...counts].toSorted(([a], [b]) => (a < b ? -1 : 1)).map(([kind, count]) => `${kind}: ${count}`).join(', ');
+}
+
+interface Compared extends ShownEntry {
+  /** The tools without the calls the user stopped: the product keeps no record of a call that the model had not finished writing. */
+  readonly finished?: string;
+}
+
+const STOPPED = /\b(?:interrupted|stopped)\b/i;
+
+function comparable(entries: readonly ShownEntry[]): Compared[] {
+  const compared: Compared[] = [];
+  let summaries: string[] = [];
+  const addTools = (): void => {
+    const finished = summaries.filter((summary) => !STOPPED.test(summary));
+    if (summaries.length > 0) compared.push({ from: 'tools', text: countedTools(summaries), ...(finished.length < summaries.length ? { finished: countedTools(finished) } : {}) });
+    summaries = [];
+  };
+  for (const entry of entries) {
+    if (entry.from === 'tools') summaries.push(entry.text);
+    else {
+      addTools();
+      compared.push(entry);
+    }
+  }
+  addTools();
+  return compared;
+}
+
+/** Says where a reopened conversation differs from what the user saw before closing it. Compares from the end: a surface may bring back only the latest turns. */
+export function reopenedProblem(before: ShownConversation, after: ShownConversation): string | undefined {
+  const names = { user: 'the prompt', model: 'the reply', tools: 'the tools' };
+  const describe = (entry: ShownEntry | undefined): string => (entry === undefined ? 'nothing' : `${names[entry.from]} ${JSON.stringify(entry.text)}`);
+  const seen = comparable(before.entries).toReversed();
+  const back = comparable(after.entries).toReversed();
+  if (seen.length === 0) return undefined;
+  let at = 0;
+  for (const was of seen) {
+    const is = back[at];
+    if (is?.from === was.from && [was.text, was.finished].some((text) => text !== undefined && squash(is.text) === squash(text))) at += 1;
+    else if (was.finished === '' && is?.from !== 'tools') continue;
+    else if (is === undefined && !after.whole && at > 0) return undefined;
+    else return `the user saw ${describe(was)} before closing, and now ${describe(is)} is in its place, ${at + 1} from the end`;
+  }
+  return at === back.length || !before.whole ? undefined : `${describe(back[at])} was not there before the user closed the product`;
+}
 
 /** Says where the messages on a surface differ from the turns the conversation has: one is missing, new, changed or in another place. */
 export function turnsProblem(messages: readonly ShownMessage[], expected: readonly ShownTurn[]): string | undefined {
@@ -27,4 +110,11 @@ export function turnsProblem(messages: readonly ShownMessage[], expected: readon
   const describe = (turn: ShownTurn | undefined): string =>
     turn === undefined ? 'nothing' : `the prompt ${JSON.stringify(turn.prompt)} with an answer that ends in ${JSON.stringify(turn.reply.trim().split('\n').at(-1))}`;
   return `turn ${at + 1} should be ${describe(expected[at])}, but it is ${describe(turns[at])}; ${turns.length} turns are shown, and ${expected.length} should be`;
+}
+
+/** What a summary line says about tools: without the thinking, which has no time after a restart on some surfaces, and without how long the tools took. */
+export function toolsUsed(summary: string): string {
+  const parts = summary.trim().replace(/^(?:Thinking|Thought(?: for [^,·]+)?)\s*(?:[,·]\s*|$)/, '').split(' · ');
+  const kept = parts.filter((part) => !/^\d[\d.]*(?:ms|s|m|h)(?: \d+(?:s|m))?$/.test(part.trim())).join(' · ');
+  return kept.charAt(0).toUpperCase() + kept.slice(1);
 }

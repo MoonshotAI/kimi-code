@@ -1,8 +1,10 @@
-import { bash, held, say } from '@moonshot-ai/testkit/model';
+import { bash, held, read, say } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest } from '../support/scenario';
+import { editSavedSession, expect, selfTest } from '../support/scenario';
 
 const COMMAND = 'echo $((40 + 2))';
+
+const holdsReply = (record: string, reply: string): boolean => record.includes('"content.part"') && record.includes(JSON.stringify(reply));
 
 selfTest('restart', {
   positive: {
@@ -66,6 +68,42 @@ selfTest('restart', {
         await expect(product.expectReply('The earlier answer.')).rejects.toThrow('The earlier answer.');
         await product.expectReply('The later answer.');
         await product.expectTranscript('The earlier answer.');
+      },
+    },
+    'fails when the last reply is gone after the restart': {
+      run: async ({ product, model, workspace }) => {
+        model.script(say('The earlier answer.'), say('The later answer.'));
+        await product.send('Ask the earlier question.');
+        await product.waitIdle();
+        await product.send('Ask the later question.');
+        await product.waitIdle();
+        await editSavedSession(workspace, 2, (record) => (holdsReply(record, 'The later answer.') ? [] : [record]));
+        await expect(product.restart()).rejects.toThrow('the user saw the reply "The later answer." before closing');
+        await product.expectTranscript('The earlier answer.');
+      },
+    },
+    'fails when an earlier reply comes back twice': {
+      run: async ({ product, model, workspace }) => {
+        model.script(say('The earlier answer.'), say('The later answer.'));
+        await product.send('Ask the earlier question.');
+        await product.waitIdle();
+        await product.send('Ask the later question.');
+        await product.waitIdle();
+        const again = (record: string): string => record.replace(/"uuid":"[^"]+"/, '"uuid":"00000000-0000-4000-8000-000000000000"').replace(/"block":\d+/, '"block":9');
+        await editSavedSession(workspace, 2, (record) => (holdsReply(record, 'The earlier answer.') ? [record, again(record)] : [record]));
+        await expect(product.restart()).rejects.toThrow('the user saw the reply "The earlier answer." before closing');
+        await product.expectReply('The later answer.');
+      },
+    },
+    'fails when the restart loses the tools a turn used': {
+      run: async ({ product, model, workspace }) => {
+        await workspace.write('launch.txt', 'Launch on Friday.\n');
+        model.script(read('launch.txt'), say('The launch is on Friday.'));
+        await product.send('When is the launch?');
+        await product.waitIdle();
+        await editSavedSession(workspace, 1, (record) => (record.includes('"type":"tool.call"') || record.includes('"type":"tool.result"') ? [] : [record]));
+        await expect(product.restart()).rejects.toThrow('the user saw the tools');
+        await product.expectReply('The launch is on Friday.');
       },
     },
   },

@@ -20,7 +20,7 @@ import { FAKE_PROVIDER_DEFAULTS, PLAIN_MODEL } from '@moonshot-ai/testkit/model'
 import type { IPty } from 'node-pty';
 
 import type { DriverEvidence } from '../support/record-data';
-import { turnsProblem, type ShownTurn } from '../support/shown-turns';
+import { toolsUsed, turnsProblem, type Said, type ShownConversation, type ShownEntry, type ShownTurn } from '../support/shown-turns';
 import {
   APPROVAL_PENDING,
   APPROVAL_SUBAGENT,
@@ -285,6 +285,7 @@ const TWO_CELL_BMP_CHARACTERS = /[\u1100-\u115f\u2329\u232a\u2e80-\u303e\u3040-\
 const JUMP_TO_BOTTOM = '↓ Jump to bottom';
 const WELCOME = 'Welcome to Kimi Code!';
 const MAX_SCROLLED_PAGES = 200;
+const PAGES_COMPARED = 5;
 const GROUPED_TOOLS: Readonly<Record<GroupedTool, GroupedKind>> = {
   Bash: { title: '$', row: 'Bash', past: 'ran', present: 'running', noun: 'command', distinct: false },
   Read: { title: 'Read', row: 'Read', past: 'read', present: 'reading', noun: 'file', distinct: true },
@@ -351,6 +352,8 @@ const SESSION_TABS_HINT = 'Tab switch';
 /** The terminal UI shows only the latest turns of a conversation it resumes. */
 const TURNS_SHOWN_AFTER_RESUME = 10;
 const SENT_PICTURE = /\s*\[image\]$/;
+const PICTURE_MARK = /\s*\[image[^\]]*\]/g;
+const AGENT_CARD = /^(?:Used Agent|(?:.* )?(?:Sub)?Agent \w+|.*\bagent started in background) \((?:.* · )?([^()]*)\)/;
 const SESSION_TAB_COUNT = 3;
 const SESSION_PICKER_CANCEL = 'Esc cancel';
 const SESSION_SEARCH = 'Search: ';
@@ -1867,6 +1870,31 @@ export function replyCount(screen: Screen, text: string, isGroup: IsGroup = noGr
 
 function conversationBlocks(screen: Screen, isGroup: IsGroup = noGroups): Block[] {
   return blocksOf(screen).filter((block) => block.mark === USER_MARK || SWARM_CARD.test(block.head) || isReply(block, isGroup));
+}
+
+/** Leaves out the notices and the cards that the terminal UI words differently after a restart. */
+function shownEntries(screen: Screen, said: Said): ShownEntry[] {
+  const entries: { readonly from: ShownEntry['from']; text: string }[] = [];
+  let open: (typeof entries)[number] | undefined;
+  for (const row of screen.transcript) {
+    const mark = TRANSCRIPT_MARKS.find((candidate) => row.startsWith(`${ENTRY_INDENT}${candidate} `));
+    const line = row.trim().slice(mark?.length ?? 0).trim();
+    if (line === '') continue;
+    const agent = mark === undefined ? undefined : AGENT_CARD.exec(line)?.[1];
+    const tools = agent !== undefined ? `Agent (${agent})` : mark === SHELL_MARK ? line : GROUP_SUMMARY.test(line) || (mark === DONE_MARK && TOOL_CARD.test(line)) ? toolsUsed(line) : undefined;
+    if (tools === undefined && mark === undefined && open !== undefined && said(line)) {
+      open.text += `\n${line}`;
+      continue;
+    }
+    open = undefined;
+    if (tools === '') continue;
+    if (tools !== undefined) entries.push({ from: 'tools', text: tools });
+    else if (mark === USER_MARK || (mark === DONE_MARK && said(line))) {
+      open = { from: mark === USER_MARK ? 'user' : 'model', text: line.replaceAll(PICTURE_MARK, '') };
+      entries.push(open);
+    }
+  }
+  return entries;
 }
 
 export function transcriptCount(screen: Screen, text: string, isGroup: IsGroup = noGroups): number {
@@ -4981,6 +5009,15 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     });
     this.write(KEYS.up);
     return this.wait(`${label}: the dialog that opened meanwhile to point at ${JSON.stringify(first)} again`, (screen) => (dialogChoice(screen) === first ? screen : undefined));
+  }
+
+  async shownConversation(said: Said): Promise<ShownConversation> {
+    let pages = 0;
+    const screen = await this.read();
+    const read = this.fullscreen ? await this.readAcrossPages(screen, (page) => showsConversationStart(page) || (pages += 1) > PAGES_COMPARED) : screen;
+    const entries = shownEntries(read, said);
+    if (!showsConversationStart(read)) return { entries: entries.slice(1), whole: false };
+    return { entries, whole: entries.filter(({ from }) => from === 'user').length < TURNS_SHOWN_AFTER_RESUME };
   }
 
   private async readAcrossPages(bottom: Screen, reached: (page: Screen) => boolean): Promise<Screen> {

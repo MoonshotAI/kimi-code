@@ -6,7 +6,7 @@ import type { TodoItem } from '@moonshot-ai/testkit/model';
 
 import type { Recording } from './replay';
 import type { ShutdownResult } from './desktop-shutdown';
-import type { ShownTurn } from './shown-turns';
+import type { Said, ShownConversation, ShownTurn } from './shown-turns';
 
 export const SURFACES = ['tui', 'acp', 'desktop', 'web'] as const;
 
@@ -1220,6 +1220,7 @@ export interface SurfaceControls {
   readonly processExit?: Promise<number>;
   idle(): Promise<boolean>;
   reopenState(): ReopenState;
+  shownConversation?(said: Said): Promise<ShownConversation>;
   frame(): Promise<Frame>;
   close(): Promise<void>;
   quitDuringTurn(): Promise<void>;
