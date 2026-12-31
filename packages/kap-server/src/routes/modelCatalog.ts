@@ -1,4 +1,6 @@
 import {
+  defaultApiKeyCommandStore,
+  type ApiKeyCommand,
   IConfigService,
   IKosongConfigService,
   IOAuthService,
@@ -399,6 +401,7 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
         }
         provider.apiKey = credential.apiKey;
         provider.apiKeyEnv = credential.apiKeyEnv;
+        provider.apiKeyCommand = credential.apiKeyCommand;
         provider.baseUrl = req.body.base_url;
         if (req.body.display_name !== undefined) {
           provider.displayName = req.body.display_name === '' ? undefined : req.body.display_name;
@@ -573,7 +576,7 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
         [ErrorCode.PROVIDER_NOT_FOUND]: {},
       },
       description:
-        'Fetch the model list of a custom OpenAI/Anthropic-compatible provider from the server host. Used by Web clients so browser CORS, Content Security Policy, mixed-content, and client-vs-server network location do not block discovery. Credentials come from `api_key`, or from the saved `provider_id` (`api_key` / `api_key_env` and `custom_headers`) when `api_key` is omitted or blank. Tries `/v1/models` and compatibility-suffix fallbacks with a bounded timeout and a 2 MiB response limit; upstream and network failures are returned as a structured result whose `detail` never echoes the API key.',
+        'Fetch the model list of a custom OpenAI/Anthropic-compatible provider from the server host. Used by Web clients so browser CORS, Content Security Policy, mixed-content, and client-vs-server network location do not block discovery. Credentials come from `api_key`, or from the saved `provider_id` (`api_key` / `api_key_env` / a user-configured `api_key_command`, and `custom_headers`; a command credential is re-run once on HTTP 401) when `api_key` is omitted or blank. Tries `/v1/models` and compatibility-suffix fallbacks with a bounded timeout and a 2 MiB response limit; upstream and network failures are returned as a structured result whose `detail` never echoes the API key.',
       tags: ['providers'],
       operationId: 'fetchProviderModels',
     },
@@ -586,6 +589,7 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
         timeout_ms: timeoutMs,
       } = req.body;
       let apiKey = req.body.api_key;
+      let commandCredential: { readonly command: ApiKeyCommand } | undefined;
       let storedHeaders: Record<string, string> | undefined;
       if (providerId !== undefined) {
         const config = await loadConfig(core);
@@ -621,6 +625,27 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
           }
           if (declared.kind === 'inline') {
             apiKey = declared.apiKey;
+          } else if (declared.kind === 'command') {
+            commandCredential = { command: declared.apiKeyCommand };
+            try {
+              apiKey = (
+                await defaultApiKeyCommandStore().resolve(declared.apiKeyCommand, {
+                  providerName: providerId,
+                })
+              ).apiKey;
+            } catch (error) {
+              reply.send(
+                okEnvelope(
+                  {
+                    ok: false,
+                    kind: 'auth',
+                    detail: error instanceof Error ? error.message : String(error),
+                  },
+                  req.id,
+                ),
+              );
+              return;
+            }
           } else if (declared.kind === 'env') {
             const fromEnv = nonEmptyString(process.env[declared.apiKeyEnv]);
             if (fromEnv === undefined) {
@@ -641,13 +666,34 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
         }
       }
       try {
-        const result = await fetchCustomProviderModels({
-          type,
-          baseUrl,
-          ...(apiKey !== undefined ? { apiKey } : {}),
-          headers: { ...storedHeaders, ...headers },
-          ...(timeoutMs !== undefined ? { timeoutMs } : {}),
-        });
+        const requestModels = (key: string | undefined) =>
+          fetchCustomProviderModels({
+            type,
+            baseUrl,
+            ...(key !== undefined ? { apiKey: key } : {}),
+            headers: { ...storedHeaders, ...headers },
+            ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+          });
+        let result = await requestModels(apiKey);
+        if (
+          commandCredential !== undefined &&
+          !result.ok &&
+          result.kind === 'auth' &&
+          result.status === 401
+        ) {
+          try {
+            const refreshed = await defaultApiKeyCommandStore().refresh(commandCredential.command, {
+              providerName: providerId ?? 'unknown',
+            });
+            result = await requestModels(refreshed.apiKey);
+          } catch (error) {
+            result = {
+              ok: false,
+              kind: 'auth',
+              detail: error instanceof Error ? error.message : String(error),
+            };
+          }
+        }
         reply.send(okEnvelope(toFetchModelsWire(result), req.id));
       } catch (error) {
         if (error instanceof InvalidModelsBaseUrlError) {

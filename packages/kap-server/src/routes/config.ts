@@ -1,4 +1,10 @@
-import { IConfigRegistry, IConfigService, ITelemetryService, type Scope } from '@moonshot-ai/agent-core-v2';
+import {
+  IConfigRegistry,
+  IConfigService,
+  ITelemetryService,
+  normalizeApiKeyCommand,
+  type Scope,
+} from '@moonshot-ai/agent-core-v2';
 import { applySectionToToml } from '@moonshot-ai/agent-core-v2/app/config/toml';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 import { PROVIDER_REGISTRIES_SECTION } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/configSection';
@@ -156,6 +162,7 @@ interface ProviderLike {
   readonly defaultModel?: unknown;
   readonly apiKey?: unknown;
   readonly apiKeyEnv?: unknown;
+  readonly apiKeyCommand?: unknown;
   readonly oauth?: unknown;
   readonly registry?: unknown;
 }
@@ -199,7 +206,9 @@ function hasRegistryCredential(
 }
 
 function hasProviderCredential(provider: ProviderLike): boolean {
-  if (nonEmpty(provider.apiKey) !== undefined) return true;
+  if (nonEmpty(provider.apiKey) !== undefined || normalizeApiKeyCommand(provider.apiKeyCommand) !== undefined) {
+    return true;
+  }
   const apiKeyEnv = nonEmpty(provider.apiKeyEnv);
   if (apiKeyEnv !== undefined) return nonEmpty(process.env[apiKeyEnv]) !== undefined;
   if (provider.oauth !== undefined) return true;

@@ -370,6 +370,13 @@ describe('server-v2 /api/v1/config', () => {
     expect(empty.providers['acme']).toMatchObject({ has_api_key: false });
   });
 
+  it('GET reports has_api_key for an api_key_command provider without running it or exposing a key', async () => {
+    await boot('[providers.acme]\ntype = "openai"\napi_key_command = "exit 9"\n');
+    const cfg = await getConfig();
+    expect(cfg.providers['acme']).toMatchObject({ has_api_key: true });
+    expect(JSON.stringify(cfg.providers['acme'])).not.toContain('exit 9');
+  });
+
   it('GET reports registry providers from the registry credential and never echoes the registry key', async () => {
     await boot(
       [

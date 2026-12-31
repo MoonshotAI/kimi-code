@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -592,5 +592,110 @@ describe('POST /api/v1/providers:fetch_models', () => {
     expect(sameSeen['x-org']).toBe('acme');
     expect(sameSeen['x-env-gateway']).toBe('env-secret');
     expect(sameSeen['x-caller-secret']).toBe('caller-secret');
+  });
+
+  it('resolves a saved api_key_command and retries once with a fresh run on HTTP 401', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kimi-kap-command-'));
+    onTestFinished(() => rm(dir, { recursive: true, force: true }));
+    const helper = join(dir, 'helper.cjs');
+    const runs = join(dir, 'runs.txt');
+    await writeFile(
+      helper,
+      [
+        "const fs = require('node:fs');",
+        'const f = process.argv[2];',
+        "const prev = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split(',').filter(Boolean) : [];",
+        "const key = 'test-secret-key-' + (prev.length + 1);",
+        "fs.writeFileSync(f, [...prev, key].join(','));",
+        "process.stdout.write(key + '\\n');",
+      ].join('\n'),
+      'utf8',
+    );
+    const command = `"${process.execPath}" "${helper}" "${runs}"`;
+    const seen: Array<string | undefined> = [];
+    const url = await upstream((req, res) => {
+      seen.push(req.headers.authorization);
+      if (req.headers.authorization === 'Bearer test-secret-key-2') {
+        json(res, 200, { data: [{ id: 'example-rotated' }] });
+        return;
+      }
+      json(res, 401, { error: { message: 'unauthorized' } });
+    });
+    await boot(
+      [
+        '[providers.example-api]',
+        'type = "openai"',
+        `base_url = "${url}/v1"`,
+        `api_key_command = '${command}'`,
+        '',
+      ].join('\n'),
+    );
+
+    const { status, body } = await postModels({
+      type: 'openai',
+      base_url: `${url}/v1`,
+      provider_id: 'example-api',
+    });
+    expect(status).toBe(200);
+    expect(body.code).toBe(0);
+    expect(body.data).toEqual({ ok: true, models: [{ id: 'example-rotated' }] });
+    expect(seen).toEqual(['Bearer test-secret-key-1', 'Bearer test-secret-key-2']);
+
+    const disk = await readFile(join(home as string, 'config.toml'), 'utf-8');
+    expect(disk).toContain('api_key_command');
+    expect(disk).not.toContain('test-secret-key-2');
+  });
+
+  it('reports command failures as an auth result without echoing stderr', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kimi-kap-command-'));
+    onTestFinished(() => rm(dir, { recursive: true, force: true }));
+    const marker = 'kap-stderr-leak-marker-52d1';
+    const helper = join(dir, 'fail.cjs');
+    await writeFile(
+      helper,
+      `process.stderr.write(${JSON.stringify(marker)});process.exit(4);\n`,
+      'utf8',
+    );
+    await boot(
+      [
+        '[providers.example-api]',
+        'type = "openai"',
+        'base_url = "https://api.example.test/v1"',
+        `api_key_command = '"${process.execPath}" "${helper}"'`,
+        '',
+      ].join('\n'),
+    );
+
+    const { body } = await postModels({
+      type: 'openai',
+      base_url: 'https://api.example.test/v1',
+      provider_id: 'example-api',
+    });
+    expect(body.code).toBe(0);
+    expect(body.data).toMatchObject({ ok: false, kind: 'auth' });
+    const detail = body.data.ok ? '' : (body.data.detail ?? '');
+    expect(detail).toContain('exited with code 4');
+    expect(detail).not.toContain(marker);
+  });
+
+  it('fails validation when api_key and api_key_command conflict on a saved provider', async () => {
+    await boot(
+      [
+        '[providers.example-api]',
+        'type = "openai"',
+        'base_url = "https://api.example.test/v1"',
+        'api_key = "sk-inline"',
+        'api_key_command = "exit 0"',
+        '',
+      ].join('\n'),
+    );
+
+    const { body } = await postModels({
+      type: 'openai',
+      base_url: 'https://api.example.test/v1',
+      provider_id: 'example-api',
+    });
+    expect(body.code).not.toBe(0);
+    expect(body.msg).toContain('apiKeyCommand');
   });
 });
