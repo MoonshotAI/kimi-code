@@ -189,3 +189,4 @@ export {
   type UntilOptions,
 } from '#/fixtures/wait';
 export { zipArchive, zipDirectory, type ZipEntries } from '#/fixtures/zip';
+export { quickTimeVideo } from '#/fixtures/media';

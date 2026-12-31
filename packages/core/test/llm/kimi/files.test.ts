@@ -134,4 +134,31 @@ describe('Kimi file uploads', () => {
       'GET /v1/files/ok',
     ]);
   });
+
+  it('names a QuickTime or 3GP video .mp4, the only name under which the service reads it, and leaves every other name alone', async () => {
+    const names: string[] = [];
+    const mockFetch: typeof fetch = async (input, init) => {
+      if (new Request(input).url === 'data:,') return new Response();
+      names.push(((init!.body as FormData).get('file') as File).name);
+      return Response.json({ id: 'file-1', status: 'ready' });
+    };
+    const sentAs = async (filename: string | undefined, mimeType: string) => {
+      const kind = mimeType.startsWith('video/') ? ('video' as const) : ('image' as const);
+      await kimiFiles.upload(
+        { data: new Uint8Array([1]), kind, mimeType, filename },
+        { endpoint: { baseUrl: 'https://example.test/v1', fetch: mockFetch }, signal: new AbortController().signal },
+      );
+      return names.at(-1);
+    };
+
+    expect(await sentAs('IMG_0001.MOV', 'video/quicktime')).toBe('IMG_0001.MOV.mp4');
+    expect(await sentAs('phone.3gp', 'video/3gpp')).toBe('phone.3gp.mp4');
+    expect(await sentAs('phone.3g2', 'video/3gpp2')).toBe('phone.3g2.mp4');
+    expect(await sentAs(undefined, 'video/quicktime')).toBe('upload.mov.mp4');
+    expect(await sentAs('renamed.MP4', 'video/quicktime')).toBe('renamed.MP4');
+    expect(await sentAs('clip.mp4', 'video/mp4')).toBe('clip.mp4');
+    expect(await sentAs('clip.mov', 'video/mp4')).toBe('clip.mov');
+    expect(await sentAs('clip.webm', 'video/webm')).toBe('clip.webm');
+    expect(await sentAs('shot.png', 'image/png')).toBe('shot.png');
+  });
 });

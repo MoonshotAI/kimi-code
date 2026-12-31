@@ -86,12 +86,14 @@ import {
   inlineVideoPart,
   inlineVideoSupportedForProtocol,
   isMediaUploadAuthError,
+  isMediaUploadRejectedError,
   isVideoUploadUnsupportedError,
 } from './videoUpload';
 
 const VIDEO_CACHE_SCOPE = 'video-upload-cache';
 const IMAGE_CACHE_SCOPE = 'image-upload-cache';
 const IMAGE_FIT_CACHE_SCOPE = 'image-fit-cache';
+const REFUSED_VIDEO_SCOPE = 'refused-videos';
 const UPLOAD_STATUS_CHECK_CONCURRENCY = 4;
 const UPLOAD_STATUS_CHECK_TIMEOUT_MS = 5_000;
 const PROVIDER_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -132,8 +134,12 @@ function inlineOnlyUploadKey(coords: UploadCoords): string {
   return `${coords.scope}\0${coords.cacheKey}`;
 }
 
-function inlineOnlyUploadBlobKey(cacheKey: string): string {
-  return blobKey(`inline-only\0${cacheKey}`);
+/**
+ * Older versions stored `inline-only` for every .mov, because they uploaded it under a name the service refuses. Videos
+ * have a key of their own since then, so that those get another try.
+ */
+function inlineOnlyUploadBlobKey({ scope, cacheKey }: UploadCoords): string {
+  return blobKey(`${scope === VIDEO_CACHE_SCOPE ? 'inline-only-video' : 'inline-only'}\0${cacheKey}`);
 }
 
 interface MediaBudgetEntry {
@@ -194,6 +200,7 @@ interface CachedUploadRecord {
 export class AgentMediaResolverService implements IAgentMediaResolverService {
   declare readonly _serviceBrand: undefined;
   private readonly fitCacheScope: string;
+  private readonly refusedVideoScope: string;
 
   constructor(
     @IFileService private readonly files: IFileService,
@@ -209,6 +216,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     @ISessionContext sessionContext: ISessionContext,
   ) {
     this.fitCacheScope = sessionContext.scope(IMAGE_FIT_CACHE_SCOPE);
+    this.refusedVideoScope = sessionContext.scope(REFUSED_VIDEO_SCOPE);
     this.states.contributeState(mediaResolvedKey);
     this.states.contributeState(mediaBudgetDroppedKey);
   }
@@ -230,6 +238,8 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
   private readonly uploadCoords = new WeakMap<ContentPart, UploadCoords>();
   private readonly inlineOnlyUploads = new Set<string>();
   private readonly videoBudgetWarned = new Set<string>();
+  private readonly refusedVideos = new Set<string>();
+  private readonly videoUploadWarned = new Set<string>();
   private readonly materializedBlobRefs = new Map<string, Promise<DaemonFileRef | null>>();
   private readonly localizedRemoteImages = new Map<string, Promise<DaemonFileRef>>();
   private readonly persistedInlineOriginals = new Map<string, Promise<string | undefined>>();
@@ -456,7 +466,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
   private async isUploadInlineOnly(coords: UploadCoords): Promise<boolean> {
     const key = inlineOnlyUploadKey(coords);
     if (this.inlineOnlyUploads.has(key)) return true;
-    const inlineOnly = await this.blobs.has(coords.scope, inlineOnlyUploadBlobKey(coords.cacheKey)).catch(() => false);
+    const inlineOnly = await this.blobs.has(coords.scope, inlineOnlyUploadBlobKey(coords)).catch(() => false);
     if (inlineOnly) this.inlineOnlyUploads.add(key);
     return inlineOnly;
   }
@@ -464,8 +474,21 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
   private async markUploadInlineOnly(coords: UploadCoords): Promise<void> {
     this.inlineOnlyUploads.add(inlineOnlyUploadKey(coords));
     this.resolved.delete(coords.cacheKey);
-    await this.blobs.put(coords.scope, inlineOnlyUploadBlobKey(coords.cacheKey), new Uint8Array([1]))
+    await this.blobs.put(coords.scope, inlineOnlyUploadBlobKey(coords), new Uint8Array([1]))
       .catch(() => undefined);
+  }
+
+  /** Kept per session: another session tries once, so that its user is told too and a file the service has learned to read gets through. */
+  private async isVideoRefused(coords: UploadCoords): Promise<boolean> {
+    if (this.refusedVideos.has(coords.cacheKey)) return true;
+    const refused = await this.blobs.has(this.refusedVideoScope, blobKey(coords.cacheKey)).catch(() => false);
+    if (refused) this.refusedVideos.add(coords.cacheKey);
+    return refused;
+  }
+
+  private async markVideoRefused(coords: UploadCoords): Promise<void> {
+    this.refusedVideos.add(coords.cacheKey);
+    await this.blobs.put(this.refusedVideoScope, blobKey(coords.cacheKey), new Uint8Array([1])).catch(() => undefined);
   }
 
   private trackUploadedMedia(coords: UploadCoords, part: ContentPart): ContentPart {
@@ -1214,6 +1237,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
         ? `${ref.fileId}\0${providerKey}\0${model.protocol}\0${model.endpoint.baseUrl ?? ''}\0${await accountHashFor(model)}`
         : `${ref.fileId}\0${providerKey}`,
     };
+    if (uploadable && (await this.isVideoRefused(coords))) return refusedVideoText(label);
     const uploadCache = uploadable && !(await this.isUploadInlineOnly(coords));
 
     const memoed = this.resolved.get(coords.cacheKey);
@@ -1323,19 +1347,41 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     } catch (error) {
       if (signal?.aborted) throw error;
       if (isMediaUploadAuthError(error)) throw error;
-      if (error instanceof MediaUploadFailedError) await this.markUploadInlineOnly(coords);
+      const unreadable = error instanceof MediaUploadFailedError;
+      if (unreadable && inlineSupported) await this.markUploadInlineOnly(coords);
       this.telemetry.track2('media_resolve_fallback', {
         kind: 'video',
         reason: 'upload_failed',
         model: model.spec.name,
       });
-      if (error instanceof MediaUploadFailedError || isVideoUploadUnsupportedError(error)) {
+      if ((unreadable && inlineSupported) || isVideoUploadUnsupportedError(error)) {
         return {
           part: inlineSupported ? inlineVideoPart(bytes, mimeType, media) : videoTag(label),
           memoize: true,
         };
       }
-      return { part: videoTag(label), memoize: false };
+      const refused = unreadable || isMediaUploadRejectedError(error);
+      if (refused) await this.markVideoRefused(coords);
+      this.warnVideoNotUploaded(label.name ?? filename, refused, coords, request);
+      return { part: refused ? refusedVideoText(label) : unsentVideoText(label), memoize: false };
+    }
+  }
+
+  private warnVideoNotUploaded(name: string, refused: boolean, coords: UploadCoords, request: LlmRequest): void {
+    const key = `${coords.cacheKey}\0${String(request.attributes?.turnId)}`;
+    if (this.videoUploadWarned.has(key)) return;
+    this.videoUploadWarned.add(key);
+    try {
+      void this.dispatcher.dispatch(
+        new WarningIssued({
+          agentId: this.scopeContext.agentId,
+          code: refused ? 'media-upload-refused' : 'media-upload-failed',
+          message: refused
+            ? `The model service did not accept the video ${name}, so the model cannot see it. Convert it to MP4 or make it smaller, then attach it again.`
+            : `The video ${name} could not be uploaded, so the model cannot see it. Kimi Code uploads it again with your next message.`,
+        }),
+      );
+    } catch {
     }
   }
 
@@ -1535,6 +1581,19 @@ function degradedImage(label: MediaLabel): ContentPart {
 
 function videoTag(label: MediaLabel): ContentPart {
   return pathTagOr(VIDEO_UNAVAILABLE_TEXT, 'video', label);
+}
+
+function refusedVideoText(label: MediaLabel): ContentPart {
+  return withMediaTag(
+    '[video omitted: the model service did not accept this file, so you cannot see the video. ' +
+      'Converting it to MP4 or making it smaller (e.g. with ffmpeg) and reading the result may work.]',
+    'video',
+    label,
+  );
+}
+
+function unsentVideoText(label: MediaLabel): ContentPart {
+  return withMediaTag('[video omitted: uploading it to the model service failed, so you cannot see the video.]', 'video', label);
 }
 
 function audioTag(label: MediaLabel): ContentPart {

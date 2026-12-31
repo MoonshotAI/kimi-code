@@ -8,7 +8,8 @@ export type FileReply =
   | { readonly disconnect: true };
 
 export interface FileHandlers {
-  upload?(upload: UploadFacts): FileReply;
+  /** Without a reply, the file is taken or refused as the real service would. */
+  upload?(upload: UploadFacts): FileReply | undefined;
   read?(id: string): FileReply;
 }
 
@@ -46,6 +47,11 @@ export function uploadFactsOf(incoming: IncomingRequest): UploadFacts {
   };
 }
 
+/** The real files endpoint reads a QuickTime or 3GP video only when its name ends in `.mp4`. Measured on 2026-12-30. */
+export function isUnreadableVideo(filename: string, body: string): boolean {
+  return /\r\n\r\n[\s\S]{4}ftyp(?:qt {2}|3g)/.test(body) && !/\.mp4$/i.test(filename);
+}
+
 function readFilePart(bytes: Uint8Array, contentType: string): Promise<Uint8Array> {
   return new Promise((resolve, reject) => {
     const parser = new Busboy({ headers: { 'content-type': contentType } });
@@ -77,8 +83,8 @@ export function fileObjectOf(upload: FileUpload): Record<string, unknown> {
     created_at: 0,
     filename: upload.filename,
     purpose: upload.purpose,
-    status: 'ready',
-    status_details: '',
+    status: upload.state === 'rejected' ? 'error' : 'ready',
+    status_details: upload.state === 'rejected' ? 'parsing failed' : '',
     file_type: upload.fileContentType ?? '',
   };
 }

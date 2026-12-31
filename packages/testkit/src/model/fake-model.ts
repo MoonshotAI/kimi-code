@@ -20,7 +20,7 @@ import { codecForPath } from '#/model/protocols/registry';
 import { factsOf, RecordedRequest, type RequestFacts } from '#/model/record';
 import { held, httpError, say, type HttpErrorOptions } from '#/model/steps';
 import type { IncomingRequest } from '#/model/transport';
-import { fileObjectOf, uploadFactsOf, type FileHandlers, type FileReply, type FileUpload } from '#/model/uploads';
+import { fileObjectOf, isUnreadableVideo, uploadFactsOf, type FileHandlers, type FileReply, type FileUpload } from '#/model/uploads';
 import type { ErrorSpec, ErrorStep, ModelRequest, ReplyStep, RequestView, ScriptedStep, Step, WaitOptions } from '#/model/types';
 import type { ModelChecks } from '#/model/verification';
 import { waitForModelEvent } from '#/model/wait';
@@ -629,7 +629,11 @@ export class FakeModelImpl implements FakeModel {
         this.fileUploads[index] = { ...upload, state: 'disconnect' in reply ? 'aborted' : 'rejected' };
       }
       respondFileReply(sink, reply);
-    } else respondPlain(sink, 200, fileObjectOf(upload));
+      return;
+    }
+    const answered = isUnreadableVideo(facts.filename, incoming.body) ? { ...upload, state: 'rejected' as const } : upload;
+    this.fileUploads[index] = answered;
+    respondPlain(sink, 200, fileObjectOf(answered));
   }
 
   private respondFile(incoming: IncomingRequest, id: string, sink: PlaybackSink): void {

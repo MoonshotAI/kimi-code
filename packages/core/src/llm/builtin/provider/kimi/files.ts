@@ -1,7 +1,7 @@
 import type { ResolvedEndpoint } from '#/llm/endpoint';
 import { errorStatusCode } from '#/llm/protocol/errors';
 import { uploadFilename } from '#/llm/protocol/kit/media';
-import { MediaUploadFailedError, type LlmFiles, type UploadedMedia } from '#/llm/request';
+import { MediaUploadFailedError, type LlmFileInput, type LlmFiles, type UploadedMedia } from '#/llm/request';
 
 import { kimiOpenAIProtocol } from './protocol';
 
@@ -97,6 +97,17 @@ function parseUploadedKimiFile(uploaded: unknown): UploadedMedia {
   return { url: `ms://${id}`, id };
 }
 
+const NEEDS_MP4_NAME = new Set(['video/quicktime', 'video/3gpp', 'video/3gpp2']);
+
+/**
+ * The files endpoint answers "parsing failed" for a QuickTime or 3GP video under its own name, such as `clip.mov`, and
+ * reads the same bytes when the name ends in `.mp4`.
+ */
+function kimiUploadFilename(file: LlmFileInput): string {
+  const filename = uploadFilename(file);
+  return NEEDS_MP4_NAME.has(file.mimeType) && !/\.mp4$/i.test(filename) ? `${filename}.mp4` : filename;
+}
+
 function createKimiFiles(filesBaseUrl: (baseUrl: string | undefined) => string | undefined): LlmFiles {
   const clientFor = (endpoint: ResolvedEndpoint) =>
     kimiOpenAIProtocol.client({ ...endpoint, baseUrl: filesBaseUrl(endpoint.baseUrl) }, undefined);
@@ -107,7 +118,7 @@ function createKimiFiles(filesBaseUrl: (baseUrl: string | undefined) => string |
         throw new Error(`Expected a ${file.kind} mime type, got ${file.mimeType}`);
       }
       const client = clientFor(endpoint);
-      const body = new File([new Uint8Array(file.data)], uploadFilename(file), {
+      const body = new File([new Uint8Array(file.data)], kimiUploadFilename(file), {
         type: file.mimeType,
       });
       const uploaded = await client.files.create({ file: body, purpose: file.kind as never }, { signal });

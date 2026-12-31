@@ -55,7 +55,7 @@ import {
   watchDisk,
   type DiskWatch,
 } from '@moonshot-ai/testkit/fixtures';
-import { fakeModelConfig, historyFeatures, startFakeModel, type BuiltInLaneName, type FakeModel, type FakeProviderOptions, type RequestFacts } from '@moonshot-ai/testkit/model';
+import { fakeModelConfig, historyFeatures, startFakeModel, type BuiltInLaneName, type FakeModel, type FakeProviderOptions, type FileHandlers, type RequestFacts } from '@moonshot-ai/testkit/model';
 import { OFFICIAL_CONFIGS, startKimiServices, type KimiServices, type KimiServicesOptions, type ManagedModel } from '@moonshot-ai/testkit/services';
 import { expect, test as base, type TestInfo } from '@playwright/test';
 
@@ -146,7 +146,7 @@ export { ACCOUNT_FLASH, ACCOUNT_PRO } from './account-models';
 export { deviceHeaderNames, KIMI, PROTOCOLS, RESPONSES, type ProtocolCase } from './protocols';
 export type { SecondTerminal };
 
-export { mp4Video, solidPng } from '@moonshot-ai/testkit/fixtures';
+export { mp4Video, quickTimeVideo, solidPng } from '@moonshot-ai/testkit/fixtures';
 export { TIMEOUTS };
 export { offersPluginSkill, publishPlugin, RELEASE_BOARD, RELEASE_BOARD_GRANTS, type MarketplacePlugin } from './plugins';
 export const localPageUrl = (path: string): string => pathToFileURL(path).href;
@@ -212,6 +212,8 @@ export interface ScenarioOptions {
   readonly kimiAccount?: true | 'only';
   readonly accountModels?: readonly ManagedModel[];
   readonly accountWeb?: Required<Pick<KimiServicesOptions, 'searchResults' | 'webPages'>>;
+  /** How the model service answers when the product sends it a file. Without it, the service takes every file that the real one takes. */
+  readonly fileService?: () => FileHandlers;
   readonly workspaceTrust?: SurfaceLaunch['workspaceTrust'];
   readonly args?: readonly string[];
   readonly terminalLagMs?: number;
@@ -1115,7 +1117,7 @@ class ScenarioSession {
     if (options.git !== undefined && options.outsideGit !== undefined) throw new Error('A scenario outside a git repository has no use for the git option.');
     this.gitWorkspace = options.outsideGit === undefined;
     if (this.gitWorkspace) await createGitRepository(home.workspace, { branches: options.git?.branches });
-    const model = await startFakeModel({ requirePromptCacheKey: true, checkFileReferences: true, spacedArguments: true, serviceStreams: true, roleOf: compactionRoleOf, reportCachedTokens: options.reportCachedTokens });
+    const model = await startFakeModel({ requirePromptCacheKey: true, checkFileReferences: true, spacedArguments: true, serviceStreams: true, roleOf: compactionRoleOf, reportCachedTokens: options.reportCachedTokens, files: options.fileService?.() });
     this.model = model;
     const kimi = options.kimiAccount === undefined ? undefined : await startKimiServices({ accessToken: SIGNED_IN_TOKEN, model, configs: OFFICIAL_CONFIGS, managedModels: options.accountModels, ...options.accountWeb });
     this.kimi = kimi;
