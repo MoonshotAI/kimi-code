@@ -979,6 +979,22 @@ function problemOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Restart self-tests change the saved reply after the single turn has been shown. */
+export async function changeSavedReply(workspace: Workspace, reply: string, replacement: string): Promise<void> {
+  const home = dirname(workspace.path('.'));
+  const files = (await readdir(home, { recursive: true })).filter(path => path.endsWith(join('agents', 'main', 'wire.jsonl')));
+  if (files.length !== 1) throw new Error('Expected one saved conversation.');
+  const file = join(home, files[0]!);
+  const records = await until('the product to save the turn', async () => {
+    const lines = (await readFile(file, 'utf8')).split('\n');
+    return lines.some(line => line.startsWith('{"type":"turn.ended"')) ? lines : undefined;
+  });
+  const at = records.findIndex(line => line.includes('"content.part"') && line.includes(JSON.stringify(reply)));
+  if (at < 0) throw new Error('The saved turn did not contain the reply.');
+  records[at] = records[at]!.replace(JSON.stringify(reply), JSON.stringify(replacement));
+  await writeFile(file, records.join('\n'));
+}
+
 interface Conversation {
   title?: string;
   lastPrompt?: string;
@@ -1054,6 +1070,7 @@ class ScenarioSession {
   private options: ScenarioOptions = {};
   private readonly stepRequests: StepRequests[] = [];
   private readonly calls: ActionCall[] = [];
+  private checkedReply: { text: string; requests: number } | undefined;
   private readonly checks = new Set<CheckSource>();
   private closing: ClosingChecks = { ran: false, problems: [] };
 
@@ -1474,6 +1491,8 @@ class ScenarioSession {
       step: number, action: client === undefined ? verb : `${OTHER_CLIENTS[client.kind].action}.${verb}`,
       client: client === undefined ? 0 : this.secondClients.indexOf(client) + 1, phase: 'entered',
     };
+    const reply = this.checkedReply;
+    this.checkedReply = undefined;
     this.calls.push(call);
     const title = client === undefined ? action : `${OTHER_CLIENTS[client.kind].prefix}${action}`;
     this.failedStep = undefined;
@@ -1508,6 +1527,18 @@ class ScenarioSession {
       },
       stepOptions({ action: call.action, step: number, args: plainValue(args) }, location),
     );
+    // Only repeat a reply check made just after the turn settled. A new
+    // request, another client or any intervening action consumes the check.
+    if (client !== undefined) return;
+    if (verb === 'restart' && reply?.requests === this.requestCount()) {
+      await this.perform('expectReply', [reply.text]);
+    } else if (verb === 'expectReply') {
+      const idle = this.calls.at(-2);
+      const requests = this.stepRequests.at(-2)?.after;
+      if (idle?.action === 'waitIdle' && idle.outcome === 'returned' && requests !== undefined) {
+        this.checkedReply = { text: String(args[0]), requests };
+      }
+    } else if (verb.startsWith('expect')) this.checkedReply = reply;
   }
 
   private requestCount(): number {

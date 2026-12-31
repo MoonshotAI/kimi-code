@@ -1,8 +1,22 @@
 import { bash, held, say } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest } from '../support/scenario';
+import { changeSavedReply, expect, selfTest, selfTestCase } from '../support/scenario';
 
 const COMMAND = 'echo $((40 + 2))';
+
+function changedReply(change: 'lost' | 'repeated') {
+  return selfTestCase({}, async ({ product, model, workspace }) => {
+    const reply = 'The ferry leaves at nine.';
+    model.script(say(reply));
+    await product.send('When does the ferry leave?');
+    await product.waitIdle();
+    await product.expectReply(reply);
+    await changeSavedReply(workspace, reply, change === 'lost' ? '' : `${reply} ${reply}`);
+    const error = change === 'lost' ? `expectReply() did not find "${reply}"` : `expectReply() found "${reply}" 2 times`;
+    await expect(product.restart()).rejects.toThrow(error);
+    await product.expectTranscript('When does the ferry leave?');
+  });
+}
 
 selfTest('restart', {
   positive: {
@@ -11,6 +25,7 @@ selfTest('restart', {
         model.script(say('The first answer.'), say('The second answer.'));
         await product.send('Ask the first question.');
         await product.waitIdle();
+        await product.expectReply('The first answer.');
         await product.restart();
         await product.expectTranscript('Ask the first question.');
         await product.expectTranscript('The first answer.');
@@ -44,6 +59,8 @@ selfTest('restart', {
     },
   },
   negative: {
+    'rejects a missing answer the user checked before closing': changedReply('lost'),
+    'rejects a repeated answer the user checked before closing': changedReply('repeated'),
     'fails while a turn is running': {
       run: async ({ product, model }) => {
         model.script(held('busy', say('Finished after all.'), 1));
