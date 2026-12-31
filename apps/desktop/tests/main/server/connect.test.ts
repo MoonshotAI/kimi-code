@@ -60,6 +60,12 @@ vi.mock('node:fs/promises', async (importOriginal) => ({
 vi.mock('@moonshot-ai/agent-core-v2/app/bootstrap/bootstrap', () => ({
   resolveKimiHome: () => '/tmp/kimi-test',
 }));
+vi.mock('../../../src/main/browser/browser-policy-standalone', () => ({
+  wireStandaloneManagedBrowserPolicy: vi.fn(() => ({ dispose: vi.fn() })),
+}));
+vi.mock('../../../src/main/browser/browser-policy-enforcement', () => ({
+  wireBrowserPolicyEnforcement: vi.fn(() => ({ dispose: vi.fn() })),
+}));
 vi.mock('../../../src/main/server/embedded-server', () => ({
   startDesktopServer: mocks.startDesktopServer,
 }));

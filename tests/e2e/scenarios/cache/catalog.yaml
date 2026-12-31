@@ -1312,6 +1312,11 @@ sources:
     reason: Background task timeouts and print-mode limits; none of it is part of a request.
 
   - kind: config
+    name: browser
+    affects: request
+    gap: Read only by the Desktop host process to gate built-in browser UI entries and HostBrowserFeature reminder/tool availability; CLI, TUI, Web, and ACP never read it, and no cache scenario injects an OS managed directory into Desktop.
+
+  - kind: config
     name: builtinProductSkills
     affects: request
     entries: [C4]

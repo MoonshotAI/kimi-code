@@ -28,6 +28,8 @@ function setDeviceBackground(value: string): void {
   try { localStorage.setItem('kimi-web.browser-device-background', value); } catch {}
 }
 
+import { browserManualAllowed } from '../../lib/browserPolicy';
+
 const annotationHost = useComposerBrowserReferenceHost();
 const annotationPicking = computed(() => annotationHost?.isPicking(props.browserId) ?? false);
 const props = defineProps<{
@@ -58,6 +60,7 @@ const { t, locale } = useI18n();
 const { confirm } = useConfirmDialog();
 const bridge = getNativeBrowserBridge();
 
+const manualAllowed = browserManualAllowed;
 const state = ref<BrowserState>({ ...EMPTY_BROWSER_STATE });
 const address = ref('');
 const addressFocused = ref(false);
@@ -503,13 +506,16 @@ onUnmounted(() => {
 
 <template>
   <section class="panel-browser" :data-browser-id="browserId" :aria-label="t('browser.ariaLabel')">
+    <Banner v-if="!manualAllowed" class="pb-policy-banner" tone="info" role="status">
+      {{ t('browser.settings.policyAgentOnlyHint') }}
+    </Banner>
     <form class="pb-toolbar" @submit.prevent="navigate">
       <div class="pb-navigation" role="group" :aria-label="t('browser.navigationAria')">
         <IconButton
           size="sm"
           :label="t('browser.back')"
           :tooltip="t('browser.back')"
-          :disabled="!state.canGoBack"
+          :disabled="!manualAllowed || !state.canGoBack"
           @click="goBack"
         >
           <Icon name="arrow-left" />
@@ -518,7 +524,7 @@ onUnmounted(() => {
           size="sm"
           :label="t('browser.forward')"
           :tooltip="t('browser.forward')"
-          :disabled="!state.canGoForward"
+          :disabled="!manualAllowed || !state.canGoForward"
           @click="goForward"
         >
           <Icon name="arrow-right" />
@@ -527,13 +533,13 @@ onUnmounted(() => {
           size="sm"
           :label="t('browser.reload')"
           :tooltip="t('browser.reload')"
-          :disabled="state.url === ''"
+          :disabled="!manualAllowed || state.url === ''"
           @click="reload"
         >
           <Icon name="refresh" />
         </IconButton>
       </div>
-      <BrowserAddressBar ref="addressInput" v-model="address" :url="state.url" class="pb-address" @navigate="navigate" @focus="onAddressFocus" @blur="onAddressBlur"><template #site><BrowserSiteInfo :url="state.url" @open-settings="emit('openSettings', 'sites')" /></template></BrowserAddressBar>
+      <BrowserAddressBar ref="addressInput" v-model="address" :url="state.url" :readonly="!manualAllowed" class="pb-address" @navigate="navigate" @focus="onAddressFocus" @blur="onAddressBlur"><template #site><BrowserSiteInfo :url="state.url" @open-settings="emit('openSettings', 'sites')" /></template></BrowserAddressBar>
       <Button
         v-if="expanded"
         class="pb-restore"
@@ -695,7 +701,8 @@ onUnmounted(() => {
   flex: none;
 }
 
-.pb-operation-error {
+.pb-operation-error,
+.pb-policy-banner {
   flex: none;
   margin: var(--space-2);
   overflow-wrap: anywhere;

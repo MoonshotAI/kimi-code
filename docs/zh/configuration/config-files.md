@@ -582,6 +582,25 @@ disabled = ["WebSearch", "FetchURL", "mcp__github__*"]
 与 Agent 文件中的 `tools` / `disallowedTools` 一样，本节不仅决定模型能“看到”哪些工具，还会在执行前再次强制检查。[权限规则](#permission)仍是独立的控制层，用于决定哪些操作需要审批。
 :::
 
+## `browser`
+
+`browser` 控制桌面端（Desktop）的内置浏览器可用范围，仅桌面端读取；CLI、TUI、Web 和 ACP 不读取本节。
+
+| 字段 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `mode` | `"enabled" \| "agent_only" \| "disabled"` | `"enabled"` | 内置浏览器管控档位：`"enabled"` 正常可用；`"agent_only"` 禁止用户手动新建浏览器标签、在地址栏输入网址或通过链接 / 本地 HTML 打开内置浏览器，仅允许 Agent 操控并展示实时画面；`"disabled"` 完全关闭内置浏览器（含手动标签、弹窗、浏览器设置页与 Agent 浏览器工具） |
+| `agent_control` | `boolean` | — | 是否允许 Agent 操控内置浏览器；省略时沿用桌面端「设置 → 浏览器」中的用户开关 |
+| `subagent_control` | `boolean` | — | 是否允许 subagent 操控内置浏览器；省略时沿用桌面端用户开关 |
+
+```toml
+[browser]
+mode = "agent_only"
+agent_control = true
+subagent_control = false
+```
+
+在[组织受管策略](./managed-policy.md)目录的 `config.toml` 或 `config.d/*.toml` 中设置本节时，受管值优先于用户 `config.toml` 和桌面端设置开关：被受管钉住的开关在设置页中置灰不可修改，收紧到 `"agent_only"` 或 `"disabled"` 时会立即关闭不允许保留的浏览器视图。未知字段或非法 `mode` 会报错，不会被静默忽略。
+
 ## `read`
 
 `read` 控制 [`Read` 工具](../reference/tools.md) 的字符额度，包含文件正文、行号和状态信息，不额外叠加行数或 UTF-8 字节数上限。

@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { setBrowserSeeThroughCovered } from './lib/browserSeeThrough';
 import type { ComposerDocumentSnapshot } from './editor/model';
+import {
+  browserManualAllowed,
+  browserPolicyMode,
+  initBrowserPolicy,
+} from './lib/browserPolicy';
 import { useMenuDragRegions } from './composables/useMenuDragRegions';
 import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue';
 import { useTerminalActivity } from './composables/useTerminalActivity';
@@ -219,6 +224,8 @@ const updateTracker = useUpdateStatus();
 const prPreview = usePrPreview();
 const desktopBridge = hasDesktopBridge();
 const { sessionMentions } = useSessionMentions();
+const stopBrowserPolicy = initBrowserPolicy();
+onUnmounted(() => stopBrowserPolicy());
 useBrowserPageRequests({
   panel: () => panel,
   t: (key, params) => t(key, params ?? {}),
@@ -762,8 +769,20 @@ function reapPanelTabs(ids: readonly string[]): void {
 }
 watch(deadBtwTabIds, reapPanelTabs);
 
+watch([browserPolicyMode, activeSessionId], ([mode]) => {
+  if (mode === 'enabled') return;
+  const ids = panel.panelTabs.value
+    .filter((tab) => {
+      if (tab.type !== 'browser') return false;
+      if (mode === 'disabled') return true;
+      return (tab.payload as BrowserTabPayload | undefined)?.controlled === undefined;
+    })
+    .map((tab) => tab.id);
+  reapPanelTabs(ids);
+}, { immediate: true });
+
 const canOpenTermTab = computed(() => terminalStore.available && !isMobile.value && panel.panelAllowed.value);
-const canOpenBrowserTab = computed(() => canUseNativeBrowser() && !isMobile.value && panel.panelAllowed.value);
+const canOpenBrowserTab = computed(() => canUseNativeBrowser() && !isMobile.value && panel.panelAllowed.value && browserManualAllowed.value);
 const sessionInfoAvailableTabs = computed(() => panelLauncherItems({
   diff: Boolean(activeSessionId.value),
   files: Boolean(activeWorkspaceId.value),

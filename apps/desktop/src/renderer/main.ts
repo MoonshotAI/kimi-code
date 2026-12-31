@@ -15,6 +15,7 @@ import { useFontPrefs } from './core/composables';
 import { isDesktop, hasCustomTitleBar, isMacosDesktop, isWindowsDesktop } from './core/lib';
 import { destroyPanelSessionSnapshot, panelDraftContextKey, forkPanelBrowserTabs } from './client/composables';
 import { getNativeBrowserBridge } from './lib/nativeBrowser';
+import { browserManualAllowed } from './lib/browserPolicy';
 import { copyBrowserReceipts, deleteBrowserReceipts } from './lib/browserReceipts';
 import { createBrowserId } from '../shared/browser';
 import { clonedBrowserTabPayload } from './lib/browserTabClone';
@@ -77,6 +78,7 @@ setSessionLifecycleHandlers({
   onSessionDeleted: deleteBrowserReceipts,
   onSessionForked: async (source, target) => {
     await copyBrowserReceipts(source, target);
+    if (!browserManualAllowed.value) return;
     const bridge = getNativeBrowserBridge();
     if (bridge === null) return;
     await forkPanelBrowserTabs(source, target, async (payload) => {

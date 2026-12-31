@@ -583,6 +583,25 @@ disabled = ["WebSearch", "FetchURL", "mcp__github__*"]
 Like the `tools` / `disallowedTools` fields of an agent file, this section shapes the tools shown to the model and is enforced again before execution. [Permission rules](#permission) remain a separate control for operations that require approval.
 :::
 
+## `browser`
+
+`browser` controls the built-in browser in Kimi Code Desktop. Only Desktop reads this section; the CLI, TUI, Web UI, and ACP ignore it.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `mode` | `"enabled" \| "agent_only" \| "disabled"` | `"enabled"` | Built-in browser mode: `"enabled"` keeps normal behavior; `"agent_only"` blocks users from manually opening browser tabs, typing URLs in the address bar, or opening links / local HTML files in the built-in browser while keeping agent control and its live view available; `"disabled"` takes the built-in browser completely offline (manual tabs, popups, browser settings, and the agent browser tool) |
+| `agent_control` | `boolean` | — | Whether agents may control the built-in browser; when omitted, follows the user's toggle under Desktop Settings > Browser |
+| `subagent_control` | `boolean` | — | Whether subagents may control the built-in browser; when omitted, follows the user's Desktop toggle |
+
+```toml
+[browser]
+mode = "agent_only"
+agent_control = true
+subagent_control = false
+```
+
+When this section is set in `config.toml` or `config.d/*.toml` under the [organization-managed policy](./managed-policy.md) directory, managed values override both user `config.toml` and the Desktop settings toggles: pinned toggles are disabled in Settings, and tightening to `"agent_only"` or `"disabled"` immediately closes any browser views that are no longer allowed. Unknown fields or an invalid `mode` raise an error instead of being silently ignored.
+
 ## `read`
 
 `read` controls the character limits for the [`Read` tool](../reference/tools.md). The limit includes file content, line numbers, and the status block; it does not impose a separate line-count or UTF-8 byte limit.
