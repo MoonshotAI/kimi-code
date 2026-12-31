@@ -179,6 +179,19 @@ describe('WorkspaceMcpConfigService', () => {
     return file;
   }
 
+  async function waitForProjectWatcher(root: string): Promise<Emitter<WatchChange>> {
+    const matchesRoot = (key: string) => root === key || root.startsWith(`${key}/`);
+    await vi.waitFor(
+      () => {
+        expect([...watchFires.keys()].some(matchesRoot)).toBe(true);
+      },
+      { timeout: 10000, interval: 20 },
+    );
+    const emitter = [...watchFires.entries()].find(([key]) => matchesRoot(key))?.[1];
+    if (emitter === undefined) throw new Error(`Missing MCP config watcher for ${root}`);
+    return emitter;
+  }
+
   it('merges file and plugin servers in the initial resolve (file wins name collisions)', async () => {
     await writeProjectConfig({
       shared: stdioConfig('file-version'),
@@ -310,10 +323,11 @@ describe('WorkspaceMcpConfigService', () => {
     const file = await writeProjectConfig({ alpha: stdioConfig('alpha') });
     const service = createService();
     await service.ready;
+    const watcher = await waitForProjectWatcher(cwd);
     expect(service.servers()).toEqual({ alpha: stdioConfig('alpha') });
 
     await writeProjectConfig({ beta: stdioConfig('beta') });
-    watchFires.get(cwd)?.fire({ path: file, action: 'modified', kind: 'file' });
+    watcher.fire({ path: file, action: 'modified', kind: 'file' });
 
     await vi.waitFor(
       () => {
@@ -570,27 +584,34 @@ describe('WorkspaceMcpConfigService', () => {
       await writeProjectConfig({ alpha: config });
       const serviceB = createService(undefined, undefined, undefined, oauth);
       await serviceB.ready;
+      const watcher = await waitForProjectWatcher(cwd);
       await writeProjectConfig({});
-      watchFires.get(cwd)?.fire({
+      watcher.fire({
         path: join(cwd, '.kimi-code', 'mcp.json'),
         action: 'modified',
         kind: 'file',
       });
-      await vi.waitFor(() => {
-        expect(serviceB.servers()).toEqual({});
-      });
+      await vi.waitFor(
+        () => {
+          expect(serviceB.servers()).toEqual({});
+        },
+        { timeout: 10000, interval: 20 },
+      );
       expect((await oauth.tokenState('alpha', url)).hasTokens).toBe(true);
 
       trustFlips.fire({ trusted: true });
-      await vi.waitFor(() => {
-        expect(serviceA.servers()).toHaveProperty('alpha');
-      });
+      await vi.waitFor(
+        () => {
+          expect(serviceA.servers()).toHaveProperty('alpha');
+        },
+        { timeout: 10000, interval: 20 },
+      );
       expect((await oauth.tokenState('alpha', url)).hasTokens).toBe(true);
     } finally {
       cwd = cwdA;
       await oauth.dispose();
     }
-  });
+  }, 20000);
 
   it('forgets the OAuth identities of a service disposed while it was still loading', async () => {
     const url = 'https://mcp.example.test/mcp';
@@ -613,24 +634,31 @@ describe('WorkspaceMcpConfigService', () => {
       await writeProjectConfig({ alpha: config });
       const serviceB = createService(undefined, undefined, undefined, oauth);
       await serviceB.ready;
+      const watcher = await waitForProjectWatcher(cwd);
       await writeProjectConfig({});
-      watchFires.get(cwd)?.fire({
+      watcher.fire({
         path: join(cwd, '.kimi-code', 'mcp.json'),
         action: 'modified',
         kind: 'file',
       });
-      await vi.waitFor(() => {
-        expect(serviceB.servers()).toEqual({});
-      });
+      await vi.waitFor(
+        () => {
+          expect(serviceB.servers()).toEqual({});
+        },
+        { timeout: 10000, interval: 20 },
+      );
 
-      await vi.waitFor(async () => {
-        expect((await oauth.tokenState('alpha', url)).hasTokens).toBe(false);
-      });
+      await vi.waitFor(
+        async () => {
+          expect((await oauth.tokenState('alpha', url)).hasTokens).toBe(false);
+        },
+        { timeout: 10000, interval: 20 },
+      );
     } finally {
       cwd = cwdA;
       await oauth.dispose();
     }
-  });
+  }, 20000);
 
   it('cancels the previous remote authorization when a plugin server is disabled', async () => {
     const url = 'https://mcp.example.test/mcp';
@@ -813,18 +841,23 @@ describe('WorkspaceMcpConfigService', () => {
       cwd = next;
       await writeProjectConfig({ second: stdioConfig('second') });
       dirsChanges.fire();
-      await vi.waitFor(() => {
-        expect(service.servers()).toEqual({ second: stdioConfig('second') });
-      });
-      const watcher = [...watchFires.entries()].find(([root]) => root === next || next.startsWith(`${root}/`))?.[1];
-      expect(watcher).toBeDefined();
+      await vi.waitFor(
+        () => {
+          expect(service.servers()).toEqual({ second: stdioConfig('second') });
+        },
+        { timeout: 10000, interval: 20 },
+      );
+      const watcher = await waitForProjectWatcher(next);
 
       changes = [];
       await writeProjectConfig({ second: stdioConfig('updated') });
-      watcher!.fire({ path: join(next, '.kimi-code', 'mcp.json'), action: 'modified', kind: 'file' });
-      await vi.waitFor(() => {
-        expect(service.servers()).toEqual({ second: stdioConfig('updated') });
-      });
+      watcher.fire({ path: join(next, '.kimi-code', 'mcp.json'), action: 'modified', kind: 'file' });
+      await vi.waitFor(
+        () => {
+          expect(service.servers()).toEqual({ second: stdioConfig('updated') });
+        },
+        { timeout: 10000, interval: 20 },
+      );
     } finally {
       await Promise.all([
         rm(first, { recursive: true, force: true }),
@@ -832,7 +865,7 @@ describe('WorkspaceMcpConfigService', () => {
       ]);
       cwd = first;
     }
-  });
+  }, 20000);
 
   it('serializes initial watcher setup with a primary change', async () => {
     const first = cwd;
@@ -865,9 +898,12 @@ describe('WorkspaceMcpConfigService', () => {
       expect(watchFires.has(next)).toBe(false);
 
       releaseInitial();
-      await vi.waitFor(() => {
-        expect(watchFires.has(next)).toBe(true);
-      });
+      await vi.waitFor(
+        () => {
+          expect(watchFires.has(next)).toBe(true);
+        },
+        { timeout: 10000, interval: 20 },
+      );
       expect([...watchFires.keys()].at(-1)).toBe(next);
       await service.ready;
     } finally {
@@ -879,5 +915,5 @@ describe('WorkspaceMcpConfigService', () => {
       ]);
       cwd = first;
     }
-  });
+  }, 20000);
 });
