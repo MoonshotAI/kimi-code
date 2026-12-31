@@ -1,16 +1,4 @@
-import {
-  closeSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readlinkSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-  writeSync,
-} from 'node:fs';
+import { lstatSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { link } from 'node:fs/promises';
 import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -30,7 +18,6 @@ import {
   connectDaemonSocket,
   daemonSocketPath,
   ensureDaemon,
-  openRotatedDaemonLogSync,
   type DaemonConnection,
   type EnsureDaemonDeps,
 } from '#/cli/sub/web/ensure-daemon';
@@ -1647,27 +1634,6 @@ describe('`kimi server ensure-daemon`', () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
-  });
-
-  it('appends to ensure-daemon.log across restarts and rotates when the log exceeds 1 MiB', () => {
-    const logPath = join(homeDir, 'server', 'ensure-daemon.log');
-    const fd1 = openRotatedDaemonLogSync(logPath);
-    writeSync(fd1, 'boot-1\n');
-    closeSync(fd1);
-
-    const fd2 = openRotatedDaemonLogSync(logPath);
-    writeSync(fd2, 'boot-2\n');
-    closeSync(fd2);
-    expect(readFileSync(logPath, 'utf8')).toBe('boot-1\nboot-2\n');
-
-    const oversized = 'x'.repeat(1024 * 1024 + 16);
-    writeFileSync(logPath, oversized);
-    const fd3 = openRotatedDaemonLogSync(logPath);
-    writeSync(fd3, 'boot-3\n');
-    closeSync(fd3);
-
-    expect(readFileSync(`${logPath}.prev`, 'utf8')).toBe(oversized);
-    expect(readFileSync(logPath, 'utf8')).toBe('boot-3\n');
   });
 });
 

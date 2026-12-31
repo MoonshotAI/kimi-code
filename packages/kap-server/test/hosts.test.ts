@@ -16,7 +16,7 @@ import {
 } from 'node:fs';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { createConnection, createServer } from 'node:net';
+import { createConnection, createServer as createNetServer } from 'node:net';
 import { Duplex, duplexPair, PassThrough } from 'node:stream';
 import type { OutgoingHttpHeaders } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -2897,7 +2897,7 @@ describe.skipIf(!HAS_UNIX_SOCKETS)('Unix RPC listener', () => {
     mkdirSync(socketDir);
     const socketPath = join(socketDir, 'daemon.sock');
     const temp = join(dir, 'dead.sock');
-    const dead = createServer();
+    const dead = createNetServer();
     await once(dead.listen(temp), 'listening');
     renameSync(temp, socketPath);
     await new Promise<void>((resolve) => dead.close(() => resolve()));

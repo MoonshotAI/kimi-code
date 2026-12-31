@@ -152,7 +152,6 @@ export interface ServerStartOptions {
   readonly ipcPsk?: Buffer;
   readonly managedBy?: string;
   readonly managedIdleExitMs?: number;
-  readonly onRequestShutdown?: (reason: 'idle_exit' | 'api_shutdown') => void;
   readonly feedbackProxy?: FeedbackProxyResolver;
 }
 
@@ -422,12 +421,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   const appendLogStore = core.accessor.get(IAppendLogStore);
   let memorySampler: EngineMemorySampler | undefined;
 
-  let closePromise: Promise<void> | undefined;
-  const closeOnce = async (): Promise<void> => {
-    configWarningSubscription.dispose();
-    pluginChangeSubscription.dispose();
-    pluginGovernanceSubscription.dispose();
-    capabilityInstallSubscription.dispose();
+  const close = async (): Promise<void> => {
     memorySampler?.dispose();
     await rpcServer?.close();
     configChangedPublisher.close();
@@ -437,6 +431,10 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     await app.close();
     conversations.dispose();
     sessionRating.dispose();
+    configWarningSubscription.dispose();
+    pluginChangeSubscription.dispose();
+    pluginGovernanceSubscription.dispose();
+    capabilityInstallSubscription.dispose();
     authFailureLimiter?.dispose();
     modelCatalogRefreshScheduler.dispose();
     if (hostNotifyTimer !== undefined) {
@@ -470,20 +468,12 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       }
     }
   };
-  const close = (): Promise<void> => {
-    closePromise ??= closeOnce();
-    return closePromise;
-  };
 
   const connectionRegistry = new ConnectionRegistry();
   let notifyHosts = (): void => {};
   let hostNotifyTimer: ReturnType<typeof setTimeout> | undefined;
   const hostBridges = new HostBridgeManager(core, () => notifyHosts());
-  const requestClose = (reason: 'idle_exit' | 'api_shutdown'): void => {
-    if (opts.onRequestShutdown !== undefined) {
-      opts.onRequestShutdown(reason);
-      return;
-    }
+  const requestClose = (): void => {
     void close().catch((error: unknown) => logger.error({ err: error }, 'server close failed'));
   };
   const sessionManager = core.accessor.get(ISessionManager);
@@ -499,7 +489,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
           sessionManager,
           connectionRegistry,
           opts.managedIdleExitMs ?? DEFAULT_MANAGED_IDLE_EXIT_MS,
-          () => requestClose('idle_exit'),
+          requestClose,
         );
   const conversations = new ConversationService(core);
   const sessionRating = createServerSessionRating(core, logger);
@@ -720,7 +710,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
                 ? 'Remote Control cannot be combined with --dangerous-bypass-auth.'
                 : undefined,
       },
-      onShutdown: () => requestClose('api_shutdown'),
+      onShutdown: requestClose,
       drainIdleSessions,
       hostBridges,
       conversations,

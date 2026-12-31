@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import type { BigIntStats } from 'node:fs';
-import { chmod, lstat, mkdir, rename, unlink } from 'node:fs/promises';
+import { chmod, link, lstat, mkdir, unlink } from 'node:fs/promises';
 import type { IncomingHttpHeaders, IncomingMessage, OutgoingHttpHeaders } from 'node:http';
 import { createConnection, createServer, type Socket } from 'node:net';
 import { dirname, join } from 'node:path';
@@ -264,22 +264,28 @@ export function attachRpcStream(stream: Duplex, opts: RpcStreamOptions): void {
   );
 }
 
-async function withSocketLock<T>(
-  socketPath: string,
-  run: (current: BigIntStats | undefined) => Promise<T>,
-): Promise<T> {
-  const release = await lockfile.lock(socketPath, {
-    realpath: false,
-    retries: { retries: 60, minTimeout: 25, maxTimeout: 250, randomize: true },
-  });
+async function removeUnixSocket(socketPath: string, bound?: BigIntStats): Promise<void> {
+  let release: (() => Promise<void>) | undefined;
   try {
-    const current = await lstat(socketPath, { bigint: true }).catch((error: unknown) => {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-      throw error;
+    const existing = await lstat(socketPath, { bigint: true });
+    if (bound !== undefined) {
+      if (existing.dev !== bound.dev || existing.ino !== bound.ino) return;
+    } else if (!existing.isSocket()) {
+      throw Object.assign(new Error(`refusing to replace non-socket: ${socketPath}`), { code: 'EEXIST' });
+    }
+
+    release = await lockfile.lock(socketPath, {
+      realpath: false,
+      retries: { retries: 60, minTimeout: 25, maxTimeout: 250, randomize: true },
     });
-    return await run(current);
+    const current = await lstat(socketPath, { bigint: true });
+    if (current.dev !== existing.dev || current.ino !== existing.ino) return;
+    if (bound === undefined) await assertSocketStale(socketPath);
+    await unlink(socketPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   } finally {
-    await release();
+    await release?.();
   }
 }
 
@@ -337,31 +343,29 @@ export async function startIpcRpcServer(
 
   const dir = dirname(socketPath);
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  const bound = await withSocketLock(socketPath, async (current) => {
-    if (current !== undefined) {
-      if (!current.isSocket()) {
-        throw Object.assign(new Error(`refusing to replace non-socket: ${socketPath}`), { code: 'EEXIST' });
-      }
-      await assertSocketStale(socketPath);
-    }
-    const listenPath = join(dir, `.${randomBytes(6).toString('base64url')}`);
-    await once(server.listen(listenPath), 'listening');
+  await removeUnixSocket(socketPath);
+
+  // libuv unlinks the bind path on close. Publish a separate name without
+  // replacing a listener that won the race after the stale socket was removed.
+  const listenPath = join(dir, `.${randomBytes(6).toString('base64url')}`);
+  await once(server.listen(listenPath), 'listening');
+  let bound: BigIntStats;
+  try {
     await chmod(listenPath, 0o600);
-    const identity = await lstat(listenPath, { bigint: true });
-    await rename(listenPath, socketPath);
-    return identity;
-  }).catch(async (error: unknown) => {
-    if (server.listening) await stopListening();
+    bound = await lstat(listenPath, { bigint: true });
+    await link(listenPath, socketPath);
+    await unlink(listenPath);
+  } catch (error) {
+    await stopListening();
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      throw Object.assign(new Error(`unix socket already in use: ${socketPath}`), { code: 'EADDRINUSE' });
+    }
     throw error;
-  });
+  }
 
   const closeOnce = async (): Promise<void> => {
     try {
-      await withSocketLock(socketPath, async (current) => {
-        if (current?.dev === bound.dev && current.ino === bound.ino) {
-          await unlink(socketPath);
-        }
-      });
+      await removeUnixSocket(socketPath, bound);
     } finally {
       await stopListening();
     }

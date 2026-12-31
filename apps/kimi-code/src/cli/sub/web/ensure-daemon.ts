@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, mkdirSync, openSync, realpathSync, renameSync, statSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, realpathSync } from 'node:fs';
 import { mkdir, open, readFile, rename, rm, symlink } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -33,7 +33,6 @@ const START_FAST_POLL_INTERVAL_MS = 20;
 const START_FAST_POLL_ATTEMPTS = 20;
 const SOCKET_TIMEOUT_MS = 2_000;
 const META_TIMEOUT_MS = 10_000;
-const MAX_DAEMON_LOG_BYTES = 1024 * 1024;
 
 export interface DaemonConnection {
   readonly stream: Duplex;
@@ -197,17 +196,6 @@ export async function ensureDaemon(deps: EnsureDaemonDeps): Promise<EnsureDaemon
   }
 }
 
-export function openRotatedDaemonLogSync(logPath: string): number {
-  mkdirSync(dirname(logPath), { recursive: true });
-  try {
-    if (statSync(logPath).size >= MAX_DAEMON_LOG_BYTES) {
-      renameSync(logPath, `${logPath}.prev`);
-    }
-  } catch {
-  }
-  return openSync(logPath, 'a', 0o600);
-}
-
 async function spawnDetachedServer(socketPath: string, logPath: string, agentSocket: string): Promise<void> {
   const argv = [
     ...(detectNativeInstall() ? [process.execPath] : [process.execPath, ...process.execArgv, process.argv[1]!]),
@@ -219,8 +207,8 @@ async function spawnDetachedServer(socketPath: string, logPath: string, agentSoc
     '--managed-by',
     ENSURE_DAEMON_MANAGED_BY,
   ];
+  mkdirSync(dirname(logPath), { recursive: true });
   if (process.platform === 'win32') {
-    mkdirSync(dirname(logPath), { recursive: true });
     try {
       await spawnWindowsDaemon(argv);
     } catch (error) {
@@ -229,7 +217,7 @@ async function spawnDetachedServer(socketPath: string, logPath: string, agentSoc
     }
     return;
   }
-  const log = openRotatedDaemonLogSync(logPath);
+  const log = openSync(logPath, 'w', 0o600);
   try {
     const child = spawn(
       argv[0]!,
@@ -260,21 +248,26 @@ function rpcCall<T>(
   id: string,
   method: string,
   path: string,
-  timeoutMs = META_TIMEOUT_MS,
-): Promise<T | undefined> {
+  timeoutMs = SOCKET_TIMEOUT_MS,
+): Promise<{ data?: T } | undefined> {
   return new Promise((resolve, reject) => {
     let buffer = '';
     const cleanup = (): void => {
       clearTimeout(timer);
       socket.off('data', onData);
-      socket.off('error', onDisconnect);
-      socket.off('close', onDisconnect);
+      socket.off('error', onError);
+      socket.off('close', onClose);
     };
     const timer = setTimeout(() => {
       cleanup();
+      socket.destroy();
       reject(new EnsureDaemonError('start_timeout', `the kimi server did not respond to ${path} in time`));
     }, timeoutMs);
-    const onDisconnect = (): void => {
+    const onError = (): void => {
+      cleanup();
+      resolve(undefined);
+    };
+    const onClose = (): void => {
       cleanup();
       resolve(undefined);
     };
@@ -282,22 +275,22 @@ function rpcCall<T>(
       buffer += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
       const newline = buffer.indexOf('\n');
       if (newline === -1) return;
+      const line = buffer.slice(0, newline).trim();
       cleanup();
       try {
-        const frame = JSON.parse(buffer.slice(0, newline)) as RpcResponseEnvelope;
+        const frame = JSON.parse(line) as RpcResponseEnvelope;
         if (frame.status !== 200 || typeof frame.body !== 'string') {
           resolve(undefined);
           return;
         }
-        const payload = JSON.parse(Buffer.from(frame.body, 'base64').toString('utf8')) as { data?: T } | null;
-        resolve(payload?.data);
+        resolve(JSON.parse(Buffer.from(frame.body, 'base64').toString('utf8')) as { data?: T });
       } catch {
         resolve(undefined);
       }
     };
     socket.on('data', onData);
-    socket.on('error', onDisconnect);
-    socket.on('close', onDisconnect);
+    socket.on('error', onError);
+    socket.on('close', onClose);
     socket.write(
       `${JSON.stringify({ type: 'http.req', id, method, path, headers: { host: '127.0.0.1' } })}\n`,
     );
@@ -359,26 +352,22 @@ export async function connectDaemonSocket(
     });
   });
   if (socket === undefined) return undefined;
-  const meta = await rpcCall<{ server_version?: unknown }>(
-    socket,
-    'meta',
-    'GET',
-    '/api/v1/meta',
-    timeout(META_TIMEOUT_MS),
-  ).catch((error: unknown) => {
-    socket.destroy();
-    throw error;
-  });
-  if (typeof meta?.server_version !== 'string' || !meta.server_version) {
+  const meta = await rpcCall<{ server_version?: unknown }>(socket, 'meta', 'GET', '/api/v1/meta', timeout(META_TIMEOUT_MS));
+  if (typeof meta?.data?.server_version !== 'string' || !meta.data.server_version) {
     socket.destroy();
     return undefined;
   }
   return {
     stream: socket,
-    version: meta.server_version,
+    version: meta.data.server_version,
     stopIfIdle: async () => {
-      const reply = await rpcCall<{ ok?: unknown }>(socket, 'stop', 'POST', '/api/v1/shutdown?if_idle=true');
-      return reply?.ok === true;
+      const res = await rpcCall<{ ok?: boolean }>(
+        socket,
+        'stop',
+        'POST',
+        '/api/v1/shutdown?if_idle=true',
+      );
+      return res?.data?.ok === true;
     },
     close: () => {
       socket.destroy();

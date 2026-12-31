@@ -14,8 +14,6 @@ import {
 } from '@moonshot-ai/testkit/fixtures';
 import { describe, expect, it } from 'vitest';
 
-import { authHeaders, resolveServerToken } from '#/cli/sub/web/shared';
-
 const useSignalPreload = process.platform === 'win32';
 const signalPreloads = useSignalPreload
   ? [`data:text/javascript,${encodeURIComponent(
@@ -90,13 +88,12 @@ describe('kimi web foreground shutdown', () => {
   );
 
   it.each([
-    { trigger: 'SIGTERM', signal: 'SIGINT', code: 130 },
-    { trigger: 'SIGTERM', signal: 'SIGTERM', code: 143 },
-    { trigger: 'SIGTERM', signal: 'SIGHUP', code: 129 },
-    { trigger: 'API', signal: 'SIGTERM', code: 143 },
+    { signal: 'SIGINT', code: 130 },
+    { signal: 'SIGTERM', code: 143 },
+    { signal: 'SIGHUP', code: 129 },
   ] as const)(
-    'exits $code at once on a $signal that arrives during $trigger shutdown',
-    async ({ trigger, signal, code }) => {
+    'exits $code at once on a $signal that arrives while shutdown is still running',
+    async ({ signal, code }) => {
       const home = await createTestHome('web-shutdown-forced');
       let server: TestProcess | undefined;
       try {
@@ -115,18 +112,9 @@ describe('kimi web foreground shutdown', () => {
           fetchStubs: kimiServiceStubs(),
           stdin: useSignalPreload,
         });
-        const ready = await server.waitForLine((line) => /^\s*Local:\s+http:\/\/127\.0\.0\.1:\d+/.test(line));
+        await server.waitForLine((line) => /^\s*Local:\s+http:\/\/127\.0\.0\.1:\d+/.test(line));
 
-        if (trigger === 'API') {
-          const origin = ready.slice(ready.indexOf('http'));
-          const response = await fetch(`${origin}/api/v1/shutdown`, {
-            method: 'POST',
-            headers: authHeaders(resolveServerToken(home.dataDir)),
-          });
-          expect(response.status).toBe(200);
-        } else {
-          sendSignal(server, trigger);
-        }
+        sendSignal(server, 'SIGTERM');
         await server.waitForLine((line) => line === 'Shutdown started');
         expect(server.exit()).toBeUndefined();
 

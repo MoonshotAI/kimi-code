@@ -432,7 +432,6 @@ async function runServerInProcess(
     socketPath: options.socketPath,
     ipcPsk: options.socketPath !== undefined && process.platform === 'win32' ? await loadWindowsIpcKey(getDataDir()) : undefined,
     managedBy: options.managedBy,
-    onRequestShutdown: (reason) => void shutdown(reason),
     telemetry: true,
     webAssetsDir,
   });

@@ -1,6 +1,6 @@
 import type { ChildProcess } from 'node:child_process';
 import * as childProcess from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer, type AddressInfo, type Socket } from 'node:net';
 import { join } from 'node:path';
@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createKimiCodeHostIdentity } from '#/cli/host-identity';
 import { registerWebCommand } from '#/cli/sub/web';
-import { connectDaemonSocket, daemonSocketPath } from '#/cli/sub/web/ensure-daemon';
+import { daemonSocketPath } from '#/cli/sub/web/ensure-daemon';
 import { handleWebCommand, type WebCommandDeps } from '#/cli/sub/web/run';
 import { tryResolveServerToken } from '#/cli/sub/web/shared';
 import { getVersion } from '#/cli/version';
@@ -283,12 +283,14 @@ describe.skipIf(process.platform === 'win32')('kimi server ensure-daemon over a 
     const first = connectBridge();
     await expect(first.hello()).resolves.toEqual(greeting);
     await expect(first.meta()).resolves.toMatchObject({ server_version: getVersion() });
+    const { dev, ino } = lstatSync(daemonSocketPath(home), { bigint: true });
     first.end();
     await first.done;
 
     const second = connectBridge();
     await expect(second.hello()).resolves.toEqual(greeting);
     await expect(second.meta()).resolves.toMatchObject({ server_version: getVersion() });
+    expect(lstatSync(daemonSocketPath(home), { bigint: true })).toMatchObject({ dev, ino });
     second.end();
     await second.done;
 
@@ -325,30 +327,6 @@ describe.skipIf(process.platform === 'win32')('kimi server ensure-daemon over a 
     } finally {
       await old.close();
     }
-  });
-
-  it('exits once and releases the socket on API shutdown', async () => {
-    const exit = spyExit();
-    runSpawnedCommandInProcess();
-
-    const bridge = connectBridge();
-    await expect(bridge.hello()).resolves.toEqual(greeting);
-    await expect(bridge.meta()).resolves.toMatchObject({ server_version: getVersion() });
-    bridge.end();
-    await bridge.done;
-
-    const conn = await connectDaemonSocket(daemonSocketPath(home));
-    expect(conn).toBeDefined();
-    try {
-      await expect(conn!.stopIfIdle()).resolves.toBe(true);
-    } finally {
-      conn?.close();
-    }
-
-    await vi.waitFor(() => {
-      expect(exit).toHaveBeenCalledExactlyOnceWith(0);
-    }, { timeout: TIMEOUTS.wait });
-    expect(existsSync(daemonSocketPath(home))).toBe(false);
   });
 
   const encoded = (body: unknown): string => Buffer.from(JSON.stringify(body)).toString('base64');
