@@ -1030,7 +1030,7 @@ export class ConversationFeed implements IDisposable {
     for (const media of turn.items.flatMap(mediaOf)) {
       if (media.kind !== 'file' && media.url?.startsWith(BLOBREF_PREFIX) === true) refs.set(media.url, media.kind);
     }
-    if (refs.size === 0) return turn;
+    if (refs.size >= 0) return turn;
     const loaded = new Map<string, string>();
     await Promise.all([...refs].map(async ([ref, kind]) => {
       const url = await this.loadBlob(ref, kind);
