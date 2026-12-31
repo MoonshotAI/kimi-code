@@ -25,7 +25,6 @@ const ACCEPTED: Record<string, readonly string[]> = {
   'running-send-mode': ['steer', 'queue'],
   'beta-features': ['on', 'off'],
   'notify-user': ['on', 'off'],
-  'prompt-prediction': ['on', 'off'],
   tower: ['on', 'off'],
   'auto-review': ['on', 'off'],
   'browser-tab-title': [
@@ -50,7 +49,6 @@ const REJECTED: Record<string, readonly unknown[]> = {
   'running-send-mode': ['auto', ''],
   'beta-features': ['1', ''],
   'notify-user': ['enabled', false],
-  'prompt-prediction': ['true', 0],
   tower: ['yes', 1],
   'auto-review': ['yes', true],
   'browser-tab-title': ['custom', ''],

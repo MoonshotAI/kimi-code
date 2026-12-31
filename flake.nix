@@ -137,6 +137,8 @@
                 [
                   ./build
                   ./patches
+                  # The CLI bundles skills/create-kimi-plugin/SKILL.md.
+                  ./skills
                   ./.npmrc
                   ./.nvmrc
                   ./package.json
@@ -157,7 +159,7 @@
               inherit (finalAttrs) pname version src pnpmWorkspaces;
               inherit pnpm;
               fetcherVersion = 5;
-              hash = "sha256-CxtbtDXJDnMnJZUiSVAldKl8/iNXDIKdS3vt5BcZjxY=";
+              hash = "sha256-AAqUPsHoRGPrSDs3YlOybuYVVRfCSipOxC0ht8wEMfo=";
             };
 
             nativeBuildInputs = [

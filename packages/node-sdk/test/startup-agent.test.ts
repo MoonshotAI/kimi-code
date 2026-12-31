@@ -26,7 +26,7 @@ const test = base.extend<AgentFixtures>({
     await use(async (options = {}) => {
       const harness = createKimiHarness({ homeDir: testHome.dataDir, identity: TEST_IDENTITY, ...options });
       opened.push(harness);
-      await harness.setConfig(config);
+      await harness.setConfig({ ...config, promptPrediction: { enabled: false } });
       return harness;
     });
     await Promise.all(opened.map((harness) => harness.close()));

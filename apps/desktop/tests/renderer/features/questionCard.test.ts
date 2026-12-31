@@ -201,6 +201,36 @@ describe('QuestionCard multi-select answers', () => {
   });
 });
 
+describe('QuestionCard answers typed with an input method', () => {
+  it('stays open while Enter only confirms the letters being composed, then sends the whole answer once', async () => {
+    const onAnswer = vi.fn();
+    const input = question([{ label: '黑色' }, { label: '白色' }]);
+    input.questions[0]!.allowOther = true;
+    host = document.createElement('div');
+    document.body.append(host);
+    app = createApp({ render: () => h(QuestionCard, { question: input, onAnswer }) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(IconResolverKey, (name: string) => ({ render: () => h('svg', { 'data-icon': name }) }));
+    app.mount(host);
+    await nextTick();
+    const box = host.querySelector<HTMLInputElement>('.other-input')!;
+    const write = async (text: string) => {
+      box.value = text;
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+      await nextTick();
+    };
+    const pressEnter = (isComposing: boolean) => box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing, bubbles: true, cancelable: true }));
+
+    box.focus();
+    await write('型号04');
+    pressEnter(true);
+    expect(onAnswer).not.toHaveBeenCalled();
+    await write('型号04A，要黑色');
+    pressEnter(false);
+    expect(onAnswer).toHaveBeenCalledExactlyOnceWith('q-1', expect.objectContaining({ answers: { q_0: { kind: 'other', text: '型号04A，要黑色' } } }));
+  });
+});
+
 describe('QuestionCard with several questions', () => {
   function pair(questionId: string, first: string, second: string): UIQuestion {
     return {

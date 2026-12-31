@@ -22,14 +22,12 @@ Kimi Code CLI is a fully interactive TUI application. For the best visual experi
 
 ### Install script (recommended)
 
-On macOS and Linux, the script supports x64 and arm64 (two common 64-bit processor types). On older systems, check the following before running it.
+On macOS and Linux, the install script supports x64 and arm64 and requires:
 
 - **macOS 13.5 or later**. Run `sw_vers -productVersion` to check the system version.
-- **Linux**. You need glibc (a core system library) version 2.28 or later. Run `getconf GNU_LIBC_VERSION` to check. The script does not support systems that use musl (an alternative to glibc), such as Alpine Linux.
+- **Linux**: glibc 2.28 or later—run `getconf GNU_LIBC_VERSION` to check. musl-based systems such as Alpine Linux are not supported.
 
-If your system falls short of these requirements, skip the script. It can replace your current `kimi` or rename the old Python launcher and report success even if the new CLI cannot start.
-
-Reinstalling can overwrite the installer’s `.bak` file. If you need a rollback copy, save the old backup elsewhere before reinstalling and the new one **before running `kimi`**. In some versions, including 2.11.0 and 2.11.1, even `kimi --version` can delete it.
+If your system does not meet these requirements, install with npm instead so the script does not replace an existing `kimi` that cannot start.
 
 ::: code-group
 
@@ -47,7 +45,7 @@ The script automatically downloads the latest release, verifies the checksum, an
 
 ### npm installation
 
-The npm package requires Node.js 24.15.0 or later. On Windows, we recommend the latest Node.js 24.x LTS release (at least 24.16.0) to avoid a crash in 24.15.0. Check your version before installing.
+Requires Node.js 24.15.0 or later (on Windows, 24.16.0 or later to avoid a crash in 24.15.0):
 
 ```sh
 node --version
@@ -90,7 +88,7 @@ kimi -c
 
 On first launch you need to configure an API source. In the interactive UI, enter `/login` to begin the login flow:
 
-```
+```text
 /login
 ```
 
@@ -113,7 +111,7 @@ Once logged in, describe a task in natural language. A good starting point is to
 Take a look at this project's directory structure and briefly describe what each directory is for.
 ```
 
-Kimi Code CLI automatically calls file-reading, search, and other tools to browse the relevant content before responding. Read-only operations are executed automatically by default without requiring confirmation. For operations that modify files or run shell commands, it asks for your confirmation before proceeding.
+Kimi Code CLI automatically calls file-reading, search, and other tools to browse the relevant content before responding. By default, read-only operations and file edits inside a Git repository run automatically. It asks for your confirmation before running other shell commands or editing files elsewhere. On Windows, it asks before editing any file. See [the three permission modes](./interaction.md#the-three-permission-modes).
 
 You can also describe a more concrete task directly:
 
@@ -124,7 +122,7 @@ Add a function in src/utils that converts any string to kebab-case, and add a un
 Kimi Code CLI plans the steps, modifies the code, runs the tests, and tells you what it did at each step.
 
 ::: tip Not sure what to do? Type `/help`
-Type `/help` at any time to open the built-in command and keyboard shortcut panel. Use `↑`/`↓` to browse and `Esc` to close. To exit, type `/exit`, press `Ctrl-C` twice, or press `Ctrl-D` with the input box empty.
+Type `/help` at any time to open the built-in command and keyboard shortcut panel. Use `↑`/`↓` to browse and `Esc` to close. To exit, type `/exit`, press `Ctrl+C` twice, or press `Ctrl+D` with the input box empty.
 :::
 
 ## Common commands and keyboard shortcuts
@@ -146,10 +144,10 @@ For a first-time user, the following is all you need to know:
 | Shortcut | Description |
 | --- | --- |
 | `Esc` | Interrupt streaming output / close a popup |
-| `Ctrl-C` | Interrupt output; press twice while idle to exit |
-| `Shift-Tab` | Toggle Plan mode |
-| `Ctrl-S` | Inject a message mid-stream without waiting for the current response to finish |
-| `Ctrl-O` | Collapse / expand tool output and compaction summaries |
+| `Ctrl+C` | Interrupt output; press twice while idle to exit |
+| `Shift+Tab` | Toggle Plan mode |
+| `Ctrl+S` | Inject a message mid-stream without waiting for the current response to finish |
+| `Ctrl+O` | Collapse / expand tool output and compaction summaries |
 
 For the full list, type `/help` or visit [Slash commands reference](../reference/slash-commands.md) and [Keyboard shortcuts](../reference/keyboard.md).
 
@@ -159,9 +157,7 @@ Kimi Code CLI stores its local data under `~/.kimi-code/` by default — config 
 
 ## Upgrade and uninstall
 
-[Save any installer backup you need](#install-script-recommended) before checking the version, reinstalling, or switching back to an older release.
-
-Check the installed version.
+After installation, verify that the executable is ready:
 
 ```sh
 kimi --version

@@ -44,6 +44,13 @@ export function compare(pairs: readonly Pair[], limit: Limit) {
   };
 }
 
+/** Compares counts by their difference alone. Most versions have none, and nothing is a multiple of zero. */
+export function compareCounts(pairs: readonly Pair[], extra: number) {
+  if (pairs.length !== orders.length) throw new Error(`Incomplete comparison: expected ${orders.length} pairs, received ${pairs.length}`);
+  const hits = pairs.filter(({ reference, candidate }) => candidate - reference >= extra).length;
+  return { hits, suspect: hits >= 3 };
+}
+
 export interface Keystroke {
   readonly due: number;
   readonly sent: number;

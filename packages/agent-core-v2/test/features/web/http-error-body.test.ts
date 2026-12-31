@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
@@ -139,7 +140,7 @@ describe('HTTP error bodies', () => {
       expect(result.outcome.type).toBe('failed');
       const outputPath = /^output_path: (.+)$/m.exec(text)?.[1];
       expect(outputPath).toBeDefined();
-      expect(outputPath).toContain(home);
+      expect(outputPath).toContain(slashPathOf(home));
       const raw = await readFile(outputPath!, 'utf8');
       expect(raw).toBe(html);
       expect(raw).toContain('REAL_AGENT_TAIL');

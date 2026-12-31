@@ -8,10 +8,17 @@ const trackMock = vi.fn();
 beforeEach(() => {
   trackMock.mockClear();
   setProductTracker({ track: trackMock });
+  const stored = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => stored.set(key, value),
+    removeItem: (key: string) => stored.delete(key),
+  });
 });
 
 afterEach(() => {
   setProductTracker(noopProductTracker);
+  vi.unstubAllGlobals();
 });
 
 async function flush(): Promise<void> {
@@ -160,7 +167,6 @@ describe('manual check', () => {
   });
 
   it('lifts a previous version skip and opens the dialog without downloading when a manual check finds that version', async () => {
-    globalThis.localStorage?.removeItem('kimi-web.update-skipped-version');
     const { bridge } = fakeBridge({ state: 'available', version: '1.2.3' });
     const capable = {
       ...bridge,
@@ -177,8 +183,7 @@ describe('manual check', () => {
     expect(tracker.visible.value).toBe(true);
     expect(tracker.dialogOpen.value).toBe(true);
     expect(bridge.downloadUpdate).not.toHaveBeenCalled();
-    expect(globalThis.localStorage?.getItem('kimi-web.update-skipped-version') ?? null).toBeNull();
-    globalThis.localStorage?.removeItem('kimi-web.update-skipped-version');
+    expect(localStorage.getItem('kimi-web.update-skipped-version')).toBeNull();
   });
 
   it('does not open the dialog or start a download when no update is available', async () => {
@@ -196,12 +201,6 @@ describe('manual check', () => {
 });
 
 describe('visibility & version skip', () => {
-  beforeEach(() => {
-    try {
-      globalThis.localStorage?.removeItem('kimi-web.update-skipped-version');
-    } catch {}
-  });
-
   it('is invisible when idle and visible for an actionable state', async () => {
     const { bridge, emit } = fakeBridge({ state: 'idle' });
     const tracker = createUpdateTracker(bridge);
@@ -249,10 +248,7 @@ describe('visibility & version skip', () => {
     expect(tracker.visible.value).toBe(true);
   });
 
-  it('remembers the skip across tracker instances when storage is available', async () => {
-    if (globalThis.localStorage === undefined) {
-      return;
-    }
+  it('still hides a skipped version after a restart', async () => {
     const { bridge } = fakeBridge({ state: 'available', version: '1.2.3' });
     const first = createUpdateTracker(bridge);
     await flush();

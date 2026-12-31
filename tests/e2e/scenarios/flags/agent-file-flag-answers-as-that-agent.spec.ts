@@ -28,7 +28,7 @@ scenario(
     expect(requests, '重启前后各问一次').toHaveLength(2);
     for (const request of requests) {
       expect(request.view.system, '主模型收到文件里的指令').toContain('You only review code and never edit it.');
-      expect(request.tools, '主模型只拿到文件允许的工具').toEqual(['Read']);
+      expect(request.tools, '主模型只拿到文件允许的工具').toEqual(['Read', 'select_tools']);
     }
   },
 );

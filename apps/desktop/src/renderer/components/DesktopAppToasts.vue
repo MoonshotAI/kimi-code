@@ -26,6 +26,7 @@ const usesNativeToastSurface = computed(() => nativeBridge !== null && !isMobile
 function isNativeEligible(item: AppToastGroupItem): boolean {
   const { options } = item;
   if (options.body !== undefined) return false;
+  if (options.sourceIconUrl !== undefined || options.sourceIconName !== undefined) return false;
   if ((options.actions?.length ?? 0) > BROWSER_TOAST_MAX_ACTIONS) return false;
   if (options.copyLink !== undefined && options.copyLink.url.length > BROWSER_TOAST_MAX_COPY_URL) return false;
   return true;

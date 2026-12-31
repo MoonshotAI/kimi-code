@@ -79,7 +79,7 @@ export {
 export { startMcpIssuer, type McpIssuerOptions } from '#/fixtures/mcp-issuer';
 export { STALL_PRELOAD, stallLogs, stallWatchEnv, watchDisk, type DiskWatch } from '#/fixtures/stall';
 export { FAKE_MCP_OAUTH_APPROVE, FAKE_MCP_OAUTH_PATHS, type FakeMcpOAuthLog } from '#/fixtures/mcp-oauth';
-export { BROKEN_DATA_URLS, dataUrl, mp4Header, mp4Video, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
+export { BROKEN_DATA_URLS, dataUrl, mp4Header, mp4Video, ONE_PIXEL_PNG_BASE64, photoPng, solidPng } from '#/fixtures/media';
 export {
   installNetworkGuard,
   NETWORK_GUARD_PRELOAD,
@@ -114,11 +114,14 @@ export { FileOwnerError, windowsFileOwners } from '#/fixtures/windows-file-owner
 export { powerShellBrowserStandIn } from '#/fixtures/powershell-browser-stand-in';
 export { programStandIn } from '#/fixtures/program-stand-in';
 export {
+  AFTER_UNDO_ANSWER,
+  AFTER_UNDO_PROMPT,
   corpusDirectory,
   corpusProblems,
   installCorpus,
   installedCorpusPath,
   installNewerReleaseSession,
+  installSession,
   installedCorpusText,
   latestRichCorpus,
   recipeOf,
@@ -144,11 +147,16 @@ export {
   TOOL_INTERACTIVE_MID_PROMPT,
   TOOL_INTERACTIVE_PLAN_ANSWER,
   TOOL_INTERACTIVE_PLAN_PROMPT,
+  STEER_PROMPT,
+  STEERED_ANSWER,
+  UNDONE_ANSWER,
+  UNDONE_PROMPT,
   sha256,
   templateOf,
   type CapturedPaths,
   type CorpusManifest,
   type CorpusRecipe,
+  type InstalledSession,
   type NewerReleaseSession,
   type ReleasedCorpus,
 } from '#/fixtures/released-corpus';

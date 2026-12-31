@@ -200,12 +200,26 @@ async function queryWindowsProcesses(timeoutMs: number): Promise<string> {
   const encoded = Buffer.from(WINDOWS_PROCESS_QUERY, 'utf16le').toString('base64');
   const query = async (timeout: number): Promise<string> =>
     (await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], { maxBuffer: LISTING_BUFFER, timeout, windowsHide: true })).stdout;
-  if (timeoutMs <= WINDOWS_QUERY_ATTEMPT_MS) return query(timeoutMs);
-  try {
-    return await query(WINDOWS_QUERY_ATTEMPT_MS);
-  } catch {
-    return query(timeoutMs - WINDOWS_QUERY_ATTEMPT_MS);
+  const attempts = timeoutMs <= WINDOWS_QUERY_ATTEMPT_MS ? [timeoutMs] : [WINDOWS_QUERY_ATTEMPT_MS, timeoutMs - WINDOWS_QUERY_ATTEMPT_MS];
+  const failures: string[] = [];
+  let cause: unknown;
+  for (const timeout of attempts) {
+    try {
+      return await query(timeout);
+    } catch (error) {
+      failures.push(queryFailure(error, timeout));
+      cause = error;
+    }
   }
+  throw new TestkitError(`PowerShell could not list the Windows processes: ${failures.join('; then ')}`, { cause });
+}
+
+export function queryFailure(error: unknown, timeoutMs: number): string {
+  const { killed, code, signal, stderr } = error as { killed?: boolean; code?: number | string | null; signal?: string | null; stderr?: string };
+  if (killed === true && code === null) return `no answer within ${timeoutMs} ms`;
+  const reported = [...(stderr ?? '').matchAll(/<S S="Error">([^<]*)<\/S>/g)].map(([, text]) => text).join('').replaceAll(/(?:_x[\dA-F]{4}_|\s)+/g, ' ').trim();
+  const said = reported === '' && !(stderr ?? '').startsWith('#< CLIXML') ? (stderr ?? '').trim() : reported;
+  return `it ended with ${code ?? signal ?? String(error)}${said === '' ? ' and reported no error' : `: ${said.slice(0, COMMAND_SHOWN)}`}`;
 }
 
 async function listWindowsProcesses(timeoutMs: number): Promise<readonly ProcessEntry[]> {

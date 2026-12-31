@@ -239,6 +239,8 @@ export interface AppWorktreeSessionRef {
   busy: boolean;
 }
 
+export type AppWorktreeSizeStatus = 'pending' | 'measuring' | 'ready' | 'failed';
+
 export interface AppWorktree {
   path: string;
   name: string;
@@ -248,6 +250,7 @@ export interface AppWorktree {
   branch?: string;
   origin: 'product' | 'external';
   sizeBytes?: number;
+  sizeStatus?: AppWorktreeSizeStatus;
   sessions: AppWorktreeSessionRef[];
 }
 
@@ -863,6 +866,7 @@ export interface SessionTask {
   readonly startedAt?: string;
   readonly endedAt?: string;
   readonly resultSummary?: string;
+  readonly error?: string;
   readonly stateReason?: string;
   readonly model?: string;
   readonly thinkingEffort?: string;
@@ -1457,6 +1461,9 @@ export interface AppConfig {
     effort?: string;
     timeoutMs?: number;
   };
+  promptPrediction?: {
+    enabled?: boolean;
+  };
   models?: Record<string, unknown>;
   thinking?: { enabled?: boolean; effort?: string };
   planMode?: boolean;
@@ -1719,6 +1726,12 @@ export interface AppPluginContributedSessionCard {
   collapsed?: boolean;
 }
 
+export interface AppPluginContributedSelectionAction {
+  id: string;
+  title: string;
+  icon?: string;
+}
+
 export interface AppPluginContributedMarketplace {
   id: string;
   title: string;
@@ -1749,6 +1762,7 @@ export interface AppPluginUiManifest {
   pages?: AppPluginContributedPage[];
   panels?: AppPluginContributedPanel[];
   sessionCards?: AppPluginContributedSessionCard[];
+  selectionActions?: AppPluginContributedSelectionAction[];
   marketplaces?: AppPluginContributedMarketplace[];
   permissions?: AppPluginUiPermissions;
   settings?: AppPluginUiSetting[];

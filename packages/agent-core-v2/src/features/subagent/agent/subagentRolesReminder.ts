@@ -4,7 +4,7 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import type { AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { delegatableSubagentAllowlist } from '#/app/agentProfileCatalog/profile-shared';
-import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import type { Message } from '@moonshot-ai/core/llm/message';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ReminderFold } from '#/features/reminder/types';
@@ -100,8 +100,6 @@ export const subagentRolesReminderService = Object.assign(
 ) as ServiceFunctionRecipe;
 
 function originOf(message: Message): PromptOrigin | undefined {
-  const contextOrigin = (message as ContextMessage).origin;
-  if (contextOrigin !== undefined) return contextOrigin;
   return message.attributes?.origin as PromptOrigin | undefined;
 }
 

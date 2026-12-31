@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto';
 import { Key, matchesKey } from '@moonshot-ai/pi-tui';
 import type { Session, TurnEndedEvent } from '@moonshot-ai/kimi-code-sdk';
 
-import { isExperimentalFlagEnabled } from '../commands/experimental-flags';
 import type { TUIState } from '../tui-state';
 
 export interface PromptPredictionHost {
@@ -11,6 +10,7 @@ export interface PromptPredictionHost {
   readonly session: Session | undefined;
   readonly aborted: boolean;
   track(event: string, props?: Record<string, unknown>): void;
+  readonly isPromptPredictionEnabled?: () => boolean;
 }
 
 interface ActivePrediction {
@@ -194,7 +194,7 @@ export class PromptPredictionController {
     const { state } = this.host;
     return (
       !this.host.aborted &&
-      isExperimentalFlagEnabled('prompt_prediction') &&
+      (this.host.isPromptPredictionEnabled?.() ?? true) &&
       state.startupState === 'ready' &&
       state.appState.streamingPhase === 'idle' &&
       !state.appState.isCompacting &&

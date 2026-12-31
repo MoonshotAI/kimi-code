@@ -79,6 +79,13 @@ describe('formatBackgroundTaskTranscript', () => {
     expect(data.detail).toContain('exit 2');
   });
 
+  it('says why a command was ended that did not exit by itself', () => {
+    const data = formatBackgroundTaskTranscript(
+      task({ status: 'failed', exitCode: null, stopReason: 'Output limit exceeded: the command was terminated.', endedAt: Date.now() }),
+    );
+    expect(data.detail).toContain('Output limit exceeded: the command was terminated.');
+  });
+
   it('renders a killed entry with stop reason', () => {
     const data = formatBackgroundTaskTranscript(
       task({ status: 'killed', stopReason: 'user', endedAt: Date.now() }),

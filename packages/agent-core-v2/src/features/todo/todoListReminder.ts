@@ -1,4 +1,5 @@
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import type { Message } from '@moonshot-ai/core/llm/message';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 
 import { TODO_LIST_TOOL_NAME } from './todoItem';
 
@@ -10,7 +11,7 @@ export interface TodoListWriteStats {
 }
 
 export function todoListWriteStatsBefore(
-  history: readonly ContextMessage[],
+  history: readonly Message[],
   toolCallId: string,
 ): TodoListWriteStats {
   const end = history.findLastIndex(
@@ -36,7 +37,7 @@ export function todoListWriteStatsBefore(
   return { remindedSinceLastWrite: reminded };
 }
 
-function hasTodoListWrite(message: ContextMessage): boolean {
+function hasTodoListWrite(message: Message): boolean {
   if (message.role !== 'assistant') return false;
   return message.toolCalls.some((toolCall) => {
     if (toolCall.name !== TODO_LIST_TOOL_NAME) return false;
@@ -51,9 +52,10 @@ function hasTodoListWrite(message: ContextMessage): boolean {
   });
 }
 
-function isTodoListReminder(message: ContextMessage): boolean {
+function isTodoListReminder(message: Message): boolean {
+  const origin = message.attributes?.origin as PromptOrigin | undefined;
   return (
-    message.origin?.kind === 'injection' &&
-    message.origin.variant === TODO_LIST_REMINDER_VARIANT
+    origin?.kind === 'injection' &&
+    origin.variant === TODO_LIST_REMINDER_VARIANT
   );
 }

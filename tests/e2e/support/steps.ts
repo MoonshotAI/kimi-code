@@ -1,4 +1,4 @@
-import { changedLinesOf, PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type ChangesScope, type ClickBeforeTyping, type ComposerKey, type FileChange, type GitFileStatus, type GoalAction, type GoalState, type SessionBadge, type SessionMode, type SwarmMemberStatus, type WaitOutcome, type TaskStatus, type TodoStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
+import { changedLinesOf, PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type ChangesScope, type ClickBeforeTyping, type ComposerKey, type FileChange, type GitFileStatus, type GoalAction, type GoalState, type SessionBadge, type SessionMode, type SwarmMemberStatus, type SwitchChoice, type SwitchOptions, type WaitOutcome, type TaskStatus, type TodoStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
 
 const LONGEST_QUOTE = 60;
 
@@ -48,6 +48,12 @@ function fileChangeWords(path: string, change: FileChange): string {
   return `${quote(path)}（${counts.join(' ')}）`;
 }
 
+const SWITCH_CHOICES: Record<SwitchChoice, string> = { compact: '压缩后继续', continue: '直接继续', cancel: '取消' };
+
+function answered(options: SwitchOptions | undefined): string {
+  return options === undefined ? '' : `，在确认框里选${quote(SWITCH_CHOICES[options.asks.choose])}`;
+}
+
 export function quote(text: string): string {
   return `「${text.length > LONGEST_QUOTE ? `${text.slice(0, LONGEST_QUOTE)}…` : text}」`;
 }
@@ -87,11 +93,11 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   pasteWindowsImage: (text) => `在 Windows 终端用 Alt+V 粘贴图片并发送${quote(text)}`,
   pasteImage: (path, text) => `用户从剪贴板粘贴图片${quote(path)}，发送${quote(text)}`,
   attach: (path, text) => `用户在输入框里用「Add → Files」附上${quote(path)}，接着写${quote(text)}发送`,
-  addAttachment: (path) => `用户在输入框里用「Add → Files」附上图片${quote(path)}，先不发送`,
+  addAttachment: (path) => `用户在输入框里用「Add → Files」附上${quote(path)}，先不发送`,
   removeAttachment: (path) => `用户把输入框上方的附件${quote(path)}删掉`,
   mention: (path, text) => `用户在输入框里用 @ 提到${quote(path)}，接着写${quote(text)}发送`,
   mentionBy: (typed, path, text) => `用户在输入框里只敲${quote(`@${typed}`)}，从菜单选中${quote(path)}，接着写${quote(text)}发送`,
-  editQueued: (text, addition) => `用户按上键取回排队的${quote(text)}，补上${quote(addition)}重新排队`,
+  editQueued: (text, addition) => `用户取回排队的${quote(text)}（终端按上键，桌面端和 Web 点那条消息），补上${quote(addition)}重新排队`,
   discardDraft: (draft) => `用户敲了${quote(draft)}又按 Ctrl+C 清掉`,
   interrupt: () => '用户按 Ctrl+C 停止回合',
   openSessionList: () => '用户打开会话列表',
@@ -110,7 +116,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   sendSkillWithGoalArmed: (name, args) => `用户趁回合还在进行，在加号菜单里选了目标模式，再手打命令用技能${quote(name)}${args === undefined ? '' : `和参数${quote(args)}`}并按回车`,
   steer: (text) => `用户趁回合还在进行，插话${quote(text)}`,
   steerImage: (path, text) => `用户趁回合还在进行，粘贴图片${quote(path)}，插话${quote(text)}`,
-  queueImage: (path, text) => `用户趁回合还在进行，粘贴图片${quote(path)}，让${quote(text)}排队`,
+  queueImage: (path, text) => `用户趁回合还在进行，加上图片${quote(path)}（终端粘贴，桌面端和 Web 用「Add → Files」），让${quote(text)}排队`,
   steerQueued: () => '用户把排队的那条消息改成插进当前回合（Ctrl+S）',
   expectQueued: (text) => `检查${quote(text)}在排队区里，并且只有这一条，对话里没有它`,
   background: () => '用户把正在跑的命令转到后台',
@@ -183,12 +189,13 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   stop: () => '用户停止回合',
   expectStopped: () => '检查最近一回合带着「已停止」的标记',
   waitIdle: () => '等回合结束',
-  expectRetrying: (attempt) => `检查界面说正在第 ${attempt} 次请求模型`,
+  expectRetrying: (attempt, options) => `检查界面${options?.still === true ? '一直' : ''}说正在第 ${attempt} 次请求模型`,
   expectContextUsage: (tokens) => `检查界面上的上下文用量就是模型报的 ${tokens} 个 token，占比也对得上`,
   waitForUsageUpdates: (count) => `等 ACP 编辑器收到 ${count} 次用量更新`,
   listEditorTasks: (tasks) => `在编辑器输入 /tasks，检查当前后台任务${tasks.length === 0 ? '为空' : tasks.map((task) => quote(task.description)).join('、')}`,
   expectTool: toolCheck,
   expectReply: (text) => `检查回复里有${quote(text)}`,
+  expectThinkingTime: ({ running, atLeast, atMost }) => `检查最近一段思考${running === true ? '还在进行，已经' : '显示用了'} ${atLeast}${atMost === undefined ? ' 秒以上' : ` 到 ${atMost} 秒`}`,
   expectReplyPicture: (alt) => `检查回复里的图片${quote(alt)}已经显示出来`,
   expectError: (text) => `检查回合失败了，错误里有${quote(text)}`,
   expectAbsent: (text) => `检查回复里没有${quote(text)}`,
@@ -284,18 +291,18 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   expectNotice: (text) => `检查有一条提示写着${quote(text)}`,
   exit: () => '用户退出，回到原来的 shell',
   expectTerminalRestored: () => '检查终端回到了正常的输入模式',
-  openSession: (title) => `用户回到之前标题为${quote(title)}的会话`,
+  openSession: (title, turns) => `用户回到之前标题为${quote(title)}的会话${turns === undefined ? '' : `，以前的 ${turns.length} 轮问答一句不少，顺序不变`}`,
   openBrokenSession: (title, problem) => `用户点开这个版本读不了的会话${quote(title)}，产品告诉用户${quote(problem)}`,
   searchSession: (query, title, open) => `用户搜索${quote(query)}，${open === 'keyboard' ? '用键盘' : ''}打开标题为${quote(title)}的会话`,
   reload: () => '用户重新加载会话（/reload）',
   init: () => '用户用 /init 生成 AGENTS.md',
   useSkill: (name, args) => (args === undefined ? `用户使用技能${quote(name)}` : `用户使用技能${quote(name)}，参数${quote(args)}`),
   switchModelForSession: (name) => `用户只在本会话里把模型换成${quote(name)}`,
-  switchModel: (name) => `用户把模型换成${quote(name)}`,
+  switchModel: (name, options) => `用户把模型换成${quote(name)}${answered(options)}`,
   switchModelDuringTurn: (name) => `用户在回合进行中把模型换成${quote(name)}`,
   editGlobalInstructions: (_, draft, action) => `用户在全局 AGENTS.md 中${action === 'save' ? '保存' : '放弃'}修改${quote(draft)}`,
   setSubagentModel: (name) => `用户在设置里把子 agent 的模型换成${quote(name)}`,
-  setThinkingEffort: (effort) => `用户把思考强度调成${quote(effort)}`,
+  setThinkingEffort: (effort, options) => `用户把思考强度调成${quote(effort)}${answered(options)}`,
   installPlugin: (name, options) => `用户从插件市场安装插件${quote(name)}，被问到是否信任第三方来源时选信任${options?.grants === undefined ? '' : `，核对它要的 ${options.grants.length} 项权限后同意`}${options?.asksToAuthorize === undefined ? '' : `，浏览器随后打开${quote(options.asksToAuthorize)}的授权页`}`,
   setPluginEnabled: (name, enabled) => (enabled ? `用户在已安装的插件里重新打开${quote(name)}` : `用户在已安装的插件里关掉${quote(name)}`),
   uninstallPlugin: (name) => `用户卸载插件${quote(name)}，并在确认框里确认`,

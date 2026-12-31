@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { APIProviderRateLimitError, isProviderRateLimitError } from '#/features/providerCatalog/catalog/errors';
 
 import { userCancellationReason } from '#/_base/utils/abort';
@@ -14,7 +16,7 @@ import {
   isMaxStepsExceededError,
   type TurnResult,
 } from '#/agent/loop/loop';
-import { CoreLoopEvent, onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { AgentLoopEvent, onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { agentContextOf } from '#/agent/scopeContext/scopeContext';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 
@@ -59,7 +61,7 @@ export async function runAgentTurn(
   }
 
   const output = collectRunOutput(bus);
-  let promptId: string | undefined;
+  const id = randomUUID();
   let boundTurnId: number | undefined;
   let sawOutputStep = false;
   let endedWithoutOutput = false;
@@ -74,12 +76,10 @@ export async function runAgentTurn(
     readyNotified = true;
     options.onReady?.();
   };
-  const bindingSubscription = bus.subscribe(CoreLoopEvent, (envelope) => {
+  const bindingSubscription = bus.subscribe(AgentLoopEvent, (envelope) => {
     const event = envelope.event;
-    const id = promptId;
-    if (id === undefined) return;
     if (event.type === 'turn.started') {
-      if (event.promptId === id || event.promptIds.includes(id)) bindTurn(event.turnId);
+      if (event.promptIds.includes(id)) bindTurn(event.turnId);
       return;
     }
     if (event.type === 'message.appended' && (event.source === 'normal' || event.source === 'notify')) {
@@ -92,6 +92,15 @@ export async function runAgentTurn(
       return;
     }
     if (event.type === 'turn.ended' && boundTurnId !== undefined && event.turnId === boundTurnId && !sawOutputStep) {
+      if (
+        envelope.turn !== undefined &&
+        !envelope.turn.gatePassed &&
+        !envelope.turn.startBlocked &&
+        !envelope.turn.promptIds.includes(id)
+      ) {
+        boundTurnId = undefined;
+        return;
+      }
       endedWithoutOutput = true;
       return;
     }
@@ -102,17 +111,16 @@ export async function runAgentTurn(
   try {
     await loop.ready();
     options.signal.throwIfAborted();
-    promptId = loop.submit({
+    loop.submit({
       role: 'user',
       content: [{ type: 'text', text: request.prompt }],
-      attributes: { origin: AGENT_RUN_PROMPT_ORIGIN },
-    }).id;
+      attributes: { promptId: id, origin: AGENT_RUN_PROMPT_ORIGIN },
+    });
   } catch (error) {
     bindingSubscription.dispose();
     output.dispose();
     throw error;
   }
-  const id = promptId;
 
   const completion = watchRunCompletion(target, options.signal, {
     promptId: id,
@@ -212,7 +220,7 @@ function watchRunCompletion(
     };
 
     subscriptions.push(
-      bus.subscribe(CoreLoopEvent, (envelope) => {
+      bus.subscribe(AgentLoopEvent, (envelope) => {
         const event = envelope.event;
         if (event.type === 'turn.ended' && event.continuation === 'turn') return;
         if (event.type === 'prompt.canceled' && !event.canceled) return;
@@ -274,7 +282,7 @@ function summarizeRun(
   }
   const fallback = classifyTurnResult(initial);
   const result = last === undefined ? fallback : classifyTurnResult(last);
-  const summary = latestAssistantText(loop.history());
+  const summary = latestAssistantText(loop.messages());
   const stopReason = result.stopReason;
   if (summary.trim().length === 0) {
     throw new Error2(
@@ -385,17 +393,17 @@ function collectLoopOutput(bus: IEventBus, onReady?: () => void): LoopOutputColl
   const text = new RunText();
   let ready = false;
   const subscriptions = [
-    onCoreLoopEvent(bus, 'step.started', () => {
+    onLoopEvent(bus, 'step.started', () => {
       text.startStep();
       if (ready) return;
       ready = true;
       onReady?.();
     }),
-    onCoreLoopEvent(bus, 'llm.delta.part', (event) => {
+    onLoopEvent(bus, 'llm.delta.part', (event) => {
       if (event.part.type !== 'text') return;
       text.append(event.part.text);
     }),
-    onCoreLoopEvent(bus, 'llm.retry', (event) => {
+    onLoopEvent(bus, 'llm.retry', (event) => {
       if (event.reason === 'recovery') return;
       text.discardStep();
     }),
@@ -422,14 +430,14 @@ function collectRunOutput(bus: IEventBus): RunOutputCollector {
     return text;
   };
   const subscriptions = [
-    onCoreLoopEvent(bus, 'step.started', (event) => {
+    onLoopEvent(bus, 'step.started', (event) => {
       textOf(event.turnId)?.startStep();
     }),
-    onCoreLoopEvent(bus, 'llm.delta.part', (event) => {
+    onLoopEvent(bus, 'llm.delta.part', (event) => {
       if (event.part.type !== 'text') return;
       textOf(event.turnId)?.append(event.part.text);
     }),
-    onCoreLoopEvent(bus, 'llm.retry', (event) => {
+    onLoopEvent(bus, 'llm.retry', (event) => {
       if (event.reason === 'recovery') return;
       textOf(event.turnId)?.discardStep();
     }),

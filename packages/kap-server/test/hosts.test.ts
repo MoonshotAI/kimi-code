@@ -23,6 +23,7 @@ import { HOST_API_LEVEL, HOST_PROTOCOL_VERSION } from '../src/services/hosts/hos
 import { matchHostProxyPath, proxyHostWebSocket, registerHostProxyRoutes, upstreamHeaders } from '../src/services/hosts/hostProxy';
 import { sshMultiplexArgs } from '../src/services/hosts/sshOptions';
 import { HostBridgeManager } from '../src/services/hosts/hostBridgeManager';
+import { collectSharedProviders } from '../src/services/hosts/hostProviders';
 import { hostWireSchema } from '../src/services/hosts/hostsConfig';
 import { HostRequestError, type HostHttpRequest, type HostHttpResponse, type HostSession } from '../src/services/hosts/hostSession';
 import { StdioHostSession } from '../src/services/hosts/stdioHostSession';
@@ -429,6 +430,7 @@ if (cmd.endsWith('--version')) {
       const posixArgs = fakeSshChildren.get(ssh)!.at(-1)!.child.spawnargs.slice(2);
       expect(posixArgs).toContain('ControlMaster=auto');
       expect(posixArgs).toContain('ControlPersist=60');
+      expect(posixArgs).toContain('ClearAllForwardings=yes');
       expect(posixArgs).toContainEqual(expect.stringMatching(/^ControlPath=.*(kimi-ssh-mux|km)-\w+[\\/]cm-%C$/));
 
       const winBridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, platform: 'win32' });
@@ -934,6 +936,10 @@ process.exitCode = 255;
       (dir) => `
 import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
+if (process.argv.includes('-O')) {
+  appendFileSync(${JSON.stringify(join(dir, 'exit'))}, process.argv.slice(2).join(' ') + '\\n');
+  process.exit(0);
+}
 appendFileSync(${JSON.stringify(join(dir, 'count'))}, 'x\\n');
 console.log('__KIMI_ENSURE_DAEMON__{"protocol":${String(HOST_PROTOCOL_VERSION)},"api_level":${String(HOST_API_LEVEL)},"version":"1.2.3"}');
 for await (const line of createInterface({ input: process.stdin })) {
@@ -952,7 +958,8 @@ process.stdin.destroy();
 `,
       async (ssh, dir) => {
         const stall = join(dir, 'stall');
-        const bridge = new SshKapBridge({ host: 'dev', remoteBin: 'kimi' }, { sshProgram: ssh });
+        const exitLog = join(dir, 'exit');
+        const bridge = new SshKapBridge({ host: 'dev', remoteBin: 'kimi' }, { sshProgram: ssh, platform: 'darwin' });
         try {
           const initial = await bridge.connect();
           bridge.recover();
@@ -961,12 +968,13 @@ process.stdin.destroy();
             expect(res.status).toBe(200);
           });
           expect(bridge.session).toBe(initial);
+          expect(existsSync(exitLog)).toBe(false);
           expect(readFileSync(join(dir, 'count'), 'utf8').trim().split('\n')).toHaveLength(1);
 
           writeFileSync(stall, '');
           vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
           try {
-            bridge.recover();
+            bridge.probeHealth();
             await vi.waitFor(() => expect(readFileSync(join(dir, 'stalled'), 'utf8')).toBe('/api/v1/healthz'));
             rmSync(stall);
             await vi.advanceTimersByTimeAsync(3_000);
@@ -980,6 +988,9 @@ process.stdin.destroy();
             expect(bridge.session).not.toBe(initial);
             expect(bridge.status).toBe('ready');
           });
+          const exitArgs = readFileSync(exitLog, 'utf8').trim().split('\n');
+          expect(exitArgs).toHaveLength(1);
+          expect(exitArgs[0]).toMatch(/ControlPath=.+ -O exit dev$/);
 
           await bridge.session!.request({ method: 'GET', path: '/idle-exit', headers: {} }).catch(() => {});
           await vi.waitFor(() => {
@@ -2162,7 +2173,7 @@ describe('host HTTP proxy', () => {
     const stream = new PassThrough();
     const session = new StdioHostSession(stream);
     const app = Fastify();
-    registerHostProxyRoutes(app, { session: () => session, connect: async () => session });
+    registerHostProxyRoutes(app, { session: () => session, connect: async () => session, probeHealth: () => {} });
     await app.ready();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
@@ -2188,6 +2199,7 @@ describe('host HTTP proxy', () => {
         request: async () => { throw new HostRequestError('timeout', 'host request timed out'); },
         openWebSocket: () => { throw new Error('unexpected websocket'); },
       }),
+      probeHealth: () => {},
     } as never);
     await app.ready();
     const timeout = await app.inject({ method: 'GET', url: '/api/v1/hosts/dev/proxy/api/v1/healthz' });
@@ -2202,11 +2214,32 @@ describe('host HTTP proxy', () => {
     await app.close();
   });
 
+  it.each([
+    ['timeout', true],
+    ['cancelled', true],
+    ['unavailable', false],
+  ] as const)('probes host health on %s failure: %s', async (failure, expected) => {
+    const app = Fastify();
+    const probeHealth = vi.fn();
+    registerHostProxyRoutes(app, {
+      session: () => ({
+        request: async () => { throw new HostRequestError(failure, failure); },
+        openWebSocket: () => { throw new Error('unexpected websocket'); },
+      }),
+      connect: async () => { throw new Error('unexpected connect'); },
+      probeHealth,
+    });
+    await app.ready();
+    await app.inject({ method: 'GET', url: '/api/v1/hosts/dev/proxy/api/v1/models' });
+    expect(probeHealth.mock.calls).toEqual(expected ? [['dev']] : []);
+    await app.close();
+  });
+
   it.each(['/sessions/s1/messages', '/feedback/42/attachments/session', '/feedback/42/attachments?kind=media'])('cancels the remote %s request when the client disconnects', async (path) => {
     const app = Fastify();
     const stream = new PassThrough();
     const session = new StdioHostSession(stream);
-    registerHostProxyRoutes(app, { session: () => session, connect: async () => session });
+    registerHostProxyRoutes(app, { session: () => session, connect: async () => session, probeHealth: () => {} });
     await app.listen({ host: '127.0.0.1', port: 0 });
     const address = app.server.address();
     if (address === null || typeof address === 'string') throw new Error('missing test server address');
@@ -2405,6 +2438,50 @@ describe('host model providers', () => {
 
         await expect(manager.copyProviders('dev')).resolves.toEqual({ providers: ['gateway', 'taken'] });
         await expect(manager.copyProviders('missing')).rejects.toThrow(/not configured/);
+        await expect(collectSharedProviders(local.core)).resolves.not.toHaveProperty('providerRegistries');
+      },
+    );
+  }, 30_000);
+
+  it('copies registry providers together with the registry that holds their credential', async () => {
+    await withManagedHostPair(
+      async () => new Response(null, { status: 404 }),
+      async ({ local, remote }) => {
+        const localConfig = local.core.accessor.get(IConfigService);
+        const remoteConfig = remote.core.accessor.get(IConfigService);
+        await localConfig.ready;
+        await remoteConfig.ready;
+        await localConfig.replace('providerRegistries', {
+          team: { url: 'https://team.example.test/api.json', apiKey: 'sk-team', exclude: ['team_hidden'] },
+          envTeam: { url: 'https://env-team.example.test/api.json', apiKeyEnv: 'TEAM_KEY' },
+          localTeam: { url: 'http://127.0.0.1:8080/api.json', apiKey: 'sk-local-team' },
+          unused: { url: 'https://unused.example.test/api.json', apiKey: 'sk-unused' },
+        });
+        await localConfig.replace('providers', {
+          team_kimi: { type: 'openai', baseUrl: 'https://team.example.test/v1', registry: 'team' },
+          envTeam_kimi: { type: 'openai', baseUrl: 'https://env-team.example.test/v1', registry: 'envTeam' },
+          localTeam_kimi: { type: 'openai', baseUrl: 'https://local-team.example.test/v1', registry: 'localTeam' },
+          orphan_kimi: { type: 'openai', baseUrl: 'https://orphan.example.test/v1', registry: 'missing' },
+        });
+        await localConfig.replace('models', {
+          'team_kimi/k2': { provider: 'team_kimi', model: 'k2', maxContextSize: 100_000 },
+          'envTeam_kimi/k2': { provider: 'envTeam_kimi', model: 'k2', maxContextSize: 100_000 },
+        });
+        await remoteConfig.replace('providerRegistries', {
+          team: { url: 'https://stale.example.test/api.json', apiKey: 'sk-stale' },
+          kept: { url: 'https://kept.example.test/api.json', apiKey: 'sk-kept' },
+        });
+
+        await expect(local.hostBridges.copyProviders('dev')).resolves.toEqual({ providers: ['team_kimi'] });
+        const providers = remoteConfig.inspect<Record<string, Record<string, unknown>>>('providers').userValue ?? {};
+        expect(Object.keys(providers)).toEqual(['team_kimi']);
+        expect(providers['team_kimi']).toMatchObject({ registry: 'team' });
+        expect(remoteConfig.inspect('providerRegistries').userValue).toEqual({
+          team: { url: 'https://team.example.test/api.json', apiKey: 'sk-team', exclude: ['team_hidden'] },
+          kept: { url: 'https://kept.example.test/api.json', apiKey: 'sk-kept' },
+        });
+        expect(Object.keys(remoteConfig.inspect<Record<string, unknown>>('models').userValue ?? {})).toEqual(['team_kimi/k2']);
+        expect(remoteConfig.inspect('defaultModel').userValue).toBe('team_kimi/k2');
       },
     );
   }, 30_000);

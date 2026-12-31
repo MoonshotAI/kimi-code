@@ -107,7 +107,7 @@ export class AutoReviewService extends Service implements IAutoReviewService {
         flags.enabled(AUTO_REVIEW_FLAG_ID) &&
         this.scopeContext.agentId !== MAIN_AGENT_ID &&
         this.states.get(autoReviewAncestryKey) === undefined &&
-        this.loop.history().length === 0
+        this.loop.messages().length === 0
       ) {
         await this.dispatcher.dispatch(new AutoReviewAncestryRecorded({
           agentId: this.scopeContext.agentId,
@@ -127,7 +127,7 @@ export class AutoReviewService extends Service implements IAutoReviewService {
   }
 
   humanAuthorization(): readonly ReviewText[] {
-    const own = extractAuthorization(this.loop.history()).filter((entry) => entry.role === 'human-instruction');
+    const own = extractAuthorization(this.loop.messages()).filter((entry) => entry.role === 'human-instruction');
     return [...this.inheritedAuthorization(), ...own];
   }
 
@@ -237,7 +237,7 @@ export class AutoReviewService extends Service implements IAutoReviewService {
     context: PermissionPolicyContext,
     signal: AbortSignal,
   ): Promise<readonly Message[]> {
-    const history = this.loop.history();
+    const history = this.loop.messages();
     const cwd = this.workspace.workDir;
     const projectInstructions = await abortable(this.sessionReview.projectInstructions(), signal);
     const gitStatus = await abortable(this.readGitStatus(cwd, context), signal);

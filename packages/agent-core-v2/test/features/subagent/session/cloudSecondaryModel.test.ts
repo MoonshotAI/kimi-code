@@ -536,8 +536,8 @@ describe('CloudSecondaryModelService (effective secondary_model overlay)', () =>
     });
   });
 
-  it('limits background refresh attempts to once a minute', async () => {
+  it('limits background refresh attempts to once every five minutes', async () => {
     const { minRefreshIntervalMs } = await setup();
-    expect(minRefreshIntervalMs).toBe(60_000);
+    expect(minRefreshIntervalMs).toBe(5 * 60_000);
   });
 });

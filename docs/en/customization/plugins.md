@@ -4,7 +4,7 @@ Plugins package reusable Kimi Code CLI capabilities into installable units: they
 
 ## Installation and Management
 
-Run `/plugins` in the TUI to open the plugin manager. It is a single panel with four tabs, switched with `Tab` / `Shift-Tab`:
+Run `/plugins` in the TUI to open the plugin manager. It is a single panel with four tabs, switched with `Tab` / `Shift+Tab`:
 
 - **Installed**: Manage installed plugins
 - **Official**: Kimi-maintained marketplace plugins
@@ -17,7 +17,7 @@ Common keys:
 
 | Key | Action |
 | --- | --- |
-| `Tab` / `Shift-Tab` | Switch between the Installed / Official / Curated / Custom tabs |
+| `Tab` / `Shift+Tab` | Switch between the Installed / Official / Curated / Custom tabs |
 | `↑` / `↓` | Move through the list |
 | `Space` | Enable or disable the selected installed plugin (Installed tab) |
 | `D` | Remove the selected installed plugin (Installed tab) |
@@ -329,7 +329,7 @@ Use `systemPrompt` for a short inline instruction, or `systemPromptPath` to keep
 }
 ```
 
-Instructions from enabled plugins are delivered to the main agent as `<system-reminder>` messages, independently of the system prompt template. Custom `SYSTEM.md` and agent file templates only expand `${base_prompt}`; `${plugin_sections}` is not a template variable and stays literal text, so do not add it to custom prompts. See [Custom agents and SYSTEM.md](./agents.md#overriding-the-main-agents-system-prompt-with-systemmd) for the supported variable.
+Instructions from enabled plugins are delivered to the main agent as `<system-reminder>` messages, independently of the system prompt template. Custom `SYSTEM.md` and agent file templates only expand `${base_prompt}`; `${plugin_sections}` is not a template variable and stays literal text, so do not add it to custom prompts. See [Custom agents and SYSTEM.md](./agents.md#overriding-the-main-agent-s-system-prompt-with-system-md) for the supported variable.
 
 ### Size limits
 
@@ -505,6 +505,60 @@ Plugin hooks reuse the same mechanism as global hooks. See [Hooks](./hooks.md) f
 - The hook process receives two extra environment variables: `KIMI_CODE_HOME` and `KIMI_PLUGIN_ROOT` (the plugin root directory).
 
 Installing a plugin never runs its hooks by itself. They only fire when their matching event occurs while the plugin is enabled.
+
+## Desktop and web session cards (`sessionCards`)
+
+When the `ui_plugins` experimental flag is enabled, a plugin can declare `sessionCards` in `kimi.plugin.json` and call `ctx.ui.registerSessionCard({ id, title?, actions?, mount })` from its `main` module. The host renders a native `32px` collapsible header row (right-click the header or press `ContextMenu` / `Shift+F10` to open plugin actions):
+
+- **Monochrome header buttons (up to 2)**: Pass `actions` or call `ctx.ui.sessionCard.setActions(actions)` / `card.setActions(actions)` with built-in icon names (such as `refresh`, `plus`, `external-link`, `settings`, `search`, `copy`, `check`, `filter`, `trash`, `play`, `stop`) or a plugin-relative `./*.svg` path (rendered via CSS `mask-image` + `currentColor`; external URLs and bitmaps are rejected).
+- **Hover-bleed list rows (`.kc-list-item`)**: Session cards default to `padding: 0 8px` so plain content stays aligned at `16px`, while `.kc-list-item` (with `.kc-list-item-icon`, `.kc-list-item-label`, `.kc-list-item-meta`, and `.kc-list-item-action`) bleeds `8px` horizontally for native rounded hover states.
+
+```js
+export function activate(ctx) {
+  ctx.subscriptions.push(
+    ctx.ui.registerSessionCard({
+      id: 'pulls',
+      title: 'Pull Requests',
+      mount(el, card) {
+        card.setSummary('2 open', 'info');
+        void ctx.ui.sessionCard.setActions([
+          { id: 'sync', icon: './icons/sync.svg', title: 'Sync', onClick: () => card.setSummary('Synced', 'success') },
+          { id: 'open', icon: 'external-link', title: 'Open board', onClick: () => ctx.openExternal('https://example.com/pulls') },
+        ]);
+        el.innerHTML = `<button type="button" class="kc-list-item">
+          <span class="kc-list-item-label">PR #128 · Align session card header</span>
+          <span class="kc-list-item-meta">Open</span>
+        </button>`;
+      },
+    }),
+  );
+}
+```
+
+## Desktop UI extension network allowlist and built-in browser
+
+When the `ui_plugins` experimental feature is enabled, UI extensions with a `"main"` frontend entry declare outbound origins in `permissions.network` and can open approved pages in the desktop right-hand built-in browser panel:
+
+- **Loopback dynamic port wildcards**: Alongside fixed origins (`https://studio.example.com`, `https://*.studio.example.com`, `http://127.0.0.1:8080`), `permissions.network` accepts `http://127.0.0.1:*` and `http://localhost:*` (plus their `https://` forms) for local web apps that bind a dynamic port. The `:*` port wildcard is restricted to `127.0.0.1` and `localhost` (rejected for public domains), is never added to `script-src`, and runtime checks continue to block requests targeting the host's own internal ports.
+- **Opening pages in the built-in browser (`ctx.ui.openBrowser`)**: Call `await ctx.ui.openBrowser(url, options?)` to open an `http://` or `https://` URL permitted by `permissions.network` inside the desktop split-panel browser; on pure Web without the built-in browser, it falls back to opening a new browser tab.
+
+```js
+await ctx.ui.openBrowser('http://127.0.0.1:49750/projects/demo', {
+  tabKey: 'studio',
+  title: 'Local Studio',
+  activate: true,
+  muted: false
+});
+```
+
+Supported `options` fields:
+
+| Field | Description |
+| --- | --- |
+| `tabKey` | Stable reuse key scoped to the plugin; passing the same `tabKey` reuses and navigates the existing built-in browser tab instead of opening duplicates (capped at 3 concurrent built-in browser tabs per plugin) |
+| `title` | Custom tab title |
+| `activate` | Whether to focus and switch to the built-in browser tab immediately (defaults to `true`); when `false`, background tabs are always kept muted |
+| `muted` / `requestAudio` | Page audio control; passing `muted: false` (or `requestAudio: true`) on a foreground tab prompts the user with a native confirmation dialog (`Allow sound` vs `Open muted`, revocable anytime in plugin settings, and never silently overrides a tab muted manually by the user) |
 
 ## Security Model
 

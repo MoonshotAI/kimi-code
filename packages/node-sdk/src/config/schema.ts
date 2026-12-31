@@ -1,4 +1,3 @@
-import { LoopControlSchema } from '@moonshot-ai/agent-core-v2/agent/loop/loopControlConfig';
 import { ImageConfigSchema as CoreImageConfigSchema } from '@moonshot-ai/agent-core-v2/agent/media/imageConfig';
 import { PermissionConfigSchema } from '@moonshot-ai/agent-core-v2/agent/permissionRules/permissionConfig';
 import {
@@ -11,6 +10,7 @@ import {
   ExperimentalConfigSchema as CoreExperimentalConfigSchema,
 } from '@moonshot-ai/agent-core-v2/app/flag/experimentalConfig';
 import { AutoReviewConfigSchema as CoreAutoReviewConfigSchema } from '@moonshot-ai/agent-core-v2/features/autoReview/autoReviewConfig';
+import { PromptPredictionConfigSchema as CorePromptPredictionConfigSchema } from '@moonshot-ai/agent-core-v2/features/promptPrediction/promptPredictionConfig';
 import { HookDefSchema } from '@moonshot-ai/agent-core-v2/features/externalHooks/hookConfig';
 import { ProtocolSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/protocol/protocol';
 import { ProviderRegistryConfigSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/providerRegistryConfig';
@@ -28,6 +28,7 @@ import {
 import { z } from 'zod';
 
 import { ErrorCodes, KimiError } from '#/errors';
+import { LoopControlSchema } from './loop-control';
 
 export const ProviderTypeSchema = z.enum([
   'anthropic',
@@ -126,6 +127,7 @@ export {
 };
 
 export const AutoReviewConfigSchema = CoreAutoReviewConfigSchema;
+export const PromptPredictionConfigSchema = CorePromptPredictionConfigSchema;
 
 export type AutoReviewConfig = z.infer<typeof AutoReviewConfigSchema>;
 
@@ -312,6 +314,7 @@ export const KimiConfigSchema = z.object({
   subagent: SubagentConfigSchema.optional(),
   secondaryModel: SecondaryModelConfigSchema.optional(),
   autoReview: AutoReviewConfigSchema.optional(),
+  promptPrediction: PromptPredictionConfigSchema.optional(),
   mcp: McpConfigSchema.optional(),
   image: ImageConfigSchema.optional(),
   modelCatalog: ModelCatalogConfigSchema.optional(),
@@ -333,6 +336,7 @@ const LoopControlPatchSchema = LoopControlSchema.partial();
 const BackgroundConfigPatchSchema = BackgroundConfigSchema.partial();
 const SubagentConfigPatchSchema = SubagentConfigSchema.partial();
 const AutoReviewConfigPatchSchema = AutoReviewConfigSchema.partial();
+const PromptPredictionConfigPatchSchema = PromptPredictionConfigSchema.partial();
 const McpConfigPatchSchema = McpConfigSchema.partial();
 const ImageConfigPatchSchema = ImageConfigSchema.partial();
 const ModelCatalogConfigPatchSchema = ModelCatalogConfigSchema.partial();
@@ -363,6 +367,7 @@ export const KimiConfigPatchSchema = z
     subagent: SubagentConfigPatchSchema.optional(),
     secondaryModel: SecondaryModelConfigPatchSchema.nullable().optional(),
     autoReview: AutoReviewConfigPatchSchema.optional(),
+    promptPrediction: PromptPredictionConfigPatchSchema.optional(),
     mcp: McpConfigPatchSchema.optional(),
     image: ImageConfigPatchSchema.optional(),
     modelCatalog: ModelCatalogConfigPatchSchema.optional(),

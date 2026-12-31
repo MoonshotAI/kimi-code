@@ -157,7 +157,7 @@ test('Ctrl+C during kimi -p tells Interrupt scripts', { timeout: TIMEOUTS.server
 
 test('kimi -p tells hook scripts before and after it compacts a long conversation', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {
   model.lane('compaction').script(say('They listed the files.'));
-  model.script(withUsage({ input: 250_000, output: 10 }, bash('echo listed')), say('Done'));
+  model.script(withUsage({ input: 900_000, output: 10 }, bash('echo listed')), say('Done'));
   await preparePrintRun(testHome, model, { hooks: ['PreCompact', 'PostCompact'].map((event) => hook(testHome, event)) });
 
   const run = startPrint('List the files.');

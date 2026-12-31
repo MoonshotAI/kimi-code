@@ -111,6 +111,7 @@ import {
   type ExtractionResult,
 } from '#/tui/utils/image-placeholder';
 
+import { SESSION_EFFORT, SESSION_MODEL } from '../helpers/kimi-models';
 import { baseAgentState } from '../helpers/resume-agent';
 import { textStyle } from '../helpers/terminal-cells';
 
@@ -178,6 +179,7 @@ interface MessageDriver {
   state: TUIState & { editor: CustomEditor };
   btwPanelController: KimiTUI['btwPanelController'];
   surveyController: SurveyController;
+  isPromptPredictionEnabled: KimiTUI['isPromptPredictionEnabled'];
   streamingUI: StreamingUIController;
   sessionReplay: SessionReplayRenderer;
   pluginCommandMap: Map<string, string>;
@@ -266,13 +268,14 @@ function makeStartupInput(): KimiTUIStartupInput {
 
 function makeSession(overrides: Record<string, unknown> = {}) {
   let model = 'k2';
-  let thinkingEffort = 'off';
+  let thinkingEffort = SESSION_EFFORT;
   return {
     id: 'ses-1',
     workDir: '/tmp/proj-a',
     model: 'k2',
     summary: { title: null },
     prompt: vi.fn(async (_input: unknown) => {}),
+    predictNextPrompt: vi.fn(async () => null as string | null),
     compact: vi.fn(async () => ({ promptId: 'p_compact', acceptedAs: 'compact' as const })),
     steer: vi.fn(async () => {}),
     init: vi.fn(async () => {}),
@@ -286,7 +289,7 @@ function makeSession(overrides: Record<string, unknown> = {}) {
       permission: 'manual',
       planMode: false,
       contextTokens: 0,
-      maxContextTokens: 100,
+      maxContextTokens: SESSION_MODEL.maxContextSize,
       contextUsage: 0,
     })),
     getGoal: vi.fn(async () => ({ goal: null })),
@@ -382,8 +385,9 @@ function makeHarness(session = makeSession(), overrides: Record<string, unknown>
   const harness = {
     getConfig: vi.fn(async () => ({
       models: {
-        k2: { model: 'moonshot-v1', maxContextSize: 100 },
+        k2: SESSION_MODEL,
       },
+      promptPrediction: { enabled: false },
     })),
     setConfig: vi.fn(async () => ({ providers: {} })),
     resolveSessionEnvironment: vi.fn(async (options: { environmentId?: string; environmentCwd?: string }) => ({ environmentId: options.environmentId ?? 'local', cwd: options.environmentCwd })),
@@ -439,7 +443,7 @@ function makeHarness(session = makeSession(), overrides: Record<string, unknown>
       })),
       login: vi.fn(),
       logout: vi.fn(),
-      getManagedUsage: vi.fn(),
+      getManagedUsage: vi.fn(async () => ({ kind: 'ok', quota: { usages: {} } })),
     },
     ...overrides,
   };
@@ -9524,6 +9528,9 @@ provider = "stub"
 model = "stub"
 max_context_size = 262144
 capabilities = ["image_in", "video_in"]
+
+[prompt_prediction]
+enabled = false
 `,
       'utf-8',
     );
@@ -9619,6 +9626,9 @@ api_key = "test-key"
 provider = "stub"
 model = "stub"
 max_context_size = 262144
+
+[prompt_prediction]
+enabled = false
 `,
       'utf-8',
     );
@@ -15630,13 +15640,7 @@ max_context_size = 262144
     const { driver } = await makeDriver(session, {
       getConfig: vi.fn(async () => ({
         models: {
-          k2: {
-            provider: 'managed:kimi-code',
-            model: 'kimi-k2',
-            maxContextSize: 100,
-            displayName: 'Kimi K2',
-            capabilities: ['thinking'],
-          },
+          k2: SESSION_MODEL,
         },
         defaultModel: 'old-default',
         thinking: { enabled: true },
@@ -15655,7 +15659,7 @@ max_context_size = 262144
     await vi.waitFor(() => {
       expect(setConfig).toHaveBeenCalledWith({
         defaultModel: 'k2',
-        thinking: { enabled: false },
+        thinking: { enabled: true, effort: 'high' },
       });
     });
     expect(session.setModel).not.toHaveBeenCalled();
@@ -16010,6 +16014,38 @@ max_context_size = 262144
     });
     expect(refreshOAuthProviderModels).toHaveBeenCalledOnce();
     expect(refreshProviderModels).not.toHaveBeenCalled();
+  });
+
+  it('tells a removed workspace member apart from an expired login when /model refreshes', async () => {
+    const { driver } = await makeDriver(makeSession(), {
+      getConfig: vi.fn(async () => ({
+        models: {
+          k2: { provider: 'managed:kimi-code', model: 'kimi-k2', maxContextSize: 100 },
+        },
+      })),
+    });
+    const tui = driver as unknown as KimiTUI;
+    const revoked = vi
+      .spyOn(tui.authFlow, 'handleBusinessMembershipRevoked')
+      .mockResolvedValue(undefined);
+    vi.spyOn(tui.authFlow, 'noteManagedLoginRejected').mockResolvedValue(true);
+    vi.spyOn(tui.authFlow, 'refreshOAuthProviderModels').mockResolvedValue({
+      changed: [],
+      unchanged: [],
+      failed: [{ provider: 'managed:kimi-code', reason: BUSINESS_MEMBERSHIP_REVOKED_MESSAGE }],
+    });
+
+    driver.handleUserInput('/model');
+
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain(
+        'Run /login to sign in to another workspace',
+      );
+    });
+    expect(revoked).toHaveBeenCalledOnce();
+    const transcript = stripSgr(renderTranscript(driver));
+    expect(transcript).not.toContain('OAuth login expired');
+    expect(transcript).not.toContain('Skipped refreshing');
   });
 
   it('opens /model picker after 2s when OAuth refresh is still pending', async () => {
@@ -18357,7 +18393,7 @@ describe('KimiTUI session rating survey', () => {
           tool_call_count: 1,
           compaction_count: 0,
           permission_mode: 'manual',
-          thinking_effort: 'off',
+          thinking_effort: 'high',
           subagent_count: 0,
           swarm_run_count: 0,
           config_probability: 0.005,
@@ -18729,18 +18765,18 @@ describe('KimiTUI session rating survey', () => {
 
   it('refreshes experimental feature snapshot when the experimental config section changes', async () => {
     let listener: ((change: { domain: string; value: unknown }) => void) | undefined;
-    let promptPredictionEnabled = false;
+    let notifyUserEnabled = false;
     const getExperimentalFeatures = vi.fn(async () => [
       {
-        id: 'prompt_prediction',
-        title: 'Prompt prediction',
-        description: 'Predict the next prompt.',
+        id: 'notify_user',
+        title: 'Notify user',
+        description: 'Notify the user.',
         stage: 'experimental' as const,
-        effectTiming: 'immediate' as const,
-        env: 'KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION',
-        enabled: promptPredictionEnabled,
-        active: promptPredictionEnabled,
-        source: promptPredictionEnabled ? ('config' as const) : ('default' as const),
+        effectTiming: 'next-session' as const,
+        env: 'KIMI_CODE_EXPERIMENTAL_NOTIFY_USER',
+        enabled: notifyUserEnabled,
+        active: notifyUserEnabled,
+        source: notifyUserEnabled ? ('config' as const) : ('default' as const),
       },
     ]);
     try {
@@ -18753,18 +18789,41 @@ describe('KimiTUI session rating survey', () => {
           },
         ),
       });
-      expect(isExperimentalFlagEnabled('prompt_prediction')).toBe(false);
+      expect(isExperimentalFlagEnabled('notify_user')).toBe(false);
 
-      promptPredictionEnabled = true;
-      listener?.({ domain: 'experimental', value: { prompt_prediction: true } });
-      await vi.waitFor(() => expect(isExperimentalFlagEnabled('prompt_prediction')).toBe(true));
+      notifyUserEnabled = true;
+      listener?.({ domain: 'experimental', value: { notify_user: true } });
+      await vi.waitFor(() => expect(isExperimentalFlagEnabled('notify_user')).toBe(true));
 
-      promptPredictionEnabled = false;
-      listener?.({ domain: 'experimental', value: { prompt_prediction: false } });
-      await vi.waitFor(() => expect(isExperimentalFlagEnabled('prompt_prediction')).toBe(false));
+      notifyUserEnabled = false;
+      listener?.({ domain: 'experimental', value: { notify_user: false } });
+      await vi.waitFor(() => expect(isExperimentalFlagEnabled('notify_user')).toBe(false));
     } finally {
       setExperimentalFeatures([]);
     }
+  });
+
+  it('tracks promptPrediction config enabled state and section change events', async () => {
+    let listener: ((change: { domain: string; value: unknown }) => void) | undefined;
+    const { driver } = await makeDriver(makeSession(), {
+      getConfig: vi.fn(async () => ({ providers: {}, promptPrediction: { enabled: false } })),
+      onConfigSectionChanged: vi.fn(
+        (fn: (change: { domain: string; value: unknown }) => void) => {
+          listener = fn;
+          return vi.fn();
+        },
+      ),
+    });
+    await vi.waitFor(() => expect(driver.isPromptPredictionEnabled()).toBe(false));
+
+    listener?.({ domain: 'promptPrediction', value: { enabled: true } });
+    expect(driver.isPromptPredictionEnabled()).toBe(true);
+
+    listener?.({ domain: 'promptPrediction', value: { enabled: false } });
+    expect(driver.isPromptPredictionEnabled()).toBe(false);
+
+    listener?.({ domain: 'promptPrediction', value: {} });
+    expect(driver.isPromptPredictionEnabled()).toBe(true);
   });
 });
 

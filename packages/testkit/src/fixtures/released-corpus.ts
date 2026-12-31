@@ -8,6 +8,12 @@ export const RELEASED_PACKAGE = '@moonshot-ai/kimi-code';
 export const RELEASED_PROMPT = 'Remember this greeting.';
 export const RELEASED_ANSWER = 'Hello from the released writer.';
 export const RELEASED_WORKSPACE = 'old-workspace';
+export const UNDONE_PROMPT = 'Take this question back.';
+export const UNDONE_ANSWER = 'This answer was taken back.';
+export const AFTER_UNDO_PROMPT = 'Ask something else instead.';
+export const AFTER_UNDO_ANSWER = 'Here is half of the other answer.';
+export const STEER_PROMPT = 'Make it shorter.';
+export const STEERED_ANSWER = 'Here is the shorter answer.';
 export const RICH_FIRST_PROMPT = 'Read a.log.';
 export const RICH_FINAL_ANSWER = 'The goal is complete.';
 export const RICH_CONTINUE_PROMPT = 'Continue the released session.';
@@ -30,10 +36,11 @@ const WORKSPACE = '{{WORKSPACE}}';
 const HOME = '{{HOME}}';
 const DESCRIPTION_FILES = new Set(['README.md', 'manifest.json']);
 const EXPECTED_DIR = 'expected/';
+const RAW_ARGUMENTS = /"(?:argsRaw|arguments)":\s*"(?:[^"\\]|\\.)*"/g;
 const PROJECT_LISTS = new Set(['projects.json', 'workspaces.json']);
 const WORK_DIR_KEY = /^sessions\/(wd_[^/]+)\//;
 
-export type CorpusRecipe = 'greeting' | 'rich' | 'interactive' | 'tools' | 'interactive-tools';
+export type CorpusRecipe = 'greeting' | 'rich' | 'interactive' | 'tools' | 'interactive-tools' | 'undo-and-steer';
 
 export interface CorpusManifest {
   readonly writer: string;
@@ -135,10 +142,15 @@ export function installedCorpusPath(corpus: ReleasedCorpus, file: string, home: 
 export async function installedCorpusText(corpus: ReleasedCorpus, file: string, home: TestHome): Promise<string> {
   const template = await readFile(join(corpus.dir, file), 'utf8');
   const named = PROJECT_LISTS.has(file) ? template.replaceAll(nameField(RELEASED_WORKSPACE), () => nameField(basename(home.workspace))) : template;
-  return relocated(corpus, named, home)
-    .replaceAll(DATA_DIR, () => jsonText(home.dataDir))
-    .replaceAll(WORKSPACE, () => jsonText(home.workspace))
-    .replaceAll(HOME, () => jsonText(home.home));
+  const text = relocated(corpus, named, home).replaceAll(RAW_ARGUMENTS, (field) => withPaths(field, home, (path) => jsonText(jsonText(path))));
+  return withPaths(text, home, jsonText);
+}
+
+function withPaths(text: string, home: TestHome, escaped: (path: string) => string): string {
+  return text
+    .replaceAll(DATA_DIR, () => escaped(home.dataDir))
+    .replaceAll(WORKSPACE, () => escaped(home.workspace))
+    .replaceAll(HOME, () => escaped(home.home));
 }
 
 export interface NewerReleaseSession {
@@ -147,11 +159,30 @@ export interface NewerReleaseSession {
 }
 
 export async function installNewerReleaseSession(home: TestHome, title: string): Promise<NewerReleaseSession> {
+  const written = Date.now() - 60_000;
+  const metadata = { type: 'metadata', protocol_version: '99.0', created_at: written, min_protocol_version: '99.0' };
+  const { id } = await installSession(home, { title, lastPrompt: title, written, records: [metadata] });
+  return { id, title };
+}
+
+export interface InstalledSession {
+  readonly id: string;
+  readonly dir: string;
+}
+
+export interface SessionToInstall {
+  readonly title: string;
+  readonly lastPrompt: string;
+  readonly written: number;
+  readonly records: readonly object[];
+}
+
+/** Puts one session into an empty home, in the files the product keeps a session in. */
+export async function installSession(home: TestHome, { title, lastPrompt, written, records }: SessionToInstall): Promise<InstalledSession> {
   const id = `session_${randomUUID()}`;
   const project = workDirKeyOf(home.workspace);
   const dir = join(home.dataDir, 'sessions', project, id);
   const agentDir = join(dir, 'agents', 'main');
-  const written = Date.now() - 60_000;
   await mkdir(agentDir, { recursive: true });
   const state = {
     id,
@@ -165,10 +196,9 @@ export async function installNewerReleaseSession(home: TestHome, title: string):
     isCustomTitle: false,
     createdAt: written,
     updatedAt: written,
-    lastPrompt: title,
+    lastPrompt,
     lastTurnReason: 'completed',
   };
-  const metadata = { type: 'metadata', protocol_version: '99.0', created_at: written, min_protocol_version: '99.0' };
   const opened = new Date(written).toISOString();
   const projects = {
     schema_version: 2,
@@ -181,9 +211,9 @@ export async function installNewerReleaseSession(home: TestHome, title: string):
     writeFile(join(home.dataDir, 'projects.json'), JSON.stringify(projects)),
     writeFile(join(home.dataDir, 'session_index.jsonl'), `${JSON.stringify(indexed)}\n`),
     writeFile(join(dir, 'state.json'), `${JSON.stringify(state)}\n`),
-    writeFile(join(agentDir, 'wire.jsonl'), `${JSON.stringify(metadata)}\n`),
+    writeFile(join(agentDir, 'wire.jsonl'), records.map((record) => `${JSON.stringify(record)}\n`).join('')),
   ]);
-  return { id, title };
+  return { id, dir };
 }
 
 function relocated(corpus: ReleasedCorpus, text: string, home: TestHome): string {

@@ -246,7 +246,7 @@ export class AgentShellCommandService extends Service implements IAgentShellComm
       message: {
         role: 'user',
         content: [{ type: 'text', text: output }],
-        origin: { kind: 'injection', variant: 'shell_command_backgrounded' } as PromptOrigin,
+        attributes: { origin: { kind: 'injection', variant: 'shell_command_backgrounded' } as PromptOrigin },
       },
     });
   }

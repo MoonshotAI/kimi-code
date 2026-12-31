@@ -1516,6 +1516,7 @@ function hasWatchablePluginDeclaration(manifest: PluginManifest | undefined): bo
   if (Array.isArray(ui.pages) && ui.pages.length > 0) return true;
   if (Array.isArray(ui.panels) && ui.panels.length > 0) return true;
   if (Array.isArray(ui.sessionCards) && ui.sessionCards.length > 0) return true;
+  if (Array.isArray(ui.selectionActions) && ui.selectionActions.length > 0) return true;
   if (Array.isArray(ui.marketplaces) && ui.marketplaces.length > 0) return true;
   return false;
 }
@@ -2170,6 +2171,17 @@ function serializeInterfaceLocales(
           ? { ...(dict['sessionCards'] as Record<string, unknown>), ...entry.ui.sessionCards }
           : { ...entry.ui.sessionCards };
     }
+    if (entry.ui?.selectionActions !== undefined) {
+      dict['selectionActions'] =
+        typeof dict['selectionActions'] === 'object' &&
+        dict['selectionActions'] !== null &&
+        !Array.isArray(dict['selectionActions'])
+          ? {
+              ...(dict['selectionActions'] as Record<string, unknown>),
+              ...entry.ui.selectionActions,
+            }
+          : { ...entry.ui.selectionActions };
+    }
     if (entry.ui?.marketplaces !== undefined) {
       dict['marketplaces'] =
         typeof dict['marketplaces'] === 'object' &&
@@ -2355,6 +2367,9 @@ function localizeUiManifest(
     ...(ui.panels !== undefined ? { panels: retitle(ui.panels, overrides?.panels) } : {}),
     ...(ui.sessionCards !== undefined
       ? { sessionCards: retitle(ui.sessionCards, overrides?.sessionCards) }
+      : {}),
+    ...(ui.selectionActions !== undefined
+      ? { selectionActions: retitle(ui.selectionActions, overrides?.selectionActions) }
       : {}),
     ...(ui.marketplaces !== undefined
       ? { marketplaces: retitle(ui.marketplaces, overrides?.marketplaces) }

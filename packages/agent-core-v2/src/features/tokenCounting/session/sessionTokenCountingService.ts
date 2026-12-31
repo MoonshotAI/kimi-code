@@ -132,7 +132,7 @@ export class SessionTokenCountingService extends Disposable implements ISessionT
     readonly history: readonly Message[];
   } {
     const loop = this.agentLifecycle.handleOf(agent.agentId)?.accessor.get(IAgentLoopService);
-    const history = loop?.history() ?? (agent.space as AgentSpaceImpl).readHistory?.() ?? [];
+    const history = loop?.messages() ?? (agent.space as AgentSpaceImpl).readHistory?.() ?? [];
     return { loop, history };
   }
 }

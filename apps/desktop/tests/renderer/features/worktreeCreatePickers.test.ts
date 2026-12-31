@@ -4,10 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ToastOptions } from '../../../src/renderer/ui';
 import type { AppWorkspace, WorkspaceGitBranches } from '../../../src/renderer/core/api';
 import { initClientApi, onToast, resetClientApi, resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client';
-import { registerWorktreeSettingsOpener, useNewSessionEnvironment } from '../../../src/renderer/client/composables';
+import { registerWorktreeSettingsOpener, resetWorktreeManageDialogs, useNewSessionEnvironment } from '../../../src/renderer/client/composables';
 import { noopProductTracker, setProductTracker } from '../../../src/renderer/client/contracts';
 import { workspacesStore, worktreesStore } from '../../../src/renderer/client/stores';
-import { createFakeKimiWebApi, memoryStorage } from '../../../src/renderer/client/testing';
+import { appWorktree, createFakeKimiWebApi, memoryStorage } from '../../../src/renderer/client/testing';
+import WorktreesPanel from '../../../src/renderer/features/settings/WorktreesPanel.vue';
 import CreateEnvironmentPicker from '../../../src/renderer/features/worktree/CreateEnvironmentPicker.vue';
 import CreateSourceBranchPicker from '../../../src/renderer/features/worktree/CreateSourceBranchPicker.vue';
 import { accessibleName, cleanup, containing, msg, pointerDown, press, render, screen, settle, textOf, typeInto, within, type Rendered } from './helpers/dom';
@@ -17,6 +18,9 @@ const GB = 1024 * 1024 * 1024;
 const api = {
   getWorkspaceGitBranches: vi.fn<(workspaceId: string) => Promise<WorkspaceGitBranches>>(),
   listWorktrees: vi.fn(),
+  inspectWorktrees: vi.fn(async () => ({ items: [], errors: {} })),
+  removeWorktree: vi.fn(),
+  getWorkspaceTrust: vi.fn(async () => ({ trusted: true })),
 };
 
 const repo: WorkspaceGitBranches = {
@@ -97,6 +101,7 @@ beforeEach(() => {
   workspacesStore().workspaces = [workspace('ws1'), workspace('ws2'), workspace('remote', { hostId: 'h1' })];
   environment().reset();
   worktreesStore().reset();
+  resetWorktreeManageDialogs();
   trackMock.mockReset();
   setProductTracker({ track: trackMock });
   toasts = [];
@@ -110,8 +115,10 @@ afterEach(() => {
   Object.defineProperty(window.navigator, 'userAgent', { configurable: true, value: originalUserAgent });
   rendered = null;
   stopToasts?.();
+  resetWorktreeManageDialogs();
   resetClientApi();
   resetKimiClientDeps();
+  vi.useRealTimers();
   setProductTracker(noopProductTracker);
 });
 
@@ -394,7 +401,123 @@ describe('CreateEnvironmentPicker', () => {
     expect(worktreesStore().shouldRemindDiskUsage).toBe(false);
   });
 
-  it('opens a bottom sheet on mobile and skips the disk usage settings reminder when choosing Worktree', async () => {
+  it('keeps backfilling pending sizes for the reminder after the settings panel unmounts', async () => {
+    vi.useFakeTimers();
+    const pending = { items: [appWorktree('a', { sizeStatus: 'measuring' })] };
+    api.listWorktrees
+      .mockResolvedValueOnce(pending)
+      .mockResolvedValueOnce(pending)
+      .mockResolvedValue({
+        items: [appWorktree('a', { sizeBytes: 6 * GB, sizeStatus: 'ready' })],
+        totalSizeBytes: 6 * GB,
+      });
+    await mountOpen();
+    option('worktree').click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(1);
+    expect(toasts).toHaveLength(0);
+
+    const panel = render(WorktreesPanel);
+    await vi.advanceTimersByTimeAsync(0);
+    panel.unmount();
+    await vi.advanceTimersByTimeAsync(0);
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]).toMatchObject({
+      title: msg('worktreeCreate.disk.reminder', { size: '6.0 GB' }),
+    });
+  });
+
+    it('labels the reminder total as a lower bound when ready sizes exceed the threshold and another scan fails', async () => {
+    vi.useFakeTimers();
+    api.listWorktrees
+      .mockResolvedValueOnce({
+        items: [
+          appWorktree('ready', { sizeBytes: 5.3 * GB, sizeStatus: 'ready' }),
+          appWorktree('slow', { sizeStatus: 'measuring' }),
+        ],
+      })
+      .mockResolvedValue({
+        items: [
+          appWorktree('ready', { sizeBytes: 5.3 * GB, sizeStatus: 'ready' }),
+          appWorktree('slow', { sizeBytes: undefined, sizeStatus: 'failed' }),
+        ],
+      });
+    await mountOpen();
+    option('worktree').click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(toasts).toHaveLength(0);
+    expect(worktreesStore().sizesPending).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    expect(worktreesStore().sizesPending).toBe(false);
+    expect(worktreesStore().totalSizeBytes).toBe(5.3 * GB);
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]).toMatchObject({
+      title: msg('worktreeCreate.disk.reminderPartial', { size: '5.3 GB' }),
+    });
+  });
+
+    it('releases the reminder size polling lease when a backfill request fails', async () => {
+    vi.useFakeTimers();
+    api.listWorktrees
+      .mockResolvedValueOnce({ items: [appWorktree('a', { sizeStatus: 'measuring' })] })
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue({ items: [appWorktree('a', { sizeStatus: 'measuring' })] });
+    await mountOpen();
+    option('worktree').click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(1);
+    expect(worktreesStore().sizesPending).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    expect(api.listWorktrees).toHaveBeenCalledTimes(2);
+    expect(worktreesStore().loadError).toBe('offline');
+    expect(worktreesStore().sizesPending).toBe(true);
+
+    await worktreesStore().load();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(3);
+
+    api.listWorktrees.mockResolvedValue({
+      items: [appWorktree('a', { sizeBytes: 6 * GB, sizeStatus: 'ready' })],
+      totalSizeBytes: 6 * GB,
+    });
+    chip().click();
+    await vi.advanceTimersByTimeAsync(0);
+    option('worktree').click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]).toMatchObject({
+      title: msg('worktreeCreate.disk.reminder', { size: '6.0 GB' }),
+    });
+  });
+
+  it('releases pending size polling when switching back to Local before sizes settle', async () => {
+    vi.useFakeTimers();
+    const pending = { items: [appWorktree('a', { sizeStatus: 'measuring' })] };
+    api.listWorktrees.mockResolvedValue(pending);
+    await mountOpen();
+    option('worktree').click();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(1);
+    expect(toasts).toHaveLength(0);
+
+    chip().click();
+    await vi.advanceTimersByTimeAsync(50);
+    option('local').click();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(environment().preferred).toBe('local');
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(1);
+    expect(toasts).toHaveLength(0);
+  });
+
+            it('opens a bottom sheet on mobile and skips the disk usage settings reminder when choosing Worktree', async () => {
     stubMobileViewport();
     api.listWorktrees.mockResolvedValue({ items: [], totalSizeBytes: 5.3 * GB });
     const openSettings = vi.fn();

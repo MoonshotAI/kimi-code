@@ -20,7 +20,7 @@ export function restoreAfterPrintRuns(): void {
 
 export async function preparePrintRun(home: TestHome, model: FakeModel, config: KimiConfig = {}, cwd = home.workspace): Promise<void> {
   await model.listen();
-  await writeKimiConfig(home.dataDir, { ...fakeModelConfig(model), ...config });
+  await writeKimiConfig(home.dataDir, { promptPrediction: { enabled: false }, ...fakeModelConfig(model), ...config });
   for (const [key, value] of Object.entries(kimiCliEnv(home))) vi.stubEnv(key, value);
   vi.spyOn(process, 'cwd').mockReturnValue(cwd);
 }

@@ -1,4 +1,5 @@
 import { TestkitError } from '#/errors';
+import { KIMI_ERRORS } from '#/model/kimi-answers';
 import { sseData } from '#/model/protocols/codec';
 import type {
   ErrorSpec,
@@ -207,7 +208,7 @@ export function chatChunks(deltas: readonly Readonly<Record<string, unknown>>[],
 
 export function unitsOf(step: ScriptedStep): number {
   if (step.kind !== 'reply') return 0;
-  return step.parts.reduce((total, part) => total + (part.type === 'call' ? 1 + argumentChunkCount(part.call) : 1), 0);
+  return step.parts.reduce((total, part) => total + (part.type === 'call' ? 1 + argumentChunkCount(part.call) : part.type === 'think' && part.unscripted === true ? 0 : 1), 0);
 }
 
 export function argumentChunkCount(call: ToolCallSpec): number {
@@ -242,7 +243,7 @@ function errorSpec(status: number, options: HttpErrorOptions): ErrorSpec {
   if (options.traceId !== undefined) headers['x-trace-id'] = options.traceId;
   return {
     status,
-    message: options.message ?? `testkit error ${status}`,
+    message: options.message ?? KIMI_ERRORS[status]?.message ?? `testkit error ${status}`,
     type: options.type,
     code: options.code,
     body: options.body,

@@ -8,7 +8,7 @@ import { rcompare, valid } from 'semver';
 import { HOST_API_LEVEL, HOST_PROTOCOL_VERSION } from './hostProtocol';
 import type { HostSession } from './hostSession';
 import { StdioHostSession } from './stdioHostSession';
-import { sshMultiplexArgs } from './sshOptions';
+import { sshMultiplexArgs, sshMultiplexExitArgs } from './sshOptions';
 import {
   bootstrapCommand,
   configuredRemote,
@@ -84,6 +84,7 @@ const BOOTSTRAP_TIMEOUT_MS = 60_000;
 const VERSION_TIMEOUT_MS = 20_000;
 const MAX_RECONNECT_DELAY_MS = 30_000;
 const RECOVER_PROBE_TIMEOUT_MS = 3_000;
+const CONTROL_EXIT_TIMEOUT_MS = 5_000;
 const MAX_STDOUT_DIAGNOSTIC_CHARS = 2_048;
 const MAX_BOOTSTRAP_MESSAGE_CHARS = 1_024;
 const DISCOVERY_TIMEOUT_MS = 30_000;
@@ -236,10 +237,6 @@ function identityArgs(entry: HostEntry): string[] {
     : ['-i', entry.identityFile, '-o', 'IdentitiesOnly=yes'];
 }
 
-function baseSshArgs(entry: HostEntry, platform: NodeJS.Platform): string[] {
-  return ['-T', ...SSH_OPTIONS, ...sshMultiplexArgs({ platform }), ...identityArgs(entry)];
-}
-
 interface ActiveHostSession {
   readonly session: StdioHostSession;
   readonly child: ChildProcess;
@@ -381,32 +378,49 @@ export class SshKapBridge {
     void this.connect().catch(() => {});
   }
 
+  probeHealth(): void {
+    if (this.disposed || this.connecting !== undefined) return;
+    const active = this.sessionValue;
+    if (active !== undefined) this.probeActive(active);
+  }
+
   recover(): void {
     if (this.disposed || this.connecting !== undefined) return;
     const active = this.sessionValue;
     if (active !== undefined) {
-      this.probing ??= active.session
-        .request({ method: 'GET', path: '/api/v1/healthz', headers: {}, timeoutMs: RECOVER_PROBE_TIMEOUT_MS })
-        .then(
-          () => {},
-          () => {
-            if (this.disposed || this.sessionValue !== active) return;
-            this.sessionValue = undefined;
-            active.session.close(new Error('host health check failed'));
-            active.child.kill();
-            this.update('connecting', this.failureValue, this.errorValue);
-            this.start();
-          },
-        )
-        .finally(() => {
-          this.probing = undefined;
-        });
+      this.probeActive(active);
       return;
     }
     if (this.statusValue === 'ready') return;
     if (this.failureValue !== undefined && FAILURE_RECOVERY[this.failureValue] === 'manual') return;
     this.cancelReconnect();
     this.start();
+  }
+
+  private probeActive(active: ActiveHostSession): void {
+    this.probing ??= active.session
+      .request({ method: 'GET', path: '/api/v1/healthz', headers: {}, timeoutMs: RECOVER_PROBE_TIMEOUT_MS })
+      .then(
+        () => {},
+        async () => {
+          if (this.disposed || this.sessionValue !== active) return;
+          this.sessionValue = undefined;
+          active.session.close(new Error('host health check failed'));
+          active.child.kill();
+          this.update('connecting', this.failureValue, this.errorValue);
+          await this.exitControlMaster();
+          if (!this.disposed) this.start();
+        },
+      )
+      .finally(() => {
+        this.probing = undefined;
+      });
+  }
+
+  private async exitControlMaster(): Promise<void> {
+    const exitArgs = sshMultiplexExitArgs({ platform: this.platform });
+    if (exitArgs.length === 0) return;
+    await this.collect([...exitArgs, this.entry.host], CONTROL_EXIT_TIMEOUT_MS);
   }
 
   private cancelReconnect(): void {
@@ -434,7 +448,8 @@ export class SshKapBridge {
   async probe(): Promise<void> {
     return this.withRemote(async (remote, probed) => {
       if (probed) return;
-      const result = await this.collect(bootstrapCommand(remote, 'server ensure-daemon --probe'), VERSION_TIMEOUT_MS);
+      const command = bootstrapCommand(remote, 'server ensure-daemon --probe');
+      const result = await this.collect(this.remoteCommandArgs(command), VERSION_TIMEOUT_MS);
       if (!checkBootstrapOutput(result.stdout, remote.bin, remote.target)) throw sshFailure(result, remote);
     });
   }
@@ -490,7 +505,7 @@ export class SshKapBridge {
     let windows = false;
     for (const shell of shells) {
       const command = shell === 'powershell' ? WINDOWS_REMOTE_BIN_DISCOVERY : REMOTE_BIN_DISCOVERY;
-      const result = await this.collect(command, DISCOVERY_TIMEOUT_MS);
+      const result = await this.collect(this.remoteCommandArgs(command), DISCOVERY_TIMEOUT_MS);
       const { code, stdout, stderr } = result;
       if (code === null || code === 255 || code < 0 || (code !== 0 && SSH_CONNECTION_FAILURES.has(classifySshFailure(stderr, code)))) {
         throw sshFailure(result);
@@ -547,7 +562,8 @@ export class SshKapBridge {
 
   private async readRemoteVersion(remote: ResolvedRemote): Promise<string | undefined> {
     if (this.disposed) return undefined;
-    const result = await this.collect(remoteKimiCommand(remote.bin, '--version', remote.shell), VERSION_TIMEOUT_MS);
+    const command = remoteKimiCommand(remote.bin, '--version', remote.shell);
+    const result = await this.collect(this.remoteCommandArgs(command), VERSION_TIMEOUT_MS);
     return readVersionLine(result.stdout);
   }
 
@@ -590,11 +606,7 @@ export class SshKapBridge {
     return new Promise<ActiveHostSession>((resolve, reject) => {
       const child = spawn(
         this.sshProgram,
-        [
-          ...baseSshArgs(this.entry, this.platform),
-          this.entry.host,
-          bootstrapCommand(remote, 'server ensure-daemon'),
-        ],
+        this.remoteCommandArgs(bootstrapCommand(remote, 'server ensure-daemon')),
         { stdio: ['pipe', 'pipe', 'pipe'], env: this.env, windowsHide: true },
       );
       this.track(child);
@@ -719,9 +731,19 @@ export class SshKapBridge {
     });
   }
 
-  private collect(command: string, timeoutMs: number): Promise<SshResult> {
+  private remoteCommandArgs(command: string): string[] {
+    return [
+      '-T',
+      ...SSH_OPTIONS,
+      ...sshMultiplexArgs({ platform: this.platform }),
+      ...identityArgs(this.entry),
+      this.entry.host,
+      command,
+    ];
+  }
+
+  private collect(args: readonly string[], timeoutMs: number): Promise<SshResult> {
     if (this.disposed) return Promise.reject(new HostConnectError('unknown', 'host bridge disposed'));
-    const args = [...baseSshArgs(this.entry, this.platform), this.entry.host, command];
     return new Promise((resolve) => {
       const child = spawn(this.sshProgram, args, { stdio: ['ignore', 'pipe', 'pipe'], env: this.env, windowsHide: true });
       this.track(child);

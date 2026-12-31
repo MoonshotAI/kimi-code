@@ -246,7 +246,7 @@ it('when the provider limits the rate, the swarm slows down and tries the reject
   const [begun, over] = ['task.started', 'task.terminated'].map((name) => told(name).find(({ info }) => info!['swarmIndex'] === 3)!.info!);
   expect(begun).toMatchObject({
     taskId: idOf(3), agentId: idOf(3), kind: 'agent', description: 'Check parts #3 (coder)', subagentType: 'coder',
-    status: 'running', detached: false, model: 'mock-model', thinkingEffort: 'off', parentToolCallId: model().callId(0, 0), endedAt: null,
+    status: 'running', detached: false, model: 'mock-model', thinkingEffort: 'high', parentToolCallId: model().callId(0, 0), endedAt: null,
   });
   expect(over).toEqual({
     ...begun, status: 'completed', endedAt: Number(begun!['startedAt']) + 14_400, resultSummary: '3 is fine', stateReason: undefined, stopReason: undefined,

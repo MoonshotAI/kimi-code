@@ -723,6 +723,26 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       feedbackProxy: opts.feedbackProxy,
       pluginAssetToken,
       pluginMcpCaller,
+      getProtectedLoopbackPorts: () => {
+        const ports = new Set<number>();
+        if (boundPort > 0) ports.add(boundPort);
+        const envObj = opts.env ?? process.env;
+        for (const envKey of ['KIMI_WEBBRIDGE_BASE_URL', 'KIMI_BROWSER_MCP_URL'] as const) {
+          const raw = envObj[envKey];
+          if (typeof raw === 'string' && raw.trim()) {
+            try {
+              const u = new URL(raw.trim());
+              const p = Number(u.port || (u.protocol === 'https:' ? '443' : '80'));
+              if (Number.isInteger(p) && p > 0 && p <= 65535) ports.add(p);
+            } catch {}
+          }
+        }
+        const rawMcpPort = Number(envObj['KIMI_BROWSER_MCP_PORT']);
+        if (Number.isInteger(rawMcpPort) && rawMcpPort > 0 && rawMcpPort <= 65535) {
+          ports.add(rawMcpPort);
+        }
+        return ports;
+      },
     });
 
     registerHostProxyRoutes(app, hostBridges, opts.clientKind);

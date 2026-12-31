@@ -38,7 +38,7 @@ function propDefault(component: unknown, name: string): unknown {
 function renderSummary(props: Record<string, unknown>): Promise<string> {
   const Host = defineComponent(() => {
     provide(panelApiKey, undefined);
-    return () => h(TurnFilesSummary as never, { cwd: '/repo', turnId: 'turn_1', ...props });
+    return () => h(TurnFilesSummary as never, { cwd: '/repo', ...props });
   });
   return renderToString(h(Host));
 }

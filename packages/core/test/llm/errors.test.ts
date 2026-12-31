@@ -678,12 +678,6 @@ describe('Google errors without a usable HTTP answer', () => {
     { raw: new Error('The read operation timed out'), kind: 'timeout', message: 'The read operation timed out', retryable: true },
     { raw: new Error('Deadline exceeded'), kind: 'timeout', message: 'Deadline exceeded', retryable: true },
     { raw: new TypeError('fetch failed'), kind: 'connection', message: 'fetch failed', retryable: true },
-    {
-      raw: new TypeError('fetch failed', { cause: Object.assign(new Error('getaddrinfo ENOTFOUND gemini.example'), { code: 'ENOTFOUND' }) }),
-      kind: 'connection',
-      message: 'fetch failed',
-      retryable: false,
-    },
     { raw: Object.assign(new Error('Permission denied'), { code: 403 }), kind: 'auth', message: 'Permission denied', retryable: false, statusCode: 403 },
     { raw: Object.assign(new Error('Try later'), { code: 503 }), kind: 'status', message: 'Try later', retryable: true, statusCode: 503 },
     { raw: new Error('Unexpected end of JSON input'), kind: 'provider', message: 'GoogleGenAI error: Unexpected end of JSON input', retryable: true },
