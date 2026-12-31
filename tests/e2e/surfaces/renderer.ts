@@ -12,6 +12,7 @@ import type { FrameLocator, Locator, Page } from '@playwright/test';
 import { describeUsage, figureMatches, usageMismatch, type ShownUsage } from '../support/context-usage';
 import { mostlyColored } from '../support/pasted-image';
 import { clockTime, sentAtMatches, showsClockTime } from '../support/sent-time';
+import { turnsProblem, type ShownMessage, type ShownTurn } from '../support/shown-turns';
 import type { FirstSendObserver } from '../support/first-send';
 import type { DriverEvidence } from '../support/record-data';
 import {
@@ -115,6 +116,7 @@ const MENTION_FOLDER = '.mention-meta';
 const MENTION_SEARCHING = '.mention-searching';
 const LIST = '[role="list"]';
 const MEDIA_RAIL = 'Media rail';
+const PROMPT_TEXT = '.u-text';
 const REPLY_LIST = `${LIST}:not([aria-label="${MEDIA_RAIL}"])`;
 const LOAD_EARLIER = 'Load earlier messages';
 const LOADING_EARLIER = 'Loading earlier messages…';
@@ -3417,7 +3419,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
     const name = basename(path);
     if ((await this.railedAttachment(name).count()) > 0) {
-      throw new Error(`addAttachment() found ${JSON.stringify(name)} in the message input already; add each image once.\n${await this.describe()}`);
+      throw new Error(`addAttachment() found ${JSON.stringify(name)} in the message input already; add each file once.\n${await this.describe()}`);
     }
     const shown = await this.pickAttachment('addAttachment()', path);
     if (shown === 'inline') throw new Error(`addAttachment() picked ${JSON.stringify(path)}, but the product put it into the message text instead of the ${MEDIA_RAIL}.\n${await this.describe()}`);
@@ -4315,11 +4317,11 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     return menu;
   }
 
-  async openSession(title: string): Promise<void> {
+  async openSession(title: string, turns?: readonly ShownTurn[]): Promise<void> {
     const target = await this.otherSessionTitled('openSession()', title);
     await this.checkSessionTarget('openSession()', target);
     await this.press('openSession()', `the session ${JSON.stringify(title)} in the sidebar`, this.sessionRow(target.id).locator(SESSION_TITLE));
-    await this.showOpenedSession('openSession()', title, target.id);
+    await this.showOpenedSession('openSession()', title, target.id, undefined, turns);
   }
 
   private async chooseResult(dialog: Locator, result: Locator, title: string): Promise<void> {
@@ -4429,7 +4431,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.showOpenedSession('searchSession()', title, target[0]!.id, firstPrompt);
   }
 
-  private async showOpenedSession(verb: string, title: string, target: string, prompt = firstPromptOf(title)): Promise<void> {
+  private async showOpenedSession(verb: string, title: string, target: string, prompt = firstPromptOf(title), turns?: readonly ShownTurn[]): Promise<void> {
     let cutOff = false;
     const outcome = await this.wait(`the conversation of the session ${JSON.stringify(title)} to show its first prompt`, async () => {
       if (this.openSessionId() !== target || !((await this.idle()) || (await this.approvalShown()))) return undefined;
@@ -4438,13 +4440,17 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       cutOff = await this.startCutOff();
       return before && cutOff ? ('cut off' as const) : undefined;
     });
-    if (outcome === 'cut off') {
-      await this.scrollToStart(verb);
+    if (outcome === 'cut off' || turns !== undefined) {
+      const shown = new Map<number, ShownMessage>();
+      await this.scrollToStart(verb, turns === undefined ? undefined : () => this.readMessages(shown));
       const opened = (await this.userMessages(1, prompt).count()) > 0;
+      if (turns !== undefined) await this.readSkippedMessages(verb, shown);
       await this.returnToLatest(verb);
       if (!opened) {
         throw new Error(`${verb} opened ${JSON.stringify(title)} and scrolled up to its first message, but the first prompt ${JSON.stringify(prompt)} is not there.\n${await this.describe()}`);
       }
+      const problem = turns === undefined ? undefined : turnsProblem([...shown].toSorted(([a], [b]) => b - a).map(([, message]) => message), turns);
+      if (problem !== undefined) throw new Error(`${verb} opened ${JSON.stringify(title)} and read all of it: ${problem}.\n${await this.describe()}`);
     }
     this.recalled = undefined;
   }
@@ -5906,9 +5912,10 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.page.mouse.wheel(0, box.height * (direction < 0 ? -WHEEL_UP_STEP : WHEEL_DOWN_STEP));
   }
 
-  private async scrollToStart(verb: string): Promise<void> {
+  private async scrollToStart(verb: string, read?: () => Promise<void>): Promise<void> {
     let view = await this.steadyView(`the conversation to stop changing before ${verb} scrolls it up`);
     for (;;) {
+      await read?.();
       const top = (await this.scrollerBox(verb)).y;
       if (view.first === undefined) return;
       if (view.earlier === 'none' && view.first.position === 1 && (view.first.top >= top || (await this.contentTop()) >= top)) return;
@@ -5916,6 +5923,25 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       if (button !== null && button.y >= top) await (await reach(this.earlierButton())).click({ timeout: TIMEOUTS.wait }).catch(() => undefined);
       else await this.wheel(verb, -1);
       view = await this.steadyView(`the conversation to scroll up toward its first message for ${verb}, or to load earlier messages`, view);
+    }
+  }
+
+  /** Keeps each message the page holds under its distance from the end, which stays the same when earlier messages load. */
+  private async readMessages(shown: Map<number, ShownMessage>): Promise<void> {
+    const messages = await this.conversation().locator(`:scope > ${ROW}`).evaluateAll((rows, { reply, prompt }) => rows.map((row) => {
+      const from = row.querySelector(prompt) === null ? 'model' as const : 'user' as const;
+      const parts = [...row.querySelectorAll(from === 'user' ? prompt : reply)].map((part) => part.textContent);
+      return { fromEnd: Number(row.getAttribute('aria-setsize')) - Number(row.getAttribute('aria-posinset')), from, text: parts.join('\n') };
+    }), { reply: `${BLOCK}${REPLY}`, prompt: PROMPT_TEXT });
+    for (const { fromEnd, from, text } of messages) shown.set(fromEnd, { from, text });
+  }
+
+  private async readSkippedMessages(verb: string, shown: Map<number, ShownMessage>): Promise<void> {
+    let view = await this.steadyView(`the conversation to stop changing at its first message for ${verb}`);
+    while (shown.size < (view.last?.size ?? 0)) {
+      await this.wheel(verb, 1);
+      view = await this.steadyView(`the conversation to scroll down toward the messages ${verb} has not read yet`, view);
+      await this.readMessages(shown);
     }
   }
 

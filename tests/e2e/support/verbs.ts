@@ -6,6 +6,7 @@ import type { TodoItem } from '@moonshot-ai/testkit/model';
 
 import type { Recording } from './replay';
 import type { ShutdownResult } from './desktop-shutdown';
+import type { ShownTurn } from './shown-turns';
 
 export const SURFACES = ['tui', 'acp', 'desktop', 'web'] as const;
 
@@ -1030,7 +1031,8 @@ interface VerbSignatures {
   expectTranscript(text: string, expectedCount?: 0 | 1): Promise<void>;
   exit(): Promise<void>;
   expectTerminalRestored(): Promise<void>;
-  openSession(title: string): Promise<void>;
+  /** With turns, also checks that the conversation shows exactly these, in this order; the terminal UI shows only the latest ten. */
+  openSession(title: string, turns?: readonly ShownTurn[]): Promise<void>;
   openBrokenSession(title: string, problem: string): Promise<void>;
   searchSession(query: string, title: string, open?: 'click' | 'keyboard', firstPrompt?: string): Promise<void>;
   reload(): Promise<void>;

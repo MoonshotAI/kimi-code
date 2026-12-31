@@ -70,6 +70,7 @@ import { Diagnostics } from './diagnostics';
 import { COMMON_MODELS, scenarioModels, scenarioProvider, scenarioWindow, type CommonKimiModel, type ScenarioModels } from './kimi-models';
 import { FirstSendObserver } from './first-send';
 import { attachMetric } from './metrics';
+import { installLongSession, type LongSession } from './long-session';
 import { checkPastedImages, pastesByRequest, type PastedImage } from './pasted-image';
 import type { DesktopShutdown } from './desktop-shutdown';
 import { IDLE_SHELLS_LEFT, WindowsDesktop, WINDOWS_CLEANUP } from './windows-desktop';
@@ -196,6 +197,7 @@ export interface ScenarioOptions {
   readonly homeFiles?: Readonly<Record<string, string>>;
   readonly releasedSession?: true | string;
   readonly newerReleaseSession?: string;
+  readonly longSession?: true;
   readonly kimiCliSession?: KimiCliSession;
   readonly outsideFiles?: Readonly<Record<string, string>>;
   readonly git?: ScenarioGit;
@@ -275,6 +277,7 @@ export interface ScenarioContext<S extends Surface> {
   readonly mcp: (name: string) => McpServerHandle;
   readonly releasedSession: ReleasedSession;
   readonly newerReleaseSession: NewerReleaseSession;
+  readonly longSession: LongSession;
   readonly clock: (time: string) => Promise<void>;
   readonly expectGlobalInstructions: (content: string) => Promise<void>;
   readonly configure: (edit: (config: KimiConfig) => KimiConfig) => Promise<void>;
@@ -299,6 +302,7 @@ interface RunningContext {
   readonly mcp: (name: string) => McpServerHandle;
   readonly releasedSession: ReleasedSession;
   readonly newerReleaseSession: NewerReleaseSession;
+  readonly longSession: LongSession;
   readonly clock: (time: string) => Promise<void>;
   readonly expectGlobalInstructions: (content: string) => Promise<void>;
   readonly configure: (edit: (config: KimiConfig) => KimiConfig) => Promise<void>;
@@ -632,11 +636,23 @@ function assertTodos(todos: readonly TodoItem[]): void {
   }
 }
 
-function imageFileCheck(verb: 'pasteImage' | 'steerImage' | 'queueImage' | 'addAttachment' | 'removeAttachment' | 'sendFeedback', action: string): (path: string) => void {
+const IMAGE_FILES = /\.(?:png|jpe?g|gif|webp)$/i;
+const VIDEO_FILES = /\.mp4$/i;
+
+function imageFileCheck(verb: 'pasteImage' | 'steerImage' | 'queueImage' | 'sendFeedback', action: string): (path: string) => void {
   return (path) => {
     workspaceFileCheck(verb)(path);
-    if (!/\.(?:png|jpe?g|gif|webp)$/i.test(path)) {
+    if (!IMAGE_FILES.test(path)) {
       throw new Error(`${verb}() ${action} an image file (.png, .jpg, .jpeg, .gif or .webp), got ${JSON.stringify(path)}`);
+    }
+  };
+}
+
+function mediaFileCheck(verb: 'addAttachment' | 'removeAttachment', action: string): (path: string) => void {
+  return (path) => {
+    workspaceFileCheck(verb)(path);
+    if (!IMAGE_FILES.test(path) && !VIDEO_FILES.test(path)) {
+      throw new Error(`${verb}() ${action} an image file (.png, .jpg, .jpeg, .gif or .webp) or a video file (.mp4), got ${JSON.stringify(path)}`);
     }
   };
 }
@@ -765,8 +781,8 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
     workspaceFileCheck('attach')(path);
     promptCheck('attach')(text);
   },
-  addAttachment: imageFileCheck('addAttachment', 'adds'),
-  removeAttachment: imageFileCheck('removeAttachment', 'takes away'),
+  addAttachment: mediaFileCheck('addAttachment', 'adds'),
+  removeAttachment: mediaFileCheck('removeAttachment', 'takes away'),
   mentionBy: (typed, path, text) => {
     if (!/^[^\s@]+$/.test(typed)) throw new Error(`mentionBy() needs the characters typed after "@", without spaces. Got ${JSON.stringify(typed)}`);
     workspaceFileCheck('mentionBy')(path);
@@ -1089,6 +1105,7 @@ class ScenarioSession {
     if (options.signedOutGh) await installSignedOutGh(userBinOf(home));
     const released = options.releasedSession === undefined ? undefined : await installReleasedSession(home, options.releasedSession);
     const newer = options.newerReleaseSession === undefined ? undefined : await installNewerReleaseSession(home, options.newerReleaseSession);
+    const long = options.longSession === undefined ? undefined : await installLongSession(home);
     if (options.kimiCliSession !== undefined) await installKimiCliSession(home, options.kimiCliSession);
     if (options.git !== undefined && options.outsideGit !== undefined) throw new Error('A scenario outside a git repository has no use for the git option.');
     this.gitWorkspace = options.outsideGit === undefined;
@@ -1179,6 +1196,10 @@ class ScenarioSession {
       get newerReleaseSession(): NewerReleaseSession {
         if (newer === undefined) throw new Error('newerReleaseSession is a session a newer release wrote; give the scenario the newerReleaseSession option to install it.');
         return { title: newer.title, problem: NEWER_RELEASE_SESSION_PROBLEM };
+      },
+      get longSession(): LongSession {
+        if (long === undefined) throw new Error('longSession is a conversation of hundreds of thousands of tokens; give the scenario the longSession option to install it.');
+        return long;
       },
       clock: (time) =>
         base.step(

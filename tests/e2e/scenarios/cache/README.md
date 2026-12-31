@@ -52,13 +52,12 @@
 | `compaction-protects-the-pending-prompt` | A15 | 摘要截断重试不吞掉待处理的修正 | 扩展 #6310 的窗口不足重试 |
 | `quit-during-the-first-reply-after-compaction` | A4、A6 | 拒绝写入，压缩后的第一份回复中途退出，再重启两次核对请求 | 组合 #5512 的中途退出与 #5851 的重启检查 |
 | `undo-breaks-only-the-history` | A5 | 撤销只在历史这一段断开，之后接着延续 | #5578 |
-| `tool-results-keep-the-prefix-across-a-restart-and-a-reload` | A8、A9 | 各种工具返回结果之后重启、重新加载，重建的历史和运行时一字不差 | 修 bug #5640（恢复后工具结果的附注发法不同）；#5659 补了并行工具调用的顺序 |
+| `tool-results-keep-the-prefix-across-a-restart-and-a-reload` | A8、A9、B8 | 各种工具返回结果之后重启、重新加载，重建的历史和运行时一字不差。配置没变时，`/reload` 也不改系统提示词和工具列表 | 修 bug #5640（恢复后工具结果的附注发法不同）；#5659 补了并行工具调用的顺序 |
 | `permission-mode-changes-keep-the-prefix-across-a-restart` | B1 | 切到「Never Ask」再切回来，之后重启，前缀不变；权限模式的两条提醒在重启之后也被比较 | 补 #5838 的重建覆盖率摘要列出的缺口 |
 | `plan-mode-keeps-the-prefix` | B2 | 开关计划模式，之后重启，前缀不变 | #5578 |
 | `switching-to-another-model-and-back-keeps-the-prefix` | B3 | 切到另一个模型再切回来，第一个模型的前缀还在 | #5578 |
 | `thinking-effort-change-breaks-only-the-model-settings` | B4 | 改思考强度只在模型设置这一段断开 | #5578 |
 | `adding-a-workspace-directory-keeps-the-prefix` | B7 | `/add-dir` 之后（含重启）系统提示词、工具列表、前缀都不变 | #5578 |
-| `reload-keeps-the-prefix` | B8 | 配置没变时 `/reload` 不改请求 | #5578 |
 | `mcp-tool-change-keeps-the-tool-list` | C1 | 调过 MCP 工具之后，服务中途加工具，工具列表不变（新工具走提醒），重启后也是 | #5526。合入后抓到过 #5433 带来的回归 |
 | `mcp-tool-change-with-on-demand-loading-keeps-the-prefix` | C1 | 按需加载工具时，延迟加载的 MCP 服务中途加工具，前缀不变 | #5526 |
 | `mcp-reconnect-keeps-the-prefix` | C2 | MCP 服务断开重连，工具列表和前缀不变 | #5545 |

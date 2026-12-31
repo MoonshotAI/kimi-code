@@ -149,11 +149,11 @@ describe('the panel of agents that work through a list', () => {
 
   it('names the model and effort the members run with once they report it', async () => {
     const live = await runMembers();
-    expect(live.screen()).not.toContain('moonshot-v1');
+    expect(live.screen()).not.toContain('K3.1 Pro');
 
     live.emit({ agentId: 'ag2', type: 'agent.status.updated', model: 'k2', thinkingEffort: 'high' });
 
-    expect(live.screen()).toMatch(/Review files ─ moonshot-v1 · high/);
+    expect(live.screen()).toMatch(/Review files ─ K3\.1 Pro · high/);
   });
 
   it('marks only the unfinished members as stopped when the user stops the turn', async () => {

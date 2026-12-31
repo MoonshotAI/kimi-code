@@ -35,7 +35,6 @@ ACP 上编辑器在一个回合里只能发一个 `session/prompt`，所以排�
 | `image-added-during-a-turn-reaches-the-model` | 回合进行中粘贴图片再发：回复输出时插话、命令运行时先插文字再插图、目标运行时排队，三种情况下模型都收到图片 | 守 #2593 带来的 bug：插话的图片算在当前回合名下，回合一结束就删，模型只收到「图片已省略」 | 契约：从模型收到的请求里数图片。只在 TUI 上跑；Windows 用真剪贴板，只在 GitHub 的临时机器上跑 |
 | `steer-reaches-the-running-turn` | 模型输出时插话：这次请求被中止，带着插话重发；命令运行时插话：不中止，插话排在工具结果后面随下一次请求送出 | #5373 | 契约：两种时机的处理方式。插话早到、晚到两种时序都合法，剧本两种都接受 |
 | `steered-message-stays-visible-while-its-prompt-hook-runs` | 配了 `UserPromptSubmit` hook 时插话：hook 没放行前，消息一直看得见，模型收不到；放行后插话进入正在跑的回合 | #7014 之后 Desktop 和 Web 上消息会从对话里消失，直到 hook 结束 | 契约。hook 等工作区里的文件，由场景决定何时放行 |
-| `steered-message-refused-by-its-prompt-hook-waits-in-the-queue` | 配了 `UserPromptSubmit` hook 时插话，hook 拒绝：消息回到排队区，不打断正在输出的回复；消息不送给模型，下一问照常 | #7014 之后 hook 能拦下插话；消息在 hook 运行时留在对话里，被拒绝后要能回到排队区 | 契约。终端把被拒绝的消息留在对话里并写明原因，所以只跑 Desktop 和 Web |
 | `steered-message-survives-a-page-refresh-while-its-prompt-hook-runs` | 同上，hook 没放行时刷新 Web 页面，消息仍在对话里 | #7014 之后排队列表不说明消息正在等 hook，刷新后只能回到排队区 | 契约。只有 Web 能在同一个服务进程继续生成时刷新页面 |
 | `steer-twice-while-thinking` | 模型思考时连续插话两次，每条提示和最终回复都只出现一次，重启后也是 | #5423，迁自 P0 journey | 契约：恰好一次。被中止的思考不进上下文是现状 |
 | `steered-message-ends-a-wait-for-a-background-command` | 等后台命令（TaskOutput 带正数 `timeout`）时排队的消息先留在队列里；改成插话后结束等待，命令继续在后台跑，完成后再通知 | #5623 | 契约。`WaitFor` 已合并进 `TaskOutput`，默认常驻可用 |

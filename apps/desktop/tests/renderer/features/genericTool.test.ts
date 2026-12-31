@@ -338,6 +338,29 @@ describe('GenericTool ReadMediaFile row', () => {
   });
 });
 
+describe('a row whose arguments are still arriving', () => {
+  it.each([
+    ['Bash', '{"command":"pnpm test checkout","description":"Run the ch', 'pnpm test checkout'],
+    ['Read', '{"path":"src/checkout/total.ts","line_offset":4', 'total.ts'],
+    ['Grep', '{"pattern":"calculateTotal","path":"src/che', 'calculateTotal'],
+    ['Glob', '{"pattern":"src/**/*.test.ts","path":"packages/sh', 'src/**/*.test.ts'],
+    ['FetchURL', '{"url":"https://example.com/docs/tax-rules"', 'example.com/docs'],
+    ['WebSearch', '{"query":"vat rounding rules"', 'vat rounding rules'],
+    ['Skill', '{"skill":"release-notes","args":"for ver', 'release-notes'],
+  ])('shows what %s works on as soon as that part is complete', async (name, arg, shown) => {
+    const tool = reactive({ id: 'call_1', name, arg: '{', status: 'running' } as ToolCall);
+    mount(tool, 'en', { render: () => h(resolveToolRenderer(tool), { tool }) });
+    const row = host.querySelector('.tl-lead')!;
+    expect(row.textContent).not.toContain(shown);
+
+    tool.arg = arg;
+    await nextTick();
+
+    expect(row.textContent).toContain(shown);
+    expect(row.textContent).not.toContain('{"');
+  });
+});
+
 describe('Write and Edit streaming rows', () => {
   it.each([
     ['Write', 'content'],

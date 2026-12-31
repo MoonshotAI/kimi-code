@@ -239,7 +239,7 @@ entries:
     promise: keeps
     coverage:
       - kind: explicit
-        test: tests/e2e/scenarios/cache/reload-keeps-the-prefix.spec.ts
+        test: tests/e2e/scenarios/cache/tool-results-keep-the-prefix-across-a-restart-and-a-reload.spec.ts
 
   - id: B9
     operation: Turn a next-session experimental feature on or off with /experiments in the middle of a session
