@@ -27,6 +27,8 @@ export interface ApprovalRequest {
   readonly action: string;
   readonly display: ToolInputDisplay;
   readonly approvalDetail?: ApprovalReviewDetail;
+  /** Aborted with the approval response when the request is answered elsewhere. */
+  readonly signal?: AbortSignal;
 }
 
 export interface QuestionRequest extends CoreQuestionRequest {

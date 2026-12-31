@@ -103,6 +103,8 @@ Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截
 | `elicitation/create` | 是 | 客户端声明 `elicitation.form` 时用原生表单提问（每题附可选文本框 `q<n>_other` 供自填答案）；不支持或失败时改用 `session/request_permission` 逐题单选 |
 | `elicitation/complete` | 否 | |
 
+当会话许可覆盖一条正在等待审批的工具请求时，Kimi Code 会发送 `$/cancel_request`，让编辑器撤下这条请求。如果你停止了回合，编辑器仍需对待审批的请求回复 `cancelled`。
+
 如果编辑器处理工具审批请求时返回错误或无法识别的选项，Kimi Code 会报告审批失败，不执行工具，也不记住会话许可。[PermissionResult](../customization/hooks.md) 钩子会收到 `decision: "error"`。如果出错的是计划审批，当前回合结束，计划模式保持开启。
 
 ### 扩展方法
