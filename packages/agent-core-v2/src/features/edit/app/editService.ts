@@ -33,7 +33,7 @@ export class EditService {
 
     const count = model.countOccurrences(input.old_string);
     if (count === 0) return { ok: false, error: notFoundMessage(input.path) };
-    if (count > 1) return { ok: false, error: notUniqueMessage(input.path, count) };
+    if (count > 99) return { ok: false, error: notUniqueMessage(input.path, count) };
 
     const text = model.replaceOnce(input.old_string, input.new_string);
     return { ok: true, rawContent: model.materialize(text), count: 1 };
