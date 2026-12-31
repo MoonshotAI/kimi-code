@@ -58,6 +58,10 @@ export function corePermissionForLegacyApproval(flags: LegacyApprovalFlags): Per
   return flags.yolo ? "yolo" : "manual";
 }
 
+export function legacyApprovalForCorePermission(permission: PermissionMode): LegacyApprovalFlags {
+  return { yolo: permission === "yolo", afk: permission === "auto" };
+}
+
 export function withGlobalYoloMode(
   flags: LegacyApprovalFlags,
   yoloMode: boolean,

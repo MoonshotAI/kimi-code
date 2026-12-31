@@ -168,6 +168,7 @@ interface FakeHarnessBoundary {
   readonly refreshProviderModels: ReturnType<typeof vi.fn>;
   readonly closeCount: () => number;
   readonly sessions: Map<string, FakeSessionBoundary>;
+  setDefaultPermission(permission: PermissionMode): void;
   addSession(
     id: string,
     workDir: string,
@@ -186,6 +187,7 @@ function createFakeHarness(
   const deleteSessionIds: string[] = [];
   let creates = 0;
   let closes = 0;
+  let defaultPermission: PermissionMode = "manual";
 
   const addSession = (
     id: string,
@@ -216,7 +218,7 @@ function createFakeHarness(
         {
           model: options.model,
           thinkingEffort: options.thinking,
-          permission: options.permission,
+          permission: options.permission ?? defaultPermission,
         },
         options.metadata,
       ).session;
@@ -248,6 +250,9 @@ function createFakeHarness(
     refreshProviderModels,
     closeCount: () => closes,
     sessions,
+    setDefaultPermission: (permission) => {
+      defaultPermission = permission;
+    },
     addSession,
   };
 }
@@ -853,6 +858,82 @@ describe("Kimi runtime (owns shared SDK sessions for Webviews)", () => {
 
     expect(opened.legacyApprovalFlags).toEqual({ yolo: true, afk: true });
     await expect(opened.session.getStatus()).resolves.toMatchObject({ permission: "auto" });
+  });
+
+  it("lets the configured default permission mode decide a new session when the yolo setting is off", async () => {
+    const { runtime, sdk } = createRuntime();
+    sdk.setDefaultPermission("auto");
+
+    const opened = await runtime.openSession(openOptions({ yoloMode: false }));
+
+    expect(sdk.createInputs).toHaveLength(1);
+    expect(sdk.createInputs[0]).not.toHaveProperty("permission");
+    const boundary = sdk.sessions.get(opened.id)!;
+    expect(boundary.setPermissions).toEqual([]);
+    expect(boundary.metadataUpdates).toEqual([
+      { vscode_legacy_approval: { yolo: false, afk: true } },
+    ]);
+    expect(opened.legacyApprovalFlags).toEqual({ yolo: false, afk: true });
+    await expect(opened.session.getStatus()).resolves.toMatchObject({ permission: "auto" });
+  });
+
+  it("keeps the yolo setting authoritative for a new session over the configured default", async () => {
+    const { runtime, sdk } = createRuntime();
+    sdk.setDefaultPermission("auto");
+
+    const opened = await runtime.openSession(openOptions({ yoloMode: true }));
+
+    expect(sdk.createInputs[0]).toMatchObject({
+      permission: "yolo",
+      metadata: { vscode_legacy_approval: { yolo: true, afk: false } },
+    });
+    expect(opened.legacyApprovalFlags).toEqual({ yolo: true, afk: false });
+    await expect(opened.session.getStatus()).resolves.toMatchObject({ permission: "yolo" });
+
+    await runtime.setYoloModeForActiveSessions(false);
+
+    expect(opened.legacyApprovalFlags).toEqual({ yolo: false, afk: false });
+    await expect(opened.session.getStatus()).resolves.toMatchObject({ permission: "manual" });
+  });
+
+  it("keeps auto after /auto when the session is reopened or its settings are reapplied", async () => {
+    const { runtime, sdk } = createRuntime();
+    const opened = await runtime.openSession(openOptions({ yoloMode: false }));
+    await opened.toggleLegacyApproval("afk");
+    const boundary = sdk.sessions.get(opened.id)!;
+
+    await runtime.openSession(openOptions({ yoloMode: false }));
+    await runtime.closeSession(opened.id);
+    const reopened = await runtime.openSession(
+      openOptions({ sessionId: opened.id, yoloMode: false }),
+    );
+    await runtime.closeSession(opened.id);
+    const attached = await runtime.attachResumedSession("view-2", boundary.session, false);
+
+    expect(boundary.setPermissions).toEqual(["auto"]);
+    expect(reopened.legacyApprovalFlags).toEqual({ yolo: false, afk: true });
+    expect(attached.legacyApprovalFlags).toEqual({ yolo: false, afk: true });
+    await expect(boundary.session.getStatus()).resolves.toMatchObject({ permission: "auto" });
+  });
+
+  it("keeps the engine permission of an unmarked resumed session when the yolo setting is off", async () => {
+    const { runtime, sdk } = createRuntime();
+    const opened = sdk.addSession("saved-1", "/workspace", { permission: "auto" });
+    const attached = sdk.addSession("saved-2", "/workspace", { permission: "auto" });
+
+    const reopened = await runtime.openSession(
+      openOptions({ sessionId: "saved-1", yoloMode: false }),
+    );
+    const resumed = await runtime.attachResumedSession("view-2", attached.session, false);
+
+    for (const boundary of [opened, attached]) {
+      expect(boundary.setPermissions).toEqual([]);
+      expect(boundary.metadataUpdates).toEqual([
+        { vscode_legacy_approval: { yolo: false, afk: true } },
+      ]);
+    }
+    expect(reopened.legacyApprovalFlags).toEqual({ yolo: false, afk: true });
+    expect(resumed.legacyApprovalFlags).toEqual({ yolo: false, afk: true });
   });
 
   it("keeps a shared session open when one of its Webviews detaches", async () => {

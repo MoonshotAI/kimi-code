@@ -19,6 +19,7 @@ import { startModelCatalogRefresh } from "./model-catalog-refresh";
 import type { RuntimeBroadcast } from "./session-runtime";
 import {
   corePermissionForLegacyApproval,
+  legacyApprovalForCorePermission,
   legacyApprovalMetadata,
   readLegacyApprovalFlags,
   readMigratedLegacyApprovalFlags,
@@ -29,6 +30,7 @@ import { SessionRuntime } from "./session-runtime";
 import { areSameFsPath } from "../utils/fs-path";
 
 const VSCODE_CLIENT_KIND = "vscode" satisfies ClientKind;
+const SETTING_YOLO_APPROVAL: LegacyApprovalFlags = { yolo: true, afk: false };
 
 export interface KimiRuntimeOptions {
   readonly version: string;
@@ -148,26 +150,23 @@ export class KimiRuntime {
       await applySessionSettings(runtime.session, options, runtime.legacyApprovalFlags);
       await this.detachViewInner(options.webviewId);
     } else {
-      const defaultApproval: LegacyApprovalFlags = { yolo: options.yoloMode, afk: false };
       const session =
         requestedId === undefined
           ? await this.harness.createSession({
               workDir: options.workDir,
               model: options.model || undefined,
               thinking: normalizeEffort(options.effort),
-              permission: corePermissionForLegacyApproval(defaultApproval),
-              metadata: legacyApprovalMetadata(defaultApproval),
+              ...(options.yoloMode
+                ? {
+                    permission: corePermissionForLegacyApproval(SETTING_YOLO_APPROVAL),
+                    metadata: legacyApprovalMetadata(SETTING_YOLO_APPROVAL),
+                  }
+                : {}),
             })
           : await this.harness.resumeSession({ id: requestedId, includeSubagents: true });
       try {
         assertSessionWorkDir(session, options.workDir);
-        const storedApproval = readLegacyApprovalFlags(session.summary?.metadata);
-        const restoredApproval =
-          storedApproval ?? (await this.readMigratedLegacyApproval(session)) ?? defaultApproval;
-        const approval = withGlobalYoloMode(restoredApproval, options.yoloMode);
-        if (storedApproval === undefined || flagsDiffer(storedApproval, approval)) {
-          await session.updateMetadata(legacyApprovalMetadata(approval));
-        }
+        const approval = await this.restoreLegacyApproval(session, options.yoloMode);
         await applySessionSettings(session, options, approval);
         await this.detachViewInner(options.webviewId);
         runtime = this.wrapSession(session, approval);
@@ -210,15 +209,7 @@ export class KimiRuntime {
     let runtime = existing ?? this.sessions.get(session.id);
     if (runtime === undefined) {
       try {
-        const storedApproval = readLegacyApprovalFlags(session.summary?.metadata);
-        const restoredApproval =
-          storedApproval ??
-          (await this.readMigratedLegacyApproval(session)) ??
-          { yolo: defaultYoloMode, afk: false };
-        const approval = withGlobalYoloMode(restoredApproval, defaultYoloMode);
-        if (storedApproval === undefined || flagsDiffer(storedApproval, approval)) {
-          await session.updateMetadata(legacyApprovalMetadata(approval));
-        }
+        const approval = await this.restoreLegacyApproval(session, defaultYoloMode);
         const status = await session.getStatus();
         const permission = corePermissionForLegacyApproval(approval);
         if (status.permission !== permission) await session.setPermission(permission);
@@ -572,6 +563,22 @@ export class KimiRuntime {
     });
     this.sessions.set(session.id, runtime);
     return runtime;
+  }
+
+  private async restoreLegacyApproval(
+    session: Session,
+    yoloMode: boolean,
+  ): Promise<LegacyApprovalFlags> {
+    const storedApproval = readLegacyApprovalFlags(session.summary?.metadata);
+    const restoredApproval =
+      storedApproval ??
+      (await this.readMigratedLegacyApproval(session)) ??
+      legacyApprovalForCorePermission((await session.getStatus()).permission);
+    const approval = withGlobalYoloMode(restoredApproval, yoloMode);
+    if (storedApproval === undefined || flagsDiffer(storedApproval, approval)) {
+      await session.updateMetadata(legacyApprovalMetadata(approval));
+    }
+    return approval;
   }
 
   private async readMigratedLegacyApproval(
