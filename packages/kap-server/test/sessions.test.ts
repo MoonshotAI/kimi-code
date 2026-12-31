@@ -73,6 +73,7 @@ import {
   ISessionMetadata,
   ISessionPromptPredictionService,
   ISessionTitleService,
+  ISessionTakeoverService,
   ISessionWorkdir,
   ITelemetryService,
   IWireService,
@@ -88,7 +89,6 @@ import {
   type ScopeSeed,
 } from '@moonshot-ai/agent-core-v2';
 import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
-import { ISessionTakeoverService } from '@moonshot-ai/agent-core-v2/app/sessionTakeover/sessionTakeover';
 import { SessionLockService } from '@moonshot-ai/agent-core-v2/persistence/backends/node-fs/sessionLockService';
 import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2/persistence/interface/atomicDocumentStore';
 import { drainSessionMetadataWrites } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetadataService';

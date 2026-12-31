@@ -22,6 +22,7 @@ import { ProviderCatalogFeature } from '#/features/providerCatalog/providerCatal
 import { ReminderFeature } from '#/features/reminder/reminderFeature';
 import { SessionExportFeature } from '#/features/sessionExport/sessionExportFeature';
 import { SessionInitFeature } from '#/features/sessionInit/sessionInitFeature';
+import { SessionTakeoverFeature } from '#/features/sessionTakeover/sessionTakeoverFeature';
 import { SessionTitleFeature } from '#/features/sessionTitle/sessionTitleFeature';
 import { SkillFeature } from '#/features/skill/skillFeature';
 import { SubagentFeature } from '#/features/subagent/subagentFeature';
@@ -38,6 +39,7 @@ import { WorktreeFeature } from '#/features/worktree/worktreeFeature';
 export const defaultFeatures: readonly ServiceClassRecipe[] = [
   TowerFeature,
   SessionTitleFeature,
+  SessionTakeoverFeature,
   ProviderCatalogFeature,
   DebugFeature,
   SkillFeature,

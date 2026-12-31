@@ -6,24 +6,31 @@ import { join } from 'node:path';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import type { IEventService } from '#/app/event/event';
-import { SessionAdmissionService } from '#/app/sessionAdmission/sessionAdmissionService';
-import type { ISessionManager } from '#/app/sessionManager/sessionManager';
-import { SessionTakeoverService } from '#/app/sessionTakeover/sessionTakeoverService';
+import { SyncDescriptor } from '#/_base/di/descriptors';
+import { fromFunctionRecipe } from '#/_base/di/functionService';
+import { InstantiationService } from '#/_base/di/instantiationService';
+import { ServiceCollection } from '#/_base/di/serviceCollection';
+import type { ISessionScopeHandle } from '#/_base/di/scope';
+import { ILogService } from '#/_base/log/log';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IEventService } from '#/app/event/event';
+import { ISessionAdmission } from '#/app/sessionAdmission/sessionAdmission';
+import { SessionAdmissionService } from '#/app/sessionAdmission/sessionAdmissionService';
+import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
+import { ISessionTakeoverService } from '#/features/sessionTakeover/sessionTakeover';
+import { sessionTakeoverService } from '#/features/sessionTakeover/sessionTakeoverService';
 import { IAgentTaskService } from '#/features/task/agent/task';
+import { SessionLockService } from '#/persistence/backends/node-fs/sessionLockService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
+import { ISessionLockService } from '#/persistence/interface/sessionLock';
+import { SessionAccessChanged } from '#/project/sessionLifecycle/sessionLifecycleEvents';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import { SessionAccessChanged } from '#/project/sessionLifecycle/sessionLifecycleEvents';
 import { IWireService } from '#/wire/wire';
-import { SessionLockService } from '#/persistence/backends/node-fs/sessionLockService';
-import type { ILogService } from '#/_base/log/log';
-import type { ISessionScopeHandle } from '#/_base/di/scope';
 
 vi.mock('node:child_process', async (importOriginal) => {
   const original = await importOriginal<typeof import('node:child_process')>();
@@ -197,8 +204,9 @@ interface InstanceRig {
   readonly sessions: Map<string, ISessionScopeHandle>;
   readonly closed: string[];
   readonly published: SessionAccessChanged[];
-  readonly service: SessionTakeoverService;
+  readonly service: ISessionTakeoverService;
   readonly sessionManager: ISessionManager;
+  readonly container: InstantiationService;
 }
 
 describe('SessionTakeoverService', () => {
@@ -206,7 +214,8 @@ describe('SessionTakeoverService', () => {
   const homeDirs: string[] = [];
 
   function createInstance(homeDir: string, platform: string, sessions: Map<string, ISessionScopeHandle>, onClose?: (id: string) => void): InstanceRig {
-    const locks = new SessionLockService(bootstrapStub(homeDir, platform), logStub());
+    const bootstrap = bootstrapStub(homeDir, platform);
+    const locks = new SessionLockService(bootstrap, logStub());
     const admission = new SessionAdmissionService();
     const published: SessionAccessChanged[] = [];
     const closed: string[] = [];
@@ -232,17 +241,23 @@ describe('SessionTakeoverService', () => {
           },
         }),
     } as unknown as ISessionManager;
-    const service = new SessionTakeoverService(
-      bootstrapStub(homeDir, platform),
-      locks,
-      admission,
-      sessionManager,
-      appendLogStore,
-      eventService,
-      logStub(),
+    const container = new InstantiationService(new ServiceCollection());
+    container.provide(IBootstrapService, bootstrap);
+    container.provide(ISessionLockService, locks);
+    container.provide(ISessionAdmission, admission);
+    container.provide(ISessionManager, sessionManager);
+    container.provide(IAppendLogStore, appendLogStore);
+    container.provide(IEventService, eventService);
+    container.provide(ILogService, logStub());
+    container.provide(
+      ISessionTakeoverService,
+      new SyncDescriptor(
+        fromFunctionRecipe(sessionTakeoverService) as new (...args: any[]) => ISessionTakeoverService,
+      ),
     );
-    disposables.push(locks, service);
-    return { locks, admission, sessions, closed, published, service, sessionManager };
+    const service = container.invokeFunction((accessor) => accessor.get(ISessionTakeoverService));
+    disposables.push(locks, container);
+    return { locks, admission, sessions, closed, published, service, sessionManager, container };
   }
 
   function lockFilePath(homeDir: string, sessionId = SID): string {
@@ -394,7 +409,7 @@ describe('SessionTakeoverService', () => {
     const home = tempHome();
     const a = createInstance(home, 'kimi_code_desktop', new Map());
     a.locks.hold(SID);
-    a.service.dispose();
+    a.container.dispose();
     const b = createInstance(home, 'kimi_code_cli', new Map());
 
     const result = await b.service.takeover(SID, { mode: 'inspect' });

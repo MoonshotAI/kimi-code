@@ -1,6 +1,6 @@
 import type { PromptPredictionCancelReason } from '@moonshot-ai/agent-core-v2/features/promptPrediction/promptPrediction';
-import type { SessionTakeoverMode, SessionTakeoverResult } from '@moonshot-ai/agent-core-v2/app/sessionTakeover/sessionTakeover';
-export type { SessionTakeoverMode, SessionTakeoverResult } from '@moonshot-ai/agent-core-v2/app/sessionTakeover/sessionTakeover';
+import type { SessionTakeoverMode, SessionTakeoverResult } from '@moonshot-ai/agent-core-v2';
+export type { SessionTakeoverMode, SessionTakeoverResult } from '@moonshot-ai/agent-core-v2';
 import type { SwarmModeTrigger } from '@moonshot-ai/agent-core-v2/features/swarm/agent/swarm';
 
 import type { AgentContextData } from '#/context';

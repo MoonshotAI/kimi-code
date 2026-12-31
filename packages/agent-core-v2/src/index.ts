@@ -531,8 +531,9 @@ export {
   type WorktreeOrigin,
 } from '#/features/worktree/app/worktreeTelemetry';
 export * from '#/app/sessionAdmission/sessionAdmission';
-export * from '#/app/sessionTakeover/sessionTakeover';
-export * from '#/app/sessionTakeover/sessionTakeoverService';
+export * from '#/features/sessionTakeover/sessionTakeover';
+export * from '#/features/sessionTakeover/sessionTakeoverService';
+export * from '#/features/sessionTakeover/sessionTakeoverFeature';
 export * from '#/app/sessionPresence/sessionPresence';
 export * from '#/app/bashParser/bashParser';
 export * from '#/project/projectFs/internal/errors';
