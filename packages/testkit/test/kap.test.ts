@@ -623,6 +623,7 @@ describe('verifyKapRestart', () => {
   }
 
   interface StubOptions {
+    readonly historyView?: { before: KapTurn[]; after: KapTurn[] };
     readonly keyed?: boolean;
     readonly rekeyOnRestart?: boolean;
     readonly restore?: (history: readonly Message[]) => Message[];
@@ -688,6 +689,7 @@ describe('verifyKapRestart', () => {
         return { prompt_id: `p${session.turns}`, user_message_id: `u${session.turns}` };
       }
       if (rest === '/agents/main/turns') {
+        if (options.historyView) return { turns: state.starts === 1 ? options.historyView.before : options.historyView.after, has_more: false };
         return { turns: Array.from({ length: session.turns }, (_, ordinal) => ({ turn_id: `t${ordinal}`, ordinal, status: 'ended', items: [] })), has_more: false };
       }
       return undefined;
@@ -737,6 +739,68 @@ describe('verifyKapRestart', () => {
       throw error;
     }
   }
+
+  const at = '2026-12-30T12:34:56.000Z';
+  const span = (id: string, ms?: number) => ({
+    item_id: id, type: 'reasoning', status: 'ended', step_index: 1, started_at: at, duration_ms: ms,
+  });
+  const completed: KapTurn = {
+    kind: 'agent', turn_number: 0, turn_id: 'live', ordinal: 0, started_at: at,
+    status: 'ended', outcome: 'completed', items: [span('first', 0), span('second', 52)],
+  };
+  const blocked: KapTurn = {
+    ...completed, prompt_ids: ['rejected'], items: [], outcome: 'failed', end_reason: 'blocked',
+    error: { code: 'prompt.blocked', message: 'No', request_id: 'one' },
+  };
+
+  async function replay(before: KapTurn[], after: KapTurn[], options: StubOptions = {}) {
+    const stub = await stubKap({ ...options, historyView: { before, after } });
+    const { id } = await stub.kap.createSession();
+    await talk(stub, id, 'Read notes.txt.', 'Done.');
+    await verifyKapRestart(stub.kap, stub.model);
+    return stub.kap;
+  }
+
+  it('matches the original thinking across compaction by turn and item, using only the two existing history reads', async () => {
+    const system = { ...completed, kind: 'system', turn_number: undefined, turn_id: 'compact', items: [] };
+    const continued = { ...completed, ordinal: 1, items: [span('first', 0), span('second', 52), span('unknown')] };
+    const restored = { ...continued, turn_id: 'restored', started_at: '2026-12-30T12:34:57.000Z', items: [...continued.items].reverse() };
+    const kap = await replay([system, continued], [system, restored]);
+    expect((await kap.restExchanges()).filter(e => e.path.endsWith('/turns'))).toHaveLength(2);
+  });
+
+  it.each([
+    ['zero changed', [span('first', 1), span('second', 52)], /first duration_ms changed from 0 to 1/],
+    ['dropped duration', [span('first', 0), span('second')], /second duration_ms changed from 52 to missing/],
+    ['invalid duration', [span('first', -1), span('second', 52)], /duration_ms is invalid/],
+    ['duplicate id', [span('first', 0), span('first', 52)], /duplicate reasoning item/],
+    ['different start', [span('first', 0), { ...span('second', 52), started_at: '2026-12-31T00:00:00.000Z' }], /cannot match reasoning item/],
+  ] as const)('reports %s after restart', async (_, items, reason) => {
+    await expect(replay([completed], [{ ...completed, items }])).rejects.toThrow(reason);
+  });
+
+  it('checks the classification of an empty hook rejection without comparing its wording or request ID', async () => {
+    const same = { ...blocked, error: { code: 'prompt.blocked', message: 'Denied', request_id: 'two' } };
+    await replay([blocked], [same]);
+    await expect(replay([blocked], [{ ...blocked, error: { code: 'internal' } }])).rejects.toThrow(/failure changed.*prompt.blocked.*internal/);
+    await expect(replay([blocked], [{ ...blocked, outcome: 'interrupted' }])).rejects.toThrow(/failure changed.*not failed/);
+  });
+
+  it('checks the HTTP status on the original failed turn even when a system turn comes first', async () => {
+    const failed = { ...blocked, error: { code: 'provider.api_error', status_code: 502 }, end_reason: 'error' };
+    const other = { ...failed, kind: 'system', turn_id: 'other', turn_number: undefined, ordinal: 1 };
+    const changed = { ...failed, error: { code: 'provider.api_error', status_code: 400 } };
+    await expect(replay([failed, other], [other, changed])).rejects.toThrow(/ordinal 0.*502.*400/);
+  });
+
+  it('cannot match a second copy of the same turn or substitute a different prompt', async () => {
+    await expect(replay([blocked], [blocked, blocked])).rejects.toThrow(/cannot uniquely match/);
+    await expect(replay([blocked], [{ ...blocked, prompt_ids: ['other'] }])).rejects.toThrow(/cannot uniquely match/);
+  });
+
+  it('reports a prompt cache failure before a simultaneous replay mismatch', async () => {
+    await expect(replay([completed], [blocked], { restore: history => history.slice(2) })).rejects.toThrow(/does not extend request/);
+  });
 
   it('sends each session one message before and one after restarting the server, and passes when the restored conversation extends the live one', async () => {
     const stub = await stubKap();
