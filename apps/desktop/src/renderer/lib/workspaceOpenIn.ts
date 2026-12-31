@@ -27,9 +27,15 @@ export interface WorkspaceOpenInOptions {
 }
 
 export function createWorkspaceOpenIn(options: WorkspaceOpenInOptions): {
-  openInService: OpenInService;
+  openInService: OpenInService | undefined;
   openWorkspaceInDefaultApp: () => Promise<void>;
 } {
+  if (!canOpenInNative()) {
+    return {
+      openInService: undefined,
+      openWorkspaceInDefaultApp: async () => {},
+    };
+  }
   const openInService: OpenInService = {
     catalog: async (kind, filePath) => {
       if (!options.isLocalWorkspace()) {
