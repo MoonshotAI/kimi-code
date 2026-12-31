@@ -27,6 +27,10 @@
     {
       "id": "workspace-files",
       "behavior": "A folder is listed and completed without a session, by workspace, by plain directory and across roots, a session's files are inspected, read and created, and unknown workspaces, bad roots, escaping paths and unsupported actions are refused."
+    },
+    {
+      "id": "settings-and-providers",
+      "behavior": "A setting is changed and read back, a provider is created with its models, shown, made the default, replaced and removed, and bad settings, duplicate and unknown providers and unknown models are refused."
     }
   ],
   "divergences": {

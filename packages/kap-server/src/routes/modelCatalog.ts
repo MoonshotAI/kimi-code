@@ -1,36 +1,29 @@
 import {
-  IConfigService,
-  IKosongConfigService,
-  IOAuthService,
-  IProviderDiscoveryService,
-  IModelsDevImportService,
-  isError2,
-  ModelsDevImportErrors,
-  type ModelRecord,
-  type ModelsSection,
-  type ProviderConfig,
-  type ProviderRegistriesSection,
-  type ProvidersSection,
+  createProvider,
+  deleteProvider,
+  deleteProviderRegistry,
+  fetchProviderModels,
+  getCatalogProvider,
+  getProvider,
+  importCatalogProvider,
+  importProviderRegistry,
+  KapError,
+  listCatalogProviders,
+  listModels,
+  listProviders,
+  refreshAllProviderModels,
+  refreshOAuthProviderModels,
+  refreshProvider,
+  replaceProvider,
+  setDefaultModel,
+  type KapOperationContext,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
-import { syncProviderRegistryCredential } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/custom-registry';
-import {
-  apiKeyEnvMissingMessage,
-  declaredProviderCredential,
-  nonEmptyString,
-  reconcileProviderCredentialUpdate,
-} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/provider-credential';
 import type { FetchProviderModelsResult } from '@moonshot-ai/kimi-code-product/provider-models';
-import {
-  DEFAULT_MODEL_SECTION,
-  DEFAULT_PROVIDER_SECTION,
-  MODELS_SECTION,
-  PROVIDER_REGISTRIES_SECTION,
-  PROVIDERS_SECTION,
-} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/configSection';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
+import { replyWithKapError, replyWithOperation } from '../lib/kapOperation';
 import { defineRoute, type DeleteRouteHost, type GetRouteHost, type PostRouteHost, type PutRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
@@ -57,10 +50,7 @@ import {
   fetchCustomProviderModels,
   InvalidModelsBaseUrlError,
 } from '../services/providerModelsFetch';
-import { enqueueProviderWrite } from '../services/providerWrites';
 import { type ActionTable, runAction } from './action-dispatch';
-import { parseActionSuffix } from './action-suffix';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 type ModelCatalogRouteHost = GetRouteHost & PostRouteHost & PutRouteHost & DeleteRouteHost;
 
@@ -93,70 +83,37 @@ const catalogIdParamSchema = z.object({
   catalog_id: z.string().min(1),
 });
 
-async function loadCatalog(core: Scope): Promise<IProviderCatalogService> {
-  await core.accessor.get(IConfigService).ready;
-  return core.accessor.get(IProviderCatalogService);
+interface OperationRequest {
+  readonly id: string;
 }
 
-async function loadConfig(core: Scope): Promise<IConfigService> {
-  const config = core.accessor.get(IConfigService);
-  await config.ready;
-  await core.accessor.get(IKosongConfigService).ready;
-  return config;
+type OperationReply = { send(payload: unknown): unknown };
+
+/** Answers 201 with what the operation created. */
+async function replyCreated<T>(req: OperationRequest, reply: OperationReply, run: () => Promise<T>): Promise<void> {
+  let created: T;
+  try {
+    created = await run();
+  } catch (error) {
+    if (replyWithKapError(req, reply, error)) return;
+    throw error;
+  }
+  (reply as unknown as StatusReply).code(201).send(okEnvelope(created, req.id));
 }
 
-interface WritableProvider {
-  readonly config: IConfigService;
-  readonly providers: ProvidersSection;
-  readonly target: NonNullable<ProvidersSection[string]>;
-}
-
-function withWritableProvider(
-  core: Scope,
-  providerId: string,
-  reply: { send(payload: unknown): unknown },
-  requestId: string,
-  write: (provider: WritableProvider) => Promise<void>,
-): Promise<void> {
-  return enqueueProviderWrite(async () => {
-    const config = await loadConfig(core);
-    const providers = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue ?? {};
-    const target = providers[providerId];
-    if (target === undefined) {
-      reply.send(errEnvelope(ErrorCode.PROVIDER_NOT_FOUND, `provider ${providerId} does not exist`, requestId));
-      return;
-    }
-    if (target.oauth !== undefined) {
-      reply.send(
-        errEnvelope(
-          ErrorCode.PROVIDER_OAUTH_MANAGED,
-          `provider ${providerId} is managed by OAuth login; use POST /oauth/logout instead`,
-          requestId,
-        ),
-      );
-      return;
-    }
-    await write({ config, providers, target });
-  });
-}
-
-async function loadDiscovery(core: Scope): Promise<IProviderDiscoveryService> {
-  await core.accessor.get(IConfigService).ready;
-  return core.accessor.get(IProviderDiscoveryService);
-}
-
-async function loadOAuth(core: Scope): Promise<IOAuthService> {
-  await core.accessor.get(IConfigService).ready;
-  return core.accessor.get(IOAuthService);
-}
-
-async function seedDefaultModelWhenUnset(config: IConfigService, alias: string): Promise<void> {
-  const current = config.inspect<string>(DEFAULT_MODEL_SECTION).userValue;
-  if (current !== undefined && current.trim() !== '') return;
-  await config.replace(DEFAULT_MODEL_SECTION, alias);
+/** Answers 204 with no body once the operation is done. */
+async function replyNoContent(req: OperationRequest, reply: OperationReply, run: () => Promise<void>): Promise<void> {
+  try {
+    await run();
+  } catch (error) {
+    if (replyWithKapError(req, reply, error)) return;
+    throw error;
+  }
+  (reply as unknown as StatusReply).code(204).send();
 }
 
 export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Scope): void {
+  const context: KapOperationContext = { core };
   const listModelsRoute = defineRoute(
     {
       method: 'GET',
@@ -166,8 +123,7 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
       tags: ['models'],
     },
     async (req, reply) => {
-      const items = await (await loadCatalog(core)).listModels();
-      reply.send(okEnvelope({ items }, req.id));
+      reply.send(okEnvelope(await listModels(context), req.id));
     },
   );
   app.get(
@@ -191,25 +147,7 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
       operationId: 'setDefaultModel',
     },
     async (req, reply) => {
-      try {
-        const { tail } = req.params;
-        const parsed = parseActionSuffix({
-          tail,
-          allowedActions: ['set_default'] as const,
-          resourceLabel: 'model',
-        });
-        if (parsed.kind !== 'action') {
-          const message =
-            parsed.kind === 'invalid' ? parsed.reason : `unsupported action: ${tail}`;
-          reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, message, req.id));
-          return;
-        }
-        const result = await (await loadCatalog(core)).setDefaultModel(parsed.id);
-        reply.send(okEnvelope(result, req.id));
-      } catch (error) {
-        if (sendMappedError(reply, req.id, error)) return;
-        throw error;
-      }
+      await replyWithOperation(req, reply, () => setDefaultModel(context, req.params));
     },
   );
   app.post(
@@ -227,8 +165,7 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
       tags: ['providers'],
     },
     async (req, reply) => {
-      const items = await (await loadCatalog(core)).listProviders();
-      reply.send(okEnvelope({ items }, req.id));
+      reply.send(okEnvelope(await listProviders(context), req.id));
     },
   );
   app.get(
@@ -253,88 +190,7 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
       operationId: 'createProvider',
     },
     async (req, reply) => {
-      await enqueueProviderWrite(async () => {
-        const config = await loadConfig(core);
-        const { id } = req.body;
-        const providers = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue ?? {};
-        if (providers[id] !== undefined) {
-          reply.send(
-            errEnvelope(
-              ErrorCode.PROVIDER_ALREADY_EXISTS,
-              `provider ${id} already exists`,
-              req.id,
-            ),
-          );
-          return;
-        }
-
-        const existingModels = config.inspect<ModelsSection>(MODELS_SECTION).userValue ?? {};
-        const occupied = req.body.models
-          .map((entry) => `${id}/${entry.model}`)
-          .filter((aliasId) => existingModels[aliasId] !== undefined && existingModels[aliasId].provider !== id);
-        if (occupied.length > 0) {
-          reply.send(
-            errEnvelope(
-              ErrorCode.VALIDATION_FAILED,
-              `model alias key already owned by another provider: ${occupied.join(', ')}`,
-              req.id,
-            ),
-          );
-          return;
-        }
-
-        const provider: ProviderConfig = { type: req.body.type };
-        if (req.body.display_name !== undefined && req.body.display_name !== '') {
-          provider.displayName = req.body.display_name;
-        }
-        const credential = reconcileProviderCredentialUpdate(
-          {},
-          { apiKey: req.body.api_key, apiKeyEnv: req.body.api_key_env },
-          id,
-        );
-        if (!credential.ok) {
-          reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, credential.message, req.id));
-          return;
-        }
-        if (credential.apiKey !== undefined) provider.apiKey = credential.apiKey;
-        if (credential.apiKeyEnv !== undefined) provider.apiKeyEnv = credential.apiKeyEnv;
-        if (req.body.base_url !== undefined) provider.baseUrl = req.body.base_url;
-        if (req.body.default_model !== undefined) {
-          provider.defaultModel = `${id}/${req.body.default_model}`;
-        }
-        await config.set(PROVIDERS_SECTION, { [id]: provider });
-
-        const aliases: Record<string, ModelRecord> = {};
-        for (const entry of req.body.models) {
-          const alias: ModelRecord = {
-            provider: id,
-            model: entry.model,
-            maxContextSize: entry.max_context_size,
-          };
-          if (entry.display_name !== undefined) alias.displayName = entry.display_name;
-          if (entry.capabilities !== undefined) alias.capabilities = [...entry.capabilities];
-          if (entry.protocol !== undefined) alias.protocol = entry.protocol;
-          if (entry.max_output_size !== undefined) alias.maxOutputSize = entry.max_output_size;
-          if (entry.support_efforts !== undefined)
-            alias.supportEfforts = [...entry.support_efforts];
-          if (entry.off_effort !== undefined) alias.offEffort = entry.off_effort;
-          if (entry.adaptive_thinking !== undefined)
-            alias.adaptiveThinking = entry.adaptive_thinking;
-          aliases[`${id}/${entry.model}`] = alias;
-        }
-        await config.set(MODELS_SECTION, aliases);
-
-        const firstModel = req.body.models[0];
-        if (firstModel !== undefined) {
-          await seedDefaultModelWhenUnset(
-            config,
-            provider.defaultModel ?? `${id}/${firstModel.model}`,
-          );
-        }
-
-        const created = await core.accessor.get(IProviderCatalogService).getProvider(id);
-        (reply as unknown as StatusReply).code(201).send(okEnvelope(created, req.id));
-      });
+      await replyCreated(req, reply, () => createProvider(context, req.body));
     },
   );
   app.post(
@@ -362,151 +218,7 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
       operationId: 'replaceProvider',
     },
     async (req, reply) => {
-      const { provider_id } = req.params;
-      await withWritableProvider(core, provider_id, reply, req.id, async ({ config, providers, target }) => {
-        if (target.registry !== undefined) {
-          const error = await replaceRegistryProvider(config, providers, provider_id, target, req.body);
-          if (error !== undefined) {
-            reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, error, req.id));
-            return;
-          }
-          const saved = await core.accessor.get(IProviderCatalogService).getProvider(provider_id);
-          reply.send(okEnvelope({ provider: saved }, req.id));
-          return;
-        }
-
-        const newId = req.body.new_id ?? provider_id;
-        if (newId !== provider_id && providers[newId] !== undefined) {
-          reply.send(
-            errEnvelope(
-              ErrorCode.PROVIDER_ALREADY_EXISTS,
-              `provider ${newId} already exists`,
-              req.id,
-            ),
-          );
-          return;
-        }
-
-        const provider: ProviderConfig = { ...target, type: req.body.type };
-        const credential = reconcileProviderCredentialUpdate(
-          target,
-          { apiKey: req.body.api_key, apiKeyEnv: req.body.api_key_env },
-          provider_id,
-        );
-        if (!credential.ok) {
-          reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, credential.message, req.id));
-          return;
-        }
-        provider.apiKey = credential.apiKey;
-        provider.apiKeyEnv = credential.apiKeyEnv;
-        provider.baseUrl = req.body.base_url;
-        if (req.body.display_name !== undefined) {
-          provider.displayName = req.body.display_name === '' ? undefined : req.body.display_name;
-        }
-
-        const models = config.inspect<ModelsSection>(MODELS_SECTION).userValue ?? {};
-        const ownedByModel = new Map(
-          Object.entries(models)
-            .filter(([, record]) => record.provider === provider_id && record.model !== undefined)
-            .map(([aliasId, record]) => [record.model as string, { aliasId, record }] as const),
-        );
-        const renaming = newId !== provider_id;
-        const aliasIdFor = (model: string): string =>
-          renaming ? `${newId}/${model}` : ownedByModel.get(model)?.aliasId ?? `${newId}/${model}`;
-        provider.defaultModel =
-          req.body.default_model !== undefined ? aliasIdFor(req.body.default_model) : undefined;
-        const nextProviders = Object.fromEntries(
-          Object.entries(providers).map(([key, value]) => [
-            key === provider_id ? newId : key,
-            value,
-          ]),
-        );
-        nextProviders[newId] = provider;
-
-        const newAliasIds = req.body.models.map((entry) => aliasIdFor(entry.model));
-        const newAliasKeys = new Set(newAliasIds);
-        const shared = newAliasIds.filter((aliasId, index) => newAliasIds.indexOf(aliasId) !== index);
-        if (shared.length > 0) {
-          reply.send(
-            errEnvelope(
-              ErrorCode.VALIDATION_FAILED,
-              `model alias key would be used by more than one model: ${[...new Set(shared)].join(', ')}`,
-              req.id,
-            ),
-          );
-          return;
-        }
-        const colliding = Object.entries(models)
-          .filter(([, record]) => record.provider !== provider_id)
-          .map(([aliasId]) => aliasId)
-          .filter((aliasId) => newAliasKeys.has(aliasId));
-        if (colliding.length > 0) {
-          reply.send(
-            errEnvelope(
-              ErrorCode.VALIDATION_FAILED,
-              `model alias key already owned by another provider: ${colliding.join(', ')}`,
-              req.id,
-            ),
-          );
-          return;
-        }
-
-        const nextModels = Object.fromEntries(
-          Object.entries(models).filter(([, record]) => record.provider !== provider_id),
-        );
-        for (const entry of req.body.models) {
-          const previous = ownedByModel.get(entry.model)?.record;
-          let upgrade = previous?.upgrade;
-          if (upgrade !== undefined) {
-            const targetModel = models[upgrade.model]?.model;
-            const target = targetModel === undefined ? undefined : aliasIdFor(targetModel);
-            upgrade =
-              target !== undefined && newAliasKeys.has(target)
-                ? { ...upgrade, model: target }
-                : undefined;
-          }
-          const alias: ModelRecord = {
-            ...previous,
-            provider: newId,
-            model: entry.model,
-            maxContextSize: entry.max_context_size,
-            upgrade,
-          };
-          Object.assign(alias, modelDisplayNameFields(previous, entry.display_name));
-          alias.capabilities =
-            entry.capabilities !== undefined ? [...entry.capabilities] : undefined;
-          alias.protocol = entry.protocol;
-          alias.maxOutputSize = entry.max_output_size !== undefined ? entry.max_output_size : undefined;
-          alias.supportEfforts =
-            entry.support_efforts !== undefined ? [...entry.support_efforts] : undefined;
-          if (entry.off_effort !== undefined) alias.offEffort = entry.off_effort;
-          alias.adaptiveThinking =
-            entry.adaptive_thinking !== undefined ? entry.adaptive_thinking : undefined;
-          nextModels[aliasIdFor(entry.model)] = alias;
-        }
-        const sections: Record<string, unknown> = {
-          [PROVIDERS_SECTION]: nextProviders,
-          [MODELS_SECTION]: nextModels,
-        };
-        if (renaming) {
-          if (config.inspect<string>(DEFAULT_PROVIDER_SECTION).userValue === provider_id) {
-            sections[DEFAULT_PROVIDER_SECTION] = newId;
-          }
-          const defaultModel = config.inspect<string>(DEFAULT_MODEL_SECTION).userValue;
-          const defaultRecord = defaultModel === undefined ? undefined : models[defaultModel];
-          const renamedDefault =
-            defaultRecord?.provider === provider_id && defaultRecord.model !== undefined
-              ? `${newId}/${defaultRecord.model}`
-              : undefined;
-          if (renamedDefault !== undefined && nextModels[renamedDefault] !== undefined) {
-            sections[DEFAULT_MODEL_SECTION] = renamedDefault;
-          }
-        }
-        await config.replaceSections(sections);
-
-        const saved = await core.accessor.get(IProviderCatalogService).getProvider(newId);
-        reply.send(okEnvelope({ provider: saved }, req.id));
-      });
+      await replyWithOperation(req, reply, () => replaceProvider(context, req.params, req.body));
     },
   );
   app.put(
@@ -548,7 +260,7 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
         action,
         id: '',
         actions: providerCollectionActions,
-        extra: { core, req, reply },
+        extra: { context, req, reply },
       });
       if (!handled) {
         reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, `unsupported action: ${raw}`, req.id));
@@ -578,84 +290,18 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
       operationId: 'fetchProviderModels',
     },
     async (req, reply) => {
-      const {
-        type,
-        base_url: baseUrl,
-        provider_id: providerId,
-        headers,
-        timeout_ms: timeoutMs,
-      } = req.body;
-      let apiKey = req.body.api_key;
-      let storedHeaders: Record<string, string> | undefined;
-      if (providerId !== undefined) {
-        const config = await loadConfig(core);
-        const stored = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue?.[providerId];
-        if (stored === undefined) {
-          reply.send(
-            errEnvelope(ErrorCode.PROVIDER_NOT_FOUND, `provider ${providerId} does not exist`, req.id),
-          );
-          return;
-        }
-        if (stored.oauth !== undefined) {
-          reply.send(
-            errEnvelope(
-              ErrorCode.PROVIDER_OAUTH_MANAGED,
-              `provider ${providerId} is managed by OAuth login; use POST /oauth/logout instead`,
-              req.id,
-            ),
-          );
-          return;
-        }
-        storedHeaders = stored.customHeaders;
-        if (nonEmptyString(apiKey) === undefined) {
-          const registry =
-            stored.registry === undefined
-              ? undefined
-              : config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue?.[
-                  stored.registry
-                ];
-          const declared = declaredProviderCredential(stored, providerId, registry);
-          if (declared.kind === 'conflict') {
-            reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, declared.message, req.id));
-            return;
-          }
-          if (declared.kind === 'inline') {
-            apiKey = declared.apiKey;
-          } else if (declared.kind === 'env') {
-            const fromEnv = nonEmptyString(process.env[declared.apiKeyEnv]);
-            if (fromEnv === undefined) {
-              reply.send(
-                okEnvelope(
-                  {
-                    ok: false,
-                    kind: 'auth',
-                    detail: apiKeyEnvMissingMessage(providerId, declared.apiKeyEnv),
-                  },
-                  req.id,
-                ),
-              );
-              return;
+      await replyWithOperation(req, reply, () =>
+        fetchProviderModels(context, req.body, async (request) => {
+          try {
+            return toFetchModelsWire(await fetchCustomProviderModels(request));
+          } catch (error) {
+            if (error instanceof InvalidModelsBaseUrlError) {
+              throw new KapError(ErrorCode.VALIDATION_FAILED, error.message);
             }
-            apiKey = fromEnv;
+            throw error;
           }
-        }
-      }
-      try {
-        const result = await fetchCustomProviderModels({
-          type,
-          baseUrl,
-          ...(apiKey !== undefined ? { apiKey } : {}),
-          headers: { ...storedHeaders, ...headers },
-          ...(timeoutMs !== undefined ? { timeoutMs } : {}),
-        });
-        reply.send(okEnvelope(toFetchModelsWire(result), req.id));
-      } catch (error) {
-        if (error instanceof InvalidModelsBaseUrlError) {
-          reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, error.message, req.id));
-          return;
-        }
-        throw error;
-      }
+        }),
+      );
     },
   );
   app.post(
@@ -679,27 +325,7 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
       operationId: 'refreshProvider',
     },
     async (req, reply) => {
-      try {
-        const { tail } = req.params;
-        const parsed = parseActionSuffix({
-          tail,
-          allowedActions: ['refresh'] as const,
-          resourceLabel: 'provider',
-        });
-        if (parsed.kind !== 'action') {
-          const message =
-            parsed.kind === 'invalid' ? parsed.reason : `unsupported action: ${tail}`;
-          reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, message, req.id));
-          return;
-        }
-        const result = await (await loadDiscovery(core)).refreshProviderModels({
-          providerId: parsed.id,
-        });
-        reply.send(okEnvelope(result, req.id));
-      } catch (error) {
-        if (sendMappedError(reply, req.id, error)) return;
-        throw error;
-      }
+      await replyWithOperation(req, reply, () => refreshProvider(context, req.params));
     },
   );
   app.post(
@@ -723,27 +349,7 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
       tags: ['providers'],
     },
     async (req, reply) => {
-      try {
-        const { provider_id } = req.params;
-        const provider = await (await loadCatalog(core)).getProvider(provider_id);
-        const config = await loadConfig(core);
-        const stored = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue?.[provider_id];
-        const apiKey =
-          stored?.registry === undefined
-            ? stored?.apiKey
-            : config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue?.[
-                stored.registry
-              ]?.apiKey;
-        reply.send(
-          okEnvelope(
-            apiKey !== undefined && apiKey !== '' ? { ...provider, api_key: apiKey } : provider,
-            req.id,
-          ),
-        );
-      } catch (error) {
-        if (sendMappedError(reply, req.id, error)) return;
-        throw error;
-      }
+      await replyWithOperation(req, reply, () => getProvider(context, req.params));
     },
   );
   app.get(
@@ -771,47 +377,7 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
       operationId: 'deleteProvider',
     },
     async (req, reply) => {
-      const { provider_id } = req.params;
-      await withWritableProvider(core, provider_id, reply, req.id, async ({ config, providers, target }) => {
-
-        const models = config.inspect<ModelsSection>(MODELS_SECTION).userValue ?? {};
-        const restProviders = { ...providers };
-        delete restProviders[provider_id];
-        const restModels = Object.fromEntries(
-          Object.entries(models).filter(([, record]) => record.provider !== provider_id),
-        );
-        const registryId = target.registry;
-        const registries =
-          config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue ?? {};
-        const registry = registryId === undefined ? undefined : registries[registryId];
-        if (registryId !== undefined && registry !== undefined) {
-          const nextRegistries = { ...registries };
-          const lastOfRegistry = !Object.values(restProviders).some(
-            (provider) => provider.registry === registryId,
-          );
-          if (lastOfRegistry) {
-            delete nextRegistries[registryId];
-          } else {
-            const excluded = registry.exclude ?? [];
-            nextRegistries[registryId] = {
-              ...registry,
-              exclude: excluded.includes(provider_id) ? excluded : [...excluded, provider_id],
-            };
-          }
-          await config.replaceSections({
-            [PROVIDERS_SECTION]: restProviders,
-            [PROVIDER_REGISTRIES_SECTION]: nextRegistries,
-            [MODELS_SECTION]: restModels,
-          });
-          (reply as unknown as StatusReply).code(204).send();
-          return;
-        }
-        await config.replace(PROVIDERS_SECTION, restProviders);
-        if (Object.keys(restModels).length !== Object.keys(models).length) {
-          await config.replace(MODELS_SECTION, restModels);
-        }
-        (reply as unknown as StatusReply).code(204).send();
-      });
+      await replyNoContent(req, reply, () => deleteProvider(context, req.params));
     },
   );
   app.delete(
@@ -838,41 +404,7 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
       operationId: 'deleteProviderRegistry',
     },
     async (req, reply) => {
-      await enqueueProviderWrite(async () => {
-        const config = await loadConfig(core);
-        const { registry_id } = req.params;
-        const registries =
-          config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue ?? {};
-        if (registries[registry_id] === undefined) {
-          reply.send(
-            errEnvelope(
-              ErrorCode.PROVIDER_NOT_FOUND,
-              `provider registry ${registry_id} does not exist`,
-              req.id,
-            ),
-          );
-          return;
-        }
-        const providers = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue ?? {};
-        const removed = new Set(
-          Object.entries(providers)
-            .filter(([, provider]) => provider.registry === registry_id)
-            .map(([providerId]) => providerId),
-        );
-        const models = config.inspect<ModelsSection>(MODELS_SECTION).userValue ?? {};
-        const nextRegistries = { ...registries };
-        delete nextRegistries[registry_id];
-        await config.replaceSections({
-          [PROVIDERS_SECTION]: Object.fromEntries(
-            Object.entries(providers).filter(([providerId]) => !removed.has(providerId)),
-          ),
-          [PROVIDER_REGISTRIES_SECTION]: nextRegistries,
-          [MODELS_SECTION]: Object.fromEntries(
-            Object.entries(models).filter(([, record]) => !removed.has(record.provider ?? '')),
-          ),
-        });
-        (reply as unknown as StatusReply).code(204).send();
-      });
+      await replyNoContent(req, reply, () => deleteProviderRegistry(context, req.params));
     },
   );
   app.delete(
@@ -893,13 +425,7 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
       operationId: 'listCatalogProviders',
     },
     async (req, reply) => {
-      try {
-        const items = await core.accessor.get(IModelsDevImportService).listModelsDevProviders();
-        reply.send(okEnvelope({ items }, req.id));
-      } catch (error) {
-        if (sendModelsDevImportError(reply, req.id, error)) return;
-        throw error;
-      }
+      await replyWithOperation(req, reply, () => listCatalogProviders(context));
     },
   );
   app.get(
@@ -923,14 +449,7 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
       operationId: 'getCatalogProvider',
     },
     async (req, reply) => {
-      try {
-        const { catalog_id } = req.params;
-        const item = await core.accessor.get(IModelsDevImportService).getModelsDevProvider(catalog_id);
-        reply.send(okEnvelope(item, req.id));
-      } catch (error) {
-        if (sendModelsDevImportError(reply, req.id, error)) return;
-        throw error;
-      }
+      await replyWithOperation(req, reply, () => getCatalogProvider(context, req.params));
     },
   );
   app.get(
@@ -940,119 +459,8 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
   );
 }
 
-function sendMappedError(
-  reply: { send(payload: unknown): unknown },
-  requestId: string,
-  err: unknown,
-): boolean {
-  if (!isError2(err)) return false;
-  if (err.code === 'provider.not_found') {
-    reply.send(errEnvelope(ErrorCode.PROVIDER_NOT_FOUND, err.message, requestId));
-    return true;
-  }
-  if (err.code === 'model.not_found') {
-    reply.send(errEnvelope(ErrorCode.MODEL_NOT_FOUND, err.message, requestId));
-    return true;
-  }
-  return false;
-}
-
-const MODELS_DEV_IMPORT_ERROR_CODES: Record<string, number> = {
-  [ModelsDevImportErrors.codes.CATALOG_UNAVAILABLE]: ErrorCode.CATALOG_UNAVAILABLE,
-  [ModelsDevImportErrors.codes.CATALOG_ENTRY_NOT_FOUND]: ErrorCode.CATALOG_ENTRY_NOT_FOUND,
-  [ModelsDevImportErrors.codes.CATALOG_IMPORT_INVALID]: ErrorCode.CATALOG_IMPORT_INVALID,
-  [ModelsDevImportErrors.codes.REGISTRY_IMPORT_INVALID]: ErrorCode.REGISTRY_IMPORT_INVALID,
-  [ModelsDevImportErrors.codes.PROVIDER_OAUTH_MANAGED]: ErrorCode.PROVIDER_OAUTH_MANAGED,
-};
-
-function sendModelsDevImportError(
-  reply: { send(payload: unknown): unknown },
-  requestId: string,
-  err: unknown,
-): boolean {
-  if (!isError2(err)) return false;
-  const numeric = MODELS_DEV_IMPORT_ERROR_CODES[err.code];
-  if (numeric === undefined) return false;
-  reply.send(errEnvelope(numeric, err.message, requestId));
-  return true;
-}
-
-async function handleImportCatalog(
-  req: { id: string; body: ProviderCollectionActionBody | undefined },
-  reply: { send(payload: unknown): unknown },
-  core: Scope,
-): Promise<void> {
-  try {
-    const body = req.body;
-    if (body?.catalog_id === undefined) {
-      reply.send(
-        errEnvelope(
-          ErrorCode.VALIDATION_FAILED,
-          'catalog_id is required for :import_catalog',
-          req.id,
-        ),
-      );
-      return;
-    }
-
-    const result = await core.accessor.get(IModelsDevImportService).importModelsDevProvider({
-      catalogId: body.catalog_id,
-      id: body.id,
-      displayName: body.display_name,
-      apiKey: body.api_key,
-      baseUrl: body.base_url,
-    });
-    (reply as unknown as StatusReply)
-      .code(201)
-      .send(
-        okEnvelope(
-          { provider: result.provider, models_imported: result.modelsImported },
-          req.id,
-        ),
-      );
-  } catch (error) {
-    if (sendModelsDevImportError(reply, req.id, error)) return;
-    throw error;
-  }
-}
-
-async function handleImportRegistry(
-  req: { id: string; body: ProviderCollectionActionBody | undefined },
-  reply: { send(payload: unknown): unknown },
-  core: Scope,
-): Promise<void> {
-  try {
-    const body = req.body;
-    if (body?.url === undefined) {
-      reply.send(
-        errEnvelope(ErrorCode.VALIDATION_FAILED, 'url is required for :import_registry', req.id),
-      );
-      return;
-    }
-    const result = await core.accessor.get(IModelsDevImportService).importCustomRegistry({
-      url: body.url,
-      apiKey: body.api_key,
-    });
-    (reply as unknown as StatusReply)
-      .code(201)
-      .send(
-        okEnvelope(
-          {
-            providers: result.providers,
-            models_imported: result.modelsImported,
-            credential_env: result.credentialEnv,
-          },
-          req.id,
-        ),
-      );
-  } catch (error) {
-    if (sendModelsDevImportError(reply, req.id, error)) return;
-    throw error;
-  }
-}
-
 type ProviderCollectionActionExtra = {
-  readonly core: Scope;
+  readonly context: KapOperationContext;
   readonly req: {
     readonly id: string;
     readonly body: ProviderCollectionActionBody | undefined;
@@ -1060,38 +468,23 @@ type ProviderCollectionActionExtra = {
   readonly reply: { readonly send: (payload: unknown) => unknown };
 };
 
-type ProviderCollectionActionCtx = ProviderCollectionActionExtra & {
-  readonly id: string;
-  readonly body: unknown;
-};
-
 const providerCollectionActions: ActionTable<
   'refresh_oauth' | 'refresh' | 'import_catalog' | 'import_registry',
   ProviderCollectionActionExtra
 > = {
-  refresh_oauth: { handle: refreshOAuthProvidersAction },
-  refresh: { handle: refreshProvidersAction },
-  import_catalog: { handle: importCatalogProviderAction },
-  import_registry: { handle: importRegistryProviderAction },
+  refresh_oauth: {
+    handle: ({ context, req, reply }) => replyWithOperation(req, reply, () => refreshOAuthProviderModels(context)),
+  },
+  refresh: {
+    handle: ({ context, req, reply }) => replyWithOperation(req, reply, () => refreshAllProviderModels(context)),
+  },
+  import_catalog: {
+    handle: ({ context, req, reply }) => replyCreated(req, reply, () => importCatalogProvider(context, req.body)),
+  },
+  import_registry: {
+    handle: ({ context, req, reply }) => replyCreated(req, reply, () => importProviderRegistry(context, req.body)),
+  },
 };
-
-async function refreshOAuthProvidersAction(ctx: ProviderCollectionActionCtx): Promise<void> {
-  const result = await (await loadOAuth(ctx.core)).refreshOAuthProviderModels();
-  ctx.reply.send(okEnvelope(result, ctx.req.id));
-}
-
-async function refreshProvidersAction(ctx: ProviderCollectionActionCtx): Promise<void> {
-  const result = await (await loadDiscovery(ctx.core)).refreshProviderModels({ scope: 'all' });
-  ctx.reply.send(okEnvelope(result, ctx.req.id));
-}
-
-async function importCatalogProviderAction(ctx: ProviderCollectionActionCtx): Promise<void> {
-  await enqueueProviderWrite(() => handleImportCatalog(ctx.req, ctx.reply, ctx.core));
-}
-
-async function importRegistryProviderAction(ctx: ProviderCollectionActionCtx): Promise<void> {
-  await enqueueProviderWrite(() => handleImportRegistry(ctx.req, ctx.reply, ctx.core));
-}
 
 function toFetchModelsWire(result: FetchProviderModelsResult): FetchProviderModelsResponse {
   if (result.ok) {
@@ -1115,82 +508,4 @@ function toFetchModelsWire(result: FetchProviderModelsResult): FetchProviderMode
     ...(result.status !== undefined ? { status: result.status } : {}),
     ...(result.detail !== undefined ? { detail: result.detail } : {}),
   };
-}
-
-function modelDisplayNameFields(
-  previous: ModelRecord | undefined,
-  displayName: string | undefined,
-): Pick<ModelRecord, 'displayName' | 'overrides'> {
-  if (previous === undefined) return { displayName, overrides: undefined };
-  const overrides = {
-    ...previous.overrides,
-    displayName: displayName === previous.displayName ? undefined : displayName,
-  };
-  return {
-    displayName: displayName === undefined ? undefined : previous.displayName,
-    overrides: Object.values(overrides).some((value) => value !== undefined) ? overrides : undefined,
-  };
-}
-
-async function replaceRegistryProvider(
-  config: IConfigService,
-  providers: ProvidersSection,
-  providerId: string,
-  target: ProviderConfig,
-  body: z.infer<typeof replaceProviderRequestSchema>,
-): Promise<string | undefined> {
-  const registryId = target.registry as string;
-  const registries =
-    config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue ?? {};
-  const registry = registries[registryId];
-  if (registry === undefined) {
-    return `provider ${providerId} references provider registry "${registryId}", which is not configured`;
-  }
-  const models = config.inspect<ModelsSection>(MODELS_SECTION).userValue ?? {};
-  const owned = Object.entries(models).filter(([, record]) => record.provider === providerId);
-  const storedModelIds = owned.map(([, record]) => record.model ?? '').toSorted();
-  const submittedModelIds = body.models.map((entry) => entry.model).toSorted();
-  const registryOwnedField =
-    body.new_id !== undefined && body.new_id !== providerId
-      ? 'new_id'
-      : body.type !== target.type
-        ? 'type'
-        : trimTrailingSlashes(body.base_url) !== trimTrailingSlashes(target.baseUrl)
-          ? 'base_url'
-          : JSON.stringify(storedModelIds) !== JSON.stringify(submittedModelIds)
-            ? 'models'
-            : undefined;
-  if (registryOwnedField !== undefined) {
-    return `provider ${providerId} is managed by provider registry "${registryId}"; ${registryOwnedField} comes from the registry and cannot be changed here`;
-  }
-  const credential = reconcileProviderCredentialUpdate(
-    registry,
-    { apiKey: body.api_key, apiKeyEnv: body.api_key_env },
-    registryId,
-  );
-  if (!credential.ok) return credential.message;
-
-  const provider: ProviderConfig = { ...target };
-  if (body.display_name !== undefined) {
-    provider.displayName = body.display_name === '' ? undefined : body.display_name;
-  }
-  provider.defaultModel =
-    body.default_model === undefined
-      ? undefined
-      : (owned.find(([, record]) => record.model === body.default_model)?.[0] ??
-        `${providerId}/${body.default_model}`);
-  const nextRegistry = { ...registry, apiKey: credential.apiKey, apiKeyEnv: credential.apiKeyEnv };
-  await config.replaceSections({
-    [PROVIDERS_SECTION]: syncProviderRegistryCredential(
-      { ...providers, [providerId]: provider },
-      registryId,
-      nextRegistry,
-    ),
-    [PROVIDER_REGISTRIES_SECTION]: { ...registries, [registryId]: nextRegistry },
-  });
-  return undefined;
-}
-
-function trimTrailingSlashes(value: string | undefined): string | undefined {
-  return value?.replace(/\/+$/, '');
 }
