@@ -52,6 +52,8 @@ import { defineRoute, httpErrorSchema } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
   installPluginRequestSchema,
+  listPluginModesQuerySchema,
+  listPluginModesResponseSchema,
   listPluginsQuerySchema,
   listPluginsResponseSchema,
   pluginActionRequestSchema,
@@ -103,9 +105,12 @@ import {
   registerPluginProviderResponseSchema,
   resolvedPluginSettingsResponseSchema,
   scopedPluginIdParamSchema,
+  sessionPluginModesParamSchema,
+  sessionPluginModesResponseSchema,
   unregisterPluginProviderResponseSchema,
   updatePluginGovernanceRequestSchema,
   updatePluginSettingsRequestSchema,
+  updateSessionPluginModesRequestSchema,
   type PluginCapabilitiesWire,
   type PluginInfoWire,
   type PluginMarketplaceEntryWire,
@@ -756,25 +761,12 @@ export function registerPluginsRoutes(
     customMarketplacesRoute.handler as Parameters<PluginsRouteHost['get']>[2],
   );
 
-  const pluginModeItemWireSchema = z.object({
-    key: z.string(),
-    plugin_id: z.string(),
-    id: z.string(),
-    title: z.string(),
-    description: z.string().optional(),
-    icon: z.string().optional(),
-    slash_command: z.string().optional(),
-    tools: z.array(z.string()).optional(),
-  });
   const listPluginModesRoute = defineRoute(
     {
       method: 'GET',
       path: '/plugins/modes',
-      querystring: z.object({
-        locale: z.string().optional(),
-        workspace_id: z.string().optional(),
-      }),
-      success: { data: z.object({ modes: z.array(pluginModeItemWireSchema) }) },
+      querystring: listPluginModesQuerySchema,
+      success: { data: listPluginModesResponseSchema },
       errors: {},
       description: 'List declarative session modes contributed by enabled plugins',
       tags: ['plugins'],
@@ -794,17 +786,12 @@ export function registerPluginsRoutes(
     listPluginModesRoute.handler as Parameters<PluginsRouteHost['get']>[2],
   );
 
-  const sessionPluginModesParamSchema = z.object({ session_id: z.string().min(1) });
-  const sessionPluginModesDataSchema = z.object({
-    session_id: z.string(),
-    plugin_modes: z.array(z.string()),
-  });
   const getSessionPluginModesRoute = defineRoute(
     {
       method: 'GET',
       path: '/sessions/{session_id}/plugin-modes',
       params: sessionPluginModesParamSchema,
-      success: { data: sessionPluginModesDataSchema },
+      success: { data: sessionPluginModesResponseSchema },
       errors: { [ErrorCode.SESSION_NOT_FOUND]: {} },
       description: 'Read active plugin modes for a session',
       tags: ['plugins'],
@@ -832,8 +819,8 @@ export function registerPluginsRoutes(
       method: 'PUT',
       path: '/sessions/{session_id}/plugin-modes',
       params: sessionPluginModesParamSchema,
-      body: z.object({ plugin_modes: z.array(z.string()) }),
-      success: { data: sessionPluginModesDataSchema },
+      body: updateSessionPluginModesRequestSchema,
+      success: { data: sessionPluginModesResponseSchema },
       errors: { [ErrorCode.SESSION_NOT_FOUND]: {}, [ErrorCode.VALIDATION_FAILED]: {} },
       description: 'Replace active plugin modes for a session',
       tags: ['plugins'],

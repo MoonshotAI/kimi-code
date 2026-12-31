@@ -2,7 +2,12 @@ import { computed } from 'vue';
 import { markPlanPending, markSwarmPending, markTowerPending } from '../../core/lib';
 import type { PersistSessionProfilePatch } from '../client/useModelProviderState';
 import { notifySwarmModeEnabled } from '../lib/modeNotifications';
-import { markPluginDevPending, markPluginModesPending, modeStore } from '../stores/mode';
+import {
+  ackPluginModesPending,
+  markPluginDevPending,
+  markPluginModesPending,
+  modeStore,
+} from '../stores/mode';
 import { sessionsStore } from '../stores/sessions';
 import { useSessionProfile } from './useSessionProfile';
 
@@ -212,16 +217,33 @@ export function createSessionModes({ persistSessionProfile }: SessionModesDeps) 
     const normalized = [...new Set(nextModes.map((item) => item.trim()).filter((item) => item.length > 0))];
     const sid = sessionsStore().activeSessionId;
     if (sid) {
-      const nextMap = { ...modeStore().pluginModesBySession };
-      if (normalized.length === 0) {
-        delete nextMap[sid];
-      } else {
-        nextMap[sid] = normalized;
-      }
-      modeStore().pluginModesBySession = nextMap;
-      modeStore().savePluginModesToStorage();
-      markPluginModesPending(modeStore(), sid);
-      void persistSessionProfile({ pluginModes: normalized }, sid);
+      const prevModes = [...(modeStore().pluginModesBySession[sid] ?? [])];
+      const applySessionModes = (modes: readonly string[]): void => {
+        const nextMap = { ...modeStore().pluginModesBySession };
+        if (modes.length === 0) {
+          delete nextMap[sid];
+        } else {
+          nextMap[sid] = [...modes];
+        }
+        modeStore().pluginModesBySession = nextMap;
+        modeStore().savePluginModesToStorage();
+      };
+      applySessionModes(normalized);
+      const token = markPluginModesPending(modeStore(), sid);
+      const rollbackIfCurrent = (): void => {
+        const pending = modeStore().pendingPluginModesBySession[sid];
+        if (pending !== undefined && pending !== token) return;
+        ackPluginModesPending(modeStore(), sid, token);
+        applySessionModes(prevModes);
+      };
+      void persistSessionProfile({ pluginModes: normalized }, sid).then(
+        (ok) => {
+          if (!ok) rollbackIfCurrent();
+        },
+        () => {
+          rollbackIfCurrent();
+        },
+      );
     } else if (normalized.length > 0) {
       modeStore().draftModes.pluginModes = normalized;
     } else {

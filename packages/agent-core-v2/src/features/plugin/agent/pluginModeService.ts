@@ -11,17 +11,25 @@ import { Emitter, type Event } from '#/_base/event';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IEventService } from '#/app/event/event';
+import { IFlagService } from '#/app/flag/flag';
+import { hashReminderText, isCompactionSummaryOrigin } from '#/features/reminder/hashStateFold';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
-import { qualifyMcpToolName } from '#/mcpCore/tool-naming';
+import { qualifyMcpToolName, sanitizeMcpNamePart } from '#/mcpCore/tool-naming';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { sessionMetadataDataKey } from '#/session/sessionMetadata/sessionMetadataService';
 import { ISessionStateService } from '#/session/state/sessionState';
+import { isMcpToolName } from '#/tool/toolContract';
 
+import { UI_PLUGINS_FLAG_ID } from '../app/flag';
 import { IPluginService } from '../app/plugin';
 import { PluginModesChanged } from '../app/pluginEvents';
-import { normalizePluginId, type EnabledPluginMode } from '../app/types';
+import {
+  disambiguatedPluginToolName,
+  normalizePluginId,
+  type EnabledPluginMode,
+} from '../app/types';
 import { IPluginUiGovernanceService } from '../app/uiGovernance';
 
 export { PluginModesChanged, type PluginModesChangedPayload } from '../app/pluginEvents';
@@ -51,25 +59,79 @@ function sameStringList(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((value, index) => value === b[index]);
 }
 
+const GLOB_CHARS_RE = /[*?[\]{}]/;
+
 function expandModeToolPatterns(mode: EnabledPluginMode): readonly string[] {
   const patterns = new Set<string>();
+  const ownMcpPrefixes = mode.mcpRuntimeServerNames.map(
+    (server) => `mcp__${sanitizeMcpNamePart(server)}__`,
+  );
   for (const rawTool of mode.tools) {
     const trimmed = rawTool.trim();
     if (!trimmed) continue;
-    patterns.add(trimmed);
-    if (!trimmed.startsWith('mcp__')) {
-      patterns.add(`${mode.pluginId}_${trimmed}`);
-      const sepMatch = /^([A-Za-z0-9_.-]+)[:/]([A-Za-z0-9_.:-]+)$/.exec(trimmed);
-      if (sepMatch !== null) {
-        const mapped = mode.mcpServerMap[sepMatch[1]!];
-        if (mapped !== undefined) patterns.add(qualifyMcpToolName(mapped, sepMatch[2]!));
+    if (trimmed.startsWith('mcp__')) {
+      if (ownMcpPrefixes.some((prefix) => trimmed.startsWith(prefix))) {
+        patterns.add(trimmed);
       }
-      for (const server of mode.mcpRuntimeServerNames) {
-        patterns.add(qualifyMcpToolName(server, trimmed));
+      continue;
+    }
+    const sepMatch = /^([A-Za-z0-9_.-]+)[:/]([A-Za-z0-9_.:*-]+)$/.exec(trimmed);
+    if (sepMatch !== null) {
+      const mapped = mode.mcpServerMap[sepMatch[1]!];
+      if (mapped !== undefined) {
+        const subTool = sepMatch[2]!;
+        patterns.add(
+          GLOB_CHARS_RE.test(subTool)
+            ? `mcp__${sanitizeMcpNamePart(mapped)}__${subTool}`
+            : qualifyMcpToolName(mapped, subTool),
+        );
       }
+      continue;
+    }
+    if (!GLOB_CHARS_RE.test(trimmed)) {
+      const disambiguated = disambiguatedPluginToolName(mode.pluginId, trimmed);
+      if (!isMcpToolName(disambiguated)) {
+        patterns.add(disambiguated);
+      }
+    }
+    for (const server of mode.mcpRuntimeServerNames) {
+      patterns.add(
+        GLOB_CHARS_RE.test(trimmed)
+          ? `mcp__${sanitizeMcpNamePart(server)}__${trimmed}`
+          : qualifyMcpToolName(server, trimmed),
+      );
     }
   }
   return [...patterns];
+}
+
+export type PluginModesReminderDisclosure =
+  | {
+      readonly kind: 'active';
+      readonly modeKeys: readonly string[];
+      readonly signature: string;
+    }
+  | {
+      readonly kind: 'exit';
+    };
+
+function isPluginModesReminderDisclosure(value: unknown): value is PluginModesReminderDisclosure {
+  if (typeof value !== 'object' || value === null) return false;
+  const record = value as Record<string, unknown>;
+  if (record['kind'] === 'exit') return true;
+  return (
+    record['kind'] === 'active' &&
+    typeof record['signature'] === 'string' &&
+    Array.isArray(record['modeKeys']) &&
+    record['modeKeys'].every((item) => typeof item === 'string')
+  );
+}
+
+function formatPluginModesExitReminder(modeKeys: readonly string[]): string {
+  const formatted = modeKeys.map((key) => `\`${key}\``).join(', ');
+  return modeKeys.length === 1
+    ? `Plugin mode ${formatted} is now off. Follow standard instructions.`
+    : `Plugin modes ${formatted} are now off. Follow standard instructions.`;
 }
 
 export interface ISessionPluginModeService {
@@ -104,6 +166,8 @@ export class SessionPluginModeService extends Service implements ISessionPluginM
     private readonly governanceRef?: LiveRef<IPluginUiGovernanceService>,
     @ref(IEventService)
     private readonly eventsRef?: LiveRef<IEventService>,
+    @ref(IFlagService)
+    private readonly flagsRef?: LiveRef<IFlagService>,
   ) {
     super();
     if (this.sessionStates.has(sessionMetadataDataKey)) {
@@ -129,10 +193,19 @@ export class SessionPluginModeService extends Service implements ISessionPluginM
         }),
       );
     }
+    const flags = this.flagsRef?.current;
+    if (flags !== undefined && typeof flags.onDidChangeFlags === 'function') {
+      this._register(flags.onDidChangeFlags(() => this.onDidChangeEmitter.fire(this.active)));
+    }
   }
 
   get activeModes(): readonly string[] {
     return this.active;
+  }
+
+  private isUiPluginsEnabled(): boolean {
+    const flags = this.flagsRef?.current;
+    return flags === undefined ? true : flags.enabled(UI_PLUGINS_FLAG_ID);
   }
 
   async ensurePluginsLoaded(): Promise<void> {
@@ -146,11 +219,12 @@ export class SessionPluginModeService extends Service implements ISessionPluginM
   async setActiveModes(modes: readonly string[]): Promise<readonly string[]> {
     await this.restoredPromise?.catch(() => undefined);
     const normalized = normalizePluginModeKeys(modes);
-    const changed = !sameStringList(this.active, normalized);
-    this.active = normalized;
-    if (changed) this.notifyActiveChanged();
     await this.persistToMetadata(normalized);
-    return this.active;
+    if (!sameStringList(this.active, normalized)) {
+      this.active = normalized;
+      this.notifyActiveChanged();
+    }
+    return [...this.active];
   }
 
   private notifyActiveChanged(): void {
@@ -171,20 +245,29 @@ export class SessionPluginModeService extends Service implements ISessionPluginM
   }
 
   enabledWorkspaceModesSync(): readonly EnabledPluginMode[] {
+    if (!this.isUiPluginsEnabled()) return [];
     return this.filterWorkspaceModes(this.plugins.enabledModesSync?.() ?? []);
   }
 
   async enabledWorkspaceModes(): Promise<readonly EnabledPluginMode[]> {
+    if (!this.isUiPluginsEnabled()) return [];
     await this.governanceRef?.current?.warmCache().catch(() => undefined);
+    if (!this.isUiPluginsEnabled()) return [];
     return this.filterWorkspaceModes(
       (await this.plugins.enabledModes?.()) ?? this.plugins.enabledModesSync?.() ?? [],
     );
   }
 
   isRuntimeToolAllowed(pluginId: string, toolName: string, exposedName: string): boolean {
+    if (!this.isUiPluginsEnabled()) return true;
     const targetId = normalizePluginId(pluginId);
+    const disambiguated = disambiguatedPluginToolName(targetId, toolName);
     const claiming = this.enabledWorkspaceModesSync().filter(
-      (m) => m.pluginId === targetId && (m.tools.includes(toolName) || m.tools.includes(exposedName)),
+      (m) =>
+        m.pluginId === targetId &&
+        (m.tools.includes(toolName) ||
+          m.tools.includes(exposedName) ||
+          m.tools.includes(disambiguated)),
     );
     if (claiming.length === 0) return true;
     const activeSet = new Set(this.active);
@@ -192,6 +275,7 @@ export class SessionPluginModeService extends Service implements ISessionPluginM
   }
 
   disabledToolPatterns(): readonly string[] {
+    if (!this.isUiPluginsEnabled()) return [];
     const modes = this.enabledWorkspaceModesSync();
     if (modes.length === 0) return [];
     const activeSet = new Set(this.active);
@@ -223,18 +307,16 @@ export class SessionPluginModeService extends Service implements ISessionPluginM
   }
 
   private async persistToMetadata(modes: readonly string[]): Promise<void> {
-    try {
-      await this.sessionMetadata.ready;
-      const current = await this.sessionMetadata.read();
-      const existing = normalizePluginModeKeys(
-        current.custom?.[PLUGIN_MODES_METADATA_KEY] as readonly unknown[] | undefined,
-      );
-      if (sameStringList(existing, modes)) return;
-      const nextCustom: Record<string, unknown> = { ...current.custom };
-      if (modes.length > 0) nextCustom[PLUGIN_MODES_METADATA_KEY] = [...modes];
-      else delete nextCustom[PLUGIN_MODES_METADATA_KEY];
-      await this.sessionMetadata.update({ custom: nextCustom }, { touchUpdatedAt: false });
-    } catch {}
+    await this.sessionMetadata.ready;
+    const current = await this.sessionMetadata.read();
+    const existing = normalizePluginModeKeys(
+      current.custom?.[PLUGIN_MODES_METADATA_KEY] as readonly unknown[] | undefined,
+    );
+    if (sameStringList(existing, modes)) return;
+    const nextCustom: Record<string, unknown> = { ...current.custom };
+    if (modes.length > 0) nextCustom[PLUGIN_MODES_METADATA_KEY] = [...modes];
+    else delete nextCustom[PLUGIN_MODES_METADATA_KEY];
+    await this.sessionMetadata.update({ custom: nextCustom }, { touchUpdatedAt: false });
   }
 }
 
@@ -265,6 +347,7 @@ export class AgentPluginModeService extends Service implements IAgentPluginModeS
     @ISessionPluginModeService private readonly sessionModes: ISessionPluginModeService,
     @IAgentLoopService loop: IAgentLoopService,
     @IAgentReminderService reminder: IAgentReminderService,
+    @IFlagService private readonly flags: IFlagService,
   ) {
     super();
     this._register(loop.beforeStart('plugin.modes', () => this.sessionModes.ensurePluginsLoaded()));
@@ -275,21 +358,71 @@ export class AgentPluginModeService extends Service implements IAgentPluginModeS
         if (modes.length > 0) this.configured = true;
       }),
     );
-    const reminderSub = reminder.register(PLUGIN_MODES_REMINDER_VARIANT, async () => {
-      await this.sessionModes.ensurePluginsLoaded();
-      const activeKeys = this.sessionModes.activeModes;
-      if (activeKeys.length === 0) return undefined;
-      const availableByKey = new Map(
-        (await this.sessionModes.enabledWorkspaceModes()).map((mode) => [mode.key, mode]),
-      );
-      const sections = activeKeys.flatMap((key) => {
-        const mode = availableByKey.get(key);
-        return mode?.systemReminder
-          ? [`<plugin_mode id="${mode.key}" title="${mode.title}">\n${mode.systemReminder}\n</plugin_mode>`]
-          : [];
-      });
-      return sections.length === 0 ? undefined : ['# Active Plugin Modes', '', ...sections].join('\n\n');
-    });
+    const reminderSub = reminder.register<PluginModesReminderDisclosure>(
+      PLUGIN_MODES_REMINDER_VARIANT,
+      async ({ lastInjectedAt, lastDisclosure }) => {
+        if (!this.flags.enabled(UI_PLUGINS_FLAG_ID)) {
+          return undefined;
+        }
+        await this.sessionModes.ensurePluginsLoaded();
+        const history = typeof loop.messages === 'function' ? loop.messages() : undefined;
+        const compactionIndex = history?.findLastIndex(isCompactionSummaryOrigin) ?? -1;
+        const survivedCompaction =
+          compactionIndex < 0 || (lastInjectedAt !== null && lastInjectedAt > compactionIndex);
+        const prevDisclosure =
+          survivedCompaction && isPluginModesReminderDisclosure(lastDisclosure)
+            ? lastDisclosure
+            : undefined;
+        const activeKeys = this.sessionModes.activeModes;
+        const availableByKey =
+          activeKeys.length > 0
+            ? new Map(
+                (await this.sessionModes.enabledWorkspaceModes()).map((mode) => [mode.key, mode]),
+              )
+            : new Map<string, EnabledPluginMode>();
+        const disclosedModes: EnabledPluginMode[] = [];
+        const sections: string[] = [];
+        for (const key of activeKeys) {
+          const mode = availableByKey.get(key);
+          if (mode?.systemReminder) {
+            disclosedModes.push(mode);
+            sections.push(
+              `<plugin_mode id="${mode.key}" title="${mode.title}">\n${mode.systemReminder}\n</plugin_mode>`,
+            );
+          }
+        }
+        if (sections.length === 0) {
+          if (prevDisclosure?.kind !== 'active') return undefined;
+          return {
+            content: formatPluginModesExitReminder(prevDisclosure.modeKeys),
+            disclosure: { kind: 'exit' },
+          };
+        }
+        const activeBody = ['# Active Plugin Modes', '', ...sections].join('\n\n');
+        const signature = hashReminderText(activeBody);
+        const modeKeys = disclosedModes.map((mode) => mode.key);
+        if (prevDisclosure?.kind === 'active' && prevDisclosure.signature === signature) {
+          return undefined;
+        }
+        const activeSet = new Set(modeKeys);
+        const exitedKeys =
+          prevDisclosure?.kind === 'active'
+            ? prevDisclosure.modeKeys.filter((key) => !activeSet.has(key))
+            : [];
+        const content =
+          exitedKeys.length > 0
+            ? `${activeBody}\n\n${formatPluginModesExitReminder(exitedKeys)}`
+            : activeBody;
+        return {
+          content,
+          disclosure: {
+            kind: 'active',
+            modeKeys,
+            signature,
+          },
+        };
+      },
+    );
     this._register(combinedDisposable(reminderSub));
   }
 

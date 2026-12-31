@@ -27,8 +27,14 @@ import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 import { UI_PLUGINS_FLAG_ID } from './flag';
 import { IPluginService } from './plugin';
 import { ISessionPluginModeService } from '../agent/pluginModeService';
-import { normalizePluginId } from './types';
+import {
+  disambiguatedPluginToolName,
+  normalizePluginId,
+  sanitizePluginToolPrefix,
+} from './types';
 import { IPluginUiGovernanceService } from './uiGovernance';
+
+export { disambiguatedPluginToolName, sanitizePluginToolPrefix };
 
 const PROTECTED_BUILTIN_TOOL_NAMES: ReadonlySet<string> = new Set([
   'Read',
@@ -180,14 +186,6 @@ export interface PluginRuntimeToolEntry {
 
 export interface PluginRuntimeToolsChangedEvent {
   readonly sessionId?: string;
-}
-
-export function sanitizePluginToolPrefix(pluginId: string): string {
-  return normalizePluginId(pluginId).replace(/[^A-Za-z0-9_-]/g, '_');
-}
-
-export function disambiguatedPluginToolName(pluginId: string, rawName: string): string {
-  return `${sanitizePluginToolPrefix(pluginId)}__${rawName}`;
 }
 
 export interface IPluginRuntimeToolService {

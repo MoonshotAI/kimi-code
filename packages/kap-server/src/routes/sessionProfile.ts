@@ -5,6 +5,7 @@ import {
   ISessionContext,
   ISessionMetadata,
   PARENT_SESSION_ID_KEY,
+  PLUGIN_MODES_METADATA_KEY,
   resumeSessionById,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
@@ -20,6 +21,7 @@ const RESERVED_METADATA_KEYS: ReadonlySet<string> = new Set([
   PARENT_SESSION_ID_KEY,
   CHILD_SESSION_KIND_KEY,
   SESSION_WORKTREE_METADATA_KEY,
+  PLUGIN_MODES_METADATA_KEY,
 ]);
 
 export function customSessionMetadata(

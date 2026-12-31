@@ -101,7 +101,7 @@ const {
   handlePromptPredictionSubmit,
 } = usePromptPrediction();
 const { queued } = useQueuedPrompts();
-const { planMode, planArmed, swarmMode, towerMode, goalMode, togglePlanMode, toggleSwarmMode, toggleTowerMode, toggleGoalMode, togglePluginMode } = useSessionModes();
+const { planMode, planArmed, swarmMode, towerMode, goalMode, togglePlanMode, toggleSwarmMode, toggleTowerMode, toggleGoalMode, setPluginMode, togglePluginMode } = useSessionModes();
 const { skills, skillsLoaded } = useActiveSkills();
 const { status } = useConversationStatus();
 const { experimentalFlags } = storeToRefs(configStore());
@@ -1060,6 +1060,7 @@ const { submitComposer, sendWhileRunning, clearAfterDispatch } = useComposerSubm
   noteDefaultRunningSteerTriggered,
   enterMode,
   togglePluginDevMode,
+  enablePluginMode: (modeKey) => setPluginMode(modeKey, true),
   findPluginSlashCommand,
   runPluginSlashCommand,
   pushWarning,

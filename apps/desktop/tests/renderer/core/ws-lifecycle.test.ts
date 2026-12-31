@@ -801,4 +801,29 @@ describe('DaemonEventSocket plugin commands', () => {
     socket.close();
     await expect(hooked).rejects.toThrow('WebSocket closed before the plugin command was answered');
   });
+
+  it('forwards plugin.modes_changed frames to onPluginModesChanged', () => {
+    const socket = new DaemonEventSocket({ wsUrl: WS_URL, handlers: makeHandlers() });
+    const onPluginModesChanged = vi.fn();
+    socket.setPluginBridgeHandlers({
+      onToolCall: () => {},
+      onHookInvoke: () => {},
+      onPluginModesChanged,
+    });
+    socket.connect();
+    const ws = FakeWebSocket.instances[0]!;
+    ws.open();
+
+    ws.emitMessage({
+      type: 'plugin.modes_changed',
+      session_id: 'sess-modes-1',
+      plugin_modes: ['super-agent:orchestrator'],
+    });
+
+    expect(onPluginModesChanged).toHaveBeenCalledExactlyOnceWith({
+      sessionId: 'sess-modes-1',
+      pluginModes: ['super-agent:orchestrator'],
+    });
+    socket.close();
+  });
 });

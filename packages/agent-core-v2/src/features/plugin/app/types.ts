@@ -379,3 +379,11 @@ export const PLUGIN_NAME_REGEX = /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*(?:@[A-Za-
 export function normalizePluginId(name: string): string {
   return name.toLowerCase();
 }
+
+export function sanitizePluginToolPrefix(pluginId: string): string {
+  return normalizePluginId(pluginId).replace(/[^A-Za-z0-9_-]/g, '_');
+}
+
+export function disambiguatedPluginToolName(pluginId: string, rawName: string): string {
+  return `${sanitizePluginToolPrefix(pluginId)}__${rawName}`;
+}

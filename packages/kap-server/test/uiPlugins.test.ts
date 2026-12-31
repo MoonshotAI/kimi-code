@@ -2554,10 +2554,31 @@ describe('KAP Extension v1 (per-plugin HMAC asset tokens, kimi-ui.css, baked hos
       body: JSON.stringify({
         workspace_root: wsRoot,
         title: 'Session B',
-        metadata: { plugin_modes: ['super-modes-plugin:orchestrator'] },
       }),
     });
     const sessionB = ((await resB.json()) as Envelope<{ id: string }>).data;
+    const initBModesRes = await fetch(
+      `${baseUrl}/api/v1/sessions/${encodeURIComponent(sessionB.id)}/plugin-modes`,
+      {
+        method: 'PUT',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({
+          plugin_modes: ['super-modes-plugin:orchestrator'],
+        }),
+      },
+    );
+    expect(initBModesRes.status).toBe(200);
+    const profileUpdateRes = await fetch(
+      `${baseUrl}/api/v1/sessions/${encodeURIComponent(sessionB.id)}/profile`,
+      {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({
+          metadata: { cwd: wsRoot, note: 'preserve-plugin-modes' },
+        }),
+      },
+    );
+    expect(profileUpdateRes.status).toBe(200);
 
     const runtimeTools = server.core.accessor.get(IPluginRuntimeToolService);
     const disp1 = await runtimeTools.registerTool({

@@ -183,6 +183,84 @@ describe('Plugin declarative session modes (manifest, tool gating, and <system-r
     expect(parsed.manifest?.modes).toBeUndefined();
   });
 
+  it('treats inline systemReminder ending with .md/.txt as inline text while rejecting escaping paths, ":" in slashCommand, and command collisions', async () => {
+    const pluginDir = await makeTempDir('kimi-plugin-modes-inline-');
+    await mkdir(path.join(pluginDir, 'commands'), { recursive: true });
+    await writeFile(path.join(pluginDir, 'commands', 'deploy.md'), 'Deploy instructions', 'utf8');
+    await writeFile(
+      path.join(pluginDir, 'kimi.plugin.json'),
+      JSON.stringify({
+        id: 'inline-reminder-plugin',
+        name: 'Inline Reminder Plugin',
+        commands: './commands',
+        modes: [
+          {
+            id: 'writer',
+            title: 'Writer',
+            slashCommand: '/write-doc',
+            systemReminder: 'Remember to summarize findings into README.md',
+          },
+        ],
+      }),
+      'utf8',
+    );
+
+    const validInline = await parseManifest(pluginDir);
+    expect(validInline.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(validInline.manifest?.modes?.[0]?.systemReminder).toBe(
+      'Remember to summarize findings into README.md',
+    );
+
+    for (const badReminder of ['../outside.md', '/etc/hosts', 'C:\\secret.txt']) {
+      await writeFile(
+        path.join(pluginDir, 'kimi.plugin.json'),
+        JSON.stringify({
+          id: 'inline-reminder-plugin',
+          name: 'Inline Reminder Plugin',
+          modes: [{ id: 'bad', title: 'Bad', systemReminder: badReminder }],
+        }),
+        'utf8',
+      );
+      const escaped = await parseManifest(pluginDir);
+      expect(
+        escaped.diagnostics.some(
+          (d) => d.severity === 'error' && d.message.includes('outside the plugin'),
+        ),
+      ).toBe(true);
+    }
+
+    await writeFile(
+      path.join(pluginDir, 'kimi.plugin.json'),
+      JSON.stringify({
+        id: 'inline-reminder-plugin',
+        name: 'Inline Reminder Plugin',
+        modes: [{ id: 'colon', title: 'Colon', slashCommand: 'ns:mode' }],
+      }),
+      'utf8',
+    );
+    const colonParsed = await parseManifest(pluginDir);
+    expect(colonParsed.diagnostics.some((d) => d.severity === 'error' && d.message.includes('Invalid "modes"'))).toBe(
+      true,
+    );
+
+    await writeFile(
+      path.join(pluginDir, 'kimi.plugin.json'),
+      JSON.stringify({
+        id: 'inline-reminder-plugin',
+        name: 'Inline Reminder Plugin',
+        commands: './commands',
+        modes: [{ id: 'clash', title: 'Clash', slashCommand: '/deploy' }],
+      }),
+      'utf8',
+    );
+    const clashParsed = await parseManifest(pluginDir);
+    expect(
+      clashParsed.diagnostics.some(
+        (d) => d.severity === 'error' && d.message.includes('collides with declared plugin command'),
+      ),
+    ).toBe(true);
+  });
+
   it('gates mode-bound runtime tools and plugin MCP tools per session while injecting <system-reminder> only while active', async () => {
     const customMeta: Record<string, unknown> = {};
     const metaChanged = new Emitter<SessionMetadataChangedEvent>();
@@ -190,9 +268,10 @@ describe('Plugin declarative session modes (manifest, tool gating, and <system-r
     const mutateEmitter = new Emitter<PluginMutationSummary>();
     const govChanged = new Emitter<{ pluginId: string; kind: 'governance' | 'settings' | 'install' | 'remove' }>();
 
-    const runtimeServerName = 'plugin-super-agent_board';
+    const runtimeServerName = 'plugin-super-agent:board';
     const gatedMcpToolName = qualifyMcpToolName(runtimeServerName, 'board_dispatch');
     const freeMcpToolName = qualifyMcpToolName(runtimeServerName, 'board_ping');
+    const otherServerMcpToolName = qualifyMcpToolName('otherserver', 'ping');
 
     const enabledModesList: EnabledPluginMode[] = [
       {
@@ -203,7 +282,7 @@ describe('Plugin declarative session modes (manifest, tool gating, and <system-r
         description: '并行调度',
         icon: 'git-branch',
         slashCommand: 'orchestrate',
-        tools: ['super_dispatch_child', 'board_dispatch'],
+        tools: ['Bash', 'Read', 'mcp__*', otherServerMcpToolName, 'super_dispatch_child', 'shared_search', 'board_dispatch'],
         systemReminder: 'Follow orchestrator ledger protocol.',
         mcpServerMap: { board: runtimeServerName },
         mcpRuntimeServerNames: [runtimeServerName],
@@ -211,12 +290,20 @@ describe('Plugin declarative session modes (manifest, tool gating, and <system-r
     ];
 
     const registeredTools = new Map<string, { name: string }>();
-    const activeLoopTools = new Set<string>(['Read', gatedMcpToolName, freeMcpToolName]);
+    const activeLoopTools = new Set<string>(['Bash', 'Read', gatedMcpToolName, freeMcpToolName, otherServerMcpToolName]);
+    const loopMessages: Array<{ role: string; attributes?: Record<string, unknown> }> = [];
     let registeredReminder: ContextInjectionProvider | undefined;
     const statusUpdates: unknown[] = [];
+    let uiPluginsEnabled = true;
+    let failNextMetadataWrite = false;
 
     const ix = new TestInstantiationService();
-    const flagSvc = stubFlag(true);
+    const flagChanged = new Emitter<void>();
+    const flagSvc = {
+      ...stubFlag(true),
+      enabled: (id: string) => (id === 'ui_plugins' ? uiPluginsEnabled : true),
+      onDidChangeFlags: flagChanged.event,
+    } as unknown as IFlagService;
     ix.set(IFlagService, flagSvc);
     ix.set(IConfigService, new StubConfigService({}));
     ix.set(IManagedPolicyService, { _serviceBrand: undefined, policy: {} } as unknown as IManagedPolicyService);
@@ -227,11 +314,12 @@ describe('Plugin declarative session modes (manifest, tool gating, and <system-r
       onDidMutate: mutateEmitter.event,
       enabledModes: async () => enabledModesList,
       enabledModesSync: () => enabledModesList,
-      getPluginInfo: async () => ({
-        id: 'super-agent',
+      getPluginInfo: async ({ id }: { id: string }) => ({
+        id,
         enabled: true,
         state: 'ok',
         hasErrors: false,
+        manifest: { ui: { permissions: { scopes: ['tools:register'] } } },
         ui: { permissions: { scopes: ['tools:register'] } },
       }),
       listPlugins: async () => [
@@ -292,6 +380,10 @@ describe('Plugin declarative session modes (manifest, tool gating, and <system-r
       onDidChangeMetadata: metaChanged.event,
       read: async () => ({ custom: { ...customMeta } }),
       update: async (patch: { custom?: Record<string, unknown> }) => {
+        if (failNextMetadataWrite) {
+          failNextMetadataWrite = false;
+          throw new Error('disk write failed');
+        }
         for (const k of Object.keys(customMeta)) delete customMeta[k];
         Object.assign(customMeta, patch.custom ?? {});
         metaChanged.fire({ changed: ['custom'] });
@@ -312,6 +404,7 @@ describe('Plugin declarative session modes (manifest, tool gating, and <system-r
       pluginService,
       { current: governance, onDidChange: Event.None as Event<void> },
       { current: eventService, onDidChange: Event.None as Event<void> },
+      { current: flagSvc, onDidChange: Event.None as Event<void> },
     );
     ix.set(ISessionPluginModeService, sessionPluginModes);
 
@@ -326,8 +419,11 @@ describe('Plugin declarative session modes (manifest, tool gating, and <system-r
       isReserved: () => false,
       listReferences: () => [
         ...[...registeredTools.keys()].map((name) => ({ name, source: 'user' as const })),
+        { name: 'Bash', source: 'builtin' as const },
+        { name: 'Read', source: 'builtin' as const },
         { name: gatedMcpToolName, source: 'mcp' as const },
         { name: freeMcpToolName, source: 'mcp' as const },
+        { name: otherServerMcpToolName, source: 'mcp' as const },
       ],
       register: (tool: { name: string }) => {
         registeredTools.set(tool.name, tool);
@@ -344,6 +440,7 @@ describe('Plugin declarative session modes (manifest, tool gating, and <system-r
         activeToolNames: [...activeLoopTools, 'mcp__*'],
         disallowedTools: [],
       }),
+      messages: () => loopMessages as never,
       addActiveTool: (name: string) => {
         activeLoopTools.add(name);
       },
@@ -395,6 +492,22 @@ describe('Plugin declarative session modes (manifest, tool gating, and <system-r
       parameters: { type: 'object', properties: {} },
       execute: async () => ({ output: 'helped' }),
     });
+    await runtimeToolService.registerTool({
+      connectionId: 'conn-1',
+      pluginId: 'super-agent',
+      name: 'shared_search',
+      description: 'Mode-gated search',
+      parameters: { type: 'object', properties: {} },
+      execute: async () => ({ output: 'super-search' }),
+    });
+    await runtimeToolService.registerTool({
+      connectionId: 'conn-2',
+      pluginId: 'other-plugin',
+      name: 'shared_search',
+      description: 'Other plugin search',
+      parameters: { type: 'object', properties: {} },
+      execute: async () => ({ output: 'other-search' }),
+    });
 
     const modeLiveRef = {
       current: sessionPluginModes as ISessionPluginModeService,
@@ -425,46 +538,100 @@ describe('Plugin declarative session modes (manifest, tool gating, and <system-r
     );
 
     try {
-      const evalReminder = async () =>
-        registeredReminder!({
-          injectedPositions: [],
-          lastInjectedAt: null,
+      const stepReminder = async (isNewTurn: boolean): Promise<string | undefined> => {
+        const positions = loopMessages.flatMap((msg, idx) =>
+          (msg.attributes?.['origin'] as { variant?: string } | undefined)?.variant === 'plugin_modes'
+            ? [idx]
+            : [],
+        );
+        const lastInjectedAt = positions.at(-1) ?? null;
+        const lastDisclosure =
+          lastInjectedAt === null
+            ? undefined
+            : (loopMessages[lastInjectedAt]?.attributes?.['origin'] as { disclosure?: unknown } | undefined)
+                ?.disclosure;
+        const res = await registeredReminder!({
+          injectedPositions: positions,
+          lastInjectedAt,
           lastInjection: undefined,
-          lastDisclosure: undefined,
-          isNewTurn: true,
+          lastDisclosure,
+          isNewTurn,
         });
+        if (res === undefined) return undefined;
+        const result = typeof res === 'string' ? { content: res } : (res as { content: string; disclosure?: unknown });
+        loopMessages.push({
+          role: 'user',
+          attributes: { origin: { kind: 'injection', variant: 'plugin_modes', disclosure: result.disclosure } },
+        });
+        return result.content;
+      };
 
+      expect(toolPolicy.isToolActive('Bash', 'builtin')).toBe(true);
+      expect(toolPolicy.isToolActive('Read', 'builtin')).toBe(true);
+      expect(toolPolicy.isToolActive(otherServerMcpToolName, 'mcp')).toBe(true);
       expect(registeredTools.has('super_dispatch_child')).toBe(false);
+      expect(registeredTools.has('super-agent__shared_search')).toBe(false);
+      expect(registeredTools.has('other-plugin__shared_search')).toBe(true);
+      expect(toolPolicy.isToolActive('other-plugin__shared_search', 'user')).toBe(true);
       expect(registeredTools.has('super_global_helper')).toBe(true);
       expect(toolPolicy.isToolDenied(gatedMcpToolName, 'mcp')).toBe(true);
       expect(toolPolicy.isToolActive(gatedMcpToolName, 'mcp')).toBe(false);
       expect(toolPolicy.isToolActive(freeMcpToolName, 'mcp')).toBe(true);
-      expect(await evalReminder()).toBeUndefined();
+      expect(await stepReminder(true)).toBeUndefined();
+
+      failNextMetadataWrite = true;
+      await expect(agentModeService.setActiveModes(['super-agent:orchestrator'])).rejects.toThrow(
+        'disk write failed',
+      );
+      expect(agentModeService.activeModes).toEqual([]);
+      expect(statusUpdates).toHaveLength(0);
 
       await agentModeService.setActiveModes(['super-agent:orchestrator']);
       expect(agentModeService.activeModes).toEqual(['super-agent:orchestrator']);
       expect(customMeta[PLUGIN_MODES_METADATA_KEY]).toEqual(['super-agent:orchestrator']);
       expect(registeredTools.has('super_dispatch_child')).toBe(true);
+      expect(registeredTools.has('super-agent__shared_search')).toBe(true);
       expect(activeLoopTools.has('super_dispatch_child')).toBe(true);
       expect(toolPolicy.isToolDenied(gatedMcpToolName, 'mcp')).toBe(false);
       expect(toolPolicy.isToolActive(gatedMcpToolName, 'mcp')).toBe(true);
 
-      const turn1Reminder = await evalReminder();
-      expect(turn1Reminder).toContain('<plugin_mode id="super-agent:orchestrator" title="编排模式">');
-      expect(turn1Reminder).toContain('Follow orchestrator ledger protocol.');
-      const turn2Reminder = await evalReminder();
-      expect(turn2Reminder).toContain('Follow orchestrator ledger protocol.');
+      const turn1Step1 = await stepReminder(true);
+      expect(turn1Step1).toContain('<plugin_mode id="super-agent:orchestrator" title="编排模式">');
+      expect(turn1Step1).toContain('Follow orchestrator ledger protocol.');
+      expect(await stepReminder(false)).toBeUndefined();
+      expect(await stepReminder(false)).toBeUndefined();
+      expect(await stepReminder(true)).toBeUndefined();
       expect(statusUpdates.length).toBeGreaterThan(0);
+
+      loopMessages.push({
+        role: 'user',
+        attributes: { origin: { kind: 'compaction_summary' } },
+      });
+      const afterCompaction = await stepReminder(true);
+      expect(afterCompaction).toContain('Follow orchestrator ledger protocol.');
+      expect(await stepReminder(false)).toBeUndefined();
 
       await agentModeService.setActiveModes([]);
       expect(agentModeService.activeModes).toEqual([]);
       expect(customMeta[PLUGIN_MODES_METADATA_KEY]).toBeUndefined();
       expect(registeredTools.has('super_dispatch_child')).toBe(false);
       expect(activeLoopTools.has('super_dispatch_child')).toBe(false);
+      expect(registeredTools.has('other-plugin__shared_search')).toBe(true);
       expect(registeredTools.has('super_global_helper')).toBe(true);
       expect(toolPolicy.isToolDenied(gatedMcpToolName, 'mcp')).toBe(true);
       expect(toolPolicy.isToolActive(gatedMcpToolName, 'mcp')).toBe(false);
-      expect(await evalReminder()).toBeUndefined();
+      const exitReminder = await stepReminder(true);
+      expect(exitReminder).toContain('super-agent:orchestrator');
+      expect(exitReminder).toContain('now off');
+      expect(await stepReminder(false)).toBeUndefined();
+      expect(await stepReminder(true)).toBeUndefined();
+
+      uiPluginsEnabled = false;
+      flagChanged.fire();
+      expect(toolPolicy.isToolDenied(gatedMcpToolName, 'mcp')).toBe(false);
+      expect(toolPolicy.isToolActive(gatedMcpToolName, 'mcp')).toBe(true);
+      await agentModeService.setActiveModes(['super-agent:orchestrator']);
+      expect(await stepReminder(true)).toBeUndefined();
     } finally {
       toolPolicy.dispose();
       agentModeService.dispose();

@@ -376,7 +376,7 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
       : undefined;
   const icon = topLevelIcon ?? interfaceIconUrl;
   const inlineSelectionActionLocales: Record<string, Record<string, string>> = {};
-  const parsedModes = await readModesField(pluginRoot, raw['modes'], diagnostics);
+  const parsedModes = await readModesField(pluginRoot, raw['modes'], diagnostics, commands);
   const ui = await readExtensionManifest({
     pluginRoot,
     raw,
@@ -717,17 +717,30 @@ async function readModeSystemReminder(
 ): Promise<{ readonly ok: true; readonly value: string | undefined } | { readonly ok: false }> {
   const trimmed = rawReminder?.trim() ?? '';
   if (!trimmed) return { ok: true, value: undefined };
-  const isPath =
-    trimmed.startsWith('./') || trimmed.startsWith('../') || trimmed.startsWith('..\\') ||
-    path.isAbsolute(trimmed) || (!trimmed.includes('\n') && /\.(?:md|txt)$/i.test(trimmed));
-  if (!isPath) {
+  if (
+    trimmed === '..' ||
+    trimmed.startsWith('../') ||
+    trimmed.startsWith('..\\') ||
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('\\') ||
+    /^[A-Za-z]:[\\/]/.test(trimmed) ||
+    path.isAbsolute(trimmed)
+  ) {
+    diagnostics.push({
+      severity: 'error',
+      message: `"${field}" path resolves outside the plugin (${trimmed})`,
+    });
+    return { ok: false };
+  }
+  const isExplicitRelativePath = trimmed.startsWith('./') || trimmed.startsWith('.\\');
+  if (!isExplicitRelativePath) {
     if (Buffer.byteLength(trimmed, 'utf8') > PLUGIN_SYSTEM_PROMPT_MAX_BYTES) {
       diagnostics.push({ severity: 'error', message: `"${field}" exceeds ${PLUGIN_SYSTEM_PROMPT_MAX_BYTES / 1024} KB limit` });
       return { ok: false };
     }
     return { ok: true, value: trimmed };
   }
-  const relativePath = trimmed.startsWith('./') ? trimmed : `./${trimmed}`;
+  const relativePath = trimmed.startsWith('.\\') ? `./${trimmed.slice(2)}` : trimmed;
   const verified = await resolveVerifiedPluginFile({
     pluginRoot, field, relativePath, displayValue: trimmed, diagnostics, severity: 'error',
   });
@@ -748,6 +761,7 @@ async function readModesField(
   pluginRoot: string,
   rawModes: unknown,
   diagnostics: PluginDiagnostic[],
+  commands?: readonly PluginCommandEntry[],
 ): Promise<{ readonly ok: true; readonly resolvedModes?: readonly PluginContributedMode[]; readonly uiModes?: readonly PluginContributedMode[] } | { readonly ok: false }> {
   if (rawModes === undefined) return { ok: true };
   const parsed = z.array(PluginContributedModeSchema).safeParse(rawModes);
@@ -756,6 +770,7 @@ async function readModesField(
     return { ok: false };
   }
   if (!validateUniqueIds('modes', parsed.data, diagnostics)) return { ok: false };
+  const commandNames = new Set((commands ?? []).map((cmd) => cmd.name.toLowerCase()));
   const seenSlash = new Set<string>();
   const resolvedModes: PluginContributedMode[] = [];
   const uiModes: PluginContributedMode[] = [];
@@ -764,6 +779,13 @@ async function readModesField(
       const lower = mode.slashCommand.toLowerCase();
       if (seenSlash.has(lower)) {
         diagnostics.push({ severity: 'error', message: `Duplicate "modes" slashCommand "${mode.slashCommand}"` });
+        return { ok: false };
+      }
+      if (commandNames.has(lower)) {
+        diagnostics.push({
+          severity: 'error',
+          message: `Mode "${mode.id}" slashCommand "${mode.slashCommand}" collides with declared plugin command "${mode.slashCommand}"`,
+        });
         return { ok: false };
       }
       seenSlash.add(lower);

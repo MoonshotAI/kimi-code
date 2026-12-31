@@ -626,7 +626,7 @@ const slashCommandNameSchema = z
   .string()
   .trim()
   .transform((val) => (val.startsWith('/') ? val.slice(1).trim() : val))
-  .pipe(z.string().min(1).max(64).regex(/^[A-Za-z0-9_.:-]+$/));
+  .pipe(z.string().min(1).max(64).regex(/^[A-Za-z0-9_.-]+$/));
 
 export const PluginContributedModeSchema = z.object({
   id: contributionIdSchema,

@@ -859,6 +859,7 @@ const pluginBrowserAudioStates = reactive<Record<string, PluginBrowserAudioConse
 let browserAudioStatesHydrated = false;
 const globalWatchedSessionRefs = new Map<string, number>();
 const globalWatchedSessionVersion = ref(0);
+const syncedPluginModesSessions = new Set<string>();
 
 function ensureBrowserAudioStatesHydrated(): void {
   if (browserAudioStatesHydrated) return;
@@ -1580,6 +1581,7 @@ function fingerprintFor(summary: AppPluginSummary): string {
     ]),
     (ui?.selectionActions ?? []).map((a) => [a.id, a.icon ?? '']),
     (ui?.marketplaces ?? []).map((m) => [m.id, m.title, m.url, m.page ?? '']),
+    (ui?.modes ?? []).map((m) => [m.id, m.icon ?? '', m.slashCommand ?? '', m.tools ?? []]),
   ]);
 }
 
@@ -4664,11 +4666,21 @@ async function handleRpcRequest(
         useSessionModes().setPluginMode(modeKey, active);
         return { modeKey, active, pluginModes: [...useSessionModes().pluginModes.value] };
       }
-      const existing = modeStore().pluginModesBySession[explicitSessionId] ?? [];
+      let existing: readonly string[];
+      if (
+        !syncedPluginModesSessions.has(explicitSessionId) &&
+        typeof api.getSessionPluginModes === 'function'
+      ) {
+        existing = await api.getSessionPluginModes(explicitSessionId);
+        syncedPluginModesSessions.add(explicitSessionId);
+      } else {
+        existing = modeStore().pluginModesBySession[explicitSessionId] ?? [];
+      }
       const nextModes = active
         ? [...new Set([...existing, modeKey])]
         : existing.filter((item) => item !== modeKey);
       await api.updateSession(explicitSessionId, { pluginModes: nextModes });
+      syncedPluginModesSessions.add(explicitSessionId);
       foldDaemonPluginModes(modeStore(), explicitSessionId, nextModes);
       modeStore().savePluginModesToStorage();
       return { modeKey, active, pluginModes: nextModes };
@@ -5125,12 +5137,24 @@ async function handleRpcRequest(
       if (!cleanName || /\s/.test(cleanName)) {
         throw new Error('commands.register requires a single-token command name');
       }
+      if (cleanName.includes(':')) {
+        throw new Error('commands.register command name must not contain ":"');
+      }
       if (RESERVED_BUILTIN_SLASH_COMMANDS.has(cleanName.toLowerCase())) {
         const message = `Slash command "/${cleanName}" is a reserved built-in command and cannot be overridden`;
         recordPluginDiagnostic(pluginId, 'permission-denied', message, method);
         const err = new Error(message);
         (err as Error & { code?: string }).code = 'RESERVED_COMMAND';
         throw err;
+      }
+      if (
+        (instance.manifest.modes ?? []).some(
+          (m) => m.slashCommand?.toLowerCase() === cleanName.toLowerCase(),
+        )
+      ) {
+        throw new Error(
+          `Slash command "/${cleanName}" collides with declared mode slashCommand in plugin "${pluginId}"`,
+        );
       }
       const description = typeof params['description'] === 'string' ? params['description'] : '';
       instance.commands.set(cleanName, {
@@ -6509,6 +6533,16 @@ function applySummaryPresentation(
   if ((instance.manifest.selectionActions ?? []).some((a, i) => a.title !== nextUi.selectionActions?.[i]?.title)) {
     changed = true;
   }
+  if (
+    (instance.manifest.modes ?? []).length !== (nextUi.modes ?? []).length ||
+    (instance.manifest.modes ?? []).some(
+      (m, i) =>
+        m.title !== nextUi.modes?.[i]?.title ||
+        m.description !== nextUi.modes?.[i]?.description,
+    )
+  ) {
+    changed = true;
+  }
   instance.manifest = nextUi;
   if (summary.interfaceLocales !== undefined) {
     instance.interfaceLocales = summary.interfaceLocales;
@@ -6686,8 +6720,25 @@ function ensureWsBridgeAttached(): void {
     onHookInvoke: (frame) => {
       void handleWsHookInvoke(frame);
     },
+    onPluginModesChanged: (frame) => {
+      if (!isUiPluginHostEnabled()) return;
+      syncedPluginModesSessions.add(frame.sessionId);
+      foldDaemonPluginModes(modeStore(), frame.sessionId, frame.pluginModes);
+      modeStore().savePluginModesToStorage();
+    },
     onReconnected: () => {
       void reRegisterAllWsExtensions();
+      const activeSid = sessionsStore().activeSessionId;
+      if (activeSid && isUiPluginHostEnabled()) {
+        void getClientApi()
+          .getSessionPluginModes?.(activeSid)
+          ?.then((modes) => {
+            syncedPluginModesSessions.add(activeSid);
+            foldDaemonPluginModes(modeStore(), activeSid, modes);
+            modeStore().savePluginModesToStorage();
+          })
+          .catch(() => {});
+      }
     },
     onPluginsChanged: () => {
       if (!isUiPluginHostEnabled()) return;
@@ -7714,6 +7765,7 @@ export function startUiPluginHost(options?: {
         void getClientApi()
           .getSessionPluginModes?.(sid)
           ?.then((modes) => {
+            syncedPluginModesSessions.add(sid);
             foldDaemonPluginModes(modeStore(), sid, modes);
             modeStore().savePluginModesToStorage();
           })
@@ -7854,6 +7906,7 @@ export function stopUiPluginHost(): void {
   }
   globalWatchedSessionRefs.clear();
   globalWatchedSessionVersion.value += 1;
+  syncedPluginModesSessions.clear();
   pluginStreamStates.clear();
   seenConversationFrames = new WeakMap<object, Set<string>>();
   pluginLiveTurnsBySession.clear();
@@ -8152,7 +8205,6 @@ const pluginSlashCommands: ComputedRef<SlashCommand[]> = computed(() => {
       pluginId: mode.pluginId,
       pluginDisplayName: mode.pluginDisplayName,
       description: mode.description ?? mode.title,
-      noArgs: true,
       pluginIcon: mode.pluginIcon,
       ...(mode.pluginIconDataUri !== undefined
         ? { pluginIconDataUri: mode.pluginIconDataUri }

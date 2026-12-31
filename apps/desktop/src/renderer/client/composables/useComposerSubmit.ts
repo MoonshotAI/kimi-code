@@ -1,7 +1,14 @@
 import type { Ref } from 'vue';
 import { skillCommandArgs } from '../../core/lib';
 import type { AttachmentEntry } from '../../editor/features/attachment';
-import { composerSnapshotDocument, docToText, parseAttachmentLinks, type ComposerDocumentSnapshot } from '../../editor/model';
+import {
+  composerSnapshotDocument,
+  docToText,
+  parseAttachmentLinks,
+  removeAttachmentLinks,
+  stripAttachmentLinks,
+  type ComposerDocumentSnapshot,
+} from '../../editor/model';
 import type { ComposerEditorApi } from '../../editor/runtime';
 import type { PromptAttachment } from '../client/types';
 import {
@@ -11,6 +18,7 @@ import {
   type ComposerDispatchResetEffects,
   type SubmitDecision,
 } from '../lib';
+import { commandPromptContent } from '../lib/commandPrompt';
 import type { useComposerAttachments } from './useComposerAttachments';
 import type { useSubmitDecision } from './useSubmitDecision';
 import type { CommandPayload } from './useComposerCommands';
@@ -61,6 +69,7 @@ export interface ComposerSubmitDeps extends AttachmentParts, DecisionParts {
   noteDefaultRunningSteerTriggered: () => void;
   enterMode: (mode: Extract<SubmitDecision, { kind: 'mode' }>['mode']) => void;
   togglePluginDevMode: () => void;
+  enablePluginMode?: (modeKey: string) => void;
   findPluginSlashCommand: (command: string) => unknown;
   runPluginSlashCommand: (command: string) => Promise<unknown>;
   pushWarning: (warning: { severity: 'warning'; title: string }) => void;
@@ -117,6 +126,7 @@ export function useComposerSubmit({
   noteDefaultRunningSteerTriggered,
   enterMode,
   togglePluginDevMode,
+  enablePluginMode,
   findPluginSlashCommand,
   runPluginSlashCommand,
   pushWarning,
@@ -188,17 +198,73 @@ export function useComposerSubmit({
     dispatch.command({ cmd: decision.cmd, attachments: [], restoreText: decision.restoreText, restoreEntries, snapshot, editText: decision.editText });
   }
 
+  interface PluginSlashModePrompt {
+    readonly modeKey: string;
+    readonly cmdToken: string;
+    readonly fullTrimmed: string;
+    readonly remainderText: string;
+  }
+
+  function matchPluginSlashModeWithArgs(raw: string): PluginSlashModePrompt | null {
+    const fullTrimmed = raw.trim();
+    const matched = findPluginSlashCommand(fullTrimmed) as { readonly modeKey?: unknown } | undefined;
+    if (matched === undefined || typeof matched.modeKey !== 'string') return null;
+    const tokenMatch = /^(\/\S+)(?:\s+([\s\S]*))?$/.exec(fullTrimmed);
+    if (!tokenMatch) return null;
+    const remainderText = (tokenMatch[2] ?? '').trim();
+    if (removeAttachmentLinks(remainderText).trim() === '') return null;
+    return {
+      modeKey: matched.modeKey,
+      cmdToken: tokenMatch[1]!,
+      fullTrimmed,
+      remainderText,
+    };
+  }
+
+  function sliceModePromptSnapshot(
+    fullTrimmed: string,
+    rawSnapshot: ComposerDocumentSnapshot | undefined,
+  ): ComposerDocumentSnapshot | undefined {
+    if (rawSnapshot === undefined) return undefined;
+    try {
+      return commandPromptContent(fullTrimmed, [], rawSnapshot).snapshot;
+    } catch {
+      return undefined;
+    }
+  }
+
+  function activateModeForPrompt(modePrompt: PluginSlashModePrompt): void {
+    if (enablePluginMode !== undefined) {
+      enablePluginMode(modePrompt.modeKey);
+      return;
+    }
+    void runPluginSlashCommand(modePrompt.cmdToken).catch((error: unknown) => {
+      pushWarning({
+        severity: 'warning',
+        title: error instanceof Error ? error.message : String(error),
+      });
+    });
+  }
+
   function runInstantPluginCommand(): boolean {
     if (isSideChat()) return false;
     const trimmed = text.value.trim();
-    if (findPluginSlashCommand(trimmed) === undefined) return false;
+    if (matchPluginSlashModeWithArgs(trimmed) !== null) return false;
+    const bareCmd = removeAttachmentLinks(trimmed).trim();
+    const cmdToRun =
+      findPluginSlashCommand(trimmed) !== undefined
+        ? trimmed
+        : bareCmd && findPluginSlashCommand(bareCmd) !== undefined
+          ? bareCmd
+          : undefined;
+    if (cmdToRun === undefined) return false;
     const snapshot = editor()?.getSnapshot();
-    pushHistory(trimmed, snapshot);
+    pushHistory(cmdToRun, snapshot);
     forgetEntriesForHistory();
     const restorePills = preserveAttachmentPills();
     resetAfterDispatch(preserveDispatchPolicy);
     restorePills();
-    void runPluginSlashCommand(trimmed).catch((error: unknown) => {
+    void runPluginSlashCommand(cmdToRun).catch((error: unknown) => {
       pushWarning({
         severity: 'warning',
         title: error instanceof Error ? error.message : String(error),
@@ -211,7 +277,8 @@ export function useComposerSubmit({
     if (blocked?.()) return;
     if (runInstantPluginCommand()) return;
     if (sending()) return;
-    const decision = currentSubmitDecision();
+    const modePrompt = !isSideChat() ? matchPluginSlashModeWithArgs(text.value) : null;
+    const decision = currentSubmitDecision(modePrompt?.remainderText);
     const isCompact = decision.kind === 'builtin-command' && (decision.cmd === '/compact' || decision.cmd.startsWith('/compact '));
     const isPluginDevToggle = decision.kind === 'builtin-command' && decision.cmd === '/plugin-dev';
     if (decision.kind === 'noop') return;
@@ -233,14 +300,20 @@ export function useComposerSubmit({
           ? invalidCommandMessage(decision.cmd)
           : decision.kind === 'unresolved-skill-command'
             ? unknownSkillMessage(decision.cmd.split(' ', 1)[0]!)
-            : needsIdleMessage(text.value.trim().split(/\s/, 1)[0]!),
+            : needsIdleMessage((modePrompt?.remainderText ?? text.value).trim().split(/\s/, 1)[0]!),
       });
       return;
     }
     if (isBlockedByProjectTrust(decision) || !passSubmitGate()) return;
-    const snapshot = editor()?.getSnapshot();
+    if (modePrompt !== null) activateModeForPrompt(modePrompt);
+    const rawSnapshot = editor()?.getSnapshot();
+    const snapshot =
+      modePrompt !== null ? sliceModePromptSnapshot(modePrompt.fullTrimmed, rawSnapshot) : rawSnapshot;
     const restoreEntries = snapshotAttachmentEntries(activeEntries.value);
-    pushHistory(decision.historyText, snapshot);
+    pushHistory(
+      modePrompt !== null ? stripAttachmentLinks(modePrompt.fullTrimmed) : decision.historyText,
+      rawSnapshot,
+    );
     forgetEntriesForHistory();
     if (!deferReset() || decision.kind === 'prompt-command') clearAfterDispatch();
     if (decision.kind === 'builtin-command') {
@@ -272,17 +345,24 @@ export function useComposerSubmit({
   function submitComposer(): void {
     if (blocked?.()) return;
     if (runInstantPluginCommand()) return;
-    const decision = currentSubmitDecision();
+    const modePrompt = !isSideChat() ? matchPluginSlashModeWithArgs(text.value) : null;
+    const decision = currentSubmitDecision(modePrompt?.remainderText);
     if (decision.kind === 'noop' || isBlockedByProjectTrust(decision)) return;
     if (decision.kind === 'invalid-command') {
       pushWarning({ severity: 'warning', title: invalidCommandMessage(decision.cmd) });
       return;
     }
     if (isSessionBoundSubmit(decision) && !passSubmitGate()) return;
-    if (!isSideChat()) notePredictionSubmit(text.value);
-    const snapshot = editor()?.getSnapshot();
+    if (modePrompt !== null) activateModeForPrompt(modePrompt);
+    if (!isSideChat()) notePredictionSubmit(modePrompt?.remainderText ?? text.value);
+    const rawSnapshot = editor()?.getSnapshot();
+    const snapshot =
+      modePrompt !== null ? sliceModePromptSnapshot(modePrompt.fullTrimmed, rawSnapshot) : rawSnapshot;
     const restoreEntries = snapshotAttachmentEntries(activeEntries.value);
-    pushHistory(decision.historyText, snapshot);
+    pushHistory(
+      modePrompt !== null ? stripAttachmentLinks(modePrompt.fullTrimmed) : decision.historyText,
+      rawSnapshot,
+    );
     forgetEntriesForHistory();
 
     switch (decision.kind) {
