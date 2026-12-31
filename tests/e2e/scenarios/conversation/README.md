@@ -27,6 +27,7 @@
 | `older-session-keeps-the-summary-and-new-file-result-after-restart` | 从真实 2.9.1 会话继续，自动压缩后再读文件，重启并追问，核对旧版问答、压缩输入、摘要及新工具结果 | 延伸 #6256 的旧会话与 #6310 的压缩边界 | 用模型报告的用量跨过阈值。检查触发压缩的工具之前已有的完整结果，末尾工具在摘要输入中的占位规则由引擎测试覆盖 |
 | `compact-builds-the-next-turn-from-the-summary` | 手动压缩后重启，下一回合从摘要开始，不再带压缩前的回复 | #5423，迁自 P0 journey | 契约 |
 | `compact-with-an-instruction-tells-the-summary-what-to-keep` | `/compact` 后面附加的要求交给写摘要的模型，不混入下一回合的提示 | 补 #5423，#5079 | 契约：压缩请求带着用户的原话。原话放在哪一段提示里不固定 |
+| `summary-of-a-compacted-conversation-can-be-selected` | 点开压缩摘要，拖鼠标能选中里面的一句，重启后再打开也能；选不中就没法复制 | 用户报告 #7678：另一个面板的全局样式和摘要面板重名，2.12.0 起摘要的文字选不中 | 契约：真的拖鼠标，再读页面选中的文字，不要改成比样式。TUI 由终端选字，ACP 由编辑器画对话 |
 | `compact-during-a-reply-runs-before-the-queued-message` | 回答写到一半，用户排了一条消息，又用 `/compact` 加了一句要求。这段回答照常写完，接着压缩，摘要请求带着完整的回答和那句要求；排队的消息等压缩完才发，只发一次，模型从摘要接着答；重启后还在 | #6042，补「回答进行中」这一段 | 契约：先答完，再压缩，最后发排队的消息。现状：等待时显示的那一行字。ACP 排除：回合进行中的 `/compact` 由 `compaction-notices.test.ts` 守 |
 | `compact-after-an-mcp-server-added-a-tool` | MCP 服务刚加了工具时手动压缩不失败，下一回合从摘要开始；新工具只提醒一次 | #5582；守 #4822（老会话手动压缩必然失败，摘要被丢）、#5454 | 契约：压缩成功、提醒恰好一次。和 `cache/mcp-tool-change-keeps-the-tool-list` 分工：那边查缓存前缀，这里查压缩没被取消 |
 | `side-question-carries-its-image` | 附上图片再用 `/btw` 问旁路问题，旁路请求带着问题和这张图；图不进主对话 | #6847，图片丢了没有测试发现 | 契约：旁路问题的附件和文字一起发给模型。造景：1×1 的 PNG，假模型声明 `image_in`；图片写法 `data:` 或 `ms://` 都认 |
