@@ -3348,7 +3348,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   async selectSummaryText(paragraph: string): Promise<void> {
     const verb = 'selectSummaryText()';
     const summary = this.page.getByRole('region', { name: COMPACTION_SUMMARY, exact: true }).filter({ visible: true });
-    if ((await summary.count()) === 0) await this.press(verb, 'the last Context compacted card', this.conversation().getByRole('button', { name: COMPACTED }).last());
+    const card = this.conversation().getByRole('button', { name: COMPACTED }).last();
+    if ((await card.getAttribute('aria-expanded', { timeout: TIMEOUTS.wait }).catch(() => null)) !== 'true') await this.press(verb, 'the last Context compacted card', card);
     const target = summary.getByText(paragraph, { exact: true });
     await this.wait('the compaction summary to open', async () => (squashed((await summary.textContent({ timeout: TIMEOUTS.wait }).catch(() => null)) ?? '') === '' ? undefined : true));
     await target.waitFor({ timeout: TIMEOUTS.wait }).catch(async (cause: unknown) => {
