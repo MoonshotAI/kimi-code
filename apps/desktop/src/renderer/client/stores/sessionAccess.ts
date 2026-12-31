@@ -1,11 +1,13 @@
 import { reactive } from 'vue';
 import { defineStore } from 'pinia';
-import type { AppSessionLockHolder } from '../../core/api';
+import type { AppSessionLockHolder, AppTakeoverSessionResponse } from '../../core/api';
 import { clientPinia } from './pinia';
 
 export interface SessionReadOnlyInfo {
   readonly holder?: AppSessionLockHolder;
   readonly reason: 'takeover' | 'in-use';
+  readonly activity?: AppTakeoverSessionResponse['activity'];
+  readonly backgroundTaskCount?: number;
 }
 
 export const useSessionAccessStore = defineStore('kimi.sessionAccess', () => {

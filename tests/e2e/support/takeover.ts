@@ -48,6 +48,40 @@ export async function busyTerminal({ product, model, secondTerminal, idleSession
   return terminal;
 }
 
+export async function webSessionInUse(context: ScenarioContext<'web'>): Promise<SecondTerminal> {
+  return windowSessionInUse(context, async () => {
+    await context.product.restart();
+    await context.product.expectTranscript('Ready.');
+    await context.product.newSession();
+  });
+}
+
+export async function desktopSessionInUse(context: ScenarioContext<'desktop'>): Promise<SecondTerminal> {
+  return windowSessionInUse(context, async () => {
+    await context.product.importCliSession('Get ready.');
+    await context.product.newSession();
+  });
+}
+
+async function windowSessionInUse(
+  { product, model, secondTerminal, idleSessionsReleased }: Pick<ScenarioContext<'web'>, 'model' | 'secondTerminal' | 'idleSessionsReleased'> & {
+    readonly product: Pick<ScenarioContext<'web'>['product'], 'expectTranscript' | 'newSession' | 'openSession'>;
+  },
+  parkWindowElsewhere: () => Promise<void>,
+): Promise<SecondTerminal> {
+  model.script(say('Ready.'), held('in-use', say('Still working.')));
+  const terminal = await secondTerminal();
+  await terminal.send('Get ready.');
+  await terminal.waitIdle();
+  await idleSessionsReleased();
+  await parkWindowElsewhere();
+  await idleSessionsReleased();
+  await terminal.send('Keep working.');
+  await model.hold('in-use').reached();
+  await product.openSession('Get ready.');
+  return terminal;
+}
+
 export function webTakenOver(context: ScenarioContext<'web'>): Promise<SecondTerminal> {
   return windowTakenOver(context, 'Kimi Code Web', async () => {
     await context.product.resize('tall');

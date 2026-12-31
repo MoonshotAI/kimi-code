@@ -499,6 +499,7 @@ export const VERBS = {
   retryStillInUse: { on: ['tui', 'web', 'desktop'], absentBecause: SESSION_IN_USE_ELSEWHERE, checksInterface: true },
   takeOver: { on: ['tui', 'web', 'desktop'], absentBecause: SESSION_IN_USE_ELSEWHERE, checksInterface: true },
   expectTakenOver: { on: ['web', 'desktop'], absentBecause: NO_READ_ONLY_WINDOW, checksInterface: true },
+  expectSessionInUse: { on: ['web', 'desktop'], absentBecause: NO_READ_ONLY_WINDOW, checksInterface: true },
   takeOverHere: { on: ['web', 'desktop'], absentBecause: NO_READ_ONLY_WINDOW, checksInterface: true },
   expectStartupFailure: { on: ['desktop'], absentBecause: ONLY_DESKTOP_STARTS_A_LOCAL_SERVER, checksInterface: true },
   retryConnection: { on: ['desktop'], absentBecause: ONLY_DESKTOP_STARTS_A_LOCAL_SERVER, checksInterface: false },
@@ -1073,7 +1074,8 @@ interface VerbSignatures {
   retrySend(): Promise<void>;
   retryStillInUse(): Promise<void>;
   takeOver(showing?: string): Promise<void>;
-  expectTakenOver(owner: string, draft: string): Promise<void>;
+  expectTakenOver(owner: string): Promise<void>;
+  expectSessionInUse(owner: string): Promise<void>;
   takeOverHere(): Promise<void>;
   expectStartupFailure(reason: string): Promise<void>;
   retryConnection(): Promise<void>;

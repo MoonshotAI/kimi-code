@@ -101,12 +101,17 @@ const panelExpanded = computed(() => panelApi?.isExpanded() === true);
 const pfcHost = computed(() => panelApi?.pfcHost() ?? null);
 const hasPendingCard = computed(() => props.pendingQuestion != null || props.pendingApproval != null);
 const { card: worktreeCard, busyAction: worktreeBusyAction, run: runWorktreeAction } = useCreateCardActions();
-const composerHidden = computed(() => hasPendingCard.value || worktreeCard.value !== null);
 const readOnlyInfo = computed(() => {
   const sid = activeSessionId.value;
   return sid ? sessionAccessStore().readOnlyBySession[sid] : undefined;
 });
 const isSessionReadOnly = computed(() => readOnlyInfo.value !== undefined);
+const composerHidden = computed(() => hasPendingCard.value || worktreeCard.value !== null || isSessionReadOnly.value);
+const readOnlyTakeOverLabel = computed(() =>
+  readOnlyInfo.value?.reason === 'in-use'
+    ? t('warnings.sessionOccupied.takeover')
+    : t('warnings.sessionOccupied.takeBackAction'),
+);
 const readOnlyBannerText = computed(() => {
   const info = readOnlyInfo.value;
   if (info === undefined) return '';
@@ -116,7 +121,22 @@ const readOnlyBannerText = computed(() => {
   if (info.reason === 'takeover') {
     return t('warnings.sessionOccupied.readOnlyBannerTakenOver', { owner, pid: holder.pid });
   }
-  return t('warnings.sessionOccupied.readOnlyBannerInUse', { owner, pid: holder.pid });
+  const activity =
+    info.activity === 'busy'
+      ? t('warnings.sessionOccupied.bannerBusy')
+      : info.activity === 'awaiting_interaction'
+        ? t('warnings.sessionOccupied.bannerAwaitingInteraction')
+        : info.activity === 'compacting'
+          ? t('warnings.sessionOccupied.bannerCompacting')
+          : '';
+  const tasks =
+    (info.backgroundTaskCount ?? 0) > 0
+      ? t('warnings.sessionOccupied.bannerBackgroundTasks', { count: info.backgroundTaskCount })
+      : '';
+  const detail = [activity, tasks].filter((part) => part !== '').join(' · ');
+  return detail === ''
+    ? t('warnings.sessionOccupied.readOnlyBannerInUse', { owner, pid: holder.pid })
+    : t('warnings.sessionOccupied.readOnlyBannerInUseWithDetail', { owner, pid: holder.pid, detail });
 });
 const readOnlyBannerBusy = ref(false);
 
@@ -756,10 +776,10 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
         @action="runWorktreeAction"
       />
       <SessionAccessBanner
-        v-if="isSessionReadOnly && !composerHidden"
+        v-if="isSessionReadOnly && !hasPendingCard && !worktreeCard"
         :text="readOnlyBannerText"
         :reload-label="t('warnings.sessionOccupied.reloadAction')"
-        :take-over-label="t('warnings.sessionOccupied.takeBackAction')"
+        :take-over-label="readOnlyTakeOverLabel"
         :busy="readOnlyBannerBusy"
         @reload="onReloadReadOnlySession"
         @take-over="onTakeOverReadOnlySession"

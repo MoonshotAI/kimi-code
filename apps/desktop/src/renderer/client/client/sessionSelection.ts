@@ -1,5 +1,5 @@
 import { getClientApi } from './api';
-import { syncSessionAccessFromDetail } from './sessionOccupancy';
+import { refreshSessionAccess, syncSessionAccessFromDetail } from './sessionOccupancy';
 import type { AppSession, ReadRequestOptions } from '../../core/api';
 import { sessionReadScope } from './observationScope';
 import { isDaemonApiError } from '../../core/api';
@@ -43,6 +43,7 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
 
   function refreshSessionSidecars(sessionId: string, opts?: { skipStatus?: boolean }): void {
     const options = sessionReadScope.options(sessionId);
+    void refreshSessionAccess(sessionId, options);
     void loadGitStatus(sessionId, options);
     void refreshSessionInfo(sessionId, options);
     if (opts?.skipStatus === true) deps.markSessionStatusSettled(sessionId);

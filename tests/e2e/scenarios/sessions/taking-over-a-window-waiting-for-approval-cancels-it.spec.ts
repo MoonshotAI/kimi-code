@@ -31,7 +31,7 @@ scenario(
     await terminal.waitIdle();
     await terminal.expectReply('Not yet.');
     await workspace.expectMissing('note.txt');
-    await product.expectTakenOver('Kimi Code CLI', 'Hand it over.');
+    await product.expectTakenOver('Kimi Code CLI');
 
     const requests = model.requests('main');
     expect(requests.map((request) => request.userTextsSinceReply), '等待审批的命令没有执行，接管端的消息只发一次').toEqual([[CHECK], [SIGN], [ASK]]);

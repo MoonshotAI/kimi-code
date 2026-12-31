@@ -6,6 +6,7 @@ import {
   type AppSession,
   type AppSessionLockHolder,
   type AppTakeoverSessionResponse,
+  type ReadRequestOptions,
 } from '../../core/api';
 import { isDesktop } from '../../core/lib';
 import { track } from '../contracts';
@@ -209,6 +210,26 @@ async function confirmSessionTakeover(
   });
   if (!confirmed) return false;
   return handleTakeoverOutcome(sessionId, result);
+}
+
+export async function refreshSessionAccess(sessionId: string, options?: ReadRequestOptions): Promise<void> {
+  try {
+    const detail = await getClientApi().getSession(sessionId, options);
+    if (options?.signal?.aborted) return;
+    syncSessionAccessFromDetail(detail);
+    if (detail.sessionAccess?.writable !== false || options?.signal?.aborted) return;
+    const preview = await inspectSessionTakeover(sessionId);
+    if (preview === undefined || options?.signal?.aborted) return;
+    const current = sessionAccessStore().readOnlyBySession[sessionId];
+    if (current?.reason !== 'in-use') return;
+    sessionAccessStore().setReadOnly(sessionId, {
+      ...current,
+      activity: preview.activity,
+      backgroundTaskCount: preview.backgroundTasks?.length ?? 0,
+    });
+  } catch {
+    return;
+  }
 }
 
 export async function reloadSessionAccessForSession(sessionId: string): Promise<boolean> {

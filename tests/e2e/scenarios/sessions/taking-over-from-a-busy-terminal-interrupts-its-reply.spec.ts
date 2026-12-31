@@ -10,9 +10,9 @@ const AGAIN = 'Paint the gate too.';
 scenario(
   'takes over a session while the other terminal is still replying, interrupts that reply, and carries on from the new client',
   {
-    onlyOn: ['tui', 'web'],
+    onlyOn: ['tui'],
     reason:
-      'kimi acp has no "Session in use" prompt to take a session over from. Desktop hides sessions that kimi in a terminal creates until the user imports them, and it shares these dialogs with Web.',
+      'Terminal sends into an occupied session and answers the prompt. Windows now see the occupied session read-only on open and take over from the banner instead (opening-an-in-use-session-hides-the-composer-and-takes-over-from-the-banner).',
   },
   async ({ product, model, secondTerminal }) => {
     model.script(say('Ready to paint.'), held('paint', say('The fence is painted.')), say('It is blue.'), say('The gate is painted.'));

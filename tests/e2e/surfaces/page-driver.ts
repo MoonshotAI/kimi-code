@@ -825,8 +825,12 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().takeOver();
   }
 
-  expectTakenOver(owner: string, draft: string): Promise<void> {
-    return this.window().expectTakenOver(owner, draft);
+  expectTakenOver(owner: string): Promise<void> {
+    return this.window().expectTakenOver(owner);
+  }
+
+  expectSessionInUse(owner: string): Promise<void> {
+    return this.window().expectSessionInUse(owner);
   }
 
   takeOverHere(): Promise<void> {
@@ -922,7 +926,7 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     const size = await this.window().conversationSize();
     await page.reload({ timeout: TIMEOUTS.server });
     await page.getByRole('status', { name: 'Connecting…' }).first().waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
-    await page.getByRole('combobox', { name: 'Message input' }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    await page.getByRole('combobox', { name: 'Message input' }).or(page.locator('.session-access-banner')).first().waitFor({ state: 'visible', timeout: TIMEOUTS.server });
     if (page.url() !== before) throw new Error(`reloadPage() came back at ${page.url()} instead of ${before}.\n${await this.window().describe()}`);
     await this.window().awaitConversation(size);
     if (await page.getByRole('dialog', { name: WELCOME_DIALOG }).isVisible()) {

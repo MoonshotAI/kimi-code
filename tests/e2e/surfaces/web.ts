@@ -343,7 +343,7 @@ class WebDriver extends PageDriver {
     if (this.reopening) {
       try {
         await page.getByRole('status', { name: 'Connecting…' }).first().waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
-        await page.getByRole('combobox', { name: 'Message input' }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+        await page.getByRole('combobox', { name: 'Message input' }).or(page.locator('.session-access-banner')).first().waitFor({ state: 'visible', timeout: TIMEOUTS.server });
         await this.awaitResumed(this.lastPrompt);
       } catch (error) {
         if (this.typedToken && (await page.getByRole('dialog', { name: SERVER_TOKEN_DIALOG }).isVisible())) {
@@ -413,7 +413,7 @@ class WebDriver extends PageDriver {
       await page.getByRole('button', { name: basename(this.home.workspace), exact: true }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
       if (this.workspaceTrust === 'trust') await this.trustWorkspace(page);
     }
-    await page.getByRole('combobox', { name: 'Message input' }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    await page.getByRole('combobox', { name: 'Message input' }).or(page.locator('.session-access-banner')).first().waitFor({ state: 'visible', timeout: TIMEOUTS.server });
   }
 
   private async addProject(page: Page): Promise<void> {

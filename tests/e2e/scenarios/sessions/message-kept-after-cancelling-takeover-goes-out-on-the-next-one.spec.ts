@@ -13,16 +13,20 @@ scenario(
     reason:
       'cancelBusySend() is a window interaction, and Desktop hides sessions that kimi in a terminal creates until the user imports them.',
   },
-  async ({ product, model, secondTerminal }) => {
+  async ({ product, model, secondTerminal, idleSessionsReleased }) => {
     model.script(say('Ready to bake.'), held('bake', say('The bread is baked.')), say('It is done.'));
     const terminal = await secondTerminal();
     await terminal.send(FIRST);
     await terminal.waitIdle();
+    await idleSessionsReleased();
+
+    await product.restart();
+    await product.expectTranscript('Ready to bake.');
+    await idleSessionsReleased();
+
     await terminal.send(BAKE);
     await model.hold('bake').reached();
 
-    await product.restart();
-    await product.expectTranscript(BAKE);
     await product.sendWhileInUse(ASK, 'Kimi Code CLI');
     await product.cancelBusySend();
     await product.expectComposer(ASK);

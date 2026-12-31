@@ -3094,6 +3094,9 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (await this.queueShown()) return false;
     if (await this.scheduledCompaction().isVisible()) return false;
     if (await this.turnAwaitsWorktree()) return false;
+    if ((await this.readOnlyBadge().count()) > 0) {
+      return (await this.readOnlyBanner().count()) + (await this.inUseBanner().count()) === 1;
+    }
     return this.composer().isVisible();
   }
 
@@ -4911,45 +4914,64 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     return this.page.getByRole('status').and(this.page.locator(SHOWN)).filter({ has: this.page.getByRole('button', { name: TAKE_OVER_HERE, exact: true }) });
   }
 
+  private inUseBanner(): Locator {
+    return this.page.getByRole('status').and(this.page.locator(SHOWN)).filter({ has: this.page.getByRole('button', { name: TAKE_OVER, exact: true }) });
+  }
+
   private readOnlyBadge(): Locator {
     return this.page.getByText(READ_ONLY, { exact: true }).and(this.page.locator(SHOWN));
   }
 
-  async expectTakenOver(owner: string, draft: string): Promise<void> {
-    const verb = 'expectTakenOver()';
+  private async expectReadOnlyWithoutComposer(verb: string, banner: () => Locator, waitFor: string, prefix: string): Promise<void> {
     let said = '';
-    await this.wait(`the window to say ${owner} took the session over and that it is read-only`, async () => {
-      if ((await this.readOnlyBadge().count()) !== 1 || (await this.readOnlyBanner().count()) !== 1) return undefined;
-      said = squashed(await this.readOnlyBanner().innerText({ timeout: TIMEOUTS.wait }));
+    await this.wait(waitFor, async () => {
+      if ((await this.readOnlyBadge().count()) !== 1 || (await banner().count()) !== 1) return undefined;
+      said = squashed(await banner().innerText({ timeout: TIMEOUTS.wait }));
       return true;
     });
-    if (!said.startsWith(`Taken over by ${owner} (PID `)) throw new Error(`${verb} expected the window to name ${owner}, but it says ${JSON.stringify(said)}.\n${await this.describe()}`);
-    await this.assertEmptyInput(verb);
-    const before = await this.conversationSize();
-    await this.typeMessage(verb, draft);
-    await this.page.keyboard.press('Enter');
-    const settled = await this.settle(`the read-only window to send ${JSON.stringify(draft)} or ask about it`, async () =>
-      (await this.composerText()) !== draft || (await this.messageAfter(before, draft)) !== undefined || (await this.page.getByRole('dialog').and(this.page.locator(SHOWN)).count()) > 0,
-      [this.composer()],
+    if (!said.startsWith(prefix)) throw new Error(`${verb} expected the window to say ${JSON.stringify(prefix)}, but it says ${JSON.stringify(said)}.\n${await this.describe()}`);
+    if (await this.composer().isVisible()) {
+      throw new Error(`${verb} saw the read-only banner, but the message input is still visible.\n${await this.describe()}`);
+    }
+  }
+
+  async expectTakenOver(owner: string): Promise<void> {
+    await this.expectReadOnlyWithoutComposer(
+      'expectTakenOver()',
+      () => this.readOnlyBanner(),
+      `the window to say ${owner} took the session over and that it is read-only`,
+      `Taken over by ${owner} (PID `,
     );
-    if (settled === 'found') throw new Error(`${verb} pressed Enter in a read-only window, but ${JSON.stringify(draft)} did not simply stay in the message input.\n${await this.describe()}`);
+  }
+
+  async expectSessionInUse(owner: string): Promise<void> {
+    await this.expectReadOnlyWithoutComposer(
+      'expectSessionInUse()',
+      () => this.inUseBanner(),
+      `the window to say ${owner} is using the session and that it is read-only`,
+      `In use by ${owner} (PID `,
+    );
   }
 
   async takeOverHere(): Promise<void> {
     const verb = 'takeOverHere()';
-    const banner = this.readOnlyBanner();
+    const takenBack = (await this.readOnlyBanner().count()) === 1;
+    const banner = takenBack ? this.readOnlyBanner() : this.inUseBanner();
+    const label = takenBack ? TAKE_OVER_HERE : TAKE_OVER;
     if ((await banner.count()) !== 1) throw new Error(`${verb} needs a window that another client made read-only.\n${await this.describe()}`);
     const draft = await this.composerText();
     const failures = this.notices(TAKEOVER_FAILED);
     const failed = await failures.count();
-    await this.press(verb, TAKE_OVER_HERE, banner.getByRole('button', { name: TAKE_OVER_HERE, exact: true }));
-    const outcome = await this.wait('the window to take the session back', async () => {
+    await this.press(verb, label, banner.getByRole('button', { name: label, exact: true }));
+    const outcome = await this.wait('the window to take the session over without asking again', async () => {
       if ((await failures.count()) > failed) return 'refused' as const;
-      return (await banner.count()) === 0 && (await this.readOnlyBadge().count()) === 0 ? ('writable' as const) : undefined;
+      if ((await this.page.getByRole('dialog').and(this.page.locator(SHOWN)).count()) > 0) return 'asked' as const;
+      return (await banner.count()) === 0 && (await this.readOnlyBadge().count()) === 0 && (await this.composer().isVisible()) ? ('writable' as const) : undefined;
     });
-    if (outcome === 'refused') throw new Error(`${verb} pressed ${JSON.stringify(TAKE_OVER_HERE)}, but the other client did not hand the session over.\n${await this.describe()}`);
+    if (outcome === 'asked') throw new Error(`${verb} pressed ${JSON.stringify(label)}, but the product opened a confirmation dialog instead of taking over directly.\n${await this.describe()}`);
+    if (outcome !== 'writable') throw new Error(`${verb} pressed ${JSON.stringify(label)}, but the other client did not hand the session over.\n${await this.describe()}`);
     const kept = await this.composerText();
-    if (kept !== draft) throw new Error(`${verb} took the session back, but the message input holds ${JSON.stringify(kept)} instead of the draft ${JSON.stringify(draft)}.\n${await this.describe()}`);
+    if (kept !== draft) throw new Error(`${verb} took the session over, but the message input holds ${JSON.stringify(kept)} instead of the draft ${JSON.stringify(draft)}.\n${await this.describe()}`);
   }
 
   private async cancelGate(verb: string, text: string, dialog: string, wanted: string): Promise<void> {
