@@ -3,7 +3,7 @@ import { useHistoryState } from '../historyState';
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ToolCall } from '../../../core/client/types';
-import { ResolveSwarmMembersKey } from '../../../client/contracts';
+import { ModelDisplayKey, ResolveSwarmMembersKey, SubagentEffortKey } from '../../../client/contracts';
 import { panelApiKey } from '../../../client/panel';
 import { toolLabel } from '../../lib/toolMeta';
 import { parseSwarmResult } from '../../../core/lib';
@@ -13,6 +13,7 @@ import {
   canExpandSwarmRow,
   parseSwarmInput,
   SWARM_ROW_STATUS_KEYS,
+  swarmHeaderMeta,
   swarmRowPanelTarget,
   swarmRowStatus,
   type SwarmRowStatus,
@@ -34,6 +35,10 @@ const label = computed(() => toolLabel(t, props.tool.name));
 const description = computed(() => input.value.description ?? '');
 const members = computed(() => resolveSwarmMembers?.(props.tool.id) ?? []);
 const result = computed(() => parseSwarmResult(props.tool.output));
+
+const modelDisplay = inject(ModelDisplayKey, undefined);
+const subagentEffort = inject(SubagentEffortKey, undefined);
+const headerMeta = computed(() => swarmHeaderMeta(members.value, modelDisplay, subagentEffort));
 
 const status = computed<'running' | 'ok' | 'error'>(() => props.tool.status as 'running' | 'ok' | 'error');
 const aggregateStatus = computed<'running' | 'ok' | 'error'>(() => {
@@ -192,6 +197,7 @@ function statusIcon(status: SwarmRowStatus): string | undefined {
     <span v-if="total > 0" class="tl-faint">{{ done }} / {{ total }}</span>
     <template #body>
       <div class="sw-content">
+        <div v-if="headerMeta" class="sw-meta">{{ headerMeta }}</div>
         <div v-if="rows.length > 0" class="sw-wrap">
           <ScrollArea ref="membersArea" class="sw-area" overscroll="auto">
             <div class="sw-members">
@@ -265,6 +271,18 @@ function statusIcon(status: SwarmRowStatus): string | undefined {
   flex-direction: column;
   gap: 0;
   min-width: 0;
+}
+
+.sw-meta {
+  min-width: 0;
+  padding: 0 calc(var(--space-2) + var(--space-1)) var(--space-1);
+  overflow: hidden;
+  color: var(--color-text-faint);
+  font-family: var(--font-ui);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sw-wrap {

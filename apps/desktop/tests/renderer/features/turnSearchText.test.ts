@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatTurn } from '../../../src/renderer/core/client/types';
-import { BROWSER_TOOL_NAME, compileSearchQuery, compileSearchSegments, countCompiledMatches } from '../../../src/renderer/core/lib';
+import { BROWSER_TOOL_NAME, compileSearchQuery, compileSearchSegments, countCompiledMatches, formatDuration } from '../../../src/renderer/core/lib';
 import { createTurnSearchIndexCache, extractTurnSearchSegments, turnSearchCacheKey, type TurnSearchContext } from '../../../src/renderer/features/chat/turnSearchText';
 import { msg } from './helpers/dom';
 
@@ -116,6 +116,22 @@ describe('extractTurnSearchSegments', () => {
     expect(countInTurn(turn, 'TypeScript')).toBe(1);
     expect(countInTurn(turn, 'step1_0')).toBe(1);
     expect(countInTurn(turn, 'newName')).toBe(1);
+  });
+
+  it('leaves the thinking time out, as the thinking row does not show it', () => {
+    const turn: ChatTurn = {
+      id: 'a-think-time',
+      role: 'assistant',
+      no: 2,
+      text: 'Answer ready.',
+      blocks: [
+        { kind: 'thinking', thinking: 'Lantern reasoning', durationMs: 3000 },
+        { kind: 'text', text: 'Answer ready.', final: true },
+      ],
+    };
+    const shown: Partial<TurnSearchContext> = { turnFolding: false };
+    expect(countInTurn(turn, msg('thinking.panelTitle'), shown)).toBe(1);
+    expect(countInTurn(turn, formatDuration(3000, 'en'), shown)).toBe(0);
   });
 
   it('excludes folded TurnFold and ThinkingBlock bodies until expanded in rowState', () => {
@@ -314,6 +330,16 @@ describe('extractTurnSearchSegments', () => {
     };
     expect(countInTurn(swarmTurn, 'Parallel review pass', baseOpts)).toBe(1);
     expect(countInTurn(swarmTurn, 'Track Reviewer', baseOpts)).toBe(1);
+    const swarmNamed: Partial<TurnSearchContext> = {
+      ...baseOpts,
+      resolveSwarmMembers: () => [
+        { id: 'm1', name: 'Track Reviewer', phase: 'completed', swarmIndex: 0, subagentType: 'explore', model: 'k3', thinkingEffort: 'high' },
+      ],
+      modelDisplay: (alias) => (alias === undefined ? undefined : `Model ${alias}`),
+      subagentEffort: (effort) => effort,
+    };
+    expect(countInTurn(swarmTurn, 'explore · Model k3 · high', swarmNamed)).toBe(1);
+    expect(countInTurn(swarmTurn, 'explore · Model k3 · high', { ...swarmNamed, rowState: () => makeBlockState('sw-1', [['tool:sw-1:open', false]]) })).toBe(0);
     expect(countInTurn(swarmTurn, '01', baseOpts)).toBe(1);
     expect(countInTurn(swarmTurn, 'Found shadow host bug', baseOpts)).toBe(0);
     const swarmRowExpanded = makeBlockState('sw-1', [['tool:sw-1:openRows', ['Track Reviewer']]]);

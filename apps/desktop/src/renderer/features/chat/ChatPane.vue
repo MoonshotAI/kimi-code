@@ -31,7 +31,7 @@ import BrowserSources from './tool-calls/browser/BrowserSources.vue';
 import NotificationCard from './NotificationCard.vue';
 import { createHistoryImageCache, HistoryImageCacheKey, Markdown, tableSelectionContextText } from '../../markdown';
 import { tagImageResolver } from '../../markdown/lib/historyImages';
-import { FetchTurnFileChangesKey, LatestNotifyToolCallIdKey, NotifyUserEnabledKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveSwarmMembersKey, SelectionContextMenuKey, SessionRatingKey } from '../../client/contracts';
+import { FetchTurnFileChangesKey, LatestNotifyToolCallIdKey, ModelDisplayKey, NotifyUserEnabledKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveSwarmMembersKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from '../../client/contracts';
 import { useTurnFileStats } from './useTurnFileStats';
 import { editedFileCount } from '../lib/fileStaleness';
 import type { TurnFileChange } from '../../core/client/types';
@@ -1374,6 +1374,8 @@ const resolveSwarmMembers = inject(ResolveSwarmMembersKey, undefined);
 const resolveAgentTaskId = inject(ResolveAgentTaskIdKey, undefined);
 const resolveAgentModel = inject(ResolveAgentModelKey, undefined);
 const resolveAgentTaskState = inject(ResolveAgentTaskStateKey, undefined);
+const modelDisplay = inject(ModelDisplayKey, undefined);
+const subagentEffort = inject(SubagentEffortKey, undefined);
 const compiledTurnSearch = createTurnSearchIndexCache();
 function historyRowState(turnId: string): Map<string, unknown> | undefined {
   const scopeStates = historyState.get(`transcript:${props.sessionId ?? 'empty'}`) as
@@ -1423,6 +1425,8 @@ const turnSearchContext = computed<TurnSearchContext>(() => ({
   resolveAgentTaskId,
   resolveAgentModel,
   resolveAgentTaskState,
+  modelDisplay,
+  subagentEffort,
 }));
 function searchTurnIndex(turn: ChatTurn, index: number): CompiledSearchSegments {
   return compiledTurnSearch(turn, index, turnSearchContext.value);

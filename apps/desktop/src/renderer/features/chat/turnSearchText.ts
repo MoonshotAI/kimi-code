@@ -122,6 +122,7 @@ import {
   searchResultLines,
   str,
   SWARM_ROW_STATUS_KEYS,
+  swarmHeaderMeta,
   swarmRowStatus,
   urlHost,
 } from './tool-calls/toolArgs';
@@ -165,6 +166,8 @@ export interface TurnSearchContext {
   readonly resolveAgentTaskId?: (toolCallId: string) => string | undefined;
   readonly resolveAgentModel?: (toolCallId: string, agentId?: string) => { display?: string; effort?: string } | undefined;
   readonly resolveAgentTaskState?: (toolCallId: string, agentId: string | undefined) => string | undefined;
+  readonly modelDisplay?: (alias: string | undefined) => string | undefined;
+  readonly subagentEffort?: (effort: string | undefined) => string | undefined;
 }
 
 const LANGUAGE_OVERRIDES: Record<string, string> = {
@@ -721,16 +724,12 @@ function pushContextCue(
 
 function pushThinking(
   builder: SegmentBuilder,
-  block: { thinking: string; durationMs?: number },
+  block: { thinking: string },
   ctx: TurnSearchContext,
   state: Map<string, unknown> | undefined,
 ): void {
-  const { t, locale } = ctx;
+  const { t } = ctx;
   builder.pushBlock(t('thinking.panelTitle'));
-  if (block.durationMs !== undefined) {
-    const span = formatDuration(block.durationMs, locale);
-    if (span) builder.pushBlock(`· ${span}`);
-  }
   if (state?.get('thinking:open') === true && block.thinking) {
     builder.pushBlock(block.thinking, 'preserve');
   }
@@ -1111,6 +1110,8 @@ function pushToolCall(
     if (description) builder.pushBlock(description);
     if (total > 0) builder.pushBlock(`${done} / ${total}`);
     if (!isToolCardOpen(state, tool.id, true)) return;
+    const meta = swarmHeaderMeta(members, ctx.modelDisplay, ctx.subagentEffort);
+    if (meta) builder.pushBlock(meta);
     if (rows.length > 0) {
       const rawOpenRows = state?.get(`tool:${tool.id}:openRows`);
       const openRows = Array.isArray(rawOpenRows) ? (rawOpenRows as unknown[]) : [];
