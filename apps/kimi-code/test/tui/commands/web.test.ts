@@ -143,6 +143,68 @@ describe('handleWebCommand', () => {
     expect(written).toContain('/sessions/ses-1');
     writeSpy.mockRestore();
   });
+
+  it('prints KIMI_CODE_ALLOWED_HOSTS URLs with #token= in the /web startup banner', async () => {
+    vi.stubEnv('KIMI_CODE_ALLOWED_HOSTS', 'tui.example.com, .example.org, 127.0.0.1');
+    mocks.tryResolveServerToken.mockReturnValue('tok-1');
+    const writeSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    mocks.startServerForeground.mockImplementation(
+      async (_options: unknown, hooks: { onReady?: (origin: string) => void }) => {
+        hooks.onReady?.('http://127.0.0.1:58627');
+      },
+    );
+    const host = makeHost();
+
+    try {
+      await handleWebCommand(host);
+      const task = host.setExitForegroundTask.mock.calls[0]![0] as (
+        exitCode: number,
+      ) => Promise<void>;
+      await task(0);
+
+      const written = writeSpy.mock.calls
+        .map((call) => String(call[0]))
+        .join('')
+        .replaceAll(/\u001B\[[0-9;]*m/g, '');
+      expect(written).toContain('  Local:    http://127.0.0.1:58627/#token=tok-1\n');
+      expect(written).toContain('  Allowed:  http://tui.example.com:58627/#token=tok-1\n');
+      expect(written).not.toContain('.example.org:58627');
+      expect(written.match(/Allowed:/g)).toHaveLength(1);
+    } finally {
+      writeSpy.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('reports malformed KIMI_CODE_ALLOWED_HOSTS to stderr and exits instead of rejecting the exit task', async () => {
+    vi.stubEnv('KIMI_CODE_ALLOWED_HOSTS', 'dev..example.com');
+    let stderr = '';
+    const errSpy = vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      stderr += String(chunk);
+      return true;
+    });
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
+    const host = makeHost();
+
+    try {
+      await handleWebCommand(host);
+      const task = host.setExitForegroundTask.mock.calls[0]![0] as (
+        exitCode: number,
+      ) => Promise<void>;
+      await expect(task(0)).resolves.toBeUndefined();
+
+      expect(stderr).toContain(
+        'Failed to start server: Invalid allowed host "dev..example.com": hostname labels must not be empty.',
+      );
+      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(host.showError).not.toHaveBeenCalled();
+      expect(mocks.startServerForeground).not.toHaveBeenCalled();
+    } finally {
+      errSpy.mockRestore();
+      exitSpy.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 describe('handleRemoteControlCommand', () => {
@@ -257,6 +319,52 @@ describe('handleRemoteControlCommand', () => {
     }
   });
 
+  it('prints KIMI_CODE_ALLOWED_HOSTS URLs in the Remote Control output', async () => {
+    vi.clearAllMocks();
+    vi.stubEnv('KIMI_CODE_ALLOWED_HOSTS', 'rc.example.com, .example.org');
+    setCapabilities({ images: null, trueColor: true, hyperlinks: false });
+    const { mkdtempSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const tempRoot = mkdtempSync(join(tmpdir(), 'kimi-rc-allowed-'));
+    const dataDir = join(tempRoot, 'custom-home');
+    mocks.getDataDir.mockReturnValue(dataDir);
+    mocks.tryResolveServerToken.mockReturnValue('local-server-token');
+    mocks.startRemoteControl.mockResolvedValue({
+      deviceId: 'device-1',
+      deviceName: 'example-device',
+      url: 'https://code-rc.kimi.com/devices/device-1/?rc=1&from=kimi_code_cli',
+      relayOrigin: 'https://code-rc.kimi.com',
+      closed: new Promise(() => {}),
+      close: vi.fn(async () => {}),
+    });
+    mocks.startServerForeground.mockImplementation(
+      async (
+        _options: unknown,
+        hooks: { onReady?: (origin: string) => void | Promise<void> },
+      ) => {
+        await hooks.onReady?.('http://127.0.0.1:58627');
+      },
+    );
+    const writeSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const host = makeHost();
+
+    try {
+      await handleRemoteControlCommand(host);
+      const task = host.setExitForegroundTask.mock.calls[0]![0] as () => Promise<void>;
+      await task();
+
+      const written = writeSpy.mock.calls.map((call) => String(call[0])).join('');
+      expect(written).toContain('  Allowed:  http://rc.example.com:58627/#token=local-server-token\n');
+      expect(written).not.toContain('.example.org:58627');
+      expect(written.indexOf('Local UI:')).toBeLessThan(written.indexOf('Allowed:'));
+    } finally {
+      writeSpy.mockRestore();
+      vi.unstubAllEnvs();
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
   it('opens the device entry URL without a session instead of creating one', async () => {
     vi.clearAllMocks();
     setCapabilities({ images: null, trueColor: true, hyperlinks: false });
@@ -317,6 +425,37 @@ describe('handleRemoteControlCommand', () => {
     } finally {
       writeSpy.mockRestore();
       rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('reports malformed KIMI_CODE_ALLOWED_HOSTS to stderr and exits instead of rejecting the exit task', async () => {
+    vi.clearAllMocks();
+    mocks.getDataDir.mockReturnValue('/tmp/kimi-home');
+    vi.stubEnv('KIMI_CODE_ALLOWED_HOSTS', 'dev..example.com');
+    let stderr = '';
+    const errSpy = vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      stderr += String(chunk);
+      return true;
+    });
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
+    const host = makeHost();
+
+    try {
+      await handleRemoteControlCommand(host);
+      const task = host.setExitForegroundTask.mock.calls[0]![0] as () => Promise<void>;
+      await expect(task()).resolves.toBeUndefined();
+
+      expect(stderr).toContain(
+        'Failed to start Remote Control: Invalid allowed host "dev..example.com": hostname labels must not be empty.',
+      );
+      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(host.showError).not.toHaveBeenCalled();
+      expect(mocks.startServerForeground).not.toHaveBeenCalled();
+      expect(mocks.startRemoteControl).not.toHaveBeenCalled();
+    } finally {
+      errSpy.mockRestore();
+      exitSpy.mockRestore();
+      vi.unstubAllEnvs();
     }
   });
 });

@@ -5,6 +5,14 @@ export type { Envelope } from './envelope';
 export { classify } from './security/bindClassify';
 export type { BindClass } from './security/bindClassify';
 export {
+  assertValidAllowedHost,
+  canonicalHostname,
+  isLimitedBroadcastIP,
+  isLinkLocalIPv6,
+  isMulticastIP,
+  isUnspecifiedIP,
+} from './middleware/hostnames';
+export {
   loadOrCreateServerToken,
   rotateServerToken,
   serverTokenPath,
