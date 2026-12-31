@@ -82,14 +82,10 @@ const { loadFileDiff } = useFileDiffs();
 const rootEl = ref<HTMLElement | null>(null);
 const shellEl = ref<HTMLElement | null>(null);
 const contentVisible = ref(props.panel.panelVisible.value);
-watch(
-  [props.panel.panelVisible, () => props.layoutMoving === true],
-  ([visible, moving]) => {
-    if (visible) contentVisible.value = true;
-    else if (!moving) contentVisible.value = false;
-  },
-  { flush: 'sync' },
-);
+watch([props.panel.panelVisible, () => props.layoutMoving === true], ([visible, moving]) => {
+  if (visible) contentVisible.value = true;
+  else if (!moving) contentVisible.value = false;
+});
 const terminalStore = useNativeTerminal();
 const desktopBridge = hasDesktopBridge();
 const uiPlugins = useUiPlugins();
@@ -456,10 +452,31 @@ function onPanelFrameLoad(entry: UiPluginPanelEntry, event: Event): void {
   bindPanelIframe(entry.key, iframe);
 }
 
+const mountedPluginPanels = computed<UiPluginPanelEntry[]>(() =>
+  registeredPluginPanels.value.filter(
+    (entry) =>
+      !entry.needsPermissionApproval &&
+      (entry.key === activePluginEntry.value?.key || isPluginPanelKeptAlive(entry.key)),
+  ),
+);
+
+const renderablePluginPanels = computed<UiPluginPanelEntry[]>(() =>
+  mountedPluginPanels.value.filter((entry) => Boolean(entry.resolvedUrl ?? entry.frameSrc)),
+);
+
 let previousActivePluginKey: string | null = null;
 let previousOpenPluginKeys = new Set<string>();
+let previousMountedPanelKeys = new Set<string>();
 watch(
-  [() => props.panel.panelTabs.value, () => activePluginEntry.value?.key ?? null],
+  [
+    () => props.panel.panelTabs.value,
+    () => activePluginEntry.value?.key ?? null,
+    () =>
+      registeredPluginPanels.value.map(
+        (entry) =>
+          [entry.key, entry.needsPermissionApproval, entry.frameSrc === undefined] as const,
+      ),
+  ],
   ([tabs, currentActiveKey]) => {
     const openPluginKeys = new Set<string>();
     for (const tab of tabs) {
@@ -489,39 +506,19 @@ watch(
     }
     previousOpenPluginKeys = openPluginKeys;
     previousActivePluginKey = currentActiveKey;
-  },
-  { immediate: true, flush: 'sync' },
-);
 
-const mountedPluginPanels = computed<UiPluginPanelEntry[]>(() =>
-  registeredPluginPanels.value.filter(
-    (entry) =>
-      !entry.needsPermissionApproval &&
-      (entry.key === activePluginEntry.value?.key || isPluginPanelKeptAlive(entry.key)),
-  ),
-);
-
-const renderablePluginPanels = computed<UiPluginPanelEntry[]>(() =>
-  mountedPluginPanels.value.filter((entry) => Boolean(entry.resolvedUrl ?? entry.frameSrc)),
-);
-
-watch(
-  () =>
-    mountedPluginPanels.value.map(
-      (entry) => [entry.key, entry.frameSrc === undefined] as const,
-    ),
-  (entries, prevEntries) => {
-    const activeMountedKeys = new Set<string>();
-    for (const [key] of entries) {
-      activeMountedKeys.add(key);
-      uiPlugins.ensurePanelFrame?.(key);
+    const nextMountedKeys = new Set<string>();
+    for (const entry of mountedPluginPanels.value) {
+      nextMountedKeys.add(entry.key);
+      uiPlugins.ensurePanelFrame?.(entry.key);
     }
-    for (const [prevKey] of prevEntries ?? []) {
-      if (!activeMountedKeys.has(prevKey)) {
+    for (const prevKey of previousMountedPanelKeys) {
+      if (!nextMountedKeys.has(prevKey)) {
         bindPanelIframe(prevKey, null);
         uiPlugins.teardownPanelFrame?.(prevKey);
       }
     }
+    previousMountedPanelKeys = nextMountedKeys;
   },
   { immediate: true },
 );
