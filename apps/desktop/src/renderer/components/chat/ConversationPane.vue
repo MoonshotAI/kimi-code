@@ -20,6 +20,7 @@ import { WorkspaceTrustDialog } from '../../features';
 import ChatDock from './ChatDock.vue';
 import SessionInfoPanel from './SessionInfoPanel.vue';
 import SessionInfoLayoutDialog from './SessionInfoLayoutDialog.vue';
+import SessionInfoMenuButton from './SessionInfoMenuButton.vue';
 import { useSessionInfoLayout, useSessionInfoMotion } from '../../composables/useSessionInfoLayout';
 import { toHtmlEl, useTranscriptScrollBinding } from '../../composables/useTranscriptScroll';
 import { useTranscriptStabilityProbe } from '../../composables/useTranscriptStabilityProbe';
@@ -237,11 +238,16 @@ const {
 const sessionInfoLayoutDialogRef = ref<InstanceType<typeof SessionInfoLayoutDialog> | null>(null);
 
 async function onCustomizeSessionInfo(returnFocus?: HTMLElement): Promise<void> {
-  if (!sessionInfoVisible.value) toggleSessionInfo();
+  // Sidebar mode opens the sidebar before customizing; in floating mode an already-open overlay
+  // stays open behind the dialog, and a closed floating overlay is not forced open.
+  if (!sessionInfoVisible.value && sessionInfoMode.value === 'sidebar') toggleSessionInfo();
   // Let PanelContextMenu's own post-select focus restore settle before the dialog takes focus.
   await nextTick();
   await nextTick();
-  const fallback = document.querySelector<HTMLElement>('.ch-session-info') ?? undefined;
+  const fallback =
+    document.querySelector<HTMLElement>('.ch-si-caret') ??
+    document.querySelector<HTMLElement>('.ch-session-info') ??
+    undefined;
   await sessionInfoLayoutDialogRef.value?.openDialog({ returnFocus: returnFocus ?? fallback });
 }
 
@@ -979,7 +985,15 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
       @toggle-pin="(id) => emit('togglePin', id)"
       @toggle-session-info="toggleSessionInfo"
       @toggle-debug-context="toggleDebugContext"
-    />
+    >
+      <template #sessionInfoMenu>
+        <SessionInfoMenuButton
+          :visible="sessionInfoVisible"
+          @toggle-visibility="toggleSessionInfo"
+          @customize="onCustomizeSessionInfo"
+        />
+      </template>
+    </ChatHeader>
     <div
       v-else-if="!mobile"
       class="empty-drag"
@@ -1255,6 +1269,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
         @compact="composerEvents.command({ cmd: '/compact', attachments: [], preserveDraft: true })"
         @cancel-compact="handleCancelScheduledCompact"
         @customize="onCustomizeSessionInfo"
+        @toggle-visibility="toggleSessionInfo"
       />
       </Transition>
     </div>

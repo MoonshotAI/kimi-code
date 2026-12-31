@@ -2,4 +2,4 @@
 "kimi-code-app": patch
 ---
 
-Add a Customize sidebar menu to drag or move session info sections, toggle their visibility, and reset them from the session header Options menu or by right-clicking the session info button.
+Add a Customize sidebar dialog to reorder session info sections, toggle their visibility, and reset to default, reachable from the dropdown arrow beside the session info toggle in the session header or by right-clicking the session info sidebar.

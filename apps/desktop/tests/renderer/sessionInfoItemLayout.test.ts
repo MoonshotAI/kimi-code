@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
+import { createApp, defineComponent, h, nextTick, ref, type App, type Ref } from 'vue';
 import { useSessionInfoItemLayout } from '../../src/renderer/core/composables/useSessionInfoItemLayout';
+import {
+  buildSessionInfoMenuItems,
+  SESSION_INFO_MENU_INLINE_MAX_ITEMS,
+} from '../../src/renderer/core/composables/useSessionInfoLayoutItems';
 import {
   canMoveSessionInfoItem,
   defaultSessionInfoOrder,
@@ -33,6 +37,7 @@ import { getIcon, type IconName } from '../../src/renderer/ui/icons/icons';
 import ChatHeader from '../../src/renderer/components/chat/ChatHeader.vue';
 import SessionInfoPanel from '../../src/renderer/components/chat/SessionInfoPanel.vue';
 import SessionInfoLayoutDialog from '../../src/renderer/components/chat/SessionInfoLayoutDialog.vue';
+import SessionInfoMenuButton from '../../src/renderer/components/chat/SessionInfoMenuButton.vue';
 import conversationPaneSource from '../../src/renderer/components/chat/ConversationPane.vue?raw';
 import sessionInfoPanelSource from '../../src/renderer/components/chat/SessionInfoPanel.vue?raw';
 
@@ -177,15 +182,37 @@ async function seedPluginCards(): Promise<void> {
   }
 }
 
-function mountIntegratedPanel(sessionId = 's1'): HTMLElement {
+function mountIntegratedPanel(
+  sessionId = 's1',
+  options: { visible?: Ref<boolean>; onToggleVisibility?: () => void } = {},
+): HTMLElement {
   host = document.createElement('div');
   document.body.append(host);
+  const visibleRef = options.visible ?? ref(true);
   const Root = defineComponent({
     setup() {
       const layoutDialogRef = ref<InstanceType<typeof SessionInfoLayoutDialog> | null>(null);
+      async function openLayout(returnFocus?: HTMLElement): Promise<void> {
+        await nextTick();
+        await nextTick();
+        await layoutDialogRef.value?.openDialog({ returnFocus });
+      }
+      function toggleVisibility(): void {
+        visibleRef.value = !visibleRef.value;
+        options.onToggleVisibility?.();
+      }
       return () => h('div', [
-        h(ChatHeader, { sessionInfoEnabled: true }),
-        h(SessionInfoPanel, {
+        h(ChatHeader, {
+          sessionInfoEnabled: visibleRef.value,
+          onToggleSessionInfo: toggleVisibility,
+        }, {
+          sessionInfoMenu: () => h(SessionInfoMenuButton, {
+            visible: visibleRef.value,
+            onToggleVisibility: toggleVisibility,
+            onCustomize: (returnFocus?: HTMLElement) => { void openLayout(returnFocus); },
+          }),
+        }),
+        visibleRef.value ? h(SessionInfoPanel, {
           sessionId,
           mode: 'sidebar',
           ctxUsed: 32000,
@@ -193,12 +220,9 @@ function mountIntegratedPanel(sessionId = 's1'): HTMLElement {
           modelId: 'Kimi K2.5',
           tabs: PANEL_TABS,
           available: AVAILABLE_TABS,
-          onCustomize: async (returnFocus?: HTMLElement) => {
-            await nextTick();
-            await nextTick();
-            await layoutDialogRef.value?.openDialog({ returnFocus });
-          },
-        }),
+          onCustomize: openLayout,
+          onToggleVisibility: toggleVisibility,
+        }) : null,
         h(SessionInfoLayoutDialog, { ref: layoutDialogRef }),
       ]);
     },
@@ -255,12 +279,16 @@ async function openSidebarContextMenu(): Promise<HTMLElement> {
   return document.querySelector<HTMLElement>('.panel-context-menu')!;
 }
 
+function findMenuItem(menu: HTMLElement, label: string): HTMLButtonElement {
+  const item = Array.from(menu.querySelectorAll<HTMLButtonElement>('.ui-menu-item'))
+    .find(node => node.textContent?.includes(label));
+  expect(item, `menu item ${label}`).toBeDefined();
+  return item!;
+}
+
 async function openFromContextMenu(): Promise<HTMLElement> {
   const menu = await openSidebarContextMenu();
-  const item = menu.querySelector<HTMLButtonElement>('.ui-menu-item');
-  expect(item).not.toBeNull();
-  expect(item!.textContent).toContain('自定义侧栏…');
-  item!.click();
+  findMenuItem(menu, '自定义侧栏…').click();
   await vi.waitFor(() => expect(dialogEl()).not.toBeNull());
   return dialogEl()!;
 }
@@ -414,10 +442,15 @@ describe('session info layout menu and panel behavior', () => {
     expect(root.querySelector('.si-body')).toBeNull();
     expect(panelItemKeys(root)).toEqual([]);
 
-    document.querySelector<HTMLButtonElement>('.ch-act-more')!.click();
+    const caret = document.querySelector<HTMLButtonElement>('[data-session-info-menu-trigger]')!;
+    caret.click();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="session-info-header-menu"]')).not.toBeNull());
+    findMenuItem(document.querySelector<HTMLElement>('[data-testid="session-info-header-menu"]')!, '上下文').click();
     await nextTick();
-    expect(document.querySelector('[data-session-info-layout-trigger]')).toBeNull();
-    document.body.click();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="session-info-header-menu"]')).toBeNull());
+    useSessionInfoItemLayout().resetLayout();
+    cleanLayout();
     await nextTick();
 
     await openFromContextMenu();
@@ -669,6 +702,149 @@ describe('session info layout menu and panel behavior', () => {
     expect(sessionInfoPanelSource).toContain('.si-body > .si-item-sep::after');
     expect(sessionInfoPanelSource).not.toContain('nth-child');
     expect(sessionInfoPanelSource).not.toContain(':last-child');
+  });
+});
+
+describe('session info header dropdown and sidebar menus', () => {
+  function headerMenuEl(): HTMLElement | null {
+    return document.querySelector<HTMLElement>('[data-testid="session-info-header-menu"]');
+  }
+
+  it('opens from the header caret, lists shared visibility items and restores focus on Escape with arrow navigation', async () => {
+    await seedPluginCards();
+    mountIntegratedPanel();
+    const caret = document.querySelector<HTMLButtonElement>('[data-session-info-menu-trigger]')!;
+    expect(caret.getAttribute('aria-haspopup')).toBe('menu');
+    expect(caret.getAttribute('aria-expanded')).toBe('false');
+    caret.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(headerMenuEl()).not.toBeNull());
+    expect(caret.getAttribute('aria-expanded')).toBe('true');
+
+    const menu = headerMenuEl()!;
+    const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('.ui-menu-item'));
+    expect(items.map(item => item.getAttribute('data-session-info-menu-item'))).toEqual([
+      'sidebar:toggle',
+      'section:folders',
+      'section:context',
+      'section:opened-tabs',
+      'section:available-tabs',
+      'customize-layout',
+    ]);
+    expect(items.at(-1)?.textContent).toContain('2 张插件卡片');
+    expect(items[0]?.getAttribute('aria-checked')).toBe('true');
+    expect(document.activeElement).toBe(items[0]);
+    menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(items[1]);
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(headerMenuEl()).toBeNull());
+    expect(document.activeElement).toBe(caret);
+  });
+
+  it('toggles sections from the header menu while keeping it open, syncing panel and dialog', async () => {
+    const root = mountIntegratedPanel();
+    await vi.waitFor(() => expect(panelItemKeys(root)).toContain('context'));
+    document.querySelector<HTMLButtonElement>('[data-session-info-menu-trigger]')!.click();
+    await vi.waitFor(() => expect(headerMenuEl()).not.toBeNull());
+
+    const contextItem = headerMenuEl()!.querySelector<HTMLButtonElement>('[data-session-info-menu-item="section:context"]')!;
+    expect(contextItem.getAttribute('aria-checked')).toBe('true');
+    contextItem.click();
+    await nextTick();
+    expect(headerMenuEl()).not.toBeNull();
+    expect(contextItem.getAttribute('aria-checked')).toBe('false');
+    expect(panelItemKeys(root)).not.toContain('context');
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout) ?? '{}').hidden).toEqual(['context']);
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(headerMenuEl()).toBeNull());
+    await openFromContextMenu();
+    expect(rowSwitch('context').getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('hides the sidebar from the header menu item and hides sections without force-showing the sidebar', async () => {
+    const visible = ref(true);
+    const root = mountIntegratedPanel('s1', { visible });
+    await vi.waitFor(() => expect(panelItemKeys(root)).toContain('folders'));
+    const caret = document.querySelector<HTMLButtonElement>('[data-session-info-menu-trigger]')!;
+    caret.click();
+    await vi.waitFor(() => expect(headerMenuEl()).not.toBeNull());
+    headerMenuEl()!.querySelector<HTMLButtonElement>('[data-session-info-menu-item="sidebar:toggle"]')!.click();
+    await nextTick();
+    expect(visible.value).toBe(false);
+    expect(root.querySelector('aside.session-info')).toBeNull();
+    await vi.waitFor(() => expect(headerMenuEl()).toBeNull());
+
+    caret.click();
+    await vi.waitFor(() => expect(headerMenuEl()).not.toBeNull());
+    expect(headerMenuEl()!.querySelector('[data-session-info-menu-item="sidebar:toggle"]')?.getAttribute('aria-checked')).toBe('false');
+    headerMenuEl()!.querySelector<HTMLButtonElement>('[data-session-info-menu-item="section:context"]')!.click();
+    await nextTick();
+    expect(visible.value).toBe(false);
+    expect(root.querySelector('aside.session-info')).toBeNull();
+    expect(useSessionInfoItemLayout().isItemHidden('context')).toBe(true);
+  });
+
+  it('opens the dialog from the header menu restoring caret focus, and right-click sidebar menu shares the full item list', async () => {
+    await seedPluginCards();
+    let toggles = 0;
+    mountIntegratedPanel('s1', { visible: ref(true), onToggleVisibility: () => { toggles += 1; } });
+    const caret = document.querySelector<HTMLButtonElement>('[data-session-info-menu-trigger]')!;
+    caret.click();
+    await vi.waitFor(() => expect(headerMenuEl()).not.toBeNull());
+    const rowState = (item: HTMLButtonElement) => ({
+      text: (item.querySelector('.ui-menu-item__label') ?? item.querySelector('.panel-menu-label, .ch-si-menu-label') ?? item).textContent?.trim(),
+      checked: item.getAttribute('aria-checked'),
+    });
+    const headerRows = Array.from(headerMenuEl()!.querySelectorAll<HTMLButtonElement>('.ui-menu-item')).map(rowState);
+    findMenuItem(headerMenuEl()!, '自定义侧栏…').click();
+    await vi.waitFor(() => expect(dialogEl()).not.toBeNull());
+    expect(headerMenuEl()).toBeNull();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(dialogEl()).toBeNull());
+    await vi.waitFor(() => expect(document.activeElement).toBe(caret));
+
+    const ctxMenu = await openSidebarContextMenu();
+    const sideRows = Array.from(ctxMenu.querySelectorAll<HTMLButtonElement>('.ui-menu-item')).map(rowState);
+    expect(sideRows.length).toBeGreaterThan(1);
+    expect(sideRows).toEqual(headerRows);
+    expect(ctxMenu.textContent).toContain('2 张插件卡片');
+    findMenuItem(ctxMenu, '上下文').click();
+    await nextTick();
+    expect(useSessionInfoItemLayout().isItemHidden('context')).toBe(true);
+
+    const reopened = await openSidebarContextMenu();
+    const toggleItem = Array.from(reopened.querySelectorAll<HTMLButtonElement>('.ui-menu-item'))[0]!;
+    expect(toggleItem.getAttribute('aria-checked')).toBe('true');
+    toggleItem.click();
+    await nextTick();
+    expect(toggles).toBe(1);
+  });
+});
+
+describe('session info menu inline budget', () => {
+  it('inlines all rows within the item budget and folds plugin cards into Customize beyond it', () => {
+    const t = (key: string, plural?: number) => (plural === undefined ? key : `${key}#${plural}`);
+    const builtins = ['folders', 'context', 'opened-tabs', 'available-tabs'].map(key => ({ key, label: key, shown: true }));
+    const withOneCard = buildSessionInfoMenuItems({
+      t,
+      visible: true,
+      rows: [...builtins, { key: 'card:a', label: 'A', shown: true }],
+    });
+    const oneCardItems = withOneCard.filter(item => item.kind !== 'separator');
+    expect(oneCardItems).toHaveLength(SESSION_INFO_MENU_INLINE_MAX_ITEMS);
+    expect(oneCardItems.map(item => item.id)).toContain('section:card:a');
+    expect(oneCardItems.at(-1)?.description).toBeUndefined();
+
+    const withTwoCards = buildSessionInfoMenuItems({
+      t,
+      visible: false,
+      rows: [...builtins, { key: 'card:a', label: 'A', shown: true }, { key: 'card:b', label: 'B', shown: false }],
+    });
+    const twoCardItems = withTwoCards.filter(item => item.kind !== 'separator');
+    expect(twoCardItems.some(item => item.id.startsWith('section:card:'))).toBe(false);
+    expect(twoCardItems[0]?.selected).toBe(false);
+    expect(twoCardItems.at(-1)?.description).toBe('header.sessionInfoLayoutMenuMoreCards#2');
   });
 });
 

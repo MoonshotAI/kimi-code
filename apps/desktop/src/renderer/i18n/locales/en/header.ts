@@ -40,6 +40,8 @@ export default {
   sessionInfoMore: 'View more ({count})',
   debugContextMenu: 'Show hidden context',
   customizeSessionInfo: 'Customize sidebar…',
+  sessionInfoMenu: 'Sidebar settings',
+  sessionInfoLayoutMenuMoreCards: 'Reorder sections and {count} plugin card | Reorder sections and {count} plugin cards',
   sessionInfoFolders: 'Folders & changes',
   sessionInfoLayoutTitle: 'Customize sidebar',
   sessionInfoLayoutDesc: 'Drag to reorder sections and toggle their visibility',

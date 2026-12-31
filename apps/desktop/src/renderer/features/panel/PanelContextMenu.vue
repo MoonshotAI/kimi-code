@@ -12,6 +12,8 @@ const props = defineProps<{
     icon?: string;
     disabled?: boolean;
     danger?: boolean;
+    selected?: boolean;
+    description?: string;
   }>;
 }>();
 const hasIcons = computed(() => props.items.some(item => item.kind !== 'separator' && item.icon !== undefined));
@@ -55,10 +57,19 @@ defineExpose({ show, close: menu.close });
       <Menu v-if="menu.open.value" ref="menuRef" class="ui-menu-floating panel-context-menu" :style="menu.menuStyle.value" @keydown="onKeydown">
         <template v-for="(item, idx) in items" :key="item.kind === 'separator' ? `sep-${idx}` : item.id">
           <MenuItem v-if="item.kind === 'separator'" separator />
-          <MenuItem v-else :disabled="item.disabled" :danger="item.danger" @click="select(item.id)">
+          <MenuItem
+            v-else
+            :role="item.selected === undefined ? 'menuitem' : 'menuitemcheckbox'"
+            :selected="item.selected"
+            :description="item.description"
+            :disabled="item.disabled"
+            :danger="item.danger"
+            @click="select(item.id)"
+          >
             <Icon v-if="item.icon" :name="item.icon as IconName" />
             <span v-else-if="hasIcons" class="panel-menu-icon-space" aria-hidden="true" />
-            <span>{{ item.label }}</span>
+            <span v-if="item.description === undefined" class="panel-menu-label">{{ item.label }}</span>
+            <span v-else>{{ item.label }}</span>
           </MenuItem>
         </template>
       </Menu>
@@ -71,9 +82,13 @@ defineExpose({ show, close: menu.close });
   height: var(--p-ic-md);
   flex: none;
 }
+.panel-menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .panel-context-menu {
   user-select: none;
-  max-height: calc(100vh - var(--space-4));
+  max-height: min(60vh, calc(100vh - var(--space-4)));
   overflow-y: auto;
 }
+.panel-context-menu :deep(.ui-menu-item[role="menuitemcheckbox"].is-selected:not(:disabled)) { background: transparent; }
+.panel-context-menu :deep(.ui-menu-item[role="menuitemcheckbox"]:hover:not(:disabled)) { background: var(--color-hover); }
+.panel-context-menu :deep(.ui-menu-item.is-selected .ui-menu-item__check) { color: var(--color-accent); }
 </style>

@@ -2,6 +2,13 @@
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useSessionInfoItemLayout } from '../../core/composables/useSessionInfoItemLayout';
+import {
+  buildSessionInfoMenuItems,
+  SESSION_INFO_MENU_CUSTOMIZE_ID,
+  SESSION_INFO_MENU_TOGGLE_ID,
+  sessionInfoSectionKeyFromMenuId,
+  useSessionInfoLayoutItems,
+} from '../../core/composables/useSessionInfoLayoutItems';
 import { sessionInfoCardItemKey, sessionInfoCardKeyFromItem } from '../../core/lib/sessionInfoLayout';
 import { setSessionInfoPanelOpen, useUiPlugins } from '../../client/plugins';
 import { sessionsStore, workspacesStore } from '../../client/stores';
@@ -45,15 +52,31 @@ const emit = defineEmits<{
   compact: [];
   cancelCompact: [];
   customize: [returnFocus?: HTMLElement];
+  toggleVisibility: [];
 }>();
 
 const { t } = useI18n();
+const layoutItems = useSessionInfoLayoutItems();
 const asideRef = ref<HTMLElement | null>(null);
 const contextMenu = usePanelTabContextMenu({
   id: 'session-info-panel.context',
-  items: () => [{ id: 'customize-layout', icon: 'sliders', label: t('header.customizeSessionInfo') }],
+  // A mounted session-info panel is visible (sidebar open or floating overlay open).
+  items: () => buildSessionInfoMenuItems({
+    t,
+    visible: true,
+    rows: layoutItems.rows.value,
+  }),
   select: (action) => {
-    if (action === 'customize-layout') emit('customize', asideRef.value ?? undefined);
+    if (action === SESSION_INFO_MENU_TOGGLE_ID) {
+      emit('toggleVisibility');
+      return;
+    }
+    const sectionKey = sessionInfoSectionKeyFromMenuId(action);
+    if (sectionKey !== undefined) {
+      layoutItems.toggleShown(sectionKey);
+      return;
+    }
+    if (action === SESSION_INFO_MENU_CUSTOMIZE_ID) emit('customize', asideRef.value ?? undefined);
   },
   trigger: () => asideRef.value ?? undefined,
 });

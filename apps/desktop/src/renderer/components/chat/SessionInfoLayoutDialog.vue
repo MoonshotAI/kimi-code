@@ -3,13 +3,11 @@ import { computed, nextTick, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Dialog, Icon, IconButton, Switch } from '../../ui';
 import { SettingsRow } from '../../features/settings/ui';
-import { useSessionInfoItemLayout } from '../../core/composables/useSessionInfoItemLayout';
+import { useSessionInfoLayoutItems } from '../../core/composables/useSessionInfoLayoutItems';
 import {
   resolveDropIndex,
-  sessionInfoCardKeyFromItem,
   type SessionInfoListSlot,
 } from '../../core/lib/sessionInfoLayout';
-import { useUiPlugins } from '../../client/plugins';
 import { usePointerDragSession, type PointerDragStart } from '../../client/composables/usePointerDragSession';
 
 interface LayoutDialogRow {
@@ -29,15 +27,10 @@ const AUTO_SCROLL_EDGE = 28;
 const AUTO_SCROLL_MAX_STEP = 10;
 
 const { t } = useI18n();
-const { sessionCards } = useUiPlugins();
-const itemLayout = useSessionInfoItemLayout();
+const { itemLayout, cardKeys, orderedKeys, rows: sectionRows, toggleShown } = useSessionInfoLayoutItems();
 
 const open = ref(false);
 const listRef = ref<HTMLElement | null>(null);
-
-const cardKeys = computed(() => sessionCards.value.map(card => card.key));
-const orderedKeys = itemLayout.orderedKeys(cardKeys);
-const cardTitleByKey = computed(() => new Map(sessionCards.value.map(card => [card.key, card.title])));
 
 const draggingKey = ref<string | null>(null);
 const dropIndicatorTop = ref<number | null>(null);
@@ -59,22 +52,13 @@ const ghostStyle = computed(() => {
   return { transform: `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)` };
 });
 
-function rowLabel(key: string): string {
-  if (key === 'folders') return t('header.sessionInfoFolders');
-  if (key === 'context') return t('inspector.title');
-  if (key === 'opened-tabs') return t('header.sessionInfoOpenedTabs');
-  if (key === 'available-tabs') return t('header.sessionInfoAvailableTabs');
-  const cardKey = sessionInfoCardKeyFromItem(key) ?? key;
-  return cardTitleByKey.value.get(cardKey) ?? cardKey;
-}
-
 const rows = computed<LayoutDialogRow[]>(() =>
-  orderedKeys.value.map((key, index) => ({
-    key,
-    label: rowLabel(key),
-    shown: !itemLayout.isItemHidden(key),
+  sectionRows.value.map((row, index) => ({
+    key: row.key,
+    label: row.label,
+    shown: row.shown,
     canMoveUp: index > 0,
-    canMoveDown: index < orderedKeys.value.length - 1,
+    canMoveDown: index < sectionRows.value.length - 1,
   })),
 );
 
@@ -83,7 +67,7 @@ function setRowShown(key: string, shown: boolean): void {
 }
 
 function toggleRow(key: string): void {
-  setRowShown(key, itemLayout.isItemHidden(key));
+  toggleShown(key);
 }
 
 function rowElementForKey(key: string, selector = ''): HTMLElement | null {
