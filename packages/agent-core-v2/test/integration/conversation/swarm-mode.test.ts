@@ -90,7 +90,7 @@ it('a swarm runs one subagent per item, reports each of them, and can continue t
     expect.stringMatching(/^<subagent agent_id="…" item="src\/b.ts" state="started" outcome="failed">.+<\/subagent>$/),
   ]);
   expect(first).not.toContain('ERROR');
-  expect(delegatedTo()).toEqual([['Review src/a.ts', 'mock-model'], ['Review src/b.ts', 'mock-model']]);
+  expect(delegatedTo()).toEqual([['Review src/a.ts', 'k3.1-pro'], ['Review src/b.ts', 'k3.1-pro']]);
   const [finished, failed] = idsIn(first);
   expect(finished).not.toBe(failed);
 
@@ -329,7 +329,7 @@ it('with several subagent models the swarm has to name one, which may be the mai
   expect(unnamed).toContain('The model parameter is required because multiple subagent models are configured. Available models: mock-model, fast.');
   expect(unknown).toContain('Invalid model "nope". Available models: mock-model, fast.');
   expect(named).toContain('<summary>completed: 2</summary>');
-  expect(delegatedTo()).toEqual([['Review src/a.ts', 'mock-model'], ['Review src/b.ts', 'mock-model']]);
+  expect(delegatedTo()).toEqual([['Review src/a.ts', 'k3.1-pro'], ['Review src/b.ts', 'k3.1-pro']]);
 });
 
 it('stopping the turn reports which subagents finished', async () => {

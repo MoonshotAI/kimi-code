@@ -187,6 +187,22 @@ describe('LLMRequester service migration coverage', () => {
 
       await requestCore(llmRequester);
 
+      expect((model().request(0).body as { thinking: unknown }).thinking).toEqual({ type: 'enabled', effort: 'high', keep: 'all' });
+    });
+
+    it('sends no effort to a thinking model that offers no levels, such as K2.7 Code Highspeed', async () => {
+      await ctx.dispose();
+      ctx = await openTestAgent({ model: model() });
+      model().script(say('ok'));
+      llmRequester = ctx.get(IAgentLoopService);
+      ctx.configure({
+        provider: { type: 'kimi', apiKey: 'test-key', baseUrl: 'https://api.kimi.com/coding/v1', model: 'kimi-for-coding-highspeed' },
+        modelCapabilities: { image_in: false, video_in: false, audio_in: false, thinking: true, tool_use: true, maxContextSize: 262_144 },
+      });
+      ctx.get(IAgentLoopService).update({ thinkingLevel: 'high' });
+
+      await requestCore(llmRequester);
+
       expect((model().request(0).body as { thinking: unknown }).thinking).toEqual({ type: 'enabled', keep: 'all' });
     });
 
@@ -208,7 +224,7 @@ describe('LLMRequester service migration coverage', () => {
       });
       const profile = ctx.get(IAgentLoopService);
       profile.update({ thinkingLevel: 'high' });
-      expect(profile.data().thinkingLevel).toBe('on');
+      expect(profile.data().thinkingLevel).toBe('high');
       expect(profile.resolveModelContext().thinkingLevel).toBe('max');
 
       await requestCore(llmRequester);

@@ -22,7 +22,6 @@ import {
 	type BoxStyle,
 	bordersOf,
 	createDocumentRoot,
-	dispatchEvent,
 	type Element,
 	EMPTY_RECT,
 	hasDisplacedChildren,
@@ -39,7 +38,7 @@ import {
 	takesPointerBy,
 	topLayerHooksOf,
 } from "./element.ts";
-import { TuiEvent } from "./events.ts";
+import { fireEvent, TuiEvent } from "./events.ts";
 import type { FrameLayer, ImagePlacement } from "./image-placement.ts";
 import { canvasHooksOf, childScreenRect, contentFrame, screenRect, withStandaloneLayout } from "./layout.ts";
 import { cellLine, isScrollableElement, paintScrollbars } from "./scrollbar.ts";
@@ -213,7 +212,7 @@ export function endDocumentFrame(document: TuiDocument): void {
 	const scrolled = extras?.scrolledInLayout;
 	if (!scrolled) return;
 	extras.scrolledInLayout = undefined;
-	for (const element of scrolled) dispatchEvent(element, new TuiEvent("scroll"), false);
+	for (const element of scrolled) fireEvent(element, new TuiEvent("scroll", { bubbles: false, cancelable: false }));
 }
 
 /**

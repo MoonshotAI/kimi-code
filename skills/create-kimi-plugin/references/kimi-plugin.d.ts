@@ -160,6 +160,16 @@ export type KimiPluginSaveFileResult =
   | { readonly saved: true; readonly fileName: string }
   | { readonly saved: false };
 
+export interface PluginOpenBrowserOptions {
+  readonly tabKey?: string;
+  readonly title?: string;
+  readonly activate?: boolean;
+  readonly muted?: boolean;
+  readonly requestAudio?: boolean;
+}
+
+export type KimiPluginOpenBrowserOptions = PluginOpenBrowserOptions;
+
 export type KimiPluginMountCleanup =
   | void
   | (() => void)
@@ -589,6 +599,7 @@ export interface KimiPluginContext {
       readonly data: string | Blob | ArrayBuffer | ArrayBufferView;
       readonly mimeType?: string;
     }): Promise<KimiPluginSaveFileResult>;
+    openBrowser(url: string, options?: PluginOpenBrowserOptions): Promise<void>;
     registerPage(definition: KimiPluginPageRegistration): KimiPluginViewHandle;
     openPage(id: string): Promise<void>;
     closePage(id?: string): Promise<void>;
@@ -835,6 +846,7 @@ export type KimiPluginActivate = (ctx: KimiPluginContext) => void | Promise<void
 type LocalKimiPluginContext = KimiPluginContext;
 type LocalKimiPluginManifest = KimiPluginManifest;
 type LocalKimiPluginPickedFile = KimiPluginPickedFile;
+type LocalPluginOpenBrowserOptions = PluginOpenBrowserOptions;
 type LocalKimiPluginBackendContext = KimiPluginBackendContext;
 type LocalKimiPluginActivate = KimiPluginActivate;
 
@@ -842,6 +854,7 @@ declare global {
   interface KimiPluginContext extends LocalKimiPluginContext {}
   interface KimiPluginManifest extends LocalKimiPluginManifest {}
   interface KimiPluginPickedFile extends LocalKimiPluginPickedFile {}
+  interface PluginOpenBrowserOptions extends LocalPluginOpenBrowserOptions {}
   interface KimiPluginBackendContext extends LocalKimiPluginBackendContext {}
   type KimiPluginActivateFn = LocalKimiPluginActivate;
 }

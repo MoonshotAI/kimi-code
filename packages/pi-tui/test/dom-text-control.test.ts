@@ -4,7 +4,7 @@ import { indexedColor, rgbColor } from "../src/colors.ts";
 import { CellAttr, CellBuffer, cellColor } from "../src/dom/cell-buffer.ts";
 import { withAlpha } from "../src/dom/color.ts";
 import { type CursorPosition, paintDocument, setTerminalColors, TuiDocument } from "../src/dom/document.ts";
-import { Box, collapseSelectionSymbol, dispatchEvent, ScrollView } from "../src/dom/element.ts";
+import { Box, collapseSelectionSymbol, ScrollView } from "../src/dom/element.ts";
 import { TuiKeyboardEvent, TuiPasteEvent } from "../src/dom/events.ts";
 import { layoutDocument } from "../src/dom/layout.ts";
 import { DocumentPointer, type PointerInput } from "../src/dom/pointer.ts";
@@ -42,13 +42,13 @@ function createTestEnv(columns = 24, rows = 8, options: { showHardwareCursor?: b
 	};
 	const sendKey = (control: TextControl, sequence: string): boolean => {
 		const info = describeKeyEvent(sequence);
-		const event = new TuiKeyboardEvent("keydown", { ...info, sequence });
-		if (!dispatchEvent(control, event, true)) return false;
+		const event = new TuiKeyboardEvent("keydown", { ...info, sequence }, { bubbles: true, cancelable: true });
+		if (!control.dispatchEvent(event)) return false;
 		return control[handleKeySymbol](event);
 	};
 	const sendPaste = (control: TextControl, text: string): boolean => {
-		const event = new TuiPasteEvent(text);
-		if (!dispatchEvent(control, event, true)) return false;
+		const event = new TuiPasteEvent(text, { bubbles: true, cancelable: true });
+		if (!control.dispatchEvent(event)) return false;
 		return control[handlePasteSymbol](event.text);
 	};
 	return {

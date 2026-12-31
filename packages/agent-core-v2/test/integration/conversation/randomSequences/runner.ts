@@ -96,6 +96,8 @@ const KILLED_EXIT_CODE = 143;
 export const MCP_SERVER = 'docs';
 export const MCP_SEARCH = 'search';
 const SIGNATURE_CHECKED_MODELS = { main: 'gemini-3.6-flash', other: 'gemini-3.8-flash' };
+/** Under these names the engine treats the models as it does for users; what they can do differs from sequence to sequence. */
+const KIMI_MODELS = { main: 'k3.1-pro', other: 'k3.2-flash' };
 const MOCK_MODELS = { main: MOCK_PROVIDER.model, other: `${MOCK_PROVIDER.model}-b` };
 
 const HOOKED_EVENTS: ReadonlySet<string> = new Set(['PreToolUse', 'PostToolUse', 'UserPromptSubmit']);
@@ -151,6 +153,7 @@ export interface SequenceConfig {
 }
 
 export function sequenceModels({ provider, images }: Pick<SequenceConfig, 'provider' | 'images'>): { readonly main: string; readonly other: string } {
+  if (provider === 'kimi') return KIMI_MODELS;
   return provider === 'google-genai' && !images ? SIGNATURE_CHECKED_MODELS : MOCK_MODELS;
 }
 
@@ -1076,7 +1079,7 @@ export class Conversation {
     const baseline = this.lastMainRequest(model);
     const thinking = this.loop().bindingSnapshot().thinkingLevel;
     this.thinkingLevels.push({ request: before, level: thinking });
-    const thinkingBreak = baseline === undefined ? undefined : this.thinkingBreakFrom(baseline.index, thinking);
+    const thinkingBreak = baseline === undefined ? undefined : this.thinkingBreakFrom(baseline.index, thinking, dropsOldest);
     const due: { readonly pending: PendingBreak; readonly position: number }[] = [];
     this.pendingBreaks = this.pendingBreaks.filter((pending) => {
       if (pending.part === 'history' && this.compactedSince(pending.since, before)) {
@@ -1114,12 +1117,13 @@ export class Conversation {
     }
   }
 
-  private thinkingBreakFrom(baseline: number, thinking: string): string | undefined {
+  /** A retried compaction is only allowed the break; the next reply still has it ahead. */
+  private thinkingBreakFrom(baseline: number, thinking: string, retried: boolean): string | undefined {
     const sent = this.thinkingLevels.findLast((recorded) => recorded.request <= baseline)?.level;
     if (sent === undefined || sent === thinking) return undefined;
     const declared = this.declaredThinkingBreaks.get(baseline) ?? new Set<string>();
     if (declared.has(thinking)) return undefined;
-    this.declaredThinkingBreaks.set(baseline, declared.add(thinking));
+    if (!retried) this.declaredThinkingBreaks.set(baseline, declared.add(thinking));
     return sent;
   }
 

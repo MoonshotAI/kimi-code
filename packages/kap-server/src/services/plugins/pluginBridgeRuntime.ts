@@ -315,7 +315,7 @@ const WORKSPACE_IO_RPC_TIMEOUT_MS = 35000;
 const WORKTREE_RPC_TIMEOUT_MS = 135000;
 const READY_RETRY_INTERVAL_MS = 150;
 const MAX_READY_RETRIES = 60;
-const NO_DEFAULT_TIMEOUT_RPC_METHODS = new Set(['ui.pickFile', 'ui.saveFile', 'session.runPrompt', 'session.ask', 'session.sendPrompt', 'session.generateTitle', 'session.compact', 'mcp.callTool', 'net.fetch', 'backend.call', 'plugins.install', 'plugins.exportPackage']);
+const NO_DEFAULT_TIMEOUT_RPC_METHODS = new Set(['ui.pickFile', 'ui.saveFile', 'ui.openBrowser', 'session.runPrompt', 'session.ask', 'session.sendPrompt', 'session.generateTitle', 'session.compact', 'mcp.callTool', 'net.fetch', 'backend.call', 'plugins.install', 'plugins.exportPackage']);
 const WORKSPACE_IO_RPC_METHODS = new Set(['workspace.getGitStatus', 'workspace.listFiles', 'workspace.readText']);
 const WORKTREE_RPC_METHODS = new Set(['workspace.createSession', 'workspace.removeWorktree', 'workspace.deleteSession', 'workspace.forkSession', 'session.fork']);
 const resolveDefaultRpcTimeoutMs = (m) => (typeof m !== 'string' ? DEFAULT_RPC_TIMEOUT_MS : NO_DEFAULT_TIMEOUT_RPC_METHODS.has(m) ? 0 : WORKTREE_RPC_METHODS.has(m) ? WORKTREE_RPC_TIMEOUT_MS : WORKSPACE_IO_RPC_METHODS.has(m) ? WORKSPACE_IO_RPC_TIMEOUT_MS : DEFAULT_RPC_TIMEOUT_MS);
@@ -709,8 +709,10 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
   const marketplacePages = new Map();
   const panels = new Map();
   const sessionCards = new Map();
+  const selectionActions = new Map();
   const sessionCardHandles = new Map();
   const sessionCardActions = new Map();
+  const sessionCardHeaderActions = new Map();
   const sessionCardToggles = new Map();
   const tools = new Map();
   const hooks = new Map();
@@ -1186,7 +1188,9 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         return '';
       }
       case 'sessionCard.action': {
-        const handler = sessionCardActions.get(targetId);
+        const handler = targetId.startsWith('header\u0000')
+          ? sessionCardHeaderActions.get(targetId.slice(7))
+          : sessionCardActions.get(targetId);
         if (typeof handler === 'function') {
           await handler();
         }
@@ -1197,6 +1201,12 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         if (typeof handler === 'function') {
           await handler(Boolean(args?.checked));
         }
+        return null;
+      }
+      case 'selectionAction.run': {
+        const fn = selectionActions.get(targetId);
+        if (typeof fn !== 'function') throw new Error('Selection action not registered: ' + targetId);
+        await fn(args?.payload ?? {});
         return null;
       }
       case 'ui.mount': {
@@ -1558,6 +1568,20 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
       },
     },
     ui: {
+      toast(message, options) {
+        const text = typeof message === 'string' ? message.trim() : '';
+        if (!text) throw new TypeError('ctx.ui.toast requires a non-empty message string');
+        const v = options && typeof options === 'object' ? options.variant : undefined;
+        const variant = v === 'info' || v === 'success' || v === 'error' ? v : undefined;
+        return rpc('ui.toast', { message: text, ...(variant ? { variant } : {}) }).then(() => undefined);
+      },
+      registerSelectionAction(def) {
+        const id = typeof def?.id === 'string' ? def.id.trim() : '', run = def?.run;
+        if (!id || typeof run !== 'function') throw new TypeError('ctx.ui.registerSelectionAction requires { id, run }');
+        if (viewMode !== 'primary') return toHybridDisposable(() => {});
+        selectionActions.set(id, run);
+        return toHybridDisposable(() => { if (selectionActions.get(id) === run) selectionActions.delete(id); });
+      },
       async pickFile(opts = {}) {
         const res = await rpc('ui.pickFile', {
           ...(opts?.accept !== undefined ? { accept: opts.accept } : {}),
@@ -1670,12 +1694,59 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
       closePanel(id) {
         return rpc('ui.closePanel', { ...(typeof id === 'string' && id ? { id } : {}) }).then(() => undefined);
       },
+      sessionCard: {
+        setActions(cardIdOrActions, maybeActions) {
+          const id = typeof cardIdOrActions === 'string' ? cardIdOrActions : (targetCardId || sessionCardHandles.keys().next().value || '');
+          const handle = sessionCardHandles.get(id);
+          return handle ? handle.setActions(typeof cardIdOrActions === 'string' ? maybeActions : cardIdOrActions) : Promise.resolve();
+        },
+      },
+      openBrowser(url, opts) {
+        if (typeof url !== 'string' || !url.trim()) {
+          return Promise.reject(new TypeError('ctx.ui.openBrowser requires a non-empty http(s) URL string'));
+        }
+        if (opts !== undefined && (opts === null || typeof opts !== 'object' || Array.isArray(opts))) {
+          return Promise.reject(new TypeError('ctx.ui.openBrowser options must be an object'));
+        }
+        const [rest, rOpts] = splitRpcTimeout(opts);
+        const payload = { url: url.trim() };
+        if (typeof rest.tabKey === 'string' && rest.tabKey.trim()) payload.tabKey = rest.tabKey.trim().slice(0, 128);
+        if (typeof rest.title === 'string' && rest.title.trim()) payload.title = rest.title.trim().slice(0, 512);
+        if (typeof rest.activate === 'boolean') payload.activate = rest.activate;
+        if (typeof rest.muted === 'boolean') payload.muted = rest.muted;
+        if (typeof rest.requestAudio === 'boolean') payload.requestAudio = rest.requestAudio;
+        return rpc('ui.openBrowser', payload, rOpts).then(() => undefined);
+      },
       registerSessionCard(def) {
         const cardId = String(def?.id ?? '');
         if (viewMode === 'page' || (viewMode === 'sessionCard' && cardId !== targetCardId)) {
-          return { setSummary() {}, setTitle: () => Promise.resolve(), update() {}, dispose() {} };
+          return { setSummary() {}, setActions: () => Promise.resolve(), setTitle: () => Promise.resolve(), update() {}, dispose() {} };
         }
-        const hasMount = typeof (def.mount ?? def.render) === 'function', cardPrefix = cardId + ':';
+        const hasMount = typeof (def.mount ?? def.render) === 'function', cardPrefix = cardId + ':', headerPrefix = JSON.stringify(cardId) + ':';
+        const serializeHeaderActions = (rawList) => {
+          for (const key of Array.from(sessionCardHeaderActions.keys())) {
+            if (key.startsWith(headerPrefix)) sessionCardHeaderActions.delete(key);
+          }
+          if (!Array.isArray(rawList)) return [];
+          const seenIds = new Set();
+          return rawList.flatMap((action, index) => {
+            if (!action || typeof action !== 'object') return [];
+            const actionId = typeof action.id === 'string' && action.id.trim() ? action.id.trim() : 'header_action_' + index;
+            if (seenIds.has(actionId)) return [];
+            seenIds.add(actionId);
+            const mapKey = headerPrefix + actionId;
+            if (typeof action.onClick === 'function') sessionCardHeaderActions.set(mapKey, action.onClick);
+            return [{
+              id: actionId,
+              icon: typeof action.icon === 'string' ? action.icon.trim() : '',
+              title: typeof action.title === 'string' ? action.title.trim() : '',
+              ...(action.disabled === true ? { disabled: true } : {}),
+              ...(action.loading === true ? { loading: true } : {}),
+              targetId: 'header\u0000' + mapKey,
+            }];
+          });
+        };
+        const initialHeaderActions = Array.isArray(def?.actions) ? serializeHeaderActions(def.actions) : undefined;
         sessionCards.set(cardId, def);
         void rpc('ui.registerSessionCard', {
           id: cardId,
@@ -1684,6 +1755,7 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
           ...(typeof def.collapsed === 'boolean' ? { collapsed: def.collapsed } : {}),
           ...(typeof def.url === 'string' ? { url: def.url } : {}),
           ...(typeof def.html === 'string' ? { html: def.html } : {}),
+          ...(initialHeaderActions !== undefined ? { actions: initialHeaderActions } : {}),
           hasMount,
         }).catch(() => {});
         const cardHandle = attachSetTitle({
@@ -1693,6 +1765,12 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
               text: text === undefined || text === null ? '' : String(text),
               ...(typeof tone === 'string' ? { tone } : {}),
             }).catch(() => {});
+          },
+          setActions(nextActions) {
+            return rpc('ui.setSessionCardActions', {
+              id: cardId,
+              actions: serializeHeaderActions(Array.isArray(nextActions) ? nextActions : []),
+            }).then(() => undefined, () => undefined);
           },
           update(data) {
             for (const key of Array.from(sessionCardActions.keys())) {
@@ -1766,6 +1844,9 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
           dispose() {
             sessionCards.delete(cardId);
             sessionCardHandles.delete(cardId);
+            for (const key of Array.from(sessionCardHeaderActions.keys())) {
+              if (key.startsWith(headerPrefix)) sessionCardHeaderActions.delete(key);
+            }
             if (viewMode === 'sessionCard') {
               unmountRegisteredView('sessionCard', cardId);
               return;

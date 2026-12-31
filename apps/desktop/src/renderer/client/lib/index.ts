@@ -16,6 +16,7 @@ export * from './videoThumbnail';
 export * from './oauthAutoOpen';
 export * from './oauthAuthWake';
 export * from './quoteSelection';
+export * from './selectionMarkdown';
 export * from './browserScreenshotRecovery';
 export * from './sessionExecutionReadiness';
 export * from './sessionReferences';

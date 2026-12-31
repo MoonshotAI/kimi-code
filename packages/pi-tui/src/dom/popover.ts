@@ -1,7 +1,6 @@
 import {
 	Box,
 	type BoxStyle,
-	dispatchEvent,
 	Element,
 	findInitialFocus,
 	hideFromTopLayer,
@@ -17,7 +16,7 @@ import {
 	showInTopLayer,
 	type TopLayerHooks,
 } from "./element.ts";
-import { type ElementEventMap, type ListenerOptions, type TuiCancelEvent, TuiEvent } from "./events.ts";
+import { type ElementEventMap, type eventMapSymbol, fireEvent, type TuiCancelEvent, TuiEvent } from "./events.ts";
 import { clearLayout, intrinsicWidth, limitSize, naturalHeight } from "./layout.ts";
 
 /** Something a popover can be placed against that is not an element, such as a range of text or a point. */
@@ -82,6 +81,7 @@ export interface PopoverEventMap<TSelf = Popover> extends ElementEventMap<TSelf>
  */
 export class Popover extends Box {
 	declare readonly style: PopoverStyle;
+	declare readonly [eventMapSymbol]: PopoverEventMap<this>;
 	/** @internal */
 	override readonly [hooksSymbol]: TopLayerHooks = {
 		placeInTopLayer: (columns, rows) => this.placeInTopLayer(columns, rows),
@@ -158,23 +158,7 @@ export class Popover extends Box {
 		const active = root[layoutSymbol].extras?.activeElement ?? null;
 		const hadFocus = this.contains(active);
 		hideFromTopLayer(this, hadFocus);
-		dispatchEvent(this, new TuiEvent("close"), false);
-	}
-
-	override addEventListener<K extends keyof PopoverEventMap<this>>(
-		type: K,
-		listener: (event: PopoverEventMap<this>[K]) => void,
-		options?: ListenerOptions,
-	): void {
-		super.addEventListener(type as keyof ElementEventMap<this>, listener as never, options);
-	}
-
-	override removeEventListener<K extends keyof PopoverEventMap<this>>(
-		type: K,
-		listener: (event: PopoverEventMap<this>[K]) => void,
-		options?: { readonly capture?: boolean },
-	): void {
-		super.removeEventListener(type as keyof ElementEventMap<this>, listener as never, options);
+		fireEvent(this, new TuiEvent("close", { bubbles: false, cancelable: false }));
 	}
 
 	private relayout(): void {

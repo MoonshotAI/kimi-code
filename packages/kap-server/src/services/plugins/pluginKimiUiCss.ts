@@ -196,6 +196,10 @@ html, body {
   -webkit-font-smoothing: antialiased;
 }
 
+html[data-kimi-view-mode="sessionCard"] body { padding: 0 8px; display: flow-root; }
+html[data-kimi-view-mode="sessionCard"] #kimi-plugin-root,
+html[data-kimi-view-mode="sessionCard"] #kimi-plugin-root > [data-kimi-slot] { display: flow-root; }
+
 .kc-page {
   display: flex;
   flex-direction: column;
@@ -684,6 +688,50 @@ html, body {
     pointer-events: auto;
   }
 }
+
+.kc-list-item {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: calc(100% + 16px);
+  min-width: 0;
+  min-height: 28px;
+  margin: 0 -8px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+.kc-list-item:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--color-hover); color: var(--color-text); }
+.kc-list-item:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
+.kc-list-item:disabled,
+.kc-list-item[aria-disabled="true"] { color: var(--color-text-faint); opacity: 0.55; cursor: not-allowed; }
+.kc-list-item > svg,
+.kc-list-item-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--color-text-faint);
+  transition: color var(--duration-fast) var(--ease-out);
+}
+.kc-list-item-icon > svg { width: 16px; height: 16px; }
+.kc-list-item:hover:not(:disabled):not([aria-disabled="true"]) > svg,
+.kc-list-item:hover:not(:disabled):not([aria-disabled="true"]) .kc-list-item-icon { color: currentColor; }
+.kc-list-item-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kc-list-item-meta { flex: none; color: var(--color-text-faint); font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kc-list-item-action { flex: none; display: inline-flex; align-items: center; gap: var(--space-1); color: var(--color-text-muted); }
 
 .kc-item-icon {
   display: inline-flex;

@@ -36,6 +36,7 @@ const WORKSPACE = '{{WORKSPACE}}';
 const HOME = '{{HOME}}';
 const DESCRIPTION_FILES = new Set(['README.md', 'manifest.json']);
 const EXPECTED_DIR = 'expected/';
+const RAW_ARGUMENTS = /"(?:argsRaw|arguments)":\s*"(?:[^"\\]|\\.)*"/g;
 const PROJECT_LISTS = new Set(['projects.json', 'workspaces.json']);
 const WORK_DIR_KEY = /^sessions\/(wd_[^/]+)\//;
 
@@ -141,10 +142,15 @@ export function installedCorpusPath(corpus: ReleasedCorpus, file: string, home: 
 export async function installedCorpusText(corpus: ReleasedCorpus, file: string, home: TestHome): Promise<string> {
   const template = await readFile(join(corpus.dir, file), 'utf8');
   const named = PROJECT_LISTS.has(file) ? template.replaceAll(nameField(RELEASED_WORKSPACE), () => nameField(basename(home.workspace))) : template;
-  return relocated(corpus, named, home)
-    .replaceAll(DATA_DIR, () => jsonText(home.dataDir))
-    .replaceAll(WORKSPACE, () => jsonText(home.workspace))
-    .replaceAll(HOME, () => jsonText(home.home));
+  const text = relocated(corpus, named, home).replaceAll(RAW_ARGUMENTS, (field) => withPaths(field, home, (path) => jsonText(jsonText(path))));
+  return withPaths(text, home, jsonText);
+}
+
+function withPaths(text: string, home: TestHome, escaped: (path: string) => string): string {
+  return text
+    .replaceAll(DATA_DIR, () => escaped(home.dataDir))
+    .replaceAll(WORKSPACE, () => escaped(home.workspace))
+    .replaceAll(HOME, () => escaped(home.home));
 }
 
 export interface NewerReleaseSession {

@@ -151,6 +151,11 @@ export const KNOWN_PLUGIN_KIMI_UI_CLASS_NAMES = [
   'kc-kv-key',
   'kc-kv-row',
   'kc-kv-value',
+  'kc-list-item',
+  'kc-list-item-action',
+  'kc-list-item-icon',
+  'kc-list-item-label',
+  'kc-list-item-meta',
   'kc-modal',
   'kc-modal-backdrop',
   'kc-modal-foot',
@@ -328,7 +333,9 @@ export function suggestSimilarPluginIconNames(rawName: string, limit = 5): reado
 const FORBIDDEN_ORIGIN_CHARS_RE = /[\s\x00-\x1f\x7f;,'"`\\?#@]/;
 const WILDCARD_HTTPS_ORIGIN_RE =
   /^https:\/\/\*\.([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)(?::([1-9]\d{0,4}))?$/i;
+const LOOPBACK_PORT_WILDCARD_ORIGIN_RE = /^(https?):\/\/(127\.0\.0\.1|localhost):\*$/i;
 const LEADING_ZERO_PORT_RE = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/]*:0\d*(?:$|\/)/;
+export const DEFAULT_BLOCKED_HOST_LOOPBACK_PORTS: ReadonlySet<number> = new Set([10086]);
 
 function stripRootOriginWildcardSuffix(raw: string): string {
   const schemeIdx = raw.indexOf('://');
@@ -351,6 +358,10 @@ export function normalizePluginNetworkOrigin(raw: string): string | undefined {
   const candidate = stripRootOriginWildcardSuffix(raw);
 
   if (candidate.includes('*')) {
+    const loopbackWildcard = LOOPBACK_PORT_WILDCARD_ORIGIN_RE.exec(candidate);
+    if (loopbackWildcard !== null) {
+      return `${loopbackWildcard[1]!.toLowerCase()}://${loopbackWildcard[2]!.toLowerCase()}:*`;
+    }
     const wildcard = WILDCARD_HTTPS_ORIGIN_RE.exec(candidate);
     if (wildcard === null) return undefined;
     const domain = wildcard[1]!.toLowerCase();
@@ -413,7 +424,7 @@ export const PluginUiNetworkOriginSchema = z
   .min(1)
   .refine(isValidPluginNetworkOrigin, {
     error:
-      'Network origin must be a valid https:// origin (or strict https://*.domain.tld subdomain wildcard) or http://localhost / http://127.0.0.1 origin without whitespace, control characters, subpaths, query, hash, or port 0',
+      'Network origin must be a valid https:// origin (or strict https://*.domain.tld subdomain wildcard) or http(s)://localhost / http(s)://127.0.0.1 origin (including :* dynamic port wildcard on loopback only) without whitespace, control characters, subpaths, query, hash, or port 0',
   })
   .transform((value) => normalizePluginNetworkOrigin(value)!);
 
@@ -591,6 +602,26 @@ export const PluginContributedSessionCardSchema = z.object({
 });
 export type PluginContributedSessionCard = z.infer<typeof PluginContributedSessionCardSchema>;
 
+export const PluginSelectionActionTitleInputSchema = z.union([
+  z.string().trim().min(1),
+  z.record(z.string().trim().min(1), z.string().trim().min(1)).refine((m) => Object.keys(m).length > 0, {
+    error: 'selectionAction title object must contain at least one locale entry',
+  }),
+]);
+export const PluginSelectionActionInputSchema = z.object({
+  id: contributionIdSchema,
+  title: PluginSelectionActionTitleInputSchema,
+  icon: z.string().trim().min(1).optional(),
+});
+export type PluginSelectionActionInput = z.infer<typeof PluginSelectionActionInputSchema>;
+
+export const PluginContributedSelectionActionSchema = z.object({
+  id: contributionIdSchema,
+  title: z.string().trim().min(1),
+  icon: z.string().trim().min(1).optional(),
+});
+export type PluginContributedSelectionAction = z.infer<typeof PluginContributedSelectionActionSchema>;
+
 export function isValidPluginMarketplaceUrl(raw: string): boolean {
   if (typeof raw !== 'string' || raw.length === 0 || raw.length > 2048) return false;
   if (/[\s\x00-\x1f\x7f\\]/.test(raw)) return false;
@@ -640,6 +671,7 @@ export interface PluginUiManifest {
   readonly pages?: readonly PluginContributedPage[];
   readonly panels?: readonly PluginContributedPanel[];
   readonly sessionCards?: readonly PluginContributedSessionCard[];
+  readonly selectionActions?: readonly PluginContributedSelectionAction[];
   readonly marketplaces?: readonly PluginContributedMarketplace[];
   readonly permissions?: PluginUiPermissions;
   readonly settings?: readonly PluginUiSetting[];
@@ -933,11 +965,63 @@ function toWebSocketOrigin(origin: string): string | undefined {
   return undefined;
 }
 
+export function isPluginLoopbackHostname(urlHostname: string): boolean {
+  let end = urlHostname.length;
+  while (end > 0 && urlHostname.charCodeAt(end - 1) === 46) end -= 1;
+  const host = urlHostname.slice(0, end).toLowerCase();
+  return (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host === '0.0.0.0' ||
+    host === '[::1]' ||
+    host === '::1' ||
+    host === '[::]' ||
+    host === '::' ||
+    host.startsWith('[::ffff:7f') ||
+    host.startsWith('::ffff:127.') ||
+    /^127(?:\.\d{1,3}){3}$/.test(host)
+  );
+}
+
+export function isBlockedLoopbackTargetUrl(
+  targetUrl: string,
+  extraBlockedPorts?: Iterable<number>,
+): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(targetUrl);
+  } catch {
+    return false;
+  }
+  const proto = parsed.protocol.toLowerCase();
+  if (proto !== 'http:' && proto !== 'https:' && proto !== 'ws:' && proto !== 'wss:') {
+    return false;
+  }
+  if (!isPluginLoopbackHostname(parsed.hostname)) {
+    return false;
+  }
+  const defaultPort = proto === 'https:' || proto === 'wss:' ? 443 : 80;
+  const portNum = parsed.port !== '' ? Number(parsed.port) : defaultPort;
+  if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+    return false;
+  }
+  if (DEFAULT_BLOCKED_HOST_LOOPBACK_PORTS.has(portNum)) {
+    return true;
+  }
+  if (extraBlockedPorts !== undefined) {
+    for (const blocked of extraBlockedPorts) {
+      if (Number.isInteger(blocked) && blocked === portNum) return true;
+    }
+  }
+  return false;
+}
+
 export function isUrlAllowedAgainstOriginList(
   targetUrl: string,
   allowedOrigins: readonly string[] | undefined,
 ): boolean {
   if (allowedOrigins === undefined || allowedOrigins.length === 0) return false;
+  if (LEADING_ZERO_PORT_RE.test(targetUrl)) return false;
   let url: URL;
   try {
     url = new URL(targetUrl);
@@ -949,10 +1033,23 @@ export function isUrlAllowedAgainstOriginList(
   const targetOrigin = url.origin.toLowerCase();
   const targetHost = url.hostname.toLowerCase();
   const targetPort = url.port || (url.protocol === 'https:' ? '443' : '80');
+  const targetPortNum = Number(targetPort);
+  if (!Number.isInteger(targetPortNum) || targetPortNum < 1 || targetPortNum > 65535) {
+    return false;
+  }
 
   for (const rawAllowed of allowedOrigins) {
     const allowed = normalizePluginNetworkOrigin(rawAllowed);
     if (allowed === undefined) continue;
+    const loopbackWildcard = LOOPBACK_PORT_WILDCARD_ORIGIN_RE.exec(allowed);
+    if (loopbackWildcard !== null) {
+      const allowedProtocol = `${loopbackWildcard[1]!.toLowerCase()}:`;
+      const allowedHost = loopbackWildcard[2]!.toLowerCase();
+      if (url.protocol === allowedProtocol && targetHost === allowedHost) {
+        return true;
+      }
+      continue;
+    }
     if (allowed.startsWith('https://*.')) {
       if (url.protocol !== 'https:') continue;
       const tail = allowed.slice('https://*.'.length);
@@ -1001,10 +1098,18 @@ export function isCredentialFreeHttpUrl(value: string): boolean {
   }
 }
 
+export interface PluginNetworkFetchAllowOptions {
+  readonly blockedLoopbackPorts?: Iterable<number>;
+}
+
 export function isPluginNetworkFetchUrlAllowed(
   targetUrl: string,
   effectivePermissions?: PluginUiPermissions,
+  options?: PluginNetworkFetchAllowOptions,
 ): boolean {
+  if (isBlockedLoopbackTargetUrl(targetUrl, options?.blockedLoopbackPorts)) {
+    return false;
+  }
   const origins = normalizeUiPermissions(effectivePermissions).network;
   return isUrlAllowedAgainstOriginList(targetUrl, origins);
 }

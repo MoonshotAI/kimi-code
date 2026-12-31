@@ -107,6 +107,12 @@ export const pluginContributedSessionCardWireSchema = z.object({
   collapsed: z.boolean().optional(),
 });
 
+export const pluginContributedSelectionActionWireSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  icon: z.string().optional(),
+});
+
 export const pluginContributedMarketplaceWireSchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -124,6 +130,7 @@ export const pluginUiManifestWireSchema = z.object({
   pages: z.array(pluginContributedPageWireSchema).optional(),
   panels: z.array(pluginContributedPanelWireSchema).optional(),
   session_cards: z.array(pluginContributedSessionCardWireSchema).optional(),
+  selection_actions: z.array(pluginContributedSelectionActionWireSchema).optional(),
   marketplaces: z.array(pluginContributedMarketplaceWireSchema).optional(),
   permissions: pluginUiPermissionsWireSchema.optional(),
   settings: z.array(pluginUiSettingWireSchema).optional(),
