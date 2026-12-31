@@ -26,7 +26,6 @@ scenario(
 
     await terminal.openSession(CHECK);
     await terminal.sendWhileInUse(ASK, 'Kimi Code Web');
-    await terminal.retryStillInUse();
     await terminal.takeOver();
     await terminal.waitIdle();
     await terminal.expectReply('Not yet.');

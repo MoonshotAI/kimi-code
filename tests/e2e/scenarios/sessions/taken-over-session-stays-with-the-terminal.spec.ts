@@ -21,7 +21,6 @@ scenario(
     await product.send('Second.');
     await model.hold('two').reached();
     await terminal.sendWhileInUse('Third.', 'Kimi Code Web');
-    await terminal.retryStillInUse();
     model.hold('two').release();
     await product.waitIdle();
 

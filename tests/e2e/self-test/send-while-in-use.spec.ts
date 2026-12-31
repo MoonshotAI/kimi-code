@@ -1,69 +1,42 @@
-import { held, say, type FakeModel } from '@moonshot-ai/testkit/model';
+import { held, say } from '@moonshot-ai/testkit/model';
 
-import { expect, occupyImportedSession, selfTest, selfTestCase, type SecondTerminal } from '../support/scenario';
-
-const TERMINAL_AND_WEB = {
-  onlyOn: ['tui', 'web'],
-  reason: 'kimi acp has no "Session in use" prompt; Desktop hides sessions kimi in a terminal creates until the user imports them.',
-} as const;
-
-async function busyTerminal(model: FakeModel, open: () => Promise<SecondTerminal>): Promise<SecondTerminal> {
-  model.script(say('Ready.'), held('busy', say('Done over there.')));
-  const terminal = await open();
-  await terminal.send('Get ready.');
-  await terminal.waitIdle();
-  await terminal.expectReply('Ready.');
-  await terminal.send('Keep working.');
-  await model.hold('busy').reached();
-  return terminal;
-}
+import { busyTerminal, expect, selfTest, selfTestCase, TERMINAL_AND_WEB, WEB_WITH_HELD_MESSAGES } from '../support/scenario';
 
 selfTest('sendWhileInUse', {
   positive: {
-    'follows the imported session while Desktop waits for the CLI': selfTestCase(
-      { onlyOn: ['desktop'], reason: 'Desktop explicitly imports a terminal conversation before the CLI reopens it.' },
-      async context => {
+    'shows a single occupied prompt in the terminal with Cancel focused and sends nothing': selfTestCase(
+      { onlyOn: ['tui'], reason: 'The terminal UI answers an occupied send with one takeover prompt.' },
+      async (context) => {
         const { product, model } = context;
-        const terminal = await occupyImportedSession(context, 'Inspect the route.', 'Check the roads.', 'Route checked.', 'Continue now.');
-        await product.sendWhileInUse('Can we continue?', 'Kimi Code CLI');
-        await product.cancelBusySend();
-        await product.expectComposer('Can we continue?');
-        expect(model.requests('main')).toHaveLength(3);
-        model.hold('route').release();
-        await terminal.waitIdle();
-        await terminal.exit();
-        await product.submit('Can we continue?');
-        await product.waitIdle();
-        await product.expectReply('Continue now.');
-      },
-    ),
-    'sees the product say kimi in another terminal is using the session, and sends nothing': {
-      ...TERMINAL_AND_WEB,
-      run: async ({ product, model, secondTerminal }) => {
-        const terminal = await busyTerminal(model, secondTerminal);
-        await product.restart();
+        const terminal = await busyTerminal(context);
         await product.sendWhileInUse('Are you there?', 'Kimi Code CLI');
-        expect(model.requests('main')).toHaveLength(2);
+        expect(model.requests('main'), '终端撞锁时只弹提示，没有发出新请求').toHaveLength(2);
         model.hold('busy').release();
         await terminal.waitIdle();
         await terminal.exit();
         model.script(say('Here now.'));
-        await product.retrySend();
+        await product.takeOver();
         await product.waitIdle();
         await product.expectReply('Here now.');
       },
-    },
-  },
-  negative: {
-    'does not mistake a normal Desktop reply for an occupied session': selfTestCase(
-      { onlyOn: ['desktop'], reason: 'The other clients have their own negative cases.' },
-      async ({ product, model }) => {
-        model.script(say('Only me.'));
-        await expect(product.sendWhileInUse('Anybody there?', 'Kimi Code CLI')).rejects.toThrow('the session is in use by another Kimi Code CLI');
+    ),
+    'rolls the window message back to the draft and shows the read-only banner without a dialog': selfTestCase(
+      WEB_WITH_HELD_MESSAGES,
+      async (context) => {
+        const { product, model } = context;
+        const terminal = await busyTerminal(context, () => product.holdServerMessages());
+        model.script(say('Here now.'));
+        await product.sendWhileInUse('Are you there?', 'Kimi Code CLI');
+        await product.releaseServerMessages();
+        expect(model.requests('main'), '窗口撞锁回滚乐观消息后没有到达模型').toHaveLength(2);
+        await product.takeOver();
         await product.waitIdle();
-        await product.expectReply('Only me.');
+        await product.expectReply('Here now.');
+        await terminal.waitIdle();
       },
     ),
+  },
+  negative: {
     'fails when nobody else uses the session, because the message goes out': {
       ...TERMINAL_AND_WEB,
       run: async ({ product, model }) => {
@@ -75,21 +48,46 @@ selfTest('sendWhileInUse', {
         await product.expectReply('Nobody else is here.');
       },
     },
-    'fails when the prompt names another client than the one using the session': {
-      ...TERMINAL_AND_WEB,
-      run: async ({ product, model, secondTerminal }) => {
-        const terminal = await busyTerminal(model, secondTerminal);
-        await product.restart();
+    'fails when the terminal prompt names another client than the one using the session': selfTestCase(
+      { onlyOn: ['tui'], reason: 'Checks the holder named by the terminal prompt.' },
+      async (context) => {
+        const { product, model } = context;
+        const terminal = await busyTerminal(context);
         await expect(product.sendWhileInUse('Are you there?', 'Kimi Code Desktop')).rejects.toThrow('does not say the session is in use by another Kimi Code Desktop');
         model.hold('busy').release();
         await terminal.waitIdle();
         await terminal.exit();
         model.script(say('Here now.'));
-        await product.retrySend();
+        await product.takeOver();
         await product.waitIdle();
         await product.expectReply('Here now.');
       },
-    },
+    ),
+    'fails when the window banner names another client than the one using the session': selfTestCase(
+      WEB_WITH_HELD_MESSAGES,
+      async (context) => {
+        const { product, model } = context;
+        const terminal = await busyTerminal(context, () => product.holdServerMessages());
+        model.script(say('Here now.'));
+        await expect(product.sendWhileInUse('Are you there?', 'Kimi Code Desktop')).rejects.toThrow('does not say the session is in use by another Kimi Code Desktop');
+        await product.releaseServerMessages();
+        await product.takeOver();
+        await product.waitIdle();
+        await product.expectReply('Here now.');
+        await terminal.waitIdle();
+      },
+    ),
+    'fails when the window already turned read-only before the user could send': selfTestCase(
+      { onlyOn: ['web'], reason: 'Without held server push frames, the window hides the composer as soon as the terminal takes the lock.' },
+      async (context) => {
+        const { product, model } = context;
+        const terminal = await busyTerminal(context);
+        await product.expectSessionInUse('Kimi Code CLI');
+        await expect(product.sendWhileInUse('Are you there?', 'Kimi Code CLI')).rejects.toThrow('needs a visible message input');
+        model.hold('busy').release();
+        await terminal.waitIdle();
+      },
+    ),
     'fails while a turn is running': {
       ...TERMINAL_AND_WEB,
       run: async ({ product, model }) => {

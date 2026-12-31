@@ -13,12 +13,14 @@ import { toLlmMessage, type Message as LegacyMessage } from '#/wire/message';
 import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
+import { ISessionLockService } from '#/persistence/interface/sessionLock';
 import { IFileSystemStorageService, StorageError, StorageErrors } from '#/persistence/interface/storage';
 import { WIRE_MIN_READER_VERSION, WIRE_PROTOCOL_VERSION } from '#/wire/migration/migration';
 import { wireJournalBackupKey } from '#/wire/repair';
 import { WireError, WireErrors } from '#/wire/errors';
 import { IWireService } from '#/wire/wire';
-import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
+import { AGENT_WIRE_RECORD_KEY, createWireMetadataRecord, type WireRecord } from '#/wire/record';
+import type { WireService } from '#/wire/wireService';
 import { normalizeLegacyTurnSteerRecords } from '#/wire/human';
 import { WireTurnClock } from '#/wire/turnClock';
 
@@ -105,6 +107,46 @@ describe('WireService seal', () => {
     await wire.seal();
 
     expect(await readRecords()).toEqual([{ type: 'wire.test.existing', time: 1 }]);
+  });
+});
+
+describe('WireService read-only promotion', () => {
+  it('buffers observing appends after the metadata envelope and persists them in order once writable', async () => {
+    const observing = wire as WireService;
+    await observing.openReadOnly();
+    expect(observing.readOnly).toBe(true);
+    expect(await readRecords()).toEqual([]);
+
+    observing.appendRecord({ type: 'wire.test.profile', time: 1 });
+    expect(await readRecords()).toEqual([]);
+
+    ix.get(ISessionLockService).hold('test-session');
+    observing.markWritable();
+    expect(observing.readOnly).toBe(false);
+    observing.appendRecord({ type: 'wire.test.prompt', time: 2 });
+    await observing.flush();
+
+    const expectedTypes = ['metadata', 'wire.test.profile', 'wire.test.prompt'];
+    expect((await readRecords()).map((record) => record.type)).toEqual(expectedTypes);
+    const fresh = wireOverLog(log, KEY);
+    expect((await collect(fresh.readJournal())).map((record) => record.type)).toEqual(expectedTypes);
+  });
+
+  it('refuses promotion and rescans without stale buffered records when externally modified', async () => {
+    const observing = wire as WireService;
+    await observing.openReadOnly();
+    observing.appendRecord({ type: 'wire.test.local-only', time: 1 });
+
+    const external = `${JSON.stringify(createWireMetadataRecord())}\n${JSON.stringify({ type: 'wire.test.remote', time: 2 })}\n`;
+    await storage.write(testWireScope(SCOPE, KEY), AGENT_WIRE_RECORD_KEY, new TextEncoder().encode(external));
+    expect(observing.externallyModified()).toBe(true);
+
+    ix.get(ISessionLockService).hold('test-session');
+    observing.markWritable();
+    expect(observing.readOnly).toBe(true);
+
+    await observing.open();
+    expect((await collect(observing.readJournal())).map((record) => record.type)).toEqual(['metadata', 'wire.test.remote']);
   });
 });
 

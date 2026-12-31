@@ -70,7 +70,7 @@ import { toWireQuestion } from '../../../services/conversation/questionWire';
 import type { AgentFeedMessage } from '../../../protocol/ws-agent';
 import type { TaskEventMessage, TaskListMessage } from '../../../protocol/ws-task';
 import { toConfigResponse } from '../../../routes/config';
-import { CLOSED_SESSION_FACTS, resolveSessionFacts, toWireSession, type SessionFacts, type SessionWireFields } from '../../../routes/sessions';
+import { CLOSED_SESSION_FACTS, resolveSessionFacts, sessionAccessWire, toWireSession, type SessionFacts, type SessionWireFields } from '../../../routes/sessions';
 import type { SessionWorktreeService } from '../../../services/worktrees/sessionWorktreeService';
 import { toWireWorkspace } from '../../../routes/workspaces';
 import type { ConversationFeed, FeedEvent } from '../../../services/conversation/conversationFeed';
@@ -709,6 +709,8 @@ export class SessionEventBroadcaster {
         { ...summary, workspaceRoot },
         cwd,
         factsOverride ?? (change === 'archived' ? CLOSED_SESSION_FACTS : resolveSessionFacts(this.opts.core, sessionId)),
+        undefined,
+        sessionAccessWire(this.opts.core, sessionId),
       );
     }
     if (change === 'archived') {
@@ -726,6 +728,9 @@ export class SessionEventBroadcaster {
     }
     if (patch?.title !== undefined) session = { ...session, title: patch.title };
     if (patch?.lastPrompt !== undefined) session = { ...session, last_prompt: patch.lastPrompt };
+    if (session.host_id === undefined) {
+      session = { ...session, session_access: sessionAccessWire(this.opts.core, sessionId) };
+    }
     if (change !== 'deleted' && session.host_id === undefined && session.visibility === undefined) {
       const indexed = await this.opts.core.accessor.get(ISessionIndex).get(sessionId);
       if (indexed?.visibility !== undefined) {

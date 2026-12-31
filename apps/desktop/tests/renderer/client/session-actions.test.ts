@@ -7,6 +7,8 @@ import { initClientApi, resetClientApi } from '../../../src/renderer/client/clie
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
 import { setSessionLifecycleHandlers } from '../../../src/renderer/client/client/sessionLifecycle';
+import { resetSessionOccupancyState, takeOverReadOnlySession } from '../../../src/renderer/client/client/sessionOccupancy';
+import { sessionAccessStore } from '../../../src/renderer/client/stores/sessionAccess';
 import { createSessionActions } from '../../../src/renderer/client/client/sessionActions';
 import { appSession } from '../../../src/renderer/client/testing/worktreeFixtures';
 import { useConversations } from '../../../src/renderer/client/composables/useConversations';
@@ -32,6 +34,9 @@ const apiMock = {
   undoSession: vi.fn(async () => ({})),
   getSession: vi.fn(async () => ({ id: 's1', lastTurnReason: 'complete' })),
   compactSession: vi.fn(async () => ({ acceptedAs: 'compact' as const, promptId: 'p_compact_1' })),
+  takeoverSessionLock: vi.fn(async (_sid: string, opts?: { mode?: string }) => opts?.mode === 'inspect'
+    ? { takenOver: false, status: 'inspected' as const, available: true, activity: 'idle' as const, backgroundTasks: [] }
+    : { takenOver: true, status: 'accepted' as const }),
   exportSession: vi.fn(async () => ({ blob: new Blob(['x']), fileName: 's1.jsonl' })),
   getSessionWarnings: vi.fn(async () => []),
 };
@@ -64,6 +69,7 @@ beforeEach(() => {
   trackMock.mockClear();
   setProductTracker({ track: trackMock });
   useConfirmDialog().settle(false);
+  resetSessionOccupancyState();
   deps.isCompactionRunning.mockReturnValue(false);
   deps.promptBacklog.mockReturnValue('clear');
   sessionsStore().setSessions([{ id: 's1', cwd: '/workspace' } as AppSession]);
@@ -77,6 +83,7 @@ beforeEach(() => {
 
 afterEach(() => {
   setProductTracker(noopProductTracker);
+  resetSessionOccupancyState();
   setSessionLifecycleHandlers(null);
   resetClientApi();
   resetKimiClientDeps();
@@ -129,28 +136,26 @@ describe('sessionActions compact', () => {
     expect(promptStore().pendingCompactionBySession['s1']).toBeUndefined();
   });
 
-  it('retries compact in place with the original instruction after the occupied dialog is confirmed', async () => {
+  it('marks an occupied compact read-only without dialogs and resumes once after takeover', async () => {
     apiMock.compactSession.mockRejectedValueOnce(occupiedError());
+    const onRequestRejected = vi.fn();
 
-    createSessionActions(deps).compact('shorter');
-    await vi.waitFor(() => expect(useConfirmDialog().current.value).not.toBeNull());
-    useConfirmDialog().settle(true);
+    expect(createSessionActions(deps).compact('shorter', { onRequestRejected })).toBe('sent');
+    await vi.waitFor(() => expect(sessionAccessStore().isReadOnly('s1')).toBe(true));
+    expect(useConfirmDialog().current.value).toBeNull();
+    expect(onRequestRejected).toHaveBeenCalledTimes(1);
+    expect(apiMock.compactSession).toHaveBeenCalledTimes(1);
+    expect(warningsStore().warnings).toHaveLength(0);
 
+    await expect(takeOverReadOnlySession('s1')).resolves.toBe(true);
     await vi.waitFor(() => expect(apiMock.compactSession).toHaveBeenCalledTimes(2));
     expect(apiMock.compactSession).toHaveBeenLastCalledWith('s1', 'shorter');
   });
 
-  it('reports the rejection to hooks without a warning when the occupied dialog is cancelled', async () => {
-    apiMock.compactSession.mockRejectedValueOnce(occupiedError());
-
-    const onRequestRejected = vi.fn();
-    createSessionActions(deps).compact('shorter', { onRequestRejected });
-    await vi.waitFor(() => expect(useConfirmDialog().current.value).not.toBeNull());
-    useConfirmDialog().settle(false);
-
-    await vi.waitFor(() => expect(onRequestRejected).toHaveBeenCalledTimes(1));
-    expect(apiMock.compactSession).toHaveBeenCalledTimes(1);
-    expect(warningsStore().warnings).toHaveLength(0);
+  it('does not send compact while the session is already read-only', () => {
+    sessionAccessStore().setReadOnly('s1', { reason: 'in-use' });
+    expect(createSessionActions(deps).compact('shorter')).toBeUndefined();
+    expect(apiMock.compactSession).not.toHaveBeenCalled();
   });
 
   it('schedules /compact on the server while busy, dedupes bare repeats, and updates the instruction', async () => {
@@ -193,33 +198,25 @@ describe('sessionActions compact', () => {
 });
 
 describe('sessionActions occupancy errors', () => {
-  it('resolves undo with the retried result after the occupied dialog is confirmed', async () => {
+  it('marks an occupied undo read-only without dialogs and resumes once after takeover', async () => {
     apiMock.undoSession.mockRejectedValueOnce(occupiedError());
 
-    let settled = false;
-    const pending = createSessionActions(deps).undo('t_2');
-    void pending.then(() => { settled = true; });
-    await vi.waitFor(() => expect(useConfirmDialog().current.value).not.toBeNull());
-    expect(settled).toBe(false);
+    expect(await createSessionActions(deps).undo('t_2')).toBeNull();
+    expect(useConfirmDialog().current.value).toBeNull();
+    expect(sessionAccessStore().isReadOnly('s1')).toBe(true);
+    expect(apiMock.undoSession).toHaveBeenCalledTimes(1);
 
-    useConfirmDialog().settle(true);
-
-    expect(await pending).toEqual({ text: 'last prompt' });
-    expect(apiMock.undoSession).toHaveBeenCalledTimes(2);
+    await expect(takeOverReadOnlySession('s1')).resolves.toBe(true);
+    await vi.waitFor(() => expect(apiMock.undoSession).toHaveBeenCalledTimes(2));
     expect(apiMock.undoSession).toHaveBeenLastCalledWith('s1', 't_2');
   });
 
-  it('pushes a stale warning on 40932 for undo', async () => {
+  it('marks undo read-only on 40932 instead of pushing a stale toast', async () => {
     apiMock.undoSession.mockRejectedValueOnce(staleError());
 
-    void createSessionActions(deps).undo();
-
-    await vi.waitFor(() => expect(warningsStore().warnings).toEqual([{
-      severity: 'warning',
-      title: 'warnings.sessionStale.title',
-      message: 'warnings.sessionStale.retryMessage',
-      position: 'bottom-right',
-    }]));
+    expect(await createSessionActions(deps).undo()).toBeNull();
+    expect(sessionAccessStore().isReadOnly('s1')).toBe(true);
+    expect(warningsStore().warnings).toEqual([]);
   });
 });
 

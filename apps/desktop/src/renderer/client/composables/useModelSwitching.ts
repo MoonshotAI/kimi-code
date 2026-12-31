@@ -19,6 +19,7 @@ import { modeStore } from '../stores/mode';
 import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
 import { modelsStore } from '../stores/models';
 import { promptStore } from '../stores/prompt';
+import { sessionAccessStore } from '../stores/sessionAccess';
 import { sessionsStore } from '../stores/sessions';
 import { warningsStore } from '../stores/warnings';
 import { useMainConversation } from './useMainConversation';
@@ -175,6 +176,7 @@ function createModelSwitching() {
 
   async function selectModel(modelId: string): Promise<boolean> {
     const triggerSid = sessionsStore().activeSessionId;
+    if (triggerSid && sessionAccessStore().isReadOnly(triggerSid)) return false;
     const generation = beginModelSelect(triggerSid);
     const readiness: Promise<unknown>[] = [];
     if (modelSwitchConfirmStore().needsLoad()) readiness.push(modelSwitchConfirmStore().refresh());
@@ -218,6 +220,7 @@ function createModelSwitching() {
     effortSelectGeneration += 1;
     const generation = effortSelectGeneration;
     const triggerSid = sessionsStore().activeSessionId;
+    if (triggerSid && sessionAccessStore().isReadOnly(triggerSid)) return false;
     const triggerModelId = effortModelIdForSession(triggerSid);
     const fromThinking = modeStore().thinking;
     const store = modelsStore();

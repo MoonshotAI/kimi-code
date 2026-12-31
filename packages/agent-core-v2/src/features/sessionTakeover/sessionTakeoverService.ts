@@ -26,6 +26,7 @@ import {
 } from '#/features/task/agent/detachedTasks';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEventService } from '#/app/event/event';
+import { ISessionIndex } from '#/app/sessionIndex/sessionIndex';
 import { ISessionAdmission } from '#/app/sessionAdmission/sessionAdmission';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
@@ -525,7 +526,11 @@ function publishAccessChanged(
   eventService: IEventService,
   sessionId: string,
   workspaceId: string,
-  holder: PublicSessionLockHolder,
+  state: {
+    readonly writable: boolean;
+    readonly reason: 'takeover' | 'released' | 'acquired';
+    readonly holder?: PublicSessionLockHolder;
+  },
 ): void {
   try {
     eventService.publish(
@@ -533,9 +538,9 @@ function publishAccessChanged(
         payload: {
           sessionId,
           workspaceId,
-          writable: false,
-          reason: 'takeover',
-          holder,
+          writable: state.writable,
+          reason: state.reason,
+          ...(state.holder === undefined ? {} : { holder: toPublicSessionLockHolder(state.holder) }),
         },
       }),
     );
@@ -559,6 +564,7 @@ export const sessionTakeoverService = Object.assign(
     const sessionManager = fiber.get(ISessionManager);
     const appendLogStore = fiber.get(IAppendLogStore);
     const eventService = fiber.get(IEventService);
+    const sessionIndex = fiber.get(ISessionIndex);
     const log = fiber.get(ILogService);
 
     const disposables = new DisposableStore();
@@ -571,11 +577,30 @@ export const sessionTakeoverService = Object.assign(
     const handledRequests = new Map<string, number>();
     const inFlightHolderSessions = new Set<string>();
     const ownRequests = new Map<string, OwnPendingRequest>();
-    const takenOverHints = new Map<string, { holder: PublicSessionLockHolder; expiresAt: number }>();
+    const accessEventSeq = new Map<string, number>();
+    const takeoverInFlight = new Map<string, number>();
+    const handedOffSessions = new Set<string>();
     let timer: ReturnType<typeof setInterval> | undefined;
     let sweeping = false;
 
     disposables.add(locks.onDidHold((event) => watchSession(event.sessionId)));
+    disposables.add(
+      locks.onDidChange((event) => {
+        const seq = (accessEventSeq.get(event.sessionId) ?? 0) + 1;
+        accessEventSeq.set(event.sessionId, seq);
+        void resolveWorkspaceId(event.sessionId).then((workspaceId) => {
+          if (accessEventSeq.get(event.sessionId) !== seq || takeoverInFlight.has(event.sessionId)) return;
+          const current = sessionAccess(event.sessionId);
+          if (current.writable !== event.writable) return;
+          const reason = !current.writable ? 'acquired' : locks.held(event.sessionId) ? 'acquired' : 'released';
+          publishAccessChanged(eventService, event.sessionId, workspaceId, {
+            writable: current.writable,
+            reason,
+            ...(current.holder === undefined ? {} : { holder: current.holder }),
+          });
+        });
+      }),
+    );
     fiber.effect(() => () => {
       stopTimer();
       for (const pending of ownRequests.values()) pending.controller.abort();
@@ -598,27 +623,55 @@ export const sessionTakeoverService = Object.assign(
       return { session, entries, handles: entries.map((entry) => entry.handle) };
     }
 
-    function isLocalSessionReadOnly(sessionId: string): boolean {
+    async function resolveWorkspaceId(sessionId: string): Promise<string> {
+      const live = sessionManager.get(sessionId);
+      if (live !== undefined) return sessionWorkspaceId(live);
+      try {
+        return (await sessionIndex.get(sessionId))?.projectId ?? '';
+      } catch {
+        return '';
+      }
+    }
+
+    function isLocalSessionStale(sessionId: string): boolean {
       const session = sessionManager.get(sessionId);
       if (session === undefined) return false;
-      return agentEntriesOf(session).some((entry) => tryGet(entry.handle, IWireService)?.readOnly === true);
+      return agentEntriesOf(session).some((entry) => {
+        const wire = tryGet(entry.handle, IWireService);
+        return wire !== undefined && (wire.readOnly === true || wire.externallyModified());
+      });
     }
 
     function isLocallyWritable(sessionId: string): boolean {
       if (!locks.held(sessionId)) return false;
-      return !isLocalSessionReadOnly(sessionId);
+      return !isLocalSessionStale(sessionId);
     }
 
-    async function closeLocalReadOnlySession(sessionId: string): Promise<void> {
-      if (!isLocalSessionReadOnly(sessionId)) return;
+    async function closeStaleLocalSession(sessionId: string): Promise<void> {
+      if (!isLocalSessionStale(sessionId)) return;
       await sessionManager
-        .withLifecycleSerialization(sessionId, (unguarded) => unguarded.closeForHandoff())
+        .withLifecycleSerialization(sessionId, async (unguarded) => {
+          if (isLocalSessionStale(sessionId)) await unguarded.closeForHandoff();
+        })
         .catch((error: unknown) => {
-          log.warn('failed to close stale read-only session before takeover', {
+          log.warn('failed to close stale local session before takeover', {
             sessionId,
             error: error instanceof Error ? error.message : String(error),
           });
         });
+    }
+
+    async function materializeWritableSession(sessionId: string): Promise<ISessionScopeHandle> {
+      return sessionManager.withLifecycleSerialization(sessionId, async (unguarded) => {
+        if (isLocalSessionStale(sessionId)) await unguarded.closeForHandoff();
+        const handle = await unguarded.resume();
+        if (handle === undefined) {
+          throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} does not exist`);
+        }
+        locks.hold(sessionId);
+        handedOffSessions.delete(sessionId);
+        return handle;
+      });
     }
 
     function tryDirectLease(sessionId: string): boolean {
@@ -635,15 +688,9 @@ export const sessionTakeoverService = Object.assign(
 
     function sessionAccess(sessionId: string): SessionAccessState {
       if (locks.held(sessionId)) return { writable: true };
-      const hint = takenOverHints.get(sessionId);
       const holder = toPublicSessionLockHolder(locks.peekHolder(sessionId));
       if (holder !== undefined) return { writable: false, holder };
-      if (hint !== undefined && hint.expiresAt > Date.now()) return { writable: false, holder: hint.holder };
       return { writable: true };
-    }
-
-    function wasTakenOverLocally(sessionId: string): boolean {
-      return takenOverHints.has(sessionId) && !locks.held(sessionId);
     }
 
     async function takeover(sessionId: string, options?: SessionTakeoverOptions): Promise<SessionTakeoverResult> {
@@ -662,16 +709,40 @@ export const sessionTakeoverService = Object.assign(
         return inspectHolderWork(sessionId, options);
       }
 
-      if (isLocallyWritable(sessionId)) {
+      if (isLocallyWritable(sessionId) && sessionManager.get(sessionId) !== undefined) {
         return { status: 'already_writable', sessionId };
       }
 
-      await closeLocalReadOnlySession(sessionId);
-      if (tryDirectLease(sessionId)) {
-        return { status: 'accepted', sessionId };
-      }
+      takeoverInFlight.set(sessionId, (takeoverInFlight.get(sessionId) ?? 0) + 1);
+      try {
+        let result: SessionTakeoverResult;
+        if (isLocallyWritable(sessionId)) {
+          result = { status: 'already_writable', sessionId };
+        } else {
+          await closeStaleLocalSession(sessionId);
+          if (tryDirectLease(sessionId)) {
+            result = { status: 'accepted', sessionId };
+          } else {
+            result = await negotiate(sessionId, mode, locks.peekHolder(sessionId)?.token ?? '', options);
+          }
+        }
+        if (result.status !== 'accepted' && result.status !== 'already_writable') return result;
 
-      return negotiate(sessionId, mode, locks.peekHolder(sessionId)?.token ?? '', options);
+        const handle = await materializeWritableSession(sessionId);
+        accessEventSeq.set(sessionId, (accessEventSeq.get(sessionId) ?? 0) + 1);
+        publishAccessChanged(eventService, sessionId, sessionWorkspaceId(handle), {
+          writable: true,
+          reason: 'acquired',
+        });
+        return result;
+      } catch (error) {
+        locks.release(sessionId);
+        throw error;
+      } finally {
+        const remaining = (takeoverInFlight.get(sessionId) ?? 1) - 1;
+        if (remaining <= 0) takeoverInFlight.delete(sessionId);
+        else takeoverInFlight.set(sessionId, remaining);
+      }
     }
 
     async function inspectHolderWork(sessionId: string, options?: SessionTakeoverOptions): Promise<SessionTakeoverResult> {
@@ -879,7 +950,7 @@ export const sessionTakeoverService = Object.assign(
       const deadline = Date.now() + FALLBACK_CLAIM_TIMEOUT_MS;
       while (!signal.aborted) {
         if (isLocallyWritable(sessionId)) return true;
-        await closeLocalReadOnlySession(sessionId);
+        await closeStaleLocalSession(sessionId);
         if (tryDirectLease(sessionId)) return true;
         const holder = locks.peekHolder(sessionId);
         if (holder === undefined) {
@@ -1146,8 +1217,6 @@ export const sessionTakeoverService = Object.assign(
           clientIdentity: req.owner,
           ...(req.clientDisplayName === undefined ? {} : { clientDisplayName: req.clientDisplayName }),
         };
-        takenOverHints.set(sessionId, { holder: newHolder, expiresAt: Date.now() + DEDUP_TTL_MS });
-
         try {
           writeAcceptedReply(sessionId, req.requestId);
         } catch (error) {
@@ -1156,14 +1225,19 @@ export const sessionTakeoverService = Object.assign(
 
         handoffLease.release();
         handoffLease = undefined;
-        const detached = locks.releaseForHandoff(sessionId);
+        const detached = locks.releaseForHandoff(sessionId, req.pid);
         if (!detached) {
           log.warn('session lock token still present after releaseForHandoff', { sessionId });
         }
         disposeAdmission();
         disposeAdmission = undefined;
 
-        publishAccessChanged(eventService, sessionId, workspaceId, newHolder);
+        handedOffSessions.add(sessionId);
+        publishAccessChanged(eventService, sessionId, workspaceId, {
+          writable: false,
+          reason: 'takeover',
+          holder: newHolder,
+        });
       } catch (error) {
         onUnexpectedError(error);
       } finally {
@@ -1178,7 +1252,7 @@ export const sessionTakeoverService = Object.assign(
       _serviceBrand: undefined,
       takeover,
       sessionAccess,
-      wasTakenOverLocally,
+      wasTakenOverLocally: (sessionId: string): boolean => handedOffSessions.has(sessionId) && !locks.held(sessionId),
     };
   },
   {
@@ -1189,6 +1263,7 @@ export const sessionTakeoverService = Object.assign(
       ISessionManager,
       IAppendLogStore,
       IEventService,
+      ISessionIndex,
       ILogService,
     ],
   },

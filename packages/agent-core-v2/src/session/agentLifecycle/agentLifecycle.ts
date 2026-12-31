@@ -16,6 +16,7 @@ export const MAIN_AGENT_ID = 'main';
 
 export interface CreateAgentOptions {
   readonly agentId?: string;
+  readonly restore?: boolean;
   readonly binding?: BindAgentInput;
   readonly initialProfile?: ProfileBindingSnapshot;
   readonly initialTools?: readonly Tool[];

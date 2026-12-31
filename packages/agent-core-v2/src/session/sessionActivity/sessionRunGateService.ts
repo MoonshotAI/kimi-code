@@ -19,7 +19,6 @@ export class SessionRunGateService extends Disposable implements ISessionRunGate
 
   private timer: ReturnType<typeof setTimeout> | undefined;
   private releasing = false;
-  private openedReadOnly = false;
   private inFlightLeases = 0;
 
   constructor(
@@ -43,6 +42,7 @@ export class SessionRunGateService extends Disposable implements ISessionRunGate
         this.sessionLocks.release(this.ctx.sessionId);
       }),
     );
+    this.schedule();
   }
 
   begin(): void {
@@ -55,24 +55,13 @@ export class SessionRunGateService extends Disposable implements ISessionRunGate
     this.checkWritable();
   }
 
-  private isReadOnly(): boolean {
-    return this.openedReadOnly || this.agents.list().some((agent) =>
-      this.agents.handleOf(agent.agentId)?.accessor.get(IWireService).readOnly === true,
-    );
-  }
-
   private checkWritable(): void {
     const sessionId = this.ctx.sessionId;
-    const stale =
-      this.isReadOnly() ||
-      this.agents
-        .list()
-        .some(
-          (agent) =>
-            this.agents.handleOf(agent.agentId)?.accessor.get(IWireService).externallyModified() ??
-            false,
-        );
-    if (!stale) return;
+    const wires = this.liveWires();
+    if (!wires.some((wire) => wire.externallyModified())) {
+      for (const wire of wires) wire.markWritable?.();
+      return;
+    }
     this.sessionLocks.release(sessionId);
     throw new Error2(
       SessionErrors.codes.SESSION_STALE,
@@ -89,10 +78,7 @@ export class SessionRunGateService extends Disposable implements ISessionRunGate
 
   tryAcquire(): SessionLockLease | undefined {
     if (this.admission.isLockLeaseSuspended(this.ctx.sessionId)) return undefined;
-    if (this.isReadOnly() || !this.sessionLocks.tryHold(this.ctx.sessionId)) {
-      this.openedReadOnly = true;
-      return undefined;
-    }
+    if (!this.sessionLocks.held(this.ctx.sessionId)) return undefined;
     this.checkWritable();
     return this.trackLease(this.sessionLocks.lease(this.ctx.sessionId));
   }

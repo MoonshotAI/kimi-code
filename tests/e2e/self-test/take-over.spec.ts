@@ -1,30 +1,15 @@
-import { held, say } from '@moonshot-ai/testkit/model';
+import { say } from '@moonshot-ai/testkit/model';
 
-import { busyTerminal, expect, occupyImportedSession, selfTest, selfTestCase, TERMINAL_AND_WEB } from '../support/scenario';
+import { busyTerminal, expect, selfTest, selfTestCase, TERMINAL_AND_WEB, WEB_WITH_HELD_MESSAGES } from '../support/scenario';
 
 selfTest('takeOver', {
   positive: {
-    'gets an imported session from a replying terminal without a second confirmation and sends the message once': selfTestCase(
-      { onlyOn: ['desktop'], reason: 'Desktop imports sessions created by another client.' },
+    'sends the terminal message once after the other terminal finished and released the session': selfTestCase(
+      { onlyOn: ['tui'], reason: 'The terminal UI takes over from its single prompt once the lock is free.' },
       async (context) => {
-        const { product, model } = context;
-        const terminal = await occupyImportedSession(context, 'Check the crates.', 'Check the road.', 'Clear.', 'Here now.');
-        await product.sendWhileInUse('Are you there?', 'Kimi Code CLI');
-        await product.retryStillInUse();
-        await product.takeOver();
-        await product.waitIdle();
-        await product.expectReply('Here now.');
-        await terminal.waitIdle();
-        expect(model.requests('main').at(-1)?.userTextsSinceReply).toEqual(['Check the road.', 'Are you there?']);
-      },
-    ),
-    'sends the message once the other terminal is idle and hands the session over': {
-      ...TERMINAL_AND_WEB,
-      run: async (context) => {
         const { product, model, idleSessionsReleased } = context;
         const terminal = await busyTerminal(context);
         await product.sendWhileInUse('Are you there?', 'Kimi Code CLI');
-        await product.retryStillInUse();
         model.hold('busy').release();
         await terminal.waitIdle();
         await idleSessionsReleased();
@@ -32,47 +17,72 @@ selfTest('takeOver', {
         await product.takeOver();
         await product.waitIdle();
         await product.expectReply('Here now.');
-        expect(model.requests('main').at(-1)?.userTextsSinceReply).toEqual(['Are you there?']);
+        expect(model.requests('main').at(-1)?.userTextsSinceReply, '对方退出后接管直接拿锁，消息只发一次').toEqual(['Are you there?']);
       },
-    },
-    'interrupts the other terminal while it is still replying and sends the message': {
-      ...TERMINAL_AND_WEB,
-      run: async (context) => {
+    ),
+    'interrupts the other terminal from the single prompt and sends the message once': selfTestCase(
+      { onlyOn: ['tui'], reason: 'The terminal UI interrupts a replying holder from its single prompt.' },
+      async (context) => {
         const { product, model } = context;
         const terminal = await busyTerminal(context);
         model.script(say('Here now.'));
         await product.sendWhileInUse('Are you there?', 'Kimi Code CLI');
-        await product.retryStillInUse();
         await product.takeOver();
         await product.waitIdle();
         await product.expectReply('Here now.');
         await terminal.waitIdle();
-        expect(model.requests('main').at(-1)?.userTextsSinceReply).toEqual(['Keep working.', 'Are you there?']);
+        expect(model.requests('main'), '单步接管没有多余重试请求').toHaveLength(3);
+        expect(model.requests('main').at(-1)?.userTextsSinceReply, '接管端带着对方未答完的提问和本条消息').toEqual(['Keep working.', 'Are you there?']);
       },
-    },
+    ),
+    'takes over from the window read-only banner and automatically resends the held message once': selfTestCase(
+      WEB_WITH_HELD_MESSAGES,
+      async (context) => {
+        const { product, model } = context;
+        const terminal = await busyTerminal(context, () => product.holdServerMessages());
+        model.script(say('Here now.'));
+        await product.sendWhileInUse('Are you there?', 'Kimi Code CLI');
+        await product.releaseServerMessages();
+        await product.takeOver();
+        await product.waitIdle();
+        await product.expectReply('Here now.');
+        await terminal.waitIdle();
+        expect(model.requests('main'), '横幅接管自动续发一次，没有重复请求').toHaveLength(3);
+        expect(model.requests('main')[1]?.state, '对方正在回复的请求被接管打断').toBe('aborted');
+        expect(model.requests('main').at(-1)?.userTextsSinceReply, '接管端带着对方未答完的提问和本条消息').toEqual(['Keep working.', 'Are you there?']);
+      },
+    ),
   },
   negative: {
-    'fails without a "Session still in use" prompt to answer': {
+    'fails without an occupied prompt or pending window resend to answer': {
+      ...TERMINAL_AND_WEB,
       run: async ({ product }) => {
-        await expect(product.takeOver()).rejects.toThrow('call sendWhileInUse() and retryStillInUse() first');
+        await expect(product.takeOver()).rejects.toThrow('call sendWhileInUse() first');
         await product.expectComposer('');
       },
     },
-    'fails when the prompt was already cancelled': selfTestCase(
-      { onlyOn: ['web'], reason: 'cancelBusySend() is only implemented on window surfaces.' },
-      async ({ product, model, secondTerminal, idleSessionsReleased }) => {
-        model.script(say('Ready.'), held('busy', say('Done over there.')));
-        const terminal = await secondTerminal();
-        await terminal.send('Get ready.');
-        await terminal.waitIdle();
-        await product.restart();
-        await product.expectTranscript('Ready.');
-        await idleSessionsReleased();
-        await terminal.send('Keep working.');
-        await model.hold('busy').reached();
+    'fails after the terminal user cancelled the occupied prompt': selfTestCase(
+      { onlyOn: ['tui'], reason: 'cancelBusySend() dismisses the terminal prompt.' },
+      async (context) => {
+        const { product, model } = context;
+        const terminal = await busyTerminal(context);
         await product.sendWhileInUse('Are you there?', 'Kimi Code CLI');
         await product.cancelBusySend();
-        await expect(product.takeOver()).rejects.toThrow('call sendWhileInUse() and retryStillInUse() first');
+        await expect(product.takeOver()).rejects.toThrow('call sendWhileInUse() first');
+        await product.expectComposer('Are you there?');
+        model.hold('busy').release();
+        await terminal.waitIdle();
+      },
+    ),
+    'fails after reloading the window abandoned the pending resend': selfTestCase(
+      WEB_WITH_HELD_MESSAGES,
+      async (context) => {
+        const { product, model } = context;
+        const terminal = await busyTerminal(context, () => product.holdServerMessages());
+        await product.sendWhileInUse('Are you there?', 'Kimi Code CLI');
+        await product.releaseServerMessages();
+        await product.reloadPage();
+        await expect(product.takeOver()).rejects.toThrow('call sendWhileInUse() first');
         await product.expectComposer('Are you there?');
         model.hold('busy').release();
         await terminal.waitIdle();

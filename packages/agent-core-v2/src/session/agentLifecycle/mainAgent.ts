@@ -8,6 +8,7 @@ export async function ensureMainAgent(
   opts?: Omit<CreateAgentOptions, 'agentId'>,
 ): Promise<AgentContext> {
   return session.accessor.get(IAgentLifecycleService).create({
+    restore: true,
     ...opts,
     agentId: MAIN_AGENT_ID,
   });

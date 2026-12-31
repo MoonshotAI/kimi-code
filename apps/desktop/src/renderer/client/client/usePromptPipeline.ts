@@ -3,7 +3,7 @@ import { toRaw, type ComputedRef } from 'vue';
 import {
   isDaemonApiError,
   isDaemonNetworkError,
-  isSessionOccupiedError,
+  isSessionWriteConflictError,
   WORKTREE_UNSUPPORTED_CODE,
   type AppMessage,
   type AppQueuedInput,
@@ -35,7 +35,12 @@ import { markDraftPromotion } from './draftPromotion';
 import { buildOptimisticUserMessage, steeredQueueMessage } from './optimisticUserMessage';
 import { newPromptId } from './promptId';
 import { createSendFailureNotifier } from './sendFailure';
-import { retryWhileOccupied } from './sessionOccupancy';
+import {
+  clearPendingSessionResume,
+  markSessionOccupied,
+  notifySessionConflict,
+  registerPendingSessionResume,
+} from './sessionOccupancy';
 import { sideChatDrafts } from './sideChatDrafts';
 import { submitWithNetworkRetry } from './submitRetry';
 import type { ChatGateVerdict } from '../lib/chatGate';
@@ -46,6 +51,7 @@ import { modelsStore } from '../stores/models';
 import { permissionsStore } from '../stores/permissions';
 import { movedQueue, promptStore } from '../stores/prompt';
 import { sessionListStore } from '../stores/sessionList';
+import { sessionAccessStore } from '../stores/sessionAccess';
 import { sessionRatingStore } from '../stores/sessionRating';
 import { sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
@@ -55,6 +61,7 @@ import { useWorkspaceViews } from '../composables/useWorkspaceViews';
 import type { UseModelProviderState, PersistSessionProfilePatch } from './useModelProviderState';
 import type { UseSideChat, SideChatTarget } from './useSideChat';
 import type { ActivityState } from '../../core/client/types';
+import type { ComposerDocumentSnapshot } from '../../editor/model';
 import type {
   PromptAttachment,
   PromptEnvelope,
@@ -104,6 +111,13 @@ export interface PromptPipelineDeps {
   ) => Promise<void>;
   upsertSessionSorted: (session: AppSession) => void;
   watchDraftEntry: () => () => boolean;
+  clearRestoredDraftAfterResume?: (sessionId: string, snapshot: ComposerDocumentSnapshot) => void;
+}
+
+const planArmEpoch = new Map<string, number>();
+
+export function notePlanArmChanged(sessionId: string): void {
+  planArmEpoch.set(sessionId, (planArmEpoch.get(sessionId) ?? 0) + 1);
 }
 
 export function createPromptPipeline(deps: PromptPipelineDeps) {
@@ -604,10 +618,17 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
 
   async function commitArmedPlanMode(sid: string): Promise<boolean> {
     if (!(modeStore().planArmedBySession[sid] ?? false)) return true;
-    modeStore().planArmedBySession = { ...modeStore().planArmedBySession, [sid]: false };
-    modeStore().savePlanModeToStorage();
-    if (modeStore().planModeBySession[sid] ?? false) return true;
+    if (modeStore().planModeBySession[sid] ?? false) {
+      modeStore().planArmedBySession = { ...modeStore().planArmedBySession, [sid]: false };
+      modeStore().savePlanModeToStorage();
+      return true;
+    }
+    const epoch = planArmEpoch.get(sid) ?? 0;
     if (!(await persistSessionProfile({ planMode: true, towerMode: false }, sid))) return false;
+    if ((planArmEpoch.get(sid) ?? 0) === epoch) {
+      modeStore().planArmedBySession = { ...modeStore().planArmedBySession, [sid]: false };
+      modeStore().savePlanModeToStorage();
+    }
     modeStore().planModeBySession = { ...modeStore().planModeBySession, [sid]: true };
     modeStore().towerModeBySession = { ...modeStore().towerModeBySession, [sid]: false };
     modeStore().saveTowerModeToStorage();
@@ -669,16 +690,21 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       delivery?: PromptDelivery;
       editText?: string;
       followTowerMode?: boolean;
+      reusePromptId?: string;
+      reuseTempId?: string;
+      fromQueueFlush?: boolean;
+      isResumeReplay?: boolean;
     },
   ): Promise<SendOutcome> {
     if (opts?.throughWorktreeHold === true ? worktreeBlocksSend(sid) : queueHeld(sid)) return 'rejected';
+    if (sessionAccessStore().isReadOnly(sid)) return 'rejected';
     const busyBeforeSubmit = activity.value !== 'idle';
     const { sessionGenAtEntry, endFlight } = beginSubmitFlight(sid);
     const { text } = prompt;
-    let delivery = opts?.delivery ?? 'queue';
+    let delivery = opts?.isResumeReplay === true ? deliveryForSend(sid) : (opts?.delivery ?? 'queue');
     const waiting = opts?.first?.message;
-    const tempId = waiting?.id ?? nextOptimisticMsgId();
-    const promptId = (waiting?.metadata?.['kimiWeb.promptId'] as string | undefined) ?? newPromptId();
+    const tempId = opts?.reuseTempId ?? waiting?.id ?? nextOptimisticMsgId();
+    const promptId = opts?.reusePromptId ?? (waiting?.metadata?.['kimiWeb.promptId'] as string | undefined) ?? newPromptId();
     const unsent = { stopped: false };
     unsentPrompts.set(promptId, unsent);
     let outcome: SendOutcome | null = null;
@@ -690,6 +716,32 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       rollBack();
       outcome = unsent.stopped ? 'ok' : 'rejected';
       return outcome;
+    };
+    const registerResume = (): void => {
+      if (
+        unsent.stopped ||
+        opts?.fromQueueFlush === true ||
+        opts?.throughWorktreeHold === true ||
+        opts?.first !== undefined ||
+        permissionsStore().sessionTeardownGenFor(sid) !== sessionGenAtEntry
+      ) {
+        return;
+      }
+      registerPendingSessionResume(sid, () => {
+        if (prompt.snapshot !== undefined) deps.clearRestoredDraftAfterResume?.(sid, prompt.snapshot);
+        void submitPromptInternal(sid, prompt, {
+          ...(opts?.delivery === undefined ? {} : { delivery: opts.delivery }),
+          ...(opts?.editText === undefined ? {} : { editText: opts.editText }),
+          reusePromptId: promptId,
+          reuseTempId: tempId,
+          isResumeReplay: true,
+        });
+      });
+    };
+    const rejectPreflight = (): 'ok' | 'rejected' => {
+      const rejected = withdraw();
+      if (rejected === 'rejected' && sessionAccessStore().isReadOnly(sid)) registerResume();
+      return rejected;
     };
     const accept = (value: 'ok' | 'queued'): 'ok' | 'queued' => {
       sessionViewsStore().clearUnread(sid);
@@ -739,10 +791,10 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       promptStore().addOptimisticMessage(sid, waiting === undefined ? message : { ...message, createdAt: waiting.createdAt });
       if (opts?.first) opts.first.message = undefined;
 
-      if (!(await commitArmedPlanMode(sid))) return withdraw();
+      if (!(await commitArmedPlanMode(sid))) return rejectPreflight();
 
       if ((modeStore().goalModeBySession[sid] ?? false) && text) {
-        if (!(await persistSessionProfile({ goalObjective: text.trim(), planMode: false, towerMode: false }, sid))) return withdraw();
+        if (!(await persistSessionProfile({ goalObjective: text.trim(), planMode: false, towerMode: false }, sid))) return rejectPreflight();
         modeStore().planModeBySession = { ...modeStore().planModeBySession, [sid]: false };
         if (modeStore().towerModeBySession[sid]) {
           modeStore().towerModeBySession = { ...modeStore().towerModeBySession, [sid]: false };
@@ -752,7 +804,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
         modeStore().saveGoalModeToStorage();
       }
 
-      if (!(await settleSessionSettings(sid))) return withdraw();
+      if (!(await settleSessionSettings(sid))) return rejectPreflight();
       if (opts?.followTowerMode === true) {
         delivery = deliveryForSend(sid);
         promptStore().patchOptimisticMessage(sid, tempId, {
@@ -780,9 +832,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
           throw error;
         }
       };
-      const result = opts?.recoverConflicts === true
-        ? await retryWhileOccupied(sid, attempt)
-        : await attempt();
+      const result = await attempt();
       if (result === null) return withdraw();
       if (result.aborted === true) {
         rollBack();
@@ -842,8 +892,12 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       }
       const withdrawn = withdraw();
       if (withdrawn === 'ok') return withdrawn;
-      const dismissedOccupied = opts?.recoverConflicts === true && isSessionOccupiedError(err);
-      if (!dismissedOccupied) pushSendFailure(delivery === 'steer' ? 'steer' : 'sendPrompt', err, sid);
+      if (isSessionWriteConflictError(err)) {
+        markSessionOccupied(sid, err);
+        registerResume();
+        return withdrawn;
+      }
+      pushSendFailure(delivery === 'steer' ? 'steer' : 'sendPrompt', err, sid);
       return withdrawn;
     } finally {
       unsentPrompts.delete(promptId);
@@ -897,6 +951,8 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
   ): Promise<SendOutcome> {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return 'rejected';
+    clearPendingSessionResume(sid);
+    if (sessionAccessStore().isReadOnly(sid)) return 'rejected';
 
     if (worktreeBlocksSend(sid)) return 'rejected';
     if (queueHeld(sid)) {
@@ -914,6 +970,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
   }
 
   function resumeQueueIfIdle(sid: string): void {
+    if (sessionAccessStore().isReadOnly(sid)) return;
     if (mainBusy(sid)) return;
     flushQueueHead(sid);
   }
@@ -941,6 +998,8 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
   ): Promise<SendOutcome> {
     const sid = targetSid ?? sessionsStore().activeSessionId;
     if (!sid) return 'rejected';
+    clearPendingSessionResume(sid);
+    if (sessionAccessStore().isReadOnly(sid)) return 'rejected';
     if (worktreeBlocksSend(sid)) return 'rejected';
     if (queueHeld(sid)) {
       promptStore().enqueueForSession(sid, prompt, editText);
@@ -952,7 +1011,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
 
   async function steerQueued(promptId: string): Promise<'ok' | 'rejected'> {
     const sid = sessionsStore().activeSessionId;
-    if (sid === undefined || isCompacting?.(sid) === true) return 'rejected';
+    if (sid === undefined || isCompacting?.(sid) === true || sessionAccessStore().isReadOnly(sid)) return 'rejected';
     const localEntries = promptStore().queuedBySession[sid] ?? [];
     const localIndex = localEntries.findIndex((entry) => entry.id === promptId);
     if (localIndex >= 0) {
@@ -986,7 +1045,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     } catch (err) {
       if (transcriptHasPrompt?.(sid, input.promptId) === true) return 'ok';
       promptStore().removeOptimisticMessage(sid, tempId);
-      if (!isDaemonApiError(err) || err.code !== PROMPT_NOT_FOUND_CODE) {
+      if (!notifySessionConflict(err, sid) && (!isDaemonApiError(err) || err.code !== PROMPT_NOT_FOUND_CODE)) {
         pushOperationFailure('steerQueued', err, { sessionId: sid });
       }
       return 'rejected';
@@ -1017,14 +1076,14 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
   }
 
   function flushQueueHead(sid: string): void {
-    if (queueHeld(sid)) return;
+    if (queueHeld(sid) || sessionAccessStore().isReadOnly(sid)) return;
     const next = (promptStore().queuedBySession[sid] ?? [])[0];
     if (next === undefined) return;
     const key = next.id ?? next.text;
     const exhausted = promptStore().queueFlushFailureFor(sid);
     if (exhausted?.key === key && exhausted.count >= MAX_QUEUE_FLUSH_FAILURES) return;
     promptStore().dropQueueHead(sid);
-    void submitPromptInternal(sid, queuedPromptEnvelope(next), { delivery: 'queue', editText: next.editText }).then((outcome) => {
+    void submitPromptInternal(sid, queuedPromptEnvelope(next), { delivery: 'queue', editText: next.editText, fromQueueFlush: true }).then((outcome) => {
       if (outcome !== 'rejected') {
         promptStore().clearQueueFlushFailure(sid);
         return;
@@ -1057,7 +1116,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
 
   async function abortCurrentPrompt(): Promise<boolean> {
     const sid = sessionsStore().activeSessionId;
-    if (!sid) return false;
+    if (!sid || sessionAccessStore().isReadOnly(sid)) return false;
     if (isSessionWorktreeSettingUp(sessionOf(sid))) return runSessionWorktreeAction(sid, 'cancel');
     const promptId = promptIdToAbort?.(sid);
     const api = getClientApi();
@@ -1071,7 +1130,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
         promptStore().setOptimisticMessages(sid, pending.filter((msg) => msg.metadata?.['kimiWeb.promptId'] !== promptId));
         return true;
       } catch (err) {
-        if (!isDaemonApiError(err) || err.code !== PROMPT_NOT_FOUND_CODE) {
+        if (!notifySessionConflict(err, sid) && (!isDaemonApiError(err) || err.code !== PROMPT_NOT_FOUND_CODE)) {
           pushOperationFailure('abortCurrentPrompt', err, { sessionId: sid });
         }
         return false;
@@ -1083,6 +1142,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       const result = await api.cancelSession(sid);
       return result.cancelled === true;
     } catch (err) {
+      if (notifySessionConflict(err, sid)) return false;
       pushOperationFailure('abortCurrentPrompt', err, { sessionId: sid });
       return false;
     }
@@ -1090,7 +1150,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
 
   async function cancelScheduledCompaction(targetSid?: string): Promise<boolean> {
     const sid = targetSid ?? sessionsStore().activeSessionId;
-    if (!sid) return false;
+    if (!sid || sessionAccessStore().isReadOnly(sid)) return false;
     const pending = promptStore().pendingCompactionBySession[sid];
     if (pending === undefined) return false;
     try {
@@ -1102,6 +1162,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
         promptStore().setPendingCompaction(sid, undefined);
         return false;
       }
+      if (notifySessionConflict(err, sid)) return false;
       pushOperationFailure('cancelScheduledCompaction', err, { sessionId: sid });
       return false;
     }
@@ -1110,24 +1171,36 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
   async function continueSession(targetSid?: string): Promise<'ok' | 'rejected' | 'noop'> {
     const sid = targetSid ?? sessionsStore().activeSessionId;
     if (!sid || mainBusy(sid) || promptBacklog(sid) !== 'clear') return 'noop';
+    clearPendingSessionResume(sid);
+    if (sessionAccessStore().isReadOnly(sid)) return 'rejected';
     const { sessionGenAtEntry, endFlight } = beginSubmitFlight(sid);
     const turnIdBefore = lastAgentTurnId?.(sid);
+    const registerResume = (): void => {
+      if (permissionsStore().sessionTeardownGenFor(sid) !== sessionGenAtEntry) return;
+      registerPendingSessionResume(sid, () => {
+        void continueSession(sid);
+      });
+    };
     sessionRatingStore().endSession(sid);
     try {
-      if (!(await commitArmedPlanMode(sid)) || !(await settleSessionSettings(sid))) return 'rejected';
-      const api = getClientApi();
-      const result = await retryWhileOccupied(sid, async () => {
-        if (permissionsStore().sessionTeardownGenFor(sid) !== sessionGenAtEntry) return null;
-        return api.continueSession(sid);
-      });
-      if (result === null) return 'rejected';
+      if (!(await commitArmedPlanMode(sid)) || !(await settleSessionSettings(sid))) {
+        if (sessionAccessStore().isReadOnly(sid)) registerResume();
+        return 'rejected';
+      }
+      if (permissionsStore().sessionTeardownGenFor(sid) !== sessionGenAtEntry) return 'rejected';
+      await getClientApi().continueSession(sid);
       sessionViewsStore().clearUnread(sid);
       if (isMainTurnRunning?.(sid) !== true && lastAgentTurnId?.(sid) === turnIdBefore) {
         promptStore().beginContinueTurnStart(sid);
       }
       return 'ok';
     } catch (err) {
-      if (!isSessionOccupiedError(err)) pushSendFailure('continueSession', err, sid);
+      if (isSessionWriteConflictError(err)) {
+        markSessionOccupied(sid, err);
+        registerResume();
+      } else {
+        pushSendFailure('continueSession', err, sid);
+      }
       return 'rejected';
     } finally {
       endFlight();
@@ -1136,7 +1209,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
 
   async function unqueue(promptId: string): Promise<boolean> {
     const sid = sessionsStore().activeSessionId;
-    if (sid === undefined) return false;
+    if (sid === undefined || sessionAccessStore().isReadOnly(sid)) return false;
     const local = promptStore().queuedBySession[sid] ?? [];
     const localIndex = local.findIndex((entry) => entry.id === promptId);
     if (localIndex >= 0) {
@@ -1159,6 +1232,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
         promptStore().dropQueueEntry(sid, promptId);
         return false;
       }
+      if (notifySessionConflict(err, sid)) return false;
       pushOperationFailure('unqueue', err, { sessionId: sid });
       return false;
     }
@@ -1166,7 +1240,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
 
   async function reorderQueue(promptId: string, beforePromptId: string | undefined): Promise<void> {
     const sid = sessionsStore().activeSessionId;
-    if (sid === undefined || promptId === beforePromptId) return;
+    if (sid === undefined || promptId === beforePromptId || sessionAccessStore().isReadOnly(sid)) return;
     const local = promptStore().queuedBySession[sid] ?? [];
     const localFrom = local.findIndex((entry) => entry.id === promptId);
     if (localFrom >= 0) {
@@ -1191,7 +1265,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       await move;
       promptStore().confirmQueueMove(sid, promptId, beforePromptId);
     } catch (err) {
-      if (!isDaemonApiError(err) || err.code !== PROMPT_NOT_FOUND_CODE) {
+      if (!notifySessionConflict(err, sid) && (!isDaemonApiError(err) || err.code !== PROMPT_NOT_FOUND_CODE)) {
         pushOperationFailure('reorderQueue', err, { sessionId: sid });
       }
     } finally {

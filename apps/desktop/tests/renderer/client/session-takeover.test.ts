@@ -4,8 +4,14 @@ import { DaemonApiError, type AppTakeoverSessionResponse } from '../../../src/re
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
 import {
+  clearPendingSessionResume,
+  handleSessionAccessChanged,
+  hasPendingSessionResume,
+  markSessionOccupied,
+  notifySessionConflict,
+  registerPendingSessionResume,
   reloadSessionAccessForSession,
-  retryWhileOccupied,
+  resetSessionOccupancyState,
   syncSessionAccessFromDetail,
   takeOverReadOnlySession,
 } from '../../../src/renderer/client/client/sessionOccupancy';
@@ -16,13 +22,25 @@ import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import { warningsStore } from '../../../src/renderer/client/stores/warnings';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 
+const holder = {
+  pid: 1234,
+  hostname: 'host-a',
+  clientIdentity: 'kimi_code_cli',
+  clientDisplayName: 'Kimi Code CLI',
+  startedAt: 1,
+};
+
 function occupiedError(): DaemonApiError {
   return new DaemonApiError({
     code: 40931,
     msg: 'session occupied',
     requestId: 'req-1',
-    details: { holder: { pid: 1234, clientIdentity: 'kimi_code_cli', clientDisplayName: 'Kimi Code CLI' } },
+    details: { holder },
   });
+}
+
+function staleError(): DaemonApiError {
+  return new DaemonApiError({ code: 40932, msg: 'session stale', requestId: 'req-2' });
 }
 
 function tStub(key: string, params?: Record<string, unknown>): string {
@@ -34,244 +52,213 @@ function setupApi(mock: Record<string, unknown>): void {
   initClientApi(createFakeKimiWebApi(mock as never));
 }
 
-describe('session takeover UIUX orchestration', () => {
+describe('session takeover single-lifecycle orchestration', () => {
   beforeEach(() => {
     useConfirmDialog().settle(false);
-    sessionAccessStore().reset();
+    resetSessionOccupancyState();
+    sessionsStore().setSessions([]);
     sessionsStore().setActiveSessionId('s1');
     warningsStore().resetWarnings();
     setProductTracker(noopProductTracker);
     setKimiClientDeps({ t: tStub });
+    setupApi({});
   });
 
   afterEach(() => {
     useConfirmDialog().settle(false);
-    sessionAccessStore().reset();
+    resetSessionOccupancyState();
     warningsStore().resetWarnings();
     resetClientApi();
     resetKimiClientDeps();
   });
 
-  it('reloads before retrying the original operation once takeover is accepted', async () => {
+  it('enters read-only immediately on 40931 without dialogs and enriches holder activity via inspect', async () => {
+    const takeoverSessionLock = vi.fn(async (_sid: string, opts?: { mode?: string }): Promise<AppTakeoverSessionResponse> => {
+      expect(opts?.mode).toBe('inspect');
+      return {
+        takenOver: false,
+        status: 'inspected',
+        available: true,
+        activity: 'awaiting_interaction',
+        backgroundTasks: [{ taskId: 't1' }, { taskId: 't2' }],
+      };
+    });
+    setupApi({ takeoverSessionLock });
+
+    markSessionOccupied('s1', occupiedError());
+
+    expect(sessionAccessStore().isReadOnly('s1')).toBe(true);
+    expect(sessionAccessStore().readOnlyBySession['s1']).toMatchObject({ reason: 'in-use', holder });
+    expect(useConfirmDialog().isConfirmOpen.value).toBe(false);
+
+    await vi.waitFor(() => {
+      expect(sessionAccessStore().readOnlyBySession['s1']).toMatchObject({
+        activity: 'awaiting_interaction',
+        backgroundTaskCount: 2,
+      });
+    });
+    expect(takeoverSessionLock).toHaveBeenCalledExactlyOnceWith('s1', { mode: 'inspect' });
+  });
+
+  it('routes 40932 with a session into the same read-only banner without an isolated toast', async () => {
+    setupApi({
+      getSession: vi.fn(async () => ({ id: 's1', sessionAccess: { writable: false, holder } })),
+      takeoverSessionLock: vi.fn(async () => ({ takenOver: false, status: 'inspected', available: true, activity: 'idle', backgroundTasks: [] })),
+    });
+
+    expect(notifySessionConflict(staleError(), 's1')).toBe(true);
+    expect(sessionAccessStore().isReadOnly('s1')).toBe(true);
+    expect(warningsStore().warnings).toEqual([]);
+    await vi.waitFor(() => expect(sessionAccessStore().readOnlyBySession['s1']?.holder).toEqual(holder));
+  });
+
+  it('dedupes pending resume per session and triggers it exactly once after graceful takeover + reload', async () => {
     const order: string[] = [];
     const takeoverSessionLock = vi.fn(async (_sid: string, opts?: { mode?: string }) => {
-      if (opts?.mode === 'inspect') {
-        return { takenOver: false, status: 'inspected', available: true, activity: 'idle', backgroundTasks: [] };
-      }
+      if (opts?.mode === 'inspect') return { takenOver: false, status: 'inspected' as const, available: true, activity: 'busy' as const, backgroundTasks: [] };
       order.push('takeover');
-      return { takenOver: true, status: 'accepted' };
+      return { takenOver: true, status: 'accepted' as const };
     });
     const reloadSession = vi.fn(async () => {
       order.push('reload');
       return { id: 's1', sessionAccess: { writable: true } };
     });
     setupApi({ takeoverSessionLock, reloadSession });
-    const err = occupiedError();
-    const run = vi
-      .fn()
-      .mockImplementationOnce(async () => {
-        order.push('run1');
-        throw err;
-      })
-      .mockImplementationOnce(async () => {
-        order.push('run2');
-        throw err;
-      })
-      .mockImplementationOnce(async () => {
-        order.push('run3');
-        return 'done';
-      });
 
-    sessionAccessStore().setReadOnly('s1', { reason: 'takeover' });
-    const pending = retryWhileOccupied('s1', run);
-    await vi.waitFor(() => expect(useConfirmDialog().current.value?.title).toBe('warnings.sessionOccupied.title'));
-    useConfirmDialog().settle(true);
+    const first = vi.fn(() => { order.push('resume-1'); });
+    const second = vi.fn(() => { order.push('resume-2'); });
+    expect(registerPendingSessionResume('s1', first)).toBe(true);
+    expect(registerPendingSessionResume('s1', second)).toBe(false);
+    markSessionOccupied('s1', occupiedError());
 
-    await vi.waitFor(() => expect(useConfirmDialog().current.value?.title).toBe('warnings.sessionOccupied.stillTitle'));
-    expect(useConfirmDialog().current.value).toMatchObject({
-      variant: 'danger',
-      initialFocus: 'cancel',
-    });
-    await useConfirmDialog().runAction();
-
-    await expect(pending).resolves.toBe('done');
-    expect(order).toEqual(['run1', 'run2', 'takeover', 'reload', 'run3']);
-    expect(takeoverSessionLock).toHaveBeenCalledWith('s1', { mode: 'graceful' });
+    await expect(takeOverReadOnlySession('s1')).resolves.toBe(true);
+    await vi.waitFor(() => expect(order).toEqual(['takeover', 'reload', 'resume-1']));
     expect(sessionAccessStore().isReadOnly('s1')).toBe(false);
+    expect(hasPendingSessionResume('s1')).toBe(false);
+    expect(second).not.toHaveBeenCalled();
     expect(useConfirmDialog().isConfirmOpen.value).toBe(false);
+
+    await expect(takeOverReadOnlySession('s1')).resolves.toBe(true);
+    await Promise.resolve();
+    expect(first).toHaveBeenCalledTimes(1);
   });
 
-  it('shows holder activity and background tasks inline in the single takeover dialog and takes over in one step', async () => {
-    const takeoverSessionLock = vi.fn(async (_sid: string, opts?: { mode?: string }): Promise<AppTakeoverSessionResponse> => {
-      if (opts?.mode === 'inspect') {
-        return {
-          takenOver: false,
-          status: 'inspected',
-          available: true,
-          activity: 'awaiting_interaction',
-          backgroundTasks: [{ taskId: 't1', toolName: 'Bash', description: 'pnpm dev', startedAt: Date.now() - 65_000 }],
-        };
-      }
-      return { takenOver: true, status: 'accepted' };
-    });
+  it('reload clears a pending resume when writable so a later takeover never sends an abandoned draft', async () => {
     const reloadSession = vi.fn(async () => ({ id: 's1', sessionAccess: { writable: true } }));
-    setupApi({ takeoverSessionLock, reloadSession });
-    const err = occupiedError();
-    const run = vi.fn().mockRejectedValueOnce(err).mockRejectedValueOnce(err).mockResolvedValue('done');
+    const takeoverSessionLock = vi.fn(async () => ({ takenOver: true, status: 'accepted' as const }));
+    setupApi({ reloadSession, takeoverSessionLock });
+    const resume = vi.fn();
+    registerPendingSessionResume('s1', resume);
+    sessionAccessStore().setReadOnly('s1', { reason: 'takeover' });
 
-    const pending = retryWhileOccupied('s1', run);
-    await vi.waitFor(() => expect(useConfirmDialog().current.value?.title).toBe('warnings.sessionOccupied.title'));
-    expect(takeoverSessionLock).toHaveBeenCalledWith('s1', { mode: 'inspect' });
-    useConfirmDialog().settle(true);
-    await vi.waitFor(() => expect(useConfirmDialog().current.value?.title).toBe('warnings.sessionOccupied.stillTitle'));
-    expect(useConfirmDialog().current.value?.blocks).toEqual([
-      { type: 'text', text: 'warnings.sessionOccupied.activityAwaitingInteraction' },
-      { type: 'text', text: 'warnings.sessionOccupied.bgListTitle({"count":1})' },
-      {
-        type: 'list',
-        items: ['warnings.sessionOccupied.bgTaskLine({"tool":"Bash","label":"pnpm dev","duration":"1m 5s"})'],
-      },
-      { type: 'text', text: 'warnings.sessionOccupied.takingOverHint' },
-    ]);
-    await useConfirmDialog().runAction();
+    await expect(reloadSessionAccessForSession('s1')).resolves.toBe(true);
+    expect(sessionAccessStore().isReadOnly('s1')).toBe(false);
+    expect(hasPendingSessionResume('s1')).toBe(false);
+    expect(resume).not.toHaveBeenCalled();
 
-    await expect(pending).resolves.toBe('done');
-    expect(takeoverSessionLock).toHaveBeenCalledTimes(2);
-    expect(takeoverSessionLock).toHaveBeenNthCalledWith(2, 's1', { mode: 'graceful' });
-    expect(run).toHaveBeenCalledTimes(3);
-    expect(useConfirmDialog().isConfirmOpen.value).toBe(false);
+    await expect(takeOverReadOnlySession('s1')).resolves.toBe(true);
+    await Promise.resolve();
+    expect(resume).not.toHaveBeenCalled();
   });
 
-  it('shows a warning instead of a second dialog if an older daemon declines with background_tasks', async () => {
-    const takeoverSessionLock = vi.fn(async (): Promise<AppTakeoverSessionResponse> => ({
+  it('handles WS acquired/takeover/released transitions in one state machine', async () => {
+    const reloadSession = vi.fn(async () => ({ id: 's1', sessionAccess: { writable: true } }));
+    const takeoverSessionLock = vi.fn(async () => ({
       takenOver: false,
-      status: 'declined',
-      reason: 'background_tasks',
-      backgroundTasks: [{ taskId: 't1', startedAt: Date.now() }],
+      status: 'inspected' as const,
+      available: true,
+      activity: 'busy' as const,
+      backgroundTasks: [{ taskId: 'b1' }],
     }));
-    setupApi({ takeoverSessionLock });
-    const err = occupiedError();
-    const run = vi.fn().mockRejectedValueOnce(err).mockRejectedValueOnce(err);
+    setupApi({ reloadSession, takeoverSessionLock });
+    const resume = vi.fn();
+    registerPendingSessionResume('s1', resume);
 
-    const pending = retryWhileOccupied('s1', run);
-    await vi.waitFor(() => expect(useConfirmDialog().current.value?.title).toBe('warnings.sessionOccupied.title'));
-    useConfirmDialog().settle(true);
-    await vi.waitFor(() => expect(useConfirmDialog().current.value?.title).toBe('warnings.sessionOccupied.stillTitle'));
-    await useConfirmDialog().runAction();
+    handleSessionAccessChanged({ sessionId: 's1', writable: false, reason: 'acquired', holder });
+    expect(sessionAccessStore().readOnlyBySession['s1']?.reason).toBe('in-use');
+    expect(warningsStore().warnings).toEqual([]);
+    await vi.waitFor(() => expect(sessionAccessStore().readOnlyBySession['s1']?.backgroundTaskCount).toBe(1));
 
-    await expect(pending).rejects.toBe(err);
-    expect(takeoverSessionLock).toHaveBeenCalledTimes(2);
-    expect(takeoverSessionLock).toHaveBeenNthCalledWith(2, 's1', { mode: 'graceful' });
-    expect(run).toHaveBeenCalledTimes(2);
-    expect(useConfirmDialog().isConfirmOpen.value).toBe(false);
-    const lastWarning = warningsStore().warnings.at(-1);
-    expect(lastWarning).toMatchObject({
-      severity: 'warning',
-      title: 'warnings.sessionOccupied.reasons.title',
+    sessionsStore().setActiveSessionId('s2');
+    handleSessionAccessChanged({ sessionId: 's2', writable: false, reason: 'takeover', holder });
+    expect(sessionAccessStore().readOnlyBySession['s2']?.reason).toBe('takeover');
+    expect(warningsStore().warnings).toHaveLength(1);
+    expect(warningsStore().warnings[0]?.title).toBe('warnings.sessionOccupied.takenOverTitle');
+
+    handleSessionAccessChanged({ sessionId: 's1', writable: true, reason: 'released' });
+    expect(sessionAccessStore().isReadOnly('s1')).toBe(false);
+    expect(hasPendingSessionResume('s1')).toBe(false);
+    await vi.waitFor(() => expect(reloadSession).toHaveBeenCalledExactlyOnceWith('s1'));
+    expect(resume).not.toHaveBeenCalled();
+  });
+
+  it('ignores intermediate released frames while a local takeover is in flight', async () => {
+    let finishTakeover!: (value: AppTakeoverSessionResponse) => void;
+    const takeoverSessionLock = vi.fn((_sid: string, opts?: { mode?: string }) => {
+      if (opts?.mode === 'inspect') {
+        return Promise.resolve({ takenOver: false, status: 'inspected' as const, available: true, activity: 'busy' as const, backgroundTasks: [] });
+      }
+      return new Promise<AppTakeoverSessionResponse>((resolve) => { finishTakeover = resolve; });
     });
-    expect(lastWarning?.message).toContain('warnings.sessionOccupied.reasons.background_tasks');
+    setupApi({
+      takeoverSessionLock,
+      reloadSession: vi.fn(async () => ({ id: 's1', sessionAccess: { writable: true } })),
+    });
+    const resume = vi.fn();
+    registerPendingSessionResume('s1', resume);
+    markSessionOccupied('s1', occupiedError());
+
+    const pending = takeOverReadOnlySession('s1');
+    await vi.waitFor(() => expect(finishTakeover).toBeTypeOf('function'));
+    handleSessionAccessChanged({ sessionId: 's1', writable: true, reason: 'released' });
+    expect(hasPendingSessionResume('s1')).toBe(true);
+
+    finishTakeover({ takenOver: true, status: 'accepted' });
+    await expect(pending).resolves.toBe(true);
+    await vi.waitFor(() => expect(resume).toHaveBeenCalledTimes(1));
+    expect(sessionAccessStore().isReadOnly('s1')).toBe(false);
+  });
+
+  it('keeps read-only when reload finds the session still occupied', async () => {
+    setupApi({
+      reloadSession: vi.fn(async () => ({ id: 's1', sessionAccess: { writable: false, holder } })),
+      takeoverSessionLock: vi.fn(async () => ({ takenOver: false, status: 'inspected' as const, available: false })),
+    });
+    sessionAccessStore().setReadOnly('s1', { reason: 'takeover' });
+
+    await expect(reloadSessionAccessForSession('s1')).resolves.toBe(false);
+    expect(sessionAccessStore().readOnlyBySession['s1']).toMatchObject({ reason: 'in-use', holder });
   });
 
   it.each([
     { reason: 'busy', titleKey: 'warnings.sessionOccupied.reasons.title', msgKey: 'warnings.sessionOccupied.reasons.busy' },
     { reason: 'compacting', titleKey: 'warnings.sessionOccupied.reasons.title', msgKey: 'warnings.sessionOccupied.reasons.compacting' },
-    { reason: 'awaiting_interaction', titleKey: 'warnings.sessionOccupied.reasons.title', msgKey: 'warnings.sessionOccupied.reasons.awaiting_interaction' },
+    { reason: 'background_tasks', titleKey: 'warnings.sessionOccupied.reasons.title', msgKey: 'warnings.sessionOccupied.reasons.background_tasks' },
     { reason: 'flush_failed', titleKey: 'warnings.sessionOccupied.reasons.flushFailedTitle', msgKey: 'warnings.sessionOccupied.reasons.flush_failed' },
-    { reason: 'quiescence_timeout', titleKey: 'warnings.sessionOccupied.reasons.title', msgKey: 'warnings.sessionOccupied.reasons.quiescence_timeout' },
-  ] as const)('pushes specific warning toast on declined($reason) without retrying run or opening more dialogs', async ({ reason, titleKey, msgKey }) => {
-    const takeoverSessionLock = vi.fn(async (): Promise<AppTakeoverSessionResponse> => ({
-      takenOver: false,
-      status: 'declined',
-      reason,
-    }));
-    setupApi({ takeoverSessionLock });
-    const err = occupiedError();
-    const run = vi.fn().mockRejectedValueOnce(err).mockRejectedValueOnce(err).mockResolvedValue('done');
+  ] as const)('pushes legacy daemon declined($reason) warning without dropping pending resume', async ({ reason, titleKey, msgKey }) => {
+    setupApi({
+      takeoverSessionLock: vi.fn(async (): Promise<AppTakeoverSessionResponse> => ({ takenOver: false, status: 'declined', reason })),
+    });
+    const resume = vi.fn();
+    registerPendingSessionResume('s1', resume);
+    sessionAccessStore().setReadOnly('s1', { reason: 'takeover' });
 
-    const pending = retryWhileOccupied('s1', run);
-    await vi.waitFor(() => expect(useConfirmDialog().current.value?.title).toBe('warnings.sessionOccupied.title'));
-    useConfirmDialog().settle(true);
-    await vi.waitFor(() => expect(useConfirmDialog().current.value?.title).toBe('warnings.sessionOccupied.stillTitle'));
-    await useConfirmDialog().runAction();
-
-    await expect(pending).rejects.toBe(err);
-    expect(takeoverSessionLock).toHaveBeenCalledTimes(2);
-    expect(run).toHaveBeenCalledTimes(2);
-    expect(useConfirmDialog().isConfirmOpen.value).toBe(false);
-    expect(warningsStore().warnings).toHaveLength(1);
+    await expect(takeOverReadOnlySession('s1')).resolves.toBe(false);
+    expect(sessionAccessStore().isReadOnly('s1')).toBe(true);
+    expect(hasPendingSessionResume('s1')).toBe(true);
     expect(warningsStore().warnings[0]).toMatchObject({ severity: 'warning', title: titleKey });
     expect(warningsStore().warnings[0]?.message).toContain(msgKey);
   });
 
-  it('handles timeout with timeout notice and cancelled silently', async () => {
-    const takeoverTimeout = vi.fn(async (): Promise<AppTakeoverSessionResponse> => ({ takenOver: false, status: 'timeout' }));
-    setupApi({ takeoverSessionLock: takeoverTimeout });
-    const err = occupiedError();
-    const runTimeout = vi.fn().mockRejectedValueOnce(err).mockRejectedValueOnce(err);
-
-    const pTimeout = retryWhileOccupied('s1', runTimeout);
-    await vi.waitFor(() => expect(useConfirmDialog().current.value?.title).toBe('warnings.sessionOccupied.title'));
-    useConfirmDialog().settle(true);
-    await vi.waitFor(() => expect(useConfirmDialog().current.value?.title).toBe('warnings.sessionOccupied.stillTitle'));
-    await useConfirmDialog().runAction();
-    await expect(pTimeout).rejects.toBe(err);
-    expect(warningsStore().warnings).toHaveLength(1);
-    expect(warningsStore().warnings[0]).toMatchObject({ title: 'warnings.sessionOccupied.reasons.timeoutTitle' });
-
-    warningsStore().resetWarnings();
-    const takeoverCancel = vi.fn(async (): Promise<AppTakeoverSessionResponse> => ({ takenOver: false, status: 'cancelled' }));
-    setupApi({ takeoverSessionLock: takeoverCancel });
-    const runCancel = vi.fn().mockRejectedValueOnce(err).mockRejectedValueOnce(err);
-
-    const pCancel = retryWhileOccupied('s1', runCancel);
-    await vi.waitFor(() => expect(useConfirmDialog().current.value?.title).toBe('warnings.sessionOccupied.title'));
-    useConfirmDialog().settle(true);
-    await vi.waitFor(() => expect(useConfirmDialog().current.value?.title).toBe('warnings.sessionOccupied.stillTitle'));
-    await useConfirmDialog().runAction();
-    await expect(pCancel).rejects.toBe(err);
-    expect(warningsStore().warnings).toEqual([]);
-  });
-
-  it('reloadSessionAccessForSession keeps read-only when session_access.writable is false and clears when true', async () => {
-    const holder = { pid: 99, hostname: 'h', clientIdentity: 'kimi_code_cli', startedAt: 1 };
-    const reloadSession = vi
-      .fn()
-      .mockResolvedValueOnce({ id: 's1', sessionAccess: { writable: false, holder } })
-      .mockResolvedValueOnce({ id: 's1', sessionAccess: { writable: true } });
-    setupApi({ reloadSession });
-    sessionAccessStore().setReadOnly('s1', { reason: 'takeover' });
-
-    expect(await reloadSessionAccessForSession('s1')).toBe(false);
-    expect(sessionAccessStore().isReadOnly('s1')).toBe(true);
-    expect(sessionAccessStore().readOnlyBySession['s1']?.holder?.pid).toBe(99);
-
-    expect(await reloadSessionAccessForSession('s1')).toBe(true);
-    expect(sessionAccessStore().isReadOnly('s1')).toBe(false);
-  });
-
-  it('takeOverReadOnlySession uses graceful negotiation and updates read-only state by result', async () => {
-    const takeoverSessionLock = vi
-      .fn()
-      .mockResolvedValueOnce({ takenOver: false, status: 'declined', reason: 'compacting' })
-      .mockResolvedValueOnce({ takenOver: true, status: 'accepted' });
-    const reloadSession = vi.fn(async () => ({ id: 's1', sessionAccess: { writable: true } }));
-    setupApi({ takeoverSessionLock, reloadSession });
-    sessionAccessStore().setReadOnly('s1', { reason: 'takeover' });
-
-    expect(await takeOverReadOnlySession('s1')).toBe(false);
-    expect(sessionAccessStore().isReadOnly('s1')).toBe(true);
-    expect(warningsStore().warnings.at(-1)?.message).toContain('warnings.sessionOccupied.reasons.compacting');
-
-    expect(await takeOverReadOnlySession('s1')).toBe(true);
-    expect(sessionAccessStore().isReadOnly('s1')).toBe(false);
-    expect(takeoverSessionLock).toHaveBeenLastCalledWith('s1', { mode: 'graceful' });
-  });
-
-  it('syncSessionAccessFromDetail syncs store from session_access', () => {
-    const holder = { pid: 1, hostname: 'h', clientIdentity: 'kimi_code_desktop', startedAt: 1 };
+  it('syncSessionAccessFromDetail syncs store and clears stale pending resume when writable', () => {
+    registerPendingSessionResume('s2', vi.fn());
     syncSessionAccessFromDetail({ id: 's2', sessionAccess: { writable: false, holder } } as never);
     expect(sessionAccessStore().isReadOnly('s2')).toBe(true);
+    expect(hasPendingSessionResume('s2')).toBe(true);
+
     syncSessionAccessFromDetail({ id: 's2', sessionAccess: { writable: true } } as never);
     expect(sessionAccessStore().isReadOnly('s2')).toBe(false);
+    expect(hasPendingSessionResume('s2')).toBe(false);
+    clearPendingSessionResume('s2');
   });
 });

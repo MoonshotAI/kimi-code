@@ -365,8 +365,7 @@ const SESSION_RESUME_FAILURES = ['Failed to resume session', 'Failed to replay s
 const RELOAD_COMMAND = '/reload';
 const SESSION_RELOADED = 'Session reloaded.';
 const SESSION_IN_USE = 'Session in use';
-const SESSION_STILL_IN_USE = 'Session still in use';
-const RETRY_CHOICE = '❯ Retry';
+const CANCEL_CHOICE = '❯ Cancel';
 const TAKE_OVER_CHOICE = '❯ Take over';
 const INIT_COMMAND = '/init';
 const SKILL_COMMAND = '/skill:';
@@ -693,13 +692,13 @@ export function screenOf(rows: readonly string[], viewport: readonly string[]): 
   return { ...frame, input: 'editor', transcript: rows.slice(0, statusStart), status: lines.slice(statusStart, editor), panel: [] };
 }
 
-function inUsePrompt(screen: Screen): { readonly title: string; readonly said: string; readonly onRetry: boolean } | undefined {
+function inUsePrompt(screen: Screen): { readonly title: string; readonly said: string; readonly onCancel: boolean } | undefined {
   const rows = screen.viewport.map((row) => row.trim());
-  const at = rows.findIndex((row) => row === SESSION_IN_USE || row === SESSION_STILL_IN_USE);
+  const at = rows.findIndex((row) => row === SESSION_IN_USE);
   if (at < 0) return undefined;
   const pointer = rows.findIndex((row, index) => index > at && row.startsWith('❯ '));
   if (pointer < 0) return undefined;
-  return { title: rows[at] ?? '', said: rows.slice(at + 1, pointer).join(' ').replaceAll(/\s+/g, ' '), onRetry: rows[pointer] === RETRY_CHOICE };
+  return { title: SESSION_IN_USE, said: rows.slice(at + 1, pointer).join(' ').replaceAll(/\s+/g, ' '), onCancel: rows[pointer] === CANCEL_CHOICE };
 }
 
 function rowsAboveEditor(screen: Pick<Screen, 'viewport'>): readonly string[] {
@@ -2897,59 +2896,34 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (!prompt.said.includes(`another ${holder} `)) {
       throw this.failure(`sendWhileInUse() saw the ${JSON.stringify(SESSION_IN_USE)} prompt, but it does not say the session is in use by another ${holder}: ${JSON.stringify(prompt.said)}.`, await this.read());
     }
+    if (!prompt.onCancel) {
+      throw this.failure(`sendWhileInUse() expected the pointer on ${JSON.stringify(CANCEL_CHOICE)} by default so pressing Enter does not interrupt the other client.`, await this.read());
+    }
   }
 
-  async retrySend(): Promise<void> {
+  async cancelBusySend(): Promise<void> {
     const text = this.inUse;
-    if (text === undefined) throw new Error('retrySend() answers the "Session in use" prompt that sendWhileInUse() left open; call sendWhileInUse() first.');
+    if (text === undefined) throw new Error('cancelBusySend() needs sendWhileInUse() first.');
     const screen = await this.read();
     const prompt = inUsePrompt(screen);
-    if (prompt?.title !== SESSION_IN_USE) throw this.failure(`retrySend() found no ${JSON.stringify(SESSION_IN_USE)} prompt to answer.`, screen);
-    if (!prompt.onRetry) throw this.failure(`retrySend() expected the pointer on ${JSON.stringify(RETRY_CHOICE)} in the ${JSON.stringify(SESSION_IN_USE)} prompt.`, screen);
+    if (prompt?.title !== SESSION_IN_USE || !prompt.onCancel) {
+      throw this.failure(`cancelBusySend() expected the pointer on ${JSON.stringify(CANCEL_CHOICE)} in the ${JSON.stringify(SESSION_IN_USE)} prompt.`, screen);
+    }
+    this.write(KEYS.escape);
+    await this.wait(`the ${JSON.stringify(SESSION_IN_USE)} prompt to close and return ${JSON.stringify(text)} to the editor`, (current) =>
+      inUsePrompt(current) === undefined && current.input === 'editor' && composerText(current) === text ? true : undefined,
+    );
     this.inUse = undefined;
-    this.prompted = true;
-    this.turn = { since: screen };
-    this.queued = [];
-    this.recalled = undefined;
-    this.write(KEYS.enter);
-    const outcome = await this.wait(`the message ${JSON.stringify(text)} to go out after Retry`, (current) => {
-      if (inUsePrompt(current)?.title === SESSION_STILL_IN_USE) return 'still' as const;
-      if (inUsePrompt(current) !== undefined) return undefined;
-      return this.sentMessage(screen, current, text) && latestUserMessage(current)?.startsWith(text) === true && latestTurn(current).length > 0 ? ('sent' as const) : undefined;
-    });
-    if (outcome === 'still') throw this.failure('retrySend() chose Retry, but the session was still in use: the terminal UI asked whether to take it over.', await this.read());
-    this.steered = [];
-  }
-
-  async retryStillInUse(): Promise<void> {
-    const text = this.inUse;
-    if (text === undefined) throw new Error('retryStillInUse() answers the "Session in use" prompt that sendWhileInUse() left open; call sendWhileInUse() first.');
-    const screen = await this.read();
-    const prompt = inUsePrompt(screen);
-    if (prompt?.title !== SESSION_IN_USE || !prompt.onRetry) {
-      throw this.failure(`retryStillInUse() expected the pointer on ${JSON.stringify(RETRY_CHOICE)} in the ${JSON.stringify(SESSION_IN_USE)} prompt.`, screen);
-    }
-    this.write(KEYS.enter);
-    const outcome = await this.wait('the terminal UI to say the session is still in use and offer to take it over', (current) => {
-      const asked = inUsePrompt(current);
-      if (asked?.title === SESSION_STILL_IN_USE) return 'still' as const;
-      return asked === undefined && this.sentMessage(screen, current, text) && answeredMessage(current, text) ? ('sent' as const) : undefined;
-    });
-    if (outcome === 'sent') {
-      this.inUse = undefined;
-      this.sentAfterPrompt(screen);
-      throw this.failure(`retryStillInUse() chose Retry and the terminal UI sent ${JSON.stringify(text)}: the session was no longer in use.`, await this.read());
-    }
   }
 
   async takeOver(showing?: string): Promise<void> {
     const text = this.inUse;
     const screen = await this.read();
-    if (text === undefined || inUsePrompt(screen)?.title !== SESSION_STILL_IN_USE) {
-      throw this.failure(`takeOver() answers the ${JSON.stringify(SESSION_STILL_IN_USE)} prompt; call sendWhileInUse() and retryStillInUse() first.`, screen);
+    if (text === undefined || inUsePrompt(screen)?.title !== SESSION_IN_USE) {
+      throw this.failure(`takeOver() answers the ${JSON.stringify(SESSION_IN_USE)} prompt; call sendWhileInUse() first.`, screen);
     }
     if (showing !== undefined) {
-      await this.wait(`the ${JSON.stringify(SESSION_STILL_IN_USE)} prompt to show ${JSON.stringify(showing)}`, (current) =>
+      await this.wait(`the ${JSON.stringify(SESSION_IN_USE)} prompt to show ${JSON.stringify(showing)}`, (current) =>
         inUsePrompt(current)?.said.includes(showing) ? true : undefined,
       );
     }

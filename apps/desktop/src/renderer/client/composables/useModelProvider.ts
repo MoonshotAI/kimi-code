@@ -18,6 +18,7 @@ import { sessionsStore } from '../stores/sessions';
 import { useMainAgentState } from './useMainAgentState';
 import { useSessionActivity } from './useSessionActivity';
 import { useSessionHost } from './useSessionHost';
+import { useSendDrafts } from './useSendDrafts';
 import { useSessionProfile } from './useSessionProfile';
 import { useWarningActions } from './useWarningActions';
 
@@ -38,6 +39,9 @@ function createModelProvider() {
     loadConfig: () => configStore().loadConfig(),
     checkAuth: () => authStore().checkAuth(),
     mapSendAuthFailure: (err, sid) => useChatGate().mapSendAuthFailure(err, sid),
+    clearRestoredDraftAfterResume: (sessionId, snapshot) => {
+      if (sessionsStore().activeSessionId === sessionId) useSendDrafts().clearAfterDispatch(snapshot);
+    },
   });
 }
 

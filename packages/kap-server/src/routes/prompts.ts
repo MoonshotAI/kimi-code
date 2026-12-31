@@ -28,8 +28,11 @@ import {
   type PromptWithSkillsResult,
   newMessageId,
   ISessionContext,
-  reloadOnStale,
+  ISessionLockService,
+  ISessionRunGate,
+  reopenSessionById,
   resumeSessionById,
+  sessionOccupiedError,
   recordPromptVisibility,
   Error2,
   ErrorCodes,
@@ -750,6 +753,7 @@ async function performPromptSubmission(
   };
   const submitOnce = async (): Promise<SubmissionOutcome> => {
     const session = await resolveSession(core, session_id);
+    session.accessor.get(ISessionRunGate).begin();
     let resolved: Awaited<ReturnType<typeof resolvePromptFromSession>> | undefined;
     if (contentHasPathRefs(body.content)) {
       resolved = await resolvePromptFromSession(session, body.agent_id);
@@ -903,7 +907,18 @@ async function performPromptSubmission(
       throw error;
     }
   };
-  return reloadOnStale(core.accessor, session_id, submitOnce);
+  try {
+    return await submitOnce();
+  } catch (error) {
+    if (!isError2(error) || error.code !== ErrorCodes.SESSION_STALE) throw error;
+    await reopenSessionById(core.accessor, session_id).catch(() => undefined);
+    const locks = core.accessor.get(ISessionLockService);
+    if (!locks.held(session_id)) {
+      const holder = locks.peekHolder(session_id);
+      if (holder !== undefined) throw sessionOccupiedError(session_id, holder);
+    }
+    throw error;
+  }
 }
 
 export interface PromptAttempt {

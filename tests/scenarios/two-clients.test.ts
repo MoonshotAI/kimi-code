@@ -2,8 +2,8 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { until, writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
-import { KapEnvelopeError, KapProcess, type KapClient } from '@moonshot-ai/testkit/kap';
+import { writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
+import { KapProcess, type KapFrame } from '@moonshot-ai/testkit/kap';
 import { bash, fakeModelConfig, held, say } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base } from 'vitest';
@@ -195,36 +195,55 @@ test('lets a second client delete an active session without the aborted turn rec
   expect(existsSync(sessionDirectory)).toBe(false);
 });
 
-processTest('lets two processes read an occupied session and take turns writing without duplicating history', { timeout: 120_000 }, async ({ testHome, model }) => {
+processTest('lets two processes observe lock changes, surface stale conflicts, and take turns writing via takeover', { timeout: 120_000 }, async ({ testHome, model }) => {
   await model.listen();
   await writeKimiConfig(testHome.dataDir, { ...{ ...fakeModelConfig(model, { type: 'openai' }), defaultPermissionMode: 'yolo' }, promptPrediction: { enabled: false } });
   model.script(say('P1 first answer.'), held('p1-second-reply', say('P1 second answer.')), say('P2 answer.'), say('P1 reloaded answer.'));
   const servers: KapProcess[] = [];
+  const accessChanged = (sessionId: string, writable: boolean) => (frame: KapFrame) =>
+    frame.type === 'event.session.access_changed' && frame['session_id'] === sessionId && frame['writable'] === writable;
   try {
     const p1 = await KapProcess.start({ home: testHome, env: { KIMI_CODE_PERSISTENCE_MINIDB_READMODEL: undefined } });
     servers.push(p1);
     const session = await p1.createSession();
+    const p1Socket = await p1.connect();
+    await p1Socket.subscribe(session.id);
     const firstText = 'P1 writes its first turn.';
     const secondText = 'P1 writes its second turn.';
     const p2Text = 'P2 continues the shared session.';
     const finalText = 'P1 continues after P2.';
     await p1.prompt(session.id, firstText);
     await p1.waitIdle(session.id);
-    await p1.prompt(session.id, secondText);
-    await model.hold('p1-second-reply').reached();
 
     const p2 = await KapProcess.start({ home: testHome, env: { KIMI_CODE_PERSISTENCE_MINIDB_READMODEL: undefined } });
     servers.push(p2);
     expect(p2.pid).not.toBe(p1.pid);
+    const p2Socket = await p2.connect();
+    await p2Socket.subscribe(session.id);
     expect((await p2.turns(session.id))[0]).toMatchObject({
       outcome: 'completed', items: [{ type: 'user_message', text: firstText }, { type: 'assistant_message', text: 'P1 first answer.' }],
     });
+
+    const p2Mark = p2Socket.mark();
+    await p1.prompt(session.id, secondText);
+    await model.hold('p1-second-reply').reached();
+    expect(await p2Socket.waitFor(accessChanged(session.id, false), { after: p2Mark })).toMatchObject({ reason: 'acquired', writable: false });
+    expect((await p2.session(session.id))['session_access']).toMatchObject({ writable: false });
+
+    await p2Socket.subscribe(session.id);
     await expect(p2.prompt(session.id, p2Text)).rejects.toMatchObject({ name: 'KapEnvelopeError', code: 40931 });
     expect(model.requests('main')).toHaveLength(2);
+
     model.hold('p1-second-reply').release();
     expect((await p1.waitIdle(session.id)).last_turn_outcome).toBe('completed');
+    expect(await p2Socket.waitFor(accessChanged(session.id, true), { after: p2Mark })).toMatchObject({ reason: 'released', writable: true });
 
-    const promptByP2 = await promptWhenUnoccupied(p2, session.id, p2Text);
+    await expect(p2.prompt(session.id, p2Text)).rejects.toMatchObject({ name: 'KapEnvelopeError', code: 40932 });
+    expect(model.requests('main')).toHaveLength(2);
+
+    const p1Mark = p1Socket.mark();
+    expect(await p2.rest.post(`/api/v1/sessions/${session.id}:takeover`, { mode: 'graceful' })).toEqual({ taken_over: true, status: 'accepted' });
+    const promptByP2 = await p2.prompt(session.id, p2Text);
     expect((await p2.waitIdle(session.id)).last_turn_outcome).toBe('completed');
     const p2Request = model.request(2);
     for (const text of [firstText, secondText, p2Text]) expect(p2Request.texts('user').join('\n').split(text)).toHaveLength(2);
@@ -234,7 +253,14 @@ processTest('lets two processes read an occupied session and take turns writing 
       { role: 'user', text: p2Text },
     ]);
 
-    const promptByP1 = await promptWhenUnoccupied(p1, session.id, finalText);
+    expect(await p1Socket.waitFor(accessChanged(session.id, false), { after: p1Mark })).toMatchObject({ reason: 'acquired', writable: false });
+    await expect(p1.prompt(session.id, finalText)).rejects.toMatchObject({ name: 'KapEnvelopeError', code: 40931 });
+    expect(await p1Socket.waitFor(accessChanged(session.id, true), { after: p1Mark })).toMatchObject({ reason: 'released', writable: true });
+    await expect(p1.prompt(session.id, finalText)).rejects.toMatchObject({ name: 'KapEnvelopeError', code: 40932 });
+    expect(model.requests('main')).toHaveLength(3);
+
+    expect(await p1.rest.post(`/api/v1/sessions/${session.id}:takeover`, { mode: 'graceful' })).toEqual({ taken_over: true, status: 'accepted' });
+    const promptByP1 = await p1.prompt(session.id, finalText);
     expect((await p1.waitIdle(session.id)).last_turn_outcome).toBe('completed');
     const reloaded = model.request(3);
     for (const text of [firstText, secondText, p2Text, finalText]) expect(reloaded.texts('user').join('\n').split(text)).toHaveLength(2);
@@ -258,16 +284,3 @@ processTest('lets two processes read an occupied session and take turns writing 
     await Promise.all(servers.map(server => server.close()));
   }
 });
-
-async function promptWhenUnoccupied(server: KapClient, sessionId: string, text: string) {
-  const result = await until('the other process releases the session and this prompt is accepted', async () => {
-    try {
-      return { prompt: await server.prompt(sessionId, text) };
-    } catch (error) {
-      if (error instanceof KapEnvelopeError && error.code === 40931) return false;
-      return { error };
-    }
-  });
-  if ('error' in result) throw result.error;
-  return result.prompt;
-}

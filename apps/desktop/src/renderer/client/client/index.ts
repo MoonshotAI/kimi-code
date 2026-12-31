@@ -14,7 +14,7 @@ export { SESSIONS_INITIAL_PAGE_SIZE } from '../stores/workspaces';
 export * from './useSessionAdmin';
 export * from './turnFileHistory';
 export { sessionObservationOptions } from './observationScope';
-export { reloadSessionAccessForSession, takeOverReadOnlySession } from './sessionOccupancy';
+export { hasPendingSessionResume, reloadSessionAccessForSession, takeOverReadOnlySession } from './sessionOccupancy';
 export { toast, showBarToast, onToast, dismissToastByKey, nextToastKey, createKimiToast, type ToastEvent } from './toast';
 export * from './adminBatchToast';
 export { startKimiClient } from './startKimiClient';

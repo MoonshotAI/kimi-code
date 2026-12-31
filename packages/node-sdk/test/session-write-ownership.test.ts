@@ -158,8 +158,8 @@ it('lets the client that handed a session over take it back and send', async () 
   const b = await observer.resumeSession({ id: a.id });
   expect(await b.takeOverLock()).toMatchObject({ status: 'accepted' });
   await prompt(b, 'Second question.');
-  await b.close();
   await expect(a.prompt('blocked')).rejects.toMatchObject({ code: ErrorCodes.SESSION_OCCUPIED });
+  await b.close();
   expect(await a.takeOverLock()).toMatchObject({ status: 'accepted' });
   await prompt(a, 'Third question.');
   expect(rpc.engineAccessor.get(ISessionLockService).held(a.id)).toBe(true);
@@ -194,11 +194,18 @@ async function takeOverWhileAThirdClientTries(resume?: () => Promise<never>) {
   await released(rpc, a.id);
   const locks = (await connect()).rpc.engineAccessor.get(ISessionLockService);
   const manager = reader.engineAccessor.get(ISessionManager);
-  const original = manager.resume.bind(manager);
+  const original = manager.withLifecycleSerialization.bind(manager);
   const taken: boolean[] = [];
-  const spy = vi.spyOn(manager, 'resume').mockImplementation(async (id, options) => {
-    taken.push(locks.tryHold(id));
-    return resume === undefined ? original(id, options) : resume();
+  const spy = vi.spyOn(manager, 'withLifecycleSerialization').mockImplementation(async (id, work) => {
+    return original(id, (unguarded) =>
+      work({
+        ...unguarded,
+        resume: async () => {
+          taken.push(locks.tryHold(id));
+          return resume === undefined ? unguarded.resume() : resume();
+        },
+      }),
+    );
   });
   onTestFinished(() => spy.mockRestore());
   return { b, id: a.id, locks, taken, model };
@@ -219,13 +226,13 @@ it('frees the lock when reading a taken-over session again fails', async () => {
   const { b, id, locks, taken, model } = await takeOverWhileAThirdClientTries(async () => {
     throw new Error('unreadable');
   });
-  expect(await b.takeOverLock()).toMatchObject({ status: 'accepted' });
-  await expect(b.prompt('Third question.')).rejects.toThrow('unreadable');
+  await expect(b.takeOverLock()).rejects.toThrow('unreadable');
   expect(model.requests('main')).toHaveLength(2);
   model.verify();
   expect(taken.length).toBeGreaterThan(0);
   expect(taken).not.toContain(true);
   expect(locks.tryHold(id)).toBe(true);
+  locks.release(id);
 });
 
 it.each(['reload', 'move', 'passive close'] as const)(

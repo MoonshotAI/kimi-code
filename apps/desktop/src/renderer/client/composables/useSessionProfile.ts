@@ -1,10 +1,13 @@
 import { ackPlanPending, ackSwarmPending, ackThinkingPending, ackTowerPending } from '../../core/lib';
+import { isSessionWriteConflictError } from '../../core/api';
 import { getClientApi } from '../client/api';
+import { markSessionOccupied } from '../client/sessionOccupancy';
 import type { PersistSessionProfilePatch } from '../client/useModelProviderState';
 import { agentStatesStore } from '../stores/agentStates';
 import { authStore } from '../stores/auth';
 import { ackPluginDevPending, modeStore } from '../stores/mode';
 import { permissionsStore } from '../stores/permissions';
+import { sessionAccessStore } from '../stores/sessionAccess';
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
 import { sessionsStore } from '../stores/sessions';
 import { useMainAgentState } from './useMainAgentState';
@@ -34,7 +37,7 @@ export function useSessionProfile() {
     preserveDraftThinking = false,
   ): Promise<boolean> {
     const sid = sessionId ?? sessionsStore().activeSessionId;
-    if (!sid) return Promise.resolve(false);
+    if (!sid || sessionAccessStore().isReadOnly(sid)) return Promise.resolve(false);
     const tokens: ProfileWriteTokens = {
       model: patch.model !== undefined ? sessionRuntimeStore().peekRuntime(sid)?.pendingModel : undefined,
       thinking: patch.thinking !== undefined ? modeStore().pendingThinkingBySession[sid] : undefined,
@@ -75,7 +78,11 @@ export function useSessionProfile() {
       if (updated.agent !== undefined) agentStatesStore().applySettings(sid, MAIN_AGENT_ID, updated.agent);
     } catch (err) {
       ok = false;
-      pushOperationFailure('persistSessionProfile', err, { sessionId: sid });
+      if (isSessionWriteConflictError(err)) {
+        markSessionOccupied(sid, err);
+      } else {
+        pushOperationFailure('persistSessionProfile', err, { sessionId: sid });
+      }
     }
     sessionRuntimeStore().ackModelPending(sid, tokens.model);
     ackThinkingPending(modeStore(), sid, tokens.thinking);

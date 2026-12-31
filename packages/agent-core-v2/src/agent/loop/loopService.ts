@@ -625,13 +625,27 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   }
 
   setModel(alias: string): Promise<ProfileSetModelResult> {
-    this.runGate.begin();
+    this.beginWrite();
     return this.profileAdapter.setModel(alias);
   }
 
   setThinking(level: string): void {
-    this.runGate.begin();
+    this.beginWrite();
     this.profileAdapter.setThinking(level);
+  }
+
+  private beginWrite(): void {
+    this.runGate.begin();
+    this.releaseStartup();
+  }
+
+  private releaseStartup(): void {
+    if (this.startupGate === undefined) return;
+    this.startupGate.dispose();
+    this.startupGate = undefined;
+    if (!this.released || this.disposing) return;
+    if (this.loop.state.status === 'interrupted') this.loop.resume();
+    else if (this.loop.state.inbox.normal.length > 0 || this.loop.state.inbox.notify.length > 0) this.loop.start();
   }
 
   republishStatus(): void {
@@ -723,11 +737,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         systemPrompt: this.getSystemPrompt(),
         tools: [...tools],
       });
-      this.startupGate?.dispose();
-      this.startupGate = undefined;
       for (const completion of completions) loop.recordNotification(completion);
-      if (loop.state.status === 'interrupted') loop.resume();
-      else if (loop.state.inbox.normal.length > 0 || loop.state.inbox.notify.length > 0) loop.start();
+      if (lease !== undefined) this.releaseStartup();
       if (initialTools !== undefined) this.journal.settleTools(tools);
       await this.taskReconciliation;
     } finally {
@@ -839,6 +850,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const baselineTools = loop.state.profile.tools ?? [];
     await this.taskReconciliation;
     const lease = this.runGate.acquire();
+    this.releaseStartup();
     try {
       await loop.reset(async () => {
         const snapshot = this.journal.snapshot();
@@ -1020,7 +1032,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     if (this.dispatcher.restorePhase === 'ready') {
       void this.ready().catch(() => this.close().catch(() => undefined));
     }
-    this.runGate.begin();
+    this.beginWrite();
     return this.prompts.admit(input, queued);
   }
 
@@ -1365,7 +1377,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     ) {
       throw new Error2(ErrorCodes.SESSION_BUSY, 'Agent loop is currently busy');
     }
-    this.runGate.begin();
+    this.beginWrite();
     const loop = this.loop;
     if (!this.released) return;
     if (reminders.length > 0) loop.remind(...reminders);

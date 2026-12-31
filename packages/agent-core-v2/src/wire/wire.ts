@@ -20,6 +20,7 @@ export interface IWireService extends IAgentJournal {
   readonly _serviceBrand: undefined;
   readonly readOnly?: boolean;
   beginClose?(): void;
+  markWritable?(): void;
 
   seal(): Promise<void>;
   open(): Promise<void>;

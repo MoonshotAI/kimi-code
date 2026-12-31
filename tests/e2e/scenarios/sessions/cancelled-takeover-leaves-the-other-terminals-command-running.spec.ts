@@ -8,11 +8,11 @@ const ASK = 'Which boats came in?';
 const WATCH = 'watch the harbor';
 
 scenario(
-  'leaves the background command another terminal still runs and keeps the message in the input when the user cancels the in-use prompt',
+  'leaves the background command another terminal still runs and keeps the draft when the user reloads instead of taking over',
   {
+    serverMessagesCanBeHeld: true,
     onlyOn: ['web'],
-    reason:
-      'cancelBusySend() is a window interaction, and Desktop hides sessions that kimi in a terminal creates until the user imports them.',
+    reason: 'Holding server push frames lets the window press Send into the occupied session before it turns read-only; TUI cancel is covered by cancelBusySend.',
   },
   async ({ product, model, workspace, secondTerminal, idleSessionsReleased }) => {
     model.script(
@@ -30,20 +30,26 @@ scenario(
     await product.expectTranscript('Harbor log is clean.');
     await idleSessionsReleased();
 
+    await product.holdServerMessages();
     await terminal.send(START);
     await terminal.approve();
     await terminal.waitIdle();
     await terminal.expectReply('Watching the harbor.');
 
     await product.sendWhileInUse(ASK, 'Kimi Code CLI');
-    await product.cancelBusySend();
+    await product.releaseServerMessages();
+    await product.reloadPage();
+    await product.expectSessionInUse('Kimi Code CLI');
     await product.expectComposer(ASK);
 
     await workspace.write('harbor.go', '');
     await terminal.expectReply('Two boats came in.');
     await terminal.waitIdle();
     await workspace.expectFile('harbor.txt', 'seen\n');
-    expect(model.requests('main'), '取消接管后，消息没有发出，只有对方的命令跑完后报告了一次').toHaveLength(4);
-    expect(model.requests('main')[3]?.texts('user'), '报告里没有被取消的消息').not.toContain(ASK);
+    await terminal.exit();
+    await product.expectComposer(ASK);
+
+    expect(model.requests('main'), '放弃接管后窗口消息没有发出，只有对方的命令跑完后报告了一次').toHaveLength(4);
+    expect(model.requests('main')[3]?.texts('user'), '报告里没有被放弃续发的窗口草稿').not.toContain(ASK);
   },
 );

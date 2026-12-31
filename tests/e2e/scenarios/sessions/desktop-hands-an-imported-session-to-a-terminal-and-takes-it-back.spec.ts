@@ -35,7 +35,6 @@ scenario(
     await product.waitIdle();
 
     await terminal.sendWhileInUse(ASK, 'Kimi Code Desktop');
-    await terminal.retryStillInUse();
     await terminal.takeOver();
     await model.hold('road').reached();
     await product.expectTakenOver('Kimi Code CLI');

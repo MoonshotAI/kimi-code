@@ -1505,11 +1505,18 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   private requireLiveSession(sessionId: string): ISessionScopeHandle {
     const handle = this.liveSession(sessionId);
     if (handle !== undefined) return handle;
-    const takeoverService = this.engineAccessor.get(ISessionTakeoverService);
-    if (takeoverService.wasTakenOverLocally(sessionId)) {
-      const { holder } = takeoverService.sessionAccess(sessionId);
-      const occupied = sessionOccupiedError(sessionId, holder);
-      throw new KimiError(ErrorCodes.SESSION_OCCUPIED, occupied.message, { details: occupied.details });
+    const locks = this.engineAccessor.get(ISessionLockService);
+    if (!locks.held(sessionId)) {
+      const holder = locks.peekHolder(sessionId);
+      if (holder !== undefined) {
+        const occupied = sessionOccupiedError(sessionId, holder);
+        throw new KimiError(ErrorCodes.SESSION_OCCUPIED, occupied.message, { details: occupied.details });
+      }
+      if (this.engineAccessor.get(ISessionTakeoverService).wasTakenOverLocally(sessionId)) {
+        throw new KimiError(ErrorCodes.SESSION_STALE, 'The session was taken over by another client; reload before writing.', {
+          details: { sessionId },
+        });
+      }
     }
     throw SDKRpcClientV2.sessionNotFound(sessionId);
   }
@@ -2645,19 +2652,33 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     input: SessionIdRpcInput & { mode?: SessionTakeoverMode },
   ): Promise<SessionTakeoverResult> {
     const { sessionId, mode } = input;
-    let result: SessionTakeoverResult | undefined;
+    const before = this.liveSession(sessionId);
+    let writable = false;
     try {
-      result = await this.engineAccessor.get(ISessionTakeoverService).takeover(sessionId, { mode });
+      const result = await this.engineAccessor.get(ISessionTakeoverService).takeover(sessionId, { mode });
+      writable = result.status === 'accepted' || result.status === 'already_writable';
       return result;
     } finally {
-      await this.reopenAfterTakeover(sessionId, result?.status === 'accepted');
+      await this.reopenAfterTakeover(sessionId, before, writable);
     }
   }
 
   /** A takeover closes the read-only session it started from, and the host keeps using it by its id. */
-  private async reopenAfterTakeover(sessionId: string, refresh: boolean): Promise<void> {
-    if (this.liveSession(sessionId) !== undefined) return;
-    if (!refresh && this.engineAccessor.get(ISessionTakeoverService).wasTakenOverLocally(sessionId)) return;
+  private async reopenAfterTakeover(
+    sessionId: string,
+    before: ISessionScopeHandle | undefined,
+    refresh: boolean,
+  ): Promise<void> {
+    const live = this.liveSession(sessionId);
+    if (live !== undefined) {
+      this.wireSession(live);
+      if (refresh && live !== before) {
+        await this.notifyStaleReload(sessionId, await this.resumedSessionSummary(live));
+      }
+      return;
+    }
+    const locks = this.engineAccessor.get(ISessionLockService);
+    if (locks.held(sessionId) || locks.peekHolder(sessionId) !== undefined) return;
     try {
       const handle = await reopenSessionById(this.engineAccessor, sessionId);
       if (handle === undefined) return;

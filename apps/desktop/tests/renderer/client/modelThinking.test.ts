@@ -1,6 +1,6 @@
 import { browserReferenceNode, composerSchema, createComposerSnapshot } from '../../../src/renderer/editor/model';
 import type { BrowserCapture } from '../../../src/renderer/core/browserReference';
-import { computed, effectScope, nextTick, watch, type EffectScope } from 'vue';
+import { computed, effectScope, nextTick, type EffectScope } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DaemonApiError, type AppConfig, type AppModel, type AppSession, type KimiWebApi, type ThinkingLevel } from '../../../src/renderer/core/api';
 import {
@@ -9,6 +9,8 @@ import {
 } from '../../../src/renderer/client/client/useModelProviderState';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
+import { resetSessionOccupancyState, takeOverReadOnlySession } from '../../../src/renderer/client/client/sessionOccupancy';
+import { sessionAccessStore } from '../../../src/renderer/client/stores/sessionAccess';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
 import { hostsStore } from '../../../src/renderer/client/stores/hosts';
 import { configStore } from '../../../src/renderer/client/stores/config';
@@ -58,6 +60,7 @@ const providerScopes: EffectScope[] = [];
 
 afterEach(() => {
   for (const scope of providerScopes.splice(0)) scope.stop();
+  resetSessionOccupancyState();
 });
 
 function scopedModelProvider(deps: UseModelProviderStateDeps) {
@@ -401,6 +404,7 @@ describe('useModelProviderState thinking on model selection', () => {
     prompt.inFlightBySession = {};
     prompt.optimisticMessagesBySession = {};
     prompt.forgetPromptState('session-1');
+    resetSessionOccupancyState();
   });
 
   function seedClientState(options: {
@@ -600,34 +604,29 @@ describe('useModelProviderState thinking on model selection', () => {
     expect(promptStore().inFlightBySession['session-1']).toBe(false);
   });
 
-  it.each([
-    ['confirmed', true, 2, 1],
-    ['cancelled', false, 1, 0],
-  ] as const)('handles an occupied skill activation when the dialog is %s', async (_label, confirmed, callCount, bubbleCount) => {
+  it('rolls back an occupied skill activation without dialogs and replays the identical request once after takeover', async () => {
     seedClientState({ activeSession: { id: 'session-1', model: effortAppModel.id }, defaultModel: booleanAppModel.id });
     sessionsStore().setActiveSessionId('session-1');
+    initClientApi(createFakeKimiWebApi({
+      takeoverSessionLock: vi.fn(async (_sid: string, opts?: { mode?: string }) => opts?.mode === 'inspect'
+        ? { takenOver: false, status: 'inspected' as const, available: true, activity: 'busy' as const, backgroundTasks: [] }
+        : { takenOver: true, status: 'accepted' as const }),
+      reloadSession: vi.fn(async () => ({ id: 'session-1', sessionAccess: { writable: true } })),
+    } as never));
     const provider = createModelProvider();
     apiMock.activateSkill.mockRejectedValueOnce(new DaemonApiError({ code: 40931, msg: 'session occupied', requestId: 'occupied' }));
     warningsStore().resetWarnings();
 
-    const pending = provider.activateSkill('example-skill', 'retry this');
-    await vi.waitFor(() => expect(useConfirmDialog().current.value).not.toBeNull());
-    expect(promptStore().optimisticMessagesBySession['session-1']).toHaveLength(1);
-    const renderedBubbleCounts: number[] = [];
-    const stopBubble = watch(
-      () => (promptStore().optimisticMessagesBySession['session-1'] ?? []).length,
-      (count) => { renderedBubbleCounts.push(count); },
-      { flush: 'sync' },
-    );
-    useConfirmDialog().settle(confirmed);
-
-    expect(await pending).toBe(confirmed);
-    stopBubble();
-    expect(renderedBubbleCounts).toEqual(confirmed ? [] : [0]);
-    expect(apiMock.activateSkill).toHaveBeenCalledTimes(callCount);
-    expect(promptStore().optimisticMessagesBySession['session-1'] ?? []).toHaveLength(bubbleCount);
+    expect(await provider.activateSkill('example-skill', 'retry this')).toBe(false);
+    expect(useConfirmDialog().current.value).toBeNull();
+    expect(promptStore().optimisticMessagesBySession['session-1'] ?? []).toHaveLength(0);
+    expect(sessionAccessStore().isReadOnly('session-1')).toBe(true);
     expect(warningsStore().warnings).toHaveLength(0);
-    if (confirmed) expect(apiMock.activateSkill.mock.calls[1]).toEqual(apiMock.activateSkill.mock.calls[0]);
+
+    await expect(takeOverReadOnlySession('session-1')).resolves.toBe(true);
+    await vi.waitFor(() => expect(apiMock.activateSkill).toHaveBeenCalledTimes(2));
+    expect(apiMock.activateSkill.mock.calls[1]).toEqual(apiMock.activateSkill.mock.calls[0]);
+    expect(promptStore().optimisticMessagesBySession['session-1'] ?? []).toHaveLength(1);
   });
 
   it('strips attachment links from skill arguments without changing optimistic content or media', async () => {

@@ -1011,7 +1011,7 @@ describe('server-v2 /api/v1 prompts', () => {
     }
   });
 
-  it('reloads a stale session and resubmits under the same prompt_id', async () => {
+  it('refreshes a stale session and surfaces session.stale without resubmitting', async () => {
     const id = await createSession(home as string);
     await createMainAgent(id);
     const handle = getLiveSessionById(server!.core.accessor, id)!;
@@ -1028,10 +1028,12 @@ describe('server-v2 /api/v1 prompts', () => {
       prompt_id: 'submission-1',
     });
 
-    expect(submitted.body.code).toBe(0);
-    expect(submitted.body.data.prompt_id).toBe('submission-1');
+    expect(submitted.body.code).toBe(40932);
     expect(submit).toHaveBeenCalledTimes(1);
-    expect(getLiveSessionById(server!.core.accessor, id)).not.toBe(handle);
+    const reloaded = getLiveSessionById(server!.core.accessor, id)!;
+    expect(reloaded).not.toBe(handle);
+    const reloadedLoop = reloaded.accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IAgentLoopService);
+    expect(reloadedLoop.promptSnapshot('submission-1')).toBeUndefined();
   });
 
   it.each([false, true])('answers an abort sent while the prompt is still being prepared at once and never queues the prompt (skills=%s)', async (withSkills) => {
@@ -1108,7 +1110,7 @@ describe('server-v2 /api/v1 prompts', () => {
     }
   });
 
-  it('keeps a stop that arrives while a stale session reloads, and never queues the resubmitted prompt with a skill', async () => {
+  it('keeps a stop that arrives while a stale session reloads, and never queues the stale prompt with a skill', async () => {
     const id = await createSession(home as string);
     await createMainAgent(id);
     const handle = getLiveSessionById(server!.core.accessor, id)!;
@@ -1116,7 +1118,7 @@ describe('server-v2 /api/v1 prompts', () => {
       .get(IAgentLifecycleService)
       .handleOf('main')!
       .accessor.get(IAgentSkillService);
-    vi.spyOn(staleSkill, 'promptWithSkills').mockRejectedValueOnce(new Error2(ErrorCodes.SESSION_STALE, 'stale'));
+    const promptWithSkills = vi.spyOn(staleSkill, 'promptWithSkills').mockRejectedValueOnce(new Error2(ErrorCodes.SESSION_STALE, 'stale'));
     const sessions = server!.core.accessor.get(ISessionManager);
     const close = sessions.close.bind(sessions);
     let reloading: () => void = () => {};
@@ -1142,6 +1144,7 @@ describe('server-v2 /api/v1 prompts', () => {
       expect(aborted.body.code).toBe(0);
       expect(aborted.body.data).toEqual({ aborted: true });
       expect((await submitted).body.code).toBe(0);
+      expect(promptWithSkills).toHaveBeenCalledTimes(1);
       const reloaded = getLiveSessionById(server!.core.accessor, id)!;
       expect(reloaded).not.toBe(handle);
       const loop = reloaded.accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IAgentLoopService);

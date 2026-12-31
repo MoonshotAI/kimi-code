@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { toAppEvent, type AppApprovalRequest } from '../../../src/renderer/core/api';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
+import { hasPendingSessionResume, registerPendingSessionResume, resetSessionOccupancyState } from '../../../src/renderer/client/client/sessionOccupancy';
 import { useKimiEvents } from '../../../src/renderer/client/composables/useKimiEvents';
 import { approvalsStore } from '../../../src/renderer/client/stores/approvals';
 import { authStore } from '../../../src/renderer/client/stores/auth';
@@ -55,7 +56,7 @@ beforeEach(() => {
 afterEach(() => {
   connectionStore().clearSessionWorkBaseline();
   approvalsStore().$resetSession(SID);
-  sessionAccessStore().reset();
+  resetSessionOccupancyState();
   sessionViewsStore().clearUnread(SID);
   warningsStore().resetWarnings();
   sessionsStore().setSessions([]);
@@ -132,6 +133,35 @@ describe('useKimiEvents', () => {
 
     onEvent({ type: 'sessionAccessChanged', sessionId: SID, writable: true }, { sessionId: SID });
     expect(sessionAccessStore().isReadOnly(SID)).toBe(false);
+  });
+
+  it('marks another client acquired lock as in-use and restores writable on released without auto-resuming', async () => {
+    resetSessionOccupancyState();
+    warningsStore().resetWarnings();
+    sessionsStore().setActiveSessionId(SID);
+    const reloadSession = vi.fn(async () => ({ ...appSession({ id: SID }), sessionAccess: { writable: true } }));
+    const takeoverSessionLock = vi.fn(async () => ({
+      takenOver: false,
+      status: 'inspected' as const,
+      available: true,
+      activity: 'busy' as const,
+      backgroundTasks: [],
+    }));
+    initClientApi(createFakeKimiWebApi({ reloadSession, takeoverSessionLock } as never));
+    const resume = vi.fn();
+    registerPendingSessionResume(SID, resume);
+    const onEvent = useKimiEvents().createOnEventHandler();
+    const holder = { pid: 7, hostname: 'h', clientIdentity: 'kimi_code_cli', startedAt: 1 };
+
+    onEvent({ type: 'sessionAccessChanged', sessionId: SID, writable: false, reason: 'acquired', holder }, { sessionId: SID });
+    expect(sessionAccessStore().readOnlyBySession[SID]?.reason).toBe('in-use');
+    expect(warningsStore().warnings).toEqual([]);
+
+    onEvent({ type: 'sessionAccessChanged', sessionId: SID, writable: true, reason: 'released' }, { sessionId: SID });
+    expect(sessionAccessStore().isReadOnly(SID)).toBe(false);
+    expect(hasPendingSessionResume(SID)).toBe(false);
+    await vi.waitFor(() => expect(reloadSession).toHaveBeenCalledExactlyOnceWith(SID));
+    expect(resume).not.toHaveBeenCalled();
   });
 
   it('clears automatic and manual unread when a session.updated frame brings a new non-empty lastPrompt', () => {

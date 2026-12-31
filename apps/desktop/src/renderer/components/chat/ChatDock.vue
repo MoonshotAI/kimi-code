@@ -6,7 +6,7 @@ import { useI18n } from 'vue-i18n';
 import type { ApprovalBlock, TaskItem, TodoView, TurnAttachment, UIQuestion } from '../../types';
 import type { GlobalShortcutFailureReason } from '../../../shared/global-shortcut';
 import type { QuestionResponse, SessionPlan } from '../../api/types';
-import { reloadSessionAccessForSession, takeOverReadOnlySession } from '../../client/client';
+import { hasPendingSessionResume, reloadSessionAccessForSession, takeOverReadOnlySession } from '../../client/client';
 import { useAppearance } from '../../core/composables';
 import type { AttachmentEntry } from '../../editor/features/attachment';
 import { Composer, SessionAccessBanner } from '../../features';
@@ -30,6 +30,7 @@ import type { DockPillKey } from '../../client/lib';
 import type { SlashCommand } from '../../core/lib';
 import { formatDuration } from '../../features';
 import { useAppDialogs } from '../../client/composables';
+import { peekSendFlowComposer } from '../../client/composables/sendFlowHost';
 
 const props = defineProps<{
   interruptArmed?: boolean;
@@ -106,6 +107,10 @@ const readOnlyInfo = computed(() => {
   return sid ? sessionAccessStore().readOnlyBySession[sid] : undefined;
 });
 const isSessionReadOnly = computed(() => readOnlyInfo.value !== undefined);
+const hasPendingResume = computed(() => {
+  const sid = activeSessionId.value;
+  return sid !== undefined && isSessionReadOnly.value && hasPendingSessionResume(sid);
+});
 const composerHidden = computed(() => hasPendingCard.value || worktreeCard.value !== null || isSessionReadOnly.value);
 const readOnlyTakeOverLabel = computed(() =>
   readOnlyInfo.value?.reason === 'in-use'
@@ -242,7 +247,13 @@ const composerRef = ref<{
   closeOverlays?: () => void;
   anyPopupOpen?: boolean;
   isEmpty?: () => boolean;
+  draftText?: () => string;
 } | null>(null);
+const readOnlyDraftPreview = computed(() => {
+  if (!isSessionReadOnly.value) return '';
+  const live = composerRef.value?.draftText?.() ?? '';
+  return (live !== '' ? live : peekSendFlowComposer()?.draftText?.() ?? '').trim();
+});
 const anyPopupOpen = computed(() => composerRef.value?.anyPopupOpen === true);
 const raisedForPanel = computed(() => anyPopupOpen.value || props.dockPanel != null);
 const workPanelRef = ref<HTMLElement | null>(null);
@@ -503,7 +514,7 @@ onUnmounted(() => {
   workBodyResizeObserver = null;
 });
 
-defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, hasInsertableComposer, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => composerRef.value?.openModelMenu?.(targetSid), anyPopupOpen, isEmpty, clearAfterDispatch });
+defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, hasInsertableComposer, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => composerRef.value?.openModelMenu?.(targetSid), anyPopupOpen, isEmpty, clearAfterDispatch, draftText: () => composerRef.value?.draftText?.() ?? '' });
 </script>
 
 <template>
@@ -512,7 +523,11 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
     class="chat-dock"
     :class="[
       mobile ? 'align-mobile' : 'align-center',
-      { 'has-popup': raisedForPanel, 'has-approval': !!pendingApproval && !pendingQuestion, 'has-question': !!pendingQuestion },
+      {
+        'has-popup': raisedForPanel,
+        'has-approval': !!pendingApproval && !pendingQuestion && !isSessionReadOnly,
+        'has-question': !!pendingQuestion && !isSessionReadOnly,
+      },
     ]"
     @click.stop
   >
@@ -745,7 +760,7 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
     <Teleport :to="pfcHost" :disabled="!panelExpanded || pfcHost === null">
       <KeepAlive :max="1">
         <QuestionCard
-          v-if="pendingQuestion"
+          v-if="pendingQuestion && !isSessionReadOnly"
           :key="pendingQuestion.questionId"
           class="dock-question"
           :question="pendingQuestion"
@@ -756,7 +771,7 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
       </KeepAlive>
       <KeepAlive :max="1">
         <ApprovalCard
-          v-if="!pendingQuestion && pendingApproval"
+          v-if="!isSessionReadOnly && !pendingQuestion && pendingApproval"
           :key="pendingApproval.approvalId"
           class="dock-approval"
           :block="pendingApproval.block"
@@ -776,10 +791,12 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
         @action="runWorktreeAction"
       />
       <SessionAccessBanner
-        v-if="isSessionReadOnly && !hasPendingCard && !worktreeCard"
+        v-if="isSessionReadOnly && !worktreeCard"
         :text="readOnlyBannerText"
+        :draft-text="readOnlyDraftPreview"
         :reload-label="t('warnings.sessionOccupied.reloadAction')"
         :take-over-label="readOnlyTakeOverLabel"
+        :take-over-title="hasPendingResume ? t('warnings.sessionOccupied.readOnlyBannerPendingSend') : undefined"
         :busy="readOnlyBannerBusy"
         @reload="onReloadReadOnlySession"
         @take-over="onTakeOverReadOnlySession"

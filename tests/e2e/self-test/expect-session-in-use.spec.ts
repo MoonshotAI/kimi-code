@@ -9,6 +9,7 @@ async function releaseTerminal({ model }: Window, terminal: SecondTerminal): Pro
 
 async function seesTheHolderOnOpen(context: Window, terminal: SecondTerminal): Promise<void> {
   await context.product.expectSessionInUse('Kimi Code CLI');
+  expect(context.model.requests('main'), '打开被占用会话显示只读横幅时没有发出新请求').toHaveLength(2);
   await releaseTerminal(context, terminal);
 }
 

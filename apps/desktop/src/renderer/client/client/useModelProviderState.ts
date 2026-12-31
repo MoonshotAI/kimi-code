@@ -3,7 +3,7 @@ import { buildPromptContent, buildPromptMetadata, skillArgsForSubmit } from '../
 import { hasUnresolvedSessionReferences, resolveSessionReferences } from '../lib/sessionReferences';
 
 import { computed, watch, type ComputedRef } from 'vue';
-import { DaemonApiError, isSessionOccupiedError } from '../../core/api';
+import { DaemonApiError, isSessionWriteConflictError } from '../../core/api';
 import type { AddProviderInput, AppCatalogProvider, AppMessage, AppModel, AppProvider, AppProviderDetail, AppSession, DeleteProviderResult, FetchProviderModelsInput, FetchProviderModelsResult, ImportCatalogProviderInput, ImportCustomRegistryInput, KimiWebApi, ManagedQuotaResult, OAuthLoginStartResult, OAuthRegion, ProviderRefreshResult, QuotaResetCardActionOptions, QuotaResetCardEligibilityResult, QuotaResetCardsQuery, QuotaResetCardsResult, QuotaResetCardUseResult, ThinkingLevel, UpdateProviderInput } from '../../core/api';
 import { fetchProviderModels as fetchProviderModelsWithApi, logError, logWarn, providerDisplayName } from '../../core/lib';
 import { attachmentsToContent } from './attachmentsToContent';
@@ -22,9 +22,10 @@ import { modelsStore } from '../stores/models';
 import { hostsStore } from '../stores/hosts';
 import type { AuthCheckResult } from '../stores/auth';
 import { promptStore } from '../stores/prompt';
+import { sessionAccessStore } from '../stores/sessionAccess';
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
 import { createSendFailureNotifier } from './sendFailure';
-import { retryWhileOccupied } from './sessionOccupancy';
+import { clearPendingSessionResume, markSessionOccupied, registerPendingSessionResume } from './sessionOccupancy';
 import { submitWithNetworkRetry } from './submitRetry';
 import { getDeviceApi } from './api';
 import { t } from './deps';
@@ -67,6 +68,7 @@ export interface UseModelProviderStateDeps {
   loadConfig: () => Promise<'committed' | 'superseded' | 'failed'>;
   checkAuth: () => Promise<AuthCheckResult>;
   mapSendAuthFailure?: (err: unknown, sid?: string) => Promise<ChatGateVerdict | null>;
+  clearRestoredDraftAfterResume?: (sessionId: string, snapshot: ComposerDocumentSnapshot) => void;
 }
 
 export function useModelProviderState(deps: UseModelProviderStateDeps) {
@@ -234,6 +236,7 @@ export function useModelProviderState(deps: UseModelProviderStateDeps) {
     nextThinking: ThinkingLevel | undefined,
     preserveDraftThinking = false,
   ): Promise<boolean> {
+    if (sessionAccessStore().isReadOnly(sid)) return Promise.resolve(false);
     updateSession(sid, (s) => ({ ...s, model: modelId }));
     sessionRuntimeStore().markModelPending(sid);
     if (nextThinking !== undefined) {
@@ -304,13 +307,39 @@ export function useModelProviderState(deps: UseModelProviderStateDeps) {
   ): Promise<boolean> {
     const sid = sessionId ?? sessionsStore().activeSessionId;
     if (!sid) return false;
+    clearPendingSessionResume(sid);
+    if (sessionAccessStore().isReadOnly(sid)) return false;
+    return runSkillActivation(
+      sid,
+      skillName,
+      args,
+      attachments,
+      opts,
+      newPromptId(),
+      `msg_skill_opt_${Date.now().toString(36)}`,
+    );
+  }
+
+  async function runSkillActivation(
+    sid: string,
+    skillName: string,
+    args: string | undefined,
+    attachments: PromptAttachment[] | undefined,
+    opts: { snapshot?: ComposerDocumentSnapshot; skillPath?: string } | undefined,
+    promptId: string,
+    tempId: string,
+  ): Promise<boolean> {
     const guarded = activity.value === 'idle' && !promptStore().inFlightBySession[sid];
+    const registerResume = (): void => {
+      registerPendingSessionResume(sid, () => {
+        if (opts?.snapshot !== undefined) deps.clearRestoredDraftAfterResume?.(sid, opts.snapshot);
+        void runSkillActivation(sid, skillName, args, attachments, opts, promptId, tempId);
+      });
+    };
     if (guarded) promptStore().setInFlight(sid, true);
     if (args !== undefined && hasUnresolvedSessionReferences(args)) await resolveSessionReferences(args);
     const snapshot = opts?.snapshot === undefined ? undefined : structuredClone(opts.snapshot);
     const activationArgs = skillArgsForSubmit(args, snapshot);
-    const tempId = `msg_skill_opt_${Date.now().toString(36)}`;
-    const promptId = newPromptId();
 
     if (guarded) {
       const optimisticMsg: AppMessage = {
@@ -349,23 +378,28 @@ export function useModelProviderState(deps: UseModelProviderStateDeps) {
         saveTowerModeToStorage();
       }
       if (!(await whenSessionProfileSettled(sid))) throw PROFILE_PERSIST_FAILED;
-      await retryWhileOccupied(sid, async () => {
-        if (snapshot === undefined) {
-          const parts = attachmentsToContent(attachments);
-          await submitWithNetworkRetry(() => api().activateSkill(sid, skillName, activationArgs, parts, { skillPath: opts?.skillPath, promptId }));
-        } else {
-          const prompt = { text: '', attachments: attachments ?? [], snapshot };
-          const parts = buildPromptContent(prompt);
-          const metadata = buildPromptMetadata(prompt);
-          await submitWithNetworkRetry(() => api().activateSkill(sid, skillName, activationArgs, parts, { metadata, skillPath: opts?.skillPath, promptId }));
-        }
-      });
+      if (snapshot === undefined) {
+        const parts = attachmentsToContent(attachments);
+        await submitWithNetworkRetry(() => api().activateSkill(sid, skillName, activationArgs, parts, { skillPath: opts?.skillPath, promptId }));
+      } else {
+        const prompt = { text: '', attachments: attachments ?? [], snapshot };
+        const parts = buildPromptContent(prompt);
+        const metadata = buildPromptMetadata(prompt);
+        await submitWithNetworkRetry(() => api().activateSkill(sid, skillName, activationArgs, parts, { metadata, skillPath: opts?.skillPath, promptId }));
+      }
       return true;
     } catch (err) {
       if (guarded) promptStore().removeOptimisticMessage(sid, tempId);
-      if (err !== PROFILE_PERSIST_FAILED && !isSessionOccupiedError(err)) {
-        pushSendFailure('activateSkill', err, sid);
+      if (err === PROFILE_PERSIST_FAILED) {
+        if (sessionAccessStore().isReadOnly(sid)) registerResume();
+        return false;
       }
+      if (isSessionWriteConflictError(err)) {
+        markSessionOccupied(sid, err);
+        registerResume();
+        return false;
+      }
+      pushSendFailure('activateSkill', err, sid);
       return false;
     } finally {
       if (guarded) promptStore().setInFlight(sid, false);
@@ -637,6 +671,8 @@ export function useModelProviderState(deps: UseModelProviderStateDeps) {
   }
 
   function setThinking(level: ThinkingLevel): void {
+    const sid = sessionsStore().activeSessionId;
+    if (sid && sessionAccessStore().isReadOnly(sid)) return;
     const next = applyThinkingLevel(level);
     void persistSessionProfile({ thinking: next });
   }

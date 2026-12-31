@@ -49,7 +49,7 @@ import { loadWorkspaceVisibility } from '../services/workspaceVisibility';
 import { publishSessionUpdated } from '../services/worktrees/sessionUpdates';
 import { withTimeout } from '../transport/errors';
 import type { HostSources } from '../services/hosts/hostFanout';
-import { resolveSessionFacts, toWireSession, type SessionFacts } from './sessions';
+import { resolveSessionFacts, sessionAccessWire, toWireSession, type SessionFacts } from './sessions';
 import { listAllSessionsAcrossHosts, listSessionsAcrossHosts, type SessionsListOutcome } from './sessionsAcrossHosts';
 
 type SessionListRouteHost = GetRouteHost & PostRouteHost;
@@ -432,6 +432,7 @@ async function listSessionsHere(
             gitBySession === undefined
               ? undefined
               : (gitBySession.get(summary.id) ?? GIT_DOMAIN_UNAVAILABLE),
+            sessionAccessWire(core, summary.id),
           ),
         );
       };

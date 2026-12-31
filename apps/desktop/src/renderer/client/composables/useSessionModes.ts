@@ -1,8 +1,10 @@
 import { computed } from 'vue';
 import { markPlanPending, markSwarmPending, markTowerPending } from '../../core/lib';
 import type { PersistSessionProfilePatch } from '../client/useModelProviderState';
+import { notePlanArmChanged } from '../client/usePromptPipeline';
 import { notifySwarmModeEnabled } from '../lib/modeNotifications';
 import { markPluginDevPending, modeStore } from '../stores/mode';
+import { sessionAccessStore } from '../stores/sessionAccess';
 import { sessionsStore } from '../stores/sessions';
 import { useSessionProfile } from './useSessionProfile';
 
@@ -42,8 +44,10 @@ export function createSessionModes({ persistSessionProfile }: SessionModesDeps) 
 
   function setPlanMode(on: boolean): void {
     const sid = sessionsStore().activeSessionId;
+    if (sid && sessionAccessStore().isReadOnly(sid)) return;
     if (sid) {
       if (on) void setTowerMode(false);
+      notePlanArmChanged(sid);
       modeStore().planArmedBySession = { ...modeStore().planArmedBySession, [sid]: on };
       modeStore().savePlanModeToStorage();
       if (!on && (modeStore().planModeBySession[sid] ?? false)) {
@@ -59,6 +63,7 @@ export function createSessionModes({ persistSessionProfile }: SessionModesDeps) 
 
   function setSwarmMode(on: boolean): void {
     const sid = sessionsStore().activeSessionId;
+    if (sid && sessionAccessStore().isReadOnly(sid)) return;
     if (sid) {
       if (on) {
         modeStore().towerModeBySession = { ...modeStore().towerModeBySession, [sid]: false };
@@ -77,6 +82,7 @@ export function createSessionModes({ persistSessionProfile }: SessionModesDeps) 
 
   function setTowerMode(on: boolean, base?: string): Promise<boolean> {
     const sid = sessionsStore().activeSessionId;
+    if (sid && sessionAccessStore().isReadOnly(sid)) return Promise.resolve(false);
     if (sid) {
       const armedGoal = on && (modeStore().goalModeBySession[sid] ?? false);
       if (on) {
@@ -132,6 +138,7 @@ export function createSessionModes({ persistSessionProfile }: SessionModesDeps) 
 
   function setGoalMode(on: boolean): void {
     const sid = sessionsStore().activeSessionId;
+    if (sid && sessionAccessStore().isReadOnly(sid)) return;
     if (sid) {
       if (on && (modeStore().towerModeBySession[sid] ?? false)) void setTowerMode(false);
       modeStore().goalModeBySession = { ...modeStore().goalModeBySession, [sid]: on };
@@ -179,6 +186,7 @@ export function createSessionModes({ persistSessionProfile }: SessionModesDeps) 
 
   function setPluginDevMode(on: boolean): void {
     const sid = sessionsStore().activeSessionId;
+    if (sid && sessionAccessStore().isReadOnly(sid)) return;
     if (sid) {
       modeStore().pluginDevModeBySession = { ...modeStore().pluginDevModeBySession, [sid]: on };
       modeStore().savePluginDevModeToStorage();

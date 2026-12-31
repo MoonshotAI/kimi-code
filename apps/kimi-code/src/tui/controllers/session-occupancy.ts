@@ -19,9 +19,8 @@ type TakeoverPreview = Extract<SessionTakeoverResult, { status: 'inspected' }>;
 interface SessionOccupancyPrompt {
   readonly session: Session;
   readonly error: unknown;
-  readonly retried: boolean;
   readonly retry: () => void;
-  readonly restore: () => void;
+  readonly restore: (displaced?: boolean) => void;
 }
 
 const TAKEOVER_NOTICE: LocalizedText = {
@@ -49,8 +48,10 @@ function inspectTakeover(session: Session): Promise<TakeoverPreview | undefined>
   return preview;
 }
 
-function takeoverNoticeWithPreview(preview: TakeoverPreview): string {
-  const lines = [t(TAKEOVER_NOTICE)];
+function occupancyNotice(error: unknown, preview?: TakeoverPreview): string {
+  const holder = error instanceof Error ? error.message : String(error);
+  const lines = [holder, t(TAKEOVER_NOTICE)];
+  if (preview === undefined) return lines.join('\n');
   if (preview.activity === 'busy') {
     lines.push(t({ en: 'The other instance is currently replying.', zh: '对方正在生成回复。' }));
   } else if (preview.activity === 'awaiting_interaction') {
@@ -78,80 +79,29 @@ function takeoverNoticeWithPreview(preview: TakeoverPreview): string {
 
 export function showSessionOccupancyPrompt(
   host: SessionOccupancyHost,
-  prompt: SessionOccupancyPrompt,
-): void {
-  const preview = inspectTakeover(prompt.session);
-  if (prompt.retried) {
-    showSessionTakeover(host, prompt, preview);
-  } else {
-    showSessionOccupied(host, prompt);
-  }
-}
-
-function showSessionOccupied(
-  host: SessionOccupancyHost,
-  { error, retry, restore }: SessionOccupancyPrompt,
+  { session, error, retry, restore }: SessionOccupancyPrompt,
 ): void {
   const holderClient = occupiedHolderClientId(error);
   host.track('occupied_prompt_shown', {
     holder_client: holderClient,
     opener_client: CLI_MSH_PLATFORM,
   });
-  const cancel = (): void => {
-    host.track('occupied_choice', { choice: 'cancel', holder_client: holderClient });
-    restore();
-  };
-  host.mountEditorReplacement(
-    new ChoicePickerComponent({
-      title: t({ en: 'Session in use', zh: '会话被占用' }),
-      notice: error instanceof Error ? error.message : String(error),
-      noticeTone: 'warning',
-      options: [
-        {
-          value: 'retry',
-          label: t({ en: 'Retry', zh: '重试' }),
-          description: t({ en: 'send again now', zh: '立即重新发送' }),
-        },
-        {
-          value: 'cancel',
-          label: t({ en: 'Cancel', zh: '取消' }),
-          description: t({ en: 'get your message back', zh: '取回你的消息' }),
-        },
-      ],
-      spaceSelect: false,
-      onSelect: (action) => {
-        if (action !== 'retry') {
-          cancel();
-          return;
-        }
-        host.track('occupied_choice', { choice: 'retry', holder_client: holderClient });
-        host.restoreEditor();
-        retry();
-      },
-      onCancel: cancel,
-    }),
-  );
-}
-
-function showSessionTakeover(
-  host: SessionOccupancyHost,
-  { session, error, retry, restore }: SessionOccupancyPrompt,
-  preview: Promise<TakeoverPreview | undefined>,
-): void {
-  const holderClient = occupiedHolderClientId(error);
+  const preview = inspectTakeover(session);
+  const baseNotice = occupancyNotice(error);
   let pending = false;
   let settled = false;
-  const baseNotice = t(TAKEOVER_NOTICE);
+  let displaced = false;
   const cancel = (): void => {
-    if (pending) return;
+    if (pending || settled) return;
     settled = true;
     host.track('occupied_choice', { choice: 'cancel', holder_client: holderClient });
-    restore();
+    restore(false);
   };
   const picker = new ChoicePickerComponent({
-    title: t({ en: 'Session still in use', zh: '会话仍被占用' }),
+    title: t({ en: 'Session in use', zh: '会话被占用' }),
     notice: baseNotice,
     noticeTone: 'warning',
+    initialValue: 'cancel',
     options: [
       {
         value: 'cancel',
@@ -171,18 +121,24 @@ function showSessionTakeover(
         cancel();
         return;
       }
-      if (pending) return;
+      if (pending || settled) return;
       pending = true;
       settled = true;
       host.track('occupied_choice', { choice: 'takeover', holder_client: holderClient });
-      requestTakeover(host, session, 'graceful', retry, restore);
+      requestTakeover(host, session, () => displaced, retry, restore);
     },
     onCancel: cancel,
   });
-  host.mountEditorReplacement(picker);
+  host.mountEditorReplacement(picker, () => {
+    displaced = true;
+    if (settled) return;
+    settled = true;
+    host.track('occupied_choice', { choice: 'cancel', holder_client: holderClient });
+    restore(true);
+  });
   void preview.then((info) => {
     if (settled || info === undefined) return;
-    const notice = takeoverNoticeWithPreview(info);
+    const notice = occupancyNotice(error, info);
     if (notice === baseNotice) return;
     picker.setNotice(notice);
     host.state.ui.requestRender(true);
@@ -192,12 +148,20 @@ function showSessionTakeover(
 function requestTakeover(
   host: SessionOccupancyHost,
   session: Session,
-  mode: 'graceful' | 'kill_background',
+  isDisplaced: () => boolean,
   retry: () => void,
-  restore: () => void,
+  restore: (displaced?: boolean) => void,
 ): void {
-  void session.takeOverLock({ mode }).then(
-    (result) => handleTakeoverResult(host, result, retry, restore),
+  void session.takeOverLock({ mode: 'graceful' }).then(
+    (result) => {
+      if (result.status === 'accepted' || result.status === 'already_writable') {
+        if (!isDisplaced()) host.restoreEditor();
+        retry();
+        return;
+      }
+      if (result.status !== 'cancelled') host.showError(takeoverDeclineMessage(result));
+      restore(isDisplaced());
+    },
     (error: unknown) => {
       host.showError(
         t({
@@ -205,28 +169,9 @@ function requestTakeover(
           zh: `接管会话失败：${formatErrorMessage(error)}`,
         }),
       );
-      restore();
+      restore(isDisplaced());
     },
   );
-}
-
-function handleTakeoverResult(
-  host: SessionOccupancyHost,
-  result: SessionTakeoverResult,
-  retry: () => void,
-  restore: () => void,
-): void {
-  if (result.status === 'accepted' || result.status === 'already_writable') {
-    host.restoreEditor();
-    retry();
-    return;
-  }
-  if (result.status === 'cancelled') {
-    restore();
-    return;
-  }
-  host.showError(takeoverDeclineMessage(result));
-  restore();
 }
 
 function takeoverDeclineMessage(result: SessionTakeoverResult): string {

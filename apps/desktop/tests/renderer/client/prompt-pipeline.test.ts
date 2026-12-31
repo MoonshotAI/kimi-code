@@ -5,7 +5,9 @@ import { DaemonApiError, SESSION_OCCUPIED_CODE, type AppQueuedInput, type AppSes
 import type { ActivityState } from '../../../src/renderer/core/client/types';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
+import { hasPendingSessionResume, resetSessionOccupancyState } from '../../../src/renderer/client/client/sessionOccupancy';
 import { sideChatDrafts } from '../../../src/renderer/client/client/sideChatDrafts';
+import { sessionAccessStore } from '../../../src/renderer/client/stores/sessionAccess';
 import type { PromptEnvelopeContent } from '../../../src/renderer/client/client/types';
 import { createPromptPipeline, type PromptPipelineDeps } from '../../../src/renderer/client/client/usePromptPipeline';
 import { useConfirmDialog } from '../../../src/renderer/client/composables/useConfirmDialog';
@@ -142,6 +144,7 @@ function resetStores(): void {
   permissionsStore().$reset();
   useNewSessionEnvironment().reset();
   warningsStore().resetWarnings();
+  resetSessionOccupancyState();
   sideChatDrafts.clear();
   modelsStore().setModels([{ id: 'kimi-k3', provider: 'managed:kimi-code', model: 'kimi-k3', maxContextSize: 0 }]);
   modelsStore().setDraftModel(null);
@@ -505,20 +508,22 @@ describe('when a send does not go through', () => {
     expect(reported()).toEqual(['sendPrompt']);
   });
 
-  it('says that the session is occupied once, by asking when the message can be retried and by a notice otherwise', async () => {
+  it('enters the read-only banner without dialogs or toasts on occupied sends and keeps one pending resume', async () => {
     const { pipeline, prompt } = rig({ api: { submitPrompt: vi.fn(async () => { throw apiError(SESSION_OCCUPIED_CODE); }) } });
     const dialog = useConfirmDialog();
 
     expect(await pipeline.sendPrompt(prompt('from the queue'))).toBe('rejected');
     expect(dialog.isConfirmOpen.value).toBe(false);
-    expect(warningsStore().warnings).toHaveLength(1);
-
-    warningsStore().resetWarnings();
-    const asking = pipeline.sendPrompt(prompt('from the composer'), undefined, { recoverConflicts: true });
-    await vi.waitFor(() => expect(dialog.isConfirmOpen.value).toBe(true));
-    dialog.settle(false);
-    expect(await asking).toBe('rejected');
     expect(warningsStore().warnings).toHaveLength(0);
+    expect(sessionAccessStore().isReadOnly(SID)).toBe(true);
+    expect(hasPendingSessionResume(SID)).toBe(true);
+
+    sessionAccessStore().clearReadOnly(SID);
+    expect(await pipeline.sendPrompt(prompt('from the composer'), undefined, { recoverConflicts: true })).toBe('rejected');
+    expect(dialog.isConfirmOpen.value).toBe(false);
+    expect(warningsStore().warnings).toHaveLength(0);
+    expect(sessionAccessStore().isReadOnly(SID)).toBe(true);
+    expect(hasPendingSessionResume(SID)).toBe(true);
     expect(bubbles()).toEqual([]);
   });
 
@@ -1101,14 +1106,13 @@ describe('stopping and continuing', () => {
     expect(reported()).toEqual(['continueSession']);
 
     pushFailure.mockClear();
+    warningsStore().resetWarnings();
     api.continueSession.mockRejectedValueOnce(apiError(SESSION_OCCUPIED_CODE));
-    const dialog = useConfirmDialog();
-    const continuing = pipeline.continueSession();
-    await vi.waitFor(() => expect(dialog.isConfirmOpen.value).toBe(true));
-    dialog.settle(false);
-    expect(await continuing).toBe('rejected');
+    expect(await pipeline.continueSession()).toBe('rejected');
+    expect(useConfirmDialog().isConfirmOpen.value).toBe(false);
     expect(reported()).toEqual([]);
-    expect(warningsStore().warnings.filter((warning) => warning.title === 'warnings.sessionOccupied.title')).toEqual([]);
+    expect(sessionAccessStore().isReadOnly(SID)).toBe(true);
+    expect(warningsStore().warnings).toEqual([]);
   });
 
   it.each([

@@ -7,6 +7,7 @@ import type { PromptAttachment } from '../client/types';
 import { track } from '../contracts';
 import { commandArgumentText, commandPromptContent } from '../lib/commandPrompt';
 import { runPluginSlashCommand } from '../plugins/uiPluginHost';
+import { sessionAccessStore } from '../stores/sessionAccess';
 import { warningsStore } from '../stores/warnings';
 import { sendFlowHost, type SendFlowHost } from './sendFlowHost';
 import { useActiveSession } from './useActiveSession';
@@ -76,6 +77,11 @@ export function createComposerCommands(deps: ComposerCommandsDeps) {
   async function runCompact(payload: CommandPayload, draft: SendDraft): Promise<void> {
     const { cmd, snapshot, preserveDraft } = payload;
     if (!(await gates.passCommandGates({ ...draft, attachments: [] }, preserveDraft))) return;
+    const sid = activeSessionId.value;
+    if (sid && sessionAccessStore().isReadOnly(sid)) {
+      if (!preserveDraft) drafts.loadIntoComposer(draft);
+      return;
+    }
     const result = sessionActions.compact(commandArgumentText(cmd, snapshot) || undefined);
     if (result === undefined) {
       if (!preserveDraft) drafts.loadIntoComposer(draft);

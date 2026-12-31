@@ -431,13 +431,10 @@ const DELETE_PROVIDER = 'Delete provider';
 const DELETE_PROVIDER_YES = 'Delete';
 const PICK_MODEL_DIALOG = 'Choose a model';
 const SIGN_IN_REQUIRED_DIALOG = 'Sign in required';
-const SESSION_IN_USE_DIALOG = 'Session in use';
-const SESSION_STILL_IN_USE_DIALOG = 'Session still in use';
 const TAKE_OVER = 'Take over';
 const TAKE_OVER_HERE = 'Take over here';
 const TAKEOVER_FAILED = /^(?:Takeover didn't complete|Takeover cancelled to protect data|Takeover request timed out)/;
 const READ_ONLY = 'Read-only';
-const SESSION_UPDATED = 'Session updated';
 const WORKSPACE_REQUIRED_DIALOG = 'Choose a workspace first';
 const CANNOT_CONNECT = 'Cannot connect';
 const NO_SERVICE = 'No response from the Kimi Code service.';
@@ -946,16 +943,6 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       (await this.conversationSize()) > before && (await this.userRows().last().locator('.quote-pill').filter({ hasText: word }).isVisible()) && (await this.composerText()) === '' ? true : undefined,
     );
     this.steered = [];
-  }
-
-  async cancelBusySend(): Promise<void> {
-    const held = this.inUse;
-    if (!held) throw new Error('cancelBusySend() needs sendWhileInUse() first.');
-    const ask = this.page.getByRole('dialog', { name: SESSION_IN_USE_DIALOG, exact: true });
-    await this.press('cancelBusySend()', CANCEL, ask.getByRole('button', { name: CANCEL, exact: true }));
-    await ask.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
-    await this.expectComposer(held.text);
-    this.inUse = undefined;
   }
 
   private async pastePlainText(verb: string, text: string, copiedId?: string): Promise<void> {
@@ -4822,6 +4809,9 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (!(await this.idle())) {
       throw new Error(`sendWhileInUse() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
     }
+    if (!(await this.composer().isVisible())) {
+      throw new Error(`sendWhileInUse() needs a visible message input; the read-only banner is already shown, so use takeOverHere() to take the session over.\n${await this.describe()}`);
+    }
     if ((await this.composerText()) === text) {
       await this.focusComposer('sendWhileInUse()');
     } else {
@@ -4830,84 +4820,37 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
     const before = await this.conversationSize();
     await this.pressSend();
-    const ask = this.page.getByRole('dialog', { name: SESSION_IN_USE_DIALOG, exact: true });
-    const outcome = await this.wait(`the product to say the session is in use by another ${holder} instead of sending ${JSON.stringify(text)}`, async () => {
-      if (await ask.isVisible()) return 'asked' as const;
+    const outcome = await this.wait(`the product to return ${JSON.stringify(text)} to the draft and show that another ${holder} uses the session`, async () => {
+      if ((await this.page.getByRole('dialog').and(this.page.locator(SHOWN)).count()) > 0) return 'dialog' as const;
+      if ((await this.inUseBanner().count()) === 1 && !(await this.composer().isVisible())) return 'in-use' as const;
       return (await this.messageAfter(before, text)) !== undefined && (await this.replies().count()) > 0 ? ('answered' as const) : undefined;
     });
     if (outcome === 'answered') {
       throw new Error(`sendWhileInUse() sent ${JSON.stringify(text)} and the product answered it: it did not say the session is in use by another ${holder}.\n${await this.describe()}`);
     }
+    if (outcome === 'dialog') {
+      throw new Error(`sendWhileInUse() opened a confirmation dialog instead of returning the draft and showing the read-only banner.\n${await this.describe()}`);
+    }
     this.inUse = { text, before };
-    const said = (await ask.innerText()).replaceAll(/\s+/g, ' ');
-    if (!said.includes(`another ${holder} `)) {
-      throw new Error(`sendWhileInUse() saw the ${JSON.stringify(SESSION_IN_USE_DIALOG)} dialog, but it does not say the session is in use by another ${holder}: ${JSON.stringify(said)}.\n${await this.describe()}`);
+    const said = squashed(await this.inUseBanner().innerText());
+    if (!said.includes(`In use by ${holder} (PID `)) {
+      throw new Error(`sendWhileInUse() saw the read-only banner, but it does not say the session is in use by another ${holder}: ${JSON.stringify(said)}.\n${await this.describe()}`);
     }
-  }
-
-  async retrySend(): Promise<void> {
-    const held = this.inUse;
-    if (held === undefined) throw new Error('retrySend() answers the "Session in use" prompt that sendWhileInUse() left open; call sendWhileInUse() first.');
-    const ask = this.page.getByRole('dialog', { name: SESSION_IN_USE_DIALOG, exact: true });
-    if (!(await ask.isVisible())) throw new Error(`retrySend() found no ${JSON.stringify(SESSION_IN_USE_DIALOG)} dialog to answer.\n${await this.describe()}`);
-    this.inUse = undefined;
-    const updated = await this.notices(SESSION_UPDATED).count();
-    await this.press('retrySend()', 'Retry', ask.getByRole('button', { name: 'Retry', exact: true }));
-    const still = this.page.getByRole('dialog', { name: SESSION_STILL_IN_USE_DIALOG, exact: true });
-    const outcome = await this.wait(`the product to send ${JSON.stringify(held.text)} after Retry`, async () => {
-      if (await still.isVisible()) return 'still' as const;
-      if ((await this.notices(SESSION_UPDATED).count()) > updated) return 'updated' as const;
-      if (await ask.isVisible()) return undefined;
-      return (await this.messageAfter(held.before, held.text)) !== undefined && (await this.turnItems().count()) > 0 ? ('sent' as const) : undefined;
-    });
-    if (outcome === 'still') throw new Error(`retrySend() chose Retry, but the session was still in use: the product asked whether to take it over.\n${await this.describe()}`);
-    if (outcome === 'updated') throw new Error(`retrySend() chose Retry, but the product gave up with ${JSON.stringify(SESSION_UPDATED)} instead of loading the other process's updates and sending.\n${await this.describe()}`);
-    this.steered = [];
-  }
-
-  async retryStillInUse(): Promise<void> {
-    if (this.inUse === undefined) throw new Error('retryStillInUse() answers the "Session in use" prompt that sendWhileInUse() left open; call sendWhileInUse() first.');
-    const { text, before } = this.inUse;
-    const ask = this.page.getByRole('dialog', { name: SESSION_IN_USE_DIALOG, exact: true });
-    if (!(await ask.isVisible())) throw new Error(`retryStillInUse() found no ${JSON.stringify(SESSION_IN_USE_DIALOG)} dialog to answer.\n${await this.describe()}`);
-    await this.press('retryStillInUse()', 'Retry', ask.getByRole('button', { name: 'Retry', exact: true }));
-    const outcome = await this.wait('the product to say the session is still in use and offer to take it over', async () => {
-      if (await this.stillInUse().getByRole('button', { name: TAKE_OVER, exact: true }).isVisible()) return 'still' as const;
-      if (await ask.isVisible()) return undefined;
-      return (await this.messageAfter(before, text)) !== undefined && (await this.turnItems().count()) > 0 ? ('sent' as const) : undefined;
-    });
-    if (outcome === 'sent') {
-      this.inUse = undefined;
-      throw new Error(`retryStillInUse() chose Retry and the product sent ${JSON.stringify(text)}: the session was no longer in use.\n${await this.describe()}`);
-    }
+    await this.expectComposer(text);
   }
 
   async takeOver(showing?: string): Promise<void> {
-    const held = this.inUse;
-    if (held === undefined || !(await this.stillInUse().isVisible())) {
-      throw new Error(`takeOver() answers the ${JSON.stringify(SESSION_STILL_IN_USE_DIALOG)} prompt; call sendWhileInUse() and retryStillInUse() first.\n${await this.describe()}`);
+    if (this.inUse === undefined) {
+      throw new Error(`takeOver() resends the message held by sendWhileInUse(); call sendWhileInUse() first.\n${await this.describe()}`);
     }
     if (showing !== undefined) {
-      await this.stillInUse().getByText(showing, { exact: false }).first().waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+      await this.inUseBanner().getByText(showing, { exact: false }).first().waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
     }
-    const failures = this.notices(TAKEOVER_FAILED);
-    const failed = await failures.count();
-    await this.press('takeOver()', TAKE_OVER, this.stillInUse().getByRole('button', { name: TAKE_OVER, exact: true }));
-    this.inUse = undefined;
-    const outcome = await this.wait('the other client to hand the session over', async (): Promise<'sent' | 'refused' | undefined> => {
-      if (await this.stillInUse().isVisible()) return undefined;
-      if ((await failures.count()) > failed) return 'refused' as const;
-      return (await this.messageAfter(held.before, held.text)) !== undefined && (await this.turnItems().count()) > 0 ? ('sent' as const) : undefined;
-    });
-    if (outcome !== 'sent') {
-      const said = (await failures.allTextContents()).map(squashed);
-      throw new Error(`takeOver() did not get the session, so ${JSON.stringify(held.text)} was not sent (${outcome}: ${JSON.stringify(said)}).\n${await this.describe()}`);
-    }
-    this.steered = [];
+    await this.takeOverHere();
   }
 
-  private stillInUse(): Locator {
-    return this.page.getByRole('dialog', { name: SESSION_STILL_IN_USE_DIALOG, exact: true });
+  noteWindowReloaded(): void {
+    this.inUse = undefined;
   }
 
   private readOnlyBanner(): Locator {
@@ -4959,17 +4902,27 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const banner = takenBack ? this.readOnlyBanner() : this.inUseBanner();
     const label = takenBack ? TAKE_OVER_HERE : TAKE_OVER;
     if ((await banner.count()) !== 1) throw new Error(`${verb} needs a window that another client made read-only.\n${await this.describe()}`);
-    const draft = await this.composerText();
+    const held = this.inUse;
+    const draft = held?.text ?? await this.composerText();
+    const before = held?.before ?? await this.conversationSize();
     const failures = this.notices(TAKEOVER_FAILED);
     const failed = await failures.count();
     await this.press(verb, label, banner.getByRole('button', { name: label, exact: true }));
     const outcome = await this.wait('the window to take the session over without asking again', async () => {
       if ((await failures.count()) > failed) return 'refused' as const;
       if ((await this.page.getByRole('dialog').and(this.page.locator(SHOWN)).count()) > 0) return 'asked' as const;
-      return (await banner.count()) === 0 && (await this.readOnlyBadge().count()) === 0 && (await this.composer().isVisible()) ? ('writable' as const) : undefined;
+      if ((await banner.count()) > 0 || (await this.readOnlyBadge().count()) > 0 || !(await this.composer().isVisible())) return undefined;
+      if (held === undefined) return 'writable' as const;
+      return (await this.messageAfter(before, held.text)) !== undefined && (await this.turnItems().count()) > 0 ? ('sent' as const) : undefined;
     });
     if (outcome === 'asked') throw new Error(`${verb} pressed ${JSON.stringify(label)}, but the product opened a confirmation dialog instead of taking over directly.\n${await this.describe()}`);
-    if (outcome !== 'writable') throw new Error(`${verb} pressed ${JSON.stringify(label)}, but the other client did not hand the session over.\n${await this.describe()}`);
+    if (outcome === undefined || outcome === 'refused') throw new Error(`${verb} pressed ${JSON.stringify(label)}, but the other client did not hand the session over.\n${await this.describe()}`);
+    if (held !== undefined) {
+      this.inUse = undefined;
+      this.steered = [];
+      await this.expectComposer('');
+      return;
+    }
     const kept = await this.composerText();
     if (kept !== draft) throw new Error(`${verb} took the session over, but the message input holds ${JSON.stringify(kept)} instead of the draft ${JSON.stringify(draft)}.\n${await this.describe()}`);
   }

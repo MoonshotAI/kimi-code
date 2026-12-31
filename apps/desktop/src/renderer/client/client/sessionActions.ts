@@ -1,6 +1,6 @@
 import { getClientApi } from './api';
 import type { AppSession } from '../../core/api';
-import { isDaemonApiError, isPlaceholderSessionUsage, isSessionOccupiedError, SESSION_BUSY_CODE, SESSION_EXPORT_TOO_LARGE_CODE } from '../../core/api';
+import { isDaemonApiError, isPlaceholderSessionUsage, isSessionWriteConflictError, SESSION_BUSY_CODE, SESSION_EXPORT_TOO_LARGE_CODE } from '../../core/api';
 import { isDesktop } from '../../core/lib';
 import { t } from './deps';
 import { notifySessionForked } from './sessionLifecycle';
@@ -8,9 +8,10 @@ import { sessionExportTraceToJsonl, traceKeyEvent } from '../lib/trace';
 import { track } from '../contracts';
 import { modelsStore } from '../stores/models';
 import { promptStore } from '../stores/prompt';
-import { notifySessionStale, retryWhileOccupied } from './sessionOccupancy';
+import { markSessionOccupied, notifySessionConflict, registerPendingSessionResume } from './sessionOccupancy';
 import { sessionListStore } from '../stores/sessionList';
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
+import { sessionAccessStore } from '../stores/sessionAccess';
 import { sessionRatingStore } from '../stores/sessionRating';
 import { sessionsStore } from '../stores/sessions';
 import { warningsStore } from '../stores/warnings';
@@ -112,14 +113,14 @@ export function createSessionActions(deps: SessionActionsDeps) {
     hooks?: { onRequestRejected?: (err: unknown) => void },
   ): CompactRequestResult | undefined {
     const sid = sessionsStore().activeSessionId;
-    if (!sid) return undefined;
+    if (!sid || sessionAccessStore().isReadOnly(sid)) return undefined;
     if (deps.isCompactionRunning(sid)) return 'compacting';
     const store = promptStore();
     const pending = store.pendingCompactionBySession[sid];
     if (pending !== undefined && instruction === undefined) return 'duplicate';
     const queued = pending !== undefined || deps.promptBacklog(sid) !== 'clear';
     store.beginCompactStart(sid);
-    void retryWhileOccupied(sid, () => getClientApi().compactSession(sid, instruction)).then(
+    void getClientApi().compactSession(sid, instruction).then(
       (result) => {
         if (result.acceptedAs === 'queue') {
           store.settleCompactStart(sid);
@@ -134,7 +135,13 @@ export function createSessionActions(deps: SessionActionsDeps) {
       (err) => {
         store.settleCompactStart(sid);
         hooks?.onRequestRejected?.(err);
-        if (isSessionOccupiedError(err)) return;
+        if (isSessionWriteConflictError(err)) {
+          markSessionOccupied(sid, err);
+          registerPendingSessionResume(sid, () => {
+            compact(instruction, hooks);
+          });
+          return;
+        }
         if (isDaemonApiError(err) && err.code === 40910) {
           warningsStore().pushWarning({
             severity: 'warning',
@@ -174,12 +181,12 @@ export function createSessionActions(deps: SessionActionsDeps) {
 
   async function undo(turnId?: string): Promise<{ text: string } | null> {
     const sid = sessionsStore().activeSessionId;
-    if (!sid) return null;
+    if (!sid || sessionAccessStore().isReadOnly(sid)) return null;
     const target = deps.mainUndoTarget(sid, turnId);
     if (target === null) return null;
     try {
       sessionRatingStore().endSession(sid);
-      await retryWhileOccupied(sid, () => getClientApi().undoSession(sid, target.turnId));
+      await getClientApi().undoSession(sid, target.turnId);
       const reasonChangeBefore = sessionRuntimeStore().lastTurnReasonChangeBySession[sid];
       void getClientApi()
         .getSession(sid)
@@ -191,8 +198,13 @@ export function createSessionActions(deps: SessionActionsDeps) {
         });
       return { text: target.text };
     } catch (err) {
-      if (isSessionOccupiedError(err)) return null;
-      if (notifySessionStale(err, 'operation')) return null;
+      if (isSessionWriteConflictError(err)) {
+        markSessionOccupied(sid, err);
+        registerPendingSessionResume(sid, () => {
+          void undo(turnId);
+        });
+        return null;
+      }
       pushOperationFailure('undo', err, { sessionId: sid });
       return null;
     }
@@ -238,6 +250,7 @@ export function createSessionActions(deps: SessionActionsDeps) {
       track('session_reload_result', { result: 'success' });
       return true;
     } catch (err) {
+      if (notifySessionConflict(err, sid)) return false;
       const busy = isDaemonApiError(err) && err.code === SESSION_BUSY_CODE;
       track('session_reload_result', { result: busy ? 'busy' : 'error' });
       pushOperationFailure('reloadSession', err, {

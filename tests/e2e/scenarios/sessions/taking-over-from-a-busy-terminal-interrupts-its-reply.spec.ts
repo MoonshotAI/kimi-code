@@ -25,7 +25,6 @@ scenario(
     await product.restart();
     await product.expectTranscript(PAINT);
     await product.sendWhileInUse(ASK, 'Kimi Code CLI');
-    await product.retryStillInUse();
     await product.takeOver();
     await product.waitIdle();
     await product.expectReply('It is blue.');

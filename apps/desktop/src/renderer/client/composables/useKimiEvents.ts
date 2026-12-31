@@ -9,6 +9,7 @@ import {
 } from '../../core/api';
 import { t } from '../client/deps';
 import { notifySessionDestroyed, notifyWorkspaceDestroyed } from '../client/sessionLifecycle';
+import { handleSessionAccessChanged, syncSessionAccessFromDetail } from '../client/sessionOccupancy';
 import { notifyPluginsShelfEvent, track } from '../contracts';
 import { traceKeyEvent } from '../lib/trace';
 import { notifyPluginConversationFrame } from '../plugins/pluginConversationTap';
@@ -21,7 +22,6 @@ import { goalStore } from '../stores/goal';
 import { hostsStore } from '../stores/hosts';
 import { modelsStore } from '../stores/models';
 import { promptStore } from '../stores/prompt';
-import { sessionAccessStore } from '../stores/sessionAccess';
 import { sessionListStore } from '../stores/sessionList';
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
 import { sessionViewsStore } from '../stores/sessionViews';
@@ -123,6 +123,14 @@ function createKimiEvents() {
     if (event.type === 'sessionCreated') {
       sessionListStore().notePoolInsert(event.session.id);
     }
+    const eventSession = event.type === 'sessionCreated'
+      ? event.session
+      : event.type === 'sessionWorkChanged'
+        ? event.session
+        : undefined;
+    if (eventSession?.sessionAccess !== undefined && eventSession.id === sessionsStore().activeSessionId) {
+      syncSessionAccessFromDetail(eventSession);
+    }
   }
 
   function processEvent(appEvent: AppEvent, meta: KimiEventMeta): void {
@@ -222,29 +230,7 @@ function createKimiEvents() {
       }
       if (meta.hostId !== undefined && applyHostAccountEvent(meta.hostId, appEvent)) return;
       if (appEvent.type === 'sessionAccessChanged') {
-        const access = sessionAccessStore();
-        if (appEvent.writable) {
-          access.clearReadOnly(appEvent.sessionId);
-          return;
-        }
-        const wasReadOnly = access.isReadOnly(appEvent.sessionId);
-        access.setReadOnly(appEvent.sessionId, {
-          ...(appEvent.holder === undefined ? {} : { holder: appEvent.holder }),
-          reason: appEvent.reason === 'takeover' ? 'takeover' : 'in-use',
-        });
-        if (!wasReadOnly && sessionsStore().activeSessionId === appEvent.sessionId) {
-          const holder = appEvent.holder;
-          warningsStore().pushWarning({
-            severity: 'warning',
-            title: t('warnings.sessionOccupied.takenOverTitle'),
-            message: holder?.pid !== undefined && (holder.clientDisplayName || holder.clientIdentity)
-              ? t('warnings.sessionOccupied.takenOverMessage', {
-                  owner: holder.clientDisplayName || holder.clientIdentity,
-                  pid: holder.pid,
-                })
-              : t('warnings.sessionOccupied.takenOverMessageGeneric'),
-          });
-        }
+        handleSessionAccessChanged(appEvent);
         return;
       }
       if (appEvent.type === 'hostsChanged') {

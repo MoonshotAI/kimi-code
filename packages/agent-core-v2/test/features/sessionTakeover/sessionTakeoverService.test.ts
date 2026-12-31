@@ -16,6 +16,7 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEventService } from '#/app/event/event';
 import { ISessionAdmission } from '#/app/sessionAdmission/sessionAdmission';
+import { ISessionIndex } from '#/app/sessionIndex/sessionIndex';
 import { SessionAdmissionService } from '#/app/sessionAdmission/sessionAdmissionService';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
@@ -213,7 +214,13 @@ describe('SessionTakeoverService', () => {
   const disposables: { dispose(): void }[] = [];
   const homeDirs: string[] = [];
 
-  function createInstance(homeDir: string, platform: string, sessions: Map<string, ISessionScopeHandle>, onClose?: (id: string) => void): InstanceRig {
+  function createInstance(
+    homeDir: string,
+    platform: string,
+    sessions: Map<string, ISessionScopeHandle>,
+    onClose?: (id: string) => void,
+    options?: { readonly onResume?: (id: string) => void; readonly failResume?: boolean },
+  ): InstanceRig {
     const bootstrap = bootstrapStub(homeDir, platform);
     const locks = new SessionLockService(bootstrap, logStub());
     const admission = new SessionAdmissionService();
@@ -229,11 +236,25 @@ describe('SessionTakeoverService', () => {
         if (event instanceof SessionAccessChanged) published.push(event);
       },
     } as unknown as IEventService;
+    const resume = async (id: string): Promise<ISessionScopeHandle> => {
+      options?.onResume?.(id);
+      if (options?.failResume === true) throw new Error('resume failed');
+      const existing = sessions.get(id);
+      if (existing !== undefined) return existing;
+      const created = makeLiveWithLockRef(id, { wireReadOnly: false }, homeDir);
+      sessions.set(id, created);
+      return created;
+    };
     const sessionManager = {
       status: async (id: string) => ({ id }) as never,
       get: (id: string) => sessions.get(id),
-      withLifecycleSerialization: async (id: string, work: (unguarded: { closeForHandoff(): Promise<void> }) => Promise<unknown>) =>
+      resume,
+      withLifecycleSerialization: async (
+        id: string,
+        work: (unguarded: { closeForHandoff(): Promise<void>; resume(): Promise<ISessionScopeHandle> }) => Promise<unknown>,
+      ) =>
         work({
+          resume: () => resume(id),
           closeForHandoff: async () => {
             closed.push(id);
             sessions.delete(id);
@@ -241,6 +262,9 @@ describe('SessionTakeoverService', () => {
           },
         }),
     } as unknown as ISessionManager;
+    const sessionIndex = {
+      get: async (id: string) => ({ id, projectId: 'ws-1', createdAt: 0, updatedAt: 0, archived: false }),
+    } as unknown as ISessionIndex;
     const container = new InstantiationService(new ServiceCollection());
     container.provide(IBootstrapService, bootstrap);
     container.provide(ISessionLockService, locks);
@@ -248,6 +272,7 @@ describe('SessionTakeoverService', () => {
     container.provide(ISessionManager, sessionManager);
     container.provide(IAppendLogStore, appendLogStore);
     container.provide(IEventService, eventService);
+    container.provide(ISessionIndex, sessionIndex);
     container.provide(ILogService, logStub());
     container.provide(
       ISessionTakeoverService,
@@ -549,23 +574,80 @@ describe('SessionTakeoverService', () => {
     expect(peek).not.toHaveBeenCalled();
   });
 
-  it('tracks locally taken-over sessions until the lock is reacquired', async () => {
+  it('materializes a writable live scope before returning accepted and emits a single takeover then released', async () => {
     const home = tempHome();
     const sessionsA = new Map<string, ISessionScopeHandle>([[SID, makeLiveWithLockRef(SID, {}, home)]]);
     const a = createInstance(home, 'kimi_code_desktop', sessionsA);
     a.locks.hold(SID);
-    const b = createInstance(home, 'kimi_code_cli', new Map());
+    const staleReadOnly = makeLiveWithLockRef(SID, { wireReadOnly: true }, home);
+    const sessionsB = new Map<string, ISessionScopeHandle>([[SID, staleReadOnly]]);
+    const resumed: string[] = [];
+    const b = createInstance(home, 'kimi_code_cli', sessionsB, undefined, { onResume: (id) => resumed.push(id) });
 
-    expect(a.service.wasTakenOverLocally(SID)).toBe(false);
     const result = await b.service.takeover(SID);
     expect(result).toEqual({ status: 'accepted', sessionId: SID });
-    expect(a.service.wasTakenOverLocally(SID)).toBe(true);
-    expect(b.service.wasTakenOverLocally(SID)).toBe(false);
-    expect(a.service.wasTakenOverLocally('other-session')).toBe(false);
+    const live = b.sessions.get(SID);
+    expect(live).toBeDefined();
+    expect(live).not.toBe(staleReadOnly);
+    expect(b.closed).toEqual([SID]);
+    expect(resumed).toEqual([SID]);
+    const main = live!.accessor.get(IAgentLifecycleService).handleOf('main')!;
+    expect(main.accessor.get(IWireService).readOnly).toBe(false);
+    expect(b.locks.held(SID)).toBe(true);
+
+    expect(b.published).toHaveLength(1);
+    expect(b.published[0]?.payload).toMatchObject({ sessionId: SID, workspaceId: 'ws-1', writable: true, reason: 'acquired' });
+    expect(a.published).toHaveLength(1);
+    expect(a.published[0]?.payload).toMatchObject({ sessionId: SID, writable: false, reason: 'takeover' });
 
     b.locks.release(SID);
+    await vi.waitFor(() => expect(a.published).toHaveLength(2));
+    expect(a.published.map((entry) => (entry.payload as { reason: string }).reason)).toEqual(['takeover', 'released']);
+    expect(a.published[1]?.payload).toMatchObject({ sessionId: SID, workspaceId: 'ws-1', writable: true, reason: 'released' });
+  });
+
+  it('releases the claimed lock when materializing the taken-over session fails', async () => {
+    const home = tempHome();
+    const a = createInstance(home, 'kimi_code_desktop', new Map());
+    const b = createInstance(home, 'kimi_code_cli', new Map(), undefined, { failResume: true });
+
+    await expect(b.service.takeover(SID)).rejects.toThrow('resume failed');
+    expect(b.locks.held(SID)).toBe(false);
+    expect(a.locks.tryHold(SID)).toBe(true);
+    a.locks.release(SID);
+  });
+
+  it('publishes acquired and released when another instance normally holds and frees the lock', async () => {
+    const home = tempHome();
+    const a = createInstance(home, 'kimi_code_desktop', new Map());
+    const b = createInstance(home, 'kimi_code_cli', new Map());
+
     a.locks.hold(SID);
-    expect(a.service.wasTakenOverLocally(SID)).toBe(false);
+    await vi.waitFor(() => expect(b.published).toHaveLength(1));
+    expect(b.published[0]?.payload).toMatchObject({
+      sessionId: SID,
+      workspaceId: 'ws-1',
+      writable: false,
+      reason: 'acquired',
+      holder: { clientIdentity: 'kimi_code_desktop' },
+    });
+    expect(JSON.stringify(b.published[0]?.payload.holder)).not.toContain('token');
+
+    a.locks.release(SID);
+    await vi.waitFor(() => expect(b.published).toHaveLength(2));
+    expect(b.published[1]?.payload).toMatchObject({ sessionId: SID, workspaceId: 'ws-1', writable: true, reason: 'released' });
+  });
+
+  it('materializes a live scope when already holding the lock locally without a live session', async () => {
+    const home = tempHome();
+    const sessionsB = new Map<string, ISessionScopeHandle>();
+    const b = createInstance(home, 'kimi_code_cli', sessionsB);
+    b.locks.hold(SID);
+
+    await expect(b.service.takeover(SID)).resolves.toEqual({ status: 'already_writable', sessionId: SID });
+    expect(b.sessions.get(SID)).toBeDefined();
+    expect(b.locks.held(SID)).toBe(true);
+    expect(b.published.at(-1)?.payload).toMatchObject({ writable: true, reason: 'acquired' });
   });
 
   it('accepts and transfers the lock even when flush rejects, without leaving suspension behind', async () => {

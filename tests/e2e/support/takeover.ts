@@ -7,7 +7,13 @@ import type { ScenarioContext, SecondTerminal } from './scenario';
 
 export const TERMINAL_AND_WEB = {
   onlyOn: ['tui', 'web'],
-  reason: 'kimi acp has no "Session in use" prompt; Desktop hides sessions kimi in a terminal creates until the user imports them.',
+  reason: 'kimi acp reports the occupied error to the editor without a prompt; Desktop hides the composer as soon as the terminal takes the lock and is covered by takeOverHere.',
+} as const;
+
+export const WEB_WITH_HELD_MESSAGES = {
+  serverMessagesCanBeHeld: true,
+  onlyOn: ['web'],
+  reason: 'Holding server push frames lets the page press Send after the terminal took the lock, before the page learns it is read-only.',
 } as const;
 
 const DOOR = { 'door.txt': 'Open\n' };
@@ -35,7 +41,12 @@ export async function holdNextClose(workspace: ScenarioContext<'web'>['workspace
   };
 }
 
-export async function busyTerminal({ product, model, secondTerminal, idleSessionsReleased }: ScenarioContext<'desktop' | 'tui' | 'web'>): Promise<SecondTerminal> {
+export async function busyTerminal(
+  { product, model, secondTerminal, idleSessionsReleased }: Pick<ScenarioContext<'web'>, 'model' | 'secondTerminal' | 'idleSessionsReleased'> & {
+    readonly product: Pick<ScenarioContext<'web'>['product'], 'restart' | 'expectTranscript'>;
+  },
+  beforeOccupied?: () => Promise<void>,
+): Promise<SecondTerminal> {
   model.script(say('Ready.'), held('busy', say('Done over there.')));
   const terminal = await secondTerminal();
   await terminal.send('Get ready.');
@@ -43,6 +54,7 @@ export async function busyTerminal({ product, model, secondTerminal, idleSession
   await product.restart();
   await product.expectTranscript('Ready.');
   await idleSessionsReleased();
+  await beforeOccupied?.();
   await terminal.send('Keep working.');
   await model.hold('busy').reached();
   return terminal;
@@ -117,7 +129,6 @@ async function windowTakenOver(
   await product.approve();
   await product.waitIdle();
   await terminal.sendWhileInUse('Let me in.', window);
-  await terminal.retryStillInUse();
   await terminal.takeOver();
   await model.hold('terminal').reached();
   return terminal;

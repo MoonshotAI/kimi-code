@@ -289,7 +289,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
         const existing = this.data.agents?.[agentId];
         if (existing !== undefined && agentMetaEquals(existing, meta)) return false;
         if (this.admission.isLockLeaseSuspended(this.ctx.sessionId)) return false;
-        if (this.sessionLocks.tryHold(this.ctx.sessionId)) return true;
+        if (this.sessionLocks.held(this.ctx.sessionId)) return true;
         this.log.warn(
           'session metadata agent registration skipped; session is in use by another client',
           { sessionId: this.ctx.sessionId, agentId },
@@ -394,7 +394,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
           agents: this.data.agents ?? {},
           custom: this.data.custom ?? {},
         };
-        if (this.sessionLocks.tryHold(this.ctx.sessionId)) {
+        if (this.sessionLocks.held(this.ctx.sessionId)) {
           await this.store.set(this.scope, META_KEY, encodeSessionMeta(this.data));
         }
       }
@@ -415,7 +415,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
       clientKind,
       visibility,
     };
-    if (this.sessionLocks.tryHold(this.ctx.sessionId)) {
+    if (this.sessionLocks.held(this.ctx.sessionId)) {
       await this.store.set(this.scope, META_KEY, encodeSessionMeta(this.data));
     }
     this.mirrorToReadModel();

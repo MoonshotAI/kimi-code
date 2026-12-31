@@ -147,10 +147,6 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().commentOnReply(word, comment);
   }
 
-  cancelBusySend(): Promise<void> {
-    return this.window().cancelBusySend();
-  }
-
   editPastedText(original: string, edited: string, preview: string): Promise<void> {
     return this.window().editPastedText(original, edited, preview);
   }
@@ -813,16 +809,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().sendWhileInUse(text, holder);
   }
 
-  retrySend(): Promise<void> {
-    return this.window().retrySend();
-  }
-
-  retryStillInUse(): Promise<void> {
-    return this.window().retryStillInUse();
-  }
-
-  takeOver(): Promise<void> {
-    return this.window().takeOver();
+  takeOver(showing?: string): Promise<void> {
+    return this.window().takeOver(showing);
   }
 
   expectTakenOver(owner: string): Promise<void> {
@@ -925,6 +913,7 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     const before = page.url();
     const size = await this.window().conversationSize();
     await page.reload({ timeout: TIMEOUTS.server });
+    this.window().noteWindowReloaded();
     await page.getByRole('status', { name: 'Connecting…' }).first().waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
     await page.getByRole('combobox', { name: 'Message input' }).or(page.locator('.session-access-banner')).first().waitFor({ state: 'visible', timeout: TIMEOUTS.server });
     if (page.url() !== before) throw new Error(`reloadPage() came back at ${page.url()} instead of ${before}.\n${await this.window().describe()}`);

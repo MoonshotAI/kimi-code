@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 
 import { join } from 'pathe';
+import { toDisposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';
 import { parseBooleanEnv } from '#/_base/utils/env';
 import { currentProcessLiveness, processStampAlive } from '#/_base/utils/processLiveness';
@@ -16,6 +17,10 @@ import {
 } from '#/persistence/interface/sessionLock';
 
 const LOCK_FILE_VERSION = 1;
+const LOCK_SUFFIX = '.lock';
+const LOCK_WATCH_DEBOUNCE_MS = 75;
+const LOCK_SWEEP_INTERVAL_MS = 2_000;
+const MAX_TRACKED_IDLE_SESSIONS = 500;
 
 export const SESSION_LOCK_ENV = 'KIMI_CODE_SESSION_LOCK';
 
@@ -48,6 +53,13 @@ export class SessionLockService extends SessionLockHolds {
   private readonly leftOnDisk = new Set<string>();
   private lockDirReady = false;
   private exitListener: (() => void) | undefined;
+  private watcher: fs.FSWatcher | undefined;
+  private watchFailed = false;
+  private readonly dirtySessions = new Set<string>();
+  private debounceTimer: ReturnType<typeof setTimeout> | undefined;
+  private sweepTimer: ReturnType<typeof setInterval> | undefined;
+  private readonly lastBroadcast = new Map<string, { readonly writable: boolean; readonly token?: string }>();
+  private readonly recentHandoffs = new Map<string, { readonly targetPid: number; readonly expiresAt: number }>();
 
   constructor(
     @IBootstrapService bootstrap: IBootstrapService,
@@ -62,6 +74,14 @@ export class SessionLockService extends SessionLockHolds {
         ? 'Kimi Code Web'
         : CLIENT_DISPLAY_NAMES[this.clientIdentity];
     this.disabled = parseBooleanEnv(bootstrap.getEnv(SESSION_LOCK_ENV)) === false;
+    this._register(toDisposable(() => this.stopWatching()));
+    if (!this.disabled) {
+      try {
+        this.ensureLockDir();
+      } catch {
+        this.ensureSweep();
+      }
+    }
   }
 
   protected publish(sessionId: string, required = false): string {
@@ -103,6 +123,11 @@ export class SessionLockService extends SessionLockHolds {
   override peekHolder(sessionId: string): SessionLockHolder | undefined {
     if (this.disabled) return undefined;
     try {
+      this.ensureLockDir();
+    } catch {
+      this.ensureSweep();
+    }
+    try {
       const holder = this.readHolder(this.lockPath(sessionId));
       if (holder === undefined || !this.alive(holder)) return undefined;
       if (holder.hostname !== '' && holder.hostname !== this.hostname) return undefined;
@@ -110,6 +135,149 @@ export class SessionLockService extends SessionLockHolds {
     } catch {
       return undefined;
     }
+  }
+
+  protected override markHandoffPublished(sessionId: string, targetPid: number): void {
+    if (this.disabled) return;
+    const handoff = this.effectiveHandoff(this.lockPath(sessionId));
+    this.recentHandoffs.set(sessionId, {
+      targetPid,
+      expiresAt: handoff?.expiresAt ?? Date.now() + 10_000,
+    });
+    this.lastBroadcast.set(sessionId, { writable: false });
+    this.ensureSweep();
+  }
+
+  protected override notifyLockChanged(sessionId: string): void {
+    if (this.disabled) return;
+    try {
+      this.ensureLockDir();
+    } catch {
+      this.ensureSweep();
+    }
+    const local = this.held(sessionId);
+    const holder = local ? undefined : this.peekHolder(sessionId);
+    if (!local && holder === undefined && this.effectiveHandoff(this.lockPath(sessionId)) !== undefined) {
+      this.ensureSweep();
+      return;
+    }
+    const writable = local || holder === undefined;
+    const token = local ? undefined : holder?.token;
+    const previous = this.lastBroadcast.get(sessionId);
+    if (previous !== undefined && previous.writable === writable && previous.token === token) {
+      this.syncSweep();
+      return;
+    }
+    if (previous === undefined && writable) {
+      this.lastBroadcast.set(sessionId, { writable: true });
+      this.syncSweep();
+      return;
+    }
+    const handoff = this.recentHandoffs.get(sessionId);
+    if (handoff !== undefined && handoff.expiresAt <= Date.now()) this.recentHandoffs.delete(sessionId);
+    if (!local && holder !== undefined && handoff !== undefined) {
+      this.recentHandoffs.delete(sessionId);
+      if (handoff.targetPid === holder.pid && handoff.expiresAt > Date.now()) {
+        this.lastBroadcast.set(sessionId, { writable: false, ...(token === undefined ? {} : { token }) });
+        this.syncSweep();
+        return;
+      }
+    }
+    this.lastBroadcast.set(sessionId, { writable, ...(token === undefined ? {} : { token }) });
+    this.syncSweep();
+    this.changeEmitter.fire({
+      sessionId,
+      writable,
+      local,
+      ...(holder === undefined ? {} : { holder }),
+    });
+  }
+
+  private startWatcher(): void {
+    if (this.disabled || !this.lockDirReady || this.watcher !== undefined || this.watchFailed) return;
+    try {
+      const watcher = fs.watch(this.lockDir, { persistent: false }, (_eventType, filename) => {
+        if (filename === null || filename === undefined) {
+          for (const sessionId of this.lastBroadcast.keys()) this.dirtySessions.add(sessionId);
+        } else {
+          const name = filename;
+          if (name.endsWith(LOCK_SUFFIX)) {
+            this.dirtySessions.add(name.slice(0, -LOCK_SUFFIX.length));
+          } else if (name.endsWith(`${LOCK_SUFFIX}${SESSION_LOCK_HANDOFF_SUFFIX}`)) {
+            this.dirtySessions.add(name.slice(0, -(LOCK_SUFFIX.length + SESSION_LOCK_HANDOFF_SUFFIX.length)));
+          }
+        }
+        this.scheduleWatchFlush();
+      });
+      watcher.on('error', () => {
+        watcher.close();
+        if (this.watcher === watcher) this.watcher = undefined;
+        this.watchFailed = true;
+        this.ensureSweep();
+      });
+      watcher.unref();
+      this.watcher = watcher;
+    } catch {
+      this.watchFailed = true;
+      this.ensureSweep();
+    }
+  }
+
+  private scheduleWatchFlush(): void {
+    if (this.debounceTimer !== undefined) return;
+    this.debounceTimer = setTimeout(() => {
+      this.debounceTimer = undefined;
+      const pending = [...this.dirtySessions];
+      this.dirtySessions.clear();
+      for (const sessionId of pending) this.notifyLockChanged(sessionId);
+    }, LOCK_WATCH_DEBOUNCE_MS);
+    this.debounceTimer.unref?.();
+  }
+
+  private syncSweep(): void {
+    let occupied = false;
+    for (const entry of this.lastBroadcast.values()) {
+      if (!entry.writable) {
+        occupied = true;
+        break;
+      }
+    }
+    if (occupied || this.watcher === undefined) this.ensureSweep();
+    else this.stopSweep();
+  }
+
+  private ensureSweep(): void {
+    if (this.disabled || this.sweepTimer !== undefined) return;
+    this.sweepTimer = setInterval(() => {
+      if (this.watchFailed) {
+        this.watchFailed = false;
+        this.startWatcher();
+      }
+      for (const sessionId of this.lastBroadcast.keys()) this.notifyLockChanged(sessionId);
+      if (this.lastBroadcast.size > MAX_TRACKED_IDLE_SESSIONS) {
+        for (const [sessionId, entry] of this.lastBroadcast) {
+          if (this.lastBroadcast.size <= MAX_TRACKED_IDLE_SESSIONS) break;
+          if (entry.writable && !this.held(sessionId)) this.lastBroadcast.delete(sessionId);
+        }
+      }
+      this.syncSweep();
+    }, LOCK_SWEEP_INTERVAL_MS);
+    this.sweepTimer.unref?.();
+  }
+
+  private stopSweep(): void {
+    if (this.sweepTimer === undefined) return;
+    clearInterval(this.sweepTimer);
+    this.sweepTimer = undefined;
+  }
+
+  private stopWatching(): void {
+    this.watcher?.close();
+    this.watcher = undefined;
+    if (this.debounceTimer !== undefined) clearTimeout(this.debounceTimer);
+    this.debounceTimer = undefined;
+    this.dirtySessions.clear();
+    this.stopSweep();
   }
 
   protected override isTokenOnDisk(sessionId: string, token: string): boolean {
@@ -350,9 +518,11 @@ export class SessionLockService extends SessionLockHolds {
   }
 
   private ensureLockDir(): void {
-    if (this.lockDirReady) return;
-    fs.mkdirSync(this.lockDir, { recursive: true, mode: 0o700 });
-    this.lockDirReady = true;
+    if (!this.lockDirReady) {
+      fs.mkdirSync(this.lockDir, { recursive: true, mode: 0o700 });
+      this.lockDirReady = true;
+    }
+    this.startWatcher();
   }
 
   private lockPath(sessionId: string): string {

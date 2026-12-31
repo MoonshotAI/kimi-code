@@ -7,11 +7,11 @@ const BAKE = 'Bake the bread.';
 const ASK = 'Is it done?';
 
 scenario(
-  'keeps the message in the input when the user cancels the in-use prompt, then takes the session over later and sends it once',
+  'keeps the draft when the user abandons the pending resend, then takes the session over later without resending until the user submits it once',
   {
+    serverMessagesCanBeHeld: true,
     onlyOn: ['web'],
-    reason:
-      'cancelBusySend() is a window interaction, and Desktop hides sessions that kimi in a terminal creates until the user imports them.',
+    reason: 'Holding server push frames lets the window press Send into the occupied session before it turns read-only.',
   },
   async ({ product, model, secondTerminal, idleSessionsReleased }) => {
     model.script(say('Ready to bake.'), held('bake', say('The bread is baked.')), say('It is done.'));
@@ -24,23 +24,28 @@ scenario(
     await product.expectTranscript('Ready to bake.');
     await idleSessionsReleased();
 
+    await product.holdServerMessages();
     await terminal.send(BAKE);
     await model.hold('bake').reached();
 
     await product.sendWhileInUse(ASK, 'Kimi Code CLI');
-    await product.cancelBusySend();
+    await product.releaseServerMessages();
+    await product.reloadPage();
+    await product.expectSessionInUse('Kimi Code CLI');
     await product.expectComposer(ASK);
 
-    await product.sendWhileInUse(ASK, 'Kimi Code CLI');
-    await product.retryStillInUse();
-    await product.takeOver();
+    await product.takeOverHere();
+    await product.expectComposer(ASK);
+    expect(model.requests('main'), '刷新放弃了自动续发，点接管只拿回会话和草稿，没有擅自发送').toHaveLength(2);
+
+    await product.submit(ASK);
     await product.waitIdle();
     await product.expectReply('It is done.');
     await terminal.waitIdle();
 
     const requests = model.requests('main');
-    expect(requests.map((request) => request.userTextsSinceReply), '同一条消息取消后又接管，只发出一次').toEqual([[FIRST], [BAKE], [BAKE, ASK]]);
-    expect(requests[1]?.state, '对方未完成的回合被第二次发送时的接管打断').toBe('aborted');
+    expect(requests.map((request) => request.userTextsSinceReply), '同一条草稿放弃续发后接管再手动提交，只发出一次').toEqual([[FIRST], [BAKE], [BAKE, ASK]]);
+    expect(requests[1]?.state, '对方未完成的回合被接管打断').toBe('aborted');
     expect(requests[2]?.texts('assistant'), '带着对方已写下的历史').toEqual(['Ready to bake.']);
   },
 );

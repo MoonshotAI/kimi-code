@@ -1718,11 +1718,10 @@ describe('KimiTUI message flow', () => {
   it.each([
     ['takes over the lock and resends', true],
     ['gives the message back', false],
-  ] as const)('offers takeover once a retry is still occupied and %s', async (_label, takeOver) => {
+  ] as const)('offers takeover in a single occupied prompt and %s', async (_label, takeOver) => {
     const occupied = new KimiError(ErrorCodes.SESSION_OCCUPIED, 'in use');
     const prompt = vi
       .fn(async (_input: unknown) => {})
-      .mockRejectedValueOnce(occupied)
       .mockRejectedValueOnce(occupied);
     const takeOverLock = vi.fn(async (_opts?: { mode?: string }) => ({ status: 'accepted' as const, sessionId: 's-test' }));
     const session = makeSession({ prompt, takeOverLock });
@@ -1734,31 +1733,54 @@ describe('KimiTUI message flow', () => {
     await vi.waitFor(() => {
       expect(stripSgr(picker().render(80).join(' '))).toContain('Session in use');
     });
-    const first = stripSgr(picker().render(80).join(' '));
-    expect(first).not.toContain('Take over');
-    picker().handleInput('\r');
-
-    await vi.waitFor(() => {
-      expect(stripSgr(picker().render(80).join(' '))).toContain('Session still in use');
-    });
-    expect(stripSgr(picker().render(120).join(' ')).replaceAll(/\s+/g, ' ')).toContain(
-      'interrupts the other instance',
-    );
+    const first = stripSgr(picker().render(120).join(' ')).replaceAll(/\s+/g, ' ');
+    expect(first).toContain('Take over');
+    expect(first).not.toContain('Retry');
+    expect(first).not.toContain('Session still in use');
+    expect(first).toContain('interrupts the other instance');
     if (takeOver) picker().handleInput('\u001B[B');
     picker().handleInput('\r');
 
     if (takeOver) {
       await vi.waitFor(() => {
-        expect(prompt).toHaveBeenCalledTimes(3);
+        expect(prompt).toHaveBeenCalledTimes(2);
       });
       expect(takeOverLock.mock.calls.filter(([opts]) => opts?.mode === 'graceful')).toEqual([[{ mode: 'graceful' }]]);
     } else {
       await vi.waitFor(() => {
         expect(driver.state.editor.getText()).toBe('hello');
       });
-      expect(prompt).toHaveBeenCalledTimes(2);
+      expect(prompt).toHaveBeenCalledTimes(1);
       expect(takeOverLock).not.toHaveBeenCalledWith({ mode: 'graceful' });
     }
+  });
+
+  it('keeps every draft and the latest prompt when two occupied sends collide', async () => {
+    const occupied = new KimiError(ErrorCodes.SESSION_OCCUPIED, 'in use');
+    const prompt = vi.fn(async (_input: unknown) => {}).mockRejectedValue(occupied);
+    const session = makeSession({ prompt });
+    const { driver } = await makeDriver(session);
+    type Picker = { handleInput(data: string): void; render(width: number): readonly string[] };
+    const picker = (): Picker => driver.state.editorContainer.children[0] as Picker;
+
+    driver.handleUserInput('first');
+    await vi.waitFor(() => {
+      expect(stripSgr(picker().render(80).join(' '))).toContain('Session in use');
+    });
+    const firstPicker = picker();
+    driver.handleUserInput('second');
+    await vi.waitFor(() => {
+      expect(driver.state.editor.getText()).toBe('first');
+    });
+    expect(picker()).not.toBe(firstPicker);
+    expect(driver.state.editorReplacementMounted).toBe(true);
+
+    picker().handleInput('\r');
+    await vi.waitFor(() => {
+      expect(driver.state.editor.getText()).toBe('first\nsecond');
+    });
+    expect(driver.state.editorReplacementMounted).toBe(false);
+    expect(prompt).toHaveBeenCalledTimes(2);
   });
 
   it('restores rebased skill variants after a manual steer conflict is cancelled', async () => {
@@ -1770,7 +1792,7 @@ describe('KimiTUI message flow', () => {
     ];
     const session = makeSession({
       listSkills: vi.fn(async () => variants),
-      promptWithSkills: vi.fn(async () => {}).mockRejectedValueOnce(occupied).mockRejectedValueOnce(occupied),
+      promptWithSkills: vi.fn(async () => {}).mockRejectedValueOnce(occupied),
     });
     const { driver } = await makeDriver(session);
     await (
@@ -1797,10 +1819,6 @@ describe('KimiTUI message flow', () => {
     ], undefined, true);
     await vi.waitFor(() => {
       expect(stripSgr(picker().render(80).join(' '))).toContain('Session in use');
-    });
-    picker().handleInput('\r');
-    await vi.waitFor(() => {
-      expect(stripSgr(picker().render(80).join(' '))).toContain('Session still in use');
     });
     picker().handleInput('\r');
 
@@ -8655,8 +8673,7 @@ command = "vim"
       await vi.waitFor(() => {
         expect(stripSgr(picker(driver).render(80).join(' '))).toContain('Session in use');
       });
-      picker(driver).handleInput('\u001B[B');
-      picker(driver).handleInput('\r');
+      picker(driver).handleInput('\u001B');
 
       await vi.waitFor(() => {
         expect(driver.state.editor.getText()).toBe('look here');
@@ -8666,8 +8683,9 @@ command = "vim"
       expect(session.steer).toHaveBeenCalledOnce();
     });
 
-    it('retries an occupied draft steer', async () => {
-      const session = makeSession({ steer: vi.fn(async () => {}).mockRejectedValueOnce(occupied()) });
+    it('takes over an occupied draft steer and resends it once', async () => {
+      const takeOverLock = vi.fn(async (_opts?: { mode?: string }) => ({ status: 'accepted' as const, sessionId: 'ses-1' }));
+      const session = makeSession({ steer: vi.fn(async () => {}).mockRejectedValueOnce(occupied()), takeOverLock });
       const { driver } = await makeDriver(session);
       driver.state.appState.streamingPhase = 'waiting';
       driver.streamingUI.setTurnId('1');
@@ -8676,12 +8694,14 @@ command = "vim"
       await vi.waitFor(() => {
         expect(stripSgr(picker(driver).render(80).join(' '))).toContain('Session in use');
       });
+      picker(driver).handleInput('\u001B[B');
       picker(driver).handleInput('\r');
 
       await vi.waitFor(() => {
         expect(session.steer).toHaveBeenCalledTimes(2);
       });
       expect(session.steer).toHaveBeenLastCalledWith('look here');
+      expect(takeOverLock.mock.calls.filter(([opts]) => opts?.mode === 'graceful')).toEqual([[{ mode: 'graceful' }]]);
       await vi.waitFor(() => {
         expect(userEntries(driver)).toEqual([expect.objectContaining({ content: 'look here' })]);
       });

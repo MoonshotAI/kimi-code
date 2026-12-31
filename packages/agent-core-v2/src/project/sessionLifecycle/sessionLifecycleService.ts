@@ -282,7 +282,14 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     await workdir.skills
       .reloadSources(SESSION_CREATE_RELOAD_SKILL_SOURCES)
       .catch(() => undefined);
-    const handle = await this.materializeSession({ ...effective, sessionId }, environment, workdir);
+    this.sessionLocks.hold(sessionId);
+    let handle: ISessionScopeHandle;
+    try {
+      handle = await this.materializeSession({ ...effective, sessionId }, environment, workdir);
+    } catch (error) {
+      this.sessionLocks.release(sessionId);
+      throw error;
+    }
     const clientKind = opts.clientKind ?? this.bootstrap.clientKind;
     const visibility = initialVisibility(clientKind);
     try {
@@ -1189,7 +1196,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       );
       const agents = handle.accessor.get(IAgentLifecycleService);
       if (agents.get(MAIN_AGENT_ID) === undefined) {
-        await agents.create({ agentId: MAIN_AGENT_ID });
+        await agents.create({ agentId: MAIN_AGENT_ID, restore: true });
       }
       await this.announceCreated({ sessionId, handle, source });
     } catch (error) {
