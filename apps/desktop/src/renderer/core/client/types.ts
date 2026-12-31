@@ -154,7 +154,7 @@ export interface DiffViewLine {
 
 export type ApprovalBlock = (
   | { kind: 'diff'; path: string; diff: DiffViewLine[] }
-  | { kind: 'shell'; command: string; cwd?: string; danger?: string }
+  | { kind: 'shell'; command: string; cwd?: string; danger?: string; language?: string }
   | { kind: 'file'; path: string; content: string; language?: string }
   | { kind: 'fileop'; op: string; path: string; detail?: string; tool?: string }
   | { kind: 'url'; method?: string; url: string }

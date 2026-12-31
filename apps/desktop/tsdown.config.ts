@@ -13,6 +13,7 @@ const entries: Record<string, Record<string, string>> = {
   main: { main: 'src/main/app/index.ts', engine: 'src/engine/entry.ts' },
   preload: { preload: 'src/main/ipc/preload.ts' },
   'browser-receipt-worker': { 'browser-receipt-worker': 'src/main/browser/browser-receipt-worker.ts' },
+  'node-repl-worker': { 'node-repl-worker': 'src/engine/node-repl/node-repl-worker.ts' },
   'browser-control-preload': { 'browser-control-preload': 'src/main/browser/browser-control-preload.ts' },
   'browser-overlay-preload': { 'browser-overlay-preload': 'src/main/browser/browser-overlay-preload.ts' },
   'browser-toast-preload': { 'browser-toast-preload': 'src/main/browser/browser-toast-preload.ts' },

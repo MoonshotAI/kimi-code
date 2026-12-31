@@ -5,6 +5,7 @@ import type { AgentMember, ApprovalBlock, DiffViewLine, ToolMedia } from './type
 import { buildDiffLines, buildVerbatimDiffLines, buildWholeFileDiffLines } from './diffLines';
 import { normalizeToolName } from '../lib/normalizeToolName';
 import { BROWSER_TOOL_NAME } from '../lib/browserToolName';
+import { NODE_REPL_TOOL_NAME } from '../lib/nodeReplToolName';
 
 const READ_MEDIA_TOOL_RE = /^read(?:[_-]?media(?:file)?)?$/i;
 const DATA_URL_RE = /^data:([^;]+);base64,(.*)$/s;
@@ -366,6 +367,15 @@ function buildApprovalBlockBody(a: AppApprovalRequest): ApprovalBlock {
     }
     const detail = typeof d['detail'] === 'string' ? d['detail'] : undefined;
     return { kind: 'fileop', op: operation || kind, path, detail, tool: a.toolName || undefined };
+  }
+
+  if (a.toolName === NODE_REPL_TOOL_NAME) {
+    return {
+      kind: 'shell',
+      command: typeof d['command'] === 'string' ? d['command'] : a.action,
+      cwd: typeof d['cwd'] === 'string' ? d['cwd'] : undefined,
+      language: 'javascript',
+    };
   }
 
   if (kind === 'shell' || kind === 'command') {

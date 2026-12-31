@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BrowserControlOwnershipState } from '../../../src/main/browser/browser-control-ownership';
 import { BrowserSubagentRunRegistry } from '../../../src/main/browser/browser-subagent-control';
-import { browserControlDuration, type BrowserControlPresentation } from '../../../src/shared/browser-control';
+import { browserControlDuration, type BrowserControlConfig, type BrowserControlPresentation } from '../../../src/shared/browser-control';
+import { isBrowserControlledBySession, setBrowserControls } from '../../../src/main/browser/browser-control';
 
 const control: BrowserControlPresentation = { browserId: 'browser-1', sessionId: 'session-1', turnId: 'turn-1', status: 'running' };
 
@@ -161,5 +162,29 @@ describe('subagent run registry', () => {
     eligible = false;
     registry.attach('session-1', { agentId: 'agent-1', generation: 2, state: () => ({ running, turnId, profile: 'explore', eligible }) });
     expect(registry.resolve('session-1', { ...run, turnId: 8 })).toBeNull();
+  });
+});
+
+describe('isBrowserControlledBySession', () => {
+  afterEach(() => setBrowserControls(null));
+
+  it('matches only non-idle main-agent controls of the given session', () => {
+    const config = (controls: BrowserControlPresentation[]): BrowserControlConfig => ({
+      controls,
+      labels: {} as BrowserControlConfig['labels'],
+      colorScheme: 'light',
+      reducedMotion: false,
+    });
+    const base: BrowserControlPresentation = { browserId: 'browser-1', sessionId: 'session-1', turnId: 'turn-1', status: 'running' };
+    setBrowserControls(config([base]));
+    expect(isBrowserControlledBySession('browser-1', 'session-1')).toBe(true);
+    expect(isBrowserControlledBySession('browser-1', 'session-2')).toBe(false);
+    expect(isBrowserControlledBySession('browser-2', 'session-1')).toBe(false);
+
+    setBrowserControls(config([{ ...base, controller: { run: { agentId: 'worker', generation: 1, turnId: 1 } } }]));
+    expect(isBrowserControlledBySession('browser-1', 'session-1')).toBe(false);
+
+    setBrowserControls(config([{ ...base, status: 'idle' }]));
+    expect(isBrowserControlledBySession('browser-1', 'session-1')).toBe(false);
   });
 });

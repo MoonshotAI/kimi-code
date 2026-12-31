@@ -506,6 +506,7 @@ export default {
     cron_delete: 'Delete Cron Job',
     notify_user: 'Progress update',
     skill: 'Skill',
+    node_repl: 'Run JavaScript',
   },
   cron: {
     none: 'No cron jobs',
@@ -770,6 +771,7 @@ export default {
       paths: '{count} path | {count} paths',
     },
     inScope: '{value} in {scope}',
+    node_repl_reset: 'Reset REPL',
   },
   goal: {
     objectiveWithCriterion: '{objective} · {criterion}',

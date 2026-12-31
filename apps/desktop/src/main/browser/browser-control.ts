@@ -119,6 +119,14 @@ export function isBrowserAgentControlled(browserId: string): boolean {
   return control !== undefined && !browserControlOwnership.isBlocked(control.sessionId, control.controller?.run);
 }
 
+export function isBrowserControlledBySession(browserId: string, sessionId: string): boolean {
+  return config?.controls.some(control =>
+    control.browserId === browserId &&
+    control.sessionId === sessionId &&
+    control.controller === undefined &&
+    control.status !== 'idle') === true;
+}
+
 function controlFor(page: ControlPage) {
   return config?.controls.find(control => control.browserId === page.browserId && control.status !== 'idle');
 }

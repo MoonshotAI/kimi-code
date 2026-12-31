@@ -38,6 +38,7 @@ const TOOL_LABEL_KEYS: Record<string, string> = {
   crondelete: 'tools.label.cron_delete',
   notifyuser: 'tools.label.notify_user',
   skill: 'tools.label.skill',
+  node_repl: 'tools.label.node_repl',
 };
 
 const COMPUTER_USE_LABEL_KEYS = new Map<string, string>([
@@ -373,6 +374,11 @@ export function toolSummary(t: Translator, name: string, arg: string, full = fal
       case 'bash': {
         const cmd = str(d.command) ?? str(d.cmd) ?? str(d.script);
         return cmd ? cmd.trim() : fallback();
+      }
+      case 'node_repl': {
+        const code = str(d.code)?.trim();
+        if (code) return full ? code : clip(code.split('\n')[0] ?? '');
+        return d.reset === true ? t('tools.summary.node_repl_reset') : fallback();
       }
       case 'grep':
       case 'search': {

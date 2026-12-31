@@ -3,7 +3,7 @@ import { cropBrowserScreenshot } from './browser-crop';
 import { readBrowserText } from './browser-text-read';
 import { readBrowserElements } from './browser-elements-read';
 import { browserActivityFor, browserOperationActs } from './browser-activity';
-import { beginBrowserActivity, notifyBrowserAgentAction, type BrowserActivityHandle } from './browser-control';
+import { beginBrowserActivity, isBrowserControlledBySession, notifyBrowserAgentAction, type BrowserActivityHandle } from './browser-control';
 import { withBrowserReceipt } from './browser-receipts';
 import { BrowserReadError } from './browser-read-cache';
 import { getBrowserPermissionRequests } from './browser-sites';
@@ -316,7 +316,11 @@ function refuseBlockedPage(tab: BrowserTabSnapshot): void {
 }
 
 async function requireControlledTab(tabId: string, signal?: AbortSignal, allowWaitingPage = false): Promise<BrowserTabSnapshot> {
-  const tab = refuseLocalFilePage(await requireTab(tabId, signal));
+  return assertControlledTab(await requireTab(tabId, signal), allowWaitingPage);
+}
+
+function assertControlledTab(snapshot: BrowserTabSnapshot, allowWaitingPage: boolean): BrowserTabSnapshot {
+  const tab = refuseLocalFilePage(snapshot);
   if (!allowWaitingPage) refuseWaitingPage(tab);
   if (isBrowserAnnotationPicking(tab.browserId)) throw new BrowserAutomationError('PAGE_NOT_READY', 'The user is selecting a browser annotation. Retry after selection finishes.');
   if (!tab.active || controlLeases.get(tab) === undefined) {
@@ -444,6 +448,37 @@ export function runBrowserAutomation(
 ): Promise<BrowserRunResult> {
   const identity = caller && 'mainTurnNumber' in caller ? { mainTurnNumber: caller.mainTurnNumber } : { run: caller };
   return requestSession.run({ sessionId, ...identity, imageMaxEdgePx }, () => executeBrowserAutomation(request, signal));
+}
+
+export interface BrowserCdpTarget {
+  readonly browserId: string;
+  readonly webContents: WebContents;
+  readonly assertControl: () => void;
+}
+
+export function resolveBrowserCdpTarget(sessionId: string, tabId: string, signal?: AbortSignal): Promise<BrowserCdpTarget> {
+  return requestSession.run({ sessionId }, async () => {
+    const ui = await requestBrowserUi({ action: 'get_state' }, signal, true);
+    const revision = browserControlOwnership.revision(sessionId);
+    browserControlOwnership.assertAllowed(sessionId, revision);
+    const tab = joinBrowserSnapshot(ui).tabs.find((candidate) => candidate.tabId === tabId);
+    if (tab === undefined) throw new BrowserAutomationError('TAB_NOT_FOUND', `Browser tab "${tabId}" does not exist.`);
+    assertControlledTab(tab, false);
+    const page = getBrowserPage(tab.browserId);
+    if (page === null || tab.url === '' || tab.error !== undefined) throw new BrowserAutomationError('PAGE_NOT_READY', tab.error ?? 'Browser tab has no loaded page.');
+    const assertControl = (): void => {
+      browserControlOwnership.assertAllowed(sessionId, revision);
+      if (!isBrowserControlledBySession(tab.browserId, sessionId)) {
+        throw new BrowserAutomationError('TAB_NOT_ACTIVE', 'Browser control of this tab ended; select it again with tab.activate() before sending more commands.');
+      }
+    };
+    assertControl();
+    await browserPageDialogControlReady(tab.browserId).catch((error: unknown) => {
+      throw new BrowserAutomationError('BROWSER_UNAVAILABLE', `The browser could not take over the page's file chooser, so CDP commands are not available for this tab (a click could otherwise open a system file picker outside the browser tool). Retry; if it keeps failing, reload the tab. ${error instanceof Error ? error.message : String(error)}`);
+    });
+    assertControl();
+    return { browserId: tab.browserId, webContents: page.webContents, assertControl };
+  });
 }
 
 export async function browserTakeoverRefusal(

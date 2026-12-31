@@ -12,12 +12,15 @@ import {
   DESKTOP_DISPLAY_NAME,
   DESKTOP_REPLY_RENDERING,
 } from '../shared/identity';
+import type { NodeReplBrowserChannelFactory } from '../shared/node-repl-browser';
 import { HostBrowserFeature } from './browser/browser-feature';
 import { IHostBrowser } from './browser/browser-host-contract';
 import { registerBrowserDialogCleanup } from './browser/browser-dialog-cleanup';
 import { createDesktopFeedbackProxyResolver } from './feedback-proxy';
 import type { EngineHostInfo, EngineLog } from './host';
 import { resolveDesktopHostIdentity } from './identity';
+import { NodeReplProcess, NodeReplSessions } from './node-repl/node-repl';
+import { registerDesktopNodeRepl } from './node-repl/node-repl-registration';
 import { createDesktopAuthTokenService } from './server-auth';
 import { countSessions, wireEngineTelemetry, type EngineTelemetry, type EngineTelemetryOptions } from './telemetry';
 import { logWindowsBashSelection, pruneUnusedWindowsBashRuntimes, resolveWindowsBashEnv } from './windows-bash-runtime';
@@ -31,6 +34,7 @@ export interface EngineHostOptions {
   readonly corsOrigins: readonly string[];
   readonly port?: number;
   readonly browser: IHostBrowser;
+  readonly nodeReplBrowser?: NodeReplBrowserChannelFactory;
   readonly resolveProxy: (url: string) => Promise<string>;
   readonly onSessionDeleted: (sessionId: string) => void;
 }
@@ -85,6 +89,7 @@ export async function createEngineHost(options: EngineHostOptions): Promise<Engi
     environments.killTrackedProcessesSync();
   };
   let sessionCleanup: IDisposable | undefined;
+  let nodeRepl: IDisposable | undefined;
   try {
     if (process.platform === 'win32') {
       const environment = server.core.accessor.get(IHostEnvironment);
@@ -95,7 +100,13 @@ export async function createEngineHost(options: EngineHostOptions): Promise<Engi
         .catch((error: unknown) => log.warn(`[kimi-desktop] Could not determine Windows Bash selection: ${error instanceof Error ? error.message : String(error)}`));
     }
     sessionCleanup = registerBrowserDialogCleanup(server.core, options.onSessionDeleted);
+    const nodeReplBrowser = options.nodeReplBrowser;
+    nodeRepl = registerDesktopNodeRepl(server.core, new NodeReplSessions((sessionId, cwd) => new NodeReplProcess({
+      cwd,
+      ...(nodeReplBrowser === undefined ? {} : { browser: (post) => nodeReplBrowser(sessionId, post) }),
+    })));
   } catch (error) {
+    nodeRepl?.dispose();
     await server.close().catch((cleanupError: unknown) => log.error('[kimi-desktop] failed to clean up server initialization', cleanupError));
     killTrackedProcessesSync();
     throw error;
@@ -116,6 +127,7 @@ export async function createEngineHost(options: EngineHostOptions): Promise<Engi
     killTrackedProcessesSync,
     close: async () => {
       try {
+        nodeRepl?.dispose();
         sessionCleanup?.dispose();
       } finally {
         await server.close();

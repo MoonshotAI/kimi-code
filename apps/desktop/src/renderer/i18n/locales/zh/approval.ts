@@ -18,6 +18,7 @@ export default {
   title: {
     browser: '浏览器操作',
     shell: '运行命令?',
+    javascript: '运行 JavaScript?',
     diff: '应用修改?',
     file: '写入文件?',
     fileop: '文件操作?',

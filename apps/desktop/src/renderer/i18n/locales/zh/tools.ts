@@ -505,6 +505,7 @@ export default {
     cron_delete: '删除定时任务',
     notify_user: '进展',
     skill: 'Skill',
+    node_repl: '运行 JavaScript',
   },
   cron: {
     none: '没有定时任务',
@@ -769,6 +770,7 @@ export default {
       paths: '{count} 条路径',
     },
     inScope: '{value} 在 {scope} 中',
+    node_repl_reset: '重置 REPL',
   },
   goal: {
     objectiveWithCriterion: '{objective} · {criterion}',
