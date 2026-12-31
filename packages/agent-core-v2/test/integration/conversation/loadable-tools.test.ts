@@ -595,7 +595,7 @@ it('folds notified tool updates from visible history across resumes, undo, and c
     .map((message) => message.attributes?.origin as PromptOrigin | undefined)
     .filter((origin) => origin?.kind === 'injection' && origin.variant === 'tool_update_pending')
     .map((origin) => origin?.kind === 'injection' ? origin.disclosure : undefined);
-  expect(disclosures).toEqual([{ signatures: [expect.any(String)] }]);
+  expect(disclosures).toEqual([{ signatures: [expect.stringMatching(/^[0-9a-f]{64}$/)] }]);
 
   const second = session;
   session = await second.resumeFromWire();

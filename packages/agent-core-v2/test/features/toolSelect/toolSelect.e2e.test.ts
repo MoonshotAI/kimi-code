@@ -459,22 +459,39 @@ describe('progressive tool disclosure end-to-end', () => {
     const registry = ctx.get(IAgentToolRegistryService);
     const firstRegistration = registry.register(new StubMcpTool('mcp__srv__first'), { source: 'mcp', disclosure: 'inline' });
     const secondRegistration = registry.register(new StubMcpTool('mcp__srv__second'), { source: 'mcp', disclosure: 'inline' });
+    const reorderedRegistration = registry.register(
+      new StubMcpTool('mcp__srv__reordered', {
+        type: 'object',
+        properties: { beta: { type: 'number', description: 'b' }, alpha: { type: 'string', description: 'a' } },
+        required: ['alpha'],
+      }),
+      { source: 'mcp', disclosure: 'inline' },
+    );
     try {
       model.script(say('seeded'));
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'seed baseline' }] });
       await ctx.untilTurnEnd();
       const frozenTools = model.requests('main')[0]!.view.tools;
       const initialSelectTools = ctx.get(IAgentStateService).get(toolSelectKey).initial ?? [];
-      expect(toolNames(initialSelectTools)).toEqual(expect.arrayContaining(['mcp__srv__first', 'mcp__srv__second']));
+      expect(toolNames(initialSelectTools)).toEqual(expect.arrayContaining(['mcp__srv__first', 'mcp__srv__second', 'mcp__srv__reordered']));
 
       firstRegistration.dispose();
       secondRegistration.dispose();
+      reorderedRegistration.dispose();
       registry.register(
         new StubMcpTool('mcp__srv__first', { type: 'object', properties: { firstId: { type: 'string' } } }),
         { source: 'mcp', disclosure: 'inline' },
       );
       registry.register(
         new StubMcpTool('mcp__srv__second', { type: 'object', properties: { secondId: { type: 'string' } } }),
+        { source: 'mcp', disclosure: 'inline' },
+      );
+      registry.register(
+        new StubMcpTool('mcp__srv__reordered', {
+          required: ['alpha'],
+          properties: { alpha: { description: 'a', type: 'string' }, beta: { description: 'b', type: 'number' } },
+          type: 'object',
+        }),
         { source: 'mcp', disclosure: 'inline' },
       );
 
@@ -490,6 +507,11 @@ describe('progressive tool disclosure end-to-end', () => {
       expect(historyText(pending())).toContain(
         'Tools "mcp__srv__first", "mcp__srv__second" have updates, but the updates are not applied in this session. Continue using the currently registered versions.',
       );
+      expect(historyText(pending())).not.toContain('mcp__srv__reordered');
+      const origin = pending()[0]!.attributes?.origin as Extract<PromptOrigin, { kind: 'injection' }>;
+      expect(origin.disclosure).toEqual({
+        signatures: [expect.stringMatching(/^[0-9a-f]{64}$/), expect.stringMatching(/^[0-9a-f]{64}$/)],
+      });
       const secondWire = model.requests('main')[1]!;
       expect(secondWire.view.tools).toEqual(frozenTools);
       expect(viewText(secondWire)).toContain('Tools "mcp__srv__first", "mcp__srv__second" have updates');
@@ -502,6 +524,7 @@ describe('progressive tool disclosure end-to-end', () => {
     } finally {
       registry.unregister('mcp__srv__first');
       registry.unregister('mcp__srv__second');
+      registry.unregister('mcp__srv__reordered');
     }
   });
 

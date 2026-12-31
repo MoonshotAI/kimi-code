@@ -510,10 +510,9 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     for (const active of this.modelState().current) {
       const next = liveByName.get(active.name);
       if (next === undefined) continue;
-      const parametersSignature = toolSelectParametersSignature(next);
-      if (parametersSignature === toolSelectParametersSignature(active)) continue;
+      const signature = toolSelectParametersSignature(next);
+      if (signature === toolSelectParametersSignature(active)) continue;
       if (!this.toolPolicy.isToolActive(active.name, active.source)) continue;
-      const signature = JSON.stringify([active.name, parametersSignature]);
       if (this.notifiedUpdates.has(signature)) continue;
       pending.push({ name: active.name, signature });
     }
