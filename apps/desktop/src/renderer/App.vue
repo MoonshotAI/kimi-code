@@ -1467,6 +1467,14 @@ if (desktopBridge) {
     enableSessionRating({
       canPrompt: () =>
         !anyOverlayOpen.value && conversationPaneRef.value?.composerPopupOpen() !== true,
+      canPromptNps: (sessionId, turnId) =>
+        !forcedUpgradeVisible.value &&
+        !loginDialogOpen.value &&
+        conversationPaneRef.value?.canShowNpsPrompt() !== false &&
+        !desktopFeedback.hasNegativeRatingForTurn(sessionId, turnId),
+      openExternal: (url) => {
+        window.open(url, '_blank', 'noopener');
+      },
     }),
   );
 }

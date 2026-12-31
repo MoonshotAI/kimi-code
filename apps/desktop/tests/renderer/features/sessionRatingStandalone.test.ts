@@ -42,6 +42,8 @@ const ratingBinding: SessionRatingBinding = {
   shown: vi.fn(),
   select: vi.fn(),
   undo: vi.fn(),
+  openNpsLink: vi.fn(),
+  dismissNps: vi.fn(),
 };
 
 function mount(turns: ChatTurn[], extra: Record<string, unknown> = {}): void {
@@ -153,5 +155,34 @@ describe('ChatPane session rating placement', () => {
     await nextTick();
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(host.querySelector('.sr-tailrow')).toBeNull();
+  });
+
+  it('mounts NpsEntryCard below reply actions and forwards link, dismiss, and thanks states', async () => {
+    ratingView.value = {
+      phase: 'open',
+      appearanceId: 'nps-1',
+      survey: 'nps',
+      activityId: 'nps_2027_q1',
+      surveyUrl: 'https://survey.example.com/nps',
+      linkText: { zh: '花 3 分钟给 Kimi Code 打个分', en: 'Rate Kimi Code in 3 minutes' },
+      subText: { zh: '有机会获得月度会员', en: 'for a chance at a 1-month membership' },
+    };
+    mount([userTurn, answeredTurn]);
+    await nextTick();
+
+    const footer = host.querySelector('.a-msg-ft')!;
+    const npsRow = host.querySelector('.nps-tailrow')!;
+    expect(footer.compareDocumentPosition(npsRow) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(ratingBinding.shown).toHaveBeenCalledWith('s1', 'nps-1');
+
+    getByText(host, 'Rate Kimi Code in 3 minutes').click();
+    expect(ratingBinding.openNpsLink).toHaveBeenCalledExactlyOnceWith('s1', 'nps-1');
+
+    getByRole(host, 'button', { name: msg('conversation.npsSurveyDismiss') }).click();
+    expect(ratingBinding.dismissNps).toHaveBeenCalledExactlyOnceWith('s1', 'nps-1');
+
+    ratingView.value = { ...ratingView.value, phase: 'thanks' };
+    await nextTick();
+    expect(getByRole(npsRow, 'status').textContent).toContain(msg('conversation.npsSurveyThanks'));
   });
 });

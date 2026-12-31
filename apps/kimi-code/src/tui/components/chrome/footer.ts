@@ -499,6 +499,7 @@ export class FooterComponent implements Component, DomComponent {
   };
   private readonly transientSpinner = new SpinnerTicker(this.handleRefresh);
   private warningHint: string | null = null;
+  private surveyDismissHint: string | null = null;
   private expandHintProvider: (() => ToolOutputExpandHint | null) | null = null;
   private goalSnapshotKey: string | null = null;
   private goalObservedAtMs = Date.now();
@@ -591,6 +592,11 @@ export class FooterComponent implements Component, DomComponent {
 
   setWarningHint(hint: string | null): void {
     this.warningHint = hint;
+    this.syncDomIfMounted();
+  }
+
+  setSurveyDismissHint(hint: string | null): void {
+    this.surveyDismissHint = hint;
     this.syncDomIfMounted();
   }
 
@@ -864,9 +870,12 @@ export class FooterComponent implements Component, DomComponent {
   }
 
   private activeLine2Hint(): string | null {
-    return this.transientHint !== null && this.transientHint.length > 0 && this.transientHintSpinning
-      ? `${this.transientSpinner.current} ${this.transientHint}`
-      : (this.transientHint ?? this.warningHint);
+    if (this.transientHint !== null && this.transientHint.length > 0) {
+      return this.transientHintSpinning
+        ? `${this.transientSpinner.current} ${this.transientHint}`
+        : this.transientHint;
+    }
+    return this.warningHint ?? this.surveyDismissHint;
   }
 
   private buildLine1Plan(width: number, customLine: string | null): Line1Plan {

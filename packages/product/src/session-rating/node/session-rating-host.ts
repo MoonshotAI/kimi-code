@@ -2,6 +2,7 @@ import { join } from 'node:path';
 
 import {
   agentContextOf,
+  CompactionCompleted,
   grandTotal,
   IAgentFullCompactionService,
   IAgentLifecycleService,
@@ -14,16 +15,15 @@ import {
   IOAuthToolkit,
   ISessionManager,
   ISessionMetadata,
+  ISessionRequestAttributionService,
   ISessionTokenCountingService,
   ISessionUsageService,
   ITelemetryService,
   MAIN_AGENT_ID,
-  CompactionCompleted,
-  ISessionRequestAttributionService,
   onLoopEvent,
   onLoopTurnStarted,
-  turnStartFromFacts,
   SubagentSpawned,
+  turnStartFromFacts,
   type AgentMeta,
   type IAgentScopeHandle,
   type IDisposable,
@@ -34,30 +34,53 @@ import {
   ToolCallStarted,
   ToolResultEvent,
 } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
-
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 import { kimiRegionProfile } from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
+import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
+
 import { ClientConfigClient } from '#/client-configs/node/client-configs';
+import type {
+  NpsReport,
+  NpsStatusCheckResult,
+  TailSurveyOffer,
+  TailSurveyReport,
+} from '#/session-rating/common/nps';
+import {
+  DEFAULT_SURVEY_POPUP_PAYLOAD,
+  type SurveyPopupPayload,
+} from '#/session-rating/common/survey-popup-config';
+import type { RatingOffer } from '#/session-rating/common/types';
+import {
+  memorySharedSurveyStateStore,
+  sharedSurveyStateFile,
+  type SharedSurveyStateStore,
+} from '#/session-rating/node/cooldown-store';
 import {
   mountSessionRating,
   type RatingConfigFeed,
   type RatingEnvironment,
   type ResumedAgentSeed,
-  type SessionRatingMount,
 } from '#/session-rating/node/engine';
 import type { SurveyEventName, SurveyEventProperties } from '#/session-rating/node/event-properties';
-import { readSurveyTurnBaseline, type SurveyTurnBaseline } from '#/session-rating/node/survey-turns';
 import { SessionRatingLedger } from '#/session-rating/node/ledger';
-import type { RatingOffer, RatingReport } from '#/session-rating/common/types';
-import { ratingCooldownFile, type RatingCooldownStore } from '#/session-rating/node/cooldown-store';
+import {
+  NpsAppearanceLedger,
+  NpsSessionMount,
+  type NpsConfigSource,
+} from '#/session-rating/node/nps-engine';
+import {
+  CloudNpsConfigSource,
+  NpsSubmissionStatusClient,
+} from '#/session-rating/node/nps-kfc-client';
 import {
   cloudSurveyPopupConfigFeed,
   SurveyPopupConfigFeed,
 } from '#/session-rating/node/survey-popup-config-feed';
+import { readSurveyTurnBaseline, type SurveyTurnBaseline } from '#/session-rating/node/survey-turns';
 import {
-  DEFAULT_SURVEY_POPUP_PAYLOAD,
-  type SurveyPopupPayload,
-} from '#/session-rating/common/survey-popup-config';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
+  TailSurveyCoordinator,
+  type TailSurveyEvaluateOptions,
+} from '#/session-rating/node/tail-survey-coordinator';
 
 export const SESSION_RATING_PREVIEW_ENV = 'KIMI_CODE_SESSION_RATING_PREVIEW';
 
@@ -72,16 +95,6 @@ const PREVIEW_SURVEY_POPUP_PAYLOAD: SurveyPopupPayload = {
   min_user_turns_between_feedback: 0,
   min_time_between_global_feedback_ms: 0,
 };
-
-function memoryCooldownStore(): RatingCooldownStore {
-  let lastShownTime: number | undefined;
-  return {
-    read: () => lastShownTime,
-    write: (value) => {
-      lastShownTime = value;
-    },
-  };
-}
 
 class LazyConfigFeed implements RatingConfigFeed {
   private feed: SurveyPopupConfigFeed | undefined;
@@ -105,14 +118,26 @@ class LazyConfigFeed implements RatingConfigFeed {
 export interface SessionRatingHostOptions {
   readonly telemetryDisabled: () => boolean;
   readonly preview?: boolean;
+  readonly fetchImpl?: typeof fetch;
+  readonly npsConfig?: NpsConfigSource;
+  readonly accessToken?: () => Promise<string | undefined>;
   readonly log?: (message: string, properties: Readonly<Record<string, unknown>>) => void;
 }
 
 interface MountedSession {
-  readonly mount: SessionRatingMount;
+  readonly coordinator: TailSurveyCoordinator;
   readonly disposables: IDisposable[];
   readonly ready: () => Promise<void>;
   recover: boolean;
+}
+
+function isNpsReport(report: TailSurveyReport): report is NpsReport {
+  return (
+    report.type === 'nps_shown' ||
+    report.type === 'nps_clicked' ||
+    report.type === 'nps_dismiss' ||
+    report.type === 'nps_abandon'
+  );
 }
 
 export class SessionRatingHost implements IDisposable {
@@ -120,41 +145,89 @@ export class SessionRatingHost implements IDisposable {
   private readonly subscriptions: IDisposable[] = [];
   private readonly preview: boolean;
   private readonly config: RatingConfigFeed;
-  private readonly cooldown: RatingCooldownStore;
+  private readonly stateStore: SharedSurveyStateStore;
   private readonly settings: IConfigService;
   private readonly ledger: SessionRatingLedger;
+  private readonly npsLedger: NpsAppearanceLedger | undefined;
+  private readonly npsConfigSource: NpsConfigSource | undefined;
+  private readonly npsSubmissionClient: NpsSubmissionStatusClient | undefined;
+  private readonly readAccessToken: () => Promise<string | undefined>;
 
   constructor(
     core: Scope,
     private readonly options: SessionRatingHostOptions,
   ) {
     const bootstrap = core.accessor.get(IBootstrapService);
+    const rootTelemetry = core.accessor.get(ITelemetryService);
     this.settings = core.accessor.get(IConfigService);
     this.ledger = new SessionRatingLedger({ telemetryDisabled: options.telemetryDisabled });
     this.preview = options.preview === true;
+
     if (this.preview) {
       this.config = new SurveyPopupConfigFeed({
         peek: () => PREVIEW_SURVEY_POPUP_PAYLOAD,
         isFresh: () => true,
         region: () => '',
       });
-      this.cooldown = memoryCooldownStore();
+      this.stateStore = memorySharedSurveyStateStore();
+      this.readAccessToken = options.accessToken ?? (async () => undefined);
     } else {
       const auth = core.accessor.get(IOAuthService);
       const oauth = core.accessor.get(IOAuthToolkit);
+      const providers = core.accessor.get(IProviderCatalogService);
+      const resolveBaseUrl = (region: ReturnType<IOAuthService['getRegion']>): string =>
+        bootstrap.getEnv('KIMI_CODE_BASE_URL') ??
+        providers.getProviderConfig(KIMI_CODE_PROVIDER_NAME)?.baseUrl ??
+        kimiRegionProfile(region).baseUrl;
       const client = new ClientConfigClient({
         region: () => auth.getRegion(),
-        baseUrlFor: (region) => bootstrap.getEnv('KIMI_CODE_BASE_URL') ?? kimiRegionProfile(region).baseUrl,
+        baseUrlFor: resolveBaseUrl,
         cacheDir: () => join(bootstrap.homeDir, CLIENT_CONFIG_CACHE_DIR),
       });
-      this.config = new LazyConfigFeed(() =>
-        cloudSurveyPopupConfigFeed(client, async () => {
+      this.readAccessToken =
+        options.accessToken ??
+        (async () => {
           await auth.getRegionAsync();
-          return oauth.getCachedAccessToken();
-        }),
+          const cached = await oauth.getCachedAccessToken();
+          if (cached !== undefined) return cached;
+          const managedOauth = providers.getProviderConfig(KIMI_CODE_PROVIDER_NAME)?.oauth;
+          if (managedOauth === undefined) return undefined;
+          return auth
+            .resolveTokenProvider(KIMI_CODE_PROVIDER_NAME, managedOauth)
+            ?.getAccessToken()
+            .catch(() => undefined);
+        });
+      this.config = new LazyConfigFeed(() =>
+        cloudSurveyPopupConfigFeed(client, this.readAccessToken),
       );
-      this.cooldown = ratingCooldownFile(bootstrap.homeDir);
+      this.stateStore = sharedSurveyStateFile(bootstrap.homeDir);
+      const cloudNpsConfig =
+        options.npsConfig ??
+        new CloudNpsConfigSource(
+          client,
+          options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl },
+        );
+      this.npsConfigSource = cloudNpsConfig;
+      this.npsSubmissionClient = new NpsSubmissionStatusClient({
+        baseUrl: () => resolveBaseUrl(auth.getRegion()),
+        ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
+      });
+      this.npsLedger = new NpsAppearanceLedger({
+        stateStore: this.stateStore,
+        config: cloudNpsConfig,
+        submissionStatus: this.npsSubmissionClient,
+        accessToken: this.readAccessToken,
+        telemetryDisabled: options.telemetryDisabled,
+        track: (event, properties, context) => {
+          const scoped =
+            context.sessionId.length > 0
+              ? rootTelemetry.withContext({ session_id: context.sessionId })
+              : rootTelemetry;
+          scoped.track(event, { ...properties });
+        },
+      });
     }
+
     const manager = core.accessor.get(ISessionManager);
     const creating = manager.onWillCreateSession?.((event) => {
       event.onDidCreateScope((handle) => {
@@ -183,21 +256,39 @@ export class SessionRatingHost implements IDisposable {
   }
 
   evaluate(sessionId: string): RatingOffer | undefined {
-    return this.sessions.get(sessionId)?.mount.evaluate();
+    return this.sessions.get(sessionId)?.coordinator.evaluateSurveySync();
   }
 
-  report(sessionId: string, report: RatingReport): void {
+  async evaluateTailSurvey(
+    sessionId: string,
+    options?: TailSurveyEvaluateOptions,
+  ): Promise<TailSurveyOffer | undefined> {
+    return this.sessions.get(sessionId)?.coordinator.evaluate(options);
+  }
+
+  async checkNpsStatus(sessionId: string, appearanceId: string): Promise<NpsStatusCheckResult> {
+    if (this.npsLedger === undefined) return { status: 'withdrawn' };
+    return this.npsLedger.checkStatus(sessionId, appearanceId);
+  }
+
+  report(sessionId: string, report: TailSurveyReport): void {
+    if (isNpsReport(report)) {
+      this.npsLedger?.report(sessionId, report);
+      return;
+    }
     this.ledger.report(sessionId, report);
   }
 
   dispose(): void {
     for (const subscription of this.subscriptions.splice(0)) subscription.dispose();
     for (const session of this.sessions.values()) {
-      session.mount.end();
+      session.coordinator.end();
       for (const disposable of session.disposables) disposable.dispose();
     }
     this.sessions.clear();
     this.ledger.clear();
+    this.npsLedger?.clear();
+    this.npsSubmissionClient?.clear();
   }
 
   private mountSession(sessionId: string, handle: ISessionScopeHandle): void {
@@ -215,25 +306,51 @@ export class SessionRatingHost implements IDisposable {
         resumedAgents = resumedAgentSeeds(meta.agents ?? {});
       })
       .catch(() => undefined);
-    const mount = mountSessionRating({
-      environment: () => ({
-        ...readEnvironment(sessionId, mainAgent, surveyBaseline?.count),
-        telemetryDisabled: this.options.telemetryDisabled(),
-        ratingDisabled: this.settings.get('disableFeedbackSurvey') === true,
-        resumedAgents,
-      }),
+
+    const readEnv = (): RatingEnvironment => ({
+      ...readEnvironment(sessionId, mainAgent, surveyBaseline?.count),
+      telemetryDisabled: this.options.telemetryDisabled(),
+      ratingDisabled: this.settings.get('disableFeedbackSurvey') === true,
+      resumedAgents,
+    });
+
+    const surveyMount = mountSessionRating({
+      environment: readEnv,
       config: this.config,
-      cooldown: this.cooldown,
+      cooldown: this.stateStore,
       ledger: this.ledger,
       track: (event, properties) => {
         this.track(telemetry, event, properties);
       },
     });
+
+    const npsMount =
+      this.npsConfigSource !== undefined &&
+      this.npsSubmissionClient !== undefined &&
+      this.npsLedger !== undefined
+        ? new NpsSessionMount({
+            environment: readEnv,
+            stateStore: this.stateStore,
+            config: this.npsConfigSource,
+            submissionStatus: this.npsSubmissionClient,
+            accessToken: this.readAccessToken,
+            ledger: this.npsLedger,
+          })
+        : undefined;
+
+    const coordinator = new TailSurveyCoordinator({
+      survey: surveyMount,
+      nps: npsMount,
+      stateStore: this.stateStore,
+    });
+
     const attach = (agent: IAgentScopeHandle): void => {
       mainAgentEvents?.dispose();
       mainAgent = agent;
       try {
-        surveyBaseline = readSurveyTurnBaseline(agent.accessor.get(IAgentLoopService).restoredJournalRecords());
+        surveyBaseline = readSurveyTurnBaseline(
+          agent.accessor.get(IAgentLoopService).restoredJournalRecords(),
+        );
       } catch (error) {
         surveyBaseline = undefined;
         this.options.log?.('session rating history unavailable', { error: String(error) });
@@ -244,26 +361,36 @@ export class SessionRatingHost implements IDisposable {
         onLoopTurnStarted(bus, (view) => {
           if (view.trigger === 'continue') return;
           const started = turnStartFromFacts(view);
-          mount.observe({ kind: 'turn-started', origin: started.origin });
+          coordinator.observe({ kind: 'turn-started', origin: started.origin });
         }),
         onLoopEvent(bus, 'turn.ended', (event, envelope) => {
           if (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') return;
-          if (envelope.turn !== undefined && (envelope.turn.startBlocked || !envelope.turn.gatePassed)) return;
-          const requestId = event.outcome.type === 'aborted' ? undefined : attribution.turnSummary(envelope.agentId, event.turnId)?.requestId;
-          mount.observe({ kind: 'turn-ended', requestId });
+          if (envelope.turn !== undefined && (envelope.turn.startBlocked || !envelope.turn.gatePassed)) {
+            return;
+          }
+          const completed = event.outcome.type === 'done';
+          const requestId = completed
+            ? attribution.turnSummary(envelope.agentId, event.turnId)?.requestId
+            : undefined;
+          coordinator.observe({
+            kind: 'turn-ended',
+            completed,
+            turnId: String(event.turnId),
+            requestId,
+          });
         }),
         bus.subscribe(ToolCallStarted, (event) => {
-          mount.observe({
+          coordinator.observe({
             kind: 'tool-call-started',
             toolCallId: event.toolCallId,
             toolName: event.name,
           });
         }),
         bus.subscribe(ToolResultEvent, (event) => {
-          mount.observe({ kind: 'tool-call-ended', toolCallId: event.toolCallId });
+          coordinator.observe({ kind: 'tool-call-ended', toolCallId: event.toolCallId });
         }),
         bus.subscribe(SubagentSpawned, (event) => {
-          mount.observe({
+          coordinator.observe({
             kind: 'subagent-spawned',
             parentToolCallId: event.parentToolCallId === '' ? undefined : event.parentToolCallId,
             swarmIndex: event.swarmIndex,
@@ -271,7 +398,7 @@ export class SessionRatingHost implements IDisposable {
           });
         }),
         bus.subscribe(CompactionCompleted, () => {
-          mount.observe({ kind: 'compaction-completed' });
+          coordinator.observe({ kind: 'compaction-completed' });
         }),
       ];
       mainAgentEvents = {
@@ -298,16 +425,16 @@ export class SessionRatingHost implements IDisposable {
     const ready = async () => {
       await metadataReady.catch(() => undefined);
       if (this.sessions.get(sessionId)?.recover !== true) return;
-      if (surveyBaseline?.recovery !== undefined) mount.recover(surveyBaseline.recovery);
+      if (surveyBaseline?.recovery !== undefined) coordinator.recover(surveyBaseline.recovery);
     };
-    this.sessions.set(sessionId, { mount, disposables, ready, recover: false });
+    this.sessions.set(sessionId, { coordinator, disposables, ready, recover: false });
   }
 
   private unmountSession(sessionId: string): void {
     const session = this.sessions.get(sessionId);
     if (session === undefined) return;
     this.sessions.delete(sessionId);
-    session.mount.end();
+    session.coordinator.end();
     for (const disposable of session.disposables) disposable.dispose();
   }
 

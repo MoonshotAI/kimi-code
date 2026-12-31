@@ -1,9 +1,12 @@
 import type { TurnStartedEvent } from '@moonshot-ai/kimi-code-sdk';
 import {
   DEFAULT_SURVEY_POPUP_PAYLOAD,
+  memorySharedSurveyStateStore,
+  NpsSubmissionStatusClient,
   SurveyPopupConfigFeed,
   type SurveyPopupPayload,
 } from '@moonshot-ai/kimi-code-product/session-rating/node';
+import { createKimiServices } from '@moonshot-ai/testkit/services';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { GutterContainer } from '#/tui/components/chrome/gutter-container';
@@ -1281,5 +1284,123 @@ describe('SurveyController interaction', () => {
     expect(harness.track).toHaveBeenCalledTimes(1);
     expect(harness.editor.getText()).toBe('2');
     expect(harness.container.children).not.toHaveLength(0);
+  });
+});
+
+describe('CLI NPS survey lifecycle', () => {
+  const NPS_CONFIG = {
+    enable: true as const,
+    activity_id: 'nps_2027_q1',
+    survey_url: 'https://survey.example.com/nps',
+    min_user_turns: 5,
+    cooldown_ms: 604_800_000,
+    link_text: { zh: '花 3 分钟给 Kimi Code 打个分', en: 'Rate Kimi Code in 3 minutes' },
+    sub_text: { zh: '有机会获得月度会员', en: 'for a chance at a 1-month membership' },
+  };
+
+  it('shows NPS even when slash autocomplete is open, keeps open while typing, checks status once on next key, and clears footer hint in thanks state', async () => {
+    const services = createKimiServices({ accessToken: 'cli-token' });
+    services.npsSubmissionStatus('nps_2027_q1', { submitted: false });
+    const statusClient = new NpsSubmissionStatusClient({
+      baseUrl: () => services.baseUrl,
+      fetchImpl: services.fetch,
+      throttleMs: 0,
+    });
+    let footerHint: string | null = null;
+    const openedUrls: string[] = [];
+    const stateStore = memorySharedSurveyStateStore();
+
+    const harness = createHarness({
+      cooldown: stateStore,
+      accessToken: async () => 'cli-token',
+      npsConfig: {
+        get: async () => NPS_CONFIG,
+        peek: () => NPS_CONFIG,
+      },
+      npsSubmissionStatus: statusClient,
+      canOpenBrowser: () => true,
+      openExternalUrl: (url) => {
+        openedUrls.push(url);
+      },
+    });
+    (harness.state as { footer?: unknown }).footer = {
+      setSurveyDismissHint: (hint: string | null) => {
+        footerHint = hint;
+      },
+    };
+    harness.state.appState.sessionId = 'cli-sess-1';
+    harness.editor.autocompleteActive = true;
+
+    try {
+      for (let turn = 1; turn <= 5; turn++) {
+        harness.controller.notifyTurnStarted(USER_ORIGIN);
+        harness.controller.notifyTurnEnded(`req-${String(turn)}`, {
+          completed: true,
+          turnId: String(turn),
+        });
+      }
+      await harness.elapse(2000);
+      await harness.flush();
+
+      expect(harness.renderSurvey()).toContain('Rate Kimi Code in 3 minutes');
+      expect(footerHint).toBe('esc: dismiss survey');
+
+      // Typing digits or ordinary text into the prompt does NOT displace or submit the NPS bar
+      harness.clock.mono += 700;
+      harness.editor.autocompleteActive = false;
+      harness.editor.setText('hello 2');
+      harness.controller.handleEditorChange('hello 2');
+      expect(harness.renderSurvey()).toContain('Rate Kimi Code in 3 minutes');
+
+      // Clicking the link opens the browser with source=cli_bar, session_id, and turn_id
+      const npsComponent = harness.container.children[1] as { actions?: { openLink(): void } };
+      npsComponent.actions?.openLink();
+      expect(openedUrls).toEqual([
+        'https://survey.example.com/nps?source=cli_bar&session_id=cli-sess-1&turn_id=5',
+      ]);
+
+      // Returning to terminal and pressing a key checks submission status once without swallowing the key
+      services.npsSubmissionStatus('nps_2027_q1', { submitted: true });
+      expect(harness.controller.handlePreInput('a')).toBe(false);
+      expect(harness.controller.handlePreInput('b')).toBe(false);
+      await harness.flush();
+      await harness.flush();
+
+      expect(services.requests('nps-submission-status')).toHaveLength(2);
+      expect(harness.renderSurvey()).toContain('Thanks for your feedback!');
+      expect(footerHint).toBeNull();
+
+      // Thanks state stays visible until the user submits the next message
+      await harness.elapse(10_000);
+      expect(harness.renderSurvey()).toContain('Thanks for your feedback!');
+
+      expect(harness.controller.handleSubmit('next prompt')).toBe(false);
+      expect(harness.container.children).toHaveLength(0);
+      services.verify();
+    } finally {
+      await services.close();
+    }
+  });
+
+  it('skips NPS without entering cooldown when external browser cannot be opened (e.g. pure SSH)', async () => {
+    const stateStore = memorySharedSurveyStateStore();
+    const harness = createHarness({
+      cooldown: stateStore,
+      accessToken: async () => 'cli-token',
+      npsConfig: {
+        get: async () => NPS_CONFIG,
+        peek: () => NPS_CONFIG,
+      },
+      canOpenBrowser: () => false,
+    });
+
+    harness.clock.mono += 600_000;
+    harness.runTurns(5);
+    await harness.elapse(2000);
+    await harness.flush();
+
+    // Falls back to regular session rating survey and leaves NPS cooldown untouched
+    expect(harness.renderSurvey()).toContain('How is Kimi doing this session?');
+    expect(stateStore.readState().nps_activities).toEqual({});
   });
 });

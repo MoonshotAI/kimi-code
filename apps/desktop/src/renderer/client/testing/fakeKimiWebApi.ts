@@ -52,6 +52,7 @@ function emptyDaemon(): KimiWebApi {
     updateSession: () => notScripted('updateSession'),
     evaluateSessionRating: () => notScripted('evaluateSessionRating'),
     reportSessionRating: () => notScripted('reportSessionRating'),
+    checkSessionNpsStatus: () => notScripted('checkSessionNpsStatus'),
     createFeedback: () => notScripted('createFeedback'),
     updateFeedback: () => notScripted('updateFeedback'),
     uploadFeedbackAttachment: () => notScripted('uploadFeedbackAttachment'),

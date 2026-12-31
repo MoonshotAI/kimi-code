@@ -51,6 +51,8 @@ export default {
   sessionRatingGood: '好',
   sessionRatingThanks: '感谢你的反馈',
   sessionRatingUndo: '撤销',
+  npsSurveyThanks: '感谢你的反馈！',
+  npsSurveyDismiss: '关闭问卷提示',
   yesterday: '昨天',
   loadOlder: '加载更早的消息',
   loadingOlder: '正在加载更早的消息…',

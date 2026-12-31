@@ -53,6 +53,7 @@ export type KimiEndpoint =
   | 'storage'
   | 'client-configs'
   | 'resource-configs'
+  | 'nps-submission-status'
   | 'plugin-marketplace'
   | 'plugin-archive'
   | 'unknown';
@@ -181,6 +182,7 @@ export interface KimiServices {
   failNextStorage(failure: ServiceFailure): void;
   clientConfig(name: string, reply: unknown): void;
   resourceConfig(name: string, reply: unknown): void;
+  npsSubmissionStatus(activityId: string, reply: { readonly submitted: boolean } | ServiceFailure): void;
   pluginMarketplace(reply: unknown): void;
   pluginArchive(name: string, bytes: Uint8Array, options?: PluginArchiveOptions): PublishedPluginArchive;
   holdNext(endpoint: HoldableEndpoint): ServiceHold;
@@ -239,6 +241,12 @@ interface ScriptedMarketplace {
   requested: number;
 }
 
+interface ScriptedNpsStatus {
+  readonly activityId: string;
+  readonly reply: { readonly submitted: boolean } | ServiceFailure;
+  requested: number;
+}
+
 interface HostedArchive {
   readonly name: string;
   readonly bytes: Uint8Array;
@@ -280,6 +288,7 @@ class KimiServicesImpl implements KimiServices {
   private readonly feedbacks: MutableFeedback[] = [];
   private readonly uploads: MutableUpload[] = [];
   private readonly configs: ScriptedConfig[] = [];
+  private readonly npsStatuses: ScriptedNpsStatus[] = [];
   private readonly marketplaces: ScriptedMarketplace[] = [];
   private readonly archives = new Map<string, HostedArchive>();
   private readonly deviceGrants: DeviceGrant[] = [];
@@ -376,6 +385,10 @@ class KimiServicesImpl implements KimiServices {
     this.configs.push({ endpoint: 'resource-configs', name, reply, requested: 0 });
   }
 
+  npsSubmissionStatus(activityId: string, reply: { readonly submitted: boolean } | ServiceFailure): void {
+    this.npsStatuses.push({ activityId, reply, requested: 0 });
+  }
+
   pluginMarketplace(reply: unknown): void {
     this.marketplaces.push({ reply, requested: 0 });
   }
@@ -446,6 +459,9 @@ class KimiServicesImpl implements KimiServices {
     for (const config of this.configs) {
       if (config.requested === 0) problems.push(`the scripted ${config.endpoint} reply for ${JSON.stringify(config.name)} was never requested`);
     }
+    for (const npsStatus of this.npsStatuses) {
+      if (npsStatus.requested === 0) problems.push(`the scripted nps-submission-status reply for ${JSON.stringify(npsStatus.activityId)} was never requested`);
+    }
     for (const marketplace of this.marketplaces) {
       if (marketplace.requested === 0) problems.push('a scripted plugin marketplace catalog was never requested');
     }
@@ -476,6 +492,7 @@ class KimiServicesImpl implements KimiServices {
     this.feedbacks.length = 0;
     this.uploads.length = 0;
     this.configs.length = 0;
+    this.npsStatuses.length = 0;
     this.marketplaces.length = 0;
     this.archives.clear();
     this.deviceGrants.length = 0;
@@ -587,6 +604,8 @@ class KimiServicesImpl implements KimiServices {
       case 'client-configs':
       case 'resource-configs':
         return this.answerConfig(request, body);
+      case 'nps-submission-status':
+        return this.answerNpsSubmissionStatus(request);
       case 'plugin-marketplace':
         return this.answerMarketplace();
       case 'models':
@@ -757,6 +776,23 @@ class KimiServicesImpl implements KimiServices {
       : (sink) => respond(sink, 200, reply);
   }
 
+  private answerNpsSubmissionStatus(request: ServiceRequest): (sink: PlaybackSink) => void {
+    const activityId = new URL(request.path, this.origin).searchParams.get('activity_id') ?? '';
+    if (activityId.length === 0) {
+      this.log.problem(`request #${String(request.index)} to nps-submission-status sent no activity_id`);
+      return (sink) => respond(sink, 400, { message: 'expected query parameter activity_id' });
+    }
+    const scripted = this.npsStatuses.findLast((candidate) => candidate.activityId === activityId);
+    if (scripted === undefined) {
+      return (sink) => respond(sink, 404, { message: `no NPS submission status for ${activityId}` });
+    }
+    scripted.requested += 1;
+    const reply = scripted.reply;
+    return isServiceFailure(reply)
+      ? (sink) => respond(sink, reply.status, { message: reply.message })
+      : (sink) => respond(sink, 200, { activity_id: activityId, submitted: reply.submitted });
+  }
+
   private serveArchive(request: ServiceRequest, path: string, sink: PlaybackSink): void {
     const archive = this.archives.get(path);
     if (archive === undefined) {
@@ -924,6 +960,7 @@ class KimiServicesImpl implements KimiServices {
     if (method === 'GET' && path.endsWith('/me')) return 'user-info';
     if (method === 'GET' && path.endsWith('/workspaces')) return 'workspaces';
     if (method === 'GET' && path.endsWith('/usages')) return 'usages';
+    if (method === 'GET' && path.endsWith('/nps/submission_status')) return 'nps-submission-status';
     if (method !== 'POST') return 'unknown';
     if (path.endsWith(DEVICE_AUTHORIZATION_PATH)) return 'device-authorization';
     if (path.endsWith(TOKEN_PATH)) {

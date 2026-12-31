@@ -51,6 +51,8 @@ export default {
   sessionRatingGood: 'Good',
   sessionRatingThanks: 'Thanks for your feedback',
   sessionRatingUndo: 'Undo',
+  npsSurveyThanks: 'Thanks for your feedback!',
+  npsSurveyDismiss: 'Dismiss survey',
   yesterday: 'Yesterday',
   loadOlder: 'Load earlier messages',
   loadingOlder: 'Loading earlier messages…',

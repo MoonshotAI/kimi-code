@@ -96,6 +96,8 @@ export interface SessionRatingBinding {
   shown(sessionId: string, appearanceId: string): void;
   select(sessionId: string, appearanceId: string, response: AppSessionRatingResponse): void;
   undo(sessionId: string, appearanceId: string): void;
+  openNpsLink(sessionId: string, appearanceId: string): void;
+  dismissNps(sessionId: string, appearanceId: string): void;
 }
 
 export const SessionRatingKey: InjectionKey<SessionRatingBinding> = Symbol('sessionRating');

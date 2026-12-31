@@ -35,6 +35,7 @@ import { useTurnFileStats } from './useTurnFileStats';
 import { editedFileCount } from '../lib/fileStaleness';
 import type { TurnFileChange } from '../../core/client/types';
 import ThinkingBlock from './ThinkingBlock.vue';
+import NpsEntryCard from './NpsEntryCard.vue';
 import SessionRatingRow from './SessionRatingRow.vue';
 import ActivityNotice from './ActivityNotice.vue';
 import LiveCompactionRow from './LiveCompactionRow.vue';
@@ -379,6 +380,14 @@ const ratingView = computed(() => {
   const view = sessionRating.view(props.sessionId);
   return view.phase === 'closed' ? undefined : view;
 });
+const surveyRatingView = computed(() => {
+  const view = ratingView.value;
+  return view === undefined || view.survey === 'nps' ? undefined : view;
+});
+const npsRatingView = computed(() => {
+  const view = ratingView.value;
+  return view?.survey === 'nps' ? view : undefined;
+});
 
 function ratingShown(appearanceId: string): void {
   if (!props.sessionId) return;
@@ -386,13 +395,23 @@ function ratingShown(appearanceId: string): void {
 }
 
 function selectRating(response: AppSessionRatingResponse): void {
-  if (!sessionRating || !props.sessionId || ratingView.value === undefined) return;
-  sessionRating.select(props.sessionId, ratingView.value.appearanceId, response);
+  if (!sessionRating || !props.sessionId || surveyRatingView.value === undefined) return;
+  sessionRating.select(props.sessionId, surveyRatingView.value.appearanceId, response);
 }
 
 function undoRating(): void {
-  if (!sessionRating || !props.sessionId || ratingView.value === undefined) return;
-  sessionRating.undo(props.sessionId, ratingView.value.appearanceId);
+  if (!sessionRating || !props.sessionId || surveyRatingView.value === undefined) return;
+  sessionRating.undo(props.sessionId, surveyRatingView.value.appearanceId);
+}
+
+function openNpsLink(appearanceId: string): void {
+  if (!sessionRating || !props.sessionId) return;
+  sessionRating.openNpsLink(props.sessionId, appearanceId);
+}
+
+function dismissNps(appearanceId: string): void {
+  if (!sessionRating || !props.sessionId) return;
+  sessionRating.dismissNps(props.sessionId, appearanceId);
 }
 
 const ratingStandalone = computed(() => {
@@ -1998,15 +2017,30 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           </div>
           <Transition name="sr-fade">
             <SessionRatingRow
-              v-if="ratingView && turn.id === ratingTurnId"
-              :key="ratingView.appearanceId"
-              :view="ratingView"
+              v-if="surveyRatingView && turn.id === ratingTurnId"
+              :key="surveyRatingView.appearanceId"
+              :view="surveyRatingView"
               @shown="ratingShown"
               @select="selectRating"
               @undo="undoRating"
             />
           </Transition>
         </div>
+        <Transition name="sr-fade">
+          <div
+            v-if="npsRatingView && turn.id === ratingTurnId && !ratingStandalone"
+            class="nps-tailrow"
+            data-block-key="nps"
+          >
+            <NpsEntryCard
+              :key="npsRatingView.appearanceId"
+              :view="npsRatingView"
+              @shown="ratingShown"
+              @open-link="openNpsLink"
+              @dismiss="dismissNps"
+            />
+          </div>
+        </Transition>
       </div>
 
       <!-- Manually stopped latest turn (Esc) — from the session's lastTurnReason. -->
@@ -2041,9 +2075,18 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 
     <Transition name="sr-fade">
       <div v-if="ratingStandalone && ratingView" :ref="transcriptAux('rating')" class="sr-tailrow">
+        <NpsEntryCard
+          v-if="npsRatingView"
+          :key="npsRatingView.appearanceId"
+          :view="npsRatingView"
+          @shown="ratingShown"
+          @open-link="openNpsLink"
+          @dismiss="dismissNps"
+        />
         <SessionRatingRow
-          :key="ratingView.appearanceId"
-          :view="ratingView"
+          v-else-if="surveyRatingView"
+          :key="surveyRatingView.appearanceId"
+          :view="surveyRatingView"
           standalone
           @shown="ratingShown"
           @select="selectRating"
@@ -2617,6 +2660,11 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 }
 .chat > .sr-tailrow {
   margin-top: 6px;
+}
+.nps-tailrow {
+  display: flex;
+  align-items: flex-start;
+  margin-top: var(--space-3);
 }
 .sr-tailrow {
   display: flex;

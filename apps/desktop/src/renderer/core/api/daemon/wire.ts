@@ -249,7 +249,10 @@ export type WirePullRequestBatchResult = z.infer<typeof fsPullRequestBatchRespon
 
 export type WireSessionRatingResult = z.infer<typeof sessionRatingResultSchema>;
 
-export type WireSessionRatingReport = Exclude<z.infer<typeof sessionRatingRequestSchema>, { op: 'evaluate' }>;
+export type WireSessionRatingReport = Exclude<
+  z.infer<typeof sessionRatingRequestSchema>,
+  { op: 'evaluate' | 'nps_status' }
+>;
 
 export type WireSessionWarning = z.infer<typeof sessionWarningSchema>;
 
