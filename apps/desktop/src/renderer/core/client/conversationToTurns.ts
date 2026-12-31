@@ -687,7 +687,7 @@ function toolCallOf(item: ToolCallItem, options: ConversationProjectionOptions):
     name: item.name,
     arg: typeof input === 'string' ? input : JSON.stringify(input),
     mcpAuth: mcpAuthCardOf(item),
-    status: !ended ? 'running' : item.outcome === 'failed' ? 'error' : item.outcome === 'interrupted' ? 'cancelled' : 'ok',
+    status: !ended ? 'running' : item.outcome === 'failed' ? 'ok' : item.outcome === 'interrupted' ? 'cancelled' : 'ok',
     agentId:
       (normalizeToolName(item.name) === 'task' ? (refs?.find((ref) => ref.role !== 'member') ?? refs?.[0])?.agent_id : undefined) ??
       agentIdFromOutput(item.name, output),
